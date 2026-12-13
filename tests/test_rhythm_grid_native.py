@@ -176,6 +176,9 @@ class NativeGrid(unittest.TestCase):
             for slot in range(2,8):
                 call(event,2,slot,1);call(frame,slot)
                 self.assertIn(0x77af|((8+slot)<<16),notices)
+                if slot<7:
+                    call(event,2,slot,0);call(event,5,0,2)
+                    self.assertEqual(notices[-1],0x4260af)  # relative Tune on each assignable slot
             call(event,2,20,1);call(event,2,20,0)  # up while holding slot 8
             call(event,5,0,4)
             self.assertNotIn(0x4460af,notices)

@@ -286,15 +286,15 @@ int app_sysex(const uint8_t *p,uint32_t n){
     if(p[3]==72 && n==9 && p[4]>=2 && p[4]<=7 && p[7]<=1 && p[8]<=3){
         bass_lane[p[4]-2].patch=(struct bass_patch){p[5],p[6],p[7],p[8]};cb_dirty=1;return 1;
     }
-    if(p[3]==67 && n==6 && p[4]>=2 && p[4]<8 && p[5]>=1 && p[5]<=7){
+    if(p[3]==67 && n==6 && p[4]>=2 && p[4]<8 && p[5]>=1 && p[5]<=(formant_available?8:7)){
         cb_slot_number=p[4];cb_slot_kind=p[5];cb_enter(CB_SLOT);return 1;
     }
     if(p[3]==65 && n==6 && p[4]<2){wts_focus=0;cb_select_take(TRACK_LOCAL);cb_slot_number=p[4];cb_slot_kind=p[5];return 1;}
-    if(p[3]==65 && n==6 && p[4]>=2 && p[4]<8 && p[5]<=7){
+    if(p[3]==65 && n==6 && p[4]>=2 && p[4]<8 && p[5]<=8){
         wts_focus=p[5]==2?p[4]-1u:0;
         cb_select_take(p[5]==3?p[4]-2u:TRACK_LOCAL);
         cb_slot_number=p[4];cb_slot_kind=p[5]?p[5]:(p[4]==2?3:1);
-        if(!p[5])cb_enter(CB_SLOT);
+        if(!p[5] || (p[5]==8 && !formant_available))cb_enter(CB_SLOT);
         else if(p[5]==2)cb_enter(CB_SYNTH);
         else if(p[5]==3)cb_enter(CB_RESAMPLE);
         else if(p[5]==4){bass_slot=p[4]-2;cb_enter(CB_BASS);}
@@ -354,7 +354,7 @@ int app_sysex(const uint8_t *p,uint32_t n){
         return 1;
     }
     if(p[3]==87 && n==28){
-        for(unsigned i=4;i<28;i+=3)if(p[i]>7 || p[i+2]>3)return 1;
+        for(unsigned i=4;i<28;i+=3)if(p[i]>8 || p[i+2]>3)return 1;
         if(!cb_rack_revision || memcmp(cb_rack,p+4,sizeof cb_rack)){
             memcpy(cb_rack,p+4,sizeof cb_rack);cb_rack_revision++;
         }
@@ -840,7 +840,7 @@ static void cb_input(void){
         c->voicing=(uint8_t)cb_bound((int)c->voicing+k2,CHORD_VOICINGS-1);
         cb_chord_patch();
     }
-    if(sel && cb_page==CB_SLOT){cb_slot_kind=1+cb_bound((int)cb_slot_kind-1+sel,6);cb_dirty=1;}
+    if(sel && cb_page==CB_SLOT){cb_slot_kind=1+cb_bound((int)cb_slot_kind-1+sel,formant_available?7:6);cb_dirty=1;}
     if(sel && (cb_page==CB_SYNTH||cb_page==CB_ENGINES)){
         if(cb_page==CB_SYNTH){cb_engine_pick=0;cb_enter(CB_ENGINES);}
         cb_engine_pick=cb_bound((int)cb_engine_pick+sel,6);cb_dirty=1;
@@ -1333,8 +1333,8 @@ static void panel_engines(void){
     if(rack){panel_value(section,"SLOT ",cb_slot_number+1,"");panel_value(right,"TRACK ",cb_slot_number+1,"");}
     panel_header(rack?section:"FM-1",rack?"ASSIGN":"ENGINES",P_SKY,right);
     panel_title("Choose an engine","");
-    static const char *const names[]={"Drum kit","WTS","Resample","Bass","Sampler","Chord","FM","Organ"};
-    static const char *const desc[]={"Rhythm drum sounds","Wavetable synth","Record the mix","Mono / Poly + arp","Whole sample or slices","One key plays a chord","Two-operator sine FM","Tonewheels and rotor"};
+    static const char *const names[]={"Drum kit","WTS","Resample","Bass","Sampler","Chord","FM","Organ","Formant"};
+    static const char *const desc[]={"Rhythm drum sounds","Wavetable synth","Record the mix","Mono / Poly + arp","Whole sample or slices","One key plays a chord","Two-operator sine FM","Tonewheels and rotor","Rhythm track 8"};
     static const unsigned local[]={1,4,2,3,5,7,6};   /* name index; a rack row's kind is row+1 */
     unsigned selected=rack?cb_slot_kind-1:cb_engine_pick,first=selected>4?selected-4:0;
     for(unsigned i=0;i<5;i++){

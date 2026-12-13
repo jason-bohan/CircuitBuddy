@@ -19,6 +19,10 @@ function publishedFormant(d,pack){
 export function formantLive(sendFM,sendCR){
   let state,capable=false,published=false,active=false,pending=false;
   const held=new Set();
+  let slot=-1;
+  const available=()=>!!(state && published && capable);
+  const capability=()=>sendFM([...cb,104,3,+available(),247]);
+  function note(pitch,vel){if(available())sendCR([(vel?144:128)+state.channel,pitch,vel]);}
   const screen=open=>sendFM([...cb,104,open?0:1,state.preset,state.morph,state.attack,+state.saved,247]);
   function leave(close=true){
     if(!active)return;
@@ -29,7 +33,7 @@ export function formantLive(sendFM,sendCR){
   }
   function probe(){if(state && capable){pending=true;sendCR([...card,247]);}}
   function bind(seed){
-    leave();published=pending=false;state=seed?{...seed,saved:true}:null;probe();
+    leave();published=pending=false;state=seed?{...seed,saved:true}:null;if(capable)capability();probe();
   }
   function observe(cc,value){
     if(cc===8){state.preset=value<16?value:127;state.saved=false;}
@@ -44,11 +48,11 @@ export function formantLive(sendFM,sendCR){
     sendCR([176+state.channel,cc,value]);observe(cc,value);
   }
   return {
-    bind, leave,
-    focus(){if(!published || !capable || !state)return false;active=true;screen(true);return true;},
+    bind, leave, available, note,
+    focus(index){if(!available())return false;slot=index;active=true;screen(true);return true;},
     rhythm(d){
       if(prefix(d,card)){
-        if(pending){published=publishedFormant(d,state.pack);if(published)pending=false;else leave();}
+        if(pending){published=publishedFormant(d,state.pack);if(published)pending=false;else leave();capability();}
         return true;
       }
       if(!state)return false;
@@ -58,8 +62,7 @@ export function formantLive(sendFM,sendCR){
       if(active && d.length===3 && d[0]===175 && (d[1]===96 || d[1]===111)){
         adjust(d[1]===96?1:2,d[2]-64);return true;
       }
-      if(active && d[0]===175 && d[1]===108)return true;
-      if(active && d[0]===175 && d[1]===119 && d[2]!==15)leave();
+      if(active && d[0]===175 && d[1]===119 && d[2]!==8+slot)leave();
       return false;
     },
     fm(d){

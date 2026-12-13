@@ -1,9 +1,10 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* 104: open/update/close the Rhythm-owned view. 105: encoder or local exit. */
 static uint8_t formant_preset,formant_morph,formant_attack,formant_saved;
-static unsigned formant_remote_close;
+static unsigned formant_remote_close,formant_available;
 
 static int formant_message(const uint8_t *p,unsigned n){
+    if(n==6 && p[4]==3 && p[5]<=1){formant_available=p[5];return 1;}
     if(n==5 && p[4]==2){
         if(cb_page==CB_FORMANT){formant_remote_close=1;cb_enter(CB_SYNTH);formant_remote_close=0;}
         return 1;

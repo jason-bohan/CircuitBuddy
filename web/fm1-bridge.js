@@ -87,7 +87,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     formant.bind(kit.formantSeed());
   });
   const keyboard=splitKeyboard(m=>output.send(m),m=>recorder.receiveFM(m),data=>start({data}),report);
-  const slots=engineSlots({fm:output,kit,report,lengthMode,onMode,hostedFocus:()=>formant.focus(),onRack:data=>{keyboard.rack(data);output.send([...header,87,...data,247]);},
+  const slots=engineSlots({fm:output,kit,report,lengthMode,onMode,hosted:formant,onRack:data=>{keyboard.rack(data);output.send([...header,87,...data,247]);},
     trackProtocol:()=>trackProtocol,transport:start=>recorder.transport(start),
     readClip:(slot,rev,count)=>readPCM(input,output,rev,count,slot),
     writeClip:(slot,id,pcm,current)=>writeTrackPCM(input,output,slot,id,pcm,current)});
@@ -141,7 +141,10 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     }finally{clearInterval(heartbeat);}
   }
   function receive({data}){
-    if(formant.fm(data))return;
+    if(formant.fm(data)){
+      if(data[0]===158 || data[0]===142)slots.receiveFM(data);
+      return;
+    }
     if(data.length===7 && header.every((b,i)=>data[i]===b) && data[4]===83 && data[5]===1 && data[6]===247){
       trackProtocol=true;return;
     }

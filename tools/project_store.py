@@ -43,7 +43,7 @@ def migrate(record):
 
 
 # ---- Product 2 engine-track contract (docs/ENGINE_TRACKS.md), mirrored from web/engine-slots.js
-DRUM, WTS, RESAMPLE, BASS, CHORD, FM, ORGAN = 1, 2, 3, 4, 5, 6, 7
+DRUM, WTS, RESAMPLE, BASS, CHORD, FM, ORGAN, FORMANT = 1, 2, 3, 4, 5, 6, 7, 8
 POOL_BLOCKS, BLOCK_FRAMES = 384, 128  # native take pool: 384 blocks of 128 frames
 TAKE_FRAMES = 32768  # one take, about 1.49 s at 22,050 Hz
 
@@ -116,6 +116,8 @@ def check_engines(engines, takes):
     """
     if not isinstance(engines, list) or len(engines) > 8:
         raise ProjectError("Invalid engine track list")
+    if sum(isinstance(slot, dict) and slot.get("type") == FORMANT for slot in engines) > 1:
+        raise ProjectError("Only one Rhythm Formant can be assigned")
     frames_used = 0
     for i, s in enumerate(engines):
         if s is None:
@@ -123,7 +125,7 @@ def check_engines(engines, takes):
         if not isinstance(s, dict):
             raise ProjectError(f"Track {i + 1}: invalid entry")
         kind, patch = s.get("type"), s.get("patch")
-        if not _int(kind, DRUM, ORGAN):
+        if not _int(kind, DRUM, FORMANT):
             raise ProjectError(f"Track {i + 1}: invalid engine")
         if "kit" in s:
             k = s["kit"]
@@ -146,7 +148,7 @@ def check_engines(engines, takes):
             if kind != WTS or not _valid_wts(patch) or "phrase" in s or "take" in s:
                 raise ProjectError("Track 2: invalid primary WTS patch")
             continue
-        if kind not in (DRUM, WTS, RESAMPLE, BASS, CHORD, FM, ORGAN) or (i == 0 and kind != DRUM):
+        if i == 0 and kind != DRUM:
             raise ProjectError(f"Track {i + 1}: invalid engine")
         if patch is not None and not (kind == BASS and _valid_bass(patch) or kind == CHORD and _valid_chord(patch) or kind == FM and _valid_fm(patch)
                                       or kind == ORGAN and _valid_organ(patch)
