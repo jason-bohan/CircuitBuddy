@@ -16,7 +16,7 @@ from test_chord_engine import run, sysex, tone_energy, hz
 CB_ENGINES, CB_BASS = 9, 13
 LOCAL_BASS = ["wait 100", "master 3000", "tap HOME", "tap SEL", "spin SELECT 3", "tap SEL", "wait 30"]
 # Bridge: track 4 (slot 3) is Bass; the FM-1 opens its page. Its notes come in on channel 9 (bass_slot 1).
-SLOT_BASS = ["wait 100", "master 3000", sysex(65, 3, 4), "wait 30"]
+SLOT_BASS = ["wait 100", "master 3000", sysex(74, 3, 4), sysex(65, 3, 4), "wait 30"]
 
 
 def peak(pcm):
@@ -70,9 +70,9 @@ class BassEngine(unittest.TestCase):
         self.assertGreater(b, a / 3, (a, b))
 
     def test_arp_steps_through_the_held_keys_on_the_clock(self):
-        # Two keys held, ARP once (Up, 1/16). A MIDI start and a slow clock (100 ms a pulse: 600 ms a step).
+        # Two keys held; open ARP and select Up (1/16). A MIDI start and a slow clock (100 ms a pulse: 600 ms a step).
         low, high = hz(53) / 2, hz(58) / 2
-        script = LOCAL_BASS + ["key 0 down", "wait 30", "key 5 down", "wait 30", "tap ARP", "midi USB FA",
+        script = LOCAL_BASS + ["key 0 down", "wait 30", "key 5 down", "wait 30", "tap ARP", "spin SELECT 1", "midi USB FA",
                                "wav arp.wav", "clock 48 100", "wavstop", "expect bass_clock_pulses 48",
                                "key 5 up", "key 0 up", "wait 400", "wav after.wav", "wait 100", "wavstop"]
         out, wavs, _ = run(script)
@@ -96,7 +96,7 @@ class BassEngine(unittest.TestCase):
         # age jumps back to 0, so after a Start one held note plays on two steps in a row (seen: L L H L H L H)
         # instead of strict alternation. Expected: Start re-aligns the arp (origin reset with the step count).
         low, high = hz(53) / 2, hz(58) / 2
-        script = LOCAL_BASS + ["key 0 down", "wait 30", "key 5 down", "wait 30", "wait 500", "tap ARP", "midi USB FA",
+        script = LOCAL_BASS + ["key 0 down", "wait 30", "key 5 down", "wait 30", "wait 500", "tap ARP", "spin SELECT 1", "midi USB FA",
                                "wav arp.wav", "clock 48 100", "wavstop", "key 5 up", "key 0 up"]
         out, wavs, _ = run(script)
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
@@ -131,7 +131,8 @@ class BassEngine(unittest.TestCase):
         # the whole patch back (73), so the FM-1 applied every field. Notes on channel 9 play slot 3's Bass.
         script = SLOT_BASS + [f"expect cb_page {CB_BASS}", sysex(72, 3, 30, 100, 1, 3), "wait 30",
                               "sysex_out", "spin K1 1", "wait 30", "expect_sysex F0 7D 43 42 49 03 1F 64 01 03 F7",
-                              "tap ARP", "wait 30", "expect_sysex F0 7D 43 42 49 03 1F 64 01 00 F7",
+                              "tap ARP", "spin SELECT -3", "wait 30", "expect_sysex F0 7D 43 42 49 03 1F 64 01 00 F7",
+                              "tap ARP",
                               "tap SEL", "wait 30", "expect_sysex F0 7D 43 42 49 03 1F 64 00 00 F7",
                               sysex(72, 3, 62, 38, 0, 0), "wait 30",
                               "midi USB 99 35 64", "wait 150", "wav slot.wav", "wait 800", "wavstop",
@@ -155,9 +156,29 @@ class BassEngine(unittest.TestCase):
         out, _, _ = run(script)
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
 
+    def test_arp_shortcuts_open_without_changing_the_patch(self):
+        script = SLOT_BASS + [
+            "midi USB FA", "midi USB F8", "key 0 down", "wait 60",
+            "sysex_out", "tap ARP", "expect cb_arp_open 1", "expect cb_arp_mode 0",
+            "expect cb_page 13", "expect bass_clock_pulses 1",
+            "wav open.wav", "wait 120", "wavstop",
+            "spin K1 99", "spin K2 99", "spin SELECT 1", "expect cb_arp_mode 1",
+            "expect_sysex F0 7D 43 42 49 03 3E 26 00 01 F7",
+            "tap HOME", "expect cb_arp_open 0", "expect cb_page 13",
+            sysex(109, 4), "expect cb_arp_open 0",
+            sysex(109, 3), "expect cb_arp_open 1", "expect cb_arp_mode 1",
+            sysex(109, 3), "expect cb_arp_open 1", "expect cb_arp_mode 1",
+            sysex(74, 3, 7), sysex(109, 3), "expect cb_arp_open 0",
+            "key 0 up", "wait 350", "wav released.wav", "wait 80", "wavstop",
+        ]
+        out, wavs, _ = run(script)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertGreater(peak(wavs["open"][0]), 200)
+        self.assertLess(peak(wavs["released"][0]), 12)
+
     def test_local_bass_sends_no_patch_reports(self):
         # The standalone engine (slot 6) belongs to no track: turning its knobs reports nothing to the bridge.
-        script = LOCAL_BASS + [f"expect cb_page {CB_BASS}", "spin K1 5", "spin K2 5", "tap SEL", "tap ARP", "wait 30",
+        script = LOCAL_BASS + [f"expect cb_page {CB_BASS}", "spin K1 5", "spin K2 5", "tap SEL", "tap ARP", "spin SELECT 1", "wait 30",
                                "sysex_out"]                        # prints each frame sent so far: "sysex< F0 .."
         out, _, _ = run(script)
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)

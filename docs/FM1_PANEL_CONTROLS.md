@@ -13,7 +13,7 @@ Both surfaces stay useful. A shortcut on the FM-1 may open the same underlying e
 | GLO hold | Open FM-1 Settings, without also opening the mixer; keep Wireless Display and USB mode explicit inside Settings. | Implemented in the native simulator: Settings contains both controls and HOME returns without moving the editor. Physical verification is pending. |
 | HOME | Return to the main instrument/slot overview without losing edits. | Returns to the synth page. |
 | SAVE | Save or offer the current item's save action for the correct owner. | Resample offer or crop-save flow; project ownership and safe writes remain separate. |
-| ARP | Open a dedicated arpeggiator for the selected playable synth; opening the page must not change mode. | On Bass, tap cycles Off/Up/Down/Up-Down immediately; elsewhere it does not open a page. |
+| ARP | Open a dedicated arpeggiator for the selected playable synth; opening the page must not change mode. | Opens the selected Bass lane’s native ARP overlay. Turn SELECT to choose the mode; ARP or HOME returns. Other engines are not edited. |
 | SEQ | Open the real step or note editor for the selected slot and retain transport, page and step. | Sequence context is currently received from the Rhythm/bridge; SEQ usually returns to synth or acts as a sample-browser Back action. Give Back an explicit replacement before removing that use. |
 | PLAY | Start/stop the shared transport where connected; in a clearly labeled audition context, play the preview. | Transport gestures exist in supported views; browser/resample audition is contextual. |
 | REC | Arm or finish the selected recorder, with armed and recording states separate. | Supports live phrase or resample by context. Keep the REC+PLAY combo independent. |
@@ -24,7 +24,7 @@ Both surfaces stay useful. A shortcut on the FM-1 may open the same underlying e
 
 1. **Implemented; physical bench pending.** Preserve the shared mixer and split tap from hold. Confirm a tap opens Mixer, hold opens Settings exactly once, release after a hold does not toggle Mixer, and Rhythm Mixer still opens the same panel. Verify no transport restart or held-note cut.
 2. Hook SEQ to the current slot without inventing a second transport. Enter and exit without changing clips; edit one hit/note and verify that the other slot, bar and play position stay intact. Preserve offline last-snapshot labeling when the bridge is absent.
-3. Give ARP its own page, using the existing Bass arp as the first native engine. Verify opening is neutral, mode works on held notes, release is clean, then extend the note-input layer to other synths where tested.
+3. **Bass implemented; physical bench pending.** Verify the two shortcuts and held-note release on the instruments before extending ARP to other synths.
 4. Add track FX and modulation only where the selected engine has a real supported path. Test two sounding tracks and prove the untouched track's audio and settings do not change. Keep Rhythm Grid FX on the mix and leave its buttons working.
 5. Complete the rest of the matrix and publish physical verification steps; do not infer hardware behavior from the browser prototype.
 
@@ -69,22 +69,19 @@ ARP or HOME returns to the previous view. Opening or closing does not enable
 ARP, restart transport, or interrupt held notes. For another engine, show
 “Select a Bass track” rather than editing the last Bass lane.
 
-**Button hookup remains open.** Coordinate with the FM-1 panel owner before
-wiring ARP, SELECT and HOME as overlay actions in `app.c`. Keep the source page
-live for keys and transport; don't call its page-enter routine to show ARP.
-Close the overlay on a slot/engine change before accepting another edit.
-Only redraw on entry, an actual mode change, or a new focus. Replace the old
-immediate Bass ARP cycle once the overlay takes over the button.
+**FM-1:** Press ARP on the selected Bass track or Bass roll. Turn SELECT to
+change direction. ARP or HOME returns to the original page. Keys, clock and
+transport stay in that view underneath. Pressing ARP on an unsupported engine
+shows “Select a Bass track” and does not edit the last Bass lane.
 
-**Rhythm shortcut: hold Mixer, tap Note**, in Buddy Grid with a Bass lane
-selected. Reuse the existing deferred Mixer tap: consume Note and the later
-Mixer release only if the helper accepted the chord, and don't hand Note to
-the note editor on that press. Leave plain Mixer, plain Note, Shift+Note
-(Expand), Mixer+slot controls, and all stock-mode behavior unchanged. Don't
-let this chord change the pattern or arm recording. Hookup across the Rhythm
-module and bridge is a separate change, coordinated with the mixer work.
+**Rhythm:** With the matching Buddy Grid module and bridge, select a Bass
+slot, hold **Mixer** and tap **Note**. This opens the same ARP page on the
+FM-1; use its SELECT encoder to change the mode. One chord sends one
+slot-addressed request. A stale or non-Bass slot is ignored, and an unsent
+request is not replayed. Plain Mixer, plain Note and Mixer+number still work.
+The chord is only in Buddy Grid, not stock Rhythm firmware.
 
-**Bench after hookup:** try FM-1 ARP in Bass while holding a chord. Opening it
+**Owner bench:** try FM-1 ARP in Bass while holding a chord. Opening it
 must leave the chord and mode alone. Turn SELECT through the four modes and
 let go; audio must release normally. Switch to a different slot and confirm
 it kept its own mode. Try the Rhythm chord as well as plain Mixer and Note.

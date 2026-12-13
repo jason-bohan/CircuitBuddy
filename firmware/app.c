@@ -176,6 +176,9 @@ static uint8_t cb_rack[24];
 static unsigned cb_rack_revision;
 #include "mixer-state.h"
 static void cb_live_roll(const uint8_t *p,unsigned n);
+static void cb_arp_remote(unsigned wire_slot);
+static unsigned cb_arp_is_open(void);
+static int cb_arp_input(unsigned push,int select);
 /* A request token guards selection changes. Each packet also has a monotonic sequence and ACK. */
 static void phone_subscribe_usb(void);
 #include "formant-state.h"
@@ -184,6 +187,7 @@ int app_sysex(const uint8_t *p,uint32_t n){
     if(n==4 && p[0]==125 && p[1]==70 && p[2]==83 && p[3]==2){phone_subscribe_usb();return 1;}
     if(n<4 || p[0]!=0x7d || p[1]!=0x43 || p[2]!=0x42)return 0;
     if(p[3]==107){mixer_message(p,n);return 1;}
+    if(p[3]==109){if(n==5)cb_arp_remote(p[4]);return 1;}
     if(p[3]==104)return formant_message(p,n);
     if(p[3]==102){
         if(n!=5 || p[4]>3)return 1;
@@ -630,7 +634,7 @@ static void cb_update_panel_leds(void){
     case CB_OVERVIEW:case CB_DRUM:case CB_RESAMPLE: modes|=1u<<B_EDIT;break;
     default: modes|=1u<<B_HOME;break;
     }
-    if(cb_bass_view(cb_page) && bass_lane[bass_slot].patch.arp)modes|=1u<<B_ARP;
+    if(cb_arp_is_open() || (cb_bass_view(cb_page) && bass_lane[bass_slot].patch.arp))modes|=1u<<B_ARP;
     enum cb_panel_record record=CB_REC_OFF;
     if(cb_record || (cb_page==CB_ROLL && cb_live_state==3 && cb_led_transport))record=CB_REC_ACTIVE;
     else if(cb_page==CB_ROLL && (cb_live_state==1 || cb_live_state==2))record=CB_REC_ARMED;
@@ -769,7 +773,7 @@ static void cb_input(void){
     }
     if(!(buttons&pair))transport_used=0;
     transport_scope=scope?(buttons&pair):0;
-    if(mixer_open){cb_poll_inputs();return;}
+    if(cb_arp_input(push,sel) || mixer_open){cb_poll_inputs();return;}
     static unsigned host_press,host_switched;
     static uint32_t host_since;
     if(buttons==(1u<<B_ENV)){
@@ -872,7 +876,6 @@ static void cb_input(void){
     if(cb_bass_view(cb_page)){
         struct bass_patch *p=&bass_lane[bass_slot].patch;
         if(k1||k2){p->cutoff=cb_bound((int)p->cutoff+k1,127);p->resonance=cb_bound((int)p->resonance+k2,127);cb_bass_patch();}
-        if(push&(1u<<B_ARP)){p->arp=(p->arp+1)%4;bass_lane[bass_slot].origin=bass_clock_steps;cb_bass_patch();}
     }
     if(cb_organ_view(cb_page) && ((cb_page==CB_ORGAN && k1)||k2)){
         unsigned stops=cb_bound((int)organ_registration[organ_slot]+(cb_page==CB_ORGAN?k1:0),3);
@@ -1429,7 +1432,7 @@ static void panel_bass(void){
     cv_blit(8,50);
     panel_bass_arp(p.arp);cb_number(p.cutoff,n);panel_control(0,"K1 Cutoff",n,p.cutoff,P_SKY);
     cb_number(p.resonance,n);panel_control(1,"K2 Resonance",n,p.resonance,P_SKY);
-    panel_keys(PK("SEL","Mono/Poly",0),PK("ARP","Mode",P_SKY),PK("REC","Phrase",P_REC));
+    panel_keys(PK("SEL","Mono/Poly",0),PK("ARP","Open",P_SKY),PK("REC","Phrase",P_REC));
 }
 /* Chord: the notes of the chord on a two-octave keyboard; a dark dot marks the root. */
 static void panel_chord(void){
@@ -1534,6 +1537,41 @@ static unsigned panel_full_clears;
 #include "formant-panel.h"
 #include "master-mixer-panel.h"
 #include "output-meter-panel.h"
+#include "bass-arp-panel.h"
+static struct cb_arp_overlay arp_overlay;
+
+static unsigned cb_arp_is_open(void){return arp_overlay.open;}
+static unsigned cb_arp_focus(void){
+    if(!cb_bass_view(cb_page))return BASS_SLOTS;
+    if(bass_slot<BASS_SLOTS-1 &&
+       (cb_slot_number!=bass_slot+2 || cb_slot_kind!=4 || track_kind[bass_slot]!=4))return BASS_SLOTS;
+    return bass_slot;
+}
+
+static void cb_arp_remote(unsigned wire_slot){
+    /* The bridge already checked its selection. Revalidate against the actual
+       on-device view and patch; a delayed request is never a focus change. */
+    if(wire_slot<2 || wire_slot>=8 || cb_arp_focus()!=wire_slot-2 ||
+       mixer_open==CB_OVERLAY_SETTINGS)return;
+    if(mixer_open)mixer_overlay(CB_OVERLAY_CLOSED);
+    if(arp_overlay.open && arp_overlay.slot==wire_slot-2)return; /* idempotent OPEN */
+    cb_arp_toggle(&arp_overlay,wire_slot-2);
+    app_redraw();
+}
+
+static int cb_arp_input(unsigned push,int select){
+    unsigned focus=cb_arp_focus();
+    if(cb_arp_focus_changed(&arp_overlay,focus))app_redraw();
+    if(mixer_open==CB_OVERLAY_SETTINGS)return 0;
+    if(push&(1u<<B_ARP)){
+        if(mixer_open){mixer_overlay(CB_OVERLAY_CLOSED);cb_arp_close(&arp_overlay);}
+        cb_arp_toggle(&arp_overlay,focus);app_redraw();return 1;
+    }
+    if(!arp_overlay.open || mixer_open)return 0;
+    if(push&(1u<<B_HOME)){cb_arp_close(&arp_overlay);app_redraw();return 1;}
+    cb_arp_adjust(&arp_overlay,focus,select);
+    return 1;
+}
 static void cb_draw(void){
     /* Each band paints its own background. Erase the whole LCD only when
      * the bands move or disappear, or the platform invalidates the display. */
@@ -1607,6 +1645,16 @@ void app_frame(void){
         phone_step();
         return;
     }
+    if(arp_overlay.open){
+        static unsigned last_mode=CB_ARP_MODE_COUNT;
+        unsigned focus=arp_overlay.slot;
+        unsigned mode=focus<BASS_SLOTS?bass_lane[focus].patch.arp:CB_ARP_MODE_COUNT;
+        if(panel_last_layout!=0x4002 || mode!=last_mode){
+            cb_draw_arp_overlay(&arp_overlay);panel_last_layout=0x4002;last_mode=mode;
+        }
+        cb_dirty=0;cb_scan_dirty=0;cb_roll_dirty=0;cb_kit_dirty=0;
+        phone_step();return;
+    }
     if(cb_dirty || old_record!=cb_record){old_record=cb_record;cb_dirty=0;cb_draw();
         if(phone_notice_until)cb_line(218,cb_notice,C_WHITE);
     }
@@ -1643,6 +1691,8 @@ int app_expect(const char *what,int *got){
     else if(!strcmp(what,"panel_full_clears"))*got=panel_full_clears;
     else if(!strcmp(what,"cb_rows"))*got=cb_rows;
     else if(!strcmp(what,"cb_scan"))*got=cb_scan;
+    else if(!strcmp(what,"cb_arp_open"))*got=arp_overlay.open;
+    else if(!strcmp(what,"cb_arp_mode"))*got=bass_lane[bass_slot].patch.arp;
     else if(!strcmp(what,"mixer_open"))*got=mixer_open;
     else if(!strcmp(what,"mixer_selected"))*got=mixer_selected;
     else if(!strcmp(what,"mixer_level"))*got=mixer_level[mixer_selected];

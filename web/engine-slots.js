@@ -389,6 +389,14 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     return false;
   }
   function receiveCR(d,dashboard=false){
+    if(d.length===3 && d[0]===175 && d[1]===92){
+      const slot=d[2];
+      if(!closed && !deferredProject && key && !browsing && slot>=2 && slot<=7 &&
+         slot===selected && slot===rackFocus && slots[slot]?.type===bass){
+        fm.send([...header,109,slot,247]);
+      }
+      return true;
+    }
     const relativeStart=d[0]===175 && d[1]===111;
     const absoluteStart=(d[0]&240)===176 && d[1]===22;
     if(localOrgan && (relativeStart || absoluteStart)){
