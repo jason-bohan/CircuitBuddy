@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tape FX · CircuitBuddy</title>
+<link rel="stylesheet" href="tape.css">
+</head>
+<body>
+<main class="deck" id="deck" data-playing="false">
+  <header>
+    <div><p class="eyebrow">CircuitBuddy / FX LAB</p><h1>Tape</h1></div>
+    <a href="./">Back to the rig</a>
+  </header>
+  <section class="transport" aria-label="Demo transport">
+    <div class="machine" aria-hidden="true">
+      <svg viewBox="0 0 440 156">
+        <defs><g id="spool">
+          <circle r="60" fill="#2b2422" stroke="currentColor" stroke-width="2"/>
+          <circle r="48" fill="none" stroke="currentColor" opacity=".34"/>
+          <circle r="19" fill="#1a1717" stroke="currentColor"/>
+          <path d="M0-47l13 24-26 0zM41 23l-27 1 13-23zM-41 23l14-22 13 23z" fill="currentColor" opacity=".84"/>
+          <circle r="5" fill="currentColor"/>
+        </g></defs>
+        <path d="M83 113Q110 143 187 143H257Q331 143 357 113" fill="none" stroke="#bd795a" stroke-width="3"/>
+        <g transform="translate(96 71)"><use class="reel" href="#spool"/></g>
+        <g transform="translate(344 71)"><use class="reel" href="#spool"/></g>
+        <rect x="200" y="132" width="40" height="18" rx="4" fill="#8c987d"/>
+      </svg>
+    </div>
+    <div class="strip">
+      <div><p class="eyebrow">Stereo demo / 96 BPM</p><p id="status" role="status">Ready · Tape on</p></div>
+      <div class="buttons">
+        <button id="play" type="button">Play demo</button>
+        <button id="bypass" type="button" aria-pressed="false">Bypass</button>
+      </div>
+    </div>
+  </section>
+  <section class="controls" aria-label="Tape controls">
+    <label class="control"><span>Drive <output for="drive">34%</output></span><input id="drive" type="range" min="0" max="100" value="34"><small>Soft saturation</small></label>
+    <label class="control"><span>Wow <output for="wow">29%</output></span><input id="wow" type="range" min="0" max="100" value="29"><small>Slow pitch drift</small></label>
+    <label class="control"><span>Flutter <output for="flutter">15%</output></span><input id="flutter" type="range" min="0" max="100" value="15"><small>Fast pitch movement</small></label>
+    <label class="control"><span>Mix <output for="mix">72%</output></span><input id="mix" type="range" min="0" max="100" value="72"><small>Dry to tape</small></label>
+  </section>
+  <p class="footer">Browser demo only. No mic or connected instrument needed.</p>
+</main>
+<script type="module" src="tape.js"></script>
+</body>
+</html>
