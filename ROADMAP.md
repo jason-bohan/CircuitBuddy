@@ -26,6 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
+| Tape FX browser instrument | 🚧 Pacdot (2026-12-13 12:48), `task/pacdot-tape-fx`. Files: `web/tape.html`, `web/tape.css`, `web/tape.js`, `web/tape-dsp.js`, `web/tape-worklet.js`, `tests/tape-fx.mjs`. Standalone browser playback; no routing, archives or firmware changes. |
 | Rhythm Sample and Note encoder baseline | ✅ Pacdot (2026-12-13). [Eight-knob module audit](docs/RHYTHM_KNOB_AUDIT.md) measures Sample and held/unheld Note gestures in the native simulator. First WTS bridge fix remains open. |
 | Parameter locks roadmap and sound scope | ✅ Pacdot (2026-12-13). [Knob coverage and parameter locks](docs/PARAMETER_LOCKS.md) separates base sound edits, per-hit locks, and shared effect automation. Implementation remains open. |
 | Take undo: sequencer core and simulator | ✅ Pacdot (2026-12-13). [Regression](tests/take-undo.mjs) restores one lane's notes, gates, length and automation after a fixed Overdub or growing Replace. Transport must be stopped; live UI and hardware behavior remain open. |
