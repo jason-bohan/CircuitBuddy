@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "mixer-levels.h"
+#include "output-meter.h"
 #include "fastmath.h"
 #include "shapes.h"
 #define CB_FRAMES 32768u
@@ -150,5 +151,6 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12) {
         lr[2*i]=(int32_t)((left>1?1:left< -1?-1:left)*gain);
         lr[2*i+1]=(int32_t)((right>1?1:right< -1?-1:right)*gain);
     }
+    meter_capture(lr,n);
     cb_editor_cursor=play_edit?(unsigned)edit_pos*CB_MARK_MAX/edit_frames:CB_MARK_MAX;
 }

@@ -1525,6 +1525,7 @@ static unsigned panel_full_clears;
 #endif
 #include "formant-panel.h"
 #include "master-mixer-panel.h"
+#include "output-meter-panel.h"
 static void cb_draw(void){
     /* Each band paints its own background. Erase the whole LCD only when
      * the bands move or disappear, or the platform invalidates the display. */
@@ -1586,11 +1587,14 @@ void app_frame(void){
     phone_playhead_step();
     last_activity=activity;
     if(phone_notice_until && (int32_t)(plat_ms()-phone_notice_until)>=0){phone_notice_until=0;app_redraw();}
+    meter_enabled=mixer_open;
     if(mixer_open){
+        unsigned meter_full=panel_last_layout!=0x4000;
         if(mixer_dirty){
             panel_master_mixer();mixer_dirty=0;
             if(phone_notice_until)cb_line(218,cb_notice,C_WHITE);
         }
+        if(panel_last_layout==0x4000)panel_output_meter(meter_full);
         cb_dirty=0;cb_phone_notes_dirty=0;cb_scan_dirty=0;cb_roll_dirty=0;cb_kit_dirty=0;
         phone_step();
         return;
