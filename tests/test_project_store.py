@@ -153,6 +153,38 @@ class RecordedAudioTest(unittest.TestCase):
         with self.assertRaisesRegex(ProjectError, "pad5"):
             load(self.folder, self.rhythm)
 
+    def test_lost_newest_take_recovers_matching_revision_and_can_resave(self):
+        save(self.folder, self.song, self.rhythm, takes={"pad3": self.take_a})
+        save(self.folder, dict(self.song, name="New"), self.rhythm, takes={"pad3": self.take_b})
+        previous = (self.folder / "song-0.json").read_bytes()
+        missing = self.folder / "audio" / (project_store.digest(self.take_b) + ".wav")
+        missing.unlink()
+        self.assertEqual(load(self.folder, self.rhythm), (self.song, 1, True))
+        self.assertEqual(load_audio(self.folder, "pad3"), self.take_a)
+
+        edited = dict(self.song, name="Recovered edit")
+        # A failed retry must not replace the only complete manifest.
+        with mock.patch.object(project_store, "publish", side_effect=OSError("card pulled")):
+            with self.assertRaisesRegex(OSError, "card pulled"):
+                save(self.folder, edited, self.rhythm, keep_audio=["pad3"])
+        self.assertEqual(load(self.folder, self.rhythm), (self.song, 1, True))
+        self.assertEqual(save(self.folder, edited, self.rhythm, keep_audio=["pad3"]), 3)
+        self.assertEqual((self.folder / "song-0.json").read_bytes(), previous)
+        self.assertEqual(load(self.folder, self.rhythm), (edited, 3, False))
+        self.assertEqual(load_audio(self.folder, "pad3"), self.take_a)
+
+    def test_missing_audio_does_not_recover_from_a_different_rhythm_project(self):
+        save(self.folder, self.song, self.rhythm, takes={"pad3": self.take_a})
+        other = dict(self.rhythm, slot=5)
+        save(self.folder, self.song, other, takes={"pad3": self.take_b})
+        (self.folder / "audio" / (project_store.digest(self.take_b) + ".wav")).write_bytes(b"other")
+        with self.assertRaisesRegex(ProjectError, "pad3"):
+            load(self.folder, other)
+        with self.assertRaisesRegex(ProjectError, "matching Rhythm"):
+            load(self.folder, self.rhythm)
+        with self.assertRaisesRegex(ProjectError, "pad3"):
+            load_audio(self.folder, "pad3")
+
     def test_keep_audio_must_exist(self):
         save(self.folder, self.song, self.rhythm, takes={"pad3": self.take_a})
         with self.assertRaisesRegex(ProjectError, "pad9"):
