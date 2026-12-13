@@ -46,7 +46,7 @@ class FormantPanel(unittest.TestCase):
             silhouette = (66, 52, 229, 123)  # main sculpture, not title or signature
             controls = (0, 153, 240, 206)
             ruler = (8, 123, 232, 152)
-            self.assertGreaterEqual(len({f.crop(silhouette).tobytes() for f in frames}), 12)
+            self.assertEqual(len({f.crop(silhouette).tobytes() for f in frames}), 16)
             for box in (controls, ruler):
                 self.assertEqual(len({f.crop(box).tobytes() for f in frames}), 1)
             kids = frames[12]

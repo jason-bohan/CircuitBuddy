@@ -80,11 +80,14 @@ void app_frame(void){
         art = (app / "formant-panel.h").read_text().split("formant_art[16][3] = {",1)[1].split("};",1)[0]
         styles = [list(map(int, row)) for row in re.findall(r'\{(\d+),(\d+),(\d+)\}', art)]
         assert len(styles) == 16
-        src = (app / "formant-panel.h").read_text().split("formant_sprites[5][10][12] = {",1)[1].split("};",1)[0]
+        src = (app / "formant-panel.h").read_text().split("formant_sprites[16][10][12] = {",1)[1].split("};",1)[0]
         rows = re.findall(r'"([.#o+M]{11})"', src)
-        assert len(rows) == 50
-        sprites = [rows[i:i+10] for i in range(0, 50, 10)]
-        (WEB / "styles.json").write_text(json.dumps({"styles":styles, "sprites":sprites})+"\n")
+        assert len(rows) == 160
+        sprites = [rows[i:i+10] for i in range(0, 160, 10)]
+        src = (app / "formant-panel.h").read_text().split("formant_cast[16][3] = {",1)[1].split("};",1)[0]
+        cast = [list(map(int, row)) for row in re.findall(r'\{(\d+),(\d+),(\d+)\}', src)]
+        assert sorted(row[0] for row in cast) == list(range(16))
+        (WEB / "styles.json").write_text(json.dumps({"styles":styles, "sprites":sprites, "cast":cast})+"\n")
 
 
 if __name__ == "__main__":

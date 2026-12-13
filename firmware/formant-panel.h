@@ -33,7 +33,7 @@ static const uint8_t formant_art[16][3] = {
 };
 /* Compact transparent sprite stencils: accent, highlight, ink, mouth.
  * The renderer exports these stencils for the browser preview as well. */
-static const char formant_sprites[5][10][12] = {
+static const char formant_sprites[16][10][12] = {
     { "...####....", "..######...", ".########..", ".#o###o##..", ".########..",
       ".###M####..", "..######...", "...####....", "..++++++...", ".++++++++.." }, /* singer */
     { ".....+.....", ".....#.....", "..#######..", ".+##o#o##+.", ".+#######+.",
@@ -43,7 +43,34 @@ static const char formant_sprites[5][10][12] = {
     { "...#####...", "..#######..", ".#########.", ".##o###o##.", ".#########.",
       ".####M####.", ".#########.", ".##.###.##.", ".#...#...#.", "..........." }, /* ghost */
     { "..#######..", ".#########.", "###########", "#++#####++#", "##o#####o##",
-      "###########", "#####M#####", "###########", ".#########.", "..+++++++.." }  /* giant */
+      "###########", "#####M#####", "###########", ".#########.", "..+++++++.." }  /* giant */,
+    { "..+.+.+....", "..#####....", ".#######...", ".#o###o#...", ".#######...",
+      ".###M###...", "..#####....", "...###.....", "..+++++....", "..#####...." },
+    { "....+......", "...###.....", "..#####....", ".#######...", ".#o###o#...",
+      ".#######...", ".###M###...", "..#####....", "...###.....", "..##.##...." },
+    { "....+++....", "...#####...", "..#######..", ".#########.", ".##o###o##.",
+      ".#########.", ".####M####.", "..#######..", "..###+###..", ".+++++++++." },
+    { "....##.....", "...####....", "..######...", "..++++++...", "..######...",
+      "...####....", "....##.....", "..##+###...", "....##.....", "..######..." },
+    { "..+...+....", "...+++.....", "..#####....", "..#####....", ".#o###o#...",
+      ".###M###...", "..#####....", "...###.....", "..+###+....", ".+#####+..." },
+    { "........+..", "......###..", "...+####...", "..#####....", ".#####.....",
+      ".####......", ".###.......", "..##.......", "...+.......", "..+........" },
+    { ".#########.", "###########", "##o#####o##", "###########", "#####M#####",
+      "###########", ".+++++++++.", "..###.###..", "..###.###..", ".####.####." },
+    { ".....++++..", "...+++..++.", "..++.....++", ".++..###..+", "++..##+##..",
+      "+.##...##..", "..##.....+.", ".##.....++.", "..###.++...", "...+++....." },
+    { "...#####...", "..#######..", ".##+###+##.", "###########", "#####M#####",
+      ".##.....##.", "..#######..", "...#####...", "...#####...", "....###...." },
+    { "......####.", "....#####..", "..######...", "######.....", "#########..",
+      "##+##+###..", "#########..", ".#######...", "..#####....", "...###....." },
+    { ".......+...", ".......#...", "......##...", "....##+....", "...##+.....",
+      "..##+......", "..##.......", "+##........", "#o#........", "###........" }
+};
+/* One lead actor, stage treatment and blocking per preset. */
+static const uint8_t formant_cast[16][3] = {
+    {5,0,0},{6,0,1},{7,1,0},{8,2,0},{9,2,1},{10,3,0},{11,4,0},{12,3,1},
+    {2,4,1},{1,5,0},{13,4,2},{14,5,1},{0,6,0},{3,7,0},{15,8,0},{4,5,2}
 };
 static void formant_icon(unsigned icon,int x,int y,int size,unsigned morph,uint16_t color){
     for(int row=0;row<10;row++)for(int col=0;col<11;col++){
@@ -73,25 +100,60 @@ static void formant_character(unsigned preset,unsigned morph){
         }
         return;
     }
-    unsigned icon=preset==8?2:preset==9?1:preset==13?3:4;
-    uint16_t hue=preset==13?P_LILAC:preset==8?P_MINT:RGB(240,200,120);
-    int x=79,y=4;
-    if(preset==13){x+=((int)morph-64)/5;y=9;}
-    for(int i=0;i<5;i++){
-        int reach=(i+1)*5,yy=21+i*8;
-        cv_rect(14,yy,reach,1,panel_mix(P_STAGE,hue,17+i*7));
-        cv_rect(210-reach,yy,reach,1,panel_mix(P_STAGE,hue,17+i*7));
+    unsigned icon=formant_cast[preset][0],layout=formant_cast[preset][1],detail=formant_cast[preset][2];
+    static const uint16_t accent[]={P_LILAC,P_SKY,RGB(240,200,120),P_MINT};
+    uint16_t hue=accent[formant_art[preset][1]],shade=panel_mix(P_STAGE,hue,39);
+    int x=79,y=4,size=6,move=((int)morph-64)/5;
+    if(layout==0){
+        for(int i=0;i<3;i++){
+            int highlighted=i==(int)(morph*3/128),scale=highlighted?5:4;
+            formant_icon(icon,30+62*i+(5-scale)*5,highlighted?9:21,scale,morph,
+                         panel_mix(P_STAGE,hue,highlighted?100:65));
+            cv_rect(42+62*i,62,30,detail?3:1,highlighted?hue:shade);
+        }
+        return;
     }
-    if(preset==13){
+    if(layout==1 || layout==2){
+        for(int i=0;i<5;i++){
+            int w=layout==1 ? 164-26*i : 40+26*i;
+            int left=(224-w)/2,yy=12+i*11;
+            cv_rect(left,yy,w,1,shade);
+        }
+        if(detail){cv_rect(55,15,3,3,P_TEXT);cv_rect(169,21,3,3,P_TEXT);}
+    }else if(layout==3){
+        for(int i=0;i<6;i++){
+            int yy=7+i*10,cx=43+23*i;
+            cv_rect(detail?220-cx-18:cx,yy,18+i,2,shade);
+        }
+        x+=detail?-move:move;
+    }else if(layout==4){
+        for(int i=0;i<8;i++){
+            int h=4+(morph+11*i+7*detail)%35;
+            cv_rect(13+5*i,61-h,3,h,shade);
+            cv_rect(209-5*i,61-h/2,3,h/2,hue);
+        }
+    }else if(layout==5){
+        for(int i=0;i<4;i++){
+            cv_rect(17,11+13*i,49,1,shade);cv_rect(158,11+13*i,49,1,shade);
+            cv_rect(17+(morph*45+63)/127,10+13*i,4,3,hue);
+            cv_rect(203-(morph*45+63)/127,10+13*i,4,3,hue);
+        }
+        if(detail==2){x=73;y=2;size=7;}
+    }else if(layout==7){
+        x+=move;y=9;
         cv_rect(x-23,y+25,13,2,panel_mix(P_STAGE,hue,49));
         cv_rect(x-14,y+37,8,1,panel_mix(P_STAGE,hue,35));
         cv_rect(x+73,y+9,3,3,P_TEXT);
-    }else{
-        int fill=8+(57*morph+63)/127;
-        cv_rect(22,66,65,1,P_RULE);cv_rect(137,66,65,1,P_RULE);
-        cv_rect(87-fill,64,fill,2,hue);cv_rect(137,64,fill,2,hue);
+        cv_rect(41,16,2,2,shade);cv_rect(179,55,2,2,shade);
+    }else if(layout==8){
+        for(int i=0;i<6;i++){
+            int yy=15+8*i;
+            cv_rect(19,yy,186,1,shade);
+            cv_rect(22+(173*morph+63)/127,yy-1,3,3,hue);
+        }
+        x+=move;
     }
-    formant_icon(icon,x,y,6,morph,hue);
+    formant_icon(icon,x,y,size,morph,hue);
 }
 
 static void formant_stage(unsigned preset,unsigned morph){
@@ -108,7 +170,7 @@ static void formant_stage(unsigned preset,unsigned morph){
     panel_stage(102);
     cv_line(16,71,201,71,P_GRID);
     for(int x=20;x<=204;x+=23)cv_rect(x,70,1,3,P_RULE);
-    unsigned character=preset==8 || preset==9 || preset==12 || preset==13 || preset==15;
+    unsigned character=preset<16;
     if(character)formant_character(preset,morph);
     else {
         for(int i=0;i<=16;i++){
@@ -121,14 +183,6 @@ static void formant_stage(unsigned preset,unsigned morph){
                 formant_section(x+2,y,w-5,h-5,P_RULE,P_DIM,P_TEXT);
                 formant_section(x+5,y,w-8,h-7,P_STAGE,P_STAGE,P_DIM);
             }
-        }
-    }
-    if(preset<16 && !character){
-        static const uint16_t accent[]={P_LILAC,P_SKY,RGB(240,200,120),P_MINT};
-        unsigned family=formant_art[preset][1],signature=formant_art[preset][2];
-        for(unsigned i=0;i<8;i++){
-            int h=3+4*((signature>>i)&1)+(family==1 ? 2*(i&1) : 0);
-            cv_rect(16+5*i,16-h,family==3?1:3,h,accent[family]);
         }
     }
     const char *vowels[]={"A","E","I","O","U"};
