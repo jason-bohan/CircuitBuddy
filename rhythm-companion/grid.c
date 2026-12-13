@@ -67,15 +67,18 @@ void init(uint8_t *leds) {
     for (unsigned i=0;i<sizeof(struct grid);i++) ((volatile uint8_t *)GRID)[i]=0;
     MAILBOX[0]=0;
     mc_clear(leds);
-    /* The SDK's mc_led_table() as 24 word stores: same 96 bytes, ~250 bytes less code,
-     * which pays for the synth-slot keyboard. tests/test_rhythm_grid_native.py checks the pads. */
-    {uint32_t *w=(uint32_t *)GRID->pad_led;
-        w[0]=0x18272625u;w[1]=0x65641a19u;w[2]=0x59586766u;w[3]=0x9f9e9d9cu;
-        w[4]=0xcbca9190u;w[5]=0xcfcecdccu;w[6]=0x5a101f1eu;w[7]=0x5e5d5c5bu;
-        w[8]=0x5251505fu;w[9]=0x95949392u;w[10]=0x89889796u;w[11]=0xc5c4c38au;
-        w[12]=0x53161514u;w[13]=0x57565554u;w[14]=0x4b4a4948u;w[15]=0x8e8d8c8bu;
-        w[16]=0x8281808fu;w[17]=0xbbbab983u;w[18]=0x4c0c0b0au;w[19]=0x404f4e4du;
-        w[20]=0x44434241u;w[21]=0x87868584u;w[22]=0x7b7a7978u;w[23]=0xb1b0bf7cu;}
+    /* The module loader accepts position-independent .text only. Keep the SDK
+     * pad map in a PC-relative literal table rather than unrolling 24 stores. */
+    const uint32_t *map;
+    __asm__("adr %0, 1f\n b 2f\n .balign 4\n 1:\n"
+            ".word 0x18272625,0x65641a19,0x59586766,0x9f9e9d9c\n"
+            ".word 0xcbca9190,0xcfcecdcc,0x5a101f1e,0x5e5d5c5b\n"
+            ".word 0x5251505f,0x95949392,0x89889796,0xc5c4c38a\n"
+            ".word 0x53161514,0x57565554,0x4b4a4948,0x8e8d8c8b\n"
+            ".word 0x8281808f,0xbbbab983,0x4c0c0b0a,0x404f4e4d\n"
+            ".word 0x44434241,0x87868584,0x7b7a7978,0xb1b0bf7c\n"
+            "2:" : "=r"(map));
+    for(unsigned i=0;i<24;i++)((uint32_t *)GRID->pad_led)[i]=map[i];
     /* Green channel for each numbered button, in physical order. */
     volatile uint8_t *pages = GRID->page_led;
     pages[0]=45; pages[1]=32; pages[2]=111; pages[3]=98;
@@ -113,7 +116,7 @@ void init(uint8_t *leds) {
     if((TAKE->enabled==1 || TAKE->enabled==2)){GRID->engine_slot=1;GRID->synth_selected=1;GRID->base=TAKE->base;GRID->page=TAKE->page&1;}
 }
 
-static unsigned midi(unsigned msg) {
+static __attribute__((noinline)) unsigned midi(unsigned msg) {
     const volatile uint32_t *h=(const volatile uint32_t *)0x0806a570u;
     if(mc_abi()<4)return 0;
     uint32_t fn=h[7];if(!(fn&1)||fn<0x08000001u||fn>=0x08080000u)return 0;
@@ -269,7 +272,7 @@ static void put_note(volatile struct mc_pw_ent *e,unsigned s,struct clip_note n)
     v[0]=n.pitch+12;v[1]=1;v[2]=n.velocity;v[3]=7;v[4]&=0xc1;
     e->neu[16+s][2]=n.gate;
 }
-static uint8_t limit(int v,int lo,int hi){return v<lo?lo:v>hi?hi:v;}
+static __attribute__((noinline)) uint8_t limit(int v,int lo,int hi){return v<lo?lo:v>hi?hi:v;}
 
 static unsigned in_loop(unsigned t,unsigned s) {
     return ((s-GRID->start[t])&31u)<=((GRID->end[t]-GRID->start[t])&31u);
@@ -611,14 +614,17 @@ void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
             return;
         }
     }
-    /* Buddy Grid owns the encoder and receives a signed move, rather than the
-     * stock panel's absolute CC. A held number or hit keeps its edit gesture. */
-    if(kind==5 && index==0 && value && GRID->engine_slot>=2 && !GRID->edit && !GRID->layout_edit && !GRID->engine_held){
-        midi(0x60afu|(limit(64+(int16_t)value,1,127)<<16));
-    }
-    if(kind==5 && index==1 && value && !GRID->layout_edit){
+    /* A plain turn belongs to its slot in Mixer. Retain the existing Tune and
+     * Start event numbers so older bridges still handle engine edits. Explicit
+     * held-step and held-number gestures remain with their editors. */
+    if(kind==5 && value && index<8 && !GRID->layout_edit && !GRID->engine_held){
         unsigned p=0;while(p<32 && !GRID->held[p].active)p++;
-        if(p==32)midi(0x6fafu|(limit(64+(int16_t)value,1,127)<<16));
+        unsigned tune=index==0 && GRID->engine_slot>=2 && !GRID->edit;
+        if(p==32 || tune){
+            unsigned control=tune?96:index==1?111:80+index;
+            midi(0xafu|(control<<8)|(limit(64+(int16_t)value,1,127)<<16));
+            if(p==32)return;
+        }
     }
     if(kind==2 && value && index<8 && !GRID->layout_edit && (!GRID->edit || GRID->sample_down) && mc_abi()>=4){
         if(GRID->capture || GRID->drum_arm)return;

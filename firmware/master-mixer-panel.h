@@ -38,7 +38,7 @@ static void panel_master_mixer(void){
     }
     for(unsigned i=0;i<8;i++){
         unsigned type=cb_rack[3*i],active=i==mixer_selected;
-        unsigned stamp=(mixer_ink[i]<<16)|(type<<8)|(active<<7)|mixer_level[i];
+        unsigned stamp=(mixer_ink[i]<<16)|(mixer_fader(i)<<13)|(type<<8)|(active<<7)|mixer_level[i];
         if(!full && previous_strip[i]==stamp)continue;
         previous_strip[i]=stamp;
         uint16_t color=mixer_palette[mixer_ink[i]];

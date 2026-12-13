@@ -57,7 +57,7 @@ export function rhythmKit(access,fm,report,onBinding=()=>{}){
       channels=device.channels;pack=id;rows=list;
       // Native session: eight sample slots, then per-track macro records (41 bytes each).
       tracks=Array.from({length:8},(_,i)=>({slot:image[0x28cec+i],
-        tune:image[0x28d20+41*i]&127,start:image[0x28d21+41*i]&127,length:image[0x28d22+41*i]&127}));
+        volume:image[0x28d30+41*i]&127,tune:image[0x28d20+41*i]&127,start:image[0x28d21+41*i]&127,length:image[0x28d22+41*i]&127}));
       projectName=String.fromCharCode(...image.slice(16,48)).split("\0",1)[0].trimEnd().replace(/[^ -~]/g,"?");
       binding={pack:id,project};onBinding();localStorage.setItem(bindingKey,JSON.stringify(binding));
       bindingInProgress=false;
@@ -307,6 +307,12 @@ export function rhythmKit(access,fm,report,onBinding=()=>{}){
       {pack:binding.pack,channel:channels[7],preset:tracks[7].slot<16?tracks[7].slot:127,morph:tracks[7].tune,attack:tracks[7].start}:null,
     sampleRefs:()=>tracks.map(t=>t.slot),sampleList:()=>rows.slice(),sendKitHit,
     resetKitPort(){polyPort=null;},showKit(ch,mask=0,refs,layout){heldMask=mask;kitMap(ch,refs,layout);},
+    mixerChannelsReady(){return !!binding && channels.length===8 && channels.every(c=>c<16) && new Set(channels).size===8;},
+    trimNative(first,end,percent){
+      const port=output();
+      if(!port || !binding || !this.mixerChannelsReady())return;
+      for(let i=first;i<end;i++)port.send([176+channels[i],29,Math.round(tracks[i].volume*percent/100)]);
+    },
     drumNote(track,velocity,ref){const port=output(),ch=channels[track];if(!port||ch==null||ch>15)return;
       const previous=tracks[track]?.slot,flip=velocity && ref!=null && previous!=null && previous!==ref;
       if(flip)port.send([176+ch,8,ref]);

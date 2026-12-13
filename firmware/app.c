@@ -293,7 +293,11 @@ int app_sysex(const uint8_t *p,uint32_t n){
     if(p[3]==67 && n==6 && p[4]>=2 && p[4]<8 && p[5]>=1 && p[5]<=(formant_available?8:7)){
         cb_slot_number=p[4];cb_slot_kind=p[5];cb_enter(CB_SLOT);return 1;
     }
-    if(p[3]==65 && n==6 && p[4]<2 && p[5]<=8){wts_focus=0;cb_select_take(TRACK_LOCAL);cb_slot_number=p[4];cb_slot_kind=p[5];return 1;}
+    if(p[3]==65 && n==6 && p[4]<2 && p[5]<=8){
+        wts_focus=0;cb_select_take(TRACK_LOCAL);cb_slot_number=p[4];cb_slot_kind=p[5];
+        if(p[4]==1 && p[5]==2 && (cb_page!=CB_SYNTH || cb_sample_mode!=CB_VOICE_SYNTH))cb_enter(CB_SYNTH);
+        return 1;
+    }
     if(p[3]==65 && n==6 && p[4]>=2 && p[4]<8 && p[5]<=8){
         wts_focus=p[5]==2?p[4]-1u:0;
         cb_select_take(p[5]==3?p[4]-2u:TRACK_LOCAL);
@@ -636,6 +640,70 @@ static void cb_update_panel_leds(void){
     old_modes=modes;old_keys=cb_held;old_playing=cb_led_transport;old_record=record;
     cb_panel_leds(modes,cb_held,cb_led_transport,record);
 }
+static void cb_poll_inputs(void){
+    if(plat_usb_lost()){
+        cb_led_transport=0;
+        mixer_remote_mask=0;mixer_dirty=1;
+        cb_split_keyboard=0;
+        usb_logical=usb_header=usb_view.hello=0;
+        bass_release(2);chord_release(2);fm_release(2);organ_silence(2);bass_clock_seen=0;
+        for(unsigned i=0;i<6;i++)memset(&track_wts[i],0,sizeof track_wts[i]);
+        for(unsigned pitch=0;pitch<75;pitch++)cb_seq_velocity[pitch]=cb_slot_voices[pitch]=0;
+    }
+    uint32_t packet;
+    for(unsigned i=0;i<32 && plat_midi_in(&packet,0);i++){
+        if(phone_request(packet,plat_midi_in_from()))continue;
+        unsigned status=(packet>>8)&255,note=(packet>>16)&127,velocity=(packet>>24)&127;
+        if(status==0xbc && note==123){bass_release(2);chord_release(2);fm_release(2);organ_silence(2);continue;}
+        if(status>=248){cb_led_realtime(status);bass_clock(status);continue;}
+        if(((status&15)>=8 && (status&15)<=12) || (status&15)==15){
+            if(((status&240)==144 || (status&240)==128) && note>=29 && note<=103){
+                unsigned slot=(status&15)==15?5:(status&15)-8;
+                if(track_kind[slot]==7)organ_key(slot,note,(status&240)==144?velocity:0,2);
+                else if(track_kind[slot]==6)fm_note(slot,note,(status&240)==144?velocity:0,2);
+                else if(cb_rack_revision && cb_rack[(slot+2)*3]==5)chord_note(slot,note,(status&240)==144?velocity:0,2);
+                else bass_note(slot,note,(status&240)==144?velocity:0,2);
+                continue;
+            }
+        }
+        if(status==0xbe && (note==22||note==93||note==74)){
+            if(note==22){track_wts_patch[0].scan=velocity;cb_scan_dirty=1;}
+            if(note==93)track_wts_patch[0].chorus=cb_bound(velocity,3);
+            if(note==74)track_wts_patch[0].tone=velocity;
+            if(cb_page==CB_FX)cb_dirty=1;
+            continue;
+        }
+        if(status==0x9d && velocity && !cb_record && cb_take_count){cb_trigger_take(note);continue;}
+        if(status==0xad){cb_roll_event(note,velocity);continue;}
+        unsigned channel=status&15,kind=status&240;
+        if(note>=29 && note<=103 && (channel==14 || (channel>=2 && channel<=7 && track_kind[channel-2]==2))){
+            unsigned lane=channel==14?0:channel-1;
+            if(kind==160){wts_next_pitch[lane]=note;wts_next_scan[lane]=velocity+1;continue;}
+            if(kind==144 && velocity){
+                wts_hit_scan[lane][note-29]=wts_next_pitch[lane]==note?wts_next_scan[lane]:0;
+                wts_next_pitch[lane]=0;
+            }
+        }
+        if(channel>=2 && channel<=7 && (kind==144 || kind==128) && note>=29 && note<=103){
+            if(track_kind[channel-2]==3){
+                if(kind==144 && velocity && !(track_capture && track_focus==channel-2))track_trigger(channel-2,note,velocity);
+                continue;
+            }
+            track_wts[channel-2].voices[note-29].velocity=kind==144?velocity:0;
+            unsigned bit=1u<<channel;
+            if(kind==144 && velocity)cb_slot_voices[note-29]|=bit;else cb_slot_voices[note-29]&=~bit;
+            continue;
+        }
+        if((status==0x9e||status==0x8e) && note>=29 && note<=103)
+            cb_seq_velocity[note-29]=status==0x9e?velocity:0;
+        else if(status==0xbe && (note==120||note==123))
+            for(unsigned p=0;p<75;p++)cb_seq_velocity[p]=0;
+        if(kind==176 && note==22){
+            if(cb_organ_view(cb_page))cb_edit_organ(organ_registration[organ_slot],velocity);
+            else cb_set_scan(velocity);
+        }
+    }
+}
 static void cb_input(void){
     static uint32_t previous;
     uint32_t buttons=plat_buttons(),push=buttons & ~previous; previous=buttons;
@@ -701,7 +769,7 @@ static void cb_input(void){
     }
     if(!(buttons&pair))transport_used=0;
     transport_scope=scope?(buttons&pair):0;
-    if(mixer_open)return;
+    if(mixer_open){cb_poll_inputs();return;}
     static unsigned host_press,host_switched;
     static uint32_t host_since;
     if(buttons==(1u<<B_ENV)){
@@ -793,67 +861,7 @@ static void cb_input(void){
         uint8_t audition[]={0xf0,125,67,66,55,cb_drum_track,cb_drum_slot,cb_ids[cb_sel-cb_list_base],0xf7};
         plat_sysex_send(audition,sizeof audition);
     }
-    if(plat_usb_lost()){
-        cb_led_transport=0;
-        cb_split_keyboard=0;
-        usb_logical=usb_header=usb_view.hello=0;
-        bass_release(2);chord_release(2);fm_release(2);organ_silence(2);bass_clock_seen=0;
-        for(unsigned i=0;i<6;i++)memset(&track_wts[i],0,sizeof track_wts[i]);
-        for(unsigned pitch=0;pitch<75;pitch++)cb_seq_velocity[pitch]=cb_slot_voices[pitch]=0;
-    }
-    uint32_t packet;
-    for(unsigned i=0;i<32 && plat_midi_in(&packet,0);i++){
-        if(phone_request(packet,plat_midi_in_from()))continue;
-        unsigned status=(packet>>8)&255,note=(packet>>16)&127,velocity=(packet>>24)&127;
-        if(status==0xbc && note==123){bass_release(2);chord_release(2);fm_release(2);organ_silence(2);continue;}
-        if(status>=248){cb_led_realtime(status);bass_clock(status);continue;}
-        if(((status&15)>=8 && (status&15)<=12) || (status&15)==15){
-            if(((status&240)==144 || (status&240)==128) && note>=29 && note<=103){
-                unsigned slot=(status&15)==15?5:(status&15)-8;
-                if(track_kind[slot]==7)organ_key(slot,note,(status&240)==144?velocity:0,2);
-                else if(track_kind[slot]==6)fm_note(slot,note,(status&240)==144?velocity:0,2);
-                else if(cb_rack_revision && cb_rack[(slot+2)*3]==5)chord_note(slot,note,(status&240)==144?velocity:0,2);
-                else bass_note(slot,note,(status&240)==144?velocity:0,2);
-                continue;
-            }
-        }
-        if(status==0xbe && (note==22||note==93||note==74)){
-            if(note==22){track_wts_patch[0].scan=velocity;cb_scan_dirty=1;}
-            if(note==93)track_wts_patch[0].chorus=cb_bound(velocity,3);
-            if(note==74)track_wts_patch[0].tone=velocity;
-            if(cb_page==CB_FX)cb_dirty=1;
-            continue;
-        }
-        if(status==0x9d && velocity && !cb_record && cb_take_count){cb_trigger_take(note);continue;}
-        if(status==0xad){cb_roll_event(note,velocity);continue;}
-        unsigned channel=status&15,kind=status&240;
-        if(note>=29 && note<=103 && (channel==14 || (channel>=2 && channel<=7 && track_kind[channel-2]==2))){
-            unsigned lane=channel==14?0:channel-1;
-            if(kind==160){wts_next_pitch[lane]=note;wts_next_scan[lane]=velocity+1;continue;}
-            if(kind==144 && velocity){
-                wts_hit_scan[lane][note-29]=wts_next_pitch[lane]==note?wts_next_scan[lane]:0;
-                wts_next_pitch[lane]=0;
-            }
-        }
-        if(channel>=2 && channel<=7 && (kind==144 || kind==128) && note>=29 && note<=103){
-            if(track_kind[channel-2]==3){
-                if(kind==144 && velocity && !(track_capture && track_focus==channel-2))track_trigger(channel-2,note,velocity);
-                continue;
-            }
-            track_wts[channel-2].voices[note-29].velocity=kind==144?velocity:0;
-            unsigned bit=1u<<channel;
-            if(kind==144 && velocity)cb_slot_voices[note-29]|=bit;else cb_slot_voices[note-29]&=~bit;
-            continue;
-        }
-        if((status==0x9e||status==0x8e) && note>=29 && note<=103)
-            cb_seq_velocity[note-29]=status==0x9e?velocity:0;
-        else if(status==0xbe && (note==120||note==123))
-            for(unsigned p=0;p<75;p++)cb_seq_velocity[p]=0;
-        if(kind==176 && note==22){
-            if(cb_organ_view(cb_page))cb_edit_organ(organ_registration[organ_slot],velocity);
-            else cb_set_scan(velocity);
-        }
-    }
+    cb_poll_inputs();
     if((cb_page==CB_ROLL || cb_page==CB_KIT) && k1)cb_gesture(k1>0?5:4);
     if((cb_page==CB_SYNTH || cb_page==CB_ROLL) && !cb_bass_view(cb_page) && !cb_chord_view(cb_page) && !cb_organ_view(cb_page) && k2){
         if(cb_page==CB_ROLL && cb_live_state && cb_detail_step<16){
