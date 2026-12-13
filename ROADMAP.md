@@ -26,6 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
+| Full-screen Tape cassette | 🚧 Pacdot (2026-12-13 19:11). Branch task/pacdot-tape-play-view; `web/tape.html` and this row. Play shows the cassette; Edit owns parameters. No DSP changes. |
 | Tape half-cover and hardware controls | ✅ Pacdot (2026-12-13). [Tape FX](web/tape.html) opens its labeled half-cover toward the viewer, seats the cassette in depth, and closes flush. The faceplate carries physical-style transport and one control bank. Chromium verified all phases, audio, and reduced motion. |
 | Full Formant visual cast | ✅ Pacdot (2026-12-13). [Formant](design/system/formant/README.md) gives all 16 presets their own scenes. Artwork and shared scene data are tested separately from the unchanged synthesis and routing. |
 | Cassette deck visual redesign | ✅ Pacdot (2026-12-13). [Tape FX deck](web/tape.html) adds exposed reels, smoked window and a reduced-motion-aware cassette load on Play. Chromium verified actual audio, bypass and Stop; the DSP stays unchanged. |
