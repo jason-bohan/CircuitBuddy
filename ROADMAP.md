@@ -26,7 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
-| M3: native drum voice-allocation regression | 🚧 Pacdot (2026-12-13 16:20 UTC). Branch: `task/m3-voice-allocation`; files: `tests/test_drum_engine.py` and this row. Verify finished-slot reuse, the ninth hit, and output headroom. No file overlap with the adjacent synth/bridge work in PR #6. |
+| M3: native drum voice-allocation regression | ✅ Pacdot (2026-12-13). [Native PCM checks](tests/test_drum_engine.py) verify finished-slot reuse, oldest-tail replacement when all eight voices are busy, and saturation without wraparound. Physical clicks and DSP load remain bench. |
 | Shared synth keyboard | 🚧 Codex (2026-12-13). [PR #6](https://github.com/jason-bohan/CircuitBuddy/pull/6) owns the Rhythm keyboard, bridge octave routing, WTS panel title, linked octave control and their tests. Claude retains FM-1 MIDI hardening. Pacdot owns the merged port recovery and stale waveform fixes ([#4](https://github.com/jason-bohan/CircuitBuddy/pull/4), [#5](https://github.com/jason-bohan/CircuitBuddy/pull/5)). |
 | M1: discard a waveform read from an old Rhythm connection | ✅ Pacdot (2026-12-13). [Simulated Web MIDI](tests/bridge-reconnect.mjs): a late WAV cannot paint the FM-1 after reconnect, and an interrupted transfer does not make a fresh request wait for the old ACK. Physical USB remains bench. |
 | Product 6: bridge recovery on a partial Rhythm disconnect | ✅ Pacdot (2026-12-13). [Simulated Web MIDI](tests/bridge-reconnect.mjs): losing only the Rhythm output releases held synth pads, blocks further input until both ports return, and ignores a stale port open after reconnect. Physical USB remains bench. |
