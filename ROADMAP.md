@@ -26,6 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
+| Arrhythmia instrument candidates | 🚧 Codex (2026-12-13 11:29). Branch `codex/arrhythmia-catalog`; ROADMAP.md only. Compare the upstream catalog against the existing FM-1 engines and queue distinct Rhythm instruments. |
 | Product 7: repeatable bridge reconnect bench | ✅ Pacdot (2026-12-13). [Owner bench](docs/BENCH_BRIDGE_RECONNECT.md): matched builds, held note, single rebind, and interrupted waveform. Full suite passed on merged `715b1d3`; physical checks remain open. |
 | M3: native drum voice-allocation regression | ✅ Pacdot (2026-12-13). [Native PCM checks](tests/test_drum_engine.py) verify finished-slot reuse, oldest-tail replacement when all eight voices are busy, and saturation without wraparound. Physical clicks and DSP load remain bench. |
 | Shared synth keyboard | ✅ Codex (2026-12-13). [PR #6](https://github.com/jason-bohan/CircuitBuddy/pull/6) links Sample-view WTS and assigned synths to one split and both octave controls. FM-1 build `B82A4D86` and Rhythm module (13,372 B) are ready for the [owner bench](docs/SYNTH_PADS.md#owner-bench). Includes Pacdot's [port recovery](https://github.com/jason-bohan/CircuitBuddy/pull/4) and [stale waveform protection](https://github.com/jason-bohan/CircuitBuddy/pull/5). |
