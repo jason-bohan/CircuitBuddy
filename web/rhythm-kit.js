@@ -238,7 +238,7 @@ export function rhythmKit(access,fm,report,onBinding=()=>{}){
     try{
       const read=async()=>cropRhythmWave(await sourceWave(id,slot),start,end);
       await writePad(id,dest,"Cut "+(slot+1)+" "+start+"-"+end,read,message);
-    }catch(e){message(e.message);report(e.message);}
+    }catch(e){message(e.panelMessage??e.message);report(e.message);}
   }
   async function writePad(id,dest,stem,readWave,message){
     if(saving)throw Error("Save already in progress");
@@ -250,7 +250,13 @@ export function rhythmKit(access,fm,report,onBinding=()=>{}){
       const wav=await readWave();
       if(!stillCurrent())throw Error("Project or pad changed");
       const row=await saveRhythmTake(access,id,stem,wav);
-      let active;try{active=await settings();}catch{throw Error("Saved "+row.name+". Reconnect to assign the track.");}
+      let active;
+      try{active=await settings();}catch{
+        // Keep the filename in the bridge log, but fit the outcome into the panel reply.
+        const error=new Error("Saved "+row.name+". Reconnect to assign the track.");
+        error.panelMessage="WAV saved; pad not assigned.";
+        throw error;
+      }
       if(!stillCurrent() || active.id!==id || active.channels[dest]!==channels[dest]){
         message("WAV saved; pad changed");report("Saved "+row.name+". Pad assignment skipped after a project or device change.");return {...row,assigned:false};
       }
