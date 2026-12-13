@@ -81,7 +81,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     editorSource=undefined;
     slots.project();
   });
-  const keyboard=splitKeyboard(m=>output.send(m),m=>recorder.receiveFM(m));
+  const keyboard=splitKeyboard(m=>output.send(m),m=>recorder.receiveFM(m),data=>start({data}),report);
   const slots=engineSlots({fm:output,kit,report,lengthMode,onMode,onRack:data=>{keyboard.rack(data);output.send([...header,87,...data,247]);},
     trackProtocol:()=>trackProtocol,transport:start=>recorder.transport(start),
     readClip:(slot,rev,count)=>readPCM(input,output,rev,count,slot),
@@ -141,6 +141,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
       trackProtocol=true;return;
     }
     keyboard.octaveReport(data);
+    keyboard.acknowledged(data);
     if(slots.receiveFM(data)||recorder.receiveFM(data))return;
     if(isScan(data)){onScan(data[2]);return;}
     if(!header.every((b,i)=>data[i]===b)||data.at(-1)!==247)return;

@@ -47,7 +47,8 @@ rack.stop();
 console.log("Synth pads: split below the FM-1, octave follow, matched note off, release on leave, drum slots passed.");
 
 const out=[], captured=[];
-const keyboard=splitKeyboard(m=>out.push(m),m=>captured.push(m));
+const replayed=[];
+const keyboard=splitKeyboard(m=>out.push(m),m=>captured.push(m),m=>{replayed.push(m);keyboard.receive(m);});
 const frame=(slot,type)=>Array.from({length:8},(_,i)=>i===slot?[type,1,2]:[0,0,0]).flat();
 keyboard.rack(frame(1,2));
 assert.deepEqual(out.pop(),[240,125,67,66,102,1,247]);
@@ -73,9 +74,19 @@ for(const type of [2,4,5,6,7]){
   for(const [value,operation] of [[63,2],[65,3]]){
     assert(keyboard.receive([165,127,value]));
     assert.deepEqual(out.at(-1),[240,125,67,66,102,operation,247]);
+    keyboard.acknowledged([240,125,67,66,102,4,247]);
   }
   assert.equal(keyboard.receive([165,24,90]),false);
 }
 keyboard.rack(frame(0,1));
 assert.deepEqual(out.at(-1),[240,125,67,66,102,0,247]);
 const count=out.length;keyboard.receive([165,127,65]);assert.equal(out.length,count);
+
+keyboard.rack(frame(1,2));
+keyboard.receive([165,127,65]);
+keyboard.receive([165,24,91]);
+keyboard.receive([165,24,0]);
+assert.deepEqual(replayed,[]);
+keyboard.octaveReport([240,125,67,66,88,4,247]);
+keyboard.acknowledged([240,125,67,66,102,4,247]);
+assert.deepEqual(captured.slice(-2),[[158,53,91],[142,53,0]]);

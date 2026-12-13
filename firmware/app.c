@@ -185,6 +185,7 @@ int app_sysex(const uint8_t *p,uint32_t n){
         if(p[4]<2)cb_split_keyboard=p[4];
         else if(!cb_split_keyboard)return 1;
         cb_keyboard_octave((int)cb_octave+(p[4]==3)-(p[4]==2));
+        if(p[4]>=2){uint8_t ack[]={240,125,67,66,102,4,247};plat_sysex_send(ack,sizeof ack);}
         return 1;
     }
     if((p[3]==100 || p[3]==101) && n==5){
