@@ -58,6 +58,12 @@ await kit.follow(1,0);
 emit(ri,[250]);
 const beforeMixer=toCR.length;
 emit(ri,[175,95,1]);assert.deepEqual(toFM.at(-1),[...cb,107,1,247]);
+for(const packed of [0,27,28,63]){
+  emit(ri,[175,94,packed]);
+  assert.deepEqual(toFM.at(-1),[...cb,107,2,packed>>3,packed&7,247]);
+}
+const afterColours=toFM.length;
+emit(ri,[175,94,64]);assert.equal(toFM.length,afterColours);
 assert.equal(toCR.length,beforeMixer);
 emit(ri,[175,119,15]);
 assert.ok(!toFM.some(m=>m[4]===104 && m[5]===0),"publishing the engine must not claim slot 8");

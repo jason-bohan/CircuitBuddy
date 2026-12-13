@@ -224,6 +224,11 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     if(data.length===3 && data[0]===175 && data[1]===95 && data[2]===1){
       output.send([...header,107,1,247]);return;
     }
+    if(data.length===3 && data[0]===175 && data[1]===94){
+      const packed=data[2];
+      if(packed<64)output.send([...header,107,2,packed>>3,packed&7,247]);
+      return;
+    }
     if(formant.rhythm(data))return;
     if(keyboard.receive(data))return;
     if(data[0]===175 && data[1]===119 && data[2]>=10 && data[2]<=15)kit.receive(data);
