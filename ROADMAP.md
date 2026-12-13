@@ -26,7 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
-| Cassette deck visual redesign | 🚧 Pacdot (2026-12-13 19:00). Branch task/pacdot-tape-deck; `web/tape.html` and this row only. No DSP or bridge changes. |
+| Cassette deck visual redesign | ✅ Pacdot (2026-12-13). [Tape FX deck](web/tape.html) adds exposed reels, smoked window and a reduced-motion-aware cassette load on Play. Chromium verified actual audio, bypass and Stop; the DSP stays unchanged. |
 | Formant character-led stage | ✅ Pacdot (2026-12-13). [Formant](design/system/formant/README.md) puts five singers over A/E/I/O/U and replaces the sculpture on featured presets. Ghost floats in the browser, honors reduced motion, and follows Vowel on the FM-1 without idle redraw. |
 | Formant preset artwork | ✅ Pacdot (2026-12-13). [Formant stage](design/system/formant/README.md) changes the sculpture at fixed knobs and gives Kids Choir, Robot, Whisper, Ghost, and Giant distinct characters. Native and browser share the pose/stencil data. Audio and MIDI are unchanged. |
 | Design playground | ✅ Pacdot (2026-12-13). [Screen gallery and playable demos](design/playground/index.html) brings together FM-1, Rhythm, second screen, and visual conventions. Serve the repository root to explore it. No audio routing or hardware changed. |

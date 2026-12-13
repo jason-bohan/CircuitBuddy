@@ -4,46 +4,107 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tape FX · CircuitBuddy</title>
-<link rel="stylesheet" href="tape.css">
+<style>
+:root{color-scheme:dark;font-family:system-ui,sans-serif;background:#171814;color:#ece5d1;--ink:#221b11;--gold:#d9a643;--light:#ffe6a7;--mint:#c7e7ae}
+*{box-sizing:border-box}body{margin:0;padding:clamp(.8rem,5vw,4rem);min-height:100svh;display:grid;place-items:center;background:radial-gradient(ellipse at 50% 0%,#38352a,#151714 74%)}.wrap{width:min(100%,790px)}
+.topline{display:flex;align-items:center;justify-content:space-between;gap:.7rem;margin:0 .15rem .8rem;font:650 .7rem/1.35 ui-monospace,monospace;text-transform:uppercase;letter-spacing:.12em;color:#c9c1a9}.topline a{color:#ded3b7;text-underline-offset:.24em;letter-spacing:.04em;text-transform:none}.topline b{color:#f7dda1}
+.deck{position:relative;overflow:hidden;border:1px solid #e8b94c;border-radius:clamp(.9rem,2.7vw,1.45rem);color:var(--ink);background:repeating-linear-gradient(0deg,#5e370009 0 1px,transparent 1px 4px),linear-gradient(153deg,#e3b556 0%,#cc922d 77%,#b77d25 100%);box-shadow:0 3px 0 #81521f,0 8px 0 #49321a,0 28px 54px #0009,inset 0 1px 1px #ffe0a5a8;padding:clamp(1.25rem,5.5vw,2.75rem)}
+.screw{width:.65rem;aspect-ratio:1;border-radius:50%;position:absolute;z-index:2;background:linear-gradient(145deg,#e3ded0,#8a8474 58%,#c9bd9e);border:1px solid #8b6a40;box-shadow:0 1px 1px #0006,inset 0 1px #fffffa80}.screw::after{content:"";position:absolute;inset:46% 13%;background:#504d45;transform:rotate(var(--angle,25deg))}.screw:nth-of-type(1){top:.53rem;left:.53rem}.screw:nth-of-type(2){top:.53rem;right:.53rem;--angle:-32deg}.screw:nth-of-type(3){bottom:.53rem;left:.53rem;--angle:-47deg}.screw:nth-of-type(4){bottom:.53rem;right:.53rem;--angle:82deg}
+h1,h2,p{margin:0}.mono{font:650 .68rem/1.35 ui-monospace,monospace;letter-spacing:.12em;text-transform:uppercase}.nameplate{display:flex;justify-content:space-between;align-items:flex-end;gap:1rem;margin-bottom:clamp(.85rem,2.5vw,1.45rem)}h1{font-size:clamp(2.7rem,8.8vw,5.75rem);font-weight:840;letter-spacing:-.089em;line-height:.78;margin:.08em 0 0}h1 span{font:.38em/1 ui-monospace,monospace;letter-spacing:-.1em;vertical-align:top;margin-left:.15em;color:#342310}.nameplate .mono{color:#432d15}.serial{text-align:right;border-left:1px solid #6b4a25;padding-left:.8rem;white-space:nowrap}.serial strong{display:block;font:750 .93rem/1.2 ui-monospace,monospace;letter-spacing:0}
+.transport{border:1px solid #261a11;border-bottom-color:#eabc5b;border-radius:12px;overflow:hidden;background:#282323;color:#fff2d4;box-shadow:0 2px 0 #0009,0 7px 15px #502d1759}.machine{position:relative;border-bottom:1px solid #060606;background:linear-gradient(171deg,#54514b,#302d2c 32%,#242426 66%,#312e2c);padding:.45rem clamp(.4rem,1.8vw,1rem) 0;isolation:isolate}.machine::after{content:"";position:absolute;z-index:2;pointer-events:none;inset:0;background:linear-gradient(119deg,transparent 27%,#e8e4cf13 28% 29%,#e8e4cf06 29% 54%,transparent 55%);border:1px solid #fff1}.machine svg{width:100%;height:auto;display:block;overflow:visible;max-height:250px}.reel{animation:spin 3.8s linear infinite;animation-play-state:paused;transform-origin:0 0}.reel.right{animation-duration:4.4s}.deck[data-playing=true] .reel{animation-play-state:running}@keyframes spin{to{transform:rotate(360deg)}}
+.strip{display:flex;justify-content:space-between;align-items:center;gap:.9rem;padding:.75rem clamp(.75rem,2vw,1.15rem);border-top:1px solid #86705142;background:linear-gradient(#383430,#282521)}.readout{display:flex;align-items:center;gap:.72rem;min-width:0}.lamp{display:block;width:.68rem;aspect-ratio:1;flex:none;border-radius:50%;background:#631c19;border:1px solid #100b0a;box-shadow:inset 0 1px 3px #000a,0 1px 0 #b18f5b59}.deck[data-playing=true] .lamp{background:#ff7c46;box-shadow:0 0 13px #ff5d35aa,inset 0 1px #ffd5a5}.readout .mono{color:#d5c0a0;letter-spacing:.09em}#status{font:700 .83rem/1.3 system-ui,sans-serif;margin:.16rem 0 0;color:#faeac7}.buttons{display:flex;align-items:center;gap:.45rem;flex:none}.buttons button{position:relative;min-height:2.6rem;display:inline-flex;justify-content:center;align-items:center;gap:.4rem;padding:.48rem .77rem;border:1px solid #191713;border-radius:5px;background:linear-gradient(#ded6c0,#b4a88b);color:#1d1a15;box-shadow:0 3px 0 #100e0c,inset 0 1px #fff9;cursor:pointer;font:750 .8rem/1 system-ui,sans-serif;white-space:nowrap}.buttons button::before{content:"";background:currentColor;display:block;flex:none;width:.62rem;height:.65rem}.buttons #play::before{clip-path:polygon(0 0,100% 50%,0 100%)}.deck[data-playing=true] #play::before{clip-path:none;width:.58rem;height:.58rem}.buttons #bypass{background:linear-gradient(#666457,#4a4940);color:#fff0ca}.buttons #bypass::before{height:.49rem;width:.49rem;background:#c6ab72;border:1px solid #1e1a12;border-radius:50%;box-shadow:inset 0 1px #0006}.buttons #bypass[aria-pressed=true]{background:linear-gradient(#d4e9bb,#a9c38c);color:#1c261a}.buttons #bypass[aria-pressed=true]::before{background:#49844c}.buttons button:active{transform:translateY(2px);box-shadow:0 1px 0 #100e0c,inset 0 1px #fff6}.buttons button:disabled{opacity:.7;cursor:wait}.deck:has(#bypass[aria-pressed=true]) .window-badge{fill:#c8e3aa}.deck:has(#bypass[aria-pressed=true]) .tape-line{opacity:.43}
+.controls{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px;margin-top:clamp(.9rem,3vw,1.35rem);padding:1px;border:1px solid #805a27;border-radius:9px;background:#805a27;overflow:hidden}.control{display:grid;gap:.35rem;background:linear-gradient(#e0b65e,#d4a450);padding:.65rem clamp(.5rem,1.3vw,.85rem);min-width:0}.control span{display:flex;justify-content:space-between;align-items:center;gap:.3rem;font-weight:780;font-size:.86rem}.control output{color:#3e2710;font:750 .74rem/1 ui-monospace,monospace}.control small{font-size:.68rem;color:#4a321b}.control input{display:block;width:100%;height:1.3rem;margin:0;accent-color:#231d16;cursor:pointer}.footer{margin:1.25rem .05rem 0;color:#c5b99b;font-size:.76rem;line-height:1.4}a:focus-visible{outline:2px solid var(--gold);outline-offset:3px}input:focus-visible,button:focus-visible{outline:2px solid #fbfff2;outline-offset:3px}
+@media(max-width:530px){.controls{grid-template-columns:repeat(2,minmax(0,1fr))}.strip{padding:.7rem;gap:.7rem;flex-wrap:wrap}.buttons{margin-left:auto}.serial{font-size:.59rem}.readout .mono{font-size:.59rem}}
+@media(max-width:360px){.buttons{width:100%;margin:0}.buttons button{flex:1}.serial{border:none;padding:0}}
+.cassette-load{opacity:0;pointer-events:none}
+.deck[data-playing=true] .cassette-load{animation:seat-tape .58s cubic-bezier(.23,.66,.21,1) both}
+@keyframes seat-tape{0%{opacity:0;transform:translateY(-38px)} 21%{opacity:1} 66%{opacity:1;transform:translateY(3px)} 82%{opacity:.8;transform:translateY(0)} 100%{opacity:0;transform:translateY(0)}}
+@media(prefers-reduced-motion:reduce){.reel,.deck[data-playing=true] .cassette-load{animation:none}}
+</style>
 </head>
 <body>
-<main class="deck" id="deck" data-playing="false">
-  <header>
-    <div><p class="eyebrow">CircuitBuddy / FX LAB</p><h1>Tape</h1></div>
-    <a href="./">Back to the rig</a>
-  </header>
-  <section class="transport" aria-label="Demo transport">
-    <div class="machine" aria-hidden="true">
-      <svg viewBox="0 0 440 156">
-        <defs><g id="spool">
-          <circle r="60" fill="#2b2422" stroke="currentColor" stroke-width="2"/>
-          <circle r="48" fill="none" stroke="currentColor" opacity=".34"/>
-          <circle r="19" fill="#1a1717" stroke="currentColor"/>
-          <path d="M0-47l13 24-26 0zM41 23l-27 1 13-23zM-41 23l14-22 13 23z" fill="currentColor" opacity=".84"/>
-          <circle r="5" fill="currentColor"/>
-        </g></defs>
-        <path d="M83 113Q110 143 187 143H257Q331 143 357 113" fill="none" stroke="#bd795a" stroke-width="3"/>
-        <g transform="translate(96 71)"><use class="reel" href="#spool"/></g>
-        <g transform="translate(344 71)"><use class="reel" href="#spool"/></g>
-        <rect x="200" y="132" width="40" height="18" rx="4" fill="#8c987d"/>
-      </svg>
-    </div>
-    <div class="strip">
-      <div><p class="eyebrow">Stereo demo / 96 BPM</p><p id="status" role="status">Ready · Tape on</p></div>
-      <div class="buttons">
-        <button id="play" type="button">Play demo</button>
-        <button id="bypass" type="button" aria-pressed="false">Bypass</button>
+<div class="wrap">
+  <div class="topline"><span><b>CircuitBuddy</b> / FX Lab</span><a href="./">Back to the rig ↗</a></div>
+  <main class="deck" id="deck" data-playing="false">
+    <i class="screw" aria-hidden="true"></i><i class="screw" aria-hidden="true"></i><i class="screw" aria-hidden="true"></i><i class="screw" aria-hidden="true"></i>
+    <header class="nameplate">
+      <div><p class="mono">Stereo tape processor</p><h1>Tape<span>FX</span></h1></div>
+      <p class="mono serial"><strong>CB / 01</strong>Effects bench</p>
+    </header>
+    <section class="transport" aria-label="Demo transport">
+      <div class="machine" aria-hidden="true">
+        <svg viewBox="0 0 580 240">
+          <defs>
+            <linearGradient id="plate" x2=".88" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#7b7c76"/><stop offset=".24" stop-color="#deded5"/><stop offset=".51" stop-color="#93958d"/><stop offset=".8" stop-color="#d5d7cd"/><stop offset="1" stop-color="#74766e"/></linearGradient>
+            <linearGradient id="chrome" x1=".14" x2=".88" y1="0" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#f6f2e6"/><stop offset=".19" stop-color="#a5a69f"/><stop offset=".31" stop-color="#e5e4da"/><stop offset=".53" stop-color="#7c817d"/><stop offset=".71" stop-color="#deded6"/><stop offset="1" stop-color="#949991"/></linearGradient>
+            <radialGradient id="tapePack"><stop offset=".50" stop-color="#332923"/><stop offset=".84" stop-color="#554037"/><stop offset=".92" stop-color="#3f2c26"/><stop offset=".98" stop-color="#765245"/><stop offset="1" stop-color="#171516"/></radialGradient>
+            <linearGradient id="window" x2=".8" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#151513"/><stop offset=".45" stop-color="#2d2824"/><stop offset=".78" stop-color="#181719"/><stop offset="1" stop-color="#131314"/></linearGradient>
+            <pattern id="brush" width="7" height="3" patternUnits="userSpaceOnUse"><path d="M0 1H7" stroke="#fff" stroke-opacity=".12"/><path d="M0 2H7" stroke="#000" stroke-opacity=".12"/></pattern>
+            <g id="screw-svg"><circle r="4.9" fill="#0f0f12"/><circle r="3.9" fill="url(#chrome)"/><path d="M-2.4 1.6l4.8-3.2" stroke="#343633" stroke-width="1.1"/></g>
+            <g id="wheel">
+              <circle r="69" fill="#0f1011"/><circle r="66" fill="url(#tapePack)" stroke="#201b18" stroke-width="2"/>
+              <circle r="62" fill="none" stroke="#a27559" opacity=".55"/><circle r="60" fill="none" stroke="#93694a" opacity=".38"/><circle r="57" fill="none" stroke="#bd926d" opacity=".28"/>
+              <circle r="59" fill="url(#chrome)" stroke="#363b37" stroke-width="1.3"/>
+              <circle r="57.2" fill="url(#brush)"/><circle r="55.5" fill="none" stroke="#f2eee4" opacity=".72"/><circle r="53" fill="none" stroke="#555a56" opacity=".65"/>
+              <g fill="url(#tapePack)" stroke="#54574f" stroke-width="1.3">
+                <path id="cut" d="M-21-46Q0-54 21-46L15-31Q0-35-15-31Z"/>
+                <use href="#cut" transform="rotate(72)"/><use href="#cut" transform="rotate(144)"/><use href="#cut" transform="rotate(216)"/><use href="#cut" transform="rotate(288)"/>
+              </g>
+              <circle r="23" fill="url(#chrome)" stroke="#4a514e" stroke-width="1.3"/>
+              <circle r="15" fill="#292c2a" stroke="#dfdbca" stroke-width="1.1"/>
+              <path d="M0-13l4 7 8 2-5 6 1 8L0 7l-8 3 1-8-5-6 8-2Z" fill="#a6a99c" stroke="#626762"/>
+              <circle r="4.7" fill="url(#chrome)" stroke="#242b27"/>
+              <rect x="-1.9" y="-53" width="3.8" height="6.2" rx=".8" fill="#bb753e" stroke="#463c26" stroke-width=".6"/>
+            </g>
+          </defs>
+          <path d="M33 25h514a16 16 0 0 1 16 16v143l-22 27H39l-22-27V41a16 16 0 0 1 16-16Z" fill="#0c0c0d" stroke="#706a63" stroke-width="2"/>
+          <path d="M40 31h500a15 15 0 0 1 15 15v138l-18 21H43l-18-21V46a15 15 0 0 1 15-15Z" fill="url(#plate)" stroke="#958d7d" stroke-width="1.8"/>
+          <path d="M40 31h500a15 15 0 0 1 15 15v138l-18 21H43l-18-21V46a15 15 0 0 1 15-15Z" fill="url(#brush)" opacity=".7"/>
+          <rect x="47" y="41" width="486" height="142" rx="10" fill="url(#window)" stroke="#17181a" stroke-width="2"/>
+          <rect x="51" y="45" width="478" height="134" rx="8" fill="none" stroke="#a99b89" stroke-opacity=".26"/>
+          <path d="M61 162H517" fill="none" stroke="#101011" stroke-width="17"/>
+          <path class="tape-line" d="M72 119Q84 169 122 168H458Q498 169 508 119" fill="none" stroke="#845c43" stroke-width="3.3"/>
+          <path d="M72 119Q84 169 122 168H458Q498 169 508 119" fill="none" stroke="#c9946e" opacity=".42" stroke-width=".65"/>
+          <g transform="translate(129 107)"><use class="reel" href="#wheel"/></g>
+          <g transform="translate(451 107)"><use class="reel right" href="#wheel"/></g>
+          <path d="M218 73h144v67H218Z" fill="#0a0a0a" stroke="#534941"/>
+          <rect x="222" y="77" width="136" height="59" rx="7" fill="#46312c" opacity=".65"/>
+          <path d="M229 112h122M229 116h122M229 120h122" stroke="#b17352" stroke-width="1" opacity=".5"/>
+          <text x="290" y="101" text-anchor="middle" font-family="monospace" font-size="11.6" font-weight="bold" letter-spacing="3.4" fill="#eee2bc" class="window-badge">BUDDY TAPE</text>
+          <g transform="translate(42 184)"><use href="#screw-svg"/></g><g transform="translate(538 184)"><use href="#screw-svg"/></g>
+          <g transform="translate(37 39)"><use href="#screw-svg"/></g><g transform="translate(543 39)"><use href="#screw-svg"/></g>
+          <path d="M243 183h94l-10 17h-74Z" fill="#363530" stroke="#181916"/><path d="M256 189h68M260 194h60" stroke="#beb8a5" opacity=".58"/>
+          <text x="72" y="196" fill="#292725" font-size="11" font-family="monospace" font-weight="bold" letter-spacing="2">A</text>
+          <text x="505" y="196" fill="#292725" font-size="11" font-family="monospace" font-weight="bold" text-anchor="end" letter-spacing="2">96 BPM</text>
+          <g class="cassette-load">
+            <rect x="194" y="57" width="192" height="108" rx="9" fill="#151616" opacity=".65"/>
+            <rect x="189" y="53" width="202" height="106" rx="9" fill="#baaa84" stroke="#30271c" stroke-width="2"/>
+            <rect x="198" y="62" width="184" height="77" rx="4" fill="#ded0a6" stroke="#f8edd2"/>
+            <path d="M199 79h182v15H199Z" fill="#a06339"/>
+            <text x="211" y="74" font-family="monospace" font-size="8.8" font-weight="bold" letter-spacing="1.4" fill="#36271d">CB-01 / CHROME</text>
+            <rect x="233" y="97" width="114" height="23" rx="9" fill="#272321" stroke="#999177"/>
+            <circle cx="248" cy="108.5" r="7.5" fill="url(#chrome)" stroke="#141414"/>
+            <circle cx="332" cy="108.5" r="7.5" fill="url(#chrome)" stroke="#141414"/>
+            <path d="M264 108h52" stroke="#bc8657" stroke-width="1.3"/>
+            <path d="M253 131h74l12 23h-98Z" fill="#5b4f3f" stroke="#2b2924"/>
+            <path d="M265 146h50" stroke="#bead82" opacity=".7" stroke-dasharray="2 2"/>
+          </g>
+        </svg>
       </div>
-    </div>
-  </section>
-  <section class="controls" aria-label="Tape controls">
-    <label class="control"><span>Drive <output for="drive">34%</output></span><input id="drive" type="range" min="0" max="100" value="34"><small>Soft saturation</small></label>
-    <label class="control"><span>Wow <output for="wow">29%</output></span><input id="wow" type="range" min="0" max="100" value="29"><small>Slow pitch drift</small></label>
-    <label class="control"><span>Flutter <output for="flutter">15%</output></span><input id="flutter" type="range" min="0" max="100" value="15"><small>Fast pitch movement</small></label>
-    <label class="control"><span>Mix <output for="mix">72%</output></span><input id="mix" type="range" min="0" max="100" value="72"><small>Dry to tape</small></label>
-  </section>
+      <div class="strip">
+        <div class="readout"><i class="lamp" aria-hidden="true"></i><div><p class="mono">Stereo demo</p><p id="status" role="status">Ready · Tape on</p></div></div>
+        <div class="buttons"><button id="play" type="button">Play demo</button><button id="bypass" type="button" aria-pressed="false">Bypass</button></div>
+      </div>
+    </section>
+    <section class="controls" aria-label="Tape controls">
+      <label class="control"><span>Drive <output for="drive">34%</output></span><input id="drive" type="range" min="0" max="100" value="34"><small>Soft saturation</small></label>
+      <label class="control"><span>Wow <output for="wow">29%</output></span><input id="wow" type="range" min="0" max="100" value="29"><small>Slow pitch drift</small></label>
+      <label class="control"><span>Flutter <output for="flutter">15%</output></span><input id="flutter" type="range" min="0" max="100" value="15"><small>Fast pitch movement</small></label>
+      <label class="control"><span>Mix <output for="mix">72%</output></span><input id="mix" type="range" min="0" max="100" value="72"><small>Dry to tape</small></label>
+    </section>
+  </main>
   <p class="footer">Browser demo only. No mic or connected instrument needed.</p>
-</main>
+</div>
 <script type="module" src="tape.js"></script>
 </body>
 </html>
