@@ -24,19 +24,30 @@ select{padding:.4rem;background:#202930;color:inherit;border:1px solid #53626a;b
 <label>Preset <select id="preset"></select></label>
 <label>K1 · Vowel <input id="morph" type="range" min="0" max="127" value="0"></label>
 <label>K2 · Attack <input id="attack" type="range" min="0" max="127" value="64"></label></fieldset>
-<p id="message" role="status"></p></main>
+<p id="message" role="status">Loading simulator frames…</p></main>
 <script type="module">
 const get=id=>document.getElementById(id);
 const context=get("lcd").getContext("2d");
 const base="formant-preview-assets/";
-async function image(name){
-  const bitmap=new Image();bitmap.src=base+name+".png";await bitmap.decode();return bitmap;
+async function image([name,width,height]){
+  const bitmap=new Image();
+  bitmap.src=base+name+".png";
+  await bitmap.decode();
+  if(bitmap.naturalWidth!==width || bitmap.naturalHeight!==height)throw Error("Unexpected frame dimensions");
+  return bitmap;
 }
 try {
   const response=await fetch(base+"presets.json");
   if(!response.ok)throw Error();
-  for(const [index,name] of (await response.json()).entries())get("preset").add(new Option(name,index));
-  const [screen,title,stage,vowel,attack]=await Promise.all(["screen","title","stage","vowel","attack"].map(image));
+  const names=await response.json();
+  if(!Array.isArray(names) || names.length!==16 || names.some(name=>typeof name!=="string" || !name.trim())){
+    throw Error("Invalid preset list");
+  }
+  const [screen,title,stage,vowel,attack]=await Promise.all([
+    ["screen",240,240], ["title",16*240,31], ["stage",16*224,8*102],
+    ["vowel",16*112,8*45], ["attack",16*120,8*45],
+  ].map(image));
+  for(const [index,name] of names.entries())get("preset").add(new Option(name,index));
   function tile(atlas,value,x,y,w,h){
     context.drawImage(atlas,(value%16)*w,Math.floor(value/16)*h,w,h,x,y,w,h);
   }
@@ -46,7 +57,9 @@ try {
     tile(vowel,morph,8,156,112,45);tile(attack,a,120,156,120,45);
     get("lcd").setAttribute("aria-label",get("preset").selectedOptions[0].text+", vowel "+morph+", attack "+a);
   }
+  draw();
+  get("controls").addEventListener("input",draw);
   get("controls").disabled=false;
-  get("controls").addEventListener("input",draw);draw();
+  get("message").textContent="";
 }catch{get("message").textContent="The simulator frames could not be loaded. Reload the preview to retry.";}
 </script></body></html>
