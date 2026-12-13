@@ -26,7 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
-| Cassette lift and holder choreography | 🚧 Pacdot (2026-12-13 19:30). Branch task/pacdot-tape-lift; `web/tape.html` and this row only. Tape starts on its back, lifts, seats in open holder, then closes with it. |
+| Cassette lift and holder choreography | ✅ Pacdot (2026-12-13). [Tape FX](web/tape.html) starts tape flat in the foreground, lifts and slides it into an open holder, then closes both on the same hinge. Yellow faceplate, original red TAPE FX wordmark, silver switches and Hi-Res artwork. Forward lamp follows playback; reverse stays off. Audio is unchanged. |
 | First-person cassette projection | ✅ Pacdot (2026-12-13). [Tape FX](web/tape.html) uses perspective division for a rigid, opaque cassette that enters from below the camera frame and seats straight in. Subtly curved guide lines show depth; the cassette is not warped. Desktop and mobile verified. |
 | Tape FX linear-perspective line art | ✅ Pacdot (2026-12-13). [Tape FX](web/tape.html) uses a one-point SVG drawing with exposed reel outlines. Keeps the face-on load, lower hinge, separate Edit controls, and tested audio. |
 | Full-screen Tape cassette | ✅ Pacdot (2026-12-13). [Tape FX](web/tape.html) makes the cassette the Play view and moves parameters to Edit. The bottom flap hinges out, the tape approaches face-on in depth, and audio/transport stay live while changing views. |
