@@ -112,7 +112,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 | Docs link and consistency check | ✅ OpenCode (2026-12-12): every markdown file in `docs/` (except `docs/USER_MANUAL.md` and the claimed `docs/SECOND_SCREEN.md`) plus `design/review/README.md`; every relative link, `#` heading and backticked repo path now resolves. Fixed in place: `tools/gen_font.py` → `platform/fm1-base/tools/gen_font.py` (DRUM_LOOP_EDITOR_REVIEW ×2), `bsp/docs/USB_HOST.md` → `platform/fm1-base/bsp/docs/USB_HOST.md`, `modules-reference.md` now named as the Arrhythmia SDK's `docs/dev/modules-reference.md` (LAPTOP_FREE ×2); the three absolute machine paths and the dead clipboard link in `ROADMAP-product-2026-12-12.md` marked **(missing)**; the `docs/bench/` destinations in BENCH_M1, BENCH_SESSION and LAPTOP_FREE note that the folder must be created. **Number conflicts left for the owner, not resolved:** (1) program image **183,012 B** in WORK_SPLIT vs **186,312** in PANEL_BENCH (and ROADMAP); (2) data + BSS **80,876 B** in WORK_SPLIT vs **80,284** in PANEL_BENCH; (3) current pool **300,036 used / 44,028 free** in WORK_SPLIT's default build vs **320,588 of 344,064** in ENGINE_TRACKS; (4) **"56 native/phone tests and nine JavaScript suites"** in WORK_SPLIT vs **"72 Python tests and 11 JS suites"** in ROADMAP. |
 | Test for web/display.js | ✅ OpenCode (2026-12-12): `tests/display.mjs` (new) runs under plain node with a fake `document` and passes: viewBox, 18-high header band, titles, two blue trim brackets and K1 In/K2 Out, Scan 48 on WTS, and no NaN/undefined attributes across the sample, step, engines, inserts and effects pages. |
 | Chord engine in the musician docs | ✅ OpenCode (2026-12-12): [FIRST_SONG.md](docs/FIRST_SONG.md) has §7 "Add a Chord part" (steps 15–17: assign Chord on a free track, K1 quality/K2 voicing/SEL strum, hold a key, record) and Chord on the panel map's K1/K2 and SEL rows; later steps renumbered 15→18 … 20→23. [BENCH_SESSION.md](docs/BENCH_SESSION.md) has Phase 1 row 1.8 with the CHORD_ENGINE bench checks, a matching results-sheet line, and Phase 1's total raised from 75 to 90 min. All links checked. **Note for Claude Code:** ROADMAP line 53's "step 15 / step 19" now mean step 18 / step 22. Files: `docs/FIRST_SONG.md`, `docs/BENCH_SESSION.md` only. |
-| Arrhythmia instrument candidates | 🚧 Codex (2026-12-13 11:29). Branch `codex/arrhythmia-catalog`; ROADMAP.md only. Compare the upstream catalog against the existing FM-1 engines and queue distinct Rhythm instruments. |
+| Arrhythmia instrument candidates | ✅ Codex (2026-12-13). Compared all four upstream instruments with the CircuitBuddy rack and queued the distinct sounds and alternate engines [below](#arrhythmia-instrument-candidates). |
 
 ## Where the code actually is (2026-12-12)
 
@@ -147,6 +147,19 @@ Each milestone names the exit test, not the feature. A milestone is not done bec
 - **Next.** M1, then M2 — both are one hardware session each and they unblock every claim in the manual about the sample editor.
 - **Then.** M3 polyphony measurement, because the 16-slot kit and the eight-voice budget are the same decision.
 - **Later.** M4 Bass verification, M5 one-card save, M6 companion.
+
+### Arrhythmia instrument candidates
+
+Queue these as optional **Rhythm-hosted** instruments. Formant and Rings add two sound families to the current rack. The other two offer distinct versions of instruments we already have.
+
+| Candidate | What the player gains | First playing test |
+|---|---|---|
+| Formant | A four-voice vowel synth | Hold a chord on the split keyboard and sweep between vowel sounds. |
+| Rings | Four voices of struck and plucked resonators | Play a second note while the first rings out and listen for both tails. |
+| 303 | A mono acid bass with accent and slide, alongside the existing Bass engine | Sequence one accented step and one slide, then replay them after a project reload. |
+| Four-operator FM | A deeper FM patch structure alongside CircuitBuddy's two-operator FM | Recall a distinctive preset and play a four-note chord over a drum loop. |
+
+Arrhythmia 0.3.3 selects one engine per pack and plays it on native track 8. The first integration task is to verify host compatibility on a spare pack, route the selected CircuitBuddy slot to that track, and recall its preset after restarting. Check that any track-8 sample assignment is handled explicitly before trying this on a performance pack. Multiple simultaneous Rhythm-hosted engines would need a separate host capability. [Upstream catalog and host behavior](https://github.com/llcoolkm/arrhythmia/blob/829622d26497b08e6f00737d00cb4ef913d80a11/docs/user/engines.md) and [four-operator FM guide](https://github.com/llcoolkm/arrhythmia/blob/829622d26497b08e6f00737d00cb4ef913d80a11/docs/user/synth.md).
 
 ## Blocked, or needs a device
 
