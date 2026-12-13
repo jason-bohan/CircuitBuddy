@@ -1,10 +1,12 @@
 import unittest
 import tempfile
+import subprocess
 from pathlib import Path
 
 from test_project_store import project_store as store
 
 from test_chord_engine import run, sysex
+from test_fm1_mvp import HOST
 
 
 class FormantPanel(unittest.TestCase):
@@ -23,6 +25,34 @@ class FormantPanel(unittest.TestCase):
                   "tap SEL", "wait 40", "expect_sysex F0 7D 43 42 42 03 08 F7"]
         result, _, _ = run(script)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    @unittest.skipUnless(HOST.is_file(), "build the CircuitBuddy host simulator first")
+    def test_presets_change_the_sculpture_without_moving_controls(self):
+        from PIL import Image
+        script = ["wait 100"]
+        for preset in range(16):
+            script += [sysex(104, int(preset != 0), preset, 64, 41, 0),
+                       "wait 40", f"shot shape{preset}.png"]
+        script += [sysex(104, 1, 9, 127, 41, 0), "wait 40", "shot sweep.png"]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "formant.txt"
+            path.write_text("\n".join(script) + "\n")
+            subprocess.run([str(HOST), str(path), tmp], cwd=tmp, check=True,
+                           capture_output=True)
+            def capture(name):
+                with Image.open(Path(tmp) / (name + ".png")) as im:
+                    return im.convert("RGB")
+            frames = [capture(f"shape{i}") for i in range(16)]
+            silhouette = (66, 52, 229, 123)  # main sculpture, not title or signature
+            controls = (0, 153, 240, 206)
+            ruler = (8, 123, 232, 152)
+            self.assertGreaterEqual(len({f.crop(silhouette).tobytes() for f in frames}), 12)
+            for box in (controls, ruler):
+                self.assertEqual(len({f.crop(box).tobytes() for f in frames}), 1)
+            sweep = capture("sweep")
+            self.assertNotEqual(sweep.crop(silhouette).tobytes(), frames[9].crop(silhouette).tobytes())
+            self.assertEqual(sweep.crop((120, 153, 240, 206)).tobytes(),
+                             frames[9].crop((120, 153, 240, 206)).tobytes())
 
     def test_live_updates_stay_on_page_and_release_on_exit(self):
         show = sysex(104, 0, 9, 21, 64, 1)

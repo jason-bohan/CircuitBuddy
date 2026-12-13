@@ -29,6 +29,8 @@ void app_frame(void){
     int a=plat_enc(EN_SELECT), b=plat_enc(EN_K1), c=plat_enc(EN_K2);
     preset=cb_bound(preset+a,15);morph=cb_bound(morph+b,127);attack=cb_bound(attack+c,127);
     if(first || a || b || c)panel_formant(first,preset,morph,attack,0);
+    /* The browser composes each preset from the shared neutral atlas. */
+    if(first || b || a)formant_stage(127,morph);
     first=0;
 }
 """)
@@ -69,12 +71,20 @@ void app_frame(void){
         # Sweep must leave the header, title, attack control and footer intact.
         for box in [(0,0,240,50),(120,156,240,201),(0,201,240,240)]:
             assert base.crop(box).tobytes() == frame("morph127").crop(box).tobytes()
-        # A SELECT turn changes the preset title and leaves the stage untouched.
+        # The asset source explicitly holds the neutral stage to reuse it.
         assert frame("preset0").crop(crops[0][1]).tobytes() == frame("preset15").crop(crops[0][1]).tobytes()
         names = (app / "formant-panel.h").read_text().split("formant_presets[] = {",1)[1].split("};",1)[0]
         presets = re.findall(r'"([^"]+)"', names)
         assert len(presets) == 16
         (WEB / "presets.json").write_text(json.dumps(presets)+"\n")
+        art = (app / "formant-panel.h").read_text().split("formant_art[16][3] = {",1)[1].split("};",1)[0]
+        styles = [list(map(int, row)) for row in re.findall(r'\{(\d+),(\d+),(\d+)\}', art)]
+        assert len(styles) == 16
+        src = (app / "formant-panel.h").read_text().split("formant_sprites[5][10][12] = {",1)[1].split("};",1)[0]
+        rows = re.findall(r'"([.#o+M]{11})"', src)
+        assert len(rows) == 50
+        sprites = [rows[i:i+10] for i in range(0, 50, 10)]
+        (WEB / "styles.json").write_text(json.dumps({"styles":styles, "sprites":sprites})+"\n")
 
 
 if __name__ == "__main__":
