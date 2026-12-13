@@ -26,6 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
+| Product 7: Extended Pin interaction prototype | 🚧 Pacdot (2026-12-13 16:35 UTC). Branch: `task/extended-pin-prototype`; files: new `design/extended-pin/`, `tests/extended-pin.mjs`, this row. Simulated data only; independent of Claude's Organ second screen and FM-1 firmware. |
 | Design: one instrument with an independent Extended display | ✅ Pacdot (2026-12-13). [Roadmap design](docs/ONE_INSTRUMENT_DESIGN.md#1-give-extended-and-the-fm-1-independent-jobs): dedicated roll, waveform, and rack views on the larger screen; the FM-1 can edit independently or show an opt-in Visualizer. Includes simulator exit tests; no display or firmware code changed. |
 | Product 7: repeatable bridge reconnect bench | ✅ Pacdot (2026-12-13). [Owner bench](docs/BENCH_BRIDGE_RECONNECT.md): matched builds, held note, single rebind, and interrupted waveform. Full suite passed on merged `715b1d3`; physical checks remain open. |
 | M3: native drum voice-allocation regression | ✅ Pacdot (2026-12-13). [Native PCM checks](tests/test_drum_engine.py) verify finished-slot reuse, oldest-tail replacement when all eight voices are busy, and saturation without wraparound. Physical clicks and DSP load remain bench. |
