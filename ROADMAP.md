@@ -26,6 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
+| Next-bar section cue simulator | 🚧 Pacdot (2026-12-13 12:57), `task/pacdot-next-bar`. Files: `web/section-cue.js`, `tests/section-cue.mjs`. Model one shared clock and next-bar transition; no live transport or display edits. |
 | Extended visual mixer preview | ✅ Pacdot (2026-12-13). [Eight channels and stereo master](web/mixer.html) with interactive demo faders, mute/solo and sends. Simulated only; no live routing or meter feed. |
 | Tape FX browser instrument | ✅ Pacdot (2026-12-13). [Playable Tape page](web/tape.html) has a stereo demo, Drive, Wow, Flutter, Mix and Bypass. Browser-only; live input and hardware routing were not changed. |
 | Rhythm Sample and Note encoder baseline | ✅ Pacdot (2026-12-13). [Eight-knob module audit](docs/RHYTHM_KNOB_AUDIT.md) measures Sample and held/unheld Note gestures in the native simulator. First WTS bridge fix remains open. |
