@@ -12,6 +12,9 @@ export const sectionColors={
   effects:{accent:green,band:"#173a33"},
   step:{accent:"#becdeb",band:"#283449"},
   sample:{accent:"#a5dedf",band:"#21393f"},
+  arp:{accent:blue,band:"#183344"},
+  trackfx:{accent:"#d2b8ff",band:"#342842"},
+  envelope:{accent:green,band:"#173a33"},
 };
 function element(parent,tag,attributes){
   const node=document.createElementNS(ns,tag);
@@ -56,6 +59,19 @@ export function drawDisplay(svg,state,menu){
     for(const xx of [x+4,x+w-4])for(const yy of [y+4,y+h-4])circle(xx,yy,1.3,dim,black);
   }
   rect(0,0,240,240,0,"none",black);
+  if (["arp","trackfx","envelope"].includes(state.page)) {
+    const isArp=state.page==="arp", isEnv=state.page==="envelope";
+    rect(0,0,240,22,0,"none",band);label(8,15,isArp?"PERFORM · ARP":(isEnv?"ENV":"FX")+" · TRACK "+state.track,12,accent);
+    label(8,53,isArp?"Arpeggiator":state.name,25);
+    const controls=isArp?[["K1 Mode",state.arpName]]:isEnv?[["K1 Slope",state.slots[3]]]:
+      [["K1 Drive",state.slots[4]],["K2 High-pass",state.slots[5]],["K3 Low-pass",state.slots[6]]];
+    controls.forEach(([key,value],i)=>{
+      const y=85+37*i;
+      label(10,y,key,14,accent);label(228,y,value,16,ink,"end");path("M10 "+(y+10)+"H230","#314652");
+    });
+    label(8,224,isArp?"Hold keys to play":"Selected track only",13,dim);
+    return;
+  }
   const remote=state.page==="effects";
   // Header band y 0-17: domain colour, "SECTION · PAGE" left, position right.
   rect(0,0,240,18,0,"none",band);rect(0,17,240,1,0,"none",accent+"88");
