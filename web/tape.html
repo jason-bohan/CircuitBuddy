@@ -12,7 +12,12 @@
 .wrap{width:min(calc(100% - 2*clamp(.7rem,2.25vw,2.1rem)),1300px);margin:auto;padding:clamp(.85rem,2.5vh,1.8rem) 0}
 .topline,.strip{display:flex;justify-content:space-between;align-items:center;gap:.8rem}.topline{padding:.3rem 0 .9rem;border-bottom:1px solid var(--rule)}.topline a,.mono{font:600 .68rem/1.35 ui-monospace,monospace;letter-spacing:.12em;text-transform:uppercase}.topline a{color:var(--muted);text-decoration:none}.topline a:hover{color:var(--gold)}.topline h1{font-size:clamp(1.2rem,3.3vw,2rem);line-height:1;font-weight:800;text-transform:uppercase;letter-spacing:.06em}
 .mode{display:flex;gap:.15rem}.mode button{min-width:3.5rem;min-height:2.35rem;padding:.25rem .65rem;border:1px solid transparent;background:none;color:var(--muted);cursor:pointer;text-transform:uppercase;letter-spacing:.1em;font-weight:800}.mode button[aria-pressed=true]{color:var(--gold);border-bottom-color:var(--gold)}
-.stage{position:relative;display:grid;place-items:center;min-height:clamp(200px,62svh,640px);isolation:isolate}.machine{display:grid;place-items:center;width:100%;overflow:hidden}.machine svg{width:100%;height:auto;max-height:65svh;display:block;overflow:visible;}
+.stage{position:relative;display:grid;place-items:center;min-height:clamp(200px,62svh,640px);isolation:isolate}.machine{position:relative;display:grid;place-items:center;width:min(100%,145svh);overflow:hidden}
+.machine svg{width:100%;height:auto;display:block;overflow:visible}
+.load-plane{position:absolute;inset:0;transform-origin:0 0;pointer-events:none;visibility:hidden}
+.load-plane svg{height:100%}
+.machine[data-loading=true] .load-plane{visibility:visible}
+.machine[data-loading=true] :is(.cassette-static,.holder-static){visibility:hidden}
 .deck[data-view=edit] .machine{visibility:hidden;position:absolute;inset:0;pointer-events:none}
 .controls[hidden]{display:none}.controls{width:min(100%,780px);display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0;padding:2rem 0 1.5rem;border-block:1px solid var(--rule)}
 .edit-heading{grid-column:1/-1;display:flex;justify-content:space-between;gap:.8rem;align-items:baseline;padding:0 .7rem .8rem;margin-bottom:1.15rem;border-bottom:1px solid var(--rule);color:var(--gold)}.edit-heading h2{font-size:1.25rem}.edit-heading p{color:var(--muted)}
@@ -21,19 +26,12 @@
 .strip{border-top:1px solid var(--rule);padding:.85rem 0 .35rem}.readout{display:flex;align-items:center;gap:.6rem;color:var(--muted)}.readout .mono{font-size:.61rem}.readout #status{color:#eee9d9;font-size:.9rem;line-height:1.2}.lamp{width:.58rem;aspect-ratio:1;border-radius:50%;background:#6b4032;flex:none;box-shadow:0 0 0 2px #312922}.deck[data-playing=true] .lamp{background:#f38b5e;box-shadow:0 0 10px #ff9e70a0}
 .buttons{display:flex;gap:.55rem;flex:none}.buttons button{min-height:2.65rem;display:flex;align-items:center;gap:.45rem;padding:.4rem .85rem;cursor:pointer;border:1px solid #838075;border-radius:3px;background:#20211c;color:#f0be64;font-weight:800;text-transform:uppercase;letter-spacing:.06em}.buttons button:disabled{opacity:.65;cursor:wait}.buttons button:active{transform:translateY(1px)}.buttons button::before{content:"";display:block;width:.64rem;height:.64rem;flex:none;background:currentColor}.buttons #play::before{clip-path:polygon(0 0,100% 50%,0 100%)}.deck[data-playing=true] #play::before{clip-path:none}.buttons #bypass{background:#272823;color:#ddd8c9;border-color:#57564d}.buttons #bypass::before{border-radius:50%;width:.42rem;height:.42rem;color:var(--gold)}.buttons #bypass[aria-pressed=true]{color:var(--mint)}.buttons #bypass[aria-pressed=true]::before{color:var(--mint)}
 .footer{font-size:.73rem;color:var(--muted);margin-top:.3rem}
-.reel{transform-origin:0 0}.deck[data-playing=true] .reel{animation:spin 3.8s linear 1.45s infinite}.deck[data-playing=true] .reel.right{animation-duration:4.4s}@keyframes spin{to{transform:rotate(360deg)}}
+.reel{transform-origin:0 0}.deck[data-playing=true] .reel{animation:spin 3.8s linear 1.5s infinite}.deck[data-playing=true] .reel.right{animation-duration:4.4s}@keyframes spin{to{transform:rotate(360deg)}}
 .deck:has(#bypass[aria-pressed=true]) .window-badge{fill:#c8e3aa}.deck:has(#bypass[aria-pressed=true]) .tape-line{opacity:.43}
 .cassette-load{pointer-events:none}.hinged-strip,.hinge-brace{transform-box:view-box;pointer-events:none}
 .hinged-strip,.hinge-brace{transform-origin:50% 78.25%}
 .hinge-brace{opacity:0}
-.deck[data-playing=true] .hinged-strip{animation:latch-door 1.46s both}
 .deck[data-playing=true] .hinge-brace{animation:show-hinge 1.46s both}
-@keyframes latch-door{
-  0%,8%{transform:perspective(620px) rotateX(0deg)}
-  27%,67%{transform:perspective(620px) rotateX(-109deg)}
-  85%{transform:perspective(620px) rotateX(3deg)}
-  93%,100%{transform:perspective(620px) rotateX(0deg)}
-}
 @keyframes show-hinge{0%,12%,84%,100%{opacity:0}25%,73%{opacity:1}}
 @media(prefers-reduced-motion:reduce){.deck[data-playing=true] :is(.reel,.cassette-load,.hinged-strip,.hinge-brace){animation:none}}
 @media(max-width:590px){
@@ -42,6 +40,43 @@
   .control{padding:.45rem .6rem}.controls{grid-template-columns:repeat(2,minmax(0,1fr));row-gap:1.4rem}
   .control:nth-of-type(3){border:none}.buttons button{padding:.34rem .49rem;font-size:.75rem}.readout{gap:.38rem}
   .readout .mono,.footer{font-size:.56rem}
+}
+/* The front switch strip belongs to the deck, not a detached plug-in toolbar. */
+.deck[data-view=play] .strip{
+  width:min(86%,125svh);margin:clamp(-3.25rem,-4.7vw,-1.3rem) auto 0;
+  position:relative;z-index:2;display:grid;grid-template-columns:1fr auto 1fr;
+  color:#4b2b15;background:#e9a926;border:1px solid #ffcc58;border-top:2px solid #ac401d;
+  border-radius:0 0 .4rem .4rem;padding:.4rem clamp(.6rem,1.9vw,1.4rem) .35rem;box-shadow:0 2px 0 #6a4019;
+}
+.deck[data-view=play] .readout,.deck[data-view=play] #status{color:#38240f}
+.deck[data-view=play] .readout .mono{display:none}
+.deck[data-view=play] .readout .lamp{display:none}
+.deck[data-view=play] .buttons{align-self:center;gap:.6rem}
+.deck[data-view=play] .buttons button{
+  display:grid;justify-items:center;gap:.23rem;border:0;background:none;color:#4b2b15;padding:0 .28rem;
+  font:800 .67rem/1 Buddy,system-ui,sans-serif;min-height:2.2rem;letter-spacing:.09em;
+}
+.deck[data-view=play] .buttons #bypass{background:none;color:#4b2b15;border:0}
+.deck[data-view=play] .buttons button::before{
+  width:clamp(1.8rem,6vw,4.6rem);height:.9rem;border-radius:.15rem;
+  background:linear-gradient(#eeeeea 0 26%,#b9bdbb 27% 68%,#818585 69%);
+  border:1px solid #3f3a2e;box-shadow:0 0 0 1px #76551f,0 .1rem .1rem #674013;clip-path:none;
+}
+.deck[data-view=play] .buttons #bypass::before{width:clamp(1.35rem,4vw,3rem);height:.9rem;border-radius:.15rem}
+.deck[data-view=play] .buttons #bypass[aria-pressed=true]::before{background:#b7d6b4}
+.deck[data-view=play] .buttons button:focus-visible{outline-color:#472c13}
+.direction{display:none}
+.deck[data-view=play] .direction{display:flex;align-items:center;justify-content:flex-end;gap:.45rem;color:#4b2b15}
+.direction span{display:grid;justify-items:center;gap:.14rem;font:800 .61rem/1 Buddy,system-ui,sans-serif}
+.direction b{display:block;width:.46rem;height:.35rem;background:#553519;clip-path:polygon(0 0,100% 50%,0 100%)}.direction span:first-child b{transform:scaleX(-1)}
+.direction i{display:block;aspect-ratio:1;width:.56rem;border-radius:50%;background:#684a2b;border:1px solid #664019;box-shadow:inset 0 1px 1px #362414}
+.deck[data-playing=true] .direction .forward{background:#c4f28d;box-shadow:0 0 .42rem #d1ffe2,0 0 0 1px #725628}
+@media(max-width:590px){
+  .deck[data-view=play] .stage{min-height:0;padding-top:clamp(1.4rem,10svh,5rem)}
+  .deck[data-view=play] .strip{width:86%;margin-top:-8%;padding-inline:.45rem}
+  .deck[data-view=play] #status{font-size:.68rem}
+  .deck[data-view=play] .buttons button{font-size:.59rem;letter-spacing:.045em;padding-inline:.1rem}
+  .deck[data-view=play] .direction{gap:.28rem}
 }
 </style>
 </head>
@@ -72,15 +107,20 @@
             .wire-title{font:700 13px ui-monospace,monospace;letter-spacing:3.2px;fill:#f0be64;stroke:none}
           </style>
           <defs>
+            <g id="wire-tray" class="wire-accent">
+              <path d="M53 192V85l10-17h22m442 124V85l-10-17h-22"/>
+              <path d="M60 174l13-15h16m431 15l-13-15h-16" class="wire-thin"/>
+              <path d="M53 192h474" opacity=".42"/>
+            </g>
             <g id="wire-screw" class="wire-thin"><circle r="5"/><path d="M-2.5 2.5l5-5"/></g>
             <g id="wire-reel">
-              <circle r="53" class="wire-frame"/><circle r="47" class="wire-thin"/>
-              <circle r="19" class="wire-frame"/><circle r="12" class="wire-thin"/>
+              <circle r="53" fill="#e2e5e1" stroke="#f4f0e2" stroke-width="2.2"/><circle r="47" stroke="#929c9b" stroke-width="1"/>
+              <circle r="19" fill="#232829" stroke="#8e9997" stroke-width="2.2"/><circle r="12" class="wire-thin"/>
               <path d="M0-8l3 4 5 1-4 4 1 5-5-2-5 2 1-5-4-4 5-1z" class="wire-thin"/>
-              <path id="wire-spoke" d="M-17-41a45 45 0 0 1 34 0l-7 17a26 26 0 0 0-20 0z" class="wire-frame"/>
+              <path id="wire-spoke" d="M-17-41a45 45 0 0 1 34 0l-7 17a26 26 0 0 0-20 0z" fill="#262b2b" stroke="#a4adab" stroke-width="1.2"/>
               <use href="#wire-spoke" style="transform:rotate(72deg)"/><use href="#wire-spoke" style="transform:rotate(144deg)"/>
               <use href="#wire-spoke" style="transform:rotate(216deg)"/><use href="#wire-spoke" style="transform:rotate(288deg)"/>
-              <path d="M0-57v10" class="wire-index"/>
+              <path d="M-5-46h10m-10 2h10m-10 2h10" stroke="#bd3529" stroke-width="1.4"/>
             </g>
           </defs>
           <!-- Project the rear face at 91% around the common vanishing point (290,8). -->
@@ -100,7 +140,7 @@
             <path d="M62 175h456m-410 30H67l-9 10m414-10h41l9 10"/>
           </g>
           <g class="cassette-load">
-            <path d="M76 53H504l13 12v93l-14 14H77l-14-14V65z" fill="#151614" class="wire-frame"/>
+            <path d="M76 53H504l13 12v93l-14 14H77l-14-14V65z" fill="#202627" stroke="#d3d6cb" stroke-width="2.2"/>
             <path d="M79 59H501l10 9v86l-11 12H80l-11-12V68z" class="wire-thin"/>
             <g transform="translate(143 111)"><use href="#wire-reel" class="reel"/></g>
             <g transform="translate(437 111)"><use href="#wire-reel" class="reel right"/></g>
@@ -108,15 +148,28 @@
             <path d="M222 86h136l-8 46H230zM239 126h102" class="wire-thin"/>
             <path d="M224 105h-16m148 0h16" class="wire-index"/>
             <text x="290" y="106" text-anchor="middle" class="wire-type window-badge">BUDDY TAPE / SIDE A</text>
+            <g aria-hidden="true" font-family="ui-sans-serif,sans-serif" font-weight="750" text-anchor="middle" fill="#332515">
+              <g transform="translate(166 49) rotate(-5)">
+                <rect width="28" height="19" rx="1.7" fill="#e6cf92" stroke="#3c3021" stroke-width=".8"/>
+                <text x="14" y="8" font-size="6.1">Hi-Res</text>
+                <text x="14" y="15" font-size="5.5" letter-spacing=".4">AUDIO</text>
+              </g>
+              <g transform="translate(457 49) rotate(-5)">
+                <rect width="28" height="19" rx="1.7" fill="#e6cf92" stroke="#3c3021" stroke-width=".8"/>
+                <text x="14" y="8" font-size="6.1">Hi-Res</text>
+                <text x="14" y="15" font-size="5.5" letter-spacing=".4">AUDIO</text>
+              </g>
+            </g>
             <path d="M271 139h38" class="wire-guide"/>
           </g>
           <path d="M79 198l22 23h378l22-23" class="wire-guide hinge-brace"/>
           <g class="hinged-strip">
-            <path d="M56 169H524l12 8v15l-10 9H54l-10-9v-15z" fill="#211c13" class="wire-accent"/>
-            <path d="M61 175H519m-462 19h466" class="wire-accent" opacity=".44"/>
-            <text x="68" y="188" class="wire-type">A</text>
-            <text x="290" y="189" text-anchor="middle" class="wire-title">TAPE EFFECT</text>
-            <text x="511" y="188" text-anchor="end" class="wire-type">96 BPM</text>
+            <path d="M56 169H524l12 8v15l-10 9H54l-10-9v-15z" fill="#f5b626" stroke="#ffce5e" stroke-width="1.65"/>
+            <path d="M63 194h454" stroke="#a92b20" stroke-width="1" opacity=".62"/>
+            <text x="68" y="188" class="wire-type" style="fill:#582b16">A</text>
+            <path aria-label="TAPE FX" fill="#b42623" fill-rule="evenodd" transform="translate(177 175) scale(1.9 1.04)"
+              d="M0 0h16v3.3h-6v12H6v-12H0z M25 0h5.5L37 15.3h-4.2l-1.2-3.2H24l-1.2 3.2h-4z M25.2 9h5.2l-2.6-6.2z M41 0h10q5 0 5 4.8t-5 4.8h-6v5.7h-4z M45 3.2v3.3h5.7q1.5 0 1.5-1.65T50.7 3.2z M60 0h14v3.3H64v2.5h9v3.1h-9V12h10v3.3H60z M84 0h14v3.3H88v2.9h9v3.2h-9v5.9h-4z M102 0h4.8l3.8 4.8 3.8-4.8h4.6l-6 7.4 6.1 7.9h-4.9l-3.7-5.1-3.9 5.1h-4.8l6.2-7.9z"/>
+            <text x="511" y="188" class="wire-type" text-anchor="end" style="fill:#582b16">96 BPM</text>
           </g>
           <path d="M18 208v11m544-11v11M18 216h183m178 0h183" class="wire-guide"/>
           <text x="290" y="219" text-anchor="middle" class="wire-type">CB–01 / LINE STUDY</text>
@@ -133,6 +186,7 @@
     <div class="strip">
         <div class="readout"><i class="lamp" aria-hidden="true"></i><div><p class="mono">Stereo demo</p><p id="status" role="status">Ready · Tape on</p></div></div>
         <div class="buttons"><button id="play" type="button">Play demo</button><button id="bypass" type="button" aria-pressed="false">Bypass</button></div>
+        <div class="direction" aria-hidden="true"><span><i class="reverse"></i><b></b></span><span><i class="forward"></i><b></b></span></div>
       </div>
   </main>
   <p class="footer">Browser demo only. No mic or connected instrument needed.</p>
@@ -143,6 +197,23 @@
   const parameters = document.getElementById("parameters");
   const cassette = deck.querySelector(".cassette-load");
   const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
+  const machine=deck.querySelector(".machine");
+  const holder=deck.querySelector(".hinged-strip");
+  const bounds="0 0 580 260";
+  function loadPlane(kind, original) {
+    const ns="http://www.w3.org/2000/svg", plane=document.createElement("div");
+    plane.className="load-plane "+kind+"-plane";
+    plane.setAttribute("aria-hidden","true");
+    const svg=document.createElementNS(ns,"svg");
+    svg.setAttribute("viewBox",bounds);
+    const clone=original.cloneNode(true);
+    clone.removeAttribute("id");svg.append(clone);
+    plane.append(svg);machine.append(plane);
+    return plane;
+  }
+  const trayPlane=loadPlane("tray",deck.querySelector("#wire-tray"));
+  const tapePlane=loadPlane("tape",cassette), doorPlane=loadPlane("holder",holder);
+  cassette.classList.add("cassette-static");holder.classList.add("holder-static");
   let cassetteFrame=0,wasPlaying=false;
   const optical={x:290,y:8,f:620};
   const cameraScale=z=>optical.f/(optical.f-z);
@@ -157,25 +228,56 @@
   const rails=[-1,1].map(side=>guidePoints.map((z,i)=>(i?"L":"M")+pointOnGuide(side,z)).join(" "));
   const rungs=[60,120,165,195].map(z=>"M"+pointOnGuide(-1,z)+" L"+pointOnGuide(1,z));
   document.getElementById("approach-guides").setAttribute("d",rails.concat(rungs).join(" "));
-  // The face stays parallel to the viewing plane. A point on it projects as
-  // V + (P - V) × f/(f-z). V is the same vanishing point used by the line art.
+  const ease=t=>{t=Math.max(0,Math.min(1,t));return t*t*(3-2*t);};
+  const blend=(a,b,t)=>a+(b-a)*t;
+  function poseAt(ms) {
+    if(ms<315)return {door:-57*ease(ms/315),tape:-78,depth:405,lift:2};
+    if(ms<675){
+      const t=ease((ms-315)/360);
+      return {door:-57,tape:blend(-78,-24,t),depth:blend(405,493,t),lift:blend(2,-16,t)};
+    }
+    if(ms<1055){
+      const t=ease((ms-675)/380);
+      return {door:-57,tape:blend(-24,-57,t),depth:blend(493,620,t),lift:blend(-16,0,t)};
+    }
+    const angle=-57*(1-ease((ms-1055)/445));
+    return {door:angle,tape:angle,depth:620,lift:0};
+  }
+  // Map the physical plane to pixels with the same fixed vanishing point.
+  // The bottom hinge is y=203 in the SVG; holder and tape share it once seated.
+  // A CSS homography applies the projection to the original vector marks.
+  function planeMatrix(angle,depth,lift,width) {
+    const rad=angle*Math.PI/180,cos=Math.cos(rad),sin=Math.sin(rad);
+    const unit=width/580,pivot=203;
+    const g=sin/optical.f,i=(depth-pivot*sin)/optical.f;
+    return "matrix3d("+[
+      1,0,0,0,
+      optical.x*g,cos+optical.y*g,0,g/unit,
+      0,0,1,0,
+      (optical.x*i-optical.x)*unit,
+      (pivot-optical.y+lift-pivot*cos+optical.y*i)*unit,
+      0,i
+    ].join(",")+")";
+  }
   function projectTapeAt(ms) {
-    const progress=Math.max(0,Math.min(1,(ms-365)/613));
-    const magnification=cameraScale(580*(1-progress));
-    cassette.setAttribute("transform", "matrix("+magnification+" 0 0 "+magnification+
-                          " "+(optical.x*(1-magnification))+" "+(optical.y*(1-magnification))+")");
+    const pose=poseAt(ms),width=machine.clientWidth;
+    tapePlane.style.transform=planeMatrix(pose.tape,pose.depth,pose.lift,width);
+    doorPlane.style.transform=trayPlane.style.transform=planeMatrix(pose.door,620,0,width);
+    trayPlane.style.opacity=String(Math.min(1,Math.abs(pose.door)/20));
+    machine.dataset.loading="true";
   }
   function stopCassetteLoad() {
     cancelAnimationFrame(cassetteFrame);
     cassetteFrame=0;
-    cassette.removeAttribute("transform");
+    delete machine.dataset.loading;
+    tapePlane.style.transform=doorPlane.style.transform=trayPlane.style.transform="";
   }
   function loadCassette() {
     const start=performance.now();
     projectTapeAt(0);
     function frame(now) {
       const elapsed=now-start;
-      if(elapsed>=978){stopCassetteLoad();return;}
+      if(elapsed>=1500){stopCassetteLoad();return;}
       projectTapeAt(elapsed);
       cassetteFrame=requestAnimationFrame(frame);
     }
