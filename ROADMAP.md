@@ -24,6 +24,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
+| M1: discard a waveform read from an old Rhythm connection | ✅ Pacdot (2026-12-13). [Simulated Web MIDI](tests/bridge-reconnect.mjs): a late WAV cannot paint the FM-1 after reconnect, and an interrupted transfer does not make a fresh request wait for the old ACK. Physical USB remains bench. |
 | Product 6: bridge recovery on a partial Rhythm disconnect | ✅ Pacdot (2026-12-13). [Simulated Web MIDI](tests/bridge-reconnect.mjs): losing only the Rhythm output releases held synth pads, blocks further input until both ports return, and ignores a stale port open after reconnect. Physical USB remains bench. |
 | M5: recover a complete desktop archive revision | ✅ Pacdot (2026-12-13). [Host regression](tests/test_project_store.py): missing audio in the newest revision recovers the older song and its WAV together for the same Rhythm identity. An interrupted re-save preserves that copy; it never mixes different projects. Physical card-pull remains bench. |
 | M2: crop duration and disconnect safeguards (simulator) | ✅ Pacdot (2026-12-13). [Regression](tests/kit-waveform-follow.mjs) verifies exactly 30 seconds is accepted, 30 seconds plus one frame never writes, and disconnect after WAV verification leaves both pads unchanged with no replay on reconnect. The FM-1 gets a short outcome; the bridge keeps the filename. Physical save/restart remains bench. |
