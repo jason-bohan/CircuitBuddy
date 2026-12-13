@@ -44,3 +44,24 @@ button[data-key=solo][aria-pressed=true]{background:#c3e99a;color:#243815;border
 footer{border-top:1px solid #40525a;padding:12px 15px;font-size:.8rem}
 :focus-visible{outline:2px solid #fff0bb;outline-offset:2px}
 @media(max-width:520px){.surface{grid-template-columns:minmax(0,1fr) 86px}#lanes{grid-auto-columns:100px}}
+
+/* Extended Pin owns the heading and connection state when this surface is embedded. */
+.embedded body{padding:0}
+.embedded .console{border:0;border-radius:0;box-shadow:none}
+.embedded :is(.top,footer){display:none}
+.embedded .bar{padding:5px 9px;border-top:0}
+.embedded .surface{grid-template-columns:minmax(0,1fr) 77px}
+.embedded #lanes{grid-auto-columns:minmax(74px,1fr)}
+.embedded .strip{padding:6px 5px;min-height:270px}
+.embedded .strip header{min-height:50px;padding-top:4px}
+.embedded .strip h2{font-size:.85rem;overflow-wrap:anywhere}
+.embedded .strip small{font-size:.69rem}
+.embedded .fader{height:92px;grid-template-columns:21px minmax(0,1fr)}
+.embedded .guide{font-size:.55rem}
+.embedded .actions{gap:2px;margin:6px 0}
+.embedded .actions button{padding:5px 1px;font-size:.62rem}
+.embedded .send span{flex-wrap:wrap}
+
+.embed-label,.embedded .full-label{display:none}
+.embedded .embed-label{display:inline}
+.embedded #master .strip header p,.embedded #master .strip small{font-size:.6rem;white-space:nowrap}

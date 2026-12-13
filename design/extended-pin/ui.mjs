@@ -67,14 +67,25 @@ function render() {
     byId(id).disabled=viz;
     byId(id).setAttribute("aria-pressed",local.selected?.id===id && !viz);
   }
-  byId("monitor-name").textContent=monitor.monitored?.name??"Track unavailable";
-  byId("monitor-context").textContent=monitor.score.name+" · "+monitor.score.tempo+" BPM · "+(monitor.pin?"Pinned":"Following")+(monitor.fresh?"":" · last snapshot");
+  const showMixer=monitor.surface==="mixer";
+  byId("monitor-name").textContent=showMixer?"Mixer":monitor.monitored?.name??"Track unavailable";
+  byId("monitor-context").textContent=showMixer
+    ?"Pinned · Demo values, no live meters"+(monitor.fresh?"":" · last snapshot")
+    :monitor.score.name+" · "+monitor.score.tempo+" BPM · "+(monitor.pin?"Pinned":"Following")+(monitor.fresh?"":" · last snapshot");
+  byId("monitor-roll").hidden=showMixer;
+  byId("track-pin").hidden=showMixer;
+  byId("mixer-frame").hidden=!showMixer;
+  byId("mixer-frame").inert=!showMixer||!monitor.fresh;
+  for (const name of ["roll","mixer"]) {
+    byId("show-"+name).disabled=!monitor.fresh;
+    byId("show-"+name).setAttribute("aria-pressed",String(monitor.surface===name));
+  }
   const label=monitor.fresh?"Live":monitor.connected?"Waiting for sync":"Offline · frozen";
   if (byId("link").textContent!==label) byId("link").textContent=label;
   byId("link").className="tag "+(monitor.fresh?"live":"stale");
   byId("connection").textContent=monitor.connected?"Disconnect monitor":"Reconnect monitor";
   byId("pin").disabled=!monitor.fresh;
-  byId("roll").innerHTML=drawRoll(monitor);
+  if (!showMixer) byId("roll").innerHTML=drawRoll(monitor);
 }
 
 function action(fn) { fn(); rig.publish(); render(); }
@@ -82,6 +93,7 @@ for (const id of ["kick","organ"]) byId(id).onclick=()=>action(()=>rig.edit(id))
 byId("trim-out").oninput=e=>action(()=>rig.trimKick(Number(e.target.value)));
 byId("visualizer").onclick=()=>action(rig.toggleVisualizer);
 byId("play").onclick=()=>action(rig.togglePlay);
+for (const name of ["roll","mixer"]) byId("show-"+name).onclick=()=>action(()=>rig.chooseSurface(name));
 byId("pin").onchange=e=>action(()=>rig.chooseMonitor(e.target.value||null));
 byId("connection").onclick=()=>action(()=>rig.connect(!rig.view().monitor.connected));
 setInterval(()=>action(rig.advance),60000/demoSong.tempo/4);
