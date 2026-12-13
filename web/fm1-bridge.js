@@ -75,7 +75,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
   const input=fm(access.inputs),output=fm(access.outputs);
   if(!input||!output)throw Error("Connect an FM-1 running CircuitBuddy, then retry.");
   await Promise.all([input.open(),output.open()]);
-  let latest,editorSource,queue=Promise.resolve(),ack,live=true,trackProtocol=false;
+  let latest,editorSource,takeOffer,queue=Promise.resolve(),ack,live=true,trackProtocol=false;
   const kit=rhythmKit(access,output,report,()=>{
     if(latest?.[2]===6)latest=undefined;
     editorSource=undefined;
@@ -175,14 +175,33 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     if(data[4]===56){kit.replace(data);return;}
     if(data[4]===48 && data.length===12){
       const rev=Array.from(data.slice(5,7)),count=data[7]+128*data[8]+16384*data[9];
-      const readWave=()=>{
-        if(!live)throw Error("Reconnect the bridge and press SAVE again.");
-        return readTake(input,output,rev,count);
+      const offer=takeOffer={},generation=rhythmGeneration;
+      const isCurrent=()=>live && takeOffer===offer && generation===rhythmGeneration &&
+        input.state==="connected" && output.state==="connected" &&
+        rhythm?.state==="connected" && rhythmOutput?.state==="connected";
+      const requireCurrent=()=>{
+        if(!isCurrent())throw Error("Take or connection changed. Reconnect if needed and press SAVE again.");
       };
-      onTake({pack:data[10],packs:()=>rhythmDirectory(access),readWave,save:async(pack,name)=>{
+      const readWave=async()=>{
+        requireCurrent();
+        const wav=await readTake(input,output,rev,count);
+        requireCurrent();
+        return wav;
+      };
+      onTake({pack:data[10],isCurrent,packs:async()=>{
+        requireCurrent();
+        const rows=await rhythmDirectory(access);
+        requireCurrent();
+        return rows;
+      },readWave,save:async(pack,name)=>{
         const wav=await readWave();
-        const row=await saveRhythmTake(access,pack,name,wav);
-        output.send([...header,51,...rev,...label("Saved "+row.name),247]);
+        const row=await saveRhythmTake(access,pack,name,wav,isCurrent);
+        // An already-started write may finish. Only acknowledge it to the
+        // device that requested it, without replacing a newer take's status.
+        if(isCurrent()){
+          try{output.send([...header,51,...rev,...label("Saved "+row.name),247]);}
+          catch{/* The verified SD file still counts if the FM-1 dropped. */}
+        }
         return row;
       }});
     }
