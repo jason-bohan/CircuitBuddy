@@ -26,7 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
-| Take undo: sequencer core and simulator | 🚧 Pacdot (2026-12-13 12:40), `task/pacdot-take-undo`. Files: `web/jacquard-take.js`, `tests/take-undo.mjs`. No changes to claimed WTS archive adapter, live bridge controls, or firmware. |
+| Take undo: sequencer core and simulator | ✅ Pacdot (2026-12-13). [Regression](tests/take-undo.mjs) restores one lane's notes, gates, length and automation after a fixed Overdub or growing Replace. Transport must be stopped; live UI and hardware behavior remain open. |
 | Next playable roadmap slices | ✅ Pacdot (2026-12-13). [Five open software tasks](#next-playable-slices) with first tests and separate live or bench prerequisites. |
 | M2: Resample save recovery in the musician manual | ✅ Pacdot (2026-12-13), with OpenCode wording. [User manual](docs/USER_MANUAL.md#select-an-instrument-or-open-its-grid) separates a stale offer, a verified WAV without assignment, and an unconfirmed write. |
 | M2: Keep resample saves in the session that offered them | ✅ Pacdot (2026-12-13). [Simulated MIDI](tests/bridge-reconnect.mjs) keeps superseded or disconnected offers out of the SD queue; [pad integration](tests/kit-waveform-follow.mjs) skips assignment if a newer take arrives after a verified write. Physical saving remains bench. |
