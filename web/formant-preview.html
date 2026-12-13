@@ -15,6 +15,7 @@ fieldset{border:0;padding:0;margin:1.25rem 0;display:grid;gap:.7rem}
 label{display:grid;grid-template-columns:6.5rem 1fr;align-items:center;gap:.75rem}
 select,input{width:100%;min-width:0;font:inherit;accent-color:#86e3c1}
 #attack{accent-color:#d4b7fa}
+.motion{display:flex;gap:.45rem;align-items:center;color:#afc4cd;font-size:.85rem}.motion input{width:auto}
 select{padding:.4rem;background:#202930;color:inherit;border:1px solid #53626a;border-radius:3px}
 :focus-visible{outline:2px solid #86e3c1;outline-offset:3px}
 </style></head>
@@ -23,7 +24,8 @@ select{padding:.4rem;background:#202930;color:inherit;border:1px solid #53626a;b
 <fieldset disabled id="controls"><legend hidden>Preview controls</legend>
 <label>Preset <select id="preset"></select></label>
 <label>K1 · Vowel <input id="morph" type="range" min="0" max="127" value="0"></label>
-<label>K2 · Attack <input id="attack" type="range" min="0" max="127" value="64"></label></fieldset>
+<label>K2 · Attack <input id="attack" type="range" min="0" max="127" value="64"></label>
+<label class="motion"><input id="motion" type="checkbox" checked>Animate Ghost</label></fieldset>
 <p id="message" role="status">Loading simulator frames…</p></main>
 <script type="module">
 const get=id=>document.getElementById(id);
@@ -72,36 +74,85 @@ try {
       else context.fillRect(px,py,size,size);
     }));
   }
-  function drawStage(preset,morph){
-    const [anchor,family,signature]=styles[preset],art=Math.floor((anchor+morph+1)/2);
-    // Two bands share the neutral native atlas. The upper takes the preset's
-    // pose; the lower takes the real knob value for its labels and cursor.
-    const stageBand=(value,y,h)=>context.drawImage(stage,(value%16)*224,
-        Math.floor(value/16)*102+y,224,h,8,50+y,224,h);
-    stageBand(art,0,73);stageBand(morph,73,29);
+  const stageInk="#0a1117",rule="#27363d";
+  const motionPreference=matchMedia("(prefers-reduced-motion: reduce)");
+  const highlight=(color,p)=>{
+    const rgb=[10,17,23].map((bg,i)=>Math.round(bg+(parseInt(color.slice(1+i*2,3+i*2),16)-bg)*p/100));
+    return "#"+rgb.map(v=>v.toString(16).padStart(2,"0")).join("");
+  };
+  const stageRect=(color,x,y,w,h)=>{context.fillStyle=color;context.fillRect(8+x,50+y,w,h);};
+  const featured={8:2,9:1,12:0,13:3,15:4};
+  function theater(preset,morph,ms){
+    stageRect(stageInk,0,0,224,73);
+    stageRect("#18242b",16,71,185,1);
+    for(let x=20;x<=204;x+=23)stageRect(rule,x,70,1,3);
     if(preset===12){
-      character(0,10,22,2,morph,accent[3]);character(0,32,10,2,morph,accent[1]);
-      character(0,54,4,2,morph,accent[0]);
+      const focus=Math.floor((4*morph+63)/127);
+      const colors=[accent[3],accent[1],accent[0],accent[2],"#f996a6"], heights=[30,25,19,24,27];
+      for(let i=0;i<5;i++){
+        const x=18+47*i,selected=i===focus,y=heights[i]-(selected?7:0);
+        const hue=highlight(colors[i],selected?100:Math.abs(focus-i)===1?72:58);
+        stageRect(highlight(hue,12),x-17,y-3,34,33);
+        character(0,x-16,y,3,selected?morph:127,hue);
+        stageRect(selected?hue:rule,x-10,65,20,selected?3:1);
+      }
       return;
     }
-    const faces={8:[2,15],9:[1,15],13:[3,16],15:[4,14]};
-    if(faces[preset]){
-      const [icon,x]=faces[preset];character(icon,x,5,3,morph,accent[family]);return;
+    const isGhost=preset===13;
+    const hue=isGhost?accent[0]:preset===8?accent[3]:accent[2];
+    const phase=ms*2*Math.PI/3300;
+    const x=79+(isGhost?Math.trunc((morph-64)/5)+Math.round(23*Math.sin(phase)):0);
+    const y=isGhost?9+Math.round(4*Math.sin(phase*2)):4;
+    for(let i=0;i<5;i++){
+      const reach=(i+1)*5, yy=21+i*8,color=highlight(hue,17+i*7);
+      stageRect(color,14,yy,reach,1);stageRect(color,210-reach,yy,reach,1);
     }
+    if(isGhost){
+      stageRect(highlight(hue,49),x-23,y+25,13,2);
+      stageRect(highlight(hue,35),x-14,y+37,8,1);
+      stageRect("#f0f4f6",x+73,y+9,3,3);
+    }else{
+      const fill=8+Math.floor((57*morph+63)/127);
+      stageRect(rule,22,66,65,1);stageRect(rule,137,66,65,1);
+      stageRect(hue,87-fill,64,fill,2);stageRect(hue,137,64,fill,2);
+    }
+    character(featured[preset],x,y,6,morph,hue);
+  }
+  function drawStage(preset,morph,ms=0){
+    const [anchor,family,signature]=styles[preset],art=Math.floor((anchor+morph+1)/2);
+    const stageBand=(value,y,h)=>context.drawImage(stage,(value%16)*224,
+        Math.floor(value/16)*102+y,224,h,8,50+y,224,h);
+    if(preset in featured)theater(preset,morph,ms);
+    else stageBand(art,0,73);
+    stageBand(morph,73,29);
+    if(preset in featured)return;
     context.fillStyle=accent[family];
     for(let i=0;i<8;i++){
       const h=3+4*(signature>>i&1)+(family===1?2*(i&1):0);
       context.fillRect(24+5*i,66-h,family===3?1:3,h);
     }
   }
+  let timer=0,started=0;
+  function syncMotion(){
+    const move=+get("preset").value===13 && get("motion").checked && !motionPreference.matches;
+    if(!move && timer){clearInterval(timer);timer=0;}
+    if(move && !timer){
+      started=performance.now();
+      timer=setInterval(()=>{
+        if(!document.hidden)theater(13,+get("morph").value,performance.now()-started);
+      },67);
+    }
+  }
   function draw(){
     const preset=+get("preset").value,morph=+get("morph").value,a=+get("attack").value;
-    context.drawImage(screen,0,0);tile(title,preset,0,19,240,31);drawStage(preset,morph);
+    context.drawImage(screen,0,0);tile(title,preset,0,19,240,31);syncMotion();
+    drawStage(preset,morph,timer?performance.now()-started:0);
     tile(vowel,morph,8,156,112,45);tile(attack,a,120,156,120,45);
     get("lcd").setAttribute("aria-label",get("preset").selectedOptions[0].text+", vowel "+morph+", attack "+a);
   }
   draw();
   get("controls").addEventListener("input",draw);
+  motionPreference.addEventListener("change",draw);
   get("controls").disabled=false;
   get("message").textContent="";
 }catch{get("message").textContent="The simulator frames could not be loaded. Reload the preview to retry.";}

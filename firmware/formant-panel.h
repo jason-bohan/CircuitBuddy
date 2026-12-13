@@ -58,6 +58,42 @@ static void formant_icon(unsigned icon,int x,int y,int size,unsigned morph,uint1
     }
 }
 
+static void formant_character(unsigned preset,unsigned morph){
+    int focus=(morph*4+63)/127;
+    if(preset==12){
+        static const uint16_t color[]={P_MINT,P_SKY,P_LILAC,RGB(240,200,120),RGB(249,150,166)};
+        static const uint8_t height[]={30,25,19,24,27};
+        for(int i=0;i<5;i++){
+            int x=18+47*i,selected=i==focus,y=height[i]-selected*7;
+            int distance=focus>i?focus-i:i-focus;
+            uint16_t hue=panel_mix(P_STAGE,color[i],selected?100:distance==1?72:58);
+            cv_rect(x-17,y-3,34,33,panel_mix(P_STAGE,hue,12));
+            formant_icon(0,x-16,y,3,selected?morph:127,hue);
+            cv_rect(x-10,65,20,selected?3:1,selected?hue:P_RULE);
+        }
+        return;
+    }
+    unsigned icon=preset==8?2:preset==9?1:preset==13?3:4;
+    uint16_t hue=preset==13?P_LILAC:preset==8?P_MINT:RGB(240,200,120);
+    int x=79,y=4;
+    if(preset==13){x+=((int)morph-64)/5;y=9;}
+    for(int i=0;i<5;i++){
+        int reach=(i+1)*5,yy=21+i*8;
+        cv_rect(14,yy,reach,1,panel_mix(P_STAGE,hue,17+i*7));
+        cv_rect(210-reach,yy,reach,1,panel_mix(P_STAGE,hue,17+i*7));
+    }
+    if(preset==13){
+        cv_rect(x-23,y+25,13,2,panel_mix(P_STAGE,hue,49));
+        cv_rect(x-14,y+37,8,1,panel_mix(P_STAGE,hue,35));
+        cv_rect(x+73,y+9,3,3,P_TEXT);
+    }else{
+        int fill=8+(57*morph+63)/127;
+        cv_rect(22,66,65,1,P_RULE);cv_rect(137,66,65,1,P_RULE);
+        cv_rect(87-fill,64,fill,2,hue);cv_rect(137,64,fill,2,hue);
+    }
+    formant_icon(icon,x,y,6,morph,hue);
+}
+
 static void formant_stage(unsigned preset,unsigned morph){
     unsigned art=preset<16 ? (morph+formant_art[preset][0]+1)/2 : morph;
     /* Nine sections from throat to lips, interpolated between five vowel poses. */
@@ -72,29 +108,25 @@ static void formant_stage(unsigned preset,unsigned morph){
     panel_stage(102);
     cv_line(16,71,201,71,P_GRID);
     for(int x=20;x<=204;x+=23)cv_rect(x,70,1,3,P_RULE);
-    for(int i=0;i<=16;i++){
-        int k=i/2,h=(i%2)?(radius[k]+radius[k+1])/2:radius[k];
-        int x=23+i*10,y=43-i/2,w=8+h/3+i/4;
-        uint16_t body=panel_mix(P_STAGE,P_LILAC,25+i);
-        formant_section(x,y,w,h,body,panel_mix(P_LILAC,P_MINT,i*6),panel_mix(P_STAGE,P_LILAC,55));
-        if(i==16){
-            formant_section(x+1,y,w-3,h-3,P_MINT,P_TEXT,P_MINT);
-            formant_section(x+2,y,w-5,h-5,P_RULE,P_DIM,P_TEXT);
-            formant_section(x+5,y,w-8,h-7,P_STAGE,P_STAGE,P_DIM);
+    unsigned character=preset==8 || preset==9 || preset==12 || preset==13 || preset==15;
+    if(character)formant_character(preset,morph);
+    else {
+        for(int i=0;i<=16;i++){
+            int k=i/2,h=(i%2)?(radius[k]+radius[k+1])/2:radius[k];
+            int x=23+i*10,y=43-i/2,w=8+h/3+i/4;
+            uint16_t body=panel_mix(P_STAGE,P_LILAC,25+i);
+            formant_section(x,y,w,h,body,panel_mix(P_LILAC,P_MINT,i*6),panel_mix(P_STAGE,P_LILAC,55));
+            if(i==16){
+                formant_section(x+1,y,w-3,h-3,P_MINT,P_TEXT,P_MINT);
+                formant_section(x+2,y,w-5,h-5,P_RULE,P_DIM,P_TEXT);
+                formant_section(x+5,y,w-8,h-7,P_STAGE,P_STAGE,P_DIM);
+            }
         }
     }
-    if(preset<16){
+    if(preset<16 && !character){
         static const uint16_t accent[]={P_LILAC,P_SKY,RGB(240,200,120),P_MINT};
         unsigned family=formant_art[preset][1],signature=formant_art[preset][2];
-        if(preset==12){
-            formant_icon(0,10,22,2,morph,P_MINT);
-            formant_icon(0,32,10,2,morph,P_SKY);
-            formant_icon(0,54,4,2,morph,P_LILAC);
-        }else if(preset==9)formant_icon(1,15,5,3,morph,accent[family]);
-        else if(preset==8)formant_icon(2,15,5,3,morph,accent[family]);
-        else if(preset==13)formant_icon(3,16,5,3,morph,accent[family]);
-        else if(preset==15)formant_icon(4,14,5,3,morph,accent[family]);
-        else for(unsigned i=0;i<8;i++){
+        for(unsigned i=0;i<8;i++){
             int h=3+4*((signature>>i)&1)+(family==1 ? 2*(i&1) : 0);
             cv_rect(16+5*i,16-h,family==3?1:3,h,accent[family]);
         }
