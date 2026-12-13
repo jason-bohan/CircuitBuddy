@@ -25,7 +25,8 @@ static void bass_release(unsigned owner){
         if(bass_lane[s].owners[p]&owner)bass_note(s,p+29,0,owner);
 }
 static void bass_clock(unsigned status){
-    if(status==250){bass_pulses=0;bass_clock_steps=0;bass_restart++;return;}
+    if(status==250){   /* Start: the arp begins again from its first note on every lane */
+        bass_pulses=0;bass_clock_steps=0;bass_restart++;for(unsigned s=0;s<BASS_SLOTS;s++)bass_lane[s].origin=0;return;}
     if(status==252){bass_clock_seen=0;return;}
     if(status!=248)return;
     unsigned now=plat_ms(),delta=now-bass_last_clock;
