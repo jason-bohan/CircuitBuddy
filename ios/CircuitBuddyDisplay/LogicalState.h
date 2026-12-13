@@ -31,6 +31,7 @@ typedef struct {
     uint32_t bar_origin; bool playing; uint8_t record_mode; uint8_t bar, step, tick; uint16_t bpm_x10;
     bool has_engine; uint8_t scan, chorus, tone, cutoff, resonance, poly, arp; /* ENGINE: WTS and Bass settings */
     bool has_chord; uint8_t chord_quality, chord_voicing, chord_strum, chord_root; /* ENGINE bytes 7-10; root 0 = none held */
+    bool has_organ; uint8_t organ_stops, organ_speed;  /* ENGINE bytes 15–16 when engine == Organ */
     bool has_fm; uint8_t fm_ratio, fm_depth, fm_feedback, fm_decay;               /* ENGINE bytes 11-14; ratio is an index 0-7 */
     bool has_status; uint8_t cpu_pct; uint16_t xruns;   /* FM-1 audio load, % of render budget; dropouts since boot */
     uint16_t trim_in, trim_out, loop_in, loop_out; uint32_t duration_ms; uint8_t active_pair; bool fine;

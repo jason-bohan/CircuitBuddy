@@ -380,6 +380,34 @@ static void fm(const CBCanvas *c,const CBLogicalState *s){
     snprintf(value,sizeof value,"%u",decay); knob_caption(c,496,"ENV  Decay",decay,value,MINT);
 }
 
+static void organ(const CBCanvas *c,const CBLogicalState *s){
+    static const char *const names[]={"Flute","Warm","Gospel","Full"};
+    static const char *const feet[]={"16'","8'","4'","2 2/3'","2'"};
+    static const unsigned values[4][5]={{0,8,0,0,0},{4,8,5,0,0},{6,8,6,4,1},{6,8,7,6,5}};
+    unsigned stops=s->organ_stops,speed=s->organ_speed;
+    char detail[36],rate[16];
+    if(s->track)snprintf(detail,sizeof detail,"TRACK %u   ·   POLY 8",s->track);
+    else snprintf(detail,sizeof detail,"LOCAL   ·   POLY 8");
+    unsigned tenth=7+(60*speed+63)/127;
+    snprintf(rate,sizeof rate,"%u.%u Hz",tenth/10,tenth%10);
+    header(c,"ENGINE","ORGAN",SKY,detail);
+    box(c,56,56,732,244,8,PANEL);label(c,76,68,440,31,WHITE,names[stops]);
+    box(c,88,120,668,3,0,RULE);
+    for(unsigned i=0;i<5;i++){
+        int x=147+138*i;unsigned v=values[stops][i],ink=i==1?MINT:SKY;
+        box(c,x-1,127,2,122,0,GRID);
+        for(int t=0;t<=8;t++)box(c,x-6,128+t*14,12,1,0,RULE);
+        box(c,x-13,128,26,v*14,2,blend(PANEL,ink,45));
+        box(c,x-22,122+v*14,44,16,3,v?ink:DIM);
+        char digit[]={(char)('0'+v),0};
+        label(c,x-4,123+v*14,12,13,v?INK:WHITE,digit);
+        label(c,x-24,269,64,16,ink,feet[i]);
+    }
+    footer(c,s,SKY,"",false);
+    knob_caption(c,56,"K1  Stops",stops*127/3,names[stops],SKY);
+    knob_caption(c,276,"K2  Rotor",speed,rate,MINT);
+}
+
 static void song_view(const CBCanvas *c,const CBLogicalState *s){
     static const char *const names[]={"Empty","Drum kit","WTS","Resample","Bass","Chord","FM","Organ"};
     static const unsigned colors[]={DIM,MINT,SKY,REC,SKY,SKY,AMBER,SKY};
@@ -409,6 +437,7 @@ void cb_draw_scene(const CBCanvas *c,const CBLogicalState *s,bool song){
     else if(s->page==13 && s->has_engine)bass(c,s);
     else if(s->page==14 && s->has_chord)chord(c,s);
     else if(s->page==15 && s->has_fm)fm(c,s);
+    else if(s->page==16 && s->has_organ)organ(c,s);
     else if(s->page==0 || s->page==10 || s->page==13 || s->page==14 || s->page==15 || s->page==16)phrase(c,s);
     else kit(c,s);
 }

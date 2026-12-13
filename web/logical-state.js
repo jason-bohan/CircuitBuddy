@@ -32,6 +32,7 @@ function apply(s, cmd, p) {
         s.kit_name.fill(""); s.kit_wave.fill(null);
         s.trim=[0,0]; s.loop=[0,0]; s.active_pair=s.duration_ms=s.phrase_track=s.phrase_bars=s.kit_held=0; s.fine=false;
         s.k1=[0,0,0]; s.k2=[0,0,0]; s.dest={pad:0,name:0,state:0};
+        if(s.synth?.organ) s.synth.organ=null;
       }
       s.page = p[0]; s.track = p[1]; s.engine = p[2]; s.revision = rev; return true;
     }
@@ -54,6 +55,8 @@ function apply(s, cmd, p) {
         ? {quality: p[7], voicing: p[8], strum: p[9], root: p[10]} : null;
       s.synth.fm = n >= 15 && p[11] < 8 && p[12] < 128 && p[13] < 128 && p[14] < 128
         ? {ratio: p[11], depth: p[12], feedback: p[13], decay: p[14]} : null;
+      if (s.engine === 7) s.synth.organ = n >= 17 && p[15] < 4 && p[16] < 128
+        ? {stops: p[15], speed: p[16]} : null;
       return true;
     case MSG.STATUS: if (n < 5) return false; s.has_status = true; s.cpu_pct = p[0]; s.xruns = u14(p, 1); return true;
     case MSG.MARKERS:
