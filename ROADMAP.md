@@ -26,6 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
+| Formant character-led stage | 🚧 Pacdot (2026-12-13 18:57). Branch task/pacdot-formant-character-stage. Only panel drawing, browser preview, Formant docs and focused tests; preserve the claimed app and the bridge. |
 | Formant preset artwork | ✅ Pacdot (2026-12-13). [Formant stage](design/system/formant/README.md) changes the sculpture at fixed knobs and gives Kids Choir, Robot, Whisper, Ghost, and Giant distinct characters. Native and browser share the pose/stencil data. Audio and MIDI are unchanged. |
 | Design playground | ✅ Pacdot (2026-12-13). [Screen gallery and playable demos](design/playground/index.html) brings together FM-1, Rhythm, second screen, and visual conventions. Serve the repository root to explore it. No audio routing or hardware changed. |
 | FM-1 panel LED hookup and installable build | ✅ Pacdot (2026-12-13). Firmware uses the tested LED rules for physical keys, active controls, local/bridge recording, and confirmed MIDI Start/Continue/Stop. Companion blink remains an Arrhythmia host task. Physical checks are owner bench. |
