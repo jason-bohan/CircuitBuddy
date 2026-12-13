@@ -26,7 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
-| Tape FX linear-perspective line art | 🚧 Pacdot (2026-12-13 19:18). Branch task/pacdot-tape-wireframe; `web/tape.html` and this row only. Preserve transport, Edit, and depth animation. |
+| Tape FX linear-perspective line art | ✅ Pacdot (2026-12-13). [Tape FX](web/tape.html) uses a one-point SVG drawing with exposed reel outlines. Keeps the face-on load, lower hinge, separate Edit controls, and tested audio. |
 | Full-screen Tape cassette | ✅ Pacdot (2026-12-13). [Tape FX](web/tape.html) makes the cassette the Play view and moves parameters to Edit. The bottom flap hinges out, the tape approaches face-on in depth, and audio/transport stay live while changing views. |
 | Tape half-cover and hardware controls | ✅ Pacdot (2026-12-13). [Tape FX](web/tape.html) opens its labeled half-cover toward the viewer, seats the cassette in depth, and closes flush. The faceplate carries physical-style transport and one control bank. Chromium verified all phases, audio, and reduced motion. |
 | Full Formant visual cast | ✅ Pacdot (2026-12-13). [Formant](design/system/formant/README.md) gives all 16 presets their own scenes. Artwork and shared scene data are tested separately from the unchanged synthesis and routing. |

@@ -8,18 +8,18 @@
 @font-face{font-family:Buddy;src:url("vendor/fonts/BarlowSemiCondensed-SemiBold.ttf") format("truetype");font-weight:600;font-display:swap}
 @font-face{font-family:Buddy;src:url("vendor/fonts/BarlowSemiCondensed-Bold.ttf") format("truetype");font-weight:800;font-display:swap}
 :root{color-scheme:dark;background:#101111;color:#eee9d9;font:16px Buddy,system-ui,sans-serif;--gold:#ebb84e;--muted:#b5b0a5;--rule:#4d4940;--mint:#afd9b9}
-*{box-sizing:border-box}body{margin:0;min-height:100svh;background:radial-gradient(ellipse at 48% 42%,#282720 0%,#141514 55%,#101111 84%)}button,input{font:inherit}a,button,input{touch-action:manipulation}a:focus-visible,button:focus-visible,input:focus-visible{outline:2px solid var(--mint);outline-offset:4px}h1,h2,p{margin:0}
+*{box-sizing:border-box}body{margin:0;min-height:100svh;background:#141615}button,input{font:inherit}a,button,input{touch-action:manipulation}a:focus-visible,button:focus-visible,input:focus-visible{outline:2px solid var(--mint);outline-offset:4px}h1,h2,p{margin:0}
 .wrap{width:min(calc(100% - 2*clamp(.7rem,2.25vw,2.1rem)),1300px);margin:auto;padding:clamp(.85rem,2.5vh,1.8rem) 0}
 .topline,.strip{display:flex;justify-content:space-between;align-items:center;gap:.8rem}.topline{padding:.3rem 0 .9rem;border-bottom:1px solid var(--rule)}.topline a,.mono{font:600 .68rem/1.35 ui-monospace,monospace;letter-spacing:.12em;text-transform:uppercase}.topline a{color:var(--muted);text-decoration:none}.topline a:hover{color:var(--gold)}.topline h1{font-size:clamp(1.2rem,3.3vw,2rem);line-height:1;font-weight:800;text-transform:uppercase;letter-spacing:.06em}
 .mode{display:flex;gap:.15rem}.mode button{min-width:3.5rem;min-height:2.35rem;padding:.25rem .65rem;border:1px solid transparent;background:none;color:var(--muted);cursor:pointer;text-transform:uppercase;letter-spacing:.1em;font-weight:800}.mode button[aria-pressed=true]{color:var(--gold);border-bottom-color:var(--gold)}
-.stage{position:relative;display:grid;place-items:center;min-height:clamp(200px,62svh,640px);isolation:isolate}.machine{display:grid;place-items:center;width:100%;overflow:hidden}.machine svg{width:100%;height:auto;max-height:65svh;display:block;overflow:visible;filter:drop-shadow(0 18px 25px #000a)}
+.stage{position:relative;display:grid;place-items:center;min-height:clamp(200px,62svh,640px);isolation:isolate}.machine{display:grid;place-items:center;width:100%;overflow:hidden}.machine svg{width:100%;height:auto;max-height:65svh;display:block;overflow:visible;}
 .deck[data-view=edit] .machine{visibility:hidden;position:absolute;inset:0;pointer-events:none}
 .controls[hidden]{display:none}.controls{width:min(100%,780px);display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0;padding:2rem 0 1.5rem;border-block:1px solid var(--rule)}
 .edit-heading{grid-column:1/-1;display:flex;justify-content:space-between;gap:.8rem;align-items:baseline;padding:0 .7rem .8rem;margin-bottom:1.15rem;border-bottom:1px solid var(--rule);color:var(--gold)}.edit-heading h2{font-size:1.25rem}.edit-heading p{color:var(--muted)}
 .control{display:grid;text-align:center;justify-items:center;gap:.55rem;padding:.3rem .7rem;min-width:0;border-inline-start:1px solid var(--rule)}.control:nth-of-type(1){border:none}.control span{font-weight:800;text-transform:uppercase;letter-spacing:.07em}.control output{margin-left:.3rem;color:var(--gold);font:600 .7rem ui-monospace,monospace}.control small{color:var(--muted);font-size:.73rem}.control input{width:100%;margin:0;max-width:8rem;accent-color:var(--gold);cursor:pointer}
-.cap{display:block;width:clamp(2.5rem,7vw,4.25rem);aspect-ratio:1;position:relative;pointer-events:none;border:1px solid #5c584e;border-radius:50%;background:radial-gradient(circle at 36% 29%,#65635b,#3b3a35 57%,#252522 59% 72%,#555146 74%);box-shadow:0 3px 5px #0009;transform:rotate(var(--dial-turn,-80deg))}.cap::after{content:"";position:absolute;width:2px;top:10%;height:26%;left:calc(50% - 1px);background:var(--gold);border-radius:2px}
+.cap{display:block;width:clamp(2.5rem,7vw,4.25rem);aspect-ratio:1;position:relative;pointer-events:none;border:1px solid #5c584e;border-radius:50%;background:radial-gradient(circle at 36% 29%,#65635b,#3b3a35 57%,#252522 59% 72%,#555146 74%);box-shadow:none;transform:rotate(var(--dial-turn,-80deg))}.cap::after{content:"";position:absolute;width:2px;top:10%;height:26%;left:calc(50% - 1px);background:var(--gold);border-radius:2px}
 .strip{border-top:1px solid var(--rule);padding:.85rem 0 .35rem}.readout{display:flex;align-items:center;gap:.6rem;color:var(--muted)}.readout .mono{font-size:.61rem}.readout #status{color:#eee9d9;font-size:.9rem;line-height:1.2}.lamp{width:.58rem;aspect-ratio:1;border-radius:50%;background:#6b4032;flex:none;box-shadow:0 0 0 2px #312922}.deck[data-playing=true] .lamp{background:#f38b5e;box-shadow:0 0 10px #ff9e70a0}
-.buttons{display:flex;gap:.55rem;flex:none}.buttons button{min-height:2.65rem;display:flex;align-items:center;gap:.45rem;padding:.4rem .85rem;cursor:pointer;border:1px solid #838075;border-radius:3px;background:linear-gradient(#dedacc,#a9a592);color:#211f1b;font-weight:800;text-transform:uppercase;letter-spacing:.06em}.buttons button:disabled{opacity:.65;cursor:wait}.buttons button:active{transform:translateY(1px)}.buttons button::before{content:"";display:block;width:.64rem;height:.64rem;flex:none;background:currentColor}.buttons #play::before{clip-path:polygon(0 0,100% 50%,0 100%)}.deck[data-playing=true] #play::before{clip-path:none}.buttons #bypass{background:#272823;color:#ddd8c9;border-color:#57564d}.buttons #bypass::before{border-radius:50%;width:.42rem;height:.42rem;color:var(--gold)}.buttons #bypass[aria-pressed=true]{color:var(--mint)}.buttons #bypass[aria-pressed=true]::before{color:var(--mint)}
+.buttons{display:flex;gap:.55rem;flex:none}.buttons button{min-height:2.65rem;display:flex;align-items:center;gap:.45rem;padding:.4rem .85rem;cursor:pointer;border:1px solid #838075;border-radius:3px;background:#20211c;color:#f0be64;font-weight:800;text-transform:uppercase;letter-spacing:.06em}.buttons button:disabled{opacity:.65;cursor:wait}.buttons button:active{transform:translateY(1px)}.buttons button::before{content:"";display:block;width:.64rem;height:.64rem;flex:none;background:currentColor}.buttons #play::before{clip-path:polygon(0 0,100% 50%,0 100%)}.deck[data-playing=true] #play::before{clip-path:none}.buttons #bypass{background:#272823;color:#ddd8c9;border-color:#57564d}.buttons #bypass::before{border-radius:50%;width:.42rem;height:.42rem;color:var(--gold)}.buttons #bypass[aria-pressed=true]{color:var(--mint)}.buttons #bypass[aria-pressed=true]::before{color:var(--mint)}
 .footer{font-size:.73rem;color:var(--muted);margin-top:.3rem}
 .reel{transform-origin:0 0}.deck[data-playing=true] .reel{animation:spin 3.8s linear 1.45s infinite}.deck[data-playing=true] .reel.right{animation-duration:4.4s}@keyframes spin{to{transform:rotate(360deg)}}
 .deck:has(#bypass[aria-pressed=true]) .window-badge{fill:#c8e3aa}.deck:has(#bypass[aria-pressed=true]) .tape-line{opacity:.43}
@@ -66,77 +66,66 @@
   <main class="deck" id="deck" data-playing="false" data-view="play">
     <div class="stage">
       <div class="machine" id="cassette" aria-hidden="true">
-        <svg viewBox="0 0 580 260">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 580 260" fill="none" stroke-linecap="round" stroke-linejoin="round" role="img" aria-labelledby="tape-svg-title">
+          <title id="tape-svg-title">CircuitBuddy Tape Effect · one-point perspective line drawing</title>
+          <style>
+            .wire-guide{stroke:#796749;stroke-width:.75;stroke-dasharray:3 5}
+            .wire-depth{stroke:#98968a;stroke-width:1.15}
+            .wire-frame{stroke:#e9e4d6;stroke-width:2.2}
+            .wire-thin{stroke:#aaa89d;stroke-width:1}
+            .wire-accent{stroke:#f0be64;stroke-width:1.65}
+            .wire-index{stroke:#8ed6bc;stroke-width:1.6}
+            .wire-type{font:600 7px ui-monospace,monospace;letter-spacing:1.45px;fill:#bab6a5;stroke:none}
+            .wire-title{font:700 13px ui-monospace,monospace;letter-spacing:3.2px;fill:#f0be64;stroke:none}
+          </style>
           <defs>
-            <linearGradient id="plate" x2=".88" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#7b7c76"/><stop offset=".24" stop-color="#deded5"/><stop offset=".51" stop-color="#93958d"/><stop offset=".8" stop-color="#d5d7cd"/><stop offset="1" stop-color="#74766e"/></linearGradient>
-            <linearGradient id="chrome" x1=".14" x2=".88" y1="0" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#f6f2e6"/><stop offset=".19" stop-color="#a5a69f"/><stop offset=".31" stop-color="#e5e4da"/><stop offset=".53" stop-color="#7c817d"/><stop offset=".71" stop-color="#deded6"/><stop offset="1" stop-color="#949991"/></linearGradient>
-            <radialGradient id="tapePack"><stop offset=".50" stop-color="#332923"/><stop offset=".84" stop-color="#554037"/><stop offset=".92" stop-color="#3f2c26"/><stop offset=".98" stop-color="#765245"/><stop offset="1" stop-color="#171516"/></radialGradient>
-            <linearGradient id="window" x2=".8" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#151513"/><stop offset=".45" stop-color="#2d2824"/><stop offset=".78" stop-color="#181719"/><stop offset="1" stop-color="#131314"/></linearGradient>
-            <linearGradient id="cover" x2=".25" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#edbc59"/><stop offset=".55" stop-color="#cf9639"/><stop offset="1" stop-color="#ab6c22"/></linearGradient>
-            <g id="spindle">
-              <circle r="61" fill="#131313" stroke="#45403b" stroke-width="1.4"/><circle r="52" fill="#1f1d1b" stroke="#131313" stroke-width="4"/>
-              <circle r="27" fill="#0d0d0d" stroke="#383834" stroke-width="1.6"/><circle r="18" fill="#2f302f" stroke="#4e4e48"/>
-              <path d="M0-15l5 6 8 2-3 7 3 7-8 2-5 6-5-6-8-2 3-7-3-7 8-2Z" fill="#0b0c0d" stroke="#62625b"/>
-              <circle r="5" fill="#68685e" stroke="#1a1c19"/>
-            </g>
-            <pattern id="brush" width="7" height="3" patternUnits="userSpaceOnUse"><path d="M0 1H7" stroke="#fff" stroke-opacity=".12"/><path d="M0 2H7" stroke="#000" stroke-opacity=".12"/></pattern>
-            <g id="screw-svg"><circle r="4.9" fill="#0f0f12"/><circle r="3.9" fill="url(#chrome)"/><path d="M-2.4 1.6l4.8-3.2" stroke="#343633" stroke-width="1.1"/></g>
-            <g id="wheel">
-              <circle r="69" fill="#0f1011"/><circle r="66" fill="url(#tapePack)" stroke="#201b18" stroke-width="2"/>
-              <circle r="62" fill="none" stroke="#a27559" opacity=".55"/><circle r="60" fill="none" stroke="#93694a" opacity=".38"/><circle r="57" fill="none" stroke="#bd926d" opacity=".28"/>
-              <circle r="59" fill="url(#chrome)" stroke="#363b37" stroke-width="1.3"/>
-              <circle r="57.2" fill="url(#brush)"/><circle r="55.5" fill="none" stroke="#f2eee4" opacity=".72"/><circle r="53" fill="none" stroke="#555a56" opacity=".65"/>
-              <g fill="url(#tapePack)" stroke="#54574f" stroke-width="1.3">
-                <path id="cut" d="M-21-46Q0-54 21-46L15-31Q0-35-15-31Z"/>
-                <use href="#cut" transform="rotate(72)"/><use href="#cut" transform="rotate(144)"/><use href="#cut" transform="rotate(216)"/><use href="#cut" transform="rotate(288)"/>
-              </g>
-              <circle r="23" fill="url(#chrome)" stroke="#4a514e" stroke-width="1.3"/>
-              <circle r="15" fill="#292c2a" stroke="#dfdbca" stroke-width="1.1"/>
-              <path d="M0-13l4 7 8 2-5 6 1 8L0 7l-8 3 1-8-5-6 8-2Z" fill="#a6a99c" stroke="#626762"/>
-              <circle r="4.7" fill="url(#chrome)" stroke="#242b27"/>
-              <rect x="-1.9" y="-53" width="3.8" height="6.2" rx=".8" fill="#bb753e" stroke="#463c26" stroke-width=".6"/>
+            <g id="wire-screw" class="wire-thin"><circle r="5"/><path d="M-2.5 2.5l5-5"/></g>
+            <g id="wire-reel">
+              <circle r="53" class="wire-frame"/><circle r="47" class="wire-thin"/>
+              <circle r="19" class="wire-frame"/><circle r="12" class="wire-thin"/>
+              <path d="M0-8l3 4 5 1-4 4 1 5-5-2-5 2 1-5-4-4 5-1z" class="wire-thin"/>
+              <path id="wire-spoke" d="M-17-41a45 45 0 0 1 34 0l-7 17a26 26 0 0 0-20 0z" class="wire-frame"/>
+              <use href="#wire-spoke" style="transform:rotate(72deg)"/><use href="#wire-spoke" style="transform:rotate(144deg)"/>
+              <use href="#wire-spoke" style="transform:rotate(216deg)"/><use href="#wire-spoke" style="transform:rotate(288deg)"/>
+              <path d="M0-57v10" class="wire-index"/>
             </g>
           </defs>
-          <path d="M33 25h514a16 16 0 0 1 16 16v143l-22 27H39l-22-27V41a16 16 0 0 1 16-16Z" fill="#0c0c0d" stroke="#706a63" stroke-width="2"/>
-          <path d="M40 31h500a15 15 0 0 1 15 15v138l-18 21H43l-18-21V46a15 15 0 0 1 15-15Z" fill="url(#plate)" stroke="#958d7d" stroke-width="1.8"/>
-          <path d="M40 31h500a15 15 0 0 1 15 15v138l-18 21H43l-18-21V46a15 15 0 0 1 15-15Z" fill="url(#brush)" opacity=".7"/>
-          <rect x="47" y="41" width="486" height="142" rx="10" fill="url(#window)" stroke="#17181a" stroke-width="2"/>
-          <rect x="51" y="45" width="478" height="134" rx="8" fill="none" stroke="#a99b89" stroke-opacity=".26"/>
-          <path d="M61 162H517" fill="none" stroke="#101011" stroke-width="17"/>
-          <g class="bare-spindles">
-            <use href="#spindle" x="129" y="107"/><use href="#spindle" x="451" y="107"/>
-            <path d="M196 159h188M219 154h142" stroke="#797268" stroke-width="1" opacity=".34"/>
-            <path d="M230 67h120v83H230z" fill="#262220" stroke="#51483c"/>
-            <path d="M244 77h32m60 0h-32m-60 62h92" fill="none" stroke="#7f735f" opacity=".48"/>
+          <!-- Project the rear face at 91% around the common vanishing point (290,120). -->
+          <path d="M12 120h556M290 12v236" class="wire-guide" opacity=".58"/>
+          <g class="wire-depth">
+            <path d="M57.04 34.46H522.96l14.56 14.56v129.22l-16.38 16.38H58.86l-16.38-16.38V49.02z"/>
+            <path d="M34 26l23.04 8.46M546 26l-23.04 8.46M562 42l-24.48 7.02M562 184l-24.48-5.76M544 202l-22.86-7.38M36 202l22.86-7.38M18 184l24.48-5.76M18 42l24.48 7.02"/>
           </g>
-          <g transform="translate(42 189)"><use href="#screw-svg"/></g><g transform="translate(538 189)"><use href="#screw-svg"/></g>
-          <g transform="translate(37 39)"><use href="#screw-svg"/></g><g transform="translate(543 39)"><use href="#screw-svg"/></g>
-          <g class="hinge-brace" fill="#87734b" stroke="#2c2419" stroke-width="1">
-            <path d="M64 194l11 1 9 23-11 2zM505 195l11-1-8 26-11-2z"/>
-            <path d="M249 196h82l-5 14h-72Z" fill="#2e2922" stroke="#82764d"/>
+          <path d="M34 26H546l16 16V184l-18 18H36l-18-18V42z" class="wire-frame"/>
+          <path d="M36 32H544l12 12v138l-14 14H38l-14-14V44z" class="wire-thin"/>
+          <use href="#wire-screw" x="33" y="42"/><use href="#wire-screw" x="547" y="42"/>
+          <use href="#wire-screw" x="33" y="185"/><use href="#wire-screw" x="547" y="185"/>
+          <g class="wire-depth">
+            <circle cx="143" cy="111" r="19"/><circle cx="437" cy="111" r="19"/>
+            <path d="M143 98v26m-13-13h26m281-13v26m-13-13h26"/>
+            <path d="M62 175h456m-410 30H67l-9 10m414-10h41l9 10"/>
           </g>
           <g class="cassette-load">
-            <path d="M70 78q1-12 15-12h410q14 0 15 12v83l-15 17H85l-15-17Z" fill="#312a24" fill-opacity=".88" stroke="#ba9f6c" stroke-width="1.6"/>
-            <path d="M88 154h404" fill="none" stroke="#080807" stroke-width="15"/>
-            <path class="tape-line" d="M72 119Q84 169 122 168H458Q498 169 508 119" fill="none" stroke="#845c43" stroke-width="3.3"/>
-            <path d="M72 119Q84 169 122 168H458Q498 169 508 119" fill="none" stroke="#c9946e" opacity=".42" stroke-width=".65"/>
-            <g transform="translate(129 107)"><use class="reel" href="#wheel"/></g>
-            <g transform="translate(451 107)"><use class="reel right" href="#wheel"/></g>
-            <rect x="207" y="72" width="166" height="72" rx="5" fill="#0a0a0a" stroke="#534941"/>
-            <rect x="212" y="77" width="156" height="61" rx="5" fill="#42322b"/>
-            <path d="M224 117h132m-132 4h132m-132 4h132" stroke="#b17352" stroke-width="1" opacity=".5"/>
-            <text x="290" y="103" text-anchor="middle" font-family="monospace" font-size="11.6" font-weight="bold" letter-spacing="3.4" fill="#eee2bc" class="window-badge">BUDDY TAPE</text>
+            <path d="M76 53H504l13 12v93l-14 14H77l-14-14V65z" fill="#151614" class="wire-frame"/>
+            <path d="M79 59H501l10 9v86l-11 12H80l-11-12V68z" class="wire-thin"/>
+            <g transform="translate(143 111)"><use href="#wire-reel" class="reel"/></g>
+            <g transform="translate(437 111)"><use href="#wire-reel" class="reel right"/></g>
+            <path d="M143 158h294" class="wire-accent tape-line"/>
+            <path d="M222 86h136l-8 46H230zM239 126h102" class="wire-thin"/>
+            <path d="M224 105h-16m148 0h16" class="wire-index"/>
+            <text x="290" y="106" text-anchor="middle" class="wire-type window-badge">BUDDY TAPE / SIDE A</text>
+            <path d="M271 139h38" class="wire-guide"/>
           </g>
+          <path d="M79 198l22 23h378l22-23" class="wire-guide hinge-brace"/>
           <g class="hinged-strip">
-            <path d="M58 163h464l11 8v21q0 9-10 9H57q-10 0-10-9v-21Z" fill="#594021" stroke="#2f2518" stroke-width="1.8"/>
-            <path d="M57 164h466l7 7v18q0 8-9 8H59q-9 0-9-8v-18Z" fill="url(#cover)" stroke="#6c492b"/>
-            <path d="M62 168h456" fill="none" stroke="#ffe0a0" stroke-opacity=".5"/>
-            <path d="M63 191h454" fill="none" stroke="#70512c" stroke-opacity=".52"/>
-            <text x="290" y="187" text-anchor="middle" fill="#342515" font-size="16.5" font-family="monospace" font-weight="bold" letter-spacing="3">TAPE EFFECT</text>
-            <text x="70" y="187" fill="#342515" font-size="11" font-family="monospace" font-weight="bold" letter-spacing="2">A</text>
-            <text x="511" y="187" fill="#342515" font-size="11" font-family="monospace" font-weight="bold" text-anchor="end" letter-spacing="2">96 BPM</text>
+            <path d="M56 169H524l12 8v15l-10 9H54l-10-9v-15z" fill="#211c13" class="wire-accent"/>
+            <path d="M61 175H519m-462 19h466" class="wire-accent" opacity=".44"/>
+            <text x="68" y="188" class="wire-type">A</text>
+            <text x="290" y="189" text-anchor="middle" class="wire-title">TAPE EFFECT</text>
+            <text x="511" y="188" text-anchor="end" class="wire-type">96 BPM</text>
           </g>
-          <path d="M70 204h97m246 0h97" fill="none" stroke="#41392d" stroke-width="3" stroke-linecap="round"/>
+          <path d="M18 208v11m544-11v11M18 216h183m178 0h183" class="wire-guide"/>
+          <text x="290" y="219" text-anchor="middle" class="wire-type">CB–01 / LINE STUDY</text>
         </svg>
       </div>
       <section class="controls" id="parameters" aria-labelledby="edit-title" hidden>
