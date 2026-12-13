@@ -91,7 +91,8 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       monitor(upload);
     }
   }
-  let key="",slots=[],selected=-1,running=false,tick=-1,held=0;
+  let key="",slots=[],selected=-1,running=false,tick=-1,held=0,fmOctave=2;
+  const pianoNotes=new Map();   // Buddy Grid key -> the pitch it started, so note off matches after an octave change
   let localOrgan=false;
   let kitBars=0,wtsBars=1,rackFocus=-1,lastRack="",kitHeld=0;
   function publishRack(){
@@ -224,6 +225,8 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       else if(slots[selected])fm.send([128+voiceChannel(slots[selected].type,selected),60+i,0]);
     }
     held=0;
+    if(slots[selected] && slots[selected].type!==drum)for(const pitch of pianoNotes.values())fm.send([128+voiceChannel(slots[selected].type,selected),pitch,0]);
+    pianoNotes.clear();
   }
   function leave(){
     kitHeld=0;
@@ -313,6 +316,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     browsing=0;display();
   }
   function receiveFM(d){
+    if(d.length===7 && header.every((v,i)=>v===d[i]) && d[4]===88 && d[5]<=4 && d[6]===247){fmOctave=d[5];return true;}
     if(d.length===7 && header.every((v,i)=>v===d[i]) && d[4]===99 && d[5]<=1 && d[6]===247){
       localOrgan=!!d[5];return true;
     }
@@ -464,6 +468,18 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
           take.polyBar=-1;save();}
       }
       editView=true;if([synth,bass,chord,fmSynth,organ].includes(lane.type))showRoll(take);return true;
+    }
+    if(d[0]===165){
+      // Buddy Grid keyboard on a synth slot (docs/SYNTH_PADS.md): note 24 + 12 x shift + key.
+      // Its lower C sits two octaves below the FM-1's lowest key, so the two together span four octaves.
+      const s=slots[selected];if(!s)return true;
+      const pitch=d[2]?Math.max(29,Math.min(103,29+12*(fmOctave-2)+d[1]-24)):pianoNotes.get(d[1]);
+      if(d[2])pianoNotes.set(d[1],pitch);else pianoNotes.delete(d[1]);
+      if(pitch===undefined)return true;
+      if(s.type===drum){const p=(pitch-29)%8;kit.drumNote(p,d[2],s.samples?.[p]);kit.showKit(p,d[2]?1<<p:0,s.samples);}
+      else fm.send([(d[2]?144:128)+voiceChannel(s.type,selected),pitch,d[2]]);
+      if(d[2])inputTrigger();
+      s.take.key(pitch,d[2]);editView=false;return true;
     }
     if(d[0]!==164)return false;
     const s=slots[selected];if(!s)return true;

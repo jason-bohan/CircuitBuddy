@@ -17,7 +17,7 @@ static void panel_fm(void){
              feedback=p.feedback>127?127:p.feedback,decay=p.decay>127?127:p.decay;
     char slot[20]="LOCAL",held[12],n[12],ms[20],legend[20],label[16];
     if(fm_slot<6)panel_value(slot,"SLOT ",fm_slot+3,"");
-    panel_value(held,"",fm_active_count," held");
+    panel_value(held,"",fm_lane[fm_slot<FM_SLOTS?fm_slot:6].count," held");   /* keys held now, not voices still ringing */
     panel_header("ENGINE","FM",accent,slot);
     panel_title("Two operators",held);
     panel_stage(102);

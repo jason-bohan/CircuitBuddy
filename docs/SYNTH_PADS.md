@@ -54,6 +54,30 @@ What is missing is the feedback:
   - Notes above or below the window breathe on the top or bottom row.
 - This keeps the take on the FM-1 (where tracks 3–8 already live, and which the save format expects) and costs the Rhythm 8 bytes per window, not a copy of the phrase.
 
+## As built (Claude Code, 2026-12-13)
+
+**Rhythm (`rhythm-companion/grid.c`, `02cbgrid.mod`):**
+- **Sample view on slots 3–8** shows the keyboard above, in the slot's colour.
+  - Every C is bright, white keys dim (`>>2`), black keys dimmer (`>>3`), gaps unlit, a held key near-white.
+  - A press sends `0xa5 note velocity`, with note `24 + 12 × shift + key`; release sends velocity 0.
+  - Up/Down shift the keyboard ±1 octave (−2 to +2).
+- **Note view on slots 3–8** lights the notes you tap at once, as the Jacquard grid does. A chord in one column lights every row.
+  - **Limit:** the Arrhythmia host gives modules no MIDI input, so the FM‑1 cannot send notes back to the pads. The Rhythm keeps its own 8‑byte copy of what was drawn on the bar's two pages.
+  - That copy clears when you change slot or move the pitch window. Notes recorded on the FM‑1, or drawn before, show on the FM‑1 roll and the second screen but not on the pads.
+- **Space:** the module had 12 bytes of RAM and about 390 bytes of code space free. The SDK LED table is now written as 24 word stores, which freed the room. The image is 13,280 bytes (was 13,380).
+
+**FM‑1 (`firmware/app.c`):** SysEx **88** reports the keyboard octave, on the bridge hello and on every OCT press: `F0 7D 43 42 58 octave F7`.
+
+**Bridge (`web/engine-slots.js`):**
+- `0xa5` plays `29 + 12 × (FM‑1 octave − 2) + note − 24`, clamped to 29–103, on the slot's channel. That is the same path as the old pad notes, so record and the take see it.
+- Note off releases the pitch that started, even if the octave changed in between, and leaving the slot releases held keys.
+- A drum kit on a synth slot still plays drums: note modulo 8 picks the pad.
+
+**Tests:**
+- `tests/test_rhythm_grid_native.py` (keyboard colours, notes, shift, drawn notes per page, clear on window move).
+- `tests/synth-pads.mjs` (split, octave follow, matched note off, release on leave, drum slot).
+- `tests/test_synth_pads.py` (octave report).
+
 ## Tests to write
 
 - **Native grid test** (`tests/test_rhythm_grid_native.py`):

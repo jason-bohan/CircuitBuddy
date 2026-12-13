@@ -43,15 +43,15 @@ set -u
 fail=0
 step(){ echo; echo "=== $1"; }
 cc_test(){ step "$1"; shift; if "$@"; then echo PASS; else echo FAIL; fail=1; fi; }
-cc_test "C waveform" sh -c 'cc -std=c11 -Wall -Wextra -Werror src/waveform.c tests/waveform_test.c -o /tmp/cb_wt && /tmp/cb_wt'
-cc_test "C logical decoder (sanitizers)" sh -c 'cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -I ios/CircuitBuddyDisplay ios/CircuitBuddyDisplay/LogicalState.c tests/logical_state_test.c -o /tmp/cb_lt && /tmp/cb_lt'
+cc_test "C waveform" sh -c 'cc -std=c11 -Wall -Wextra -Werror src/waveform.c tests/waveform_test.c -o ./cb_wt && ./cb_wt'
+cc_test "C logical decoder (sanitizers)" sh -c 'cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -I ios/CircuitBuddyDisplay ios/CircuitBuddyDisplay/LogicalState.c tests/logical_state_test.c -o ./cb_lt && ./cb_lt'
 # The drum queue's thread test runs inside tests/test_drum_engine.py, with drum-engine.c.
-cc_test "C chord engine (sanitizers)" sh -c 'cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined tests/chord_test.c -lm -o /tmp/cb_ch && /tmp/cb_ch'
-cc_test "C FM engine (sanitizers)" sh -c 'cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined tests/fm_test.c -lm -o /tmp/cb_fm && /tmp/cb_fm'
+cc_test "C chord engine (sanitizers)" sh -c 'cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined tests/chord_test.c -lm -o ./cb_ch && ./cb_ch'
+cc_test "C FM engine (sanitizers)" sh -c 'cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined tests/fm_test.c -lm -o ./cb_fm && ./cb_fm'
 cc_test "Python project store" python3 -B -m unittest discover -s tests -p 'test_project_store.py'
 if [ "${QUICK:-0}" = 1 ]; then exit $fail; fi
 step "host simulator build"
-if python3 platform/fm1-base/tools/build.py firmware --host >/tmp/cb_build.log 2>&1; then echo PASS; else echo FAIL; tail -20 /tmp/cb_build.log; exit 1; fi
+if python3 platform/fm1-base/tools/build.py firmware --host >./cb_build.log 2>&1; then echo PASS; else echo FAIL; tail -20 ./cb_build.log; exit 1; fi
 for t in tests/test_*.py; do
   case "$t" in *test_project_store.py) continue;; esac
   if [ "$t" = tests/test_rhythm_grid_native.py ] && ! python3 -c 'import unicorn' 2>/dev/null; then
@@ -81,7 +81,7 @@ def linux_suites():
                 rel = path.relative_to(ROOT)
                 if path.is_file() and not skip.intersection(rel.parts):
                     tar.add(path, arcname=rel.as_posix())
-    script = ("rm -rf /tmp/cb_check && mkdir -p /tmp/cb_check && cd /tmp/cb_check && tar xf - && "
+    script = ("D=/tmp/cb_check_$(id -u) && rm -rf $D && mkdir -p $D && cd $D && tar xf - && "
               f"QUICK={'1' if QUICK else '0'} bash -c {sh_quote(LINUX_SCRIPT)}")
     print("\n=== copying sources into WSL", flush=True)
     proc = subprocess.run(["wsl.exe", "-e", "bash", "-c", script], input=pack.getvalue())

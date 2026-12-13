@@ -81,6 +81,9 @@ static void cb_zoom_update(void){
     }
 }
 /* Circuit Rhythm Start sends a coarse position on CC 22 and fine data on CC 86. */
+/* The keyboard octave, for the bridge: the Rhythm's synth-slot keyboard plays the two octaves
+   below the FM-1's keys (docs/SYNTH_PADS.md). SysEx 88, FM-1 -> bridge. */
+static void cb_report_octave(void){uint8_t m[]={240,125,67,66,88,(uint8_t)cb_octave,247};plat_sysex_send(m,sizeof m);}
 static void cb_report_scan(void){
     plat_midi_send(0x0bu | (0xb0u<<8) | (22u<<16) | ((uint32_t)cb_scan<<24), TO_USB);
 }
@@ -349,7 +352,7 @@ int app_sysex(const uint8_t *p,uint32_t n){
         cb_focus_reports=n>=11 && p[10]==1;cb_sent_local_focus=2;
         cb_zoom_cap=n>=9 && p[8]==1;
         cb_kit_peak_cap=n>=10 && p[9]==1;
-        cb_bridge_pages=n>=8 && p[7]==1;cb_editor_cap=n>=6 && p[5]==1;cb_bridge_v=n>=5&&p[4]==1;cb_report_scan();if((cb_page==CB_PACKS||cb_page==CB_FILES) && (cb_loading||cb_message[0]))cb_request(cb_kind);return 1;}
+        cb_bridge_pages=n>=8 && p[7]==1;cb_editor_cap=n>=6 && p[5]==1;cb_bridge_v=n>=5&&p[4]==1;cb_report_scan();cb_report_octave();if((cb_page==CB_PACKS||cb_page==CB_FILES) && (cb_loading||cb_message[0]))cb_request(cb_kind);return 1;}
     if(p[3]==49 && n==8){cb_read_take(p,track_focus,0);return 1;}
     if(p[3]==51 && n>6 && cb_revision==p[4]+128u*p[5]){cb_copy(cb_save_status,sizeof cb_save_status,p+6,n-6);cb_dirty=1;return 1;}
     if(p[3]==70 && n>6 && cb_page==CB_DRUM && cb_token==p[4]+128u*p[5]){
@@ -597,7 +600,7 @@ static void cb_input(void){
         if(fm_key_slot[k]!=now){
             if(fm_key_slot[k])fm_note(fm_key_slot[k]-1,fm_key_pitch[k],0,1);
             if(now){fm_key_pitch[k]=29+cb_octave*12+k;fm_note(now-1,fm_key_pitch[k],cb_velocity[k]?cb_velocity[k]:96,1);}
-            fm_key_slot[k]=now;
+            fm_key_slot[k]=now;cb_dirty=1;   /* the FM page shows how many keys are held */
         }
     }
     for(unsigned k=0;k<27;k++){
@@ -880,7 +883,7 @@ static void cb_input(void){
     }
     if(cb_page==CB_RESAMPLE && (push&(1u<<B_PLAY)) && !cb_record && cb_take_count)cb_trigger_take(60);
     if((cb_page==CB_RESAMPLE||cb_page==CB_WAVE) && (push&(1u<<B_SAVE)))cb_offer_take();
-    if(push & ((1u<<B_OCTUP)|(1u<<B_OCTDN)))cb_octave=cb_bound((int)cb_octave+((push&(1u<<B_OCTUP))?1:-1),4);
+    if(push & ((1u<<B_OCTUP)|(1u<<B_OCTDN))){cb_octave=cb_bound((int)cb_octave+((push&(1u<<B_OCTUP))?1:-1),4);cb_report_octave();}
 }
 static void cb_line(unsigned y,const char *s,uint16_t c){draw_text_box(8,y,224,&FONT_B,s,c,0);}
 /* Panel bands fit the platform's strip canvas. All page renderers use the
@@ -1336,33 +1339,7 @@ static void panel_bass_arp(unsigned arp){
     }
     cv_blit(8,121);
 }
-static void panel_organ(unsigned full){
-    static unsigned last_slot,last_stops,last_speed;
-    unsigned stops=organ_registration[organ_slot],speed=organ_speed[organ_slot];
-    if(full || last_slot!=organ_slot){
-        char slot[20]="LOCAL";
-        if(organ_slot<ORGAN_LOCAL)panel_value(slot,"SLOT ",organ_slot+3,"");
-        panel_header("ENGINE","ORGAN",P_SKY,slot);panel_title("Organ","POLY 8");
-    }
-    if(full || last_stops!=stops){
-        panel_stage(90);
-        static const char *const lengths[]={"16'","8'","4'","2 2/3'","2'"};
-        for(unsigned i=0;i<ORGAN_STOPS;i++){
-            int x=23+36*i,y=12+4*organ_stops[stops][i];
-            cv_rect(x,10,2,45,P_RULE);cv_rect(x-6,y,14,7,i==1?P_MINT:P_SKY);
-            cv_text(x-7,64,&FONT_T,lengths[i],P_GRAY);
-        }
-        cv_blit(8,52);
-        panel_control(0,"K1 Stops",organ_names[stops],stops*127/3,P_SKY);
-    }
-    if(full || last_speed!=speed){
-        char rate[]="0.0 Hz";unsigned tenths=7+(60*speed+63)/127;
-        rate[0]='0'+tenths/10;rate[2]='0'+tenths%10;
-        panel_control(1,"K2 Rotor",rate,speed,P_MINT);
-    }
-    if(full)panel_keys(PK("HOME","WTS",0),PK("REC","Arm",P_REC),PK("PLAY","Transport",0));
-    last_slot=organ_slot;last_stops=stops;last_speed=speed;
-}
+
 static void panel_bass(void){
     struct bass_patch p=bass_lane[bass_slot].patch;char slot[20]="LOCAL",n[12];
     if(bass_slot<6)panel_value(slot,"SLOT ",bass_slot+3,"");
@@ -1458,22 +1435,7 @@ static void panel_resample(void){
     if(cb_save_status[0])draw_text_box(8,192,224,&FONT_XS,cb_save_status,P_TEXT,0);
     panel_keys(PK("REC",cb_record?"Stop":"Capture",P_REC),PK("PLAY","Hear",0),PK("SAVE","To SD",P_MINT));
 }
-static void panel_chorus(void){
-    char value[12];panel_header("INSERT","CHORUS",P_LILAC,"FM-1 OUT");panel_title("Juno chorus","");
-    panel_stage(96);cv_rect(14,10,196,76,RGB(32,34,38));panel_frame(14,10,196,76,RGB(90,92,98));
-    cv_rect(22,18,120,12,RGB(210,212,214));cv_text(26,15,&FONT_T,"STEREO / CHORUS",C_BLACK);
-    for(unsigned i=0;i<3;i++){
-        int x=24+i*38;unsigned on=cb_chorus==i+1;
-        cv_rect(x,42,32,24,on?P_LILAC:RGB(24,26,30));panel_frame(x,42,32,24,RGB(150,150,156));
-        const char *name=i==2?"I+II":panel_modes[i+1];
-        cv_text(x+(32-text_w(&FONT_B,name))/2,43,&FONT_B,name,on?C_BLACK:P_TEXT);
-    }
-    panel_ring(160,42,24,cb_tone,P_LILAC);
-    cv_text(24,67,&FONT_T,"MODE",P_GRAY);cv_text(161,67,&FONT_T,"TONE",P_GRAY);cv_blit(8,50);
-    panel_control(0,"K1 Mode",panel_modes[cb_chorus],cb_chorus*127/3,P_LILAC);
-    cb_number(cb_tone,value);panel_control(1,"K2 Tone",value,cb_tone,P_LILAC);
-    panel_keys(PK("HOME","WTS",0),PK("SEL","Next mode",P_LILAC),PN);
-}
+
 static void panel_sample_view(void){
     unsigned overview=cb_page==CB_OVERVIEW,drum=cb_page==CB_DRUM,slice=cb_page==CB_SLICE;
     const char *name=overview?cb_title:drum?cb_drum_title:cb_loaded_title;
@@ -1492,6 +1454,8 @@ static void panel_sample_view(void){
     if(overview && *cb_message)draw_text_box(8,191,224,&FONT_XS,cb_message,P_TEXT,0);
     panel_keys(PK("EDIT","Files",0),PK("SEQ","Back",0),slice?PN:PK("SEL",overview?"Copy":drum?"Change":cb_choice?"Resample":"Slice",P_MINT));
 }
+#include "organ-panel.h"
+#include "chorus-panel.h"
 static unsigned panel_last_layout=~0u;
 #ifdef PLAT_HOST
 static unsigned panel_full_clears;
