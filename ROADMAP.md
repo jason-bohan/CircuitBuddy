@@ -20,10 +20,13 @@ Several agents (Claude Code, Codex, OpenCode, Cursor, Antigravity) work here at 
 
 Hardware checks are **bench**: prepare the build, steps and expected result, then hand them to the owner. Never flash or install to either device without the owner's go-ahead.
 
+For work across clones, fetch main and check open pull requests before claiming or extending an item. Publish the claim on main before implementation so every agent can see it. Include the branch or PR, the files or functions being changed, and any adjacent active claim. Fetch again before merging and run the overlapping tests together.
+
 Two milestone numberings exist. "Product #" is the dependency-ordered list in the preserved product roadmap; "M#" is the table below.
 
 | Item | Status |
 | --- | --- |
+| Shared synth keyboard | 🚧 Codex (2026-12-13). [PR #6](https://github.com/jason-bohan/CircuitBuddy/pull/6) owns the Rhythm keyboard, bridge octave routing, WTS panel title, linked octave control and their tests. Claude retains FM-1 MIDI hardening. Pacdot owns the merged port recovery and stale waveform fixes ([#4](https://github.com/jason-bohan/CircuitBuddy/pull/4), [#5](https://github.com/jason-bohan/CircuitBuddy/pull/5)). |
 | M1: discard a waveform read from an old Rhythm connection | ✅ Pacdot (2026-12-13). [Simulated Web MIDI](tests/bridge-reconnect.mjs): a late WAV cannot paint the FM-1 after reconnect, and an interrupted transfer does not make a fresh request wait for the old ACK. Physical USB remains bench. |
 | Product 6: bridge recovery on a partial Rhythm disconnect | ✅ Pacdot (2026-12-13). [Simulated Web MIDI](tests/bridge-reconnect.mjs): losing only the Rhythm output releases held synth pads, blocks further input until both ports return, and ignores a stale port open after reconnect. Physical USB remains bench. |
 | M5: recover a complete desktop archive revision | ✅ Pacdot (2026-12-13). [Host regression](tests/test_project_store.py): missing audio in the newest revision recovers the older song and its WAV together for the same Rhythm identity. An interrupted re-save preserves that copy; it never mixes different projects. Physical card-pull remains bench. |
