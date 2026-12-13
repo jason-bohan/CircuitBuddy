@@ -87,7 +87,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     formant.bind(kit.formantSeed());publishMixerRoutes();
   });
   const keyboard=splitKeyboard(m=>output.send(m),m=>recorder.receiveFM(m),data=>start({data}),report);
-  let mixerOpen=false,mixerTypes=[],nativeMask=-1;
+  let mixerOpen=false,mixerTypes=[],nativeMask=-1,pendingMixerSlot=-1;
   function publishMixerRoutes(){
     const enabled=!!rhythmOutput && kit.mixerChannelsReady();
     const kitCount=mixerTypes.filter(t=>t===1).length;
@@ -153,7 +153,10 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
   }
   function receive({data}){
     if(data[4]===107 && data.at(-1)===247 && header.every((b,i)=>data[i]===b)){
-      if(data.length===8 && data[5]===4 && data[6]<2)mixerOpen=!!data[6];
+      if(data.length===8 && data[5]===4 && data[6]<2){
+        mixerOpen=!!data[6];
+        if(!mixerOpen)pendingMixerSlot=-1;
+      }
       if(data.length===9 && data[5]===6 && data[6]<8 && data[7]<=100 && (nativeMask&(1<<data[6]))){
         if(mixerTypes[data[6]]===8 && formant.ownsTrack8())kit.trimNative(7,8,data[7]);
         if(mixerTypes[data[6]]===1)kit.trimNative(0,formant.ownsTrack8() || mixerTypes.includes(8)?7:8,data[7]);
@@ -240,6 +243,22 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
   }
   input.addEventListener("midimessage",receive);
   function start({data}){
+    let dashboard=false;
+    if(data.length===3 && data[0]===175 && data[1]===93){
+      pendingMixerSlot=-1;
+      if(!mixerOpen || data[2]>=16)return;
+      const slot=data[2]&7;
+      if(data[2]<8){pendingMixerSlot=slot;return;} // Sample sends its engine selection next.
+      data=[175,119,slot?8+slot:1]; // Note normally uses this key for a page.
+      dashboard=true;
+    }
+    if(data.length===3 && data[0]===175 && data[1]===119 && data[2]>=1 && data[2]<=15){
+      const slot=data[2]>=9?data[2]-8:0;
+      // Earlier modules also identify slots 2–8 unambiguously in Sample view.
+      dashboard=mixerOpen && (dashboard || pendingMixerSlot===slot || data[2]>=9);
+      pendingMixerSlot=-1;
+      if(dashboard){mixerOpen=false;output.send([...header,107,1,247]);}
+    }
     if(data.length===3 && data[0]===175 && data[1]===95 && data[2]===1){
       output.send([...header,107,1,247]);return;
     }
@@ -259,7 +278,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     if(formant.rhythm(data)){publishMixerRoutes();return;}
     if(keyboard.receive(data))return;
     if(data[0]===175 && data[1]===119 && data[2]>=10 && data[2]<=15)kit.receive(data);
-    if(slots.receiveCR(data)){if(data[0]===175 && data[1]===119)recorder.receiveCR(data);return;}
+    if(slots.receiveCR(data,dashboard)){if(data[0]===175 && data[1]===119)recorder.receiveCR(data);return;}
     if(recorder.receiveCR(data))return;
     if(data[0]===0xad){output.send(data);return;}
     if(!kit.receive(data))forwardStart(rhythm,output,data);

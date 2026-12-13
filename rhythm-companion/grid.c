@@ -626,14 +626,21 @@ void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
             if(p==32)return;
         }
     }
-    if(kind==2 && value && index<8 && !GRID->layout_edit && (!GRID->edit || GRID->sample_down) && mc_abi()>=4){
-        if(GRID->capture || GRID->drum_arm)return;
-        for(unsigned p=0;p<32;p++)if(GRID->held[p].active || GRID->held[p].piano)return;
-        GRID->engine_slot=index;GRID->engine_held=index>=2 && !GRID->sample_down?index+1:0;GRID->engine_browsed=0;GRID->engine_delta=0;
-        if(index>=2){
-            GRID->synth_selected=0;publish_roll(0);GRID->edit=GRID->sample_down;GRID->page=0;GRID->drawn[0]=GRID->drawn[1]=0;
-            GRID->row_notice=8+index;send_row_notice();
-            if(GRID->edit){roll_send(104,GRID->base);roll_send(107,!GRID->follow);}return;
+    if(kind==2 && value && index<8 && !GRID->layout_edit && mc_abi()>=4){
+        /* A number key is distinct from a row audition. In Sample the normal
+         * engine notice follows; in Note the same button navigates a page. */
+        unsigned page_key=GRID->edit && !GRID->sample_down;
+        unsigned busy=GRID->capture || GRID->drum_arm;
+        for(unsigned p=0;p<32 && !busy;p++)busy=GRID->held[p].active || GRID->held[p].piano;
+        if(!busy)midi(0x5dafu|((index+8u*page_key)<<16));
+        if(!page_key){
+            if(busy)return;
+            GRID->engine_slot=index;GRID->engine_held=index>=2 && !GRID->sample_down?index+1:0;GRID->engine_browsed=0;GRID->engine_delta=0;
+            if(index>=2){
+                GRID->synth_selected=0;publish_roll(0);GRID->edit=GRID->sample_down;GRID->page=0;GRID->drawn[0]=GRID->drawn[1]=0;
+                GRID->row_notice=8+index;send_row_notice();
+                if(GRID->edit){roll_send(104,GRID->base);roll_send(107,!GRID->follow);}return;
+            }
         }
     }
     /* Both keyboards follow the FM-1 octave. Send a direction, never a local offset. */

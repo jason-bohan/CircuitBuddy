@@ -72,6 +72,20 @@ for(const packed of [0,27,28,63]){
 const afterColours=toFM.length;
 emit(ri,[175,94,64]);assert.equal(toFM.length,afterColours);
 assert.equal(toCR.length,beforeMixer);
+// A knob trims the strip. A numbered engine key dismisses Mixer once and opens its dashboard.
+for(const fromNote of [false,true]){
+  emit(fi,[...cb,107,4,1,247]);
+  const begin=toFM.length;
+  emit(ri,[175,93,fromNote?11:3]);
+  if(!fromNote)emit(ri,[175,119,11]);
+  const messages=toFM.slice(begin);
+  assert.equal(messages.filter(m=>m[4]===107 && m[5]===1).length,1);
+  assert.ok(messages.some(m=>m[4]===65 && m[5]===3));
+}
+emit(fi,[...cb,107,4,1,247]);emit(ri,[175,93,0]);emit(ri,[175,119,1]);
+assert.ok(toFM.some(m=>m[4]===59 && m[5]===0));
+emit(fi,[...cb,107,4,0,247]);
+const closedLength=toFM.length;emit(ri,[175,93,11]);assert.equal(toFM.length,closedLength);
 emit(ri,[175,119,15]);
 assert.ok(!toFM.some(m=>m[4]===104 && m[5]===0),"publishing the engine must not claim slot 8");
 emit(fi,[...cb,66,7,7,247]); // Keep Organ on Buddy 8.

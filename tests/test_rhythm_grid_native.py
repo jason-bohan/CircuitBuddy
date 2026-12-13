@@ -125,6 +125,10 @@ class NativeGrid(unittest.TestCase):
             call(init)
             call(event,2,8,1);call(event,2,8,0)
             call(event,2,3,1);call(event,2,3,0)
+            self.assertIn(0x035daf,notices)  # number 4 explicitly selects an engine in Sample
+            call(event,2,9,1);call(event,2,3,1);call(event,2,3,0)
+            self.assertIn(0x0b5daf,notices)  # the bridge can distinguish a number on the Note grid
+            call(event,2,8,1);call(event,2,8,0)
             call(event,1,24,448)  # keep sounding while recolouring its slot
             call(event,2,14,1);call(frame,1)
             self.assertEqual(pad(3),(164,92,224))
@@ -400,7 +404,7 @@ class NativeGrid(unittest.TestCase):
         tap(8)  # drum pads cannot steal synth focus
         call(clock,2,48,100)
         call(frame,1)
-        self.assertEqual([v for v in notices if v&65535!=0x5eaf],[0x0977af,0xa5|(36<<8)|(96<<16),0xa5|(36<<8)])
+        self.assertEqual([v for v in notices if v&65535!=0x5eaf],[0x015daf,0x0977af,0xa5|(36<<8)|(96<<16),0xa5|(36<<8)])
         self.assertEqual(cpu.mem_read(0x8000+32,1),bytes([210]))
         call(event,2,0,1)
         call(frame,1)

@@ -388,7 +388,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     if(d[0]===175 && d[1]===117 && d[2]>=1 && d[2]<=15 && d[2]%10>=1 && d[2]%10<=5){record(d[2]%10);return true;}
     return false;
   }
-  function receiveCR(d){
+  function receiveCR(d,dashboard=false){
     const relativeStart=d[0]===175 && d[1]===111;
     const absoluteStart=(d[0]&240)===176 && d[1]===22;
     if(localOrgan && (relativeStart || absoluteStart)){
@@ -452,14 +452,20 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     }
     if(d[0]===175 && d[1]===119){
       project();
+      if(dashboard)editView=false;
       if(d[2]>=10 && d[2]<=15 && selected===d[2]-8){
-        if(slots[selected]?.type===formant && !browsing)display();
+        if(dashboard || (slots[selected]?.type===formant && !browsing))display();
         return true;
       }
       leave();
       rackFocus=d[2]>=9?d[2]-8:0;publishRack();
       primary=d[2]===9;
       if(d[2]<10)fm.send([...header,65,d[2]===9?1:0,d[2]===9?2:1,247]);
+      if(dashboard && rackFocus===0 && key){
+        const k=kitState();
+        kit.showKit(0,0,k.pads.map(i=>k.sounds[i]),k);
+        return true;
+      }
       if(d[2]>=10 && d[2]<=15){selected=d[2]-8;if(key)display();else report("Follow the current project before assigning an engine.");return true;}
     }
     // Older projects keep their primary WTS notes on native track seven.
