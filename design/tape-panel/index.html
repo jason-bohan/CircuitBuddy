@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tape FX · FM-1 panel study</title>
+<style>
+@font-face{font-family:Buddy;src:url("../../web/vendor/fonts/BarlowSemiCondensed-SemiBold.ttf");font-weight:600;font-display:swap}
+@font-face{font-family:Buddy;src:url("../../web/vendor/fonts/BarlowSemiCondensed-Bold.ttf");font-weight:800;font-display:swap}
+:root{color-scheme:dark;background:#080d11;color:#f0f4f6;font:600 16px Buddy,system-ui,sans-serif}*{box-sizing:border-box}
+body{margin:0}main{margin:auto;max-width:920px;padding:clamp(1rem,4vw,3rem)}
+a{color:#b0daeb}h1{margin:.5rem 0 .25rem;line-height:1;font-size:clamp(1.8rem,4vw,2.7rem)}p{margin:.2rem 0;line-height:1.45;color:#aab6be}
+.lab{display:grid;grid-template-columns:minmax(240px,1.1fr) minmax(220px,1fr);align-items:center;gap:clamp(1.4rem,5vw,3rem);margin:1.2rem auto}
+.screen{background:#020303;border:1px solid #384550;border-radius:13px;padding:8px;width:min(100%,380px);margin:auto;box-shadow:0 14px 36px #0009}
+.screen svg{width:100%;display:block;aspect-ratio:1;border-radius:5px}
+.eyebrow,.controls legend{font:600 .68rem/1.2 ui-monospace,monospace;letter-spacing:.12em;text-transform:uppercase;color:#f0c878}
+.controls fieldset{margin:0 0 .85rem;padding:0;border:0}.select,.transport{display:flex;flex-wrap:wrap;gap:.4rem;margin:.65rem 0}
+button{font:inherit;color:#f0f4f6;background:#111a21;border:1px solid #374753;border-radius:5px;padding:.4rem .62rem;min-height:38px;cursor:pointer}
+button[aria-pressed=true]{color:#17140f;background:#f0c878;border-color:#f0c878}
+button:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid #86e3c1;outline-offset:3px}
+label{display:block;margin:.55rem 0;color:#d3dce0}label output{color:#f0c878}input{display:block;width:100%;max-width:18rem;margin:.45rem 0;accent-color:#f0c878}
+.note{font-size:.84rem}
+.cassette,.holder{transform-box:view-box;transform-origin:120px 142px;pointer-events:none}
+.screen[data-running=true] .cassette{animation:load 1.5s both}
+.screen[data-running=true] .holder{animation:hinge 1.5s both}
+@keyframes load{
+  0%,20%{transform:perspective(420px) translate3d(0,109px,110px) rotateX(-79deg)}
+  45%{transform:perspective(420px) translate3d(0,46px,58px) rotateX(-26deg)}
+  72%{transform:perspective(420px) rotateX(-52deg)}
+  100%{transform:perspective(420px) rotateX(0deg)}
+}
+@keyframes hinge{
+  0%{transform:perspective(420px) rotateX(0deg)}
+  20%,72%{transform:perspective(420px) rotateX(-52deg)}
+  100%{transform:perspective(420px) rotateX(0deg)}
+}
+.reels{pointer-events:none}.reel{transform-box:fill-box;transform-origin:center}
+.screen[data-playing=true] .reel{animation:spin 2.9s linear 1.5s infinite}
+.screen[data-playing=true] .reel.right{animation-duration:3.5s}
+@keyframes spin{to{transform:rotate(1turn)}}
+@media(prefers-reduced-motion:reduce){.screen[data-playing=true] .reel,.screen[data-running=true] :is(.cassette,.holder){animation:none}}
+@media(max-width:610px){.lab{grid-template-columns:1fr}.screen{width:min(100%,350px)}}
+</style>
+</head>
+<body>
+<main>
+  <a href="../playground/">← Design playground</a>
+  <h1>Tape FX on the FM-1</h1>
+  <p>The cassette flips up into the open holder. One control is highlighted at a time. No extended monitor needed.</p>
+  <div class="lab">
+    <div class="screen" id="screen" data-playing="false">
+      <svg viewBox="0 0 240 240" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title">
+        <title id="title">FM-1 Tape FX display at 240 by 240</title>
+        <defs>
+          <g id="hub">
+            <circle r="27" fill="#dedfd6" stroke="#f4f0df" stroke-width="1.5"/>
+            <g fill="#272f34">
+              <path id="spoke" d="M-7-22a23 23 0 0 1 14 0l-3 9a13 13 0 0 0-8 0z"/>
+              <use href="#spoke" transform="rotate(72)"/><use href="#spoke" transform="rotate(144)"/>
+              <use href="#spoke" transform="rotate(216)"/><use href="#spoke" transform="rotate(288)"/>
+            </g>
+            <circle r="9" fill="#131a20" stroke="#8a999d" stroke-width="1.2"/>
+            <path d="M0-5l2 3 3 1-2 2v3l-3-1-3 1v-3l-2-2 3-1z" fill="#929d9d"/>
+            <path d="M-3-23h6m-6 2h6" stroke="#ad3026" stroke-width="1.3"/>
+          </g>
+        </defs>
+        <rect width="240" height="240" fill="#080d11"/>
+        <rect width="240" height="25" fill="#2b2213"/>
+        <path d="M0 25h240" stroke="#7b673c"/>
+        <g font-family="Buddy, sans-serif" font-size="10" font-weight="800" letter-spacing="1">
+          <text x="11" y="16" fill="#f0c878">FX · TAPE</text>
+          <text id="transport-text" x="226" y="16" text-anchor="end" fill="#aab6be">STOPPED</text>
+        </g>
+        <path d="M20 35h200l9 8v91l-9 9H20l-9-9V43z" fill="#0e1419" stroke="#929d9f" stroke-width="1.5"/>
+        <g fill="none" stroke="#526269"><circle cx="62" cy="82" r="10"/><circle cx="178" cy="82" r="10"/></g>
+        <g class="cassette">
+        <path d="M29 44h182l7 7v67l-8 7H30l-8-7V51z" fill="#272f34" stroke="#b8bdb9" stroke-width="1.4"/>
+        <path d="M62 112h116" stroke="#f0c878" opacity=".64"/>
+        <g class="reels">
+          <g transform="translate(62 82)"><use class="reel" href="#hub"/></g>
+          <g transform="translate(178 82)"><use class="reel right" href="#hub"/></g>
+        </g>
+        <path d="M96 67h48l-3 21h-42z" fill="#151b20" stroke="#8a9796"/>
+        <path d="M103 82h34" stroke="#58676e"/>
+        <text x="120" y="77" font-family="Buddy, sans-serif" font-size="8" font-weight="800" letter-spacing="1" fill="#f0f4f6" text-anchor="middle">SIDE A</text>
+        </g>
+        <g class="holder">
+        <path d="M19 114h202l5 5v19l-6 5H20l-6-5v-19z" fill="#f4b82c" stroke="#ffd160"/>
+        <text x="120" y="134" text-anchor="middle" font-family="Buddy, sans-serif" font-size="21" font-weight="800" letter-spacing="3.1" fill="#9d251d">TAPE FX</text>
+        </g>
+        <g fill="#9eaaa8" stroke="#465454" stroke-width="1">
+          <rect x="81" y="151" width="29" height="6" rx="1"/>
+          <rect x="117" y="151" width="22" height="6" rx="1"/>
+        </g>
+        <g fill="#365047">
+          <circle cx="205" cy="153" r="3"/><circle id="lamp" cx="218" cy="153" r="3"/>
+          <path d="M207 160l-4 2 4 2zm9 0 4 2-4 2z"/>
+        </g>
+        <path d="M0 169h240" stroke="#27363d"/>
+        <g font-family="Buddy, sans-serif" font-weight="800">
+          <text id="param-label" x="12" y="188" font-size="11" letter-spacing="1" fill="#f0c878">DRIVE</text>
+          <text id="param-value" x="228" y="194" font-size="20" fill="#f0f4f6" text-anchor="end">34%</text>
+          <rect x="12" y="202" width="216" height="3" rx="1.5" fill="#27363d"/>
+          <rect id="param-bar" x="12" y="202" width="73.44" height="3" rx="1.5" fill="#f0c878"/>
+          <g id="screen-tabs" text-anchor="middle" font-size="9" letter-spacing=".65">
+            <text x="35" y="224" fill="#f0c878">DRIVE</text><text x="91" y="224" fill="#aab6be">WOW</text>
+            <text x="149" y="224" fill="#aab6be">FLUTTER</text><text x="205" y="224" fill="#aab6be">MIX</text>
+          </g>
+        </g>
+      </svg>
+    </div>
+    <section class="controls" aria-label="Simulated panel controls">
+      <p class="eyebrow">240 × 240 · Screen prototype</p>
+      <div class="transport"><button id="play" type="button">Play</button><button id="bypass" type="button" aria-pressed="false">Bypass</button></div>
+      <fieldset>
+        <legend>Tape setting</legend>
+        <div class="select" id="selection">
+          <button type="button" data-setting="0" aria-pressed="true">Drive</button>
+          <button type="button" data-setting="1" aria-pressed="false">Wow</button>
+          <button type="button" data-setting="2" aria-pressed="false">Flutter</button>
+          <button type="button" data-setting="3" aria-pressed="false">Mix</button>
+        </div>
+        <label for="value"><span id="knob-label">Drive</span> · <output for="value" id="value-label">34%</output></label>
+        <input type="range" id="value" min="0" max="100" value="34">
+      </fieldset>
+      <p class="note">Visual only. For audio, try the <a href="../../web/tape.html?view=extended">Extended Tape FX demo</a>.</p>
+    </section>
+  </div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const names=["Drive","Wow","Flutter","Mix"],values=[34,29,15,72];
+const buttons=[...$("selection").querySelectorAll("button")],tabs=[...$("screen-tabs").querySelectorAll("text")];
+let selected=0,playing=false,bypassed=false;
+function render(){
+  const name=names[selected],value=values[selected],active=playing&&!bypassed;
+  $("param-label").textContent=name.toUpperCase();
+  $("param-value").textContent=$("value-label").textContent=value+"%";
+  $("knob-label").textContent=name;
+  $("value").value=String(value);
+  $("param-bar").setAttribute("width",String(216*value/100));
+  $("play").textContent=playing?"Stop":"Play";
+  $("bypass").setAttribute("aria-pressed",String(bypassed));
+  $("screen").dataset.playing=String(active);
+  $("screen").dataset.running=String(playing);
+  $("transport-text").textContent=bypassed?"BYPASS":playing?"PLAY":"STOPPED";
+  $("transport-text").setAttribute("fill",active?"#86e3c1":bypassed?"#f0c878":"#aab6be");
+  $("lamp").setAttribute("fill",active?"#86e3c1":"#365047");
+  buttons.forEach((button,i)=>{
+    button.setAttribute("aria-pressed",String(i===selected));
+    tabs[i].setAttribute("fill",i===selected?"#f0c878":"#aab6be");
+  });
+}
+$("play").addEventListener("click",()=>{playing=!playing;render();});
+$("bypass").addEventListener("click",()=>{bypassed=!bypassed;render();});
+$("value").addEventListener("input",e=>{values[selected]=e.target.valueAsNumber;render();});
+buttons.forEach((button,i)=>button.addEventListener("click",()=>{selected=i;render();}));
+render();
+</script>
+</body>
+</html>
