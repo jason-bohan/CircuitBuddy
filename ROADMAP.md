@@ -26,7 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
-| FM-1 Tape FX panel preview | 🚧 Pacdot (2026-12-13 14:45). Branch task/tape-panel-preview; design/tape-panel/index.html and design/playground/index.html. Native-size visual mockup only; no app.c, renderer, DSP or hardware changes. |
+| FM-1 Tape FX panel preview | ✅ Pacdot (2026-12-13). [240 × 240 screen study](design/tape-panel/) retains the cassette lift and hinged holder, shows one parameter at a time, and respects reduced motion. Visual simulator only; no firmware or hardware changes. |
 | Tape FX Extended preview | ✅ Pacdot (2026-12-13). [Playable Extended layout](web/tape.html?view=extended) keeps the perspective-loading cassette, adds a side panel for live knob values, and uses a rectangular Play/Stop switch without Hi-Res badges. Standalone view remains available; no firmware or DSP changes. |
 | Cassette lift and holder choreography | ✅ Pacdot (2026-12-13). [Tape FX](web/tape.html) starts tape flat in the foreground, lifts and slides it into an open holder, then closes both on the same hinge. Yellow faceplate, original red TAPE FX wordmark, silver switches and Hi-Res artwork. Forward lamp follows playback; reverse stays off. Audio is unchanged. |
 | First-person cassette projection | ✅ Pacdot (2026-12-13). [Tape FX](web/tape.html) uses perspective division for a rigid, opaque cassette that enters from below the camera frame and seats straight in. Subtly curved guide lines show depth; the cassette is not warped. Desktop and mobile verified. |
