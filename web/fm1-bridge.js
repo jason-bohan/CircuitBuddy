@@ -81,9 +81,9 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     readClip:(slot,rev,count)=>readPCM(input,output,rev,count,slot),
     writeClip:(slot,id,pcm,current)=>writeTrackPCM(input,output,slot,id,pcm,current)});
   onKit(Object.assign(kit,{rack:slots}));
-  let rhythm;
+  let rhythm,rhythmOutput,rhythmGeneration=0;
   const recorder=liveJacquard({fm:output,report,slots,binding:()=>kit.binding(),
-    ports:()=>({input:rhythm,output:[...access.outputs.values()].find(p=>isRhythm(p)&&p.state==="connected")})});
+    ports:()=>({input:rhythm,output:rhythmOutput})});
   onRecorder({mode:value=>slots.mode(value)||recorder.mode(value),inputTrigger:()=>slots.inputTrigger()||recorder.inputTrigger(),archive:()=>recorder.archive(access),restore:()=>recorder.restore(access)});
   let directory=directoryPages(pack=>rhythmDirectory(access,pack));
   async function serve(request){
@@ -172,16 +172,24 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     if(!kit.receive(data))forwardStart(rhythm,output,data);
   }
   function refreshRhythm(){
-    const next=[...access.inputs.values()].find(p=>isRhythm(p)&&p.state==="connected");
-    if(next===rhythm)return;
+    const connected=ports=>[...ports.values()].find(p=>isRhythm(p)&&p.state==="connected");
+    const nextOutput=connected(access.outputs),next=nextOutput?connected(access.inputs):undefined;
+    const pairedOutput=next?nextOutput:undefined;
+    // A Web MIDI device can lose one port before the other. Stop routing its
+    // pads and release held notes until both halves of the link are back.
+    if(next===rhythm && pairedOutput===rhythmOutput)return;
+    const generation=++rhythmGeneration;
     editorSource=undefined;
     if(rhythm)recorder.invalidate();
     kit.resetKitPort();
     rhythm?.removeEventListener("midimessage",start);
-    rhythm=next;directory=directoryPages(pack=>rhythmDirectory(access,pack));
+    rhythm=next;rhythmOutput=pairedOutput;directory=directoryPages(pack=>rhythmDirectory(access,pack));
     rhythm?.addEventListener("midimessage",start);
     kit.stop();
-    if(rhythm)rhythm.open().then(()=>{if(live && rhythm===next)return kit.restore().then(slots.project);}).catch(e=>report(e.message));
+    const current=()=>live && generation===rhythmGeneration;
+    if(rhythm)rhythm.open().then(()=>{
+      if(current())return kit.restore().then(()=>{if(current())slots.project();});
+    }).catch(e=>{if(current())report(e.message);});
   }
   refreshRhythm();
   access.addEventListener("statechange",refreshRhythm);
