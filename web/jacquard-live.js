@@ -14,7 +14,7 @@ function phraseWave(phrase){
   v.setUint32(24,48000,true);v.setUint32(28,96000,true);v.setUint16(32,2,true);v.setUint16(34,16,true);
   tag(36,"data");v.setUint32(40,2,true);tag(46,"cbSQ");v.setUint32(50,body.length,true);wav.set(body,54);return wav;
 }
-export function liveJacquard({fm,ports,binding,report,slots}){
+export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()=>{}}){
   let kitFlags=0,lastPad=0,kitJob=Promise.resolve(),layoutIndex=0,layoutData=[],restoreLayout=false;
   const defaultLayout={shape:0,pads:[20,21,22,23,28,29,30,31]};
   let layout=JSON.parse(localStorage.getItem("CircuitBuddy.drumLayout")||"null")||defaultLayout;
@@ -42,7 +42,7 @@ export function liveJacquard({fm,ports,binding,report,slots}){
       runClock(port);clockTimeout=setTimeout(()=>{port.send([252]);stopClock();},Math.max(250,clockInterval*16));
     }
   }
-  const take=new JacquardTake(paint,m=>fm.send(m));
+  const take=new JacquardTake(paint,m=>fm.send(m),lengthMode);
   const displayedBar=()=>focus?.bar??pinned??Math.floor(take.position/96);
   function paint(force=false){
     if(cacheKey && take.owned)slots?.primaryBars?.(take.phrase.bars);
@@ -94,7 +94,7 @@ export function liveJacquard({fm,ports,binding,report,slots}){
   function select(synth){
     if(synth!==selection){focus=null;pinned=null;heldSteps.clear();}
     selection=synth;
-    if(synth)setup();
+    if(synth){onMode(take.mode);setup();}
     else{roll=false;if(take.state!=="idle")finish().catch(e=>report(e.message));}
   }
   function arm(input){
@@ -115,7 +115,7 @@ export function liveJacquard({fm,ports,binding,report,slots}){
     finally{write=null;}
   }
   async function gesture(v,source){
-    if(v===4||v===5){take.mode=v===5?"replace":"overdub";paint(true);report("WTS "+take.mode);return;}
+    if(v===4||v===5){take.mode=v===5?"replace":"overdub";onMode(take.mode);paint(true);report("WTS "+take.mode);return;}
     if(write)return;
     if(v===2 && source==="fm"){
       if(take.state==="input")return;

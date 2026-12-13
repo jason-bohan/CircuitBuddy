@@ -44,8 +44,9 @@
 <button id="assignKit">Assign kit to Rhythm tracks</button> <button id="stopKit">Stop following</button>
 <form id="printPhrase"><label>Recorded FM-1 phrase (WAV, up to 30 s)<input id="phraseAudio" type="file" accept=".wav,audio/wav" required></label>
 <label>Replace sound on <select id="phraseTrack"></select></label><button>Print phrase to Rhythm track</button></form></details>
-<details id="phrasePanel" hidden><summary>WTS recording</summary>
+<details id="phrasePanel" hidden><summary>Phrase recording</summary>
 <p><label>Record mode <select id="recordMode"><option value="overdub">Overdub</option><option value="replace">Replace</option></select></label></p>
+<p><label>Next take length <select id="takeLength"><option value="grow">Growing take</option><option value="fixed">Fixed loop</option></select></label></p>
 <p><button id="lineAccess">Choose a line input</button> <select id="lineSource" aria-label="Trigger input" hidden></select></p>
 <p><button id="archivePhrase">Save full phrase to empty SD sample slot</button>
 <button id="restorePhrase">Load latest SD phrase</button></p></details>
@@ -164,7 +165,8 @@ function showScan(scan){
 bridge.onclick=async()=>{
   if(disconnect){stopLine();phrasePanel.hidden=true;recorder=null;disconnect();disconnect=null;kit=null;kitPanel.hidden=true;kitPanel.open=false;liveScan.hidden=true;takeForm.hidden=true;offered=null;bridge.textContent="Connect FM-1 bridge";browse.disabled=false;status.textContent="Bridge disconnected.";return;}
   bridge.disabled=true;browse.disabled=true;form.hidden=true;result.hidden=true;audio.pause();
-  try{disconnect=await connectBridge(s=>status.textContent=s,showScan,offerTake,k=>{kit=k;kitPanel.hidden=false;},r=>{recorder=r;phrasePanel.hidden=false;});bridge.textContent="Disconnect bridge";}
+  try{disconnect=await connectBridge(s=>status.textContent=s,showScan,offerTake,k=>{kit=k;kitPanel.hidden=false;},r=>{recorder=r;phrasePanel.hidden=false;},
+    {lengthMode:()=>document.querySelector("#takeLength").value,onMode:value=>{document.querySelector("#recordMode").value=value;}});bridge.textContent="Disconnect bridge";}
   catch(e){status.textContent=e.message;browse.disabled=false;}finally{bridge.disabled=false;}
 };
 const options=(select,rows)=>select.replaceChildren(...rows.map(r=>new Option(r.name,String(r.id))));

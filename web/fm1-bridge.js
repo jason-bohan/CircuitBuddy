@@ -68,7 +68,7 @@ export async function* samplePackets(wav, preview=false, region=null, overviewOn
     yield [34,chunk];
   }
 }
-export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKit=()=>{}, onRecorder=()=>{}) {
+export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKit=()=>{}, onRecorder=()=>{}, {lengthMode,onMode}={}) {
   const access=await navigator.requestMIDIAccess({sysex:true});
   const fm=ports=>[...ports.values()].find(p=>/CircuitBuddy FM-1/i.test(p.name)&&p.state==="connected");
   const input=fm(access.inputs),output=fm(access.outputs);
@@ -80,13 +80,13 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     editorSource=undefined;
     slots.project();
   });
-  const slots=engineSlots({fm:output,kit,report,onRack:data=>output.send([...header,87,...data,247]),
+  const slots=engineSlots({fm:output,kit,report,lengthMode,onMode,onRack:data=>output.send([...header,87,...data,247]),
     trackProtocol:()=>trackProtocol,transport:start=>recorder.transport(start),
     readClip:(slot,rev,count)=>readPCM(input,output,rev,count,slot),
     writeClip:(slot,id,pcm,current)=>writeTrackPCM(input,output,slot,id,pcm,current)});
   onKit(Object.assign(kit,{rack:slots}));
   let rhythm,rhythmOutput,rhythmGeneration=0;
-  const recorder=liveJacquard({fm:output,report,slots,binding:()=>kit.binding(),
+  const recorder=liveJacquard({fm:output,report,slots,lengthMode,onMode,binding:()=>kit.binding(),
     ports:()=>({input:rhythm,output:rhythmOutput})});
   onRecorder({mode:value=>slots.mode(value)||recorder.mode(value),inputTrigger:()=>slots.inputTrigger()||recorder.inputTrigger(),archive:()=>recorder.archive(access),restore:()=>recorder.restore(access)});
   let directory=directoryPages(pack=>rhythmDirectory(access,pack));

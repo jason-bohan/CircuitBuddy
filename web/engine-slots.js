@@ -64,7 +64,7 @@ export function validateSlots(saved){
   return saved;
 }
 
-export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},onRack=()=>{},trackProtocol=()=>true,storage=localStorage}){
+export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},onRack=()=>{},onMode=()=>{},lengthMode,trackProtocol=()=>true,storage=localStorage}){
   const voiceChannel=(type,index)=>type===bass||type===chord||type===fmSynth||type===organ?bassChannels[index-2]:type===resample && !trackProtocol()?13:index;
   let browsing=0,transfer=0,closed=false,primary=false,primaryPatch=initialWTS();
   const pending=new Set(),captures=new Set();
@@ -137,7 +137,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       else if(command===174 && type===synth)fm.send([160+index,pitch,velocity]);
       else if(command===190 && type===synth)fm.send([...header,82,index,pitch,velocity,247]);
       else if(type!==drum && (command===158||command===142))fm.send([(command&240)+voiceChannel(type,index),pitch,velocity]);
-    });
+    },lengthMode);
     if(phrase)take.phrase=structuredClone(phrase);
     take.owned=true;take.running=running;take.tick=tick;
     if(type===synth){
@@ -262,6 +262,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
   }
   function display(){
     const slot=slots[selected];
+    if(slot)onMode(slot.take.mode);
     fm.send([...header,65,selected,slot?.type||0,247]);
     kit.selectSlotKit?.(slot?.samples,save);
     if(slot?.type===drum)kit.showKit(0,0,slot.samples);
@@ -296,13 +297,13 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
   }
   function record(action=1){
     const s=slots[selected];if(!s)return;
-    if(action===4 || action===5)s.take.mode=action===5?"replace":"overdub";
+    if(action===4 || action===5){s.take.mode=action===5?"replace":"overdub";onMode(s.take.mode);}
     else if(action===2){if(s.take.state!=="input")transport(!running);}
     else if(action===3)s.take.arm(true);
     else if(s.take.state!=="idle"){s.take.finish();save();}
     else{s.take.arm();if(running)s.take.start();}
     if(editView)showRoll(s.take);
-    report("Engine "+(selected+1)+" · "+s.take.state);
+    report("Engine "+(selected+1)+" · "+s.take.state+" · "+s.take.mode+(s.take.state==="record"?(s.take.fixedLoop?" · fixed loop":" · growing take"):""));
   }
   function assign(type){
     const old=slots[selected];
@@ -413,7 +414,16 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       if([248,250,251,252].includes(d[0]))fm.send([d[0]]);
       if(d[0]===250){tick=-1;running=true;}else if(d[0]===251)running=true;
       else if(d[0]===252)running=false;else if(d[0]===248 && running)tick++;
-      for(const s of slots)if(s){s.take.clock(d[0]);if(d[0]===252 && s.take.state!=="idle"){s.take.finish();save();}}
+      for(const s of slots)if(s){
+        const previous=s.take.state;
+        s.take.clock(d[0]);
+        if(d[0]===252 && previous!=="idle"){
+          s.take.finish();save();
+          if(s===slots[selected])report("Engine "+(selected+1)+(previous==="record"?" · take saved in bridge":" · disarmed"));
+        }else if(s===slots[selected] && previous==="armed" && s.take.state==="record"){
+          report("Engine "+(selected+1)+" · record · "+s.take.mode+(s.take.fixedLoop?" · fixed loop":" · growing take"));
+        }
+      }
       const recording=slots[selected];
       if(recording?.take.state==="record" && recording.publishedBars!==recording.take.phrase.bars){
         recording.publishedBars=recording.take.phrase.bars;publishRack();

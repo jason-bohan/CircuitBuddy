@@ -20,6 +20,8 @@ On the native WTS grid, a slow pulse on the top or bottom pad of a column means 
 
 ### Recording
 
+In the laptop bridge, open **Phrase recording**. Choose **Overdub** to layer notes or **Replace** to rewrite the punched part of the selected lane. **Next take length** is a separate choice. **Fixed loop** uses the lane’s current bar count and plays new notes back on subsequent laps while Record stays on. **Growing take** lets a note performance extend the lane. A length change during a pass takes effect at the next punch-in. During playback tap and release the Rhythm’s **Record** to punch in, then tap it again to finish while the beat continues.
+
 **Record** arms the selected lane. **Play** starts a stopped transport. Pressing Record during playback punches in immediately. **Record + Play** arms first-input recording. A note-on or a rising signal from the selected bridge audio input starts the take. The audio trigger sets the start time and inserts no note. The Rhythm host owns its physical Play button, so its transport can begin while capture waits for input.
 
 In Overdub, existing pitches survive and new pitches can join a chord. Replace rewrites the punched interval of the armed lane. Turning Scan with no hit selected during playback changes the sound. During recording its automation snaps to a six-clock step. An automation-only pass wraps on the existing lane length. A live note take can grow while other lanes continue to loop at their own lengths.
