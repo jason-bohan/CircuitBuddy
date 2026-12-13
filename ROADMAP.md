@@ -26,6 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
+| Rhythm Sample and Note encoder baseline | 🚧 Pacdot (2026-12-13 12:46), `task/pacdot-knob-audit`. Files: `ROADMAP.md` and new `docs/RHYTHM_KNOB_AUDIT.md` only. Trace the current module and bridge without modifying either. |
 | Parameter locks roadmap and sound scope | ✅ Pacdot (2026-12-13). [Knob coverage and parameter locks](docs/PARAMETER_LOCKS.md) separates base sound edits, per-hit locks, and shared effect automation. Implementation remains open. |
 | Take undo: sequencer core and simulator | ✅ Pacdot (2026-12-13). [Regression](tests/take-undo.mjs) restores one lane's notes, gates, length and automation after a fixed Overdub or growing Replace. Transport must be stopped; live UI and hardware behavior remain open. |
 | Next playable roadmap slices | ✅ Pacdot (2026-12-13). [Five open software tasks](#next-playable-slices) with first tests and separate live or bench prerequisites. |
