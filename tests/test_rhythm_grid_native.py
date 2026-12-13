@@ -139,8 +139,20 @@ class NativeGrid(unittest.TestCase):
                 for pos in range(32):
                     call(event,1,pos,448);call(event,1,pos,0)
                 ons=[(n>>8)&127 for n in notices if n&255==0xa5 and n>>16]
-                self.assertEqual(sorted(ons),list(range(24,48)))
-                self.assertEqual(pad(15),(0,0,0))
+                self.assertEqual(sorted(ons),sorted([*range(24,49),36]))
+                self.assertEqual(pad(15),pad(8))
+                self.assertEqual(pad(31),pad(24))
+                for first,second in ((31,8),(8,31)):
+                    notices.clear()
+                    call(event,1,first,448);call(event,1,second,448);call(frame,3)
+                    self.assertEqual(pad(first),(220,225,235))
+                    self.assertEqual(pad(second),(220,225,235))
+                    call(event,1,first,0);call(frame,3)
+                    self.assertEqual(pad(second),(220,225,235))
+                    self.assertEqual(pad(first),pad(24))
+                    self.assertEqual([n for n in notices if n&255==0xa5],[0xa5|(36<<8)|(96<<16)])
+                    call(event,1,second,0)
+                    self.assertEqual(notices[-1],0xa5|(36<<8))
                 call(event,2,20,1);call(event,2,20,0)
                 call(event,2,19,1);call(event,2,19,0)
                 self.assertIn(0xa5|(127<<8)|(65<<16),notices)

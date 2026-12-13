@@ -21,7 +21,7 @@ enum { BUTTON_SAMPLE = 8, BUTTON_NOTE = 9, BUTTON_DOWN = 19, BUTTON_UP = 20, BUT
 enum { HOLD_FRAMES = 33 }; /* approximately 350 ms at the host's 94 Hz */
 
 struct press {
-    uint8_t active:1, track:3, page:3, reserved:1;
+    uint8_t active:1, track:3, page:3, piano:1;
     uint8_t age:6, edit:2;
     uint8_t velocity;
 };
@@ -136,8 +136,7 @@ static unsigned kit_track(unsigned p){
  * (black keys above white). Semitone above the lower C, or -1 for a gap. */
 static int piano_key(unsigned p){
     unsigned col=p%8,row=p/8;int s;
-    if(col==7)return -1; /* The next octave starts on the next keyboard. */
-    if(row&1)s=2*col-(col>=3);
+    if(row&1)s=2*col-(col>=3)-(col==7);
     else{if(col==0||col==3||col==7)return -1;s=2*col-1-(col>=4);}
     return s+(row<2?12:0);
 }
@@ -474,7 +473,7 @@ uint32_t frame(uint8_t *leds, uint32_t frame_no) {
                 /* Keyboard in the slot's colour: white keys dim, black keys dimmer, every C bright (the OXI's root). */
                 int k=piano_key(p);const uint8_t *rgb=GRID->colour[GRID->engine_slot];
                 unsigned shift=k<0?8:k%12==0?0:p/8&1?2:3;
-                if(held->edit==1)mc_rgb(GRID->pad_led,leds,p,220,225,235);
+                if(held->piano)mc_rgb(GRID->pad_led,leds,p,220,225,235);
                 else mc_rgb(GRID->pad_led,leds,p,rgb[0]>>shift,rgb[1]>>shift,rgb[2]>>shift);
             }
             continue;
@@ -595,7 +594,7 @@ void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
     }
     if(kind==2 && value && index<8 && !GRID->layout_edit && (!GRID->edit || GRID->sample_down) && mc_abi()>=4){
         if(GRID->capture || GRID->drum_arm)return;
-        for(unsigned p=0;p<32;p++)if(GRID->held[p].active)return;
+        for(unsigned p=0;p<32;p++)if(GRID->held[p].active || GRID->held[p].piano)return;
         GRID->engine_slot=index;GRID->engine_held=index>=2 && !GRID->sample_down?index+1:0;GRID->engine_browsed=0;GRID->engine_delta=0;
         if(index>=2){
             GRID->synth_selected=0;publish_roll(0);GRID->edit=GRID->sample_down;GRID->page=0;GRID->drawn[0]=GRID->drawn[1]=0;
@@ -608,16 +607,19 @@ void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
         if(kind==2 && value && (index==BUTTON_UP || index==BUTTON_DOWN)){
             midi(0xa5u|(127u<<8)|((index==BUTTON_UP?65u:63u)<<16));return;
         }
-        if(kind==1 && index<32){
-            unsigned vel=(value&256)?(value&255)/2:0;
-            int k=piano_key(index);
-            if(k>=0 && midi(0xa5u|((24u+k)<<8)|(vel<<16)))GRID->held[index].edit=vel?1:0;
-            return;
-        }
     }
-    if(kind==1 && index<32 && !(value&256) && !GRID->held[index].active && GRID->held[index].edit==1){
-        int k=piano_key(index);if(k>=0)midi(0xa5u|((24u+k)<<8));
-        GRID->held[index].edit=0;return;
+    if(kind==1 && index<32 && (GRID->held[index].piano ||
+        ((GRID->engine_slot>=2 || GRID->synth_selected) && !GRID->edit))){
+        unsigned vel=(value&256)?(value&255)/2:0;
+        struct press *h=&GRID->held[index];
+        int k=piano_key(index);
+        if(k>=0 && (vel!=0)!=h->piano){
+            /* Pad 31 and pad 8 are two switches for one pitch. Latch each light,
+               send the attack on the first press and the release on the last lift. */
+            unsigned shared=(index==31 || index==8) && GRID->held[39-index].piano;
+            if(shared || midi(0xa5u|((24u+k)<<8)|(vel<<16)))h->piano=vel!=0;
+        }
+        return;
     }
     if(GRID->engine_slot>=2){
         if(kind==2 && value && index==BUTTON_SAMPLE){GRID->edit=0;roll_send(103,0);}

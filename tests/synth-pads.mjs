@@ -55,14 +55,14 @@ assert.deepEqual(out.pop(),[240,125,67,66,102,1,247]);
 for (const octave of [2,3,4]) {
   keyboard.octaveReport([240,125,67,66,88,octave,247]);
   const pitches=[];
-  for (let pad=24;pad<48;pad++) {
+  for (let pad=24;pad<=48;pad++) {
     assert(keyboard.receive([165,pad,100]));
     pitches.push(out.at(-1)[1]);
     keyboard.receive([165,pad,0]);
     assert.deepEqual(out.at(-1),[142,pitches.at(-1),0]);
   }
   const fmLow=29+12*octave;
-  assert.deepEqual(pitches,Array.from({length:24},(_,i)=>fmLow-24+i));
+  assert.deepEqual(pitches,Array.from({length:25},(_,i)=>fmLow-24+i));
 }
 keyboard.receive([165,24,90]);
 keyboard.octaveReport([240,125,67,66,88,3,247]);
