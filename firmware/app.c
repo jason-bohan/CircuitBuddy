@@ -174,14 +174,7 @@ static unsigned cb_detail_pitch,cb_detail_step=127,cb_detail_gate,cb_detail_scan
 static uint8_t wts_next_pitch[7],wts_next_scan[7];
 static uint8_t cb_rack[24];
 static unsigned cb_rack_revision;
-static unsigned mixer_open,mixer_selected=1,mixer_dirty;
-static void mixer_toggle(void){
-    mixer_open=!mixer_open;mixer_dirty=1;app_redraw();
-}
-static unsigned mixer_fader(unsigned ch){
-    unsigned type=cb_rack[3*ch];
-    return type>=2 && type<=7;
-}
+#include "mixer-state.h"
 static void cb_live_roll(const uint8_t *p,unsigned n);
 /* A request token guards selection changes. Each packet also has a monotonic sequence and ACK. */
 static void phone_subscribe_usb(void);
@@ -646,28 +639,8 @@ static void cb_input(void){
     static uint32_t previous;
     uint32_t buttons=plat_buttons(),push=buttons & ~previous; previous=buttons;
     int sel=plat_enc(EN_SELECT), k2=plat_enc(EN_K2),k1=plat_enc(EN_K1);
-    /* An overlay keeps sounding keys, transport and the source editor alive. */
-    static unsigned glo_down,glo_long;
-    static uint32_t glo_start;
-    if(push==(1u<<B_GLO)){glo_down=1;glo_long=0;glo_start=plat_ms();}
-    if(glo_down && (buttons&(1u<<B_GLO)) && !glo_long && plat_ms()-glo_start>=700){
-        glo_long=1;phone_toggle();mixer_dirty=1;
-    }
-    if(glo_down && !(buttons&(1u<<B_GLO))){
-        glo_down=0;
-        if(!glo_long){
-            if(mixer_open || cb_rack[0])mixer_toggle();else phone_toggle();
-        }
-    }
-    if(mixer_open){
-        if(sel || k1 || k2){
-            mixer_selected=cb_bound((int)mixer_selected+sel,7);
-            if(mixer_fader(mixer_selected))
-                mixer_level[mixer_selected]=cb_bound((int)mixer_level[mixer_selected]+k1,100);
-            mixer_return=cb_bound((int)mixer_return+k2,100);mixer_dirty=1;
-        }
-        sel=k1=k2=0;
-    }
+    mixer_glo_input(buttons,push);
+    if(mixer_open){mixer_adjust(sel,k1,k2);sel=k1=k2=0;}
     if(cb_page==CB_FORMANT){formant_control(0,sel);formant_control(1,k1);formant_control(2,k2);}
     touch_poll();uint32_t keys=touch_keys();
     for(unsigned k=0;k<27;k++)if(keys&(1u<<k))cb_velocity[k]=touch_vel(k);
