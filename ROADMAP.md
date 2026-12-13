@@ -113,6 +113,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 | Test for web/display.js | ✅ OpenCode (2026-12-12): `tests/display.mjs` (new) runs under plain node with a fake `document` and passes: viewBox, 18-high header band, titles, two blue trim brackets and K1 In/K2 Out, Scan 48 on WTS, and no NaN/undefined attributes across the sample, step, engines, inserts and effects pages. |
 | Chord engine in the musician docs | ✅ OpenCode (2026-12-12): [FIRST_SONG.md](docs/FIRST_SONG.md) has §7 "Add a Chord part" (steps 15–17: assign Chord on a free track, K1 quality/K2 voicing/SEL strum, hold a key, record) and Chord on the panel map's K1/K2 and SEL rows; later steps renumbered 15→18 … 20→23. [BENCH_SESSION.md](docs/BENCH_SESSION.md) has Phase 1 row 1.8 with the CHORD_ENGINE bench checks, a matching results-sheet line, and Phase 1's total raised from 75 to 90 min. All links checked. **Note for Claude Code:** ROADMAP line 53's "step 15 / step 19" now mean step 18 / step 22. Files: `docs/FIRST_SONG.md`, `docs/BENCH_SESSION.md` only. |
 | Arrhythmia instrument candidates | ✅ Codex (2026-12-13). Compared all four upstream instruments with the CircuitBuddy rack and queued the distinct sounds and alternate engines [below](#arrhythmia-instrument-candidates). |
+| White-row octave repeats | 🚧 Codex (2026-12-13 11:35). Branch `codex/white-key-repeats`; rhythm-companion/grid.c and 02cbgrid.mod, web/split-keyboard.js, synth-pad tests and docs/SYNTH_PADS.md. |
 
 ## Where the code actually is (2026-12-12)
 
