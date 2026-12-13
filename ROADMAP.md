@@ -26,7 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
-| Next playable roadmap slices | 🚧 Pacdot (2026-12-13 12:37), `task/pacdot-next-roadmap`. Files: `ROADMAP.md` only. Queue simulator work and clearly separate live display, archive and transport prerequisites from current claims. |
+| Next playable roadmap slices | ✅ Pacdot (2026-12-13). [Five open software tasks](#next-playable-slices) with first tests and separate live or bench prerequisites. |
 | M2: Resample save recovery in the musician manual | ✅ Pacdot (2026-12-13), with OpenCode wording. [User manual](docs/USER_MANUAL.md#select-an-instrument-or-open-its-grid) separates a stale offer, a verified WAV without assignment, and an unconfirmed write. |
 | M2: Keep resample saves in the session that offered them | ✅ Pacdot (2026-12-13). [Simulated MIDI](tests/bridge-reconnect.mjs) keeps superseded or disconnected offers out of the SD queue; [pad integration](tests/kit-waveform-follow.mjs) skips assignment if a newer take arrives after a verified write. Physical saving remains bench. |
 | Organ instrument Edit and FX in the playable lab | ✅ Pacdot (2026-12-13). [Organ lab](docs/ORGAN_ENGINE.md#sound-and-controls) uses separate Edit and FX views with live note markers and the same shared chorus. Chromium checked transport, saved controls, both launch URLs and reduced motion. No firmware changes. |
@@ -159,6 +159,20 @@ Each milestone names the exit test, not the feature. A milestone is not done bec
 - **Next.** M1, then M2 — both are one hardware session each and they unblock every claim in the manual about the sample editor.
 - **Then.** M3 polyphony measurement, because the 16-slot kit and the eight-voice budget are the same decision.
 - **Later.** M4 Bass verification, M5 one-card save, M6 companion.
+
+### Next playable slices
+
+These are open for claims, not shipped features. Each first slice can be built and checked in software without flashing, writing a card, or changing either device's live setup. The table above still owns the hardware exit tests.
+
+| Priority / item | First slice and how to prove it | What comes after |
+| --- | --- | --- |
+| 1. Undo the last take on one track | In the bridge simulator, record an eight-bar synth loop over two bars of drums. Overdub or Replace one pass, then undo exactly that pass. Restore the previous notes, gates, length, and automation on the armed track without changing drums or another synth. Switching projects invalidates Undo. Start in memory only; no global history or save-format change. | Add the FM-1 gesture and make sure Undo waits for a safe playback boundary on the pair. |
+| 2. Give the FM-1 an optional Visualizer | Build a panel-size simulator sketch driven by beat and bar. Enter from Kick Trim while Extended shows a pinned Bass roll; the local screen becomes a visualizer, but the monitor keeps the roll. Exit in one action back to the same trim edit; disconnecting the monitor changes neither the FM-1 page nor playback. Show timing, not fake audio levels. | Wire the panel only once its files are free. Measure redraw cost on the FM-1 before adding audio-reactive motion. |
+| 3. Cue Verse / Fill on the next bar | Give two simulated players one shared clock. Queue one section, replace it, or cancel it. A two-bar drum loop and eight-bar synth phrase switch together exactly once; a side that isn't ready leaves both on the current section. Assert old held notes are released and monitor disconnect doesn't cancel the cue. | Prove a shared live launch boundary and ownership first; then connect pads and display. No full arranger yet. |
+| 4. Rehearse the worst case before the bench | Make a repeatable offline scene with overlapping drum tails, two synth tracks, waveform editing, and a second screen that disconnects and returns. Assert that note counts, edit state, and display recovery stay correct and that the work queued for each event stays bounded. | Run the same scene on the pair and record peak audio-block load and dropouts. Host timing is not a hardware measurement. |
+| 5. Check a song backup before taking it live | On a local copy, report the project name and which referenced audio is missing, changed, or already verifiable. Use the existing archive validator; distinguish a proven complete revision from unverified native sample references. Test two songs with like-named samples plus a missing file, with no repair or write. | Offer recovery to a separate destination only after a read-only review. This does not make the bridge-assisted save authoritative. |
+
+Start with **Undo the last take**: it protects the first thing a musician is likely to lose while experimenting, and it does not need the ongoing live screen or archive work. The [one-instrument design](docs/ONE_INSTRUMENT_DESIGN.md) has the broader display, cueing, and bounce decisions.
 
 ### Arrhythmia instrument candidates
 
