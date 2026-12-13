@@ -29,3 +29,65 @@ Both surfaces stay useful. A shortcut on the FM-1 may open the same underlying e
 5. Complete the rest of the matrix and publish physical verification steps; do not infer hardware behavior from the browser prototype.
 
 The first browser slice exercises the workflow without changing firmware or installing on either instrument. Native work that touches firmware/app.c must coordinate with the active Visualizer and encoder work.
+
+## Native SEQ: simulator and entry criteria
+
+**Still open in firmware.** With an assigned Organ selected, a native SEQ tap
+currently returns to the synth overview; it does not open the roll. The
+browser preview is not evidence of native button routing.
+
+- **Keep the existing exits.** Before repurposing SEQ, give Files and Packs
+  a visible Back, and the crop destination prompt a visible Cancel. Back during
+  a pending audition/load must reject late PCM. Cancel must leave the trim
+  intact and must not issue a write. Once a write was submitted, don't imply
+  that going Back cancels it.
+- **Open the selected track's existing editor.** Reuse the Rhythm-owned step
+  grid for drums and the note roll for synths. Include the slot and current
+  project in the request/response contract; the legacy live roll snapshot is
+  not slot-addressed. A delayed previous-track snapshot must never become the
+  current track's editable grid. When disconnected, label any remembered grid
+  as a read-only snapshot, or show that no grid is available.
+- **Leave sound and transport alone.** Opening, leaving, or reopening the
+  editor must not play, record, release held notes, or switch the selected
+  slot. Retain page and step. After opening on track A during playback, edit
+  one hit, then switch to B and verify that B's notes and settings are unchanged.
+
+Run the [native regression](../tests/test_panel_seq.py) after building the host:
+`python -B -m unittest discover -s tests -p test_panel_seq.py`. It verifies
+the current load cancellation, crop cancellation, and held-note/transport
+behavior through the real firmware simulator. When replacing the Back or
+Cancel gesture, update the button in the replay without weakening the checks.
+Add a direct SEQ test that starts on an assigned Organ and opens its roll;
+today that probe returns to Home instead. Physical gestures remain owner bench.
+
+## Native ARP: Bass first
+
+The isolated [native overlay](../firmware/bass-arp-panel.h) uses the existing
+Bass arpeggiator. It shows **Off / Up / Down / Up-down**, the target slot, and
+the existing sixteenth-note rate. Turn SELECT to change mode on that lane.
+ARP or HOME returns to the previous view. Opening or closing does not enable
+ARP, restart transport, or interrupt held notes. For another engine, show
+“Select a Bass track” rather than editing the last Bass lane.
+
+**Button hookup remains open.** Coordinate with the FM-1 panel owner before
+wiring ARP, SELECT and HOME as overlay actions in `app.c`. Keep the source page
+live for keys and transport; don't call its page-enter routine to show ARP.
+Close the overlay on a slot/engine change before accepting another edit.
+Only redraw on entry, an actual mode change, or a new focus. Replace the old
+immediate Bass ARP cycle once the overlay takes over the button.
+
+**Rhythm shortcut: hold Mixer, tap Note**, in Buddy Grid with a Bass lane
+selected. Reuse the existing deferred Mixer tap: consume Note and the later
+Mixer release only if the helper accepted the chord, and don't hand Note to
+the note editor on that press. Leave plain Mixer, plain Note, Shift+Note
+(Expand), Mixer+slot controls, and all stock-mode behavior unchanged. Don't
+let this chord change the pattern or arm recording. Hookup across the Rhythm
+module and bridge is a separate change, coordinated with the mixer work.
+
+**Bench after hookup:** try FM-1 ARP in Bass while holding a chord. Opening it
+must leave the chord and mode alone. Turn SELECT through the four modes and
+let go; audio must release normally. Switch to a different slot and confirm
+it kept its own mode. Try the Rhythm chord as well as plain Mixer and Note.
+Last, try changing modes with both devices playing and confirm the clock
+doesn't restart. Follow-on controls for rate, gate and swing should use the
+existing clock and be added only after this lane-isolated path is verified.
