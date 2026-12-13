@@ -26,6 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
+| Next playable roadmap slices | 🚧 Pacdot (2026-12-13 12:37), `task/pacdot-next-roadmap`. Files: `ROADMAP.md` only. Queue simulator work and clearly separate live display, archive and transport prerequisites from current claims. |
 | M2: Resample save recovery in the musician manual | ✅ Pacdot (2026-12-13), with OpenCode wording. [User manual](docs/USER_MANUAL.md#select-an-instrument-or-open-its-grid) separates a stale offer, a verified WAV without assignment, and an unconfirmed write. |
 | M2: Keep resample saves in the session that offered them | ✅ Pacdot (2026-12-13). [Simulated MIDI](tests/bridge-reconnect.mjs) keeps superseded or disconnected offers out of the SD queue; [pad integration](tests/kit-waveform-follow.mjs) skips assignment if a newer take arrives after a verified write. Physical saving remains bench. |
 | Organ instrument Edit and FX in the playable lab | ✅ Pacdot (2026-12-13). [Organ lab](docs/ORGAN_ENGINE.md#sound-and-controls) uses separate Edit and FX views with live note markers and the same shared chorus. Chromium checked transport, saved controls, both launch URLs and reduced motion. No firmware changes. |
