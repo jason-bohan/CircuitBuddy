@@ -26,6 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
+| Display feedback under transfer load | 🚧 Pacdot (2026-12-13 13:15), `task/pacdot-display-feedback`. Files: new `docs/DISPLAY_FEEDBACK.md`, `tests/logical_control_pressure.c`, `tests/test_display_feedback.py`. Read-only use of the shared sender and decoder, no changes to Claude’s display files. |
 | FM-1 full-panel Visualizer preview | ✅ Pacdot (2026-12-13). [240 × 240 beat view](design/extended-pin/README.md) keeps the Extended pin independent and returns to the exact Kick trim value. Firmware and device redraw profiling remain open. |
 | Next-bar section cue simulator | ✅ Pacdot (2026-12-13). [Shared-clock regression](tests/section-cue.mjs) launches two- and eight-bar players together, or keeps both on the current section. Live timing and UI remain open. |
 | Extended visual mixer preview | ✅ Pacdot (2026-12-13). [Eight channels and stereo master](web/mixer.html) with interactive demo faders, mute/solo and sends. Simulated only; no live routing or meter feed. |
