@@ -23,10 +23,9 @@
 .footer{font-size:.73rem;color:var(--muted);margin-top:.3rem}
 .reel{transform-origin:0 0}.deck[data-playing=true] .reel{animation:spin 3.8s linear 1.45s infinite}.deck[data-playing=true] .reel.right{animation-duration:4.4s}@keyframes spin{to{transform:rotate(360deg)}}
 .deck:has(#bypass[aria-pressed=true]) .window-badge{fill:#c8e3aa}.deck:has(#bypass[aria-pressed=true]) .tape-line{opacity:.43}
-.cassette-load,.hinged-strip,.hinge-brace{transform-box:view-box;pointer-events:none}
-.hinged-strip,.hinge-brace{transform-origin:50% 78.25%}.cassette-load{transform-origin:50% 46%}
+.cassette-load{pointer-events:none}.hinged-strip,.hinge-brace{transform-box:view-box;pointer-events:none}
+.hinged-strip,.hinge-brace{transform-origin:50% 78.25%}
 .hinge-brace{opacity:0}
-.deck[data-playing=true] .cassette-load{animation:seat-tape 1.46s both}
 .deck[data-playing=true] .hinged-strip{animation:latch-door 1.46s both}
 .deck[data-playing=true] .hinge-brace{animation:show-hinge 1.46s both}
 @keyframes latch-door{
@@ -36,13 +35,6 @@
   93%,100%{transform:perspective(620px) rotateX(0deg)}
 }
 @keyframes show-hinge{0%,12%,84%,100%{opacity:0}25%,73%{opacity:1}}
-/* Start nearer than the viewport can frame. Only depth changes; the tape faces the viewer. */
-@keyframes seat-tape{
-  0%,28%{opacity:0;transform:perspective(620px) translateZ(565px)}
-  34%{opacity:1;transform:perspective(620px) translateZ(535px)}
-  48%{opacity:1;transform:perspective(620px) translateZ(292px)}
-  67%,100%{opacity:1;transform:perspective(620px) translateZ(0px)}
-}
 @media(prefers-reduced-motion:reduce){.deck[data-playing=true] :is(.reel,.cassette-load,.hinged-strip,.hinge-brace){animation:none}}
 @media(max-width:590px){
   .topline a{font-size:.56rem}.topline,.strip{gap:.45rem}.mode button{min-width:2.9rem;padding-inline:.3rem}
@@ -70,6 +62,7 @@
           <title id="tape-svg-title">CircuitBuddy Tape Effect · one-point perspective line drawing</title>
           <style>
             .wire-guide{stroke:#796749;stroke-width:.75;stroke-dasharray:3 5}
+            .wire-approach{stroke:#a68a5c;stroke-width:.8;opacity:.52;stroke-dasharray:2 4}
             .wire-depth{stroke:#98968a;stroke-width:1.15}
             .wire-frame{stroke:#e9e4d6;stroke-width:2.2}
             .wire-thin{stroke:#aaa89d;stroke-width:1}
@@ -90,11 +83,12 @@
               <path d="M0-57v10" class="wire-index"/>
             </g>
           </defs>
-          <!-- Project the rear face at 91% around the common vanishing point (290,120). -->
-          <path d="M12 120h556M290 12v236" class="wire-guide" opacity=".58"/>
+          <!-- Project the rear face at 91% around the common vanishing point (290,8). -->
+          <path d="M12 8h556M290 4v244" class="wire-guide" opacity=".58"/>
+          <path id="approach-guides" class="wire-approach" aria-hidden="true"/>
           <g class="wire-depth">
-            <path d="M57.04 34.46H522.96l14.56 14.56v129.22l-16.38 16.38H58.86l-16.38-16.38V49.02z"/>
-            <path d="M34 26l23.04 8.46M546 26l-23.04 8.46M562 42l-24.48 7.02M562 184l-24.48-5.76M544 202l-22.86-7.38M36 202l22.86-7.38M18 184l24.48-5.76M18 42l24.48 7.02"/>
+            <path d="M57.04 24.38H522.96l14.56 14.56v129.22l-16.38 16.38H58.86l-16.38-16.38V38.94z"/>
+            <path d="M34 26l23.04-1.62M546 26l-23.04-1.62M562 42l-24.48-3.06M562 184l-24.48-15.84M544 202l-22.86-17.46M36 202l22.86-17.46M18 184l24.48-15.84M18 42l24.48-3.06"/>
           </g>
           <path d="M34 26H546l16 16V184l-18 18H36l-18-18V42z" class="wire-frame"/>
           <path d="M36 32H544l12 12v138l-14 14H38l-14-14V44z" class="wire-thin"/>
@@ -147,6 +141,54 @@
 <script>
   const deck = document.getElementById("deck");
   const parameters = document.getElementById("parameters");
+  const cassette = deck.querySelector(".cassette-load");
+  const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
+  let cassetteFrame=0,wasPlaying=false;
+  const optical={x:290,y:8,f:620};
+  const cameraScale=z=>optical.f/(optical.f-z);
+  const pointOnGuide=(side,z)=>{
+    const s=cameraScale(z);
+    // Bend only the guide plane. The cassette trajectory stays rigid.
+    const bend=14*(z/225)**2;
+    const x=optical.x+side*118*s, y=optical.y+(166+bend)*s;
+    return x.toFixed(2)+" "+y.toFixed(2);
+  };
+  const guidePoints=Array.from({length:16},(_,i)=>15*i);
+  const rails=[-1,1].map(side=>guidePoints.map((z,i)=>(i?"L":"M")+pointOnGuide(side,z)).join(" "));
+  const rungs=[60,120,165,195].map(z=>"M"+pointOnGuide(-1,z)+" L"+pointOnGuide(1,z));
+  document.getElementById("approach-guides").setAttribute("d",rails.concat(rungs).join(" "));
+  // The face stays parallel to the viewing plane. A point on it projects as
+  // V + (P - V) × f/(f-z). V is the same vanishing point used by the line art.
+  function projectTapeAt(ms) {
+    const progress=Math.max(0,Math.min(1,(ms-365)/613));
+    const magnification=cameraScale(580*(1-progress));
+    cassette.setAttribute("transform", "matrix("+magnification+" 0 0 "+magnification+
+                          " "+(optical.x*(1-magnification))+" "+(optical.y*(1-magnification))+")");
+  }
+  function stopCassetteLoad() {
+    cancelAnimationFrame(cassetteFrame);
+    cassetteFrame=0;
+    cassette.removeAttribute("transform");
+  }
+  function loadCassette() {
+    const start=performance.now();
+    projectTapeAt(0);
+    function frame(now) {
+      const elapsed=now-start;
+      if(elapsed>=978){stopCassetteLoad();return;}
+      projectTapeAt(elapsed);
+      cassetteFrame=requestAnimationFrame(frame);
+    }
+    cassetteFrame=requestAnimationFrame(frame);
+  }
+  new MutationObserver(()=>{
+    const playing=deck.dataset.playing==="true";
+    if(playing===wasPlaying)return;
+    wasPlaying=playing;
+    stopCassetteLoad();
+    if(playing && !reduceMotion.matches)loadCassette();
+  }).observe(deck,{attributes:true,attributeFilter:["data-playing"]});
+  reduceMotion.addEventListener("change",stopCassetteLoad);
   const views = ["play","edit"];
   for(const view of views)document.getElementById("view-"+view).addEventListener("click",()=>{
     deck.dataset.view=view;
