@@ -372,6 +372,12 @@ An empty slot opens **Choose engine** on the FM-1. For an occupied slot, use the
 
 Each extra slot has its own sequence and loop length. Each WTS slot remembers its Scan, chorus mode and Tone. Press **Note** for the selected slot's grid and use the FM-1 roll to see its pitches and gates. The bridge plays the extended song. **Save full phrase to empty SD sample slot** includes the rack and its takes. Stop playback and use **Load latest SD phrase** for the same linked project to bring them back. Save the native drum project on the Rhythm as well. [Engine track guide](ENGINE_TRACKS.md)
 
+### Piano pads on tracks 3–8
+
+In **Sample** view, a synth on a numbered track **3–8** shows a two-octave keyboard instead of drums. The black keys sit in the row above the white keys, and every C is brighter, so you can see where each octave starts. The pads play two octaves below the FM-1 keys and follow the FM-1's **OCT−/OCT+** setting, so together the two keyboards cover four octaves. **Up** and **Down** move the Rhythm's keyboard an octave at a time, two octaves either way, for a bassline that sits lower still. A drum kit assigned to one of these tracks still plays drums.
+
+In **Note** view, a note you tap lights at once, so you can see the chord you are drawing. The pads only show the notes drawn on them since you last changed track or moved the pitch range; changing either clears them. Notes recorded on the FM-1, or drawn on an earlier page, still appear on the FM-1 roll and on the [second screen](SECOND_SCREEN.md), which show the whole bar.
+
 ## Earlier Rhythm companion (host 7228)
 
 
