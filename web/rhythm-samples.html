@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CircuitBuddy · Rhythm samples</title>
+<style>
+  :root {color-scheme:dark;font:16px system-ui;background:#10171d;color:#edf3f8}
+  main {max-width:36rem;margin:6vh auto;padding:1rem}
+  form {display:flex;flex-wrap:wrap;align-items:end;gap:1rem}
+  [hidden] {display:none}
+  label {display:grid;gap:.3rem} input,button {font:inherit;padding:.45rem}
+  canvas {display:block;width:min(100%,360px);margin:1.4rem 0;background:#0b1016}
+  a {color:#82d0ff} audio {display:block;margin:1rem 0;max-width:100%}
+  #polyKit {border-top:2px solid #86e3c1;padding:.65rem 0}
+  #fingerGrid button {border:1px solid var(--pad);border-radius:3px;color:var(--pad);background:#10161b}
+  #fingerGrid button {touch-action:none}
+  #fingerGrid button[aria-pressed="true"],#fingerGrid button:focus-visible {color:#10161b;background:#edf3f8}
+</style>
+<main><a href="/?menu=engines">CircuitBuddy lab</a><h1>Rhythm samples</h1>
+<p><button id="bridge">Connect FM-1 bridge</button> <button id="browse">Browse on laptop</button> <a target="circuitbuddy-display" href="./device-display.html">Open second display</a></p>
+<form hidden><label>Pack folder<select id="pack"></select></label>
+<label>Samples<select id="slot"></select></label>
+<button>Open waveform</button></form>
+<p id="status" role="status">Connect your Rhythm by USB and choose a saved slot.</p>
+<details id="polyKit"><summary>Polyphonic drum kit · slot 1</summary>
+<p><button id="simulateKit">Open simulator</button> <button id="linkedKit">Edit followed project</button></p>
+<section id="kitControls" hidden>
+<h2 id="kitTitle">Drum kit</h2>
+<label>Sound <select id="kitSound"></select></label>
+<label>Rhythm sample <select id="kitSample"></select></label>
+<p><button id="kitAudition">Audition sound</button></p>
+<div id="fingerGrid" aria-label="Finger pads" style="display:grid;grid-template:repeat(4,2.4rem)/repeat(8,minmax(0,1fr));gap:3px;background:#10161b"></div>
+<p><label>Finger pad <select id="fingerNumber"></select></label>
+<button id="mapFinger">Map selected sound to pad</button></p>
+<label>Layout <select id="kitShape"><option>4 × 2</option><option>3–3–2</option><option>8 wide</option><option>2 × 4</option><option>Custom</option></select></label>
+<label>Grid position <select id="kitAnchor"></select></label>
+<p><label>Step <select id="kitStep"></select></label><button id="kitToggle">Toggle hit</button>
+<button id="kitLoop">Play simulator loop</button></p>
+<button id="kitSave">Save simulator project</button> <button id="kitLoad">Reload simulator project</button>
+</section><p id="kitFeedback" role="status"></p></details>
+<details id="kitPanel" hidden><summary>Rhythm kit · up to eight tracks</summary>
+<p>Choose the project currently open on the Rhythm to display its drums on the FM-1. Assign kit changes the track sounds to the first eight samples in the pack.</p>
+<select id="kitPack" aria-label="Active Rhythm pack"></select>
+<label>Current Rhythm project <select id="kitProject"></select></label>
+<button id="followProject">Follow drum waveforms</button>
+<button id="assignKit">Assign kit to Rhythm tracks</button> <button id="stopKit">Stop following</button>
+<form id="printPhrase"><label>Recorded FM-1 phrase (WAV, up to 30 s)<input id="phraseAudio" type="file" accept=".wav,audio/wav" required></label>
+<label>Replace sound on <select id="phraseTrack"></select></label><button>Print phrase to Rhythm track</button></form></details>
+<details id="phrasePanel" hidden><summary>WTS recording</summary>
+<p><label>Record mode <select id="recordMode"><option value="overdub">Overdub</option><option value="replace">Replace</option></select></label></p>
+<p><button id="lineAccess">Choose a line input</button> <select id="lineSource" aria-label="Trigger input" hidden></select></p>
+<p><button id="archivePhrase">Save full phrase to empty SD sample slot</button>
+<button id="restorePhrase">Load latest SD phrase</button></p></details>
+<form id="takeSave" hidden><label>Save take to SD pack<select id="takePack" required></select></label>
+<label>After saving <select id="takeTrack"><option value="">Keep in sample pool</option></select></label>
+<label>WAV name<input id="takeName" value="Buddy Take" maxlength="24" required></label><button>Save to empty slot</button></form>
+<div id="liveScan" hidden><svg width="240" height="240" role="img" aria-label="WTS Scan on the FM-1"></svg>
+<p>Turn FM-1 knob 2 or Rhythm Start to sweep Scan.</p></div>
+<section hidden id="result"><canvas width="240" height="240" aria-label="Saved sample waveform"></canvas>
+<audio controls></audio><a id="save">Save WAV</a></section></main>
+<script type="module">
+import {fetchRhythmSample,wavePreview,rhythmDirectory} from "./rhythm-sample.js";
+import {lineInputEdge} from "./jacquard-take.js";
+import {filePhraseWave} from "./take-save.js";
+import {connectBridge} from "./fm1-bridge.js";
+import {drawDisplay} from "./display.js";
+import {menus} from "./menus.js";
+import {mountDrumKit} from "./drum-panel.js";
+const form=document.querySelector("form"), result=document.querySelector("#result");
+const status=document.querySelector("#status"), audio=document.querySelector("audio"), save=document.querySelector("#save");
+let url;
+const bridge=document.querySelector("#bridge"),browse=document.querySelector("#browse");
+const packList=form.querySelector("#pack"),slotList=form.querySelector("#slot");
+let access,disconnect;
+const liveScan=document.querySelector("#liveScan");
+const takeForm=document.querySelector("#takeSave"),takePack=document.querySelector("#takePack");
+let recorder,offered,lineStream,lineAudio,lineTimer;
+function stopLine(){clearInterval(lineTimer);lineStream?.getTracks().forEach(t=>t.stop());lineAudio?.close();lineAudio=lineStream=null;}
+const phrasePanel=document.querySelector("#phrasePanel"),source=document.querySelector("#lineSource");
+document.querySelector("#recordMode").onchange=e=>recorder?.mode(e.target.value);
+document.querySelector("#lineAccess").onclick=async()=>{try{
+  const permission=await navigator.mediaDevices.getUserMedia({audio:true});permission.getTracks().forEach(t=>t.stop());
+  const devices=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==="audioinput" && d.deviceId!=="default" && d.deviceId!=="communications");
+  source.replaceChildren(new Option("Keys only",""),...devices.map(d=>new Option(d.label,d.deviceId)));source.hidden=false;
+}catch(e){status.textContent=e.message;}};
+source.onchange=async()=>{stopLine();if(!source.value)return;try{
+  lineStream=await navigator.mediaDevices.getUserMedia({audio:{deviceId:{exact:source.value},echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+  lineAudio=new AudioContext();await lineAudio.resume();const input=lineAudio.createMediaStreamSource(lineStream),meter=lineAudio.createAnalyser();
+  meter.fftSize=512;input.connect(meter);const samples=new Float32Array(512),detect=lineInputEdge(()=>recorder?.inputTrigger());
+  lineTimer=setInterval(()=>{meter.getFloatTimeDomainData(samples);detect(samples);},12);
+}catch(e){stopLine();status.textContent=e.message;}};
+for(const [id,action] of [["archivePhrase","archive"],["restorePhrase","restore"]]){
+  document.querySelector("#"+id).onclick=async e=>{const button=e.currentTarget;button.disabled=true;
+    try{const row=await recorder[action]();status.textContent=(action==="archive"?"Verified on SD: ":"Loaded from SD: ")+row.name;}
+    catch(err){status.textContent=err.message;}finally{button.disabled=false;}};
+}
+let kit;
+mountDrumKit(()=>kit);
+const kitPanel=document.querySelector("#kitPanel"),kitPack=document.querySelector("#kitPack");
+kitPanel.ontoggle=async()=>{
+  if(!kit||!kitPanel.open)return;
+  try{
+    options(kitPack,await kit.packs());
+    if(!kitPack.value)return;
+    const project=document.querySelector("#kitProject"),id=Number(kitPack.value);
+    options(project,await kit.projects(id));
+    const current=kit.currentProject(id);
+    if(current!==null)project.value=String(current);
+  }catch(e){status.textContent=e.message;}
+};
+document.querySelector("#followProject").onclick=async()=>{
+  const project=document.querySelector("#kitProject").value;
+  if(!kit||!kitPack.value||!project)return;
+  try{await kit.follow(Number(kitPack.value),Number(project));}catch(e){status.textContent=e.message;}
+};
+document.querySelector("#assignKit").onclick=async()=>{
+  if(!kit||!kitPack.value)return;
+  try{await kit.assign(Number(kitPack.value));}catch(e){status.textContent=e.message;}
+};
+document.querySelector("#stopKit").onclick=()=>{kit?.forget();status.textContent="Kit follow stopped.";};
+const takeTrack=document.querySelector("#takeTrack"),phraseTrack=document.querySelector("#phraseTrack");
+for(let i=0;i<8;i++){
+  phraseTrack.add(new Option("Rhythm track "+(i+1),i));
+  takeTrack.add(new Option("Replace sound on track "+(i+1),i));
+}
+const printForm=document.querySelector("#printPhrase");
+printForm.onsubmit=async e=>{
+  e.preventDefault();
+  const file=document.querySelector("#phraseAudio").files[0],dest=Number(phraseTrack.value),pack=kit?.binding()?.pack;
+  if(pack==null){status.textContent="Follow the destination project first.";return;}
+  for(const el of printForm.elements)el.disabled=true;
+  try{
+    const row=await kit.printPhrase(pack,dest,file.name.replace(/\.wav$/i,""),()=>filePhraseWave(file));
+    status.textContent=printResult(row,dest);
+  }catch(err){status.textContent=err.message;}
+  finally{for(const el of printForm.elements)el.disabled=false;}
+};
+function printResult(row,dest){return row.assigned?"Verified "+row.name+" on track "+(dest+1)+". Save the Rhythm project to keep this assignment.":"Verified "+row.name+" on SD. The destination changed before assignment.";}
+async function offerTake(take){
+  offered=take;takeForm.hidden=false;takePack.replaceChildren();
+  try{
+    const packs=(await take.packs()).filter(row=>row.id>0);
+    if(offered!==take)return;
+    takePack.replaceChildren(...packs.map(row=>new Option(row.name,row.id)));
+    if(packs.some(row=>row.id===take.pack))takePack.value=take.pack;
+    status.textContent=packs.length?"Choose an SD pack and name for this take.":"No SD pack available.";
+  }catch(e){status.textContent=e.message;}
+}
+takeForm.onsubmit=async e=>{
+  e.preventDefault();const take=offered;
+  if(!take||!takePack.value)return;
+  for(const field of takeForm.elements)field.disabled=true;
+  bridge.disabled=true;status.textContent="Saving take and checking the card…";
+  try{
+    const id=Number(takePack.value),name=document.querySelector("#takeName").value.trim();
+    if(takeTrack.value===""){const row=await take.save(id,name);status.textContent="Verified on SD · "+row.name;}
+    else{const dest=Number(takeTrack.value);const row=await kit.printPhrase(id,dest,name,take.readWave);status.textContent=printResult(row,dest);}
+    takeForm.hidden=true;offered=null;
+  }catch(e){status.textContent=e.message;}
+  finally{for(const field of takeForm.elements)field.disabled=false;bridge.disabled=false;}
+};
+function showScan(scan){
+  liveScan.hidden=false;
+  drawDisplay(liveScan.querySelector("svg"),{page:"engines",menuIndex:0,scan},menus.engines);
+}
+bridge.onclick=async()=>{
+  if(disconnect){stopLine();phrasePanel.hidden=true;recorder=null;disconnect();disconnect=null;kit=null;kitPanel.hidden=true;kitPanel.open=false;liveScan.hidden=true;takeForm.hidden=true;offered=null;bridge.textContent="Connect FM-1 bridge";browse.disabled=false;status.textContent="Bridge disconnected.";return;}
+  bridge.disabled=true;browse.disabled=true;form.hidden=true;result.hidden=true;audio.pause();
+  try{disconnect=await connectBridge(s=>status.textContent=s,showScan,offerTake,k=>{kit=k;kitPanel.hidden=false;},r=>{recorder=r;phrasePanel.hidden=false;});bridge.textContent="Disconnect bridge";}
+  catch(e){status.textContent=e.message;browse.disabled=false;}finally{bridge.disabled=false;}
+};
+const options=(select,rows)=>select.replaceChildren(...rows.map(r=>new Option(r.name,String(r.id))));
+async function files(){
+  form.querySelector("button").disabled=true;packList.disabled=true;slotList.replaceChildren();result.hidden=true;audio.pause();
+  try{
+    const files=await rhythmDirectory(access,Number(packList.value));options(slotList,files);
+    form.querySelector("button").disabled=!files.length;
+    status.textContent=files.length+" WAV files.";
+  }catch(e){status.textContent=e.message;}finally{packList.disabled=false;}
+}
+browse.onclick=async()=>{
+  browse.disabled=bridge.disabled=true;
+  try{access=await navigator.requestMIDIAccess({sysex:true});const rows=await rhythmDirectory(access);options(packList,rows);
+    form.hidden=!rows.length;if(rows.length)await files();else status.textContent="No packs found.";
+  }catch(e){status.textContent=e.message;}finally{browse.disabled=bridge.disabled=false;}
+};
+packList.onchange=async()=>{browse.disabled=bridge.disabled=true;try{await files();}finally{browse.disabled=bridge.disabled=false;}};
+slotList.onchange=()=>{result.hidden=true;audio.pause();};
+form.onsubmit=async event=>{
+  event.preventDefault();
+  if (form.querySelector("button").disabled) return;
+  const pack=Number(packList.value)+1, slot=Number(slotList.value)+1, name=slotList.selectedOptions[0].textContent;
+  browse.disabled=bridge.disabled=true;
+  for (const field of form.elements) field.disabled=true;
+  result.hidden=true; audio.pause(); audio.removeAttribute("src"); audio.load();
+  if (url) URL.revokeObjectURL(url);
+  status.textContent="Reading pack "+pack+", slot "+slot+"…";
+  try {
+    if(!navigator.requestMIDIAccess) throw Error("Open this page in Edge or Chrome on the laptop.");
+    const wav=await fetchRhythmSample(access,pack-1,slot-1);
+    const {rate,count,peaks}=wavePreview(wav);
+    const ctx=document.querySelector("canvas").getContext("2d");
+    ctx.fillStyle="#0b1016";ctx.fillRect(0,0,240,240);
+    ctx.fillStyle="#84e7c2";ctx.font="bold 16px monospace";ctx.fillText("RHYTHM  /  PACK "+pack,12,27);
+    ctx.fillStyle="#f2f5f8";ctx.font="bold 17px monospace";ctx.fillText(name,12,59,216);
+    ctx.fillStyle="#43555e";ctx.fillRect(12,132,216,1);
+    ctx.fillStyle="#84e7c2";
+    peaks.forEach(([lo,hi],i)=>ctx.fillRect(20+i*200/peaks.length,132-hi*64/32768,Math.ceil(200/peaks.length),Math.max(1,(hi-lo)*64/32768)));
+    ctx.fillStyle="#b7c2cc";ctx.font="16px monospace";ctx.fillText((count/rate).toFixed(3)+" s   "+rate/1000+" kHz",12,220);
+    url=URL.createObjectURL(new Blob([wav],{type:"audio/wav"}));
+    audio.src=url; save.href=url; save.download=name;
+    result.hidden=false;status.textContent="Read "+count.toLocaleString()+" frames from the Rhythm.";
+  } catch(error) {status.textContent=error.message;}
+  finally {for(const field of form.elements) field.disabled=false;browse.disabled=bridge.disabled=false;}
+};
+</script></html>

@@ -1,0 +1,88 @@
+import {Chorus} from "./chorus.js";
+import {connectOrgan, defaultOrgan} from "./organ.js";
+import {Jacquard,defaultScan} from "./jacquard.js";
+// Original demonstration voices. Signal flow matches the two virtual cables.
+export class AudioRig {
+  voices = new Map();
+  scheduled = new Set();
+  scan = defaultScan;
+  engine = "WTS";
+  organPatch = defaultOrgan;
+  async enable(needOrgan=false){
+    if(!this.ctx){
+      const c=this.ctx=new AudioContext();
+      this.output=c.createGain();this.filter=c.createBiquadFilter();
+      this.input=c.createGain();this.input.connect(this.filter);
+      this.chorus=new Chorus(c,this.input);
+      this.jacquard=new Jacquard(c,this.chorus.input,this.scan);
+      if(this.chorusSettings)this.chorus.set(this.chorusSettings);
+      this.output.connect(c.destination);
+      this.ready=c.audioWorklet.addModule("./rhythm-fx.js").then(()=>{
+        this.gridFX=new AudioWorkletNode(c,"rhythm-grid-fx",{outputChannelCount:[2]});
+        this.filter.connect(this.gridFX);this.gridFX.connect(this.output);
+        if(this.effectCC)this.gridFX.port.postMessage({cc:this.effectCC,value:1});
+      });
+      this.drums=Array.from({length:8},(_,i)=>this.makeDrum(i));
+    }
+    const running=this.ctx.state==="running"?null:this.ctx.resume();
+    const loadOrgan=needOrgan||this.engine==="Organ";
+    if(loadOrgan&&!this.organReady){
+      this.organReady=connectOrgan(this.ctx,this.chorus.input).then(organ=>{
+        this.organ=organ;organ.set(this.organPatch);
+      }).catch(error=>{this.organReady=null;throw error;});
+    }
+    await Promise.all([this.ready,running,loadOrgan?this.organReady:null]);
+  }
+  makeDrum(row){
+    const c=this.ctx, n=Math.floor(c.sampleRate*.5), buf=c.createBuffer(1,n,c.sampleRate);
+    const data=buf.getChannelData(0);let random=83+row;
+    for(let i=0;i<n;i++){
+      random=(Math.imul(random,1664525)+1013904223)>>>0;
+      const t=i/c.sampleRate,noise=random/2147483648-1;
+      const tone=Math.sin(2*Math.PI*([49,176,2800,600,68,310,150,850][row]*t+1.8*(1-Math.exp(-45*t))));
+      const mix=[.02,.74,.98,.23,.05,.8,.09,.45][row];
+      data[i]=((1-mix)*tone+mix*noise)*Math.exp(-t*[18,32,62,37,13,18,23,20][row]);
+    }return buf;
+  }
+  controlChange(status,cc,value){
+    if(status!==0xbf)return;
+    this.effectCC=value?cc:0;
+    this.gridFX?.port.postMessage({cc,value});
+  }
+  setChorus(settings){this.chorusSettings=settings;this.chorus?.set(settings);}
+  setScan(scan){this.scan=scan;this.jacquard?.setScan(scan);}
+  setOrgan(patch){this.organPatch=patch;this.organ?.set(patch);}
+  tempo(bpm){
+    if(this.gridFX&&this.lastTempo!==bpm){this.gridFX.port.postMessage({bpm});this.lastTempo=bpm;}
+  }
+  master(vol,filt,line){
+    if(!this.ctx)return;
+    const t=this.ctx.currentTime, value=filt;
+    this.filter.type=value>0?"highpass":"lowpass";
+    this.filter.frequency.setTargetAtTime(value>0?35*2**(value/9):19000*2**(value/10),t,.012);
+    this.filter.Q.value=.6;
+    this.output.gain.setTargetAtTime(vol/100*.65,t,.012);
+    this.input.gain.setTargetAtTime(line?.44:0,t,.008);
+  }
+  drum(track,velocity,at,m){
+    const c=this.ctx,src=c.createBufferSource(),g=c.createGain(),hp=c.createBiquadFilter(),lp=c.createBiquadFilter();
+    src.buffer=this.drums[track];src.playbackRate.value=2**((m[0]-64)/64);
+    const offset=m[1]/128*src.buffer.duration,duration=(src.buffer.duration-offset)*(m[2]+1)/128;
+    hp.type="highpass";hp.frequency.value=25*2**(m[5]/17);hp.Q.value=.6;
+    lp.type="lowpass";lp.frequency.value=120*2**(m[6]/17);lp.Q.value=.6+5*m[7]/127;
+    const level=velocity/127*.6;
+    g.gain.setValueAtTime(level,at);g.gain.exponentialRampToValueAtTime(Math.max(.0001,level*.005),at+duration*(.2+m[3]/100));
+    const shaper=c.createWaveShaper();if(m[4]){const drive=1+m[4]/12;shaper.curve=Float32Array.from({length:129},(_,i)=>Math.tanh(drive*(i/64-1))/Math.tanh(drive));}
+    src.connect(shaper);shaper.connect(hp);hp.connect(lp);lp.connect(g);g.connect(this.filter);
+    this.scheduled.add(src);src.onended=()=>{this.scheduled.delete(src);for(const node of [src,shaper,hp,lp,g])node.disconnect();};
+    src.start(at,offset,duration);
+  }
+  note(id,note,velocity=127){
+    const synth=this.engine==="Organ"?this.organ:this.jacquard;
+    this.release(id);if(synth)this.voices.set(id,synth.start(note,velocity));
+  }
+  release(id){
+    const release=this.voices.get(id);if(!release)return;this.voices.delete(id);release();
+  }
+  stopDrums(){for(const source of this.scheduled)source.stop();}
+}

@@ -1,0 +1,36 @@
+import assert from "node:assert/strict";
+import {engineSlots, validateSlots} from "../web/engine-slots.js";
+const memory=new Map(), sent=[];
+const options={storage:{getItem:k=>memory.get(k),setItem:(k,v)=>memory.set(k,v)},
+  kit:{binding:()=>({pack:6,project:5})},fm:{send:m=>sent.push(m)},report:()=>{}};
+const header=[240,125,67,66];
+let rack=engineSlots(options);
+rack.project();
+rack.receiveCR([175,119,11]); // focus track 4
+rack.receiveFM([...header,66,3,7,247]);
+assert.deepEqual(rack.snapshot()[3].patch,[1,0]);
+rack.receiveFM([...header,97,3,3,98,247]);
+rack.receiveFM([...header,97,3,4,98,247]);
+assert(rack.receiveCR([179,22,82]));
+assert.deepEqual(sent.at(-1),[...header,98,3,3,82,247]);
+rack.receiveCR([175,111,60]);
+assert.deepEqual(sent.at(-1),[...header,98,3,3,78,247]);
+assert(rack.receiveFM([...header,99,1,247]));
+assert(rack.receiveCR([176,22,127]));
+assert.deepEqual(sent.at(-1),[...header,100,127,247]);
+rack.receiveCR([175,111,68]);
+assert.deepEqual(sent.at(-1),[...header,101,68,247]);
+assert.deepEqual(rack.snapshot()[3].patch,[3,78]);
+rack.receiveFM([...header,99,0,247]);
+rack.receiveCR([176,22,98]);
+rack.receiveCR([164,0,100]);
+assert.deepEqual(sent.at(-1),[153,60,100]);
+rack.receiveCR([164,0,0]);
+const saved=rack.snapshot();
+validateSlots(saved);
+assert.deepEqual(saved[3].patch,[3,98]);
+rack.stop();sent.length=0;rack=engineSlots(options);rack.project();
+assert.deepEqual(rack.snapshot()[3],saved[3]);
+assert(sent.some(m=>m.join()===[...header,98,3,3,98,247].join()));
+rack.stop();
+console.log("Organ bridge: assign, edit, play and reload a track with its registration and rotor.");

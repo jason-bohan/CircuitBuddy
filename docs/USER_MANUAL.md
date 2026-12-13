@@ -1,0 +1,388 @@
+# CircuitBuddy user manual
+
+New to the pair? Start with [your first song](FIRST_SONG.md) to hear the kick and snare, open a waveform, then play a synth over the loop.
+
+### Select an instrument or open its grid
+
+On the Rhythm, tap **Sample**, release it, then tap **1** for the drum kit or **2** for WTS. Tap an empty number **3–8** to open the FM-1 engine picker. Turn **SELECT** to an engine and press **SEL**. The development rack offers Drum Kit, WTS, Resample, Bass, Chord, FM and Organ. The list on your FM-1 reflects its installed build.
+
+To change an occupied slot, release any pads, turn Record off and hold its **number** in Sample view. Turn **Start** or tap **▲/▼** until the FM-1 highlights the engine you want. Release the number to apply it. The slot keeps its notes and gates. To open the grid directly, hold **Sample** and tap the number instead.
+
+Read the FM-1 panel from top to bottom. The header identifies the page or slot. The central picture shows what you are editing. The two rings below it name the current jobs of **K1** and **K2**. The footer names actions for the physical keys on that page.
+
+On the Resample screen, **REC** captures the FM-1's internal mix before chorus. Press **REC** again to stop. **PLAY** auditions the take at its original pitch. The FM-1 keys play it at different pitches. Each assigned Resample slot has its own take in the shared audio memory. Press **SAVE** to open the bridge's SD save dialog before replacing a take or powering off. [Engine tracks and take capacity](ENGINE_TRACKS.md)
+
+To extract part of a Rhythm sample, press **EDIT** from Resample, choose a pack and WAV, then turn **K1** for In and **K2** for Out. Press **SEL** to copy that region into the working take. At 22,050 Hz a take holds about 1.48 seconds of mono audio. If the region is too long, move the markers closer and press **SEL** again. The bridge reads the source WAV and sends the selected audio to the FM-1. The original WAV stays on the card.
+
+
+### Edit a drum or play Bass
+
+**Edit a drum.** With the bridge following your project, tap **Sample**, then **1**. Tap a drum row outside the finger-pad corner and look for its filename on the FM-1. Hold an FM-1 key to audition the edit. On **Trim**, K1 and K2 move the blue In and Out brackets. Press **SEL** for **Loop**, where they move the violet sustain markers. Hold **PLAY** as you turn either knob for **Fine** adjustment. Release the key to stop listening. **EDIT** opens the replacement file browser.
+
+When the trim region spans less than 15% of the file, **ZOOM** appears. The white segment below the plot locates the enlarged region within the full sample. You can edit as soon as the audition waveform appears. The bridge then reads finer detail from the original file. [Short-hit example](PANEL_BENCH.md#short-hit-zoom)
+
+**Save to a pad.** Choose Trim to save the whole trimmed region, or Loop to save only the sustain region. Press SAVE, turn SELECT to the destination pad number, then press SEL. SEQ cancels the destination choice. The bridge builds a 48 kHz WAV from the original SD file, verifies the saved copy, and assigns it to the pad. Save the Rhythm project to retain its active pad assignment. Long files use a lower-rate audition copy on the FM-1. Crops are limited to the Rhythm writer’s 30 seconds. The new crop’s playback and cold-reload behavior still need a physical test.
+
+**Play Bass.** Assign Bass to a free slot from 3–8. K1 controls cutoff and K2 controls resonance. Bass opens in Mono. Press SEL to select Poly for up to four notes in that slot. ARP cycles Off, Up, Down and Up/down in sixteenths. Hold a chord to arpeggiate even in Mono. The bridge forwards the Rhythm clock; without clock, the FM-1 keeps the last tempo (120 BPM initially). Additional Bass slots share eight bass voices. Bass patch settings travel with the extra-slot bridge draft and full phrase archive.
+
+## Use an iPhone or laptop as a second screen
+
+The FM-1 keeps the complete sample editor on its own panel. You can select and trim the same sample with the phone connected, disconnected, or switched off.
+
+1. Tap **GLO** on the FM-1. The panel briefly shows **Phone display on**. The wireless display starts off after power-up.
+2. Open **FM-1 Display** on the iPhone. Tap the **radio-waves icon**, select **FM-1** followed by the four digits or letters for your instrument, wait for **Connected**, then tap **Done**. The app requests the picture automatically. [iPhone app guide](https://github.com/davidzion1/FM1-Mirror/blob/main/GUIDE.md)
+3. Select a Rhythm drum using the linked kit. The phone shows its filename, waveform and trim markers. Hold **Sample** and tap **2** on the Rhythm to open the WTS piano roll. Steps run left to right, pitches rise vertically, and wider notes have longer gates. Turn the phone sideways and tap the picture once in FM-1 Display to hide its controls.
+4. Tap **GLO** again to turn the wireless display off. You can keep editing on the FM-1. Reconnecting the viewer requests the current picture.
+
+The phone receives display data over Bluetooth MIDI. Audio goes from the FM-1 into the Rhythm and out through the Rhythm master. The phone draws from the sample overview already on the FM-1. Fetching a new Rhythm waveform by filename and saving or loading the bridge-managed parts of a project still require the development bridge.
+
+**CircuitBuddy Display for iPhone.** For the dedicated landscape view, enable **GLO** on the FM-1, open **CircuitBuddy Display**, tap **Connect FM-1** and choose the advertised instrument. **Live** follows the current instrument. **Song** shows the eight slots while the FM-1 stays on its own page. The sample view shows the waveform, trim, loop and zoom range. The footer shows FM-1 audio load and the number of dropouts since startup. Hold the phone screen to reopen pairing. Install this development app through Xcode. [iPhone project](../ios/CircuitBuddyDisplay.xcodeproj/project.pbxproj) · [Display guide](SECOND_SCREEN.md)
+
+**Direct instrument MIDI test.** Hold **ENV** alone for about 1.2 seconds to put the FM-1 USB port in host mode. Connect the Rhythm as a USB MIDI device using a host adapter or hub that supplies bus power. Hold **ENV** again to return to USB device mode for laptop debugging. You can enable the Bluetooth display independently. Physical iPhone pairing, direct Rhythm USB enumeration and a cold project reload with the laptop disconnected are outstanding hardware checks.
+
+
+
+**Development preview · December 11, 2026**
+
+
+
+CircuitBuddy pairs an M-VAVE FM-1 with a Novation Circuit Rhythm. The Rhythm holds your samples and sends the combined mix to your headphones or speakers.
+
+
+
+## First FM-1 hardware test
+
+
+
+For the development build, connect each box to a laptop USB data port. Connect FM-1 audio out to Rhythm Sample In, and listen at the Rhythm headphone jack. To check the output path, press **Sample Rec** on the Rhythm and tap an occupied grey pad in the top two rows. The bottom-right pad above **Slice** should glow bright green to hear the external FM-1. Macro 8 sets the input monitor level. [Novation’s monitoring controls](https://userguides.novationmusic.com/hc/en-gb/articles/25494368059282-Recording-samples-with-the-Circuit-Rhythm-sample-rec-view)
+
+
+
+On an FM-1 running **CircuitBuddy**, press **HOME** for WTS. Hold a key and turn **knob 2**. The bright waveform shows what you hear, and the white marker shows your Scan position from 0 to 127. Press **FX** for Juno chorus. Knob 1 chooses Off, I, II or I+II. Knob 2 adjusts Tone. Return to HOME to sweep Scan with the effect engaged.
+
+
+
+To use the Rhythm’s **2 Start** knob for the same sweep, connect both instruments by USB and open the bridge below. Select a Rhythm track and press **Note**. Turn Start while holding an FM-1 key. Both screens follow the same Scan value. Start also adjusts the selected Rhythm sample’s start point. Choose an unused track if you want to keep that setting on a playing track.
+
+
+
+Open the [Rhythm sample bridge](http://127.0.0.1:8716/rhythm-samples.html) in Edge or Chrome and click **Connect FM-1 bridge**. Allow MIDI access and leave the page open with both instruments connected by USB.
+
+
+
+### Choose and play a sample
+
+
+
+1. Press **EDIT**, turn **SELECT** to a pack folder, and press **SEL** to see its WAV files.
+
+2. Highlight a filename and tap **PLAY** to hear up to its first second through the FM-1 output. Tap **PLAY** again to repeat. Turning to another file stops the preview. Your loaded sound stays available.
+
+3. Press **SEL** to load the highlighted file. When the waveform appears, play the keys. Each key plays the entire sample at a different pitch. The eighth key from the left plays the original pitch.
+
+4. Tap **SEQ** to go back one level. From the waveform you return to the same filename, then to its pack folder. **HOME** returns to WTS. From WTS, **PLAY** recalls the last loaded sample.
+
+
+
+For slices, turn **SELECT** on the waveform to **Slice** and press **SEL**. The first 16 keys play equal sections. For a new take, choose **Resample**, press **REC**, play, then press **REC** again. **PLAY** auditions the recorded phrase. **SEL** makes the take playable across the keys. The recording captures the FM-1 sampler before chorus. The source WAV stays on the Rhythm card.
+
+
+
+Full loads fit up to 32,768 mono frames at 8–24 kHz, about 4.1 seconds at the lowest rate. Longer files still have a one-second preview and a full waveform. Use the Rhythm or **Browse on laptop** for full-length playback. A resampled take holds up to 1.49 seconds in FM-1 RAM and clears on reboot.
+
+
+
+## Set up the pair
+
+
+
+| Connection | What to plug in | What it does |
+
+|---|---|---|
+
+| Audio from the FM-1 | FM-1 headphone output → 3.5 mm stereo TRS to dual ¼-inch TS breakout → Rhythm sample inputs L and R | Sends the FM-1 synth in stereo to the Rhythm. |
+
+| Main out | Rhythm L and R line outputs → mixer, speakers or recording interface. For headphones, use the Rhythm headphone jack. | Lets you hear both boxes together. |
+
+| Control link, planned | FM-1 USB host → powered USB data hub → Rhythm USB. Power the hub and use data-capable cables. | Carries notes, parameter changes and sample transfers. This pairing still needs a hardware test. |
+
+
+
+### Hear both instruments
+
+
+
+1. Connect the audio cables and open **Sample Rec** on the Rhythm.
+
+2. Enable **Input Monitoring** with pad 32. Play a sound on the FM-1 and bring its output level up gradually. Play a Rhythm drum alongside it.
+
+3. To process the live stereo pair, open the Rhythm's **Grid FX** view with **Shift + Mixer** and try Phaser. The master filter shapes the combined output. To give only the synth its own track filter, distortion or sends, print it to a Rhythm track.
+
+**Print a phrase.** Connect the bridge and follow the destination project. Under **Rhythm kit**, choose your recorded FM-1 WAV (up to 30 seconds), choose **Replace sound on**, then click **Print phrase to Rhythm track**. For a take still in the FM-1, press **SAVE** and choose the destination under **After saving**. The bridge converts the audio to mono, saves and verifies a new sample, then assigns it to the chosen track. Audition it with the live source silent and save the native Rhythm project to keep the assignment. [Audio routing and printing](RHYTHM_AUDIO_ROUTE.md)
+
+
+
+If you hear the drums but the synth is silent, check the FM-1 on its own headphones, then check the breakout cable and input monitoring. USB carries MIDI on the Rhythm. The synth audio travels on the analogue cable. [Stereo routing](https://support.novationmusic.com/hc/en-gb/articles/8370508081810-Are-Circuit-Rhythm-s-audio-input-mono-or-stereo) · [Rhythm input monitoring](https://userguides.novationmusic.com/hc/en-gb/articles/25494368059282-Recording-samples-with-the-Circuit-Rhythm-sample-rec-view)
+
+
+
+## Save and reopen a song
+
+
+
+**On the stock Rhythm today**, a pack holds the samples, Grid FX presets and up to 64 Rhythm projects. Save a project to its current slot by pressing **Save** twice. To keep another version, open **Projects**, press **Save** once and select an unused destination pad. To reopen it, load its pack, open **Projects** and press its pad. Projects in the same pack share the sample slots. A copy of a project in another slot still refers to those shared sounds. [Novation's project and pack guide](https://userguides.novationmusic.com/hc/en-gb/articles/26207088302482-Managing-your-data-on-the-Circuit-Rhythm)
+
+
+
+**The planned CircuitBuddy Save screen** shows the song name, Rhythm pack and project slot together. The song also remembers your FM-1 synth patch, sequence, arrangement and sample playback regions.
+
+
+
+| If the screen says… | What it means for your song |
+
+|---|---|
+
+| **Save Rhythm project** | The Rhythm half still needs saving. Complete the native save before switching projects. |
+
+| **FM-1 copy saved** | CircuitBuddy saved its own data. Keep the matching Rhythm pack and samples alongside it. |
+
+| **Song saved** | Both halves of this revision have been verified. This state requires a verified save acknowledgement from the Rhythm. |
+
+| **Different pack or sample** | The song refers to a different pack, project or take. Restore the matching data before auditioning or relinking. |
+
+| **Previous revision recovered** | The newest CircuitBuddy record was unreadable. The previous record passed verification. Referenced Rhythm sounds must still match. |
+
+
+
+For a one-card setup, the design calls for **one Save on the FM-1 and one named song to reopen** from the Rhythm card. The ability to store arbitrary CircuitBuddy project data there through stock firmware is still under investigation. A Rhythm companion firmware may provide this function. Until a released version explicitly supports a complete one-card save, keep both the FM-1 song data and the Rhythm pack when backing up or moving a song.
+
+
+
+## Edit a resample
+
+
+
+**Planned device workflow.** On the Rhythm, open **Sample Rec**, select an empty sample slot and enable **Resample** with pad 31 to capture the internal mix. Press **Record** to start and again to stop. Wait until the slot finishes flashing green. Then select its pack, slot and destination track on the FM-1 and press **EDIT** to fetch that take. The design reads one slot, so you can stay in the project. The editor section below describes the **host preview's** keys and markers; on the instrument the same job uses K1/K2, SEL and SAVE, as described under **Edit a drum** above. [Recording on the Rhythm](https://userguides.novationmusic.com/hc/en-gb/articles/25494368059282-Recording-samples-with-the-Circuit-Rhythm-sample-rec-view)
+
+
+
+![Sample editor preview with Start selected](../design/sample-editor.png)
+
+
+
+The top row identifies the destination track and sample slot. In this host preview, the blue bracket marks the start, the green bracket marks the end, and the bright waveform shows the region that plays. The large label under the waveform tells you which edge you are moving. The instrument's own screen draws blue trim brackets and violet sustain-loop flags instead, with a bright playhead.
+
+
+
+| Host preview key | Proposed action |
+
+|---|---|
+
+| C / D | Select the start / end marker. |
+
+| E / F | Nudge the selected marker left / right. |
+
+| SELECT encoder | Move the selected marker. |
+
+| G | Audition the region on the destination Rhythm track. Release to send note-off. Playback behavior depends on the track's sample mode. |
+
+
+
+For a two-hit sample, select **Start** and move the blue bracket into the gap. Audition the result to hear the second hit. Moving the bracket changes how that track plays its sample. Permanent trimming is a separate operation in the Rhythm's **Sample Rec** view. Saving a trim there shortens the sample shared by the pack. [Rhythm playback controls](https://userguides.novationmusic.com/hc/en-gb/articles/25494393500562-Using-Circuit-Rhythm-sample-tracks) · [Permanent trim](https://userguides.novationmusic.com/hc/en-gb/articles/25494368059282-Recording-samples-with-the-Circuit-Rhythm-sample-rec-view)
+
+
+
+## Do I need firmware on both devices?
+
+
+
+Stock Rhythm firmware is the target for the initial sample editor. Its published interface covers sample playback controls, and a community tool demonstrates reading one sample slot. For the full version, the design includes a Rhythm companion for the OXI-style pad grid and potentially one-card saves. CircuitBuddy should recognize the companion on connection. Both the custom grid and automatic recognition are planned. [Single-slot download](https://github.com/ZuluPro/companion#download-samples) · [Rhythm MIDI reference](https://fael-downloads-prod.focusrite.com/customer/prod/downloads/circuit_rhythm_programmer_s_reference_guide_v5_2.pdf)
+
+
+
+### Playing the proposed drum grid
+
+
+
+Each row is a track. The eight pads across are eight consecutive steps. Tap a pad to add or remove a hit. Hold an existing hit to edit its velocity or repeats on the FM-1, then release to leave it in place. A bright pad means a programmed hit; the moving highlight shows where that row is playing. Dim beat guides help you find the downbeat.
+
+
+
+In the emulator, **Down** shows sounds 5–8 and **Up** restores 1–4. Numbered buttons 1–8 select eight-step pages through step 64. The initial loop is 16 steps. Adding a hit beyond step 16 extends the loop through that page. Tap a pad to audition its track and toggle the hit. **Track sample** replaces that track’s instrument across the pattern. **Sound color** sets the row color. Browser Save and Load retain these assignments. Click **Shift** and a number to browse the synth engines. WTS is playable. Other listed synth models are previews.
+
+
+
+### Follow a physical Rhythm drum
+
+
+
+Connect the FM-1 bridge, open **Rhythm kit**, then click **Assign kit to Rhythm tracks**. The bridge reads the active pack and MIDI channels, assigns up to its first eight samples, and resets those tracks’ Start and Length to full playback. On the stock Rhythm the numbered buttons select tracks. With transport stopped, tap a playable pad in **Note** view to hear the drum and see its filename and waveform on the FM-1. Repeated hits on the same track keep its waveform on screen. Numbered track buttons alone leave the waveform in place. To select a different waveform, play a pad on the desired track with the transport stopped. Stock mode uses Novation's pad layout and colours. The companion module provides the four-row, eight-step grid on hardware. The emulator also supports hold-to-edit. The first selection reads the WAV over USB. Returning to it uses a cached overview. Relink after changing packs or replacing a file externally.
+
+
+
+On the FM-1 drum screen, **K1** adjusts the selected Rhythm track’s start and **K2** adjusts its length. **SEL** opens the active pack’s filenames. Turn **SELECT**, then **PLAY** to audition a candidate for up to 0.7 seconds with transport stopped. **SEL** assigns it to that track. **SEQ** backs out. Existing steps keep their timing. Per-step sample flips can still select a different sound. The FM-1 keyboard keeps its own selected voice. For the hardware engine picker, press **HOME**, then **SEL**, turn **SELECT** and press **SEL** to choose WTS or Sampler.
+
+
+
+### Save an FM-1 take to the Rhythm card
+
+
+
+Stop recording, then press **SAVE** on the FM-1 resample or loaded sample screen. In the bridge, choose an SD pack, enter a WAV name, and click **Save to empty slot**. The bridge reads the original mono take from FM-1 RAM, converts it to 48 kHz PCM, and writes it to a free slot. It checks both the filename and the full WAV read back from the Rhythm. A different take needs a different name. From the FM-1, use **EDIT → pack → filename → SEL** to reload it.
+
+
+
+## Browse the web rig's sound menus
+
+
+
+### Play WTS from the physical FM-1
+
+
+
+Connect the FM-1 and Rhythm to the laptop as MIDI devices. Open the [WTS page](http://127.0.0.1:8716/?menu=engines) in Edge or Chrome, click **Connect MIDI**, and allow access. Check **FM-1 keys** and **Rhythm knobs** show the intended inputs. If a Bluetooth-paired FM-1 is missing, connect it to the laptop with a USB data cable in USB device mode. The browser must list its MIDI input before its keys can play WTS.
+
+
+
+Play the FM-1 keys and hold a note. On the FM-1, LOOM’s WTS knob 2 controls its onboard Scan. This parameter has no outgoing CC in LOOM’s synth map. To play the browser engine with the physical knob, select a MIDI instrument track on LOOM, open its Engine page, click **Learn FM-1 Scan** in the browser and turn knob 2. The browser remembers the channel and CC. On the Rhythm, Length adjusts Juno Tone. A previously learned Rhythm Scan knob still works unless it was Length. For another assignment, use **Learn optional Rhythm Scan**. Each knob also retains its local function on the physical Rhythm. **Enable Juno chorus** adds the stereo insert. Audio comes from the laptop's selected output. Disconnecting the FM-1 releases its held notes.
+
+
+
+Click **Pop out screen** beside the FM-1 page buttons for a small, resizable laptop view of the live emulator screen. It follows the docked panel as you move between pages. Wireless mirroring of the physical FM-1 to a phone or compatible OLED receiver is a firmware development target.
+
+
+
+The enlarged display below the FM-1 shows the same artwork as its panel. On **WTS**, play an FM-1 key or click **Hold chord**, then drag **Scan** or turn the virtual **KNOB 2**. Scan blends eight Shapes frames, from a sine through triangle and saw shapes to square. Click **Enable Juno chorus** to compare the stereo sound while holding the same chord. **Release chord** stops the audition. Save pattern remembers Scan and chorus settings. On a step, **Velocity** sets the pulse height and **Repeats** sets the pulse count.
+
+
+
+**FX** opens **Rhythm Grid FX**. Press it again to see **FM-1 inserts**, and select **Juno chorus**. Hold an FM-1 key and click **Enable Juno chorus**. Switch between modes I, II and I+II and turn Tone down to darken the stereo return. On the virtual panel, knob 1 selects mode, knob 2 adjusts tone, and knob 3 turns the chorus on clockwise or bypasses it counterclockwise. The chorus stays on the FM-1 sound while the Rhythm drums play. Save pattern stores it with the song. Rackverb is a visual preview.
+
+
+
+Press **SEL** on the virtual FM-1 and select **Organ**. Play the keys or click **Hold chord**. **K1 Stops** changes the drawbar registration. **K2 Rotor** changes the cabinet speed while the chord sounds. The browser Save and Load buttons recall both settings and the selected synth. Select **WTS** to return to the wavetable synth. Rayon and Knit are menu previews.
+
+
+
+Press **Play** on the Rhythm and **FX** on the FM-1. Choose **Gater** to chop the whole mix, then **Bypass** to hear it dry. Beat Repeat, Reverser, Gater, Auto Filter, Digitiser, Phaser and Vinyl are audible browser models. Their on/off commands use the Rhythm's Grid FX controller numbers. Disconnecting the virtual MIDI cable prevents the FM-1 from changing effects. The Rhythm's own Grid FX buttons still work. Save pattern stores the selected effect with your browser pattern. **SEQ** returns to your selected step. The pop-out shares its current page with the docked panel.
+
+
+
+
+
+The Rhythm emulator follows the hardware panel layout. Use the numbered buttons for step pages and the arrows for sound banks. Click Shift, then Mixer to enter Grid FX. Note returns to the step grid. Dimmed keys show hardware functions outside the emulator. The physical Rhythm sends MIDI over USB. To hear its own samples, monitor its headphone or line outputs.
+
+
+
+## Buddy Backbeat on the Rhythm
+
+
+
+The hardware test project is in `06_PACK`, project **3** (`Sessions/02_Buddy Backbeat.ncs`). In the Rhythm's native Projects view, select the third pad in the top row on the first project page, then press **Play**. If the companion grid is open, press **Projects** to exit it, then **Projects** again to enter the native project picker.
+
+
+
+At 100 BPM, track 1 plays the kick on steps **1, 9 and 11**. Track 2 plays the snare on **5 and 13**. The pattern repeats every 16 steps using the Rhythm's own sequencer. For native edits you want to keep in this same slot, press **Save** twice. The SD project includes the beat and track assignments; the samples live in the pack. The companion grid's in-memory edits have a separate lifecycle.
+
+
+
+## Editing Buddy Backbeat on the Rhythm (host 7474)
+
+
+
+**Buddy Grid** is the practice copy in project slot **6** of **06_PACK**. Buddy Backbeat is the original in slot **3**. With playback stopped, open **Projects** and tap the sixth grid pad to load the copy. Hold **Shift**, press **Sample Rec**, release both, then tap the second pad in the top row to open the companion (`02cbgrid.mod`).
+
+
+
+1. Leave **Record** off. In **Note**, the top row is kick and the second row is snare. Bright pads are hits. Button **1** shows steps 1–8 and **2** shows 9–16. **Down** and **Up** switch between the two groups of four tracks.
+
+2. Press **Play**. A pale column marks the playing sixteenth. With **Patterns / View Lock** lit cyan, the view follows the first visible track from page 1 to page 2 and back. Press **Patterns** once to keep the current page on screen, or press a numbered page while playing to pin it. The marker is visible whenever playback crosses that page. Press **Patterns** again to resume following. To add kick **7**, press numbered **1** while playing and briefly tap the seventh pad of the top row. You should hear it immediately and on each repeat. Tap again to remove it. A long press or a tap in **Sample** auditions only.
+
+3. Stop playback. Press **Save** to leave the companion after its pending edits finish. When the ordinary Rhythm panel comes back, press **Save** once to arm the native save and **Save** again to confirm the current slot. Wait for saving to finish before switching off.
+
+4. After restarting with the card inserted, reopen **06_PACK**, project **6**, and the companion. Page **1** should show kicks on **1 and 7**, and page **2** should show kicks on **9 and 11**. Play to hear the edit. The FM-1 and laptop are optional for these drum and save controls.
+
+
+
+Each row edits its track's current native pattern. The module can display 32 steps in four pages of eight. Taps outside the active loop audition only and flash the Save indicator red. The 16-step practice pattern uses pages 1 and 2. The native Save confirmation takes place outside the grid.
+
+
+
+**Drum waveforms on the FM-1.** Connect both devices to the laptop, open the Rhythm samples bridge, and click **Connect FM-1 bridge**. Under **Rhythm kit**, choose the project already open on the Rhythm and click **Follow drum waveforms**. Tap any drum row in **Sample** to audition it and show its filename and waveform. **Note** also selects the waveform and a short tap edits the step. Playback and page changes leave the selected drum on the FM-1. The bridge remembers the linked project across reconnects. When you load a different project on the Rhythm, choose it in the bridge too.
+
+
+
+**Play WTS over Buddy Grid.** With the bridge connected, press **Sample** on the Rhythm. Numbered **1** selects the kit and shows the most recently tapped drum (initially the top row). Numbered **2** selects WTS. Play the physical FM-1 keys and turn its second knob for Scan. The Rhythm keeps sequencing all the drum tracks, including the snare. For a combined headphone mix, monitor the FM-1 audio input on the Rhythm. Press **1** to return to the kit, or press **Note** to open the selected instrument�s grid. In Note view the numbers still select eight-step pages. These two instrument assignments are fixed in this build.
+
+
+
+### WTS piano roll
+
+
+
+Hold **Sample** and press **2** on the Rhythm to open WTS�s grid, or select **2** in Sample view and press **Note**. The USB bridge carries the grid to the FM-1. With your hands off the pads, the FM-1 fits the pitches of the whole 16-step bar on the screen. The Rhythm shows eight steps and four pitches at a time. Its numbered buttons change pages. **Up** and **Down** change the pitch range.
+
+
+
+![FM-1 bar overview with a sustained C and four repeated higher notes](../design/jacquard-bar.png)
+
+
+
+Each bright leading edge on the FM-1 is a separate attack. A half note has one leading edge and spans eight sixteenth-note columns. Four back-to-back eighth notes occupy the same time and have four leading edges. The short line below the roll marks the playing step.
+
+
+
+Hold a note's starting pad to see its pitch, step and gate on the FM-1. Turn Rhythm macro **1** for pitch, **2** for velocity or **3** for gate. To tie through a later step, hold the onset for about a third of a second and tap that last step on the same row. On a WTS hit, turn FM-1 **K2** while holding its pad to lock Scan for just that pitch and step. **SEL** clears the lock. Release the pad to return to the bar overview. **Patterns / View Lock** pins the current page and bar. Press it again to follow playback. [Sequencer gestures](SEQUENCER_GESTURES.md)
+
+
+
+### Using the laptop as a second display
+
+For the laptop's logical screen, connect the FM-1 by USB, open the [second-screen viewer](http://127.0.0.1:8716/second-screen.html) in a Web MIDI browser and click **Connect FM-1**. Choose **Song** for the rack. Switch **Follow FM-1** off to freeze the picture and back on to catch up. The footer reports audio load and shows the dropout count when it is nonzero. **Patterns / View Lock** on the Rhythm controls which step page follows playback on the instrument.
+
+### Drawing a WTS chord
+
+Hold **Sample** and tap **2** on the Rhythm to open WTS's piano roll. A column is one step and each row is a pitch. Tap two pads in the same column to stack two notes. You can add up to four pitches to a step. The up and down buttons scroll by four semitones, so you can build a wider chord in the same column. Tap a lit pitch to remove it. Hold a note's starting pad and turn **Length** (macro 4) to change its gate. Macro **3** also adjusts gate. Hold several starting pads to change every held gate by the same number of ticks. Different starting lengths keep their difference until a gate reaches its limit. Each pitch lights its own tail across the Rhythm grid. The FM-1 shows each pitch on its own line and the length of its gate.
+
+### Live recording and automation
+
+Select the current project in the laptop bridge and leave it connected. In WTS view, tap **Rec** while stopped to arm, then **Play** to begin. During playback, **Rec** punches in or out. Hold **Rec** and press **Play** to wait for the first key or input onset. The Rhythm host starts its own backing transport when its physical Play button is pressed. The FM-1 shows whether WTS is armed, waiting, recording or playing the phrase.
+
+The FM-1 draws each attack while you play and extends the gate while you hold the key. Once you play a note, elapsed recording time adds bars to WTS until punch-out. Each other engine keeps its loop length. Two bars of drums repeat four times beneath eight bars of WTS.
+
+To select **Overdub** or **Replace**, use knob **1** in the roll or the bridge's recording menu. Overdub keeps untouched steps. Replace clears the portion of the note lane you play through. An automation-only pass keeps both the notes and the existing loop length. FM-1 Scan, Juno Tone and Chorus Mode changes land on sixteenth-note steps. The latest change to a parameter on a step wins. Knob **2** still adjusts Scan in the roll.
+
+For an audio onset, open **WTS recording** in the bridge, choose **Choose a line input**, grant audio access, and select the interface input carrying the signal. An onset on that input starts the armed sequence. It does not convert audio to MIDI pitches. The Rhythm's analog inputs reach this detector only if you route their signal to the selected computer input.
+
+**Saving a long take.** The bridge keeps the full note and automation draft for the linked pack and project on this computer. The native track-7 pattern carries one reference pitch per step in bar 1. The physical pad editor targets bar 1. The full draft and SD phrase archive carry its chords and all later bars. To carry the entire phrase on the Rhythm SD, use **Save full phrase to empty SD sample slot**. This creates a verified WAV archive containing a silent sample and the sequencer data in a separate RIFF chunk. Each explicit archive uses one free sample slot. Save the native project normally as well. After reconnecting, follow the same project, select WTS and choose **Load latest SD phrase** while stopped. The bridge performs multi-bar playback.
+
+### Finger drums and pad layout
+
+In the software kit, Track 1 holds **16 assignable sounds**. Pick eight for the finger pads. A sequenced hit remembers its sound number, so moving a finger pad leaves the pattern intact. To try it, open **Polyphonic drum kit → Open simulator** on the Rhythm samples page. Choose **Sound** and **Rhythm sample**, choose a **Finger pad**, then click **Map selected sound to pad**. Choose **3–3–2** and move it with **Grid position**. **Add hit** can sequence a sound even when it has no finger pad. **Save simulator project** keeps this kit in the browser. **Edit followed project** works with the linked project's draft. The physical Rhythm still plays the eight native track sounds until its pack-sample renderer is available. [Drum kit and archive guide](DRUM_ENGINE.md)
+
+On the current eight-sound prototype, press **Sample**, then **1** on the Rhythm. The default kit occupies the bottom-right four columns of the last two rows. A hit opens the same map on the FM-1. Each held pad lights in its own color. A white outline marks the most recent sound, with its filename below. **SEL** opens that drum's waveform. All eight pads play the kit. Legacy projects that store WTS on native track 7 keep the seventh drum’s newly recorded finger hits in the bridge phrase.
+
+With Record off, press **Pattern Settings** in drum Sample view. Numbers **1–4** select four wide by two high, three by three, a horizontal strip, or two wide by four high. Tap the desired top-left corner. The kit stays within the panel. The ninth position in the three-by-three layout is empty. For a custom arrangement press **5**, select a sound with **1–8**, then tap its pad. Placing it on another sound swaps the two. Press **Pattern Settings** again to finish and remember the layout in the connected bridge.
+
+In drum Sample view, the numbered buttons select engine slots. On the FM-1 kit page, turn knob **1** right for Replace or left for Overdub. Use the full SD phrase archive for the seventh drum in a legacy WTS project.
+
+### Assigning engines to slots 3–8
+
+An empty slot opens **Choose engine** on the FM-1. For an occupied slot, use the held-number gesture under [Select an instrument or open its grid](#select-an-instrument-or-open-its-grid).
+
+Each extra slot has its own sequence and loop length. Each WTS slot remembers its Scan, chorus mode and Tone. Press **Note** for the selected slot's grid and use the FM-1 roll to see its pitches and gates. The bridge plays the extended song. **Save full phrase to empty SD sample slot** includes the rack and its takes. Stop playback and use **Load latest SD phrase** for the same linked project to bring them back. Save the native drum project on the Rhythm as well. [Engine track guide](ENGINE_TRACKS.md)
+
+## Earlier Rhythm companion (host 7228)
+
+
+
+This is a compiled module for a compatible Arrhythmia host on a Circuit Rhythm. The stock Rhythm continues to show its native Sample and Note pages. CircuitBuddy has run on a physical Rhythm using Arrhythmia devkit 7228. With the verified card inserted at power-on, hold **Shift** and press **Sample Rec** to open the module picker. On devkit 7228 the top-left pad is built-in Paint. With only `modules/cbuddy.mod` on the card, tap the **second pad in the top row** to start CircuitBuddy. Keep the laptop FM-1 bridge connected for waveform display.
+
+
+
+With the module running, start with transport stopped and Record off. The four rows play four sounds. **Sample** auditions the row. In **Note**, a short tap also toggles the selected step on release. **1–8** change the eight-step page and leave the selected sound alone. **Down** shows sounds 5–8 and **Up** returns to sounds 1–4. A long press auditions without toggling the step. **Projects** exits the prototype and discards its in-memory grid. Playback of the grid, held-step parameter editing and saving that grid are pending. The module uses the host’s pad playback path, which can record into the native pattern when the native transport and Record are both active.
+
+
+
+The physical build is [cbuddy.mod](../rhythm-companion/cbuddy.mod). Building uses Arrhythmia SDK revision `9f4a5e2dc9cecdfb4a3be2c62d5dc48e77632d30`. Set `C_INCLUDE_PATH` to its `modules` directory and run `python /path/to/sdk/tools/build_module.py rhythm-companion/grid.c rhythm-companion/cbuddy.mod` from the CircuitBuddy repository. Run `python tests/test_rhythm_grid.py` with Unicorn installed to exercise the compiled binary. The SDK’s MIT notice accompanies the build. [Host compatibility and prerequisites](https://github.com/llcoolkm/arrhythmia#requirements)
+

@@ -1,0 +1,95 @@
+# Second screen: the iPhone app as a logical display
+
+Claude Code, 12 December 2026. Owner direction: a logical second screen in our own iPhone app (`ios/CircuitBuddyDisplay`).
+
+CircuitBuddy Display requests instrument state over Bluetooth MIDI. After HELLO it draws the waveform, notes, kit or rack in landscape at the iPhone’s resolution. Older firmware can stream its 240 × 240 pixel picture to the same app. The native build and physical connection are awaiting owner verification.
+
+Designs: [design/second-screen/](../design/second-screen/) ([sheet](../design/second-screen/second-screen-sheet.png)), drawn by `render_second_screen.py` at 844 × 390 pt × 2. Same palette, font and zones as the FM-1 panel system: a header band in the domain colour, a stage, and a K1 | K2 strip that matches the FM-1's.
+
+## The four views
+
+| View | Shown when the FM-1 is on | What the phone adds over the FM-1 |
+| --- | --- | --- |
+| **Sample editor** | Sample · Trim / Loop / Save | The full-width waveform with a time grid; each marker labelled with its own time; the loop body shaded; a whole-file overview bar; the playhead while a key is held |
+| **Phrase** | Phrase grid, Bass, WTS | Eight bars at once with a keyboard; bars already recorded vs the one being recorded; the drum loop as a lane underneath, faded after its first pass; off-screen note hints |
+| **Song** | Kit page with nothing held, or the phone's own Song tab | All eight tracks against bars: engine icon, name, loop length repeating faded, OXI track states (selected solid white, active soft colour, muted unlit), the playhead |
+| **Kit** | Kit page | Eight big pads with each sound's waveform; hits flash; the selected pad has a white frame |
+
+The FM-1 stays complete on its own. The phone only shows more; it never holds the only copy of anything.
+
+## Protocol (Bluetooth MIDI SysEx, existing "FS" namespace)
+
+All messages are `F0 7D 46 53 <cmd> <payload, 7-bit> F7` and fit in one 58-byte fragment, as the pixel rows do. Numbers above 127 are sent as 7-bit pairs, low byte first.
+
+**Negotiation.** The phone sends `F0 7D 46 53 02 F7` ("logical, please"). An FM-1 that supports it answers `HELLO`. One that doesn't, ignores the request and keeps answering `00`/`01` with pixels. The app then shows the mirrored picture, as it does today. Neither side needs updating at the same time.
+
+| cmd | Name | Payload | Sent |
+| --- | --- | --- | --- |
+| 0x10 | HELLO | protocol version, feature bits | once, in reply to 02 |
+| 0x11 | PAGE | page id, track 1–8, engine type, revision | on page change |
+| 0x12 | TITLE | chunk index, up to 40 ASCII bytes | on page change (filename, engine name) |
+| 0x13 | KNOBS | K1 label id, K1 position 0–127, K1 number (2 bytes), K2 the same. Label ids: 1 Loop in, 2 Loop out, 3 Cutoff, 4 Resonance, 5 Start, 6 Length, 7 In, 8 Out, 9 Scan. Numbers are ms for 1, 2, 7, 8 and raw values otherwise | when a knob moves |
+| 0x14 | TRANSPORT | playing, recording mode, bar, step, tick 0–95, BPM ×10 | on every step; the phone interpolates ticks |
+| 0x15 | STATUS | FM-1 audio load (% of the render budget, `plat_cpu_pct`), xruns since boot (2 bytes), reserved (2) | once a second; the phone is the bench's load meter |
+| 0x16 | ENGINE | Scan, chorus mode (0–3), tone, then Bass cutoff, resonance, Poly (0/1), arp (0–3; 0 when no Bass slot); then appended Chord quality, voicing, strum, held root (bytes 7–10) and FM ratio index 0–7, depth, feedback, decay (bytes 11–14). Shorter readers ignore the tail | on the WTS, phrase, Bass and FX pages when a value changes; sent after phrase notes so it never delays them |
+| 0x20 | MARKERS | trim in/out, loop in/out (0–16383 each), active pair, fine flag, duration ms | when a marker moves |
+| 0x21 | PEAKS | first bin, up to 20 min/max pairs in the current VIEW | after VIEW, 100 bins in five ordered fragments |
+| 0x22 | CURSOR | position 0–16383, 0x7F7F = none | while a key is held (≤ 30 Hz) |
+| 0x23 | DESTINATION | pad 1–8, replaced sound name id, state (choosing / writing / verifying) | Save to pad |
+| 0x24 | VIEW | absolute visible start and end, each u14, low 7 bits first | before a new set of peaks, including a refinement of the same range. Clear previous bins. The default for older senders is 0–16383. Markers and cursor stay in whole-file coordinates. |
+| 0x30 | PHRASE | track, bars, bar index (bit 6 set: continues the previous message for that bar, so a busy bar spans several), then up to 7 notes: start tick (2 bytes, 96 per bar, absolute), length ticks (2), pitch, velocity, flags (1 attack, 2 chord). The first message for a bar replaces that bar's notes; a new track starts fresh; growing a phrase preserves earlier bars | per bar, after PAGE; on each edit |
+| 0x31 | RACK | 8 × (engine type, loop bars, state: empty/active/selected/muted) | on change |
+| 0x32 | KIT | held mask (bits 0–6, then bit 0 of the next byte for pad 8; bits 1–3 of that byte: last hit), selected pad 0–7, 8 colour indices | on pad change |
+| 0x33 | PADPEAKS | pad 0–7 and exactly 16 ordered min/max pairs (32 bytes, 0–127) | once per available pad in the Kit snapshot |
+| 0x34 | PADNAME | pad 0–7 and up to 48 printable ASCII filename bytes | once per pad in the Kit snapshot |
+
+**Ordering and loss.** Each port finishes a queued fragment before advancing. PAGE starts a new revision and clears page data. Fragments depend on ordered delivery and have no individual revision tag. USB requests replay a snapshot. BLE keepalives maintain the active subscription; a fresh BLE session replays it.
+
+A transport past bar 64 appends a three-byte little-endian base-128 bank number after the seven-byte payload. Bar and phrase positions are local to the 64-bar bank. Changing banks starts a PAGE revision. For times over 16,383 ms, MARKERS appends one four-byte base-128 duration, and KNOBS appends both full times in the same encoding. The original u14 fields saturate for older viewers. A DESTINATION with state zero closes the save dialog.
+
+**Budget.** The worst case while playing is TRANSPORT per sixteenth (8 per second at 120 BPM), plus CURSOR or KNOBS at 30 Hz: under 2 KB/s. A pixel frame is 115 KB before run-length coding.
+
+## Work plan
+
+1. **Firmware** (`firmware/phone-display.h`; small hooks in `firmware/app.c` once Codex releases it): answer `02`, then send the messages above from state the FM-1 already holds. Keep the pixel path for older apps.
+2. **iPhone app.** The Xcode target includes the stream decoder, six landscape views, and the Barlow Semi Condensed font. Tap **Song** to see all eight slots. Tap **Live** to return to the current instrument page. Hold the display to reopen pairing. The footer shows FM-1 load and the dropout count after the first STATUS arrives, including zero values. Kit displays eight named pads with full-sample envelope thumbnails, held colors and a selection frame. [Xcode project](../ios/CircuitBuddyDisplay.xcodeproj/project.pbxproj)
+3. **Laptop test harness** ✅: `python tools/second_screen_preview.py` writes each scenario's exact byte stream (`design/second-screen/scenario-*.syx`), decodes it with the real C decoder (via `tests/logical_state_dump.c`; `cc` or WSL) and draws the four views from the decoded state alone ([preview sheet](../design/second-screen/preview-sheet.png)). Streams: sample editor 333 bytes, phrase 194, song 79, kit 71.
+4. **Browser version.** The browser viewer replays recordings and accepts live USB state. Its JavaScript decoder is checked against recorded C decoder results. [Browser viewer](../web/second-screen.html)
+5. **Bench (owner):** pair, open each FM-1 page, and check the phone follows within a frame, survives a dropped link, and never stutters the audio.
+
+## Kit thumbnails
+
+[Native Kit layout with simulator samples](../design/second-screen/kit-native-preview.png)
+
+The Kit header reads **RHYTHM · KIT**, with the track and followed project at the right. The bridge sends the saved project’s name from the RUSE header in CB command 94 (decimal, up to 32 printable ASCII bytes) immediately after the Kit map. The FM-1 relays it through TITLE. A new map clears the old title, and an unnamed project shows only the track.
+
+Opening Kit sends eight names first. Each thumbnail fits its own peak amplitude so quieter sounds remain readable. A listening logical display lets the FM-1 request the mapped pads’ overviews in the background. The bridge advertises support with the sixth capability byte of CB command 5. CB command 92 (decimal) asks for a pad using the current two-byte map generation and pad index. Command 93 echoes those three bytes and supplies 16 min/max pairs, or just the three bytes for an empty slot. The bridge reads one source at a time and caches summaries by slot for the current pack session. Repeated hits send only KIT. Reassignment starts a new PAGE revision; each receiver drops the old names and waveforms. A bridge without the extension still supplies filenames.
+
+**Owner bench:** with eight assigned sounds, open Kit on the iPhone before auditioning a pad. Check all eight filenames and envelopes, hold two pads, then remap pad eight during a load. Confirm its old waveform disappears, the new one arrives, and Rhythm playback and STATUS stay steady. Also check an empty pad and a Bluetooth reconnect.
+
+## Not decided
+
+- Whether the phone's Song view may *select* a track (send to the FM-1) or only show. Default: show only, until Product 6's transport is measured.
+- Landscape only, or also portrait for the Kit view.
+
+## Native iPhone verification
+
+The app asks for logical state on connection and every two seconds. While waiting for HELLO it requests a pixel frame after one second and keeps the mirror alive. A later HELLO switches to native graphics. If a quick restart joins an existing logical subscription mid-stream, the app disconnects for five seconds so the FM-1 can issue a fresh HELLO on reconnection.
+
+The host tests replay the four recorded scenarios through the same C decoder and layout functions used by the Xcode target. The zoom test checks the cursor at the midpoint of a visible range and outside it. UIKit, Core Graphics, signing and physical Bluetooth timing require Xcode and an iPhone.
+
+| Owner bench | What to verify |
+| --- | --- |
+| Build and launch | Open the project in Xcode with the repository’s fm1-base font assets present, choose a signing team and run on an iPhone. Rotate both landscape directions. Check the font, safe margins and Song/Live touch target. |
+| Connect and resume | Pair the FM-1, stay connected for at least 10 seconds, background/foreground the app, then disconnect and reconnect. Verify that the current page returns and stale notes or pads clear. Long-press should reopen pairing. |
+| Edit and play | On Sample, move trim below 15%, hold PLAY for fine edit, then audition. Compare the visible peaks, strip and cursor with the FM-1. On Phrase, check left-to-right time, stacked attacks, gate lengths and the playhead. |
+| Kit, Song and STATUS | Press and release two kit pads. Check colors, selection and held highlights. Switch to Song during playback, check the eight rack states and repeat lengths, and return to Live. Compare FM-1 load and dropouts on each page with the same instrument’s STATUS. |
+| Pixel-only sender | Connect to an available pixel-only sender and check that its complete picture appears and keeps updating. Reconnect to a logical sender and verify that Song becomes available. |
+
+## Bass and WTS views
+
+On Bass, the filter curve follows cutoff and resonance. The highlighted chip shows Mono or four-voice Poly. The sixteen-step lane illustrates the selected arp direction, and the iPhone highlights the transport step during playback. On WTS, the bright trace blends the two neighboring wavetable frames at the current Scan position. The header shows the chorus mode. The browser and iPhone use ENGINE for the settings and TRANSPORT for the step. The iPhone uses the Phrase view for these pages until ENGINE arrives. [Native scene preview](../design/second-screen/synths-native-preview.png)
+
+On FM, the browser draws the modulator feeding the carrier (a loop when feedback is up), two carrier cycles bent by the current ratio, depth and feedback, and the modulator's decay curve in mint. K1 ratio, K2 depth and ENV decay sit along the bottom.
+
+**Owner bench in Xcode.** Open the iOS project from the full checkout so the native renderer can include `firmware/shapes.h`. On the phone, sweep Scan end to end, change chorus, then switch to Bass and vary cutoff and resonance. Select Poly, try each arp direction, and compare the highlighted step with the Rhythm during playback. Check both landscape orientations and tap Song, then Live, to return to the selected engine.

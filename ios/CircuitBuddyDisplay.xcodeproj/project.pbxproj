@@ -1,0 +1,34 @@
+// !$*UTF8*$!
+{ archiveVersion = 1; classes = {}; objectVersion = 56; objects = {
+  4371D928FDCA3930A10825E4 /* DisplayApp.m */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = DisplayApp.m; sourceTree = "<group>"; };
+  BA15A9D2F71F2A02F415BB62 /* DisplayFrame.c */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = DisplayFrame.c; sourceTree = "<group>"; };
+  14104FE936F1BFCAB6DB9072 /* DisplayFrame.h */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = DisplayFrame.h; sourceTree = "<group>"; };
+  31A0D713AD8549F100000001 /* LogicalState.c */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = LogicalState.c; sourceTree = "<group>"; };
+  31A0D713AD8549F100000002 /* LogicalState.h */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = LogicalState.h; sourceTree = "<group>"; };
+  31A0D713AD8549F100000003 /* LogicalScene.c */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = LogicalScene.c; sourceTree = "<group>"; };
+  31A0D713AD8549F100000004 /* LogicalScene.h */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = LogicalScene.h; sourceTree = "<group>"; };
+  31A0D713AD8549F100000005 /* DisplayRequests.h */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = DisplayRequests.h; sourceTree = "<group>"; };
+  31A0D713AD8549F100000006 /* Barlow Semi Condensed */ = { isa = PBXFileReference; lastKnownFileType = file; path = "../platform/fm1-base/assets/fonts/BarlowSemiCondensed-SemiBold.ttf"; sourceTree = SOURCE_ROOT; };
+  31A0D713AD8549F100000007 /* Font license */ = { isa = PBXFileReference; lastKnownFileType = text; path = "../platform/fm1-base/assets/fonts/Barlow-OFL.txt"; sourceTree = SOURCE_ROOT; };
+  7B594B6DB375E1BF3F23CDD6 /* Info.plist */ = { isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+  7D1043473D55BFA90E8530D3 /* app */ = { isa = PBXFileReference; explicitFileType = wrapper.application; path = CircuitBuddyDisplay.app; sourceTree = BUILT_PRODUCTS_DIR; };
+  BCE16DD0260827ECF338C787 /* sources */ = { isa = PBXGroup; path = CircuitBuddyDisplay; children = (4371D928FDCA3930A10825E4, BA15A9D2F71F2A02F415BB62, 14104FE936F1BFCAB6DB9072, 31A0D713AD8549F100000001, 31A0D713AD8549F100000002, 31A0D713AD8549F100000003, 31A0D713AD8549F100000004, 31A0D713AD8549F100000005, 31A0D713AD8549F100000006, 31A0D713AD8549F100000007, 7B594B6DB375E1BF3F23CDD6,); sourceTree = "<group>"; };
+  FBDC4F23F93125BBEEAE800C /* products */ = { isa = PBXGroup; name = Products; children = (7D1043473D55BFA90E8530D3,); sourceTree = "<group>"; };
+  DC76E9F0C0006E8F919E0C51 /* root */ = { isa = PBXGroup; children = (BCE16DD0260827ECF338C787, FBDC4F23F93125BBEEAE800C,); sourceTree = "<group>"; };
+  125488EBB0F98B269C3867F7 /* DisplayApp.m build */ = { isa = PBXBuildFile; fileRef = 4371D928FDCA3930A10825E4; };
+  ACE81F171F728E0B4D76A10A /* DisplayFrame.c build */ = { isa = PBXBuildFile; fileRef = BA15A9D2F71F2A02F415BB62; };
+  31A0D713AD8549F100000011 /* LogicalState.c build */ = { isa = PBXBuildFile; fileRef = 31A0D713AD8549F100000001; };
+  31A0D713AD8549F100000013 /* LogicalScene.c build */ = { isa = PBXBuildFile; fileRef = 31A0D713AD8549F100000003; };
+  31A0D713AD8549F100000016 /* Barlow in Resources */ = { isa = PBXBuildFile; fileRef = 31A0D713AD8549F100000006; };
+  31A0D713AD8549F100000017 /* License in Resources */ = { isa = PBXBuildFile; fileRef = 31A0D713AD8549F100000007; };
+  36D0981B3375D78BE03EA987 /* compile */ = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (125488EBB0F98B269C3867F7, ACE81F171F728E0B4D76A10A, 31A0D713AD8549F100000011, 31A0D713AD8549F100000013,); runOnlyForDeploymentPostprocessing = 0; };
+  31A0D713AD8549F100000020 /* resources */ = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (31A0D713AD8549F100000016, 31A0D713AD8549F100000017,); runOnlyForDeploymentPostprocessing = 0; };
+  CACD8F8D7E01D03300A42FA5 /* project Debug */ = { isa = XCBuildConfiguration; name = Debug; buildSettings = { SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 17.0; CLANG_ENABLE_OBJC_ARC = YES; CLANG_ENABLE_MODULES = YES; GCC_C_LANGUAGE_STANDARD = gnu11; }; };
+  1BA2A0D92BE8C4CB7BC99606 /* target Debug */ = { isa = XCBuildConfiguration; name = Debug; buildSettings = { INFOPLIST_FILE = CircuitBuddyDisplay/Info.plist; PRODUCT_BUNDLE_IDENTIFIER = org.circuitbuddy.display; PRODUCT_NAME = CircuitBuddyDisplay; TARGETED_DEVICE_FAMILY = 1; CODE_SIGN_STYLE = Automatic; OTHER_LDFLAGS = ("-framework", UIKit, "-framework", Foundation, "-framework", CoreGraphics, "-framework", CoreMIDI, "-framework", CoreAudioKit); }; };
+  B2C3C6A624C4C8479FDD1FBF /* project Release */ = { isa = XCBuildConfiguration; name = Release; buildSettings = { SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 17.0; CLANG_ENABLE_OBJC_ARC = YES; CLANG_ENABLE_MODULES = YES; GCC_C_LANGUAGE_STANDARD = gnu11; }; };
+  60BA48D99B3C23F8993C3458 /* target Release */ = { isa = XCBuildConfiguration; name = Release; buildSettings = { INFOPLIST_FILE = CircuitBuddyDisplay/Info.plist; PRODUCT_BUNDLE_IDENTIFIER = org.circuitbuddy.display; PRODUCT_NAME = CircuitBuddyDisplay; TARGETED_DEVICE_FAMILY = 1; CODE_SIGN_STYLE = Automatic; OTHER_LDFLAGS = ("-framework", UIKit, "-framework", Foundation, "-framework", CoreGraphics, "-framework", CoreMIDI, "-framework", CoreAudioKit); }; };
+  FA52021448A4AC7DE6CD200E /* project configs */ = { isa = XCConfigurationList; buildConfigurations = (CACD8F8D7E01D03300A42FA5, B2C3C6A624C4C8479FDD1FBF,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+  20BA35986C8D108192A74E6F /* target configs */ = { isa = XCConfigurationList; buildConfigurations = (1BA2A0D92BE8C4CB7BC99606, 60BA48D99B3C23F8993C3458,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+  0E8A3AD980EC179856012B7E /* target */ = { isa = PBXNativeTarget; buildConfigurationList = 20BA35986C8D108192A74E6F; buildPhases = (36D0981B3375D78BE03EA987,31A0D713AD8549F100000020,); buildRules = (); dependencies = (); name = CircuitBuddyDisplay; productName = CircuitBuddyDisplay; productReference = 7D1043473D55BFA90E8530D3; productType = "com.apple.product-type.application"; };
+  98F54143AB4E86B28C3AFEE0 /* project */ = { isa = PBXProject; attributes = { LastUpgradeCheck = 1600; }; buildConfigurationList = FA52021448A4AC7DE6CD200E; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; knownRegions = (en, Base); mainGroup = DC76E9F0C0006E8F919E0C51; productRefGroup = FBDC4F23F93125BBEEAE800C; projectDirPath = ""; projectRoot = ""; targets = (0E8A3AD980EC179856012B7E,); };
+}; rootObject = 98F54143AB4E86B28C3AFEE0; }

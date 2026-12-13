@@ -1,0 +1,362 @@
+// SPDX-License-Identifier: MPL-2.0
+// The second screen in a browser: the FM-1's logical messages (docs/SECOND_SCREEN.md) drawn at the
+// screen's own resolution. Same views and palette as design/second-screen/ and the planned iPhone app.
+import {createState, receive, LOGICAL_REQUEST, CURSOR_NONE} from "./logical-state.js";
+import {shapes} from "./vendor/loom-shapes.js";
+
+const W = 844, H = 390, MAX = 16383;
+const C = {ink: "#000", panel: "#0a1117", rule: "#27363d", grid: "#162128", white: "#f0f4f6", gray: "#808c94", dim: "#465862",
+  sky: "#87d5fb", mint: "#86e3c1", trim: "#86c8f9", loop: "#c4a1f4", wave: "#86dcd3", rec: "#ff5c5c", amber: "#f0c878"};
+const KIT = ["#20c8a0", "#e04868", "#4070e8", "#a45ce0", "#68d884", "#e06cb6", "#3cb6e8", "#b4a0dc"];
+const PAGES = {DRUM: 8, ROLL: 10, KIT: 11, BASS: 13, SYNTH: 0, CHORD: 14, FM: 15, ORGAN: 16};
+const KNOB = {1: "Loop in", 2: "Loop out", 3: "Cutoff", 4: "Resonance", 5: "Start", 6: "Length", 7: "In", 8: "Out", 9: "Scan"};
+const MS = new Set([1, 2, 7, 8]);
+const ENGINE = {1: ["Drum kit", C.mint], 2: ["WTS", C.sky], 3: ["Resample", C.rec], 4: ["Bass", C.sky], 5: ["Chord", C.sky], 6: ["FM", C.amber], 7: ["Organ", C.sky]};
+
+const canvas = document.getElementById("screen"), g = canvas.getContext("2d");
+const $ = id => document.getElementById(id);
+let live = createState(), state = live, songView = false, follow = true;
+
+function mix(a, b, t) {
+  const p = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+  const x = p(a), y = p(b);
+  return `rgb(${x.map((v, i) => Math.round(v + (y[i] - v) * t)).join(",")})`;
+}
+const font = (pt, weight = 600) => `${weight} ${pt}px "Barlow SC", system-ui, sans-serif`;
+function rect(x, y, w, h, c, r = 0) { g.fillStyle = c; g.beginPath(); g.roundRect(x, y, Math.max(0, w), Math.max(0, h), r); g.fill(); }
+function text(x, y, s, pt, c, align = "left", weight = 600) { g.font = font(pt, weight); g.fillStyle = c; g.textAlign = align; g.textBaseline = "top"; g.fillText(s, x, y); }
+
+function header(section, page, colour, right) {
+  rect(0, 0, W, 40, mix("#000000", colour, .2)); rect(0, 39, W, 1, mix("#000000", colour, .55));
+  text(56, 12, section, 15, colour);
+  g.font = font(15); const w = g.measureText(section).width;
+  text(56 + w + 10, 12, "·  " + page, 15, C.white);
+  let x = W - 56;
+  for (const [label, c] of [...right].reverse()) { if (!label) continue; text(x, 12, label, 15, c, "right"); g.font = font(15); x -= g.measureText(label).width + 20; }
+}
+function knob(x, y, v, c) {
+  g.lineWidth = 3; g.lineCap = "round";
+  g.strokeStyle = C.rule; g.beginPath(); g.arc(x, y, 11, 0, Math.PI * 2); g.stroke();
+  const a1 = (135 + 270 * v / 127) * Math.PI / 180;
+  g.strokeStyle = c; g.beginPath(); g.arc(x, y, 11, 135 * Math.PI / 180, a1); g.stroke();
+  rect(x + 5.5 * Math.cos(a1) - 2, y + 5.5 * Math.sin(a1) - 2, 4, 4, C.white, 2);
+}
+function strip(colour, hint) {
+  rect(0, 318, W, 1, C.rule);
+  [state.k1, state.k2].forEach(([label, pos, num], i) => {
+    if (!label) return;
+    const x = 56 + i * 220;
+    knob(x + 12, 352, pos, colour);
+    text(x + 34, 330, `K${i + 1}  ${KNOB[label] ?? ""}`, 13, colour);
+    text(x + 34, 342, num + (MS.has(label) ? " ms" : ""), 26, C.white);
+  });
+  text(W - 56, 344, hint, 15, C.gray, "right");
+  const load = state.has_status ? `FM-1 ${state.cpu_pct} %` + (state.xruns ? ` · ${state.xruns} dropouts` : "") : "";
+  if (load) text(W - 56, 326, load, 12, state.xruns ? C.amber : C.dim, "right");
+}
+
+// The strip for pages whose values come from ENGINE rather than KNOBS.
+function synthStrip(colour, k1, k2, hint) {
+  const saved = [state.k1, state.k2];
+  state.k1 = k1; state.k2 = k2; strip(colour, hint); [state.k1, state.k2] = saved;
+}
+
+// WTS: the eight wavetable frames as a stack; the frame being played is lit and thick, the rail is Scan.
+function drawWTS() {
+  const e = state.synth;
+  header("ENGINE", "WTS", C.sky, [[state.track ? `TRACK ${state.track}` : "", C.white], ["CHORUS " + ["OFF", "I", "II", "I+II"][e.chorus], C.gray]]);
+  const x0 = 56, y0 = 56, w = W - 112, h = 230;
+  rect(x0, y0, w, h, C.panel, 8);
+  const frames = shapes.length, pos = e.scan * (frames - 1) / 127;
+  const trace = (f, colour, width) => {
+    const left = Math.floor(f), right = Math.min(left + 1, frames - 1), m = f - left, depth = f * 14;
+    g.beginPath();
+    for (let j = 0; j < 128; j++) {
+      const v = shapes[left][j] * (1 - m) + shapes[right][j] * m;
+      const x = x0 + 40 + depth * 1.6 + j / 127 * (w - 220), y = y0 + h - 70 - depth - j / 127 * 26 - v * .34;
+      j ? g.lineTo(x, y) : g.moveTo(x, y);
+    }
+    g.strokeStyle = colour; g.lineWidth = width; g.lineJoin = "round"; g.stroke();
+  };
+  for (let f = frames - 1; f >= 0; f--) trace(f, mix(C.panel, C.sky, .18 + .05 * (frames - 1 - f)), 1.2);
+  trace(pos, C.sky, 3.5);
+  const rx = x0 + 40, rw = w - 80, ry = y0 + h - 22;
+  rect(rx, ry, rw, 3, C.rule, 2); rect(rx, ry, rw * e.scan / 127, 3, C.sky, 2);
+  rect(rx + rw * e.scan / 127 - 3, ry - 8, 6, 18, C.white, 2);
+  text(x0 + w - 16, y0 + 14, `FRAME ${(pos + 1).toFixed(1)} / ${frames}`, 13, C.gray, "right");
+  synthStrip(C.sky, [0, 0, 0], [9, e.scan, e.scan], "Hold a key and turn K2");
+}
+
+// Bass: the low-pass response from cutoff and resonance, Mono/Poly chips, and the arp lane.
+function drawBass() {
+  const e = state.synth, arp = ["OFF", "UP", "DOWN", "UP/DOWN"][e.arp];
+  header("ENGINE", "BASS", C.sky, [[state.track ? `TRACK ${state.track}` : "", C.white], [`ARP ${arp}`, e.arp ? C.sky : C.gray]]);
+  ["MONO", "POLY 4"].forEach((label, i) => {
+    const on = i === e.poly, x = W - 56 - (2 - i) * 92;
+    rect(x, 52, 84, 26, on ? C.sky : mix("#000000", C.sky, .15), 6);
+    text(x + 42, 57, label, 14, on ? C.ink : C.gray, "center", 700);
+  });
+  const x0 = 56, y0 = 88, w = W - 112, h = 150;
+  rect(x0, y0, w, h, C.panel, 8);
+  for (let k = 1; k < 8; k++) rect(x0 + k * w / 8, y0 + 8, 1, h - 16, C.grid);
+  const knee = x0 + 30 + e.cutoff / 127 * (w - 90), q = e.resonance / 127;
+  const yAt = x => {
+    const d = x - knee, base = d < 0 ? 0 : Math.min(h - 40, d * 1.15);
+    return y0 + 34 + base - q * 46 * Math.exp(-(d * d) / 260);
+  };
+  g.beginPath(); g.moveTo(x0 + 8, y0 + h - 8);
+  for (let x = x0 + 8; x <= x0 + w - 8; x += 2) g.lineTo(x, yAt(x));
+  g.lineTo(x0 + w - 8, y0 + h - 8); g.closePath(); g.fillStyle = mix(C.panel, C.sky, .14); g.fill();
+  g.beginPath();
+  for (let x = x0 + 8; x <= x0 + w - 8; x += 2) x === x0 + 8 ? g.moveTo(x, yAt(x)) : g.lineTo(x, yAt(x));
+  g.strokeStyle = C.sky; g.lineWidth = 2.5; g.stroke();
+  rect(knee - 1, y0 + h - 12, 3, 8, C.mint, 1);
+  // Arp lane: sixteen steps of the chosen direction over four held notes.
+  const pattern = [[], [0, 1, 2, 3], [3, 2, 1, 0], [0, 1, 2, 3, 2, 1]][e.arp];
+  text(x0, y0 + h + 14, "ARP", 13, e.arp ? C.sky : C.dim);
+  for (let i = 0; i < 16; i++) {
+    const n = pattern.length ? pattern[i % pattern.length] : 0, x = x0 + 44 + i * (w - 44) / 16;
+    rect(x, y0 + h + 40 - n * 6, (w - 44) / 16 - 6, 4, e.arp ? (i === state.step ? C.white : mix(C.panel, C.sky, .7)) : C.rule, 2);
+  }
+  synthStrip(C.sky, [3, e.cutoff, e.cutoff], [4, e.resonance, e.resonance], e.poly ? "Hold a chord: four voices" : "SEL for Poly");
+}
+
+// Chord: the same chord rules as firmware/chord.h, drawn on a wide keyboard.
+const CHORD_QUALITY = ["Maj", "Min", "7", "Maj7", "Min7", "Sus2", "Sus4", "Dim", "Aug", "Add9"];
+const CHORD_VOICING = ["Close", "Open", "Drop 2", "Wide"];
+const CHORD_STRUM = ["Off", "Fast up", "Slow up", "Slow down"];
+const CHORD_IV = [[0,4,7],[0,3,7],[0,4,7,10],[0,4,7,11],[0,3,7,10],[0,2,7],[0,5,7],[0,3,6],[0,4,8],[0,4,7,14]];
+const NOTE = ["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"];
+export function chordNotes(root, quality, voicing) {
+  const n = CHORD_IV[quality].map(i => root + i);
+  if (voicing === 1 && n.length > 2) n[1] += 12;
+  if (voicing === 2 && n.length >= 3) n[n.length - 2] -= 12;
+  if (voicing === 3) { n[0] -= 12; if (n.length > 2) n[n.length - 1] += 12; }
+  return n.map(p => { while (p < 29) p += 12; while (p > 103) p -= 12; return p; });
+}
+function drawChord() {
+  const c = state.synth.chord, root = c.root || 60, notes = chordNotes(root, c.quality, c.voicing);
+  header("ENGINE", "CHORD", C.sky, [[state.track ? `TRACK ${state.track}` : "LOCAL", C.white], [`STRUM ${CHORD_STRUM[c.strum].toUpperCase()}`, c.strum ? C.sky : C.gray]]);
+  text(56, 50, `${NOTE[root % 12]} ${CHORD_QUALITY[c.quality]}`, 40, c.root ? C.white : C.gray, "left", 700);
+  text(W - 56, 64, c.root ? CHORD_VOICING[c.voicing] : "Hold a key", 18, C.gray, "right");
+  // Three octaves from the C below the lowest note.
+  const low = Math.min(...notes), base = low - low % 12, x0 = 56, y0 = 110, ww = (W - 112) / 21, wh = 150, bh = 92;
+  const whites = [0, 2, 4, 5, 7, 9, 11], blacks = [[1, 0], [3, 1], [6, 3], [8, 4], [10, 5]];
+  for (let o = 0; o < 3; o++) whites.forEach((pc, i) => {
+    const p = base + o * 12 + pc, lit = notes.includes(p), x = x0 + (o * 7 + i) * ww;
+    rect(x, y0, ww - 2, wh, lit ? C.sky : "#c8ced4", 3);
+    if (lit && p === root) rect(x + ww / 2 - 6, y0 + wh - 22, 12, 12, C.ink, 6);
+  });
+  for (let o = 0; o < 3; o++) blacks.forEach(([pc, after]) => {
+    const p = base + o * 12 + pc, lit = notes.includes(p), x = x0 + (o * 7 + after + 1) * ww - ww * .32;
+    rect(x, y0, ww * .62, bh, lit ? C.sky : "#1e242a", 3);
+    if (lit && p === root) rect(x + ww * .31 - 5, y0 + bh - 18, 10, 10, C.ink, 5);
+  });
+  rect(0, 318, W, 1, C.rule);
+  [["K1  Quality", CHORD_QUALITY[c.quality], c.quality * 127 / 9], ["K2  Voicing", CHORD_VOICING[c.voicing], c.voicing * 127 / 3]].forEach(([label, value, pos], i) => {
+    const x = 56 + i * 220;
+    knob(x + 12, 352, pos, C.sky);
+    text(x + 34, 330, label, 13, C.sky);
+    text(x + 34, 342, value, 26, C.white);
+  });
+  text(W - 56, 344, "SEL cycles the strum", 15, C.gray, "right");
+  if (state.has_status) text(W - 56, 326, `FM-1 ${state.cpu_pct} %` + (state.xruns ? ` · ${state.xruns} dropouts` : ""), 12, state.xruns ? C.amber : C.dim, "right");
+}
+
+function drawSample() {
+  let {trim, loop, active_pair} = state;
+  if (!trim[1]) { trim = [0, MAX]; loop = [0, MAX]; active_pair = 0; }
+  const isLoop = active_pair === 1;
+  header("SAMPLE", isLoop ? "LOOP" : "TRIM", C.mint,
+    [[`PAD ${state.track}`, C.white], [state.duration_ms ? `${state.duration_ms} ms` : "", C.gray], [state.title, C.white]]);
+  const [from,to] = state.view;
+  const x0 = 56, y0 = 72, w = W - 112, h = 196, mid = y0 + h / 2;
+  const X = m => x0 + Math.max(0,Math.min(1,(m-from)/(to-from))) * w;
+  rect(x0, y0, w, h, C.panel, 8);
+  if (isLoop) rect(X(loop[0]), y0 + 10, X(loop[1]) - X(loop[0]), h - 20, "#201b34");
+  state.peaks.forEach(([lo, hi], i) => {
+    const mark = from + i * (to-from) / 100;
+    const inside = mark >= trim[0] && mark <= trim[1];
+    rect(x0 + i / 100 * w, mid - (hi - 64) / 63 * (h / 2 - 16), w / 100 + .6, (hi - lo) / 63 * (h / 2 - 16) + 1, inside ? C.wave : C.dim);
+  });
+  const tc = isLoop ? mix(C.panel, C.trim, .5) : C.trim, lc = isLoop ? C.loop : mix(C.panel, C.loop, .5);
+  for (const [m, s] of [[trim[0], 1], [trim[1], -1]]) { rect(X(m) - (s < 0 ? 1 : 0), y0 + 6, 2, h - 40, tc); rect(s > 0 ? X(m) : X(m) - 12, y0 + 6, 13, 4, tc); }
+  for (const [m, s] of [[loop[0], 1], [loop[1], -1]]) {
+    rect(X(m) - (s < 0 ? 2 : 0), y0 + 70, 3, h - 82, lc);
+    g.fillStyle = lc; g.beginPath(); g.moveTo(X(m), y0 + h - 30); g.lineTo(X(m) + 12 * s, y0 + h - 18); g.lineTo(X(m), y0 + h - 18); g.fill();
+  }
+  rect(X(loop[0]), y0 + h - 18, X(loop[1]) - X(loop[0]), 2, lc);
+  if (state.cursor !== CURSOR_NONE && state.cursor >= from && state.cursor <= to) rect(X(state.cursor), y0 + 8, 2, h - 16, C.white);
+  if (from || to !== MAX) {
+    text(x0+8,y0+8,"ZOOM",12,C.gray);
+    rect(x0,y0+h-4,w,2,C.rule);
+    rect(x0+w*from/MAX,y0+h-4,Math.max(2,w*(to-from)/MAX),2,C.white);
+  }
+  if (state.fine) { rect(W - 120, y0 + 10, 52, 20, C.white, 4); text(W - 94, y0 + 13, "FINE", 12, C.ink, "center", 700); }
+  strip(isLoop ? C.loop : C.trim, isLoop ? "Hold a key: plays In, then loops" : "Hold a key: plays In to Out");
+}
+
+function drawPhrase() {
+  const rec = ["", "REC  OVERDUB", "REC  REPLACE"][Math.min(state.record_mode, 2)];
+  const bars = Math.max(1, state.phrase_bars || 8);
+  header(`TRACK ${state.phrase_track || state.track}`, state.title || "PHRASE", C.sky,
+    [[rec, C.rec], [`BAR ${state.bar_origin+state.bar} / ${state.bar_origin+bars}`, C.white], [state.bpm_x10 ? `${state.bpm_x10 / 10} BPM` : "", C.gray]]);
+  const pitches = state.notes.map(n => n[2]);
+  const low = Math.min(...pitches, 60) - 2, high = Math.max(...pitches, 64) + 2;
+  const x0 = 96, y0 = 56, w = W - 152, h = 230, rows = high - low + 1, rh = h / rows, bw = w / bars;
+  for (let r = 0; r < rows; r++) {
+    const black = [1, 3, 6, 8, 10].includes((high - r) % 12);
+    rect(x0, y0 + r * rh, w, rh, black ? "#0e161d" : C.panel);
+    rect(56, y0 + r * rh + .5, 36, rh - 1, black ? "#1e242a" : "#c8ced4");
+  }
+  for (let b = 0; b <= bars; b++) {
+    rect(x0 + b * bw, y0, 1.5, h, C.rule);
+    if (b < bars) text(x0 + b * bw + 5, y0 - 15, String(state.bar_origin + b + 1), 11, b + 1 === state.bar ? C.white : C.gray);
+  }
+  for (const [start, len, pitch, , flags] of state.notes) {
+    const x = x0 + start / 96 * bw, y = y0 + (high - pitch) * rh, done = Math.floor(start / 96) + 1 < state.bar;
+    rect(x + 1, y + 1, len / 96 * bw - 2, rh - 2, done ? C.sky : mix(C.panel, C.sky, .85), 2);
+    if (flags & 1) rect(x + 1, y + 1, 3, rh - 2, C.white, 1);
+  }
+  if (state.bar) rect(x0 + (state.bar - 1 + state.step / 16 + state.tick / 1536) * bw, y0 - 4, 2, h + 8, C.white);
+  strip(C.sky, "Hold a note for its gate and pitch");
+}
+
+function drawKit() {
+  g.font=font(15);
+  let project=state.title;
+  if(g.measureText(project).width>350){
+    while(project && g.measureText(project+"…").width>350)project=project.slice(0,-1);
+    project+="…";
+  }
+  header("RHYTHM", "KIT", C.mint, [[`TRACK ${state.track}`, C.white], [project, C.gray]]);
+  for (let i = 0; i < 8; i++) {
+    const x = 56 + (i % 4) * 188, y = 56 + Math.floor(i / 4) * 130, c = KIT[state.kit_colour[i]] ?? KIT[i];
+    const held = state.kit_held >> i & 1, sel = state.kit_selected === i;
+    rect(x, y, 176, 118, mix("#000000", c, held ? .85 : .16), 10);
+    g.lineWidth = sel ? 3 : 1.5; g.strokeStyle = sel ? C.white : mix("#000000", c, .75);
+    g.beginPath(); g.roundRect(x, y, 176, 118, 10); g.stroke();
+    text(x + 12, y + 10, String(i + 1), 22, held ? C.ink : c, "left", 700);
+    const wave=state.kit_wave[i];
+    if(wave){
+      const extent=Math.max(1,...wave.map(([lo,hi])=>Math.max(64-lo,hi-64)));
+      g.fillStyle=held?C.ink:mix("#000000",c,.8);g.beginPath();
+      wave.forEach(([,hi],j)=>{
+        const px=x+50+j*114/15,py=y+56-(hi-64)*26/extent;
+        if(j)g.lineTo(px,py);else g.moveTo(px,py);
+      });
+      for(let j=15;j>=0;j--)g.lineTo(x+50+j*114/15,y+56-Math.min((wave[j][0]-64)*26/extent,(wave[j][1]-64)*26/extent-.75));
+      g.closePath();g.fill();
+    }
+    g.save();g.beginPath();g.rect(x+12,y+92,152,24);g.clip();
+    text(x+12,y+94,state.kit_name[i],13,held?C.ink:mix(c,"#ffffff",.4));g.restore();
+  }
+  strip(C.mint, "Tap a pad to hear it  ·  SEL edits");
+}
+
+function drawSong() {
+  header("SONG", state.title || "", C.white,
+    [[state.playing ? "PLAYING" : "STOPPED", state.playing ? C.mint : C.gray], [`BAR ${state.bar_origin+state.bar}`, C.white]]);
+  const first = Math.floor(Math.max(0,state.bar-1)/8)*8;
+  const x0 = 236, y0 = 54, w = W - 292, rh = 31, bw = w / 8;
+  state.rack.forEach(([engine, bars, st], i) => {
+    const y = y0 + 14 + i * rh, [name, col] = ENGINE[engine] ?? ["Empty", C.dim];
+    const sel = st === 2, muted = st === 3;
+    if (sel) { g.lineWidth = 1.5; g.strokeStyle = mix("#000000", col, .7); g.beginPath(); g.roundRect(48, y - 2, W - 96, rh - 2, 6); g.stroke(); }
+    rect(58, y + 6, 16, 16, sel ? C.white : st === 1 ? mix("#000000", col, .6) : "#1c1e22", 4);
+    text(66, y + 7, String(i + 1), 11, st === 1 || sel ? C.ink : C.gray, "center", 700);
+    text(84, y + 6, name, 13, muted || !engine ? C.gray : C.white);
+    for (let b = 0; b < (bars ? 8 : 0); b++) rect(x0 + b * bw + 1.5, y + 2, bw - 3, rh - 8, mix("#000000", muted ? C.dim : col, state.bar_origin+first+b < bars ? .55 : .22), 4);
+  });
+  if (state.bar) rect(x0 + (state.bar - 1 - first + state.step / 16) * bw, y0 + 10, 2, 8 * rh + 4, C.white);
+}
+
+// FM: two operators (firmware/fm.h). The trace is one carrier cycle bent by the modulator at the
+// current ratio and depth; the decay curve shows how fast the modulator's brightness falls away.
+const FM_RATIO = [.5, 1, 1.5, 2, 3, 4, 5, 7], FM_RATIO_NAME = ["1/2", "1", "3/2", "2", "3", "4", "5", "7"];
+export function fmTrace(ratio, depth, feedback, points = 200) {
+  const r = FM_RATIO[ratio], index = depth / 127 * 4, fb = feedback / 127 * .35 * 2 * Math.PI, out = [];
+  let prev = 0;
+  for (let i = 0; i < points; i++) {
+    const t = i / (points - 1) * 2, mod = Math.sin(2 * Math.PI * r * t + fb * prev);   // two carrier cycles
+    prev = mod;
+    out.push(Math.sin(2 * Math.PI * t + index * mod));
+  }
+  return out;
+}
+function drawFM() {
+  const f = state.synth.fm, A = C.amber;
+  header("ENGINE", "FM", A, [[state.track ? `TRACK ${state.track}` : "LOCAL", C.white], [`FEEDBACK ${f.feedback}`, f.feedback ? A : C.gray]]);
+  text(56, 50, `Ratio ${FM_RATIO_NAME[f.ratio]}`, 40, C.white, "left", 700);
+  text(W - 56, 64, f.depth ? `Depth ${f.depth}` : "Pure sine", 18, C.gray, "right");
+  // Operator pair: modulator feeds the carrier, feedback loops the modulator on itself.
+  const oy = 130;
+  rect(56, oy, 96, 56, mix(C.panel, A, .25), 8); text(104, oy + 9, "MOD", 13, A, "center"); text(104, oy + 26, `×${FM_RATIO_NAME[f.ratio]}`, 18, C.white, "center");
+  rect(56, oy + 90, 96, 56, mix(C.panel, A, .55), 8); text(104, oy + 99, "CARRIER", 13, C.ink, "center"); text(104, oy + 116, "×1", 18, C.ink, "center");
+  rect(102, oy + 56, 4, 34, f.depth ? A : C.rule, 2);
+  if (f.feedback) { g.strokeStyle = A; g.lineWidth = 2; g.beginPath(); g.arc(152, oy + 28, 18, -Math.PI / 2, Math.PI / 2); g.stroke(); }
+  // Waveform.
+  const x0 = 200, y0 = 110, w = W - x0 - 56, h = 190, tr = fmTrace(f.ratio, f.depth, f.feedback);
+  rect(x0, y0, w, h, C.panel, 8); rect(x0 + 8, y0 + h / 2, w - 16, 1, C.rule);
+  g.beginPath();
+  tr.forEach((v, i) => { const x = x0 + 8 + i / (tr.length - 1) * (w - 16), y = y0 + h / 2 - v * (h / 2 - 16); i ? g.lineTo(x, y) : g.moveTo(x, y); });
+  g.strokeStyle = A; g.lineWidth = 2.5; g.stroke();
+  // Decay: modulator envelope, longer as decay rises.
+  const tau = .05 + f.decay / 127 * .9;
+  g.beginPath();
+  for (let i = 0; i <= 60; i++) { const x = x0 + 8 + i / 60 * (w - 16), y = y0 + h - 10 - Math.exp(-i / 60 / tau) * 30; i ? g.lineTo(x, y) : g.moveTo(x, y); }
+  g.strokeStyle = C.mint; g.lineWidth = 1.5; g.stroke();
+  rect(0, 318, W, 1, C.rule);
+  [["K1  Ratio", FM_RATIO_NAME[f.ratio], f.ratio * 127 / 7], ["K2  Depth", String(f.depth), f.depth], ["ENV  Decay", String(f.decay), f.decay]].forEach(([label, value, pos], i) => {
+    const x = 56 + i * 220;
+    knob(x + 12, 352, pos, i === 2 ? C.mint : A);
+    text(x + 34, 330, label, 13, i === 2 ? C.mint : A);
+    text(x + 34, 342, value, 26, C.white);
+  });
+}
+
+function draw() {
+  const dpr = devicePixelRatio || 1, cw = canvas.clientWidth, ch = canvas.clientHeight;
+  canvas.width = cw * dpr; canvas.height = ch * dpr;
+  const k = Math.min(cw / W, ch / H);
+  g.setTransform(dpr * k, 0, 0, dpr * k, dpr * (cw - W * k) / 2, dpr * (ch - H * k) / 2);
+  rect(0, 0, W, H, C.ink);
+  if (!state.logical) { text(W / 2, H / 2 - 10, "Connect the FM-1, or open a recording", 18, C.gray, "center"); return; }
+  if (songView) drawSong();
+  else if (state.page === PAGES.DRUM) drawSample();
+  else if (state.page === PAGES.CHORD && state.synth?.chord) drawChord();
+  else if (state.page === PAGES.FM && state.synth?.fm) drawFM();
+  else if (state.page === PAGES.BASS && state.synth) drawBass();
+  else if (state.page === PAGES.SYNTH && state.synth) drawWTS();
+  else if ([PAGES.ROLL, PAGES.BASS, PAGES.SYNTH, PAGES.CHORD, PAGES.FM, PAGES.ORGAN].includes(state.page)) drawPhrase();
+  else drawKit();
+}
+let pending = false;
+const redraw = () => { if (!pending) { pending = true; requestAnimationFrame(() => { pending = false; draw(); }); } };
+addEventListener("resize", redraw);
+await document.fonts.ready; redraw();
+
+$("file").addEventListener("change", async e => {
+  const f = e.target.files[0]; if (!f) return;
+  state = createState();
+  if (follow) live = state;
+  const n = receive(state, new Uint8Array(await f.arrayBuffer()));
+  $("status").textContent = `${f.name}: ${n} messages`; redraw();
+});
+$("song").addEventListener("click", () => { songView = !songView; $("song").setAttribute("aria-pressed", songView); redraw(); });
+$("follow").addEventListener("click", () => { follow = !follow; state = follow ? live : structuredClone(state); redraw(); $("follow").setAttribute("aria-pressed", follow); });
+
+$("connect").addEventListener("click", async () => {
+  try {
+    const access = await navigator.requestMIDIAccess({sysex: true});
+    const named = ports => [...ports.values()].find(p => /FM-1|CircuitBuddy/i.test(p.name));
+    const input = named(access.inputs), output = named(access.outputs);
+    if (!input || !output) { $("status").textContent = "No FM-1 MIDI port found"; return; }
+    live = createState(); if (follow) state = live;
+    input.onmidimessage = e => { if (receive(live, e.data) && follow) redraw(); };
+    const ask = () => output.send(LOGICAL_REQUEST);   // also the keep-alive: the FM-1 drops a viewer after 4.5 s
+    ask(); setInterval(ask, 2000);
+    $("status").textContent = `Connected to ${output.name}`;
+    $("connect").hidden = true;
+  } catch (err) { $("status").textContent = "MIDI: " + err.message; }
+});

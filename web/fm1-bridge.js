@@ -1,0 +1,196 @@
+import {engineSlots} from "./engine-slots.js";
+import {fetchRhythmSample, rhythmDirectory, wavePreview, saveRhythmTake} from "./rhythm-sample.js";
+import {readTake,readPCM,writeTrackPCM} from "./take-save.js";
+import {rhythmKit} from "./rhythm-kit.js";
+import {liveJacquard} from "./jacquard-live.js";
+import {forwardStart, isRhythm, isScan} from "./scan-midi.js";
+
+const header=[240,125,67,66], limit=32768;
+function encodePeaks(peaks){
+  const bytes=[];
+  for(let i=0;i<100;i++)
+    for(const sample of peaks[Math.floor(i*peaks.length/100)])bytes.push(Math.round((sample+32768)*127/65535));
+  return bytes;
+}
+const digits=n=>[n&127,(n>>7)&127,(n>>14)&127];
+const label=s=>Array.from(s.slice(0,95),c=>c.charCodeAt(0)>=32&&c.charCodeAt(0)<127?c.charCodeAt(0):63);
+
+// A directory read returns all IDs. Keep the snapshot in the bridge so scrolling
+// sends at most sixteen names and a row keeps its identity throughout the browse.
+function directoryPages(read){
+  let cached;
+  return async function* packets(kind,pack,request){
+    const paged=request.length===7, page=request[6];
+    if(!paged || request[5]!==2 || cached?.kind!==kind || cached.pack!==pack){
+      cached={kind,pack,rows:await read(kind===0?undefined:pack)};
+    }
+    const rows=cached.rows;
+    if(rows.length>128)throw Error("Directory exceeds 128 entries.");
+    let first=0,end=rows.length;
+    if(paged){
+      const actual=Math.min(page,Math.max(0,Math.ceil(rows.length/16)-1));
+      first=16*actual;end=Math.min(first+16,end);
+      yield [37,[rows.length&127,rows.length>>7,actual]];
+    }
+    for(const {id,name} of rows.slice(first,end))yield [32,[id,...label(name)]];
+    yield [35,[]];
+  };
+}
+export async function* samplePackets(wav, preview=false, region=null, overviewOnly=false, drumEditor=false) {
+  const {rate,count,peaks,pcmOffset}=wavePreview(wav,100);
+  if(region && (!Number.isInteger(region[0]) || !Number.isInteger(region[1]) || region[0]<0 || region[1]>127 || region[0]>=region[1]))
+    throw Error("Invalid selection.");
+  const first=region?Math.floor(count*region[0]/127):0;
+  const last=region?Math.ceil(count*region[1]/127):preview?Math.min(count,rate):count;
+  const sourceFrames=last-first;
+  const duration=sourceFrames/rate;
+  const targetRate=region?22050:Math.min(rate,preview?12000:24000,Math.floor(limit/duration));
+  if(region && Math.round(duration*targetRate)>limit)throw Error("Shorten selection");
+  const frames=overviewOnly?0:region?Math.max(1,Math.round(duration*targetRate)):(drumEditor || targetRate>=8000)?Math.min(limit, Math.round(duration*targetRate)):0;
+  const overview=encodePeaks(peaks);
+  yield [33,[...digits(frames),...digits(targetRate),...overview]];
+  if(!frames)return;
+  // Resample the audition copy with the browser's band-limited resampler.
+  const renderRate=Math.max(8000,targetRate);
+  const ctx=new OfflineAudioContext(1,frames,renderRate);
+  const src=ctx.createBufferSource();src.buffer=ctx.createBuffer(1,sourceFrames,rate);
+  const data=src.buffer.getChannelData(0),view=new DataView(wav.buffer,wav.byteOffset,wav.byteLength);
+  for(let i=0;i<sourceFrames;i++)data[i]=view.getInt16(pcmOffset+2*(first+i),true)/32768;
+  if(renderRate!==targetRate)src.playbackRate.value=renderRate/targetRate;
+  src.connect(ctx.destination);src.start();
+  const pcm=(await ctx.startRendering()).getChannelData(0);
+  for(let i=0;i<pcm.length;i+=160){
+    const chunk=[];
+    for(const s of pcm.subarray(i,i+160)){
+      const n=Math.round(Math.max(-1,Math.min(32767/32768,s))*32768)&65535;
+      chunk.push(n&127,(n>>7)&127,n>>14);
+    }
+    yield [34,chunk];
+  }
+}
+export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKit=()=>{}, onRecorder=()=>{}) {
+  const access=await navigator.requestMIDIAccess({sysex:true});
+  const fm=ports=>[...ports.values()].find(p=>/CircuitBuddy FM-1/i.test(p.name)&&p.state==="connected");
+  const input=fm(access.inputs),output=fm(access.outputs);
+  if(!input||!output)throw Error("Connect an FM-1 running CircuitBuddy, then retry.");
+  await Promise.all([input.open(),output.open()]);
+  let latest,editorSource,queue=Promise.resolve(),ack,live=true,trackProtocol=false;
+  const kit=rhythmKit(access,output,report,()=>slots.project());
+  const slots=engineSlots({fm:output,kit,report,onRack:data=>output.send([...header,87,...data,247]),
+    trackProtocol:()=>trackProtocol,transport:start=>recorder.transport(start),
+    readClip:(slot,rev,count)=>readPCM(input,output,rev,count,slot),
+    writeClip:(slot,id,pcm,current)=>writeTrackPCM(input,output,slot,id,pcm,current)});
+  onKit(Object.assign(kit,{rack:slots}));
+  let rhythm;
+  const recorder=liveJacquard({fm:output,report,slots,binding:()=>kit.binding(),
+    ports:()=>({input:rhythm,output:[...access.outputs.values()].find(p=>isRhythm(p)&&p.state==="connected")})});
+  onRecorder({mode:value=>slots.mode(value)||recorder.mode(value),inputTrigger:()=>slots.inputTrigger()||recorder.inputTrigger(),archive:()=>recorder.archive(access),restore:()=>recorder.restore(access)});
+  let directory=directoryPages(pack=>rhythmDirectory(access,pack));
+  async function serve(request){
+    const [lo,hi,kind,pack,slot]=request;
+    let seq=0;
+    async function send(cmd,data){
+      for(let attempt=0;attempt<3;attempt++){
+        if(latest!==request||!live)throw Error("Selection changed.");
+        const received=await new Promise((resolve,reject)=>{
+          const timer=setTimeout(()=>resolve(false),550);
+          ack={lo,hi,seq,finish:()=>{clearTimeout(timer);resolve(true);}};
+          try{output.send([...header,cmd,lo,hi,seq&127,seq>>7,...data,247]);}
+          catch(e){clearTimeout(timer);reject(e);}
+        });
+        ack=undefined;
+        if(received){seq++;return;}
+      }
+      throw Error("FM-1 stopped acknowledging. Press EDIT to retry.");
+    }
+    let heartbeat;
+    try{
+      if(latest!==request||!live)return;
+      heartbeat=setInterval(()=>{
+        if(live && latest===request && output.state==="connected")output.send([...header,18,lo,hi,247]);
+      },2000);
+      report(kind<2?"Reading names from the Rhythmâ€¦":"Reading sample audioâ€¦");
+      if(kind<2){
+        for await(const [cmd,data] of directory(kind,pack,request))await send(cmd,data);
+        report("Directory ready on the FM-1.");
+      }else if(kind>=2 && kind<=6){
+        const wav=kind===6?await kit.sourceWave(pack,slot):await fetchRhythmSample(access,pack,slot);
+        if(kind===6 && latest===request && live)editorSource={request,wav};
+        for await(const [cmd,data] of samplePackets(wav,kind===3,kind===5?request.slice(6,8):null,kind===4,kind===6))await send(cmd,data);
+        await send(35,[]);report(kind===3?"Preview on the FM-1.":"Waveform ready on the FM-1.");
+      }
+    }catch(e){
+      if(latest!==request||!live)return;
+      report(e.message);
+      try{await send(36,label(e.message));}catch{/* The FM-1 has its own timeout. */}
+    }finally{clearInterval(heartbeat);}
+  }
+  function receive({data}){
+    if(data.length===7 && header.every((b,i)=>data[i]===b) && data[4]===83 && data[5]===1 && data[6]===247){
+      trackProtocol=true;return;
+    }
+    if(slots.receiveFM(data)||recorder.receiveFM(data))return;
+    if(isScan(data)){onScan(data[2]);return;}
+    if(!header.every((b,i)=>data[i]===b)||data.at(-1)!==247)return;
+    if(data[4]===90 && data.length===14 && editorSource && editorSource.request===latest){
+      const [lo,hi,,pack,slot]=latest;
+      const from=data[9]+128*data[10],to=data[11]+128*data[12];
+      if(data[5]===lo && data[6]===hi && data[7]===pack && data[8]===slot && from<to){
+        const {peaks}=wavePreview(editorSource.wav,100,from,to);
+        output.send([...header,91,...data.slice(5,-1),...encodePeaks(peaks),247]);
+      }
+      return;
+    }
+    if(data[4]===92 && data.length===9){kit.padOverview(data);return;}
+    if(data[4]===60 && data.length===7){kit.showDrum(data[5]);return;}
+    if(data[4]===69){kit.savePad(data);return;}
+    if(data[4]===54){kit.edit(data);return;}
+    if(data[4]===55){kit.preview(data);return;}
+    if(data[4]===56){kit.replace(data);return;}
+    if(data[4]===48 && data.length===12){
+      const rev=Array.from(data.slice(5,7)),count=data[7]+128*data[8]+16384*data[9];
+      const readWave=()=>{
+        if(!live)throw Error("Reconnect the bridge and press SAVE again.");
+        return readTake(input,output,rev,count);
+      };
+      onTake({pack:data[10],packs:()=>rhythmDirectory(access),readWave,save:async(pack,name)=>{
+        const wav=await readWave();
+        const row=await saveRhythmTake(access,pack,name,wav);
+        output.send([...header,51,...rev,...label("Saved "+row.name),247]);
+        return row;
+      }});
+    }
+    if(data[4]===17 && data.length===10 && ack && data[5]===ack.lo && data[6]===ack.hi && (data[7]+128*data[8])===ack.seq)ack.finish();
+    if(data[4]===16 && (data[7]===5 ? data.length===14 : (data[7]<=4 || data[7]===6) && (data.length===11||data.length===12||data[7]<2 && data.length===13 && data[11]<8))){const request=Array.from(data.slice(5,-1));latest=request;queue=queue.then(()=>serve(request));}
+  }
+  input.addEventListener("midimessage",receive);
+  function start({data}){
+    if(data[0]===175 && data[1]===119 && data[2]>=10 && data[2]<=15)kit.receive(data);
+    if(slots.receiveCR(data)){if(data[0]===175 && data[1]===119)recorder.receiveCR(data);return;}
+    if(recorder.receiveCR(data))return;
+    if(data[0]===0xad){output.send(data);return;}
+    if(!kit.receive(data))forwardStart(rhythm,output,data);
+  }
+  function refreshRhythm(){
+    const next=[...access.inputs.values()].find(p=>isRhythm(p)&&p.state==="connected");
+    if(next===rhythm)return;
+    editorSource=undefined;
+    if(rhythm)recorder.invalidate();
+    kit.resetKitPort();
+    rhythm?.removeEventListener("midimessage",start);
+    rhythm=next;directory=directoryPages(pack=>rhythmDirectory(access,pack));
+    rhythm?.addEventListener("midimessage",start);
+    kit.stop();
+    if(rhythm)rhythm.open().then(()=>{if(live && rhythm===next)return kit.restore().then(slots.project);}).catch(e=>report(e.message));
+  }
+  refreshRhythm();
+  access.addEventListener("statechange",refreshRhythm);
+  output.send([...header,5,1,1,1,1,1,1,1,247]);
+  report("Connected. Press EDIT on the FM-1 to browse the Rhythm.");
+  return ()=>{
+    live=false;slots.stop();recorder.stop();if(output.state==="connected"){output.send([0xbe,123,0]);output.send([0xbc,123,0]);}
+    kit.stop();input.removeEventListener("midimessage",receive);
+    access.removeEventListener("statechange",refreshRhythm);
+    rhythm?.removeEventListener("midimessage",start);
+  };
+}

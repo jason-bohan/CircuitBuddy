@@ -1,0 +1,157 @@
+import assert from "node:assert/strict";
+import {blankPhrase,lineInputEdge} from "../web/jacquard-take.js";
+import {engineSlots} from "../web/engine-slots.js";
+
+const saved=new Map(),sent=[],drums=[];
+const storage={getItem:k=>saved.get(k),setItem:(k,v)=>saved.set(k,v)};
+const kit={binding:()=>({pack:7,project:5}),drumNote:(i,v)=>drums.push([i,v]),showKit:()=>{}};
+const connect=()=>engineSlots({storage,kit,fm:{send:m=>sent.push(m)},report:()=>{}});
+const choose=(rack,i,type)=>{
+  rack.receiveCR([175,119,i+8]);
+  assert.deepEqual(sent.at(-1),[240,125,67,66,65,i,0,247]);
+  rack.receiveFM([240,125,67,66,66,i,type,247]);
+};
+let rack=connect();rack.project();
+for(let i=2;i<8;i++)choose(rack,i,i%2?1:2);
+rack.receiveCR([175,119,10]);rack.receiveCR([164,56,96]); // synth C on step 1
+rack.receiveCR([175,119,11]);rack.receiveCR([164,56,96]); // drum 1 on step 1
+rack.receiveCR([175,119,9]);rack.receiveCR([250]);rack.receiveCR([248]);
+assert(sent.some(m=>m[0]===146 && m[1]===60 && m[2]===96));
+assert.deepEqual(drums.at(-1),[0,96]);
+rack.receiveCR([252]);rack.stop();
+rack=connect();rack.project();rack.receiveCR([175,119,10]);
+assert.deepEqual(sent.at(-1),[240,125,67,66,65,2,2,247]);
+rack.receiveCR([250]);rack.receiveCR([248]);assert.deepEqual(drums.at(-1),[0,96]);
+// Change an occupied WTS slot with the Rhythm arrows/encoder and commit on release.
+rack.receiveCR([252]);
+const phraseBefore=JSON.stringify(rack.snapshot()[2].phrase);
+rack.receiveCR([175,108,9]);
+assert.deepEqual(sent.at(-1),[240,125,67,66,67,2,3,247]);
+assert.equal(rack.snapshot()[2].type,2);
+rack.receiveCR([175,108,10]);
+assert.equal(rack.snapshot()[2].type,3);
+assert.equal(JSON.stringify(rack.snapshot()[2].phrase),phraseBefore);
+rack.receiveCR([164,0,87]);
+assert.deepEqual(sent.at(-1),[146,60,87]);
+rack.receiveCR([164,0,0]);rack.stop();
+rack=connect();rack.project();rack.receiveCR([175,119,10]);
+assert.deepEqual(sent.at(-1),[240,125,67,66,65,2,3,247]);
+rack.receiveCR([175,119,9]);rack.receiveCR([250]);rack.receiveCR([248]);
+assert(sent.some(m=>m[0]===146 && m[1]===60 && m[2]===96));
+console.log("Six assignable slots, concurrent loop playback and project recall passed.");
+
+rack.receiveCR([252]);rack.receiveCR([175,119,10]);rack.receiveCR([175,108,9]);rack.receiveCR([175,108,10]);
+assert.deepEqual(rack.snapshot()[2].patch,[62,38,0,0]); // mono, arp off
+rack.receiveFM([240,125,67,66,73,2,44,85,1,2,247]);
+rack.receiveCR([164,1,105]);assert.deepEqual(sent.at(-1),[152,61,105]);
+rack.receiveCR([164,1,0]);rack.stop();
+rack=connect();rack.project();assert.deepEqual(rack.snapshot()[2].patch,[44,85,1,2]);
+console.log("Bass slot routing and recall of poly, arp and filter settings passed.");
+const commands=[],hits=[],messages=[],racks=[],drafts=new Map();
+const seq=engineSlots({onRack:data=>racks.push(data),fm:{send:m=>messages.push(m)},kit:{...kit,drumNote:(row,v)=>{if(v)hits.push(row);}},
+  report:()=>{},transport:v=>commands.push(v),storage:{getItem:k=>drafts.get(k),setItem:(k,v)=>drafts.set(k,v)}});
+const beat=blankPhrase();beat.bars=2;
+beat.notes={0:{pitch:48,gate:3,velocity:100},16:{pitch:49,gate:3,velocity:95}};
+seq.restore([null,null,{type:1,phrase:beat},{type:2,phrase:blankPhrase()}]);
+seq.receiveCR([175,119,11]);seq.receiveCR([173,104,60]);
+const fmGesture=v=>seq.receiveFM([175,117,v]);
+const clock=count=>{for(let i=0;i<count;i++)seq.receiveCR([248]);};
+const phrase=()=>seq.snapshot()[3].phrase;
+const note=(pitch,v)=>seq.receiveFM([v?158:142,pitch,v]);
+seq.receiveCR([175,109,1]); // Rhythm Record, FM Play
+note(70,100);assert.deepEqual(phrase().notes,{});
+fmGesture(2);assert.deepEqual(commands,[true]);seq.receiveCR([250]);
+for(let bar=0;bar<8;bar++){clock(1);note(60+bar,90);clock(12);note(60+bar,0);clock(83);}
+seq.receiveCR([252]);assert.equal(phrase().bars,8);
+assert.deepEqual(hits,[0,1,0,1,0,1,0,1]);
+seq.receiveCR([175,110,2]);seq.primaryBars(3);
+assert.deepEqual(racks.at(-1).slice(0,12),[1,2,1,2,3,1,1,2,1,2,8,2]);
+const drumBefore=seq.snapshot()[2];
+assert.deepEqual(Object.values(phrase().notes).map(n=>n.gate),Array(8).fill(12));
+fmGesture(3);note(69,0);assert.equal(commands.length,1);
+note(69,89);assert.deepEqual(commands,[true,true]);seq.receiveCR([250]);clock(7);note(69,0);
+seq.receiveCR([252]);assert.equal(phrase().chords[0][0].pitch,69);
+const beforeAudio=phrase();seq.receiveCR([175,109,3]);
+const detect=lineInputEdge(()=>seq.inputTrigger());
+detect([.005,-.005]);assert.equal(commands.length,2);
+detect([.03,-.03]);detect([.04,-.04]);assert.deepEqual(commands,[true,true,true]);
+seq.receiveCR([250]);clock(11);seq.receiveCR([252]);assert.deepEqual(phrase(),beforeAudio);
+seq.receiveCR([250]);clock(8);seq.receiveFM([190,22,112]);seq.receiveCR([252]);
+assert.deepEqual(phrase().automation,{});
+seq.mode("replace");fmGesture(1);seq.receiveCR([250]);clock(1);note(72,110);clock(8);note(72,0);
+seq.receiveCR([176,22,48]);seq.receiveCR([252]);
+assert.equal(phrase().notes[0].pitch,72);assert.equal(phrase().chords[0],undefined);
+assert.deepEqual(phrase().automation,{6:{22:48}});assert.equal(phrase().bars,8);
+assert.deepEqual(seq.snapshot()[2],drumBefore);
+for(const pitch of [60,62]){seq.receiveCR([170,pitch,2]);seq.receiveCR([171,pitch,2]);seq.receiveCR([172,pitch,2]);}
+function length(pitch,delta){seq.receiveCR([170,pitch,2]);seq.receiveCR([168,pitch,64+delta]);}
+length(62,8);assert.equal(phrase().notes[1].gate,5);
+assert.equal(phrase().chords[1][0].gate,13);
+length(60,6);length(62,6);assert.equal(phrase().notes[1].gate,11);
+assert.equal(phrase().chords[1][0].gate,19);
+const patch=seq.snapshot()[3].patch;
+seq.receiveFM([240,125,67,66,85,3,1,62,104,247]);
+assert.equal(phrase().chords[1][0].scan,104);assert.equal(phrase().notes[1].scan,undefined);
+assert.deepEqual(seq.snapshot()[3].patch,patch);
+seq.receiveFM([240,125,67,66,85,3,1,62,247]);assert.equal(phrase().chords[1][0].scan,undefined);
+seq.receiveFM([240,125,67,66,85,3,1,62,104,247]);
+seq.receiveCR([172,60,2]);seq.receiveCR([172,62,2]);seq.receiveCR([250]);clock(2);seq.receiveCR([173,107,1]);clock(101);
+const roll=()=>messages.filter(m=>m[0]===240 && m[4]===57).at(-1);
+const pressure=messages.findIndex(m=>m.join()==="163,62,104");assert(pressure>=0);
+assert.deepEqual(messages[pressure+1],[147,62,96]);
+assert.equal(roll()[7],0);assert.equal(roll()[10],127);
+seq.receiveCR([173,107,0]);assert.equal(roll()[7],1);
+// Hold bar two's first hit while bar three plays, then pin what is on screen.
+seq.receiveCR([170,61,1]);
+clock(96);
+assert.equal(roll()[7],1);
+assert.equal(roll()[10],127);
+seq.receiveCR([173,107,1]);
+seq.receiveCR([168,61,70]);
+seq.receiveCR([172,61,1]);
+assert.equal(roll()[7],1);
+assert.equal(roll()[10],127);
+assert.equal(phrase().notes[16].gate,18);
+assert.equal(phrase().notes[32].gate,12);
+seq.receiveCR([173,107,1]); // repeated host status must keep the same pin
+assert.equal(roll()[7],1);
+seq.receiveCR([173,107,0]);
+assert.equal(roll()[7],2);
+assert.notEqual(roll()[10],127);
+seq.receiveCR([252]);
+// Punch on bar eight. The new key lands on the second step of bar one.
+const outsidePunch=structuredClone(phrase().notes[96]);
+seq.receiveCR([250]);clock(7*96+1);
+seq.receiveCR([175,109,1]);clock(96+6);
+note(75,110);clock(4);note(75,0);
+seq.receiveCR([252]);
+assert.equal(phrase().notes[112],undefined);
+assert.equal(phrase().notes[0],undefined);
+assert.deepEqual(phrase().notes[1],{pitch:75,gate:4,velocity:110});
+assert.equal(phrase().chords[1],undefined);
+assert.deepEqual(phrase().notes[96],outsidePunch);
+assert.equal(phrase().bars,8);
+assert.deepEqual(seq.snapshot()[2],drumBefore);
+// A dense recorded roll must fit the FM-1's 144-segment transaction. Each
+// column retriggers the same chord, even though its four programmed gates are long.
+const dense=blankPhrase();
+dense.bars=5;
+for(let s=0;s<80;s++){
+  const voices=[60,64,67,72].map(pitch=>({pitch,velocity:96,gate:600}));
+  dense.notes[s]=voices[0];dense.chords[s]=voices.slice(1);
+}
+seq.restore([null,null,{type:1,phrase:beat},{type:2,phrase:dense}]);
+seq.receiveCR([175,119,11]);seq.receiveCR([173,104,60]);
+seq.receiveCR([250]);clock(4*96+1);
+seq.receiveCR([170,60,1]);
+const chunks=messages.filter(m=>m[0]===240 && m[4]===64);
+const parts=chunks.slice(-chunks.at(-1)[7]);
+assert.equal(parts.length,2);
+assert.deepEqual(parts.map(m=>m[6]),[0,1]);
+assert.equal(parts[0][10]+128*parts[0][11],600); // selected gate readout
+const geometry=parts.flatMap(m=>m.slice(12,-1));
+assert.equal(geometry.length,64*4);
+for(let i=0;i<geometry.length;i+=4)assert.deepEqual(geometry.slice(i+2,i+4),[6,1]);
+seq.receiveCR([252]);
+seq.stop();
+console.log("Two clocked lanes, independent gates, Scan, pin, arm/play, key and audio starts passed.");

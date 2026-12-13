@@ -1,0 +1,12 @@
+# Generated or fetched; never source. (firmware/build is ignored by firmware/.gitignore.)
+/build/
+/.claude/
+/.venv/
+.env
+.env.*
+!*.env.example
+*.p12
+*.mobileprovision
+xcuserdata/
+.pytest_cache/
+__pycache__/

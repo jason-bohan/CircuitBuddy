@@ -1,0 +1,311 @@
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import project_store
+from project_store import ProjectError, load, load_audio, save
+
+
+class ProjectStoreTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder = Path(temp.name)
+        self.rhythm = {"pack": "Night", "slot": 4, "sample_digests": {"12": "take-a"}}
+        self.song = {"name": "Pocket break", "patch": {"shape": 11}, "sequence": [36, 48],
+                     "regions": {"12": [125, 880]}, "arrangement": ["A", "B", "A"]}
+        save(self.folder, self.song, self.rhythm)
+
+    def test_round_trip(self):
+        self.assertEqual(load(self.folder, self.rhythm), (self.song, 1, False))
+
+    def test_replaced_sample_or_missing_pack(self):
+        for observed in (None, dict(self.rhythm, pack="Day"),
+                         dict(self.rhythm, sample_digests={"12": "take-b"})):
+            with self.assertRaises(ProjectError):
+                load(self.folder, observed)
+
+    def test_interrupted_save_and_retry(self):
+        (self.folder / "song-1.json").write_bytes(b'{"record":')
+        self.assertEqual(load(self.folder, self.rhythm), (self.song, 1, True))
+        changed = dict(self.song, sequence=[40])
+        self.assertEqual(save(self.folder, changed, self.rhythm), 2)
+        self.assertEqual(load(self.folder, self.rhythm), (changed, 2, False))
+
+    def test_corrupt_newest_revision(self):
+        save(self.folder, dict(self.song, name="New take"), self.rhythm)
+        newest = self.folder / "song-1.json"
+        obj = json.loads(newest.read_bytes())
+        obj["record"]["song"]["name"] = "Corrupted"
+        newest.write_text(json.dumps(obj))
+        self.assertEqual(load(self.folder, self.rhythm), (self.song, 1, True))
+
+    def test_no_readable_copy(self):
+        path = self.folder / "song-0.json"
+        path.write_bytes(b"broken")
+        with self.assertRaises(ProjectError):
+            save(self.folder, self.song, self.rhythm)
+        self.assertEqual(path.read_bytes(), b"broken")
+
+
+class RecordedAudioTest(unittest.TestCase):
+    """Milestone 5: audio is on the card and verified before a project names it."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder = Path(temp.name)
+        self.rhythm = {"pack": "Night", "slot": 4}
+        self.song = {"name": "Buddy Backbeat"}
+        self.take_a, self.take_b = b"RIFF-take-a", b"RIFF-take-b"
+
+    def wavs(self):
+        return sorted(p.name for p in (self.folder / "audio").glob("*.wav"))
+
+    def test_take_round_trip(self):
+        save(self.folder, self.song, self.rhythm, takes={"pad3": self.take_a})
+        self.assertEqual(load(self.folder, self.rhythm), (self.song, 1, False))
+        self.assertEqual(load_audio(self.folder, "pad3"), self.take_a)
+
+    def test_crash_after_audio_before_project_keeps_previous(self):
+        save(self.folder, self.song, self.rhythm, takes={"pad3": self.take_a})
+        real = project_store.write_verified
+
+        def fail_on_project(path, data):
+            if path.suffix == ".json":
+                raise OSError("card pulled")
+            real(path, data)
+
+        with mock.patch.object(project_store, "write_verified", fail_on_project):
+            with self.assertRaises(OSError):
+                save(self.folder, dict(self.song, name="New"), self.rhythm, takes={"pad3": self.take_b})
+        self.assertEqual(load(self.folder, self.rhythm), (self.song, 1, False))
+        self.assertEqual(load_audio(self.folder, "pad3"), self.take_a)
+        # The orphaned take is harmless and goes at the next successful save.
+        self.assertEqual(len(self.wavs()), 2)
+        save(self.folder, self.song, self.rhythm, keep_audio=["pad3"])
+        self.assertEqual(self.wavs(), [project_store.digest(self.take_a) + ".wav"])
+
+    def test_audio_verification_failure_publishes_nothing(self):
+        real = project_store.write_verified
+
+        def bad_audio(path, data):
+            if path.suffix == ".wav":
+                raise OSError("Verification failed")
+            real(path, data)
+
+        with mock.patch.object(project_store, "write_verified", bad_audio):
+            with self.assertRaises(OSError):
+                save(self.folder, self.song, self.rhythm, takes={"pad3": self.take_a})
+        with self.assertRaises(ProjectError):
+            load(self.folder, self.rhythm)
+
+    def test_directory_barriers_precede_publish_and_collection(self):
+        events = []
+        publish = project_store.publish
+        def rename(src, dest):
+            events.append(dest.suffix)
+            publish(src, dest)
+        def barrier(path):
+            events.append("sync audio" if path.name == "audio" else "sync project")
+        with mock.patch.object(project_store, "publish", rename), mock.patch.object(project_store, "sync_directory", barrier), \
+                mock.patch.object(project_store, "collect_audio", lambda _: events.append("collect")):
+            save(self.folder, self.song, self.rhythm, takes={"a": self.take_a})
+        self.assertEqual(events, [".wav", "sync audio", "sync project", ".json", "sync project", "collect"])
+        with mock.patch.object(project_store, "sync_directory", side_effect=OSError("reset")), self.assertRaises(OSError):
+            save(self.folder, self.song, self.rhythm, takes={"b": self.take_b})
+        self.assertEqual(load_audio(self.folder, "a"), self.take_a)
+        self.assertFalse((self.folder / "song-1.json").exists())
+
+    def test_invalid_audio_reference_uses_intact_revision(self):
+        save(self.folder, self.song, self.rhythm, takes={"a": self.take_a})
+        save(self.folder, self.song, self.rhythm, keep_audio=["a"])
+        path = self.folder / "song-1.json"
+        record = json.loads(path.read_bytes())["record"]
+        for bad in ("../other", ["bad"], "ab"):
+            record["audio"]["a"] = bad
+            path.write_bytes(project_store.encode(dict(record=record, sha256=project_store.digest(project_store.encode(record)))))
+            self.assertEqual(load(self.folder, self.rhythm), (self.song, 1, True))
+            self.assertEqual(load_audio(self.folder, "a"), self.take_a)
+
+    def test_previous_revision_keeps_its_audio(self):
+        save(self.folder, self.song, self.rhythm, takes={"pad3": self.take_a})
+        save(self.folder, self.song, self.rhythm, takes={"pad3": self.take_b})
+        self.assertEqual(len(self.wavs()), 2)  # revision 1 is the fallback and still needs take a
+        # Corrupt the newest revision: the fallback loads with its own audio.
+        newest = self.folder / "song-1.json"
+        newest.write_bytes(b"{")
+        self.assertEqual(load(self.folder, self.rhythm), (self.song, 1, True))
+        self.assertEqual(load_audio(self.folder, "pad3"), self.take_a)
+
+    def test_third_save_drops_audio_no_revision_needs(self):
+        for take in (b"one", b"two", b"three"):
+            save(self.folder, self.song, self.rhythm, takes={"pad3": take})
+        self.assertEqual(self.wavs(), sorted(project_store.digest(t) + ".wav" for t in (b"two", b"three")))
+
+    def test_missing_or_changed_audio_is_named(self):
+        save(self.folder, self.song, self.rhythm, takes={"pad3": self.take_a, "pad5": self.take_b})
+        (self.folder / "audio" / (project_store.digest(self.take_b) + ".wav")).write_bytes(b"other")
+        with self.assertRaisesRegex(ProjectError, "pad5"):
+            load(self.folder, self.rhythm)
+
+    def test_keep_audio_must_exist(self):
+        save(self.folder, self.song, self.rhythm, takes={"pad3": self.take_a})
+        with self.assertRaisesRegex(ProjectError, "pad9"):
+            save(self.folder, self.song, self.rhythm, keep_audio=["pad9"])
+
+    def test_format_1_song_opens_and_upgrades(self):
+        record = dict(format=1, revision=3, rhythm=self.rhythm, song=self.song)
+        envelope = dict(record=record, sha256=project_store.digest(project_store.encode(record)))
+        (self.folder / "song-0.json").write_bytes(project_store.encode(envelope))
+        self.assertEqual(load(self.folder, self.rhythm), (self.song, 3, False))
+        self.assertEqual(save(self.folder, self.song, self.rhythm, takes={"pad3": self.take_a}), 4)
+        # The format-1 file stays as the fallback until the next save replaces it.
+        self.assertTrue((self.folder / "song-0.json").exists())
+        newest = json.loads((self.folder / "song-1.json").read_bytes())["record"]
+        self.assertEqual(newest["format"], project_store.FORMAT)
+
+    def test_future_format_is_refused_not_overwritten(self):
+        record = dict(format=99, revision=1, rhythm=self.rhythm, song=self.song, audio={})
+        envelope = dict(record=record, sha256=project_store.digest(project_store.encode(record)))
+        path = self.folder / "song-0.json"
+        path.write_bytes(project_store.encode(envelope))
+        with self.assertRaisesRegex(ProjectError, "version"):
+            save(self.folder, self.song, self.rhythm)
+        self.assertEqual(json.loads(path.read_bytes())["record"]["format"], 99)
+
+
+def wav(frames):
+    """Minimal mono 16-bit RIFF/WAVE with silent PCM."""
+    data = b"\0\0" * frames
+    fmt = (1).to_bytes(2, "little") + (1).to_bytes(2, "little") + (22050).to_bytes(4, "little") \
+        + (44100).to_bytes(4, "little") + (2).to_bytes(2, "little") + (16).to_bytes(2, "little")
+    body = b"WAVE" + b"fmt " + len(fmt).to_bytes(4, "little") + fmt + b"data" + len(data).to_bytes(4, "little") + data
+    return b"RIFF" + len(body).to_bytes(4, "little") + body
+
+
+def phrase(bars=1, **notes):
+    return {"version": 1, "bars": bars, "automation": {"0": {"22": 48}},
+            "notes": {s[1:]: {"pitch": p, "velocity": 100, "gate": 12} for s, p in notes.items()}}
+
+
+class EngineTracksTest(unittest.TestCase):
+    """Product 2's eight-track contract inside the one-card project (docs/ENGINE_TRACKS.md)."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder = Path(temp.name)
+        self.rhythm = {"pack": "Night", "slot": 4}
+        S = project_store
+        self.engines = [
+            {"type": S.DRUM, "phrase": phrase(2, s0=36, s16=36)},
+            {"type": S.WTS, "patch": [48, 3, 70]},
+            {"type": S.RESAMPLE, "take": "kick", "phrase": phrase(1, s0=60)},
+            {"type": S.RESAMPLE, "take": "snare", "phrase": phrase(1, s4=60)},
+            {"type": S.BASS, "patch": [62, 38, 1, 1], "phrase": phrase(8, s0=40, s64=43)},
+            {"type": S.WTS, "patch": [20, 0, 90], "phrase": phrase(4, s8=67)},
+            {"type": S.DRUM, "samples": [0, 1, 2, 3, 4, 5, 6, 7], "phrase": phrase(1)},
+            None,
+        ]
+
+    def song(self, engines=None):
+        return {"name": "Buddy Backbeat", "engines": self.engines if engines is None else engines}
+
+    def test_full_rack_round_trip_with_two_takes(self):
+        save(self.folder, self.song(), self.rhythm, takes={"kick": wav(4000), "snare": wav(6000)})
+        song, revision, damaged = load(self.folder, self.rhythm)
+        self.assertEqual(song["engines"], self.engines)
+        self.assertNotEqual(load_audio(self.folder, "kick"), load_audio(self.folder, "snare"))
+
+    def test_sixteen_sound_kit_with_moved_finger_map(self):
+        kit = {"sounds": list(reversed(range(16))), "pads": [15, 0, 9, 2, 2, 11, 3, 1],
+               "shape": 1, "positions": [12, 13, 14, 20, 21, 22, 28, 29]}
+        p = phrase(1, s0=48)
+        p["chords"] = {"0": [dict(p["notes"]["0"], pitch=pitch) for pitch in range(49, 64)]}
+        self.engines[0] = {"type": project_store.DRUM, "kit": kit, "phrase": p}
+        save(self.folder, self.song(), self.rhythm, takes={"kick": wav(100), "snare": wav(200)})
+        self.assertEqual(load(self.folder, self.rhythm)[0]["engines"], self.engines)
+        kit["pads"][7] = 16
+        with self.assertRaisesRegex(ProjectError, "kit"):
+            save(self.folder, self.song(), self.rhythm, keep_audio=["kick", "snare"])
+        self.assertEqual(load(self.folder, self.rhythm)[0]["engines"][0]["kit"]["pads"][7], 1)
+
+    def test_rack_resaved_without_rerecording(self):
+        save(self.folder, self.song(), self.rhythm, takes={"kick": wav(4000), "snare": wav(6000)})
+        edited = [dict(e) if e else e for e in self.engines]
+        edited[4]["patch"] = [90, 10, 0, 0]
+        save(self.folder, self.song(edited), self.rhythm, keep_audio=["kick", "snare"])
+        self.assertEqual(load(self.folder, self.rhythm)[0]["engines"][4]["patch"], [90, 10, 0, 0])
+
+    def test_chord_track_round_trip_and_bad_patch(self):
+        S = project_store
+        engines = [dict(e) if e else e for e in self.engines]
+        engines[7] = {"type": S.CHORD, "patch": [3, 2, 1, 90], "phrase": phrase(2, s0=60)}
+        save(self.folder, self.song(engines), self.rhythm, takes={"kick": wav(100), "snare": wav(100)})
+        self.assertEqual(load(self.folder, self.rhythm)[0]["engines"][7]["patch"], [3, 2, 1, 90])
+        engines[7] = {"type": S.CHORD, "patch": [3, 4, 1, 90], "phrase": phrase(2, s0=60)}   # voicing 4 does not exist
+        with self.assertRaisesRegex(ProjectError, "Track 8"):
+            save(self.folder, self.song(engines), self.rhythm, keep_audio=["kick", "snare"])
+
+    def test_take_must_be_in_project(self):
+        with self.assertRaisesRegex(ProjectError, "Track 4: take snare"):
+            save(self.folder, self.song(), self.rhythm, takes={"kick": wav(4000)})
+        self.assertFalse((self.folder / "audio").exists())  # refused before anything was written
+
+    def test_take_longer_than_one_take_is_refused(self):
+        with self.assertRaisesRegex(ProjectError, "Track 3: take is longer"):
+            save(self.folder, self.song(), self.rhythm, takes={"kick": wav(32769), "snare": wav(100)})
+
+    def test_load_revalidates_older_checksummed_engine_archive(self):
+        save(self.folder, self.song(), self.rhythm, takes={"kick": wav(100), "snare": wav(200)})
+        path = self.folder / "song-0.json"
+        record = json.loads(path.read_bytes())["record"]
+        record["song"]["engines"][4]["phrase"]["notes"]["0"]["scan"] = 199
+        path.write_bytes(project_store.encode(dict(record=record, sha256=project_store.digest(project_store.encode(record)))))
+        with self.assertRaisesRegex(ProjectError, "Scan"):
+            load(self.folder, self.rhythm)
+
+    def test_malformed_engine_takes_and_locks_are_refused_before_publish(self):
+        for bad in (b"not a wave", wav(100)[:-2], wav(100).replace(b"data", b"junk"),
+                    wav(100).replace(b"fmt ", b"junk")):
+            with self.assertRaisesRegex(ProjectError, "PCM"):
+                save(self.folder, self.song(), self.rhythm, takes={"kick": bad, "snare": wav(1)})
+        for field, value in (("chords", [1]), ("version", True), ("bars", 2**53)):
+            original = self.engines[4]["phrase"].copy()
+            self.engines[4]["phrase"][field] = value
+            with self.assertRaises(ProjectError):
+                save(self.folder, self.song(), self.rhythm, takes={"kick": wav(1), "snare": wav(1)})
+            self.engines[4]["phrase"] = original
+        self.engines[4]["phrase"]["notes"]["0"]["scan"] = 128
+        with self.assertRaisesRegex(ProjectError, "Scan"):
+            save(self.folder, self.song(), self.rhythm, takes={"kick": wav(1), "snare": wav(1)})
+        self.assertFalse((self.folder / "audio").exists())
+
+    def test_takes_over_the_ram_pool_are_refused(self):
+        with self.assertRaisesRegex(ProjectError, "RAM pool"):
+            save(self.folder, self.song(), self.rhythm, takes={"kick": wav(30000), "snare": wav(30000)})  # 2 x 1.36 s > 2.23 s pool
+
+    def test_bad_tracks_are_refused(self):
+        S = project_store
+        cases = [
+            ("Track 1", lambda e: e.__setitem__(0, {"type": S.BASS, "phrase": phrase()})),
+            ("Track 2", lambda e: e.__setitem__(1, {"type": S.WTS, "patch": [48, 4, 70]})),
+            ("Track 5", lambda e: e.__setitem__(4, {"type": S.BASS, "patch": [62, 38, 2, 1], "phrase": phrase()})),
+            ("Track 6", lambda e: e.__setitem__(5, {"type": S.WTS, "take": "kick", "phrase": phrase()})),
+            ("Track 7", lambda e: e.__setitem__(6, {"type": S.DRUM, "samples": [0] * 7, "phrase": phrase()})),
+            ("note", lambda e: e.__setitem__(5, {"type": S.WTS, "phrase": phrase(1, s16=60)})),
+        ]
+        for name, change in cases:
+            engines = [dict(e) if e else e for e in self.engines]
+            change(engines)
+            with self.subTest(name), self.assertRaisesRegex(ProjectError, name if name.startswith("Track") else "phrase note"):
+                save(self.folder, self.song(engines), self.rhythm, takes={"kick": wav(100), "snare": wav(100)})
+
+
+if __name__ == "__main__":
+    unittest.main()

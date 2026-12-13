@@ -1,0 +1,44 @@
+.rhythm-side {min-width:0;padding:0;background:none;border:0;box-shadow:none}
+.rhythm-case {
+  container-type:inline-size;
+  padding:3.5% 4.7% 2%;border:4px solid #454843;border-radius:9px;
+  background:linear-gradient(118deg,#babcb2,#979a90 53%,#a8aaa0);color:#151713;
+  box-shadow:inset 0 1px 2px #f0f1e2,0 5px 12px #0006;
+}
+.rhythm-case h2 {font:500 clamp(15px,3.5cqw,28px)/1.1 Arial,sans-serif;letter-spacing:.02em;margin:0 0 2.6%}
+.rhythm-case h2 b {font-weight:900}
+.rhythm-case .macros,.utility,.track-row,.pad-row {display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:.85cqw}
+.rhythm-case .macros {margin:0 0 4.6%;row-gap:.6cqw}
+.rhythm-case .dial {position:relative;display:flex;align-items:center;flex-direction:column;gap:.4cqw;color:#131611;font:650 clamp(6px,1.25cqw,11px)/1.05 Arial,sans-serif;white-space:nowrap}
+.rhythm-case .dial i {width:8.3cqw;height:8.3cqw;border:1.15cqw solid #93968b;border-radius:50%;box-shadow:0 0 0 1px #33372e,inset .2cqw .25cqw .45cqw #181a17,inset -.3cqw -.5cqw .7cqw #10110f; background:radial-gradient(circle at 40% 30%,#34362f,#21221f 65%,#11120f)}
+.rhythm-case .dial i:before {width:.35cqw;height:1cqw;left:calc(50% - .175cqw);top:.55cqw;background:#dddeda}
+.rhythm-case .dial:after {content:"";position:absolute;top:7.9cqw;width:1.6cqw;height:.65cqw;border-radius:50%;background:#f1bcec;pointer-events:none}
+.rhythm-case .global-knob:after {display:none}
+.rhythm-case .dial input {position:absolute;inset:0;pointer-events:none;opacity:0}
+.rhythm-case .dial:focus-within i {outline:2px solid white}
+.rhythm-case button {
+  position:relative;font:650 clamp(6px,1.38cqw,12px)/1.08 Arial,sans-serif;
+  padding:2px;border:1px solid #171815;border-radius:3px;background:linear-gradient(#2e302c,#20211f);color:#e9e4f1;
+  box-shadow:0 1px 3px #3338;min-width:0;
+}
+.rhythm-case button:disabled {color:#c3c0c5;cursor:default}
+.rhythm-case button[aria-pressed=true],.rhythm-case button.active {color:#a2edff;box-shadow:inset 0 -2px #82cbd7}
+.utility {margin-bottom:1.6%}
+.utility button {min-height:4.6cqw}
+.utility small {position:absolute;left:0;right:0;bottom:calc(100% + .55cqw);white-space:nowrap;color:#1b1d19;font:600 1.25cqw Arial,sans-serif}
+.track-row {margin-bottom:1.35%}
+.track-row>button,.rail button {aspect-ratio:1}
+.rhythm-case em {position:absolute;left:0;right:0;bottom:6%;font:500 clamp(5px,1.08cqw,10px) Arial,sans-serif}
+.rhythm-case .bank {grid-column:span 8;display:grid;gap:.85cqw;margin:0}
+.rhythm-case .bank button[aria-pressed=true] {background:#262a27;color:#a4f2dc;box-shadow:inset 0 -2px #8fd8c4}
+.rail {display:grid;grid-template-rows:repeat(4,1fr);gap:.85cqw}
+.pad-bay {grid-column:span 8;position:relative}
+.rhythm-case .grid {display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:.85cqw}
+.rhythm-case .pad {aspect-ratio:1;border-radius:2px;border:1px solid color-mix(in srgb,var(--ink),#404448 60%);background:color-mix(in srgb,var(--ink),#202428 75%);box-shadow:inset 0 0 3px #353832}
+.rhythm-case .pad.on {background:radial-gradient(circle,#f7ffff 4%,var(--ink) 67%,color-mix(in srgb,var(--ink),#303c43 42%) 100%)}
+.rhythm-case .pad.head {box-shadow:inset 0 -4px #fff}
+.rhythm-case #fxpad:not([hidden]) {display:grid;grid-template-columns:repeat(4,1fr);gap:.85cqw;height:100%}
+.rhythm-case #play {font-size:2.6cqw;color:#82e5a8}
+.rec-dot {color:#fb8299;font-size:2.6cqw}
+.pad-legends {margin:.55cqw 10% 0;display:grid;grid-template-columns:repeat(8,1fr);text-align:center;font:600 clamp(5px,1.22cqw,10px) Arial,sans-serif}
+@media(max-width:850px){main{grid-template-columns:1fr}.device{max-height:55vh}}

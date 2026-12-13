@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CircuitBuddy · Pattern lab</title><link rel="icon" href="data:,">
+<style>
+:root{color-scheme:dark;font-family:"Segoe UI",system-ui,sans-serif;background:#181a1d;color:#f2efe5}
+*{box-sizing:border-box} body{max-width:1080px;margin:5vh auto;padding:20px} h1{font-size:clamp(32px,6vw,64px);letter-spacing:-.065em;margin:0}header,.controls{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}p{color:#c8c6c0;line-height:1.5}main{display:grid;grid-template-columns:2fr 1fr;gap:18px;margin:24px 0}.panel{background:#26292d;border:1px solid #424448;padding:clamp(12px,2.2vw,24px);border-radius:15px}h2{font-size:14px;text-transform:uppercase;letter-spacing:.12em;margin:0 0 14px}.grid{display:grid;grid-template-columns:42px repeat(8,minmax(0,1fr));gap:clamp(3px,.7vw,8px);align-items:center}.track,.stepno{font:12px monospace;color:#c5c7c7}.stepno{text-align:center}.pad{aspect-ratio:1;background:#32363c;border:2px solid #51565d;touch-action:none;user-select:none;padding:0;border-radius:6px}.pad.on{background:var(--ink);border-color:var(--ink)}.pad.head{box-shadow:inset 0 -4px #fff}.pad.held,.pad:focus-visible{outline:2px solid white;outline-offset:2px}.screen{background:#090c0e;aspect-ratio:1;display:flex;flex-direction:column;justify-content:space-between;padding:14px;border-radius:5px;font-family:monospace}.screen small{color:#a8afb3}.screen strong{font-size:clamp(24px,3.8vw,45px);letter-spacing:-.08em}.screen label{color:#61cdff;font-size:15px;display:block}.screen output{float:right;color:#fff}.screen input{width:100%;accent-color:#61cdff}.screen label+label{margin-top:9px}button,input{font:inherit}button{background:#373b40;color:inherit;border:1px solid #5c6063;border-radius:6px;padding:9px 14px;cursor:pointer}button:hover{filter:brightness(1.13)}button:focus-visible{outline:2px solid #fff}.play{background:#b1f0bc;color:#152219;font-weight:700;min-width:92px}.controls{justify-content:flex-start;margin-top:18px}.controls label{font:14px monospace}.controls input{background:#121518;color:white;width:58px;border:1px solid #53575d;border-radius:5px;padding:7px}.store{border-top:1px solid #46484c;padding-top:10px}.hint{font-size:14px}.store output{color:#bdd1c2;font:13px monospace}.key{border:1px solid #444950;border-radius:4px;font:12px monospace;padding:2px 4px}@media(max-width:660px){main{grid-template-columns:1fr}.screen{aspect-ratio:auto;min-height:200px}.grid{grid-template-columns:36px repeat(8,minmax(0,1fr))}.panel{padding:12px}}
+.bank,.macros{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:5px;margin:10px 0 17px}.bank button{padding:6px 0;font:14px monospace}.bank button[aria-pressed=true]{color:#101617;background:#97dece}.macros{margin-bottom:16px}.dial{min-width:0;text-align:center;font:11px monospace;display:grid;justify-items:center;gap:3px;color:#cbd3d5}.dial input{width:100%;accent-color:#9cd5c5;cursor:pointer}.dial i{display:block;border:2px solid #657174;border-radius:50%;width:27px;height:27px;background:#1a2023;position:relative}.dial i:before{content:"";position:absolute;background:#bbddcd;width:2px;height:8px;top:1px;left:11px}.footer-controls{display:flex;gap:15px;align-items:center;flex-wrap:wrap;margin-top:14px}.footer-controls label{font:12px monospace}.footer-controls input{width:85px;vertical-align:middle}.pagebtn{padding:5px 8px}.pagebtn[aria-pressed=true]{color:#8ce5a6}@media(max-width:520px){.macros{grid-template-columns:repeat(4,1fr)}}
+</style>
+<style>
+body{background:radial-gradient(ellipse at top left,#27292c,transparent 65%);max-width:1300px}.panel{box-shadow:0 12px 24px #10111455}.patch{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:8px 0}.patch button{background:#141719;font:13px monospace}.lead{display:inline-block;width:46px;height:10px;border:3px solid var(--wire);border-top:0;border-radius:0 0 50% 50%;margin:0 7px 2px}.patch button[aria-pressed=false] .lead{border-style:dashed;opacity:.3}.device{width:100%;border:0;aspect-ratio:1000/660;min-height:160px}.pop{float:right;padding:5px 10px;font-size:12px}.screen{aspect-ratio:auto;gap:10px}.panel h2{line-height:1.6}.dial{position:relative}.dial input{cursor:ns-resize}.gearline{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.gearline button.active{background:#c7e1d4;color:#142018}.cablebadge{font:12px monospace;color:#adc0be}
+#hardware-midi {scroll-margin:20px}
+#connectHardware {background:#82d0ff;color:#0b1016;font-weight:700}
+nav.gearline button {border-bottom:3px solid var(--section-accent)}
+nav.gearline button[aria-pressed=true],#menuRows button.active{background:var(--section-accent);color:#0b1016}
+#menuInspector input{accent-color:var(--section-accent)}
+</style>
+<link rel="stylesheet" href="rhythm-panel.css">
+<link rel="stylesheet" href="organ-roll.css">
+<header><h1>CircuitBuddy</h1><span>Pattern lab · Browser preview</span></header>
+<section id="organRoll" hidden aria-label="Organ piano roll">
+  <header><h2>Organ piano roll</h2><div><button id="organRollPlay">Play</button> <button id="closeOrganRoll">Close roll</button></div></header>
+  <div class="roll-scroll">
+    <svg aria-label="Recorded Organ notes by pitch and step" role="img"></svg>
+    <div class="rotor-steps" role="group" aria-label="Rotor automation by step"></div>
+  </div>
+  <output aria-live="polite"></output>
+</section>
+
+<p>Tap to toggle a step. Hold to select it for editing. The outlined pad is the step shown on the FM-1.</p>
+<main><section class="panel rhythm-side"><div class="rhythm-case">
+<h2><b>CIRCUIT</b> RHYTHM</h2>
+<div id="macros" class="macros" aria-label="Track knobs">
+<label class="dial global-knob" style="grid-area:1/1"><i></i><input id="master" aria-label="Master Volume" type="range" min="0" max="100" value="75"><span>Master Volume</span></label>
+<label class="dial global-knob" style="grid-area:2/10"><i></i><input id="filter" aria-label="Master Filter" type="range" min="-64" max="63" value="0"><span>Master Filter</span></label></div>
+<div class="utility" aria-label="Utility buttons">
+<button disabled><small>Drum Pads</small>Sample Rec</button><button id="first" aria-label="Show sounds 5 to 8">▼</button><button id="second" aria-label="Show sounds 1 to 4">▲</button><button id="pageSelect" title="Switch the visible group of eight steps">1–16<br>17–32</button>
+<button id="tempoKey"><small>Tap</small>Tempo<br>Swing</button><button id="clearKey"><small>Click</small>Clear</button><button id="duplicateKey"><small>Mutate</small>Duplicate</button><button id="panelSave"><small>Setup</small>Save</button><button id="projects"><small>Packs</small>Projects</button><button id="shiftKey" aria-pressed="false">Shift</button></div>
+<div class="track-row"><button id="sampleKey">Sample<em>Sample Mode</em></button><div id="bank" class="bank" aria-label="Eight-step pages"></div><button id="patternsKey">Patterns<em>View Lock</em></button></div>
+<div class="pad-row"><div class="rail"><button id="seqView">Note<em>Expand</em></button><button id="velocityKey">Velocity<em>Fixed</em></button><button disabled>Gate<em>Micro Step</em></button><button disabled>Pattern Settings<em>Probability</em></button></div>
+<div class="pad-bay"><div class="grid" id="grid" aria-label="Pattern steps"></div></div>
+<div class="rail"><button id="mixerKey">Mixer<em>Grid FX</em></button><button id="fxView">FX<em>Side Chain</em></button><button id="recordOrgan" disabled aria-label="Record Organ" aria-pressed="false"><b class="rec-dot">●</b><em>Rec Quantise</em></button><button id="play" aria-label="Play">▶</button></div></div>
+<div class="pad-legends" aria-hidden="true"><span>One Shot</span><span>Gated</span><span>Loop</span><span>Reverse</span><span>Choke</span><span></span><span>Keyboard</span><span>Slice</span></div></div>
+<div class="controls"><label>Tempo <input id="tempo" type="number" min="40" max="240" value="112"> BPM</label><button id="mute">Mute track</button><label>Sound color <input type="color" id="soundColor"></label><span id="viewInfo" class="hint"></span></div></section>
+<section class="panel"><button class="pop" id="pop">Pop out FM-1 ↗</button><h2>M-VAVE FM-1</h2><iframe id="fm" class="device" title="Playable FM-1 panel"></iframe>
+<nav class="gearline" aria-label="FM-1 pages"><button id="engines">Engines</button><button id="inserts">FM-1 inserts</button><button id="effects">Rhythm Grid FX</button><button id="stepPage">Step</button><button id="openScreen">Pop out screen</button></nav>
+<p><a style="color:#84e7c2" href="rhythm-samples.html" target="_blank" rel="noopener">View saved Rhythm samples ↗</a></p>
+<section id="hardware-midi" aria-label="Hardware MIDI input">
+  <button id="openOrganRoll" hidden>Organ piano roll</button>
+  <div class="controls"><button id="connectHardware">Connect MIDI</button><button id="audition" hidden aria-pressed="false">Hold chord</button><span>FM-1 keys → selected synth · Rhythm Length → Juno Tone</span><output id="hardwareStatus" role="status"></output></div>
+  <div id="midiBindings" hidden><div class="controls">
+    <label>FM-1 keys <select id="keysPort"></select></label><button id="learnFmScan">Learn FM-1 Scan</button><output id="fmMapping"></output><output id="keysStatus"></output>
+    <label>Rhythm knobs <select id="scanPort"></select></label><output id="toneMidiValue"></output><button id="learnScan">Learn optional Rhythm Scan</button><output id="mapping"></output><output id="scanMidiValue"></output>
+  </div></div>
+</section>
+<section id="menuInspector" hidden aria-live="polite"><svg id="enlargedDisplay" role="img" aria-label="Enlarged FM-1 display" style="display:block;width:min(100%,260px);margin:14px auto 0;border-radius:8px"></svg><h3 id="menuTitle"></h3><div class="gearline" id="menuRows"></div><p id="menuDetail"></p><div id="chorusControls" hidden><button id="chorusOn">Enable Juno chorus</button> <label>Mode <select id="chorusMode"><option value="0">I</option><option value="1">II</option><option value="2">I+II</option></select></label> <label>Tone <input id="chorusTone" type="range" min="0" max="127"></label></div><div id="organControls" hidden><label>Chord <select id="organChord"><option value="53">F major</option><option value="58">B♭ major</option></select></label> <button id="organRec" aria-pressed="false">Record Organ</button> <output id="organRecState"></output> <label>Stops <select id="organStops"></select></label> <label>Rotor <input id="organRotor" type="range" min="0" max="127"></label></div><label id="scanControl" hidden>Scan <input id="scan" type="range" min="0" max="127"></label></section>
+<div class="screen" id="stepInspector"><small id="track"></small><label id="drumChoice" hidden>Track sample <select id="drumSound"></select></label><strong id="step"></strong>
+<div><label>Velocity <output id="vel"></output><input id="velocity" type="range" min="1" max="127"></label>
+<label>Repeats <output id="rep"></output><input id="repeats" type="range" min="1" max="4"></label></div></div></section></main>
+<div class="patch"><b>Virtual cables</b><button id="midi" aria-pressed="true" style="--wire:#8edabf">USB MIDI <i class="lead"></i> Connected</button><button id="line" aria-pressed="true" style="--wire:#ffae78">Audio L/R <i class="lead"></i> Connected</button><span class="cablebadge">FM-1 → Rhythm → master out</span></div>
+
+<div class="store"><div class="controls"><button id="save">Save pattern</button><button id="load">Reload pattern</button><output aria-live="polite" id="status">Demo pattern · Browser storage</output></div>
+<p class="hint">Headphones or speakers play synthesized demo drums. Save and reload use this browser on this laptop. With a pad focused, use <span class="key">Space</span> to tap or hold it.</p></div>
+<script type="module" src="lab.js"></script>
+</html>

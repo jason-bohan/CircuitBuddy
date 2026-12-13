@@ -1,0 +1,33 @@
+# Playing FM‑1 synths through the Circuit Rhythm
+
+**For live playing, use the Rhythm as a stereo Grid FX processor. For independent distortion, filtering or send levels, print the phrase to a sample track.** This gives WTS and Bass two different signal paths that you can compare at the Rhythm master output.
+
+| Route | Controls available |
+| --- | --- |
+| FM‑1 stereo out → Rhythm Sample In L/R → monitor → master out | Novation explicitly documents stereo Grid FX on monitored external audio. The master compressor applies to the outputs. The guide describes the master filter in terms of the track mix. Its position relative to Sample In on the installed host is a bench check. |
+| FM‑1 phrase → mono Rhythm sample → assigned native track → master out | Track distortion, HP/LP filters, resonance, level, pan, delay/reverb sends, sidechain and master processing. WTS Scan, Bass synthesis and Juno chorus used while printing become part of the recorded sound. The original note sequence remains editable. |
+
+Sources: [external input and Grid FX](https://userguides.novationmusic.com/hc/en-gb/articles/26207066285074-Mixing-and-performing-on-your-Circuit-Rhythm), [sample-track controls](https://userguides.novationmusic.com/hc/en-gb/articles/25494393500562-Using-Circuit-Rhythm-sample-tracks), [master compressor](https://userguides.novationmusic.com/hc/en-gb/articles/25494352755730-Circuit-Rhythm-appendix).
+
+### Play live
+
+1. Connect the FM‑1 stereo output to the Rhythm’s **Sample In L/Mono and R** with a stereo breakout. For a mono test, feed one output channel to L/Mono. Listen at the Rhythm headphones or master outputs.
+2. Open **Sample Rec** and enable **Input Monitor** with pad **32**. Its green state is marked **Mn**. Start with the master filter centered. Play WTS or Bass and audition a Grid FX phaser.
+3. For the shortest laptop-free print, select an empty slot in Sample Rec. Pad **31** off captures the input. Pad **31** on (**RSP**) captures the processed mix, including any playing drums. Solo the intended source for an isolated phrase. Press Record, play the phrase, then press Record again. Choose that sample on the destination Rhythm track. Stock recording supports up to 32 seconds per slot, subject to remaining pack capacity. [Novation Sample Rec guide](https://userguides.novationmusic.com/hc/en-gb/articles/25494368059282-Recording-samples-with-the-Circuit-Rhythm-sample-rec-view)
+
+### Print from CircuitBuddy during development
+
+In the bridge, follow the destination project and choose its main kit. Under **Rhythm kit**, select a recorded WTS or Bass WAV, select the Rhythm track whose sound you want to replace and click **Print phrase to Rhythm track**. For an FM‑1 RAM take, press **Save** on the Resample engine and use **After saving** in the offered take form. The default keeps the take in the sample pool.
+
+The bridge folds stereo to mono at equal gain and writes 48 kHz, 16-bit PCM. A recorded WAV can be up to 30 seconds through the current bridge file service. The FM‑1 RAM take path retains its own shorter capture limit. The transfer verifies the sample in the pack before selecting it on the specified track and resetting that track’s Start and Length to full range. The other tracks keep their assignments. If the destination changes during transfer, the verified WAV remains available by filename. **Save the Rhythm project** after auditioning the assignment. To hear just the printed part, stop its original synth sequence or turn down the monitored input.
+
+### Owner bench — A/B sound and latency
+
+The [WTS reference](audio-route/wts-dry.wav) and [Bass reference](audio-route/bass-dry.wav) contain actual native-simulator synth output with a short timing marker before the phrase. Their filenames say *dry* relative to the Rhythm. The WTS reference includes FM‑1 chorus. No Rhythm processing has been applied to either reference.
+
+1. Play each reference from the same source for every pass. Split the direct signal and the Rhythm return to **two simultaneous interface inputs on the same clock**. Export the direct and return channels as separate 16-bit PCM WAVs from the same timeline origin. Keep the marker. If the interface has only two inputs, do the latency measurement in mono and make a separate stereo listening pass for the Juno chorus.
+2. Record the monitored return with Grid FX bypassed, then phaser on. With Grid FX bypassed again, move the master filter while a note sustains. Record whether it changes the monitored input on the installed host. Repeat with the track distortion knob before printing to check the separation of the live and track paths.
+3. Print the same reference to the chosen native track. Audition it full-length, then raise that track’s distortion and lower its LP filter. Capture a bypassed and processed take. For the listening comparison, match playback levels by ear or loudness meter and keep both original exports. The playback trigger and threshold can move the clip in time. Measure live through-latency using step 1; label a retriggered sample measurement as trigger offset.
+4. Run `python tools/compare_audio_route.py compare direct.wav rhythm-return.wav` with NumPy installed. It reports marker offset in frames and milliseconds, correlation and the music’s RMS level difference. A noisy or ambiguous marker raises an error. Measure the bypass first when a time-based effect changes the marker.
+
+**Bench evidence to retain:** the dry and return WAVs, engine, input/monitor setting, track assignment, macro/FX settings, sample rate and measured offset. Audible hardware comparisons and physical latency remain owner measurements.

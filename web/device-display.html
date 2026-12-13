@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CircuitBuddy · Second display</title>
+<style>
+:root{color-scheme:dark;font:16px "Segoe UI",sans-serif;color:#e3edf3;background:#10171d}*{box-sizing:border-box}body{margin:0}main{max-width:60rem;margin:auto;padding:clamp(14px,4vw,42px)}
+header,nav,.line{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.8rem}header{border-bottom:1px solid #37454e;padding-bottom:16px}h1,h2,p{margin:0}h1{font-size:1.35rem}h2{font-size:1.1rem}
+button,select{font:inherit;color:inherit;background:#18242d;border:1px solid #657783;border-radius:6px;padding:.45rem .7rem}#status{color:#aac0cd;font-size:.9rem;margin:12px 0 24px}.line{margin:.7rem 0}#transport{color:#91d9c7;font-variant-numeric:tabular-nums}
+#roll{width:100%;height:auto;background:#121e26;border:1px solid #37454e;border-radius:6px}#lcd{width:min(100%,65vh,600px);height:auto;display:block;margin:1rem auto;image-rendering:pixelated}
+#kit{display:grid;gap:5px;grid-template-columns:repeat(8,1fr);grid-template-rows:repeat(4,26px);max-width:34rem}.pad{display:grid;place-items:center;border:1px solid var(--color);border-radius:3px;color:var(--color);font-weight:600}.pad.active{background:var(--color);color:#081219}.pad.last{outline:1px solid #eef5f7}section+section{margin-top:22px}#event{color:#bccdd5} [hidden]{display:none!important}
+#playhead{display:flex;gap:3px;margin:10px 0 20px}#playhead i{height:6px;flex:1;background:#304450}#playhead i:nth-child(4n+1){background:#4b626e}#playhead i.on{background:#94e0ce}</style></head><body><main><header><h1>Second display</h1><nav><label>View <select id="mode"><option value="mirror">Mirror FM‑1</option><option value="extended">Extended</option></select></label><button id="connect" hidden>Connect devices</button></nav></header>
+<p id="status" role="status">Connecting to USB MIDI…</p>
+<canvas id="lcd" width="240" height="240" aria-label="Live physical FM-1 screen"></canvas>
+<div id="extended" hidden><section><div class="line"><h2>WTS phrase</h2><span id="transport"></span></div><canvas id="roll" width="880" height="220" aria-label="WTS notes with durations and Rhythm playhead"></canvas><div id="playhead" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></section>
+<section><div class="line"><h2>Drum kit</h2><span id="event"></span></div><div id="kit"></div></section></div>
+</main><script type="module" src="./device-display.js"></script></body></html>

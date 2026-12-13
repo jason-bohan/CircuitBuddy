@@ -1,0 +1,49 @@
+# Install, back up, roll back
+
+Part of Product 7 ("ship a setup someone else can repeat"). Read this before **every** install on either box. Commands run from the repository root in PowerShell, with `mido` and `python-rtmidi` installed (`pip install mido python-rtmidi`).
+
+## Before every install: four records
+
+1. **Versions.** Run `python platform/fm1-base/tools/fm1_install.py --info` and note the FM-1 identity it prints. On the Rhythm, note the firmware version from Novation Components. If Arrhythmia is installed, also note its release and devkit build.
+2. **Rhythm card.** Power off the Rhythm, take out the microSD card, and copy the **whole card** to a dated folder on the laptop (`Backups\Rhythm-2026-12-12\`). Every pack, project and sample lives there. Saving a crop or a project writes to this card.
+3. **FM-1 take.** Installing reboots the FM-1 and **clears its working take**. Save any take you want to keep to the Rhythm card first (Resample → SAVE).
+4. **Known-good package.** Copy the currently installed `circuitbuddy.fwsc` to `Backups\FM-1\circuitbuddy-<date>-<sha8>.fwsc` before building a new one, so you can go back. Get the SHA-256 with `Get-FileHash firmware\build\circuitbuddy.fwsc`.
+
+## Install CircuitBuddy on the FM-1
+
+```powershell
+python platform/fm1-base/tools/fm1_install.py firmware/build/circuitbuddy.fwsc
+```
+
+The installer asks the running firmware to start the update loader. It writes only the 4 KiB sectors that changed, restarts the FM-1 and checks the identity afterwards. An install that is cut off resumes: run the same command again.
+
+## Roll back the FM-1
+
+| Situation | Do |
+| --- | --- |
+| New build misbehaves but starts | Install the known-good package from step 4 with the same command. |
+| FM-1 does not start | It enters **m-bootloader's MIDI mode** by itself (or open its recovery menu). Run the same install command with the known-good package. That mode writes the program but not the resource region; the installer sends that to the running firmware afterwards. |
+| Back to the factory firmware | Install M-VAVE's own FM-1 package the same way (identity `FM-1_0xx`). |
+
+**Gap:** CircuitBuddy is not built with `backup = true` in `firmware/fm1.toml`, so `fm1_backup.py` cannot save the FM-1's own settings yet. That only matters once the FM-1 stores something worth keeping; today the song lives on the Rhythm card and in the bridge. Turning it on means listing the saved objects in `app.h` (`APP_BACKUP_OBJS`, `APP_BACKUP_MAGIC`).
+
+## Rhythm: stock, Arrhythmia, and back
+
+- **Stock is the safe state.** CircuitBuddy's sample editor and kit follow run on Novation firmware 2.0.1 with the laptop bridge.
+- **Arrhythmia** is a patch applied on your laptop to your own copy of Novation's 2.0.1 (build 5706) firmware, for a unit with bootloader 4799. It never ships Novation code. Back up the card first. See [RHYTHM_FIRMWARE_DECISION.md](RHYTHM_FIRMWARE_DECISION.md).
+- **Back to stock:** reinstall Novation's official firmware with Novation Components, then copy the card backup back if anything on it changed.
+- **Module only:** removing `modules/cbuddy.mod` (or `02cbgrid.mod`) from the card disables the companion grid without touching the firmware.
+
+## Restore a song
+
+1. Copy the dated card backup back onto the microSD card. Back up the current contents first if they matter.
+2. On the Rhythm, open the pack and project (Buddy Backbeat is `06_PACK`, project 3; Buddy Grid is project 6).
+3. Reconnect the bridge, follow the project, and use **Load latest SD phrase** to bring back the extra tracks.
+
+## Matched versions
+
+Record each working combination here after a bench session, so a second musician installs a set that is known to work together.
+
+| Date | FM-1 package (SHA-256, first 8) | Bridge commit | Rhythm firmware | Arrhythmia / devkit | Checked by |
+| --- | --- | --- | --- | --- | --- |
+| | | | | | |

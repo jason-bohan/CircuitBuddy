@@ -1,0 +1,12 @@
+#organRoll {background:#101a22;color:#e4eff6;border:1px solid #354855;border-radius:10px;padding:16px;margin:16px 0}
+#organRoll[hidden],#openOrganRoll[hidden] {display:none}
+#organRoll header {display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
+#organRoll h2 {font-size:18px;text-transform:none;letter-spacing:0;margin:0}
+#organRoll .roll-scroll {overflow:auto;max-height:64vh}
+#organRoll svg {display:block;width:100%;background:#101a22}
+#organRoll .rotor-steps {box-sizing:border-box;display:grid;grid-template-columns:repeat(var(--steps),minmax(0,1fr));padding-left:48px;position:relative;background:#15212a}
+#organRoll .rotor-steps::before {content:"Rotor";position:absolute;left:4px;top:8px;font-size:12px;color:#92e5ca}
+#organRoll .rotor-steps button {border:1px solid #334750;border-radius:2px;padding:4px 0;min-height:34px;background:#172831;color:#a7b7c0;font:inherit;font-size:13px}
+#organRoll .rotor-steps button.point {background:#214b48;color:#a7f3d7;font-weight:700}
+#organRoll .rotor-steps button[aria-pressed=true] {outline:2px solid #91edd1;outline-offset:-3px}
+#organRoll output {display:block;margin-top:8px;color:#b5c9d5;font-size:14px}

@@ -1,0 +1,87 @@
+/* CircuitBuddy Rhythm kit. One instance serves one logical kit. The caller
+ * keeps PCM immutable from accepted enqueue until the voice finishes or clears.
+ * Native tests and the WebAssembly AudioWorklet build use these same entry points. */
+#include <stdint.h>
+#include <stdatomic.h>
+
+enum { KIT_VOICES = 8, KIT_QUEUE = 32 };
+_Static_assert(ATOMIC_INT_LOCK_FREE == 2, "The audio queue needs lock-free unsigned atomics");
+struct voice {
+    const int16_t *pcm;
+    uint32_t remaining;
+    uint8_t velocity;
+};
+static struct voice voices[KIT_VOICES];
+static struct voice hits[KIT_QUEUE];
+static atomic_uint write_pos, read_pos, active_voices;
+/* Oldest to newest. Scanning eight entries keeps hit cost bounded even
+ * after long sessions, and retired voices can be reused immediately. */
+static uint8_t order[KIT_VOICES] = {0,1,2,3,4,5,6,7};
+
+/* Consumer only, between blocks. Quiesce the producer before retiring a pack. */
+void kit_clear(void) {
+    unsigned end = atomic_load_explicit(&write_pos, memory_order_acquire);
+    atomic_store_explicit(&read_pos, end, memory_order_release);
+    atomic_store_explicit(&active_voices, 0, memory_order_relaxed);
+    for (unsigned i = 0; i < KIT_VOICES; ++i) voices[i].remaining = 0;
+}
+unsigned kit_active(void) {
+    return atomic_load_explicit(&active_voices, memory_order_relaxed);
+}
+int kit_hit(const int16_t *pcm, uint32_t frames, unsigned velocity) {
+    if (!pcm || !frames || !velocity || velocity > 127) return 0;
+    unsigned write = atomic_load_explicit(&write_pos, memory_order_relaxed);
+    unsigned read = atomic_load_explicit(&read_pos, memory_order_acquire);
+    if (write - read >= KIT_QUEUE) return 0;
+    hits[write % KIT_QUEUE] = (struct voice){pcm, frames, (uint8_t)velocity};
+    atomic_store_explicit(&write_pos, write + 1, memory_order_release);
+    return 1;
+}
+
+static void start_voice(struct voice hit) {
+    unsigned i = 0;
+    while (i < KIT_VOICES && voices[order[i]].remaining) ++i;
+    if (i == KIT_VOICES) i = 0;
+    unsigned index = order[i];
+    for (; i + 1 < KIT_VOICES; ++i) order[i] = order[i+1];
+    order[KIT_VOICES-1] = (uint8_t)index;
+    voices[index] = hit;
+}
+
+/* The pack adapter supplies up to 128 resident or memory-mapped samples.
+ * An empty entry is silent. Only a verified pack may supply this table. */
+struct kit_sample { const int16_t *pcm; uint32_t frames; };
+int kit_receive(const uint8_t *message, unsigned length, unsigned pack,
+                const struct kit_sample bank[128]) {
+    if (!message || !bank || length != 9 || pack >= 32 ||
+        message[0] != 240 || message[1] != 125 || message[2] != 67 ||
+        message[3] != 66 || message[4] != 88 || message[5] != pack ||
+        message[6] >= 128 || message[8] != 247) return 0;
+    const struct kit_sample *s = &bank[message[6]];
+    return kit_hit(s->pcm, s->frames, message[7]);
+}
+void kit_render(int16_t *output, unsigned frames) {
+    if (!frames) return;
+    unsigned read = atomic_load_explicit(&read_pos, memory_order_relaxed);
+    const unsigned end = atomic_load_explicit(&write_pos, memory_order_acquire);
+    while (read != end) {
+        start_voice(hits[read % KIT_QUEUE]);
+        ++read;
+    }
+    atomic_store_explicit(&read_pos, read, memory_order_release);
+    for (unsigned frame = 0; frame < frames; ++frame) {
+        int32_t sum = 0;
+        for (unsigned i = 0; i < KIT_VOICES; ++i) {
+            struct voice *v = &voices[i];
+            if (v->remaining) {
+                sum += *v->pcm++ * (int32_t)v->velocity;
+                --v->remaining;
+            }
+        }
+        sum /= 127;
+        output[frame] = (int16_t)(sum < -32768 ? -32768 : sum > 32767 ? 32767 : sum);
+    }
+    unsigned count = 0;
+    for (unsigned i = 0; i < KIT_VOICES; ++i) count += voices[i].remaining != 0;
+    atomic_store_explicit(&active_voices, count, memory_order_relaxed);
+}

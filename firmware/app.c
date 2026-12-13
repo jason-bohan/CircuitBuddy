@@ -1,0 +1,1610 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+#include "audio.h"
+enum cb_page { CB_SYNTH, CB_FX, CB_PACKS, CB_FILES, CB_WAVE, CB_SLICE, CB_RESAMPLE, CB_OVERVIEW, CB_DRUM, CB_ENGINES, CB_ROLL, CB_KIT, CB_SLOT, CB_BASS, CB_CHORD, CB_FM, CB_ORGAN=16 };
+enum { CB_PACK_LIST, CB_FILE_LIST, CB_LOAD, CB_PREVIEW, CB_SELECT_REGION, CB_COPY_REGION, CB_EDITOR_AUDIO };
+static enum cb_page cb_page;
+enum { CB_NAME_WINDOW=16, CB_DIRECTORY_MAX=128 };
+static unsigned cb_list_base,cb_list_total,cb_bridge_pages;
+static uint8_t cb_ids[CB_NAME_WINDOW], cb_peaks[200], cb_pack, cb_slot;
+static char cb_names[CB_NAME_WINDOW][96] PLAT_POOL, cb_title[96], cb_message[80];
+static unsigned cb_rows, cb_sel, cb_loading, cb_token, cb_seq, cb_dirty, cb_choice;
+static unsigned cb_focus_reports,cb_sent_local_focus=2;
+static unsigned cb_received, cb_expected, cb_pending_rate, cb_got_peaks, cb_timeout;
+static unsigned cb_scan_dirty,cb_region_in,cb_region_out=127,cb_region_browser;
+static char cb_kit_names[8][49],cb_kit_project[33];
+static uint8_t cb_kit_peaks[8][32];
+static unsigned cb_kit_generation,cb_kit_peak_cap,cb_kit_answered,cb_kit_has_peaks,cb_kit_next;
+static uint32_t cb_kit_request_at;
+static uint8_t cb_kit_positions[8]={20,21,22,23,28,29,30,31},cb_layout_edit,cb_layout_shape;
+static uint8_t cb_kit_hit,cb_kit_held,cb_kit_dirty,cb_kit_flags;
+static unsigned cb_kind, cb_file_index, cb_pack_index, cb_have_files;
+static uint8_t cb_pending_peaks[200],cb_take_peaks[200];
+static unsigned cb_take_peaks_revision;
+static char cb_loaded_title[96];
+static unsigned cb_bridge_v;
+static unsigned cb_zoom_cap,cb_view_lo,cb_view_hi=CB_MARK_MAX;
+static unsigned cb_view_revision,cb_drum_revision,cb_zoom_exact,cb_zoom_due,cb_zoom_attempts;
+static uint8_t cb_zoom_peaks[200];
+#define cb_revision (track_clips[track_focus].revision)
+static char cb_save_status[80];
+static char cb_drum_title[96];
+static uint8_t cb_drum_peaks[200],cb_drum_track,cb_drum_slot,cb_start,cb_length;
+static unsigned cb_editor_cap,cb_dest_mode,cb_destination;
+static char cb_crop_status[48];
+static unsigned cb_editor_redraw;
+static unsigned cb_engine_pick,cb_engine,cb_slot_number,cb_slot_kind;
+static unsigned cb_replacing,cb_kit_pack;
+static void cb_enter(enum cb_page page);
+static unsigned panel_fine,panel_last_marker,panel_preview_since;
+static char panel_pack_name[96];
+static uint8_t panel_preview_peaks[200];
+static void panel_preview_wave(unsigned frames);
+static void panel_remember_sample(unsigned ms);
+
+static int cb_bound(int value,int maximum){return value<0?0:value>maximum?maximum:value;}
+static unsigned cb_zoomed(void){return cb_view_lo!=0 || cb_view_hi!=CB_MARK_MAX;}
+static const uint8_t *cb_plot_peaks(void){return cb_zoomed()?cb_zoom_peaks:cb_drum_peaks;}
+/* While the original-file peaks are in flight, bin only the visible audition PCM. */
+static void cb_zoom_update(void){
+    unsigned lo=0,hi=CB_MARK_MAX,width=cb_trim_out-cb_trim_in;
+    if(cb_page==CB_DRUM && cb_editor_cap && cb_editor_frames && width && width*100<CB_MARK_MAX*15){
+        lo=cb_bound((int)cb_trim_in-(int)(width/2),CB_MARK_MAX);
+        hi=cb_bound(cb_trim_out+width/2,CB_MARK_MAX);
+    }
+    static unsigned revision;
+    unsigned now=plat_ms();
+    if(lo!=cb_view_lo || hi!=cb_view_hi || revision!=cb_drum_revision){
+        revision=cb_drum_revision;cb_view_lo=lo;cb_view_hi=hi;cb_view_revision++;
+        cb_zoom_exact=0;cb_zoom_attempts=0;cb_zoom_due=now+60;
+        if(cb_zoomed()){
+            unsigned first=cb_editor_frames*lo/CB_MARK_MAX;
+            unsigned end=(cb_editor_frames*hi+CB_MARK_MAX-1)/CB_MARK_MAX;
+            unsigned length=end-first,cols=length<100?length:100;
+            for(unsigned x=0;x<100;x++){
+                unsigned col=x*cols/100,from=first+col*length/cols,to=first+(col+1)*length/cols;
+                int low=32767,high=-32768;
+                for(unsigned i=from;i<to;i++){
+                    int s=cb_samples[1-cb_bank][i];
+                    if(s<low)low=s;
+                    if(s>high)high=s;
+                }
+                cb_zoom_peaks[2*x]=((low+32768)*127+32767)/65535;
+                cb_zoom_peaks[2*x+1]=((high+32768)*127+32767)/65535;
+            }
+        }
+    }
+    if(cb_zoomed() && cb_zoom_cap && !cb_zoom_exact && cb_zoom_attempts<3 && (int32_t)(now-cb_zoom_due)>=0){
+        uint8_t req[]={240,125,67,66,90,cb_token&127,cb_token>>7,cb_kit_pack,cb_drum_slot,
+                       lo&127,lo>>7,hi&127,hi>>7,247};
+        if(plat_sysex_send(req,sizeof req)>=0)cb_zoom_attempts++;
+        cb_zoom_due=now+750;
+    }
+}
+/* Circuit Rhythm Start sends a coarse position on CC 22 and fine data on CC 86. */
+static void cb_report_scan(void){
+    plat_midi_send(0x0bu | (0xb0u<<8) | (22u<<16) | ((uint32_t)cb_scan<<24), TO_USB);
+}
+static void cb_set_scan(int requested){
+    unsigned value=cb_bound(requested,127);
+    if(value==cb_scan)return;
+    cb_scan=value;
+    cb_scan_dirty=1;
+    cb_report_scan();
+}
+static void cb_copy(char *dst,unsigned cap,const uint8_t *src,unsigned len){
+    unsigned i; for(i=0;i<len && i+1<cap && src[i];i++) dst[i]=src[i]>=32 && src[i]<=126?(char)src[i]:'?';
+    dst[i]=0;
+}
+static void cb_say(const char *s){cb_copy(cb_message,sizeof cb_message,(const uint8_t*)s,sizeof cb_message-1);cb_dirty=1;}
+static void cb_number(unsigned v,char *buf){
+    char digits[12];unsigned n=0;
+    do{digits[n++]=(char)('0'+v%10);v/=10;}while(v);
+    while(n)*buf++=digits[--n];*buf=0;
+}
+static void cb_stop_preview(void){cb_preview_frames=0;cb_preview_event++;}
+static void cb_finish_capture(void){
+    cb_record=0;
+    if(!track_capture)return;
+    track_capture=0;
+    track_shrink(track_focus,(cb_take_count+TRACK_BLOCK-1)/TRACK_BLOCK);
+    if(track_focus==TRACK_LOCAL)return;
+    unsigned n=cb_take_count,r=cb_revision;
+    uint8_t m[]={240,125,67,66,75,track_focus+2,r&127,r>>7,n&127,(n>>7)&127,n>>14,247};
+    plat_sysex_send(m,sizeof m);
+}
+static void cb_select_take(unsigned slot){
+    if(track_focus!=slot){cb_finish_capture();track_focus=slot;cb_take_play=0;cb_save_status[0]=0;}
+}
+static void cb_fetch(unsigned kind,unsigned continuing){
+    cb_finish_capture();cb_editor_frames=0;
+    cb_kind=kind;cb_token=cb_token%16383u+1;cb_seq=0;cb_loading=1;cb_received=0;cb_expected=0;cb_got_peaks=0;
+    cb_stop_preview();cb_resample_keys=0;cb_sample_mode=CB_VOICE_BROWSER;cb_record=0;cb_take_play=0;
+    if(kind<2){
+        cb_sel=kind==CB_PACK_LIST?cb_pack_index:cb_file_index;
+        cb_list_base=(cb_sel/CB_NAME_WINDOW)*CB_NAME_WINDOW;
+        cb_rows=cb_have_files=0;cb_list_total=CB_DIRECTORY_MAX+1;
+    }
+    cb_page=kind==CB_PACK_LIST?CB_PACKS:CB_FILES;
+    uint8_t q[]={0xf0,0x7d,0x43,0x42,16,cb_token&127,cb_token>>7,kind,cb_pack,cb_slot,1,cb_region_in,cb_region_out,0xf7};
+    if(kind==CB_EDITOR_AUDIO){
+        cb_page=CB_DRUM;cb_sample_mode=CB_VOICE_EDITOR;q[8]=cb_kit_pack;q[9]=cb_drum_slot;
+    }
+    unsigned size=kind==CB_COPY_REGION?sizeof q:cb_bridge_v?12:11;
+    if(kind<2 && cb_bridge_pages){q[10]=continuing?2:1;q[11]=cb_list_base/CB_NAME_WINDOW;size=13;}
+    q[size-1]=0xf7;
+    cb_say(kind==CB_PREVIEW?"Fetching preview...":kind==CB_LOAD?"Loading sample...":"Reading Rhythm...");
+    cb_timeout=plat_ms();
+    if(plat_sysex_send(q,size)<0){cb_loading=0;cb_say("Open laptop bridge");}
+}
+static void cb_request(unsigned kind){cb_fetch(kind,0);}
+/* The bridge pulls immutable chunks of the last stopped take, independently of library browsing. */
+static void cb_offer_take(void){
+    unsigned count=cb_take_count;
+    if(cb_record||!count)return;
+    uint8_t q[]={0xf0,125,67,66,48,cb_revision&127,cb_revision>>7,count&127,(count>>7)&127,count>>14,cb_pack,0xf7};
+    plat_sysex_send(q,sizeof q);
+    cb_copy(cb_save_status,sizeof cb_save_status,(const uint8_t*)"Name take on bridge",19);cb_dirty=1;
+}
+static void cb_read_take(const uint8_t *p,unsigned slot,unsigned tagged){
+    unsigned offset=(p[6]+128u*p[7])*160;
+    struct track_clip *c=&track_clips[slot];
+    if((cb_record && track_focus==slot)||c->revision!=p[4]+128u*p[5]||offset>=c->frames)return;
+    uint8_t out[491]={0xf0,125,67,66,50,p[4],p[5],p[6],p[7]};
+    unsigned used=9;if(tagged){out[4]=77;out[used++]=slot+2;}
+    for(unsigned i=offset;i<c->frames && i<offset+160;i++){
+        uint16_t s=*track_at(slot,i);out[used++]=s&127;out[used++]=(s>>7)&127;out[used++]=s>>14;
+    }
+    out[used++]=247;plat_sysex_send(out,used);
+}
+struct roll_segment{uint8_t pitch,start,length,attack;};
+static struct roll_segment cb_segments[144],cb_segments_pending[144];
+static unsigned cb_segment_count,cb_poly_ready,cb_pending_count,cb_chunk,cb_serial;
+static unsigned cb_roll_labels,cb_roll_dirty,cb_phone_notes_dirty;
+static unsigned cb_detail_pitch,cb_detail_step=127,cb_detail_gate,cb_detail_scan;
+static uint8_t wts_next_pitch[7],wts_next_scan[7];
+static uint8_t cb_rack[24];
+static unsigned cb_rack_revision;
+static void cb_live_roll(const uint8_t *p,unsigned n);
+/* A request token guards selection changes. Each packet also has a monotonic sequence and ACK. */
+static void phone_subscribe_usb(void);
+int app_sysex(const uint8_t *p,uint32_t n){
+    /* The device SDK assembles computer USB SysEx before it calls the app. */
+    if(n==4 && p[0]==125 && p[1]==70 && p[2]==83 && p[3]==2){phone_subscribe_usb();return 1;}
+    if(n<4 || p[0]!=0x7d || p[1]!=0x43 || p[2]!=0x42)return 0;
+    if((p[3]==100 || p[3]==101) && n==5){
+        unsigned speed=p[3]==100?p[4]:cb_bound((int)organ_speed[ORGAN_LOCAL]+p[4]-64,127);
+        if(cb_page==CB_ORGAN && organ_slot==ORGAN_LOCAL && speed!=organ_speed[ORGAN_LOCAL]){
+            organ_settings(ORGAN_LOCAL,organ_registration[ORGAN_LOCAL],speed);cb_dirty=1;
+        }
+        return 1;
+    }
+    if(p[3]==91){
+        if(n==212 && cb_page==CB_DRUM && cb_editor_frames && cb_zoomed() && !cb_zoom_exact &&
+           cb_token==p[4]+128u*p[5] && cb_kit_pack==p[6] && cb_drum_slot==p[7] &&
+           cb_view_lo==p[8]+128u*p[9] && cb_view_hi==p[10]+128u*p[11]){
+            for(unsigned i=12;i<n;i+=2)if(p[i]>p[i+1])return 1;
+            memcpy(cb_zoom_peaks,p+12,200);cb_zoom_exact=1;cb_view_revision++;cb_dirty=1;
+        }
+        return 1;
+    }
+    if(p[3]==82 && n==7 && p[4]>=2 && p[4]<8){
+        struct track_wts_patch *patch=&track_wts_patch[p[4]-1];
+        if(p[5]==22)patch->scan=p[6];
+        if(p[5]==74)patch->tone=p[6];
+        if(p[5]==93 && p[6]<4)patch->chorus=p[6];
+        if(wts_focus==p[4]-1u)cb_scan_dirty=1;
+        return 1;
+    }
+    if(p[3]==81 && n==8 && p[4]>=1 && p[4]<8 && p[6]<=3){
+        track_wts_patch[p[4]-1]=(struct track_wts_patch){p[5],p[6],p[7]};cb_dirty=1;return 1;
+    }
+    if(p[3]==80 && n==7){
+        static unsigned project=~0u;
+        unsigned next=p[4]*128u+p[5];
+        if(next!=project || p[6]){
+            cb_select_take(TRACK_LOCAL);
+            for(unsigned i=0;i<6;i++){track_begin(i,0);track_kind[i]=0;organ_reset(i);}
+            project=next;
+        }
+        return 1;
+    }
+    if(p[3]==74 && n==6 && p[4]>=2 && p[4]<8 && p[5]<=7){
+        unsigned slot=p[4]-2;
+        if(track_kind[slot]==p[5]){
+            struct track_clip *c=&track_clips[slot];
+            if(p[5]==3 && c->frames && !(track_capture && track_focus==slot)){
+                unsigned f=c->frames,r=c->revision;
+                uint8_t m[]={240,125,67,66,75,p[4],r&127,r>>7,f&127,(f>>7)&127,f>>14,247};
+                plat_sysex_send(m,sizeof m);
+            }
+            return 1;
+        }
+        if(track_focus==slot)cb_select_take(TRACK_LOCAL);
+        if(track_kind[slot]==7)organ_reset(slot);
+        track_begin(slot,0);track_kind[slot]=p[5];return 1;
+    }
+    if(p[3]==76 && n==9 && p[8]>=2 && p[8]<8){cb_read_take(p,p[8]-2,1);return 1;}
+    /* Hydrate a saved clip while its lane is empty. Publish only at the last block.
+       Revision guards a crop or REC that supersedes a pending hydration. */
+    if(p[3]==78 && n>=11 && p[4]>=2 && p[4]<8){
+        static unsigned token[6],next[6],revision[6],total[6];
+        unsigned slot=p[4]-2,id=p[5]+128u*p[6],seq=p[7]+128u*p[8];
+        unsigned count=p[9]+128u*p[10],ok=0;
+        if(track_kind[slot]==3 && !seq && n==12){
+            count+=16384u*p[11];
+            if(track_clips[slot].frames && !(track_capture && track_focus==slot))ok=2;
+            else if(id && count && count<=CB_FRAMES && !track_clips[slot].frames &&
+               (!track_capture || track_focus!=slot) && track_free(slot)>=count){
+                track_begin(slot,count);revision[slot]=track_clips[slot].revision;
+                token[slot]=id;next[slot]=1;total[slot]=count;ok=1;
+            }
+        }else if(seq && id==token[slot] && revision[slot]==track_clips[slot].revision &&
+                 (!track_capture || track_focus!=slot) && seq<=next[slot]){
+            unsigned start=(seq-1)*160;
+            if(start<total[slot] && count && count<=160 && start+count<=total[slot] &&
+               (count==160 || start+count==total[slot]) && n==11+3*count){
+                if(seq==next[slot]){
+                    for(unsigned i=0;i<count;i++)
+                        *track_at(slot,start+i)=(int16_t)(p[11+3*i]|(p[12+3*i]<<7)|(p[13+3*i]<<14));
+                    next[slot]++;
+                    if(start+count==total[slot]){track_clips[slot].frames=total[slot];cb_dirty=1;}
+                }
+                ok=1;
+            }
+        }
+        uint8_t ack[]={240,125,67,66,79,p[4],p[5],p[6],p[7],p[8],ok,247};
+        plat_sysex_send(ack,sizeof ack);return 1;
+    }
+    if(p[3]==98 && n==7 && p[4]>=2 && p[4]<8 && p[5]<4 && p[6]<128){
+        organ_settings(p[4]-2,p[5],p[6]);cb_dirty=1;return 1;
+    }
+    if(p[3]==92 && n==9 && p[4]>=2 && p[4]<=7 && p[5]<FM_RATIOS){
+        fm_lane[p[4]-2].patch=(struct fm_patch){p[5],p[6],p[7],p[8]};cb_dirty=1;return 1;
+    }
+    if(p[3]==96 && n==9 && p[4]>=2 && p[4]<=7 && p[5]<CHORD_QUALITIES && p[6]<CHORD_VOICINGS && p[7]<CHORD_STRUMS){
+        chord_lane[p[4]-2].patch=(struct chord_patch){p[5],p[6],p[7],p[8]};cb_dirty=1;return 1;
+    }
+    if(p[3]==72 && n==9 && p[4]>=2 && p[4]<=7 && p[7]<=1 && p[8]<=3){
+        bass_lane[p[4]-2].patch=(struct bass_patch){p[5],p[6],p[7],p[8]};cb_dirty=1;return 1;
+    }
+    if(p[3]==67 && n==6 && p[4]>=2 && p[4]<8 && p[5]>=1 && p[5]<=7){
+        cb_slot_number=p[4];cb_slot_kind=p[5];cb_enter(CB_SLOT);return 1;
+    }
+    if(p[3]==65 && n==6 && p[4]<2){wts_focus=0;cb_select_take(TRACK_LOCAL);cb_slot_number=p[4];cb_slot_kind=p[5];return 1;}
+    if(p[3]==65 && n==6 && p[4]>=2 && p[4]<8 && p[5]<=7){
+        wts_focus=p[5]==2?p[4]-1u:0;
+        cb_select_take(p[5]==3?p[4]-2u:TRACK_LOCAL);
+        cb_slot_number=p[4];cb_slot_kind=p[5]?p[5]:(p[4]==2?3:1);
+        if(!p[5])cb_enter(CB_SLOT);
+        else if(p[5]==2)cb_enter(CB_SYNTH);
+        else if(p[5]==3)cb_enter(CB_RESAMPLE);
+        else if(p[5]==4){bass_slot=p[4]-2;cb_enter(CB_BASS);}
+        else if(p[5]==6){fm_slot=p[4]-2;cb_enter(CB_FM);}
+        else if(p[5]==7){organ_slot=p[4]-2;cb_enter(CB_ORGAN);}
+        else if(p[5]==5){chord_slot=p[4]-2;cb_enter(CB_CHORD);}
+        return 1;
+    }
+    if(p[3]==59 && n>=13 && p[4]<8){
+        unsigned pos=5;for(unsigned i=0;i<8;i++){if(pos>=n || p[pos]>48 || pos+1+p[pos]>n)return 1;pos+=1+p[pos];}
+        if(pos!=n)return 1;pos=5;
+        for(unsigned i=0;i<8;i++){unsigned len=p[pos++];cb_copy(cb_kit_names[i],49,p+pos,len);pos+=len;}
+        cb_kit_project[0]=0;
+        cb_kit_generation=cb_kit_generation%16383+1;
+        cb_kit_answered=cb_kit_has_peaks=cb_kit_next=0;cb_kit_request_at=plat_ms();
+        cb_kit_hit=p[4];cb_kit_held=0;cb_enter(CB_KIT);return 1;
+    }
+    /* The bridge sends the followed RUSE project name after the map. A fresh
+       map clears it, including maps from bridges without this extension. */
+    if(p[3]==94 && cb_page==CB_KIT && n>4 && n<=36 && !cb_kit_project[0]){
+        for(unsigned i=4;i<n;i++)if(p[i]<32 || p[i]>126)return 1;
+        cb_copy(cb_kit_project,sizeof cb_kit_project,p+4,n-4);return 1;
+    }
+    if(p[3]==93 && (n==7 || n==39) && p[6]<8){
+        unsigned id=p[4]+128u*p[5],pad=p[6],bit=1u<<pad;
+        if(!id || id!=cb_kit_generation || (cb_kit_answered&bit))return 1;
+        if(n==39){
+            for(unsigned i=7;i<n;i+=2)if(p[i]>p[i+1])return 1;
+            memcpy(cb_kit_peaks[pad],p+7,32);cb_kit_has_peaks|=bit;
+        }
+        cb_kit_answered|=bit;cb_kit_request_at=plat_ms();return 1;
+    }
+    if(p[3]==61 && n==7 && p[4]<8 && p[6]<2){
+        cb_kit_hit=p[4];cb_kit_held=p[5]|(p[6]<<7);cb_kit_dirty=1;
+        if(cb_page!=CB_KIT)cb_enter(CB_KIT);return 1;
+    }
+    if(p[3]==63 && n==14 && p[4]<5 && p[5]<=8){
+        uint32_t mask=0;for(unsigned i=6;i<14;i++){if(p[i]>=32 || (mask&(1u<<p[i])))return 1;mask|=1u<<p[i];}
+        cb_layout_shape=p[4];cb_layout_edit=p[5];memcpy(cb_kit_positions,p+6,8);cb_kit_dirty=1;
+        if(cb_layout_edit && cb_page!=CB_KIT)cb_enter(CB_KIT);return 1;
+    }
+    if(p[3]==62 && n==5){cb_kit_flags=p[4];cb_kit_dirty=1;return 1;}
+    if(p[3]==64 && n>=11 && (n-11)%4==0 && p[5]<p[6] && p[6]<=5){
+        if(!p[5]){cb_chunk=0;cb_pending_count=0;cb_serial=p[4];}
+        if(p[4]!=cb_serial || p[5]!=cb_chunk || cb_pending_count+(n-11)/4>144)return 1;
+        for(unsigned i=11;i<n;i+=4){
+            if(p[i]<29||p[i]>103||p[i+1]>=96||!p[i+2]||p[i+1]+p[i+2]>96||p[i+3]>1)return 1;
+            memcpy(&cb_segments_pending[cb_pending_count++],p+i,4);
+        }
+        if(++cb_chunk==p[6]){
+            if(!cb_poly_ready || cb_segment_count!=cb_pending_count ||
+               memcmp(cb_segments,cb_segments_pending,4*cb_pending_count))cb_phone_notes_dirty=1;
+            memcpy(cb_segments,cb_segments_pending,4*cb_pending_count);cb_segment_count=cb_pending_count;cb_poly_ready=1;
+            if(cb_detail_step!=p[7] || cb_detail_pitch!=p[8])cb_detail_scan=0;
+            cb_detail_step=p[7];cb_detail_pitch=p[8];cb_detail_gate=p[9]+128u*p[10];cb_roll_dirty=1;
+        }
+        return 1;
+    }
+    if(p[3]==87 && n==28){
+        for(unsigned i=4;i<28;i+=3)if(p[i]>7 || p[i+2]>3)return 1;
+        if(!cb_rack_revision || memcmp(cb_rack,p+4,sizeof cb_rack)){
+            memcpy(cb_rack,p+4,sizeof cb_rack);cb_rack_revision++;
+        }
+        return 1;
+    }
+    if(p[3]==86 && n==9 && p[4]==cb_slot_number && p[5]==cb_detail_step && p[6]==cb_detail_pitch && p[7]<=1){
+        cb_detail_scan=p[7]?1u+p[8]:0;cb_roll_dirty=1;return 1;
+    }
+    if(p[3]==57){cb_live_roll(p,n);return 1;}
+    if(p[3]==5){if(n>=7 && p[6]==1){uint8_t cap[]={240,125,67,66,83,1,247};plat_sysex_send(cap,sizeof cap);}
+        cb_focus_reports=n>=11 && p[10]==1;cb_sent_local_focus=2;
+        cb_zoom_cap=n>=9 && p[8]==1;
+        cb_kit_peak_cap=n>=10 && p[9]==1;
+        cb_bridge_pages=n>=8 && p[7]==1;cb_editor_cap=n>=6 && p[5]==1;cb_bridge_v=n>=5&&p[4]==1;cb_report_scan();if((cb_page==CB_PACKS||cb_page==CB_FILES) && (cb_loading||cb_message[0]))cb_request(cb_kind);return 1;}
+    if(p[3]==49 && n==8){cb_read_take(p,track_focus,0);return 1;}
+    if(p[3]==51 && n>6 && cb_revision==p[4]+128u*p[5]){cb_copy(cb_save_status,sizeof cb_save_status,p+6,n-6);cb_dirty=1;return 1;}
+    if(p[3]==70 && n>6 && cb_page==CB_DRUM && cb_token==p[4]+128u*p[5]){
+        cb_copy(cb_crop_status,sizeof cb_crop_status,p+6,n-6);cb_dest_mode=0;cb_dirty=1;return 1;
+    }
+    if(p[3]==52 && n>=210 && p[4]<8 && p[8]<=95 && n==210u+p[8] && p[n-1]<32){
+        if(cb_editor_cap && cb_page==CB_DRUM && cb_kit_pack==p[n-1] && cb_drum_track==p[4] &&
+           cb_drum_slot==p[5] && (cb_editor_frames || cb_loading))return 1;
+        cb_kit_pack=p[n-1];cb_replacing=0;
+        cb_drum_track=p[4];cb_drum_slot=p[5];cb_start=p[6];cb_length=p[7];
+        cb_copy(cb_drum_title,sizeof cb_drum_title,p+9,p[8]);
+        memcpy(cb_drum_peaks,p+9+p[8],200);
+        cb_drum_revision++;
+        panel_last_marker=0;panel_remember_sample(0);
+        cb_enter(CB_DRUM);
+        if(cb_editor_cap){
+            cb_trim_in=cb_bound(cb_start*129,CB_MARK_MAX-1);
+            unsigned end=cb_trim_in+(CB_MARK_MAX-cb_trim_in)*cb_length/127;
+            cb_trim_out=end>cb_trim_in?end:cb_trim_in+1;
+            cb_loop_in=cb_trim_in;cb_loop_out=cb_trim_out;cb_editor_loop=0;
+            cb_dest_mode=0;cb_crop_status[0]=0;cb_request(CB_EDITOR_AUDIO);
+        }
+        return 1;
+    }
+    if(p[3]==53 && n==8 && cb_page==CB_DRUM && p[4]==cb_drum_track && p[5]==cb_drum_slot){
+        cb_start=p[6];cb_length=p[7];cb_dirty=1;return 1;
+    }
+    if(p[3]==18 && n==6 && cb_loading && cb_token==p[4]+128u*p[5]){cb_timeout=plat_ms();return 1;}
+    if(n<8)return 1;
+    unsigned token=p[4]+128u*p[5],seq=p[6]+128u*p[7],cmd=p[3];
+    if(token!=cb_token || seq>cb_seq)return 1;
+    unsigned retry_window=0;
+    if(seq==cb_seq){
+        if(!cb_loading)return 1;
+        const uint8_t *d=p+8;unsigned len=n-8;
+        if(cmd==37 && cb_kind<CB_LOAD && cb_bridge_pages && !seq && len==3){
+            unsigned total=d[0]+128u*d[1];
+            if(total>CB_DIRECTORY_MAX)return 1;
+            unsigned selection=total?cb_bound(cb_sel,total-1):0;
+            unsigned base=(selection/CB_NAME_WINDOW)*CB_NAME_WINDOW;
+            if(d[2]!=base/CB_NAME_WINDOW)return 1;
+            cb_sel=selection;cb_list_base=base;cb_list_total=total;
+        }else if(cmd==32 && cb_kind<CB_LOAD && len>=2){
+            unsigned index=cb_received;
+            if(cb_bridge_pages){
+                if(cb_list_total>CB_DIRECTORY_MAX || index>=CB_NAME_WINDOW || cb_list_base+index>=cb_list_total)return 1;
+                index+=cb_list_base;
+            }else if(index>=CB_DIRECTORY_MAX)return 1;
+            if(index>=cb_list_base && index<cb_list_base+CB_NAME_WINDOW){
+                unsigned local=index-cb_list_base;
+                cb_ids[local]=d[0];cb_copy(cb_names[local],sizeof cb_names[local],d+1,len-1);
+            }
+            cb_received++;
+        }else if(cmd==33 && cb_kind>=CB_LOAD && len==206){
+            cb_expected=d[0]+128u*d[1]+16384u*d[2];
+            cb_pending_rate=d[3]+128u*d[4]+16384u*d[5];
+            if((cb_kind==CB_COPY_REGION && (!cb_expected || cb_pending_rate!=22050)) || cb_expected>CB_FRAMES || (cb_expected && (!cb_pending_rate||cb_pending_rate>48000)))return 1;
+            memcpy(cb_pending_peaks,d+6,200);cb_got_peaks=1;
+        }else if(cmd==34 && cb_got_peaks && len>0 && len%3==0 && cb_received+len/3<=cb_expected){
+            for(unsigned i=0;i<len;i+=3)cb_samples[1-cb_bank][cb_received++]=(int16_t)(d[i]|(d[i+1]<<7)|((d[i+2]&3)<<14));
+        }else if(cmd==35 && !len && (cb_kind<CB_LOAD || (cb_got_peaks && cb_received==cb_expected))){
+            if(cb_kind<CB_LOAD){
+                unsigned total=cb_bridge_pages?cb_list_total:cb_received;
+                if(total>CB_DIRECTORY_MAX)return 1;
+                unsigned available=total>cb_list_base?total-cb_list_base:0;
+                if(cb_bridge_pages && cb_received!=(available>CB_NAME_WINDOW?CB_NAME_WINDOW:available))return 1;
+                cb_rows=total;cb_sel=total?cb_bound(cb_sel,total-1):0;
+                if(cb_kind==CB_FILE_LIST)cb_file_index=cb_sel;else cb_pack_index=cb_sel;
+                retry_window=total && cb_sel<cb_list_base;
+            }
+            cb_loading=0;cb_say("");
+            if(cb_kind==CB_EDITOR_AUDIO){
+                cb_editor_rate=cb_pending_rate;cb_editor_frames=cb_received;panel_remember_sample(cb_editor_rate?cb_editor_frames*1000/cb_editor_rate:0);
+            }else if(cb_kind==CB_PREVIEW){
+                panel_preview_wave(cb_received);cb_preview_rate=cb_pending_rate;cb_preview_frames=cb_received;panel_preview_since=plat_ms();cb_preview_event++;
+            }else if(cb_kind==CB_SELECT_REGION){
+                cb_region_in=0;cb_region_out=127;cb_page=CB_OVERVIEW;
+            }else if(cb_kind==CB_COPY_REGION && cb_received && cb_pending_rate==22050){
+                if(track_free(track_focus)<cb_received){cb_page=CB_OVERVIEW;cb_say("Track RAM full");}
+                else{
+                    cb_take_play=0;track_begin(track_focus,cb_received);
+                    for(unsigned i=0;i<cb_received;i++)*track_at(track_focus,i)=cb_samples[1-cb_bank][i];
+                    cb_save_status[0]=0;cb_take_count=cb_received;track_capture=1;cb_finish_capture();
+                    cb_enter(CB_RESAMPLE);
+                }
+            }else if(cb_kind==CB_LOAD){
+                if(cb_received){
+                    cb_bank=1-cb_bank;cb_rate=cb_pending_rate;cb_count=cb_received;
+                    memcpy(cb_loaded_title,cb_title,sizeof cb_title);
+                    memcpy(cb_peaks,cb_pending_peaks,sizeof cb_peaks);
+                    cb_page=CB_WAVE;cb_sample_mode=CB_VOICE_WHOLE;cb_engine=1;cb_choice=0;
+                }else {cb_region_in=0;cb_region_out=127;cb_page=CB_OVERVIEW;}
+            }else if(cb_rows){
+                cb_sel=cb_bound(cb_kind==CB_PACK_LIST?cb_pack_index:cb_file_index,cb_rows-1);
+                cb_have_files=cb_kind==CB_FILE_LIST;
+            }else cb_say("Folder empty");
+        }else if(cmd==36){cb_loading=0;if(cb_kind<CB_LOAD)cb_rows=0;if(cb_kind==CB_COPY_REGION)cb_page=CB_OVERVIEW;cb_copy(cb_message,sizeof cb_message,d,len);cb_dirty=1;}
+        else return 1;
+        cb_seq++;cb_timeout=plat_ms();
+    }
+    uint8_t ack[]={0xf0,0x7d,0x43,0x42,17,p[4],p[5],p[6],p[7],0xf7};
+    plat_sysex_send(ack,sizeof ack);if(retry_window)cb_request(cb_kind);return 1;
+}
+static int cb_bass_view(enum cb_page page){return page==CB_BASS || (page==CB_ROLL && cb_slot_number>=2 && cb_slot_kind==4);}
+static int cb_organ_view(enum cb_page page){return page==CB_ORGAN || (page==CB_ROLL && cb_slot_number>=2 && cb_slot_kind==7);}
+static int cb_chord_view(enum cb_page page){return page==CB_CHORD || (page==CB_ROLL && cb_slot_number>=2 && cb_slot_kind==5);}
+static int cb_fm_view(enum cb_page page){return page==CB_FM || (page==CB_ROLL && cb_slot_number>=2 && cb_slot_kind==6);}
+static void cb_enter(enum cb_page page){
+    cb_finish_capture();cb_editor_frames=0;cb_stop_preview();cb_resample_keys=page==CB_RESAMPLE;cb_page=page;cb_loading=0;
+    if(page!=CB_FILES)cb_replacing=0;
+    if(page!=CB_FILES && page!=CB_PACKS && page!=CB_OVERVIEW)cb_region_browser=0;
+    if(page==CB_SYNTH || page==CB_ROLL)cb_engine=0;
+    if(page==CB_WAVE && cb_count)cb_engine=1;
+    cb_sample_mode=cb_organ_view(page)?CB_VOICE_ORGAN:cb_bass_view(page)?CB_VOICE_BASS:cb_chord_view(page)?CB_VOICE_CHORD:cb_fm_view(page)?CB_VOICE_FM:page==CB_SLICE?CB_VOICE_SLICE:(page==CB_WAVE||page==CB_RESAMPLE||((page==CB_DRUM||page==CB_ENGINES)&&cb_engine))?CB_VOICE_WHOLE:
+        page==CB_FILES||page==CB_PACKS?CB_VOICE_BROWSER:CB_VOICE_SYNTH;
+    cb_record=0;cb_take_play=0;cb_say("");
+}
+/* Snapshot fragments are committed together. Transport and selection never
+ * manufacture notes, and an interrupted transfer leaves the last bar intact. */
+static uint8_t cb_roll_notes[32], cb_roll_pending[32], cb_roll_index=255;
+static uint8_t cb_roll_cursor=127, cb_roll_selected=127, cb_roll_base=60, cb_roll_page, cb_roll_pin;
+static unsigned cb_roll_present, cb_live_state, cb_live_bar, cb_live_mode;
+static unsigned cb_carry_pitch, cb_carry_gate;
+static void cb_live_roll(const uint8_t *p,unsigned n){
+    if(n!=45 || p[4]>4 || p[5]>1 || (p[9]>15 && p[9]!=127) || p[10]>103 || p[11]>96 || p[12]!=1)return;
+    for(unsigned i=13;i<45;i+=2)if(p[i]>103 || p[i+1]>96)return;
+    unsigned bar=p[6]+128u*p[7]+16384u*p[8];
+    if(!!cb_live_state!=!!p[4] || cb_live_bar!=bar || cb_carry_pitch!=p[10] ||
+       cb_carry_gate!=p[11] || memcmp(cb_roll_notes,p+13,32))cb_phone_notes_dirty=1;
+    cb_live_state=p[4];cb_live_mode=p[5];cb_live_bar=bar;
+    cb_roll_cursor=p[9];cb_carry_pitch=p[10];cb_carry_gate=p[11];
+    memcpy(cb_roll_notes,p+13,32);cb_roll_selected=127;cb_roll_dirty=1;
+    if(cb_page!=CB_RESAMPLE && cb_page!=CB_DRUM && (!cb_roll_present || ((cb_page==CB_SYNTH || cb_page==CB_BASS || cb_page==CB_ORGAN) && cb_live_state))){cb_roll_present=1;cb_enter(CB_ROLL);}
+}
+static void cb_hit_scan(unsigned encoded){
+    uint8_t lock[]={240,125,67,66,85,cb_slot_number,cb_detail_step,cb_detail_pitch,0,247};
+    if(encoded)lock[8]=encoded-1;else lock[8]=247;
+    plat_sysex_send(lock,encoded?sizeof lock:sizeof lock-1);
+    cb_detail_scan=encoded;cb_roll_dirty=1;
+}
+static void cb_gesture(unsigned v){
+    if(cb_page==CB_KIT)v+=10;
+    plat_midi_send(10u|(0xafu<<8)|(117u<<16)|(v<<24),TO_USB);
+}
+static void cb_physical_control(unsigned cc,unsigned v){
+    plat_midi_send(11u|(0xbeu<<8)|(cc<<16)|(v<<24),TO_USB);
+}
+static void cb_roll_event(unsigned key,unsigned value){
+    if(key==100 && value==1){cb_roll_index=0;return;}
+    if(key<32){
+        if(key!=cb_roll_index){cb_roll_index=255;return;}
+        cb_roll_pending[cb_roll_index++]=value;return;
+    }
+    if(key==101 && value==1 && cb_roll_index==32){
+        cb_roll_index=255;
+        for(unsigned i=0;i<32;i+=2){
+            unsigned pitch=cb_roll_pending[i],gate=cb_roll_pending[i+1];
+            if((pitch && (pitch<29 || pitch>103 || !gate || gate>96)) || (!pitch && gate))return;
+        }
+        if(memcmp(cb_roll_notes,cb_roll_pending,32)){memcpy(cb_roll_notes,cb_roll_pending,32);cb_roll_dirty=cb_phone_notes_dirty=1;}
+        if(!cb_roll_present && cb_page!=CB_RESAMPLE){cb_roll_present=1;cb_enter(CB_ROLL);}
+        return;
+    }
+    if(key==103){
+        cb_poly_ready=0;cb_detail_step=127;cb_live_state=cb_live_bar=cb_carry_gate=0;cb_roll_present=0;cb_roll_index=255;cb_roll_selected=cb_roll_cursor=127;
+        if(cb_page==CB_ROLL)cb_enter(cb_organ_view(cb_page)?CB_ORGAN:cb_bass_view(cb_page)?CB_BASS:CB_SYNTH);
+        return;
+    }
+    uint8_t *field=0;
+    if(key==102 && (value<16 || value==127))field=&cb_roll_cursor;
+    if(key==104 && value>=29 && value<=100)field=&cb_roll_base;
+    if(key==105 && value<2)field=&cb_roll_page;
+    if(key==107 && value<2)field=&cb_roll_pin;
+    if(key==106 && (value<16 || value==127))field=&cb_roll_selected;
+    if(field && *field!=value){*field=value;cb_roll_dirty=1;if(field==&cb_roll_base)cb_phone_notes_dirty=1;}
+}
+static void cb_take_waveform(void){
+    unsigned frames=cb_take_count;
+    if(!frames){memset(cb_take_peaks,64,sizeof cb_take_peaks);cb_take_peaks_revision=0;return;}
+    if(cb_record || cb_take_peaks_revision==cb_revision)return;
+    cb_take_peaks_revision=cb_revision;
+    for(unsigned x=0;x<100;x++){
+        unsigned start=x*frames/100,end=(x+1)*frames/100;
+        int lo=*track_at(track_focus,start),hi=lo;
+        for(unsigned i=start+1;i<end;i++){
+            int s=*track_at(track_focus,i);if(s<lo)lo=s;if(s>hi)hi=s;
+        }
+        cb_take_peaks[2*x]=(uint8_t)((lo+32768)/512);
+        cb_take_peaks[2*x+1]=(uint8_t)((hi+32768)/512);
+    }
+}
+static void cb_use_take(void){
+    unsigned frames=cb_take_count,bank=1-cb_bank;
+    if(!frames||cb_record)return;
+    cb_take_waveform();memcpy(cb_peaks,cb_take_peaks,sizeof cb_peaks);
+    for(unsigned i=0;i<frames;i++)cb_samples[bank][i]=*track_at(track_focus,i);
+    cb_bank=bank;cb_count=frames;cb_rate=22050;cb_choice=0;
+    cb_copy(cb_loaded_title,sizeof cb_loaded_title,(const uint8_t*)"Resampled take",14);
+    cb_enter(CB_WAVE);
+}
+#include "phone-display.h"
+static void cb_bass_patch(void){
+    struct bass_patch p=bass_lane[bass_slot].patch;
+    if(bass_slot<6){uint8_t m[]={240,125,67,66,73,bass_slot+2,p.cutoff,p.resonance,p.poly,p.arp,247};
+        plat_sysex_send(m,sizeof m);}
+    cb_dirty=1;
+}
+static void cb_fm_patch(void){
+    struct fm_patch p=fm_lane[fm_slot].patch;
+    if(fm_slot<6){uint8_t m[]={240,125,67,66,84,fm_slot+2,p.ratio,p.depth,p.feedback,p.decay,247};
+        plat_sysex_send(m,sizeof m);}
+    cb_dirty=1;
+}
+static void cb_chord_patch(void){
+    struct chord_patch p=chord_lane[chord_slot].patch;
+    if(chord_slot<6){uint8_t m[]={240,125,67,66,95,chord_slot+2,p.quality,p.voicing,p.strum,p.tone,247};
+        plat_sysex_send(m,sizeof m);}
+    cb_dirty=1;
+}
+static void cb_edit_organ(unsigned stops,unsigned speed){
+    if(stops==organ_registration[organ_slot] && speed==organ_speed[organ_slot])return;
+    organ_settings(organ_slot,stops,speed);cb_dirty=cb_roll_dirty=1;
+    if(organ_slot<ORGAN_LOCAL){
+        uint8_t m[]={240,125,67,66,97,organ_slot+2,stops,speed,247};plat_sysex_send(m,sizeof m);
+    }
+}
+static void cb_input(void){
+    static uint32_t previous;
+    uint32_t buttons=plat_buttons(),push=buttons & ~previous; previous=buttons;
+    int sel=plat_enc(EN_SELECT), k2=plat_enc(EN_K2),k1=plat_enc(EN_K1);
+    touch_poll();uint32_t keys=touch_keys();
+    for(unsigned k=0;k<27;k++)if(keys&(1u<<k))cb_velocity[k]=touch_vel(k);
+    cb_held=keys;
+    static uint8_t organ_key_slot[27],organ_key_pitch[27];
+    for(unsigned k=0;k<27;k++){
+        unsigned now=cb_organ_view(cb_page) && (keys&(1u<<k))?organ_slot+1u:0;
+        if(now==organ_key_slot[k])continue;
+        if(organ_key_slot[k])organ_key(organ_key_slot[k]-1,organ_key_pitch[k],0,1);
+        if(now){organ_key_pitch[k]=29+cb_octave*12+k;organ_key(now-1,organ_key_pitch[k],cb_velocity[k]?cb_velocity[k]:96,1);}
+        organ_key_slot[k]=now;
+    }
+    static uint8_t sent[27],bass_key_slot[27],bass_key_pitch[27],chord_key_slot[27],chord_key_pitch[27],fm_key_slot[27],fm_key_pitch[27];
+    for(unsigned k=0;k<27;k++){
+        unsigned now=cb_fm_view(cb_page) && (keys&(1u<<k))?fm_slot+1:0;
+        if(fm_key_slot[k]!=now){
+            if(fm_key_slot[k])fm_note(fm_key_slot[k]-1,fm_key_pitch[k],0,1);
+            if(now){fm_key_pitch[k]=29+cb_octave*12+k;fm_note(now-1,fm_key_pitch[k],cb_velocity[k]?cb_velocity[k]:96,1);}
+            fm_key_slot[k]=now;
+        }
+    }
+    for(unsigned k=0;k<27;k++){
+        unsigned now=cb_chord_view(cb_page) && (keys&(1u<<k))?chord_slot+1:0;
+        if(chord_key_slot[k]!=now){
+            if(chord_key_slot[k])chord_note(chord_key_slot[k]-1,chord_key_pitch[k],0,1);
+            if(now){chord_key_pitch[k]=29+cb_octave*12+k;chord_note(now-1,chord_key_pitch[k],cb_velocity[k]?cb_velocity[k]:96,1);}
+            chord_key_slot[k]=now;
+        }
+    }
+    for(unsigned k=0;k<27;k++){
+        unsigned now=cb_bass_view(cb_page) && (keys&(1u<<k))?bass_slot+1:0;
+        if(bass_key_slot[k]!=now){
+            if(bass_key_slot[k])bass_note(bass_key_slot[k]-1,bass_key_pitch[k],0,1);
+            if(now){bass_key_pitch[k]=29+cb_octave*12+k;bass_note(now-1,bass_key_pitch[k],cb_velocity[k]?cb_velocity[k]:96,1);}
+            bass_key_slot[k]=now;
+        }
+    }
+    for(unsigned k=0;k<27;k++){
+        unsigned down=(cb_page==CB_ORGAN || cb_page==CB_BASS || cb_page==CB_CHORD || cb_page==CB_FM || cb_page==CB_SYNTH || cb_page==CB_ROLL || (cb_page==CB_RESAMPLE && !cb_record)) && (keys&(1u<<k));
+        if(down && !sent[k]){
+            if(cb_page==CB_SYNTH || cb_page==CB_ROLL)wts_hit_scan[wts_focus][cb_octave*12+k]=0;
+            sent[k]=(uint8_t)(29+cb_octave*12+k);
+            unsigned vel=cb_velocity[k]?cb_velocity[k]:1;
+            plat_midi_send(9u|(0x9eu<<8)|((unsigned)sent[k]<<16)|(vel<<24),TO_USB);
+        }else if(!down && sent[k]){
+            plat_midi_send(8u|(0x8eu<<8)|((unsigned)sent[k]<<16),TO_USB);
+            sent[k]=0;
+        }
+    }
+    static unsigned transport_used,transport_scope;
+    unsigned rec=1u<<B_REC, play=1u<<B_PLAY, pair=rec|play;
+    unsigned scope=cb_page==CB_ORGAN || cb_page==CB_BASS || cb_page==CB_SYNTH || cb_page==CB_ROLL || cb_page==CB_KIT;
+    if(scope && (buttons&pair)==pair && !transport_used){cb_gesture(3);transport_used=1;}
+    if(scope && !transport_used && transport_scope){
+        if((transport_scope&rec) && !(buttons&rec))cb_gesture(1);
+        if((transport_scope&play) && !(buttons&play))cb_gesture(2);
+    }
+    if(!(buttons&pair))transport_used=0;
+    transport_scope=scope?(buttons&pair):0;
+    static unsigned host_press,host_switched;
+    static uint32_t host_since;
+    if(buttons==(1u<<B_ENV)){
+        if(!host_press){host_press=1;host_since=plat_ms();}
+        if(!host_switched && plat_ms()-host_since>=1200){
+            host_switched=1;
+            int enable=plat_usb_host_state()==USBH_OFF;
+            plat_usb_host(enable);
+            phone_notice_until=plat_ms()+1400u;
+            cb_notice=enable?"USB host mode":"USB device mode";
+            cb_dirty=1;
+        }
+    }else{
+        /* A short ENV tap (released before the 1.2 s host switch) steps FM Decay on the FM page. */
+        if(host_press && !host_switched && cb_page==CB_FM){
+            struct fm_patch *f=&fm_lane[fm_slot].patch;static const uint8_t steps[5]={0,32,64,95,127};
+            unsigned i=0;while(i<5 && steps[i]<=f->decay)i++;f->decay=steps[i%5];cb_fm_patch();
+        }
+        host_press=host_switched=0;
+    }
+    if(push==(1u<<B_GLO))phone_toggle();
+    if(push&(1u<<B_HOME))cb_enter(CB_SYNTH);
+    else if(push&(1u<<B_FX))cb_enter(CB_FX);
+    else if((push&(1u<<B_EDIT)) && cb_page==CB_DRUM && cb_editor_cap){
+        panel_pack_name[0]=0;cb_pack=cb_kit_pack;cb_file_index=0;cb_replacing=1;cb_request(CB_FILE_LIST);
+    }
+    else if(push&(1u<<B_EDIT)){cb_replacing=0;cb_region_browser=cb_page==CB_RESAMPLE;cb_request(CB_PACK_LIST);}
+    else if(push&(1u<<B_SEQ)){
+        if(cb_page==CB_DRUM && cb_editor_cap && cb_dest_mode){if(cb_dest_mode==1)cb_dest_mode=0;cb_dirty=1;}
+        else if(cb_page==CB_FILES && cb_replacing){cb_replacing=0;cb_enter(CB_DRUM);if(cb_editor_cap)cb_request(CB_EDITOR_AUDIO);}
+        else if(cb_page==CB_FILES && cb_loading && cb_kind>=CB_LOAD)cb_enter(CB_FILES);
+        else if(cb_page==CB_FILES)cb_request(CB_PACK_LIST);
+        else if(cb_page==CB_WAVE||cb_page==CB_OVERVIEW){
+            if(cb_have_files)cb_enter(CB_FILES);else cb_request(CB_FILE_LIST);
+        }
+        else if(cb_page==CB_SLICE||cb_page==CB_RESAMPLE)cb_enter(CB_WAVE);
+        else cb_enter(CB_SYNTH);
+    }else if(push&(1u<<B_SEL)){
+        if(cb_page==CB_ROLL && cb_detail_step<16 && cb_detail_scan && !cb_organ_view(cb_page))cb_hit_scan(0);
+        else if(cb_page==CB_SLOT){
+            uint8_t reply[]={240,125,67,66,66,cb_slot_number,cb_slot_kind,247};plat_sysex_send(reply,sizeof reply);
+        }else if(cb_page==CB_KIT){uint8_t q[]={240,125,67,66,60,cb_kit_hit,247};plat_sysex_send(q,sizeof q);}
+        else if(cb_page==CB_BASS){bass_lane[bass_slot].patch.poly^=1;cb_bass_patch();}
+        else if(cb_page==CB_FM){struct fm_patch *f=&fm_lane[fm_slot].patch;static const uint8_t steps[5]={0,32,64,95,127};
+            unsigned i=0;while(i<5 && steps[i]<=f->feedback)i++;f->feedback=steps[i%5];cb_fm_patch();}
+        else if(cb_page==CB_CHORD){struct chord_patch *c=&chord_lane[chord_slot].patch;c->strum=(c->strum+1)%CHORD_STRUMS;cb_chord_patch();}
+        else if(cb_page==CB_SYNTH){cb_engine_pick=0;cb_enter(CB_ENGINES);}
+        else if(cb_page==CB_DRUM && cb_editor_cap){
+            if(cb_dest_mode==1){
+                unsigned a=cb_editor_loop?cb_loop_in:cb_trim_in,b=cb_editor_loop?cb_loop_out:cb_trim_out;
+                uint8_t q[]={240,125,67,66,69,cb_token&127,cb_token>>7,cb_kit_pack,cb_drum_track,
+                    cb_drum_slot,cb_destination,a&127,a>>7,b&127,b>>7,247};
+                if(plat_sysex_send(q,sizeof q)>=0)cb_dest_mode=2;
+            }else if(!cb_dest_mode){cb_editor_loop^=1;cb_crop_status[0]=0;}
+            cb_dirty=1;
+        }
+        else if(cb_page==CB_DRUM){
+            panel_pack_name[0]=0;cb_pack=cb_kit_pack;cb_file_index=0;cb_replacing=1;cb_request(CB_FILE_LIST);
+        }
+        else if(cb_page==CB_ENGINES){
+            if(cb_engine_pick==5){organ_slot=ORGAN_LOCAL;cb_enter(CB_ORGAN);}
+            else if(cb_engine_pick==6){fm_slot=6;cb_enter(CB_FM);}
+            else if(cb_engine_pick==4){chord_slot=6;cb_enter(CB_CHORD);}
+            else if(cb_engine_pick==3){bass_slot=6;cb_enter(CB_BASS);}
+            else if(cb_engine_pick==2)cb_enter(CB_RESAMPLE);
+            else if(cb_engine_pick && !cb_count)cb_request(CB_PACK_LIST);
+            else cb_enter(cb_engine_pick?CB_WAVE:CB_SYNTH);
+        }
+        else if(cb_page==CB_FX){cb_chorus=(cb_chorus+1)%4;cb_physical_control(93,cb_chorus);cb_dirty=1;}
+        else if(!cb_loading && cb_page==CB_PACKS && cb_rows){
+            if(cb_pack!=cb_ids[cb_sel-cb_list_base])cb_file_index=0;
+            memcpy(panel_pack_name,cb_names[cb_sel-cb_list_base],sizeof panel_pack_name);cb_pack_index=cb_sel;cb_pack=cb_ids[cb_sel-cb_list_base];cb_request(CB_FILE_LIST);
+        }else if(cb_page==CB_FILES && cb_replacing && !cb_loading && cb_rows){
+            uint8_t change[]={0xf0,125,67,66,56,cb_drum_track,cb_drum_slot,cb_ids[cb_sel-cb_list_base],0xf7};
+            cb_replacing=0;cb_enter(CB_DRUM);plat_sysex_send(change,sizeof change);
+        }else if(cb_page==CB_FILES && cb_rows && (!cb_loading||cb_kind==CB_PREVIEW)){
+            cb_slot=cb_ids[cb_sel-cb_list_base];memcpy(cb_title,cb_names[cb_sel-cb_list_base],sizeof cb_title);cb_request(cb_region_browser?CB_SELECT_REGION:CB_LOAD);
+        }else if(cb_page==CB_OVERVIEW){cb_request(CB_COPY_REGION);}
+        else if(cb_page==CB_WAVE)cb_enter(cb_choice?CB_RESAMPLE:CB_SLICE);
+        else if(cb_page==CB_RESAMPLE)cb_use_take();
+        else if(!cb_loading && cb_message[0] && cb_page<=CB_FILES)cb_request(cb_kind);
+    }
+    if(cb_page==CB_SYNTH && cb_count && (push&(1u<<B_PLAY)) && !cb_bridge_v)cb_enter(CB_WAVE);
+    if(cb_page==CB_FILES && !cb_replacing && !cb_loading && cb_rows && (push&(1u<<B_PLAY))){
+        if(cb_preview_frames){panel_preview_since=plat_ms();cb_preview_event++;}
+        else{cb_slot=cb_ids[cb_sel-cb_list_base];cb_request(CB_PREVIEW);}
+    }
+    if(cb_page==CB_FILES && cb_replacing && !cb_loading && cb_rows && (push&(1u<<B_PLAY))){
+        uint8_t audition[]={0xf0,125,67,66,55,cb_drum_track,cb_drum_slot,cb_ids[cb_sel-cb_list_base],0xf7};
+        plat_sysex_send(audition,sizeof audition);
+    }
+    if(plat_usb_lost()){
+        usb_logical=usb_header=usb_view.hello=0;
+        bass_release(2);chord_release(2);fm_release(2);organ_silence(2);bass_clock_seen=0;
+        for(unsigned i=0;i<6;i++)memset(&track_wts[i],0,sizeof track_wts[i]);
+        for(unsigned pitch=0;pitch<75;pitch++)cb_seq_velocity[pitch]=cb_slot_voices[pitch]=0;
+    }
+    uint32_t packet;
+    for(unsigned i=0;i<32 && plat_midi_in(&packet,0);i++){
+        if(phone_request(packet,plat_midi_in_from()))continue;
+        unsigned status=(packet>>8)&255,note=(packet>>16)&127,velocity=(packet>>24)&127;
+        if(status==0xbc && note==123){bass_release(2);chord_release(2);fm_release(2);organ_silence(2);continue;}
+        if(status>=248){bass_clock(status);continue;}
+        if(((status&15)>=8 && (status&15)<=12) || (status&15)==15){
+            if(((status&240)==144 || (status&240)==128) && note>=29 && note<=103){
+                unsigned slot=(status&15)==15?5:(status&15)-8;
+                if(track_kind[slot]==7)organ_key(slot,note,(status&240)==144?velocity:0,2);
+                else if(track_kind[slot]==6)fm_note(slot,note,(status&240)==144?velocity:0,2);
+                else if(cb_rack_revision && cb_rack[(slot+2)*3]==5)chord_note(slot,note,(status&240)==144?velocity:0,2);
+                else bass_note(slot,note,(status&240)==144?velocity:0,2);
+                continue;
+            }
+        }
+        if(status==0xbe && (note==22||note==93||note==74)){
+            if(note==22){track_wts_patch[0].scan=velocity;cb_scan_dirty=1;}
+            if(note==93)track_wts_patch[0].chorus=cb_bound(velocity,3);
+            if(note==74)track_wts_patch[0].tone=velocity;
+            if(cb_page==CB_FX)cb_dirty=1;
+            continue;
+        }
+        if(status==0x9d && velocity && !cb_record && cb_take_count){cb_trigger_take(note);continue;}
+        if(status==0xad){cb_roll_event(note,velocity);continue;}
+        unsigned channel=status&15,kind=status&240;
+        if(note>=29 && note<=103 && (channel==14 || (channel>=2 && channel<=7 && track_kind[channel-2]==2))){
+            unsigned lane=channel==14?0:channel-1;
+            if(kind==160){wts_next_pitch[lane]=note;wts_next_scan[lane]=velocity+1;continue;}
+            if(kind==144 && velocity){
+                wts_hit_scan[lane][note-29]=wts_next_pitch[lane]==note?wts_next_scan[lane]:0;
+                wts_next_pitch[lane]=0;
+            }
+        }
+        if(channel>=2 && channel<=7 && (kind==144 || kind==128) && note>=29 && note<=103){
+            if(track_kind[channel-2]==3){
+                if(kind==144 && velocity && !(track_capture && track_focus==channel-2))track_trigger(channel-2,note,velocity);
+                continue;
+            }
+            track_wts[channel-2].voices[note-29].velocity=kind==144?velocity:0;
+            unsigned bit=1u<<channel;
+            if(kind==144 && velocity)cb_slot_voices[note-29]|=bit;else cb_slot_voices[note-29]&=~bit;
+            continue;
+        }
+        if((status==0x9e||status==0x8e) && note>=29 && note<=103)
+            cb_seq_velocity[note-29]=status==0x9e?velocity:0;
+        else if(status==0xbe && (note==120||note==123))
+            for(unsigned p=0;p<75;p++)cb_seq_velocity[p]=0;
+        if(kind==176 && note==22){
+            if(cb_organ_view(cb_page))cb_edit_organ(organ_registration[organ_slot],velocity);
+            else cb_set_scan(velocity);
+        }
+    }
+    if((cb_page==CB_ROLL || cb_page==CB_KIT) && k1)cb_gesture(k1>0?5:4);
+    if((cb_page==CB_SYNTH || cb_page==CB_ROLL) && !cb_bass_view(cb_page) && !cb_chord_view(cb_page) && !cb_organ_view(cb_page) && k2){
+        if(cb_page==CB_ROLL && cb_live_state && cb_detail_step<16){
+            unsigned next=cb_bound((int)(cb_detail_scan?cb_detail_scan-1:cb_scan)+k2,127);
+            cb_hit_scan(next+1);
+        }else{cb_set_scan((int)cb_scan+k2);cb_physical_control(22,cb_scan);}
+    }
+    if(cb_bass_view(cb_page)){
+        struct bass_patch *p=&bass_lane[bass_slot].patch;
+        if(k1||k2){p->cutoff=cb_bound((int)p->cutoff+k1,127);p->resonance=cb_bound((int)p->resonance+k2,127);cb_bass_patch();}
+        if(push&(1u<<B_ARP)){p->arp=(p->arp+1)%4;bass_lane[bass_slot].origin=bass_clock_steps;cb_bass_patch();}
+    }
+    if(cb_organ_view(cb_page) && ((cb_page==CB_ORGAN && k1)||k2)){
+        unsigned stops=cb_bound((int)organ_registration[organ_slot]+(cb_page==CB_ORGAN?k1:0),3);
+        unsigned speed=cb_bound((int)organ_speed[organ_slot]+k2,127);
+        cb_edit_organ(stops,speed);
+    }
+    if(cb_page==CB_FM && (k1||k2)){
+        struct fm_patch *f=&fm_lane[fm_slot].patch;
+        if(k1)f->ratio=(uint8_t)(((int)f->ratio+k1%FM_RATIOS+FM_RATIOS)%FM_RATIOS);
+        f->depth=(uint8_t)cb_bound((int)f->depth+k2,127);
+        cb_fm_patch();
+    }
+    if(cb_page==CB_CHORD && (k1||k2)){
+        struct chord_patch *c=&chord_lane[chord_slot].patch;
+        c->quality=(uint8_t)cb_bound((int)c->quality+k1,CHORD_QUALITIES-1);
+        c->voicing=(uint8_t)cb_bound((int)c->voicing+k2,CHORD_VOICINGS-1);
+        cb_chord_patch();
+    }
+    if(sel && cb_page==CB_SLOT){cb_slot_kind=1+cb_bound((int)cb_slot_kind-1+sel,6);cb_dirty=1;}
+    if(sel && (cb_page==CB_SYNTH||cb_page==CB_ENGINES)){
+        if(cb_page==CB_SYNTH){cb_engine_pick=0;cb_enter(CB_ENGINES);}
+        cb_engine_pick=cb_bound((int)cb_engine_pick+sel,6);cb_dirty=1;
+    }
+    if(cb_page==CB_DRUM && cb_editor_cap){
+        if(!cb_dest_mode && (k1||k2)){
+            panel_last_marker=k2?2:1;
+            int delta=(buttons&(1u<<B_PLAY))?1:129;
+            unsigned a=cb_editor_loop?cb_loop_in:cb_trim_in,b=cb_editor_loop?cb_loop_out:cb_trim_out;
+            unsigned lo=cb_editor_loop?cb_trim_in:0,hi=cb_editor_loop?cb_trim_out:CB_MARK_MAX;
+            a=lo+cb_bound((int)a-(int)lo+k1*delta,b-lo-1);
+            b=a+1+cb_bound((int)b-(int)a-1+k2*delta,hi-a-1);
+            if(cb_editor_loop){cb_loop_in=a;cb_loop_out=b;}
+            else{
+                unsigned follows_in=cb_loop_in==cb_trim_in,follows_out=cb_loop_out==cb_trim_out;
+                cb_trim_in=a;cb_trim_out=b;
+                cb_loop_in=follows_in || cb_loop_in<a || cb_loop_in>=b?a:cb_loop_in;
+                cb_loop_out=follows_out || cb_loop_out>b || cb_loop_out<=cb_loop_in?b:cb_loop_out;
+            }
+            cb_crop_status[0]=0;cb_dirty=1;
+        }
+        if((push&(1u<<B_SAVE)) && !cb_dest_mode && cb_editor_frames){
+            cb_destination=cb_drum_track;cb_dest_mode=1;cb_crop_status[0]=0;cb_dirty=1;
+        }
+        if(cb_dest_mode==1 && sel){cb_destination=cb_bound((int)cb_destination+sel,7);cb_dirty=1;}
+        if(!cb_loading && !cb_editor_frames && (push&(1u<<B_PLAY)))cb_request(CB_EDITOR_AUDIO);
+    }else if(cb_page==CB_DRUM && (k1||k2)){
+        cb_start=cb_bound((int)cb_start+k1,127);cb_length=cb_bound((int)cb_length+k2,127);
+        uint8_t edit[]={0xf0,125,67,66,54,cb_drum_track,cb_drum_slot,cb_start,cb_length,0xf7};
+        plat_sysex_send(edit,sizeof edit);cb_dirty=1;
+    }
+    if(cb_page==CB_FX && (k1||k2)){
+        cb_chorus=cb_bound((int)cb_chorus+k1,3);cb_tone=cb_bound((int)cb_tone+k2,127);if(k1)cb_physical_control(93,cb_chorus);if(k2)cb_physical_control(74,cb_tone);cb_dirty=1;
+    }
+    if(sel && cb_rows && (cb_page==CB_PACKS||cb_page==CB_FILES) && (!cb_loading||cb_kind==CB_PREVIEW||cb_kind<CB_LOAD)){
+        unsigned next=cb_bound((int)cb_sel+sel,cb_rows-1);
+        if(next!=cb_sel){
+            cb_stop_preview();if(cb_kind==CB_PREVIEW)cb_loading=0;
+            cb_sel=next;if(cb_page==CB_FILES)cb_file_index=next;else cb_pack_index=next;
+            if(next<cb_list_base || next>=cb_list_base+CB_NAME_WINDOW){
+                unsigned total=cb_rows;cb_fetch(cb_page==CB_FILES?CB_FILE_LIST:CB_PACK_LIST,1);
+                if(cb_loading)cb_rows=total;
+            }else if(!cb_loading)cb_say("");
+        }
+    }
+    if(cb_page==CB_OVERVIEW && (k1||k2)){
+        cb_region_in=cb_bound((int)cb_region_in+k1,cb_region_out-1);
+        cb_region_out=cb_region_in+1+cb_bound((int)cb_region_out+k2-(int)cb_region_in-1,126-cb_region_in);
+        cb_say("");
+    }
+    if(cb_page==CB_WAVE && sel){cb_choice=cb_bound((int)cb_choice+sel,1);cb_dirty=1;}
+    if(cb_page==CB_RESAMPLE && (push&(1u<<B_REC))){
+        if(cb_record)cb_finish_capture();
+        else{
+            unsigned room=track_free(track_focus);
+            if(room){track_begin(track_focus,room);cb_save_status[0]=0;cb_take_play=0;track_capture=cb_record=1;}
+            else cb_copy(cb_save_status,sizeof cb_save_status,(const uint8_t*)"Track RAM full",14);
+        }
+        cb_dirty=1;
+    }
+    if(cb_page==CB_RESAMPLE && (push&(1u<<B_PLAY)) && !cb_record && cb_take_count)cb_trigger_take(60);
+    if((cb_page==CB_RESAMPLE||cb_page==CB_WAVE) && (push&(1u<<B_SAVE)))cb_offer_take();
+    if(push & ((1u<<B_OCTUP)|(1u<<B_OCTDN)))cb_octave=cb_bound((int)cb_octave+((push&(1u<<B_OCTUP))?1:-1),4);
+}
+static void cb_line(unsigned y,const char *s,uint16_t c){draw_text_box(8,y,224,&FONT_B,s,c,0);}
+/* Panel bands fit the platform's strip canvas. All page renderers use the
+ * design/system grid; time-sensitive redraws repaint only the affected bands. */
+#define P_STAGE RGB(10,17,23)
+#define P_RULE RGB(39,54,61)
+#define P_GRID RGB(24,36,43)
+#define P_TEXT RGB(240,244,246)
+#define P_GRAY RGB(128,140,148)
+#define P_DIM RGB(70,88,98)
+#define P_SKY RGB(135,213,251)
+#define P_MINT RGB(134,227,193)
+#define P_LILAC RGB(212,183,250)
+#define P_TRIM RGB(134,200,249)
+#define P_LOOP RGB(196,161,244)
+#define P_WAVE RGB(134,220,211)
+#define P_REC RGB(255,92,92)
+#define P_WARN RGB(240,200,120)
+static const uint16_t panel_pad[]={RGB(32,200,160),RGB(224,72,104),RGB(64,112,232),RGB(164,92,224),
+    RGB(104,216,132),RGB(224,108,182),RGB(60,182,232),RGB(180,160,220)};
+static const char *const panel_modes[]={"Off","I","II","I + II"};
+static uint16_t panel_mix(uint16_t a,uint16_t b,unsigned percent){
+    unsigned t=100-percent;
+    return ((((a>>11)*t+(b>>11)*percent)/100)<<11) |
+           (((((a>>5)&63)*t+((b>>5)&63)*percent)/100)<<5) |
+           (((a&31)*t+(b&31)*percent)/100);
+}
+static void panel_frame(int x,int y,int w,int h,uint16_t c){
+    cv_rect(x,y,w,1,c);cv_rect(x,y+h-1,w,1,c);cv_rect(x,y,1,h,c);cv_rect(x+w-1,y,1,h,c);
+}
+static void panel_value(char *out,const char *prefix,unsigned n,const char *suffix){
+    while(*prefix)*out++=*prefix++;
+    cb_number(n,out);while(*out)out++;
+    while(*suffix)*out++=*suffix++;
+    *out=0;
+}
+static unsigned panel_len(const char *s){
+    const char *end=s;while(*end)end++;return end-s;
+}
+static void panel_filename(const char *src,char *out,int w,const felucca_font_t *font){
+    cb_copy(out,96,(const uint8_t*)src,95);
+    unsigned n=panel_len(out);
+    if(n>=4 && out[n-4]=='.' && (out[n-3]|32)=='w' && (out[n-2]|32)=='a' && (out[n-1]|32)=='v')out[n-=4]=0;
+    if(text_w(font,out)<=w)return;
+    char original[96];memcpy(original,out,n+1);
+    for(int keep=(int)n-1;keep>0;keep--){
+        int head=(keep+1)/2,tail=keep/2;
+        if(keep+4>96)continue;
+        memcpy(out,original,head);memcpy(out+head,"...",3);
+        memcpy(out+head+3,original+n-tail,tail);out[keep+3]=0;
+        if(text_w(font,out)<=w)return;
+    }
+    out[0]=0;
+}
+static void panel_header(const char *section,const char *page,uint16_t c,const char *right){
+    cv_begin(240,18,panel_mix(C_BLACK,c,22));
+    cv_rect(0,17,240,1,panel_mix(C_BLACK,c,55));
+    int x=cv_text(8,0,&FONT_XS,section,c);
+    if(*page){cv_rect(x+5,8,2,2,P_TEXT);cv_text(x+12,0,&FONT_XS,page,P_TEXT);}
+    cv_text(232-text_w(&FONT_XS,right),0,&FONT_XS,right,P_TEXT);cv_blit(0,0);
+}
+static void panel_title(const char *name,const char *sub){
+    int width=224-(*sub?8+text_w(&FONT_XS,sub):0);
+    char s[96];const felucca_font_t *font=text_w(&FONT_M,name)<=width?&FONT_M:&FONT_B;
+    panel_filename(name,s,width,font);cv_begin(240,31,C_BLACK);
+    cv_text(8,font==&FONT_M?-1:4,font,s,P_TEXT);
+    cv_text(232-text_w(&FONT_XS,sub),8,&FONT_XS,sub,P_GRAY);cv_blit(0,19);
+}
+static void panel_stage(unsigned height){cv_begin(224,height,P_STAGE);}
+static void panel_ring(int x,int y,int size,unsigned value,uint16_t c){
+    int r=(size-1)/2,cx=x+r,cy=y+r;
+    for(int a=0;a<360;a+=4){
+        float rad=(a+135)*.0174532925f;
+        int dx=(int)(fm_cosf(rad)*(r-1)),dy=(int)(fm_sinf(rad)*(r-1));
+        cv_rect(cx+dx,cy+dy,2,2,a<=270u*value/127?c:P_RULE);
+    }
+    float pos=(135.f+270.f*value/127)*.0174532925f;
+    cv_rect(cx+(int)(fm_cosf(pos)*(r-4))-1,cy+(int)(fm_sinf(pos)*(r-4))-1,3,3,P_TEXT);
+}
+static void panel_control(unsigned column,const char *label,const char *value,int position,uint16_t c){
+    int x=column?124:8;
+    cv_begin(108,44,C_BLACK);
+    if(position>=0)panel_ring(0,4,15,position,c);
+    int tx=position>=0?20:0;
+    cv_text(tx,0,&FONT_XS,label,c);
+    cv_text(tx,12,text_w(&FONT_M,value)>104-tx?&FONT_B:&FONT_M,value,P_TEXT);
+    cv_blit(x,156);
+}
+struct panel_key{const char *key,*verb;uint16_t color;};
+static void panel_keys(struct panel_key a,struct panel_key b,struct panel_key c){
+    struct panel_key keys[]={a,b,c};int x=8;
+    cv_begin(240,30,C_BLACK);
+    for(unsigned i=0;i<3;i++){
+        if(!keys[i].key)continue;
+        uint16_t color=keys[i].color?keys[i].color:P_GRAY;
+        int w=text_w(&FONT_T,keys[i].key)+8;
+        cv_rect(x,8,w,15,panel_mix(C_BLACK,color,25));panel_frame(x,8,w,15,panel_mix(C_BLACK,color,70));
+        cv_text(x+4,8,&FONT_T,keys[i].key,P_TEXT);
+        x=cv_text(x+w+4,6,&FONT_XS,keys[i].verb,color)+10;
+    }
+    cv_blit(0,206);
+}
+#define PK(k,v,c) ((struct panel_key){k,v,c})
+#include "fm-panel.h"
+#define PN ((struct panel_key){0,0,0})
+static void panel_wave(const uint8_t *peaks,int w,int h,int lo,int hi,uint16_t c){
+    cv_rect(0,h/2,w,1,P_RULE);
+    if(!peaks)return;
+    for(int x=0;x<w;x++){
+        int col=2*(x*99/(w-1));
+        int top=3+(127-peaks[col+1])*(h-7)/127,bottom=3+(127-peaks[col])*(h-7)/127;
+        cv_rect(x,top,1,bottom>=top?bottom-top+1:1,x<lo||x>hi?P_DIM:c);
+    }
+}
+/* The bright contour uses the same two tables and blend as the oscillator. */
+static void cb_trace(unsigned position,uint16_t c,int weight){
+    unsigned k=position/127,next=k<7?k+1:7,blend=position%127;
+    int depth=position*5/127,last=0;
+    for(int x=0;x<170;x++){
+        unsigned j=x*127/169;
+        int sample=(cb_shapes[k][j]*(127-(int)blend)+cb_shapes[next][j]*(int)blend)/127;
+        int y=62-depth-x*8/169-sample*16/128;
+        int top=x && last<y?last:y,bottom=x && last>y?last:y;
+        cv_rect(10+depth+x,top,weight==3?2:1,bottom-top+weight,c);last=y;
+    }
+}
+static void cb_draw_scan(uint16_t accent){
+    char n[16],shape[20],slot[20];
+    panel_value(slot,"SLOT ",wts_focus?wts_focus+2:2,"");
+    panel_header("ENGINE","WTS",accent,slot);
+    unsigned index=1+(cb_scan*7+63)/127;
+    panel_value(shape,"SHAPE ",index," / 8");panel_title("Jacquard",shape);
+    panel_stage(102);
+    for(int k=7;k>=0;k--)cb_trace(k*127,panel_mix(P_STAGE,accent,18+5*(7-k)),1);
+    cb_trace(cb_scan*7,accent,3);
+    unsigned x=204*cb_scan/127;cv_rect(10,92,204,2,P_RULE);cv_rect(10,92,x,2,accent);cv_rect(8+x,88,5,10,P_TEXT);
+    cv_blit(8,50);cb_number(index,n);panel_control(0,"Shape",n,-1,accent);
+    cb_number(cb_scan,n);panel_control(1,"K2 Scan",n,cb_scan,accent);
+}
+static void cb_draw_roll(void){
+    unsigned poly=cb_live_state && cb_poly_ready;
+    unsigned selected=poly?cb_detail_step:cb_roll_selected,detail=selected<16 && (poly?cb_detail_pitch:cb_roll_notes[2*selected]);
+    unsigned selectedPitch=detail?(poly?cb_detail_pitch:cb_roll_notes[2*selected]):0;
+    unsigned selectedGate=detail?(poly?cb_detail_gate:cb_roll_notes[2*selected+1]):0;
+    unsigned first=detail?(selected/8)*8:0,columns=detail?8:16;
+    unsigned low=103,high=29;
+    for(unsigned s=0;s<16;s++){
+        unsigned pitch=cb_roll_notes[2*s];if(!pitch)continue;
+        if(pitch<low)low=pitch;
+        if(pitch>high)high=pitch;
+    }
+    if(poly){for(unsigned i=0;i<cb_segment_count;i++){unsigned p=cb_segments[i].pitch;if(p<low)low=p;if(p>high)high=p;}}
+    if(cb_carry_gate){if(cb_carry_pitch<low)low=cb_carry_pitch;if(cb_carry_pitch>high)high=cb_carry_pitch;}
+    if(detail){low=cb_roll_base;high=low+3;
+        unsigned pitch=selectedPitch;if(pitch<low)low=pitch;
+        if(pitch>high)high=pitch;
+    }else if(high<low){low=cb_roll_base;high=low+3;}
+    while(high-low<3){if(low>29)low--;else high++;}
+    uint16_t blue=P_SKY,white=P_TEXT;
+    unsigned labels=1u+selected+(cb_live_state<<8)+(cb_live_mode<<11)+(cb_live_bar<<12);
+    if(detail)labels=(labels*16777619u ^ selectedPitch)*16777619u ^ selectedGate;
+    labels=labels*16777619u ^ (cb_organ_view(cb_page)?organ_speed[organ_slot]:cb_bass_view(cb_page)?bass_lane[bass_slot].patch.resonance:cb_scan);
+    labels=(labels*16777619u ^ cb_roll_pin)*16777619u ^ cb_detail_scan;
+    unsigned refresh=labels!=cb_roll_labels;cb_roll_labels=labels;
+    char heading[32];panel_value(heading,"BAR ",cb_live_bar+1,cb_live_state==3?"  REC":cb_roll_pin?"  PIN":"");
+    if(refresh){
+        panel_header("GRID",cb_organ_view(cb_page)?"ORGAN":cb_bass_view(cb_page)?"BASS":"WTS",blue,heading);
+        panel_title(detail?(first?"Steps 9-16":"Steps 1-8"):"Phrase",cb_live_mode?"REPLACE":"OVERDUB");
+    }
+    panel_stage(96);
+    unsigned width=224/columns,rowHeight=80/(high-low+1);
+    if(rowHeight>14)rowHeight=14;
+    if(rowHeight<1)rowHeight=1;
+    for(unsigned pitch=low;pitch<=high;pitch++){
+        unsigned pc=pitch%12;
+        if(pc==1||pc==3||pc==6||pc==8||pc==10)
+            cv_rect(0,4+(high-pitch)*80/(high-low+1),224,rowHeight,RGB(14,22,29));
+    }
+    for(unsigned c=0;c<columns;c++)cv_rect(c*width,4,1,80,c%4?P_GRID:P_RULE);
+    if(poly){
+        for(unsigned i=0;i<cb_segment_count;i++){struct roll_segment n=cb_segments[i];
+            if(n.pitch<low||n.pitch>high){
+                int hint=(int)(n.start*width/6)-(int)(first*width);
+                cv_rect(hint+3,n.pitch>high?1:85,6,2,P_WARN);continue;
+            }
+            int x=(int)(n.start*width/6)-(int)(first*width);
+            int end=(int)((n.start+n.length)*width+5)/6-(int)(first*width);
+            int l=x<0?0:x,r=end>224?224:end;if(r<=l)continue;
+            unsigned y=4+(high-n.pitch)*80/(high-low+1);
+            cv_rect(l,y,r-l,rowHeight,detail&&n.pitch==selectedPitch&&n.start==selected*6?RGB(183,142,226):blue);
+            if(n.attack&&x>=0){cv_rect(x,y,1,rowHeight,C_BLACK);if(r>x+1)cv_rect(x+1,y,1,rowHeight,white);}
+        }
+    }
+    if(!poly && cb_live_state && cb_carry_gate && !detail){
+        unsigned ticks=cb_carry_gate;
+        for(unsigned i=0;i<16;i++)if(cb_roll_notes[2*i]){if(i*6<ticks)ticks=i*6;break;}
+        if(ticks)cv_rect(0,4+(high-cb_carry_pitch)*80/(high-low+1),(ticks*width+5)/6,rowHeight,blue);
+    }
+    for(unsigned s=0;!poly && s<16;s++){
+        unsigned pitch=cb_roll_notes[2*s],gate=cb_roll_notes[2*s+1];
+        if(!pitch || pitch<low || pitch>high)continue;
+        /* The legacy single-note snapshot ends a gate at the next onset. */
+        for(unsigned d=1;d<16 && d*6<gate;d++)if(cb_roll_notes[((s+d)&15)*2]){gate=d*6;break;}
+        int y=4+(high-pitch)*80/(high-low+1);
+        for(int wrap=cb_live_state?0:-1;wrap<=0;wrap++){
+            int start=((int)s+16*wrap-(int)first)*(int)width;
+            int end=start+(int)((gate*width+5)/6);
+            int left=start<0?0:start,right=end>224?224:end;
+            if(right<=left)continue;
+            cv_rect(left,y,right-left,rowHeight,detail && s==selected?RGB(183,142,226):blue);
+            if(start>=0){cv_rect(start,y,1,rowHeight,C_BLACK);
+                if(right>start+1)cv_rect(start+1,y,1,rowHeight,white);}
+        }
+    }
+    if(cb_roll_cursor>=first && cb_roll_cursor<first+columns)
+        cv_rect((cb_roll_cursor-first)*width,4,2,80,white);
+    for(unsigned i=0;i<16;i++)cv_rect(1+i*14,88,12,4,i==cb_roll_cursor?white:cb_roll_notes[2*i]?blue:P_RULE);
+    cv_blit(8,50);
+    if(!refresh)return;
+    char val[24];
+    if(detail){
+        static const char *const names[]={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
+        char note[24];panel_value(note,names[selectedPitch%12],selectedPitch/12-1," / gate");
+        panel_value(val,"",selectedGate," ticks");panel_control(0,note,val,-1,P_LILAC);
+    }else{
+        const char *state=cb_live_state==1?"Armed":cb_live_state==2?"Wait input":cb_live_state==3?"Recording":cb_live_state==4?"Playback":"Overview";
+        panel_control(0,"Phrase",state,-1,blue);
+    }
+    unsigned knob=cb_organ_view(cb_page)?organ_speed[organ_slot]:cb_bass_view(cb_page)?bass_lane[bass_slot].patch.resonance:cb_scan;
+    if(detail && cb_detail_scan && !cb_bass_view(cb_page) && !cb_organ_view(cb_page))knob=cb_detail_scan-1;
+    cb_number(knob,val);panel_control(1,cb_organ_view(cb_page)?"K2 Rotor":cb_bass_view(cb_page)?"K2 Res":detail && cb_live_state?"K2 Hit Scan":"K2 Scan",val,knob,blue);
+    if(detail && cb_detail_scan && !cb_organ_view(cb_page))panel_keys(PK("SEL","Clear lock",P_LILAC),PK("REC","Arm",P_REC),PK("PLAY","Transport",0));
+    else panel_keys(PK("HOLD","Detail",0),PK("REC","Arm",P_REC),PK("PLAY","Transport",0));
+}
+struct panel_sample{char name[96];uint8_t peaks[200],pack;unsigned ms;};
+static struct panel_sample panel_samples[8];
+static void panel_remember_sample(unsigned ms){
+    struct panel_sample *s=&panel_samples[cb_drum_track];
+    s->pack=cb_kit_pack;memcpy(s->name,cb_drum_title,sizeof s->name);
+    memcpy(s->peaks,cb_drum_peaks,sizeof s->peaks);s->ms=ms;
+}
+static const struct panel_sample *panel_kit_sample(unsigned i){
+    const struct panel_sample *s=&panel_samples[i];
+    return s->name[0] && s->pack==cb_kit_pack && !memcmp(s->name,cb_kit_names[i],panel_len(cb_kit_names[i])+1)?s:0;
+}
+static void cb_draw_kit(unsigned force){
+    static unsigned shape=255,edit=255,mask,hit,flags;
+    static uint8_t positions[8];
+    unsigned layout=force || shape!=cb_layout_shape || edit!=cb_layout_edit || memcmp(positions,cb_kit_positions,8);
+    unsigned select=cb_layout_edit?cb_layout_edit-1:cb_kit_hit;
+    if(layout || flags!=cb_kit_flags){
+        char track[20];panel_value(track,"TRACK ",cb_slot_kind==1 && cb_slot_number>=2?cb_slot_number+1:1,"");
+        panel_header("RHYTHM","KIT",P_MINT,track);
+        panel_title(cb_layout_edit?"Kit layout":"Finger drum kit",cb_kit_flags&8?"RECORDING":cb_kit_flags&1?"ARMED":cb_kit_flags&4?"REPLACE":"OVERDUB");
+    }
+    if(layout){lcd_fill(8,50,224,101,C_BLACK);memcpy(positions,cb_kit_positions,8);}
+    int left=7,right=0,top=3,bottom=0;
+    for(unsigned i=0;i<8;i++){
+        int x=positions[i]%8,y=positions[i]/8;
+        if(x<left)left=x;
+        if(x>right)right=x;
+        if(y<top)top=y;
+        if(y>bottom)bottom=y;
+    }
+    if(cb_layout_edit){left=top=0;right=7;bottom=3;}
+    int cw=228/(right-left+1),ch=100/(bottom-top+1),w=cw-4,h=ch-4;
+    for(unsigned i=0;i<8;i++){
+        if(!layout && !((mask^cb_kit_held)&(1u<<i)) && (select==i)==(hit==i))continue;
+        uint16_t c=panel_pad[i];unsigned down=cb_kit_held&(1u<<i);
+        cv_begin(w,h,down?c:panel_mix(C_BLACK,c,18));
+        panel_frame(0,0,w,h,select==i?P_TEXT:panel_mix(C_BLACK,c,80));
+        if(select==i)panel_frame(1,1,w-2,h-2,P_TEXT);
+        char digit[4],name[96];cb_number(i+1,digit);
+        cv_text(5,0,&FONT_B,digit,down?C_BLACK:c);
+        panel_filename(cb_kit_names[i],name,w-8,&FONT_T);
+        if(h>=30)cv_text(5,h-19,&FONT_T,name,down?C_BLACK:panel_mix(c,P_TEXT,30));
+        const struct panel_sample *sample=panel_kit_sample(i);
+        if(sample && w>=49)for(int x=0;x<16;x++){
+            int peak=(sample->peaks[(x*99/15)*2+1]-64)/10;
+            if(peak>0)cv_rect(w-20+x,13-peak,1,2*peak,down?C_BLACK:c);
+        }
+        cv_blit(8+(positions[i]%8-left)*cw,50+(positions[i]/8-top)*ch);
+    }
+    if(layout || hit!=select || flags!=cb_kit_flags){
+        const struct panel_sample *sample=panel_kit_sample(select);
+        char name[96],ms[20]="";
+        panel_filename(cb_kit_names[select],name,165,&FONT_B);
+        cv_begin(224,49,C_BLACK);cv_rect(0,0,224,1,P_RULE);
+        if(sample && sample->ms)panel_value(ms,"",sample->ms," ms");
+        cv_text(0,3,&FONT_B,name,P_TEXT);cv_text(224-text_w(&FONT_XS,ms),5,&FONT_XS,ms,P_GRAY);cv_blit(8,152);
+        if(cb_layout_edit){
+            static const char *const layouts[]={"4 x 2","3-3-2","8 wide","2 x 4","Custom"};
+            draw_text_box(8,174,224,&FONT_B,layouts[cb_layout_shape],P_MINT,0);
+        }else if(sample){
+            cv_begin(224,26,C_BLACK);panel_wave(sample->peaks,224,26,0,223,panel_pad[select]);cv_blit(8,176);
+        }
+        if(cb_layout_edit)panel_keys(PK("PAD","Position",0),PK("PATTERN","Done",P_MINT),PN);
+        else panel_keys(PK("SEL","Edit sound",0),PK("REC","Arm",P_REC),PK("PLAY","Transport",0));
+    }
+    shape=cb_layout_shape;edit=cb_layout_edit;mask=cb_kit_held;hit=select;flags=cb_kit_flags;
+}
+static int cb_plot_x(unsigned mark){return ((int)mark-(int)cb_view_lo)*223/(int)(cb_view_hi-cb_view_lo);}
+static void cb_editor_plot(void){
+    panel_stage(102);
+    if(!cb_editor_frames){
+        const char *status=cb_loading?"Loading audition":cb_message[0]?cb_message:"No audio in RAM";
+        cv_text(10,30,&FONT_B,status,P_TEXT);cv_rect(10,62,204,3,P_RULE);
+        if(cb_loading && cb_expected)cv_rect(10,62,204*cb_received/cb_expected,3,P_MINT);
+        cv_blit(8,50);return;
+    }
+    int a=cb_plot_x(cb_trim_in),b=cb_plot_x(cb_trim_out);
+    int l=cb_plot_x(cb_loop_in),r=cb_plot_x(cb_loop_out);
+    if(cb_zoomed())cv_rect(a,6,b-a+1,90,RGB(17,33,39));
+    if(cb_editor_loop)cv_rect(l,6,r-l+1,90,RGB(34,28,54));
+    for(int x=28;x<224;x+=28)cv_rect(x,6,1,90,P_GRID);
+    panel_wave(cb_plot_peaks(),224,102,a,b,P_WAVE);
+    uint16_t trim=cb_editor_loop?panel_mix(P_STAGE,P_TRIM,45):P_TRIM;
+    uint16_t loop=cb_editor_loop?P_LOOP:panel_mix(P_STAGE,P_LOOP,45);
+    int tw=cb_editor_loop?1:2,lw=cb_editor_loop?2:1;
+    cv_rect(a,3,tw,90,trim);cv_rect(b-tw+1,3,tw,90,trim);
+    cv_rect(a,3,7,3,trim);cv_rect(b-6,3,7,3,trim);
+    cv_rect(l,58,lw,38,loop);cv_rect(r-lw+1,58,lw,38,loop);cv_rect(l,95,r-l+1,1,loop);
+    for(int k=0;k<6;k++){cv_rect(l+k,90+k,1,6-k,loop);cv_rect(r-k,90+k,1,6-k,loop);}
+    unsigned cursor=cb_editor_cursor;
+    if(cursor>=cb_view_lo && cursor<=cb_view_hi && cursor!=CB_MARK_MAX)cv_rect(cb_plot_x(cursor),6,1,90,P_TEXT);
+    if(cb_zoomed()){
+        cv_text(4,7,&FONT_XS,"ZOOM",P_GRAY);
+        cv_rect(0,99,224,2,P_RULE);
+        unsigned start=cb_view_lo*222/CB_MARK_MAX,end=cb_view_hi*222/CB_MARK_MAX;
+        cv_rect(start,99,end-start+2,2,P_TEXT);
+    }
+    if(panel_fine){cv_rect(178,4,42,14,P_TEXT);cv_text(187,2,&FONT_XS,"FINE",C_BLACK);}
+    cv_blit(8,50);
+}
+static void cb_editor_screen(void){
+    char right[36],ms[18],value[24];
+    unsigned duration=cb_editor_rate?cb_editor_frames*1000u/cb_editor_rate:0;
+    panel_value(right,"PAD ",cb_drum_track+1,"");
+    if(duration){unsigned len=panel_len(right);panel_value(right+len,"  /  ",duration," ms");}
+    panel_header("SAMPLE",cb_editor_loop?"LOOP":"TRIM",P_MINT,right);panel_title(cb_drum_title,"");
+    cb_editor_plot();
+    uint16_t active=cb_editor_loop?P_LOOP:P_TRIM;
+    if(cb_dest_mode){
+        cv_begin(224,49,C_BLACK);cv_rect(0,0,224,1,P_RULE);
+        cv_text(0,1,&FONT_XS,cb_dest_mode==2?"Writing to SD":cb_editor_loop?"Save loop to":"Save trim to",active);
+        panel_value(value,"Pad ",cb_destination+1,"");cv_text(0,14,&FONT_M,value,P_TEXT);
+        for(unsigned i=0;i<8;i++){
+            int x=122+(i%4)*26,y=3+(i/4)*14;uint16_t c=panel_pad[i];
+            cv_rect(x,y,23,12,i==cb_destination?c:panel_mix(C_BLACK,c,20));
+            panel_frame(x,y,23,12,i==cb_destination?P_TEXT:panel_mix(C_BLACK,c,70));
+        }
+        cv_blit(8,156);
+        char warning[96]="Replaces ",name[96];const char *dst=cb_kit_names[cb_destination];
+        if(cb_destination==cb_drum_track)dst=cb_drum_title;
+        panel_filename(dst,name,164,&FONT_T);
+        cb_copy(warning+9,sizeof warning-9,(const uint8_t*)(*name?name:value),85);
+        draw_text_box(8,194,224,&FONT_T,warning,cb_destination==cb_drum_track?P_WARN:P_GRAY,0);
+        if(cb_dest_mode==2)panel_keys(PK("SD","Verifying WAV",P_MINT),PN,PN);
+        else panel_keys(PK("SELECT","Pad",0),PK("SEL","Write",P_MINT),PK("SEQ","Cancel",0));
+    }else{
+        unsigned pos[]={cb_editor_loop?cb_loop_in:cb_trim_in,cb_editor_loop?cb_loop_out:cb_trim_out};
+        for(unsigned i=0;i<2;i++){
+            panel_value(ms,"",(duration/CB_MARK_MAX)*pos[i]+(duration%CB_MARK_MAX)*pos[i]/CB_MARK_MAX," ms");
+            panel_control(i,cb_editor_loop?(i?"K2 Loop out":"K1 Loop in"):(i?"K2 Out":"K1 In"),
+                cb_editor_frames?ms:"--",cb_editor_frames?(int)(pos[i]*127/CB_MARK_MAX):-1,
+                !panel_last_marker||panel_last_marker==i+1?active:panel_mix(active,P_GRAY,55));
+        }
+        if(cb_crop_status[0])draw_text_box(8,192,224,&FONT_XS,cb_crop_status,P_MINT,0);
+        if(!cb_editor_frames)panel_keys(PK("PLAY","Load audition",P_MINT),PK("EDIT","Files",0),PN);
+        else panel_keys(PK("SEL",cb_editor_loop?"Trim":"Loop",0),PK("PLAY","Fine",0),PK("SAVE","To pad",P_MINT));
+    }
+}
+static void panel_preview_wave(unsigned frames){
+    if(!frames)return;
+    const int16_t *pcm=cb_samples[1-cb_bank];
+    for(unsigned x=0;x<100;x++){
+        unsigned start=x*frames/100,end=(x+1)*frames/100;
+        int lo=pcm[start],hi=lo;
+        for(unsigned i=start+1;i<end;i++){if(pcm[i]<lo)lo=pcm[i];if(pcm[i]>hi)hi=pcm[i];}
+        panel_preview_peaks[2*x]=(lo+32768)/512;panel_preview_peaks[2*x+1]=(hi+32768)/512;
+    }
+}
+static void panel_preview_strip(void){
+    cv_begin(224,40,C_BLACK);
+    if(cb_preview_frames && cb_page==CB_FILES && cb_ids[cb_sel-cb_list_base]==cb_slot && cb_preview_rate){
+        panel_wave(panel_preview_peaks,224,40,0,223,P_MINT);
+        unsigned duration=cb_preview_frames*1000/cb_preview_rate,elapsed=plat_ms()-panel_preview_since;
+        if(duration && elapsed<duration)cv_rect(elapsed*223/duration,0,1,40,P_TEXT);
+    }else if(*cb_message && cb_rows)cv_text(4,6,&FONT_XS,cb_message,P_GRAY);
+    cv_blit(8,160);
+}
+static void panel_files(void){
+    char section[24],right[36]="",title[96];
+    panel_value(section,"PACK ",cb_pack+1,"");
+    if(cb_rows && !cb_loading){panel_value(right,"",cb_sel+1," / ");cb_number(cb_rows,right+panel_len(right));}
+    panel_header(cb_page==CB_PACKS?"RHYTHM":section,cb_page==CB_PACKS?"PACKS":"SAMPLES",P_MINT,right);
+    const char *name=cb_page==CB_PACKS?"Sample library":*panel_pack_name?panel_pack_name:section;
+    panel_title(name,cb_replacing?"CHANGE SAMPLE":"");
+    cv_begin(224,105,C_BLACK);
+    unsigned end=cb_list_base+CB_NAME_WINDOW;if(end>cb_rows)end=cb_rows;
+    int first=(int)cb_sel-2;if(first>(int)end-5)first=(int)end-5;if(first<(int)cb_list_base)first=cb_list_base;
+    if(!cb_rows || (cb_loading && cb_kind!=CB_PREVIEW)){
+        cv_text(8,32,&FONT_B,*cb_message?cb_message:"Folder empty",P_GRAY);
+    }else for(unsigned j=0;j<5 && first+j<end;j++){
+        unsigned index=first+j;int y=21*j;unsigned active=index==cb_sel;
+        if(active){cv_rect(0,y,224,20,panel_mix(C_BLACK,P_MINT,22));cv_rect(0,y,3,20,P_MINT);}
+        const felucca_font_t *f=active?&FONT_B:&FONT_S;
+        panel_filename(cb_names[index-cb_list_base],title,207,f);cv_text(8,y-1,f,title,active?P_TEXT:P_GRAY);
+    }
+    cv_blit(8,50);
+    panel_preview_strip();
+    if(cb_page==CB_PACKS)panel_keys(PK("SEL","Open",P_MINT),PK("SEQ","Back",0),PN);
+    else panel_keys(PK("PLAY","Preview",0),PK("SEL",cb_replacing?"Assign":"Load",P_MINT),PK("SEQ","Back",0));
+}
+static void panel_icon(unsigned type,uint16_t c){
+    if(type==0 || type==4){for(unsigned i=0;i<8;i++)cv_rect(10+(i%4)*7,9+(i/4)*7,5,5,c);}
+    else if(type==1){for(int x=0;x<27;x++){int y=17-(int)(6*fm_sinf(x/6.f))-x/9;cv_rect(10+x,y,2,2,c);}}
+    else if(type==2){for(int deg=0;deg<360;deg+=8){
+        float a=deg*.0174532925f;cv_rect(22+(int)(7*fm_cosf(a)),16+(int)(6*fm_sinf(a)),2,2,c);
+    }cv_rect(21,15,3,3,c);}
+    else if(type==6){for(unsigned k=0;k<4;k++){cv_rect(12+k*5,7,1,16,c);cv_rect(10+k*5,9+k*3,5,3,c);}}
+    else if(type==5){for(unsigned i=0;i<3;i++)cv_rect(12+i*3,20-i*6,18,3,c);}
+    else{cv_line(10,12,23,12,c);cv_line(23,12,34,24,c);cv_line(10,13,23,13,c);}
+}
+static void panel_engines(void){
+    unsigned rack=cb_page==CB_SLOT;char section[20],right[20]="";
+    if(rack){panel_value(section,"SLOT ",cb_slot_number+1,"");panel_value(right,"TRACK ",cb_slot_number+1,"");}
+    panel_header(rack?section:"FM-1",rack?"ASSIGN":"ENGINES",P_SKY,right);
+    panel_title("Choose an engine","");
+    static const char *const names[]={"Drum kit","WTS","Resample","Bass","Sampler","Chord","FM","Organ"};
+    static const char *const desc[]={"Rhythm drum sounds","Wavetable synth","Record the mix","Mono / Poly + arp","Whole sample or slices","One key plays a chord","Two-operator sine FM","Tonewheels and rotor"};
+    static const unsigned local[]={1,4,2,3,5,7,6};   /* name index; a rack row's kind is row+1 */
+    unsigned selected=rack?cb_slot_kind-1:cb_engine_pick,first=selected>4?selected-4:0;
+    for(unsigned i=0;i<5;i++){
+        unsigned row=i+first,type=rack?(row<4?row:row+1):local[row];
+        unsigned on=row==selected;
+        uint16_t c=type==0||type==4?P_MINT:type==2?P_REC:type==6?P_WARN:P_SKY;
+        cv_begin(224,30,on?panel_mix(C_BLACK,c,20):RGB(10,14,18));panel_frame(0,0,224,30,on?c:P_RULE);
+        panel_icon(type,on?c:P_DIM);cv_text(44,0,&FONT_B,names[type],on?P_TEXT:P_GRAY);
+        cv_text(44,15,&FONT_T,desc[type],P_GRAY);
+        if(rack && on)cv_text(166,7,&FONT_T,"keeps notes",c);
+        cv_blit(8,50+32*i);
+    }
+    panel_keys(PK("SELECT","Turn",0),PK("SEL",rack?"Assign":"Choose",P_SKY),PK("SEQ","Back",0));
+}
+static void panel_bass_arp(unsigned arp){
+    cv_begin(224,31,C_BLACK);cv_text(0,0,&FONT_XS,"ARP",P_SKY);
+    static const char *const modes[]={"Off","Up  /  1/16","Down  /  1/16","Up-down  /  1/16"};
+    cv_text(24,0,&FONT_XS,modes[arp],P_TEXT);
+    for(unsigned i=0;i<16;i++){
+        unsigned h=arp==1?i%4:arp==2?3-i%4:arp==3?(i%6<3?i%6:6-i%6):0;
+        cv_rect(14*i,26-h*3,12,3,arp && i==bass_clock_steps%16?P_TEXT:arp?P_SKY:P_RULE);
+    }
+    cv_blit(8,121);
+}
+static void panel_organ(unsigned full){
+    static unsigned last_slot,last_stops,last_speed;
+    unsigned stops=organ_registration[organ_slot],speed=organ_speed[organ_slot];
+    if(full || last_slot!=organ_slot){
+        char slot[20]="LOCAL";
+        if(organ_slot<ORGAN_LOCAL)panel_value(slot,"SLOT ",organ_slot+3,"");
+        panel_header("ENGINE","ORGAN",P_SKY,slot);panel_title("Organ","POLY 8");
+    }
+    if(full || last_stops!=stops){
+        panel_stage(90);
+        static const char *const lengths[]={"16'","8'","4'","2 2/3'","2'"};
+        for(unsigned i=0;i<ORGAN_STOPS;i++){
+            int x=23+36*i,y=12+4*organ_stops[stops][i];
+            cv_rect(x,10,2,45,P_RULE);cv_rect(x-6,y,14,7,i==1?P_MINT:P_SKY);
+            cv_text(x-7,64,&FONT_T,lengths[i],P_GRAY);
+        }
+        cv_blit(8,52);
+        panel_control(0,"K1 Stops",organ_names[stops],stops*127/3,P_SKY);
+    }
+    if(full || last_speed!=speed){
+        char rate[]="0.0 Hz";unsigned tenths=7+(60*speed+63)/127;
+        rate[0]='0'+tenths/10;rate[2]='0'+tenths%10;
+        panel_control(1,"K2 Rotor",rate,speed,P_MINT);
+    }
+    if(full)panel_keys(PK("HOME","WTS",0),PK("REC","Arm",P_REC),PK("PLAY","Transport",0));
+    last_slot=organ_slot;last_stops=stops;last_speed=speed;
+}
+static void panel_bass(void){
+    struct bass_patch p=bass_lane[bass_slot].patch;char slot[20]="LOCAL",n[12];
+    if(bass_slot<6)panel_value(slot,"SLOT ",bass_slot+3,"");
+    panel_header("ENGINE","BASS",P_SKY,slot);panel_title("Bass","");
+    for(unsigned i=0;i<2;i++){
+        cv_begin(46,17,p.poly==i?P_SKY:panel_mix(C_BLACK,P_SKY,15));
+        const char *label=i?"POLY 4":"MONO";cv_text((46-text_w(&FONT_XS,label))/2,0,&FONT_XS,label,p.poly==i?C_BLACK:P_GRAY);cv_blit(132+50*i,26);
+    }
+    panel_stage(70);int knee=14+p.cutoff*182/127,prev=20;
+    for(int x=0;x<224;x++){
+        if(x%28==0)cv_rect(x,6,1,58,P_GRID);
+        int d=x-knee,dist=d<0?-d:d,y=d<0?20:cb_bound(20+d,62);
+        if(dist<14)y-=p.resonance*(14-dist)/100;
+        cv_rect(x,y+2,1,62-y,RGB(16,38,52));cv_line(x,prev,x,y+1,P_SKY);prev=y;
+    }
+    cv_blit(8,50);
+    panel_bass_arp(p.arp);cb_number(p.cutoff,n);panel_control(0,"K1 Cutoff",n,p.cutoff,P_SKY);
+    cb_number(p.resonance,n);panel_control(1,"K2 Resonance",n,p.resonance,P_SKY);
+    panel_keys(PK("SEL","Mono/Poly",0),PK("ARP","Mode",P_SKY),PK("REC","Phrase",P_REC));
+}
+/* Chord: the notes of the chord on a two-octave keyboard; a dark dot marks the root. */
+static void panel_chord(void){
+    struct chord_patch p=chord_lane[chord_slot].patch;char slot[20]="LOCAL",title[24];
+    if(chord_slot<6)panel_value(slot,"SLOT ",chord_slot+3,"");
+    panel_header("ENGINE","CHORD",P_SKY,slot);
+    static const char *const names[]={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
+    unsigned root=60;
+    for(unsigned k=0;k<75;k++)if(chord_lane[chord_slot].owners[k]){root=k+29;break;}
+    uint8_t notes[4];unsigned n=chord_notes(root,&p,notes),low=root;
+    for(unsigned i=0;i<n;i++)if(notes[i]<low)low=notes[i];
+    unsigned base=low-low%12;
+    unsigned q=p.quality<CHORD_QUALITIES?p.quality:0,v=p.voicing<CHORD_VOICINGS?p.voicing:0,st=p.strum<CHORD_STRUMS?p.strum:0;
+    char *o=title;
+    for(const char *c=names[root%12];*c;)*o++=*c++;
+    *o++=' ';
+    for(const char *c=chord_quality_name[q];*c;)*o++=*c++;
+    *o=0;
+    panel_title(title,"");
+    panel_stage(70);
+    static const uint8_t white[7]={0,2,4,5,7,9,11},black_at[5]={1,3,6,8,10},black_x[5]={11,27,59,75,91};
+    for(unsigned oct=0;oct<2;oct++){
+        for(unsigned w=0;w<7;w++){
+            unsigned pitch=base+oct*12+white[w],lit=0;
+            for(unsigned i=0;i<n;i++)if(notes[i]==pitch)lit=1+(pitch==root);
+            cv_rect(oct*112+w*16,6,15,58,lit?P_SKY:RGB(200,206,212));
+            if(lit==2)cv_rect(oct*112+w*16+4,52,7,7,C_BLACK);   /* the root */
+        }
+        for(unsigned b=0;b<5;b++){
+            unsigned pitch=base+oct*12+black_at[b],lit=0;
+            for(unsigned i=0;i<n;i++)if(notes[i]==pitch)lit=1+(pitch==root);
+            cv_rect(oct*112+black_x[b],6,10,34,lit?P_SKY:RGB(30,36,42));
+            if(lit==2)cv_rect(oct*112+black_x[b]+2,28,6,6,C_BLACK);
+        }
+    }
+    for(unsigned i=0;i<n;i++)if(notes[i]>=base+24)cv_rect(220,6,3,58,P_SKY);  /* a note above the shown range */
+    cv_blit(8,50);
+    char strum[32]="STRUM  ";for(char *e=strum+7,*c=(char *)chord_strum_name[st];*c;)*e++=*c++,*e=0;
+    draw_text_box(8,126,224,&FONT_XS,strum,st?P_SKY:P_GRAY,0);
+    panel_control(0,"K1 Quality",chord_quality_name[q],q*127/(CHORD_QUALITIES-1),P_SKY);
+    panel_control(1,"K2 Voicing",chord_voicing_name[v],v*127/(CHORD_VOICINGS-1),P_SKY);
+    panel_keys(PK("SEL","Strum",0),PK("REC","Phrase",P_REC),PK("SEQ","Back",0));
+}
+static void panel_resample_stage(void){
+    unsigned frames=cb_take_count,capacity=cb_record?track_clips[track_focus].reserved*TRACK_BLOCK:track_free(track_focus);
+    if(!capacity)capacity=1;
+    unsigned filled=frames*223/capacity;
+    panel_stage(80);cv_rect(0,40,224,1,P_RULE);
+    if(cb_record){
+        // Use the published prefix of this take; the audio callback appends after it.
+        for(unsigned x=0;x<filled;x++){
+            unsigned start=x*capacity/224,end=(x+1)*capacity/224;int lo=0,hi=0;
+            for(unsigned j=start;j<end && j<frames;j++){
+                int v=*track_at(track_focus,j);if(v<lo)lo=v;if(v>hi)hi=v;
+            }
+            cv_rect(x,40-hi*36/32768,1,1+(hi-lo)*36/32768,P_REC);
+        }
+        cv_rect(filled,4,2,72,P_TEXT);
+    }else if(frames){cb_take_waveform();panel_wave(cb_take_peaks,224,80,0,223,P_WAVE);}
+    else cv_text(10,25,&FONT_B,"No take recorded",P_GRAY);
+    cv_blit(8,50);
+    cv_begin(224,20,C_BLACK);cv_rect(0,0,224,4,P_RULE);cv_rect(0,0,filled,4,P_REC);
+    char time[40];panel_value(time,"",frames*1000/22050," / ");panel_value(time+panel_len(time),"",capacity*1000/22050," ms");
+    cv_text(0,4,&FONT_T,time,P_GRAY);cv_text(148,4,&FONT_T,"Internal mix",P_GRAY);cv_blit(8,136);
+}
+static void panel_resample(void){
+    char slot[20]="LOCAL";if(track_focus<TRACK_LOCAL)panel_value(slot,"SLOT ",track_focus+3,"");
+    panel_header("RESAMPLE",slot,P_REC,"22.05 kHz");
+    panel_title(cb_record?"Recording":cb_take_count?"Current take":"Resample","");
+    if(cb_record){cv_begin(20,20,C_BLACK);for(int y=-8;y<=8;y++)for(int x=-8;x<=8;x++)if(x*x+y*y<=64)cv_rect(x+9,y+9,1,1,P_REC);cv_blit(206,24);}
+    panel_resample_stage();
+    panel_control(0,"Source","Internal mix",-1,P_REC);
+    if(!cb_record && cb_take_count)panel_control(1,"SEL","Use take",-1,P_MINT);
+    if(cb_save_status[0])draw_text_box(8,192,224,&FONT_XS,cb_save_status,P_TEXT,0);
+    panel_keys(PK("REC",cb_record?"Stop":"Capture",P_REC),PK("PLAY","Hear",0),PK("SAVE","To SD",P_MINT));
+}
+static void panel_chorus(void){
+    char value[12];panel_header("INSERT","CHORUS",P_LILAC,"FM-1 OUT");panel_title("Juno chorus","");
+    panel_stage(96);cv_rect(14,10,196,76,RGB(32,34,38));panel_frame(14,10,196,76,RGB(90,92,98));
+    cv_rect(22,18,120,12,RGB(210,212,214));cv_text(26,15,&FONT_T,"STEREO / CHORUS",C_BLACK);
+    for(unsigned i=0;i<3;i++){
+        int x=24+i*38;unsigned on=cb_chorus==i+1;
+        cv_rect(x,42,32,24,on?P_LILAC:RGB(24,26,30));panel_frame(x,42,32,24,RGB(150,150,156));
+        const char *name=i==2?"I+II":panel_modes[i+1];
+        cv_text(x+(32-text_w(&FONT_B,name))/2,43,&FONT_B,name,on?C_BLACK:P_TEXT);
+    }
+    panel_ring(160,42,24,cb_tone,P_LILAC);
+    cv_text(24,67,&FONT_T,"MODE",P_GRAY);cv_text(161,67,&FONT_T,"TONE",P_GRAY);cv_blit(8,50);
+    panel_control(0,"K1 Mode",panel_modes[cb_chorus],cb_chorus*127/3,P_LILAC);
+    cb_number(cb_tone,value);panel_control(1,"K2 Tone",value,cb_tone,P_LILAC);
+    panel_keys(PK("HOME","WTS",0),PK("SEL","Next mode",P_LILAC),PN);
+}
+static void panel_sample_view(void){
+    unsigned overview=cb_page==CB_OVERVIEW,drum=cb_page==CB_DRUM,slice=cb_page==CB_SLICE;
+    const char *name=overview?cb_title:drum?cb_drum_title:cb_loaded_title;
+    panel_header("SAMPLE",overview?"REGION":drum?"DRUM":slice?"SLICE":"WHOLE",P_MINT,"");
+    panel_title(*name?name:"Sampler","");
+    panel_stage(102);
+    if(overview || drum || cb_count)panel_wave(overview?cb_pending_peaks:drum?cb_drum_peaks:cb_peaks,224,102,0,223,P_WAVE);
+    else cv_text(8,36,&FONT_B,"Choose a sample",P_GRAY);
+    unsigned a=overview?cb_region_in:cb_start,b=overview?cb_region_out:a+(127-a)*cb_length/127;
+    if(overview||drum){cv_rect(a*223/127,3,2,94,P_TRIM);cv_rect(b*223/127,3,2,94,P_TRIM);}
+    cv_blit(8,50);
+    if(overview||drum){
+        char n[16];cb_number(a,n);panel_control(0,overview?"K1 In":"K1 Start",n,a,P_TRIM);
+        unsigned v=overview?b:cb_length;cb_number(v,n);panel_control(1,overview?"K2 Out":"K2 Length",n,v,P_TRIM);
+    }else panel_control(0,"Keys",slice?"16 slices":"Whole sample",-1,P_MINT);
+    if(overview && *cb_message)draw_text_box(8,191,224,&FONT_XS,cb_message,P_TEXT,0);
+    panel_keys(PK("EDIT","Files",0),PK("SEQ","Back",0),slice?PN:PK("SEL",overview?"Copy":drum?"Change":cb_choice?"Resample":"Slice",P_MINT));
+}
+static unsigned panel_last_layout=~0u;
+#ifdef PLAT_HOST
+static unsigned panel_full_clears;
+#endif
+static void cb_draw(void){
+    /* Each band paints its own background. Erase the whole LCD only when
+     * the bands move or disappear, or the platform invalidates the display. */
+    unsigned layout=cb_page;
+    if(cb_page==CB_DRUM)layout|=(!!cb_editor_cap<<8)|(!!cb_dest_mode<<9)|(!!cb_crop_status[0]<<10);
+    if(cb_page==CB_RESAMPLE)layout|=(!!cb_record<<8)|(!!cb_take_count<<9)|(!!cb_save_status[0]<<10);
+    if(cb_page==CB_OVERVIEW)layout|=!!cb_message[0]<<8;
+    unsigned full=layout!=panel_last_layout;
+    if(full){
+        lcd_fill(0,0,240,240,C_BLACK);panel_last_layout=layout;
+#ifdef PLAT_HOST
+        panel_full_clears++;
+#endif
+    }
+    switch(cb_page){
+    case CB_KIT: cb_draw_kit(1);break;
+    case CB_DRUM: if(cb_editor_cap)cb_editor_screen();else panel_sample_view();break;
+    case CB_PACKS: case CB_FILES: panel_files();break;
+    case CB_ENGINES: case CB_SLOT: panel_engines();break;
+    case CB_BASS: panel_bass();break;
+    case CB_CHORD: panel_chord();break;
+    case CB_FM: panel_fm();break;
+    case CB_ORGAN: panel_organ(full);break;
+    case CB_SYNTH:
+        cb_draw_scan(P_SKY);panel_keys(PK("SEL","Engine",0),PK("FX","Chorus",P_LILAC),PK("EDIT","Files",0));break;
+    case CB_ROLL: cb_roll_labels=0;cb_draw_roll();break;
+    case CB_RESAMPLE: panel_resample();break;
+    case CB_FX: panel_chorus();break;
+    default: panel_sample_view();break;
+    }
+}
+void app_init(void){for(unsigned f=0;f<FM_SLOTS;f++)fm_lane[f].patch=(struct fm_patch){1,64,0,48};for(unsigned i=0;i<ORGAN_LANES;i++)organ_reset(i);for(unsigned c=0;c<CHORD_SLOTS;c++)chord_lane[c].patch=(struct chord_patch){0,0,0,90};for(unsigned i=0;i<7;i++)track_wts_patch[i]=(struct track_wts_patch){32,1,70};for(unsigned s=0;s<BASS_SLOTS;s++)bass_lane[s].patch=(struct bass_patch){62,38,0,0};for(unsigned i=0;i<75;i++)cb_inc[i]=128.0f*440.0f/44100.0f*fm_exp2f(((int)i+29-69)/12.0f);}
+void app_panic(void){fm_release(3);organ_silence(3);chord_release(3);memset(chord_voices,0,sizeof chord_voices);chord_active_count=0;memset(track_wts,0,sizeof track_wts);for(unsigned i=0;i<7;i++)track_clips[i].playing=0;bass_release(3);cb_held=0;for(unsigned p=0;p<75;p++)cb_seq_velocity[p]=cb_slot_voices[p]=0;cb_count=0;cb_sample_mode=0;cb_record=cb_take_play=0;}
+void app_say(const char *a,const char *b){(void)b;cb_say(a);}
+void app_ui_init(void){touch_on(1);cb_dirty=1;}
+void app_redraw(void){panel_last_layout=~0u;cb_dirty=1;}
+void app_input_only(void){cb_input();phone_playhead_step();}
+void app_frame(void){
+    static unsigned old_record,last_preview,last_capture,last_editor_progress,old_arp_step;
+    unsigned fine=!!(plat_buttons()&(1u<<B_PLAY));
+    if(cb_page==CB_DRUM && cb_editor_cap && panel_fine!=fine)cb_dirty=1;
+    panel_fine=fine;
+    if(track_capture && !cb_record)cb_finish_capture();cb_input();
+    unsigned local_organ=cb_page==CB_ORGAN && organ_slot==ORGAN_LOCAL;
+    if(cb_focus_reports && local_organ!=cb_sent_local_focus){
+        uint8_t m[]={240,125,67,66,99,local_organ,247};
+        if(plat_sysex_send(m,sizeof m)>=0)cb_sent_local_focus=local_organ;
+    }
+    cb_zoom_update();
+    if(cb_loading && plat_ms()-cb_timeout>8000u){cb_loading=0;if(cb_kind<CB_LOAD)cb_rows=0;cb_say("Bridge timeout");}
+    static unsigned last_activity;
+    unsigned activity=cb_held;
+    for(unsigned i=0;phone_connected && cb_page!=CB_ROLL && i<75;i++)
+        activity=activity*31u+cb_seq_velocity[i]+cb_slot_voices[i];
+    if(cb_dirty || (cb_page==CB_ROLL?cb_phone_notes_dirty:(cb_scan_dirty || activity!=last_activity)))phone_revision++;
+    cb_phone_notes_dirty=0;
+    phone_playhead_step();
+    last_activity=activity;
+    if(phone_notice_until && (int32_t)(plat_ms()-phone_notice_until)>=0){phone_notice_until=0;app_redraw();}
+    if(cb_dirty || old_record!=cb_record){old_record=cb_record;cb_dirty=0;cb_draw();
+        if(phone_notice_until)cb_line(218,cb_notice,C_WHITE);
+    }
+    else if(cb_page==CB_DRUM && cb_editor_cap){
+        static unsigned last_cursor=128;
+        if((last_cursor!=cb_editor_cursor || (cb_loading && cb_received!=last_editor_progress)) && plat_ms()-cb_editor_redraw>=40){
+            last_editor_progress=cb_received;
+            cb_editor_redraw=plat_ms();last_cursor=cb_editor_cursor;cb_editor_plot();
+        }
+    }
+    else if(cb_page==CB_RESAMPLE && cb_record && plat_ms()-last_capture>=80){
+        last_capture=plat_ms();panel_resample_stage();
+    }else if(cb_page==CB_FILES && cb_preview_frames && cb_preview_rate &&
+             plat_ms()-panel_preview_since<100+cb_preview_frames*1000/cb_preview_rate && plat_ms()-last_preview>=50){
+        last_preview=plat_ms();panel_preview_strip();
+    }else if(cb_page==CB_BASS && bass_lane[bass_slot].patch.arp && old_arp_step!=bass_clock_steps){
+        old_arp_step=bass_clock_steps;panel_bass_arp(bass_lane[bass_slot].patch.arp);
+    }
+    else if(cb_kit_dirty && cb_page==CB_KIT)cb_draw_kit(0);
+    else if((cb_roll_dirty || cb_scan_dirty) && cb_page==CB_ROLL)cb_draw_roll();
+    else if(cb_scan_dirty && cb_page==CB_SYNTH)cb_draw_scan(RGB(135,213,251));
+    static unsigned previous_glow;
+    if(cb_page==CB_ROLL && cb_live_state>=1 && cb_live_state<=3){
+        unsigned phase=plat_ms()%2000u;unsigned level=phase<1000?phase:2000-phase;
+        unsigned glow=6+level/40;
+        if(glow!=previous_glow){lcd_fill(235,5,4,7,RGB(52+glow*6,27+glow,47+glow));previous_glow=glow;}
+    }else if(previous_glow){if(cb_page==CB_ROLL)lcd_fill(235,5,4,7,panel_mix(C_BLACK,P_SKY,22));previous_glow=0;}
+    phone_step();
+    cb_scan_dirty=0;cb_roll_dirty=0;cb_kit_dirty=0;
+}
+#ifdef PLAT_HOST
+int app_expect(const char *what,int *got){
+    if(!strcmp(what,"cb_page"))*got=cb_page;
+    else if(!strcmp(what,"panel_full_clears"))*got=panel_full_clears;
+    else if(!strcmp(what,"cb_rows"))*got=cb_rows;
+    else if(!strcmp(what,"cb_scan"))*got=cb_scan;
+    else if(!strcmp(what,"cb_count"))*got=cb_count;
+    else if(!strcmp(what,"bass_clock_pulses"))*got=bass_pulses;
+    else if(!strcmp(what,"organ_stops"))*got=organ_registration[organ_slot];
+    else if(!strcmp(what,"organ_speed"))*got=organ_speed[organ_slot];
+    else if(!strcmp(what,"chord_quality"))*got=chord_lane[chord_slot].patch.quality;
+    else if(!strcmp(what,"chord_voicing"))*got=chord_lane[chord_slot].patch.voicing;
+    else if(!strcmp(what,"chord_strum"))*got=chord_lane[chord_slot].patch.strum;
+    else if(!strcmp(what,"chord_voices"))*got=(int)chord_active_count;
+    else if(!strcmp(what,"fm_ratio"))*got=fm_lane[fm_slot].patch.ratio;
+    else if(!strcmp(what,"fm_depth"))*got=fm_lane[fm_slot].patch.depth;
+    else if(!strcmp(what,"fm_feedback"))*got=fm_lane[fm_slot].patch.feedback;
+    else if(!strcmp(what,"fm_voices"))*got=(int)fm_active_count;
+    else if(!strcmp(what,"cb_take_count"))*got=cb_take_count;
+    else return 0;
+    return 1;
+}
+#endif

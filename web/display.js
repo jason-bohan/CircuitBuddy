@@ -1,0 +1,256 @@
+import {shapes} from "./vendor/loom-shapes.js";
+import {defaultOrgan, registrations} from "./organ.js";
+import {drawOrganNotes} from "./organ-roll.js";
+import {framePosition} from "./jacquard.js";
+// All coordinates use the same 240-square display, including the dock's enlarged view.
+const ns="http://www.w3.org/2000/svg";
+const black="#0b1016",ink="#f2f5f8",dim="#b7c2cc",edge="#73818e";
+const blue="#82d0ff",green="#84e7c2";
+export const sectionColors={
+  engines:{accent:blue,band:"#183344"},
+  inserts:{accent:"#d2b8ff",band:"#342842"},
+  effects:{accent:green,band:"#173a33"},
+  step:{accent:"#becdeb",band:"#283449"},
+  sample:{accent:"#a5dedf",band:"#21393f"},
+};
+function element(parent,tag,attributes){
+  const node=document.createElementNS(ns,tag);
+  for(const [key,value] of Object.entries(attributes))node.setAttribute(key,value);
+  parent.append(node);return node;
+}
+export function drawDisplay(svg,state,menu){
+  svg.replaceChildren();
+  svg.setAttribute("viewBox","0 0 240 240");
+  const entry=menu?.items[state.menuIndex];
+  const name=entry?.[0]??(state.page==="sample"?state.name:"Step "+String(state.step).padStart(2,"0"));
+  const tape=["Beat Repeat","Reverser","Juno chorus"].includes(name);
+  const {accent,band}=sectionColors[state.page]??sectionColors.step;
+  const group=element(svg,"g",{fill:"none","stroke-width":1.4,"stroke-linecap":"round","stroke-linejoin":"round"});
+  const path=(d,stroke=ink,fill="none")=>element(group,"path",{d,stroke,fill});
+  const rect=(x,y,width,height,rx,stroke,fill="none")=>element(group,"rect",{x,y,width,height,rx,stroke,fill});
+  const circle=(cx,cy,r,stroke,fill="none")=>element(group,"circle",{cx,cy,r,stroke,fill});
+  function label(x,y,value,size,color=ink,align="start"){
+    const t=element(group,"text",{x,y,fill:color,"text-anchor":align,"font-family":"'Barlow Semi Condensed','Arial Narrow',sans-serif","font-size":size,"font-weight":600});
+    t.textContent=value;
+  }
+  function curve(x,y,width,amp,cycles,color,phase=0){
+    const points=[];
+    for(let i=0;i<=72;i++){const t=i/72;points.push([x+t*width,y-amp*Math.sin(t*cycles*2*Math.PI+phase)]);}
+    path("M"+points.map(([a,b])=>a.toFixed(2)+" "+b.toFixed(2)).join(" L"),color);
+  }
+  function disc(x,y,r){
+    const platter=element(group,"g",{transform:`translate(${x} ${y}) scale(1 .7)`});
+    for(const [radius,stroke,fill] of [[r,ink,black],[r*.8,dim,"none"],[r*.64,dim,"none"],[r*.32,accent,accent],[2,black,black]]){
+      element(platter,"circle",{cx:0,cy:0,r:radius,stroke,fill});
+    }
+  }
+  function spool(x,y){
+    circle(x,y,24,ink);circle(x,y,5,accent);
+    for(let i=0;i<3;i++){const a=i*Math.PI*2/3;circle(x+13*Math.cos(a),y+13*Math.sin(a),4,dim);}
+  }
+  function chassis(x,y,w,h,depth){
+    const dx=depth,dy=-depth*.65;
+    path(`M${x} ${y} l${dx} ${dy} h${w} l-${dx} ${-dy} z`,dim,tape?"#586c71":"#4e5763");
+    path(`M${x+w} ${y} l${dx} ${dy} v${h} l-${dx} ${-dy} z`,dim,"#171d25");
+    rect(x,y,w,h,2,dim,tape?"#232f33":"#262b34");
+    for(const xx of [x+4,x+w-4])for(const yy of [y+4,y+h-4])circle(xx,yy,1.3,dim,black);
+  }
+  rect(0,0,240,240,0,"none",black);
+  const remote=state.page==="effects";
+  // Header band y 0-17: domain colour, "SECTION · PAGE" left, position right.
+  rect(0,0,240,18,0,"none",band);rect(0,17,240,1,0,"none",accent+"88");
+  const section=menu?(remote?"RHYTHM":state.page==="inserts"?"INSERT":"ENGINE"):(state.page==="sample"?"SAMPLE":"STEP");
+  const page=menu?(remote?"GRID FX":state.page==="inserts"?"FM-1":"FM-1"):"TRACK "+state.track;
+  label(8,13,section,11,accent);label(14+section.length*6.2,13,"·  "+page,11,ink);
+  if(menu)label(232,13,(state.menuIndex+1)+" / "+menu.items.length,11,ink,"end");
+  // Title y 21-45.
+  label(8,40,state.organRoll?"Organ piano roll":name,23,ink);
+  // Stage y 50-151: each page's picture, drawn in its original coordinates and fitted here.
+  rect(8,50,224,102,4,"none","#0a1117");
+  const art=element(svg,"g",{transform:"translate(120 50) scale(.81) translate(-120 -62)"});
+  const outer=group;
+  {const group=art;group.setAttribute("fill","none");group.setAttribute("stroke-width",1.6);group.setAttribute("stroke-linecap","round");group.setAttribute("stroke-linejoin","round");
+  const path=(d,stroke=ink,fill="none")=>element(group,"path",{d,stroke,fill});
+  const rect=(x,y,width,height,rx,stroke,fill="none")=>element(group,"rect",{x,y,width,height,rx,stroke,fill});
+  const circle=(cx,cy,r,stroke,fill="none")=>element(group,"circle",{cx,cy,r,stroke,fill});
+  function label(x,y,value,size,color=ink,align="start"){
+    const t=element(group,"text",{x,y,fill:color,"text-anchor":align,"font-family":"'Barlow Semi Condensed','Arial Narrow',sans-serif","font-size":size,"font-weight":600});
+    t.textContent=value;
+  }
+  function curve(x,y,width,amp,cycles,color,phase=0){
+    const points=[];
+    for(let i=0;i<=72;i++){const t=i/72;points.push([x+t*width,y-amp*Math.sin(t*cycles*2*Math.PI+phase)]);}
+    path("M"+points.map(([a,b])=>a.toFixed(2)+" "+b.toFixed(2)).join(" L"),color);
+  }
+  function disc(x,y,r){
+    const platter=element(group,"g",{transform:`translate(${x} ${y}) scale(1 .7)`});
+    for(const [radius,stroke,fill] of [[r,ink,black],[r*.8,dim,"none"],[r*.64,dim,"none"],[r*.32,accent,accent],[2,black,black]]){
+      element(platter,"circle",{cx:0,cy:0,r:radius,stroke,fill});
+    }
+  }
+  function spool(x,y){
+    circle(x,y,24,ink);circle(x,y,5,accent);
+    for(let i=0;i<3;i++){const a=i*Math.PI*2/3;circle(x+13*Math.cos(a),y+13*Math.sin(a),4,dim);}
+  }
+  function chassis(x,y,w,h,depth){
+    const dx=depth,dy=-depth*.65;
+    path(`M${x} ${y} l${dx} ${dy} h${w} l-${dx} ${-dy} z`,dim,tape?"#586c71":"#4e5763");
+    path(`M${x+w} ${y} l${dx} ${dy} v${h} l-${dx} ${-dy} z`,dim,"#171d25");
+    rect(x,y,w,h,2,dim,tape?"#232f33":"#262b34");
+    for(const xx of [x+4,x+w-4])for(const yy of [y+4,y+h-4])circle(xx,yy,1.3,dim,black);
+  }
+  switch(name){
+    case "WTS":{
+      const position=framePosition(state.scan);
+      rect(9,66,222,114,3,dim,"#212a33");rect(14,71,212,104,1,"#465565",black);
+      function trace(pos,colour){
+        const left=Math.floor(pos),right=Math.min(left+1,shapes.length-1),mix=pos-left;
+        const points=[];
+        for(let j=0;j<128;j++){
+          const t=j/127,sample=shapes[left][j]*(1-mix)+shapes[right][j]*mix;
+          points.push((19+pos*6+t*153).toFixed(1)+" "+(148-pos*6-t*10-sample*.15).toFixed(1));
+        }
+        path("M"+points.join(" L"),colour);
+      }
+      for(let i=shapes.length-1;i>=0;i--)trace(i,"#708394");
+      trace(position,blue);
+      break;
+    }
+    case "Rayon":
+      path("M49 151 Q65 144 70 119 Q75 87 95 87 Q116 87 121 120 Q125 144 141 151 Z");
+      circle(96,157,6,accent,accent);path("M90 86 v-7 h10 v7",blue);
+      path("M139 117 Q152 126 139 135 M150 108 Q173 126 150 144 M162 99 Q194 126 162 153",green);break;
+    case "Knit":
+      for(let i=0;i<4;i++){const y=166-i*12,x=24+i*5;path(`M${x} ${y} l43 -45 v45 l43 -45 v45 l43 -45 v45 h18`,i===1?accent:i===2?blue:ink);}break;
+    case "Organ":{
+      if(state.organRoll){
+        const inset=element(art,"svg",{x:0,y:66,width:240,height:112});
+        drawOrganNotes(inset,state.organRoll,true)(state.organCursor);
+        break;
+      }
+      const patch=state.organ??defaultOrgan;
+      const stops=[[0,8,0,0,0],[4,8,5,0,0],[6,8,6,4,1],[6,8,7,6,5]][patch.stops];
+      chassis(18,79,198,89,6);
+      stops.forEach((value,i)=>{
+        const x=33+i*25,y=95+value*5;
+        path(`M${x} 95 v48`,dim);
+        rect(x-7,y,14,7,2,i===1?green:blue,i===1?green:blue);
+        label(x,160,["16′","8′","4′","2⅔′","2′"][i],10,ink,"middle");
+      });
+      const angle=(-130+260*patch.speed/127)*Math.PI/180;
+      circle(177,119,19,dim,black);
+      path(`M177 119 l${13*Math.sin(angle)} ${-13*Math.cos(angle)}`,green);
+      label(177,159,"ROTOR",10,green,"middle");break;
+    }
+    case "Beat Repeat":case "Reverser":
+      chassis(32,85,169,80,9);spool(70,114);spool(162,114);path("M48 125 L63 151 H168 L184 125",ink);
+      if(name==="Reverser")path("M138 174 H97 l9 -6 M97 174 l9 6",blue);
+      else path("M97 174 h34 l-5 -5 M137 168 v11",accent);break;
+    case "Gater":
+      path("M24 156 H216",dim);
+      for(let i=0;i<5;i++){const x=27+38*i;path(`M${x} 153 v-47 h18 v47`,i===2?accent:ink);}
+      path("M27 91 h18 M27 87 v8 M45 87 v8",blue);break;
+    case "Auto Filter":
+      path("M32 90 v72 h176",dim);path("M35 111 H112 C130 111 126 87 137 89 S148 139 200 154",green);
+      path("M137 101 v59",blue);circle(137,90,4,green,black);break;
+    case "Digitiser":
+      curve(25,131,180,30,1,dim);
+      path("M25 131 h15 v-13 h16 v-13 h32 v13 h16 v13 h31 v14 h16 v14 h31 v-14 h15 v-14 h9",accent);break;
+    case "Phaser":
+      chassis(26,83,180,83,5);
+      for(let i=0;i<3;i++)curve(34,115+i*7,162,18,1.4,[ink,dim,accent][i],i*.7);break;
+    case "Juno chorus":{
+      const chorus=state.chorus;
+      chassis(16,78,201,94,7);
+      rect(23,85,187,15,0,"none","#b4c3cb");label(29,96,"STEREO   /   CHORUS",11,black);
+      ["I","II","I+II"].forEach((value,i)=>{
+        const x=29+i*38,active=i===chorus.mode;
+        rect(x,118,29,23,2,active?accent:dim,active?accent:black);
+        label(x+15,134,value,12,active?black:ink,"middle");
+      });
+      const angle=(-135+270*chorus.tone/127)*Math.PI/180;
+      circle(172,130,15,dim,black);path(`M172 130 l${11*Math.sin(angle)} ${-11*Math.cos(angle)}`,ink);
+      label(29,160,"MODE",11,dim);label(172,160,"TONE",11,dim,"middle");
+      circle(201,108,3,dim,chorus.on?accent:black);
+      break;
+    }
+    case "Vinyl":
+      chassis(26,87,174,84,10);
+      disc(96,127,49);
+      circle(178,93,8,ink);path("M177 101 l-9 35 -31 13",ink);
+      path("M139 144 l-9 5 3 6 10 -6 z",green,green);break;
+    case "Rackverb":
+      chassis(15,83,199,91,8);
+      for(let x=27;x<203;x+=5)path(`M${x} 94 l2 -5`,"#526170");
+      rect(26,104,99,34,2,dim,black);label(36,128,"ROOM",20,accent);
+      for(let y=148;y<165;y+=3)path(`M26 ${y} h96`,"#738491");
+      circle(148,122,10,dim,black);circle(185,122,10,dim,black);
+      path("M148 122 l-4 -7 M185 122 l5 -6",ink);
+      label(147,152,"DECAY",11,dim,"middle");label(185,152,"MIX",11,dim,"middle");break;
+    case "Bypass":
+      circle(36,130,7,ink);circle(204,130,7,ink);path("M44 130 H196",green);break;
+    default:
+      if(state.page==="sample"){
+        const x=i=>18+204*i;
+        const outline=state.peaks.map((p,i)=>[x(i/100),131-p[1]*40]);
+        outline.push(...state.peaks.map((p,i)=>[x(i/100),131-p[0]*40]).reverse());
+        if(outline.length)path("M"+outline.map(p=>p.join(" ")).join(" L")+" Z","none","#86dcd3");
+        // Trim brackets: same blue, same shape as the instrument.
+        path(`M${x(state.start)+7} 82 h-7 v92`,blue);path(`M${x(state.end)-7} 82 h7 v92`,blue);
+      }else{
+        const width=180/state.repeats,height=state.velocity/127*70;
+        path("M29 167 H211",dim);
+        for(let i=0;i<state.repeats;i++){const x=30+i*width;path(`M${x} 165 v-${height} q${width*.12} 0 ${width*.24} ${height*.57} t${width*.68} ${height*.43}`,i===0?blue:accent);}
+      }
+  }
+  }
+  const group2=outer;
+  function ring(x,y,value,colour){
+    const r=7,cx=x+r,cy=y+r,a0=135*Math.PI/180,a1=(135+270*Math.max(0,Math.min(127,value))/127)*Math.PI/180;
+    element(group2,"circle",{cx,cy,r,stroke:"#273a44","stroke-width":2,fill:"none"});
+    const large=a1-a0>Math.PI?1:0;
+    element(group2,"path",{d:`M${cx+r*Math.cos(a0)} ${cy+r*Math.sin(a0)} A${r} ${r} 0 ${large} 1 ${cx+r*Math.cos(a1)} ${cy+r*Math.sin(a1)}`,stroke:colour,"stroke-width":2,fill:"none"});
+    element(group2,"circle",{cx:cx+(r-3.5)*Math.cos(a1),cy:cy+(r-3.5)*Math.sin(a1),r:1.3,fill:ink,stroke:"none"});
+  }
+  function knob(col,tag,value,text,colour){
+    const x=col?124:8;
+    if(value!=null)ring(x,160,value,colour);
+    label(x+(value!=null?20:0),169,tag,11,colour);
+    label(x+(value!=null?20:0),192,String(text),21,ink);
+  }
+  function keycaps(caps){
+    let x=8;
+    for(const [key,verb,hot] of caps){
+      const w=key.length*6+8;
+      rect(x,214,w,15,2,hot??"#55636d",(hot??"#55636d")+"40");
+      label(x+4,225,key,9,ink);x+=w+4;
+      label(x,226,verb,11,hot??dim);x+=verb.length*5.6+10;
+    }
+  }
+  if(state.page==="sample"){
+    knob(0,"K1 In",Math.round(state.start*127),Math.round(state.start*100)+" %",blue);
+    knob(1,"K2 Out",Math.round(state.end*127),Math.round(state.end*100)+" %",blue);
+    keycaps([["SEL","Loop"],["PLAY","Fine"],["SAVE","To pad",green]]);
+  }else if(!menu){
+    knob(0,"K1 Velocity",state.velocity,state.velocity,blue);
+    knob(1,"K2 Repeats",Math.min(127,state.repeats*16),state.repeats,accent);
+    keycaps([["HOLD","Step"],["PLAY","Transport"]]);
+  }else if(name==="Juno chorus"){
+    const ch=state.chorus;
+    knob(0,"K1 Mode",ch.mode*42,["I","II","I+II"][ch.mode],accent);
+    knob(1,"K2 Tone",ch.tone,ch.tone,accent);
+    keycaps([["HOME","WTS"],["SEL",ch.on?"Insert on":"Insert off",ch.on?accent:undefined]]);
+  }else if(name==="Organ"){
+    const patch=state.organ??defaultOrgan;
+    knob(0,"K1 Stops",patch.stops*127/3,registrations[patch.stops],blue);
+    knob(1,"K2 Rotor",patch.speed,(.7+6*patch.speed/127).toFixed(1)+" Hz",green);
+    keycaps([["SEL","Engine"],["FX","Chorus"]]);
+  }else if(name==="WTS"){
+    knob(0,"Shapes",null,String(shapes.length),accent);
+    knob(1,"K2 Scan",state.scan,state.scan,accent);
+    keycaps([["SEL","Engine"],["FX","Chorus"],["EDIT","Files"]]);
+  }else{
+    label(8,186,entry[1],15,ink);
+    label(8,226,remote?(state.midi?"RHYTHM MASTER":"MIDI OFF"):"DESIGN PREVIEW",11,dim);
+  }
+}

@@ -1,0 +1,110 @@
+# One bench session: every hardware check, in one sitting
+
+Claude Code, 12 December 2026. Almost everything left on the roadmap now waits on physical checks. They were spread over eight documents; this page orders them into one session. Each phase keeps the same wiring, safe steps come before risky ones, and anything destructive is last. Each check keeps its ID from its source document, so results land where the agents look for them.
+
+**Time:** phases 0–2 take about 2¾ hours and unblock the most work. Phase 3 needs the Arrhythmia devkit on the Rhythm (about 1 hour). Phase 4 is destructive (20 minutes). Stop anywhere: a partial sheet is still useful.
+
+**Hand back:** fill the results sheet at the bottom and save it as `docs/bench/2026-MM-DD.md` (create the `docs/bench/` folder first), or paste it into the chat. Write numbers, not just "OK".
+
+## Phase 0 · Prepare (15 min)
+
+1. **Back up** the whole Rhythm card to the laptop ([SETUP_AND_RECOVERY.md](SETUP_AND_RECOVERY.md), "Before every install"). Use a spare project: Buddy Grid, `06_PACK` project 6.
+2. Record versions: `python platform/fm1-base/tools/fm1_install.py --info`, the Rhythm firmware version, and the FM-1 package SHA-256 (`Get-FileHash firmware\build\circuitbuddy.fwsc`).
+3. Install the current FM-1 candidate yourself: `python platform/fm1-base/tools/fm1_install.py firmware/build/circuitbuddy.fwsc`. It reboots the FM-1 and clears its working take.
+4. Wire for phase 1: both boxes on laptop USB. FM-1 stereo out → Rhythm Sample In L/R (a stereo breakout; mono to L is fine for most checks). Headphones on the Rhythm.
+5. Open the bridge ([rhythm-samples.html](http://127.0.0.1:8716/rhythm-samples.html)), click **Connect FM-1 bridge**, and follow the project. Optional: open the browser second screen ([second-screen.html](http://127.0.0.1:8716/second-screen.html)) and click **Connect FM-1**. It shows the FM-1's audio load and dropouts in the corner for the whole session.
+
+## Phase 1 · With the laptop: features (about 100 min)
+
+| Order | Source | Checks | Minutes |
+| --- | --- | --- | --- |
+| 1.1 | [PANEL_BENCH.md](PANEL_BENCH.md) | All 7 rows: kit, browser, editor markers and Fine, Save destination, Bass/WTS/FX pages, phrase grid, Resample. **Plus:** is the 12 px footer readable, and the dimmed markers distinguishable, at arm's length? | 15 |
+| 1.2 | [BENCH_M1.md](BENCH_M1.md) | A, B, C (trim, loop, save to a *different* pad), and D (restart and recall). **Add E4:** trim a region over 30 s; expect a refusal with a reason, nothing written and the source untouched | 25 |
+| 1.3 | [ENGINE_TRACKS.md](ENGINE_TRACKS.md) | Bench steps 1–4: two Resample takes on tracks 3 and 4, WTS Scan isolation, reassigning a lane, save and restart | 10 |
+| 1.4 | [SEQUENCER_GESTURES.md](SEQUENCER_GESTURES.md) | Hold Sample + 2, stack two pitches, extend gates, a per-pitch Scan lock, Follow/pin, eight synth bars over two drum bars, key vs line-input start | 15 |
+| 1.5 | [RHYTHM_AUDIO_ROUTE.md](RHYTHM_AUDIO_ROUTE.md) | Steps 2–3: monitored return with Grid FX off and on, the master filter on the input, then print to a track and add distortion/LP. Keep the WAVs; run `tools/compare_audio_route.py` later | 10 |
+| 1.6 | D4 · zoom fallback | Load a sample with the bridge. Once audition PCM is ready, close the bridge tab, leave USB connected and open a SysEx monitor on the FM-1 output. Trim below 15% and hold the range steady for 5 s. Expect three matching `F0 7D 43 42 5A` requests, then silence for that range. Check the audition waveform and held-key preview continue. Move a marker and count a fresh set. Reconnect the bridge afterward. | 4 |
+| 1.7 | Kit header | Follow a named project. Open Kit on the iPhone in landscape and on the USB browser screen. Check **RHYTHM · KIT** on the left and the correct track followed by the project name on the right. Switch projects and check the new name. Rotate the iPhone and tap Song/Live to check the control stays clear of both labels. | 3 |
+| 1.8 | [CHORD_ENGINE.md](CHORD_ENGINE.md) | Chord engine: hold a Maj7 and listen for a smooth pad, not clicks, on press and release. Turn **K1** while holding: the chord should change cleanly. Try **Slow up** strum against the drums. Hold three chords at once and watch the second screen's load and dropouts. Assign Chord to a track, record a phrase, save, restart, and check it comes back as Chord with the same settings. | 8 |
+| 1.9 | [FM_ENGINE.md](FM_ENGINE.md) | FM engine: hold one note — bright attack, tail thinning to a sine over the Decay time. Sweep **K2** Depth 0 → 127 (0 a clean sine, 127 metallic). Step **K1** through all eight ratios (1, 2, 3, 4 harmonic; 3/2 hollow; 1/2 low and buzzy). Step **SEL** Feedback up to 127 and check it does not run away. Tap **ENV** to 0 and to 127 (plucked, then seconds of brightness). Hold six notes, then a seventh: the oldest gives way with no louder click, and nothing is stuck after release. Compare level with Bass and Chord on the same note. Assign FM to a track, record a phrase, save, restart, and check it comes back as FM with the same settings. | 8 |
+
+## Phase 2 · Toward no laptop (about 45 min)
+
+From [LAPTOP_FREE.md](LAPTOP_FREE.md), "Bench session before any code". **B1 decides whether the FM-1 can host the Rhythm at all:** if it fails, stop the phase and say so.
+
+| Order | IDs | What | Minutes |
+| --- | --- | --- | --- |
+| 2.1 | B1, B11 | ENV hold for host mode; Rhythm direct, then behind a powered hub; product string on screen; power-cycle in each mode | 10 |
+| 2.2 | B6, B7 | Rhythm as clock master (does it send `F8`/`FC` when internally clocked?), FM-1 follow over 5 minutes, at 40/120/240 BPM | 10 |
+| 2.3 | B3, B4, B5 | Read speeds: a 4 s slot, a 30 s slot, the 169 KB project; then a range read; then the project read during playback | 10 |
+| 2.4 | B2, B15 | Listen for clicks during enumeration and transfers; resampling 48 k ↔ 22.05 k while drums and WTS play (watch the second screen's load and dropouts) | 10 |
+| 2.5 | B9 | Save to pad end to end, timed | 5 |
+
+## Phase 3 · Arrhythmia devkit (about 60 min, optional today)
+
+Needs the devkit installed on the Rhythm (your own copy of Novation 2.0.1, build 5706, bootloader 4799). **Back up the card again first.** Source: [RHYTHM_FIRMWARE_DECISION.md](RHYTHM_FIRMWARE_DECISION.md) items 1–8, with the SDK's `tools/dspmeter.py`.
+
+| Order | IDs | What |
+| --- | --- | --- |
+| 3.1 | Decision 1–3 | DSP load: idle, Buddy Backbeat playing, eight overlapping kit voices with a long cymbal, then with FX |
+| 3.2 | Decision 4–6 | Module RAM ceiling, module file access, pattern-write round trip |
+| 3.3 | Decision 7, B8 | Pad → FM-1 note latency over 20 taps, through the host link and through the module |
+| 3.4 | B12, B13 | Module 4-track write returns `MC_PW_OK` on the unit; handing pad ownership between module and native views while playing |
+| 3.5 | Adapter audit, step 1 | The read-only stock baseline from [RHYTHM_FIRMWARE_DECISION.md](RHYTHM_FIRMWARE_DECISION.md#active-pack-pcm-adapter-audit): a long cymbal alone, then with a kick; idle, one hit, overlapping stock voices, then with FX; per-core DSP means and peaks. No saves, no card writes. |
+| 3.6 | D1–D3 · when a pack-PCM adapter is available | Run a 16-sound step with a simultaneous finger hit against a sustained cymbal. Log accepted/rejected onsets, peak block time and overruns. Check the surviving eight voices start at block boundaries, clear silences pending hits and the next pack starts cleanly. Separately listen to eight loud hits for mix headroom (D2) and the ninth hit for a steal click (D3). Record each listening decision. |
+
+These numbers decide two things together: whether the Rhythm needs a new firmware, and whether [DRUM_ENGINE.md](DRUM_ENGINE.md)'s eight-voice kit mixer fits on it.
+
+## Phase 4 · Destructive, last (20 min)
+
+Only on the spare card, after phases 1–2 are written down.
+
+| IDs | What |
+| --- | --- |
+| BENCH_M1 E1, E2, E3 | Full card; pull the Rhythm's cable, then the FM-1's, during `Writing crop to SD`; pull during a held key |
+| B14 | Pull the card during a record write; the last valid revision must still load |
+
+## Results sheet
+
+Copy, fill in, and hand back.
+
+```text
+Date:            FM-1 package SHA-256 (first 8):        Rhythm fw:          Arrhythmia/devkit:
+Phase 1
+  1.1 panel  (7 rows + legibility):
+  1.2 M1     A__ B__ C__ D__ E4__   notes:
+  1.3 engine tracks 1__ 2__ 3__ 4__:
+  1.4 gestures:
+  1.5 audio route: monitor/FX__  master filter on input? __  printed track__  WAVs saved? __
+  1.6 zoom requests: first range ___  next range ___  audition continues ___
+  1.7 Kit header: iPhone ___  browser ___  project switch ___  rotation / Song ___
+  1.8 Chord: Maj7 smooth, no clicks __  K1 turn clean __  slow-up strum __  three held: load ___ % dropouts ___  recall as Chord __
+  1.9 FM: bright attack / sine tail __  depth 0 ↔ 127 __  8 ratios __  feedback 127 stable __  ENV 0 / 127 __  seventh note steals quietly __  level vs Bass/Chord __  recall as FM __
+Phase 2
+  B1 enumerates? __ product string: ______  hub needed? __     B11 __
+  B6 Rhythm sends F8/FC? __      B7 drift after 5 min: ____ ms
+  B3 4 s slot ____ s   30 s slot ____ s   project ____ s      B4 range read? __   B5 __
+  B2 clicks? __                  B15 load ___ %  dropouts ___
+  B9 save to pad ____ s
+Phase 3
+  DSP idle ___ %  playing ___ %  8 voices ___ %  with FX ___ %
+  module RAM ____ B   file access? __   PW round trip ____ ms
+  latency median ____ ms  worst ____ ms        B12 __   B13 __
+  3.6 adapter build ___ accepted/rejected ___ peak block ___ overruns ___ clear/pack switch ___
+      D2 eight-hit headroom ___  D3 ninth-hit click ___
+Phase 4
+  E1__ E2__ E3__   B14__
+Second screen load/dropouts seen during the session: max ___ %, ___ dropouts
+```
+
+## What each result unblocks
+
+| Result | Unblocks |
+| --- | --- |
+| Phase 1 all pass | Products 1, 2 and 4 and the panel system marked done on hardware |
+| 1.5 | Choosing the default route for fattening FM-1 synths |
+| B1 pass | Product 6 stage S1 (FM-1 hosts the Rhythm); B1 fail sends Product 6 back to the firmware decision |
+| B3/B4 | Whether the editor fetches whole slots or ranges, and the zoom peak request |
+| B6/B7 | Removing the laptop's clock (Product 6 S2) |
+| Phase 3 | The Rhythm firmware decision, and whether the 16-sound kit runs on the module host |
+| B14, E2 | Product 5's one-card save marked done |

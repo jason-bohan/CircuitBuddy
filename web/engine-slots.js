@@ -1,0 +1,500 @@
+import {JacquardTake,HeldSteps} from "./jacquard-take.js";
+import {checkKit,newKit,inRange,hitPacket} from "./drum-kit.js";
+
+import {decodeClip,encodeClip} from "./take-save.js";
+
+const header=[240,125,67,66];
+const drum=1,synth=2,resample=3,bass=4,chord=5,fmSynth=6,organ=7;   // fmSynth: "fm" is the FM-1 connection below
+const assignable=[drum,synth,resample,bass,chord,fmSynth,organ];
+export const validOrganPatch=p=>Array.isArray(p) && p.length===2 &&
+  p.every((v,i)=>Number.isInteger(v) && v>=0 && v<=(i?127:3));
+const bassChannels=[8,9,10,11,12,15];
+export const validBassPatch=p=>Array.isArray(p) && p.length===4 &&
+  p.every((v,i)=>Number.isInteger(v) && v>=0 && v<=[127,127,1,3][i]);
+// Chord (engine 5): quality 0-9, voicing 0-3, strum 0-3, tone 0-127 (firmware/chord.h).
+// FM (engine 6): ratio 0-7, depth, feedback, decay 0-127 (firmware/fm.h).
+export const validFMPatch=p=>Array.isArray(p) && p.length===4 &&
+  p.every((v,i)=>Number.isInteger(v) && v>=0 && v<=[7,127,127,127][i]);
+export const validChordPatch=p=>Array.isArray(p) && p.length===4 &&
+  p.every((v,i)=>Number.isInteger(v) && v>=0 && v<=[9,3,3,127][i]);
+const initialChord=()=>[0,0,0,90];
+// WTS and Resample share the numbered lane address. Its assigned engine dispatches the note.
+
+const recordNote=48;
+const initialWTS=()=>[32,1,70];
+const wtsCC=[22,93,74];
+export const validWTSPatch=p=>Array.isArray(p) && p.length===3 &&
+  p.every((v,i)=>Number.isInteger(v) && v>=0 && v<=(i===1?3:127));
+export function checkedPhrase(p,maxNotes=4){
+  if(p?.version!==1||!Number.isSafeInteger(p.bars)||p.bars<1||!p.notes||!p.automation)throw Error("Invalid WTS archive.");
+  const integer=(v,min,max)=>Number.isSafeInteger(v)&&v>=min&&v<=max;
+  for(const [s,n] of Object.entries(p.notes))if(!integer(+s,0,p.bars*16-1)||!integer(n.pitch,29,103)||!integer(n.velocity,1,127)||!integer(n.gate,1,Number.MAX_SAFE_INTEGER))throw Error("Invalid archived note.");
+  for(const [s,extra] of Object.entries(p.chords||{})){
+    if(!p.notes[s] || !Array.isArray(extra)||extra.length>=maxNotes)throw Error("Invalid archived chord.");
+    const seen=new Set([p.notes[s].pitch]);
+    for(const n of extra){if(seen.has(n.pitch)||!integer(n.pitch,29,103)||!integer(n.velocity,1,127)||!integer(n.gate,1,Number.MAX_SAFE_INTEGER))throw Error("Invalid archived chord note.");seen.add(n.pitch);}
+  }
+  for(const n of [...Object.values(p.notes),...Object.values(p.chords||{}).flat()])
+    if(n.scan!==undefined && !integer(n.scan,0,127))throw Error("Invalid hit Scan lock.");
+  for(const [t,c] of Object.entries(p.automation))if(!integer(+t,0,p.bars*96-1)||Object.entries(c).some(([cc,v])=>![22,74,93].includes(+cc)||!integer(v,0,+cc===93?3:127)))throw Error("Invalid archived automation.");
+  return p;
+}
+export function validateSlots(saved){
+  let pages=0;
+  if(!Array.isArray(saved)||saved.length>8)throw Error("Invalid engine slot list.");
+  saved.forEach((s,i)=>{
+    if(s==null)return;
+    if(s.kit!==undefined){
+      if(i!==0 || s.type!==drum || s.samples!==undefined)throw Error("Invalid drum kit owner");
+      checkKit(s.kit);
+    }
+    if(i===1){
+      if(s.type!==synth || !validWTSPatch(s.patch) || s.phrase || s.clip)throw Error("Invalid primary WTS patch.");
+      return;
+    }
+    if(!assignable.includes(s.type) || (i===0 && s.type!==drum))throw Error("Invalid engine assignment.");
+    if(s.patch!==undefined && !(s.type===organ && validOrganPatch(s.patch) || s.type===bass && validBassPatch(s.patch) || s.type===chord && validChordPatch(s.patch) || s.type===fmSynth && validFMPatch(s.patch) || s.type===synth && validWTSPatch(s.patch)))throw Error("Invalid engine patch.");
+    if(s.samples!==undefined && (s.type!==drum || !Array.isArray(s.samples) || s.samples.length!==8 ||
+      s.samples.some(v=>!Number.isInteger(v)||v<0||v>127)))throw Error("Invalid kit sample references.");
+    if(s.clip!==undefined){if(s.type!==resample)throw Error("Unexpected take.");pages+=Math.ceil(decodeClip(s.clip).length/128);}
+    checkedPhrase(s.phrase,s.kit?16:4);
+    if(s.kit && [...Object.values(s.phrase.notes),...Object.values(s.phrase.chords||{}).flat()].some(n=>!inRange(n.pitch-recordNote,16)))throw Error("Invalid kit note");
+  });
+  if(pages>384)throw Error("Project takes exceed the FM-1 track RAM pool.");
+  return saved;
+}
+
+export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},onRack=()=>{},trackProtocol=()=>true,storage=localStorage}){
+  const voiceChannel=(type,index)=>type===bass||type===chord||type===fmSynth||type===organ?bassChannels[index-2]:type===resample && !trackProtocol()?13:index;
+  let browsing=0,transfer=0,closed=false,primary=false,primaryPatch=initialWTS();
+  const pending=new Set(),captures=new Set();
+  let deferredProject;
+  let uploads=Promise.resolve();
+  function settled(){
+    if(slots.some(s=>s && s.take.state!=="idle"))return Promise.reject(Error("Finish the engine recording first."));
+    return Promise.all([...pending]).then(()=>{
+      const failed=slots.find(s=>s?.transferError);
+      if(failed)throw failed.transferError;
+    });
+  }
+  function monitor(job){
+    pending.add(job);
+    job.catch(e=>report(e.message)).finally(()=>pending.delete(job));
+  }
+  function configure(index,slot){
+    fm.send([...header,74,index,slot?.type||0,247]);
+    if(slot?.clip && writeClip){
+      const id=transfer=transfer%16383+1;
+      const current=()=>!closed && slots[index]===slot;
+      const upload=uploads.then(()=>current() && writeClip(index,id,decodeClip(slot.clip),current));
+      uploads=upload.catch(e=>{if(current())slot.transferError=e;});
+      monitor(upload);
+    }
+  }
+  let key="",slots=[],selected=-1,running=false,tick=-1,held=0;
+  let localOrgan=false;
+  let kitBars=0,wtsBars=1,rackFocus=-1,lastRack="",kitHeld=0;
+  function publishRack(){
+    const data=[];
+    for(let i=0;i<8;i++){
+      const type=key?(i===0?drum:i===1?synth:slots[i]?.type||0):0;
+      const bars=i===0?Math.max(kitBars,slots[0]?.take.phrase.bars||0):i===1?wtsBars:slots[i]?.take.phrase.bars||0;
+      data.push(type,type?Math.min(127,bars):0,type?(rackFocus===i?2:1):0);
+    }
+    const stamp=data.join();
+    if(stamp!==lastRack){onRack(data);lastRack=stamp;}
+  }
+  function primaryBars(bars){if(bars!==wtsBars){wtsBars=bars;publishRack();}}
+  function snapshot(){
+    return Array.from({length:8},(_,i)=>{
+      if(i===1)return {type:synth,patch:primaryPatch.slice()};
+      const s=slots[i];if(!s)return null;
+      const result={type:s.type,phrase:structuredClone(s.take.phrase)};
+      if(s.patch)result.patch=s.patch.slice();
+      if(s.samples)result.samples=s.samples.slice();
+      if(s.kit)result.kit=structuredClone(s.kit);
+      if(s.clip)result.clip=s.clip;
+      return result;
+    });
+  }
+  function save(){
+    if(key)storage.setItem(key,JSON.stringify(snapshot()));
+    publishRack();
+  }
+  function make(index,type,phrase,patch,clip,refs,drumKit){
+    const samples=type===drum?(refs?.slice()??(index!==0?kit.sampleRefs?.():undefined)):undefined;
+    const take=new JacquardTake(()=>{},m=>{
+      const [command,pitch,velocity]=m;
+      if(type===drum && (command===158||command===142)){
+        const sound=pitch-recordNote;
+        if(index===0 && slots[0]?.kit){
+          if(command===158)strikeSound(sound,velocity);
+        }else{
+          const row=(sound+128)%8;kit.drumNote(row,command===158?velocity:0,samples?.[row]);
+        }
+      }
+      else if(command===174 && type===synth)fm.send([160+index,pitch,velocity]);
+      else if(command===190 && type===synth)fm.send([...header,82,index,pitch,velocity,247]);
+      else if(type!==drum && (command===158||command===142))fm.send([(command&240)+voiceChannel(type,index),pitch,velocity]);
+    });
+    if(phrase)take.phrase=structuredClone(phrase);
+    take.owned=true;take.running=running;take.tick=tick;
+    if(type===synth){
+      const settings=validWTSPatch(patch)?patch.slice():initialWTS();
+      fm.send([...header,81,index,...settings,247]);
+      return {type,take,patch:settings};
+    }
+    if(type===bass){
+      const settings=validBassPatch(patch)?patch.slice():[62,38,0,0];
+      fm.send([...header,72,index,...settings,247]);
+      return {type,take,patch:settings};
+    }
+    if(type===organ){
+      const settings=validOrganPatch(patch)?patch.slice():[1,0];
+      fm.send([...header,98,index,...settings,247]);
+      return {type,take,patch:settings};
+    }
+    if(type===fmSynth){
+      const settings=validFMPatch(patch)?patch.slice():[1,64,0,48];
+      fm.send([...header,92,index,...settings,247]);
+      return {type,take,patch:settings};
+    }
+    if(type===chord){
+      const settings=validChordPatch(patch)?patch.slice():initialChord();
+      fm.send([...header,96,index,...settings,247]);
+      return {type,take,patch:settings};
+    }
+    return {type,take,clip,samples,kit:drumKit?structuredClone(drumKit):undefined};
+  }
+  function kitState(){
+    project();
+    if(!key)throw Error("Follow a project first");
+    if(slots[0]?.kit)return structuredClone(slots[0].kit);
+    const k=newKit(slots[0]?.samples??kit.sampleRefs?.());
+    const saved=storage.getItem("CircuitBuddy.drumLayout");
+    if(saved){
+      try{const layout=JSON.parse(saved);return checkKit({...k,shape:layout.shape,positions:layout.pads});}
+      catch{/* An old layout can be absent or incomplete. Keep the playable default. */}
+    }
+    return k;
+  }
+  function setKit(data){
+    checkKit(data);project();
+    if(!key)throw Error("Follow a project first");
+    const slot=slots[0]??=make(0,drum);
+    if(!slot.kit){
+      // Legacy drum phrases interpreted pitches modulo eight. Preserve the
+      // sounding rows when a musician explicitly converts a project.
+      for(const step of Object.keys(slot.take.phrase.notes)){
+        const hits=new Map();
+        for(const hit of slot.take.pitches(step)){
+          const pitch=recordNote+(hit.pitch-recordNote+128)%8;
+          hits.set(pitch,{...hit,pitch});
+        }
+        slot.take.store(step,[...hits.values()]);
+      }
+      delete slot.samples;
+    }
+    kit.clearPrimaryPads?.();slot.kit=structuredClone(data);kitHeld=0;save();
+  }
+  function strikeSound(sound,velocity){
+    const sample=slots[0]?.kit?.sounds[sound],packet=hitPacket(kit.binding()?.pack,sample,velocity);
+    return packet?kit.sendKitHit?.(packet)===true:false;
+  }
+  function finger(pad,velocity){
+    const k=slots[0]?.kit;
+    if(!k || !inRange(pad,8))return false;
+    if(velocity)strikeSound(k.pads[pad],velocity);
+    kitHeld=velocity?kitHeld|(1<<pad):kitHeld&~(1<<pad);
+    kit.usePrimaryPads?.(k,save);
+    kit.showKit?.(pad,kitHeld,k.pads.map(i=>k.sounds[i]),k);
+    return true;
+  }
+  function toggleKitStep(step,sound){
+    const lane=slots[0];
+    if(!lane?.kit || !inRange(sound,16) || !inRange(step,lane.take.phrase.bars*16))return false;
+    const notes=lane.take.pitches(step),pitch=recordNote+sound;
+    lane.take.store(step,notes.some(n=>n.pitch===pitch)?notes.filter(n=>n.pitch!==pitch):
+      [...notes,{pitch,velocity:96,gate:1}]);
+    save();return true;
+  }
+  function releaseLive(){
+    for(let i=0;i<8;i++)if(held&(1<<i)){
+      if(slots[selected]?.type===drum)kit.drumNote(i,0);
+      else if(slots[selected])fm.send([128+voiceChannel(slots[selected].type,selected),60+i,0]);
+    }
+    held=0;
+  }
+  function leave(){
+    kitHeld=0;
+    releaseLive();kit.selectSlotKit?.(null);primary=false;browsing=0;editView=false;viewStamp=polyStamp="";focus=null;pinned=null;base=60;heldSteps.clear();
+    if(slots[selected]?.take.state!=="idle" && slots[selected]){slots[selected].take.finish();save();}
+    selected=-1;
+  }
+  function project(){
+    const b=kit.binding(),next=b?"CircuitBuddy.Slots."+b.pack+"."+b.project:"";
+    if(key===next || closed)return;
+    if(captures.size){
+      // The old project still owns its RAM. Finish copying before the project command frees it.
+      if(!deferredProject)deferredProject=Promise.allSettled([...captures]).then(()=>{
+        deferredProject=null;
+        if(!slots.some(s=>s?.transferError))project();
+      });
+      return;
+    }
+    const saved=next?validateSlots(JSON.parse(storage.getItem(next)||"[]")):[];
+    leave();for(const s of slots)if(s)s.take.silence();
+    key=next;slots=[];primaryPatch=initialWTS();kitBars=0;rackFocus=-1;wtsBars=1;
+    if(!key){publishRack();return;}
+    const primaryDraft=storage.getItem("CircuitBuddy.Jacquard."+b.pack+"."+b.project);
+    if(primaryDraft){const bars=JSON.parse(primaryDraft)?.bars;if(Number.isSafeInteger(bars) && bars>0)wtsBars=bars;}
+    fm.send([...header,80,b.pack,b.project,0,247]);
+    if(key){
+      primaryPatch=saved[1]?.patch.slice()||initialWTS();
+      fm.send([...header,81,1,...primaryPatch,247]);
+      saved.forEach((s,i)=>{if(s && (i===0||i>=2 && i<8) && assignable.includes(s.type))slots[i]=make(i,s.type,s.phrase,s.patch,s.clip,s.samples,s.kit);});
+    }
+    for(let i=2;i<8;i++)configure(i,slots[i]);
+    publishRack();
+  }
+  function display(){
+    const slot=slots[selected];
+    fm.send([...header,65,selected,slot?.type||0,247]);
+    kit.selectSlotKit?.(slot?.samples,save);
+    if(slot?.type===drum)kit.showKit(0,0,slot.samples);
+  }
+  const heldSteps=new HeldSteps();
+  let viewSerial=0,viewStamp="",polyStamp="",focus=null,pinned=null,base=60;
+  const gridBar=take=>pinned??Math.floor(take.position/96);
+  const displayedBar=take=>focus?.bar??gridBar(take);
+  function showRoll(take){
+    const f=take.frame(displayedBar(take)),state={armed:1,input:2,record:3,idle:4}[take.state];
+    const hit=focus && take.pitches(f.bar*16+focus.step).find(n=>n.pitch===focus.pitch);
+    const gate=hit?.gate;
+    const stamp=JSON.stringify([f.bar,f.step,f.pairs,f.carry,f.carryTicks,state,take.mode,pinned,base]);
+    if(viewStamp!==stamp){
+      viewStamp=stamp;
+      fm.send([173,104,base]);fm.send([173,107,Number(pinned!==null)]);
+      fm.send([...header,57,state,Number(take.mode==="replace"),f.bar&127,f.bar>>7&127,f.bar>>14&127,f.step,f.carry,f.carryTicks,1,...f.pairs,247]);
+    }
+    const geometry=JSON.stringify([f.bar,f.segments,focus,gate,hit?.scan]);
+    if(polyStamp===geometry)return;
+    polyStamp=geometry;
+    viewSerial=(viewSerial+1)&127;
+    const parts=Math.max(1,Math.ceil(f.segments.length/32));
+    for(let i=0;i<parts;i++)fm.send([...header,64,viewSerial,i,parts,gate?focus.step:127,gate?focus.pitch:0,(gate||0)&127,Math.min(16383,gate||0)>>7,...f.segments.slice(i*32,i*32+32).flat(),247]);
+    if(gate)fm.send([...header,86,selected,focus.step,focus.pitch,Number(hit.scan!==undefined),hit.scan??0,247]);
+  }
+  let editView=false;
+  function inputTrigger(){
+    const take=slots[selected]?.take;if(!take || take.state!=="input")return false;
+    if(!running)transport(true);
+    take.start(true);if(editView)showRoll(take);return true;
+  }
+  function record(action=1){
+    const s=slots[selected];if(!s)return;
+    if(action===4 || action===5)s.take.mode=action===5?"replace":"overdub";
+    else if(action===2){if(s.take.state!=="input")transport(!running);}
+    else if(action===3)s.take.arm(true);
+    else if(s.take.state!=="idle"){s.take.finish();save();}
+    else{s.take.arm();if(running)s.take.start();}
+    if(editView)showRoll(s.take);
+    report("Engine "+(selected+1)+" · "+s.take.state);
+  }
+  function assign(type){
+    const old=slots[selected];
+    if(!old || old.type!==type){
+      releaseLive();
+      if(old){old.take.finish();old.take.silence();}
+      const slot=make(selected,type,old?.take.phrase);
+      if(old)slot.take.origin=old.take.origin;
+      slots[selected]=slot;configure(selected,slot);save();
+    }
+    browsing=0;display();
+  }
+  function receiveFM(d){
+    if(d.length===7 && header.every((v,i)=>v===d[i]) && d[4]===99 && d[5]<=1 && d[6]===247){
+      localOrgan=!!d[5];return true;
+    }
+    if(d[0]===240 && d[1]===125 && d[2]===67 && d[3]===66 && d[4]===66){
+      project();
+      if(key && d[5]===selected && selected>=2 && (!slots[selected] || browsing) && assignable.includes(d[6])){
+        assign(d[6]);report("Assigned engine "+(selected+1)+".");
+      }
+      return true;
+    }
+    if(d.length===12 && header.every((v,i)=>d[i]===v) && d[4]===75 && d[11]===247){
+      const index=d[5],slot=slots[index],count=d[8]+128*d[9]+16384*d[10];
+      if(slot?.type===resample && readClip && count<=32768){
+        const rev=slot.revision=d[6]+128*d[7];
+        const capture=async()=>{
+          const clip=count?encodeClip(await readClip(index,[d[6],d[7]],count)):undefined;
+          if(!closed && slots[index]===slot && slot.revision===rev){slot.clip=clip;save();}
+        };
+        delete slot.transferError;
+        const job=capture().catch(e=>{if(slot.revision===rev)slot.transferError=e;throw e;});
+        captures.add(job);job.then(()=>captures.delete(job),()=>captures.delete(job));
+        monitor(job);
+      }
+      return true;
+    }
+    if((d[0]===190 || d[0]===176 && d[1]===22) && wtsCC.includes(d[1]) && (primary || slots[selected]?.type===synth)){
+      const patch=primary?primaryPatch:slots[selected].patch;
+      if(patch[wtsCC.indexOf(d[1])]!==d[2]){patch[wtsCC.indexOf(d[1])]=d[2];save();}
+      if(!primary)slots[selected].take.control(d[1],d[2]);
+      return !primary;
+    }
+    if(selected<2)return false;
+    const s=slots[selected];
+    if((d.length===9 || d.length===10) && header.every((v,i)=>d[i]===v) && d[4]===85){
+      if(s?.type===synth && selected===d[5] && focus?.step===d[6] && focus.pitch===d[7]){
+        const hit=s.take.pitches(focus.bar*16+focus.step).find(n=>n.pitch===focus.pitch);
+        if(hit){if(d.length===9)delete hit.scan;else hit.scan=d[8];save();showRoll(s.take);}
+      }
+      return true;
+    }
+    if(d[0]===240 && d.length===11 && header.every((b,i)=>b===d[i]) && d[4]===73 && d[5]===selected && s?.type===bass){
+      const patch=Array.from(d.slice(6,10));if(validBassPatch(patch)){s.patch=patch;save();}return true;
+    }
+    if(d.length===9 && header.every((b,i)=>b===d[i]) && d[4]===97 && d[5]===selected && d[8]===247 && s?.type===organ){
+      const patch=Array.from(d.slice(6,8));if(validOrganPatch(patch)){s.patch=patch;save();}return true;
+    }
+    if(d[0]===240 && d.length===11 && header.every((b,i)=>b===d[i]) && d[4]===84 && d[5]===selected && s?.type===fmSynth){
+      const patch=Array.from(d.slice(6,10));if(validFMPatch(patch)){s.patch=patch;save();}return true;
+    }
+    if(d[0]===240 && d.length===11 && header.every((b,i)=>b===d[i]) && d[4]===95 && d[5]===selected && s?.type===chord){
+      const patch=Array.from(d.slice(6,10));if(validChordPatch(patch)){s.patch=patch;save();}return true;
+    }
+    if(d[0]===158||d[0]===142){if(s && s.type!==drum){if(d[0]===158 && d[2])inputTrigger();s.take.key(d[1],d[0]===158?d[2]:0);if(editView)showRoll(s.take);}return true;}
+    if(d[0]===175 && d[1]===117 && d[2]>=1 && d[2]<=15 && d[2]%10>=1 && d[2]%10<=5){record(d[2]%10);return true;}
+    return false;
+  }
+  function receiveCR(d){
+    const relativeStart=d[0]===175 && d[1]===111;
+    const absoluteStart=(d[0]&240)===176 && d[1]===22;
+    if(localOrgan && (relativeStart || absoluteStart)){
+      fm.send([...header,relativeStart?101:100,d[2],247]);return true;
+    }
+    if(d[0]===164 && rackFocus===0 && slots[0]?.kit && d[1]<8)return finger(d[1],d[2]);
+    if(d[0]===175 && d[1]===110){kitBars=d[2];publishRack();return true;}
+    if(deferredProject && d[0]<248){return false;}
+    if(d[0]===175 && d[1]===108){
+      const index=d[2]>>2,action=d[2]&3;
+      if(index!==selected || selected<2 || !key)return true;
+      if(action===2){if(browsing)assign(browsing);}
+      else if(action<2){
+        const current=browsing || slots[selected]?.type || (index===2?resample:drum);
+        const next=assignable.indexOf(current)+(action?1:-1);
+        browsing=assignable[Math.max(0,Math.min(assignable.length-1,next))];
+        fm.send([...header,67,index,browsing,247]);
+      }
+      return true;
+    }
+    if((relativeStart || absoluteStart) && slots[selected]?.type===organ){
+      const patch=slots[selected].patch;
+      const speed=relativeStart?Math.max(0,Math.min(127,patch[1]+d[2]-64)):d[2];
+      if(patch[1]!==speed){
+        patch[1]=speed;fm.send([...header,98,selected,...patch,247]);save();
+      }
+      return true;
+    }
+    if(relativeStart)return true;
+    if((d[0]&240)===176 && d[1]===22 && slots[selected]?.type===synth){
+      if(editView && focus)return true;
+      const slot=slots[selected];slot.patch[0]=d[2];slot.take.control(22,d[2]);
+      fm.send([...header,82,selected,22,d[2],247]);save();return true;
+    }
+    if(d[0]===207){leave();return false;}
+    if(d[0]>=248){
+      if([248,250,251,252].includes(d[0]))fm.send([d[0]]);
+      if(d[0]===250){tick=-1;running=true;}else if(d[0]===251)running=true;
+      else if(d[0]===252)running=false;else if(d[0]===248 && running)tick++;
+      for(const s of slots)if(s){s.take.clock(d[0]);if(d[0]===252 && s.take.state!=="idle"){s.take.finish();save();}}
+      const recording=slots[selected];
+      if(recording?.take.state==="record" && recording.publishedBars!==recording.take.phrase.bars){
+        recording.publishedBars=recording.take.phrase.bars;publishRack();
+      }
+      if(editView && slots[selected] && [synth,bass,chord,fmSynth,organ].includes(slots[selected].type))showRoll(slots[selected].take);
+      return false;
+    }
+    if(d[0]===175 && d[1]===119){
+      project();
+      if(d[2]>=10 && d[2]<=15 && selected===d[2]-8)return true;
+      leave();
+      rackFocus=d[2]>=9?d[2]-8:0;publishRack();
+      primary=d[2]===9;
+      if(d[2]<10)fm.send([...header,65,d[2]===9?1:0,d[2]===9?2:1,247]);
+      if(d[2]>=10 && d[2]<=15){selected=d[2]-8;if(key)display();else report("Follow the current project before assigning an engine.");return true;}
+    }
+    // Older projects keep their primary WTS notes on native track seven.
+    // Capture its drum separately when the companion reports a hit on that lane.
+    if(d[0]===162){
+      const lane=slots[0]?.take,n=lane?.pitches(d[1]).find(n=>n.pitch===recordNote+6);
+      if(n){n.velocity=Math.max(1,Math.min(127,n.velocity+d[2]-64));save();}return true;
+    }
+    if(d[0]===163){
+      project();if(!key)return true;
+      const lane=(slots[0]??=make(0,drum)).take,step=d[1];
+      lane.phrase.bars=Math.max(lane.phrase.bars,1+Math.floor(step/16));
+      const keep=lane.pitches(step).filter(n=>n.pitch!==recordNote+6);
+      if(d[2])keep.push({pitch:recordNote+6,velocity:d[2],gate:5});
+      lane.store(step,keep);save();return true;
+    }
+    if(selected<2)return false;
+    if(d[0]===175 && d[1]===109){record(d[2]);return true;}
+    const lane=slots[selected];
+    if(d[0]===173 && lane){
+      if(d[1]===103){if(editView)display();viewStamp=polyStamp="";editView=false;focus=null;heldSteps.clear();return true;}
+      if(d[1]===104)base=d[2];
+      if(d[1]===107)pinned=d[2]?(pinned??displayedBar(lane.take)):null;
+      editView=true;if([synth,bass,chord,fmSynth,organ].includes(lane.type))showRoll(lane.take);return true;
+    }
+    if(d[0]>=166 && d[0]<=172 && lane){
+      const take=lane.take, pitch=lane.type===drum?recordNote+(d[1]-base):d[1];
+      if(d[0]===170)focus=d[2]?heldSteps.select(pitch,d[2]-1,gridBar(take)):heldSteps.release(pitch);
+      else if(d[0]===172)focus=heldSteps.release(pitch,d[2]-1);
+      else if(d[0]===171){const step=heldSteps.select(pitch,d[2]-1,gridBar(take)).bar*16+d[2]-1;take.toggle(step,pitch);save();}
+      else if(focus && (focus.pitch===pitch || focus.keyPitch===pitch)){
+        const voices=take.pitches(focus.bar*16+focus.step),n=voices.find(v=>v.pitch===focus.pitch);
+        if(n){const delta=d[2]-64;
+          if(d[0]===169)n.gate=Math.max(1,d[2]);
+          if(d[0]===168)n.gate=Math.max(1,Math.min(16383,n.gate+delta));
+          if(d[0]===167)n.velocity=Math.max(1,Math.min(127,n.velocity+delta));
+          if(d[0]===166){const next=Math.max(29,Math.min(103,n.pitch+delta));if(!voices.some(v=>v!==n && v.pitch===next))focus.pitch=n.pitch=next;}
+          take.polyBar=-1;save();}
+      }
+      editView=true;if([synth,bass,chord,fmSynth,organ].includes(lane.type))showRoll(take);return true;
+    }
+    if(d[0]!==164)return false;
+    const s=slots[selected];if(!s)return true;
+    const pad=d[1],vel=d[2];
+    if(pad>=32){
+      if(!vel)return true;
+      const page=(pad-32)>>5,p=(pad-32)%32,step=page*8+p%8;
+      const pitch=s.type===drum?recordNote+(3-(p>>3)):60+3-(p>>3);
+      s.take.phrase.bars=Math.max(s.take.phrase.bars,1+Math.floor(step/16));
+      s.take.toggle(step,pitch);save();
+      if(s.type===synth){editView=true;showRoll(s.take);}
+      report("Engine "+(selected+1)+" · step "+(step+1)+" · "+s.take.pitches(step).length+" notes");
+    }else if(pad<8){
+      editView=false;
+      held=vel?held|(1<<pad):held&~(1<<pad);
+      if(s.type===drum){kit.drumNote(pad,vel,s.samples?.[pad]);kit.showKit(pad,held,s.samples);}
+      else fm.send([(vel?144:128)+voiceChannel(s.type,selected),60+pad,vel]);
+      if(vel)inputTrigger();
+      s.take.key((s.type===drum?recordNote:60)+pad,vel);
+    }
+    return true;
+  }
+  return {receiveFM,receiveCR,project,snapshot,settled,inputTrigger,primaryBars,kitState,setKit,finger,strikeSound,toggleKitStep,mode(value){if(selected<2)return false;record(value==="replace"?5:4);return true;},restore(saved){
+    project();if(!key)return;
+    validateSlots(saved);
+    const b=kit.binding();
+    fm.send([...header,80,b.pack,b.project,1,247]);
+    primaryPatch=saved[1]?.patch.slice()||initialWTS();
+    fm.send([...header,81,1,...primaryPatch,247]);
+    leave();for(const s of slots)if(s)s.take.silence();
+    slots=saved.map((s,i)=>s && i!==1?make(i,s.type,s.phrase,s.patch,s.clip,s.samples,s.kit):null);
+    for(let i=2;i<8;i++)configure(i,slots[i]);save();
+  },stop(){closed=true;leave();for(const s of slots)if(s)s.take.silence();save();}};
+}

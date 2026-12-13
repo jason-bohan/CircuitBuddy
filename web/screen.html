@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CircuitBuddy · Emulator screen</title>
+<style>
+  body { margin: 0; background: #090c0e; color: white; display: grid; place-items: center; height: 100dvh; font: 16px system-ui; }
+  svg { width: min(100vw, 100dvh); height: auto; }
+  p { margin: 1rem; }
+</style>
+<p id="status">Open “Pop out screen” in the CircuitBuddy lab.</p>
+<svg id="screen" viewBox="0 0 240 240" role="img" aria-label="Mirrored FM-1 emulator screen" hidden></svg>
+<script type="module">
+  const panel = window.opener?.document.getElementById("fm");
+  const screen = document.getElementById("screen");
+  const status = document.getElementById("status");
+  const observer = new MutationObserver(copy);
+  let source;
+  function copy() {
+    screen.replaceChildren(...Array.from(source.children, child => child.cloneNode(true)));
+  }
+  function attach() {
+    observer.disconnect();
+    source = panel.contentDocument?.querySelector('[aria-label="FM-1 instrument display"]');
+    status.hidden = Boolean(source);
+    screen.toggleAttribute("hidden", !source);
+    if (!source) return;
+    copy();
+    observer.observe(source, {childList: true, subtree: true, attributes: true, characterData: true});
+  }
+  if (panel) {
+    panel.addEventListener("load", attach);
+    attach();
+    window.addEventListener("pagehide", () => {
+      panel.removeEventListener("load", attach);
+      observer.disconnect();
+    });
+  }
+</script>
+</html>

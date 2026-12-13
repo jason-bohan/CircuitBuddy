@@ -1,0 +1,283 @@
+import {checkedPhrase,validateSlots} from "./engine-slots.js";
+import {JacquardTake,blankPhrase,HeldSteps} from "./jacquard-take.js";
+import {jacquardPort} from "./jacquard-record.js";
+import {saveRhythmTake,fetchRhythmSample,rhythmDirectory} from "./rhythm-sample.js";
+
+// A private RIFF chunk travels with an ordinary mono WAV in an explicitly chosen
+// empty sample slot. The Rhythm's file service verifies the whole archive.
+function phraseWave(phrase){
+  const body=new TextEncoder().encode(JSON.stringify(phrase));
+  const wav=new Uint8Array(54+body.length+(body.length&1)),v=new DataView(wav.buffer);
+  const tag=(at,s)=>wav.set(new TextEncoder().encode(s),at);
+  tag(0,"RIFF");v.setUint32(4,wav.length-8,true);tag(8,"WAVE");tag(12,"fmt ");
+  v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);
+  v.setUint32(24,48000,true);v.setUint32(28,96000,true);v.setUint16(32,2,true);v.setUint16(34,16,true);
+  tag(36,"data");v.setUint32(40,2,true);tag(46,"cbSQ");v.setUint32(50,body.length,true);wav.set(body,54);return wav;
+}
+export function liveJacquard({fm,ports,binding,report,slots}){
+  let kitFlags=0,lastPad=0,kitJob=Promise.resolve(),layoutIndex=0,layoutData=[],restoreLayout=false;
+  const defaultLayout={shape:0,pads:[20,21,22,23,28,29,30,31]};
+  let layout=JSON.parse(localStorage.getItem("CircuitBuddy.drumLayout")||"null")||defaultLayout;
+  function sendLayout(edit=0){fm.send([240,125,67,66,63,layout.shape,edit,...layout.pads,247]);}
+  const heldSteps=new HeldSteps();
+  let pinned=null,focus=null,polySerial=0,polyFrame="",lastBar=0;
+  let cacheKey="",context=null,ready=null,serial=0,selection=false,roll=false,closing=false;
+  let lastFrame="",lastPaint=0,write=null,stoppedByFM=false,nativeFrame=null,previousNative=null;
+  let clockTimer=0,nextClock=0,clockInterval=25,lastClock=0,clockTimeout=0;
+  function stopClock(){clearInterval(clockTimer);clearTimeout(clockTimeout);clockTimer=0;}
+  function runClock(port){
+    if(clockTimer)return;nextClock=performance.now();
+    const pump=()=>{const now=performance.now();if(nextClock<now-40)nextClock=now;
+      while(nextClock<now+55){port.send([248],nextClock);nextClock+=clockInterval;}};
+    pump();clockTimer=setInterval(pump,18);
+  }
+  function transport(start){
+    const port=ports().output;if(!port)return;
+    clearTimeout(clockTimeout);
+    if(start){port.send([250]);runClock(port);}
+    else if(clockTimer){port.send([252]);stopClock();}
+    else{
+      // An internally clocked Rhythm can ignore a lone external Stop. Give it
+      // a short clock at its measured tempo, then stop the external transport.
+      runClock(port);clockTimeout=setTimeout(()=>{port.send([252]);stopClock();},Math.max(250,clockInterval*16));
+    }
+  }
+  const take=new JacquardTake(paint,m=>fm.send(m));
+  const displayedBar=()=>focus?.bar??pinned??Math.floor(take.position/96);
+  function paint(force=false){
+    if(cacheKey && take.owned)slots?.primaryBars?.(take.phrase.bars);
+    if(closing || !selection || (!roll && take.state==="idle") || (!take.owned && take.state==="idle"))return;
+    const now=performance.now();if(!force && now-lastPaint<45)return;
+    const f=take.frame(displayedBar()),state={armed:1,input:2,record:3,idle:4}[take.state];
+    const packet=[240,125,67,66,57,state,Number(take.mode==="replace"),f.bar&127,(f.bar>>7)&127,(f.bar>>14)&127,f.step,f.carry,f.carryTicks,1,...f.pairs,247];
+    const signature=packet.join();if(force||lastFrame!==signature){fm.send(packet);lastFrame=signature;lastPaint=now;}
+    const s=focus?.step??127,pitch=focus?.pitch??0;
+    const hit=focus && take.pitches(f.bar*16+s).find(n=>n.pitch===pitch);
+    const gate=hit?.gate??0;
+    const polyId=JSON.stringify([f.segments,s,pitch,gate,hit?.scan]);
+    if(force || polyFrame!==polyId || lastBar!==f.bar){
+      const parts=Math.max(1,Math.ceil(f.segments.length/32));polySerial=(polySerial+1)&127;
+      for(let i=0;i<parts;i++)fm.send([240,125,67,66,64,polySerial,i,parts,gate?s:127,pitch,Math.min(16383,gate)&127,Math.min(16383,gate)>>7,...f.segments.slice(i*32,i*32+32).flat(),247]);
+      if(gate)fm.send([240,125,67,66,86,1,s,pitch,Number(hit.scan!==undefined),hit.scan??0,247]);
+      polyFrame=polyId;lastBar=f.bar;
+    }
+  }
+  function persist(){if(cacheKey && take.owned)localStorage.setItem(cacheKey,JSON.stringify(take.phrase));}
+  function detach(){
+    serial++;ready=null;context=null;take.finish();persist();take.owned=false;take.phrase=blankPhrase();selection=roll=false;cacheKey="";
+  }
+  async function prepare(){
+    const {input,output}=ports(),b=binding();if(!input||!output||!b)throw Error("Follow the current Rhythm project first.");
+    const io=jacquardPort(input,output),key="CircuitBuddy.Jacquard."+b.pack+"."+b.project;
+    const ticket=++serial;
+    let snapshot;
+    for(let attempt=0;;attempt++){
+      try{snapshot=await io.nativeNotes();break;}
+      catch(e){
+        if(attempt>=4 || ticket!==serial || !e.message.startsWith("Select WTS"))throw e;
+        await new Promise(resolve=>setTimeout(resolve,65));
+      }
+    }
+    const {state,notes}=snapshot;
+    if(ticket!==serial || closing)throw Error("WTS selection changed.");
+    if(key!==cacheKey || context?.gen!==state.gen){
+      take.silence();take.phrase=blankPhrase();take.owned=false;
+      const draft=localStorage.getItem(key);
+      if(draft){take.phrase=checkedPhrase(JSON.parse(draft));take.owned=true;}
+      else take.phrase.notes=notes;
+      cacheKey=key;
+    }
+    context=state;if(state.running)take.sync(state.pulse);
+    return io;
+  }
+  function setup(){ready=prepare().catch(e=>{ready=null;report(e.message);return null;});return ready;}
+  function select(synth){
+    if(synth!==selection){focus=null;pinned=null;heldSteps.clear();}
+    selection=synth;
+    if(synth)setup();
+    else{roll=false;if(take.state!=="idle")finish().catch(e=>report(e.message));}
+  }
+  function arm(input){
+    take.arm(input);
+    if(!input && take.running)take.start();
+    paint(true);report(input?"Waiting for the first FM-1 key or selected line input.":take.running?"Recording WTS.":"Armed. Press Play on either instrument.");
+  }
+  async function finish(){
+    if(write)return;
+    if(!take.finish()){paint(true);return;}
+    persist();paint(true);
+    const expected=context;
+    const {input,output}=ports();if(!expected||!input||!output)return;
+    const first=Array.from({length:16},(_,s)=>{const n=take.phrase.notes[s];return n?{...n,gate:Math.min(n.gate,96)}:null;});
+    write=navigator.locks.request("circuitbuddy-rhythm-files",()=>jacquardPort(input,output).commit(first,expected,take.phrase.chords));
+    try{await write;report(take.phrase.bars+" bar(s) in the bridge draft. Bar 1 is on track 7. Save the full phrase for an SD archive.");}
+    catch(e){report("Full take kept in the bridge draft. "+e.message);}
+    finally{write=null;}
+  }
+  async function gesture(v,source){
+    if(v===4||v===5){take.mode=v===5?"replace":"overdub";paint(true);report("WTS "+take.mode);return;}
+    if(write)return;
+    if(v===2 && source==="fm"){
+      if(take.state==="input")return;
+      if(take.state==="armed" && take.running){take.start();return;}
+      const out=ports().output;if(!out)return;
+      stoppedByFM=take.running;transport(!take.running);return;
+    }
+    if(v===2 && source==="cr" && take.state!=="idle"){await finish();return;}
+    if(v===1 && take.state!=="idle"){await finish();return;}
+    if(!ready)setup();
+    const io=await ready;if(!io)return;
+    if(v===1||v===3){selection=true;arm(v===3);}
+  }
+  async function kitGesture(v){
+    const {input,output}=ports();if(!input||!output)return;
+    const io=jacquardPort(input,output),state=await io.status();
+    if(v===7 && (state.running || state.armed || state.safe!==2 || take.running))return;
+    if(v===2){transport(!state.running);return;}
+    let flags=state.armed&7;
+    if(v===1)flags=(flags&4)|((flags&1)?0:1);
+    if(v===3)flags=(flags&4)|3;
+    if(v===4||v===5)flags=(flags&3)|(v===5?4:0);
+    if(v===6)flags&=~2;
+    await navigator.locks.request("circuitbuddy-rhythm-files",()=>io.kitControl(flags,lastPad,layout,v===7));
+    if(v===6 && !state.running)transport(true);
+  }
+  function queueKit(v){kitJob=kitJob.then(()=>kitGesture(v)).catch(e=>report(e.message));}
+  function inputTrigger(){
+    if((kitFlags&3)===3){queueKit(6);return;}
+    if(take.state!=="input")return;
+    if(!take.running){take.clock(250);transport(true);}
+    take.start(true);paint(true);
+  }
+  function receiveFM(d){
+    if((d.length===9 || d.length===10) && [240,125,67,66,85,1].every((v,i)=>d[i]===v)){
+      if(selection && focus?.step===d[6] && focus.pitch===d[7]){
+        const hit=take.pitches(focus.bar*16+focus.step).find(n=>n.pitch===focus.pitch);
+        if(hit){if(d.length===9)delete hit.scan;else hit.scan=d[8];take.owned=true;persist();paint(true);}
+      }
+      return true;
+    }
+    if(d[0]===175 && d[1]===117 && d[2]>10){queueKit(d[2]-10);return true;}
+    if(d[0]===175 && d[1]===117){gesture(d[2],"fm").catch(e=>report(e.message));return true;}
+    if(d[0]===190 && [22,74,93].includes(d[1])){take.control(d[1],d[2]);return true;}
+    if(d[0]===158||d[0]===142){if(d[0]===158&&d[2])inputTrigger();take.key(d[1],d[0]===158?d[2]:0);paint(true);return true;}
+    return false;
+  }
+  function receiveCR(d){
+    if((d[0]&240)===176 && d[1]===22 && selection){if(roll && focus)return true;take.control(22,d[2]);}
+    if(d[0]>=166 && d[0]<=172){
+      if(!selection || write)return true;
+      const apply=()=>{
+        if(!context)return;
+        const key=d[1],value=d[2],bar=0;
+        if(d[0]===170){
+          focus=value?heldSteps.select(key,value-1,bar):heldSteps.release(key);
+          if(value && take.pitches(value-1).some(n=>n.pitch===key)){roll=true;take.owned=true;}
+        }
+        else if(d[0]===172){focus=heldSteps.release(key,value-1);}
+        else if(d[0]===171){
+          const step=bar*16+value-1;
+          if(!take.toggle(step,key))report("Four notes already on that step.");
+          persist();
+        }else if(focus && (key===focus.pitch || key===focus.keyPitch)){
+          const voices=take.pitches(bar*16+focus.step),n=voices.find(n=>n.pitch===focus.pitch);
+          if(n){const delta=value-64;
+            if(d[0]===166){const next=Math.max(29,Math.min(103,n.pitch+delta));if(!voices.some(v=>v!==n&&v.pitch===next)){n.pitch=next;focus.pitch=next;}}
+            if(d[0]===167)n.velocity=Math.max(1,Math.min(127,n.velocity+delta));
+            if(d[0]===169)n.gate=value;
+            if(d[0]===168)n.gate=Math.max(1,Math.min(16383,n.gate+delta));
+            take.polyBar=-1;take.owned=true;persist();}
+        }
+        if(take.owned)paint(true);
+      };
+      if(context)apply();else (ready||setup()).then(io=>{if(io)apply();});
+      return true;
+    }
+    if(d[0]===207){detach();return false;}
+    if(d[0]===175 && d[1]===115){take.mode=d[2]===2?"replace":"overdub";return true;}
+    if(d[0]===175 && d[1]>=80 && d[1]<=90){
+      const i=d[1]-80;if(i===0){layoutData=[];layoutIndex=0;}
+      if(i===layoutIndex){layoutData.push(d[2]);layoutIndex++;}
+      if(i===10 && layoutData.length===11){
+        const pads=layoutData.slice(0,8),shape=layoutData[8],edit=layoutData[9];
+        if(new Set(pads).size===8 && pads.every(p=>p<32) && shape<5){
+          layout={pads,shape};sendLayout(edit);
+          if(layoutData[10]===1)localStorage.setItem("CircuitBuddy.drumLayout",JSON.stringify(layout));
+        }
+      }
+      return true;
+    }
+    if(d[0]===175 && d[1]===112){
+      if(d[2]===16 && !take.running && !restoreLayout && localStorage.getItem("CircuitBuddy.drumLayout")){
+        restoreLayout=true;queueKit(7);
+      }
+
+      kitFlags=d[2]&15;fm.send([240,125,67,66,62,kitFlags,247]);return true;}
+    if(d[0]===175 && d[1]===116){lastPad=d[2]-1;sendLayout();selection=false;roll=false;return false;}
+    if(d[0]>=248){
+      if(d[0]===248){const now=performance.now(),delta=now-lastClock;lastClock=now;
+        if(!clockTimer && delta>=10 && delta<=62.5)clockInterval=clockInterval*.92+delta*.08;}
+      take.clock(d[0]);if(d[0]===252){
+        if(clockTimer)stopClock();
+        fm.send([190,123,0]);
+        if(take.state==="record" || stoppedByFM)finish().catch(e=>report(e.message));
+        else paint(true);
+        stoppedByFM=false;
+      }return false;}
+    if(d[0]===175 && d[1]===119){select(d[2]===9);return false;}
+    if(d[0]===175 && d[1]===118){if(d[2]===7){if(!take.running)transport(true);return true;}gesture(d[2],"cr").catch(e=>report(e.message));return true;}
+    if(d[0]===158||d[0]===142){if(!take.owned && take.state!=="record")fm.send(d);return true;}
+    if(d[0]===173){
+      if(d[1]===107){pinned=d[2]?(pinned??displayedBar()):null;paint(true);return false;}
+      if(d[1]===104 || d[1]===105)return false;
+      if(d[1]===100){roll=true;nativeFrame=[];}
+      if(nativeFrame && d[1]<32 && nativeFrame.length===d[1])nativeFrame.push(d[2]);
+      if(d[1]===101 && nativeFrame?.length===32){
+        previousNative=nativeFrame;nativeFrame=null;
+      }
+      if(d[1]===103){roll=false;focus=null;heldSteps.clear();return false;}
+      if(take.state!=="idle" || take.owned){paint();return true;}
+    }
+    return false;
+  }
+  async function archive(access){
+    const b=binding();if(!b || take.state!=="idle")throw Error("Finish recording and link the current project first.");
+    await slots?.settled();
+    if(binding()?.pack!==b.pack || binding()?.project!==b.project)throw Error("Project changed during save.");
+    const stamp=Date.now().toString(36);
+    const ownsPrimary=take.owned && cacheKey==="CircuitBuddy.Jacquard."+b.pack+"."+b.project;
+    const phrase=ownsPrimary?take.phrase:{...blankPhrase(),rackOnly:true};
+    return saveRhythmTake(access,b.pack,"JQ"+(b.project+1)+"-"+stamp,phraseWave({...phrase,engineSlots:slots?.snapshot()}));
+  }
+  async function restore(access){
+    const b=binding();if(!b||take.running||take.state!=="idle")throw Error("Stop transport and select the saved project first.");
+    const prefix="JQ"+(b.project+1)+"-";
+    const rows=(await rhythmDirectory(access,b.pack)).filter(r=>r.name.replace(/^\d+_/,"").toUpperCase().startsWith(prefix));
+    rows.sort((a,b)=>b.name.replace(/^\d+_/,"").localeCompare(a.name.replace(/^\d+_/,"")));
+    if(!rows.length)throw Error("No WTS archive in this project’s pack.");
+    const wav=await fetchRhythmSample(access,b.pack,rows[0].id);
+    const len=new DataView(wav.buffer,wav.byteOffset,wav.byteLength).getUint32(50,true);
+    if(String.fromCharCode(...wav.slice(46,50))!=="cbSQ"||54+len>wav.length)throw Error("Incomplete WTS archive.");
+    const saved=checkedPhrase(JSON.parse(new TextDecoder().decode(wav.slice(54,54+len))));
+    const extra=saved.engineSlots;
+    if(extra!==undefined)validateSlots(extra);
+    if(binding()?.pack!==b.pack || binding()?.project!==b.project || take.running)throw Error("Project changed during restore.");
+    await slots?.settled();
+    if(binding()?.pack!==b.pack || binding()?.project!==b.project || take.running)throw Error("Project changed during restore.");
+    if(saved.rackOnly===true){
+      slots?.restore(extra??[]);await slots?.settled();return rows[0];
+    }
+    if(!await setup())throw Error("Open WTS first.");
+    const first=Array.from({length:16},(_,s)=>saved.notes[s]?{...saved.notes[s],gate:Math.min(saved.notes[s].gate,96)}:null);
+    const io=await ready,state=context;
+    await navigator.locks.request("circuitbuddy-rhythm-files",()=>{
+      if(context!==state || binding()?.pack!==b.pack || binding()?.project!==b.project || take.running)throw Error("Project changed during restore.");
+      return io.commit(first,state,saved.chords);
+    });
+    if(context!==state || binding()?.pack!==b.pack || binding()?.project!==b.project)throw Error("Project changed during restore.");
+    slots?.restore(extra??[]);delete saved.engineSlots;
+    take.phrase=saved;take.owned=true;take.position=0;take.origin=0;persist();paint(true);await slots?.settled();return rows[0];
+  }
+  return {receiveFM,receiveCR,transport,archive,restore,inputTrigger,mode:value=>gesture(value==="replace"?5:4,"fm"),
+    stop(){closing=true;stopClock();take.finish();persist();take.silence();},invalidate:detach};
+}

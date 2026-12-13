@@ -1,0 +1,298 @@
+import {rhythmDirectory, rhythmProjects, fetchRhythmProject, fetchRhythmSample, wavePreview, cropRhythmWave, saveRhythmTake} from "./rhythm-sample.js";
+import {isRhythm} from "./scan-midi.js";
+import {hitPacket} from "./drum-kit.js";
+
+// The Rhythm owns the voices. Only a file label, two controls and 100 peak pairs reach the FM-1.
+export function rhythmKit(access,fm,report,onBinding=()=>{}){
+  let pack,rows=[],tracks=[],epoch=0,selected=-1,running=false,queued=Promise.resolve(),audition;
+  const peaks=new Map(),miniatures=new Map();
+  let mappedSlots=[],readingMiniature=false,projectName="";
+  const bindingKey="circuitbuddy.rhythm.followProject";
+  let extraKit,polyPort=null,mapSignature="";
+  const sampleAt=ch=>extraKit?extraKit.refs[ch]:tracks[ch]?.slot;
+  let binding, pendingRow, bindingInProgress=false;
+  let synthSelected=false;
+  const output=()=>[...access.outputs.values()].find(p=>isRhythm(p)&&p.state==="connected");
+  const isSettings=d=>d.length>=27 && [240,0,32,41,1,99,9].every((v,i)=>d[i]===v);
+  let channels=[],source=null,saving=false;
+  async function sourceWave(id,slot){
+    if(source?.pack===id && source.slot===slot)return source.wav;
+    const pending={pack:id,slot,wav:fetchRhythmSample(access,id,slot)};
+    source=pending;
+    try{return await pending.wav;}catch(e){if(source===pending)source=null;throw e;}
+  }
+  let selectedSlot=-1, loadingRow=false;
+  async function settings(){
+    const input=[...access.inputs.values()].find(p=>isRhythm(p)&&p.state==="connected"),port=output();
+    if(!input||!port)throw Error("Connect the Rhythm.");
+    await input.open();
+    return new Promise((resolve,reject)=>{
+      const finish=()=>{clearTimeout(timer);input.removeEventListener("midimessage",got);};
+      function got({data}){if(isSettings(data)){finish();resolve({id:data[25],channels:[...data.slice(7,15)]});}}
+      const timer=setTimeout(()=>{finish();reject(Error("Could not read the active Rhythm pack."));},2500);
+      input.addEventListener("midimessage",got);
+      try{port.send([240,0,32,41,1,99,73,247]);}catch(e){finish();reject(e);}
+    });
+  }
+  function endPreview(){
+    if(!audition)return;
+    const {port,ch,slot,timer}=audition;audition=null;clearTimeout(timer);
+    if(port.state==="connected"){port.send([128+ch,60,0]);port.send([176+ch,8,slot]);}
+  }
+  function stop(){projectName="";mappedSlots=[];miniatures.clear();extraKit=null;source=null;mapActive=false;heldMask=0;endPreview();epoch++;selected=-1;selectedSlot=-1;loadingRow=false;tracks=[];peaks.clear();binding=null;onBinding();pendingRow=undefined;bindingInProgress=false;synthSelected=false;}
+  function forget(){stop();localStorage.removeItem(bindingKey);}
+  async function follow(id,project,firstRow){
+    stop();const current=epoch;bindingInProgress=true;pendingRow=firstRow;
+    try{
+      const device=await settings();
+      if(device.id!==id)throw Error("Open the saved project's pack on the Rhythm.");
+      const list=await rhythmDirectory(access,id),image=await fetchRhythmProject(access,id,project);
+      if(current!==epoch)return;
+      if(image.length!==0x29484||String.fromCharCode(...image.slice(0,4))!=="RUSE")
+        throw Error("Choose a native Rhythm user project.");
+      channels=device.channels;pack=id;rows=list;
+      // Native session: eight sample slots, then per-track macro records (41 bytes each).
+      tracks=Array.from({length:8},(_,i)=>({slot:image[0x28cec+i],
+        start:image[0x28d21+41*i]&127,length:image[0x28d22+41*i]&127}));
+      projectName=String.fromCharCode(...image.slice(16,48)).split("\0",1)[0].trimEnd().replace(/[^ -~]/g,"?");
+      binding={pack:id,project};onBinding();localStorage.setItem(bindingKey,JSON.stringify(binding));
+      bindingInProgress=false;
+      report("Following "+projectName+". Tap a drum row.");
+      if(pendingRow!==undefined)show(pendingRow,true);
+    }finally{if(current===epoch)bindingInProgress=false;}
+  }
+  async function restore(firstRow){
+    const saved=JSON.parse(localStorage.getItem(bindingKey)||"null");
+    if(saved && Number.isInteger(saved.pack) && Number.isInteger(saved.project)){
+      await follow(saved.pack,saved.project,firstRow);
+    }else if(firstRow!==undefined){
+      report("Choose the current Rhythm project under Rhythm kit to follow its drums.");
+    }
+  }
+  async function assign(id){
+    forget();const current=epoch,list=await rhythmDirectory(access,id),device=await settings();
+    if(current!==epoch)return;
+    if(!list.length)throw Error("This pack has no samples.");
+    if(device.id!==id)throw Error("Choose the pack currently active on the Rhythm.");
+    channels=device.channels;
+    if(channels.some(v=>v>15)||new Set(channels).size!==8)throw Error("Each Rhythm track needs its own MIDI channel for kit follow.");
+    const port=output();if(!port)throw Error("Connect the Rhythm.");
+    pack=id;rows=list;tracks=list.slice(0,8).map(row=>({slot:row.id,start:0,length:127}));
+    tracks.forEach(({slot},ch)=>{
+      for(const [cc,value] of [[8,slot],[22,0],[86,0],[23,127],[87,127]])port.send([176+channels[ch],cc,value]);
+    });
+    report("Linked "+tracks.length+" Rhythm tracks. Tap a Note pad with the sequencer stopped.");
+    show(0);
+  }
+  function mark(ch){
+    const t=tracks[ch];fm.send([240,125,67,66,53,ch,t.slot,t.start,t.length,247]);
+  }
+  function show(ch,force=false){
+    const t=tracks[ch],slot=sampleAt(ch),row=rows.find(row=>row.id===slot);
+    if((!force||loadingRow) && selected===ch && selectedSlot===slot)return;
+    const current=++epoch;selected=ch;selectedSlot=slot;
+    if(!row){report("No saved sample in Rhythm slot "+(slot+1)+".");return;}
+    loadingRow=true;
+    queued=queued.catch(()=>{}).then(async()=>{
+      if(current!==epoch)return;
+      if(!peaks.has(row.id)){
+        const wav=await sourceWave(pack,row.id);
+        if(current!==epoch)return;
+        const p=wavePreview(wav,100).peaks;
+        peaks.set(row.id,Array.from({length:100},(_,i)=>p[Math.floor(i*p.length/100)]).flat().map(v=>Math.round((v+32768)*127/65535)));
+      }
+      const name=Array.from(row.name.slice(0,95),c=>Math.min(127,c.charCodeAt(0)));
+      fm.send([240,125,67,66,52,ch,slot,extraKit?0:t.start,extraKit?127:t.length,name.length,...name,...peaks.get(row.id),pack,247]);
+      report("Rhythm track "+(ch+1)+" · "+row.name);
+    }).catch(e=>{if(current===epoch){selectedSlot=-1;report(e.message);}})
+      .finally(()=>{if(current===epoch)loadingRow=false;});
+  }
+  let mapActive=false,heldMask=0;
+  function kitMap(ch,refs,layout){
+    endPreview();++epoch;loadingRow=false;synthSelected=false;selected=ch;selectedSlot=tracks[ch]?.slot??-1;
+    const slots=Array.from({length:8},(_,i)=>refs?refs[i]:tracks[i]?.slot);
+    const signature=JSON.stringify([pack,slots,layout?.shape,layout?.positions]);
+    if(mapActive && signature===mapSignature){fm.send([240,125,67,66,61,ch,heldMask&127,heldMask>>7,247]);return;}
+    mappedSlots=slots;
+    mapSignature=signature;
+    mapActive=true;
+    if(layout)fm.send([240,125,67,66,63,layout.shape,0,...layout.positions,247]);
+    const data=[240,125,67,66,59,ch];
+    for(let t=0;t<8;t++){const ref=refs?refs[t]:tracks[t]?.slot;
+      const name=refs && ref===null?"Empty":rows.find(r=>r.id===ref)?.name??("Sound "+(t+1));
+      const chars=Array.from(name.slice(0,48),c=>c.charCodeAt(0)>=32 && c.charCodeAt(0)<127?c.charCodeAt(0):63);data.push(chars.length,...chars);}
+    fm.send([...data,247]);
+    if(projectName)fm.send([240,125,67,66,94,...Array.from(projectName,c=>c.charCodeAt(0)),247]);
+    fm.send([240,125,67,66,61,ch,heldMask&127,heldMask>>7,247]);
+  }
+  async function padOverview(d){
+    const map=mappedSlots,pad=d[7],slot=map[pad],id=pack;
+    if(!mapActive || pad>=8 || !map.length)return;
+    const reply=pairs=>fm.send([240,125,67,66,93,d[5],d[6],pad,...pairs,247]);
+    if(!rows.some(r=>r.id===slot)){reply([]);return;}
+    if(miniatures.has(slot)){reply(miniatures.get(slot));return;}
+    if(readingMiniature)return; // the FM-1 retries missing pads
+    readingMiniature=true;
+    try{
+      const wav=await fetchRhythmSample(access,id,slot);
+      if(!mapActive || map!==mappedSlots || pack!==id)return;
+      const bins=wavePreview(wav,16).peaks;
+      const pairs=Array.from({length:16},(_,i)=>bins[Math.floor(i*bins.length/16)])
+        .flat().map(v=>Math.round((v+32768)*127/65535));
+      miniatures.set(slot,pairs);reply(pairs);
+    }catch(error){if(map===mappedSlots)report(error.message);}
+    finally{readingMiniature=false;}
+  }
+  function receive(d){
+    if(d.length===7 && [240,125,67,66,89,1,247].every((v,i)=>v===d[i])){polyPort=output();return true;}
+    if(d[0]===175 && (d[1]===114||d[1]===113)){
+      heldMask=d[1]===114?(heldMask&128)|d[2]:(heldMask&127)|((d[2]&1)<<7);
+      if(mapActive && selected>=0)fm.send([240,125,67,66,61,selected,heldMask&127,heldMask>>7,247]);return true;
+    }
+    if(d[0]===175 && d[1]===119)mapActive=false;
+    if(d[0]===175 && d[1]===116 && d[2]>=1 && d[2]<=8){kitMap(d[2]-1);return true;}
+    if(d[0]===250||d[0]===251){endPreview();running=true;}
+    if(d[0]===252)running=false;
+    if(d[0]===175 && d[1]===119 && d[2]>=10 && d[2]<=15){
+      endPreview();epoch++;selected=-1;selectedSlot=-1;loadingRow=false;pendingRow=undefined;synthSelected=true;
+      return true;
+    }
+    if(d.length===3 && d[0]===0xaf && d[1]===119 && d[2]===9){
+      endPreview();
+      synthSelected=true;pendingRow=undefined;selected=-1;selectedSlot=-1;loadingRow=false;
+      if(!bindingInProgress)epoch++;
+      // fm1-base remote button protocol: pulse HOME (bit 6) to enter physical WTS.
+      fm.send([240,125,76,67,1,64,0,247]);
+      fm.send([240,125,76,67,1,0,0,247],performance.now()+60);
+      report("WTS · play the FM-1 keys. Rhythm button 1 returns to the drum kit.");
+      return true;
+    }
+    if(d.length===3 && d[0]===0xaf && d[1]===119 && d[2]>=1 && d[2]<=8){
+      synthSelected=false;
+      if(tracks[d[2]-1])show(d[2]-1,true);
+      else if(bindingInProgress)pendingRow=d[2]-1;
+      else if(!running)restore(d[2]-1).catch(e=>report(e.message));
+      else report("Choose the current Rhythm project under Rhythm kit to follow its drums.");
+      return true;
+    }
+    if(!tracks.length)return false;
+    if(isSettings(d)){
+      if(d[25]!==pack){stop();report("Rhythm pack changed. Follow its current project.");}
+      else if(channels.some((v,i)=>v!==d[7+i])){
+        const next=Array.from(d.slice(7,15));
+        if(next.some(v=>v>15)||new Set(next).size!==8){
+          stop();report("Check the Rhythm track MIDI channels before following its kit.");
+        }else{endPreview();channels=next;}
+      }
+      return false;
+    }
+    const ch=channels.indexOf(d[0]&15),t=tracks[ch];if(!t)return false;
+    if(!binding && !synthSelected && (d[0]>>4)===9 && d[2] && !running)show(ch);
+    if((d[0]>>4)===11){
+      if(d[1]===8){t.slot=d[2];if(!extraKit && selected===ch && !running)show(ch);}
+      if(d[1]===22||d[1]===23){
+        t[d[1]===22?"start":"length"]=d[2];if(!extraKit && selected===ch)mark(ch);
+        return true;
+      }
+    }
+    return false;
+  }
+  function edit(d){
+    const ch=d[5],t=tracks[ch];
+    if(extraKit)return;
+    if(d.length!==10||selected!==ch||!t||d[6]!==t.slot)return;
+    const port=output();if(!port)return;
+    if(t.start!==d[7]){t.start=d[7];port.send([176+channels[ch],22,t.start]);port.send([176+channels[ch],86,0]);}
+    if(t.length!==d[8]){t.length=d[8];port.send([176+channels[ch],23,t.length]);port.send([176+channels[ch],87,127]);}
+  }
+  function replace(d){
+    endPreview();
+    const ch=d[5],t=tracks[ch],port=output();
+    if(!port||d.length!==9||!t||ch!==selected||sampleAt(ch)!==d[6]||!rows.some(r=>r.id===d[7]))return;
+    if(extraKit){extraKit.refs[ch]=d[7];extraKit.save(ch);show(ch,true);return;}
+    const channel=channels[ch];t.slot=d[7];port.send([176+channel,8,t.slot]);
+    if(!running){port.send([144+channel,60,96]);port.send([128+channel,60,0],performance.now()+140);}
+    show(ch,true);
+  }
+  function preview(d){
+    endPreview();
+    const ch=d[5],t=tracks[ch],port=output();
+    if(!port||d.length!==9||!t||ch!==selected||sampleAt(ch)!==d[6]||!rows.some(r=>r.id===d[7]))return;
+    if(extraKit?.primary){
+      if(!sendKitHit(hitPacket(pack,d[7],96)))report("Polyphonic Rhythm renderer unavailable");
+      return;
+    }
+    if(running){report("Stop the Rhythm transport to audition a replacement.");return;}
+    const channel=channels[ch];port.send([176+channel,8,d[7]]);port.send([144+channel,60,96]);
+    audition={port,ch:channel,slot:t.slot,timer:setTimeout(endPreview,700)};
+  }
+  async function savePad(d){
+    if(d.length!==16)return;
+    const [lo,hi,id,ch,slot,dest,inLo,inHi,outLo,outHi]=d.slice(5,-1);
+    const start=inLo+128*inHi,end=outLo+128*outHi;
+    const message=text=>fm.send([240,125,67,66,70,lo,hi,...Array.from(text.slice(0,46),c=>c.charCodeAt(0)&127),247]);
+    if(saving){message("Save already in progress");return;}
+    if(id!==pack || selected!==ch || sampleAt(ch)!==slot || !tracks[dest] || start>=end){
+      message("Select the drum again");return;
+    }
+    try{
+      const read=async()=>cropRhythmWave(await sourceWave(id,slot),start,end);
+      await writePad(id,dest,"Cut "+(slot+1)+" "+start+"-"+end,read,message);
+    }catch(e){message(e.message);report(e.message);}
+  }
+  async function writePad(id,dest,stem,readWave,message){
+    if(saving)throw Error("Save already in progress");
+    const session=binding,owner=extraKit,target=tracks[dest],priorSlot=sampleAt(dest),port=output();
+    if(!port || !session || !target || id!==session.pack)throw Error("Follow the destination Rhythm project first");
+    const stillCurrent=()=>binding===session && owner===extraKit && tracks[dest]===target && sampleAt(dest)===priorSlot && output()===port;
+    saving=true;
+    try{
+      const wav=await readWave();
+      if(!stillCurrent())throw Error("Project or pad changed");
+      const row=await saveRhythmTake(access,id,stem,wav);
+      let active;try{active=await settings();}catch{throw Error("Saved "+row.name+". Reconnect to assign the track.");}
+      if(!stillCurrent() || active.id!==id || active.channels[dest]!==channels[dest]){
+        message("WAV saved; pad changed");report("Saved "+row.name+". Pad assignment skipped after a project or device change.");return {...row,assigned:false};
+      }
+      if(!rows.some(r=>r.id===row.id))rows.push(row);
+      endPreview();
+      if(owner){
+        owner.refs[dest]=row.id;owner.save(dest);message("Saved to pad "+(dest+1));
+        if(selected===dest)show(dest,true);return {...row,assigned:true};
+      }
+      for(const [cc,value] of [[8,row.id],[22,0],[86,0],[23,127],[87,127]])
+        port.send([176+channels[dest],cc,value]);
+      Object.assign(target,{slot:row.id,start:0,length:127});
+      message("Saved to pad "+(dest+1));report(row.name+" verified. Save the Rhythm project to keep pad "+(dest+1)+".");
+      if(selected===dest)show(dest,true);
+      return {...row,assigned:true};
+    }finally{saving=false;}
+  }
+  function sendKitHit(packet){
+    const port=output();
+    if(!packet || !binding || !port || port!==polyPort || packet[5]!==binding.pack)return false;
+    port.send(packet);return true;
+  }
+  return {sourceWave,savePad,padOverview,printPhrase(id,dest,name,readWave){
+      if(extraKit)throw Error("Select the main drum kit to print onto a Rhythm track.");
+      return writePad(id,dest,name,readWave,()=>{});
+    },selectSlotKit(refs,save){
+      extraKit=refs?{refs,save}:null;mapActive=false;
+    },usePrimaryPads(k,persist){
+      if(extraKit?.primary===k)return;
+      extraKit={primary:k,refs:k.pads.map(s=>k.sounds[s]),save(pad){
+        k.sounds[k.pads[pad]]=this.refs[pad];
+        this.refs=k.pads.map(s=>k.sounds[s]);mapActive=false;persist();
+      }};
+    },clearPrimaryPads(){
+      if(extraKit?.primary){extraKit=null;mapActive=false;selectedSlot=-1;++epoch;loadingRow=false;}
+    },binding:()=>binding,sampleRefs:()=>tracks.map(t=>t.slot),sampleList:()=>rows.slice(),sendKitHit,
+    resetKitPort(){polyPort=null;},showKit(ch,mask=0,refs,layout){heldMask=mask;kitMap(ch,refs,layout);},
+    drumNote(track,velocity,ref){const port=output(),ch=channels[track];if(!port||ch==null||ch>15)return;
+      const previous=tracks[track]?.slot,flip=velocity && ref!=null && previous!=null && previous!==ref;
+      if(flip)port.send([176+ch,8,ref]);
+      port.send([velocity?144+ch:128+ch,60,velocity]);
+      if(flip)port.send([176+ch,8,previous]);},showDrum:ch=>{mapActive=false;if(tracks[ch])show(ch,true);},packs:async()=>{const {id}=await settings();return (await rhythmDirectory(access)).filter(p=>p.id===id);},
+    projects:id=>rhythmProjects(access,id),currentProject:id=>binding?.pack===id?binding.project:null,
+    follow,restore,forget,assign,receive,edit,replace,preview,stop};
+}

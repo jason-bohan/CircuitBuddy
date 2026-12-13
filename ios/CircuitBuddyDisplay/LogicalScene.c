@@ -1,0 +1,414 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+#include "LogicalScene.h"
+#include "../../firmware/shapes.h"
+#include <math.h>
+#include <stdio.h>
+
+enum { INK=0, PANEL=0x0a1117, RULE=0x27363d, GRID=0x162128, WHITE=0xf0f4f6,
+       GRAY=0x808c94, DIM=0x465862, SKY=0x87d5fb, MINT=0x86e3c1, TRIM=0x86c8f9,
+       LOOP=0xc4a1f4, WAVE=0x86dcd3, REC=0xff5c5c, AMBER=0xf0c878, FULL=16383 };
+static const unsigned pads[]={0x20c8a0,0xe04868,0x4070e8,0xa45ce0,0x68d884,0xe06cb6,0x3cb6e8,0xb4a0dc};
+
+static unsigned shade(unsigned c, unsigned pct){
+    unsigned rgb=0;
+    for(unsigned shift=0;shift<=16;shift+=8) rgb |= (((c>>shift)&255)*pct/100)<<shift;
+    return rgb;
+}
+/* pct % of b painted over a, the browser's mix(). */
+static unsigned blend(unsigned a, unsigned b, unsigned pct){
+    unsigned rgb=0;
+    for(unsigned shift=0;shift<=16;shift+=8)
+        rgb |= (((a>>shift&255)*(100-pct)+(b>>shift&255)*pct)/100)<<shift;
+    return rgb;
+}
+static void box(const CBCanvas *c,float x,float y,float w,float h,float r,unsigned color){
+    if(w>0 && h>0)c->box(c->ctx,x,y,w,h,r,color);
+}
+static void label(const CBCanvas *c,float x,float y,float width,float size,unsigned color,const char *s){
+    c->label(c->ctx,x,y,width,size,color,s);
+}
+static void header(const CBCanvas *c,const char *section,const char *title,unsigned color,const char *detail){
+    box(c,0,0,844,40,0,shade(color,20)); box(c,0,39,844,1,0,shade(color,55));
+    label(c,56,10,80,16,color,section); label(c,144,10,316,16,WHITE,title);
+    label(c,470,11,247,15,WHITE,detail); /* the native Song/Live button follows */
+}
+static void knob(const CBCanvas *c,int x,int k,unsigned id,unsigned pos,unsigned number,unsigned color){
+    static const char *const names[]={"","Loop in","Loop out","Cutoff","Resonance","Start","Length","In","Out","Scan"};
+    if(!id || id>=sizeof names/sizeof *names)return;
+    const float begin=2.3561945f, end=begin+4.712389f*pos/127;
+    c->arc(c->ctx,x+12,352,11,0,6.2831853f,RULE);
+    if(pos)c->arc(c->ctx,x+12,352,11,begin,end,color);
+    box(c,x+10+5.5f*cosf(end),350+5.5f*sinf(end),4,4,2,WHITE);
+    char line[32]; snprintf(line,sizeof line,"K%d  %s",k,names[id]);
+    label(c,x+34,326,166,14,color,line);
+    snprintf(line,sizeof line,"%u%s",number,(id<=2 || id==7 || id==8)?" ms":"");
+    label(c,x+34,342,166,26,WHITE,line);
+}
+static void footer(const CBCanvas *c,const CBLogicalState *s,unsigned color,const char *hint,bool knobs){
+    box(c,0,318,844,1,0,RULE);
+    if(knobs){
+        knob(c,56,1,s->k1_label,s->k1_value,s->k1_number,color);
+        knob(c,276,2,s->k2_label,s->k2_value,s->k2_number,color);
+    }
+    label(c,500,346,300,15,GRAY,hint);
+    if(s->has_status){
+        char status[56]; snprintf(status,sizeof status,"FM-1  %d%%   ·   %d dropout%s",s->cpu_pct,s->xruns,s->xruns==1?"":"s");
+        label(c,500,325,300,14,s->xruns?AMBER:GRAY,status);
+    }
+}
+static float sample_x(unsigned mark,unsigned start,unsigned end){
+    return 56+732*fminf(1,fmaxf(0,((float)mark-start)/(end-start)));
+}
+static void sample(const CBCanvas *c,const CBLogicalState *s){
+    unsigned a=s->trim_in,b=s->trim_out,li=s->loop_in,lo=s->loop_out;
+    if(!b){a=li=0; b=lo=FULL;}
+    unsigned start=s->view_in,end=s->view_out;
+    if(end<=start){start=0;end=FULL;}
+    const float left=sample_x(a,start,end),right=sample_x(b,start,end);
+    const float lin=sample_x(li,start,end),lout=sample_x(lo,start,end);
+    char detail[64]; snprintf(detail,sizeof detail,"PAD %d   ·   %d ms   ·   %s",s->track,s->duration_ms,s->active_pair?"LOOP":"TRIM");
+    header(c,"SAMPLE",s->title,MINT,detail);
+    box(c,56,72,732,196,8,PANEL);
+    if(s->active_pair)box(c,lin,82,lout-lin,176,0,0x201b34);
+    for(int i=1;i<8;i++)box(c,56+i*91.5f,82,1,174,0,GRID);
+    box(c,56,170,732,1,0,RULE);
+    for(unsigned i=0;i<s->peaks_known;i++){
+        float x=56+i*7.32f,top=170-((int)s->peaks[i][1]-64)*1.30f;
+        float bottom=170-((int)s->peaks[i][0]-64)*1.30f;
+        box(c,x,top,7.5f,bottom-top+1,0,x>=left && x<=right?WAVE:DIM);
+    }
+    unsigned tc=s->active_pair?shade(TRIM,55):TRIM,lc=s->active_pair?LOOP:shade(LOOP,60);
+    box(c,left,78,2,160,0,tc); box(c,left,78,13,4,0,tc);
+    box(c,right-2,78,2,160,0,tc); box(c,right-13,78,13,4,0,tc);
+    box(c,lin,142,2,109,0,lc); box(c,lout-2,142,2,109,0,lc);
+    box(c,lin,250,lout-lin,2,0,lc);
+    for(int i=0;i<10;i++){box(c,lin,240+i,i+1,1,0,lc);box(c,lout-i-1,240+i,i+1,1,0,lc);}
+    if(s->cursor!=CB_CURSOR_NONE && s->cursor>=start && s->cursor<=end)
+        box(c,sample_x(s->cursor,start,end),78,2,180,0,WHITE);
+    if(start || end!=FULL){
+        label(c,64,80,60,13,GRAY,"ZOOM"); box(c,56,280,732,3,1,RULE);
+        box(c,56+730.0f*start/FULL,280,2+730.0f*(end-start)/FULL,3,1,WHITE);
+    }
+    if(s->fine){box(c,730,82,49,20,4,WHITE);label(c,739,83,38,13,INK,"FINE");}
+    footer(c,s,s->active_pair?LOOP:TRIM,s->active_pair?"Hold a key: plays In, then loops":"Hold a key: plays In to Out",true);
+}
+static void phrase(const CBCanvas *c,const CBLogicalState *s){
+    int bars=s->phrase_bars?s->phrase_bars:8, visible=bars<8?bars:8;
+    int bar=s->bar?(s->bar-1)%bars:0,first=bar/8*8;
+    int low=60,high=64;
+    for(unsigned i=0;i<s->note_count;i++){
+        int pitch=s->notes[i].pitch;
+        if(pitch<low)low=pitch;
+        if(pitch>high)high=pitch;
+    }
+    low-=2;high+=2;
+    float rh=230.0f/(high-low+1),bw=692.0f/visible;
+    char track[24],detail[72],tempo[22]="";
+    snprintf(track,sizeof track,"TRACK %d",s->phrase_track?s->phrase_track:s->track);
+    if(s->bpm_x10)snprintf(tempo,sizeof tempo,"  ·  %.1f BPM",s->bpm_x10/10.0);
+    snprintf(detail,sizeof detail,"%sBAR %u / %u%s",s->record_mode==1?"REC OVERDUB   ":s->record_mode==2?"REC REPLACE   ":"",s->bar_origin+bar+1,s->bar_origin+bars,tempo);
+    header(c,track,*s->title?s->title:"PHRASE",SKY,detail);
+    for(int pitch=high;pitch>=low;pitch--){
+        float y=56+(high-pitch)*rh;
+        bool black=((1u<<(pitch%12))&0x54a)!=0;
+        box(c,96,y,692,rh,0,black?0x0e161d:PANEL);
+        box(c,56,y+.5f,36,fmaxf(1,rh-1),0,black?0x1e242a:0xc8ced4);
+        if(pitch%12==0 && rh>=10){char n[16];snprintf(n,sizeof n,"C%d",pitch/12-1);label(c,59,y,30,10,INK,n);}
+    }
+    for(int i=0;i<=visible;i++){
+        float x=96+i*bw;box(c,x,56,1.5f,230,0,RULE);
+        if(i<visible && first+i<bars){
+            char n[16];snprintf(n,sizeof n,"%u",s->bar_origin+first+i+1);label(c,x+4,40,32,12,first+i==bar?WHITE:GRAY,n);
+            for(int beat=1;beat<4;beat++)box(c,x+beat*bw/4,56,1,230,0,GRID);
+        }
+    }
+    for(unsigned i=0;i<s->note_count;i++){
+        CBNote n=s->notes[i];
+        float x=96+((float)n.start/96-first)*bw, end=fminf(788,x+n.length*bw/96);
+        if(end<=96 || x>=788)continue;
+        float y=57+(high-n.pitch)*rh,left=fmaxf(x,96);
+        box(c,left,y,fmaxf(1,end-left-1),fmaxf(1,rh-2),1,SKY);
+        if((n.flags&CB_NOTE_ATTACK) && x>=96)box(c,x,y,fminf(3,end-left),fmaxf(1,rh-2),1,WHITE);
+    }
+    if(s->bar)box(c,96+(bar-first+s->step/16.0f+s->tick/1536.0f)*bw,52,2,238,0,WHITE);
+    footer(c,s,SKY,"Hold a note for its gate and pitch",true);
+}
+static void kit(const CBCanvas *c,const CBLogicalState *s){
+    char detail[24];snprintf(detail,sizeof detail,"TRACK %d",s->track);
+    box(c,0,0,844,40,0,shade(MINT,20));box(c,0,39,844,1,0,shade(MINT,55));
+    float section=c->text_width(c->ctx,15,"RHYTHM");
+    label(c,56,12,section,15,MINT,"RHYTHM");
+    label(c,56+section+10,12,64,15,WHITE,"·  KIT");
+    float right=788;
+    if(s->title[0]){
+        float width=fminf(350,c->text_width(c->ctx,15,s->title));
+        label(c,right-width,12,width,15,GRAY,s->title);
+        right-=width+20;
+    }
+    float width=c->text_width(c->ctx,15,detail);
+    label(c,right-width,12,width,15,WHITE,detail);
+    for(unsigned i=0;i<8;i++){
+        int x=56+i%4*188,y=56+i/4*130;
+        unsigned color=pads[s->kit_colour[i]<8?s->kit_colour[i]:i];
+        int border=s->kit_selected==i?3:1;
+        box(c,x,y,176,118,10,border==3?WHITE:shade(color,75));
+        bool held=(s->kit_held>>i)&1;
+        box(c,x+border,y+border,176-2*border,118-2*border,10-border,shade(color,held?85:16));
+        char n[4];snprintf(n,sizeof n,"%u",i+1);label(c,x+12,y+8,80,24,held?INK:color,n);
+        if(s->kit_wave_mask & (1u<<i)){
+            float points[64],extent=1;
+            for(unsigned j=0;j<16;j++)extent=fmaxf(extent,fmaxf(64-s->kit_wave[i][j][0],s->kit_wave[i][j][1]-64));
+            for(unsigned j=0;j<16;j++){
+                float px=x+50+j*(114.0f/15);
+                float top=y+56-(s->kit_wave[i][j][1]-64)*26.0f/extent;
+                float bottom=y+56-(s->kit_wave[i][j][0]-64)*26.0f/extent;
+                points[2*j]=points[2*(31-j)]=px;
+                points[2*j+1]=top;points[2*(31-j)+1]=fmaxf(top+0.75f,bottom);
+            }
+            c->polygon(c->ctx,points,32,held?INK:shade(color,80));
+        }
+        label(c,x+12,y+94,152,13,held?INK:shade(color,60)+0x666666,s->kit_name[i]);
+    }
+    footer(c,s,MINT,"Tap a pad to hear it  ·  SEL edits",true);
+}
+static void engine_header(const CBCanvas *c,const CBLogicalState *s,const char *name,const char *setting){
+    char detail[48];
+    if(s->track)snprintf(detail,sizeof detail,"TRACK %u   ·   %s",s->track,setting);
+    else snprintf(detail,sizeof detail,"%s",setting);
+    header(c,"ENGINE",name,SKY,detail);
+}
+
+/* A knob whose caption and value are words, e.g. "K1  Quality" / "Maj" (Chord and FM pages). */
+static void knob_caption(const CBCanvas *c,int x,const char *caption,unsigned pos,const char *value,unsigned color){
+    const float begin=2.3561945f, end=begin+4.712389f*pos/127;
+    c->arc(c->ctx,x+12,352,11,0,6.2831853f,RULE);
+    if(pos)c->arc(c->ctx,x+12,352,11,begin,end,color);
+    box(c,x+10+5.5f*cosf(end),350+5.5f*sinf(end),4,4,2,WHITE);
+    label(c,x+34,326,166,14,color,caption);
+    label(c,x+34,342,166,26,WHITE,value);
+}
+/* engine_header with the page's own colour (FM is amber, not the sky blue). */
+static void engine_header_tint(const CBCanvas *c,const CBLogicalState *s,const char *name,unsigned color,const char *setting){
+    char detail[48];
+    if(s->track)snprintf(detail,sizeof detail,"TRACK %u   ·   %s",s->track,setting);
+    else snprintf(detail,sizeof detail,"%s",setting);
+    header(c,"ENGINE",name,color,detail);
+}
+
+static void wave_trace(const CBCanvas *c,float frame,float width,unsigned color){
+    unsigned left=(unsigned)frame,right=left<7?left+1:left;
+    float fraction=frame-left,depth=frame*14,xy[256];
+    for(unsigned i=0;i<128;i++){
+        float value=cb_shapes[left][i]+fraction*(cb_shapes[right][i]-cb_shapes[left][i]);
+        float phase=i/127.0f;
+        xy[2*i]=96+1.6f*depth+phase*512;
+        xy[2*i+1]=216-depth-phase*26-value*.34f;
+    }
+    c->stroke(c->ctx,xy,128,width,color);
+}
+
+static void wavetable(const CBCanvas *c,const CBLogicalState *s){
+    static const char *const chorus[]={"CHORUS OFF","CHORUS I","CHORUS II","CHORUS I+II"};
+    engine_header(c,s,"WTS",chorus[s->chorus]);
+    box(c,56,56,732,230,8,PANEL);
+    float pos=s->scan*7.0f/127;
+    for(int frame=7;frame>=0;frame--)wave_trace(c,frame,1.2f,shade(SKY,24+5*(7-frame)));
+    wave_trace(c,pos,3.5f,SKY);
+    char name[24];snprintf(name,sizeof name,"FRAME %.1f / 8",pos+1);
+    label(c,666,68,110,13,GRAY,name);
+    float length=652.0f*s->scan/127;
+    box(c,96,264,652,3,1,RULE);box(c,96,264,length,3,1,SKY);
+    box(c,93+length,256,6,18,2,WHITE);
+    footer(c,s,SKY,"Hold a key and turn K2",false);
+    knob(c,276,2,9,s->scan,s->scan,SKY);
+}
+
+static void bass(const CBCanvas *c,const CBLogicalState *s){
+    static const char *const arp[]={"ARP OFF","ARP UP","ARP DOWN","ARP UP/DOWN"};
+    static const unsigned upDown[]={0,1,2,3,2,1};
+    engine_header(c,s,"BASS",arp[s->arp]);
+    for(unsigned i=0;i<2;i++){
+        int x=604+i*92;bool active=i==s->poly;
+        box(c,x,52,84,26,6,active?SKY:shade(SKY,18));
+        const char *mode=i?"POLY 4":"MONO";
+        float w=c->text_width(c->ctx,14,mode);
+        label(c,x+(84-w)/2,56,w,14,active?INK:GRAY,mode);
+    }
+    box(c,56,88,732,150,8,PANEL);
+    for(int i=1;i<8;i++)box(c,56+i*91.5f,96,1,134,0,GRID);
+    float knee=86+s->cutoff*(642.0f/127),res=s->resonance/127.0f;
+    enum { points=180 };
+    float xy[(points+2)*2];
+    for(int i=0;i<points;i++){
+        float x=64+i*4,d=x-knee;
+        xy[2*i]=x;
+        xy[2*i+1]=138+fminf(92,fmaxf(0,d*1.15f))-46*res*expf(-d*d/260);
+    }
+    xy[2*points]=780;xy[2*points+1]=230;xy[2*points+2]=64;xy[2*points+3]=230;
+    c->polygon(c->ctx,xy,points+2,0x1c2c37);
+    c->stroke(c->ctx,xy,points,2.5f,SKY);
+    box(c,knee-1,226,3,8,1,MINT);
+    label(c,56,250,42,13,s->arp?SKY:DIM,"ARP");
+    for(unsigned i=0;i<16;i++){
+        unsigned note=0;
+        if(s->arp==1)note=i%4;
+        if(s->arp==2)note=3-i%4;
+        if(s->arp==3)note=upDown[i%6];
+        unsigned color=s->arp?shade(SKY,70):RULE;
+        if(s->arp && s->playing && s->step==i)color=WHITE;
+        box(c,100+43*i,278-6*note,37,4,2,color);
+    }
+    footer(c,s,SKY,s->poly?"Hold a chord for four voices":"SEL for Poly",false);
+    knob(c,56,1,3,s->cutoff,s->cutoff,SKY);
+    knob(c,276,2,4,s->resonance,s->resonance,SKY);
+}
+
+/* Chord: the same intervals and voicings as firmware/chord.h, drawn on three octaves (web/second-screen.js drawChord). */
+static unsigned chord_pitches(const CBLogicalState *s,uint8_t *out){
+    static const uint8_t intervals[10][4]={{0,4,7,0},{0,3,7,0},{0,4,7,10},{0,4,7,11},{0,3,7,10},
+                                          {0,2,7,0},{0,5,7,0},{0,3,6,0},{0,4,8,0},{0,4,7,14}};
+    static const uint8_t counts[10]={3,3,4,4,4,3,3,3,3,4};
+    unsigned quality=s->chord_quality<10?s->chord_quality:0, count=counts[quality];
+    int root=s->chord_root?s->chord_root:60, pitch[4];
+    for(unsigned i=0;i<count;i++)pitch[i]=root+intervals[quality][i];
+    if(s->chord_voicing==1 && count>2)pitch[1]+=12;
+    if(s->chord_voicing==2 && count>=3)pitch[count-2]-=12;
+    if(s->chord_voicing==3){pitch[0]-=12;if(count>2)pitch[count-1]+=12;}
+    for(unsigned i=0;i<count;i++){
+        while(pitch[i]<29)pitch[i]+=12;
+        while(pitch[i]>103)pitch[i]-=12;
+        out[i]=(uint8_t)pitch[i];
+    }
+    return count;
+}
+static void chord(const CBCanvas *c,const CBLogicalState *s){
+    static const char *const quality[]={"Maj","Min","7","Maj7","Min7","Sus2","Sus4","Dim","Aug","Add9"};
+    static const char *const voicing[]={"Close","Open","Drop 2","Wide"};
+    static const char *const strum[]={"STRUM OFF","STRUM FAST UP","STRUM SLOW UP","STRUM SLOW DOWN"};
+    static const char *const note[]={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
+    static const int white[]={0,2,4,5,7,9,11};
+    static const int black[][2]={{1,0},{3,1},{6,3},{8,4},{10,5}};
+    uint8_t notes[4];
+    unsigned count=chord_pitches(s,notes);
+    unsigned q=s->chord_quality<10?s->chord_quality:0, v=s->chord_voicing<4?s->chord_voicing:0;
+    int root=s->chord_root?s->chord_root:60;
+    engine_header(c,s,"CHORD",strum[s->chord_strum<4?s->chord_strum:0]);
+    char name[32]; snprintf(name,sizeof name,"%s %s",note[root%12],quality[q]);
+    label(c,56,50,420,40,s->chord_root?WHITE:GRAY,name);
+    const char *right=s->chord_root?voicing[v]:"Hold a key";
+    float rw=c->text_width(c->ctx,18,right);
+    label(c,788-rw,64,rw,18,GRAY,right);
+    /* Three octaves from the C below the lowest chord note. */
+    int low=notes[0];
+    for(unsigned i=1;i<count;i++)if(notes[i]<low)low=notes[i];
+    int base=low-low%12;
+    const float x0=56,y0=110,ww=732.0f/21,wh=150,bh=92;
+    for(int o=0;o<3;o++)for(unsigned i=0;i<7;i++){
+        int p=base+o*12+white[i]; bool lit=false;
+        for(unsigned n=0;n<count;n++)lit|=notes[n]==p;
+        float x=x0+(o*7+(int)i)*ww;
+        box(c,x,y0,ww-2,wh,3,lit?SKY:0xc8ced4);
+        if(lit && p==root)box(c,x+ww/2-6,y0+wh-22,12,12,6,INK);
+    }
+    for(int o=0;o<3;o++)for(unsigned i=0;i<5;i++){
+        int p=base+o*12+black[i][0]; bool lit=false;
+        for(unsigned n=0;n<count;n++)lit|=notes[n]==p;
+        float x=x0+(o*7+black[i][1]+1)*ww-ww*0.32f;
+        box(c,x,y0,ww*0.62f,bh,3,lit?SKY:0x1e242a);
+        if(lit && p==root)box(c,x+ww*0.31f-5,y0+bh-18,10,10,5,INK);
+    }
+    footer(c,s,SKY,"SEL cycles the strum",false);
+    knob_caption(c,56,"K1  Quality",q*127/9,quality[q],SKY);
+    knob_caption(c,276,"K2  Voicing",v*127/3,voicing[v],SKY);
+}
+
+/* FM: two operators and the carrier cycle the modulator bends (web/second-screen.js drawFM, fmTrace). */
+static void fm(const CBCanvas *c,const CBLogicalState *s){
+    static const float ratio[]={0.5f,1,1.5f,2,3,4,5,7};
+    static const char *const ratio_name[]={"1/2","1","3/2","2","3","4","5","7"};
+    unsigned r=s->fm_ratio<8?s->fm_ratio:0, depth=s->fm_depth, feedback=s->fm_feedback, decay=s->fm_decay;
+    char setting[24]; snprintf(setting,sizeof setting,"FEEDBACK %u",feedback);
+    engine_header_tint(c,s,"FM",AMBER,setting);
+    char title[24]; snprintf(title,sizeof title,"Ratio %s",ratio_name[r]);
+    label(c,56,50,400,40,WHITE,title);
+    char readout[24];
+    if(depth)snprintf(readout,sizeof readout,"Depth %u",depth);
+    else snprintf(readout,sizeof readout,"Pure sine");
+    float rw=c->text_width(c->ctx,18,readout);
+    label(c,788-rw,64,rw,18,GRAY,readout);
+    /* Operator pair: modulator feeds the carrier, feedback loops the modulator on itself. */
+    const float ox=56,oy=130,ow=96;
+    box(c,ox,oy,ow,56,8,blend(PANEL,AMBER,25));
+    float mw=c->text_width(c->ctx,13,"MOD");
+    label(c,ox+ow/2-mw/2,oy+9,mw,13,AMBER,"MOD");
+    char modv[12]; snprintf(modv,sizeof modv,"×%s",ratio_name[r]);
+    float mv=c->text_width(c->ctx,18,modv);
+    label(c,ox+ow/2-mv/2,oy+26,mv,18,WHITE,modv);
+    box(c,ox,oy+90,ow,56,8,blend(PANEL,AMBER,55));
+    float cw=c->text_width(c->ctx,13,"CARRIER");
+    label(c,ox+ow/2-cw/2,oy+99,cw,13,INK,"CARRIER");
+    float cv=c->text_width(c->ctx,18,"×1");
+    label(c,ox+ow/2-cv/2,oy+116,cv,18,INK,"×1");
+    box(c,ox+46,oy+56,4,34,2,depth?AMBER:RULE);
+    if(feedback)c->arc(c->ctx,ox+96,oy+28,18,-1.5707963f,1.5707963f,AMBER);
+    /* Two carrier cycles bent by the modulator at the current ratio, depth and feedback. */
+    const float x0=200,y0=110,w=588,h=190;
+    box(c,x0,y0,w,h,8,PANEL);
+    box(c,x0+8,y0+h/2,w-16,1,0,RULE);
+    enum { points=200 };
+    float xy[points*2], prev=0;
+    float index=depth*4.0f/127, fb=feedback/127.0f*0.35f*6.2831853f;
+    for(int i=0;i<points;i++){
+        float t=i/(points-1.0f)*2, mod=sinf(6.2831853f*ratio[r]*t+fb*prev);
+        prev=mod;
+        xy[2*i]=x0+8+i/(points-1.0f)*(w-16);
+        xy[2*i+1]=y0+h/2-sinf(6.2831853f*t+index*mod)*(h/2-16);
+    }
+    c->stroke(c->ctx,xy,points,2.5f,AMBER);
+    /* Decay: the modulator envelope, longer as decay rises. */
+    enum { curve=61 };
+    float fade[curve*2], tau=0.05f+decay/127.0f*0.9f;
+    for(int i=0;i<curve;i++){
+        fade[2*i]=x0+8+i/60.0f*(w-16);
+        fade[2*i+1]=y0+h-10-expf(-(i/60.0f)/tau)*30;
+    }
+    c->stroke(c->ctx,fade,curve,1.5f,MINT);
+    box(c,0,318,844,1,0,RULE);
+    knob_caption(c,56,"K1  Ratio",r*127/7,ratio_name[r],AMBER);
+    char value[12];
+    snprintf(value,sizeof value,"%u",depth); knob_caption(c,276,"K2  Depth",depth,value,AMBER);
+    snprintf(value,sizeof value,"%u",decay); knob_caption(c,496,"ENV  Decay",decay,value,MINT);
+}
+
+static void song_view(const CBCanvas *c,const CBLogicalState *s){
+    static const char *const names[]={"Empty","Drum kit","WTS","Resample","Bass","Chord","FM","Organ"};
+    static const unsigned colors[]={DIM,MINT,SKY,REC,SKY,SKY,AMBER,SKY};
+    unsigned bar=s->bar_origin+(s->bar?s->bar-1:0), first=bar/8*8;
+    char detail[40];snprintf(detail,sizeof detail,"%s   ·   BAR %u",s->playing?"PLAYING":"STOPPED",bar+1);
+    header(c,"SONG",s->page==11 && *s->title?s->title:"Engine rack",WHITE,detail);
+    for(unsigned b=0;b<8;b++){char n[16];snprintf(n,sizeof n,"%u",first+b+1);label(c,240+b*69,48,50,12,GRAY,n);}
+    for(unsigned i=0;i<CB_TRACKS;i++){
+        int y=68+i*31;
+        unsigned e=s->rack[i].engine,state=s->rack[i].state,bars=s->rack[i].bars;
+        if(e>=sizeof names/sizeof *names)e=0;
+        unsigned color=state==CB_TRACK_MUTED?DIM:colors[e];
+        if(state==CB_TRACK_SELECTED){box(c,48,y-2,748,29,6,color);box(c,49,y-1,746,27,5,shade(color,13));}
+        box(c,58,y+4,18,18,4,state==CB_TRACK_SELECTED?WHITE:shade(color,60));
+        char n[4];snprintf(n,sizeof n,"%u",i+1);label(c,63,y+4,12,13,INK,n);
+        label(c,86,y+2,140,16,e && state!=CB_TRACK_MUTED?WHITE:GRAY,names[e]);
+        for(unsigned b=0;e && bars && b<8;b++)
+            box(c,237+b*69,y+1,66,23,4,shade(color,first+b<bars?55:22));
+    }
+    if(s->bar)box(c,236+(bar-first+s->step/16.0f)*69,64,2,250,0,WHITE);
+    footer(c,s,WHITE,"Loops repeat faded after their first pass",false);
+}
+void cb_draw_scene(const CBCanvas *c,const CBLogicalState *s,bool song){
+    if(song)song_view(c,s);
+    else if(s->page==8)sample(c,s);
+    else if(s->page==0 && s->has_engine)wavetable(c,s);
+    else if(s->page==13 && s->has_engine)bass(c,s);
+    else if(s->page==14 && s->has_chord)chord(c,s);
+    else if(s->page==15 && s->has_fm)fm(c,s);
+    else if(s->page==0 || s->page==10 || s->page==13 || s->page==14 || s->page==15 || s->page==16)phrase(c,s);
+    else kit(c,s);
+}

@@ -1,0 +1,14 @@
+name = "circuitbuddy"
+title = "CircuitBuddy"
+id_prefix = "FM-1_731"
+usb_manufacturer = "CircuitBuddy"
+usb_product = "CircuitBuddy FM-1"
+words = "words.tsv"
+font_full = ["M"]
+licence = "MPL-2.0"
+# Development mirror: set FM1B_MIRROR=1 for a local device build.
+mirror = false
+usb_audio_in = true
+ble = true
+ble_stack = "own"
+usb_host = true

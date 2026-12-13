@@ -1,0 +1,345 @@
+"""Run the shipped Thumb binary against the documented pattern mailbox."""
+import struct
+import unittest
+from pathlib import Path
+
+from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_HOOK_CODE
+from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_SP, UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3
+
+
+class NativeGrid(unittest.TestCase):
+    def test_live_edit_conflict_and_save_handoff(self):
+        self.exercise(False)
+
+    def test_sequenced_roll_and_gate(self):
+        self.exercise(True)
+
+    def test_stack_two_pads_in_one_column(self):
+        self.exercise("chord")
+
+    def test_individual_and_held_gate_lights(self):
+        self.exercise("gate group")
+
+    def test_offscreen_chord_hints_on_occupied_edges(self):
+        self.exercise("edge chords")
+
+    def test_hold_one_drum_hit_and_lock_its_velocity(self):
+        self.exercise("hit lock")
+
+    def test_assignable_grid_shortcut_pin_and_transport(self):
+        self.exercise("assignable grid")
+
+    def test_all_slot_selectors_and_seventh_drum(self):
+        self.exercise("slots")
+
+    def test_layout_editor(self):
+        self.exercise("layout")
+    def test_corner_hit_records_velocity_and_releases(self):
+        self.exercise("kit")
+
+    def exercise(self, synth):
+        mod = (Path(__file__).resolve().parents[1] / 'rhythm-companion/02cbgrid.mod').read_bytes()
+        _, _, _, init, frame, event, clock = struct.unpack_from('<7I', mod)
+        cpu = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
+        cpu.mem_map(0, 0x10000)
+        cpu.mem_map(0x0806a000, 0x1000)
+        cpu.mem_write(0x0806a570, struct.pack('<5I', 0x31485243, 4, 0, 0, 0))
+        cpu.mem_map(0x08070000, 0x1000)
+        cpu.mem_write(0x0806a58c, struct.pack('<I',0x08070001))
+        cpu.mem_write(0x08070000, bytes.fromhex('01207047'))  # return 1 (queued)
+        notices=[]
+        cpu.hook_add(UC_HOOK_CODE,lambda arm,*_:notices.append(arm.reg_read(UC_ARM_REG_R0)),
+                     begin=0x08070000,end=0x08070001)
+        cpu.mem_write(0x400, mod)
+        q = 0x400 + len(mod)
+        rows = [bytearray(160) for _ in range(8)]
+        for track, steps in [(0, (0, 8, 10)), (1, (4, 12))]:
+            for step in steps:
+                rows[track][5*step:5*step+5] = bytes((72, 1, 115, 7, 0))
+
+        def call(entry, *args):
+            cpu.reg_write(UC_ARM_REG_SP, 0xf000)
+            cpu.reg_write(UC_ARM_REG_LR, 0x9001)
+            for reg, arg in zip((UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3), (0x8000, *args)):
+                cpu.reg_write(reg, arg)
+            cpu.emu_start(0x400 + entry, 0x9000, count=50000)
+            return cpu.reg_read(UC_ARM_REG_R0)
+
+        def host(result=1):
+            word, = struct.unpack('<I', cpu.mem_read(0x3f4, 4))
+            self.assertEqual(word >> 24, 0x50)
+            op, n, seq = cpu.mem_read(q + 4, 3)
+            self.assertEqual(seq, (word >> 16) & 255)
+            for i in range(n):
+                e = q + 16 + i*328
+                track = cpu.mem_read(e, 1)[0]
+                if result == 1 and op == 1:
+                    cpu.mem_write(q+8, struct.pack('<I', 19))
+                    cpu.mem_write(e+4, struct.pack('<HH', 15, 15))
+                    cpu.mem_write(e+8, bytes(rows[track])*2)
+                elif result == 1 and op == 2:
+                    self.assertEqual(cpu.mem_read(e+8, 160), rows[track])
+                    rows[track][:] = cpu.mem_read(e+168, 160)
+            cpu.mem_write(0x3f4, struct.pack('<I', (0x44<<24) | (seq<<16) | result))
+            return op
+
+        def tap(index):
+            call(event, 1, index, 256+192)
+            call(event, 1, index, 0)
+
+        if synth=="hit lock":
+            call(init);call(frame,0);host();call(frame,1)
+            before=[bytes(r) for r in rows]
+            call(event,1,0,448);call(event,5,1,-12);call(event,1,0,0)
+            for i in range(2,25):
+                call(frame,i)
+                if cpu.mem_read(0x3f7,1)[0]==0x50:host()
+            expected=bytearray(before[0]);expected[2]-=12
+            self.assertEqual([expected,*before[1:]],rows)
+            return
+        if synth=="assignable grid":
+            call(init);call(event,2,8,1);call(event,2,3,1);call(event,2,8,0)
+            call(event,5,1,0xfffc)
+            self.assertIn(0x3c6faf,notices)
+            self.assertIn(0x0b77af,notices);self.assertIn(0x3c68ad,notices)
+            call(event,2,1,1);tap(24)
+            self.assertIn(0xab|(60<<8)|(9<<16),notices)
+            call(event,2,13,1);self.assertIn(0x016bad,notices)
+            call(event,2,16,1);call(event,2,17,1)
+            call(event,2,16,0);call(event,2,17,0)
+            self.assertEqual([n>>16 for n in notices if n&65535==0x6daf],[3])
+            call(event,2,16,1);call(event,2,16,0)
+            self.assertEqual([n>>16 for n in notices if n&65535==0x6daf],[3,1])
+            return
+        if synth=="slots":
+            call(init);call(event,2,8,1);call(event,2,8,0)
+            for slot in range(2,8):
+                call(event,2,slot,1);call(frame,slot)
+                self.assertIn(0x77af|((8+slot)<<16),notices)
+            call(event,2,20,1);call(event,2,20,0)  # up while holding slot 8
+            call(event,5,1,0xfffc)                 # Start down one detent
+            call(event,2,7,0)                      # release commits
+            for action in [1,0,2]:
+                self.assertIn(0x6caf | ((7*4+action)<<16),notices)
+            self.assertFalse(any(n&65535==0x6faf for n in notices))
+            call(event,1,20,448);call(event,1,20,0)
+            self.assertIn(0xa4|(96<<16),notices)
+            call(event,2,0,1);call(frame,10)
+            call(event,1,30,448);call(frame,11);call(event,1,30,0)
+            self.assertIn(0x0774af,notices)
+            self.assertIn(0x4072af,notices)
+            return
+        if synth=="edge chords":
+            for i,mark in enumerate(b"JQ71"):
+                rows[6][(16+i)*5]=mark
+            for step,pitch in [(0,58),(1,58),(4,66),(5,66)]:
+                rows[6][step*5:step*5+5]=bytes((pitch+12,1,96,7,0))
+                rows[6][(step+16)*5+2]=5
+            call(init);call(event,2,8,1);call(event,2,1,1);call(event,2,8,0)
+            call(frame,0);host();call(frame,1)
+            # Add a visible note sharing each offscreen onset, tied into the next column.
+            for pad in (24,4):
+                tap(pad);call(event,1,pad,448);call(event,5,3,8);call(event,1,pad,0)
+            def colours(t):
+                call(frame,t)
+                # Bottom step 1/2, top step 5/6, bottom step 3 (tail only).
+                return [tuple(cpu.mem_read(0x8000+i,1)[0] for i in channels)
+                        for channels in [(10,11,12),(76,77,78),(156,157,158),
+                                         (159,144,145),(79,64,65)]]
+            low,high=colours(0),colours(94)
+            for i in range(4):
+                self.assertGreater(high[i][0],low[i][0])
+                self.assertEqual(high[i][1:],low[i][1:])
+            self.assertEqual(low[0][1:],(150,215))
+            self.assertEqual(low[1][1:],(52,92))
+            self.assertEqual(low[0],low[2])
+            self.assertEqual(low[1],low[3])
+            self.assertEqual(low[4],high[4])
+            call(clock,1,0,100);call(clock,2,0,100)
+            self.assertEqual(colours(94)[0],tuple(a+b for a,b in zip(high[0],(110,55,30))))
+            call(clock,2,6,100)
+            self.assertEqual(colours(94)[1],tuple(a+b for a,b in zip(high[1],(60,60,64))))
+            call(event,1,24,448)
+            self.assertEqual(colours(94)[0],(220,225,245))
+            return
+        if synth=="gate group":
+            for i,mark in enumerate(b"JQ71"):rows[6][(16+i)*5]=mark
+            rows[6][:5]=bytes((72,1,110,7,0));rows[6][82]=12
+            call(init);call(event,2,8,1);call(event,2,1,1);call(event,2,8,0)
+            def advance(t):
+                call(frame,t)
+                if cpu.mem_read(0x3f7,1)[0]==0x50:host()
+            for i in range(4):advance(i)
+            tap(8)  # D, alongside the native C on step 1
+            call(event,1,8,448);call(event,5,3,8);call(event,1,8,0)
+            for i in range(4,10):advance(i)
+            self.assertEqual(cpu.mem_read(0x8000+95,1)[0],92) # D, step 3 tail
+            self.assertEqual(cpu.mem_read(0x8000+65,1)[0],15) # C, step 3 empty
+            for pad in (8,24):call(event,1,pad,448)
+            call(event,5,3,6)
+            for pad in (8,24):call(event,1,pad,0)
+            for i in range(10,42):advance(i)
+            self.assertEqual(rows[6][82],18)
+            self.assertEqual(cpu.mem_read(0x8000+82,1)[0],92) # D reaches step 4
+            self.assertEqual(cpu.mem_read(0x8000+65,1)[0],92) # C reaches step 3
+            self.assertIn(0xa8|(60<<8)|(70<<16),notices)
+            self.assertIn(0xa8|(62<<8)|(70<<16),notices)
+            call(event,1,24,448)
+            for i in range(42,77):advance(i)
+            tap(28);call(event,1,24,0)  # C at step 1 tied through step 5
+            for i in range(77,99):advance(i)
+            self.assertEqual(rows[6][82],30)
+            self.assertIn(0xa9|(60<<8)|(30<<16),notices)
+            self.assertNotIn(0xab|(60<<8)|(5<<16),notices)
+            return
+        if synth=="chord":
+            for i,mark in enumerate(b"JQ71"):rows[6][(16+i)*5]=mark
+            rows[6][:5]=bytes((72,1,110,7,0));rows[6][82]=12
+            call(init);call(event,2,8,1);call(event,2,1,1);call(event,2,8,0)
+            call(frame,0);host();call(frame,1)
+            baseline=bytes(rows[6])
+            tap(8);tap(0);call(frame,2)
+            self.assertIn(0xab|(62<<8)|(1<<16),notices)
+            self.assertIn(0xab|(63<<8)|(1<<16),notices)
+            self.assertEqual(rows[6],baseline)
+            tap(8);call(frame,3)
+            self.assertEqual(rows[6],baseline)
+            # Both fingers leave an empty column before the host services a write.
+            for pad in (25,9):call(event,1,pad,256+192)
+            for pad in (25,9):call(event,1,pad,0)
+            for tick in range(4,35):
+                call(frame,tick)
+                if cpu.mem_read(0x3f7,1)[0]==0x50:host()
+            self.assertEqual(rows[6][5:7],bytes((72,1)))
+            self.assertIn(0xab|(62<<8)|(2<<16),notices)
+            return
+        if synth=="layout":
+            call(init);call(frame,0);host();call(frame,1)
+            call(event,2,8,1);call(event,2,8,0)
+            call(event,2,12,1);call(event,2,1,1)
+            tap(0);call(event,2,12,1)
+            for i in range(9):call(frame,i)
+            positions=[(v>>16)&127 for v in notices if v&255==175 and 80<=((v>>8)&127)<=87]
+            self.assertEqual(positions[-8:],[0,1,2,8,9,10,16,17])
+            tap(9);self.assertIn(0x0574af,notices)
+            self.assertFalse(any(rows[4]))
+            return
+        if synth=="kit":
+            call(init);call(frame,0);host();call(frame,1)
+            call(event,2,8,1);call(event,2,8,0)
+            call(event,2,16,1);call(event,2,16,0)
+            call(clock,1,0,100);call(clock,2,12,100)
+            call(event,1,20,448)
+            self.assertIn(0x0174af,notices)
+            call(frame,4);self.assertIn(0x0172af,notices)
+            call(event,1,20,0)
+            for i in range(20):
+                call(frame,5+i)
+                if cpu.mem_read(0x3f4,4)[3]==0x50:host()
+            self.assertEqual(rows[0][2*5+1],1)
+            self.assertEqual(rows[0][2*5+2],96)
+            self.assertIn(0x0072af,notices)
+            return
+        if synth:
+            for i,mark in enumerate(b"JQ71"):
+                rows[6][(16+i)*5]=mark
+            for step,gate in [(0,48),(8,6),(9,6),(10,6),(11,6)]:
+                rows[6][step*5:step*5+5]=bytes((72,1,100,7,0))
+                rows[6][(step+16)*5+2]=gate
+            call(init)
+            call(event,2,8,1)
+            call(event,2,1,1)
+            call(event,2,8,0)
+            call(frame,0)
+            self.assertEqual(host(),1)
+            for i in range(1,13):
+                call(frame,i)
+            packets=[((v>>8)&127,(v>>16)&127) for v in notices if v&255==0xad]
+            start=packets.index((100,1))
+            end=packets.index((101,1))
+            note_data=packets[start+1:end]
+            self.assertEqual([key for key,_ in note_data],list(range(32)))
+            self.assertEqual(note_data[:4],[(0,60),(1,48),(2,0),(3,0)])
+            call(event,1,24,448)
+            call(frame,13)
+            self.assertIn(0x6aad,notices)
+            call(event,1,24,0)
+            call(frame,14)
+            self.assertIn(0x7f6aad,notices)
+            call(clock,1,0,100)
+            for pulse in range(48):
+                call(clock,2,pulse,100)
+            self.assertEqual([v&255 for v in notices if v&255 in (0x9e,0x8e)],[0x9e])
+            call(clock,2,48,100)
+            self.assertEqual([v&255 for v in notices if v&255 in (0x9e,0x8e)],[0x9e,0x8e,0x9e])
+            return
+
+        call(init)
+        call(frame, 0)
+        self.assertEqual(host(), 1)
+        call(frame, 1)
+        self.assertEqual(cpu.mem_read(0x8000+38, 1), bytes([200]))  # kick 1 lit
+        call(clock, 1, 0, 100)
+        call(clock, 2, 6, 100)
+        call(frame, 1)
+        self.assertEqual(cpu.mem_read(0x8000+24, 3), bytes([80,90,105]))
+        call(clock, 2, 48, 100)
+        call(frame, 1)
+        self.assertEqual(cpu.mem_read(0x8000+32, 1), bytes([190]))  # follows page 2
+        call(event, 2, 13, 1)  # pin page 2
+        call(clock, 2, 0, 100)
+        call(frame, 1)
+        self.assertEqual(cpu.mem_read(0x8000+32, 1), bytes([190]))
+        self.assertEqual(cpu.mem_read(0x8000+38, 1), bytes([200]))  # kick 9, no cursor
+        call(event, 2, 13, 1)
+        call(frame, 1)
+        self.assertEqual(cpu.mem_read(0x8000+45, 1), bytes([190]))  # back to page 1
+        original_rows=[bytes(row) for row in rows]
+        call(event,2,8,1)  # Sample view
+        call(event,2,8,0)
+        call(event,2,1,1)  # Jacquard
+        call(frame,1)
+        tap(8)  # drum pads cannot steal synth focus
+        call(clock,2,48,100)
+        call(frame,1)
+        self.assertEqual(notices,[0x0977af])
+        self.assertEqual(cpu.mem_read(0x8000+32,1),bytes([210]))
+        call(event,2,0,1)
+        call(frame,1)
+        self.assertEqual([v for v in notices if (v&65535)==0x77af][-1],0x0177af)
+        self.assertEqual(cpu.mem_read(0x8000+45,1),bytes([210]))
+        self.assertEqual(rows,original_rows)
+        call(event,2,9,1)
+        call(clock,2,0,100)
+        call(frame,1)
+        notices.clear()
+        call(clock, 3, 0, 100)
+        call(frame, 1)
+        self.assertEqual(cpu.mem_read(0x8000+38, 1), bytes([200]))
+        baseline = bytes(rows[0])
+        self.assertEqual(notices,[])  # transport and page changes cannot select a drum
+        tap(6)  # kick 7, page 1
+        call(frame, 2)
+        self.assertEqual(notices,[0x0177af])
+        self.assertEqual(host(), 1)
+        call(frame, 3)
+        self.assertEqual(host(), 2)
+        call(frame, 4)
+        expected = bytearray(baseline)
+        expected[30:35] = bytes([72, 1, 96, 7, 0])
+        self.assertEqual(rows[0], expected)
+        tap(5)
+        call(frame, 5)
+        self.assertEqual(host(), 1)
+        call(frame, 6)
+        call(event, 2, 25, 1)
+        self.assertEqual(call(frame, 7), 1)  # Save waits for in-flight write
+        self.assertEqual(host(3), 2)  # conflicting edit
+        self.assertEqual(call(frame, 8), 1)  # keep the panel up to show the failed edit
+        self.assertEqual(rows[0], expected)
+        call(event, 2, 25, 1)
+        self.assertEqual(call(frame, 9), 0)
+
+
+if __name__ == '__main__':
+    unittest.main()
