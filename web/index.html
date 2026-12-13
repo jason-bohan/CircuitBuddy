@@ -17,7 +17,37 @@ nav.gearline button[aria-pressed=true],#menuRows button.active{background:var(--
 </style>
 <link rel="stylesheet" href="rhythm-panel.css">
 <link rel="stylesheet" href="organ-roll.css">
+<link rel="stylesheet" href="organ-panel.css">
 <header><h1>CircuitBuddy</h1><span>Pattern lab · Browser preview</span></header>
+<section id="organControls" class="organ-cabinet" aria-labelledby="organCabinetTitle" hidden>
+  <header class="organ-header">
+    <div><span class="organ-kicker">CircuitBuddy / Engine 07</span><h3 id="organCabinetTitle">Tonewheel Organ</h3></div>
+    <output id="organPlayback" class="organ-status"></output>
+  </header>
+  <div class="organ-instrument">
+    <div class="organ-stopbank">
+      <div class="organ-caption"><span>Registration</span><strong id="organRegistration"></strong></div>
+      <div class="organ-drawbars" id="organDrawbars" role="img" aria-label="Drawbar levels">
+        <div><span>16′</span><i></i></div><div><span>8′</span><i></i></div><div><span>4′</span><i></i></div><div><span>2⅔′</span><i></i></div><div><span>2′</span><i></i></div>
+      </div>
+      <label>Stops <select id="organStops"></select></label>
+    </div>
+    <div class="organ-speaker">
+      <div class="organ-caption"><span>Rotary cabinet</span><strong id="organRate"></strong></div>
+      <div class="organ-grille" aria-hidden="true"><div class="organ-rotor" id="organRotorGraphic"></div><i></i></div>
+      <label>Rotor <input id="organRotor" type="range" min="0" max="127"></label>
+    </div>
+  </div>
+  <div class="organ-footer">
+    <div class="organ-actions">
+      <button id="organPlay" type="button">Play pattern</button>
+      <button id="organAudition" type="button" aria-pressed="false">Hold chord</button>
+      <label>Chord <select id="organChord"><option value="53">F major</option><option value="58">B♭ major</option></select></label>
+      <button id="organRec" type="button" aria-pressed="false">Record Organ</button>
+    </div>
+    <div class="organ-guidance"><output id="organRecState"></output> <a id="organDemo" hidden href="?engine=organ&amp;pattern=buddy-backbeat&amp;take=rotor&amp;view=roll#organRoll">Open the two-chord demo ↗</a></div>
+  </div>
+</section>
 <section id="organRoll" hidden aria-label="Organ piano roll">
   <header><h2>Organ piano roll</h2><div><button id="organRollPlay">Play</button> <button id="closeOrganRoll">Close roll</button></div></header>
   <div class="roll-scroll">
@@ -53,7 +83,7 @@ nav.gearline button[aria-pressed=true],#menuRows button.active{background:var(--
     <label>Rhythm knobs <select id="scanPort"></select></label><output id="toneMidiValue"></output><button id="learnScan">Learn optional Rhythm Scan</button><output id="mapping"></output><output id="scanMidiValue"></output>
   </div></div>
 </section>
-<section id="menuInspector" hidden aria-live="polite"><svg id="enlargedDisplay" role="img" aria-label="Enlarged FM-1 display" style="display:block;width:min(100%,260px);margin:14px auto 0;border-radius:8px"></svg><h3 id="menuTitle"></h3><div class="gearline" id="menuRows"></div><p id="menuDetail"></p><div id="chorusControls" hidden><button id="chorusOn">Enable Juno chorus</button> <label>Mode <select id="chorusMode"><option value="0">I</option><option value="1">II</option><option value="2">I+II</option></select></label> <label>Tone <input id="chorusTone" type="range" min="0" max="127"></label></div><div id="organControls" hidden><label>Chord <select id="organChord"><option value="53">F major</option><option value="58">B♭ major</option></select></label> <button id="organRec" aria-pressed="false">Record Organ</button> <output id="organRecState"></output> <label>Stops <select id="organStops"></select></label> <label>Rotor <input id="organRotor" type="range" min="0" max="127"></label></div><label id="scanControl" hidden>Scan <input id="scan" type="range" min="0" max="127"></label></section>
+<section id="menuInspector" hidden aria-live="polite"><svg id="enlargedDisplay" role="img" aria-label="Enlarged FM-1 display" style="display:block;width:min(100%,260px);margin:14px auto 0;border-radius:8px"></svg><h3 id="menuTitle"></h3><div class="gearline" id="menuRows"></div><p id="menuDetail"></p><div id="chorusControls" hidden><button id="chorusOn">Enable Juno chorus</button> <label>Mode <select id="chorusMode"><option value="0">I</option><option value="1">II</option><option value="2">I+II</option></select></label> <label>Tone <input id="chorusTone" type="range" min="0" max="127"></label></div><label id="scanControl" hidden>Scan <input id="scan" type="range" min="0" max="127"></label></section>
 <div class="screen" id="stepInspector"><small id="track"></small><label id="drumChoice" hidden>Track sample <select id="drumSound"></select></label><strong id="step"></strong>
 <div><label>Velocity <output id="vel"></output><input id="velocity" type="range" min="1" max="127"></label>
 <label>Repeats <output id="rep"></output><input id="repeats" type="range" min="1" max="4"></label></div></div></section></main>

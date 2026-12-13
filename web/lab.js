@@ -56,11 +56,15 @@ function liveOn(id,note,velocity=127){
  if(rig.engine==="Organ"){
    liveOrgan.set(id,{note,velocity});
    if(organArmed && clock!==null)organLoop.attack(id,note,velocity,recordTick());
+   updateOrganPanel();
  }
  rig.note(id,note,velocity);
 }
 function liveOff(id){
- if(liveOrgan.delete(id)&&organArmed && clock!==null)organLoop.release(id,recordTick());
+ if(liveOrgan.delete(id)){
+   if(organArmed && clock!==null)organLoop.release(id,recordTick());
+   updateOrganPanel();
+ }
  rig.release(id);
 }
 function captureHeld(){
@@ -81,11 +85,13 @@ function releaseChord(){
  chordRequest++;chordHeld=false;
  chordNotes.forEach(note=>liveOff("audition-"+note));
  $("audition").textContent="Hold chord";$("audition").setAttribute("aria-pressed",false);$("audition").hidden=!menus[editPage];
+ updateOrganPanel();
 }
 $("audition").onclick=async()=>{
  if(chordHeld){releaseChord();return;}
  const token=++chordRequest;chordHeld=true;
  $("audition").textContent="Release chord";$("audition").setAttribute("aria-pressed",true);
+ updateOrganPanel();
  try{await enable();if(token===chordRequest)chordNotes.forEach(note=>liveOn("audition-"+note,note));}
  catch{releaseChord();msg("Audio unavailable. Check browser permissions.");}
 };
@@ -98,6 +104,47 @@ function updateChorus(values){
 const choices={engines:0,effects:0,inserts:0};
 const organIndex=menus.engines.items.findIndex(([name])=>name==="Organ");
 let organ={...defaultOrgan};
+// Values match the renderer’s five fixed registrations. This is a display,
+// not a second patch; editing still goes through the existing Organ controls.
+const drawbarLevels=[[0,8,0,0,0],[4,8,5,0,0],[6,8,6,4,1],[6,8,7,6,5]];
+const reducedMotion=matchMedia("(prefers-reduced-motion: reduce)");
+let cabinetAnimation,lastCabinetRate;
+function organText(id,value){const node=$(id);if(node.textContent!==value)node.textContent=value;}
+function updateOrganPanel(){
+ const panel=$("organControls"), on=rig.engine==="Organ";
+ panel.hidden=!on;
+ if(!on){cabinetAnimation?.pause();return;}
+ const hasNotes=organLoop.notes.length>0, playing=clock!==null;
+ const transport=$("organPlayback"), pitchHeld=rig.engine==="Organ"&&liveOrgan.size>0;
+ const label=!line?"Audio L/R disconnected":pitchHeld?"Live keys":playing?(hasNotes?"Organ take playing":"Drums only"):(hasNotes?"Take ready":"No Organ take");
+ if(transport.textContent!==label)transport.textContent=label;
+ transport.dataset.active=String(line&&(pitchHeld||(playing&&hasNotes)));
+ organText("organPlay",playing?"Stop pattern":"Play pattern");
+ organText("organAudition",chordHeld?"Release chord":"Hold chord");
+ $("organAudition").setAttribute("aria-pressed",String(chordHeld));
+ $("organDemo").hidden=!backbeat||hasNotes;
+ const hz=.7+6*(heardSpeed??organ.speed)/127;
+ organText("organRate",hz.toFixed(1)+" Hz target");
+ const bank=$("organDrawbars"),levels=drawbarLevels[organ.stops];
+ const description=registrations[organ.stops]+": "+levels.join(", ")+" (out of 8)";
+ if(bank.getAttribute("aria-label")!==description){
+   bank.setAttribute("aria-label",description);
+   [...bank.children].forEach((bar,i)=>bar.style.setProperty("--level",levels[i]));
+   $("organRegistration").textContent=registrations[organ.stops];
+ }
+ if(reducedMotion.matches||!(pitchHeld||(playing&&hasNotes))){
+   if(cabinetAnimation?.playState==="running")cabinetAnimation.pause();
+   return;
+ }
+ if(!cabinetAnimation&&$("organRotorGraphic").animate){
+   cabinetAnimation=$("organRotorGraphic").animate([{transform:"rotate(0turn)"},{transform:"rotate(1turn)"}],
+      {duration:1000,iterations:Infinity});
+ }
+ if(!cabinetAnimation)return;
+ if(lastCabinetRate!==hz){cabinetAnimation.updatePlaybackRate(hz);lastCabinetRate=hz;}
+ if(cabinetAnimation.playState==="paused")cabinetAnimation.play();
+}
+reducedMotion.addEventListener("change",updateOrganPanel);
 function setLabEngine(index){
  const engine=index===organIndex?"Organ":"WTS";
  if(engine!==rig.engine){
@@ -152,7 +199,6 @@ function showMenu(){
  $("scanControl").hidden=editPage!=="engines"||index!==0;
  $("scan").value=scan;
  const playable=editPage==="engines"&&(index===0||index===organIndex);
- $("organControls").hidden=!(editPage==="engines"&&index===organIndex);
  $("organStops").value=organ.stops;$("organRotor").value=heardSpeed??organ.speed;
  $("audition").hidden=!(playable||editPage==="inserts"&&index===1||chordHeld);
  $("chorusControls").hidden=!(playable||menu.items[index][0]==="Juno chorus");
@@ -201,8 +247,10 @@ function render(){
  $("recordOrgan").disabled=rig.engine!=="Organ";
  for(const id of ["recordOrgan","organRec"])$(id).setAttribute("aria-pressed",String(organArmed));
  $("organRec").textContent=organArmed?"Finish recording":"Record Organ";
- $("organRecState").textContent=organArmed?(clock===null?"Armed · press Play":"Recording · overdub"):
-   organLoop.notes.length||Object.keys(organLoop.rotor).length?"Organ loop ready":"";
+ organText("organRecState",organArmed?(clock===null?"Armed · press Play":"Recording · overdub"):
+   organLoop.notes.length?"Recorded notes play with the pattern.":
+   "Play starts the drums. Hold a chord or play the keys to hear Organ.");
+ updateOrganPanel();
  $("drumChoice").hidden=editPage!=="sample";$("drumSound").value=tracks[tr].sound;
  const s=steps[selected];$("track").textContent=midi?"TRACK "+((Math.floor(selected/stride))+1)+" / "+names[tracks[Math.floor(selected/stride)].sound].toUpperCase():"USB MIDI disconnected";
  $("step").textContent=midi?"STEP "+String(selected%stride+1).padStart(2,"0"):"Offline";
@@ -299,7 +347,8 @@ $("organRotor").oninput=e=>updateOrgan({speed:Number(e.target.value)});
 $("stepPage").onclick=()=>openPage("step");
 $("openOrganRoll").onclick=showOrganRoll;
 $("closeOrganRoll").onclick=()=>{rollOpen=false;render();$("openOrganRoll").focus();};
-$("organRollPlay").onclick=()=>togglePlay();
+$("organRollPlay").onclick=$("organPlay").onclick=()=>togglePlay();
+$("organAudition").onclick=()=>$("audition").click();
 $("seqView").onclick=()=>{view="Steps";if(rig.engine==="Organ")showOrganRoll();else render();};
 $("panelSave").onclick=()=>save();$("projects").onclick=()=>$("load").focus();
 $("tempoKey").onclick=()=>$("tempo").focus();$("pageSelect").onclick=()=>setPage((page+1)%8);
