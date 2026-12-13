@@ -34,17 +34,21 @@ export function rhythmKit(access,fm,report,onBinding=()=>{}){
       try{port.send([240,0,32,41,1,99,73,247]);}catch(e){finish();reject(e);}
     });
   }
-  function endPreview(){
+  function endPreview(restoreSlot=true){
     if(!audition)return;
     const {port,ch,slot,timer}=audition;audition=null;clearTimeout(timer);
-    if(port.state==="connected"){port.send([128+ch,60,0]);port.send([176+ch,8,slot]);}
+    if(port.state==="connected"){
+      port.send([128+ch,60,0]);
+      if(restoreSlot)port.send([176+ch,8,slot]);
+    }
   }
-  function stop(){projectName="";mappedSlots=[];miniatures.clear();extraKit=null;source=null;mapActive=false;heldMask=0;endPreview();epoch++;selected=-1;selectedSlot=-1;loadingRow=false;tracks=[];peaks.clear();binding=null;onBinding();pendingRow=undefined;bindingInProgress=false;synthSelected=false;}
-  function forget(){stop();localStorage.removeItem(bindingKey);}
+  function stop(restorePreview=true){projectName="";mappedSlots=[];miniatures.clear();extraKit=null;source=null;mapActive=false;heldMask=0;endPreview(restorePreview);epoch++;selected=-1;selectedSlot=-1;loadingRow=false;tracks=[];peaks.clear();binding=null;onBinding();pendingRow=undefined;bindingInProgress=false;synthSelected=false;}
+  function forget(restorePreview=true){stop(restorePreview);localStorage.removeItem(bindingKey);}
   async function follow(id,project,firstRow){
     stop();const current=epoch;bindingInProgress=true;pendingRow=firstRow;
     try{
       const device=await settings();
+      if(current!==epoch)return;
       if(device.id!==id)throw Error("Open the saved project's pack on the Rhythm.");
       const list=await rhythmDirectory(access,id),image=await fetchRhythmProject(access,id,project);
       if(current!==epoch)return;
@@ -144,6 +148,11 @@ export function rhythmKit(access,fm,report,onBinding=()=>{}){
     finally{readingMiniature=false;}
   }
   function receive(d){
+    if(d.length===2 && d[0]===0xcf){
+      // A reload can replace the active tracks even when its slot number is the same.
+      forget(false);report("Rhythm project loaded. Follow the current project to edit its pads.");
+      return false;
+    }
     if(d.length===7 && [240,125,67,66,89,1,247].every((v,i)=>v===d[i])){polyPort=output();return true;}
     if(d[0]===175 && (d[1]===114||d[1]===113)){
       heldMask=d[1]===114?(heldMask&128)|d[2]:(heldMask&127)|((d[2]&1)<<7);
@@ -177,7 +186,7 @@ export function rhythmKit(access,fm,report,onBinding=()=>{}){
     }
     if(!tracks.length)return false;
     if(isSettings(d)){
-      if(d[25]!==pack){stop();report("Rhythm pack changed. Follow its current project.");}
+      if(d[25]!==pack){forget(false);report("Rhythm pack changed. Follow its current project.");}
       else if(channels.some((v,i)=>v!==d[7+i])){
         const next=Array.from(d.slice(7,15));
         if(next.some(v=>v>15)||new Set(next).size!==8){
@@ -226,17 +235,19 @@ export function rhythmKit(access,fm,report,onBinding=()=>{}){
     const channel=channels[ch];port.send([176+channel,8,d[7]]);port.send([144+channel,60,96]);
     audition={port,ch:channel,slot:t.slot,timer:setTimeout(endPreview,700)};
   }
-  async function savePad(d){
+  async function savePad(d,sourceWav){
     if(d.length!==16)return;
     const [lo,hi,id,ch,slot,dest,inLo,inHi,outLo,outHi]=d.slice(5,-1);
     const start=inLo+128*inHi,end=outLo+128*outHi;
-    const message=text=>fm.send([240,125,67,66,70,lo,hi,...Array.from(text.slice(0,46),c=>c.charCodeAt(0)&127),247]);
+    const message=text=>{
+      if(fm.state!=="disconnected")fm.send([240,125,67,66,70,lo,hi,...Array.from(text.slice(0,46),c=>c.charCodeAt(0)&127),247]);
+    };
     if(saving){message("Save already in progress");return;}
-    if(id!==pack || selected!==ch || sampleAt(ch)!==slot || !tracks[dest] || start>=end){
-      message("Select the drum again");return;
+    if(!sourceWav || id!==pack || selected!==ch || sampleAt(ch)!==slot || !tracks[dest] || start>=end){
+      message("Tap another drum, then return");return;
     }
     try{
-      const read=async()=>cropRhythmWave(await sourceWave(id,slot),start,end);
+      const read=()=>cropRhythmWave(sourceWav,start,end);
       await writePad(id,dest,"Cut "+(slot+1)+" "+start+"-"+end,read,message);
     }catch(e){message(e.panelMessage??e.message);report(e.message);}
   }
@@ -249,7 +260,7 @@ export function rhythmKit(access,fm,report,onBinding=()=>{}){
     try{
       const wav=await readWave();
       if(!stillCurrent())throw Error("Project or pad changed");
-      const row=await saveRhythmTake(access,id,stem,wav);
+      const row=await saveRhythmTake(access,id,stem,wav,stillCurrent);
       let active;
       try{active=await settings();}catch{
         // Keep the filename in the bridge log, but fit the outcome into the panel reply.

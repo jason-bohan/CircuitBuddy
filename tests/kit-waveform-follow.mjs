@@ -70,9 +70,9 @@ kit.receive([175,119,1]); // edit the kick and save its last quarter to pad 2
 await new Promise(resolve=>setImmediate(resolve));
 const request=[240,125,67,66,69,1,0,7,0,0,1,0,96,127,127,247];
 failWrite=true;
-await kit.savePad(request);assert.equal(controls.length,0);
+await kit.savePad(request,wav);assert.equal(controls.length,0);
 failWrite=false;
-await kit.savePad(request);
+await kit.savePad(request,wav);
 const first=Math.floor(framesInFile*12288/16383);
 assert.deepEqual(savedCrop.subarray(44),new Uint8Array(wav.subarray(44+2*first)));
 assert.deepEqual(controls,[[177,8,12],[177,22,0],[177,86,0],[177,23,127],[177,87,127]]);
@@ -92,7 +92,7 @@ async function newSource(count){
 }
 const limit=30*48000;
 await newSource(limit+1);
-await kit.savePad(wholeSource);
+await kit.savePad(wholeSource,currentWav);
 assert.equal(saveMessage(),"Crop exceeds 30 seconds.");
 assert.equal(writeCalls,0);
 assert.deepEqual(controls,[]);
@@ -100,7 +100,7 @@ assert.deepEqual(kit.sampleRefs().slice(0,2),[0,1]);
 
 await newSource(limit);
 disconnectAfterWrite=true;
-await kit.savePad(wholeSource);
+await kit.savePad(wholeSource,currentWav);
 assert.equal(writeCalls,1);
 assert.equal(wavePreview(savedCrop,1).count,limit);
 assert.equal(saveMessage(),"WAV saved; pad not assigned.");

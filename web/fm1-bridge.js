@@ -75,7 +75,11 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
   if(!input||!output)throw Error("Connect an FM-1 running CircuitBuddy, then retry.");
   await Promise.all([input.open(),output.open()]);
   let latest,editorSource,queue=Promise.resolve(),ack,live=true,trackProtocol=false;
-  const kit=rhythmKit(access,output,report,()=>slots.project());
+  const kit=rhythmKit(access,output,report,()=>{
+    if(latest?.[2]===6)latest=undefined;
+    editorSource=undefined;
+    slots.project();
+  });
   const slots=engineSlots({fm:output,kit,report,onRack:data=>output.send([...header,87,...data,247]),
     trackProtocol:()=>trackProtocol,transport:start=>recorder.transport(start),
     readClip:(slot,rev,count)=>readPCM(input,output,rev,count,slot),
@@ -115,9 +119,11 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
         report("Directory ready on the FM-1.");
       }else if(kind>=2 && kind<=6){
         const wav=kind===6?await kit.sourceWave(pack,slot):await fetchRhythmSample(access,pack,slot);
-        if(kind===6 && latest===request && live)editorSource={request,wav};
         for await(const [cmd,data] of samplePackets(wav,kind===3,kind===5?request.slice(6,8):null,kind===4,kind===6))await send(cmd,data);
-        await send(35,[]);report(kind===3?"Preview on the FM-1.":"Waveform ready on the FM-1.");
+        await send(35,[]);
+        if(latest!==request || !live)return;
+        if(kind===6)editorSource={request,wav};
+        report(kind===3?"Preview on the FM-1.":"Waveform ready on the FM-1.");
       }
     }catch(e){
       if(latest!==request||!live)return;
@@ -143,7 +149,20 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     }
     if(data[4]===92 && data.length===9){kit.padOverview(data);return;}
     if(data[4]===60 && data.length===7){kit.showDrum(data[5]);return;}
-    if(data[4]===69){kit.savePad(data);return;}
+    if(data[4]===69 && data.length===16){
+      const [lo,hi,pack,,slot]=data.slice(5,10);
+      if(editorSource && editorSource.request===latest && latest[0]===lo && latest[1]===hi &&
+          latest[3]===pack && latest[4]===slot){
+        const source=editorSource;
+        if(source.saving)return;
+        source.saving=true;
+        kit.savePad(data,source.wav).catch(e=>report(e.message)).finally(()=>{source.saving=false;});
+      }else{
+        const retry="Tap another drum, then return";
+        output.send([...header,70,lo,hi,...label(retry),247]);report(retry);
+      }
+      return;
+    }
     if(data[4]===54){kit.edit(data);return;}
     if(data[4]===55){kit.preview(data);return;}
     if(data[4]===56){kit.replace(data);return;}
@@ -161,7 +180,10 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
       }});
     }
     if(data[4]===17 && data.length===10 && ack && data[5]===ack.lo && data[6]===ack.hi && (data[7]+128*data[8])===ack.seq)ack.finish();
-    if(data[4]===16 && (data[7]===5 ? data.length===14 : (data[7]<=4 || data[7]===6) && (data.length===11||data.length===12||data[7]<2 && data.length===13 && data[11]<8))){const request=Array.from(data.slice(5,-1));latest=request;queue=queue.then(()=>serve(request));}
+    if(data[4]===16 && (data[7]===5 ? data.length===14 : (data[7]<=4 || data[7]===6) && (data.length===11||data.length===12||data[7]<2 && data.length===13 && data[11]<8))){
+      const request=Array.from(data.slice(5,-1));
+      latest=request;editorSource=undefined;queue=queue.then(()=>serve(request));
+    }
   }
   input.addEventListener("midimessage",receive);
   function start({data}){
@@ -173,7 +195,8 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
   }
   function refreshRhythm(){
     const connected=ports=>[...ports.values()].find(p=>isRhythm(p)&&p.state==="connected");
-    const nextOutput=connected(access.outputs),next=nextOutput?connected(access.inputs):undefined;
+    const nextOutput=input.state==="connected" && output.state==="connected"?connected(access.outputs):undefined;
+    const next=nextOutput?connected(access.inputs):undefined;
     const pairedOutput=next?nextOutput:undefined;
     // A Web MIDI device can lose one port before the other. Stop routing its
     // pads and release held notes until both halves of the link are back.
