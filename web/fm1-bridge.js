@@ -1,3 +1,4 @@
+import {splitKeyboard} from "./split-keyboard.js";
 import {engineSlots} from "./engine-slots.js";
 import {fetchRhythmSample, rhythmDirectory, wavePreview, saveRhythmTake} from "./rhythm-sample.js";
 import {readTake,readPCM,writeTrackPCM} from "./take-save.js";
@@ -80,7 +81,8 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     editorSource=undefined;
     slots.project();
   });
-  const slots=engineSlots({fm:output,kit,report,lengthMode,onMode,onRack:data=>output.send([...header,87,...data,247]),
+  const keyboard=splitKeyboard(m=>output.send(m),m=>recorder.receiveFM(m));
+  const slots=engineSlots({fm:output,kit,report,lengthMode,onMode,onRack:data=>{keyboard.rack(data);output.send([...header,87,...data,247]);},
     trackProtocol:()=>trackProtocol,transport:start=>recorder.transport(start),
     readClip:(slot,rev,count)=>readPCM(input,output,rev,count,slot),
     writeClip:(slot,id,pcm,current)=>writeTrackPCM(input,output,slot,id,pcm,current)});
@@ -135,6 +137,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     if(data.length===7 && header.every((b,i)=>data[i]===b) && data[4]===83 && data[5]===1 && data[6]===247){
       trackProtocol=true;return;
     }
+    keyboard.octaveReport(data);
     if(slots.receiveFM(data)||recorder.receiveFM(data))return;
     if(isScan(data)){onScan(data[2]);return;}
     if(!header.every((b,i)=>data[i]===b)||data.at(-1)!==247)return;
@@ -187,6 +190,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
   }
   input.addEventListener("midimessage",receive);
   function start({data}){
+    if(keyboard.receive(data))return;
     if(data[0]===175 && data[1]===119 && data[2]>=10 && data[2]<=15)kit.receive(data);
     if(slots.receiveCR(data)){if(data[0]===175 && data[1]===119)recorder.receiveCR(data);return;}
     if(recorder.receiveCR(data))return;
@@ -203,7 +207,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     if(next===rhythm && pairedOutput===rhythmOutput)return;
     const generation=++rhythmGeneration;
     editorSource=undefined;
-    if(rhythm)recorder.invalidate();
+    if(rhythm){if(output.state==="connected")keyboard.close();recorder.invalidate();}
     kit.resetKitPort();
     rhythm?.removeEventListener("midimessage",start);
     rhythm=next;rhythmOutput=pairedOutput;directory=directoryPages(pack=>rhythmDirectory(access,pack));
@@ -219,7 +223,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
   output.send([...header,5,1,1,1,1,1,1,1,247]);
   report("Connected. Press EDIT on the FM-1 to browse the Rhythm.");
   return ()=>{
-    live=false;slots.stop();recorder.stop();if(output.state==="connected"){output.send([0xbe,123,0]);output.send([0xbc,123,0]);}
+    live=false;if(output.state==="connected")keyboard.close();slots.stop();recorder.stop();if(output.state==="connected"){output.send([0xbe,123,0]);output.send([0xbc,123,0]);}
     kit.stop();input.removeEventListener("midimessage",receive);
     access.removeEventListener("statechange",refreshRhythm);
     rhythm?.removeEventListener("midimessage",start);

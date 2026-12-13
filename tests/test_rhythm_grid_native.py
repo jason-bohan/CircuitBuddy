@@ -133,14 +133,18 @@ class NativeGrid(unittest.TestCase):
             self.assertEqual(pad(24),(220,225,235))                      # held
             call(event,1,24,0);call(frame,3)
             self.assertIn(0xa5|(24<<8),notices);self.assertEqual(pad(24),purple)
-            call(event,1,15,448);call(event,1,15,0)
-            self.assertIn(0xa5|((24+24)<<8)|(96<<16),notices)           # top-right: upper octave's high C
-            for _ in range(5):call(event,2,20,1);call(event,2,20,0)      # Up five times: clamps at +2 octaves
-            call(event,1,24,448);call(event,1,24,0)
-            self.assertIn(0xa5|(48<<8)|(96<<16),notices)
-            for _ in range(3):call(event,2,19,1);call(event,2,19,0)      # Down three: -1 octave
-            call(event,1,24,448);call(event,1,24,0)
-            self.assertIn(0xa5|(12<<8)|(96<<16),notices)
+            for slot in (1, 3):  # Primary WTS and an assignable synth share the keyboard.
+                call(event,2,slot,1);call(event,2,slot,0);call(frame,3)
+                notices.clear()
+                for pos in range(32):
+                    call(event,1,pos,448);call(event,1,pos,0)
+                ons=[(n>>8)&127 for n in notices if n&255==0xa5 and n>>16]
+                self.assertEqual(sorted(ons),list(range(24,48)))
+                self.assertEqual(pad(15),(0,0,0))
+                call(event,2,20,1);call(event,2,20,0)
+                call(event,2,19,1);call(event,2,19,0)
+                self.assertIn(0xa5|(127<<8)|(65<<16),notices)
+                self.assertIn(0xa5|(127<<8)|(63<<16),notices)
             # Note view: a tapped note lights at once and a second tap clears it.
             call(event,2,9,1);call(event,2,9,0);call(frame,4)
             self.assertEqual(pad(26),(8,16,24))
@@ -346,7 +350,7 @@ class NativeGrid(unittest.TestCase):
         tap(8)  # drum pads cannot steal synth focus
         call(clock,2,48,100)
         call(frame,1)
-        self.assertEqual(notices,[0x0977af])
+        self.assertEqual(notices,[0x0977af,0xa5|(36<<8)|(96<<16),0xa5|(36<<8)])
         self.assertEqual(cpu.mem_read(0x8000+32,1),bytes([210]))
         call(event,2,0,1)
         call(frame,1)

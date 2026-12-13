@@ -84,6 +84,12 @@ static void cb_zoom_update(void){
 /* The keyboard octave, for the bridge: the Rhythm's synth-slot keyboard plays the two octaves
    below the FM-1's keys (docs/SYNTH_PADS.md). SysEx 88, FM-1 -> bridge. */
 static void cb_report_octave(void){uint8_t m[]={240,125,67,66,88,(uint8_t)cb_octave,247};plat_sysex_send(m,sizeof m);}
+static unsigned cb_split_keyboard;
+static void cb_keyboard_octave(int requested){
+    /* A full lower manual needs 24 pitches below the FM-1. The synth table starts at 29. */
+    cb_octave=cb_split_keyboard && requested<2?2:cb_bound(requested,4);
+    cb_report_octave();
+}
 static void cb_report_scan(void){
     plat_midi_send(0x0bu | (0xb0u<<8) | (22u<<16) | ((uint32_t)cb_scan<<24), TO_USB);
 }
@@ -174,6 +180,13 @@ int app_sysex(const uint8_t *p,uint32_t n){
     /* The device SDK assembles computer USB SysEx before it calls the app. */
     if(n==4 && p[0]==125 && p[1]==70 && p[2]==83 && p[3]==2){phone_subscribe_usb();return 1;}
     if(n<4 || p[0]!=0x7d || p[1]!=0x43 || p[2]!=0x42)return 0;
+    if(p[3]==102){
+        if(n!=5 || p[4]>3)return 1;
+        if(p[4]<2)cb_split_keyboard=p[4];
+        else if(!cb_split_keyboard)return 1;
+        cb_keyboard_octave((int)cb_octave+(p[4]==3)-(p[4]==2));
+        return 1;
+    }
     if((p[3]==100 || p[3]==101) && n==5){
         unsigned speed=p[3]==100?p[4]:cb_bound((int)organ_speed[ORGAN_LOCAL]+p[4]-64,127);
         if(cb_page==CB_ORGAN && organ_slot==ORGAN_LOCAL && speed!=organ_speed[ORGAN_LOCAL]){
@@ -733,6 +746,7 @@ static void cb_input(void){
         plat_sysex_send(audition,sizeof audition);
     }
     if(plat_usb_lost()){
+        cb_split_keyboard=0;
         usb_logical=usb_header=usb_view.hello=0;
         bass_release(2);chord_release(2);fm_release(2);organ_silence(2);bass_clock_seen=0;
         for(unsigned i=0;i<6;i++)memset(&track_wts[i],0,sizeof track_wts[i]);
@@ -883,7 +897,7 @@ static void cb_input(void){
     }
     if(cb_page==CB_RESAMPLE && (push&(1u<<B_PLAY)) && !cb_record && cb_take_count)cb_trigger_take(60);
     if((cb_page==CB_RESAMPLE||cb_page==CB_WAVE) && (push&(1u<<B_SAVE)))cb_offer_take();
-    if(push & ((1u<<B_OCTUP)|(1u<<B_OCTDN))){cb_octave=cb_bound((int)cb_octave+((push&(1u<<B_OCTUP))?1:-1),4);cb_report_octave();}
+    if(push & ((1u<<B_OCTUP)|(1u<<B_OCTDN)))cb_keyboard_octave((int)cb_octave+((push&(1u<<B_OCTUP))?1:-1));
 }
 static void cb_line(unsigned y,const char *s,uint16_t c){draw_text_box(8,y,224,&FONT_B,s,c,0);}
 /* Panel bands fit the platform's strip canvas. All page renderers use the
@@ -1015,7 +1029,7 @@ static void cb_draw_scan(uint16_t accent){
     panel_value(slot,"SLOT ",wts_focus?wts_focus+2:2,"");
     panel_header("ENGINE","WTS",accent,slot);
     unsigned index=1+(cb_scan*7+63)/127;
-    panel_value(shape,"SHAPE ",index," / 8");panel_title("Jacquard",shape);
+    panel_value(shape,"SHAPE ",index," / 8");panel_title("Wave Table Synth",shape);
     panel_stage(102);
     for(int k=7;k>=0;k--)cb_trace(k*127,panel_mix(P_STAGE,accent,18+5*(7-k)),1);
     cb_trace(cb_scan*7,accent,3);
