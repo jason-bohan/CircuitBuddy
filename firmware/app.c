@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "audio.h"
+#include "panel-leds.h"
 enum cb_page { CB_SYNTH, CB_FX, CB_PACKS, CB_FILES, CB_WAVE, CB_SLICE, CB_RESAMPLE, CB_OVERVIEW, CB_DRUM, CB_ENGINES, CB_ROLL, CB_KIT, CB_SLOT, CB_BASS, CB_CHORD, CB_FM, CB_ORGAN=16 };
 enum { CB_PACK_LIST, CB_FILE_LIST, CB_LOAD, CB_PREVIEW, CB_SELECT_REGION, CB_COPY_REGION, CB_EDITOR_AUDIO };
 static enum cb_page cb_page;
@@ -593,6 +594,39 @@ static void cb_edit_organ(unsigned stops,unsigned speed){
         uint8_t m[]={240,125,67,66,97,organ_slot+2,stops,speed,247};plat_sysex_send(m,sizeof m);
     }
 }
+/* Observe the existing transport stream without changing routing or tempo.
+ * Idle clock never starts Play. After a silent lost bridge, stop showing
+ * stale playback even if the FM-1 itself remains connected to USB. */
+static unsigned cb_led_transport;
+static uint32_t cb_led_last_transport;
+static void cb_led_realtime(unsigned status){
+    if(status==250 || status==251)cb_led_transport=1;
+    else if(status==252)cb_led_transport=0;
+    if(status==248 || status==250 || status==251)cb_led_last_transport=plat_ms();
+}
+static void cb_update_panel_leds(void){
+    static uint32_t old_modes=~0u,old_keys;
+    static unsigned old_playing;
+    static enum cb_panel_record old_record;
+    if(cb_led_transport && plat_ms()-cb_led_last_transport>=2000u)cb_led_transport=0;
+    uint32_t modes=phone_enabled ? 1u<<B_GLO : 0;
+    switch(cb_page){
+    case CB_FX: modes|=1u<<B_FX;break;
+    case CB_ROLL:case CB_KIT: modes|=1u<<B_SEQ;break;
+    case CB_PACKS:case CB_FILES:case CB_WAVE:case CB_SLICE:
+    case CB_OVERVIEW:case CB_DRUM:case CB_RESAMPLE: modes|=1u<<B_EDIT;break;
+    default: modes|=1u<<B_HOME;break;
+    }
+    if(cb_bass_view(cb_page) && bass_lane[bass_slot].patch.arp)modes|=1u<<B_ARP;
+    enum cb_panel_record record=CB_REC_OFF;
+    if(cb_record || (cb_page==CB_ROLL && cb_live_state==3 && cb_led_transport))record=CB_REC_ACTIVE;
+    else if(cb_page==CB_ROLL && (cb_live_state==1 || cb_live_state==2))record=CB_REC_ARMED;
+    else if(cb_page==CB_KIT && (cb_kit_flags&1u))
+        record=(cb_led_transport && (cb_kit_flags&8u) && !(cb_kit_flags&2u))?CB_REC_ACTIVE:CB_REC_ARMED;
+    if(modes==old_modes && cb_held==old_keys && cb_led_transport==old_playing && record==old_record)return;
+    old_modes=modes;old_keys=cb_held;old_playing=cb_led_transport;old_record=record;
+    cb_panel_leds(modes,cb_held,cb_led_transport,record);
+}
 static void cb_input(void){
     static uint32_t previous;
     uint32_t buttons=plat_buttons(),push=buttons & ~previous; previous=buttons;
@@ -747,6 +781,7 @@ static void cb_input(void){
         plat_sysex_send(audition,sizeof audition);
     }
     if(plat_usb_lost()){
+        cb_led_transport=0;
         cb_split_keyboard=0;
         usb_logical=usb_header=usb_view.hello=0;
         bass_release(2);chord_release(2);fm_release(2);organ_silence(2);bass_clock_seen=0;
@@ -758,7 +793,7 @@ static void cb_input(void){
         if(phone_request(packet,plat_midi_in_from()))continue;
         unsigned status=(packet>>8)&255,note=(packet>>16)&127,velocity=(packet>>24)&127;
         if(status==0xbc && note==123){bass_release(2);chord_release(2);fm_release(2);organ_silence(2);continue;}
-        if(status>=248){bass_clock(status);continue;}
+        if(status>=248){cb_led_realtime(status);bass_clock(status);continue;}
         if(((status&15)>=8 && (status&15)<=12) || (status&15)==15){
             if(((status&240)==144 || (status&240)==128) && note>=29 && note<=103){
                 unsigned slot=(status&15)==15?5:(status&15)-8;
@@ -1518,6 +1553,7 @@ void app_frame(void){
     if(cb_page==CB_DRUM && cb_editor_cap && panel_fine!=fine)cb_dirty=1;
     panel_fine=fine;
     if(track_capture && !cb_record)cb_finish_capture();cb_input();
+    cb_update_panel_leds();
     unsigned local_organ=cb_page==CB_ORGAN && organ_slot==ORGAN_LOCAL;
     if(cb_focus_reports && local_organ!=cb_sent_local_focus){
         uint8_t m[]={240,125,67,66,99,local_organ,247};
