@@ -11,15 +11,73 @@
 .deck{position:relative;overflow:hidden;border:1px solid #e8b94c;border-radius:clamp(.9rem,2.7vw,1.45rem);color:var(--ink);background:repeating-linear-gradient(0deg,#5e370009 0 1px,transparent 1px 4px),linear-gradient(153deg,#e3b556 0%,#cc922d 77%,#b77d25 100%);box-shadow:0 3px 0 #81521f,0 8px 0 #49321a,0 28px 54px #0009,inset 0 1px 1px #ffe0a5a8;padding:clamp(1.25rem,5.5vw,2.75rem)}
 .screw{width:.65rem;aspect-ratio:1;border-radius:50%;position:absolute;z-index:2;background:linear-gradient(145deg,#e3ded0,#8a8474 58%,#c9bd9e);border:1px solid #8b6a40;box-shadow:0 1px 1px #0006,inset 0 1px #fffffa80}.screw::after{content:"";position:absolute;inset:46% 13%;background:#504d45;transform:rotate(var(--angle,25deg))}.screw:nth-of-type(1){top:.53rem;left:.53rem}.screw:nth-of-type(2){top:.53rem;right:.53rem;--angle:-32deg}.screw:nth-of-type(3){bottom:.53rem;left:.53rem;--angle:-47deg}.screw:nth-of-type(4){bottom:.53rem;right:.53rem;--angle:82deg}
 h1,h2,p{margin:0}.mono{font:650 .68rem/1.35 ui-monospace,monospace;letter-spacing:.12em;text-transform:uppercase}.nameplate{display:flex;justify-content:space-between;align-items:flex-end;gap:1rem;margin-bottom:clamp(.85rem,2.5vw,1.45rem)}h1{font-size:clamp(2.7rem,8.8vw,5.75rem);font-weight:840;letter-spacing:-.089em;line-height:.78;margin:.08em 0 0}h1 span{font:.38em/1 ui-monospace,monospace;letter-spacing:-.1em;vertical-align:top;margin-left:.15em;color:#342310}.nameplate .mono{color:#432d15}.serial{text-align:right;border-left:1px solid #6b4a25;padding-left:.8rem;white-space:nowrap}.serial strong{display:block;font:750 .93rem/1.2 ui-monospace,monospace;letter-spacing:0}
-.transport{border:1px solid #261a11;border-bottom-color:#eabc5b;border-radius:12px;overflow:hidden;background:#282323;color:#fff2d4;box-shadow:0 2px 0 #0009,0 7px 15px #502d1759}.machine{position:relative;border-bottom:1px solid #060606;background:linear-gradient(171deg,#54514b,#302d2c 32%,#242426 66%,#312e2c);padding:.45rem clamp(.4rem,1.8vw,1rem) 0;isolation:isolate}.machine::after{content:"";position:absolute;z-index:2;pointer-events:none;inset:0;background:linear-gradient(119deg,transparent 27%,#e8e4cf13 28% 29%,#e8e4cf06 29% 54%,transparent 55%);border:1px solid #fff1}.machine svg{width:100%;height:auto;display:block;overflow:visible;max-height:250px}.reel{animation:spin 3.8s linear infinite;animation-play-state:paused;transform-origin:0 0}.reel.right{animation-duration:4.4s}.deck[data-playing=true] .reel{animation-play-state:running}@keyframes spin{to{transform:rotate(360deg)}}
+.transport{border:1px solid #261a11;border-bottom-color:#eabc5b;border-radius:12px;overflow:hidden;background:#282323;color:#fff2d4;box-shadow:0 2px 0 #0009,0 7px 15px #502d1759}.machine{position:relative;border-bottom:1px solid #060606;background:linear-gradient(171deg,#54514b,#302d2c 32%,#242426 66%,#312e2c);padding:.45rem clamp(.4rem,1.8vw,1rem) 0;isolation:isolate}.machine::after{content:"";position:absolute;z-index:2;pointer-events:none;inset:0;background:linear-gradient(119deg,transparent 27%,#e8e4cf13 28% 29%,#e8e4cf06 29% 54%,transparent 55%);border:1px solid #fff1}.machine svg{width:100%;height:auto;display:block;overflow:visible;max-height:250px}.reel{transform-origin:0 0}.deck[data-playing=true] .reel{animation:spin 3.8s linear 1.45s infinite}.deck[data-playing=true] .reel.right{animation-duration:4.4s}@keyframes spin{to{transform:rotate(360deg)}}
 .strip{display:flex;justify-content:space-between;align-items:center;gap:.9rem;padding:.75rem clamp(.75rem,2vw,1.15rem);border-top:1px solid #86705142;background:linear-gradient(#383430,#282521)}.readout{display:flex;align-items:center;gap:.72rem;min-width:0}.lamp{display:block;width:.68rem;aspect-ratio:1;flex:none;border-radius:50%;background:#631c19;border:1px solid #100b0a;box-shadow:inset 0 1px 3px #000a,0 1px 0 #b18f5b59}.deck[data-playing=true] .lamp{background:#ff7c46;box-shadow:0 0 13px #ff5d35aa,inset 0 1px #ffd5a5}.readout .mono{color:#d5c0a0;letter-spacing:.09em}#status{font:700 .83rem/1.3 system-ui,sans-serif;margin:.16rem 0 0;color:#faeac7}.buttons{display:flex;align-items:center;gap:.45rem;flex:none}.buttons button{position:relative;min-height:2.6rem;display:inline-flex;justify-content:center;align-items:center;gap:.4rem;padding:.48rem .77rem;border:1px solid #191713;border-radius:5px;background:linear-gradient(#ded6c0,#b4a88b);color:#1d1a15;box-shadow:0 3px 0 #100e0c,inset 0 1px #fff9;cursor:pointer;font:750 .8rem/1 system-ui,sans-serif;white-space:nowrap}.buttons button::before{content:"";background:currentColor;display:block;flex:none;width:.62rem;height:.65rem}.buttons #play::before{clip-path:polygon(0 0,100% 50%,0 100%)}.deck[data-playing=true] #play::before{clip-path:none;width:.58rem;height:.58rem}.buttons #bypass{background:linear-gradient(#666457,#4a4940);color:#fff0ca}.buttons #bypass::before{height:.49rem;width:.49rem;background:#c6ab72;border:1px solid #1e1a12;border-radius:50%;box-shadow:inset 0 1px #0006}.buttons #bypass[aria-pressed=true]{background:linear-gradient(#d4e9bb,#a9c38c);color:#1c261a}.buttons #bypass[aria-pressed=true]::before{background:#49844c}.buttons button:active{transform:translateY(2px);box-shadow:0 1px 0 #100e0c,inset 0 1px #fff6}.buttons button:disabled{opacity:.7;cursor:wait}.deck:has(#bypass[aria-pressed=true]) .window-badge{fill:#c8e3aa}.deck:has(#bypass[aria-pressed=true]) .tape-line{opacity:.43}
 .controls{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px;margin-top:clamp(.9rem,3vw,1.35rem);padding:1px;border:1px solid #805a27;border-radius:9px;background:#805a27;overflow:hidden}.control{display:grid;gap:.35rem;background:linear-gradient(#e0b65e,#d4a450);padding:.65rem clamp(.5rem,1.3vw,.85rem);min-width:0}.control span{display:flex;justify-content:space-between;align-items:center;gap:.3rem;font-weight:780;font-size:.86rem}.control output{color:#3e2710;font:750 .74rem/1 ui-monospace,monospace}.control small{font-size:.68rem;color:#4a321b}.control input{display:block;width:100%;height:1.3rem;margin:0;accent-color:#231d16;cursor:pointer}.footer{margin:1.25rem .05rem 0;color:#c5b99b;font-size:.76rem;line-height:1.4}a:focus-visible{outline:2px solid var(--gold);outline-offset:3px}input:focus-visible,button:focus-visible{outline:2px solid #fbfff2;outline-offset:3px}
 @media(max-width:530px){.controls{grid-template-columns:repeat(2,minmax(0,1fr))}.strip{padding:.7rem;gap:.7rem;flex-wrap:wrap}.buttons{margin-left:auto}.serial{font-size:.59rem}.readout .mono{font-size:.59rem}}
 @media(max-width:360px){.buttons{width:100%;margin:0}.buttons button{flex:1}.serial{border:none;padding:0}}
-.cassette-load{opacity:0;pointer-events:none}
-.deck[data-playing=true] .cassette-load{animation:seat-tape .58s cubic-bezier(.23,.66,.21,1) both}
-@keyframes seat-tape{0%{opacity:0;transform:translateY(-38px)} 21%{opacity:1} 66%{opacity:1;transform:translateY(3px)} 82%{opacity:.8;transform:translateY(0)} 100%{opacity:0;transform:translateY(0)}}
-@media(prefers-reduced-motion:reduce){.reel,.deck[data-playing=true] .cassette-load{animation:none}}
+.cassette-load,.hinged-strip,.hinge-brace{transform-box:view-box;transform-origin:50% 78.25%;pointer-events:none}
+.hinge-brace{opacity:0}
+.deck[data-playing=true] .cassette-load{animation:seat-tape 1.46s both}
+.deck[data-playing=true] .hinged-strip{animation:latch-door 1.46s both}
+.deck[data-playing=true] .hinge-brace{animation:show-hinge 1.46s both}
+@keyframes latch-door{
+  0%,8%{transform:perspective(620px) rotateX(0deg)}
+  27%,67%{transform:perspective(620px) rotateX(-109deg)}
+  85%{transform:perspective(620px) rotateX(3deg)}
+  93%,100%{transform:perspective(620px) rotateX(0deg)}
+}
+@keyframes show-hinge{
+  0%,12%,84%,100%{opacity:0}
+  25%,73%{opacity:1}
+}
+@keyframes seat-tape{
+  0%,29%{opacity:0;transform:perspective(620px) translateZ(225px) rotateX(-66deg)}
+  41%{opacity:1;transform:perspective(620px) translateZ(148px) rotateX(-63deg)}
+  62%,67%{opacity:1;transform:perspective(620px) translateZ(0px) rotateX(-59deg)}
+  85%{opacity:1;transform:perspective(620px) translateZ(0px) rotateX(2deg)}
+  93%,100%{opacity:1;transform:perspective(620px) translateZ(0px) rotateX(0deg)}
+}
+@media(prefers-reduced-motion:reduce){.deck[data-playing=true] :is(.reel,.cassette-load,.hinged-strip,.hinge-brace){animation:none}}
+/* One enclosure: silk-screened labels, inset window, switch rail and shared knob bank. */
+@font-face{font-family:BuddyBarlow;src:url("vendor/fonts/BarlowSemiCondensed-SemiBold.ttf") format("truetype");font-weight:600;font-display:swap}
+@font-face{font-family:BuddyBarlow;src:url("vendor/fonts/BarlowSemiCondensed-Bold.ttf") format("truetype");font-weight:750 900;font-display:swap}
+.wrap{width:min(100%,735px)}
+.deck{padding:clamp(1rem,4vw,2rem);border-radius:clamp(.8rem,2vw,1.05rem)}
+.topline{font-size:.64rem;letter-spacing:.17em;margin:0 .15rem .55rem}
+.nameplate{align-items:center;gap:.65rem;margin:0 0 .9rem;border-bottom:1px solid #76511c7a;padding:0 .22rem .62rem}
+.nameplate .plate-id{display:flex;align-items:center;gap:.64rem;min-width:0}
+.plate-id::before{content:"";width:1.5rem;height:1.5rem;flex:none;border:1px solid #604119;background:repeating-linear-gradient(90deg,#3c2a17 0 2px,transparent 2px 5px);clip-path:polygon(0 80%,0 30%,20% 30%,20% 60%,40% 60%,40% 15%,60% 15%,60% 47%,80% 47%,80% 0,100% 0,100% 80%);opacity:.9}
+h1{margin:0;color:#302211;font:800 clamp(1.12rem,4vw,2.05rem)/.92 BuddyBarlow,system-ui,sans-serif;letter-spacing:.075em;text-transform:uppercase}
+h1 span{font:inherit;letter-spacing:inherit;vertical-align:baseline;margin:0}
+.nameplate .mono{font-size:.59rem;letter-spacing:.13em}
+.serial strong{font-size:.7rem}
+.transport{border:0;border-radius:0;overflow:visible;background:none;color:var(--ink);box-shadow:none}
+.machine{border:2px solid #46301b;border-top-color:#352718;border-bottom-color:#f6cc70;border-radius:.75rem;overflow:hidden;padding:.3rem clamp(.25rem,1vw,.65rem) 0;box-shadow:inset 0 3px 5px #0b0907aa,0 3px 0 #7650238c}
+.machine svg{max-height:260px}
+.strip{padding:.69rem .24rem .74rem;gap:.65rem;border:0;border-bottom:1px solid #67431975;border-radius:0;background:transparent;box-shadow:0 1px #ffe09b45}
+.readout{gap:.48rem}.readout .mono{color:#513317;font-size:.57rem}
+#status{font-family:BuddyBarlow,system-ui,sans-serif;letter-spacing:.035em;font-size:.87rem;color:#352617}
+.lamp{background:#6f321f;border:1px solid #442715;box-shadow:inset 0 1px 3px #000a,0 0 0 2px #825b31}
+.deck[data-playing=true] .lamp{background:#ff9475;box-shadow:0 0 6px #fa6451,0 0 0 2px #825b31}
+.buttons{gap:.62rem}
+.buttons button{min-height:2.5rem;padding:.42rem .68rem;border-radius:3px;background:linear-gradient(#dddbcc 0%,#a9a393 11%,#c4bdac 32%,#a7a08f 66%,#8c8374 67% 100%);border:1px solid #4d3927;color:#262019;box-shadow:0 2px 0 #482910,0 0 0 3px #764c26,inset 0 1px #fff9;font:800 .76rem/1 BuddyBarlow,system-ui,sans-serif;letter-spacing:.08em;text-transform:uppercase}
+.buttons #bypass{color:#f3e1b8;background:linear-gradient(#666155,#3a372f 70%,#292521 71%)}
+.buttons #bypass[aria-pressed=true]{color:#193320;background:linear-gradient(#c3ddae,#98b27f 72%,#849c70 73%)}
+.controls{position:relative;padding:.83rem clamp(.3rem,2vw,1rem) .58rem;gap:0;margin-top:.48rem;border:0;border-bottom:1px solid #67431975;border-radius:0;overflow:visible;box-shadow:0 1px #ffe09b50;background:none}
+.control{padding:.2rem clamp(.32rem,1.5vw,.78rem) .27rem;gap:.27rem;grid-template-rows:1.12rem auto auto 1.45rem;align-items:start;min-width:0;border-left:1px solid #6f491d43;background:none;text-align:center}
+.control:first-child{border-left:0}
+.control span:not(.cap){color:#3e2a14;justify-content:center;gap:.32rem;text-align:center;font:800 .86rem/1 BuddyBarlow,system-ui,sans-serif;text-transform:uppercase;letter-spacing:.065em}
+.control output{font-size:.59rem;color:#50340f;font-weight:750}
+.control small{font:600 .68rem/1 BuddyBarlow,system-ui,sans-serif;color:#4a3016;white-space:nowrap}
+.control input{height:1.14rem;margin:auto;max-width:6.8rem;accent-color:#473524}
+.control:last-child input{accent-color:#405c3e}
+.cap{position:relative;justify-self:center;display:block!important;width:clamp(1.85rem,6vw,2.68rem);aspect-ratio:1;border:1px solid #241f1b;border-radius:50%;margin:.1rem auto .29rem;background:radial-gradient(ellipse at 35% 25%,#67665a,#3a3a33 52%,#232321 54% 73%,#49483f 75%);box-shadow:0 2px 0 #5e3c1b,0 0 0 2px #9d713a,inset 0 1px #aca590;pointer-events:none;transform:rotate(var(--dial-turn,-80deg))}
+.cap::after{content:"";width:2px;height:27%;border-radius:1px;position:absolute;left:calc(50% - 1px);top:6%;background:#f1dfb8;box-shadow:0 0 1px #161914}
+.control:last-child .cap::after{background:#b8dfae}
+.footer{margin-top:.85rem;color:#bcad8d}
+@media(max-width:530px){.topline{font-size:.57rem}.nameplate .mono{font-size:.52rem}.serial strong{font-size:.61rem}.machine svg{max-height:unset}.strip{align-items:center;flex-wrap:nowrap;gap:.4rem}.buttons{margin-left:0;gap:.44rem}.buttons button{font-size:.66rem;padding:.38rem .48rem;min-height:2.2rem}.controls{grid-template-columns:repeat(4,minmax(0,1fr));padding:.66rem 0 .5rem}.control{grid-template-rows:1.45rem auto auto 1.3rem}.control span:not(.cap){font-size:.7rem;gap:.12rem;flex-direction:column;flex-wrap:nowrap}.control small{font-size:.58rem;white-space:normal}.control output{font-size:.54rem}}
+@media(max-width:360px){.serial{white-space:normal}.buttons{width:auto}.buttons button{flex:none}.readout .mono{font-size:.50rem}#status{font-size:.72rem}.lamp{width:.53rem}}
 </style>
 </head>
 <body>
@@ -28,17 +86,24 @@ h1,h2,p{margin:0}.mono{font:650 .68rem/1.35 ui-monospace,monospace;letter-spacin
   <main class="deck" id="deck" data-playing="false">
     <i class="screw" aria-hidden="true"></i><i class="screw" aria-hidden="true"></i><i class="screw" aria-hidden="true"></i><i class="screw" aria-hidden="true"></i>
     <header class="nameplate">
-      <div><p class="mono">Stereo tape processor</p><h1>Tape<span>FX</span></h1></div>
+      <div class="plate-id"><div><h1>Tape <span>FX</span></h1><p class="mono">Stereo tape processor</p></div></div>
       <p class="mono serial"><strong>CB / 01</strong>Effects bench</p>
     </header>
     <section class="transport" aria-label="Demo transport">
       <div class="machine" aria-hidden="true">
-        <svg viewBox="0 0 580 240">
+        <svg viewBox="0 0 580 260">
           <defs>
             <linearGradient id="plate" x2=".88" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#7b7c76"/><stop offset=".24" stop-color="#deded5"/><stop offset=".51" stop-color="#93958d"/><stop offset=".8" stop-color="#d5d7cd"/><stop offset="1" stop-color="#74766e"/></linearGradient>
             <linearGradient id="chrome" x1=".14" x2=".88" y1="0" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#f6f2e6"/><stop offset=".19" stop-color="#a5a69f"/><stop offset=".31" stop-color="#e5e4da"/><stop offset=".53" stop-color="#7c817d"/><stop offset=".71" stop-color="#deded6"/><stop offset="1" stop-color="#949991"/></linearGradient>
             <radialGradient id="tapePack"><stop offset=".50" stop-color="#332923"/><stop offset=".84" stop-color="#554037"/><stop offset=".92" stop-color="#3f2c26"/><stop offset=".98" stop-color="#765245"/><stop offset="1" stop-color="#171516"/></radialGradient>
             <linearGradient id="window" x2=".8" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#151513"/><stop offset=".45" stop-color="#2d2824"/><stop offset=".78" stop-color="#181719"/><stop offset="1" stop-color="#131314"/></linearGradient>
+            <linearGradient id="cover" x2=".25" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#edbc59"/><stop offset=".55" stop-color="#cf9639"/><stop offset="1" stop-color="#ab6c22"/></linearGradient>
+            <g id="spindle">
+              <circle r="61" fill="#131313" stroke="#45403b" stroke-width="1.4"/><circle r="52" fill="#1f1d1b" stroke="#131313" stroke-width="4"/>
+              <circle r="27" fill="#0d0d0d" stroke="#383834" stroke-width="1.6"/><circle r="18" fill="#2f302f" stroke="#4e4e48"/>
+              <path d="M0-15l5 6 8 2-3 7 3 7-8 2-5 6-5-6-8-2 3-7-3-7 8-2Z" fill="#0b0c0d" stroke="#62625b"/>
+              <circle r="5" fill="#68685e" stroke="#1a1c19"/>
+            </g>
             <pattern id="brush" width="7" height="3" patternUnits="userSpaceOnUse"><path d="M0 1H7" stroke="#fff" stroke-opacity=".12"/><path d="M0 2H7" stroke="#000" stroke-opacity=".12"/></pattern>
             <g id="screw-svg"><circle r="4.9" fill="#0f0f12"/><circle r="3.9" fill="url(#chrome)"/><path d="M-2.4 1.6l4.8-3.2" stroke="#343633" stroke-width="1.1"/></g>
             <g id="wheel">
@@ -63,32 +128,40 @@ h1,h2,p{margin:0}.mono{font:650 .68rem/1.35 ui-monospace,monospace;letter-spacin
           <rect x="47" y="41" width="486" height="142" rx="10" fill="url(#window)" stroke="#17181a" stroke-width="2"/>
           <rect x="51" y="45" width="478" height="134" rx="8" fill="none" stroke="#a99b89" stroke-opacity=".26"/>
           <path d="M61 162H517" fill="none" stroke="#101011" stroke-width="17"/>
-          <path class="tape-line" d="M72 119Q84 169 122 168H458Q498 169 508 119" fill="none" stroke="#845c43" stroke-width="3.3"/>
-          <path d="M72 119Q84 169 122 168H458Q498 169 508 119" fill="none" stroke="#c9946e" opacity=".42" stroke-width=".65"/>
-          <g transform="translate(129 107)"><use class="reel" href="#wheel"/></g>
-          <g transform="translate(451 107)"><use class="reel right" href="#wheel"/></g>
-          <path d="M218 73h144v67H218Z" fill="#0a0a0a" stroke="#534941"/>
-          <rect x="222" y="77" width="136" height="59" rx="7" fill="#46312c" opacity=".65"/>
-          <path d="M229 112h122M229 116h122M229 120h122" stroke="#b17352" stroke-width="1" opacity=".5"/>
-          <text x="290" y="101" text-anchor="middle" font-family="monospace" font-size="11.6" font-weight="bold" letter-spacing="3.4" fill="#eee2bc" class="window-badge">BUDDY TAPE</text>
-          <g transform="translate(42 184)"><use href="#screw-svg"/></g><g transform="translate(538 184)"><use href="#screw-svg"/></g>
-          <g transform="translate(37 39)"><use href="#screw-svg"/></g><g transform="translate(543 39)"><use href="#screw-svg"/></g>
-          <path d="M243 183h94l-10 17h-74Z" fill="#363530" stroke="#181916"/><path d="M256 189h68M260 194h60" stroke="#beb8a5" opacity=".58"/>
-          <text x="72" y="196" fill="#292725" font-size="11" font-family="monospace" font-weight="bold" letter-spacing="2">A</text>
-          <text x="505" y="196" fill="#292725" font-size="11" font-family="monospace" font-weight="bold" text-anchor="end" letter-spacing="2">96 BPM</text>
-          <g class="cassette-load">
-            <rect x="194" y="57" width="192" height="108" rx="9" fill="#151616" opacity=".65"/>
-            <rect x="189" y="53" width="202" height="106" rx="9" fill="#baaa84" stroke="#30271c" stroke-width="2"/>
-            <rect x="198" y="62" width="184" height="77" rx="4" fill="#ded0a6" stroke="#f8edd2"/>
-            <path d="M199 79h182v15H199Z" fill="#a06339"/>
-            <text x="211" y="74" font-family="monospace" font-size="8.8" font-weight="bold" letter-spacing="1.4" fill="#36271d">CB-01 / CHROME</text>
-            <rect x="233" y="97" width="114" height="23" rx="9" fill="#272321" stroke="#999177"/>
-            <circle cx="248" cy="108.5" r="7.5" fill="url(#chrome)" stroke="#141414"/>
-            <circle cx="332" cy="108.5" r="7.5" fill="url(#chrome)" stroke="#141414"/>
-            <path d="M264 108h52" stroke="#bc8657" stroke-width="1.3"/>
-            <path d="M253 131h74l12 23h-98Z" fill="#5b4f3f" stroke="#2b2924"/>
-            <path d="M265 146h50" stroke="#bead82" opacity=".7" stroke-dasharray="2 2"/>
+          <g class="bare-spindles">
+            <use href="#spindle" x="129" y="107"/><use href="#spindle" x="451" y="107"/>
+            <path d="M196 159h188M219 154h142" stroke="#797268" stroke-width="1" opacity=".34"/>
+            <path d="M230 67h120v83H230z" fill="#262220" stroke="#51483c"/>
+            <path d="M244 77h32m60 0h-32m-60 62h92" fill="none" stroke="#7f735f" opacity=".48"/>
           </g>
+          <g transform="translate(42 189)"><use href="#screw-svg"/></g><g transform="translate(538 189)"><use href="#screw-svg"/></g>
+          <g transform="translate(37 39)"><use href="#screw-svg"/></g><g transform="translate(543 39)"><use href="#screw-svg"/></g>
+          <g class="hinge-brace" fill="#87734b" stroke="#2c2419" stroke-width="1">
+            <path d="M64 194l11 1 9 23-11 2zM505 195l11-1-8 26-11-2z"/>
+            <path d="M249 196h82l-5 14h-72Z" fill="#2e2922" stroke="#82764d"/>
+          </g>
+          <g class="cassette-load">
+            <path d="M70 78q1-12 15-12h410q14 0 15 12v83l-15 17H85l-15-17Z" fill="#312a24" fill-opacity=".88" stroke="#ba9f6c" stroke-width="1.6"/>
+            <path d="M88 154h404" fill="none" stroke="#080807" stroke-width="15"/>
+            <path class="tape-line" d="M72 119Q84 169 122 168H458Q498 169 508 119" fill="none" stroke="#845c43" stroke-width="3.3"/>
+            <path d="M72 119Q84 169 122 168H458Q498 169 508 119" fill="none" stroke="#c9946e" opacity=".42" stroke-width=".65"/>
+            <g transform="translate(129 107)"><use class="reel" href="#wheel"/></g>
+            <g transform="translate(451 107)"><use class="reel right" href="#wheel"/></g>
+            <rect x="207" y="72" width="166" height="72" rx="5" fill="#0a0a0a" stroke="#534941"/>
+            <rect x="212" y="77" width="156" height="61" rx="5" fill="#42322b"/>
+            <path d="M224 117h132m-132 4h132m-132 4h132" stroke="#b17352" stroke-width="1" opacity=".5"/>
+            <text x="290" y="103" text-anchor="middle" font-family="monospace" font-size="11.6" font-weight="bold" letter-spacing="3.4" fill="#eee2bc" class="window-badge">BUDDY TAPE</text>
+          </g>
+          <g class="hinged-strip">
+            <path d="M58 163h464l11 8v21q0 9-10 9H57q-10 0-10-9v-21Z" fill="#594021" stroke="#2f2518" stroke-width="1.8"/>
+            <path d="M57 164h466l7 7v18q0 8-9 8H59q-9 0-9-8v-18Z" fill="url(#cover)" stroke="#6c492b"/>
+            <path d="M62 168h456" fill="none" stroke="#ffe0a0" stroke-opacity=".5"/>
+            <path d="M63 191h454" fill="none" stroke="#70512c" stroke-opacity=".52"/>
+            <text x="290" y="187" text-anchor="middle" fill="#342515" font-size="11.4" font-family="monospace" font-weight="bold" letter-spacing="2.7">TAPE EFFECT</text>
+            <text x="70" y="187" fill="#342515" font-size="11" font-family="monospace" font-weight="bold" letter-spacing="2">A</text>
+            <text x="511" y="187" fill="#342515" font-size="11" font-family="monospace" font-weight="bold" text-anchor="end" letter-spacing="2">96 BPM</text>
+          </g>
+          <path d="M70 204h97m246 0h97" fill="none" stroke="#41392d" stroke-width="3" stroke-linecap="round"/>
         </svg>
       </div>
       <div class="strip">
@@ -97,14 +170,22 @@ h1,h2,p{margin:0}.mono{font:650 .68rem/1.35 ui-monospace,monospace;letter-spacin
       </div>
     </section>
     <section class="controls" aria-label="Tape controls">
-      <label class="control"><span>Drive <output for="drive">34%</output></span><input id="drive" type="range" min="0" max="100" value="34"><small>Soft saturation</small></label>
-      <label class="control"><span>Wow <output for="wow">29%</output></span><input id="wow" type="range" min="0" max="100" value="29"><small>Slow pitch drift</small></label>
-      <label class="control"><span>Flutter <output for="flutter">15%</output></span><input id="flutter" type="range" min="0" max="100" value="15"><small>Fast pitch movement</small></label>
-      <label class="control"><span>Mix <output for="mix">72%</output></span><input id="mix" type="range" min="0" max="100" value="72"><small>Dry to tape</small></label>
+      <label class="control"><span>Drive <output for="drive">34%</output></span><i class="cap" aria-hidden="true"></i><input id="drive" type="range" min="0" max="100" value="34"><small>Soft saturation</small></label>
+      <label class="control"><span>Wow <output for="wow">29%</output></span><i class="cap" aria-hidden="true"></i><input id="wow" type="range" min="0" max="100" value="29"><small>Slow pitch drift</small></label>
+      <label class="control"><span>Flutter <output for="flutter">15%</output></span><i class="cap" aria-hidden="true"></i><input id="flutter" type="range" min="0" max="100" value="15"><small>Fast pitch movement</small></label>
+      <label class="control"><span>Mix <output for="mix">72%</output></span><i class="cap" aria-hidden="true"></i><input id="mix" type="range" min="0" max="100" value="72"><small>Dry to tape</small></label>
     </section>
   </main>
   <p class="footer">Browser demo only. No mic or connected instrument needed.</p>
 </div>
 <script type="module" src="tape.js"></script>
+<script>
+  // The engraved dial is a visual reading of the existing native slider.
+  for (const input of document.querySelectorAll(".controls input")) {
+    const showDial = () => input.previousElementSibling.style.setProperty("--dial-turn", (input.valueAsNumber * 2.7 - 135) + "deg");
+    showDial();
+    input.addEventListener("input", showDial);
+  }
+</script>
 </body>
 </html>
