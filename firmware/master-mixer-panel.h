@@ -1,0 +1,41 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+static void panel_master_mixer(void){
+    static const char *const engine[]={"Empty","Drum kit","WTS","Resample","Bass","Chord","FM","Organ","Formant"};
+    static unsigned previous_strip[8],previous_return;
+    unsigned full=panel_last_layout!=0x4000;
+    if(full){
+        lcd_fill(0,0,240,240,C_BLACK);
+        panel_last_layout=0x4000;
+        panel_header("BUDDY","MIXER",P_MINT,"RHYTHM OUT");
+        panel_title("Master mixer","");
+        panel_keys(PK("SEL","Slot",P_SKY),PK("K1","Level",P_SKY),PK("K2","Output",P_MINT));
+    }
+    for(unsigned i=0;i<8;i++){
+        unsigned type=cb_rack[3*i],active=i==mixer_selected;
+        unsigned stamp=(type<<8)|(active<<7)|mixer_level[i];
+        if(!full && previous_strip[i]==stamp)continue;
+        previous_strip[i]=stamp;
+        uint16_t color=mixer_fader(i)?P_SKY:type?P_MINT:P_DIM;
+        char number[8],value[12];
+        panel_value(number,"",i+1,"");
+        cv_begin(109,28,active?panel_mix(P_STAGE,color,12):P_STAGE);
+        panel_frame(0,0,109,28,active?color:P_RULE);
+        cv_text(4,2,&FONT_T,number,color);
+        cv_text(17,2,&FONT_XS,engine[type],type?P_TEXT:P_GRAY);
+        if(mixer_fader(i)){
+            panel_value(value,"",mixer_level[i],"%");
+            cv_rect(6,20,63,3,P_RULE);
+            cv_rect(6,20,63*mixer_level[i]/100,3,color);
+            cv_text(104-text_w(&FONT_T,value),14,&FONT_T,value,color);
+        }else if(type)cv_text(17,15,&FONT_T,"Rhythm mixer",P_GRAY);
+        cv_blit(8+115*(i/4),49+31*(i%4));
+    }
+    if(!full && previous_return==mixer_return)return;
+    previous_return=mixer_return;
+    char send[12];panel_value(send,"",mixer_return,"%");
+    cv_begin(224,30,P_STAGE);
+    cv_text(4,0,&FONT_XS,"FM-1 output",P_TEXT);
+    cv_text(218-text_w(&FONT_XS,send),0,&FONT_XS,send,P_SKY);
+    cv_rect(4,20,216,4,P_RULE);cv_rect(4,20,216*mixer_return/100,4,P_SKY);
+    cv_blit(8,175);
+}

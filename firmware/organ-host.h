@@ -1,3 +1,4 @@
+#include "mixer-levels.h"
 /* FM-1 runs at 44.1 kHz. Maximum cabinet delay is 38 frames here. */
 #define ORGAN_DELAY 64
 #include "organ.h"
@@ -44,6 +45,7 @@ static void organ_block(unsigned frames){
 static void organ_mix(float *left,float *right){
     for(unsigned i=0;i<organ_render_count;i++){
         float l,r;organ_frame(&organ_lanes[organ_render_lanes[i]],&l,&r);
-        *left+=l;*right+=r;
+        float gain=mixer_gain[organ_render_lanes[i]+2];
+        *left+=l*gain;*right+=r*gain;
     }
 }

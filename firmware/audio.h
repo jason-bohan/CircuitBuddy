@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+#include "mixer-levels.h"
 #include "fastmath.h"
 #include "shapes.h"
 #define CB_FRAMES 32768u
@@ -15,6 +16,14 @@ static volatile unsigned cb_held, cb_velocity[27], cb_octave = 2, cb_take_play;
 static volatile uint8_t cb_seq_velocity[75], cb_slot_voices[75];
 #include "track-audio.h"
 static volatile unsigned cb_take_pitch=60,cb_resample_keys;
+/* Session trims in percent. The Rhythm owns the final analogue master. */
+static volatile unsigned char mixer_level[8]={100,100,100,100,100,100,100,100};
+static volatile unsigned mixer_return=100;
+static float mixer_return_gain=1;
+static float mixer_ramp(float value,unsigned percent){
+    float goal=percent*.01f,delta=goal-value;
+    return delta<.0001f && delta>-.0001f?goal:value+.5f*delta;
+}
 static void cb_trigger_take(unsigned pitch){cb_take_pitch=pitch;cb_take_play=1;}
 #define CB_MARK_MAX 16383u
 static volatile unsigned cb_trim_in,cb_trim_out=CB_MARK_MAX,cb_loop_in,cb_loop_out=CB_MARK_MAX;
@@ -34,6 +43,8 @@ static float cb_delayed(float frames) {
     return cb_delay[at & 511u] * (1-f) + cb_delay[(at+1u) & 511u] * f;
 }
 void app_render(int32_t *lr, uint32_t n, uint32_t master_q12) {
+    for(unsigned ch=1;ch<8;ch++)mixer_gain[ch]=mixer_ramp(mixer_gain[ch],mixer_level[ch]);
+    mixer_return_gain=mixer_ramp(mixer_return_gain,mixer_return);
     static unsigned held, dmode, record_div;
     static float phase[75], level[75], position, boundary, stride, lfo, filtered, smooth_scan;
     static unsigned player, preview_event;
@@ -105,7 +116,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12) {
             float goal=target[voice];
             level[k]+=(goal-level[k])*(goal ? .004f : .0015f);
             float ph=phase[k];
-            mono+=wts_wave(ph,table,wts_hit_scan[0][k])*level[k]*(.14f/128.0f);
+            mono+=wts_wave(ph,table,wts_hit_scan[0][k])*level[k]*(.14f/128.0f)*mixer_gain[1];
             ph+=cb_inc[pitch]; phase[k]=ph>=128.0f ? ph-128.0f : ph;
         }
         if (player && position<boundary) {
@@ -144,7 +155,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12) {
             edit_pos+=edit_rate;
             if(edit_pos>=high){float extra=edit_pos-high;edit_pos=low+(extra<high-low?extra:0);}
         }
-        float gain=master_q12*(8200000.0f/4096.0f);
+        float gain=mixer_return_gain*master_q12*(8200000.0f/4096.0f);
         lr[2*i]=(int32_t)((left>1?1:left< -1?-1:left)*gain);
         lr[2*i+1]=(int32_t)((right>1?1:right< -1?-1:right)*gain);
     }

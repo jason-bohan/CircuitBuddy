@@ -172,6 +172,9 @@ class NativeGrid(unittest.TestCase):
             self.assertEqual(pad(26),(8,16,24))
             return
         if synth=="slots":
+            before=len(notices)
+            call(event,2,14,1);call(event,2,14,0)
+            self.assertEqual(notices[before:],[0x015faf])  # one mixer gesture, no transport or save
             call(init);call(event,2,8,1);call(event,2,8,0)
             for slot in range(2,8):
                 call(event,2,slot,1);call(frame,slot)
