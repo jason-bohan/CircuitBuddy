@@ -26,6 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
+| Formant preset artwork | 🚧 Pacdot (2026-12-13 18:51). Branch task/pacdot-formant-preset-art; `firmware/formant-panel.h`, Formant preview/asset generator and targeted tests only. No MIDI, audio, bridge, or device install. |
 | Design playground | ✅ Pacdot (2026-12-13). [Screen gallery and playable demos](design/playground/index.html) brings together FM-1, Rhythm, second screen, and visual conventions. Serve the repository root to explore it. No audio routing or hardware changed. |
 | FM-1 panel LED hookup and installable build | ✅ Pacdot (2026-12-13). Firmware uses the tested LED rules for physical keys, active controls, local/bridge recording, and confirmed MIDI Start/Continue/Stop. Companion blink remains an Arrhythmia host task. Physical checks are owner bench. |
 | FM-1 full panel LED rules | ✅ Pacdot (2026-12-13). [LED output](firmware/panel-leds.h) and native tests cover active mode buttons, held keys, confirmed green Play, and dim armed / bright recording Rec. Not wired into a build yet. Next: coordinate an `app_frame` hook and feed authoritative bridge transport; keep Rhythm's separate Arrhythmia host fix open. |
