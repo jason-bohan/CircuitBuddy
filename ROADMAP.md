@@ -26,7 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
-| Play lights on FM-1 and Rhythm | 🚧 Pacdot (2026-12-13 18:35). Branch task/pacdot-transport-led-bench. Reproduce and document in `docs/BENCH_TRANSPORT_LEDS.md` and this row only; no edits to the claimed app or Rhythm module. |
+| Play lights on FM-1 and Rhythm | ✅ Pacdot (2026-12-13), diagnosis only. [Transport LED bench](docs/BENCH_TRANSPORT_LEDS.md) reproduces the missing FM-1 LED output and defines steady-on / dark-on-stop on both devices. Firmware, bridge, and Rhythm module fixes remain open; coordinate active claims first. |
 | Organ second-screen handoff | ✅ Pacdot (2026-12-13). [Organ display](docs/ORGAN_SECOND_SCREEN.md) adds matching drawbars and Rotor on browser and iPhone, with simulator and legacy fallback tests. Supersedes Claude’s earlier Organ second-screen claim below. Device verification remains bench; other claims unchanged. |
 | Display feedback under transfer load | ✅ Pacdot (2026-12-13). [Replay and baseline](docs/DISPLAY_FEEDBACK.md) show Trim and Scan waiting behind bulk data in the simulator. Prioritization and actual phone redraw timing remain open. |
 | FM-1 full-panel Visualizer preview | ✅ Pacdot (2026-12-13). [240 × 240 beat view](design/extended-pin/README.md) keeps the Extended pin independent and returns to the exact Kick trim value. Firmware and device redraw profiling remain open. |
