@@ -24,6 +24,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
+| Product 6: bridge recovery on a partial Rhythm disconnect | ✅ Pacdot (2026-12-13). [Simulated Web MIDI](tests/bridge-reconnect.mjs): losing only the Rhythm output releases held synth pads, blocks further input until both ports return, and ignores a stale port open after reconnect. Physical USB remains bench. |
 | M5: recover a complete desktop archive revision | ✅ Pacdot (2026-12-13). [Host regression](tests/test_project_store.py): missing audio in the newest revision recovers the older song and its WAV together for the same Rhythm identity. An interrupted re-save preserves that copy; it never mixes different projects. Physical card-pull remains bench. |
 | M2: crop duration and disconnect safeguards (simulator) | ✅ Pacdot (2026-12-13). [Regression](tests/kit-waveform-follow.mjs) verifies exactly 30 seconds is accepted, 30 seconds plus one frame never writes, and disconnect after WAV verification leaves both pads unchanged with no replay on reconnect. The FM-1 gets a short outcome; the bridge keeps the filename. Physical save/restart remains bench. |
 | M2: save the auditioned crop to the intended pad | ✅ Codex (2026-12-13). The bridge crops the acknowledged source WAV and checks the project and pad again when a queued write starts. Simulated MIDI covers stale edits, same-pack project switches, saved audio and late assignments. Physical pad recall after restart is [bench C–E](docs/BENCH_M1.md). |
