@@ -27,6 +27,8 @@ export class HeldSteps {
   clear(){this.steps=[];}
 }
 export class JacquardTake {
+  #undoCandidate;
+  #undoCheckpoint;
   constructor(onChange=()=>{}, onMidi=()=>{}, lengthMode=()=>"grow"){
     this.lengthMode=lengthMode;
     this.phrase=blankPhrase();this.state="idle";this.mode="overdub";
@@ -38,6 +40,8 @@ export class JacquardTake {
   }
   start(firstInput=false){
     if(this.state!=="armed" && this.state!=="input")return;
+    // Take one in-memory checkpoint, not a snapshot on every MIDI tick.
+    this.#undoCandidate={phrase:this.phrase,before:JSON.stringify(this.phrase),owned:this.owned,origin:this.origin||0};
     if(firstInput)this.loopTails.clear();
     const elapsed=Math.max(0,this.tick)-(this.origin||0);
     const loop=this.phrase.bars*96;
@@ -155,7 +159,28 @@ export class JacquardTake {
     if(!this.touchedCC.has(cc))this.touchedCC.set(cc,new Set());
     this.touchedCC.get(cc).add(tick);
     (this.phrase.automation[tick]??={})[cc]=v;this.onChange();}
-  finish(){const recorded=this.state==="record";this.release();this.state="idle";this.recordedNotes=undefined;this.silence();this.onChange();return recorded;}
+  finish(){
+    const recorded=this.state==="record";
+    this.release();this.state="idle";this.recordedNotes=undefined;
+    const candidate=this.#undoCandidate;this.#undoCandidate=undefined;
+    if(recorded && candidate?.phrase===this.phrase){
+      const after=JSON.stringify(this.phrase);
+      if(candidate.before!==after)this.#undoCheckpoint={...candidate,after};
+    }
+    this.silence();this.onChange();return recorded;
+  }
+  undoLastTake(){
+    if(this.running || this.state!=="idle" || !this.#undoCheckpoint)return false;
+    const previous=this.#undoCheckpoint;this.#undoCheckpoint=undefined;
+    // A loaded project swaps the phrase. A later pad edit changes its contents.
+    // Neither is part of the recording pass, so never roll either one back.
+    if(previous.phrase!==this.phrase || previous.after!==JSON.stringify(this.phrase))return false;
+    this.silence();
+    this.phrase=JSON.parse(previous.before);this.owned=previous.owned;this.origin=previous.origin;
+    const loop=this.phrase.bars*96,elapsed=Math.max(0,this.tick)-this.origin;
+    this.position=((elapsed%loop)+loop)%loop;
+    this.onChange();return true;
+  }
   frame(bar=Math.floor(this.position/96)){
     const start=bar*96;
     const pairs=Array(32).fill(0);let carry=0,carryTicks=0;
