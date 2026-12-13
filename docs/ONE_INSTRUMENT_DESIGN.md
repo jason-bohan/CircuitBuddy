@@ -2,13 +2,21 @@
 
 **Roadmap proposals, not shipped features.** The FM-1 screen is the instrument's primary screen. The Rhythm is the performance surface for pads and the final audio path, not a second project to manage. Present one song, one transport, and one save outcome. Keep the optional browser or phone display useful without giving it control of the song.
 
-## 1. Make Extended a monitor you can leave pinned
+## 1. Give Extended and the FM-1 independent jobs
 
-Keep **Mirror** as an exact view of the FM-1. In **Extended**, start with a larger version of the current logical page, then offer **Follow Selection** or **Pin**. The first pin worth building is a whole-bar piano roll with the playhead: leave it up while the FM-1 trims a drum or edits an engine. A meter/rack overview and a larger waveform can follow, using existing [logical display data](SECOND_SCREEN.md) rather than another editor.
+**Mirror** remains an exact copy of the FM-1. **Extended** is a separate workspace for information that benefits from more room, not a larger copy of whatever page is open on the FM-1. The first view should be a landscape piano roll with pitch labels, individual gates, and a clear playhead. Then add a waveform with a whole-file overview and a zoomed region, and a rack overview with track, mute, and transport state. Where possible, use the existing [logical display data](SECOND_SCREEN.md); verify that a pinned track can keep receiving current data independently before promising live pinning. Follow Selection is optional, not the definition of Extended.
 
-- A pin is viewer-local and read-only. Turning a knob on the FM-1 or selecting a Rhythm track must not move it; touching the monitor must not change the instrument. Identify the pinned track by name or slot, not color alone.
+| Use | FM-1 | Extended display |
+| --- | --- | --- |
+| Edit a sound while watching the song | Kick Trim or the focused engine controls | Bass piano roll stays pinned while the FM-1 focus changes |
+| Play without the editor on the panel | Optional **Visualizer**, full-screen | Keep the piano roll, waveform, or overview visible and independent |
+| Play without an external display | Normal instrument pages, or Visualizer until you exit | None required |
+
+**Visualizer is a local screen choice, not a transport mode.** Make it opt-in while using Extended, with a single clear action back to the last instrument page. The first sketch should be a beat/bar-driven animation that can run from existing timing state. Add audio-reactive motion only after measuring redraw cost and confirming the source; the FM-1's own signal is not the Rhythm's wet master. Keep important warnings visible and keep the pads, transport, and audio running. Disconnecting the monitor must not change the local page or force a restart.
+
+- A pin is viewer-local and read-only in the first version. Turning a knob on the FM-1 or selecting another Rhythm track must not move it; selecting a view on the monitor must not change the instrument. Identify the pinned track by name or slot, not color alone.
 - If the connection is lost, visibly mark the monitor stale; don't animate an old transport. On reconnect, request a fresh snapshot. If a pinned track no longer exists in the current song, show that instead of silently pinning a different track.
-- **First prototype:** browser viewer and simulated MIDI, not a new hardware build. **Pass:** pin Bass while the FM-1 edits a kick, close and reopen the viewer during playback, and verify that transport, the edit target, and the sound never depend on the monitor. Keep the [native iPhone work](SECOND_SCREEN.md) separate until the behavior is settled.
+- **First prototype:** an independent browser view driven by simulated MIDI; prototype the local Visualizer in the panel simulator once the FM-1 UI files are available. **Pass:** pin Bass while the FM-1 edits a kick, enter and exit Visualizer without moving the pinned roll, then disconnect and reopen the monitor while playing. The audio, edit target, and transport stay unchanged, and one action returns to Kick Trim. Measure FM-1 redraw budget on the owner bench before shipping. Keep the [native iPhone work](SECOND_SCREEN.md) separate until the behavior is settled.
 
 ## 2. Cue a section without juggling two sequencers
 
