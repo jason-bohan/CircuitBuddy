@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Formant · FM-1 panel preview</title>
+<style>
+:root{color-scheme:dark;font:16px "Segoe UI",sans-serif;background:#10151a;color:#edf3f6}
+*{box-sizing:border-box}
+body{margin:0;min-height:100svh;display:grid;place-items:center;padding:24px}
+main{width:min(100%,480px)}
+h1{font-size:1.1rem;font-weight:550;margin:0 0 1rem}
+canvas{display:block;background:black;width:100%;height:auto;image-rendering:pixelated}
+fieldset{border:0;padding:0;margin:1.25rem 0;display:grid;gap:.7rem}
+label{display:grid;grid-template-columns:6.5rem 1fr;align-items:center;gap:.75rem}
+select,input{width:100%;min-width:0;font:inherit;accent-color:#86e3c1}
+#attack{accent-color:#d4b7fa}
+select{padding:.4rem;background:#202930;color:inherit;border:1px solid #53626a;border-radius:3px}
+:focus-visible{outline:2px solid #86e3c1;outline-offset:3px}
+</style></head>
+<body><main><h1>Formant · FM-1 panel preview</h1>
+<canvas id="lcd" width="240" height="240" aria-label="240 by 240 Formant screen"></canvas>
+<fieldset disabled id="controls"><legend hidden>Preview controls</legend>
+<label>Preset <select id="preset"></select></label>
+<label>K1 · Vowel <input id="morph" type="range" min="0" max="127" value="0"></label>
+<label>K2 · Attack <input id="attack" type="range" min="0" max="127" value="64"></label></fieldset>
+<p id="message" role="status"></p></main>
+<script type="module">
+const get=id=>document.getElementById(id);
+const context=get("lcd").getContext("2d");
+const base="formant-preview-assets/";
+async function image(name){
+  const bitmap=new Image();bitmap.src=base+name+".png";await bitmap.decode();return bitmap;
+}
+try {
+  const response=await fetch(base+"presets.json");
+  if(!response.ok)throw Error();
+  for(const [index,name] of (await response.json()).entries())get("preset").add(new Option(name,index));
+  const [screen,title,stage,vowel,attack]=await Promise.all(["screen","title","stage","vowel","attack"].map(image));
+  function tile(atlas,value,x,y,w,h){
+    context.drawImage(atlas,(value%16)*w,Math.floor(value/16)*h,w,h,x,y,w,h);
+  }
+  function draw(){
+    const preset=+get("preset").value,morph=+get("morph").value,a=+get("attack").value;
+    context.drawImage(screen,0,0);tile(title,preset,0,19,240,31);tile(stage,morph,8,50,224,102);
+    tile(vowel,morph,8,156,112,45);tile(attack,a,120,156,120,45);
+    get("lcd").setAttribute("aria-label",get("preset").selectedOptions[0].text+", vowel "+morph+", attack "+a);
+  }
+  get("controls").disabled=false;
+  get("controls").addEventListener("input",draw);draw();
+}catch{get("message").textContent="The simulator frames could not be loaded. Reload the preview to retry.";}
+</script></body></html>
