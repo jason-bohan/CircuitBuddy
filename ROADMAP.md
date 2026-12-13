@@ -26,6 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
+| Organ instrument Edit and FX in the playable lab | 🚧 Pacdot (2026-12-13 11:58). Branch `task/organ-edit-fx`. `web/index.html`, `web/lab.js`, `web/organ-panel.css`, new `web/organ-panel.js`, `web/chorus.js` (share UI modulation constants), new `tests/organ-panel.mjs`, and `docs/ORGAN_ENGINE.md`. Pattern Lab only, no second-screen or firmware overlap. |
 | Organ Pattern Lab cabinet and playback cues | ✅ Pacdot (2026-12-13). [Browser cabinet](docs/ORGAN_ENGINE.md#sound-and-controls) animates drawbars and rotor, respects reduced motion, and distinguishes drums-only playback from a recorded take. Verified in Chromium and against native DSP; no firmware changed. |
 | M5: One-card save owner rehearsal | 🚧 OpenCode (2026-12-13 11:48), coordinated by Pacdot. Branch `task/opencode-one-card-bench`. New `docs/BENCH_ONE_CARD_SAVE.md` only: safe disposable-project checklist and software-versus-owner verification. No changes to archive or firmware. |
 | Product 7: Extended Pin interaction prototype | ✅ Pacdot (2026-12-13). [Browser design lab](design/extended-pin/README.md) demonstrates a pinned landscape roll, independent FM-1 editing or Visualizer, and a frozen offline monitor while local playback continues. Simulated data only; live track subscription and firmware remain separate. |
