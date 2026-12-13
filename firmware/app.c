@@ -183,7 +183,7 @@ int app_sysex(const uint8_t *p,uint32_t n){
     /* The device SDK assembles computer USB SysEx before it calls the app. */
     if(n==4 && p[0]==125 && p[1]==70 && p[2]==83 && p[3]==2){phone_subscribe_usb();return 1;}
     if(n<4 || p[0]!=0x7d || p[1]!=0x43 || p[2]!=0x42)return 0;
-    if(p[3]==107){if(n==5 && p[4]==1)mixer_toggle();return 1;}
+    if(p[3]==107){mixer_message(p,n);return 1;}
     if(p[3]==104)return formant_message(p,n);
     if(p[3]==102){
         if(n!=5 || p[4]>3)return 1;

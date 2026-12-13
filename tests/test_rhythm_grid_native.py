@@ -32,6 +32,9 @@ class NativeGrid(unittest.TestCase):
     def test_all_slot_selectors_and_seventh_drum(self):
         self.exercise("slots")
 
+    def test_live_slot_colours(self):
+        self.exercise("slot colours")
+
     def test_layout_editor(self):
         self.exercise("layout")
     def test_synth_slot_keyboard_and_drawn_notes(self):
@@ -118,6 +121,27 @@ class NativeGrid(unittest.TestCase):
             table=cpu.mem_read(0x100,96);leds=cpu.mem_read(0x8000,224)
             return tuple(leds[table[3*p+k]] for k in range(3))
 
+        if synth=="slot colours":
+            call(init)
+            call(event,2,8,1);call(event,2,8,0)
+            call(event,2,3,1);call(event,2,3,0)
+            call(event,1,24,448)  # keep sounding while recolouring its slot
+            call(event,2,14,1);call(frame,1)
+            self.assertEqual(pad(3),(164,92,224))
+            notices.clear()
+            call(event,2,3,1);call(event,2,3,0);call(frame,2)
+            self.assertEqual(pad(3),(104,216,132))
+            self.assertEqual(pad(2),(64,112,232))
+            self.assertEqual(pad(24),(220,225,235))
+            call(event,2,14,0)
+            self.assertEqual(notices,[0x1c5eaf])  # no mixer toggle, note-off or slot switch
+            call(event,1,24,0);call(frame,3)
+            self.assertEqual(pad(24),(104,216,132))
+            notices.clear()  # a bridge joining late gets all eight assignments
+            for tick in range(128,256,16):call(frame,tick)
+            self.assertEqual([v>>16 for v in notices if v&65535==0x5eaf],
+                             [0,9,18,28,36,45,54,63])
+            return
         if synth=="piano":
             # docs/SYNTH_PADS.md: slots 3-8 show a two-octave keyboard in Sample view.
             call(init);call(event,2,8,1);call(event,2,8,0)
@@ -373,7 +397,7 @@ class NativeGrid(unittest.TestCase):
         tap(8)  # drum pads cannot steal synth focus
         call(clock,2,48,100)
         call(frame,1)
-        self.assertEqual(notices,[0x0977af,0xa5|(36<<8)|(96<<16),0xa5|(36<<8)])
+        self.assertEqual([v for v in notices if v&65535!=0x5eaf],[0x0977af,0xa5|(36<<8)|(96<<16),0xa5|(36<<8)])
         self.assertEqual(cpu.mem_read(0x8000+32,1),bytes([210]))
         call(event,2,0,1)
         call(frame,1)

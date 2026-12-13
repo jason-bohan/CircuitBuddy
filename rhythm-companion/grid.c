@@ -5,6 +5,7 @@
 #endif
 #define MC_NOTE_REC (t==6u ? 0u : 1u) /* Keep live drum 7 out of the legacy synth lane. */
 #include <module_common.h>
+#include "../firmware/slot-colours.h"
 MC_CAPABILITY(3, 0x3f4);
 /* Mutable musical parameters in the standard CRM2 image. The bridge uses the
  * SDK module loader and verifies the image checksum before restarting it. */
@@ -32,7 +33,7 @@ struct grid {
     struct press held[32];
     uint8_t voices[8], bank, page, edit, exit_requested;
     uint8_t op, sequence, ready, pattern[8], start[8], end[8];
-    uint8_t head, count, delay, error, dirty, syncing_edit;
+    uint8_t head, count, delay, error, dirty, syncing_edit, mixer_button;
     uint32_t generation;
     struct change queue[16];
     uint32_t bar_steps;
@@ -52,6 +53,7 @@ struct grid {
     uint32_t drawn[2]; /* synth slots 3-8, Note view: notes drawn here, one bit per pad, per page */
     uint8_t chord[16][3], chord_gate[16][3];
     uint8_t roll_pin, pending_kit, pending_velocity, kit_bars_sent;
+    uint32_t slot_inks; /* One palette index per nibble. */
 };
 _Static_assert(sizeof(struct grid) <= 0x3d0 - MC_RAM, "module RAM budget");
 #define GRID ((struct grid *)MC_RAM)
@@ -78,14 +80,10 @@ void init(uint8_t *leds) {
     volatile uint8_t *pages = GRID->page_led;
     pages[0]=45; pages[1]=32; pages[2]=111; pages[3]=98;
     pages[4]=167; pages[5]=154; pages[6]=210; pages[7]=213;
-    set_colour(0,32,200,160);
-    set_colour(1,224,72,104);
-    set_colour(2,64,112,232);
-    set_colour(3,164,92,224);
-    set_colour(4,104,216,132);
-    set_colour(5,224,108,182);
-    set_colour(6,60,182,232);
-    set_colour(7,180,160,220);
+#define INIT_INK(i,r,g,b) set_colour(i,r,g,b);
+    BUDDY_SLOT_PALETTE(INIT_INK)
+#undef INIT_INK
+    GRID->slot_inks=0x76543210u;
     GRID->edit = 1;
     GRID->follow=1;
     GRID->pulse=255;
@@ -431,6 +429,10 @@ static unsigned slow_pulse(unsigned frame){
     unsigned x=phase<=94?phase:188-phase;
     return 50+(x*x*(282-2*x)*150)/(94u*94u*94u);
 }
+static unsigned slot_ink(unsigned slot){return (GRID->slot_inks>>(4*slot))&7u;}
+static void send_slot_colour(unsigned slot){
+    midi(0x5eafu|((slot*8u+slot_ink(slot))<<16));
+}
 uint32_t frame(uint8_t *leds, uint32_t frame_no) {
     unsigned native=mc_abi()>=4;
     if (native) service_pattern();
@@ -440,6 +442,8 @@ uint32_t frame(uint8_t *leds, uint32_t frame_no) {
         if((bars!=GRID->kit_bars_sent || !(frame_no&255)) && midi(0x6eafu|(bars<<16)))GRID->kit_bars_sent=bars;
     }
     send_row_notice();layout_messages();
+    /* Refresh one slot at a time so a late bridge or dropped event recovers. */
+    if(!(frame_no&15))send_slot_colour((frame_no>>4)&7);
     if(GRID->kit_mask!=GRID->kit_sent && midi(0x72afu|((GRID->kit_mask&127u)<<16)) && midi(0x71afu|((GRID->kit_mask>>7)<<16)))GRID->kit_sent=GRID->kit_mask;
     if(GRID->kit_notice && midi(0x74afu | ((unsigned)GRID->kit_notice<<16)))GRID->kit_notice=0;
     if(GRID->record_notice && midi(0x76afu | ((unsigned)GRID->record_notice<<16)))GRID->record_notice=0;
@@ -471,7 +475,7 @@ uint32_t frame(uint8_t *leds, uint32_t frame_no) {
                 else mc_rgb(GRID->pad_led,leds,p,cursor?64:8,cursor?78:16,cursor?96:24);
             }else{
                 /* Keyboard in the slot's colour: white keys dim, black keys dimmer, every C bright (the OXI's root). */
-                int k=piano_key(p);const uint8_t *rgb=GRID->colour[GRID->engine_slot];
+                int k=piano_key(p);const uint8_t *rgb=GRID->colour[slot_ink(GRID->engine_slot)];
                 unsigned shift=k<0?8:k%12==0?0:p/8&1?2:3;
                 if(held->piano)mc_rgb(GRID->pad_led,leds,p,220,225,235);
                 else mc_rgb(GRID->pad_led,leds,p,rgb[0]>>shift,rgb[1]>>shift,rgb[2]>>shift);
@@ -552,6 +556,12 @@ uint32_t frame(uint8_t *leds, uint32_t frame_no) {
         leds[23]=60;leds[8]=150;leds[9]=160;
         for(unsigned i=0;i<8;i++)leds[GRID->page_led[i]]=i==(GRID->custom_pick?GRID->layout_sound:GRID->shape)?210:22;
     }
+    /* While choosing colours the top row lines up with the eight slot buttons. */
+    if(GRID->mixer_button)for(unsigned i=0;i<8;i++){
+        const uint8_t *rgb=GRID->colour[slot_ink(i)];
+        if(!GRID->held[i].active && !GRID->held[i].piano)
+            mc_rgb(GRID->pad_led,leds,i,rgb[0],rgb[1],rgb[2]);
+    }
     leds[42]=GRID->edit ? 12 : 160; /* Sample */
     leds[35]=GRID->edit ? 160 : 12; /* Note */
     leds[52]=GRID->bank ? 160 : 12;
@@ -568,7 +578,21 @@ static void synth_edit(unsigned step,unsigned action,unsigned value){
 
 void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
     (void)leds;
-    if(kind==2 && index==BUTTON_MIXER){if(value)midi(0x015faf);return;}
+    if(kind==2 && index==BUTTON_MIXER){
+        if(value){if(!GRID->mixer_button)GRID->mixer_button=1;}
+        else{
+            if(GRID->mixer_button==1)midi(0x015faf);
+            GRID->mixer_button=0;
+        }
+        return;
+    }
+    if(kind==2 && value && index<8 && GRID->mixer_button){
+        GRID->mixer_button=2;
+        unsigned shift=4*index, ink=(slot_ink(index)+1)&7u;
+        GRID->slot_inks=(GRID->slot_inks&~(7u<<shift))|(ink<<shift);
+        send_slot_colour(index);
+        return;
+    }
     if(kind==2 && index==BUTTON_SAMPLE)GRID->sample_down=value!=0;
     if(GRID->engine_held){
         unsigned slot=GRID->engine_held-1;

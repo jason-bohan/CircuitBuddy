@@ -1,4 +1,8 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+#include "slot-colours.h"
+#define MIXER_RGB(i,r,g,b) RGB(r,g,b),
+static const uint16_t mixer_palette[8]={BUDDY_SLOT_PALETTE(MIXER_RGB)};
+#undef MIXER_RGB
 static void panel_master_mixer(void){
     static const char *const engine[]={"Empty","Drum kit","WTS","Resample","Bass","Chord","FM","Organ","Formant"};
     static unsigned previous_strip[8],previous_return;
@@ -12,10 +16,10 @@ static void panel_master_mixer(void){
     }
     for(unsigned i=0;i<8;i++){
         unsigned type=cb_rack[3*i],active=i==mixer_selected;
-        unsigned stamp=(type<<8)|(active<<7)|mixer_level[i];
+        unsigned stamp=(mixer_ink[i]<<16)|(type<<8)|(active<<7)|mixer_level[i];
         if(!full && previous_strip[i]==stamp)continue;
         previous_strip[i]=stamp;
-        uint16_t color=mixer_fader(i)?P_SKY:type?P_MINT:P_DIM;
+        uint16_t color=mixer_palette[mixer_ink[i]];
         char number[8],value[12];
         panel_value(number,"",i+1,"");
         cv_begin(109,28,active?panel_mix(P_STAGE,color,12):P_STAGE);

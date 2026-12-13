@@ -1,9 +1,40 @@
+import subprocess
+import tempfile
 import unittest
+from pathlib import Path
+
+from PIL import Image
+from test_fm1_mvp import HOST
 
 from test_chord_engine import run, sysex
 
 
 class MasterMixer(unittest.TestCase):
+    def test_strip_colour_changes_live_and_while_closed(self):
+        rack = sysex(87, *([2, 1, 1] * 8))
+        script = ["wait 100", rack, "tap GLO", "wait 100", "shot default.png",
+                  sysex(107, 2, 3, 4), "wait 100", "shot live.png",
+                  sysex(107, 2, 8, 4), sysex(107, 2, 3, 8), sysex(107, 2, 3),
+                  "wait 100", "shot invalid.png", "tap GLO", sysex(107, 2, 3, 1),
+                  "tap GLO", "wait 100", "shot reopened.png"]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "scene.txt"
+            path.write_text("\n".join(script))
+            result = subprocess.run([str(HOST), str(path), folder], cwd=folder,
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            def image(name):
+                with Image.open(Path(folder) / (name + ".png")) as shot:
+                    return shot.convert("RGB")
+            default, live = image("default"), image("live")
+            for shot, rgb in [(default, (164,92,224)), (live, (104,216,132)),
+                              (image("reopened"), (224,72,104))]:
+                pixel = shot.getpixel((16,49+3*31+20))
+                self.assertLessEqual(max(abs(a-b) for a,b in zip(pixel,rgb)), 7)
+            self.assertEqual(live.tobytes(), image("invalid").tobytes())
+            self.assertEqual(default.crop((0,49,240,142)).tobytes(),
+                             live.crop((0,49,240,142)).tobytes())
+
     def test_both_shortcuts_and_live_levels(self):
         rack = sysex(87, 1, 2, 1, 2, 4, 2, 0, 0, 0, 7, 2, 1,
                      0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 4, 1)

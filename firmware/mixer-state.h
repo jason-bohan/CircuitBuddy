@@ -3,6 +3,13 @@ static unsigned mixer_open,mixer_selected=1,mixer_dirty;
 static void mixer_toggle(void){
     mixer_open=!mixer_open;mixer_dirty=1;app_redraw();
 }
+static uint8_t mixer_ink[8]={0,1,2,3,4,5,6,7};
+static void mixer_message(const uint8_t *p,unsigned n){
+    if(n==5 && p[4]==1)mixer_toggle();
+    if(n==7 && p[4]==2 && p[5]<8 && p[6]<8 && mixer_ink[p[5]]!=p[6]){
+        mixer_ink[p[5]]=p[6];mixer_dirty=1;
+    }
+}
 static unsigned mixer_fader(unsigned ch){
     unsigned type=cb_rack[3*ch];
     return type>=2 && type<=7;
