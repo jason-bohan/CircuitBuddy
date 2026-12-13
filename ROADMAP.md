@@ -26,6 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
+| Parameter locks roadmap and sound scope | 🚧 Pacdot (2026-12-13 12:43), `task/pacdot-parameter-locks`. Files: `ROADMAP.md` and new `docs/PARAMETER_LOCKS.md` only. No changes to shared engine, archive, or firmware files. |
 | Take undo: sequencer core and simulator | ✅ Pacdot (2026-12-13). [Regression](tests/take-undo.mjs) restores one lane's notes, gates, length and automation after a fixed Overdub or growing Replace. Transport must be stopped; live UI and hardware behavior remain open. |
 | Next playable roadmap slices | ✅ Pacdot (2026-12-13). [Five open software tasks](#next-playable-slices) with first tests and separate live or bench prerequisites. |
 | M2: Resample save recovery in the musician manual | ✅ Pacdot (2026-12-13), with OpenCode wording. [User manual](docs/USER_MANUAL.md#select-an-instrument-or-open-its-grid) separates a stale offer, a verified WAV without assignment, and an unconfirmed write. |
