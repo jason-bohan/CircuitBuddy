@@ -26,7 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
-| M2: Keep resample saves in the session that offered them | 🚧 Pacdot (2026-12-13 12:10). Branch `task/resample-save-session`. `web/fm1-bridge.js`, `web/rhythm-kit.js`, `web/rhythm-samples.html`, `tests/bridge-reconnect.mjs`, `tests/kit-waveform-follow.mjs`. Test stale offers and saves queued across reconnects; no file protocol or firmware changes. |
+| M2: Keep resample saves in the session that offered them | ✅ Pacdot (2026-12-13). [Simulated MIDI](tests/bridge-reconnect.mjs) keeps superseded or disconnected offers out of the SD queue; [pad integration](tests/kit-waveform-follow.mjs) skips assignment if a newer take arrives after a verified write. Physical saving remains bench. |
 | Organ instrument Edit and FX in the playable lab | ✅ Pacdot (2026-12-13). [Organ lab](docs/ORGAN_ENGINE.md#sound-and-controls) uses separate Edit and FX views with live note markers and the same shared chorus. Chromium checked transport, saved controls, both launch URLs and reduced motion. No firmware changes. |
 | Organ Pattern Lab cabinet and playback cues | ✅ Pacdot (2026-12-13). [Browser cabinet](docs/ORGAN_ENGINE.md#sound-and-controls) animates drawbars and rotor, respects reduced motion, and distinguishes drums-only playback from a recorded take. Verified in Chromium and against native DSP; no firmware changed. |
 | M5: One-card save owner rehearsal | 🚧 OpenCode (2026-12-13 11:48), coordinated by Pacdot. Branch `task/opencode-one-card-bench`. New `docs/BENCH_ONE_CARD_SAVE.md` only: safe disposable-project checklist and software-versus-owner verification. No changes to archive or firmware. |

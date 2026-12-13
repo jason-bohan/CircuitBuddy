@@ -19,17 +19,19 @@ const wav=sourceWav(framesInFile);
 image.set(Buffer.from("RUSE"));
 image[0x28ced]=1;
 let projectReads=0,savedCrop,failWrite=false,disconnectAfterWrite=false,writeCalls=0;
-let currentWav=wav;
+let currentWav=wav,beforeFileStart,afterFileVerified;
 const controls=[];
 mock.module("../web/rhythm-sample.js",{exports:{
   rhythmDirectory:async()=>rows, rhythmProjects:async()=>[],
   fetchRhythmProject:async()=>{projectReads++;return image;},
   fetchRhythmSample:async()=>currentWav,wavePreview,cropRhythmWave,
-  saveRhythmTake:async(access,id,name,bytes)=>{
+  saveRhythmTake:async(access,id,name,bytes,current)=>{
+    await beforeFileStart?.(current);
     writeCalls++;
     if(failWrite)throw Error("Card full");
     savedCrop=bytes;
     if(disconnectAfterWrite)output.state="disconnected";
+    afterFileVerified?.();
     return {id:12,name:"12_"+name+".wav"};
   }
 }});
@@ -113,4 +115,25 @@ output.state="connected";
 await kit.follow(7,5,0);
 assert.deepEqual(controls,[]);
 assert.deepEqual(kit.sampleRefs().slice(0,2),[0,1]);
-console.log("Crop limit, write failure, and disconnect safeguards passed.");
+
+disconnectAfterWrite=false;
+await newSource(64);
+let currentSource=true;
+beforeFileStart=async stillCurrent=>{
+  assert.equal(stillCurrent(),true);
+  await Promise.resolve(); // The Rhythm file queue yields to a newer take.
+  currentSource=false;
+  if(!stillCurrent())throw Error("Source changed before write");
+};
+await assert.rejects(kit.printPhrase(7,1,"New take",async()=>currentWav,()=>currentSource),/Source changed before write/);
+assert.equal(writeCalls,0);
+assert.deepEqual(controls,[]);
+
+beforeFileStart=undefined;
+currentSource=true;
+afterFileVerified=()=>{currentSource=false;};
+const exported=await kit.printPhrase(7,1,"Take already written",async()=>currentWav,()=>currentSource);
+assert.equal(exported.assigned,false);
+assert.equal(writeCalls,1,"Do not undo or retry an already verified file");
+assert.deepEqual(controls,[],"A superseded source may not replace a pad");
+console.log("Crop limit, write failure, disconnect and stale print safeguards passed.");

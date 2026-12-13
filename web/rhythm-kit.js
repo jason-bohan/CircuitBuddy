@@ -251,11 +251,11 @@ export function rhythmKit(access,fm,report,onBinding=()=>{}){
       await writePad(id,dest,"Cut "+(slot+1)+" "+start+"-"+end,read,message);
     }catch(e){message(e.panelMessage??e.message);report(e.message);}
   }
-  async function writePad(id,dest,stem,readWave,message){
+  async function writePad(id,dest,stem,readWave,message,sourceCurrent=()=>true){
     if(saving)throw Error("Save already in progress");
     const session=binding,owner=extraKit,target=tracks[dest],priorSlot=sampleAt(dest),port=output();
     if(!port || !session || !target || id!==session.pack)throw Error("Follow the destination Rhythm project first");
-    const stillCurrent=()=>binding===session && owner===extraKit && tracks[dest]===target && sampleAt(dest)===priorSlot && output()===port;
+    const stillCurrent=()=>sourceCurrent() && binding===session && owner===extraKit && tracks[dest]===target && sampleAt(dest)===priorSlot && output()===port;
     saving=true;
     try{
       const wav=await readWave();
@@ -290,9 +290,9 @@ export function rhythmKit(access,fm,report,onBinding=()=>{}){
     if(!packet || !binding || !port || port!==polyPort || packet[5]!==binding.pack)return false;
     port.send(packet);return true;
   }
-  return {sourceWave,savePad,padOverview,printPhrase(id,dest,name,readWave){
+  return {sourceWave,savePad,padOverview,printPhrase(id,dest,name,readWave,sourceCurrent){
       if(extraKit)throw Error("Select the main drum kit to print onto a Rhythm track.");
-      return writePad(id,dest,name,readWave,()=>{});
+      return writePad(id,dest,name,readWave,()=>{},sourceCurrent);
     },selectSlotKit(refs,save){
       extraKit=refs?{refs,save}:null;mapActive=false;
     },usePrimaryPads(k,persist){

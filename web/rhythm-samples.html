@@ -143,7 +143,7 @@ async function offerTake(take){
     takePack.replaceChildren(...packs.map(row=>new Option(row.name,row.id)));
     if(packs.some(row=>row.id===take.pack))takePack.value=take.pack;
     status.textContent=packs.length?"Choose an SD pack and name for this take.":"No SD pack available.";
-  }catch(e){status.textContent=e.message;}
+  }catch(e){if(offered===take)status.textContent=e.message;}
 }
 takeForm.onsubmit=async e=>{
   e.preventDefault();const take=offered;
@@ -152,10 +152,11 @@ takeForm.onsubmit=async e=>{
   bridge.disabled=true;status.textContent="Saving take and checking the card…";
   try{
     const id=Number(takePack.value),name=document.querySelector("#takeName").value.trim();
-    if(takeTrack.value===""){const row=await take.save(id,name);status.textContent="Verified on SD · "+row.name;}
-    else{const dest=Number(takeTrack.value);const row=await kit.printPhrase(id,dest,name,take.readWave);status.textContent=printResult(row,dest);}
-    takeForm.hidden=true;offered=null;
-  }catch(e){status.textContent=e.message;}
+    let result;
+    if(takeTrack.value===""){const row=await take.save(id,name);result="Verified on SD · "+row.name;}
+    else{const dest=Number(takeTrack.value);const row=await kit.printPhrase(id,dest,name,take.readWave,take.isCurrent);result=printResult(row,dest);}
+    if(offered===take){status.textContent=result;takeForm.hidden=true;offered=null;}
+  }catch(e){if(offered===take)status.textContent=e.message;}
   finally{for(const field of takeForm.elements)field.disabled=false;bridge.disabled=false;}
 };
 function showScan(scan){

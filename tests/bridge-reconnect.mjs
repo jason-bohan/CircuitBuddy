@@ -1,13 +1,15 @@
 import assert from "node:assert/strict";
 import {mock} from "node:test";
 import * as clips from "../web/rhythm-sample.js";
+import * as takes from "../web/take-save.js";
 
 const project=new Uint8Array(0x29484);
 project.set(new TextEncoder().encode("RUSE"));
-let projectReads=0,readSample;
+let projectReads=0,readSample,readTake,writeTake,take;
+mock.module("../web/take-save.js",{exports:{...takes,readTake:(...args)=>readTake(...args)}});
 mock.module("../web/rhythm-sample.js",{exports:{...clips,rhythmDirectory:async()=>[],fetchRhythmProject:async()=>{
   projectReads++;return project;
-},fetchRhythmSample:()=>readSample()}});
+},fetchRhythmSample:()=>readSample(),saveRhythmTake:(...args)=>writeTake(...args)}});
 const {connectBridge}=await import("../web/fm1-bridge.js");
 const port=name=>Object.assign(new EventTarget(),{name,state:"connected",open:async()=>{}});
 const input=port("CircuitBuddy FM-1"),rhythmIn=port("Circuit Rhythm");
@@ -30,7 +32,7 @@ const drafts=new Map([["circuitbuddy.rhythm.followProject",JSON.stringify({pack:
 globalThis.localStorage={getItem:k=>drafts.get(k)??null,setItem:(k,v)=>drafts.set(k,v)};
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
 let kit;
-const close=await connectBridge(()=>{},undefined,undefined,value=>{kit=value;});
+const close=await connectBridge(()=>{},undefined,value=>{take=value;},value=>{kit=value;});
 try{
   await settle();
   assert.deepEqual(kit.binding(),{pack:7,project:5});
@@ -108,6 +110,56 @@ try{
   await settle();
   assert.deepEqual(overview(42),[33],"The interrupted request must not retry or complete");
   assert.deepEqual(overview(43),[33,35],"The fresh request must not wait for an old ACK timeout");
+
+  const offer=rev=>{emit(input,[...header,48,rev,0,1,0,0,7,247]);return take;};
+  let readsAfterOffer=0,writes=0;
+  readTake=async()=>{readsAfterOffer++;return wav;};
+  writeTake=async(access,pack,name,pcm,current)=>{
+    assert.equal(current?.(),true,"The file queue needs a source/session check");
+    writes++;return {id:9,name:name+".wav"};
+  };
+
+  const prior=offer(1);
+  change("disconnected");change("connected");
+  await assert.rejects(prior.save(7,"Stale"),/press SAVE/);
+  assert.equal(readsAfterOffer,0);
+  assert.equal(writes,0);
+
+  const superseded=offer(2),fresh=offer(3);
+  await assert.rejects(superseded.readWave(),/press SAVE/);
+  assert.equal((await fresh.save(7,"New")).name,"New.wav");
+  assert.equal(writes,1);
+  assert.ok(sent.some(d=>d[4]===51 && d[5]===3));
+
+  const inFlight=offer(4);
+  let finishRead;
+  readTake=()=>new Promise(resolve=>{finishRead=resolve;});
+  const reading=inFlight.save(7,"Old source");
+  change("disconnected");change("connected");
+  finishRead(wav);
+  await assert.rejects(reading,/press SAVE/);
+  assert.equal(writes,1,"An old PCM response must not start a write");
+
+  readTake=async()=>wav;
+  const queued=offer(5);
+  let releaseWrite,enteredQueue;
+  const entered=new Promise(resolve=>{enteredQueue=resolve;});
+  writeTake=async(access,pack,name,pcm,current)=>{
+    enteredQueue();
+    await new Promise(resolve=>{releaseWrite=resolve;});
+    if(!current?.())throw Error("Project or pad changed before save.");
+    writes++;return {id:10,name};
+  };
+  const waiting=queued.save(7,"Old destination");
+  await entered;
+  change("disconnected");change("connected");releaseWrite();
+  await assert.rejects(waiting,/changed before save/);
+  assert.equal(writes,1,"The queued save must recheck its session before opening a slot");
+
+  writeTake=async()=>{offer(7);return {id:11,name:"Completed.wav"};};
+  const writing=offer(6);
+  assert.equal((await writing.save(7,"Completed")).name,"Completed.wav");
+  assert.ok(!sent.some(d=>d[4]===51 && d[5]===6),"Do not acknowledge over a newer FM-1 offer");
 }finally{
   close();
 }
