@@ -7,6 +7,7 @@ import {setupHardwareMidi} from "./hardware-midi.js";
 import {AudioRig} from "./audio.js";
 import {drawDisplay,sectionColors} from "./display.js";
 import {menus} from "./menus.js";
+import {createArp,arpModes} from "./fm1-arp.js";
 const $=id=>document.getElementById(id),clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
 const names=["Kick","Snare","Hat","Perc","Bass","Clap","Tom","Ride"];
 const colours=["#ffa977","#80d3ff","#8ce5a6","#e1b2ff","#ff878c","#f1ce80","#a3b6ff","#82d9ce"];
@@ -68,6 +69,9 @@ function liveOff(id){
  }
  rig.release(id);
 }
+const panelArp=createArp({attack:liveOn,release:liveOff,tempo:()=>bpm()});
+let arpMode=0;
+function setArp(mode){arpMode=clamp(mode,0,3);releaseChord();panelArp.setMode(arpMode);pendingNotes.clear();render();}
 function captureHeld(){
  for(const [key,n] of liveOrgan)organLoop.attack(key,n.note,n.velocity,recordTick());
 }
@@ -84,7 +88,7 @@ function toggleOrganRec(){
 let chordHeld=false,chordRequest=0;
 function releaseChord(){
  chordRequest++;chordHeld=false;
- chordNotes.forEach(note=>liveOff("audition-"+note));
+ chordNotes.forEach(note=>panelArp.lift("audition-"+note));
  $("audition").textContent="Hold chord";$("audition").setAttribute("aria-pressed",false);$("audition").hidden=!menus[editPage];
  updateOrganPanel();
 }
@@ -93,7 +97,7 @@ $("audition").onclick=async()=>{
  const token=++chordRequest;chordHeld=true;
  $("audition").textContent="Release chord";$("audition").setAttribute("aria-pressed",true);
  updateOrganPanel();
- try{await enable();if(token===chordRequest)chordNotes.forEach(note=>liveOn("audition-"+note,note));}
+ try{await enable();if(token===chordRequest)chordNotes.forEach(note=>panelArp.press("audition-"+note,note));}
  catch{releaseChord();msg("Audio unavailable. Check browser permissions.");}
 };
 const defaultChorus={on:false,mode:0,tone:70};
@@ -197,7 +201,7 @@ function setLabEngine(index){
  const engine=index===organIndex?"Organ":"WTS";
  if(engine!==rig.engine){
    if(organArmed){organLoop.finish(recordTick());organArmed=false;}
-   liveOrgan.clear();releaseChord();pendingNotes.clear();
+   releaseChord();panelArp.clear();liveOrgan.clear();pendingNotes.clear();
    for(const key of rig.voices.keys())rig.release(key);
    rig.engine=engine;
  }
@@ -228,10 +232,29 @@ function chooseMenu(index){
 }
 function showMenu(){
  const menu=menus[editPage];
- $("menuInspector").hidden=!menu;
- $("stepInspector").style.display=menu?"none":"";
+ const special=["arp","trackfx","envelope"].includes(editPage);
  for(const key of Object.keys(menus))$(key).setAttribute("aria-pressed",editPage===key);
  $("stepPage").setAttribute("aria-pressed",editPage==="step");
+ $("menuInspector").hidden=!menu&&!special;
+ $("stepInspector").style.display=menu||special?"none":"";
+ $("fm1Controls").hidden=!special;
+ $("arpPage").setAttribute("aria-pressed",editPage==="arp");
+ $("trackFxPage").setAttribute("aria-pressed",editPage==="trackfx");
+ if(special){
+   const track=selectedTrack();
+   $("menuTitle").textContent=editPage==="arp"?"Arpeggiator":(editPage==="envelope"?"Envelope":"Track FX")+" · "+names[tracks[track].sound];
+   $("menuDetail").textContent=editPage==="arp"?"Hold FM-1 keys or a chord. Uses the pattern tempo; does not rewrite steps.":"These controls affect only track "+(track+1)+".";
+   $("menuRows").replaceChildren();displayedMenu="";
+   $("chorusControls").hidden=$("scanControl").hidden=true;
+   $("arpControl").hidden=editPage!=="arp";
+   $("slopeControl").hidden=editPage!=="envelope";
+   $("audition").hidden=editPage!=="arp"&&!chordHeld;
+   $("arpMode").value=arpMode;
+   document.querySelectorAll("[data-track-fx]").forEach(el=>el.hidden=editPage!=="trackfx");
+   for(const [id,i] of Object.entries(trackControls))$(id).value=tracks[track].macro[i];
+   return;
+ }
+
  if(!menu){displayedMenu="";$("audition").hidden=!chordHeld;return;}
  $("menuInspector").style.setProperty("--section-accent",sectionColors[editPage].accent);
  const index=choices[editPage];
@@ -253,6 +276,9 @@ function showMenu(){
  $("chorusMode").value=chorus.mode;$("chorusTone").value=chorus.tone;
  $("chorusOn").setAttribute("aria-pressed",chorus.on);$("chorusOn").textContent=chorus.on?"Bypass Juno chorus":"Enable Juno chorus";
 }
+const selectedTrack=()=>Math.floor(selected/stride);
+const trackControls={trackSlope:3,trackDrive:4,trackHigh:5,trackLow:6};
+function trackControl(i,v){tracks[selectedTrack()].macro[i]=clamp(v,0,127);dirty();render();}
 const index=i=>(Math.floor(tr/4)*4+(i>>3))*stride+page*8+i%8;
 function msg(s){$("status").textContent=s;}
 function dirty(){msg("Unsaved changes · Browser storage");}
@@ -265,12 +291,12 @@ function sendState(force=false){
     for(let col=0;col<100;col++){let lo=1,hi=-1;for(let i=Math.floor(col*data.length/100);i<Math.floor((col+1)*data.length/100);i++){lo=Math.min(lo,data[i]);hi=Math.max(hi,data[i]);}peaks.push([lo,hi]);}lastWaveTrack=tracks[track].sound;
   }
   const menuIndex=choices[editPage]??0;
-  const sKey=[track,selected,s.velocity,s.repeats,midi,clock!==null,editPage,menuIndex,scan,organArmed,organ.stops,heardSpeed??organ.speed,chorus.mode,chorus.tone,chorus.on,start,end,lastWaveTrack].join("/");
+  const sKey=[track,selected,s.velocity,s.repeats,midi,clock!==null,editPage,menuIndex,scan,organArmed,organ.stops,heardSpeed??organ.speed,chorus.mode,chorus.tone,chorus.on,start,end,lastWaveTrack,arpMode,m[3],m[4],m[5],m[6]].join("/");
   const rollVisible=!$("organRoll").hidden;
   const screenKey=rollVisible?sKey+"/roll/"+rollRenderId+"/"+organCursor:sKey;
   if(!force&&lastScreen===screenKey)return;lastScreen=screenKey;
   const state={app:"CircuitBuddy",type:"state",track:track+1,step:selected%stride+1,velocity:s.velocity,repeats:s.repeats,midi,playing:clock!==null,page:editPage,start,end,peaks,name:names[tracks[track].sound]};
-  state.menuIndex=menuIndex;
+  state.menuIndex=menuIndex;state.arpName=arpModes[arpMode];state.slots=m.slice();
   state.scan=scan;state.chorus=chorus;state.organ={...organ,speed:heardSpeed??organ.speed};state.organArmed=organArmed;
   if(rollVisible){state.organRoll=organLoop.snapshot();state.organCursor=organCursor;}
   drawDisplay($("enlargedDisplay"),state,menus[editPage]);
@@ -387,9 +413,9 @@ $("organStops").onchange=e=>updateOrgan({stops:Number(e.target.value)});
 $("recordOrgan").onclick=$("organRec").onclick=toggleOrganRec;
 $("organChord").onchange=e=>{
  const root=Number(e.target.value);
- if(chordHeld)chordNotes.forEach(note=>liveOff("audition-"+note));
+ if(chordHeld)chordNotes.forEach(note=>panelArp.lift("audition-"+note));
  chordNotes=[root,root+4,root+7];
- if(chordHeld && rig.organ)chordNotes.forEach(note=>liveOn("audition-"+note,note));
+ if(chordHeld && rig.organ)chordNotes.forEach(note=>panelArp.press("audition-"+note,note));
 };
 $("organRotor").oninput=e=>updateOrgan({speed:Number(e.target.value)});
 $("stepPage").onclick=()=>openPage("step");
@@ -397,7 +423,30 @@ $("openOrganRoll").onclick=showOrganRoll;
 $("closeOrganRoll").onclick=()=>{rollOpen=false;render();$("openOrganRoll").focus();};
 $("organRollPlay").onclick=$("organPlay").onclick=()=>togglePlay();
 $("organAudition").onclick=()=>$("audition").click();
-$("seqView").onclick=()=>{view="Steps";if(rig.engine==="Organ")showOrganRoll();else render();};
+function openSequencer(){view="Steps";if(rig.engine==="Organ")showOrganRoll();else openPage("step");}
+$("seqView").onclick=openSequencer;
+$("arpPage").onclick=()=>openPage("arp");
+$("trackFxPage").onclick=()=>openPage("trackfx");
+$("arpMode").onchange=e=>setArp(Number(e.target.value));
+for(const [id,i] of Object.entries(trackControls))$(id).oninput=e=>trackControl(i,Number(e.target.value));
+function openMixer(){
+ const mixer=$("panelMixer");
+ if(mixer.open){mixer.close();return;}
+ $("panelMaster").value=$("master").value;
+ const muteRows=$("mixerMuteRows");
+ muteRows.replaceChildren();
+ tracks.forEach((t,i)=>{
+   const m=el("button",muteRows,"",String(i+1)+" · "+names[t.sound]);
+   m.setAttribute("aria-label","Mute track "+(i+1)+" "+names[t.sound]);
+   m.setAttribute("aria-pressed",t.mute);
+   m.onclick=()=>{t.mute=!t.mute;m.setAttribute("aria-pressed",t.mute);dirty();render();};
+ });
+ mixer.show();
+}
+$("panelMaster").oninput=e=>{$("master").value=e.target.value;$("master").dispatchEvent(new Event("input"));};
+$("settingsScreen").onclick=()=>{$("panelSettings").close();$("openScreen").click();};
+$("settingsMidi").onclick=()=>{$("panelSettings").close();$("connectHardware").focus();};
+
 $("panelSave").onclick=()=>save();$("projects").onclick=()=>$("load").focus();
 $("tempoKey").onclick=()=>$("tempo").focus();$("pageSelect").onclick=()=>setPage((page+1)%8);
 $("patternsKey").onclick=()=>{view="Steps";render();};
@@ -406,7 +455,7 @@ $("velocityKey").onclick=()=>{openPage("step");$("velocity").focus();};
 $("shiftKey").onclick=()=>{const b=$("shiftKey");b.setAttribute("aria-pressed",b.getAttribute("aria-pressed")!=="true");render();};
 $("mixerKey").onclick=()=>{if($("shiftKey").getAttribute("aria-pressed")==="true"){
  $("shiftKey").setAttribute("aria-pressed",false);cancelAll();view="FX";render();
- }else $("mute").focus();};
+ }else openMixer();};
 $("fxView").disabled=true;
 $("clearKey").disabled=true;$("duplicateKey").disabled=true;
 for(const label of document.querySelectorAll(".global-knob")){
@@ -440,7 +489,7 @@ function schedule(){
 function stop(){
  organCursor=-1;sequencedOrgan.clear();
  if(organArmed)organLoop.finish(recordTick());
- organArmed=false;releaseChord();organLoop.ends.clear();rig.organ?.stopLoop();heardSpeed=null;rig.setOrgan(organ);
+ organArmed=false;releaseChord();panelArp.clear();pendingNotes.clear();organLoop.ends.clear();rig.organ?.stopLoop();heardSpeed=null;rig.setOrgan(organ);
  epoch++;clearInterval(clock);clock=null;for(const t of timers)clearTimeout(t);timers.clear();rig.stopDrums();cursor=-1;$("play").textContent="▶";$("play").setAttribute("aria-label","Play");render();}
 async function togglePlay(){
  if(clock!==null){stop();return;}const token=++epoch;
@@ -489,15 +538,26 @@ window.addEventListener("message",async e=>{
  if(e.origin!==location.origin||![pop,$("fm").contentWindow].includes(e.source)||e.data?.app!=="CircuitBuddy")return;
  const m=e.data,peer=e.source===pop?"pop":"dock",voice=peer+"-"+m.k;
  if(m.type==="ready"){sendState(true);return;}
- if(m.type==="button"&&m.b==="SEQ"&&rig.engine==="Organ"){showOrganRoll();return;}
- if(m.type==="button"&&["SEL","FX","SEQ"].includes(m.b)){openPage({SEL:"engines",FX:editPage==="effects"?"inserts":"effects",SEQ:"step"}[m.b]);return;}
+ if(m.type==="button"){
+   if(m.b==="SEQ"){openSequencer();return;}
+   if(m.b==="GLO"){if(m.held){if($("panelMixer").open)$("panelMixer").close();$("panelSettings").showModal();}else openMixer();return;}
+   if(["SEL","HOME","FX","ARP","ENV"].includes(m.b)){openPage({SEL:"engines",HOME:"engines",FX:"trackfx",ARP:"arp",ENV:"envelope"}[m.b]);return;}
+   if(m.b==="LFO"){if(rig.engine==="Organ"){openPage("engines");openOrganPage("edit");$("organRotor").focus();}else msg("No LFO control on this browser engine");return;}
+ }
+ if(m.type==="delta"&&["arp","trackfx","envelope"].includes(editPage)&&Number.isInteger(m.d)){
+   const slot={velocity:4,repeats:5,insert:6}[m.field];
+   if(editPage==="arp"&&m.field==="velocity")setArp(arpMode+m.d);
+   if(editPage==="envelope"&&m.field==="velocity")trackControl(3,tracks[selectedTrack()].macro[3]+m.d);
+   if(editPage==="trackfx"&&slot)trackControl(slot,tracks[selectedTrack()].macro[slot]+m.d);
+   return;
+ }
  if(m.type==="menuTurn"&&menus[editPage]&&Number.isInteger(m.d)){
    chooseMenu(clamp(choices[editPage]+m.d,0,menus[editPage].items.length-1));return;
  }
- if(m.type==="silence"){for(let k=0;k<27;k++){pendingNotes.delete(peer+"-"+k);liveOff(peer+"-"+k);}return;}
+ if(m.type==="silence"){for(let k=0;k<27;k++){pendingNotes.delete(peer+"-"+k);panelArp.lift(peer+"-"+k);}return;}
  if(m.type==="key"&&int(m.k,0,26)){
-   if(!m.on){pendingNotes.delete(voice);liveOff(voice);}
-   else if(int(m.note,0,127)){const token={};pendingNotes.set(voice,token);try{await enable();if(pendingNotes.get(voice)===token)liveOn(voice,m.note);}catch{msg("Press Play to enable browser audio");}}return;
+   if(!m.on){pendingNotes.delete(voice);panelArp.lift(voice);}
+   else if(int(m.note,0,127)){const token={};pendingNotes.set(voice,token);try{await enable();if(pendingNotes.get(voice)===token)panelArp.press(voice,m.note);}catch{msg("Press Play to enable browser audio");}}return;
  }
  if(m.type==="delta"&&editPage==="inserts"&&menus.inserts.items[choices.inserts][0]==="Juno chorus"&&Number.isInteger(m.d)){
    if(m.field==="velocity")updateChorus({mode:clamp(chorus.mode+m.d,0,2)});
