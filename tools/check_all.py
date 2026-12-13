@@ -81,7 +81,7 @@ def linux_suites():
                 rel = path.relative_to(ROOT)
                 if path.is_file() and not skip.intersection(rel.parts):
                     tar.add(path, arcname=rel.as_posix())
-    script = ("D=/tmp/cb_check_$(id -u) && rm -rf $D && mkdir -p $D && cd $D && tar xf - && "
+    script = ("D=$(mktemp -d /tmp/cb_check_XXXXXX) && trap 'rm -rf $D' EXIT && cd $D && tar xf - && "
               f"QUICK={'1' if QUICK else '0'} bash -c {sh_quote(LINUX_SCRIPT)}")
     print("\n=== copying sources into WSL", flush=True)
     proc = subprocess.run(["wsl.exe", "-e", "bash", "-c", script], input=pack.getvalue())
