@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* Include after the shared panel helpers. The stage illustrates morph position;
- * it is not audio metering. Only a changed band is blitted. */
+/* Include after the shared panel helpers. The stage is preset artwork, not
+ * an audio trace. The ruler still shows the actual morph value. */
 static const char *const formant_presets[] = {
     "Choir Ah","Choir Oo","Monk Om","Tenor Ee","Soprano Oh","Vowel Lead","Talk Bass","Yoi Sweep",
     "Whisper","Robot","Throat","Wah Pad","Kids Choir","Ghost","Vowel Pluck","Giant"
@@ -24,14 +24,49 @@ static void formant_section(int x,int y,int w,int h,uint16_t face,uint16_t light
     }
 }
 
-static void formant_stage(unsigned morph){
+/* Art direction, in preset order: silhouette anchor, accent, signature bits.
+ * Kept separate from the engine's patch and CC assignments. */
+static const uint8_t formant_art[16][3] = {
+    {0,0,90},{108,0,126},{92,2,60},{36,1,102},{84,1,129},{58,1,165},
+    {69,2,195},{126,1,153},{46,3,36},{75,2,170},{20,2,240},{100,1,231},
+    {54,0,219},{30,3,66},{42,2,24},{10,2,255}
+};
+/* Compact transparent sprite stencils: accent, highlight, ink, mouth.
+ * The renderer exports these stencils for the browser preview as well. */
+static const char formant_sprites[5][10][12] = {
+    { "...####....", "..######...", ".########..", ".#o###o##..", ".########..",
+      ".###M####..", "..######...", "...####....", "..++++++...", ".++++++++.." }, /* singer */
+    { ".....+.....", ".....#.....", "..#######..", ".+##o#o##+.", ".+#######+.",
+      ".+##M####+.", "..#######..", "....###....", "...+++++...", "..#######.." }, /* robot */
+    { "...####....", "..######...", ".########..", ".####o###..", ".########..",
+      "..####M#.++", "...#####...", "....###...+", "...#####...", "..#######.." }, /* whisper */
+    { "...#####...", "..#######..", ".#########.", ".##o###o##.", ".#########.",
+      ".####M####.", ".#########.", ".##.###.##.", ".#...#...#.", "..........." }, /* ghost */
+    { "..#######..", ".#########.", "###########", "#++#####++#", "##o#####o##",
+      "###########", "#####M#####", "###########", ".#########.", "..+++++++.." }  /* giant */
+};
+static void formant_icon(unsigned icon,int x,int y,int size,unsigned morph,uint16_t color){
+    for(int row=0;row<10;row++)for(int col=0;col<11;col++){
+        char p=formant_sprites[icon][row][col];
+        int xx=x+col*size,yy=y+row*size;
+        if(p=='#' || p=='+')cv_rect(xx,yy,size,size,p=='+'?P_TEXT:color);
+        if(p=='o')cv_rect(xx,yy,size,size,P_STAGE);
+        if(p=='M'){
+            int open=1+(127-morph)*size/127;
+            cv_rect(xx-size,yy,3*size,open,P_STAGE);
+        }
+    }
+}
+
+static void formant_stage(unsigned preset,unsigned morph){
+    unsigned art=preset<16 ? (morph+formant_art[preset][0]+1)/2 : morph;
     /* Nine sections from throat to lips, interpolated between five vowel poses. */
     static const unsigned char profile[5][9]={
         {11,14,20,24,21,16,23,29,26},{13,21,25,22,13,9,12,20,16},
         {18,25,29,24,14,8,6,11,12},{10,13,22,27,28,24,17,14,19},
         {11,18,25,28,25,16,9,8,11}
     };
-    unsigned scaled=morph*4,pose=scaled/127,frac=scaled%127,next=pose==4?4:pose+1;
+    unsigned shape=art*4,pose=shape/127,frac=shape%127,next=pose==4?4:pose+1;
     int radius[9];
     for(unsigned i=0;i<9;i++)radius[i]=(profile[pose][i]*(127-frac)+profile[next][i]*frac+63)/127;
     panel_stage(102);
@@ -48,10 +83,26 @@ static void formant_stage(unsigned morph){
             formant_section(x+5,y,w-8,h-7,P_STAGE,P_STAGE,P_DIM);
         }
     }
+    if(preset<16){
+        static const uint16_t accent[]={P_LILAC,P_SKY,RGB(240,200,120),P_MINT};
+        unsigned family=formant_art[preset][1],signature=formant_art[preset][2];
+        if(preset==12){
+            formant_icon(0,10,22,2,morph,P_MINT);
+            formant_icon(0,32,10,2,morph,P_SKY);
+            formant_icon(0,54,4,2,morph,P_LILAC);
+        }else if(preset==9)formant_icon(1,15,5,3,morph,accent[family]);
+        else if(preset==8)formant_icon(2,15,5,3,morph,accent[family]);
+        else if(preset==13)formant_icon(3,16,5,3,morph,accent[family]);
+        else if(preset==15)formant_icon(4,14,5,3,morph,accent[family]);
+        else for(unsigned i=0;i<8;i++){
+            int h=3+4*((signature>>i)&1)+(family==1 ? 2*(i&1) : 0);
+            cv_rect(16+5*i,16-h,family==3?1:3,h,accent[family]);
+        }
+    }
     const char *vowels[]={"A","E","I","O","U"};
     for(int i=0;i<5;i++){
         int x=18+47*i,w=text_w(&FONT_XS,vowels[i]);
-        cv_text(x-w/2,76,&FONT_XS,vowels[i],(unsigned)i==(scaled+63)/127?P_TEXT:P_GRAY);
+        cv_text(x-w/2,76,&FONT_XS,vowels[i],(unsigned)i==(morph*4+63)/127?P_TEXT:P_GRAY);
     }
     cv_rect(18,96,189,1,P_RULE);
     int cursor=18+(188*morph+63)/127;
@@ -65,9 +116,10 @@ static void panel_formant(unsigned full,unsigned preset,unsigned morph,unsigned 
     if(full)panel_header("RHYTHM","FORMANT",P_MINT,"TRACK 8");
     if(full || preset!=old_preset || saved!=old_saved)
         panel_title(preset==127?"Select preset":formant_presets[preset],saved?"SAVED":"POLY 4");
+    if(full || morph!=old_morph || preset!=old_preset)formant_stage(preset,morph);
     if(full || morph!=old_morph){
         char value[8];cb_number(morph,value);
-        formant_stage(morph);panel_control(0,"K1 Vowel",value,morph,P_MINT);
+        panel_control(0,"K1 Vowel",value,morph,P_MINT);
     }
     if(full || attack!=old_attack){
         char value[8];cb_number(attack,value);panel_control(1,"K2 Attack",value,attack,P_LILAC);

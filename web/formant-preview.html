@@ -40,6 +40,17 @@ try {
   const response=await fetch(base+"presets.json");
   if(!response.ok)throw Error();
   const names=await response.json();
+  const styleResponse=await fetch(base+"styles.json");
+  if(!styleResponse.ok)throw Error("Missing preset artwork");
+  const {styles,sprites}=await styleResponse.json();
+  if(!Array.isArray(styles) || styles.length!==16 || styles.some(row=>!Array.isArray(row) ||
+    row.length!==3 || row.some((v,i)=>!Number.isInteger(v) || v<0 || v>[127,3,255][i]))){
+    throw Error("Invalid preset artwork");
+  }
+  if(!Array.isArray(sprites) || sprites.length!==5 || sprites.some(icon=>!Array.isArray(icon) ||
+    icon.length!==10 || icon.some(row=>typeof row!=="string" || !/^[.#o+M]{11}$/.test(row)))){
+    throw Error("Invalid preset characters");
+  }
   if(!Array.isArray(names) || names.length!==16 || names.some(name=>typeof name!=="string" || !name.trim())){
     throw Error("Invalid preset list");
   }
@@ -51,9 +62,41 @@ try {
   function tile(atlas,value,x,y,w,h){
     context.drawImage(atlas,(value%16)*w,Math.floor(value/16)*h,w,h,x,y,w,h);
   }
+  const accent=["#d4b7fa","#87d5fb","#f0c878","#86e3c1"];
+  function character(icon,x,y,size,morph,color){
+    sprites[icon].forEach((row,j)=>[...row].forEach((p,i)=>{
+      const px=8+x+i*size,py=50+y+j*size;
+      if(p===".")return;
+      context.fillStyle=p==="+"?"#f0f4f6":p==="o"||p==="M"?"#0a1117":color;
+      if(p==="M")context.fillRect(px-size,py,3*size,1+Math.floor((127-morph)*size/127));
+      else context.fillRect(px,py,size,size);
+    }));
+  }
+  function drawStage(preset,morph){
+    const [anchor,family,signature]=styles[preset],art=Math.floor((anchor+morph+1)/2);
+    // Two bands share the neutral native atlas. The upper takes the preset's
+    // pose; the lower takes the real knob value for its labels and cursor.
+    const stageBand=(value,y,h)=>context.drawImage(stage,(value%16)*224,
+        Math.floor(value/16)*102+y,224,h,8,50+y,224,h);
+    stageBand(art,0,73);stageBand(morph,73,29);
+    if(preset===12){
+      character(0,10,22,2,morph,accent[3]);character(0,32,10,2,morph,accent[1]);
+      character(0,54,4,2,morph,accent[0]);
+      return;
+    }
+    const faces={8:[2,15],9:[1,15],13:[3,16],15:[4,14]};
+    if(faces[preset]){
+      const [icon,x]=faces[preset];character(icon,x,5,3,morph,accent[family]);return;
+    }
+    context.fillStyle=accent[family];
+    for(let i=0;i<8;i++){
+      const h=3+4*(signature>>i&1)+(family===1?2*(i&1):0);
+      context.fillRect(24+5*i,66-h,family===3?1:3,h);
+    }
+  }
   function draw(){
     const preset=+get("preset").value,morph=+get("morph").value,a=+get("attack").value;
-    context.drawImage(screen,0,0);tile(title,preset,0,19,240,31);tile(stage,morph,8,50,224,102);
+    context.drawImage(screen,0,0);tile(title,preset,0,19,240,31);drawStage(preset,morph);
     tile(vowel,morph,8,156,112,45);tile(attack,a,120,156,120,45);
     get("lcd").setAttribute("aria-label",get("preset").selectedOptions[0].text+", vowel "+morph+", attack "+a);
   }
