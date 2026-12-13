@@ -77,7 +77,10 @@ static void test_new_page_clears_its_data(void) {
     assert(!feed(CB_MSG_VIEW, (uint8_t[]){30, 1, 10, 1}, 4) && st.peaks_known == 100);
     assert(feed(CB_MSG_VIEW, (uint8_t[]){10, 1, 30, 1}, 4) && !st.peaks_known);
     assert(st.view_in == 138 && st.view_out == 158);
+    assert(feed(CB_MSG_KNOBS, (uint8_t[]){7, 64, 100, 1, 8, 90, 50, 2}, 8) && st.k1_number == 228);
     assert(feed(CB_MSG_PAGE, (uint8_t[]){10, 4, 4, 8, 0}, 5));
+    /* A page without knobs shows none, as web/logical-state.js does. */
+    assert(!st.k1_label && !st.k1_value && !st.k1_number && !st.k2_label && !st.k2_value && !st.k2_number);
     assert(st.view_in == 0 && st.view_out == 16383);
     assert(st.peaks_known == 0 && st.title[0] == 0 && st.cursor == CB_CURSOR_NONE);
 }
