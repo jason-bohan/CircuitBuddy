@@ -34,6 +34,9 @@ class NativeGrid(unittest.TestCase):
 
     def test_layout_editor(self):
         self.exercise("layout")
+    def test_synth_slot_keyboard_and_drawn_notes(self):
+        self.exercise("piano")
+
     def test_corner_hit_records_velocity_and_releases(self):
         self.exercise("kit")
 
@@ -111,6 +114,47 @@ class NativeGrid(unittest.TestCase):
             call(event,2,16,1);call(event,2,16,0)
             self.assertEqual([n>>16 for n in notices if n&65535==0x6daf],[3,1])
             return
+        def pad(p):
+            table=cpu.mem_read(0x100,96);leds=cpu.mem_read(0x8000,224)
+            return tuple(leds[table[3*p+k]] for k in range(3))
+
+        if synth=="piano":
+            # docs/SYNTH_PADS.md: slots 3-8 show a two-octave keyboard in Sample view.
+            call(init);call(event,2,8,1);call(event,2,8,0)
+            call(event,2,3,1);call(event,2,3,0);call(frame,1)
+            purple=(164,92,224)                                          # slot 4's colour
+            self.assertEqual(pad(24),purple)                             # lower C: bright root
+            self.assertEqual(pad(8),purple)                              # upper C
+            self.assertEqual(pad(25),tuple(c>>2 for c in purple))       # D: white key, dim
+            self.assertEqual(pad(17),tuple(c>>3 for c in purple))       # C#: black key, dimmer
+            for gap in (16,19,23,0,3,7):self.assertEqual(pad(gap),(0,0,0))
+            call(event,1,24,448);call(frame,2)
+            self.assertIn(0xa5|(24<<8)|(96<<16),notices)                # note 24 = lower C, no shift
+            self.assertEqual(pad(24),(220,225,235))                      # held
+            call(event,1,24,0);call(frame,3)
+            self.assertIn(0xa5|(24<<8),notices);self.assertEqual(pad(24),purple)
+            call(event,1,15,448);call(event,1,15,0)
+            self.assertIn(0xa5|((24+24)<<8)|(96<<16),notices)           # top-right: upper octave's high C
+            for _ in range(5):call(event,2,20,1);call(event,2,20,0)      # Up five times: clamps at +2 octaves
+            call(event,1,24,448);call(event,1,24,0)
+            self.assertIn(0xa5|(48<<8)|(96<<16),notices)
+            for _ in range(3):call(event,2,19,1);call(event,2,19,0)      # Down three: -1 octave
+            call(event,1,24,448);call(event,1,24,0)
+            self.assertIn(0xa5|(12<<8)|(96<<16),notices)
+            # Note view: a tapped note lights at once and a second tap clears it.
+            call(event,2,9,1);call(event,2,9,0);call(frame,4)
+            self.assertEqual(pad(26),(8,16,24))
+            tap(26);call(frame,5)
+            self.assertIn(0xab|(60<<8)|(3<<16),notices)                 # row 3 = base 60, step 3
+            self.assertEqual(pad(26),(55,150,215))
+            call(event,2,1,1);call(event,2,1,0);call(frame,6)            # page 2: its own notes
+            self.assertEqual(pad(26),(8,16,24))
+            call(event,2,0,1);call(event,2,0,0);call(frame,7)
+            self.assertEqual(pad(26),(55,150,215))
+            tap(26);call(frame,8);self.assertEqual(pad(26),(8,16,24))
+            tap(26);call(event,2,20,1);call(frame,9)                     # moving the pitch window clears the view
+            self.assertEqual(pad(26),(8,16,24))
+            return
         if synth=="slots":
             call(init);call(event,2,8,1);call(event,2,8,0)
             for slot in range(2,8):
@@ -122,8 +166,8 @@ class NativeGrid(unittest.TestCase):
             for action in [1,0,2]:
                 self.assertIn(0x6caf | ((7*4+action)<<16),notices)
             self.assertFalse(any(n&65535==0x6faf for n in notices))
-            call(event,1,20,448);call(event,1,20,0)
-            self.assertIn(0xa4|(96<<16),notices)
+            call(event,1,20,448);call(event,1,20,0)   # a synth slot's pad plays its keyboard (F#), not a drum
+            self.assertIn(0xa5|(30<<8)|(96<<16),notices);self.assertIn(0xa5|(30<<8),notices)
             call(event,2,0,1);call(frame,10)
             call(event,1,30,448);call(frame,11);call(event,1,30,0)
             self.assertIn(0x0774af,notices)

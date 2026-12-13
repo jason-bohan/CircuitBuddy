@@ -24,7 +24,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
-| Public source and cloud checkout | 🚧 Codex (2026-12-13). Files: `LICENSE`, `.gitignore`, `README.md`. Publish the first public source checkout with a pinned SDK and a Linux test path. |
+| Public source and cloud checkout | ✅ Codex (2026-12-13). [Public CircuitBuddy source](https://github.com/jason-bohan/CircuitBuddy) with MPL‑2.0 and upstream notices. Verified an anonymous recursive clone with both SDK pins and the checked-in simulator assets. [Linux setup and checks](README.md#work-from-a-linux-checkout). |
 | Physical knob and panel redraw | ✅ Codex (2026-12-13). Buddy Grid Start drives the local or assigned Organ through the bridge. The FM-1 keeps the current panel painted and a Rotor move sends one LCD band. 88 native/Python tests and 18 JS suites passed. [Hardware check](docs/ORGAN_ENGINE.md#sound-and-controls) awaits installation of FM-1 build `4D32C801` and Rhythm module CRC `EE573C6A`. |
 | Organ piano roll and Rotor point editing | ✅ Codex (2026-12-12). [Edited take, stopped](http://127.0.0.1:8716/?engine=organ&pattern=buddy-backbeat&take=rotor&rotorStep=13&view=roll#organRoll). Verified both chord gates in the lab and virtual FM-1, step-13 automation across three loops, and browser save/reload after moving the point. |
 | Emulator Organ chord and Rotor recording | ✅ Codex (2026-12-12). [Open the two-chord take stopped](http://127.0.0.1:8716/?engine=organ&pattern=buddy-backbeat&take=rotor). Recorded F and B♭, saved and reloaded, verified step-9 Rotor and chord alignment for three loops in muted Edge. Stop releases latched audition notes and cancels queued playback. |
