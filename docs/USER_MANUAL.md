@@ -12,6 +12,12 @@ Read the FM-1 panel from top to bottom. The header identifies the page or slot. 
 
 On the Resample screen, **REC** captures the FM-1's internal mix before chorus. Press **REC** again to stop. **PLAY** auditions the take at its original pitch. The FM-1 keys play it at different pitches. Each assigned Resample slot has its own take in the shared audio memory. Press **SAVE** to open the bridge's SD save dialog before replacing a take or powering off. [Engine tracks and take capacity](ENGINE_TRACKS.md)
 
+**If a resample save is interrupted:**
+
+- **“Take or connection changed.”** Reconnect both instruments and press **SAVE** again on the FM-1 to make a fresh offer. Check the destination pack and, if assigning to a track, the intended project and pad before confirming.
+- **WAV verified, pad not assigned.** The audio file is on the card. Follow the intended Rhythm project, assign the saved filename to the pad, and save the Rhythm project to keep that assignment. You don't need to export the take again.
+- **Save could not be verified, or you missed the result.** Inspect the destination pack and the reported slot or filename before retrying. A missing confirmation doesn't mean the card is unchanged. Don't pull the card or disconnect a device during a write.
+
 To extract part of a Rhythm sample, press **EDIT** from Resample, choose a pack and WAV, then turn **K1** for In and **K2** for Out. Press **SEL** to copy that region into the working take. At 22,050 Hz a take holds about 1.48 seconds of mono audio. If the region is too long, move the markers closer and press **SEL** again. The bridge reads the source WAV and sends the selected audio to the FM-1. The original WAV stays on the card.
 
 
