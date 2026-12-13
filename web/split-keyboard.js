@@ -57,7 +57,7 @@ export function splitKeyboard(send, recordPrimary, replay, report = () => {}) {
         return true;
       }
       if (slot !== 1) return false; // Assigned lanes already route and record their own keys.
-      if (key < 24 || key > 47) return true;
+      if (key < 24 || key > 48) return true;
       if (velocity) {
         if (held.has(key)) return true;
         const pitch = 29 + 12 * (octave - 2) + key - 24;
