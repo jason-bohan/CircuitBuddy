@@ -84,10 +84,21 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     if(latest?.[2]===6)latest=undefined;
     editorSource=undefined;
     slots.project();
-    formant.bind(kit.formantSeed());
+    formant.bind(kit.formantSeed());publishMixerRoutes();
   });
   const keyboard=splitKeyboard(m=>output.send(m),m=>recorder.receiveFM(m),data=>start({data}),report);
-  const slots=engineSlots({fm:output,kit,report,lengthMode,onMode,hosted:formant,onRack:data=>{keyboard.rack(data);output.send([...header,87,...data,247]);},
+  let mixerOpen=false,mixerTypes=[],nativeMask=-1;
+  function publishMixerRoutes(){
+    const enabled=!!rhythmOutput && kit.mixerChannelsReady();
+    const kitCount=mixerTypes.filter(t=>t===1).length;
+    let mask=enabled && kitCount===1 && mixerTypes[0]===1?1:0;
+    if(enabled && formant.ownsTrack8()){
+      const slot=mixerTypes.indexOf(8);
+      if(slot>=0)mask|=1<<slot;
+    }
+    if(mask!==nativeMask){nativeMask=mask;output.send([...header,107,5,mask&127,mask>>7,247]);}
+  }
+  const slots=engineSlots({fm:output,kit,report,lengthMode,onMode,hosted:formant,onRack:data=>{keyboard.rack(data);mixerTypes=data.filter((_,i)=>i%3===0);output.send([...header,87,...data,247]);publishMixerRoutes();},
     trackProtocol:()=>trackProtocol,transport:start=>recorder.transport(start),
     readClip:(slot,rev,count)=>readPCM(input,output,rev,count,slot),
     writeClip:(slot,id,pcm,current)=>writeTrackPCM(input,output,slot,id,pcm,current)});
@@ -141,6 +152,14 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     }finally{clearInterval(heartbeat);}
   }
   function receive({data}){
+    if(data[4]===107 && data.at(-1)===247 && header.every((b,i)=>data[i]===b)){
+      if(data.length===8 && data[5]===4 && data[6]<2)mixerOpen=!!data[6];
+      if(data.length===9 && data[5]===6 && data[6]<8 && data[7]<=100 && (nativeMask&(1<<data[6]))){
+        if(mixerTypes[data[6]]===8 && formant.ownsTrack8())kit.trimNative(7,8,data[7]);
+        if(mixerTypes[data[6]]===1)kit.trimNative(0,formant.ownsTrack8() || mixerTypes.includes(8)?7:8,data[7]);
+      }
+      return;
+    }
     if(formant.fm(data)){
       if(data[0]===158 || data[0]===142)slots.receiveFM(data);
       return;
@@ -229,7 +248,15 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
       if(packed<64)output.send([...header,107,2,packed>>3,packed&7,247]);
       return;
     }
-    if(formant.rhythm(data))return;
+    if(data.length===3 && data[0]===175){
+      const control=data[1],slot=control===96?0:control===111?1:control-80;
+      if(slot>=0 && slot<8 && (mixerOpen || (control>=80 && control<=87))){
+        if(mixerOpen)output.send([...header,107,3,slot,data[2],247]);
+        return;
+      }
+      if(control===110)output.send([...header,107,4,247]); // recover after reconnect
+    }
+    if(formant.rhythm(data)){publishMixerRoutes();return;}
     if(keyboard.receive(data))return;
     if(data[0]===175 && data[1]===119 && data[2]>=10 && data[2]<=15)kit.receive(data);
     if(slots.receiveCR(data)){if(data[0]===175 && data[1]===119)recorder.receiveCR(data);return;}
@@ -261,11 +288,12 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     }).catch(e=>{if(current())report(e.message);});
   }
   refreshRhythm();
+  output.send([...header,107,4,247]);
   access.addEventListener("statechange",refreshRhythm);
   output.send([...header,5,1,1,1,1,1,1,1,247]);
   report("Connected. Press EDIT on the FM-1 to browse the Rhythm.");
   return ()=>{
-    live=false;if(output.state==="connected")keyboard.close();slots.stop();recorder.stop();if(output.state==="connected"){output.send([0xbe,123,0]);output.send([0xbc,123,0]);}
+    live=false;if(output.state==="connected")output.send([...header,107,5,0,0,247]);if(output.state==="connected")keyboard.close();slots.stop();recorder.stop();if(output.state==="connected"){output.send([0xbe,123,0]);output.send([0xbc,123,0]);}
     kit.stop();input.removeEventListener("midimessage",receive);
     access.removeEventListener("statechange",refreshRhythm);
     rhythm?.removeEventListener("midimessage",start);

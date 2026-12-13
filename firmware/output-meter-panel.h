@@ -30,4 +30,5 @@ static void panel_output_meter(unsigned full){
         }
     }
     cv_blit(138,18);
+    mixer_drawn_peaks[0]=levels[0];mixer_drawn_peaks[1]=levels[1];
 }

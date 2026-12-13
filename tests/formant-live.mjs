@@ -34,6 +34,7 @@ console.log("Formant focus, control routing, clock pass-through and session rese
 // Run the normal connect/follow path with a saved track 8 on MIDI channel 5.
 const project=new Uint8Array(0x29484);
 project.set([82,85,83,69]); project[0x28cec+7]=9;
+for(let i=0;i<8;i++)project[0x28d30+41*i]=40+10*i;
 project[0x28d20+41*7]=20;project[0x28d21+41*7]=40;
 mock.module("../web/rhythm-sample.js",{exports:{...files,rhythmDirectory:async()=>[],fetchRhythmProject:async()=>project}});
 const {connectBridge}=await import("../web/fm1-bridge.js");
@@ -57,6 +58,12 @@ await new Promise(r=>setImmediate(r));
 await kit.follow(1,0);
 emit(ri,[250]);
 const beforeMixer=toCR.length;
+emit(fi,[...cb,107,4,1,247]);
+for(let i=0;i<8;i++){
+  emit(ri,[175,i===0?96:i===1?111:80+i,67]);
+  assert.deepEqual(toFM.at(-1),[...cb,107,3,i,67,247]);
+}
+emit(fi,[...cb,107,4,0,247]);
 emit(ri,[175,95,1]);assert.deepEqual(toFM.at(-1),[...cb,107,1,247]);
 for(const packed of [0,27,28,63]){
   emit(ri,[175,94,packed]);
@@ -71,6 +78,10 @@ emit(fi,[...cb,66,7,7,247]); // Keep Organ on Buddy 8.
 emit(ri,[175,119,11]); // Slot 4, offer Formant as an explicit choice.
 emit(fi,[...cb,66,3,8,247]);
 assert.deepEqual(toFM.at(-1),[...cb,104,0,9,20,40,1,247]);
+const kitWrites=toCR.length;
+emit(fi,[...cb,107,6,0,50,247]);
+assert.deepEqual(toCR.slice(kitWrites),[0,1,2,3,7,5,6].map((ch,i)=>[176+ch,29,20+5*i]));
+emit(fi,[...cb,107,6,3,50,247]);assert.deepEqual(toCR.at(-1),[180,29,55]);
 emit(ri,[175,96,69]);assert.deepEqual(toCR.at(-1),[180,21,25]);
 emit(ri,[248]);assert.ok(toFM.some(m=>m.length===1 && m[0]===248));
 emit(ri,[180,8,1]);assert.deepEqual(toFM.at(-1),[...cb,104,1,1,25,40,0,247]);

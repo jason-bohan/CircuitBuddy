@@ -137,6 +137,9 @@ class NativeGrid(unittest.TestCase):
             self.assertEqual(notices,[0x1c5eaf])  # no mixer toggle, note-off or slot switch
             call(event,1,24,0);call(frame,3)
             self.assertEqual(pad(24),(104,216,132))
+            for knob,control in enumerate([96,111,82,83,84,85,86,87]):
+                notices.clear();call(event,5,knob,-3)
+                self.assertEqual(notices,[(61<<16)|(control<<8)|0xaf])
             notices.clear()  # a bridge joining late gets all eight assignments
             for tick in range(128,256,16):call(frame,tick)
             self.assertEqual([v>>16 for v in notices if v&65535==0x5eaf],

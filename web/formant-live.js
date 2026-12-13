@@ -48,6 +48,7 @@ export function formantLive(sendFM,sendCR){
     sendCR([176+state.channel,cc,value]);observe(cc,value);
   }
   return {
+    ownsTrack8:()=>!!state && published,
     bind, leave, available, note,
     focus(index){if(!available())return false;slot=index;active=true;screen(true);return true;},
     rhythm(d){

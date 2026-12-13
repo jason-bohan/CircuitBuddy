@@ -25,6 +25,24 @@ class MasterMixer(unittest.TestCase):
         result, _, _ = run(script)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_mixer_keeps_usb_notes_and_binds_knobs_to_their_slots(self):
+        rack = sysex(87, 1,1,1, 2,1,2, *([0,0,0]*6))
+        script = ["wait 100", rack, "tap EDIT", sysex(107,1),
+                  sysex(65,1,2), "expect cb_page 0", "midi USB 9E 40 70"]
+        def sample(name):
+            return ["wait 280", f"wav {name}.wav", "wait 120", "wavstop"]
+        script += sample("incoming") + [sysex(107,3,0,0), "expect mixer_level 100"]
+        script += [sysex(107,3,1,4), "expect mixer_level 40",
+                   sysex(107,3,1,4), "expect mixer_level 0", "expect mixer_return 100"]
+        script += sample("muted") + [sysex(107,3,1,124), "midi USB 8E 40 00",
+                                     "key 9 down"] + sample("keys") + ["key 9 up"]
+        result,wavs,_ = run(script)
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        peak=lambda name:max(map(abs,wavs[name][0]))
+        self.assertGreater(peak("incoming"),200)
+        self.assertLess(peak("muted"),4)
+        self.assertGreater(peak("keys"),200)
+
     def test_strip_colour_changes_live_and_while_closed(self):
         rack = sysex(87, *([2, 1, 1] * 8))
         script = ["wait 100", rack, "tap GLO", "wait 100", "shot default.png",
