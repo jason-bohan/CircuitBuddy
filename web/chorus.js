@@ -1,5 +1,11 @@
 // Browser model of the Juno modes used by Loom. The dry synth and stereo return
 // meet before the virtual audio cable, so Rhythm sample tracks bypass this insert.
+export const chorusModulation = Object.freeze([
+  Object.freeze({rate:.513, depth:.001845}),
+  Object.freeze({rate:.863, depth:.001845}),
+  Object.freeze({rate:9.75, depth:.0002}),
+]);
+
 export class Chorus {
   constructor(ctx, output) {
     this.ctx = ctx;
@@ -28,8 +34,8 @@ export class Chorus {
   set({on, mode, tone}) {
     const now = this.ctx.currentTime;
     const smooth = (param, value) => param.setTargetAtTime(value, now, .012);
-    smooth(this.lfo.frequency, [.513, .863, 9.75][mode]);
-    const depth = mode === 2 ? .0002 : .001845;
+    const {rate, depth}=chorusModulation[mode];
+    smooth(this.lfo.frequency, rate);
     smooth(this.depth[0].gain, depth);
     smooth(this.depth[1].gain, -depth);
     smooth(this.tone.frequency, 3000 + 9000 * tone / 127);

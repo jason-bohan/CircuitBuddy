@@ -1,5 +1,6 @@
 import {defaultScan} from "./jacquard.js";
 import {defaultOrgan, registrations} from "./organ.js";
+import {applyOrganNotes,chorusSweep,keyboardDisplay,updateDrawbarDisplay} from "./organ-panel.js";
 import {OrganLoop} from "./organ-loop.js";
 import {organRollEditor} from "./organ-roll.js";
 import {setupHardwareMidi} from "./hardware-midi.js";
@@ -31,7 +32,7 @@ let scan=defaultScan;
 function updateScan(value){scan=clamp(value,0,127);rig.setScan(scan);dirty();render();}
 let chordNotes=[53,57,60],nextTick=0,stepTime=.15;
 let organLoop=new OrganLoop(),organArmed=false,recordBase=0,heardSpeed=null;
-const liveOrgan=new Map();
+const liveOrgan=new Map(),sequencedOrgan=new Map();
 if(backbeat && query.get("take")==="rotor"){
  for(const [step,root] of [[0,53],[8,58]])for(const interval of [0,4,7]){
    const pitch=root+interval;organLoop.attack(pitch,pitch,127,step);organLoop.release(pitch,step===0?8:15);
@@ -104,38 +105,80 @@ function updateChorus(values){
 const choices={engines:0,effects:0,inserts:0};
 const organIndex=menus.engines.items.findIndex(([name])=>name==="Organ");
 let organ={...defaultOrgan};
-// Values match the renderer’s five fixed registrations. This is a display,
-// not a second patch; editing still goes through the existing Organ controls.
-const drawbarLevels=[[0,8,0,0,0],[4,8,5,0,0],[6,8,6,4,1],[6,8,7,6,5]];
 const reducedMotion=matchMedia("(prefers-reduced-motion: reduce)");
-let cabinetAnimation,lastCabinetRate;
+const chorusButtons=[...document.querySelectorAll("[data-chorus-mode]")];
+const chorusNames=["I · SLOW","II · FASTER","I + II · SHALLOW"];
+let organPage="edit",cabinetAnimation,lastCabinetRate,paintedStops,paintedKeys,paintedSweep;
 function organText(id,value){const node=$(id);if(node.textContent!==value)node.textContent=value;}
+function openOrganPage(page){
+ organPage=page;
+ $("organEditPage").hidden=page!=="edit";
+ $("organFxPage").hidden=page!=="fx";
+ $("organEditTab").setAttribute("aria-pressed",String(page==="edit"));
+ $("organFxTab").setAttribute("aria-pressed",String(page==="fx"));
+ updateOrganPanel();
+}
+function updateOrganFx(){
+ const {on,mode,tone}=chorus;
+ organText("fx-status",on?"ACTIVE":"BYPASS");
+ organText("fx-mode",chorusNames[mode]);
+ organText("route-insert",on?"JUNO CHORUS":"CHORUS BYPASSED");
+ organText("tone-number",tone+" / 127");
+ organText("organChorusOn",on?"Bypass chorus":"Enable chorus");
+ $("organChorusOn").setAttribute("aria-pressed",String(on));
+ $("organChorusTone").value=tone;
+ $("tone-fill").setAttribute("d","M260 272h"+488*tone/127);
+ chorusButtons.forEach((button,i)=>button.setAttribute("aria-pressed",String(i===mode)));
+ const code=mode+":"+on;
+ if(paintedSweep!==code){
+   const {seconds,paths}=chorusSweep(mode,on);
+   $("sweep-l").setAttribute("d",paths[0]);$("sweep-r").setAttribute("d",paths[1]);
+   $("sweep-r").setAttribute("opacity",on?"1":"0");
+   $("sweep-l").setAttribute("opacity",on?"1":".55");
+   organText("fx-span",seconds+" S");
+   paintedSweep=code;
+ }
+}
 function updateOrganPanel(){
  const panel=$("organControls"), on=rig.engine==="Organ";
  panel.hidden=!on;
- if(!on){cabinetAnimation?.pause();return;}
+ if(!on){if(cabinetAnimation?.playState==="running")cabinetAnimation.pause();return;}
  const hasNotes=organLoop.notes.length>0, playing=clock!==null;
- const transport=$("organPlayback"), pitchHeld=rig.engine==="Organ"&&liveOrgan.size>0;
+ const transport=$("organPlayback"), pitchHeld=liveOrgan.size>0;
  const label=!line?"Audio L/R disconnected":pitchHeld?"Live keys":playing?(hasNotes?"Organ take playing":"Drums only"):(hasNotes?"Take ready":"No Organ take");
- if(transport.textContent!==label)transport.textContent=label;
+ organText("organPlayback",label);
  transport.dataset.active=String(line&&(pitchHeld||(playing&&hasNotes)));
  organText("organPlay",playing?"Stop pattern":"Play pattern");
  organText("organAudition",chordHeld?"Release chord":"Hold chord");
  $("organAudition").setAttribute("aria-pressed",String(chordHeld));
  $("organDemo").hidden=!backbeat||hasNotes;
- const hz=.7+6*(heardSpeed??organ.speed)/127;
- organText("organRate",hz.toFixed(1)+" Hz target");
- const bank=$("organDrawbars"),levels=drawbarLevels[organ.stops];
- const description=registrations[organ.stops]+": "+levels.join(", ")+" (out of 8)";
- if(bank.getAttribute("aria-label")!==description){
-   bank.setAttribute("aria-label",description);
-   [...bank.children].forEach((bar,i)=>bar.style.setProperty("--level",levels[i]));
-   $("organRegistration").textContent=registrations[organ.stops];
+ if(organPage==="fx")updateOrganFx();
+ else{
+   const speed=heardSpeed??organ.speed;
+   $("organStops").value=organ.stops;$("organRotor").value=speed;
+   organText("organRate",(.7+6*speed/127).toFixed(1));
+   $("organSpeedFill").setAttribute("d","M524 256h"+222*speed/127);
+   if(paintedStops!==organ.stops){
+     updateDrawbarDisplay($("organDrawbars"),organ.stops);
+     organText("organRegistration",registrations[organ.stops].toUpperCase());
+     paintedStops=organ.stops;
+   }
+   const pitches=[...Array.from(liveOrgan.values(),n=>n.note),...sequencedOrgan.values()];
+   const key=pitches.join(",");
+   if(key!==paintedKeys){
+     const {svg,label}=keyboardDisplay(pitches);
+     $("organKeys").innerHTML=svg;
+     organText("organVoicing",label);
+     organText("organVoiceState",pitches.length?"HELD":"READY");
+     $("organKeys").setAttribute("aria-label",label);
+     paintedKeys=key;
+   }
  }
- if(reducedMotion.matches||!(pitchHeld||(playing&&hasNotes))){
+ if(organPage!=="edit"||reducedMotion.matches||!(pitchHeld||(playing&&hasNotes))){
    if(cabinetAnimation?.playState==="running")cabinetAnimation.pause();
    return;
  }
+ const hz=.7+6*(heardSpeed??organ.speed)/127;
  if(!cabinetAnimation&&$("organRotorGraphic").animate){
    cabinetAnimation=$("organRotorGraphic").animate([{transform:"rotate(0turn)"},{transform:"rotate(1turn)"}],
       {duration:1000,iterations:Infinity});
@@ -145,6 +188,11 @@ function updateOrganPanel(){
  if(cabinetAnimation.playState==="paused")cabinetAnimation.play();
 }
 reducedMotion.addEventListener("change",updateOrganPanel);
+$("organEditTab").onclick=()=>openOrganPage("edit");
+$("organFxTab").onclick=()=>openOrganPage("fx");
+$("organChorusOn").onclick=()=>updateChorus({on:!chorus.on});
+$("organChorusTone").oninput=e=>updateChorus({tone:Number(e.target.value)});
+chorusButtons.forEach((button,mode)=>button.onclick=()=>updateChorus({mode}));
 function setLabEngine(index){
  const engine=index===organIndex?"Organ":"WTS";
  if(engine!==rig.engine){
@@ -201,7 +249,7 @@ function showMenu(){
  const playable=editPage==="engines"&&(index===0||index===organIndex);
  $("organStops").value=organ.stops;$("organRotor").value=heardSpeed??organ.speed;
  $("audition").hidden=!(playable||editPage==="inserts"&&index===1||chordHeld);
- $("chorusControls").hidden=!(playable||menu.items[index][0]==="Juno chorus");
+ $("chorusControls").hidden=!((playable&&index!==organIndex)||menu.items[index][0]==="Juno chorus");
  $("chorusMode").value=chorus.mode;$("chorusTone").value=chorus.tone;
  $("chorusOn").setAttribute("aria-pressed",chorus.on);$("chorusOn").textContent=chorus.on?"Bypass Juno chorus":"Enable Juno chorus";
 }
@@ -385,12 +433,12 @@ function schedule(){
   const rotor=events.find(event=>event.type==="rotor");
   stepTime=beat;
   const organStep=(nextTick-1)%organLoop.length;
-  const id=setTimeout(()=>{timers.delete(id);cursor=col;organCursor=organStep;if(rotor)heardSpeed=rotor.speed;render();},Math.max(0,(at-rig.ctx.currentTime)*1000));timers.add(id);
+  const id=setTimeout(()=>{timers.delete(id);cursor=col;organCursor=organStep;if(rotor)heardSpeed=rotor.speed;applyOrganNotes(sequencedOrgan,events);render();},Math.max(0,(at-rig.ctx.currentTime)*1000));timers.add(id);
   nextTime=at+beat;nextCol=(col+1)%patternLength;
  }
 }
 function stop(){
- organCursor=-1;
+ organCursor=-1;sequencedOrgan.clear();
  if(organArmed)organLoop.finish(recordTick());
  organArmed=false;releaseChord();organLoop.ends.clear();rig.organ?.stopLoop();heardSpeed=null;rig.setOrgan(organ);
  epoch++;clearInterval(clock);clock=null;for(const t of timers)clearTimeout(t);timers.clear();rig.stopDrums();cursor=-1;$("play").textContent="▶";$("play").setAttribute("aria-label","Play");render();}
