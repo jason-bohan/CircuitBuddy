@@ -293,7 +293,7 @@ int app_sysex(const uint8_t *p,uint32_t n){
     if(p[3]==67 && n==6 && p[4]>=2 && p[4]<8 && p[5]>=1 && p[5]<=(formant_available?8:7)){
         cb_slot_number=p[4];cb_slot_kind=p[5];cb_enter(CB_SLOT);return 1;
     }
-    if(p[3]==65 && n==6 && p[4]<2){wts_focus=0;cb_select_take(TRACK_LOCAL);cb_slot_number=p[4];cb_slot_kind=p[5];return 1;}
+    if(p[3]==65 && n==6 && p[4]<2 && p[5]<=8){wts_focus=0;cb_select_take(TRACK_LOCAL);cb_slot_number=p[4];cb_slot_kind=p[5];return 1;}
     if(p[3]==65 && n==6 && p[4]>=2 && p[4]<8 && p[5]<=8){
         wts_focus=p[5]==2?p[4]-1u:0;
         cb_select_take(p[5]==3?p[4]-2u:TRACK_LOCAL);
@@ -346,8 +346,9 @@ int app_sysex(const uint8_t *p,uint32_t n){
         if(p[4]!=cb_serial || p[5]!=cb_chunk || cb_pending_count+(n-11)/4>144)return 1;
         for(unsigned i=11;i<n;i+=4){
             if(p[i]<29||p[i]>103||p[i+1]>=96||!p[i+2]||p[i+1]+p[i+2]>96||p[i+3]>1)return 1;
-            memcpy(&cb_segments_pending[cb_pending_count++],p+i,4);
         }
+        /* Keep a chunk only once every segment in it is valid. */
+        for(unsigned i=11;i<n;i+=4)memcpy(&cb_segments_pending[cb_pending_count++],p+i,4);
         if(++cb_chunk==p[6]){
             if(!cb_poly_ready || cb_segment_count!=cb_pending_count ||
                memcmp(cb_segments,cb_segments_pending,4*cb_pending_count))cb_phone_notes_dirty=1;
@@ -1378,7 +1379,7 @@ static void panel_engines(void){
     static const char *const names[]={"Drum kit","WTS","Resample","Bass","Sampler","Chord","FM","Organ","Formant"};
     static const char *const desc[]={"Rhythm drum sounds","Wavetable synth","Record the mix","Mono / Poly + arp","Whole sample or slices","One key plays a chord","Two-operator sine FM","Tonewheels and rotor","Rhythm track 8"};
     static const unsigned local[]={1,4,2,3,5,7,6};   /* name index; a rack row's kind is row+1 */
-    unsigned selected=rack?cb_slot_kind-1:cb_engine_pick,first=selected>4?selected-4:0;
+    unsigned selected=rack?(cb_slot_kind?cb_slot_kind-1:0):cb_engine_pick,first=selected>4?selected-4:0;
     for(unsigned i=0;i<5;i++){
         unsigned row=i+first,type=rack?(row<4?row:row+1):local[row];
         unsigned on=row==selected;
