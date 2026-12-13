@@ -250,7 +250,11 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       });
       return;
     }
-    const saved=next?validateSlots(JSON.parse(storage.getItem(next)||"[]")):[];
+    const raw=next?storage.getItem(next):null;
+    let saved=[];
+    // Damaged browser storage must not block the project: keep a copy, start empty, and let the SD archive restore over it.
+    if(raw)try{saved=validateSlots(JSON.parse(raw));}
+    catch(e){storage.setItem(next+".damaged",raw);report("Saved engine slots for this project are damaged ("+e.message+"). Restore its SD archive to recover them.");}
     leave();for(const s of slots)if(s)s.take.silence();
     key=next;slots=[];primaryPatch=initialWTS();kitBars=0;rackFocus=-1;wtsBars=1;
     if(!key){publishRack();return;}
