@@ -1,0 +1,182 @@
+"""Check a song backup before taking it live. Read-only: never writes, repairs or moves.
+
+    python tools/backup_check.py Backups/Rhythm-2026-12-12            # every song folder
+    python tools/backup_check.py Backups/Rhythm-2026-12-12 "Pocket"   # one project by name
+
+Finds every song folder (song-0.json / song-1.json, see project_store.py) under the
+path and reports, per project:
+
+  * the project name and the newest revision on the card;
+  * the newest proven-complete revision: the one project_store.load() would open,
+    with every take present, hash-verified and passing the engine-track check (or none);
+  * each take the newest revision references, as
+        OK         file present in this song's own audio/ folder and its SHA-256 matches
+        CHANGED    file present but its content no longer matches the recorded hash
+        MISSING    no such file in this song's audio/ folder
+  * each native Rhythm sample reference (sample digests in the Rhythm identity, drum
+    tracks that play Rhythm sample slots) as UNVERIFIED: those files live in the
+    Rhythm's own pack, and the archive holds no proof of their contents.
+
+Matching is by content hash inside the song's own folder only, so a like-named take
+in another song (or the same bytes elsewhere on the card) never counts as present.
+
+Exit code: 0 when every reference is OK; 2 when the archive is complete but native
+references are unverified; 1 when anything is missing, changed or unreadable.
+"""
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import project_store  # noqa: E402
+from project_store import DRUM, ProjectError  # noqa: E402
+
+OK, CHANGED, MISSING, UNVERIFIED = "OK", "CHANGED", "MISSING", "UNVERIFIED"
+SLOTS = ("song-0.json", "song-1.json")
+
+
+def find_song_folders(root):
+    """Folders under root (root included) holding at least one revision slot. Read-only walk."""
+    root = Path(root)
+    found = []
+    for directory, dirs, files in os.walk(root):
+        dirs.sort()
+        if any(name in files for name in SLOTS):
+            found.append(Path(directory))
+    return found
+
+
+def native_references(record):
+    """References into the Rhythm's own card that the archive cannot prove."""
+    refs = []
+    digests = record["rhythm"].get("sample_digests")
+    if isinstance(digests, dict):
+        for slot, value in sorted(digests.items()):
+            refs.append((f"Rhythm sample {slot} ({value})", UNVERIFIED))
+    engines = record["song"].get("engines")
+    if isinstance(engines, list):
+        for i, track in enumerate(engines):
+            if isinstance(track, dict) and track.get("type") == DRUM and isinstance(track.get("samples"), list):
+                slots = ", ".join(str(s) for s in track["samples"])
+                refs.append((f"Track {i + 1} Rhythm sample slots [{slots}]", UNVERIFIED))
+    return refs
+
+
+def audio_status(folder, record):
+    """[(take name, sha, status)] for the record's takes, using project_store's own hash check."""
+    bad = set(project_store.missing_audio(folder, record))
+    rows = []
+    for name, sha in sorted(record["audio"].items()):
+        if name not in bad:
+            status = OK
+        elif (folder / "audio" / f"{sha}.wav").is_file():
+            status = CHANGED
+        else:
+            status = MISSING
+        rows.append((name, sha, status))
+    return rows
+
+
+def check_folder(folder):
+    folder = Path(folder)
+    report = dict(folder=str(folder), name=folder.name, newest=None, proven=None,
+                  damaged=False, error=None, audio=[], native=[])
+    try:
+        revisions, damaged = project_store.read_revisions(folder)
+    except ProjectError as e:
+        report["error"] = str(e)
+        return report
+    report["damaged"] = damaged
+    if not revisions:
+        report["error"] = "Project not found"
+        return report
+    revision, _, record = revisions[-1]
+    song = record["song"]
+    if isinstance(song.get("name"), str) and song["name"]:
+        report["name"] = song["name"]
+    report["newest"] = revision
+    report["audio"] = audio_status(folder, record)
+    report["native"] = native_references(record)
+    try:  # the same validator a live load uses: hashes, Rhythm identity, engine tracks
+        _, report["proven"], _ = project_store.load(folder, record["rhythm"])
+    except ProjectError as e:
+        report["error"] = str(e)
+    return report
+
+
+def verdict(report):
+    if report["proven"] is None:
+        return 1
+    if any(status != OK for _, _, status in report["audio"]):
+        return 1
+    return 2 if report["native"] else 0
+
+
+def check_backup(root, project=None):
+    """Reports for every song folder under root, optionally only the project named `project`."""
+    reports = [check_folder(f) for f in find_song_folders(root)]
+    if project is not None:
+        reports = [r for r in reports if project in (r["name"], Path(r["folder"]).name)]
+    return reports
+
+
+def exit_code(reports):
+    if not reports:
+        return 1
+    codes = [verdict(r) for r in reports]
+    return 1 if 1 in codes else max(codes)
+
+
+def format_report(report, root=None):
+    where = report["folder"]
+    if root is not None:
+        try:
+            where = Path(where).relative_to(root).as_posix() or "."
+        except ValueError:
+            pass
+    lines = [f"Project: {report['name']}  ({where})"]
+    if report["newest"] is not None:
+        lines.append(f"  Newest revision: {report['newest']}" + ("  (one revision slot is damaged)" if report["damaged"] else ""))
+    proven = report["proven"]
+    if proven is None:
+        lines.append("  Proven complete revision: none")
+    elif proven == report["newest"]:
+        lines.append(f"  Proven complete revision: {proven}")
+    else:
+        lines.append(f"  Proven complete revision: {proven} (older; the newest is incomplete)")
+    if report["error"]:
+        lines.append(f"  Problem: {report['error']}")
+    for name, sha, status in report["audio"]:
+        lines.append(f"  {status:<10} take {name}  audio/{sha}.wav")
+    for label, status in report["native"]:
+        lines.append(f"  {status:<10} {label}  (lives on the Rhythm card; not in the archive)")
+    if not report["audio"] and not report["native"] and report["newest"] is not None:
+        lines.append("  No audio or sample references.")
+    return "\n".join(lines)
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if not argv or len(argv) > 2 or argv[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        return 1 if not argv or len(argv) > 2 else 0
+    root = Path(argv[0])
+    if not root.is_dir():
+        print(f"Not a folder: {root}")
+        return 1
+    reports = check_backup(root, argv[1] if len(argv) > 1 else None)
+    if not reports:
+        print("No CircuitBuddy project found" + (f" named {argv[1]}" if len(argv) > 1 else "") + f" under {root}")
+        return 1
+    for report in reports:
+        print(format_report(report, root))
+        print()
+    code = exit_code(reports)
+    print({0: "All references verified.",
+           1: "Not ready: missing, changed or unreadable project data. Nothing was changed.",
+           2: "Archive verified; native Rhythm sample references are unverified."}[code])
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())
