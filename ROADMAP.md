@@ -26,7 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
-| Organ Pattern Lab cabinet and playback cues | 🚧 Pacdot (2026-12-13 11:42). Branch `task/organ-lab-visuals`: `web/index.html`, `web/lab.js`, new `web/organ-panel.css`, `docs/ORGAN_ENGINE.md`. Browser Pattern Lab only; no overlap with the Organ second-screen claim. |
+| Organ Pattern Lab cabinet and playback cues | ✅ Pacdot (2026-12-13). [Browser cabinet](docs/ORGAN_ENGINE.md#sound-and-controls) animates drawbars and rotor, respects reduced motion, and distinguishes drums-only playback from a recorded take. Verified in Chromium and against native DSP; no firmware changed. |
 | Product 7: Extended Pin interaction prototype | ✅ Pacdot (2026-12-13). [Browser design lab](design/extended-pin/README.md) demonstrates a pinned landscape roll, independent FM-1 editing or Visualizer, and a frozen offline monitor while local playback continues. Simulated data only; live track subscription and firmware remain separate. |
 | Design: one instrument with an independent Extended display | ✅ Pacdot (2026-12-13). [Roadmap design](docs/ONE_INSTRUMENT_DESIGN.md#1-give-extended-and-the-fm-1-independent-jobs): dedicated roll, waveform, and rack views on the larger screen; the FM-1 can edit independently or show an opt-in Visualizer. Includes simulator exit tests; no display or firmware code changed. |
 | Product 7: repeatable bridge reconnect bench | ✅ Pacdot (2026-12-13). [Owner bench](docs/BENCH_BRIDGE_RECONNECT.md): matched builds, held note, single rebind, and interrupted waveform. Full suite passed on merged `715b1d3`; physical checks remain open. |
