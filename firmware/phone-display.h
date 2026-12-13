@@ -2,7 +2,7 @@
 /* Independent 240px Big Screen rows. Only the BLE subscriber sees these pixels.
  * Keep a single row between frames and cap work when the radio is busy. */
 static unsigned phone_enabled, phone_connected, phone_row, phone_col, phone_revision;
-static uint32_t phone_heard, phone_notice_until;
+static uint32_t phone_heard, phone_notice_until, phone_header_since;
 static unsigned phone_listening, phone_header, phone_full;
 static unsigned phone_logical, usb_logical, usb_header;
 static uint32_t usb_heard;
@@ -10,9 +10,14 @@ static int phone_request(uint32_t packet,unsigned port){
     if(port!=TO_USB && port!=TO_BLE_HOST)return 0;
     unsigned *header=port==TO_USB?&usb_header:&phone_header;
     uint32_t bytes=packet>>8;
-    if(bytes==0x467df0u){*header=1;return 1;}
+    if(bytes==0x467df0u){
+        *header=1;
+        if(port==TO_BLE_HOST)phone_header_since=plat_ms();
+        return 1;
+    }
     if(!*header)return 0;
     *header=0;
+    if(port==TO_BLE_HOST && plat_ms()-phone_header_since>250u)return 0;
     if(port==TO_USB){
         if(bytes!=0xf70253u)return 0;
         phone_subscribe_usb();return 1;
@@ -495,8 +500,12 @@ static void phone_step(void){
         if(plat_ms()-usb_heard<=4500u)phone_logical_step(&usb_view,TO_USB);
         else{usb_logical=usb_view.hello=0;usb_header=0;}
     }
-    if(!phone_enabled || !plat_ble_connected() || plat_ms()-phone_heard>4500u){
-        phone_listening=phone_header=phone_connected=0;phone_logical=ble_view.hello=0;return;
+    unsigned linked=phone_enabled && plat_ble_connected();
+    if(!linked || plat_ms()-phone_heard>4500u){
+        // A reconnect hello spans two MIDI packets. Keep the fresh first
+        // fragment across the render tick even if the old session expired.
+        if(!linked || plat_ms()-phone_header_since>250u)phone_header=0;
+        phone_listening=phone_connected=0;phone_logical=ble_view.hello=0;return;
     }
     if(!phone_listening)return;
     if(phone_logical){phone_connected=1;phone_logical_step(&ble_view,TO_BLE_HOST);return;}

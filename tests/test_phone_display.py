@@ -7,6 +7,9 @@ import ctypes
 from PIL import Image, ImageChops
 from test_fm1_mvp import HOST
 
+# Use the musician-facing settings action, not an injected BLE enable.
+DISPLAY_TOGGLE = ("press GLO", "wait 800", "release GLO", "tap SEL", "tap HOME")
+
 
 def read_screen(log):
     screen = {}
@@ -44,7 +47,7 @@ class PhoneDisplay(unittest.TestCase):
         script = ["wait 100", event(100,1)]
         for step,(pitch,gate) in enumerate(notes):
             script += [event(step*2,pitch),event(step*2+1,gate)]
-        script += [event(101,1),event(102,0),"tap GLO","wait 1600","ble connect",
+        script += [event(101,1),event(102,0),*DISPLAY_TOGGLE,"wait 1600","ble connect",
                    "midi BLE F0 7D 46","midi BLE 53 01 F7","wait 1400"]
         for step in (7,15,0,127):
             script += [event(102,step),"wait 120"]
@@ -94,12 +97,12 @@ class PhoneDisplay(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
             script = ["wait 100", "sysex "+bytes(drum).hex(" "), "wait 100", "shot local.png",
-                      "tap GLO", "wait 1600", "ble connect", *hello, "wait 1200",
+                      *DISPLAY_TOGGLE, "wait 1600", "ble connect", *hello, "wait 1200",
                       "shot extended.png", "spin K1 64", "wait 1200",
                       "expect_sysex F0 7D 43 42 36 00 02 40 7F F7",
-                      "ble disconnect", "tap GLO", "wait 1600", "expect cb_page 8",
+                      "ble disconnect", *DISPLAY_TOGGLE, "wait 1600", "expect cb_page 8",
                       "spin K2 -12", "expect_sysex F0 7D 43 42 36 00 02 40 73 F7",
-                      "tap GLO", "wait 1600", "ble connect", *hello, "wait 1200"]
+                      *DISPLAY_TOGGLE, "wait 1600", "ble connect", *hello, "wait 1200"]
             path = folder/"test.txt"
             path.write_text("\n".join(script))
             subprocess.run([str(HOST), str(path), tmp], cwd=tmp, check=True)

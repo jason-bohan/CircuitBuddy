@@ -9,8 +9,8 @@ Both surfaces stay useful. A shortcut on the FM-1 may open the same underlying e
 | ENV | Envelope on the selected engine; no hidden interface-mode change on a tap. | Short tap steps FM Decay on FM. Hold alone toggles USB host/device; make that available under Settings before migrating the shortcut. |
 | LFO | Open modulation for the selected engine; show rate/depth and supported destinations. | No general panel action. Avoid assigning an unrelated parameter just to make the button respond. |
 | EDIT | Open the selected sound/sample editor. | Opens the pack/file browser or drum replacement. Keep that workflow reachable inside the relevant editor. |
-| GLO tap | Open/close the same mixer as Rhythm Mixer, including when no project is following. | Mixer shortcut when a Buddy rack is available; outside it the tap toggles wireless display. |
-| GLO hold | Open FM-1 Settings, without also opening the mixer; keep Wireless Display and USB mode explicit inside Settings. | At 700 ms toggles wireless display. Preserve a way to reconnect the phone before migrating. |
+| GLO tap | Open/close the same mixer as Rhythm Mixer, including when no project is following. | Implemented in the native simulator. Short GLO and Rhythm Mixer share the overlay; short GLO works before you link a rack. |
+| GLO hold | Open FM-1 Settings, without also opening the mixer; keep Wireless Display and USB mode explicit inside Settings. | Implemented in the native simulator: Settings contains both controls and HOME returns without moving the editor. Physical verification is pending. |
 | HOME | Return to the main instrument/slot overview without losing edits. | Returns to the synth page. |
 | SAVE | Save or offer the current item's save action for the correct owner. | Resample offer or crop-save flow; project ownership and safe writes remain separate. |
 | ARP | Open a dedicated arpeggiator for the selected playable synth; opening the page must not change mode. | On Bass, tap cycles Off/Up/Down/Up-Down immediately; elsewhere it does not open a page. |
@@ -22,7 +22,7 @@ Both surfaces stay useful. A shortcut on the FM-1 may open the same underlying e
 
 ## Native delivery order
 
-1. Preserve the shared mixer and split tap from hold. Confirm a tap opens Mixer, hold opens Settings exactly once, release after a hold does not toggle Mixer, and Rhythm Mixer still opens the same panel. Verify no transport restart or held-note cut.
+1. **Implemented; physical bench pending.** Preserve the shared mixer and split tap from hold. Confirm a tap opens Mixer, hold opens Settings exactly once, release after a hold does not toggle Mixer, and Rhythm Mixer still opens the same panel. Verify no transport restart or held-note cut.
 2. Hook SEQ to the current slot without inventing a second transport. Enter and exit without changing clips; edit one hit/note and verify that the other slot, bar and play position stay intact. Preserve offline last-snapshot labeling when the bridge is absent.
 3. Give ARP its own page, using the existing Bass arp as the first native engine. Verify opening is neutral, mode works on held notes, release is clean, then extend the note-input layer to other synths where tested.
 4. Add track FX and modulation only where the selected engine has a real supported path. Test two sounding tracks and prove the untouched track's audio and settings do not change. Keep Rhythm Grid FX on the mix and leave its buttons working.
