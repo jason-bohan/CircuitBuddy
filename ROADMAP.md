@@ -26,6 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
+| Extended visual mixer preview | 🚧 Pacdot (2026-12-13 12:51), `task/pacdot-visual-mixer`. Files: `web/mixer.html`, `web/mixer.css`, `web/mixer.js`, `tests/mixer-preview.mjs`. Standalone demo; no live second-screen, hardware, or routing edits. |
 | Tape FX browser instrument | ✅ Pacdot (2026-12-13). [Playable Tape page](web/tape.html) has a stereo demo, Drive, Wow, Flutter, Mix and Bypass. Browser-only; live input and hardware routing were not changed. |
 | Rhythm Sample and Note encoder baseline | ✅ Pacdot (2026-12-13). [Eight-knob module audit](docs/RHYTHM_KNOB_AUDIT.md) measures Sample and held/unheld Note gestures in the native simulator. First WTS bridge fix remains open. |
 | Parameter locks roadmap and sound scope | ✅ Pacdot (2026-12-13). [Knob coverage and parameter locks](docs/PARAMETER_LOCKS.md) separates base sound edits, per-hit locks, and shared effect automation. Implementation remains open. |
