@@ -29,3 +29,33 @@ Both surfaces stay useful. A shortcut on the FM-1 may open the same underlying e
 5. Complete the rest of the matrix and publish physical verification steps; do not infer hardware behavior from the browser prototype.
 
 The first browser slice exercises the workflow without changing firmware or installing on either instrument. Native work that touches firmware/app.c must coordinate with the active Visualizer and encoder work.
+
+## Native SEQ: simulator and entry criteria
+
+**Still open in firmware.** With an assigned Organ selected, a native SEQ tap
+currently returns to the synth overview; it does not open the roll. The
+browser preview is not evidence of native button routing.
+
+- **Keep the existing exits.** Before repurposing SEQ, give Files and Packs
+  a visible Back, and the crop destination prompt a visible Cancel. Back during
+  a pending audition/load must reject late PCM. Cancel must leave the trim
+  intact and must not issue a write. Once a write was submitted, don't imply
+  that going Back cancels it.
+- **Open the selected track's existing editor.** Reuse the Rhythm-owned step
+  grid for drums and the note roll for synths. Include the slot and current
+  project in the request/response contract; the legacy live roll snapshot is
+  not slot-addressed. A delayed previous-track snapshot must never become the
+  current track's editable grid. When disconnected, label any remembered grid
+  as a read-only snapshot, or show that no grid is available.
+- **Leave sound and transport alone.** Opening, leaving, or reopening the
+  editor must not play, record, release held notes, or switch the selected
+  slot. Retain page and step. After opening on track A during playback, edit
+  one hit, then switch to B and verify that B's notes and settings are unchanged.
+
+Run the [native regression](../tests/test_panel_seq.py) after building the host:
+`python -B -m unittest discover -s tests -p test_panel_seq.py`. It verifies
+the current load cancellation, crop cancellation, and held-note/transport
+behavior through the real firmware simulator. When replacing the Back or
+Cancel gesture, update the button in the replay without weakening the checks.
+Add a direct SEQ test that starts on an assigned Organ and opens its roll;
+today that probe returns to Home instead. Physical gestures remain owner bench.
