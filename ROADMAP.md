@@ -116,7 +116,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 | Test for web/display.js | ✅ OpenCode (2026-12-12): `tests/display.mjs` (new) runs under plain node with a fake `document` and passes: viewBox, 18-high header band, titles, two blue trim brackets and K1 In/K2 Out, Scan 48 on WTS, and no NaN/undefined attributes across the sample, step, engines, inserts and effects pages. |
 | Chord engine in the musician docs | ✅ OpenCode (2026-12-12): [FIRST_SONG.md](docs/FIRST_SONG.md) has §7 "Add a Chord part" (steps 15–17: assign Chord on a free track, K1 quality/K2 voicing/SEL strum, hold a key, record) and Chord on the panel map's K1/K2 and SEL rows; later steps renumbered 15→18 … 20→23. [BENCH_SESSION.md](docs/BENCH_SESSION.md) has Phase 1 row 1.8 with the CHORD_ENGINE bench checks, a matching results-sheet line, and Phase 1's total raised from 75 to 90 min. All links checked. **Note for Claude Code:** ROADMAP line 53's "step 15 / step 19" now mean step 18 / step 22. Files: `docs/FIRST_SONG.md`, `docs/BENCH_SESSION.md` only. |
 | Arrhythmia instrument candidates | ✅ Codex (2026-12-13). Compared all four upstream instruments with the CircuitBuddy rack and queued the distinct sounds and alternate engines [below](#arrhythmia-instrument-candidates). |
-| Rhythm engine pack inspection | 🚧 Codex (2026-12-13 11:45). Branch `codex/engine-pack-check`; `tools/check_engine_pack.py`, `tests/test_engine_pack.py`, and the Arrhythmia roadmap section. Read-only project track-8 and upstream engine/build check for a card backup. |
+| Rhythm engine pack inspection | ✅ Codex (2026-12-13). Read-only pack inspector and six regression tests landed. Formant passed the SDK check for build 7474. Buddy Backbeat uses file slot 07 on native track 8. Live routing and preset recall are bench checks. |
 | White-row octave repeats | ✅ Codex (2026-12-13). The last white pad on both Rhythm manuals repeats the next octave root. The shared middle note sustains through either release order. Module emulator and bridge tests cover primary WTS and assigned slots. |
 
 ## Where the code actually is (2026-12-12)
@@ -165,6 +165,14 @@ Queue these as optional **Rhythm-hosted** instruments. Formant and Rings add two
 | Four-operator FM | A deeper FM patch structure alongside CircuitBuddy's two-operator FM | Recall a distinctive preset and play a four-note chord over a drum loop. |
 
 Arrhythmia 0.3.3 selects one engine per pack and plays it on native track 8. The first integration task is to verify host compatibility on a spare pack, route the selected CircuitBuddy slot to that track, and recall its preset after restarting. Check that any track-8 sample assignment is handled explicitly before trying this on a performance pack. Multiple simultaneous Rhythm-hosted engines would need a separate host capability. [Upstream catalog and host behavior](https://github.com/llcoolkm/arrhythmia/blob/829622d26497b08e6f00737d00cb4ef913d80a11/docs/user/engines.md) and [four-operator FM guide](https://github.com/llcoolkm/arrhythmia/blob/829622d26497b08e6f00737d00cb4ef913d80a11/docs/user/synth.md).
+
+Before trying an engine, run the inspector against a complete card backup and a trusted Arrhythmia checkout. It lists the base WAV assigned to track 8 in each saved project, resolves the pack and card engine selections, compares the candidate with any card copy, and runs the SDK's offline check for the specified build.
+
+```sh
+python tools/check_engine_pack.py /backup/Rhythm/00_Buddy /sdk/web/engines/formant.dse --sdk /sdk --build 7474
+```
+
+On the Buddy Backbeat backup, track 8 selects samples and its base assignment is `07_PCM.wav`. Individual steps can select other samples. The backup has no Formant engine. The 13,037-byte Formant passed the [SDK checker at the tested revision](https://github.com/llcoolkm/arrhythmia/blob/9f4a5e2dc9cecdfb4a3be2c62d5dc48e77632d30/tools/module.py) for host build 7474. Bench on a spare pack: confirm the host admits Formant, play a chord while the drums loop, and recall the preset after restart.
 
 ## Blocked, or needs a device
 
