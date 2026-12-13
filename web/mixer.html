@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Mixer · CircuitBuddy Extended</title>
+<script>if(new URLSearchParams(location.search).get("view")==="embedded")document.documentElement.classList.add("embedded");</script>
 <link rel="stylesheet" href="mixer.css">
 </head>
 <body>
@@ -12,7 +13,7 @@
     <div><p class="kicker">CircuitBuddy / Extended</p><h1>Mixer</h1><p class="subtitle">Eight channels and a stereo master.</p></div>
     <div class="tools"><a href="./">Back to rig</a><button id="reset" type="button">Reset demo</button></div>
   </header>
-  <div class="bar"><span class="badge">SIMULATED · NOT CONNECTED</span><span id="mixer-status" role="status">All channels</span></div>
+  <div class="bar"><span class="badge"><span class="full-label">SIMULATED · NOT CONNECTED</span><span class="embed-label">DEMO CONTROLS</span></span><span id="mixer-status" role="status">All channels</span></div>
   <div class="surface">
     <div id="lanes" tabindex="0" role="region" aria-label="Mixer channels, scroll for more"></div>
     <aside id="master" aria-label="Master output"></aside>

@@ -11,6 +11,7 @@ export const demoSong = {
 export function createDisplayDemo(song = demoSong) {
   let score = structuredClone(song), track = score.tracks[0]?.id, step = 0, playing = true;
   let trimOut = 230, visualizer = false, connected = true, fresh = false, snapshot, pin = {song: song.id, track: "bass"};
+  let surface = "roll";
   function publish() {
     if (connected) { snapshot = {score, track, step, playing}; fresh = true; }
   }
@@ -26,6 +27,11 @@ export function createDisplayDemo(song = demoSong) {
     advance() { if (playing) step = (step + 1) % score.steps; },
     connect(value) { if (connected !== value) { connected = value; fresh = false; } },
     publish,
+    chooseSurface(id) {
+      if (!fresh || !["roll", "mixer"].includes(id)) return false;
+      surface = id;
+      return true;
+    },
     chooseMonitor(id) {
       if (!fresh) return;
       if (id === null) pin = null;
@@ -38,7 +44,7 @@ export function createDisplayDemo(song = demoSong) {
         snapshot.score.tracks.find(t => t.id === (pin?.track ?? snapshot.track)) : undefined;
       return {
         local: {selected, screen: visualizer ? "Visualizer" : selected?.id === "kick" ? "Kick Trim" : selected?.name, step, playing, trimOut},
-        monitor: {...snapshot, monitored, pin, connected, fresh},
+        monitor: {...snapshot, monitored, pin, connected, fresh, surface},
       };
     },
   };
