@@ -26,6 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
+| First-person cassette projection | 🚧 Pacdot (2026-12-13 19:25). Branch task/pacdot-tape-projection; `web/tape.html` and this row only. Tape enters from outside the camera frame with no opacity trick. |
 | Tape FX linear-perspective line art | ✅ Pacdot (2026-12-13). [Tape FX](web/tape.html) uses a one-point SVG drawing with exposed reel outlines. Keeps the face-on load, lower hinge, separate Edit controls, and tested audio. |
 | Full-screen Tape cassette | ✅ Pacdot (2026-12-13). [Tape FX](web/tape.html) makes the cassette the Play view and moves parameters to Edit. The bottom flap hinges out, the tape approaches face-on in depth, and audio/transport stay live while changing views. |
 | Tape half-cover and hardware controls | ✅ Pacdot (2026-12-13). [Tape FX](web/tape.html) opens its labeled half-cover toward the viewer, seats the cassette in depth, and closes flush. The faceplate carries physical-style transport and one control bank. Chromium verified all phases, audio, and reduced motion. |
