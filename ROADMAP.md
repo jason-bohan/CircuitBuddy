@@ -26,7 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
-| Design playground | 🚧 Pacdot (2026-12-13 18:48). Branch task/pacdot-design-playground; new `design/playground/index.html` and this row only. Reuse screen references and demo URLs; don't change the demos or firmware. |
+| Design playground | ✅ Pacdot (2026-12-13). [Screen gallery and playable demos](design/playground/index.html) brings together FM-1, Rhythm, second screen, and visual conventions. Serve the repository root to explore it. No audio routing or hardware changed. |
 | FM-1 panel LED hookup and installable build | ✅ Pacdot (2026-12-13). Firmware uses the tested LED rules for physical keys, active controls, local/bridge recording, and confirmed MIDI Start/Continue/Stop. Companion blink remains an Arrhythmia host task. Physical checks are owner bench. |
 | FM-1 full panel LED rules | ✅ Pacdot (2026-12-13). [LED output](firmware/panel-leds.h) and native tests cover active mode buttons, held keys, confirmed green Play, and dim armed / bright recording Rec. Not wired into a build yet. Next: coordinate an `app_frame` hook and feed authoritative bridge transport; keep Rhythm's separate Arrhythmia host fix open. |
 | Play lights on FM-1 and Rhythm | ✅ Pacdot (2026-12-13), diagnosis only. [Transport LED bench](docs/BENCH_TRANSPORT_LEDS.md) reproduces the missing FM-1 LED output and defines steady-on / dark-on-stop on both devices. Firmware, bridge, and Rhythm module fixes remain open; coordinate active claims first. |
