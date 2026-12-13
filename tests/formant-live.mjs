@@ -1,0 +1,83 @@
+import assert from "node:assert/strict";
+import {mock} from "node:test";
+import * as files from "../web/rhythm-sample.js";
+import {formantLive} from "../web/formant-live.js";
+
+const fm=[],cr=[],cb=[240,125,67,66],card=[240,0,32,41,0,96,16,11];
+const live=formantLive(m=>fm.push(m),m=>cr.push(m));
+const seed={pack:1,channel:4,preset:7,morph:32,attack:64};
+// Encode the SDK layout 5 reply (little-endian struct words carried
+// as five big-endian 7-bit digits on the wire).
+const reply=Array(253).fill(0), b=Buffer.alloc(48);
+reply.splice(0,11,...card,69,5,29);reply[151]=6;reply[252]=247;
+b.write("EOP1");b[8]=1;b[9]=6;b[16]=1;b[17]=6;b.writeUInt32LE(17073,12);b.writeUInt32LE(17073,20);b.write("formant",40);
+for(let i=0;i<12;i++){const w=b.readUInt32LE(4*i);for(let j=0;j<5;j++)reply[11+5*i+j]=(w>>>(28-7*j))&127;}
+live.bind(seed);assert.equal(live.focus(3),false);
+live.fm([...cb,106,1,247]);assert.deepEqual(cr.pop(),[...card,247]);
+live.rhythm(reply);assert.ok(live.focus(3));
+assert.deepEqual(fm.pop(),[...cb,104,0,7,32,64,1,247]);assert.equal(cr.length,0);
+assert.equal(live.rhythm([248]),false);
+live.rhythm([175,96,68]);assert.deepEqual(cr.pop(),[180,21,36]);
+assert.deepEqual(fm.pop(),[...cb,104,1,7,36,64,1,247]);
+live.rhythm([180,8,9]);assert.deepEqual(fm.pop(),[...cb,104,1,9,36,64,0,247]);
+live.rhythm([180,21,126]);live.fm([...cb,105,1,126,247]);assert.deepEqual(cr.pop(),[180,21,127]);
+live.fm([158,60,80]);assert.deepEqual(cr.pop(),[148,60,80]);
+live.rhythm([175,119,9]);assert.deepEqual(cr.pop(),[132,60,0]);assert.deepEqual(fm.pop(),[...cb,104,2,247]);
+assert.equal(live.rhythm([175,96,66]),false);
+for(const invalid of [reply.slice(0,-1),reply.with(151,1),reply.with(11,16),reply.with(61,1)]){
+  live.bind(seed);live.rhythm(invalid);assert.equal(live.focus(3),false);
+}
+live.bind(null);live.rhythm(reply);assert.equal(live.focus(3),false);
+live.bind({...seed,pack:2});live.rhythm(reply);assert.equal(live.focus(3),false);
+console.log("Formant focus, control routing, clock pass-through and session reset passed.");
+
+// Run the normal connect/follow path with a saved track 8 on MIDI channel 5.
+const project=new Uint8Array(0x29484);
+project.set([82,85,83,69]); project[0x28cec+7]=9;
+project[0x28d20+41*7]=20;project[0x28d21+41*7]=40;
+mock.module("../web/rhythm-sample.js",{exports:{...files,rhythmDirectory:async()=>[],fetchRhythmProject:async()=>project}});
+const {connectBridge}=await import("../web/fm1-bridge.js");
+const port=name=>Object.assign(new EventTarget(),{name,state:"connected",open:async()=>{}});
+const fi=port("CircuitBuddy FM-1"),ri=port("Circuit Rhythm"),toFM=[],toCR=[];
+const emit=(port,data)=>port.dispatchEvent(new MessageEvent("midimessage",{data:Uint8Array.from(data)}));
+const fo={...port(fi.name),send:d=>{toFM.push([...d]);if(d[4]===5)emit(fi,[...cb,106,1,247]);}};
+const settings=new Uint8Array(27);
+settings.set([240,0,32,41,1,99,9,0,1,2,3,7,5,6,4]);settings[25]=1;settings[26]=247;
+const ro={...port(ri.name),send:d=>{
+  toCR.push([...d]);if(d[6]===73)emit(ri,settings);
+  if(d.length===9 && d[6]===16 && d[7]===11)emit(ri,reply);
+}};
+const access=Object.assign(new EventTarget(),{inputs:[fi,ri],outputs:[fo,ro]});
+navigator.requestMIDIAccess=async()=>access;
+const drafts=new Map();
+globalThis.localStorage={getItem:k=>drafts.get(k)??null,setItem:(k,v)=>drafts.set(k,v),removeItem:k=>drafts.delete(k)};
+let kit;
+const disconnect=await connectBridge(()=>{},undefined,undefined,k=>{kit=k;});
+await new Promise(r=>setImmediate(r));
+await kit.follow(1,0);
+emit(ri,[250]);emit(ri,[175,119,15]);
+assert.ok(!toFM.some(m=>m[4]===104 && m[5]===0),"publishing the engine must not claim slot 8");
+emit(fi,[...cb,66,7,7,247]); // Keep Organ on Buddy 8.
+emit(ri,[175,119,11]); // Slot 4, offer Formant as an explicit choice.
+emit(fi,[...cb,66,3,8,247]);
+assert.deepEqual(toFM.at(-1),[...cb,104,0,9,20,40,1,247]);
+emit(ri,[175,96,69]);assert.deepEqual(toCR.at(-1),[180,21,25]);
+emit(ri,[248]);assert.ok(toFM.some(m=>m.length===1 && m[0]===248));
+emit(ri,[180,8,1]);assert.deepEqual(toFM.at(-1),[...cb,104,1,1,25,40,0,247]);
+assert.ok(!toCR.some(m=>m[0]===250 || m[0]===252));
+assert.equal(kit.rack.snapshot()[7].type,7);
+const saved=kit.rack.snapshot();
+assert.equal(saved[3].type,8);
+emit(ri,[175,119,12]);emit(fi,[...cb,66,4,8,247]);
+assert.equal(kit.rack.snapshot()[4],null,"one native Formant per pack");
+kit.rack.restore(saved);
+emit(ri,[175,119,11]);
+assert.deepEqual(toFM.at(-1),[...cb,104,0,1,25,40,0,247]);
+emit(ri,[165,24,88]);assert.deepEqual(toCR.at(-1),[148,29,88]);
+emit(ri,[165,24,0]);assert.deepEqual(toCR.at(-1),[132,29,0]);
+emit(ri,[175,108,12]);emit(ri,[175,108,14]); // Hold slot 4, previous engine, release.
+assert.equal(kit.rack.snapshot()[3].type,7);
+emit(ri,[175,119,12]);emit(fi,[...cb,66,4,8,247]);
+assert.equal(kit.rack.snapshot()[4].type,8,"move the assignment to slot 5");
+assert.equal(kit.rack.snapshot()[7].type,7);
+disconnect();

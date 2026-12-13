@@ -26,7 +26,7 @@ export function splitKeyboard(send, recordPrimary, replay, report = () => {}) {
   return {
     rack(data) {
       const index = Array.from({length:8}, (_, i) => i).find(i =>
-        data[3*i+2] === 2 && [2,4,5,6,7].includes(data[3*i]));
+        data[3*i+2] === 2 && [2,4,5,6,7,8].includes(data[3*i]));
       select(index ?? -1);
     },
     octaveReport(data) {

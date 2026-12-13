@@ -1,0 +1,84 @@
+// Arrhythmia card engstatus, as decoded by SDK tools/module.py. The candidate
+// can differ from the running engine during a pack change: require both CRCs.
+const card=[240,0,32,41,0,96,16,11], cb=[240,125,67,66];
+const prefix=(d,p)=>p.every((v,i)=>d[i]===v);
+function publishedFormant(d,pack){
+  if(d.length!==[0,163,203,223,248,253][d[9]] || d[8]!==69 || d.at(-1)!==247 ||
+     d.slice(1,-1).some(v=>v>127) || (d[10]&24)!==24 || d[151]!==6)return false;
+  const bytes=[];
+  for(let i=11;i<71;i+=5){
+    if(d[i]>15)return false;
+    let word=0;for(const v of d.slice(i,i+5))word=word*128+v;
+    for(let shift=0;shift<32;shift+=8)bytes.push((word>>>shift)&255);
+  }
+  return prefix(bytes,[69,79,80,49,0]) && bytes[8]===1 && bytes[9]===6 && !bytes[10] &&
+    bytes[16]===pack && bytes[17]===6 && bytes.slice(12,16).every((v,i)=>v===bytes[20+i]) &&
+    String.fromCharCode(...bytes.slice(40,48)).replace(/\0+$/,"").toLowerCase()==="formant";
+}
+
+export function formantLive(sendFM,sendCR){
+  let state,capable=false,published=false,active=false,pending=false;
+  const held=new Set();
+  let slot=-1;
+  const available=()=>!!(state && published && capable);
+  const capability=()=>sendFM([...cb,104,3,+available(),247]);
+  function note(pitch,vel){if(available())sendCR([(vel?144:128)+state.channel,pitch,vel]);}
+  const screen=open=>sendFM([...cb,104,open?0:1,state.preset,state.morph,state.attack,+state.saved,247]);
+  function leave(close=true){
+    if(!active)return;
+    active=false;
+    for(const pitch of held)sendCR([128+state.channel,pitch,0]);
+    held.clear();
+    if(close)sendFM([...cb,104,2,247]);
+  }
+  function probe(){if(state && capable){pending=true;sendCR([...card,247]);}}
+  function bind(seed){
+    leave();published=pending=false;state=seed?{...seed,saved:true}:null;if(capable)capability();probe();
+  }
+  function observe(cc,value){
+    if(cc===8){state.preset=value<16?value:127;state.saved=false;}
+    else if(cc===21)state.morph=value;
+    else if(cc===22)state.attack=value;
+    if(active)screen(false);
+  }
+  function adjust(which,delta){
+    const cc=[8,21,22][which],previous=[state.preset,state.morph,state.attack][which];
+    const value=which===0 && previous===127?0:Math.max(0,Math.min(which===0?15:127,previous+delta));
+    if(value===previous)return;
+    sendCR([176+state.channel,cc,value]);observe(cc,value);
+  }
+  return {
+    bind, leave, available, note,
+    focus(index){if(!available())return false;slot=index;active=true;screen(true);return true;},
+    rhythm(d){
+      if(prefix(d,card)){
+        if(pending){published=publishedFormant(d,state.pack);if(published)pending=false;else leave();capability();}
+        return true;
+      }
+      if(!state)return false;
+      if(d.length===3 && d[0]===176+state.channel && [8,21,22].includes(d[1])){
+        observe(d[1],d[2]);return active;
+      }
+      if(active && d.length===3 && d[0]===175 && (d[1]===96 || d[1]===111)){
+        adjust(d[1]===96?1:2,d[2]-64);return true;
+      }
+      if(active && d[0]===175 && d[1]===119 && d[2]!==8+slot)leave();
+      return false;
+    },
+    fm(d){
+      if(d.length===7 && prefix(d,[...cb,106,1]) && d[6]===247){capable=true;probe();return true;}
+      if(!active)return false;
+      if(d.length===8 && prefix(d,[...cb,105]) && d[7]===247){
+        if(d[5]===3)leave(false);
+        else if(d[5]<3 && d[6]<128)adjust(d[5],d[6]-64);
+        return true;
+      }
+      if(d.length===3 && (d[0]===158 || d[0]===142)){
+        if(d[0]===158 && d[2]){held.add(d[1]);sendCR([144+state.channel,d[1],d[2]]);}
+        else if(held.delete(d[1]))sendCR([128+state.channel,d[1],0]);
+        return true;
+      }
+      return false;
+    }
+  };
+}

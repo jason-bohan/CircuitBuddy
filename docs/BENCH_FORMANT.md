@@ -24,4 +24,15 @@ If track 8 still plays a sample, first check that `engine.cfg` is directly insid
 
 To return to the normal rig, stop playback, turn the Rhythm off, replace the spare with the performance card, and load Buddy Backbeat as usual.
 
+## Buddy view on the instruments
+
+Use the paired Formant FM-1 build and `rhythm-companion/02cbgrid.mod` with the updated USB bridge. The owner chooses when to install them. After installation, use a fresh bridge tab, connect both instruments and follow the open Buddy Backbeat project. Close any earlier temporary key router when making that switch.
+
+1. In Buddy Grid press **Sample**, then an empty numbered button from **3 through 8**. Turn the FM-1 **SELECT** encoder to **Formant** and press it to assign. Tap that number again to open the preset and vowel display. **TRACK 8** identifies the native Rhythm mixer channel for every assignment. Slot 8 can hold another Buddy engine. To move Formant, hold its old number and use the arrows to choose a replacement, release, then assign Formant in the new slot. Each project can use the single pack engine once.
+2. **SAVED** beside the title identifies the preset from the last SD save. Native preset changes received on track 8 (CC 8) take precedence. If the preset was changed before the bridge connected, use **SELECT** on the FM-1 to choose it explicitly. An unrecognized saved sound shows **Select preset**. The vowel and attack controls also initialize from the project and follow live CC 21 and 22.
+3. With the beat looping and Record off, release the numbered button and turn Rhythm **1 · Tune**. The bridge sends the new vowel value to native track 8 and the same value to the FM-1. Turn slowly through A–E–I–O–U, then reverse. Listen for the vowel to change over the kick and snare. FM-1 **K1** controls the same sweep. **K2** controls attack.
+4. Play a chord on the FM-1 keys. Switch back to **Sample → 1** with a key held, then release. Listen for the choir to release and the drums to keep time. Check the Formant view stays inactive for a pack using samples or another engine.
+
+The panel reports base controls and observed MIDI changes. Automation applied only inside the Rhythm DSP has no corresponding display update unless the Rhythm transmits it. The software checks cover the FM-1 panel, compiled grid gesture and bridge path. Physical panel timing and sound while changing views remain bench checks.
+
 The pad map, sound names, macro assignments and four-voice limit come from the [Arrhythmia engine guide](https://github.com/llcoolkm/arrhythmia/blob/9f4a5e2dc9cecdfb4a3be2c62d5dc48e77632d30/docs/user/engines.md). The host's selection and fallback rules are in the [track 8 guide](https://github.com/llcoolkm/arrhythmia/blob/9f4a5e2dc9cecdfb4a3be2c62d5dc48e77632d30/docs/user/synth.md).

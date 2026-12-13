@@ -588,6 +588,9 @@ void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
     }
     /* Buddy Grid owns the encoder and receives a signed move, rather than the
      * stock panel's absolute CC. A held number or hit keeps its edit gesture. */
+    if(kind==5 && index==0 && value && GRID->engine_slot>=2 && !GRID->edit && !GRID->layout_edit && !GRID->engine_held){
+        midi(0x60afu|(limit(64+(int16_t)value,1,127)<<16));
+    }
     if(kind==5 && index==1 && value && !GRID->layout_edit){
         unsigned p=0;while(p<32 && !GRID->held[p].active)p++;
         if(p==32)midi(0x6fafu|(limit(64+(int16_t)value,1,127)<<16));

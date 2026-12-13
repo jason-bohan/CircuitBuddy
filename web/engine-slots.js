@@ -4,8 +4,8 @@ import {checkKit,newKit,inRange,hitPacket} from "./drum-kit.js";
 import {decodeClip,encodeClip} from "./take-save.js";
 
 const header=[240,125,67,66];
-const drum=1,synth=2,resample=3,bass=4,chord=5,fmSynth=6,organ=7;   // fmSynth: "fm" is the FM-1 connection below
-const assignable=[drum,synth,resample,bass,chord,fmSynth,organ];
+const drum=1,synth=2,resample=3,bass=4,chord=5,fmSynth=6,organ=7,formant=8;   // fmSynth: "fm" is the FM-1 connection below
+const assignable=[drum,synth,resample,bass,chord,fmSynth,organ,formant];
 export const validOrganPatch=p=>Array.isArray(p) && p.length===2 &&
   p.every((v,i)=>Number.isInteger(v) && v>=0 && v<=(i?127:3));
 const bassChannels=[8,9,10,11,12,15];
@@ -42,6 +42,7 @@ export function checkedPhrase(p,maxNotes=4){
 export function validateSlots(saved){
   let pages=0;
   if(!Array.isArray(saved)||saved.length>8)throw Error("Invalid engine slot list.");
+  if(saved.filter(s=>s?.type===formant).length>1)throw Error("Only one Rhythm Formant can be assigned.");
   saved.forEach((s,i)=>{
     if(s==null)return;
     if(s.kit!==undefined){
@@ -64,7 +65,7 @@ export function validateSlots(saved){
   return saved;
 }
 
-export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},onRack=()=>{},onMode=()=>{},lengthMode,trackProtocol=()=>true,storage=localStorage}){
+export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},onRack=()=>{},onMode=()=>{},hosted,lengthMode,trackProtocol=()=>true,storage=localStorage}){
   const voiceChannel=(type,index)=>type===bass||type===chord||type===fmSynth||type===organ?bassChannels[index-2]:type===resample && !trackProtocol()?13:index;
   let browsing=0,transfer=0,closed=false,primary=false,primaryPatch=initialWTS();
   const pending=new Set(),captures=new Set();
@@ -82,7 +83,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     job.catch(e=>report(e.message)).finally(()=>pending.delete(job));
   }
   function configure(index,slot){
-    fm.send([...header,74,index,slot?.type||0,247]);
+    fm.send([...header,74,index,slot?.type===formant?0:slot?.type||0,247]);
     if(slot?.clip && writeClip){
       const id=transfer=transfer%16383+1;
       const current=()=>!closed && slots[index]===slot;
@@ -122,6 +123,10 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     if(key)storage.setItem(key,JSON.stringify(snapshot()));
     publishRack();
   }
+  function playNote(type,index,pitch,vel){
+    if(type===formant)hosted?.note(pitch,vel);
+    else fm.send([(vel?144:128)+voiceChannel(type,index),pitch,vel]);
+  }
   function make(index,type,phrase,patch,clip,refs,drumKit){
     const samples=type===drum?(refs?.slice()??(index!==0?kit.sampleRefs?.():undefined)):undefined;
     const take=new JacquardTake(()=>{},m=>{
@@ -136,7 +141,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       }
       else if(command===174 && type===synth)fm.send([160+index,pitch,velocity]);
       else if(command===190 && type===synth)fm.send([...header,82,index,pitch,velocity,247]);
-      else if(type!==drum && (command===158||command===142))fm.send([(command&240)+voiceChannel(type,index),pitch,velocity]);
+      else if(type!==drum && (command===158||command===142))playNote(type,index,pitch,command===158?velocity:0);
     },lengthMode);
     if(phrase)take.phrase=structuredClone(phrase);
     take.owned=true;take.running=running;take.tick=tick;
@@ -222,14 +227,14 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
   function releaseLive(){
     for(let i=0;i<8;i++)if(held&(1<<i)){
       if(slots[selected]?.type===drum)kit.drumNote(i,0);
-      else if(slots[selected])fm.send([128+voiceChannel(slots[selected].type,selected),60+i,0]);
+      else if(slots[selected])playNote(slots[selected].type,selected,60+i,0);
     }
     held=0;
-    if(slots[selected] && slots[selected].type!==drum)for(const pitch of pianoNotes.values())fm.send([128+voiceChannel(slots[selected].type,selected),pitch,0]);
+    if(slots[selected] && slots[selected].type!==drum)for(const pitch of pianoNotes.values())playNote(slots[selected].type,selected,pitch,0);
     pianoNotes.clear();
   }
   function leave(){
-    kitHeld=0;
+    hosted?.leave();kitHeld=0;
     releaseLive();kit.selectSlotKit?.(null);primary=false;browsing=0;editView=false;viewStamp=polyStamp="";focus=null;pinned=null;base=60;heldSteps.clear();
     if(slots[selected]?.take.state!=="idle" && slots[selected]){slots[selected].take.finish();save();}
     selected=-1;
@@ -255,7 +260,8 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     if(key){
       primaryPatch=saved[1]?.patch.slice()||initialWTS();
       fm.send([...header,81,1,...primaryPatch,247]);
-      saved.forEach((s,i)=>{if(s && (i===0||i>=2 && i<8) && assignable.includes(s.type))slots[i]=make(i,s.type,s.phrase,s.patch,s.clip,s.samples,s.kit);});
+      if(saved.filter(s=>s?.type===formant).length>1)throw Error("Only one Rhythm Formant can be assigned.");
+  saved.forEach((s,i)=>{if(s && (i===0||i>=2 && i<8) && assignable.includes(s.type))slots[i]=make(i,s.type,s.phrase,s.patch,s.clip,s.samples,s.kit);});
     }
     for(let i=2;i<8;i++)configure(i,slots[i]);
     publishRack();
@@ -265,6 +271,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     if(slot)onMode(slot.take.mode);
     fm.send([...header,65,selected,slot?.type||0,247]);
     kit.selectSlotKit?.(slot?.samples,save);
+    if(slot?.type===formant && !hosted?.focus(selected))report("This pack needs Formant on native Rhythm track 8.");
     if(slot?.type===drum)kit.showKit(0,0,slot.samples);
   }
   const heldSteps=new HeldSteps();
@@ -307,24 +314,27 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
   }
   function assign(type){
     const old=slots[selected];
+    if(type===formant && (!hosted?.available() || slots.some((s,i)=>i!==selected && s?.type===formant))){
+      browsing=0;display();report("Formant needs the active pack engine and one free assignment.");return false;
+    }
     if(!old || old.type!==type){
-      releaseLive();
+      hosted?.leave();releaseLive();
       if(old){old.take.finish();old.take.silence();}
       const slot=make(selected,type,old?.take.phrase);
       if(old)slot.take.origin=old.take.origin;
       slots[selected]=slot;configure(selected,slot);save();
     }
-    browsing=0;display();
+    browsing=0;display();return true;
   }
   function receiveFM(d){
     if(d.length===7 && header.every((v,i)=>v===d[i]) && d[4]===88 && d[5]<=4 && d[6]===247){fmOctave=d[5];return true;}
     if(d.length===7 && header.every((v,i)=>v===d[i]) && d[4]===99 && d[5]<=1 && d[6]===247){
       localOrgan=!!d[5];return true;
     }
-    if(d[0]===240 && d[1]===125 && d[2]===67 && d[3]===66 && d[4]===66){
+    if(d.length===8 && d[7]===247 && header.every((v,i)=>d[i]===v) && d[4]===66){
       project();
       if(key && d[5]===selected && selected>=2 && (!slots[selected] || browsing) && assignable.includes(d[6])){
-        assign(d[6]);report("Assigned engine "+(selected+1)+".");
+        if(assign(d[6]))report("Assigned engine "+(selected+1)+".");
       }
       return true;
     }
@@ -390,7 +400,9 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       else if(action<2){
         const current=browsing || slots[selected]?.type || (index===2?resample:drum);
         const next=assignable.indexOf(current)+(action?1:-1);
-        browsing=assignable[Math.max(0,Math.min(assignable.length-1,next))];
+        const last=assignable.length-(hosted?.available()?1:2);
+        browsing=assignable[Math.max(0,Math.min(last,next))];
+        hosted?.leave();
         fm.send([...header,67,index,browsing,247]);
       }
       return true;
@@ -431,12 +443,15 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       if(recording?.take.state==="record" && recording.publishedBars!==recording.take.phrase.bars){
         recording.publishedBars=recording.take.phrase.bars;publishRack();
       }
-      if(editView && slots[selected] && [synth,bass,chord,fmSynth,organ].includes(slots[selected].type))showRoll(slots[selected].take);
+      if(editView && slots[selected] && [synth,bass,chord,fmSynth,organ,formant].includes(slots[selected].type))showRoll(slots[selected].take);
       return false;
     }
     if(d[0]===175 && d[1]===119){
       project();
-      if(d[2]>=10 && d[2]<=15 && selected===d[2]-8)return true;
+      if(d[2]>=10 && d[2]<=15 && selected===d[2]-8){
+        if(slots[selected]?.type===formant && !browsing)display();
+        return true;
+      }
       leave();
       rackFocus=d[2]>=9?d[2]-8:0;publishRack();
       primary=d[2]===9;
@@ -464,7 +479,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       if(d[1]===103){if(editView)display();viewStamp=polyStamp="";editView=false;focus=null;heldSteps.clear();return true;}
       if(d[1]===104)base=d[2];
       if(d[1]===107)pinned=d[2]?(pinned??displayedBar(lane.take)):null;
-      editView=true;if([synth,bass,chord,fmSynth,organ].includes(lane.type))showRoll(lane.take);return true;
+      editView=true;if([synth,bass,chord,fmSynth,organ,formant].includes(lane.type))showRoll(lane.take);return true;
     }
     if(d[0]>=166 && d[0]<=172 && lane){
       const take=lane.take, pitch=lane.type===drum?recordNote+(d[1]-base):d[1];
@@ -480,7 +495,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
           if(d[0]===166){const next=Math.max(29,Math.min(103,n.pitch+delta));if(!voices.some(v=>v!==n && v.pitch===next))focus.pitch=n.pitch=next;}
           take.polyBar=-1;save();}
       }
-      editView=true;if([synth,bass,chord,fmSynth,organ].includes(lane.type))showRoll(take);return true;
+      editView=true;if([synth,bass,chord,fmSynth,organ,formant].includes(lane.type))showRoll(take);return true;
     }
     if(d[0]===165){
       // Buddy Grid keyboard on a synth slot (docs/SYNTH_PADS.md): note 24 + 12 x shift + key.
@@ -490,7 +505,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       if(d[2])pianoNotes.set(d[1],pitch);else pianoNotes.delete(d[1]);
       if(pitch===undefined)return true;
       if(s.type===drum){const p=(pitch-29)%8;kit.drumNote(p,d[2],s.samples?.[p]);kit.showKit(p,d[2]?1<<p:0,s.samples);}
-      else fm.send([(d[2]?144:128)+voiceChannel(s.type,selected),pitch,d[2]]);
+      else playNote(s.type,selected,pitch,d[2]);
       if(d[2])inputTrigger();
       s.take.key(pitch,d[2]);editView=false;return true;
     }
@@ -509,7 +524,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       editView=false;
       held=vel?held|(1<<pad):held&~(1<<pad);
       if(s.type===drum){kit.drumNote(pad,vel,s.samples?.[pad]);kit.showKit(pad,held,s.samples);}
-      else fm.send([(vel?144:128)+voiceChannel(s.type,selected),60+pad,vel]);
+      else playNote(s.type,selected,60+pad,vel);
       if(vel)inputTrigger();
       s.take.key((s.type===drum?recordNote:60)+pad,vel);
     }
