@@ -403,12 +403,15 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       }
       return true;
     }
-    if(relativeStart)return true;
-    if((d[0]&240)===176 && d[1]===22 && slots[selected]?.type===synth){
+    if((relativeStart || absoluteStart) && slots[selected]?.type===synth){
       if(editView && focus)return true;
-      const slot=slots[selected];slot.patch[0]=d[2];slot.take.control(22,d[2]);
-      fm.send([...header,82,selected,22,d[2],247]);save();return true;
+      const slot=slots[selected];
+      const scan=relativeStart?Math.max(0,Math.min(127,slot.patch[0]+d[2]-64)):d[2];
+      if(relativeStart && scan===slot.patch[0])return true;
+      slot.patch[0]=scan;slot.take.control(22,scan);
+      fm.send([...header,82,selected,22,scan,247]);save();return true;
     }
+    if(relativeStart)return true;
     if(d[0]===207){leave();return false;}
     if(d[0]>=248){
       if([248,250,251,252].includes(d[0]))fm.send([d[0]]);
