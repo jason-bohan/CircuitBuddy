@@ -3,7 +3,29 @@
 #define MIXER_RGB(i,r,g,b) RGB(r,g,b),
 static const uint16_t mixer_palette[8]={BUDDY_SLOT_PALETTE(MIXER_RGB)};
 #undef MIXER_RGB
+static void panel_fm1_settings(void){
+    if(panel_last_layout!=0x4001){
+        lcd_fill(0,0,240,240,C_BLACK);
+        panel_last_layout=0x4001;
+        panel_header("FM-1","SETTINGS",P_SKY,"");
+        panel_title("FM-1 settings","");
+        panel_keys(PK("SEL","Change",P_SKY),PK("TURN","Select",P_SKY),PK("HOME","Back",0));
+    }
+    const char *const names[]={"Wireless Display","USB Mode"};
+    const char *values[]={phone_enabled?"ON":"OFF",plat_usb_host_state()==USBH_OFF?"DEVICE":"HOST"};
+    for(unsigned i=0;i<2;i++){
+        unsigned active=i==settings_selected;
+        cv_begin(224,41,active?panel_mix(P_STAGE,P_SKY,14):P_STAGE);
+        panel_frame(0,0,224,41,active?P_SKY:P_RULE);
+        cv_text(8,8,&FONT_XS,names[i],active?P_SKY:P_TEXT);
+        cv_text(215-text_w(&FONT_XS,values[i]),8,&FONT_XS,values[i],P_TEXT);
+        if(i)cv_text(8,24,&FONT_T,"Changing mode reconnects MIDI",P_GRAY);
+        else cv_text(8,24,&FONT_T,"Bluetooth display link",P_GRAY);
+        cv_blit(8,55+49*i);
+    }
+}
 static void panel_master_mixer(void){
+    if(mixer_open==CB_OVERLAY_SETTINGS){panel_fm1_settings();return;}
     static const char *const engine[]={"Empty","Drum kit","WTS","Resample","Bass","Chord","FM","Organ","Formant"};
     static unsigned previous_strip[8],previous_return;
     unsigned full=panel_last_layout!=0x4000;

@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 from test_fm1_mvp import HOST
+from test_phone_display import DISPLAY_TOGGLE
 
 ROOT = Path(__file__).resolve().parents[1]
 CB_DRUM, CB_ROLL = 8, 10
@@ -51,7 +52,7 @@ class PhoneLogical(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)/"usb.txt"
             path.write_text("\n".join(["wait 100",request,"wait 200",*raw_usb,"wait 100",
-                "tap GLO","wait 1600","ble connect",*LOGICAL,"wait 2100",*LOGICAL,"wait 2100",
+                *DISPLAY_TOGGLE,"wait 1600","ble connect",*LOGICAL,"wait 2100",*LOGICAL,"wait 2100",
                 *LOGICAL,"wait 500",*raw_usb,"wait 200"]))
             subprocess.run([str(HOST),str(path),tmp],cwd=tmp,check=True,capture_output=True)
             lines=(Path(tmp)/"midi_out.txt").read_text().splitlines()
@@ -71,7 +72,7 @@ class PhoneLogical(unittest.TestCase):
     def test_rack_from_bridge_reaches_phone_decoder(self):
         rack=[1,2,1,2,8,2,0,0,0,4,4,1]+[0]*12
         packet="sysex "+bytes([240,125,67,66,87,*rack,247]).hex(" ")
-        data,st=self.run_host(["wait 100",packet,"press GLO","wait 800","release GLO","wait 1600","ble connect",*LOGICAL,
+        data,st=self.run_host(["wait 100",packet,*DISPLAY_TOGGLE,"wait 1600","ble connect",*LOGICAL,
                                "wait 200",packet,"wait 200"])
         self.assertEqual(st["rack"],[rack[i:i+3] for i in range(0,24,3)])
         self.assertEqual(data.count(bytes([240,125,70,83,49])),1)
@@ -79,7 +80,7 @@ class PhoneLogical(unittest.TestCase):
     def test_drum_page_title_and_peaks_without_pixels(self):
         drum = [240, 125, 67, 66, 52, 0, 2, 0, 127, 4, *b"Kick", *([32, 96] * 100), 5, 247]
         data, st = self.run_host(["wait 100", "sysex " + bytes(drum).hex(" "), "wait 100",
-                                  "tap GLO", "wait 1600", "ble connect", *LOGICAL, "wait 1200"])
+                                  *DISPLAY_TOGGLE, "wait 1600", "ble connect", *LOGICAL, "wait 1200"])
         self.assertTrue(st["logical"])
         self.assertEqual(st["page"], CB_DRUM)
         self.assertEqual(st["title"], "Kick")
@@ -102,14 +103,14 @@ class PhoneLogical(unittest.TestCase):
         def kit(names):
             return wire(59,0,*(v for name in names for v in (len(name),*name.encode())))
         names=["Kick","Snare","Tom","Hat closed","Hat open","Clap","Rim","Crash"]
-        script=["wait 100",wire(5,1,1,1,1,1,1),kit(names),wire(94,*b"Buddy Backbeat"),"tap GLO","wait 1600","ble connect",*LOGICAL,"wait 100"]
+        script=["wait 100",wire(5,1,1,1,1,1,1),kit(names),wire(94,*b"Buddy Backbeat"),*DISPLAY_TOGGLE,"wait 1600","ble connect",*LOGICAL,"wait 100"]
         for pad in range(8):
             script += ["expect_sysex "+bytes([240,125,67,66,92,1,0,pad,247]).hex(" "),
                        wire(93,1,0,pad,*([pad,127-pad]*16)),"wait 80"]
         script += [wire(61,7,0,1),"wait 100",kit(["Other"]+names[1:]),"wait 80",
                    wire(93,1,0,0,*([0,127]*16)),wire(93,2,0,0,*([70,10]*16)),
                    wire(93,2,0,0,*([22,99]*16)),"wait 80",wire(63,4,3,*range(8)),
-                   "wait 4600",*LOGICAL,"wait 160"]
+                   "wait 4600",LOGICAL[0],"wait 20",LOGICAL[1],"wait 160"]
         data,state=self.run_host(script)
         self.assertIn(bytes([240,125,70,83,18,0])+b"Buddy Backbeat"+bytes([247]),data)
         self.assertEqual(state["title"],"")  # replacement map without a project name
@@ -129,7 +130,7 @@ class PhoneLogical(unittest.TestCase):
         script = ["wait 100", event(100, 1)]
         for step, (pitch, gate) in enumerate(notes):
             script += [event(step * 2, pitch), event(step * 2 + 1, gate)]
-        script += [event(101, 1), event(102, 0), "tap GLO", "wait 1600", "ble connect", *LOGICAL, "wait 1400",
+        script += [event(101, 1), event(102, 0), *DISPLAY_TOGGLE, "wait 1600", "ble connect", *LOGICAL, "wait 1400",
                    event(102, 7), "wait 300"]
         data, st = self.run_host(script)
         self.assertTrue(st["logical"])
