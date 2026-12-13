@@ -1,5 +1,5 @@
 const barTicks=96; // 4/4 at the bridge's 24 PPQN
-const players=["Rhythm","FM-1"];
+const defaultPlayers=["Rhythm","FM-1"];
 
 // One shared simulated transport decides. A launch is a single event carrying
 // the outgoing and incoming section, so renderers can release the old notes
@@ -11,8 +11,10 @@ export class SectionCue {
   #running=false;
   #tick=-1;
   #serial=0;
+  #players;
 
-  constructor(sections,initial){
+  constructor(sections,initial,players=defaultPlayers){
+    this.#players=[...players];
     this.#sections=new Set(sections);
     if(!this.#sections.has(initial))throw new RangeError("Unknown initial section");
     this.#live=initial;
@@ -21,7 +23,7 @@ export class SectionCue {
   get pending(){
     const cue=this.#pending;
     if(!cue)return null;
-    return {id:cue.id,section:cue.section,at:cue.at,waiting:players.filter(p=>!cue.ready.has(p))};
+    return {id:cue.id,section:cue.section,at:cue.at,waiting:this.#players.filter(p=>!cue.ready.has(p))};
   }
   start(){
     if(this.#running)return false;
@@ -42,7 +44,7 @@ export class SectionCue {
   }
   prepare(id,player,ready=true){
     const cue=this.#pending;
-    if(!cue || cue.id!==id || !players.includes(player))return false;
+    if(!cue || cue.id!==id || !this.#players.includes(player))return false;
     if(ready)cue.ready.add(player);else cue.ready.delete(player);
     return true;
   }
@@ -54,7 +56,7 @@ export class SectionCue {
     this.#pending=null;
     const {id,section,at}=cue;
     if(position>at)return {kind:"skipped",id,section,at,reason:"missed-boundary"};
-    const waiting=players.filter(p=>!cue.ready.has(p));
+    const waiting=this.#players.filter(p=>!cue.ready.has(p));
     if(waiting.length)return {kind:"skipped",id,section,at,reason:"not-ready",waiting};
     const from=this.#live;this.#live=section;
     return {kind:"launch",id,section,from,at};
