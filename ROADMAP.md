@@ -26,6 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
+| Product 7: repeatable bridge reconnect bench | 🚧 Pacdot (2026-12-13 16:24 UTC). Branch: `task/m7-bridge-bench`; files: new `docs/BENCH_BRIDGE_RECONNECT.md` and this row. Cover integrated PRs #4–#6; no shared keyboard, firmware, or bridge edits. |
 | M3: native drum voice-allocation regression | ✅ Pacdot (2026-12-13). [Native PCM checks](tests/test_drum_engine.py) verify finished-slot reuse, oldest-tail replacement when all eight voices are busy, and saturation without wraparound. Physical clicks and DSP load remain bench. |
 | Shared synth keyboard | ✅ Codex (2026-12-13). [PR #6](https://github.com/jason-bohan/CircuitBuddy/pull/6) links Sample-view WTS and assigned synths to one split and both octave controls. FM-1 build `B82A4D86` and Rhythm module (13,372 B) are ready for the [owner bench](docs/SYNTH_PADS.md#owner-bench). Includes Pacdot's [port recovery](https://github.com/jason-bohan/CircuitBuddy/pull/4) and [stale waveform protection](https://github.com/jason-bohan/CircuitBuddy/pull/5). |
 | M1: discard a waveform read from an old Rhythm connection | ✅ Pacdot (2026-12-13). [Simulated Web MIDI](tests/bridge-reconnect.mjs): a late WAV cannot paint the FM-1 after reconnect, and an interrupted transfer does not make a fresh request wait for the old ACK. Physical USB remains bench. |
