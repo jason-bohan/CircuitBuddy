@@ -26,6 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
+| FM-1 full-panel Visualizer preview | 🚧 Pacdot (2026-12-13 13:09), `task/pacdot-local-visualizer`. Files: `design/extended-pin/{index.html,ui.mjs,state.mjs,visualizer.mjs,README.md}` and `tests/extended-pin.mjs`. Browser simulation only; no shared renderers or firmware. |
 | Next-bar section cue simulator | ✅ Pacdot (2026-12-13). [Shared-clock regression](tests/section-cue.mjs) launches two- and eight-bar players together, or keeps both on the current section. Live timing and UI remain open. |
 | Extended visual mixer preview | ✅ Pacdot (2026-12-13). [Eight channels and stereo master](web/mixer.html) with interactive demo faders, mute/solo and sends. Simulated only; no live routing or meter feed. |
 | Tape FX browser instrument | ✅ Pacdot (2026-12-13). [Playable Tape page](web/tape.html) has a stereo demo, Drive, Wow, Flutter, Mix and Bypass. Browser-only; live input and hardware routing were not changed. |
