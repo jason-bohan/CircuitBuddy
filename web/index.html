@@ -19,25 +19,101 @@ nav.gearline button[aria-pressed=true],#menuRows button.active{background:var(--
 <link rel="stylesheet" href="organ-roll.css">
 <link rel="stylesheet" href="organ-panel.css">
 <header><h1>CircuitBuddy</h1><span>Pattern lab · Browser preview</span></header>
-<section id="organControls" class="organ-cabinet" aria-labelledby="organCabinetTitle" hidden>
-  <header class="organ-header">
-    <div><span class="organ-kicker">CircuitBuddy / Engine 07</span><h3 id="organCabinetTitle">Tonewheel Organ</h3></div>
-    <output id="organPlayback" class="organ-status"></output>
-  </header>
-  <div class="organ-instrument">
-    <div class="organ-stopbank">
-      <div class="organ-caption"><span>Registration</span><strong id="organRegistration"></strong></div>
-      <div class="organ-drawbars" id="organDrawbars" role="img" aria-label="Drawbar levels">
-        <div><span>16′</span><i></i></div><div><span>8′</span><i></i></div><div><span>4′</span><i></i></div><div><span>2⅔′</span><i></i></div><div><span>2′</span><i></i></div>
-      </div>
-      <label>Stops <select id="organStops"></select></label>
-    </div>
-    <div class="organ-speaker">
-      <div class="organ-caption"><span>Rotary cabinet</span><strong id="organRate"></strong></div>
-      <div class="organ-grille" aria-hidden="true"><div class="organ-rotor" id="organRotorGraphic"></div><i></i></div>
-      <label>Rotor <input id="organRotor" type="range" min="0" max="127"></label>
-    </div>
+<section id="organControls" class="organ-instrument-panel" aria-labelledby="organCabinetTitle" hidden>
+  <header class="organ-header"><h2 id="organCabinetTitle">Organ</h2><output id="organPlayback" class="organ-status"></output></header>
+  <nav class="organ-pages" aria-label="Organ pages">
+    <button type="button" id="organEditTab" aria-controls="organEditPage" aria-pressed="true">Edit</button>
+    <button type="button" id="organFxTab" aria-controls="organFxPage" aria-pressed="false">FX</button>
+  </nav>
+  <section id="organEditPage" aria-label="Organ sound">
+<div id="organEditScreen" data-play="false">
+<svg viewBox="0 0 800 420" role="img" aria-labelledby="organEditTitle organEditDescription">
+<title id="organEditTitle">Tonewheel organ instrument display</title>
+<desc id="organEditDescription">Five drawbar positions, a rotary speaker speed, and a keyboard voicing display.</desc>
+<rect width="800" height="420" fill="#100f1a"/>
+<path d="M0 58H800M484 58V315M0 315H800" stroke="#343145"/>
+<text x="23" y="36" font-size="20" fill="#f0eee3" font-weight="700">TONEWHEEL</text>
+<text x="173" y="36" font-size="12" fill="#9a9db5">ENGINE 07</text>
+<text x="662" y="36" font-size="13" fill="#b2b6cb">LOCAL</text>
+<rect x="720" y="20" width="58" height="22" rx="2" fill="#151e1b" stroke="#4a6951"/>
+<text id="organVoiceState" x="749" y="36" text-anchor="middle" font-size="11" fill="#c2e694">READY</text>
+<rect x="24" y="75" width="110" height="23" rx="2" fill="#6bd5ef"/>
+<text x="34" y="92" font-size="13" fill="#111019" font-weight="bold">K1 · STOPS</text>
+<text id="organRegistration" x="153" y="93" font-size="19" fill="#f4f0e4" font-weight="bold">WARM</text>
+<g id="organDrawbars"></g>
+<rect x="510" y="75" width="111" height="23" rx="2" fill="#ff8c59"/>
+<text x="520" y="92" font-size="13" fill="#19111e" font-weight="bold">K2 · ROTOR</text>
+<circle cx="603" cy="168" r="60" fill="#141320" stroke="#40344c" stroke-dasharray="2 5" stroke-width="3"/>
+<circle cx="603" cy="168" r="48" fill="#221725" stroke="#8d5149"/>
+<g id="organRotorGraphic" fill="none" stroke-width="8" stroke-linecap="round">
+ <path d="M603 124a44 44 0 0 1 42 31" stroke="#ff955d"/>
+ <path d="M645 179a44 44 0 0 1 -31 32" stroke="#ff7357"/>
+ <path d="M592 211a44 44 0 0 1 -31 -32" stroke="#b95965"/>
+ <path d="M561 155a44 44 0 0 1 31 -31" stroke="#d66862"/>
+</g>
+<circle cx="603" cy="168" r="17" fill="#110f19" stroke="#f69a67" stroke-width="2"/>
+<path d="M597 168h12M603 162v12" stroke="#f69a67" stroke-linecap="round"/>
+<text id="organRate" x="658" y="166" fill="#ffac78" font-size="24" font-weight="bold">3.1</text>
+<text x="662" y="186" fill="#c19594" font-size="12">HZ TARGET</text>
+<path d="M524 256h222" stroke="#4e3b4d" stroke-width="3"/><path id="organSpeedFill" d="M524 256h0" stroke="#ff925e" stroke-width="3"/>
+<text x="524" y="278" fill="#d9b2a7" font-size="12">SLOW</text>
+<text x="746" y="278" fill="#d9b2a7" text-anchor="end" font-size="12">FAST</text>
+<text x="24" y="355" fill="#c4e295" font-size="14" font-weight="bold">VOICE</text>
+<text id="organVoicing" x="24" y="379" fill="#b7bbd0" font-size="13">NO KEYS</text>
+<g id="organKeys"></g>
+</svg>
+</div>
+  <div class="organ-actions organ-edit-controls">
+    <label>Stops <select id="organStops"></select></label>
+    <label>Rotor <input id="organRotor" type="range" min="0" max="127"></label>
   </div>
+  </section>
+  <section id="organFxPage" aria-label="Organ effects" hidden>
+<div id="organFxScreen">
+<svg viewBox="0 0 800 420" role="img" aria-labelledby="fx-title fx-description">
+<title id="fx-title">Juno chorus insert</title>
+<desc id="fx-description">The illustration shows the opposite left and right modulation sweeps. The dry and chorus paths reach the FM-1 output before Rhythm Grid FX.</desc>
+<rect width="800" height="420" fill="#100f1a"/>
+<path d="M0 58H800M0 320H800" stroke="#343145"/>
+<text x="23" y="36" font-size="20" fill="#f0eee3" font-weight="700">JUNO CHORUS</text>
+<text x="201" y="36" font-size="12" fill="#cdbafb">FM-1 INSERT</text>
+<rect id="fx-badge" x="680" y="20" width="98" height="22" rx="2" fill="#231d35" stroke="#695e8a"/>
+<text id="fx-status" x="729" y="36" text-anchor="middle" font-size="11" fill="#dfcbff">BYPASS</text>
+<rect x="24" y="74" width="120" height="23" rx="2" fill="#cbb6ff"/>
+<text x="34" y="91" font-size="13" fill="#1c152a" font-weight="bold">K1 · MODE</text>
+<text id="fx-mode" x="162" y="92" font-size="16" fill="#f0eee3">I</text>
+<text x="512" y="91" font-size="12" fill="#aeb1c9">STEREO DELAY SWEEP</text>
+<rect x="24" y="112" width="752" height="129" rx="4" fill="#171627" stroke="#3b3651"/>
+<path d="M49 149H749M49 176H749M49 203H749M189 125V228M329 125V228M469 125V228M609 125V228" stroke="#352f48"/>
+<path id="sweep-r" fill="none" stroke="#6bcbe0" stroke-dasharray="5 4" stroke-width="2"/>
+<path id="sweep-l" fill="none" stroke="#e0c9ff" stroke-width="2.4"/>
+<text x="46" y="229" font-size="11" fill="#e0c9ff">L —</text>
+<text x="96" y="229" font-size="11" fill="#6bcbe0">R – –</text>
+<text id="fx-span" x="748" y="229" text-anchor="end" font-size="11" fill="#b2acc1">3 S</text>
+<rect x="24" y="260" width="120" height="23" rx="2" fill="#cbb6ff"/>
+<text x="34" y="277" font-size="13" fill="#1c152a" font-weight="bold">K2 · TONE</text>
+<text id="tone-number" x="162" y="277" font-size="14" fill="#f0eee3">70 / 127</text>
+<path d="M260 272h488" stroke="#41384f" stroke-width="4"/>
+<path id="tone-fill" d="M260 272h268" stroke="#cbb6ff" stroke-width="4"/>
+<text x="260" y="296" font-size="11" fill="#b2acc1">DARKER</text>
+<text x="748" y="296" text-anchor="end" font-size="11" fill="#b2acc1">BRIGHTER</text>
+<text x="24" y="350" font-size="12" fill="#b2acc1">SIGNAL PATH</text>
+<text x="24" y="381" font-size="14" fill="#f0eee3">ORGAN + ROTOR</text>
+<text x="191" y="381" font-size="16" fill="#958ba8">→</text>
+<text id="route-insert" x="227" y="381" font-size="14" fill="#cbb6ff">CHORUS BYPASSED</text>
+<text x="398" y="381" font-size="16" fill="#958ba8">→</text>
+<text x="433" y="381" font-size="14" fill="#f0eee3">FM-1 OUT</text>
+<text x="534" y="381" font-size="16" fill="#958ba8">→</text>
+<text x="568" y="381" font-size="14" fill="#8baab2">RHYTHM MIX / GRID FX</text>
+<path d="M22 396H509M568 396H764" stroke="#4d4562"/>
+</svg>
+</div>
+<div class="organ-actions organ-fx-controls">
+ <button id="organChorusOn" type="button" aria-pressed="false">Enable chorus</button>
+ <button type="button" data-chorus-mode="0" aria-pressed="true">I</button><button type="button" data-chorus-mode="1">II</button><button type="button" data-chorus-mode="2">I + II</button>
+ <label class="mono">Tone <input aria-label="Chorus tone" type="range" id="organChorusTone" min="0" max="127" value="70"></label>
+</div>
+  </section>
   <div class="organ-footer">
     <div class="organ-actions">
       <button id="organPlay" type="button">Play pattern</button>
