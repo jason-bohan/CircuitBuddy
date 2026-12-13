@@ -7,6 +7,7 @@ import unittest
 
 from test_fm1_mvp import HOST, packet
 from test_phone_logical import LOGICAL, ble_bytes
+from test_phone_display import DISPLAY_TOGGLE
 
 
 MAX = 16383
@@ -54,7 +55,7 @@ def scene():
             v = signed & 65535
             data.extend([v & 127,(v>>7) & 127,v>>14])
         script.append(packet(34,1,1+pos//160,data))
-    script += [packet(35,1,101,[]),"wait 120","tap GLO","wait 1600","ble connect",*LOGICAL,"wait 200"]
+    script += [packet(35,1,101,[]),"wait 120",*DISPLAY_TOGGLE,"wait 1600","ble connect",*LOGICAL,"wait 200"]
     a = 50*129
     b = a+(MAX-a)*10//127
     def view(a,b):

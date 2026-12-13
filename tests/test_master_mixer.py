@@ -10,6 +10,21 @@ from test_chord_engine import run, sysex
 
 
 class MasterMixer(unittest.TestCase):
+    def test_native_glo_short_and_long_are_distinct_without_a_project(self):
+        script = ["wait 100", "tap FX", "expect cb_page 1", "tap GLO",
+                  "expect mixer_open 1", "tap GLO", "expect mixer_open 0",
+                  "press GLO", "wait 800", "expect mixer_open 2",
+                  "wait 900", "release GLO", "expect mixer_open 2",
+                  "spin SELECT 1", "spin K1 -110", "spin K2 -110",
+                  "tap SEL", "expect usbh 1", "tap SEL", "expect usbh 0",
+                  "tap HOME", "expect mixer_open 0", "expect cb_page 1",
+                  "tap GLO", "expect mixer_open 1", "expect mixer_selected 1",
+                  "press GLO", "wait 800", "release GLO", "expect mixer_open 2",
+                  "tap HOME", "expect mixer_open 1",
+                  sysex(107, 1), "expect mixer_open 0", "expect cb_page 1"]
+        result, _, _ = run(script)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_strip_colour_changes_live_and_while_closed(self):
         rack = sysex(87, *([2, 1, 1] * 8))
         script = ["wait 100", rack, "tap GLO", "wait 100", "shot default.png",
@@ -48,7 +63,8 @@ class MasterMixer(unittest.TestCase):
                    "spin K1 -110", "expect mixer_level 0"] + audio("other")
         script += ["spin K2 -110", "expect mixer_return 0"] + audio("bus")
         script += ["spin K2 110", "press GLO", "wait 800", "release GLO",
-                   "expect mixer_open 1", sysex(107, 0), "expect mixer_open 1",
+                   "expect mixer_open 2"] + audio("settings") + [
+                   "tap HOME", "expect mixer_open 1", sysex(107, 0), "expect mixer_open 1",
                    sysex(107, 1), "expect mixer_open 0", "expect cb_page 0",
                    "key 0 up", "tap FX", sysex(107, 1), "expect mixer_open 1",
                    "tap GLO", "expect mixer_open 0", "expect cb_page 1"]
@@ -57,5 +73,6 @@ class MasterMixer(unittest.TestCase):
         peak = lambda name: max(map(abs, wavs[name][0]))
         self.assertGreater(peak("wts"), 200)
         self.assertGreater(peak("other"), 200)
+        self.assertGreater(peak("settings"), 200)
         self.assertLess(peak("muted"), 4)
         self.assertLess(peak("bus"), 4)

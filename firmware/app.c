@@ -1587,7 +1587,7 @@ void app_frame(void){
     phone_playhead_step();
     last_activity=activity;
     if(phone_notice_until && (int32_t)(plat_ms()-phone_notice_until)>=0){phone_notice_until=0;app_redraw();}
-    meter_enabled=mixer_open;
+    meter_enabled=mixer_open==CB_OVERLAY_MIXER;
     if(mixer_open){
         unsigned meter_full=panel_last_layout!=0x4000;
         if(mixer_dirty){
