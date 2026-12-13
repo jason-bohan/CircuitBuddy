@@ -434,12 +434,17 @@ static void phone_logical_step(struct logical_view *pl,unsigned port){
         for(unsigned k=0;k<75 && !root;k++)if(chord_lane[chord_slot<CHORD_SLOTS?chord_slot:6].owners[k])root=k+29;
         /* Bytes 11-14 (appended; 11-byte readers ignore them): FM ratio index, depth, feedback, decay. */
         struct fm_patch m=fm_lane[fm_slot<FM_SLOTS?fm_slot:6].patch;
-        uint8_t p[15]={(uint8_t)cb_scan,(uint8_t)cb_chorus,(uint8_t)cb_tone,b.cutoff,b.resonance,b.poly,b.arp,
+        uint8_t p[17]={(uint8_t)cb_scan,(uint8_t)cb_chorus,(uint8_t)cb_tone,b.cutoff,b.resonance,b.poly,b.arp,
                        c.quality,c.voicing,c.strum,(uint8_t)root,m.ratio,m.depth,m.feedback,m.decay};
         unsigned h=2166136261u;
-        for(unsigned i=0;i<15;i++)h=pl_mix(h,p[i]);
+        unsigned n=15;
+        if(engine==7){
+            // Organ extension: registration and Rotor, only for the Organ lane.
+            p[15]=organ_registration[organ_slot];p[16]=organ_speed[organ_slot];n=17;
+        }
+        for(unsigned i=0;i<n;i++)h=pl_mix(h,p[i]);
         if(h!=pl->engine){
-            if(!pl_send(port,PL_ENGINE,p,15))return;
+            if(!pl_send(port,PL_ENGINE,p,n))return;
             pl->engine=h;
         }
     }

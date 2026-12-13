@@ -41,9 +41,9 @@ function knob(x, y, v, c) {
   g.strokeStyle = c; g.beginPath(); g.arc(x, y, 11, 135 * Math.PI / 180, a1); g.stroke();
   rect(x + 5.5 * Math.cos(a1) - 2, y + 5.5 * Math.sin(a1) - 2, 4, 4, C.white, 2);
 }
-function strip(colour, hint) {
+function strip(colour, hint, showKnobs = true) {
   rect(0, 318, W, 1, C.rule);
-  [state.k1, state.k2].forEach(([label, pos, num], i) => {
+  if (showKnobs) [state.k1, state.k2].forEach(([label, pos, num], i) => {
     if (!label) return;
     const x = 56 + i * 220;
     knob(x + 12, 352, pos, colour);
@@ -315,6 +315,33 @@ function drawFM() {
   });
 }
 
+// Match the five drawbar values and Rotor readout on the FM-1 Organ page.
+const ORGAN_NAMES = ["Flute","Warm","Gospel","Full"];
+const ORGAN_BARS = [[0,8,0,0,0],[4,8,5,0,0],[6,8,6,4,1],[6,8,7,6,5]];
+const ORGAN_FEET = ["16'","8'","4'","2 2/3'","2'"];
+function drawOrgan() {
+  const {stops,speed}=state.synth.organ;
+  const name=ORGAN_NAMES[stops],rate=((7+Math.round(60*speed/127))/10).toFixed(1)+" Hz";
+  header("ENGINE","ORGAN",C.sky,[[state.track?`TRACK ${state.track}`:"LOCAL",C.white],["POLY 8",C.gray]]);
+  rect(56,56,732,244,C.panel,8);
+  text(76,68,name,31,C.white,"left",700);
+  rect(88,120,668,3,C.rule);
+  ORGAN_BARS[stops].forEach((v,i)=>{
+    const x=147+138*i,ink=i===1?C.mint:C.sky;
+    rect(x-1,127,2,122,C.grid);
+    for(let tick=0;tick<=8;tick++)rect(x-6,128+tick*14,12,1,C.rule);
+    rect(x-13,128,26,v*14,mix(C.panel,ink,.45),2);
+    rect(x-22,122+v*14,44,16,v?ink:C.dim,3);
+    text(x,123+v*14,String(v),13,v?C.ink:C.white,"center");
+    text(x,269,ORGAN_FEET[i],16,ink,"center");
+  });
+  strip(C.sky,"",false);
+  [["K1  Stops",name,stops*127/3,C.sky],["K2  Rotor",rate,speed,C.mint]].forEach(([label,value,pos,colour],i)=>{
+    const x=56+i*220;
+    knob(x+12,352,pos,colour);text(x+34,330,label,13,colour);text(x+34,342,value,26,C.white);
+  });
+}
+
 function draw() {
   const dpr = devicePixelRatio || 1, cw = canvas.clientWidth, ch = canvas.clientHeight;
   canvas.width = cw * dpr; canvas.height = ch * dpr;
@@ -326,6 +353,7 @@ function draw() {
   else if (state.page === PAGES.DRUM) drawSample();
   else if (state.page === PAGES.CHORD && state.synth?.chord) drawChord();
   else if (state.page === PAGES.FM && state.synth?.fm) drawFM();
+  else if (state.page === PAGES.ORGAN && state.synth?.organ) drawOrgan();
   else if (state.page === PAGES.BASS && state.synth) drawBass();
   else if (state.page === PAGES.SYNTH && state.synth) drawWTS();
   else if ([PAGES.ROLL, PAGES.BASS, PAGES.SYNTH, PAGES.CHORD, PAGES.FM, PAGES.ORGAN].includes(state.page)) drawPhrase();
