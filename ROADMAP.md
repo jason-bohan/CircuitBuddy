@@ -26,6 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
+| M2: Resample save recovery in the musician manual | 🚧 Pacdot (2026-12-13 12:16), with OpenCode wording review. Branch `task/save-recovery-doc`, `docs/USER_MANUAL.md` only. Explain retry vs. verified WAV vs. uncertain result; no overlap with the one-card bench PR. |
 | M2: Keep resample saves in the session that offered them | ✅ Pacdot (2026-12-13). [Simulated MIDI](tests/bridge-reconnect.mjs) keeps superseded or disconnected offers out of the SD queue; [pad integration](tests/kit-waveform-follow.mjs) skips assignment if a newer take arrives after a verified write. Physical saving remains bench. |
 | Organ instrument Edit and FX in the playable lab | ✅ Pacdot (2026-12-13). [Organ lab](docs/ORGAN_ENGINE.md#sound-and-controls) uses separate Edit and FX views with live note markers and the same shared chorus. Chromium checked transport, saved controls, both launch URLs and reduced motion. No firmware changes. |
 | Organ Pattern Lab cabinet and playback cues | ✅ Pacdot (2026-12-13). [Browser cabinet](docs/ORGAN_ENGINE.md#sound-and-controls) animates drawbars and rotor, respects reduced motion, and distinguishes drums-only playback from a recorded take. Verified in Chromium and against native DSP; no firmware changed. |
