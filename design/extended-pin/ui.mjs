@@ -1,4 +1,5 @@
 import {createDisplayDemo, demoSong} from "./state.mjs";
+import {beatScreen} from "./visualizer.mjs";
 
 const rig = createDisplayDemo();
 const byId = id => document.getElementById(id);
@@ -32,19 +33,16 @@ function drawRoll({monitored, score, step, fresh}) {
 }
 
 function localArt(local) {
-  if (local.screen==="Visualizer") {
-    const beat=Math.floor(local.step/4)%4;
-    return [24,35,46].map((r,i)=>shape("circle",{cx:100,cy:50,r,fill:"none",
-      stroke:i===beat%3?"#82e4cd":"#344f61","stroke-width":i===beat%3?3:1})).join("")+
-      text(86,54,"0"+(beat+1),"#efffff");
-  }
+  if (local.screen==="Visualizer") return beatScreen(local);
   if (local.selected?.id==="kick") {
     let art="";
     for (let i=0;i<56;i++) {
       const h=36*Math.exp(-i/16)*Math.abs(Math.sin(i*1.1)), x=8+i*3.25;
       art += shape("line",{x1:x,x2:x,y1:50-h,y2:50+h,stroke:"#ffac83","stroke-width":2});
     }
-    return art+text(9,92,"IN  0 ms        OUT  230 ms");
+    const marker=8+179*(local.trimOut/230);
+    art+=shape("line",{x1:marker,x2:marker,y1:12,y2:84,stroke:"#82e4cd","stroke-width":2});
+    return art+text(9,92,"IN  0 ms        OUT  "+local.trimOut+" ms");
   }
   return [37,64,47,72,30,52].map((v,i)=>shape("rect",{x:18+i*29,y:88-v,width:15,
     height:v,rx:2,fill:"#c8a6ff"})).join("");
@@ -56,10 +54,19 @@ function render() {
   byId("local-context").textContent=local.screen==="Visualizer"?"Beat / Bar":"Instrument";
   byId("local-transport").textContent=(local.playing?"Playing":"Paused")+" · "+(1+Math.floor(local.step/16))+"."+(1+Math.floor(local.step/4)%4);
   byId("play").textContent=local.playing?"Pause":"Play";
+  const viz=local.screen==="Visualizer";
+  byId("local-panel").setAttribute("data-mode",viz?"visualizer":"editor");
+  byId("local-art").setAttribute("viewBox",viz?"0 0 240 240":"0 0 200 100");
+  byId("local-art").setAttribute("aria-label",viz?"Simulated beat and bar":"Simulated FM-1 display");
   byId("local-art").innerHTML=localArt(local);
+  byId("trim-control").hidden=viz || local.selected?.id!=="kick";
+  byId("trim-out").value=local.trimOut;
   byId("visualizer").setAttribute("aria-pressed",local.screen==="Visualizer");
   byId("visualizer").textContent=local.screen==="Visualizer"?"Back to edit":"Visualizer";
-  for (const id of ["kick","organ"]) byId(id).setAttribute("aria-pressed",local.selected?.id===id && local.screen!=="Visualizer");
+  for (const id of ["kick","organ"]) {
+    byId(id).disabled=viz;
+    byId(id).setAttribute("aria-pressed",local.selected?.id===id && !viz);
+  }
   byId("monitor-name").textContent=monitor.monitored?.name??"Track unavailable";
   byId("monitor-context").textContent=monitor.score.name+" · "+monitor.score.tempo+" BPM · "+(monitor.pin?"Pinned":"Following")+(monitor.fresh?"":" · last snapshot");
   const label=monitor.fresh?"Live":monitor.connected?"Waiting for sync":"Offline · frozen";
@@ -72,6 +79,7 @@ function render() {
 
 function action(fn) { fn(); rig.publish(); render(); }
 for (const id of ["kick","organ"]) byId(id).onclick=()=>action(()=>rig.edit(id));
+byId("trim-out").oninput=e=>action(()=>rig.trimKick(Number(e.target.value)));
 byId("visualizer").onclick=()=>action(rig.toggleVisualizer);
 byId("play").onclick=()=>action(rig.togglePlay);
 byId("pin").onchange=e=>action(()=>rig.chooseMonitor(e.target.value||null));
