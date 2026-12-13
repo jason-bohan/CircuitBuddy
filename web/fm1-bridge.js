@@ -1,4 +1,5 @@
 import {splitKeyboard} from "./split-keyboard.js";
+import {formantLive} from "./formant-live.js";
 import {engineSlots} from "./engine-slots.js";
 import {fetchRhythmSample, rhythmDirectory, wavePreview, saveRhythmTake} from "./rhythm-sample.js";
 import {readTake,readPCM,writeTrackPCM} from "./take-save.js";
@@ -76,18 +77,21 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
   if(!input||!output)throw Error("Connect an FM-1 running CircuitBuddy, then retry.");
   await Promise.all([input.open(),output.open()]);
   let latest,editorSource,takeOffer,queue=Promise.resolve(),ack,live=true,trackProtocol=false;
+  let rhythm,rhythmOutput,rhythmGeneration=0;
+  const formant=formantLive(m=>{if(output.state==="connected")output.send(m);},
+    m=>{if(rhythmOutput?.state==="connected")rhythmOutput.send(m);});
   const kit=rhythmKit(access,output,report,()=>{
     if(latest?.[2]===6)latest=undefined;
     editorSource=undefined;
     slots.project();
+    formant.bind(kit.formantSeed());
   });
   const keyboard=splitKeyboard(m=>output.send(m),m=>recorder.receiveFM(m),data=>start({data}),report);
-  const slots=engineSlots({fm:output,kit,report,lengthMode,onMode,onRack:data=>{keyboard.rack(data);output.send([...header,87,...data,247]);},
+  const slots=engineSlots({fm:output,kit,report,lengthMode,onMode,hostedFocus:()=>formant.focus(),onRack:data=>{keyboard.rack(data);output.send([...header,87,...data,247]);},
     trackProtocol:()=>trackProtocol,transport:start=>recorder.transport(start),
     readClip:(slot,rev,count)=>readPCM(input,output,rev,count,slot),
     writeClip:(slot,id,pcm,current)=>writeTrackPCM(input,output,slot,id,pcm,current)});
   onKit(Object.assign(kit,{rack:slots}));
-  let rhythm,rhythmOutput,rhythmGeneration=0;
   const recorder=liveJacquard({fm:output,report,slots,lengthMode,onMode,binding:()=>kit.binding(),
     ports:()=>({input:rhythm,output:rhythmOutput})});
   onRecorder({mode:value=>slots.mode(value)||recorder.mode(value),inputTrigger:()=>slots.inputTrigger()||recorder.inputTrigger(),archive:()=>recorder.archive(access),restore:()=>recorder.restore(access)});
@@ -137,6 +141,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     }finally{clearInterval(heartbeat);}
   }
   function receive({data}){
+    if(formant.fm(data))return;
     if(data.length===7 && header.every((b,i)=>data[i]===b) && data[4]===83 && data[5]===1 && data[6]===247){
       trackProtocol=true;return;
     }
@@ -213,6 +218,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
   }
   input.addEventListener("midimessage",receive);
   function start({data}){
+    if(formant.rhythm(data))return;
     if(keyboard.receive(data))return;
     if(data[0]===175 && data[1]===119 && data[2]>=10 && data[2]<=15)kit.receive(data);
     if(slots.receiveCR(data)){if(data[0]===175 && data[1]===119)recorder.receiveCR(data);return;}
@@ -229,6 +235,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     // pads and release held notes until both halves of the link are back.
     if(next===rhythm && pairedOutput===rhythmOutput)return;
     const generation=++rhythmGeneration;
+    formant.bind(null);
     latest=editorSource=undefined;
     ack?.cancel();
     if(rhythm){if(output.state==="connected")keyboard.close();recorder.invalidate();}

@@ -24,12 +24,11 @@ def main():
 #undef app_frame
 #undef app_input_only
 void app_input_only(void){}
-#include "formant-panel.h"
 void app_frame(void){
     static int first=1, preset=0, morph=0, attack=64;
     int a=plat_enc(EN_SELECT), b=plat_enc(EN_K1), c=plat_enc(EN_K2);
     preset=cb_bound(preset+a,15);morph=cb_bound(morph+b,127);attack=cb_bound(attack+c,127);
-    if(first || a || b || c)panel_formant(first,preset,morph,attack);
+    if(first || a || b || c)panel_formant(first,preset,morph,attack,0);
     first=0;
 }
 """)

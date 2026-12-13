@@ -59,11 +59,12 @@ static void formant_stage(unsigned morph){
     cv_blit(8,50);
 }
 
-static void panel_formant(unsigned full,unsigned preset,unsigned morph,unsigned attack){
-    static unsigned old_preset,old_morph,old_attack;
-    if(preset>=16 || morph>127 || attack>127)return;
+static void panel_formant(unsigned full,unsigned preset,unsigned morph,unsigned attack,unsigned saved){
+    static unsigned old_preset,old_morph,old_attack,old_saved;
+    if((preset>=16 && preset!=127) || morph>127 || attack>127)return;
     if(full)panel_header("RHYTHM","FORMANT",P_MINT,"TRACK 8");
-    if(full || preset!=old_preset)panel_title(formant_presets[preset],"POLY 4");
+    if(full || preset!=old_preset || saved!=old_saved)
+        panel_title(preset==127?"Select preset":formant_presets[preset],saved?"SAVED":"POLY 4");
     if(full || morph!=old_morph){
         char value[8];cb_number(morph,value);
         formant_stage(morph);panel_control(0,"K1 Vowel",value,morph,P_MINT);
@@ -72,5 +73,5 @@ static void panel_formant(unsigned full,unsigned preset,unsigned morph,unsigned 
         char value[8];cb_number(attack,value);panel_control(1,"K2 Attack",value,attack,P_LILAC);
     }
     if(full)panel_keys(PK("SELECT","Preset",P_GRAY),PN,PN);
-    old_preset=preset;old_morph=morph;old_attack=attack;
+    old_preset=preset;old_morph=morph;old_attack=attack;old_saved=saved;
 }

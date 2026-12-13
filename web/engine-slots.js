@@ -64,7 +64,7 @@ export function validateSlots(saved){
   return saved;
 }
 
-export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},onRack=()=>{},onMode=()=>{},lengthMode,trackProtocol=()=>true,storage=localStorage}){
+export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},onRack=()=>{},onMode=()=>{},hostedFocus=()=>false,lengthMode,trackProtocol=()=>true,storage=localStorage}){
   const voiceChannel=(type,index)=>type===bass||type===chord||type===fmSynth||type===organ?bassChannels[index-2]:type===resample && !trackProtocol()?13:index;
   let browsing=0,transfer=0,closed=false,primary=false,primaryPatch=initialWTS();
   const pending=new Set(),captures=new Set();
@@ -436,9 +436,13 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     }
     if(d[0]===175 && d[1]===119){
       project();
-      if(d[2]>=10 && d[2]<=15 && selected===d[2]-8)return true;
+      if(d[2]>=10 && d[2]<=15 && selected===d[2]-8){
+        if(d[2]===15 && hostedFocus())leave();
+        return true;
+      }
       leave();
       rackFocus=d[2]>=9?d[2]-8:0;publishRack();
+      if(d[2]===15 && hostedFocus())return true;
       primary=d[2]===9;
       if(d[2]<10)fm.send([...header,65,d[2]===9?1:0,d[2]===9?2:1,247]);
       if(d[2]>=10 && d[2]<=15){selected=d[2]-8;if(key)display();else report("Follow the current project before assigning an engine.");return true;}

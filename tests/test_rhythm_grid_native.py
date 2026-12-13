@@ -177,8 +177,13 @@ class NativeGrid(unittest.TestCase):
                 call(event,2,slot,1);call(frame,slot)
                 self.assertIn(0x77af|((8+slot)<<16),notices)
             call(event,2,20,1);call(event,2,20,0)  # up while holding slot 8
+            call(event,5,0,4)
+            self.assertNotIn(0x4460af,notices)
             call(event,5,1,0xfffc)                 # Start down one detent
             call(event,2,7,0)                      # release commits
+            call(event,5,0,4);call(event,5,0,0xfffc)
+            self.assertIn(0x4460af,notices)
+            self.assertIn(0x3c60af,notices)
             for action in [1,0,2]:
                 self.assertIn(0x6caf | ((7*4+action)<<16),notices)
             self.assertFalse(any(n&65535==0x6faf for n in notices))
