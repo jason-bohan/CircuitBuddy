@@ -1,5 +1,5 @@
 /* Rhythm clock is 24 PPQN. Onsets use sixteenths; automation and gates use ticks.
- * Capture position never wraps. Only playback folds into the finished loop. */
+ * Fixed takes wrap on the armed lane. Growing takes advance past its end. */
 export const blankPhrase=()=>({version:1,bars:1,notes:{},chords:{},automation:{}});
 // Hysteresis keeps a sustained input from firing Record more than once.
 export function lineInputEdge(onRise){
@@ -27,7 +27,8 @@ export class HeldSteps {
   clear(){this.steps=[];}
 }
 export class JacquardTake {
-  constructor(onChange=()=>{}, onMidi=()=>{}){
+  constructor(onChange=()=>{}, onMidi=()=>{}, lengthMode=()=>"grow"){
+    this.lengthMode=lengthMode;
     this.phrase=blankPhrase();this.state="idle";this.mode="overdub";
     this.tick=-1;this.running=false;this.position=0;this.onChange=onChange;this.onMidi=onMidi;
     this.voices=new Map();this.loopTails=new Map();this.held=new Map();this.owned=false;
@@ -42,7 +43,8 @@ export class JacquardTake {
     const loop=this.phrase.bars*96;
     this.origin=Math.max(0,this.tick)-(firstInput?0:((elapsed%loop)+loop)%loop);
     this.position=Math.max(0,this.tick-this.origin);this.state="record";
-    this.written=new Set();this.recordedNotes=new Set();this.touchedCC=new Map();this.firstPosition=this.position;
+    this.fixedLoop=this.lengthMode()==="fixed";
+    this.written=new Set();this.recordedNotes=new WeakMap();this.touchedCC=new Map();this.firstPosition=this.position;
     this.fixedTicks=this.phrase.bars*96;this.hasNotes=false;this.lastErase=-1;this.punched=false;this.owned=true;this.advance();this.onChange();
   }
   pitches(s){return [this.phrase.notes[s],...(this.phrase.chords?.[s]||[])].filter(Boolean);}
@@ -61,7 +63,7 @@ export class JacquardTake {
   silence(){this.loopTails.clear();for(const p of this.voices.keys())this.off(p);}
   advance(){
     const t=this.position,s=Math.floor(t/6);
-    if(this.hasNotes)this.phrase.bars=Math.max(this.phrase.bars,1+Math.floor(t/96));
+    if(this.hasNotes && !this.fixedLoop)this.phrase.bars=Math.max(this.phrase.bars,1+Math.floor(t/96));
     if(this.mode==="replace"){
       if(!this.punched || t%6===0){if(this.hasNotes && !this.written.has(s))this.store(s,[]);}
       if(t%6===0 && this.lastErase!==t){
@@ -73,7 +75,7 @@ export class JacquardTake {
       this.lastErase=t;
     }
     this.punched=true;
-    for(const h of this.held.values())h.note.gate=Math.max(1,t-h.start);
+    for(const h of this.held.values())h.note.gate=Math.max(1,this.gateTime()-h.start);
   }
   playEvents(t){
     // Snapshot the gates that actually survived the wrap. Durations are
@@ -88,7 +90,7 @@ export class JacquardTake {
     const changes=this.phrase.automation[t];
     if(changes)for(const [cc,v] of Object.entries(changes))this.onMidi([190,Number(cc),v]);
     if(t%6===0)for(const n of this.pitches(t/6)){
-      if(this.held.has(n.pitch) || this.state==="record" && this.recordedNotes.has(n))continue;
+      if(this.held.has(n.pitch) || this.state==="record" && this.recordedNotes.get(n)>=this.tick)continue;
       this.off(n.pitch);
       if(n.scan!==undefined)this.onMidi([174,n.pitch,n.scan]);
       this.onMidi([158,n.pitch,n.velocity]);this.voices.set(n.pitch,this.tick+n.gate);
@@ -101,7 +103,7 @@ export class JacquardTake {
     if(code!==248 || !this.running)return;
     this.tick++;
     if(this.state==="record"){
-      this.position=Math.max(0,this.tick-this.origin);if(!this.hasNotes)this.position%=this.fixedTicks;this.advance();
+      this.position=Math.max(0,this.tick-this.origin);if(this.fixedLoop || !this.hasNotes)this.position%=this.fixedTicks;this.advance();
       this.playEvents(this.position);
     }else if(this.owned && this.state!=="record"){
       this.position=((this.tick-(this.origin||0))%(96*this.phrase.bars)+96*this.phrase.bars)%(96*this.phrase.bars);
@@ -126,20 +128,25 @@ export class JacquardTake {
         for(let step=first;step<end;step++)this.store(step%loopSteps,[]);
       }
       // Before the first clock tick is -1; the first pulse will play tick 0.
-      this.origin=Math.max(0,this.tick)-this.position;this.hasNotes=true;
+      if(!this.fixedLoop)this.origin=Math.max(0,this.tick)-this.position;
+      this.hasNotes=true;
     }
     this.release(pitch);this.off(pitch);
-    const s=Math.round(this.position/6);
+    const rounded=Math.round(this.position/6);
+    const s=this.fixedLoop?rounded%(this.fixedTicks/6):rounded;
     const all=this.mode==="replace" && !this.written.has(s)?[]:this.pitches(s);
     const index=all.findIndex(n=>n.pitch===pitch);if(index<0 && all.length>=4)return;
     const note={pitch,velocity,gate:1};if(index<0)all.push(note);else all[index]=note;
-    this.store(s,all);this.written.add(s);this.recordedNotes.add(note);
+    this.store(s,all);this.written.add(s);
+    // Skip the quantized attack we just played live, including one rounded into the next lap.
+    this.recordedNotes.set(note,this.fixedLoop?Math.max(0,this.tick)+rounded*6-this.position:Infinity);
     this.phrase.bars=Math.max(this.phrase.bars,Math.floor(s/16)+1);
-    this.held.set(pitch,{start:this.position,note});this.onChange();
+    this.held.set(pitch,{start:this.gateTime(),note});this.onChange();
   }
+  gateTime(){return this.fixedLoop?Math.max(0,this.tick):this.position;}
   release(pitch){
     const pitches=pitch===undefined?[...this.held.keys()]:[pitch];
-    for(const p of pitches){const h=this.held.get(p);if(h){h.note.gate=Math.max(1,this.position-h.start);this.held.delete(p);}}
+    for(const p of pitches){const h=this.held.get(p);if(h){h.note.gate=Math.max(1,this.gateTime()-h.start);this.held.delete(p);}}
     this.onChange();
   }
   control(cc,v){if(this.state!=="record")return;
@@ -148,7 +155,7 @@ export class JacquardTake {
     if(!this.touchedCC.has(cc))this.touchedCC.set(cc,new Set());
     this.touchedCC.get(cc).add(tick);
     (this.phrase.automation[tick]??={})[cc]=v;this.onChange();}
-  finish(){const recorded=this.state==="record";this.recordedNotes?.clear();this.release();this.state="idle";this.silence();this.onChange();return recorded;}
+  finish(){const recorded=this.state==="record";this.release();this.state="idle";this.recordedNotes=undefined;this.silence();this.onChange();return recorded;}
   frame(bar=Math.floor(this.position/96)){
     const start=bar*96;
     const pairs=Array(32).fill(0);let carry=0,carryTicks=0;

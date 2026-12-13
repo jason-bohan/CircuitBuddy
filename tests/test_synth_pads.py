@@ -14,6 +14,15 @@ class SynthPads(unittest.TestCase):
         out, _, _ = run(script)
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
 
+    def test_both_controls_move_the_same_bounded_register(self):
+        script = ["wait 100"]
+        for event, octave in [(sysex(102,1),2), (sysex(102,3),3), ("tap OCT+",4),
+                              (sysex(102,3),4), ("tap OCT-",3), (sysex(102,2),2),
+                              ("tap OCT-",2), (sysex(102,0),2), ("tap OCT-",1)]:
+            script.extend([event, "wait 20", f"expect_sysex F0 7D 43 42 58 {octave:02X} F7"])
+        out, _, _ = run(script)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

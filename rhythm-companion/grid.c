@@ -52,7 +52,6 @@ struct grid {
     uint32_t drawn[2]; /* synth slots 3-8, Note view: notes drawn here, one bit per pad, per page */
     uint8_t chord[16][3], chord_gate[16][3];
     uint8_t roll_pin, pending_kit, pending_velocity, kit_bars_sent;
-    int8_t piano_shift; /* synth slots, Sample view: octaves below the FM-1 split, -2..2 */
 };
 _Static_assert(sizeof(struct grid) <= 0x3d0 - MC_RAM, "module RAM budget");
 #define GRID ((struct grid *)MC_RAM)
@@ -137,7 +136,8 @@ static unsigned kit_track(unsigned p){
  * (black keys above white). Semitone above the lower C, or -1 for a gap. */
 static int piano_key(unsigned p){
     unsigned col=p%8,row=p/8;int s;
-    if(row&1)s=2*col-(col>=3)-(col>=7);
+    if(col==7)return -1; /* The next octave starts on the next keyboard. */
+    if(row&1)s=2*col-(col>=3);
     else{if(col==0||col==3||col==7)return -1;s=2*col-1-(col>=4);}
     return s+(row<2?12:0);
 }
@@ -463,7 +463,7 @@ uint32_t frame(uint8_t *leds, uint32_t frame_no) {
     for (unsigned p=0; p<32; ++p) {
         struct press *held = &GRID->held[p];
         if (held->active && held->age < HOLD_FRAMES) ++held->age;
-        if(GRID->engine_slot>=2){
+        if(GRID->engine_slot>=2 || (GRID->synth_selected && !GRID->edit)){
             if(GRID->edit){
                 /* The notes drawn here, as the Jacquard grid shows its own: bright, the playhead brighter. */
                 unsigned cursor=running && GRID->page*8+p%8==GRID->pulse/6;
@@ -603,12 +603,27 @@ void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
             if(GRID->edit){roll_send(104,GRID->base);roll_send(107,!GRID->follow);}return;
         }
     }
+    /* Both keyboards follow the FM-1 octave. Send a direction, never a local offset. */
+    if((GRID->engine_slot>=2 || GRID->synth_selected) && !GRID->edit){
+        if(kind==2 && value && (index==BUTTON_UP || index==BUTTON_DOWN)){
+            midi(0xa5u|(127u<<8)|((index==BUTTON_UP?65u:63u)<<16));return;
+        }
+        if(kind==1 && index<32){
+            unsigned vel=(value&256)?(value&255)/2:0;
+            int k=piano_key(index);
+            if(k>=0 && midi(0xa5u|((24u+k)<<8)|(vel<<16)))GRID->held[index].edit=vel?1:0;
+            return;
+        }
+    }
+    if(kind==1 && index<32 && !(value&256) && !GRID->held[index].active && GRID->held[index].edit==1){
+        int k=piano_key(index);if(k>=0)midi(0xa5u|((24u+k)<<8));
+        GRID->held[index].edit=0;return;
+    }
     if(GRID->engine_slot>=2){
         if(kind==2 && value && index==BUTTON_SAMPLE){GRID->edit=0;roll_send(103,0);}
         if(kind==2 && value && index==BUTTON_NOTE){GRID->edit=1;roll_send(104,GRID->base);roll_send(107,!GRID->follow);}
         if(kind==2 && value && (index==BUTTON_UP || index==BUTTON_DOWN)){
             int d=index==BUTTON_UP?1:-1;
-            if(!GRID->edit){GRID->piano_shift=limit(GRID->piano_shift+2+d,0,4)-2;return;}
             GRID->base=limit(GRID->base+4*d,29,100);roll_send(104,GRID->base);GRID->drawn[0]=GRID->drawn[1]=0;
         }
         if(kind==2 && index<2 && value && GRID->edit && !GRID->sample_down){
@@ -647,10 +662,6 @@ void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
                 if(value&256)midi(0xaau|pitch|selection);
                 else{if(h->edit==2 && h->age<HOLD_FRAMES && midi(0xabu|pitch|selection))GRID->drawn[h->page&1]^=1u<<index;
                     midi(0xacu|pitch|selection);h->active=0;}
-            }else{
-                /* Keyboard: 0xa5, note 24 + 12 x shift + key; the bridge adds the FM-1's split. Velocity 0 is off. */
-                int k=piano_key(index);
-                if(k>=0 && midi(0xa5u|((unsigned)(24+12*GRID->piano_shift+k)<<8)|(vel<<16)))h->edit=vel?1:0;
             }
         }
         if(kind==2 && value && (index==BUTTON_PROJECTS || index==25))GRID->exit_requested=1;

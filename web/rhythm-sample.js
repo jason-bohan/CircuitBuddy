@@ -129,10 +129,10 @@ function encodeBlock(bytes) {
 }
 
 // A failed write is left in place for inspection. Never erase a slot or retry a write blindly.
-export async function saveRhythmTake(access, pack, stem, wav) {
+export async function saveRhythmTake(access, pack, stem, wav, stillCurrent) {
   const {rate,count}=wavePreview(wav,1);
   if(rate!==48000||count>rate*30)throw Error("Expected a 48 kHz take up to 30 seconds.");
-  return saveRhythmFile(access,pack,stem,wav,5,".wav",128);
+  return saveRhythmFile(access,pack,stem,wav,5,".wav",128,stillCurrent);
 }
 
 // The markers use the same 14-bit coordinates as the physical editor.
@@ -171,20 +171,27 @@ export async function saveRhythmProject(access, pack, stem, image) {
   return saveRhythmFile(access,pack,stem,image,3,".ncs",64);
 }
 
-function saveRhythmFile(access, pack, stem, payload, type, extension, slots) {
+function saveRhythmFile(access, pack, stem, payload, type, extension, slots, stillCurrent) {
   return withRhythm(async()=>{
+    function checkDestination(){
+      if(stillCurrent && !stillCurrent())throw Error("Project or pad changed before save.");
+    }
+    checkDestination();
     if(!Number.isInteger(pack)||pack<1||pack>31)throw Error("Choose an SD pack.");
     if(!/^[A-Za-z0-9][A-Za-z0-9 _-]{0,23}$/.test(stem)||stem!==stem.trim())
       throw Error("Use 1–24 letters, digits, spaces, hyphens or underscores.");
     if(!(await readDirectory(access)).some(row=>row.id===pack))throw Error("SD pack unavailable.");
     const rows=await readDirectory(access,pack,type);
+    checkDestination();
     const matchesFile=async slot=>{
       const saved=await readSample(access,pack,slot,type);
       return saved.length===payload.length && saved.every((v,i)=>v===payload[i]);
     };
     const existing=rows.find(row=>row.name.replace(/^\d+_/,"").toLowerCase()===(stem+extension).toLowerCase());
     if(existing){
-      if(await matchesFile(existing.id))return existing;
+      const matches=await matchesFile(existing.id);
+      checkDestination();
+      if(matches)return existing;
       throw Error("That name is already in this pack. Choose another name.");
     }
     let slot=0;while(rows.some(row=>row.id===slot))slot++;
@@ -205,9 +212,12 @@ function saveRhythmFile(access, pack, stem, payload, type, extension, slots) {
         try{send(payload);}catch(e){finish(e);}
       });
     }
+    checkDestination();
     try{
       await acknowledged([64]);
       const start=hexDigits(0);
+      // This header starts writing the slot. Once sent, finish and verify the file.
+      checkDestination();
       await acknowledged([1,...start,...file,1,...hexDigits(payload.length)],start);
       let block=1,crc=0xffffffff;
       for(let i=0;i<payload.length;i+=8192){
