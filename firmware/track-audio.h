@@ -1,3 +1,4 @@
+#include "mixer-levels.h"
 /* One block table per Resample track. Only occupied blocks consume PCM RAM.
  * Indices 0..5 are assignable tracks, 6 is the standalone sampler.
  * Allocation and publication run on the UI thread before audio sees a count. */
@@ -50,7 +51,7 @@ static float track_sample(void){
         unsigned at=(unsigned)c->position;
         if(at>=c->frames){c->playing=0;continue;}
         int a=*track_at(s,at),b=at+1<c->frames?*track_at(s,at+1):a;
-        mix+=(a+(b-a)*(c->position-at))*c->gain;c->position+=c->stride;
+        mix+=(a+(b-a)*(c->position-at))*c->gain*mixer_gain[s+2];c->position+=c->stride;
     }
     return mix;
 }
@@ -105,7 +106,7 @@ static void wts_sample(unsigned keys,unsigned local_mode,unsigned octave,const v
             unsigned vel=v->velocity;
             if(local_mode && wts_focus==lane+1 && key<27 && (keys&(1u<<key)))vel=velocity[key];
             float goal=vel/127.f;v->level+=(goal-v->level)*(vel?.004f:.0015f);
-            mono+=wts_wave(v->phase,table,wts_hit_scan[lane+1][pitch])*v->level*(.14f/128.f);
+            mono+=mixer_gain[lane+2]*wts_wave(v->phase,table,wts_hit_scan[lane+1][pitch])*v->level*(.14f/128.f);
             v->phase+=increments[pitch];if(v->phase>=128)v->phase-=128;
         }
         static const float rates[]={.513f,.513f,.863f,9.75f};

@@ -71,7 +71,7 @@ class PhoneLogical(unittest.TestCase):
     def test_rack_from_bridge_reaches_phone_decoder(self):
         rack=[1,2,1,2,8,2,0,0,0,4,4,1]+[0]*12
         packet="sysex "+bytes([240,125,67,66,87,*rack,247]).hex(" ")
-        data,st=self.run_host(["wait 100",packet,"tap GLO","wait 1600","ble connect",*LOGICAL,
+        data,st=self.run_host(["wait 100",packet,"press GLO","wait 800","release GLO","wait 1600","ble connect",*LOGICAL,
                                "wait 200",packet,"wait 200"])
         self.assertEqual(st["rack"],[rack[i:i+3] for i in range(0,24,3)])
         self.assertEqual(data.count(bytes([240,125,70,83,49])),1)

@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+#include "mixer-levels.h"
 #define BASS_SLOTS 7 /* six assignable tracks plus the standalone engine */
 #define BASS_VOICES 8
 struct bass_patch {uint8_t cutoff,resonance,poly,arp;};
@@ -101,7 +102,7 @@ static float bass_sample(void){
         v->phase+=v->increment;if(v->phase>=1){v->phase-=1;v->sub=1-v->sub;}
         float raw=.68f*(2*v->phase-1)+.32f*(2*v->sub-1);
         v->low+=v->g*v->band;v->band+=v->g*(raw-v->low-v->damp*v->band);
-        sum+=.22f*v->level*v->low;
+        sum+=.22f*v->level*mixer_gain[v->slot+1]*v->low;
     }
     return sum;
 }

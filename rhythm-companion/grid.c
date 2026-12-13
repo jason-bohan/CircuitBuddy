@@ -17,7 +17,7 @@ struct clip_status { uint32_t tag, generation; uint8_t pattern, capture, result,
 #define STATUS ((volatile struct clip_status *)0x3d0u)
 #define MAILBOX ((volatile uint32_t *)0x3f4u)
 
-enum { BUTTON_SAMPLE = 8, BUTTON_NOTE = 9, BUTTON_DOWN = 19, BUTTON_UP = 20, BUTTON_PROJECTS = 26 };
+enum { BUTTON_SAMPLE = 8, BUTTON_NOTE = 9, BUTTON_MIXER = 14, BUTTON_DOWN = 19, BUTTON_UP = 20, BUTTON_PROJECTS = 26 };
 enum { HOLD_FRAMES = 33 }; /* approximately 350 ms at the host's 94 Hz */
 
 struct press {
@@ -568,6 +568,7 @@ static void synth_edit(unsigned step,unsigned action,unsigned value){
 
 void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
     (void)leds;
+    if(kind==2 && index==BUTTON_MIXER){if(value)midi(0x015faf);return;}
     if(kind==2 && index==BUTTON_SAMPLE)GRID->sample_down=value!=0;
     if(GRID->engine_held){
         unsigned slot=GRID->engine_held-1;

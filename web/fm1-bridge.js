@@ -221,6 +221,9 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
   }
   input.addEventListener("midimessage",receive);
   function start({data}){
+    if(data.length===3 && data[0]===175 && data[1]===95 && data[2]===1){
+      output.send([...header,107,1,247]);return;
+    }
     if(formant.rhythm(data))return;
     if(keyboard.receive(data))return;
     if(data[0]===175 && data[1]===119 && data[2]>=10 && data[2]<=15)kit.receive(data);

@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+#include "mixer-levels.h"
 /* Chord engine: each held key plays a chord. K1 chooses the quality, K2 the voicing,
  * SEL the strum. A soft pad voice: two detuned saws per note through a one-pole
  * low-pass, with a gentle attack and release. Same lane model as bass.h: six
@@ -123,7 +124,7 @@ static float chord_sample(void){
         v->phase_b+=v->increment*1.0041f;if(v->phase_b>=1)v->phase_b-=1;     /* about +7 cents */
         float raw=(2*v->phase_a-1)+(2*v->phase_b-1);
         v->low+=v->coef*(raw-v->low);
-        sum+=.05f*v->level*v->low;
+        sum+=.05f*v->level*mixer_gain[v->slot+1]*v->low;
     }
     return sum;
 }

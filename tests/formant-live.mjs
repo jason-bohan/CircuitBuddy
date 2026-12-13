@@ -55,7 +55,11 @@ let kit;
 const disconnect=await connectBridge(()=>{},undefined,undefined,k=>{kit=k;});
 await new Promise(r=>setImmediate(r));
 await kit.follow(1,0);
-emit(ri,[250]);emit(ri,[175,119,15]);
+emit(ri,[250]);
+const beforeMixer=toCR.length;
+emit(ri,[175,95,1]);assert.deepEqual(toFM.at(-1),[...cb,107,1,247]);
+assert.equal(toCR.length,beforeMixer);
+emit(ri,[175,119,15]);
 assert.ok(!toFM.some(m=>m[4]===104 && m[5]===0),"publishing the engine must not claim slot 8");
 emit(fi,[...cb,66,7,7,247]); // Keep Organ on Buddy 8.
 emit(ri,[175,119,11]); // Slot 4, offer Formant as an explicit choice.

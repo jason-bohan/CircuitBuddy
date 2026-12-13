@@ -174,6 +174,7 @@ static unsigned cb_detail_pitch,cb_detail_step=127,cb_detail_gate,cb_detail_scan
 static uint8_t wts_next_pitch[7],wts_next_scan[7];
 static uint8_t cb_rack[24];
 static unsigned cb_rack_revision;
+#include "mixer-state.h"
 static void cb_live_roll(const uint8_t *p,unsigned n);
 /* A request token guards selection changes. Each packet also has a monotonic sequence and ACK. */
 static void phone_subscribe_usb(void);
@@ -182,6 +183,7 @@ int app_sysex(const uint8_t *p,uint32_t n){
     /* The device SDK assembles computer USB SysEx before it calls the app. */
     if(n==4 && p[0]==125 && p[1]==70 && p[2]==83 && p[3]==2){phone_subscribe_usb();return 1;}
     if(n<4 || p[0]!=0x7d || p[1]!=0x43 || p[2]!=0x42)return 0;
+    if(p[3]==107){if(n==5 && p[4]==1)mixer_toggle();return 1;}
     if(p[3]==104)return formant_message(p,n);
     if(p[3]==102){
         if(n!=5 || p[4]>3)return 1;
@@ -224,7 +226,8 @@ int app_sysex(const uint8_t *p,uint32_t n){
         if(next!=project || p[6]){
             cb_select_take(TRACK_LOCAL);
             for(unsigned i=0;i<6;i++){track_begin(i,0);track_kind[i]=0;organ_reset(i);}
-            project=next;
+            for(unsigned i=0;i<8;i++)mixer_level[i]=100;
+            mixer_dirty=1;project=next;
         }
         return 1;
     }
@@ -357,7 +360,7 @@ int app_sysex(const uint8_t *p,uint32_t n){
     if(p[3]==87 && n==28){
         for(unsigned i=4;i<28;i+=3)if(p[i]>8 || p[i+2]>3)return 1;
         if(!cb_rack_revision || memcmp(cb_rack,p+4,sizeof cb_rack)){
-            memcpy(cb_rack,p+4,sizeof cb_rack);cb_rack_revision++;
+            memcpy(cb_rack,p+4,sizeof cb_rack);cb_rack_revision++;mixer_dirty=1;
         }
         return 1;
     }
@@ -614,7 +617,8 @@ static void cb_update_panel_leds(void){
     static enum cb_panel_record old_record;
     if(cb_led_transport && plat_ms()-cb_led_last_transport>=2000u)cb_led_transport=0;
     uint32_t modes=phone_enabled ? 1u<<B_GLO : 0;
-    switch(cb_page){
+    if(mixer_open)modes|=1u<<B_GLO;
+    else switch(cb_page){
     case CB_FX: modes|=1u<<B_FX;break;
     case CB_ROLL:case CB_KIT: modes|=1u<<B_SEQ;break;
     case CB_PACKS:case CB_FILES:case CB_WAVE:case CB_SLICE:
@@ -635,6 +639,8 @@ static void cb_input(void){
     static uint32_t previous;
     uint32_t buttons=plat_buttons(),push=buttons & ~previous; previous=buttons;
     int sel=plat_enc(EN_SELECT), k2=plat_enc(EN_K2),k1=plat_enc(EN_K1);
+    mixer_glo_input(buttons,push);
+    if(mixer_open){mixer_adjust(sel,k1,k2);sel=k1=k2=0;}
     if(cb_page==CB_FORMANT){formant_control(0,sel);formant_control(1,k1);formant_control(2,k2);}
     touch_poll();uint32_t keys=touch_keys();
     for(unsigned k=0;k<27;k++)if(keys&(1u<<k))cb_velocity[k]=touch_vel(k);
@@ -694,6 +700,7 @@ static void cb_input(void){
     }
     if(!(buttons&pair))transport_used=0;
     transport_scope=scope?(buttons&pair):0;
+    if(mixer_open)return;
     static unsigned host_press,host_switched;
     static uint32_t host_since;
     if(buttons==(1u<<B_ENV)){
@@ -714,7 +721,7 @@ static void cb_input(void){
         }
         host_press=host_switched=0;
     }
-    if(push==(1u<<B_GLO))phone_toggle();
+
     if(push&(1u<<B_HOME))cb_enter(CB_SYNTH);
     else if(push&(1u<<B_FX))cb_enter(CB_FX);
     else if((push&(1u<<B_EDIT)) && cb_page==CB_DRUM && cb_editor_cap){
@@ -1516,6 +1523,7 @@ static unsigned panel_last_layout=~0u;
 static unsigned panel_full_clears;
 #endif
 #include "formant-panel.h"
+#include "master-mixer-panel.h"
 static void cb_draw(void){
     /* Each band paints its own background. Erase the whole LCD only when
      * the bands move or disappear, or the platform invalidates the display. */
@@ -1552,7 +1560,7 @@ void app_init(void){for(unsigned f=0;f<FM_SLOTS;f++)fm_lane[f].patch=(struct fm_
 void app_panic(void){fm_release(3);organ_silence(3);chord_release(3);memset(chord_voices,0,sizeof chord_voices);chord_active_count=0;memset(track_wts,0,sizeof track_wts);for(unsigned i=0;i<7;i++)track_clips[i].playing=0;bass_release(3);cb_held=0;for(unsigned p=0;p<75;p++)cb_seq_velocity[p]=cb_slot_voices[p]=0;cb_count=0;cb_sample_mode=0;cb_record=cb_take_play=0;}
 void app_say(const char *a,const char *b){(void)b;cb_say(a);}
 void app_ui_init(void){touch_on(1);cb_dirty=1;}
-void app_redraw(void){panel_last_layout=~0u;cb_dirty=1;}
+void app_redraw(void){panel_last_layout=~0u;cb_dirty=1;mixer_dirty=1;}
 void app_input_only(void){cb_input();phone_playhead_step();}
 void app_frame(void){
     static unsigned old_record,last_preview,last_capture,last_editor_progress,old_arp_step;
@@ -1577,6 +1585,15 @@ void app_frame(void){
     phone_playhead_step();
     last_activity=activity;
     if(phone_notice_until && (int32_t)(plat_ms()-phone_notice_until)>=0){phone_notice_until=0;app_redraw();}
+    if(mixer_open){
+        if(mixer_dirty){
+            panel_master_mixer();mixer_dirty=0;
+            if(phone_notice_until)cb_line(218,cb_notice,C_WHITE);
+        }
+        cb_dirty=0;cb_phone_notes_dirty=0;cb_scan_dirty=0;cb_roll_dirty=0;cb_kit_dirty=0;
+        phone_step();
+        return;
+    }
     if(cb_dirty || old_record!=cb_record){old_record=cb_record;cb_dirty=0;cb_draw();
         if(phone_notice_until)cb_line(218,cb_notice,C_WHITE);
     }
@@ -1613,6 +1630,10 @@ int app_expect(const char *what,int *got){
     else if(!strcmp(what,"panel_full_clears"))*got=panel_full_clears;
     else if(!strcmp(what,"cb_rows"))*got=cb_rows;
     else if(!strcmp(what,"cb_scan"))*got=cb_scan;
+    else if(!strcmp(what,"mixer_open"))*got=mixer_open;
+    else if(!strcmp(what,"mixer_selected"))*got=mixer_selected;
+    else if(!strcmp(what,"mixer_level"))*got=mixer_level[mixer_selected];
+    else if(!strcmp(what,"mixer_return"))*got=mixer_return;
     else if(!strcmp(what,"formant_morph"))*got=formant_morph;
     else if(!strcmp(what,"formant_preset"))*got=formant_preset;
     else if(!strcmp(what,"cb_count"))*got=cb_count;
