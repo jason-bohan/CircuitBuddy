@@ -32,6 +32,9 @@ class NativeGrid(unittest.TestCase):
     def test_all_slot_selectors_and_seventh_drum(self):
         self.exercise("slots")
 
+    def test_mixer_note_is_one_arp_request_and_keeps_plain_buttons(self):
+        self.exercise("arp chord")
+
     def test_live_slot_colours(self):
         self.exercise("slot colours")
 
@@ -120,6 +123,25 @@ class NativeGrid(unittest.TestCase):
         def pad(p):
             table=cpu.mem_read(0x100,96);leds=cpu.mem_read(0x8000,224)
             return tuple(leds[table[3*p+k]] for k in range(3))
+
+        if synth=="arp chord":
+            call(init);call(event,2,8,1);call(event,2,8,0)
+            call(event,2,3,1);call(event,2,3,0)
+            for ready in (True, False):
+                cpu.mem_write(0x08070000, bytes((int(ready),0x20,0x70,0x47)))
+                notices.clear()
+                call(event,2,14,1)
+                call(event,2,9,1);call(event,2,9,1);call(event,2,9,0)
+                call(event,2,14,0)
+                self.assertEqual(notices,[0x035caf])  # even a full queue must not replay or open Mixer
+            cpu.mem_write(0x08070000, bytes.fromhex("01207047"))
+            notices.clear()
+            call(event,2,14,1);call(event,2,14,0)
+            self.assertEqual(notices,[0x015faf])
+            notices.clear()
+            call(event,2,9,1);call(event,2,9,0)
+            self.assertIn(0x68ad, [v & 0xffff for v in notices])  # normal Note publishes roll base
+            return
 
         if synth=="slot colours":
             call(init)

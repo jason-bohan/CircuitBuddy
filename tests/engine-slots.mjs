@@ -155,3 +155,20 @@ for(let i=0;i<geometry.length;i+=4)assert.deepEqual(geometry.slice(i+2,i+4),[6,1
 seq.receiveCR([252]);
 seq.stop();
 console.log("Two clocked lanes, independent gates, Scan, pin, arm/play, key and audio starts passed.");
+
+// Rhythm Mixer+Note only opens the live Bass slot. No change to its saved patch.
+{
+  const slot=2, framed=[240,125,67,66,109,slot,247], sentARP=[];
+  const e=engineSlots({fm:{send:data=>sentARP.push(data)},kit,report:()=>{},storage});
+  e.restore([null,null,{type:4,patch:[82,41,1,3],phrase:blankPhrase()},{type:7,patch:[1,47],phrase:blankPhrase()}]);
+  e.receiveCR([175,119,slot+8]);sentARP.length=0;
+  const before=e.snapshot();
+  assert.equal(e.receiveCR([175,92,slot]),true);
+  assert.deepEqual(sentARP,[framed]);
+  assert.deepEqual(e.snapshot(),before);
+  sentARP.length=0;e.receiveCR([175,92,3]);assert.deepEqual(sentARP,[]);
+  e.receiveCR([175,119,11]);sentARP.length=0;
+  e.receiveCR([175,92,slot]);e.receiveCR([175,92,3]);assert.deepEqual(sentARP,[]);
+  e.stop();sentARP.length=0;
+  e.receiveCR([175,92,slot]);assert.deepEqual(sentARP,[]);
+}

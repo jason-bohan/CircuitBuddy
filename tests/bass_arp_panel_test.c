@@ -12,7 +12,6 @@ void lcd_fill(int,int,int,int,uint16_t);
 #include "gfx.c"
 #include "touch.h"
 #include "app.c"
-#include "bass-arp-panel.h"
 
 static uint16_t lcd[240][240];
 static uint8_t outgoing[16];

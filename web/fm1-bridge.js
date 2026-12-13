@@ -243,6 +243,8 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
   }
   input.addEventListener("midimessage",receive);
   function start({data}){
+    if(data[0]===175 && data[1]===92 && (!live || !rhythm ||
+       rhythm.state!=="connected" || input.state!=="connected" || output.state!=="connected"))return;
     let dashboard=false;
     if(data.length===3 && data[0]===175 && data[1]===93){
       pendingMixerSlot=-1;

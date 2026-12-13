@@ -48,7 +48,7 @@ class NativePerformance(unittest.TestCase):
                 "tap EDIT",packet(32,2,0,[1,*b"Lo-Fi Kit"]),packet(35,2,1,[]),"tap SEL"]
         for i,name in enumerate(names[:5]):script.append(packet(32,3,i,[i,*name.encode()]))
         script += [packet(35,3,5,[]),"spin SELECT 2","tap PLAY",packet(33,4,0,header),*pcm_packets(4),"wait 120","shot files.png",
-                   sysex(67,2,4),"wait 50","shot engines.png",sysex(65,3,4),"tap SEL","tap ARP",
+                   sysex(67,2,4),"wait 50","shot engines.png",sysex(74,3,4),sysex(65,3,4),"tap SEL","tap ARP","spin SELECT 1","tap ARP",
                    "wait 50","shot bass.png",sysex(65,1,2),"tap HOME","spin K2 16","wait 50","shot wts.png",
                    sysex(57,4,0,2,0,0,9,0,0,1,*([0]*32)),
                    sysex(64,1,0,1,127,0,0,0,60,0,36,1,64,0,18,1,62,24,12,1,57,36,24,1,60,48,48,1,63,48,18,1,64,72,12,1),
@@ -240,10 +240,10 @@ class NativePerformance(unittest.TestCase):
     def test_bass_mode_arp_and_release(self):
         from math import sin,cos,tau
         # Local default mono selects the last note, then SEL explicitly enables a chord.
-        script=["wait 100","master 3000","sysex f0 7d 43 42 41 02 04 f7","expect cb_page 13",
+        script=["wait 100","master 3000","sysex f0 7d 43 42 4a 02 04 f7","sysex f0 7d 43 42 41 02 04 f7","expect cb_page 13",
                 "key 7 down","wait 70","key 19 down","wait 100","wav mono.wav","wait 200","wavstop",
                 "tap SEL","expect_sysex f0 7d 43 42 49 02 3e 26 01 00 f7","wait 70",
-                "wav poly.wav","wait 200","wavstop","tap ARP","expect_sysex f0 7d 43 42 49 02 3e 26 01 01 f7",
+                "wav poly.wav","wait 200","wavstop","tap ARP","spin SELECT 1","expect_sysex f0 7d 43 42 49 02 3e 26 01 01 f7",
                 "wav arp.wav","midi USB FA"]
         for _ in range(24):script.extend(["midi USB F8","wait 21"])
         script+=["wavstop","expect bass_clock_pulses 24","key 19 up","key 7 up","wait 350","wav end.wav","wait 60","wavstop"]
