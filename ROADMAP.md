@@ -26,7 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
-| FM-1 full panel LED rules | 🚧 Pacdot (2026-12-13 18:39). Branch task/pacdot-panel-led-rules; new `firmware/panel-leds.h` and `tests/test_panel_leds.py` only. Keep `firmware/app.c`, the Formant bridge, and the Rhythm module untouched. |
+| FM-1 full panel LED rules | ✅ Pacdot (2026-12-13). [LED output](firmware/panel-leds.h) and native tests cover active mode buttons, held keys, confirmed green Play, and dim armed / bright recording Rec. Not wired into a build yet. Next: coordinate an `app_frame` hook and feed authoritative bridge transport; keep Rhythm's separate Arrhythmia host fix open. |
 | Play lights on FM-1 and Rhythm | ✅ Pacdot (2026-12-13), diagnosis only. [Transport LED bench](docs/BENCH_TRANSPORT_LEDS.md) reproduces the missing FM-1 LED output and defines steady-on / dark-on-stop on both devices. Firmware, bridge, and Rhythm module fixes remain open; coordinate active claims first. |
 | Organ second-screen handoff | ✅ Pacdot (2026-12-13). [Organ display](docs/ORGAN_SECOND_SCREEN.md) adds matching drawbars and Rotor on browser and iPhone, with simulator and legacy fallback tests. Supersedes Claude’s earlier Organ second-screen claim below. Device verification remains bench; other claims unchanged. |
 | Display feedback under transfer load | ✅ Pacdot (2026-12-13). [Replay and baseline](docs/DISPLAY_FEEDBACK.md) show Trim and Scan waiting behind bulk data in the simulator. Prioritization and actual phone redraw timing remain open. |
