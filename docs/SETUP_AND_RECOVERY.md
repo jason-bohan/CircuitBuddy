@@ -34,6 +34,17 @@ The installer asks the running firmware to start the update loader. It writes on
 - **Back to stock:** reinstall Novation's official firmware with Novation Components, then copy the card backup back if anything on it changed.
 - **Module only:** removing `modules/cbuddy.mod` (or `02cbgrid.mod`) from the card disables the companion grid without touching the firmware.
 
+## Check a song backup before taking it live
+
+Run this on the dated **copy** on the laptop, never on the card in the Rhythm. It only reads; it does not repair, move or delete anything.
+
+```powershell
+python tools/backup_check.py Backups\Rhythm-2026-12-12               # every song on the copy
+python tools/backup_check.py Backups\Rhythm-2026-12-12 "Pocket break"  # one project
+```
+
+For each project it prints the name, the newest revision and the newest **proven complete** revision (the one a load would open, with every take hash-checked), then each take: **OK** (present, hash matches), **CHANGED** (present, content differs) or **MISSING**. Takes are matched by hash inside that song's own folder, so a like-named take in another song never counts. Rhythm sample slots and sample identities are **UNVERIFIED**: they live in the Rhythm pack, and the archive holds no proof of them; check those by ear on the Rhythm. Exit code 0 means every reference is OK, 2 means the archive is complete but native samples are unverified, 1 means something is missing, changed or unreadable. If it reports a problem, keep the copy as it is and restore from an older backup rather than resaving over it.
+
 ## Restore a song
 
 1. Copy the dated card backup back onto the microSD card. Back up the current contents first if they matter.
