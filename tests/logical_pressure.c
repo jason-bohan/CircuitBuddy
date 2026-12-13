@@ -36,8 +36,9 @@ int main(void){
     cb_slot_kind=4;cb_slot_number=4;bass_slot=2;
     for(unsigned i=0;i<14;i++)cb_segments[i]=(struct roll_segment){60,i,1,1};
     send_frame(1,0);assert(!sinks[1].updates);
-    send_frame(1,16); /* HELLO, PAGE, STATUS and TRANSPORT, no room for notes. */
-    send_frame(1,20);assert(sinks[1].note_count==7);
+    send_frame(1,16); /* HELLO, PAGE and TRANSPORT; ENGINE (a control) and the notes wait. */
+    send_frame(1,24); /* Bulk leads after a blocked control step: STATUS and the first 7 notes. */
+    assert(sinks[1].note_count==7 && !sinks[1].has_engine);
     cb_live_bar=1;phone_revision++;
     for(unsigned i=0;i<14;i++)cb_segments[i].pitch=64;
     send_frame(0,100);
