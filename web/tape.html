@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tape FX · CircuitBuddy</title>
+<script>if(new URLSearchParams(location.search).get("view")==="extended")document.documentElement.classList.add("extended-view");</script>
 <style>
 @font-face{font-family:Buddy;src:url("vendor/fonts/BarlowSemiCondensed-SemiBold.ttf") format("truetype");font-weight:600;font-display:swap}
 @font-face{font-family:Buddy;src:url("vendor/fonts/BarlowSemiCondensed-Bold.ttf") format("truetype");font-weight:800;font-display:swap}
@@ -24,7 +25,7 @@
 .control{display:grid;text-align:center;justify-items:center;gap:.55rem;padding:.3rem .7rem;min-width:0;border-inline-start:1px solid var(--rule)}.control:nth-of-type(1){border:none}.control span{font-weight:800;text-transform:uppercase;letter-spacing:.07em}.control output{margin-left:.3rem;color:var(--gold);font:600 .7rem ui-monospace,monospace}.control small{color:var(--muted);font-size:.73rem}.control input{width:100%;margin:0;max-width:8rem;accent-color:var(--gold);cursor:pointer}
 .cap{display:block;width:clamp(2.5rem,7vw,4.25rem);aspect-ratio:1;position:relative;pointer-events:none;border:1px solid #5c584e;border-radius:50%;background:radial-gradient(circle at 36% 29%,#65635b,#3b3a35 57%,#252522 59% 72%,#555146 74%);box-shadow:none;transform:rotate(var(--dial-turn,-80deg))}.cap::after{content:"";position:absolute;width:2px;top:10%;height:26%;left:calc(50% - 1px);background:var(--gold);border-radius:2px}
 .strip{border-top:1px solid var(--rule);padding:.85rem 0 .35rem}.readout{display:flex;align-items:center;gap:.6rem;color:var(--muted)}.readout .mono{font-size:.61rem}.readout #status{color:#eee9d9;font-size:.9rem;line-height:1.2}.lamp{width:.58rem;aspect-ratio:1;border-radius:50%;background:#6b4032;flex:none;box-shadow:0 0 0 2px #312922}.deck[data-playing=true] .lamp{background:#f38b5e;box-shadow:0 0 10px #ff9e70a0}
-.buttons{display:flex;gap:.55rem;flex:none}.buttons button{min-height:2.65rem;display:flex;align-items:center;gap:.45rem;padding:.4rem .85rem;cursor:pointer;border:1px solid #838075;border-radius:3px;background:#20211c;color:#f0be64;font-weight:800;text-transform:uppercase;letter-spacing:.06em}.buttons button:disabled{opacity:.65;cursor:wait}.buttons button:active{transform:translateY(1px)}.buttons button::before{content:"";display:block;width:.64rem;height:.64rem;flex:none;background:currentColor}.buttons #play::before{clip-path:polygon(0 0,100% 50%,0 100%)}.deck[data-playing=true] #play::before{clip-path:none}.buttons #bypass{background:#272823;color:#ddd8c9;border-color:#57564d}.buttons #bypass::before{border-radius:50%;width:.42rem;height:.42rem;color:var(--gold)}.buttons #bypass[aria-pressed=true]{color:var(--mint)}.buttons #bypass[aria-pressed=true]::before{color:var(--mint)}
+.buttons{display:flex;gap:.55rem;flex:none}.buttons button{min-height:2.65rem;display:flex;align-items:center;gap:.45rem;padding:.4rem .85rem;cursor:pointer;border:1px solid #838075;border-radius:3px;background:#20211c;color:#f0be64;font-weight:800;text-transform:uppercase;letter-spacing:.06em}.buttons button:disabled{opacity:.65;cursor:wait}.buttons button:active{transform:translateY(1px)}.buttons button::before{content:"";display:block;width:.64rem;height:.64rem;flex:none;background:currentColor}.deck[data-view=edit] #play::before{width:.8rem;height:.45rem;border-radius:1px}.buttons #bypass{background:#272823;color:#ddd8c9;border-color:#57564d}.buttons #bypass::before{border-radius:50%;width:.42rem;height:.42rem;color:var(--gold)}.buttons #bypass[aria-pressed=true]{color:var(--mint)}.buttons #bypass[aria-pressed=true]::before{color:var(--mint)}
 .footer{font-size:.73rem;color:var(--muted);margin-top:.3rem}
 .reel{transform-origin:0 0}.deck[data-playing=true] .reel{animation:spin 3.8s linear 1.5s infinite}.deck[data-playing=true] .reel.right{animation-duration:4.4s}@keyframes spin{to{transform:rotate(360deg)}}
 .deck:has(#bypass[aria-pressed=true]) .window-badge{fill:#c8e3aa}.deck:has(#bypass[aria-pressed=true]) .tape-line{opacity:.43}
@@ -78,17 +79,44 @@
   .deck[data-view=play] .buttons button{font-size:.59rem;letter-spacing:.045em;padding-inline:.1rem}
   .deck[data-view=play] .direction{gap:.28rem}
 }
+/* Playable mockup of the 844 × 390 FM-1 Extended layout. */
+.ext-only{display:none}
+.extended-view{background:#000;color:#f0f4f6}
+.extended-view body{background:#000;display:grid;align-content:center}
+.extended-view .wrap{--gold:#f0c878;--rule:#27363d;--muted:#9aa8af;--mint:#86e3c1;width:min(100%,max(760px,200svh),1320px);margin:auto;padding:0;background:#000}
+.extended-view .ext-only{display:revert}.extended-view .standalone-label{display:none}
+.extended-view .topline{height:clamp(44px,7.2vw,58px);padding:0 clamp(.9rem,5vw,3.5rem);background:#292417;border-color:#79643c}
+.extended-view .topline h1{font-size:clamp(.9rem,2vw,1.2rem);letter-spacing:.07em;white-space:nowrap}
+.extended-view .topline h1 span{color:var(--gold)}
+.extended-view .topline a{letter-spacing:.08em}
+.extended-view .mode button{font-size:.84rem}
+.extended-view .deck{position:relative;display:grid;grid-template-columns:minmax(0,1fr) clamp(145px,22%,240px);grid-template-areas:"scene monitor" "transport monitor";align-items:start;column-gap:clamp(.7rem,2.4vw,2rem);padding:1rem clamp(.9rem,5vw,3.5rem) .8rem;background:#000}
+.extended-view .stage{grid-area:scene;min-height:0;place-items:center;padding:0;background:#0a1117;border:1px solid #27363d;border-radius:7px}
+.extended-view .machine{width:100%;overflow:hidden}.extended-view .study-caption{visibility:hidden}
+.extended-view .strip{grid-area:transport}
+.extended-view .deck[data-view=play] .strip{margin:clamp(-5.25rem,-6vw,-2.4rem) auto 0;width:86%;padding:.4rem .5rem .25rem}
+.extended-view .deck[data-view=play] .buttons button{font-size:clamp(.58rem,1.05vw,.76rem)}
+.extended-view .deck[data-view=play] .buttons button::before{width:clamp(1.65rem,4.7vw,3.6rem)}
+.extended-view .deck[data-view=play] .buttons #bypass::before{width:clamp(1.2rem,3.35vw,2.4rem)}
+.extended-view .deck[data-view=play] #status{font-size:clamp(.65rem,1.35vw,.95rem)}
+.extended-view .ext-monitor{grid-area:monitor;align-self:stretch;display:grid;grid-template-rows:auto 1fr auto;min-width:0;border:1px solid var(--rule);border-radius:7px;background:#0a1117;padding:clamp(.6rem,1.25vw,.95rem)}
+.ext-monitor header{display:flex;justify-content:space-between;align-items:center;gap:.45rem;padding-bottom:.6rem;border-bottom:1px solid #27363d;color:#f0c878}.ext-monitor header b{color:#86e3c1;font-size:.65rem}.ext-monitor dl{display:grid;align-content:center;gap:clamp(.3rem,1.25vw,.85rem);margin:.45rem 0}.ext-monitor dl div{display:grid;grid-template-columns:1fr auto;gap:.35rem;align-items:baseline}.ext-monitor dt{font-size:.85rem;color:#b8c1c8}.ext-monitor dd{margin:0;font-size:1.05rem;color:#f0f4f6;font-variant-numeric:tabular-nums}.ext-monitor i{grid-column:1/-1;height:2px;background:linear-gradient(90deg,#f0c878 var(--value),#27363d var(--value));border-radius:1px}.ext-monitor p{border-top:1px solid #27363d;padding-top:.55rem;color:#9aa8af;font-size:.72rem}
+.extended-view .deck[data-view=edit] .stage{min-height:clamp(200px,29vw,420px)}
+.extended-view .controls{border:none;padding:1rem .25rem}.extended-view .edit-heading{margin-bottom:.65rem}.extended-view .strip{min-width:0}
+.extended-view .footer{margin:0;border-top:1px solid var(--rule);padding:.65rem clamp(.9rem,5vw,3.5rem);font-size:.72rem;display:flex;justify-content:space-between;gap:.75rem}
+.extended-view .footer a{color:#87d5fb;white-space:nowrap}
+@media(max-width:640px){.extended-view body{align-content:start}.extended-view .topline{padding-inline:.7rem}.extended-view .topline a{display:none}.extended-view .deck{grid-template-columns:minmax(0,1fr);grid-template-areas:"scene" "transport" "monitor";padding:.75rem .7rem;row-gap:.6rem}.extended-view .deck[data-view=play] .strip{margin-top:calc(-12.4% - .6rem)}.extended-view .ext-monitor dl{grid-template-columns:repeat(2,minmax(0,1fr));gap:.7rem 1rem}.extended-view .footer{padding-inline:.7rem}}
 </style>
 </head>
 <body>
 <div class="wrap">
   <header class="topline">
-    <h1>Tape Effect</h1>
+    <h1><span class="ext-only">FX · </span><span style="color:inherit">Tape Effect</span></h1>
     <div class="mode" role="group" aria-label="Tape view">
       <button id="view-play" type="button" aria-pressed="true" aria-controls="cassette">Play</button>
       <button id="view-edit" type="button" aria-pressed="false" aria-controls="parameters">Edit</button>
     </div>
-    <a href="./">Back to the rig ↗</a>
+    <a href="../design/playground/"><span class="ext-only">FM-1 Extended ↗</span><span class="standalone-label">Back to the rig ↗</span></a>
   </header>
   <main class="deck" id="deck" data-playing="false" data-view="play">
     <div class="stage">
@@ -148,18 +176,6 @@
             <path d="M222 86h136l-8 46H230zM239 126h102" class="wire-thin"/>
             <path d="M224 105h-16m148 0h16" class="wire-index"/>
             <text x="290" y="106" text-anchor="middle" class="wire-type window-badge">BUDDY TAPE / SIDE A</text>
-            <g aria-hidden="true" font-family="ui-sans-serif,sans-serif" font-weight="750" text-anchor="middle" fill="#332515">
-              <g transform="translate(166 49) rotate(-5)">
-                <rect width="28" height="19" rx="1.7" fill="#e6cf92" stroke="#3c3021" stroke-width=".8"/>
-                <text x="14" y="8" font-size="6.1">Hi-Res</text>
-                <text x="14" y="15" font-size="5.5" letter-spacing=".4">AUDIO</text>
-              </g>
-              <g transform="translate(457 49) rotate(-5)">
-                <rect width="28" height="19" rx="1.7" fill="#e6cf92" stroke="#3c3021" stroke-width=".8"/>
-                <text x="14" y="8" font-size="6.1">Hi-Res</text>
-                <text x="14" y="15" font-size="5.5" letter-spacing=".4">AUDIO</text>
-              </g>
-            </g>
             <path d="M271 139h38" class="wire-guide"/>
           </g>
           <path d="M79 198l22 23h378l22-23" class="wire-guide hinge-brace"/>
@@ -172,7 +188,7 @@
             <text x="511" y="188" class="wire-type" text-anchor="end" style="fill:#582b16">96 BPM</text>
           </g>
           <path d="M18 208v11m544-11v11M18 216h183m178 0h183" class="wire-guide"/>
-          <text x="290" y="219" text-anchor="middle" class="wire-type">CB–01 / LINE STUDY</text>
+          <text x="290" y="219" text-anchor="middle" class="wire-type study-caption">CB–01 / LINE STUDY</text>
         </svg>
       </div>
       <section class="controls" id="parameters" aria-labelledby="edit-title" hidden>
@@ -188,8 +204,18 @@
         <div class="buttons"><button id="play" type="button">Play demo</button><button id="bypass" type="button" aria-pressed="false">Bypass</button></div>
         <div class="direction" aria-hidden="true"><span><i class="reverse"></i><b></b></span><span><i class="forward"></i><b></b></span></div>
       </div>
+    <aside class="ext-monitor ext-only" aria-label="Tape settings overview">
+      <header><span class="mono">Tape settings</span><b class="mono">Stereo</b></header>
+      <dl>
+        <div data-read="drive"><dt>Drive</dt><dd>34%</dd><i style="--value:34%" aria-hidden="true"></i></div>
+        <div data-read="wow"><dt>Wow</dt><dd>29%</dd><i style="--value:29%" aria-hidden="true"></i></div>
+        <div data-read="flutter"><dt>Flutter</dt><dd>15%</dd><i style="--value:15%" aria-hidden="true"></i></div>
+        <div data-read="mix"><dt>Mix</dt><dd>72%</dd><i style="--value:72%" aria-hidden="true"></i></div>
+      </dl>
+      <p>Edit changes the sound without stopping the tape.</p>
+    </aside>
   </main>
-  <p class="footer">Browser demo only. No mic or connected instrument needed.</p>
+  <p class="footer"><span>Browser demo only. No mic or connected instrument needed.</span><a class="ext-only" href="./tape.html">Standalone deck</a></p>
 </div>
 <script type="module" src="tape.js"></script>
 <script>
@@ -300,8 +326,14 @@
   // The engraved dial is a visual reading of the existing native slider.
   for (const input of document.querySelectorAll(".controls input")) {
     const showDial = () => input.previousElementSibling.style.setProperty("--dial-turn", (input.valueAsNumber * 2.7 - 135) + "deg");
-    showDial();
-    input.addEventListener("input", showDial);
+    const monitor = document.querySelector('[data-read="' + input.id + '"]');
+    const update = () => {
+      showDial();
+      monitor.querySelector("dd").textContent = input.value + "%";
+      monitor.querySelector("i").style.setProperty("--value", input.value + "%");
+    };
+    update();
+    input.addEventListener("input", update);
   }
 </script>
 </body>
