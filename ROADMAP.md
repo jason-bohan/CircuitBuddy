@@ -26,6 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
+| Organ second-screen handoff | 🚧 Pacdot (2026-12-13 13:28), `task/pacdot-organ-screen`. Jason handed over Claude’s Organ second-screen item only. Files: `firmware/phone-display.h`, `ios/CircuitBuddyDisplay/Logical{State.c,State.h,Scene.c}`, `web/{logical-state,second-screen}.js`, `tests/second-screen-organ.mjs`, `tests/logical_organ_screen.c`, `tests/test_organ_second_screen.py`, `docs/ORGAN_SECOND_SCREEN.md`. No app dispatcher, Formant, archive or input-hardening edits. |
 | Display feedback under transfer load | ✅ Pacdot (2026-12-13). [Replay and baseline](docs/DISPLAY_FEEDBACK.md) show Trim and Scan waiting behind bulk data in the simulator. Prioritization and actual phone redraw timing remain open. |
 | FM-1 full-panel Visualizer preview | ✅ Pacdot (2026-12-13). [240 × 240 beat view](design/extended-pin/README.md) keeps the Extended pin independent and returns to the exact Kick trim value. Firmware and device redraw profiling remain open. |
 | Next-bar section cue simulator | ✅ Pacdot (2026-12-13). [Shared-clock regression](tests/section-cue.mjs) launches two- and eight-bar players together, or keeps both on the current section. Live timing and UI remain open. |
