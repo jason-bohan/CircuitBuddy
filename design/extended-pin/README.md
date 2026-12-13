@@ -1,0 +1,9 @@
+# Extended Pin interaction prototype
+
+From the repository root, start `python -m http.server 8717 --bind 127.0.0.1` and open [the prototype](http://127.0.0.1:8717/design/extended-pin/). This uses simulated musical data and a software clock; it does not use MIDI, play audio, or write projects.
+
+1. Bass is pinned on the large screen. Switch the FM-1 panel between Kick Trim and Organ; the large roll stays on Bass.
+2. Turn on Visualizer, then disconnect the monitor. The large roll freezes and is marked offline. The local beat keeps advancing.
+3. Reconnect to get a fresh view. Back to edit restores the last local page. Changing or clearing the pin changes only the large view.
+
+Run `node tests/extended-pin.mjs` for the state and UI-wiring checks. This does not establish that device firmware can deliver a pinned track's live data while another page has focus.
