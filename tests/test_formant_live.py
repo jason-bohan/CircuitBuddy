@@ -49,6 +49,11 @@ class FormantPanel(unittest.TestCase):
             self.assertGreaterEqual(len({f.crop(silhouette).tobytes() for f in frames}), 12)
             for box in (controls, ruler):
                 self.assertEqual(len({f.crop(box).tobytes() for f in frames}), 1)
+            kids = frames[12]
+            # Each vowel position gets an actual singer, not a small illustrated corner.
+            for center in (26, 73, 120, 167, 214):
+                tile = kids.crop((center-14, 68, center+15, 109))
+                self.assertGreater(sum(max(px) > 110 for px in tile.getdata()), 110, center)
             sweep = capture("sweep")
             self.assertNotEqual(sweep.crop(silhouette).tobytes(), frames[9].crop(silhouette).tobytes())
             self.assertEqual(sweep.crop((120, 153, 240, 206)).tobytes(),
