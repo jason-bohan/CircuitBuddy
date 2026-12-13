@@ -94,11 +94,13 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
         if(latest!==request||!live)throw Error("Selection changed.");
         const received=await new Promise((resolve,reject)=>{
           const timer=setTimeout(()=>resolve(false),550);
-          ack={lo,hi,seq,finish:()=>{clearTimeout(timer);resolve(true);}};
+          const finish=received=>{clearTimeout(timer);resolve(received);};
+          ack={lo,hi,seq,finish:()=>finish(true),cancel:()=>finish(false)};
           try{output.send([...header,cmd,lo,hi,seq&127,seq>>7,...data,247]);}
           catch(e){clearTimeout(timer);reject(e);}
         });
         ack=undefined;
+        if(latest!==request||!live)throw Error("Selection changed.");
         if(received){seq++;return;}
       }
       throw Error("FM-1 stopped acknowledging. Press EDIT to retry.");
@@ -115,7 +117,8 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
         report("Directory ready on the FM-1.");
       }else if(kind>=2 && kind<=6){
         const wav=kind===6?await kit.sourceWave(pack,slot):await fetchRhythmSample(access,pack,slot);
-        if(kind===6 && latest===request && live)editorSource={request,wav};
+        if(latest!==request||!live)return;
+        if(kind===6)editorSource={request,wav};
         for await(const [cmd,data] of samplePackets(wav,kind===3,kind===5?request.slice(6,8):null,kind===4,kind===6))await send(cmd,data);
         await send(35,[]);report(kind===3?"Preview on the FM-1.":"Waveform ready on the FM-1.");
       }
@@ -179,7 +182,8 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     // pads and release held notes until both halves of the link are back.
     if(next===rhythm && pairedOutput===rhythmOutput)return;
     const generation=++rhythmGeneration;
-    editorSource=undefined;
+    latest=editorSource=undefined;
+    ack?.cancel();
     if(rhythm)recorder.invalidate();
     kit.resetKitPort();
     rhythm?.removeEventListener("midimessage",start);
