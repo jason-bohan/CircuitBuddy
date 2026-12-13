@@ -20,9 +20,14 @@
   button,select {font:600 .82rem system-ui,sans-serif;min-height:36px;border:1px solid #526173;border-radius:8px;background:#202b37;color:#eaf0f6;padding:6px 11px}
   button:hover,select:hover {border-color:#a0c8db} button:focus-visible,select:focus-visible {outline:2px solid #82e4cd;outline-offset:3px}
   button[aria-pressed="true"] {color:#112321;background:#82e4cd;border-color:#82e4cd}
-  .controls {margin-top:12px} select:disabled {opacity:.6}
+  .controls {margin-top:12px} select:disabled,button:disabled {opacity:.55}
   .roll {display:block;width:100%;height:auto;border:1px solid #2c3844;border-radius:10px;background:#0d141b;margin-top:12px}
   .panel svg {width:100%;height:104px;display:block}
+  .panel[data-mode="visualizer"]{padding:0;max-width:240px;margin:auto;aspect-ratio:1;align-content:stretch;gap:0;overflow:hidden}
+  .panel[data-mode="visualizer"] svg{height:auto;aspect-ratio:1}
+  .panel[data-mode="visualizer"] :is(#local-context,#screen-title){display:none}
+  #trim-control{margin-top:8px;font-size:.75rem;color:#a8b7c7}
+  #trim-control input{display:block;width:100%;margin:3px 0 0;accent-color:#82e4cd}
   #screen-title {font-size:1.38rem;letter-spacing:-.04em}
   .meta {margin-top:13px;font-size:.82rem} #monitor-name {font-size:1.5rem;margin-bottom:3px}
   @media(max-width:800px){main{grid-template-columns:1fr}.panel{min-height:160px}}
@@ -36,11 +41,12 @@
 <main>
   <section aria-labelledby="local-label">
     <div class="head"><h2 class="device-name" id="local-label">FM-1 · Local</h2><span class="tag" id="local-transport">Playing</span></div>
-    <div class="panel">
+    <div class="panel" id="local-panel">
       <small id="local-context">Instrument</small>
       <h3 id="screen-title">Kick Trim</h3>
       <svg id="local-art" viewBox="0 0 200 100" role="img" aria-label="Simulated FM-1 display"></svg>
     </div>
+    <label id="trim-control" for="trim-out">Kick trim out <input type="range" id="trim-out" min="25" max="230" step="5" value="230"></label>
     <div class="controls" aria-label="Simulated FM-1 controls">
       <button id="kick" aria-pressed="true">Kick Trim</button>
       <button id="organ" aria-pressed="false">Organ</button>

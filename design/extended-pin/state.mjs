@@ -10,13 +10,17 @@ export const demoSong = {
 
 export function createDisplayDemo(song = demoSong) {
   let score = structuredClone(song), track = score.tracks[0]?.id, step = 0, playing = true;
-  let visualizer = false, connected = true, fresh = false, snapshot, pin = {song: song.id, track: "bass"};
+  let trimOut = 230, visualizer = false, connected = true, fresh = false, snapshot, pin = {song: song.id, track: "bass"};
   function publish() {
     if (connected) { snapshot = {score, track, step, playing}; fresh = true; }
   }
   publish();
   return {
-    edit(id) { if (score.tracks.some(t => t.id === id)) track = id; },
+    edit(id) { if (!visualizer && score.tracks.some(t => t.id === id)) track = id; },
+    trimKick(ms) {
+      if(visualizer || track !== "kick" || !Number.isFinite(ms)) return false;
+      trimOut=Math.max(25,Math.min(230,Math.round(ms)));return true;
+    },
     toggleVisualizer() { visualizer = !visualizer; },
     togglePlay() { playing = !playing; },
     advance() { if (playing) step = (step + 1) % score.steps; },
@@ -27,13 +31,13 @@ export function createDisplayDemo(song = demoSong) {
       if (id === null) pin = null;
       else if (snapshot.score.tracks.some(t => t.id === id)) pin = {song: snapshot.score.id, track: id};
     },
-    load(next) { score = structuredClone(next); track = score.tracks[0]?.id; step = 0; },
+    load(next) { score = structuredClone(next); track = score.tracks[0]?.id; step = 0; trimOut = 230; },
     view() {
       const selected = score.tracks.find(t => t.id === track);
       const monitored = (!pin || pin.song === snapshot.score.id) ?
         snapshot.score.tracks.find(t => t.id === (pin?.track ?? snapshot.track)) : undefined;
       return {
-        local: {selected, screen: visualizer ? "Visualizer" : selected?.id === "kick" ? "Kick Trim" : selected?.name, step, playing},
+        local: {selected, screen: visualizer ? "Visualizer" : selected?.id === "kick" ? "Kick Trim" : selected?.name, step, playing, trimOut},
         monitor: {...snapshot, monitored, pin, connected, fresh},
       };
     },
