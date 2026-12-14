@@ -19,7 +19,7 @@ static void panel_fm1_settings(void){
         panel_frame(0,0,224,41,active?P_SKY:P_RULE);
         cv_text(8,8,&FONT_XS,names[i],active?P_SKY:P_TEXT);
         cv_text(215-text_w(&FONT_XS,values[i]),8,&FONT_XS,values[i],P_TEXT);
-        if(i)cv_text(8,24,&FONT_T,"Changing mode reconnects MIDI",P_GRAY);
+        if(i)cv_text(8,24,&FONT_T,direct_label(),direct.connected?P_MINT:P_GRAY);
         else cv_text(8,24,&FONT_T,"Bluetooth display link",P_GRAY);
         cv_blit(8,55+49*i);
     }
