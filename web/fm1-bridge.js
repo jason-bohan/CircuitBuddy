@@ -273,6 +273,8 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
       const control=data[1],slot=control===96?0:control===111?1:control-80;
       if(slot>=0 && slot<8 && (mixerOpen || (control>=80 && control<=87))){
         if(mixerOpen)output.send([...header,107,3,slot,data[2],247]);
+        // Mixer closed: LP Filter (knob 7) edits the 16-sound kit's cutoff like Start edits Start.
+        else if(control===86 && slots.kitFocused())slots.editKitSound("cutoff",data[2]-64);
         return;
       }
       if(control===110)output.send([...header,107,4,247]); // recover after reconnect

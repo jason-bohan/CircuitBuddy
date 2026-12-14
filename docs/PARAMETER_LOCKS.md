@@ -29,7 +29,7 @@ Source-level trace of every physical encoder, after the Buddy Mixer, Bass ARP, S
 | 4 · Slope | `AF 83`: Mixer slot 4 trim only | Synth: gate (same as Length) | No Slope destination |
 | 5 · Distortion | `AF 84`: Mixer slot 5 trim only | Nothing | No destination |
 | 6 · HP Filter | `AF 85`: Mixer slot 6 trim only | Nothing | No destination |
-| 7 · LP Filter | `AF 86`: Mixer slot 7 trim only. `fm1-bridge.js` consumes 80–87 even with Mixer closed | Nothing | Kit cutoff now exists (base and lock) but this knob is not routed to it; needs 86 passed on when Mixer is closed, coordinated with the Mixer owner |
+| 7 · LP Filter | `AF 86`: Mixer open → slot 7 trim (unchanged). **Mixer closed, 16-sound kit focused → selected sound's base cutoff**; FM-1 Kit page reads CUTOFF ([test](../tests/rhythm-knob7.mjs)). Otherwise consumed | **Kit hit held in the bridge: cutoff lock** | Native drum and synth cutoff |
 | 8 · Resonance | `AF 87`: Mixer slot 8 trim only | Nothing | No destination |
 
 Kit layout edit ignores all eight knobs.
