@@ -10,7 +10,7 @@ Pitch: a key sounds at its own pitch, as the other engines do (bass.h: cb_inc/12
 (53, 174.6 Hz). Until the 303-class engine the Bass played an octave below the key."""
 import unittest
 
-from test_chord_engine import run, sysex, tone_energy, hz
+from test_chord_engine import run, sysex, tone_energy, hz, sample, values
 
 CB_ENGINES, CB_BASS = 9, 13
 LOCAL_BASS = ["wait 100", "master 3000", "tap HOME", "tap SEL", "spin SELECT 3", "tap SEL", "wait 30"]
@@ -364,7 +364,7 @@ class BassEngine(unittest.TestCase):
 
     def test_knob_pages_and_presets(self):
         # A SELECT turn steps the five knob pages; entering the page starts on Filter (K1 Cutoff, K2 Resonance).
-        script = SLOT_BASS + [f"expect cb_page {CB_BASS}", "expect cb_knob_page 0", "sysex_out",
+        script = SLOT_BASS + [f"expect cb_page {CB_BASS}", "expect cb_knob_page 0", "sysex_out", sample("panel_full_clears"),
                               "spin SELECT 1", "expect cb_knob_page 1", "spin K1 -10", "spin K2 8", "wait 30",
                               report(62, 38, 0, 0, 70, 60, 96, 24, 0, 64),
                               "spin SELECT 1", "expect cb_knob_page 2", "spin K1 4", "spin K2 -24", "wait 30",
@@ -379,9 +379,13 @@ class BassEngine(unittest.TestCase):
                               "shot preset.png",
                               "spin SELECT -9", "expect cb_knob_page 0", "spin K1 2", "wait 30",
                               report(42, 108, 1, 0, 112, 40, 118, 40, 0, 64),
+                              sample("panel_full_clears"),
                               "tap HOME", "wait 30", sysex(65, 3, 4), "wait 30", "expect cb_knob_page 0"]
         out, _, _ = run(script)
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        # Flipping pages and loading presets repaint the page's bands in place: the LCD is never erased.
+        before, after = values(out.stdout, "panel_full_clears")
+        self.assertEqual(before, after)
 
 if __name__ == "__main__":
     unittest.main()

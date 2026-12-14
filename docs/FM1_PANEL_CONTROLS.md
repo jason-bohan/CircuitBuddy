@@ -5,7 +5,7 @@ Both surfaces stay useful. A shortcut on the FM-1 may open the same underlying e
 | FM-1 control | Intended action | Current native behavior / gap |
 | --- | --- | --- |
 | FX | Open effects for the selected slot; change only that slot. Expose stereo master and Rhythm Grid FX separately. | Opens the FM-1 Chorus page; current control and routing are engine-specific. No shared per-slot effect rack. Label unsupported routing rather than applying a global effect. |
-| SEL press / turn | Confirm highlighted action / move within the current editor. | Contextual; preserve crop confirmation and engine selection. On FM and Chord, turning SELECT moves between the two knob pages (see K1 / K2); the press keeps stepping Feedback / Strum. |
+| SEL press / turn | Confirm highlighted action / move within the current editor. | Contextual; preserve crop confirmation and engine selection. On FM and Chord, turning SELECT moves between the two knob pages (see K1 / K2); the press keeps stepping Feedback / Strum. On Bass, turning SELECT steps five knob pages ([BASS_ENGINE.md](BASS_ENGINE.md#controls)); the press keeps toggling Mono / Poly. |
 | ENV | Envelope on the selected engine; no hidden interface-mode change on a tap. | Short tap steps FM Decay on FM. Hold alone toggles USB host/device; make that available under Settings before migrating the shortcut. |
 | LFO | Open modulation for the selected engine; show rate/depth and supported destinations. | Tap: no general panel action yet; keep it for modulation. **Hold 0.6 s alone** opens the local Visualizer (beat, bar and sixteenth from the MIDI clock, `firmware/visualizer-panel.h`); LFO or HOME closes it and returns to the exact page. Knobs and SELECT are ignored while it shows; keys, transport and GLO Mixer keep working. |
 | EDIT | Open the selected sound/sample editor. | Opens the pack/file browser or drum replacement. Keep that workflow reachable inside the relevant editor. |
@@ -18,7 +18,7 @@ Both surfaces stay useful. A shortcut on the FM-1 may open the same underlying e
 | PLAY | Start/stop the shared transport where connected; in a clearly labeled audition context, play the preview. | Transport gestures exist in supported views; browser/resample audition is contextual. |
 | REC | Arm or finish the selected recorder, with armed and recording states separate. | Supports live phrase or resample by context. Keep the REC+PLAY combo independent. **Hold 0.6 s alone** on a synth track (WTS on the HOME page, Organ, Bass, or a roll) undoes that track's last take at the next bar line ([below](#undo-the-last-take)). |
 | OCT− / OCT+ | Shift only the key range and release old pitches at their original octave. | Native octave adjustment exists. |
-| K1 / K2 | Edit the visible, labeled controls for the current view; don’t edit another lane. | Implemented per engine/page with additional knob and parameter-lock work already claimed. FM and Chord have two knob pages, below. |
+| K1 / K2 | Edit the visible, labeled controls for the current view; don’t edit another lane. | Implemented per engine/page with additional knob and parameter-lock work already claimed. FM and Chord have two knob pages, below; Bass has five ([BASS_ENGINE.md](BASS_ENGINE.md#controls)). |
 
 ## Second knob page: FM and Chord
 
