@@ -10,11 +10,12 @@ static volatile unsigned cb_count, cb_rate, cb_record;
 #define cb_scan (track_wts_patch[wts_focus].scan)
 #define cb_tone (track_wts_patch[wts_focus].tone)
 #define cb_chorus (track_wts_patch[wts_focus].chorus)
-enum { CB_VOICE_SYNTH, CB_VOICE_SLICE, CB_VOICE_WHOLE, CB_VOICE_BROWSER, CB_VOICE_EDITOR, CB_VOICE_BASS, CB_VOICE_CHORD, CB_VOICE_ORGAN, CB_VOICE_FM };
+enum { CB_VOICE_SYNTH, CB_VOICE_SLICE, CB_VOICE_WHOLE, CB_VOICE_BROWSER, CB_VOICE_EDITOR, CB_VOICE_BASS, CB_VOICE_CHORD, CB_VOICE_ORGAN, CB_VOICE_FM, CB_VOICE_HOSTED };
 static volatile unsigned cb_sample_mode;
 static volatile unsigned cb_held, cb_velocity[27], cb_octave = 2, cb_take_play;
 /* The Rhythm's monophonic melody lane can keep sounding under another page. */
 static volatile uint8_t cb_seq_velocity[75], cb_slot_voices[75];
+static uint8_t wts_live[7][75]; /* Direct or arpeggiated keyboard, independent of sequencer note-offs. */
 #include "track-audio.h"
 static volatile unsigned cb_take_pitch=60,cb_resample_keys;
 static void cb_trigger_take(unsigned pitch){cb_take_pitch=pitch;cb_take_play=1;}
@@ -88,19 +89,18 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12) {
     uint8_t active[75];float target[75];unsigned voices=0;
     for(unsigned pitch=0;pitch<75;pitch++){
         unsigned local=pitch-cb_octave*12;
-        unsigned velocity=cb_seq_velocity[pitch];
-        
-        if(((!mode && !wts_focus) || (cb_resample_keys && cb_record && !cb_count)) && local<27 && (keys&(1u<<local)))velocity=cb_velocity[local];
+        unsigned velocity=wts_live[0][pitch]?wts_live[0][pitch]:cb_seq_velocity[pitch];
+        if(cb_resample_keys && cb_record && !cb_count && local<27 && (keys&(1u<<local)))velocity=cb_velocity[local];
         if(!velocity && level[pitch]<.0001f)continue;
         active[voices]=pitch;target[voices++]=velocity/127.0f;
     }
-    wts_block(keys,!mode,cb_octave);
+    wts_block();
     bass_block(n);
     chord_block(n);organ_block(n);fm_block(n);
     for (uint32_t i=0;i<n;i++) {
         float mono=bass_sample()+chord_sample()+fm_sample()+track_sample(),extra_l=0,extra_r=0;
         organ_mix(&extra_l,&extra_r);
-        wts_sample(keys,!mode,cb_octave,cb_velocity,cb_inc,&extra_l,&extra_r);
+        wts_sample(cb_inc,&extra_l,&extra_r);
         smooth_scan += ((float)track_wts_patch[0].scan-smooth_scan)*0.004f;
         float table=smooth_scan*(7.0f/127.0f);
         for (unsigned voice=0;voice<voices;voice++) {
