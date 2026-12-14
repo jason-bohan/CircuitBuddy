@@ -46,6 +46,12 @@ class NativeGrid(unittest.TestCase):
     def test_corner_hit_records_velocity_and_releases(self):
         self.exercise("kit")
 
+    def test_patterns_hold_cues_a_section_on_the_bar_line(self):
+        self.exercise("section cue")
+
+    def test_held_kit_pad_keeps_start_for_a_step_lock(self):
+        self.exercise("kit start")
+
     def exercise(self, synth):
         mod = (Path(__file__).resolve().parents[1] / 'rhythm-companion/02cbgrid.mod').read_bytes()
         _, _, _, init, frame, event, clock = struct.unpack_from('<7I', mod)
@@ -113,7 +119,7 @@ class NativeGrid(unittest.TestCase):
             self.assertIn(0x0b77af,notices);self.assertIn(0x3c68ad,notices)
             call(event,2,1,1);tap(24)
             self.assertIn(0xab|(60<<8)|(9<<16),notices)
-            call(event,2,13,1);self.assertIn(0x016bad,notices)
+            call(event,2,13,1);call(event,2,13,0);self.assertIn(0x016bad,notices)  # View Lock acts on release
             call(event,2,16,1);call(event,2,17,1)
             call(event,2,16,0);call(event,2,17,0)
             self.assertEqual([n>>16 for n in notices if n&65535==0x6daf],[3])
@@ -348,6 +354,53 @@ class NativeGrid(unittest.TestCase):
             tap(9);self.assertIn(0x0574af,notices)
             self.assertFalse(any(rows[4]))
             return
+        if synth=="section cue":
+            # docs/SEQUENCER_GESTURES.md: hold Patterns, tap pad 1 (Verse) or 2 (Fill).
+            call(init);call(frame,0);host();call(frame,1)
+            follow=lambda:cpu.mem_read(0x8000+200,1)[0]
+            white,dim,green,off=(200,205,215),(14,14,18),(40,210,70),(4,24,8)
+            notices.clear()
+            call(event,2,13,1);tap(1);call(event,2,13,0)        # stopped: the launcher has no bar line
+            self.assertFalse([n for n in notices if n&65535==0x78af])
+            call(frame,2);self.assertEqual(follow(),170)          # a used hold is not a View Lock tap
+            call(clock,1,0,100);call(clock,2,0,100)
+            call(event,2,13,1);call(frame,3)
+            self.assertEqual((pad(0),pad(1)),(white,dim))         # Verse live
+            notices.clear();tap(1);tap(9)                         # Fill; other pads do nothing
+            self.assertEqual(notices,[0x0278af])
+            call(frame,4)
+            self.assertFalse([n for n in notices if n&65535 in (0x77af,0x74af)])
+            self.assertEqual((pad(0),pad(1),follow()),(white,green,220))
+            call(clock,2,12,100);call(frame,5)                     # flashes in tempo
+            self.assertEqual((pad(1),follow()),(off,0))
+            call(event,2,13,0);call(clock,2,95,100);call(frame,6)
+            self.assertNotIn(pad(1),(off,green,dim,white))        # pads return to the grid; Patterns flashes
+            self.assertEqual(follow(),0)
+            call(clock,2,0,100);call(event,2,13,1);call(frame,7)   # the bar line lands it
+            self.assertEqual((pad(0),pad(1),follow()),(dim,white,170))
+            notices.clear();tap(0);tap(0);tap(1)                   # cue Verse, cancel it; the live pad does nothing
+            self.assertEqual(notices,[0x0178af,0x78af])
+            call(clock,2,95,100);call(clock,2,0,100);call(frame,8)
+            self.assertEqual((pad(0),pad(1)),(dim,white))
+            tap(0);call(clock,3,0,100);call(frame,9)               # Stop drops a waiting cue
+            self.assertEqual((pad(0),pad(1),follow()),(dim,white,170))
+            call(event,2,13,0)
+            call(event,2,13,1);call(event,2,13,0);call(frame,10)   # a plain tap is still View Lock
+            self.assertEqual(follow(),8)
+            return
+        if synth=="kit start":
+            call(init);call(frame,0);host();call(frame,1)
+            call(event,2,8,1);call(event,2,8,0)                    # Sample: the kit
+            call(event,1,20,448);call(frame,2)
+            self.assertIn(0x0172af,notices)                        # pad 1 held
+            notices.clear()
+            call(event,5,1,0xfffd);call(event,5,0,2)
+            self.assertEqual(notices,[(61<<16)|(111<<8)|0xaf])     # Start only, for the held hit
+            call(event,1,20,0)
+            call(event,2,9,1);call(event,2,9,0)                    # Note view keeps velocity on a held step
+            call(event,1,0,448);notices.clear();call(event,5,1,0xfffd)
+            self.assertFalse([n for n in notices if n&65535==0x6faf])
+            return
         if synth=="kit":
             call(init);call(frame,0);host();call(frame,1)
             call(event,2,8,1);call(event,2,8,0)
@@ -410,12 +463,12 @@ class NativeGrid(unittest.TestCase):
         call(clock, 2, 48, 100)
         call(frame, 1)
         self.assertEqual(cpu.mem_read(0x8000+32, 1), bytes([190]))  # follows page 2
-        call(event, 2, 13, 1)  # pin page 2
+        call(event, 2, 13, 1); call(event, 2, 13, 0)  # pin page 2 (View Lock acts on release)
         call(clock, 2, 0, 100)
         call(frame, 1)
         self.assertEqual(cpu.mem_read(0x8000+32, 1), bytes([190]))
         self.assertEqual(cpu.mem_read(0x8000+38, 1), bytes([200]))  # kick 9, no cursor
-        call(event, 2, 13, 1)
+        call(event, 2, 13, 1); call(event, 2, 13, 0)
         call(frame, 1)
         self.assertEqual(cpu.mem_read(0x8000+45, 1), bytes([190]))  # back to page 1
         original_rows=[bytes(row) for row in rows]

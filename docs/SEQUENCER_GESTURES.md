@@ -10,7 +10,19 @@ Hold **Sample** and tap an engine number to open its grid. Release both. In Note
 | Hold a WTS hit and turn FM‑1 K2 | Lock Scan for that pitch on that step. **SEL** clears the lock. Other pitches in the chord and later hits keep their own sound. With the pads released, K2 controls the lane as usual. |
 | Hold an existing native drum hit and turn Rhythm knob 2 | Adjust that hit’s velocity. Empty steps stay empty. |
 | Release the last held note | The FM‑1 shows the full bar. Holding a note shows its eight-step page, pitch and gate. Marks at the upper and lower edges indicate pitches outside the detail view. |
-| Press Patterns / View Lock while holding a note | The FM‑1 pins the bar you are editing, even if playback has crossed into the next bar. Release the pad to see the whole pinned bar. Press View Lock again to follow playback. |
+| Press Patterns / View Lock while holding a note | The FM‑1 pins the bar you are editing, even if playback has crossed into the next bar. Release the pad to see the whole pinned bar. Press View Lock again to follow playback. View Lock now acts when you release Patterns, so holding it can cue a section. |
+| During playback, hold **Patterns** and tap pad **1** (Verse) or **2** (Fill) | Cue that section for the next bar line in the bridge launcher (every view). Tap either pad again before the bar line to cancel. Tapping the live section's pad does nothing. Releasing Patterns after tapping a pad leaves View Lock unchanged. |
+| In Sample with the drum kit, hold a kit pad and turn Rhythm Start | Lock sample Start on that sound's hit nearest the playhead, earlier first, in the bridge's 16-sound kit. The bridge status reports the step when you press. With no hit, the turn edits the sound. In Note view a held drum step still adjusts velocity. |
+
+### Cueing a section
+
+Hold **Patterns**. Pad 1 is Verse and pad 2 is Fill. The live section is solid white. A cued section flashes green on the beat until the bar line, then turns white. This adapts the OXI ONE pending action (a queued change flashes until it lands at the quantise point) and its solid white selection. While a cue waits, the Patterns button flashes on the beat in every view, so you can release it and keep playing. Stop and Start drop a waiting cue, as the launcher does.
+
+The module sends poly pressure on channel 16, key 120: value 1 or 2 cues that section and 0 cancels. The bridge calls the launcher's `cue()` or `cancel()` and reports **Live: Verse / Next: Fill**. When nothing has called `sections()`, the bridge builds the launcher over its assigned synth tracks at the next Start. Before that, a cue reports **Press Play to cue a section.**
+
+**Limits.** The module has no input from the bridge, so the pads model the launcher: a cue lands at the next bar line the Rhythm counts. If the launcher skips a cue because a track has no Fill pattern or is recording, the bridge reports it, but the pads still show Fill as live. The next tap of the Verse pad cues Verse, and the pads match again at that bar line. A cue sent in the last pulse of a bar can reach the bridge after its bar line and land one bar later.
+
+**Owner bench.** In Buddy Grid with two assigned synth tracks that hold a Fill pattern, press Play. Hold Patterns: pad 1 is white. Tap pad 2: it flashes green on the beat and the bridge shows **Next: Fill**. Release Patterns and watch the button flash, then hear the Fill start on the next downbeat while the pad turns white. Cue Verse and cancel it before the bar line by tapping pad 1 twice. Then tap Patterns alone and check View Lock still toggles.
 
 The bright attack, dimmer gate, white held pad and slow offscreen pulse follow the conventions in [Pad lighting and animation](PAD_STYLE.md). Gates extend horizontally so the four rows stay available for pitch. A pinned FM‑1 bar hides its playhead while the transport is in another bar.
 
