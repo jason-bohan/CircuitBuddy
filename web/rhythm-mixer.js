@@ -43,6 +43,21 @@ export class RhythmMixer {
     }
   }
 
+  resetSends() {
+    for (const lane of this.#lanes) {
+      lane.delay = lane.reverb = 0;
+      if (!lane.route) continue;
+      const {panner, taps} = lane.route;
+      for (const tap of Object.values(taps)) {
+        panner.disconnect(tap);
+        tap.disconnect();
+      }
+      lane.route.taps = {};
+    }
+    this.#returns?.dispose();
+    this.#returns = undefined;
+  }
+
   tempo(bpm) {
     if (!Number.isFinite(bpm)) return;
     this.#bpm = Math.max(40, Math.min(240, bpm));

@@ -878,10 +878,10 @@ async function loadProject(initial=false){if(cardBusy)return;cancelStepModifiers
  rings.setLane(p.rings);ringsVersion++;
  setLabEngine(focus);organ={...restoredOrgan};rig.setOrgan(organ);
  clearGridPerformance();cancelDials();
- sendFamily="delay";
+ sendFamily="delay";rig.resetRhythmSends();
  laneMix.forEach((mix,lane)=>{
    Object.assign(mix,{volume:100,pan:0,delay:0,reverb:0});
-   rig.setRhythmMix(lane,{volume:mix.volume,pan:mix.pan});rig.setRhythmSends(lane,{delay:mix.delay,reverb:mix.reverb});
+   rig.setRhythmMix(lane,{volume:mix.volume,pan:mix.pan});
  });
  stop();organLoop=restoredLoop;cancelAll();scan=savedScan;rig.setScan(scan);chorus=restoredChorus;rig.setChorus(chorus);setEffect(restoredFX);steps=p.steps;tracks=p.tracks;patternLength=p.patternLength;$("tempo").value=p.bpm;
  setArp(p.arpMode??0);$("master").value=p.master??75;$("filter").value=p.filter??0;
