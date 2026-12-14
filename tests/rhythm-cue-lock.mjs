@@ -89,4 +89,33 @@ const clock=(rack,code,n=1)=>{while(n-->0)rack.receiveCR([code]);};
   assert.equal(notes()[4].start,7);
   rack.receiveCR([175,114,0]);clock(rack,252);rack.stop();
 }
+// 4. Releasing the selected pad retargets the surviving hold, including across mask bytes.
+for(const second of [1,7]){
+  const {rack,reports,sent}=rig();
+  const k=newKit([...Array(16).keys()]);
+  [k.pads[1],k.pads[second]]=[k.pads[second],k.pads[1]];
+  rack.setKit(k);
+  rack.toggleKitStep(0,0);rack.toggleKitStep(8,0);rack.toggleKitStep(4,1);
+  rack.receiveCR([175,119,1]);
+  const maskCC=second===7?113:114, both=second===7?1:3, survivor=second===7?0:1;
+  const notes=()=>rack.snapshot()[0].phrase.notes;
+  rack.receiveCR([175,114,1]);                           // Hold kick first.
+  rack.receiveCR([175,maskCC,both]);                     // Hold snare as well.
+  assert.equal(reports.at(-1),"Step 5 · Sound 2 held");
+  rack.receiveCR([175,maskCC,survivor]);                 // Release snare, keep kick held.
+  rack.receiveCR([175,111,64+5]);
+  assert.equal(notes()[0].start,5,"the surviving kick takes the Start lock");
+  assert.equal(notes()[8].start,undefined,"the other kick is untouched");
+  assert.equal(notes()[4].start,undefined,"the released snare is untouched");
+  assert.equal(rack.kitState().start,undefined,"neither base sound changes");
+  assert.equal(reports.at(-1),"Step 1 · Sound 1 · Start 5 · locked");
+  const readout=sent.at(-1);
+  assert.deepEqual(readout.slice(0,8),[240,125,67,66,108,2,0,5]);
+  assert.equal(String.fromCharCode(...readout.slice(8,-1)),"LOCK step 1");
+  rack.receiveCR([175,114,0]);                           // Last release resumes base edits.
+  rack.receiveCR([175,111,64+3]);
+  assert.deepEqual(rack.kitState().start.slice(0,2),[3,0],"base edit stays on kick");
+  assert.equal(notes()[0].start,5,"the per-hit lock survives the base edit");
+  rack.stop();
+}
 console.log("Rhythm cue and kit lock: Patterns pads cue and cancel Fill on the bar line through the launcher; a held Rhythm kit pad locks Start on its nearest hit only.");

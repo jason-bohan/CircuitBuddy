@@ -500,7 +500,12 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       const mask=d[1]===114?(rhythmHeld&128)|d[2]:(rhythmHeld&127)|((d[2]&1)<<7),pressed=mask&~rhythmHeld;
       rhythmHeld=mask;
       if(pressed)holdPadHit(31-Math.clz32(pressed));
-      else if(!(mask>>rhythmPad&1)){releaseKitHit();rhythmPad=-1;}
+      else if(!(mask>>rhythmPad&1)){
+        // Releasing the target must not redirect the next turn to its base
+        // sound while another pad is still held. Use the same tie order.
+        if(mask)holdPadHit(31-Math.clz32(mask));
+        else{releaseKitHit();rhythmPad=-1;}
+      }
       return false;   // the drum panel also follows the held pads
     }
     // Buddy Grid: hold Patterns, tap a section pad (1 Verse, 2 Fill), or the waiting one again to cancel.
