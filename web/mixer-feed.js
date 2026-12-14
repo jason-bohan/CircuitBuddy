@@ -64,7 +64,12 @@ export function mixerFeed({request=()=>{},channel=openChannel(),now=()=>Date.now
     // Every mixer SysEx (107) the FM-1 sent to the bridge.
     message(data){
       if(data[4]!==107 || !cb.every((b,i)=>data[i]===b) || data.at(-1)!==247)return;
-      if(data.length===8 && data[5]===4 && data[6]<2){state.mixerOpen=!!data[6];publish();}
+      if(data.length===8 && data[5]===4 && data[6]<2){
+        state.mixerOpen=!!data[6];
+        // Closing the overlay stops meter sampling. A reopen needs a new snapshot.
+        if(!state.mixerOpen)state.meter=null;
+        publish();
+      }
       if(data.length===9 && data[5]===6 && data[6]<8 && data[7]<=100){state.levels[data[6]]=data[7];publish();}
       if(data.length===14 && data[5]===7 && data[7]<8 && data[9]<=100 && data[10]<=100){
         const [open,slot,type,level,output,left,right]=data.slice(6,13);

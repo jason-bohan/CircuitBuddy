@@ -72,6 +72,24 @@ const tick=()=>new Promise(r=>setTimeout(r,5));
   assert.equal(liveMixer(feed.snapshot()).master.meter,null);
   feed.message([...cb,107,7,1,1,2,100,90,3,4,247]);
   assert.deepEqual(liveMixer(feed.snapshot()).master.meter,[3,4]);
+  // The overlay can close and reopen before the meter expires, without a snapshot
+  // while the FM-1 is on another page. Only the meter should be invalidated.
+  feed.message([...cb,107,4,0,247]);
+  view=liveMixer(posts.at(-1));
+  assert.equal(view.mixerOpen,false);
+  assert.equal(view.channels[1].level,100,"the Extended trim stays visible while editing off-mixer");
+  assert.equal(view.master.level,90);
+  assert.equal(view.master.meter,null);
+  feed.message([...cb,107,4,1,247]);
+  view=liveMixer(posts.at(-1));
+  assert.equal(view.mixerOpen,true);
+  assert.equal(view.master.meter,null,"reopening before the next snapshot does not revive the old peaks");
+  assert.equal(view.master.note,"Waiting for meter");
+  assert.equal(view.channels[1].level,100);
+  feed.message([...cb,107,7,1,1,2,99,90,1,8,247]);
+  view=liveMixer(posts.at(-1));
+  assert.equal(view.channels[1].level,99);
+  assert.deepEqual(view.master.meter,[1,8],"the first fresh snapshot restores the stereo meter");
   t+=1500;                                              // snapshots stopped arriving
   assert.equal(liveMixer(feed.snapshot()).master.meter,null,"a stale meter goes blank");
 
@@ -153,6 +171,21 @@ const tick=()=>new Promise(r=>setTimeout(r,5));
     emit(fi,[...cb,107,7,1,1,2,69,88,6,6,247]);
     await tick();
     assert.equal(liveMixer(latest).channels[1].level,69);
+
+    // A pinned Extended view keeps the last read values when the FM-1 leaves Mixer.
+    emit(fi,[...cb,107,4,0,247]);
+    await tick();
+    model=liveMixer(latest);
+    assert.equal(model.mixerOpen,false);
+    assert.equal(model.channels[1].level,69);
+    assert.equal(model.master.level,88);
+    assert.equal(model.master.meter,null);
+    emit(fi,[...cb,107,4,1,247]);
+    await tick();
+    assert.equal(liveMixer(latest).master.note,"Waiting for meter");
+    emit(fi,[...cb,107,7,1,1,2,69,88,2,8,247]);
+    await tick();
+    assert.deepEqual(liveMixer(latest).master.meter,[2,8]);
   }finally{disconnect?.();}
   await tick();
   assert.equal(latest.connected,false,"disconnect tells the view");
