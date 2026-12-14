@@ -26,6 +26,14 @@ for(const badMap of [[0,1,2,3,4,5,6,6],[0,1,2,3,4,5,6,15],[0,1,2,3,4,5,6,-1],[0,
   assert.equal(obs.snapshot().active,false);
   assert.equal(obs.receive([176,31,10]),false);
 }
+// Arrhythmia lock and restore may look like ordinary CCs, not saved settings.
+obs.bind(a,[0,10,2,3,4,5,6,7]); // Native track 2 is MIDI channel 11.
+obs.receive([186,32,57]);
+for(const value of [74,20,74]){
+  assert.equal(obs.receive([186,31,value]),true);
+  assert.deepEqual(obs.snapshot().tracks[1],{track:2,delay:57,reverb:value});
+  assert.equal(obs.snapshot().tracks[0].reverb,null);
+}
 obs.bind(null,null);
 assert.equal(obs.snapshot().active,false);
 console.log("Rhythm send input: validated CCs, authoritative channels, and fresh connection state.");
