@@ -22,6 +22,7 @@ export class AudioRig {
         this.gridFX=new AudioWorkletNode(c,"rhythm-grid-fx",{outputChannelCount:[2]});
         this.filter.connect(this.gridFX);this.gridFX.connect(this.output);
         if(this.effectCC)this.gridFX.port.postMessage({cc:this.effectCC,value:1});
+        if(this.performanceGater)this.gridFX.port.postMessage({performanceGater:true});
       });
       this.drums=Array.from({length:8},(_,i)=>this.makeDrum(i));
     }
@@ -49,6 +50,11 @@ export class AudioRig {
     if(status!==0xbf)return;
     this.effectCC=value?cc:0;
     this.gridFX?.port.postMessage({cc,value});
+  }
+  setGridGater(active){
+    if(!!this.performanceGater===active)return;
+    this.performanceGater=active;
+    this.gridFX?.port.postMessage({performanceGater:active});
   }
   setChorus(settings){this.chorusSettings=settings;this.chorus?.set(settings);}
   setScan(scan){this.scan=scan;this.jacquard?.setScan(scan);}

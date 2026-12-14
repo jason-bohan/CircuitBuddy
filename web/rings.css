@@ -37,3 +37,11 @@ canvas{display:block;width:100%;height:clamp(75px,12vw,103px)}
 .roll-scroll{margin:15px 0;overflow-x:auto;background:#18232b;border-radius:5px}
 #roll{display:block;width:100%;font-family:monospace}
 @media(max-width:480px){body{padding:0 8px 16px}.shell-head{padding-top:14px}.sequence{grid-template-columns:2.3rem repeat(16,minmax(0,1fr))}.transport output{width:100%}}
+
+.roll-edit{display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center;margin-bottom:16px}
+.roll-edit output{flex-basis:100%;color:#bdd6e4;font-size:.9rem}
+.roll-edit [role=group]{display:flex;align-items:center;gap:6px}
+.roll-edit span{margin-right:3px;font-size:.82rem;color:#cfdbdf}
+#roll [data-pitch]{cursor:pointer}
+#roll .chord-peer{fill:#85dbc3}
+#roll [aria-pressed=true],#roll [data-pitch]:focus-visible{fill:#c9fff0;stroke:#fff;stroke-width:2}
