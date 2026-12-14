@@ -24,12 +24,15 @@ public final class LiveDisplaySmoke {
         try (NativeDisplay display = new NativeDisplay()) {
             final byte[] hello = packet(0x10, 1, 0);
             final byte[] page = packet(0x11, 11, 1, 1, 1, 0);
+            final byte[] unknownPage = packet(0x11, 127, 1, 1, 2, 0);
+            final byte[] formantPage = packet(0x11, 17, 0, 1, 3, 0);
             display.startLive();
 
             check(display.receiveLive(page) == 0, "a stale PAGE cannot start the live feed");
             check(display.receiveLive(Arrays.copyOfRange(hello, 0, 3)) == 0, "partial HELLO");
             check(display.receiveLive(new byte[]{(byte)0xF8}) == 0, "clock inside split HELLO");
             check(display.receiveLive(Arrays.copyOfRange(hello, 3, hello.length)) == 0, "no page yet");
+            check(display.receiveLive(unknownPage) == 0, "unknown page cannot finish the first handshake");
             check(display.receiveLive(packet(0x11, 11, 9, 1, 1, 0)) == 0, "out-of-range track rejected");
             check(display.receiveLive(packet(0x11, 11)) == 0, "truncated PAGE rejected");
             check(display.receiveLive(Arrays.copyOfRange(page, 0, 5)) == 0, "partial PAGE");
@@ -39,6 +42,15 @@ public final class LiveDisplaySmoke {
             DisplayView image = new DisplayView();
             display.draw(image, true);
             check(image.labels.contains("SONG") && image.primitives > 0, "native live scene, Song override");
+            DisplayView lastPage = new DisplayView();
+            display.draw(lastPage, false);
+            check(lastPage.primitives > 0, "the last valid page has a scene to preserve");
+            check(display.receiveLive(unknownPage) == NativeDisplay.READY,
+                    "unknown page must not count as a decoded update");
+            DisplayView unchanged = new DisplayView();
+            display.draw(unchanged, false);
+            check(unchanged.labels.equals(lastPage.labels) && unchanged.primitives == lastPage.primitives,
+                    "unknown page must keep the last valid scene");
             check(display.receiveLive(new byte[]{(byte)0xF8, (byte)0x90, 50, 100}) == NativeDisplay.READY,
                     "regular MIDI does not renew logical feed");
             byte[] wrong = packet(0x15, 1, 2, 3, 4, 5);
@@ -63,8 +75,9 @@ public final class LiveDisplaySmoke {
 
             display.startLive();
             check(display.receiveLive(hello) == 0, "reset clears unsupported session");
-            check(display.receiveLive(page) == (NativeDisplay.READY | NativeDisplay.UPDATED),
-                    "new connection replaces the old session");
+            check(display.receiveLive(unknownPage) == 0, "new session still waits for a known page");
+            check(display.receiveLive(formantPage) == (NativeDisplay.READY | NativeDisplay.UPDATED),
+                    "new connection accepts Formant, the highest known v1 page");
             check(!display.replay(new byte[0]), "switching to offline replay returns to the previous API");
             check(display.receiveLive(page) == 0, "live bytes cannot affect Replay");
         }
