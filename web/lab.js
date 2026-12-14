@@ -19,7 +19,7 @@ const stride=64;
 let patternLength=16;
 const storage="circuitbuddy.pattern.v3",rig=new AudioRig(),pad=[],trackKeys=[],cancelTrackKeys=[],dials=[];
 const trackHoldMS=500;
-let trackPress=null;
+let trackPress=null,clearHeld=false,clearNext=false;
 const query=new URLSearchParams(location.search);
 const cardMode=query.get("card")==="sim" && query.get("pattern")==="buddy-backbeat";
 let cardBusy=false,cardRevision=0;
@@ -419,10 +419,19 @@ function render(){
  showMenu();sendState();
 }
 function cancelAll(){for(const i of [...gesture.keys()])release(i,true);}
-function selectTrack(i){cancelAll();tr=i;selected=tr*stride+page*8+selected%8;render();}
-function setPage(p){cancelAll();page=p;selected=tr*stride+page*8+selected%8;render();}
+function selectTrack(i){cancelClearState();cancelAll();tr=i;selected=tr*stride+page*8+selected%8;render();}
+function setPage(p){cancelClearState();cancelAll();page=p;selected=tr*stride+page*8+selected%8;render();}
 function press(i){
- if(gesture.has(i))return;const n=index(i),track=Math.floor(n/stride);
+ if(gesture.has(i)||view!=="Steps")return;
+ const n=index(i),track=Math.floor(n/stride);
+ if(!mixer.open&&(clearHeld||clearNext)){
+   clearNext=false;paintClear();
+   const step=steps[n];
+   if(step.on||step.velocity!==96||step.repeats!==1){
+     steps[n]={on:false,velocity:96,repeats:1};dirty();
+   }
+   render();return;
+ }
  tr=track;if(midi){selected=n;editPage="sample";}
  enable().then(()=>{rig.drum(tracks[track].sound,steps[n].velocity,rig.ctx.currentTime,tracks[track].macro,track);render();}).catch(()=>msg("Audio unavailable"));
  const g={n,held:false,since:performance.now()};gesture.set(i,g);
@@ -442,6 +451,7 @@ for(let i=0;i<8;i++)demoStepPage.add(new Option((i*8+1)+"–"+(i*8+8),i));
 demoStepPage.onchange=()=>setPage(Number(demoStepPage.value));
 function pressTrack(i,event){
  if(trackPress)return;
+ cancelClearState();
  if(event.shiftKey||$("shiftKey").getAttribute("aria-pressed")==="true"){
    if(menus.engines.items[i])trackPress={i,engine:true};
    return;
@@ -623,7 +633,7 @@ $("openOrganRoll").onclick=showOrganRoll;
 $("closeOrganRoll").onclick=()=>{rollOpen=false;render();$("openOrganRoll").focus();};
 $("organRollPlay").onclick=$("organPlay").onclick=()=>togglePlay();
 $("organAudition").onclick=()=>$("audition").click();
-function openSequencer(){closeMixer();leaveRhythmEffectView();if(rig.engine==="Organ")showOrganRoll();else if(rig.engine==="Rings")switchRoll(ringsIndex);else openPage("step");}
+function openSequencer(){cancelClearState();closeMixer();leaveRhythmEffectView();if(rig.engine==="Organ")showOrganRoll();else if(rig.engine==="Rings")switchRoll(ringsIndex);else openPage("step");}
 $("arpPage").onclick=()=>openPage("arp");
 $("trackFxPage").onclick=()=>openPage("trackfx");
 $("arpMode").onchange=e=>setArp(Number(e.target.value));
@@ -637,7 +647,7 @@ function closeMixer(){
  mixer.close();cancelDials();
 }
 function openMixer(){
- leaveRhythmEffectView();
+ cancelClearState();leaveRhythmEffectView();
  if(mixer.open){closeMixer();render();return;}
  cancelDials();
  $("panelMaster").value=$("master").value;
@@ -657,14 +667,14 @@ $("settingsMidi").onclick=()=>{$("panelSettings").close();$("connectHardware").f
 
 $("panelSave").onclick=()=>save();$("projects").onclick=()=>cardMode?$("load").click():$("load").focus();
 $("tempoKey").onclick=()=>$("tempo").focus();$("pageSelect").onclick=()=>setPage((page+1)%8);
-$("patternsKey").onclick=()=>{closeMixer();leaveRhythmEffectView();render();};
-$("sampleKey").onclick=async()=>{closeMixer();leaveRhythmEffectView();render();await enable();openPage("sample");};
-$("velocityKey").onclick=()=>{closeMixer();leaveRhythmEffectView();openPage("step");$("velocity").focus();};
-function openGridFX(){closeMixer();if(view==="TrackFX")leaveRhythmEffectView();cancelAll();view="FX";render();}
+$("patternsKey").onclick=()=>{cancelClearState();closeMixer();leaveRhythmEffectView();render();};
+$("sampleKey").onclick=async()=>{cancelClearState();closeMixer();leaveRhythmEffectView();render();await enable();openPage("sample");};
+$("velocityKey").onclick=()=>{cancelClearState();closeMixer();leaveRhythmEffectView();openPage("step");$("velocity").focus();};
+function openGridFX(){cancelClearState();closeMixer();if(view==="TrackFX")leaveRhythmEffectView();cancelAll();view="FX";render();}
 function openTrackFX(event){
  if(shiftHeld()||event.shiftKey){msg("Side Chain is not implemented in the simulator.");return;}
  if(view==="TrackFX")return;
- closeMixer();leaveRhythmEffectView();cancelDials();cancelAll();view="TrackFX";render();
+ cancelClearState();closeMixer();leaveRhythmEffectView();cancelDials();cancelAll();view="TrackFX";render();
 }
 let panelShift=false,mixerUsesShift=false;
 const keyboardShifts=new Set();
@@ -685,14 +695,26 @@ const cancelMixer=bindHeldButton($("mixerKey"),{
 });
 const cancelNote=bindHeldButton($("seqView"),{press:openSequencer});
 const cancelFX=bindHeldButton($("fxView"),{press:openTrackFX});
+const clearKey=$("clearKey");
+clearKey.title="Hold Clear and press a step pad";
+function paintClear(){
+ clearKey.setAttribute("aria-pressed",clearHeld);
+ clearShortcut.setAttribute("aria-pressed",clearNext);
+}
+const cancelClear=bindHeldButton(clearKey,{
+ press(event){if(view==="Steps"&&!mixer.open&&!shiftHeld()&&!event.shiftKey){clearHeld=true;paintClear();}},
+ release(){clearHeld=false;paintClear();}
+});
+function cancelClearState(){clearNext=false;cancelClear();paintClear();}
 for(const event of ["keydown","keyup"])window.addEventListener(event,e=>{
+ if(e.key==="Escape"&&event==="keydown"){cancelClearState();return;}
  if(e.key!=="Shift")return;
  if(event==="keydown")keyboardShifts.add(e.code);
  else keyboardShifts.delete(e.code);
  paintShift();
 });
 function cancelPanelButtons(){
- keyboardShifts.clear();cancelDials();cancelShift();cancelMixer();cancelNote();cancelFX();for(const cancel of cancelTrackKeys)cancel();clearGridPerformance();paintShift();
+ keyboardShifts.clear();cancelDials();cancelShift();cancelMixer();cancelNote();cancelFX();cancelClearState();for(const cancel of cancelTrackKeys)cancel();clearGridPerformance();paintShift();
 }
 window.addEventListener("blur",cancelPanelButtons);
 window.addEventListener("pagehide",cancelPanelButtons);
@@ -701,7 +723,12 @@ const gridFxShortcut=el("button",document.querySelector(".rhythm-side > .control
 gridFxShortcut.type="button";
 gridFxShortcut.title="Mouse shortcut for the two-button gesture";
 gridFxShortcut.onclick=openGridFX;
-$("clearKey").disabled=true;$("duplicateKey").disabled=true;
+const clearShortcut=el("button",document.querySelector(".rhythm-side > .controls"),"","Clear next step");
+clearShortcut.type="button";
+clearShortcut.title="Mouse and keyboard aid: arm one step, or press Esc to cancel";
+clearShortcut.onclick=()=>{if(view==="Steps"&&!mixer.open){clearNext=!clearNext;paintClear();}};
+paintClear();
+$("duplicateKey").disabled=true;
 for(const label of document.querySelectorAll(".global-knob")){
  const knob=label.querySelector("i"),input=label.querySelector("input");
  let drag=null;
@@ -769,7 +796,7 @@ async function save(){if(cardBusy)return;try{
  }catch(e){msg(cardMode?"Could not save Buddy Backbeat · "+e.message:"Browser storage unavailable");}
  finally{if(cardMode)setCardBusy(false);}}
 $("save").onclick=save;
-async function loadProject(initial=false){if(cardBusy)return;try{
+async function loadProject(initial=false){if(cardBusy)return;cancelClearState();try{
  let p,card;
  if(cardMode){
    setCardBusy(true);card=await cardRequest("GET");p=card.pattern;

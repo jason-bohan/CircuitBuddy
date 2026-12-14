@@ -73,6 +73,90 @@ class SongCardTest(unittest.TestCase):
                 self.assertEqual(call(url), dict(pattern=edit, revision=2, recovered=False))
 
     @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"), "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
+    def test_hold_clear_erases_only_the_addressed_step_without_audition(self):
+        from playwright.sync_api import expect, sync_playwright
+        with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:
+            with pw.chromium.launch(channel=os.getenv("CB_BROWSER_CHANNEL") or None,
+                                    executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None,
+                                    args=["--mute-audio"]) as browser:
+                page = browser.new_page(viewport={"width": 1280, "height": 1400}, has_touch=True)
+                original = backbeat()
+                original["patternLength"] = 24
+                cells = original["steps"]
+                cells[272] = dict(on=True, velocity=55, repeats=3)
+                cells[273] = dict(on=True, velocity=81, repeats=2)
+                call(url, original)
+
+                def observe_auditions(route):
+                    response = route.fetch()
+                    route.fulfill(response=response, body=response.text() + """
+window.drumCalls = [];
+const originalDrum = AudioRig.prototype.drum;
+AudioRig.prototype.drum = function(sound, velocity, time, macros, lane) {
+  window.drumCalls.push({ lane, velocity });
+  return originalDrum.call(this, sound, velocity, time, macros, lane);
+};
+""")
+
+                page.route("**/audio.js", observe_auditions)
+                page.goto(url + "/?card=sim&pattern=buddy-backbeat")
+                expect(page.locator("#status")).to_contain_text("revision 1")
+                clear = page.locator("#clearKey")
+                self.assertTrue(clear.is_enabled(), "Clear is disabled")
+                page.locator("#bank button").nth(4).click()
+                page.get_by_role("combobox", name="Demo step page").select_option("2")
+                target, neighbor = page.locator("#grid .pad").nth(0), page.locator("#grid .pad").nth(1)
+                expect(target).to_have_attribute("aria-pressed", "true")
+                expect(neighbor).to_have_attribute("aria-pressed", "true")
+                clear.scroll_into_view_if_needed()
+                target.scroll_into_view_if_needed()
+                clear_box, target_box = clear.bounding_box(), target.bounding_box()
+                devtools = page.context.new_cdp_session(page)
+
+                def pt(box, finger):
+                    return {"x": box["x"] + box["width"]/2, "y": box["y"] + box["height"]/2, "id": finger}
+
+                one, two = pt(clear_box, 1), pt(target_box, 2)
+                devtools.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [one]})
+                expect(clear).to_have_attribute("aria-pressed", "true")
+                devtools.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [one, two]})
+                devtools.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": [two]})
+                devtools.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+                expect(clear).to_have_attribute("aria-pressed", "false")
+                expect(target).to_have_attribute("aria-pressed", "false")
+                expect(neighbor).to_have_attribute("aria-pressed", "true")
+                self.assertEqual(page.evaluate("drumCalls"), [])
+
+                devtools.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [one]})
+                expect(clear).to_have_attribute("aria-pressed", "true")
+                devtools.send("Input.dispatchTouchEvent", {"type": "touchCancel", "touchPoints": []})
+                expect(clear).to_have_attribute("aria-pressed", "false")
+
+                shortcut = page.get_by_role("button", name="Clear next step")
+                shortcut.click()
+                expect(shortcut).to_have_attribute("aria-pressed", "true")
+                page.keyboard.press("Escape")
+                expect(shortcut).to_have_attribute("aria-pressed", "false")
+                shortcut.click()
+                target.click()                 # Clearing a blank is not a toggle.
+                expect(target).to_have_attribute("aria-pressed", "false")
+                expect(shortcut).to_have_attribute("aria-pressed", "false")
+                self.assertEqual(page.evaluate("drumCalls"), [])
+
+                page.locator("#save").evaluate("(button) => button.click()")
+                expect(page.locator("#status")).to_contain_text("revision 2")
+                saved = call(url)["pattern"]
+                expected = copy.deepcopy(cells)
+                expected[272] = dict(on=False, velocity=96, repeats=1)
+                self.assertEqual(saved["steps"], expected)
+                self.assertEqual(saved["tracks"], original["tracks"])
+                self.assertEqual(saved["patternLength"], 24)
+
+                page.locator("#play").click()
+                page.wait_for_function("drumCalls.some(hit => hit.lane === 4 && hit.velocity === 81)", timeout=10000)
+                self.assertFalse(page.evaluate("drumCalls.some(hit => hit.lane === 4 && hit.velocity === 55)"))
+
+    @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"), "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
     def test_track_fx_uses_independent_session_sends(self):
         from playwright.sync_api import expect, sync_playwright
         with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:
