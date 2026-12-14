@@ -1,5 +1,5 @@
 import {JacquardTake,HeldSteps} from "./jacquard-take.js";
-import {checkKit,newKit,inRange,hitPacket} from "./drum-kit.js";
+import {checkKit,newKit,inRange,hitPacket,kitShape} from "./drum-kit.js";
 
 import {decodeClip,encodeClip} from "./take-save.js";
 import {SectionLauncher} from "./section-launch.js";
@@ -35,8 +35,10 @@ export function checkedPhrase(p,maxNotes=4){
     const seen=new Set([p.notes[s].pitch]);
     for(const n of extra){if(seen.has(n.pitch)||!integer(n.pitch,29,103)||!integer(n.velocity,1,127)||!integer(n.gate,1,Number.MAX_SAFE_INTEGER))throw Error("Invalid archived chord note.");seen.add(n.pitch);}
   }
-  for(const n of [...Object.values(p.notes),...Object.values(p.chords||{}).flat()])
+  for(const n of [...Object.values(p.notes),...Object.values(p.chords||{}).flat()]){
     if(n.scan!==undefined && !integer(n.scan,0,127))throw Error("Invalid hit Scan lock.");
+    for(const id of Object.keys(kitShape))if(n[id]!==undefined && !integer(n[id],0,127))throw Error("Invalid hit "+id+" lock.");
+  }
   for(const [t,c] of Object.entries(p.automation))if(!integer(+t,0,p.bars*96-1)||Object.entries(c).some(([cc,v])=>![22,74,93].includes(+cc)||!integer(v,0,+cc===93?3:127)))throw Error("Invalid archived automation.");
   return p;
 }
@@ -98,6 +100,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
   const pianoNotes=new Map();   // Buddy Grid key -> the pitch it started, so note off matches after an octave change
   let localOrgan=false;
   let kitBars=0,wtsBars=1,rackFocus=-1,lastRack="",kitHeld=0;
+  let kitSound=0,kitHold=null;   // kit sound for base edits; {step,sound} while a kit hit is held
   function publishRack(){
     const data=[];
     for(let i=0;i<8;i++){
@@ -131,12 +134,12 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
   }
   function make(index,type,phrase,patch,clip,refs,drumKit){
     const samples=type===drum?(refs?.slice()??(index!==0?kit.sampleRefs?.():undefined)):undefined;
-    const take=new JacquardTake(()=>{},m=>{
+    const take=new JacquardTake(()=>{},(m,note)=>{
       const [command,pitch,velocity]=m;
       if(type===drum && (command===158||command===142)){
         const sound=pitch-recordNote;
         if(index===0 && slots[0]?.kit){
-          if(command===158)strikeSound(sound,velocity);
+          if(command===158)strikeSound(sound,velocity,note);
         }else{
           const row=(sound+128)%8;kit.drumNote(row,command===158?velocity:0,samples?.[row]);
         }
@@ -205,14 +208,46 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     }
     kit.clearPrimaryPads?.();slot.kit=structuredClone(data);kitHeld=0;save();
   }
-  function strikeSound(sound,velocity){
-    const sample=slots[0]?.kit?.sounds[sound],packet=hitPacket(kit.binding()?.pack,sample,velocity);
+  // A value locked on the hit wins; otherwise the sound's base value; otherwise the plain sample.
+  const shaped=(k,sound,id,hit)=>hit?.[id]??k?.[id]?.[sound]??kitShape[id].plain;
+  function strikeSound(sound,velocity,hit){
+    const k=slots[0]?.kit,sample=k?.sounds[sound];
+    const packet=hitPacket(kit.binding()?.pack,sample,velocity,shaped(k,sound,"start",hit),shaped(k,sound,"cutoff",hit));
     return packet?kit.sendKitHit?.(packet)===true:false;
+  }
+  // One gesture, two scopes (docs/PARAMETER_LOCKS.md): with a kit hit held, a turn
+  // writes a lock on that hit only; with nothing held, it edits the selected sound.
+  function holdKitHit(step,sound){
+    const lane=slots[0];
+    if(!lane?.kit || !inRange(sound,16) || !lane.take.pitches(step).some(n=>n.pitch===recordNote+sound))return false;
+    kitHold={step,sound};kitSound=sound;return true;
+  }
+  function releaseKitHit(){kitHold=null;}
+  function selectKitSound(sound){if(!inRange(sound,16))return false;kitSound=sound;return true;}
+  function heldKitNote(){
+    return kitHold && slots[0]?.take.pitches(kitHold.step).find(n=>n.pitch===recordNote+kitHold.sound);
+  }
+  function editKitSound(id,delta){
+    const k=slots[0]?.kit,range=kitShape[id];
+    if(!k || !range || !Number.isInteger(delta))return null;
+    const hit=heldKitNote(),sound=hit?kitHold.sound:kitSound;
+    if(kitHold && !hit)return null; // the held hit was removed: never fall through to the sound
+    const value=Math.max(range.min,Math.min(range.max,shaped(k,sound,id,hit)+delta));
+    if(hit)hit[id]=value;
+    else{k[id]??=Array(16).fill(range.plain);k[id][sound]=value;}
+    save();
+    report((hit?"Step "+(kitHold.step+1)+" · ":"")+"Sound "+(sound+1)+" · "+(id==="start"?"Start":"Cutoff")+" "+value+(hit?" · locked":""));
+    return value;
+  }
+  function clearKitLock(id){
+    const hit=heldKitNote();
+    if(!hit || !(id in kitShape) || hit[id]===undefined)return false;
+    delete hit[id];save();return true;
   }
   function finger(pad,velocity){
     const k=slots[0]?.kit;
     if(!k || !inRange(pad,8))return false;
-    if(velocity)strikeSound(k.pads[pad],velocity);
+    if(velocity){kitSound=k.pads[pad];strikeSound(k.pads[pad],velocity);}
     kitHeld=velocity?kitHeld|(1<<pad):kitHeld&~(1<<pad);
     kit.usePrimaryPads?.(k,save);
     kit.showKit?.(pad,kitHeld,k.pads.map(i=>k.sounds[i]),k);
@@ -236,7 +271,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     pianoNotes.clear();
   }
   function leave(){
-    hosted?.leave();kitHeld=0;
+    hosted?.leave();kitHeld=0;kitHold=null;
     releaseLive();kit.selectSlotKit?.(null);primary=false;browsing=0;editView=false;viewStamp=polyStamp="";focus=null;pinned=null;base=60;heldSteps.clear();
     if(slots[selected]?.take.state!=="idle" && slots[selected]){slots[selected].take.finish();save();}
     selected=-1;
@@ -437,6 +472,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       slot.patch[0]=scan;slot.take.control(22,scan);
       fm.send([...header,82,selected,22,scan,247]);save();return true;
     }
+    if(relativeStart && rackFocus===0 && slots[0]?.kit){editKitSound("start",d[2]-64);return true;}
     if(relativeStart)return true;
     if(d[0]===207){leave();return false;}
     if(d[0]>=248){
@@ -560,7 +596,8 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     launcher=new SectionLauncher({sections:names,initial,tracks,onEvent:e=>{onEvent(e);if(e.kind==="cued")report(launcher.status());}});
     return launcher;
   }
-  return {sections,receiveFM,receiveCR,project,snapshot,settled,inputTrigger,primaryBars,kitState,setKit,finger,strikeSound,toggleKitStep,mode(value){if(selected<2)return false;record(value==="replace"?5:4);return true;},restore(saved){
+  return {sections,receiveFM,receiveCR,project,snapshot,settled,inputTrigger,primaryBars,kitState,setKit,finger,strikeSound,toggleKitStep,
+    holdKitHit,releaseKitHit,selectKitSound,editKitSound,clearKitLock,mode(value){if(selected<2)return false;record(value==="replace"?5:4);return true;},restore(saved){
     project();if(!key)return;
     validateSlots(saved);
     const b=kit.binding();

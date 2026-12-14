@@ -82,3 +82,54 @@ class DrumEngine(unittest.TestCase):
             lib.kit_render(out, 4)
             self.assertEqual(list(out), [sum(range(9, 17))]*2+[0, 0])
             self.assertEqual(lib.kit_active(), 0)
+
+    def test_start_and_cutoff_shape_only_their_own_voice(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "kit.so"
+            subprocess.run(["cc", "-std=c11", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror",
+                            str(ROOT / "rhythm-companion/drum-engine.c"), "-o", str(path)], check=True)
+            lib = c.CDLL(str(path))
+            pcm = c.POINTER(c.c_int16)
+            lib.kit_hit.argtypes = [pcm, c.c_uint32, c.c_uint]
+            lib.kit_hit_shaped.argtypes = [pcm, c.c_uint32, c.c_uint, c.c_uint, c.c_uint]
+            lib.kit_render.argtypes = [pcm, c.c_uint]
+            lib.kit_receive.argtypes = [c.POINTER(c.c_uint8), c.c_uint, c.c_uint, c.c_void_p]
+            # Alternating +/-8000: all high frequency, so a low-pass shows clearly.
+            buzz = (c.c_int16 * 128)(*[8000 if i % 2 else -8000 for i in range(128)])
+            ramp = (c.c_int16 * 128)(*range(128))
+
+            def render(*hits, frames=128):
+                lib.kit_clear()
+                for args in hits:
+                    self.assertTrue(lib.kit_hit_shaped(*args) if len(args) == 5 else lib.kit_hit(*args))
+                out = (c.c_int16 * frames)()
+                lib.kit_render(out, frames)
+                return list(out)
+
+            plain = render((buzz, 128, 127))
+            self.assertEqual(plain, render((buzz, 128, 127, 0, 127)))  # defaults are the plain hit
+            # Start 64 of 128 begins half way through the sample and ends with it.
+            self.assertEqual(render((ramp, 128, 127, 64, 127)), list(range(64, 128)) + [0] * 64)
+            dark = render((buzz, 128, 127, 0, 20))
+            self.assertLess(max(map(abs, dark[8:])), 400)
+            # Overlapping: a locked voice beside a plain one. The plain voice is sample-identical.
+            both = render((buzz, 128, 127), (buzz, 128, 127, 0, 20))
+            self.assertEqual([b - d for b, d in zip(both, dark)], plain)
+            # The filter state belongs to the voice: the next plain hit is unaffected.
+            self.assertEqual(render((buzz, 128, 127)), plain)
+            self.assertFalse(lib.kit_hit_shaped(buzz, 128, 127, 128, 127))
+            self.assertFalse(lib.kit_hit_shaped(buzz, 128, 127, 0, 128))
+
+            class Sample(c.Structure):
+                _fields_ = [("pcm", pcm), ("frames", c.c_uint32)]
+            bank = (Sample * 128)()
+            bank[5] = Sample(c.cast(ramp, pcm), 128)
+            lib.kit_clear()
+            msg = (c.c_uint8 * 11)(240, 125, 67, 66, 88, 0, 5, 127, 64, 127, 247)
+            self.assertTrue(lib.kit_receive(msg, 11, 0, bank))
+            out = (c.c_int16 * 4)()
+            lib.kit_render(out, 4)
+            self.assertEqual(list(out), [64, 65, 66, 67])
+            bad = (c.c_uint8 * 11)(240, 125, 67, 66, 88, 0, 5, 127, 128, 127, 247)
+            self.assertFalse(lib.kit_receive(bad, 11, 0, bank))
+            self.assertFalse(lib.kit_receive(msg, 10, 0, bank))

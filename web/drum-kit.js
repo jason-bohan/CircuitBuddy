@@ -15,14 +15,20 @@ export function newKit(refs=[]){
 export function checkKit(k){
   const list=(a,n,check)=>Array.isArray(a) && a.length===n && Array.from(a).every(check);
   if(!k || !list(k.sounds,16,v=>v===null||inRange(v,128)) || !list(k.pads,8,v=>inRange(v,16)) ||
-     !inRange(k.shape,5) || !list(k.positions,8,v=>inRange(v,32)) || new Set(k.positions).size!==8)
+     !inRange(k.shape,5) || !list(k.positions,8,v=>inRange(v,32)) || new Set(k.positions).size!==8 ||
+     // Optional base sound: sample start and low-pass cutoff for each of the 16 sounds.
+     k.start!==undefined && !list(k.start,16,v=>inRange(v,128)) ||
+     k.cutoff!==undefined && !list(k.cutoff,16,v=>inRange(v,128)))
     throw Error("Invalid drum kit");
   if(k.shape!==4 && placePads(k.shape,k.positions[0]).some((p,i)=>p!==k.positions[i]))throw Error("Invalid kit shape");
   return k;
 }
 // A one-shot command addresses a sample in a pack, never a native track.
-export function hitPacket(pack,sample,velocity){
-  if(!inRange(pack,32)||!inRange(sample,128)||!inRange(velocity,128)||!velocity)return null;
-  return [...kitHeader,88,pack,sample,velocity,247];
+// Start 0 and cutoff 127 are the unshaped sample and keep the original nine bytes.
+export const kitShape={start:{min:0,max:127,plain:0},cutoff:{min:0,max:127,plain:127}};
+export function hitPacket(pack,sample,velocity,start=0,cutoff=127){
+  if(!inRange(pack,32)||!inRange(sample,128)||!inRange(velocity,128)||!velocity||!inRange(start,128)||!inRange(cutoff,128))return null;
+  if(start===0 && cutoff===127)return [...kitHeader,88,pack,sample,velocity,247];
+  return [...kitHeader,88,pack,sample,velocity,start,cutoff,247];
 }
 
