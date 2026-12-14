@@ -147,5 +147,81 @@ class BackupCheckTest(unittest.TestCase):
         self.assertEqual((broken / "song-0.json").read_bytes(), b"broken")
 
 
+class KitSoundReferenceTest(unittest.TestCase):
+    """A 16-sound Buddy kit names Rhythm pack samples the archive cannot prove."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        # Sound 1 and 4 share pack sample 0, sound 3 uses 12, sounds 9 and 10 share 5,
+        # sound 11 uses 7; the other ten sounds are unassigned. Only sounds 1-8 are on
+        # the eight pads, so samples 5 and 7 belong to sounds no pad reaches.
+        self.sounds = [0, None, 12, 0] + [None] * 4 + [5, 5, 7] + [None] * 5
+        self.kit = {"sounds": self.sounds, "pads": list(range(8)), "shape": 4,
+                    "positions": [0, 1, 2, 3, 8, 9, 10, 11]}
+
+    def save_kit(self, folder, name, sounds, rhythm):
+        kit = dict(self.kit, sounds=sounds)
+        engines = [{"type": project_store.DRUM, "kit": kit, "phrase": phrase(s0=48)}]
+        save(folder, {"name": name, "engines": engines}, rhythm)
+
+    def test_assigned_kit_sounds_are_unverified_with_exit_two(self):
+        self.save_kit(self.root / "Kit night", "Kit night", self.sounds, {"pack": "Night", "slot": 3})
+        before = snapshot(self.root)
+        report = check_backup(self.root, "Kit night")[0]
+        self.assertEqual(snapshot(self.root), before)
+        self.assertEqual(report["proven"], 1)
+        self.assertEqual(report["audio"], [])
+        self.assertEqual([status for _, status in report["native"]], [UNVERIFIED])
+        label = report["native"][0][0]
+        self.assertEqual(label, "Track 1 kit sounds (6 of 16 assigned) use pack samples [0, 5, 7, 12]")
+        self.assertIn("5", label)  # sound 9 and 10, not on a pad
+        self.assertIn("7", label)  # sound 11, not on a pad
+        self.assertEqual(exit_code([report]), 2)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(backup_check.main([str(self.root)]), 2)
+        self.assertIn("UNVERIFIED Track 1 kit sounds (6 of 16 assigned) use pack samples [0, 5, 7, 12]",
+                      out.getvalue())
+
+    def test_kit_with_no_assigned_sounds_is_verified(self):
+        folder = self.root / "empty"
+        self.save_kit(folder, "Empty kit", [None] * 16, {"pack": "Night", "slot": 4})
+        report = check_backup(folder, "Empty kit")[0]
+        self.assertEqual((report["native"], report["proven"]), ([], 1))
+        self.assertEqual(exit_code([report]), 0)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(backup_check.main([str(folder), "Empty kit"]), 0)
+
+    def test_native_references_handle_zero_null_duplicates_and_old_formats(self):
+        def record(engines, rhythm=None):
+            return {"rhythm": rhythm or {}, "song": {"engines": engines}}
+
+        # Old records: no engines, no Rhythm sample map, a non-list map.
+        self.assertEqual(backup_check.native_references(record(None)), [])
+        self.assertEqual(backup_check.native_references({"rhythm": {"sample_digests": None},
+                                                        "song": {"engines": "old"}}), [])
+        # Older eight-slot drum track still names its samples.
+        legacy = [{"type": project_store.DRUM, "samples": [0, 1]}]
+        self.assertEqual(backup_check.native_references(record(legacy)),
+                         [("Track 1 Rhythm sample slots [0, 1]", UNVERIFIED)])
+        # A kit without a usable sound map references nothing rather than failing.
+        for sounds in (None, {}, "12"):
+            self.assertEqual(backup_check.native_references(
+                record([{"type": project_store.DRUM, "kit": {"sounds": sounds}}])), [])
+        # Package sample 0 is real, null is unassigned, duplicates list once, and an
+        # older short sounds list keeps its own length in the count.
+        refs = backup_check.native_references(
+            record([{"type": project_store.DRUM, "kit": {"sounds": [0, 0, None]}}]))
+        self.assertEqual(refs, [("Track 1 kit sounds (2 of 3 assigned) use pack samples [0]", UNVERIFIED)])
+        # A Rhythm sample digest and kit sounds are listed side by side.
+        refs = backup_check.native_references(record(
+            [{"type": project_store.DRUM, "kit": {"sounds": [None] * 15 + [0]}}],
+            {"sample_digests": {"3": "clap"}}))
+        self.assertEqual([label for label, _ in refs],
+                         ["Rhythm sample 3 (clap)",
+                          "Track 1 kit sounds (1 of 16 assigned) use pack samples [0]"])
+
+
 if __name__ == "__main__":
     unittest.main()

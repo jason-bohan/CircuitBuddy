@@ -13,9 +13,12 @@ path and reports, per project:
         OK         file present in this song's own audio/ folder and its SHA-256 matches
         CHANGED    file present but its content no longer matches the recorded hash
         MISSING    no such file in this song's audio/ folder
-  * each native Rhythm sample reference (sample digests in the Rhythm identity, drum
-    tracks that play Rhythm sample slots) as UNVERIFIED: those files live in the
-    Rhythm's own pack, and the archive holds no proof of their contents.
+  * each native Rhythm sample reference as UNVERIFIED: sample digests in the Rhythm
+    identity, a drum track's older eight-slot list, and every pack sample assigned to
+    a 16-sound kit (all 16 sound addresses, including sounds not mapped to the eight
+    pads; a null sound is unassigned, sample 0 is a real slot, and the same sample
+    assigned to several sounds is listed once). Those files live in the Rhythm's own
+    pack, and the archive holds no proof of their contents.
 
 Matching is by content hash inside the song's own folder only, so a like-named take
 in another song (or the same bytes elsewhere on the card) never counts as present.
@@ -46,6 +49,32 @@ def find_song_folders(root):
     return found
 
 
+def kit_references(track_number, kit):
+    """UNVERIFIED row for the pack samples assigned to a kit's 16 sound addresses.
+
+    Reads every entry in kit.sounds, not only the sounds the eight pads reach: an
+    assigned sound that no pad currently plays still names a Rhythm pack sample.
+    null is an unassigned sound, 0 is pack sample 0, and two sounds sharing one
+    sample yield one slot in the list (the "(n assigned)" count still shows both).
+    Older records without a sound map reference nothing here.
+    """
+    sounds = kit.get("sounds")
+    if not isinstance(sounds, list):
+        return []
+    # Count assigned sounds and distinct slots separately so duplicates stay visible.
+    assigned = 0
+    slots = set()
+    for sample in sounds:
+        if type(sample) is int and 0 <= sample <= 127:
+            assigned += 1
+            slots.add(sample)
+    if not slots:
+        return []
+    listed = ", ".join(str(sample) for sample in sorted(slots))
+    return [(f"Track {track_number} kit sounds ({assigned} of {len(sounds)} assigned) "
+             f"use pack samples [{listed}]", UNVERIFIED)]
+
+
 def native_references(record):
     """References into the Rhythm's own card that the archive cannot prove."""
     refs = []
@@ -56,7 +85,11 @@ def native_references(record):
     engines = record["song"].get("engines")
     if isinstance(engines, list):
         for i, track in enumerate(engines):
-            if isinstance(track, dict) and track.get("type") == DRUM and isinstance(track.get("samples"), list):
+            if not isinstance(track, dict):
+                continue
+            if isinstance(track.get("kit"), dict):
+                refs.extend(kit_references(i + 1, track["kit"]))
+            if track.get("type") == DRUM and isinstance(track.get("samples"), list):
                 slots = ", ".join(str(s) for s in track["samples"])
                 refs.append((f"Track {i + 1} Rhythm sample slots [{slots}]", UNVERIFIED))
     return refs
