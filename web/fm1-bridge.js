@@ -6,6 +6,7 @@ import {readTake,readPCM,writeTrackPCM} from "./take-save.js";
 import {rhythmKit} from "./rhythm-kit.js";
 import {liveJacquard} from "./jacquard-live.js";
 import {forwardStart, isRhythm, isScan} from "./scan-midi.js";
+import {mixerFeed} from "./mixer-feed.js";
 
 const header=[240,125,67,66], limit=32768;
 function encodePeaks(peaks){
@@ -88,6 +89,8 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
   });
   const keyboard=splitKeyboard(m=>output.send(m),m=>recorder.receiveFM(m),data=>start({data}),report);
   let mixerOpen=false,mixerTypes=[],nativeMask=-1,pendingMixerSlot=-1;
+  // Read-only Buddy Mixer state for web/mixer.html; polls 107/7 only while a mixer view is open.
+  const mixerView=mixerFeed({request:()=>{if(live && output.state==="connected")output.send([...header,107,7,247]);}});
   function publishMixerRoutes(){
     const enabled=!!rhythmOutput && kit.mixerChannelsReady();
     const kitCount=mixerTypes.filter(t=>t===1).length;
@@ -96,9 +99,9 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
       const slot=mixerTypes.indexOf(8);
       if(slot>=0)mask|=1<<slot;
     }
-    if(mask!==nativeMask){nativeMask=mask;output.send([...header,107,5,mask&127,mask>>7,247]);}
+    if(mask!==nativeMask){nativeMask=mask;output.send([...header,107,5,mask&127,mask>>7,247]);mixerView.mask(mask);}
   }
-  const slots=engineSlots({fm:output,kit,report,lengthMode,onMode,hosted:formant,onRack:data=>{keyboard.rack(data);mixerTypes=data.filter((_,i)=>i%3===0);output.send([...header,87,...data,247]);publishMixerRoutes();},
+  const slots=engineSlots({fm:{send:m=>{mixerView.sent(m);output.send(m);}},kit,report,lengthMode,onMode,hosted:formant,onRack:data=>{keyboard.rack(data);mixerView.rack(data);mixerTypes=data.filter((_,i)=>i%3===0);output.send([...header,87,...data,247]);publishMixerRoutes();},
     trackProtocol:()=>trackProtocol,transport:start=>recorder.transport(start),
     readClip:(slot,rev,count)=>readPCM(input,output,rev,count,slot),
     writeClip:(slot,id,pcm,current)=>writeTrackPCM(input,output,slot,id,pcm,current)});
@@ -153,6 +156,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
   }
   function receive({data}){
     if(data[4]===107 && data.at(-1)===247 && header.every((b,i)=>data[i]===b)){
+      mixerView.message(data);
       if(data.length===8 && data[5]===4 && data[6]<2){
         mixerOpen=!!data[6];
         if(!mixerOpen)pendingMixerSlot=-1;
@@ -272,7 +276,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     if(data.length===3 && data[0]===175){
       const control=data[1],slot=control===96?0:control===111?1:control-80;
       if(slot>=0 && slot<8 && (mixerOpen || (control>=80 && control<=87))){
-        if(mixerOpen)output.send([...header,107,3,slot,data[2],247]);
+        if(mixerOpen){output.send([...header,107,3,slot,data[2],247]);mixerView.knob(slot);}
         // Mixer closed: LP Filter (knob 7) edits the 16-sound kit's cutoff like Start edits Start.
         else if(control===86 && slots.kitFocused())slots.editKitSound("cutoff",data[2]-64);
         return;
@@ -316,7 +320,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
   output.send([...header,5,1,1,1,1,1,1,1,247]);
   report("Connected. Press EDIT on the FM-1 to browse the Rhythm.");
   return ()=>{
-    live=false;if(output.state==="connected")output.send([...header,107,5,0,0,247]);if(output.state==="connected")keyboard.close();slots.stop();recorder.stop();if(output.state==="connected"){output.send([0xbe,123,0]);output.send([0xbc,123,0]);}
+    live=false;mixerView.close();if(output.state==="connected")output.send([...header,107,5,0,0,247]);if(output.state==="connected")keyboard.close();slots.stop();recorder.stop();if(output.state==="connected"){output.send([0xbe,123,0]);output.send([0xbc,123,0]);}
     kit.stop();input.removeEventListener("midimessage",receive);
     access.removeEventListener("statechange",refreshRhythm);
     rhythm?.removeEventListener("midimessage",start);
