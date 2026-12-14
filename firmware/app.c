@@ -791,9 +791,10 @@ static void cb_input(void){
     unsigned rec=1u<<B_REC, play=1u<<B_PLAY, pair=rec|play;
     unsigned scope=cb_page==CB_ORGAN || cb_page==CB_BASS || cb_page==CB_SYNTH || cb_page==CB_ROLL || cb_page==CB_KIT;
     if(scope && (buttons&pair)==pair && !transport_used){cb_gesture(3);transport_used=1;}
-    /* Hold REC alone 0.6 s on an assigned synth lane: undo its last take (gesture 6, docs/FM1_PANEL_CONTROLS.md). */
+    /* Hold REC alone 0.6 s on a synth track (WTS 2 or an assigned lane): undo its last take (gesture 6, docs/FM1_PANEL_CONTROLS.md). */
     static uint32_t rec_since;
-    unsigned lane=cb_page==CB_BASS || cb_page==CB_ORGAN || (cb_page==CB_ROLL && cb_slot_number>=2 && cb_slot_kind!=1);
+    unsigned lane=cb_page==CB_BASS || cb_page==CB_ORGAN ||
+        (cb_page==CB_ROLL && cb_slot_number>=1 && cb_slot_kind!=1) || (cb_page==CB_SYNTH && cb_slot_number>=1 && cb_slot_kind==2);
     if(lane && buttons==rec && !transport_used){
         if(!(transport_scope&rec))rec_since=plat_ms();
         else if(plat_ms()-rec_since>=600){cb_gesture(6);transport_used=1;}

@@ -1,9 +1,10 @@
 """FM-1 Undo gesture (Next playable slice 1 follow-up) on the native simulator.
 
-Hold REC alone for 0.6 s on an assigned synth lane (Organ, Bass or its roll) and the FM-1 sends
+Hold REC alone for 0.6 s on a synth track (Organ, Bass, WTS or its roll) and the FM-1 sends
 gesture 6 (poly aftertouch AF 75 06) to the bridge, which undoes that lane's last take at the next
 bar line (tests/take-undo-gesture.mjs). The release after a hold sends nothing, so it cannot arm.
-A short tap, REC + PLAY, the primary WTS page and the Kit page keep their old meaning.
+The primary WTS and assigned WTS tracks take it on the HOME synth page. A short tap, REC + PLAY,
+the boot page before any synth track is focused, drum focus and the Kit page keep their old meaning.
 The bridge answers on the cue band (SysEx 108). Run with the Linux host build:
 python platform/fm1-base/tools/build.py firmware --host."""
 import unittest
@@ -48,9 +49,20 @@ class UndoGesture(unittest.TestCase):
         self.replay(["wait 100", sysex(74, SLOT, 4), sysex(65, SLOT, 4), "wait 30", "expect cb_page 13", *HOLD,
                      roll, "wait 30", "expect cb_page 10", *HOLD])
 
-    def test_primary_wts_and_kit_pages_are_unchanged(self):
-        # The primary WTS take lives in web/jacquard-live.js; the Kit page records drums. Neither undoes here.
+    def test_wts_on_the_home_page_takes_the_gesture(self):
+        # The primary WTS (track 2, wire slot 1; web/jacquard-live.js) and an assigned WTS track both show the
+        # HOME synth page; both undo. Bass focused while HOME shows the synth page does not: you can't see that lane.
+        self.replay(["wait 100", sysex(65, 1, 2), "wait 30", "expect cb_page 0", *HOLD,
+                     sysex(74, SLOT, 2), sysex(65, SLOT, 2), "wait 30", "expect cb_page 0", *HOLD,
+                     sysex(74, SLOT, 4), sysex(65, SLOT, 4), "wait 30", "expect cb_page 13", "tap HOME", "wait 30",
+                     "expect cb_page 0", "out", "press REC", "wait 900", "release REC", "wait 50",
+                     "expect_no_out " + UNDO, "expect_out " + ARM])
+
+    def test_boot_page_drum_focus_and_kit_page_are_unchanged(self):
+        # Before the bridge focuses a synth track, and with the drums focused, a long REC press is still a tap.
         self.replay(["wait 100", "expect cb_page 0", "out", "press REC", "wait 900", "release REC", "wait 50",
+                     "expect_no_out " + UNDO, "expect_out " + ARM,
+                     sysex(65, 1, 2), sysex(65, 0, 1), "wait 30", "out", "press REC", "wait 900", "release REC", "wait 50",
                      "expect_no_out " + UNDO, "expect_out " + ARM,
                      sysex(*KIT), "wait 80", "expect cb_page 11", "out",
                      "press REC", "wait 900", "release REC", "wait 50",
