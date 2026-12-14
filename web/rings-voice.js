@@ -47,6 +47,13 @@ export async function loadRings(ctx, destination) {
     }
   }
 
+  // A sequenced gate damps its string. Live keys keep the natural pluck release.
+  function endGate(id) {
+    for (const voice of voices) {
+      if (voice.id === id) steal(voice, ctx.currentTime);
+    }
+  }
+
   function noteOn(id, pitch, velocity = 100) {
     if (!Number.isFinite(velocity) || !Number.isFinite(pitch) || pitch < 0 || pitch > 127) return;
     if (velocity <= 0) return noteOff(id);
@@ -81,5 +88,5 @@ export async function loadRings(ctx, destination) {
     }
   }
 
-  return {noteOn, noteOff, panic};
+  return {noteOn, noteOff, endGate, panic};
 }
