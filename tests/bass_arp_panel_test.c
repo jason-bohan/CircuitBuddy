@@ -34,6 +34,9 @@ int plat_sysex_send(const uint8_t *data,uint32_t n){
     return 0;
 }
 uint32_t plat_ms(void){return 1000;}
+static uint32_t test_usb_session=1;
+uint32_t plat_usb_session(void){return test_usb_session;}
+void plat_midi_send(uint32_t pkt,uint32_t to){(void)pkt;(void)to;}
 
 static unsigned target_count(unsigned slot,unsigned pitch){
     unsigned total=0;
@@ -41,6 +44,67 @@ static unsigned target_count(unsigned slot,unsigned pitch){
         if(bass_voices[i].slot==slot+1 && bass_voices[i].target>0 &&
            (!pitch || bass_voices[i].pitch+29==pitch))total++;
     return total;
+}
+
+static void track_two_route(void){
+    const unsigned track_two=7, track_eight=5;
+    const uint8_t query[]={125,67,66,111,0};
+    const uint8_t capability[]={240,125,67,66,111,0,1,1,4,247};
+    const uint8_t patch[]={125,67,66,111,1,1,4,40,38,0,0,80,52,96,24,0,64};
+    const uint8_t on[]={125,67,66,111,2,1,4,57,96};
+    const uint8_t bad[]={125,67,66,111,2,1,4,58,255};
+    const uint8_t clear[]={125,67,66,111,3,1,4};
+    const uint8_t project[]={125,67,66,80,4,1,1};
+    const uint8_t old_patch[]={125,67,66,72,1,19,1,0,0};
+    assert(app_sysex(on,sizeof on) && bass_lane[track_two].count==0);
+    assert(app_sysex(query,sizeof query));
+    assert(bytes==sizeof capability && !memcmp(outgoing,capability,bytes));
+    assert(bass_lane[track_two].count==0);
+    const unsigned old_8_cut=bass_lane[track_eight].patch.cutoff;
+    app_sysex(old_patch,sizeof old_patch);
+    assert(bass_lane[track_two].patch.cutoff!=19);
+    assert(app_sysex(patch,sizeof patch) && bass_lane[track_two].patch.cutoff==40);
+    assert(bass_lane[track_eight].patch.cutoff==old_8_cut);
+    bass_note(track_eight,69,95,2);
+    assert(app_sysex(on,sizeof on));
+    app_sysex(bad,sizeof bad);
+    assert(bass_lane[track_two].count==1);
+    bass_block(64);
+    assert(target_count(track_two,57)==1 && target_count(track_eight,69)==1);
+    for(unsigned i=0;i<BASS_VOICES;i++){
+        if(bass_voices[i].slot==track_two+1)assert(bass_voices[i].mix_slot==1);
+        if(bass_voices[i].slot==track_eight+1)assert(bass_voices[i].mix_slot==7);
+    }
+    mixer_gain[1]=mixer_gain[7]=0;
+    for(unsigned i=0;i<256;i++)assert(bass_sample()==0);
+    mixer_gain[1]=1;
+    float pcm=0;
+    for(unsigned i=0;i<256;i++){float v=bass_sample();pcm+=v<0?-v:v;}
+    assert(pcm>0);
+    mixer_gain[7]=1;
+    app_sysex(clear,sizeof clear);app_sysex(on,sizeof on);bass_block(64);
+    assert(target_count(track_two,0)==0 && target_count(track_eight,69)==1);
+    app_sysex(patch,sizeof patch);app_sysex(on,sizeof on);app_sysex(project,sizeof project);
+    app_sysex(on,sizeof on);bass_block(64);
+    assert(target_count(track_two,0)==0);
+    app_sysex(patch,sizeof patch);app_sysex(on,sizeof on);
+    test_usb_session=0;track_two_bass_check_usb();
+    app_sysex(on,sizeof on);bass_block(64);
+    assert(target_count(track_two,0)==0 && !track_two_bass_armed);
+
+    /* Preserve current priority under saturation; do not enable the picker
+     * until the full-rig budget and musician-facing allocation are agreed. */
+    bass_release(2);
+    test_usb_session=2;app_sysex(patch,sizeof patch);
+    bass_lane[0].patch.poly=bass_lane[track_eight].patch.poly=1;
+    for(unsigned i=0;i<4;i++){
+        bass_note(0,45+i,96,2);bass_note(track_eight,62+i,96,2);
+    }
+    app_sysex(on,sizeof on);bass_block(64);
+    assert(BASS_VOICES==8 && target_count(0,0)==4 &&
+           target_count(track_eight,0)==4 && target_count(track_two,0)==0);
+    bass_note(0,45,0,2);bass_block(64);
+    assert(target_count(0,0)==3 && target_count(track_eight,0)==4 && target_count(track_two,57)==1);
 }
 
 int main(void){
@@ -94,10 +158,11 @@ int main(void){
     cb_arp_toggle(&panel,missing);
     assert(!panel.open && !cb_arp_close(&panel));
 
-    bass_slot=BASS_SLOTS-1;
+    bass_slot=BASS_LOCAL_SLOT;
     cb_arp_toggle(&panel,local);
     assert(cb_arp_adjust(&panel,local,2));
     assert(bass_lane[bass_slot].patch.arp==2 && packets==3); /* local, no bridge write */
     assert(cb_arp_close(&panel) && bass_lane[bass_slot].patch.arp==2);
+    track_two_route();
     return 0;
 }

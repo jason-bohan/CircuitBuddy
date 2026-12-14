@@ -41,7 +41,9 @@
  */
 #include "fastmath.h"
 #include "mixer-levels.h"
-#define BASS_SLOTS 7 /* six assignable tracks plus the standalone engine */
+#define BASS_LOCAL_SLOT 6u
+#define BASS_TRACK_TWO_SLOT 7u
+#define BASS_SLOTS 8u /* six existing Buddy slots, standalone, and the addressed Track 2 */
 #define BASS_VOICES 8
 #define BASS_FIELDS 10 /* SysEx 72/73 carry 4 (the original patch) or all 10 */
 #define BASS_RATE 44100.0f
@@ -80,7 +82,7 @@ struct bass_lane {
     unsigned origin,trigger; /* trigger: a note-on with no key held (a new gate, not a slide) */
 };
 static struct bass_lane bass_lane[BASS_SLOTS];
-static unsigned bass_slot=6,bass_clock_steps,bass_pulses,bass_last_clock,bass_clock_seen,bass_restart;
+static unsigned bass_slot=BASS_LOCAL_SLOT,bass_clock_steps,bass_pulses,bass_last_clock,bass_clock_seen,bass_restart;
 static unsigned bass_start_pending;
 static float bass_period=5512.5f; /* sixteenth at 120 BPM, in audio frames */
 
@@ -178,7 +180,8 @@ static const float bass_cut_k[BASS_CUT_STEPS]={
     4.722f,4.893f,5.110f,5.388f,5.749f,6.226f,6.871f,7.761f,9.020f,10.88f,13.70f};
 
 struct bass_voice {
-    unsigned slot,pitch,mono,trigger;     /* mono: the lane's one voice in Mono and the arp; in Mono it slides */
+    unsigned slot,pitch,trigger;
+    uint8_t mono,mix_slot;                /* Mono and arp share a voice; mix slot is separate from lane address. */
     float level,target,release;           /* amplitude: target 0 is the gate off */
     float phase,increment,glide,glide_coef,pitch_now; /* pitch_now: semitones above key 0, gliding */
     float env,env_attack,env_decay,accent_env,accent_cap;
@@ -241,6 +244,7 @@ static void bass_block(uint32_t frames){
                (v==BASS_VOICES || bass_voices[k].level<bass_voices[v].level))v=k;
             reserved|=1u<<v;bass_voices[v]=(struct bass_voice){0};
             bass_voices[v].slot=slots[i]+1;bass_voices[v].mono=mono[i];fresh=1;
+            bass_voices[v].mix_slot=slots[i]==BASS_TRACK_TWO_SLOT?1u:slots[i]+2u;
             bass_voices[v].pitch=pitches[i];bass_voices[v].pitch_now=(float)pitches[i];
         }
         struct bass_voice *voice=&bass_voices[v];
@@ -328,7 +332,7 @@ static float bass_sample(void){
         v->y1+=g*(u-v->y1);v->y2+=g*(v->y1-v->y2);v->y3+=g*(v->y2-v->y3);v->y4+=g*(v->y3-v->y4);
         float y=v->y4*(1.0f+.35f*fb);
         if(v->drive>1.0f)y=bass_clip(y*v->drive)*v->makeup*1.6f;
-        sum+=.36f*v->level*mixer_gain[v->slot+1]*y;
+        sum+=.36f*v->level*mixer_gain[v->mix_slot]*y;
     }
     return sum;
 }

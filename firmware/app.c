@@ -196,6 +196,7 @@ static void cb_clear_record_tracks(void){
     memset(cb_record_tracks,0,sizeof cb_record_tracks);
     cb_live_state=0;cb_kit_flags&=~11u;
 }
+#include "track-two-bass.h"
 static void cb_record_check_usb(void){
     uint32_t session=plat_usb_session();
     if(session!=cb_record_usb){
@@ -219,6 +220,7 @@ int app_sysex(const uint8_t *p,uint32_t n){
     if(n==4 && p[0]==125 && p[1]==70 && p[2]==83 && p[3]==2){phone_subscribe_usb();return 1;}
     if(n<4 || p[0]!=0x7d || p[1]!=0x43 || p[2]!=0x42)return 0;
     cb_record_check_usb();
+    if(p[3]==TRACK_TWO_BASS_COMMAND)return track_two_bass_message(p,n);
     if(p[3]==107){mixer_message(p,n);return 1;}
     if(p[3]==110){
         if(n==7 && p[4]>=2 && p[4]<8 && p[5]>=1 && p[5]<=8 && p[6]<=3 &&
@@ -284,6 +286,7 @@ int app_sysex(const uint8_t *p,uint32_t n){
     if(p[3]==80 && n==7){
         unsigned next=p[4]*128u+p[5];
         if(next!=cb_project_id || p[6]){
+            track_two_bass_clear();
             cb_clear_record_tracks();
             for(unsigned i=0;i<7;i++)synth_arp_reset(&synth_arps[i]);
             cb_track_fx=0;cb_dirty=1;
@@ -1008,7 +1011,7 @@ static void cb_input(void){
             if(cb_engine_pick==5){organ_slot=ORGAN_LOCAL;cb_enter(CB_ORGAN);}
             else if(cb_engine_pick==6){fm_slot=6;cb_enter(CB_FM);}
             else if(cb_engine_pick==4){chord_slot=6;cb_enter(CB_CHORD);}
-            else if(cb_engine_pick==3){bass_slot=6;cb_enter(CB_BASS);}
+            else if(cb_engine_pick==3){bass_slot=BASS_LOCAL_SLOT;cb_enter(CB_BASS);}
             else if(cb_engine_pick==2)cb_enter(CB_RESAMPLE);
             else if(cb_engine_pick && !cb_count)cb_request(CB_PACK_LIST);
             else cb_enter(cb_engine_pick?CB_WAVE:CB_SYNTH);
@@ -1825,6 +1828,7 @@ void app_ui_init(void){touch_on(1);cb_dirty=1;}
 void app_redraw(void){panel_last_layout=~0u;cb_dirty=1;mixer_dirty=1;}
 void app_input_only(void){cb_input();phone_playhead_step();}
 void app_frame(void){
+    if(track_two_bass_armed)track_two_bass_check_usb();
     static unsigned old_record,last_preview,last_capture,last_editor_progress,old_arp_step;
     unsigned fine=!!(plat_buttons()&(1u<<B_PLAY));
     if(cb_page==CB_DRUM && cb_editor_cap && panel_fine!=fine)cb_dirty=1;
