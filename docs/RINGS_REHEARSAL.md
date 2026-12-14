@@ -5,7 +5,16 @@ Pattern lab. Start **Play Backbeat**, tap **A** and then **T** at the default
 octave, and listen for C4 ringing under F♯4. You can play four voices from
 the screen, computer keyboard, or a MIDI input selected with **Connect MIDI keys**.
 The page uses the Str pluck recordings described below and the lab's drum
-voices. Drum-grid edits last for this session. **Stop all** silences both.
+voices. **Stop all** silences both.
+
+In the [local Rings emulator](http://127.0.0.1:8734/rings.html), press **Record Rings**
+and **Play Backbeat**. Hold **A + D + G** for C major, then **S + F + H** for D minor.
+Release one key early to see its shorter gate in the piano roll. **Finish recording**
+keeps the 16-step loop playing. Arm again to overdub, or use **Undo pass**.
+**Save project** stores Rings notes, velocities, gates, keyboard octave, level and
+your kick/snare edits alongside the existing Buddy kit and Organ part on the simulated card.
+**Reload project** stops playback and restores the saved revision. Press **Play Backbeat**
+to hear it. A fresh browser session opens the same saved project.
 
 Both notes continued to ring after release in the offline DSP render. The shipped Rings 1.2.2 engine (15,347 bytes, SHA-256 `c264bad645c457ae8cf3e4670eca3063ab2044e61c72d1070f064b9506ef1849`) passed the SDK's static check for Arrhythmia build 7474. A repeat render produced a byte-identical pair WAV.
 

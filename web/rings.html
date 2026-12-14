@@ -17,9 +17,14 @@
     <div class="help"><span>Play the keys with A–K. Use W, E, T, Y and U for sharps.</span><button id="midi">Connect MIDI keys</button><select id="inputs" aria-label="MIDI keyboard" hidden></select></div>
   </section>
   <section class="beat" aria-labelledby="beat-title">
-    <header><div><p>Drum loop</p><h2 id="beat-title">Buddy Backbeat</h2></div><span>100 BPM</span></header>
+    <header><div><p>Drum loop</p><h2 id="beat-title">Buddy Backbeat</h2></div><span id="tempo">100 BPM</span></header>
     <div class="sequence" id="sequence" aria-label="16-step drum pattern"></div>
-    <div class="transport"><button id="play" aria-pressed="false">▶ Play Backbeat</button><button id="stop">■ Stop all</button><output id="status" role="status">Ready to play</output></div>
+    <div class="transport"><button id="play" aria-pressed="false">▶ Play Backbeat</button><button id="record" aria-pressed="false">● Record Rings</button><button id="stop">■ Stop all</button><output id="status" role="status">Ready to play</output></div>
+  </section>
+  <section class="beat" aria-labelledby="roll-title">
+    <header><div><p>Rings · 16 steps</p><h2 id="roll-title">Piano roll</h2></div><button id="undo" disabled>Undo pass</button></header>
+    <div class="roll-scroll"><svg id="roll" role="img" aria-label="Recorded Rings notes and gates"></svg></div>
+    <div class="transport"><button id="saveProject">Save project</button><button id="loadProject">Reload project</button><output id="projectMessage" role="status"></output></div>
   </section>
 </main>
 <script type="module" src="./rings-panel.js"></script>

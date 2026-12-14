@@ -11,6 +11,7 @@ import project_store
 
 ROOT = Path(__file__).resolve().parents[1]
 API = "/api/simulator/buddy-backbeat"
+RINGS_API = API + "/rings"
 IDENTITY = {"pack": "00_Buddy", "project": 1, "bank": "lab-drums-v1"}
 LAUNCH = "/?pattern=buddy-backbeat&engine=organ&take=rotor&card=sim"
 
@@ -21,6 +22,42 @@ def integer(value, low, high):
 
 def step_count(n):
     return integer(n, 8, 64) and n % 8 == 0
+
+
+def new_backbeat():
+    colors = ["#ffa977", "#80d3ff", "#8ce5a6", "#e1b2ff", "#ff878c", "#f1ce80", "#a3b6ff", "#82d9ce"]
+    tracks = [dict(sound=i, mute=False, color=color, macro=[64, 0, 127, 64, 0, 0, 127, 0])
+              for i, color in enumerate(colors)]
+    steps = [dict(on=i in (0, 8, 10, 68, 76), velocity=96, repeats=1) for i in range(512)]
+    return dict(version=3, bpm=100, patternLength=16, tracks=tracks, steps=steps,
+                engine="WTS", organ=dict(stops=1, speed=0), organLoop=dict(length=16, notes=[], rotor={}),
+                scan=48, chorus=dict(on=False, mode=0, tone=70), master=75, filter=0, arpMode=0, gridEffect="")
+
+
+def current_backbeat(folder):
+    try:
+        return project_store.load(folder, IDENTITY)
+    except project_store.ProjectError as exc:
+        if str(exc) != "Project not found":
+            raise
+        return new_backbeat(), 0, False
+
+
+def valid_rings(lane):
+    try:
+        return (lane["length"] == 16 and integer(lane["level"], 0, 100)
+                and lane["base"] in (48, 60, 72) and type(lane["base"]) is int
+                and valid_phrase(dict(length=lane["length"], notes=lane["notes"], rotor={})))
+    except (KeyError, TypeError, AttributeError):
+        return False
+
+
+def valid_rings_edit(edit):
+    return (isinstance(edit, dict) and type(edit.get("revision")) is int and edit["revision"] >= 0
+            and valid_rings(edit.get("rings")) and isinstance(edit.get("hits"), list)
+            and len(edit["hits"]) <= 32 and all(isinstance(h, list) and len(h) == 3
+                and integer(h[0], 0, 1) and integer(h[1], 0, 15) and type(h[2]) is bool
+                for h in edit["hits"]))
 
 
 def valid_kit(tracks, steps):
@@ -78,17 +115,20 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_header("Location", LAUNCH)
             self.end_headers()
             return
-        if self.path != API:
+        if self.path not in (API, RINGS_API):
             return super().do_GET()
         try:
             with self.server.card_lock:
-                song, revision, recovered = project_store.load(self.server.song_dir, IDENTITY)
+                if self.path == RINGS_API:
+                    song, revision, recovered = current_backbeat(self.server.song_dir)
+                else:
+                    song, revision, recovered = project_store.load(self.server.song_dir, IDENTITY)
             self.reply(200, dict(pattern=song, revision=revision, recovered=recovered))
         except (OSError, project_store.ProjectError) as exc:
             self.reply(404 if str(exc) == "Project not found" else 409, dict(error=str(exc)))
 
     def do_POST(self):
-        if self.path != API:
+        if self.path not in (API, RINGS_API):
             return self.reply(404, dict(error="Unknown simulator project"))
         host = self.headers.get("Host")
         if (host not in (f"localhost:{self.server.server_port}", f"127.0.0.1:{self.server.server_port}")
@@ -99,12 +139,26 @@ class Handler(SimpleHTTPRequestHandler):
             if self.headers.get_content_type() != "application/json" or not 0 < size <= 1048576:
                 raise ValueError("Expected a project snapshot under 1 MiB")
             snapshot = json.loads(self.rfile.read(size))
-            if not valid_snapshot(snapshot):
+            valid = valid_rings_edit if self.path == RINGS_API else valid_snapshot
+            if not valid(snapshot):
                 raise ValueError("Incomplete Buddy Backbeat snapshot")
         except (ValueError, RecursionError) as exc:
             return self.reply(400, dict(error=str(exc)))
         try:
             with self.server.card_lock:
+                current, revision, _ = current_backbeat(self.server.song_dir)
+                if self.path == RINGS_API:
+                    if revision != snapshot["revision"]:
+                        return self.reply(409, dict(error="The saved project changed. Reload it before saving."))
+                    current["rings"] = snapshot["rings"]
+                    for row, step, on in snapshot["hits"]:
+                        current["steps"][64*row+step]["on"] = on
+                    snapshot = current
+                else:
+                    # The main lab owns its kit and Organ, and never edits the Rings lane.
+                    snapshot.pop("rings", None)
+                    if "rings" in current:
+                        snapshot["rings"] = current["rings"]
                 revision = project_store.save(self.server.song_dir, snapshot, IDENTITY)
         except (OSError, project_store.ProjectError) as exc:
             return self.reply(503, dict(error=f"Card save failed: {exc}"))

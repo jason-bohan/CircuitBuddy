@@ -1,5 +1,7 @@
 import {AudioRig} from "./audio.js";
 import {loadRings} from "./rings-voice.js";
+import {OrganLoop} from "./organ-loop.js";
+import {drawOrganNotes} from "./organ-roll.js";
 
 const $=id=>document.getElementById(id);
 const rig=new AudioRig(), held=new Map(), pending=new Map();
@@ -9,12 +11,46 @@ const noteName=p=>names[p%12]+(Math.floor(p/12)-1);
 let base=60, voice, loading, analyser, samples, ringsGain, drawing=false, lastSignal=0;
 let playing=false, transportVersion=0, timer, origin=0, nextStep=0, cursor=-1;
 const pattern=[new Set([0,8,10]),new Set([4,12])];
-const macros=[64,0,127,64,0,0,127,0], stepDuration=15/100;
+const macros=[64,0,127,64,0,0,127,0];
+let stepDuration=15/100, backing=null, revision=null, projectLoading=false;
+let take=new OrganLoop(16), armed=false, drawCursor;
+const hitEdits=new Map(), recordedAt=new Map(), sequencerTimers=new Set();
+const tick=()=>timer?Math.max(0,Math.round((rig.ctx.currentTime-origin)/stepDuration)):0;
+function roll(){
+  const notes=new Map(take.notes.map(n=>[n.step*128+n.pitch,n]));
+  for(const n of take.held.values()){
+    const step=n.tick%16,gate=Math.max(1,Math.min(16,tick()-n.tick));
+    notes.set(step*128+n.pitch,{...n,step,gate});
+  }
+  drawCursor=drawOrganNotes($("roll"),{length:16,notes:[...notes.values()]});
+  drawCursor(cursor);$("undo").disabled=!take.canUndo||armed;
+}
+function recUI(){
+  $("record").setAttribute("aria-pressed",armed);
+  $("record").textContent=armed?(timer?"● Finish recording":"● Armed · press Play"):"● Record Rings";
+  roll();
+}
+function capture(id,{pitch,velocity}){
+  const at=tick();take.attack(id,pitch,velocity,at);
+  recordedAt.set((at%16)*128+pitch,at);roll();
+}
+function finish(){
+  if(armed){take.finish(tick());armed=false;}
+  recUI();
+}
+$("record").onclick=()=>{
+  if(armed){finish();return;}
+  take.beginPass(16);armed=true;
+  if(timer)for(const [id,n] of held)capture(id,n);
+  recUI();
+};
+$("undo").onclick=()=>{if(take.undoLastPass()){recordedAt.clear();roll();}};
+recUI();
 
 async function audio(){
   await rig.enable();
   if(!ringsGain){
-    rig.master(75,0,true);rig.tempo(100);
+    rig.master(backing?.master??75,backing?.filter??0,true);rig.tempo(15/stepDuration);
     ringsGain=rig.ctx.createGain();
     analyser=rig.ctx.createAnalyser();analyser.fftSize=2048;
     samples=new Float32Array(analyser.fftSize);
@@ -40,8 +76,10 @@ function paintKeys(){
   $("pitches").textContent=[...pitches].sort((a,b)=>a-b).map(noteName).join(" · ")||"—";
 }
 async function down(id,pitch,velocity=100){
+  if(projectLoading)return;
   if(held.has(id))up(id);
-  const token={pitch};held.set(id,token);pending.set(id,token);paintKeys();
+  const token={pitch,velocity};held.set(id,token);pending.set(id,token);paintKeys();
+  if(armed&&timer)capture(id,token);
   try{
     await audio();
     if(pending.get(id)!==token)return;
@@ -50,8 +88,14 @@ async function down(id,pitch,velocity=100){
   }catch(e){if(pending.get(id)===token){up(id);error(e);}}
   finally{if(pending.get(id)===token)pending.delete(id);}
 }
-function up(id){if(held.delete(id)){voice?.noteOff(id);paintKeys();}}
-function releaseAll(){pending.clear();held.clear();voice?.panic();paintKeys();}
+function up(id){
+  if(take.held.has(id)){take.release(id,tick());roll();}
+  if(held.delete(id)){voice?.noteOff(id);paintKeys();}
+}
+function releaseAll(){
+  for(const id of [...held.keys()])up(id);
+  pending.clear();voice?.panic();paintKeys();
+}
 
 function keyboard(){
   $("keys").replaceChildren();
@@ -94,6 +138,7 @@ for(let row=0;row<2;row++){
     cell.setAttribute("aria-label",name+" step "+(step+1));cell.setAttribute("aria-pressed",pattern[row].has(step));
     cell.onclick=()=>{
       if(pattern[row].has(step))pattern[row].delete(step);else pattern[row].add(step);
+      hitEdits.set(row*16+step,[row,step,pattern[row].has(step)]);
       cell.setAttribute("aria-pressed",pattern[row].has(step));
     };
     cells[row].push(cell);$("sequence").append(cell);
@@ -103,18 +148,43 @@ function showStep(step){
   if(step===cursor)return;
   for(const row of cells){row[cursor]?.classList.remove("cursor");row[step]?.classList.add("cursor");}
   cursor=step;
+  if(take.held.size)roll();else drawCursor?.(step);
+}
+function soundStep(absolute,at){
+  const step=absolute%(backing?.patternLength??16);
+  for(let row=0;row<(backing?8:2);row++){
+    const track=backing?.tracks[row],hit=backing?.steps[row*64+step];
+    const on=row<2&&step<16?pattern[row].has(step):hit?.on;
+    if(on&&!track?.mute){
+      const repeats=hit?.repeats??1;
+      for(let i=0;i<repeats;i++)rig.drum(track?.sound??row,hit?.velocity??96,at+i*stepDuration/repeats,track?.macro??macros);
+    }
+  }
+  const handle=setTimeout(()=>{
+    sequencerTimers.delete(handle);
+    for(const event of take.events(absolute)){
+      if(event.type==="off")voice.noteOff(event.id);
+      else if(event.type==="on" && recordedAt.get((absolute%16)*128+event.note)!==absolute)
+        voice.noteOn(event.id,event.note,event.velocity);
+    }
+  },Math.max(0,1000*(at-rig.ctx.currentTime)));
+  sequencerTimers.add(handle);
 }
 function schedule(){
   const now=rig.ctx.currentTime;
   // Skip elapsed steps after an event-loop stall instead of playing a burst.
   nextStep=Math.max(nextStep,Math.ceil((now-origin)/stepDuration));
   while(origin+nextStep*stepDuration<now+.085){
-    const step=nextStep%16,at=origin+nextStep*stepDuration;
-    for(let row=0;row<2;row++)if(pattern[row].has(step))rig.drum(row,96,at,macros);
+    soundStep(nextStep,origin+nextStep*stepDuration);
     nextStep++;
   }
 }
 function stopBeat(){
+  finish();
+  for(const handle of sequencerTimers)clearTimeout(handle);
+  sequencerTimers.clear();
+  for(const id of take.ends.keys())voice?.noteOff(id);
+  take.ends.clear();recordedAt.clear();
   playing=false;transportVersion++;clearInterval(timer);timer=null;rig.stopDrums();showStep(-1);
   $("play").textContent="▶ Play Backbeat";$("play").setAttribute("aria-pressed","false");
   $("status").textContent="Stopped";
@@ -127,6 +197,8 @@ $("play").onclick=async()=>{
   try{
     await audio();if(version!==transportVersion)return;
     origin=rig.ctx.currentTime+.04;nextStep=0;schedule();timer=setInterval(schedule,20);
+    if(armed)for(const [id,n] of held)capture(id,n);
+    recUI();
     $("status").textContent="Buddy Backbeat looping";
   }catch(e){if(version===transportVersion){stop();error(e);}}
 };
@@ -194,3 +266,58 @@ $("midi").onclick=async()=>{
     $("midi").hidden=true;
   }catch(e){$("status").textContent="MIDI setup · "+e.message;}
 };
+
+const projectPath="/api/simulator/buddy-backbeat/rings";
+let saving=false;
+async function card(body){
+  const options={cache:"no-store",signal:AbortSignal.timeout(8000)};
+  if(body)Object.assign(options,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+  const response=await fetch(projectPath,options);
+  if(!response.headers.get("content-type")?.includes("application/json"))throw Error("Open Rings in the local song simulator to use project storage.");
+  const data=await response.json();
+  if(!response.ok)throw Error(data.error||"Project storage unavailable");
+  return data;
+}
+async function reloadProject(){
+  if(saving||projectLoading)return;
+  projectLoading=true;
+  const main=document.querySelector("main");main.inert=true;
+  try{
+    const data=await card(),song=data.pattern,lane=song.rings;
+    const nextTake=OrganLoop.load({length:16,notes:lane?.notes??[],rotor:{}});
+    stop();backing=song;revision=data.revision;stepDuration=15/song.bpm;
+    if(rig.ctx){rig.master(song.master,song.filter,true);rig.tempo(song.bpm);}
+    $("tempo").textContent=song.bpm+" BPM";
+    for(const [row,buttons] of cells.entries()){
+      pattern[row].clear();
+      buttons.forEach((button,step)=>{
+        const on=song.steps[64*row+step].on;
+        if(on)pattern[row].add(step);
+        button.setAttribute("aria-pressed",on);
+      });
+    }
+    take=nextTake;base=lane?.base??60;$("level").value=lane?.level??75;
+    hitEdits.clear();keyboard();updateLevel();recUI();
+    $("projectMessage").textContent=revision?"Loaded Buddy Backbeat · revision "+revision:"New Buddy Backbeat";
+  }catch(e){$("projectMessage").textContent=e.message;}
+  finally{main.inert=false;projectLoading=false;$("saveProject").disabled=revision===null;}
+}
+$("loadProject").onclick=reloadProject;
+$("saveProject").onclick=async()=>{
+  if(saving||projectLoading||revision===null)return;
+  finish();saving=true;
+  $("saveProject").disabled=$("loadProject").disabled=true;
+  const hits=[...hitEdits.values()];
+  try{
+    const rings={length:16,notes:take.snapshot().notes,level:Number($("level").value),base};
+    const result=await card({revision,rings,hits});
+    revision=result.revision;
+    for(const hit of hits){
+      const key=hit[0]*16+hit[1];
+      if(hitEdits.get(key)===hit)hitEdits.delete(key);
+    }
+    $("projectMessage").textContent="Saved Buddy Backbeat · revision "+revision;
+  }catch(e){$("projectMessage").textContent=e.message;}
+  finally{saving=false;$("saveProject").disabled=$("loadProject").disabled=false;}
+};
+reloadProject();
