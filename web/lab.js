@@ -1,3 +1,4 @@
+import {bindHeldButton} from "./rhythm-gestures.js";
 import {defaultScan} from "./jacquard.js";
 import {defaultOrgan, registrations} from "./organ.js";
 import {applyOrganNotes,chorusSweep,keyboardDisplay,updateDrawbarDisplay} from "./organ-panel.js";
@@ -387,7 +388,7 @@ for(let i=0;i<8;i++){
  button.onclick=e=>{
    if(e.shiftKey||$("shiftKey").getAttribute("aria-pressed")==="true"){
      if(!menus.engines.items[i])return;
-     $("shiftKey").setAttribute("aria-pressed",false);openPage("engines");chooseMenu(i);
+     openPage("engines");chooseMenu(i);
      msg(menus.engines.items[i][0]+(i&&i!==organIndex?" · engine preview":" · playable synth"));
    }else setPage(i);
  };trackKeys.push(button);
@@ -436,7 +437,6 @@ $("closeOrganRoll").onclick=()=>{rollOpen=false;render();$("openOrganRoll").focu
 $("organRollPlay").onclick=$("organPlay").onclick=()=>togglePlay();
 $("organAudition").onclick=()=>$("audition").click();
 function openSequencer(){view="Steps";if(rig.engine==="Organ")showOrganRoll();else openPage("step");}
-$("seqView").onclick=openSequencer;
 $("arpPage").onclick=()=>openPage("arp");
 $("trackFxPage").onclick=()=>openPage("trackfx");
 $("arpMode").onchange=e=>setArp(Number(e.target.value));
@@ -464,10 +464,41 @@ $("tempoKey").onclick=()=>$("tempo").focus();$("pageSelect").onclick=()=>setPage
 $("patternsKey").onclick=()=>{view="Steps";render();};
 $("sampleKey").onclick=async()=>{await enable();openPage("sample");};
 $("velocityKey").onclick=()=>{openPage("step");$("velocity").focus();};
-$("shiftKey").onclick=()=>{const b=$("shiftKey");b.setAttribute("aria-pressed",b.getAttribute("aria-pressed")!=="true");render();};
-$("mixerKey").onclick=()=>{if($("shiftKey").getAttribute("aria-pressed")==="true"){
- $("shiftKey").setAttribute("aria-pressed",false);cancelAll();view="FX";render();
- }else openMixer();};
+function openGridFX(){cancelAll();view="FX";render();}
+let panelShift=false,mixerUsesShift=false;
+const keyboardShifts=new Set();
+const shiftHeld=()=>panelShift||keyboardShifts.size>0;
+function paintShift(){
+ const pressed=String(shiftHeld());
+ if($("shiftKey").getAttribute("aria-pressed")!==pressed){
+   $("shiftKey").setAttribute("aria-pressed",pressed);render();
+ }
+}
+const cancelShift=bindHeldButton($("shiftKey"),{
+ press(){panelShift=true;paintShift();},
+ release(){panelShift=false;paintShift();}
+});
+const cancelMixer=bindHeldButton($("mixerKey"),{
+ press(e){mixerUsesShift=shiftHeld()||e.shiftKey;if(mixerUsesShift)openGridFX();},
+ release(cancelled){if(!cancelled&&!mixerUsesShift)openMixer();}
+});
+const cancelNote=bindHeldButton($("seqView"),{press:openSequencer});
+for(const event of ["keydown","keyup"])window.addEventListener(event,e=>{
+ if(e.key!=="Shift")return;
+ if(event==="keydown")keyboardShifts.add(e.code);
+ else keyboardShifts.delete(e.code);
+ paintShift();
+});
+function cancelPanelButtons(){
+ keyboardShifts.clear();cancelShift();cancelMixer();cancelNote();paintShift();
+}
+window.addEventListener("blur",cancelPanelButtons);
+window.addEventListener("pagehide",cancelPanelButtons);
+document.addEventListener("visibilitychange",()=>{if(document.hidden)cancelPanelButtons();});
+const gridFxShortcut=el("button",document.querySelector(".rhythm-side > .controls"),"","Shift + Mixer · Grid FX");
+gridFxShortcut.type="button";
+gridFxShortcut.title="Mouse shortcut for the two-button gesture";
+gridFxShortcut.onclick=openGridFX;
 $("fxView").disabled=true;
 $("clearKey").disabled=true;$("duplicateKey").disabled=true;
 for(const label of document.querySelectorAll(".global-knob")){
