@@ -7,6 +7,16 @@ from performance"). This page is the transport plan only: it inventories what
 FM-1 as USB host, to the Rhythm module, or to the phone, names the message each needs,
 lists the bench measurements that decide the shape, and fixes an order.
 
+## Direct drum waveform bench
+
+The FM-1 can now identify a USB MIDI device whose product name is Circuit Rhythm and read a native drum row's waveform. The simulator exercises both USB directions, including the actual requests, project sample assignment, WAV packets and checksum. Detection with the owner's direct cable, sustained transfer time and playing feel are **bench**.
+
+1. Power both instruments. Open the saved Buddy Backbeat project on the Rhythm and enter Buddy Grid. Set the FM-1 to host by holding **ENV** for 1.2 seconds, release it, then connect the USB data cable between the instruments.
+2. The FM-1 reports **Rhythm connected** when it identifies the USB device. Hold **GLO** to inspect the persistent USB Mode line in Settings. **Looking for Rhythm** means it is waiting. **Other USB MIDI device** means a MIDI interface connected under a different product name. Press **HOME** to leave Settings.
+3. On the Rhythm select **Sample**, kit **1**, then tap the kick row outside the finger pads. The Rhythm auditions the sound. The FM-1 reads the active pack, opens the single saved project on the test card, finds that row's native slot, and displays the verified filename and 100 peak pairs. With several projects in a pack, reload the playing native project so the FM-1 sees its program change. Tap again after a read error.
+
+This first read-only page follows native track assignments. SD trim writes, bridge-only kit overrides and independent synth phrases still require the laptop. The project map lasts for the current session. Each row tap checks the active pack and reads the WAV again, so a replaced file can appear on the next tap. Try a powered host adapter if the direct cable stays on **Looking for Rhythm**. Keep FM-1 audio connected to the Rhythm's audio input throughout.
+
 Sources read for this page: `docs/ROADMAP-product-2026-12-12.md` row 6 and "Milestones in
 dependency order"; [SECOND_SCREEN.md](SECOND_SCREEN.md);
 [RHYTHM_FIRMWARE_DECISION.md](RHYTHM_FIRMWARE_DECISION.md); README §"Data path and

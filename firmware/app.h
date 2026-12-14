@@ -5,6 +5,7 @@
 #define APP_SPLASH_RGB RGB(104,195,216)
 #define APP_BLOCK 256u
 #define APP_SYSEX
+#define APP_USB_HOST_NAME
 #define APP_TOUCH
 #define APP_REDRAW
 #define APP_HOST_EXPECT
