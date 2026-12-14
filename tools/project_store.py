@@ -206,8 +206,9 @@ def check_engines(engines, takes):
     return engines
 
 
-def _valid_bass(p):  # cutoff, resonance, poly, arp
-    return isinstance(p, list) and len(p) == 4 and all(_int(v, 0, (127, 127, 1, 3)[i]) for i, v in enumerate(p))
+def _valid_bass(p):  # cutoff, resonance, poly, arp[, env mod, decay, accent, drive, wave, slide] (docs/BASS_ENGINE.md)
+    return isinstance(p, list) and len(p) in (4, 10) and all(_int(v, 0, (127, 127, 1, 3)[i] if i < 4 else 127)
+                                                            for i, v in enumerate(p))
 
 
 def _valid_organ(p):

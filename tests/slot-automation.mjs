@@ -17,7 +17,8 @@ const pulse = (rack, n) => { for (let i = 0; i < n; i++) rack.receiveCR([248]); 
 const rec = rack => rack.receiveCR([175,109,1]);
 
 for (const [name, kind, report, playback, controls, first, final] of [
-  ["Bass", 4, 73, 72, [16,17,null,null], [101,25,1,2], [80,55,0,3]],
+  // Bass reports all ten fields (docs/BASS_ENGINE.md); its six 303 fields record no automation.
+  ["Bass", 4, 73, 72, [16,17,null,null,null,null,null,null,null,null], [101,25,1,2,90,40,110,10,0,64], [80,55,0,3,70,60,100,20,64,80]],
   ["Chord", 5, 95, 96, [null,null,null,18], [3,2,1,50], [2,1,2,110]],
   ["FM", 6, 84, 92, [null,19,20,23], [3,30,50,75], [2,75,30,22]],
   ["Organ", 7, 97, 98, [null,22], [3,50], [2,100]]

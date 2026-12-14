@@ -291,8 +291,8 @@ class NativePerformance(unittest.TestCase):
         # Local default mono selects the last note, then SEL explicitly enables a chord.
         script=["wait 100","master 3000","sysex f0 7d 43 42 4a 02 04 f7","sysex f0 7d 43 42 41 02 04 f7","expect cb_page 13",
                 "key 7 down","wait 70","key 19 down","wait 100","wav mono.wav","wait 200","wavstop",
-                "tap SEL","expect_sysex f0 7d 43 42 49 02 3e 26 01 00 f7","wait 70",
-                "wav poly.wav","wait 200","wavstop","tap ARP","spin SELECT 1","expect_sysex f0 7d 43 42 49 02 3e 26 01 01 f7",
+                "tap SEL","expect_sysex f0 7d 43 42 49 02 3e 26 01 00 50 34 60 18 00 40 f7","wait 70",
+                "wav poly.wav","wait 200","wavstop","tap ARP","spin SELECT 1","expect_sysex f0 7d 43 42 49 02 3e 26 01 01 50 34 60 18 00 40 f7",
                 "wav arp.wav","midi USB FA"]
         for _ in range(24):script.extend(["midi USB F8","wait 21"])
         script+=["wavstop","expect bass_clock_pulses 24","key 19 up","key 7 up","wait 350","wav end.wav","wait 60","wavstop"]
@@ -305,7 +305,7 @@ class NativePerformance(unittest.TestCase):
             def energy(name,hz):
                 samples,rate=read(name)
                 return abs(sum(v*complex(cos(tau*i*hz/rate),sin(tau*i*hz/rate)) for i,v in enumerate(samples)))/len(samples)
-            self.assertGreater(energy("poly",65.4),energy("mono",65.4)*4)
+            self.assertGreater(energy("poly",261.6),energy("mono",261.6)*4)   # C4: key 7, held under key 19
             self.assertGreater(max(map(abs,read("arp")[0])),100)
             self.assertLess(max(map(abs,read("end")[0])),12)
 

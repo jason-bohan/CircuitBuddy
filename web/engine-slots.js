@@ -14,8 +14,13 @@ const liveArpKinds=[synth,chord,fmSynth,organ,formant];
 export const validOrganPatch=p=>Array.isArray(p) && p.length===2 &&
   p.every((v,i)=>Number.isInteger(v) && v>=0 && v<=(i?127:3));
 const bassChannels=[8,9,10,11,12,15];
-export const validBassPatch=p=>Array.isArray(p) && p.length===4 &&
-  p.every((v,i)=>Number.isInteger(v) && v>=0 && v<=[127,127,1,3][i]);
+// Bass (engine 4, docs/BASS_ENGINE.md): cutoff, resonance, poly 0-1, arp 0-3, then env mod, decay, accent,
+// drive, wave and slide 0-127. A saved four-field patch (before the 303-class engine) is still valid: it
+// gets Classic Acid's six (firmware/bass.h bass_extra_default), as the FM-1 gives a four-field 72.
+const bassExtras=[80,52,96,24,0,64];
+export const validBassPatch=p=>Array.isArray(p) && (p.length===4 || p.length===10) &&
+  p.every((v,i)=>Number.isInteger(v) && v>=0 && v<=(i===2?1:i===3?3:127));
+export const fullBassPatch=p=>p.length===4?[...p,...bassExtras]:p.slice();
 // Chord (engine 5): quality 0-9, voicing 0-3, strum 0-3, tone 0-127 (firmware/chord.h).
 // FM (engine 6): ratio 0-7, depth, feedback, decay 0-127 (firmware/fm.h).
 export const validFMPatch=p=>Array.isArray(p) && p.length===4 &&
@@ -31,7 +36,7 @@ const wtsCC=[22,93,74];
 // Stored automation IDs in patch-field order. Formant 24 addresses wire CC22
 // without reinterpreting an older WTS Scan point when a lane changes engines.
 const patchControls={
-  [bass]:[16,17,null,null], [chord]:[null,null,null,18], [fmSynth]:[null,19,20,23],
+  [bass]:[16,17,null,null,null,null,null,null,null,null], [chord]:[null,null,null,18], [fmSynth]:[null,19,20,23],
   [organ]:[null,22], [formant]:[21,24]
 };
 const patchCommand={[bass]:72,[chord]:96,[fmSynth]:92,[organ]:98};
@@ -264,9 +269,10 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       return {type,take,patch:settings};
     }
     if(type===bass){
-      const settings=validBassPatch(patch)?patch.slice():[62,38,0,0];
-      fm.send([...header,72,index,...settings,247]);
-      return {type,take,patch:settings,current:settings.slice()};
+      // A saved patch stays as saved (four fields until an extra is edited); the FM-1 and `current` get all ten.
+      const settings=validBassPatch(patch)?patch.slice():fullBassPatch([62,38,0,0]),current=fullBassPatch(settings);
+      fm.send([...header,72,index,...current,247]);
+      return {type,take,patch:settings,current};
     }
     if(type===organ){
       const settings=validOrganPatch(patch)?patch.slice():[1,0];
@@ -578,8 +584,11 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       }
       return true;
     }
-    if(d[0]===240 && d.length===11 && header.every((b,i)=>b===d[i]) && d[4]===73 && d[5]===selected && s?.type===bass){
-      const patch=Array.from(d.slice(6,10));if(validBassPatch(patch))editPatch(s,patch);return true;
+    if(d[0]===240 && (d.length===11 || d.length===17) && header.every((b,i)=>b===d[i]) && d[4]===73 && d[5]===selected && s?.type===bass){
+      // 17 bytes: all ten fields. 11: an FM-1 from before the 303-class engine; the extras stay as they sound.
+      const fields=Array.from(d.slice(6,d.length-1)),patch=fields.length===4?[...fields,...s.current.slice(4)]:fields;
+      if(validBassPatch(patch)){if(s.patch?.length!==10)s.patch=fullBassPatch(validBassPatch(s.patch)?s.patch:s.current);editPatch(s,patch);}
+      return true;
     }
     if(d.length===9 && header.every((b,i)=>b===d[i]) && d[4]===97 && d[5]===selected && d[8]===247 && s?.type===organ){
       const patch=Array.from(d.slice(6,8));if(validOrganPatch(patch))editPatch(s,patch);

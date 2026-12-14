@@ -343,7 +343,7 @@ static int pl_controls(struct logical_view *pl,unsigned port,unsigned editor,uns
     /* The synth engines' settings, so a viewer can draw the wavetable or filter itself:
        Scan, chorus mode, tone, then Bass cutoff, resonance, Poly, arp (0 when no Bass slot), then Chord. */
     if(synth || cb_page==CB_FX){
-        struct bass_patch b={0,0,0,0};
+        struct bass_patch b={0};
         if(bass_slot<BASS_SLOTS)b=bass_lane[bass_slot].patch;
         /* Bytes 7-10 (appended; 7-byte readers ignore them): Chord quality, voicing, strum, held root (0: none). */
         struct chord_patch c=chord_lane[chord_slot<CHORD_SLOTS?chord_slot:6].patch;

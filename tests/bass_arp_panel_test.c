@@ -13,7 +13,7 @@ void lcd_fill(int,int,int,int,uint16_t);
 #include "app.c"
 
 static uint16_t lcd[240][240];
-static uint8_t outgoing[16];
+static uint8_t outgoing[32];
 static unsigned packets, bytes;
 void lcd_sync(void){}
 
@@ -62,7 +62,7 @@ int main(void){
     assert(lcd[74][102]==swap16(P_SKY) && lcd[74][210]!=swap16(P_SKY));
 
     assert(cb_arp_adjust(&panel,focus,1));
-    const uint8_t expected[]={240,125,67,66,73,3,96,38,1,1,247};
+    const uint8_t expected[]={240,125,67,66,73,3,96,38,1,1,0,0,0,0,0,0,247};
     assert(packets==1 && bytes==sizeof expected && !memcmp(outgoing,expected,bytes));
     assert(bass_lane[other].patch.arp==3 && bass_clock_steps==37);
     cb_draw_arp_overlay(&panel);
