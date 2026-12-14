@@ -26,6 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
+| Start the Bass arpeggiator on the downbeat (product 3) | 🚧 Codex (2026-12-14 12:27), codex/bass-arp-downbeat. `firmware/bass.h` MIDI Start/Clock phase and `tests/test_bass_engine.py` host audio. Separate from the Bass patch archive claim. |
 | Formant lane on the Song rack | 🚧 Codex (2026-12-14 12:25), codex/formant-song-rack. `ios/CircuitBuddyDisplay/LogicalScene.c` (Song rack), `web/second-screen.js` (engine names), `tests/test_iphone_scene.py`, `tests/second-screen-redraw.mjs`, `docs/SECOND_SCREEN.md` (RACK). Pacdot's iOS beta/Android CI work uses separate files. |
 | Edit Rings chords and individual gates during playback | 🚧 Codex + two local subagents (2026-12-14), codex/rings-roll-edits. web/rings-panel.js, rings.html, rings.css, rings-edits.js, rings-voice.js, tests/rings-edits.mjs, Rings voice and browser edit tests, docs/RINGS_REHEARSAL.md. |
 | Record and recall Rings chords over Buddy Backbeat | ✅ Codex (2026-12-14). The Rings emulator records polyphonic sixteenth-note overdubs, displays individual gates and saves its lane with the kit and Organ on the simulated card. Chromium replayed two recorded triads after cold reload. |
