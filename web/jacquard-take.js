@@ -38,7 +38,7 @@ export class JacquardTake {
   }
   arm(waitInput=false){
     // A new pass supersedes a queued undo; it must never land on the pass that follows.
-    if(this.#undoQueued){const done=this.#undoQueued;this.#undoQueued=undefined;done(false);}
+    this.cancelUndo("changed");
     this.state=waitInput?"input":"armed";this.held.clear();this.onChange();
   }
   start(firstInput=false){
@@ -207,6 +207,10 @@ export class JacquardTake {
     this.#undoQueued=done;return "queued";
   }
   get undoQueued(){return !!this.#undoQueued;}
+  // done(false,reason): "changed" when a new pass supersedes it, or the caller's reason (e.g. "dropped").
+  cancelUndo(reason="dropped"){
+    const done=this.#undoQueued;this.#undoQueued=undefined;done?.(false,reason);
+  }
   #landUndo(){
     const done=this.#undoQueued;this.#undoQueued=undefined;
     done(this.state==="idle" && this.#restore());
