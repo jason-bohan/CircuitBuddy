@@ -179,6 +179,7 @@ static void cb_live_roll(const uint8_t *p,unsigned n);
 /* A request token guards selection changes. Each packet also has a monotonic sequence and ACK. */
 static void phone_subscribe_usb(void);
 #include "formant-state.h"
+#include "visualizer-state.h"
 int app_sysex(const uint8_t *p,uint32_t n){
     /* The device SDK assembles computer USB SysEx before it calls the app. */
     if(n==4 && p[0]==125 && p[1]==70 && p[2]==83 && p[3]==2){phone_subscribe_usb();return 1;}
@@ -625,6 +626,7 @@ static void cb_update_panel_leds(void){
     case CB_OVERVIEW:case CB_DRUM:case CB_RESAMPLE: modes|=1u<<B_EDIT;break;
     default: modes|=1u<<B_HOME;break;
     }
+    if(visualizer_open && !mixer_open)modes|=1u<<B_LFO;
     if(cb_bass_view(cb_page) && bass_lane[bass_slot].patch.arp)modes|=1u<<B_ARP;
     enum cb_panel_record record=CB_REC_OFF;
     if(cb_record || (cb_page==CB_ROLL && cb_live_state==3 && cb_led_transport))record=CB_REC_ACTIVE;
@@ -641,6 +643,7 @@ static void cb_input(void){
     int sel=plat_enc(EN_SELECT), k2=plat_enc(EN_K2),k1=plat_enc(EN_K1);
     mixer_glo_input(buttons,push);
     if(mixer_open){mixer_adjust(sel,k1,k2);sel=k1=k2=0;}
+    else if(visualizer_open)sel=k1=k2=0;   /* the page underneath keeps its values */
     if(cb_page==CB_FORMANT){formant_control(0,sel);formant_control(1,k1);formant_control(2,k2);}
     touch_poll();uint32_t keys=touch_keys();
     for(unsigned k=0;k<27;k++)if(keys&(1u<<k))cb_velocity[k]=touch_vel(k);
@@ -701,6 +704,7 @@ static void cb_input(void){
     if(!(buttons&pair))transport_used=0;
     transport_scope=scope?(buttons&pair):0;
     if(mixer_open)return;
+    if(visualizer_input(push)){buttons=0;push&=(1u<<B_OCTUP)|(1u<<B_OCTDN);}
     static unsigned host_press,host_switched;
     static uint32_t host_since;
     if(buttons==(1u<<B_ENV)){
@@ -805,7 +809,7 @@ static void cb_input(void){
         if(phone_request(packet,plat_midi_in_from()))continue;
         unsigned status=(packet>>8)&255,note=(packet>>16)&127,velocity=(packet>>24)&127;
         if(status==0xbc && note==123){bass_release(2);chord_release(2);fm_release(2);organ_silence(2);continue;}
-        if(status>=248){cb_led_realtime(status);bass_clock(status);continue;}
+        if(status>=248){cb_led_realtime(status);bass_clock(status);visualizer_clock(status,cb_led_transport);continue;}
         if(((status&15)>=8 && (status&15)<=12) || (status&15)==15){
             if(((status&240)==144 || (status&240)==128) && note>=29 && note<=103){
                 unsigned slot=(status&15)==15?5:(status&15)-8;
@@ -1524,6 +1528,7 @@ static unsigned panel_full_clears;
 #endif
 #include "formant-panel.h"
 #include "master-mixer-panel.h"
+#include "visualizer-panel.h"
 static void cb_draw(void){
     /* Each band paints its own background. Erase the whole LCD only when
      * the bands move or disappear, or the platform invalidates the display. */
@@ -1594,6 +1599,12 @@ void app_frame(void){
         phone_step();
         return;
     }
+    if(visualizer_open){
+        panel_visualizer();
+        cb_dirty=0;cb_scan_dirty=0;cb_roll_dirty=0;cb_kit_dirty=0;
+        phone_step();
+        return;
+    }
     if(cb_dirty || old_record!=cb_record){old_record=cb_record;cb_dirty=0;cb_draw();
         if(phone_notice_until)cb_line(218,cb_notice,C_WHITE);
     }
@@ -1649,7 +1660,7 @@ int app_expect(const char *what,int *got){
     else if(!strcmp(what,"fm_feedback"))*got=fm_lane[fm_slot].patch.feedback;
     else if(!strcmp(what,"fm_voices"))*got=(int)fm_active_count;
     else if(!strcmp(what,"cb_take_count"))*got=cb_take_count;
-    else return 0;
+    else if(!visualizer_expect(what,got))return 0;
     return 1;
 }
 #endif
