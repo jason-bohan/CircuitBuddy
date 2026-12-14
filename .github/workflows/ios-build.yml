@@ -1,0 +1,77 @@
+name: iOS unsigned build
+
+on:
+  pull_request:
+    branches: [main]
+    paths: ['ios/**', 'platform/fm1-base', '.gitmodules', '.github/workflows/ios-build.yml']
+  push:
+    branches: [main]
+    paths: ['ios/**', 'platform/fm1-base', '.gitmodules', '.github/workflows/ios-build.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-unsigned-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  iphoneos:
+    name: Unsigned iPhone device build
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+          persist-credentials: false
+
+      - name: Check Xcode and iPhoneOS SDK
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          sdk="$(xcrun --sdk iphoneos --show-sdk-version)"
+          echo "iPhoneOS SDK: $sdk"
+          xcode="$(xcodebuild -version | awk 'NR==1 {print $2}')"
+          test "${xcode%%.*}" -ge 26
+          test "${sdk%%.*}" -ge 26
+
+      - name: Build Release for iPhone without signing
+        run: |
+          set -euo pipefail
+          xcodebuild -project ios/CircuitBuddyDisplay.xcodeproj \
+            -target CircuitBuddyDisplay -configuration Release -sdk iphoneos \
+            CONFIGURATION_BUILD_DIR="$RUNNER_TEMP/circuitbuddy-ios" \
+            CODE_SIGNING_ALLOWED=NO build
+
+      - name: Verify device executable and app resources
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/circuitbuddy-ios/CircuitBuddyDisplay.app"
+          test -s "$app/CircuitBuddyDisplay"
+          test -x "$app/CircuitBuddyDisplay"
+          xcrun lipo -archs "$app/CircuitBuddyDisplay" | grep -Eq '(^|[[:space:]])arm64([[:space:]]|$)'
+          xcrun vtool -show-build "$app/CircuitBuddyDisplay" | grep -E 'platform[[:space:]]+IOS[[:space:]]*$'
+          /usr/bin/plutil -lint "$app/Info.plist"
+          python3 - "$app" <<'PY'
+          import plistlib, sys
+          from pathlib import Path
+
+          app = Path(sys.argv[1])
+          with (app / "Info.plist").open("rb") as file:
+              built = plistlib.load(file)
+          with Path("ios/CircuitBuddyDisplay/Info.plist").open("rb") as file:
+              source = plistlib.load(file)
+
+          assert built["CFBundleIdentifier"] == "org.circuitbuddy.display"
+          assert built["CFBundleExecutable"] == "CircuitBuddyDisplay"
+          assert built["CFBundleSupportedPlatforms"] == ["iPhoneOS"]
+          for key in ("CFBundleShortVersionString", "CFBundleVersion", "NSBluetoothAlwaysUsageDescription", "UIAppFonts"):
+              assert built[key] and built[key] == source[key], key
+          font = "BarlowSemiCondensed-SemiBold.ttf"
+          assert font in built["UIAppFonts"]
+          for name in (font, "Barlow-OFL.txt"):
+              assert (app / name).stat().st_size > 0, name
+          print(f"Verified unsigned bundle {built['CFBundleShortVersionString']} ({built['CFBundleVersion']}).")
+          PY
