@@ -80,7 +80,7 @@ export function drawDisplay(svg,state,menu){
   label(8,13,section,11,accent);label(14+section.length*6.2,13,"·  "+page,11,ink);
   if(menu)label(232,13,(state.menuIndex+1)+" / "+menu.items.length,11,ink,"end");
   // Title y 21-45.
-  label(8,40,state.organRoll?"Organ piano roll":name,23,ink);
+  label(8,40,state.ringsRoll?"Rings piano roll":state.organRoll?"Organ piano roll":name,23,ink);
   // Stage y 50-151: each page's picture, drawn in its original coordinates and fitted here.
   rect(8,50,224,102,4,"none","#0a1117");
   const art=element(svg,"g",{transform:"translate(120 50) scale(.81) translate(-120 -62)"});
@@ -138,6 +138,11 @@ export function drawDisplay(svg,state,menu){
       path("M139 117 Q152 126 139 135 M150 108 Q173 126 150 144 M162 99 Q194 126 162 153",green);break;
     case "Knit":
       for(let i=0;i<4;i++){const y=166-i*12,x=24+i*5;path(`M${x} ${y} l43 -45 v45 l43 -45 v45 l43 -45 v45 h18`,i===1?accent:i===2?blue:ink);}break;
+    case "Rings":{
+      const inset=element(art,"svg",{x:0,y:66,width:240,height:112});
+      drawOrganNotes(inset,state.ringsRoll??{length:16,notes:[]},true)(state.ringsCursor??-1);
+      break;
+    }
     case "Organ":{
       if(state.organRoll){
         const inset=element(art,"svg",{x:0,y:66,width:240,height:112});
@@ -256,6 +261,10 @@ export function drawDisplay(svg,state,menu){
     knob(0,"K1 Mode",ch.mode*42,["I","II","I+II"][ch.mode],accent);
     knob(1,"K2 Tone",ch.tone,ch.tone,accent);
     keycaps([["HOME","WTS"],["SEL",ch.on?"Insert on":"Insert off",ch.on?accent:undefined]]);
+  }else if(name==="Rings"){
+    knob(0,"Sound",null,"Str pluck",blue);
+    knob(1,"Loop",null,"16 steps",green);
+    keycaps([["REC","Overdub"],["PLAY","Transport"]]);
   }else if(name==="Organ"){
     const patch=state.organ??defaultOrgan;
     knob(0,"K1 Stops",patch.stops*127/3,registrations[patch.stops],blue);

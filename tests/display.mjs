@@ -102,11 +102,18 @@ checkCommon("WTS",wts);
 checkHeader("WTS",wts,"ENGINE","·  FM-1");
 const wtsTexts=textsOf(wts);
 assert.ok(wtsTexts.includes("WTS"),"WTS: the title shows the engine");
-assert.ok(wtsTexts.includes("1 / 4"),"WTS: the menu position is shown");
+assert.ok(wtsTexts.includes("1 / 5"),"WTS: the menu position is shown");
 assert.ok(wtsTexts.includes("K2 Scan"),"WTS: K2 Scan is labelled");
 const scanValue=nodesOf(wts,"text").find(node=>node.textContent==="48");
 assert.ok(scanValue,"WTS: the Scan value reads 48");
 assert.equal(attr(scanValue,"font-size"),"21","WTS: the Scan value is drawn at the readout size");
+
+const rings=render({page:"engines",menuIndex:4,ringsCursor:2,
+  ringsRoll:{length:16,notes:[{step:2,pitch:65,gate:3}]}},menus.engines);
+checkCommon("Rings",rings);
+assert.ok(textsOf(rings).includes("Rings piano roll"));
+assert.ok(textsOf(rings).includes("5 / 5"));
+assert.ok(nodesOf(rings,"rect").some(n=>attr(n,"data-pitch")==="65" && attr(n,"data-gate")==="3"));
 
 // --- Inserts menu, Juno chorus -------------------------------------------
 const chorusState={page:"inserts",menuIndex:1,chorus:{mode:2,tone:70,on:true}};

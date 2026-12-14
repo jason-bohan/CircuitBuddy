@@ -10,3 +10,16 @@
 #organRoll .rotor-steps button.point {background:#214b48;color:#a7f3d7;font-weight:700}
 #organRoll .rotor-steps button[aria-pressed=true] {outline:2px solid #91edd1;outline-offset:-3px}
 #organRoll output {display:block;margin-top:8px;color:#b5c9d5;font-size:14px}
+
+.roll-picker,.roll-edits{display:flex;gap:.45rem;align-items:center;flex-wrap:wrap}
+.roll-picker [aria-pressed=true]{border-color:#8ce5cc;color:#a9f6dc}
+#ringsRoll{background:#101e20;color:#e4eff6;border:1px solid #354e52;border-radius:10px;padding:16px;margin:16px 0}
+#ringsRoll[hidden]{display:none}
+#ringsRoll header{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
+#ringsRoll h2{font-size:18px;margin:0}
+#ringsRoll .roll-scroll{overflow:auto;max-height:64vh}
+#ringsRoll svg{width:100%;display:block}
+#ringsRoll .roll-edits{margin:10px 0}
+#ringsRoll [data-pitch]{cursor:pointer}
+#ringsRoll [aria-pressed=true],#ringsRoll [data-pitch]:focus-visible{fill:#c5ffdf;stroke:#fff;stroke-width:2}
+#ringsRoll output{color:#b5c9d5}

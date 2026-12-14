@@ -1,7 +1,14 @@
 # Rings, two plucks on track 8
 
-In the browser emulator, choose **Play Rings over Buddy Backbeat** from the
-Pattern lab. Start **Play Backbeat**, tap **A** and then **T** at the default
+In the [main emulator](http://127.0.0.1:8734/?pattern=buddy-backbeat&engine=organ&view=rings&take=rotor&duet=1&card=sim),
+press **Play** once. **Rings roll** and **Organ roll** choose which part you see and play
+from the virtual FM-1 keys. Both sequences and the drums keep their place while you switch.
+The emulator opens the saved card project when present. On an empty card this link offers
+an unsaved two-part practice arrangement. **Save project** stores both parts together.
+Use **Load card project** to hear them again.
+
+In the [standalone Rings emulator](http://127.0.0.1:8734/rings.html),
+start **Play Backbeat**, tap **A** and then **T** at the default
 octave, and listen for C4 ringing under F♯4. You can play four voices from
 the screen, computer keyboard, or a MIDI input selected with **Connect MIDI keys**.
 The page uses the Str pluck recordings described below and the lab's drum

@@ -128,3 +128,15 @@ test("a sequenced gate damps only its own string while a live pluck rings", asyn
   assert(long.stopped > short.stopped + 0.29);
   assert.equal(live.stopped, undefined);
 });
+
+test("lookahead attacks and gates use the shared audio clock and stop cancels future notes", async t => {
+  t.mock.method(globalThis, "fetch", sample);
+  const ctx = context(), keys = await loadRings(ctx, node());
+  keys.noteOn("roll", 62, 90, 1.04);
+  keys.endGate("roll", 1.64);
+  assert.equal(ctx.sources[0].started, 1.04);
+  assert.deepEqual(ctx.sources[0].to.gain.ramp, [0, 1.64 + 0.005]);
+  keys.noteOn("pending", 66, 90, 1.72);
+  keys.panic();
+  assert(ctx.sources.every(s => s.stopped === ctx.currentTime));
+});

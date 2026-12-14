@@ -52,8 +52,12 @@ def valid_rings(lane):
         return False
 
 
+def valid_revision(value):
+    return type(value) is int and value >= 0
+
+
 def valid_rings_edit(edit):
-    return (isinstance(edit, dict) and type(edit.get("revision")) is int and edit["revision"] >= 0
+    return (isinstance(edit, dict) and valid_revision(edit.get("revision"))
             and valid_rings(edit.get("rings")) and isinstance(edit.get("hits"), list)
             and len(edit["hits"]) <= 32 and all(isinstance(h, list) and len(h) == 3
                 and integer(h[0], 0, 1) and integer(h[1], 0, 15) and type(h[2]) is bool
@@ -139,26 +143,42 @@ class Handler(SimpleHTTPRequestHandler):
             if self.headers.get_content_type() != "application/json" or not 0 < size <= 1048576:
                 raise ValueError("Expected a project snapshot under 1 MiB")
             snapshot = json.loads(self.rfile.read(size))
-            valid = valid_rings_edit if self.path == RINGS_API else valid_snapshot
-            if not valid(snapshot):
+            expected_revision = None
+            if self.path == RINGS_API:
+                if not valid_rings_edit(snapshot):
+                    raise ValueError("Invalid Rings edit")
+                expected_revision = snapshot["revision"]
+            elif isinstance(snapshot, dict) and "pattern" in snapshot and "version" not in snapshot:
+                expected_revision = snapshot.get("revision")
+                snapshot = snapshot["pattern"]
+                if not valid_revision(expected_revision):
+                    raise ValueError("Expected a nonnegative project revision")
+                if not valid_snapshot(snapshot):
+                    raise ValueError("Incomplete Buddy Backbeat snapshot")
+                if snapshot.get("rings") is not None and not valid_rings(snapshot["rings"]):
+                    raise ValueError("Invalid Rings lane")
+            elif valid_snapshot(snapshot):
+                # Legacy clients own the kit and Organ. Ignore even a stale Rings copy.
+                snapshot.pop("rings", None)
+            else:
                 raise ValueError("Incomplete Buddy Backbeat snapshot")
         except (ValueError, RecursionError) as exc:
             return self.reply(400, dict(error=str(exc)))
         try:
             with self.server.card_lock:
                 current, revision, _ = current_backbeat(self.server.song_dir)
+                if expected_revision is not None and revision != expected_revision:
+                    return self.reply(409, dict(error="The saved project changed. Reload it before saving."))
                 if self.path == RINGS_API:
-                    if revision != snapshot["revision"]:
-                        return self.reply(409, dict(error="The saved project changed. Reload it before saving."))
                     current["rings"] = snapshot["rings"]
                     for row, step, on in snapshot["hits"]:
                         current["steps"][64*row+step]["on"] = on
                     snapshot = current
-                else:
-                    # The main lab owns its kit and Organ, and never edits the Rings lane.
+                elif "rings" not in snapshot and "rings" in current:
+                    snapshot["rings"] = current["rings"]
+                elif snapshot.get("rings") is None:
+                    # Explicit null clears the optional lane in a revision-checked save.
                     snapshot.pop("rings", None)
-                    if "rings" in current:
-                        snapshot["rings"] = current["rings"]
                 revision = project_store.save(self.server.song_dir, snapshot, IDENTITY)
         except (OSError, project_store.ProjectError) as exc:
             return self.reply(503, dict(error=f"Card save failed: {exc}"))

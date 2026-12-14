@@ -48,17 +48,17 @@ export async function loadRings(ctx, destination) {
   }
 
   // A sequenced gate damps its string. Live keys keep the natural pluck release.
-  function endGate(id) {
+  function endGate(id, when = ctx.currentTime) {
     for (const voice of voices) {
-      if (voice.id === id) steal(voice, ctx.currentTime);
+      if (voice.id === id) steal(voice, Math.max(ctx.currentTime, when));
     }
   }
 
-  function noteOn(id, pitch, velocity = 100) {
+  function noteOn(id, pitch, velocity = 100, when = ctx.currentTime) {
     if (!Number.isFinite(velocity) || !Number.isFinite(pitch) || pitch < 0 || pitch > 127) return;
     if (velocity <= 0) return noteOff(id);
 
-    const now = ctx.currentTime;
+    const now = Math.max(ctx.currentTime, when);
     const active = [...voices];
     let victim = active.find(voice => voice.held && voice.id === id);
     if (!victim && active.length === polyphony) {
