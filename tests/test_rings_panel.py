@@ -85,3 +85,66 @@ class RingsPanel(unittest.TestCase):
             page.locator("#stop").click()
             self.assertEqual(errors,[])
             browser.close()
+
+    def test_record_two_chords_and_reload_in_a_fresh_page(self):
+        from playwright.sync_api import sync_playwright
+        from test_song_simulator import running
+        with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:
+            with pw.chromium.launch(channel=os.getenv("CB_BROWSER_CHANNEL") or None,
+                                    args=["--mute-audio"]) as browser:
+                page = browser.new_page()
+                errors = []
+                page.on("pageerror", lambda exc: errors.append(str(exc)))
+                page.goto(url + "/rings.html")
+                page.locator("#record").click()
+                page.locator("#play").click()
+                page.wait_for_function("document.querySelector('#status').textContent.includes('looping')")
+                # Schedule the two triads in one browser task per attack so the
+                # test exercises the same simultaneous keys a musician plays.
+                page.evaluate("""async () => {
+                    const step = number => new Promise((resolve,reject) => {
+                        const started=performance.now();
+                        function frame(){
+                            if(document.querySelector(`[aria-label="Kick step ${number}"]`).classList.contains("cursor"))resolve();
+                            else if(performance.now()-started>6000)reject(Error("Playhead did not reach "+number));
+                            else requestAnimationFrame(frame);
+                        }
+                        frame();
+                    });
+                    const keys=(type, codes)=>codes.forEach(code=>window.dispatchEvent(
+                        new KeyboardEvent(type,{code:"Key"+code})));
+                    await step(2); keys("keydown",["A","D","G"]);
+                    await step(3); keys("keyup",["A"]);
+                    await step(6); keys("keyup",["D","G"]);
+                    await step(9); keys("keydown",["S","F","H"]);
+                    await step(12); keys("keyup",["S","F","H"]);
+                }""")
+                page.locator("#record").click()
+                notes = page.locator("#roll rect[data-pitch]")
+                read = "ns=>ns.map(n=>[+n.dataset.pitch,+n.dataset.start,+n.dataset.gate]).sort((a,b)=>a[0]-b[0])"
+                original = notes.evaluate_all(read)
+                self.assertEqual([n[0] for n in original], [60,62,64,65,67,69])
+                self.assertEqual(original[0][1], original[2][1])
+                self.assertEqual(original[0][1], original[4][1])
+                self.assertLess(original[0][2], original[2][2])
+                self.assertNotEqual(original[0][1], original[1][1])
+                page.locator("#saveProject").click()
+                page.wait_for_function("document.querySelector('#projectMessage').textContent.startsWith('Saved')")
+                page.close()
+                page = browser.new_page()
+                page.on("pageerror", lambda exc: errors.append(str(exc)))
+                page.goto(url + "/rings.html")
+                page.locator("#loadProject").click()
+                page.wait_for_function("document.querySelector('#projectMessage').textContent.startsWith('Loaded')")
+                self.assertEqual(page.locator("#roll rect[data-pitch]").evaluate_all(read), original)
+                page.evaluate("""() => {
+                    window.plucks=0;
+                    const start=AudioBufferSourceNode.prototype.start;
+                    AudioBufferSourceNode.prototype.start=function(...args){
+                        if(this.buffer?.duration>2 && this.buffer.duration<2.2)plucks++;
+                        return start.apply(this,args);
+                    };
+                }""")
+                page.locator("#play").click()
+                page.wait_for_function("window.plucks>=12", timeout=8500)
+                self.assertEqual(errors, [])

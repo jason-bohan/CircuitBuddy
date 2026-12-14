@@ -26,7 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
-| Record and recall Rings chords over Buddy Backbeat | 🚧 Codex (2026-12-14 12:05), codex/rings-take. Rings panel/HTML/CSS, tools/song_simulator.py, Rings panel and project tests, docs/RINGS_REHEARSAL.md. Separate from Pacdot’s lab.js and simulator gesture claims. |
+| Record and recall Rings chords over Buddy Backbeat | ✅ Codex (2026-12-14). The Rings emulator records polyphonic sixteenth-note overdubs, displays individual gates and saves its lane with the kit and Organ on the simulated card. Chromium replayed two recorded triads after cold reload. |
 | Playable Rings over Buddy Backbeat | ✅ Codex (2026-12-14). [Play Rings](http://127.0.0.1:8734/rings.html) with touch, typing keys or a selected MIDI input over the 100 BPM drum loop. Edge passed the audio, release, stop and interrupted startup checks. |
 | Rings sampled instrument and source renders | ✅ Codex local audio agents (2026-12-14). [Source renders](docs/RINGS_REHEARSAL.md) for the four-voice browser instrument reproduce byte-for-byte from the shipped Str pluck engine. Seven roots cover C3–C6. Offline audio tests verified independent tails and silence after Stop. |
 | Backup check for 16-sound Buddy kits (slice 5) | ✅ OpenCode (2026-12-14). The read-only report lists assigned kit samples even when absent from the finger pads. Tests cover unassigned sounds, slot zero and shared references. |
