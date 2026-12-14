@@ -10,6 +10,7 @@ import {setupHardwareMidi} from "./hardware-midi.js";
 import {AudioRig} from "./audio.js";
 import {drawDisplay,sectionColors} from "./display.js";
 import {menus} from "./menus.js";
+import {rhythmEngineChoices} from "./arrhythmia-engine-choices.js";
 import {createArp,arpModes} from "./fm1-arp.js";
 const $=id=>document.getElementById(id),clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
 const names=["Kick","Snare","Hat","Perc","Bass","Clap","Tom","Ride"];
@@ -261,6 +262,42 @@ function updateOrgan({speed,...patch}){
  organ={...organ,...patch};rig.setOrgan({...organ,speed:heardSpeed??organ.speed});dirty();render();
 }
 let displayedMenu="";
+const rhythmPicker=el("section",$("menuInspector"),"rhythm-engine-choices");
+$("menuDetail").after(rhythmPicker);
+rhythmPicker.setAttribute("aria-label","Rhythm engine availability rehearsal");
+const rhythmPickerTitle=el("h3",rhythmPicker,"","Rhythm · Arrhythmia");
+const rhythmPickerRows=el("div",rhythmPicker,"gearline");
+const rhythmPickerStatus=el("p",rhythmPicker,"hint");
+rhythmPickerStatus.id="rhythmEngineAvailability";
+const rhythmFixture=query.get("rhythm-engine");
+const rhythmAssigned=Number(query.get("rhythm-assigned-track"));
+for(const {id,label} of rhythmEngineChoices().rows){
+ const row=el("button",rhythmPickerRows,"",label);
+ row.type="button";row.dataset.engine=id;
+ row.setAttribute("aria-describedby",rhythmPickerStatus.id);
+ row.onclick=()=>rhythmPickerStatus.focus();
+}
+rhythmPickerStatus.tabIndex=-1;
+function paintRhythmPicker(){
+ const show=editPage==="engines";
+ rhythmPicker.hidden=!show;
+ if(!show)return;
+ const {message,rows,selectedTrack}=rhythmEngineChoices({
+   loaded:rhythmFixture,assignedTrack:rhythmAssigned,selectedTrack:tr+1,
+ });
+ const title="Rhythm · Arrhythmia · Buddy Track "+selectedTrack;
+ if(rhythmPickerTitle.textContent!==title)rhythmPickerTitle.textContent=title;
+ const detail=(rhythmFixture?"Simulated pack. ":"Browser preview; no live connection. ")+message;
+ if(rhythmPickerStatus.textContent!==detail)rhythmPickerStatus.textContent=detail;
+ rows.forEach(({label,available},i)=>{
+   const row=rhythmPickerRows.children[i];
+   row.disabled=!available;
+   row.style.opacity=available?"":"0.55";
+   row.classList.toggle("active",available);
+   const caption=(available?"● ":"")+label;
+   if(row.textContent!==caption)row.textContent=caption;
+ });
+}
 for(const page of Object.keys(menus))$(page).style.setProperty("--section-accent",sectionColors[page].accent);
 $("stepPage").style.setProperty("--section-accent",sectionColors.step.accent);
 function openPage(name){editPage=name;render();}
@@ -274,6 +311,7 @@ function chooseMenu(index){
  render();
 }
 function showMenu(){
+ paintRhythmPicker();
  const menu=menus[editPage];
  const special=["arp","trackfx","envelope"].includes(editPage);
  for(const key of Object.keys(menus))$(key).setAttribute("aria-pressed",editPage===key);
