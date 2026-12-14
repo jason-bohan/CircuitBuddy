@@ -5,7 +5,7 @@ import {saveRhythmTake,fetchRhythmSample,rhythmDirectory} from "./rhythm-sample.
 
 // A private RIFF chunk travels with an ordinary mono WAV in an explicitly chosen
 // empty sample slot. The Rhythm's file service verifies the whole archive.
-function phraseWave(phrase){
+export function phraseWave(phrase){
   const body=new TextEncoder().encode(JSON.stringify(phrase));
   const wav=new Uint8Array(54+body.length+(body.length&1)),v=new DataView(wav.buffer);
   const tag=(at,s)=>wav.set(new TextEncoder().encode(s),at);
@@ -14,7 +14,7 @@ function phraseWave(phrase){
   v.setUint32(24,48000,true);v.setUint32(28,96000,true);v.setUint16(32,2,true);v.setUint16(34,16,true);
   tag(36,"data");v.setUint32(40,2,true);tag(46,"cbSQ");v.setUint32(50,body.length,true);wav.set(body,54);return wav;
 }
-function decodePhraseWave(wav){
+export function decodePhraseWave(wav){
   const v=new DataView(wav.buffer,wav.byteOffset,wav.byteLength);
   const tag=at=>String.fromCharCode(...wav.subarray(at,at+4));
   if(wav.length<54 || tag(0)!=="RIFF" || tag(8)!=="WAVE" || tag(46)!=="cbSQ" ||
