@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // The second screen in a browser: the FM-1's logical messages (docs/SECOND_SCREEN.md) drawn at the
 // screen's own resolution. Same views and palette as design/second-screen/ and the planned iPhone app.
-import {createState, receive, LOGICAL_REQUEST, CURSOR_NONE} from "./logical-state.js";
+import {createState, receive, LOGICAL_REQUEST, CURSOR_NONE, MSG} from "./logical-state.js";
 import {shapes} from "./vendor/loom-shapes.js";
 
 const W = 844, H = 390, MAX = 16383;
@@ -17,6 +17,35 @@ const canvas = document.getElementById("screen");
 let g = canvas.getContext("2d");
 const $ = id => document.getElementById(id);
 let live = createState(), state = live, songView = false, follow = true;
+let loadStats = null, loadPort = null;
+
+function paintLoadStats(connected = true) {
+  const output = $("loadStats"), reset = $("loadReset");
+  output.hidden = reset.hidden = !connected;
+  reset.disabled = !loadStats;
+  if (!loadStats) { output.textContent = connected ? "Waiting for FM-1 load" : ""; return; }
+  const {current, peak, last, baseline} = loadStats;
+  const dropouts = last === MAX ? "Dropout counter at limit" : `Dropouts +${last - baseline}`;
+  output.textContent = `FM-1 load ${current}% · Max reported ${peak === null ? "—" : peak+"%"} · ${dropouts}`;
+}
+
+function sampleLoad(current, count) {
+  if (!loadStats || count < loadStats.last) {
+    // The firmware counter starts over on reboot. Never subtract across boots.
+    loadStats = {current, peak: current, baseline: count, last: count};
+  } else {
+    loadStats.current = current;
+    loadStats.peak = Math.max(loadStats.peak ?? current, current);
+    loadStats.last = count;
+  }
+  paintLoadStats();
+}
+
+function isCompleteStatus(data) {
+  // Web MIDI delivers one complete message. Decode it first; replay files do
+  // not contribute to the live measurement.
+  return data?.[0] === 240 && data[4] === MSG.STATUS && data.at(-1) === 247;
+}
 
 // Switchable hooks (tests/second-screen-redraw.mjs, or ?timing in the address for console times):
 // cache turns the stable layers below on or off; onTime(what, ms) receives receipt, decode and draw times.
@@ -442,6 +471,12 @@ $("file").addEventListener("change", async e => {
   const bytes = new Uint8Array(await f.arrayBuffer()), n = timed("decode", () => receive(state, bytes));
   $("status").textContent = `${f.name}: ${n} messages`; redraw();
 });
+$("loadReset").addEventListener("click", () => {
+  if (!loadStats) return;
+  loadStats.baseline = loadStats.last;
+  loadStats.peak = null; // wait for the first sample in the new rehearsal
+  paintLoadStats();
+});
 $("song").addEventListener("click", () => { songView = !songView; $("song").setAttribute("aria-pressed", songView); redraw(); });
 $("follow").addEventListener("click", () => { follow = !follow; state = follow ? live : structuredClone(state); redraw(); $("follow").setAttribute("aria-pressed", follow); });
 
@@ -452,11 +487,21 @@ $("connect").addEventListener("click", async () => {
     const input = named(access.inputs), output = named(access.outputs);
     if (!input || !output) { $("status").textContent = "No FM-1 MIDI port found"; return; }
     live = createState(); if (follow) state = live;
+    loadPort = input;
+    loadStats = null; paintLoadStats();
+    input.onstatechange = () => {
+      if (input !== loadPort || input.state !== "disconnected") return;
+      loadStats = null; paintLoadStats(false);
+    };
     input.onmidimessage = e => {
       if (hooks.timing) hooks.onTime("receipt", performance.now() - e.timeStamp);
-      if (timed("decode", () => receive(live, e.data)) && follow) redraw();
+      if (input !== loadPort) return;
+      const updated = timed("decode", () => receive(live, e.data));
+      if (updated && isCompleteStatus(e.data)) sampleLoad(live.cpu_pct, live.xruns);
+      if (updated && follow) redraw();
     };
-    const ask = () => output.send(LOGICAL_REQUEST);   // also the keep-alive: the FM-1 drops a viewer after 4.5 s
+    // Also the keep-alive: the FM-1 drops a viewer after 4.5 s.
+    const ask = () => { if (input === loadPort && output.state !== "disconnected") output.send(LOGICAL_REQUEST); };
     ask(); setInterval(ask, 2000);
     $("status").textContent = `Connected to ${output.name}`;
     $("connect").hidden = true;

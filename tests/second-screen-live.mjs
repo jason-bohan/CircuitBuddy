@@ -30,3 +30,32 @@ assert.deepEqual(positions.slice(0,4),[
   ["Buddy Backbeat",788,12,"right"],["TRACK 1",656,12,"right"]
 ]);
 send(50,0,0,0,127,1,2,3,4,5,6,7); // unknown colour index falls back to pad 1
+
+// Optional bench readout uses live STATUS only. Absent telemetry, zeros,
+// reboot/reset and the saturation boundary all have distinct meanings.
+const stats=document.getElementById("loadStats"), reset=document.getElementById("loadReset");
+assert.equal(stats.textContent,"FM-1 load 0% · Max reported 0% · Dropouts +0");
+send(21,82,2,0,0,0);
+send(21,46,5,0,0,0);
+assert.equal(stats.textContent,"FM-1 load 46% · Max reported 82% · Dropouts +3");
+reset.click();
+assert.equal(stats.textContent,"FM-1 load 46% · Max reported — · Dropouts +0");
+send(18,0,...Buffer.from("No new status"));
+assert.equal(stats.textContent,"FM-1 load 46% · Max reported — · Dropouts +0");
+send(21,51,6,0,0,0);
+assert.equal(stats.textContent,"FM-1 load 51% · Max reported 51% · Dropouts +1");
+send(21,17,0,0,0,0);
+assert.equal(stats.textContent,"FM-1 load 17% · Max reported 17% · Dropouts +0");
+send(21,78,127,127,0,0);
+assert.match(stats.textContent,/Dropout counter at limit/);
+reset.click();
+assert.match(stats.textContent,/Dropout counter at limit/);
+input.state="disconnected";input.onstatechange();
+assert.equal(stats.hidden,true);assert.equal(reset.disabled,true);
+input.state="connected";
+send(21,22,0,0,0,0);
+assert.equal(stats.hidden,false);
+assert.equal(stats.textContent,"FM-1 load 22% · Max reported 22% · Dropouts +0");
+const replay = Uint8Array.of(240,125,70,83,21,111,77,0,0,0,247);
+await nodes.get("file").change({target:{files:[{name:"bench.syx",arrayBuffer:async()=>replay.buffer}]}});
+assert.equal(stats.textContent,"FM-1 load 22% · Max reported 22% · Dropouts +0");
