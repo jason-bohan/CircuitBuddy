@@ -854,6 +854,7 @@ static void cb_input(void){
         }
     }
     if((cb_page==CB_ROLL || cb_page==CB_KIT) && k1)cb_gesture(k1>0?5:4);
+    if(cb_page==CB_KIT && k2)plat_midi_send(10u|(0xafu<<8)|(120u<<16)|((unsigned)cb_bound(64+k2,127)<<24),TO_USB); /* kit LP cutoff: base, or a held hit's lock */
     if((cb_page==CB_SYNTH || cb_page==CB_ROLL) && !cb_bass_view(cb_page) && !cb_chord_view(cb_page) && !cb_organ_view(cb_page) && k2){
         if(cb_page==CB_ROLL && cb_live_state && cb_detail_step<16){
             unsigned next=cb_bound((int)(cb_detail_scan?cb_detail_scan-1:cb_scan)+k2,127);

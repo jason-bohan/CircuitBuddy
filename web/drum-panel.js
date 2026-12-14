@@ -1,5 +1,5 @@
 import {engineSlots} from "./engine-slots.js";
-import {newKit,placePads} from "./drum-kit.js";
+import {newKit,placePads,soundTone} from "./drum-kit.js";
 import {names,demoSample} from "./drum-simulator.js";
 
 // Browser controls beside the existing bridge. The instrument uses its native kit panel.
@@ -11,7 +11,7 @@ export function mountDrumKit(linked){
   choices("kitSound",numbers(16,i=>"Sound "+(i+1)));
   choices("fingerNumber",numbers(8,i=>"Pad "+(i+1)));
   choices("kitAnchor",numbers(32,i=>"Row "+(1+(i>>3))+", column "+(1+i%8)));
-  let rack,rows,ctx,node,timer,sim,running=false,projectKey,linkedMode=false;
+  let rack,rows,ctx,node,timer,sim,running=false,projectKey,linkedMode=false,holding=false;
   const drafts=new Map(),file="CircuitBuddy.DrumSimulator.project.1";
   const message=text=>{el("kitFeedback").textContent=text;};
   function stop(){
@@ -35,6 +35,10 @@ export function mountDrumKit(linked){
     const hits=[phrase?.notes[step],...(phrase?.chords?.[step]||[])];
     el("kitToggle").setAttribute("aria-pressed",String(hits.some(n=>n?.pitch===48+sound)));
     el("kitToggle").textContent=hits.some(n=>n?.pitch===48+sound)?"Remove hit":"Add hit";
+    // Nothing held: the sliders show the sound's base. Held: that hit's lock, or the base it inherits.
+    const hit=holding?hits.find(n=>n?.pitch===48+sound):null,tone=soundTone(k,sound);
+    el("kitStart").value=hit?.start??tone[0];el("kitCutoff").value=hit?.cutoff??tone[1];
+    el("kitHold").setAttribute("aria-pressed",String(!!hit));el("kitClearLocks").disabled=!hit;
     k.pads.forEach((s,i)=>{
       const b=tiles[i],pos=k.positions[i];
       const name=rows.find(r=>r.id===k.sounds[s])?.name??"Empty";
@@ -63,7 +67,7 @@ export function mountDrumKit(linked){
   });
   el("fingerGrid").replaceChildren(...tiles);
   function open(next,files,isLinked){
-    rack=next;rows=files;linkedMode=isLinked;projectKey=bindingKey();
+    rack=next;rows=files;linkedMode=isLinked;projectKey=bindingKey();holding=false;
     choices("kitSample",[["","Empty"],...rows.map(r=>[r.id,r.name])]);
     el("kitTitle").textContent=isLinked?"Drum kit · followed project":"Drum kit · simulator";
     for(const id of ["kitLoop","kitSave","kitLoad"])el(id).hidden=isLinked;
@@ -96,7 +100,16 @@ export function mountDrumKit(linked){
     message("Assignments use the followed project draft. Archive it from the recording panel. Playback needs the polyphonic Rhythm endpoint.");
   });
   const change=(id,f)=>el(id).onchange=guarded(()=>{const k=edit();f(k);rack.setKit(k);draw();});
-  el("kitSound").onchange=el("fingerNumber").onchange=el("kitStep").onchange=guarded(draw);
+  const release=()=>{holding=false;rack?.holdKitHit(null);};
+  el("kitSound").onchange=el("fingerNumber").onchange=el("kitStep").onchange=guarded(()=>{release();rack.selectKitSound(+el("kitSound").value);draw();});
+  el("kitHold").onclick=guarded(()=>{
+    if(holding)release();
+    else if(!(holding=rack.holdKitHit(+el("kitStep").value,+el("kitSound").value)))message("Add a hit on this step first");
+    draw();
+  });
+  for(const [id,name] of [["kitStart","start"],["kitCutoff","cutoff"]])
+    el(id).oninput=guarded(()=>{edit();rack.selectKitSound(+el("kitSound").value);rack.kitControl(name,+el(id).value);draw();});
+  el("kitClearLocks").onclick=guarded(()=>{rack.clearKitLock("start");rack.clearKitLock("cutoff");draw();});
   change("kitSample",k=>{const v=el("kitSample").value;k.sounds[+el("kitSound").value]=v===""?null:+v;});
   el("mapFinger").onclick=guarded(()=>{const k=edit();k.pads[+el("fingerNumber").value]=+el("kitSound").value;rack.setKit(k);draw();});
   change("kitShape",k=>{k.shape=el("kitShape").selectedIndex;if(k.shape<4)k.positions=placePads(k.shape,k.positions[0]);});

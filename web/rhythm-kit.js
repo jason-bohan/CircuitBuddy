@@ -8,7 +8,7 @@ export function rhythmKit(access,fm,report,onBinding=()=>{}){
   const peaks=new Map(),miniatures=new Map();
   let mappedSlots=[],readingMiniature=false,projectName="";
   const bindingKey="circuitbuddy.rhythm.followProject";
-  let extraKit,polyPort=null,mapSignature="";
+  let extraKit,polyPort=null,polyVersion=0,mapSignature="";
   const sampleAt=ch=>extraKit?extraKit.refs[ch]:tracks[ch]?.slot;
   let binding, pendingRow, bindingInProgress=false;
   let synthSelected=false;
@@ -153,7 +153,7 @@ export function rhythmKit(access,fm,report,onBinding=()=>{}){
       forget(false);report("Rhythm project loaded. Follow the current project to edit its pads.");
       return false;
     }
-    if(d.length===7 && [240,125,67,66,89,1,247].every((v,i)=>v===d[i])){polyPort=output();return true;}
+    if(d.length===7 && [240,125,67,66,89].every((v,i)=>v===d[i]) && (d[5]===1 || d[5]===2) && d[6]===247){polyPort=output();polyVersion=d[5];return true;}
     if(d[0]===175 && (d[1]===114||d[1]===113)){
       heldMask=d[1]===114?(heldMask&128)|d[2]:(heldMask&127)|((d[2]&1)<<7);
       if(mapActive && selected>=0)fm.send([240,125,67,66,61,selected,heldMask&127,heldMask>>7,247]);return true;
@@ -288,7 +288,8 @@ export function rhythmKit(access,fm,report,onBinding=()=>{}){
   function sendKitHit(packet){
     const port=output();
     if(!packet || !binding || !port || port!==polyPort || packet[5]!==binding.pack)return false;
-    port.send(packet);return true;
+    // A version 1 renderer rejects tone pairs; it still plays the hit as recorded.
+    port.send(polyVersion<2 && packet.length>9?[...packet.slice(0,8),247]:packet);return true;
   }
   return {sourceWave,savePad,padOverview,printPhrase(id,dest,name,readWave,sourceCurrent){
       if(extraKit)throw Error("Select the main drum kit to print onto a Rhythm track.");

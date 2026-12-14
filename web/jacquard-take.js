@@ -97,7 +97,7 @@ export class JacquardTake {
       if(this.held.has(n.pitch) || this.state==="record" && this.recordedNotes.get(n)>=this.tick)continue;
       this.off(n.pitch);
       if(n.scan!==undefined)this.onMidi([174,n.pitch,n.scan]);
-      this.onMidi([158,n.pitch,n.velocity]);this.voices.set(n.pitch,this.tick+n.gate);
+      this.onMidi([158,n.pitch,n.velocity],n);this.voices.set(n.pitch,this.tick+n.gate);
     }
   }
   clock(code){
