@@ -6,6 +6,14 @@ single **Save** on the FM-1 for everything. That workflow is not available yet.
 
 ## Make a disposable song
 
+You can rehearse the bridge half without either instrument by running
+`node tests/wts-archive.mjs`. The Buddy Backbeat test changes the kick sample,
+records a Gospel Organ chord with three different release times, and sweeps Rotor
+from both controllers. It clears browser storage, reconnects, and reads the saved
+archive from a simulated Rhythm file service. It compares all eight slots and
+two loops of outgoing drum, note and Rotor messages. The physical steps below
+also check the native project, the samples on your card and the sound after restart.
+
 1. Back up the Rhythm card first. Work in a disposable project copy, not the
    original. Follow the [setup and recovery guide](SETUP_AND_RECOVERY.md) and
    connect both boxes to the laptop with the project bridge open.

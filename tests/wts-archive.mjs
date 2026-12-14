@@ -143,17 +143,18 @@ const emit=(input,msg)=>input.dispatchEvent(new MessageEvent("midimessage",{data
 const fmPackets=[];
 const fmOut=Object.assign(midi(fmIn.name),{send:m=>fmPackets.push(Array.from(m))});
 const settings=[240,0,32,41,1,99,9,0,1,2,3,4,5,6,7,...Array(10).fill(0),0,247];
-const crOut=Object.assign(midi(crIn.name),{send(m){if(m[6]===73)emit(crIn,settings);}});
+const rhythmPackets=[];
+const crOut=Object.assign(midi(crIn.name),{send(m){rhythmPackets.push([...m]);if(m[6]===73)emit(crIn,settings);}});
 const access=Object.assign(new EventTarget(),{inputs:[fmIn,crIn],outputs:[fmOut,crOut]});
 navigator.requestMIDIAccess=async()=>access;
 const drafts=new Map(),reports=[];
 globalThis.localStorage={getItem:k=>drafts.get(k)??null,setItem:(k,v)=>drafts.set(k,v),removeItem:k=>drafts.delete(k)};
 let kit,recorder;
 const turn=()=>new Promise(r=>setImmediate(r));
-const connect=async()=>{
+const connect=async(projectSlot=2)=>{
   const disconnect=await connectBridge(m=>reports.push(m),undefined,undefined,k=>kit=k,r=>recorder=r);
   await turn();
-  if(!kit.binding())await kit.follow(0,2);
+  if(!kit.binding())await kit.follow(0,projectSlot);
   return disconnect;
 };
 const key="CircuitBuddy.Slots.0.2";
@@ -221,3 +222,81 @@ assert.deepEqual(playback(cr,fmPackets),before);
 disconnect();
 
 console.log("WTS archive: 3-bar phrase (chord, tie over the bar line, automation, patch) survives storage, reconnect, SD archive, corrupt archives and damaged storage.");
+
+// Rehearse the playable Buddy Backbeat seed on the bridge-owned kit. Only the
+// card file service and MIDI ports are simulated. Recreate the entire bridge
+// with empty browser storage before reading the saved WAV through restore().
+{
+  drafts.clear();
+  project.set(Buffer.from("Buddy Backbeat\0"),16);
+  disconnect=await connect(0);
+  const {hitPacket}=await import("../web/drum-kit.js");
+  const kitMap=kit.rack.kitState();
+  kitMap.sounds[0]=0;kitMap.sounds[1]=1;
+  kit.rack.setKit(kitMap);
+  const kicks=[0,8,10],snares=[4,12];
+  for(const step of kicks)assert.ok(kit.rack.toggleKitStep(step,0));
+  for(const step of snares)assert.ok(kit.rack.toggleKitStep(step,1));
+  kitMap.sounds[0]=12;
+  kit.rack.setKit(kitMap);
+
+  const organ=4,pulse=n=>{for(let i=0;i<n;i++)cr([248]);};
+  cr([175,119,8+organ]);fm([...header,66,organ,7,247]);
+  fm([...header,97,organ,3,8,247]); // Gospel, slow Rotor
+  cr([175,109,1]);cr([250]);pulse(1);
+  for(const [p,v] of [[53,94],[57,82],[60,70]])fm([158,p,v]);
+  pulse(12);fm([142,57,0]);
+  pulse(12);fm([...header,97,organ,3,45,247]);fm([142,60,0]);
+  pulse(24);cr([176,22,110]);fm([142,53,0]);
+  pulse(24);cr([175,111,44]); // 20 detents slower
+  cr([252]);
+  const song=kit.rack.snapshot();
+  assert.deepEqual(song[organ].patch,[3,90]);
+  assert.deepEqual(song[organ].phrase.automation,{0:{22:8},24:{22:45},48:{22:110},72:{22:90}});
+  assert.equal(song[0].kit.sounds[0],12);
+
+  function playSong(){
+    cr([...header,89,1,247]); // simulated Rhythm kit renderer advertises its capability
+    const events=[];
+    cr([250]);
+    for(let tick=0;tick<192;tick++){
+      const f=fmPackets.length,r=rhythmPackets.length;
+      cr([248]);
+      for(const m of fmPackets.slice(f)){
+        if(m[0]===154 || m[0]===138 || m[4]===98)events.push([tick,"organ",m]);
+      }
+      for(const m of rhythmPackets.slice(r))if(m[4]===88)events.push([tick,"kit",m]);
+    }
+    cr([252]);return events;
+  }
+  const reference=[];
+  for(const offset of [0,96]){
+    for(const [tick,speed] of [[0,8],[24,45],[48,110],[72,90]])
+      reference.push([offset+tick,"organ",[...header,98,organ,3,speed,247]]);
+    for(const [pitch,velocity,gate] of [[53,94,48],[57,82,12],[60,70,24]]){
+      reference.push([offset,"organ",[154,pitch,velocity]],[offset+gate,"organ",[138,pitch,0]]);
+    }
+    for(const [steps,sample] of [[kicks,12],[snares,1]])
+      for(const step of steps)reference.push([offset+step*6,"kit",hitPacket(0,sample,96)]);
+  }
+  const original=playSong();
+  const sortedPackets=events=>events.map(event=>JSON.stringify(event)).sort();
+  assert.deepEqual(sortedPackets(original),sortedPackets(reference));
+  const written=await recorder.archive();
+  disconnect();drafts.clear();
+  disconnect=await connect(0);
+  assert.equal(kit.rack.snapshot()[organ],null);
+  assert.equal((await recorder.restore()).id,written.id);
+  assert.deepEqual(kit.rack.snapshot(),song);
+  assert.deepEqual(playSong(),original);
+  // A live turn starts at the speed currently heard on the restored lane.
+  // With Record off it changes the patch without writing a new automation point.
+  cr([175,119,8+organ]);cr([250]);pulse(25); // tick 24: Rotor 45, saved patch 90
+  cr([175,111,67]);cr([252]);
+  const edited=kit.rack.snapshot();
+  assert.deepEqual(edited[organ].patch,[3,48]);
+  assert.deepEqual(edited[organ].phrase,song[organ].phrase);
+  assert.deepEqual(edited[0],song[0]);
+  disconnect();
+  console.log("Buddy Backbeat: fresh-session archive recall restores all slots and reproduces two loops of kit hits, Organ chord gates and Rotor speeds.");
+}
