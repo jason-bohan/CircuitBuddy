@@ -1,6 +1,8 @@
 // Positions are sixteenths. Keep an absolute clock for measuring gates across
 // the loop boundary, and store phase only when publishing a completed note.
 export class OrganLoop {
+  #beforePass;
+  #undo;
   constructor(length=16){
     this.length=length;
     this.notes=[];
@@ -31,24 +33,46 @@ export class OrganLoop {
     return loop;
   }
   snapshot(){return {length:this.length,notes:this.notes.map(n=>({...n})),rotor:{...this.rotor}};}
+  beginPass(patternLength){
+    this.#beforePass=this.snapshot();
+    if(!this.notes.length&&!Object.keys(this.rotor).length)this.length=patternLength;
+  }
+  get canUndo(){return !!this.#undo && !this.#beforePass;}
+  undoLastPass(){
+    if(!this.canUndo)return false;
+    const {length,notes,rotor}=this.#undo;
+    this.length=length;this.notes=notes;this.rotor=rotor;
+    this.ends.clear();this.#undo=undefined;
+    return true;
+  }
   attack(key,pitch,velocity,tick){
     this.release(key,tick);this.held.set(key,{pitch,velocity,tick});
   }
   release(key,tick){
     const hit=this.held.get(key);if(!hit)return;
+    if(!this.#beforePass)this.#undo=undefined;
     this.held.delete(key);
     const step=hit.tick%this.length;
     this.notes=this.notes.filter(n=>n.step!==step||n.pitch!==hit.pitch);
     this.notes.push({step,pitch:hit.pitch,velocity:hit.velocity,gate:Math.max(1,Math.min(this.length,tick-hit.tick))});
   }
-  finish(tick){for(const key of this.held.keys())this.release(key,tick);}
+  finish(tick){
+    for(const key of this.held.keys())this.release(key,tick);
+    const before=this.#beforePass;
+    if(!before)return;
+    this.#beforePass=undefined;
+    if(!this.notes.length&&!Object.keys(this.rotor).length)this.length=before.length;
+    if(JSON.stringify(before)!==JSON.stringify(this.snapshot()))this.#undo=before;
+  }
   move(tick,value,initial){
+    if(!this.#beforePass)this.#undo=undefined;
     if(!Object.keys(this.rotor).length)this.rotor[0]=initial;
     this.rotor[tick%this.length]=value;
   }
   moveRotorPoint(from,to){
     const valid=step=>Number.isInteger(step)&&step>=0&&step<this.length;
     if(!valid(from)||!valid(to)||!Object.hasOwn(this.rotor,from)||Object.hasOwn(this.rotor,to))return false;
+    this.#beforePass=this.#undo=undefined; // A deliberate roll edit survives the next Undo.
     this.rotor[to]=this.rotor[from];
     delete this.rotor[from];
     return true;
