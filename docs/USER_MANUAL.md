@@ -31,6 +31,8 @@ When the trim region spans less than 15% of the file, **ZOOM** appears. The whit
 
 **Play Bass.** Assign Bass to a free slot from 3–8. K1 controls cutoff and K2 controls resonance. Bass opens in Mono. Press SEL to select Poly for up to four notes in that slot. ARP cycles Off, Up, Down and Up/down in sixteenths. Hold a chord to arpeggiate even in Mono. The bridge forwards the Rhythm clock; without clock, the FM-1 keeps the last tempo (120 BPM initially). Additional Bass slots share eight bass voices. Bass patch settings travel with the extra-slot bridge draft and full phrase archive.
 
+**The FM and Chord second knob page.** FM opens with K1 on Ratio and K2 on Depth. Turn **SELECT** to the right and the same two knobs edit **Feedback** and **Decay** instead; the K1 ring reads **2/2** so you can see which page you are on. Turn **SELECT** left to return to Ratio and Depth, where the page always starts. Chord works the same way: page 1 is Quality and Voicing, page 2 is **Strum** and **Tone**. The **SEL** press and the **ENV** tap keep their old jobs on both pages. [Second knob page](FM1_PANEL_CONTROLS.md#second-knob-page-fm-and-chord)
+
 ## Use an iPhone or laptop as a second screen
 
 The FM-1 keeps the complete sample editor on its own panel. You can select and trim the same sample with the phone connected, disconnected, or switched off.
@@ -336,6 +338,12 @@ Each row edits its track's current native pattern. The module can display 32 ste
 
 
 
+### Cue Verse or Fill
+
+While Buddy Grid plays, hold **Patterns** and tap pad **1** for Verse or pad **2** for Fill. The live section is solid white. A cued section flashes green on the beat until the bar line, then turns white as the bridge launches it across every assigned synth track. The **Patterns** button keeps flashing while a cue waits, so you can release it and keep playing; releasing it after a cue leaves View Lock as it was. Tap the cued pad again before the bar line to cancel. Tapping the live section's pad does nothing, and Stop or Start drops a waiting cue. Cueing needs assigned synth tracks in the rack; until the bridge has a launcher, it asks you to press Play.
+
+On the FM-1 an amber **CUE** band reads **Live: … / Next: …** while a cue waits. When the cue lands, a mint **LIVE** band shows the launch, a skip or a cancel for about a second and a half. If a track has no Fill or is recording, the bridge reports the skip but the pads still show Fill as live until the next cue. [Cueing a section](SEQUENCER_GESTURES.md#cueing-a-section) · [Cue band and kit readout](SECTION_CUE_DISPLAY.md)
+
 ### WTS piano roll
 
 
@@ -385,6 +393,12 @@ On the current eight-sound prototype, press **Sample**, then **1** on the Rhythm
 With Record off, press **Pattern Settings** in drum Sample view. Numbers **1–4** select four wide by two high, three by three, a horizontal strip, or two wide by four high. Tap the desired top-left corner. The kit stays within the panel. The ninth position in the three-by-three layout is empty. For a custom arrangement press **5**, select a sound with **1–8**, then tap its pad. Placing it on another sound swaps the two. Press **Pattern Settings** again to finish and remember the layout in the connected bridge.
 
 In drum Sample view, the numbered buttons select engine slots. On the FM-1 kit page, turn knob **1** right for Replace or left for Overdub. Use the full SD phrase archive for the seventh drum in a legacy WTS project.
+
+### Start and cutoff on the kit
+
+With the 16-sound kit focused and the **Mixer** closed, turn the Rhythm **Start** knob to move the selected sound's sample Start, so every hit of that sound begins later. **Knob 7 (LP Filter)** does the same job for that sound's low-pass cutoff; with the Mixer open, knob 7 trims its mixer slot instead. These are sound edits, so they move all of that sound's hits together.
+
+To shape one hit only, hold that sound's kit pad in **Sample** view and turn **Start**. The bridge locks the hit of that sound nearest the playhead, earlier first, and lifting the pad releases it. In the bridge's drum kit panel, **Hold this step's hit** holds one hit so the Start and Cutoff sliders edit that hit alone. A locked hit keeps its own Start and cutoff while the rest of the sound follows the sound edit. On the FM-1 **Kit** page the turn shows **START** or **CUTOFF** with its value for the sound, or **LOCK step N** for a locked hit. The edits and locks travel with the project draft. [Kit Start, cutoff and per-hit locks](PARAMETER_LOCKS.md#first-slice-kit-start-and-cutoff-2026-12-13) · [Rhythm encoders](PARAMETER_LOCKS.md#rhythm-encoders)
 
 ### Assigning engines to slots 3–8
 
