@@ -4,6 +4,22 @@
 Rhythm project and FM-1 part after both boxes restart. It does not check a
 single **Save** on the FM-1 for everything. That workflow is not available yet.
 
+## Try one press of Rhythm Save in the simulator
+
+Run `python tools/song_simulator.py` from the repo and open the
+[Buddy Backbeat simulator](http://127.0.0.1:8734/?pattern=buddy-backbeat&engine=organ&take=rotor&card=sim).
+It starts with a drum loop and two Organ chords. Tap an empty kick step,
+change a track's sound in Sample, or move the Rotor point in the Organ piano roll.
+Press **Save** once on the pictured Rhythm. Wait for **Saved Buddy Backbeat**
+and the revision number. **Projects** loads that revision.
+
+To try a cold start, close the browser, stop and restart the command, reopen
+the link and press **Projects**. The simulated card lives in
+`build/one-press-simulator/card`. The kit assignments refer to the simulator's
+eight built-in sounds. The saved song includes step edits, the Organ registration,
+individual note gates and Rotor automation. The physical Buddy Grid host still
+needs a way to commit or snapshot the current native project from the module.
+
 ## Make a disposable song
 
 You can rehearse the bridge half without either instrument by running
