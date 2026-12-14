@@ -1,0 +1,107 @@
+import hashlib
+import io
+import json
+import struct
+import sys
+import unittest
+import zipfile
+import zlib
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import package_arrhythmia_modules as pack
+
+
+def module(value, has_clock=False):
+    header = 28 if has_clock else 24
+    magic = b"CRM2" if has_clock else b"CRM1"
+    data = bytearray(struct.pack("<4s5I", magic, header + 4, 0, 0, header + 1, 0))
+    if has_clock:
+        data += struct.pack("<I", header + 3)
+    data += bytes([value, 0, value + 1, 0])
+    struct.pack_into("<I", data, 8, zlib.crc32(data))
+    return bytes(data)
+
+
+class ModuleBundleTest(unittest.TestCase):
+    def setUp(self):
+        self.upstream = {
+            f"web/modules/{name}": module(i, i % 2 == 1)
+            for i, name in enumerate(pack.STOCK)
+        }
+        self.upstream["LICENSE"] = b"upstream MIT notice\n"
+        self.buddy = {"LICENSE": b"Buddy MPL-2.0 notice\n", pack.BUDDY_SOURCE: module(41, True)}
+        self.revision = "a" * 40
+        self.rows = [
+            {"file": name, "size": len(data), "crc": zlib.crc32(data),
+             "sha256": hashlib.sha256(data).hexdigest()}
+            for name in pack.STOCK
+            for data in (self.upstream[f"web/modules/{name}"],)
+        ]
+
+    def build(self):
+        self.upstream["web/module-assets.json"] = json.dumps(self.rows).encode()
+        return pack.build_bundle(self.upstream.__getitem__, self.buddy.__getitem__, self.revision)
+
+    def test_zip_is_deterministic_and_preserves_every_module(self):
+        first = self.build()
+        self.rows.reverse()
+        self.assertEqual(first, self.build())
+        with zipfile.ZipFile(io.BytesIO(first)) as archive:
+            self.assertIsNone(archive.testzip())
+            actual = {name for name in archive.namelist() if name.startswith("modules/")}
+            expected = {f"modules/{name}" for name in pack.STOCK} | {"modules/06cbgrid.mod"}
+            self.assertEqual(actual, expected)
+            self.assertEqual(len({name[8:10] for name in actual}), 12)
+            for name in pack.STOCK:
+                self.assertEqual(archive.read(f"modules/{name}"), self.upstream[f"web/modules/{name}"])
+            self.assertEqual(archive.read("modules/06cbgrid.mod"), self.buddy[pack.BUDDY_SOURCE])
+            self.assertEqual(archive.read("licenses/Arrhythmia-MIT.txt"), self.upstream["LICENSE"])
+            self.assertEqual(archive.read("licenses/CircuitBuddy-MPL-2.0.txt"), self.buddy["LICENSE"])
+            self.assertIn(self.revision.encode(), archive.read("README.txt"))
+            pairs = [
+                line.split("  ", 1) for line in archive.read("SHA256SUMS.txt").decode().splitlines()
+            ]
+            self.assertEqual({name for _, name in pairs}, actual | {
+                "licenses/Arrhythmia-MIT.txt", "licenses/CircuitBuddy-MPL-2.0.txt",
+            })
+            for sha, name in pairs:
+                self.assertEqual(sha, hashlib.sha256(archive.read(name)).hexdigest())
+
+    def test_incomplete_or_tampered_inputs_are_refused(self):
+        self.rows[0]["sha256"] = "0" * 64
+        with self.assertRaisesRegex(ValueError, "pinned upstream manifest"):
+            self.build()
+        self.rows[0] = self.rows[1]
+        with self.assertRaisesRegex(ValueError, "exactly the expected"):
+            self.build()
+
+    def test_buddy_header_crc_is_required(self):
+        data = self.buddy[pack.BUDDY_SOURCE]
+        self.buddy[pack.BUDDY_SOURCE] = data[:-1] + bytes([data[-1] ^ 1])
+        with self.assertRaisesRegex(ValueError, "06cbgrid.mod: invalid module header CRC"):
+            self.build()
+
+    def test_cli_never_overwrites_output(self):
+        self.upstream["web/module-assets.json"] = json.dumps(self.rows).encode()
+        def read(repo, command, spec, *args):
+            if command == "rev-parse":
+                return self.revision.encode() + b"\n"
+            rev, path = spec.split(":", 1)
+            return (self.upstream if rev == pack.ARRHYTHMIA_REV else self.buddy)[path]
+
+        with mock.patch.object(pack, "read_git", side_effect=read), mock.patch.object(
+            Path, "open", side_effect=FileExistsError("keep me")
+        ) as output:
+            folder = "/local"
+            path = Path(folder) / "modules.zip"
+            with mock.patch.object(sys, "stderr", new_callable=io.StringIO):
+                with self.assertRaises(SystemExit) as error:
+                    pack.main(["--arrhythmia", folder, "--output", str(path)])
+            self.assertEqual(error.exception.code, 1)
+            output.assert_called_once_with("xb")
+
+
+if __name__ == "__main__":
+    unittest.main()
