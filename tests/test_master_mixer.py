@@ -27,6 +27,31 @@ class MasterMixer(unittest.TestCase):
         result, _, _ = run(script)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_opening_mixer_replaces_track_fx_without_closing_its_editor(self):
+        script = ["wait 100", sysex(80,7,5,0), sysex(74,2,2), sysex(65,2,2),
+                  "key 7 down", "wait 30", "expect_out USB 9E 3C 64", "out",
+                  "tap FX", "expect cb_page 0", "expect cb_track_fx 2",
+                  # Settings is a temporary overlay, unlike switching to Mixer.
+                  "press GLO", "wait 800", "release GLO", "expect mixer_open 2",
+                  "expect cb_track_fx 2", "tap HOME", "expect mixer_open 0",
+                  "expect cb_track_fx 2",
+                  "tap GLO", "expect mixer_open 1", "expect cb_track_fx 0",
+                  "tap GLO", "expect mixer_open 0", "expect cb_page 0",
+                  "expect cb_track_fx 0", "expect_no_out USB 8E 3C 00",
+                  # The Rhythm gesture uses the same mixer handoff.
+                  "tap FX", "expect cb_track_fx 2", sysex(107,1),
+                  "expect mixer_open 1", "expect cb_track_fx 0", sysex(107,1),
+                  "expect mixer_open 0", "expect cb_page 0", "expect cb_track_fx 0",
+                  "expect_no_out USB 8E 3C 00", "key 7 up", "wait 30",
+                  "expect_out USB 8E 3C 00", "out",
+                  # An unavailable FX panel must not return over Bass either.
+                  sysex(74,3,4), sysex(65,3,4), "tap FX", "expect cb_page 13",
+                  "expect cb_track_fx 1", "tap GLO", "expect mixer_open 1",
+                  "expect cb_track_fx 0", "tap GLO", "expect mixer_open 0",
+                  "expect cb_page 13", "expect cb_track_fx 0"]
+        result, _, _ = run(script)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_mixer_keeps_usb_notes_and_binds_knobs_to_their_slots(self):
         rack = sysex(87, 1,1,1, 2,1,2, *([0,0,0]*6))
         script = ["wait 100", rack, "tap EDIT", sysex(107,1),
