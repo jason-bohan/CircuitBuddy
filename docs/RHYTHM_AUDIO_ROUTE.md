@@ -9,6 +9,10 @@
 
 Sources: [external input and Grid FX](https://userguides.novationmusic.com/hc/en-gb/articles/26207066285074-Mixing-and-performing-on-your-Circuit-Rhythm), [sample-track controls](https://userguides.novationmusic.com/hc/en-gb/articles/25494393500562-Using-Circuit-Rhythm-sample-tracks), [master compressor](https://userguides.novationmusic.com/hc/en-gb/articles/25494352755730-Circuit-Rhythm-appendix).
 
+### Observer for Rhythm track sends
+
+The bridge passively observes the sample tracks’ Reverb (CC 31) and Delay (CC 32) on their assigned MIDI channels; the [Novation Programmer’s Reference, v5](https://fael-downloads-prod.focusrite.com/customer/prod/downloads/circuit_rhythm_programmer_s_reference_guide_v5_2.pdf#page=3) lists their range as 0–127. The mixer feed exposes these observations separately from FM-1/Buddy slots. It does not request a send dump or write any sends. Zero means a received off value; unknown is null until a value arrives. Treat these as **last observed**, not saved or base values: [Arrhythmia parameter locks and restores](https://github.com/llcoolkm/arrhythmia/blob/9f4a5e2dc9cecdfb4a3be2c62d5dc48e77632d30/docs/dev/design/plock-fix.md#how-it-works) can emit the same MIDI during playback. A project, port or channel-map change discards the old observations. Physical FX-knob transmission on stock and Arrhythmia firmware is still an owner bench check: enable CC Tx, move a Reverb then a Delay macro, and confirm the correct track/channel and controller in a MIDI monitor. This does not add a send to live inputs or render the values on either hardware display.
+
 ### Play live
 
 1. Connect the FM‑1 stereo output to the Rhythm’s **Sample In L/Mono and R** with a stereo breakout. For a mono test, feed one output channel to L/Mono. Listen at the Rhythm headphones or master outputs.

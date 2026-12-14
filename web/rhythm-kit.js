@@ -3,7 +3,7 @@ import {isRhythm} from "./scan-midi.js";
 import {hitPacket} from "./drum-kit.js";
 
 // The Rhythm owns the voices. Only a file label, two controls and 100 peak pairs reach the FM-1.
-export function rhythmKit(access,fm,report,onBinding=()=>{}){
+export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{}){
   let pack,rows=[],tracks=[],epoch=0,selected=-1,running=false,queued=Promise.resolve(),audition;
   const peaks=new Map(),miniatures=new Map();
   let mappedSlots=[],readingMiniature=false,projectName="";
@@ -191,7 +191,7 @@ export function rhythmKit(access,fm,report,onBinding=()=>{}){
         const next=Array.from(d.slice(7,15));
         if(next.some(v=>v>15)||new Set(next).size!==8){
           stop();report("Check the Rhythm track MIDI channels before following its kit.");
-        }else{endPreview();channels=next;}
+        }else{endPreview();channels=next;onMidiMap();}
       }
       return false;
     }
@@ -307,6 +307,7 @@ export function rhythmKit(access,fm,report,onBinding=()=>{}){
       {pack:binding.pack,channel:channels[7],preset:tracks[7].slot<16?tracks[7].slot:127,morph:tracks[7].tune,attack:tracks[7].start}:null,
     sampleRefs:()=>tracks.map(t=>t.slot),sampleList:()=>rows.slice(),sendKitHit,
     resetKitPort(){polyPort=null;},showKit(ch,mask=0,refs,layout){heldMask=mask;kitMap(ch,refs,layout);},
+    midiChannelMap:()=>binding?channels.slice():null,
     mixerChannelsReady(){return !!binding && channels.length===8 && channels.every(c=>c<16) && new Set(channels).size===8;},
     trimNative(first,end,percent){
       const port=output();
