@@ -39,6 +39,8 @@ const mixer=$("panelMixer"),laneMix=Array.from({length:8},()=>({volume:100,pan:0
 let sendFamily="delay";
 let tracks=names.map((_,i)=>({macro:[...defaults],mute:false,color:colours[i],sound:i}));
 let tr=0,selected=0,page=0,view="Steps",fx="",cursor=-1,midi=true,line=true,pop=null;
+const playButtons=["play","ringsRollPlay","organRollPlay","organPlay"].map($);
+let starting=false, initialProject=null, paintedTransport=null;
 let clock=null,epoch=0,nextTime,nextCol,gesture=new Map(),timers=new Set(),pendingNotes=new Map();
 let editPage="step",lastScreen="",lastWaveTrack=-1,peaks=[];
 const initialMenu=query.get("menu");
@@ -186,7 +188,6 @@ function updateOrganPanel(){
  const label=!line?"Audio L/R disconnected":pitchHeld?"Live keys":playing?(hasNotes?"Organ take playing":"Drums only"):(hasNotes?"Take ready":"No Organ take");
  organText("organPlayback",label);
  transport.dataset.active=String(line&&(pitchHeld||(playing&&hasNotes)));
- organText("organPlay",playing?"Stop pattern":"Play pattern");
  organText("organAudition",chordHeld?"Release chord":"Hold chord");
  $("organAudition").setAttribute("aria-pressed",String(chordHeld));
  $("organDemo").hidden=!backbeat||hasNotes;
@@ -357,7 +358,21 @@ $("drumSound").onchange=async e=>{
  const lane=tr,track=tracks[lane];track.sound=Number(e.target.value);dirty();render();
  await enable();rig.drum(track.sound,96,rig.ctx.currentTime,track.macro,lane);render();
 };
+function paintTransport(){
+ const label=starting?"Loading":clock===null?"Play":"Stop";
+ if(label===paintedTransport)return;
+ paintedTransport=label;
+ for(const button of playButtons){
+   const text=starting?label:button.id==="play"?(clock===null?"▶":"■"):
+     button.id==="organPlay"?label+" pattern":label;
+   if(button.textContent!==text)button.textContent=text;
+   if(button.id==="play")button.setAttribute("aria-label",label);
+   button.disabled=starting;
+   button.setAttribute("aria-busy",String(starting));
+ }
+}
 function render(){
+ paintTransport();
  const isOrgan=rig.engine==="Organ"&&editPage==="engines";
  const isRings=rig.engine==="Rings"&&editPage==="engines";
  $("ringsRoll").hidden=!isRings;
@@ -365,7 +380,6 @@ function render(){
  $("viewOrganRoll").setAttribute("aria-pressed",isOrgan&&rollOpen);
  if(isRings){
    rings.draw(ringsCursor);
-   $("ringsRollPlay").textContent=clock===null?"Play":"Stop";
    $("ringsRec").textContent=rings.recording?"Finish recording":"Record Rings";
    $("ringsRec").setAttribute("aria-pressed",rings.recording);
  }
@@ -376,7 +390,6 @@ function render(){
      previousLoop=organLoop;previousRollNotes=organLoop.notes;previousRotor=rotor;rollRenderId++;
    }
    drawOrganRoll(organLoop,organCursor);
-   $("organRollPlay").textContent=clock===null?"Play":"Stop";
  }
  $("recordOrgan").disabled=!["Rings","Organ"].includes(rig.engine);
  $("recordOrgan").setAttribute("aria-label","Record "+rig.engine);
@@ -812,15 +825,34 @@ function schedule(){
  }
 }
 function stop(){
+ starting=false;
  rings.finish(recordTick());rings.stop();liveRings.clear();ringsCursor=-1;
  organCursor=-1;sequencedOrgan.clear();
  if(organArmed)organLoop.finish(recordTick());
  organArmed=false;releaseChord();panelArp.clear();pendingNotes.clear();organLoop.ends.clear();rig.organ?.stopLoop();heardSpeed=null;rig.setOrgan(organ);
- epoch++;clearInterval(clock);clock=null;for(const t of timers)clearTimeout(t);timers.clear();rig.stopDrums();cursor=-1;$("play").textContent="▶";$("play").setAttribute("aria-label","Play");render();}
+ epoch++;clearInterval(clock);clock=null;for(const t of timers)clearTimeout(t);timers.clear();rig.stopDrums();cursor=-1;render();}
 async function togglePlay(){
- if(clock!==null){stop();return;}const token=++epoch;
- try{await enable();if(token!==epoch)return;nextTime=rig.ctx.currentTime+.025;nextCol=nextTick=0;stepTime=15/bpm();clock=setInterval(schedule,20);if(organArmed||rings.recording)captureHeld();schedule();$("play").textContent="■";$("play").setAttribute("aria-label","Stop");render();}
- catch{stop();msg("Audio unavailable. Check browser audio permissions.");}
+ if(clock!==null){stop();return;}
+ if(starting)return;
+ const token=++epoch;
+ starting=true;paintTransport();
+ try{
+   // Resume Web Audio in the click gesture even if the saved project is still opening.
+   if(initialProject){
+     const [loaded]=await Promise.all([initialProject,rig.enable()]);
+     if(token!==epoch)return;
+     if(!loaded){starting=false;paintTransport();return;}
+   }
+   await enable();
+   if(token!==epoch)return;
+   nextTime=rig.ctx.currentTime+.025;nextCol=nextTick=0;stepTime=15/bpm();
+   starting=false;clock=setInterval(schedule,20);
+   if(organArmed||rings.recording)captureHeld();
+   schedule();render();
+ }catch(error){
+   if(token!==epoch)return;
+   stop();msg("Could not start audio · "+error.message);
+ }
 }
 $("play").onclick=togglePlay;
 const int=(v,lo,hi)=>Number.isInteger(v)&&v>=lo&&v<=hi;
@@ -883,7 +915,8 @@ async function loadProject(initial=false){if(cardBusy)return;cancelStepModifiers
    Object.assign(mix,{volume:100,pan:0,delay:0,reverb:0});
    rig.setRhythmMix(lane,{volume:mix.volume,pan:mix.pan});
  });
- stop();organLoop=restoredLoop;cancelAll();scan=savedScan;rig.setScan(scan);chorus=restoredChorus;rig.setChorus(chorus);setEffect(restoredFX);steps=p.steps;tracks=p.tracks;patternLength=p.patternLength;$("tempo").value=p.bpm;
+ if(!initial)stop();
+ organLoop=restoredLoop;cancelAll();scan=savedScan;rig.setScan(scan);chorus=restoredChorus;rig.setChorus(chorus);setEffect(restoredFX);steps=p.steps;tracks=p.tracks;patternLength=p.patternLength;$("tempo").value=p.bpm;
  setArp(p.arpMode??0);$("master").value=p.master??75;$("filter").value=p.filter??0;
  if(cardMode)cardRevision=card.revision;
  route();render();msg(cardMode?(card.recovered?"Recovered":"Loaded")+" Buddy Backbeat · revision "+card.revision:"Reloaded from this browser");
@@ -894,8 +927,12 @@ async function loadProject(initial=false){if(cardBusy)return;cancelStepModifiers
          chord.map(pitch=>({step:i*8,pitch,velocity:96,gate:3})))});
        msg("Buddy Backbeat · unsaved practice duet");
      }
-   }else msg(cardMode?"Could not load Buddy Backbeat · "+e.message:"Could not read saved pattern");
+   }else{
+     msg(cardMode?"Could not load Buddy Backbeat · "+e.message:"Could not read saved pattern");
+     return false;
+   }
  }finally{if(cardMode)setCardBusy(false);}
+ return true;
 }
 $("load").onclick=()=>loadProject();
 for(const id of ["midi","line"])$(id).onclick=()=>{if(id==="midi")midi=!midi;else line=!line;const on=id==="midi"?midi:line;
@@ -979,6 +1016,18 @@ setupHardwareMidi({
 });
 $("fm").src="fm1.html";render();
 if(cardMode){
- document.body.inert=true;
- loadProject(true).finally(()=>{document.body.inert=false;render();});
+ // Keep Play reachable while protecting the rest of the project during hydration.
+ const locked=[];
+ function lockSiblings(node){
+   for(const child of node.children){
+     if(playButtons.includes(child)||child.inert)continue;
+     if(playButtons.some(button=>child.contains(button)))lockSiblings(child);
+     else{child.inert=true;locked.push(child);}
+   }
+ }
+ lockSiblings(document.body);
+ initialProject=loadProject(true).finally(()=>{
+   for(const child of locked)child.inert=false;
+   initialProject=null;render();
+ });
 }
