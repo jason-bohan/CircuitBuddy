@@ -1,7 +1,7 @@
 // Publishes the Buddy Mixer state the bridge really has, for web/mixer.html.
 // Read-only: it never changes a level, routing or audio path. Everything it reports
-// comes from the FM-1 (rack SysEx 87, overlay 107/4, kit/Formant trim 107/6 and the
-// bench snapshot 107/7). A level it has not read is null, never a guess.
+// comes from either the FM-1 mixer or observed Rhythm CCs (native send amounts).
+// Missing reads are null, never guesses.
 export const MIXER_CHANNEL="circuitbuddy-mixer";
 export const ENGINES=["Empty","Drum kit","WTS","Resample","Bass","Chord","FM","Organ","Formant"];
 const cb=[240,125,67,66];
@@ -17,7 +17,8 @@ function openChannel(){
 // hello, so a bridge with no mixer open sends nothing new to the FM-1.
 export function mixerFeed({request=()=>{},channel=openChannel(),now=()=>Date.now(),pollMs=250,watchMs=3000}={}){
   const state={connected:true,mixerOpen:false,types:Array(8).fill(0),focus:-1,mask:0,
-    levels:Array(8).fill(null),selected:null,output:null,meter:null,meterAt:0};
+    levels:Array(8).fill(null),selected:null,output:null,meter:null,meterAt:0,
+    rhythmSends:{source:"rhythm-midi-cc",active:false,tracks:Array.from({length:8},(_,i)=>({track:i+1,delay:null,reverb:null}))}};
   let watchedAt=-Infinity,timer=null,closed=false,project=-1;
   const publish=()=>{if(channel && !closed)channel.postMessage(snapshot());};
   function snapshot(){
@@ -25,6 +26,7 @@ export function mixerFeed({request=()=>{},channel=openChannel(),now=()=>Date.now
       slots:state.types.map((type,i)=>({type,engine:ENGINES[type]??"Unknown",focused:state.focus===i,
         native:!!(state.mask>>i&1),level:state.levels[i]})),
       selected:state.selected,output:state.output,
+      rhythmSends:{...state.rhythmSends,tracks:state.rhythmSends.tracks.map(t=>({...t}))},
       meter:state.meter && now()-state.meterAt<1000?state.meter.slice():null};
   }
   function poll(){
@@ -39,6 +41,7 @@ export function mixerFeed({request=()=>{},channel=openChannel(),now=()=>Date.now
   };
   return {
     snapshot,
+    sends(value){state.rhythmSends=value;publish();},
     // Rack triplets [type,bars,focus]: a slot whose engine changed has an unread level.
     rack(data){
       for(let i=0;i<8;i++){

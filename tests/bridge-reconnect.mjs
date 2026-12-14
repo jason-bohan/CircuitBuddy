@@ -28,14 +28,41 @@ const rhythmOut={name:rhythmIn.name,state:"connected",send:d=>{
 }};
 const access=Object.assign(new EventTarget(),{inputs:[input,rhythmIn],outputs:[fmOut,rhythmOut]});
 navigator.requestMIDIAccess=async()=>access;
+const mixerPosts=[];
+globalThis.BroadcastChannel=class {postMessage(data){mixerPosts.push(data);} close(){}};
+const rhythmWrites=[];
+const sendRhythm=rhythmOut.send;
+rhythmOut.send=d=>{rhythmWrites.push(Array.from(d));sendRhythm(d);};
+const sends=()=>mixerPosts.at(-1).rhythmSends;
 const drafts=new Map([["circuitbuddy.rhythm.followProject",JSON.stringify({pack:7,project:5})]]);
-globalThis.localStorage={getItem:k=>drafts.get(k)??null,setItem:(k,v)=>drafts.set(k,v)};
+globalThis.localStorage={getItem:k=>drafts.get(k)??null,setItem:(k,v)=>drafts.set(k,v),removeItem:k=>drafts.delete(k)};
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
 let kit;
 const close=await connectBridge(()=>{},undefined,value=>{take=value;},value=>{kit=value;});
 try{
   await settle();
   assert.deepEqual(kit.binding(),{pack:7,project:5});
+  assert.equal(sends().active,true);
+  assert.equal(sends().tracks[0].reverb,null);
+  const writesBefore=[sent.length,rhythmWrites.length];
+  emit(input,[176,31,99]); // FM-1, not the observed Rhythm port.
+  emit(rhythmIn,[191,31,99]); // reserved channel 16
+  emit(rhythmIn,[176,30,99]); // unrelated
+  emit(rhythmIn,[176,31,0]);
+  emit(rhythmIn,[183,32,127]);
+  assert.deepEqual(sends().tracks[0],{track:1,delay:null,reverb:0});
+  assert.deepEqual(sends().tracks[7],{track:8,delay:127,reverb:null});
+  assert.deepEqual([sent.length,rhythmWrites.length],writesBefore,"The observer must not write MIDI");
+  const original=settings.slice();
+  settings[7]=9;emit(rhythmIn,settings); // Custom channel 10 replaces channel 1.
+  assert.equal(sends().tracks[0].reverb,null);
+  emit(rhythmIn,[176,31,46]);
+  assert.equal(sends().tracks[0].reverb,null);
+  emit(rhythmIn,[185,31,61]);
+  assert.equal(sends().tracks[0].reverb,61);
+  settings.set(original);emit(rhythmIn,settings);
+  assert.equal(sends().tracks[7].delay,null);
+  emit(rhythmIn,[176,32,17]);
   emit(rhythmIn,[175,119,11]);
   emit(input,[240,125,67,66,66,3,6,247]);
   const notes=()=>sent.filter(d=>d.length===3 && [0x89,0x99].includes(d[0]));
@@ -47,6 +74,9 @@ try{
   access.dispatchEvent(new Event("statechange"));
   assert.deepEqual(notes(),[[153,29,96],[137,29,0]]);
   assert.equal(kit.binding(),null);
+  assert.equal(sends().active,false);
+  emit(rhythmIn,[176,32,72]);
+  assert.equal(sends().tracks[0].delay,null);
   emit(rhythmIn,[165,26,90]);
   assert.equal(notes().length,2);
 
@@ -55,6 +85,8 @@ try{
   access.dispatchEvent(new Event("statechange"));
   await settle();
   assert.deepEqual(kit.binding(),{pack:7,project:5});
+  assert.equal(sends().active,true);
+  assert.equal(sends().tracks[0].delay,null,"Same physical port, but a fresh session");
   emit(rhythmIn,[175,119,11]);
   emit(rhythmIn,[165,26,90]);
   emit(rhythmIn,[165,26,0]);
@@ -160,6 +192,13 @@ try{
   const writing=offer(6);
   assert.equal((await writing.save(7,"Completed")).name,"Completed.wav");
   assert.ok(!sent.some(d=>d[4]===51 && d[5]===6),"Do not acknowledge over a newer FM-1 offer");
+  emit(rhythmIn,[176,31,96]);
+  assert.equal(sends().tracks[0].reverb,96);
+  emit(rhythmIn,[207,5]); // Even a reload of the same slot invalidates readback.
+  assert.equal(kit.binding(),null);
+  assert.equal(sends().active,false);
+  emit(rhythmIn,[176,31,127]);
+  assert.equal(sends().tracks[0].reverb,null);
 }finally{
   close();
 }
