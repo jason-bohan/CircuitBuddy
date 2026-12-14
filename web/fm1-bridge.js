@@ -8,6 +8,7 @@ import {liveJacquard} from "./jacquard-live.js";
 import {forwardStart, isRhythm, isScan} from "./scan-midi.js";
 import {mixerFeed} from "./mixer-feed.js";
 import {rhythmSendReadback} from "./rhythm-send-readback.js";
+import {trackTwoBassRoute} from "./track-two-bass.js";
 
 const header=[240,125,67,66], limit=32768;
 function encodePeaks(peaks){
@@ -72,26 +73,35 @@ export async function* samplePackets(wav, preview=false, region=null, overviewOn
     yield [34,chunk];
   }
 }
-export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKit=()=>{}, onRecorder=()=>{}, {lengthMode,onMode}={}) {
+export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKit=()=>{}, onRecorder=()=>{}, {lengthMode,onMode,onTrackTwoBass}={}) {
   const access=await navigator.requestMIDIAccess({sysex:true});
   const fm=ports=>[...ports.values()].find(p=>/CircuitBuddy FM-1/i.test(p.name)&&p.state==="connected");
   const input=fm(access.inputs),output=fm(access.outputs);
   if(!input||!output)throw Error("Connect an FM-1 running CircuitBuddy, then retry.");
   await Promise.all([input.open(),output.open()]);
   let latest,editorSource,takeOffer,queue=Promise.resolve(),ack,live=true,trackProtocol=false;
-  let rhythm,rhythmOutput,rhythmListener,rhythmGeneration=0;
+  let rhythm,rhythmOutput,rhythmListener,rhythmGeneration=0,trackTwoBass;
   const formant=formantLive(m=>{if(output.state==="connected")output.send(m);},
     m=>{if(rhythmOutput?.state==="connected")rhythmOutput.send(m);},
     (slot,cc,value,previous)=>slots.hostedControl(slot,cc,value,previous),report);
   const kit=rhythmKit(access,output,report,()=>{
     if(latest?.[2]===6)latest=undefined;
     editorSource=undefined;
+    trackTwoBass?.refresh();
     slots.project();
     formant.bind(kit.formantSeed());publishMixerRoutes();syncRhythmSends();
   },()=>{
     // A remap can make the former Formant channel a different track.
     formant.bind(kit.formantSeed());publishMixerRoutes();syncRhythmSends();
   });
+  if(typeof onTrackTwoBass==="function"){
+    trackTwoBass=trackTwoBassRoute({
+      send:message=>output.send(message),
+      online:()=>live && input.state==="connected" && output.state==="connected",
+      canClear:()=>live && output.state==="connected",
+      project:()=>rhythm?.state==="connected" && rhythmOutput?.state==="connected" ? kit.binding() : null,
+    });
+  }
   const keyboard=splitKeyboard(m=>output.send(m),m=>recorder.receiveFM(m),data=>start({data}),report,
     m=>slots.primarySplit(m[1],m[2]));
   let mixerOpen=false,mixerTypes=[],nativeMask=-1,pendingMixerSlot=-1;
@@ -176,7 +186,8 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
       try{await send(36,label(e.message));}catch{/* The FM-1 has its own timeout. */}
     }finally{clearInterval(heartbeat);}
   }
-  function receive({data}){
+  function receive({data,currentTarget}){
+    if(currentTarget===input && trackTwoBass?.receive(data))return;
     if(data[4]===107 && data.at(-1)===247 && header.every((b,i)=>data[i]===b)){
       mixerView.message(data);
       if(data.length===8 && data[5]===4 && data[6]<2){
@@ -332,6 +343,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     if(!kit.receive(data))forwardStart(rhythm,output,data);
   }
   function refreshRhythm(){
+    trackTwoBass?.refresh();
     const connected=ports=>[...ports.values()].find(p=>isRhythm(p)&&p.state==="connected");
     const nextOutput=input.state==="connected" && output.state==="connected"?connected(access.outputs):undefined;
     const next=nextOutput?connected(access.inputs):undefined;
@@ -340,6 +352,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     // pads and release held notes until both halves of the link are back.
     if(next===rhythm && pairedOutput===rhythmOutput)return;
     const generation=++rhythmGeneration;
+    trackTwoBass?.clear();
     formant.bind(null);
     latest=editorSource=undefined;
     ack?.cancel();
@@ -365,7 +378,12 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
   access.addEventListener("statechange",refreshRhythm);
   output.send([...header,5,1,1,1,1,1,1,1,247]);
   report("Connected. Press EDIT on the FM-1 to browse the Rhythm.");
+  if(trackTwoBass){
+    const {probe,arm,note,clear}=trackTwoBass;
+    onTrackTwoBass(Object.freeze({probe,arm,note,clear}));
+  }
   return ()=>{
+    trackTwoBass?.close();
     live=false;syncRhythmSends();mixerView.close();if(output.state==="connected")output.send([...header,107,5,0,0,247]);if(output.state==="connected")keyboard.close();slots.stop();recorder.stop();if(output.state==="connected"){output.send([0xbe,123,0]);output.send([0xbc,123,0]);}
     kit.stop();input.removeEventListener("midimessage",receive);
     access.removeEventListener("statechange",refreshRhythm);
