@@ -1,5 +1,6 @@
 import {AudioRig} from "./audio.js";
 import {loadRings} from "./rings-voice.js";
+import {moveChord,setGate} from "./rings-edits.js";
 import {OrganLoop} from "./organ-loop.js";
 import {drawOrganNotes} from "./organ-roll.js";
 
@@ -16,6 +17,58 @@ let stepDuration=15/100, backing=null, revision=null, projectLoading=false;
 let take=new OrganLoop(16), armed=false, drawCursor;
 const hitEdits=new Map(), recordedAt=new Map(), sequencerTimers=new Set();
 const tick=()=>timer?Math.max(0,Math.round((rig.ctx.currentTime-origin)/stepDuration)):0;
+let selection=null;
+function selectedNote(){
+  return selection && take.notes.find(n=>n.step===selection.step && n.pitch===selection.pitch);
+}
+function updateEditor(){
+  const note=selectedNote(), enabled=note&&!armed;
+  for(const rect of $("roll").querySelectorAll("[data-pitch]")){
+    const {start,pitch,gate}=rect.dataset;
+    rect.setAttribute("role","button");
+    rect.setAttribute("tabindex",armed?"-1":"0");
+    rect.setAttribute("aria-label",noteName(+pitch)+" at step "+(+start+1)+", gate "+gate);
+    rect.setAttribute("aria-pressed",Boolean(note && +pitch===note.pitch && +start===note.step));
+    rect.classList.toggle("chord-peer",Boolean(note && +start===note.step));
+  }
+  $("editSelection").textContent=armed?"Finish recording to edit notes.":
+    note?noteName(note.pitch)+" · step "+(note.step+1)+" · gate "+note.gate+(note.gate===1?" step":" steps"):
+    "Select a note to edit its chord or gate.";
+  $("chordLeft").disabled=!enabled||note.step===0;
+  $("chordRight").disabled=!enabled||note.step===15;
+  $("gateShorter").disabled=!enabled||note.gate===1;
+  $("gateLonger").disabled=!enabled||note.gate===16;
+}
+function selectRect(event){
+  const rect=event.target.closest("[data-pitch]");
+  if(!rect||armed)return;
+  selection={step:+rect.dataset.start,pitch:+rect.dataset.pitch};updateEditor();
+}
+$("roll").addEventListener("click",selectRect);
+$("roll").addEventListener("keydown",event=>{
+  if(event.key==="Enter"||event.key===" "){event.preventDefault();selectRect(event);}
+});
+function editSelection(steps,gateDelta){
+  const note=selectedNote();
+  if(!note||armed)return;
+  try{
+    const step=note.step+steps, gate=note.gate+gateDelta;
+    const notes=steps?moveChord(take.notes,note.step,step):setGate(take.notes,step,note.pitch,gate);
+    // Preserve releases already in flight while retiring the earlier recording undo.
+    const edited=new OrganLoop(16);
+    edited.notes=notes;edited.ends=take.ends;
+    if(gateDelta){
+      const id=0x80000000+step*128+note.pitch;
+      if(edited.ends.has(id))edited.ends.set(id,edited.ends.get(id)+gateDelta);
+    }
+    take=edited;selection={step,pitch:note.pitch};
+    recordedAt.clear();roll();
+  }catch(error){$("editSelection").textContent=error.message;}
+}
+$("chordLeft").onclick=()=>editSelection(-1,0);
+$("chordRight").onclick=()=>editSelection(1,0);
+$("gateShorter").onclick=()=>editSelection(0,-1);
+$("gateLonger").onclick=()=>editSelection(0,1);
 function roll(){
   const notes=new Map(take.notes.map(n=>[n.step*128+n.pitch,n]));
   for(const n of take.held.values()){
@@ -23,7 +76,7 @@ function roll(){
     notes.set(step*128+n.pitch,{...n,step,gate});
   }
   drawCursor=drawOrganNotes($("roll"),{length:16,notes:[...notes.values()]});
-  drawCursor(cursor);$("undo").disabled=!take.canUndo||armed;
+  updateEditor();drawCursor(cursor);$("undo").disabled=!take.canUndo||armed;
 }
 function recUI(){
   $("record").setAttribute("aria-pressed",armed);
@@ -163,7 +216,7 @@ function soundStep(absolute,at){
   const handle=setTimeout(()=>{
     sequencerTimers.delete(handle);
     for(const event of take.events(absolute)){
-      if(event.type==="off")voice.noteOff(event.id);
+      if(event.type==="off")voice.endGate(event.id);
       else if(event.type==="on" && recordedAt.get((absolute%16)*128+event.note)!==absolute)
         voice.noteOn(event.id,event.note,event.velocity);
     }
@@ -183,7 +236,7 @@ function stopBeat(){
   finish();
   for(const handle of sequencerTimers)clearTimeout(handle);
   sequencerTimers.clear();
-  for(const id of take.ends.keys())voice?.noteOff(id);
+  for(const id of take.ends.keys())voice?.endGate(id);
   take.ends.clear();recordedAt.clear();
   playing=false;transportVersion++;clearInterval(timer);timer=null;rig.stopDrums();showStep(-1);
   $("play").textContent="▶ Play Backbeat";$("play").setAttribute("aria-pressed","false");
@@ -278,13 +331,19 @@ async function card(body){
   if(!response.ok)throw Error(data.error||"Project storage unavailable");
   return data;
 }
-async function reloadProject(){
+async function reloadProject(practice=false){
   if(saving||projectLoading)return;
   projectLoading=true;
   const main=document.querySelector("main");main.inert=true;
   try{
     const data=await card(),song=data.pattern,lane=song.rings;
-    const nextTake=OrganLoop.load({length:16,notes:lane?.notes??[],rotor:{}});
+    const usePractice=practice && !lane;
+    let notes=lane?.notes??[];
+    if(usePractice){
+      notes=[[60,64,67],[62,65,69]].flatMap((chord,index)=>
+        chord.map(pitch=>({step:index*8,pitch,velocity:96,gate:2})));
+    }
+    const nextTake=OrganLoop.load({length:16,notes,rotor:{}});
     stop();backing=song;revision=data.revision;stepDuration=15/song.bpm;
     if(rig.ctx){rig.master(song.master,song.filter,true);rig.tempo(song.bpm);}
     $("tempo").textContent=song.bpm+" BPM";
@@ -296,13 +355,13 @@ async function reloadProject(){
         button.setAttribute("aria-pressed",on);
       });
     }
-    take=nextTake;base=lane?.base??60;$("level").value=lane?.level??75;
+    take=nextTake;selection=null;base=lane?.base??60;$("level").value=lane?.level??75;
     hitEdits.clear();keyboard();updateLevel();recUI();
-    $("projectMessage").textContent=revision?"Loaded Buddy Backbeat · revision "+revision:"New Buddy Backbeat";
+    $("projectMessage").textContent=usePractice?"Two practice chords · unsaved":revision?"Loaded Buddy Backbeat · revision "+revision:"New Buddy Backbeat";
   }catch(e){$("projectMessage").textContent=e.message;}
   finally{main.inert=false;projectLoading=false;$("saveProject").disabled=revision===null;}
 }
-$("loadProject").onclick=reloadProject;
+$("loadProject").onclick=()=>reloadProject();
 $("saveProject").onclick=async()=>{
   if(saving||projectLoading||revision===null)return;
   finish();saving=true;
@@ -320,4 +379,4 @@ $("saveProject").onclick=async()=>{
   }catch(e){$("projectMessage").textContent=e.message;}
   finally{saving=false;$("saveProject").disabled=$("loadProject").disabled=false;}
 };
-reloadProject();
+reloadProject(new URLSearchParams(location.search).get("take")==="chords");

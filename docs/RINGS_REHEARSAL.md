@@ -11,6 +11,12 @@ In the [local Rings emulator](http://127.0.0.1:8734/rings.html), press **Record 
 and **Play Backbeat**. Hold **A + D + G** for C major, then **S + F + H** for D minor.
 Release one key early to see its shorter gate in the piano roll. **Finish recording**
 keeps the 16-step loop playing. Arm again to overdub, or use **Undo pass**.
+To start with two chords, open the [practice roll](http://127.0.0.1:8734/rings.html?take=chords).
+It offers an unsaved C major and D minor pair when the project has no saved Rings lane.
+With Record off, select a note in the piano roll. **Chord → Later** and **← Earlier**
+move every note that starts on that step. **Note gate − / +** changes only the selected
+pitch in sixteenths. Listen on the next loop: the sequencer damps the string at its
+gate, up to the recorded pluck's natural decay. Live keys still ring after release.
 **Save project** stores Rings notes, velocities, gates, keyboard octave, level and
 your kick/snare edits alongside the existing Buddy kit and Organ part on the simulated card.
 **Reload project** stops playback and restores the saved revision. Press **Play Backbeat**
