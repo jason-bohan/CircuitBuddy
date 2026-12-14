@@ -1,0 +1,295 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Read-only Novation file protocol, matching web/rhythm-sample.js. One open
+   file session, no full SysEx block or WAV in RAM. Never send file writes. */
+#include "direct-rhythm-wave.h"
+enum direct_job { DR_IDLE,DR_SETTINGS,DR_PROJECTS,DR_PROJECT,DR_NAMES,DR_WAVE };
+static struct {
+    unsigned host,connected,raw,file_open,close_pending,ack,started,have_map,have_pack;
+    enum direct_job job;
+    uint8_t pack,project,known_project,row,wanted,slot[8],start[8],length[8],channels[8],live_slot[8],live_mask;
+    uint8_t header[112],seen[16],project_header[8],mask,group,streaming,bad;
+    unsigned rx_len,row_count,expected,listed,counter,declared,received;
+    uint32_t crc,deadline,quiet;
+    uint8_t in_frame;
+    char filename[96];
+    const char *status;
+    struct direct_wave wave;
+} direct;
+static const char *direct_label(void){
+    if(direct.connected)return "Connected: Circuit Rhythm";
+    return direct.status?direct.status:"USB device mode";
+}
+static void direct_status(const char *s){
+    direct.status=s;mixer_dirty=1;
+    cb_copy(cb_band,sizeof cb_band,(const uint8_t *)s,sizeof cb_band-1);
+    cb_band_until=(plat_ms()+2600u)|1u;cb_band_rev++;
+}
+static const uint8_t direct_prefix[]={240,0,32,41,1,99,3};
+static int direct_send(const uint8_t *body,unsigned len,int settings){
+    uint8_t msg[24];
+    unsigned n=settings?6:7;
+    memcpy(msg,direct_prefix,n);
+    memcpy(msg+n,body,len);n+=len;msg[n++]=247;
+    if(plat_midi_out_room(TO_USB)<(n+2)/3)return 0;
+    for(unsigned i=0;i<n;i+=3){
+        unsigned left=n-i,cin=left>3?4:4+left;
+        uint32_t pkt=cin|((uint32_t)msg[i]<<8);
+        if(left>1)pkt|=(uint32_t)msg[i+1]<<16;
+        if(left>2)pkt|=(uint32_t)msg[i+2]<<24;
+        plat_midi_send(pkt,TO_USB);
+    }
+    return 1;
+}
+static int direct_command(uint8_t op){return direct_send(&op,1,0);}
+static void direct_end(void){
+    if(direct.file_open && direct.connected && !direct_command(65))direct.close_pending=1;
+    direct.file_open=direct.ack=direct.started=0;direct.job=DR_IDLE;
+}
+static void direct_fail(const char *s){
+    direct_end();direct_status(s);
+    direct.quiet=plat_ms()+250;
+}
+static void direct_begin(enum direct_job job){
+    direct_end();
+    if(direct.close_pending){direct_fail("USB busy - tap again");return;}
+    direct.job=job;direct.deadline=plat_ms()+4000;
+    direct.row_count=0;direct.expected=~0u;direct.listed=255;
+    memset(direct.seen,0,sizeof direct.seen);
+    if(job==DR_SETTINGS){
+        uint8_t query=73;
+        if(!direct_send(&query,1,1))direct_fail("USB busy - tap again");
+    }else{
+        direct.file_open=direct_command(64);
+        if(!direct.file_open)direct_fail("USB busy - tap again");
+    }
+}
+static unsigned direct_type(void){return direct.job==DR_PROJECTS || direct.job==DR_PROJECT?3:5;}
+static unsigned direct_slot(void){return direct.job==DR_PROJECT?direct.project:direct.slot[direct.row];}
+static int direct_nibbles(const uint8_t *p,uint32_t *value){
+    uint32_t n=0;
+    for(unsigned i=0;i<8;i++){if(p[i]>15)return 0;n=(n<<4)|p[i];}
+    *value=n;return 1;
+}
+static void direct_data(uint8_t b){
+    if(direct.received>=direct.declared){direct.bad=1;return;}
+    unsigned pos=direct.received++;
+    uint32_t crc=direct.crc^b;
+    for(unsigned i=0;i<8;i++)crc=(crc>>1)^((0u-(crc&1))&0xedb88320u);
+    direct.crc=crc;
+    if(direct.job==DR_PROJECT){
+        if(pos<8)direct.project_header[pos]=b;
+        if(pos>=0x28cec && pos<0x28cf4)direct.slot[pos-0x28cec]=b;
+        if(pos>=0x28d21 && pos<0x28d21+8*41){
+            unsigned rel=pos-0x28d21;
+            if(rel%41==0)direct.start[rel/41]=b&127;
+            if(rel%41==1)direct.length[rel/41]=b&127;
+        }
+    }else direct_wave_byte(&direct.wave,b);
+}
+static void direct_publish(void){
+    cb_editor_cap=0;cb_loading=0;cb_replacing=0;
+    cb_kit_pack=direct.pack;cb_drum_track=direct.row;cb_drum_slot=direct.slot[direct.row];
+    cb_start=direct.start[direct.row];cb_length=direct.length[direct.row];
+    cb_copy(cb_drum_title,sizeof cb_drum_title,(const uint8_t *)direct.filename,sizeof direct.filename-1);
+    for(unsigned i=0;i<100;i++){
+        unsigned k=i*direct.wave.columns/100;
+        cb_drum_peaks[2*i]=((direct.wave.low[k]+32768)*127+32767)/65535;
+        cb_drum_peaks[2*i+1]=((direct.wave.high[k]+32768)*127+32767)/65535;
+    }
+    cb_drum_revision++;panel_last_marker=0;panel_remember_sample(0);
+    cb_enter(CB_DRUM);cb_dirty=1;
+}
+static void direct_directory(unsigned n){
+    const uint8_t *h=direct.header;
+    if(n<11 || h[8]!=direct_type() || h[9]!=direct.pack)return;
+    if(h[7]==11 && n==12){
+        direct.expected=h[10]+128u*h[11];
+        if(direct.expected>(direct.job==DR_PROJECTS?64u:128u)){direct_fail("Invalid SD directory");return;}
+    }else if(h[7]==12 && n>11){
+        unsigned id=h[10];
+        if(id>=(direct.job==DR_PROJECTS?64u:128u))return;
+        uint8_t bit=1u<<(id%8);
+        if(!(direct.seen[id/8]&bit)){direct.seen[id/8]|=bit;direct.row_count++;}
+        if(direct.job==DR_PROJECTS)direct.listed=id;
+        else if(id==direct.slot[direct.row]){
+            cb_copy(direct.filename,sizeof direct.filename,h+11,n-11<95?n-11:95);
+            direct.listed=id;
+        }
+    }else return;
+    direct.deadline=plat_ms()+4000;
+    if(direct.expected!=direct.row_count)return;
+    if(direct.job==DR_PROJECTS){
+        if(!direct.known_project || !(direct.seen[direct.project/8]&(1u<<(direct.project%8)))){
+            if(direct.row_count!=1){direct_fail("Reload the Rhythm project");return;}
+            direct.project=direct.listed;
+        }
+        direct_begin(DR_PROJECT);
+    }else if(direct.listed!=direct.slot[direct.row] || !direct.filename[0])direct_fail("Sample slot empty");
+    else direct_begin(DR_WAVE);
+}
+static void direct_finish_frame(unsigned n){
+    const uint8_t *h=direct.header;
+    if(n>=26 && !memcmp(h,direct_prefix,6) && h[6]==9 && h[25]<32){
+        unsigned changed=direct.have_pack && h[25]!=direct.pack;
+        if(changed){direct.have_map=direct.known_project=direct.live_mask=0;direct.wanted=0;}
+        direct.pack=h[25];direct.have_pack=1;memcpy(direct.channels,h+7,8);
+        if(direct.job==DR_SETTINGS){
+            direct_begin(direct.have_map?DR_NAMES:DR_PROJECTS);
+        }else if(changed && direct.job!=DR_IDLE)direct_fail("Pack changed - tap again");
+        return;
+    }
+    if(n<8 || memcmp(h,direct_prefix,7) || !direct.file_open)return;
+    if(h[7]==5){direct_fail("Rhythm refused SD read");return;}
+    if(h[7]==4 && !direct.ack){
+        direct.ack=1;
+        uint8_t kind=direct_type();
+        uint8_t dir[]={11,kind,direct.pack,2};
+        uint8_t file[]={1,0,0,0,0,0,0,0,0,kind,direct.pack,(uint8_t)direct_slot(),2};
+        int ok=direct.job==DR_PROJECTS || direct.job==DR_NAMES?direct_send(dir,sizeof dir,0):direct_send(file,sizeof file,0);
+        if(!ok)direct_fail("USB busy - tap again");
+        return;
+    }
+    if(!direct.ack)return;
+    if(direct.job==DR_PROJECTS || direct.job==DR_NAMES){direct_directory(n);return;}
+    if(n<19 || h[16]!=direct_type() || h[17]!=direct.pack || h[18]!=direct_slot())return;
+    if(h[7]==1 && n==28 && !direct.started && h[19]==1){
+        uint32_t size;
+        if(!direct_nibbles(h+20,&size) || (direct.job==DR_PROJECT?size!=0x29484u:(size<44 || size>12u*1024*1024))){
+            direct_fail("Invalid SD file size");return;
+        }
+        direct.started=1;direct.declared=size;direct.received=0;direct.counter=1;direct.crc=~0u;
+        if(direct.job==DR_WAVE){memset(&direct.wave,0,sizeof direct.wave);direct.wave.size=size;}
+    }else if(direct.started && (h[7]==2 || h[7]==3)){
+        uint32_t counter,crc;
+        if(!direct_nibbles(h+8,&counter) || counter!=direct.counter++ || direct.bad){
+            direct_fail("Packet lost - tap again");return;
+        }
+        if(h[7]==2){
+            if(n<=20 || direct.group==1){direct_fail("Invalid SD packet");return;}
+        }else{
+            if(n!=27 || direct.received!=direct.declared || !direct_nibbles(h+19,&crc) || crc!=~direct.crc){
+                direct_fail("Read failed checksum");return;
+            }
+            if(direct.job==DR_PROJECT){
+                if(memcmp(direct.project_header,"RUSE",4) || direct_le32(direct.project_header+4)!=direct.declared){
+                    direct_fail("Invalid Rhythm project");return;
+                }
+                for(unsigned i=0;i<8;i++)if(direct.live_mask&(1u<<i))direct.slot[i]=direct.live_slot[i];
+                direct.have_map=1;direct_begin(DR_NAMES);
+            }else{
+                if(direct.wave.invalid || !direct.wave.data_ok || direct.wave.begin!=direct.wave.size){
+                    direct_fail("Unsupported Rhythm WAV");return;
+                }
+                if(!direct.wanted || direct.wanted==direct.row+1){
+                    direct.wanted=0;direct_publish();direct_status("Rhythm waveform ready");
+                }
+                direct_end();
+            }
+        }
+    }
+    direct.deadline=plat_ms()+4000;
+}
+static void direct_byte(uint8_t b){
+    if(b==240){direct.rx_len=0;direct.in_frame=1;direct.streaming=direct.bad=direct.group=0;return;}
+    if(!direct.in_frame)return;
+    if(b==247){direct.in_frame=0;direct_finish_frame(direct.rx_len);return;}
+    if(b&128){direct.in_frame=0;return;}
+    /* The prefix includes F0. Data payloads can exceed 9 KB on the wire. */
+    if(!direct.rx_len)direct.header[direct.rx_len++]=240;
+    unsigned pos=direct.rx_len++;
+    if(pos<sizeof direct.header)direct.header[pos]=b;
+    if(pos==18 && direct.started && direct.header[7]==2 && !memcmp(direct.header,direct_prefix,7) &&
+       direct.header[16]==direct_type() && direct.header[17]==direct.pack && b==direct_slot()){
+        uint32_t count;
+        direct.streaming=direct_nibbles(direct.header+8,&count) && count==direct.counter;
+    }
+    if(pos>=19 && direct.streaming){
+        if(!direct.group)direct.mask=b;
+        else direct_data(b|(((direct.mask>>(direct.group-1))&1)<<7));
+        direct.group=(direct.group+1)%8;
+        if((pos&255)==0)direct.deadline=plat_ms()+4000;
+    }
+}
+static int direct_product(const char *s){
+    const char *want="circuit rhythm";
+    if(!s)return 0;
+    for(;*want;want++,s++){
+        unsigned c=(uint8_t)*s;
+        if(c>='A' && c<='Z')c+='a'-'A';
+        if(c!=(unsigned)*want)return 0;
+    }
+    return !*s || *s==' ';
+}
+static void direct_poll_link(unsigned lost){
+    unsigned host=plat_usb_host_state();
+    int event=plat_usb_host_msg();
+    if(host!=direct.host || lost){
+        unsigned was_rhythm=direct.connected;
+        if(direct.raw)plat_usb_host_raw(0);
+        unsigned was=direct.host;
+        memset(&direct,0,sizeof direct);
+        direct.host=host;
+        if(host==USBH_CONNECTED){
+            direct.connected=direct_product(plat_usb_host_name());
+            if(direct.connected){plat_usb_host_raw(1);direct.raw=1;}
+            direct_status(direct.connected?"Rhythm connected":"Other USB MIDI device");
+        }else if(host==USBH_LOOKING)direct_status(was_rhythm?"Rhythm unplugged":"Looking for Rhythm");
+        else if(was!=USBH_OFF)direct_status("USB device mode");
+    }
+    if(host==USBH_LOOKING && (event==USBH_MSG_NOMIDI || event==USBH_MSG_LOW))
+        direct_status(event==USBH_MSG_LOW?"USB low speed":"No USB MIDI interface");
+    if(!direct.connected)return;
+    if(direct.close_pending){
+        if(direct_command(65))direct.close_pending=0;
+        else return;
+    }
+    if(direct.job!=DR_IDLE && (int32_t)(plat_ms()-direct.deadline)>=0)direct_fail("SD timeout - tap again");
+    if(direct.quiet && (int32_t)(plat_ms()-direct.quiet)>=0)direct.quiet=0;
+    if(direct.job==DR_IDLE && direct.wanted && !direct.quiet){
+        direct.row=direct.wanted-1;direct.wanted=0;
+        direct.filename[0]=0;direct_status("Reading Rhythm sample");
+        direct_begin(DR_SETTINGS);
+    }
+}
+static int direct_event(uint32_t pkt){
+    unsigned cin=pkt&15,status=(pkt>>8)&255,key=(pkt>>16)&127,v=pkt>>24;
+    if((pkt&0xf0)!=0)return 1; /* the Rhythm's USB MIDI port is cable zero */
+    if(cin>=4 && cin<=7){
+        unsigned count=cin==4?3:cin-4;
+        if(!direct.quiet)for(unsigned i=0;i<count;i++)direct_byte((uint8_t)(pkt>>(8+i*8)));
+        else direct.quiet=plat_ms()+250;
+        return 1;
+    }
+    if(status==0xaf && key==119){
+        if(v>=1 && v<=8)direct.wanted=v;
+        else if(v>=9 && v<=15){
+            direct.wanted=0;
+            if(direct.job!=DR_IDLE){direct_end();direct.quiet=plat_ms()+250;}
+        }
+        return 1;
+    }
+    if(status==0xcf && key<64){
+        direct.project=key;direct.known_project=1;direct.have_map=direct.live_mask=direct.wanted=0;
+        if(direct.job!=DR_IDLE)direct_fail("Project changed - tap again");
+    }
+    if((status&240)==176 && key==8 && direct.have_pack && v<128){
+        for(unsigned i=0;i<8;i++)if(direct.channels[i]==(status&15)){
+            direct.live_slot[i]=v;direct.live_mask|=1u<<i;
+            if(direct.have_map){
+                if(direct.job!=DR_IDLE && direct.slot[i]!=v)direct_fail("Sample changed - tap again");
+                direct.slot[i]=v;
+            }
+        }
+    }
+    return 0;
+}
+/* Non-file MIDI continues through the usual instrument input handler. Bound
+   each drain; the BSP holds the next bulk packet while its raw ring is full. */
+static int direct_next(uint32_t *pkt,uint32_t *from,unsigned *budget){
+    if(plat_midi_in(pkt,0)){*from=plat_midi_in_from();return 1;}
+    if(direct.raw)while(*budget && plat_usb_host_rx(pkt)){
+        --*budget;
+        if(!direct_event(*pkt)){*from=TO_USB;return 1;}
+    }
+    return 0;
+}

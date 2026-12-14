@@ -789,9 +789,12 @@ static void cb_update_panel_leds(void){
     old_modes=modes;old_keys=cb_held;old_playing=cb_led_transport;old_record=record;
     cb_panel_leds(modes,cb_held,cb_led_transport,record);
 }
+#include "direct-rhythm.h"
 static void cb_poll_inputs(void){
     cb_record_check_usb();
-    if(plat_usb_lost()){
+    unsigned lost=plat_usb_lost();
+    direct_poll_link(lost);
+    if(lost){
         cb_clear_record_tracks();
         cb_led_transport=0;
         mixer_remote_mask=0;mixer_dirty=1;
@@ -802,9 +805,10 @@ static void cb_poll_inputs(void){
         for(unsigned i=0;i<6;i++)memset(&track_wts[i],0,sizeof track_wts[i]);
         for(unsigned pitch=0;pitch<75;pitch++)cb_seq_velocity[pitch]=cb_slot_voices[pitch]=0;
     }
-    uint32_t packet;
-    for(unsigned i=0;i<32 && plat_midi_in(&packet,0);i++){
-        if(phone_request(packet,plat_midi_in_from()))continue;
+    uint32_t packet,from;
+    unsigned budget=128;
+    for(unsigned i=0;i<32 && direct_next(&packet,&from,&budget);i++){
+        if(phone_request(packet,from))continue;
         unsigned status=(packet>>8)&255,note=(packet>>16)&127,velocity=(packet>>24)&127;
         if(status==0xbc && note==123){synth_arp_release(1);bass_release(2);chord_release(2);fm_release(2);organ_silence(2);continue;}
         if(status>=248){cb_led_realtime(status);bass_clock(status);vz_clock(status);continue;}
@@ -959,6 +963,9 @@ static void cb_input(void){
         host_press=host_switched=0;
     }
 
+    if(cb_page==CB_DRUM && direct.connected && (push&((1u<<B_SEL)|(1u<<B_EDIT)))){
+        direct_status("Direct waveform preview");cb_poll_inputs();return;
+    }
     if(push&(1u<<B_HOME))cb_enter(CB_SYNTH);
     else if(push&(1u<<B_FX))cb_enter(CB_FX);
     else if((push&(1u<<B_EDIT)) && cb_page==CB_DRUM && cb_editor_cap){
@@ -1100,7 +1107,7 @@ static void cb_input(void){
         }
         if(cb_dest_mode==1 && sel){cb_destination=cb_bound((int)cb_destination+sel,7);cb_dirty=1;}
         if(!cb_loading && !cb_editor_frames && (push&(1u<<B_PLAY)))cb_request(CB_EDITOR_AUDIO);
-    }else if(cb_page==CB_DRUM && (k1||k2)){
+    }else if(cb_page==CB_DRUM && !direct.connected && (k1||k2)){
         cb_start=cb_bound((int)cb_start+k1,127);cb_length=cb_bound((int)cb_length+k2,127);
         uint8_t edit[]={0xf0,125,67,66,54,cb_drum_track,cb_drum_slot,cb_start,cb_length,0xf7};
         plat_sysex_send(edit,sizeof edit);cb_dirty=1;
@@ -1685,6 +1692,10 @@ static void panel_sample_view(void){
     unsigned a=overview?cb_region_in:cb_start,b=overview?cb_region_out:a+(127-a)*cb_length/127;
     if(overview||drum){cv_rect(a*223/127,3,2,94,P_TRIM);cv_rect(b*223/127,3,2,94,P_TRIM);}
     cv_blit(8,50);
+    if(drum && direct.connected){
+        panel_keys(PK("CR","Tap a row",P_MINT),PN,PK("HOME","Back",0));
+        return;
+    }
     if(overview||drum){
         char n[16];cb_number(a,n);panel_control(0,overview?"K1 In":"K1 Start",n,a,P_TRIM);
         unsigned v=overview?b:cb_length;cb_number(v,n);panel_control(1,overview?"K2 Out":"K2 Length",n,v,P_TRIM);
@@ -1915,7 +1926,15 @@ void app_frame(void){
 }
 #ifdef PLAT_HOST
 int app_expect(const char *what,int *got){
-    if(!strcmp(what,"cb_page"))*got=cb_page;
+    if(!strcmp(what,"direct_connected"))*got=direct.connected;
+    else if(!strcmp(what,"direct_job"))*got=direct.job;
+    else if(!strcmp(what,"direct_slot"))*got=cb_drum_slot;
+    else if(!strcmp(what,"direct_peak"))*got=cb_drum_peaks[0]*128+cb_drum_peaks[1];
+    else if(!strcmp(what,"direct_title")){
+        uint32_t hash=0;for(const char *p=cb_drum_title;*p;p++)hash=hash*31+(unsigned)*p;
+        *got=hash&0x7fffffff;
+    }
+    else if(!strcmp(what,"cb_page"))*got=cb_page;
     else if(!strcmp(what,"panel_full_clears"))*got=panel_full_clears;
     else if(!strcmp(what,"cb_rows"))*got=cb_rows;
     else if(!strcmp(what,"cb_band"))*got=cb_band[0]?(cb_band_until?2:1):0;
