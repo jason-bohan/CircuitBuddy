@@ -108,6 +108,37 @@ class BassEngine(unittest.TestCase):
         played = "".join(steps)
         self.assertTrue(all(x != y for x, y in zip(played, played[1:])), played)
 
+    def test_arp_downbeat_and_first_six_clocks(self):
+        # Start with the tempo established. In both directions the first Clock
+        # is the downbeat; the seventh Clock begins the second sixteenth.
+        chord = ["key 0 down", "key 5 down", "tap ARP", "spin SELECT 1"]
+        for mode, delay, expected in [(1, 0, [53, 58]), (2, 0, [58, 53]), (1, 680, [53, 58])]:
+            with self.subTest(mode=mode, first_clock_delay=delay):
+                select = ["spin SELECT 1"] if mode == 2 else []
+                script = LOCAL_BASS + chord + select + ["clock 30 25", "midi USB FA", f"wait {delay}",
+                                                        "wav start.wav", "clock 12 25", "wavstop"]
+                out, wavs, _ = run(script)
+                self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+                pcm, rate = wavs["start"]
+                for step, pitch in enumerate(expected):
+                    start = 150 * step
+                    window = pcm[rate * (start + 5) // 1000:rate * (start + 115) // 1000]
+                    other = 58 if pitch == 53 else 53
+                    self.assertGreater(tone_energy(window, rate, hz(pitch) / 2),
+                                       4 * tone_energy(window, rate, hz(other) / 2))
+
+    def test_arp_start_resets_the_free_running_phase(self):
+        script = LOCAL_BASS + ["key 0 down", "key 5 down", "key 9 down", "tap ARP", "spin SELECT 1",
+                               "clock 8 25", "midi USB FC", "midi USB FA", "wav local.wav",
+                               "wait 90", "wavstop"]
+        out, wavs, _ = run(script)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        pcm, rate = wavs["local"]
+        window = pcm[rate * 20 // 1000:]
+        downbeat = tone_energy(window, rate, hz(53) / 2)
+        for other in [58, 62]:
+            self.assertGreater(downbeat, 4 * tone_energy(window, rate, hz(other) / 2))
+
     def test_cutoff_and_resonance_shape_the_spectrum(self):
         # On a slot's page each knob turn is reported (73): cutoff 62 and resonance 38 at start.
         def tone(*knobs):

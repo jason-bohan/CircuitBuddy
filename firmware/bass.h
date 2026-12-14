@@ -10,6 +10,7 @@ struct bass_lane {
 };
 static struct bass_lane bass_lane[BASS_SLOTS];
 static unsigned bass_slot=6,bass_clock_steps,bass_pulses,bass_last_clock,bass_clock_seen,bass_restart;
+static unsigned bass_start_pending;
 static float bass_period=5512.5f; /* sixteenth at 120 BPM, in audio frames */
 static void bass_note(unsigned slot,unsigned pitch,unsigned velocity,unsigned owner){
     if(slot>=BASS_SLOTS || pitch<29 || pitch>103)return;
@@ -25,28 +26,37 @@ static void bass_release(unsigned owner){
     for(unsigned s=0;s<BASS_SLOTS;s++)for(unsigned p=0;p<75;p++)
         if(bass_lane[s].owners[p]&owner)bass_note(s,p+29,0,owner);
 }
+static void bass_downbeat(void){
+    bass_clock_steps=0;bass_restart++;
+    for(unsigned s=0;s<BASS_SLOTS;s++)bass_lane[s].origin=0;
+}
 static void bass_clock(unsigned status){
-    if(status==250){   /* Start: the arp begins again from its first note on every lane */
-        bass_pulses=0;bass_clock_steps=0;bass_restart++;for(unsigned s=0;s<BASS_SLOTS;s++)bass_lane[s].origin=0;return;}
-    if(status==252){bass_clock_seen=0;return;}
+    if(status==250){bass_pulses=0;bass_start_pending=1;bass_downbeat();return;}
+    if(status==252){bass_clock_seen=0;bass_start_pending=0;return;}
     if(status!=248)return;
     unsigned now=plat_ms(),delta=now-bass_last_clock;
     if(bass_clock_seen && delta>=8 && delta<=100)bass_period+=(delta*264.6f-bass_period)*.12f;
     bass_last_clock=now;bass_clock_seen=1;
-    if(!(bass_pulses++%6))bass_clock_steps++;
+    if(!(bass_pulses++%6)){
+        /* The first Clock after Start is the downbeat. Re-anchor its gate
+         * even if a late first pulse left time for a local step. */
+        if(bass_start_pending){bass_start_pending=0;bass_downbeat();}
+        else bass_clock_steps++;
+    }
 }
 
 struct bass_voice {unsigned slot,pitch;float level,phase,sub,low,band,increment,target,g,damp;};
 static struct bass_voice bass_voices[BASS_VOICES];
 static unsigned bass_active[BASS_VOICES],bass_active_count;
 static void bass_block(uint32_t frames){
-    static unsigned internal,last_step,last_restart;
+    static unsigned last_step,last_restart;
     static float elapsed;
     unsigned external=bass_clock_seen && plat_ms()-bass_last_clock<500;
     if(last_restart!=bass_restart){elapsed=0;last_restart=bass_restart;}
-    if(external){if(last_step!=bass_clock_steps){elapsed=0;last_step=bass_clock_steps;}internal=bass_clock_steps;}
-    else if(elapsed>=bass_period){elapsed-=bass_period;internal++;bass_clock_steps=internal;}
-    unsigned step=external?bass_clock_steps:internal, used=0;
+    if(external){if(last_step!=bass_clock_steps)elapsed=0;}
+    else if(elapsed>=bass_period){elapsed-=bass_period;bass_clock_steps++;}
+    last_step=bass_clock_steps;
+    unsigned step=bass_clock_steps,used=0;
     unsigned slots[BASS_VOICES],pitches[BASS_VOICES],targets[BASS_VOICES];
     for(unsigned s=0;s<BASS_SLOTS && used<BASS_VOICES;s++){
         struct bass_lane *l=&bass_lane[s];unsigned n=l->count;if(!n)continue;
