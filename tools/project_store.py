@@ -46,6 +46,7 @@ def migrate(record):
 DRUM, WTS, RESAMPLE, BASS, CHORD, FM, ORGAN, FORMANT = 1, 2, 3, 4, 5, 6, 7, 8
 POOL_BLOCKS, BLOCK_FRAMES = 384, 128  # native take pool: 384 blocks of 128 frames
 TAKE_FRAMES = 32768  # one take, about 1.49 s at 22,050 Hz
+KIT_LOCKS = ("start", "cutoff")  # kitShape in web/drum-kit.js: sample start and low-pass cutoff, 0-127
 
 
 def _int(v, lo, hi):
@@ -78,6 +79,9 @@ def check_phrase(p, max_notes=4):
     for note in (*p["notes"].values(), *(n for chord in chords.values() for n in chord)):
         if "scan" in note and not _int(note["scan"], 0, 127):
             raise ProjectError("Invalid hit Scan lock")
+        for lock in KIT_LOCKS:  # per-hit kit locks (docs/PARAMETER_LOCKS.md)
+            if lock in note and not _int(note[lock], 0, 127):
+                raise ProjectError(f"Invalid hit {lock} lock")
     for tick, ccs in p["automation"].items():
         if not (isinstance(tick, str) and re.fullmatch(r"[0-9]{1,18}", tick) and _int(int(tick), 0, bars * 96 - 1)) or not isinstance(ccs, dict) or any(
                 cc not in ("22", "74", "93") or not _int(v, 0, 3 if cc == "93" else 127) for cc, v in ccs.items()):
@@ -136,7 +140,9 @@ def check_engines(engines, takes):
             if (i != 0 or kind != DRUM or "samples" in s or not isinstance(k, dict)
                     or not vector("sounds", 16, 127, True) or not vector("pads", 8, 15)
                     or not vector("positions", 8, 31) or len(set(k["positions"])) != 8
-                    or not _int(k.get("shape"), 0, 4)):
+                    or not _int(k.get("shape"), 0, 4)
+                    # Optional base sound for each of the 16 sounds, as checkKit() in web/drum-kit.js.
+                    or any(lock in k and not vector(lock, 16, 127) for lock in KIT_LOCKS)):
                 raise ProjectError("Invalid drum kit")
             if k["shape"] < 4:
                 width = (4, 3, 8, 2)[k["shape"]]

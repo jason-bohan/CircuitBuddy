@@ -1,4 +1,5 @@
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -365,6 +366,107 @@ store.save(folder, song, rhythm, takes={k: bytes.fromhex(v) for k,v in audio.ite
         with self.assertRaisesRegex(ProjectError, "Scan"):
             save(self.folder, self.song(), self.rhythm, takes={"kick": wav(1), "snare": wav(1)})
         self.assertFalse((self.folder / "audio").exists())
+
+    def kit_track(self):
+        """A 16-sound kit with base Start/cutoff and two locked hits (docs/PARAMETER_LOCKS.md)."""
+        kit = {"sounds": list(range(16)), "pads": list(range(8)), "shape": 4,
+               "positions": [0, 1, 2, 3, 8, 9, 10, 11],
+               "start": [0] * 15 + [40], "cutoff": [127] * 15 + [90]}
+        beat = phrase(1, s0=48, s4=63, s8=48)
+        beat["notes"]["0"].update(start=20, cutoff=64)
+        beat["notes"]["4"].update(start=127)
+        beat["chords"] = {"0": [{"pitch": 49, "velocity": 90, "gate": 6, "cutoff": 0}]}
+        return {"type": project_store.DRUM, "kit": kit, "phrase": beat}
+
+    def test_kit_start_and_cutoff_locks_survive_save_and_reopen(self):
+        self.engines[0] = self.kit_track()
+        save(self.folder, self.song(), self.rhythm, takes={"kick": wav(100), "snare": wav(200)})
+        self.assertEqual(load(self.folder, self.rhythm)[0]["engines"], self.engines)
+        # Clear only the cutoff lock: Start stays on that hit, the other hit is untouched.
+        edited = json.loads(json.dumps(self.engines))
+        del edited[0]["phrase"]["notes"]["0"]["cutoff"]
+        save(self.folder, self.song(edited), self.rhythm, keep_audio=["kick", "snare"])
+        notes = load(self.folder, self.rhythm)[0]["engines"][0]["phrase"]["notes"]
+        self.assertEqual((notes["0"].get("start"), "cutoff" in notes["0"], notes["4"]["start"]), (20, False, 127))
+        # Scan-only and lock-free material, saved before kit locks existed, still loads unchanged.
+        legacy = [{"type": project_store.DRUM, "phrase": phrase(2, s0=36, s16=36)}, self.engines[1],
+                  None, None, {"type": project_store.WTS, "patch": [20, 0, 90], "phrase": phrase(1, s0=60)}]
+        legacy[4]["phrase"]["notes"]["0"]["scan"] = 99
+        before = json.loads(json.dumps(legacy))
+        save(self.folder, {"name": "Legacy", "engines": legacy}, self.rhythm)
+        self.assertEqual(load(self.folder, self.rhythm)[0]["engines"], before)
+
+    def test_bad_kit_locks_are_refused_before_publish(self):
+        def bad(change):
+            track = self.kit_track()
+            change(track)
+            self.engines[0] = track
+            return self.song()
+        cases = [
+            (lambda t: t["phrase"]["notes"]["0"].update(start=128), "start lock"),
+            (lambda t: t["phrase"]["notes"]["4"].update(cutoff=-1), "cutoff lock"),
+            (lambda t: t["phrase"]["notes"]["4"].update(cutoff=True), "cutoff lock"),
+            (lambda t: t["phrase"]["notes"]["4"].update(start=None), "start lock"),
+            (lambda t: t["phrase"]["chords"]["0"][0].update(cutoff=200), "cutoff lock"),
+            (lambda t: t["kit"].update(start=[0] * 15), "drum kit"),
+            (lambda t: t["kit"]["cutoff"].__setitem__(3, 128), "drum kit"),
+            (lambda t: t["kit"].update(cutoff=None), "drum kit"),
+        ]
+        for change, message in cases:
+            with self.subTest(message=message), self.assertRaisesRegex(ProjectError, message):
+                save(self.folder, bad(change), self.rhythm, takes={"kick": wav(1), "snare": wav(1)})
+        self.assertFalse((self.folder / "audio").exists())
+
+    def test_load_revalidates_older_archive_with_bad_kit_lock(self):
+        self.engines[0] = self.kit_track()
+        save(self.folder, self.song(), self.rhythm, takes={"kick": wav(100), "snare": wav(200)})
+        path = self.folder / "song-0.json"
+        record = json.loads(path.read_bytes())["record"]
+        record["song"]["engines"][0]["phrase"]["notes"]["0"]["start"] = 300
+        path.write_bytes(project_store.encode(dict(record=record, sha256=project_store.digest(project_store.encode(record)))))
+        with self.assertRaisesRegex(ProjectError, "start lock"):
+            load(self.folder, self.rhythm)
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_kit_lock_rules_match_the_bridge(self):
+        """The same tracks through web/ checkKit + checkedPhrase and through check_engines."""
+        tracks = []
+        for change in (lambda t: None,
+                       lambda t: t["phrase"]["notes"]["0"].update(start=128),
+                       lambda t: t["phrase"]["notes"]["0"].update(cutoff=0),
+                       lambda t: t["phrase"]["notes"]["4"].update(start=-1),
+                       lambda t: t["phrase"]["notes"]["4"].update(cutoff=None),
+                       lambda t: t["phrase"]["chords"]["0"][0].update(start=127),
+                       lambda t: t["phrase"]["chords"]["0"][0].update(start=128),
+                       lambda t: t["kit"].pop("start"),
+                       lambda t: t["kit"].update(start=[0] * 17),
+                       lambda t: t["kit"]["cutoff"].__setitem__(0, 128),
+                       lambda t: t["kit"]["start"].__setitem__(0, 127)):
+            track = self.kit_track()
+            change(track)
+            tracks.append(track)
+        script = """
+import {checkedPhrase} from "./web/engine-slots.js";
+import {checkKit} from "./web/drum-kit.js";
+let input=""; process.stdin.on("data",d=>input+=d).on("end",()=>{
+  console.log(JSON.stringify(JSON.parse(input).map(t=>{
+    try{checkKit(t.kit);checkedPhrase(t.phrase,16);return true}catch{return false}})));
+});
+"""
+        root = Path(__file__).resolve().parents[1]
+        result = subprocess.run(["node", "--input-type=module", "-e", script], cwd=root,
+                                input=json.dumps(tracks), text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        bridge = json.loads(result.stdout)
+
+        def desktop(track):
+            try:
+                project_store.check_engines([track], {})
+                return True
+            except ProjectError:
+                return False
+        self.assertEqual([desktop(t) for t in tracks], bridge)
+        self.assertEqual(bridge, [True, False, True, False, False, True, False, True, False, False, True])
 
     def test_takes_over_the_ram_pool_are_refused(self):
         with self.assertRaisesRegex(ProjectError, "RAM pool"):
