@@ -16,11 +16,17 @@ const stride=64;
 let patternLength=16;
 const storage="circuitbuddy.pattern.v3",rig=new AudioRig(),pad=[],trackKeys=[],dials=[];
 const query=new URLSearchParams(location.search);
+const cardMode=query.get("card")==="sim" && query.get("pattern")==="buddy-backbeat";
+let cardBusy=false;
 const backbeat=query.get("pattern")==="buddy-backbeat";
 const seed=backbeat?[[0,8,10],[4,12]]:[[0,8],[4,12],[0,2,4,6,8,10,12,14],[3,15]];
 if(backbeat){
  $("tempo").value=100;
  $("status").textContent="Buddy Backbeat · 100 BPM";
+}
+if(cardMode){
+ $("save").textContent="Save project";$("load").textContent="Load card project";
+ $("status").textContent="Buddy Backbeat · Simulated card";
 }
 let steps=Array.from({length:8*stride},(_,i)=>({on:seed[Math.floor(i/stride)]?.includes(i%stride)??false,velocity:96,repeats:1}));
 let tracks=names.map((_,i)=>({macro:[...defaults],mute:false,color:colours[i],sound:i}));
@@ -282,7 +288,7 @@ const trackControls={trackSlope:3,trackDrive:4,trackHigh:5,trackLow:6};
 function trackControl(i,v){tracks[selectedTrack()].macro[i]=clamp(v,0,127);dirty();render();}
 const index=i=>(Math.floor(tr/4)*4+(i>>3))*stride+page*8+i%8;
 function msg(s){$("status").textContent=s;}
-function dirty(){msg("Unsaved changes · Browser storage");}
+function dirty(){msg(cardMode?"Unsaved changes · Simulated card":"Unsaved changes · Browser storage");}
 function route(){rig.master(Number($("master").value),Number($("filter").value),line);rig.tempo(bpm());}
 async function enable(){await rig.enable(!!(organLoop.notes.length||Object.keys(organLoop.rotor).length));route();}
 function sendState(force=false){
@@ -453,7 +459,7 @@ $("panelMaster").oninput=e=>{$("master").value=e.target.value;$("master").dispat
 $("settingsScreen").onclick=()=>{$("panelSettings").close();$("openScreen").click();};
 $("settingsMidi").onclick=()=>{$("panelSettings").close();$("connectHardware").focus();};
 
-$("panelSave").onclick=()=>save();$("projects").onclick=()=>$("load").focus();
+$("panelSave").onclick=()=>save();$("projects").onclick=()=>cardMode?$("load").click():$("load").focus();
 $("tempoKey").onclick=()=>$("tempo").focus();$("pageSelect").onclick=()=>setPage((page+1)%8);
 $("patternsKey").onclick=()=>{view="Steps";render();};
 $("sampleKey").onclick=async()=>{await enable();openPage("sample");};
@@ -505,12 +511,36 @@ async function togglePlay(){
 $("play").onclick=togglePlay;
 const int=(v,lo,hi)=>Number.isInteger(v)&&v>=lo&&v<=hi;
 const validSteps=(a,n)=>Array.isArray(a)&&a.length===n&&a.every(s=>s&&typeof s.on==="boolean"&&int(s.velocity,1,127)&&int(s.repeats,1,4));
-function save(){try{
+async function cardRequest(method,body){
+ const res=await fetch("/api/simulator/buddy-backbeat",{method,body,cache:"no-store",
+   headers:body?{"Content-Type":"application/json"}:{}});
+ if(!res.headers.get("Content-Type")?.includes("application/json"))throw Error("Start the local song simulator to use the card");
+ const data=await res.json();
+ if(!res.ok)throw Error(data.error||"Card unavailable");
+ return data;
+}
+function setCardBusy(value){
+ cardBusy=value;for(const id of ["panelSave","save","load","projects"])$(id).disabled=value;
+}
+async function save(){if(cardBusy)return;try{
  const take=OrganLoop.load(organLoop.snapshot());take.held=new Map(organLoop.held);take.finish(recordTick());
- localStorage.setItem(storage,JSON.stringify({version:3,patternLength,bpm:bpm(),steps,tracks,gridEffect:fx,chorus,scan,organ,organLoop:take.snapshot(),engine:rig.engine}));msg("Saved in this browser");}catch{msg("Browser storage unavailable");}}
+ const body=JSON.stringify({version:3,patternLength,bpm:bpm(),steps,tracks,gridEffect:fx,chorus,scan,organ,
+   organLoop:take.snapshot(),engine:rig.engine,arpMode,master:Number($("master").value),filter:Number($("filter").value)});
+ if(cardMode){
+   setCardBusy(true);msg("Saving Buddy Backbeat…");
+   const {revision}=await cardRequest("POST",body);msg("Saved Buddy Backbeat · revision "+revision);
+ }else{localStorage.setItem(storage,body);msg("Saved in this browser");}
+ }catch(e){msg(cardMode?"Could not save Buddy Backbeat · "+e.message:"Browser storage unavailable");}
+ finally{if(cardMode)setCardBusy(false);}}
 $("save").onclick=save;
-$("load").onclick=()=>{try{const raw=localStorage.getItem(storage)||localStorage.getItem("circuitbuddy.pattern.v2")||localStorage.getItem("circuitbuddy.pattern.v1");
- if(!raw){msg("No saved pattern in this browser");return;}const p=JSON.parse(raw);
+$("load").onclick=async()=>{if(cardBusy)return;try{
+ let p,card;
+ if(cardMode){
+   setCardBusy(true);card=await cardRequest("GET");p=card.pattern;
+ }else{
+   const raw=localStorage.getItem(storage)||localStorage.getItem("circuitbuddy.pattern.v2")||localStorage.getItem("circuitbuddy.pattern.v1");
+   if(!raw){msg("No saved pattern in this browser");return;}p=JSON.parse(raw);
+ }
  if(!int(p.bpm,40,240))throw Error();
  if(p.version===1&&validSteps(p.steps,32)){const old=p.steps;p.steps=Array.from({length:128},(_,i)=>(i>>4)<4&&i%16<8?old[(i>>4)*8+i%16]:{on:false,velocity:96,repeats:1});p.tracks=names.map(()=>({macro:[...defaults],mute:false}));p.version=2;}
  if(p.version===2&&validSteps(p.steps,128)){
@@ -527,9 +557,13 @@ $("load").onclick=()=>{try{const raw=localStorage.getItem(storage)||localStorage
  const restoredOrgan=p.organ??defaultOrgan,engine=p.engine??"WTS";
  if(!int(restoredOrgan.stops,0,3)||!int(restoredOrgan.speed,0,127)||!["Organ","WTS"].includes(engine))throw Error();
  const restoredLoop=p.organLoop===undefined?new OrganLoop(p.patternLength):OrganLoop.load(p.organLoop);
+ if(!int(p.arpMode??0,0,3)||!int(p.master??75,0,100)||!int(p.filter??0,-64,63))throw Error("Invalid mixer or arp setting");
  setLabEngine(engine==="Organ"?organIndex:0);organ={...restoredOrgan};rig.setOrgan(organ);
- stop();organLoop=restoredLoop;cancelAll();scan=savedScan;rig.setScan(scan);chorus=restoredChorus;rig.setChorus(chorus);setEffect(restoredFX);steps=p.steps;tracks=p.tracks;patternLength=p.patternLength;$("tempo").value=p.bpm;route();render();msg("Reloaded from this browser");
- }catch{msg("Could not read saved pattern");}};
+ stop();organLoop=restoredLoop;cancelAll();scan=savedScan;rig.setScan(scan);chorus=restoredChorus;rig.setChorus(chorus);setEffect(restoredFX);steps=p.steps;tracks=p.tracks;patternLength=p.patternLength;$("tempo").value=p.bpm;
+ setArp(p.arpMode??0);$("master").value=p.master??75;$("filter").value=p.filter??0;
+ route();render();msg(cardMode?(card.recovered?"Recovered":"Loaded")+" Buddy Backbeat · revision "+card.revision:"Reloaded from this browser");
+ }catch(e){msg(cardMode?"Could not load Buddy Backbeat · "+e.message:"Could not read saved pattern");}
+ finally{if(cardMode)setCardBusy(false);}};
 for(const id of ["midi","line"])$(id).onclick=()=>{if(id==="midi")midi=!midi;else line=!line;const on=id==="midi"?midi:line;
  $(id).lastChild.textContent=on?" Connected":" Disconnected";$(id).setAttribute("aria-pressed",on);route();render();};
 $("pop").onclick=()=>{enable().catch(()=>{});pop=window.open("fm1.html","circuitbuddy_fm1","popup,width=720,height=540");if(pop)pop.focus();else msg("Allow the pop-up to open the FM-1 window");};

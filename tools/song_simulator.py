@@ -1,0 +1,128 @@
+"""Serve the playable Rhythm and a local, file-backed Buddy Backbeat test card."""
+import argparse
+import json
+import re
+import threading
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import project_store
+
+ROOT = Path(__file__).resolve().parents[1]
+API = "/api/simulator/buddy-backbeat"
+IDENTITY = {"pack": "00_Buddy", "project": 1, "bank": "lab-drums-v1"}
+LAUNCH = "/?pattern=buddy-backbeat&engine=organ&take=rotor&card=sim"
+
+
+def integer(value, low, high):
+    return type(value) is int and low <= value <= high
+
+
+def step_count(n):
+    return integer(n, 8, 64) and n % 8 == 0
+
+
+def valid_kit(tracks, steps):
+    return (isinstance(steps, list) and len(steps) == 512 and all(
+        type(s["on"]) is bool and integer(s["velocity"], 1, 127) and integer(s["repeats"], 1, 4)
+        for s in steps)
+        and isinstance(tracks, list) and len(tracks) == 8 and all(
+            type(t["mute"]) is bool and re.fullmatch("#[a-fA-F0-9]{6}", t["color"])
+            and integer(t["sound"], 0, 7) and isinstance(t["macro"], list) and len(t["macro"]) == 8
+            and all(integer(v, 0, 127) for v in t["macro"]) for t in tracks))
+
+
+def valid_phrase(loop):
+    length, notes = loop["length"], loop["notes"]
+    if not step_count(length) or not isinstance(notes, list) or len(notes) > 128 * length:
+        return False
+    positions = {str(i) for i in range(length)}
+    return (all(integer(n["step"], 0, length-1) and integer(n["pitch"], 0, 127)
+                and integer(n["velocity"], 1, 127) and integer(n["gate"], 1, length) for n in notes)
+            and len({(n["step"], n["pitch"]) for n in notes}) == len(notes)
+            and all(k in positions and integer(v, 0, 127) for k, v in loop["rotor"].items()))
+
+
+def valid_snapshot(p):
+    if not isinstance(p, dict) or p.get("version") != 3:
+        return False
+    try:
+        return (step_count(p["patternLength"]) and integer(p["bpm"], 40, 240)
+            and valid_kit(p["tracks"], p["steps"]) and valid_phrase(p["organLoop"])
+            and p["engine"] in ("Organ", "WTS") and integer(p["organ"]["stops"], 0, 3)
+            and integer(p["organ"]["speed"], 0, 127) and integer(p["scan"], 0, 127)
+            and type(p["chorus"]["on"]) is bool and integer(p["chorus"]["mode"], 0, 2)
+            and integer(p["chorus"]["tone"], 0, 127)
+            and p["gridEffect"] in ("", "Beat Repeat", "Reverser", "Gater", "Auto Filter",
+                                    "Digitiser", "Phaser", "Vinyl")
+            and integer(p["arpMode"], 0, 3) and integer(p["master"], 0, 100)
+            and integer(p["filter"], -64, 63))
+    except (TypeError, KeyError, AttributeError):
+        return False
+
+
+class Handler(SimpleHTTPRequestHandler):
+    def reply(self, status, data):
+        body = json.dumps(data).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if self.path == "/":
+            self.send_response(302)
+            self.send_header("Location", LAUNCH)
+            self.end_headers()
+            return
+        if self.path != API:
+            return super().do_GET()
+        try:
+            with self.server.card_lock:
+                song, revision, recovered = project_store.load(self.server.song_dir, IDENTITY)
+            self.reply(200, dict(pattern=song, revision=revision, recovered=recovered))
+        except (OSError, project_store.ProjectError) as exc:
+            self.reply(404 if str(exc) == "Project not found" else 409, dict(error=str(exc)))
+
+    def do_POST(self):
+        if self.path != API:
+            return self.reply(404, dict(error="Unknown simulator project"))
+        host = self.headers.get("Host")
+        if (host not in (f"localhost:{self.server.server_port}", f"127.0.0.1:{self.server.server_port}")
+                or self.headers.get("Origin") not in (None, f"http://{host}")):
+            return self.reply(403, dict(error="Use the local simulator"))
+        try:
+            size = int(self.headers.get("Content-Length", 0))
+            if self.headers.get_content_type() != "application/json" or not 0 < size <= 1048576:
+                raise ValueError("Expected a project snapshot under 1 MiB")
+            snapshot = json.loads(self.rfile.read(size))
+            if not valid_snapshot(snapshot):
+                raise ValueError("Incomplete Buddy Backbeat snapshot")
+        except (ValueError, RecursionError) as exc:
+            return self.reply(400, dict(error=str(exc)))
+        try:
+            with self.server.card_lock:
+                revision = project_store.save(self.server.song_dir, snapshot, IDENTITY)
+        except (OSError, project_store.ProjectError) as exc:
+            return self.reply(503, dict(error=f"Card save failed: {exc}"))
+        self.reply(200, dict(revision=revision))
+
+
+def server_for(card, port):
+    server = ThreadingHTTPServer(("127.0.0.1", port), partial(Handler, directory=str(ROOT / "web")))
+    server.song_dir = Path(card) / "00_Buddy" / "Buddy Backbeat"
+    server.card_lock = threading.Lock()
+    return server
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--card", type=Path, default=ROOT / "build/one-press-simulator/card")
+    parser.add_argument("--port", type=int, default=8734)
+    args = parser.parse_args()
+    with server_for(args.card, args.port) as server:
+        print(f"http://127.0.0.1:{server.server_port}{LAUNCH}", flush=True)
+        server.serve_forever()
