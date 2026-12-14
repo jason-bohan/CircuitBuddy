@@ -81,13 +81,16 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
   let latest,editorSource,takeOffer,queue=Promise.resolve(),ack,live=true,trackProtocol=false;
   let rhythm,rhythmOutput,rhythmListener,rhythmGeneration=0;
   const formant=formantLive(m=>{if(output.state==="connected")output.send(m);},
-    m=>{if(rhythmOutput?.state==="connected")rhythmOutput.send(m);});
+    m=>{if(rhythmOutput?.state==="connected")rhythmOutput.send(m);},report);
   const kit=rhythmKit(access,output,report,()=>{
     if(latest?.[2]===6)latest=undefined;
     editorSource=undefined;
     slots.project();
     formant.bind(kit.formantSeed());publishMixerRoutes();syncRhythmSends();
-  },syncRhythmSends);
+  },()=>{
+    // A remap can make the former Formant channel a different track.
+    formant.bind(kit.formantSeed());publishMixerRoutes();syncRhythmSends();
+  });
   const keyboard=splitKeyboard(m=>output.send(m),m=>recorder.receiveFM(m),data=>start({data}),report);
   let mixerOpen=false,mixerTypes=[],nativeMask=-1,pendingMixerSlot=-1;
   // Read-only Buddy Mixer state for web/mixer.html; polls 107/7 only while a mixer view is open.
@@ -312,8 +315,8 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
       const control=data[1],slot=control===96?0:control===111?1:control-80;
       if(slot>=0 && slot<8 && (mixerOpen || (control>=80 && control<=87))){
         if(mixerOpen){output.send([...header,107,3,slot,data[2],247]);mixerView.knob(slot);}
-        // Mixer closed: LP Filter (knob 7) edits the 16-sound kit's cutoff like Start edits Start.
-        else if(control===86 && slots.kitFocused())slots.editKitSound("cutoff",data[2]-64);
+        // Mixer closed: on Formant these are native synth macros, not sample filters.
+        else if(!formant.turn(data) && control===86 && slots.kitFocused())slots.editKitSound("cutoff",data[2]-64);
         return;
       }
       if(control===110)output.send([...header,107,4,247]); // recover after reconnect

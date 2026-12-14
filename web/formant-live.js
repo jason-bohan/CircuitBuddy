@@ -16,7 +16,9 @@ function publishedFormant(d,pack){
     String.fromCharCode(...bytes.slice(40,48)).replace(/\0+$/,"").toLowerCase()==="formant";
 }
 
-export function formantLive(sendFM,sendCR){
+// Native Formant macros are CC21–28, not stock sample-track knob names.
+const extraNames=["Decay","Sustain","Release","Formant Shift","Bandwidth","Breath"];
+export function formantLive(sendFM,sendCR,report=()=>{}){
   let state,capable=false,published=false,active=false,pending=false;
   const held=new Set();
   let slot=-1;
@@ -33,12 +35,18 @@ export function formantLive(sendFM,sendCR){
   }
   function probe(){if(state && capable){pending=true;sendCR([...card,247]);}}
   function bind(seed){
-    leave();published=pending=false;state=seed?{...seed,saved:true}:null;if(capable)capability();probe();
+    leave();published=pending=false;
+    state=seed?{...seed,saved:true,extra:Array(6).fill(null),prompted:0}:null;
+    if(capable)capability();probe();
   }
   function observe(cc,value){
     if(cc===8){state.preset=value<16?value:127;state.saved=false;}
     else if(cc===21)state.morph=value;
     else if(cc===22)state.attack=value;
+    else {
+      state.extra[cc-23]=value;
+      return; // The legacy FM-1 page shows only Morph and Attack.
+    }
     if(active)screen(false);
   }
   function adjust(which,delta){
@@ -47,9 +55,28 @@ export function formantLive(sendFM,sendCR){
     if(value===previous)return;
     sendCR([176+state.channel,cc,value]);observe(cc,value);
   }
+  function turn(d){
+    if(!active || d.length!==3 || d[0]!==175 || !Number.isInteger(d[1]) || !Number.isInteger(d[2]) || d[2]<1 || d[2]>127)return false;
+    const source=d[1],index=source===96 || source===80?0:source===111 || source===81?1:source-80;
+    if(index<0 || index>7)return false;
+    const delta=d[2]-64;
+    if(!delta)return true;
+    if(index<2){adjust(index+1,delta);return true;}
+    const i=index-2,known=state.extra[i];
+    if(known===null){
+      if(!(state.prompted&(1<<i))){
+        state.prompted|=1<<i;
+        report("Formant: move "+extraNames[i]+" on native Rhythm Track 8 once to pick up its current value.");
+      }
+      return true;
+    }
+    const cc=21+index,value=Math.max(0,Math.min(127,known+delta));
+    if(value!==known){sendCR([176+state.channel,cc,value]);observe(cc,value);}
+    return true;
+  }
   return {
     ownsTrack8:()=>!!state && published,
-    bind, leave, available, note,
+    bind, leave, available, note, turn,
     focus(index){if(!available())return false;slot=index;active=true;screen(true);return true;},
     rhythm(d){
       if(prefix(d,card)){
@@ -57,12 +84,13 @@ export function formantLive(sendFM,sendCR){
         return true;
       }
       if(!state)return false;
-      if(d.length===3 && d[0]===176+state.channel && [8,21,22].includes(d[1])){
-        observe(d[1],d[2]);return active;
+      const cc=d[1];
+      if(d.length===3 && d[0]===176+state.channel && Number.isInteger(cc) &&
+         (cc===8 || cc>=21 && (cc<=22 || published && cc<=28)) &&
+         Number.isInteger(d[2]) && d[2]>=0 && d[2]<=127){
+        observe(cc,d[2]);return active;
       }
-      if(active && d.length===3 && d[0]===175 && (d[1]===96 || d[1]===111)){
-        adjust(d[1]===96?1:2,d[2]-64);return true;
-      }
+      if(turn(d))return true;
       if(active && d[0]===175 && d[1]===119 && d[2]!==8+slot)leave();
       return false;
     },
