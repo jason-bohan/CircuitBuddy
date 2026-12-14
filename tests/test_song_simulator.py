@@ -157,6 +157,152 @@ AudioRig.prototype.drum = function(sound, velocity, time, macros, lane) {
                 self.assertFalse(page.evaluate("drumCalls.some(hit => hit.lane === 4 && hit.velocity === 55)"))
 
     @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"), "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
+    def test_duplicate_step_retains_source_and_copies_supported_fields(self):
+        from playwright.sync_api import expect, sync_playwright
+        with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:
+            with pw.chromium.launch(channel=os.getenv("CB_BROWSER_CHANNEL") or None,
+                                    executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None,
+                                    args=["--mute-audio"]) as browser:
+                page = browser.new_page(viewport={"width": 1280, "height": 1400}, has_touch=True)
+                original = backbeat()
+                original["patternLength"] = 24
+                source = dict(on=True, velocity=55, repeats=3)
+                original["steps"][272] = source
+                original["steps"][273] = dict(on=True, velocity=81, repeats=2)
+                call(url, original)
+
+                def observe_hits(route):
+                    response = route.fetch()
+                    route.fulfill(response=response, body=response.text() + """
+window.drumCalls = [];
+const originalDrum = AudioRig.prototype.drum;
+AudioRig.prototype.drum = function(sound, velocity, time, macros, lane) {
+  window.drumCalls.push({ lane, velocity, time });
+  return originalDrum.call(this, sound, velocity, time, macros, lane);
+};
+""")
+
+                page.route("**/audio.js", observe_hits)
+                page.goto(url + "/?card=sim&pattern=buddy-backbeat")
+                expect(page.locator("#status")).to_contain_text("revision 1")
+                duplicate = page.locator("#duplicateKey")
+                expect(duplicate).to_be_enabled()
+                page.locator("#bank button").nth(4).click()
+                paging = page.get_by_role("combobox", name="Demo step page")
+                paging.select_option("2")
+                pads = page.locator("#grid .pad")
+                duplicate.scroll_into_view_if_needed()
+                pads.nth(0).scroll_into_view_if_needed()
+                devtools = page.context.new_cdp_session(page)
+
+                def point(locator, finger):
+                    box = locator.bounding_box()
+                    return {"x": box["x"] + box["width"]/2, "y": box["y"] + box["height"]/2, "id": finger}
+
+                def touch(kind, points=()):
+                    devtools.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": list(points)})
+
+                mod = point(duplicate, 1)
+                touch("touchStart", [mod])
+                expect(duplicate).to_have_attribute("aria-pressed", "true")
+
+                def tap_pad(i):
+                    touch("touchStart", [mod, point(pads.nth(i), 2)])
+                    touch("touchEnd", [point(pads.nth(i), 2)])  # Lift the pad finger, not Duplicate.
+                    expect(duplicate).to_have_attribute("aria-pressed", "true")
+
+                tap_pad(3)  # Empty pads cannot become the source or toggle on.
+                expect(pads.nth(3)).to_have_attribute("aria-pressed", "false")
+                tap_pad(0)
+                expect(pads.nth(0)).to_have_attribute("aria-label", "Bass step 17 · Copy source")
+                tap_pad(1)  # Overwrite a hit.
+                tap_pad(8)  # Ignore a different lane.
+                tap_pad(2)  # Original source remains available.
+                expect(pads.nth(2)).to_have_attribute("aria-pressed", "true")
+                expect(pads.nth(8)).to_have_attribute("aria-pressed", "false")
+                # Lifting Duplicate before a destination must not replay its release as a toggle.
+                touch("touchStart", [mod, point(pads.nth(2), 2)])
+                touch("touchEnd", [mod])
+                expect(duplicate).to_have_attribute("aria-pressed", "false")
+                touch("touchEnd")
+                expect(pads.nth(2)).to_have_attribute("aria-pressed", "true")
+                expect(pads.nth(0)).to_have_attribute("aria-label", "Bass step 17")
+
+                touch("touchStart", [mod])
+                tap_pad(0)
+                touch("touchCancel")
+                expect(duplicate).to_have_attribute("aria-pressed", "false")
+                expect(pads.nth(0)).to_have_attribute("aria-label", "Bass step 17")
+
+                page.keyboard.down("Shift")
+                touch("touchStart", [mod])
+                page.keyboard.up("Shift")
+                tap_pad(0)
+                tap_pad(5)
+                expect(pads.nth(5)).to_have_attribute("aria-pressed", "false")
+                touch("touchEnd")
+
+                shortcut = page.get_by_role("button", name="Duplicate steps", exact=True)
+                shortcut.focus()
+                page.keyboard.press("Space")
+                expect(shortcut).to_have_attribute("aria-pressed", "true")
+                pads.nth(0).focus()
+                page.keyboard.press("Enter")
+                pads.nth(4).click()
+                expect(pads.nth(4)).to_have_attribute("aria-pressed", "true")
+                page.keyboard.press("Escape")
+                expect(shortcut).to_have_attribute("aria-pressed", "false")
+                shortcut.click()
+                pads.nth(0).click()
+                paging.select_option("1")
+                expect(shortcut).to_have_attribute("aria-pressed", "false")
+                paging.select_option("2")
+
+                shortcut.click()
+                pads.nth(0).click()
+                clear = page.get_by_role("button", name="Clear next step")
+                clear.click()
+                expect(shortcut).to_have_attribute("aria-pressed", "false")
+                pads.nth(4).click()
+                expect(clear).to_have_attribute("aria-pressed", "false")
+                expect(pads.nth(4)).to_have_attribute("aria-pressed", "false")
+                self.assertEqual(page.evaluate("drumCalls"), [])
+
+                page.locator("#save").evaluate("(button) => button.click()")
+                expect(page.locator("#status")).to_contain_text("revision 2")
+                saved = call(url)["pattern"]
+                expected = copy.deepcopy(original["steps"])
+                expected[273] = expected[274] = source
+                expected[276] = dict(on=False, velocity=96, repeats=1)
+                self.assertEqual(saved["steps"], expected)
+                self.assertEqual(saved["tracks"], original["tracks"])
+                self.assertEqual(saved["patternLength"], 24)
+
+                page.reload()
+                expect(page.locator("#status")).to_contain_text("revision 2")
+                page.locator("#play").click()
+                expect(page.locator("#play")).to_have_attribute("aria-label", "Stop")
+                page.wait_for_function("drumCalls.filter(hit => hit.lane === 4 && hit.velocity === 55).length >= 9", timeout=10000)
+                hits = page.evaluate("drumCalls.filter(hit => hit.lane === 4 && hit.velocity === 55).slice(0,9)")
+                for left, right in zip(hits, hits[1:]):
+                    self.assertAlmostEqual(right["time"] - left["time"], 0.05, places=5)
+                self.assertFalse(page.evaluate("drumCalls.some(hit => hit.lane === 4 && hit.velocity === 81)"))
+                page.locator("#bank button").nth(4).click()
+                paging.select_option("2")
+                shortcut.click()
+                pads.nth(0).click()
+                pads.nth(3).click()
+                page.keyboard.press("Escape")
+                expect(page.locator("#play")).to_have_attribute("aria-label", "Stop")
+                page.wait_for_function(
+                    """after => drumCalls.filter(hit => hit.lane === 4 && hit.velocity === 55 && hit.time > after).length >= 14""",
+                    arg=hits[-1]["time"], timeout=12000)
+                scheduled = page.evaluate(
+                    "() => drumCalls.filter(hit => hit.lane === 4 && hit.velocity === 55).map(hit => hit.time)")
+                self.assertTrue(any(abs(t - hits[0]["time"] - 4.05) < 0.00001 for t in scheduled))
+
+
+    @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"), "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
     def test_track_fx_uses_independent_session_sends(self):
         from playwright.sync_api import expect, sync_playwright
         with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:
