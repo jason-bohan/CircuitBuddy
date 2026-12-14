@@ -2,7 +2,7 @@
 class RhythmGridFX extends AudioWorkletProcessor {
   constructor(){
     super();
-    this.cc=0;
+    this.cc=0;this.gaterStart=null;
     this.beat=Math.round(sampleRate*60/112);
     this.size=Math.ceil(sampleRate*2);
     this.history=[new Float32Array(this.size),new Float32Array(this.size)];
@@ -11,6 +11,11 @@ class RhythmGridFX extends AudioWorkletProcessor {
     this.frame=0;this.phase=0;
     this.port.onmessage=({data})=>{
       if(data.bpm){this.beat=Math.round(sampleRate*60/data.bpm);return;}
+      if(typeof data.performanceGater==="boolean"){
+        if(!data.performanceGater)this.gaterStart=null;
+        else if(this.gaterStart===null)this.gaterStart=this.frame;
+        return;
+      }
       if(data.value===1)this.cc=data.cc;
       else if(this.cc===data.cc)this.cc=0;
     };
@@ -18,15 +23,16 @@ class RhythmGridFX extends AudioWorkletProcessor {
   process(inputs,outputs){
     const input=inputs[0],out=outputs[0];
     const slice=Math.max(1,Math.round(this.beat/4));
+    const performing=this.gaterStart!==null,cc=performing?44:this.cc;
     for(let i=0;i<out[0].length;i++,this.frame++){
-      const pos=this.frame%this.size,within=this.frame%slice;
-      const lfo=this.cc===46||this.cc===56||this.cc===60?Math.sin(this.phase):0;
+      const pos=this.frame%this.size,within=(performing?this.frame-this.gaterStart:this.frame)%slice;
+      const lfo=cc===46||cc===56||cc===60?Math.sin(this.phase):0;
       this.phase=(this.phase+Math.PI/this.beat)%(2*Math.PI);
       for(let ch=0;ch<out.length;ch++){
         const x=(input[ch]||input[0])?.[i]||0,h=this.history[ch];
         h[pos]=x;
         let y=x;
-        switch(this.cc){
+        switch(cc){
           case 39:
             if(Math.floor(this.frame/slice)%2)y=h[(pos+this.size-slice)%this.size];
             break;
@@ -34,7 +40,7 @@ class RhythmGridFX extends AudioWorkletProcessor {
             y=h[(pos+this.size-1-2*within)%this.size];
             break;
           case 44:
-            y*=Math.max(0,Math.min(1,within/32,(slice*.58-within)/32));
+            y*=Math.max(0,Math.min(1,performing&&this.frame-this.gaterStart<slice?1:within/32,(slice*.58-within)/32));
             break;
           case 46:
             this.low[ch]+=(.015+.22*(1+lfo))*(x-this.low[ch]);y=this.low[ch];break;
