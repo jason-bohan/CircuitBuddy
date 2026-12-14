@@ -1,4 +1,5 @@
 import {Chorus} from "./chorus.js";
+import {setOneShotSlope} from "./rhythm-macros.js";
 import {connectOrgan, defaultOrgan} from "./organ.js";
 import {Jacquard,defaultScan} from "./jacquard.js";
 // Original demonstration voices. Signal flow matches the two virtual cables.
@@ -71,7 +72,7 @@ export class AudioRig {
     hp.type="highpass";hp.frequency.value=25*2**(m[5]/17);hp.Q.value=.6;
     lp.type="lowpass";lp.frequency.value=120*2**(m[6]/17);lp.Q.value=.6+5*m[7]/127;
     const level=velocity/127*.6;
-    g.gain.setValueAtTime(level,at);g.gain.exponentialRampToValueAtTime(Math.max(.0001,level*.005),at+duration*(.2+m[3]/100));
+    setOneShotSlope(g.gain,m[3],level,at,duration/src.playbackRate.value);
     const shaper=c.createWaveShaper();if(m[4]){const drive=1+m[4]/12;shaper.curve=Float32Array.from({length:129},(_,i)=>Math.tanh(drive*(i/64-1))/Math.tanh(drive));}
     src.connect(shaper);shaper.connect(hp);hp.connect(lp);lp.connect(g);g.connect(this.filter);
     this.scheduled.add(src);src.onended=()=>{this.scheduled.delete(src);for(const node of [src,shaper,hp,lp,g])node.disconnect();};
