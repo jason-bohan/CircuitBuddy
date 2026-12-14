@@ -73,6 +73,38 @@ class SongCardTest(unittest.TestCase):
                 self.assertEqual(call(url), dict(pattern=edit, revision=2, recovered=False))
 
     @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"), "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
+    def test_arrhythmia_picker_loaded_pack_and_no_identity(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:
+            with pw.chromium.launch(executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None,
+                                    args=["--mute-audio"]) as browser:
+                page = browser.new_page()
+                errors = []
+                page.on("pageerror", lambda error: errors.append(str(error)))
+                group = page.get_by_role("region", name="Rhythm engine availability rehearsal")
+                menu = page.locator("#menuRows")
+                page.goto(url + "/?rhythm-engine=303&rhythm-assigned-track=4")
+                page.locator("#engines").click()
+                expect(group.get_by_text("Assigned to Buddy Track 4", exact=False)).to_be_visible()
+                expect(group.get_by_role("button", name="303", exact=False)).to_be_enabled()
+                for label in ("Formant", "Rings", "FM"):
+                    expect(group.get_by_role("button", name=label, exact=True)).to_be_disabled()
+                expect(menu.get_by_role("button", name="Organ")).to_be_enabled()
+                menu.get_by_role("button", name="Organ").click()
+                expect(menu.get_by_role("button", name="Organ")).to_have_attribute("aria-pressed", "true")
+                expect(group.get_by_text("Assigned to Buddy Track 4", exact=False)).to_be_visible()
+                group.get_by_role("button", name="303", exact=False).click()
+                expect(page.locator("#rhythmEngineAvailability")).to_be_focused()
+                expect(menu.get_by_role("button", name="Organ")).to_have_attribute("aria-pressed", "true")
+
+                page.goto(url + "/?rhythm-assigned-track=4")
+                page.locator("#engines").click()
+                expect(group.get_by_text("hasn’t been verified", exact=False)).to_be_visible()
+                expect(group.locator("button:disabled")).to_have_count(4)
+                self.assertEqual(errors, [])
+
+    @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"), "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
     def test_hold_clear_erases_only_the_addressed_step_without_audition(self):
         from playwright.sync_api import expect, sync_playwright
         with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:
