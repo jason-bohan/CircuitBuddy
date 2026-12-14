@@ -53,7 +53,7 @@ await rack.settled();
 const saved=rack.snapshot();
 for(const [i,pcm] of original)assert.deepEqual(decodeClip(saved[i].clip),pcm);
 assert.deepEqual(saved[4].patch,[98,3,70]);
-assert.deepEqual(saved[5].patch,[60,44,1,3]);
+assert.deepEqual(saved[5].patch,[60,44,1,3,80,52,96,24,0,64]); // an 11-byte report keeps Classic Acid's extras (docs/BASS_ENGINE.md)
 assert.equal(saved[4].phrase.notes[8].pitch,60);
 assert.deepEqual(saved[6].samples,[8,7,6,5,4,3,2,1]);
 const frozen=rack.snapshot();frozen[2].phrase.notes[0].gate=80;

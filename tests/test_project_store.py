@@ -323,6 +323,19 @@ store.save(folder, song, rhythm, takes={k: bytes.fromhex(v) for k,v in audio.ite
         save(self.folder, self.song(edited), self.rhythm, keep_audio=["kick", "snare"])
         self.assertEqual(load(self.folder, self.rhythm)[0]["engines"][4]["patch"], [90, 10, 0, 0])
 
+    def test_bass_303_patch_round_trip_and_bad_fields(self):
+        # The 303-class Bass saves ten fields; an old four-field patch still loads (docs/BASS_ENGINE.md).
+        save(self.folder, self.song(), self.rhythm, takes={"kick": wav(100), "snare": wav(100)})
+        engines = [dict(e) if e else e for e in self.engines]
+        engines[4]["patch"] = [40, 108, 0, 2, 112, 40, 118, 40, 0, 64]
+        save(self.folder, self.song(engines), self.rhythm, keep_audio=["kick", "snare"])
+        self.assertEqual(load(self.folder, self.rhythm)[0]["engines"][4]["patch"], [40, 108, 0, 2, 112, 40, 118, 40, 0, 64])
+        for bad in ([40, 108, 0, 2, 112, 40, 118, 40, 0, 128], [40, 108, 2, 2, 1, 1, 1, 1, 1, 1],
+                    [40, 108, 0, 2, 112], [40, 108, 0, 2, 1, 1, 1, 1, 1, 1, 1]):
+            engines[4]["patch"] = bad
+            with self.assertRaisesRegex(ProjectError, "Track 5"):
+                save(self.folder, self.song(engines), self.rhythm, keep_audio=["kick", "snare"])
+
     def test_chord_track_round_trip_and_bad_patch(self):
         S = project_store
         engines = [dict(e) if e else e for e in self.engines]

@@ -41,11 +41,11 @@ assert(sent.some(m=>m[0]===146 && m[1]===60 && m[2]===96));
 console.log("Six assignable slots, concurrent loop playback and project recall passed.");
 
 rack.receiveCR([252]);rack.receiveCR([175,119,10]);rack.receiveCR([175,108,9]);rack.receiveCR([175,108,10]);
-assert.deepEqual(rack.snapshot()[2].patch,[62,38,0,0]); // mono, arp off
-rack.receiveFM([240,125,67,66,73,2,44,85,1,2,247]);
+assert.deepEqual(rack.snapshot()[2].patch,[62,38,0,0,80,52,96,24,0,64]); // mono, arp off, Classic Acid (docs/BASS_ENGINE.md)
+rack.receiveFM([240,125,67,66,73,2,44,85,1,2,80,52,96,24,0,64,247]);
 rack.receiveCR([164,1,105]);assert.deepEqual(sent.at(-1),[152,61,105]);
 rack.receiveCR([164,1,0]);rack.stop();
-rack=connect();rack.project();assert.deepEqual(rack.snapshot()[2].patch,[44,85,1,2]);
+rack=connect();rack.project();assert.deepEqual(rack.snapshot()[2].patch,[44,85,1,2,80,52,96,24,0,64]);
 console.log("Bass slot routing and recall of poly, arp and filter settings passed.");
 const commands=[],hits=[],messages=[],racks=[],drafts=new Map();
 const seq=engineSlots({onRack:data=>racks.push(data),fm:{send:m=>messages.push(m)},kit:{...kit,drumNote:(row,v)=>{if(v)hits.push(row);}},
