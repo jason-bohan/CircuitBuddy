@@ -71,3 +71,56 @@ test("inspects bridge-generated WAV archives without writing files",async()=>{
     assert.equal(readFileSync(path).length,16*1024*1024+1);
   }finally{rmSync(folder,{recursive:true,force:true});}
 });
+
+test("compare uses decoded contents and reports equal-count edits by track",async()=>{
+  const {phraseWave}=await import("../web/jacquard-live.js");
+  const folder=mkdtempSync(join(tmpdir(),"buddy-archive-compare-"));
+  try{
+    const before=join(folder,"before.wav"),after=join(folder,"after.wav");
+    const song={...phrase(),engineSlots:[null,{type:2,patch:[17,2,90]},
+      {type:3,phrase:phrase(),clip:"AAABAA=="},{type:7,patch:[2,85],phrase:phrase()}]};
+    const original=phraseWave(song);
+    writeFileSync(before,original);
+
+    const check=(version,status)=>{
+      writeFileSync(after,version);
+      const r=run("compare",before,after);
+      assert.equal(r.status,status,r.stdout+r.stderr);
+      assert.deepEqual(readFileSync(before),Buffer.from(original));
+      assert.deepEqual(readFileSync(after),Buffer.from(version));
+      assert.deepEqual(readdirSync(folder),["after.wav","before.wav"]);
+      return r;
+    };
+
+    const reordered=phraseWave({engineSlots:song.engineSlots,automation:song.automation,
+      chords:song.chords,notes:{0:{gate:12,velocity:90,pitch:60}},bars:2,version:1});
+    reordered[44]=9; // The ordinary WAV's dummy PCM is outside the Buddy payload.
+    assert.notDeepEqual(reordered,original);
+    const same=check(reordered,0);
+    assert.match(same.stdout,/Same decoded contents/);
+    assert.match(same.stdout,/Not checked:.*audio playback/);
+
+    const changed=structuredClone(song);
+    changed.engineSlots[2].clip="AAACAA=="; // Same frames, one sample changed.
+    changed.engineSlots[3].phrase.chords[0][0].gate=20; // Same notes, one gate changed.
+    const different=check(phraseWave(changed),3);
+    assert.match(different.stdout,/Different decoded contents/);
+    assert.match(different.stdout,/Track 3: embedded PCM/);
+    assert.match(different.stdout,/Track 4: phrase/);
+    assert.doesNotMatch(different.stdout,/Track [12]:/);
+
+    assert.match(check(phraseWave({...song,rackOnly:true}),3).stdout,/Archive mode/);
+    assert.match(check(phraseWave(phrase()),3).stdout,/Engine assignments: stored only in the first archive/);
+    assert.match(check(phraseWave({...song,futureField:1}),3).stdout,/Other decoded archive fields/);
+
+    const failure=check(original.subarray(0,-1),1);
+    assert.equal(failure.stdout,"");
+    assert.match(failure.stderr,/Second archive/);
+    const reversed=run("compare",after,before);
+    assert.equal(reversed.status,1);
+    assert.equal(reversed.stdout,"");
+    assert.match(reversed.stderr,/First archive/);
+    assert.equal(run("compare",before).status,2);
+    assert.equal(run(before).status,0); // Original one-argument inspector remains available.
+  }finally{rmSync(folder,{recursive:true,force:true});}
+});

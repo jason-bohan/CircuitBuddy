@@ -134,3 +134,24 @@ input at 16 MiB), and 2 means incorrect command usage.
 This does not open MIDI ports, modify the copied WAV, check the live Rhythm
 project, resolve referenced pack samples or play audio. It does not repair,
 restore, or prove a physical restart will recover the whole song.
+
+
+To compare two copied archives before a rehearsal:
+
+```sh
+node tools/inspect_buddy_archive.mjs compare "/path/to/earlier.wav" "/path/to/later.wav"
+```
+
+Both files must pass the same Restore decoder. The comparison ignores the
+ordinary WAV wrapper bytes and JSON object key order, but compares the saved
+Buddy contents, including track assignments, patches, notes, gates, automation,
+sample references and embedded PCM. A gate or embedded sample can change even
+if the inspector's counts match. Result: **0** same decoded contents, **3**
+different decoded contents (with changed sections or tracks), **1** unreadable
+or invalid input (no comparison), **2** incorrect usage. File order is earlier
+then later for assignment additions and removals.
+
+“Same decoded contents” does not mean audio equivalence or a complete backup.
+For example, a pair of legacy phrase-only archives cannot establish that the
+rack matches, and the same sample slot can refer to different native audio on
+two different packs.
