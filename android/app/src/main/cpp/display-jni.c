@@ -15,6 +15,8 @@ typedef struct {
 } Target;
 
 enum { LIVE_READY = 1, LIVE_UPDATED = 2, LIVE_UNSUPPORTED = 4, LIVE_FRAME_MAX = 66 };
+/* Highest page sent by the v1 FM-1 protocol: CB_FORMANT in firmware/app.c. */
+enum { LIVE_V1_FORMANT_PAGE = 17 };
 typedef struct {
     CBLogicalState decoded;
     uint8_t frame[LIVE_FRAME_MAX];
@@ -45,8 +47,8 @@ static unsigned live_frame(Screen *s) {
     }
     if (!s->hello || s->unsupported) return 0;
     if (p[4] == CB_MSG_PAGE) {
-        /* Track zero means no active lane. Reject impossible v1 lane numbers. */
-        if (n != 11 || p[6] > CB_TRACKS) return 0;
+        /* Track zero means no active lane; unknown pages do not renew the feed. */
+        if (n != 11 || p[5] > LIVE_V1_FORMANT_PAGE || p[6] > CB_TRACKS) return 0;
         s->page = cb_logical_receive(&s->decoded, p, n) != 0;
         return s->page;
     }
