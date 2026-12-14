@@ -61,8 +61,13 @@ class NativeGrid(unittest.TestCase):
     def test_held_kit_pad_keeps_start_for_a_step_lock(self):
         self.exercise("kit start")
 
+    def test_track8_303_keyboard_macros_and_native_follow(self):
+        self.exercise("303")
+
     def exercise(self, synth):
         mod = (Path(__file__).resolve().parents[1] / 'rhythm-companion/02cbgrid.mod').read_bytes()
+        # The SDK pad map is a literal table in the image (first word 0x18272625).
+        PAD_MAP = mod[mod.index(bytes.fromhex('25262718')):][:96]
         _, _, _, init, frame, event, clock = struct.unpack_from('<7I', mod)
         cpu = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
         cpu.mem_map(0, 0x10000)
@@ -136,9 +141,97 @@ class NativeGrid(unittest.TestCase):
             self.assertEqual([n>>16 for n in notices if n&65535==0x6daf],[3,1])
             return
         def pad(p):
-            table=cpu.mem_read(0x100,96);leds=cpu.mem_read(0x8000,224)
+            table=PAD_MAP;leds=cpu.mem_read(0x8000,224)
             return tuple(leds[table[3*p+k]] for k in range(3))
 
+        if synth=="303":
+            # docs/RHYTHM_303.md: Velocity points the keyboard at track 8 (the 303).
+            # Mock the ABI-3 words: 4 note_port, 5 param, 6 ui. Each stub returns 1.
+            calls={4:[],5:[]};ui=[0]
+            for word,addr in ((4,0x08070100),(5,0x08070200),(6,0x08070300)):
+                cpu.mem_write(0x0806a570+4*word,struct.pack('<I',addr|1))
+                cpu.mem_write(addr,bytes.fromhex('01207047'))
+            regs=(UC_ARM_REG_R0,UC_ARM_REG_R1,UC_ARM_REG_R2,UC_ARM_REG_R3)
+            for word in (4,5):
+                cpu.hook_add(UC_HOOK_CODE,lambda arm,*_,w=word:calls[w].append(tuple(arm.reg_read(r) for r in regs)),
+                             begin=0x08070000+0x100*(word-3),end=0x08070000+0x100*(word-3))
+            def ui_stub(arm,*_):
+                arm.reg_write(UC_ARM_REG_R0,ui[0])
+            cpu.mem_write(0x08070300,bytes.fromhex('00bf7047'))  # nop; bx lr (the hook sets r0)
+            cpu.hook_add(UC_HOOK_CODE,ui_stub,begin=0x08070300,end=0x08070300)
+            ink=(180,160,220)                                            # slot 8's colour
+            velocity_led=lambda:tuple(cpu.mem_read(0x8000+27,2))
+            call(init);call(frame,1);host()
+            call(event,2,10,1);call(event,2,10,0);call(frame,2)
+            self.assertEqual(velocity_led(),(0,0))                       # Note view: Velocity does nothing
+            call(event,2,8,1);call(event,2,8,0)                          # Sample
+            call(event,2,10,1);call(event,2,10,0);call(frame,2)
+            self.assertEqual(velocity_led(),(150,150))
+            self.assertEqual(pad(24),ink)                                # the 303 keyboard: slot 8 keys
+            notices.clear()
+            call(event,1,24,448)                                         # lower C, velocity 96
+            call(event,1,25,256+255)                                     # D while C sounds: accent 127, a slide
+            call(event,1,24,0)                                           # C is no longer sounding: no note off
+            call(event,1,25,0)
+            self.assertEqual(calls[4],[(7,36,96,1),(7,38,127,1),(7,38,0,1)])
+            self.assertFalse([n for n in notices if n&255==0xa5])        # nothing reaches the FM-1 keyboard
+            self.assertGreaterEqual(calls[4][1][2],100)                   # the engine's accent threshold
+            calls[4].clear()
+            call(event,1,8,448);call(event,1,31,448)                     # the two pads of the shared C
+            call(event,1,8,0);call(event,1,31,0)
+            self.assertEqual(calls[4],[(7,48,96,1),(7,48,0,1)])
+            calls[4].clear()
+            for _ in range(6):call(event,2,20,1);call(event,2,20,0)       # Up: a local octave, top C6
+            call(event,1,24,448);call(event,1,24,0)
+            call(event,2,19,1);call(event,2,19,0)
+            call(event,1,24,448)
+            for _ in range(6):call(event,2,19,1);call(event,2,19,0)       # Down while held: its own release
+            call(event,1,24,0)
+            call(event,1,24,448);call(event,1,24,0)
+            self.assertEqual(calls[4],[(7,84,96,1),(7,84,0,1),(7,72,96,1),(7,72,0,1),(7,24,96,1),(7,24,0,1)])
+            self.assertFalse([n for n in notices if n&255==0xa5])
+            # Knobs: relative turns from 64, clamped, as host_param(7, 6+k, v).
+            call(event,5,0,3);call(event,5,0,0xfffe)                     # +3, then -2 (signed 16-bit)
+            call(event,5,7,0xff9c);call(event,5,7,300);call(event,5,7,0xffff)
+            self.assertEqual([c[:3] for c in calls[5]],[(7,6,67),(7,6,65),(7,13,0),(7,13,127),(7,13,126)])
+            call(frame,3)
+            self.assertEqual(pad(7),(220,225,235))                       # the turned knob is white
+            self.assertEqual(pad(0),tuple(c>>3 for c in ink))            # the other knobs dim
+            self.assertEqual([pad(p) for p in range(8,32)],[ink]*24)      # 126: the bar is full
+            calls[5].clear();call(event,5,1,0)                           # a zero step still shows macro 2 (64)
+            call(frame,4)
+            self.assertEqual([c[:3] for c in calls[5]],[(7,7,64)])
+            self.assertEqual([pad(p)==ink for p in range(8,32)],[True]*12+[False]*12)
+            for i in range(5,100):call(frame,i)
+            self.assertEqual(pad(1),tuple(c>>3 for c in ink))           # overlay gone: a black key again
+            # Mixer held: the knobs pan the slot instead; Note view: they edit as before.
+            calls[5].clear();notices.clear()
+            call(event,2,14,1);call(event,5,2,4);call(event,2,14,0)
+            self.assertEqual(calls[5],[]);self.assertIn(0xaf|(50<<8)|(68<<16),notices)
+            # A number key returns to the FM-1 keyboard.
+            call(event,2,7,1);call(event,2,7,0);call(frame,100)
+            self.assertEqual(velocity_led(),(0,0))
+            notices.clear();calls[4].clear()
+            call(event,1,24,448);call(event,1,24,0)
+            self.assertEqual(calls[4],[]);self.assertIn(0xa5|(24<<8)|(96<<16),notices)
+            # host_ui: native track 8 in front, Sample or Note view, selects the 303 keyboard.
+            ui[0]=0x80010207;call(frame,101)                             # Velocity view: no
+            self.assertEqual(velocity_led(),(0,0))
+            ui[0]=0x80000007;call(frame,102)                             # another page in front: no
+            self.assertEqual(velocity_led(),(0,0))
+            ui[0]=0x80010107;call(event,1,24,448);call(frame,103)        # a held key defers the change
+            self.assertEqual(velocity_led(),(0,0))
+            call(event,1,24,0);call(frame,104)
+            self.assertEqual(velocity_led(),(150,150))
+            call(event,2,3,1);call(event,2,3,0);call(frame,105)          # the owner picks slot 4: it stays
+            self.assertEqual(velocity_led(),(0,0))
+            call(event,2,8,1);call(event,2,8,0);call(frame,106)          # Sample again: still no fight
+            self.assertEqual(velocity_led(),(0,0))
+            ui[0]=0x80010003;call(frame,107);ui[0]=0x80010007;call(frame,108)
+            self.assertEqual(velocity_led(),(150,150))
+            ui[0]=0x80010002;call(frame,109)                             # native leaves track 8
+            self.assertEqual(velocity_led(),(0,0))
+            return
         if synth=="save queue":
             for button in (25,26):
                 call(init);call(event,2,8,1);call(event,2,8,0)
