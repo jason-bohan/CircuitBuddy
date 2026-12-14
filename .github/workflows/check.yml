@@ -8,6 +8,10 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# The suites only read the checkout; give the job's token nothing more.
+permissions:
+  contents: read
+
 concurrency:
   group: check-${{ github.ref }}
   cancel-in-progress: true
