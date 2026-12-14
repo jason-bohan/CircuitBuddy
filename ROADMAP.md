@@ -26,7 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
-| Standalone USB Rhythm detection and drum-row waveform | ✅ Codex (2026-12-14). Build 54589007 identifies the Rhythm and streams the selected native row's WAV into a 100-column overview. Simulator checks cover both USB directions, non-default project and sample slots, unplug, timeout and bad CRC. Direct cable, latency and audio continuity remain [bench](docs/LAPTOP_FREE.md#direct-drum-waveform-bench). |
+| Standalone USB Rhythm detection and drum-row waveform | ✅ Codex (2026-12-14). Build 54589007 installed. The owner saw **Looking for Rhythm** with both boxes on the direct USB-C cable. The file transfer had not started. Simulator checks cover both USB directions, assigned sample filename and 100 peak pairs, unplug, timeout and bad CRC. Physical waveform, latency and audio continuity remain [bench](docs/LAPTOP_FREE.md#direct-drum-waveform-bench). |
 | Start the Bass arpeggiator on the downbeat (product 3) | ✅ Codex (2026-12-14). The first MIDI Clock after Start plays the first held pitch in the chosen direction. [Host audio tests](tests/test_bass_engine.py) cover Up, Down, a delayed clock and free-running restart. |
 | Formant lane on the Song rack | ✅ Codex (2026-12-14). The native and browser Song views show Formant in its assigned Buddy slot. Both renderers replayed slot 4 with Organ on 8, then a reassignment to slot 8. |
 | Preload Rings on opening Buddy Backbeat | ✅ Codex (2026-12-14). All seven samples fetch and decode silently at project open. Chromium played the saved Rings note with subsequent WAV requests blocked, verified single-press startup during preload, and replayed Rings and Organ after a cold reload. |
