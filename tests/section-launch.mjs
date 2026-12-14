@@ -157,4 +157,23 @@ function rig({fmFill=true}={}){
   assert.equal(r.launch.store("Fill","Rhythm",{bars:0,notes:{}}),false);
 }
 
+// A drums-only rack has no eligible synth players. Acknowledging a request
+// should not falsely claim Fill went live at its launch boundary.
+{
+  const events=[];
+  const launch=new SectionLauncher({sections:["Verse","Fill"],initial:"Verse",tracks:{},onEvent:e=>events.push(e)});
+  launch.clock(250);
+  for(let i=0;i<30;i++)launch.clock(248);
+  const cue=launch.cue("Fill");
+  assert.equal(cue.at,96);
+  while(launch.tick<95)assert.equal(launch.clock(248),null);
+  assert.equal(launch.status(),"Live: Verse / Next: Fill");
+  const skipped={kind:"skipped",id:cue.id,section:"Fill",at:96,reason:"no-eligible-tracks"};
+  assert.deepEqual(launch.clock(248),skipped);
+  assert.deepEqual(events.at(-1),skipped);
+  assert.equal(launch.pending,null);
+  assert.equal(launch.status(),"Live: Verse");
+  assert.equal(launch.cue("Fill").at,192,"the next bar stays aligned after a skip");
+}
+
 console.log("Section launch: late cue on next bar, mixed loop lengths, replace/cancel, unready/recording/disconnected, Stop/Start/Continue, single clock owner");
