@@ -50,3 +50,7 @@
 
 /* The generic .screen label style must not display the Sample control in Note. */
 #drumChoice[hidden] {display:none}
+
+/* Keep the non-modal mixer below its knobs, never over the physical controls. */
+.rhythm-side #panelMixer {position:static;width:auto;max-width:none;max-height:none;margin:1rem 0;box-shadow:none}
+.rhythm-case .dial .mix-dial-value {font-variant-numeric:tabular-nums;color:#2a3027}
