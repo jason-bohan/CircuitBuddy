@@ -97,6 +97,14 @@ export class SectionLauncher {
     if(code!==248 || !this.#running)return null;
     const position=++this.#tick;
     const cue=this.#cue.pending;
+    if(cue && position===cue.at && this.#tracks.size===0){
+      // Keep the request visible until its boundary, but do not report a
+      // section as live when a drum-only rack has no synth to switch.
+      this.#cue.cancel();
+      this.#cue.tick(position);
+      const event={kind:"skipped",id:cue.id,section:cue.section,at:cue.at,reason:"no-eligible-tracks"};
+      this.#onEvent(event);return event;
+    }
     if(cue && position===cue.at)
       for(const name of this.#tracks.keys())this.#cue.prepare(cue.id,name,!this.blocker(cue.section,name));
     const event=this.#cue.tick(position);
