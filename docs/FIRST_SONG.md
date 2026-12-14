@@ -87,9 +87,10 @@ About 20 minutes. This follows the roadmap's musician story: open a song, shape 
 ## 10 · Save the song
 
 23. Stop recording and transport.
-24. On the Rhythm, press **Save** twice to save the native project.
-25. In the bridge, use **Save full phrase to empty SD sample slot** to store the extra tracks. *(laptop)* A single **Save** on the FM-1 for everything is Product 5's goal and is not available yet.
-26. To reopen: follow the same project and use **Load latest SD phrase**.
+24. With the updated Buddy Grid and the bridge following this project, press **Save** once on the Rhythm. When the native panel returns, wait for **Verified Buddy archive** and the filename in the bridge. The archive uses one free SD sample slot for the Buddy kit assignments and sequenced hits, plus the Organ patch, notes, gates and Rotor automation. Keep the referenced samples in the pack. [Build and bench guide](BENCH_ONE_CARD_SAVE.md#physical-buddy-grid-save-gesture-owner-bench)
+25. If you also changed steps or settings in the Rhythm's native project, press native **Save** twice and wait for saving to finish. The archive confirmation covers only the Buddy data. If the bridge was disconnected, reconnect it and save the Buddy archive again before restarting.
+26. **Earlier Buddy Grid module only:** Return to the native panel, save any native edits there, then click **Save full phrase to empty SD sample slot** in the bridge to archive the Buddy parts.
+27. To reopen after a cold start, restart both boxes normally, reopen the same pack and project, reconnect the bridge and choose **Load latest SD phrase**. Listen for the assigned samples and the Organ gates and Rotor sweep; verify any native edits separately.
 
 ## When something goes wrong
 

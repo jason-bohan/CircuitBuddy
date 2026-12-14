@@ -59,6 +59,24 @@ The browser second screen (`web/second-screen.js`) now paints what doesn't move 
 
 That is 102,249 calls before and 26,805 after (74 % fewer). A repainted layer costs about 7 calls for the copy. The iPhone scene (`ios/CircuitBuddyDisplay/LogicalScene.c`) is not cached yet. It draws through `CBCanvas` callbacks inside UIKit's `drawRect`, so a cache belongs in `DisplayApp.m` as a `CGLayer` per key. Core Graphics can't run in the Linux host tests, so that change needs Xcode and profiling on the phone. The web layer keys are the recipe.
 
+### iPhone timing run
+
+On a Mac, open `ios/CircuitBuddyDisplay.xcodeproj`. In the Run scheme's Arguments tab, enable `-CBDisplayTiming` under Arguments Passed On Launch. Run the app on the phone and filter the Xcode console for `CBTiming`. Disable the argument for normal use.
+
+Wait for the initial logical display to draw. In Live, turn Scan on the WTS page (`scan`), change pages (`page`), and tap and release a pad on the Kit page (`pads`, a held-pad bitmask). Switch to Song, wait for its first draw, then start and stop playback (`playing`, 1 or 0). Repeat each gesture idle and during a waveform or dense roll transfer. Record the app build, phone and link alongside the console output.
+
+| Console field | Interval |
+| --- | --- |
+| `main_wait_ms` | CoreMIDI callback entry to decoder start on the main queue, including copying the packet list |
+| `decode_ms` | Main-thread decoding of the callback's bytes |
+| `draw_wait_ms` | End of decode to entry into the first UIKit draw of the surviving value |
+| `draw_ms` | Entry into that draw through completion of the Core Graphics scene |
+| `receipt_to_draw_end_ms` | Sum of the four intervals on the same monotonic clock |
+
+Each control retains one pending timestamp. Duplicate values and unrelated traffic preserve it. A newer value replaces it and increments `superseded`. Returning to the previously drawn value before UIKit draws produces a superseded count alone. Each callback contributes its final decoded state, so press and release within a single callback can yield no row. For split SysEx the receipt time comes from the callback that completes it. The first draw after connection or a local Song/Live switch establishes a baseline. Pixel fallback is outside this probe.
+
+Report the median and worst total for each gesture and link, and record superseded counts and missing gestures separately. The phone clock starts after the MIDI link and ends before screen presentation. Use the same-frame video in step 3 for physical control-to-visible latency. `tests/test_display_timing.py` checks timestamp selection with the real decoder and a synthetic clock. The Xcode build, Core Graphics timing and USB/Bluetooth comparisons require the Mac and phone bench.
+
 ## Next slices
 
 1. **Deliver control feedback before bulk data.** Done in software; see above. Keep page and revision ordering. After that, give visible knob values, page state and pad feedback a bounded wait; then let waveform and note chunks make bounded progress. Keep only the latest value while a knob sweeps, but test a quick press/release separately so a whole tap cannot vanish behind a snapshot. Don't smooth away real button changes or invent missing mappings. Start by moving the Trim and Scan paths through the existing replay and compare measured burst counts. Coordinate with the existing sender and decoder owners.

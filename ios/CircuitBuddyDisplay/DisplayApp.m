@@ -1,16 +1,20 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #import <UIKit/UIKit.h>
 #include <math.h>
+#include <time.h>
 #import <CoreAudioKit/CoreAudioKit.h>
 #import <CoreMIDI/CoreMIDI.h>
 #import "DisplayFrame.h"
 #import "LogicalScene.h"
 #import "DisplayRequests.h"
+#import "DisplayTiming.h"
 
 @interface InstrumentScreen : UIView {
 @public CBDisplayFrame frameData;
 @public CBLogicalState logical;
 @public BOOL song;
+@public BOOL timingEnabled;
+@public CBDisplayTiming timing;
 }
 @end
 
@@ -82,8 +86,30 @@ static void drawBand(CGImageRef image, CGRect source, CGRect area, BOOL stretch)
     CGImageRelease(band);
 }
 
+static double timingNow(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC,&t);
+    return t.tv_sec + t.tv_nsec * 1e-9;
+}
+
 @implementation InstrumentScreen
+- (void)finishedTimedDraw:(double)drawStart end:(double)end {
+    static const char *const names[] = {"page","scan","pads","playing"};
+    CBTimingValues values = cb_timing_values(&logical,song);
+    for (unsigned i=0; i<CB_TIME_FIELDS; i++) {
+        if (timing.pending[i]) {
+            CBDecodeTimes t = timing.times[i];
+            NSLog(@"CBTiming %s=%d main_wait_ms=%.3f decode_ms=%.3f draw_wait_ms=%.3f draw_ms=%.3f receipt_to_draw_end_ms=%.3f superseded=%u",
+                  names[i],values.value[i],1000*(t.decode_start-t.received),1000*(t.decode_end-t.decode_start),
+                  1000*(drawStart-t.decode_end),1000*(end-drawStart),1000*(end-t.received),timing.superseded[i]);
+        } else if (timing.superseded[i]) {
+            NSLog(@"CBTiming %s superseded=%u",names[i],timing.superseded[i]);
+        }
+    }
+    cb_timing_did_draw(&timing,values);
+}
 - (void)drawRect:(CGRect)rect {
+    double drawStart = timingEnabled && logical.logical ? timingNow() : 0;
     [[UIColor blackColor] setFill]; UIRectFill(rect);
     if (logical.logical) {
         CGRect safe = UIEdgeInsetsInsetRect(self.bounds,self.safeAreaInsets);
@@ -96,6 +122,7 @@ static void drawBand(CGImageRef image, CGRect source, CGRect area, BOOL stretch)
         CBCanvas canvas = {g,fillBox,drawLabel,drawArc,fillPolygon,textWidth,strokeLine};
         cb_draw_scene(&canvas,&logical,song);
         CGContextRestoreGState(g);
+        if (timingEnabled) [self finishedTimedDraw:drawStart end:timingNow()];
         return;
     }
     if (frameData.pixel_count != CB_SIDE*CB_SIDE) return;
@@ -169,6 +196,7 @@ static NSString *endpointName(MIDIEndpointRef endpoint) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     _screen = [[InstrumentScreen alloc] initWithFrame:self.view.bounds];
+    _screen->timingEnabled = [NSProcessInfo.processInfo.arguments containsObject:@"-CBDisplayTiming"];
     _screen.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     _screen.contentMode = UIViewContentModeRedraw;
     _screen.backgroundColor = UIColor.blackColor;
@@ -201,6 +229,7 @@ static NSString *endpointName(MIDIEndpointRef endpoint) {
         CGRectGetMidY(safe)-CB_SCENE_H*k/2,96*k,MAX(44,40*k));
 }
 - (void)toggleSong {
+    _screen->timing = (CBDisplayTiming){0};
     _screen->song = !_screen->song;
     [self.view setNeedsLayout];
     [_songButton setTitle:_screen->song?@"Live":@"Song" forState:UIControlStateNormal];
@@ -221,6 +250,7 @@ static NSString *endpointName(MIDIEndpointRef endpoint) {
 }
 - (void)done { [self dismissViewControllerAnimated:YES completion:nil]; }
 - (void)resetPicture {
+    _screen->timing = (CBDisplayTiming){0};
     _ready = NO;
     _ticks = 0;
     memset(&_screen->frameData,0,sizeof _screen->frameData);
@@ -240,13 +270,18 @@ static NSString *endpointName(MIDIEndpointRef endpoint) {
     [self resetPicture];
     [_action setTitle:@"Connect FM-1" forState:UIControlStateNormal];
 }
-- (void)receive:(NSData *)data session:(NSUInteger)session {
+- (void)receive:(NSData *)data session:(NSUInteger)session received:(double)received {
     if (!_source || session != _session) return;
     BOOL wasKit = _screen->logical.page==11;
+    double decodeStart = _screen->timingEnabled ? timingNow() : 0;
     unsigned changed = cb_logical_receive(&_screen->logical,data.bytes,data.length);
     if (!_screen->logical.logical)
         changed |= cb_display_receive(&_screen->frameData,data.bytes,data.length);
     if (!changed) return;
+    if (_screen->timingEnabled && _screen->logical.logical) {
+        CBDecodeTimes times = {received,decodeStart,timingNow()};
+        cb_timing_decoded(&_screen->timing,cb_timing_values(&_screen->logical,_screen->song),times);
+    }
     if (wasKit != (_screen->logical.page==11)) [self.view setNeedsLayout];
     _songButton.hidden = !_screen->logical.logical;
     if (!_ready && (_screen->logical.logical || _screen->frameData.pixel_count == CB_SIDE*CB_SIDE)) {
@@ -259,14 +294,16 @@ static NSString *endpointName(MIDIEndpointRef endpoint) {
 - (void)start {
     if (_heartbeat) return;
     __weak DisplayController *weakSelf = self;
+    BOOL measure = _screen->timingEnabled;
     OSStatus status = MIDIClientCreate(CFSTR("CircuitBuddy Display"),NULL,NULL,&_client);
     if (status == noErr) status = MIDIInputPortCreateWithBlock(_client,CFSTR("Display in"),&_input,
         ^(const MIDIPacketList *packets, void *connection) {
+            double received = measure ? timingNow() : 0;
             NSMutableData *bytes = [NSMutableData data];
             const MIDIPacket *p = &packets->packet[0];
             for (UInt32 i=0; i<packets->numPackets; i++, p=MIDIPacketNext(p))
                 [bytes appendBytes:p->data length:p->length];
-            dispatch_async(dispatch_get_main_queue(),^{ [weakSelf receive:bytes session:(NSUInteger)connection]; });
+            dispatch_async(dispatch_get_main_queue(),^{ [weakSelf receive:bytes session:(NSUInteger)connection received:received]; });
         });
     if (status == noErr) status = MIDIOutputPortCreate(_client,CFSTR("Display request"),&_output);
     if (status != noErr) { [self stop]; [_action setTitle:@"MIDI unavailable · Retry" forState:UIControlStateNormal]; return; }
