@@ -6,7 +6,8 @@ import {blankPhrase} from "../web/jacquard-take.js";
 
 const saved=new Map(),sent=[],reports=[];
 const storage={getItem:k=>saved.get(k),setItem:(k,v)=>saved.set(k,v)};
-const kit={binding:()=>({pack:7,project:5}),drumNote:()=>{},showKit:()=>{}};
+let project=5;
+const kit={binding:()=>({pack:7,project}),drumNote:()=>{},showKit:()=>{}};
 const rack=engineSlots({storage,kit,fm:{send:m=>sent.push(m)},report:r=>reports.push(r)});
 rack.project();
 rack.receiveCR([175,119,11]);rack.receiveFM([240,125,67,66,66,3,4,247]);   // Bass on track 4
@@ -53,3 +54,48 @@ launch.cue("Verse");clock(252);
 assert.equal(events.at(-1).kind,"cancelled");
 rack.stop();
 console.log("Section bridge: Rhythm clock drives the launcher before the players; Fill swaps both synth tracks on the bar line, unready cue skipped, Stop cancels.");
+
+// A same-project refresh preserves a cue; a true change clears it and its LCD band.
+{
+  const events=[];
+  const songs=new Map(),offset=sent.length;
+  const other=engineSlots({storage:{getItem:k=>songs.get(k),setItem:(k,v)=>songs.set(k,v)},kit,fm:{send:m=>sent.push(m)},report:r=>reports.push(r)});
+  other.project();
+  other.receiveCR([175,119,11]);other.receiveFM([240,125,67,66,66,3,4,247]);
+  const old=other.sections({onEvent:e=>events.push(e)});
+  assert(old.store("Fill","Engine 4",notes(1,42)));
+  other.receiveCR([250]);
+  for(let i=0;i<30;i++)other.receiveCR([248]);
+  assert(old.cue("Fill"));
+  other.project();
+  assert.equal(old.pending.section,"Fill");
+  project=6;
+  other.project();
+  assert.equal(old.pending,null);
+  assert.equal(events.at(-1).kind,"cancelled");
+  assert(sent.slice(offset).some(m=>m.join()==="240,125,67,66,108,0,247"),"clear the old FM-1 cue band");
+  const n=reports.length;
+  other.receiveCR([251]); // A new project has no reliable section phase until Start.
+  for(let i=30;i<=96;i++)other.receiveCR([248]);
+  assert(!reports.slice(n).includes("Live: Fill"));
+  other.receiveCR([175,120,2]);
+  assert.equal(reports.at(-1),"Press Play to cue a section.");
+  assert.equal(old.cue("Fill"),null,"the old launcher is stopped");
+
+  other.receiveCR([175,119,12]);other.receiveFM([240,125,67,66,66,4,6,247]);
+  const next=other.sections();
+  assert(!next.store("Fill","Engine 4",notes(1,42)));
+  assert(next.store("Fill","Engine 5",notes(1,71)));
+  other.receiveCR([250]);
+  assert(next.cue("Fill"));
+  const start=sent.length;
+  for(let i=0;i<=96;i++)other.receiveCR([248]);
+  const hit=sent.slice(start).filter(m=>(m[0]&0xf0)===0x90&&m[2]);
+  assert(hit.some(m=>m[1]===71));
+  assert(!hit.some(m=>m[1]===42));
+  const afterLaunch=sent.length;
+  project=7;
+  other.project();
+  assert(sent.slice(afterLaunch).some(m=>m.join()==="240,125,67,66,108,0,247"),"clear a timed launch banner too");
+  other.stop();
+}

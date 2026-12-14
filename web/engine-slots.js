@@ -321,6 +321,13 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     // Damaged browser storage must not block the project: keep a copy, start empty, and let the SD archive restore over it.
     if(raw)try{saved=validateSlots(JSON.parse(raw));}
     catch(e){storage.setItem(next+".damaged",raw);report("Saved engine slots for this project are damaged ("+e.message+"). Restore its SD archive to recover them.");}
+    if(launcher){
+      // Queues and their assigned players belong to the outgoing project.
+      // Stop only the launcher, not transport or the rack's live players.
+      if(launcher.owner)launcher.clock(252,launcher.owner);
+      launcher=null;
+      fm.send(bandMessage(0,"")); // A previous launch may still have a timed banner.
+    }
     dropUndo();leave();for(const s of slots)if(s)s.take.silence();
     key=next;slots=[];primaryPatch=initialWTS();kitBars=0;rackFocus=-1;wtsBars=1;
     if(!key){publishRack();return;}
