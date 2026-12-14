@@ -26,6 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
+| Standalone USB Rhythm detection and drum-row waveform | 🚧 Codex (2026-12-14 17:19), `codex/direct-kick-follow`. Read-only USB host link, project/slot lookup and streaming peaks in firmware/direct-rhythm*.h, firmware/app.h, USB settings in firmware/master-mixer-panel.h, isolated USB input hook, tests/test_direct_rhythm.py and docs/LAPTOP_FREE.md. Adjacent Bass app hook and Rhythm picker stay separate. |
 | Start the Bass arpeggiator on the downbeat (product 3) | ✅ Codex (2026-12-14). The first MIDI Clock after Start plays the first held pitch in the chosen direction. [Host audio tests](tests/test_bass_engine.py) cover Up, Down, a delayed clock and free-running restart. |
 | Formant lane on the Song rack | ✅ Codex (2026-12-14). The native and browser Song views show Formant in its assigned Buddy slot. Both renderers replayed slot 4 with Organ on 8, then a reassignment to slot 8. |
 | Preload Rings on opening Buddy Backbeat | ✅ Codex (2026-12-14). All seven samples fetch and decode silently at project open. Chromium played the saved Rings note with subsequent WAV requests blocked, verified single-press startup during preload, and replayed Rings and Organ after a cold reload. |
