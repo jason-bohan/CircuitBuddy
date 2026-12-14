@@ -52,8 +52,9 @@ const unpack = bytes => {
 };
 
 export const fetchRhythmProject = (access,pack,slot) => withRhythm(()=>readSample(access,pack,slot,3));
-export const fetchRhythmSample = (access, pack, slot) => withRhythm(()=>readSample(access, pack, slot));
-async function readSample(access, pack, slot, type=5) {
+export const fetchRhythmSample = (access, pack, slot, {allowShortFile=false}={}) =>
+  withRhythm(()=>readSample(access,pack,slot,5,allowShortFile?0:44));
+async function readSample(access, pack, slot, type=5, minimumSize=44) {
   if (!Number.isInteger(pack) || pack < 0 || pack > 31 ||
       !Number.isInteger(slot) || slot < 0 || slot > 127) throw Error("Choose a valid pack and slot.");
   const {input,send}=await rhythmPorts(access);
@@ -77,7 +78,7 @@ async function readSample(access, pack, slot, type=5) {
         if (!acknowledged || data[16] !== type || data[17] !== pack || data[18] !== slot) return;
         if (kind === 1 && !started) {
           declared=nibbles(data.slice(20,-1));
-          if(data.length!==29 || data[19]!==1 || !(declared>=44 && declared<=12*1024*1024)){
+          if(data.length!==29 || data[19]!==1 || !(declared>=minimumSize && declared<=12*1024*1024)){
             reject(Error("Invalid sample size from the Rhythm."));return;
           }
           started = true; watchdog(); return;

@@ -14,6 +14,17 @@ function phraseWave(phrase){
   v.setUint32(24,48000,true);v.setUint32(28,96000,true);v.setUint16(32,2,true);v.setUint16(34,16,true);
   tag(36,"data");v.setUint32(40,2,true);tag(46,"cbSQ");v.setUint32(50,body.length,true);wav.set(body,54);return wav;
 }
+function decodePhraseWave(wav){
+  const v=new DataView(wav.buffer,wav.byteOffset,wav.byteLength);
+  const tag=at=>String.fromCharCode(...wav.subarray(at,at+4));
+  if(wav.length<54 || tag(0)!=="RIFF" || tag(8)!=="WAVE" || tag(46)!=="cbSQ" ||
+      v.getUint32(4,true)!==wav.length-8)throw Error("Incomplete phrase archive.");
+  const len=v.getUint32(50,true);
+  if(len>wav.length-54)throw Error("Incomplete phrase data.");
+  const saved=checkedPhrase(JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(wav.subarray(54,54+len))));
+  if(saved.engineSlots!==undefined || saved.rackOnly===true)validateSlots(saved.engineSlots);
+  return saved;
+}
 export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()=>{}}){
   let kitFlags=0,lastPad=0,kitJob=Promise.resolve(),layoutIndex=0,layoutData=[],restoreLayout=false;
   const defaultLayout={shape:0,pads:[20,21,22,23,28,29,30,31]};
@@ -255,17 +266,22 @@ export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()
     const rows=(await rhythmDirectory(access,b.pack)).filter(r=>r.name.replace(/^\d+_/,"").toUpperCase().startsWith(prefix));
     rows.sort((a,b)=>b.name.replace(/^\d+_/,"").localeCompare(a.name.replace(/^\d+_/,"")));
     if(!rows.length)throw Error("No WTS archive in this project’s pack.");
-    const wav=await fetchRhythmSample(access,b.pack,rows[0].id);
-    const len=new DataView(wav.buffer,wav.byteOffset,wav.byteLength).getUint32(50,true);
-    if(String.fromCharCode(...wav.slice(46,50))!=="cbSQ"||54+len>wav.length)throw Error("Incomplete WTS archive.");
-    const saved=checkedPhrase(JSON.parse(new TextDecoder().decode(wav.slice(54,54+len))));
+    let saved,row,lastError;
+    for(const candidate of rows){
+      if(binding()?.pack!==b.pack || binding()?.project!==b.project || take.running)throw Error("Project changed during restore.");
+      // Only a completed read can distinguish a bad archive from a bad connection.
+      const wav=await fetchRhythmSample(access,b.pack,candidate.id,{allowShortFile:true});
+      try{saved=decodePhraseWave(wav);}
+      catch(e){lastError=e;continue;}
+      row=candidate===rows[0]?candidate:{...candidate,recoveredFrom:rows[0].name};break;
+    }
+    if(!row)throw Error("No complete phrase archive for this project. "+lastError.message);
     const extra=saved.engineSlots;
-    if(extra!==undefined)validateSlots(extra);
     if(binding()?.pack!==b.pack || binding()?.project!==b.project || take.running)throw Error("Project changed during restore.");
     await slots?.settled();
     if(binding()?.pack!==b.pack || binding()?.project!==b.project || take.running)throw Error("Project changed during restore.");
     if(saved.rackOnly===true){
-      slots?.restore(extra??[]);await slots?.settled();return rows[0];
+      slots?.restore(extra??[]);await slots?.settled();return row;
     }
     if(!await setup())throw Error("Open WTS first.");
     const first=Array.from({length:16},(_,s)=>saved.notes[s]?{...saved.notes[s],gate:Math.min(saved.notes[s].gate,96)}:null);
@@ -276,7 +292,7 @@ export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()
     });
     if(context!==state || binding()?.pack!==b.pack || binding()?.project!==b.project)throw Error("Project changed during restore.");
     slots?.restore(extra??[]);delete saved.engineSlots;
-    take.phrase=saved;take.owned=true;take.position=0;take.origin=0;persist();paint(true);await slots?.settled();return rows[0];
+    take.phrase=saved;take.owned=true;take.position=0;take.origin=0;persist();paint(true);await slots?.settled();return row;
   }
   return {receiveFM,receiveCR,transport,archive,restore,inputTrigger,mode:value=>gesture(value==="replace"?5:4,"fm"),
     stop(){closing=true;stopClock();take.finish();persist();take.silence();},invalidate:detach};
