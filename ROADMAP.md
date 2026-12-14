@@ -26,6 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
+| Start the Bass arpeggiator on the downbeat (product 3) | 🚧 Codex (2026-12-14 12:27), codex/bass-arp-downbeat. `firmware/bass.h` MIDI Start/Clock phase and `tests/test_bass_engine.py` host audio. Separate from the Bass patch archive claim. |
 | Formant lane on the Song rack | ✅ Codex (2026-12-14). The native and browser Song views show Formant in its assigned Buddy slot. Both renderers replayed slot 4 with Organ on 8, then a reassignment to slot 8. |
 | Edit Rings chords and individual gates during playback | ✅ Codex and local subagents (2026-12-14). [Play the practice roll](http://127.0.0.1:8734/rings.html?take=chords). Chromium moved the second triad, lengthened one string, and verified all six attacks and gates through save and cold reload. |
 | Record and recall Rings chords over Buddy Backbeat | ✅ Codex (2026-12-14). The Rings emulator records polyphonic sixteenth-note overdubs, displays individual gates and saves its lane with the kit and Organ on the simulated card. Chromium replayed two recorded triads after cold reload. |
