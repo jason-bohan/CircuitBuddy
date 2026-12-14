@@ -134,3 +134,97 @@ class TestRhythmSendsAudio(unittest.TestCase):
         self.assertLess(results["roomLate"], results["roomEarly"] * 0.3, info)
         self.assertGreater(results["masterEcho"], 0.02, info)
         self.assertGreater(results["masterRoom"], 0.01, info)
+
+    def test_validated_lab_load_excludes_the_previous_projects_wet_audio(self):
+        from playwright.sync_api import sync_playwright
+
+        web = Path(__file__).resolve().parents[1] / "web"
+        with ThreadingHTTPServer(("127.0.0.1", 0), partial(QuietServer, directory=str(web))) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with sync_playwright() as pw, pw.chromium.launch(
+                    executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None, args=["--mute-audio"],
+                ) as browser:
+                    modes = {}
+
+                    def instrument(route):
+                        response = route.fetch()
+                        route.fulfill(response=response, body=response.text() + "\nwindow.wetProbe={rig,stop};")
+
+                    for mode in ("dry", "down", "stop", "bad-load", "load", "new-send"):
+                        with browser.new_context() as context:
+                            page = context.new_page()
+                            page.route("**/lab.js", instrument)
+                            page.goto(f"http://127.0.0.1:{server.server_port}/")
+                            page.wait_for_function("!!window.wetProbe")
+                            modes[mode] = page.evaluate("""async mode => {
+                              const {rig,stop}=window.wetProbe, rate=48000;
+                              const ctx=new OfflineAudioContext(2,Math.ceil(rate*1.35),rate);
+                              document.querySelector('#save').click();
+                              const project=JSON.parse(localStorage.getItem('circuitbuddy.pattern.v3'));
+                              if(!project || project.version!==3) throw Error('failed to prepare project');
+                              project.bpm=mode==='load'||mode==='new-send'?60:120;
+                              project.steps.forEach(step=>step.on=false);
+                              if(mode==='bad-load') project.version=99;
+                              localStorage.setItem('circuitbuddy.pattern.v3',JSON.stringify(project));
+
+                              rig.ctx=ctx;rig.filter=ctx.createBiquadFilter();
+                              rig.output=ctx.createGain();rig.input=ctx.createGain();
+                              rig.filter.connect(rig.output).connect(ctx.destination);
+                              rig.tempo(120);rig.master(project.master,project.filter,false);
+                              const sample=ctx.createBuffer(1,576,rate),data=sample.getChannelData(0);
+                              for(let i=0;i<data.length;i++)
+                                data[i]=.6*Math.sin(i*2*Math.PI*750/rate)*Math.sin(Math.PI*i/data.length)**2;
+                              rig.drums=[sample];
+                              const vars=[64,0,127,64,0,0,127,0], amount=mode==='dry'?0:127;
+                              rig.setRhythmSends(0,{delay:amount,reverb:amount});
+                              rig.drum(0,127,.095,vars,0);
+                              const paused=ctx.suspend(.12), pcm=ctx.startRendering();
+                              await paused;
+                              if(mode==='down')rig.setRhythmSends(0,{delay:0,reverb:0});
+                              if(mode==='stop')stop();
+                              if(['load','bad-load','new-send'].includes(mode))document.querySelector('#load').click();
+                              if(mode==='load'||mode==='new-send'){
+                                if(mode==='new-send')rig.setRhythmSends(0,{delay:127,reverb:127});
+                                rig.drum(0,127,.68,vars,0);
+                              }
+                              await ctx.resume();
+                              const out=await pcm;
+                              const windows={
+                                room:[.128,.195],echo:[.343,.37],feedback:[.593,.62],
+                                stale:[.128,.67],dryHit:[.68,.695],newRoom:[.703,.755],
+                                fastEcho:[.93,.95],newEcho:[1.18,1.2],
+                              };
+                              function rms(samples,lo,hi){
+                                let energy=0,from=Math.round(lo*rate),to=Math.round(hi*rate);
+                                for(let i=from;i<to;i++)energy+=samples[i]**2;
+                                return Math.sqrt(energy/(to-from));
+                              }
+                              return {
+                                status:document.querySelector('#status').textContent,
+                                ...Object.fromEntries(Object.entries(windows).map(([name,[lo,hi]])=>
+                                  [name,[0,1].map(ch=>rms(out.getChannelData(ch),lo,hi))])),
+                              };
+                            }""", mode)
+            finally:
+                server.shutdown()
+                thread.join()
+
+        for ch in range(2):
+            for mode in ("down", "stop", "bad-load"):
+                for name, level in (("room", 0.001), ("echo", 0.01), ("feedback", 0.001)):
+                    self.assertGreater(modes[mode][name][ch], level, (mode, name, ch, modes[mode]))
+            self.assertLess(modes["dry"]["stale"][ch], 1e-6, modes["dry"])
+            for mode in ("load", "new-send"):
+                self.assertIn("Reloaded from this browser", modes[mode]["status"])
+                self.assertLess(modes[mode]["stale"][ch], 1e-6, (mode, ch, modes[mode]))
+                self.assertGreater(modes[mode]["dryHit"][ch], 0.02, (mode, ch, modes[mode]))
+            # The new dry hit still uses the resonant master filter. Allow its
+            # small decay without allowing a wet room return.
+            self.assertLess(modes["load"]["newRoom"][ch], 1e-4, modes["load"])
+            self.assertLess(modes["load"]["newEcho"][ch], 1e-6, modes["load"])
+            self.assertGreater(modes["new-send"]["newRoom"][ch], 0.001, modes["new-send"])
+            self.assertLess(modes["new-send"]["fastEcho"][ch], 0.0005, modes["new-send"])
+            self.assertGreater(modes["new-send"]["newEcho"][ch], 0.01, modes["new-send"])
+        self.assertIn("Could not read saved pattern", modes["bad-load"]["status"])

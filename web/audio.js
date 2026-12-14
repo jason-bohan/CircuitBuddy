@@ -76,6 +76,7 @@ export class AudioRig {
   }
   setRhythmMix(lane,mix){this.rhythmMixer.set(lane,mix);}
   setRhythmSends(lane,sends){this.rhythmMixer.setSends(lane,sends);}
+  resetRhythmSends(){this.rhythmMixer.resetSends();}
   drum(sound,velocity,at,m,lane){
     const c=this.ctx,output=lane===undefined?this.filter:this.rhythmMixer.input(c,this.filter,lane);
     const src=c.createBufferSource(),g=c.createGain(),hp=c.createBiquadFilter(),lp=c.createBiquadFilter();

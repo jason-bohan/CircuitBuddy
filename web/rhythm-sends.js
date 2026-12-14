@@ -45,7 +45,26 @@ export class RhythmSends {
   tempo(bpm) {
     if (bpm === this.#bpm) return;
     this.#bpm = bpm;
-    this.#delay?.delayTime.setTargetAtTime(30 / bpm, this.#ctx.currentTime, RHYTHM_SEND_SMOOTH);
+    this.#delay?.delay.delayTime.setTargetAtTime(30 / bpm, this.#ctx.currentTime, RHYTHM_SEND_SMOOTH);
+  }
+
+  dispose() {
+    // Disconnect return outputs and break the feedback path; dropping taps
+    // alone still lets audio already inside the delay or room play out.
+    if (this.#delay) {
+      const {delay, damping, feedback, wet} = this.#delay;
+      wet.disconnect();
+      feedback.disconnect();
+      damping.disconnect();
+      delay.disconnect();
+      this.#delay = undefined;
+    }
+    if (this.#room) {
+      const {room, wet} = this.#room;
+      wet.disconnect();
+      room.disconnect();
+      this.#room = undefined;
+    }
   }
 
   input(kind) {
@@ -60,9 +79,9 @@ export class RhythmSends {
         feedback.gain.value = DELAY_FEEDBACK; wet.gain.value = DELAY_RETURN;
         delay.connect(damping).connect(feedback).connect(delay);
         delay.connect(wet).connect(this.#output);
-        this.#delay = delay;
+        this.#delay = {delay, damping, feedback, wet};
       }
-      return this.#delay;
+      return this.#delay.delay;
     }
     if (kind !== "reverb") throw new RangeError("Unknown Rhythm send");
     if (!this.#room) {
@@ -71,8 +90,8 @@ export class RhythmSends {
       room.buffer = roomImpulse(c);
       wet.gain.value = ROOM_RETURN;
       room.connect(wet).connect(this.#output);
-      this.#room = room;
+      this.#room = {room, wet};
     }
-    return this.#room;
+    return this.#room.room;
   }
 }
