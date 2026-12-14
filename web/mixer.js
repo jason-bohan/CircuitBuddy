@@ -1,3 +1,5 @@
+import {MIXER_CHANNEL} from "./mixer-feed.js";
+import {liveMixer,liveChannelStatus,UNAVAILABLE} from "./mixer-live.js";
 const demo=[
   ["Kick","Drum",-4,6],["Snare","Drum",-9,28],["Hats","Drum",-15,12],["Perc","Drum",-12,18],
   ["Bass","FM-1",-8,0],["WTS","FM-1",-14,20],["Organ","FM-1",-11,32],["FM","FM-1",-16,14],
@@ -28,10 +30,25 @@ export function channelStatus(mix,i){
   if(!ch.solo&&mix.channels.some(c=>c.solo))return {blocked:true,label:"Out of solo"};
   return {blocked:false,label:ch.solo?"Solo":"In mix"};
 }
+const LIVE_TIMEOUT=2500;
+// Demo until a bridge page (rhythm-samples.html) publishes real Buddy Mixer state on
+// MIXER_CHANNEL; back to the untouched demo if the bridge goes quiet or disconnects.
+export function mixerSource({now=()=>Date.now(),timeout=LIVE_TIMEOUT}={}){
+  let feed=null,at=-Infinity;
+  return {
+    receive(data){
+      if(data?.kind!=="buddy-mixer")return false;
+      feed=data.connected?data:null;at=now();return true;
+    },
+    live(){return feed && now()-at<=timeout?liveMixer(feed):null;},
+  };
+}
 function mount(){
-  let mix=createMixer();
+  let mix=createMixer(),mode="";
+  const source=mixerSource();
   const lanes=document.querySelector("#lanes"),main=document.querySelector("#master");
   const format=v=>v===-60?"−∞ dB":(v>0?"+":"")+String(v).replace("-","−")+" dB";
+  const percent=v=>v===null?"—":v+"%";
   const makeStrip=(index,container)=>{
     const master=index==="master",state=master?mix.master:mix.channels[index];
     const strip=document.createElement("section");
@@ -56,8 +73,43 @@ function mount(){
     }
     container.append(strip);return strip;
   };
-  const strips=mix.channels.map((_,i)=>makeStrip(i,lanes));
-  const master=makeStrip("master",main);
+  // A live strip only reads: its level is a bar, not a fader, and every control the
+  // rig lacks is a disabled button that says so. Blank meters stay blank.
+  const makeLiveStrip=(index,container)=>{
+    const master=index==="master";
+    const strip=document.createElement("section");
+    strip.className="strip live";
+    strip.innerHTML='<header><p></p><h2></h2><small></small></header>'+
+      '<div class="fader"><div class="guide" aria-hidden="true"><span>100</span><span>50</span><span>0</span></div>'+
+      '<div class="trim" role="img"><span></span></div></div><output class="level"></output>'+
+      '<div class="actions"><button data-key="mute" type="button" disabled>Mute</button>'+
+      (master?'':'<button data-key="solo" type="button" disabled>Solo</button>')+'</div>'+
+      (master?'':'<p class="send unavailable">FX send<br><small></small></p>')+
+      '<div class="cells" aria-label="'+(master?'FM-1 output L/R peak':'No meter')+'">'+
+      (master?'<i data-ch="0"></i><i data-ch="1"></i>':'')+'</div>'+
+      '<p class="readout"></p><p class="hint"></p>';
+    for(const b of strip.querySelectorAll("button"))b.title=UNAVAILABLE;
+    if(!master)strip.querySelector(".send small").textContent=UNAVAILABLE;
+    for(const row of strip.querySelectorAll(".cells i"))row.innerHTML="<b></b>".repeat(11);
+    container.append(strip);return strip;
+  };
+  let strips=[],master;
+  function build(next){
+    mode=next;lanes.replaceChildren();main.replaceChildren();
+    const make=mode==="live"?makeLiveStrip:makeStrip;
+    strips=mix.channels.map((_,i)=>make(i,lanes));
+    master=make("master",main);
+    const live=mode==="live";
+    document.querySelector(".full-label").textContent=live?"LIVE · READ-ONLY FROM THE RIG":"SIMULATED · NOT CONNECTED";
+    document.querySelector(".embed-label").textContent=live?"LIVE · READ-ONLY":"DEMO CONTROLS";
+    document.querySelector(".badge").dataset.live=String(live);
+    document.querySelector("#reset").hidden=live;
+    document.querySelector(".subtitle").textContent=live?"Eight Buddy slots and the FM-1 output.":"Eight channels and a stereo master.";
+    const footer=document.querySelector("footer");
+    if(footer)footer.textContent=live
+      ?"Levels as the FM-1 reports them. Change them with K1, K2 or Rhythm knobs 1–8 while Buddy Mixer is open. Mute, solo and sends are not on this rig; slots have no meters."
+      :"Demo controls only. Fader values are settings, not live meters. The FM-1 editor and audio routing are unchanged.";
+  }
   function renderStrip(strip,ch,status){
     strip.dataset.blocked=String(status.blocked);
     strip.querySelector('[data-key="level"]').value=ch.level;
@@ -71,13 +123,50 @@ function mount(){
     }
     strip.querySelector(".readout").textContent=status.label;
   }
+  function renderLive(strip,ch,status,index){
+    const master=index==="master";
+    strip.dataset.source=master?"master":ch.kind;
+    strip.dataset.blocked=String(status.blocked);
+    strip.dataset.selected=String(!!ch.selected);
+    strip.setAttribute("aria-label",ch.name+(master?" output":" slot "+(index+1)));
+    strip.querySelector("header p").textContent=master?"STEREO OUT":"SLOT "+(index+1);
+    strip.querySelector("h2").textContent=ch.name;
+    strip.querySelector("header small").textContent=ch.source;
+    const hasFader=ch.fader==="fm1" || ch.fader==="native";
+    const trim=strip.querySelector(".trim");
+    trim.dataset.known=String(ch.level!==null);
+    trim.hidden=!hasFader;strip.querySelector(".guide").hidden=!hasFader;
+    trim.querySelector("span").style.height=(ch.level??0)+"%";
+    trim.setAttribute("aria-label",ch.name+" level "+(hasFader?percent(ch.level):"not on this page"));
+    strip.querySelector(".level").value=hasFader?percent(ch.level):"—";
+    for(const row of strip.querySelectorAll(".cells i")){
+      const lit=ch.meter?ch.meter[row.dataset.ch]:0;
+      row.querySelectorAll("b").forEach((cell,n)=>{cell.className=n<lit?(n===10?"peak":n>=8?"hot":"on"):"";});
+    }
+    strip.querySelector(".cells").dataset.blank=String(!ch.meter);
+    strip.querySelector(".readout").textContent=status.label;
+    strip.querySelector(".hint").textContent=ch.hint;
+  }
   function render(){
+    const live=source.live();
+    if((live?"live":"demo")!==mode)build(live?"live":"demo");
+    if(live){
+      live.channels.forEach((ch,i)=>renderLive(strips[i],ch,liveChannelStatus(live,i),i));
+      renderLive(master,live.master,{blocked:false,label:live.master.note},"master");
+      document.querySelector("#mixer-status").textContent=live.status;
+      return;
+    }
     strips.forEach((strip,i)=>renderStrip(strip,mix.channels[i],channelStatus(mix,i)));
     renderStrip(master,mix.master,{blocked:mix.master.mute,label:mix.master.mute?"Muted":"Stereo out"});
     const solo=mix.channels.filter(c=>c.solo).length;
     document.querySelector("#mixer-status").textContent=solo?solo+" soloed":"All channels";
   }
   document.querySelector("#reset").onclick=()=>{mix=createMixer();render();};
-  render();
+  if(typeof BroadcastChannel!=="undefined"){
+    const channel=new BroadcastChannel(MIXER_CHANNEL);
+    channel.onmessage=({data})=>{if(source.receive(data))render();};
+    const hello=()=>{channel.postMessage({kind:"buddy-mixer-hello"});render();};
+    setInterval(hello,1000);hello();
+  }else render();
 }
 if(typeof document!=="undefined")mount();
