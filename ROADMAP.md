@@ -26,6 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
+| Edit Rings chords and individual gates during playback | 🚧 Codex + two local subagents (2026-12-14), codex/rings-roll-edits. web/rings-panel.js, rings.html, rings.css, rings-edits.js, rings-voice.js, tests/rings-edits.mjs, Rings voice and browser edit tests, docs/RINGS_REHEARSAL.md. |
 | Record and recall Rings chords over Buddy Backbeat | ✅ Codex (2026-12-14). The Rings emulator records polyphonic sixteenth-note overdubs, displays individual gates and saves its lane with the kit and Organ on the simulated card. Chromium replayed two recorded triads after cold reload. |
 | Playable Rings over Buddy Backbeat | ✅ Codex (2026-12-14). [Play Rings](http://127.0.0.1:8734/rings.html) with touch, typing keys or a selected MIDI input over the 100 BPM drum loop. Edge passed the audio, release, stop and interrupted startup checks. |
 | Rings sampled instrument and source renders | ✅ Codex local audio agents (2026-12-14). [Source renders](docs/RINGS_REHEARSAL.md) for the four-voice browser instrument reproduce byte-for-byte from the shipped Str pluck engine. Seven roots cover C3–C6. Offline audio tests verified independent tails and silence after Stop. |
