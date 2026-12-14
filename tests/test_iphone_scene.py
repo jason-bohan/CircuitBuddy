@@ -56,6 +56,19 @@ class IPhoneScene(unittest.TestCase):
                     self.assertIn("REC OVERDUB", scene)
                     self.assertIn("BAR 3 / 8", scene)
 
+    def test_song_rack_formant_follows_buddy_slot(self):
+        rack = [1, 2, 1, 2, 2, 1, 0, 0, 0, 8, 4, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7, 1, 1]
+        stream = msg(0x10, 1, 0) + msg(0x31, *rack)
+
+        def labels(data):
+            return [line.split(maxsplit=6)[6] for line in self.draw(data, "song").splitlines()
+                    if line.startswith("text 86.00 ")]
+
+        self.assertEqual(labels(stream), ["Drum kit", "WTS", "Empty", "Formant", "Empty", "Empty", "Empty", "Organ"])
+        rack[9:12], rack[21:24] = [0, 0, 0], [8, 4, 3]
+        self.assertEqual(labels(stream + msg(0x31, *rack)),
+                         ["Drum kit", "WTS", "Empty", "Empty", "Empty", "Empty", "Empty", "Formant"])
+
     def test_kit_scene_envelopes_labels_and_reassignment(self):
         stream = msg(16,1,0)+msg(17,11,1,1,1,0)+msg(50,1,0,2,*range(8))
         for pad in range(8):

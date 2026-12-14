@@ -170,3 +170,18 @@ for (const [type, share] of [["CURSOR", .5], ["TRANSPORT", .5], ["KNOBS", .5], [
 }
 for (const [type, r] of table) assert.ok(r.after <= r.before + 12 * r.n, `${type}: a cache miss costs only the copy`);
 console.log("Second screen redraw: every recorded and motion frame draws the same with stable layers, and moving parts redraw alone.");
+
+// The native Rhythm engine sounds on track 8 but its Buddy rack row can move.
+const rack = [1,2,1, 2,2,1, 0,0,0, 8,4,2, 0,0,0, 0,0,0, 0,0,0, 7,1,1];
+const firstRack = sx(0x31, ...rack);
+rack.splice(9, 3, 0,0,0);
+rack.splice(21, 3, 8,4,3);
+const songRacks = {name: "Formant rack", song: true, messages: [sx(0x10,1,0), firstRack, sx(0x31, ...rack)]};
+for (const cached of [false, true]) {
+  const labels = run(songRacks, cached).slice(1).map(frame => JSON.parse(frame.picture)
+    .filter(op => op.op === "fillText" && op.a[1] === 84).map(op => op.a[0]));
+  assert.deepEqual(labels, [
+    ["Drum kit", "WTS", "Empty", "Formant", "Empty", "Empty", "Empty", "Organ"],
+    ["Drum kit", "WTS", "Empty", "Empty", "Empty", "Empty", "Empty", "Formant"]
+  ]);
+}
