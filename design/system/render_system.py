@@ -173,7 +173,9 @@ def loop_flags(p, x0, y0, w, h, a, b, c, weight=2):
 
 # ---------------------------------------------------------------- screens
 
-def kit():
+def kit(readout=None, band=None):
+    """readout = (param, target, value): SysEx 108 kind 2, the Rhythm Start/cutoff readout over the
+    selected-sound row for 1.5 s (mint on the base sound, lilac on a lock). band = (tag, text): kind 0/1."""
     p = Panel()
     p.header("RHYTHM", "KIT", MINT, "TRACK 1  ·  REPLACE")
     p.title("Buddy Backbeat")
@@ -197,11 +199,33 @@ def kit():
                 break
             p.rect(x + 33 + k, y + 13 - a, 1, 2 * a, INK if lit else mix(INK, c, 0.85))
     p.rect(8, 152, 224, 1, RULE)
-    p.text(8, 158, "10_LO-FI TOM MID", B, WHITE, 150)
-    p.text(160, 160, "474 ms", XS, GRAY, 72, 2)
-    draw_wave(p, 8, 176, 224, 26, tom_peak, lit=KIT[2], dim=KIT[2])
-    p.keycaps([("SEL", "Edit sound"), ("REC", "Arm", REC), ("EDIT", "Swap")])
+    if readout:
+        param, target, value = readout
+        c = LILAC if target.startswith("LOCK") else MINT
+        p.knob(8, 160, value, c, size=21)
+        p.text(38, 157, param, XS, c)
+        p.text(38 + p.tw(XS, param) + 8, 157, target, XS, WHITE, 186 - p.tw(XS, param))
+        p.text(38, 173, str(value), M, WHITE)
+    else:
+        p.text(8, 158, "10_LO-FI TOM MID", B, WHITE, 150)
+        p.text(160, 160, "474 ms", XS, GRAY, 72, 2)
+        draw_wave(p, 8, 176, 224, 26, tom_peak, lit=KIT[2], dim=KIT[2])
+    if band:
+        cue_band(p, *band)
+    else:
+        p.keycaps([("SEL", "Edit sound"), ("REC", "Arm", REC), ("EDIT", "Swap")])
     return p.im
+
+
+def cue_band(p, tag, text):
+    """firmware/app.c cb_band_frame: over the key-hint row, amber CUE while a section cue waits,
+    mint LIVE for 1.5 s once it lands. A tinted rule on top, the tag as a keycap, the text in colour."""
+    c = MINT if tag == "LIVE" else AMBER
+    p.rect(0, 206, 240, 1, mix(INK, c, 0.4))
+    w = int(p.tw(T, tag)) + 8
+    p.rect(8, 214, w, 15, mix(INK, c, 0.25)); p.frame(8, 214, w, 15, mix(INK, c, 0.7))
+    p.text(12, 216, tag, T, WHITE)
+    p.text(w + 20, 215, text, XS, c, 224 - w - 12)
 
 
 def editor(loop=False, dest=None, fine=False):
@@ -470,7 +494,7 @@ def chorus(mode=2):
 NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
 
 
-def chord():
+def chord(page=1):
     """firmware/app.c panel_chord: the chord's notes on a two-octave keyboard, a dark dot on the root."""
     p = Panel()
     p.header("ENGINE", "CHORD", SKY, "SLOT 4")
@@ -489,20 +513,24 @@ def chord():
             p.rect(x, y0 + 6, 10, 34, SKY if pitch in notes else (30, 36, 42))
             if pitch == root:
                 p.rect(x + 2, y0 + 28, 6, 6, INK)
-    p.text(8, 129, "STRUM  Off", XS, GRAY)
-    p.knobs(("Quality", "Min7", 4 * 127 // 9), ("Voicing", "Close", 0), SKY)
+    if page == 2:   # SELECT turned right: K1 Strum, K2 Tone
+        p.text(8, 129, "STRUM  Slow up", XS, SKY)
+        p.knobs(("Strum 2/2", "Slow up", 2 * 127 // 3), ("Tone", "90", 90), SKY)
+    else:
+        p.text(8, 129, "STRUM  Off", XS, GRAY)
+        p.knobs(("Quality 1/2", "Min7", 4 * 127 // 9), ("Voicing", "Close", 0), SKY)
     p.keycaps([("SEL", "Strum"), ("REC", "Phrase", REC), ("SEQ", "Back")])
     return p.im
 
 
-def fm():
+def fm(page=1):
     """firmware/fm-panel.h panel_fm: MOD over CAR with the PM arrow, FB strip, the modulator envelope."""
     p = Panel()
     acc = AMBER
     p.header("ENGINE", "FM", acc, "SLOT 5")
     p.title("Two operators", "1 held")
     x0, y0, w, h = p.stage()
-    feedback, decay, depth = 0, 48, 90
+    feedback, decay, depth = (40 if page == 2 else 0), 48, 90
     for op in range(2):
         y = y0 + (58 if op else 6)
         c = mix(PANEL, acc, 0.55) if op else acc
@@ -527,7 +555,10 @@ def fm():
         p.rect(x0 + 86 + x, y, 1, 1, acc)
     p.text(x0 + 84, y0 + 89, f"FB {feedback}", T, GRAY)
     p.text(x0 + 132, y0 + 89, f"DEC {decay}", T, GRAY)
-    p.knobs(("Ratio", "1", 127 // 7), ("Depth", str(depth), depth), acc)
+    if page == 2:   # SELECT turned right: the modulator's feedback and envelope
+        p.knobs(("Feedback 2/2", str(feedback), feedback), ("Decay", str(decay), decay), acc)
+    else:
+        p.knobs(("Ratio 1/2", "1", 127 // 7), ("Depth", str(depth), depth), acc)
     p.keycaps([("SEL", "Feedback", acc), ("ENV", "Decay", acc), ("REC", "Phrase", REC)])
     return p.im
 
@@ -604,6 +635,39 @@ def rhythm_keyboard(colour=KIT[3], held=(2, 3)):
     return p.im
 
 
+def visualizer(beat=1, division=6, bar=1):
+    """firmware/visualizer-panel.h: beat, bar and sixteenth from the MIDI clock. Four beat arcs on one
+    ring (the downbeat warm, the others mint), sixteen ticks outside it, the beat number in the middle.
+    The body runs from the header to the keycaps; hold LFO to open, LFO or HOME to close."""
+    p = Panel()
+    p.header("VISUALIZER", "BEAT", SKY, "CLOCK")
+    p.rect(0, 18, 240, 188, PANEL)
+    cx, cy = 120, 104
+    c = AMBER if beat == 0 else MINT
+
+    def pt(r, deg):
+        a = math.radians(deg)
+        return cx + round(r * math.sin(a)), cy - round(r * math.cos(a))
+
+    def dot(x, y, s, col):
+        p.rect(x - s // 2, y - s // 2, s, s, col)
+    for i in range(4):
+        a = 90 * i - 39.4
+        while a <= 90 * i + 39.5:
+            dot(*pt(58, a), 7 if i == beat else 3, c if i == beat else RULE)
+            a += 2.5
+    for i in range(16):
+        for r in range(66 if i % 4 else 63, 73):
+            dot(*pt(r, 22.5 * i), 3 if i == division else 2, c if i == division else DIM)
+    n = str(beat + 1)
+    p.text(cx - p.tw(L, n) / 2, 82, n, L, c)
+    p.text(cx - p.tw(XS, "BEAT") / 2, 120, "BEAT", XS, GRAY)
+    p.text(10, 185, f"BAR {bar:02d}", B, WHITE)
+    p.text(150, 187, f"STEP {division + 1:02d}/16", XS, GRAY, 80, 2)
+    p.keycaps([("LFO", "Back"), ("HOME", "Back")])
+    return p.im
+
+
 SCREENS = [
     ("01-kit", "Kit", kit),
     ("02-trim", "Sample · Trim", lambda: editor()),
@@ -620,6 +684,11 @@ SCREENS = [
     ("13-fm", "FM", fm),
     ("14-organ", "Organ", organ),
     ("15-rhythm-keyboard", "Rhythm pads · synth slot", rhythm_keyboard),
+    ("16-visualizer", "Visualizer · hold LFO", visualizer),
+    ("17-fm-page2", "FM · knob page 2/2", lambda: fm(page=2)),
+    ("18-chord-page2", "Chord · knob page 2/2", lambda: chord(page=2)),
+    ("19-cue-band", "Cue band · CUE, then LIVE", lambda: kit(band=("CUE", "Live: Verse / Next: Fill"))),
+    ("20-kit-readout", "Kit readout · Start, lilac on a lock", lambda: kit(readout=("START", "10_LO-FI TOM MID", 40))),
 ]
 
 if __name__ == "__main__":
