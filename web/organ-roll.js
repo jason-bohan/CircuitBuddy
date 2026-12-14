@@ -48,27 +48,29 @@ export function drawOrganNotes(svg,take,compact=false){
 
 export function organRollEditor(root,onMove){
   const svg=root.querySelector("svg"),lane=root.querySelector(".rotor-steps"),hint=root.querySelector("output");
-  let current=null,notes=null,key="",selected=null,paintCursor=()=>{};
+  let current=null,notes=null,key="",selected=null,editable=true,paintCursor=()=>{};
   function pick(step){
+    if(!editable)return;
     if(Object.hasOwn(current.rotor,step))selected=step;
     else if(selected!==null && onMove(selected,step))selected=step;
     showPoints();
   }
   function showPoints(){
-    if(!Object.hasOwn(current.rotor,selected))selected=null;
+    if(!editable||!Object.hasOwn(current.rotor,selected))selected=null;
     for(const b of lane.children){
       const step=Number(b.value),value=current.rotor[step],has=value!==undefined;
       b.textContent=has?String(value):"·";
       b.setAttribute("aria-label",has?`Rotor ${value} at step ${step+1}`:`Move Rotor point to step ${step+1}`);
       b.classList.toggle("point",has);b.setAttribute("aria-pressed",step===selected);
-      b.disabled=!has&&selected===null;
+      b.disabled=!editable||(!has&&selected===null);
     }
-    hint.textContent=selected!==null?`Rotor ${current.rotor[selected]} on step ${selected+1} · choose an empty step to move it.`:
+    hint.textContent=!editable?"Finish recording to move saved Rotor points.":selected!==null?`Rotor ${current.rotor[selected]} on step ${selected+1} · choose an empty step to move it.`:
       Object.keys(current.rotor).length?"Select a Rotor point, then its new step.":"Record a Rotor move to add a point.";
   }
   return (take,step)=>{
     // Notes are replaced by OrganLoop on every edit. Rotor keys can move in place.
-    const stamp=JSON.stringify(take.rotor);
+    const stamp=JSON.stringify(take.rotor), editabilityChanged=editable!==take.canMoveRotorPoints;
+    editable=take.canMoveRotorPoints;
     if(current!==take || key!==stamp || notes!==take.notes){
       if(current!==take)selected=null;
       current=take;key=stamp;notes=take.notes;paintCursor=drawOrganNotes(svg,take);
@@ -82,7 +84,7 @@ export function organRollEditor(root,onMove){
         }
       }
       showPoints();
-    }
+    }else if(editabilityChanged)showPoints();
     paintCursor(step);
   };
 }
