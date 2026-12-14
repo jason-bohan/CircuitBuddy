@@ -81,14 +81,16 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
   let latest,editorSource,takeOffer,queue=Promise.resolve(),ack,live=true,trackProtocol=false;
   let rhythm,rhythmOutput,rhythmListener,rhythmGeneration=0;
   const formant=formantLive(m=>{if(output.state==="connected")output.send(m);},
-    m=>{if(rhythmOutput?.state==="connected")rhythmOutput.send(m);});
+    m=>{if(rhythmOutput?.state==="connected")rhythmOutput.send(m);},
+    (slot,cc,value,previous)=>slots.hostedControl(slot,cc,value,previous));
   const kit=rhythmKit(access,output,report,()=>{
     if(latest?.[2]===6)latest=undefined;
     editorSource=undefined;
     slots.project();
     formant.bind(kit.formantSeed());publishMixerRoutes();syncRhythmSends();
   },syncRhythmSends);
-  const keyboard=splitKeyboard(m=>output.send(m),m=>recorder.receiveFM(m),data=>start({data}),report);
+  const keyboard=splitKeyboard(m=>output.send(m),m=>recorder.receiveFM(m),data=>start({data}),report,
+    m=>slots.primarySplit(m[1],m[2]));
   let mixerOpen=false,mixerTypes=[],nativeMask=-1,pendingMixerSlot=-1;
   // Read-only Buddy Mixer state for web/mixer.html; polls 107/7 only while a mixer view is open.
   const mixerView=mixerFeed({request:()=>{if(live && output.state==="connected")output.send([...header,107,7,247]);}});

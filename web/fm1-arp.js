@@ -22,9 +22,12 @@ export function createArp({attack,release,tempo,later=setTimeout,cancel=clearTim
   function play() {
     tick=null;
     if(!mode||!held.size)return;
-    const notes=[...new Set(held.values())].sort((a,b)=>a-b);
+    const pitches=new Map();
+    for(const {note,velocity} of held.values())pitches.set(note,Math.max(velocity,pitches.get(note)??0));
+    const notes=[...pitches.keys()].sort((a,b)=>a-b);
+    const note=notes[arpIndex(mode,notes.length,step++)];
     const duration=15000/tempo();
-    noteOff();sounding=true;attack(key,notes[arpIndex(mode,notes.length,step++)]);
+    noteOff();sounding=true;attack(key,note,pitches.get(note));
     gate=later(()=>{gate=null;noteOff();},duration*.72);
     tick=later(play,duration);
   }
@@ -37,10 +40,10 @@ export function createArp({attack,release,tempo,later=setTimeout,cancel=clearTim
       if(!Number.isInteger(value)||!arpModes[value]||value===mode)return;
       clear();mode=value;
     },
-    press(id,note) {
+    press(id,note,velocity=127) {
       if(held.has(id))return;
-      held.set(id,note);
-      if(!mode)attack(id,note);
+      held.set(id,{note,velocity});
+      if(!mode)attack(id,note,velocity);
       else if(tick===null)play();
     },
     lift(id) {

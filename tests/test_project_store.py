@@ -323,6 +323,17 @@ store.save(folder, song, rhythm, takes={k: bytes.fromhex(v) for k,v in audio.ite
         save(self.folder, self.song(edited), self.rhythm, keep_audio=["kick", "snare"])
         self.assertEqual(load(self.folder, self.rhythm)[0]["engines"][4]["patch"], [90, 10, 0, 0])
 
+    def test_synth_arp_modes_survive_reopen(self):
+        S = project_store
+        engines = [None, {"type": S.WTS, "patch": [48, 0, 64], "arp": 2}]
+        for kind, mode in ((S.WTS, 0), (S.CHORD, 1), (S.FM, 2), (S.ORGAN, 3), (S.FORMANT, 1)):
+            engines.append({"type": kind, "arp": mode, "phrase": phrase(1)})
+        save(self.folder, self.song(engines), self.rhythm)
+        self.assertEqual(load(self.folder, self.rhythm)[0]["engines"], engines)
+        for kind, mode in ((S.DRUM, 1), (S.BASS, 1), (S.WTS, True), (S.WTS, 4)):
+            with self.subTest(kind=kind, mode=mode), self.assertRaisesRegex(ProjectError, "arpeggiator"):
+                save(self.folder, self.song(engines + [{"type": kind, "arp": mode, "phrase": phrase(1)}]), self.rhythm)
+
     def test_chord_track_round_trip_and_bad_patch(self):
         S = project_store
         engines = [dict(e) if e else e for e in self.engines]
@@ -332,6 +343,27 @@ store.save(folder, song, rhythm, takes={k: bytes.fromhex(v) for k,v in audio.ite
         engines[7] = {"type": S.CHORD, "patch": [3, 4, 1, 90], "phrase": phrase(2, s0=60)}   # voicing 4 does not exist
         with self.assertRaisesRegex(ProjectError, "Track 8"):
             save(self.folder, self.song(engines), self.rhythm, keep_audio=["kick", "snare"])
+
+    def test_scoped_controls_round_trip_and_reject_the_wrong_engine(self):
+        lanes = [None] * 8
+        for slot, (kind, points) in enumerate([
+                (project_store.BASS, {"16": 8, "17": 92}), (project_store.CHORD, {"18": 65}),
+                (project_store.FM, {"19": 7, "20": 84, "23": 51}), (project_store.ORGAN, {"22": 99}),
+                (project_store.FORMANT, {"21": 44, "24": 87})], start=2):
+            lanes[slot] = {"type": kind, "phrase": dict(phrase(1), automation={"6": points})}
+        lanes[4]["phrase"]["automationByEngine"] = {"4": {"60": {"16": 12}}}
+        song = self.song(lanes)
+        save(self.folder, song, self.rhythm)
+        self.assertEqual(load(self.folder, self.rhythm), (song, 1, False))
+        for wrong in [{"60": {"19": 12}}, {"96": {"16": 12}}, {"60": {"16": 128}}]:
+            with self.subTest(parked=wrong):
+                broken = json.loads(json.dumps(song))
+                broken["engines"][4]["phrase"]["automationByEngine"]["4"] = wrong
+                with self.assertRaisesRegex(ProjectError, "automation"):
+                    save(self.folder, broken, self.rhythm)
+        lanes[2]["phrase"]["automation"] = {"6": {"23": 50}}
+        with self.assertRaisesRegex(ProjectError, "automation"):
+            save(self.folder, self.song(lanes), self.rhythm)
 
     def test_take_must_be_in_project(self):
         with self.assertRaisesRegex(ProjectError, "Track 4: take snare"):

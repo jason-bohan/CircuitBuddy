@@ -10,6 +10,7 @@ const ascii=(s,max=60)=>Array.from(s.slice(0,max),c=>c.charCodeAt(0)>=32&&c.char
 export const bandMessage=(kind,text,...data)=>[...header,108,kind,...data,...ascii(text),247];
 const drum=1,synth=2,resample=3,bass=4,chord=5,fmSynth=6,organ=7,formant=8;   // fmSynth: "fm" is the FM-1 connection below
 const assignable=[drum,synth,resample,bass,chord,fmSynth,organ,formant];
+const liveArpKinds=[synth,chord,fmSynth,organ,formant];
 export const validOrganPatch=p=>Array.isArray(p) && p.length===2 &&
   p.every((v,i)=>Number.isInteger(v) && v>=0 && v<=(i?127:3));
 const bassChannels=[8,9,10,11,12,15];
@@ -27,9 +28,50 @@ const initialChord=()=>[0,0,0,90];
 const recordNote=48;
 const initialWTS=()=>[32,1,70];
 const wtsCC=[22,93,74];
+// Stored automation IDs in patch-field order. Formant 24 addresses wire CC22
+// without reinterpreting an older WTS Scan point when a lane changes engines.
+const patchControls={
+  [bass]:[16,17,null,null], [chord]:[null,null,null,18], [fmSynth]:[null,19,20,23],
+  [organ]:[null,22], [formant]:[21,24]
+};
+const patchCommand={[bass]:72,[chord]:96,[fmSynth]:92,[organ]:98};
+const recordMap=value=>value!==null && typeof value==="object" && !Array.isArray(value);
+function checkAutomation(points,bars,type,parked=false){
+  if(!recordMap(points))throw Error("Invalid archived automation.");
+  const scoped=(patchControls[type]??[]).filter(id=>id!==null && !wtsCC.includes(id));
+  const allowed=parked?scoped:[...wtsCC,...scoped];
+  for(const [tick,bucket] of Object.entries(points)){
+    if(!/^\d+$/.test(tick) || !Number.isSafeInteger(+tick) || +tick>=bars*96 || !recordMap(bucket))
+      throw Error("Invalid archived automation tick.");
+    for(const [key,value] of Object.entries(bucket)){
+      const id=Number(key);
+      if(String(id)!==key || !allowed.includes(id) ||
+         !Number.isInteger(value) || value<0 || value>(id===93?3:127))throw Error("Invalid archived automation control.");
+    }
+  }
+}
+// Preserve an assigned instrument's moves while its lane plays another engine.
+// Legacy Scan/Tone/Chorus (and Organ Rotor on 22) retain their existing behavior.
+function switchAutomation(phrase,previous,type){
+  for(const [tick,bucket] of Object.entries(phrase.automation)){
+    for(const [cc,value] of Object.entries(bucket)){
+      if(wtsCC.includes(+cc))continue;
+      const banks=phrase.automationByEngine??={};
+      const parked=banks[previous]??={};
+      (parked[tick]??={})[cc]=value;delete bucket[cc];
+    }
+    if(!Object.keys(bucket).length)delete phrase.automation[tick];
+  }
+  const bank=phrase.automationByEngine;
+  if(bank?.[type]){
+    for(const [tick,bucket] of Object.entries(bank[type]))Object.assign(phrase.automation[tick]??={},bucket);
+    delete bank[type];
+    if(!Object.keys(bank).length)delete phrase.automationByEngine;
+  }
+}
 export const validWTSPatch=p=>Array.isArray(p) && p.length===3 &&
   p.every((v,i)=>Number.isInteger(v) && v>=0 && v<=(i===1?3:127));
-export function checkedPhrase(p,maxNotes=4){
+export function checkedPhrase(p,maxNotes=4,type=synth){
   if(p?.version!==1||!Number.isSafeInteger(p.bars)||p.bars<1||!p.notes||!p.automation)throw Error("Invalid WTS archive.");
   const integer=(v,min,max)=>Number.isSafeInteger(v)&&v>=min&&v<=max;
   for(const [s,n] of Object.entries(p.notes))if(!integer(+s,0,p.bars*16-1)||!integer(n.pitch,29,103)||!integer(n.velocity,1,127)||!integer(n.gate,1,Number.MAX_SAFE_INTEGER))throw Error("Invalid archived note.");
@@ -42,7 +84,14 @@ export function checkedPhrase(p,maxNotes=4){
     if(n.scan!==undefined && !integer(n.scan,0,127))throw Error("Invalid hit Scan lock.");
     for(const id of Object.keys(kitShape))if(n[id]!==undefined && !integer(n[id],0,127))throw Error("Invalid hit "+id+" lock.");
   }
-  for(const [t,c] of Object.entries(p.automation))if(!integer(+t,0,p.bars*96-1)||Object.entries(c).some(([cc,v])=>![22,74,93].includes(+cc)||!integer(v,0,+cc===93?3:127)))throw Error("Invalid archived automation.");
+  checkAutomation(p.automation,p.bars,type);
+  if(p.automationByEngine!==undefined){
+    if(!recordMap(p.automationByEngine))throw Error("Invalid archived engine automation.");
+    for(const [owner,points] of Object.entries(p.automationByEngine)){
+      if(![bass,chord,fmSynth,formant].map(String).includes(owner) || +owner===type)throw Error("Invalid archived automation owner.");
+      checkAutomation(points,p.bars,+owner,true);
+    }
+  }
   return p;
 }
 export function validateSlots(saved){
@@ -51,6 +100,7 @@ export function validateSlots(saved){
   if(saved.filter(s=>s?.type===formant).length>1)throw Error("Only one Rhythm Formant can be assigned.");
   saved.forEach((s,i)=>{
     if(s==null)return;
+    if(s.arp!==undefined && (!liveArpKinds.includes(s.type)||!inRange(s.arp,4)))throw Error("Invalid synth arp mode.");
     if(s.kit!==undefined){
       if(i!==0 || s.type!==drum || s.samples!==undefined)throw Error("Invalid drum kit owner");
       checkKit(s.kit);
@@ -64,7 +114,7 @@ export function validateSlots(saved){
     if(s.samples!==undefined && (s.type!==drum || !Array.isArray(s.samples) || s.samples.length!==8 ||
       s.samples.some(v=>!Number.isInteger(v)||v<0||v>127)))throw Error("Invalid kit sample references.");
     if(s.clip!==undefined){if(s.type!==resample)throw Error("Unexpected take.");pages+=Math.ceil(decodeClip(s.clip).length/128);}
-    checkedPhrase(s.phrase,s.kit?16:4);
+    checkedPhrase(s.phrase,s.kit?16:4,s.type);
     if(s.kit && [...Object.values(s.phrase.notes),...Object.values(s.phrase.chords||{}).flat()].some(n=>!inRange(n.pitch-recordNote,16)))throw Error("Invalid kit note");
   });
   if(pages>384)throw Error("Project takes exceed the FM-1 track RAM pool.");
@@ -74,6 +124,23 @@ export function validateSlots(saved){
 export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},onRack=()=>{},onMode=()=>{},hosted,lengthMode,trackProtocol=()=>true,storage=localStorage}){
   const voiceChannel=(type,index)=>type===bass||type===chord||type===fmSynth||type===organ?bassChannels[index-2]:type===resample && !trackProtocol()?13:index;
   let browsing=0,transfer=0,closed=false,primary=false,primaryPatch=initialWTS();
+  let arpCapable=false;
+  const arpModes=Array(8).fill(0);
+  const kindAt=i=>i===1?synth:slots[i]?.type;
+  function sendArpMode(i){
+    if(arpCapable && key && liveArpKinds.includes(kindAt(i)))fm.send([...header,109,i,kindAt(i),arpModes[i],247]);
+  }
+  function loadArpModes(saved){
+    for(let i=1;i<8;i++)arpModes[i]=saved[i]?.arp??0;
+  }
+  function publishArpModes(){
+    for(let i=1;i<8;i++)sendArpMode(i);
+  }
+  function splitNote(slot,kind,pitch,velocity){
+    if(arpCapable && liveArpKinds.includes(kind))fm.send([...header,109,slot,kind,pitch,velocity,247]);
+    else if(slot===1)fm.send([velocity?158:142,pitch,velocity]);
+    else playNote(kind,slot,pitch,velocity);
+  }
   const pending=new Set(),captures=new Set();
   let deferredProject;
   let uploads=Promise.resolve();
@@ -126,9 +193,10 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
   function primaryBars(bars){if(bars!==wtsBars){wtsBars=bars;publishRack();}}
   function snapshot(){
     return Array.from({length:8},(_,i)=>{
-      if(i===1)return {type:synth,patch:primaryPatch.slice()};
+      if(i===1)return {type:synth,patch:primaryPatch.slice(),...(arpModes[i]?{arp:arpModes[i]}:{})};
       const s=slots[i];if(!s)return null;
       const result={type:s.type,phrase:structuredClone(s.take.phrase)};
+      if(arpModes[i])result.arp=arpModes[i];
       if(s.patch)result.patch=s.patch.slice();
       if(s.samples)result.samples=s.samples.slice();
       if(s.kit)result.kit=structuredClone(s.kit);
@@ -144,19 +212,27 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     if(type===formant)hosted?.note(pitch,vel);
     else fm.send([(vel?144:128)+voiceChannel(type,index),pitch,vel]);
   }
-  // The Organ uses the Rhythm Start controller (22) for Rotor. Keep its
-  // current playback value separate from the last patch saved by the player.
-  function editOrgan(slot,stops,speed){
-    if(slot.rotor!==speed){
-      slot.take.control(22,speed,slot.rotor);
-      slot.rotor=slot.patch[1]=speed;
+  // Reports contain the entire sounding patch. Only a field the musician
+  // actually changed becomes a base edit or a recorded control movement.
+  function editPatch(slot,values){
+    for(const [field,value] of values.entries()){
+      const initial=slot.current[field];
+      if(value===initial)continue;
+      const cc=patchControls[slot.type][field];
+      if(cc!==null)slot.take.control(cc,value,initial);
+      slot.current[field]=slot.patch[field]=value;
     }
-    slot.patch[0]=stops;
     save();
   }
   function make(index,type,phrase,patch,clip,refs,drumKit){
     const samples=type===drum?(refs?.slice()??(index!==0?kit.sampleRefs?.():undefined)):undefined;
-    const take=new JacquardTake(()=>{},(m,note)=>{
+    let reportedState="idle";
+    const take=new JacquardTake(()=>{
+      if(closed || index<2 || take.state===reportedState)return;
+      reportedState=take.state;
+      const state={idle:0,armed:1,input:2,record:3}[take.state];
+      fm.send([...header,110,index,type,state,247]);
+    },(m,note)=>{
       const [command,pitch,velocity]=m;
       if(type===drum && (command===158||command===142)){
         const sound=pitch-recordNote;
@@ -168,10 +244,15 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       }
       else if(command===174 && type===synth)fm.send([160+index,pitch,velocity]);
       else if(command===190 && type===synth)fm.send([...header,82,index,pitch,velocity,247]);
-      else if(command===190 && type===organ && pitch===22){
+      else if(command===190 && type===formant){
+        if(pitch===21 || pitch===24)hosted?.control?.(pitch===24?22:21,velocity);
+      }
+      else if(command===190 && patchCommand[type]){
+        const field=patchControls[type].indexOf(pitch);
+        if(field<0)return;
         const lane=slots[index];
-        lane.rotor=velocity;
-        fm.send([...header,98,index,lane.patch[0],velocity,247]);
+        lane.current[field]=velocity;
+        fm.send([...header,patchCommand[type],index,...lane.current,247]);
       }
       else if(type!==drum && (command===158||command===142))playNote(type,index,pitch,command===158?velocity:0);
     },lengthMode);
@@ -185,22 +266,22 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     if(type===bass){
       const settings=validBassPatch(patch)?patch.slice():[62,38,0,0];
       fm.send([...header,72,index,...settings,247]);
-      return {type,take,patch:settings};
+      return {type,take,patch:settings,current:settings.slice()};
     }
     if(type===organ){
       const settings=validOrganPatch(patch)?patch.slice():[1,0];
       fm.send([...header,98,index,...settings,247]);
-      return {type,take,patch:settings,rotor:settings[1]};
+      return {type,take,patch:settings,current:settings.slice()};
     }
     if(type===fmSynth){
       const settings=validFMPatch(patch)?patch.slice():[1,64,0,48];
       fm.send([...header,92,index,...settings,247]);
-      return {type,take,patch:settings};
+      return {type,take,patch:settings,current:settings.slice()};
     }
     if(type===chord){
       const settings=validChordPatch(patch)?patch.slice():initialChord();
       fm.send([...header,96,index,...settings,247]);
-      return {type,take,patch:settings};
+      return {type,take,patch:settings,current:settings.slice()};
     }
     return {type,take,clip,samples,kit:drumKit?structuredClone(drumKit):undefined};
   }
@@ -296,7 +377,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       else if(slots[selected])playNote(slots[selected].type,selected,60+i,0);
     }
     held=0;
-    if(slots[selected] && slots[selected].type!==drum)for(const pitch of pianoNotes.values())playNote(slots[selected].type,selected,pitch,0);
+    if(slots[selected] && slots[selected].type!==drum)for(const pitch of pianoNotes.values())splitNote(selected,slots[selected].type,pitch,0);
     pianoNotes.clear();
   }
   function leave(){
@@ -329,7 +410,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       fm.send(bandMessage(0,"")); // A previous launch may still have a timed banner.
     }
     dropUndo();leave();for(const s of slots)if(s)s.take.silence();
-    key=next;slots=[];primaryPatch=initialWTS();kitBars=0;rackFocus=-1;wtsBars=1;
+    key=next;slots=[];primaryPatch=initialWTS();arpModes.fill(0);kitBars=0;rackFocus=-1;wtsBars=1;
     if(!key){publishRack();return;}
     const primaryDraft=storage.getItem("CircuitBuddy.Jacquard."+b.pack+"."+b.project);
     if(primaryDraft){const bars=JSON.parse(primaryDraft)?.bars;if(Number.isSafeInteger(bars) && bars>0)wtsBars=bars;}
@@ -341,7 +422,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
   saved.forEach((s,i)=>{if(s && (i===0||i>=2 && i<8) && assignable.includes(s.type))slots[i]=make(i,s.type,s.phrase,s.patch,s.clip,s.samples,s.kit);});
     }
     for(let i=2;i<8;i++)configure(i,slots[i]);
-    publishRack();
+    loadArpModes(saved);publishRack();publishArpModes();
   }
   function display(){
     const slot=slots[selected];
@@ -380,7 +461,8 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     take.start(true);if(editView)showRoll(take);return true;
   }
   function record(action=1){
-    const s=slots[selected];if(!s)return;
+    const s=slots[selected];
+    if(!s){if(action===1 || action===3)report("Choose an engine for slot "+(selected+1)+" before recording.");return;}
     if(action===4 || action===5){s.take.mode=action===5?"replace":"overdub";onMode(s.take.mode);}
     else if(action===2){if(s.take.state!=="input")transport(!running);}
     else if(action===3)s.take.arm(true);
@@ -423,12 +505,27 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       hosted?.leave();releaseLive();
       if(old){if(undoing===old)dropUndo();old.take.finish();old.take.silence();}
       const slot=make(selected,type,old?.take.phrase);
+      if(old)switchAutomation(slot.take.phrase,old.type,type);
       if(old)slot.take.origin=old.take.origin;
-      slots[selected]=slot;configure(selected,slot);save();
+      slots[selected]=slot;arpModes[selected]=0;configure(selected,slot);save();sendArpMode(selected);
     }
     browsing=0;display();return true;
   }
   function receiveFM(d){
+    if(header.every((v,i)=>v===d[i]) && d[4]===109 && d.at(-1)===247){
+      if(d.length===8 && d[5]===127 && d[6]===1){
+        arpCapable=true;hosted?.enableLiveArp?.();
+        publishArpModes();
+      }else if(arpCapable && key && !closed && !deferredProject && !browsing &&
+               d[5]===rackFocus && kindAt(d[5])===d[6] && liveArpKinds.includes(d[6])){
+        if(d.length===9 && inRange(d[7],4) && arpModes[d[5]]!==d[7]){
+          arpModes[d[5]]=d[7];save();
+        }else if(d.length===10 && d[6]===formant && inRange(d[7],128) && inRange(d[8],128)){
+          hosted?.arpNote?.(d[5],d[7],d[8]);
+        }
+      }
+      return true;
+    }
     if(d.length===7 && header.every((v,i)=>v===d[i]) && d[4]===88 && d[5]<=4 && d[6]===247){fmOctave=d[5];return true;}
     if(d.length===7 && header.every((v,i)=>v===d[i]) && d[4]===99 && d[5]<=1 && d[6]===247){
       localOrgan=!!d[5];return true;
@@ -482,17 +579,17 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       return true;
     }
     if(d[0]===240 && d.length===11 && header.every((b,i)=>b===d[i]) && d[4]===73 && d[5]===selected && s?.type===bass){
-      const patch=Array.from(d.slice(6,10));if(validBassPatch(patch)){s.patch=patch;save();}return true;
+      const patch=Array.from(d.slice(6,10));if(validBassPatch(patch))editPatch(s,patch);return true;
     }
     if(d.length===9 && header.every((b,i)=>b===d[i]) && d[4]===97 && d[5]===selected && d[8]===247 && s?.type===organ){
-      if(validOrganPatch(Array.from(d.slice(6,8))))editOrgan(s,d[6],d[7]);
+      const patch=Array.from(d.slice(6,8));if(validOrganPatch(patch))editPatch(s,patch);
       return true;
     }
     if(d[0]===240 && d.length===11 && header.every((b,i)=>b===d[i]) && d[4]===84 && d[5]===selected && s?.type===fmSynth){
-      const patch=Array.from(d.slice(6,10));if(validFMPatch(patch)){s.patch=patch;save();}return true;
+      const patch=Array.from(d.slice(6,10));if(validFMPatch(patch))editPatch(s,patch);return true;
     }
     if(d[0]===240 && d.length===11 && header.every((b,i)=>b===d[i]) && d[4]===95 && d[5]===selected && s?.type===chord){
-      const patch=Array.from(d.slice(6,10));if(validChordPatch(patch)){s.patch=patch;save();}return true;
+      const patch=Array.from(d.slice(6,10));if(validChordPatch(patch))editPatch(s,patch);return true;
     }
     if(d[0]===158||d[0]===142){if(s && s.type!==drum){if(d[0]===158 && d[2])inputTrigger();s.take.key(d[1],d[0]===158?d[2]:0);if(editView)showRoll(s.take);}return true;}
     if(d[0]===175 && d[1]===117 && d[2]===6){undoTake();return true;}   // FM-1: hold REC (docs/FM1_PANEL_CONTROLS.md#undo-the-last-take)
@@ -502,9 +599,12 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
   function receiveCR(d,dashboard=false){
     if(d.length===3 && d[0]===175 && d[1]===92){
       const slot=d[2];
-      if(!closed && !deferredProject && key && !browsing && slot>=2 && slot<=7 &&
-         slot===selected && slot===rackFocus && slots[slot]?.type===bass){
-        fm.send([...header,109,slot,247]);
+      if(!closed && !deferredProject && key && !browsing && slot===rackFocus &&
+         (slot===1?primary:slot>=2 && slot<=7 && slot===selected)){
+        const kind=kindAt(slot);
+        if(kind===bass)fm.send([...header,109,slot,247]);
+        else if(arpCapable && liveArpKinds.includes(kind) && (kind!==formant || hosted?.available()))
+          fm.send([...header,109,slot,kind,247]);
       }
       return true;
     }
@@ -552,9 +652,9 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     }
     if((relativeStart || absoluteStart) && slots[selected]?.type===organ){
       const lane=slots[selected];
-      const speed=relativeStart?Math.max(0,Math.min(127,lane.rotor+d[2]-64)):d[2];
-      if(lane.rotor!==speed){
-        editOrgan(lane,lane.patch[0],speed);fm.send([...header,98,selected,...lane.patch,247]);
+      const speed=relativeStart?Math.max(0,Math.min(127,lane.current[1]+d[2]-64)):d[2];
+      if(lane.current[1]!==speed){
+        editPatch(lane,[lane.current[0],speed]);fm.send([...header,98,selected,...lane.current,247]);
       }
       return true;
     }
@@ -658,7 +758,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       if(d[2])pianoNotes.set(d[1],pitch);else pianoNotes.delete(d[1]);
       if(pitch===undefined)return true;
       if(s.type===drum){const p=(pitch-29)%8;kit.drumNote(p,d[2],s.samples?.[p]);kit.showKit(p,d[2]?1<<p:0,s.samples);}
-      else playNote(s.type,selected,pitch,d[2]);
+      else splitNote(selected,s.type,pitch,d[2]);
       if(d[2])inputTrigger();
       s.take.key(pitch,d[2]);editView=false;return true;
     }
@@ -697,7 +797,10 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     launcher=new SectionLauncher({sections:names,initial,tracks,onEvent:e=>{onEvent(e);if(e.kind==="cued")report(launcher.status());cueBand(e);}});
     return launcher;
   }
-  return {sections,receiveFM,receiveCR,project,snapshot,settled,inputTrigger,undo:undoTake,primaryBars,kitState,setKit,finger,strikeSound,toggleKitStep,
+  return {sections,receiveFM,receiveCR,project,snapshot,settled,inputTrigger,undo:undoTake,primaryBars,primarySplit:(pitch,vel)=>splitNote(1,synth,pitch,vel),kitState,setKit,finger,strikeSound,toggleKitStep,
+    hostedControl(index,cc,value,previous){
+      if(index===selected && slots[index]?.type===formant)slots[index].take.control(cc===22?24:cc,value,previous);
+    },
     holdKitHit,releaseKitHit,selectKitSound,editKitSound,clearKitLock,kitFocused:()=>rackFocus===0 && !!slots[0]?.kit,mode(value){if(selected<2)return false;record(value==="replace"?5:4);return true;},restore(saved){
     project();if(!key)return;
     validateSlots(saved);
@@ -707,9 +810,13 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     fm.send([...header,81,1,...primaryPatch,247]);
     dropUndo();leave();for(const s of slots)if(s)s.take.silence();
     slots=saved.map((s,i)=>s && i!==1?make(i,s.type,s.phrase,s.patch,s.clip,s.samples,s.kit):null);
-    for(let i=2;i<8;i++)configure(i,slots[i]);save();
+    for(let i=2;i<8;i++)configure(i,slots[i]);
+    loadArpModes(saved);save();publishArpModes();
   },stop(){
     // A pending cue's amber band (108 kind 0) stays until replaced; nothing will replace it after Stop, so clear it.
     if(launcher?.pending || undoing)try{fm.send(bandMessage(0,""));}catch{}   // the port may already be gone
+    for(let i=2;i<slots.length;i++)if(slots[i] && slots[i].take.state!=="idle"){
+      try{fm.send([...header,110,i,slots[i].type,0,247]);}catch{/* The port may already be gone. */}
+    }
     undoing=null;closed=true;leave();for(const s of slots)if(s)s.take.silence();save();}};
 }

@@ -78,33 +78,29 @@ struct track_wts {
     float delay[512],scan,lfo,filter,coef;
 };
 static struct track_wts track_wts[6];
-static void wts_block(unsigned keys,unsigned local_mode,unsigned octave){
+static void wts_block(void){
     for(unsigned lane=0;lane<6;lane++){
         struct track_wts *w=&track_wts[lane];
-        unsigned local=local_mode && wts_focus==lane+1;
         w->count=0;
         for(unsigned i=0;i<75;i++){
             struct track_wts_voice *v=&w->voices[i];
-            unsigned key=i-12*octave;
-            if(v->velocity || v->level>.0001f || (local && key<27 && (keys&(1u<<key))))
+            if(v->velocity || v->level>.0001f || wts_live[lane+1][i])
                 w->active[w->count++]=i;
         }
         if(w->count)w->tail=512;
         if(w->tail)w->coef=1-fm_exp2f(-6.2831853f*(3000+9000*track_wts_patch[lane+1].tone/127.f)/30568.f);
     }
 }
-static void wts_sample(unsigned keys,unsigned local_mode,unsigned octave,const volatile unsigned *velocity,
-                       const float *increments,float *left,float *right){
+static void wts_sample(const float *increments,float *left,float *right){
     for(unsigned lane=0;lane<6;lane++){
         struct track_wts *w=&track_wts[lane];if(!w->tail)continue;
         struct track_wts_patch patch=track_wts_patch[lane+1];
         w->scan+=(patch.scan-w->scan)*.004f;
         float table=w->scan*(7.f/127.f),mono=0;
         for(unsigned j=0;j<w->count;j++){
-            unsigned pitch=w->active[j],key=pitch-octave*12;
+            unsigned pitch=w->active[j];
             struct track_wts_voice *v=&w->voices[pitch];
-            unsigned vel=v->velocity;
-            if(local_mode && wts_focus==lane+1 && key<27 && (keys&(1u<<key)))vel=velocity[key];
+            unsigned vel=wts_live[lane+1][pitch]?wts_live[lane+1][pitch]:v->velocity;
             float goal=vel/127.f;v->level+=(goal-v->level)*(vel?.004f:.0015f);
             mono+=mixer_gain[lane+2]*wts_wave(v->phase,table,wts_hit_scan[lane+1][pitch])*v->level*(.14f/128.f);
             v->phase+=increments[pitch];if(v->phase>=128)v->phase-=128;
