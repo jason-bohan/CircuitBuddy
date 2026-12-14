@@ -13,9 +13,57 @@ const KNOB = {1: "Loop in", 2: "Loop out", 3: "Cutoff", 4: "Resonance", 5: "Star
 const MS = new Set([1, 2, 7, 8]);
 const ENGINE = {1: ["Drum kit", C.mint], 2: ["WTS", C.sky], 3: ["Resample", C.rec], 4: ["Bass", C.sky], 5: ["Chord", C.sky], 6: ["FM", C.amber], 7: ["Organ", C.sky]};
 
-const canvas = document.getElementById("screen"), g = canvas.getContext("2d");
+const canvas = document.getElementById("screen");
+let g = canvas.getContext("2d");
 const $ = id => document.getElementById(id);
 let live = createState(), state = live, songView = false, follow = true;
+
+// Switchable hooks (tests/second-screen-redraw.mjs, or ?timing in the address for console times):
+// cache turns the stable layers below on or off; onTime(what, ms) receives receipt, decode and draw times.
+export const hooks = {cache: true, timing: /[?&]timing\b/.test(globalThis.location?.search ?? ""),
+  onTime: (what, ms) => console.debug(`second screen ${what}: ${ms.toFixed(2)} ms`)};
+function timed(what, run) {
+  if (!hooks.timing) return run();
+  const t = performance.now(), result = run();
+  hooks.onTime(what, performance.now() - t);
+  return result;
+}
+
+// Stable layers: what doesn't move (waveform, kit pads, keyboard, drawbars) is painted once into an
+// offscreen canvas and copied back while its key holds, so a playhead, highlight or knob repaints alone.
+// The key holds everything the layer reads plus the canvas size and transform, so page, track, zoom,
+// engine and resize changes repaint it. Without a canvas factory (plain node tests) everything draws direct.
+const layers = new Map(), CARRY = ["fillStyle", "strokeStyle", "lineWidth", "lineCap", "lineJoin", "font", "textAlign", "textBaseline"];
+let view = [1, 0, 0, 1, 0, 0], frame = "";
+function stable(name, key, paint, box) {
+  let L = layers.get(name);
+  if (hooks.cache && !L) {
+    const c = document.createElement?.("canvas") ?? (globalThis.OffscreenCanvas ? new OffscreenCanvas(1, 1) : null);
+    if (c) layers.set(name, L = {c, g: c.getContext("2d"), key: null});
+  }
+  if (!hooks.cache || !L) return paint();
+  // A full layer replaces the whole canvas; a boxed one (one pad) is widened to whole device pixels
+  // over its black background, so either copy back equals drawing in place.
+  const [a, , , , e, f] = view;
+  let x = 0, y = 0, w = canvas.width, h = canvas.height;
+  if (box) { x = Math.floor(e + box[0] * a); y = Math.floor(f + box[1] * a); w = Math.ceil(e + (box[0] + box[2]) * a) - x; h = Math.ceil(f + (box[1] + box[3]) * a) - y; }
+  if (!w || !h) return paint();   // a hidden canvas has nothing to copy
+  key = JSON.stringify([frame, key]);
+  if (L.key !== key) {
+    L.key = key; L.c.width = w; L.c.height = h;
+    const main = g; g = L.g;
+    if (box) { g.fillStyle = C.ink; g.fillRect(0, 0, w, h); }
+    g.setTransform(a, 0, 0, a, e - x, f - y);
+    if (!box) rect(0, 0, W, H, C.ink);
+    paint(); g = main;
+  }
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  if (!box) g.globalCompositeOperation = "copy";
+  g.drawImage(L.c, x, y);
+  g.globalCompositeOperation = "source-over";
+  g.setTransform(...view);
+  for (const p of CARRY) g[p] = L.g[p];
+}
 
 function mix(a, b, t) {
   const p = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
@@ -64,9 +112,7 @@ function synthStrip(colour, k1, k2, hint) {
 // WTS: the eight wavetable frames as a stack; the frame being played is lit and thick, the rail is Scan.
 function drawWTS() {
   const e = state.synth;
-  header("ENGINE", "WTS", C.sky, [[state.track ? `TRACK ${state.track}` : "", C.white], ["CHORUS " + ["OFF", "I", "II", "I+II"][e.chorus], C.gray]]);
   const x0 = 56, y0 = 56, w = W - 112, h = 230;
-  rect(x0, y0, w, h, C.panel, 8);
   const frames = shapes.length, pos = e.scan * (frames - 1) / 127;
   const trace = (f, colour, width) => {
     const left = Math.floor(f), right = Math.min(left + 1, frames - 1), m = f - left, depth = f * 14;
@@ -78,7 +124,11 @@ function drawWTS() {
     }
     g.strokeStyle = colour; g.lineWidth = width; g.lineJoin = "round"; g.stroke();
   };
-  for (let f = frames - 1; f >= 0; f--) trace(f, mix(C.panel, C.sky, .18 + .05 * (frames - 1 - f)), 1.2);
+  stable("wts", [state.track, e.chorus], () => {
+    header("ENGINE", "WTS", C.sky, [[state.track ? `TRACK ${state.track}` : "", C.white], ["CHORUS " + ["OFF", "I", "II", "I+II"][e.chorus], C.gray]]);
+    rect(x0, y0, w, h, C.panel, 8);
+    for (let f = frames - 1; f >= 0; f--) trace(f, mix(C.panel, C.sky, .18 + .05 * (frames - 1 - f)), 1.2);
+  });
   trace(pos, C.sky, 3.5);
   const rx = x0 + 40, rw = w - 80, ry = y0 + h - 22;
   rect(rx, ry, rw, 3, C.rule, 2); rect(rx, ry, rw * e.scan / 127, 3, C.sky, 2);
@@ -90,13 +140,14 @@ function drawWTS() {
 // Bass: the low-pass response from cutoff and resonance, Mono/Poly chips, and the arp lane.
 function drawBass() {
   const e = state.synth, arp = ["OFF", "UP", "DOWN", "UP/DOWN"][e.arp];
+  const x0 = 56, y0 = 88, w = W - 112, h = 150;
+  stable("bass", [state.track, e.arp, e.poly, e.cutoff, e.resonance], () => {
   header("ENGINE", "BASS", C.sky, [[state.track ? `TRACK ${state.track}` : "", C.white], [`ARP ${arp}`, e.arp ? C.sky : C.gray]]);
   ["MONO", "POLY 4"].forEach((label, i) => {
     const on = i === e.poly, x = W - 56 - (2 - i) * 92;
     rect(x, 52, 84, 26, on ? C.sky : mix("#000000", C.sky, .15), 6);
     text(x + 42, 57, label, 14, on ? C.ink : C.gray, "center", 700);
   });
-  const x0 = 56, y0 = 88, w = W - 112, h = 150;
   rect(x0, y0, w, h, C.panel, 8);
   for (let k = 1; k < 8; k++) rect(x0 + k * w / 8, y0 + 8, 1, h - 16, C.grid);
   const knee = x0 + 30 + e.cutoff / 127 * (w - 90), q = e.resonance / 127;
@@ -112,8 +163,9 @@ function drawBass() {
   g.strokeStyle = C.sky; g.lineWidth = 2.5; g.stroke();
   rect(knee - 1, y0 + h - 12, 3, 8, C.mint, 1);
   // Arp lane: sixteen steps of the chosen direction over four held notes.
-  const pattern = [[], [0, 1, 2, 3], [3, 2, 1, 0], [0, 1, 2, 3, 2, 1]][e.arp];
   text(x0, y0 + h + 14, "ARP", 13, e.arp ? C.sky : C.dim);
+  });
+  const pattern = [[], [0, 1, 2, 3], [3, 2, 1, 0], [0, 1, 2, 3, 2, 1]][e.arp];
   for (let i = 0; i < 16; i++) {
     const n = pattern.length ? pattern[i % pattern.length] : 0, x = x0 + 44 + i * (w - 44) / 16;
     rect(x, y0 + h + 40 - n * 6, (w - 44) / 16 - 6, 4, e.arp ? (i === state.step ? C.white : mix(C.panel, C.sky, .7)) : C.rule, 2);
@@ -167,11 +219,12 @@ function drawSample() {
   let {trim, loop, active_pair} = state;
   if (!trim[1]) { trim = [0, MAX]; loop = [0, MAX]; active_pair = 0; }
   const isLoop = active_pair === 1;
-  header("SAMPLE", isLoop ? "LOOP" : "TRIM", C.mint,
-    [[`PAD ${state.track}`, C.white], [state.duration_ms ? `${state.duration_ms} ms` : "", C.gray], [state.title, C.white]]);
   const [from,to] = state.view;
   const x0 = 56, y0 = 72, w = W - 112, h = 196, mid = y0 + h / 2;
   const X = m => x0 + Math.max(0,Math.min(1,(m-from)/(to-from))) * w;
+  stable("sample", [state.track, state.duration_ms, state.title, state.view, state.peaks, trim, loop, active_pair], () => {
+  header("SAMPLE", isLoop ? "LOOP" : "TRIM", C.mint,
+    [[`PAD ${state.track}`, C.white], [state.duration_ms ? `${state.duration_ms} ms` : "", C.gray], [state.title, C.white]]);
   rect(x0, y0, w, h, C.panel, 8);
   if (isLoop) rect(X(loop[0]), y0 + 10, X(loop[1]) - X(loop[0]), h - 20, "#201b34");
   state.peaks.forEach(([lo, hi], i) => {
@@ -186,6 +239,7 @@ function drawSample() {
     g.fillStyle = lc; g.beginPath(); g.moveTo(X(m), y0 + h - 30); g.lineTo(X(m) + 12 * s, y0 + h - 18); g.lineTo(X(m), y0 + h - 18); g.fill();
   }
   rect(X(loop[0]), y0 + h - 18, X(loop[1]) - X(loop[0]), 2, lc);
+  });
   if (state.cursor !== CURSOR_NONE && state.cursor >= from && state.cursor <= to) rect(X(state.cursor), y0 + 8, 2, h - 16, C.white);
   if (from || to !== MAX) {
     text(x0+8,y0+8,"ZOOM",12,C.gray);
@@ -199,11 +253,13 @@ function drawSample() {
 function drawPhrase() {
   const rec = ["", "REC  OVERDUB", "REC  REPLACE"][Math.min(state.record_mode, 2)];
   const bars = Math.max(1, state.phrase_bars || 8);
+  const x0 = 96, y0 = 56, w = W - 152, h = 230, bw = w / bars;
+  stable("phrase", [state.phrase_track, state.track, state.title, state.record_mode, state.bar_origin, state.bar, bars, state.bpm_x10, state.notes], () => {
   header(`TRACK ${state.phrase_track || state.track}`, state.title || "PHRASE", C.sky,
     [[rec, C.rec], [`BAR ${state.bar_origin+state.bar} / ${state.bar_origin+bars}`, C.white], [state.bpm_x10 ? `${state.bpm_x10 / 10} BPM` : "", C.gray]]);
   const pitches = state.notes.map(n => n[2]);
   const low = Math.min(...pitches, 60) - 2, high = Math.max(...pitches, 64) + 2;
-  const x0 = 96, y0 = 56, w = W - 152, h = 230, rows = high - low + 1, rh = h / rows, bw = w / bars;
+  const rows = high - low + 1, rh = h / rows;
   for (let r = 0; r < rows; r++) {
     const black = [1, 3, 6, 8, 10].includes((high - r) % 12);
     rect(x0, y0 + r * rh, w, rh, black ? "#0e161d" : C.panel);
@@ -218,6 +274,7 @@ function drawPhrase() {
     rect(x + 1, y + 1, len / 96 * bw - 2, rh - 2, done ? C.sky : mix(C.panel, C.sky, .85), 2);
     if (flags & 1) rect(x + 1, y + 1, 3, rh - 2, C.white, 1);
   }
+  });
   if (state.bar) rect(x0 + (state.bar - 1 + state.step / 16 + state.tick / 1536) * bw, y0 - 4, 2, h + 8, C.white);
   strip(C.sky, "Hold a note for its gate and pitch");
 }
@@ -233,6 +290,7 @@ function drawKit() {
   for (let i = 0; i < 8; i++) {
     const x = 56 + (i % 4) * 188, y = 56 + Math.floor(i / 4) * 130, c = KIT[state.kit_colour[i]] ?? KIT[i];
     const held = state.kit_held >> i & 1, sel = state.kit_selected === i;
+    stable(`pad${i}`, [c, held, sel, state.kit_wave[i], state.kit_name[i]], () => {
     rect(x, y, 176, 118, mix("#000000", c, held ? .85 : .16), 10);
     g.lineWidth = sel ? 3 : 1.5; g.strokeStyle = sel ? C.white : mix("#000000", c, .75);
     g.beginPath(); g.roundRect(x, y, 176, 118, 10); g.stroke();
@@ -250,15 +308,17 @@ function drawKit() {
     }
     g.save();g.beginPath();g.rect(x+12,y+92,152,24);g.clip();
     text(x+12,y+94,state.kit_name[i],13,held?C.ink:mix(c,"#ffffff",.4));g.restore();
+    }, [x - 2, y - 2, 180, 122]);
   }
   strip(C.mint, "Tap a pad to hear it  ·  SEL edits");
 }
 
 function drawSong() {
-  header("SONG", state.title || "", C.white,
-    [[state.playing ? "PLAYING" : "STOPPED", state.playing ? C.mint : C.gray], [`BAR ${state.bar_origin+state.bar}`, C.white]]);
   const first = Math.floor(Math.max(0,state.bar-1)/8)*8;
   const x0 = 236, y0 = 54, w = W - 292, rh = 31, bw = w / 8;
+  stable("song", [state.title, state.playing, state.bar_origin, state.bar, state.rack], () => {
+  header("SONG", state.title || "", C.white,
+    [[state.playing ? "PLAYING" : "STOPPED", state.playing ? C.mint : C.gray], [`BAR ${state.bar_origin+state.bar}`, C.white]]);
   state.rack.forEach(([engine, bars, st], i) => {
     const y = y0 + 14 + i * rh, [name, col] = ENGINE[engine] ?? ["Empty", C.dim];
     const sel = st === 2, muted = st === 3;
@@ -267,6 +327,7 @@ function drawSong() {
     text(66, y + 7, String(i + 1), 11, st === 1 || sel ? C.ink : C.gray, "center", 700);
     text(84, y + 6, name, 13, muted || !engine ? C.gray : C.white);
     for (let b = 0; b < (bars ? 8 : 0); b++) rect(x0 + b * bw + 1.5, y + 2, bw - 3, rh - 8, mix("#000000", muted ? C.dim : col, state.bar_origin+first+b < bars ? .55 : .22), 4);
+  });
   });
   if (state.bar) rect(x0 + (state.bar - 1 - first + state.step / 16) * bw, y0 + 10, 2, 8 * rh + 4, C.white);
 }
@@ -286,6 +347,8 @@ export function fmTrace(ratio, depth, feedback, points = 200) {
 }
 function drawFM() {
   const f = state.synth.fm, A = C.amber;
+  const x0 = 200, y0 = 110, w = W - x0 - 56, h = 190;
+  stable("fm", [state.track, f.ratio, f.depth, f.feedback], () => {
   header("ENGINE", "FM", A, [[state.track ? `TRACK ${state.track}` : "LOCAL", C.white], [`FEEDBACK ${f.feedback}`, f.feedback ? A : C.gray]]);
   text(56, 50, `Ratio ${FM_RATIO_NAME[f.ratio]}`, 40, C.white, "left", 700);
   text(W - 56, 64, f.depth ? `Depth ${f.depth}` : "Pure sine", 18, C.gray, "right");
@@ -296,11 +359,12 @@ function drawFM() {
   rect(102, oy + 56, 4, 34, f.depth ? A : C.rule, 2);
   if (f.feedback) { g.strokeStyle = A; g.lineWidth = 2; g.beginPath(); g.arc(152, oy + 28, 18, -Math.PI / 2, Math.PI / 2); g.stroke(); }
   // Waveform.
-  const x0 = 200, y0 = 110, w = W - x0 - 56, h = 190, tr = fmTrace(f.ratio, f.depth, f.feedback);
+  const tr = fmTrace(f.ratio, f.depth, f.feedback);
   rect(x0, y0, w, h, C.panel, 8); rect(x0 + 8, y0 + h / 2, w - 16, 1, C.rule);
   g.beginPath();
   tr.forEach((v, i) => { const x = x0 + 8 + i / (tr.length - 1) * (w - 16), y = y0 + h / 2 - v * (h / 2 - 16); i ? g.lineTo(x, y) : g.moveTo(x, y); });
   g.strokeStyle = A; g.lineWidth = 2.5; g.stroke();
+  });
   // Decay: modulator envelope, longer as decay rises.
   const tau = .05 + f.decay / 127 * .9;
   g.beginPath();
@@ -322,6 +386,7 @@ const ORGAN_FEET = ["16'","8'","4'","2 2/3'","2'"];
 function drawOrgan() {
   const {stops,speed}=state.synth.organ;
   const name=ORGAN_NAMES[stops],rate=((7+Math.round(60*speed/127))/10).toFixed(1)+" Hz";
+  stable("organ", [state.track, stops], () => {
   header("ENGINE","ORGAN",C.sky,[[state.track?`TRACK ${state.track}`:"LOCAL",C.white],["POLY 8",C.gray]]);
   rect(56,56,732,244,C.panel,8);
   text(76,68,name,31,C.white,"left",700);
@@ -335,6 +400,7 @@ function drawOrgan() {
     text(x,123+v*14,String(v),13,v?C.ink:C.white,"center");
     text(x,269,ORGAN_FEET[i],16,ink,"center");
   });
+  });
   strip(C.sky,"",false);
   [["K1  Stops",name,stops*127/3,C.sky],["K2  Rotor",rate,speed,C.mint]].forEach(([label,value,pos,colour],i)=>{
     const x=56+i*220;
@@ -342,11 +408,14 @@ function drawOrgan() {
   });
 }
 
-function draw() {
+function draw() { timed("draw", paintFrame); }
+function paintFrame() {
   const dpr = devicePixelRatio || 1, cw = canvas.clientWidth, ch = canvas.clientHeight;
   canvas.width = cw * dpr; canvas.height = ch * dpr;
   const k = Math.min(cw / W, ch / H);
-  g.setTransform(dpr * k, 0, 0, dpr * k, dpr * (cw - W * k) / 2, dpr * (ch - H * k) / 2);
+  view = [dpr * k, 0, 0, dpr * k, dpr * (cw - W * k) / 2, dpr * (ch - H * k) / 2];
+  frame = `${canvas.width}x${canvas.height} ${view}`;
+  g.setTransform(...view);
   rect(0, 0, W, H, C.ink);
   if (!state.logical) { text(W / 2, H / 2 - 10, "Connect the FM-1, or open a recording", 18, C.gray, "center"); return; }
   if (songView) drawSong();
@@ -359,6 +428,8 @@ function draw() {
   else if ([PAGES.ROLL, PAGES.BASS, PAGES.SYNTH, PAGES.CHORD, PAGES.FM, PAGES.ORGAN].includes(state.page)) drawPhrase();
   else drawKit();
 }
+// The benchmark's entry: draw one decoded state now, as a received message would.
+export function replay(next) { state = next; draw(); }
 let pending = false;
 const redraw = () => { if (!pending) { pending = true; requestAnimationFrame(() => { pending = false; draw(); }); } };
 addEventListener("resize", redraw);
@@ -368,7 +439,7 @@ $("file").addEventListener("change", async e => {
   const f = e.target.files[0]; if (!f) return;
   state = createState();
   if (follow) live = state;
-  const n = receive(state, new Uint8Array(await f.arrayBuffer()));
+  const bytes = new Uint8Array(await f.arrayBuffer()), n = timed("decode", () => receive(state, bytes));
   $("status").textContent = `${f.name}: ${n} messages`; redraw();
 });
 $("song").addEventListener("click", () => { songView = !songView; $("song").setAttribute("aria-pressed", songView); redraw(); });
@@ -381,7 +452,10 @@ $("connect").addEventListener("click", async () => {
     const input = named(access.inputs), output = named(access.outputs);
     if (!input || !output) { $("status").textContent = "No FM-1 MIDI port found"; return; }
     live = createState(); if (follow) state = live;
-    input.onmidimessage = e => { if (receive(live, e.data) && follow) redraw(); };
+    input.onmidimessage = e => {
+      if (hooks.timing) hooks.onTime("receipt", performance.now() - e.timeStamp);
+      if (timed("decode", () => receive(live, e.data)) && follow) redraw();
+    };
     const ask = () => output.send(LOGICAL_REQUEST);   // also the keep-alive: the FM-1 drops a viewer after 4.5 s
     ask(); setInterval(ask, 2000);
     $("status").textContent = `Connected to ${output.name}`;

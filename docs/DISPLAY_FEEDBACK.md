@@ -41,6 +41,24 @@ The snapshot check found one decoder difference. The iPhone decoder kept the pre
 
 These numbers are still send steps in the simulator, not phone redraw time. Real USB and Bluetooth delays are the owner bench in step 3 below.
 
+## Redraw only what moves (slice 9)
+
+The browser second screen (`web/second-screen.js`) now paints what doesn't move into offscreen layers and copies them back: the sample waveform with its markers, the phrase roll with its keyboard and notes, the song rack, each kit pad, the WTS frame stack, the Bass filter curve, the FM operators and trace, and the Organ drawbars. Only the playhead, cursor, arp step, knob strip and Scan, Decay or Rotor readouts repaint each message. Each layer's key holds everything it reads plus the canvas size and transform. Page, track, zoom, marker, engine and resize changes therefore repaint it. Add `?timing` to the address to log receipt, decode and draw times to the console.
+
+[`tests/second-screen-redraw.mjs`](../tests/second-screen-redraw.mjs) replays every `design/second-screen/*.syx` recording through the real decoder and drawing code. Each recording gets a motion tail: playhead, pad hits, knob turns, zoom, and page, track and engine changes, plus a resize. It replays once with layers and once without. A recording canvas resolves each layer copy into the operations it holds, and all 279 frames draw identically. Canvas calls per message, before → after:
+
+| Message | Before | After |
+| --- | --- | --- |
+| CURSOR (sample playhead) | 385 | 38 |
+| TRANSPORT (phrase/song playhead, arp step) | 394 | 54 |
+| KNOBS | 315 | 41 |
+| STATUS | 393 | 44 |
+| ENGINE (Scan, Decay, Rotor turns) | 659 | 209 |
+| KIT (pad hit) | 147 | 89 |
+| PEAKS, PAGE, MARKERS (layer repainted) | 259, 192, 284 | 266, 197, 291 |
+
+That is 102,249 calls before and 26,805 after (74 % fewer). A repainted layer costs about 7 calls for the copy. The iPhone scene (`ios/CircuitBuddyDisplay/LogicalScene.c`) is not cached yet. It draws through `CBCanvas` callbacks inside UIKit's `drawRect`, so a cache belongs in `DisplayApp.m` as a `CGLayer` per key. Core Graphics can't run in the Linux host tests, so that change needs Xcode and profiling on the phone. The web layer keys are the recipe.
+
 ## Next slices
 
 1. **Deliver control feedback before bulk data.** Done in software; see above. Keep page and revision ordering. After that, give visible knob values, page state and pad feedback a bounded wait; then let waveform and note chunks make bounded progress. Keep only the latest value while a knob sweeps, but test a quick press/release separately so a whole tap cannot vanish behind a snapshot. Don't smooth away real button changes or invent missing mappings. Start by moving the Trim and Scan paths through the existing replay and compare measured burst counts. Coordinate with the existing sender and decoder owners.
