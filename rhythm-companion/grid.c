@@ -115,9 +115,10 @@ void init(uint8_t *leds) {
     if((enabled==1 || enabled==2)){GRID->engine_slot=1;GRID->synth_selected=1;GRID->base=TAKE->base;GRID->page=TAKE->page&1;}
 }
 
+static __attribute__((noinline)) unsigned pattern_host(void) { return mc_abi()>=4; }
 static __attribute__((noinline)) unsigned midi(unsigned msg) {
     const volatile uint32_t *h=(const volatile uint32_t *)0x0806a570u;
-    if(mc_abi()<4)return 0;
+    if(!pattern_host())return 0;
     uint32_t fn=h[7];if(!(fn&1)||fn<0x08000001u||fn>=0x08080000u)return 0;
     return ((uint32_t(*)(uint32_t))fn)(msg);
 }
@@ -437,7 +438,7 @@ static void send_slot_colour(unsigned slot){
     midi(0x5eafu|((slot*8u+slot_ink(slot))<<16));
 }
 uint32_t frame(uint8_t *leds, uint32_t frame_no) {
-    unsigned native=mc_abi()>=4;
+    unsigned native=pattern_host();
     if (native) service_pattern();
     if(native && GRID->ready==255){
         unsigned bars=1;
@@ -459,7 +460,12 @@ uint32_t frame(uint8_t *leds, uint32_t frame_no) {
     }
     unsigned kit_state=GRID->engine_slot<2 && !GRID->synth_selected && !GRID->edit ? 16+STATUS->capture+(GRID->playing<<3):0;
     if(kit_state!=GRID->kit_state_sent && midi(0x70afu | kit_state<<16))GRID->kit_state_sent=kit_state;
-    if (GRID->exit_requested && !GRID->op && !GRID->count){publish_roll(0);release_synth();return 0;}
+    if (GRID->exit_requested && !GRID->op && !GRID->count){
+        /* Save hands the Buddy archive to the bridge after queued edits drain.
+         * Projects remains an unconditional return to the native panel. */
+        if(GRID->exit_requested==2 && !midi(0x014baf))return 1;
+        publish_roll(0);release_synth();return 0;
+    }
     unsigned running=native && GRID->playing && GRID->pulse<96;
     unsigned anchor=GRID->synth_selected?JQ:GRID->bank;
     unsigned live_page=playing_step(anchor)/8;
@@ -592,7 +598,7 @@ void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
     (void)leds;
     /* Hold Patterns and tap pad 1 (Verse) or 2 (Fill) to cue that section at the next
      * bar line; tap either again to cancel. A plain tap still toggles View Lock, on release. */
-    if(kind==2 && index==BUTTON_PATTERNS && mc_abi()>=4){
+    if(kind==2 && index==BUTTON_PATTERNS && pattern_host()){
         if(value){GRID->cue_hold=1;return;}
         unsigned used=GRID->cue_hold==2;GRID->cue_hold=0;
         if(used)return;
@@ -664,7 +670,7 @@ void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
             if(p==32)return;
         }
     }
-    if(kind==2 && value && index<8 && !GRID->layout_edit && mc_abi()>=4){
+    if(kind==2 && value && index<8 && !GRID->layout_edit && pattern_host()){
         /* A number key is distinct from a row audition. In Sample the normal
          * engine notice follows; in Note the same button navigates a page. */
         unsigned page_key=GRID->edit && !GRID->sample_down;
@@ -745,7 +751,7 @@ void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
                     midi(0xacu|pitch|selection);h->active=0;}
             }
         }
-        if(kind==2 && value && (index==BUTTON_PROJECTS || index==25))GRID->exit_requested=1;
+        if(kind==2 && value && (index==BUTTON_PROJECTS || index==25))GRID->exit_requested=index==25 && pattern_host()?2:1;
         return;
     }
     if(!GRID->synth_selected && !GRID->edit && !GRID->drum_arm && kind==2 && index==12 && value){
@@ -828,17 +834,17 @@ void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
     }
     if (kind==2 && value==1) {
         if(GRID->capture && index!=16 && index!=17)return;
-        if (index<8 && (!GRID->edit || GRID->sample_down) && mc_abi()>=4) {
+        if (index<8 && (!GRID->edit || GRID->sample_down) && pattern_host()) {
             if (index<2) {
                 GRID->synth_selected=index;
                 GRID->row_notice=index ? 9 : GRID->last_drum+1;
                 if(GRID->sample_down)GRID->edit=1;
                 if(index)GRID->page&=1;
             }
-        } else if (index<8 && (mc_abi()<4 || index<(GRID->synth_selected?2u:4u))) {
+        } else if (index<8 && (!pattern_host() || index<(GRID->synth_selected?2u:4u))) {
             if (GRID->playing) GRID->follow=0;
             GRID->page=index;
-        } else if (index==13 && mc_abi()>=4) GRID->follow^=1;
+        } else if (index==13 && pattern_host()) GRID->follow^=1;
         else if (index==BUTTON_DOWN && GRID->synth_selected) GRID->base=limit(GRID->base-4,29,100);
         else if (index==BUTTON_UP && GRID->synth_selected) GRID->base=limit(GRID->base+4,29,100);
         else if (index==BUTTON_DOWN) GRID->bank=4;
@@ -847,7 +853,7 @@ void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
         else if (index==BUTTON_NOTE) {
             GRID->edit=1;
         }
-        else if (index==BUTTON_PROJECTS || (index==25 && mc_abi()>=4)) GRID->exit_requested=1;
+        else if (index==BUTTON_PROJECTS || (index==25 && pattern_host())) GRID->exit_requested=index==25?2:1;
         return;
     }
     if (kind!=1 || index>=32) return;
@@ -900,7 +906,7 @@ void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
     if (value & 256) {
         if(!GRID->edit && !GRID->synth_selected && GRID->shape==1 && index==GRID->kit_pos[0]+18)return;
         if (held->active || GRID->exit_requested || GRID->synth_selected) return;
-        unsigned corner=mc_abi()>=4 && !GRID->edit && kit_pad(index);
+        unsigned corner=pattern_host() && !GRID->edit && kit_pad(index);
         held->track=corner?kit_track(index):GRID->bank+index/8;
         held->page=GRID->page;
         held->edit=GRID->edit;
@@ -925,7 +931,7 @@ void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
     } else if (held->active) {
         if (held->edit && held->age<HOLD_FRAMES) {
             unsigned t=held->track, s=8*held->page+index%8;
-            if (mc_abi()<4) GRID->steps[t][held->page] ^= 1u << (index%8);
+            if (!pattern_host()) GRID->steps[t][held->page] ^= 1u << (index%8);
             else if ((GRID->ready>>t & 1) && in_loop(t,s) && GRID->count<16) {
                 struct change *c=&GRID->queue[(GRID->head+GRID->count)&15];
                 GRID->queue[(GRID->head+GRID->count)&15].action=0;

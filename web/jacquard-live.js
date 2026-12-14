@@ -277,14 +277,15 @@ export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()
     }
     return false;
   }
-  async function archive(access){
+  async function archive(access,connectionCurrent=()=>true){
     const b=binding();if(!b || take.state!=="idle")throw Error("Finish recording and link the current project first.");
-    await slots?.settled();
-    if(binding()?.pack!==b.pack || binding()?.project!==b.project)throw Error("Project changed during save.");
+    const current=()=>!closing && connectionCurrent() && binding()?.pack===b.pack && binding()?.project===b.project;
+    await Promise.all([write,slots?.settled()]);
+    if(!current() || take.state!=="idle")throw Error("Project or recording changed during save.");
     const stamp=Date.now().toString(36);
     const ownsPrimary=take.owned && cacheKey==="CircuitBuddy.Jacquard."+b.pack+"."+b.project;
     const phrase=ownsPrimary?take.phrase:{...blankPhrase(),rackOnly:true};
-    return saveRhythmTake(access,b.pack,"JQ"+(b.project+1)+"-"+stamp,phraseWave({...phrase,engineSlots:slots?.snapshot()}));
+    return saveRhythmTake(access,b.pack,"JQ"+(b.project+1)+"-"+stamp,phraseWave({...phrase,engineSlots:slots?.snapshot()}),current);
   }
   async function restore(access){
     const b=binding();if(!b||take.running||take.state!=="idle")throw Error("Stop transport and select the saved project first.");

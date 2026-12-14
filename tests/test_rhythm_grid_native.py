@@ -11,6 +11,9 @@ class NativeGrid(unittest.TestCase):
     def test_live_edit_conflict_and_save_handoff(self):
         self.exercise(False)
 
+    def test_organ_save_retries_queue_and_projects_only_exits(self):
+        self.exercise("save queue")
+
     def test_sequenced_roll_and_gate(self):
         self.exercise(True)
 
@@ -130,6 +133,22 @@ class NativeGrid(unittest.TestCase):
             table=cpu.mem_read(0x100,96);leds=cpu.mem_read(0x8000,224)
             return tuple(leds[table[3*p+k]] for k in range(3))
 
+        if synth=="save queue":
+            for button in (25,26):
+                call(init);call(event,2,8,1);call(event,2,8,0)
+                call(event,2,4,1);call(event,2,4,0)
+                notices.clear()
+                call(event,2,button,1);call(event,2,button,0)
+                if button==25:
+                    # A second stub avoids reusing Unicorn's translated return-1 block.
+                    cpu.mem_write(0x08070010,bytes.fromhex("00207047"))
+                    cpu.mem_write(0x0806a58c,struct.pack("<I",0x08070011))
+                    self.assertEqual(call(frame,1),1)
+                    notices.clear()
+                    cpu.mem_write(0x0806a58c,struct.pack("<I",0x08070001))
+                self.assertEqual(call(frame,2),0)
+                self.assertEqual(notices.count(0x014baf),int(button==25))
+            return
         if synth=="arp chord":
             call(init);call(event,2,8,1);call(event,2,8,0)
             call(event,2,3,1);call(event,2,3,0)
@@ -513,9 +532,11 @@ class NativeGrid(unittest.TestCase):
         self.assertEqual(call(frame, 7), 1)  # Save waits for in-flight write
         self.assertEqual(host(3), 2)  # conflicting edit
         self.assertEqual(call(frame, 8), 1)  # keep the panel up to show the failed edit
+        self.assertNotIn(0x014baf,notices)
         self.assertEqual(rows[0], expected)
         call(event, 2, 25, 1)
         self.assertEqual(call(frame, 9), 0)
+        self.assertEqual(notices.count(0x014baf),1)
 
 
 if __name__ == '__main__':
