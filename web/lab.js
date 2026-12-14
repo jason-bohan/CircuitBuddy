@@ -34,7 +34,8 @@ if(cardMode){
  $("status").textContent="Buddy Backbeat · Simulated card";
 }
 let steps=Array.from({length:8*stride},(_,i)=>({on:seed[Math.floor(i/stride)]?.includes(i%stride)??false,velocity:96,repeats:1}));
-const mixer=$("panelMixer"),laneMix=Array.from({length:8},()=>({volume:100,pan:0}));
+const mixer=$("panelMixer"),laneMix=Array.from({length:8},()=>({volume:100,pan:0,delay:0,reverb:0}));
+let sendFamily="delay";
 let tracks=names.map((_,i)=>({macro:[...defaults],mute:false,color:colours[i],sound:i}));
 let tr=0,selected=0,page=0,view="Steps",fx="",cursor=-1,midi=true,line=true,pop=null;
 let clock=null,epoch=0,nextTime,nextCol,gesture=new Map(),timers=new Set(),pendingNotes=new Map();
@@ -408,10 +409,12 @@ function render(){
    p.title=names[tracks[r].sound]+" step "+(n%stride+1);p.setAttribute("aria-label",p.title);});
  $("first").setAttribute("aria-pressed",tr>=4);$("second").setAttribute("aria-pressed",tr<4);$("soundColor").value=tracks[tr].color;
  $("mute").textContent=(tracks[tr].mute?"Unmute ":"Mute ")+names[tr];$("grid").hidden=view!=="Steps";
- $("grid").style.display=view==="Steps"?"grid":"none";$("fxpad").hidden=view==="Steps";
+ $("grid").style.display=view==="Steps"?"grid":"none";$("fxpad").hidden=view!=="FX";trackFxPads.hidden=view!=="TrackFX";
  $("seqView").classList.toggle("active",view==="Steps");$("mixerKey").classList.toggle("active",view==="FX"||mixer.open);
- $("viewInfo").textContent=view==="FX"?"Demo pack: hold pad 27 for 1/16 Gater. Pad 16 latches for this view only. Other pads are not implemented.":"Tracks "+(Math.floor(tr/4)*4+1)+"–"+(Math.floor(tr/4)*4+4)+" · Steps "+(page*8+1)+"–"+(page*8+8);
+ $("fxView").classList.toggle("active",view==="TrackFX");$("fxView").setAttribute("aria-pressed",view==="TrackFX");
+ $("viewInfo").textContent=view==="TrackFX"?"Track FX · "+(sendFamily==="delay"?"Delay":"Reverb")+" sends · Session only":view==="FX"?"Demo pack: hold pad 27 for 1/16 Gater. Pad 16 latches for this view only. Other pads are not implemented.":"Tracks "+(Math.floor(tr/4)*4+1)+"–"+(Math.floor(tr/4)*4+4)+" · Steps "+(page*8+1)+"–"+(page*8+8);
  if(view==="FX")paintGridPerformance();
+ if(view==="TrackFX")for(const [kind,button] of Object.entries(sendPads))button.setAttribute("aria-pressed",kind===sendFamily);
  demoStepPage.value=page;
  showMenu();sendState();
 }
@@ -444,7 +447,7 @@ function pressTrack(i,event){
    return;
  }
  trackPress={i,at:performance.now(),prior:{tr,selected,editPage}};
- leaveGridFX();
+ leaveRhythmEffectView();
  tr=i;selected=tr*stride+page*8+selected%8;editPage="sample";render();
 }
 function releaseTrack(i,cancelled){
@@ -460,7 +463,7 @@ function releaseTrack(i,cancelled){
  }
 }
 function dialTarget(i,shift=false){
- const kind=mixer.open?(shiftHeld()||shift?"pan":"volume"):"macro";
+ const kind=view==="TrackFX"?sendFamily:mixer.open?(shiftHeld()||shift?"pan":"volume"):"macro";
  return {kind,lane:kind==="macro"?tr:i,min:kind==="pan"?-100:0,max:kind==="pan"?100:127};
 }
 function dialValue(i,{kind,lane}){
@@ -469,7 +472,11 @@ function dialValue(i,{kind,lane}){
 function changeDial(i,{kind,lane,min,max},value){
  const v=clamp(Math.round(value),min,max);
  if(kind==="macro"){tracks[lane].macro[i]=v;dirty();}
- else{laneMix[lane][kind]=v;rig.setRhythmMix(lane,{[kind]:kind==="pan"?v/100:v});}
+ else{
+   laneMix[lane][kind]=v;
+   if(kind==="delay"||kind==="reverb")rig.setRhythmSends(lane,{[kind]:v});
+   else rig.setRhythmMix(lane,{[kind]:kind==="pan"?v/100:v});
+ }
  render();
 }
 function cancelDials(){for(const dial of dials)dial.cancel();}
@@ -481,12 +488,14 @@ for(let i=0;i<8;i++){
  let drag=null;
  const paint=()=>{
    const target=drag?.target??dialTarget(i),{kind,min,max}=target,v=dialValue(i,target);
-   const mix=kind!=="macro",parameter=kind==="pan"?"pan":"level";
-   const valueText=kind==="pan"?(v===0?"Center":(v<0?"Left ":"Right ")+Math.abs(v)):v+"%";
+   const mix=kind!=="macro",send=kind==="delay"||kind==="reverb";
+   const parameter=send?kind+" send":kind==="pan"?"pan":"level";
+   const valueText=kind==="pan"?(v===0?"Center":(v<0?"Left ":"Right ")+Math.abs(v)):(send?Math.round(v*100/127):v)+"%";
    range.min=min;range.max=max;range.value=v;
    range.setAttribute("aria-label",mix?"Track "+(i+1)+" "+parameter:macros[i]);
    if(mix)range.setAttribute("aria-valuetext",valueText);else range.removeAttribute("aria-valuetext");
-   title.textContent=(i+1)+" "+(mix?parameter.toUpperCase():macros[i]);
+   label.dataset.send=send?kind:"";
+   title.textContent=(i+1)+" "+(send?kind.toUpperCase():mix?parameter.toUpperCase():macros[i]);
    read.hidden=!mix;read.textContent=kind==="pan"?(v===0?"CTR":(v<0?"L ":"R ")+Math.abs(v)):valueText;
    pointer.style.transform="rotate("+(-125+250*(v-min)/(max-min))+"deg)";
  };
@@ -560,8 +569,28 @@ latchPad.onclick=()=>{cancelGater();performanceFX.toggleLatch();paintGridPerform
 function clearGridPerformance(){
  performanceFX.reset();cancelGater();paintGridPerformance();
 }
-function leaveGridFX(){
- if(view==="FX"){clearGridPerformance();view="Steps";}
+const trackFxPads=el("div",effects.parentElement,"track-fx-pads");
+trackFxPads.hidden=true;
+trackFxPads.setAttribute("role","group");
+trackFxPads.setAttribute("aria-label","Rhythm Track FX pads");
+const sendPads={};
+for(let number=1;number<=32;number++){
+ const kind=number===11?"delay":number===18?"reverb":null;
+ const name=kind==="delay"?"Eighth-note Delay":kind==="reverb"?"Small Room Reverb":"Not implemented";
+ const button=el("button",trackFxPads,"pad",kind==="delay"?"1/8":kind==="reverb"?"ROOM":"");
+ button.type="button";button.dataset.pad=number;button.disabled=!kind;
+ button.setAttribute("aria-label","Pad "+number+" · "+name);
+ if(kind){
+   button.dataset.send=kind;sendPads[kind]=button;
+   button.setAttribute("aria-pressed","false");
+   button.onclick=()=>{cancelDials();sendFamily=kind;render();};
+ }
+}
+function leaveRhythmEffectView(){
+ if(view==="Steps")return;
+ if(view==="FX")clearGridPerformance();
+ if(view==="TrackFX")cancelDials();
+ view="Steps";
 }
 for(const name of Object.keys(menus))$(name).onclick=()=>openPage(name);
 $("chorusOn").onclick=()=>updateChorus({on:!chorus.on});
@@ -594,7 +623,7 @@ $("openOrganRoll").onclick=showOrganRoll;
 $("closeOrganRoll").onclick=()=>{rollOpen=false;render();$("openOrganRoll").focus();};
 $("organRollPlay").onclick=$("organPlay").onclick=()=>togglePlay();
 $("organAudition").onclick=()=>$("audition").click();
-function openSequencer(){closeMixer();leaveGridFX();if(rig.engine==="Organ")showOrganRoll();else if(rig.engine==="Rings")switchRoll(ringsIndex);else openPage("step");}
+function openSequencer(){closeMixer();leaveRhythmEffectView();if(rig.engine==="Organ")showOrganRoll();else if(rig.engine==="Rings")switchRoll(ringsIndex);else openPage("step");}
 $("arpPage").onclick=()=>openPage("arp");
 $("trackFxPage").onclick=()=>openPage("trackfx");
 $("arpMode").onchange=e=>setArp(Number(e.target.value));
@@ -608,7 +637,7 @@ function closeMixer(){
  mixer.close();cancelDials();
 }
 function openMixer(){
- if(view==="FX")leaveGridFX();
+ leaveRhythmEffectView();
  if(mixer.open){closeMixer();render();return;}
  cancelDials();
  $("panelMaster").value=$("master").value;
@@ -628,10 +657,15 @@ $("settingsMidi").onclick=()=>{$("panelSettings").close();$("connectHardware").f
 
 $("panelSave").onclick=()=>save();$("projects").onclick=()=>cardMode?$("load").click():$("load").focus();
 $("tempoKey").onclick=()=>$("tempo").focus();$("pageSelect").onclick=()=>setPage((page+1)%8);
-$("patternsKey").onclick=()=>{closeMixer();leaveGridFX();render();};
-$("sampleKey").onclick=async()=>{closeMixer();leaveGridFX();render();await enable();openPage("sample");};
-$("velocityKey").onclick=()=>{closeMixer();leaveGridFX();openPage("step");$("velocity").focus();};
-function openGridFX(){closeMixer();cancelAll();view="FX";render();}
+$("patternsKey").onclick=()=>{closeMixer();leaveRhythmEffectView();render();};
+$("sampleKey").onclick=async()=>{closeMixer();leaveRhythmEffectView();render();await enable();openPage("sample");};
+$("velocityKey").onclick=()=>{closeMixer();leaveRhythmEffectView();openPage("step");$("velocity").focus();};
+function openGridFX(){closeMixer();if(view==="TrackFX")leaveRhythmEffectView();cancelAll();view="FX";render();}
+function openTrackFX(event){
+ if(shiftHeld()||event.shiftKey){msg("Side Chain is not implemented in the simulator.");return;}
+ if(view==="TrackFX")return;
+ closeMixer();leaveRhythmEffectView();cancelDials();cancelAll();view="TrackFX";render();
+}
 let panelShift=false,mixerUsesShift=false;
 const keyboardShifts=new Set();
 const shiftHeld=()=>panelShift||keyboardShifts.size>0;
@@ -650,6 +684,7 @@ const cancelMixer=bindHeldButton($("mixerKey"),{
  release(cancelled){if(!cancelled&&!mixerUsesShift)openMixer();}
 });
 const cancelNote=bindHeldButton($("seqView"),{press:openSequencer});
+const cancelFX=bindHeldButton($("fxView"),{press:openTrackFX});
 for(const event of ["keydown","keyup"])window.addEventListener(event,e=>{
  if(e.key!=="Shift")return;
  if(event==="keydown")keyboardShifts.add(e.code);
@@ -657,7 +692,7 @@ for(const event of ["keydown","keyup"])window.addEventListener(event,e=>{
  paintShift();
 });
 function cancelPanelButtons(){
- keyboardShifts.clear();cancelDials();cancelShift();cancelMixer();cancelNote();for(const cancel of cancelTrackKeys)cancel();clearGridPerformance();paintShift();
+ keyboardShifts.clear();cancelDials();cancelShift();cancelMixer();cancelNote();cancelFX();for(const cancel of cancelTrackKeys)cancel();clearGridPerformance();paintShift();
 }
 window.addEventListener("blur",cancelPanelButtons);
 window.addEventListener("pagehide",cancelPanelButtons);
@@ -666,7 +701,6 @@ const gridFxShortcut=el("button",document.querySelector(".rhythm-side > .control
 gridFxShortcut.type="button";
 gridFxShortcut.title="Mouse shortcut for the two-button gesture";
 gridFxShortcut.onclick=openGridFX;
-$("fxView").disabled=true;
 $("clearKey").disabled=true;$("duplicateKey").disabled=true;
 for(const label of document.querySelectorAll(".global-knob")){
  const knob=label.querySelector("i"),input=label.querySelector("input");
@@ -765,7 +799,11 @@ async function loadProject(initial=false){if(cardBusy)return;try{
  rings.setLane(p.rings);ringsVersion++;
  setLabEngine(focus);organ={...restoredOrgan};rig.setOrgan(organ);
  clearGridPerformance();cancelDials();
- laneMix.forEach((mix,lane)=>{Object.assign(mix,{volume:100,pan:0});rig.setRhythmMix(lane,mix);});
+ sendFamily="delay";
+ laneMix.forEach((mix,lane)=>{
+   Object.assign(mix,{volume:100,pan:0,delay:0,reverb:0});
+   rig.setRhythmMix(lane,{volume:mix.volume,pan:mix.pan});rig.setRhythmSends(lane,{delay:mix.delay,reverb:mix.reverb});
+ });
  stop();organLoop=restoredLoop;cancelAll();scan=savedScan;rig.setScan(scan);chorus=restoredChorus;rig.setChorus(chorus);setEffect(restoredFX);steps=p.steps;tracks=p.tracks;patternLength=p.patternLength;$("tempo").value=p.bpm;
  setArp(p.arpMode??0);$("master").value=p.master??75;$("filter").value=p.filter??0;
  if(cardMode)cardRevision=card.revision;
