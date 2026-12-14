@@ -39,7 +39,7 @@ Kit layout edit ignores all eight knobs.
 | Page | SELECT | K1 | K2 | Gap |
 | --- | --- | --- | --- | --- |
 | Mixer or Settings overlay (any page) | Strip / setting | Strip level | Return level | — |
-| Kit | — | Overdub / Replace | — | K2 and SELECT unused; kit Start/cutoff have no FM-1 readout yet |
+| Kit | — | Overdub / Replace | — | K2 and SELECT unused. Rhythm Start shows its target and value ([readout](SECTION_CUE_DISPLAY.md)) |
 | Drum (native sample) | — | Sample start | Sample length | Base only; no per-hit lock |
 | Drum, waveform editor | Save destination | Trim or loop in | Trim or loop out | — |
 | Roll (WTS or assigned synth) | — | Overdub / Replace | Scan; per-hit Scan lock with a held step | Only Scan locks |

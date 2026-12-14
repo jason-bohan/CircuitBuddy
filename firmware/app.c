@@ -41,6 +41,11 @@ static char panel_pack_name[96];
 static uint8_t panel_preview_peaks[200];
 static void panel_preview_wave(unsigned frames);
 static void panel_remember_sample(unsigned ms);
+/* Bridge band, SysEx 108 (docs/SECTION_CUE_DISPLAY.md): kind 0 a pending cue, kept until
+   replaced or cleared; 1 what the cue did, for 1.5 s; 2 a kit Start/cutoff readout on the Kit page. */
+static char cb_band[64],cb_readout[40];
+static uint32_t cb_band_until,cb_readout_until;
+static unsigned cb_band_rev,cb_readout_rev,cb_readout_param,cb_readout_value,panel_paints;
 
 static int cb_bound(int value,int maximum){return value<0?0:value>maximum?maximum:value;}
 static unsigned cb_zoomed(void){return cb_view_lo!=0 || cb_view_hi!=CB_MARK_MAX;}
@@ -384,6 +389,15 @@ int app_sysex(const uint8_t *p,uint32_t n){
         cb_kit_peak_cap=n>=10 && p[9]==1;
         cb_bridge_pages=n>=8 && p[7]==1;cb_editor_cap=n>=6 && p[5]==1;cb_bridge_v=n>=5&&p[4]==1;cb_report_scan();cb_report_octave();if((cb_page==CB_PACKS||cb_page==CB_FILES) && (cb_loading||cb_message[0]))cb_request(cb_kind);return 1;}
     if(p[3]==49 && n==8){cb_read_take(p,track_focus,0);return 1;}
+    if(p[3]==108 && n>=5 && p[4]<=2){
+        if(p[4]==2){
+            if(n<7 || p[5]>1)return 1;
+            cb_readout_param=p[5];cb_readout_value=p[6];cb_copy(cb_readout,sizeof cb_readout,p+7,n-7);
+            cb_readout_until=(plat_ms()+1500u)|1u;cb_readout_rev++;cb_kit_dirty=1;return 1;
+        }
+        cb_copy(cb_band,sizeof cb_band,p+5,n-5);
+        cb_band_until=p[4] && cb_band[0]?(plat_ms()+1500u)|1u:0;cb_band_rev++;return 1;
+    }
     if(p[3]==51 && n>6 && cb_revision==p[4]+128u*p[5]){cb_copy(cb_save_status,sizeof cb_save_status,p+6,n-6);cb_dirty=1;return 1;}
     if(p[3]==70 && n>6 && cb_page==CB_DRUM && cb_token==p[4]+128u*p[5]){
         cb_copy(cb_crop_status,sizeof cb_crop_status,p+6,n-6);cb_dest_mode=0;cb_dirty=1;return 1;
@@ -1065,7 +1079,7 @@ static void panel_keys(struct panel_key a,struct panel_key b,struct panel_key c)
         cv_text(x+4,8,&FONT_T,keys[i].key,P_TEXT);
         x=cv_text(x+w+4,6,&FONT_XS,keys[i].verb,color)+10;
     }
-    cv_blit(0,206);
+    cv_blit(0,206);panel_paints++;
 }
 #define PK(k,v,c) ((struct panel_key){k,v,c})
 #include "fm-panel.h"
@@ -1211,7 +1225,7 @@ static const struct panel_sample *panel_kit_sample(unsigned i){
     return s->name[0] && s->pack==cb_kit_pack && !memcmp(s->name,cb_kit_names[i],panel_len(cb_kit_names[i])+1)?s:0;
 }
 static void cb_draw_kit(unsigned force){
-    static unsigned shape=255,edit=255,mask,hit,flags;
+    static unsigned shape=255,edit=255,mask,hit,flags,readout=~0u;
     static uint8_t positions[8];
     unsigned layout=force || shape!=cb_layout_shape || edit!=cb_layout_edit || memcmp(positions,cb_kit_positions,8);
     unsigned select=cb_layout_edit?cb_layout_edit-1:cb_kit_hit;
@@ -1248,7 +1262,14 @@ static void cb_draw_kit(unsigned force){
         }
         cv_blit(8+(positions[i]%8-left)*cw,50+(positions[i]/8-top)*ch);
     }
-    if(layout || hit!=select || flags!=cb_kit_flags){
+    if(cb_readout_until && !cb_layout_edit && (layout || readout!=cb_readout_rev)){
+        /* K-style readout of the Rhythm Start knob: target, parameter, ring and value. */
+        uint16_t c=cb_readout[0]=='L'?P_LILAC:P_MINT;char value[8];cb_number(cb_readout_value,value);
+        cv_begin(224,49,C_BLACK);cv_rect(0,0,224,1,P_RULE);panel_ring(0,8,21,cb_readout_value,c);
+        int x=cv_text(30,3,&FONT_XS,cb_readout_param?"CUTOFF":"START",c);
+        char target[40];panel_filename(cb_readout,target,214-x,&FONT_XS);
+        cv_text(x+8,3,&FONT_XS,target,P_TEXT);cv_text(30,17,&FONT_M,value,P_TEXT);cv_blit(8,152);
+    }else if(layout || hit!=select || flags!=cb_kit_flags || readout!=cb_readout_rev){
         const struct panel_sample *sample=panel_kit_sample(select);
         char name[96],ms[20]="";
         panel_filename(cb_kit_names[select],name,165,&FONT_B);
@@ -1264,7 +1285,7 @@ static void cb_draw_kit(unsigned force){
         if(cb_layout_edit)panel_keys(PK("PAD","Position",0),PK("PATTERN","Done",P_MINT),PN);
         else panel_keys(PK("SEL","Edit sound",0),PK("REC","Arm",P_REC),PK("PLAY","Transport",0));
     }
-    shape=cb_layout_shape;edit=cb_layout_edit;mask=cb_kit_held;hit=select;flags=cb_kit_flags;
+    shape=cb_layout_shape;edit=cb_layout_edit;mask=cb_kit_held;hit=select;flags=cb_kit_flags;readout=cb_readout_rev;
 }
 static int cb_plot_x(unsigned mark){return ((int)mark-(int)cb_view_lo)*223/(int)(cb_view_hi-cb_view_lo);}
 static void cb_editor_plot(void){
@@ -1580,6 +1601,26 @@ static int cb_arp_input(unsigned push,int select){
     cb_arp_adjust(&arp_overlay,focus,select);
     return 1;
 }
+/* The cue band covers the key hints (y 206) while a cue is pending or just landed. It repaints
+   after anything else paints that row, and on clearing hands the row back to the page. */
+static void cb_band_frame(void){
+    static unsigned rev=~0u,paints,shown;
+    if(phone_notice_until)return;
+    unsigned changed=rev!=cb_band_rev;rev=cb_band_rev;
+    if(!cb_band[0]){
+        if(shown && changed){shown=0;lcd_fill(0,206,240,30,C_BLACK);cb_dirty=1;}
+        paints=panel_paints;return;
+    }
+    if(!changed && shown && paints==panel_paints)return;
+    uint16_t c=cb_band_until?P_MINT:P_WARN;
+    const char *tag=cb_band_until?"LIVE":"CUE";
+    int w=text_w(&FONT_T,tag)+8;char text[64];
+    cv_begin(240,30,C_BLACK);cv_rect(0,0,240,1,panel_mix(C_BLACK,c,40));
+    cv_rect(8,8,w,15,panel_mix(C_BLACK,c,25));panel_frame(8,8,w,15,panel_mix(C_BLACK,c,70));
+    cv_text(12,8,&FONT_T,tag,P_TEXT);
+    panel_filename(cb_band,text,224-w-12,&FONT_XS);cv_text(w+20,6,&FONT_XS,text,c);
+    cv_blit(0,206);paints=++panel_paints;shown=1;
+}
 static void cb_draw(void){
     /* Each band paints its own background. Erase the whole LCD only when
      * the bands move or disappear, or the platform invalidates the display. */
@@ -1611,6 +1652,7 @@ static void cb_draw(void){
     case CB_FX: panel_chorus();break;
     default: panel_sample_view();break;
     }
+    panel_paints++;
 }
 void app_init(void){for(unsigned f=0;f<FM_SLOTS;f++)fm_lane[f].patch=(struct fm_patch){1,64,0,48};for(unsigned i=0;i<ORGAN_LANES;i++)organ_reset(i);for(unsigned c=0;c<CHORD_SLOTS;c++)chord_lane[c].patch=(struct chord_patch){0,0,0,90};for(unsigned i=0;i<7;i++)track_wts_patch[i]=(struct track_wts_patch){32,1,70};for(unsigned s=0;s<BASS_SLOTS;s++)bass_lane[s].patch=(struct bass_patch){62,38,0,0};for(unsigned i=0;i<75;i++)cb_inc[i]=128.0f*440.0f/44100.0f*fm_exp2f(((int)i+29-69)/12.0f);}
 void app_panic(void){fm_release(3);organ_silence(3);chord_release(3);memset(chord_voices,0,sizeof chord_voices);chord_active_count=0;memset(track_wts,0,sizeof track_wts);for(unsigned i=0;i<7;i++)track_clips[i].playing=0;bass_release(3);cb_held=0;for(unsigned p=0;p<75;p++)cb_seq_velocity[p]=cb_slot_voices[p]=0;cb_count=0;cb_sample_mode=0;cb_record=cb_take_play=0;}
@@ -1641,6 +1683,8 @@ void app_frame(void){
     phone_playhead_step();
     last_activity=activity;
     if(phone_notice_until && (int32_t)(plat_ms()-phone_notice_until)>=0){phone_notice_until=0;app_redraw();}
+    if(cb_band_until && (int32_t)(plat_ms()-cb_band_until)>=0){cb_band_until=0;cb_band[0]=0;cb_band_rev++;}
+    if(cb_readout_until && (int32_t)(plat_ms()-cb_readout_until)>=0){cb_readout_until=0;cb_readout_rev++;cb_kit_dirty=1;}
     meter_enabled=mixer_open==CB_OVERLAY_MIXER;
     if(mixer_open){
         unsigned meter_full=panel_last_layout!=0x4000;
@@ -1696,6 +1740,7 @@ void app_frame(void){
     else if(cb_kit_dirty && cb_page==CB_KIT)cb_draw_kit(0);
     else if((cb_roll_dirty || cb_scan_dirty) && cb_page==CB_ROLL)cb_draw_roll();
     else if(cb_scan_dirty && cb_page==CB_SYNTH)cb_draw_scan(RGB(135,213,251));
+    cb_band_frame();
     static unsigned previous_glow;
     if(cb_page==CB_ROLL && cb_live_state>=1 && cb_live_state<=3){
         unsigned phase=plat_ms()%2000u;unsigned level=phase<1000?phase:2000-phase;
@@ -1710,6 +1755,8 @@ int app_expect(const char *what,int *got){
     if(!strcmp(what,"cb_page"))*got=cb_page;
     else if(!strcmp(what,"panel_full_clears"))*got=panel_full_clears;
     else if(!strcmp(what,"cb_rows"))*got=cb_rows;
+    else if(!strcmp(what,"cb_band"))*got=cb_band[0]?(cb_band_until?2:1):0;
+    else if(!strcmp(what,"cb_readout"))*got=cb_readout_until?(int)cb_readout_value:-1;
     else if(!strcmp(what,"cb_scan"))*got=cb_scan;
     else if(!strcmp(what,"cb_arp_open"))*got=arp_overlay.open;
     else if(!strcmp(what,"cb_arp_mode"))*got=bass_lane[bass_slot].patch.arp;
