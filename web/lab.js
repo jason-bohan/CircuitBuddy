@@ -79,7 +79,7 @@ function toggleOrganRec(){
  if(rig.engine!=="Organ")return;
  if(organArmed)organLoop.finish(recordTick());
  else{
-   if(!organLoop.notes.length&&!Object.keys(organLoop.rotor).length)organLoop.length=patternLength;
+   organLoop.beginPass(patternLength);
    recordBase=heardSpeed??organ.speed;
    if(clock!==null)captureHeld();
  }
@@ -210,12 +210,13 @@ function setLabEngine(index){
 if(query.get("engine")==="organ"){
  editPage="engines";setLabEngine(organIndex);
 }
-function updateOrgan(change){
- if(change.speed!==undefined){
-   if(organArmed && clock!==null)organLoop.move(recordTick(),change.speed,recordBase);
-   heardSpeed=change.speed;
+function updateOrgan({speed,...patch}){
+ if(speed!==undefined){
+   if(organArmed && clock!==null)organLoop.move(recordTick(),speed,recordBase);
+   else patch.speed=speed;
+   heardSpeed=speed;
  }
- organ={...organ,...change};rig.setOrgan({...organ,speed:heardSpeed??organ.speed});dirty();render();
+ organ={...organ,...patch};rig.setOrgan({...organ,speed:heardSpeed??organ.speed});dirty();render();
 }
 let displayedMenu="";
 for(const page of Object.keys(menus))$(page).style.setProperty("--section-accent",sectionColors[page].accent);
@@ -321,6 +322,7 @@ function render(){
  $("recordOrgan").disabled=rig.engine!=="Organ";
  for(const id of ["recordOrgan","organRec"])$(id).setAttribute("aria-pressed",String(organArmed));
  $("organRec").textContent=organArmed?"Finish recording":"Record Organ";
+ $("organUndo").disabled=organArmed||clock!==null||!organLoop.canUndo;
  organText("organRecState",organArmed?(clock===null?"Armed · press Play":"Recording · overdub"):
    organLoop.notes.length?"Recorded notes play with the pattern.":
    "Play starts the drums. Hold a chord or play the keys to hear Organ.");
@@ -411,6 +413,10 @@ $("scan").oninput=()=>{updateScan(Number($("scan").value));};
 $("organStops").replaceChildren(...registrations.map((name,i)=>new Option(name,String(i))));
 $("organStops").onchange=e=>updateOrgan({stops:Number(e.target.value)});
 $("recordOrgan").onclick=$("organRec").onclick=toggleOrganRec;
+$("organUndo").onclick=()=>{
+ if(organArmed||clock!==null||!organLoop.undoLastPass())return;
+ dirty();render();msg("Undid the last Organ take");
+};
 $("organChord").onchange=e=>{
  const root=Number(e.target.value);
  if(chordHeld)chordNotes.forEach(note=>panelArp.lift("audition-"+note));

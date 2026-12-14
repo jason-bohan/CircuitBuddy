@@ -37,6 +37,28 @@ assert.equal(take.notes.at(-1).gate,3);
 take.attack(1,67,110,31);take.release(1,34);
 assert.equal(take.notes.filter(n=>n.pitch===67).length,1);
 assert.throws(()=>OrganLoop.load({...take.snapshot(),rotor:{16:1}}));
+// Restore chord voicing, cross-boundary gates and rotor targets as one pass.
+const overdub=OrganLoop.load(edited.snapshot()),before=overdub.snapshot();
+overdub.beginPass(32);
+overdub.attack(10,53,42,16);overdub.release(10,18);
+overdub.attack(11,72,100,31);overdub.move(28,38,115);
+assert.equal(overdub.undoLastPass(),false);
+overdub.finish(35);
+assert.equal(overdub.notes.find(n=>n.pitch===72).gate,4);
+assert.equal(OrganLoop.load(overdub.snapshot()).canUndo,false);
+overdub.beginPass(32);overdub.finish(48); // an empty pass keeps the prior undo
+assert.equal(overdub.undoLastPass(),true);
+assert.deepEqual(overdub.snapshot(),before);
+assert.equal(overdub.undoLastPass(),false);
+overdub.beginPass(16);overdub.move(4,65,4);overdub.finish(6);
+assert.equal(overdub.moveRotorPoint(4,5),true);
+assert.equal(overdub.undoLastPass(),false);
+assert.equal(overdub.rotor[5],65);
+const emptyLoop=new OrganLoop();
+emptyLoop.beginPass(32);emptyLoop.finish(0);assert.equal(emptyLoop.length,16);assert.equal(emptyLoop.canUndo,false);
+emptyLoop.beginPass(32);emptyLoop.attack(1,61,90,30);emptyLoop.finish(36);
+assert.equal(emptyLoop.length,32);assert.ok(emptyLoop.undoLastPass());
+assert.deepEqual(emptyLoop.snapshot(),new OrganLoop().snapshot());
 // Check the actual renderer as well as the events sent by the transport.
 globalThis.sampleRate=48000;
 globalThis.currentFrame=0;
