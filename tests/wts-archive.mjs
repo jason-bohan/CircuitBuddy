@@ -132,17 +132,28 @@ const project=new Uint8Array(0x29484);project.set(Buffer.from("RUSE"));
 project.set(Buffer.from("Buddy Phrase\0"),16);
 const archives=new Map();
 let nextId=100;
+let saveCut,unreadable;
 mock.module("../web/rhythm-sample.js",{exports:{...files,
   rhythmDirectory:async()=>rows.slice(),fetchRhythmProject:async()=>project,
-  saveRhythmTake:async(access,pack,name,wav)=>{const row={id:nextId++,name:name+".wav"};archives.set(row.id,wav);rows.push(row);return row;},
-  fetchRhythmSample:async(a,p,id)=>archives.get(id)??new Uint8Array(48)}});
+  saveRhythmTake:async(access,pack,name,wav)=>{
+    assert.equal(pack,1,"the save goes to the simulated SD pack");
+    const id=nextId++,row={id,name:saveCut==="before name"?id+"_PCM.WAV":name+".wav"};
+    const size=saveCut==="before name"?80:saveCut==="named partial"?Math.floor(wav.length/2):wav.length;
+    archives.set(id,wav.slice(0,size));rows.push(row);
+    if(saveCut)throw Error("Simulated disconnect: "+saveCut);
+    return row;
+  },
+  fetchRhythmSample:async(a,p,id)=>{
+    if(id===unreadable)throw Error("Rhythm disconnected during read");
+    return archives.get(id)?.slice()??new Uint8Array(48);
+  }}});
 const {connectBridge}=await import("../web/fm1-bridge.js");
 const midi=name=>Object.assign(new EventTarget(),{name,state:"connected",open:async()=>{}});
 const crIn=midi("Circuit Rhythm"),fmIn=midi("CircuitBuddy FM-1");
 const emit=(input,msg)=>input.dispatchEvent(new MessageEvent("midimessage",{data:Uint8Array.from(msg)}));
 const fmPackets=[];
 const fmOut=Object.assign(midi(fmIn.name),{send:m=>fmPackets.push(Array.from(m))});
-const settings=[240,0,32,41,1,99,9,0,1,2,3,4,5,6,7,...Array(10).fill(0),0,247];
+const settings=[240,0,32,41,1,99,9,0,1,2,3,4,5,6,7,...Array(10).fill(0),1,247];
 const rhythmPackets=[];
 const crOut=Object.assign(midi(crIn.name),{send(m){rhythmPackets.push([...m]);if(m[6]===73)emit(crIn,settings);}});
 const access=Object.assign(new EventTarget(),{inputs:[fmIn,crIn],outputs:[fmOut,crOut]});
@@ -154,10 +165,10 @@ const turn=()=>new Promise(r=>setImmediate(r));
 const connect=async(projectSlot=2)=>{
   const disconnect=await connectBridge(m=>reports.push(m),undefined,undefined,k=>kit=k,r=>recorder=r);
   await turn();
-  if(!kit.binding())await kit.follow(0,projectSlot);
+  if(!kit.binding())await kit.follow(1,projectSlot);
   return disconnect;
 };
-const key="CircuitBuddy.Slots.0.2";
+const key="CircuitBuddy.Slots.1.2";
 const cr=m=>emit(crIn,m),fm=m=>emit(fmIn,m);
 let disconnect=await connect(),rack=kit.rack;
 perform(cr,fm);
@@ -190,14 +201,16 @@ disconnect();disconnect=await connect();rack=kit.rack;
 assert.deepEqual(rack.snapshot(),expected);
 assert.deepEqual(playback(cr,fmPackets),before);
 
-// A corrupted newest archive is refused whole: nothing in the rack or storage changes.
+// With no previous candidate, corrupt data must leave the rack and storage intact.
 const goodStored=drafts.get(key);
+rows.splice(rows.findIndex(r=>r.id===row.id),1);
 const newest=bytes=>{const id=nextId++;archives.set(id,bytes);rows.push({id,name:"JQ3-zzzz"+id+".wav"});return id;};
-const reframe=text=>{const b=new TextEncoder().encode(text),w=new Uint8Array(54+b.length);w.set(wav.slice(0,54));
-  new DataView(w.buffer).setUint32(50,b.length,true);w.set(b,54);return w;};
+const reframe=text=>{const b=new TextEncoder().encode(text),w=new Uint8Array(54+b.length+(b.length&1));w.set(wav.slice(0,54));
+  const v=new DataView(w.buffer);v.setUint32(4,w.length-8,true);v.setUint32(50,b.length,true);w.set(b,54);return w;};
 const badBody=edit=>{const c=structuredClone(body);edit(c);return reframe(JSON.stringify(c));};
 for(const [label,bytes] of [
   ["truncated",wav.slice(0,wav.length-40)],
+  ["short header",wav.slice(0,20)],
   ["wrong tag",(()=>{const w=wav.slice();w.set([120,120,120,120],46);return w;})()],
   ["cut JSON",reframe(new TextDecoder().decode(wav.slice(54,54+200)))],
   ["note past the phrase",badBody(c=>{c.engineSlots[slot].phrase.notes[60]={pitch:60,velocity:90,gate:4};})],
@@ -212,6 +225,7 @@ for(const [label,bytes] of [
 }
 
 // Damaged browser storage with a good archive: the reconnect reports it and the archive recovers.
+rows.push(row);
 disconnect();drafts.set(key,"[{\"type\":2");reports.length=0;
 disconnect=await connect();rack=kit.rack;
 assert(reports.some(m=>/damaged/i.test(m)),"damaged storage reported: "+reports.join(" | "));
@@ -277,7 +291,7 @@ console.log("WTS archive: 3-bar phrase (chord, tie over the bar line, automation
       reference.push([offset,"organ",[154,pitch,velocity]],[offset+gate,"organ",[138,pitch,0]]);
     }
     for(const [steps,sample] of [[kicks,12],[snares,1]])
-      for(const step of steps)reference.push([offset+step*6,"kit",hitPacket(0,sample,96)]);
+      for(const step of steps)reference.push([offset+step*6,"kit",hitPacket(1,sample,96)]);
   }
   const original=playSong();
   const sortedPackets=events=>events.map(event=>JSON.stringify(event)).sort();
@@ -297,6 +311,65 @@ console.log("WTS archive: 3-bar phrase (chord, tie over the bar line, automation
   assert.deepEqual(edited[organ].patch,[3,48]);
   assert.deepEqual(edited[organ].phrase,song[organ].phrase);
   assert.deepEqual(edited[0],song[0]);
+  // Save a visibly different kit and performance. Lose power at the simulated
+  // file service, and reopen with only the card contents surviving each cut.
+  const goodBytes=archives.get(written.id).slice();
+  const freshSession=async()=>{
+    disconnect();drafts.clear();disconnect=await connect(0);
+    assert.equal(kit.rack.snapshot()[organ],null);
+  };
+  const nameClock=mock.method(Date,"now");
+  let stamp=Date.now();
+  let changedSong,changedPlayback;
+  for(const cut of ["before name","named partial","after complete name"]){
+    const changedKit=kit.rack.kitState();changedKit.sounds[0]=14;changedKit.sounds[1]=15;
+    kit.rack.setKit(changedKit);
+    cr([175,119,8+organ]);fm([...header,97,organ,1,17,247]);
+    cr([175,109,1]);cr([250]);pulse(1);fm([158,72,89]);
+    pulse(6);fm([142,72,0]);pulse(12);cr([176,22,104]);cr([252]);
+    changedSong=kit.rack.snapshot();changedPlayback=playSong();
+    assert.notDeepEqual(changedSong[organ].phrase,song[organ].phrase);
+    assert.notDeepEqual(changedPlayback,original);
+    stamp+=1000;nameClock.mock.mockImplementation(()=>stamp);
+    saveCut=cut;await assert.rejects(recorder.archive(),/Simulated disconnect/);saveCut=undefined;
+    const attempted=rows.at(-1);
+    await freshSession();
+    if(cut==="named partial"){
+      unreadable=attempted.id;
+      await assert.rejects(recorder.restore(),/disconnected during read/);
+      assert.equal(kit.rack.snapshot()[organ],null);
+      unreadable=undefined;
+    }
+    const result=await recorder.restore(),complete=cut==="after complete name";
+    assert.equal(result.id,complete?attempted.id:written.id);
+    assert.equal(result.recoveredFrom,cut==="named partial"?attempted.name:undefined);
+    assert.deepEqual(kit.rack.snapshot(),complete?changedSong:song);
+    assert.deepEqual(playSong(),complete?changedPlayback:original);
+    assert.deepEqual(archives.get(written.id),goodBytes);
+  }
+  nameClock.mock.restore();
   disconnect();
-  console.log("Buddy Backbeat: fresh-session archive recall restores all slots and reproduces two loops of kit hits, Organ chord gates and Rotor speeds.");
+  console.log("Buddy Backbeat: two loops match after fresh-session reload and interrupted saves before naming, with a partial file, and after publication.");
+}
+
+// Even a zero-byte named file must pass the file-transfer checksum before
+// archive selection can skip it. The normal WAV audition still rejects it.
+{
+  const input=midi("Circuit Rhythm"),output=midi("Circuit Rhythm");
+  const prefix=[240,0,32,41,1,99,3],zeros=Array(8).fill(0),address=[5,1,7];
+  let crc=0;
+  output.send=packet=>{
+    const reply=(...data)=>emit(input,[...prefix,...data,247]);
+    if(packet[7]===64)reply(4);
+    if(packet[7]===1){
+      reply(1,...zeros,...address,1,...zeros);
+      reply(3,...zeros.slice(1),1,...address,...zeros.slice(1),crc);
+    }
+  };
+  const port={inputs:[input],outputs:[output]};
+  if(!navigator.locks)Object.defineProperty(navigator,"locks",{value:{request:(_,f)=>f()}});
+  await assert.rejects(files.fetchRhythmSample(port,1,7),/Invalid sample size/);
+  assert.equal((await files.fetchRhythmSample(port,1,7,{allowShortFile:true})).length,0);
+  crc=1;
+  await assert.rejects(files.fetchRhythmSample(port,1,7,{allowShortFile:true}),/checksum mismatch/);
 }

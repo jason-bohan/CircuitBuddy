@@ -94,7 +94,9 @@ source.onchange=async()=>{stopLine();if(!source.value)return;try{
 }catch(e){stopLine();status.textContent=e.message;}};
 for(const [id,action] of [["archivePhrase","archive"],["restorePhrase","restore"]]){
   document.querySelector("#"+id).onclick=async e=>{const button=e.currentTarget;button.disabled=true;
-    try{const row=await recorder[action]();status.textContent=(action==="archive"?"Verified on SD: ":"Loaded from SD: ")+row.name;}
+    try{const row=await recorder[action]();
+      status.textContent=row.recoveredFrom?`Loaded ${row.name}. Newer archive ${row.recoveredFrom} did not validate.`:
+        (action==="archive"?"Verified on SD: ":"Loaded from SD: ")+row.name;}
     catch(err){status.textContent=err.message;}finally{button.disabled=false;}};
 }
 let kit;
