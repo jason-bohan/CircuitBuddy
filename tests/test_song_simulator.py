@@ -72,6 +72,76 @@ class SongCardTest(unittest.TestCase):
             with running(card) as url:
                 self.assertEqual(call(url), dict(pattern=edit, revision=2, recovered=False))
 
+    @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"), "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
+    def test_virtual_rhythm_buttons_hold_and_release_without_inventing_buddy_arp(self):
+        from playwright.sync_api import expect, sync_playwright
+        with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:
+            with pw.chromium.launch(channel=os.getenv("CB_BROWSER_CHANNEL") or None,
+                                    executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None,
+                                    args=["--mute-audio"]) as browser:
+                page = browser.new_page(viewport={"width": 1400, "height": 1200})
+                page.goto(url + "/?pattern=buddy-backbeat")
+                shift = page.locator("#shiftKey")
+                mixer = page.locator("#mixerKey")
+                note = page.locator("#seqView")
+                grid_fx = page.locator("#fxpad")
+                dialog = page.locator("#panelMixer")
+
+                shift.click()
+                expect(shift).to_have_attribute("aria-pressed", "false")
+                mixer.hover()
+                page.mouse.down()
+                expect(dialog).to_be_hidden()
+                page.mouse.up()
+                expect(dialog).to_be_visible()
+                dialog.evaluate("(dialog) => dialog.close()")
+
+                page.keyboard.down("Shift")
+                expect(shift).to_have_attribute("aria-pressed", "true")
+                mixer.focus()
+                page.keyboard.down("Enter")
+                expect(grid_fx).to_be_visible()
+                page.keyboard.down("Enter")
+                page.keyboard.up("Shift")
+                page.keyboard.up("Enter")
+                expect(shift).to_have_attribute("aria-pressed", "false")
+                expect(dialog).to_be_hidden()
+
+                note.click()
+                expect(grid_fx).to_be_hidden()
+                shortcut = page.get_by_role("button", name="Shift + Mixer · Grid FX", exact=True)
+                self.assertTrue(shortcut.evaluate("(button) => !button.closest('.rhythm-case')"))
+                shortcut.click()
+                expect(grid_fx).to_be_visible()
+                expect(dialog).to_be_hidden()
+
+                mixer.hover()
+                page.mouse.down()
+                mixer.dispatch_event("pointercancel", {"pointerId": 1})
+                page.mouse.up()
+                expect(dialog).to_be_hidden()
+                expect(grid_fx).to_be_visible()
+
+                page.goto(url + sim.LAUNCH)
+                mixer.hover()
+                page.mouse.down()
+                note.press("Enter")
+                expect(page.locator("#organRoll")).to_be_visible()
+                expect(page.locator("#arpControl")).to_be_hidden()
+                expect(dialog).to_be_hidden()
+                page.mouse.up()
+                expect(dialog).to_be_visible()
+
+                mobile = browser.new_page(has_touch=True, is_mobile=True, viewport={"width": 390, "height": 844})
+                mobile.goto(url + "/?pattern=buddy-backbeat")
+                mobile.locator("#shiftKey").tap()
+                expect(mobile.locator("#shiftKey")).to_have_attribute("aria-pressed", "false")
+                mobile.get_by_role("button", name="Shift + Mixer · Grid FX", exact=True).tap()
+                expect(mobile.locator("#fxpad")).to_be_visible()
+                expect(mobile.locator("#panelMixer")).to_be_hidden()
+                mobile.locator("#seqView").tap()
+                expect(mobile.locator("#fxpad")).to_be_hidden()
+
     @unittest.skipUnless(os.getenv("CB_BROWSER_ORGAN_FX_TEST"), "Set CB_BROWSER_ORGAN_FX_TEST to run in Playwright")
     def test_virtual_fm1_fx_follows_organ_without_replacing_track_fx(self):
         from playwright.sync_api import expect, sync_playwright
