@@ -1,0 +1,63 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'com.circuitbuddy.display'
+    compileSdk 36
+    ndkVersion '27.3.13750724'
+
+    defaultConfig {
+        applicationId 'com.circuitbuddy.display'
+        minSdk 31
+        targetSdk 36
+        versionCode 1
+        versionName '0.1-replay'
+        ndk { abiFilters 'arm64-v8a', 'x86_64' }
+        externalNativeBuild { cmake { arguments "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON" } }
+    }
+    externalNativeBuild {
+        cmake {
+            path 'src/main/cpp/CMakeLists.txt'
+            version '3.31.5'
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+abstract class ReplayAssets extends DefaultTask {
+    @InputFiles @PathSensitive(PathSensitivity.RELATIVE)
+    abstract ConfigurableFileCollection getSourceFiles()
+
+    @OutputDirectory
+    abstract DirectoryProperty getOutputDirectory()
+
+    @TaskAction
+    void copyAssets() {
+        File output = outputDirectory.get().asFile
+        sourceFiles.files.each { file ->
+            if (!file.isFile()) throw new GradleException("Missing replay asset: " + file)
+            String folder = file.name.endsWith('.syx') ? 'replay' : 'fonts'
+            File target = new File(output, folder + '/' + file.name)
+            target.parentFile.mkdirs()
+            java.nio.file.Files.copy(file.toPath(), target.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        }
+    }
+}
+
+def replayAssets = tasks.register('prepareReplayAssets', ReplayAssets) {
+    sourceFiles.from(
+        ['sample-editor', 'phrase', 'song', 'kit'].collect {
+            rootProject.file("../design/second-screen/scenario-${it}.syx")
+        },
+        rootProject.file('../web/vendor/fonts/BarlowSemiCondensed-SemiBold.ttf'),
+        rootProject.file('../web/vendor/fonts/Barlow-OFL.txt')
+    )
+    outputDirectory.set(layout.buildDirectory.dir('generated/replayAssets'))
+}
+
+androidComponents.onVariants(androidComponents.selector().all()) { variant ->
+    variant.sources.assets.addGeneratedSourceDirectory(replayAssets, { it.outputDirectory })
+}

@@ -1,0 +1,60 @@
+name: Android display replay
+
+on:
+  pull_request:
+    paths:
+      - 'android/**'
+      - '.github/workflows/android-replay.yml'
+      - 'ios/CircuitBuddyDisplay/Logical*'
+      - 'firmware/shapes.h'
+      - 'design/second-screen/scenario-*.syx'
+      - 'web/vendor/fonts/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  replay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+          cache-read-only: true
+      - name: Check shared decoder and draw commands on host JVM
+        run: bash android/tests/replay-smoke.sh
+      - name: Verify pinned Android packages
+        run: |
+          test -f "$ANDROID_HOME/platforms/android-36/android.jar"
+          test -x "$ANDROID_HOME/ndk/27.3.13750724/ndk-build"
+          test -x "$ANDROID_HOME/cmake/3.31.5/bin/cmake"
+      - name: Build debug APK
+        run: gradle -p android --no-daemon :app:assembleDebug
+      - name: Verify replay fixtures and native libraries in APK
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          apk = Path("android/app/build/outputs/apk/debug/app-debug.apk")
+          with ZipFile(apk) as archive:
+              for kind in ("sample-editor", "phrase", "song", "kit"):
+                  name = f"scenario-{kind}.syx"
+                  assert archive.read(f"assets/replay/{name}") == Path("design/second-screen", name).read_bytes()
+              for name in ("BarlowSemiCondensed-SemiBold.ttf", "Barlow-OFL.txt"):
+                  assert archive.read(f"assets/fonts/{name}") == Path("web/vendor/fonts", name).read_bytes()
+              for abi in ("arm64-v8a", "x86_64"):
+                  assert archive.read(f"lib/{abi}/libcircuitbuddy_display.so").startswith(b"\x7fELF")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: circuitbuddy-android-replay-debug
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
