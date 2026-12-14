@@ -455,6 +455,17 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       }
       return true;
     }
+    if(d.length===11 && d[4]===82 && d[10]===247 && header.every((v,i)=>v===d[i])){
+      const [pack,project,index,cc,value]=Array.from(d.slice(5,10));
+      const lane=slots[index];
+      if(!closed && !deferredProject && key===`CircuitBuddy.Slots.${pack}.${project}` &&
+         index>=2 && index<8 && lane?.type===synth &&
+         (cc===93 && inRange(value,4) || cc===74 && inRange(value,128))){
+        const field=wtsCC.indexOf(cc);
+        if(lane.patch[field]!==value){lane.patch[field]=value;save();}
+      }
+      return true;
+    }
     if((d[0]===190 || d[0]===176 && d[1]===22) && wtsCC.includes(d[1]) && (primary || slots[selected]?.type===synth)){
       const patch=primary?primaryPatch:slots[selected].patch;
       if(patch[wtsCC.indexOf(d[1])]!==d[2]){patch[wtsCC.indexOf(d[1])]=d[2];save();}
