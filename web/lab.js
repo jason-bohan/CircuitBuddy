@@ -581,6 +581,7 @@ window.addEventListener("message",async e=>{
  if(m.type==="button"){
    if(m.b==="SEQ"){openSequencer();return;}
    if(m.b==="GLO"){if(m.held){if($("panelMixer").open)$("panelMixer").close();$("panelSettings").showModal();}else openMixer();return;}
+   if(m.b==="FX"&&rig.engine==="Organ"){openPage("engines");openOrganPage("fx");return;}
    if(["SEL","HOME","FX","ARP","ENV"].includes(m.b)){openPage({SEL:"engines",HOME:"engines",FX:"trackfx",ARP:"arp",ENV:"envelope"}[m.b]);return;}
    if(m.b==="LFO"){if(rig.engine==="Organ"){openPage("engines");openOrganPage("edit");$("organRotor").focus();}else msg("No LFO control on this browser engine");return;}
  }
