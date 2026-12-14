@@ -172,3 +172,40 @@ console.log("Two clocked lanes, independent gates, Scan, pin, arm/play, key and 
   e.stop();sentARP.length=0;
   e.receiveCR([175,92,slot]);assert.deepEqual(sentARP,[]);
 }
+
+// A capable FM-1 separates live split keys from sequence notes. ARP belongs
+// to the wire slot, including primary WTS, across a fresh browser connection.
+{
+  const h=[240,125,67,66,109], messages=[], draft=new Map();
+  const storage={getItem:k=>draft.get(k),setItem:(k,v)=>draft.set(k,v)};
+  const connect=()=>engineSlots({kit,storage,fm:{send:m=>messages.push(m)},report(){}});
+  let e=connect();
+  const makeLane=type=>({type,phrase:blankPhrase()});
+  const lanes=[null,{type:2,patch:[64,0,64]},...[2,5,6,7,3].map(makeLane)];
+  e.restore(lanes);
+  const arp=(...args)=>[...h,...args,247];
+  e.receiveFM(arp(127,1));
+  for(const [slot,type] of [[1,2],[2,2],[3,5],[4,6],[5,7]]){
+    e.receiveCR([175,119,8+slot]);messages.length=0;
+    e.receiveCR([175,92,slot]);assert.deepEqual(messages,[arp(slot,type)]);
+    e.receiveFM(arp(slot,type,3));
+    assert.equal(e.snapshot()[slot].arp,3);
+    if(slot===1){e.primarySplit(48,91);e.primarySplit(48,0);}
+    else{e.receiveCR([165,43,91]);e.receiveCR([165,43,0]);}
+    assert.deepEqual(messages.slice(-2),[arp(slot,type,48,91),arp(slot,type,48,0)]);
+  }
+  e.receiveCR([175,119,14]);messages.length=0;
+  e.receiveCR([175,92,6]);e.receiveFM(arp(5,7,1));e.receiveFM(arp(6,7,2));
+  assert.deepEqual(messages,[]);assert.equal(e.snapshot()[5].arp,3);
+  e.stop();messages.length=0;e=connect();e.project();
+  const saved=e.snapshot();assert.equal(saved[1].arp,3);assert.equal(saved[5].arp,3);
+  e.receiveFM(arp(127,1));assert(messages.some(m=>m.join()===arp(5,7,3).join()));
+  messages.length=0;e.restore(lanes);
+  assert.equal(e.snapshot()[1].arp,undefined);assert.equal(e.snapshot()[5].arp,undefined);
+  assert(messages.some(m=>m.join()===arp(1,2,0).join()));
+  assert(messages.some(m=>m.join()===arp(5,7,0).join()));
+  for(const [slot,value] of [[1,4],[5,-1],[5,1.5],[6,2]]){
+    const corrupt=structuredClone(lanes);corrupt[slot].arp=value;assert.throws(()=>e.restore(corrupt));
+  }
+  e.stop();
+}

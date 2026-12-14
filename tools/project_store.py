@@ -47,13 +47,27 @@ DRUM, WTS, RESAMPLE, BASS, CHORD, FM, ORGAN, FORMANT = 1, 2, 3, 4, 5, 6, 7, 8
 POOL_BLOCKS, BLOCK_FRAMES = 384, 128  # native take pool: 384 blocks of 128 frames
 TAKE_FRAMES = 32768  # one take, about 1.49 s at 22,050 Hz
 KIT_LOCKS = ("start", "cutoff")  # kitShape in web/drum-kit.js: sample start and low-pass cutoff, 0-127
+PATCH_CONTROLS = {BASS: {"16", "17"}, CHORD: {"18"}, FM: {"19", "20", "23"}, FORMANT: {"21", "24"}}
 
 
 def _int(v, lo, hi):
     return type(v) is int and lo <= v <= hi
 
 
-def check_phrase(p, max_notes=4):
+def _check_automation(points, bars, kind, parked=False):
+    allowed = PATCH_CONTROLS.get(kind, set())
+    if not parked:
+        allowed = allowed | {"22", "74", "93"}  # existing projects keep WTS controls across reassignment
+    if not isinstance(points, dict):
+        raise ProjectError("Invalid automation")
+    for tick, ccs in points.items():
+        if not (isinstance(tick, str) and re.fullmatch(r"[0-9]{1,18}", tick) and _int(int(tick), 0, bars * 96 - 1)) \
+                or not isinstance(ccs, dict) or any(cc not in allowed or not _int(v, 0, 3 if cc == "93" else 127)
+                                                   for cc, v in ccs.items()):
+            raise ProjectError("Invalid automation")
+
+
+def check_phrase(p, max_notes=4, kind=WTS):
     """Same rules as checkedPhrase() in web/engine-slots.js."""
     if not isinstance(p, dict) or not _int(p.get("version"), 1, 1) or not _int(p.get("bars"), 1, 2**53 - 1) \
             or not isinstance(p.get("notes"), dict) or not isinstance(p.get("automation"), dict):
@@ -82,10 +96,14 @@ def check_phrase(p, max_notes=4):
         for lock in KIT_LOCKS:  # per-hit kit locks (docs/PARAMETER_LOCKS.md)
             if lock in note and not _int(note[lock], 0, 127):
                 raise ProjectError(f"Invalid hit {lock} lock")
-    for tick, ccs in p["automation"].items():
-        if not (isinstance(tick, str) and re.fullmatch(r"[0-9]{1,18}", tick) and _int(int(tick), 0, bars * 96 - 1)) or not isinstance(ccs, dict) or any(
-                cc not in ("22", "74", "93") or not _int(v, 0, 3 if cc == "93" else 127) for cc, v in ccs.items()):
-            raise ProjectError("Invalid automation")
+    _check_automation(p["automation"], bars, kind)
+    banks = p.get("automationByEngine", {})
+    if not isinstance(banks, dict):
+        raise ProjectError("Invalid engine automation")
+    for owner, points in banks.items():
+        if owner not in {str(k) for k in PATCH_CONTROLS} or int(owner) == kind:
+            raise ProjectError("Invalid automation owner")
+        _check_automation(points, bars, int(owner), parked=True)
     return p
 
 
@@ -131,6 +149,8 @@ def check_engines(engines, takes):
         kind, patch = s.get("type"), s.get("patch")
         if not _int(kind, DRUM, FORMANT):
             raise ProjectError(f"Track {i + 1}: invalid engine")
+        if "arp" in s and (kind not in (WTS, CHORD, FM, ORGAN, FORMANT) or not _int(s["arp"], 0, 3)):
+            raise ProjectError(f"Track {i + 1}: invalid arpeggiator setting")
         if "kit" in s:
             k = s["kit"]
             def vector(field, count, maximum, allow_empty=False):
@@ -174,7 +194,7 @@ def check_engines(engines, takes):
             if frames > TAKE_FRAMES:
                 raise ProjectError(f"Track {i + 1}: take is longer than one FM-1 take (1.49 s)")
             frames_used += -(-frames // BLOCK_FRAMES) * BLOCK_FRAMES
-        phrase = check_phrase(s.get("phrase"), 16 if "kit" in s else 4)
+        phrase = check_phrase(s.get("phrase"), 16 if "kit" in s else 4, kind)
         if "kit" in s:
             hits = list(phrase["notes"].values())
             for extra in (phrase.get("chords") or {}).values():

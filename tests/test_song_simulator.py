@@ -744,6 +744,8 @@ AudioRig.prototype.setRhythmSends = function(lane, sends) {
                 lane = page.locator("#organRoll .rotor-steps button")
                 lane.nth(8).click()
                 lane.nth(12).click()
+                page.locator("#arpPage").click()
+                page.locator("#arpMode").select_option("2")
                 page.locator("#panelSave").click()
                 page.wait_for_function("document.querySelector('#status').textContent.includes('revision 1')")
                 saved = call(url)["pattern"]
@@ -751,6 +753,7 @@ AudioRig.prototype.setRhythmSends = function(lane, sends) {
                 self.assertTrue(saved["steps"][64+4]["on"])
                 self.assertEqual(saved["tracks"][0]["sound"], 6)
                 self.assertEqual(saved["organ"]["stops"], 2)
+                self.assertEqual(saved["engineArps"], {"WTS": 0, "Organ": 2, "Rings": 0})
                 self.assertEqual(saved["organLoop"]["rotor"], {"0": 0, "12": 120})
                 self.assertEqual(sorted((n["step"], n["pitch"], n["gate"])
                                         for n in saved["organLoop"]["notes"]),
@@ -769,6 +772,8 @@ AudioRig.prototype.setRhythmSends = function(lane, sends) {
                 self.assertEqual(page.locator("#organStops").input_value(), "2")
                 self.assertEqual(page.locator("#drumSound").input_value(), "6")
                 self.assertEqual(page.locator("#organRoll .rotor-steps button").nth(12).inner_text(), "120")
+                page.locator("#arpPage").click()
+                self.assertEqual(page.locator("#arpMode").input_value(), "2")
                 page.locator("#panelSave").click()
                 page.wait_for_function("document.querySelector('#status').textContent.includes('revision 2')")
                 self.assertEqual(call(url)["pattern"], saved)

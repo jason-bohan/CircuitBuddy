@@ -1,5 +1,5 @@
 // The FM-1 owns the octave. Its reply drives both the primary WTS and the assigned synth lanes.
-export function splitKeyboard(send, recordPrimary, replay, report = () => {}) {
+export function splitKeyboard(send, recordPrimary, replay, report = () => {}, playPrimary = send) {
   const header = [240,125,67,66];
   const held = new Map();
   let slot = -1, octave = 2;
@@ -20,7 +20,7 @@ export function splitKeyboard(send, recordPrimary, replay, report = () => {}) {
   }
   function primary(pitch, velocity) {
     const message = [velocity ? 158 : 142, pitch, velocity];
-    send(message);
+    playPrimary(message);
     recordPrimary(message);
   }
   return {

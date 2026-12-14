@@ -97,6 +97,30 @@ emit(fi,[...cb,107,6,0,50,247]);
 assert.deepEqual(toCR.slice(kitWrites),[0,1,2,3,7,5,6].map((ch,i)=>[176+ch,29,20+5*i]));
 emit(fi,[...cb,107,6,3,50,247]);assert.deepEqual(toCR.at(-1),[180,29,55]);
 emit(ri,[175,96,69]);assert.deepEqual(toCR.at(-1),[180,21,25]);
+const beforeMissing=toCR.length;
+emit(ri,[175,82,70]); // Decay has no trustworthy live value yet.
+assert.equal(toCR.length,beforeMissing,"unknown Decay must not jump to an invented setting");
+// Real native Track 8 is channel 5 here, not the selected Buddy slot or default MIDI channel 8.
+emit(ri,[183,23,100]);
+emit(ri,[175,82,70]);
+assert.equal(toCR.length,beforeMissing,"another channel cannot seed Formant");
+for(let knob=2;knob<8;knob++){
+  const cc=21+knob;
+  emit(ri,[180,cc,knob===2?0:70]);
+  const beforeTurn=toCR.length;
+  emit(ri,[175,80+knob,70]);
+  assert.deepEqual(toCR.slice(beforeTurn),[[180,cc,knob===2?6:76]]);
+}
+emit(ri,[180,25,2]);emit(ri,[175,84,55]);
+assert.deepEqual(toCR.at(-1),[180,25,0],"Release clamps at zero");
+emit(ri,[180,26,126]);emit(ri,[175,85,72]);
+assert.deepEqual(toCR.at(-1),[180,26,127],"Formant Shift clamps at 127");
+emit(fi,[...cb,107,4,1,247]); // Mixer steals the physical knobs, even if Formant is active.
+const mixing=toCR.length;emit(ri,[175,82,65]);
+assert.equal(toCR.length,mixing);
+assert.deepEqual(toFM.at(-1),[...cb,107,3,2,65,247]);
+emit(fi,[...cb,107,4,0,247]);
+
 emit(ri,[248]);assert.ok(toFM.some(m=>m.length===1 && m[0]===248));
 emit(ri,[180,8,1]);assert.deepEqual(toFM.at(-1),[...cb,104,1,1,25,40,0,247]);
 assert.ok(!toCR.some(m=>m[0]===250 || m[0]===252));
@@ -110,9 +134,52 @@ emit(ri,[175,119,11]);
 assert.deepEqual(toFM.at(-1),[...cb,104,0,1,25,40,0,247]);
 emit(ri,[165,24,88]);assert.deepEqual(toCR.at(-1),[148,29,88]);
 emit(ri,[165,24,0]);assert.deepEqual(toCR.at(-1),[132,29,0]);
+// A new FM-1 arpeggiates both keyboards. The raw upper keys still reach
+// the phrase recorder, while only the addressed output sounds on track 8.
+emit(fi,[...cb,109,127,1,247]);emit(ri,[175,92,3]);
+assert.deepEqual(toFM.at(-1),[...cb,109,3,8,247]);
+emit(fi,[...cb,109,3,8,2,247]);assert.equal(kit.rack.snapshot()[3].arp,2);
+const prior=toCR.length;
+emit(ri,[165,24,88]);assert.deepEqual(toFM.at(-1),[...cb,109,3,8,29,88,247]);
+emit(fi,[158,60,88]);emit(fi,[...cb,109,4,8,60,88,247]);
+assert.equal(toCR.length,prior);
+emit(fi,[...cb,109,3,8,29,88,247]);emit(fi,[...cb,109,3,8,29,0,247]);
+assert.deepEqual(toCR.slice(prior),[[148,29,88],[132,29,0]]);
+emit(ri,[165,24,0]);emit(fi,[142,60,0]);
+emit(fi,[...cb,109,3,8,60,88,247]);
 emit(ri,[175,108,12]);emit(ri,[175,108,14]); // Hold slot 4, previous engine, release.
+assert.deepEqual(toCR.at(-1),[132,60,0],"leave releases the last generated native note");
 assert.equal(kit.rack.snapshot()[3].type,7);
 emit(ri,[175,119,12]);emit(fi,[...cb,66,4,8,247]);
 assert.equal(kit.rack.snapshot()[4].type,8,"move the assignment to slot 5");
 assert.equal(kit.rack.snapshot()[7].type,7);
+// The native knob and FM-1 encoder write only the armed Formant lane.
+emit(ri,[252]);emit(ri,[175,109,1]);emit(ri,[250]);
+for(let i=0;i<7;i++)emit(ri,[248]);
+emit(ri,[180,21,77]);emit(fi,[...cb,105,2,69,247]);
+emit(fi,[175,117,1]);emit(ri,[252]);
+const recorded=kit.rack.snapshot(),moves=recorded[4].phrase.automation;
+assert.equal(moves[6][21],77);
+assert.equal(moves[6][24],45);
+assert.deepEqual(recorded[7].phrase.automation,{});
+kit.rack.restore(recorded);
+emit(ri,[175,119,15]); // Audition Organ while the saved vowel plays on native track 8.
+const replayStart=toCR.length;
+emit(ri,[250]);for(let i=0;i<7;i++)emit(ri,[248]);
+for(const [cc,value] of [[21,77],[22,45]])
+  assert.equal(toCR.slice(replayStart).filter(d=>d[0]===180 && d[1]===cc && d[2]===value).length,1);
+assert.deepEqual(kit.rack.snapshot()[4].phrase.automation,moves);
+// A fresh native binding clears previous relative starting values.
+await kit.follow(1,1);
+emit(ri,[175,119,12]);emit(fi,[...cb,66,4,8,247]);
+assert.deepEqual(toFM.at(-1),[...cb,104,0,9,20,40,1,247]);
+const rebound=toCR.length;emit(ri,[175,83,70]);
+assert.equal(toCR.length,rebound,"do not use Sustain from the old project");
+emit(ri,[180,24,63]);
+settings[14]=8;emit(ri,settings); // Native track 8 moves from MIDI channel 5 to channel 9.
+const stale=toCR.length;emit(ri,[175,83,70]);
+assert.equal(toCR.length,stale,"do not edit a former channel");
+emit(ri,[175,119,12]);
+emit(ri,[184,24,63]);emit(ri,[175,83,70]);
+assert.deepEqual(toCR.at(-1),[184,24,69]);
 disconnect();

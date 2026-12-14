@@ -38,6 +38,9 @@ class NativeGrid(unittest.TestCase):
     def test_mixer_note_is_one_arp_request_and_keeps_plain_buttons(self):
         self.exercise("arp chord")
 
+    def test_record_number_selects_mode_without_changing_lane_or_arming(self):
+        self.exercise("record mode")
+
     def test_held_mixer_macros_use_signed_pan_not_levels_or_toggle(self):
         self.exercise("mixer pan")
 
@@ -152,6 +155,26 @@ class NativeGrid(unittest.TestCase):
                 self.assertEqual(call(frame,2),0)
                 self.assertEqual(notices.count(0x014baf),int(button==25))
             return
+        if synth=="record mode":
+            for slot, cc, mode in [(0, 115, 1), (1, 118, 4), (3, 109, 4)]:
+                call(init);call(event,2,8,1);call(event,2,8,0)
+                call(event,2,slot,1);call(event,2,slot,0)
+                if slot == 1:
+                    notices.clear()
+                    call(event,2,14,1);call(event,2,9,1);call(event,2,9,0);call(event,2,14,0)
+                    self.assertEqual(notices,[0x015caf])
+                for index in (6, 7):
+                    notices.clear()
+                    call(event,2,16,1);call(event,2,index,1)
+                    # Either finger may lift first.
+                    first, second = (index, 16) if index == 6 else (16, index)
+                    call(event,2,first,0);call(event,2,second,0)
+                    self.assertEqual(notices, [0xaf | cc << 8 | (mode + index - 6) << 16])
+                notices.clear()
+                call(event,2,7,1);call(event,2,7,0)
+                self.assertIn(0x075daf, notices)
+            return
+
         if synth=="arp chord":
             call(init);call(event,2,8,1);call(event,2,8,0)
             call(event,2,3,1);call(event,2,3,0)

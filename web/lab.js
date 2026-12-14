@@ -100,7 +100,8 @@ function liveOff(id){
 }
 const panelArp=createArp({attack:liveOn,release:liveOff,tempo:()=>bpm()});
 let arpMode=0;
-function setArp(mode){arpMode=clamp(mode,0,3);releaseChord();panelArp.setMode(arpMode);pendingNotes.clear();render();}
+const engineArps={WTS:0,Organ:0,Rings:0};
+function setArp(mode){arpMode=clamp(mode,0,3);engineArps[rig.engine]=arpMode;releaseChord();panelArp.setMode(arpMode);pendingNotes.clear();render();}
 function captureHeld(){
  if(rings.recording)for(const [id,n] of liveRings)rings.attack(id,n.note,n.velocity,recordTick());
  for(const [key,n] of liveOrgan)organLoop.attack(key,n.note,n.velocity,recordTick());
@@ -241,6 +242,7 @@ function setLabEngine(index){
    for(const id of [...liveRings.keys()])liveOff(id);
    for(const key of rig.voices.keys())rig.release(key);
    rig.engine=engine;
+   arpMode=engineArps[engine];panelArp.setMode(arpMode);
  }
  choices.engines=index;
  if(index===ringsIndex)rollOpen=true;
@@ -873,7 +875,7 @@ async function save(){if(cardBusy)return;try{
  const take=OrganLoop.load(organLoop.snapshot());take.held=new Map(organLoop.held);take.finish(recordTick());
  const part=rings.snapshot(recordTick());
  const pattern={version:3,patternLength,bpm:bpm(),steps,tracks,gridEffect:fx,chorus,scan,organ,
-   organLoop:take.snapshot(),...(part?{rings:part}:{}),...(rig.engine==="Rings"?{rollView:"Rings"}:{}),engine:rig.engine==="Rings"?"Organ":rig.engine,arpMode,master:Number($("master").value),filter:Number($("filter").value)};
+   organLoop:take.snapshot(),...(part?{rings:part}:{}),...(rig.engine==="Rings"?{rollView:"Rings"}:{}),engine:rig.engine==="Rings"?"Organ":rig.engine,arpMode,engineArps:{...engineArps},master:Number($("master").value),filter:Number($("filter").value)};
  if(cardMode){
    setCardBusy(true);msg("Saving Buddy Backbeat…");
    const {revision}=await cardRequest("POST",JSON.stringify({revision:cardRevision,pattern}));cardRevision=revision;msg("Saved Buddy Backbeat · revision "+revision);
@@ -906,9 +908,11 @@ async function loadProject(initial=false){if(cardBusy)return;cancelStepModifiers
  if(!int(restoredOrgan.stops,0,3)||!int(restoredOrgan.speed,0,127)||!["Organ","WTS"].includes(engine))throw Error();
  const restoredLoop=p.organLoop===undefined?new OrganLoop(p.patternLength):OrganLoop.load(p.organLoop);
  if(!int(p.arpMode??0,0,3)||!int(p.master??75,0,100)||!int(p.filter??0,-64,63))throw Error("Invalid mixer or arp setting");
+ if(p.engineArps!==undefined && (!p.engineArps || !Object.keys(engineArps).every(name=>int(p.engineArps[name],0,3))))throw Error("Invalid synth arp setting");
  const showRings=(initial && query.get("view")==="rings") || p.rollView==="Rings";
  const focus=showRings?ringsIndex:engine==="Organ"?organIndex:0;
  rings.setLane(p.rings);ringsVersion++;
+ for(const name of Object.keys(engineArps))engineArps[name]=p.engineArps?.[name]??p.arpMode??0;
  setLabEngine(focus);organ={...restoredOrgan};rig.setOrgan(organ);
  clearGridPerformance();cancelDials();
  sendFamily="delay";rig.resetRhythmSends();
@@ -918,7 +922,7 @@ async function loadProject(initial=false){if(cardBusy)return;cancelStepModifiers
  });
  if(!initial)stop();
  organLoop=restoredLoop;cancelAll();scan=savedScan;rig.setScan(scan);chorus=restoredChorus;rig.setChorus(chorus);setEffect(restoredFX);steps=p.steps;tracks=p.tracks;patternLength=p.patternLength;$("tempo").value=p.bpm;
- setArp(p.arpMode??0);$("master").value=p.master??75;$("filter").value=p.filter??0;
+ setArp(engineArps[rig.engine]);$("master").value=p.master??75;$("filter").value=p.filter??0;
  if(cardMode)cardRevision=card.revision;
  route();render();msg(cardMode?(card.recovered?"Recovered":"Loaded")+" Buddy Backbeat · revision "+card.revision:"Reloaded from this browser");
  }catch(e){
@@ -1006,8 +1010,8 @@ window.addEventListener("blur",cancelAll);
 let midiPaint=0;
 setupHardwareMidi({
  enableAudio:enable,
- noteOn:liveOn,
- noteOff:liveOff,
+ noteOn:panelArp.press,
+ noteOff:panelArp.lift,
  setTone:value=>{if(chorus.tone!==value)updateChorus({tone:value});},
  setScan:value=>{
    if(scan===value)return;

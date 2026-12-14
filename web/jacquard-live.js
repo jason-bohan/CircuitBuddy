@@ -27,6 +27,7 @@ export function decodePhraseWave(wav){
 }
 export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()=>{}}){
   let kitFlags=0,lastPad=0,kitJob=Promise.resolve(),layoutIndex=0,layoutData=[],restoreLayout=false;
+  let kitSelected=true,kitMode="overdub";
   const defaultLayout={shape:0,pads:[20,21,22,23,28,29,30,31]};
   let layout=JSON.parse(localStorage.getItem("CircuitBuddy.drumLayout")||"null")||defaultLayout;
   function sendLayout(edit=0){fm.send([240,125,67,66,63,layout.shape,edit,...layout.pads,247]);}
@@ -76,6 +77,7 @@ export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()
   function persist(){if(cacheKey && take.owned)localStorage.setItem(cacheKey,JSON.stringify(take.phrase));}
   function detach(){
     take.cancelUndo();
+    kitSelected=null;kitFlags=0;kitMode="overdub";
     serial++;ready=null;context=null;take.finish();persist();take.owned=false;take.phrase=blankPhrase();selection=roll=false;cacheKey="";
   }
   async function prepare(){
@@ -103,11 +105,13 @@ export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()
     return io;
   }
   function setup(){ready=prepare().catch(e=>{ready=null;report(e.message);return null;});return ready;}
-  function select(synth){
+  function select(row){
+    const synth=row===9;
+    kitSelected=row>=1 && row<=8;
     if(synth!==selection){focus=null;pinned=null;heldSteps.clear();}
     selection=synth;
     if(synth){onMode(take.mode);setup();}
-    else{roll=false;if(take.state!=="idle")finish().catch(e=>report(e.message));}
+    else{if(kitSelected)onMode(kitMode);roll=false;if(take.state!=="idle")finish().catch(e=>report(e.message));}
   }
   function arm(input){
     take.arm(input);
@@ -174,12 +178,27 @@ export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()
     let flags=state.armed&7;
     if(v===1)flags=(flags&4)|((flags&1)?0:1);
     if(v===3)flags=(flags&4)|3;
-    if(v===4||v===5)flags=(flags&3)|(v===5?4:0);
+    const modeChange=v===4||v===5;
+    if(modeChange){
+      if(!kitSelected)return;
+      flags=(flags&3)|(v===5?4:0);
+      if(flags===state.armed){setKitMode(flags&4);return;}
+    }
     if(v===6)flags&=~2;
     await navigator.locks.request("circuitbuddy-rhythm-files",()=>io.kitControl(flags,lastPad,layout,v===7));
+    if(modeChange)setKitMode(flags&4);
     if(v===6 && !state.running)transport(true);
   }
-  function queueKit(v){kitJob=kitJob.then(()=>kitGesture(v)).catch(e=>report(e.message));}
+  function setKitMode(replace){
+    kitMode=replace?"replace":"overdub";
+    if(kitSelected)onMode(kitMode);
+  }
+  function queueKit(v){kitJob=kitJob.then(()=>kitGesture(v)).catch(e=>{if(kitSelected)onMode(kitMode);report(e.message);});return kitJob;}
+  function mode(value){
+    const action=value==="replace"?5:4;
+    if(kitSelected)return queueKit(action);
+    if(selection)return gesture(action,"fm");
+  }
   function inputTrigger(){
     if((kitFlags&3)===3){queueKit(6);return;}
     if(take.state!=="input")return;
@@ -231,7 +250,7 @@ export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()
       return true;
     }
     if(d[0]===207){detach();return false;}
-    if(d[0]===175 && d[1]===115){take.mode=d[2]===2?"replace":"overdub";return true;}
+    if(d[0]===175 && d[1]===115){if(d[2]===1||d[2]===2)setKitMode(d[2]===2);return true;}
     if(d[0]===175 && d[1]>=80 && d[1]<=90){
       const i=d[1]-80;if(i===0){layoutData=[];layoutIndex=0;}
       if(i===layoutIndex){layoutData.push(d[2]);layoutIndex++;}
@@ -249,8 +268,10 @@ export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()
         restoreLayout=true;queueKit(7);
       }
 
-      kitFlags=d[2]&15;fm.send([240,125,67,66,62,kitFlags,247]);return true;}
-    if(d[0]===175 && d[1]===116){lastPad=d[2]-1;sendLayout();selection=false;roll=false;return false;}
+      kitFlags=d[2]&15;
+      if(d[2]&16){if(kitSelected===null)kitSelected=true;setKitMode(kitFlags&4);}
+      fm.send([240,125,67,66,62,kitFlags,247]);return true;}
+    if(d[0]===175 && d[1]===116){lastPad=d[2]-1;sendLayout();return false;}
     if(d[0]>=248){
       if(d[0]===248){const now=performance.now(),delta=now-lastClock;lastClock=now;
         if(!clockTimer && delta>=10 && delta<=62.5)clockInterval=clockInterval*.92+delta*.08;}
@@ -261,7 +282,7 @@ export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()
         else paint(true);
         stoppedByFM=false;
       }return false;}
-    if(d[0]===175 && d[1]===119){select(d[2]===9);return false;}
+    if(d[0]===175 && d[1]===119){select(d[2]);return false;}
     if(d[0]===175 && d[1]===118){if(d[2]===7){if(!take.running)transport(true);return true;}gesture(d[2],"cr").catch(e=>report(e.message));return true;}
     if(d[0]===158||d[0]===142){if(!take.owned && take.state!=="record")fm.send(d);return true;}
     if(d[0]===173){
@@ -321,6 +342,6 @@ export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()
     slots?.restore(extra??[]);delete saved.engineSlots;
     take.phrase=saved;take.owned=true;take.position=0;take.origin=0;persist();paint(true);await slots?.settled();return row;
   }
-  return {receiveFM,receiveCR,transport,archive,restore,inputTrigger,mode:value=>gesture(value==="replace"?5:4,"fm"),
+  return {receiveFM,receiveCR,transport,archive,restore,inputTrigger,mode,
     stop(){closing=true;take.cancelUndo();stopClock();take.finish();persist();take.silence();},invalidate:detach};
 }
