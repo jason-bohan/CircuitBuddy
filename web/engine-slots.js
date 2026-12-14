@@ -5,6 +5,9 @@ import {decodeClip,encodeClip} from "./take-save.js";
 import {SectionLauncher} from "./section-launch.js";
 
 const header=[240,125,67,66];
+// SysEx 108 (docs/SECTION_CUE_DISPLAY.md): a text band on the FM-1. 0 pending cue, 1 cue result, 2 kit readout.
+const ascii=(s,max=60)=>Array.from(s.slice(0,max),c=>c.charCodeAt(0)>=32&&c.charCodeAt(0)<127?c.charCodeAt(0):63);
+export const bandMessage=(kind,text,...data)=>[...header,108,kind,...data,...ascii(text),247];
 const drum=1,synth=2,resample=3,bass=4,chord=5,fmSynth=6,organ=7,formant=8;   // fmSynth: "fm" is the FM-1 connection below
 const assignable=[drum,synth,resample,bass,chord,fmSynth,organ,formant];
 export const validOrganPatch=p=>Array.isArray(p) && p.length===2 &&
@@ -237,6 +240,8 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     else{k[id]??=Array(16).fill(range.plain);k[id][sound]=value;}
     save();
     report((hit?"Step "+(kitHold.step+1)+" · ":"")+"Sound "+(sound+1)+" · "+(id==="start"?"Start":"Cutoff")+" "+value+(hit?" · locked":""));
+    const name=kit.sampleList?.().find(r=>r.id===k.sounds[sound])?.name??"Sound "+(sound+1);
+    fm.send(bandMessage(2,hit?"LOCK step "+(kitHold.step+1):name.replace(/\.wav$/i,""),id==="start"?0:1,value));
     return value;
   }
   function clearKitLock(id){
@@ -590,10 +595,16 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
   }
   // Build the live launcher over every assigned synth track ("Engine n"); the
   // drum lane and the primary WTS keep playing whatever section they hold.
+  // The FM-1 holds "Live: … / Next: …" while a cue is pending, then shows what happened briefly.
+  function cueBand(e){
+    if(launcher.pending){fm.send(bandMessage(0,launcher.status()));return;}
+    const what=e.kind==="skipped"?"Skipped "+e.section+" - ":e.kind==="cancelled"?"Cancelled - ":"";
+    fm.send(bandMessage(1,what+launcher.status()));
+  }
   function sections({names=["Verse","Fill"],initial=names[0],onEvent=()=>{}}={}){
     const tracks={};
     for(let i=2;i<8;i++)if(slots[i] && slots[i].type!==drum)tracks["Engine "+(i+1)]=slots[i].take;
-    launcher=new SectionLauncher({sections:names,initial,tracks,onEvent:e=>{onEvent(e);if(e.kind==="cued")report(launcher.status());}});
+    launcher=new SectionLauncher({sections:names,initial,tracks,onEvent:e=>{onEvent(e);if(e.kind==="cued")report(launcher.status());cueBand(e);}});
     return launcher;
   }
   return {sections,receiveFM,receiveCR,project,snapshot,settled,inputTrigger,primaryBars,kitState,setKit,finger,strikeSound,toggleKitStep,
