@@ -15,6 +15,55 @@ Borrow the OXI's distinction between a lane's default and values written on the 
 
 Buddy Grid's encoder handler emits relative Start movement when no pad is held. The bridge uses it for Organ Rotor, then drops that relative message for other engines; the assignable WTS Scan handler takes the stock panel's absolute Start instead. Test that contrast first: one tick on Rhythm Start should change Scan on the selected assignable WTS slot in Sample view. Holding a note must not change the base Scan, and Organ Rotor and the engine-selection gesture must still work. This is a source-level finding, not a device test. See [the module input](../rhythm-companion/grid.c) and [the bridge routing](../web/engine-slots.js); coordinate with the active WTS archive work before editing the bridge.
 
+## Encoder audit (main `ad36278`, 2026-12-13)
+
+Source-level trace of every physical encoder, after the Buddy Mixer, Bass ARP, SEQ and knob-to-slot work. "Rhythm module" is [`grid.c`](../rhythm-companion/grid.c) `input()`; "bridge" is [`fm1-bridge.js`](../web/fm1-bridge.js) `start()` then [`engine-slots.js`](../web/engine-slots.js) `receiveCR`. A turn with no pad held always leaves the module as `AF <control> <64+delta>`: control 96 for Tune on an assigned synth slot in Sample, 111 for Start, otherwise 80 + knob. What the stock Rhythm firmware does with the same knob is **bench**. [The earlier eight-knob baseline](RHYTHM_KNOB_AUDIT.md) measured the compiled module; this table adds the bridge and the FM-1.
+
+### Rhythm encoders
+
+| Knob | Nothing held (Sample or Note) | Note, one hit held | Gap |
+| --- | --- | --- | --- |
+| 1 · Tune | `AF 80`: Mixer trim for slot 1 while Mixer is open, otherwise consumed. `AF 96` (assigned synth, Sample): Formant control 1 when Formant is active, otherwise dropped | Synth note (primary WTS, slots 3–8): pitch. Native drum: nothing | No base Tune for kit sounds or synths |
+| 2 · Start | `AF 111`: Organ → Rotor; assigned WTS → Scan; Formant → control 2; **16-sound kit → selected sound's sample Start (this slice)**; Mixer open → slot 2 trim. Held track number: engine browse | Native drum: hit velocity, not Start. Synth: note velocity. **Kit hit held in the bridge: Start lock (this slice)** | Native drum Start lock; Rhythm pad-hold on a kit step does not reach the bridge yet |
+| 3 · Length | `AF 82`: Mixer slot 3 trim only | Synth: gate | No base edit |
+| 4 · Slope | `AF 83`: Mixer slot 4 trim only | Synth: gate (same as Length) | No Slope destination |
+| 5 · Distortion | `AF 84`: Mixer slot 5 trim only | Nothing | No destination |
+| 6 · HP Filter | `AF 85`: Mixer slot 6 trim only | Nothing | No destination |
+| 7 · LP Filter | `AF 86`: Mixer slot 7 trim only. `fm1-bridge.js` consumes 80–87 even with Mixer closed | Nothing | Kit cutoff now exists (base and lock) but this knob is not routed to it; needs 86 passed on when Mixer is closed, coordinated with the Mixer owner |
+| 8 · Resonance | `AF 87`: Mixer slot 8 trim only | Nothing | No destination |
+
+Kit layout edit ignores all eight knobs.
+
+### FM-1 encoders (SELECT, K1, K2; [`app.c`](../firmware/app.c) `cb_input`)
+
+| Page | SELECT | K1 | K2 | Gap |
+| --- | --- | --- | --- | --- |
+| Mixer or Settings overlay (any page) | Strip / setting | Strip level | Return level | — |
+| Kit | — | Overdub / Replace | — | K2 and SELECT unused; kit Start/cutoff have no FM-1 readout yet |
+| Drum (native sample) | — | Sample start | Sample length | Base only; no per-hit lock |
+| Drum, waveform editor | Save destination | Trim or loop in | Trim or loop out | — |
+| Roll (WTS or assigned synth) | — | Overdub / Replace | Scan; per-hit Scan lock with a held step | Only Scan locks |
+| Synth | Engine picker | — | Scan | K1 unused |
+| Bass | — | Cutoff | Resonance | — |
+| Organ | — | Registration | Rotor speed | — |
+| FM | — | Ratio | Depth | Feedback and decay not on a knob |
+| Chord | — | Quality | Voicing | Strum and tone not on a knob |
+| FX | — | Chorus mode | Chorus tone (shared insert) | — |
+| Formant | Control 0 | Control 1 | Control 2 | — |
+| Resample overview | — | Region in | Region out | — |
+| Packs, Files, Wave, Slot | List / choice / engine kind | — | — | — |
+
+## First slice: kit Start and cutoff (2026-12-13)
+
+The locks live in the bridge and the kit mixer, not in `grid.c`: the 16-sound kit's steps are bridge data, and the module has no RAM to spare. `02cbgrid.mod` is unchanged.
+
+- **Base sound edit.** With the kit focused and nothing held, Rhythm Start (`AF 111`) changes the sample Start of the last sound struck on a finger pad, so every hit of that sound moves. `editKitSound("cutoff", delta)` does the same for low-pass cutoff (browser panel; no physical knob yet). Values are stored as optional `kit.start` and `kit.cutoff` arrays of 16.
+- **Per-hit locks.** `holdKitHit(step, sound)` holds one hit; the same turn then writes `start` or `cutoff` on that note only. `clearKitLock(id)` removes one lock and the hit inherits the sound again. Only locked values are stored, next to the existing WTS `scan` lock.
+- **Renderer.** A shaped hit is `F0 7D 43 42 58 pack sample velocity start cutoff F7`. Start is 0–127 of the sample length; cutoff 127 is the unfiltered sample, and an unshaped hit still uses the nine-byte packet. Each voice keeps its own one-pole filter, so a locked tail never colours another voice. See [DRUM_ENGINE.md](DRUM_ENGINE.md).
+- **Browser.** The drum kit panel has Start and Cutoff sliders and **Hold this step's hit**.
+- **Proof.** [`tests/parameter-locks.mjs`](../tests/parameter-locks.mjs) runs the real bridge lane through the compiled mixer: a base Start edit changes both kicks identically and leaves the snare's packets alone; two locks on the step-9 kick leave the step-1 kick and the snare sample-identical in both bars; clearing cutoff keeps Start; save, reload and legacy material check out. [`tests/test_drum_engine.py`](../tests/test_drum_engine.py) proves the voice-level isolation in C.
+- **Next.** Route LP Filter (`AF 86`) to cutoff when Mixer is closed. Let a held Rhythm pad select a kit step. Show the target and value on the FM-1 Kit page. Physical sound is **bench**, once the Rhythm renderer adapter exists.
+
 ## Order of work
 
 | Slice | Start here | Proof |
