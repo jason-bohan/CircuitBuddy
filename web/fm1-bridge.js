@@ -294,6 +294,13 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
       if(packed<64)output.send([...header,107,2,packed>>3,packed&7,247]);
       return;
     }
+    if(data.length===3 && data[0]===175 && data[1]>=48 && data[1]<56){
+      const slot=data[1]-48;
+      if(live && mixerOpen && rhythm?.state==="connected" && output.state==="connected" &&
+         kit.binding() && slot>=2 && mixerTypes[slot]===2 && data[2]>0 && data[2]<128)
+        output.send([...header,107,8,slot,data[2],247]);
+      return; // a held-Mixer turn must never fall through to level or an editor
+    }
     if(data.length===3 && data[0]===175){
       const control=data[1],slot=control===96?0:control===111?1:control-80;
       if(slot>=0 && slot<8 && (mixerOpen || (control>=80 && control<=87))){

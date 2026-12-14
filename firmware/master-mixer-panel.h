@@ -33,12 +33,14 @@ static void panel_master_mixer(void){
         lcd_fill(0,0,240,240,C_BLACK);
         panel_last_layout=0x4000;
         panel_header("BUDDY","MIXER",P_MINT,"RHYTHM OUT");
-        panel_title("Master mixer","");
+        panel_title("Master mixer","PAN: WTS 3-8");
         panel_keys(PK("SEL","Slot",P_SKY),PK("K1","Level",P_SKY),PK("K2","Output",P_MINT));
     }
     for(unsigned i=0;i<8;i++){
         unsigned type=cb_rack[3*i],active=i==mixer_selected;
         unsigned stamp=(mixer_ink[i]<<16)|(mixer_fader(i)<<13)|(type<<8)|(active<<7)|mixer_level[i];
+        unsigned pan=mixer_can_pan(i)?mixer_pan[i-2]:255u;
+        stamp|=pan<<24;
         if(!full && previous_strip[i]==stamp)continue;
         previous_strip[i]=stamp;
         uint16_t color=mixer_palette[mixer_ink[i]];
@@ -48,6 +50,14 @@ static void panel_master_mixer(void){
         panel_frame(0,0,109,28,active?color:P_RULE);
         cv_text(4,2,&FONT_T,number,color);
         cv_text(17,2,&FONT_XS,engine[type],type?P_TEXT:P_GRAY);
+        if(pan!=255u){
+            char pan_value[12];
+            if(pan==100)cv_text(104-text_w(&FONT_T,"C"),2,&FONT_T,"C",P_GRAY);
+            else{
+                panel_value(pan_value,pan<100?"L":"R",pan<100?100-pan:pan-100,"");
+                cv_text(104-text_w(&FONT_T,pan_value),2,&FONT_T,pan_value,P_MINT);
+            }
+        }
         if(mixer_fader(i)){
             panel_value(value,"",mixer_level[i],"%");
             cv_rect(6,20,63,3,P_RULE);

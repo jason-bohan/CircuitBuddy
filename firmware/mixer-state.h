@@ -28,6 +28,15 @@ static void mixer_turn(unsigned ch,int delta){
     }
     mixer_level[ch]=next;mixer_dirty=1;
 }
+static unsigned mixer_can_pan(unsigned ch){
+    return ch>=2 && ch<8 && cb_rack[3*ch]==2 && track_kind[ch-2]==2;
+}
+static void mixer_pan_turn(unsigned ch,int delta){
+    if(!mixer_can_pan(ch))return;
+    unsigned next=cb_bound((int)mixer_pan[ch-2]+delta,200);
+    if(next==mixer_pan[ch-2])return;
+    mixer_pan[ch-2]=next;mixer_dirty=1;
+}
 static void mixer_message(const uint8_t *p,unsigned n){
     if(n==5 && p[4]==1)mixer_toggle();
     if(n==5 && p[4]==4)mixer_report_overlay();
@@ -42,6 +51,8 @@ static void mixer_message(const uint8_t *p,unsigned n){
     }
     if(n==7 && p[4]==3 && p[5]<8 && mixer_open==CB_OVERLAY_MIXER)
         mixer_turn(p[5],(int)p[6]-64);
+    if(n==7 && p[4]==8 && p[6]>0 && p[6]<128 && mixer_open==CB_OVERLAY_MIXER)
+        mixer_pan_turn(p[5],(int)p[6]-64);
     if(n==7 && p[4]==2 && p[5]<8 && p[6]<8 && mixer_ink[p[5]]!=p[6]){
         mixer_ink[p[5]]=p[6];mixer_dirty=1;
     }
