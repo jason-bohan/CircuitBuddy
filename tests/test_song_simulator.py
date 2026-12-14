@@ -211,6 +211,82 @@ class SongCardTest(unittest.TestCase):
                 mobile.locator("#seqView").tap()
                 expect(mobile.locator("#fxpad")).to_be_hidden()
 
+    @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"), "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
+    def test_virtual_track_tap_latches_and_hold_restores_without_editing_song(self):
+        from playwright.sync_api import expect, sync_playwright
+        with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:
+            with pw.chromium.launch(channel=os.getenv("CB_BROWSER_CHANNEL") or None,
+                                    executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None,
+                                    args=["--mute-audio"]) as browser:
+                page=browser.new_page(viewport={"width":1400,"height":1200})
+                page.goto(url+"/?pattern=buddy-backbeat")
+                tracks=page.locator("#bank button")
+                track_name=page.locator("#track")
+                step_view=page.locator("#stepPage")
+                snap=lambda: page.evaluate("JSON.parse(localStorage.getItem('circuitbuddy.pattern.v3'))")
+                page.locator("#save").click()
+                before=snap()
+                tracks.nth(1).click()
+                expect(track_name).to_have_text("TRACK 2 / SNARE")
+                expect(page.locator("#drumChoice")).to_be_visible()
+                expect(tracks.nth(1)).to_have_attribute("aria-pressed","true")
+
+                # Separate direct page navigation remains through step 64.
+                paging=page.get_by_role("combobox",name="Demo step page")
+                assert paging.evaluate("(control) => !control.closest('.rhythm-case')")
+                paging.select_option(index=7)
+                expect(page.locator("#viewInfo")).to_contain_text("Steps 57–64")
+                page.locator("#pageSelect").click()
+                expect(page.locator("#viewInfo")).to_contain_text("Steps 1–8")
+                paging.select_option(index=1)
+
+                # Pointer hold restores Sample and the exact step/page.
+                original_step=page.locator("#step").inner_text()
+                tracks.nth(2).hover(); page.mouse.down()
+                expect(track_name).to_have_text("TRACK 3 / HAT",timeout=500)
+                page.wait_for_timeout(650)
+                page.mouse.up()
+                expect(track_name).to_have_text("TRACK 2 / SNARE")
+                expect(page.locator("#drumChoice")).to_be_visible()
+                expect(page.locator("#step")).to_have_text(original_step)
+
+                # Keyboard hold from Note restores Note rather than Sample.
+                page.locator("#seqView").click()
+                expect(step_view).to_have_attribute("aria-pressed","true")
+                tracks.nth(2).focus(); page.keyboard.down("Space")
+                expect(track_name).to_have_text("TRACK 3 / HAT",timeout=500)
+                expect(page.locator("#drumChoice")).to_be_visible()
+                page.wait_for_timeout(650)
+                page.keyboard.up("Space")
+                expect(track_name).to_have_text("TRACK 2 / SNARE")
+                expect(step_view).to_have_attribute("aria-pressed","true")
+                expect(page.locator("#drumChoice")).to_be_hidden()
+                expect(page.locator("#step")).to_have_text(original_step)
+
+                # A cancelled preview doesn't latch even if cancelled before 500 ms.
+                tracks.nth(3).hover(); page.mouse.down()
+                expect(track_name).to_have_text("TRACK 4 / PERC",timeout=500)
+                tracks.nth(3).dispatch_event("pointercancel", {"pointerId": 1})
+                page.mouse.up()
+                expect(track_name).to_have_text("TRACK 2 / SNARE")
+                expect(step_view).to_have_attribute("aria-pressed","true")
+
+                page.locator("#save").click()
+                assert snap()==before, "track controls must not change song or settings"
+
+                # Use existing hardware panel shortcut to reopen Rings, then preview
+                # a drum track while running, leave the synth and transport unchanged.
+                page.keyboard.down("Shift"); tracks.nth(4).click(); page.keyboard.up("Shift")
+                expect(page.locator("#ringsRoll")).to_be_visible()
+                page.locator("#play").click()
+                expect(page.locator("#play")).to_have_attribute("aria-label","Stop")
+                tracks.nth(4).focus(); page.keyboard.down("Enter")
+                expect(page.locator("#drumChoice")).to_be_visible()
+                page.wait_for_timeout(650); page.keyboard.up("Enter")
+                expect(page.locator("#ringsRoll")).to_be_visible()
+                expect(page.locator("#play")).to_have_attribute("aria-label","Stop")
+                page.locator("#play").click()
+
     @unittest.skipUnless(os.getenv("CB_BROWSER_ORGAN_FX_TEST"), "Set CB_BROWSER_ORGAN_FX_TEST to run in Playwright")
     def test_virtual_fm1_fx_follows_organ_without_replacing_track_fx(self):
         from playwright.sync_api import expect, sync_playwright

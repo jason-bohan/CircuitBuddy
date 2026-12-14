@@ -17,7 +17,9 @@ const colours=["#ffa977","#80d3ff","#8ce5a6","#e1b2ff","#ff878c","#f1ce80","#a3b
 const macros=["Tune","Start","Length","Slope","Distortion","HP Filter","LP Filter","Resonance"],defaults=[64,0,127,64,0,0,127,0];
 const stride=64;
 let patternLength=16;
-const storage="circuitbuddy.pattern.v3",rig=new AudioRig(),pad=[],trackKeys=[],dials=[];
+const storage="circuitbuddy.pattern.v3",rig=new AudioRig(),pad=[],trackKeys=[],cancelTrackKeys=[],dials=[];
+const trackHoldMS=500;
+let trackPress=null;
 const query=new URLSearchParams(location.search);
 const cardMode=query.get("card")==="sim" && query.get("pattern")==="buddy-backbeat";
 let cardBusy=false,cardRevision=0;
@@ -390,8 +392,8 @@ function render(){
  trackKeys.forEach((p,i)=>{
    const engine=menus.engines.items[i];
    p.disabled=choosingEngine&&!engine;
-   p.setAttribute("aria-pressed",choosingEngine?i===choices.engines:i===page);
-   p.title=choosingEngine?(engine?engine[0]+(i&&i!==organIndex&&i!==ringsIndex?" · preview":""):"Unassigned"):"Page "+(i+1)+", steps "+(i*8+1)+"–"+(i*8+8);
+   p.setAttribute("aria-pressed",choosingEngine?i===choices.engines:i===tr);
+   p.title=choosingEngine?(engine?engine[0]+(i&&i!==organIndex&&i!==ringsIndex?" · preview":""):"Unassigned"):"Track "+(i+1);
    p.setAttribute("aria-label",p.title);
  });
  dials.forEach(({range,pointer},i)=>{const v=tracks[tr].macro[i];range.value=v;pointer.style.transform="rotate("+(-125+250*v/127)+"deg)";});
@@ -409,6 +411,7 @@ function render(){
  $("seqView").classList.toggle("active",view==="Steps");$("mixerKey").classList.toggle("active",view==="FX");
  $("viewInfo").textContent=view==="FX"?"Demo pack: hold pad 27 for 1/16 Gater. Pad 16 latches for this view only. Other pads are not implemented.":"Tracks "+(Math.floor(tr/4)*4+1)+"–"+(Math.floor(tr/4)*4+4)+" · Steps "+(page*8+1)+"–"+(page*8+8);
  if(view==="FX")paintGridPerformance();
+ demoStepPage.value=page;
  showMenu();sendState();
 }
 function cancelAll(){for(const i of [...gesture.keys()])release(i,true);}
@@ -427,6 +430,34 @@ function release(i,cancel=false){
  else{steps[g.n].on=!steps[g.n].on;if(steps[g.n].on)patternLength=Math.max(patternLength,8*(1+Math.floor((g.n%stride)/8)));dirty();}}render();
 }
 function el(tag,container,cls,label){const e=document.createElement(tag);container.append(e);if(cls)e.className=cls;if(label)e.textContent=label;return e;}
+$("bank").setAttribute("aria-label","Track selectors");
+const demoPageLabel=el("label",document.querySelector(".rhythm-side > .controls"),"","Demo step page ");
+const demoStepPage=el("select",demoPageLabel);
+demoStepPage.setAttribute("aria-label","Demo step page");
+for(let i=0;i<8;i++)demoStepPage.add(new Option((i*8+1)+"–"+(i*8+8),i));
+demoStepPage.onchange=()=>setPage(Number(demoStepPage.value));
+function pressTrack(i,event){
+ if(trackPress)return;
+ if(event.shiftKey||$("shiftKey").getAttribute("aria-pressed")==="true"){
+   if(menus.engines.items[i])trackPress={i,engine:true};
+   return;
+ }
+ trackPress={i,at:performance.now(),prior:{tr,selected,editPage}};
+ leaveGridFX();
+ tr=i;selected=tr*stride+page*8+selected%8;editPage="sample";render();
+}
+function releaseTrack(i,cancelled){
+ if(trackPress?.i!==i)return;
+ const {engine,at,prior}=trackPress;trackPress=null;
+ if(engine){
+   if(cancelled)return;
+   openPage("engines");chooseMenu(i);
+   msg(menus.engines.items[i][0]+(i&&i!==organIndex&&i!==ringsIndex?" · engine preview":" · playable synth"));
+ }else if(cancelled||performance.now()-at>=trackHoldMS){
+   ({tr,selected,editPage}=prior);
+   render();
+ }
+}
 for(let i=0;i<8;i++){
  const label=el("label",$("macros"),"dial"),pointer=el("i",label),range=el("input",label);range.type="range";range.min=0;range.max=127;
  range.setAttribute("aria-label",macros[i]);label.style.gridArea=(i%2===0?2:1)+"/"+(i+2);el("span",label,"",(i+1)+" "+macros[i]);range.oninput=()=>{tracks[tr].macro[i]=Number(range.value);dirty();render();};
@@ -434,13 +465,11 @@ for(let i=0;i<8;i++){
  pointer.onpointermove=e=>{if(drag){tracks[tr].macro[i]=clamp(Math.round(drag.v+drag.y-e.clientY),0,127);dirty();render();}};
  pointer.onpointerup=pointer.onpointercancel=pointer.onlostpointercapture=()=>drag=null;
  dials.push({range,pointer});const button=el("button",$("bank"),"",String(i+1));
- button.onclick=e=>{
-   if(e.shiftKey||$("shiftKey").getAttribute("aria-pressed")==="true"){
-     if(!menus.engines.items[i])return;
-     openPage("engines");chooseMenu(i);
-     msg(menus.engines.items[i][0]+(i&&i!==organIndex&&i!==ringsIndex?" · engine preview":" · playable synth"));
-   }else setPage(i);
- };trackKeys.push(button);
+ button.type="button";trackKeys.push(button);
+ cancelTrackKeys.push(bindHeldButton(button,{
+   press:event=>pressTrack(i,event),
+   release:cancelled=>releaseTrack(i,cancelled)
+ }));
 }
 
 for(let i=0;i<32;i++){
@@ -576,7 +605,7 @@ for(const event of ["keydown","keyup"])window.addEventListener(event,e=>{
  paintShift();
 });
 function cancelPanelButtons(){
- keyboardShifts.clear();cancelShift();cancelMixer();cancelNote();clearGridPerformance();paintShift();
+ keyboardShifts.clear();cancelShift();cancelMixer();cancelNote();for(const cancel of cancelTrackKeys)cancel();clearGridPerformance();paintShift();
 }
 window.addEventListener("blur",cancelPanelButtons);
 window.addEventListener("pagehide",cancelPanelButtons);
