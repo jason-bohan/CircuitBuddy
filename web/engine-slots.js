@@ -321,7 +321,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     // Damaged browser storage must not block the project: keep a copy, start empty, and let the SD archive restore over it.
     if(raw)try{saved=validateSlots(JSON.parse(raw));}
     catch(e){storage.setItem(next+".damaged",raw);report("Saved engine slots for this project are damaged ("+e.message+"). Restore its SD archive to recover them.");}
-    leave();for(const s of slots)if(s)s.take.silence();
+    dropUndo();leave();for(const s of slots)if(s)s.take.silence();
     key=next;slots=[];primaryPatch=initialWTS();kitBars=0;rackFocus=-1;wtsBars=1;
     if(!key){publishRack();return;}
     const primaryDraft=storage.getItem("CircuitBuddy.Jacquard."+b.pack+"."+b.project);
@@ -382,6 +382,31 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     if(editView)showRoll(s.take);
     report("Engine "+(selected+1)+" · "+s.take.state+" · "+s.take.mode+(s.take.state==="record"?(s.take.fixedLoop?" · fixed loop":" · growing take"):""));
   }
+  /* Undo the selected synth lane's last Overdub/Replace pass (ROADMAP slice 1). Stopped, it lands
+   * at once; playing, at the next bar line, so the drums and the other lanes never skip. The FM-1
+   * band (SysEx 108) holds "Undo at next bar" in amber, then shows the result for 1.5 s. */
+  let undoing=null;
+  function undoTake(){
+    const index=selected,s=slots[index],name="Engine "+(index+1);
+    if(!s || s.type===drum || index<2)return false;
+    if(s.take.state!=="idle"){record(1);return false;}   // armed or recording: a hold finishes the pass like a tap
+    const tell=(kind,text)=>{fm.send(bandMessage(kind,text));report(text);};
+    const result=s.take.requestUndo(applied=>{
+      if(undoing===s)undoing=null;
+      if(closed || slots[index]!==s)return;
+      if(applied){save();if(editView && selected===index)showRoll(s.take);}
+      tell(1,applied?"Undid last take - "+name:"Undo skipped - "+name+" changed");
+    });
+    if(result==="queued"){undoing=s;tell(0,"Undo at next bar - "+name);}
+    else if(!result)tell(1,"Nothing to undo - "+name);
+    return result;
+  }
+  // A queued undo dies with its lane (project change, reassignment, bridge stop). Give the band back.
+  function dropUndo(){
+    if(!undoing)return;
+    undoing=null;
+    try{fm.send(bandMessage(0,launcher?.pending?launcher.status():""));}catch{}   // the port may already be gone
+  }
   function assign(type){
     const old=slots[selected];
     if(type===formant && (!hosted?.available() || slots.some((s,i)=>i!==selected && s?.type===formant))){
@@ -389,7 +414,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     }
     if(!old || old.type!==type){
       hosted?.leave();releaseLive();
-      if(old){old.take.finish();old.take.silence();}
+      if(old){if(undoing===old)dropUndo();old.take.finish();old.take.silence();}
       const slot=make(selected,type,old?.take.phrase);
       if(old)slot.take.origin=old.take.origin;
       slots[selected]=slot;configure(selected,slot);save();
@@ -452,6 +477,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       const patch=Array.from(d.slice(6,10));if(validChordPatch(patch)){s.patch=patch;save();}return true;
     }
     if(d[0]===158||d[0]===142){if(s && s.type!==drum){if(d[0]===158 && d[2])inputTrigger();s.take.key(d[1],d[0]===158?d[2]:0);if(editView)showRoll(s.take);}return true;}
+    if(d[0]===175 && d[1]===117 && d[2]===6){undoTake();return true;}   // FM-1: hold REC (docs/FM1_PANEL_CONTROLS.md#undo-the-last-take)
     if(d[0]===175 && d[1]===117 && d[2]>=1 && d[2]<=15 && d[2]%10>=1 && d[2]%10<=5){record(d[2]%10);return true;}
     return false;
   }
@@ -648,7 +674,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     launcher=new SectionLauncher({sections:names,initial,tracks,onEvent:e=>{onEvent(e);if(e.kind==="cued")report(launcher.status());cueBand(e);}});
     return launcher;
   }
-  return {sections,receiveFM,receiveCR,project,snapshot,settled,inputTrigger,primaryBars,kitState,setKit,finger,strikeSound,toggleKitStep,
+  return {sections,receiveFM,receiveCR,project,snapshot,settled,inputTrigger,undo:undoTake,primaryBars,kitState,setKit,finger,strikeSound,toggleKitStep,
     holdKitHit,releaseKitHit,selectKitSound,editKitSound,clearKitLock,kitFocused:()=>rackFocus===0 && !!slots[0]?.kit,mode(value){if(selected<2)return false;record(value==="replace"?5:4);return true;},restore(saved){
     project();if(!key)return;
     validateSlots(saved);
@@ -656,11 +682,11 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     fm.send([...header,80,b.pack,b.project,1,247]);
     primaryPatch=saved[1]?.patch.slice()||initialWTS();
     fm.send([...header,81,1,...primaryPatch,247]);
-    leave();for(const s of slots)if(s)s.take.silence();
+    dropUndo();leave();for(const s of slots)if(s)s.take.silence();
     slots=saved.map((s,i)=>s && i!==1?make(i,s.type,s.phrase,s.patch,s.clip,s.samples,s.kit):null);
     for(let i=2;i<8;i++)configure(i,slots[i]);save();
   },stop(){
     // A pending cue's amber band (108 kind 0) stays until replaced; nothing will replace it after Stop, so clear it.
-    if(launcher?.pending)try{fm.send(bandMessage(0,""));}catch{}   // the port may already be gone
-    closed=true;leave();for(const s of slots)if(s)s.take.silence();save();}};
+    if(launcher?.pending || undoing)try{fm.send(bandMessage(0,""));}catch{}   // the port may already be gone
+    undoing=null;closed=true;leave();for(const s of slots)if(s)s.take.silence();save();}};
 }
