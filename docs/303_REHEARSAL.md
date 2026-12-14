@@ -10,9 +10,14 @@ and the [upstream 303 guide](https://github.com/llcoolkm/arrhythmia/blob/9f4a5e2
 
 - **Project bytes.** Independent synthetic native Track 8 copies were written
   and reopened with the pinned SDK parser. A velocity of 100 is on the accent
-  side of the threshold; 99 is not. At 1/16, gate 6 ends at the next step,
-  while gate 7 overlaps by one pulse. The other step stays unchanged. This
-  proves the stored values, not a physical SAVE or the front-panel gesture.
+  side of the threshold; 99 is not. Across the eight native rates, the
+  smallest sliding gate is **9, 8, 8, 7, 7, 7, 7, 7** for **2, 3, 4, 6,
+  8, 12, 16, 24** pulses per step. Gate 6 always ends at the next onset;
+  one below the sliding threshold also ends there. At 1/16, the boundary
+  is therefore gate 6 versus 7. The neighboring note and the rest of the
+  image stay unchanged. This tests stored values and the
+  [documented overlap rule](https://github.com/llcoolkm/arrhythmia/blob/9f4a5e2dc9cecdfb4a3be2c62d5dc48e77632d30/docs/user/engines-dev.md#step-tools-at-format-minor-2),
+  not a physical SAVE, the front-panel gesture, or live event delivery.
 - **Actual engine audio.** The released `303.dse` 1.0.0 passed the static
   loader check for 7474. We ran that binary in the DSP56300 interpreter using
   Classic Acid. Identically timed velocity 96 and 127 notes measured
@@ -24,7 +29,8 @@ and the [upstream 303 guide](https://github.com/llcoolkm/arrhythmia/blob/9f4a5e2
   sends KILL then ONSET to reuse the lane, without the old RELEASE. With
   slide time turned up, the separate-gate fixture went **55 → 110 Hz**
   immediately; the slide rose **55 → 77 → 97 → 107 Hz** across the
-  measured windows. A same-pitch tie is not a pitch glide. This isolates two
+  measured windows. A same-pitch tie is not a pitch glide: MIDI may
+  retrigger even when the native engine keeps the voice held. This isolates two
   documented event sequences; it does not prove the physical Rhythm emits
   them from the saved pattern. All four WAVs matched byte-for-byte across
   two renders.
@@ -56,8 +62,10 @@ uses a new output folder and needs no MIDI ports, Rhythm card, or FM-1.
 
 On a **disposable pack already set up for 303**, audition the same ordinary
 and accented notes at the same velocity settings as above. With FX sends
-down, compare a two-pitch phrase at gate 6 and gate 7 so delay cannot mimic
-a repeat. Save that test copy, reopen it, verify the step values and listen
+down, compare a two-pitch phrase at gate 6 and gate 7 at 1/16 so delay cannot
+mimic a repeat. At the fastest rate (two pulses per step), compare gate 8
+with gate 9: only gate 9 should slide. Save and reopen the test copy,
+verify the step values, and listen
 again. Then repeat with drums. That verifies the physical step tools,
 project recall and combined audio route; the current software evidence
 does not.
