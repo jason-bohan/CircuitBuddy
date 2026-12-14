@@ -73,6 +73,112 @@ class SongCardTest(unittest.TestCase):
                 self.assertEqual(call(url), dict(pattern=edit, revision=2, recovered=False))
 
     @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"), "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
+    def test_buddy_mixer_knobs_target_sample_lanes_and_keep_gestures_separate(self):
+        from playwright.sync_api import expect, sync_playwright
+        with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:
+            with pw.chromium.launch(channel=os.getenv("CB_BROWSER_CHANNEL") or None,
+                                    executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None,
+                                    args=["--mute-audio"]) as browser:
+                page = browser.new_page(viewport={"width": 1400, "height": 1200}, has_touch=True)
+                errors = []
+                page.on("pageerror", lambda error: errors.append(str(error)))
+                page.goto(url + "/?engine=organ")
+                page.locator("#bank button").nth(4).click()
+                knobs = page.locator("#macros .dial:not(.global-knob)")
+                knob = knobs.nth(1).locator("i")
+                ranges = knobs.locator("input")
+                original_macros = ranges.evaluate_all("(inputs) => inputs.map(input => input.value)")
+                mixer, dialog = page.locator("#mixerKey"), page.locator("#panelMixer")
+                mixer.click()
+                expect(dialog).to_be_visible()
+                expect(ranges.nth(1)).to_have_attribute("aria-label", "Track 2 level")
+                expect(dialog).to_contain_text("Session only")
+                ranges.nth(1).focus()
+                page.keyboard.press("ArrowDown")
+                expect(ranges.nth(1)).to_have_value("99")
+                expect(ranges.nth(4)).to_have_value("100")
+
+                knob.scroll_into_view_if_needed()
+                box = knob.bounding_box()
+                x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+                page.keyboard.down("Shift")
+                expect(ranges.nth(1)).to_have_attribute("aria-valuetext", "Center")
+                page.mouse.move(x, y)
+                page.mouse.down()
+                page.mouse.move(x, y - 10)
+                page.keyboard.up("Shift")
+                expect(ranges.nth(1)).to_have_attribute("aria-label", "Track 2 pan")
+                page.mouse.move(x, y - 18)
+                expect(ranges.nth(1)).to_have_attribute("aria-valuetext", "Right 18")
+                page.mouse.up()
+                expect(ranges.nth(1)).to_have_value("99")
+                expect(ranges.nth(1)).to_have_attribute("aria-label", "Track 2 level")
+
+                # Two actual contacts: hold the Rhythm Shift key with one finger,
+                # turn knob 2 with the other, then cancel both via Chromium.
+                cdp = page.context.new_cdp_session(page)
+                shift = page.locator("#shiftKey")
+                shift_box = shift.bounding_box()
+                modifier = {"x": shift_box["x"] + shift_box["width"] / 2,
+                            "y": shift_box["y"] + shift_box["height"] / 2, "id": 1}
+                turning = {"x": x, "y": y, "id": 2}
+                cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [modifier]})
+                expect(shift).to_have_attribute("aria-pressed", "true")
+                cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [modifier, turning]})
+                cdp.send("Input.dispatchTouchEvent", {"type": "touchMove",
+                         "touchPoints": [modifier, {**turning, "y": y - 20}]})
+                expect(ranges.nth(1)).to_have_attribute("aria-valuetext", "Right 38")
+                cdp.send("Input.dispatchTouchEvent", {"type": "touchCancel", "touchPoints": []})
+                expect(shift).to_have_attribute("aria-pressed", "false")
+                expect(ranges.nth(1)).to_have_value("99")
+                page.keyboard.down("Shift")
+                expect(ranges.nth(4)).to_have_attribute("aria-valuetext", "Center")
+                mixer.click()
+                page.keyboard.up("Shift")
+                expect(dialog).to_be_hidden()
+                expect(page.locator("#fxpad")).to_be_visible()
+                self.assertEqual(ranges.evaluate_all("(inputs) => inputs.map(input => input.value)"),
+                                 original_macros)
+
+                page.locator("#save").click()
+                state = page.evaluate("JSON.parse(localStorage.getItem('circuitbuddy.pattern.v3'))")
+                self.assertEqual(state["version"], 3)
+                self.assertNotIn("mix", state)
+                self.assertNotIn("volume", state["tracks"][1])
+                self.assertNotIn("pan", state["tracks"][1])
+                page.locator("#load").click()
+                mixer.click()
+                expect(ranges.nth(1)).to_have_value("100")
+                page.keyboard.down("Shift")
+                expect(ranges.nth(1)).to_have_attribute("aria-valuetext", "Center")
+                page.keyboard.up("Shift")
+                page.locator("#sampleKey").click()
+                expect(dialog).to_be_hidden()
+                self.assertEqual(ranges.evaluate_all("(inputs) => inputs.map(input => input.value)"),
+                                 original_macros)
+
+                # Wrap (don't replace) AudioRig's playback to distinguish sound index from lane.
+                page.evaluate("""async () => {
+                    const {AudioRig} = await import('/audio.js');
+                    const realDrum = AudioRig.prototype.drum;
+                    window.drumRoutes = [];
+                    AudioRig.prototype.drum = function (...args) {
+                        drumRoutes.push([args[0], args[4]]);
+                        return realDrum.apply(this, args);
+                    };
+                }""")
+                page.locator("#drumSound").select_option("0")
+                page.wait_for_function("drumRoutes.some(([sound, lane]) => sound === 0 && lane === 4)")
+                page.evaluate("drumRoutes.length = 0")
+                page.locator("#grid .pad").first.click()
+                page.wait_for_function("drumRoutes.some(([sound, lane]) => sound === 0 && lane === 4)")
+                page.evaluate("drumRoutes.length = 0")
+                page.locator("#play").click()
+                page.wait_for_function("drumRoutes.some(([sound, lane]) => sound === 0 && lane === 4)")
+                page.locator("#play").click()
+                self.assertEqual(errors, [])
+
+    @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"), "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
     def test_virtual_rhythm_buttons_hold_and_release_without_inventing_buddy_arp(self):
         from playwright.sync_api import expect, sync_playwright
         with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:
