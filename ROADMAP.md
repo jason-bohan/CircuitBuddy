@@ -26,6 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
+| Interrupted Buddy Backbeat archive save | 🚧 Codex (2026-12-14 11:01). codex/interrupted-song-save. web/jacquard-live.js archive selection, web/rhythm-samples.html recovery feedback if needed, tests/wts-archive.mjs and docs/BENCH_ONE_CARD_SAVE.md. Separate from the Bass patch claim. |
 | Full-song reload rehearsal: Buddy Backbeat | ✅ Codex (2026-12-14). [Fresh-session archive test](tests/wts-archive.mjs) restores the kit reassignment and Organ chord, gates, patch and timed Rotor sweep. Two loops of drum and synth messages match before and after loading from a simulated card with empty browser storage. Full software suite passed. Physical two-device restart remains [bench](docs/BENCH_ONE_CARD_SAVE.md). |
 | Undo the last Organ overdub in the emulator | ✅ Codex (2026-12-14). [Open the playable demo](http://127.0.0.1:8724/?engine=organ&pattern=buddy-backbeat&take=rotor). Stop and undo one Organ recording pass, including its gates and Rotor moves. Native and bridge suites passed. A muted browser rehearsal restored the full original Buddy Backbeat after Save and Reload. |
 | FM-1 Tape FX panel preview | ✅ Pacdot (2026-12-13). [240 × 240 screen study](design/tape-panel/) retains the cassette lift and hinged holder, shows one parameter at a time, and respects reduced motion. Visual simulator only; no firmware or hardware changes. |
