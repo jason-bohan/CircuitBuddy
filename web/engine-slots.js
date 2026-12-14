@@ -633,7 +633,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     return launcher;
   }
   return {sections,receiveFM,receiveCR,project,snapshot,settled,inputTrigger,primaryBars,kitState,setKit,finger,strikeSound,toggleKitStep,
-    holdKitHit,releaseKitHit,selectKitSound,editKitSound,clearKitLock,mode(value){if(selected<2)return false;record(value==="replace"?5:4);return true;},restore(saved){
+    holdKitHit,releaseKitHit,selectKitSound,editKitSound,clearKitLock,kitFocused:()=>rackFocus===0 && !!slots[0]?.kit,mode(value){if(selected<2)return false;record(value==="replace"?5:4);return true;},restore(saved){
     project();if(!key)return;
     validateSlots(saved);
     const b=kit.binding();
