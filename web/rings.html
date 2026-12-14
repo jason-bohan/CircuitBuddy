@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rings · CircuitBuddy</title>
+<link rel="stylesheet" href="./rings.css">
+</head>
+<body>
+<main>
+  <header class="shell-head"><a href="./index.html">← CircuitBuddy lab</a><span>Instrument emulator</span></header>
+  <section class="instrument" aria-labelledby="title">
+    <header class="instrument-head"><div><p>Plucked resonator</p><h1 id="title">Rings</h1></div><div class="patch"><span>Sound 09</span><strong>Str pluck</strong></div></header>
+    <div class="screen"><div class="readout"><span>Rings output</span><output id="pitches" aria-label="Held notes">—</output></div><canvas id="scope" aria-label="Rings audio waveform"></canvas></div>
+    <div class="controls"><div class="octave"><button id="lower" aria-label="Lower keyboard octave">−</button><output id="octave"></output><button id="higher" aria-label="Raise keyboard octave">+</button></div><label>Rings level <input id="level" type="range" min="0" max="100" value="75"></label></div>
+    <div id="keys" aria-label="Rings keyboard"></div>
+    <div class="help"><span>Play the keys with A–K. Use W, E, T, Y and U for sharps.</span><button id="midi">Connect MIDI keys</button><select id="inputs" aria-label="MIDI keyboard" hidden></select></div>
+  </section>
+  <section class="beat" aria-labelledby="beat-title">
+    <header><div><p>Drum loop</p><h2 id="beat-title">Buddy Backbeat</h2></div><span>100 BPM</span></header>
+    <div class="sequence" id="sequence" aria-label="16-step drum pattern"></div>
+    <div class="transport"><button id="play" aria-pressed="false">▶ Play Backbeat</button><button id="stop">■ Stop all</button><output id="status" role="status">Ready to play</output></div>
+  </section>
+</main>
+<script type="module" src="./rings-panel.js"></script>
+</body></html>

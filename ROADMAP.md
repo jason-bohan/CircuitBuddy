@@ -26,9 +26,9 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
-| Playable Rings over Buddy Backbeat | 🚧 Codex (2026-12-14 11:54), codex/playable-rings. web/rings.html, web/rings-panel.js, web/rings.css, link in web/index.html, optional UI smoke test. Separate page sharing AudioRig; avoids Pacdot’s lab.js claim. |
-| Rings sampled instrument and source renders | 🚧 Codex local audio agents (2026-12-14 11:54), codex/playable-rings. web/rings-voice.js, tests/rings-voice.mjs, web/rings-audio/, tools/render_rings_keys.py, docs/RINGS_REHEARSAL.md. |
-| Backup check for 16-sound Buddy kits (slice 5) | 🚧 OpenCode (2026-12-14 11:54), codex/playable-rings. tools/backup_check.py and tests/test_backup_check.py only. Keep assigned native pack slots visible as unverified. |
+| Playable Rings over Buddy Backbeat | ✅ Codex (2026-12-14). [Play Rings](http://127.0.0.1:8734/rings.html) with touch, typing keys or a selected MIDI input over the 100 BPM drum loop. Edge passed the audio, release, stop and interrupted startup checks. |
+| Rings sampled instrument and source renders | ✅ Codex local audio agents (2026-12-14). [Source renders](docs/RINGS_REHEARSAL.md) for the four-voice browser instrument reproduce byte-for-byte from the shipped Str pluck engine. Seven roots cover C3–C6. Offline audio tests verified independent tails and silence after Stop. |
+| Backup check for 16-sound Buddy kits (slice 5) | ✅ OpenCode (2026-12-14). The read-only report lists assigned kit samples even when absent from the finger pads. Tests cover unassigned sounds, slot zero and shared references. |
 | iPhone display timing (slice 9) | ✅ Codex local display agent (2026-12-14). Opt-in CoreMIDI receipt, main-thread decode and first completed draw timings for page, Scan, kit pads and Song transport. Host checks cover superseded and duplicate updates. [Xcode and physical latency checks](docs/DISPLAY_FEEDBACK.md) remain bench. |
 | Rings candidate offline rehearsal | ✅ Codex local audio agent (2026-12-14). [Real DSP render and owner checks](docs/RINGS_REHEARSAL.md). The shipped Rings 1.2.2 passed the SDK's build 7474 check. Both pluck tails survived after release and the second run produced identical audio. Physical routing and recall remain bench. |
 | Buddy Save in the first-song walkthrough | ✅ OpenCode (2026-12-14). [Save the song](docs/FIRST_SONG.md#10--save-the-song) covers the physical Save gesture, archive confirmation, native edits, earlier modules and restart. |

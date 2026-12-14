@@ -1,5 +1,12 @@
 # Rings, two plucks on track 8
 
+In the browser emulator, choose **Play Rings over Buddy Backbeat** from the
+Pattern lab. Start **Play Backbeat**, tap **A** and then **T** at the default
+octave, and listen for C4 ringing under F♯4. You can play four voices from
+the screen, computer keyboard, or a MIDI input selected with **Connect MIDI keys**.
+The page uses the Str pluck recordings described below and the lab's drum
+voices. Drum-grid edits last for this session. **Stop all** silences both.
+
 Both notes continued to ring after release in the offline DSP render. The shipped Rings 1.2.2 engine (15,347 bytes, SHA-256 `c264bad645c457ae8cf3e4670eca3063ab2044e61c72d1070f064b9506ef1849`) passed the SDK's static check for Arrhythmia build 7474. A repeat render produced a byte-identical pair WAV.
 
 | Take | C4 level in the tail window | F♯4 level in the same window |
@@ -24,6 +31,18 @@ python -I -B tools/rehearse_rings.py --sdk /path/to/sdk --harness /path/to/dsp-h
 Play `pair.wav`, then `low.wav` and `high.wav` for comparison. All three use sound 9 **Str pluck**, damping 104, release 108 and velocity 100. The low C (MIDI 60) starts at 0 ms, the F♯ (66) at 128 ms. Each key lifts after 64 ms. The second note uses a separate voice lane. The solo takes keep the corresponding lane and timing.
 
 The runner compares each pitch in the pair with both solo takes from 229 to 357 ms, after both keys have lifted. Each pitch must reach −65 dBFS, fall within 6 dB of its own solo and exceed the same pitch in the other solo by at least 12 dB. The output directory includes the three WAVs, the precise levels in `result.json`, and the SDK stimulus and trace for each take.
+
+## Browser instrument samples
+
+The browser plays seven samples rendered from the same Rings engine and Str pluck settings. The roots are MIDI 48, 54, 60, 66, 72, 78 and 84 (C3 through C6). Each recording starts at the note-on and captures 2.13 seconds of a held string at velocity 100. A 120 ms taper brings the final sample to zero. All keys retain the engine's gain and tuning. [Sample WAVs](../web/rings-audio/)
+
+To reproduce the seven files in a fresh directory, use the same SDK checkout and harness as above.
+
+```sh
+python -I -B tools/render_rings_keys.py --sdk /path/to/sdk --harness /path/to/dsp-harness --out build/rings-keys
+```
+
+Each WAV contains 102,400 frames of 16-bit mono PCM at 48,047 Hz, the nearest integer to the engine's nominal rate. Two independent renders produced identical files. The waveform starts and ends at zero for every root. A spectrum of the 0.10–0.75 s segment placed the fundamentals within 15 cents of their MIDI pitches.
 
 ## On the Rhythm
 
