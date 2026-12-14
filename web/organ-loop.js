@@ -69,10 +69,12 @@ export class OrganLoop {
     if(!Object.keys(this.rotor).length)this.rotor[0]=initial;
     this.rotor[tick%this.length]=value;
   }
+  get canMoveRotorPoints(){return !this.#beforePass;}
   moveRotorPoint(from,to){
+    if(!this.canMoveRotorPoints)return false;
     const valid=step=>Number.isInteger(step)&&step>=0&&step<this.length;
     if(!valid(from)||!valid(to)||!Object.hasOwn(this.rotor,from)||Object.hasOwn(this.rotor,to))return false;
-    this.#beforePass=this.#undo=undefined; // A deliberate roll edit survives the next Undo.
+    this.#undo=undefined; // A deliberate stopped edit is not part of a recorded pass.
     this.rotor[to]=this.rotor[from];
     delete this.rotor[from];
     return true;
