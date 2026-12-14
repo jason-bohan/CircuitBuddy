@@ -98,6 +98,30 @@ const {engineSlots,validateSlots}=await import("../web/engine-slots.js");
   assert.deepEqual(playback(m=>rack.receiveCR(m),sent),before);
   rack.stop();
 
+  // Addressed native FX belongs to its source project and lane, even if the
+  // other WTS lane became selected while an edit was in flight.
+  const sibling=slot+1;
+  rack=connect();rack.project();
+  rack.receiveCR([175,119,8+sibling]);rack.receiveFM([...header,66,sibling,2,247]);
+  const selectedB=rack.snapshot(),beforeEdit=sent.length;
+  const edit=(pack,project,lane,cc,value)=>[...header,82,pack,project,lane,cc,value,247];
+  assert.equal(rack.receiveFM(edit(7,5,slot,93,3)),true);
+  assert.equal(rack.receiveFM(edit(7,5,slot,74,40)),true);
+  assert.equal(rack.receiveFM(edit(7,5,slot,93,4)),true);
+  assert.equal(rack.receiveFM(edit(7,4,slot,74,127)),true);
+  assert.equal(rack.receiveFM(edit(7,5,1,93,1)),true);
+  const withFX=rack.snapshot();
+  assert.deepEqual(withFX[slot].patch,[17,3,40]);
+  assert.deepEqual(withFX[slot].phrase,selectedB[slot].phrase);
+  assert.deepEqual(withFX[sibling],selectedB[sibling]);
+  assert.deepEqual(withFX[1],selectedB[1]);
+  assert.equal(sent.length,beforeEdit,"do not echo edits or affect the other lane");
+  rack.stop();
+  sent.length=0;rack=connect();rack.project();
+  assert.deepEqual(rack.snapshot(),withFX);
+  assert.ok(sent.some(m=>m.join()===[...header,81,slot,17,3,40,247].join()));
+  rack.stop();
+
   // Damaged browser storage: report it, keep the damaged copy, and leave the rack usable.
   for(const damaged of ["{not json",JSON.stringify([null,null,null,{type:2,patch:[17,2,90],phrase:{...expectedPhrase,bars:0}}])]){
     saved.set("CircuitBuddy.Slots.7.5",damaged);sent.length=0;reports.length=0;

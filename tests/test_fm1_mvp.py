@@ -53,7 +53,7 @@ class NativePerformance(unittest.TestCase):
                    sysex(57,4,0,2,0,0,9,0,0,1,*([0]*32)),
                    sysex(64,1,0,1,127,0,0,0,60,0,36,1,64,0,18,1,62,24,12,1,57,36,24,1,60,48,48,1,63,48,18,1,64,72,12,1),
                    "wait 50","shot roll.png",sysex(65,4,3),"tap REC","key 7 down","wait 220","key 7 up","wait 120","key 13 down","key 17 down","wait 270",
-                   "shot resample.png","key 13 up","key 17 up","tap REC","tap FX","spin K1 2","wait 50","shot chorus.png"]
+                   "shot resample.png","key 13 up","key 17 up","tap REC",sysex(65,1,2),"tap FX","spin K1 2","wait 50","shot chorus.png"]
         cases=[("kit","01-kit"),("trim","02-trim"),("loop","03-loop"),("save","04-save"),("files","05-files"),
                ("engines","09-engines"),("bass","07-bass"),("wts","06-wts"),("roll","08-roll"),
                ("resample","10-resample"),("chorus","11-chorus")]
@@ -152,6 +152,55 @@ class NativePerformance(unittest.TestCase):
             original=render(channel,False);locked=render(channel,True)
             self.assertNotEqual(locked[0],original[0])
             self.assertEqual(locked[1:],original[1:])
+
+    def test_assigned_wts_track_fx_keeps_keys_and_only_changes_its_lane(self):
+        def sysex(*body):
+            return "sysex "+bytes([240,125,67,66,*body,247]).hex(" ")
+
+        def render(a, b, edit, native_keys=False):
+            script=["wait 100","master 1300",sysex(80,7,5,0),sysex(74,2,2),sysex(74,3,2),
+                    sysex(81,2,28,0,70),sysex(81,3,64,0,70),sysex(65,2,2)]
+            if a:script.append("midi USB 92 3C 50")
+            if b:script.append("midi USB 93 48 50")
+            script.append("wait 60")
+            if native_keys:
+                script+=["key 7 down","wait 30","expect_out USB 9E 3C 64","out"]
+            script+=["tap FX","wait 30","expect cb_page 0","expect cb_track_fx 2"]
+            if edit:
+                script+=["spin K1 1","wait 30","expect cb_chorus 1",
+                         "expect_sysex F0 7D 43 42 52 07 05 02 5D 01 F7",
+                         "expect_no_out USB BE 5D 01"]
+            else:script+=["spin K1 -1","wait 30"]
+            script+=["wav mix.wav","wait 100","wavstop","tap FX","wait 20",
+                     "expect cb_page 0","expect cb_track_fx 0"]
+            if native_keys:
+                script+=["expect_no_out USB 8E 3C 00","expect_no_out USB 9E 3C 64","out",
+                         "key 7 up","wait 30","expect_out USB 8E 3C 00"]
+                # A non-WTS selection opens an inert unavailable overlay, not the shared chorus.
+                script+=["out",sysex(74,3,4),sysex(65,3,4),"tap FX","wait 25",
+                         "expect cb_page 13","expect cb_track_fx 1","spin K1 1","tap SEL",
+                         "expect_no_out USB BE 5D 02","expect cb_chorus 1","tap SEQ","expect cb_track_fx 0",
+                         "expect cb_page 13",sysex(65,1,2),"key 7 down","wait 25",
+                         "expect_out USB 9E 3C 64","out","tap FX","expect cb_page 1",
+                         "expect_no_out USB 8E 3C 00","spin K1 1","expect_out USB BE 5D 02",
+                         "key 7 up","wait 25","expect_out USB 8E 3C 00"]
+            with tempfile.TemporaryDirectory() as folder:
+                path=Path(folder)/"fx.txt";path.write_text("\n".join(script)+"\n")
+                subprocess.run([str(HOST),str(path),folder],cwd=folder,check=True)
+                with wave.open(str(Path(folder)/"mix.wav"),"rb") as wav:
+                    self.assertEqual(wav.getnchannels(),2)
+                    pcm=array.array({2:"h",4:"i"}[wav.getsampwidth()])
+                    pcm.frombytes(wav.readframes(wav.getnframes()))
+                    return pcm
+
+        control=render(True,True,False)
+        changed=render(True,True,True)
+        b=render(False,True,False)
+        self.assertEqual(b,render(False,True,True),"changing A must not process playing lane B")
+        self.assertTrue(any(b))
+        self.assertNotEqual(control,changed)
+        self.assertGreater(max(abs(changed[i]-changed[i+1]) for i in range(0,len(changed),2)),10)
+        self.assertTrue(any(render(False,False,True,native_keys=True)))
 
     def test_wts_patch_isolation_in_recorded_audio(self):
         def sysex(*body):return "sysex "+bytes([240,125,67,66,*body,247]).hex(" ")

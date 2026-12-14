@@ -9,11 +9,15 @@
  * Under it, the three modes as chips in the panel system's style; tone is K2.
  *
  * Included by app.c after the panel helpers (panel_header .. panel_keys). */
-static void panel_chorus(void){
+static void panel_chorus(unsigned track){
     static const float rate[4]={0,.5f,.83f,8.f},depth[4]={0,26,18,8},span[4]={3,3,3,1};   /* Hz, px, s */
     unsigned mode=cb_chorus<4?cb_chorus:0;
     char value[12];
-    panel_header("INSERT","CHORUS",P_LILAC,"FM-1 OUT");panel_title("Juno chorus",mode?"STEREO":"BYPASS");
+    if(track){
+        char slot[12];panel_value(slot,"TRACK ",track,"");
+        panel_header("TRACK FX","CHORUS",P_LILAC,slot);
+    }else panel_header("INSERT","CHORUS",P_LILAC,"FM-1 OUT");
+    panel_title("Juno chorus",mode?"STEREO":"BYPASS");
     panel_stage(102);
     cv_rect(8,36,208,1,P_GRID);
     for(int x=0;x<208;x++){
@@ -33,5 +37,11 @@ static void panel_chorus(void){
     cv_blit(8,50);
     panel_control(0,"K1 Mode",panel_modes[mode],mode*127/3,P_LILAC);
     cb_number(cb_tone,value);panel_control(1,"K2 Tone",value,cb_tone,P_LILAC);
-    panel_keys(PK("HOME","WTS",0),PK("SEL","Next mode",P_LILAC),PN);
+    panel_keys(track?PK("FX","Back",0):PK("HOME","WTS",0),PK("SEL","Next mode",P_LILAC),PN);
+}
+static void panel_track_fx_unavailable(void){
+    panel_header("TRACK FX","UNAVAILABLE",P_LILAC,"");
+    panel_title("No insert","THIS TRACK");
+    panel_control(0,"Available on","Assigned WTS",-1,P_GRAY);
+    panel_keys(PK("FX","Back",0),PN,PN);
 }
