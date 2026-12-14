@@ -37,7 +37,12 @@
 .rhythm-case .pad {aspect-ratio:1;border-radius:2px;border:1px solid color-mix(in srgb,var(--ink),#404448 60%);background:color-mix(in srgb,var(--ink),#202428 75%);box-shadow:inset 0 0 3px #353832}
 .rhythm-case .pad.on {background:radial-gradient(circle,#f7ffff 4%,var(--ink) 67%,color-mix(in srgb,var(--ink),#303c43 42%) 100%)}
 .rhythm-case .pad.head {box-shadow:inset 0 -4px #fff}
-.rhythm-case #fxpad:not([hidden]) {display:grid;grid-template-columns:repeat(4,1fr);gap:.85cqw;height:100%}
+.rhythm-case #fxpad:not([hidden]) {display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:.85cqw}
+.rhythm-case #fxpad .pad {--ink:#8b8d85}
+.rhythm-case #fxpad .latch-pad {--ink:#f6f6ee}
+.rhythm-case #fxpad .gater-pad {--ink:#e5c483}
+.rhythm-case #fxpad .pad[aria-pressed=true] {background:color-mix(in srgb,var(--ink),#202428 18%);color:#171815}
+.rhythm-case #fxpad .pad:focus-visible {outline:2px solid white;outline-offset:1px}
 .rhythm-case #play {font-size:2.6cqw;color:#82e5a8}
 .rec-dot {color:#fb8299;font-size:2.6cqw}
 .pad-legends {margin:.55cqw 10% 0;display:grid;grid-template-columns:repeat(8,1fr);text-align:center;font:600 clamp(5px,1.22cqw,10px) Arial,sans-serif}

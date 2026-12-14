@@ -1,4 +1,5 @@
 import {bindHeldButton} from "./rhythm-gestures.js";
+import {GATER_PAD,GridPerformance,LATCH_PAD} from "./rhythm-grid-performance.js";
 import {defaultScan} from "./jacquard.js";
 import {defaultOrgan, registrations} from "./organ.js";
 import {applyOrganNotes,chorusSweep,keyboardDisplay,updateDrawbarDisplay} from "./organ-panel.js";
@@ -359,7 +360,8 @@ function render(){
  $("mute").textContent=(tracks[tr].mute?"Unmute ":"Mute ")+names[tr];$("grid").hidden=view!=="Steps";
  $("grid").style.display=view==="Steps"?"grid":"none";$("fxpad").hidden=view==="Steps";
  $("seqView").classList.toggle("active",view==="Steps");$("mixerKey").classList.toggle("active",view==="FX");
- $("viewInfo").textContent=view==="FX"?"Select an effect to latch it. Select again to release.":"Tracks "+(Math.floor(tr/4)*4+1)+"–"+(Math.floor(tr/4)*4+4)+" · Steps "+(page*8+1)+"–"+(page*8+8);
+ $("viewInfo").textContent=view==="FX"?"Demo pack: hold pad 27 for 1/16 Gater. Pad 16 latches for this view only. Other pads are not implemented.":"Tracks "+(Math.floor(tr/4)*4+1)+"–"+(Math.floor(tr/4)*4+4)+" · Steps "+(page*8+1)+"–"+(page*8+8);
+ if(view==="FX")paintGridPerformance();
  showMenu();sendState();
 }
 function cancelAll(){for(const i of [...gesture.keys()])release(i,true);}
@@ -408,10 +410,39 @@ function setEffect(name){
  if(old)rig.controlChange(0xbf,old[3],0);
  if(index)rig.controlChange(0xbf,menus.effects.items[index][3],1);
  fx=name;choices.effects=index;
- for(const e of effects.children)e.setAttribute("aria-pressed",e.textContent===fx);
  route();
 }
-for(const [name] of menus.effects.items.slice(1)){const b=el("button",effects,"",name);b.setAttribute("aria-pressed",false);b.onclick=()=>{setEffect(fx===name?"":name);dirty();render();};}
+effects.setAttribute("role","group");effects.setAttribute("aria-label","Grid FX demo performance pads");
+const performanceFX=new GridPerformance(active=>rig.setGridGater(active));
+let latchPad,gaterPad;
+for(let number=1;number<=32;number++){
+ const b=el("button",effects,"pad",number===LATCH_PAD?"Latch":number===GATER_PAD?"Gater":"");
+ b.type="button";b.dataset.pad=number;
+ if(number===LATCH_PAD){
+   latchPad=b;b.classList.add("latch-pad");b.setAttribute("aria-label","Pad 16 · Latch");
+ }else if(number===GATER_PAD){
+   gaterPad=b;b.classList.add("gater-pad");b.setAttribute("aria-label","Pad 27 · 1/16 Gater");
+ }else{b.disabled=true;b.setAttribute("aria-label","Pad "+number+" · Not implemented");}
+}
+function paintGridPerformance(){
+ latchPad.setAttribute("aria-pressed",performanceFX.latch);
+ gaterPad.setAttribute("aria-pressed",performanceFX.active);
+ gaterPad.classList.toggle("held",performanceFX.held);
+}
+const cancelGater=bindHeldButton(gaterPad,{
+ press(){
+   performanceFX.press();paintGridPerformance();
+   enable().catch(()=>msg("Audio unavailable. Check browser audio permissions."));
+ },
+ release(cancelled){performanceFX.release(cancelled);paintGridPerformance();}
+});
+latchPad.onclick=()=>{cancelGater();performanceFX.toggleLatch();paintGridPerformance();};
+function clearGridPerformance(){
+ performanceFX.reset();cancelGater();paintGridPerformance();
+}
+function leaveGridFX(){
+ if(view==="FX"){clearGridPerformance();view="Steps";}
+}
 for(const name of Object.keys(menus))$(name).onclick=()=>openPage(name);
 $("chorusOn").onclick=()=>updateChorus({on:!chorus.on});
 $("chorusMode").onchange=()=>updateChorus({mode:Number($("chorusMode").value)});
@@ -436,12 +467,13 @@ $("openOrganRoll").onclick=showOrganRoll;
 $("closeOrganRoll").onclick=()=>{rollOpen=false;render();$("openOrganRoll").focus();};
 $("organRollPlay").onclick=$("organPlay").onclick=()=>togglePlay();
 $("organAudition").onclick=()=>$("audition").click();
-function openSequencer(){view="Steps";if(rig.engine==="Organ")showOrganRoll();else openPage("step");}
+function openSequencer(){leaveGridFX();if(rig.engine==="Organ")showOrganRoll();else openPage("step");}
 $("arpPage").onclick=()=>openPage("arp");
 $("trackFxPage").onclick=()=>openPage("trackfx");
 $("arpMode").onchange=e=>setArp(Number(e.target.value));
 for(const [id,i] of Object.entries(trackControls))$(id).oninput=e=>trackControl(i,Number(e.target.value));
 function openMixer(){
+ if(view==="FX"){leaveGridFX();render();}
  const mixer=$("panelMixer");
  if(mixer.open){mixer.close();return;}
  $("panelMaster").value=$("master").value;
@@ -461,9 +493,9 @@ $("settingsMidi").onclick=()=>{$("panelSettings").close();$("connectHardware").f
 
 $("panelSave").onclick=()=>save();$("projects").onclick=()=>cardMode?$("load").click():$("load").focus();
 $("tempoKey").onclick=()=>$("tempo").focus();$("pageSelect").onclick=()=>setPage((page+1)%8);
-$("patternsKey").onclick=()=>{view="Steps";render();};
-$("sampleKey").onclick=async()=>{await enable();openPage("sample");};
-$("velocityKey").onclick=()=>{openPage("step");$("velocity").focus();};
+$("patternsKey").onclick=()=>{leaveGridFX();render();};
+$("sampleKey").onclick=async()=>{leaveGridFX();render();await enable();openPage("sample");};
+$("velocityKey").onclick=()=>{leaveGridFX();openPage("step");$("velocity").focus();};
 function openGridFX(){cancelAll();view="FX";render();}
 let panelShift=false,mixerUsesShift=false;
 const keyboardShifts=new Set();
@@ -490,7 +522,7 @@ for(const event of ["keydown","keyup"])window.addEventListener(event,e=>{
  paintShift();
 });
 function cancelPanelButtons(){
- keyboardShifts.clear();cancelShift();cancelMixer();cancelNote();paintShift();
+ keyboardShifts.clear();cancelShift();cancelMixer();cancelNote();clearGridPerformance();paintShift();
 }
 window.addEventListener("blur",cancelPanelButtons);
 window.addEventListener("pagehide",cancelPanelButtons);
@@ -590,7 +622,7 @@ $("load").onclick=async()=>{if(cardBusy)return;try{
  const restoredLoop=p.organLoop===undefined?new OrganLoop(p.patternLength):OrganLoop.load(p.organLoop);
  if(!int(p.arpMode??0,0,3)||!int(p.master??75,0,100)||!int(p.filter??0,-64,63))throw Error("Invalid mixer or arp setting");
  setLabEngine(engine==="Organ"?organIndex:0);organ={...restoredOrgan};rig.setOrgan(organ);
- stop();organLoop=restoredLoop;cancelAll();scan=savedScan;rig.setScan(scan);chorus=restoredChorus;rig.setChorus(chorus);setEffect(restoredFX);steps=p.steps;tracks=p.tracks;patternLength=p.patternLength;$("tempo").value=p.bpm;
+ clearGridPerformance();stop();organLoop=restoredLoop;cancelAll();scan=savedScan;rig.setScan(scan);chorus=restoredChorus;rig.setChorus(chorus);setEffect(restoredFX);steps=p.steps;tracks=p.tracks;patternLength=p.patternLength;$("tempo").value=p.bpm;
  setArp(p.arpMode??0);$("master").value=p.master??75;$("filter").value=p.filter??0;
  route();render();msg(cardMode?(card.recovered?"Recovered":"Loaded")+" Buddy Backbeat · revision "+card.revision:"Reloaded from this browser");
  }catch(e){msg(cardMode?"Could not load Buddy Backbeat · "+e.message:"Could not read saved pattern");}
