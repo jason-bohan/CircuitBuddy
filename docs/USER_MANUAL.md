@@ -42,6 +42,10 @@ The FM-1 keeps the complete sample editor on its own panel. You can select and t
 
 The phone receives display data over Bluetooth MIDI. Audio goes from the FM-1 into the Rhythm and out through the Rhythm master. The phone draws from the sample overview already on the FM-1. Fetching a new Rhythm waveform by filename and saving or loading the bridge-managed parts of a project still require the development bridge.
 
+### Visualizer
+
+Hold **LFO** on the FM-1 for about half a second to show the Visualizer: the current beat, bar and sixteenth from the incoming MIDI clock. It counts from the Rhythm's Start, holds its place on Stop, and continues on Continue. The header reads **CLOCK** while the clock runs, **STOPPED** after Stop, and **NO CLOCK** if a started clock goes quiet. The keys, transport and audio keep playing. The knobs and **SELECT** do nothing while it is shown, so the page underneath keeps its values. Tap **LFO** or **HOME** to return to exactly that page, for example Kick Trim with the same markers. **GLO** still opens Mixer over it. The Visualizer shows timing only, not audio level. [Reference screen](../design/system/screens/16-visualizer@2x.png)
+
 ### Buddy master mixer
 
 Tap **GLO** on the FM-1 or **Mixer** in Buddy Grid on the Rhythm. The FM-1 shortcut also opens Mixer before a project is linked. The FM-1 shows the eight project slots. Tap either button again to return. Keys, sequenced notes and transport keep playing while the mixer is open.

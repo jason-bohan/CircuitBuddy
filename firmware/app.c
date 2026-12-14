@@ -614,6 +614,9 @@ static void cb_edit_organ(unsigned stops,unsigned speed){
  * Idle clock never starts Play. After a silent lost bridge, stop showing
  * stale playback even if the FM-1 itself remains connected to USB. */
 static unsigned cb_led_transport;
+static void vz_clock(unsigned status);   /* visualizer-panel.h */
+static unsigned vz_is_open(void);
+static int vz_input(uint32_t buttons,uint32_t push,unsigned overlay);
 static uint32_t cb_led_last_transport;
 static void cb_led_realtime(unsigned status){
     if(status==250 || status==251)cb_led_transport=1;
@@ -627,6 +630,7 @@ static void cb_update_panel_leds(void){
     if(cb_led_transport && plat_ms()-cb_led_last_transport>=2000u)cb_led_transport=0;
     uint32_t modes=phone_enabled ? 1u<<B_GLO : 0;
     if(mixer_open)modes|=1u<<B_GLO;
+    else if(vz_is_open())modes|=1u<<B_LFO;   /* the Visualizer is the mode now */
     else switch(cb_page){
     case CB_FX: modes|=1u<<B_FX;break;
     case CB_ROLL:case CB_KIT: modes|=1u<<B_SEQ;break;
@@ -659,7 +663,7 @@ static void cb_poll_inputs(void){
         if(phone_request(packet,plat_midi_in_from()))continue;
         unsigned status=(packet>>8)&255,note=(packet>>16)&127,velocity=(packet>>24)&127;
         if(status==0xbc && note==123){bass_release(2);chord_release(2);fm_release(2);organ_silence(2);continue;}
-        if(status>=248){cb_led_realtime(status);bass_clock(status);continue;}
+        if(status>=248){cb_led_realtime(status);bass_clock(status);vz_clock(status);continue;}
         if(((status&15)>=8 && (status&15)<=12) || (status&15)==15){
             if(((status&240)==144 || (status&240)==128) && note>=29 && note<=103){
                 unsigned slot=(status&15)==15?5:(status&15)-8;
@@ -712,8 +716,10 @@ static void cb_input(void){
     static uint32_t previous;
     uint32_t buttons=plat_buttons(),push=buttons & ~previous; previous=buttons;
     int sel=plat_enc(EN_SELECT), k2=plat_enc(EN_K2),k1=plat_enc(EN_K1);
+    unsigned overlay=mixer_open;
     mixer_glo_input(buttons,push);
     if(mixer_open){mixer_adjust(sel,k1,k2);sel=k1=k2=0;}
+    if(vz_is_open())sel=k1=k2=0;   /* the page under the Visualizer keeps its values */
     if(cb_page==CB_FORMANT){formant_control(0,sel);formant_control(1,k1);formant_control(2,k2);}
     touch_poll();uint32_t keys=touch_keys();
     for(unsigned k=0;k<27;k++)if(keys&(1u<<k))cb_velocity[k]=touch_vel(k);
@@ -773,6 +779,7 @@ static void cb_input(void){
     }
     if(!(buttons&pair))transport_used=0;
     transport_scope=scope?(buttons&pair):0;
+    if(vz_input(buttons,push,overlay||mixer_open)){cb_poll_inputs();return;}
     if(cb_arp_input(push,sel) || mixer_open){cb_poll_inputs();return;}
     static unsigned host_press,host_switched;
     static uint32_t host_since;
@@ -1538,6 +1545,7 @@ static unsigned panel_full_clears;
 #include "master-mixer-panel.h"
 #include "output-meter-panel.h"
 #include "bass-arp-panel.h"
+#include "visualizer-panel.h"
 static struct cb_arp_overlay arp_overlay;
 
 static unsigned cb_arp_is_open(void){return arp_overlay.open;}
@@ -1645,6 +1653,18 @@ void app_frame(void){
         phone_step();
         return;
     }
+    if(vz.open){   /* over any page or the ARP overlay; they keep their state underneath */
+        unsigned full=panel_last_layout!=VZ_LAYOUT;
+        if(full){
+            lcd_fill(0,0,240,240,C_BLACK);panel_last_layout=VZ_LAYOUT;
+#ifdef PLAT_HOST
+            panel_full_clears++;
+#endif
+        }
+        panel_visualizer(full);
+        cb_dirty=0;cb_scan_dirty=0;cb_roll_dirty=0;cb_kit_dirty=0;
+        phone_step();return;
+    }
     if(arp_overlay.open){
         static unsigned last_mode=CB_ARP_MODE_COUNT;
         unsigned focus=arp_overlay.slot;
@@ -1712,6 +1732,15 @@ int app_expect(const char *what,int *got){
     else if(!strcmp(what,"fm_feedback"))*got=fm_lane[fm_slot].patch.feedback;
     else if(!strcmp(what,"fm_voices"))*got=(int)fm_active_count;
     else if(!strcmp(what,"cb_take_count"))*got=cb_take_count;
+    else if(!strcmp(what,"cb_trim_in"))*got=(int)cb_trim_in;
+    else if(!strcmp(what,"cb_trim_out"))*got=(int)cb_trim_out;
+    else if(!strcmp(what,"vz_open"))*got=vz.open;
+    else if(!strcmp(what,"vz_beat"))*got=vz_sixteenth()%16/4+1;
+    else if(!strcmp(what,"vz_bar"))*got=vz_sixteenth()/16+1;
+    else if(!strcmp(what,"vz_step"))*got=vz_sixteenth()%16+1;
+    else if(!strcmp(what,"vz_status"))*got=vz_status();
+    else if(!strcmp(what,"vz_blits"))*got=vz.blits;
+    else if(!strcmp(what,"vz_pixels"))*got=vz.pixels;
     else return 0;
     return 1;
 }
