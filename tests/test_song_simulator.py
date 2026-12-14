@@ -73,6 +73,82 @@ class SongCardTest(unittest.TestCase):
                 self.assertEqual(call(url), dict(pattern=edit, revision=2, recovered=False))
 
     @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"), "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
+    def test_track_fx_uses_independent_session_sends(self):
+        from playwright.sync_api import expect, sync_playwright
+        with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:
+            with pw.chromium.launch(channel=os.getenv("CB_BROWSER_CHANNEL") or None,
+                                    executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None,
+                                    args=["--mute-audio"]) as browser:
+                page = browser.new_page(viewport={"width": 1320, "height": 1000})
+                errors = []
+                page.on("pageerror", lambda error: errors.append(str(error)))
+
+                def observe_sends(route):
+                    response = route.fetch()
+                    source = response.text() + """
+window.sendEdits = [];
+const originalSends = AudioRig.prototype.setRhythmSends;
+AudioRig.prototype.setRhythmSends = function(lane, sends) {
+  window.sendEdits.push([lane, sends]);
+  return originalSends.call(this, lane, sends);
+};
+"""
+                    route.fulfill(response=response, body=source)
+                page.route("**/audio.js", observe_sends)
+                call(url, backbeat())
+                page.goto(url + "/?card=sim&pattern=buddy-backbeat")
+                expect(page.locator("#status")).to_contain_text("revision 1")
+                page.evaluate("sendEdits.length = 0")
+                fx = page.locator("#fxView")
+                self.assertTrue(fx.is_enabled(), "Rhythm FX button is disabled")
+                fx.click()
+                pads = page.get_by_role("group", name="Rhythm Track FX pads")
+                knobs = page.locator("#macros .dial:not(.global-knob) input")
+                delay = pads.get_by_role("button", name="Pad 11 · Eighth-note Delay")
+                room = pads.get_by_role("button", name="Pad 18 · Small Room Reverb")
+                expect(pads.get_by_role("button")).to_have_count(32)
+                expect(pads.get_by_role("button", name="Pad 1 · Not implemented")).to_be_disabled()
+                expect(delay).to_have_attribute("aria-pressed", "true")
+                self.assertEqual(page.evaluate("sendEdits"), [])
+                page.get_by_role("slider", name="Track 2 delay send").press("End")
+                expect(knobs.nth(2)).to_have_value("0")
+                room.click()
+                expect(delay).to_have_attribute("aria-pressed", "false")
+                expect(knobs.nth(1)).to_have_value("0")
+                page.get_by_role("slider", name="Track 4 reverb send").press("ArrowRight")
+                expect(knobs.nth(3)).to_have_value("1")
+                delay.click()
+                expect(knobs.nth(1)).to_have_value("127")
+                self.assertEqual(page.evaluate("sendEdits"), [[1, {"delay": 127}], [3, {"reverb": 1}]])
+
+                fx.press("Shift+Enter")
+                expect(page.locator("#status")).to_contain_text("Side Chain is not implemented")
+                expect(pads).to_be_visible()
+                page.locator("#mixerKey").press("Shift+Enter")
+                expect(pads).to_be_hidden()
+                expect(page.get_by_role("group", name="Grid FX demo performance pads")).to_be_visible()
+                fx.click()
+                expect(delay).to_have_attribute("aria-pressed", "true")
+                expect(knobs.nth(1)).to_have_value("127")
+                self.assertEqual(call(url)["pattern"], backbeat())
+                page.locator("#save").evaluate("(button) => button.click()")
+                expect(page.locator("#status")).to_contain_text("revision 2")
+                saved = call(url)["pattern"]
+                self.assertEqual(saved["tracks"], backbeat()["tracks"])
+                self.assertEqual(saved["steps"], backbeat()["steps"])
+                for field in ("delay", "reverb", "laneMix", "rhythmSends"):
+                    self.assertNotIn(field, saved)
+                page.locator("#load").evaluate("(button) => button.click()")
+                expect(knobs.nth(1)).to_have_value("0")
+                room.click()
+                expect(knobs.nth(3)).to_have_value("0")
+                page.locator("#bank button").nth(4).click()
+                expect(pads).to_be_hidden()
+                expect(knobs.nth(1)).to_have_attribute("aria-label", "Start")
+                self.assertEqual(call(url)["pattern"], saved)
+                self.assertEqual(errors, [])
+
+    @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"), "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
     def test_buddy_mixer_knobs_target_sample_lanes_and_keep_gestures_separate(self):
         from playwright.sync_api import expect, sync_playwright
         with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:

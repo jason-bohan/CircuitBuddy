@@ -54,3 +54,13 @@
 /* Keep the non-modal mixer below its knobs, never over the physical controls. */
 .rhythm-side #panelMixer {position:static;width:auto;max-width:none;max-height:none;margin:1rem 0;box-shadow:none}
 .rhythm-case .dial .mix-dial-value {font-variant-numeric:tabular-nums;color:#2a3027}
+
+/* Track sends use the real pad positions. Soft family colors, white selection. */
+.rhythm-case .track-fx-pads:not([hidden]) {display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:.85cqw}
+.rhythm-case .track-fx-pads .pad {--ink:#5f6564;font-size:clamp(6px,1.35cqw,11px)}
+.rhythm-case .track-fx-pads .pad[data-send=delay] {--ink:#f5ae88;color:#fff3e6}
+.rhythm-case .track-fx-pads .pad[data-send=reverb] {--ink:#f4e6bf;color:#fff3e6}
+.rhythm-case .track-fx-pads .pad[aria-pressed=true] {background:#f8f6eb;color:#242624;box-shadow:inset 0 -3px var(--ink)}
+.rhythm-case .track-fx-pads .pad:focus-visible {outline:2px solid white;outline-offset:1px}
+.rhythm-case .dial[data-send=delay] .mix-dial-value {background:#f5ae88}
+.rhythm-case .dial[data-send=reverb] .mix-dial-value {background:#f4e6bf}
