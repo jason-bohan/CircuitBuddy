@@ -30,6 +30,20 @@ final class DisplayView extends View {
         invalidate();
         return ready;
     }
+    void startLive() {
+        decoder.startLive();
+        ready = false;
+        invalidate();
+    }
+
+    int receiveLive(byte[] bytes) {
+        final int flags = decoder.receiveLive(bytes);
+        final boolean wasReady = ready;
+        ready = (flags & NativeDisplay.READY) != 0;
+        if (ready != wasReady || (flags & NativeDisplay.UPDATED) != 0) postInvalidateOnAnimation();
+        return flags;
+    }
+
     void showSong(boolean enabled) { song = enabled; invalidate(); }
     void dispose() { ready = false; decoder.close(); }
 
