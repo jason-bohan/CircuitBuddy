@@ -1,10 +1,15 @@
+import {DEFAULT_RHYTHM_BPM, RHYTHM_SEND_SMOOTH, RHYTHM_SENDS, RhythmSends} from "./rhythm-sends.js";
+
 // Browser sample-lane mixer: slot identity never depends on the sample index.
 const LANES = 8;
 const CENTER_GAIN = Math.SQRT2;
 const SMOOTH_SECONDS = .012;
 
 export class RhythmMixer {
-  #lanes = Array.from({length:LANES}, () => ({volume:100, pan:0, route:null}));
+  #lanes = Array.from({length:LANES}, () => ({volume:100, pan:0, delay:0, reverb:0, route:null}));
+
+  #returns;
+  #bpm = DEFAULT_RHYTHM_BPM;
 
   #lane(index) {
     if (!Number.isInteger(index) || index < 0 || index >= LANES) throw new RangeError("Rhythm mixer lane must be 0–7");
@@ -25,6 +30,38 @@ export class RhythmMixer {
     lane.pan = pan;
   }
 
+  setSends(index, sends) {
+    const lane = this.#lane(index);
+    const {delay = lane.delay, reverb = lane.reverb} = sends;
+    if (![delay,reverb].every(value => Number.isInteger(value) && value >= 0 && value <= 127)) {
+      throw new RangeError("Rhythm sends must be 0–127");
+    }
+    for (const [kind, value] of Object.entries({delay,reverb})) {
+      if (value === lane[kind]) continue;
+      if (lane.route) this.#setTap(lane.route, kind, value, true);
+      lane[kind] = value;
+    }
+  }
+
+  tempo(bpm) {
+    if (!Number.isFinite(bpm)) return;
+    this.#bpm = Math.max(40, Math.min(240, bpm));
+    this.#returns?.tempo(this.#bpm);
+  }
+
+  #setTap(route, kind, value, smooth) {
+    const {ctx, output, panner, taps} = route;
+    if (!taps[kind]) {
+      if (!value) return;  // dry-only lanes do not allocate wet nodes
+      this.#returns ??= new RhythmSends(ctx, output, this.#bpm);
+      const tap = ctx.createGain();
+      tap.gain.value = smooth ? 0 : value / 127;
+      panner.connect(tap).connect(this.#returns.input(kind));
+      taps[kind] = tap;
+    }
+    if (smooth) taps[kind].gain.setTargetAtTime(value / 127, ctx.currentTime, RHYTHM_SEND_SMOOTH);
+  }
+
   input(ctx, output, index) {
     const lane = this.#lane(index);
     if (!lane.route) {
@@ -36,7 +73,8 @@ export class RhythmMixer {
       gain.gain.value = lane.volume / 100 * CENTER_GAIN;
       panner.pan.value = lane.pan;
       gain.connect(panner).connect(output);
-      lane.route = {ctx, gain, panner};
+      lane.route = {ctx, output, gain, panner, taps:{}};
+      for (const kind of RHYTHM_SENDS) this.#setTap(lane.route, kind, lane[kind], false);
     }
     return lane.route.gain;
   }
