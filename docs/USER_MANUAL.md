@@ -230,7 +230,7 @@ Each row is a track. The eight pads across are eight consecutive steps. Tap a pa
 
 
 
-In the emulator, **Down** shows sounds 5–8 and **Up** restores 1–4. Numbered buttons 1–8 select eight-step pages through step 64. The initial loop is 16 steps. Adding a hit beyond step 16 extends the loop through that page. Tap a pad to audition its track and toggle the hit. **Track sample** replaces that track’s instrument across the pattern. **Sound color** sets the row color. Browser Save and Load retain these assignments. Click **Shift** and a number to browse the synth engines. WTS is playable. Other listed synth models are previews.
+In the emulator, **Down** shows sounds 5–8 and **Up** restores 1–4. Tap numbered buttons 1–8 to select a track and open its Sample editor. Hold one for at least half a second to preview the Sample editor, then release to return to the previous track and view. Use **Demo step page** below the instrument to select one of eight 8-step pages through step 64, or press the Step Page button to cycle through them. The initial loop is 16 steps. Adding a hit beyond step 16 extends the loop through that page. Tap a pad to audition its track and toggle the hit. **Track sample** replaces that track’s instrument across the pattern. **Sound color** sets the row color. Browser Save and Load retain these assignments. Hold **Shift** and tap a number to browse the synth engines. WTS, Organ and Rings are playable; the other listed synth models are previews.
 
 
 
