@@ -11,7 +11,7 @@ const KIT = ["#20c8a0", "#e04868", "#4070e8", "#a45ce0", "#68d884", "#e06cb6", "
 const PAGES = {DRUM: 8, ROLL: 10, KIT: 11, BASS: 13, SYNTH: 0, CHORD: 14, FM: 15, ORGAN: 16};
 const KNOB = {1: "Loop in", 2: "Loop out", 3: "Cutoff", 4: "Resonance", 5: "Start", 6: "Length", 7: "In", 8: "Out", 9: "Scan"};
 const MS = new Set([1, 2, 7, 8]);
-const ENGINE = {1: ["Drum kit", C.mint], 2: ["WTS", C.sky], 3: ["Resample", C.rec], 4: ["Bass", C.sky], 5: ["Chord", C.sky], 6: ["FM", C.amber], 7: ["Organ", C.sky]};
+const ENGINE = {1: ["Drum kit", C.mint], 2: ["WTS", C.sky], 3: ["Resample", C.rec], 4: ["Bass", C.sky], 5: ["Chord", C.sky], 6: ["FM", C.amber], 7: ["Organ", C.sky], 8: ["Formant", C.mint]};
 
 const canvas = document.getElementById("screen");
 let g = canvas.getContext("2d");

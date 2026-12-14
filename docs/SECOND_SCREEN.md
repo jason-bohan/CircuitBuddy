@@ -38,7 +38,7 @@ All messages are `F0 7D 46 53 <cmd> <payload, 7-bit> F7` and fit in one 58-byte 
 | 0x23 | DESTINATION | pad 1–8, replaced sound name id, state (choosing / writing / verifying) | Save to pad |
 | 0x24 | VIEW | absolute visible start and end, each u14, low 7 bits first | before a new set of peaks, including a refinement of the same range. Clear previous bins. The default for older senders is 0–16383. Markers and cursor stay in whole-file coordinates. |
 | 0x30 | PHRASE | track, bars, bar index (bit 6 set: continues the previous message for that bar, so a busy bar spans several), then up to 7 notes: start tick (2 bytes, 96 per bar, absolute), length ticks (2), pitch, velocity, flags (1 attack, 2 chord). The first message for a bar replaces that bar's notes; a new track starts fresh; growing a phrase preserves earlier bars | per bar, after PAGE; on each edit |
-| 0x31 | RACK | 8 × (engine type, loop bars, state: empty/active/selected/muted) | on change |
+| 0x31 | RACK | 8 × (engine type, loop bars, state: empty/active/selected/muted), in Buddy slot order. Type 8 shows Formant in its assigned slot even when another engine occupies Buddy slot 8. | on change |
 | 0x32 | KIT | held mask (bits 0–6, then bit 0 of the next byte for pad 8; bits 1–3 of that byte: last hit), selected pad 0–7, 8 colour indices | on pad change |
 | 0x33 | PADPEAKS | pad 0–7 and exactly 16 ordered min/max pairs (32 bytes, 0–127) | once per available pad in the Kit snapshot |
 | 0x34 | PADNAME | pad 0–7 and up to 48 printable ASCII filename bytes | once per pad in the Kit snapshot |

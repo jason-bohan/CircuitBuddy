@@ -26,7 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
-| Formant lane on the Song rack | 🚧 Codex (2026-12-14 12:25), codex/formant-song-rack. `ios/CircuitBuddyDisplay/LogicalScene.c` (Song rack), `web/second-screen.js` (engine names), `tests/test_iphone_scene.py`, `tests/second-screen-redraw.mjs`, `docs/SECOND_SCREEN.md` (RACK). Pacdot's iOS beta/Android CI work uses separate files. |
+| Formant lane on the Song rack | ✅ Codex (2026-12-14). The native and browser Song views show Formant in its assigned Buddy slot. Both renderers replayed slot 4 with Organ on 8, then a reassignment to slot 8. |
 | Edit Rings chords and individual gates during playback | 🚧 Codex + two local subagents (2026-12-14), codex/rings-roll-edits. web/rings-panel.js, rings.html, rings.css, rings-edits.js, rings-voice.js, tests/rings-edits.mjs, Rings voice and browser edit tests, docs/RINGS_REHEARSAL.md. |
 | Record and recall Rings chords over Buddy Backbeat | ✅ Codex (2026-12-14). The Rings emulator records polyphonic sixteenth-note overdubs, displays individual gates and saves its lane with the kit and Organ on the simulated card. Chromium replayed two recorded triads after cold reload. |
 | Playable Rings over Buddy Backbeat | ✅ Codex (2026-12-14). [Play Rings](http://127.0.0.1:8734/rings.html) with touch, typing keys or a selected MIDI input over the 100 BPM drum loop. Edge passed the audio, release, stop and interrupted startup checks. |

@@ -409,8 +409,8 @@ static void organ(const CBCanvas *c,const CBLogicalState *s){
 }
 
 static void song_view(const CBCanvas *c,const CBLogicalState *s){
-    static const char *const names[]={"Empty","Drum kit","WTS","Resample","Bass","Chord","FM","Organ"};
-    static const unsigned colors[]={DIM,MINT,SKY,REC,SKY,SKY,AMBER,SKY};
+    static const char *const names[]={"Empty","Drum kit","WTS","Resample","Bass","Chord","FM","Organ","Formant"};
+    static const unsigned colors[]={DIM,MINT,SKY,REC,SKY,SKY,AMBER,SKY,MINT};
     unsigned bar=s->bar_origin+(s->bar?s->bar-1:0), first=bar/8*8;
     char detail[40];snprintf(detail,sizeof detail,"%s   ·   BAR %u",s->playing?"PLAYING":"STOPPED",bar+1);
     header(c,"SONG",s->page==11 && *s->title?s->title:"Engine rack",WHITE,detail);
