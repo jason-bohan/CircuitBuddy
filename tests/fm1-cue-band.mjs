@@ -46,7 +46,33 @@ const bands=sent=>sent.filter(m=>m[0]===240 && m[4]===108);
   launch.cue("Verse");rack.receiveCR([252]);                                  // Stop drops the cue
   assert.equal(text(bands(sent).at(-1)),"Cancelled - Live: Fill");
   for(const m of bands(sent))assert(m.slice(1,-1).every(v=>v<128),"7-bit payload");
+  const before=bands(sent).length;
   rack.stop();
+  assert.equal(bands(sent).length,before,"Stop with nothing pending sends no band");
+}
+
+// Leaving the rack while a cue is pending clears the FM-1's band (kind 0, empty text).
+{
+  const saved=new Map(),sent=[];
+  const storage={getItem:k=>saved.get(k),setItem:(k,v)=>saved.set(k,v)};
+  const kit={binding:()=>({pack:7,project:5}),drumNote:()=>{},showKit:()=>{}};
+  const rack=engineSlots({storage,kit,fm:{send:m=>sent.push(m)},report:()=>{}});
+  rack.project();
+  rack.receiveCR([175,119,11]);rack.receiveFM([240,125,67,66,66,3,4,247]);
+  const launch=rack.sections();
+  launch.store("Fill","Engine 4",{...blankPhrase(),bars:1,notes:{0:{pitch:40,velocity:100,gate:5}}});
+  rack.receiveCR([250]);
+  launch.cue("Fill");
+  assert.equal(bands(sent).at(-1)[5],0);
+  rack.stop();
+  assert.deepEqual(bands(sent).at(-1),[240,125,67,66,108,0,247],"rack.stop() clears a pending cue band");
+  let portOpen=true;
+  const gone=engineSlots({storage,kit,fm:{send:m=>{if(!portOpen)throw new Error("port closed");sent.push(m);}},report:()=>{}});
+  gone.project();gone.receiveCR([175,119,11]);gone.receiveFM([240,125,67,66,66,3,4,247]);
+  const l2=gone.sections();l2.store("Fill","Engine 4",{...blankPhrase(),bars:1,notes:{0:{pitch:40,velocity:100,gate:5}}});
+  gone.receiveCR([250]);l2.cue("Fill");
+  portOpen=false;
+  gone.stop();                                                                 // Stop does not throw on a closed port
 }
 
 // Kit: Rhythm Start shows the sound's name, or "LOCK step N" while a hit is held.

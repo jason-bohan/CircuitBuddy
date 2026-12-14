@@ -8,7 +8,7 @@ The FM-1 shows two things the bridge decides: what a section cue is doing ([ONE_
 
 | Kind | Data | Text | FM-1 |
 | --- | --- | --- | --- |
-| 0 | — | `Live: Verse / Next: Fill (waiting: Engine 4)` | Amber **CUE** band over the key-hint row (y 206–235) on the current page. It stays until another 108 replaces it. Empty text clears it. |
+| 0 | — | `Live: Verse / Next: Fill (waiting: Engine 4)` | Amber **CUE** band over the key-hint row (y 206–235) on the current page. It stays until another 108 replaces it. Empty text clears it; the bridge sends that clear when the rack stops (`rack.stop()`) with a cue still pending. |
 | 1 | — | `Live: Fill`, `Skipped Verse - Live: Fill`, `Cancelled - Live: Fill` | Mint **LIVE** band for 1.5 s, then the key hints come back. |
 | 2 | param (0 Start, 1 cutoff), value 0–127 | Sound name, or `LOCK step N` | On the Kit page, a K-style readout (ring, parameter, target, value) replaces the selected-sound row (y 152–200) for 1.5 s. Mint for the base sound, lilac for a lock. |
 

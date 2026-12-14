@@ -46,8 +46,8 @@ Kit layout edit ignores all eight knobs.
 | Synth | Engine picker | — | Scan | K1 unused |
 | Bass | — | Cutoff | Resonance | — |
 | Organ | — | Registration | Rotor speed | — |
-| FM | — | Ratio | Depth | Feedback and decay not on a knob |
-| Chord | — | Quality | Voicing | Strum and tone not on a knob |
+| FM | Knob page (right: 2) | Ratio · page 2 Feedback | Depth · page 2 Decay | — ([second knob page](FM1_PANEL_CONTROLS.md#second-knob-page-fm-and-chord)) |
+| Chord | Knob page (right: 2) | Quality · page 2 Strum | Voicing · page 2 Tone | — |
 | FX | — | Chorus mode | Chorus tone (shared insert) | — |
 | Formant | Control 0 | Control 1 | Control 2 | — |
 | Resample overview | — | Region in | Region out | — |

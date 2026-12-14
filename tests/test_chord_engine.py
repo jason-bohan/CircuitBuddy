@@ -2,6 +2,7 @@
 Run with the Linux host build: python platform/fm1-base/tools/build.py firmware --host."""
 import array
 import math
+import re
 import subprocess
 import tempfile
 import unittest
@@ -29,6 +30,14 @@ def run(script):
                 wavs[f.stem] = (pcm[::w.getnchannels()], w.getframerate())
         midi = (Path(tmp) / "midi_out.txt").read_text() if (Path(tmp) / "midi_out.txt").exists() else ""
         return out, wavs, midi
+
+
+def sample(name):
+    return f"expect {name} >-1"   # always passes; its "ok" line carries the value (as in test_visualizer.py)
+
+
+def values(stdout, name):
+    return [int(v) for v in re.findall(rf"^  ok {name} == (-?\d+)", stdout, re.M)]
 
 
 def tone_energy(pcm, rate, freq):
@@ -86,6 +95,29 @@ class ChordEngine(unittest.TestCase):
         self.assertGreater(max(abs(v) for v in wavs["slot"][0]), 500)
         # Turning K1 on a slot's Chord page reported the new patch to the bridge (command 95): checked by
         # expect_sysex in the script (slot 3, quality 5, voicing 2, strum 0, tone 90).
+
+    def test_second_knob_page_strum_and_tone(self):
+        # SELECT right: K1 Strum, K2 Tone; SELECT left: Quality and Voicing again. Each turn reports the patch on
+        # SysEx 95 (slot 3: quality, voicing, strum, tone); SEL press still steps Strum.
+        rack = [1, 2, 1, 2, 4, 1, 0, 0, 0, 5, 1, 2] + [0] * 12
+        script = ["wait 100", sysex(87, *rack), sysex(65, 3, 5), "wait 30", f"expect cb_page {CB_CHORD}",
+                  sysex(96, 3, 4, 2, 0, 90), "wait 30", "expect cb_knob_page 0", sample("panel_full_clears"),
+                  "spin SELECT 1", "wait 30", "expect cb_knob_page 1", sample("panel_full_clears"), "shot chord2.png",
+                  "spin K1 2", "wait 30", "expect chord_strum 2", "expect chord_quality 4",
+                  "expect_sysex F0 7D 43 42 5F 03 04 02 02 5A F7",
+                  "spin K2 -30", "wait 30", "expect chord_tone 60", "expect chord_voicing 2",
+                  "expect_sysex F0 7D 43 42 5F 03 04 02 02 3C F7",
+                  "spin K1 9", "wait 30", "expect chord_strum 3",                      # clamped at Slow down
+                  "spin K2 100", "wait 30", "expect chord_tone 127",
+                  "tap SEL", "wait 30", "expect chord_strum 0",                        # SEL press still steps
+                  "spin SELECT -1", "wait 30", "expect cb_knob_page 0",
+                  "spin K2 1", "wait 30", "expect chord_voicing 3", "expect chord_tone 127",
+                  "expect_sysex F0 7D 43 42 5F 03 04 03 00 7F F7"]
+        out, _, _ = run(script)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        clears = values(out.stdout, "panel_full_clears")
+        self.assertEqual(len(clears), 2, out.stdout)
+        self.assertEqual(clears[0], clears[1], out.stdout)   # partial redraw: no full clear on the page flip
 
 
 if __name__ == "__main__":
