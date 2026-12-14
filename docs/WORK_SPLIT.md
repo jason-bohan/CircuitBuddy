@@ -101,7 +101,7 @@ The release configuration, build **C7C2801B**, linked a 201,252-byte application
 | `.bss` | 81,260 |
 | `.pool` | 300,036 |
 
-[Organ bench ELF](../build/organ-bench/build/circuitbuddy.elf) · [Linker checks and build ID](../build/organ-bench/device.log)
+Organ bench ELF `build/organ-bench/build/circuitbuddy.elf` · linker checks and build ID `build/organ-bench/device.log` — local build outputs, not committed (`/build/` is ignored, so this is a bench-only path, not a link).
 
 ### Work sequence
 

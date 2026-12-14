@@ -623,9 +623,8 @@ void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
         }
         return;
     }
-    /* Mixer is deferred until release. A Note chord on a numbered engine
-       requests ARP only; the bridge knows whether the slot actually is Bass. */
-    if(kind==2 && index==BUTTON_NOTE && GRID->mixer_button && GRID->engine_slot>=2){
+    /* Mixer is deferred until release. The bridge checks the focused synth. */
+    if(kind==2 && index==BUTTON_NOTE && GRID->mixer_button && GRID->engine_slot>=1){
         if(value && GRID->mixer_button==1){
             GRID->mixer_button=2;
             midi(0x5cafu|((unsigned)GRID->engine_slot<<16));
@@ -640,6 +639,18 @@ void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
         return;
     }
     if(kind==2 && index==BUTTON_SAMPLE)GRID->sample_down=value!=0;
+    /* Hold Record and choose 7/8 without navigating to that engine. Suppress
+       the ordinary arm toggle when Record is lifted after choosing a mode. */
+    if(kind==2 && GRID->rec_down && (index==6 || index==7)){
+        if(value){
+            unsigned replace=index-6;
+            GRID->chord_used=1;
+            if(GRID->engine_slot>=2)midi(0x6dafu|((4u+replace)<<16));
+            else if(GRID->synth_selected)midi(0x76afu|((4u+replace)<<16));
+            else{GRID->replace=replace;midi(0x73afu|((1u+replace)<<16));}
+        }
+        return;
+    }
     if(GRID->engine_held){
         unsigned slot=GRID->engine_held-1;
         if(kind==2 && index==slot && !value){

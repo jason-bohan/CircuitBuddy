@@ -98,6 +98,8 @@ def valid_snapshot(p):
             and p["gridEffect"] in ("", "Beat Repeat", "Reverser", "Gater", "Auto Filter",
                                     "Digitiser", "Phaser", "Vinyl")
             and integer(p["arpMode"], 0, 3) and integer(p["master"], 0, 100)
+            and ("engineArps" not in p or isinstance(p["engineArps"], dict)
+                 and all(integer(p["engineArps"].get(name), 0, 3) for name in ("WTS", "Organ", "Rings")))
             and integer(p["filter"], -64, 63))
     except (TypeError, KeyError, AttributeError):
         return False

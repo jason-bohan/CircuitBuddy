@@ -18,13 +18,17 @@ function publishedFormant(d,pack){
 
 // Native Formant macros are CC21–28, not stock sample-track knob names.
 const extraNames=["Decay","Sustain","Release","Formant Shift","Bandwidth","Breath"];
-export function formantLive(sendFM,sendCR,report=()=>{}){
+export function formantLive(sendFM,sendCR,onEdit=()=>{},report=()=>{}){
   let state,capable=false,published=false,active=false,pending=false;
   const held=new Set();
-  let slot=-1;
+  let slot=-1, addressedKeys=false;
   const available=()=>!!(state && published && capable);
   const capability=()=>sendFM([...cb,104,3,+available(),247]);
   function note(pitch,vel){if(available())sendCR([(vel?144:128)+state.channel,pitch,vel]);}
+  function liveNote(pitch,velocity){
+    if(velocity){held.add(pitch);note(pitch,velocity);}
+    else if(held.delete(pitch))note(pitch,0);
+  }
   const screen=open=>sendFM([...cb,104,open?0:1,state.preset,state.morph,state.attack,+state.saved,247]);
   function leave(close=true){
     if(!active)return;
@@ -39,7 +43,10 @@ export function formantLive(sendFM,sendCR,report=()=>{}){
     state=seed?{...seed,saved:true,extra:Array(6).fill(null),prompted:0}:null;
     if(capable)capability();probe();
   }
-  function observe(cc,value){
+  function observe(cc,value,liveEdit=true){
+    const previous=cc===21?state.morph:state.attack;
+    if(liveEdit && active && available() && (cc===21 || cc===22) && previous!==value)
+      onEdit(slot,cc,value,previous);
     if(cc===8){state.preset=value<16?value:127;state.saved=false;}
     else if(cc===21)state.morph=value;
     else if(cc===22)state.attack=value;
@@ -77,6 +84,17 @@ export function formantLive(sendFM,sendCR,report=()=>{}){
   return {
     ownsTrack8:()=>!!state && published,
     bind, leave, available, note, turn,
+    control(cc,value){
+      if(!available() || (cc!==21 && cc!==22))return;
+      observe(cc,value,false);
+      sendCR([176+state.channel,cc,value]);
+    },
+    enableLiveArp(){
+      if(addressedKeys)return;
+      for(const pitch of held)note(pitch,0);
+      held.clear();addressedKeys=true;
+    },
+    arpNote(index,pitch,velocity){if(active && index===slot && addressedKeys)liveNote(pitch,velocity);},
     focus(index){if(!available())return false;slot=index;active=true;screen(true);return true;},
     rhythm(d){
       if(prefix(d,card)){
@@ -103,8 +121,9 @@ export function formantLive(sendFM,sendCR,report=()=>{}){
         return true;
       }
       if(d.length===3 && (d[0]===158 || d[0]===142)){
-        if(d[0]===158 && d[2]){held.add(d[1]);sendCR([144+state.channel,d[1],d[2]]);}
-        else if(held.delete(d[1]))sendCR([128+state.channel,d[1],0]);
+        // The raw keys also feed the phrase recorder. Capable firmware returns
+        // its sounding notes separately; forwarding both would double a pluck.
+        if(!addressedKeys)liveNote(d[1],d[0]===158?d[2]:0);
         return true;
       }
       return false;

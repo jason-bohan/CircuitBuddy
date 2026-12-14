@@ -13,7 +13,7 @@ Both surfaces stay useful. A shortcut on the FM-1 may open the same underlying e
 | GLO hold | Open FM-1 Settings, without also opening the mixer; keep Wireless Display and USB mode explicit inside Settings. | Implemented in the native simulator: Settings contains both controls and HOME returns without moving the editor. Physical verification is pending. |
 | HOME | Return to the main instrument/slot overview without losing edits. | Returns to the synth page. |
 | SAVE | Save or offer the current item's save action for the correct owner. | Resample offer or crop-save flow; project ownership and safe writes remain separate. |
-| ARP | Open a dedicated arpeggiator for the selected playable synth; opening the page must not change mode. | Opens the selected Bass lane’s native ARP overlay. Turn SELECT to choose the mode; ARP or HOME returns. Other engines are not edited. |
+| ARP | Open the arpeggiator for the selected playable synth. | Turn SELECT for Off, Up, Down or Up/down. ARP or HOME returns. Each synth slot remembers its own direction. |
 | SEQ | Open the real step or note editor for the selected slot and retain transport, page and step. | Sequence context is currently received from the Rhythm/bridge; SEQ usually returns to synth or acts as a sample-browser Back action. Give Back an explicit replacement before removing that use. |
 | PLAY | Start/stop the shared transport where connected; in a clearly labeled audition context, play the preview. | Transport gestures exist in supported views; browser/resample audition is contextual. |
 | REC | Arm or finish the selected recorder, with armed and recording states separate. | Supports live phrase or resample by context. Keep the REC+PLAY combo independent. **Hold 0.6 s alone** on a synth track (WTS on the HOME page, Organ, Bass, or a roll) undoes that track's last take at the next bar line ([below](#undo-the-last-take)). |
@@ -41,7 +41,7 @@ FM and Chord each have four patch fields and two knobs. Before this, FM Feedback
 
 ## Undo the last take
 
-**Hold REC alone for 0.6 s** on a synth track's page: the HOME synth page of the primary WTS (track 2) or an assigned WTS track, the Organ or Bass page, or the roll of any of these. The FM-1 sends gesture 6 (`AF 75 06`). The bridge undoes exactly the last Overdub or Replace pass on that track, using the take-undo core in `web/jacquard-take.js`. `web/engine-slots.js` handles the assigned tracks; `web/jacquard-live.js` handles the primary WTS. It restores the notes, chords, gates, length and automation that were there before the pass.
+**Hold REC alone for 0.6 s** on a synth track's page: the HOME synth page of the primary WTS (track 2) or an assigned WTS track, the Organ, Bass, Chord, FM or Formant page, or a synth roll. The FM-1 sends gesture 6 (`AF 75 06`). The bridge undoes exactly the last Overdub or Replace pass on that track, using the take-undo core in `web/jacquard-take.js`. `web/engine-slots.js` handles the assigned tracks; `web/jacquard-live.js` handles the primary WTS. It restores the notes, chords, gates, length and automation that were there before the pass.
 
 - **When it lands.** Stopped, at once. Playing, at the next bar line of the shared transport, before that bar's events. If Stop comes first, it lands on Stop. The drums and every other lane keep playing straight through.
 - **No cut notes.** A note sounding across the bar line ends on its own gate. A key you are holding on the FM-1 keeps sounding through the hold.
@@ -51,7 +51,7 @@ FM and Chord each have four patch fields and two knobs. Before this, FM Feedback
 - **A later change wins.** If you edit the lane after the request (a pad, a gate, a new pass), the undo is skipped: **Undo skipped - Engine 4 changed**. Arming a new pass cancels a waiting undo, so it can never land on the pass that follows. Switching projects or reassigning the lane drops it, and the band clears.
 - **While armed or recording,** a hold acts like a REC tap and finishes the pass. It never throws a take away. Hold again to undo it.
 
-**Why hold REC.** Every other FM-1 control is already taken on these pages: ENV hold is USB mode, LFO hold is the Visualizer, a SELECT turn is the second knob page, GLO is the Mixer and Settings, ARP is the Bass arpeggiator, and SAVE and EDIT belong to the editors. REC is the button the musician just used to make the pass, so undoing from it is easy to find. A hold matches the LFO and GLO holds. Nothing used a long REC press: a REC tap (released before 0.6 s), REC + PLAY (first-input arm) and PLAY behave exactly as before. After a hold, letting go of REC sends nothing, so it can't arm a new take. This adapts the OXI ONE's pending-action convention (`docs/PAD_STYLE.md`): the action waits for the musical boundary, and the screen says so until it lands.
+**Why hold REC.** Every other FM-1 control is already taken on these pages: ENV hold is USB mode, LFO hold is the Visualizer, a SELECT turn is the second knob page, GLO is the Mixer and Settings, ARP opens the selected synth's arpeggiator, and SAVE and EDIT belong to the editors. REC is the button the musician just used to make the pass, so undoing from it is easy to find. A hold matches the LFO and GLO holds. Nothing used a long REC press: a REC tap (released before 0.6 s), REC + PLAY (first-input arm) and PLAY behave exactly as before. After a hold, letting go of REC sends nothing, so it can't arm a new take. This adapts the OXI ONE's pending-action convention (`docs/PAD_STYLE.md`): the action waits for the musical boundary, and the screen says so until it lands.
 
 **Where a hold is still a tap.** The HOME page before the bridge has focused a synth track, the HOME page while a non-WTS track is focused (you can't see that lane), drum focus and the Kit page. No Buddy Grid gesture was added: `rhythm-companion/grid.c` has about 8 bytes of code and no RAM left, and a chord plus a new message would not fit. To add one later, rebuild with the pinned Arrhythmia SDK (revision `9f4a5e2dc9cecdfb4a3be2c62d5dc48e77632d30`; see [USER_MANUAL.md](USER_MANUAL.md)) and run `tests/test_rhythm_grid.py`.
 
@@ -69,7 +69,7 @@ FM and Chord each have four patch fields and two knobs. Before this, FM Feedback
 
 1. **Implemented; physical bench pending.** Preserve the shared mixer and split tap from hold. Confirm a tap opens Mixer, hold opens Settings exactly once, release after a hold does not toggle Mixer, and Rhythm Mixer still opens the same panel. Verify no transport restart or held-note cut.
 2. Hook SEQ to the current slot without inventing a second transport. Enter and exit without changing clips; edit one hit/note and verify that the other slot, bar and play position stay intact. Preserve offline last-snapshot labeling when the bridge is absent.
-3. **Bass implemented; physical bench pending.** Verify the two shortcuts and held-note release on the instruments before extending ARP to other synths.
+3. Check the FM-1 ARP key and Buddy Grid shortcut with WTS, Bass, Chord, FM, Organ and a pack running Formant. Compare both halves of the keyboard and verify held-note release.
 4. Add track FX and modulation only where the selected engine has a real supported path. Test two sounding tracks and prove the untouched track's audio and settings do not change. Keep Rhythm Grid FX on the mix and leave its buttons working.
 5. Complete the rest of the matrix and publish physical verification steps; do not infer hardware behavior from the browser prototype.
 
@@ -105,31 +105,20 @@ Cancel gesture, update the button in the replay without weakening the checks.
 Add a direct SEQ test that starts on an assigned Organ and opens its roll;
 today that probe returns to Home instead. Physical gestures remain owner bench.
 
-## Native ARP: Bass first
+## Play the selected synth with ARP
 
-The isolated [native overlay](../firmware/bass-arp-panel.h) uses the existing
-Bass arpeggiator. It shows **Off / Up / Down / Up-down**, the target slot, and
-the existing sixteenth-note rate. Turn SELECT to change mode on that lane.
-ARP or HOME returns to the previous view. Opening or closing does not enable
-ARP, restart transport, or interrupt held notes. For another engine, show
-“Select a Bass track” rather than editing the last Bass lane.
+In Buddy Grid, press **Sample** and a numbered synth slot. Tap **ARP** on the FM-1 or hold **Mixer** and tap **Note** on the Rhythm. Turn the FM-1 **SELECT** encoder to **Up**, **Down** or **Up/down**. Hold two or more keys across the split keyboard. The arp plays sixteenths at the current tempo. Tap **ARP** or **HOME** to return to the editor. Choose **Off** to resume playing chords directly.
 
-**FM-1:** Press ARP on the selected Bass track or Bass roll. Turn SELECT to
-change direction. ARP or HOME returns to the original page. Keys, clock and
-transport stay in that view underneath. Pressing ARP on an unsupported engine
-shows “Select a Bass track” and does not edit the last Bass lane.
+WTS, Bass, Chord, FM and Organ run on the FM-1. Formant uses the same controls when the pack hosts it on native Rhythm track 8. The browser lab also routes its MIDI and virtual keys through the arp for WTS, Organ and Rings. Each of those lab engines recalls its own mode on project load.
 
-**Rhythm:** With the matching Buddy Grid module and bridge, select a Bass
-slot, hold **Mixer** and tap **Note**. This opens the same ARP page on the
-FM-1; use its SELECT encoder to change the mode. One chord sends one
-slot-addressed request. A stale or non-Bass slot is ignored, and an unsent
-request is not replayed. Plain Mixer, plain Note and Mixer+number still work.
-The chord is only in Buddy Grid, not stock Rhythm firmware.
+## Record a loop on the selected track
 
-**Owner bench:** try FM-1 ARP in Bass while holding a chord. Opening it
-must leave the chord and mode alone. Turn SELECT through the four modes and
-let go; audio must release normally. Switch to a different slot and confirm
-it kept its own mode. Try the Rhythm chord as well as plain Mixer and Note.
-Last, try changing modes with both devices playing and confirm the clock
-doesn't restart. Follow-on controls for rate, gate and swing should use the
-existing clock and be added only after this lane-isolated path is verified.
+Select the engine with **Sample** and its number. For a repeating pass, choose **Phrase recording → Next take length → Fixed loop** in the bridge. Hold **Record** on the Rhythm and tap **7** for **Overdub** or **8** for **Replace**. The bridge’s **Record mode** menu offers the same choices. **Growing take** remains available when you want to play past the end of the existing phrase.
+
+With Buddy Backbeat playing, tap **Record** on either instrument, play the part, then tap **Record** on either one to finish. Overdub layers the pass onto the selected track. Replace rewrites the part as you play through it. Moving a supported parameter alone records automation on that track’s existing grid. Other tracks keep their own notes and loop lengths. When stopped, a single tap arms for Play. **Record + Play** arms for the first input.
+
+For a bench check, select slot **5** if it contains Organ. Start with Overdub. Hold a chord, turn Rotor, finish recording from the other box and listen on the next lap. Try Replace on a practice copy. The FM-1 Record indicator shows the bridge’s selected-lane state even with the dashboard or mixer open.
+
+On an assigned Resample track, **REC** records the pad or key sequence. Tap **ENV** briefly to start or stop capturing new sample audio, then audition it with the keys. In the standalone resampler, **REC** still captures audio.
+
+Supported synth automation includes WTS Scan, Tone and chorus mode, Bass cutoff and resonance, Chord tone, FM depth, feedback and decay, Organ rotor speed, and Formant vowel and attack. The live arp follows held keys. Phrase recording retains the played keys and gates; the generated arp pulses are not printed as individual piano-roll notes.

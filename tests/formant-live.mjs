@@ -134,11 +134,41 @@ emit(ri,[175,119,11]);
 assert.deepEqual(toFM.at(-1),[...cb,104,0,1,25,40,0,247]);
 emit(ri,[165,24,88]);assert.deepEqual(toCR.at(-1),[148,29,88]);
 emit(ri,[165,24,0]);assert.deepEqual(toCR.at(-1),[132,29,0]);
+// A new FM-1 arpeggiates both keyboards. The raw upper keys still reach
+// the phrase recorder, while only the addressed output sounds on track 8.
+emit(fi,[...cb,109,127,1,247]);emit(ri,[175,92,3]);
+assert.deepEqual(toFM.at(-1),[...cb,109,3,8,247]);
+emit(fi,[...cb,109,3,8,2,247]);assert.equal(kit.rack.snapshot()[3].arp,2);
+const prior=toCR.length;
+emit(ri,[165,24,88]);assert.deepEqual(toFM.at(-1),[...cb,109,3,8,29,88,247]);
+emit(fi,[158,60,88]);emit(fi,[...cb,109,4,8,60,88,247]);
+assert.equal(toCR.length,prior);
+emit(fi,[...cb,109,3,8,29,88,247]);emit(fi,[...cb,109,3,8,29,0,247]);
+assert.deepEqual(toCR.slice(prior),[[148,29,88],[132,29,0]]);
+emit(ri,[165,24,0]);emit(fi,[142,60,0]);
+emit(fi,[...cb,109,3,8,60,88,247]);
 emit(ri,[175,108,12]);emit(ri,[175,108,14]); // Hold slot 4, previous engine, release.
+assert.deepEqual(toCR.at(-1),[132,60,0],"leave releases the last generated native note");
 assert.equal(kit.rack.snapshot()[3].type,7);
 emit(ri,[175,119,12]);emit(fi,[...cb,66,4,8,247]);
 assert.equal(kit.rack.snapshot()[4].type,8,"move the assignment to slot 5");
 assert.equal(kit.rack.snapshot()[7].type,7);
+// The native knob and FM-1 encoder write only the armed Formant lane.
+emit(ri,[252]);emit(ri,[175,109,1]);emit(ri,[250]);
+for(let i=0;i<7;i++)emit(ri,[248]);
+emit(ri,[180,21,77]);emit(fi,[...cb,105,2,69,247]);
+emit(fi,[175,117,1]);emit(ri,[252]);
+const recorded=kit.rack.snapshot(),moves=recorded[4].phrase.automation;
+assert.equal(moves[6][21],77);
+assert.equal(moves[6][24],45);
+assert.deepEqual(recorded[7].phrase.automation,{});
+kit.rack.restore(recorded);
+emit(ri,[175,119,15]); // Audition Organ while the saved vowel plays on native track 8.
+const replayStart=toCR.length;
+emit(ri,[250]);for(let i=0;i<7;i++)emit(ri,[248]);
+for(const [cc,value] of [[21,77],[22,45]])
+  assert.equal(toCR.slice(replayStart).filter(d=>d[0]===180 && d[1]===cc && d[2]===value).length,1);
+assert.deepEqual(kit.rack.snapshot()[4].phrase.automation,moves);
 // A fresh native binding clears previous relative starting values.
 await kit.follow(1,1);
 emit(ri,[175,119,12]);emit(fi,[...cb,66,4,8,247]);
