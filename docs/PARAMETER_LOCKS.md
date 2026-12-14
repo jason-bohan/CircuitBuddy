@@ -63,7 +63,13 @@ The locks live in the bridge and the kit mixer, not in `grid.c`: the 16-sound ki
 - **Browser.** The drum kit panel has Start and Cutoff sliders and **Hold this step's hit**.
 - **Proof.** [`tests/parameter-locks.mjs`](../tests/parameter-locks.mjs) runs the real bridge lane through the compiled mixer: a base Start edit changes both kicks identically and leaves the snare's packets alone; two locks on the step-9 kick leave the step-1 kick and the snare sample-identical in both bars; clearing cutoff keeps Start; save, reload and legacy material check out. [`tests/test_drum_engine.py`](../tests/test_drum_engine.py) proves the voice-level isolation in C.
 - **Held Rhythm pad (2026-12-13).** In Sample with the kit focused, a held Buddy Grid kit pad (the module's `AF 113/114` held mask) selects that pad's sound and its hit nearest the playhead, earlier first, through `holdKitHit`. The module now sends Start (`AF 111`) while that pad is held. Lifting the pad releases the hit. With no hit for the sound, Start edits the sound. Proof: `tests/rhythm-cue-lock.mjs` and the native `kit start` case.
-- **Next.** Route LP Filter (`AF 86`) to cutoff when Mixer is closed. The FM-1 Kit page readout is in [SECTION_CUE_DISPLAY.md](SECTION_CUE_DISPLAY.md). Physical sound is **bench**, once the Rhythm renderer adapter exists.
+- **LP Filter.** With Mixer closed, Rhythm knob 7 edits the selected kit sound's cutoff or locks the held hit. The [routing test](../tests/rhythm-knob7.mjs) checks the target and the [FM-1 readout](SECTION_CUE_DISPLAY.md).
+
+### Eight-bar save and reopen
+
+Run `node tests/kit-lock-reopen.mjs`. The test writes the bridge's phrase archive to a temporary WAV, starts a fresh bridge session with empty local storage, and restores the kit from that file. It compares 36 scheduled hits and every rendered PCM sample over two continuous eight-bar laps before and after reopening. [Archive and playback test](../tests/kit-lock-reopen.mjs)
+
+The phrase includes a kick with Start and cutoff locked together and a simultaneous snare whose locks override its own base settings. The audio checks isolate each voice, change each kick lock independently, and follow a cymbal tail into the first kick of the next lap. Physical timing and the maximum simultaneous locks before dropouts still need a Rhythm bench run with the kit renderer connected. [Audio checks](../tests/helpers/kit-lock-audio.mjs) · [Rhythm adapter status](DRUM_ENGINE.md)
 
 ## Order of work
 
