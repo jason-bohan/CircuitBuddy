@@ -22,6 +22,37 @@ needs a way to commit or snapshot the current native project from the module.
 
 ## Make a disposable song
 
+### Physical Buddy Grid Save gesture (owner bench)
+
+The tested CRM2 module is 13,472 bytes (header CRC `5A044070`). The build
+uses Clang 18 and the pinned SDK builder with `-fomit-frame-pointer` added
+to its existing C flags. To reproduce in the configured module toolchain,
+set `PYTHONPATH` to the SDK's `tools` directory and `C_INCLUDE_PATH` to its
+`modules` directory, then run from the CircuitBuddy repository:
+
+```sh
+python3 -B -c "import build_module as b; b.CFLAGS.append('-fomit-frame-pointer'); b.build('rhythm-companion/grid.c','rhythm-companion/02cbgrid.mod')"
+```
+
+Use the matching `02cbgrid.mod` and USB bridge from this change. Open the
+Buddy Backbeat project on the Rhythm and follow that exact SD pack and slot
+in the bridge. Give the Buddy kit a recognizable sample assignment and set
+an Organ chord with a distinct gate and Rotor change. Stop and disarm.
+
+1. Press **Save** once in Buddy Grid. The module drains queued pattern edits
+   and returns to the native panel. Wait for **Verified Buddy archive** and
+   the filename in the bridge. This archive takes one free sample slot and
+   stores the Buddy kit assignments, its bridge-sequenced hits, and the Organ
+   patch, notes, gates and automation. Keep the referenced samples in the pack.
+2. If you also changed steps or settings in the Rhythm's native project,
+   press native **Save** twice and wait for it to finish. The archive
+   confirmation covers only the Buddy data. If the bridge was disconnected,
+   confirm its connection and save the Buddy archive again before restarting.
+3. Restart normally, reopen the same pack and project, reconnect the bridge
+   and choose **Load latest SD phrase**. Listen for the assigned samples
+   and the Organ gates and Rotor sweep. Verify any native edits separately.
+   Mark the hardware gesture and restart as passed only after this check.
+
 You can rehearse the bridge half without either instrument by running
 `node tests/wts-archive.mjs`. The Buddy Backbeat test changes the kick sample,
 records a Gospel Organ chord with three different release times, and sweeps Rotor

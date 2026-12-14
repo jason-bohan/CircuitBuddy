@@ -108,7 +108,17 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
   onKit(Object.assign(kit,{rack:slots}));
   const recorder=liveJacquard({fm:output,report,slots,lengthMode,onMode,binding:()=>kit.binding(),
     ports:()=>({input:rhythm,output:rhythmOutput})});
-  onRecorder({mode:value=>slots.mode(value)||recorder.mode(value),inputTrigger:()=>slots.inputTrigger()||recorder.inputTrigger(),archive:()=>recorder.archive(access),restore:()=>recorder.restore(access)});
+  let archiveJob=null;
+  function archive(){
+    if(!archiveJob){
+      const generation=rhythmGeneration,project=kit.binding();
+      const current=()=>live && generation===rhythmGeneration && project===kit.binding() &&
+        rhythm?.state==="connected" && rhythmOutput?.state==="connected";
+      archiveJob=recorder.archive(access,current).finally(()=>{archiveJob=null;});
+    }
+    return archiveJob;
+  }
+  onRecorder({mode:value=>slots.mode(value)||recorder.mode(value),inputTrigger:()=>slots.inputTrigger()||recorder.inputTrigger(),archive,restore:()=>recorder.restore(access)});
   let directory=directoryPages(pack=>rhythmDirectory(access,pack));
   async function serve(request){
     const [lo,hi,kind,pack,slot]=request;
@@ -247,6 +257,17 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
   }
   input.addEventListener("midimessage",receive);
   function start({data}){
+    if(data.length===3 && data[0]===175 && data[1]===75){
+      if(data[2]===1 && !archiveJob && live && rhythm?.state==="connected" && rhythmOutput?.state==="connected"){
+        const generation=rhythmGeneration,project=kit.binding();
+        const current=()=>live && generation===rhythmGeneration && kit.binding()===project;
+        report("Saving Buddy kit and engine parts to SD…");
+        archive().then(row=>{
+          if(current())report("Verified Buddy archive "+row.name+". Use native Save twice for native project edits.");
+        }).catch(e=>{if(current())report("Buddy archive save failed: "+e.message);});
+      }
+      return;
+    }
     if(data[0]===175 && data[1]===92 && (!live || !rhythm ||
        rhythm.state!=="connected" || input.state!=="connected" || output.state!=="connected"))return;
     let dashboard=false;

@@ -296,7 +296,13 @@ console.log("WTS archive: 3-bar phrase (chord, tie over the bar line, automation
   const original=playSong();
   const sortedPackets=events=>events.map(event=>JSON.stringify(event)).sort();
   assert.deepEqual(sortedPackets(original),sortedPackets(reference));
-  const written=await recorder.archive();
+  const countBefore=archives.size;
+  cr([175,75,0]);assert.equal(archives.size,countBefore);
+  cr([175,75,1]);cr([175,75,1]); // one physical Save, plus a duplicate while busy
+  await turn();await turn();
+  assert.equal(archives.size,countBefore+1);
+  const written=rows.at(-1);
+  assert.ok(reports.some(s=>s.includes("Verified Buddy archive "+written.name)));
   disconnect();drafts.clear();
   disconnect=await connect(0);
   assert.equal(kit.rack.snapshot()[organ],null);
@@ -331,7 +337,14 @@ console.log("WTS archive: 3-bar phrase (chord, tie over the bar line, automation
     assert.notDeepEqual(changedSong[organ].phrase,song[organ].phrase);
     assert.notDeepEqual(changedPlayback,original);
     stamp+=1000;nameClock.mock.mockImplementation(()=>stamp);
-    saveCut=cut;await assert.rejects(recorder.archive(),/Simulated disconnect/);saveCut=undefined;
+    saveCut=cut;
+    if(cut==="before name"){
+      const before=reports.length;
+      cr([175,75,1]);await turn();await turn();
+      assert.ok(reports.slice(before).some(s=>s.includes("Buddy archive save failed: Simulated disconnect")));
+      assert.ok(!reports.slice(before).some(s=>s.includes("Verified Buddy archive")));
+    }else await assert.rejects(recorder.archive(),/Simulated disconnect/);
+    saveCut=undefined;
     const attempted=rows.at(-1);
     await freshSession();
     if(cut==="named partial"){
