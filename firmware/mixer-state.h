@@ -8,8 +8,11 @@ static void mixer_report_overlay(void){
     plat_sysex_send(msg,sizeof msg);
 }
 static void mixer_overlay(unsigned which){
-    if(which==CB_OVERLAY_MIXER)
+    if(which==CB_OVERLAY_MIXER){
+        /* Mixer replaces Track FX, but keeps the underlying editor and audio. */
+        cb_track_fx=0;
         for(unsigned i=0;i<8;i++)if(cb_rack[3*i] && cb_rack[3*i+2]==2){mixer_selected=i;break;}
+    }
     mixer_open=which;mixer_dirty=1;mixer_report_overlay();app_redraw();
 }
 static void mixer_toggle(void){
