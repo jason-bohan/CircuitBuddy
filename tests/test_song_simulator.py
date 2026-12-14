@@ -72,6 +72,33 @@ class SongCardTest(unittest.TestCase):
             with running(card) as url:
                 self.assertEqual(call(url), dict(pattern=edit, revision=2, recovered=False))
 
+    @unittest.skipUnless(os.getenv("CB_BROWSER_ORGAN_FX_TEST"), "Set CB_BROWSER_ORGAN_FX_TEST to run in Playwright")
+    def test_virtual_fm1_fx_follows_organ_without_replacing_track_fx(self):
+        from playwright.sync_api import expect, sync_playwright
+        with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:
+            with pw.chromium.launch(channel=os.getenv("CB_BROWSER_CHANNEL") or None,
+                                    executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None,
+                                    args=["--mute-audio"]) as browser:
+                page = browser.new_page()
+                page.goto(url + sim.LAUNCH)
+                panel_fx = page.frame_locator("#fm").get_by_role("button", name="FX", exact=True)
+                expect(page.locator("#organEditPage")).to_be_visible()
+                panel_fx.press("Enter")
+                expect(page.locator("#organFxTab")).to_have_attribute("aria-pressed", "true")
+                expect(page.locator("#organFxPage")).to_be_visible()
+                expect(page.locator("#organChorusOn")).to_be_visible()
+                expect(page.locator("#trackFxPage")).to_have_attribute("aria-pressed", "false")
+
+                page.locator("#trackFxPage").click()
+                expect(page.locator("#menuTitle")).to_have_text("Track FX · Kick")
+                expect(page.locator("#trackDrive")).to_be_visible()
+
+                page.goto(url + "/?pattern=buddy-backbeat")
+                panel_fx.press("Enter")
+                expect(page.locator("#menuTitle")).to_have_text("Track FX · Kick")
+                expect(page.locator("#trackDrive")).to_be_visible()
+                expect(page.locator("#organControls")).to_be_hidden()
+
     @unittest.skipUnless(os.getenv("CB_BROWSER_SAVE_TEST"), "Set CB_BROWSER_SAVE_TEST to run in Playwright")
     def test_one_panel_press_and_cold_reload(self):
         from playwright.sync_api import sync_playwright
