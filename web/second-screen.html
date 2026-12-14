@@ -14,6 +14,8 @@ nav{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 12px;back
 button,label{font:inherit;font-weight:600;background:#14212a;color:#f0f4f6;border:1px solid #2b3d48;border-radius:6px;padding:6px 12px;cursor:pointer}
 button[aria-pressed=true]{background:#86d5fb;color:#000}
 #status{margin-left:auto;color:#808c94}
+#loadStats{color:#c3deee;font-variant-numeric:tabular-nums}
+#loadReset:disabled{cursor:default;opacity:.55}
 input[type=file]{display:none}
 </style>
 </head>
@@ -24,6 +26,8 @@ input[type=file]{display:none}
   <label>Open recording<input id="file" type="file" accept=".syx,application/octet-stream"></label>
   <button id="follow" aria-pressed="true">Follow FM-1</button>
   <button id="song" aria-pressed="false">Song</button>
+  <output id="loadStats" aria-label="Live FM-1 audio load measurement" aria-live="off" hidden></output>
+  <button id="loadReset" hidden disabled>Reset load stats</button>
   <span id="status">Not connected</span>
 </nav>
 <script type="module" src="second-screen.js"></script>
