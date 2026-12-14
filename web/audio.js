@@ -1,11 +1,13 @@
 import {Chorus} from "./chorus.js";
 import {setOneShotSlope} from "./rhythm-macros.js";
+import {RhythmMixer} from "./rhythm-mixer.js";
 import {connectOrgan, defaultOrgan} from "./organ.js";
 import {Jacquard,defaultScan} from "./jacquard.js";
 // Original demonstration voices. Signal flow matches the two virtual cables.
 export class AudioRig {
   voices = new Map();
   scheduled = new Set();
+  rhythmMixer = new RhythmMixer();
   scan = defaultScan;
   engine = "WTS";
   organPatch = defaultOrgan;
@@ -71,16 +73,18 @@ export class AudioRig {
     this.output.gain.setTargetAtTime(vol/100*.65,t,.012);
     this.input.gain.setTargetAtTime(line?.44:0,t,.008);
   }
-  drum(track,velocity,at,m){
-    const c=this.ctx,src=c.createBufferSource(),g=c.createGain(),hp=c.createBiquadFilter(),lp=c.createBiquadFilter();
-    src.buffer=this.drums[track];src.playbackRate.value=2**((m[0]-64)/64);
+  setRhythmMix(lane,mix){this.rhythmMixer.set(lane,mix);}
+  drum(sound,velocity,at,m,lane){
+    const c=this.ctx,output=lane===undefined?this.filter:this.rhythmMixer.input(c,this.filter,lane);
+    const src=c.createBufferSource(),g=c.createGain(),hp=c.createBiquadFilter(),lp=c.createBiquadFilter();
+    src.buffer=this.drums[sound];src.playbackRate.value=2**((m[0]-64)/64);
     const offset=m[1]/128*src.buffer.duration,duration=(src.buffer.duration-offset)*(m[2]+1)/128;
     hp.type="highpass";hp.frequency.value=25*2**(m[5]/17);hp.Q.value=.6;
     lp.type="lowpass";lp.frequency.value=120*2**(m[6]/17);lp.Q.value=.6+5*m[7]/127;
     const level=velocity/127*.6;
     setOneShotSlope(g.gain,m[3],level,at,duration/src.playbackRate.value);
     const shaper=c.createWaveShaper();if(m[4]){const drive=1+m[4]/12;shaper.curve=Float32Array.from({length:129},(_,i)=>Math.tanh(drive*(i/64-1))/Math.tanh(drive));}
-    src.connect(shaper);shaper.connect(hp);hp.connect(lp);lp.connect(g);g.connect(this.filter);
+    src.connect(shaper);shaper.connect(hp);hp.connect(lp);lp.connect(g);g.connect(output);
     this.scheduled.add(src);src.onended=()=>{this.scheduled.delete(src);for(const node of [src,shaper,hp,lp,g])node.disconnect();};
     src.start(at,offset,duration);
   }
