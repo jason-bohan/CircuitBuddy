@@ -29,6 +29,7 @@ export class HeldSteps {
 export class JacquardTake {
   #undoCandidate;
   #undoCheckpoint;
+  #undoQueued;
   constructor(onChange=()=>{}, onMidi=()=>{}, lengthMode=()=>"grow"){
     this.lengthMode=lengthMode;
     this.phrase=blankPhrase();this.state="idle";this.mode="overdub";
@@ -36,6 +37,8 @@ export class JacquardTake {
     this.voices=new Map();this.loopTails=new Map();this.held=new Map();this.owned=false;
   }
   arm(waitInput=false){
+    // A new pass supersedes a queued undo; it must never land on the pass that follows.
+    if(this.#undoQueued){const done=this.#undoQueued;this.#undoQueued=undefined;done(false);}
     this.state=waitInput?"input":"armed";this.held.clear();this.onChange();
   }
   start(firstInput=false){
@@ -103,16 +106,17 @@ export class JacquardTake {
   clock(code){
     if(code===250 || code===251){if(!this.running){this.running=true;if(code===250){this.tick=-1;this.origin=0;}}
       if(this.state==="armed")this.start();return;}
-    if(code===252){this.silence();this.running=false;return;}
+    if(code===252){this.silence();this.running=false;if(this.#undoQueued)this.#landUndo();return;}
     if(code!==248 || !this.running)return;
     this.tick++;
+    if(this.#undoQueued && this.tick%96===0)this.#landUndo();   // the pair's bar line
     if(this.state==="record"){
       this.position=Math.max(0,this.tick-this.origin);if(this.fixedLoop || !this.hasNotes)this.position%=this.fixedTicks;this.advance();
       this.playEvents(this.position);
     }else if(this.owned && this.state!=="record"){
       this.position=((this.tick-(this.origin||0))%(96*this.phrase.bars)+96*this.phrase.bars)%(96*this.phrase.bars);
       this.playEvents(this.position);
-    }
+    }else for(const [pitch,end] of this.voices)if(this.tick>=end)this.off(pitch);   // an undone first take still ends its gates
     if(this.state==="record" || this.owned)this.onChange();
   }
   sync(pulse){if(!this.running && pulse>=0 && pulse<96){this.running=true;this.tick=pulse;}}
@@ -177,15 +181,35 @@ export class JacquardTake {
   }
   undoLastTake(){
     if(this.running || this.state!=="idle" || !this.#undoCheckpoint)return false;
+    this.silence();return this.#restore();
+  }
+  // A loaded project swaps the phrase. A later pad edit changes its contents.
+  // Neither is part of the recording pass, so never roll either one back.
+  get canUndo(){
+    const previous=this.#undoCheckpoint;
+    return this.state==="idle" && !!previous && previous.phrase===this.phrase && previous.after===JSON.stringify(this.phrase);
+  }
+  #restore(){
     const previous=this.#undoCheckpoint;this.#undoCheckpoint=undefined;
-    // A loaded project swaps the phrase. A later pad edit changes its contents.
-    // Neither is part of the recording pass, so never roll either one back.
-    if(previous.phrase!==this.phrase || previous.after!==JSON.stringify(this.phrase))return false;
-    this.silence();
+    if(!previous || previous.phrase!==this.phrase || previous.after!==JSON.stringify(this.phrase))return false;
     this.phrase=JSON.parse(previous.before);this.owned=previous.owned;this.origin=previous.origin;
     const loop=this.phrase.bars*96,elapsed=Math.max(0,this.tick)-this.origin;
     this.position=((elapsed%loop)+loop)%loop;
     this.onChange();return true;
+  }
+  /* Undo from an instrument: stopped, at once; playing, at the next bar line of the
+   * shared transport, before that downbeat's events. Notes already sounding keep
+   * their own gates there; nothing is cut. done(applied) reports the outcome.
+   * Returns "now", "queued" or false (nothing to undo, or a take in progress). */
+  requestUndo(done=()=>{}){
+    if(!this.canUndo)return false;
+    if(!this.running){this.silence();const applied=this.#restore();done(applied);return applied?"now":false;}
+    this.#undoQueued=done;return "queued";
+  }
+  get undoQueued(){return !!this.#undoQueued;}
+  #landUndo(){
+    const done=this.#undoQueued;this.#undoQueued=undefined;
+    done(this.state==="idle" && this.#restore());
   }
   frame(bar=Math.floor(this.position/96)){
     const start=bar*96;
