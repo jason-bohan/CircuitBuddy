@@ -1,7 +1,7 @@
 import {OrganLoop} from "./organ-loop.js";
 import {drawOrganNotes} from "./organ-roll.js";
 import {moveChord, setGate} from "./rings-edits.js";
-import {loadRings} from "./rings-voice.js";
+import {decodeRingsSamples, loadRings} from "./rings-voice.js";
 
 const steps = 16;
 
@@ -67,6 +67,18 @@ export class LabRings {
     return {length: steps, notes: copy.notes, level: this.level, base: this.base};
   }
 
+  async preload() {
+    if (!this.sampleBank) {
+      // Decode at the WAVs' native rate without opening a playback device.
+      const decoder = new OfflineAudioContext(1, 1, 48047);
+      this.sampleBank = decodeRingsSamples(decoder).catch(error => {
+        this.sampleBank = undefined;
+        throw error;
+      });
+    }
+    return this.sampleBank;
+  }
+
   async enable(ctx, destination) {
     if (this.audio?.ctx === ctx && this.audio.destination === destination) return this.audio.ready;
     this.audio?.voice?.panic();
@@ -76,7 +88,7 @@ export class LabRings {
     gain.connect(destination);
     const audio = {ctx, destination, gain, voice: null};
     this.audio = audio;
-    audio.ready = loadRings(ctx, gain).then(voice => {
+    audio.ready = loadRings(ctx, gain, this.sampleBank).then(voice => {
       if (this.audio === audio) audio.voice = voice;
       else voice.panic();
     }).catch(error => {

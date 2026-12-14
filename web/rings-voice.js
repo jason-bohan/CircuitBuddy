@@ -2,8 +2,8 @@ const roots = [48, 54, 60, 66, 72, 78, 84];
 const polyphony = 4;
 const stealFade = 0.005;
 
-export async function loadRings(ctx, destination) {
-  const samples = await Promise.all(roots.map(async root => {
+export function decodeRingsSamples(ctx) {
+  return Promise.all(roots.map(async root => {
     const url = new URL(`./rings-audio/${root}.wav`, import.meta.url);
     try {
       const response = await fetch(url);
@@ -13,6 +13,10 @@ export async function loadRings(ctx, destination) {
       throw new Error(`Could not load Rings sample ${root}.wav: ${cause.message}`, {cause});
     }
   }));
+}
+
+export async function loadRings(ctx, destination, bank = decodeRingsSamples(ctx)) {
+  const samples = await bank;
 
   // Insertion order gives the age of each pluck, even for simultaneous attacks.
   const voices = new Set();

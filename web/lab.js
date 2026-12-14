@@ -325,8 +325,9 @@ function msg(s){$("status").textContent=s;}
 function dirty(){msg(cardMode?"Unsaved changes · Simulated card":"Unsaved changes · Browser storage");}
 function route(){rig.master(Number($("master").value),Number($("filter").value),line);rig.tempo(bpm());}
 async function enable(){
- await rig.enable(!!(organLoop.notes.length||Object.keys(organLoop.rotor).length));
- if(rings.hasLane||rig.engine==="Rings")await rings.enable(rig.ctx,rig.filter);
+ const audioReady=rig.enable(!!(organLoop.notes.length||Object.keys(organLoop.rotor).length));
+ const ringsReady=rig.ctx && (rings.hasLane||rig.engine==="Rings") ? rings.enable(rig.ctx,rig.filter) : null;
+ await Promise.all([audioReady,ringsReady]);
  route();
 }
 function sendState(force=false){
@@ -1015,6 +1016,8 @@ setupHardwareMidi({
  },
 });
 $("fm").src="fm1.html";render();
+// Start alongside the project read. If warmup fails, Play retries on the live context.
+if(backbeat)rings.preload().catch(()=>{});
 if(cardMode){
  // Keep Play reachable while protecting the rest of the project during hydration.
  const locked=[];
