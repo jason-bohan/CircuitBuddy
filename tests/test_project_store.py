@@ -1,4 +1,5 @@
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -247,6 +248,53 @@ class EngineTracksTest(unittest.TestCase):
 
     def song(self, engines=None):
         return {"name": "Buddy Backbeat", "engines": self.engines if engines is None else engines}
+
+    def test_buddy_backbeat_survives_process_exit_before_manifest_rename(self):
+        rhythm = {"pack": "00_Buddy", "slot": 1}
+        kit = {"shape": 0, "positions": [20, 21, 22, 23, 28, 29, 30, 31],
+               "pads": list(range(8)), "sounds": [12, 1] + [None] * 14}
+        beat = phrase(1, s0=48, s8=48, s10=48, s4=49, s12=49)
+        part = phrase(1, s0=53)
+        part["chords"] = {"0": [{"pitch": 57, "velocity": 82, "gate": 12},
+                                {"pitch": 60, "velocity": 70, "gate": 24}]}
+        part["automation"] = {"0": {"22": 8}, "48": {"22": 110}}
+        engines = [{"type": project_store.DRUM, "phrase": beat, "kit": kit},
+                   self.engines[1], None, None, {"type": project_store.ORGAN, "patch": [3, 90],
+                   "phrase": part}, None, None, None]
+        good = self.song(engines)
+        def sample(value):
+            return wav(4)[:-8] + value.to_bytes(2, "little", signed=True) * 4
+        audio = {"kick": sample(-1200), "snare": sample(511)}
+        save(self.folder, good, rhythm, takes=audio)
+
+        changed = json.loads(json.dumps(good))
+        changed["engines"][0]["kit"]["sounds"][:2] = [14, 15]
+        changed["engines"][4].update(patch=[1, 17], phrase=phrase(1, s4=72))
+        replacement = {"kick": sample(3000), "snare": sample(-81)}
+        # Kill only this disposable writer, after both new WAVs and the new
+        # manifest temp file were verified. Python cleanup does not run.
+        writer = """
+import json, os, sys
+import project_store as store
+folder, song, rhythm, audio = json.load(sys.stdin)
+publish = store.publish
+def interrupt(source, target):
+    if target.suffix == ".json":
+        os._exit(73)
+    publish(source, target)
+store.publish = interrupt
+store.save(folder, song, rhythm, takes={k: bytes.fromhex(v) for k,v in audio.items()})
+"""
+        result = subprocess.run([sys.executable, "-c", writer], cwd=Path(project_store.__file__).parent,
+                                input=json.dumps([str(self.folder.resolve()), changed, rhythm,
+                                                  {k: v.hex() for k, v in replacement.items()}]),
+                                text=True, capture_output=True)
+        self.assertEqual(result.returncode, 73, result.stderr)
+        self.assertEqual(load(self.folder, rhythm), (good, 1, False))
+        for name, data in audio.items():
+            staged = self.folder / "audio" / (project_store.digest(replacement[name]) + ".wav")
+            self.assertEqual(staged.read_bytes(), replacement[name])
+            self.assertEqual(load_audio(self.folder, name), data)
 
     def test_full_rack_round_trip_with_two_takes(self):
         save(self.folder, self.song(), self.rhythm, takes={"kick": wav(4000), "snare": wav(6000)})

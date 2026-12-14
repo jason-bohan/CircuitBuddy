@@ -28,7 +28,6 @@ static CBLogicalState drawn(const CBLogicalState *s){
     d.updates=0;d.used=0;d.in_sysex=0;memset(d.buf,0,sizeof d.buf);
     size_t t=strlen(d.title);memset(d.title+t,0,sizeof d.title-t);
     for(unsigned i=d.peaks_known;i<CB_PEAK_BINS;i++)d.peaks[i][0]=d.peaks[i][1]=0;
-    memset(d.notes+d.note_count,0,(CB_PHRASE_NOTES-d.note_count)*sizeof d.notes[0]);
     if(d.page==CB_DRUM || d.page==CB_KIT){ /* ENGINE outlives a page in both decoders; these pages don't draw it */
         d.has_engine=d.has_chord=d.has_organ=d.has_fm=0;
         d.scan=d.chorus=d.tone=d.cutoff=d.resonance=d.poly=d.arp=0;
@@ -37,6 +36,37 @@ static CBLogicalState drawn(const CBLogicalState *s){
     }
     for(unsigned p=0;p<CB_TRACKS;p++){size_t n=strlen(d.kit_name[p]);memset(d.kit_name[p]+n,0,sizeof d.kit_name[p]-n);}
     return d;
+}
+/* Compare decoded values, not object representations: assigning a CBNote or
+   CBLogicalState may copy or leave padding depending on the compiler. */
+static int same_drawn(const CBLogicalState *a,const CBLogicalState *b){
+#define FIELD(f) do { if(a->f!=b->f)return 0; } while(0)
+#define BYTES(f) do { if(memcmp(a->f,b->f,sizeof a->f))return 0; } while(0)
+    FIELD(logical);FIELD(version);FIELD(page);FIELD(track);FIELD(engine);BYTES(title);
+    FIELD(k1_label);FIELD(k1_value);FIELD(k2_label);FIELD(k2_value);
+    FIELD(k1_number);FIELD(k2_number);
+    FIELD(bar_origin);FIELD(playing);FIELD(record_mode);FIELD(bar);FIELD(step);FIELD(tick);FIELD(bpm_x10);
+    FIELD(has_engine);FIELD(scan);FIELD(chorus);FIELD(tone);FIELD(cutoff);FIELD(resonance);FIELD(poly);FIELD(arp);
+    FIELD(has_chord);FIELD(chord_quality);FIELD(chord_voicing);FIELD(chord_strum);FIELD(chord_root);
+    FIELD(has_organ);FIELD(organ_stops);FIELD(organ_speed);
+    FIELD(has_fm);FIELD(fm_ratio);FIELD(fm_depth);FIELD(fm_feedback);FIELD(fm_decay);
+    FIELD(has_status);FIELD(cpu_pct);FIELD(xruns);
+    FIELD(trim_in);FIELD(trim_out);FIELD(loop_in);FIELD(loop_out);FIELD(duration_ms);FIELD(active_pair);FIELD(fine);
+    BYTES(peaks);FIELD(peaks_known);FIELD(cursor);FIELD(view_in);FIELD(view_out);
+    FIELD(dest_pad);FIELD(dest_name);FIELD(dest_state);
+    FIELD(phrase_track);FIELD(phrase_bars);FIELD(note_count);
+    for(unsigned i=0;i<a->note_count;i++){
+        FIELD(notes[i].start);FIELD(notes[i].length);FIELD(notes[i].pitch);
+        FIELD(notes[i].velocity);FIELD(notes[i].flags);
+    }
+    for(unsigned i=0;i<CB_TRACKS;i++){
+        FIELD(rack[i].engine);FIELD(rack[i].bars);FIELD(rack[i].state);
+    }
+    FIELD(kit_held);FIELD(kit_hit);FIELD(kit_selected);BYTES(kit_colour);BYTES(kit_name);
+    FIELD(kit_wave_mask);BYTES(kit_wave);
+#undef FIELD
+#undef BYTES
+    return 1;
 }
 /* A viewer that connects now, with unlimited room, must draw exactly what the
    interrupted viewer ends with. */
@@ -47,11 +77,10 @@ static int matches_full_snapshot(void){
     for(unsigned i=0;i<8;i++){free_slots[0]=400;phone_logical_step(&fresh,TO_USB);}
     CBLogicalState a=drawn(&sinks[0]),b=drawn(&sinks[1]);
 #ifdef PL_DEBUG
-    if(memcmp(&a,&b,sizeof a))fprintf(stderr,"page %u/%u notes %u/%u scan %u/%u bar %u/%u bars %u/%u title [%s]/[%s] step %u/%u\n",
+    if(!same_drawn(&a,&b))fprintf(stderr,"page %u/%u notes %u/%u scan %u/%u bar %u/%u bars %u/%u title [%s]/[%s] step %u/%u\n",
         a.page,b.page,a.note_count,b.note_count,a.scan,b.scan,a.bar,b.bar,a.phrase_bars,b.phrase_bars,a.title,b.title,a.step,b.step);
-    for(size_t i=0;i<sizeof a;i++)if(((uint8_t*)&a)[i]!=((uint8_t*)&b)[i]){fprintf(stderr,"off %zu notes@%zu\n",i,offsetof(CBLogicalState,notes));break;}
 #endif
-    return !memcmp(&a,&b,sizeof a);
+    return same_drawn(&a,&b);
 }
 
 int main(void){
@@ -85,6 +114,13 @@ int main(void){
     for(unsigned i=0;i<140;i++)cb_segments[i]=(struct roll_segment){40+i%40,i%96,1,1};
     cb_scan=10;phone_revision++;settle();
     assert(phone->note_count==140 && phone->scan==10);
+    /* Padding alone must compare equal; a visible one-tick gate edit must not. */
+    CBLogicalState before=drawn(phone),altered=before;
+    for(size_t i=offsetof(CBNote,flags)+sizeof altered.notes[21].flags;i<sizeof(CBNote);i++)
+        ((unsigned char *)&altered.notes[21])[i]^=0xff;
+    assert(same_drawn(&before,&altered));
+    altered.notes[21].length++;
+    assert(!same_drawn(&before,&altered));
     unsigned scan_steps=0,scan_packets=0;
     for(unsigned k=0;k<20;k+=3){
         for(unsigned i=0;i<140;i++)cb_segments[i].pitch=41+(i+k)%40;

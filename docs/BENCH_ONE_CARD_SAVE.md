@@ -40,7 +40,25 @@ also check the native project, the samples on your card and the sound after rest
    the first mismatch and the expected and actual values. Don't resave over
    the evidence.
 
-## Recovery is a separate software check
+## Interrupted-save rehearsal in software
+
+The bridge test changes both drum assignments, the Organ registration, the
+chord and the Rotor sweep, then interrupts a second save. It starts a fresh
+session with empty browser storage for each case.
+
+| Interruption in the simulated file service | Result after **Load latest SD phrase** |
+| --- | --- |
+| Data exists under a temporary sample name | Loads the previous named archive. |
+| A newer archive is listed but only part of it is readable as a file | After a successful transfer, validation rejects the partial file. The bridge names the older archive it loaded. |
+| The entire new archive is published, but the save confirmation is lost | Loads the complete new version. |
+| The connection fails while reading a candidate | Reports the connection error so you can retry. |
+
+The tests compare the drum sample slots and two loops of Organ notes, gates
+and Rotor messages. The bridge archive refers to native pack samples by slot.
+The desktop store can also hold WAVs: its Buddy Backbeat test exits a separate
+writer process after replacement WAVs reach disk but before publishing the new
+song record. Reloading returns the original song and both original WAVs
+byte-for-byte. The rehearsal uses a temporary directory.
 
 The [host recovery tests](../tests/test_project_store.py) use temporary
 directories. They cover an interrupted save and a missing take in the newest
