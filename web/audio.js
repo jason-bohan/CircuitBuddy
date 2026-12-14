@@ -62,6 +62,7 @@ export class AudioRig {
   setScan(scan){this.scan=scan;this.jacquard?.setScan(scan);}
   setOrgan(patch){this.organPatch=patch;this.organ?.set(patch);}
   tempo(bpm){
+    this.rhythmMixer.tempo(bpm);
     if(this.gridFX&&this.lastTempo!==bpm){this.gridFX.port.postMessage({bpm});this.lastTempo=bpm;}
   }
   master(vol,filt,line){
@@ -74,6 +75,7 @@ export class AudioRig {
     this.input.gain.setTargetAtTime(line?.44:0,t,.008);
   }
   setRhythmMix(lane,mix){this.rhythmMixer.set(lane,mix);}
+  setRhythmSends(lane,sends){this.rhythmMixer.setSends(lane,sends);}
   drum(sound,velocity,at,m,lane){
     const c=this.ctx,output=lane===undefined?this.filter:this.rhythmMixer.input(c,this.filter,lane);
     const src=c.createBufferSource(),g=c.createGain(),hp=c.createBiquadFilter(),lp=c.createBiquadFilter();

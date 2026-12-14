@@ -1,0 +1,136 @@
+"""Opt-in Chromium PCM proof for the shared wet-only Rhythm returns."""
+import os
+import threading
+import unittest
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+
+class QuietServer(SimpleHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+
+@unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_SENDS_TEST") == "1", "opt-in Chromium PCM test")
+class TestRhythmSendsAudio(unittest.TestCase):
+    def test_actual_dry_isolation_effect_timing_and_master_worklet(self):
+        from playwright.sync_api import sync_playwright
+
+        web = Path(__file__).resolve().parents[1] / "web"
+        with ThreadingHTTPServer(("127.0.0.1", 0), partial(QuietServer, directory=str(web))) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with sync_playwright() as pw, pw.chromium.launch(
+                    executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None, args=["--mute-audio"],
+                ) as browser:
+                    page = browser.new_page()
+                    page.goto(f"http://127.0.0.1:{server.server_port}/audio.js")
+                    results = page.evaluate("""async () => {
+                      const {AudioRig} = await import('/audio.js');
+                      const rate=48000, vars=[64,0,127,64,0,0,127,0];
+                      // Offline rendering can outrun a MessagePort dispatch. Initialize
+                      // through the real worklet's message handler before the first block.
+                      // Filtering, processing, and gate timing are otherwise unmodified.
+                      const source=await (await fetch('/rhythm-fx.js')).text();
+                      const registered='registerProcessor("rhythm-grid-fx",RhythmGridFX);';
+                      if(!source.includes(registered))throw Error("Grid FX registration moved");
+                      const worklet=URL.createObjectURL(new Blob([source.replace(registered,`
+                        registerProcessor("rhythm-grid-fx", class extends RhythmGridFX {
+                          constructor({processorOptions}) {
+                            super();
+                            this.port.onmessage({data:{bpm:processorOptions.tempo}});
+                            this.port.onmessage({data:{performanceGater:processorOptions.gate}});
+                          }
+                        });
+                      `)],{type:'application/javascript'}));
+                      async function render({send, tempo=120, gate=false, grid=false, old=false, silent=false}={}) {
+                        const ctx=new OfflineAudioContext(2,rate,rate);
+                        const rig=new AudioRig();
+                        rig.ctx=ctx;rig.filter=ctx.createBiquadFilter();
+                        rig.filter.frequency.value=11000;
+                        if (grid) {
+                          await ctx.audioWorklet.addModule(worklet);
+                          rig.gridFX=new AudioWorkletNode(ctx,'rhythm-grid-fx',{
+                            outputChannelCount:[2], processorOptions:{gate,tempo},
+                          });
+                          rig.filter.connect(rig.gridFX).connect(ctx.destination);
+                        } else {
+                          rig.filter.connect(ctx.destination);
+                        }
+                        rig.tempo(tempo);
+                        const sample=ctx.createBuffer(1,576,rate), data=sample.getChannelData(0);
+                        for(let i=0;i<data.length;i++) {
+                          const t=i/data.length;data[i]=.6*Math.sin(i*2*Math.PI*750/rate)*Math.sin(Math.PI*t)**2;
+                        }
+                        rig.drums=[sample];
+                        rig.setRhythmMix(0,{pan:-1,...(silent?{volume:0}:{})});
+                        rig.setRhythmMix(1,{pan:1});
+                        if(send)rig.setRhythmSends(0,send);
+                        rig.drum(0,127,.095,vars,old?undefined:0);
+                        if(!grid)rig.drum(0,127,.185,vars,1);
+                        return ctx.startRendering().then(b=>[b.getChannelData(0),b.getChannelData(1)]);
+                      }
+                      const [dry,zero,delay,half,slow,room,both,old,oldSend,silent,master,gate,masterRoom,gateRoom]=await Promise.all([
+                        render(),render({send:{delay:0,reverb:0}}),render({send:{delay:127}}),
+                        render({send:{delay:64}}),render({send:{delay:127},tempo:60}),
+                        render({send:{reverb:127}}),render({send:{delay:127,reverb:127}}),
+                        render({old:true}),render({old:true,send:{delay:127,reverb:127}}),
+                        render({silent:true,send:{delay:127,reverb:127}}),
+                        render({send:{delay:127},grid:true}),render({send:{delay:127},grid:true,gate:true}),
+                        render({send:{reverb:127},grid:true}),render({send:{reverb:127},grid:true,gate:true}),
+                      ]);
+                      URL.revokeObjectURL(worklet);
+                      function rms(x,start,end,y) {
+                        let sum=0;
+                        start=Math.round(start*rate);end=Math.round(end*rate);
+                        for(let i=start;i<end;i++)sum+=(x[i]-(y?.[i]||0))**2;
+                        return Math.sqrt(sum/(end-start));
+                      }
+                      function maxDiff(a,b,c=null,d=null) {
+                        let diff=0;
+                        for(let i=0;i<a.length;i++)diff=Math.max(diff,Math.abs(a[i]-b[i]-(c?.[i]||0)+(d?.[i]||0)));
+                        return diff;
+                      }
+                      return {
+                        dryLevel:rms(dry[0],.095,.110),
+                        otherLaneLevel:rms(dry[1],.185,.200),
+                        zero:Math.max(...zero.map((a,i)=>maxDiff(a,dry[i]))),
+                        direct:Math.max(...old.map((a,i)=>maxDiff(a,oldSend[i]))),
+                        untouched:Math.max(...[delay,room,both].map(x=>maxDiff(x[1],dry[1]))),
+                        noSendBeforeEcho:rms(delay[0],.095,.260,dry[0]),
+                        echo:rms(delay[0],.343,.365,dry[0]),
+                        feedback:rms(delay[0],.593,.615,dry[0]),
+                        halfEcho:rms(half[0],.343,.365,dry[0]),
+                        slowBefore:rms(slow[0],.343,.365,dry[0]),
+                        slowEcho:rms(slow[0],.593,.615,dry[0]),
+                        roomEarly:rms(room[0],.108,.190,dry[0]),
+                        roomLate:rms(room[0],.25,.44,dry[0]),
+                        both:Math.max(...both.map((a,i)=>maxDiff(a,delay[i],room[i],dry[i]))),
+                        muted:rms(silent[0],.09,.9),
+                        masterEcho:rms(master[0],.343,.365),
+                        gateEcho:rms(gate[0],.343,.365),
+                        masterRoom:rms(masterRoom[0],.108,.122),
+                        gateRoom:rms(gateRoom[0],.108,.122),
+                      };
+                    }""")
+            finally:
+                server.shutdown()
+                thread.join(timeout=2)
+
+        info = str(results)
+        self.assertGreater(results["dryLevel"], 0.05, info)
+        self.assertGreater(results["otherLaneLevel"], 0.05, info)
+        for name in ("zero", "direct", "untouched", "noSendBeforeEcho", "slowBefore", "both", "muted", "gateEcho", "gateRoom"):
+            self.assertLess(results[name], 1e-6, (name, info))
+        self.assertGreater(results["echo"], 0.02, info)
+        self.assertGreater(results["feedback"], results["echo"] * 0.15, info)
+        self.assertLess(results["feedback"], results["echo"] * 0.38, info)
+        self.assertAlmostEqual(results["halfEcho"] / results["echo"], 64 / 127, places=5, msg=info)
+        self.assertAlmostEqual(results["slowEcho"], results["echo"], places=5, msg=info)
+        self.assertGreater(results["roomEarly"], 0.001, info)
+        self.assertGreater(results["roomLate"], 0, info)
+        self.assertLess(results["roomLate"], results["roomEarly"] * 0.3, info)
+        self.assertGreater(results["masterEcho"], 0.02, info)
+        self.assertGreater(results["masterRoom"], 0.01, info)
