@@ -2,6 +2,7 @@ import {JacquardTake,HeldSteps} from "./jacquard-take.js";
 import {checkKit,newKit,inRange,hitPacket} from "./drum-kit.js";
 
 import {decodeClip,encodeClip} from "./take-save.js";
+import {SectionLauncher} from "./section-launch.js";
 
 const header=[240,125,67,66];
 const drum=1,synth=2,resample=3,bass=4,chord=5,fmSynth=6,organ=7,formant=8;   // fmSynth: "fm" is the FM-1 connection below
@@ -93,6 +94,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     }
   }
   let key="",slots=[],selected=-1,running=false,tick=-1,held=0,fmOctave=2;
+  let launcher=null;   // Cue Verse / Fill (slice 3): sees each realtime byte before the players
   const pianoNotes=new Map();   // Buddy Grid key -> the pitch it started, so note off matches after an octave change
   let localOrgan=false;
   let kitBars=0,wtsBars=1,rackFocus=-1,lastRack="",kitHeld=0;
@@ -441,6 +443,8 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       if([248,250,251,252].includes(d[0]))fm.send([d[0]]);
       if(d[0]===250){tick=-1;running=true;}else if(d[0]===251)running=true;
       else if(d[0]===252)running=false;else if(d[0]===248 && running)tick++;
+      const cueEvent=launcher?.clock(d[0],"Rhythm");
+      if(cueEvent && cueEvent.kind!=="cued")report(launcher.status());
       for(const s of slots)if(s){
         const previous=s.take.state;
         s.take.clock(d[0]);
@@ -548,7 +552,15 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     }
     return true;
   }
-  return {receiveFM,receiveCR,project,snapshot,settled,inputTrigger,primaryBars,kitState,setKit,finger,strikeSound,toggleKitStep,mode(value){if(selected<2)return false;record(value==="replace"?5:4);return true;},restore(saved){
+  // Build the live launcher over every assigned synth track ("Engine n"); the
+  // drum lane and the primary WTS keep playing whatever section they hold.
+  function sections({names=["Verse","Fill"],initial=names[0],onEvent=()=>{}}={}){
+    const tracks={};
+    for(let i=2;i<8;i++)if(slots[i] && slots[i].type!==drum)tracks["Engine "+(i+1)]=slots[i].take;
+    launcher=new SectionLauncher({sections:names,initial,tracks,onEvent:e=>{onEvent(e);if(e.kind==="cued")report(launcher.status());}});
+    return launcher;
+  }
+  return {sections,receiveFM,receiveCR,project,snapshot,settled,inputTrigger,primaryBars,kitState,setKit,finger,strikeSound,toggleKitStep,mode(value){if(selected<2)return false;record(value==="replace"?5:4);return true;},restore(saved){
     project();if(!key)return;
     validateSlots(saved);
     const b=kit.binding();
