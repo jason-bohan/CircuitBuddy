@@ -661,13 +661,17 @@ void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
      * Start event numbers so older bridges still handle engine edits. Explicit
      * held-step and held-number gestures remain with their editors. */
     if(kind==5 && value && index<8 && !GRID->layout_edit && !GRID->engine_held){
+        /* 1 is a fresh Mixer hold, 3 already used for pan. The bridge and
+         * FM-1 gate this separate event against the actual open Buddy Mixer. */
+        unsigned pan=GRID->mixer_button&1u;
         unsigned p=0;while(p<32 && !GRID->held[p].active)p++;
         unsigned tune=index==0 && GRID->engine_slot>=2 && !GRID->edit;
         /* In Sample a held kit pad keeps Start: the bridge locks that pad's nearest hit. */
-        if(p==32 || tune || (index==1 && !GRID->edit)){
-            unsigned control=tune?96:index==1?111:80+index;
+        if(pan || p==32 || tune || (index==1 && !GRID->edit)){
+            if(pan)GRID->mixer_button=3;
+            unsigned control=pan?48+index:tune?96:index==1?111:80+index;
             midi(0xafu|(control<<8)|(limit(64+(int16_t)value,1,127)<<16));
-            if(p==32)return;
+            if(pan || p==32)return;
         }
     }
     if(kind==2 && value && index<8 && !GRID->layout_edit && pattern_host()){

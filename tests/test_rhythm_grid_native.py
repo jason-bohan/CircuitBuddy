@@ -38,6 +38,9 @@ class NativeGrid(unittest.TestCase):
     def test_mixer_note_is_one_arp_request_and_keeps_plain_buttons(self):
         self.exercise("arp chord")
 
+    def test_held_mixer_macros_use_signed_pan_not_levels_or_toggle(self):
+        self.exercise("mixer pan")
+
     def test_live_slot_colours(self):
         self.exercise("slot colours")
 
@@ -195,6 +198,19 @@ class NativeGrid(unittest.TestCase):
             for tick in range(128,256,16):call(frame,tick)
             self.assertEqual([v>>16 for v in notices if v&65535==0x5eaf],
                              [0,9,18,28,36,45,54,63])
+            return
+        if synth=="mixer pan":
+            call(init)
+            notices.clear()
+            call(event,2,14,1)
+            call(event,5,2,0xfffd)  # slot 3 pans left by three
+            call(event,5,3,5)       # slot 4 pans right by five
+            call(event,2,14,0)
+            self.assertEqual(notices,[(61<<16)|0x32af,(69<<16)|0x33af])
+            notices.clear()
+            call(event,5,2,0xfffd)  # same macro again without Mixer sends level
+            call(event,2,14,1);call(event,2,14,0)
+            self.assertEqual(notices,[(61<<16)|0x52af,0x015faf])
             return
         if synth=="piano":
             # docs/SYNTH_PADS.md: slots 3-8 show a two-octave keyboard in Sample view.

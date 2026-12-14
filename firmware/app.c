@@ -240,6 +240,7 @@ int app_sysex(const uint8_t *p,uint32_t n){
             cb_select_take(TRACK_LOCAL);
             for(unsigned i=0;i<6;i++){track_begin(i,0);track_kind[i]=0;organ_reset(i);}
             for(unsigned i=0;i<8;i++)mixer_level[i]=100;
+            mixer_center_pans();
             mixer_dirty=1;cb_project_id=next;
         }
         return 1;
@@ -256,6 +257,7 @@ int app_sysex(const uint8_t *p,uint32_t n){
             return 1;
         }
         if(cb_track_fx==p[4]){cb_track_fx=0;cb_dirty=1;}
+        mixer_pan[slot]=100;mixer_dirty=1;
         if(track_focus==slot)cb_select_take(TRACK_LOCAL);
         if(track_kind[slot]==7)organ_reset(slot);
         track_begin(slot,0);track_kind[slot]=p[5];return 1;
@@ -1850,6 +1852,7 @@ int app_expect(const char *what,int *got){
     else if(!strcmp(what,"mixer_open"))*got=mixer_open;
     else if(!strcmp(what,"mixer_selected"))*got=mixer_selected;
     else if(!strcmp(what,"mixer_level"))*got=mixer_level[mixer_selected];
+    else if(!strcmp(what,"mixer_pan"))*got=mixer_can_pan(mixer_selected)?(int)mixer_pan[mixer_selected-2]-100:0;
     else if(!strcmp(what,"mixer_return"))*got=mixer_return;
     else if(!strcmp(what,"formant_morph"))*got=formant_morph;
     else if(!strcmp(what,"formant_preset"))*got=formant_preset;

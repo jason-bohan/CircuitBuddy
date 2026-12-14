@@ -1,6 +1,8 @@
+import array
 import subprocess
 import tempfile
 import unittest
+import wave
 from pathlib import Path
 
 from PIL import Image
@@ -42,6 +44,57 @@ class MasterMixer(unittest.TestCase):
         self.assertGreater(peak("incoming"),200)
         self.assertLess(peak("muted"),4)
         self.assertGreater(peak("keys"),200)
+
+    def test_native_pan_isolated_after_wts_chorus_and_keeps_level(self):
+        rack=sysex(87,1,1,1, 2,1,1, 2,1,2, 2,1,1, 4,1,1, *([0,0,0]*3))
+
+        def render(a,b,pan,chorus=0):
+            script=["wait 100","master 1000",sysex(80,1,2,0),rack,
+                    sysex(74,2,2),sysex(74,3,2),sysex(74,4,4),
+                    sysex(81,2,28,chorus,70),sysex(81,3,70,0,70),
+                    sysex(107,8,2,1), # closed: valid addressed turn ignored
+                    "tap GLO","expect mixer_open 1","expect mixer_selected 2",
+                    "expect mixer_pan 0",
+                    sysex(107,8,0,1),sysex(107,8,1,1),sysex(107,8,4,1),
+                    sysex(107,8,2,0),sysex(107,8,9,1),"expect mixer_pan 0",
+                    sysex(107,8,2,64+pan//2),sysex(107,8,2,64+pan//2),
+                    f"expect mixer_pan {pan}","expect mixer_level 100","expect mixer_return 100"]
+            # Every host MIDI command advances one block; match phases and
+            # frame counts by sending zero velocity for the silent lane.
+            script += ["midi USB 92 3C "+("5A" if a else "00"),
+                       "midi USB 93 48 "+("5A" if b else "00")]
+            script+=["wait 300","wav mix.wav","wait 100","wavstop",
+                     "spin SELECT 1","expect mixer_selected 3","expect mixer_pan 0",
+                     "expect mixer_level 100","spin SELECT -1",
+                     sysex(107,3,2,61),"expect mixer_level 97", f"expect mixer_pan {pan}",
+                     "tap GLO","expect mixer_open 0","tap GLO",f"expect mixer_pan {pan}",
+                     sysex(80,1,2,0),f"expect mixer_pan {pan}",
+                     sysex(80,1,3,0),rack,sysex(74,2,2),"expect mixer_pan 0","expect mixer_level 100"]
+            with tempfile.TemporaryDirectory() as folder:
+                path=Path(folder)/"pan.txt";path.write_text("\n".join(script)+"\n")
+                result=subprocess.run([str(HOST),str(path),folder],cwd=folder,capture_output=True,text=True)
+                self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+                with wave.open(str(Path(folder)/"mix.wav"),"rb") as wav:
+                    self.assertEqual(wav.getnchannels(),2)
+                    pcm=array.array("h",wav.readframes(wav.getnframes()))
+                    return pcm[0::2],pcm[1::2]
+
+        base=render(True,False,0)
+        self.assertEqual(base[0],base[1])
+        left=render(True,False,-100);right=render(True,False,100)
+        self.assertEqual(left[0],base[0]);self.assertEqual(right[1],base[1])
+        self.assertTrue(any(base[0]))
+        self.assertFalse(any(left[1]));self.assertFalse(any(right[0]))
+        baseline_b=render(False,True,0)
+        self.assertTrue(any(baseline_b[0]))
+        self.assertEqual(baseline_b,render(False,True,-100))
+        mix=render(True,True,-100)
+        self.assertEqual(mix[1],baseline_b[1],"panning A doesn't suppress B in the other channel")
+        # The assigned WTS's wet right channel is also balanced; no shared-bus leak.
+        wet=render(True,False,0,chorus=1)
+        wet_left=render(True,False,-100,chorus=1)
+        self.assertNotEqual(wet[0],wet[1])
+        self.assertEqual(wet_left[0],wet[0]);self.assertFalse(any(wet_left[1]))
 
     def test_strip_colour_changes_live_and_while_closed(self):
         rack = sysex(87, *([2, 1, 1] * 8))

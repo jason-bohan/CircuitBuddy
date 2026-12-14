@@ -116,9 +116,9 @@ static void wts_sample(unsigned keys,unsigned local_mode,unsigned octave,const v
         if(patch.chorus){
             float pos=w->delay_i+512.f-154.57f;
             float l=pos-sweep,r=pos+sweep;unsigned i=(unsigned)l,k=(unsigned)r;
-            *left+=mono*.76f+.44f*(w->delay[i&511]+(l-i)*(w->delay[(i+1)&511]-w->delay[i&511]));
-            *right+=mono*.76f+.44f*(w->delay[k&511]+(r-k)*(w->delay[(k+1)&511]-w->delay[k&511]));
-        }else{*left+=mono;*right+=mono;}
+            *left+=mixer_pan_l[lane]*(mono*.76f+.44f*(w->delay[i&511]+(l-i)*(w->delay[(i+1)&511]-w->delay[i&511])));
+            *right+=mixer_pan_r[lane]*(mono*.76f+.44f*(w->delay[k&511]+(r-k)*(w->delay[(k+1)&511]-w->delay[k&511])));
+        }else{*left+=mono*mixer_pan_l[lane];*right+=mono*mixer_pan_r[lane];}
         w->delay_i=(w->delay_i+1)&511;if(!w->count)--w->tail;
     }
 }
