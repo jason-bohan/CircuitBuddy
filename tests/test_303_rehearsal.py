@@ -18,6 +18,12 @@ SDK_ENV = "CB_ARRHYTHMIA_SDK"
 TRACK_8 = 7
 PATTERN_1 = 0
 STEP_1 = 0
+# Independent host contract: (rate index, pulses per step, shortest slide gate).
+# engines-dev.md, "Step tools at format minor 2", at SDK_PIN.
+SLIDE_BOUNDARIES = (
+    (0, 2, 9), (1, 3, 8), (2, 4, 8), (3, 6, 7),
+    (4, 8, 7), (5, 12, 7), (6, 16, 7), (7, 24, 7),
+)
 
 
 def sdk_decoder(path):
@@ -44,8 +50,8 @@ def cell_offset(cs, track, step):
     return cs.EL_AT + track * cs.TRACK_STRIDE + PATTERN_1 * cs.EL_LEN + 8 * step
 
 
-def fixture(cs):
-    """Synthetic RUSE image: first pattern, 16 forward steps, rate index 3 (1/16)."""
+def fixture(cs, track_8_rate=3):
+    """Synthetic RUSE image: first pattern, 16 forward steps, default 1/16."""
     image = bytearray(cs.SIZE)
     image[:12] = b"RUSE" + struct.pack("<II", cs.SIZE, 1)
     image[0x10:0x30] = b"303 FIXTURE".ljust(32)
@@ -53,7 +59,8 @@ def fixture(cs):
     for track in range(8):
         base = cell_offset(cs, track, 0)
         image[base:base + 32 * 8] = bytes([0, 6, 0, 0, 7, 0xFF, 0, 0]) * 32
-        image[base + 0x100:base + 0x104] = bytes([15, 0, 3, 0])
+        rate = track_8_rate if track == TRACK_8 else 3
+        image[base + 0x100:base + 0x104] = bytes([15, 0, rate, 0])
         start = base + cs.LOCK_AT
         end = start + cs.LANES * cs.LANE_LEN
         image[start:end] = b"\xff" * (end - start)
@@ -77,13 +84,13 @@ class Native303RehearsalTest(unittest.TestCase):
             copy.write_bytes(image)
             return cs.Project(cs.find_image(copy.read_bytes()))
 
-    def one_byte_edit(self, field, value):
+    def one_byte_edit(self, field, value, track_8_rate=3):
         cs = self.cs
-        image = fixture(cs)
+        image = fixture(cs, track_8_rate)
         base = cell_offset(cs, TRACK_8, STEP_1)
         image[base + field] = value
         reopened = self.reopen(image)
-        baseline = self.reopen(fixture(cs))
+        baseline = self.reopen(fixture(cs, track_8_rate))
         # Whole-image comparison prevents a purported one-field change from
         # changing note pitch, the following step, or any other track.
         expected = baseline.img[:base + field] + bytes([value]) + baseline.img[base + field + 1:]
@@ -103,20 +110,24 @@ class Native303RehearsalTest(unittest.TestCase):
                 events = cs.song(project, locks=False).notes[TRACK_8]
                 self.assertEqual([(n[0], n[1], n[4]) for n in events], [(0, 6, velocity), (6, 12, 91)])
 
-    def test_slide_gate_overhang_at_fixed_velocity(self):
+    def test_slide_gate_overhang_at_each_native_rate(self):
         cs = self.cs
-        for gate, length, slides in [(6, 6, False), (7, 7, True)]:
-            with self.subTest(gate=gate):
-                project = self.one_byte_edit(1, gate)
-                first = cs.step_bytes(project.img, TRACK_8, PATTERN_1, STEP_1)
-                rate = cs.pattern_settings(project.img, TRACK_8, PATTERN_1)[2]
-                pulses = cs.RATE_PULSES[rate]
-                self.assertEqual((first[1], first[3], pulses), (gate, 96, 6))
-                # Host rule for a populated step. Do not infer an ABI glide
-                # from flattened MIDI export, which clips monophonic overlaps.
-                actual_length = pulses * first[1] // 6
-                self.assertEqual(actual_length, length)
-                self.assertEqual(actual_length > pulses, slides)
+        self.assertEqual(tuple(cs.RATE_PULSES), tuple(row[1] for row in SLIDE_BOUNDARIES))
+        for rate, pulses, minimum in SLIDE_BOUNDARIES:
+            for gate in sorted({6, minimum - 1, minimum, 255}):
+                with self.subTest(rate=rate, pulses=pulses, gate=gate):
+                    project = self.one_byte_edit(1, gate, track_8_rate=rate)
+                    first = cs.step_bytes(project.img, TRACK_8, PATTERN_1, STEP_1)
+                    decoded = cs.pattern_settings(project.img, TRACK_8, PATTERN_1)
+                    self.assertEqual(decoded, (15, 0, rate, 0))
+                    self.assertEqual((first[1], first[3]), (gate, 96))
+                    # The host decides a slide at a strict overhang, not on a
+                    # gate that ends at the next onset. MIDI export alone
+                    # cannot assert the native synth voice's tie/glide events.
+                    overlap = cs.RATE_PULSES[decoded[2]] * first[1] // 6 - pulses
+                    self.assertEqual(overlap > 0, gate >= minimum)
+                    if gate in (6, minimum - 1):
+                        self.assertEqual(overlap, 0)
 
 
 if __name__ == "__main__":
