@@ -24,7 +24,7 @@ Source-level trace of every physical encoder, after the Buddy Mixer, Bass ARP, S
 | Knob | Nothing held (Sample or Note) | Note, one hit held | Gap |
 | --- | --- | --- | --- |
 | 1 · Tune | `AF 80`: Mixer trim for slot 1 while Mixer is open, otherwise consumed. `AF 96` (assigned synth, Sample): Formant control 1 when Formant is active, otherwise dropped | Synth note (primary WTS, slots 3–8): pitch. Native drum: nothing | No base Tune for kit sounds or synths |
-| 2 · Start | `AF 111`: Organ → Rotor; assigned WTS → Scan; Formant → control 2; **16-sound kit → selected sound's sample Start (this slice)**; Mixer open → slot 2 trim. Held track number: engine browse | Native drum: hit velocity, not Start. Synth: note velocity. **Kit hit held in the bridge: Start lock (this slice)** | Native drum Start lock; Rhythm pad-hold on a kit step does not reach the bridge yet |
+| 2 · Start | `AF 111`: Organ → Rotor; assigned WTS → Scan; Formant → control 2; **16-sound kit → selected sound's sample Start (this slice)**; Mixer open → slot 2 trim. Held track number: engine browse | Native drum: hit velocity, not Start. Synth: note velocity. **Kit hit held in the bridge: Start lock (this slice)**. **Sample kit view, Rhythm kit pad held: `AF 111` still goes out and the bridge locks that sound's hit nearest the playhead** | Native drum Start lock |
 | 3 · Length | `AF 82`: Mixer slot 3 trim only | Synth: gate | No base edit |
 | 4 · Slope | `AF 83`: Mixer slot 4 trim only | Synth: gate (same as Length) | No Slope destination |
 | 5 · Distortion | `AF 84`: Mixer slot 5 trim only | Nothing | No destination |
@@ -62,7 +62,8 @@ The locks live in the bridge and the kit mixer, not in `grid.c`: the 16-sound ki
 - **Renderer.** A shaped hit is `F0 7D 43 42 58 pack sample velocity start cutoff F7`. Start is 0–127 of the sample length; cutoff 127 is the unfiltered sample, and an unshaped hit still uses the nine-byte packet. Each voice keeps its own one-pole filter, so a locked tail never colours another voice. See [DRUM_ENGINE.md](DRUM_ENGINE.md).
 - **Browser.** The drum kit panel has Start and Cutoff sliders and **Hold this step's hit**.
 - **Proof.** [`tests/parameter-locks.mjs`](../tests/parameter-locks.mjs) runs the real bridge lane through the compiled mixer: a base Start edit changes both kicks identically and leaves the snare's packets alone; two locks on the step-9 kick leave the step-1 kick and the snare sample-identical in both bars; clearing cutoff keeps Start; save, reload and legacy material check out. [`tests/test_drum_engine.py`](../tests/test_drum_engine.py) proves the voice-level isolation in C.
-- **Next.** Route LP Filter (`AF 86`) to cutoff when Mixer is closed. Let a held Rhythm pad select a kit step. Show the target and value on the FM-1 Kit page. Physical sound is **bench**, once the Rhythm renderer adapter exists.
+- **Held Rhythm pad (2026-12-13).** In Sample with the kit focused, a held Buddy Grid kit pad (the module's `AF 113/114` held mask) selects that pad's sound and its hit nearest the playhead, earlier first, through `holdKitHit`. The module now sends Start (`AF 111`) while that pad is held. Lifting the pad releases the hit. With no hit for the sound, Start edits the sound. Proof: `tests/rhythm-cue-lock.mjs` and the native `kit start` case.
+- **Next.** Route LP Filter (`AF 86`) to cutoff when Mixer is closed. The FM-1 Kit page readout is in [SECTION_CUE_DISPLAY.md](SECTION_CUE_DISPLAY.md). Physical sound is **bench**, once the Rhythm renderer adapter exists.
 
 ## Order of work
 

@@ -99,11 +99,20 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     }
   }
   let key="",slots=[],selected=-1,running=false,tick=-1,held=0,fmOctave=2;
-  let launcher=null;   // Cue Verse / Fill (slice 3): sees each realtime byte before the players
+  let launcher=null,sectionNames=[];   // Cue Verse / Fill (slice 3): sees each realtime byte before the players
   const pianoNotes=new Map();   // Buddy Grid key -> the pitch it started, so note off matches after an octave change
   let localOrgan=false;
   let kitBars=0,wtsBars=1,rackFocus=-1,lastRack="",kitHeld=0;
   let kitSound=0,kitHold=null;   // kit sound for base edits; {step,sound} while a kit hit is held
+  let rhythmHeld=0,rhythmPad=-1;   // Buddy Grid kit pads held (AF 113/114) and the pad whose hit is held
+  // A held Rhythm kit pad selects its sound's hit nearest the playhead, earlier first,
+  // so Start writes a lock on that step (docs/PARAMETER_LOCKS.md). No hit: the sound itself.
+  function holdPadHit(pad){
+    const take=slots[0].take,sound=slots[0].kit.pads[pad],span=take.phrase.bars*16,now=Math.round(take.position/6);
+    kitSound=sound;rhythmPad=pad;kitHold=null;
+    for(let d=0;d<=span/2;d++)for(const s of [now-d,now+d])
+      if(holdKitHit(((s%span)+span)%span,sound)){report("Step "+(kitHold.step+1)+" · Sound "+(sound+1)+" held");return;}
+  }
   function publishRack(){
     const data=[];
     for(let i=0;i<8;i++){
@@ -445,6 +454,21 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       fm.send([...header,relativeStart?101:100,d[2],247]);return true;
     }
     if(d[0]===164 && rackFocus===0 && slots[0]?.kit && d[1]<8)return finger(d[1],d[2]);
+    if(d[0]===175 && (d[1]===114 || d[1]===113) && rackFocus===0 && slots[0]?.kit){
+      const mask=d[1]===114?(rhythmHeld&128)|d[2]:(rhythmHeld&127)|((d[2]&1)<<7),pressed=mask&~rhythmHeld;
+      rhythmHeld=mask;
+      if(pressed)holdPadHit(31-Math.clz32(pressed));
+      else if(!(mask>>rhythmPad&1)){releaseKitHit();rhythmPad=-1;}
+      return false;   // the drum panel also follows the held pads
+    }
+    // Buddy Grid: hold Patterns, tap a section pad (1 Verse, 2 Fill), or the waiting one again to cancel.
+    if(d[0]===175 && d[1]===120){
+      const l=launcher;
+      if(!l)report("Press Play to cue a section.");
+      else if(d[2]?l.cue(sectionNames[d[2]-1])===null:!l.cancel())report("No section cued · "+l.status());
+      else if(!d[2])report(l.status());
+      return true;
+    }
     if(d[0]===175 && d[1]===110){kitBars=d[2];publishRack();return true;}
     if(deferredProject && d[0]<248){return false;}
     if(d[0]===175 && d[1]===108){
@@ -484,6 +508,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       if([248,250,251,252].includes(d[0]))fm.send([d[0]]);
       if(d[0]===250){tick=-1;running=true;}else if(d[0]===251)running=true;
       else if(d[0]===252)running=false;else if(d[0]===248 && running)tick++;
+      if(d[0]===250 && !launcher)sections();   // the synth tracks assigned at Start; a Buddy Grid cue needs its bar count
       const cueEvent=launcher?.clock(d[0],"Rhythm");
       if(cueEvent && cueEvent.kind!=="cued")report(launcher.status());
       for(const s of slots)if(s){
@@ -602,7 +627,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     fm.send(bandMessage(1,what+launcher.status()));
   }
   function sections({names=["Verse","Fill"],initial=names[0],onEvent=()=>{}}={}){
-    const tracks={};
+    const tracks={};sectionNames=names;
     for(let i=2;i<8;i++)if(slots[i] && slots[i].type!==drum)tracks["Engine "+(i+1)]=slots[i].take;
     launcher=new SectionLauncher({sections:names,initial,tracks,onEvent:e=>{onEvent(e);if(e.kind==="cued")report(launcher.status());cueBand(e);}});
     return launcher;

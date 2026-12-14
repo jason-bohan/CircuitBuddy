@@ -26,6 +26,7 @@ Manual: `OXI ONE MkII Manual v2.2.5b` on the owner's laptop. Printed page number
 | Notes outside the visible rows | Slow breathing pulse on the top or bottom row | Our own addition; keeps the 4-row view honest |
 | Number buttons | Current page bright, others dim; a running page that is off-screen at mid brightness | Close to the OXI's selected/active split |
 | Record armed | Slow pulse on the record LED | — |
+| Section cue (hold Patterns) | Pads 1–2: the live section solid white, a cued one flashing green on the beat until the bar line; Patterns flashes while a cue waits | OXI pending action and selected state. The section pads appear only while Patterns is held, so they do not cover step or kit pads; the button flash replaces the grid flash after release |
 
 Track colours stay the CircuitBuddy kit colours, so a pad on the Rhythm and its tile on the FM-1 screen match. That is a deliberate difference from the OXI's default sequencer palette.
 
