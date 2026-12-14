@@ -1,0 +1,43 @@
+# One-card save: owner bench
+
+**What this checks:** the current bridge-assisted save can restore the same
+Rhythm project and FM-1 part after both boxes restart. It does not check a
+single **Save** on the FM-1 for everything. That workflow is not available yet.
+
+## Make a disposable song
+
+1. Back up the Rhythm card first. Work in a disposable project copy, not the
+   original. Follow the [setup and recovery guide](SETUP_AND_RECOVERY.md) and
+   connect both boxes to the laptop with the project bridge open.
+2. Record the Rhythm pack and project slot. Add a distinctive drum hit
+   and write down its track and step. Note a sample's slot and filename.
+3. On an assignable track, make a patch you can recognize after restart. For
+   example, choose Organ with **Gospel** Stops and a non-default Rotor setting.
+   Record a short phrase and lengthen one note. Note the engine, patch values,
+   pitches, and the edited note's start step and gate length.
+
+## Save, restart, compare
+
+1. Stop recording and playback. On the Rhythm, press **Save** twice to save the
+   native project. Then use **Save full phrase to empty SD sample slot** in the
+   bridge to store the extra tracks. See [Save the song](FIRST_SONG.md#10--save-the-song).
+   The archive needs a spare slot; don't replace the sample you just noted.
+2. Wait for a successful save and for both devices to be idle. If the bridge
+   reports an error, disconnect, or unclear destination, stop the test and keep
+   the backup. Do not power-cycle or remove the card during a write.
+3. Restart both boxes normally. Reopen the same Rhythm pack and project, let
+   the bridge follow it again, and use **Load latest SD phrase**.
+4. Compare the drum hit, sample assignment, synth patch, and phrase including
+   the edited gate. Mark **pass** only if they all match. On failure, record
+   the first mismatch and the expected and actual values. Don't resave over
+   the evidence.
+
+## Recovery is a separate software check
+
+The [host recovery tests](../tests/test_project_store.py) use temporary
+directories. They cover an interrupted save and a missing take in the newest
+revision. Recovery must return the older complete song with its own audio for
+the same Rhythm project, never an older WAV paired with a newer song. That is
+evidence for the desktop archive, not proof of recovery on the physical card.
+Keep any interruption rehearsal on the host; don't pull a live card or cut
+power to test this checklist.

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "audio.h"
-enum cb_page { CB_SYNTH, CB_FX, CB_PACKS, CB_FILES, CB_WAVE, CB_SLICE, CB_RESAMPLE, CB_OVERVIEW, CB_DRUM, CB_ENGINES, CB_ROLL, CB_KIT, CB_SLOT, CB_BASS, CB_CHORD, CB_FM, CB_ORGAN=16 };
+#include "panel-leds.h"
+enum cb_page { CB_SYNTH, CB_FX, CB_PACKS, CB_FILES, CB_WAVE, CB_SLICE, CB_RESAMPLE, CB_OVERVIEW, CB_DRUM, CB_ENGINES, CB_ROLL, CB_KIT, CB_SLOT, CB_BASS, CB_CHORD, CB_FM, CB_ORGAN=16, CB_FORMANT };
 enum { CB_PACK_LIST, CB_FILE_LIST, CB_LOAD, CB_PREVIEW, CB_SELECT_REGION, CB_COPY_REGION, CB_EDITOR_AUDIO };
 static enum cb_page cb_page;
 enum { CB_NAME_WINDOW=16, CB_DIRECTORY_MAX=128 };
@@ -40,6 +41,11 @@ static char panel_pack_name[96];
 static uint8_t panel_preview_peaks[200];
 static void panel_preview_wave(unsigned frames);
 static void panel_remember_sample(unsigned ms);
+/* Bridge band, SysEx 108 (docs/SECTION_CUE_DISPLAY.md): kind 0 a pending cue, kept until
+   replaced or cleared; 1 what the cue did, for 1.5 s; 2 a kit Start/cutoff readout on the Kit page. */
+static char cb_band[64],cb_readout[40];
+static uint32_t cb_band_until,cb_readout_until;
+static unsigned cb_band_rev,cb_readout_rev,cb_readout_param,cb_readout_value,panel_paints;
 
 static int cb_bound(int value,int maximum){return value<0?0:value>maximum?maximum:value;}
 static unsigned cb_zoomed(void){return cb_view_lo!=0 || cb_view_hi!=CB_MARK_MAX;}
@@ -84,6 +90,12 @@ static void cb_zoom_update(void){
 /* The keyboard octave, for the bridge: the Rhythm's synth-slot keyboard plays the two octaves
    below the FM-1's keys (docs/SYNTH_PADS.md). SysEx 88, FM-1 -> bridge. */
 static void cb_report_octave(void){uint8_t m[]={240,125,67,66,88,(uint8_t)cb_octave,247};plat_sysex_send(m,sizeof m);}
+static unsigned cb_split_keyboard;
+static void cb_keyboard_octave(int requested){
+    /* A full lower manual needs 24 pitches below the FM-1. The synth table starts at 29. */
+    cb_octave=cb_split_keyboard && requested<2?2:cb_bound(requested,4);
+    cb_report_octave();
+}
 static void cb_report_scan(void){
     plat_midi_send(0x0bu | (0xb0u<<8) | (22u<<16) | ((uint32_t)cb_scan<<24), TO_USB);
 }
@@ -167,13 +179,29 @@ static unsigned cb_detail_pitch,cb_detail_step=127,cb_detail_gate,cb_detail_scan
 static uint8_t wts_next_pitch[7],wts_next_scan[7];
 static uint8_t cb_rack[24];
 static unsigned cb_rack_revision;
+#include "mixer-state.h"
 static void cb_live_roll(const uint8_t *p,unsigned n);
+static void cb_arp_remote(unsigned wire_slot);
+static unsigned cb_arp_is_open(void);
+static int cb_arp_input(unsigned push,int select);
 /* A request token guards selection changes. Each packet also has a monotonic sequence and ACK. */
 static void phone_subscribe_usb(void);
+#include "formant-state.h"
 int app_sysex(const uint8_t *p,uint32_t n){
     /* The device SDK assembles computer USB SysEx before it calls the app. */
     if(n==4 && p[0]==125 && p[1]==70 && p[2]==83 && p[3]==2){phone_subscribe_usb();return 1;}
     if(n<4 || p[0]!=0x7d || p[1]!=0x43 || p[2]!=0x42)return 0;
+    if(p[3]==107){mixer_message(p,n);return 1;}
+    if(p[3]==109){if(n==5)cb_arp_remote(p[4]);return 1;}
+    if(p[3]==104)return formant_message(p,n);
+    if(p[3]==102){
+        if(n!=5 || p[4]>3)return 1;
+        if(p[4]<2)cb_split_keyboard=p[4];
+        else if(!cb_split_keyboard)return 1;
+        cb_keyboard_octave((int)cb_octave+(p[4]==3)-(p[4]==2));
+        if(p[4]>=2){uint8_t ack[]={240,125,67,66,102,4,247};plat_sysex_send(ack,sizeof ack);}
+        return 1;
+    }
     if((p[3]==100 || p[3]==101) && n==5){
         unsigned speed=p[3]==100?p[4]:cb_bound((int)organ_speed[ORGAN_LOCAL]+p[4]-64,127);
         if(cb_page==CB_ORGAN && organ_slot==ORGAN_LOCAL && speed!=organ_speed[ORGAN_LOCAL]){
@@ -207,7 +235,8 @@ int app_sysex(const uint8_t *p,uint32_t n){
         if(next!=project || p[6]){
             cb_select_take(TRACK_LOCAL);
             for(unsigned i=0;i<6;i++){track_begin(i,0);track_kind[i]=0;organ_reset(i);}
-            project=next;
+            for(unsigned i=0;i<8;i++)mixer_level[i]=100;
+            mixer_dirty=1;project=next;
         }
         return 1;
     }
@@ -270,15 +299,19 @@ int app_sysex(const uint8_t *p,uint32_t n){
     if(p[3]==72 && n==9 && p[4]>=2 && p[4]<=7 && p[7]<=1 && p[8]<=3){
         bass_lane[p[4]-2].patch=(struct bass_patch){p[5],p[6],p[7],p[8]};cb_dirty=1;return 1;
     }
-    if(p[3]==67 && n==6 && p[4]>=2 && p[4]<8 && p[5]>=1 && p[5]<=7){
+    if(p[3]==67 && n==6 && p[4]>=2 && p[4]<8 && p[5]>=1 && p[5]<=(formant_available?8:7)){
         cb_slot_number=p[4];cb_slot_kind=p[5];cb_enter(CB_SLOT);return 1;
     }
-    if(p[3]==65 && n==6 && p[4]<2){wts_focus=0;cb_select_take(TRACK_LOCAL);cb_slot_number=p[4];cb_slot_kind=p[5];return 1;}
-    if(p[3]==65 && n==6 && p[4]>=2 && p[4]<8 && p[5]<=7){
+    if(p[3]==65 && n==6 && p[4]<2 && p[5]<=8){
+        wts_focus=0;cb_select_take(TRACK_LOCAL);cb_slot_number=p[4];cb_slot_kind=p[5];
+        if(p[4]==1 && p[5]==2 && (cb_page!=CB_SYNTH || cb_sample_mode!=CB_VOICE_SYNTH))cb_enter(CB_SYNTH);
+        return 1;
+    }
+    if(p[3]==65 && n==6 && p[4]>=2 && p[4]<8 && p[5]<=8){
         wts_focus=p[5]==2?p[4]-1u:0;
         cb_select_take(p[5]==3?p[4]-2u:TRACK_LOCAL);
         cb_slot_number=p[4];cb_slot_kind=p[5]?p[5]:(p[4]==2?3:1);
-        if(!p[5])cb_enter(CB_SLOT);
+        if(!p[5] || (p[5]==8 && !formant_available))cb_enter(CB_SLOT);
         else if(p[5]==2)cb_enter(CB_SYNTH);
         else if(p[5]==3)cb_enter(CB_RESAMPLE);
         else if(p[5]==4){bass_slot=p[4]-2;cb_enter(CB_BASS);}
@@ -326,8 +359,9 @@ int app_sysex(const uint8_t *p,uint32_t n){
         if(p[4]!=cb_serial || p[5]!=cb_chunk || cb_pending_count+(n-11)/4>144)return 1;
         for(unsigned i=11;i<n;i+=4){
             if(p[i]<29||p[i]>103||p[i+1]>=96||!p[i+2]||p[i+1]+p[i+2]>96||p[i+3]>1)return 1;
-            memcpy(&cb_segments_pending[cb_pending_count++],p+i,4);
         }
+        /* Keep a chunk only once every segment in it is valid. */
+        for(unsigned i=11;i<n;i+=4)memcpy(&cb_segments_pending[cb_pending_count++],p+i,4);
         if(++cb_chunk==p[6]){
             if(!cb_poly_ready || cb_segment_count!=cb_pending_count ||
                memcmp(cb_segments,cb_segments_pending,4*cb_pending_count))cb_phone_notes_dirty=1;
@@ -338,9 +372,9 @@ int app_sysex(const uint8_t *p,uint32_t n){
         return 1;
     }
     if(p[3]==87 && n==28){
-        for(unsigned i=4;i<28;i+=3)if(p[i]>7 || p[i+2]>3)return 1;
+        for(unsigned i=4;i<28;i+=3)if(p[i]>8 || p[i+2]>3)return 1;
         if(!cb_rack_revision || memcmp(cb_rack,p+4,sizeof cb_rack)){
-            memcpy(cb_rack,p+4,sizeof cb_rack);cb_rack_revision++;
+            memcpy(cb_rack,p+4,sizeof cb_rack);cb_rack_revision++;mixer_dirty=1;
         }
         return 1;
     }
@@ -348,12 +382,22 @@ int app_sysex(const uint8_t *p,uint32_t n){
         cb_detail_scan=p[7]?1u+p[8]:0;cb_roll_dirty=1;return 1;
     }
     if(p[3]==57){cb_live_roll(p,n);return 1;}
-    if(p[3]==5){if(n>=7 && p[6]==1){uint8_t cap[]={240,125,67,66,83,1,247};plat_sysex_send(cap,sizeof cap);}
+    if(p[3]==5){if(n>=7 && p[6]==1){uint8_t cap[]={240,125,67,66,83,1,247};plat_sysex_send(cap,sizeof cap);
+        uint8_t view[]={240,125,67,66,106,1,247};plat_sysex_send(view,sizeof view);}
         cb_focus_reports=n>=11 && p[10]==1;cb_sent_local_focus=2;
         cb_zoom_cap=n>=9 && p[8]==1;
         cb_kit_peak_cap=n>=10 && p[9]==1;
         cb_bridge_pages=n>=8 && p[7]==1;cb_editor_cap=n>=6 && p[5]==1;cb_bridge_v=n>=5&&p[4]==1;cb_report_scan();cb_report_octave();if((cb_page==CB_PACKS||cb_page==CB_FILES) && (cb_loading||cb_message[0]))cb_request(cb_kind);return 1;}
     if(p[3]==49 && n==8){cb_read_take(p,track_focus,0);return 1;}
+    if(p[3]==108 && n>=5 && p[4]<=2){
+        if(p[4]==2){
+            if(n<7 || p[5]>1)return 1;
+            cb_readout_param=p[5];cb_readout_value=p[6];cb_copy(cb_readout,sizeof cb_readout,p+7,n-7);
+            cb_readout_until=(plat_ms()+1500u)|1u;cb_readout_rev++;cb_kit_dirty=1;return 1;
+        }
+        cb_copy(cb_band,sizeof cb_band,p+5,n-5);
+        cb_band_until=p[4] && cb_band[0]?(plat_ms()+1500u)|1u:0;cb_band_rev++;return 1;
+    }
     if(p[3]==51 && n>6 && cb_revision==p[4]+128u*p[5]){cb_copy(cb_save_status,sizeof cb_save_status,p+6,n-6);cb_dirty=1;return 1;}
     if(p[3]==70 && n>6 && cb_page==CB_DRUM && cb_token==p[4]+128u*p[5]){
         cb_copy(cb_crop_status,sizeof cb_crop_status,p+6,n-6);cb_dest_mode=0;cb_dirty=1;return 1;
@@ -460,8 +504,13 @@ static int cb_bass_view(enum cb_page page){return page==CB_BASS || (page==CB_ROL
 static int cb_organ_view(enum cb_page page){return page==CB_ORGAN || (page==CB_ROLL && cb_slot_number>=2 && cb_slot_kind==7);}
 static int cb_chord_view(enum cb_page page){return page==CB_CHORD || (page==CB_ROLL && cb_slot_number>=2 && cb_slot_kind==5);}
 static int cb_fm_view(enum cb_page page){return page==CB_FM || (page==CB_ROLL && cb_slot_number>=2 && cb_slot_kind==6);}
+/* FM and Chord have four patch fields and two knobs, so their K1/K2 have two pages. Turning SELECT
+   moves between them (right: page 2, left: page 1), as SELECT moves within an editor elsewhere; SEL
+   press and the ENV tap keep stepping their fields. Every page starts on 1. docs/FM1_PANEL_CONTROLS.md */
+static unsigned cb_knob_page;
 static void cb_enter(enum cb_page page){
-    cb_finish_capture();cb_editor_frames=0;cb_stop_preview();cb_resample_keys=page==CB_RESAMPLE;cb_page=page;cb_loading=0;
+    if(cb_page==CB_FORMANT && page!=CB_FORMANT && !formant_remote_close)formant_control(3,1);
+    cb_finish_capture();cb_editor_frames=0;cb_stop_preview();cb_resample_keys=page==CB_RESAMPLE;cb_page=page;cb_loading=0;cb_knob_page=0;
     if(page!=CB_FILES)cb_replacing=0;
     if(page!=CB_FILES && page!=CB_PACKS && page!=CB_OVERVIEW)cb_region_browser=0;
     if(page==CB_SYNTH || page==CB_ROLL)cb_engine=0;
@@ -485,7 +534,7 @@ static void cb_live_roll(const uint8_t *p,unsigned n){
     cb_live_state=p[4];cb_live_mode=p[5];cb_live_bar=bar;
     cb_roll_cursor=p[9];cb_carry_pitch=p[10];cb_carry_gate=p[11];
     memcpy(cb_roll_notes,p+13,32);cb_roll_selected=127;cb_roll_dirty=1;
-    if(cb_page!=CB_RESAMPLE && cb_page!=CB_DRUM && (!cb_roll_present || ((cb_page==CB_SYNTH || cb_page==CB_BASS || cb_page==CB_ORGAN) && cb_live_state))){cb_roll_present=1;cb_enter(CB_ROLL);}
+    if(cb_page!=CB_FORMANT && cb_page!=CB_RESAMPLE && cb_page!=CB_DRUM && (!cb_roll_present || ((cb_page==CB_SYNTH || cb_page==CB_BASS || cb_page==CB_ORGAN) && cb_live_state))){cb_roll_present=1;cb_enter(CB_ROLL);}
 }
 static void cb_hit_scan(unsigned encoded){
     uint8_t lock[]={240,125,67,66,85,cb_slot_number,cb_detail_step,cb_detail_pitch,0,247};
@@ -513,7 +562,7 @@ static void cb_roll_event(unsigned key,unsigned value){
             if((pitch && (pitch<29 || pitch>103 || !gate || gate>96)) || (!pitch && gate))return;
         }
         if(memcmp(cb_roll_notes,cb_roll_pending,32)){memcpy(cb_roll_notes,cb_roll_pending,32);cb_roll_dirty=cb_phone_notes_dirty=1;}
-        if(!cb_roll_present && cb_page!=CB_RESAMPLE){cb_roll_present=1;cb_enter(CB_ROLL);}
+        if(!cb_roll_present && cb_page!=CB_RESAMPLE && cb_page!=CB_FORMANT){cb_roll_present=1;cb_enter(CB_ROLL);}
         return;
     }
     if(key==103){
@@ -579,10 +628,117 @@ static void cb_edit_organ(unsigned stops,unsigned speed){
         uint8_t m[]={240,125,67,66,97,organ_slot+2,stops,speed,247};plat_sysex_send(m,sizeof m);
     }
 }
+/* Observe the existing transport stream without changing routing or tempo.
+ * Idle clock never starts Play. After a silent lost bridge, stop showing
+ * stale playback even if the FM-1 itself remains connected to USB. */
+static unsigned cb_led_transport;
+static void vz_clock(unsigned status);   /* visualizer-panel.h */
+static unsigned vz_is_open(void);
+static int vz_input(uint32_t buttons,uint32_t push,unsigned overlay);
+static uint32_t cb_led_last_transport;
+static void cb_led_realtime(unsigned status){
+    if(status==250 || status==251)cb_led_transport=1;
+    else if(status==252)cb_led_transport=0;
+    if(status==248 || status==250 || status==251)cb_led_last_transport=plat_ms();
+}
+static void cb_update_panel_leds(void){
+    static uint32_t old_modes=~0u,old_keys;
+    static unsigned old_playing;
+    static enum cb_panel_record old_record;
+    if(cb_led_transport && plat_ms()-cb_led_last_transport>=2000u)cb_led_transport=0;
+    uint32_t modes=phone_enabled ? 1u<<B_GLO : 0;
+    if(mixer_open)modes|=1u<<B_GLO;
+    else if(vz_is_open())modes|=1u<<B_LFO;   /* the Visualizer is the mode now */
+    else switch(cb_page){
+    case CB_FX: modes|=1u<<B_FX;break;
+    case CB_ROLL:case CB_KIT: modes|=1u<<B_SEQ;break;
+    case CB_PACKS:case CB_FILES:case CB_WAVE:case CB_SLICE:
+    case CB_OVERVIEW:case CB_DRUM:case CB_RESAMPLE: modes|=1u<<B_EDIT;break;
+    default: modes|=1u<<B_HOME;break;
+    }
+    if(cb_arp_is_open() || (cb_bass_view(cb_page) && bass_lane[bass_slot].patch.arp))modes|=1u<<B_ARP;
+    enum cb_panel_record record=CB_REC_OFF;
+    if(cb_record || (cb_page==CB_ROLL && cb_live_state==3 && cb_led_transport))record=CB_REC_ACTIVE;
+    else if(cb_page==CB_ROLL && (cb_live_state==1 || cb_live_state==2))record=CB_REC_ARMED;
+    else if(cb_page==CB_KIT && (cb_kit_flags&1u))
+        record=(cb_led_transport && (cb_kit_flags&8u) && !(cb_kit_flags&2u))?CB_REC_ACTIVE:CB_REC_ARMED;
+    if(modes==old_modes && cb_held==old_keys && cb_led_transport==old_playing && record==old_record)return;
+    old_modes=modes;old_keys=cb_held;old_playing=cb_led_transport;old_record=record;
+    cb_panel_leds(modes,cb_held,cb_led_transport,record);
+}
+static void cb_poll_inputs(void){
+    if(plat_usb_lost()){
+        cb_led_transport=0;
+        mixer_remote_mask=0;mixer_dirty=1;
+        cb_split_keyboard=0;
+        usb_logical=usb_header=usb_view.hello=0;
+        bass_release(2);chord_release(2);fm_release(2);organ_silence(2);bass_clock_seen=0;
+        for(unsigned i=0;i<6;i++)memset(&track_wts[i],0,sizeof track_wts[i]);
+        for(unsigned pitch=0;pitch<75;pitch++)cb_seq_velocity[pitch]=cb_slot_voices[pitch]=0;
+    }
+    uint32_t packet;
+    for(unsigned i=0;i<32 && plat_midi_in(&packet,0);i++){
+        if(phone_request(packet,plat_midi_in_from()))continue;
+        unsigned status=(packet>>8)&255,note=(packet>>16)&127,velocity=(packet>>24)&127;
+        if(status==0xbc && note==123){bass_release(2);chord_release(2);fm_release(2);organ_silence(2);continue;}
+        if(status>=248){cb_led_realtime(status);bass_clock(status);vz_clock(status);continue;}
+        if(((status&15)>=8 && (status&15)<=12) || (status&15)==15){
+            if(((status&240)==144 || (status&240)==128) && note>=29 && note<=103){
+                unsigned slot=(status&15)==15?5:(status&15)-8;
+                if(track_kind[slot]==7)organ_key(slot,note,(status&240)==144?velocity:0,2);
+                else if(track_kind[slot]==6)fm_note(slot,note,(status&240)==144?velocity:0,2);
+                else if(cb_rack_revision && cb_rack[(slot+2)*3]==5)chord_note(slot,note,(status&240)==144?velocity:0,2);
+                else bass_note(slot,note,(status&240)==144?velocity:0,2);
+                continue;
+            }
+        }
+        if(status==0xbe && (note==22||note==93||note==74)){
+            if(note==22){track_wts_patch[0].scan=velocity;cb_scan_dirty=1;}
+            if(note==93)track_wts_patch[0].chorus=cb_bound(velocity,3);
+            if(note==74)track_wts_patch[0].tone=velocity;
+            if(cb_page==CB_FX)cb_dirty=1;
+            continue;
+        }
+        if(status==0x9d && velocity && !cb_record && cb_take_count){cb_trigger_take(note);continue;}
+        if(status==0xad){cb_roll_event(note,velocity);continue;}
+        unsigned channel=status&15,kind=status&240;
+        if(note>=29 && note<=103 && (channel==14 || (channel>=2 && channel<=7 && track_kind[channel-2]==2))){
+            unsigned lane=channel==14?0:channel-1;
+            if(kind==160){wts_next_pitch[lane]=note;wts_next_scan[lane]=velocity+1;continue;}
+            if(kind==144 && velocity){
+                wts_hit_scan[lane][note-29]=wts_next_pitch[lane]==note?wts_next_scan[lane]:0;
+                wts_next_pitch[lane]=0;
+            }
+        }
+        if(channel>=2 && channel<=7 && (kind==144 || kind==128) && note>=29 && note<=103){
+            if(track_kind[channel-2]==3){
+                if(kind==144 && velocity && !(track_capture && track_focus==channel-2))track_trigger(channel-2,note,velocity);
+                continue;
+            }
+            track_wts[channel-2].voices[note-29].velocity=kind==144?velocity:0;
+            unsigned bit=1u<<channel;
+            if(kind==144 && velocity)cb_slot_voices[note-29]|=bit;else cb_slot_voices[note-29]&=~bit;
+            continue;
+        }
+        if((status==0x9e||status==0x8e) && note>=29 && note<=103)
+            cb_seq_velocity[note-29]=status==0x9e?velocity:0;
+        else if(status==0xbe && (note==120||note==123))
+            for(unsigned p=0;p<75;p++)cb_seq_velocity[p]=0;
+        if(kind==176 && note==22){
+            if(cb_organ_view(cb_page))cb_edit_organ(organ_registration[organ_slot],velocity);
+            else cb_set_scan(velocity);
+        }
+    }
+}
 static void cb_input(void){
     static uint32_t previous;
     uint32_t buttons=plat_buttons(),push=buttons & ~previous; previous=buttons;
     int sel=plat_enc(EN_SELECT), k2=plat_enc(EN_K2),k1=plat_enc(EN_K1);
+    unsigned overlay=mixer_open;
+    mixer_glo_input(buttons,push);
+    if(mixer_open){mixer_adjust(sel,k1,k2);sel=k1=k2=0;}
+    if(vz_is_open())sel=k1=k2=0;   /* the page under the Visualizer keeps its values */
+    if(cb_page==CB_FORMANT){formant_control(0,sel);formant_control(1,k1);formant_control(2,k2);}
     touch_poll();uint32_t keys=touch_keys();
     for(unsigned k=0;k<27;k++)if(keys&(1u<<k))cb_velocity[k]=touch_vel(k);
     cb_held=keys;
@@ -620,7 +776,7 @@ static void cb_input(void){
         }
     }
     for(unsigned k=0;k<27;k++){
-        unsigned down=(cb_page==CB_ORGAN || cb_page==CB_BASS || cb_page==CB_CHORD || cb_page==CB_FM || cb_page==CB_SYNTH || cb_page==CB_ROLL || (cb_page==CB_RESAMPLE && !cb_record)) && (keys&(1u<<k));
+        unsigned down=(cb_page==CB_FORMANT || cb_page==CB_ORGAN || cb_page==CB_BASS || cb_page==CB_CHORD || cb_page==CB_FM || cb_page==CB_SYNTH || cb_page==CB_ROLL || (cb_page==CB_RESAMPLE && !cb_record)) && (keys&(1u<<k));
         if(down && !sent[k]){
             if(cb_page==CB_SYNTH || cb_page==CB_ROLL)wts_hit_scan[wts_focus][cb_octave*12+k]=0;
             sent[k]=(uint8_t)(29+cb_octave*12+k);
@@ -641,6 +797,8 @@ static void cb_input(void){
     }
     if(!(buttons&pair))transport_used=0;
     transport_scope=scope?(buttons&pair):0;
+    if(vz_input(buttons,push,overlay||mixer_open)){cb_poll_inputs();return;}
+    if(cb_arp_input(push,sel) || mixer_open){cb_poll_inputs();return;}
     static unsigned host_press,host_switched;
     static uint32_t host_since;
     if(buttons==(1u<<B_ENV)){
@@ -661,7 +819,7 @@ static void cb_input(void){
         }
         host_press=host_switched=0;
     }
-    if(push==(1u<<B_GLO))phone_toggle();
+
     if(push&(1u<<B_HOME))cb_enter(CB_SYNTH);
     else if(push&(1u<<B_FX))cb_enter(CB_FX);
     else if((push&(1u<<B_EDIT)) && cb_page==CB_DRUM && cb_editor_cap){
@@ -732,65 +890,7 @@ static void cb_input(void){
         uint8_t audition[]={0xf0,125,67,66,55,cb_drum_track,cb_drum_slot,cb_ids[cb_sel-cb_list_base],0xf7};
         plat_sysex_send(audition,sizeof audition);
     }
-    if(plat_usb_lost()){
-        usb_logical=usb_header=usb_view.hello=0;
-        bass_release(2);chord_release(2);fm_release(2);organ_silence(2);bass_clock_seen=0;
-        for(unsigned i=0;i<6;i++)memset(&track_wts[i],0,sizeof track_wts[i]);
-        for(unsigned pitch=0;pitch<75;pitch++)cb_seq_velocity[pitch]=cb_slot_voices[pitch]=0;
-    }
-    uint32_t packet;
-    for(unsigned i=0;i<32 && plat_midi_in(&packet,0);i++){
-        if(phone_request(packet,plat_midi_in_from()))continue;
-        unsigned status=(packet>>8)&255,note=(packet>>16)&127,velocity=(packet>>24)&127;
-        if(status==0xbc && note==123){bass_release(2);chord_release(2);fm_release(2);organ_silence(2);continue;}
-        if(status>=248){bass_clock(status);continue;}
-        if(((status&15)>=8 && (status&15)<=12) || (status&15)==15){
-            if(((status&240)==144 || (status&240)==128) && note>=29 && note<=103){
-                unsigned slot=(status&15)==15?5:(status&15)-8;
-                if(track_kind[slot]==7)organ_key(slot,note,(status&240)==144?velocity:0,2);
-                else if(track_kind[slot]==6)fm_note(slot,note,(status&240)==144?velocity:0,2);
-                else if(cb_rack_revision && cb_rack[(slot+2)*3]==5)chord_note(slot,note,(status&240)==144?velocity:0,2);
-                else bass_note(slot,note,(status&240)==144?velocity:0,2);
-                continue;
-            }
-        }
-        if(status==0xbe && (note==22||note==93||note==74)){
-            if(note==22){track_wts_patch[0].scan=velocity;cb_scan_dirty=1;}
-            if(note==93)track_wts_patch[0].chorus=cb_bound(velocity,3);
-            if(note==74)track_wts_patch[0].tone=velocity;
-            if(cb_page==CB_FX)cb_dirty=1;
-            continue;
-        }
-        if(status==0x9d && velocity && !cb_record && cb_take_count){cb_trigger_take(note);continue;}
-        if(status==0xad){cb_roll_event(note,velocity);continue;}
-        unsigned channel=status&15,kind=status&240;
-        if(note>=29 && note<=103 && (channel==14 || (channel>=2 && channel<=7 && track_kind[channel-2]==2))){
-            unsigned lane=channel==14?0:channel-1;
-            if(kind==160){wts_next_pitch[lane]=note;wts_next_scan[lane]=velocity+1;continue;}
-            if(kind==144 && velocity){
-                wts_hit_scan[lane][note-29]=wts_next_pitch[lane]==note?wts_next_scan[lane]:0;
-                wts_next_pitch[lane]=0;
-            }
-        }
-        if(channel>=2 && channel<=7 && (kind==144 || kind==128) && note>=29 && note<=103){
-            if(track_kind[channel-2]==3){
-                if(kind==144 && velocity && !(track_capture && track_focus==channel-2))track_trigger(channel-2,note,velocity);
-                continue;
-            }
-            track_wts[channel-2].voices[note-29].velocity=kind==144?velocity:0;
-            unsigned bit=1u<<channel;
-            if(kind==144 && velocity)cb_slot_voices[note-29]|=bit;else cb_slot_voices[note-29]&=~bit;
-            continue;
-        }
-        if((status==0x9e||status==0x8e) && note>=29 && note<=103)
-            cb_seq_velocity[note-29]=status==0x9e?velocity:0;
-        else if(status==0xbe && (note==120||note==123))
-            for(unsigned p=0;p<75;p++)cb_seq_velocity[p]=0;
-        if(kind==176 && note==22){
-            if(cb_organ_view(cb_page))cb_edit_organ(organ_registration[organ_slot],velocity);
-            else cb_set_scan(velocity);
-        }
-    }
+    cb_poll_inputs();
     if((cb_page==CB_ROLL || cb_page==CB_KIT) && k1)cb_gesture(k1>0?5:4);
     if((cb_page==CB_SYNTH || cb_page==CB_ROLL) && !cb_bass_view(cb_page) && !cb_chord_view(cb_page) && !cb_organ_view(cb_page) && k2){
         if(cb_page==CB_ROLL && cb_live_state && cb_detail_step<16){
@@ -801,26 +901,36 @@ static void cb_input(void){
     if(cb_bass_view(cb_page)){
         struct bass_patch *p=&bass_lane[bass_slot].patch;
         if(k1||k2){p->cutoff=cb_bound((int)p->cutoff+k1,127);p->resonance=cb_bound((int)p->resonance+k2,127);cb_bass_patch();}
-        if(push&(1u<<B_ARP)){p->arp=(p->arp+1)%4;bass_lane[bass_slot].origin=bass_clock_steps;cb_bass_patch();}
     }
     if(cb_organ_view(cb_page) && ((cb_page==CB_ORGAN && k1)||k2)){
         unsigned stops=cb_bound((int)organ_registration[organ_slot]+(cb_page==CB_ORGAN?k1:0),3);
         unsigned speed=cb_bound((int)organ_speed[organ_slot]+k2,127);
         cb_edit_organ(stops,speed);
     }
+    if((cb_page==CB_FM || cb_page==CB_CHORD) && sel && cb_knob_page!=(sel>0)){cb_knob_page=sel>0;cb_dirty=1;}
     if(cb_page==CB_FM && (k1||k2)){
         struct fm_patch *f=&fm_lane[fm_slot].patch;
-        if(k1)f->ratio=(uint8_t)(((int)f->ratio+k1%FM_RATIOS+FM_RATIOS)%FM_RATIOS);
-        f->depth=(uint8_t)cb_bound((int)f->depth+k2,127);
+        if(cb_knob_page){
+            f->feedback=(uint8_t)cb_bound((int)f->feedback+k1,127);
+            f->decay=(uint8_t)cb_bound((int)f->decay+k2,127);
+        }else{
+            if(k1)f->ratio=(uint8_t)(((int)f->ratio+k1%FM_RATIOS+FM_RATIOS)%FM_RATIOS);
+            f->depth=(uint8_t)cb_bound((int)f->depth+k2,127);
+        }
         cb_fm_patch();
     }
     if(cb_page==CB_CHORD && (k1||k2)){
         struct chord_patch *c=&chord_lane[chord_slot].patch;
-        c->quality=(uint8_t)cb_bound((int)c->quality+k1,CHORD_QUALITIES-1);
-        c->voicing=(uint8_t)cb_bound((int)c->voicing+k2,CHORD_VOICINGS-1);
+        if(cb_knob_page){
+            c->strum=(uint8_t)cb_bound((int)c->strum+k1,CHORD_STRUMS-1);
+            c->tone=(uint8_t)cb_bound((int)c->tone+k2,127);
+        }else{
+            c->quality=(uint8_t)cb_bound((int)c->quality+k1,CHORD_QUALITIES-1);
+            c->voicing=(uint8_t)cb_bound((int)c->voicing+k2,CHORD_VOICINGS-1);
+        }
         cb_chord_patch();
     }
-    if(sel && cb_page==CB_SLOT){cb_slot_kind=1+cb_bound((int)cb_slot_kind-1+sel,6);cb_dirty=1;}
+    if(sel && cb_page==CB_SLOT){cb_slot_kind=1+cb_bound((int)cb_slot_kind-1+sel,formant_available?7:6);cb_dirty=1;}
     if(sel && (cb_page==CB_SYNTH||cb_page==CB_ENGINES)){
         if(cb_page==CB_SYNTH){cb_engine_pick=0;cb_enter(CB_ENGINES);}
         cb_engine_pick=cb_bound((int)cb_engine_pick+sel,6);cb_dirty=1;
@@ -883,7 +993,7 @@ static void cb_input(void){
     }
     if(cb_page==CB_RESAMPLE && (push&(1u<<B_PLAY)) && !cb_record && cb_take_count)cb_trigger_take(60);
     if((cb_page==CB_RESAMPLE||cb_page==CB_WAVE) && (push&(1u<<B_SAVE)))cb_offer_take();
-    if(push & ((1u<<B_OCTUP)|(1u<<B_OCTDN))){cb_octave=cb_bound((int)cb_octave+((push&(1u<<B_OCTUP))?1:-1),4);cb_report_octave();}
+    if(push & ((1u<<B_OCTUP)|(1u<<B_OCTDN)))cb_keyboard_octave((int)cb_octave+((push&(1u<<B_OCTUP))?1:-1));
 }
 static void cb_line(unsigned y,const char *s,uint16_t c){draw_text_box(8,y,224,&FONT_B,s,c,0);}
 /* Panel bands fit the platform's strip canvas. All page renderers use the
@@ -984,7 +1094,7 @@ static void panel_keys(struct panel_key a,struct panel_key b,struct panel_key c)
         cv_text(x+4,8,&FONT_T,keys[i].key,P_TEXT);
         x=cv_text(x+w+4,6,&FONT_XS,keys[i].verb,color)+10;
     }
-    cv_blit(0,206);
+    cv_blit(0,206);panel_paints++;
 }
 #define PK(k,v,c) ((struct panel_key){k,v,c})
 #include "fm-panel.h"
@@ -1015,7 +1125,7 @@ static void cb_draw_scan(uint16_t accent){
     panel_value(slot,"SLOT ",wts_focus?wts_focus+2:2,"");
     panel_header("ENGINE","WTS",accent,slot);
     unsigned index=1+(cb_scan*7+63)/127;
-    panel_value(shape,"SHAPE ",index," / 8");panel_title("Jacquard",shape);
+    panel_value(shape,"SHAPE ",index," / 8");panel_title("Wave Table Synth",shape);
     panel_stage(102);
     for(int k=7;k>=0;k--)cb_trace(k*127,panel_mix(P_STAGE,accent,18+5*(7-k)),1);
     cb_trace(cb_scan*7,accent,3);
@@ -1130,7 +1240,7 @@ static const struct panel_sample *panel_kit_sample(unsigned i){
     return s->name[0] && s->pack==cb_kit_pack && !memcmp(s->name,cb_kit_names[i],panel_len(cb_kit_names[i])+1)?s:0;
 }
 static void cb_draw_kit(unsigned force){
-    static unsigned shape=255,edit=255,mask,hit,flags;
+    static unsigned shape=255,edit=255,mask,hit,flags,readout=~0u;
     static uint8_t positions[8];
     unsigned layout=force || shape!=cb_layout_shape || edit!=cb_layout_edit || memcmp(positions,cb_kit_positions,8);
     unsigned select=cb_layout_edit?cb_layout_edit-1:cb_kit_hit;
@@ -1167,7 +1277,14 @@ static void cb_draw_kit(unsigned force){
         }
         cv_blit(8+(positions[i]%8-left)*cw,50+(positions[i]/8-top)*ch);
     }
-    if(layout || hit!=select || flags!=cb_kit_flags){
+    if(cb_readout_until && !cb_layout_edit && (layout || readout!=cb_readout_rev)){
+        /* K-style readout of the Rhythm Start knob: target, parameter, ring and value. */
+        uint16_t c=cb_readout[0]=='L'?P_LILAC:P_MINT;char value[8];cb_number(cb_readout_value,value);
+        cv_begin(224,49,C_BLACK);cv_rect(0,0,224,1,P_RULE);panel_ring(0,8,21,cb_readout_value,c);
+        int x=cv_text(30,3,&FONT_XS,cb_readout_param?"CUTOFF":"START",c);
+        char target[40];panel_filename(cb_readout,target,214-x,&FONT_XS);
+        cv_text(x+8,3,&FONT_XS,target,P_TEXT);cv_text(30,17,&FONT_M,value,P_TEXT);cv_blit(8,152);
+    }else if(layout || hit!=select || flags!=cb_kit_flags || readout!=cb_readout_rev){
         const struct panel_sample *sample=panel_kit_sample(select);
         char name[96],ms[20]="";
         panel_filename(cb_kit_names[select],name,165,&FONT_B);
@@ -1183,7 +1300,7 @@ static void cb_draw_kit(unsigned force){
         if(cb_layout_edit)panel_keys(PK("PAD","Position",0),PK("PATTERN","Done",P_MINT),PN);
         else panel_keys(PK("SEL","Edit sound",0),PK("REC","Arm",P_REC),PK("PLAY","Transport",0));
     }
-    shape=cb_layout_shape;edit=cb_layout_edit;mask=cb_kit_held;hit=select;flags=cb_kit_flags;
+    shape=cb_layout_shape;edit=cb_layout_edit;mask=cb_kit_held;hit=select;flags=cb_kit_flags;readout=cb_readout_rev;
 }
 static int cb_plot_x(unsigned mark){return ((int)mark-(int)cb_view_lo)*223/(int)(cb_view_hi-cb_view_lo);}
 static void cb_editor_plot(void){
@@ -1313,10 +1430,10 @@ static void panel_engines(void){
     if(rack){panel_value(section,"SLOT ",cb_slot_number+1,"");panel_value(right,"TRACK ",cb_slot_number+1,"");}
     panel_header(rack?section:"FM-1",rack?"ASSIGN":"ENGINES",P_SKY,right);
     panel_title("Choose an engine","");
-    static const char *const names[]={"Drum kit","WTS","Resample","Bass","Sampler","Chord","FM","Organ"};
-    static const char *const desc[]={"Rhythm drum sounds","Wavetable synth","Record the mix","Mono / Poly + arp","Whole sample or slices","One key plays a chord","Two-operator sine FM","Tonewheels and rotor"};
+    static const char *const names[]={"Drum kit","WTS","Resample","Bass","Sampler","Chord","FM","Organ","Formant"};
+    static const char *const desc[]={"Rhythm drum sounds","Wavetable synth","Record the mix","Mono / Poly + arp","Whole sample or slices","One key plays a chord","Two-operator sine FM","Tonewheels and rotor","Rhythm track 8"};
     static const unsigned local[]={1,4,2,3,5,7,6};   /* name index; a rack row's kind is row+1 */
-    unsigned selected=rack?cb_slot_kind-1:cb_engine_pick,first=selected>4?selected-4:0;
+    unsigned selected=rack?(cb_slot_kind?cb_slot_kind-1:0):cb_engine_pick,first=selected>4?selected-4:0;
     for(unsigned i=0;i<5;i++){
         unsigned row=i+first,type=rack?(row<4?row:row+1):local[row];
         unsigned on=row==selected;
@@ -1358,7 +1475,7 @@ static void panel_bass(void){
     cv_blit(8,50);
     panel_bass_arp(p.arp);cb_number(p.cutoff,n);panel_control(0,"K1 Cutoff",n,p.cutoff,P_SKY);
     cb_number(p.resonance,n);panel_control(1,"K2 Resonance",n,p.resonance,P_SKY);
-    panel_keys(PK("SEL","Mono/Poly",0),PK("ARP","Mode",P_SKY),PK("REC","Phrase",P_REC));
+    panel_keys(PK("SEL","Mono/Poly",0),PK("ARP","Open",P_SKY),PK("REC","Phrase",P_REC));
 }
 /* Chord: the notes of the chord on a two-octave keyboard; a dark dot marks the root. */
 static void panel_chord(void){
@@ -1398,8 +1515,14 @@ static void panel_chord(void){
     cv_blit(8,50);
     char strum[32]="STRUM  ";for(char *e=strum+7,*c=(char *)chord_strum_name[st];*c;)*e++=*c++,*e=0;
     draw_text_box(8,126,224,&FONT_XS,strum,st?P_SKY:P_GRAY,0);
-    panel_control(0,"K1 Quality",chord_quality_name[q],q*127/(CHORD_QUALITIES-1),P_SKY);
-    panel_control(1,"K2 Voicing",chord_voicing_name[v],v*127/(CHORD_VOICINGS-1),P_SKY);
+    if(cb_knob_page){
+        unsigned tone=p.tone>127?127:p.tone;char tn[12];cb_number(tone,tn);
+        panel_control(0,"K1 Strum 2/2",chord_strum_name[st],st*127/(CHORD_STRUMS-1),P_SKY);
+        panel_control(1,"K2 Tone",tn,tone,P_SKY);
+    }else{
+        panel_control(0,"K1 Quality 1/2",chord_quality_name[q],q*127/(CHORD_QUALITIES-1),P_SKY);
+        panel_control(1,"K2 Voicing",chord_voicing_name[v],v*127/(CHORD_VOICINGS-1),P_SKY);
+    }
     panel_keys(PK("SEL","Strum",0),PK("REC","Phrase",P_REC),PK("SEQ","Back",0));
 }
 static void panel_resample_stage(void){
@@ -1460,6 +1583,65 @@ static unsigned panel_last_layout=~0u;
 #ifdef PLAT_HOST
 static unsigned panel_full_clears;
 #endif
+#include "formant-panel.h"
+#include "master-mixer-panel.h"
+#include "output-meter-panel.h"
+#include "bass-arp-panel.h"
+#include "visualizer-panel.h"
+static struct cb_arp_overlay arp_overlay;
+
+static unsigned cb_arp_is_open(void){return arp_overlay.open;}
+static unsigned cb_arp_focus(void){
+    if(!cb_bass_view(cb_page))return BASS_SLOTS;
+    if(bass_slot<BASS_SLOTS-1 &&
+       (cb_slot_number!=bass_slot+2 || cb_slot_kind!=4 || track_kind[bass_slot]!=4))return BASS_SLOTS;
+    return bass_slot;
+}
+
+static void cb_arp_remote(unsigned wire_slot){
+    /* The bridge already checked its selection. Revalidate against the actual
+       on-device view and patch; a delayed request is never a focus change. */
+    if(wire_slot<2 || wire_slot>=8 || cb_arp_focus()!=wire_slot-2 ||
+       mixer_open==CB_OVERLAY_SETTINGS)return;
+    if(mixer_open)mixer_overlay(CB_OVERLAY_CLOSED);
+    if(arp_overlay.open && arp_overlay.slot==wire_slot-2)return; /* idempotent OPEN */
+    cb_arp_toggle(&arp_overlay,wire_slot-2);
+    app_redraw();
+}
+
+static int cb_arp_input(unsigned push,int select){
+    unsigned focus=cb_arp_focus();
+    if(cb_arp_focus_changed(&arp_overlay,focus))app_redraw();
+    if(mixer_open==CB_OVERLAY_SETTINGS)return 0;
+    if(push&(1u<<B_ARP)){
+        if(mixer_open){mixer_overlay(CB_OVERLAY_CLOSED);cb_arp_close(&arp_overlay);}
+        cb_arp_toggle(&arp_overlay,focus);app_redraw();return 1;
+    }
+    if(!arp_overlay.open || mixer_open)return 0;
+    if(push&(1u<<B_HOME)){cb_arp_close(&arp_overlay);app_redraw();return 1;}
+    cb_arp_adjust(&arp_overlay,focus,select);
+    return 1;
+}
+/* The cue band covers the key hints (y 206) while a cue is pending or just landed. It repaints
+   after anything else paints that row, and on clearing hands the row back to the page. */
+static void cb_band_frame(void){
+    static unsigned rev=~0u,paints,shown;
+    if(phone_notice_until)return;
+    unsigned changed=rev!=cb_band_rev;rev=cb_band_rev;
+    if(!cb_band[0]){
+        if(shown && changed){shown=0;lcd_fill(0,206,240,30,C_BLACK);cb_dirty=1;}
+        paints=panel_paints;return;
+    }
+    if(!changed && shown && paints==panel_paints)return;
+    uint16_t c=cb_band_until?P_MINT:P_WARN;
+    const char *tag=cb_band_until?"LIVE":"CUE";
+    int w=text_w(&FONT_T,tag)+8;char text[64];
+    cv_begin(240,30,C_BLACK);cv_rect(0,0,240,1,panel_mix(C_BLACK,c,40));
+    cv_rect(8,8,w,15,panel_mix(C_BLACK,c,25));panel_frame(8,8,w,15,panel_mix(C_BLACK,c,70));
+    cv_text(12,8,&FONT_T,tag,P_TEXT);
+    panel_filename(cb_band,text,224-w-12,&FONT_XS);cv_text(w+20,6,&FONT_XS,text,c);
+    cv_blit(0,206);paints=++panel_paints;shown=1;
+}
 static void cb_draw(void){
     /* Each band paints its own background. Erase the whole LCD only when
      * the bands move or disappear, or the platform invalidates the display. */
@@ -1483,6 +1665,7 @@ static void cb_draw(void){
     case CB_CHORD: panel_chord();break;
     case CB_FM: panel_fm();break;
     case CB_ORGAN: panel_organ(full);break;
+    case CB_FORMANT: panel_formant(full,formant_preset,formant_morph,formant_attack,formant_saved);break;
     case CB_SYNTH:
         cb_draw_scan(P_SKY);panel_keys(PK("SEL","Engine",0),PK("FX","Chorus",P_LILAC),PK("EDIT","Files",0));break;
     case CB_ROLL: cb_roll_labels=0;cb_draw_roll();break;
@@ -1490,12 +1673,13 @@ static void cb_draw(void){
     case CB_FX: panel_chorus();break;
     default: panel_sample_view();break;
     }
+    panel_paints++;
 }
 void app_init(void){for(unsigned f=0;f<FM_SLOTS;f++)fm_lane[f].patch=(struct fm_patch){1,64,0,48};for(unsigned i=0;i<ORGAN_LANES;i++)organ_reset(i);for(unsigned c=0;c<CHORD_SLOTS;c++)chord_lane[c].patch=(struct chord_patch){0,0,0,90};for(unsigned i=0;i<7;i++)track_wts_patch[i]=(struct track_wts_patch){32,1,70};for(unsigned s=0;s<BASS_SLOTS;s++)bass_lane[s].patch=(struct bass_patch){62,38,0,0};for(unsigned i=0;i<75;i++)cb_inc[i]=128.0f*440.0f/44100.0f*fm_exp2f(((int)i+29-69)/12.0f);}
 void app_panic(void){fm_release(3);organ_silence(3);chord_release(3);memset(chord_voices,0,sizeof chord_voices);chord_active_count=0;memset(track_wts,0,sizeof track_wts);for(unsigned i=0;i<7;i++)track_clips[i].playing=0;bass_release(3);cb_held=0;for(unsigned p=0;p<75;p++)cb_seq_velocity[p]=cb_slot_voices[p]=0;cb_count=0;cb_sample_mode=0;cb_record=cb_take_play=0;}
 void app_say(const char *a,const char *b){(void)b;cb_say(a);}
 void app_ui_init(void){touch_on(1);cb_dirty=1;}
-void app_redraw(void){panel_last_layout=~0u;cb_dirty=1;}
+void app_redraw(void){panel_last_layout=~0u;cb_dirty=1;mixer_dirty=1;}
 void app_input_only(void){cb_input();phone_playhead_step();}
 void app_frame(void){
     static unsigned old_record,last_preview,last_capture,last_editor_progress,old_arp_step;
@@ -1503,6 +1687,7 @@ void app_frame(void){
     if(cb_page==CB_DRUM && cb_editor_cap && panel_fine!=fine)cb_dirty=1;
     panel_fine=fine;
     if(track_capture && !cb_record)cb_finish_capture();cb_input();
+    cb_update_panel_leds();
     unsigned local_organ=cb_page==CB_ORGAN && organ_slot==ORGAN_LOCAL;
     if(cb_focus_reports && local_organ!=cb_sent_local_focus){
         uint8_t m[]={240,125,67,66,99,local_organ,247};
@@ -1519,6 +1704,42 @@ void app_frame(void){
     phone_playhead_step();
     last_activity=activity;
     if(phone_notice_until && (int32_t)(plat_ms()-phone_notice_until)>=0){phone_notice_until=0;app_redraw();}
+    if(cb_band_until && (int32_t)(plat_ms()-cb_band_until)>=0){cb_band_until=0;cb_band[0]=0;cb_band_rev++;}
+    if(cb_readout_until && (int32_t)(plat_ms()-cb_readout_until)>=0){cb_readout_until=0;cb_readout_rev++;cb_kit_dirty=1;}
+    meter_enabled=mixer_open==CB_OVERLAY_MIXER;
+    if(mixer_open){
+        unsigned meter_full=panel_last_layout!=0x4000;
+        if(mixer_dirty){
+            panel_master_mixer();mixer_dirty=0;
+            if(phone_notice_until)cb_line(218,cb_notice,C_WHITE);
+        }
+        if(panel_last_layout==0x4000)panel_output_meter(meter_full);
+        cb_dirty=0;cb_phone_notes_dirty=0;cb_scan_dirty=0;cb_roll_dirty=0;cb_kit_dirty=0;
+        phone_step();
+        return;
+    }
+    if(vz.open){   /* over any page or the ARP overlay; they keep their state underneath */
+        unsigned full=panel_last_layout!=VZ_LAYOUT;
+        if(full){
+            lcd_fill(0,0,240,240,C_BLACK);panel_last_layout=VZ_LAYOUT;
+#ifdef PLAT_HOST
+            panel_full_clears++;
+#endif
+        }
+        panel_visualizer(full);
+        cb_dirty=0;cb_scan_dirty=0;cb_roll_dirty=0;cb_kit_dirty=0;
+        phone_step();return;
+    }
+    if(arp_overlay.open){
+        static unsigned last_mode=CB_ARP_MODE_COUNT;
+        unsigned focus=arp_overlay.slot;
+        unsigned mode=focus<BASS_SLOTS?bass_lane[focus].patch.arp:CB_ARP_MODE_COUNT;
+        if(panel_last_layout!=0x4002 || mode!=last_mode){
+            cb_draw_arp_overlay(&arp_overlay);panel_last_layout=0x4002;last_mode=mode;
+        }
+        cb_dirty=0;cb_scan_dirty=0;cb_roll_dirty=0;cb_kit_dirty=0;
+        phone_step();return;
+    }
     if(cb_dirty || old_record!=cb_record){old_record=cb_record;cb_dirty=0;cb_draw();
         if(phone_notice_until)cb_line(218,cb_notice,C_WHITE);
     }
@@ -1540,6 +1761,7 @@ void app_frame(void){
     else if(cb_kit_dirty && cb_page==CB_KIT)cb_draw_kit(0);
     else if((cb_roll_dirty || cb_scan_dirty) && cb_page==CB_ROLL)cb_draw_roll();
     else if(cb_scan_dirty && cb_page==CB_SYNTH)cb_draw_scan(RGB(135,213,251));
+    cb_band_frame();
     static unsigned previous_glow;
     if(cb_page==CB_ROLL && cb_live_state>=1 && cb_live_state<=3){
         unsigned phase=plat_ms()%2000u;unsigned level=phase<1000?phase:2000-phase;
@@ -1554,7 +1776,17 @@ int app_expect(const char *what,int *got){
     if(!strcmp(what,"cb_page"))*got=cb_page;
     else if(!strcmp(what,"panel_full_clears"))*got=panel_full_clears;
     else if(!strcmp(what,"cb_rows"))*got=cb_rows;
+    else if(!strcmp(what,"cb_band"))*got=cb_band[0]?(cb_band_until?2:1):0;
+    else if(!strcmp(what,"cb_readout"))*got=cb_readout_until?(int)cb_readout_value:-1;
     else if(!strcmp(what,"cb_scan"))*got=cb_scan;
+    else if(!strcmp(what,"cb_arp_open"))*got=arp_overlay.open;
+    else if(!strcmp(what,"cb_arp_mode"))*got=bass_lane[bass_slot].patch.arp;
+    else if(!strcmp(what,"mixer_open"))*got=mixer_open;
+    else if(!strcmp(what,"mixer_selected"))*got=mixer_selected;
+    else if(!strcmp(what,"mixer_level"))*got=mixer_level[mixer_selected];
+    else if(!strcmp(what,"mixer_return"))*got=mixer_return;
+    else if(!strcmp(what,"formant_morph"))*got=formant_morph;
+    else if(!strcmp(what,"formant_preset"))*got=formant_preset;
     else if(!strcmp(what,"cb_count"))*got=cb_count;
     else if(!strcmp(what,"bass_clock_pulses"))*got=bass_pulses;
     else if(!strcmp(what,"organ_stops"))*got=organ_registration[organ_slot];
@@ -1566,8 +1798,20 @@ int app_expect(const char *what,int *got){
     else if(!strcmp(what,"fm_ratio"))*got=fm_lane[fm_slot].patch.ratio;
     else if(!strcmp(what,"fm_depth"))*got=fm_lane[fm_slot].patch.depth;
     else if(!strcmp(what,"fm_feedback"))*got=fm_lane[fm_slot].patch.feedback;
+    else if(!strcmp(what,"fm_decay"))*got=fm_lane[fm_slot].patch.decay;
+    else if(!strcmp(what,"chord_tone"))*got=chord_lane[chord_slot].patch.tone;
+    else if(!strcmp(what,"cb_knob_page"))*got=(int)cb_knob_page;
     else if(!strcmp(what,"fm_voices"))*got=(int)fm_active_count;
     else if(!strcmp(what,"cb_take_count"))*got=cb_take_count;
+    else if(!strcmp(what,"cb_trim_in"))*got=(int)cb_trim_in;
+    else if(!strcmp(what,"cb_trim_out"))*got=(int)cb_trim_out;
+    else if(!strcmp(what,"vz_open"))*got=vz.open;
+    else if(!strcmp(what,"vz_beat"))*got=vz_sixteenth()%16/4+1;
+    else if(!strcmp(what,"vz_bar"))*got=vz_sixteenth()/16+1;
+    else if(!strcmp(what,"vz_step"))*got=vz_sixteenth()%16+1;
+    else if(!strcmp(what,"vz_status"))*got=vz_status();
+    else if(!strcmp(what,"vz_blits"))*got=vz.blits;
+    else if(!strcmp(what,"vz_pixels"))*got=vz.pixels;
     else return 0;
     return 1;
 }

@@ -2,96 +2,22 @@
 
 **Owner request (2026-12-13):** "When a synth engine is selected the pads show the finger drum. That is for a drum engine. The synth engines need a piano pad. It can be split with the FM-1, so the CR is the bottom octaves and the FM-1 the higher octaves. I should also be able to draw notes in the piano roll."
 
-Designed by Claude Code. The code lives in `rhythm-companion/grid.c` and `firmware/app.c`, which are under Codex's 🚧 claim at the time of writing; see the ROADMAP row for who builds it.
+## Playing the split
 
-## What happens today
+Press **Sample**, then select a synth. Slot 2 (Wave Table Synth, or WTS) and assigned WTS, Bass, Chord, FM and Organ slots use the same two-octave lower keyboard. The two bottom rows form the lowest octave and the two top rows form the next. The last white pad of each row repeats the root of the next octave. Row 4 ends on the first white pad of row 2. Row 2 ends on the lowest FM-1 key. Both copies light when held on the Rhythm, and the shared note releases when you lift the last finger. Track colours, dim accidentals and the held-key highlight follow the existing pad style.
 
-In Buddy Grid, number buttons **3–8** select the synth slots: Bass, Chord, FM, Organ or WTS on tracks 3–8. `grid.c` treats every `engine_slot >= 2` as follows:
+**Rhythm Up/Down** and **FM-1 OCT+/OCT−** move the entire split by an octave in Sample view. The FM-1 owns the register and reports it to the bridge. The current synth voices support MIDI 29–103, so a full split fits at FM-1 octave settings 2, 3 and 4. At the ends another press in that direction holds the same register. At setting 2 the Rhythm plays 29–53 and the FM-1 plays 53–79. In Note view the Rhythm arrows still scroll the piano roll.
 
-- **Sample (play) view:** pads are painted with the kit colours via `kit_track(p)`, and a press sends a kit hit (`0xa4`). A synth slot shows the finger-drum layout and plays drum sounds. That is the bug.
-- **Note view:** pads already send the roll edit messages (`0xaa` select, `0xab` toggle, `0xac` release, `0xa9` gate) to the FM-1, with pitch `base + 3 − row`. The FM-1 never sends the notes back, so pads show only the cursor and a held pad. Drawing works blind, which reads as "I can't draw".
+## Editing the roll
 
-Slot 2 (WTS, Jacquard) is already right in both views, because its take lives on the Rhythm (`GRID->note`). The fix brings slots 3–8 to the same standard.
+Hold Sample and press a synth number, or press Note on the selected synth. Tap a cell to toggle a pitch, hold an onset and tap a later column to tie it, or hold an onset and turn Length to edit its gate. Buttons 1 and 2 select an eight-step page. Up/Down scroll by four semitones.
 
-## 1. Play view: a piano across the 8 × 4 grid
+The primary WTS roll reads its native Rhythm pattern. On assigned slots, the Rhythm remembers the cells drawn on its current two pages and clears those lights when the slot or pitch window changes. The FM-1 and the logical phone view show the bridge phrase, including notes recorded from the keys. The Arrhythmia module has no MIDI input for sending that phrase back to the Rhythm pad LEDs.
 
-Two octaves, two rows per octave, laid out like a keyboard (OXI ONE keyboard view, adapted to 8 columns):
+## MIDI for the linked keyboard
 
-```
-row 0  (top)    upper octave, black keys:   ·  C# D#  ·  F# G# A#  ·
-row 1           upper octave, white keys:   C  D  E  F  G  A  B  C'
-row 2           lower octave, black keys:   ·  C# D#  ·  F# G# A#  ·
-row 3 (bottom)  lower octave, white keys:   C  D  E  F  G  A  B  C'
-```
+The module sends poly pressure on channel 6. Keys 24–48 identify semitone offsets (both middle-root pads send 36) and velocity zero releases them. Key 127 with value 63 or 65 requests Down or Up. The bridge sends CircuitBuddy SysEx command 102 with one byte (0 leave split, 1 enter, 2 down, 3 up). The FM-1 returns its actual octave in command 88 on changes and at either limit. For a Rhythm arrow, command 102 value 4 follows the report and releases any pad events queued during the round trip. The primary WTS feeds the same recorder as its local keys. Assigned synths feed their own track recorder.
 
-- Column 8 of a white row is the next octave's C, so a scale can be run end to end. The `·` pads have no key and stay unlit.
-- **Split with the FM-1:** the Rhythm plays the two octaves *below* the FM-1 keyboard. The FM-1's 27 keys start at `29 + 12 × octave`, so the Rhythm's lower C is `29 + 12 × (octave − 2)`, clamped at 29. Moving the FM-1 octave moves the Rhythm with it, and the two together cover four octaves without overlap. At FM-1 octaves 0 and 1 the clamp makes them overlap; that is accepted.
-- **Up / Down on the Rhythm** shifts its range by an octave on top of that offset, for basslines that sit lower still. It is shown on the FM-1 band as `CR C1–B2`.
-- **Colours (OXI reference, PAD_STYLE rule 8):**
-  - White keys: the slot's track colour, dim.
-  - Black keys: the same colour, dimmer.
-  - Every C: brighter, like the OXI's root highlight, so the octave is findable without looking at the FM-1.
-  - A held key: near-white, the existing held style.
-  - A note the sequencer is playing on that slot: a brief flash in the track colour, so you can see the line move.
-- A press sends **note on / note off with pitch and velocity** for that slot. This is a new Rhythm → FM-1 message: pitch and velocity in one message, `slot` taken from `engine_slot`. The FM-1 routes it exactly as a local key on that slot's engine (the same `*_note(slot, pitch, velocity, owner)` call the FM-1 keys use, with its own owner bit), so record arm, the phrase and the second screen all see it.
-- Velocity comes from the pad's pressure value, as kit hits do today.
+## Owner bench
 
-## 2. Note view: a roll you can see and draw on
-
-Keep today's gestures; they already match the OXI grid conventions and the WTS view:
-- Tap a pad: toggle a note.
-- Hold the first pad and tap the last: tie.
-- Hold and turn K1–K3: edit that step.
-- Up/Down move four semitones; buttons 1–2 pick the page.
-
-What is missing is the feedback:
-- **FM-1 → Rhythm roll readback.** When a slot 3–8 roll is open on the Rhythm, and after every edit, the FM-1 sends the notes visible in the current 8-step × 4-pitch window. For each of the 32 cells that is one bit for note start and one for held gate; 8 bytes per window fit in one message.
-- Send it on these events: opening the view, an edit, a page or base change, and a new bar while Follow is on.
-- The Rhythm paints those cells exactly as the WTS view does:
-  - Attack bright.
-  - Held gate dimmer.
-  - Playhead brightens.
-  - Notes above or below the window breathe on the top or bottom row.
-- This keeps the take on the FM-1 (where tracks 3–8 already live, and which the save format expects) and costs the Rhythm 8 bytes per window, not a copy of the phrase.
-
-## As built (Claude Code, 2026-12-13)
-
-**Rhythm (`rhythm-companion/grid.c`, `02cbgrid.mod`):**
-- **Sample view on slots 3–8** shows the keyboard above, in the slot's colour.
-  - Every C is bright, white keys dim (`>>2`), black keys dimmer (`>>3`), gaps unlit, a held key near-white.
-  - A press sends `0xa5 note velocity`, with note `24 + 12 × shift + key`; release sends velocity 0.
-  - Up/Down shift the keyboard ±1 octave (−2 to +2).
-- **Note view on slots 3–8** lights the notes you tap at once, as the Jacquard grid does. A chord in one column lights every row.
-  - **Limit:** the Arrhythmia host gives modules no MIDI input, so the FM‑1 cannot send notes back to the pads. The Rhythm keeps its own 8‑byte copy of what was drawn on the bar's two pages.
-  - That copy clears when you change slot or move the pitch window. Notes recorded on the FM‑1, or drawn before, show on the FM‑1 roll and the second screen but not on the pads.
-- **Space:** the module had 12 bytes of RAM and about 390 bytes of code space free. The SDK LED table is now written as 24 word stores, which freed the room. The image is 13,280 bytes (was 13,380).
-
-**FM‑1 (`firmware/app.c`):** SysEx **88** reports the keyboard octave, on the bridge hello and on every OCT press: `F0 7D 43 42 58 octave F7`.
-
-**Bridge (`web/engine-slots.js`):**
-- `0xa5` plays `29 + 12 × (FM‑1 octave − 2) + note − 24`, clamped to 29–103, on the slot's channel. That is the same path as the old pad notes, so record and the take see it.
-- Note off releases the pitch that started, even if the octave changed in between, and leaving the slot releases held keys.
-- A drum kit on a synth slot still plays drums: note modulo 8 picks the pad.
-
-**Tests:**
-- `tests/test_rhythm_grid_native.py` (keyboard colours, notes, shift, drawn notes per page, clear on window move).
-- `tests/synth-pads.mjs` (split, octave follow, matched note off, release on leave, drum slot).
-- `tests/test_synth_pads.py` (octave report).
-
-## Tests to write
-
-- **Native grid test** (`tests/test_rhythm_grid_native.py`):
-  - Select slot 4 in Sample view. Pads show the piano colours, not `kit_track` colours.
-  - A press emits the new note message with the right pitch for FM-1 octave 2 (lower C = 29 + 0) and octave 3 (lower C = 41).
-  - Up shifts by 12.
-- **Simulator test** (`firmware`): the new message plays the slot's engine and is recorded into the phrase when armed.
-- **Roll readback:**
-  - Draw a note from the Rhythm, then read the readback message: the cell is set.
-  - Move the base: the window follows.
-  - A note outside the window sets the edge flag.
-
-## Bench · owner
-
-1. **Piano layout:** select a Bass track with button 3–8. The pads show a two-octave keyboard in the track colour with the Cs brighter, and no drum colours.
-2. **Split:** play C on the bottom-left pad and the lowest key on the FM-1. They are two octaves apart. Move the FM-1 octave up and both move.
-3. **Drawing:** press Note, then tap three pads. Each lights at once, and the notes appear on the FM-1 roll and the second screen. Play: the playhead passes over them and they sound.
+With Buddy Backbeat running, press Sample then 2. Play the leftmost white pad on each Rhythm manual and the lowest FM-1 key in sequence. They should rise in two octave jumps. Press Rhythm Up, repeat, then press FM-1 OCT− and repeat. Try the same with Organ on slot 5. Hold a low note while changing octaves and release it. Press Note to verify that the arrows still scroll the roll, then return to the drum kit.

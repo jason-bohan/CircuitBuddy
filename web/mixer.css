@@ -1,0 +1,67 @@
+:root{color-scheme:dark;font-family:system-ui,sans-serif;color:#e8efef;background:#10171d;--muted:#9eb1b9}
+*{box-sizing:border-box}
+body{margin:0;padding:clamp(10px,4vw,40px);min-width:240px}
+.console{margin:auto;max-width:1260px;border:1px solid #3a4b54;border-radius:18px;background:#19242c;overflow:hidden;box-shadow:0 20px 60px #0a1117}
+.top,.bar,.tools,.send span{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.top{padding:18px clamp(14px,3vw,25px)}
+h1{font-size:clamp(2.4rem,6vw,4.4rem);letter-spacing:-.065em;line-height:1;margin:4px 0}
+h2{font-size:1.07rem;margin:3px 0;line-height:1.15}
+p{margin:0}
+.kicker,.strip header p,.badge,.level,.send output{font:650 .7rem ui-monospace,monospace;letter-spacing:.04em;text-transform:uppercase}
+.kicker,.subtitle,footer,small{color:var(--muted)}
+.subtitle{margin-top:5px;font-size:.87rem}
+a{color:#b4ded0;text-underline-offset:3px;font-size:.83rem}
+.bar{padding:9px 15px;background:#10191f;border-block:1px solid #364852;font-size:.8rem}
+.badge{border:1px solid #7a6438;color:#ffe1a4;padding:5px 7px;border-radius:4px}
+.surface{display:grid;grid-template-columns:minmax(0,1fr) 112px}
+#lanes{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(100px,1fr);overflow-x:auto;scroll-snap-type:x proximity;scrollbar-color:#739095 #142029}
+#master{border-left:2px solid #4c636c}
+.strip{padding:11px 8px 9px;min-width:0;border-right:1px solid #3a4b54;min-height:360px;scroll-snap-align:start;--ink:#f3bd87}
+.strip[data-source=synth]{--ink:#91deca;background:#1c2a31}
+.strip[data-source=master]{--ink:#c4d8ff;background:#263540;border:0;height:100%}
+.strip header{padding-top:7px;border-top:3px solid var(--ink);min-height:65px}
+.strip header p,.level{color:var(--ink)}
+.strip[data-blocked=true] .fader{opacity:.5}
+.fader{display:grid;grid-template-columns:28px minmax(0,1fr);height:150px;align-items:stretch;padding:6px 3px}
+.guide{font: .63rem ui-monospace,monospace;color:var(--muted);position:relative;text-align:right}
+.guide span{position:absolute;right:0;top:0}
+.guide span:nth-child(2){top:10%}
+.guide span:nth-child(3){top:27%}
+.guide span:last-child{top:auto;bottom:0}
+input[type=range]{accent-color:var(--ink);cursor:pointer}
+.fader input{writing-mode:vertical-lr;direction:rtl;height:100%;width:30px;margin:auto}
+.level{display:block;text-align:center;padding:5px;background:#0e171d;border-radius:3px}
+.actions{display:flex;gap:4px;margin:9px 0}
+button{font:650 .7rem system-ui;color:#e8efef;background:#263742;border:1px solid #647883;border-radius:5px;padding:6px;cursor:pointer}
+.actions button{flex:1;padding-inline:2px}
+button[data-key=mute][aria-pressed=true]{background:#ffc6a1;color:#481e11;border-color:#ffc6a1}
+button[data-key=solo][aria-pressed=true]{background:#c3e99a;color:#243815;border-color:#c3e99a}
+.send{font-size:.69rem;display:grid;min-height:39px}
+.send span{gap:2px;flex-wrap:nowrap}
+.send input{width:100%;margin:0}
+.meter{min-height:39px;color:var(--muted);font-size:.68rem}
+.readout{font:.65rem ui-monospace,monospace;color:#dce4e2;min-height:1.4em}
+footer{border-top:1px solid #40525a;padding:12px 15px;font-size:.8rem}
+:focus-visible{outline:2px solid #fff0bb;outline-offset:2px}
+@media(max-width:520px){.surface{grid-template-columns:minmax(0,1fr) 86px}#lanes{grid-auto-columns:100px}}
+
+/* Extended Pin owns the heading and connection state when this surface is embedded. */
+.embedded body{padding:0}
+.embedded .console{border:0;border-radius:0;box-shadow:none}
+.embedded :is(.top,footer){display:none}
+.embedded .bar{padding:5px 9px;border-top:0}
+.embedded .surface{grid-template-columns:minmax(0,1fr) 77px}
+.embedded #lanes{grid-auto-columns:minmax(74px,1fr)}
+.embedded .strip{padding:6px 5px;min-height:270px}
+.embedded .strip header{min-height:50px;padding-top:4px}
+.embedded .strip h2{font-size:.85rem;overflow-wrap:anywhere}
+.embedded .strip small{font-size:.69rem}
+.embedded .fader{height:92px;grid-template-columns:21px minmax(0,1fr)}
+.embedded .guide{font-size:.55rem}
+.embedded .actions{gap:2px;margin:6px 0}
+.embedded .actions button{padding:5px 1px;font-size:.62rem}
+.embedded .send span{flex-wrap:wrap}
+
+.embed-label,.embedded .full-label{display:none}
+.embedded .embed-label{display:inline}
+.embedded #master .strip header p,.embedded #master .strip small{font-size:.6rem;white-space:nowrap}

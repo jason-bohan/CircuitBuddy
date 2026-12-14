@@ -34,17 +34,21 @@ export function rhythmKit(access,fm,report,onBinding=()=>{}){
       try{port.send([240,0,32,41,1,99,73,247]);}catch(e){finish();reject(e);}
     });
   }
-  function endPreview(){
+  function endPreview(restoreSlot=true){
     if(!audition)return;
     const {port,ch,slot,timer}=audition;audition=null;clearTimeout(timer);
-    if(port.state==="connected"){port.send([128+ch,60,0]);port.send([176+ch,8,slot]);}
+    if(port.state==="connected"){
+      port.send([128+ch,60,0]);
+      if(restoreSlot)port.send([176+ch,8,slot]);
+    }
   }
-  function stop(){projectName="";mappedSlots=[];miniatures.clear();extraKit=null;source=null;mapActive=false;heldMask=0;endPreview();epoch++;selected=-1;selectedSlot=-1;loadingRow=false;tracks=[];peaks.clear();binding=null;onBinding();pendingRow=undefined;bindingInProgress=false;synthSelected=false;}
-  function forget(){stop();localStorage.removeItem(bindingKey);}
+  function stop(restorePreview=true){projectName="";mappedSlots=[];miniatures.clear();extraKit=null;source=null;mapActive=false;heldMask=0;endPreview(restorePreview);epoch++;selected=-1;selectedSlot=-1;loadingRow=false;tracks=[];peaks.clear();binding=null;onBinding();pendingRow=undefined;bindingInProgress=false;synthSelected=false;}
+  function forget(restorePreview=true){stop(restorePreview);localStorage.removeItem(bindingKey);}
   async function follow(id,project,firstRow){
     stop();const current=epoch;bindingInProgress=true;pendingRow=firstRow;
     try{
       const device=await settings();
+      if(current!==epoch)return;
       if(device.id!==id)throw Error("Open the saved project's pack on the Rhythm.");
       const list=await rhythmDirectory(access,id),image=await fetchRhythmProject(access,id,project);
       if(current!==epoch)return;
@@ -53,7 +57,7 @@ export function rhythmKit(access,fm,report,onBinding=()=>{}){
       channels=device.channels;pack=id;rows=list;
       // Native session: eight sample slots, then per-track macro records (41 bytes each).
       tracks=Array.from({length:8},(_,i)=>({slot:image[0x28cec+i],
-        start:image[0x28d21+41*i]&127,length:image[0x28d22+41*i]&127}));
+        volume:image[0x28d30+41*i]&127,tune:image[0x28d20+41*i]&127,start:image[0x28d21+41*i]&127,length:image[0x28d22+41*i]&127}));
       projectName=String.fromCharCode(...image.slice(16,48)).split("\0",1)[0].trimEnd().replace(/[^ -~]/g,"?");
       binding={pack:id,project};onBinding();localStorage.setItem(bindingKey,JSON.stringify(binding));
       bindingInProgress=false;
@@ -144,6 +148,11 @@ export function rhythmKit(access,fm,report,onBinding=()=>{}){
     finally{readingMiniature=false;}
   }
   function receive(d){
+    if(d.length===2 && d[0]===0xcf){
+      // A reload can replace the active tracks even when its slot number is the same.
+      forget(false);report("Rhythm project loaded. Follow the current project to edit its pads.");
+      return false;
+    }
     if(d.length===7 && [240,125,67,66,89,1,247].every((v,i)=>v===d[i])){polyPort=output();return true;}
     if(d[0]===175 && (d[1]===114||d[1]===113)){
       heldMask=d[1]===114?(heldMask&128)|d[2]:(heldMask&127)|((d[2]&1)<<7);
@@ -177,7 +186,7 @@ export function rhythmKit(access,fm,report,onBinding=()=>{}){
     }
     if(!tracks.length)return false;
     if(isSettings(d)){
-      if(d[25]!==pack){stop();report("Rhythm pack changed. Follow its current project.");}
+      if(d[25]!==pack){forget(false);report("Rhythm pack changed. Follow its current project.");}
       else if(channels.some((v,i)=>v!==d[7+i])){
         const next=Array.from(d.slice(7,15));
         if(next.some(v=>v>15)||new Set(next).size!==8){
@@ -226,31 +235,39 @@ export function rhythmKit(access,fm,report,onBinding=()=>{}){
     const channel=channels[ch];port.send([176+channel,8,d[7]]);port.send([144+channel,60,96]);
     audition={port,ch:channel,slot:t.slot,timer:setTimeout(endPreview,700)};
   }
-  async function savePad(d){
+  async function savePad(d,sourceWav){
     if(d.length!==16)return;
     const [lo,hi,id,ch,slot,dest,inLo,inHi,outLo,outHi]=d.slice(5,-1);
     const start=inLo+128*inHi,end=outLo+128*outHi;
-    const message=text=>fm.send([240,125,67,66,70,lo,hi,...Array.from(text.slice(0,46),c=>c.charCodeAt(0)&127),247]);
+    const message=text=>{
+      if(fm.state!=="disconnected")fm.send([240,125,67,66,70,lo,hi,...Array.from(text.slice(0,46),c=>c.charCodeAt(0)&127),247]);
+    };
     if(saving){message("Save already in progress");return;}
-    if(id!==pack || selected!==ch || sampleAt(ch)!==slot || !tracks[dest] || start>=end){
-      message("Select the drum again");return;
+    if(!sourceWav || id!==pack || selected!==ch || sampleAt(ch)!==slot || !tracks[dest] || start>=end){
+      message("Tap another drum, then return");return;
     }
     try{
-      const read=async()=>cropRhythmWave(await sourceWave(id,slot),start,end);
+      const read=()=>cropRhythmWave(sourceWav,start,end);
       await writePad(id,dest,"Cut "+(slot+1)+" "+start+"-"+end,read,message);
-    }catch(e){message(e.message);report(e.message);}
+    }catch(e){message(e.panelMessage??e.message);report(e.message);}
   }
-  async function writePad(id,dest,stem,readWave,message){
+  async function writePad(id,dest,stem,readWave,message,sourceCurrent=()=>true){
     if(saving)throw Error("Save already in progress");
     const session=binding,owner=extraKit,target=tracks[dest],priorSlot=sampleAt(dest),port=output();
     if(!port || !session || !target || id!==session.pack)throw Error("Follow the destination Rhythm project first");
-    const stillCurrent=()=>binding===session && owner===extraKit && tracks[dest]===target && sampleAt(dest)===priorSlot && output()===port;
+    const stillCurrent=()=>sourceCurrent() && binding===session && owner===extraKit && tracks[dest]===target && sampleAt(dest)===priorSlot && output()===port;
     saving=true;
     try{
       const wav=await readWave();
       if(!stillCurrent())throw Error("Project or pad changed");
-      const row=await saveRhythmTake(access,id,stem,wav);
-      let active;try{active=await settings();}catch{throw Error("Saved "+row.name+". Reconnect to assign the track.");}
+      const row=await saveRhythmTake(access,id,stem,wav,stillCurrent);
+      let active;
+      try{active=await settings();}catch{
+        // Keep the filename in the bridge log, but fit the outcome into the panel reply.
+        const error=new Error("Saved "+row.name+". Reconnect to assign the track.");
+        error.panelMessage="WAV saved; pad not assigned.";
+        throw error;
+      }
       if(!stillCurrent() || active.id!==id || active.channels[dest]!==channels[dest]){
         message("WAV saved; pad changed");report("Saved "+row.name+". Pad assignment skipped after a project or device change.");return {...row,assigned:false};
       }
@@ -273,9 +290,9 @@ export function rhythmKit(access,fm,report,onBinding=()=>{}){
     if(!packet || !binding || !port || port!==polyPort || packet[5]!==binding.pack)return false;
     port.send(packet);return true;
   }
-  return {sourceWave,savePad,padOverview,printPhrase(id,dest,name,readWave){
+  return {sourceWave,savePad,padOverview,printPhrase(id,dest,name,readWave,sourceCurrent){
       if(extraKit)throw Error("Select the main drum kit to print onto a Rhythm track.");
-      return writePad(id,dest,name,readWave,()=>{});
+      return writePad(id,dest,name,readWave,()=>{},sourceCurrent);
     },selectSlotKit(refs,save){
       extraKit=refs?{refs,save}:null;mapActive=false;
     },usePrimaryPads(k,persist){
@@ -286,8 +303,16 @@ export function rhythmKit(access,fm,report,onBinding=()=>{}){
       }};
     },clearPrimaryPads(){
       if(extraKit?.primary){extraKit=null;mapActive=false;selectedSlot=-1;++epoch;loadingRow=false;}
-    },binding:()=>binding,sampleRefs:()=>tracks.map(t=>t.slot),sampleList:()=>rows.slice(),sendKitHit,
+    },binding:()=>binding,formantSeed:()=>binding && channels[7]<16 && channels.filter(ch=>ch===channels[7]).length===1?
+      {pack:binding.pack,channel:channels[7],preset:tracks[7].slot<16?tracks[7].slot:127,morph:tracks[7].tune,attack:tracks[7].start}:null,
+    sampleRefs:()=>tracks.map(t=>t.slot),sampleList:()=>rows.slice(),sendKitHit,
     resetKitPort(){polyPort=null;},showKit(ch,mask=0,refs,layout){heldMask=mask;kitMap(ch,refs,layout);},
+    mixerChannelsReady(){return !!binding && channels.length===8 && channels.every(c=>c<16) && new Set(channels).size===8;},
+    trimNative(first,end,percent){
+      const port=output();
+      if(!port || !binding || !this.mixerChannelsReady())return;
+      for(let i=first;i<end;i++)port.send([176+channels[i],29,Math.round(tracks[i].volume*percent/100)]);
+    },
     drumNote(track,velocity,ref){const port=output(),ch=channels[track];if(!port||ch==null||ch>15)return;
       const previous=tracks[track]?.slot,flip=velocity && ref!=null && previous!=null && previous!==ref;
       if(flip)port.send([176+ch,8,ref]);

@@ -9,12 +9,27 @@ wav.write("RIFF");wav.writeUInt32LE(wav.length-8,4);wav.write("WAVEfmt ",8);
 wav.writeUInt32LE(16,16);wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);
 wav.writeUInt32LE(8000,24);wav.writeUInt32LE(16000,28);wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);
 wav.write("data",36);wav.writeUInt32LE(2*frames,40);wav.writeInt16LE(32767,wav.length-2);
+let cardWave=wav;
+const writes=[];
+const project=new Uint8Array(0x29484);
+project.set(Buffer.from("RUSE"));
 globalThis.OfflineAudioContext=class {
+  constructor(_,outputFrames){this.outputFrames=outputFrames;}
   createBufferSource(){return {connect(){},start(){}};}
   createBuffer(_,n){const pcm=new Float32Array(n);return this.buffer={getChannelData:()=>pcm};}
-  async startRendering(){return this.buffer;}
+  async startRendering(){
+    const input=this.buffer.getChannelData(0);
+    const rendered=Float32Array.from({length:this.outputFrames},
+      (_,i)=>input[Math.floor(i*input.length/this.outputFrames)]);
+    return {getChannelData:()=>rendered};
+  }
 };
-mock.module("../web/rhythm-sample.js",{exports:{...files,fetchRhythmSample:async()=>{audioReads++;return wav;},rhythmDirectory:async()=>{
+mock.module("../web/rhythm-sample.js",{exports:{...files,
+  fetchRhythmProject:async()=>project,
+  saveRhythmTake:async(_access,pack,_name,bytes)=>{
+    writes.push({pack,bytes});return {id:12,name:"12_Cut.wav"};
+  },
+  fetchRhythmSample:async()=>{audioReads++;return cardWave;},rhythmDirectory:async()=>{
   reads++;return rows.slice();
 }}});
 const {connectBridge}=await import("../web/fm1-bridge.js");
@@ -22,20 +37,25 @@ const header=[240,125,67,66];
 const input=Object.assign(new EventTarget(),{name:"CircuitBuddy FM-1",state:"connected",open:async()=>{}});
 const receive=data=>input.dispatchEvent(new MessageEvent("midimessage",{data:Uint8Array.from(data)}));
 const sent=[];
-let done;
+let done,holdCompletion;
 const output={...input,send(data){
   sent.push(data);
   if([32,33,34,35,36,37].includes(data[4])){
     queueMicrotask(()=>{
-      receive([...header,17,...data.slice(5,9),247]);
-      if(data[4]===35)done();
+      const ack=()=>{
+        receive([...header,17,...data.slice(5,9),247]);
+        if(data[4]===35)done();
+      };
+      if(data[4]===35 && holdCompletion)holdCompletion(data,ack);
+      else ack();
     });
   }
 }};
 const access=Object.assign(new EventTarget(),{inputs:[input],outputs:[output]});
 navigator.requestMIDIAccess=async()=>access;
 globalThis.localStorage={getItem:()=>null,setItem(){}};
-const disconnect=await connectBridge(()=>{});
+let kit;
+const disconnect=await connectBridge(()=>{},undefined,undefined,k=>{kit=k;});
 assert(sent.some(packet=>packet.join()===[...header,5,1,1,1,1,1,1,1,247].join()));
 let token=0;
 async function browse(kind,...options){
@@ -76,5 +96,75 @@ receive([...header,90,token,0,3,1,...range.slice(4),247]);
 receive([...header,90,token,0,3,0,0,0,0,0,247]);
 assert.equal(sent.length,before);
 assert.equal(audioReads,1);
+
+// Exercise Save through the real MIDI handler and kit, with an in-memory card.
+const cr=Object.assign(new EventTarget(),{name:"Circuit Rhythm",state:"connected",open:async()=>{}});
+const settings=Uint8Array.from([240,0,32,41,1,99,9,0,1,2,3,4,5,6,7,0,0,0,0,0,0,0,0,0,0,3,247]);
+const controls=[];
+access.inputs.push(cr);
+access.outputs.push({name:cr.name,state:"connected",send(d){
+  if(d[0]===240)cr.dispatchEvent(new MessageEvent("midimessage",{data:settings}));
+  else controls.push(d);
+}});
+access.dispatchEvent(new Event("statechange"));
+const settle=()=>new Promise(resolve=>setImmediate(resolve));
+await settle();
+rows=[{id:0,name:"Hit.wav"}];
+await kit.follow(3,5,0);
+await settle();
+await browse(6,1);
+const oldToken=token;
+// Replace the bytes under the same pack/slot/name. Refollow that project, as after an SD edit.
+cardWave=Buffer.from(wav);
+cardWave.writeUInt32LE(48000,24);cardWave.writeUInt32LE(96000,28);
+cardWave.writeInt16LE(-12000,44+2*200);cardWave.writeInt16LE(18000,44+2*6400);
+await kit.follow(3,5,0);
+await settle();
+function crop(t){
+  receive([...header,69,t,0,3,0,0,1,0,64,127,127,247]);  // second half onto pad 2
+}
+async function expectCropRefused(t,count){
+  const start=sent.length;
+  crop(t);await settle();
+  assert.equal(writes.length,count);
+  const error=sent.slice(start).find(p=>p[4]===70 && p[5]===t && p[6]===0);
+  assert(error && error.length>8,"return the reason on the requesting editor token");
+}
+let completion;
+const waiting=new Promise(resolve=>{
+  holdCompletion=(message,ack)=>{completion=ack;resolve(message);};
+});
+const fetching=browse(6,1);
+const end=await waiting;
+const newToken=token,heard=Buffer.from(cardWave);
+receive([...header,17,oldToken,0,...end.slice(7,9),247]); // prior token, same end sequence
+await expectCropRefused(newToken,0);
+holdCompletion=undefined;completion();
+const editorPackets=await fetching;await settle();
+const audition=editorPackets.filter(m=>m[4]===34).flatMap(m=>m.slice(9,-1));
+function sampleAt(index){
+  const i=index*3,bits=audition[i]+(audition[i+1]<<7)+(audition[i+2]<<14);
+  return bits>=32768?bits-65536:bits;
+}
+assert.equal(audition.length,frames/2*3);  // 48 kHz source, 24 kHz audition
+assert.equal(sampleAt(100),-12000);
+assert.equal(sampleAt(3200),18000);
+await expectCropRefused(oldToken,0);
+assert.equal(controls.length,0);
+// The file-service cache can be reused by other jobs before the performer presses Save.
+await kit.sourceWave(3,1);
+cardWave=Buffer.from(heard);cardWave.writeInt16LE(1000,44+2*6400);
+const readsBeforeSave=audioReads;
+crop(newToken);await settle();
+assert.equal(writes.length,1);
+assert.equal(writes[0].pack,3);
+assert.deepEqual(Buffer.from(writes[0].bytes.slice(44)),heard.subarray(44+2*Math.floor(frames*8192/16383)));
+assert.equal(audioReads,readsBeforeSave,"Save crops the exact source of the editor audition");
+assert.deepEqual(controls,[[177,8,12],[177,22,0],[177,86,0],[177,23,127],[177,87,127]]);
+await browse(1,1);
+await expectCropRefused(newToken,1);
+await browse(6,1);await settle();
+await kit.follow(3,6,0);await settle();
+await expectCropRefused(token,1);  // same pack and slot in another project
 disconnect();
-console.log("Bridge directory paging, legacy clients and source-resolution zoom ranges passed.");
+console.log("Bridge directory paging, zoom ranges and editor-bound crop saves passed.");

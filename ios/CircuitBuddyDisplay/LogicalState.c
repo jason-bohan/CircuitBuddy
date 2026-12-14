@@ -27,11 +27,13 @@ static bool apply(CBLogicalState *s, uint8_t cmd, const uint8_t *p, size_t n) {
         uint16_t rev = u14(p + 3);
         if (rev != s->revision || s->page != p[0] || s->track != p[1]) {
             /* A new page: what belonged to the old one is gone. */
+            s->has_organ = false;
             s->peaks_known = 0; s->note_count = 0; s->title[0] = 0; s->cursor = CB_CURSOR_NONE;
             s->view_in = 0; s->view_out = 16383;
             s->trim_in = s->trim_out = s->loop_in = s->loop_out = s->duration_ms = 0;
             s->active_pair = s->fine = 0;
             s->dest_state = s->dest_pad = s->k1_label = s->k2_label = 0;
+            s->k1_value = s->k2_value = 0; s->k1_number = s->k2_number = 0; /* as web/logical-state.js */
             s->phrase_track = s->phrase_bars = s->kit_held = s->kit_wave_mask = 0;
             memset(s->kit_name, 0, sizeof s->kit_name);
         }
@@ -66,6 +68,8 @@ static bool apply(CBLogicalState *s, uint8_t cmd, const uint8_t *p, size_t n) {
         if (s->has_chord) { s->chord_quality = p[7]; s->chord_voicing = p[8]; s->chord_strum = p[9]; s->chord_root = p[10]; }
         s->has_fm = n >= 15 && p[11] < 8 && p[12] < 128 && p[13] < 128 && p[14] < 128;
         if (s->has_fm) { s->fm_ratio = p[11]; s->fm_depth = p[12]; s->fm_feedback = p[13]; s->fm_decay = p[14]; }
+        s->has_organ = s->engine == 7 && n >= 17 && p[15] < 4 && p[16] < 128;
+        if (s->has_organ) { s->organ_stops = p[15]; s->organ_speed = p[16]; }
         return true;
     case CB_MSG_STATUS:
         if (n < 5) return false;

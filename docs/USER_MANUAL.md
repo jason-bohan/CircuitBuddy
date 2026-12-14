@@ -12,6 +12,12 @@ Read the FM-1 panel from top to bottom. The header identifies the page or slot. 
 
 On the Resample screen, **REC** captures the FM-1's internal mix before chorus. Press **REC** again to stop. **PLAY** auditions the take at its original pitch. The FM-1 keys play it at different pitches. Each assigned Resample slot has its own take in the shared audio memory. Press **SAVE** to open the bridge's SD save dialog before replacing a take or powering off. [Engine tracks and take capacity](ENGINE_TRACKS.md)
 
+**If a resample save is interrupted:**
+
+- **“Take or connection changed.”** Reconnect both instruments and press **SAVE** again on the FM-1 to make a fresh offer. Check the destination pack and, if assigning to a track, the intended project and pad before confirming.
+- **WAV verified, pad not assigned.** The audio file is on the card. Follow the intended Rhythm project, assign the saved filename to the pad, and save the Rhythm project to keep that assignment. You don't need to export the take again.
+- **Save could not be verified, or you missed the result.** Inspect the destination pack and the reported slot or filename before retrying. A missing confirmation doesn't mean the card is unchanged. Don't pull the card or disconnect a device during a write.
+
 To extract part of a Rhythm sample, press **EDIT** from Resample, choose a pack and WAV, then turn **K1** for In and **K2** for Out. Press **SEL** to copy that region into the working take. At 22,050 Hz a take holds about 1.48 seconds of mono audio. If the region is too long, move the markers closer and press **SEL** again. The bridge reads the source WAV and sends the selected audio to the FM-1. The original WAV stays on the card.
 
 
@@ -29,14 +35,28 @@ When the trim region spans less than 15% of the file, **ZOOM** appears. The whit
 
 The FM-1 keeps the complete sample editor on its own panel. You can select and trim the same sample with the phone connected, disconnected, or switched off.
 
-1. Tap **GLO** on the FM-1. The panel briefly shows **Phone display on**. The wireless display starts off after power-up.
+1. Hold **GLO** for about 0.7 seconds to open **FM-1 Settings**. Select **Wireless Display** and press **SELECT** to turn it on. It starts off after power-up. Tap **HOME** to return.
 2. Open **FM-1 Display** on the iPhone. Tap the **radio-waves icon**, select **FM-1** followed by the four digits or letters for your instrument, wait for **Connected**, then tap **Done**. The app requests the picture automatically. [iPhone app guide](https://github.com/davidzion1/FM1-Mirror/blob/main/GUIDE.md)
 3. Select a Rhythm drum using the linked kit. The phone shows its filename, waveform and trim markers. Hold **Sample** and tap **2** on the Rhythm to open the WTS piano roll. Steps run left to right, pitches rise vertically, and wider notes have longer gates. Turn the phone sideways and tap the picture once in FM-1 Display to hide its controls.
-4. Tap **GLO** again to turn the wireless display off. You can keep editing on the FM-1. Reconnecting the viewer requests the current picture.
+4. To turn the wireless display off, return to **FM-1 Settings**, select **Wireless Display**, and press **SELECT** again. You can keep editing on the FM-1. Reconnecting the viewer requests the current picture.
 
 The phone receives display data over Bluetooth MIDI. Audio goes from the FM-1 into the Rhythm and out through the Rhythm master. The phone draws from the sample overview already on the FM-1. Fetching a new Rhythm waveform by filename and saving or loading the bridge-managed parts of a project still require the development bridge.
 
-**CircuitBuddy Display for iPhone.** For the dedicated landscape view, enable **GLO** on the FM-1, open **CircuitBuddy Display**, tap **Connect FM-1** and choose the advertised instrument. **Live** follows the current instrument. **Song** shows the eight slots while the FM-1 stays on its own page. The sample view shows the waveform, trim, loop and zoom range. The footer shows FM-1 audio load and the number of dropouts since startup. Hold the phone screen to reopen pairing. Install this development app through Xcode. [iPhone project](../ios/CircuitBuddyDisplay.xcodeproj/project.pbxproj) · [Display guide](SECOND_SCREEN.md)
+### Visualizer
+
+Hold **LFO** on the FM-1 for about half a second to show the Visualizer: the current beat, bar and sixteenth from the incoming MIDI clock. It counts from the Rhythm's Start, holds its place on Stop, and continues on Continue. The header reads **CLOCK** while the clock runs, **STOPPED** after Stop, and **NO CLOCK** if a started clock goes quiet. The keys, transport and audio keep playing. The knobs and **SELECT** do nothing while it is shown, so the page underneath keeps its values. Tap **LFO** or **HOME** to return to exactly that page, for example Kick Trim with the same markers. **GLO** still opens Mixer over it. The Visualizer shows timing only, not audio level. [Reference screen](../design/system/screens/16-visualizer@2x.png)
+
+### Buddy master mixer
+
+Tap **GLO** on the FM-1 or **Mixer** in Buddy Grid on the Rhythm. The FM-1 shortcut also opens Mixer before a project is linked. The FM-1 shows the eight project slots. Tap either button again to return. Keys, sequenced notes and transport keep playing while the mixer is open.
+
+Hold **Mixer** on the Rhythm and tap a numbered button to cycle that slot through the eight Buddy colours. The top pad row shows all eight choices while you hold **Mixer**. The matching FM-1 mixer strip and the slot’s Rhythm synth keyboard update together. Each drum sound keeps its own pad colour. Buddy Grid keeps slot colours until the module restarts and sends them again when the bridge reconnects.
+
+With Buddy Mixer open, release **Mixer** and tap a numbered Rhythm button to open that slot’s engine dashboard on the FM-1. For example, if slot 4 holds Bass, tap **4** and play Bass with the FM-1 keys. Turn **knob 4** to adjust the slot’s level while keeping Mixer open. Tap **GLO** or **Mixer** to return to the mixer.
+
+Turn **SELECT** to choose a slot. **K1** sets the level of the selected slot when its fader is available, and **K2** trims the entire FM-1 output feeding the Rhythm. While the mixer is open, turn Rhythm macro 1–8 to trim the matching slot. Plain knob turns keep the playing instrument selected. Empty slots have no fader. A single native kit keeps its saved track balance; when Formant owns native track 8 its fader controls that voice separately. Multiple kits sharing native tracks use the Rhythm mixer. The percentages are fader settings. The L/R peak meters beside the title show the FM-1’s stereo output after K2 and the FM-1 master level. The first segment lights at −48 dBFS and the red segment at −1 dBFS. The Rhythm’s **Master Volume** knob controls the combined stereo output. The FM-1 meters cover the synth return. Rhythm-generated drums and Formant join it downstream. Slot trims start at 100% when another project is loaded; these are session controls. Hold **GLO** for **FM-1 Settings**. Turn **SELECT** to choose **Wireless Display** or **USB Mode** and press it to change that setting. Tap **HOME** to return to your previous screen. Changing USB mode reconnects USB MIDI.
+
+**CircuitBuddy Display for iPhone.** For the dedicated landscape view, turn on **Wireless Display** in FM-1 Settings, open **CircuitBuddy Display**, tap **Connect FM-1** and choose the advertised instrument. **Live** follows the current instrument. **Song** shows the eight slots while the FM-1 stays on its own page. The sample view shows the waveform, trim, loop and zoom range. The footer shows FM-1 audio load and the number of dropouts since startup. Hold the phone screen to reopen pairing. Install this development app through Xcode. [iPhone project](../ios/CircuitBuddyDisplay.xcodeproj/project.pbxproj) · [Display guide](SECOND_SCREEN.md)
 
 **Direct instrument MIDI test.** Hold **ENV** alone for about 1.2 seconds to put the FM-1 USB port in host mode. Connect the Rhythm as a USB MIDI device using a host adapter or hub that supplies bus power. Hold **ENV** again to return to USB device mode for laptop debugging. You can enable the Bluetooth display independently. Physical iPhone pairing, direct Rhythm USB enumeration and a cold project reload with the laptop disconnected are outstanding hardware checks.
 
@@ -371,6 +391,12 @@ In drum Sample view, the numbered buttons select engine slots. On the FM-1 kit p
 An empty slot opens **Choose engine** on the FM-1. For an occupied slot, use the held-number gesture under [Select an instrument or open its grid](#select-an-instrument-or-open-its-grid).
 
 Each extra slot has its own sequence and loop length. Each WTS slot remembers its Scan, chorus mode and Tone. Press **Note** for the selected slot's grid and use the FM-1 roll to see its pitches and gates. The bridge plays the extended song. **Save full phrase to empty SD sample slot** includes the rack and its takes. Stop playback and use **Load latest SD phrase** for the same linked project to bring them back. Save the native drum project on the Rhythm as well. [Engine track guide](ENGINE_TRACKS.md)
+
+### Piano pads on tracks 3–8
+
+In **Sample** view, a synth on a numbered track **3–8** shows a two-octave keyboard instead of drums. The black keys sit in the row above the white keys, and every C is brighter, so you can see where each octave starts. The pads play two octaves below the FM-1 keys and follow the FM-1's **OCT−/OCT+** setting, so together the two keyboards cover four octaves. **Up** and **Down** move the Rhythm's keyboard an octave at a time, two octaves either way, for a bassline that sits lower still. A drum kit assigned to one of these tracks still plays drums.
+
+In **Note** view, a note you tap lights at once, so you can see the chord you are drawing. The pads only show the notes drawn on them since you last changed track or moved the pitch range; changing either clears them. Notes recorded on the FM-1, or drawn on an earlier page, still appear on the FM-1 roll and on the [second screen](SECOND_SCREEN.md), which show the whole bar.
 
 ## Earlier Rhythm companion (host 7228)
 

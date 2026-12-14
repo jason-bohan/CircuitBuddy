@@ -14,7 +14,7 @@ Claude Code, 12 December 2026. Almost everything left on the roadmap now waits o
 4. Wire for phase 1: both boxes on laptop USB. FM-1 stereo out → Rhythm Sample In L/R (a stereo breakout; mono to L is fine for most checks). Headphones on the Rhythm.
 5. Open the bridge ([rhythm-samples.html](http://127.0.0.1:8716/rhythm-samples.html)), click **Connect FM-1 bridge**, and follow the project. Optional: open the browser second screen ([second-screen.html](http://127.0.0.1:8716/second-screen.html)) and click **Connect FM-1**. It shows the FM-1's audio load and dropouts in the corner for the whole session.
 
-## Phase 1 · With the laptop: features (about 100 min)
+## Phase 1 · With the laptop: features (about 106 min)
 
 | Order | Source | Checks | Minutes |
 | --- | --- | --- | --- |
@@ -27,6 +27,7 @@ Claude Code, 12 December 2026. Almost everything left on the roadmap now waits o
 | 1.7 | Kit header | Follow a named project. Open Kit on the iPhone in landscape and on the USB browser screen. Check **RHYTHM · KIT** on the left and the correct track followed by the project name on the right. Switch projects and check the new name. Rotate the iPhone and tap Song/Live to check the control stays clear of both labels. | 3 |
 | 1.8 | [CHORD_ENGINE.md](CHORD_ENGINE.md) | Chord engine: hold a Maj7 and listen for a smooth pad, not clicks, on press and release. Turn **K1** while holding: the chord should change cleanly. Try **Slow up** strum against the drums. Hold three chords at once and watch the second screen's load and dropouts. Assign Chord to a track, record a phrase, save, restart, and check it comes back as Chord with the same settings. | 8 |
 | 1.9 | [FM_ENGINE.md](FM_ENGINE.md) | FM engine: hold one note — bright attack, tail thinning to a sine over the Decay time. Sweep **K2** Depth 0 → 127 (0 a clean sine, 127 metallic). Step **K1** through all eight ratios (1, 2, 3, 4 harmonic; 3/2 hollow; 1/2 low and buzzy). Step **SEL** Feedback up to 127 and check it does not run away. Tap **ENV** to 0 and to 127 (plucked, then seconds of brightness). Hold six notes, then a seventh: the oldest gives way with no louder click, and nothing is stuck after release. Compare level with Bass and Chord on the same note. Assign FM to a track, record a phrase, save, restart, and check it comes back as FM with the same settings. | 8 |
+| 1.10 | [SYNTH_PADS.md](SYNTH_PADS.md#bench--owner) | Synth pads on slots 3–8, all three steps: select a Bass track with button **3–8** and see a two-octave keyboard in the track colour with the Cs brighter and no drum colours; play the bottom-left C and the FM-1's lowest key and hear two octaves between them, then move the FM-1 octave up and see both move, and press **Up** for one more octave; press **Note**, tap three pads and see each light at once, the notes appear on the FM-1 roll and the second screen, and playback pass over them and sound. A drum kit on one of these tracks still plays drums. | 6 |
 
 ## Phase 2 · Toward no laptop (about 45 min)
 
@@ -80,6 +81,7 @@ Phase 1
   1.7 Kit header: iPhone ___  browser ___  project switch ___  rotation / Song ___
   1.8 Chord: Maj7 smooth, no clicks __  K1 turn clean __  slow-up strum __  three held: load ___ % dropouts ___  recall as Chord __
   1.9 FM: bright attack / sine tail __  depth 0 ↔ 127 __  8 ratios __  feedback 127 stable __  ENV 0 / 127 __  seventh note steals quietly __  level vs Bass/Chord __  recall as FM __
+  1.10 synth pads: keyboard in track colour, Cs bright __  split two octaves below FM-1, both follow the octave __  Up shift __  drawn notes light at once, appear on the roll and second screen, and sound __  drum kit still plays drums __
 Phase 2
   B1 enumerates? __ product string: ______  hub needed? __     B11 __
   B6 Rhythm sends F8/FC? __      B7 drift after 5 min: ____ ms

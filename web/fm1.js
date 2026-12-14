@@ -20,7 +20,7 @@ displayMessage("Connecting…");
 window.addEventListener("message",e=>{
  if(e.origin!==origin||e.source!==lab||e.data?.type!=="state"||e.data.app!=="CircuitBuddy")return;
  const s=e.data;
- if(!s.midi&&!menus[s.page]){lcd.replaceChildren();displayMessage("MIDI offline");}
+ if(!s.midi&&!menus[s.page]&&!["arp","trackfx","envelope"].includes(s.page)){lcd.replaceChildren();displayMessage("MIDI offline");}
  else drawDisplay(lcd,s,menus[s.page]);
  panel.buttonsByLabel.PLAY.g.classList.toggle("lit",s.midi&&s.playing);
  panel.buttonsByLabel.REC.g.classList.toggle("lit",!!s.organArmed);
@@ -29,18 +29,26 @@ function target(g,name,press,release){
  g.setAttribute("role","button");g.setAttribute("tabindex",0);g.setAttribute("aria-label",name);
  let down=false;
  function start(){if(!down){down=true;g.classList.add("lit");press();}}
- function stop(){if(down){down=false;g.classList.remove("lit");release?.();}}
+ function stop(e){if(down){down=false;g.classList.remove("lit");release?.(e);}}
  g.onpointerdown=e=>{if(e.button!==0)return;g.setPointerCapture(e.pointerId);start();};
  g.onpointerup=g.onpointercancel=g.onlostpointercapture=stop;
  g.onkeydown=e=>{if(["Enter"," "].includes(e.key)){e.preventDefault();start();}};
- g.onkeyup=e=>{if(["Enter"," "].includes(e.key)){e.preventDefault();stop();}};g.onblur=stop;
+ g.onkeyup=e=>{if(["Enter"," "].includes(e.key)){e.preventDefault();stop(e);}};g.onblur=stop;
  window.addEventListener("blur",stop);
 }
 let octave=0;
 panel.keys.forEach(({g,name},k)=>target(g,name,()=>send("key",{k,note:53+k+12*octave,on:true}),()=>send("key",{k,on:false})));
-for(const b of ["PLAY","REC","SAVE","OCT-","OCT+","EDIT","SEQ","SEL","FX"]){
+for(const b of ["PLAY","REC","SAVE","OCT-","OCT+","EDIT","SEQ","SEL","FX","ARP","ENV","LFO","HOME"]){
  target(panel.buttonsByLabel[b].g,b,()=>{if(b.startsWith("OCT"))octave=Math.min(2,Math.max(-2,octave+(b==="OCT+"?1:-1)));else send("button",{b});});
 }
+let gloTimer=null;
+target(panel.buttonsByLabel.GLO.g,"GLO",()=>{
+ gloTimer=setTimeout(()=>{gloTimer=null;send("button",{b:"GLO",held:true});},700);
+},e=>{
+ if(gloTimer===null)return;
+ clearTimeout(gloTimer);gloTimer=null;
+ if(["pointerup","keyup"].includes(e?.type))send("button",{b:"GLO"});
+});
 for(const [label,field] of [["KNOB1","velocity"],["KNOB2","repeats"],["KNOB3","insert"],["SELECT","Menu selection"]]){
  const k=panel.knobs[label];let y=null;
  function change(d){k.angle=Math.min(135,Math.max(-135,k.angle+d*6));k.ind.setAttribute("transform",`rotate(${k.angle} ${k.x} ${k.y})`);send(label==="SELECT"?"menuTurn":"delta",{field,d:label==="SELECT"?-d:d});}

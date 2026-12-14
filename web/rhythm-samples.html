@@ -34,6 +34,10 @@
 <label>Grid position <select id="kitAnchor"></select></label>
 <p><label>Step <select id="kitStep"></select></label><button id="kitToggle">Toggle hit</button>
 <button id="kitLoop">Play simulator loop</button></p>
+<p><label><input type="checkbox" id="kitHold"> Hold this step's hit</label>
+<label>Start <input id="kitStart" type="range" min="0" max="127"></label>
+<label>Cutoff <input id="kitCutoff" type="range" min="0" max="127"></label>
+<button id="kitClearLocks">Clear hit locks</button></p>
 <button id="kitSave">Save simulator project</button> <button id="kitLoad">Reload simulator project</button>
 </section><p id="kitFeedback" role="status"></p></details>
 <details id="kitPanel" hidden><summary>Rhythm kit · up to eight tracks</summary>
@@ -44,8 +48,9 @@
 <button id="assignKit">Assign kit to Rhythm tracks</button> <button id="stopKit">Stop following</button>
 <form id="printPhrase"><label>Recorded FM-1 phrase (WAV, up to 30 s)<input id="phraseAudio" type="file" accept=".wav,audio/wav" required></label>
 <label>Replace sound on <select id="phraseTrack"></select></label><button>Print phrase to Rhythm track</button></form></details>
-<details id="phrasePanel" hidden><summary>WTS recording</summary>
+<details id="phrasePanel" hidden><summary>Phrase recording</summary>
 <p><label>Record mode <select id="recordMode"><option value="overdub">Overdub</option><option value="replace">Replace</option></select></label></p>
+<p><label>Next take length <select id="takeLength"><option value="grow">Growing take</option><option value="fixed">Fixed loop</option></select></label></p>
 <p><button id="lineAccess">Choose a line input</button> <select id="lineSource" aria-label="Trigger input" hidden></select></p>
 <p><button id="archivePhrase">Save full phrase to empty SD sample slot</button>
 <button id="restorePhrase">Load latest SD phrase</button></p></details>
@@ -142,7 +147,7 @@ async function offerTake(take){
     takePack.replaceChildren(...packs.map(row=>new Option(row.name,row.id)));
     if(packs.some(row=>row.id===take.pack))takePack.value=take.pack;
     status.textContent=packs.length?"Choose an SD pack and name for this take.":"No SD pack available.";
-  }catch(e){status.textContent=e.message;}
+  }catch(e){if(offered===take)status.textContent=e.message;}
 }
 takeForm.onsubmit=async e=>{
   e.preventDefault();const take=offered;
@@ -151,10 +156,11 @@ takeForm.onsubmit=async e=>{
   bridge.disabled=true;status.textContent="Saving take and checking the card…";
   try{
     const id=Number(takePack.value),name=document.querySelector("#takeName").value.trim();
-    if(takeTrack.value===""){const row=await take.save(id,name);status.textContent="Verified on SD · "+row.name;}
-    else{const dest=Number(takeTrack.value);const row=await kit.printPhrase(id,dest,name,take.readWave);status.textContent=printResult(row,dest);}
-    takeForm.hidden=true;offered=null;
-  }catch(e){status.textContent=e.message;}
+    let result;
+    if(takeTrack.value===""){const row=await take.save(id,name);result="Verified on SD · "+row.name;}
+    else{const dest=Number(takeTrack.value);const row=await kit.printPhrase(id,dest,name,take.readWave,take.isCurrent);result=printResult(row,dest);}
+    if(offered===take){status.textContent=result;takeForm.hidden=true;offered=null;}
+  }catch(e){if(offered===take)status.textContent=e.message;}
   finally{for(const field of takeForm.elements)field.disabled=false;bridge.disabled=false;}
 };
 function showScan(scan){
@@ -164,7 +170,8 @@ function showScan(scan){
 bridge.onclick=async()=>{
   if(disconnect){stopLine();phrasePanel.hidden=true;recorder=null;disconnect();disconnect=null;kit=null;kitPanel.hidden=true;kitPanel.open=false;liveScan.hidden=true;takeForm.hidden=true;offered=null;bridge.textContent="Connect FM-1 bridge";browse.disabled=false;status.textContent="Bridge disconnected.";return;}
   bridge.disabled=true;browse.disabled=true;form.hidden=true;result.hidden=true;audio.pause();
-  try{disconnect=await connectBridge(s=>status.textContent=s,showScan,offerTake,k=>{kit=k;kitPanel.hidden=false;},r=>{recorder=r;phrasePanel.hidden=false;});bridge.textContent="Disconnect bridge";}
+  try{disconnect=await connectBridge(s=>status.textContent=s,showScan,offerTake,k=>{kit=k;kitPanel.hidden=false;},r=>{recorder=r;phrasePanel.hidden=false;},
+    {lengthMode:()=>document.querySelector("#takeLength").value,onMode:value=>{document.querySelector("#recordMode").value=value;}});bridge.textContent="Disconnect bridge";}
   catch(e){status.textContent=e.message;browse.disabled=false;}finally{bridge.disabled=false;}
 };
 const options=(select,rows)=>select.replaceChildren(...rows.map(r=>new Option(r.name,String(r.id))));

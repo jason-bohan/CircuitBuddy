@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+#include "mixer-levels.h"
 #define BASS_SLOTS 7 /* six assignable tracks plus the standalone engine */
 #define BASS_VOICES 8
 struct bass_patch {uint8_t cutoff,resonance,poly,arp;};
@@ -25,7 +26,8 @@ static void bass_release(unsigned owner){
         if(bass_lane[s].owners[p]&owner)bass_note(s,p+29,0,owner);
 }
 static void bass_clock(unsigned status){
-    if(status==250){bass_pulses=0;bass_clock_steps=0;bass_restart++;return;}
+    if(status==250){   /* Start: the arp begins again from its first note on every lane */
+        bass_pulses=0;bass_clock_steps=0;bass_restart++;for(unsigned s=0;s<BASS_SLOTS;s++)bass_lane[s].origin=0;return;}
     if(status==252){bass_clock_seen=0;return;}
     if(status!=248)return;
     unsigned now=plat_ms(),delta=now-bass_last_clock;
@@ -100,7 +102,7 @@ static float bass_sample(void){
         v->phase+=v->increment;if(v->phase>=1){v->phase-=1;v->sub=1-v->sub;}
         float raw=.68f*(2*v->phase-1)+.32f*(2*v->sub-1);
         v->low+=v->g*v->band;v->band+=v->g*(raw-v->low-v->damp*v->band);
-        sum+=.22f*v->level*v->low;
+        sum+=.22f*v->level*mixer_gain[v->slot+1]*v->low;
     }
     return sum;
 }

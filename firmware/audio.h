@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+#include "mixer-levels.h"
+#include "output-meter.h"
 #include "fastmath.h"
 #include "shapes.h"
 #define CB_FRAMES 32768u
@@ -34,6 +36,7 @@ static float cb_delayed(float frames) {
     return cb_delay[at & 511u] * (1-f) + cb_delay[(at+1u) & 511u] * f;
 }
 void app_render(int32_t *lr, uint32_t n, uint32_t master_q12) {
+    mixer_begin_block();
     static unsigned held, dmode, record_div;
     static float phase[75], level[75], position, boundary, stride, lfo, filtered, smooth_scan;
     static unsigned player, preview_event;
@@ -105,7 +108,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12) {
             float goal=target[voice];
             level[k]+=(goal-level[k])*(goal ? .004f : .0015f);
             float ph=phase[k];
-            mono+=wts_wave(ph,table,wts_hit_scan[0][k])*level[k]*(.14f/128.0f);
+            mono+=wts_wave(ph,table,wts_hit_scan[0][k])*level[k]*(.14f/128.0f)*mixer_gain[1];
             ph+=cb_inc[pitch]; phase[k]=ph>=128.0f ? ph-128.0f : ph;
         }
         if (player && position<boundary) {
@@ -144,9 +147,10 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12) {
             edit_pos+=edit_rate;
             if(edit_pos>=high){float extra=edit_pos-high;edit_pos=low+(extra<high-low?extra:0);}
         }
-        float gain=master_q12*(8200000.0f/4096.0f);
+        float gain=mixer_return_gain*master_q12*(8200000.0f/4096.0f);
         lr[2*i]=(int32_t)((left>1?1:left< -1?-1:left)*gain);
         lr[2*i+1]=(int32_t)((right>1?1:right< -1?-1:right)*gain);
     }
+    meter_capture(lr,n);
     cb_editor_cursor=play_edit?(unsigned)edit_pos*CB_MARK_MAX/edit_frames:CB_MARK_MAX;
 }

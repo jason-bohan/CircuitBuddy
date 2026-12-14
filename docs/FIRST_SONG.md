@@ -65,18 +65,18 @@ About 20 minutes. This follows the roadmap's musician story: open a song, shape 
 
 12. On the Rhythm, in **Sample** view, hold **4** and turn **Start** until the FM-1 shows **Bass** on the engine page ([09-engines](../design/system/screens/09-engines.png)). Release to assign.
 13. The **Bass** page ([07-bass](../design/system/screens/07-bass.png)) opens in **Mono**. Press **SEL** for **Poly** (up to four notes). **K1** sets Cutoff, **K2** Resonance.
-14. Press **ARP** until it reads **Up · 1/16**. Hold a chord: it arpeggiates with the Rhythm's clock.
+14. Press **ARP** until it reads **Up · 1/16**. Hold a chord: it arpeggiates with the Rhythm's clock. Play it on the FM-1 keys or on the Rhythm's pads: in **Sample** view track **4** shows a two-octave keyboard, two octaves below the FM-1 keys, and **Up/Down** shifts it.
 
 ## 7 · Add a Chord part
 
 15. On the Rhythm, in **Sample** view, hold **5** and turn **Start** until the FM-1 shows **Chord** on the engine page ([09-engines](../design/system/screens/09-engines.png)). Release to assign. Chord plays on tracks 3–8, just like Bass.
-16. Hold any key: the whole chord sounds on that root. **K1** sets the quality (Maj, Min, 7, Maj7, Min7, Sus2, Sus4, Dim, Aug, Add9), **K2** the voicing (Close, Open, Drop 2, Wide) and **SEL** the strum (Off, Fast up, Slow up, Slow down). The page names the chord, for example **C Maj7**. Hold up to three keys at once; details in [CHORD_ENGINE.md](CHORD_ENGINE.md).
+16. Hold any key: the whole chord sounds on that root. **K1** sets the quality (Maj, Min, 7, Maj7, Min7, Sus2, Sus4, Dim, Aug, Add9), **K2** the voicing (Close, Open, Drop 2, Wide) and **SEL** the strum (Off, Fast up, Slow up, Slow down). The page names the chord, for example **C Maj7**. Hold up to three keys at once; you can use the FM-1 keys or the Rhythm's pads, which in **Sample** view show the same keyboard two octaves lower, with **Up/Down** to shift. Details in [CHORD_ENGINE.md](CHORD_ENGINE.md).
 17. Record a phrase on the Chord track the same way as step 21, but hold **Sample** and tap **5** for the phrase grid.
 
 ## 8 · Add an FM part
 
 18. On the Rhythm, in **Sample** view, hold a free track **3–8** (here **6**) and turn **Start** until the FM-1 shows **FM** (engine type 6) on the engine page ([09-engines](../design/system/screens/09-engines.png)). Release to assign. FM plays on tracks 3–8, like Bass and Chord.
-19. Hold any key: the attack is bright and the tail thins to a sine. **K1** sets the ratio (×1/2, ×1, ×3/2, ×2, ×3, ×4, ×5, ×7) and **K2** the depth (0 is a pure sine, 64 an electric piano, 127 metallic). **SEL** steps the feedback, and a short tap of **ENV** steps the decay — 0 for a plucked tine, 127 to stay bright for seconds; hold **ENV** longer and the FM-1 switches its USB port to host mode instead. Details in [FM_ENGINE.md](FM_ENGINE.md).
+19. Hold any key: the attack is bright and the tail thins to a sine. **K1** sets the ratio (×1/2, ×1, ×3/2, ×2, ×3, ×4, ×5, ×7) and **K2** the depth (0 is a pure sine, 64 an electric piano, 127 metallic). **SEL** steps the feedback, and a short tap of **ENV** steps the decay — 0 for a plucked tine, 127 to stay bright for seconds; hold **ENV** longer and the FM-1 switches its USB port to host mode instead. Play it on the FM-1 keys or on the Rhythm's pads, which in **Sample** view show the same keyboard two octaves lower, with **Up/Down** to shift. Details in [FM_ENGINE.md](FM_ENGINE.md).
 20. Record a phrase on the FM track as for Chord (step 17), but hold **Sample** and tap **6** for the phrase grid, then **Record + Play**.
 
 ## 9 · Record a phrase over the beat

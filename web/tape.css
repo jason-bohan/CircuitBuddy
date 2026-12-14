@@ -1,0 +1,31 @@
+:root{color-scheme:dark;background:#161415;color:#f8ede1;font-family:system-ui,sans-serif;--copper:#e6a582;--muted:#c4aa97}
+*{box-sizing:border-box}
+body{margin:0;min-height:100svh;padding:clamp(14px,4vw,48px);display:grid;place-items:center}
+.deck{width:min(100%,710px);padding:clamp(16px,5vw,36px);background:#211c1b;border:1px solid #574039;border-radius:20px;box-shadow:0 20px 60px #120a0a9c}
+header,.strip,.buttons,.control span{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header{margin-bottom:24px}
+h1{margin:2px 0 0;font-size:clamp(3rem,8vw,5rem);line-height:.92;letter-spacing:-.08em;font-weight:620}
+.eyebrow{margin:0;color:var(--muted);font:650 .75rem ui-monospace,monospace;letter-spacing:.1em;text-transform:uppercase}
+a{color:var(--copper);text-underline-offset:4px;font-size:.88rem}
+.transport{border-radius:12px;border:1px solid #60483e;overflow:hidden;background:#171414}
+.machine{background:radial-gradient(ellipse at 50% 60%,#42312a,#211a19);padding:12px}
+.machine svg{width:100%;max-height:205px;display:block;color:var(--copper)}
+.reel{animation:spin 5s linear infinite;animation-play-state:paused}
+[data-playing=true] .reel{animation-play-state:running}
+@keyframes spin{to{transform:rotate(360deg)}}
+.strip{padding:13px 16px;flex-wrap:wrap;border-top:1px solid #473732}
+#status{margin:4px 0 0;font-size:.92rem}
+button{font:650 .87rem system-ui;padding:8px 13px;border-radius:7px;border:1px solid #8d6553;background:#302621;color:#faeadf;cursor:pointer}
+#play{background:var(--copper);color:#281810}
+#bypass[aria-pressed=true]{background:#dce5bb;color:#25251b;border-color:#dce5bb}
+button:disabled{opacity:.55;cursor:wait}
+.controls{margin-top:15px;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.control{display:grid;gap:9px;padding:12px 10px;border:1px solid #56413a;background:#29201e;border-radius:8px;font-weight:640}
+.control span{gap:4px}
+output{font:650 .78rem ui-monospace,monospace;color:var(--copper)}
+input{width:100%;margin:0;accent-color:var(--copper);cursor:pointer}
+small,.footer{color:var(--muted);font-size:.78rem;font-weight:400}
+.footer{margin:14px 0 0}
+:focus-visible{outline:2px solid #dce5bb;outline-offset:3px}
+@media(max-width:520px){.controls{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(prefers-reduced-motion:reduce){.reel{animation:none}}

@@ -9,7 +9,8 @@ _Static_assert(ATOMIC_INT_LOCK_FREE == 2, "The audio queue needs lock-free unsig
 struct voice {
     const int16_t *pcm;
     uint32_t remaining;
-    uint8_t velocity;
+    uint8_t velocity, cutoff; /* cutoff 127 bypasses the low-pass */
+    int32_t lp;               /* one-pole state, sample << 8 */
 };
 static struct voice voices[KIT_VOICES];
 static struct voice hits[KIT_QUEUE];
@@ -28,14 +29,22 @@ void kit_clear(void) {
 unsigned kit_active(void) {
     return atomic_load_explicit(&active_voices, memory_order_relaxed);
 }
-int kit_hit(const int16_t *pcm, uint32_t frames, unsigned velocity) {
-    if (!pcm || !frames || !velocity || velocity > 127) return 0;
+/* A hit may carry its own sample start (0-127 of the length) and low-pass
+ * cutoff (0-127; 127 is the unfiltered original). Each voice keeps its own
+ * filter state, so a lock on one hit never colours an overlapping tail. */
+int kit_hit_shaped(const int16_t *pcm, uint32_t frames, unsigned velocity,
+                   unsigned start, unsigned cutoff) {
+    if (!pcm || !frames || !velocity || velocity > 127 || start > 127 || cutoff > 127) return 0;
+    uint32_t skip = (uint32_t)((uint64_t)frames * start / 128);
     unsigned write = atomic_load_explicit(&write_pos, memory_order_relaxed);
     unsigned read = atomic_load_explicit(&read_pos, memory_order_acquire);
     if (write - read >= KIT_QUEUE) return 0;
-    hits[write % KIT_QUEUE] = (struct voice){pcm, frames, (uint8_t)velocity};
+    hits[write % KIT_QUEUE] = (struct voice){pcm + skip, frames - skip, (uint8_t)velocity, (uint8_t)cutoff, 0};
     atomic_store_explicit(&write_pos, write + 1, memory_order_release);
     return 1;
+}
+int kit_hit(const int16_t *pcm, uint32_t frames, unsigned velocity) {
+    return kit_hit_shaped(pcm, frames, velocity, 0, 127);
 }
 
 static void start_voice(struct voice hit) {
@@ -53,11 +62,13 @@ static void start_voice(struct voice hit) {
 struct kit_sample { const int16_t *pcm; uint32_t frames; };
 int kit_receive(const uint8_t *message, unsigned length, unsigned pack,
                 const struct kit_sample bank[128]) {
-    if (!message || !bank || length != 9 || pack >= 32 ||
+    /* Nine bytes: plain hit. Eleven: the same hit with start and cutoff. */
+    if (!message || !bank || (length != 9 && length != 11) || pack >= 32 ||
         message[0] != 240 || message[1] != 125 || message[2] != 67 ||
         message[3] != 66 || message[4] != 88 || message[5] != pack ||
-        message[6] >= 128 || message[8] != 247) return 0;
+        message[6] >= 128 || message[length-1] != 247) return 0;
     const struct kit_sample *s = &bank[message[6]];
+    if (length == 11) return kit_hit_shaped(s->pcm, s->frames, message[7], message[8], message[9]);
     return kit_hit(s->pcm, s->frames, message[7]);
 }
 void kit_render(int16_t *output, unsigned frames) {
@@ -74,7 +85,14 @@ void kit_render(int16_t *output, unsigned frames) {
         for (unsigned i = 0; i < KIT_VOICES; ++i) {
             struct voice *v = &voices[i];
             if (v->remaining) {
-                sum += *v->pcm++ * (int32_t)v->velocity;
+                int32_t x = *v->pcm++;
+                if (v->cutoff < 127) {
+                    /* Coefficient (c+1)^2/16384 of full scale: a quadratic sweep, dark at 0. */
+                    int32_t alpha = (v->cutoff + 1) * (v->cutoff + 1) * 4;
+                    v->lp += (int32_t)(((int64_t)(x * 256 - v->lp) * alpha) >> 16);
+                    x = v->lp / 256;
+                }
+                sum += x * (int32_t)v->velocity;
                 --v->remaining;
             }
         }

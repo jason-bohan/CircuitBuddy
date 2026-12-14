@@ -2,7 +2,7 @@
 Run with the Linux host build: python platform/fm1-base/tools/build.py firmware --host."""
 import unittest
 
-from test_chord_engine import run, sysex, tone_energy, hz
+from test_chord_engine import run, sysex, tone_energy, hz, sample, values
 
 CB_ENGINES, CB_FM = 9, 15
 
@@ -19,6 +19,30 @@ class FMEngine(unittest.TestCase):
                   "key 0 down", "wait 100", "expect fm_voices 1", "key 0 up", "wait 1500", "expect fm_voices 0"]
         out, _, _ = run(script)
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+
+    def test_second_knob_page_feedback_and_decay(self):
+        # SELECT right: K1/K2 edit Feedback and Decay (page 2); SELECT left: Ratio and Depth again. Each turn
+        # reports the whole patch on SysEx 84 (slot 3: ratio, depth, feedback, decay), and the page change
+        # redraws in place without erasing the LCD.
+        script = ["wait 100", sysex(74, 3, 6), sysex(65, 3, 6), "wait 30", f"expect cb_page {CB_FM}",
+                  sysex(92, 3, 1, 64, 0, 48), "wait 30", "expect cb_knob_page 0", sample("panel_full_clears"),
+                  "spin SELECT 1", "wait 30", "expect cb_knob_page 1", sample("panel_full_clears"), "shot fm2.png",
+                  "spin K1 10", "wait 30", "expect fm_feedback 10", "expect fm_ratio 1",
+                  "expect_sysex F0 7D 43 42 54 03 01 40 0A 30 F7",
+                  "spin K2 -8", "wait 30", "expect fm_decay 40", "expect fm_depth 64",
+                  "expect_sysex F0 7D 43 42 54 03 01 40 0A 28 F7",
+                  "spin K1 200", "wait 30", "expect fm_feedback 127",                   # clamped, not wrapped
+                  "tap ENV", "wait 30", "expect fm_decay 64",                          # the ENV tap still steps
+                  "tap SEL", "wait 30", "expect fm_feedback 0",                        # SEL press still steps (wraps)
+                  "spin SELECT 3", "wait 30", "expect cb_knob_page 1",                 # further right stays on 2
+                  "spin SELECT -1", "wait 30", "expect cb_knob_page 0",
+                  "spin K1 1", "wait 30", "expect fm_ratio 2", "expect fm_feedback 0",
+                  "expect_sysex F0 7D 43 42 54 03 02 40 00 40 F7"]
+        out, _, _ = run(script)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        clears = values(out.stdout, "panel_full_clears")
+        self.assertEqual(len(clears), 2, out.stdout)
+        self.assertEqual(clears[0], clears[1], out.stdout)   # partial redraw: no full clear on the page flip
 
     def test_depth_zero_is_a_sine(self):
         # Ratio 1, depth 0, no feedback: the carrier alone. Key 0 at octave 2 is F3 (53).

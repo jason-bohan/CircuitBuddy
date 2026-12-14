@@ -2,7 +2,7 @@
 /* Independent 240px Big Screen rows. Only the BLE subscriber sees these pixels.
  * Keep a single row between frames and cap work when the radio is busy. */
 static unsigned phone_enabled, phone_connected, phone_row, phone_col, phone_revision;
-static uint32_t phone_heard, phone_notice_until;
+static uint32_t phone_heard, phone_notice_until, phone_header_since;
 static unsigned phone_listening, phone_header, phone_full;
 static unsigned phone_logical, usb_logical, usb_header;
 static uint32_t usb_heard;
@@ -10,9 +10,14 @@ static int phone_request(uint32_t packet,unsigned port){
     if(port!=TO_USB && port!=TO_BLE_HOST)return 0;
     unsigned *header=port==TO_USB?&usb_header:&phone_header;
     uint32_t bytes=packet>>8;
-    if(bytes==0x467df0u){*header=1;return 1;}
+    if(bytes==0x467df0u){
+        *header=1;
+        if(port==TO_BLE_HOST)phone_header_since=plat_ms();
+        return 1;
+    }
     if(!*header)return 0;
     *header=0;
+    if(port==TO_BLE_HOST && plat_ms()-phone_header_since>250u)return 0;
     if(port==TO_USB){
         if(bytes!=0xf70253u)return 0;
         phone_subscribe_usb();return 1;
@@ -228,6 +233,8 @@ static struct logical_view {
     unsigned kit_generation,kit_names_sent,kit_peaks_sent;
     unsigned key, revision, title_at, markers, knobs, cursor, transport, kit, roll, dest, status_ms, rack, engine;
     uint8_t peaks_at, phrase_at;
+    uint8_t kit_shown, kit_tap; /* pads the viewer was last sent as held; held since, not yet sent */
+    uint8_t bulk_turn;          /* controls went first and bulk was blocked: bulk leads the next step */
     struct phone_bar phrase; /* A slow port finishes its own frozen bar. */
 } usb_view, ble_view;
 
@@ -236,6 +243,7 @@ static struct logical_view {
 static void phone_subscribe_usb(void){
     usb_heard=plat_ms();usb_logical=1;usb_view.hello=0;
 }
+static unsigned pl_sent; /* messages accepted, all ports */
 static int pl_send(unsigned port,uint8_t cmd,const uint8_t *payload,unsigned n){
     uint8_t m[58]={240,125,70,83,cmd};
     if(n+6>sizeof m)return 0;
@@ -249,6 +257,7 @@ static int pl_send(unsigned port,uint8_t cmd,const uint8_t *payload,unsigned n){
         if(left>2)pkt|=(uint32_t)m[i+2]<<24;
         plat_midi_send(pkt,port);
     }
+    pl_sent++;
     return 1;
 }
 static void pl_u14(uint8_t *p,unsigned v){p[0]=v&127;p[1]=(v>>7)&127;}
@@ -261,6 +270,192 @@ static unsigned pl_ms(unsigned mark){
     if(!cb_editor_rate || !cb_editor_frames)return 0;
     return (unsigned)((uint64_t)cb_editor_frames*1000u/cb_editor_rate*mark/CB_MARK_MAX);
 }
+/* Controls: the small messages a hand or the playhead just changed, each the current
+   value. They go ahead of bulk transfers (docs/DISPLAY_FEEDBACK.md). 0: the link is full. */
+static int pl_controls(struct logical_view *pl,unsigned port,unsigned editor,unsigned synth,unsigned engine,unsigned bank){
+    unsigned bar=cb_live_bar%64+1u,step=cb_roll_cursor<16?cb_roll_cursor:0,playing=cb_live_state>=3;
+    unsigned mode=cb_live_state==3?(cb_live_mode?2u:1u):0;
+    unsigned transport=pl_mix(pl_mix(pl_mix(2166136261u,bar),step),playing|mode<<1);
+    if(transport!=pl->transport){
+        uint8_t p[10]={(uint8_t)(playing|mode<<1),(uint8_t)bar,(uint8_t)step,0,0,0,0};
+        pl_u14(p+7,bank);p[9]=bank>>14;
+        if(!pl_send(port,PL_TRANSPORT,p,bank?10:7))return 0;
+        pl->transport=transport;
+    }
+    if(cb_page==CB_DRUM && !editor){ /* the drum page: K1 Start, K2 Length on the Rhythm track */
+        unsigned knobs=pl_mix(pl_mix(2166136261u,cb_start),cb_length|1u<<16);
+        if(knobs!=pl->knobs){
+            uint8_t p[8]={PL_K_START,(uint8_t)(cb_start&127),0,0,PL_K_LENGTH,(uint8_t)(cb_length&127),0,0};
+            pl_u14(p+2,cb_start);pl_u14(p+6,cb_length);
+            if(!pl_send(port,PL_KNOBS,p,8))return 0;
+            pl->knobs=knobs;
+        }
+    }
+    if(editor){
+        unsigned loop=cb_editor_loop;
+        unsigned a=loop?cb_loop_in:cb_trim_in,b=loop?cb_loop_out:cb_trim_out,dur=pl_ms(CB_MARK_MAX);
+        unsigned flags=loop|(panel_fine<<1);
+        /* The knob readout first: it is what the hand is watching. */
+        unsigned knobs=pl_mix(pl_mix(pl_mix(2166136261u,a),b|loop<<15),dur);
+        if(knobs!=pl->knobs){
+            uint8_t p[16]={(uint8_t)(loop?PL_K_LOOP_IN:PL_K_IN),(uint8_t)(a*127u/CB_MARK_MAX),0,0,
+                          (uint8_t)(loop?PL_K_LOOP_OUT:PL_K_OUT),(uint8_t)(b*127u/CB_MARK_MAX),0,0};
+            unsigned ms1=pl_ms(a),ms2=pl_ms(b);
+            pl_u14(p+2,ms1>16383?16383:ms1);pl_u14(p+6,ms2>16383?16383:ms2);
+            pl_ms32(p+8,ms1);pl_ms32(p+12,ms2);
+            if(!pl_send(port,PL_KNOBS,p,ms2>16383?16:8))return 0;
+            pl->knobs=knobs;
+        }
+        unsigned markers=pl_mix(pl_mix(pl_mix(pl_mix(pl_mix(2166136261u,cb_trim_in),cb_trim_out),cb_loop_in),cb_loop_out),flags|dur<<2);
+        if(markers!=pl->markers){
+            uint8_t p[15];
+            pl_u14(p,cb_trim_in);pl_u14(p+2,cb_trim_out);pl_u14(p+4,cb_loop_in);pl_u14(p+6,cb_loop_out);
+            p[8]=(uint8_t)flags;pl_u14(p+9,dur>16383?16383:dur);pl_ms32(p+11,dur);
+            if(!pl_send(port,PL_MARKERS,p,dur>16383?15:11))return 0;
+            pl->markers=markers;
+        }
+        unsigned cursor=cb_editor_cursor;
+        if(cursor!=pl->cursor){
+            uint8_t p[2];pl_u14(p,cursor);
+            if(!pl_send(port,PL_CURSOR,p,2))return 0;
+            pl->cursor=cursor;
+        }
+        unsigned dest=cb_dest_mode?(cb_destination+1u)|cb_dest_mode<<4:0;
+        if(dest!=pl->dest && (dest || pl->dest!=~0u)){
+            uint8_t p[3]={(uint8_t)(cb_destination+1u),(uint8_t)cb_destination,(uint8_t)cb_dest_mode};
+            if(!pl_send(port,PL_DESTINATION,p,3))return 0;
+            pl->dest=dest;
+        }
+    }
+    if(cb_page==CB_KIT){
+        /* A pad pressed and released while the link was full is still shown pressed
+           once, then released: a whole tap never vanishes. */
+        unsigned held=cb_kit_held|pl->kit_tap;
+        unsigned selected=cb_layout_edit?cb_layout_edit-1u:cb_kit_hit;
+        unsigned kit=held|(unsigned)cb_kit_hit<<8|selected<<12;
+        if(kit!=pl->kit){
+            uint8_t p[11]={(uint8_t)(held&127),(uint8_t)((held>>7&1)|(cb_kit_hit&7)<<1),(uint8_t)selected};
+            for(unsigned i=0;i<8;i++)p[3+i]=(uint8_t)i;
+            if(!pl_send(port,PL_KIT,p,11))return 0;
+            pl->kit=kit;pl->kit_shown=(uint8_t)held;pl->kit_tap=0;
+        }
+    }
+    /* The synth engines' settings, so a viewer can draw the wavetable or filter itself:
+       Scan, chorus mode, tone, then Bass cutoff, resonance, Poly, arp (0 when no Bass slot), then Chord. */
+    if(synth || cb_page==CB_FX){
+        struct bass_patch b={0,0,0,0};
+        if(bass_slot<BASS_SLOTS)b=bass_lane[bass_slot].patch;
+        /* Bytes 7-10 (appended; 7-byte readers ignore them): Chord quality, voicing, strum, held root (0: none). */
+        struct chord_patch c=chord_lane[chord_slot<CHORD_SLOTS?chord_slot:6].patch;
+        unsigned root=0;
+        for(unsigned k=0;k<75 && !root;k++)if(chord_lane[chord_slot<CHORD_SLOTS?chord_slot:6].owners[k])root=k+29;
+        /* Bytes 11-14 (appended; 11-byte readers ignore them): FM ratio index, depth, feedback, decay. */
+        struct fm_patch m=fm_lane[fm_slot<FM_SLOTS?fm_slot:6].patch;
+        uint8_t p[17]={(uint8_t)cb_scan,(uint8_t)cb_chorus,(uint8_t)cb_tone,b.cutoff,b.resonance,b.poly,b.arp,
+                       c.quality,c.voicing,c.strum,(uint8_t)root,m.ratio,m.depth,m.feedback,m.decay};
+        unsigned h=2166136261u;
+        unsigned n=15;
+        if(engine==7){
+            // Organ extension: registration and Rotor, only for the Organ lane.
+            p[15]=organ_registration[organ_slot];p[16]=organ_speed[organ_slot];n=17;
+        }
+        for(unsigned i=0;i<n;i++)h=pl_mix(h,p[i]);
+        if(h!=pl->engine){
+            if(!pl_send(port,PL_ENGINE,p,n))return 0;
+            pl->engine=h;
+        }
+    }
+    return 1;
+}
+
+/* Bulk: load, rack, title and the snapshot transfers (waveform peaks, pad names and
+   thumbnails, the bar's notes). Each resumes where the link last filled. 0: the link is full. */
+static int pl_bulk(struct logical_view *pl,unsigned port,unsigned track,unsigned bank){
+    /* Once a second: audio load in % of the render budget and xruns since boot, for the bench. */
+    if(plat_ms()-pl->status_ms>=1000u){
+        unsigned pct=plat_cpu_pct(),xr=plat_xruns();
+        uint8_t p[5]={(uint8_t)(pct>127?127:pct)};pl_u14(p+1,xr>0x3fff?0x3fff:xr);pl_u14(p+3,0);
+        if(!pl_send(port,PL_STATUS,p,5))return 0;
+        pl->status_ms=plat_ms();
+    }
+    if(pl->rack!=cb_rack_revision){
+        if(!pl_send(port,PL_RACK,cb_rack,sizeof cb_rack))return 0;
+        pl->rack=cb_rack_revision;
+    }
+    /* Title, 40 bytes per fragment. */
+    const char *title=cb_page==CB_DRUM?cb_drum_title:cb_page==CB_KIT?cb_kit_project:cb_title;
+    unsigned len=0;while(title[len] && len<80)len++;
+    while(pl->title_at<len){
+        unsigned chunk=len-pl->title_at>40?40:len-pl->title_at;
+        uint8_t p[41];p[0]=(uint8_t)(pl->title_at/40);
+        for(unsigned i=0;i<chunk;i++)p[1+i]=(uint8_t)title[pl->title_at+i]&127;
+        if(!pl_send(port,PL_TITLE,p,1+chunk))return 0;
+        pl->title_at+=chunk;
+    }
+    if(cb_page==CB_DRUM && pl->view_revision!=cb_view_revision){
+        uint8_t p[4];pl_u14(p,cb_view_lo);pl_u14(p+2,cb_view_hi);
+        if(!pl_send(port,PL_VIEW,p,sizeof p))return 0;
+        pl->view_revision=cb_view_revision;pl->peaks_at=0;
+    }
+    while(cb_page==CB_DRUM && pl->peaks_at<100){
+        uint8_t p[41];p[0]=pl->peaks_at;
+        memcpy(p+1,cb_plot_peaks()+2*pl->peaks_at,40);
+        if(!pl_send(port,PL_PEAKS,p,41))return 0;
+        pl->peaks_at+=20;
+    }
+    if(cb_page==CB_KIT){
+        /* One shared bridge reader. Hits and releases went out with the controls. */
+        if(cb_kit_peak_cap && cb_kit_generation && cb_kit_answered!=255 && (int32_t)(plat_ms()-cb_kit_request_at)>=0){
+            unsigned pad=cb_kit_next;
+            while(cb_kit_answered&(1u<<pad))pad=(pad+1)%8;
+            uint8_t request[]={240,125,67,66,92,0,0,(uint8_t)pad,247};
+            pl_u14(request+5,cb_kit_generation);
+            if(plat_sysex_send(request,sizeof request)>=0){
+                cb_kit_next=(pad+1)%8;cb_kit_request_at=plat_ms()+3000;
+            }
+        }
+        while(pl->kit_names_sent<8){
+            unsigned pad=pl->kit_names_sent,n=0;uint8_t p[49]={(uint8_t)pad};
+            while(n<48 && cb_kit_names[pad][n]){p[1+n]=cb_kit_names[pad][n];n++;}
+            if(!pl_send(port,PL_PADNAME,p,1+n))return 0;
+            pl->kit_names_sent++;
+        }
+        for(unsigned pad=0;pad<8;pad++){
+            unsigned bit=1u<<pad;
+            if(!(cb_kit_has_peaks&bit) || (pl->kit_peaks_sent&bit))continue;
+            uint8_t p[33]={(uint8_t)pad};memcpy(p+1,cb_kit_peaks[pad],32);
+            if(!pl_send(port,PL_PADPEAKS,p,sizeof p))return 0;
+            pl->kit_peaks_sent|=bit;
+        }
+    }
+    if(cb_page==CB_ROLL){
+        /* The current bar, 7 notes per fragment; bit 6 of the bar byte continues it. */
+        if(pl->phrase_at==255 && pl->roll!=phone_revision){phone_capture_roll(&pl->phrase);pl->roll=phone_revision;pl->phrase_at=0;}
+        unsigned b=pl->phrase.bar?(pl->phrase.bar-1u)%64:0;
+        unsigned total=track && track<=8?cb_rack[(track-1)*3+1]:0;
+        unsigned bars=total>bank*64?total-bank*64:8;
+        if(bars>64)bars=64;
+        if(bars<=b)bars=b+1;
+        while(pl->phrase_at!=255){ /* 255: this bar is sent, an empty bar included */
+            uint8_t p[3+49]={(uint8_t)track,(uint8_t)bars,(uint8_t)(b|(pl->phrase_at?64:0))};
+            unsigned n=0;
+            for(;n<7 && pl->phrase_at+n<pl->phrase.count;n++){
+                struct roll_segment s=pl->phrase.notes[pl->phrase_at+n];
+                pl_u14(p+3+7*n,b*96u+s.start);pl_u14(p+5+7*n,s.length);
+                p[7+7*n]=(uint8_t)s.pitch;p[8+7*n]=100;p[9+7*n]=s.attack?1:0;
+            }
+            if(!pl_send(port,PL_PHRASE,p,3+7*n))return 0;
+            pl->phrase_at=pl->phrase_at+n>=pl->phrase.count?255:(uint8_t)(pl->phrase_at+n);
+        }
+    }
+    return 1;
+}
+
+/* HELLO and PAGE keep their order; then controls go first, so a knob turn reaches the
+   viewer on the next step with room for it however long a transfer is. A transfer
+   blocked behind controls leads the following step instead, so a sweeping knob or a
+   running playhead cannot starve it: controls wait at most one extra step, and bulk
+   makes progress at least every other step. */
 static void phone_logical_step(struct logical_view *pl,unsigned port){
     unsigned editor=cb_page==CB_DRUM && cb_editor_cap;
     if(!pl->hello){
@@ -284,165 +479,19 @@ static void phone_logical_step(struct logical_view *pl,unsigned port){
         pl->drum_revision=cb_drum_revision;pl->view_revision=~0u;
         pl->title_at=pl->peaks_at=0;pl->phrase_at=255;
         pl->markers=pl->knobs=pl->cursor=pl->transport=pl->kit=pl->roll=pl->dest=pl->engine=~0u;
+        pl->kit_shown=pl->kit_tap=0;pl->bulk_turn=0;
     }
-    /* Once a second: audio load in % of the render budget and xruns since boot, for the bench. */
-    if(plat_ms()-pl->status_ms>=1000u){
-        unsigned pct=plat_cpu_pct(),xr=plat_xruns();
-        uint8_t p[5]={(uint8_t)(pct>127?127:pct)};pl_u14(p+1,xr>0x3fff?0x3fff:xr);pl_u14(p+3,0);
-        if(!pl_send(port,PL_STATUS,p,5))return;
-        pl->status_ms=plat_ms();
+    if(cb_page==CB_KIT)pl->kit_tap|=(uint8_t)(cb_kit_held&~pl->kit_shown);
+    if(pl->bulk_turn){
+        pl->bulk_turn=0;
+        pl_bulk(pl,port,track,bank);
+        pl_controls(pl,port,editor,synth,engine,bank);
+        return;
     }
-    if(pl->rack!=cb_rack_revision){
-        if(!pl_send(port,PL_RACK,cb_rack,sizeof cb_rack))return;
-        pl->rack=cb_rack_revision;
-    }
-    /* Title, 40 bytes per fragment. */
-    const char *title=cb_page==CB_DRUM?cb_drum_title:cb_page==CB_KIT?cb_kit_project:cb_title;
-    unsigned len=0;while(title[len] && len<80)len++;
-    while(pl->title_at<len){
-        unsigned chunk=len-pl->title_at>40?40:len-pl->title_at;
-        uint8_t p[41];p[0]=(uint8_t)(pl->title_at/40);
-        for(unsigned i=0;i<chunk;i++)p[1+i]=(uint8_t)title[pl->title_at+i]&127;
-        if(!pl_send(port,PL_TITLE,p,1+chunk))return;
-        pl->title_at+=chunk;
-    }
-    unsigned bar=cb_live_bar%64+1u,step=cb_roll_cursor<16?cb_roll_cursor:0,playing=cb_live_state>=3;
-    unsigned mode=cb_live_state==3?(cb_live_mode?2u:1u):0;
-    unsigned transport=pl_mix(pl_mix(pl_mix(2166136261u,bar),step),playing|mode<<1);
-    if(transport!=pl->transport){
-        uint8_t p[10]={(uint8_t)(playing|mode<<1),(uint8_t)bar,(uint8_t)step,0,0,0,0};
-        pl_u14(p+7,bank);p[9]=bank>>14;
-        if(!pl_send(port,PL_TRANSPORT,p,bank?10:7))return;
-        pl->transport=transport;
-    }
-    if(cb_page==CB_DRUM && pl->view_revision!=cb_view_revision){
-        uint8_t p[4];pl_u14(p,cb_view_lo);pl_u14(p+2,cb_view_hi);
-        if(!pl_send(port,PL_VIEW,p,sizeof p))return;
-        pl->view_revision=cb_view_revision;pl->peaks_at=0;
-    }
-    while(cb_page==CB_DRUM && pl->peaks_at<100){
-        uint8_t p[41];p[0]=pl->peaks_at;
-        memcpy(p+1,cb_plot_peaks()+2*pl->peaks_at,40);
-        if(!pl_send(port,PL_PEAKS,p,41))return;
-        pl->peaks_at+=20;
-    }
-    if(cb_page==CB_DRUM && !editor){ /* the drum page: K1 Start, K2 Length on the Rhythm track */
-        unsigned knobs=pl_mix(pl_mix(2166136261u,cb_start),cb_length|1u<<16);
-        if(knobs!=pl->knobs){
-            uint8_t p[8]={PL_K_START,(uint8_t)(cb_start&127),0,0,PL_K_LENGTH,(uint8_t)(cb_length&127),0,0};
-            pl_u14(p+2,cb_start);pl_u14(p+6,cb_length);
-            if(!pl_send(port,PL_KNOBS,p,8))return;
-            pl->knobs=knobs;
-        }
-    }
-    if(editor){
-        unsigned loop=cb_editor_loop;
-        unsigned a=loop?cb_loop_in:cb_trim_in,b=loop?cb_loop_out:cb_trim_out,dur=pl_ms(CB_MARK_MAX);
-        unsigned flags=loop|(panel_fine<<1);
-        unsigned markers=pl_mix(pl_mix(pl_mix(pl_mix(pl_mix(2166136261u,cb_trim_in),cb_trim_out),cb_loop_in),cb_loop_out),flags|dur<<2);
-        if(markers!=pl->markers){
-            uint8_t p[15];
-            pl_u14(p,cb_trim_in);pl_u14(p+2,cb_trim_out);pl_u14(p+4,cb_loop_in);pl_u14(p+6,cb_loop_out);
-            p[8]=(uint8_t)flags;pl_u14(p+9,dur>16383?16383:dur);pl_ms32(p+11,dur);
-            if(!pl_send(port,PL_MARKERS,p,dur>16383?15:11))return;
-            pl->markers=markers;
-        }
-        unsigned knobs=pl_mix(pl_mix(pl_mix(2166136261u,a),b|loop<<15),dur);
-        if(knobs!=pl->knobs){
-            uint8_t p[16]={(uint8_t)(loop?PL_K_LOOP_IN:PL_K_IN),(uint8_t)(a*127u/CB_MARK_MAX),0,0,
-                          (uint8_t)(loop?PL_K_LOOP_OUT:PL_K_OUT),(uint8_t)(b*127u/CB_MARK_MAX),0,0};
-            unsigned ms1=pl_ms(a),ms2=pl_ms(b);
-            pl_u14(p+2,ms1>16383?16383:ms1);pl_u14(p+6,ms2>16383?16383:ms2);
-            pl_ms32(p+8,ms1);pl_ms32(p+12,ms2);
-            if(!pl_send(port,PL_KNOBS,p,ms2>16383?16:8))return;
-            pl->knobs=knobs;
-        }
-        unsigned cursor=cb_editor_cursor;
-        if(cursor!=pl->cursor){
-            uint8_t p[2];pl_u14(p,cursor);
-            if(!pl_send(port,PL_CURSOR,p,2))return;
-            pl->cursor=cursor;
-        }
-        unsigned dest=cb_dest_mode?(cb_destination+1u)|cb_dest_mode<<4:0;
-        if(dest!=pl->dest && (dest || pl->dest!=~0u)){
-            uint8_t p[3]={(uint8_t)(cb_destination+1u),(uint8_t)cb_destination,(uint8_t)cb_dest_mode};
-            if(!pl_send(port,PL_DESTINATION,p,3))return;
-            pl->dest=dest;
-        }
-    }
-    if(cb_page==CB_KIT){
-        unsigned selected=cb_layout_edit?cb_layout_edit-1u:cb_kit_hit;
-        unsigned kit=cb_kit_held|(unsigned)cb_kit_hit<<8|selected<<12;
-        if(kit!=pl->kit){
-            uint8_t p[11]={(uint8_t)(cb_kit_held&127),(uint8_t)((cb_kit_held>>7&1)|(cb_kit_hit&7)<<1),(uint8_t)selected};
-            for(unsigned i=0;i<8;i++)p[3+i]=(uint8_t)i;
-            if(!pl_send(port,PL_KIT,p,11))return;
-            pl->kit=kit;
-        }
-        /* One shared bridge reader. Hits and releases are sent ahead of thumbnails. */
-        if(cb_kit_peak_cap && cb_kit_generation && cb_kit_answered!=255 && (int32_t)(plat_ms()-cb_kit_request_at)>=0){
-            unsigned pad=cb_kit_next;
-            while(cb_kit_answered&(1u<<pad))pad=(pad+1)%8;
-            uint8_t request[]={240,125,67,66,92,0,0,(uint8_t)pad,247};
-            pl_u14(request+5,cb_kit_generation);
-            if(plat_sysex_send(request,sizeof request)>=0){
-                cb_kit_next=(pad+1)%8;cb_kit_request_at=plat_ms()+3000;
-            }
-        }
-        while(pl->kit_names_sent<8){
-            unsigned pad=pl->kit_names_sent,n=0;uint8_t p[49]={(uint8_t)pad};
-            while(n<48 && cb_kit_names[pad][n]){p[1+n]=cb_kit_names[pad][n];n++;}
-            if(!pl_send(port,PL_PADNAME,p,1+n))return;
-            pl->kit_names_sent++;
-        }
-        for(unsigned pad=0;pad<8;pad++){
-            unsigned bit=1u<<pad;
-            if(!(cb_kit_has_peaks&bit) || (pl->kit_peaks_sent&bit))continue;
-            uint8_t p[33]={(uint8_t)pad};memcpy(p+1,cb_kit_peaks[pad],32);
-            if(!pl_send(port,PL_PADPEAKS,p,sizeof p))return;
-            pl->kit_peaks_sent|=bit;
-        }
-    }
-    if(cb_page==CB_ROLL){
-        /* The current bar, 7 notes per fragment; bit 6 of the bar byte continues it. */
-        if(pl->phrase_at==255 && pl->roll!=phone_revision){phone_capture_roll(&pl->phrase);pl->roll=phone_revision;pl->phrase_at=0;}
-        unsigned b=pl->phrase.bar?(pl->phrase.bar-1u)%64:0;
-        unsigned total=track && track<=8?cb_rack[(track-1)*3+1]:0;
-        unsigned bars=total>bank*64?total-bank*64:8;
-        if(bars>64)bars=64;
-        if(bars<=b)bars=b+1;
-        while(pl->phrase_at!=255){ /* 255: this bar is sent, an empty bar included */
-            uint8_t p[3+49]={(uint8_t)track,(uint8_t)bars,(uint8_t)(b|(pl->phrase_at?64:0))};
-            unsigned n=0;
-            for(;n<7 && pl->phrase_at+n<pl->phrase.count;n++){
-                struct roll_segment s=pl->phrase.notes[pl->phrase_at+n];
-                pl_u14(p+3+7*n,b*96u+s.start);pl_u14(p+5+7*n,s.length);
-                p[7+7*n]=(uint8_t)s.pitch;p[8+7*n]=100;p[9+7*n]=s.attack?1:0;
-            }
-            if(!pl_send(port,PL_PHRASE,p,3+7*n))return;
-            pl->phrase_at=pl->phrase_at+n>=pl->phrase.count?255:(uint8_t)(pl->phrase_at+n);
-        }
-    }
-    /* Last, after notes: the synth engines' settings, so a viewer can draw the wavetable or filter itself:
-       Scan, chorus mode, tone, then Bass cutoff, resonance, Poly, arp (0 when no Bass slot), then Chord. */
-    if(synth || cb_page==CB_FX){
-        struct bass_patch b={0,0,0,0};
-        if(bass_slot<BASS_SLOTS)b=bass_lane[bass_slot].patch;
-        /* Bytes 7-10 (appended; 7-byte readers ignore them): Chord quality, voicing, strum, held root (0: none). */
-        struct chord_patch c=chord_lane[chord_slot<CHORD_SLOTS?chord_slot:6].patch;
-        unsigned root=0;
-        for(unsigned k=0;k<75 && !root;k++)if(chord_lane[chord_slot<CHORD_SLOTS?chord_slot:6].owners[k])root=k+29;
-        /* Bytes 11-14 (appended; 11-byte readers ignore them): FM ratio index, depth, feedback, decay. */
-        struct fm_patch m=fm_lane[fm_slot<FM_SLOTS?fm_slot:6].patch;
-        uint8_t p[15]={(uint8_t)cb_scan,(uint8_t)cb_chorus,(uint8_t)cb_tone,b.cutoff,b.resonance,b.poly,b.arp,
-                       c.quality,c.voicing,c.strum,(uint8_t)root,m.ratio,m.depth,m.feedback,m.decay};
-        unsigned h=2166136261u;
-        for(unsigned i=0;i<15;i++)h=pl_mix(h,p[i]);
-        if(h!=pl->engine){
-            if(!pl_send(port,PL_ENGINE,p,15))return;
-            pl->engine=h;
-        }
-    }
+    unsigned before=pl_sent;
+    int controls=pl_controls(pl,port,editor,synth,engine,bank);
+    unsigned sent=pl_sent!=before;
+    if(!(controls && pl_bulk(pl,port,track,bank)) && sent)pl->bulk_turn=1;
 }
 
 static void phone_step(void){
@@ -451,8 +500,12 @@ static void phone_step(void){
         if(plat_ms()-usb_heard<=4500u)phone_logical_step(&usb_view,TO_USB);
         else{usb_logical=usb_view.hello=0;usb_header=0;}
     }
-    if(!phone_enabled || !plat_ble_connected() || plat_ms()-phone_heard>4500u){
-        phone_listening=phone_header=phone_connected=0;phone_logical=ble_view.hello=0;return;
+    unsigned linked=phone_enabled && plat_ble_connected();
+    if(!linked || plat_ms()-phone_heard>4500u){
+        // A reconnect hello spans two MIDI packets. Keep the fresh first
+        // fragment across the render tick even if the old session expired.
+        if(!linked || plat_ms()-phone_header_since>250u)phone_header=0;
+        phone_listening=phone_connected=0;phone_logical=ble_view.hello=0;return;
     }
     if(!phone_listening)return;
     if(phone_logical){phone_connected=1;phone_logical_step(&ble_view,TO_BLE_HOST);return;}

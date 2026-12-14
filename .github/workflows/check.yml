@@ -1,8 +1,6 @@
+# Every suite on every push and pull request: the same `python tools/check_all.py` agents run locally.
 name: check
 
-# Runs every suite through tools/check_all.py: the Node bridge tests, the C tests
-# under ASan/UBSan, the native FM-1 host simulator and the Python suites,
-# including the shipped Rhythm module in the unicorn ARM emulator.
 on:
   push:
     branches: [main]
@@ -10,6 +8,7 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# The suites only read the checkout; give the job's token nothing more.
 permissions:
   contents: read
 
@@ -18,32 +17,21 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  check:
+  check_all:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
-          submodules: recursive
-
-      # The bridge tests use mock.module({exports}), which needs Node 26 (README: Linux setup).
+          submodules: recursive   # platform/fm1-base and its bsp
+      # Node 26: the bridge suites mock modules with mock.module(..., {exports}), which Node 22 ignores.
       - uses: actions/setup-node@v4
         with:
-          node-version: "26"
-
+          node-version: 26
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-
-      - name: Install Python dependencies
-        run: python -m pip install Pillow unicorn
-
-      # gcc on ubuntu-latest ships AddressSanitizer and UndefinedBehaviorSanitizer.
-      - name: Toolchain versions
-        run: |
-          cc --version | head -1
-          node --version
-          python -c "import PIL, unicorn; print('Pillow', PIL.__version__, 'unicorn', unicorn.__version__)"
-
-      - name: Run every suite
+      - name: Python packages
+        run: python -m pip install --upgrade pip Pillow unicorn
+      - name: All suites
         run: python tools/check_all.py

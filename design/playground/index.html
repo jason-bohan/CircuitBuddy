@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CircuitBuddy · Design Playground</title>
+<style>
+:root{color-scheme:dark;--bg:#0c1215;--panel:#132025;--edge:#35484d;--ink:#edf6f4;--muted:#aabdbb;--mint:#86e3c1;--sky:#87d5fb;--lilac:#d4b7fa;--amber:#f0c878;--red:#ff5c5c}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 15% 0%,#203738 0%,transparent 38rem),var(--bg);color:var(--ink);font:16px/1.45 system-ui,sans-serif}button,a{touch-action:manipulation}a{color:var(--mint);text-underline-offset:.2em}a:focus-visible,button:focus-visible{outline:2px solid var(--sky);outline-offset:4px}img{display:block;max-width:100%;height:auto}header,main,footer{width:min(1220px,calc(100% - clamp(2rem,8vw,8rem)));margin:auto}header{padding:2rem 0 2.4rem;border-bottom:1px solid var(--edge)}.top{display:flex;justify-content:space-between;align-items:center;gap:.8rem;flex-wrap:wrap}.brand,.eyebrow,.tag,.count,.chip{font:600 .72rem/1.35 ui-monospace,monospace;text-transform:uppercase;letter-spacing:.12em}.brand{color:var(--mint)}.brand::before{content:"";display:inline-block;width:.62rem;height:.62rem;margin-right:.6rem;background:var(--mint);box-shadow:0 0 14px #86e3c14d;border-radius:2px}nav a{color:var(--muted);text-decoration:none;font-size:.82rem;padding:.35rem .55rem}nav a:hover{color:var(--ink)}h1,h2,h3,p{margin:0}h1{font-size:clamp(2.7rem,7.5vw,6.8rem);line-height:.94;letter-spacing:-.075em;margin:2.2rem 0 1rem}h1 em{font-style:normal;color:var(--mint)}.lede{max-width:60ch;color:var(--muted);font-size:clamp(1rem,2vw,1.15rem)}section{padding:2rem 0;scroll-margin-top:1rem}section+section{border-top:1px solid var(--edge)}h2{font-size:clamp(1.55rem,3vw,2.4rem);letter-spacing:-.04em;line-height:1.12}.kicker{color:var(--muted);max-width:68ch;margin-top:.55rem}.eyebrow{color:var(--mint);margin-bottom:.4rem}.screen-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.12fr);gap:1.6rem;align-items:start;margin-top:1.5rem}.viewer{border:1px solid var(--edge);border-radius:1.1rem;overflow:hidden;background:var(--panel);position:sticky;top:.75rem}.viewer-head,.viewer-text{padding:1rem 1.15rem}.viewer-head{display:flex;justify-content:space-between;align-items:center;gap:.65rem;border-bottom:1px solid var(--edge)}.tag{color:var(--mint)}.count{color:var(--muted)}.display{min-height:250px;display:grid;place-items:center;padding:1.2rem;background:linear-gradient(135deg,#17242a,#0b1116 70%)}.display img{max-height:min(48vh,390px);width:auto;object-fit:contain;box-shadow:0 12px 36px #0009;border-radius:5px}.viewer-text h3{font-size:1.4rem;letter-spacing:-.02em}.viewer-text p{color:var(--muted);font-size:.9rem;margin:.35rem 0 .6rem}.viewer-text a{font-size:.82rem}.filters{display:flex;flex-wrap:wrap;gap:.4rem;margin-bottom:1rem}.filters button{padding:.48rem .72rem;border-radius:999px;background:transparent;color:var(--muted);border:1px solid var(--edge);font:inherit;font-size:.83rem;cursor:pointer}.filters button[aria-pressed=true]{background:var(--mint);color:#10201a;border-color:var(--mint);font-weight:700}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(8rem,100%),1fr));gap:.55rem}.card{min-width:0;text-align:left;overflow:hidden;border:1px solid var(--edge);border-radius:.65rem;background:#111b20;color:var(--ink);cursor:pointer;padding:.36rem;font:inherit}.card[aria-current=true]{border-color:var(--mint);background:#203332}.card:hover{border-color:var(--sky)}.card span{display:block;padding:.35rem .15rem;font-size:.8rem;overflow-wrap:anywhere}.card img{width:100%;aspect-ratio:1.25;object-fit:contain;background:#0b1014;border-radius:.3rem}.conventions,.demos{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(15rem,100%),1fr));gap:.75rem;margin-top:1rem}.convention,.demo{padding:1rem;border-radius:.8rem;border:1px solid var(--edge);background:var(--panel)}.convention h3,.demo h3{font-size:1rem}.convention p,.demo p{font-size:.9rem;color:var(--muted);margin:.45rem 0}.conventions .swatch{display:inline-block;width:.9rem;height:.9rem;border-radius:3px;background:var(--swatch);margin-right:.45rem;vertical-align:-.04em}.demo h3 a{color:var(--ink)}.demo .chip{display:block;color:var(--mint);margin-bottom:.4rem}footer{padding:1.1rem 0 2.6rem;color:var(--muted);border-top:1px solid var(--edge);font-size:.82rem}summary{cursor:pointer;color:var(--mint);padding:.6rem 0}details{margin-top:1rem}@media(max-width:760px){.screen-layout{grid-template-columns:1fr;gap:1rem}.viewer{position:relative;top:auto}.display{min-height:190px}.display img{max-height:min(32vh,270px)}nav a{padding:.35rem .35rem}}
+</style>
+</head>
+<body>
+<header>
+<div class="top"><span class="brand">CircuitBuddy / Design lab</span><nav aria-label="On this page"><a href="#screens">Screens</a><a href="#conventions">Conventions</a><a href="#play">Playable demos</a></nav></div>
+<h1>One instrument.<br><em>More room to play.</em></h1>
+<p class="lede">Browse the FM‑1 panel, Rhythm pad states, and the larger companion display in one place. Inspect the design references or jump into a working demo.</p>
+</header>
+<main>
+<section id="screens" aria-labelledby="screen-title">
+<p class="eyebrow">01 / Gallery</p><h2 id="screen-title">Screen library</h2>
+<p class="kicker">Select any thumbnail to inspect it. These are design or simulator stills, not a live device feed.</p>
+<div class="screen-layout">
+<article class="viewer" aria-live="polite" aria-atomic="true">
+<div class="viewer-head"><span class="tag" id="badge">FM‑1 · design still</span><span class="count" id="index">01</span></div>
+<div class="display"><img id="preview" src="../system/screens/01-kit.png" alt="FM‑1 Kit screen"></div>
+<div class="viewer-text"><h3 id="detail-title">Finger drum kit</h3><p id="detail">Rhythm kit voices and their selected pad on the FM‑1 panel.</p><a id="source" href="../system/screens/01-kit@2x.png">Open full-size reference ↗</a></div>
+</article>
+<div><div class="filters" aria-label="Filter screens" role="group"></div><div id="cards" class="cards" aria-label="Screen thumbnails"></div><noscript><p>JavaScript is needed for this gallery. Open the <a href="../system/system-sheet.png">FM‑1 system sheet</a> or the <a href="../second-screen/second-screen-sheet.png">second-screen sheet</a>.</p></noscript></div>
+</div>
+<details><summary>Open overview sheets</summary><p><a href="../system/system-sheet.png">FM‑1 design system sheet</a> · <a href="../second-screen/second-screen-sheet.png">Second-screen sheet</a> · <a href="../second-screen/synths-native-preview.png">Native synth previews</a></p></details>
+</section>
+<section id="conventions" aria-labelledby="convention-title">
+<p class="eyebrow">02 / Visual language</p><h2 id="convention-title">What the colors and lights mean</h2>
+<div class="conventions">
+<article class="convention"><h3><i class="swatch" style="--swatch:#87d5fb"></i>Sky / FM‑1 engines</h3><p>Sky identifies instrument views such as WTS and Bass. Blue brackets on the waveform are trim boundaries.</p></article>
+<article class="convention"><h3><i class="swatch" style="--swatch:#86e3c1"></i>Mint / Rhythm &amp; samples</h3><p>Kit, files and sample workflows use mint. A brighter lane color can mark an active hit; Organ also highlights its 8′ fundamental in mint.</p></article>
+<article class="convention"><h3><i class="swatch" style="--swatch:#d4b7fa"></i>Lilac / effects</h3><p>Lilac marks effects; violet flags select the sustain loop. A separate blue trim bracket shows where playback begins or ends.</p></article>
+<article class="convention"><h3><i class="swatch" style="--swatch:#ff5c5c"></i>Transport &amp; Record</h3><p>FM‑1 target: green Play while confirmed running, dark when stopped; dim Rec while armed, bright while recording. Rhythm’s stopped Play blink is a separate host issue.</p><a href="../../docs/BENCH_TRANSPORT_LEDS.md">Transport bench notes</a></article>
+<article class="convention"><h3><i class="swatch" style="--swatch:#edf6f4"></i>Rhythm pad feedback</h3><p>Near-white is held to edit. A passing playhead brightens empty steps white and populated steps in their lane hue; the attack is brighter than the held gate.</p><a href="../../docs/PAD_STYLE.md">Pad conventions and OXI reference</a></article>
+<article class="convention"><h3><i class="swatch" style="--swatch:#f0c878"></i>Two independent displays</h3><p>Keep the larger roll pinned while the FM‑1 edits another track, or use the FM‑1 as an opt-in beat visualizer. Independent pinning here is a simulation.</p><a href="../../docs/ONE_INSTRUMENT_DESIGN.md">Extended display design</a></article>
+</div>
+</section>
+<section id="play" aria-labelledby="demo-title">
+<p class="eyebrow">03 / Hands-on</p><h2 id="demo-title">Try the controls</h2><p class="kicker">Local demos open separately. They are not proof of hardware performance or support.</p>
+<div class="demos">
+<article class="demo"><span class="chip">Playable audio</span><h3><a href="../../web/?engine=organ&amp;pattern=buddy-backbeat&amp;take=rotor">Organ &amp; Buddy Backbeat ↗</a></h3><p>Play a tonewheel part with Rotor and a recorded phrase.</p></article>
+<article class="demo"><span class="chip">Native-rendered simulator</span><h3><a href="../../web/formant-preview.html">Formant ↗</a></h3><p>Pick a preset and sweep the vowel and attack.</p></article>
+<article class="demo"><span class="chip">Simulated panels</span><h3><a href="../extended-pin/">Extended Pin &amp; Visualizer ↗</a></h3><p>Pin Bass on the large display while editing Kick Trim or showing the FM‑1 beat visualizer.</p></article>
+<article class="demo"><span class="chip">Demo controls</span><h3><a href="../../web/mixer.html">Visual mixer ↗</a></h3><p>Explore eight strips, sends, and the stereo master. No live routing or meters.</p></article>
+<article class="demo"><span class="chip">Playable audio</span><h3><a href="../../web/tape.html?view=extended">Tape FX · Extended ↗</a></h3><p>The cassette deck in the FM-1 Extended layout. Play the stereo demo and edit Drive, Wow, Flutter and Mix.</p></article>
+<article class="demo"><span class="chip">240 × 240 panel</span><h3><a href="../tape-panel/">Tape FX · FM-1 panel ↗</a></h3><p>Try the cassette loading animation and select one parameter at a time on the built-in screen layout.</p></article>
+<article class="demo"><span class="chip">Replay or connect</span><h3><a href="../../web/second-screen.html">Browser second screen ↗</a></h3><p>Open the companion display. A compatible live device and connection are separate from this gallery.</p></article>
+</div>
+</section>
+</main>
+<footer>CircuitBuddy design playground · Native hardware checks remain separate from the browser and simulator previews.</footer>
+<script>
+const panel=[
+["01-kit","Finger drum kit","Rhythm kit voices and their selected pad on the FM‑1 panel."],
+["02-trim","Sample trim","The blue brackets bound the section that plays."],
+["03-loop","Sustain loop","Violet flags separate the loop from a sample’s outer trim."],
+["04-save","Save and assign","Review the destination before committing a crop."],
+["05-files","Files and packs","Browse Rhythm sample names and audition a selection."],
+["06-wts","Wavetable synth","Scan moves between the wavetable frames."],
+["07-bass","Bass","Bass voice shape and the arp controls."],
+["08-roll","Note and gate roll","See each onset, its gate duration and the current step."],
+["09-engines","Engine picker","Choose an engine for the selected slot."],
+["10-resample","Resample","Capture or audition a take before using it."],
+["11-chorus","Chorus","Left and right delay motion shows the active chorus mode."],
+["12-chord","Chord","A voicing view for notes played as a group."],
+["13-fm","FM","Read the carrier and modulator controls at panel size."],
+["14-organ","Organ","Five drawbars, registration and the Rotor rate."]
+].map(([key,title,desc])=>({kind:"FM‑1",title,desc,src:"../system/screens/"+key+".png",link:"../system/screens/"+key+"@2x.png"}));
+const screens=[...panel,
+{kind:"Rhythm",title:"Split piano pads",desc:"Synth slots 3–8 show a two-octave pad keyboard. Return to a drum kit to restore its pads.",src:"../system/screens/15-rhythm-keyboard.png",link:"../system/screens/15-rhythm-keyboard@2x.png"},
+...[
+["1-sample-editor","Second-screen Sample","Waveform with room for trim and loop details."],
+["2-phrase","Second-screen Phrase","A wide roll shows pitch, gate and playhead."],
+["3-song","Second-screen Song","See the song and its slot context at a glance."],
+["4-kit","Second-screen Kit","The larger display shows the active drum pads."]
+].map(([key,title,desc])=>({kind:"Second screen",title,desc,src:"../second-screen/screens/"+key+".png"})),
+{kind:"Second screen",title:"Native synth panels",desc:"Side-by-side reference for the native companion’s synth layouts. The Organ’s newer drawbar and Rotor behavior is documented separately.",src:"../second-screen/synths-native-preview.png",link:"../../docs/ORGAN_SECOND_SCREEN.md",linkText:"Read Organ display notes ↗"}
+];
+let category="All", active=0;
+const categories=["All","FM‑1","Rhythm","Second screen"];
+const filterBox=document.querySelector(".filters");
+const cards=document.querySelector("#cards"), preview=document.querySelector("#preview");
+const badge=document.querySelector("#badge"), title=document.querySelector("#detail-title"), index=document.querySelector("#index");
+const detail=document.querySelector("#detail"), source=document.querySelector("#source");
+function select(i){
+  active=i;
+  const s=screens[i];
+  preview.src=s.src; preview.alt=s.title+" design reference";
+  badge.textContent=s.kind+" · design still"; index.textContent=String(i+1).padStart(2,"0")+" / "+screens.length;
+  title.textContent=s.title; detail.textContent=s.desc;
+  source.href=s.link||s.src;
+  source.textContent=s.linkText||"Open full-size reference ↗";
+  for(const card of cards.children) card.setAttribute("aria-current",String(Number(card.dataset.index)===i));
+}
+function draw(){
+  for(const filter of filterBox.children)filter.setAttribute("aria-pressed",String(filter.textContent===category));
+  cards.replaceChildren();
+  screens.forEach((s,i)=>{
+    if(category!=="All"&&category!==s.kind)return;
+    const button=document.createElement("button"); button.type="button";button.className="card";button.dataset.index=i;
+    const img=document.createElement("img");img.src=s.src;img.alt="";img.loading="lazy";
+    const label=document.createElement("span");label.textContent=s.title;
+    button.append(img,label);button.addEventListener("click",()=>{select(i); if(matchMedia("(max-width: 760px)").matches&&button.getBoundingClientRect().top>innerHeight/2)document.querySelector(".viewer").scrollIntoView({block:"start"});});
+    cards.append(button);
+  });
+  if(category!=="All"&&category!==screens[active].kind) active=screens.findIndex(s=>s.kind===category);
+  select(active);
+}
+for(const categoryName of categories){
+  const filter=document.createElement("button");filter.type="button";filter.textContent=categoryName;
+  filter.addEventListener("click",()=>{category=categoryName;draw();});filterBox.append(filter);
+}
+draw();
+</script>
+</body>
+</html>

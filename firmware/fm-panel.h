@@ -61,7 +61,12 @@ static void panel_fm(void){
     cv_text(132,88,&FONT_T,legend,P_GRAY);
     cv_blit(8,50);
     cb_number(depth,n);
-    panel_control(0,"K1 Ratio",fm_ratio_name[ratio],ratio*127/(FM_RATIOS-1),accent);
-    panel_control(1,"K2 Depth",n,depth,accent);
+    if(cb_knob_page){   /* page 2 (SELECT turned right): the modulator's feedback and envelope */
+        cb_number(feedback,n);panel_control(0,"K1 Feedback 2/2",n,feedback,accent);
+        cb_number(decay,n);panel_control(1,"K2 Decay",n,decay,accent);
+    }else{
+        panel_control(0,"K1 Ratio 1/2",fm_ratio_name[ratio],ratio*127/(FM_RATIOS-1),accent);
+        panel_control(1,"K2 Depth",n,depth,accent);
+    }
     panel_keys(PK("SEL","Feedback",accent),PK("ENV","Decay",accent),PK("REC","Phrase",P_REC));
 }

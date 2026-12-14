@@ -23,6 +23,7 @@ The bridge sends a hit only after the connected Rhythm port announces renderer v
 | --- | --- |
 | Renderer available | `F0 7D 43 42 59 01 F7` |
 | One-shot hit | `F0 7D 43 42 58 pack sample velocity F7` |
+| Shaped one-shot hit | `F0 7D 43 42 58 pack sample velocity start cutoff F7` (start 0–127 of the length, cutoff 127 = unfiltered; [parameter locks](PARAMETER_LOCKS.md#first-slice-kit-start-and-cutoff-2026-12-13)) |
 
 A new connection needs a fresh announcement. The C receiver checks the active pack and obtains the PCM from the matching entry in a 128-entry bank supplied by the host. Each live voice must retain valid PCM until it finishes or the host clears the mixer. The kit panel uses CircuitBuddy's eight pad colours, with white for a pressed pad, following [PAD_STYLE.md](PAD_STYLE.md).
 
@@ -38,7 +39,7 @@ One producer calls `kit_hit` or `kit_receive`. It publishes an immutable PCM poi
 - The bridge test uses the real rack, Rhythm routing, archive writer/reader and compiled mixer with simulated MIDI ports and card storage. It triggers all 16 assignments, verifies the FM-1 kit labels and editor selection, compares the overlapping PCM, clears the browser draft and restores the complete project. Six assigned synth lanes release and retrigger across the next loop while the primary WTS lane receives its own note and release.
 - The project-store test writes and reloads the mapped kit with two Resample takes in the other slots. An invalid map is rejected before it can replace the valid save.
 
-To rebuild the browser mixer from the repository root with Zig 0.13:
+To rebuild the browser mixer from the repository root (the shipped file was last built with Zig 0.15.2; 0.13 produced earlier builds):
 
 ```sh
 zig cc -target wasm32-freestanding -Oz -nostdlib -fno-builtin \

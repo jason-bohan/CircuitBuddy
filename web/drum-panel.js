@@ -35,6 +35,12 @@ export function mountDrumKit(linked){
     const hits=[phrase?.notes[step],...(phrase?.chords?.[step]||[])];
     el("kitToggle").setAttribute("aria-pressed",String(hits.some(n=>n?.pitch===48+sound)));
     el("kitToggle").textContent=hits.some(n=>n?.pitch===48+sound)?"Remove hit":"Add hit";
+    // Held: the hit's lock, else the sound's base value. Not held: the base value the knob edits.
+    const hit=el("kitHold").checked?hits.find(n=>n?.pitch===48+sound):null;
+    for(const [id,plain] of [["start",0],["cutoff",127]]){
+      const input=el(id==="start"?"kitStart":"kitCutoff");
+      input.value=hit?.[id]??k[id]?.[sound]??plain;input.title=hit?.[id]!==undefined?"Locked on this hit":"Sound "+(sound+1)+" base";
+    }
     k.pads.forEach((s,i)=>{
       const b=tiles[i],pos=k.positions[i];
       const name=rows.find(r=>r.id===k.sounds[s])?.name??"Empty";
@@ -96,7 +102,7 @@ export function mountDrumKit(linked){
     message("Assignments use the followed project draft. Archive it from the recording panel. Playback needs the polyphonic Rhythm endpoint.");
   });
   const change=(id,f)=>el(id).onchange=guarded(()=>{const k=edit();f(k);rack.setKit(k);draw();});
-  el("kitSound").onchange=el("fingerNumber").onchange=el("kitStep").onchange=guarded(draw);
+  el("kitSound").onchange=el("fingerNumber").onchange=el("kitStep").onchange=guarded(()=>{el("kitHold").checked=false;rack.releaseKitHit();draw();});
   change("kitSample",k=>{const v=el("kitSample").value;k.sounds[+el("kitSound").value]=v===""?null:+v;});
   el("mapFinger").onclick=guarded(()=>{const k=edit();k.pads[+el("fingerNumber").value]=+el("kitSound").value;rack.setKit(k);draw();});
   change("kitShape",k=>{k.shape=el("kitShape").selectedIndex;if(k.shape<4)k.positions=placePads(k.shape,k.positions[0]);});
@@ -108,6 +114,20 @@ export function mountDrumKit(linked){
   el("kitAudition").onclick=guarded(()=>{edit();if(!rack.strikeSound(+el("kitSound").value,100))message("Empty sound or Rhythm renderer unavailable");});
   el("kitToggle").onclick=guarded(()=>{const k=edit();if(!rack.snapshot()[0]?.kit)rack.setKit(k);
     rack.toggleKitStep(+el("kitStep").value,+el("kitSound").value);draw();});
+  // One gesture, two scopes: with the hit held, the controls write locks on that hit only.
+  function hold(){
+    rack.releaseKitHit();rack.selectKitSound(+el("kitSound").value);
+    if(el("kitHold").checked && !rack.holdKitHit(+el("kitStep").value,+el("kitSound").value)){
+      el("kitHold").checked=false;message("No hit for this sound on this step");
+    }
+  }
+  el("kitHold").onchange=guarded(()=>{edit();hold();draw();});
+  for(const [id,input] of [["start","kitStart"],["cutoff","kitCutoff"]])el(input).onchange=guarded(()=>{
+    edit();hold();const target=+el(input).value;draw();
+    rack.editKitSound(id,target-el(input).value);draw();
+  });
+  el("kitClearLocks").onclick=guarded(()=>{edit();el("kitHold").checked=true;hold();
+    rack.clearKitLock("start");rack.clearKitLock("cutoff");draw();});
   el("kitLoop").onclick=guarded(()=>{if(running){stop();return;}running=true;sim.receiveCR([250]);sim.receiveCR([248]);
     timer=setInterval(()=>sim.receiveCR([248]),60000/(120*24));el("kitLoop").textContent="Stop simulator loop";});
   el("kitSave").onclick=guarded(()=>{localStorage.setItem(file,JSON.stringify(sim.snapshot()));message("Simulator project saved");});

@@ -43,7 +43,7 @@ def migrate(record):
 
 
 # ---- Product 2 engine-track contract (docs/ENGINE_TRACKS.md), mirrored from web/engine-slots.js
-DRUM, WTS, RESAMPLE, BASS, CHORD, FM, ORGAN = 1, 2, 3, 4, 5, 6, 7
+DRUM, WTS, RESAMPLE, BASS, CHORD, FM, ORGAN, FORMANT = 1, 2, 3, 4, 5, 6, 7, 8
 POOL_BLOCKS, BLOCK_FRAMES = 384, 128  # native take pool: 384 blocks of 128 frames
 TAKE_FRAMES = 32768  # one take, about 1.49 s at 22,050 Hz
 
@@ -116,6 +116,8 @@ def check_engines(engines, takes):
     """
     if not isinstance(engines, list) or len(engines) > 8:
         raise ProjectError("Invalid engine track list")
+    if sum(isinstance(slot, dict) and slot.get("type") == FORMANT for slot in engines) > 1:
+        raise ProjectError("Only one Rhythm Formant can be assigned")
     frames_used = 0
     for i, s in enumerate(engines):
         if s is None:
@@ -123,7 +125,7 @@ def check_engines(engines, takes):
         if not isinstance(s, dict):
             raise ProjectError(f"Track {i + 1}: invalid entry")
         kind, patch = s.get("type"), s.get("patch")
-        if not _int(kind, DRUM, ORGAN):
+        if not _int(kind, DRUM, FORMANT):
             raise ProjectError(f"Track {i + 1}: invalid engine")
         if "kit" in s:
             k = s["kit"]
@@ -146,7 +148,7 @@ def check_engines(engines, takes):
             if kind != WTS or not _valid_wts(patch) or "phrase" in s or "take" in s:
                 raise ProjectError("Track 2: invalid primary WTS patch")
             continue
-        if kind not in (DRUM, WTS, RESAMPLE, BASS, CHORD, FM, ORGAN) or (i == 0 and kind != DRUM):
+        if i == 0 and kind != DRUM:
             raise ProjectError(f"Track {i + 1}: invalid engine")
         if patch is not None and not (kind == BASS and _valid_bass(patch) or kind == CHORD and _valid_chord(patch) or kind == FM and _valid_fm(patch)
                                       or kind == ORGAN and _valid_organ(patch)
@@ -302,6 +304,18 @@ def missing_audio(folder, record):
     return missing
 
 
+def recover_audio_revision(folder, revisions):
+    """Prefer the newest complete audio set without crossing Rhythm identities."""
+    newest = revisions[-1]
+    missing = missing_audio(folder, newest[2])
+    if missing:
+        for candidate in reversed(revisions[:-1]):
+            record = candidate[2]
+            if record["rhythm"] == newest[2]["rhythm"] and not missing_audio(folder, record):
+                return candidate, []
+    return newest, missing
+
+
 def collect_audio(folder):
     """Remove audio files that neither kept revision references."""
     audio = folder / "audio"
@@ -321,7 +335,8 @@ def save(folder, song, rhythm, takes=None, keep_audio=None):
     """rhythm is the observed pack/project/sample identity of an already saved Rhythm half.
 
     takes are newly recorded WAVs {name: bytes}; keep_audio names audio already in the
-    newest revision that this revision still uses. Both end up in the record's audio map.
+    latest recoverable revision that this revision still uses. Both end up in the
+    record's audio map.
     """
     folder = Path(folder)
     created = [d for d in (folder, *folder.parents) if not d.exists()]
@@ -329,16 +344,21 @@ def save(folder, song, rhythm, takes=None, keep_audio=None):
     for directory in reversed(created):
         sync_directory(directory.parent)
     revisions, _ = read_revisions(folder)
-    revision, slot = (revisions[-1][0] + 1, 1 - revisions[-1][1]) if revisions else (1, 0)
     if not isinstance(song, dict) or not isinstance(rhythm, dict) or not rhythm:
         raise ProjectError("Missing song or Rhythm identity")
+    if revisions:
+        previous, _ = recover_audio_revision(folder, revisions)
+        revision, slot = revisions[-1][0] + 1, 1 - previous[1]
+    else:
+        previous = None
+        revision, slot = 1, 0
     audio = {}
     if keep_audio:
-        previous = revisions[-1][2]["audio"] if revisions else {}
-        unknown = [n for n in keep_audio if n not in previous]
+        prior_audio = previous[2]["audio"] if previous else {}
+        unknown = [n for n in keep_audio if n not in prior_audio]
         if unknown:
             raise ProjectError("Not in the saved project: " + ", ".join(sorted(unknown)))
-        audio.update({n: previous[n] for n in keep_audio})
+        audio.update({n: prior_audio[n] for n in keep_audio})
         lost = missing_audio(folder, dict(audio=audio))
         if lost:
             raise ProjectError("Audio missing on card: " + ", ".join(lost))
@@ -364,26 +384,30 @@ def load(folder, connected_rhythm):
     revisions, damaged = read_revisions(folder)
     if not revisions:
         raise ProjectError("Project not found")
-    revision, _, record = revisions[-1]
-    if record["rhythm"] != connected_rhythm:
+    if revisions[-1][2]["rhythm"] != connected_rhythm:
         raise ProjectError("Connect the matching Rhythm pack, project and sample revision")
-    missing = missing_audio(folder, record)
+    (revision, _, record), missing = recover_audio_revision(folder, revisions)
     if missing:
         raise ProjectError("Audio missing on card: " + ", ".join(missing))
     if "engines" in record["song"]:
         takes = {name: (folder / "audio" / f"{sha}.wav").read_bytes()
                  for name, sha in record["audio"].items()}
         check_engines(record["song"]["engines"], takes)
-    return record["song"], revision, damaged
+    return record["song"], revision, damaged or revision != revisions[-1][0]
 
 
 def load_audio(folder, name):
-    """A take named in the newest revision, checked against its digest."""
+    """A take from the same recovered revision used by load."""
     folder = Path(folder)
     revisions, _ = read_revisions(folder)
-    if not revisions or name not in revisions[-1][2]["audio"]:
+    if not revisions:
         raise ProjectError(f"No take named {name}")
-    sha = revisions[-1][2]["audio"][name]
+    (_, _, record), missing = recover_audio_revision(folder, revisions)
+    if missing:
+        raise ProjectError("Audio missing on card: " + ", ".join(missing))
+    if name not in record["audio"]:
+        raise ProjectError(f"No take named {name}")
+    sha = record["audio"][name]
     data = (folder / "audio" / f"{sha}.wav").read_bytes()
     if digest(data) != sha:
         raise ProjectError(f"Audio damaged on card: {name}")

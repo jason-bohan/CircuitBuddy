@@ -173,7 +173,9 @@ def loop_flags(p, x0, y0, w, h, a, b, c, weight=2):
 
 # ---------------------------------------------------------------- screens
 
-def kit():
+def kit(readout=None, band=None):
+    """readout = (param, target, value): SysEx 108 kind 2, the Rhythm Start/cutoff readout over the
+    selected-sound row for 1.5 s (mint on the base sound, lilac on a lock). band = (tag, text): kind 0/1."""
     p = Panel()
     p.header("RHYTHM", "KIT", MINT, "TRACK 1  ·  REPLACE")
     p.title("Buddy Backbeat")
@@ -197,11 +199,33 @@ def kit():
                 break
             p.rect(x + 33 + k, y + 13 - a, 1, 2 * a, INK if lit else mix(INK, c, 0.85))
     p.rect(8, 152, 224, 1, RULE)
-    p.text(8, 158, "10_LO-FI TOM MID", B, WHITE, 150)
-    p.text(160, 160, "474 ms", XS, GRAY, 72, 2)
-    draw_wave(p, 8, 176, 224, 26, tom_peak, lit=KIT[2], dim=KIT[2])
-    p.keycaps([("SEL", "Edit sound"), ("REC", "Arm", REC), ("EDIT", "Swap")])
+    if readout:
+        param, target, value = readout
+        c = LILAC if target.startswith("LOCK") else MINT
+        p.knob(8, 160, value, c, size=21)
+        p.text(38, 157, param, XS, c)
+        p.text(38 + p.tw(XS, param) + 8, 157, target, XS, WHITE, 186 - p.tw(XS, param))
+        p.text(38, 173, str(value), M, WHITE)
+    else:
+        p.text(8, 158, "10_LO-FI TOM MID", B, WHITE, 150)
+        p.text(160, 160, "474 ms", XS, GRAY, 72, 2)
+        draw_wave(p, 8, 176, 224, 26, tom_peak, lit=KIT[2], dim=KIT[2])
+    if band:
+        cue_band(p, *band)
+    else:
+        p.keycaps([("SEL", "Edit sound"), ("REC", "Arm", REC), ("EDIT", "Swap")])
     return p.im
+
+
+def cue_band(p, tag, text):
+    """firmware/app.c cb_band_frame: over the key-hint row, amber CUE while a section cue waits,
+    mint LIVE for 1.5 s once it lands. A tinted rule on top, the tag as a keycap, the text in colour."""
+    c = MINT if tag == "LIVE" else AMBER
+    p.rect(0, 206, 240, 1, mix(INK, c, 0.4))
+    w = int(p.tw(T, tag)) + 8
+    p.rect(8, 214, w, 15, mix(INK, c, 0.25)); p.frame(8, 214, w, 15, mix(INK, c, 0.7))
+    p.text(12, 216, tag, T, WHITE)
+    p.text(w + 20, 215, text, XS, c, 224 - w - 12)
 
 
 def editor(loop=False, dest=None, fine=False):
@@ -346,32 +370,57 @@ def roll():
     return p.im
 
 
+def _bass_icon(p, x, y, c):
+    # firmware panel_icon default: a flat line falling into a slope (Bass, and Organ for now)
+    p.d.line((x, y + 3, x + 13, y + 3), fill=c); p.d.line((x, y + 4, x + 13, y + 4), fill=c)
+    p.d.line((x + 13, y + 3, x + 24, y + 15), fill=c)
+
+
 ICONS = {
     "Drum kit": lambda p, x, y, c: [p.rect(x + (i % 4) * 7, y + (i // 4) * 7, 5, 5, c) for i in range(8)],
+    "Sampler": lambda p, x, y, c: [p.rect(x + (i % 4) * 7, y + (i // 4) * 7, 5, 5, c) for i in range(8)],
     "WTS": lambda p, x, y, c: [p.rect(x + k * 3, y + 9 - int(6 * math.sin(k / 2)) - k // 3, 2, 2, c) for k in range(10)],
     "Resample": lambda p, x, y, c: [p.d.ellipse((x + 4, y, x + 18, y + 14), outline=c, width=2), p.rect(x + 10, y + 6, 3, 3, c)],
-    "Bass": lambda p, x, y, c: [p.rect(x + k * 3, y + 3 + (0 if k < 4 else min(10, (k - 4) * 3)), 3, 2, c) for k in range(8)],
+    "Bass": _bass_icon,
+    "Organ": _bass_icon,
+    # stacked bars: the notes of a chord
+    "Chord": lambda p, x, y, c: [p.rect(x + 2 + i * 3, y + 11 - i * 6, 18, 3, c) for i in range(3)],
+    # four faders: the FM operator controls
+    "FM": lambda p, x, y, c: [(p.rect(x + 2 + k * 5, y - 2, 1, 16, c), p.rect(x + k * 5, y + k * 3, 5, 3, c)) for k in range(4)],
 }
 
+# panel_engines in firmware/app.c: names, descriptions, accent per engine type
+ENGINE_TYPES = [("Drum kit", "Rhythm drum sounds", MINT), ("WTS", "Wavetable synth", SKY),
+                ("Resample", "Record the mix", REC), ("Bass", "Mono / Poly + arp", SKY),
+                ("Sampler", "Whole sample or slices", MINT), ("Chord", "One key plays a chord", SKY),
+                ("FM", "Two-operator sine FM", AMBER), ("Organ", "Tonewheels and rotor", SKY)]
+ENGINES_LOCAL = [1, 4, 2, 3, 5, 7, 6]      # FM-1 · ENGINES order (local engine picker)
+ENGINES_RACK = [0, 1, 2, 3, 5, 6, 7]       # SLOT n · ASSIGN order (a rack row's kind is row + 1)
 
-def engines():
+
+def engines(rack=True, sel=5):
+    """Five rows visible; the window scrolls so the selection is the last row once past row 4."""
     p = Panel()
-    p.header("SLOT 3", "ASSIGN", SKY, "TRACK 3")
+    if rack:
+        p.header("SLOT 3", "ASSIGN", SKY, "TRACK 3")
+    else:
+        p.header("FM-1", "ENGINES", SKY)
     p.title("Choose an engine")
-    items = [("Drum kit", "16 sounds, one track", MINT), ("WTS", "Wavetable synth", SKY),
-             ("Resample", "Record the mix", REC), ("Bass", "Mono / Poly + arp", SKY)]
-    sel = 3
-    for i, (name, sub, c) in enumerate(items):
-        y = 52 + i * 37
-        on = i == sel
-        p.rect(8, y, 224, 33, mix(INK, c, 0.2) if on else (10, 14, 18))
-        p.frame(8, y, 224, 33, c if on else RULE)
+    order = ENGINES_RACK if rack else ENGINES_LOCAL
+    first = sel - 4 if sel > 4 else 0
+    for i in range(5):
+        row = first + i
+        name, sub, c = ENGINE_TYPES[order[row]]
+        y = 50 + i * 32
+        on = row == sel
+        p.rect(8, y, 224, 30, mix(INK, c, 0.2) if on else (10, 14, 18))
+        p.frame(8, y, 224, 30, c if on else RULE)
         ICONS[name](p, 18, y + 9, c if on else DIM)
-        p.text(52, y + 3, name, B, WHITE if on else GRAY)
-        p.text(52, y + 19, sub, T, GRAY)
-        if on:
-            p.text(176, y + 10, "keeps notes", T, c, 50, 2)
-    p.keycaps([("SELECT", "Turn"), ("SEL", "Assign", SKY), ("SEQ", "Back")], y=208)
+        p.text(52, y + 2, name, B, WHITE if on else GRAY)
+        p.text(52, y + 17, sub, T, GRAY)
+        if rack and on:
+            p.text(174, y + 9, "keeps notes", T, c)
+    p.keycaps([("SELECT", "Turn"), ("SEL", "Assign" if rack else "Choose", SKY), ("SEQ", "Back")])
     return p.im
 
 
@@ -414,24 +463,208 @@ def resample():
     return p.im
 
 
-def chorus():
+def chorus(mode=2):
+    """firmware/chorus-panel.h: the L/R delay sweep in opposite phase, then three mode chips."""
+    modes = ["Off", "I", "II", "I + II"]
+    rate, depth, span = [0, .5, .83, 8.0], [0, 26, 18, 8], [3, 3, 3, 1]   # Hz, px, s
     p = Panel()
     p.header("INSERT", "CHORUS", LILAC, "FM-1 OUT")
-    p.title("Juno chorus")
-    x0, y0, w, h = p.stage(96)
-    # faceplate
-    p.rect(x0 + 14, y0 + 10, w - 28, h - 20, (32, 34, 38)); p.frame(x0 + 14, y0 + 10, w - 28, h - 20, (90, 92, 98))
-    p.rect(x0 + 22, y0 + 18, 120, 12, (210, 212, 214)); p.text(x0 + 26, y0 + 18, "STEREO / CHORUS", T, INK)
-    for i, m in enumerate(["I", "II", "I+II"]):
-        x = x0 + 24 + i * 38
-        on = i == 2
-        p.rect(x, y0 + 42, 32, 24, LILAC if on else (24, 26, 30)); p.frame(x, y0 + 42, 32, 24, (150, 150, 156))
-        p.text(x, y0 + 46, m, B, INK if on else WHITE, 32, 1)
-    p.knob(x0 + 160, y0 + 42, 70, LILAC, 24)
-    p.text(x0 + 154, y0 + 70, "TONE", T, GRAY, 36, 1)
-    p.text(x0 + 24, y0 + 70, "MODE", T, GRAY)
-    p.knobs(("Mode", "I + II", 127), ("Tone", "70", 70), LILAC)
-    p.keycaps([("HOME", "WTS"), ("FX", "Bypass")])
+    p.title("Juno chorus", "STEREO" if mode else "BYPASS")
+    x0, y0, w, h = p.stage()
+    mid = y0 + 36
+    p.rect(x0 + 8, mid, 208, 1, GRID)
+    back = mix(PANEL, LILAC, 0.45)
+    for x in range(208):
+        ph = 2 * math.pi * rate[mode] * span[mode] * x / 207
+        l = int(depth[mode] * math.sin(ph))
+        p.rect(x0 + 8 + x, mid + l, 1, 2, back)     # right channel, behind
+        p.rect(x0 + 8 + x, mid - l, 1, 2, LILAC)    # left
+    p.text(x0 + 8, y0 + 4, "L", T, LILAC)
+    p.text(x0 + 18, y0 + 4, "R", T, back)
+    p.text(x0 + 116, y0 + 4, "3 s" if span[mode] > 1 else "1 s", T, GRAY, 100, 2)
+    for i in range(3):
+        x, on = x0 + 8 + i * 72, mode == i + 1
+        p.rect(x, y0 + 74, 64, 22, LILAC if on else mix(INK, LILAC, 0.15))
+        p.text(x, y0 + 77, modes[i + 1], B, INK if on else GRAY, 64, 1)
+    p.knobs(("Mode", modes[mode], mode * 127 // 3), ("Tone", "70", 70), LILAC)
+    p.keycaps([("HOME", "WTS"), ("SEL", "Next mode", LILAC)])
+    return p.im
+
+
+NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
+
+
+def chord(page=1):
+    """firmware/app.c panel_chord: the chord's notes on a two-octave keyboard, a dark dot on the root."""
+    p = Panel()
+    p.header("ENGINE", "CHORD", SKY, "SLOT 4")
+    p.title("G Min7")
+    x0, y0, w, h = p.stage(70)
+    base, root, notes = 48, 55, {55, 58, 62, 65}           # G3 Bb3 D4 F4
+    white, black_at, black_x = [0, 2, 4, 5, 7, 9, 11], [1, 3, 6, 8, 10], [11, 27, 59, 75, 91]
+    for o in range(2):
+        for i, k in enumerate(white):
+            pitch, x = base + o * 12 + k, x0 + o * 112 + i * 16
+            p.rect(x, y0 + 6, 15, 58, SKY if pitch in notes else (200, 206, 212))
+            if pitch == root:
+                p.rect(x + 4, y0 + 52, 7, 7, INK)
+        for k, bx in zip(black_at, black_x):
+            pitch, x = base + o * 12 + k, x0 + o * 112 + bx
+            p.rect(x, y0 + 6, 10, 34, SKY if pitch in notes else (30, 36, 42))
+            if pitch == root:
+                p.rect(x + 2, y0 + 28, 6, 6, INK)
+    if page == 2:   # SELECT turned right: K1 Strum, K2 Tone
+        p.text(8, 129, "STRUM  Slow up", XS, SKY)
+        p.knobs(("Strum 2/2", "Slow up", 2 * 127 // 3), ("Tone", "90", 90), SKY)
+    else:
+        p.text(8, 129, "STRUM  Off", XS, GRAY)
+        p.knobs(("Quality 1/2", "Min7", 4 * 127 // 9), ("Voicing", "Close", 0), SKY)
+    p.keycaps([("SEL", "Strum"), ("REC", "Phrase", REC), ("SEQ", "Back")])
+    return p.im
+
+
+def fm(page=1):
+    """firmware/fm-panel.h panel_fm: MOD over CAR with the PM arrow, FB strip, the modulator envelope."""
+    p = Panel()
+    acc = AMBER
+    p.header("ENGINE", "FM", acc, "SLOT 5")
+    p.title("Two operators", "1 held")
+    x0, y0, w, h = p.stage()
+    feedback, decay, depth = (40 if page == 2 else 0), 48, 90
+    for op in range(2):
+        y = y0 + (58 if op else 6)
+        c = mix(PANEL, acc, 0.55) if op else acc
+        p.rect(x0 + 8, y, 64, 30, mix(PANEL, c, 0.2))
+        p.frame(x0 + 8, y, 64, 30, c)
+        p.text(x0 + 13, y + 4, "CAR" if op else "MOD", XS, c)
+        p.text(x0 + 13, y + 17, "audio out" if op else "x1", T, GRAY)
+        if not op:
+            fh = 20 * feedback // 127
+            p.rect(x0 + 62, y + 5, 3, 20, RULE)
+            p.rect(x0 + 62, y + 25 - fh, 3, fh, acc)
+    p.d.line((x0 + 40, y0 + 38, x0 + 40, y0 + 56), fill=acc)
+    p.d.line((x0 + 36, y0 + 51, x0 + 40, y0 + 56), fill=acc)
+    p.d.line((x0 + 44, y0 + 51, x0 + 40, y0 + 56), fill=acc)
+    tau = 2 ** (7.2 * decay / 127 - 5.64)
+    p.text(x0 + 84, y0 + 4, "MOD ENV", XS, mix(acc, WHITE, 0.35))
+    p.text(x0 + 116, y0 + 5, f"{int(tau * 1000)} ms", T, GRAY, 96, 2)
+    p.frame(x0 + 84, y0 + 16, 132, 70, RULE)
+    for x in range(128):
+        y = y0 + 83 - int(2 ** (-(1.5 * x / 127) / tau) * 64)
+        p.rect(x0 + 86 + x, y, 1, y0 + 84 - y, mix(PANEL, acc, 0.18))
+        p.rect(x0 + 86 + x, y, 1, 1, acc)
+    p.text(x0 + 84, y0 + 89, f"FB {feedback}", T, GRAY)
+    p.text(x0 + 132, y0 + 89, f"DEC {decay}", T, GRAY)
+    if page == 2:   # SELECT turned right: the modulator's feedback and envelope
+        p.knobs(("Feedback 2/2", str(feedback), feedback), ("Decay", str(decay), decay), acc)
+    else:
+        p.knobs(("Ratio 1/2", "1", 127 // 7), ("Depth", str(depth), depth), acc)
+    p.keycaps([("SEL", "Feedback", acc), ("ENV", "Decay", acc), ("REC", "Phrase", REC)])
+    return p.im
+
+
+def organ(stops=1):
+    """firmware/organ-panel.h panel_organ: five drawbars pulled down from a rail, 8' in mint."""
+    names = ["Flute", "Warm", "Gospel", "Full"]
+    table = [[0, 8, 0, 0, 0], [4, 8, 5, 0, 0], [6, 8, 6, 4, 1], [6, 8, 7, 6, 5]]
+    lengths = ["16'", "8'", "4'", "2 2/3'", "2'"]
+    p = Panel()
+    p.header("ENGINE", "ORGAN", SKY, "SLOT 6")
+    p.title("Organ", "POLY 8")
+    x0, y0, w, h = p.stage()
+    p.rect(x0 + 6, y0 + 4, 212, 3, RULE)                       # the rail
+    for i, v in enumerate(table[stops]):
+        c = MINT if i == 1 else SKY
+        x, bw, ln = x0 + 14 + 42 * i, 28, 8 + 8 * v
+        p.rect(x + bw // 2 - 1, y0 + 7, 2, 72, GRID)           # the track
+        for t in range(1, 9):
+            p.rect(x + bw // 2 - 4, y0 + 7 + 8 * t, 8, 1, RULE)
+        if v:
+            p.rect(x + 3, y0 + 7, bw - 6, ln - 6, mix(PANEL, c, 0.45))
+        p.rect(x, y0 + 7 + ln - 8, bw, 12, c if v else DIM)    # the handle
+        p.text(x, y0 + 7 + ln - 8, str(v), XS, INK if v else WHITE, bw, 1)
+        p.text(x - 6, y0 + 90, lengths[i], T, c if v else GRAY, bw + 12, 1)
+    p.knobs(("Stops", names[stops], stops * 127 // 3), None, SKY)
+    p.knobs(None, ("Rotor", "0.7 Hz", 0), MINT)               # the rotor is mint, as in the firmware
+    p.keycaps([("HOME", "WTS"), ("REC", "Arm", REC), ("PLAY", "Transport")])
+    return p.im
+
+
+def rhythm_keyboard(colour=KIT[3], held=(2, 3)):
+    """Rhythm 8 x 4 pads on a synth slot (docs/SYNTH_PADS.md): two octaves, two rows per octave.
+
+    Rows top to bottom: upper black, upper white, lower black, lower white. Column 8 of a
+    white row is the next C. Every C bright, white keys dim (>>2), black keys dimmer (>>3),
+    gaps unlit, a held key near-white. Shown at screen brightness, not LED brightness.
+    """
+    p = Panel()
+    p.header("RHYTHM", "KEYBOARD", MINT, "SLOT 4  ·  CR C1–B2")
+    p.title("Piano pads", "8 × 4")
+    x0, y0, w, h = p.stage()
+    black_row = [None, "C#", "D#", None, "F#", "G#", "A#", None]
+    white_row = ["C", "D", "E", "F", "G", "A", "B", "C"]
+    rows = [(black_row, 2), (white_row, 2), (black_row, 1), (white_row, 1)]
+    bright, dim, dimmer = colour, mix(INK, colour, 0.45), mix(INK, colour, 0.24)
+    for r, (names, octave) in enumerate(rows):
+        for col in range(8):
+            x, y = x0 + 4 + col * 27, y0 + 4 + r * 24
+            name = names[col]
+            if name is None:
+                fill, label = INK, None                         # gap: no key, unlit
+            elif (col, r) == held:
+                fill, label = (232, 236, 240), INK              # held: near-white
+            elif name == "C":
+                fill, label = bright, INK                       # root highlight
+            elif "#" in name:
+                fill, label = dimmer, mix(colour, WHITE, 0.4)
+            else:
+                fill, label = dim, WHITE
+            p.rect(x, y, 25, 22, fill)
+            p.frame(x, y, 25, 22, RULE if name is None else mix(fill, WHITE, 0.15))
+            if name:
+                oc = octave + (1 if (name == "C" and col == 7) else 0)
+                p.text(x, y + 5, f"{name}{oc}", T, label, 25, 1)
+    # legend in the knob strip: one swatch per state
+    legend = [(bright, "C: bright"), (dim, "White: dim"), (dimmer, "Black: dimmer"),
+              ((232, 236, 240), "Held: near-white"), (INK, "Gap: unlit")]
+    for i, (c, s) in enumerate(legend):
+        x, y = 8 + (i % 2) * 116, 158 + (i // 2) * 15
+        p.rect(x, y + 1, 11, 11, c); p.frame(x, y + 1, 11, 11, RULE if c == INK else mix(c, WHITE, 0.15))
+        p.text(x + 16, y, s, XS, GRAY)
+    p.keycaps([("UP", "Octave +"), ("DOWN", "Octave -"), ("3-8", "Slot")])
+    return p.im
+
+
+def visualizer(beat=1, division=6, bar=1):
+    """firmware/visualizer-panel.h: beat, bar and sixteenth from the MIDI clock. Four beat arcs on one
+    ring (the downbeat warm, the others mint), sixteen ticks outside it, the beat number in the middle.
+    The body runs from the header to the keycaps; hold LFO to open, LFO or HOME to close."""
+    p = Panel()
+    p.header("VISUALIZER", "BEAT", SKY, "CLOCK")
+    p.rect(0, 18, 240, 188, PANEL)
+    cx, cy = 120, 104
+    c = AMBER if beat == 0 else MINT
+
+    def pt(r, deg):
+        a = math.radians(deg)
+        return cx + round(r * math.sin(a)), cy - round(r * math.cos(a))
+
+    def dot(x, y, s, col):
+        p.rect(x - s // 2, y - s // 2, s, s, col)
+    for i in range(4):
+        a = 90 * i - 39.4
+        while a <= 90 * i + 39.5:
+            dot(*pt(58, a), 7 if i == beat else 3, c if i == beat else RULE)
+            a += 2.5
+    for i in range(16):
+        for r in range(66 if i % 4 else 63, 73):
+            dot(*pt(r, 22.5 * i), 3 if i == division else 2, c if i == division else DIM)
+    n = str(beat + 1)
+    p.text(cx - p.tw(L, n) / 2, 82, n, L, c)
+    p.text(cx - p.tw(XS, "BEAT") / 2, 120, "BEAT", XS, GRAY)
+    p.text(10, 185, f"BAR {bar:02d}", B, WHITE)
+    p.text(150, 187, f"STEP {division + 1:02d}/16", XS, GRAY, 80, 2)
+    p.keycaps([("LFO", "Back"), ("HOME", "Back")])
     return p.im
 
 
@@ -447,6 +680,15 @@ SCREENS = [
     ("09-engines", "Engine slot", engines),
     ("10-resample", "Resample", resample),
     ("11-chorus", "Juno chorus", chorus),
+    ("12-chord", "Chord", chord),
+    ("13-fm", "FM", fm),
+    ("14-organ", "Organ", organ),
+    ("15-rhythm-keyboard", "Rhythm pads · synth slot", rhythm_keyboard),
+    ("16-visualizer", "Visualizer · hold LFO", visualizer),
+    ("17-fm-page2", "FM · knob page 2/2", lambda: fm(page=2)),
+    ("18-chord-page2", "Chord · knob page 2/2", lambda: chord(page=2)),
+    ("19-cue-band", "Cue band · CUE, then LIVE", lambda: kit(band=("CUE", "Live: Verse / Next: Fill"))),
+    ("20-kit-readout", "Kit readout · Start, lilac on a lock", lambda: kit(readout=("START", "10_LO-FI TOM MID", 40))),
 ]
 
 if __name__ == "__main__":

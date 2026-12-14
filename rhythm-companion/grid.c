@@ -5,6 +5,7 @@
 #endif
 #define MC_NOTE_REC (t==6u ? 0u : 1u) /* Keep live drum 7 out of the legacy synth lane. */
 #include <module_common.h>
+#include "../firmware/slot-colours.h"
 MC_CAPABILITY(3, 0x3f4);
 /* Mutable musical parameters in the standard CRM2 image. The bridge uses the
  * SDK module loader and verifies the image checksum before restarting it. */
@@ -17,11 +18,11 @@ struct clip_status { uint32_t tag, generation; uint8_t pattern, capture, result,
 #define STATUS ((volatile struct clip_status *)0x3d0u)
 #define MAILBOX ((volatile uint32_t *)0x3f4u)
 
-enum { BUTTON_SAMPLE = 8, BUTTON_NOTE = 9, BUTTON_DOWN = 19, BUTTON_UP = 20, BUTTON_PROJECTS = 26 };
+enum { BUTTON_SAMPLE = 8, BUTTON_NOTE = 9, BUTTON_PATTERNS = 13, BUTTON_MIXER = 14, BUTTON_DOWN = 19, BUTTON_UP = 20, BUTTON_PROJECTS = 26 };
 enum { HOLD_FRAMES = 33 }; /* approximately 350 ms at the host's 94 Hz */
 
 struct press {
-    uint8_t active:1, track:3, page:3, reserved:1;
+    uint8_t active:1, track:3, page:3, piano:1;
     uint8_t age:6, edit:2;
     uint8_t velocity;
 };
@@ -32,7 +33,8 @@ struct grid {
     struct press held[32];
     uint8_t voices[8], bank, page, edit, exit_requested;
     uint8_t op, sequence, ready, pattern[8], start[8], end[8];
-    uint8_t head, count, delay, error, dirty, syncing_edit;
+    uint8_t head, count, delay, error, dirty, syncing_edit, mixer_button;
+    uint8_t cue_hold; /* Patterns: 1 held, 2 held and a section pad tapped (fills alignment padding) */
     uint32_t generation;
     struct change queue[16];
     uint32_t bar_steps;
@@ -48,50 +50,47 @@ struct grid {
     uint8_t rec_down, play_down, chord_used, drum_arm, drum_wait, replace, kit_notice, touched;
     uint8_t kit_mask,kit_sent,kit_state_sent;
     uint8_t kit_pos[8],shape,layout_edit,custom_pick,layout_sound,layout_tx,layout_save;
+    uint8_t cue_live,cue_next; /* live section 0 Verse/1 Fill; 1 while the other one waits for the bar line */
     uint32_t swept[8];
     uint32_t drawn[2]; /* synth slots 3-8, Note view: notes drawn here, one bit per pad, per page */
     uint8_t chord[16][3], chord_gate[16][3];
     uint8_t roll_pin, pending_kit, pending_velocity, kit_bars_sent;
-    int8_t piano_shift; /* synth slots, Sample view: octaves below the FM-1 split, -2..2 */
+    uint32_t slot_inks; /* One palette index per nibble. */
 };
 _Static_assert(sizeof(struct grid) <= 0x3d0 - MC_RAM, "module RAM budget");
 #define GRID ((struct grid *)MC_RAM)
 
-static inline void set_colour(unsigned track, uint8_t r, uint8_t g, uint8_t b) {
-    volatile uint8_t *rgb=GRID->colour[track];
-    rgb[0]=r; rgb[1]=g; rgb[2]=b;
-}
+_Static_assert(__builtin_offsetof(struct grid,colour)==sizeof(((struct grid *)0)->pad_led)+8, "init copies one table");
 
 void init(uint8_t *leds) {
     for (unsigned i=0;i<sizeof(struct grid);i++) ((volatile uint8_t *)GRID)[i]=0;
     MAILBOX[0]=0;
     mc_clear(leds);
-    /* The SDK's mc_led_table() as 24 word stores: same 96 bytes, ~250 bytes less code,
-     * which pays for the synth-slot keyboard. tests/test_rhythm_grid_native.py checks the pads. */
-    {uint32_t *w=(uint32_t *)GRID->pad_led;
-        w[0]=0x18272625u;w[1]=0x65641a19u;w[2]=0x59586766u;w[3]=0x9f9e9d9cu;
-        w[4]=0xcbca9190u;w[5]=0xcfcecdccu;w[6]=0x5a101f1eu;w[7]=0x5e5d5c5bu;
-        w[8]=0x5251505fu;w[9]=0x95949392u;w[10]=0x89889796u;w[11]=0xc5c4c38au;
-        w[12]=0x53161514u;w[13]=0x57565554u;w[14]=0x4b4a4948u;w[15]=0x8e8d8c8bu;
-        w[16]=0x8281808fu;w[17]=0xbbbab983u;w[18]=0x4c0c0b0au;w[19]=0x404f4e4du;
-        w[20]=0x44434241u;w[21]=0x87868584u;w[22]=0x7b7a7978u;w[23]=0xb1b0bf7cu;}
-    /* Green channel for each numbered button, in physical order. */
-    volatile uint8_t *pages = GRID->page_led;
-    pages[0]=45; pages[1]=32; pages[2]=111; pages[3]=98;
-    pages[4]=167; pages[5]=154; pages[6]=210; pages[7]=213;
-    set_colour(0,32,200,160);
-    set_colour(1,224,72,104);
-    set_colour(2,64,112,232);
-    set_colour(3,164,92,224);
-    set_colour(4,104,216,132);
-    set_colour(5,224,108,182);
-    set_colour(6,60,182,232);
-    set_colour(7,180,160,220);
+    unsigned enabled=TAKE->enabled; /* the bridge writes the take before the module starts */
+    /* The module loader accepts position-independent .text only. Keep the SDK
+     * pad map in a PC-relative literal table rather than unrolling 24 stores. */
+    const uint32_t *map;
+    __asm__("adr %0, 1f\n b 2f\n .balign 4\n 1:\n"
+            ".word 0x18272625,0x65641a19,0x59586766,0x9f9e9d9c\n"
+            ".word 0xcbca9190,0xcfcecdcc,0x5a101f1e,0x5e5d5c5b\n"
+            ".word 0x5251505f,0x95949392,0x89889796,0xc5c4c38a\n"
+            ".word 0x53161514,0x57565554,0x4b4a4948,0x8e8d8c8b\n"
+            ".word 0x8281808f,0xbbbab983,0x4c0c0b0a,0x404f4e4d\n"
+            ".word 0x44434241,0x87868584,0x7b7a7978,0xb1b0bf7c\n"
+            /* Green channel for each numbered button, in physical order, then the slot inks. */
+            ".byte 45,32,111,98,167,154,210,213\n"
+#define INIT_INK(i,r,g,b) ".byte " #r "," #g "," #b "\n"
+            BUDDY_SLOT_PALETTE(INIT_INK)
+#undef INIT_INK
+            "2:" : "=r"(map));
+    /* pad_led, page_led and colour are adjacent: one copy fills all three. */
+    for(unsigned i=0;i<32;i++)((uint32_t *)GRID->pad_led)[i]=map[i];
+    GRID->slot_inks=0x76543210u;
     GRID->edit = 1;
     GRID->follow=1;
     GRID->pulse=255;
     GRID->base=60;
-    if(TAKE->enabled==2 || TAKE->enabled==3 || TAKE->enabled==5){
+    if(enabled==2 || enabled==3 || enabled==5){
         const volatile uint8_t *extra=(const volatile uint8_t *)0x468u;
         const volatile uint8_t *gates=(const volatile uint8_t *)0x4a0u;
         for(unsigned i=0;i<48;i++){
@@ -101,7 +100,7 @@ void init(uint8_t *leds) {
     }
     ((volatile uint16_t *)0x3e0u)[0]=(uint16_t)(unsigned long)GRID->note;
     for(unsigned i=0;i<8;i++)GRID->kit_pos[i]=20+i%4+8*(i/4);
-    if(TAKE->enabled==3 && TAKE->note[0].velocity==77){
+    if(enabled==3 && TAKE->note[0].velocity==77){
         uint32_t used=0;unsigned valid=TAKE->note[0].gate<5;
         for(unsigned i=0;i<8 && valid;i++){unsigned p=TAKE->note[i].pitch;
             if(p>=32 || (used&(1u<<p)))valid=0;else used|=1u<<p;}
@@ -109,14 +108,14 @@ void init(uint8_t *leds) {
             GRID->shape=TAKE->note[0].gate;GRID->layout_tx=1;}
     }
     STATUS->tag=0x3153514au; STATUS->capture=0; STATUS->result=0; STATUS->safe=0;
-    if(TAKE->enabled==3){
+    if(enabled==3){
         GRID->edit=0;GRID->drum_arm=TAKE->base&1;GRID->drum_wait=(TAKE->base>>1)&1;
         GRID->replace=(TAKE->base>>2)&1;GRID->last_drum=TAKE->page&7;GRID->kit_notice=GRID->last_drum+1;
     }
-    if((TAKE->enabled==1 || TAKE->enabled==2)){GRID->engine_slot=1;GRID->synth_selected=1;GRID->base=TAKE->base;GRID->page=TAKE->page&1;}
+    if((enabled==1 || enabled==2)){GRID->engine_slot=1;GRID->synth_selected=1;GRID->base=TAKE->base;GRID->page=TAKE->page&1;}
 }
 
-static unsigned midi(unsigned msg) {
+static __attribute__((noinline)) unsigned midi(unsigned msg) {
     const volatile uint32_t *h=(const volatile uint32_t *)0x0806a570u;
     if(mc_abi()<4)return 0;
     uint32_t fn=h[7];if(!(fn&1)||fn<0x08000001u||fn>=0x08080000u)return 0;
@@ -137,7 +136,7 @@ static unsigned kit_track(unsigned p){
  * (black keys above white). Semitone above the lower C, or -1 for a gap. */
 static int piano_key(unsigned p){
     unsigned col=p%8,row=p/8;int s;
-    if(row&1)s=2*col-(col>=3)-(col>=7);
+    if(row&1)s=2*col-(col>=3)-(col==7);
     else{if(col==0||col==3||col==7)return -1;s=2*col-1-(col>=4);}
     return s+(row<2?12:0);
 }
@@ -174,6 +173,7 @@ void clock(uint8_t *leds,uint32_t event,uint32_t pos,uint32_t bpm) {
     if (event==1 || event==3) {
         release_synth();
         if(event==3){GRID->drum_arm=0;GRID->drum_wait=0;GRID->pending_kit=0;}
+        GRID->cue_next=0; /* the bridge launcher drops a cue on Start and Stop */
         if(event==3 && GRID->capture){GRID->capture=0;GRID->record_notice=2;}
         GRID->playing=event==1;
         GRID->bar_steps=0;
@@ -191,7 +191,8 @@ void clock(uint8_t *leds,uint32_t event,uint32_t pos,uint32_t bpm) {
                 }
             }
         }
-        if (GRID->pulse!=255 && pulse<GRID->pulse) GRID->bar_steps+=16;
+        if (GRID->pulse!=255 && pulse<GRID->pulse){GRID->bar_steps+=16;
+            if(GRID->cue_next){GRID->cue_next=0;GRID->cue_live^=1;}}
         GRID->pulse=pulse;
         if(GRID->pending_kit){unsigned t=GRID->pending_kit-1;GRID->pending_kit=0;
             GRID->touched|=1u<<t;unsigned s=playing_step(t);GRID->swept[t]|=1u<<s;
@@ -272,7 +273,7 @@ static void put_note(volatile struct mc_pw_ent *e,unsigned s,struct clip_note n)
     v[0]=n.pitch+12;v[1]=1;v[2]=n.velocity;v[3]=7;v[4]&=0xc1;
     e->neu[16+s][2]=n.gate;
 }
-static uint8_t limit(int v,int lo,int hi){return v<lo?lo:v>hi?hi:v;}
+static __attribute__((noinline)) uint8_t limit(int v,int lo,int hi){return v<lo?lo:v>hi?hi:v;}
 
 static unsigned in_loop(unsigned t,unsigned s) {
     return ((s-GRID->start[t])&31u)<=((GRID->end[t]-GRID->start[t])&31u);
@@ -375,13 +376,8 @@ static void service_pattern(void) {
 }
 
 static void send_row_notice(void) {
-    if (!GRID->row_notice || mc_abi()<4) return;
-    const volatile uint32_t *host=(const volatile uint32_t *)0x0806a570u;
-    uint32_t address=host[7];
-    if (!(address&1) || address<0x08000001u || address>=0x08080000u) return;
     /* A physical selection, independent of the native sequencer's notes. */
-    unsigned message=0xafu | (119u<<8) | ((unsigned)GRID->row_notice<<16);
-    if (((uint32_t(*)(uint32_t))address)(message)) GRID->row_notice=0;
+    if (GRID->row_notice && midi(0x77afu | ((unsigned)GRID->row_notice<<16))) GRID->row_notice=0;
 }
 
 /* Display-only poly pressure on channel 14. A complete snapshot has a start,
@@ -427,10 +423,18 @@ static void publish_roll(unsigned running){
     }
 }
 
+/* One out-of-line pad write instead of twenty inlined copies of the SDK's mc_rgb. */
+static __attribute__((noinline)) void paint(uint8_t *leds,unsigned p,unsigned r,unsigned g,unsigned b){
+    mc_rgb(GRID->pad_led,leds,p,r,g,b);
+}
 static unsigned slow_pulse(unsigned frame){
     unsigned phase=frame%188;
     unsigned x=phase<=94?phase:188-phase;
     return 50+(x*x*(282-2*x)*150)/(94u*94u*94u);
+}
+static unsigned slot_ink(unsigned slot){return (GRID->slot_inks>>(4*slot))&7u;}
+static void send_slot_colour(unsigned slot){
+    midi(0x5eafu|((slot*8u+slot_ink(slot))<<16));
 }
 uint32_t frame(uint8_t *leds, uint32_t frame_no) {
     unsigned native=mc_abi()>=4;
@@ -441,6 +445,8 @@ uint32_t frame(uint8_t *leds, uint32_t frame_no) {
         if((bars!=GRID->kit_bars_sent || !(frame_no&255)) && midi(0x6eafu|(bars<<16)))GRID->kit_bars_sent=bars;
     }
     send_row_notice();layout_messages();
+    /* Refresh one slot at a time so a late bridge or dropped event recovers. */
+    if(!(frame_no&15))send_slot_colour((frame_no>>4)&7);
     if(GRID->kit_mask!=GRID->kit_sent && midi(0x72afu|((GRID->kit_mask&127u)<<16)) && midi(0x71afu|((GRID->kit_mask>>7)<<16)))GRID->kit_sent=GRID->kit_mask;
     if(GRID->kit_notice && midi(0x74afu | ((unsigned)GRID->kit_notice<<16)))GRID->kit_notice=0;
     if(GRID->record_notice && midi(0x76afu | ((unsigned)GRID->record_notice<<16)))GRID->record_notice=0;
@@ -463,19 +469,19 @@ uint32_t frame(uint8_t *leds, uint32_t frame_no) {
     for (unsigned p=0; p<32; ++p) {
         struct press *held = &GRID->held[p];
         if (held->active && held->age < HOLD_FRAMES) ++held->age;
-        if(GRID->engine_slot>=2){
+        if(GRID->engine_slot>=2 || (GRID->synth_selected && !GRID->edit)){
             if(GRID->edit){
                 /* The notes drawn here, as the Jacquard grid shows its own: bright, the playhead brighter. */
                 unsigned cursor=running && GRID->page*8+p%8==GRID->pulse/6;
-                if(held->active)mc_rgb(GRID->pad_led,leds,p,220,225,245);
-                else if(GRID->drawn[GRID->page&1]>>p&1)mc_rgb(GRID->pad_led,leds,p,55+110*cursor,150+55*cursor,215+30*cursor);
-                else mc_rgb(GRID->pad_led,leds,p,cursor?64:8,cursor?78:16,cursor?96:24);
+                if(held->active)paint(leds,p,220,225,245);
+                else if(GRID->drawn[GRID->page&1]>>p&1)paint(leds,p,55+110*cursor,150+55*cursor,215+30*cursor);
+                else paint(leds,p,cursor?64:8,cursor?78:16,cursor?96:24);
             }else{
                 /* Keyboard in the slot's colour: white keys dim, black keys dimmer, every C bright (the OXI's root). */
-                int k=piano_key(p);const uint8_t *rgb=GRID->colour[GRID->engine_slot];
+                int k=piano_key(p);const uint8_t *rgb=GRID->colour[slot_ink(GRID->engine_slot)];
                 unsigned shift=k<0?8:k%12==0?0:p/8&1?2:3;
-                if(held->edit==1)mc_rgb(GRID->pad_led,leds,p,220,225,235);
-                else mc_rgb(GRID->pad_led,leds,p,rgb[0]>>shift,rgb[1]>>shift,rgb[2]>>shift);
+                if(held->piano)paint(leds,p,220,225,235);
+                else paint(leds,p,rgb[0]>>shift,rgb[1]>>shift,rgb[2]>>shift);
             }
             continue;
         }
@@ -501,19 +507,19 @@ uint32_t frame(uint8_t *leds, uint32_t frame_no) {
             /* On an occupied edge, tint only red so attack, sustain and cursor
              * retain their usual green/blue levels throughout the pulse. */
             unsigned tint=edge?pulse/2:0;
-            if(held->active)mc_rgb(GRID->pad_led,leds,p,220,225,245);
-            else if(edge && !lit)mc_rgb(GRID->pad_led,leds,p,pulse+30*cursor,16+60*cursor,pulse+45*cursor);
-            else if(lit && tail)mc_rgb(GRID->pad_led,leds,p,14+60*cursor+tint,52+60*cursor,92+64*cursor);
-            else if(lit)mc_rgb(GRID->pad_led,leds,p,55+110*cursor+tint,150+55*cursor,215+30*cursor);
-            else mc_rgb(GRID->pad_led,leds,p,cursor?64:3,cursor?78:8,cursor?96:15);
+            if(held->active)paint(leds,p,220,225,245);
+            else if(edge && !lit)paint(leds,p,pulse+30*cursor,16+60*cursor,pulse+45*cursor);
+            else if(lit && tail)paint(leds,p,14+60*cursor+tint,52+60*cursor,92+64*cursor);
+            else if(lit)paint(leds,p,55+110*cursor+tint,150+55*cursor,215+30*cursor);
+            else paint(leds,p,cursor?64:3,cursor?78:8,cursor?96:15);
             continue;
         }
-        if(GRID->layout_edit && !kit_pad(p)){mc_rgb(GRID->pad_led,leds,p,3,5,8);continue;}
+        if(GRID->layout_edit && !kit_pad(p)){paint(leds,p,3,5,8);continue;}
         if(native && !GRID->synth_selected && !GRID->edit && kit_pad(p)){
             unsigned t=kit_track(p);const uint8_t *rgb=GRID->colour[t];
-            if(GRID->layout_edit && GRID->custom_pick && GRID->layout_sound==t)mc_rgb(GRID->pad_led,leds,p,190,200,211);
-            else if(held->active)mc_rgb(GRID->pad_led,leds,p,220,225,235);
-            else mc_rgb(GRID->pad_led,leds,p,rgb[0],rgb[1],rgb[2]);
+            if(GRID->layout_edit && GRID->custom_pick && GRID->layout_sound==t)paint(leds,p,190,200,211);
+            else if(held->active)paint(leds,p,220,225,235);
+            else paint(leds,p,rgb[0],rgb[1],rgb[2]);
             continue;
         }
         unsigned t = GRID->bank + p/8;
@@ -525,13 +531,13 @@ uint32_t frame(uint8_t *leds, uint32_t frame_no) {
         }
         const uint8_t *rgb = GRID->colour[t];
         if (held->active && held->track==t && held->page==GRID->page)
-            mc_rgb(GRID->pad_led,leds,p,210,220,230);
+            paint(leds,p,210,220,230);
         else if (GRID->edit && running && (GRID->ready>>t&1) && playing_step(t)==8*GRID->page+p%8) {
             /* White on an empty step; a brighter row-coloured pad on a hit. */
-            mc_rgb(GRID->pad_led,leds,p,set ? 110+(rgb[0]>>1) : 80,
+            paint(leds,p,set ? 110+(rgb[0]>>1) : 80,
                    set ? 110+(rgb[1]>>1) : 90,set ? 110+(rgb[2]>>1) : 105);
         } else
-            mc_rgb(GRID->pad_led,leds,p,rgb[0]>>shift,rgb[1]>>shift,rgb[2]>>shift);
+            paint(leds,p,rgb[0]>>shift,rgb[1]>>shift,rgb[2]>>shift);
     }
     for (unsigned i=0; i<8; ++i) leds[GRID->page_led[i]]= i==GRID->page ? 190 : 12;
     if (native) {
@@ -553,6 +559,21 @@ uint32_t frame(uint8_t *leds, uint32_t frame_no) {
         leds[23]=60;leds[8]=150;leds[9]=160;
         for(unsigned i=0;i<8;i++)leds[GRID->page_led[i]]=i==(GRID->custom_pick?GRID->layout_sound:GRID->shape)?210:22;
     }
+    /* While choosing colours the top row lines up with the eight slot buttons. */
+    if(GRID->mixer_button)for(unsigned i=0;i<8;i++){
+        const uint8_t *rgb=GRID->colour[slot_ink(i)];
+        if(!GRID->held[i].active && !GRID->held[i].piano)
+            paint(leds,i,rgb[0],rgb[1],rgb[2]);
+    }
+    /* OXI pending action: the queued section flashes green in tempo until the bar line;
+     * the live one is solid white. Pads 1-2 show it while Patterns is held. */
+    unsigned flash=GRID->cue_next && GRID->pulse%24<12;
+    if(GRID->cue_next)leds[200]=leds[201]=flash?220:0;
+    if(GRID->cue_hold)for(unsigned i=0;i<2;i++){
+        unsigned live=i==GRID->cue_live;
+        if(!live && GRID->cue_next)paint(leds,i,flash?40:4,flash?210:24,flash?70:8);
+        else paint(leds,i,live?200:14,live?205:14,live?215:18);
+    }
     leds[42]=GRID->edit ? 12 : 160; /* Sample */
     leds[35]=GRID->edit ? 160 : 12; /* Note */
     leds[52]=GRID->bank ? 160 : 12;
@@ -569,6 +590,49 @@ static void synth_edit(unsigned step,unsigned action,unsigned value){
 
 void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
     (void)leds;
+    /* Hold Patterns and tap pad 1 (Verse) or 2 (Fill) to cue that section at the next
+     * bar line; tap either again to cancel. A plain tap still toggles View Lock, on release. */
+    if(kind==2 && index==BUTTON_PATTERNS && mc_abi()>=4){
+        if(value){GRID->cue_hold=1;return;}
+        unsigned used=GRID->cue_hold==2;GRID->cue_hold=0;
+        if(used)return;
+        value=1;
+    }
+    if(GRID->cue_hold && kind==1 && (value&256)){
+        if(index<2){
+            GRID->cue_hold=2;
+            unsigned section=0; /* 0 cancels */
+            if(GRID->cue_next)GRID->cue_next=0;
+            else if(index!=GRID->cue_live && GRID->playing){GRID->cue_next=1;section=index+1;}
+            else return;
+            midi(0x78afu|(section<<16));
+        }
+        return;
+    }
+    if(kind==2 && index==BUTTON_MIXER){
+        if(value){if(!GRID->mixer_button)GRID->mixer_button=1;}
+        else{
+            if(GRID->mixer_button==1)midi(0x015faf);
+            GRID->mixer_button=0;
+        }
+        return;
+    }
+    /* Mixer is deferred until release. A Note chord on a numbered engine
+       requests ARP only; the bridge knows whether the slot actually is Bass. */
+    if(kind==2 && index==BUTTON_NOTE && GRID->mixer_button && GRID->engine_slot>=2){
+        if(value && GRID->mixer_button==1){
+            GRID->mixer_button=2;
+            midi(0x5cafu|((unsigned)GRID->engine_slot<<16));
+        }
+        return;
+    }
+    if(kind==2 && value && index<8 && GRID->mixer_button){
+        GRID->mixer_button=2;
+        unsigned shift=4*index, ink=(slot_ink(index)+1)&7u;
+        GRID->slot_inks=(GRID->slot_inks&~(7u<<shift))|(ink<<shift);
+        send_slot_colour(index);
+        return;
+    }
     if(kind==2 && index==BUTTON_SAMPLE)GRID->sample_down=value!=0;
     if(GRID->engine_held){
         unsigned slot=GRID->engine_held-1;
@@ -587,28 +651,60 @@ void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
             return;
         }
     }
-    /* Buddy Grid owns the encoder and receives a signed move, rather than the
-     * stock panel's absolute CC. A held number or hit keeps its edit gesture. */
-    if(kind==5 && index==1 && value && !GRID->layout_edit){
+    /* A plain turn belongs to its slot in Mixer. Retain the existing Tune and
+     * Start event numbers so older bridges still handle engine edits. Explicit
+     * held-step and held-number gestures remain with their editors. */
+    if(kind==5 && value && index<8 && !GRID->layout_edit && !GRID->engine_held){
         unsigned p=0;while(p<32 && !GRID->held[p].active)p++;
-        if(p==32)midi(0x6fafu|(limit(64+(int16_t)value,1,127)<<16));
-    }
-    if(kind==2 && value && index<8 && !GRID->layout_edit && (!GRID->edit || GRID->sample_down) && mc_abi()>=4){
-        if(GRID->capture || GRID->drum_arm)return;
-        for(unsigned p=0;p<32;p++)if(GRID->held[p].active)return;
-        GRID->engine_slot=index;GRID->engine_held=index>=2 && !GRID->sample_down?index+1:0;GRID->engine_browsed=0;GRID->engine_delta=0;
-        if(index>=2){
-            GRID->synth_selected=0;publish_roll(0);GRID->edit=GRID->sample_down;GRID->page=0;GRID->drawn[0]=GRID->drawn[1]=0;
-            GRID->row_notice=8+index;send_row_notice();
-            if(GRID->edit){roll_send(104,GRID->base);roll_send(107,!GRID->follow);}return;
+        unsigned tune=index==0 && GRID->engine_slot>=2 && !GRID->edit;
+        /* In Sample a held kit pad keeps Start: the bridge locks that pad's nearest hit. */
+        if(p==32 || tune || (index==1 && !GRID->edit)){
+            unsigned control=tune?96:index==1?111:80+index;
+            midi(0xafu|(control<<8)|(limit(64+(int16_t)value,1,127)<<16));
+            if(p==32)return;
         }
+    }
+    if(kind==2 && value && index<8 && !GRID->layout_edit && mc_abi()>=4){
+        /* A number key is distinct from a row audition. In Sample the normal
+         * engine notice follows; in Note the same button navigates a page. */
+        unsigned page_key=GRID->edit && !GRID->sample_down;
+        unsigned busy=GRID->capture || GRID->drum_arm;
+        for(unsigned p=0;p<32 && !busy;p++)busy=GRID->held[p].active || GRID->held[p].piano;
+        if(!busy)midi(0x5dafu|((index+8u*page_key)<<16));
+        if(!page_key){
+            if(busy)return;
+            GRID->engine_slot=index;GRID->engine_held=index>=2 && !GRID->sample_down?index+1:0;GRID->engine_browsed=0;GRID->engine_delta=0;
+            if(index>=2){
+                GRID->synth_selected=0;publish_roll(0);GRID->edit=GRID->sample_down;GRID->page=0;GRID->drawn[0]=GRID->drawn[1]=0;
+                GRID->row_notice=8+index;send_row_notice();
+                if(GRID->edit){roll_send(104,GRID->base);roll_send(107,!GRID->follow);}return;
+            }
+        }
+    }
+    /* Both keyboards follow the FM-1 octave. Send a direction, never a local offset. */
+    if((GRID->engine_slot>=2 || GRID->synth_selected) && !GRID->edit){
+        if(kind==2 && value && (index==BUTTON_UP || index==BUTTON_DOWN)){
+            midi(0xa5u|(127u<<8)|((index==BUTTON_UP?65u:63u)<<16));return;
+        }
+    }
+    if(kind==1 && index<32 && (GRID->held[index].piano ||
+        ((GRID->engine_slot>=2 || GRID->synth_selected) && !GRID->edit))){
+        unsigned vel=(value&256)?(value&255)/2:0;
+        struct press *h=&GRID->held[index];
+        int k=piano_key(index);
+        if(k>=0 && (vel!=0)!=h->piano){
+            /* Pad 31 and pad 8 are two switches for one pitch. Latch each light,
+               send the attack on the first press and the release on the last lift. */
+            unsigned shared=(index==31 || index==8) && GRID->held[39-index].piano;
+            if(shared || midi(0xa5u|((24u+k)<<8)|(vel<<16)))h->piano=vel!=0;
+        }
+        return;
     }
     if(GRID->engine_slot>=2){
         if(kind==2 && value && index==BUTTON_SAMPLE){GRID->edit=0;roll_send(103,0);}
         if(kind==2 && value && index==BUTTON_NOTE){GRID->edit=1;roll_send(104,GRID->base);roll_send(107,!GRID->follow);}
         if(kind==2 && value && (index==BUTTON_UP || index==BUTTON_DOWN)){
             int d=index==BUTTON_UP?1:-1;
-            if(!GRID->edit){GRID->piano_shift=limit(GRID->piano_shift+2+d,0,4)-2;return;}
             GRID->base=limit(GRID->base+4*d,29,100);roll_send(104,GRID->base);GRID->drawn[0]=GRID->drawn[1]=0;
         }
         if(kind==2 && index<2 && value && GRID->edit && !GRID->sample_down){
@@ -647,10 +743,6 @@ void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
                 if(value&256)midi(0xaau|pitch|selection);
                 else{if(h->edit==2 && h->age<HOLD_FRAMES && midi(0xabu|pitch|selection))GRID->drawn[h->page&1]^=1u<<index;
                     midi(0xacu|pitch|selection);h->active=0;}
-            }else{
-                /* Keyboard: 0xa5, note 24 + 12 x shift + key; the bridge adds the FM-1's split. Velocity 0 is off. */
-                int k=piano_key(index);
-                if(k>=0 && midi(0xa5u|((unsigned)(24+12*GRID->piano_shift+k)<<8)|(vel<<16)))h->edit=vel?1:0;
             }
         }
         if(kind==2 && value && (index==BUTTON_PROJECTS || index==25))GRID->exit_requested=1;

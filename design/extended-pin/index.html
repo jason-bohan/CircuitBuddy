@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CircuitBuddy · Extended Pin prototype</title>
+<style>
+  :root {color-scheme:dark; font:16px system-ui,sans-serif; color:#eef2f7; background:#101419}
+  * {box-sizing:border-box}
+  body {margin:0 auto; max-width:1220px; padding:clamp(18px,4vw,58px)}
+  h1 {font-size:clamp(2rem,4vw,3.1rem); letter-spacing:-.055em; margin:5px 0 8px}
+  h2,h3,p {margin:0} p {color:#b0bdc9;line-height:1.5}
+  .eyebrow,.device-name,.tag,small {font:600 .74rem ui-monospace,monospace;letter-spacing:.07em;text-transform:uppercase}
+  .eyebrow,.device-name {color:#82e4cd}
+  main {display:grid;grid-template-columns:minmax(230px,1fr) minmax(0,2.8fr);gap:18px;margin-top:30px;align-items:start}
+  section {border:1px solid #33404e;border-radius:18px;background:#171e26;padding:16px}
+  .head,.controls,.status {display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .head {justify-content:space-between;margin-bottom:12px}
+  .panel {background:#090f16;min-height:218px;border-radius:12px;display:grid;align-content:center;gap:7px;padding:18px;border:1px solid #2c3844}
+  .tag {color:#b8c5cf} .live {color:#82e4cd} .stale {color:#ffc492}
+  button,select {font:600 .82rem system-ui,sans-serif;min-height:36px;border:1px solid #526173;border-radius:8px;background:#202b37;color:#eaf0f6;padding:6px 11px}
+  button:hover,select:hover {border-color:#a0c8db} button:focus-visible,select:focus-visible {outline:2px solid #82e4cd;outline-offset:3px}
+  button[aria-pressed="true"] {color:#112321;background:#82e4cd;border-color:#82e4cd}
+  .controls {margin-top:12px} select:disabled,button:disabled {opacity:.55}
+  .roll {display:block;width:100%;height:auto;border:1px solid #2c3844;border-radius:10px;background:#0d141b;margin-top:12px}
+  .panel svg {width:100%;height:104px;display:block}
+  #monitor-roll[hidden],#mixer-frame[hidden],#track-pin[hidden]{display:none}
+  .surface-toggle{display:flex;gap:4px;margin:.65rem 0}
+  #mixer-frame{display:block;width:100%;height:356px;margin:.65rem 0 0;border:1px solid #2c3844;border-radius:10px;background:#10171d}
+  #mixer-frame[inert]{opacity:.62}
+  .panel[data-mode="visualizer"]{padding:0;max-width:240px;margin:auto;aspect-ratio:1;align-content:stretch;gap:0;overflow:hidden}
+  .panel[data-mode="visualizer"] svg{height:auto;aspect-ratio:1}
+  .panel[data-mode="visualizer"] :is(#local-context,#screen-title){display:none}
+  #trim-control{margin-top:8px;font-size:.75rem;color:#a8b7c7}
+  #trim-control input{display:block;width:100%;margin:3px 0 0;accent-color:#82e4cd}
+  #screen-title {font-size:1.38rem;letter-spacing:-.04em}
+  .meta {margin-top:13px;font-size:.82rem} #monitor-name {font-size:1.5rem;margin-bottom:3px}
+  @media(max-width:800px){main{grid-template-columns:1fr}.panel{min-height:160px}}
+</style>
+<body>
+<header>
+  <div class="eyebrow">CircuitBuddy / Design lab · simulated data</div>
+  <h1>One song, two views.</h1>
+  <p>Keep the big screen on the music while the FM-1 edits a sound or shows the beat.</p>
+</header>
+<main>
+  <section aria-labelledby="local-label">
+    <div class="head"><h2 class="device-name" id="local-label">FM-1 · Local</h2><span class="tag" id="local-transport">Playing</span></div>
+    <div class="panel" id="local-panel">
+      <small id="local-context">Instrument</small>
+      <h3 id="screen-title">Kick Trim</h3>
+      <svg id="local-art" viewBox="0 0 200 100" role="img" aria-label="Simulated FM-1 display"></svg>
+    </div>
+    <label id="trim-control" for="trim-out">Kick trim out <input type="range" id="trim-out" min="25" max="230" step="5" value="230"></label>
+    <div class="controls" aria-label="Simulated FM-1 controls">
+      <button id="kick" aria-pressed="true">Kick Trim</button>
+      <button id="organ" aria-pressed="false">Organ</button>
+      <button id="visualizer" aria-pressed="false">Visualizer</button>
+      <button id="play">Pause</button>
+    </div>
+  </section>
+  <section aria-labelledby="extended-label">
+    <div class="head"><h2 class="device-name" id="extended-label">Extended · Monitor</h2><span id="link" class="tag live" role="status">Live</span></div>
+    <h3 id="monitor-name">Bass</h3>
+    <p id="monitor-context">Pinned · read-only</p>
+    <div class="surface-toggle" role="group" aria-label="Extended monitor view">
+      <button id="show-roll" type="button" aria-pressed="true">Piano roll</button>
+      <button id="show-mixer" type="button" aria-pressed="false">Mixer</button>
+    </div>
+    <div id="monitor-roll"><svg id="roll" class="roll" viewBox="0 0 720 286" role="img" aria-label="Two-bar simulated piano roll"></svg></div>
+    <iframe id="mixer-frame" src="../../web/mixer.html?view=embedded" title="Extended mixer demo" hidden inert></iframe>
+    <div class="controls">
+      <div id="track-pin"><label for="pin">Show</label>
+      <select id="pin">
+        <option value="">Follow FM-1 selection</option>
+        <option value="kick">Pin Kick</option>
+        <option value="bass" selected>Pin Bass</option>
+        <option value="organ">Pin Organ</option>
+      </select></div>
+      <button id="connection">Disconnect monitor</button>
+    </div>
+    <p class="meta">Try Mixer, then open Visualizer or adjust Kick Trim. The mixer stays put. Disconnect to freeze the monitor without stopping the FM-1.</p>
+  </section>
+</main>
+<script type="module" src="./ui.mjs"></script>
+</body>
+</html>

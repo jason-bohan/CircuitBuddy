@@ -1,3 +1,5 @@
+import {splitKeyboard} from "./split-keyboard.js";
+import {formantLive} from "./formant-live.js";
 import {engineSlots} from "./engine-slots.js";
 import {fetchRhythmSample, rhythmDirectory, wavePreview, saveRhythmTake} from "./rhythm-sample.js";
 import {readTake,readPCM,writeTrackPCM} from "./take-save.js";
@@ -68,22 +70,41 @@ export async function* samplePackets(wav, preview=false, region=null, overviewOn
     yield [34,chunk];
   }
 }
-export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKit=()=>{}, onRecorder=()=>{}) {
+export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKit=()=>{}, onRecorder=()=>{}, {lengthMode,onMode}={}) {
   const access=await navigator.requestMIDIAccess({sysex:true});
   const fm=ports=>[...ports.values()].find(p=>/CircuitBuddy FM-1/i.test(p.name)&&p.state==="connected");
   const input=fm(access.inputs),output=fm(access.outputs);
   if(!input||!output)throw Error("Connect an FM-1 running CircuitBuddy, then retry.");
   await Promise.all([input.open(),output.open()]);
-  let latest,editorSource,queue=Promise.resolve(),ack,live=true,trackProtocol=false;
-  const kit=rhythmKit(access,output,report,()=>slots.project());
-  const slots=engineSlots({fm:output,kit,report,onRack:data=>output.send([...header,87,...data,247]),
+  let latest,editorSource,takeOffer,queue=Promise.resolve(),ack,live=true,trackProtocol=false;
+  let rhythm,rhythmOutput,rhythmGeneration=0;
+  const formant=formantLive(m=>{if(output.state==="connected")output.send(m);},
+    m=>{if(rhythmOutput?.state==="connected")rhythmOutput.send(m);});
+  const kit=rhythmKit(access,output,report,()=>{
+    if(latest?.[2]===6)latest=undefined;
+    editorSource=undefined;
+    slots.project();
+    formant.bind(kit.formantSeed());publishMixerRoutes();
+  });
+  const keyboard=splitKeyboard(m=>output.send(m),m=>recorder.receiveFM(m),data=>start({data}),report);
+  let mixerOpen=false,mixerTypes=[],nativeMask=-1,pendingMixerSlot=-1;
+  function publishMixerRoutes(){
+    const enabled=!!rhythmOutput && kit.mixerChannelsReady();
+    const kitCount=mixerTypes.filter(t=>t===1).length;
+    let mask=enabled && kitCount===1 && mixerTypes[0]===1?1:0;
+    if(enabled && formant.ownsTrack8()){
+      const slot=mixerTypes.indexOf(8);
+      if(slot>=0)mask|=1<<slot;
+    }
+    if(mask!==nativeMask){nativeMask=mask;output.send([...header,107,5,mask&127,mask>>7,247]);}
+  }
+  const slots=engineSlots({fm:output,kit,report,lengthMode,onMode,hosted:formant,onRack:data=>{keyboard.rack(data);mixerTypes=data.filter((_,i)=>i%3===0);output.send([...header,87,...data,247]);publishMixerRoutes();},
     trackProtocol:()=>trackProtocol,transport:start=>recorder.transport(start),
     readClip:(slot,rev,count)=>readPCM(input,output,rev,count,slot),
     writeClip:(slot,id,pcm,current)=>writeTrackPCM(input,output,slot,id,pcm,current)});
   onKit(Object.assign(kit,{rack:slots}));
-  let rhythm;
-  const recorder=liveJacquard({fm:output,report,slots,binding:()=>kit.binding(),
-    ports:()=>({input:rhythm,output:[...access.outputs.values()].find(p=>isRhythm(p)&&p.state==="connected")})});
+  const recorder=liveJacquard({fm:output,report,slots,lengthMode,onMode,binding:()=>kit.binding(),
+    ports:()=>({input:rhythm,output:rhythmOutput})});
   onRecorder({mode:value=>slots.mode(value)||recorder.mode(value),inputTrigger:()=>slots.inputTrigger()||recorder.inputTrigger(),archive:()=>recorder.archive(access),restore:()=>recorder.restore(access)});
   let directory=directoryPages(pack=>rhythmDirectory(access,pack));
   async function serve(request){
@@ -94,11 +115,13 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
         if(latest!==request||!live)throw Error("Selection changed.");
         const received=await new Promise((resolve,reject)=>{
           const timer=setTimeout(()=>resolve(false),550);
-          ack={lo,hi,seq,finish:()=>{clearTimeout(timer);resolve(true);}};
+          const finish=received=>{clearTimeout(timer);resolve(received);};
+          ack={lo,hi,seq,finish:()=>finish(true),cancel:()=>finish(false)};
           try{output.send([...header,cmd,lo,hi,seq&127,seq>>7,...data,247]);}
           catch(e){clearTimeout(timer);reject(e);}
         });
         ack=undefined;
+        if(latest!==request||!live)throw Error("Selection changed.");
         if(received){seq++;return;}
       }
       throw Error("FM-1 stopped acknowledging. Press EDIT to retry.");
@@ -115,9 +138,12 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
         report("Directory ready on the FM-1.");
       }else if(kind>=2 && kind<=6){
         const wav=kind===6?await kit.sourceWave(pack,slot):await fetchRhythmSample(access,pack,slot);
-        if(kind===6 && latest===request && live)editorSource={request,wav};
+        if(latest!==request||!live)return;
         for await(const [cmd,data] of samplePackets(wav,kind===3,kind===5?request.slice(6,8):null,kind===4,kind===6))await send(cmd,data);
-        await send(35,[]);report(kind===3?"Preview on the FM-1.":"Waveform ready on the FM-1.");
+        await send(35,[]);
+        if(latest!==request || !live)return;
+        if(kind===6)editorSource={request,wav};
+        report(kind===3?"Preview on the FM-1.":"Waveform ready on the FM-1.");
       }
     }catch(e){
       if(latest!==request||!live)return;
@@ -126,9 +152,26 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     }finally{clearInterval(heartbeat);}
   }
   function receive({data}){
+    if(data[4]===107 && data.at(-1)===247 && header.every((b,i)=>data[i]===b)){
+      if(data.length===8 && data[5]===4 && data[6]<2){
+        mixerOpen=!!data[6];
+        if(!mixerOpen)pendingMixerSlot=-1;
+      }
+      if(data.length===9 && data[5]===6 && data[6]<8 && data[7]<=100 && (nativeMask&(1<<data[6]))){
+        if(mixerTypes[data[6]]===8 && formant.ownsTrack8())kit.trimNative(7,8,data[7]);
+        if(mixerTypes[data[6]]===1)kit.trimNative(0,formant.ownsTrack8() || mixerTypes.includes(8)?7:8,data[7]);
+      }
+      return;
+    }
+    if(formant.fm(data)){
+      if(data[0]===158 || data[0]===142)slots.receiveFM(data);
+      return;
+    }
     if(data.length===7 && header.every((b,i)=>data[i]===b) && data[4]===83 && data[5]===1 && data[6]===247){
       trackProtocol=true;return;
     }
+    keyboard.octaveReport(data);
+    keyboard.acknowledged(data);
     if(slots.receiveFM(data)||recorder.receiveFM(data))return;
     if(isScan(data)){onScan(data[2]);return;}
     if(!header.every((b,i)=>data[i]===b)||data.at(-1)!==247)return;
@@ -143,52 +186,137 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     }
     if(data[4]===92 && data.length===9){kit.padOverview(data);return;}
     if(data[4]===60 && data.length===7){kit.showDrum(data[5]);return;}
-    if(data[4]===69){kit.savePad(data);return;}
+    if(data[4]===69 && data.length===16){
+      const [lo,hi,pack,,slot]=data.slice(5,10);
+      if(editorSource && editorSource.request===latest && latest[0]===lo && latest[1]===hi &&
+          latest[3]===pack && latest[4]===slot){
+        const source=editorSource;
+        if(source.saving)return;
+        source.saving=true;
+        kit.savePad(data,source.wav).catch(e=>report(e.message)).finally(()=>{source.saving=false;});
+      }else{
+        const retry="Tap another drum, then return";
+        output.send([...header,70,lo,hi,...label(retry),247]);report(retry);
+      }
+      return;
+    }
     if(data[4]===54){kit.edit(data);return;}
     if(data[4]===55){kit.preview(data);return;}
     if(data[4]===56){kit.replace(data);return;}
     if(data[4]===48 && data.length===12){
       const rev=Array.from(data.slice(5,7)),count=data[7]+128*data[8]+16384*data[9];
-      const readWave=()=>{
-        if(!live)throw Error("Reconnect the bridge and press SAVE again.");
-        return readTake(input,output,rev,count);
+      const offer=takeOffer={},generation=rhythmGeneration;
+      const isCurrent=()=>live && takeOffer===offer && generation===rhythmGeneration &&
+        input.state==="connected" && output.state==="connected" &&
+        rhythm?.state==="connected" && rhythmOutput?.state==="connected";
+      const requireCurrent=()=>{
+        if(!isCurrent())throw Error("Take or connection changed. Reconnect if needed and press SAVE again.");
       };
-      onTake({pack:data[10],packs:()=>rhythmDirectory(access),readWave,save:async(pack,name)=>{
+      const readWave=async()=>{
+        requireCurrent();
+        const wav=await readTake(input,output,rev,count);
+        requireCurrent();
+        return wav;
+      };
+      onTake({pack:data[10],isCurrent,packs:async()=>{
+        requireCurrent();
+        const rows=await rhythmDirectory(access);
+        requireCurrent();
+        return rows;
+      },readWave,save:async(pack,name)=>{
         const wav=await readWave();
-        const row=await saveRhythmTake(access,pack,name,wav);
-        output.send([...header,51,...rev,...label("Saved "+row.name),247]);
+        const row=await saveRhythmTake(access,pack,name,wav,isCurrent);
+        // An already-started write may finish. Only acknowledge it to the
+        // device that requested it, without replacing a newer take's status.
+        if(isCurrent()){
+          try{output.send([...header,51,...rev,...label("Saved "+row.name),247]);}
+          catch{/* The verified SD file still counts if the FM-1 dropped. */}
+        }
         return row;
       }});
     }
     if(data[4]===17 && data.length===10 && ack && data[5]===ack.lo && data[6]===ack.hi && (data[7]+128*data[8])===ack.seq)ack.finish();
-    if(data[4]===16 && (data[7]===5 ? data.length===14 : (data[7]<=4 || data[7]===6) && (data.length===11||data.length===12||data[7]<2 && data.length===13 && data[11]<8))){const request=Array.from(data.slice(5,-1));latest=request;queue=queue.then(()=>serve(request));}
+    if(data[4]===16 && (data[7]===5 ? data.length===14 : (data[7]<=4 || data[7]===6) && (data.length===11||data.length===12||data[7]<2 && data.length===13 && data[11]<8))){
+      const request=Array.from(data.slice(5,-1));
+      latest=request;editorSource=undefined;queue=queue.then(()=>serve(request));
+    }
   }
   input.addEventListener("midimessage",receive);
   function start({data}){
+    if(data[0]===175 && data[1]===92 && (!live || !rhythm ||
+       rhythm.state!=="connected" || input.state!=="connected" || output.state!=="connected"))return;
+    let dashboard=false;
+    if(data.length===3 && data[0]===175 && data[1]===93){
+      pendingMixerSlot=-1;
+      if(!mixerOpen || data[2]>=16)return;
+      const slot=data[2]&7;
+      if(data[2]<8){pendingMixerSlot=slot;return;} // Sample sends its engine selection next.
+      data=[175,119,slot?8+slot:1]; // Note normally uses this key for a page.
+      dashboard=true;
+    }
+    if(data.length===3 && data[0]===175 && data[1]===119 && data[2]>=1 && data[2]<=15){
+      const slot=data[2]>=9?data[2]-8:0;
+      // Earlier modules also identify slots 2–8 unambiguously in Sample view.
+      dashboard=mixerOpen && (dashboard || pendingMixerSlot===slot || data[2]>=9);
+      pendingMixerSlot=-1;
+      if(dashboard){mixerOpen=false;output.send([...header,107,1,247]);}
+    }
+    if(data.length===3 && data[0]===175 && data[1]===95 && data[2]===1){
+      output.send([...header,107,1,247]);return;
+    }
+    if(data.length===3 && data[0]===175 && data[1]===94){
+      const packed=data[2];
+      if(packed<64)output.send([...header,107,2,packed>>3,packed&7,247]);
+      return;
+    }
+    if(data.length===3 && data[0]===175){
+      const control=data[1],slot=control===96?0:control===111?1:control-80;
+      if(slot>=0 && slot<8 && (mixerOpen || (control>=80 && control<=87))){
+        if(mixerOpen)output.send([...header,107,3,slot,data[2],247]);
+        // Mixer closed: LP Filter (knob 7) edits the 16-sound kit's cutoff like Start edits Start.
+        else if(control===86 && slots.kitFocused())slots.editKitSound("cutoff",data[2]-64);
+        return;
+      }
+      if(control===110)output.send([...header,107,4,247]); // recover after reconnect
+    }
+    if(formant.rhythm(data)){publishMixerRoutes();return;}
+    if(keyboard.receive(data))return;
     if(data[0]===175 && data[1]===119 && data[2]>=10 && data[2]<=15)kit.receive(data);
-    if(slots.receiveCR(data)){if(data[0]===175 && data[1]===119)recorder.receiveCR(data);return;}
+    if(slots.receiveCR(data,dashboard)){if(data[0]===175 && data[1]===119)recorder.receiveCR(data);return;}
     if(recorder.receiveCR(data))return;
     if(data[0]===0xad){output.send(data);return;}
     if(!kit.receive(data))forwardStart(rhythm,output,data);
   }
   function refreshRhythm(){
-    const next=[...access.inputs.values()].find(p=>isRhythm(p)&&p.state==="connected");
-    if(next===rhythm)return;
-    editorSource=undefined;
-    if(rhythm)recorder.invalidate();
+    const connected=ports=>[...ports.values()].find(p=>isRhythm(p)&&p.state==="connected");
+    const nextOutput=input.state==="connected" && output.state==="connected"?connected(access.outputs):undefined;
+    const next=nextOutput?connected(access.inputs):undefined;
+    const pairedOutput=next?nextOutput:undefined;
+    // A Web MIDI device can lose one port before the other. Stop routing its
+    // pads and release held notes until both halves of the link are back.
+    if(next===rhythm && pairedOutput===rhythmOutput)return;
+    const generation=++rhythmGeneration;
+    formant.bind(null);
+    latest=editorSource=undefined;
+    ack?.cancel();
+    if(rhythm){if(output.state==="connected")keyboard.close();recorder.invalidate();}
     kit.resetKitPort();
     rhythm?.removeEventListener("midimessage",start);
-    rhythm=next;directory=directoryPages(pack=>rhythmDirectory(access,pack));
+    rhythm=next;rhythmOutput=pairedOutput;directory=directoryPages(pack=>rhythmDirectory(access,pack));
     rhythm?.addEventListener("midimessage",start);
     kit.stop();
-    if(rhythm)rhythm.open().then(()=>{if(live && rhythm===next)return kit.restore().then(slots.project);}).catch(e=>report(e.message));
+    const current=()=>live && generation===rhythmGeneration;
+    if(rhythm)rhythm.open().then(()=>{
+      if(current())return kit.restore().then(()=>{if(current())slots.project();});
+    }).catch(e=>{if(current())report(e.message);});
   }
   refreshRhythm();
+  output.send([...header,107,4,247]);
   access.addEventListener("statechange",refreshRhythm);
   output.send([...header,5,1,1,1,1,1,1,1,247]);
   report("Connected. Press EDIT on the FM-1 to browse the Rhythm.");
   return ()=>{
-    live=false;slots.stop();recorder.stop();if(output.state==="connected"){output.send([0xbe,123,0]);output.send([0xbc,123,0]);}
+    live=false;if(output.state==="connected")output.send([...header,107,5,0,0,247]);if(output.state==="connected")keyboard.close();slots.stop();recorder.stop();if(output.state==="connected"){output.send([0xbe,123,0]);output.send([0xbc,123,0]);}
     kit.stop();input.removeEventListener("midimessage",receive);
     access.removeEventListener("statechange",refreshRhythm);
     rhythm?.removeEventListener("midimessage",start);

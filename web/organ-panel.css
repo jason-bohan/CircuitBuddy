@@ -1,0 +1,36 @@
+.organ-instrument-panel[hidden],.organ-instrument-panel [hidden] { display:none; }
+.organ-instrument-panel { width:min(100%,820px); margin:1rem auto; color:#f0eee3; }
+.organ-header { display:flex; justify-content:space-between; margin-bottom:8px; }
+.organ-header h2 { margin:0; font-size:1.05rem; letter-spacing:.08em; }
+.organ-status {
+  display:inline-flex; align-items:center; gap:.5em; padding:.36rem .6rem;
+  color:#d9d8eb; background:#1c1a28; border:1px solid #4c455f; border-radius:4px;
+  font:600 .74rem/1.2 ui-monospace,Consolas,monospace;
+}
+.organ-status::before { content:""; width:7px; height:7px; border-radius:50%; background:#b9a6cb; }
+.organ-status[data-active="true"]::before { background:#c9e595; }
+.organ-pages { display:flex; gap:5px; margin:0 0 10px; }
+.organ-pages button { min-width:65px; }
+.organ-pages button[aria-pressed="true"] { background:#dfccff; color:#21172d; border-color:#dfccff; }
+#organEditScreen,#organFxScreen {
+  background:#100f1a; border:1px solid #4e4760; border-radius:9px; overflow:hidden;
+  box-shadow:0 12px 24px #0004;
+}
+#organEditScreen svg,#organFxScreen svg { display:block; width:100%; height:auto; }
+#organEditScreen text,#organFxScreen text { font-family:ui-monospace,Consolas,monospace; }
+#organRotorGraphic { transform-origin:603px 168px; }
+.organ-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:10px 0 2px; }
+.organ-actions label { display:flex; align-items:center; gap:6px; min-width:0; color:#d1d0e1; }
+.organ-actions label:has(input) { flex:1 1 150px; }
+.organ-actions input { flex:1; width:0; min-width:0; }
+.organ-edit-controls input { accent-color:#ff8c59; }
+.organ-fx-controls input { accent-color:#cbb6ff; }
+.organ-actions button { min-height:36px; }
+.organ-actions button[aria-pressed="true"] { color:#21172d; background:#dfccff; border-color:#dfccff; }
+#organPlay { color:#172722; background:#a4dfc3; border-color:#a4dfc3; font-weight:700; }
+.organ-instrument-panel :focus-visible { outline:2px solid #f8d063; outline-offset:2px; }
+.organ-guidance { margin-top:7px; color:#c5bad6; font-size:.83rem; }
+.organ-guidance a { color:#a4dfc3; text-underline-offset:3px; }
+
+#organDrawbars [data-drawbar-cap] { transition:transform .2s ease-out; }
+@media(prefers-reduced-motion:reduce) { #organDrawbars [data-drawbar-cap] { transition:none; } }

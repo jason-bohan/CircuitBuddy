@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+#include "mixer-levels.h"
 /* FM engine (engine type 6): two operators, a carrier and one modulator.
  *
  * The carrier is a sine at the note's pitch. The modulator is a sine at
@@ -132,7 +133,7 @@ static float fm_sample(void){
         v->modulator+=v->mod_increment;if(v->modulator>=1)v->modulator-=1;
         float modulator=fm_sin_turns(v->modulator+v->feedback*v->bend);
         v->bend=modulator;
-        sum+=.15f*v->level*fm_sin_turns(v->carrier+v->index*v->env*modulator);
+        sum+=.15f*v->level*mixer_gain[v->slot+1]*fm_sin_turns(v->carrier+v->index*v->env*modulator);
     }
     return sum;
 }

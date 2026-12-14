@@ -37,6 +37,7 @@ Write down the bridge's build/commit line and the FM-1 version: ________________
 | C1 | Trim the kick, press **SAVE**. | Screen shows `Save trim to` / `Pad N`. Nothing is written yet. | |
 | C2 | Turn **SELECT** to a **different** pad, press **SEL**. | `Writing crop to SD` then `Verifying WAV...`, then a status line. The bridge page shows the written filename. | |
 | C3 | Play that pad on the Rhythm. | You hear the trimmed kick. The source pad is unchanged. | |
+| C3a | Use a source with two distinct hits. Preview only hit two, save to a spare pad, then compare the new WAV with that region of the original. | Only hit two plays. The saved crop retains the source samples at the writer’s supported rate. | |
 | C4 | Repeat in **Loop** mode on the long WAV. | The saved pad contains **only the loop region**, as the manual says. Note whether that is what you wanted (see the open decision in [design/review](../design/review/README.md)). | |
 | C5 | SAVE, then **SEQ**. | Cancelled; nothing written. | |
 
@@ -58,5 +59,7 @@ Write down the bridge's build/commit line and the FM-1 version: ________________
 | E4 | Trim or loop a region longer than 30 s, then SAVE. | Refused with a reason on the FM-1; nothing written; the source untouched. (The Rhythm writer's limit; suggested in OpenCode's review.) | |
 
 ## Hand back
+
+For a same-pack project change, open a drum waveform in project A, switch to project B in the same pack, and try saving the old edit. Record the message. Both projects should retain their pad assignments. Tap another drum and return to fetch a fresh waveform. If a switch occurs after a write has started, check the verified file and the pad assignment separately.
 
 Paste this sheet (with results) into the chat or commit it as `docs/bench/M1-<date>.md` (create the `docs/bench/` folder first). Any ❌ becomes a roadmap item. When all of A–E pass, Milestone 1 is done.
