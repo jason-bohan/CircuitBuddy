@@ -24,7 +24,22 @@ nav.gearline button[aria-pressed=true],#menuRows button.active{background:var(--
 <link rel="stylesheet" href="rhythm-panel.css">
 <link rel="stylesheet" href="organ-roll.css">
 <link rel="stylesheet" href="organ-panel.css">
-<header><h1>CircuitBuddy</h1><span>Pattern lab · Browser preview</span> <a style="color:#84e7c2" href="rings.html">Play Rings over Buddy Backbeat →</a></header>
+<header><h1>CircuitBuddy</h1><span>Pattern lab · Browser preview</span> <nav class="roll-picker" aria-label="Piano rolls"><button id="viewOrganRoll" aria-pressed="false">Organ roll</button><button id="viewRingsRoll" aria-pressed="false">Rings roll</button></nav></header>
+<section id="ringsRoll" hidden aria-label="Rings piano roll">
+  <header><h2>Rings piano roll</h2><div><button id="ringsRollPlay">Play</button> <button id="ringsRec" aria-pressed="false">Record Rings</button></div></header>
+  <div class="roll-scroll"><svg role="group" aria-label="Rings notes and gates"></svg></div>
+  <div class="roll-edits"><span>Chord</span><button data-rings-edit="earlier">← Earlier</button><button data-rings-edit="later">Later →</button>
+    <span>Note gate</span><button data-rings-edit="shorter" aria-label="Shorten selected note">−</button><button data-rings-edit="longer" aria-label="Lengthen selected note">+</button></div>
+  <output aria-live="polite"></output>
+</section>
+<section id="organRoll" hidden aria-label="Organ piano roll">
+  <header><h2>Organ piano roll</h2><div><button id="organRollPlay">Play</button> <button id="closeOrganRoll">Close roll</button></div></header>
+  <div class="roll-scroll">
+    <svg aria-label="Recorded Organ notes by pitch and step" role="img"></svg>
+    <div class="rotor-steps" role="group" aria-label="Rotor automation by step"></div>
+  </div>
+  <output aria-live="polite"></output>
+</section>
 <section id="organControls" class="organ-instrument-panel" aria-labelledby="organCabinetTitle" hidden>
   <header class="organ-header"><h2 id="organCabinetTitle">Organ</h2><output id="organPlayback" class="organ-status"></output></header>
   <nav class="organ-pages" aria-label="Organ pages">
@@ -130,14 +145,6 @@ nav.gearline button[aria-pressed=true],#menuRows button.active{background:var(--
     </div>
     <div class="organ-guidance"><output id="organRecState"></output> <a id="organDemo" hidden href="?engine=organ&amp;pattern=buddy-backbeat&amp;take=rotor&amp;view=roll#organRoll">Open the two-chord demo ↗</a></div>
   </div>
-</section>
-<section id="organRoll" hidden aria-label="Organ piano roll">
-  <header><h2>Organ piano roll</h2><div><button id="organRollPlay">Play</button> <button id="closeOrganRoll">Close roll</button></div></header>
-  <div class="roll-scroll">
-    <svg aria-label="Recorded Organ notes by pitch and step" role="img"></svg>
-    <div class="rotor-steps" role="group" aria-label="Rotor automation by step"></div>
-  </div>
-  <output aria-live="polite"></output>
 </section>
 
 <p>Tap to toggle a step. Hold to select it for editing. The outlined pad is the step shown on the FM-1.</p>

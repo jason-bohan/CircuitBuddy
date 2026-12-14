@@ -7,6 +7,7 @@ export const menus = {
       ["Rayon", "FM", "Brightness · Ratio · Edge · Tine"],
       ["Knit", "Subtractive", "Wave · Detune · Voices · Width"],
       ["Organ", "Tonewheel organ", "Hold a chord. Turn Stops for a new registration and Rotor to bring the cabinet up to speed."],
+      ["Rings", "Plucked resonator", "Str pluck · Play the keys or edit chords and note gates in the piano roll."],
     ],
   },
   inserts: {
