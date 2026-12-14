@@ -504,9 +504,13 @@ static int cb_bass_view(enum cb_page page){return page==CB_BASS || (page==CB_ROL
 static int cb_organ_view(enum cb_page page){return page==CB_ORGAN || (page==CB_ROLL && cb_slot_number>=2 && cb_slot_kind==7);}
 static int cb_chord_view(enum cb_page page){return page==CB_CHORD || (page==CB_ROLL && cb_slot_number>=2 && cb_slot_kind==5);}
 static int cb_fm_view(enum cb_page page){return page==CB_FM || (page==CB_ROLL && cb_slot_number>=2 && cb_slot_kind==6);}
+/* FM and Chord have four patch fields and two knobs, so their K1/K2 have two pages. Turning SELECT
+   moves between them (right: page 2, left: page 1), as SELECT moves within an editor elsewhere; SEL
+   press and the ENV tap keep stepping their fields. Every page starts on 1. docs/FM1_PANEL_CONTROLS.md */
+static unsigned cb_knob_page;
 static void cb_enter(enum cb_page page){
     if(cb_page==CB_FORMANT && page!=CB_FORMANT && !formant_remote_close)formant_control(3,1);
-    cb_finish_capture();cb_editor_frames=0;cb_stop_preview();cb_resample_keys=page==CB_RESAMPLE;cb_page=page;cb_loading=0;
+    cb_finish_capture();cb_editor_frames=0;cb_stop_preview();cb_resample_keys=page==CB_RESAMPLE;cb_page=page;cb_loading=0;cb_knob_page=0;
     if(page!=CB_FILES)cb_replacing=0;
     if(page!=CB_FILES && page!=CB_PACKS && page!=CB_OVERVIEW)cb_region_browser=0;
     if(page==CB_SYNTH || page==CB_ROLL)cb_engine=0;
@@ -903,16 +907,27 @@ static void cb_input(void){
         unsigned speed=cb_bound((int)organ_speed[organ_slot]+k2,127);
         cb_edit_organ(stops,speed);
     }
+    if((cb_page==CB_FM || cb_page==CB_CHORD) && sel && cb_knob_page!=(sel>0)){cb_knob_page=sel>0;cb_dirty=1;}
     if(cb_page==CB_FM && (k1||k2)){
         struct fm_patch *f=&fm_lane[fm_slot].patch;
-        if(k1)f->ratio=(uint8_t)(((int)f->ratio+k1%FM_RATIOS+FM_RATIOS)%FM_RATIOS);
-        f->depth=(uint8_t)cb_bound((int)f->depth+k2,127);
+        if(cb_knob_page){
+            f->feedback=(uint8_t)cb_bound((int)f->feedback+k1,127);
+            f->decay=(uint8_t)cb_bound((int)f->decay+k2,127);
+        }else{
+            if(k1)f->ratio=(uint8_t)(((int)f->ratio+k1%FM_RATIOS+FM_RATIOS)%FM_RATIOS);
+            f->depth=(uint8_t)cb_bound((int)f->depth+k2,127);
+        }
         cb_fm_patch();
     }
     if(cb_page==CB_CHORD && (k1||k2)){
         struct chord_patch *c=&chord_lane[chord_slot].patch;
-        c->quality=(uint8_t)cb_bound((int)c->quality+k1,CHORD_QUALITIES-1);
-        c->voicing=(uint8_t)cb_bound((int)c->voicing+k2,CHORD_VOICINGS-1);
+        if(cb_knob_page){
+            c->strum=(uint8_t)cb_bound((int)c->strum+k1,CHORD_STRUMS-1);
+            c->tone=(uint8_t)cb_bound((int)c->tone+k2,127);
+        }else{
+            c->quality=(uint8_t)cb_bound((int)c->quality+k1,CHORD_QUALITIES-1);
+            c->voicing=(uint8_t)cb_bound((int)c->voicing+k2,CHORD_VOICINGS-1);
+        }
         cb_chord_patch();
     }
     if(sel && cb_page==CB_SLOT){cb_slot_kind=1+cb_bound((int)cb_slot_kind-1+sel,formant_available?7:6);cb_dirty=1;}
@@ -1500,8 +1515,14 @@ static void panel_chord(void){
     cv_blit(8,50);
     char strum[32]="STRUM  ";for(char *e=strum+7,*c=(char *)chord_strum_name[st];*c;)*e++=*c++,*e=0;
     draw_text_box(8,126,224,&FONT_XS,strum,st?P_SKY:P_GRAY,0);
-    panel_control(0,"K1 Quality",chord_quality_name[q],q*127/(CHORD_QUALITIES-1),P_SKY);
-    panel_control(1,"K2 Voicing",chord_voicing_name[v],v*127/(CHORD_VOICINGS-1),P_SKY);
+    if(cb_knob_page){
+        unsigned tone=p.tone>127?127:p.tone;char tn[12];cb_number(tone,tn);
+        panel_control(0,"K1 Strum 2/2",chord_strum_name[st],st*127/(CHORD_STRUMS-1),P_SKY);
+        panel_control(1,"K2 Tone",tn,tone,P_SKY);
+    }else{
+        panel_control(0,"K1 Quality 1/2",chord_quality_name[q],q*127/(CHORD_QUALITIES-1),P_SKY);
+        panel_control(1,"K2 Voicing",chord_voicing_name[v],v*127/(CHORD_VOICINGS-1),P_SKY);
+    }
     panel_keys(PK("SEL","Strum",0),PK("REC","Phrase",P_REC),PK("SEQ","Back",0));
 }
 static void panel_resample_stage(void){
@@ -1777,6 +1798,9 @@ int app_expect(const char *what,int *got){
     else if(!strcmp(what,"fm_ratio"))*got=fm_lane[fm_slot].patch.ratio;
     else if(!strcmp(what,"fm_depth"))*got=fm_lane[fm_slot].patch.depth;
     else if(!strcmp(what,"fm_feedback"))*got=fm_lane[fm_slot].patch.feedback;
+    else if(!strcmp(what,"fm_decay"))*got=fm_lane[fm_slot].patch.decay;
+    else if(!strcmp(what,"chord_tone"))*got=chord_lane[chord_slot].patch.tone;
+    else if(!strcmp(what,"cb_knob_page"))*got=(int)cb_knob_page;
     else if(!strcmp(what,"fm_voices"))*got=(int)fm_active_count;
     else if(!strcmp(what,"cb_take_count"))*got=cb_take_count;
     else if(!strcmp(what,"cb_trim_in"))*got=(int)cb_trim_in;

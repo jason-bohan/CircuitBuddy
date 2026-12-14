@@ -643,5 +643,8 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     leave();for(const s of slots)if(s)s.take.silence();
     slots=saved.map((s,i)=>s && i!==1?make(i,s.type,s.phrase,s.patch,s.clip,s.samples,s.kit):null);
     for(let i=2;i<8;i++)configure(i,slots[i]);save();
-  },stop(){closed=true;leave();for(const s of slots)if(s)s.take.silence();save();}};
+  },stop(){
+    // A pending cue's amber band (108 kind 0) stays until replaced; nothing will replace it after Stop, so clear it.
+    if(launcher?.pending)try{fm.send(bandMessage(0,""));}catch{}   // the port may already be gone
+    closed=true;leave();for(const s of slots)if(s)s.take.silence();save();}};
 }

@@ -16,14 +16,14 @@ FM is engine type 6. On the panel, HOME → SEL opens the local engine list as W
 
 | Control | Range | What it does |
 | --- | --- | --- |
-| **K1 Ratio** | 0–7 | How far above the note the modulator runs: ×1/2, ×1, ×3/2, ×2, ×3, ×4, ×5, ×7. Whole-number ratios sound harmonic and reedy; 3/2 is hollow; 1/2 adds a low buzz. |
-| **K2 Depth** | 0–127 | How hard the modulator bends the carrier's phase. 0 is a pure sine at the note's pitch. 64 is a bright electric piano. 127 is metallic and clangorous. The depth you hear follows the modulator envelope, so it is always full-bright at the attack. |
-| **SEL · Feedback** | 0–127 in five steps: 0, 32, 64, 95, 127 | Feeds the modulator's own output back into its phase. At 0 it is a clean sine. By 95 it is close to a sawtooth — a buzzy, brassier modulator. At 127 it is raw and a little unstable, which is the point. |
-| **ENV · Decay** | 0–127 in five steps: 0, 32, 64, 95, 127 | The modulator envelope's time constant: about 20 ms at 0, 2.95 s at 127, exponential in between. Short values give a percussive "tine" attack into a soft body; long values stay bright for the whole note. |
+| **K1 Ratio** (page 1) | 0–7 | How far above the note the modulator runs: ×1/2, ×1, ×3/2, ×2, ×3, ×4, ×5, ×7. Whole-number ratios sound harmonic and reedy; 3/2 is hollow; 1/2 adds a low buzz. |
+| **K2 Depth** (page 1) | 0–127 | How hard the modulator bends the carrier's phase. 0 is a pure sine at the note's pitch. 64 is a bright electric piano. 127 is metallic and clangorous. The depth you hear follows the modulator envelope, so it is always full-bright at the attack. |
+| **K1 Feedback** (page 2) · **SEL** press | 0–127; SEL press steps 0, 32, 64, 95, 127 | Feeds the modulator's own output back into its phase. At 0 it is a clean sine. By 95 it is close to a sawtooth — a buzzy, brassier modulator. At 127 it is raw and a little unstable, which is the point. |
+| **K2 Decay** (page 2) · **ENV** tap | 0–127; an ENV tap steps 0, 32, 64, 95, 127 | The modulator envelope's time constant: about 20 ms at 0, 2.95 s at 127, exponential in between. Short values give a percussive "tine" attack into a soft body; long values stay bright for the whole note. |
 | Velocity | 1–127 | Sets the voice's level (and so, with no velocity-to-depth path, the loudness only). |
 | Keys | 29–103 | The same range as Bass and Chord. Six voices: within one lane the six newest held notes sound, and a new note from another lane steals the quietest voice. A key that stays down does not retrigger. |
 
-The panel page (`firmware/fm-panel.h`) follows the panel system: the header band reads **ENGINE · FM** with the slot on the right, the title is *Two operators* with the number of sounding voices beside it, and the stage draws the voice itself — **MOD** above **CAR**, an arrow for the phase modulation between them, a strip on the modulator's right edge for feedback, and a graph of the modulator envelope over 1.5 s with the envelope's time constant beside it. Under it: K1 Ratio and K2 Depth with their rings, and the keycaps **SEL Feedback**, **ENV Decay**, **REC Phrase**. The accent is amber (`P_WARN`): Bass and Chord both use sky, and amber is the one accent left that reads warm.
+The panel page (`firmware/fm-panel.h`) follows the panel system: the header band reads **ENGINE · FM** with the slot on the right, the title is *Two operators* with the number of sounding voices beside it, and the stage draws the voice itself — **MOD** above **CAR**, an arrow for the phase modulation between them, a strip on the modulator's right edge for feedback, and a graph of the modulator envelope over 1.5 s with the envelope's time constant beside it. Under it: K1 Ratio and K2 Depth with their rings (K1 Feedback and K2 Decay after **SELECT is turned right**; turn it left for Ratio and Depth again, and the K1 label reads 1/2 or 2/2, see [FM1_PANEL_CONTROLS.md](FM1_PANEL_CONTROLS.md#second-knob-page-fm-and-chord)), and the keycaps **SEL Feedback**, **ENV Decay**, **REC Phrase**. The accent is amber (`P_WARN`): Bass and Chord both use sky, and amber is the one accent left that reads warm.
 
 ## The sound
 
@@ -120,6 +120,7 @@ Engine type 6, alongside Chord's type 5. The files below are the ones the Chord 
 5. Knobs on `CB_FM` (in the encoder branch that already handles `CB_BASS` and `CB_CHORD`):
    - K1 turns `ratio` through `0..FM_RATIOS-1`, wrapping (like Chord's `quality`).
    - K2 moves `depth` by the encoder delta, clamped to `0..127` (like Chord's `voicing`/`tone`).
+   - Page 2 (SELECT turned right, `cb_knob_page`): K1 moves `feedback`, K2 `decay`, each clamped to `0..127`.
 6. Keys on `CB_FM`:
    - `B_SEL` steps `feedback` through `{0,32,64,95,127}` (wrap), matching the page's keycap.
    - `B_ENV` steps `decay` through the same five steps.
@@ -161,8 +162,8 @@ Nothing here has been heard on the FM-1 yet.
 1. Build and install **from Claude Code's wired firmware** (not this module alone), open Engine and choose **FM**. The page should read ENGINE · FM, *Two operators*.
 2. Hold one note. The attack should be bright and the tail should thin to a sine over the Decay time. Sweep K2 Depth from 0 to 127: at 0 the tail must be a clean sine, at 127 metallic.
 3. Step K1 through all eight ratios. 1, 2, 3 and 4 should sound harmonic; 3/2 hollow; 1/2 low and buzzy.
-4. Step SEL Feedback up. It should go from clean to saw-like. At 127 check it does not run away or blow up.
-5. Step ENV Decay down to 0 and up to 127. At 0 the note should be plucked; at 127 it should hold its brightness for seconds.
+4. Step SEL Feedback up, then turn SELECT right and sweep K1 Feedback. It should go from clean to saw-like. At 127 check it does not run away or blow up.
+5. Step ENV Decay, and sweep K2 Decay on page 2, down to 0 and up to 127. At 0 the note should be plucked; at 127 it should hold its brightness for seconds.
 6. Hold six notes, then a seventh. The oldest note should give way, with no click louder than the others. Release everything and listen for anything stuck.
 7. Compare level with Bass and Chord on the same note: FM at full velocity should sit close to them, not under or over. Note the setting if it does not.
 8. Assign FM to a rack slot, play it from the Rhythm's pads, and check that its patch survives a project save and reload.

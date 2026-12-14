@@ -9,9 +9,12 @@ Engine type 5, added 12 December 2026 at the owner's request. **One key plays a 
 | Control | Does |
 | --- | --- |
 | Any key | Plays a chord on that root. Hold up to three keys (twelve voices). |
-| **K1** | Quality: Maj, Min, 7, Maj7, Min7, Sus2, Sus4, Dim, Aug, Add9 |
-| **K2** | Voicing: Close, Open (third up an octave), Drop 2 (second-from-top down an octave), Wide (root down, top up) |
-| **SEL** | Strum: Off, Fast up (12 ms between notes), Slow up (40 ms), Slow down |
+| **K1** (page 1) | Quality: Maj, Min, 7, Maj7, Min7, Sus2, Sus4, Dim, Aug, Add9 |
+| **K2** (page 1) | Voicing: Close, Open (third up an octave), Drop 2 (second-from-top down an octave), Wide (root down, top up) |
+| **SELECT** turn | Right: page 2 for K1/K2. Left: page 1. The K1 label reads 1/2 or 2/2; each visit starts on page 1 ([why](FM1_PANEL_CONTROLS.md#second-knob-page-fm-and-chord)) |
+| **K1** (page 2) | Strum: Off, Fast up (12 ms between notes), Slow up (40 ms), Slow down |
+| **K2** (page 2) | Tone 0–127: the low-pass, dark to bright |
+| **SEL** press | Steps Strum, as before |
 | **REC** | Record a phrase, as on the other engines |
 
 **Getting there:** on the FM-1, HOME → SEL opens the engine list, where Chord is the fifth entry. On the Rhythm, assign it to a track in Sample view like any engine: hold the number and turn Start until the FM-1 shows Chord.
@@ -33,7 +36,7 @@ The page shows the chord's name (for example "C Maj7"), the chord on a two-octav
 ## Tests
 
 - `tests/chord_test.c` (C, run with sanitizers): chord shapes and voicings, octave folding, held chords keeping their voices, two chords without clipping, release to silence, strum timing.
-- `tests/test_chord_engine.py` (native simulator): reached from the engine picker; K1, K2 and SEL; four voices; the four chord tones present in the audio (Hann-windowed DFT); a bridge-assigned slot playing through its channel and reporting its patch.
+- `tests/test_chord_engine.py` (native simulator): reached from the engine picker; K1, K2 and SEL; the second knob page (Strum, Tone) and its SysEx 95 reports; four voices; the four chord tones present in the audio (Hann-windowed DFT); a bridge-assigned slot playing through its channel and reporting its patch.
 - `tests/chord-engine.mjs` (bridge): patch validation, assignment, patch both ways, routing, recall, archive validation.
 
 All run from `python tools/check_all.py`.
