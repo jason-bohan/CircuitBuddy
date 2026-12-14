@@ -114,3 +114,23 @@ the same Rhythm project, never an older WAV paired with a newer song. That is
 evidence for the desktop archive, not proof of recovery on the physical card.
 Keep any interruption rehearsal on the host; don't pull a live card or cut
 power to test this checklist.
+
+## Inspect a copied Buddy archive offline
+
+Copy the archived `JQ…wav` file from an existing backup onto your computer.
+Inspect the copy rather than pointing the command at mounted Rhythm storage:
+
+```sh
+node tools/inspect_buddy_archive.mjs "/path/to/copied-archive.wav"
+```
+
+The inspector uses the same decoder as bridge Restore. It reports archive size,
+phrase version and counts, the eight saved engine assignments if present, and
+embedded PCM frame counts. A rack-only archive has no primary WTS phrase; an
+older phrase-only archive has no saved rack assignments. Exit code 0 means the
+decoder accepted the file, 1 means it could not be read or decoded (the tool caps
+input at 16 MiB), and 2 means incorrect command usage.
+
+This does not open MIDI ports, modify the copied WAV, check the live Rhythm
+project, resolve referenced pack samples or play audio. It does not repair,
+restore, or prove a physical restart will recover the whole song.
