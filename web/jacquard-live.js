@@ -1,4 +1,4 @@
-import {checkedPhrase,validateSlots} from "./engine-slots.js";
+import {checkedPhrase,validateSlots,bandMessage} from "./engine-slots.js";
 import {JacquardTake,blankPhrase,HeldSteps} from "./jacquard-take.js";
 import {jacquardPort} from "./jacquard-record.js";
 import {saveRhythmTake,fetchRhythmSample,rhythmDirectory} from "./rhythm-sample.js";
@@ -75,6 +75,7 @@ export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()
   }
   function persist(){if(cacheKey && take.owned)localStorage.setItem(cacheKey,JSON.stringify(take.phrase));}
   function detach(){
+    take.cancelUndo();
     serial++;ready=null;context=null;take.finish();persist();take.owned=false;take.phrase=blankPhrase();selection=roll=false;cacheKey="";
   }
   async function prepare(){
@@ -117,15 +118,40 @@ export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()
     if(write)return;
     if(!take.finish()){paint(true);return;}
     persist();paint(true);
+    await commitFirstBar(()=>take.phrase.bars+" bar(s) in the bridge draft. Bar 1 is on track 7. Save the full phrase for an SD archive.",
+      "Full take kept in the bridge draft. ");
+  }
+  // Bar 1 of the bridge phrase also lives on the Rhythm's native track 7.
+  async function commitFirstBar(done,failed){
     const expected=context;
     const {input,output}=ports();if(!expected||!input||!output)return;
     const first=Array.from({length:16},(_,s)=>{const n=take.phrase.notes[s];return n?{...n,gate:Math.min(n.gate,96)}:null;});
     write=navigator.locks.request("circuitbuddy-rhythm-files",()=>jacquardPort(input,output).commit(first,expected,take.phrase.chords));
-    try{await write;report(take.phrase.bars+" bar(s) in the bridge draft. Bar 1 is on track 7. Save the full phrase for an SD archive.");}
-    catch(e){report("Full take kept in the bridge draft. "+e.message);}
+    try{await write;report(done());}
+    catch(e){report(failed+e.message);}
     finally{write=null;}
   }
+  /* FM-1 hold REC (gesture 6, docs/FM1_PANEL_CONTROLS.md#undo-the-last-take): undo the last WTS pass
+   * at the next bar line, or at once when stopped. Armed or recording, it finishes the pass like a tap.
+   * The undone phrase goes back everywhere the pass went: the bridge draft and bar 1 on track 7. */
+  function tell(kind,text){fm.send(bandMessage(kind,text));report(text);}
+  async function undo(){
+    if(take.state!=="idle"){await finish();return;}
+    try{await write;}catch{/* finish() already reported a failed write */}
+    if(closing)return;
+    const result=take.requestUndo((applied,reason)=>{
+      if(reason==="dropped"){try{fm.send(bandMessage(0,""));}catch{}return;}   // the port may already be gone
+      if(!applied){tell(1,"Undo skipped - WTS changed");return;}
+      if(take.owned)persist();else if(cacheKey)localStorage.removeItem(cacheKey);   // the pass made the first draft
+      if(cacheKey)slots?.primaryBars?.(take.phrase.bars);
+      paint(true);tell(1,"Undid last take - WTS");
+      commitFirstBar(()=>"Undid last take - WTS. Bar 1 is back on track 7.","Undo kept in the bridge draft. ").catch(e=>report(e.message));
+    });
+    if(result==="queued")tell(0,"Undo at next bar - WTS");
+    else if(!result)tell(1,"Nothing to undo - WTS");
+  }
   async function gesture(v,source){
+    if(v===6){await undo();return;}
     if(v===4||v===5){take.mode=v===5?"replace":"overdub";onMode(take.mode);paint(true);report("WTS "+take.mode);return;}
     if(write)return;
     if(v===2 && source==="fm"){
@@ -295,5 +321,5 @@ export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()
     take.phrase=saved;take.owned=true;take.position=0;take.origin=0;persist();paint(true);await slots?.settled();return row;
   }
   return {receiveFM,receiveCR,transport,archive,restore,inputTrigger,mode:value=>gesture(value==="replace"?5:4,"fm"),
-    stop(){closing=true;stopClock();take.finish();persist();take.silence();},invalidate:detach};
+    stop(){closing=true;take.cancelUndo();stopClock();take.finish();persist();take.silence();},invalidate:detach};
 }

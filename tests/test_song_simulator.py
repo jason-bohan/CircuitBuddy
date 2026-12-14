@@ -1,0 +1,122 @@
+import copy
+import json
+import os
+import sys
+import tempfile
+import threading
+import unittest
+from contextlib import contextmanager
+from pathlib import Path
+from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import song_simulator as sim
+
+
+@contextmanager
+def running(card):
+    with sim.server_for(card, 0) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}"
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def call(url, project=None):
+    body = None if project is None else json.dumps(project).encode()
+    req = Request(url + sim.API, data=body, headers={"Content-Type": "application/json"})
+    with urlopen(req, timeout=5) as response:
+        return json.load(response)
+
+
+def backbeat():
+    steps = [dict(on=False, velocity=94, repeats=1) for _ in range(512)]
+    for i in (0, 8, 10, 64+4, 64+12):
+        steps[i]["on"] = True
+    return dict(version=3, bpm=100, patternLength=16, steps=steps,
+                tracks=[dict(sound=i, color="#80d3ff", mute=False, macro=[64]*8) for i in range(8)],
+                engine="Organ", organ=dict(stops=2, speed=19), gridEffect="", scan=82,
+                master=72, filter=-7, arpMode=1, chorus=dict(on=True, mode=0, tone=90),
+                organLoop=dict(length=32, notes=[dict(step=7, pitch=p, velocity=101, gate=g)
+                                                for p, g in [(53, 4), (57, 8), (60, 11)]],
+                              rotor={"12": 119}))
+
+
+class SongCardTest(unittest.TestCase):
+    def test_interrupted_replacement_preserves_the_whole_previous_pass(self):
+        original = backbeat()
+        edit = copy.deepcopy(original)
+        edit["tracks"][0]["sound"] = 6
+        edit["steps"][6]["on"] = True
+        edit["organLoop"]["rotor"] = {"15": 28}
+        with tempfile.TemporaryDirectory() as card:
+            with running(card) as url:
+                self.assertEqual(call(url, original)["revision"], 1)
+                with patch.object(sim.project_store, "publish", side_effect=OSError("interrupted")):
+                    with self.assertRaises(HTTPError) as fail:
+                        call(url, edit)
+                    self.assertEqual(fail.exception.code, 503)
+            with running(card) as url:
+                self.assertEqual(call(url), dict(pattern=original, revision=1, recovered=False))
+                self.assertEqual(call(url, edit)["revision"], 2)
+                broken = copy.deepcopy(edit)
+                del broken["organLoop"]["notes"]
+                with self.assertRaises(HTTPError) as fail:
+                    call(url, broken)
+                self.assertEqual(fail.exception.code, 400)
+            with running(card) as url:
+                self.assertEqual(call(url), dict(pattern=edit, revision=2, recovered=False))
+
+    @unittest.skipUnless(os.getenv("CB_BROWSER_SAVE_TEST"), "Set CB_BROWSER_SAVE_TEST to run in Playwright")
+    def test_one_panel_press_and_cold_reload(self):
+        from playwright.sync_api import sync_playwright
+        with tempfile.TemporaryDirectory() as card, sync_playwright() as pw:
+            browser = pw.chromium.launch(channel=os.getenv("CB_BROWSER_CHANNEL") or None,
+                args=["--mute-audio", "--autoplay-policy=no-user-gesture-required"])
+            with running(card) as url:
+                ctx = browser.new_context()
+                page = ctx.new_page()
+                page.goto(url + sim.LAUNCH + "&view=roll")
+                page.locator("#grid .pad").nth(6).click()
+                page.locator("#sampleKey").click()
+                page.locator("#drumSound").select_option("6")
+                page.locator("#engines").click()
+                page.locator("#organStops").select_option("2")
+                lane = page.locator("#organRoll .rotor-steps button")
+                lane.nth(8).click()
+                lane.nth(12).click()
+                page.locator("#panelSave").click()
+                page.wait_for_function("document.querySelector('#status').textContent.includes('revision 1')")
+                saved = call(url)["pattern"]
+                self.assertTrue(saved["steps"][6]["on"])
+                self.assertTrue(saved["steps"][64+4]["on"])
+                self.assertEqual(saved["tracks"][0]["sound"], 6)
+                self.assertEqual(saved["organ"]["stops"], 2)
+                self.assertEqual(saved["organLoop"]["rotor"], {"0": 0, "12": 120})
+                self.assertEqual(sorted((n["step"], n["pitch"], n["gate"])
+                                        for n in saved["organLoop"]["notes"]),
+                                 [(0, 53, 8), (0, 57, 8), (0, 60, 8),
+                                  (8, 58, 7), (8, 62, 7), (8, 65, 7)])
+                self.assertIsNone(page.evaluate("localStorage.getItem('circuitbuddy.pattern.v3')"))
+                ctx.close()
+            with running(card) as url:
+                ctx = browser.new_context()
+                page = ctx.new_page()
+                page.goto(url + "/?pattern=buddy-backbeat&card=sim&view=roll")
+                page.locator("#projects").click()
+                page.wait_for_function("document.querySelector('#status').textContent.includes('Loaded Buddy Backbeat')")
+                page.locator("#engines").click()
+                self.assertEqual(page.locator("#organRoll [data-pitch]").count(), 6)
+                self.assertEqual(page.locator("#organStops").input_value(), "2")
+                self.assertEqual(page.locator("#drumSound").input_value(), "6")
+                self.assertEqual(page.locator("#organRoll .rotor-steps button").nth(12).inner_text(), "120")
+                page.locator("#panelSave").click()
+                page.wait_for_function("document.querySelector('#status').textContent.includes('revision 2')")
+                self.assertEqual(call(url)["pattern"], saved)
+                ctx.close()
+            browser.close()

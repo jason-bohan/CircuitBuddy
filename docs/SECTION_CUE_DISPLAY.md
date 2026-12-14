@@ -8,8 +8,8 @@ The FM-1 shows two things the bridge decides: what a section cue is doing ([ONE_
 
 | Kind | Data | Text | FM-1 |
 | --- | --- | --- | --- |
-| 0 | — | `Live: Verse / Next: Fill (waiting: Engine 4)`, `Undo at next bar - Engine 4` | Amber **CUE** band over the key-hint row (y 206–235) on the current page. It stays until another 108 replaces it. Empty text clears it; the bridge sends that clear when the rack stops (`rack.stop()`) with a cue still pending. |
-| 1 | — | `Live: Fill`, `Skipped Verse - Live: Fill`, `Cancelled - Live: Fill`, `Undid last take - Engine 4`, `Nothing to undo - Engine 4`, `Undo skipped - Engine 4 changed` | Mint **LIVE** band for 1.5 s, then the key hints come back. |
+| 0 | — | `Live: Verse / Next: Fill (waiting: Engine 4)`, `Undo at next bar - Engine 4` (or `- WTS`) | Amber **CUE** band over the key-hint row (y 206–235) on the current page. It stays until another 108 replaces it. Empty text clears it; the bridge sends that clear when the rack stops (`rack.stop()`) with a cue still pending. |
+| 1 | — | `Live: Fill`, `Skipped Verse - Live: Fill`, `Cancelled - Live: Fill`, `Undid last take - Engine 4`, `Nothing to undo - Engine 4`, `Undo skipped - Engine 4 changed` (or `- WTS`) | Mint **LIVE** band for 1.5 s, then the key hints come back. |
 | 2 | param (0 Start, 1 cutoff), value 0–127 | Sound name, or `LOCK step N` | On the Kit page, a K-style readout (ring, parameter, target, value) replaces the selected-sound row (y 152–200) for 1.5 s. Mint for the base sound, lilac for a lock. |
 
 The band repaints whenever the page repaints its key-hint row. While the Mixer, Visualizer or ARP overlay is open it waits underneath and returns with the page. The phone-display notice takes priority while it is shown.
@@ -22,6 +22,6 @@ The band repaints whenever the page repaints its key-hint row. While the Mixer, 
 
 - `tests/fm1-cue-band.mjs`: which messages the bridge sends for cue, launch, skip, cancel, Stop, a base edit and a lock.
 - `tests/test_cue_band.py`: the host simulator shows the band and readout, restores the row exactly, and makes no full clear.
-- `tests/take-undo-gesture.mjs` and `tests/test_undo_gesture.py`: the Undo messages on both sides.
+- `tests/take-undo-gesture.mjs`, `tests/wts-undo.mjs` and `tests/test_undo_gesture.py`: the Undo messages on both sides.
 
 Bench: cue Fill from the bridge with the Rhythm clock running. The FM-1 shows the amber band until the bar line, then **LIVE · Live: Fill** for about a second and a half. On the Kit page, turn Rhythm Start with and without a kit hit held.
