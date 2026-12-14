@@ -45,6 +45,19 @@ python tools/backup_check.py Backups\Rhythm-2026-12-12 "Pocket break"  # one pro
 
 For each project it prints the name, the newest revision and the newest **proven complete** revision (the one a load would open, with every take hash-checked), then each take: **OK** (present, hash matches), **CHANGED** (present, content differs) or **MISSING**. Takes are matched by hash inside that song's own folder, so a like-named take in another song never counts. Rhythm sample slots and sample identities are **UNVERIFIED**: they live in the Rhythm pack, and the archive holds no proof of them; check those by ear on the Rhythm. Exit code 0 means every reference is OK, 2 means the archive is complete but native samples are unverified, 1 means something is missing, changed or unreadable. If it reports a problem, keep the copy as it is and restore from an older backup rather than resaving over it.
 
+## Recover a checked song to a separate folder
+
+When the check shows a proven complete revision but the copy also holds damage (a missing or changed take, or a newer revision that never finished), copy just the good revision out to a **new** folder. Try `--dry-run` first: it prints the review and the plan and writes nothing.
+
+```powershell
+python tools/backup_recover.py Backups\Rhythm-2026-12-12 "Pocket break" Recovered\Pocket-break --dry-run
+python tools/backup_recover.py Backups\Rhythm-2026-12-12 "Pocket break" Recovered\Pocket-break
+```
+
+It always prints the same review as `backup_check.py` first. It refuses when the project has no proven complete revision, when the name matches no project or several, and when the destination already holds files, is inside the backup (or contains it), or its parent folder does not exist. It copies only that revision's `song-N.json` and the takes it uses, checks each by SHA-256 in the backup and again after copying, and confirms the copy loads. The copy is built in a temporary folder next to the destination and renamed into place only when everything checks out, so a failure leaves no destination. It never writes, moves or deletes anything in the backup.
+
+`recovery-manifest.json` in the new folder lists what was recovered and what was left out: CHANGED and MISSING takes, takes of the newer unfinished revision, and native Rhythm sample references. Those stay **UNVERIFIED** and are never copied or invented; they live in the Rhythm pack. The recovered folder is a safe desktop copy, not proof that the bridge-assisted save on the card is complete; check native samples by ear on the Rhythm.
+
 ## Restore a song
 
 1. Copy the dated card backup back onto the microSD card. Back up the current contents first if they matter.
