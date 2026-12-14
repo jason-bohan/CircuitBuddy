@@ -153,10 +153,16 @@ export class JacquardTake {
     for(const p of pitches){const h=this.held.get(p);if(h){h.note.gate=Math.max(1,this.gateTime()-h.start);this.held.delete(p);}}
     this.onChange();
   }
-  control(cc,v){if(this.state!=="record")return;
+  control(cc,v,initial){if(this.state!=="record")return;
     const span=this.hasNotes?this.phrase.bars*96:this.fixedTicks;
     const tick=(Math.round(this.position/6)*6)%span;
-    if(!this.touchedCC.has(cc))this.touchedCC.set(cc,new Set());
+    if(!this.touchedCC.has(cc)){
+      this.touchedCC.set(cc,new Set());
+      if(initial!==undefined && tick!==0 && !Object.values(this.phrase.automation).some(bucket=>cc in bucket)){
+        (this.phrase.automation[0]??={})[cc]=initial;
+        this.touchedCC.get(cc).add(0);
+      }
+    }
     this.touchedCC.get(cc).add(tick);
     (this.phrase.automation[tick]??={})[cc]=v;this.onChange();}
   finish(){

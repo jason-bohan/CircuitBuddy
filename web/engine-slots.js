@@ -144,6 +144,16 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     if(type===formant)hosted?.note(pitch,vel);
     else fm.send([(vel?144:128)+voiceChannel(type,index),pitch,vel]);
   }
+  // The Organ uses the Rhythm Start controller (22) for Rotor. Keep its
+  // current playback value separate from the last patch saved by the player.
+  function editOrgan(slot,stops,speed){
+    if(slot.rotor!==speed){
+      slot.take.control(22,speed,slot.rotor);
+      slot.rotor=slot.patch[1]=speed;
+    }
+    slot.patch[0]=stops;
+    save();
+  }
   function make(index,type,phrase,patch,clip,refs,drumKit){
     const samples=type===drum?(refs?.slice()??(index!==0?kit.sampleRefs?.():undefined)):undefined;
     const take=new JacquardTake(()=>{},(m,note)=>{
@@ -158,6 +168,11 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       }
       else if(command===174 && type===synth)fm.send([160+index,pitch,velocity]);
       else if(command===190 && type===synth)fm.send([...header,82,index,pitch,velocity,247]);
+      else if(command===190 && type===organ && pitch===22){
+        const lane=slots[index];
+        lane.rotor=velocity;
+        fm.send([...header,98,index,lane.patch[0],velocity,247]);
+      }
       else if(type!==drum && (command===158||command===142))playNote(type,index,pitch,command===158?velocity:0);
     },lengthMode);
     if(phrase)take.phrase=structuredClone(phrase);
@@ -175,7 +190,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     if(type===organ){
       const settings=validOrganPatch(patch)?patch.slice():[1,0];
       fm.send([...header,98,index,...settings,247]);
-      return {type,take,patch:settings};
+      return {type,take,patch:settings,rotor:settings[1]};
     }
     if(type===fmSynth){
       const settings=validFMPatch(patch)?patch.slice():[1,64,0,48];
@@ -427,7 +442,8 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       const patch=Array.from(d.slice(6,10));if(validBassPatch(patch)){s.patch=patch;save();}return true;
     }
     if(d.length===9 && header.every((b,i)=>b===d[i]) && d[4]===97 && d[5]===selected && d[8]===247 && s?.type===organ){
-      const patch=Array.from(d.slice(6,8));if(validOrganPatch(patch)){s.patch=patch;save();}return true;
+      if(validOrganPatch(Array.from(d.slice(6,8))))editOrgan(s,d[6],d[7]);
+      return true;
     }
     if(d[0]===240 && d.length===11 && header.every((b,i)=>b===d[i]) && d[4]===84 && d[5]===selected && s?.type===fmSynth){
       const patch=Array.from(d.slice(6,10));if(validFMPatch(patch)){s.patch=patch;save();}return true;
@@ -486,10 +502,10 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       return true;
     }
     if((relativeStart || absoluteStart) && slots[selected]?.type===organ){
-      const patch=slots[selected].patch;
-      const speed=relativeStart?Math.max(0,Math.min(127,patch[1]+d[2]-64)):d[2];
-      if(patch[1]!==speed){
-        patch[1]=speed;fm.send([...header,98,selected,...patch,247]);save();
+      const lane=slots[selected];
+      const speed=relativeStart?Math.max(0,Math.min(127,lane.rotor+d[2]-64)):d[2];
+      if(lane.rotor!==speed){
+        editOrgan(lane,lane.patch[0],speed);fm.send([...header,98,selected,...lane.patch,247]);
       }
       return true;
     }
