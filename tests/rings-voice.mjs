@@ -108,3 +108,23 @@ test("failed fetch or decode identifies the sample and permits a clean retry", a
   assert.equal(ctx.sources[0].buffer, 66);
   keys.panic();
 });
+
+test("a sequenced gate damps only its own string while a live pluck rings", async t => {
+  t.mock.method(globalThis, "fetch", sample);
+  const ctx = context(), keys = await loadRings(ctx, node());
+  keys.noteOn("short", 62);
+  keys.noteOn("long", 65);
+  keys.noteOn("live", 69);
+  ctx.currentTime += 0.15;
+  keys.endGate("short");
+  keys.noteOff("live");
+  const [short, long, live] = ctx.sources;
+  assert.deepEqual(short.to.gain.ramp, [0, short.stopped]);
+  assert(short.stopped > ctx.currentTime && short.stopped < ctx.currentTime + 0.01);
+  assert.equal(long.stopped, undefined);
+  assert.equal(live.stopped, undefined);
+  ctx.currentTime += 0.3;
+  keys.endGate("long");
+  assert(long.stopped > short.stopped + 0.29);
+  assert.equal(live.stopped, undefined);
+});

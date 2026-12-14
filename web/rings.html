@@ -23,7 +23,12 @@
   </section>
   <section class="beat" aria-labelledby="roll-title">
     <header><div><p>Rings · 16 steps</p><h2 id="roll-title">Piano roll</h2></div><button id="undo" disabled>Undo pass</button></header>
-    <div class="roll-scroll"><svg id="roll" role="img" aria-label="Recorded Rings notes and gates"></svg></div>
+    <div class="roll-scroll"><svg id="roll" role="group" aria-label="Recorded Rings notes and gates"></svg></div>
+    <div class="roll-edit">
+      <output id="editSelection" aria-live="polite">Select a note to edit its chord or gate.</output>
+      <div role="group" aria-label="Move selected chord"><span>Chord</span><button id="chordLeft" aria-label="Move chord one step earlier">← Earlier</button><button id="chordRight" aria-label="Move chord one step later">Later →</button></div>
+      <div role="group" aria-label="Selected note length"><span>Note gate</span><button id="gateShorter" aria-label="Shorten selected note by one step">−</button><button id="gateLonger" aria-label="Lengthen selected note by one step">+</button></div>
+    </div>
     <div class="transport"><button id="saveProject">Save project</button><button id="loadProject">Reload project</button><output id="projectMessage" role="status"></output></div>
   </section>
 </main>
