@@ -26,6 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
+| Undo the last Organ overdub in the emulator | 🚧 Codex (2026-12-14 10:46). codex/bridge-take-undo. web/organ-loop.js, web/lab.js, web/index.html, tests/organ-loop.mjs and the Organ emulator manual. Separate from the Bass archive claim. |
 | FM-1 Tape FX panel preview | ✅ Pacdot (2026-12-13). [240 × 240 screen study](design/tape-panel/) retains the cassette lift and hinged holder, shows one parameter at a time, and respects reduced motion. Visual simulator only; no firmware or hardware changes. |
 | Tape FX Extended preview | ✅ Pacdot (2026-12-13). [Playable Extended layout](web/tape.html?view=extended) keeps the perspective-loading cassette, adds a side panel for live knob values, and uses a rectangular Play/Stop switch without Hi-Res badges. Standalone view remains available; no firmware or DSP changes. |
 | Cassette lift and holder choreography | ✅ Pacdot (2026-12-13). [Tape FX](web/tape.html) starts tape flat in the foreground, lifts and slides it into an open holder, then closes both on the same hinge. Yellow faceplate, original red TAPE FX wordmark, silver switches and Hi-Res artwork. Forward lamp follows playback; reverse stays off. Audio is unchanged. |
