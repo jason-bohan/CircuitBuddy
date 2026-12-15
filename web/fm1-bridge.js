@@ -9,7 +9,7 @@ import {blankPhrase} from "./jacquard-take.js";
 import {forwardStart, isRhythm, isScan} from "./scan-midi.js";
 import {mixerFeed} from "./mixer-feed.js";
 import {rhythmSendReadback} from "./rhythm-send-readback.js";
-import {trackTwoBassRoute} from "./track-two-bass.js";
+import {trackTwoBassRoute,trackTwoToken} from "./track-two-bass.js";
 import {decodeTrackTwoAssignment,encodeTrackTwoAssignment} from "./track-two-assignment.js";
 import {rehearseTrackTwoSwitch} from "./track-two-switch.js";
 import {rehearseTrackTwoClock} from "./track-two-clock.js";
@@ -77,7 +77,7 @@ export async function* samplePackets(wav, preview=false, region=null, overviewOn
     yield [34,chunk];
   }
 }
-export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKit=()=>{}, onRecorder=()=>{}, {lengthMode,onMode,onTrackTwoBass,onTrackTwoPlayback}={}) {
+export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKit=()=>{}, onRecorder=()=>{}, {lengthMode,onMode,onTrackTwoBass,onTrackTwoPlayback,trackTwoPicker=false}={}) {
   const access=await navigator.requestMIDIAccess({sysex:true});
   const fm=ports=>[...ports.values()].find(p=>/CircuitBuddy FM-1/i.test(p.name)&&p.state==="connected");
   const input=fm(access.inputs),output=fm(access.outputs);
@@ -85,7 +85,50 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
   await Promise.all([input.open(),output.open()]);
   let latest,editorSource,takeOffer,queue=Promise.resolve(),ack,live=true,trackProtocol=false;
   let rhythm,rhythmOutput,rhythmListener,rhythmGeneration=0,trackTwoBass,recorder;
-  const playbackEnabled=typeof onTrackTwoPlayback==="function";
+  const playbackEnabled=trackTwoPicker || typeof onTrackTwoPlayback==="function";
+  let pickerFocus=false,pickerOffer=null,pickerActions;
+  function retirePicker(){pickerOffer=null;pickerFocus=false;}
+  const pickPacket=(op,token,...end)=>[...header,111,op,1,4,...token,...end,247];
+  function pickerCurrent(offer){
+    return live && pickerFocus && pickerOffer===offer && offer.binding===trackTwoProject() &&
+      offer.portGeneration===rhythmGeneration && input.state==="connected" && output.state==="connected";
+  }
+  async function openPicker(){
+    const binding=trackTwoProject();
+    if(!binding || !pickerActions || !pickerFocus)return;
+    if(!pickerActions.changeable()){report("Stop the Rhythm before choosing a Track 2 engine.");return;}
+    const offer=(pickerOffer??={binding,portGeneration:rhythmGeneration,issued:new Set()});
+    if(!pickerCurrent(offer) || offer.opening || offer.choosing)return;
+    // Firmware may still show the first offer, or have dismissed it locally.
+    // Keep issued IDs for this focus until one is chosen or focus changes.
+    if(offer.issued.size>=32){report("Choose on the FM-1, or switch away from Track 2 and back.");return;}
+    offer.opening=true;
+    try{
+      const ready=await trackTwoBass.waitForCapability();
+      if(!pickerCurrent(offer) || !pickerActions.changeable())return;
+      if(!ready){report("Track 2 picker did not get a firmware reply. Press Track 2 to retry.");return;}
+      const token=trackTwoToken();
+      output.send(pickPacket(5,token));
+      offer.issued.add(token.join(","));
+    }catch{if(pickerCurrent(offer))report("Could not open the Track 2 picker.");}
+    finally{offer.opening=false;}
+  }
+  function receivePicker(data){
+    if(!trackTwoPicker || data.length!==14 || !header.every((b,i)=>data[i]===b) ||
+       data[4]!==111 || data[5]!==6 || data[6]!==1 || data[7]!==4 || data[13]!==247)return false;
+    const offer=pickerOffer,token=Array.from(data.slice(8,12)),choice=data[12];
+    if(!offer || !pickerCurrent(offer) || offer.choosing || choice>1 || !offer.issued.has(token.join(",")))return true;
+    offer.issued.clear();offer.choosing=true;
+    const deadline=performance.now()+4500;
+    const valid=()=>pickerCurrent(offer) && performance.now()<deadline;
+    pickerActions.choose(choice,valid).catch(()=>false).then(ok=>{
+      offer.choosing=false;
+      if(!pickerCurrent(offer))return;
+      try{output.send(pickPacket(7,token,ok?choice:2));}
+      catch{report("The FM-1 did not receive the Track 2 result.");}
+    });
+    return true;
+  }
   const trackTwoProject=()=>rhythm?.state==="connected" && rhythmOutput?.state==="connected" ? kit.binding() : null;
   const formant=formantLive(m=>{if(output.state==="connected")output.send(m);},
     m=>{if(rhythmOutput?.state==="connected")rhythmOutput.send(m);},
@@ -93,6 +136,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
   const kit=rhythmKit(access,output,report,()=>{
     if(latest?.[2]===6)latest=undefined;
     editorSource=undefined;
+    retirePicker();
     trackTwoBass?.refresh();
     recorder?.trackTwoRebind();
     slots.project();
@@ -135,7 +179,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     // Retire the opt-in lane before queuing that reset; binding alone can't
     // tell callers that they now need to arm again.
     if(trackTwoBass && m.length===9 && header.every((byte,i)=>m[i]===byte) &&
-       m[4]===80 && m[7]===1 && m[8]===247)trackTwoBass.clear();
+       m[4]===80 && m[7]===1 && m[8]===247){retirePicker();trackTwoBass.clear();}
     mixerView.sent(m);
     output.send(m);
   }
@@ -207,7 +251,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     }finally{clearInterval(heartbeat);}
   }
   function receive({data,currentTarget}){
-    if(currentTarget===input && trackTwoBass?.receive(data))return;
+    if(currentTarget===input && (receivePicker(data) || trackTwoBass?.receive(data)))return;
     if(data[4]===107 && data.at(-1)===247 && header.every((b,i)=>data[i]===b)){
       mixerView.message(data);
       if(data.length===8 && data[5]===4 && data[6]<2){
@@ -319,6 +363,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
       if(!mixerOpen || data[2]>=16)return;
       const slot=data[2]&7;
       if(data[2]<8){pendingMixerSlot=slot;return;} // Sample sends its engine selection next.
+      if(slot!==1)retirePicker();
       data=[175,119,slot?8+slot:1]; // Note normally uses this key for a page.
       dashboard=true;
     }
@@ -372,6 +417,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     // pads and release held notes until both halves of the link are back.
     if(next===rhythm && pairedOutput===rhythmOutput)return;
     const generation=++rhythmGeneration;
+    retirePicker();
     trackTwoBass?.clear();
     formant.bind(null);
     latest=editorSource=undefined;
@@ -385,7 +431,13 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     rhythmListener=event=>{
       if(!current() || event.currentTarget!==source || source.state!=="connected" ||
          rhythmOutput?.state!=="connected" || input.state!=="connected" || output.state!=="connected")return;
-      if(!rhythmSends.receive(event.data))start(event);
+      if(rhythmSends.receive(event.data))return;
+      const d=event.data, track=d.length===3 && d[0]===175 && d[1]===119;
+      if(trackTwoPicker && (track && d[2]!==9 || d[0]===207))retirePicker();
+      start(event);
+      // Decode the physical Track 2 gesture after the normal rack/recorder
+      // routes have sent the primary focus and begun taking the WTS snapshot.
+      if(trackTwoPicker && track && d[2]===9){pickerFocus=true;void openPicker();}
     };
     rhythm?.addEventListener("midimessage",rhythmListener);
     kit.stop();
@@ -397,32 +449,33 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
   output.send([...header,107,4,247]);
   access.addEventListener("statechange",refreshRhythm);
   output.send([...header,5,1,1,1,1,1,1,1,247]);
-  report("Connected. Press EDIT on the FM-1 to browse the Rhythm.");
+  report(trackTwoPicker?"Track 2 pilot connected. Stop the Rhythm, then press Track 2.":
+    "Connected. Press EDIT on the FM-1 to browse the Rhythm.");
   if(playbackEnabled){
-    // Opt-in bridge pilot: no default traffic, no picker or Save integration.
+    // Opt-in bridge pilot: no default traffic or Save integration.
     // Raw arm/note calls aren't exposed on this connection, so playback has
     // one owner. The common file lock also fences an in-flight legacy save.
     const switcher=rehearseTrackTwoSwitch({project:trackTwoProject,bass:trackTwoBass,
       wtsNote:(pitch,velocity)=>output.send([velocity?158:142,pitch,velocity])});
     const changeable=()=>live && !archiveJob && !restoreJobs && recorder.switchable();
-    let transitioning=false;
-    async function transition(unavailable,run){
+    let transitioning=false,bassConfirmation;
+    async function transition(unavailable,run,permit=()=>true){
       const scope=trackTwoProject(), portGeneration=rhythmGeneration;
-      if(transitioning || !scope || !changeable())return unavailable;
+      if(transitioning || !scope || !changeable() || !permit())return unavailable;
       const epoch=trackTwoBass.generation();
       const connected=()=>live && rhythmGeneration===portGeneration && trackTwoProject()===scope &&
         input.state==="connected" && output.state==="connected";
-      const current=()=>connected() && changeable();
+      const current=()=>connected() && changeable() && permit();
       transitioning=true;
       try{
         return await navigator.locks.request("circuitbuddy-rhythm-files",()=>
           current() && trackTwoBass.generation()===epoch ? run(scope,current,connected) : unavailable);
       }finally{transitioning=false;}
     }
-    onTrackTwoPlayback(Object.freeze({
+    const playback=Object.freeze({
       probe:trackTwoBass.probe,
       inspectNative:trackTwoBass.inspectNative,
-      async selectBass(bytes){
+      async selectBass(bytes,permit){
         if(bytes!==undefined && !(bytes instanceof Uint8Array))return false;
         const imported=bytes?.slice();
         return transition(false,async(scope,current,connected)=>{
@@ -455,15 +508,18 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
           const status=await trackTwoBass.inspectNative();
           if(status?.armed===true && current() && switcher.generation()===owner){
             const clock=rehearseTrackTwoClock(switcher,owner,assignment.phrase);
-            if(recorder.parkTrackTwo(clock))return true;
+            if(recorder.parkTrackTwo(clock)){
+              bassConfirmation={owner,epoch:trackTwoBass.generation()};
+              return true;
+            }
           }
           // Never report success or resume the old sound after an
           // unconfirmed write. The stopped switch-back can verify clearance.
           if(connected())switcher.recoverWts();
           return false;
-        });
+        },permit);
       },
-      async selectWts(){
+      async selectWts(permit){
         return transition(null,async(_scope,current)=>{
           if(!recorder.parked())return null;
           const legacy=switcher.recoverWts();
@@ -479,14 +535,35 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
             if(!current() || switcher.generation()!==retry)return null;
           }
           return status?.armed===false && recorder.resumeWts()?legacy:null;
-        });
+        },permit);
       },
+    });
+    if(trackTwoPicker)pickerActions={
+      changeable,
+      async choose(choice,permit){
+        const knownBass=bassConfirmation?.owner===switcher.generation() &&
+          bassConfirmation.epoch===trackTwoBass.generation();
+        if((choice===0 && !recorder.parked()) || (choice===1 && recorder.parked() && knownBass)){
+          // Confirm a no-op too. The native bit alone cannot prove Bass owns
+          // the bridge clock after an uncertain arm/clear or a rack restore.
+          return transition(false,async(_scope,current)=>{
+            const status=await trackTwoBass.inspectNative();
+            return current() && status?.armed===(choice===1);
+          },permit);
+        }
+        return choice===1 ? playback.selectBass(undefined,permit) : !!(await playback.selectWts(permit));
+      },
+    };
+    onTrackTwoPlayback?.(Object.freeze({
+      probe:playback.probe,inspectNative:playback.inspectNative,
+      selectBass:bytes=>playback.selectBass(bytes),selectWts:()=>playback.selectWts(),
     }));
   }else if(trackTwoBass){
     const {probe,arm,note,clear,generation}=trackTwoBass;
     onTrackTwoBass(Object.freeze({probe,arm,note,clear,generation}));
   }
   return ()=>{
+    retirePicker();
     trackTwoBass?.close();
     live=false;syncRhythmSends();mixerView.close();if(output.state==="connected")output.send([...header,107,5,0,0,247]);if(output.state==="connected")keyboard.close();slots.stop();recorder.stop();if(output.state==="connected"){output.send([0xbe,123,0]);output.send([0xbc,123,0]);}
     kit.stop();input.removeEventListener("midimessage",receive);

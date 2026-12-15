@@ -7,15 +7,22 @@ const timeout = 750;
 // Correlation only, not authentication. Do not reuse an ID across bridge
 // connections in a page, or normally across a reload.
 let statusSerial;
-function statusToken() {
+export function trackTwoToken() {
     statusSerial ??= globalThis.crypto.getRandomValues(new Uint32Array(1))[0];
-    statusSerial = (statusSerial + 1) & 0x0fffffff;
+    statusSerial = ((statusSerial + 1) & 0x0fffffff) || 1;
     return [0,7,14,21].map(shift => (statusSerial >>> shift) & 127);
 }
 const value = (x, lo, hi) => Number.isInteger(x) && x >= lo && x <= hi;
 
 export function trackTwoBassRoute({ send, online, canClear = online, project, clock = () => performance.now() }) {
-    let phase = "idle", deadline = 0, armed = null, epoch = Symbol(), check = null;
+    let phase = "idle", deadline = 0, armed = null, epoch = Symbol(), check = null, probeWait = null;
+    function settleProbe(value) {
+        if (!probeWait) return;
+        const {timer, resolve} = probeWait;
+        probeWait = null;
+        clearTimeout(timer);
+        resolve(value);
+    }
     function settleStatus(result) {
         if (!check) return;
         const { timer, resolve } = check;
@@ -35,6 +42,7 @@ export function trackTwoBassRoute({ send, online, canClear = online, project, cl
     function close() {
         if (phase === "closed") return;
         phase = "closed";
+        settleProbe(false);
         retire();
     }
     function refresh() {
@@ -49,20 +57,37 @@ export function trackTwoBassRoute({ send, online, canClear = online, project, cl
         try { send(message); return true; }
         catch { close(); return false; }
     }
+    function probe() {
+        refresh();
+        if (phase !== "idle") return false;
+        phase = "pending";
+        deadline = clock() + timeout;
+        return sendRoute(packet(0));
+    }
     return {
-        probe() {
+        probe,
+        waitForCapability() {
             refresh();
-            if (phase !== "idle") return false;
-            phase = "pending";
-            deadline = clock() + timeout;
-            return sendRoute(packet(0));
+            if (phase === "ready" || phase === "closed") return Promise.resolve(phase === "ready");
+            // The picker can retry a timed-out v1 read. Manual probe() stays one-shot.
+            if (phase === "pending" && clock() >= deadline) {
+                settleProbe(false);
+                phase = "idle";
+            }
+            if (probeWait) return probeWait.promise;
+            let resolve;
+            const promise = new Promise(done => { resolve = done; });
+            const timer = setTimeout(() => settleProbe(false), phase === "idle" ? timeout : deadline-clock());
+            probeWait = {promise,resolve,timer};
+            if (phase === "idle" && !probe()) settleProbe(false);
+            return promise;
         },
         inspectNative() {
             refresh();
             const binding = project();
             if (phase === "closed" || !binding) return Promise.resolve(null);
             if (check) return check.promise;
-            const tag = statusToken();
+            const tag = trackTwoToken();
             let resolve;
             const promise = new Promise(done => { resolve = done; });
             const expected = [...header,4,2,1,4,...tag];
@@ -82,6 +107,7 @@ export function trackTwoBassRoute({ send, online, canClear = online, project, cl
             if (phase !== "pending" || clock() > deadline ||
                 data?.length !== supported.length || !supported.every((byte, i) => data[i] === byte)) return false;
             phase = "ready";
+            settleProbe(true);
             return true;
         },
         ready() {
