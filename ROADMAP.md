@@ -26,6 +26,10 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
+| Cue Buddy Backbeat sections from the emulator Rhythm pads | 🚧 Codex (2026-12-15 11:30). Main lab integration and rehearsal: web/lab.js, web/index.html, ROADMAP.md. |
+| Schedule the audible emulator Fill on the shared bar clock | 🚧 Codex / voice (2026-12-15 11:30). web/lab-section-cue.js, tests/lab-section-cue.mjs. |
+| Rhythm section pad feedback and mouse access | 🚧 Codex / ios_timing (2026-12-15 11:30). web/lab-cue-pads.js, web/lab-cue-pads.css. |
+| Rehearse the Fill from the on-screen Rhythm panel | 🚧 Codex / rings_rehearsal (2026-12-15 11:30). tests/test_lab_fill_cue.py. |
 | Read attacks and wrapped gates on the emulator roll | ✅ Codex (2026-12-15). [Chromium rehearsal](tests/test_roll_attacks.py) distinguishes repeated attacks from a held note across step 1 in both roll sizes and edits its gate from the wrapped tail. |
 | Undo the last Rings recording in the main lab | ✅ Codex / rings_rehearsal (2026-12-15). [Rings rehearsal](tests/test_lab_rings_roll.py) undoes a stopped pass, including the first take on an empty lane, and verifies save and reload alongside Organ and drums. |
 | Reuse Kit pad waveforms during live hits | ✅ Codex / ios_timing (2026-12-15). [Browser redraw replay](tests/second-screen-redraw.mjs) reuses each pad contour across hits, releases and selection, rebuilding only changed peaks. Pixel comparisons passed at two scales. |
