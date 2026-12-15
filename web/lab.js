@@ -40,6 +40,22 @@ if(cardMode){
  $("status").textContent="Buddy Backbeat · Simulated card";
 }
 let steps=Array.from({length:8*stride},(_,i)=>({on:seed[Math.floor(i/stride)]?.includes(i%stride)??false,velocity:96,repeats:1}));
+let editingFill=false,fillEdits=Array(8*16).fill(null);
+function fillStep(lane,tick,verse){
+ const column=tick%16,override=fillEdits[lane*16+column];
+ if(override)return override;
+ const velocity=lane===1&&!verse.on?fillSnareVelocity(column):0;
+ return velocity?{on:true,velocity,repeats:1}:verse;
+}
+function editorStep(n){
+ if(!editingFill)return steps[n];
+ const lane=Math.floor(n/stride),col=n%stride;
+ return fillStep(lane,col,steps[lane*stride+col%patternLength]);
+}
+function writeEditorStep(n,step){
+ if(editingFill)fillEdits[Math.floor(n/stride)*16+n%stride]=step;
+ else steps[n]=step;
+}
 const mixer=$("panelMixer"),laneMix=Array.from({length:8},()=>({volume:100,pan:0,delay:0,reverb:0}));
 let sendFamily="delay";
 let tracks=names.map((_,i)=>({macro:[...defaults],mute:false,color:colours[i],sound:i}));
@@ -375,7 +391,7 @@ async function enable(){
  route();
 }
 function sendState(force=false){
-  const track=Math.floor(selected/stride),s=steps[selected],m=tracks[track].macro,start=m[1]/128,end=start+(1-start)*(m[2]+1)/128;
+  const track=Math.floor(selected/stride),s=editorStep(selected),m=tracks[track].macro,start=m[1]/128,end=start+(1-start)*(m[2]+1)/128;
   if(rig.drums&&lastWaveTrack!==tracks[track].sound){
     const data=rig.drums[tracks[track].sound].getChannelData(0);peaks=[];
     for(let col=0;col<100;col++){let lo=1,hi=-1;for(let i=Math.floor(col*data.length/100);i<Math.floor((col+1)*data.length/100);i++){lo=Math.min(lo,data[i]);hi=Math.max(hi,data[i]);}peaks.push([lo,hi]);}lastWaveTrack=tracks[track].sound;
@@ -447,7 +463,7 @@ function render(){
    "Play starts the drums. Hold a chord or play the keys to hear Organ.");
  updateOrganPanel();
  $("drumChoice").hidden=editPage!=="sample";$("drumSound").value=tracks[tr].sound;
- const s=steps[selected];$("track").textContent=midi?"TRACK "+((Math.floor(selected/stride))+1)+" / "+names[tracks[Math.floor(selected/stride)].sound].toUpperCase():"USB MIDI disconnected";
+ const s=editorStep(selected);$("track").textContent=midi?"TRACK "+((Math.floor(selected/stride))+1)+" / "+names[tracks[Math.floor(selected/stride)].sound].toUpperCase():"USB MIDI disconnected";
  $("step").textContent=midi?"STEP "+String(selected%stride+1).padStart(2,"0"):"Offline";
  for(const [field,out] of [["velocity","vel"],["repeats","rep"]]){$(field).disabled=!midi;$(field).value=s[field];$(out).value=s[field];}
  const choosingEngine=$("shiftKey").getAttribute("aria-pressed")==="true";
@@ -462,12 +478,13 @@ function render(){
 
 
  pad.forEach((p,i)=>{const n=index(i),r=Math.floor(n/stride);
-   p.style.setProperty("--ink",tracks[r].color);p.classList.toggle("on",steps[n].on);
-   p.classList.toggle("head",cursor===n%stride);p.setAttribute("aria-pressed",steps[n].on);
+   const cell=editorStep(n);
+   p.style.setProperty("--ink",tracks[r].color);p.classList.toggle("on",cell.on);
+   p.classList.toggle("head",(editingFill?(sections.live==="Fill"?ringsCursor:-1):cursor)===n%stride);p.setAttribute("aria-pressed",cell.on);
    const copying=duplicateSource?.index===n;
    p.style.outline=copying?"2px solid #8ce5a6":n===selected&&midi?"2px dashed #c5e4da":"";
    p.style.outlineOffset=copying||(n===selected&&midi)?"2px":"";
-   p.title=names[tracks[r].sound]+" step "+(n%stride+1)+(copying?" · Copy source":"");p.setAttribute("aria-label",p.title);});
+   p.title=(editingFill?"Fill · ":"")+names[tracks[r].sound]+" step "+(n%stride+1)+(copying?" · Copy source":"");p.setAttribute("aria-label",p.title);});
  $("first").setAttribute("aria-pressed",tr>=4);$("second").setAttribute("aria-pressed",tr<4);$("soundColor").value=tracks[tr].color;
  const cueOverlay=cuePads?.active();
  cuePads?.paint(pad,sections.live,sections.pending,cursor>=0&&cursor%4<2,clock!==null);
@@ -485,41 +502,47 @@ function render(){
 }
 function cancelAll(){for(const i of [...gesture.keys()])release(i,true);}
 function selectTrack(i){cancelStepModifiers();cancelAll();tr=i;selected=tr*stride+page*8+selected%8;render();}
-function setPage(p){cancelStepModifiers();cancelAll();page=p;selected=tr*stride+page*8+selected%8;render();}
+function setPage(p){cancelStepModifiers();cancelAll();page=editingFill?p%2:p;selected=tr*stride+page*8+selected%8;render();}
 function press(i){
  if(cuePads?.consume(i))return;
  if(gesture.has(i)||view!=="Steps")return;
  const n=index(i),track=Math.floor(n/stride);
  if(!mixer.open&&(duplicateHeld||duplicateArmed)){
    if(duplicateBlocked||cardBusy)return;
-   const step=steps[n];
+   const step=editorStep(n);
    if(!duplicateSource){
      if(step.on){duplicateSource={index:n,track,step:{...step}};render();}
    }else if(track===duplicateSource.track&&n!==duplicateSource.index){
      const source=duplicateSource.step;
      if(!step.on||step.velocity!==source.velocity||step.repeats!==source.repeats){
-       steps[n]={...source};dirty();render();
+       writeEditorStep(n,{...source});dirty();render();
      }
    }
    return;
  }
  if(!mixer.open&&(clearHeld||clearNext)){
    clearNext=false;paintClear();
-   const step=steps[n];
+   const step=editorStep(n);
    if(step.on||step.velocity!==96||step.repeats!==1){
-     steps[n]={on:false,velocity:96,repeats:1};dirty();
+     writeEditorStep(n,{on:false,velocity:96,repeats:1});dirty();
    }
    render();return;
  }
  tr=track;if(midi){selected=n;editPage="sample";}
- enable().then(()=>{rig.drum(tracks[track].sound,steps[n].velocity,rig.ctx.currentTime,tracks[track].macro,track);render();}).catch(()=>msg("Audio unavailable"));
+ const velocity=editorStep(n).velocity;
+ enable().then(()=>{rig.drum(tracks[track].sound,velocity,rig.ctx.currentTime,tracks[track].macro,track);render();}).catch(()=>msg("Audio unavailable"));
  const g={n,held:false,since:performance.now()};gesture.set(i,g);
  g.timer=setTimeout(()=>{g.held=true;tr=Math.floor(n/stride);if(midi){selected=n;editPage="step";}render();},350);pad[i].classList.add("held");
 }
 function release(i,cancel=false){
  const g=gesture.get(i);if(!g)return;gesture.delete(i);clearTimeout(g.timer);pad[i].classList.remove("held");
  if(!cancel){if(g.held||performance.now()-g.since>=350){tr=Math.floor(g.n/stride);if(midi)selected=g.n;}
- else{steps[g.n].on=!steps[g.n].on;if(steps[g.n].on)patternLength=Math.max(patternLength,8*(1+Math.floor((g.n%stride)/8)));dirty();}}render();
+ else{
+   const step=editorStep(g.n);
+   writeEditorStep(g.n,{...step,on:!step.on});
+   if(!editingFill&&!step.on)patternLength=Math.max(patternLength,8*(1+Math.floor((g.n%stride)/8)));
+   dirty();
+ }}render();
 }
 function el(tag,container,cls,label){const e=document.createElement(tag);container.append(e);if(cls)e.className=cls;if(label)e.textContent=label;return e;}
 $("bank").setAttribute("aria-label","Track selectors");
@@ -528,6 +551,12 @@ const demoStepPage=el("select",demoPageLabel);
 demoStepPage.setAttribute("aria-label","Demo step page");
 for(let i=0;i<8;i++)demoStepPage.add(new Option((i*8+1)+"–"+(i*8+8),i));
 demoStepPage.onchange=()=>setPage(Number(demoStepPage.value));
+$("editSection").onchange=()=>{
+ cuePads?.cancel();cancelAll();cancelStepModifiers();closeMixer();leaveRhythmEffectView();
+ editingFill=$("editSection").value==="Fill";
+ for(const option of demoStepPage.options)option.disabled=editingFill&&Number(option.value)>1;
+ setPage(page);
+};
 function pressTrack(i,event){
  if(trackPress)return;
  cancelStepModifiers();
@@ -877,29 +906,36 @@ for(const label of document.querySelectorAll(".global-knob")){
 $("first").onclick=()=>selectTrack(4+tr%4);$("second").onclick=()=>selectTrack(tr%4);
 $("soundColor").oninput=e=>{tracks[tr].color=e.target.value;dirty();render();};
 $("mute").onclick=()=>{tracks[tr].mute=!tracks[tr].mute;dirty();render();};
-for(const [field,hi] of [["velocity",127],["repeats",4]])$(field).oninput=()=>{if(midi){steps[selected][field]=clamp(Number($(field).value),1,hi);dirty();render();}};
+for(const [field,hi] of [["velocity",127],["repeats",4]])$(field).oninput=()=>{if(midi){writeEditorStep(selected,{...editorStep(selected),[field]:clamp(Number($(field).value),1,hi)});dirty();render();}};
 const bpm=()=>clamp(Math.round(Number($("tempo").value)||112),40,240);
 $("tempo").onchange=()=>{$("tempo").value=bpm();route();dirty();};$("master").oninput=$("filter").oninput=route;
 function schedule(){
  while(nextTime<rig.ctx.currentTime+.08){
   const at=Math.max(nextTime,rig.ctx.currentTime),col=nextCol,beat=15/bpm();
-  tracks.forEach((t,i)=>{const s=steps[i*stride+col];if(!t.mute&&s.on)for(let r=0;r<s.repeats;r++)rig.drum(t.sound,s.velocity,at+r*beat/s.repeats,t.macro,i);});
-  if(sections?.live==="Fill"){
-   const snare=tracks[1],velocity=fillSnareVelocity(nextTick);
-   if(velocity&&!snare.mute&&!steps[stride+col].on)rig.drum(snare.sound,velocity,at,snare.macro,1);
+  const absoluteStep=nextTick,nearBar=(absoluteStep%16)*beat<.08;
+  const boundaryLanes=[];
+  function playLane(i){
+   const t=tracks[i],verse=steps[i*stride+col];
+   const hit=sections?.live==="Fill"?fillStep(i,absoluteStep,verse):verse;
+   if(!t.mute&&hit.on)for(let r=0;r<hit.repeats;r++)rig.drum(t.sound,hit.velocity,at+r*beat/hit.repeats,t.macro,i);
   }
+  tracks.forEach((_,i)=>{
+   // An edited hit near a downbeat can still change with a last-moment cue.
+   // Keep common hits and the rest of the bar on the normal audio lookahead.
+   if(sections&&nearBar&&fillEdits[i*16+absoluteStep%16])boundaryLanes.push(i);
+   else playLane(i);
+  });
   const ringsStep=nextTick%16;
   rings.schedule(nextTick,at,rig.ctx);
   const events=organLoop.events(nextTick++);
   if(events.length)rig.organ?.schedule(at,events);
   const rotor=events.find(event=>event.type==="rotor");
   stepTime=beat;
-  const absoluteStep=nextTick-1,organStep=absoluteStep%organLoop.length;
+  const organStep=absoluteStep%organLoop.length;
   const id=setTimeout(()=>{
    timers.delete(id);
-   // Both sections share the downbeat. Commit at the audible step, so a pad
-   // pressed during Web Audio's scheduling lookahead can still catch this bar.
    sections?.advance(absoluteStep);
+   boundaryLanes.forEach(playLane);
    cursor=col;ringsCursor=ringsStep;organCursor=organStep;
    if(rotor)heardSpeed=rotor.speed;applyOrganNotes(sequencedOrgan,events);render();
   },Math.max(0,(at-rig.ctx.currentTime)*1000));timers.add(id);
@@ -940,7 +976,8 @@ async function togglePlay(){
 }
 $("play").onclick=togglePlay;
 const int=(v,lo,hi)=>Number.isInteger(v)&&v>=lo&&v<=hi;
-const validSteps=(a,n)=>Array.isArray(a)&&a.length===n&&a.every(s=>s&&typeof s.on==="boolean"&&int(s.velocity,1,127)&&int(s.repeats,1,4));
+const validStep=s=>s&&typeof s.on==="boolean"&&int(s.velocity,1,127)&&int(s.repeats,1,4);
+const validSteps=(a,n)=>Array.isArray(a)&&a.length===n&&a.every(validStep);
 async function cardRequest(method,body){
  const res=await fetch("/api/simulator/buddy-backbeat",{method,body,cache:"no-store",signal:AbortSignal.timeout(8000),
    headers:body?{"Content-Type":"application/json"}:{}});
@@ -955,7 +992,7 @@ function setCardBusy(value){
 async function save(){if(cardBusy)return;try{
  const take=OrganLoop.load(organLoop.snapshot());take.held=new Map(organLoop.held);take.finish(recordTick());
  const part=rings.snapshot(recordTick());
- const pattern={version:3,patternLength,bpm:bpm(),steps,tracks,gridEffect:fx,chorus,scan,organ,
+ const pattern={version:3,patternLength,bpm:bpm(),steps,tracks,...(backbeat?{fillEdits}:{}),gridEffect:fx,chorus,scan,organ,
    organLoop:take.snapshot(),...(part?{rings:part}:{}),...(rig.engine==="Rings"?{rollView:"Rings"}:{}),engine:rig.engine==="Rings"?"Organ":rig.engine,arpMode,engineArps:{...engineArps},master:Number($("master").value),filter:Number($("filter").value)};
  if(cardMode){
    setCardBusy(true);msg("Saving Buddy Backbeat…");
@@ -981,6 +1018,7 @@ async function loadProject(initial=false){if(cardBusy)return;cancelStepModifiers
  }
  if(p.version!==3||!int(p.patternLength,8,64)||p.patternLength%8||!validSteps(p.steps,8*stride)||!Array.isArray(p.tracks)||p.tracks.length!==8||!p.tracks.every(t=>t&&typeof t.mute==="boolean"&&/^#[0-9a-f]{6}$/i.test(t.color)&&Array.isArray(t.macro)&&t.macro.length===8&&t.macro.every(v=>int(v,0,127))))throw Error();
  p.tracks.forEach((t,i)=>{if(t.sound===undefined)t.sound=i;if(!int(t.sound,0,7))throw Error();});
+ if(p.fillEdits!==undefined&&!(Array.isArray(p.fillEdits)&&p.fillEdits.length===128&&p.fillEdits.every(s=>s===null||validStep(s))))throw Error("Invalid Fill steps");
  const restoredFX=p.gridEffect??"";
  if(restoredFX!==""&&!menus.effects.items.slice(1).some(([name])=>name===restoredFX))throw Error();
  const restoredChorus=p.chorus===undefined?{...defaultChorus}:p.chorus;
@@ -1003,7 +1041,7 @@ async function loadProject(initial=false){if(cardBusy)return;cancelStepModifiers
    rig.setRhythmMix(lane,{volume:mix.volume,pan:mix.pan});
  });
  if(!initial)stop();
- organLoop=restoredLoop;cancelAll();scan=savedScan;rig.setScan(scan);chorus=restoredChorus;rig.setChorus(chorus);setEffect(restoredFX);steps=p.steps;tracks=p.tracks;patternLength=p.patternLength;$("tempo").value=p.bpm;
+ organLoop=restoredLoop;cancelAll();scan=savedScan;rig.setScan(scan);chorus=restoredChorus;rig.setChorus(chorus);setEffect(restoredFX);steps=p.steps;tracks=p.tracks;patternLength=p.patternLength;fillEdits=p.fillEdits??Array(128).fill(null);$("tempo").value=p.bpm;
  setArp(engineArps[rig.engine]);$("master").value=p.master??75;$("filter").value=p.filter??0;
  if(cardMode)cardRevision=card.revision;
  route();render();msg(cardMode?(card.recovered?"Recovered":"Loaded")+" Buddy Backbeat · revision "+card.revision:"Reloaded from this browser");
@@ -1084,7 +1122,10 @@ window.addEventListener("message",async e=>{
        macro[1]=clamp(macro[1]+m.d,0,Math.min(127,Math.ceil(end*128)-1));
        macro[2]=clamp(Math.round((end-macro[1]/128)/(1-macro[1]/128)*128)-1,0,127);
      }else macro[2]=clamp(macro[2]+m.d,0,127);
-   }else steps[selected][m.field]=clamp(steps[selected][m.field]+m.d,1,m.field==="velocity"?127:4);
+   }else{
+     const step=editorStep(selected);
+     writeEditorStep(selected,{...step,[m.field]:clamp(step[m.field]+m.d,1,m.field==="velocity"?127:4)});
+   }
    dirty();render();}
 });
 window.addEventListener("pagehide",()=>{releaseChord();stop();if(pop&&!pop.closed)pop.close();});

@@ -5,6 +5,23 @@ import unittest
 
 from test_song_simulator import backbeat, call, running
 from test_lab_rings_roll import OBSERVE_ORGAN
+from urllib.error import HTTPError
+
+
+class FillCardTest(unittest.TestCase):
+    def test_older_writers_preserve_the_fill_and_invalid_edits_do_not_publish(self):
+        with tempfile.TemporaryDirectory() as card, running(card) as url:
+            song = backbeat()
+            edits = [None]*128
+            edits[2] = dict(on=True, velocity=104, repeats=1)
+            call(url, dict(song, fillEdits=edits))
+            call(url, song)
+            with self.assertRaises(HTTPError) as error:
+                call(url, dict(song, fillEdits=[{}]*128))
+            self.assertEqual(error.exception.code, 400)
+            saved = call(url)
+            self.assertEqual(saved["revision"], 2)
+            self.assertEqual(saved["pattern"]["fillEdits"], edits)
 
 
 def observe_drums(route):
@@ -39,6 +56,46 @@ AudioRig.prototype.drum = function(sound, velocity, at, macros, lane) {
 
 @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"), "Set CB_BROWSER_RHYTHM_GESTURE_TEST for Playwright")
 class FillCueTest(unittest.TestCase):
+    def test_edit_fill_on_pads_save_and_cue_after_cold_reload(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        song = backbeat()
+        with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:
+            call(url, song)
+            with pw.chromium.launch(executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None,
+                                    channel=os.getenv("CB_BROWSER_CHANNEL") or None,
+                                    args=["--mute-audio"]) as browser:
+                page = browser.new_page()
+                page.route("**/audio.js", observe_drums)
+                page.goto(url + "/?card=sim&pattern=buddy-backbeat")
+                editor, pads = page.locator("#editSection"), page.locator("#grid .pad")
+                expect(page.locator("#status")).to_contain_text("revision 1")
+                editor.select_option("Fill")
+                pads.nth(0).click()  # silence the downbeat only in Fill
+                pads.nth(2).click()  # add kick on step 3 only in Fill
+                page.locator("#panelSave").click()
+                expect(page.locator("#status")).to_contain_text("revision 2")
+                saved = call(url)["pattern"]
+                for field in ("steps", "tracks", "organLoop", "patternLength"):
+                    self.assertEqual(saved[field], song[field])
+                page.reload()
+                expect(page.locator("#status")).to_contain_text("revision 2")
+                expect(pads.nth(0)).to_have_attribute("aria-pressed", "true")
+                expect(pads.nth(2)).to_have_attribute("aria-pressed", "false")
+                editor.select_option("Fill")
+                expect(pads.nth(0)).to_have_attribute("aria-pressed", "false")
+                expect(pads.nth(2)).to_have_attribute("aria-pressed", "true")
+                page.locator("#play").click()
+                page.wait_for_function("hits.length && audioTime() > hits[0].at")
+                page.locator("#cuePadsShortcut").click()
+                pads.nth(1).click()
+                expect(page.locator("#cueStatus")).to_contain_text("Next: Verse (automatic)")
+                page.wait_for_function("audioTime() > hits[0].at + 44*.15", timeout=9000)
+                kick_steps = page.evaluate("""hits.filter(h=>h.lane===0)
+                    .map(h=>Math.round((h.at-hits[0].at)/.15))""")
+                self.assertEqual(kick_steps, [0,8,10, 18,24,26, 32,40,42])
+                page.locator("#play").click()
+
     def test_stock_backbeat_and_held_organ_chord_through_one_bar_fill(self):
         from playwright.sync_api import expect, sync_playwright
 

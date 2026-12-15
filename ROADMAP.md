@@ -26,7 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
-| Edit and save Buddy Backbeat's one-bar Fill on the Rhythm grid | 🚧 Codex (2026-12-15 12:52), `codex/edit-fill-pattern`. web/lab.js, web/index.html, tools/song_simulator.py, tests/test_lab_fill_cue.py. |
+| Edit and save Buddy Backbeat's one-bar Fill on the Rhythm grid | ✅ Codex (2026-12-15). The Pad editor selects Verse or Fill. A [cold browser reload](tests/test_lab_fill_cue.py) verifies a silenced Fill downbeat and an added step-3 kick on the cued bar, with the original kick pattern and Organ part intact. |
 | Original Afterglow sample pack and listening demo | 🚧 Codex / ios_timing (2026-12-15 12:52), same branch. web/afterglow-sounds/, tools/afterglow_pack.py, tests/test_afterglow_pack.py. |
 | Play and shape the Afterglow presets in the emulator | 🚧 Codex / rings_rehearsal (2026-12-15 12:52), same branch. web/afterglow.html, web/afterglow.js, web/afterglow.css, tests/test_afterglow_player.py. |
 | Afterglow pack picker and chromatic Rhythm module | 🚧 Codex / voice (2026-12-15 12:52), same branch. rhythm-companion/afterglow/, tests/test_afterglow_module.py. Hardware checks are bench. |

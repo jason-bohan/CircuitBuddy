@@ -64,10 +64,13 @@ def valid_rings_edit(edit):
                 for h in edit["hits"]))
 
 
+def valid_step(s):
+    return (isinstance(s, dict) and type(s.get("on")) is bool
+            and integer(s.get("velocity"), 1, 127) and integer(s.get("repeats"), 1, 4))
+
+
 def valid_kit(tracks, steps):
-    return (isinstance(steps, list) and len(steps) == 512 and all(
-        type(s["on"]) is bool and integer(s["velocity"], 1, 127) and integer(s["repeats"], 1, 4)
-        for s in steps)
+    return (isinstance(steps, list) and len(steps) == 512 and all(map(valid_step, steps))
         and isinstance(tracks, list) and len(tracks) == 8 and all(
             type(t["mute"]) is bool and re.fullmatch("#[a-fA-F0-9]{6}", t["color"])
             and integer(t["sound"], 0, 7) and isinstance(t["macro"], list) and len(t["macro"]) == 8
@@ -91,6 +94,8 @@ def valid_snapshot(p):
     try:
         return (step_count(p["patternLength"]) and integer(p["bpm"], 40, 240)
             and valid_kit(p["tracks"], p["steps"]) and valid_phrase(p["organLoop"])
+            and ("fillEdits" not in p or (isinstance(p["fillEdits"], list) and len(p["fillEdits"]) == 128
+                 and all(s is None or valid_step(s) for s in p["fillEdits"])))
             and p["engine"] in ("Organ", "WTS") and integer(p["organ"]["stops"], 0, 3)
             and integer(p["organ"]["speed"], 0, 127) and integer(p["scan"], 0, 127)
             and type(p["chorus"]["on"]) is bool and integer(p["chorus"]["mode"], 0, 2)
@@ -181,6 +186,8 @@ class Handler(SimpleHTTPRequestHandler):
                 elif snapshot.get("rings") is None:
                     # Explicit null clears the optional lane in a revision-checked save.
                     snapshot.pop("rings", None)
+                if "fillEdits" not in snapshot and "fillEdits" in current:
+                    snapshot["fillEdits"] = current["fillEdits"]
                 revision = project_store.save(self.server.song_dir, snapshot, IDENTITY)
         except (OSError, project_store.ProjectError) as exc:
             return self.reply(503, dict(error=f"Card save failed: {exc}"))
