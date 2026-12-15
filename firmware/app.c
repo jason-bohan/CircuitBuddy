@@ -215,6 +215,15 @@ static int cb_arp_input(unsigned push,int select);
 static void phone_subscribe_usb(void);
 #include "formant-state.h"
 #include "synth-arp.h"
+static void cb_park_primary_wts(void){
+    synth_arp_park_primary();
+    for(unsigned p=0;p<75;p++){
+        cb_seq_velocity[p]=0;
+        wts_live[0][p]=0;
+        wts_hit_scan[0][p]=0;
+    }
+    wts_next_pitch[0]=0;
+}
 int app_sysex(const uint8_t *p,uint32_t n){
     /* The device SDK assembles computer USB SysEx before it calls the app. */
     if(n==4 && p[0]==125 && p[1]==70 && p[2]==83 && p[3]==2){phone_subscribe_usb();return 1;}
@@ -815,6 +824,8 @@ static void cb_poll_inputs(void){
         unsigned status=(packet>>8)&255,note=(packet>>16)&127,velocity=(packet>>24)&127;
         if(status==0xbc && note==123){synth_arp_release(1);bass_release(2);chord_release(2);fm_release(2);organ_silence(2);continue;}
         if(status>=248){cb_led_realtime(status);bass_clock(status);vz_clock(status);continue;}
+        /* Legacy channel 15 carries the primary WTS stream, not Track 8. */
+        if(track_two_bass_armed && status<240 && (status&15)==14)continue;
         if(((status&15)>=8 && (status&15)<=12) || (status&15)==15){
             if(((status&240)==144 || (status&240)==128) && note>=29 && note<=103){
                 unsigned slot=(status&15)==15?5:(status&15)-8;
@@ -864,6 +875,34 @@ static void cb_poll_inputs(void){
     }
     synth_arp_update();
 }
+static void cb_panel_synth_keys(uint32_t keys){
+    cb_held=keys;
+    track_two_blocked_keys&=keys;
+    static uint8_t key_slot[27],key_kind[27],key_pitch[27];
+    unsigned slot=0,kind=0;
+    switch(cb_sample_mode){
+    case CB_VOICE_SYNTH:slot=wts_focus+1;kind=2;break;
+    case CB_VOICE_CHORD:slot=chord_slot+2;kind=5;break;
+    case CB_VOICE_FM:slot=fm_slot+2;kind=6;break;
+    case CB_VOICE_ORGAN:slot=organ_slot+2;kind=7;break;
+    case CB_VOICE_HOSTED:if(synth_arp_assigned(cb_slot_number,8)){slot=cb_slot_number;kind=8;}break;
+    }
+    const unsigned primary=slot==1 && kind==2;
+    if(primary && track_two_bass_armed){slot=TRACK_TWO_PANEL_SLOT;kind=4;}
+    for(unsigned k=0;k<27;k++){
+        const unsigned mask=1u<<k;
+        unsigned target=(keys&mask) && !(primary && (track_two_blocked_keys&mask))?slot:0,pitch=29+cb_octave*12+k;
+        if(target==key_slot[k] && (!target || (kind==key_kind[k] && (kind!=2 || key_pitch[k]==pitch))))continue;
+        if(key_slot[k]==TRACK_TWO_PANEL_SLOT)
+            bass_note(BASS_TRACK_TWO_SLOT,key_pitch[k],0,TRACK_TWO_PANEL_OWNER);
+        else if(key_slot[k])synth_arp_key(key_slot[k],key_kind[k],key_pitch[k],0,0);
+        const unsigned velocity=cb_velocity[k]?cb_velocity[k]:96;
+        if(target==TRACK_TWO_PANEL_SLOT)bass_note(BASS_TRACK_TWO_SLOT,pitch,velocity,TRACK_TWO_PANEL_OWNER);
+        else if(target)synth_arp_key(target,kind,pitch,velocity,0);
+        key_slot[k]=target;key_kind[k]=kind;key_pitch[k]=pitch;
+        if(kind==6)cb_dirty=1;
+    }
+}
 static void cb_input(void){
     static uint32_t previous;
     uint32_t buttons=plat_buttons(),push=buttons & ~previous; previous=buttons;
@@ -877,24 +916,7 @@ static void cb_input(void){
     }
     touch_poll();uint32_t keys=touch_keys();
     for(unsigned k=0;k<27;k++)if(keys&(1u<<k))cb_velocity[k]=touch_vel(k);
-    cb_held=keys;
-    static uint8_t key_slot[27],key_kind[27],key_pitch[27];
-    unsigned slot=0,kind=0;
-    switch(cb_sample_mode){
-    case CB_VOICE_SYNTH:slot=wts_focus+1;kind=2;break;
-    case CB_VOICE_CHORD:slot=chord_slot+2;kind=5;break;
-    case CB_VOICE_FM:slot=fm_slot+2;kind=6;break;
-    case CB_VOICE_ORGAN:slot=organ_slot+2;kind=7;break;
-    case CB_VOICE_HOSTED:if(synth_arp_assigned(cb_slot_number,8)){slot=cb_slot_number;kind=8;}break;
-    }
-    for(unsigned k=0;k<27;k++){
-        unsigned target=(keys&(1u<<k))?slot:0,pitch=29+cb_octave*12+k;
-        if(target==key_slot[k] && (!target || (kind==key_kind[k] && (kind!=2 || key_pitch[k]==pitch))))continue;
-        if(key_slot[k])synth_arp_key(key_slot[k],key_kind[k],key_pitch[k],0,0);
-        if(target)synth_arp_key(target,kind,pitch,cb_velocity[k]?cb_velocity[k]:96,0);
-        key_slot[k]=target;key_kind[k]=kind;key_pitch[k]=pitch;
-        if(kind==6)cb_dirty=1;
-    }
+    cb_panel_synth_keys(keys);
     static uint8_t sent[27],bass_key_slot[27],bass_key_pitch[27];
     for(unsigned k=0;k<27;k++){
         unsigned now=cb_bass_view(cb_page) && (keys&(1u<<k))?bass_slot+1:0;
@@ -906,6 +928,8 @@ static void cb_input(void){
     }
     for(unsigned k=0;k<27;k++){
         unsigned down=(cb_page==CB_FORMANT || cb_page==CB_ORGAN || cb_page==CB_BASS || cb_page==CB_CHORD || cb_page==CB_FM || cb_page==CB_SYNTH || cb_page==CB_FX || cb_page==CB_ROLL || (cb_page==CB_RESAMPLE && !cb_record)) && (keys&(1u<<k));
+        if(cb_sample_mode==CB_VOICE_SYNTH && wts_focus==0 &&
+           (track_two_bass_armed || (track_two_blocked_keys&(1u<<k))))down=0;
         if(down && !sent[k]){
             if(cb_page==CB_SYNTH || cb_page==CB_FX || cb_page==CB_ROLL)wts_hit_scan[wts_focus][cb_octave*12+k]=0;
             sent[k]=(uint8_t)(29+cb_octave*12+k);

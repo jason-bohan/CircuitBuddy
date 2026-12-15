@@ -80,6 +80,14 @@ static void synth_arp_reset(struct synth_arp_lane *l){
     else if(l->count)synth_arp_dry(l,0);
     memset(l,0,sizeof *l);
 }
+/* Release only the old Track 2 chord. Keep its arp setting for WTS's return. */
+static void synth_arp_park_primary(void){
+    struct synth_arp_lane *l=&synth_arps[0];
+    if(l->mode)synth_arp_gate_off(l);
+    else if(l->count)synth_arp_dry(l,0);
+    memset(l->held,0,sizeof l->held);
+    l->count=0;
+}
 static int synth_arp_set(unsigned slot,unsigned kind,unsigned mode){
     if(mode>3 || !synth_arp_assigned(slot,kind))return 0;
     struct synth_arp_lane *l=synth_arp_lane(slot,kind);
@@ -93,6 +101,7 @@ static int synth_arp_set(unsigned slot,unsigned kind,unsigned mode){
 static void synth_arp_key(unsigned slot,unsigned kind,unsigned pitch,unsigned velocity,unsigned hand){
     struct synth_arp_lane *l=synth_arp_lane(slot,kind);
     if(!l || pitch<29 || pitch>103 || velocity>127 || hand>1)return;
+    if(slot==1 && track_two_bass_armed && velocity)return;
     if(l->kind!=kind){
         if(!velocity)return;
         synth_arp_reset(l);l->kind=kind;l->slot=slot;
