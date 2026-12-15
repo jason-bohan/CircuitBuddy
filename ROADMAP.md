@@ -26,6 +26,10 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
+| Rehearse the module picker from a card backup | 🚧 Codex (2026-12-15 10:26), `codex/offline-rehearsals`: `tools/package_arrhythmia_modules.py`, its existing test and `docs/ARRHYTHMIA_MODULE_BUNDLE.md`. |
+| Rehearse a partial backup recovery | 🚧 Codex / rings_rehearsal (2026-12-15 10:26), `codex/offline-rehearsals`: `tools/backup_recover.py`, `tests/test_backup_recover.py`. |
+| Direct sample read across disconnect and reconnect | 🚧 Codex / voice (2026-12-15 10:26), `codex/offline-rehearsals`: `firmware/direct-rhythm.h`, `tests/test_direct_rhythm.py`. |
+| Section cue when a player loses readiness | 🚧 Codex / ios_timing (2026-12-15 10:26), `codex/offline-rehearsals`: `web/section-cue.js`, `tests/section-cue.mjs`. |
 | Direct waveform during live drum reassignment | ✅ Codex (2026-12-15). The [native USB replay](tests/test_direct_rhythm.py) keeps the kick loading when the snare changes, retries a reassigned kick automatically, and honors a later snare tap. Physical direct USB remains bench. |
 | Offline Arrhythmia module card check | ✅ Codex (2026-12-15). [Read-only card check](docs/ARRHYTHMIA_MODULE_BUNDLE.md#check-a-card-backup-offline) matched all 12 real bundle files in a simulated card, flagged a legacy Buddy Grid on Rain’s pad, and passed six packaging and audit tests. |
 | **Priority 1: Assignable Buddy Track 2 engine** | ✅ Pacdot (2026-12-14), compatibility slice only. [Migration contract](docs/TRACK_TWO_ENGINE.md) and a reconnect regression pin legacy WTS patch, split and ARP behavior without touching Track 8. Feature is still open: give Track 2 its own engine lane and compatible project recall, then enable the selector. WTS remains the default, not a reservation. |
