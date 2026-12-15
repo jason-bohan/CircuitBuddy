@@ -25,7 +25,7 @@ export function decodePhraseWave(wav){
   if(saved.engineSlots!==undefined || saved.rackOnly===true)validateSlots(saved.engineSlots);
   return saved;
 }
-export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()=>{}}){
+export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()=>{},trackTwoPlayback=false}){
   let kitFlags=0,lastPad=0,kitJob=Promise.resolve(),layoutIndex=0,layoutData=[],restoreLayout=false;
   let kitSelected=true,kitMode="overdub";
   const defaultLayout={shape:0,pads:[20,21,22,23,28,29,30,31]};
@@ -36,6 +36,43 @@ export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()
   let cacheKey="",context=null,ready=null,serial=0,selection=false,roll=false,closing=false;
   let lastFrame="",lastPaint=0,write=null,stoppedByFM=false,nativeFrame=null,previousNative=null;
   let clockTimer=0,nextClock=0,clockInterval=25,lastClock=0,clockTimeout=0;
+  let parked=null, stoppedBinding=null, rhythmRunning=false, primaryEpoch=0, wtsNeedsStart=false;
+  const nativePitches=new Set(), splitPitches=new Map();
+  function switchable(){return trackTwoPlayback && !closing && stoppedBinding && stoppedBinding===binding() && !rhythmRunning &&
+    !take.running && !clockTimer && take.state==="idle" && !take.undoQueued && !write;}
+  function silencePrimary(){
+    take.silence();
+    for(const pitch of nativePitches)fm.send([142,pitch,0]);
+    nativePitches.clear();
+    for(const [pitch,play] of splitPitches)play(pitch,0);
+    splitPitches.clear();
+  }
+  function parkTrackTwo(clock){
+    if(!switchable())return false;
+    if(!parked){
+      silencePrimary(); // Release through the legacy routes before the Bass clock owns the lane.
+      primaryEpoch++;serial++;ready=null;focus=pinned=null;heldSteps.clear();nativeFrame=null;
+    }
+    parked={clock,started:false,binding:binding()};
+    return true;
+  }
+  function resumeWts(){
+    if(!switchable() || !parked)return false;
+    parked=null;wtsNeedsStart=true;
+    return true;
+  }
+  function trackTwoRebind(){
+    if(parked && parked.binding!==binding()){
+      detach();parked=null;
+    }
+  }
+  function splitPrimary(pitch,velocity,play){
+    if(!trackTwoPlayback){play(pitch,velocity);return;}
+    if(parked)return;
+    if(velocity)splitPitches.set(pitch,play);
+    else if(!splitPitches.delete(pitch))return;
+    play(pitch,velocity);
+  }
   function stopClock(){clearInterval(clockTimer);clearTimeout(clockTimeout);clockTimer=0;}
   function runClock(port){
     if(clockTimer)return;nextClock=performance.now();
@@ -58,7 +95,7 @@ export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()
   const displayedBar=()=>focus?.bar??pinned??Math.floor(take.position/96);
   function paint(force=false){
     if(cacheKey && take.owned)slots?.primaryBars?.(take.phrase.bars);
-    if(closing || !selection || (!roll && take.state==="idle") || (!take.owned && take.state==="idle"))return;
+    if(closing || parked || !selection || (!roll && take.state==="idle") || (!take.owned && take.state==="idle"))return;
     const now=performance.now();if(!force && now-lastPaint<45)return;
     const f=take.frame(displayedBar()),state={armed:1,input:2,record:3,idle:4}[take.state];
     const packet=[240,125,67,66,57,state,Number(take.mode==="replace"),f.bar&127,(f.bar>>7)&127,(f.bar>>14)&127,f.step,f.carry,f.carryTicks,1,...f.pairs,247];
@@ -77,8 +114,13 @@ export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()
   function persist(){if(cacheKey && take.owned)localStorage.setItem(cacheKey,JSON.stringify(take.phrase));}
   function detach(){
     take.cancelUndo();
+    if(trackTwoPlayback){
+      primaryEpoch++;stoppedBinding=null;rhythmRunning=wtsNeedsStart=false;
+      nativePitches.clear();splitPitches.clear();
+      if(parked)take.running=false;
+    }
     kitSelected=null;kitFlags=0;kitMode="overdub";
-    serial++;ready=null;context=null;take.finish();persist();take.owned=false;take.phrase=blankPhrase();selection=roll=false;cacheKey="";
+    serial++;ready=null;context=null;if(!parked){take.finish();persist();}take.owned=false;take.phrase=blankPhrase();selection=roll=false;cacheKey="";
   }
   async function prepare(){
     const {input,output}=ports(),b=binding();if(!input||!output||!b)throw Error("Follow the current Rhythm project first.");
@@ -101,16 +143,19 @@ export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()
       else take.phrase.notes=notes;
       cacheKey=key;
     }
-    context=state;if(state.running)take.sync(state.pulse);
+    context=state;if(state.running && !wtsNeedsStart)take.sync(state.pulse);
     return io;
   }
-  function setup(){ready=prepare().catch(e=>{ready=null;report(e.message);return null;});return ready;}
+  function setup(){
+    const job=prepare().catch(e=>{if(ready===job){ready=null;report(e.message);}return null;});
+    return ready=job;
+  }
   function select(row){
     const synth=row===9;
     kitSelected=row>=1 && row<=8;
     if(synth!==selection){focus=null;pinned=null;heldSteps.clear();}
     selection=synth;
-    if(synth){onMode(take.mode);setup();}
+    if(synth){if(!parked){onMode(take.mode);setup();}}
     else{if(kitSelected)onMode(kitMode);roll=false;if(take.state!=="idle")finish().catch(e=>report(e.message));}
   }
   function arm(input){
@@ -119,7 +164,7 @@ export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()
     paint(true);report(input?"Waiting for the first FM-1 key or selected line input.":take.running?"Recording WTS.":"Armed. Press Play on either instrument.");
   }
   async function finish(){
-    if(write)return;
+    if(write || parked)return;
     if(!take.finish()){paint(true);return;}
     persist();paint(true);
     await commitFirstBar(()=>take.phrase.bars+" bar(s) in the bridge draft. Bar 1 is on track 7. Save the full phrase for an SD archive.",
@@ -141,8 +186,9 @@ export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()
   function tell(kind,text){fm.send(bandMessage(kind,text));report(text);}
   async function undo(){
     if(take.state!=="idle"){await finish();return;}
+    const epoch=primaryEpoch;
     try{await write;}catch{/* finish() already reported a failed write */}
-    if(closing)return;
+    if(closing || parked || epoch!==primaryEpoch)return;
     const result=take.requestUndo((applied,reason)=>{
       if(reason==="dropped"){try{fm.send(bandMessage(0,""));}catch{}return;}   // the port may already be gone
       if(!applied){tell(1,"Undo skipped - WTS changed");return;}
@@ -155,6 +201,11 @@ export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()
     else if(!result)tell(1,"Nothing to undo - WTS");
   }
   async function gesture(v,source){
+    if(parked){
+      if(v===2 && source==="fm")transport(!rhythmRunning);
+      return;
+    }
+    const epoch=primaryEpoch;
     if(v===6){await undo();return;}
     if(v===4||v===5){take.mode=v===5?"replace":"overdub";onMode(take.mode);paint(true);report("WTS "+take.mode);return;}
     if(write)return;
@@ -167,7 +218,7 @@ export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()
     if(v===2 && source==="cr" && take.state!=="idle"){await finish();return;}
     if(v===1 && take.state!=="idle"){await finish();return;}
     if(!ready)setup();
-    const io=await ready;if(!io)return;
+    const io=await ready;if(!io || parked || epoch!==primaryEpoch)return;
     if(v===1||v===3){selection=true;arm(v===3);}
   }
   async function kitGesture(v){
@@ -201,13 +252,13 @@ export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()
   }
   function inputTrigger(){
     if((kitFlags&3)===3){queueKit(6);return;}
-    if(take.state!=="input")return;
+    if(parked || take.state!=="input")return;
     if(!take.running){take.clock(250);transport(true);}
     take.start(true);paint(true);
   }
   function receiveFM(d){
     if((d.length===9 || d.length===10) && [240,125,67,66,85,1].every((v,i)=>d[i]===v)){
-      if(selection && focus?.step===d[6] && focus.pitch===d[7]){
+      if(!parked && selection && focus?.step===d[6] && focus.pitch===d[7]){
         const hit=take.pitches(focus.bar*16+focus.step).find(n=>n.pitch===focus.pitch);
         if(hit){if(d.length===9)delete hit.scan;else hit.scan=d[8];take.owned=true;persist();paint(true);}
       }
@@ -215,16 +266,20 @@ export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()
     }
     if(d[0]===175 && d[1]===117 && d[2]>10){queueKit(d[2]-10);return true;}
     if(d[0]===175 && d[1]===117){gesture(d[2],"fm").catch(e=>report(e.message));return true;}
-    if(d[0]===190 && [22,74,93].includes(d[1])){take.control(d[1],d[2]);return true;}
-    if(d[0]===158||d[0]===142){if(d[0]===158&&d[2])inputTrigger();take.key(d[1],d[0]===158?d[2]:0);paint(true);return true;}
+    if(d[0]===190 && [22,74,93].includes(d[1])){if(!parked)take.control(d[1],d[2]);return true;}
+    if(d[0]===158||d[0]===142){if(d[0]===158&&d[2])inputTrigger();if(!parked)take.key(d[1],d[0]===158?d[2]:0);paint(true);return true;}
     return false;
   }
   function receiveCR(d){
+    if(parked && ((d[0]&240)===176 && d[1]===22 ||
+       d[0]>=166 && d[0]<=172 || d[0]===173 && (d[1]<32 || d[1]>=100 && d[1]<=107) ||
+       d[0]===158 || d[0]===142))return true;
     if((d[0]&240)===176 && d[1]===22 && selection){if(roll && focus)return true;take.control(22,d[2]);}
     if(d[0]>=166 && d[0]<=172){
       if(!selection || write)return true;
+      const epoch=primaryEpoch;
       const apply=()=>{
-        if(!context)return;
+        if(!context || parked || epoch!==primaryEpoch)return;
         const key=d[1],value=d[2],bar=0;
         if(d[0]===170){
           focus=value?heldSteps.select(key,value-1,bar):heldSteps.release(key);
@@ -275,7 +330,22 @@ export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()
     if(d[0]>=248){
       if(d[0]===248){const now=performance.now(),delta=now-lastClock;lastClock=now;
         if(!clockTimer && delta>=10 && delta<=62.5)clockInterval=clockInterval*.92+delta*.08;}
+      if(trackTwoPlayback){
+        const code=d[0],previous=rhythmRunning;
+        if(code===250 || code===251){rhythmRunning=true;stoppedBinding=null;}
+        if(code===252){rhythmRunning=false;stoppedBinding=binding();}
+        if(parked){
+          // Do not begin a new lane at an unknown point in a continued song.
+          if(code===250 && !previous)parked.started=true;
+          if(parked.started && (code!==250 || !previous))parked.clock(code);
+          if(code===252 && clockTimer)stopClock();
+          return false; // rack transport, clocks and other tracks still run
+        }
+        if(code===250 && !previous)wtsNeedsStart=false;
+        if(wtsNeedsStart && (code===248 || code===250 || code===251))return false;
+      }
       take.clock(d[0]);if(d[0]===252){
+        nativePitches.clear();
         if(clockTimer)stopClock();
         fm.send([190,123,0]);
         if(take.state==="record" || stoppedByFM)finish().catch(e=>report(e.message));
@@ -283,8 +353,11 @@ export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()
         stoppedByFM=false;
       }return false;}
     if(d[0]===175 && d[1]===119){select(d[2]);return false;}
-    if(d[0]===175 && d[1]===118){if(d[2]===7){if(!take.running)transport(true);return true;}gesture(d[2],"cr").catch(e=>report(e.message));return true;}
-    if(d[0]===158||d[0]===142){if(!take.owned && take.state!=="record")fm.send(d);return true;}
+    if(d[0]===175 && d[1]===118){if(d[2]===7){if(!(parked?rhythmRunning:take.running))transport(true);return true;}gesture(d[2],"cr").catch(e=>report(e.message));return true;}
+    if(d[0]===158||d[0]===142){if(!wtsNeedsStart && !take.owned && take.state!=="record"){
+      if(trackTwoPlayback){if(d[0]===158 && d[2])nativePitches.add(d[1]);else nativePitches.delete(d[1]);}
+      fm.send(d);
+    }return true;}
     if(d[0]===173){
       if(d[1]===107){pinned=d[2]?(pinned??displayedBar()):null;paint(true);return false;}
       if(d[1]===104 || d[1]===105)return false;
@@ -331,6 +404,7 @@ export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()
     if(saved.rackOnly===true){
       slots?.restore(extra??[]);await slots?.settled();return row;
     }
+    if(parked)throw Error("Return Track 2 to WTS before restoring a WTS take.");
     if(!await setup())throw Error("Open WTS first.");
     const first=Array.from({length:16},(_,s)=>saved.notes[s]?{...saved.notes[s],gate:Math.min(saved.notes[s].gate,96)}:null);
     const io=await ready,state=context;
@@ -343,5 +417,6 @@ export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()
     take.phrase=saved;take.owned=true;take.position=0;take.origin=0;persist();paint(true);await slots?.settled();return row;
   }
   return {receiveFM,receiveCR,transport,archive,restore,inputTrigger,mode,
-    stop(){closing=true;take.cancelUndo();stopClock();take.finish();persist();take.silence();},invalidate:detach};
+    parkTrackTwo,resumeWts,trackTwoRebind,splitPrimary,switchable,parked:()=>!!parked,
+    stop(){closing=true;take.cancelUndo();stopClock();if(!parked){take.finish();persist();}take.silence();},invalidate(){detach();parked=null;}};
 }
