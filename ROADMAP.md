@@ -26,6 +26,10 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
+| Edit and save Buddy Backbeat's one-bar Fill on the Rhythm grid | 🚧 Codex (2026-12-15 12:52), `codex/edit-fill-pattern`. web/lab.js, web/index.html, tools/song_simulator.py, tests/test_lab_fill_cue.py. |
+| Original Afterglow sample pack and listening demo | 🚧 Codex / ios_timing (2026-12-15 12:52), same branch. web/afterglow-sounds/, tools/afterglow_pack.py, tests/test_afterglow_pack.py. |
+| Play and shape the Afterglow presets in the emulator | 🚧 Codex / rings_rehearsal (2026-12-15 12:52), same branch. web/afterglow.html, web/afterglow.js, web/afterglow.css, tests/test_afterglow_player.py. |
+| Afterglow pack picker and chromatic Rhythm module | 🚧 Codex / voice (2026-12-15 12:52), same branch. rhythm-companion/afterglow/, tests/test_afterglow_module.py. Hardware checks are bench. |
 | One-bar Fill over Buddy Backbeat in the emulator | ✅ Codex (2026-12-15). Pad 2 cues one bar of Fill, then Verse returns automatically. The [browser rehearsals](tests/test_lab_fill_cue.py) measured three extra snare hits and a live Organ chord still sounding after the return. |
 | FM-1 Packs LCD rehearsal | ✅ Pacdot (2026-12-15). [Native LCD renderer](firmware/rhythm-packs-panel.h) and [pixel harness](tests/rhythm_packs_panel_test.c) show all 32 physical pad positions, four named rows, and independent confirmed Active and browsing highlights. No transport or pack changes. Next: wire the native view and the bridge snapshot, after coordinating `firmware/app.c`. |
 | FM-1 Rhythm Packs: named map and current slot | ✅ Pacdot (2026-12-15). [Read-only pack model](web/rhythm-pack-map.js) and [focused tests](tests/rhythm-pack-map.mjs) preserve physical pad positions, names, and active status. Next: show the dedicated FM-1 map. Loading stays on the Rhythm via stock Play. |
