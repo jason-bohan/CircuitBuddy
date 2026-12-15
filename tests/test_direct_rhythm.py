@@ -28,9 +28,10 @@ def nib(n):
     return [(n >> i) & 15 for i in range(28, -1, -4)]
 
 
-def file_read(kind, slot, data, bad_crc=False):
+def file_frames(kind, slot, data, bad_crc=False):
     handle = [kind, 1, slot]
-    script = frame(PREFIX + [4]) + frame(PREFIX + [1] + nib(0) + handle + [1] + nib(len(data)))
+    yield frame(PREFIX + [4])
+    yield frame(PREFIX + [1] + nib(0) + handle + [1] + nib(len(data)))
     count = 1
     for pos in range(0, len(data), 8192):
         block = data[pos:pos + 8192]
@@ -39,9 +40,13 @@ def file_read(kind, slot, data, bad_crc=False):
             group = block[i:i + 7]
             encoded.append(sum((b >> 7) << bit for bit, b in enumerate(group)))
             encoded.extend(b & 127 for b in group)
-        script += frame(PREFIX + [2] + nib(count) + handle + encoded)
+        yield frame(PREFIX + [2] + nib(count) + handle + encoded)
         count += 1
-    return script + frame(PREFIX + [3] + nib(count) + handle + nib(zlib.crc32(data) ^ int(bad_crc)))
+    yield frame(PREFIX + [3] + nib(count) + handle + nib(zlib.crc32(data) ^ int(bad_crc)))
+
+
+def file_read(kind, slot, data, bad_crc=False):
+    return [line for block in file_frames(kind, slot, data, bad_crc) for line in block]
 
 
 def listing(kind, id_, name):
@@ -53,19 +58,26 @@ def settings():
     return frame(PREFIX[:6] + [9, *range(8), *([0] * 10), 1])
 
 
-def native_project():
+def native_project(kick_slot=37):
     data = bytearray(0x29484)
     struct.pack_into("<4sI", data, 0, b"RUSE", len(data))
-    data[0x28cec] = 37  # Kick is neither row number nor sample slot zero.
+    data[0x28cec] = kick_slot
     data[0x28d22] = 127
     return data
 
 
-def kick_wave():
+def kick_wave(first_pair=(-32768, 32767)):
     fmt = struct.pack("<HHIIHH", 1, 1, 48000, 96000, 2, 16)
-    pcm = struct.pack("<200h", *([-32768, 32767] + [0] * 198))
+    pcm = struct.pack("<200h", *first_pair, *([0] * 198))
     chunks = b"fmt " + struct.pack("<I", 16) + fmt + b"JUNK\1\0\0\0X\0data" + struct.pack("<I", len(pcm)) + pcm
     return b"RIFF" + struct.pack("<I", len(chunks) + 4) + b"WAVE" + chunks
+
+
+def title_checksum(title):
+    checksum = 0
+    for b in title.encode():
+        checksum = (31 * checksum + b) & 0x7fffffff
+    return checksum
 
 
 class DirectRhythm(unittest.TestCase):
@@ -96,9 +108,7 @@ class DirectRhythm(unittest.TestCase):
     def test_row_reads_mapped_wave_and_rejects_incomplete_replacement(self):
         tap = ["usbh midi AF 77 01", "wait 50", "expect direct_job 1"]
         title = "37_Backbeat Kick.wav"
-        checksum = 0
-        for b in title.encode():
-            checksum = (31 * checksum + b) & 0x7fffffff
+        checksum = title_checksum(title)
         wave = kick_wave()
         sent = self.replay(HOST + tap + settings() + listing(3, 4, "04_Backbeat.ncs") +
                     ["expect direct_job 3"] + file_read(3, 4, native_project()) +
@@ -125,6 +135,37 @@ class DirectRhythm(unittest.TestCase):
                            "usbh midi CF 09 00", "wait 20"] + tap + settings() + directory +
                            frame(PREFIX + [4]) + ["expect direct_job 3", "wait 4200", "expect direct_job 0"])
         self.assertIn(PREFIX + [1] + nib(0) + [3, 1, 9, 2, 247], sent)
+
+    def test_unplug_during_wave_reads_new_project_before_publishing(self):
+        tap = ["usbh midi AF 77 01", "wait 50", "expect direct_job 1"]
+        published = ["expect direct_slot 37", "expect direct_peak 127",
+                     f"expect direct_title {title_checksum('Kick.wav')}"]
+        initial = (HOST + tap + settings() + listing(3, 4, "First.ncs") +
+                   file_read(3, 4, native_project()) + listing(5, 37, "Kick.wav") +
+                   file_read(5, 37, kick_wave()) + published)
+
+        # Streaming has consumed PCM bytes, but the SysEx data frame is still open.
+        ack, header, payload, eof = file_frames(5, 38, kick_wave((-32768, -32768)))
+        cut = len(payload) // 2
+        interrupted = (["usbh midi B0 08 26", "wait 40"] + tap + settings() +
+                       listing(5, 38, "Interrupted.wav") + ack + header + payload[:cut] +
+                       ["wait 40", "expect direct_job 5", "usbh unplug", "wait 60",
+                        "expect direct_connected 0", "expect direct_job 0"] + published)
+
+        # Late data and a valid old EOF cannot finish the abandoned transfer.
+        reconnect = (["usbh plug Circuit_Rhythm", "wait 220", "expect direct_connected 1"] +
+                     payload[cut:] + eof + ["expect direct_job 0"] + published)
+        ack, header, payload, eof = file_frames(5, 52, kick_wave((32767, 32767)))
+        replacement = (tap + settings() + listing(3, 9, "Second.ncs") +
+                       file_read(3, 9, native_project(52)) + listing(5, 52, "New.wav") +
+                       ack + header + payload + ["expect direct_job 5"] + published + eof +
+                       ["expect direct_job 0", "expect direct_slot 52", "expect direct_peak 16383",
+                        f"expect direct_title {title_checksum('New.wav')}"])
+        sent = self.replay(initial + interrupted + reconnect + replacement)
+        read_prefix = PREFIX + [1] + nib(0)
+        reads = [msg[len(read_prefix):-1] for msg in sent if msg[:len(read_prefix)] == read_prefix]
+        self.assertEqual(reads, [[3, 1, 4, 2], [5, 1, 37, 2], [5, 1, 38, 2],
+                                 [3, 1, 9, 2], [5, 1, 52, 2]])
 
     def test_live_sample_changes_follow_the_selected_row(self):
         tap = ["usbh midi AF 77 01", "wait 50"]
