@@ -18,7 +18,7 @@ export function liveMixer(feed){
     let note;
     if(fader==="empty")note="Empty slot";
     else if(fader==="rhythm")note="Rhythm mixer";
-    else if(level===null)note="Select on FM-1 to read";
+    else if(level===null)note="Waiting for FM-1";
     else if(level===0)note="Trimmed to 0%";
     else note=slot.focused?"Playing · in mix":"In mix";
     return {

@@ -7,11 +7,26 @@ static void mixer_report_overlay(void){
     uint8_t msg[]={240,125,67,66,107,4,mixer_open==CB_OVERLAY_MIXER,247};
     plat_sysex_send(msg,sizeof msg);
 }
+/* 107/9 report: all eight slot trims, then FM-1 Out (percent each). Sent on request
+   (107/9 in), when the mixer opens and after any trim change, but at most every 40 ms:
+   a knob turn sends a few frames, and the last one always carries its final value. */
+static uint8_t mixer_trims_sent[9]={100,100,100,100,100,100,100,100,100};
+static unsigned mixer_trims_force;
+static uint32_t mixer_trims_at;
+static void mixer_trims_step(void){
+    uint8_t msg[16]={240,125,67,66,107,9};
+    for(unsigned i=0;i<8;i++)msg[6+i]=mixer_level[i];
+    msg[14]=(uint8_t)mixer_return;msg[15]=247;
+    if(!mixer_trims_force && !memcmp(msg+6,mixer_trims_sent,9))return;
+    if(plat_ms()-mixer_trims_at<40u || plat_sysex_send(msg,sizeof msg)<0)return;
+    memcpy(mixer_trims_sent,msg+6,9);mixer_trims_force=0;mixer_trims_at=plat_ms();
+}
 static void mixer_overlay(unsigned which){
     if(which==CB_OVERLAY_MIXER){
         /* Mixer replaces Track FX, but keeps the underlying editor and audio. */
         cb_track_fx=0;
         for(unsigned i=0;i<8;i++)if(cb_rack[3*i] && cb_rack[3*i+2]==2){mixer_selected=i;break;}
+        mixer_trims_force=1;
     }
     mixer_open=which;mixer_dirty=1;mixer_report_overlay();app_redraw();
 }
@@ -43,6 +58,7 @@ static void mixer_pan_turn(unsigned ch,int delta){
 static void mixer_message(const uint8_t *p,unsigned n){
     if(n==5 && p[4]==1)mixer_toggle();
     if(n==5 && p[4]==4)mixer_report_overlay();
+    if(n==5 && p[4]==9)mixer_trims_force=1;
     /* Read-only bench snapshot of the two bars actually sent to the LCD. */
     if(n==5 && p[4]==7){
         uint8_t msg[]={240,125,67,66,107,7,mixer_open,mixer_selected,cb_rack[3*mixer_selected],

@@ -23,7 +23,7 @@ const tick=()=>new Promise(r=>setTimeout(r,5));
   assert.deepEqual(view.channels.map(c=>c.level),Array(8).fill(null),"nothing read yet: every level blank");
   assert.equal(view.channels[1].focused,true);
   assert.equal(view.channels[0].fader,"rhythm","a kit without a native route belongs to the Rhythm mixer");
-  assert.equal(liveChannelStatus(view,3).label,"Select on FM-1 to read");
+  assert.equal(liveChannelStatus(view,3).label,"Waiting for FM-1");
 
   feed.mask(0b10000001);                                // the bridge routes kit and Formant natively
   feed.message([...cb,107,6,7,64,247]);                 // FM-1 reports Formant trim 64%
@@ -96,6 +96,33 @@ const tick=()=>new Promise(r=>setTimeout(r,5));
   // Disconnect publishes a final not-connected state.
   feed.close();
   assert.equal(posts.at(-1).connected,false);
+}
+
+// 3b. The FM-1's 107/9 report: every slot trim and FM-1 Out at once, no SELECT, no snapshot.
+{
+  const asked=[];
+  const feed=mixerFeed({channel:null,trims:()=>asked.push("trims")});
+  //          kit       WTS(focus) empty  Bass   Chord  FM     Organ  Formant
+  feed.rack([1,2,1, 2,1,2, 0,0,0, 4,1,1, 5,1,1, 6,1,1, 7,1,1, 8,1,1]);
+  assert.equal(asked.length,1,"a new rack asks for the report");
+  feed.mask(0b10000000);                                // Formant routed natively, kit not
+  feed.message([...cb,107,9,100,73,100,41,55,0,88,64,90,247]);
+  let view=liveMixer(feed.snapshot());
+  assert.deepEqual(view.channels.map(c=>c.level),[null,73,null,41,55,0,88,64],
+    "every routed slot shows its trim; the kit and empty slot stay with the Rhythm / blank");
+  assert.equal(view.master.level,90);
+  assert.equal(liveChannelStatus(view,5).label,"Trimmed to 0%");
+  // A later report follows a change on an unselected slot.
+  feed.message([...cb,107,9,100,73,100,47,55,0,88,64,90,247]);
+  assert.equal(liveMixer(feed.snapshot()).channels[3].level,47);
+  // Malformed reports are ignored.
+  feed.message([...cb,107,9,100,73,100,120,55,0,88,64,90,247]);
+  feed.message([...cb,107,9,100,73,100,20,55,0,88,64,247]);
+  assert.equal(liveMixer(feed.snapshot()).channels[3].level,47);
+  feed.rack([1,2,1, 2,1,2, 0,0,0, 4,1,1, 5,1,1, 6,1,1, 7,1,1, 8,1,1]);
+  assert.equal(asked.length,1,"an unchanged rack asks nothing");
+  feed.sent([...cb,80,0,2,0,247]);
+  assert.equal(asked.length,2,"a project load asks again");
 }
 
 // 4. Demo mode is unchanged without a bridge.
@@ -172,13 +199,22 @@ const tick=()=>new Promise(r=>setTimeout(r,5));
     await tick();
     assert.equal(liveMixer(latest).channels[1].level,69);
 
+    // The FM-1's 107/9 report fills every slot at once, without SELECT or a snapshot.
+    assert(toFM.some(m=>m.length===7 && m[4]===107 && m[5]===9),"the bridge asks for the trim report");
+    emit(fi,[...cb,107,9,100,58,100,100,100,100,100,100,77,247]);
+    await tick();
+    model=liveMixer(latest);
+    assert.equal(model.channels[1].level,58);
+    assert.deepEqual(model.channels.slice(2).map(c=>c.level),Array(6).fill(null),"empty slots stay blank");
+    assert.equal(model.master.level,77);
+
     // A pinned Extended view keeps the last read values when the FM-1 leaves Mixer.
     emit(fi,[...cb,107,4,0,247]);
     await tick();
     model=liveMixer(latest);
     assert.equal(model.mixerOpen,false);
-    assert.equal(model.channels[1].level,69);
-    assert.equal(model.master.level,88);
+    assert.equal(model.channels[1].level,58);
+    assert.equal(model.master.level,77);
     assert.equal(model.master.meter,null);
     emit(fi,[...cb,107,4,1,247]);
     await tick();
