@@ -5,6 +5,7 @@ import { decodeTrackTwoAssignment } from "./track-two-assignment.js";
 // or an object reused when reopening A. Call reset() on a connection change.
 export function rehearseTrackTwoSwitch({project, bass, wtsNote}) {
     let binding = project(), epoch = Symbol(), saved = null, kind = "wts";
+    let bassEpoch = bass.generation(), bassArmed = false;
     const held = new Map(), pitches = new Map();
 
     function retire() {
@@ -12,10 +13,13 @@ export function rehearseTrackTwoSwitch({project, bass, wtsNote}) {
         const previous = kind;
         epoch = Symbol();
         kind = "wts";
+        bassArmed = false;
         held.clear();
         pitches.clear();
-        if (previous === "bass") bass.clear();
-        else for (const pitch of sounding) wtsNote(pitch,0);
+        if (previous === "bass") {
+            bass.clear();
+            bassEpoch = bass.generation();
+        } else for (const pitch of sounding) wtsNote(pitch,0);
     }
     function reset() {
         binding = project();
@@ -24,10 +28,22 @@ export function rehearseTrackTwoSwitch({project, bass, wtsNote}) {
     }
     function generation() {
         if (binding !== project()) reset();
+        const next = bass.generation();
+        if (bassEpoch !== next) {
+            bassEpoch = next;
+            epoch = Symbol(); // Reject pending loads, clocks and gestures from before reset.
+            if (kind === "bass") {
+                bassArmed = false;
+                held.clear();
+                pitches.clear();
+                // Keep Bass selected and WTS parked, but sound neither until
+                // explicit re-arm or recovery of WTS.
+            }
+        }
         return epoch;
     }
     function play(pitch, velocity) {
-        if (kind === "bass") return bass.note(pitch,velocity);
+        if (kind === "bass") return bassArmed && bass.note(pitch,velocity);
         wtsNote(pitch,velocity);
         return true;
     }
@@ -58,14 +74,16 @@ export function rehearseTrackTwoSwitch({project, bass, wtsNote}) {
 
     async function restoreBass(read, withWriteLock) {
         const tag = generation();
-        if (!binding || kind !== "wts") return false;
+        if (!binding || bassArmed) return false;
         const {pack,project:slot} = binding;
         const bytes = await read();
         return withWriteLock(() => {
-            if (tag !== generation() || kind !== "wts") return false;
+            if (tag !== generation() || bassArmed) return false;
             const decoded = decodeTrackTwoAssignment(bytes,{pack,project:slot});
             if (!bass.arm(decoded.assignment.patch)) return false;
-            retire();
+            if (kind === "wts") retire();
+            else epoch = Symbol();
+            bassArmed = true;
             // Automation is parked in the candidate. Do not run legacy WTS
             // parameters through the Bass route or rewrite the old take.
             saved = decoded;

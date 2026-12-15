@@ -6,8 +6,9 @@ const supported = packet(0, 1, 1, 4);
 const value = (x, lo, hi) => Number.isInteger(x) && x >= lo && x <= hi;
 
 export function trackTwoBassRoute({ send, online, canClear = online, project, clock = () => performance.now() }) {
-    let phase = "idle", deadline = 0, armed = null;
+    let phase = "idle", deadline = 0, armed = null, epoch = Symbol();
     function retire() {
+        epoch = Symbol(); // Even an unarmed reset invalidates a pending restore.
         if (!armed) return;
         armed = null;
         if (canClear()) {
@@ -15,6 +16,7 @@ export function trackTwoBassRoute({ send, online, canClear = online, project, cl
         }
     }
     function close() {
+        if (phase === "closed") return;
         phase = "closed";
         retire();
     }
@@ -55,6 +57,7 @@ export function trackTwoBassRoute({ send, online, canClear = online, project, cl
             return phase === "ready" && !!armed && value(pitch, 29, 103) && value(velocity, 0, 127) &&
                 sendRoute(packet(2, 1, 4, pitch, velocity));
         },
+        generation() { refresh(); return epoch; },
         clear: retire,
         refresh,
         close,
