@@ -4,7 +4,10 @@
  * 2 + slot/kind + note/velocity sets an edge; 3 + slot/kind clears it.
  * 4 + slot/kind + four 7-bit request bytes reads the native owner without
  * changing it. Reply: 4, version 2, slot/kind, echoed request, armed bit.
- * The old version-1 probe remains unchanged for existing callers.
+ * 8 + slot/kind + four nonzero tagged request bytes reads the edited patch.
+ * Reply: 8, version 1, slot/kind, echoed request, armed bit, ten fields only
+ * when armed. Picker subcommands 5–7 are handled in app.c.
+ * The old version-1 probe and version-2 status remain unchanged.
  * Outside the explicit arm, legacy WTS and old Bass patch 72 are unchanged.
  * The primary FM-1 keyboard follows this lane only while it is armed.
  */
@@ -49,6 +52,17 @@ static int track_two_bass_message(const uint8_t *p,unsigned n){
             4,2,TRACK_TWO_BASS_WIRE,TRACK_TWO_BASS_KIND,
             p[7],p[8],p[9],p[10],track_two_bass_armed,247};
         plat_sysex_send(answer,sizeof answer);
+    }else if(p[4]==8 && n==11 && (p[7]|p[8]|p[9]|p[10]) &&
+             !((p[7]|p[8]|p[9]|p[10])&128u)){
+        uint8_t answer[15+BASS_FIELDS]={240,125,67,66,TRACK_TWO_BASS_COMMAND,
+            8,1,TRACK_TWO_BASS_WIRE,TRACK_TWO_BASS_KIND,
+            p[7],p[8],p[9],p[10],track_two_bass_armed};
+        unsigned end=14;
+        if(track_two_bass_armed){
+            bass_fields(&bass_lane[BASS_TRACK_TWO_SLOT].patch,answer+end);
+            end+=BASS_FIELDS;
+        }
+        answer[end]=247;plat_sysex_send(answer,end+1);
     }else if(p[4]==1 && n==7+BASS_FIELDS){
         if(bass_load(BASS_TRACK_TWO_SLOT,p+7,BASS_FIELDS) && !track_two_bass_armed){
             track_two_blocked_keys|=cb_held;

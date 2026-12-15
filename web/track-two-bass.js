@@ -64,6 +64,21 @@ export function trackTwoBassRoute({ send, online, canClear = online, project, cl
         deadline = clock() + timeout;
         return sendRoute(packet(0));
     }
+    function inspect(command) {
+        refresh();
+        const binding=project();
+        if (phase === "closed" || !binding || (command === 8 && armed !== binding)) return Promise.resolve(null);
+        if (check) return check.command === command ? check.promise : Promise.resolve(null);
+        const tag=trackTwoToken();
+        let resolve;
+        const promise=new Promise(done => { resolve=done; });
+        const expected=[...header,command,command === 4 ? 2 : 1,1,4,...tag];
+        const timer=setTimeout(() => { if (check?.promise === promise) settleStatus(null); },timeout);
+        check={command,promise,resolve,timer,expected,binding,deadline:clock()+timeout};
+        try { send(packet(command,1,4,...tag)); }
+        catch { settleStatus(null); } // A failed read must not change the assigned sound.
+        return promise;
+    }
     return {
         probe,
         waitForCapability() {
@@ -82,27 +97,26 @@ export function trackTwoBassRoute({ send, online, canClear = online, project, cl
             if (phase === "idle" && !probe()) settleProbe(false);
             return promise;
         },
-        inspectNative() {
-            refresh();
-            const binding = project();
-            if (phase === "closed" || !binding) return Promise.resolve(null);
-            if (check) return check.promise;
-            const tag = trackTwoToken();
-            let resolve;
-            const promise = new Promise(done => { resolve = done; });
-            const expected = [...header,4,2,1,4,...tag];
-            const timer = setTimeout(() => { if (check?.promise === promise) settleStatus(null); },timeout);
-            check = {promise,resolve,timer,expected,binding,deadline:clock()+timeout};
-            try { send(packet(4,1,4,...tag)); }
-            catch { settleStatus(null); } // A failed read must not change the assigned sound.
-            return promise;
-        },
+        inspectNative: () => inspect(4),
+        inspectPatch: () => inspect(8),
         receive(data) {
             refresh();
-            if (check && data?.length === check.expected.length + 2 && data.at(-1) === 247 &&
-                value(data.at(-2),0,1) && check.expected.every((byte,i) => data[i] === byte)) {
-                settleStatus({version:2,armed:data.at(-2)===1});
-                return true;
+            if (check && data?.at(-1) === 247 && check.expected.every((byte,i) => data[i] === byte)) {
+                const at=check.expected.length, flag=data[at], fields=data.length-at-2;
+                if (check.command === 4 && fields === 0 && value(flag,0,1)) {
+                    settleStatus({version:2,armed:flag === 1});
+                    return true;
+                }
+                if (check.command === 8 && flag === 0 && fields === 0) {
+                    settleStatus(null);
+                    return true;
+                }
+                if (check.command === 8 && flag === 1 && fields === 10) {
+                    const patch=Array.from(data.slice(at+1,-1));
+                    if (!patch.every((byte,i) => value(byte,0,i === 2 ? 1 : i === 3 ? 3 : 127))) return false;
+                    settleStatus(patch);
+                    return true;
+                }
             }
             if (phase !== "pending" || clock() > deadline ||
                 data?.length !== supported.length || !supported.every((byte, i) => data[i] === byte)) return false;

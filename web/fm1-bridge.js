@@ -472,9 +472,19 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
           current() && trackTwoBass.generation()===epoch ? run(scope,current,connected) : unavailable);
       }finally{transitioning=false;}
     }
+    const confirmedBass=()=>recorder.parked() && !!bassConfirmation &&
+      bassConfirmation.owner===switcher.generation() &&
+      bassConfirmation.epoch===trackTwoBass.generation();
     const playback=Object.freeze({
       probe:trackTwoBass.probe,
       inspectNative:trackTwoBass.inspectNative,
+      readBassPatch(){
+        return transition(null,async(_scope,current)=>{
+          if(!confirmedBass())return null;
+          const patch=await trackTwoBass.inspectPatch();
+          return current() && confirmedBass()?patch:null;
+        });
+      },
       async selectBass(bytes,permit){
         if(bytes!==undefined && !(bytes instanceof Uint8Array))return false;
         const imported=bytes?.slice();
@@ -541,9 +551,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     if(trackTwoPicker)pickerActions={
       changeable,
       async choose(choice,permit){
-        const knownBass=bassConfirmation?.owner===switcher.generation() &&
-          bassConfirmation.epoch===trackTwoBass.generation();
-        if((choice===0 && !recorder.parked()) || (choice===1 && recorder.parked() && knownBass)){
+        if((choice===0 && !recorder.parked()) || (choice===1 && confirmedBass())){
           // Confirm a no-op too. The native bit alone cannot prove Bass owns
           // the bridge clock after an uncertain arm/clear or a rack restore.
           return transition(false,async(_scope,current)=>{
@@ -555,7 +563,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
       },
     };
     onTrackTwoPlayback?.(Object.freeze({
-      probe:playback.probe,inspectNative:playback.inspectNative,
+      probe:playback.probe,inspectNative:playback.inspectNative,readBassPatch:playback.readBassPatch,
       selectBass:bytes=>playback.selectBass(bytes),selectWts:()=>playback.selectWts(),
     }));
   }else if(trackTwoBass){

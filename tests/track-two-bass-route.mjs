@@ -102,3 +102,32 @@ assert(!route.receive(reply(stalePort,1)));
 online=true;
 assert.equal(await create().inspectNative(),null); // A silent old device times out.
 console.log("Versioned Track 2 readback matches requests and rejects stale status on reset, reload and port loss.");
+
+route=create();assert(route.probe());assert(route.receive(ack));
+assert.equal(await route.inspectPatch(),null); // No session, no query.
+assert(route.arm(patch));
+const edited=[43,34,1,0,80,57,96,24,0,64];
+const patchReply=(q,armed,fields=[])=>packet(8,1,1,4,...q.slice(8,12),armed,...fields);
+const read=route.inspectPatch(), query=sent.at(-1);
+assert.equal(query[5],8);
+assert.equal(route.inspectPatch(),read); // Deduplicate the same read only.
+assert.equal(await route.inspectNative(),null); // A patch reply cannot substitute for status.
+assert(!route.receive(reply(query,1)));
+assert(!route.receive(patchReply(query,1,edited.slice(1))));
+assert(!route.receive(patchReply(query,1,edited.map((v,i)=>i===2?2:v))));
+assert(!route.receive(patchReply(query,0,edited))); // Disarmed must not contain patch bytes.
+assert(route.receive(patchReply(query,1,edited)));
+assert.deepEqual(await read,edited);
+const lost=route.inspectPatch(), lostQuery=sent.at(-1);
+assert(route.receive(patchReply(lostQuery,0)));
+assert.equal(await lost,null);
+const stale=route.inspectPatch(), staleQuery=sent.at(-1);
+route.clear();
+assert.equal(await stale,null);
+assert(!route.receive(patchReply(staleQuery,1,edited)));
+assert(route.arm(patch));
+const deadline=route.inspectPatch(), deadlineQuery=sent.at(-1);
+now+=751;
+assert(!route.receive(patchReply(deadlineQuery,1,edited)));
+assert.equal(await deadline,null);
+console.log("Edited Track 2 patch accepts only the fresh, complete, armed response.");
