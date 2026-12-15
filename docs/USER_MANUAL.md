@@ -176,7 +176,7 @@ If you hear the drums but the synth is silent, check the FM-1 on its own headpho
 
 
 
-For a one-card setup, the design calls for **one Save on the FM-1 and one named song to reopen** from the Rhythm card. The ability to store arbitrary CircuitBuddy project data there through stock firmware is still under investigation. A Rhythm companion firmware may provide this function. Until a released version explicitly supports a complete one-card save, keep both the FM-1 song data and the Rhythm pack when backing up or moving a song.
+For a one-card setup, the design calls for **one Save on the FM-1 and one named song to reopen** from the Rhythm card. The ability to store arbitrary CircuitBuddy project data there through stock firmware is still under investigation. A Rhythm companion firmware now provides this function: one press of **Save** in Buddy Grid writes a verified archive into one free sample slot on the Rhythm card. The physical restart is still [bench](BENCH_ONE_CARD_SAVE.md). Until that check passes, keep both the FM-1 song data and the Rhythm pack when backing up or moving a song.
 
 
 
@@ -184,7 +184,7 @@ For a one-card setup, the design calls for **one Save on the FM-1 and one named 
 
 
 
-**Planned device workflow.** On the Rhythm, open **Sample Rec**, select an empty sample slot and enable **Resample** with pad 31 to capture the internal mix. Press **Record** to start and again to stop. Wait until the slot finishes flashing green. Then select its pack, slot and destination track on the FM-1 and press **EDIT** to fetch that take. The design reads one slot, so you can stay in the project. The editor section below describes the **host preview's** keys and markers; on the instrument the same job uses K1/K2, SEL and SAVE, as described under **Edit a drum** above. [Recording on the Rhythm](https://userguides.novationmusic.com/hc/en-gb/articles/25494368059282-Recording-samples-with-the-Circuit-Rhythm-sample-rec-view)
+**Device workflow (code path complete, not yet run on hardware).** On the Rhythm, open **Sample Rec**, select an empty sample slot and enable **Resample** with pad 31 to capture the internal mix. Press **Record** to start and again to stop. Wait until the slot finishes flashing green. Then select its pack, slot and destination track on the FM-1 and press **EDIT** to fetch that take. The design reads one slot, so you can stay in the project. The editor section below describes the **host preview's** keys and markers; on the instrument the same job uses K1/K2, SEL and SAVE, as described under **Edit a drum** above. [Recording on the Rhythm](https://userguides.novationmusic.com/hc/en-gb/articles/25494368059282-Recording-samples-with-the-Circuit-Rhythm-sample-rec-view)
 
 
 
@@ -218,7 +218,7 @@ For a two-hit sample, select **Start** and move the blue bracket into the gap. A
 
 
 
-Stock Rhythm firmware is the target for the initial sample editor. Its published interface covers sample playback controls, and a community tool demonstrates reading one sample slot. For the full version, the design includes a Rhythm companion for the OXI-style pad grid and potentially one-card saves. CircuitBuddy should recognize the companion on connection. Both the custom grid and automatic recognition are planned. [Single-slot download](https://github.com/ZuluPro/companion#download-samples) · [Rhythm MIDI reference](https://fael-downloads-prod.focusrite.com/customer/prod/downloads/circuit_rhythm_programmer_s_reference_guide_v5_2.pdf)
+Stock Rhythm firmware is the target for the initial sample editor. Its published interface covers sample playback controls, and a community tool demonstrates reading one sample slot. For the full version, the design includes a Rhythm companion for the OXI-style pad grid and potentially one-card saves. CircuitBuddy should recognize the companion on connection. The custom grid is built (`rhythm-companion/02cbgrid.mod`) and has run on devkit 7228; automatic recognition is still planned. [Single-slot download](https://github.com/ZuluPro/companion#download-samples) · [Rhythm MIDI reference](https://fael-downloads-prod.focusrite.com/customer/prod/downloads/circuit_rhythm_programmer_s_reference_guide_v5_2.pdf)
 
 
 
@@ -388,7 +388,7 @@ For an audio onset, open **WTS recording** in the bridge, choose **Choose a line
 
 In the software kit, Track 1 holds **16 assignable sounds**. Pick eight for the finger pads. A sequenced hit remembers its sound number, so moving a finger pad leaves the pattern intact. To try it, open **Polyphonic drum kit → Open simulator** on the Rhythm samples page. Choose **Sound** and **Rhythm sample**, choose a **Finger pad**, then click **Map selected sound to pad**. Choose **3–3–2** and move it with **Grid position**. **Add hit** can sequence a sound even when it has no finger pad. **Save simulator project** keeps this kit in the browser. **Edit followed project** works with the linked project's draft. The physical Rhythm still plays the eight native track sounds until its pack-sample renderer is available. [Drum kit and archive guide](DRUM_ENGINE.md)
 
-On the current eight-sound prototype, press **Sample**, then **1** on the Rhythm. The default kit occupies the bottom-right four columns of the last two rows. A hit opens the same map on the FM-1. Each held pad lights in its own color. A white outline marks the most recent sound, with its filename below. **SEL** opens that drum's waveform. All eight pads play the kit. Legacy projects that store WTS on native track 7 keep the seventh drum’s newly recorded finger hits in the bridge phrase.
+On the current 16-sound kit, press **Sample**, then **1** on the Rhythm. The default kit occupies the bottom-right four columns of the last two rows. A hit opens the same map on the FM-1. Each held pad lights in its own color. A white outline marks the most recent sound, with its filename below. **SEL** opens that drum's waveform. All eight pads play the kit. Legacy projects that store WTS on native track 7 keep the seventh drum’s newly recorded finger hits in the bridge phrase.
 
 With Record off, press **Pattern Settings** in drum Sample view. Numbers **1–4** select four wide by two high, three by three, a horizontal strip, or two wide by four high. Tap the desired top-left corner. The kit stays within the panel. The ninth position in the three-by-three layout is empty. For a custom arrangement press **5**, select a sound with **1–8**, then tap its pad. Placing it on another sound swaps the two. Press **Pattern Settings** again to finish and remember the layout in the connected bridge.
 

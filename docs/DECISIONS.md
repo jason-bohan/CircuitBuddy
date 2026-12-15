@@ -20,7 +20,7 @@ Claude Code, 12 December 2026. Every open choice from today's work, in one place
 | 7 | **FM-1 sampler buffer** (128 KB: the playable keyboard sample, 16 slices, Use take) | a. Keep. b. Cap at 64 KB (still one full take; sampler files ≤ ~1.5 s). c. Move keyboard-sampler playback to the Rhythm | **a until the RAM has a use**, then b |
 | 8 | **What to spend freed FM-1 RAM on** (44 KB of pool free now) | more WTS voices / longer recording / kit state for Product 3 | **Longer recording**: it's the limit you'll feel first (a take is 1.49 s) |
 | 9 | **Remembered USB host mode** at power-up, or the ENV gesture each time | remembered / gesture | Decide after bench B11 |
-| 10 | **Where the eight phrases live**: on the Rhythm card only, or also in FM-1 flash | card only / both | **Card only** (one authoritative project, Product 5), unless B3 shows loading is too slow |
+| 10 | **Where the eight phrases live**: on the Rhythm card only, or also in FM-1 flash | card only / both | **Both**: the Rhythm module cannot receive MIDI or touch the card, so the eight engine phrases must move into FM-1 firmware (Product 6); the card keeps the authoritative project record |
 
 ## After the bench session ([BENCH_SESSION.md](BENCH_SESSION.md))
 
@@ -34,6 +34,6 @@ Claude Code, 12 December 2026. Every open choice from today's work, in one place
 
 ## Repository housekeeping (not musical)
 
-- The repo has **no commits yet**. A first commit, even a local one, protects today's work. (`.gitignore` now excludes the 357 MB `build/` folder, so a commit stays small.)
+- The repo has been committed since (593 commits by 14 December 2026). (`.gitignore` excludes the 357 MB `build/` folder, so commits stay small.)
 - OpenCode's config sets a 6,000-token default model and holds a Moonshot API key in plain text. Change the default model, and move the key to an environment variable.
 - Antigravity's quota resets on 16 December.
