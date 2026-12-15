@@ -1,4 +1,5 @@
 import array
+import re
 import subprocess
 import tempfile
 import unittest
@@ -172,3 +173,50 @@ class MasterMixer(unittest.TestCase):
         self.assertGreater(peak("settings"), 200)
         self.assertLess(peak("muted"), 4)
         self.assertLess(peak("bus"), 4)
+
+
+class MixerTrimReport(unittest.TestCase):
+    """107/9: one frame with all eight slot trims and FM-1 Out, so a view need not wait for SELECT."""
+
+    @staticmethod
+    def reports(script):
+        """Run script; each "mark NAME" collects the 107/9 frames sent since the previous mark."""
+        body = []
+        for line in script:
+            body += ["sysex_out", f"echo @{line[5:]}@"] if line.startswith("mark ") else [line]
+        result, _, _ = run(body)
+        tokens = re.split(r"@(\w+)@", result.stdout)
+        groups = {mark: [bytes.fromhex(m) for m in re.findall(r"sysex< (F0 7D 43 42 6B 09 [0-9A-F ]+F7)", text)]
+                  for text, mark in zip(tokens[0::2], tokens[1::2])}
+        return result, groups
+
+    def test_report_carries_every_trim_and_follows_changes(self):
+        # kit, WTS (focus), empty, Bass, empty x3, WTS: slot 3 is never selected below.
+        rack = sysex(87, 1,1,1, 2,1,2, 0,0,0, 4,1,1, 0,0,0, 0,0,0, 0,0,0, 2,1,1)
+        burst = []
+        for _ in range(10):
+            burst += [sysex(107, 3, 1, 63), "wait 4"]
+        script = ["wait 100", rack, "wait 50", "mark boot", sysex(107, 9), "wait 50", "mark asked",
+                  sysex(107, 1), "wait 50", "mark opened",
+                  sysex(107, 3, 3, 54), "wait 50", "mark unselected",
+                  "mark burst_start", *burst, "wait 100", "mark burst",
+                  "spin K2 -3", "wait 50", "mark output",
+                  "wait 300", "mark idle",
+                  sysex(107, 1), "expect mixer_open 0", sysex(80, 0, 1, 0), "wait 50", "mark project"]
+        result, got = self.reports(script)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        frame = lambda *trims: bytes([240, 125, 67, 66, 107, 9, *trims, 247])
+        self.assertEqual(got["boot"], [], "nothing changed: no unsolicited report")
+        self.assertEqual(got["asked"], [frame(*[100] * 9)], "a request answers with all trims")
+        self.assertEqual(got["opened"], [frame(*[100] * 9)], "opening the mixer reports")
+        self.assertEqual(got["unselected"], [frame(100, 100, 100, 90, 100, 100, 100, 100, 100)],
+                         "an unselected slot's trim reaches the report without SELECT")
+        # Ten turns over ~40 ms: rate-limited to a few frames; the last carries the final trim.
+        self.assertLessEqual(len(got["burst_start"]) + len(got["burst"]), 3)
+        self.assertEqual(got["burst"][-1], frame(100, 90, 100, 90, 100, 100, 100, 100, 100))
+        self.assertEqual(len(got["output"]), 1)
+        self.assertEqual(got["output"][0][:14], frame(100, 90, 100, 90, 100, 100, 100, 100, 100)[:14])
+        self.assertLess(got["output"][0][14], 100, "K2 changes FM-1 Out in the report")
+        self.assertEqual(got["idle"], [], "no change, no frames")
+        self.assertEqual(got["project"], [frame(*[100] * 8, got["output"][0][14])],
+                         "a project load resets slot trims and reports them, mixer closed")

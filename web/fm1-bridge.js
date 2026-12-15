@@ -157,7 +157,8 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     m=>recorder.splitPrimary(m[1],m[2],slots.primarySplit));
   let mixerOpen=false,mixerTypes=[],nativeMask=-1,pendingMixerSlot=-1;
   // Read-only Buddy Mixer state for web/mixer.html; polls 107/7 only while a mixer view is open.
-  const mixerView=mixerFeed({request:()=>{if(live && output.state==="connected")output.send([...header,107,7,247]);}});
+  const mixerView=mixerFeed({request:()=>{if(live && output.state==="connected")output.send([...header,107,7,247]);},
+    trims:()=>{if(live && output.state==="connected")output.send([...header,107,9,247]);}});
   const rhythmSends=rhythmSendReadback(snapshot=>mixerView.sends(snapshot));
   function syncRhythmSends(){
     const ready=live && rhythm?.state==="connected" && rhythmOutput?.state==="connected" &&
@@ -446,7 +447,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     }).catch(e=>{if(current())report(e.message);});
   }
   refreshRhythm();
-  output.send([...header,107,4,247]);
+  output.send([...header,107,4,247]);output.send([...header,107,9,247]);
   access.addEventListener("statechange",refreshRhythm);
   output.send([...header,5,1,1,1,1,1,1,1,247]);
   report(trackTwoPicker?"Track 2 pilot connected. Stop the Rhythm, then press Track 2.":

@@ -2008,6 +2008,7 @@ void app_frame(void){
     if(cb_band_until && (int32_t)(plat_ms()-cb_band_until)>=0){cb_band_until=0;cb_band[0]=0;cb_band_rev++;}
     if(cb_readout_until && (int32_t)(plat_ms()-cb_readout_until)>=0){cb_readout_until=0;cb_readout_rev++;cb_kit_dirty=1;}
     meter_enabled=mixer_open==CB_OVERLAY_MIXER;
+    mixer_trims_step();
     if(mixer_open){
         unsigned meter_full=panel_last_layout!=0x4000;
         if(mixer_dirty){
