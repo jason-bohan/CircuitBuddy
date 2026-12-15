@@ -412,6 +412,12 @@ In **Sample** view, a synth on a numbered track **3–8** shows a two-octave key
 
 In **Note** view, a note you tap lights at once, so you can see the chord you are drawing. The pads only show the notes drawn on them since you last changed track or moved the pitch range; changing either clears them. Notes recorded on the FM-1, or drawn on an earlier page, still appear on the FM-1 roll and on the [second screen](SECOND_SCREEN.md), which show the whole bar.
 
+### Play Arrhythmia's 303 on track 8
+
+Buddy Grid can play Arrhythmia's own 303 engine on Rhythm track 8 straight from the piano pads. The pack must use the 303 engine (`303.dse`): in the Arrhythmia loader choose **303.dse** as the pack's engine, use **Save choice**, and reload the pack. This is different from the FM-1's [Bass engine](BASS_ENGINE.md): Arrhythmia's sound runs on the Rhythm itself with no FM-1 or laptop, it plays one note at a time, and its notes record into the Rhythm's own track-8 pattern. Arm the Rhythm's own **Rec** with the transport running to record them.
+
+In **Sample** view, press **Velocity** to point the keyboard at track 8; Velocity lights amber and the pads take slot 8's colour. A hard press is an accent, and **Up**/**Down** move only the Rhythm's keyboard by an octave. Press a number button or **Velocity** again to return to the FM-1. Knobs **1–8** set cutoff, resonance, env mod, decay, accent, waveform, drive and slide time: for about a second the top row marks the knob you turned and the pads below show its value. When track 8 is in front on the native panel in its Sample or Note view, Buddy Grid follows it onto the 303 keyboard. [303 on track 8](RHYTHM_303.md)
+
 ## Earlier Rhythm companion (host 7228)
 
 
