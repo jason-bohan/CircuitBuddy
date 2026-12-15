@@ -26,6 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
+| Edit Pressure Bloom sustain on the FM-1 emulator | 🚧 Codex (2026-12-15 13:45), `codex/buddy-play-loop-editor`. web/pressure-bloom.js, web/lab.js, web/fm1.js, web/index.html, web/buddy-play-display.js, tools/song_simulator.py, tests/test_pressure_bloom.py. Live loop markers, one-mouse audition and card recall. |
 | Buddy Play dot-field display in the FM-1 emulator | ✅ Codex (2026-12-15). Layered dot field, chord names and step strip follow held keys and saved Pressure Bloom notes. Browser tests cover key release, replay and switching back to the project engine. |
 | Record and recall Pressure Bloom chords with Buddy Backbeat | ✅ Codex (2026-12-15). Rhythm and FM-1 Record target the pad when selected. The [browser rehearsal](tests/test_pressure_bloom.py) plays two chords with independent gates, saves, cold-loads and measures both chords repeating on the drum clock. Older simulated-card writers preserve the lane. |
 | Play an original bright pad over Buddy Backbeat | ✅ Codex (2026-12-15). Pressure Bloom plays from the emulator’s FM-1 keys and laptop keyboard. Browser tests held a chord past the sample length, released one note independently and verified that Buddy Backbeat kept playing and its saved project stayed intact. |
