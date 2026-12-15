@@ -28,7 +28,8 @@ navigator.requestMIDIAccess=async()=>access;
 const drafts=new Map();
 globalThis.localStorage={getItem:k=>drafts.get(k)??null,setItem:(k,v)=>drafts.set(k,v),removeItem:k=>drafts.delete(k)};
 let kit;
-const disconnect=await connectBridge(()=>{},undefined,undefined,k=>kit=k);
+const reports=[];
+const disconnect=await connectBridge(status=>reports.push(status),undefined,undefined,k=>kit=k);
 const cr=(...data)=>emit(rhythm,data),fx=(...data)=>emit(fm,data);
 const assign=(i,type)=>{cr(175,119,8+i);fx(...cb,66,i,type,247);};
 const packet=(mode,i,v)=>[...cb,107,mode,i,v,247];
@@ -58,6 +59,7 @@ try{
   clear();cr(175,119,9);await kit.follow(1,0);
   assert.deepEqual(trimReset(),[]);
   clear();cr(207,0);
+  assert.match(reports.at(-1),/^Rhythm project loaded\./);
   assert.deepEqual(trimReset(),[],"An observed load alone never resets");
   await kit.follow(1,0);
   assert.deepEqual(trimReset(),[trimPacket]);
@@ -67,8 +69,14 @@ try{
   clear();await kit.follow(1,0);
   assert.deepEqual(trimReset(),[],"Reload observation is one-shot");
 
-  clear();cr(207,64);await kit.follow(1,0);
-  assert.deepEqual(trimReset(),[],"A queued load doesn't qualify");
+  for(const program of [64,127]){
+    clear();cr(207,program);
+    assert.match(reports.at(-1),/^Rhythm project change queued\. Once it switches, follow/);
+    assert.equal(kit.binding(),null,"A request cannot verify the active project");
+    assert.deepEqual(toRhythm,[],"No automatic card read or Rhythm write");
+    await kit.follow(1,0);
+    assert.deepEqual(trimReset(),[],"A queued load doesn't qualify");
+  }
   clear();cr(207,0);cr(207,64);await kit.follow(1,0);
   assert.deepEqual(trimReset(),[],"A newer queued load invalidates");
   clear();cr(207,0);cr(207,2);await kit.follow(1,0);

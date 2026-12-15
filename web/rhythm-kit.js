@@ -209,11 +209,14 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
       const checking=!!kitEntry;
       // Channel 16 program changes 0–63 select immediately. 64–127
       // queue a selection and must not qualify as an observed reload.
+      const queuedProject=d[1]>=64;
       // A kit-only client has no Mixer reset to confirm.
-      const reloaded=typeof onConfirmedReload==="function" && d[1]<64 && binding?.project===d[1]?binding:null;
+      const reloaded=!queuedProject && typeof onConfirmedReload==="function" && binding?.project===d[1]?binding:null;
       forget(false);confirmedReload=reloaded;
       if(checking)kitStatus("Follow saved project");
-      report("Rhythm project loaded. Follow the current project to edit its pads.");
+      report(queuedProject
+        ?"Rhythm project change queued. Once it switches, follow the current project to edit its pads."
+        :"Rhythm project loaded. Follow the current project to edit its pads.");
       return false;
     }
     if(d.length===7 && [240,125,67,66,89,1,247].every((v,i)=>v===d[i])){polyPort=output();return true;}
