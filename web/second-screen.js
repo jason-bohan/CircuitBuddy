@@ -358,6 +358,34 @@ function drawPhrase() {
   strip(C.sky, "Hold a note for its gate and pitch");
 }
 
+// The pad changes ink when held. Its contour stays in logical coordinates and
+// can be filled in either colour, including after a resize of the pad bitmap.
+const kitContours = Array(8);
+function traceKitWave(path, wave, x, y) {
+  const extent = Math.max(1, ...wave.map(([lo, hi]) => Math.max(64 - lo, hi - 64)));
+  wave.forEach(([, hi], j) => {
+    const px = x + 50 + j * 114 / 15, py = y + 56 - (hi - 64) * 26 / extent;
+    if (j) path.lineTo(px, py); else path.moveTo(px, py);
+  });
+  for (let j = 15; j >= 0; j--) {
+    const [lo, hi] = wave[j];
+    path.lineTo(x + 50 + j * 114 / 15, y + 56 - Math.min((lo - 64) * 26 / extent, (hi - 64) * 26 / extent - .75));
+  }
+  path.closePath();
+}
+function fillKitWave(pad, wave, x, y) {
+  if (!hooks.cache || !globalThis.Path2D) {
+    g.beginPath(); traceKitWave(g, wave, x, y); g.fill(); return;
+  }
+  const key = JSON.stringify(wave);
+  if (kitContours[pad]?.key !== key) {
+    const path = new Path2D();
+    traceKitWave(path, wave, x, y);
+    kitContours[pad] = {key, path};
+  }
+  g.fill(kitContours[pad].path);
+}
+
 function drawKit() {
   g.font=font(15);
   let project=state.title;
@@ -376,14 +404,8 @@ function drawKit() {
     text(x + 12, y + 10, String(i + 1), 22, held ? C.ink : c, "left", 700);
     const wave=state.kit_wave[i];
     if(wave){
-      const extent=Math.max(1,...wave.map(([lo,hi])=>Math.max(64-lo,hi-64)));
-      g.fillStyle=held?C.ink:mix("#000000",c,.8);g.beginPath();
-      wave.forEach(([,hi],j)=>{
-        const px=x+50+j*114/15,py=y+56-(hi-64)*26/extent;
-        if(j)g.lineTo(px,py);else g.moveTo(px,py);
-      });
-      for(let j=15;j>=0;j--)g.lineTo(x+50+j*114/15,y+56-Math.min((wave[j][0]-64)*26/extent,(wave[j][1]-64)*26/extent-.75));
-      g.closePath();g.fill();
+      g.fillStyle=held?C.ink:mix("#000000",c,.8);
+      fillKitWave(i,wave,x,y);
     }
     g.save();g.beginPath();g.rect(x+12,y+92,152,24);g.clip();
     text(x+12,y+94,state.kit_name[i],13,held?C.ink:mix(c,"#ffffff",.4));g.restore();

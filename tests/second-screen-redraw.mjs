@@ -12,6 +12,14 @@ const DEFAULTS = {fillStyle: "#000000", strokeStyle: "#000000", lineWidth: 1, li
 const mul = (m, n) => [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3],
   m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
 let calls = 0;   // every context method call, main and layers, since the frame began
+let lines = 0;
+
+globalThis.Path2D = class {
+  commands = [];
+  moveTo(...a) { calls++; this.commands.push(["moveTo", a]); }
+  lineTo(...a) { calls++; lines++; this.commands.push(["lineTo", a]); }
+  closePath() { calls++; this.commands.push(["closePath", []]); }
+};
 
 class Ctx {
   constructor(node) { this.node = node; this.reset(); }
@@ -26,13 +34,17 @@ class Ctx {
   restore() { calls++; if (this.stack.length) this.st = this.stack.pop(); }
   beginPath() { calls++; this.path = []; }
   moveTo(...a) { this.seg("moveTo", a); }
-  lineTo(...a) { this.seg("lineTo", a); }
+  lineTo(...a) { lines++; this.seg("lineTo", a); }
   closePath() { this.seg("closePath", []); }
   rect(...a) { this.seg("rect", a); }
   roundRect(...a) { this.seg("roundRect", a); }
   arc(...a) { this.seg("arc", a); }
   clip() { calls++; this.st.clip = [...this.st.clip, [...this.path]]; }
-  fill() { calls++; this.use({op: "fill", path: [...this.path]}, ["fillStyle"]); }
+  fill(path) {
+    calls++;
+    const segments = path ? path.commands.map(([name, a]) => [name, a, this.st.tf]) : [...this.path];
+    this.use({op: "fill", path: segments}, ["fillStyle"]);
+  }
   stroke() { calls++; this.use({op: "stroke", path: [...this.path]}, ["strokeStyle", "lineWidth", "lineCap", "lineJoin"]); }
   fillText(...a) { calls++; this.use({op: "fillText", a}, ["fillStyle", "font", "textAlign", "textBaseline"]); }
   fillRect(...a) { calls++; this.use({op: "fillRect", a}, ["fillStyle"]); }
@@ -137,9 +149,9 @@ function run(stream, cache) {
     let t = performance.now();
     assert.equal(receive(s, m), 1, `${stream.name}: ${NAME[m[4]]} is accepted`);
     const decode = performance.now() - t;
-    calls = 0; drawMs = 0;
+    calls = 0; lines = 0; drawMs = 0;
     replay(s);
-    frames.push({type: NAME[m[4]], decode, ops: calls, ms: drawMs, picture: JSON.stringify(screen.ctx.ops, round)});
+    frames.push({type: NAME[m[4]], decode, ops: calls, lines, ms: drawMs, picture: JSON.stringify(screen.ctx.ops, round)});
   }
   if (stream.song) nodes.get("song").click();
   return frames;
@@ -178,6 +190,23 @@ for (const [type, share] of [["CURSOR", .5], ["TRANSPORT", .5], ["KNOBS", .5], [
 }
 for (const [type, r] of table) assert.ok(r.after <= r.before + 12 * r.n, `${type}: a cache miss costs only the copy`);
 console.log("Second screen redraw: every recorded and motion frame draws the same with stable layers, and moving parts redraw alone.");
+
+// Count contour segments on both the drawing context and reusable paths. Kit has
+// one 32-point outline per waveform; all its other artwork uses rounded rects and text.
+const padPeaks = (pad, phase) => sx(0x33, pad, ...range(16, j => [48 + (j + phase) % 13, 75 + (j * 3 + phase) % 17]).flat());
+const kit = (held, selected, colour = 0) => sx(0x32, held & 127, held >> 7, selected, colour, 1, 2, 3, 4, 5, 6, 7);
+const kitPage = rev => sx(0x11, 11, 2, 1, rev, 0);
+const pads = {name: "Kit waveform reuse", messages: [
+  sx(0x10, 1, 0), kitPage(1), padPeaks(0, 4), padPeaks(7, 9),
+  kit(129, 7), kit(1, 7), kit(0, 0), kit(1, 0, 4), sx(0x34, 0, 75, 73, 67, 75),
+  padPeaks(0, 4), kit(0, 7), padPeaks(0, 11), kitPage(2), padPeaks(7, 2),
+]};
+const directPads = run(pads, false), cachedPads = run(pads, true);
+for (const [i, frame] of cachedPads.entries()) assert.equal(frame.picture, directPads[i].picture, `Kit frame ${i} matches direct drawing`);
+assert.deepEqual(cachedPads.map(frame => frame.lines), [0, 0, 31, 31, 0, 0, 0, 0, 0, 0, 0, 31, 0, 31],
+  "only new pad peaks build a contour, including after a revision clears the thumbnails");
+assert.equal(directPads[4].lines, 62, "both held pads have waveforms");
+console.log("Kit waveforms: zero contour segments rebuilt on hits, selection, colour, name or duplicate peaks.");
 
 // The native Rhythm engine sounds on track 8 but its Buddy rack row can move.
 const rack = [1,2,1, 2,2,1, 0,0,0, 8,4,2, 0,0,0, 0,0,0, 0,0,0, 7,1,1];
