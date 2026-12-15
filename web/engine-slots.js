@@ -196,9 +196,18 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     if(stamp!==lastRack){onRack(data);lastRack=stamp;}
   }
   function primaryBars(bars){if(bars!==wtsBars){wtsBars=bars;publishRack();}}
+  function primarySnapshot(){
+    return {type:synth,patch:primaryPatch.slice(),...(arpModes[1]?{arp:arpModes[1]}:{})};
+  }
+  function primarySnapshotFor(scope){
+    // While another lane's capture is being copied, project() may have
+    // deferred swapping the rack. Never return the outgoing WTS patch.
+    return !closed && scope && scope===kit.binding() &&
+      key==="CircuitBuddy.Slots."+scope.pack+"."+scope.project ? primarySnapshot() : null;
+  }
   function snapshot(){
     return Array.from({length:8},(_,i)=>{
-      if(i===1)return {type:synth,patch:primaryPatch.slice(),...(arpModes[i]?{arp:arpModes[i]}:{})};
+      if(i===1)return primarySnapshot();
       const s=slots[i];if(!s)return null;
       const result={type:s.type,phrase:structuredClone(s.take.phrase)};
       if(arpModes[i])result.arp=arpModes[i];
@@ -806,7 +815,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     launcher=new SectionLauncher({sections:names,initial,tracks,onEvent:e=>{onEvent(e);if(e.kind==="cued")report(launcher.status());cueBand(e);}});
     return launcher;
   }
-  return {sections,receiveFM,receiveCR,project,snapshot,settled,inputTrigger,undo:undoTake,primaryBars,primarySplit:(pitch,vel)=>splitNote(1,synth,pitch,vel),kitState,setKit,finger,strikeSound,toggleKitStep,
+  return {sections,receiveFM,receiveCR,project,snapshot,primarySnapshotFor,settled,inputTrigger,undo:undoTake,primaryBars,primarySplit:(pitch,vel)=>splitNote(1,synth,pitch,vel),kitState,setKit,finger,strikeSound,toggleKitStep,
     hostedControl(index,cc,value,previous){
       if(index===selected && slots[index]?.type===formant)slots[index].take.control(cc===22?24:cc,value,previous);
     },

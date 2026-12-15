@@ -2,16 +2,23 @@ import assert from "node:assert/strict";
 import { mock } from "node:test";
 import * as rhythmFiles from "../web/rhythm-sample.js";
 import { blankPhrase } from "../web/jacquard-take.js";
-let archiveBytes;
+let archiveBytes, fileWrites=0;
 mock.module("../web/rhythm-sample.js",{exports:{...rhythmFiles,
     rhythmDirectory:async()=>[{id:4,name:"JQ8-GUARD"}],
     fetchRhythmSample:async()=>archiveBytes,
+    saveRhythmTake:async()=>{fileWrites++;throw Error("Unexpected SD write");},
 }});
-let primaryWrites=0, pauseRead, pauseWrite;
+let primaryWrites=0, pauseRead, pauseWrite, pauseStatus, failStatus;
+const stoppedWts={gen:1,pattern:0,safe:1,armed:0,running:false};
 mock.module("../web/jacquard-record.js",{exports:{jacquardPort:()=>({
     async nativeNotes(){
         if(pauseRead)await pauseRead;
-        return {state:{gen:1,running:false},notes:{0:{pitch:51,velocity:92,gate:3}}};
+        return {state:{...stoppedWts},notes:{0:{pitch:51,velocity:92,gate:3}}};
+    },
+    async status(){
+        if(pauseStatus)await pauseStatus;
+        if(failStatus)throw Error("Rhythm did not answer");
+        return {...stoppedWts};
     },
     async commit(){primaryWrites++;if(pauseWrite)await pauseWrite;},
 })}});
@@ -33,7 +40,7 @@ mock.module("../web/rhythm-kit.js", { exports: { rhythmKit(_access,_out,_report,
 const { rehearseTrackTwoClock } = await import("../web/track-two-clock.js");
 const { rehearseTrackTwoSwitch } = await import("../web/track-two-switch.js");
 const { encodeTrackTwoAssignment } = await import("../web/track-two-assignment.js");
-const { phraseWave } = await import("../web/jacquard-live.js");
+const { phraseWave, decodePhraseWave } = await import("../web/jacquard-live.js");
 const legacyPatch = [93,1,41], organPatch = [2,88];
 archiveBytes = phraseWave({...blankPhrase(),rackOnly:true,engineSlots:[
     null,{type:2,patch:legacyPatch},null,null,null,null,null,
@@ -42,6 +49,7 @@ archiveBytes = phraseWave({...blankPhrase(),rackOnly:true,engineSlots:[
 const { connectBridge }=await import("../web/fm1-bridge.js");
 const packet=(...payload)=>[240,125,67,66,111,...payload,247];
 const patch=[40,38,0,0,80,52,96,24,0,64];
+const defaultBass=[62,38,0,0,80,52,96,24,0,64];
 const fake=name=>Object.assign(new EventTarget(),{name,state:"connected",open:async()=>{}});
 const input=fake("CircuitBuddy FM-1"),output=fake(input.name);
 const inputCR=fake("Circuit Rhythm"),outputCR=fake(inputCR.name);
@@ -56,7 +64,7 @@ output.send=m=>{
     if (same(m,forced) || !dropClear && same(m,packet(3,1,4))) {
         nativeArmed=false;
         nativeNotes.clear();
-    } else if (!dropArm && same(m,packet(1,1,4,...patch))) {
+    } else if (!dropArm && (same(m,packet(1,1,4,...patch)) || same(m,packet(1,1,4,...defaultBass)))) {
         nativeArmed=true;
     } else if(autoStatus && m[4]===111 && m[5]===4){
         const reply=packet(4,2,1,4,...m.slice(8,12),Number(nativeArmed));
@@ -377,5 +385,56 @@ assert.deepEqual(await playback.selectWts(),archiveBytes);
 assert(!nativeArmed);
 at=sent.length;cr(251);cr(158,51,92);assert(!nativeOn(at));cr(252);
 cr(250);at=sent.length;cr(158,51,92);assert(nativeOn(at));cr(252);
+// Start Bass without a file. If the Rhythm can't confirm the original
+// WTS context, leave its native playback alone and never send the arm.
+rebound({pack:3,project:9});cr(175,119,9);await reads();cr(252);
+const writesBeforeSession=primaryWrites;
+failStatus=true;
+at=routePackets().length;
+assert.equal(await playback.selectBass(),false);
+assert.deepEqual(routePackets().slice(at).map(m=>m[5]),[4]);
+failStatus=false;
+at=sent.length;cr(250);cr(158,51,92);assert(nativeOn(at));cr(252);
+
+// Same pack and project numbers, but a new binding during readback.
+let releaseStatus;
+pauseStatus=new Promise(resolve=>{releaseStatus=resolve;});
+const staleSession=playback.selectBass();await reads();
+rebound({pack:3,project:9});
+releaseStatus();pauseStatus=null;
+assert.equal(await staleSession,false);
+assert(!nativeArmed);
+cr(175,119,9);await reads();cr(252);
+at=routePackets().length;
+assert(await playback.selectBass());
+assert(routePackets().slice(at).some(m=>same(m,packet(1,1,4,...defaultBass))));
+at=sent.length;cr(250);for(let i=0;i<14;i++)cr(248);cr(158,51,92);cr(252);
+assert(!nativeOn(at) && !sent.slice(at).some(m=>m[4]===111 && m[5]===2));
+const nativeLegacy=decodePhraseWave(await playback.selectWts());
+assert.equal(nativeLegacy.rackOnly,true); // not a complete backup of native patterns
+assert.deepEqual(nativeLegacy.notes,{});
+assert.deepEqual(nativeLegacy.engineSlots,[null,{type:2,patch:[32,1,70]}]);
+cr(250);at=sent.length;cr(158,51,92);assert(nativeOn(at));cr(252);
+
+const ownedKey="CircuitBuddy.Jacquard.3.10";
+const owned={...blankPhrase(),bars:2,notes:{0:{pitch:60,velocity:80,gate:7,scan:41}},
+    chords:{0:[{pitch:64,velocity:77,gate:9}]},automation:{0:{22:41}}};
+storage.set(ownedKey,JSON.stringify(owned));
+const ownedPatch={type:2,patch:[91,2,63],arp:3};
+storage.set("CircuitBuddy.Slots.3.10",JSON.stringify([null,ownedPatch]));
+rebound({pack:3,project:10});cr(175,119,9);await reads();cr(252);
+assert(await playback.selectBass());
+const ownedLegacy=decodePhraseWave(await playback.selectWts());
+const {engineSlots,...restoredDraft}=ownedLegacy;
+assert.deepEqual(restoredDraft,owned);
+assert.deepEqual(engineSlots,[null,ownedPatch]); // no kit, Track 8 or other rack material
+assert.equal(storage.get(ownedKey),JSON.stringify(owned));
+assert.equal(primaryWrites,writesBeforeSession);
+assert.equal(fileWrites,0);
+cr(250);at=sent.length;cr(248);cr(252);
+assert(sent.slice(at).some(m=>same(m,[158,60,80])));
+assert(sent.slice(at).some(m=>same(m,[158,64,77])));
+assert(await playback.selectBass()); // no need to reselect the current Rhythm track
+assert.deepEqual(decodePhraseWave(await playback.selectWts()),ownedLegacy);
 liveDisconnect();
 console.log("Rhythm receiver selects exactly one Track 2 source and keeps the parked WTS take read-only.");

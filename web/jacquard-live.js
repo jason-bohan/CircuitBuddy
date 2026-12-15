@@ -371,6 +371,30 @@ export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()
     }
     return false;
   }
+  async function trackTwoSnapshot(){
+    const {input,output}=ports();
+    if(!switchable() || parked || !selection || !input || !output)return null;
+    const scope=binding(), ticket=serial, pending=ready;
+    const current=()=>switchable() && !parked && selection && binding()===scope && serial===ticket;
+    try{
+      // Let an existing WTS read complete before asking the same port about
+      // focus. Don't reload the take or query a different hardware project.
+      const io=pending?await pending:jacquardPort(input,output);
+      if(!io || !current())return null;
+      const state=await io.status();
+      if(!current() || state.safe!==1 || state.running || state.armed ||
+         !context || state.gen!==context.gen || state.pattern!==context.pattern)return null;
+      const key="CircuitBuddy.Jacquard."+scope.pack+"."+scope.project;
+      if(cacheKey!==key)return null;
+      const primary=slots?.primarySnapshotFor(scope);
+      if(!primary)return null;
+      // A browser-owned draft is complete, including its locks and chords.
+      // Native WTS stays on the Rhythm: the browser's first-bar read isn't
+      // a backup of the whole native song and must never replace that song.
+      const phrase=take.owned?checkedPhrase(take.phrase):{...blankPhrase(),rackOnly:true};
+      return phraseWave({...phrase,engineSlots:[null,primary]});
+    }catch{return null;}
+  }
   async function archive(access,connectionCurrent=()=>true){
     const b=binding();if(!b || take.state!=="idle")throw Error("Finish recording and link the current project first.");
     const current=()=>!closing && connectionCurrent() && binding()?.pack===b.pack && binding()?.project===b.project;
@@ -417,6 +441,6 @@ export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()
     take.phrase=saved;take.owned=true;take.position=0;take.origin=0;persist();paint(true);await slots?.settled();return row;
   }
   return {receiveFM,receiveCR,transport,archive,restore,inputTrigger,mode,
-    parkTrackTwo,resumeWts,trackTwoRebind,splitPrimary,switchable,parked:()=>!!parked,
+    parkTrackTwo,resumeWts,trackTwoRebind,trackTwoSnapshot,splitPrimary,switchable,parked:()=>!!parked,
     stop(){closing=true;take.cancelUndo();stopClock();if(!parked){take.finish();persist();}take.silence();},invalidate(){detach();parked=null;}};
 }
