@@ -1,0 +1,39 @@
+#sectionControls:not([hidden]) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .5rem .75rem;
+  margin-top: 1rem;
+}
+#cuePadsShortcut[aria-pressed="true"] { border-color: #9bdcb0; }
+#cueStatus { color: #d4e2d9; font: 500 .9rem/1.4 system-ui, sans-serif; }
+.rhythm-case #grid .pad[data-cue-section] {
+  background: #0e0e12;
+  color: #dde0e7;
+  border-color: #54565c;
+  box-shadow: none;
+  padding: 0;
+  font-size: clamp(9px, 2.55cqw, 13px);
+}
+.rhythm-case #grid .pad[data-cue-section]:not(:focus-visible) {
+  outline: none !important; /* Hide the step editor's inline selection while cueing. */
+}
+.rhythm-case #grid .pad[data-cue-section]:focus-visible {
+  outline: 2px solid white !important;
+  outline-offset: 2px;
+}
+.rhythm-case #grid .pad[data-cue-section]::after { content: attr(data-cue-section); }
+@container (max-width: 350px) {
+  .rhythm-case #grid .pad[data-cue-section]::after {
+    display: block;
+    letter-spacing: -.03em;
+    transform: scaleX(.82);
+  }
+}
+.rhythm-case #grid .pad[data-cue-state="live"] { background: #c8cdd7; color: #151713; }
+.rhythm-case #grid .pad[data-cue-state="pending"] { background: #28d246; color: #101c12; }
+.rhythm-case #patternsKey[data-cue-pending] { box-shadow: inset 0 -3px #67e380; }
+@media (prefers-reduced-motion: no-preference) {
+  .rhythm-case #grid .pad[data-cue-state="pending"]:not([data-cue-beat]) { background: #041808; color: #c9f6d4; }
+  .rhythm-case #patternsKey[data-cue-pending]:not([data-cue-beat]) { box-shadow: inset 0 -3px #435044; }
+}

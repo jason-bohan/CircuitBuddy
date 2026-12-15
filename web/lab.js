@@ -1,4 +1,6 @@
 import {bindHeldButton} from "./rhythm-gestures.js";
+import {bindCuePads} from "./lab-cue-pads.js";
+import {LabSectionCue,fillSnareVelocity} from "./lab-section-cue.js";
 import {GATER_PAD,GridPerformance,LATCH_PAD} from "./rhythm-grid-performance.js";
 import {defaultScan} from "./jacquard.js";
 import {defaultOrgan, registrations} from "./organ.js";
@@ -26,6 +28,8 @@ const query=new URLSearchParams(location.search);
 const cardMode=query.get("card")==="sim" && query.get("pattern")==="buddy-backbeat";
 let cardBusy=false,cardRevision=0;
 const backbeat=query.get("pattern")==="buddy-backbeat";
+const sections=backbeat?new LabSectionCue():null;
+let cuePads=null;
 const seed=backbeat?[[0,8,10],[4,12]]:[[0,8],[4,12],[0,2,4,6,8,10,12,14],[3,15]];
 if(backbeat){
  $("tempo").value=100;
@@ -465,8 +469,12 @@ function render(){
    p.style.outlineOffset=copying||(n===selected&&midi)?"2px":"";
    p.title=names[tracks[r].sound]+" step "+(n%stride+1)+(copying?" · Copy source":"");p.setAttribute("aria-label",p.title);});
  $("first").setAttribute("aria-pressed",tr>=4);$("second").setAttribute("aria-pressed",tr<4);$("soundColor").value=tracks[tr].color;
- $("mute").textContent=(tracks[tr].mute?"Unmute ":"Mute ")+names[tr];$("grid").hidden=view!=="Steps";
- $("grid").style.display=view==="Steps"?"grid":"none";$("fxpad").hidden=view!=="FX";trackFxPads.hidden=view!=="TrackFX";
+ const cueOverlay=cuePads?.active();
+ cuePads?.paint(pad,sections.live,sections.pending,cursor>=0&&cursor%4<2,clock!==null);
+ $("mute").textContent=(tracks[tr].mute?"Unmute ":"Mute ")+names[tr];
+ $("grid").hidden=view!=="Steps"&&!cueOverlay;
+ $("grid").style.display=$("grid").hidden?"none":"grid";
+ $("fxpad").hidden=view!=="FX"||cueOverlay;trackFxPads.hidden=view!=="TrackFX"||cueOverlay;
  $("seqView").classList.toggle("active",view==="Steps");$("mixerKey").classList.toggle("active",view==="FX"||mixer.open);
  $("fxView").classList.toggle("active",view==="TrackFX");$("fxView").setAttribute("aria-pressed",view==="TrackFX");
  $("viewInfo").textContent=view==="TrackFX"?"Track FX · "+(sendFamily==="delay"?"Delay":"Reverb")+" sends · Session only":view==="FX"?"Demo pack: hold pad 27 for 1/16 Gater. Pad 16 latches for this view only. Other pads are not implemented.":"Tracks "+(Math.floor(tr/4)*4+1)+"–"+(Math.floor(tr/4)*4+4)+" · Steps "+(page*8+1)+"–"+(page*8+8);
@@ -479,6 +487,7 @@ function cancelAll(){for(const i of [...gesture.keys()])release(i,true);}
 function selectTrack(i){cancelStepModifiers();cancelAll();tr=i;selected=tr*stride+page*8+selected%8;render();}
 function setPage(p){cancelStepModifiers();cancelAll();page=p;selected=tr*stride+page*8+selected%8;render();}
 function press(i){
+ if(cuePads?.consume(i))return;
  if(gesture.has(i)||view!=="Steps")return;
  const n=index(i),track=Math.floor(n/stride);
  if(!mixer.open&&(duplicateHeld||duplicateArmed)){
@@ -610,6 +619,7 @@ for(let i=0;i<8;i++){
 
 for(let i=0;i<32;i++){
  const p=el("button",$("grid"),"pad");pad.push(p);
+ p.onclick=e=>{if(e.detail===0)cuePads?.consume(i);};
  p.onpointerdown=e=>{if(e.button===0){p.setPointerCapture(e.pointerId);press(i);}};
  p.onpointerup=()=>release(i);p.onpointercancel=p.onlostpointercapture=()=>release(i,true);
  p.oncontextmenu=e=>e.preventDefault();p.onkeydown=e=>{if(["Space","Enter"].includes(e.code)){e.preventDefault();if(!e.repeat)press(i);}};
@@ -743,7 +753,19 @@ $("settingsMidi").onclick=()=>{$("panelSettings").close();$("connectHardware").f
 
 $("panelSave").onclick=()=>save();$("projects").onclick=()=>cardMode?$("load").click():$("load").focus();
 $("tempoKey").onclick=()=>$("tempo").focus();$("pageSelect").onclick=()=>setPage((page+1)%8);
-$("patternsKey").onclick=()=>{cancelStepModifiers();closeMixer();leaveRhythmEffectView();render();};
+function tapPatterns(){cancelStepModifiers();closeMixer();leaveRhythmEffectView();render();}
+if(sections){
+ $("sectionControls").hidden=false;
+ cuePads=bindCuePads({
+   button:$("patternsKey"),shortcut:$("cuePadsShortcut"),status:$("cueStatus"),
+   onChoose(section){sections.choose(section);render();},
+   onTap:tapPatterns,
+   onChange(){
+     if(cuePads?.active()){cancelStepModifiers();cancelAll();}
+     render();
+   }
+ });
+}else $("patternsKey").onclick=tapPatterns;
 $("sampleKey").onclick=async()=>{cancelStepModifiers();closeMixer();leaveRhythmEffectView();render();await enable();openPage("sample");};
 $("velocityKey").onclick=()=>{cancelStepModifiers();closeMixer();leaveRhythmEffectView();openPage("step");$("velocity").focus();};
 function openGridFX(){cancelStepModifiers();closeMixer();if(view==="TrackFX")leaveRhythmEffectView();cancelAll();view="FX";render();}
@@ -812,13 +834,14 @@ function cancelDuplicateState(){
 function cancelStepModifiers(){cancelClearState();cancelDuplicateState();}
 
 for(const event of ["keydown","keyup"])window.addEventListener(event,e=>{
- if(e.key==="Escape"&&event==="keydown"){cancelStepModifiers();return;}
+ if(e.key==="Escape"&&event==="keydown"){cuePads?.cancel();cancelStepModifiers();return;}
  if(e.key!=="Shift")return;
  if(event==="keydown")keyboardShifts.add(e.code);
  else keyboardShifts.delete(e.code);
  paintShift();
 });
 function cancelPanelButtons(){
+ cuePads?.cancel();
  keyboardShifts.clear();cancelDials();cancelShift();cancelMixer();cancelNote();cancelFX();cancelStepModifiers();for(const cancel of cancelTrackKeys)cancel();clearGridPerformance();paintShift();
 }
 window.addEventListener("blur",cancelPanelButtons);
@@ -861,19 +884,31 @@ function schedule(){
  while(nextTime<rig.ctx.currentTime+.08){
   const at=Math.max(nextTime,rig.ctx.currentTime),col=nextCol,beat=15/bpm();
   tracks.forEach((t,i)=>{const s=steps[i*stride+col];if(!t.mute&&s.on)for(let r=0;r<s.repeats;r++)rig.drum(t.sound,s.velocity,at+r*beat/s.repeats,t.macro,i);});
+  if(sections?.live==="Fill"){
+   const snare=tracks[1],velocity=fillSnareVelocity(nextTick);
+   if(velocity&&!snare.mute&&!steps[stride+col].on)rig.drum(snare.sound,velocity,at,snare.macro,1);
+  }
   const ringsStep=nextTick%16;
   rings.schedule(nextTick,at,rig.ctx);
   const events=organLoop.events(nextTick++);
   if(events.length)rig.organ?.schedule(at,events);
   const rotor=events.find(event=>event.type==="rotor");
   stepTime=beat;
-  const organStep=(nextTick-1)%organLoop.length;
-  const id=setTimeout(()=>{timers.delete(id);cursor=col;ringsCursor=ringsStep;organCursor=organStep;if(rotor)heardSpeed=rotor.speed;applyOrganNotes(sequencedOrgan,events);render();},Math.max(0,(at-rig.ctx.currentTime)*1000));timers.add(id);
+  const absoluteStep=nextTick-1,organStep=absoluteStep%organLoop.length;
+  const id=setTimeout(()=>{
+   timers.delete(id);
+   // Both sections share the downbeat. Commit at the audible step, so a pad
+   // pressed during Web Audio's scheduling lookahead can still catch this bar.
+   sections?.advance(absoluteStep);
+   cursor=col;ringsCursor=ringsStep;organCursor=organStep;
+   if(rotor)heardSpeed=rotor.speed;applyOrganNotes(sequencedOrgan,events);render();
+  },Math.max(0,(at-rig.ctx.currentTime)*1000));timers.add(id);
   nextTime=at+beat;nextCol=(col+1)%patternLength;
  }
 }
 function stop(){
  starting=false;
+ sections?.stop();cuePads?.cancel();
  rings.finish(recordTick());rings.stop();liveRings.clear();ringsCursor=-1;
  organCursor=-1;sequencedOrgan.clear();
  if(organArmed)organLoop.finish(recordTick());
@@ -894,6 +929,7 @@ async function togglePlay(){
    await enable();
    if(token!==epoch)return;
    nextTime=rig.ctx.currentTime+.025;nextCol=nextTick=0;stepTime=15/bpm();
+   sections?.start();
    starting=false;clock=setInterval(schedule,20);
    if(organArmed||rings.recording)captureHeld();
    schedule();render();

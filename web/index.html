@@ -22,6 +22,7 @@ nav.gearline button[aria-pressed=true],#menuRows button.active{background:var(--
 #menuInspector input{accent-color:var(--section-accent)}
 </style>
 <link rel="stylesheet" href="rhythm-panel.css">
+<link rel="stylesheet" href="lab-cue-pads.css">
 <link rel="stylesheet" href="organ-roll.css">
 <link rel="stylesheet" href="organ-panel.css">
 <header><h1>CircuitBuddy</h1><span>Pattern lab · Browser preview</span> <nav class="roll-picker" aria-label="Piano rolls"><button id="viewOrganRoll" aria-pressed="false">Organ roll</button><button id="viewRingsRoll" aria-pressed="false">Rings roll</button></nav></header>
@@ -161,6 +162,10 @@ nav.gearline button[aria-pressed=true],#menuRows button.active{background:var(--
 <div class="pad-bay"><div class="grid" id="grid" aria-label="Pattern steps"></div></div>
 <div class="rail"><button id="mixerKey">Mixer<em>Grid FX</em></button><button id="fxView">FX<em>Side Chain</em></button><button id="recordOrgan" disabled aria-label="Record Organ" aria-pressed="false"><b class="rec-dot">●</b><em>Rec Quantise</em></button><button id="play" aria-label="Play">▶</button></div></div>
 <div class="pad-legends" aria-hidden="true"><span>One Shot</span><span>Gated</span><span>Loop</span><span>Reverse</span><span>Choke</span><span></span><span>Keyboard</span><span>Slice</span></div></div>
+<div id="sectionControls" hidden>
+  <button id="cuePadsShortcut" type="button" aria-pressed="false" aria-controls="grid" title="Choose Verse or Fill with one mouse or keyboard">Cue section</button>
+  <output id="cueStatus" aria-live="polite"></output>
+</div>
 <div class="controls"><label>Tempo <input id="tempo" type="number" min="40" max="240" value="112"> BPM</label><button id="mute">Mute track</button><label>Sound color <input type="color" id="soundColor"></label><span id="viewInfo" class="hint"></span></div></section>
 <section class="panel"><button class="pop" id="pop">Pop out FM-1 ↗</button><h2>M-VAVE FM-1</h2><iframe id="fm" class="device" title="Playable FM-1 panel"></iframe>
 <nav class="gearline" aria-label="FM-1 pages"><button id="engines">Engines</button><button id="inserts">FM-1 inserts</button><button id="effects">Rhythm Grid FX</button><button id="stepPage">Step</button><button id="arpPage">ARP</button><button id="trackFxPage">Track FX</button><button id="openScreen">Pop out screen</button></nav>
