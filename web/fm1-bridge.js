@@ -458,14 +458,18 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     const switcher=rehearseTrackTwoSwitch({project:trackTwoProject,bass:trackTwoBass,
       wtsNote:(pitch,velocity)=>output.send([velocity?158:142,pitch,velocity])});
     const changeable=()=>live && !archiveJob && !restoreJobs && recorder.switchable();
-    let transitioning=false,bassConfirmation;
+    let transitioning=false,bassConfirmation,bassDraft;
+    function draftFor(scope){
+      if(bassDraft && (bassDraft.scope!==scope || bassDraft.epoch!==trackTwoBass.generation()))bassDraft=null;
+      return bassDraft;
+    }
     async function transition(unavailable,run,permit=()=>true){
       const scope=trackTwoProject(), portGeneration=rhythmGeneration;
       if(transitioning || !scope || !changeable() || !permit())return unavailable;
-      const epoch=trackTwoBass.generation();
+      const epoch=trackTwoBass.generation(), interval=recorder.stoppedInterval();
       const connected=()=>live && rhythmGeneration===portGeneration && trackTwoProject()===scope &&
         input.state==="connected" && output.state==="connected";
-      const current=()=>connected() && changeable() && permit();
+      const current=()=>connected() && changeable() && recorder.stoppedInterval()===interval && permit();
       transitioning=true;
       try{
         return await navigator.locks.request("circuitbuddy-rhythm-files",()=>
@@ -491,7 +495,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
         return transition(false,async(scope,current,connected)=>{
           if(!trackTwoBass.ready())return false;
 
-          const before=switcher.generation();
+          const before=switcher.generation(), draft=draftFor(scope);
           // Old or already armed peers are left exactly as found. Version 1
           // only tells us a write is understood, not that it took effect.
           const preflight=await trackTwoBass.inspectNative();
@@ -502,7 +506,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
             if(!legacy || !current() || switcher.generation()!==before)return false;
             try{
               candidate=encodeTrackTwoAssignment({scope,legacy,assignment:{
-                kind:"bass",patch:fullBassPatch([62,38,0,0]),phrase:blankPhrase(),
+                kind:"bass",patch:draft?.patch ?? fullBassPatch([62,38,0,0]),phrase:draft?.phrase ?? blankPhrase(),
               }});
             }catch{return false;}
           }
@@ -514,32 +518,52 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
             return run();
           });
           if(!armed)return false;
-          const owner=switcher.generation();
+          const owner=switcher.generation(), armedEpoch=trackTwoBass.generation();
           const status=await trackTwoBass.inspectNative();
           if(status?.armed===true && current() && switcher.generation()===owner){
             const clock=rehearseTrackTwoClock(switcher,owner,assignment.phrase);
             if(recorder.parkTrackTwo(clock)){
-              bassConfirmation={owner,epoch:trackTwoBass.generation()};
+              bassConfirmation={owner,epoch:trackTwoBass.generation(),phrase:assignment.phrase};
+              bassDraft=null;
               return true;
             }
           }
           // Never report success or resume the old sound after an
           // unconfirmed write. The stopped switch-back can verify clearance.
-          if(connected())switcher.recoverWts();
+          if(connected()){
+            const retain=draft && draft===draftFor(scope) && trackTwoBass.generation()===armedEpoch;
+            switcher.recoverWts();
+            if(retain)draft.epoch=trackTwoBass.generation();
+          }
           return false;
         },permit);
       },
       async selectWts(permit){
-        return transition(null,async(_scope,current)=>{
+        return transition(null,async(scope,current)=>{
           if(!recorder.parked())return null;
+          let draft=draftFor(scope);
+          if(confirmedBass()){
+            const patch=await trackTwoBass.inspectPatch();
+            // Avoid cutting the live sound if we cannot safely keep its edits.
+            if(!patch || !current() || !confirmedBass())return null;
+            draft={scope,patch,phrase:bassConfirmation.phrase};
+          }
           const legacy=switcher.recoverWts();
+          // Our own clear advances the route epoch; an unrelated reset must
+          // never carry the draft forward to a different native connection.
+          if(draft){
+            draft.epoch=trackTwoBass.generation();
+            bassDraft=draft;
+          }
           const generation=switcher.generation();
           let status=await trackTwoBass.inspectNative();
           if(!current() || switcher.generation()!==generation)return null;
           if(status?.armed===true){
             // A previous clear may have been dropped. Re-send only while
             // parked and to the same still-connected project and native port.
+            draft=draftFor(scope);
             trackTwoBass.reassertClear();
+            if(draft)draft.epoch=trackTwoBass.generation();
             const retry=switcher.generation();
             status=await trackTwoBass.inspectNative();
             if(!current() || switcher.generation()!==retry)return null;
