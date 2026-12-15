@@ -525,7 +525,7 @@ function pressTrack(i,event){
    if(menus.engines.items[i])trackPress={i,engine:true};
    return;
  }
- trackPress={i,at:performance.now(),prior:{tr,selected,editPage}};
+ trackPress={i,at:performance.now(),prior:{tr,selected,editPage,view}};
  leaveRhythmEffectView();
  tr=i;selected=tr*stride+page*8+selected%8;editPage="sample";render();
 }
@@ -538,6 +538,9 @@ function releaseTrack(i,cancelled){
    msg(menus.engines.items[i][0]+(i&&i!==organIndex&&i!==ringsIndex?" · engine preview":" · playable synth"));
  }else if(cancelled||performance.now()-at>=trackHoldMS){
    ({tr,selected,editPage}=prior);
+   // Restore the view, not a latched or held performance effect. Leaving
+   // Grid FX released those on press; don't silently reapply them.
+   if(view==="Steps")view=prior.view;
    render();
  }
 }
