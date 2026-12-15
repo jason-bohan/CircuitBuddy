@@ -158,6 +158,12 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
   },()=>{
     // A remap can make the former Formant channel a different track.
     formant.bind(kit.formantSeed());publishMixerRoutes();syncRhythmSends();
+  },session=>{
+    // 107/10 resets only FM-1 Buddy trims for this exact followed project.
+    // The resulting 107/9 report is read-only; do not send Rhythm CC29 here.
+    if(!live || kit.binding()!==session || rhythm?.state!=="connected" ||
+       rhythmOutput?.state!=="connected" || input.state!=="connected" || output.state!=="connected")return;
+    output.send([...header,107,10,session.pack,session.project,247]);
   });
   if(playbackEnabled || typeof onTrackTwoBass==="function"){
     trackTwoBass=trackTwoBassRoute({
