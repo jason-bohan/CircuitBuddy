@@ -10,7 +10,7 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{}){
   const bindingKey="circuitbuddy.rhythm.followProject";
   let extraKit,polyPort=null,mapSignature="";
   const sampleAt=ch=>extraKit?extraKit.refs[ch]:tracks[ch]?.slot;
-  let binding, pendingRow, bindingInProgress=false;
+  let binding, pendingRow, bindingInProgress=false, kitEntry;
   let synthSelected=false;
   const output=()=>[...access.outputs.values()].find(p=>isRhythm(p)&&p.state==="connected");
   const isSettings=d=>d.length>=27 && [240,0,32,41,1,99,9].every((v,i)=>d[i]===v);
@@ -22,13 +22,13 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{}){
     try{return await pending.wav;}catch(e){if(source===pending)source=null;throw e;}
   }
   let selectedSlot=-1, loadingRow=false;
-  async function settings(){
+  async function settings(requireComplete=false){
     const input=[...access.inputs.values()].find(p=>isRhythm(p)&&p.state==="connected"),port=output();
     if(!input||!port)throw Error("Connect the Rhythm.");
     await input.open();
     return new Promise((resolve,reject)=>{
       const finish=()=>{clearTimeout(timer);input.removeEventListener("midimessage",got);};
-      function got({data}){if(isSettings(data)){finish();resolve({id:data[25],channels:[...data.slice(7,15)]});}}
+      function got({data}){if(isSettings(data) && (!requireComplete || data[data.length-1]===247)){finish();resolve({id:data[25],channels:[...data.slice(7,15)]});}}
       const timer=setTimeout(()=>{finish();reject(Error("Could not read the active Rhythm pack."));},2500);
       input.addEventListener("midimessage",got);
       try{port.send([240,0,32,41,1,99,73,247]);}catch(e){finish();reject(e);}
@@ -42,7 +42,7 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{}){
       if(restoreSlot)port.send([176+ch,8,slot]);
     }
   }
-  function stop(restorePreview=true){projectName="";mappedSlots=[];miniatures.clear();extraKit=null;source=null;mapActive=false;heldMask=0;endPreview(restorePreview);epoch++;selected=-1;selectedSlot=-1;loadingRow=false;tracks=[];peaks.clear();binding=null;onBinding();pendingRow=undefined;bindingInProgress=false;synthSelected=false;}
+  function stop(restorePreview=true){kitEntry=null;projectName="";mappedSlots=[];miniatures.clear();extraKit=null;source=null;mapActive=false;heldMask=0;endPreview(restorePreview);epoch++;selected=-1;selectedSlot=-1;loadingRow=false;tracks=[];peaks.clear();binding=null;onBinding();pendingRow=undefined;bindingInProgress=false;synthSelected=false;}
   function forget(restorePreview=true){stop(restorePreview);localStorage.removeItem(bindingKey);}
   async function follow(id,project,firstRow){
     stop();const current=epoch;bindingInProgress=true;pendingRow=firstRow;
@@ -91,7 +91,43 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{}){
   function mark(ch){
     const t=tracks[ch];fm.send([240,125,67,66,53,ch,t.slot,t.start,t.length,247]);
   }
+  // Replace the native pad labels and invalidate the old miniature generation.
+  // The selected tile name is also rendered in the LCD's wide detail row.
+  function kitStatus(text){
+    const label=Array.from(text,c=>c.charCodeAt(0));
+    fm.send([240,125,67,66,59,0,label.length,...label,0,0,0,0,0,0,0,247]);
+    fm.send([240,125,67,66,94,...label,247]);
+  }
+  function enterKit(){
+    if(!binding || kitEntry?.checking)return;
+    const entry=kitEntry={checking:true,next:null};
+    const expected=binding;
+    // Cancel old display work, not transport, auditions or drum triggers.
+    epoch++;loadingRow=false;mapActive=false;selected=selectedSlot=-1;
+    kitStatus("Checking Rhythm pack");
+    function unavailable(){
+      if(kitEntry!==entry || binding!==expected)return;
+      entry.checking=false;entry.next=null;
+      kitStatus("Follow saved project");
+      report("Could not verify the Rhythm pack. Follow its current saved project.");
+    }
+    settings(true).then(device=>{
+      if(kitEntry!==entry || binding!==expected)return;
+      if(!Number.isInteger(device.id) || device.id<0 || device.id>=32){unavailable();return;}
+      if(device.id!==expected.pack){packChanged();return;}
+      kitEntry=null;
+      (entry.next ?? (()=>kitMap(0,undefined,undefined,true)))();
+    },unavailable);
+    return true;
+  }
+  function packChanged(){
+    const checking=!!kitEntry;
+    forget(false);pack=undefined;rows=[];
+    if(checking)kitStatus("Follow saved project");
+    report("Rhythm pack changed. Follow its current project.");
+  }
   function show(ch,force=false){
+    if(kitEntry){if(kitEntry.checking)kitEntry.next=()=>show(ch,force);return;}
     const t=tracks[ch],slot=sampleAt(ch),row=rows.find(row=>row.id===slot);
     if((!force||loadingRow) && selected===ch && selectedSlot===slot)return;
     const current=++epoch;selected=ch;selectedSlot=slot;
@@ -112,8 +148,10 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{}){
       .finally(()=>{if(current===epoch)loadingRow=false;});
   }
   let mapActive=false,heldMask=0;
-  function kitMap(ch,refs,layout){
-    endPreview();++epoch;loadingRow=false;synthSelected=false;selected=ch;selectedSlot=tracks[ch]?.slot??-1;
+  function kitMap(ch,refs,layout,preservePreview=false){
+    if(kitEntry){if(kitEntry.checking)kitEntry.next=()=>kitMap(ch,refs,layout,preservePreview);return;}
+    if(!preservePreview)endPreview();
+    ++epoch;loadingRow=false;synthSelected=false;selected=ch;selectedSlot=tracks[ch]?.slot??-1;
     const slots=Array.from({length:8},(_,i)=>refs?refs[i]:tracks[i]?.slot);
     const signature=JSON.stringify([pack,slots,layout?.shape,layout?.positions]);
     if(mapActive && signature===mapSignature){fm.send([240,125,67,66,61,ch,heldMask&127,heldMask>>7,247]);return;}
@@ -131,7 +169,7 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{}){
   }
   async function padOverview(d){
     const map=mappedSlots,pad=d[7],slot=map[pad],id=pack;
-    if(!mapActive || pad>=8 || !map.length)return;
+    if(kitEntry || !mapActive || pad>=8 || !map.length)return;
     const reply=pairs=>fm.send([240,125,67,66,93,d[5],d[6],pad,...pairs,247]);
     if(!rows.some(r=>r.id===slot)){reply([]);return;}
     if(miniatures.has(slot)){reply(miniatures.get(slot));return;}
@@ -150,7 +188,9 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{}){
   function receive(d){
     if(d.length===2 && d[0]===0xcf){
       // A reload can replace the active tracks even when its slot number is the same.
-      forget(false);report("Rhythm project loaded. Follow the current project to edit its pads.");
+      const checking=!!kitEntry;
+      forget(false);if(checking)kitStatus("Follow saved project");
+      report("Rhythm project loaded. Follow the current project to edit its pads.");
       return false;
     }
     if(d.length===7 && [240,125,67,66,89,1,247].every((v,i)=>v===d[i])){polyPort=output();return true;}
@@ -186,7 +226,8 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{}){
     }
     if(!tracks.length)return false;
     if(isSettings(d)){
-      if(d[25]!==pack){forget(false);report("Rhythm pack changed. Follow its current project.");}
+      if(kitEntry && (d[d.length-1]!==247 || d[25]>=32))return false; // invalid settings cannot establish identity
+      if(d[25]!==pack)packChanged();
       else if(channels.some((v,i)=>v!==d[7+i])){
         const next=Array.from(d.slice(7,15));
         if(next.some(v=>v>15)||new Set(next).size!==8){
@@ -320,5 +361,5 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{}){
       port.send([velocity?144+ch:128+ch,60,velocity]);
       if(flip)port.send([176+ch,8,previous]);},showDrum:ch=>{mapActive=false;if(tracks[ch])show(ch,true);},packs:async()=>{const {id}=await settings();return (await rhythmDirectory(access)).filter(p=>p.id===id);},
     projects:id=>rhythmProjects(access,id),currentProject:id=>binding?.pack===id?binding.project:null,
-    follow,restore,forget,assign,receive,edit,replace,preview,stop};
+    enterKit,leaveKit(){kitEntry=null;},kitDisplayPending:()=>!!kitEntry,follow,restore,forget,assign,receive,edit,replace,preview,stop};
 }

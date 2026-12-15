@@ -353,6 +353,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     }
     if(data[4]===17 && data.length===10 && ack && data[5]===ack.lo && data[6]===ack.hi && (data[7]+128*data[8])===ack.seq)ack.finish();
     if(data[4]===16 && (data[7]===5 ? data.length===14 : (data[7]<=4 || data[7]===6) && (data.length===11||data.length===12||data[7]<2 && data.length===13 && data[11]<8))){
+      if(data[7]===6 && kit.kitDisplayPending?.())return;
       const request=Array.from(data.slice(5,-1));
       latest=request;editorSource=undefined;queue=queue.then(()=>serve(request));
     }
@@ -374,6 +375,11 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
        rhythm.state!=="connected" || input.state!=="connected" || output.state!=="connected"))return;
     let dashboard=false;
     if(data.length===3 && data[0]===175 && data[1]===93){
+      // The module distinguishes a Sample track button from a Note page button.
+      if(data[2]===0 && kit.enterKit?.()){
+        if(latest?.[2]===6)latest=undefined;
+        editorSource=undefined;
+      }
       pendingMixerSlot=-1;
       if(!mixerOpen || data[2]>=16)return;
       const slot=data[2]&7;
@@ -383,6 +389,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
       dashboard=true;
     }
     if(data.length===3 && data[0]===175 && data[1]===119 && data[2]>=1 && data[2]<=15){
+      if(data[2]>=9)kit.leaveKit?.();
       const slot=data[2]>=9?data[2]-8:0;
       // Earlier modules also identify slots 2–8 unambiguously in Sample view.
       dashboard=mixerOpen && (dashboard || pendingMixerSlot===slot || data[2]>=9);
