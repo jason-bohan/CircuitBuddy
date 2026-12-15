@@ -1,0 +1,55 @@
+"""Rehearse the native Packs entry, reply and controls on the real host app."""
+import unittest
+
+from test_chord_engine import run, sysex
+from test_fm1_mvp import HOST
+
+
+def request(op, token, page=0):
+    return "expect_sysex " + bytes([240,125,67,66,113,op,1,token,0,0,0,page,247]).hex(" ")
+
+
+def reply(token, active, entries=None):
+    mask = [0] * 5
+    rows = []
+    for slot, name in entries or []:
+        mask[slot // 7] |= 1 << (slot % 7)
+        rows.extend([slot,len(name),*name.encode("ascii")])
+    return sysex(113,2,1,token,0,0,0,0,int(entries is not None),active,len(entries or []),*mask,*rows)
+
+
+@unittest.skipUnless(HOST.is_file(), "build the CircuitBuddy host simulator first")
+class RhythmPacksAppTest(unittest.TestCase):
+    def replay(self, script):
+        result, _wavs, _pics = run(script)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("FAIL", result.stdout)
+
+    def test_read_only_overlay_does_not_replace_edit_browser(self):
+        catalog = [(1,"Buddy Formant"),(2,"Buddy303"),(3,"Buddy Rings"),(4,"Buddy FM")]
+        self.replay([
+            "wait 100", "expect packs_overlay 0", "sysex_out",
+            "press HOME", "tap EDIT", "release HOME", "wait 50",
+            "expect packs_overlay 1", request(0,1), reply(1,3),
+            "expect packs_active 3", "expect packs_count 0",
+            "tap SEL", "wait 30", request(1,2), reply(2,3,catalog),
+            "expect packs_count 4", "expect packs_highlight 1", "spin SELECT 1",
+            "wait 30", "expect packs_highlight 2", "expect packs_active 3",
+            "out", "tap PLAY", "wait 40", "expect_no_out USB AF 75 02",
+            reply(2,1,catalog), "expect packs_active 3",  # duplicate cannot repaint
+            "wait 2200", request(0,3), reply(3,4,catalog),
+            "expect packs_active 4", "expect packs_highlight 2",
+            "tap SEQ", "wait 20", "expect packs_overlay 0", "expect cb_page 0",
+            "tap EDIT", "wait 30", "expect cb_page 2", "expect packs_overlay 0",
+        ])
+
+    def test_usb_loss_retires_names_and_former_active_status(self):
+        self.replay([
+            "wait 100", "press HOME", "tap EDIT", "release HOME", "wait 30",
+            reply(1,3,[(3,"Buddy Rings")]), "expect packs_count 1",
+            "usb unplug", "wait 30", "expect packs_count 0", "expect packs_active -1",
+            "usb plug", "wait 80", request(0,2), reply(1,3,[(3,"Buddy Rings")]),
+            "expect packs_active -1", reply(2,4,[(4,"Buddy FM")]),
+            "expect packs_active 4", "expect packs_count 1",
+            "tap HOME", "wait 30", "expect packs_overlay 0",
+        ])

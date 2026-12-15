@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+#ifndef CB_RHYTHM_PACKS_PANEL_H
+#define CB_RHYTHM_PACKS_PANEL_H
 /* Read-only LCD, called with a single checked catalogue snapshot. Neither
  * catalogue refresh nor a load is performed here. Use -1 for unknown active
  * or unhighlighted; slot IDs match the directory, labels are one-based. */
@@ -74,3 +76,5 @@ static void rhythm_packs_panel_draw(const struct rhythm_packs_panel *p){
     cv_blit(8,139);
     panel_keys(PK("SEL","Browse",P_SKY),PK("RHYTHM","Pad + Play",P_MINT),PN);
 }
+
+#endif
