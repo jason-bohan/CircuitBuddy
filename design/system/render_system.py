@@ -13,6 +13,7 @@ icons), so the firmware can draw them with lcd_fill/cv_rect and a few bitmaps.
 Fonts are the firmware's Barlow set (gen_font.py "barlow").
 
     python design/system/render_system.py
+    python3 design/system/render_system.py --capture-formant   # also re-shoot Formant (host build)
 """
 import math
 from pathlib import Path
@@ -668,6 +669,37 @@ def visualizer(beat=1, division=6, bar=1):
     return p.im
 
 
+# Formant's four knob pages (firmware/formant-panel.h) are FM-1 host-simulator captures, not
+# redrawn here. `python3 design/system/render_system.py --capture-formant` (Linux/WSL, after
+# `python3 platform/fm1-base/tools/build.py firmware --host`) replaces them: Robot, Vowel 50,
+# Attack 40, and all six later macros observed, as in tests/test_formant_pages.py.
+FORMANT_PAGES = ["21-formant-voice", "22-formant-envelope", "23-formant-tail-tone", "24-formant-texture"]
+
+
+def capture_formant():
+    import subprocess
+    import tempfile
+    host = ROOT / "firmware/build/host/circuitbuddy_host"
+
+    def sysex(*body):
+        return "sysex " + bytes([240, 125, 67, 66, *body, 247]).hex(" ")
+    script = ["wait 100", sysex(104, 0, 9, 50, 40, 0), sysex(104, 4, 63, 48, 80, 70, 88, 44, 72), "wait 40"]
+    for i, key in enumerate(FORMANT_PAGES):
+        script += (["spin SELECT 1", "wait 30"] if i else []) + [f"shot {key}.png"]
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "formant.txt").write_text("\n".join(script) + "\n")
+        subprocess.run([str(host), "formant.txt", tmp], cwd=tmp, check=True, capture_output=True)
+        for key in FORMANT_PAGES:
+            with Image.open(Path(tmp) / f"{key}.png") as im:
+                im.convert("RGB").save(OUT / f"{key}.png")
+
+
+def capture(key):
+    """A committed simulator capture, used as is."""
+    with Image.open(OUT / f"{key}.png") as im:
+        return im.convert("RGB")
+
+
 SCREENS = [
     ("01-kit", "Kit", kit),
     ("02-trim", "Sample · Trim", lambda: editor()),
@@ -689,10 +721,17 @@ SCREENS = [
     ("18-chord-page2", "Chord · knob page 2/2", lambda: chord(page=2)),
     ("19-cue-band", "Cue band · CUE, then LIVE", lambda: kit(band=("CUE", "Live: Verse / Next: Fill"))),
     ("20-kit-readout", "Kit readout · Start, lilac on a lock", lambda: kit(readout=("START", "10_LO-FI TOM MID", 40))),
+    ("21-formant-voice", "Formant · Voice 1/4 (simulator)", lambda: capture("21-formant-voice")),
+    ("22-formant-envelope", "Formant · Envelope 2/4 (simulator)", lambda: capture("22-formant-envelope")),
+    ("23-formant-tail-tone", "Formant · Tail/Tone 3/4 (simulator)", lambda: capture("23-formant-tail-tone")),
+    ("24-formant-texture", "Formant · Texture 4/4 (simulator)", lambda: capture("24-formant-texture")),
 ]
 
 if __name__ == "__main__":
+    import sys
     OUT.mkdir(parents=True, exist_ok=True)
+    if "--capture-formant" in sys.argv:
+        capture_formant()
     ims = []
     for key, name, fn in SCREENS:
         im = fn()
