@@ -126,7 +126,7 @@ export function validateSlots(saved){
   return saved;
 }
 
-export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},onRack=()=>{},onMode=()=>{},hosted,lengthMode,trackProtocol=()=>true,storage=localStorage}){
+export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},onRack=()=>{},onMode=()=>{},hosted,onReassign=()=>{},lengthMode,trackProtocol=()=>true,storage=localStorage}){
   const voiceChannel=(type,index)=>type===bass||type===chord||type===fmSynth||type===organ?bassChannels[index-2]:type===resample && !trackProtocol()?13:index;
   let browsing=0,transfer=0,closed=false,primary=false,primaryPatch=initialWTS();
   let arpCapable=false;
@@ -522,7 +522,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       const slot=make(selected,type,old?.take.phrase);
       if(old)switchAutomation(slot.take.phrase,old.type,type);
       if(old)slot.take.origin=old.take.origin;
-      slots[selected]=slot;arpModes[selected]=0;configure(selected,slot);save();sendArpMode(selected);
+      onReassign(selected+1);slots[selected]=slot;arpModes[selected]=0;configure(selected,slot);save();sendArpMode(selected);
     }
     browsing=0;display();return true;
   }
@@ -816,6 +816,16 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     return launcher;
   }
   return {sections,receiveFM,receiveCR,project,snapshot,primarySnapshotFor,settled,inputTrigger,undo:undoTake,primaryBars,primarySplit:(pitch,vel)=>splitNote(1,synth,pitch,vel),kitState,setKit,finger,strikeSound,toggleKitStep,
+    arpReturnTarget(number){
+      const i=number-1,slot=slots[i],scope=kit.binding(),kind=slot?.type;
+      const sameSlot=()=>!closed && slots[i]===slot;
+      const current=()=>sameSlot() && !!scope && kit.binding()===scope && !deferredProject && i!==rackFocus && i!==selected &&
+        slot.take.state==="idle" &&
+        ["notes","chords","automation"].every(f=>!Object.keys(slot.take.phrase[f]??{}).length);
+      if(!Number.isInteger(number) || i<2 || i>7 || ![bass,chord,fmSynth,organ].includes(kind) || !current())return null;
+      return {current,note:(pitch,vel)=>{if(current())playNote(kind,i,pitch,vel);},
+        release:pitch=>{if(sameSlot())playNote(kind,i,pitch,0);}};
+    },
     hostedControl(index,cc,value,previous){
       if(index===selected && slots[index]?.type===formant)slots[index].take.control(cc===22?24:cc,value,previous);
     },

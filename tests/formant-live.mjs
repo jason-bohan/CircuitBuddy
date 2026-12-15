@@ -9,8 +9,8 @@ const seed={pack:1,channel:4,preset:7,morph:32,attack:64};
 // Encode the SDK layout 5 reply (little-endian struct words carried
 // as five big-endian 7-bit digits on the wire).
 const reply=Array(253).fill(0), b=Buffer.alloc(48);
-reply.splice(0,11,...card,69,5,29);reply[151]=6;reply[252]=247;
-b.write("EOP1");b[8]=1;b[9]=6;b[16]=1;b[17]=6;b.writeUInt32LE(17073,12);b.writeUInt32LE(17073,20);b.write("formant",40);
+reply.splice(0,11,...card,69,5,29);reply[151]=6;reply[154]=3;reply[241]=1;reply[252]=247;
+b.write("EOP1");b[8]=1;b[9]=6;b[16]=1;b[17]=6;b.writeUInt32LE(0xe5973c87,12);b.writeUInt32LE(0xe5973c87,20);b.write("formant",40);
 for(let i=0;i<12;i++){const w=b.readUInt32LE(4*i);for(let j=0;j<5;j++)reply[11+5*i+j]=(w>>>(28-7*j))&127;}
 live.bind(seed);assert.equal(live.focus(3),false);
 live.fm([...cb,106,1,247]);assert.deepEqual(cr.pop(),[...card,247]);
@@ -52,8 +52,9 @@ const access=Object.assign(new EventTarget(),{inputs:[fi,ri],outputs:[fo,ro]});
 navigator.requestMIDIAccess=async()=>access;
 const drafts=new Map();
 globalThis.localStorage={getItem:k=>drafts.get(k)??null,setItem:(k,v)=>drafts.set(k,v),removeItem:k=>drafts.delete(k)};
-let kit;
-const disconnect=await connectBridge(()=>{},undefined,undefined,k=>{kit=k;});
+let kit,arpReturn;
+const disconnect=await connectBridge(()=>{},undefined,undefined,k=>{kit=k;},undefined,
+    {onHostedArpReturn:api=>{arpReturn=api;}});
 await new Promise(r=>setImmediate(r));
 await kit.follow(1,0);
 emit(ri,[250]);
@@ -182,4 +183,77 @@ assert.equal(toCR.length,stale,"do not edit a former channel");
 emit(ri,[175,119,12]);
 emit(ri,[184,24,63]);emit(ri,[175,83,70]);
 assert.deepEqual(toCR.at(-1),[184,24,69]);
+const newRack=kit.rack.snapshot();
+newRack[7]=saved[7]; // Follow selected a different project; give it a spare Organ.
+kit.rack.restore(newRack);
+emit(ri,[175,119,12]);
+const nativeArp=[240,0,32,41,0,96,17];
+const nativeReply=(sub,flags=3,mode=3,rate=4,oct=2,gate=1,status=1)=>
+  [...nativeArp,sub,status,0,1,flags,mode,rate,oct,gate,0,0,0,0,247];
+const ask=(op,slot,token,...tail)=>[...cb,112,op,1,slot,8,0,0,0,token,...tail,247];
+const tick=()=>new Promise(resolve=>setImmediate(resolve));
+const begin=toCR.length;
+emit(fi,ask(0,3,1)); // The old focused Formant slot cannot query.
+assert.equal(toCR.length,begin);
+emit(fi,ask(0,4,2));
+assert.deepEqual(toCR.at(-1),[...nativeArp,0,247]);
+emit(fi,nativeReply(0)); // A byte-identical reply from the wrong port doesn't count.
+emit(ri,nativeReply(0));await tick();
+assert.deepEqual(toFM.at(-1),ask(0,4,2,1,3,3,4,2,1)); // Random, 1/16T, three octaves and latch.
+emit(fi,ask(1,4,3,1,4)); // Change only order, preserving other fields.
+assert.deepEqual(toCR.at(-1),[...nativeArp,0,247]);
+emit(ri,nativeReply(0));await tick();
+assert.deepEqual(toCR.at(-1),[...nativeArp,1,3,4,4,2,1,247]);
+emit(ri,nativeReply(1,3,4));await tick();
+assert.deepEqual(toFM.at(-1),ask(1,4,3,1,3,4,4,2,1));
+
+assert(arpReturn);
+const configured=arpReturn.enable(8); // The spare Organ lane; its phrase is empty.
+assert.deepEqual(toCR.at(-1),[...nativeArp,0,247]);
+emit(ri,nativeReply(0));assert.equal(await configured,true);
+const routeAt=toFM.length, feedbackAt=toCR.length;
+emit(ri,[152,60,112]); // Native channel 9, verified above.
+emit(ri,[148,64,80]); // Old channel must not reach the dedicated lane.
+emit(ri,[152,60,112]); // No duplicate attack while the pitch is held.
+emit(ri,[152,60,0]);emit(ri,[152,64,113]); // Velocity-zero release and a new note.
+emit(ri,[252]); // Release outstanding notes and disarm.
+emit(ri,[152,67,100]);
+assert.deepEqual(toFM.slice(routeAt).filter(m=>m[0]===159||m[0]===143),
+  [[159,60,112],[143,60,0],[159,64,113],[143,64,0]]);
+assert.equal(toCR.length,feedbackAt,"returned native notes must never echo to the Rhythm");
+emit(ri,[175,119,15]); // A focused FM-1 slot is not a safe return destination.
+const beforeRefused=toCR.length;
+assert.equal(await arpReturn.enable(8),false);
+assert.equal(toCR.length,beforeRefused);
+emit(ri,[175,119,12]);
+const saveEngine=(kind,crc)=>{
+  b[9]=b[17]=kind;reply[151]=kind;
+  b.writeUInt32LE(crc,12);b.writeUInt32LE(crc,20);
+  for(let i=0;i<12;i++){const w=b.readUInt32LE(4*i);for(let j=0;j<5;j++)reply[11+5*i+j]=(w>>>(28-7*j))&127;}
+};
+for(const [kind,crc] of [[3,0x1441440d],[5,0x763198ef],[1,0xc1aec46d]]){
+  saveEngine(kind,crc);
+  await kit.follow(1,2);
+  const clean=kit.rack.snapshot();clean[7]=saved[7];kit.rack.restore(clean);
+  const rejected=arpReturn.enable(8);
+  emit(ri,nativeReply(0,0));assert.equal(await rejected,false); // Do not arm against a disabled ARP.
+  const arm=arpReturn.enable(8);
+  assert.deepEqual(toCR.at(-1),[...nativeArp,0,247]);
+  emit(ri,nativeReply(0));assert.equal(await arm,true);
+  const begin=toFM.length;
+  emit(ri,[152,64,110]);
+  if(kind===3)emit(ri,[175,119,15]); // Focusing the dedicated destination releases its note first.
+  else arpReturn.disable();
+  assert.deepEqual(toFM.slice(begin).filter(m=>m[0]===159||m[0]===143),[[159,64,110],[143,64,0]]);
+}
+saveEngine(6,0xe5973c87);
+await kit.follow(1,1);
+emit(ri,[175,119,12]);emit(fi,[...cb,66,4,8,247]);
+emit(fi,ask(0,4,4));
+assert.deepEqual(toCR.at(-1),[...nativeArp,0,247]);
+const pendingQuery=toCR.length;
+emit(ri,[175,119,15]); // Focus moves before the valid reply arrives.
+emit(ri,nativeReply(0));await tick();
+assert.equal(toCR.length,pendingQuery);
+assert(!toFM.some(m=>m[4]===112 && m[12]===4),"no late native status redraws a different engine");
 disconnect();

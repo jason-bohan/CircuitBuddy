@@ -1,3 +1,4 @@
+import {decodeRhythmEngineStatus} from "./rhythm-engine-status.js";
 // Arrhythmia card engstatus, as decoded by SDK tools/module.py. The candidate
 // can differ from the running engine during a pack change: require both CRCs.
 const card=[240,0,32,41,0,96,16,11], cb=[240,125,67,66];
@@ -18,8 +19,8 @@ function publishedFormant(d,pack){
 
 // Native Formant macros are CC21–28, not stock sample-track knob names.
 const extraNames=["Decay","Sustain","Release","Formant Shift","Bandwidth","Breath"];
-export function formantLive(sendFM,sendCR,onEdit=()=>{},report=()=>{}){
-  let state,capable=false,published=false,active=false,pending=false;
+export function formantLive(sendFM,sendCR,onEdit=()=>{},report=()=>{},onArpState=()=>{}){
+  let state,capable=false,published=false,active=false,pending=false,arpSource=null,arpFocus=null;
   const held=new Set();
   let slot=-1, addressedKeys=false;
   const available=()=>!!(state && published && capable);
@@ -32,7 +33,7 @@ export function formantLive(sendFM,sendCR,onEdit=()=>{},report=()=>{}){
   const screen=open=>sendFM([...cb,104,open?0:1,state.preset,state.morph,state.attack,+state.saved,247]);
   function leave(close=true){
     if(!active)return;
-    active=false;
+    active=false;arpFocus=null;onArpState();
     for(const pitch of held)sendCR([128+state.channel,pitch,0]);
     held.clear();
     if(close)sendFM([...cb,104,2,247]);
@@ -40,6 +41,7 @@ export function formantLive(sendFM,sendCR,onEdit=()=>{},report=()=>{}){
   function probe(){if(state && capable){pending=true;sendCR([...card,247]);}}
   function bind(seed){
     leave();published=pending=false;
+    arpSource=null;onArpState();
     state=seed?{...seed,saved:true,extra:Array(6).fill(null),prompted:0}:null;
     if(capable)capability();probe();
   }
@@ -95,10 +97,27 @@ export function formantLive(sendFM,sendCR,onEdit=()=>{},report=()=>{}){
       held.clear();addressedKeys=true;
     },
     arpNote(index,pitch,velocity){if(active && index===slot && addressedKeys)liveNote(pitch,velocity);},
-    focus(index){if(!available())return false;slot=index;active=true;screen(true);return true;},
+    arpSource:()=>arpSource,
+    arpFocus:()=>arpFocus,
+    focus(index){
+      if(!available())return false;
+      if(!active || slot!==index){arpFocus={slot:index};}
+      slot=index;active=true;screen(true);onArpState();return true;
+    },
     rhythm(d){
       if(prefix(d,card)){
-        if(pending){published=publishedFormant(d,state.pack);if(published)pending=false;else leave();capability();}
+        if(pending){
+          const engine=decodeRhythmEngineStatus(d);
+          // Candidate pack and CRC must agree with the loaded engine; never
+          // enable a native route during a card or pack swap.
+          const pack=d.slice(31,36).reduce((v,n)=>v*128+n,0)&255;
+          const matched=d.slice(26,31).every((v,i)=>v===d[36+i]);
+          arpSource=engine?.state==="loaded" && pack===state.pack && matched ?
+            {engine:engine.engine,channel:state.channel} : null;
+          published=publishedFormant(d,state.pack);
+          if(published || arpSource)pending=false;else leave();
+          onArpState();capability();
+        }
         return true;
       }
       if(!state)return false;

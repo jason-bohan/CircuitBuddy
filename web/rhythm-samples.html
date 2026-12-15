@@ -20,6 +20,11 @@
 <label>Samples<select id="slot"></select></label>
 <button>Open waveform</button></form>
 <p id="status" role="status">Connect your Rhythm by USB and choose a saved slot.</p>
+<details id="arpReturnPanel" hidden><summary>Rhythm ARP → FM-1 (pilot)</summary>
+<p>Follow the active pack and project. Enable ARP on the Rhythm’s Track 8, then choose a spare FM-1 Bass, Chord, FM or Organ slot with no phrase. Keep it out of focus while it listens. Play the Rhythm’s Track 8 pads or sequencer; the FM-1 receives the Rhythm’s MIDI output. The Rhythm’s own engine still sounds unless you leave its audio unmonitored. Stop on the Rhythm to disconnect the route.</p>
+<label>FM-1 destination <select id="arpReturnSlot"><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option></select></label>
+<p><button type="button" id="arpReturnStart">Arm MIDI return</button> <button type="button" id="arpReturnStop">Disconnect return</button></p>
+<p id="arpReturnStatus" role="status"></p></details>
 <details id="polyKit"><summary>Polyphonic drum kit · slot 1</summary>
 <p><button id="simulateKit">Open simulator</button> <button id="linkedKit">Edit followed project</button></p>
 <section id="kitControls" hidden>
@@ -75,6 +80,23 @@ let url;
 const bridge=document.querySelector("#bridge"),browse=document.querySelector("#browse");
 const packList=form.querySelector("#pack"),slotList=form.querySelector("#slot");
 let access,disconnect;
+const arpReturnPanel=document.querySelector("#arpReturnPanel"),arpMessage=document.querySelector("#arpReturnStatus"),
+      arpStart=document.querySelector("#arpReturnStart"),arpStop=document.querySelector("#arpReturnStop"),
+      arpSlot=document.querySelector("#arpReturnSlot");
+let arpReturn,arpArmAttempt=0,arpRouteActive=false;
+function showArpRoute(slot){
+  arpRouteActive=slot!==null;arpSlot.disabled=arpStart.disabled=arpRouteActive;
+  arpMessage.textContent=slot===null?"MIDI return off.":"Rhythm Track 8 → FM-1 slot "+slot;
+}
+arpStart.onclick=async()=>{
+  const attempt=++arpArmAttempt;
+  arpStart.disabled=true;arpMessage.textContent="Checking the Rhythm arp and destination…";
+  try{
+    const enabled=await arpReturn?.enable(Number(arpSlot.value));
+    if(!enabled && attempt===arpArmAttempt)arpMessage.textContent="Not armed. Follow a verified engine pack, turn its arp on, and choose an unused FM-1 synth slot.";
+  }finally{arpStart.disabled=arpRouteActive;}
+};
+arpStop.onclick=()=>{arpArmAttempt++;arpReturn?.disable();showArpRoute(null);};
 const liveScan=document.querySelector("#liveScan");
 const takeForm=document.querySelector("#takeSave"),takePack=document.querySelector("#takePack");
 let recorder,offered,lineStream,lineAudio,lineTimer;
@@ -170,10 +192,12 @@ function showScan(scan){
   drawDisplay(liveScan.querySelector("svg"),{page:"engines",menuIndex:0,scan},menus.engines);
 }
 bridge.onclick=async()=>{
-  if(disconnect){stopLine();phrasePanel.hidden=true;recorder=null;disconnect();disconnect=null;kit=null;kitPanel.hidden=true;kitPanel.open=false;liveScan.hidden=true;takeForm.hidden=true;offered=null;bridge.textContent="Connect FM-1 bridge";browse.disabled=false;status.textContent="Bridge disconnected.";return;}
+  if(disconnect){arpArmAttempt++;arpReturnPanel.hidden=true;arpReturn=null;stopLine();phrasePanel.hidden=true;recorder=null;disconnect();disconnect=null;kit=null;kitPanel.hidden=true;kitPanel.open=false;liveScan.hidden=true;takeForm.hidden=true;offered=null;bridge.textContent="Connect FM-1 bridge";browse.disabled=false;status.textContent="Bridge disconnected.";return;}
   bridge.disabled=true;browse.disabled=true;form.hidden=true;result.hidden=true;audio.pause();
   try{disconnect=await connectBridge(s=>status.textContent=s,showScan,offerTake,k=>{kit=k;kitPanel.hidden=false;},r=>{recorder=r;phrasePanel.hidden=false;},
     {trackTwoPicker:new URLSearchParams(location.search).get("track-two")==="pilot",
+      onHostedArpReturn:api=>{arpReturn=api;arpReturnPanel.hidden=false;showArpRoute(null);},
+      onHostedArpRoute:showArpRoute,
       lengthMode:()=>document.querySelector("#takeLength").value,onMode:value=>{document.querySelector("#recordMode").value=value;}});bridge.textContent="Disconnect bridge";}
   catch(e){status.textContent=e.message;browse.disabled=false;}finally{bridge.disabled=false;}
 };
