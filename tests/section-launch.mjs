@@ -113,6 +113,37 @@ function rig({fmFill=true}={}){
   assert.equal(r.events.at(-1).kind,"launch");assert.equal(r.launch.live,"Fill");
 }
 
+{ // A reconnected player must not launch a cue it confirmed before disconnecting.
+  const r=rig();r.clock(250);r.to(40);
+  const fill=r.launch.cue("Fill");
+  assert.deepEqual(fill.waiting,[]);
+  r.launch.connect("FM-1",false);
+  assert.deepEqual(r.launch.pending.blocked,{"FM-1":"disconnected"});
+  r.to(95);r.launch.connect("FM-1");
+  assert.deepEqual(r.launch.pending.waiting,["FM-1"]);
+  assert.deepEqual(r.launch.pending.blocked,{"FM-1":"withdrawn"});
+  assert.match(r.launch.status(),/FM-1.*new cue/);
+  assert.equal(r.launch.cue("Fill").id,fill.id);
+  r.midi.length=0;r.to(96);
+  assert.deepEqual(r.events.at(-1),{kind:"skipped",id:fill.id,section:"Fill",at:96,
+    reason:"not-ready",waiting:["FM-1"],blocked:{"FM-1":"withdrawn"}});
+  assert.deepEqual(r.midi,[[96,"Rhythm","on",49]],"Verse continues with its synth gate held");
+  assert.equal(r.launch.status(),"Live: Verse");
+  const retry=r.launch.cue("Fill");
+  assert.notEqual(retry.id,fill.id);assert.equal(retry.at,192);
+  assert.deepEqual(retry.waiting,[]);
+  r.to(191);r.midi.length=0;r.to(192);
+  assert.deepEqual(r.events.at(-1),{kind:"launch",id:retry.id,section:"Fill",from:"Verse",at:192});
+  assert.deepEqual(r.midi,[[192,"FM-1","off",60],[192,"Rhythm","on",50],[192,"FM-1","on",72]]);
+}
+
+{ // Joining for the first time on this cue can still make the boundary.
+  const r=rig();r.clock(250);r.to(80);r.launch.connect("FM-1",false);
+  const fill=r.launch.cue("Fill");assert.deepEqual(fill.waiting,["FM-1"]);
+  r.launch.connect("FM-1");assert.deepEqual(r.launch.pending.waiting,[]);
+  r.to(96);assert.equal(r.launch.live,"Fill");
+}
+
 { // MIDI Stop and Start in the middle of a cue.
   const r=rig();r.clock(250);r.to(150);
   const cue=r.launch.cue("Fill");assert.equal(cue.at,192);

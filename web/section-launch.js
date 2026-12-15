@@ -41,7 +41,10 @@ export class SectionLauncher {
   // A player that loses its connection can't prepare a section.
   connect(track,connected=true){
     const t=this.#tracks.get(track);if(!t)return false;
-    t.connected=connected;return true;
+    t.connected=connected;
+    const cue=this.#cue.pending;
+    if(cue)this.#cue.prepare(cue.id,track,connected);
+    return true;
   }
   // Why a track can't take the section at the boundary, or null if it can.
   blocker(section,track){
@@ -53,8 +56,13 @@ export class SectionLauncher {
   }
   cue(section){
     const cue=this.#cue.queue(section);
-    if(cue)this.#onEvent({kind:"cued",id:cue.id,section,at:cue.at});
-    return cue;
+    if(!cue)return null;
+    // Confirm the connections now, so a disconnect before the bar can withdraw
+    // that player's confirmation. Patterns and recording state can still change.
+    for(const [name,t] of this.#tracks)this.#cue.prepare(cue.id,name,t.connected);
+    const {waiting}=this.pending;
+    this.#onEvent({kind:"cued",id:cue.id,section,at:cue.at});
+    return {...cue,waiting};
   }
   cancel(){
     const id=this.#cue.pending?.id;
@@ -64,13 +72,18 @@ export class SectionLauncher {
   get pending(){
     const cue=this.#cue.pending;if(!cue)return null;
     const blocked={};
-    for(const name of this.#tracks.keys()){const why=this.blocker(cue.section,name);if(why)blocked[name]=why;}
+    for(const name of this.#tracks.keys()){
+      const why=this.blocker(cue.section,name);
+      if(why)blocked[name]=why;
+      else if(cue.waiting.includes(name))blocked[name]="withdrawn";
+    }
     return {...cue,waiting:Object.keys(blocked),blocked};
   }
   // FM-1 / Rhythm display text: "Live: Verse" or "Live: Verse / Next: Fill".
   status(){
     const p=this.pending;
-    return "Live: "+this.live+(p?" / Next: "+p.section+(p.waiting.length?" (waiting: "+p.waiting.join(", ")+")":""):"");
+    const waiting=p?.waiting.map(name=>p.blocked[name]==="withdrawn"?name+" needs a new cue":name);
+    return "Live: "+this.live+(p?" / Next: "+p.section+(waiting.length?" (waiting: "+waiting.join(", ")+")":""):"");
   }
   clock(code,source="Rhythm"){
     if(code===250 || code===251){
@@ -105,13 +118,14 @@ export class SectionLauncher {
       const event={kind:"skipped",id:cue.id,section:cue.section,at:cue.at,reason:"no-eligible-tracks"};
       this.#onEvent(event);return event;
     }
-    if(cue && position===cue.at)
-      for(const name of this.#tracks.keys())this.#cue.prepare(cue.id,name,!this.blocker(cue.section,name));
+    let blocked;
+    if(cue && position===cue.at){
+      blocked=this.pending.blocked;
+      for(const name of Object.keys(blocked))this.#cue.prepare(cue.id,name,false);
+    }
     const event=this.#cue.tick(position);
     if(!event)return null;
-    if(event.kind==="skipped" && event.reason==="not-ready"){
-      const p=cue.section;event.blocked=Object.fromEntries(event.waiting.map(n=>[n,this.blocker(p,n)]));
-    }
+    if(event.kind==="skipped" && event.reason==="not-ready")event.blocked=blocked;
     if(event.kind==="launch"){
       const from=this.#sections.get(event.from),to=this.#sections.get(event.section);
       for(const [name,{player}] of this.#tracks){
