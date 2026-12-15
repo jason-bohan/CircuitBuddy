@@ -26,10 +26,10 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
-| One-bar Fill over Buddy Backbeat in the emulator | 🚧 Codex (2026-12-15 12:11), `codex/one-bar-fill`. Files: `web/lab-section-cue.js`, `web/lab-cue-pads.js`, `tests/lab-section-cue.mjs`, `tests/test_lab_fill_cue.py`. |
+| One-bar Fill over Buddy Backbeat in the emulator | ✅ Codex (2026-12-15). Pad 2 cues one bar of Fill, then Verse returns automatically. The [browser rehearsals](tests/test_lab_fill_cue.py) measured three extra snare hits and a live Organ chord still sounding after the return. |
 | FM-1 Rhythm Packs: named map and current slot | 🚧 Pacdot (2026-12-15 17:03), `task/pacdot-rhythm-packs`. Rehearse sparse pad mapping, confirmed active slot, and cursor movement in `web/rhythm-pack-map.js` and `tests/rhythm-pack-map.mjs`. Native hooks wait on the Formant app.c claim. Knob 2 and SELECT-to-load require separate verification. |
 | Cue Buddy Backbeat sections from the emulator Rhythm pads | ✅ Codex (2026-12-15). In Buddy Backbeat, hold Patterns and tap pad 2 for Fill or pad 1 for Verse. Click **Cue section** to use one mouse. A cue placed 44 ms before the bar landed on that downbeat in Chrome. |
-| Schedule the audible emulator Fill on the shared bar clock | ✅ Codex / voice (2026-12-15). The [cue model](web/lab-section-cue.js) uses the shared bar quantizer. Fill adds a three-hit ending on the snare lane, respects mute and existing hits, and repeats until Verse is cued. |
+| Schedule the audible emulator Fill on the shared bar clock | ✅ Codex / voice (2026-12-15). The [cue model](web/lab-section-cue.js) uses the shared bar quantizer. Fill adds a three-hit ending on the snare lane and respects mute and existing hits. |
 | Rhythm section pad feedback and mouse access | ✅ Codex / ios_timing (2026-12-15). Live pads are white; pending pads and Patterns pulse with the beat. Touch, mouse, keyboard, and reduced-motion feedback checked in Chromium. |
 | Rehearse the Fill from the on-screen Rhythm panel | ✅ Codex / rings_rehearsal (2026-12-15). [Two browser rehearsals](tests/test_lab_fill_cue.py) measure snare audio, unchanged kick/snare timing, a held Organ note across the cue, cancellation and preserved steps after save. |
 | Read attacks and wrapped gates on the emulator roll | ✅ Codex (2026-12-15). [Chromium rehearsal](tests/test_roll_attacks.py) distinguishes repeated attacks from a held note across step 1 in both roll sizes and edits its gate from the wrapped tail. |

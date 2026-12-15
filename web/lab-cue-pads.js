@@ -67,10 +67,11 @@ export function bindCuePads({button, shortcut, status, onChoose, onTap, onChange
     button.toggleAttribute("data-cue-pending", Boolean(next));
     button.toggleAttribute("data-cue-beat", Boolean(next && beatOn));
     let message = "Live: " + live;
-    if (next) message += " · Next: " + next;
+    const returning = live === "Fill" && next === "Verse";
+    if (next) message += " · Next: " + next + (returning ? " (automatic)" : "");
     if (!running) message += " · Press Play to cue a section";
-    else if (active()) message += next ? " · Tap either section to cancel" :
-      " · Pad 1 Verse · Pad 2 Fill · Cue for next bar";
+    else if (active() && !returning) message += next ? " · Tap either section to cancel" :
+      " · Pad 1 Verse · Pad 2 Fill for one bar";
     if (status.textContent !== message) status.textContent = message;
     if (!active()) return;
 
@@ -86,7 +87,7 @@ export function bindCuePads({button, shortcut, status, onChoose, onTap, onChange
       }
       if (!section) { pad.setAttribute("aria-disabled", "true"); return; }
       const state = section === live ? "live" : section === next ? "pending" : "available";
-      const action = next ? "Tap to cancel " + next :
+      const action = returning ? "Verse returns automatically" : next ? "Tap to cancel " + next :
         !running ? "Press Play to cue" : state === "live" ? "" : "Cue for next bar";
       const label = [section, state === "live" ? "Live" : state === "pending" ? "Queued" : "", action].filter(Boolean).join(" · ");
       saved.label = label;
