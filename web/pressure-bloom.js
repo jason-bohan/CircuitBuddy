@@ -21,16 +21,16 @@ export function bloomPlayer() {
     }).then(bytes=>context.decodeAudioData(bytes)).catch(error=>{ready=null;throw error;});
     return ready;
   }
-  function release(id) {
+  function release(id,at) {
     const voice=held.get(id);
     if(!voice)return;
     held.delete(id);
-    const now=voice.source.context.currentTime;
+    const now=at??voice.source.context.currentTime;
     voice.gain.gain.setTargetAtTime(0,now,.09);
     voice.source.stop(now+.55);
   }
-  function attack(context,output,buffer,id,pitch,velocity) {
-    release(id);
+  function attack(context,output,buffer,id,pitch,velocity,at=context.currentTime) {
+    release(id,at);
     const source=context.createBufferSource(),gain=context.createGain();
     source.buffer=buffer;
     source.playbackRate.value=2**((pitch-pressureBloom.root)/12);
@@ -39,7 +39,7 @@ export function bloomPlayer() {
     source.connect(gain).connect(output);
     source.onended=()=>{source.disconnect();gain.disconnect();};
     held.set(id,{source,gain});
-    source.start();
+    source.start(at);
   }
   return {load,attack,release,clear(){for(const id of held.keys())release(id);}};
 }

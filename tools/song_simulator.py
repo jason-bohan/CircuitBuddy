@@ -94,6 +94,8 @@ def valid_snapshot(p):
     try:
         return (step_count(p["patternLength"]) and integer(p["bpm"], 40, 240)
             and valid_kit(p["tracks"], p["steps"]) and valid_phrase(p["organLoop"])
+            and ("pressureBloom" not in p or
+                 (isinstance(p["pressureBloom"], dict) and valid_phrase(dict(p["pressureBloom"], rotor={}))))
             and ("fillEdits" not in p or (isinstance(p["fillEdits"], list) and len(p["fillEdits"]) == 128
                  and all(s is None or valid_step(s) for s in p["fillEdits"])))
             and p["engine"] in ("Organ", "WTS") and integer(p["organ"]["stops"], 0, 3)
@@ -167,6 +169,7 @@ class Handler(SimpleHTTPRequestHandler):
             elif valid_snapshot(snapshot):
                 # Legacy clients own the kit and Organ. Ignore even a stale Rings copy.
                 snapshot.pop("rings", None)
+                snapshot.pop("pressureBloom", None)
             else:
                 raise ValueError("Incomplete Buddy Backbeat snapshot")
         except (ValueError, RecursionError) as exc:
@@ -188,6 +191,8 @@ class Handler(SimpleHTTPRequestHandler):
                     snapshot.pop("rings", None)
                 if "fillEdits" not in snapshot and "fillEdits" in current:
                     snapshot["fillEdits"] = current["fillEdits"]
+                if "pressureBloom" not in snapshot and "pressureBloom" in current:
+                    snapshot["pressureBloom"] = current["pressureBloom"]
                 revision = project_store.save(self.server.song_dir, snapshot, IDENTITY)
         except (OSError, project_store.ProjectError) as exc:
             return self.reply(503, dict(error=f"Card save failed: {exc}"))
