@@ -27,6 +27,7 @@ void lcd_blit(int x,int y,int w,int h,const uint16_t *pixels){
     for(int row=0;row<h;row++)memcpy(&lcd[y+row][x],pixels+row*w,w*sizeof *pixels);
 }
 
+uint32_t plat_sysex_room(void){return 384;}
 int plat_sysex_send(const uint8_t *data,uint32_t n){
     assert(n<=sizeof outgoing);
     bytes=n;packets++;
