@@ -133,7 +133,8 @@ class AfterglowPlayerTest(unittest.TestCase):
                 page.goto(url + "/afterglow.html")
                 preset, audition, status = (page.locator(s) for s in ("#preset", "#audition", "#status"))
                 expect(page.get_by_role("heading", name="Buddy Play")).to_be_visible()
-                expect(preset.locator("option")).to_have_count(8)
+                expect(preset.locator("option")).to_have_count(9)
+                expect(preset.locator("optgroup option")).to_have_text("Pressure Bloom")
                 for slot in range(1, 9):
                     preset.select_option(str(slot))
                     expect(status).to_have_text("Ready")
@@ -201,7 +202,7 @@ class AfterglowPlayerTest(unittest.TestCase):
                 expect(picker).to_have_value("local")
                 expect(picker.locator("option:checked")).to_have_text("My bounce.wav · Local WAV")
                 expect(page.locator("#sampleInfo")).to_contain_text("Root C4")
-                expect(picker.locator("option")).to_have_count(9)
+                expect(picker.locator("option")).to_have_count(10)
                 page.locator("#keys button").first.focus()
                 page.keyboard.down("s")
                 page.wait_for_function("window.peak && peak() > .01")

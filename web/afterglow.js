@@ -1,4 +1,5 @@
 import {bindBuddyPlayMidi} from "./afterglow-midi.js";
+import {pressureBloom,sustainBloom} from "./pressure-bloom.js";
 
 const $ = id => document.getElementById(id);
 const manifestURL = new URL("./afterglow-sounds/manifest.json", import.meta.url);
@@ -6,6 +7,7 @@ const letters = "awsedftgyhujk";
 const names = ["C","C♯","D","D♯","E","F","F♯","G","G♯","A","A♯","B"];
 const noteName = midi => names[midi % 12] + (Math.floor(midi / 12) - 1);
 const buffers = new Map(), held = new Map(), sounding = new Set();
+let packName = "";
 let presets, preset, localPreset, buffer, decoder, context, filter, octave = 0, request = 0, fileRequest = 0;
 const root = () => preset?.root ?? 60;
 const base = () => Math.floor(root() / 12) * 12 + octave * 12;
@@ -97,7 +99,9 @@ function play(id, pitch, velocity = 127) {
       gain.disconnect(); source.disconnect();
       paintKeys();
     };
-    source.start(now, buffer.duration * Number($("start").value) / 100);
+    const offset=buffer.duration * Number($("start").value) / 100;
+    if(preset===pressureBloom && id!=="audition" && id!=="activate")sustainBloom(source,offset);
+    source.start(now, offset);
     sounding.add(voice); held.set(id, voice); paintKeys();
     $("status").value = "Ready";
   } catch (error) {
@@ -217,14 +221,19 @@ try {
   const response = await fetch(manifestURL);
   if (!response.ok) throw Error("Manifest unavailable");
   const pack = await response.json();
-  presets = pack.presets;
-  $("pack").textContent = pack.name;
+  presets = [...pack.presets,pressureBloom];
+  packName = pack.name;
   if (pack.demo && pack.pack) {
     $("demo").href = new URL(pack.demo, manifestURL);
     $("download").href = new URL(pack.pack, manifestURL);
     $("packLinks").hidden = false;
   }
-  for (const item of presets) $("preset").add(new Option(item.name, item.slot));
+  for (const item of pack.presets) $("preset").add(new Option(item.name, item.slot));
+  const extras=document.createElement("optgroup");
+  extras.label="Buddy Play originals";
+  extras.append(new Option(pressureBloom.name,pressureBloom.slot));
+  $("preset").append(extras);
+  if(new URLSearchParams(location.search).get("preset")===pressureBloom.slot)$("preset").value=pressureBloom.slot;
   $("preset").disabled = false;
   if (!localPreset) await selectPreset();
 } catch (error) {

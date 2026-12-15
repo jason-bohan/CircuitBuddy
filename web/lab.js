@@ -1,4 +1,5 @@
 import {bindHeldButton} from "./rhythm-gestures.js";
+import {bloomPlayer,pressureBloom} from "./pressure-bloom.js";
 import {bindCuePads} from "./lab-cue-pads.js";
 import {LabSectionCue,fillSnareVelocity} from "./lab-section-cue.js";
 import {GATER_PAD,GridPerformance,LATCH_PAD} from "./rhythm-grid-performance.js";
@@ -28,6 +29,10 @@ const query=new URLSearchParams(location.search);
 const cardMode=query.get("card")==="sim" && query.get("pattern")==="buddy-backbeat";
 let cardBusy=false,cardRevision=0;
 const backbeat=query.get("pattern")==="buddy-backbeat";
+const bloom=bloomPlayer(),keySound=$("keySound");
+$("buddyKeys").hidden=!backbeat;
+if(backbeat && query.get("keys")===pressureBloom.slot)keySound.value=pressureBloom.slot;
+$("padKeyboard").hidden=keySound.value!==pressureBloom.slot;
 const sections=backbeat?new LabSectionCue():null;
 let cuePads=null;
 const seed=backbeat?[[0,8,10],[4,12]]:[[0,8],[4,12],[0,2,4,6,8,10,12,14],[3,15]];
@@ -60,7 +65,7 @@ const mixer=$("panelMixer"),laneMix=Array.from({length:8},()=>({volume:100,pan:0
 let sendFamily="delay";
 let tracks=names.map((_,i)=>({macro:[...defaults],mute:false,color:colours[i],sound:i}));
 let tr=0,selected=0,page=0,view="Steps",fx="",cursor=-1,midi=true,line=true,pop=null;
-const playButtons=["play","ringsRollPlay","organRollPlay","organPlay"].map($);
+const playButtons=["play","ringsRollPlay","organRollPlay","organPlay","backbeatKeysPlay"].map($);
 let starting=false, initialProject=null, paintedTransport=null;
 let clock=null,epoch=0,nextTime,nextCol,gesture=new Map(),timers=new Set(),pendingNotes=new Map();
 let editPage="step",lastScreen="",lastWaveTrack=-1,peaks=[];
@@ -120,6 +125,43 @@ function liveOff(id){
  rig.release(id);
 }
 const panelArp=createArp({attack:liveOn,release:liveOff,tempo:()=>bpm()});
+async function keyDown(id,note,velocity=127){
+ const token={};
+ pendingNotes.set(id,token);
+ try{
+   const audio=enable();
+   if(keySound.value===pressureBloom.slot){
+     const [,buffer]=await Promise.all([audio,bloom.load(rig.ctx)]);
+     if(pendingNotes.get(id)===token)bloom.attack(rig.ctx,rig.filter,buffer,id,note,velocity);
+   }else{
+     await audio;
+     if(pendingNotes.get(id)===token)panelArp.press(id,note,velocity);
+   }
+ }catch(error){
+   if(pendingNotes.get(id)===token)msg("Could not play FM-1 key · "+error.message);
+ }
+}
+function keyUp(id){
+ pendingNotes.delete(id);bloom.release(id);panelArp.lift(id);
+}
+keySound.onchange=()=>{
+ releaseChord();pendingNotes.clear();panelArp.clear();bloom.clear();
+ $("padKeyboard").hidden=keySound.value!==pressureBloom.slot;
+};
+const typingNotes=["KeyA","KeyW","KeyS","KeyE","KeyD","KeyF","KeyT","KeyG","KeyY","KeyH","KeyU","KeyJ","KeyK"];
+window.addEventListener("keydown",event=>{
+ const pitch=typingNotes.indexOf(event.code);
+ if(keySound.value!==pressureBloom.slot || pitch<0 || event.altKey || event.ctrlKey || event.metaKey)return;
+ if(event.target.closest?.("input,select,textarea,dialog,[contenteditable=true]"))return;
+ event.preventDefault();
+ if(!event.repeat)keyDown("typing-"+event.code,60+pitch);
+});
+window.addEventListener("keyup",event=>{
+ if(typingNotes.includes(event.code))keyUp("typing-"+event.code);
+});
+window.addEventListener("blur",()=>{
+ for(const code of typingNotes)keyUp("typing-"+code);
+});
 let arpMode=0;
 const engineArps={WTS:0,Organ:0,Rings:0};
 function setArp(mode){arpMode=clamp(mode,0,3);engineArps[rig.engine]=arpMode;releaseChord();panelArp.setMode(arpMode);pendingNotes.clear();render();}
@@ -429,6 +471,7 @@ function paintTransport(){
      button.id==="organPlay"?label+" pattern":label;
    if(button.textContent!==text)button.textContent=text;
    if(button.id==="play")button.setAttribute("aria-label",label);
+   if(button.id==="backbeatKeysPlay")button.setAttribute("aria-label",label+" Buddy Backbeat");
    button.disabled=starting;
    button.setAttribute("aria-busy",String(starting));
  }
@@ -944,6 +987,7 @@ function schedule(){
 }
 function stop(){
  starting=false;
+ bloom.clear();
  sections?.stop();cuePads?.cancel();
  rings.finish(recordTick());rings.stop();liveRings.clear();ringsCursor=-1;
  organCursor=-1;sequencedOrgan.clear();
@@ -974,7 +1018,7 @@ async function togglePlay(){
    stop();msg("Could not start audio · "+error.message);
  }
 }
-$("play").onclick=togglePlay;
+$("play").onclick=$("backbeatKeysPlay").onclick=togglePlay;
 const int=(v,lo,hi)=>Number.isInteger(v)&&v>=lo&&v<=hi;
 const validStep=s=>s&&typeof s.on==="boolean"&&int(s.velocity,1,127)&&int(s.repeats,1,4);
 const validSteps=(a,n)=>Array.isArray(a)&&a.length===n&&a.every(validStep);
@@ -1091,10 +1135,11 @@ window.addEventListener("message",async e=>{
  if(m.type==="menuTurn"&&menus[editPage]&&Number.isInteger(m.d)){
    chooseMenu(clamp(choices[editPage]+m.d,0,menus[editPage].items.length-1));return;
  }
- if(m.type==="silence"){for(let k=0;k<27;k++){pendingNotes.delete(peer+"-"+k);panelArp.lift(peer+"-"+k);}return;}
+ if(m.type==="silence"){for(let k=0;k<27;k++)keyUp(peer+"-"+k);return;}
  if(m.type==="key"&&int(m.k,0,26)){
-   if(!m.on){pendingNotes.delete(voice);panelArp.lift(voice);}
-   else if(int(m.note,0,127)){const token={};pendingNotes.set(voice,token);try{await enable();if(pendingNotes.get(voice)===token)panelArp.press(voice,m.note);}catch{msg("Press Play to enable browser audio");}}return;
+   if(!m.on)keyUp(voice);
+   else if(int(m.note,0,127))await keyDown(voice,m.note);
+   return;
  }
  if(m.type==="delta"&&editPage==="inserts"&&menus.inserts.items[choices.inserts][0]==="Juno chorus"&&Number.isInteger(m.d)){
    if(m.field==="velocity")updateChorus({mode:clamp(chorus.mode+m.d,0,2)});
@@ -1133,8 +1178,8 @@ window.addEventListener("blur",cancelAll);
 let midiPaint=0;
 setupHardwareMidi({
  enableAudio:enable,
- noteOn:panelArp.press,
- noteOff:panelArp.lift,
+ noteOn:keyDown,
+ noteOff:keyUp,
  setTone:value=>{if(chorus.tone!==value)updateChorus({tone:value});},
  setScan:value=>{
    if(scan===value)return;

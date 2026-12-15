@@ -168,7 +168,10 @@ nav.gearline button[aria-pressed=true],#menuRows button.active{background:var(--
   <output id="cueStatus" aria-live="polite"></output>
 </div>
 <div class="controls"><label>Tempo <input id="tempo" type="number" min="40" max="240" value="112"> BPM</label><button id="mute">Mute track</button><label>Sound color <input type="color" id="soundColor"></label><span id="viewInfo" class="hint"></span></div></section>
-<section class="panel"><button class="pop" id="pop">Pop out FM-1 ↗</button><h2>M-VAVE FM-1</h2><iframe id="fm" class="device" title="Playable FM-1 panel"></iframe>
+<section class="panel"><button class="pop" id="pop">Pop out FM-1 ↗</button><h2>M-VAVE FM-1</h2>
+<div id="buddyKeys" hidden><label>FM-1 key sound <select id="keySound"><option value="project">Selected engine</option><option value="pressure-bloom">Buddy Play · Pressure Bloom</option></select></label>
+<button id="backbeatKeysPlay" type="button" aria-label="Play Buddy Backbeat">Play</button> <small id="padKeyboard" hidden>Hold A + D + G for a C major chord.</small></div>
+<iframe id="fm" class="device" title="Playable FM-1 panel"></iframe>
 <nav class="gearline" aria-label="FM-1 pages"><button id="engines">Engines</button><button id="inserts">FM-1 inserts</button><button id="effects">Rhythm Grid FX</button><button id="stepPage">Step</button><button id="arpPage">ARP</button><button id="trackFxPage">Track FX</button><button id="openScreen">Pop out screen</button></nav>
 <p><a style="color:#84e7c2" href="rhythm-samples.html" target="_blank" rel="noopener">View saved Rhythm samples ↗</a></p>
 <section id="hardware-midi" aria-label="Hardware MIDI input">
