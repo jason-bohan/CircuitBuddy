@@ -1,0 +1,64 @@
+{
+  "name": "Buddy Afterglow",
+  "bpm": 96,
+  "pack": "Buddy-Afterglow-Rhythm.zip",
+  "demo": "Buddy-Afterglow-demo.wav",
+  "presets": [
+    {
+      "slot": 1,
+      "name": "Velvet Keys",
+      "file": "01_Velvet-Keys-C4.wav",
+      "root": 60,
+      "group": "pitched"
+    },
+    {
+      "slot": 2,
+      "name": "Round Bass",
+      "file": "02_Round-Bass-C2.wav",
+      "root": 36,
+      "group": "pitched"
+    },
+    {
+      "slot": 3,
+      "name": "Glass Pluck",
+      "file": "03_Glass-Pluck-C4.wav",
+      "root": 60,
+      "group": "pitched"
+    },
+    {
+      "slot": 4,
+      "name": "Drift Pad",
+      "file": "04_Drift-Pad-C4.wav",
+      "root": 60,
+      "group": "pitched"
+    },
+    {
+      "slot": 5,
+      "name": "Kick",
+      "file": "05_Kick.wav",
+      "root": null,
+      "group": "drums"
+    },
+    {
+      "slot": 6,
+      "name": "Snare",
+      "file": "06_Snare.wav",
+      "root": null,
+      "group": "drums"
+    },
+    {
+      "slot": 7,
+      "name": "Hat",
+      "file": "07_Hat.wav",
+      "root": null,
+      "group": "drums"
+    },
+    {
+      "slot": 8,
+      "name": "Rim",
+      "file": "08_Rim.wav",
+      "root": null,
+      "group": "drums"
+    }
+  ]
+}

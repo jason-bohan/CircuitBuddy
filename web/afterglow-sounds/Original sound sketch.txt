@@ -1,0 +1,6 @@
+Buddy Afterglow: original sound sketch, 96 BPM.
+Eight original synthesised mono PCM WAVs (48 kHz, 16-bit); no factory or third-party samples.
+Keys, pluck and pad root: C4 (MIDI 60). Bass root: C2 (MIDI 36).
+The first four sounds are finite one-shots, not looped or velocity-layered.
+These are loose audio files for audition/import, not an installable Rhythm pack or Arrhythmia module.
+The separate demo is a stereo offline mix with added delay; no FM-1 or Rhythm hardware was used.
