@@ -388,8 +388,8 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
   output.send([...header,5,1,1,1,1,1,1,1,247]);
   report("Connected. Press EDIT on the FM-1 to browse the Rhythm.");
   if(trackTwoBass){
-    const {probe,arm,note,clear}=trackTwoBass;
-    onTrackTwoBass(Object.freeze({probe,arm,note,clear}));
+    const {probe,arm,note,clear,generation}=trackTwoBass;
+    onTrackTwoBass(Object.freeze({probe,arm,note,clear,generation}));
   }
   return ()=>{
     trackTwoBass?.close();

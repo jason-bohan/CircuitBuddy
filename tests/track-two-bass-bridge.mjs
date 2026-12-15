@@ -22,6 +22,9 @@ mock.module("../web/rhythm-kit.js", { exports: { rhythmKit(_access,_out,_report,
         restore:async()=>rebound({pack:3,project:7}),
     };
 }}});
+const { rehearseTrackTwoClock } = await import("../web/track-two-clock.js");
+const { rehearseTrackTwoSwitch } = await import("../web/track-two-switch.js");
+const { encodeTrackTwoAssignment } = await import("../web/track-two-assignment.js");
 const { phraseWave } = await import("../web/jacquard-live.js");
 const legacyPatch = [93,1,41], organPatch = [2,88];
 archiveBytes = phraseWave({...blankPhrase(),rackOnly:true,engineSlots:[
@@ -103,3 +106,59 @@ assert.equal(route.arm(patch),false);
 disconnect();
 assert.equal(route.note(57,96),false);
 console.log("Opt-in FM-1 bridge isolates Track 2 Bass across actual port dispatch and project changes.");
+
+// Reuse the actual rack-only restore with the higher-level switch and clock.
+input.state="connected";
+const ownerDisconnect=await connectBridge(()=>{},undefined,undefined,undefined,
+    r=>{recorder=r;},{onTrackTwoBass:r=>{route=r;}});
+await new Promise(resolve=>setTimeout(resolve,0));
+assert(route.probe());
+forward(input,packet(0,1,1,4));
+const wtsNotes=[];
+const switcher=rehearseTrackTwoSwitch({project:()=>project,bass:route,wtsNote:(...m)=>wtsNotes.push(m)});
+const phrase={...blankPhrase(),notes:{1:{pitch:58,velocity:89,gate:3}}};
+const candidate=encodeTrackTwoAssignment({scope:project,legacy:archiveBytes,assignment:{kind:"bass",patch,phrase}});
+const apply=()=>switcher.restoreBass(async()=>candidate,fn=>fn());
+
+// A restore already waiting for its lock must not arm from under a rack reset,
+// even while no native Bass lane is armed.
+let finishRead, beginLock;
+const atLock=new Promise(resolve=>{beginLock=resolve;});
+const delayed=switcher.restoreBass(async()=>candidate,fn=>new Promise(resolve=>{
+    finishRead=()=>resolve(fn());
+    beginLock();
+}));
+await atLock;
+const bindingBefore=project;
+await recorder.restore();
+assert.equal(project,bindingBefore);
+const afterUnarmedReset=routePackets().length;
+finishRead();
+assert.equal(await delayed,false);
+assert.equal(routePackets().length,afterUnarmedReset);
+
+assert(await apply());
+const oldTag=switcher.generation();
+const hold=switcher.press(oldTag,57,100);
+const oldClock=rehearseTrackTwoClock(switcher,oldTag,phrase);
+oldClock(250);oldClock(248);
+assert(hold && nativeNotes.has(57));
+await recorder.restore();
+assert.equal(switcher.press(oldTag,57,80),null);
+assert.equal(switcher.press(switcher.generation(),57,80),null); // Bass remains chosen.
+assert.deepEqual(wtsNotes,[]);
+assert(await apply());
+const newTag=switcher.generation();
+assert.notEqual(newTag,oldTag);
+const fresh=switcher.press(newTag,57,101);
+assert(fresh && nativeNotes.has(57));
+const afterFresh=routePackets().length;
+assert.equal(switcher.release(hold),false);
+for(let i=0;i<6;i++)oldClock(248);
+assert.equal(routePackets().length,afterFresh);
+assert(nativeNotes.has(57));
+assert(switcher.release(fresh));
+assert.equal(nativeNotes.size,0);
+assert.deepEqual(switcher.recoverWts(),archiveBytes);
+ownerDisconnect();
+console.log("Forced restore also retires hold, clock and pending read ownership before a fresh Bass arm.");
