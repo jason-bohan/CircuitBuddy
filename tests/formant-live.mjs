@@ -16,6 +16,23 @@ live.bind(seed);assert.equal(live.focus(3),false);
 live.fm([...cb,106,1,247]);assert.deepEqual(cr.pop(),[...card,247]);
 live.rhythm(reply);assert.ok(live.focus(3));
 assert.deepEqual(fm.pop(),[...cb,104,0,7,32,64,1,247]);assert.equal(cr.length,0);
+assert.deepEqual(fm.pop(),[...cb,104,4,0,0,0,0,0,0,0,247],"all unobserved macros are blank");
+const delta=(i,d)=>[...cb,105,4+i,64+d,247];
+live.fm(delta(0,3));
+assert.equal(cr.length,0,"no FM-1 macro movement until Rhythm supplies a starting value");
+for(let i=0;i<6;i++){
+  live.rhythm([180,23+i,40+i]);
+  assert.equal(fm.at(-1)[6],(1<<(i+1))-1);
+  assert.equal(fm.at(-1)[7+i],40+i);
+  const before=cr.length;
+  live.fm(delta(i,3));
+  assert.deepEqual(cr.slice(before),[[180,23+i,43+i]],"FM-1 knob routes to the same native macro");
+  assert.equal(fm.at(-1)[7+i],43+i);
+}
+const beforeDuplicate=fm.length;
+live.rhythm([180,28,48]);
+assert.equal(fm.length,beforeDuplicate,"identical acknowledged feedback does not redraw");
+
 assert.equal(live.rhythm([248]),false);
 live.rhythm([175,96,68]);assert.deepEqual(cr.pop(),[180,21,36]);
 assert.deepEqual(fm.pop(),[...cb,104,1,7,36,64,1,247]);

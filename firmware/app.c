@@ -1002,8 +1002,10 @@ static void cb_input(void){
     mixer_glo_input(buttons,push);
     if(mixer_open){mixer_adjust(sel,k1,k2);sel=k1=k2=0;}
     if(vz_is_open())sel=k1=k2=0;   /* the page under the Visualizer keeps its values */
-    if(cb_page==CB_FORMANT && !cb_arp_is_open() && !(push&(1u<<B_ARP))){
-        formant_control(0,sel);formant_control(1,k1);formant_control(2,k2);
+    if(cb_page==CB_FORMANT && !overlay && !mixer_open && !vz_is_open() &&
+       !t2_pick_phase && !cb_arp_is_open() && !(push&(1u<<B_ARP))){
+        formant_input(sel,k1,k2,!!(push&(1u<<B_SEL)));   /* four knob pages: firmware/formant-panel.h */
+        push&=~(1u<<B_SEL);
     }
     touch_poll();uint32_t keys=touch_keys();
     for(unsigned k=0;k<27;k++)if(keys&(1u<<k))cb_velocity[k]=touch_vel(k);
@@ -2018,7 +2020,7 @@ static void cb_draw(void){
     case CB_CHORD: panel_chord();break;
     case CB_FM: panel_fm();break;
     case CB_ORGAN: panel_organ(full);break;
-    case CB_FORMANT: panel_formant(full,formant_preset,formant_morph,formant_attack,formant_saved);break;
+    case CB_FORMANT: panel_formant(full);break;
     case CB_SYNTH:
         cb_draw_scan(P_SKY);panel_keys(PK("SEL","Engine",0),PK("FX","Chorus",P_LILAC),PK("EDIT","Files",0));break;
     case CB_ROLL: cb_roll_labels=0;cb_draw_roll();break;
@@ -2193,6 +2195,8 @@ int app_expect(const char *what,int *got){
     else if(!strcmp(what,"mixer_return"))*got=mixer_return;
     else if(!strcmp(what,"formant_morph"))*got=formant_morph;
     else if(!strcmp(what,"formant_preset"))*got=formant_preset;
+    else if(!strcmp(what,"formant_shift"))*got=formant_extra[FORMANT_SHIFT];
+    else if(!strcmp(what,"formant_known"))*got=formant_known;
     else if(!strcmp(what,"cb_count"))*got=cb_count;
     else if(!strcmp(what,"bass_clock_pulses"))*got=bass_pulses;
     else if(!strcmp(what,"organ_stops"))*got=organ_registration[organ_slot];
