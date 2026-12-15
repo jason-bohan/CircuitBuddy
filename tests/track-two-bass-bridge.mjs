@@ -7,6 +7,14 @@ mock.module("../web/rhythm-sample.js",{exports:{...rhythmFiles,
     rhythmDirectory:async()=>[{id:4,name:"JQ8-GUARD"}],
     fetchRhythmSample:async()=>archiveBytes,
 }});
+let primaryWrites=0, pauseRead, pauseWrite;
+mock.module("../web/jacquard-record.js",{exports:{jacquardPort:()=>({
+    async nativeNotes(){
+        if(pauseRead)await pauseRead;
+        return {state:{gen:1,running:false},notes:{0:{pitch:51,velocity:92,gate:3}}};
+    },
+    async commit(){primaryWrites++;if(pauseWrite)await pauseWrite;},
+})}});
 let rebound;
 let project;
 mock.module("../web/rhythm-kit.js", { exports: { rhythmKit(_access,_out,_report,onBinding) {
@@ -29,7 +37,7 @@ const { phraseWave } = await import("../web/jacquard-live.js");
 const legacyPatch = [93,1,41], organPatch = [2,88];
 archiveBytes = phraseWave({...blankPhrase(),rackOnly:true,engineSlots:[
     null,{type:2,patch:legacyPatch},null,null,null,null,null,
-    {type:7,patch:organPatch,phrase:blankPhrase()},
+    {type:7,patch:organPatch,phrase:{...blankPhrase(),notes:{0:{pitch:74,velocity:70,gate:6}}}},
 ]});
 const { connectBridge }=await import("../web/fm1-bridge.js");
 const packet=(...payload)=>[240,125,67,66,111,...payload,247];
@@ -162,3 +170,123 @@ assert.equal(nativeNotes.size,0);
 assert.deepEqual(switcher.recoverWts(),archiveBytes);
 ownerDisconnect();
 console.log("Forced restore also retires hold, clock and pending read ownership before a fresh Bass arm.");
+
+// Drive both legacy sources and Bass through the actual Rhythm receiver. Only
+// the WTS hardware read/write service is stubbed; the live recorder is real.
+const storage=new Map(), reads=()=>new Promise(resolve=>setTimeout(resolve,0));
+globalThis.localStorage={getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)};
+Object.defineProperty(navigator,"locks",{configurable:true,value:{request:(_name,fn)=>Promise.resolve(fn())}});
+let playback;
+const liveDisconnect=await connectBridge(()=>{},undefined,undefined,undefined,
+    r=>{recorder=r;},{onTrackTwoPlayback:r=>{playback=r;}});
+await reads();
+const cr=(...bytes)=>forward(inputCR,bytes);
+assert(playback, "opt-in live playback API is connected");
+const nativeOn=at=>sent.slice(at).some(m=>same(m,[158,51,92]));
+let at=sent.length;
+cr(158,51,92);
+assert(nativeOn(at)); // no owned browser take: forward native Track 7
+assert.equal(await playback.selectBass(candidate),false); // no confirmed Stop yet
+cr(252);cr(158,51,92);
+at=sent.length;
+assert.equal(await playback.selectBass(candidate),false); // no capability reply
+assert(!sent.slice(at).some(m=>same(m,[142,51,0])));
+assert(playback.probe());forward(input,packet(0,1,1,4));
+cr(142,51,0);
+cr(175,119,9);await reads();
+forward(input,[175,117,1]);await reads(); // armed, no recording yet
+assert.equal(await playback.selectBass(candidate),false);
+forward(input,[175,117,1]);await reads(); // disarm without saving
+
+cr(250);cr(248);
+assert.equal(await playback.selectBass(candidate),false);
+cr(252);
+cr(158,51,92);cr(165,24,91);
+assert(sent.some(m=>same(m,[158,29,91]))); // split keyboard's other WTS path
+at=sent.length;
+let releaseRead;
+pauseRead=new Promise(resolve=>{releaseRead=resolve;});
+cr(175,119,9);forward(input,[175,117,1]); // Waiting for old WTS read, not armed yet.
+assert(await playback.selectBass(candidate));
+releaseRead();pauseRead=null;await reads();
+assert(sent.slice(at).some(m=>same(m,[142,51,0])));
+assert(sent.slice(at).some(m=>same(m,[142,29,0])));
+at=sent.length;
+cr(251);for(let i=0;i<10;i++)cr(248);
+assert(!nativeNotes.size);
+assert(sent.slice(at).some(m=>same(m,[251]))); // shared transport still reaches FM-1
+cr(252);cr(250);
+for(let i=0;i<3;i++)cr(248);
+cr(250); // repeat while running cannot retrigger the phrase
+for(let i=0;i<4;i++)cr(248);
+assert(nativeNotes.has(58)); // step 1, tick 6, one Bass note
+assert.equal(sent.slice(at).filter(m=>same(m,packet(2,1,4,58,89))).length,1);
+cr(158,51,92);cr(165,25,91);cr(175,112,16); // native phrase is ignored; kit traffic survives
+assert(!sent.slice(at).some(m=>same(m,[158,30,91])));
+cr(165,25,0);cr(165,24,0);
+assert(!nativeOn(at));
+assert(sent.slice(at).some(m=>same(m,legacy(62,0))));
+assert.equal(playback.selectWts(),null); // cannot change owner while running
+cr(252);assert.equal(nativeNotes.size,0);
+assert.deepEqual(playback.selectWts(),archiveBytes);
+at=sent.length;
+cr(251);cr(158,51,92);cr(248);assert(!nativeOn(at));
+cr(252);
+cr(250);at=sent.length;cr(158,51,92);assert(nativeOn(at));
+cr(252);
+
+// The owned browser take, rather than the native stream, supplies WTS.
+const draftKey="CircuitBuddy.Jacquard.3.7";
+const draft=JSON.stringify({...blankPhrase(),notes:{0:{pitch:60,velocity:82,gate:5}}});
+storage.set(draftKey,draft);
+cr(207,7);cr(175,119,9);await reads();
+cr(250);at=sent.length;cr(248);cr(158,51,92);
+assert(sent.slice(at).some(m=>same(m,[158,60,82])));
+assert(!nativeOn(at));
+cr(252);
+await recorder.restore(); // give Track 8 an actual Organ phrase at this downbeat
+assert(await playback.selectBass(candidate));
+at=sent.length;
+forward(input,[175,117,1]);
+cr(250);cr(171,65,1);cr(176,22,80);
+forward(input,[158,65,110]);forward(input,[190,22,95]);
+forward(input,[175,117,6]);
+for(let i=0;i<101;i++)cr(248);
+cr(158,51,92);cr(252);
+assert(!sent.slice(at).some(m=>m[0]===158 && [51,60,65].includes(m[1])));
+assert(sent.slice(at).some(m=>same(m,packet(2,1,4,58,89))));
+assert(sent.slice(at).some(m=>same(m,[159,74,70]))); // Track 8's Organ played, not just transport
+assert.equal(storage.get(draftKey),draft);
+assert.equal(primaryWrites,0);
+await assert.rejects(recorder.archive(),/Return Track 2 to WTS/);
+// Rack-only restore retires Bass; it must not unpark legacy WTS in the same project.
+await recorder.restore();
+cr(250);at=sent.length;
+for(let i=0;i<10;i++)cr(248);
+cr(158,51,92);cr(252);
+assert(!sent.slice(at).some(m=>m[0]===158 || m[4]===111 && m[5]===2));
+assert.deepEqual(playback.selectWts(),archiveBytes);
+cr(250);at=sent.length;cr(248);
+assert(sent.slice(at).some(m=>same(m,[158,60,82])));
+cr(252);
+
+// Wait for a legitimate earlier WTS write; Bass must not take the lane while
+// the recorder is committing, even though the transport just stopped.
+let releaseWrite, writeBegan;
+const began=new Promise(resolve=>{writeBegan=resolve;});
+pauseWrite={then(resolve){writeBegan();releaseWrite=resolve;}};
+forward(input,[175,117,1]);await reads();
+cr(250);cr(248);forward(input,[158,64,110]);cr(248);forward(input,[142,64,0]);cr(252);
+await began;
+assert.equal(primaryWrites,1);
+assert.equal(await playback.selectBass(candidate),false);
+releaseWrite();pauseWrite=null;await reads();
+assert(await playback.selectBass(candidate));
+// New project retires Bass and can use its own WTS, not the old browser draft.
+rebound({pack:3,project:8});
+cr(250);at=sent.length;cr(248);cr(158,51,92);
+assert(nativeOn(at));
+assert(!sent.slice(at).some(m=>m[4]===111 && m[5]===2 || same(m,[158,60,82])));
+cr(252);
+liveDisconnect();
+console.log("Rhythm receiver selects exactly one Track 2 source and keeps the parked WTS take read-only.");
