@@ -1,0 +1,105 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Native controller for the read-only bridge 113 v1. The application owns
+ * the USB-session identity, view entry/exit, redraw revision, and controls.
+ * At most four labels are resident; the entire physical map is a bitset. */
+struct rhythm_packs_controller {
+    uint32_t session,serial,started,revision,occupancy;
+    uint8_t open,pending,wanted,page,total,count,cursor,ready,flags,tag[4],ids[4],backward;
+    int8_t active;
+    char names[4][41];
+};
+static int rhythm_packs_request(struct rhythm_packs_controller *p,unsigned op,unsigned page,uint32_t now){
+    if(!p->open||p->pending||page>=8)return 0;
+    p->serial=(p->serial+1u)&0x0fffffffu;
+    if(!p->serial)p->serial=1;
+    for(unsigned i=0;i<4;i++)p->tag[i]=(p->serial>>(i*7))&127u;
+    const uint8_t m[]={240,125,67,66,113,op,1,p->tag[0],p->tag[1],p->tag[2],p->tag[3],page,247};
+    p->started=now;p->wanted=page;
+    p->pending=plat_sysex_room()>=sizeof m && plat_sysex_send(m,sizeof m)>=0;
+    return p->pending;
+}
+static void rhythm_packs_reset_view(struct rhythm_packs_controller *p){
+    p->pending=p->page=p->total=p->count=p->cursor=p->ready=p->flags=0;
+    p->occupancy=0;p->active=-1;p->revision++;
+}
+static int rhythm_packs_close(struct rhythm_packs_controller *p){
+    if(!p->open)return 0;
+    p->open=0;rhythm_packs_reset_view(p);return 1;
+}
+static int rhythm_packs_open(struct rhythm_packs_controller *p,uint32_t session,uint32_t now){
+    if(!session)return 0;
+    if(p->open&&p->session==session)return 1;
+    rhythm_packs_reset_view(p);p->open=1;p->session=session;p->backward=0;
+    rhythm_packs_request(p,0,0,now); // never scan the card just by entering.
+    return 1;
+}
+static int rhythm_packs_tick(struct rhythm_packs_controller *p,uint32_t session,uint32_t now){
+    if(!p->open)return 0;
+    if(session!=p->session)return rhythm_packs_close(p);
+    if(p->pending&&(uint32_t)(now-p->started)>=5600u){
+        p->pending=0;p->active=-1;p->flags|=4;p->revision++;return 1;
+    }
+    return 0;
+}
+static int rhythm_packs_status(struct rhythm_packs_controller *p,uint32_t now){
+    if(!p->open||p->pending)return 0;
+    p->backward=0;return rhythm_packs_request(p,0,p->page,now);
+}
+static int rhythm_packs_refresh(struct rhythm_packs_controller *p,uint32_t now){
+    if(!p->open||p->pending)return 0;
+    p->backward=0;return rhythm_packs_request(p,1,0,now);
+}
+static int rhythm_packs_turn(struct rhythm_packs_controller *p,int delta,uint32_t now){
+    if(!p->open||p->pending||!p->ready||!p->count||!delta)return 0;
+    if(delta>0 && p->cursor+1u<p->count){p->cursor++;p->revision++;return 1;}
+    if(delta<0 && p->cursor){p->cursor--;p->revision++;return 1;}
+    if(delta>0 && (p->page+1u)*4<p->total){
+        p->backward=0;return rhythm_packs_request(p,0,p->page+1u,now);
+    }
+    if(delta<0 && p->page){
+        p->backward=1;return rhythm_packs_request(p,0,p->page-1u,now);
+    }
+    return 0;
+}
+static int rhythm_packs_reply(struct rhythm_packs_controller *p,const uint8_t *d,unsigned n,uint32_t session){
+    const uint8_t h[]={125,67,66,113,2,1}; // outer F0 and F7 stripped by app.
+    if(!p->open||!p->pending||session!=p->session||n<19||memcmp(d,h,sizeof h)||
+       memcmp(d+6,p->tag,4)||d[10]!=p->wanted||d[11]>7||(d[12]>=32&&d[12]!=127)||
+       d[13]>32||d[18]>15)return 0;
+    uint32_t occupancy=0;
+    for(unsigned i=0;i<5;i++){if(d[14+i]>127)return 0;occupancy|=(uint32_t)d[14+i]<<(i*7);}
+    unsigned start=(unsigned)p->wanted*4,idx=0,count=0,off=19;
+    uint8_t ids[4],lengths[4],offsets[4];
+    for(unsigned id=0;id<32;id++)if(occupancy&((uint32_t)1<<id)){
+        if(idx>=start&&idx<start+4){
+            if(off+2>n||d[off]!=id)return 0;
+            unsigned len=d[off+1];
+            off+=2;
+            if(!len||len>40||off+len>n)return 0;
+            for(unsigned j=0;j<len;j++)if(d[off+j]<32||d[off+j]>=127)return 0;
+            ids[count]=id;lengths[count]=len;offsets[count]=off;count++;off+=len;
+        }
+        idx++;
+    }
+    if(idx!=d[13]||off!=n||(!(d[11]&1)&&idx))return 0;
+    unsigned cursor=p->backward&&count?count-1u:0;
+    if(p->wanted==p->page && p->count)for(unsigned i=0;i<count;i++)if(ids[i]==p->ids[p->cursor])cursor=i;
+    for(unsigned i=0;i<count;i++){
+        p->ids[i]=ids[i];memcpy(p->names[i],d+offsets[i],lengths[i]);p->names[i][lengths[i]]=0;
+    }
+    p->ready=d[11]&1;p->flags=d[11];p->active=d[12]==127?-1:d[12];
+    p->occupancy=occupancy;p->total=idx;p->page=p->wanted;p->count=count;
+    p->cursor=cursor;p->pending=0;p->revision++;
+    return 1;
+}
+static void rhythm_packs_draw(const struct rhythm_packs_controller *p){
+    if(!p->open)return;
+    struct rhythm_packs_panel view={.active=p->active,.highlighted=-1,.ready=p->ready,.occupancy=p->occupancy};
+    if(p->count)view.highlighted=p->ids[p->cursor];
+    for(unsigned i=0;i<p->count;i++)view.names[p->ids[i]]=p->names[i];
+    if(p->pending)view.notice="READING RHYTHM";
+    else if(p->flags&2)view.notice="STOP RHYTHM FIRST";
+    else if(p->flags&4)view.notice="READ UNAVAILABLE";
+    else if(p->ready&&p->total&&!p->count)view.notice="REFRESH PACK LIST";
+    rhythm_packs_panel_draw(&view);
+}
