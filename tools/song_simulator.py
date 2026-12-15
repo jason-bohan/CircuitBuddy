@@ -94,6 +94,16 @@ def valid_phrase(loop):
             and all(k in positions and integer(v, 0, 127) for k, v in loop["rotor"].items()))
 
 
+def valid_pad_motion(motion, length):
+    if not step_count(length):
+        return False
+    steps = {str(i) for i in range(length)}
+    return (isinstance(motion, dict) and all(
+        name in ("cutoff", "bloom") and isinstance(lane, dict)
+        and all(step in steps and integer(value, 0, 100) for step, value in lane.items())
+        for name, lane in motion.items()))
+
+
 def valid_pad_patch(patch):
     return (isinstance(patch, list) and len(patch) == 17 and all(
         integer(v, 0, 100) and (i < 13 or v in (0, 100)) for i, v in enumerate(patch)))
@@ -105,6 +115,8 @@ def valid_snapshot(p):
     try:
         return (step_count(p["patternLength"]) and integer(p["bpm"], 40, 240)
             and valid_kit(p["tracks"], p["steps"]) and valid_phrase(p["organLoop"])
+            and ("padMotion" not in p or valid_pad_motion(
+                p["padMotion"], p.get("pressureBloom", {}).get("length", p["patternLength"])))
             and ("padPatch" not in p or valid_pad_patch(p["padPatch"]))
             and ("padRegions" not in p or valid_pad_regions(p["padRegions"]))
             and ("pressureBloom" not in p or
@@ -185,6 +197,7 @@ class Handler(SimpleHTTPRequestHandler):
                 snapshot.pop("pressureBloom", None)
                 snapshot.pop("padRegions", None)
                 snapshot.pop("padPatch", None)
+                snapshot.pop("padMotion", None)
             else:
                 raise ValueError("Incomplete Buddy Backbeat snapshot")
         except (ValueError, RecursionError) as exc:
@@ -208,6 +221,10 @@ class Handler(SimpleHTTPRequestHandler):
                     snapshot["fillEdits"] = current["fillEdits"]
                 if "pressureBloom" not in snapshot and "pressureBloom" in current:
                     snapshot["pressureBloom"] = current["pressureBloom"]
+                if "padMotion" not in snapshot and "padMotion" in current:
+                    snapshot["padMotion"] = current["padMotion"]
+                    if not valid_snapshot(snapshot):
+                        return self.reply(409, dict(error="The saved pad automation needs its original phrase length."))
                 if "padPatch" not in snapshot and "padPatch" in current:
                     snapshot["padPatch"] = current["padPatch"]
                 if "padRegions" not in snapshot and "padRegions" in current:

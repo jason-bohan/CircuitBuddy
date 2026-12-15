@@ -21,6 +21,14 @@ export function validBloomRegions(regions){
     r.loopStart>=0 && r.loopEnd<=bloomTakes[i].frames && r.loopEnd-r.loopStart>=2400);
 }
 
+// Sparse per-sixteenth lanes share the recorded chord phrase's length.
+export const motionKnobs={cutoff:4,bloom:7};
+export function validPadMotion(m,length){
+  return m && typeof m==="object" && !Array.isArray(m) && Object.entries(m).every(([name,lane])=>
+    Object.hasOwn(motionKnobs,name) && lane && typeof lane==="object" && !Array.isArray(lane) &&
+    Object.entries(lane).every(([step,v])=>String(+step)===step && Number.isInteger(+step) &&
+      +step>=0 && +step<length && Number.isInteger(v) && v>=0 && v<=100));
+}
 export function sustainBloom(source, offset=0) {
   if(offset>=5)return;
   source.loopStart=2;
@@ -33,6 +41,26 @@ export function bloomPlayer() {
   let ready,regions=defaultRegions(),selected=0,lastPlayed=0;
   let patch=[...defaultPatch],bus,bpm=100;
   const held=new Map(),data=[],rounds=new Map();
+  // Retain the last audible point and the scheduler's short lookahead. Live keys
+  // between scheduling and the downbeat still start with the value heard then.
+  const motion=new Map();
+  function patchAt(at){
+    const result=[...patch];
+    for(const [i,points] of motion){
+      for(const point of points)if(point.at<=at)result[i]=point.value;
+    }
+    return result;
+  }
+  function scheduleMacro(i,value,at,now){
+    const points=motion.get(i)??[];
+    while(points.length>1 && points[1].at<=now)points.shift();
+    const index=points.findIndex(point=>point.at>=at);
+    if(index<0)points.push({at,value});
+    else points.splice(index,Number(points[index].at===at),{at,value});
+    motion.set(i,points);
+    if(i===7)bus?.setBloom(value,at);
+    if(i===4 && bus)for(const voice of held.values())bus.edit(voice,patchAt(at),4,at);
+  }
   function load(context) {
     ready??=Promise.all(bloomTakes.map(async (take,i)=>{
       const response=await fetch(take.file);
@@ -66,7 +94,10 @@ export function bloomPlayer() {
   }
   function attack(context,output,buffer,id,pitch,velocity,at=context.currentTime) {
     release(id,at);
-    if(!bus){bus=new PadEffects(context,output);bus.apply(patch,bpm);}
+    if(!bus){
+      bus=new PadEffects(context,output);bus.apply(patchAt(context.currentTime),bpm);
+      for(const point of motion.get(7)??[])if(point.at>context.currentTime)bus.setBloom(point.value,point.at);
+    }
     const fx=bus,source=context.createBufferSource(),gain=context.createGain(),filter=context.createBiquadFilter();
     const z=bloomZones.findIndex(zone=>pitch>=zone.noteStart&&pitch<=zone.noteEnd);
     const rr=rounds.get(pitch)??0,index=z*2+rr;
@@ -75,7 +106,8 @@ export function bloomPlayer() {
     source.playbackRate.value=2**((pitch-bloomTakes[index].root)/12);
     apply(source,index);
     const voice={source,gain,index,filter};
-    fx.attack(voice,patch,velocity,at);
+    fx.attack(voice,patchAt(at),velocity,at);
+    for(const point of motion.get(4)??[])if(point.at>at)fx.edit(voice,patchAt(point.at),4,point.at);
     source.connect(filter).connect(gain).connect(fx.input);
     source.onended=()=>{if(held.get(id)?.source===source)held.delete(id);fx.detach(source);source.disconnect();filter.disconnect();gain.disconnect();};
     held.set(id,voice);
@@ -102,17 +134,19 @@ export function bloomPlayer() {
     const playing=[...held.entries()].filter(([id])=>typeof id==="string");
     selected=playing.at(-1)?.[1].index??lastPlayed;
   }
-  return {load,attack,release,setRegions,setMarker,toggleLoop,follow,
+  return {load,attack,release,scheduleMacro,setRegions,setMarker,toggleLoop,follow,
     get patch(){return [...patch];},
     setPatch(next){
       if(!validPatch(next))throw Error("Invalid Buddy Play controls");
-      const old=patch;patch=[...next];bus?.apply(patch,bpm);
-      for(const voice of held.values())for(let i=0;i<13;i++)if(old[i]!==patch[i])bus.edit(voice,patch,i);
+      const old=patch;patch=[...next];
+      const audible=bus?patchAt(bus.c.currentTime):patch;
+      bus?.apply(audible,bpm,old[7]!==patch[7]);
+      for(const voice of held.values())for(let i=0;i<13;i++)if(old[i]!==patch[i])bus.edit(voice,audible,i);
     },
-    tempo(value){if(bpm!==value){bpm=value;if(bus)bus.apply(patch,bpm);}},
+    tempo(value){if(bpm!==value){bpm=value;if(bus)bus.apply(patchAt(bus.c.currentTime),bpm,false);}},
     select(index){if(Number.isInteger(index)&&index>=0&&index<bloomTakes.length)selected=index;},
     get regions(){return regions.map(r=>({...r}));},
     get editor(){return {...bloomTakes[selected],...regions[selected],index:selected,peaks:data[selected]?.peaks};},
-    clear(){for(const id of held.keys())release(id);rounds.clear();bus?.dispose();bus=null;patch[11]=50;patch[16]=0;}
+    clear(){for(const id of held.keys())release(id);rounds.clear();motion.clear();bus?.dispose();bus=null;patch[11]=50;patch[16]=0;}
   };
 }

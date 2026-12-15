@@ -56,6 +56,36 @@ def record_two_chords(page, url):
     expect(page.locator("#status")).to_contain_text("Saved Buddy Backbeat")
 
 
+def perform_motion_pass(page, url):
+    """Turn the Rhythm Cutoff and Buddy Play Bloom controls in the existing loop."""
+    from playwright.sync_api import expect
+    page.route("**/audio.js", observe_drums)
+    page.goto(url+"/?pattern=buddy-backbeat&card=sim&keys=pressure-bloom&panel=buddy-play")
+    expect(page.locator("#status")).to_contain_text("revision", timeout=15000)
+    page.locator("#padRec").click()
+    page.locator("#backbeatKeysPlay").click()
+    page.wait_for_function("window.hits?.length")
+    page.evaluate("""async()=>{
+      const beat=15/Number(document.querySelector('#tempo').value),bar=beat*16;
+      const start=hits[0].at+bar*Math.ceil((audioTime()+.15-hits[0].at)/bar);
+      const ctl=name=>document.querySelector('input[aria-label="'+name+'"]');
+      const cutoff=ctl('Rhythm Cutoff'),bloom=ctl('Buddy Play Bloom');
+      for(const [step,a,b] of [[0,21,8],[1,33,8],[2,47,8],[3,62,8],[4,78,8],[5,88,8],
+                              [8,86,14],[9,72,32],[10,56,52],[11,40,74],[12,26,92],[13,21,76],[14,21,48],[15,21,24]]){
+        const at=start+(step+.14)*beat;
+        while(audioTime()<at)await new Promise(r=>setTimeout(r,3));
+        for(const [knob,v] of [[cutoff,a],[bloom,b]])if(+knob.value!==v){
+          knob.value=v;knob.dispatchEvent(new Event('input',{bubbles:true}));
+        }
+      }
+      document.querySelector('#padRec').click();
+      document.querySelector('#backbeatKeysPlay').click();
+    }""")
+    page.locator("#panelSave").click()
+    expect(page.locator("#status")).to_contain_text("Saved Buddy Backbeat")
+
+
+
 class PressureBloomCardTest(unittest.TestCase):
     def test_invalid_gate_and_older_writer_preserve_saved_chord(self):
         with tempfile.TemporaryDirectory() as card, running(card) as url:
@@ -63,10 +93,14 @@ class PressureBloomCardTest(unittest.TestCase):
             lane = dict(length=16, notes=[dict(step=0, pitch=p, gate=7, velocity=90) for p in (60,64,67)])
             regions=[dict(loop=1,loopStart=12000,loopEnd=96000) for _ in range(4)]
             patch = [60]*11 + [50,0,100,0,0,0]
-            call(url, dict(revision=0, pattern=dict(song, pressureBloom=lane,padRegions=regions,padPatch=patch)))
+            call(url, dict(revision=0, pattern=dict(song, pressureBloom=lane,padRegions=regions,padPatch=patch,padMotion={"bloom":{"0":5,"8":86}})))
             for invalid in (patch[:-1], [101]+patch[1:], patch[:-1]+[4]):
                 with self.assertRaises(HTTPError) as error:
                     call(url,dict(revision=1,pattern=dict(song,padPatch=invalid)))
+                self.assertEqual(error.exception.code,400)
+            for invalid in ({"bloom":{"16":50}}, {"cutoff":{"1":101}}, {"other":{"0":42}}, {"bloom":None}):
+                with self.assertRaises(HTTPError) as error:
+                    call(url,dict(revision=1,pattern=dict(song,padMotion=invalid)))
                 self.assertEqual(error.exception.code,400)
             bad = dict(lane, notes=[dict(step=0, pitch=60, velocity=100, gate=17)])
             with self.assertRaises(HTTPError) as error:
@@ -80,10 +114,63 @@ class PressureBloomCardTest(unittest.TestCase):
             self.assertEqual(call(url)["pattern"]["pressureBloom"], lane)
             self.assertEqual(call(url)["pattern"]["padRegions"], regions)
             self.assertEqual(call(url)["pattern"]["padPatch"], patch)
+            self.assertEqual(call(url)["pattern"]["padMotion"], {"bloom":{"0":5,"8":86}})
 
 
 @unittest.skipUnless(os.getenv("CB_BROWSER_AFTERGLOW_TEST"), "Set CB_BROWSER_AFTERGLOW_TEST for Playwright")
 class PressureBloomTest(unittest.TestCase):
+    def test_macro_overdub_recalled_on_audio_clock_and_both_led_panels(self):
+        from playwright.sync_api import expect, sync_playwright
+        with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:
+            song=backbeat()
+            chords=dict(length=16,notes=[dict(step=step,pitch=root+n,gate=7,velocity=110)
+                                        for step,root in ((0,60),(8,53)) for n in (0,4,7)])
+            call(url,dict(revision=0,pattern=dict(song,pressureBloom=chords)))
+            with pw.chromium.launch(executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None,
+                                    channel=os.getenv("CB_BROWSER_CHANNEL") or None,args=["--mute-audio"]) as browser:
+                p=browser.new_page()
+                perform_motion_pass(p,url)
+                saved=call(url)["pattern"]
+                for lane,wanted in (("pressureBloom",chords),("organLoop",song["organLoop"]),("steps",song["steps"])):
+                    self.assertEqual(saved[lane],wanted)
+                self.assertEqual(saved["padMotion"]["cutoff"]["4"],78)
+                self.assertEqual(saved["padMotion"]["bloom"]["12"],92)
+                p.reload()
+                expect(p.locator("#padRecState")).to_contain_text("Motion recorded",timeout=15000)
+                # Observe actual voice filter and shelf AudioParams after the smoothing ramp.
+                p.evaluate("""async()=>{
+                  const {PadEffects}=await import('/buddy-play-voice.js');
+                  const attack=PadEffects.prototype.attack;
+                  PadEffects.prototype.attack=function(v,...args){
+                    window.padFilter=v.filter.frequency;window.padShelf=this.bright.gain;
+                    const meter=v.filter.context.createAnalyser();v.filter.connect(meter);window.padMeter=meter;
+                    return attack.call(this,v,...args);
+                  };
+                }""")
+                p.locator("#backbeatKeysPlay").click()
+                p.wait_for_function("window.hits?.length && window.padFilter")
+                frames=p.evaluate("""async()=>{
+                  const beat=15/Number(document.querySelector('#tempo').value),frames=[];
+                  const led=i=>document.querySelectorAll('.bp-field ellipse')[i];
+                  const lcd=i=>document.getElementById('fm').contentDocument.querySelectorAll('[data-macro-light]')[i];
+                  const start=hits[0].at;
+                  for(const step of [4,12,20,28]){
+                    while(audioTime()<start+(step+.74)*beat)await new Promise(r=>setTimeout(r,4));
+                    const pcm=new Float32Array(padMeter.fftSize);padMeter.getFloatTimeDomainData(pcm);
+                    frames.push([+led(4).getAttribute('rx'),+lcd(7).getAttribute('rx'),padFilter.value,padShelf.value,Math.max(...pcm)]);
+                  }
+                  return frames;
+                }""")
+                p.locator("#backbeatKeysPlay").click()
+                for (rx,lcd,hz,shelf,peak),(cut,bloom) in zip(frames,[(78,8),(26,92)]*2):
+                    self.assertAlmostEqual(rx,12+cut*1.48,places=3)
+                    self.assertAlmostEqual(lcd,3+bloom*.43,places=3)
+                    self.assertAlmostEqual(hz,80*240**(cut/100),delta=150)
+                    self.assertAlmostEqual(shelf,9*bloom/100,delta=.35)
+                    self.assertGreater(peak,.001)
+                self.assertEqual(call(url)["pattern"],saved)
+
+
     def test_performance_panel_sound_controls_and_card_recall(self):
         from playwright.sync_api import expect, sync_playwright
         with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:

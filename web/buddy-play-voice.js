@@ -49,13 +49,17 @@ export class PadEffects {
     const compressor=c.createDynamicsCompressor();compressor.threshold.value=-26;compressor.ratio.value=6;
     this.dry=gain(1);this.comp=gain(0);sum.connect(this.dry).connect(out);sum.connect(compressor).connect(this.comp).connect(out);
   }
-  apply(p,bpm){
+  setBloom(value,t){
+    smoothing(this.flutterDepth.gain,value*.28,t);
+    smoothing(this.bright.gain,9*value/100,t);
+  }
+  apply(p,bpm,updateBloom=true){
     const t=this.c.currentTime;
     for(const [node,value] of [[this.reverb,p[8]/100*.8],[this.echo,p[9]/100*.65],
-      [this.dry,1-p[10]/100],[this.comp,p[10]/100],[this.flutterDepth,p[7]*.28],[this.vibratoDepth,p[12]*.65],
+      [this.dry,1-p[10]/100],[this.comp,p[10]/100],[this.vibratoDepth,p[12]*.65],
       [this.clean,1-p[14]/100],[this.tape,p[14]/100],[this.spinGain,p[15]/100*.9],
       [this.capture,1-p[16]/100],[this.regen,p[16]/100],[this.frozen,p[16]/100*.75]])smoothing(node.gain,value,t);
-    smoothing(this.bright.gain,9*p[7]/100,t);
+    if(updateBloom)this.setBloom(p[7],t);
     smoothing(this.delay.delayTime,45/bpm,t);
     this.chorus.set({on:!!p[13],mode:0,tone:78});
   }
@@ -73,8 +77,7 @@ export class PadEffects {
     filter.frequency.setValueAtTime(Math.min(20000,cutoff*2**(p[6]/25)),at);
     filter.frequency.setTargetAtTime(cutoff,peak,.04+.7*p[1]/100);
   }
-  edit(voice,p,i){
-    const t=this.c.currentTime;
+  edit(voice,p,i,t=this.c.currentTime){
     if(i===11)smoothing(voice.source.detune,(p[11]-50)*4,t);
     if(i===4||i===6){voice.filter.frequency.cancelAndHoldAtTime(t);smoothing(voice.filter.frequency,Math.min(20000,80*240**(p[4]/100)*2**(p[6]/50)),t);}
     if(i===5)smoothing(voice.filter.Q,.707+p[5]*.17,t);
