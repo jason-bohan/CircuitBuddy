@@ -404,34 +404,70 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     const switcher=rehearseTrackTwoSwitch({project:trackTwoProject,bass:trackTwoBass,
       wtsNote:(pitch,velocity)=>output.send([velocity?158:142,pitch,velocity])});
     const changeable=()=>live && !archiveJob && !restoreJobs && recorder.switchable();
+    let transitioning=false;
+    async function transition(unavailable,run){
+      const scope=trackTwoProject(), portGeneration=rhythmGeneration;
+      if(transitioning || !scope || !changeable())return unavailable;
+      const epoch=trackTwoBass.generation();
+      const connected=()=>live && rhythmGeneration===portGeneration && trackTwoProject()===scope &&
+        input.state==="connected" && output.state==="connected";
+      const current=()=>connected() && changeable();
+      transitioning=true;
+      try{
+        return await navigator.locks.request("circuitbuddy-rhythm-files",()=>
+          current() && trackTwoBass.generation()===epoch ? run(scope,current,connected) : unavailable);
+      }finally{transitioning=false;}
+    }
     onTrackTwoPlayback(Object.freeze({
       probe:trackTwoBass.probe,
       inspectNative:trackTwoBass.inspectNative,
       async selectBass(bytes){
-        const scope=trackTwoProject(),portGeneration=rhythmGeneration;
-        if(!scope || !changeable())return false;
         if(!(bytes instanceof Uint8Array))return false;
         const candidate=bytes.slice();
-        const {assignment}=decodeTrackTwoAssignment(candidate,scope);
-        return switcher.restoreBass(()=>candidate,run=>navigator.locks.request("circuitbuddy-rhythm-files",()=>{
-          if(rhythmGeneration!==portGeneration || trackTwoProject()!==scope || !changeable())return false;
-          // Arm configures a silent lane. An unsupported device or duplicate
-          // selection must not cut legacy audio. Silence WTS before installing
-          // the first clock that can actually send a Bass note.
-          if(!run())return false;
-          try{
-            const clock=rehearseTrackTwoClock(switcher,switcher.generation(),assignment.phrase);
+        return transition(false,async(scope,current,connected)=>{
+          if(!trackTwoBass.ready())return false;
+          const {assignment}=decodeTrackTwoAssignment(candidate,scope);
+          const before=switcher.generation();
+          // Old or already armed peers are left exactly as found. Version 1
+          // only tells us a write is understood, not that it took effect.
+          const preflight=await trackTwoBass.inspectNative();
+          if(preflight?.armed!==false || !current() || switcher.generation()!==before)return false;
+          const armed=await switcher.restoreBass(()=>candidate,run=>{
+            // Mask all legacy WTS sources before the arm. During readback the
+            // parked clock is silent, even if the musician starts transport.
+            if(!current() || switcher.generation()!==before || !recorder.parkTrackTwo(()=>{}))return false;
+            return run();
+          });
+          if(!armed)return false;
+          const owner=switcher.generation();
+          const status=await trackTwoBass.inspectNative();
+          if(status?.armed===true && current() && switcher.generation()===owner){
+            const clock=rehearseTrackTwoClock(switcher,owner,assignment.phrase);
             if(recorder.parkTrackTwo(clock))return true;
-          }catch(e){switcher.recoverWts();throw e;}
-          switcher.recoverWts();
+          }
+          // Never report success or resume the old sound after an
+          // unconfirmed write. The stopped switch-back can verify clearance.
+          if(connected())switcher.recoverWts();
           return false;
-        }));
+        });
       },
-      selectWts(){
-        if(!changeable() || !recorder.parked())return null;
-        const legacy=switcher.recoverWts();
-        recorder.resumeWts();
-        return legacy;
+      async selectWts(){
+        return transition(null,async(_scope,current)=>{
+          if(!recorder.parked())return null;
+          const legacy=switcher.recoverWts();
+          const generation=switcher.generation();
+          let status=await trackTwoBass.inspectNative();
+          if(!current() || switcher.generation()!==generation)return null;
+          if(status?.armed===true){
+            // A previous clear may have been dropped. Re-send only while
+            // parked and to the same still-connected project and native port.
+            trackTwoBass.reassertClear();
+            const retry=switcher.generation();
+            status=await trackTwoBass.inspectNative();
+            if(!current() || switcher.generation()!==retry)return null;
+          }
+          return status?.armed===false && recorder.resumeWts()?legacy:null;
+        });
       },
     }));
   }else if(trackTwoBass){
