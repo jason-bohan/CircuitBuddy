@@ -26,7 +26,7 @@ nav.gearline button[aria-pressed=true],#menuRows button.active{background:var(--
 <link rel="stylesheet" href="organ-panel.css">
 <header><h1>CircuitBuddy</h1><span>Pattern lab · Browser preview</span> <nav class="roll-picker" aria-label="Piano rolls"><button id="viewOrganRoll" aria-pressed="false">Organ roll</button><button id="viewRingsRoll" aria-pressed="false">Rings roll</button></nav></header>
 <section id="ringsRoll" hidden aria-label="Rings piano roll">
-  <header><h2>Rings piano roll</h2><div><button id="ringsRollPlay">Play</button> <button id="ringsRec" aria-pressed="false">Record Rings</button></div></header>
+  <header><h2>Rings piano roll</h2><div><button id="ringsRollPlay">Play</button> <button id="ringsRec" aria-pressed="false">Record Rings</button> <button id="ringsUndo" disabled>Undo last take</button></div></header>
   <div class="roll-scroll"><svg role="group" aria-label="Rings notes and gates"></svg></div>
   <div class="roll-edits"><span>Chord</span><button data-rings-edit="earlier">← Earlier</button><button data-rings-edit="later">Later →</button>
     <span>Note gate</span><button data-rings-edit="shorter" aria-label="Shorten selected note">−</button><button data-rings-edit="longer" aria-label="Lengthen selected note">+</button></div>

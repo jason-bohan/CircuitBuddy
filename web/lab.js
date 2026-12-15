@@ -400,6 +400,7 @@ $("drumSound").onchange=async e=>{
  await enable();rig.drum(track.sound,96,rig.ctx.currentTime,track.macro,lane);render();
 };
 function paintTransport(){
+ $("ringsUndo").disabled=starting||clock!==null||!rings.canUndo;
  const label=starting?"Loading":clock===null?"Play":"Stop";
  if(label===paintedTransport)return;
  paintedTransport=label;
@@ -700,6 +701,9 @@ function switchRoll(index){
 $("viewRingsRoll").onclick=()=>switchRoll(ringsIndex);
 $("viewOrganRoll").onclick=()=>switchRoll(organIndex);
 $("ringsRec").onclick=toggleOrganRec;
+$("ringsUndo").onclick=()=>{
+ if(!starting&&clock===null&&rings.undo())msg("Undid the last Rings take");
+};
 $("ringsRollPlay").onclick=()=>togglePlay();
 $("openOrganRoll").onclick=showOrganRoll;
 $("closeOrganRoll").onclick=()=>{rollOpen=false;render();$("openOrganRoll").focus();};
@@ -919,7 +923,8 @@ async function save(){if(cardBusy)return;try{
    organLoop:take.snapshot(),...(part?{rings:part}:{}),...(rig.engine==="Rings"?{rollView:"Rings"}:{}),engine:rig.engine==="Rings"?"Organ":rig.engine,arpMode,engineArps:{...engineArps},master:Number($("master").value),filter:Number($("filter").value)};
  if(cardMode){
    setCardBusy(true);msg("Saving Buddy Backbeat…");
-   const {revision}=await cardRequest("POST",JSON.stringify({revision:cardRevision,pattern}));cardRevision=revision;msg("Saved Buddy Backbeat · revision "+revision);
+   // Omitting Rings preserves the card's lane. Undoing its first take must clear it.
+   const {revision}=await cardRequest("POST",JSON.stringify({revision:cardRevision,pattern:{...pattern,rings:part}}));cardRevision=revision;msg("Saved Buddy Backbeat · revision "+revision);
  }else{localStorage.setItem(storage,JSON.stringify(pattern));msg("Saved in this browser");}
  }catch(e){msg(cardMode?"Could not save Buddy Backbeat · "+e.message:"Browser storage unavailable");}
  finally{if(cardMode)setCardBusy(false);}}

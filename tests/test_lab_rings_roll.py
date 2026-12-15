@@ -65,6 +65,77 @@ def roll(page, selector):
 
 @unittest.skipUnless(os.getenv("CB_BROWSER_RINGS_TEST"), "Set CB_BROWSER_RINGS_TEST for Playwright")
 class LabRingsRoll(unittest.TestCase):
+    def test_undo_last_rings_pass_and_invalidate_on_edit_or_reload(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        song = backbeat()
+        song["arpMode"] = 0
+        lane = dict(length=16, level=68, base=48, notes=notes([(8, 70, 2)]))
+        with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:
+            call(url, song)
+            with pw.chromium.launch(channel=os.getenv("CB_BROWSER_CHANNEL") or None,
+                                    executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None,
+                                    args=["--mute-audio"]) as browser:
+                page = browser.new_page()
+                page.goto(url + URL)
+                status, undo = page.locator("#status"), page.get_by_role("button", name="Undo last take", exact=True)
+                expect(status).to_contain_text("Loaded Buddy Backbeat")
+                expect(undo).to_be_disabled()
+
+                def record_chord():
+                    page.locator("#ringsRec").click()
+                    page.locator("#ringsRollPlay").click()
+                    page.locator("#audition").click()
+                    expect(page.locator('#ringsRoll [data-pitch="53"]')).to_be_visible()
+                    page.locator("#audition").click()
+                    page.locator("#ringsRec").click()
+                    expect(undo).to_be_disabled()  # finished the pass, transport still running
+                    page.locator("#ringsRollPlay").click()
+                    expect(undo).to_be_enabled()
+
+                def save():
+                    with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/buddy-backbeat")):
+                        page.locator("#save").click()
+                    expect(status).to_contain_text("Saved Buddy Backbeat")
+                    saved = call(url)["pattern"]
+                    self.assertEqual(saved["steps"], song["steps"])
+                    self.assertEqual(saved["tracks"], song["tracks"])
+                    self.assertEqual(saved["organLoop"], song["organLoop"])
+                    return saved
+
+                record_chord()
+                self.assertEqual(sorted(n["pitch"] for n in save()["rings"]["notes"]), [53, 57, 60])
+                undo.click()
+                expect(undo).to_be_disabled()
+                self.assertEqual(roll(page, "#ringsRoll"), [])
+                self.assertNotIn("rings", save())  # undo restores the previously absent optional lane
+
+                def load_lane(part):
+                    current = call(url)
+                    rings(url, dict(revision=current["revision"], rings=part, hits=[]))
+                    page.locator("#load").click()
+                    expect(status).to_contain_text(f"revision {current['revision'] + 1}")
+
+                load_lane(lane)
+                record_chord()
+                page.locator("#ringsRec").click()
+                expect(undo).to_be_disabled()
+                page.locator("#ringsRec").click()  # an empty pass keeps the preceding take available
+                expect(undo).to_be_enabled()
+                undo.click()
+                self.assertEqual(save()["rings"], lane)
+                record_chord()
+                replacement = dict(lane, notes=notes([(5, 77, 3)]))
+                load_lane(replacement)  # an earlier project's undo cannot modify the newly loaded lane
+                expect(undo).to_be_disabled()
+                self.assertEqual(roll(page, "#ringsRoll"), [(5, 77, 3)])
+                record_chord()
+                page.locator('#ringsRoll [data-pitch="77"]').click()
+                page.locator('[data-rings-edit="longer"]').click()
+                expect(undo).to_be_disabled()
+                self.assertIn((5, 77, 4), roll(page, "#ringsRoll"))
+                self.assertEqual(len(save()["rings"]["notes"]), 4)
+
     def check_cycle(self, page, anchor_index, rings_notes):
         # The first Organ bass note marks step 2 of every loop. Compare the
         # actual audio times from both instruments against one complete cycle.

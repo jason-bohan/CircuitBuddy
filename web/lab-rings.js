@@ -17,7 +17,7 @@ export class LabRings {
     this.lastTick = 0;
     this.level = 75;
     this.base = 60;
-    this.present = false;
+    this.loadedLane = false;
     this.recording = false;
     this.audio = null;
     this.selected = null;
@@ -37,7 +37,17 @@ export class LabRings {
     this.paint();
   }
 
-  get hasLane() { return this.present || this.take.held.size > 0; }
+  get hasLane() { return this.loadedLane || this.take.notes.length > 0 || this.take.held.size > 0; }
+  get canUndo() { return this.take.canUndo; }
+
+  undo() {
+    if (!this.take.undoLastPass()) return false;
+    this.selected = null;
+    this.captured.clear();
+    this.paint();
+    this.onDirty();
+    return true;
+  }
 
   setLane(lane) {
     let take = new OrganLoop(steps);
@@ -50,7 +60,7 @@ export class LabRings {
     this.stop();
     this.recording = false;
     this.take = take;
-    this.present = lane != null;
+    this.loadedLane = lane != null;
     this.level = lane?.level ?? 75;
     this.base = lane?.base ?? 60;
     this.selected = null;
@@ -139,7 +149,6 @@ export class LabRings {
   release(id, tick) {
     if (!this.recording || !this.take.held.has(id)) return;
     this.take.release(id, tick);
-    this.present = true;
     this.paint(tick);
     this.onDirty();
   }
@@ -149,7 +158,6 @@ export class LabRings {
     const held = this.take.held.size;
     this.take.finish(tick);
     this.recording = false;
-    if (held) this.present = true;
     this.paint();
     if (held) this.onDirty();
   }
@@ -195,15 +203,19 @@ export class LabRings {
     if (!note || this.recording) return;
     let step = note.step;
     try {
+      // A manual edit retires recording undo. Carry scheduled releases across the edit.
+      const edited = new OrganLoop(steps);
+      edited.ends = this.take.ends;
       if (action === "earlier" || action === "later") {
         step += action === "earlier" ? -1 : 1;
-        this.take.notes = moveChord(this.take.notes, note.step, step);
+        edited.notes = moveChord(this.take.notes, note.step, step);
       } else {
         const delta = action === "shorter" ? -1 : 1;
-        this.take.notes = setGate(this.take.notes, step, note.pitch, note.gate + delta);
+        edited.notes = setGate(this.take.notes, step, note.pitch, note.gate + delta);
         const id = 0x80000000 + step * 128 + note.pitch;
-        if (this.take.ends.has(id)) this.take.ends.set(id, this.take.ends.get(id) + delta);
+        if (edited.ends.has(id)) edited.ends.set(id, edited.ends.get(id) + delta);
       }
+      this.take = edited;
       this.selected = this.take.notes.find(n => n.step === step && n.pitch === note.pitch);
       this.paint();
       this.onDirty();
