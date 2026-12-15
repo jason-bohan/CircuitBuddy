@@ -1,5 +1,12 @@
 """Exercise the shared ARP overlay on the FM-1 simulator and its Bass patch path."""
+import subprocess
+import tempfile
 import unittest
+from pathlib import Path
+
+from PIL import Image, ImageChops
+
+from test_fm1_mvp import HOST
 
 from test_display_feedback import run_harness
 from test_chord_engine import run, sysex
@@ -8,6 +15,47 @@ from test_chord_engine import run, sysex
 class BassArpPanel(unittest.TestCase):
     def test_modes_render_and_edit_only_the_current_bass_lane(self):
         run_harness("tests/bass_arp_panel_test.c", "bass-arp-panel")
+
+    def test_armed_track_two_renders_and_edits_only_its_session_patch(self):
+        arm = sysex(111, 1, 1, 4, 40, 38, 0, 0, 80, 52, 96, 24, 0, 64)
+        script = [
+            "wait 120", sysex(65, 1, 2), "wait 40", "shot wts.png", "out",
+            arm, "wait 40", "shot bass.png", "spin K1 3", "spin K2 -4", "wait 40",
+            "shot filter.png", "expect cb_scan 32", "expect track_two_cutoff 43", "expect track_two_resonance 34",
+            "spin SELECT 1", "spin K2 5", "wait 40", "expect track_two_decay 57",
+            "tap SEL", "expect track_two_poly 1", "expect cb_page 0",
+            # Stale WTS ARP/record gestures must not edit the parked take.
+            sysex(109, 1, 2), "expect cb_arp_open 0", "tap REC",
+            "expect_no_out USB AF 75 01", "expect_no_out USB AF 75 06",
+            "tap PLAY", "expect_out USB AF 75 02",
+            "sysex_out", "out",
+            # Other Bass lane keeps its normal patch report and does not alter Track 2.
+            sysex(72, 7, 70, 32, 0, 0), sysex(65, 7, 4), "expect cb_page 13",
+            "spin K1 1", "wait 40",
+            "expect_sysex F0 7D 43 42 49 07 47 20 00 00 50 34 60 18 00 40 F7",
+            sysex(57, 4, 0, 1, 0, 0, 5, 0, 0, 1, 60, 8, *([0] * 30)),
+            "expect cb_page 10", "spin K2 2", "wait 40",
+            "expect_sysex F0 7D 43 42 49 07 47 22 00 00 50 34 60 18 00 40 F7",
+            "expect track_two_cutoff 43", "expect track_two_resonance 34",
+            sysex(65, 1, 2), "wait 40", "expect cb_page 0",
+            sysex(111, 3, 1, 4), "wait 40", "shot cleared.png",
+            arm, "wait 40", "usb unplug", "wait 40", "shot unplugged.png",
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "panel.txt"
+            path.write_text("\n".join(script) + "\n")
+            result = subprocess.run([str(HOST), str(path), tmp], cwd=tmp,
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            images = [Image.open(Path(tmp) / f"{name}.png").convert("RGB")
+                      for name in ("wts", "bass", "filter", "cleared", "unplugged")]
+            wts, bass, filt, cleared, unplugged = images
+            self.assertIsNotNone(ImageChops.difference(wts.crop((0, 0, 240, 50)),
+                                                       bass.crop((0, 0, 240, 50))).getbbox())
+            self.assertIsNotNone(ImageChops.difference(bass.crop((0, 50, 240, 120)),
+                                                       filt.crop((0, 50, 240, 120))).getbbox())
+            self.assertIsNone(ImageChops.difference(wts, cleared).getbbox())
+            self.assertIsNone(ImageChops.difference(wts, unplugged).getbbox())
 
     def test_assigned_synths_edit_current_lane_and_reject_stale_shortcuts(self):
         script = ["wait 100"]

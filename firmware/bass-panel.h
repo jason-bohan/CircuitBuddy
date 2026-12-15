@@ -99,11 +99,11 @@ static void panel_bass_stage(const struct bass_patch *p,unsigned page){
     cv_blit(8,50);
 }
 
-static void panel_bass(void){
-    struct bass_patch p=bass_lane[bass_slot].patch;char slot[20]="LOCAL",n[12],m[12];
+static void panel_bass(unsigned lane){
+    struct bass_patch p=bass_lane[lane].patch;char slot[20]="LOCAL",n[12],m[12];
     unsigned page=cb_knob_page<BASS_PAGES?cb_knob_page:0,preset=bass_preset_of(&p);
-    if(bass_slot<6)panel_value(slot,"SLOT ",bass_slot+3,"");
-    panel_header("ENGINE","BASS",P_SKY,slot);
+    if(lane<6)panel_value(slot,"SLOT ",lane+3,"");
+    panel_header("ENGINE","BASS",P_SKY,lane==BASS_TRACK_TWO_SLOT?"TRACK 2":slot);
     /* The title is the preset (or Custom once a knob moves off it), in the space left of the chips. */
     const char *title=preset<BASS_PRESETS?bass_preset_name[preset]:"Custom";
     cv_begin(124,31,C_BLACK);
@@ -124,5 +124,7 @@ static void panel_bass(void){
     else if(page==4)panel_control(0,k1[page],preset<BASS_PRESETS?bass_preset_name[preset]:"Custom",preset<BASS_PRESETS?a[page]:-1,P_SKY);
     else panel_control(0,k1[page],n,a[page],P_SKY);
     panel_control(1,k2[page],m,b[page],page==2?P_WARN:P_SKY);
-    panel_keys(PK("SEL","Mono/Poly",0),PK("ARP","Open",P_SKY),PK("REC","Phrase",P_REC));
+    if(lane==BASS_TRACK_TWO_SLOT)
+        panel_keys(PK("SEL","Mono/Poly",0),PK("TURN","Pages",P_SKY),PK("BASS","Session",0));
+    else panel_keys(PK("SEL","Mono/Poly",0),PK("ARP","Open",P_SKY),PK("REC","Phrase",P_REC));
 }
