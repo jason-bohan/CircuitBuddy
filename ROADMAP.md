@@ -26,6 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
+| Record and recall Pressure Bloom chords with Buddy Backbeat | 🚧 Codex (2026-12-15 13:22), `codex/pressure-bloom-record`. web/lab.js, web/pressure-bloom.js, web/index.html, tools/song_simulator.py and tests/test_pressure_bloom.py. Shared Record transport, polyphonic pad lane, saved-card rehearsal. |
 | Play an original bright pad over Buddy Backbeat | ✅ Codex (2026-12-15). Pressure Bloom plays from the emulator’s FM-1 keys and laptop keyboard. Browser tests held a chord past the sample length, released one note independently and verified that Buddy Backbeat kept playing and its saved project stayed intact. |
 | Verify Buddy Play pack rebuild in the Windows-to-WSL suite | ✅ Codex (2026-12-15). The WSL test copy includes the root license. The full suite rebuilds and checks the downloadable pack. |
 | Edit and save Buddy Backbeat's one-bar Fill on the Rhythm grid | ✅ Codex (2026-12-15). The Pad editor selects Verse or Fill. A [cold browser reload](tests/test_lab_fill_cue.py) verifies a silenced Fill downbeat and an added step-3 kick on the cued bar, with the original kick pattern and Organ part intact. |
