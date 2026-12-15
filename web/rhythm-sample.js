@@ -7,24 +7,28 @@ const crcTable=Uint32Array.from({length:256},(_,i)=>{
   for(let bit=0;bit<8;bit++)v=(v>>>1)^((v&1)?0xedb88320:0);
   return v>>>0;
 });
-async function rhythmPorts(access) {
+async function rhythmPorts(access, pair) {
   const find = ports => [...ports.values()].find(p => /Circuit Rhythm/i.test(p.name) && p.state === "connected");
-  const input=find(access.inputs),output=find(access.outputs);
-  if (!input || !output) throw Error("Connect the Circuit Rhythm by USB.");
+  const input=pair?.input??find(access.inputs),output=pair?.output??find(access.outputs);
+  if (input?.state!=="connected" || output?.state!=="connected") throw Error("Connect the Circuit Rhythm by USB.");
   await Promise.all([input.open(),output.open()]);
   return {input,send:body=>output.send([...prefix,...body,0xf7])};
 }
 const withRhythm = operation => navigator.locks.request("circuitbuddy-rhythm-files", operation);
-export const rhythmDirectory = (access, pack) => withRhythm(()=>readDirectory(access, pack));
+export const rhythmDirectory = (access, pack, options) => withRhythm(()=>readDirectory(access, pack, undefined, options));
 export const rhythmProjects = (access, pack) => withRhythm(()=>readDirectory(access, pack, 3));
-async function readDirectory(access, pack, type = pack===undefined ? 2 : 5) {
+async function readDirectory(access, pack, type = pack===undefined ? 2 : 5, {pair,permit=()=>true}={}) {
+  const guard=()=>{if(!permit())throw Error("Stop the Rhythm before refreshing packs.");};
+  guard();
   const packs=pack===undefined;
-  const {input,send}=await rhythmPorts(access);
-  const entries=new Map(); let receive,timer,expected=-1,opened=false;
+  const {input,send}=await rhythmPorts(access,pair);
+  guard();
+  const entries=new Map(); let receive,timer,expected=-1,opened=false,started=false;
   try {
     return await new Promise((resolve,reject)=>{
       const timeout=()=>{clearTimeout(timer);timer=setTimeout(()=>reject(Error("Incomplete Rhythm directory")),3500);};
       receive=({data})=>{
+        if(!permit()){reject(Error("Stop the Rhythm before refreshing packs."));return;}
         if(!prefix.every((b,i)=>data[i]===b))return;
         if(data[7]===4&&!opened){opened=true;send(packs?[11,type]:[11,type,pack,2]);return;}
         if(!opened||data[8]!==type||(!packs && data[9]!==pack))return;
@@ -38,9 +42,9 @@ async function readDirectory(access, pack, type = pack===undefined ? 2 : 5) {
         timeout();
         if(entries.size===expected)resolve([...entries.values()].sort((a,b)=>a.id-b.id));
       };
-      input.addEventListener("midimessage",receive);timeout();send([64]);
+      input.addEventListener("midimessage",receive);timeout();guard();send([64]);started=true;
     });
-  } finally { clearTimeout(timer);input.removeEventListener("midimessage",receive);send([65]); }
+  } finally { clearTimeout(timer);input.removeEventListener("midimessage",receive);if(started)send([65]); }
 }
 const unpack = bytes => {
   const out = [];
