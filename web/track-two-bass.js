@@ -23,10 +23,10 @@ export function trackTwoBassRoute({ send, online, canClear = online, project, cl
         clearTimeout(timer);
         resolve(result);
     }
-    function retire() {
+    function retire(reassert = false) {
         epoch = Symbol(); // Even an unarmed reset invalidates a pending restore.
         settleStatus(null);
-        if (!armed) return;
+        if (!armed && !reassert) return;
         armed = null;
         if (canClear()) {
             try { send(packet(3, 1, 4)); } catch { phase = "closed"; }
@@ -84,6 +84,14 @@ export function trackTwoBassRoute({ send, online, canClear = online, project, cl
             phase = "ready";
             return true;
         },
+        ready() {
+            refresh();
+            return phase === "ready" && !!project();
+        },
+        reassertClear() {
+            refresh();
+            if (phase === "ready" && project())retire(true);
+        },
         arm(patch) {
             refresh();
             const next = project();
@@ -100,7 +108,7 @@ export function trackTwoBassRoute({ send, online, canClear = online, project, cl
                 sendRoute(packet(2, 1, 4, pitch, velocity));
         },
         generation() { refresh(); return epoch; },
-        clear: retire,
+        clear: () => retire(),
         refresh,
         close,
     };

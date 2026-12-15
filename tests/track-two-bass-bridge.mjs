@@ -47,17 +47,20 @@ const input=fake("CircuitBuddy FM-1"),output=fake(input.name);
 const inputCR=fake("Circuit Rhythm"),outputCR=fake(inputCR.name);
 const sent=[],rhythmSent=[];
 const nativeNotes = new Set();
-let nativeArmed = false;
+let nativeArmed = false, autoStatus = false, dropArm = false, dropClear = false;
 const legacy = (...payload) => [240,125,67,66,...payload,247];
 const forced = legacy(80,3,7,1);
 const same = (a,b) => a.length===b.length && a.every((v,i)=>v===b[i]);
 output.send=m=>{
     sent.push([...m]);
-    if (same(m,forced) || same(m,packet(3,1,4))) {
+    if (same(m,forced) || !dropClear && same(m,packet(3,1,4))) {
         nativeArmed=false;
         nativeNotes.clear();
-    } else if (same(m,packet(1,1,4,...patch))) {
+    } else if (!dropArm && same(m,packet(1,1,4,...patch))) {
         nativeArmed=true;
+    } else if(autoStatus && m[4]===111 && m[5]===4){
+        const reply=packet(4,2,1,4,...m.slice(8,12),Number(nativeArmed));
+        queueMicrotask(()=>forward(input,reply));
     } else if (m[4]===111 && m[5]===2 && nativeArmed) {
         if (m[9]) nativeNotes.add(m[8]); else nativeNotes.delete(m[8]);
     }
@@ -206,6 +209,11 @@ at=sent.length;
 assert.equal(await playback.selectBass(candidate),false); // no capability reply
 assert(!sent.slice(at).some(m=>same(m,[142,51,0])));
 assert(playback.probe());forward(input,packet(0,1,1,4));
+// A version-1 peer must not arm or park WTS for a picker.
+at=routePackets().length;
+assert.equal(await playback.selectBass(candidate),false);
+assert.deepEqual(routePackets().slice(at).map(m=>m[5]),[4]);
+autoStatus=true;
 cr(142,51,0);
 cr(175,119,9);await reads();
 forward(input,[175,117,1]);await reads(); // armed, no recording yet
@@ -241,9 +249,9 @@ assert(!sent.slice(at).some(m=>same(m,[158,30,91])));
 cr(165,25,0);cr(165,24,0);
 assert(!nativeOn(at));
 assert(sent.slice(at).some(m=>same(m,legacy(62,0))));
-assert.equal(playback.selectWts(),null); // cannot change owner while running
+assert.equal(await playback.selectWts(),null); // cannot change owner while running
 cr(252);assert.equal(nativeNotes.size,0);
-assert.deepEqual(playback.selectWts(),archiveBytes);
+assert.deepEqual(await playback.selectWts(),archiveBytes);
 at=sent.length;
 cr(251);cr(158,51,92);cr(248);assert(!nativeOn(at));
 cr(252);
@@ -275,16 +283,18 @@ assert.equal(storage.get(draftKey),draft);
 assert.equal(primaryWrites,0);
 await assert.rejects(recorder.archive(),/Return Track 2 to WTS/);
 // Rack-only restore retires Bass; it must not unpark legacy WTS in the same project.
+autoStatus=false;
 const preRestoreStatus=playback.inspectNative(), preRestoreReply=buildReply();
 await recorder.restore();
 forward(input,preRestoreReply);
 assert.equal(await preRestoreStatus,null);
 await checkNative(false);
+autoStatus=true;
 cr(250);at=sent.length;
 for(let i=0;i<10;i++)cr(248);
 cr(158,51,92);cr(252);
 assert(!sent.slice(at).some(m=>m[0]===158 || m[4]===111 && m[5]===2));
-assert.deepEqual(playback.selectWts(),archiveBytes);
+assert.deepEqual(await playback.selectWts(),archiveBytes);
 cr(250);at=sent.length;cr(248);
 assert(sent.slice(at).some(m=>same(m,[158,60,82])));
 cr(252);
@@ -307,5 +317,65 @@ cr(250);at=sent.length;cr(248);cr(158,51,92);
 assert(nativeOn(at));
 assert(!sent.slice(at).some(m=>m[4]===111 && m[5]===2 || same(m,[158,60,82])));
 cr(252);
+rebound({pack:3,project:7});
+cr(252);
+
+// A dropped arm is read back as disarmed. Neither clock nor WTS takes the
+// lane back until the stopped switch-back confirms which engine owns it.
+dropArm=true;
+assert.equal(await playback.selectBass(candidate),false);
+dropArm=false;
+assert.equal(nativeArmed,false);
+at=sent.length;cr(250);for(let i=0;i<14;i++)cr(248);cr(158,51,92);cr(252);
+assert(!nativeOn(at) && !sent.slice(at).some(m=>m[4]===111 && m[5]===2));
+assert.deepEqual(await playback.selectWts(),archiveBytes);
+
+// Start while awaiting an arm reply. Even a valid late "armed" reply cannot
+// install the clock over running transport or enable a second switch.
+autoStatus=false;
+const starting=playback.selectBass(candidate);
+await reads();forward(input,buildReply()); // disarmed preflight
+await reads();
+assert(nativeArmed);
+const confirmed=buildReply();
+assert.equal(await playback.selectWts(),null);
+cr(250);at=sent.length;for(let i=0;i<14;i++)cr(248);cr(158,51,92);
+assert(!nativeOn(at) && !sent.slice(at).some(m=>m[4]===111 && m[5]===2));
+forward(input,confirmed);
+assert.equal(await starting,false);
+assert(!nativeArmed);
+cr(252);autoStatus=true;
+assert.deepEqual(await playback.selectWts(),archiveBytes);
+
+// Same binding, but a rack reload retires the in-flight arm. Deliver the
+// old positive reply anyway; it must not install an obsolete clock.
+autoStatus=false;
+const resetWhileStarting=playback.selectBass(candidate);
+await reads();forward(input,buildReply());
+await reads();
+const staleArmed=buildReply();
+assert(nativeArmed);
+await recorder.restore();
+forward(input,staleArmed);
+assert.equal(await resetWhileStarting,false);
+assert(!nativeArmed);
+at=sent.length;cr(250);for(let i=0;i<14;i++)cr(248);cr(158,51,92);cr(252);
+assert(!nativeOn(at) && !sent.slice(at).some(m=>m[4]===111 && m[5]===2));
+autoStatus=true;
+assert.deepEqual(await playback.selectWts(),archiveBytes);
+
+// A lost clear stays parked even when the performer starts playback.
+// After another verified clear, only a fresh Start may restore WTS.
+assert(await playback.selectBass(candidate));
+dropClear=true;
+assert.equal(await playback.selectWts(),null);
+assert(nativeArmed);
+at=sent.length;cr(250);for(let i=0;i<14;i++)cr(248);cr(158,51,92);cr(252);
+assert(!nativeOn(at) && !sent.slice(at).some(m=>m[4]===111 && m[5]===2));
+dropClear=false;
+assert.deepEqual(await playback.selectWts(),archiveBytes);
+assert(!nativeArmed);
+at=sent.length;cr(251);cr(158,51,92);assert(!nativeOn(at));cr(252);
+cr(250);at=sent.length;cr(158,51,92);assert(nativeOn(at));cr(252);
 liveDisconnect();
 console.log("Rhythm receiver selects exactly one Track 2 source and keeps the parked WTS take read-only.");
