@@ -1,15 +1,16 @@
 import {splitKeyboard} from "./split-keyboard.js";
 import {formantLive} from "./formant-live.js";
-import {engineSlots} from "./engine-slots.js";
+import {engineSlots,fullBassPatch} from "./engine-slots.js";
 import {fetchRhythmSample, rhythmDirectory, wavePreview, saveRhythmTake} from "./rhythm-sample.js";
 import {readTake,readPCM,writeTrackPCM} from "./take-save.js";
 import {rhythmKit} from "./rhythm-kit.js";
 import {liveJacquard} from "./jacquard-live.js";
+import {blankPhrase} from "./jacquard-take.js";
 import {forwardStart, isRhythm, isScan} from "./scan-midi.js";
 import {mixerFeed} from "./mixer-feed.js";
 import {rhythmSendReadback} from "./rhythm-send-readback.js";
 import {trackTwoBassRoute} from "./track-two-bass.js";
-import {decodeTrackTwoAssignment} from "./track-two-assignment.js";
+import {decodeTrackTwoAssignment,encodeTrackTwoAssignment} from "./track-two-assignment.js";
 import {rehearseTrackTwoSwitch} from "./track-two-switch.js";
 import {rehearseTrackTwoClock} from "./track-two-clock.js";
 
@@ -422,16 +423,27 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
       probe:trackTwoBass.probe,
       inspectNative:trackTwoBass.inspectNative,
       async selectBass(bytes){
-        if(!(bytes instanceof Uint8Array))return false;
-        const candidate=bytes.slice();
+        if(bytes!==undefined && !(bytes instanceof Uint8Array))return false;
+        const imported=bytes?.slice();
         return transition(false,async(scope,current,connected)=>{
           if(!trackTwoBass.ready())return false;
-          const {assignment}=decodeTrackTwoAssignment(candidate,scope);
+
           const before=switcher.generation();
           // Old or already armed peers are left exactly as found. Version 1
           // only tells us a write is understood, not that it took effect.
           const preflight=await trackTwoBass.inspectNative();
           if(preflight?.armed!==false || !current() || switcher.generation()!==before)return false;
+          let candidate=imported;
+          if(!candidate){
+            const legacy=await recorder.trackTwoSnapshot();
+            if(!legacy || !current() || switcher.generation()!==before)return false;
+            try{
+              candidate=encodeTrackTwoAssignment({scope,legacy,assignment:{
+                kind:"bass",patch:fullBassPatch([62,38,0,0]),phrase:blankPhrase(),
+              }});
+            }catch{return false;}
+          }
+          const {assignment}=decodeTrackTwoAssignment(candidate,scope);
           const armed=await switcher.restoreBass(()=>candidate,run=>{
             // Mask all legacy WTS sources before the arm. During readback the
             // parked clock is silent, even if the musician starts transport.
