@@ -1,4 +1,5 @@
 import {controlNames,controlValue,defaultPatch,macroColors} from "./buddy-play-voice.js";
+import {macroLight,sizeMacroLight} from "./buddy-play-shapes.js";
 // The perforations stay fixed while the colored surfaces behind them respond to pitch.
 const screens=new WeakMap();
 let nextId=0;
@@ -39,7 +40,7 @@ function ledField(editor=false){
       <g data-layer=""><path data-led-wave="" fill="url(#${id}-rear)" d="M-20 151Q23 129 37 133T65 118Q86 92 103 111T133 116Q153 114 177 93T211 103Q223 110 235 101H260V212H-20Z"/></g>
       <g data-layer=""><path data-led-wave="" fill="#cc89b7" d="M-20 162Q23 157 38 143T70 142Q92 153 113 129T151 125Q171 141 193 124T235 124H260V212H-20Z"/></g>
       <g data-layer=""><path data-led-wave="" fill="url(#${id}-front)" d="M-20 159Q27 149 46 154T83 147Q103 131 119 142T147 149Q162 141 180 143T213 147Q224 148 235 139H260V212H-20Z"/></g>
-      ${!editor?macroColors.map((c,i)=>`<ellipse data-macro-light="" cx="${25+i*27}" cy="151" fill="${c}" opacity=".78"/>`).join(""):""}
+      ${!editor?macroColors.map((c,i)=>macroLight(i,c)).join(""):""}
       ${editor?`<g data-led-knobs=""><ellipse data-glow="loopStart" cy="117" rx="33" ry="85" fill="url(#${id}-mint)" opacity=".32"/>
     <ellipse data-glow="loopEnd" cy="117" rx="33" ry="85" fill="url(#${id}-lilac)" opacity=".32"/></g>`:""}
     </g></g>`;
@@ -149,7 +150,7 @@ export function drawBuddyPlay(svg,{notes,step,status,editor,patch=defaultPatch,f
   screen.root.querySelector("[data-control]").textContent=controlNames[focus];
   screen.root.querySelector("[data-value]").textContent=controlValue(focus,patch[focus]);
   screen.root.querySelectorAll("[data-macro-light]").forEach((light,i)=>{
-    light.setAttribute("rx",3+patch[i]*.43);light.setAttribute("ry",4+patch[i]*.73);
+    sizeMacroLight(light,patch[i],25+i*27,153,27,78);
   });
   screen.root.querySelectorAll("[data-needle]").forEach((needle,i)=>needle.setAttribute("transform","rotate("+(-128+2.56*patch[i])+")"));
   screen.marks.forEach((mark,i)=>mark.setAttribute("fill",i===step?"#a4f3d9":i%4===0?"#718493":"#3a4757"));

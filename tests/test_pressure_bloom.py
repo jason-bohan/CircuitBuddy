@@ -151,20 +151,20 @@ class PressureBloomTest(unittest.TestCase):
                 p.wait_for_function("window.hits?.length && window.padFilter")
                 frames=p.evaluate("""async()=>{
                   const beat=15/Number(document.querySelector('#tempo').value),frames=[];
-                  const led=i=>document.querySelectorAll('.bp-field ellipse')[i];
+                  const led=i=>document.querySelectorAll('.bp-field [data-macro-light]')[i];
                   const lcd=i=>document.getElementById('fm').contentDocument.querySelectorAll('[data-macro-light]')[i];
                   const start=hits[0].at;
                   for(const step of [4,12,20,28]){
                     while(audioTime()<start+(step+.74)*beat)await new Promise(r=>setTimeout(r,4));
                     const pcm=new Float32Array(padMeter.fftSize);padMeter.getFloatTimeDomainData(pcm);
-                    frames.push([+led(4).getAttribute('rx'),+lcd(7).getAttribute('rx'),padFilter.value,padShelf.value,Math.max(...pcm)]);
+                    frames.push([+led(4).getAttribute('width'),+lcd(7).getAttribute('height'),padFilter.value,padShelf.value,Math.max(...pcm)]);
                   }
                   return frames;
                 }""")
                 p.locator("#backbeatKeysPlay").click()
-                for (rx,lcd,hz,shelf,peak),(cut,bloom) in zip(frames,[(78,8),(26,92)]*2):
-                    self.assertAlmostEqual(rx,12+cut*1.48,places=3)
-                    self.assertAlmostEqual(lcd,3+bloom*.43,places=3)
+                for (width,height,hz,shelf,peak),(cut,bloom) in zip(frames,[(78,8),(26,92)]*2):
+                    self.assertAlmostEqual(width,74+2.05*cut,places=3)
+                    self.assertAlmostEqual(height,78*(.24+.76*bloom/100),places=3)
                     self.assertAlmostEqual(hz,80*240**(cut/100),delta=150)
                     self.assertAlmostEqual(shelf,9*bloom/100,delta=.35)
                     self.assertGreater(peak,.001)
@@ -186,6 +186,12 @@ class PressureBloomTest(unittest.TestCase):
                 expect(panel.locator(".bp-slides input")).to_have_count(2)
                 expect(panel.locator(".bp-pads button")).to_have_count(4)
                 fm=p.frame_locator("#fm")
+                contours=".bp-field [data-macro-light] path"
+                profiles=panel.locator(contours).evaluate_all("p=>p.map(e=>e.getAttribute('d'))")
+                self.assertEqual(len(set(profiles)),8)
+                expect(fm.locator("[data-macro-light] path")).to_have_count(8)
+                self.assertEqual(fm.locator("[data-macro-light] path").evaluate_all("p=>p.map(e=>e.getAttribute('d'))"),profiles)
+                expect(panel.locator(".bp-dial .bp-wheel svg")).to_have_count(11)
                 panel.get_by_label("Buddy Play Cutoff",exact=True).fill("61")
                 expect(p.get_by_role("slider",name="Rhythm Cutoff",exact=True)).to_have_value("61")
                 expect(fm.locator("[data-control]")).to_have_text("Cutoff")

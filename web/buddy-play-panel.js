@@ -1,5 +1,7 @@
 import {controlNames,controlValue,macroColors} from "./buddy-play-voice.js";
 
+import {knobGlyph,macroLight,sizeMacroLight} from "./buddy-play-shapes.js";
+
 function landscape(){
   // Original contour illustration, drawn once at the banner's native aspect ratio.
   const paths=[];
@@ -32,13 +34,14 @@ export function buddyPlayPanel(host,{change,focus,output,noteOn,noteOff}){
     <defs><pattern id="bp-perforations" patternUnits="userSpaceOnUse" width="6" height="6"><circle cx="3" cy="3" r="1.7" fill="white"/></pattern>
     <mask id="bp-led-mask"><rect width="800" height="120" fill="url(#bp-perforations)"/></mask></defs>
     <g mask="url(#bp-led-mask)"><rect width="800" height="120" fill="#52515b"/>
-    ${macroColors.map((color,i)=>`<ellipse cx="${50+i*100}" cy="119" fill="${color}" opacity=".72"/>`).join("")}</g></svg>`);
-  const lights=host.querySelectorAll(".bp-field ellipse");
+    ${macroColors.map((color,i)=>macroLight(i,color)).join("")}</g></svg>`);
+  const lights=host.querySelectorAll(".bp-field [data-macro-light]");
   function slider(i,title,parent,dial=false){
     const label=document.createElement("label");label.className=dial?"bp-dial":"bp-slide";
     const color=macroColors[i]??["#c9b2e1","#8bd0dc","#eea6ad"][i-8]??"#9fdac9";
     label.style.setProperty("--accent",color);
     const face=document.createElement("span");face.className="bp-wheel";face.setAttribute("aria-hidden","true");
+    if(dial)face.innerHTML=knobGlyph(i);
     const input=document.createElement("input");input.type="range";input.min=0;input.max=100;
     input.setAttribute("aria-label","Buddy Play "+title);
     const name=document.createElement("span");name.className="bp-name";name.textContent=title;
@@ -90,7 +93,7 @@ export function buddyPlayPanel(host,{change,focus,output,noteOn,noteOff}){
       if(button){button.setAttribute("aria-pressed",String(!!v));button.classList.toggle("chosen",i===selected);return;}
       input.value=v;const valueText=i===17?v+"%":controlValue(i,v);
       read.textContent=valueText;
-      if(i<8){lights[i].setAttribute("rx",12+v*1.48);lights[i].setAttribute("ry",8+v*1.05);}
+      if(i<8)sizeMacroLight(lights[i],v,50+i*100,119,100,113);
       input.setAttribute("aria-valuetext",valueText);label.title=controlNames[i]??"Output";label.title+=" · "+valueText;
       label.classList.toggle("chosen",i===selected);
       label.style.setProperty("--angle",(-128+256*v/100)+"deg");label.style.setProperty("--strength",(v/100).toFixed(2));
