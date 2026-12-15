@@ -15,7 +15,8 @@ again after copying. It refuses when:
 
 Nothing in the source is written, moved or deleted. The copy is built in a temporary
 folder beside the destination and renamed into place only after every file verifies
-and the copy loads with project_store.load(); on any error no destination is left.
+and the copy loads with project_store.load(). If the final parent directory sync
+fails, the command reports where the verified copy was published.
 
 The destination gets recovery-manifest.json, listing what was recovered and what was
 left out: CHANGED and MISSING takes, takes of the newer incomplete revision, and native
@@ -44,7 +45,11 @@ NOT_IN_REVISION = "NOT IN RECOVERED REVISION"
 
 
 class RecoveryError(Exception):
-    """Recovery refused or failed. Nothing was written to the destination."""
+    """Recovery was refused or could not be confirmed."""
+
+
+class PublishedRecoveryError(RecoveryError):
+    """The verified copy is visible, but the final directory sync failed."""
 
 
 def _inside(path, folder):
@@ -160,6 +165,8 @@ def build_copy(plan, staging):
     if plan["takes"]:
         (staging / "audio").mkdir()
     for take in plan["takes"]:
+        if take["file"] in expected:  # several take names can share one content-addressed WAV
+            continue
         data = _read_source(source / take["file"], take["sha256"])
         expected[take["file"]] = take["sha256"]
         _write_file(staging / take["file"], data)
@@ -192,7 +199,10 @@ def _publish(staging, dest):
     if dest.exists() and os.name == "nt":
         dest.rmdir()  # empty, checked; Windows cannot rename over a folder
     os.rename(staging, dest)  # POSIX renames over an empty folder atomically
-    project_store.sync_directory(dest.parent)
+    try:
+        project_store.sync_directory(dest.parent)
+    except OSError as e:
+        raise PublishedRecoveryError(f"Verified copy published to {dest}. Could not confirm it was flushed to disk: {e}") from e
 
 
 def recover(source, destination, project=None, dry_run=False, log=print):
@@ -235,6 +245,9 @@ def main(argv=None):
     project = args[1] if len(args) == 3 else None
     try:
         recover(source, destination, project, dry_run)
+    except PublishedRecoveryError as e:
+        print(e)
+        return 1
     except (RecoveryError, ProjectError, OSError) as e:
         print(f"Not recovered: {e}. Nothing was written to the destination and the source was not changed.")
         return 1

@@ -201,13 +201,70 @@ class BackupRecoverTest(unittest.TestCase):
                 self.recover("Pocket break", dest)
         self.assertNoDestination(dest)
 
-    def test_error_after_copy_leaves_no_partial_destination(self):
+    def test_interrupted_copy_and_rename_retry_from_intact_backup(self):
+        song = {"name": "Organ loop", "engines": self.engines}
+        # Two names share one recorded WAV. The saved song also owns a distinct second WAV.
+        takes = {"hit": self.hit, "layer": self.snare, "repeat": self.hit}
+        save(self.c, song, self.rhythm_c, takes=takes)
+        self.before = snapshot(self.root)
+        preflight = project_store.load(self.c, self.rhythm_c)
+        self.assertEqual(preflight, (song, 2, False))
+        write = backup_recover._write_file
+
+        def short_write(path, data):
+            if data == self.snare:
+                self.assertTrue((path.parent / f"{project_store.digest(self.hit)}.wav").is_file())
+                write(path, data[:len(data)//2])
+                raise OSError("out of space during take copy")
+            write(path, data)
+
+        def fail_rename(staging, dest):
+            self.assertEqual(project_store.load(staging, self.rhythm_c), preflight)
+            self.assertTrue((staging / MANIFEST).is_file())
+            self.assertFalse(dest.exists())
+            raise OSError("rename interrupted")
+
+        for name, fault in [
+            ("copy", mock.patch.object(backup_recover, "_write_file", short_write)),
+            ("publish", mock.patch.object(backup_recover.os, "rename", fail_rename)),
+        ]:
+            with self.subTest(name):
+                dest = self.out / name
+                args = [str(self.root), "Organ loop", str(dest)]
+                with fault, quiet() as output:
+                    self.assertEqual(backup_recover.main(args), 1)
+                self.assertIn("out of space" if name == "copy" else "rename interrupted", output.getvalue())
+                self.assertNoDestination(dest)
+                self.assertEqual(snapshot(self.root), self.before)
+                with quiet():
+                    self.assertEqual(backup_recover.main(args), 0)
+                self.assertEqual(project_store.load(dest, self.rhythm_c), preflight)
+                for take, data in takes.items():
+                    self.assertEqual(project_store.load_audio(dest, take), data)
+                manifest = self.manifest(dest)
+                self.assertEqual({t["take"]: t["sha256"] for t in manifest["recovered_takes"]},
+                                 {take: project_store.digest(data) for take, data in takes.items()})
+                self.assertCountEqual([f["file"] for f in manifest["recovered"]],
+                                      [f"audio/{project_store.digest(data)}.wav" for data in (self.hit, self.snare)]
+                                      + [next(dest.glob("song-*.json")).name])
+
+    def test_parent_sync_error_reports_already_published_copy(self):
         dest = self.out / "Pocket"
-        with mock.patch.object(backup_recover, "_publish", side_effect=OSError("disk gone")):
-            with self.assertRaises(OSError):
-                self.recover("Pocket break", dest)
-        self.assertNoDestination(dest)
-        self.assertEqual(list(self.out.iterdir()), [])
+        sync = project_store.sync_directory
+
+        def fail_after_rename(folder):
+            if folder == dest.parent:
+                raise OSError("parent directory sync failed")
+            sync(folder)
+
+        with mock.patch.object(project_store, "sync_directory", fail_after_rename), quiet() as output:
+            self.assertEqual(backup_recover.main([str(self.root), "Pocket break", str(dest)]), 1)
+        self.assertIn("parent directory sync failed", output.getvalue())
+        self.assertNotIn("Nothing was written to the destination", output.getvalue())
+        self.assertIn("published", output.getvalue())
+        self.assertEqual(project_store.load(dest, self.rhythm_a), ({"name": "Pocket break"}, 1, False))
+        self.assertEqual(project_store.load_audio(dest, "kick"), self.kick)
+        self.assertEqual(self.manifest(dest)["revision"], 1)
 
     def test_source_changed_after_review_is_refused(self):
         dest = self.out / "Pocket"
