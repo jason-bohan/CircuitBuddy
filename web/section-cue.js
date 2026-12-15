@@ -34,7 +34,7 @@ export class SectionCue {
     if(!this.#running || !this.#sections.has(section) || section===this.#live)return null;
     if(this.#pending?.section!==section){
       const at=(Math.floor(this.#tick/barTicks)+1)*barTicks;
-      this.#pending={id:++this.#serial,section,at,ready:new Set()};
+      this.#pending={id:++this.#serial,section,at,ready:new Set(),withdrawn:new Set()};
     }
     return this.pending;
   }
@@ -45,7 +45,14 @@ export class SectionCue {
   prepare(id,player,ready=true){
     const cue=this.#pending;
     if(!cue || cue.id!==id || !this.#players.includes(player))return false;
-    if(ready)cue.ready.add(player);else cue.ready.delete(player);
+    if(ready){
+      // A delayed confirmation carries the same ID as the withdrawn one.
+      // The player can confirm again once a new cue is queued.
+      if(cue.withdrawn.has(player))return false;
+      cue.ready.add(player);
+    }else if(cue.ready.delete(player)){
+      cue.withdrawn.add(player);
+    }
     return true;
   }
   tick(position){

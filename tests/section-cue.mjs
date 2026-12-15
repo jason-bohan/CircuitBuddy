@@ -51,18 +51,32 @@ assert.equal(rig.prepare(cancel.id,"Rhythm"),false);
 
 const unready=rig.queue("Fill");
 ready(unready);
+assert.equal(rig.tick(383),null);
 assert.equal(rig.prepare(unready.id,"FM-1",false),true);
+assert.equal(rig.prepare(unready.id,"FM-1"),false,"a delayed confirmation cannot undo a withdrawal");
+assert.deepEqual(rig.pending.waiting,["FM-1"]);
 assert.deepEqual(rig.tick(384),{kind:"skipped",id:unready.id,section:"Fill",at:384,reason:"not-ready",waiting:["FM-1"]});
 assert.equal(rig.live,"Break");
 assert.equal(rig.prepare(unready.id,"FM-1"),false);
 assert.equal(rig.tick(385),null);
 
-const missed=rig.queue("Fill");
+const retry=rig.queue("Fill");
+assert.notEqual(retry.id,unready.id);
+assert.equal(retry.at,480);
+assert.deepEqual(retry.waiting,["Rhythm","FM-1"],"both players must confirm the new cue");
+assert.equal(rig.prepare(unready.id,"Rhythm"),false);
+assert.equal(rig.prepare(retry.id,"Rhythm",false),true);
+ready(retry);
+assert.equal(rig.prepare(unready.id,"FM-1",false),false);
+assert.deepEqual(rig.tick(480),{kind:"launch",id:retry.id,section:"Fill",from:"Break",at:480});
+assert.equal(rig.tick(480),null);
+
+const missed=rig.queue("Break");
 ready(missed);
-assert.equal(rig.tick(481).reason,"missed-boundary");
-assert.equal(rig.live,"Break");
-const prior=rig.queue("Fill");ready(prior);
+assert.equal(rig.tick(577).reason,"missed-boundary");
+assert.equal(rig.live,"Fill");
+const prior=rig.queue("Break");ready(prior);
 rig.stop();assert.equal(rig.pending,null);
 rig.start();assert.equal(rig.prepare(prior.id,"Rhythm"),false);assert.equal(rig.tick(0),null);
-assert.equal(rig.live,"Break");
+assert.equal(rig.live,"Fill");
 console.log("Section cue: shared next bar, replacement/cancel, unready/missed boundary, stale acknowledgments");
