@@ -11,6 +11,7 @@ void lcd_fill(int,int,int,int,uint16_t);
 #include "app.c"
 #include "LogicalState.h"
 
+uint32_t plat_sysex_room(void){return 384;}
 int plat_sysex_send(const uint8_t *p,uint32_t n){(void)p;(void)n;return 0;}
 static CBLogicalState sinks[2];
 static unsigned free_slots[2];
