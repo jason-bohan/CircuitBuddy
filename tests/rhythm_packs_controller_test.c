@@ -51,6 +51,10 @@ int main(void){
     assert(!rhythm_packs_reply(&p,d,n,8));
     assert(rhythm_packs_reply(&p,d,n,7) && p.active==3 && !p.ready);
     assert(!rhythm_packs_reply(&p,d,n,7));
+    uint32_t steady=p.revision;
+    assert(rhythm_packs_status(&p,13));
+    n=reply(d,0,0,3);
+    assert(rhythm_packs_reply(&p,d,n,7) && p.revision==steady && !p.pending);
     assert(rhythm_packs_refresh(&p,20) && tx[5]==1);
     n=reply(d,0,1,3);
     assert(!rhythm_packs_reply(&p,d,n-1,7));
@@ -76,6 +80,35 @@ int main(void){
     assert(!rhythm_packs_reply(&p,d,n,8));
     room=0;unsigned old=packets;
     assert(rhythm_packs_open(&p,8,9020) && !p.pending && packets==old);
+    room=384;
+    assert(rhythm_packs_status(&p,9030));
+    old=packets;
+    assert(rhythm_packs_refresh(&p,9031));
+    assert(!rhythm_packs_refresh(&p,9032) && p.refresh_queued && packets==old);
+    n=reply(d,0,0,3);
+    assert(rhythm_packs_reply(&p,d,n,8));
+    rhythm_packs_tick(&p,8,9033);
+    assert(!p.refresh_queued && packets==old+1 && tx[5]==1);
+    assert(!rhythm_packs_refresh(&p,9034)); // explicit request already running
+    n=reply(d,0,2,3); // refusal is still visible; no implicit card read
+    assert(rhythm_packs_reply(&p,d,n,8) && p.flags==2 && p.refresh_flags==2);
+    steady=p.revision;
+    assert(rhythm_packs_status(&p,9035));
+    n=reply(d,0,0,3);
+    assert(rhythm_packs_reply(&p,d,n,8) && !p.flags && p.refresh_flags==2 && p.revision==steady);
+    assert(rhythm_packs_refresh(&p,9036));
+    n=reply(d,0,1,3);
+    assert(rhythm_packs_reply(&p,d,n,8) && p.ready && !p.refresh_flags);
+    assert(rhythm_packs_status(&p,9040));
+    assert(rhythm_packs_refresh(&p,9041));
+    old=packets;
+    assert(rhythm_packs_tick(&p,8,14640) && packets==old+1 && tx[5]==1); // recover after timeout
+    assert(rhythm_packs_close(&p));
+    assert(rhythm_packs_open(&p,8,15000));
+    assert(rhythm_packs_refresh(&p,15001) && p.refresh_queued);
+    old=packets;
+    assert(rhythm_packs_tick(&p,9,15002) && !p.open && !p.refresh_queued && !p.refresh_flags);
+    assert(rhythm_packs_open(&p,9,15003) && packets==old+1 && tx[5]==0);
     assert(!cv_cuts);
     return 0;
 }
