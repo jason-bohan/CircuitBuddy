@@ -31,6 +31,9 @@ export function formantLive(sendFM,sendCR,onEdit=()=>{},report=()=>{},onArpState
     else if(held.delete(pitch))note(pitch,0);
   }
   const screen=open=>sendFM([...cb,104,open?0:1,state.preset,state.morph,state.attack,+state.saved,247]);
+  // Only values observed from the current binding may seed extra macro edits.
+  const extras=()=>sendFM([...cb,104,4,state.extra.reduce((m,v,i)=>v===null?m:m|1<<i,0),
+    ...state.extra.map(v=>v??0),247]);
   function leave(close=true){
     if(!active)return;
     active=false;arpFocus=null;onArpState();
@@ -53,8 +56,10 @@ export function formantLive(sendFM,sendCR,onEdit=()=>{},report=()=>{},onArpState
     else if(cc===21)state.morph=value;
     else if(cc===22)state.attack=value;
     else {
+      if(state.extra[cc-23]===value)return;
       state.extra[cc-23]=value;
-      return; // The legacy FM-1 page shows only Morph and Attack.
+      if(active)extras();
+      return;
     }
     if(active)screen(false);
   }
@@ -71,17 +76,20 @@ export function formantLive(sendFM,sendCR,onEdit=()=>{},report=()=>{},onArpState
     const delta=d[2]-64;
     if(!delta)return true;
     if(index<2){adjust(index+1,delta);return true;}
-    const i=index-2,known=state.extra[i];
+    adjustExtra(index-2,delta);
+    return true;
+  }
+  function adjustExtra(i,delta){
+    const known=state.extra[i];
     if(known===null){
       if(!(state.prompted&(1<<i))){
         state.prompted|=1<<i;
         report("Formant: move "+extraNames[i]+" on native Rhythm Track 8 once to pick up its current value.");
       }
-      return true;
+      return;
     }
-    const cc=21+index,value=Math.max(0,Math.min(127,known+delta));
+    const cc=23+i,value=Math.max(0,Math.min(127,known+delta));
     if(value!==known){sendCR([176+state.channel,cc,value]);observe(cc,value);}
-    return true;
   }
   return {
     ownsTrack8:()=>!!state && published,
@@ -102,7 +110,7 @@ export function formantLive(sendFM,sendCR,onEdit=()=>{},report=()=>{},onArpState
     focus(index){
       if(!available())return false;
       if(!active || slot!==index){arpFocus={slot:index};}
-      slot=index;active=true;screen(true);onArpState();return true;
+      slot=index;active=true;extras();screen(true);onArpState();return true;
     },
     rhythm(d){
       if(prefix(d,card)){
@@ -137,6 +145,7 @@ export function formantLive(sendFM,sendCR,onEdit=()=>{},report=()=>{},onArpState
       if(d.length===8 && prefix(d,[...cb,105]) && d[7]===247){
         if(d[5]===3)leave(false);
         else if(d[5]<3 && d[6]<128)adjust(d[5],d[6]-64);
+        else if(d[5]>=4 && d[5]<=9 && d[6]<128)adjustExtra(d[5]-4,d[6]-64);
         return true;
       }
       if(d.length===3 && (d[0]===158 || d[0]===142)){

@@ -28,9 +28,14 @@ void app_frame(void){
     static int first=1, preset=0, morph=0, attack=64;
     int a=plat_enc(EN_SELECT), b=plat_enc(EN_K1), c=plat_enc(EN_K2);
     preset=cb_bound(preset+a,15);morph=cb_bound(morph+b,127);attack=cb_bound(attack+c,127);
-    if(first || a || b || c)panel_formant(first,preset,morph,attack,0);
+    formant_preset=preset;formant_morph=morph;formant_attack=attack;formant_saved=0;cb_knob_page=0;
+    if(first || a || b || c){
+        panel_formant(first);
+        /* The preview keeps Vowel and Attack side by side; on the device Attack is on page 2. */
+        char v[8];cb_number(attack,v);panel_control(1,"K2 Attack",v,attack,P_LILAC);
+    }
     /* The browser composes each preset from the shared neutral atlas. */
-    if(first || b || a)formant_stage(127,morph);
+    if(first || b || a)formant_stage(127,morph,-1);
     first=0;
 }
 """)
