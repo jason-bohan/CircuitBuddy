@@ -4,11 +4,9 @@ let nextId=0;
 const noteNames=["C","C♯","D","E♭","E","F","F♯","G","A♭","A","B♭","B"];
 const noteName=p=>noteNames[p%12]+(Math.floor(p/12)-1);
 
-function build(svg){
+function ledField(editor=false){
   const id="buddy-field-"+nextId++;
-  svg.setAttribute("viewBox","0 0 240 240");
-  svg.innerHTML=`<g data-buddy-play="" font-family="system-ui,sans-serif">
-    <defs>
+  return `<defs>
       <pattern id="${id}-dots" width="3.8" height="3.8" patternUnits="userSpaceOnUse">
         <circle cx="1.9" cy="1.9" r="1.18" fill="white"/>
       </pattern>
@@ -21,7 +19,53 @@ function build(svg){
       <linearGradient id="${id}-front" x2="1" y2=".45">
         <stop stop-color="#4295ac"/><stop offset=".49" stop-color="#8affd9"/><stop offset="1" stop-color="#6993db"/>
       </linearGradient>
+      ${editor?`<radialGradient id="${id}-mint"><stop stop-color="#86ffe2"/><stop offset="1" stop-color="#86ffe2" stop-opacity="0"/></radialGradient>
+      <radialGradient id="${id}-lilac"><stop stop-color="#e8baff"/><stop offset="1" stop-color="#e8baff" stop-opacity="0"/></radialGradient>`:""}
     </defs>
+    <style>
+      @keyframes buddy-led-drift { from { transform:translate(-6px,3px);opacity:.72 } to { transform:translate(6px,-5px);opacity:1 } }
+      @media (prefers-reduced-motion:no-preference) {
+        [data-led-field] [data-layer] {transition:transform 180ms ease-out}
+        [data-led-wave] {animation:buddy-led-drift 3.4s ease-in-out infinite alternate;animation-play-state:paused}
+        [data-layer]:nth-of-type(2) [data-led-wave] {animation-duration:4.2s;animation-delay:-1.8s}
+        [data-layer]:nth-of-type(3) [data-led-wave] {animation-duration:2.8s;animation-delay:-.8s}
+        [data-led-field][data-sounding] [data-led-wave] {animation-play-state:running}
+      }
+    </style>
+    <g transform="${editor?'translate(0 76) scale(1 .8173) translate(0 -70)':''}" opacity="${editor ? .83 : 1}">
+    <g data-led-field="" aria-hidden="true" mask="url(#${id}-mask)">
+      <rect x="12" y="67" width="216" height="110" fill="#324050"/>
+      <g data-layer=""><path data-led-wave="" fill="url(#${id}-rear)" d="M-20 151Q23 129 37 133T65 118Q86 92 103 111T133 116Q153 114 177 93T211 103Q223 110 235 101H260V212H-20Z"/></g>
+      <g data-layer=""><path data-led-wave="" fill="#cc89b7" d="M-20 162Q23 157 38 143T70 142Q92 153 113 129T151 125Q171 141 193 124T235 124H260V212H-20Z"/></g>
+      <g data-layer=""><path data-led-wave="" fill="url(#${id}-front)" d="M-20 159Q27 149 46 154T83 147Q103 131 119 142T147 149Q162 141 180 143T213 147Q224 148 235 139H260V212H-20Z"/></g>
+      ${editor?`<g data-led-knobs=""><ellipse data-glow="loopStart" cy="117" rx="33" ry="85" fill="url(#${id}-mint)" opacity=".32"/>
+    <ellipse data-glow="loopEnd" cy="117" rx="33" ry="85" fill="url(#${id}-lilac)" opacity=".32"/></g>`:""}
+    </g></g>`;
+}
+function updateLED(root,notes){
+  const field=root.querySelector("[data-led-field]"),key=notes.join("/");
+  if(field.dataset.ledPitches===key)return;
+  field.dataset.ledPitches=key;
+  field.toggleAttribute("data-sounding",notes.length>0);
+  field.querySelectorAll("[data-layer]").forEach((layer,i)=>{
+    const energy=notes.reduce((sum,p)=>sum+1/(1+Math.abs(p-(48+12*i))/8),0);
+    layer.style.transform="translateY("+(-Math.min(24,energy*10)).toFixed(1)+"px)";
+  });
+}
+function knobLight(root,which,x){
+  const light=root.querySelector('[data-glow="'+which+'"]');
+  const previous=light.getAttribute("cx");
+  if(previous===String(x))return;
+  light.setAttribute("cx",x);
+  if(previous!==null&&!matchMedia("(prefers-reduced-motion: reduce)").matches){
+    for(const animation of light.getAnimations())animation.cancel();
+    light.animate([{opacity:.98},{opacity:.32}],{duration:750,easing:"ease-out"});
+  }
+}
+
+function build(svg){
+  svg.setAttribute("viewBox","0 0 240 240");
+  svg.innerHTML=`<g data-buddy-play="" font-family="system-ui,sans-serif">
     <rect width="240" height="240" fill="#10141d"/>
     <rect width="240" height="24" fill="#233539"/>
     <g fill="#a9ebd6" font-size="10" font-weight="700" letter-spacing="1.3">
@@ -29,12 +73,7 @@ function build(svg){
     </g>
     <text x="12" y="52" fill="#eff7f5" font-weight="650" font-size="23">Pressure Bloom</text>
     <rect x="11" y="67" width="218" height="110" rx="4" fill="#090e17" stroke="#34404e"/>
-    <g mask="url(#${id}-mask)">
-      <rect x="12" y="67" width="216" height="110" fill="#324050"/>
-      <path data-layer="" fill="url(#${id}-rear)" d="M5 151Q23 129 37 133T65 118Q86 92 103 111T133 116Q153 114 177 93T211 103Q223 110 235 101V184H5Z"/>
-      <path data-layer="" fill="#cc89b7" d="M5 162Q23 157 38 143T70 142Q92 153 113 129T151 125Q171 141 193 124T235 124V184H5Z"/>
-      <path data-layer="" fill="url(#${id}-front)" d="M5 159Q27 149 46 154T83 147Q103 131 119 142T147 149Q162 141 180 143T213 147Q224 148 235 139V184H5Z"/>
-    </g>
+    ${ledField()}
     <text x="13" y="196" fill="#a1b5c5" font-size="9" letter-spacing="1.2">NOTES</text>
     <text x="12" y="216" fill="#ecf4f3" font-weight="600" font-size="14" data-pitches=""/>
     <g data-steps=""/></g>`;
@@ -44,14 +83,11 @@ function build(svg){
     for(const [k,v] of Object.entries({x:12+i*13.6,y:228,width:10.8,height:3,rx:1}))mark.setAttribute(k,v);
     steps.append(mark);
   }
-  const layers=[...root.querySelectorAll("[data-layer]")];
-  if(!matchMedia("(prefers-reduced-motion: reduce)").matches)
-    layers.forEach(layer=>layer.style.transition="transform 180ms ease-out");
-  const screen={root,layers,marks:[...steps.children],label:root.querySelector("[data-pitches]"),status:root.querySelector("[data-status]")};
+  const screen={root,marks:[...steps.children],label:root.querySelector("[data-pitches]"),status:root.querySelector("[data-status]")};
   screens.set(svg,screen);return screen;
 }
 
-function drawLoopEditor(svg,e){
+function drawLoopEditor(svg,e,notes){
   let root=svg.querySelector("[data-pad-editor]");
   if(!root){
     svg.setAttribute("viewBox","0 0 240 240");
@@ -62,7 +98,8 @@ function drawLoopEditor(svg,e){
       <text x="12" y="64" fill="#bad1d6" font-size="10" data-zone=""/>
       <rect x="11" y="75" width="218" height="87" rx="3" stroke="#374c59" fill="#080e15"/>
       <rect data-span="" y="76" height="85" fill="#20383f"/>
-      <path d="M12 118.5h216" stroke="#41515c"/><path data-wave="" fill="#cfe5ed"/>
+      ${ledField(true)}
+      <path d="M12 118.5h216" stroke="#41515c"/><path data-wave="" fill="#cfe5ed" fill-opacity=".46" stroke="#d6eff3" stroke-width="1.25" stroke-linejoin="round"/>
       <g data-start="" fill="#80efd1"><path d="M0 76v85" stroke="#80efd1"/><path d="M0 76h7l-7 8z"/></g>
       <g data-end="" fill="#dcafff"><path d="M0 76v85" stroke="#dcafff"/><path d="M0 161h-7l7-8z"/></g>
       <g data-values="" font-size="10" font-weight="650">
@@ -83,6 +120,9 @@ function drawLoopEditor(svg,e){
     wave.setAttribute("d","M"+top.concat(bottom).join("L")+"Z");wave.dataset.take=e.index;
   }
   const a=x(e.loopStart),b=x(e.loopEnd);
+  updateLED(root,notes);
+  root.querySelector("[data-led-knobs]").style.display=e.loop?"":"none";
+  if(e.loop){knobLight(root,"loopStart",a);knobLight(root,"loopEnd",b);}
   const span=root.querySelector("[data-span]");
   span.setAttribute("x",a);span.setAttribute("width",b-a);
   root.querySelector("[data-start]").setAttribute("transform","translate("+a+" 0)");
@@ -96,14 +136,11 @@ function drawLoopEditor(svg,e){
 }
 
 export function drawBuddyPlay(svg,{notes,step,status,editor}){
-  if(editor){drawLoopEditor(svg,editor);return;}
+  if(editor){drawLoopEditor(svg,editor,notes);return;}
   let screen=screens.get(svg);
   if(!screen||screen.root.parentNode!==svg)screen=build(svg);
   screen.status.textContent=status;
   screen.label.textContent=notes.length?notes.slice(0,6).map(noteName).join("   ")+(notes.length>6?"  +"+(notes.length-6):""):"—";
-  screen.layers.forEach((layer,i)=>{
-    const energy=notes.reduce((sum,p)=>sum+1/(1+Math.abs(p-(48+12*i))/8),0);
-    layer.style.transform="translateY("+(-Math.min(24,energy*10)).toFixed(1)+"px)";
-  });
+  updateLED(screen.root,notes);
   screen.marks.forEach((mark,i)=>mark.setAttribute("fill",i===step?"#a4f3d9":i%4===0?"#718493":"#3a4757"));
 }

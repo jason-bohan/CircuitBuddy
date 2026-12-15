@@ -26,7 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
-| Animate Buddy Play's simulated LEDs during performance and waveform editing | 🚧 Codex (2026-12-15), `codex/buddy-play-led-motion`. web/buddy-play-display.js and tests/test_pressure_bloom.py. Preserve readable loop markers and reduced motion. |
+| Animate Buddy Play's simulated LEDs during performance and waveform editing | ✅ Codex (2026-12-15). Both screens breathe while notes sound. In Edit, the mint and violet LEDs move with the shared start and end knobs. Browser checks cover motion, release, reduced motion and both panels' marker controls. |
 | Edit Pressure Bloom sustain on the FM-1 emulator | ✅ Codex (2026-12-15). Edit follows the held take in two original MIDI zones with two round robins each. FM-1 K1/K2 and Rhythm Start/Length share the saved frame markers. The browser rehearsal measures a 50 ms loop on one continuously held voice while Buddy Backbeat plays. |
 | Buddy Play dot-field display in the FM-1 emulator | ✅ Codex (2026-12-15). Layered dot field, chord names and step strip follow held keys and saved Pressure Bloom notes. Browser tests cover key release, replay and switching back to the project engine. |
 | Record and recall Pressure Bloom chords with Buddy Backbeat | ✅ Codex (2026-12-15). Rhythm and FM-1 Record target the pad when selected. The [browser rehearsal](tests/test_pressure_bloom.py) plays two chords with independent gates, saves, cold-loads and measures both chords repeating on the drum clock. Older simulated-card writers preserve the lane. |
