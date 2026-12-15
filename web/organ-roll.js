@@ -33,10 +33,18 @@ export function drawOrganNotes(svg,take,compact=false){
     const spans=[[n.step,first]];
     if(first<n.gate)spans.push([0,n.gate-first]);
     for(const [start,gate] of spans){
-      const note=shape(svg,"rect",{x:margin+start*cell+1,y:top+(high-n.pitch)*rowH+1,
-        width:Math.max(1,gate*cell-2),height:Math.max(1,rowH-2),rx:compact?1:2,
+      const attack=start===n.step;
+      const continues=attack&&first<n.gate;
+      const inset=Math.min(1,cell/4);
+      const x=margin+start*cell+(attack?inset:0),y=top+(high-n.pitch)*rowH+1;
+      const w=Math.max(1,gate*cell-(attack?inset:0)-(continues?0:inset)),h=Math.max(1,rowH-2);
+      const note=shape(svg,"rect",{x,y,width:w,height:h,rx:attack&&!continues?(compact?1:2):0,
         fill:"#94dafe","data-pitch":n.pitch,"data-start":n.step,"data-gate":n.gate});
-      shape(note,"title",{},`${pitchName(n.pitch)} · step ${n.step+1} · ${n.gate} sixteenths`);
+      shape(note,"title",{},`${pitchName(n.pitch)} · step ${n.step+1} · ${n.gate} sixteenths${attack?"":" · held across loop"}`);
+      if(attack){
+        shape(svg,"rect",{x,y,width:Math.min(compact?2:3,w/2),height:h,fill:"#f4fbff",
+          "data-note-attack":n.step,"aria-hidden":"true","pointer-events":"none"});
+      }
     }
   }
   if(!take.notes.length)shape(svg,"text",{x:(width+margin)/2,y:(height+top)/2,"text-anchor":"middle",fill:"#aec1cc","font-size":compact?11:16},"No recorded notes");
