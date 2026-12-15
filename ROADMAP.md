@@ -26,6 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
+| Give Buddy Play macros distinct LED contours | 🚧 Codex (2026-12-15 14:32). web/buddy-play-{shapes,panel,display}.js, tests/test_pressure_bloom.py. Shared filter and envelope silhouettes on both emulator displays. |
 | Record Cutoff and Bloom with the Pressure Bloom phrase | ✅ Codex (2026-12-15). Cutoff and Bloom overdubs follow the chord grid. The simulator reload test checks filter and shelf values, both LED displays and audible chords at matching steps over two loops. |
 | Buddy Play instrument panel, macros and performance effects | ✅ Codex (2026-12-15). Pressure Bloom has 11 dials, Pitch and Mod, four FX pads, a shared Output fader and knob-linked LED fields in the emulator. FM-1 and Rhythm controls share the patch. Browser, audio render and simulated-card recall checks in tests/test_pressure_bloom.py. |
 | Animate Buddy Play's simulated LEDs during performance and waveform editing | ✅ Codex (2026-12-15). Both screens breathe while notes sound. In Edit, the mint and violet LEDs move with the shared start and end knobs. Browser checks cover motion, release, reduced motion and both panels' marker controls. |
