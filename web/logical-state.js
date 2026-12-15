@@ -33,6 +33,7 @@ function apply(s, cmd, p) {
         s.trim=[0,0]; s.loop=[0,0]; s.active_pair=s.duration_ms=s.phrase_track=s.phrase_bars=s.kit_held=0; s.fine=false;
         s.k1=[0,0,0]; s.k2=[0,0,0]; s.dest={pad:0,name:0,state:0};
         if(s.synth?.organ) s.synth.organ=null;
+        if(s.synth?.bass) s.synth.bass=null;
       }
       s.page = p[0]; s.track = p[1]; s.engine = p[2]; s.revision = rev; return true;
     }
@@ -57,6 +58,9 @@ function apply(s, cmd, p) {
         ? {ratio: p[11], depth: p[12], feedback: p[13], decay: p[14]} : null;
       if (s.engine === 7) s.synth.organ = n >= 17 && p[15] < 4 && p[16] < 128
         ? {stops: p[15], speed: p[16]} : null;
+      // Bytes 17-23, Bass page only: env mod, decay, accent, drive, wave, slide, preset (16: Custom).
+      if (s.engine === 4) s.synth.bass = n >= 24 && p.slice(17, 23).every(v => v < 128) && p[23] <= 16
+        ? {envmod: p[17], decay: p[18], accent: p[19], drive: p[20], wave: p[21], slide: p[22], preset: p[23]} : null;
       return true;
     case MSG.STATUS: if (n < 5) return false; s.has_status = true; s.cpu_pct = p[0]; s.xruns = u14(p, 1); return true;
     case MSG.MARKERS:

@@ -33,6 +33,7 @@ typedef struct {
     bool has_chord; uint8_t chord_quality, chord_voicing, chord_strum, chord_root; /* ENGINE bytes 7-10; root 0 = none held */
     bool has_organ; uint8_t organ_stops, organ_speed;  /* ENGINE bytes 15–16 when engine == Organ */
     bool has_fm; uint8_t fm_ratio, fm_depth, fm_feedback, fm_decay;               /* ENGINE bytes 11-14; ratio is an index 0-7 */
+    bool has_bass; uint8_t bass_envmod, bass_decay, bass_accent, bass_drive, bass_wave, bass_slide, bass_preset; /* ENGINE bytes 17-23 when engine == Bass; preset 0-15, 16 = Custom */
     bool has_status; uint8_t cpu_pct; uint16_t xruns;   /* FM-1 audio load, % of render budget; dropouts since boot */
     uint16_t trim_in, trim_out, loop_in, loop_out; uint32_t duration_ms; uint8_t active_pair; bool fine;
     uint8_t peaks[CB_PEAK_BINS][2]; uint8_t peaks_known; /* bins received, in order */

@@ -140,6 +140,60 @@ class IPhoneScene(unittest.TestCase):
         self.assertFalse(any(s[-1]=="f0f4f6" for s in lane(draw(127,127,1,3,0))))
         self.assertIn(" TRACK 3\n",self.draw(page))
 
+    def test_bass_303_scene_draws_preset_envelope_accent_and_voice(self):
+        page = msg(16, 1, 0) + msg(17, 13, 3, 4, 1, 0)
+        # ENGINE: WTS, Bass cutoff/resonance/poly/arp, Chord, FM, Organ (unused), then the 303 fields.
+        def engine(cut=62, q=38, envmod=80, decay=52, accent=96, drive=24, wave=0, slide=64, preset=0, extra=True):
+            tail = [0, 0, envmod, decay, accent, drive, wave, slide, preset] if extra else []
+            return msg(0x16, 9, 1, 70, cut, q, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, *tail)
+        def lines(scene):
+            return [list(map(float, line.split()[3:])) for line in scene.splitlines() if line.startswith("line ")]
+        acid = self.draw(page + engine())
+        for label in ["BASS", "Classic Acid", "MONO", "POLY 4", "ACCENT", "DRIVE", "96", "24", "FILTER  ·  24 dB/OCT",
+                      "DECAY  513 ms", "WAVE  SAW", "SLIDE  34 ms", "K1  Cutoff", "K2  Resonance", "ARP"]:
+            self.assertIn(" " + label + "\n", acid)
+        # Curves: filter at rest, its envelope peak, accented and normal envelopes, the wave, the glide.
+        self.assertEqual([len(t) // 2 for t in lines(acid)], [160, 160, 60, 60, 128, 40])
+        rest = lines(acid)[0]
+        xs, ys = rest[0::2], rest[1::2]
+        self.assertTrue(all(56 <= x <= 386 for x in xs) and all(128 <= y <= 216 for y in ys))
+        self.assertAlmostEqual(ys[0], 128 + 18 * 88 / 72, delta=0.3)     # about 0 dB in the bass: no thinning
+        # Four poles: two octaves past the knee the response is about 48 dB down from the passband.
+        flat = lines(self.draw(page + engine(q=0)))[0]
+        fc = 60 * (4000 / 60) ** (62 / 127)
+        index = lambda f: round(math.log2(f / 20) / 9.6 * 159)
+        drop = (flat[2 * index(4 * fc) + 1] - flat[2 * index(fc / 8) + 1]) * 72 / 88
+        self.assertAlmostEqual(drop, 48, delta=2.5)
+        # Env mod 0: a flat envelope on the floor, no envelope-peak curve; accent 0: no accented curve.
+        still = self.draw(page + engine(envmod=0, accent=0, preset=16))
+        self.assertIn(" Custom\n", still)
+        self.assertEqual([len(t) // 2 for t in lines(still)], [160, 60, 128, 40])
+        self.assertTrue(all(y == 218 for y in lines(still)[1][1::2]))
+        # Longer decay holds the envelope up; accent bars and meter widths follow the values.
+        long = self.draw(page + engine(decay=127, accent=127, drive=127, wave=127, slide=127, preset=4))
+        for label in ["Screamer", "DECAY  1997 ms", "WAVE  SQUARE", "SLIDE  192 ms", "127"]:
+            self.assertIn(" " + label + "\n", long)
+        self.assertLess(lines(long)[3][61], lines(acid)[3][61])         # normal envelope at 0.75 s
+        self.assertIn("box 340.00 70.00 110.00 5.00 2.00 f0c878", long)  # full accent meter
+        self.assertIn("box 470.00 70.00 110.00 5.00 2.00 86e3c1", long)  # full drive meter
+        mixed = self.draw(page + engine(wave=64))
+        self.assertIn(" WAVE  50% SQUARE\n", mixed)
+        wave = lines(mixed)[4][1::2]
+        self.assertAlmostEqual(wave[0], 150 - 20, delta=0.01)            # saw and square both start high
+        self.assertAlmostEqual(wave[40], 150 - 20 * (0.5 * (1 - 2 * (80 / 127 % 1)) + 0.5 * -1), delta=0.2)
+        # Out-of-range preset or an older ENGINE: the legacy view, filter across the stage.
+        for stream in [engine(preset=17), engine(extra=False)]:
+            old = self.draw(page + stream)
+            self.assertIn(" Bass\n", old)
+            self.assertNotIn("ACCENT", old)
+            self.assertNotIn("DECAY", old)
+            self.assertEqual([len(t) // 2 for t in lines(old)], [160])
+            self.assertTrue(max(lines(old)[0][0::2]) > 770)
+        # The arp lane and its playhead stay where they were.
+        lane = [line for line in acid.splitlines() if line.startswith("box ") and line.split()[4] == "4.00"
+                and 250 <= float(line.split()[2]) < 300]
+        self.assertEqual(len(lane), 16)
+
     def test_chord_scene_draws_chord_keyboard_and_knobs(self):
         page = msg(16, 1, 0) + msg(17, 14, 1, 5, 0, 0)
         # ENGINE: scan, chorus, tone, cutoff, resonance, poly, arp, quality, voicing, strum, root, then FM.

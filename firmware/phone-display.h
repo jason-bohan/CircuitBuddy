@@ -351,13 +351,19 @@ static int pl_controls(struct logical_view *pl,unsigned port,unsigned editor,uns
         for(unsigned k=0;k<75 && !root;k++)if(chord_lane[chord_slot<CHORD_SLOTS?chord_slot:6].owners[k])root=k+29;
         /* Bytes 11-14 (appended; 11-byte readers ignore them): FM ratio index, depth, feedback, decay. */
         struct fm_patch m=fm_lane[fm_slot<FM_SLOTS?fm_slot:6].patch;
-        uint8_t p[17]={(uint8_t)cb_scan,(uint8_t)cb_chorus,(uint8_t)cb_tone,b.cutoff,b.resonance,b.poly,b.arp,
+        uint8_t p[24]={(uint8_t)cb_scan,(uint8_t)cb_chorus,(uint8_t)cb_tone,b.cutoff,b.resonance,b.poly,b.arp,
                        c.quality,c.voicing,c.strum,(uint8_t)root,m.ratio,m.depth,m.feedback,m.decay};
         unsigned h=2166136261u;
         unsigned n=15;
         if(engine==7){
             // Organ extension: registration and Rotor, only for the Organ lane.
             p[15]=organ_registration[organ_slot];p[16]=organ_speed[organ_slot];n=17;
+        }else if(engine==4 && bass_slot<BASS_SLOTS){
+            /* Bytes 17-23, Bass page only (15-16 stay 0; readers take them as Organ only on the Organ page):
+               env mod, decay, accent, drive, wave, slide, preset 0-15 or 16 when edited off a preset. */
+            const uint8_t x[7]={b.envmod,b.decay,b.accent,b.drive,b.wave,b.slide,(uint8_t)bass_preset_of(&b)};
+            for(unsigned i=0;i<7;i++)p[17+i]=x[i];
+            n=24;
         }
         for(unsigned i=0;i<n;i++)h=pl_mix(h,p[i]);
         if(h!=pl->engine){

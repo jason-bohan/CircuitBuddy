@@ -29,10 +29,11 @@ static CBLogicalState drawn(const CBLogicalState *s){
     size_t t=strlen(d.title);memset(d.title+t,0,sizeof d.title-t);
     for(unsigned i=d.peaks_known;i<CB_PEAK_BINS;i++)d.peaks[i][0]=d.peaks[i][1]=0;
     if(d.page==CB_DRUM || d.page==CB_KIT){ /* ENGINE outlives a page in both decoders; these pages don't draw it */
-        d.has_engine=d.has_chord=d.has_organ=d.has_fm=0;
+        d.has_engine=d.has_chord=d.has_organ=d.has_fm=d.has_bass=0;
         d.scan=d.chorus=d.tone=d.cutoff=d.resonance=d.poly=d.arp=0;
         d.chord_quality=d.chord_voicing=d.chord_strum=d.chord_root=d.organ_stops=d.organ_speed=0;
         d.fm_ratio=d.fm_depth=d.fm_feedback=d.fm_decay=0;
+        d.bass_envmod=d.bass_decay=d.bass_accent=d.bass_drive=d.bass_wave=d.bass_slide=d.bass_preset=0;
     }
     for(unsigned p=0;p<CB_TRACKS;p++){size_t n=strlen(d.kit_name[p]);memset(d.kit_name[p]+n,0,sizeof d.kit_name[p]-n);}
     return d;
@@ -50,6 +51,7 @@ static int same_drawn(const CBLogicalState *a,const CBLogicalState *b){
     FIELD(has_chord);FIELD(chord_quality);FIELD(chord_voicing);FIELD(chord_strum);FIELD(chord_root);
     FIELD(has_organ);FIELD(organ_stops);FIELD(organ_speed);
     FIELD(has_fm);FIELD(fm_ratio);FIELD(fm_depth);FIELD(fm_feedback);FIELD(fm_decay);
+    FIELD(has_bass);FIELD(bass_envmod);FIELD(bass_decay);FIELD(bass_accent);FIELD(bass_drive);FIELD(bass_wave);FIELD(bass_slide);FIELD(bass_preset);
     FIELD(has_status);FIELD(cpu_pct);FIELD(xruns);
     FIELD(trim_in);FIELD(trim_out);FIELD(loop_in);FIELD(loop_out);FIELD(duration_ms);FIELD(active_pair);FIELD(fine);
     BYTES(peaks);FIELD(peaks_known);FIELD(cursor);FIELD(view_in);FIELD(view_out);

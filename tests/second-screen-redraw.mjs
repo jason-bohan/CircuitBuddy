@@ -88,7 +88,10 @@ const split = bytes => { const out = []; let at = -1; bytes.forEach((b, i) => { 
 const transport = (bar, step) => sx(0x14, 1, bar, step, 0, ...u14(1200), 0);
 const knobs = (label, v) => sx(0x13, label, v, ...u14(v * 10), 6, 64, ...u14(640));
 const engine = o => { const e = {scan: 0, chorus: 0, tone: 64, cutoff: 64, resonance: 20, poly: 0, arp: 0, ratio: 2, depth: 60, feedback: 20, decay: 40, stops: 2, speed: 30, ...o};
-  return sx(0x16, e.scan, e.chorus, e.tone, e.cutoff, e.resonance, e.poly, e.arp, 0, 0, 0, 0, e.ratio, e.depth, e.feedback, e.decay, e.stops, e.speed); };
+  return sx(0x16, e.scan, e.chorus, e.tone, e.cutoff, e.resonance, e.poly, e.arp, 0, 0, 0, 0, e.ratio, e.depth, e.feedback, e.decay, e.stops, e.speed, ...(e.bass ?? [])); };
+// The 303-class Bass fields (ENGINE bytes 17-23): env mod, decay, accent, drive, wave, slide, preset.
+const acid = (o = {}) => { const b = {envmod: 80, decay: 52, accent: 96, drive: 24, wave: 0, slide: 64, preset: 0, ...o};
+  return [b.envmod, b.decay, b.accent, b.drive, b.wave, b.slide, b.preset]; };
 const peaks = seed => Array.from({length: 5}, (_, c) => sx(0x21, c * 20, ...Array.from({length: 20}, (_, i) => { const a = (seed * 7 + c * 20 + i) % 50; return [64 - a, 64 + a]; }).flat()));
 const range = (n, f) => Array.from({length: n}, (_, i) => f(i));
 const sampleTail = () => [
@@ -105,7 +108,12 @@ const tail = {
 };
 const synthetic = [sx(0x10, 1, 0), sx(0x11, 0, 1, 2, 1, 0), ...range(8, i => engine({scan: i * 16})), {resize: [1000, 480]},
   ...range(4, i => engine({scan: 100 + i * 9})), sx(0x11, 13, 1, 4, 2, 0), engine({arp: 1}), ...range(16, i => transport(1, i)),
-  engine({arp: 1, cutoff: 90}), sx(0x11, 15, 1, 6, 3, 0), ...range(8, i => engine({decay: i * 16})), engine({ratio: 4, decay: 112}),
+  engine({arp: 1, cutoff: 90}),
+  // Bass 303: preset, meters, envelope and voice panels; knob turns, playhead, then an older 17-byte ENGINE.
+  engine({arp: 3, bass: acid()}), ...range(16, i => transport(2, i)), ...range(6, i => engine({arp: 3, bass: acid({envmod: i * 25, preset: 16})})),
+  engine({arp: 3, poly: 1, bass: acid({wave: 64, slide: 127, accent: 127, drive: 127, decay: 127, preset: 4})}), ...range(4, i => transport(3, i)),
+  engine({arp: 3, cutoff: 127, resonance: 127, bass: acid({preset: 16})}), engine({arp: 3}), sx(0x11, 13, 2, 4, 5, 0), engine({bass: acid()}),
+  sx(0x11, 15, 1, 6, 3, 0), ...range(8, i => engine({decay: i * 16})), engine({ratio: 4, decay: 112}),
   sx(0x11, 16, 1, 7, 4, 0), ...range(8, i => engine({speed: i * 16})), engine({stops: 3, speed: 112}), sx(0x11, 16, 2, 7, 4, 0), engine({stops: 3})];
 
 const dir = new URL("../design/second-screen/", import.meta.url);
