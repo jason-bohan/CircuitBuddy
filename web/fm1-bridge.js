@@ -1,3 +1,4 @@
+import {rhythmPacksBridge} from "./rhythm-packs-bridge.js";
 import {hostedArpPanel} from "./hosted-arp-panel.js";
 import {splitKeyboard} from "./split-keyboard.js";
 import {formantLive} from "./formant-live.js";
@@ -136,6 +137,11 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     source:()=>formant.arpSource(),focus:()=>formant.arpFocus(),
     target:i=>slots.arpReturnTarget(i),onReturn:onHostedArpRoute,
   });
+  const packs=rhythmPacksBridge({
+    send:m=>{if(live && input.state==="connected" && output.state==="connected")output.send(m);},
+    readCatalogue:(pair,permit)=>rhythmDirectory(access,undefined,{pair,permit}),
+    canScan:()=>live && !archiveJob && !restoreJobs,
+  });
   function syncHostedArp(){hostedArp.refresh();hostedArp.panelFocus(formant.arpFocus());}
   const formant=formantLive(m=>{if(output.state==="connected")output.send(m);},
     m=>{if(rhythmOutput?.state==="connected")rhythmOutput.send(m);},
@@ -260,7 +266,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     }finally{clearInterval(heartbeat);}
   }
   function receive({data,currentTarget}){
-    if(currentTarget===input && (receivePicker(data) || trackTwoBass?.receive(data) || hostedArp.packet(data)))return;
+    if(currentTarget===input && (receivePicker(data) || trackTwoBass?.receive(data) || hostedArp.packet(data) || packs.packet(data)))return;
     if(data[4]===107 && data.at(-1)===247 && header.every((b,i)=>data[i]===b)){
       mixerView.message(data);
       if(data.length===8 && data[5]===4 && data[6]<2){
@@ -435,12 +441,13 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     if(rhythm){if(output.state==="connected")keyboard.close();recorder.invalidate();}
     kit.resetKitPort();
     rhythm?.removeEventListener("midimessage",rhythmListener);
-    rhythm=next;rhythmOutput=pairedOutput;directory=directoryPages(pack=>rhythmDirectory(access,pack));
+    rhythm=next;rhythmOutput=pairedOutput;packs.attach(rhythm,rhythmOutput);directory=directoryPages(pack=>rhythmDirectory(access,pack));
     const current=()=>live && generation===rhythmGeneration;
     const source=rhythm;
     rhythmListener=event=>{
       if(!current() || event.currentTarget!==source || source.state!=="connected" ||
          rhythmOutput?.state!=="connected" || input.state!=="connected" || output.state!=="connected")return;
+      packs.observe(source,event.data);
       if(hostedArp.rhythm(source,event.data)||rhythmSends.receive(event.data))return;
       const d=event.data, track=d.length===3 && d[0]===175 && d[1]===119;
       if(trackTwoPicker && (track && d[2]!==9 || d[0]===207))retirePicker();
@@ -615,7 +622,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
   }
   onHostedArpReturn?.(Object.freeze({enable:hostedArp.enable,disable:hostedArp.disable}));
   return ()=>{
-    hostedArp.attach(null,null);
+    hostedArp.attach(null,null);packs.attach(null,null);
     retirePicker();
     trackTwoBass?.close();
     live=false;syncRhythmSends();mixerView.close();if(output.state==="connected")output.send([...header,107,5,0,0,247]);if(output.state==="connected")keyboard.close();slots.stop();recorder.stop();if(output.state==="connected"){output.send([0xbe,123,0]);output.send([0xbc,123,0]);}
