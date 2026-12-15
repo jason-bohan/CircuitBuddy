@@ -60,3 +60,45 @@ online=false;route.refresh();
 online=true;assert.equal(route.arm(patch),false);
 assert.equal(route.receive(ack),false);
 console.log("Track 2 Bass opt-in: exact capability, project retirement and no legacy output.");
+
+const reply=(request,armed)=>packet(4,2,1,4,...request.slice(8,12),armed);
+binding={pack:1,project:6};now=20;sent.length=0;
+route=create();
+const first=route.inspectNative();
+const request=sent.at(-1);
+assert.deepEqual(request.slice(0,8),packet(4,1,4).slice(0,-1));
+assert.equal(request.length,13);
+assert.equal(route.inspectNative(),first);
+assert.equal(sent.length,1);
+assert.equal(route.receive(ack),false); // Legacy capability isn't native-state confirmation.
+assert.equal(route.receive(reply(request,2)),false);
+const wrong=reply(request,1);wrong[9]^=1;
+assert.equal(route.receive(wrong),false);
+assert(!route.note(57,90));
+assert(route.receive(reply(request,0)));
+assert.deepEqual(await first,{version:2,armed:false});
+assert.equal(route.arm(patch),false); // A read must not give permission to arm.
+assert(route.probe());assert(route.receive(ack));
+const previous=route.inspectNative(), previousRequest=sent.at(-1);
+assert(route.arm(patch));assert.equal(await previous,null);
+const armed=route.inspectNative(), armedRequest=sent.at(-1);
+assert.notDeepEqual(previousRequest,armedRequest);
+assert(!route.receive(reply(previousRequest,0)));
+assert(route.receive(reply(armedRequest,1)));
+assert.deepEqual(await armed,{version:2,armed:true});
+const resetting=route.inspectNative(), resetRequest=sent.at(-1);
+route.clear();assert.equal(await resetting,null);
+assert(!route.receive(reply(resetRequest,1)));
+const changing=route.inspectNative(), changingRequest=sent.at(-1);
+binding={...binding}; // reload at the same pack/project is a different binding
+assert(!route.receive(reply(changingRequest,0)));
+assert.equal(await changing,null);
+const late=route.inspectNative(), lateRequest=sent.at(-1);
+now+=751;assert(!route.receive(reply(lateRequest,0)));assert.equal(await late,null);
+const withPort=route.inspectNative(), stalePort=sent.at(-1);
+online=false;route.refresh();
+assert.equal(await withPort,null);
+assert(!route.receive(reply(stalePort,1)));
+online=true;
+assert.equal(await create().inspectNative(),null); // A silent old device times out.
+console.log("Versioned Track 2 readback matches requests and rejects stale status on reset, reload and port loss.");

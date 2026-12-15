@@ -406,6 +406,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     const changeable=()=>live && !archiveJob && !restoreJobs && recorder.switchable();
     onTrackTwoPlayback(Object.freeze({
       probe:trackTwoBass.probe,
+      inspectNative:trackTwoBass.inspectNative,
       async selectBass(bytes){
         const scope=trackTwoProject(),portGeneration=rhythmGeneration;
         if(!scope || !changeable())return false;

@@ -182,6 +182,20 @@ const liveDisconnect=await connectBridge(()=>{},undefined,undefined,undefined,
 await reads();
 const cr=(...bytes)=>forward(inputCR,bytes);
 assert(playback, "opt-in live playback API is connected");
+const buildReply=()=>{
+    const q=routePackets().at(-1);
+    assert.deepEqual(q.slice(5,8),[4,1,4]);
+    return packet(4,2,1,4,...q.slice(8,12),Number(nativeArmed));
+};
+const checkNative=async expected=>{
+    const pending=playback.inspectNative();
+    const answer=buildReply();
+    const unrelated=[...answer];unrelated[13]^=1;
+    forward(inputCR,unrelated); // A valid-looking status from the wrong port is ignored.
+    forward(input,answer);
+    assert.deepEqual(await pending,{version:2,armed:expected});
+};
+await checkNative(false);
 const nativeOn=at=>sent.slice(at).some(m=>same(m,[158,51,92]));
 let at=sent.length;
 cr(158,51,92);
@@ -209,6 +223,7 @@ pauseRead=new Promise(resolve=>{releaseRead=resolve;});
 cr(175,119,9);forward(input,[175,117,1]); // Waiting for old WTS read, not armed yet.
 assert(await playback.selectBass(candidate));
 releaseRead();pauseRead=null;await reads();
+await checkNative(true);
 assert(sent.slice(at).some(m=>same(m,[142,51,0])));
 assert(sent.slice(at).some(m=>same(m,[142,29,0])));
 at=sent.length;
@@ -260,7 +275,11 @@ assert.equal(storage.get(draftKey),draft);
 assert.equal(primaryWrites,0);
 await assert.rejects(recorder.archive(),/Return Track 2 to WTS/);
 // Rack-only restore retires Bass; it must not unpark legacy WTS in the same project.
+const preRestoreStatus=playback.inspectNative(), preRestoreReply=buildReply();
 await recorder.restore();
+forward(input,preRestoreReply);
+assert.equal(await preRestoreStatus,null);
+await checkNative(false);
 cr(250);at=sent.length;
 for(let i=0;i<10;i++)cr(248);
 cr(158,51,92);cr(252);

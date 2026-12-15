@@ -1,14 +1,31 @@
 // Optional native Track 2 session, firmware/track-two-bass.h. No default probe,
-// assignment, persistence or fallback to legacy WTS. USB status has no nonce.
+// assignment, persistence or fallback to legacy WTS. The v1 probe has no nonce.
 const header = [240, 125, 67, 66, 111];
 const packet = (...bytes) => [...header, ...bytes, 247];
 const supported = packet(0, 1, 1, 4);
+const timeout = 750;
+// Correlation only, not authentication. Do not reuse an ID across bridge
+// connections in a page, or normally across a reload.
+let statusSerial;
+function statusToken() {
+    statusSerial ??= globalThis.crypto.getRandomValues(new Uint32Array(1))[0];
+    statusSerial = (statusSerial + 1) & 0x0fffffff;
+    return [0,7,14,21].map(shift => (statusSerial >>> shift) & 127);
+}
 const value = (x, lo, hi) => Number.isInteger(x) && x >= lo && x <= hi;
 
 export function trackTwoBassRoute({ send, online, canClear = online, project, clock = () => performance.now() }) {
-    let phase = "idle", deadline = 0, armed = null, epoch = Symbol();
+    let phase = "idle", deadline = 0, armed = null, epoch = Symbol(), check = null;
+    function settleStatus(result) {
+        if (!check) return;
+        const { timer, resolve } = check;
+        check = null;
+        clearTimeout(timer);
+        resolve(result);
+    }
     function retire() {
         epoch = Symbol(); // Even an unarmed reset invalidates a pending restore.
+        settleStatus(null);
         if (!armed) return;
         armed = null;
         if (canClear()) {
@@ -22,7 +39,11 @@ export function trackTwoBassRoute({ send, online, canClear = online, project, cl
     }
     function refresh() {
         if (!online()) close();
-        else if (armed && armed !== project()) retire();
+        else {
+            const binding = project();
+            if (armed && armed !== binding) retire();
+            if (check && (check.binding !== binding || clock() > check.deadline)) settleStatus(null);
+        }
     }
     function sendRoute(message) {
         try { send(message); return true; }
@@ -33,11 +54,31 @@ export function trackTwoBassRoute({ send, online, canClear = online, project, cl
             refresh();
             if (phase !== "idle") return false;
             phase = "pending";
-            deadline = clock() + 750;
+            deadline = clock() + timeout;
             return sendRoute(packet(0));
+        },
+        inspectNative() {
+            refresh();
+            const binding = project();
+            if (phase === "closed" || !binding) return Promise.resolve(null);
+            if (check) return check.promise;
+            const tag = statusToken();
+            let resolve;
+            const promise = new Promise(done => { resolve = done; });
+            const expected = [...header,4,2,1,4,...tag];
+            const timer = setTimeout(() => { if (check?.promise === promise) settleStatus(null); },timeout);
+            check = {promise,resolve,timer,expected,binding,deadline:clock()+timeout};
+            try { send(packet(4,1,4,...tag)); }
+            catch { settleStatus(null); } // A failed read must not change the assigned sound.
+            return promise;
         },
         receive(data) {
             refresh();
+            if (check && data?.length === check.expected.length + 2 && data.at(-1) === 247 &&
+                value(data.at(-2),0,1) && check.expected.every((byte,i) => data[i] === byte)) {
+                settleStatus({version:2,armed:data.at(-2)===1});
+                return true;
+            }
             if (phase !== "pending" || clock() > deadline ||
                 data?.length !== supported.length || !supported.every((byte, i) => data[i] === byte)) return false;
             phase = "ready";
@@ -49,6 +90,7 @@ export function trackTwoBassRoute({ send, online, canClear = online, project, cl
             if (phase !== "ready" || !next || !Array.isArray(patch) || patch.length !== 10 ||
                 !Array.from(patch).every((byte, i) => value(byte, 0, i === 2 ? 1 : i === 3 ? 3 : 127))) return false;
             // Track the possible arm before sending, so a thrown send can still attempt clear.
+            settleStatus(null); // Only a read started after this arm can confirm it.
             armed = next;
             return sendRoute(packet(1, 1, 4, ...patch));
         },

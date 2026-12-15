@@ -46,6 +46,20 @@ static unsigned target_count(unsigned slot,unsigned pitch){
     return total;
 }
 
+static void track_two_expect_status(unsigned armed){
+    const uint8_t get[]={125,67,66,111,4,1,4,0,13,127,30};
+    const uint8_t expect[]={240,125,67,66,111,4,2,1,4,0,13,127,30,armed,247};
+    const unsigned before=packets;
+    const unsigned notes=bass_lane[BASS_TRACK_TWO_SLOT].count;
+    const struct bass_patch patch=bass_lane[BASS_TRACK_TWO_SLOT].patch;
+    assert(app_sysex(get,sizeof get));
+    assert(packets==before+1 && bytes==sizeof expect && !memcmp(outgoing,expect,bytes));
+    assert(track_two_bass_armed==armed && notes==bass_lane[BASS_TRACK_TWO_SLOT].count);
+    assert(patch.cutoff==bass_lane[BASS_TRACK_TWO_SLOT].patch.cutoff);
+    const uint8_t malformed[]={125,67,66,111,4,1,4,0,128,127,30};
+    assert(app_sysex(malformed,sizeof malformed) && packets==before+1);
+}
+
 static void track_two_route(void){
     const unsigned track_two=7, track_eight=5;
     const uint8_t query[]={125,67,66,111,0};
@@ -59,6 +73,7 @@ static void track_two_route(void){
     assert(app_sysex(on,sizeof on) && bass_lane[track_two].count==0);
     assert(app_sysex(query,sizeof query));
     assert(bytes==sizeof capability && !memcmp(outgoing,capability,bytes));
+    track_two_expect_status(0);
     assert(bass_lane[track_two].count==0);
     const unsigned old_8_cut=bass_lane[track_eight].patch.cutoff;
     app_sysex(old_patch,sizeof old_patch);
@@ -84,6 +99,7 @@ static void track_two_route(void){
     assert(bass_lane[track_two].owners[57-29]==3 && bass_lane[track_two].count==1);
     cb_panel_synth_keys(0);
     assert(bass_lane[track_two].owners[57-29]==2); // Panel lift doesn't cut the sequence.
+    track_two_expect_status(1);
     app_sysex(split_off,sizeof split_off);
     bass_block(64);
     assert(target_count(track_two,57)==1 && target_count(track_eight,69)==1);
@@ -100,9 +116,11 @@ static void track_two_route(void){
     mixer_gain[7]=1;
     app_sysex(clear,sizeof clear);app_sysex(on,sizeof on);bass_block(64);
     assert(target_count(track_two,0)==0 && target_count(track_eight,69)==1);
+    track_two_expect_status(0);
     app_sysex(patch,sizeof patch);app_sysex(on,sizeof on);
     cb_panel_synth_keys(1);
     app_sysex(project,sizeof project);
+    track_two_expect_status(0);
     cb_panel_synth_keys(1); // A held Bass key doesn't become a WTS note on reset.
     assert(!wts_live[0][53-29]);
     cb_panel_synth_keys(0);cb_panel_synth_keys(1);
