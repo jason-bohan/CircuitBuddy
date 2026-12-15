@@ -39,7 +39,7 @@ AudioRig.prototype.drum = function(sound, velocity, at, macros, lane) {
 
 @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"), "Set CB_BROWSER_RHYTHM_GESTURE_TEST for Playwright")
 class FillCueTest(unittest.TestCase):
-    def test_stock_backbeat_and_two_bar_organ_keep_phase_into_fill(self):
+    def test_stock_backbeat_and_held_organ_chord_through_one_bar_fill(self):
         from playwright.sync_api import expect, sync_playwright
 
         with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:
@@ -55,19 +55,26 @@ class FillCueTest(unittest.TestCase):
                 status = page.locator("#status")
                 expect(status).to_contain_text("Saved Buddy Backbeat")
                 project = call(url)
+                project["pattern"]["engine"] = "Organ"
                 phrase = [(0, 48, 2), (14, 55, 5), (20, 67, 6)]
                 project["pattern"]["organLoop"] = dict(length=32, rotor={}, notes=[
                     dict(step=step, pitch=pitch, velocity=98, gate=gate) for step, pitch, gate in phrase])
                 call(url, dict(revision=project["revision"], pattern=project["pattern"]))
                 page.locator("#load").click()
                 expect(status).to_contain_text("revision 2")
+                page.locator("#engines").click()
+                chord = page.locator("#organAudition")
+                chord.click()
+                expect(chord).to_have_attribute("aria-pressed", "true")
                 page.locator("#play").click()
                 page.wait_for_function("organNotes.length > 0 && organPeak()")
                 page.locator("#cuePadsShortcut").click()
                 page.locator("#grid .pad").nth(1).click()
                 expect(page.locator("#cueStatus")).to_contain_text("Next: Fill")
+                expect(page.locator("#cueStatus")).to_contain_text("Next: Verse (automatic)")
                 page.wait_for_function("organNotes.filter(n => n[0] === 48).length === 2", timeout=10000)
-                expect(page.locator("#cueStatus")).to_contain_text("Live: Fill")
+                expect(page.locator("#cueStatus")).to_contain_text("Live: Verse")
+                expect(chord).to_have_attribute("aria-pressed", "true")
 
                 hits, organ = page.evaluate("[hits, organNotes]")
                 origin = hits[0]["at"]
@@ -87,6 +94,12 @@ class FillCueTest(unittest.TestCase):
                     self.assertAlmostEqual(at-origin, step*step_time, delta=.055)
                     self.assertAlmostEqual(duration, gate*step_time, delta=.055)
                 self.assertAlmostEqual(organ[-1][1]-origin, 32*step_time, delta=.055)
+                # The sequenced Organ is at rest here. Only our held chord can
+                # still sound, well past the automatic return to Verse.
+                page.wait_for_function("() => audioTime() >= hits[0].at + 38 * .15")
+                self.assertTrue(page.evaluate("organPeak()"))
+                chord.click()
+                page.wait_for_function("() => !organPeak()", timeout=900)
                 page.locator("#play").click()
 
     def test_rhythm_cues_on_the_shared_audio_bar(self):
@@ -157,15 +170,14 @@ class FillCueTest(unittest.TestCase):
                 downbeat(2)
                 expect(cue).to_contain_text("Live: Fill")
                 self.assertEqual(page.evaluate("snarePeak"), 0)
-                mouse_cue(0)
-                expect(cue).to_contain_text("Next: Verse")
-                mouse_cue(0)  # cancel the pending return
-                expect(cue).not_to_contain_text("Next: Verse")
+                expect(cue).to_contain_text("Next: Verse (automatic)")
                 downbeat(3)
-                expect(cue).to_contain_text("Live: Fill")
+                expect(cue).to_contain_text("Live: Verse")
                 self.assertGreater(page.evaluate("snarePeak"), .0001)
-                mouse_cue(0)
-                expect(cue).to_contain_text("Next: Verse")
+                mouse_cue(1)
+                expect(cue).to_contain_text("Next: Fill")
+                mouse_cue(0)  # either pad can cancel before the Fill starts
+                expect(cue).not_to_contain_text("Next: Fill")
                 downbeat(4)
                 expect(cue).to_contain_text("Live: Verse")
                 downbeat(5)
@@ -177,8 +189,8 @@ class FillCueTest(unittest.TestCase):
                 for bar, at in enumerate(kicks):
                     self.assertAlmostEqual(at-kicks[0], bar*16*sixteenth, delta=.055)
                 self.assertEqual([(h["sound"], h["velocity"]) for h in snares],
-                                 [(1, 68), (1, 86), (1, 108)]*2)
-                for hit, step in zip(snares, [29, 30, 31, 45, 46, 47]):
+                                 [(1, 68), (1, 86), (1, 108)])
+                for hit, step in zip(snares, [29, 30, 31]):
                     self.assertAlmostEqual(hit["at"]-kicks[0], step*sixteenth, delta=.055)
                 self.assertEqual(page.evaluate("stops"), start_stops)
                 mouse_cue(1)
@@ -189,7 +201,7 @@ class FillCueTest(unittest.TestCase):
                 play.click()
                 downbeat(7)  # replay remains on Verse past its first bar line
                 expect(cue).to_contain_text("Live: Verse")
-                self.assertEqual(page.evaluate("hits.filter(h => h.lane === 1).length"), 6)
+                self.assertEqual(page.evaluate("hits.filter(h => h.lane === 1).length"), 3)
                 play.click()
                 self.assertEqual(page.evaluate("dirtyNotices"), [])
                 self.assertEqual(call(url)["revision"], 1)
