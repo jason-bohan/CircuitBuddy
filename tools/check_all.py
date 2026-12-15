@@ -76,6 +76,7 @@ def linux_suites():
     pack = io.BytesIO()
     skip = {"build", "__pycache__", ".pytest_cache", ".git"}
     with tarfile.open(fileobj=pack, mode="w") as tar:
+        tar.add(ROOT / "LICENSE", arcname="LICENSE")
         for top in SOURCES:
             for path in (ROOT / top).rglob("*"):
                 rel = path.relative_to(ROOT)
