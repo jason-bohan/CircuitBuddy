@@ -123,7 +123,16 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     }
     if(mask!==nativeMask){nativeMask=mask;output.send([...header,107,5,mask&127,mask>>7,247]);mixerView.mask(mask);}
   }
-  const slots=engineSlots({fm:{send:m=>{mixerView.sent(m);output.send(m);}},kit,report,lengthMode,onMode,hosted:formant,onRack:data=>{keyboard.rack(data);mixerView.rack(data);mixerTypes=data.filter((_,i)=>i%3===0);output.send([...header,87,...data,247]);publishMixerRoutes();},
+  function sendRack(m){
+    // Restore can force a native rack reset at the same project binding.
+    // Retire the opt-in lane before queuing that reset; binding alone can't
+    // tell callers that they now need to arm again.
+    if(trackTwoBass && m.length===9 && header.every((byte,i)=>m[i]===byte) &&
+       m[4]===80 && m[7]===1 && m[8]===247)trackTwoBass.clear();
+    mixerView.sent(m);
+    output.send(m);
+  }
+  const slots=engineSlots({fm:{send:sendRack},kit,report,lengthMode,onMode,hosted:formant,onRack:data=>{keyboard.rack(data);mixerView.rack(data);mixerTypes=data.filter((_,i)=>i%3===0);output.send([...header,87,...data,247]);publishMixerRoutes();},
     trackProtocol:()=>trackProtocol,transport:start=>recorder.transport(start),
     readClip:(slot,rev,count)=>readPCM(input,output,rev,count,slot),
     writeClip:(slot,id,pcm,current)=>writeTrackPCM(input,output,slot,id,pcm,current)});
