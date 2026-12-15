@@ -1,3 +1,4 @@
+import {hostedArpPanel} from "./hosted-arp-panel.js";
 import {splitKeyboard} from "./split-keyboard.js";
 import {formantLive} from "./formant-live.js";
 import {engineSlots,fullBassPatch} from "./engine-slots.js";
@@ -77,7 +78,7 @@ export async function* samplePackets(wav, preview=false, region=null, overviewOn
     yield [34,chunk];
   }
 }
-export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKit=()=>{}, onRecorder=()=>{}, {lengthMode,onMode,onTrackTwoBass,onTrackTwoPlayback,trackTwoPicker=false}={}) {
+export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKit=()=>{}, onRecorder=()=>{}, {lengthMode,onMode,onTrackTwoBass,onTrackTwoPlayback,onHostedArpReturn,onHostedArpRoute,trackTwoPicker=false}={}) {
   const access=await navigator.requestMIDIAccess({sysex:true});
   const fm=ports=>[...ports.values()].find(p=>/CircuitBuddy FM-1/i.test(p.name)&&p.state==="connected");
   const input=fm(access.inputs),output=fm(access.outputs);
@@ -130,15 +131,22 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     return true;
   }
   const trackTwoProject=()=>rhythm?.state==="connected" && rhythmOutput?.state==="connected" ? kit.binding() : null;
+  const hostedArp=hostedArpPanel({
+    sendPanel:m=>{if(live && output.state==="connected")output.send(m);},
+    source:()=>formant.arpSource(),focus:()=>formant.arpFocus(),
+    target:i=>slots.arpReturnTarget(i),onReturn:onHostedArpRoute,
+  });
+  function syncHostedArp(){hostedArp.refresh();hostedArp.panelFocus(formant.arpFocus());}
   const formant=formantLive(m=>{if(output.state==="connected")output.send(m);},
     m=>{if(rhythmOutput?.state==="connected")rhythmOutput.send(m);},
-    (slot,cc,value,previous)=>slots.hostedControl(slot,cc,value,previous),report);
+    (slot,cc,value,previous)=>slots.hostedControl(slot,cc,value,previous),report,syncHostedArp);
   const kit=rhythmKit(access,output,report,()=>{
     if(latest?.[2]===6)latest=undefined;
     editorSource=undefined;
     retirePicker();
     trackTwoBass?.refresh();
     recorder?.trackTwoRebind();
+    hostedArp.disable();
     slots.project();
     formant.bind(kit.formantSeed());publishMixerRoutes();syncRhythmSends();
   },()=>{
@@ -184,7 +192,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     mixerView.sent(m);
     output.send(m);
   }
-  const slots=engineSlots({fm:{send:sendRack},kit,report,lengthMode,onMode,hosted:formant,onRack:data=>{keyboard.rack(data);mixerView.rack(data);mixerTypes=data.filter((_,i)=>i%3===0);output.send([...header,87,...data,247]);publishMixerRoutes();},
+  const slots=engineSlots({fm:{send:sendRack},kit,report,lengthMode,onMode,hosted:formant,onReassign:hostedArp.retireSlot,onRack:data=>{keyboard.rack(data);mixerView.rack(data);mixerTypes=data.filter((_,i)=>i%3===0);output.send([...header,87,...data,247]);publishMixerRoutes();hostedArp.refresh();},
     trackProtocol:()=>trackProtocol,transport:start=>recorder.transport(start),
     readClip:(slot,rev,count)=>readPCM(input,output,rev,count,slot),
     writeClip:(slot,id,pcm,current)=>writeTrackPCM(input,output,slot,id,pcm,current)});
@@ -252,7 +260,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     }finally{clearInterval(heartbeat);}
   }
   function receive({data,currentTarget}){
-    if(currentTarget===input && (receivePicker(data) || trackTwoBass?.receive(data)))return;
+    if(currentTarget===input && (receivePicker(data) || trackTwoBass?.receive(data) || hostedArp.packet(data)))return;
     if(data[4]===107 && data.at(-1)===247 && header.every((b,i)=>data[i]===b)){
       mixerView.message(data);
       if(data.length===8 && data[5]===4 && data[6]<2){
@@ -411,6 +419,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
   function refreshRhythm(){
     trackTwoBass?.refresh();
     const connected=ports=>[...ports.values()].find(p=>isRhythm(p)&&p.state==="connected");
+    hostedArp.attach(connected(access.inputs),connected(access.outputs));
     const nextOutput=input.state==="connected" && output.state==="connected"?connected(access.outputs):undefined;
     const next=nextOutput?connected(access.inputs):undefined;
     const pairedOutput=next?nextOutput:undefined;
@@ -432,7 +441,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     rhythmListener=event=>{
       if(!current() || event.currentTarget!==source || source.state!=="connected" ||
          rhythmOutput?.state!=="connected" || input.state!=="connected" || output.state!=="connected")return;
-      if(rhythmSends.receive(event.data))return;
+      if(hostedArp.rhythm(source,event.data)||rhythmSends.receive(event.data))return;
       const d=event.data, track=d.length===3 && d[0]===175 && d[1]===119;
       if(trackTwoPicker && (track && d[2]!==9 || d[0]===207))retirePicker();
       start(event);
@@ -604,7 +613,9 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     const {probe,arm,note,clear,generation}=trackTwoBass;
     onTrackTwoBass(Object.freeze({probe,arm,note,clear,generation}));
   }
+  onHostedArpReturn?.(Object.freeze({enable:hostedArp.enable,disable:hostedArp.disable}));
   return ()=>{
+    hostedArp.attach(null,null);
     retirePicker();
     trackTwoBass?.close();
     live=false;syncRhythmSends();mixerView.close();if(output.state==="connected")output.send([...header,107,5,0,0,247]);if(output.state==="connected")keyboard.close();slots.stop();recorder.stop();if(output.state==="connected"){output.send([0xbe,123,0]);output.send([0xbc,123,0]);}
