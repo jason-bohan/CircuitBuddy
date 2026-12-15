@@ -37,8 +37,13 @@ class BassArpPanel(unittest.TestCase):
             "expect cb_page 10", "spin K2 2", "wait 40",
             "expect_sysex F0 7D 43 42 49 07 47 22 00 00 50 34 60 18 00 40 F7",
             "expect track_two_cutoff 43", "expect track_two_resonance 34",
+            # The opt-in reply contains the edited primary patch, not Track 8.
+            sysex(111, 8, 1, 4, 1, 2, 3, 4),
+            "expect_sysex F0 7D 43 42 6F 08 01 01 04 01 02 03 04 01 2B 22 01 00 50 39 60 18 00 40 F7",
             sysex(65, 1, 2), "wait 40", "expect cb_page 0",
             sysex(111, 3, 1, 4), "wait 40", "shot cleared.png",
+            sysex(111, 8, 1, 4, 1, 2, 3, 5),
+            "expect_sysex F0 7D 43 42 6F 08 01 01 04 01 02 03 05 00 F7",
             arm, "wait 40", "usb unplug", "wait 40", "shot unplugged.png",
         ]
         with tempfile.TemporaryDirectory() as tmp:

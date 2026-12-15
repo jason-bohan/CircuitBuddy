@@ -428,6 +428,24 @@ const ownedPatch={type:2,patch:[91,2,63],arp:3};
 storage.set("CircuitBuddy.Slots.3.10",JSON.stringify([null,ownedPatch]));
 rebound({pack:3,project:10});cr(175,119,9);await reads();cr(252);
 assert(await playback.selectBass());
+const edited=[43,34,1,0,80,57,96,24,0,64];
+const answerPatch=()=>{
+    const q=routePackets().at(-1);
+    assert.deepEqual(q.slice(5,8),[8,1,4]);
+    return packet(8,1,1,4,...q.slice(8,12),1,...edited);
+};
+const requestPatch=playback.readBassPatch();
+await reads();
+const patchAnswer=answerPatch();
+const wrongPatch=[...patchAnswer];wrongPatch[14]=99;
+forward(inputCR,wrongPatch);
+forward(input,patchAnswer);
+assert.deepEqual(await requestPatch,edited); // Not the default starting candidate.
+const afterRead=routePackets().length;
+cr(250);
+assert.equal(await playback.readBassPatch(),null);
+assert.equal(routePackets().length,afterRead);
+cr(252);
 const ownedLegacy=decodePhraseWave(await playback.selectWts());
 const {engineSlots,...restoredDraft}=ownedLegacy;
 assert.deepEqual(restoredDraft,owned);
@@ -440,6 +458,13 @@ assert(sent.slice(at).some(m=>same(m,[158,60,80])));
 assert(sent.slice(at).some(m=>same(m,[158,64,77])));
 assert(await playback.selectBass()); // no need to reselect the current Rhythm track
 assert.deepEqual(decodePhraseWave(await playback.selectWts()),ownedLegacy);
+assert(await playback.selectBass());
+const beforeResetPatch=playback.readBassPatch();await reads();
+const stalePatch=answerPatch();
+rebound({...project}); // Same slot, different session.
+forward(input,stalePatch);
+assert.equal(await beforeResetPatch,null);
+assert.equal(await playback.readBassPatch(),null);
 liveDisconnect();
 console.log("Rhythm receiver selects exactly one Track 2 source and keeps the parked WTS take read-only.");
 
