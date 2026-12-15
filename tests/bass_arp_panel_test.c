@@ -63,12 +63,28 @@ static void track_two_route(void){
     const unsigned old_8_cut=bass_lane[track_eight].patch.cutoff;
     app_sysex(old_patch,sizeof old_patch);
     assert(bass_lane[track_two].patch.cutoff!=19);
+    const uint8_t split[]={125,67,66,109,1,2,63,112};
+    const uint8_t split_off[]={125,67,66,109,1,2,63,0};
+    cb_sample_mode=CB_VOICE_SYNTH;wts_focus=0;cb_octave=2;
+    cb_velocity[0]=101;cb_panel_synth_keys(1);
+    app_sysex(split,sizeof split);
+    cb_seq_velocity[60-29]=91;
+    assert(wts_live[0][53-29]==101 && wts_live[0][63-29]==112 && cb_seq_velocity[60-29]==91);
     assert(app_sysex(patch,sizeof patch) && bass_lane[track_two].patch.cutoff==40);
+    assert(wts_live[0][53-29]==0 && wts_live[0][63-29]==0 && cb_seq_velocity[60-29]==0);
+    cb_panel_synth_keys(1); // Held at handoff, not a new Bass key.
+    app_sysex(split,sizeof split); // A delayed WTS split note must not sound.
+    assert(wts_live[0][63-29]==0 && bass_lane[track_two].count==0);
+    cb_panel_synth_keys(0);cb_panel_synth_keys(1u<<4); // Fresh pitch 57.
+    assert(bass_lane[track_two].owners[57-29]==1 && !wts_live[0][57-29]);
     assert(bass_lane[track_eight].patch.cutoff==old_8_cut);
     bass_note(track_eight,69,95,2);
     assert(app_sysex(on,sizeof on));
     app_sysex(bad,sizeof bad);
-    assert(bass_lane[track_two].count==1);
+    assert(bass_lane[track_two].owners[57-29]==3 && bass_lane[track_two].count==1);
+    cb_panel_synth_keys(0);
+    assert(bass_lane[track_two].owners[57-29]==2); // Panel lift doesn't cut the sequence.
+    app_sysex(split_off,sizeof split_off);
     bass_block(64);
     assert(target_count(track_two,57)==1 && target_count(track_eight,69)==1);
     for(unsigned i=0;i<BASS_VOICES;i++){
@@ -84,11 +100,26 @@ static void track_two_route(void){
     mixer_gain[7]=1;
     app_sysex(clear,sizeof clear);app_sysex(on,sizeof on);bass_block(64);
     assert(target_count(track_two,0)==0 && target_count(track_eight,69)==1);
-    app_sysex(patch,sizeof patch);app_sysex(on,sizeof on);app_sysex(project,sizeof project);
+    app_sysex(patch,sizeof patch);app_sysex(on,sizeof on);
+    cb_panel_synth_keys(1);
+    app_sysex(project,sizeof project);
+    cb_panel_synth_keys(1); // A held Bass key doesn't become a WTS note on reset.
+    assert(!wts_live[0][53-29]);
+    cb_panel_synth_keys(0);cb_panel_synth_keys(1);
+    assert(wts_live[0][53-29]==101);cb_panel_synth_keys(0);
+    app_sysex(split,sizeof split);assert(wts_live[0][63-29]==112);
+    app_sysex(split_off,sizeof split_off);
     app_sysex(on,sizeof on);bass_block(64);
     assert(target_count(track_two,0)==0);
+    synth_arp_set(1,2,2);
+    synth_arp_key(1,2,63,95,1);
+    assert(synth_arps[0].sounding==63);
     app_sysex(patch,sizeof patch);app_sysex(on,sizeof on);
+    assert(synth_arp_mode(1,2)==2 && !synth_arps[0].count && !synth_arps[0].sounding);
+    cb_panel_synth_keys(1);
     test_usb_session=0;track_two_bass_check_usb();
+    cb_panel_synth_keys(1);assert(!wts_live[0][53-29]);
+    cb_panel_synth_keys(0);
     app_sysex(on,sizeof on);bass_block(64);
     assert(target_count(track_two,0)==0 && !track_two_bass_armed);
 
