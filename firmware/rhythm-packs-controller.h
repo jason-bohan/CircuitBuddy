@@ -7,22 +7,23 @@
 struct rhythm_packs_controller {
     uint32_t session,serial,started,revision,occupancy;
     uint8_t open,pending,wanted,page,total,count,cursor,ready,flags,tag[4],ids[4],backward;
+    uint8_t refresh_queued,observed,refresh_flags;
     int8_t active;
     char names[4][41];
 };
 static int rhythm_packs_request(struct rhythm_packs_controller *p,unsigned op,unsigned page,uint32_t now){
-    if(!p->open||p->pending||page>=8)return 0;
+    if(!p->open||p->pending||page>=8||plat_sysex_room()<13u)return 0;
     p->serial=(p->serial+1u)&0x0fffffffu;
     if(!p->serial)p->serial=1;
     for(unsigned i=0;i<4;i++)p->tag[i]=(p->serial>>(i*7))&127u;
     const uint8_t m[]={240,125,67,66,113,op,1,p->tag[0],p->tag[1],p->tag[2],p->tag[3],page,247};
     p->started=now;p->wanted=page;
-    p->pending=plat_sysex_room()>=sizeof m && plat_sysex_send(m,sizeof m)>=0;
+    p->pending=plat_sysex_send(m,sizeof m)>=0 ? op+1u : 0; // 1: status/page, 2: explicit refresh
     return p->pending;
 }
 static void rhythm_packs_reset_view(struct rhythm_packs_controller *p){
     p->pending=p->page=p->total=p->count=p->cursor=p->ready=p->flags=0;
-    p->occupancy=0;p->active=-1;p->revision++;
+    p->refresh_queued=p->observed=p->refresh_flags=0;p->occupancy=0;p->active=-1;p->revision++;
 }
 static int rhythm_packs_close(struct rhythm_packs_controller *p){
     if(!p->open)return 0;
@@ -38,21 +39,31 @@ static int rhythm_packs_open(struct rhythm_packs_controller *p,uint32_t session,
 static int rhythm_packs_tick(struct rhythm_packs_controller *p,uint32_t session,uint32_t now){
     if(!p->open)return 0;
     if(session!=p->session)return rhythm_packs_close(p);
+    uint32_t before=p->revision;
     if(p->pending&&(uint32_t)(now-p->started)>=5600u){
-        p->pending=0;p->active=-1;p->flags|=4;p->revision++;return 1;
+        if(!p->observed || p->pending==2 || p->active>=0 || !(p->flags&4))p->revision++;
+        if(p->pending==2)p->refresh_flags=4;
+        p->pending=0;p->observed=1;p->active=-1;p->flags|=4;
     }
-    return 0;
+    if(!p->pending && p->refresh_queued){
+        p->backward=0;
+        if(rhythm_packs_request(p,1,0,now))p->refresh_queued=0;
+    }
+    return p->revision!=before;
 }
 static int rhythm_packs_status(struct rhythm_packs_controller *p,uint32_t now){
-    if(!p->open||p->pending)return 0;
+    if(!p->open||p->pending||p->refresh_queued)return 0;
     p->backward=0;return rhythm_packs_request(p,0,p->page,now);
 }
 static int rhythm_packs_refresh(struct rhythm_packs_controller *p,uint32_t now){
-    if(!p->open||p->pending)return 0;
-    p->backward=0;return rhythm_packs_request(p,1,0,now);
+    if(!p->open||p->pending==2||p->refresh_queued)return 0;
+    // Keep one intentional refresh while a background poll owns the wire.
+    p->refresh_queued=1;p->revision++;
+    rhythm_packs_tick(p,p->session,now);
+    return 1;
 }
 static int rhythm_packs_turn(struct rhythm_packs_controller *p,int delta,uint32_t now){
-    if(!p->open||p->pending||!p->ready||!p->count||!delta)return 0;
+    if(!p->open||p->pending||p->refresh_queued||!p->ready||!p->count||!delta)return 0;
     if(delta>0 && p->cursor+1u<p->count){p->cursor++;p->revision++;return 1;}
     if(delta<0 && p->cursor){p->cursor--;p->revision++;return 1;}
     if(delta>0 && (p->page+1u)*4<p->total){
@@ -86,12 +97,20 @@ static int rhythm_packs_reply(struct rhythm_packs_controller *p,const uint8_t *d
     if(idx!=d[13]||off!=n||(!(d[11]&1)&&idx))return 0;
     unsigned cursor=p->backward&&count?count-1u:0;
     if(p->wanted==p->page && p->count)for(unsigned i=0;i<count;i++)if(ids[i]==p->ids[p->cursor])cursor=i;
+    int active=d[12]==127?-1:d[12];
+    unsigned before=p->refresh_flags?p->refresh_flags:p->flags&6u;
+    if(p->pending==2)p->refresh_flags=d[11]&6u;
+    unsigned after=p->refresh_flags?p->refresh_flags:d[11]&6u;
+    unsigned changed=!p->observed || p->pending==2 || before!=after ||
+        p->ready!=(d[11]&1u) || p->active!=active || p->occupancy!=occupancy || p->count!=count || p->cursor!=cursor;
     for(unsigned i=0;i<count;i++){
+        if(i<p->count && (p->ids[i]!=ids[i] || p->names[i][lengths[i]]!=0 ||
+                          memcmp(p->names[i],d+offsets[i],lengths[i])))changed=1;
         p->ids[i]=ids[i];memcpy(p->names[i],d+offsets[i],lengths[i]);p->names[i][lengths[i]]=0;
     }
-    p->ready=d[11]&1;p->flags=d[11];p->active=d[12]==127?-1:d[12];
+    p->ready=d[11]&1;p->flags=d[11];p->active=active;p->observed=1;
     p->occupancy=occupancy;p->total=idx;p->page=p->wanted;p->count=count;
-    p->cursor=cursor;p->pending=0;p->revision++;
+    p->cursor=cursor;p->pending=0;if(changed)p->revision++;
     return 1;
 }
 static void rhythm_packs_draw(const struct rhythm_packs_controller *p){
@@ -99,9 +118,9 @@ static void rhythm_packs_draw(const struct rhythm_packs_controller *p){
     struct rhythm_packs_panel view={.active=p->active,.highlighted=-1,.ready=p->ready,.occupancy=p->occupancy};
     if(p->count)view.highlighted=p->ids[p->cursor];
     for(unsigned i=0;i<p->count;i++)view.names[p->ids[i]]=p->names[i];
-    if(p->pending)view.notice="READING RHYTHM";
-    else if(p->flags&2)view.notice="STOP RHYTHM FIRST";
-    else if(p->flags&4)view.notice="READ UNAVAILABLE";
+    if(!p->observed || p->pending==2 || p->refresh_queued)view.notice="READING RHYTHM";
+    else if((p->refresh_flags?p->refresh_flags:p->flags)&2)view.notice="STOP RHYTHM FIRST";
+    else if((p->refresh_flags?p->refresh_flags:p->flags)&4)view.notice="READ UNAVAILABLE";
     else if(p->ready&&p->total&&!p->count)view.notice="REFRESH PACK LIST";
     rhythm_packs_panel_draw(&view);
 }

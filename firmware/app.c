@@ -1944,27 +1944,33 @@ static int cb_live_packs_input(uint32_t buttons,uint32_t push,int sel){
     }else if(push&((1u<<B_HOME)|(1u<<B_SEQ))){
         live_packs_overlay=0;rhythm_packs_close(&live_packs);app_redraw();
     }else if(push&(1u<<B_SEL)){
-        if(rhythm_packs_refresh(&live_packs,plat_ms()))app_redraw();
+        if(rhythm_packs_refresh(&live_packs,plat_ms()))live_packs_poll_at=plat_ms();
     }else if(sel){
-        if(rhythm_packs_turn(&live_packs,sel,plat_ms()))app_redraw();
+        rhythm_packs_turn(&live_packs,sel,plat_ms());
     }
     return 1;
 }
 static int cb_live_packs_reply(const uint8_t *p,uint32_t n){
-    if(live_packs_overlay && rhythm_packs_reply(&live_packs,p,n,plat_usb_session()))cb_dirty=1;
+    unsigned refreshing=live_packs.pending==2;
+    if(live_packs_overlay && rhythm_packs_reply(&live_packs,p,n,plat_usb_session()) && refreshing)
+        live_packs_poll_at=plat_ms();
     return 1;
 }
 static int cb_live_packs_frame(void){
     if(!live_packs_overlay)return 0;
     const uint32_t when=plat_ms(),session=plat_usb_session();
+    unsigned refreshing=live_packs.pending==2;
     rhythm_packs_tick(&live_packs,session,when);
+    if(refreshing && !live_packs.pending)live_packs_poll_at=when;
     if(session && !live_packs.open){
         rhythm_packs_open(&live_packs,session,when);live_packs_poll_at=when;
-    }else if(live_packs.open && !live_packs.pending && (uint32_t)(when-live_packs_poll_at)>=1800u){
+    }else if(live_packs.open && !live_packs.pending && !live_packs.refresh_queued &&
+             (uint32_t)(when-live_packs_poll_at)>=1800u){
         live_packs_poll_at=when;rhythm_packs_status(&live_packs,when);
     }
     static uint32_t last_rev;
     if(panel_last_layout!=0x4005 || last_rev!=live_packs.revision){
+        if(panel_last_layout!=0x4005)lcd_fill(0,0,240,240,C_BLACK);
         panel_last_layout=0x4005;last_rev=live_packs.revision;
         if(live_packs.open)rhythm_packs_draw(&live_packs);
         else{
