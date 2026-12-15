@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Buddy Play · CircuitBuddy</title>
+  <link rel="stylesheet" href="./afterglow.css">
+</head>
+<body>
+  <main>
+    <a class="back" href="./index.html">← CircuitBuddy lab</a>
+    <section class="instrument" aria-labelledby="title">
+      <header><h1 id="title">Buddy Play</h1><span class="pack" id="pack">Buddy Afterglow</span></header>
+      <div class="patch">
+        <label for="preset">Preset</label>
+        <div class="picker"><select id="preset" disabled></select><label class="open-file">Open WAV…<input id="localWav" type="file" accept=".wav,audio/wav,audio/x-wav" aria-label="Open a local WAV"></label><button type="button" id="audition" disabled>▶ Audition</button></div>
+        <div class="display"><canvas id="wave" width="1000" height="128" aria-label="Selected sample waveform"></canvas>
+          <div class="caption"><output id="sampleInfo"></output><output id="status" role="status">Loading pack…</output></div>
+        </div>
+      </div>
+      <div class="shape" aria-label="Sample controls">
+        <label>Start <span class="dial"><input aria-label="Sample start" type="range" id="start" min="0" max="90" value="0"></span><output id="startValue" for="start"></output></label>
+        <label>Cutoff <span class="dial"><input aria-label="Filter cutoff" type="range" id="cutoff" min="0" max="100" value="100"></span><output id="cutoffValue" for="cutoff"></output></label>
+        <label>Release <span class="dial"><input aria-label="Release time" type="range" id="release" min="0" max="100" value="24"></span><output id="releaseValue" for="release"></output></label>
+      </div>
+      <section class="performance" aria-label="Keyboard">
+        <div class="key-head"><h2>Keyboard</h2><div><button id="lower" aria-label="Lower octave">−</button><output id="range"></output><button id="upper" aria-label="Raise octave">+</button></div></div>
+        <div id="keys" role="group" aria-label="Chromatic piano keys"></div>
+        <p>Play A–K for white keys and W, E, T, Y, U for sharps.</p>
+      </section>
+      <details class="midi"><summary>FM-1 keys · MIDI routing</summary>
+        <p>FM-1 C4 plays the sample at its original speed. Choose a preset here for browser audio, or pick the physical sample on the Rhythm. Track 1 uses MIDI channel 1 by default.</p>
+        <button id="connectMidi" type="button">Connect MIDI</button>
+        <div id="midiPorts" hidden>
+          <label>FM-1 input<select id="midiInput"></select></label>
+          <label>Play FM-1 keys on<select id="midiRoute"><option value="browser">Browser sample</option><option value="rhythm">Circuit Rhythm</option></select></label>
+          <label id="outputLabel" hidden>Rhythm output<select id="midiOutput"></select></label>
+          <label id="channelLabel" hidden>Rhythm MIDI channel<select id="midiChannel"></select></label>
+        </div>
+        <output id="midiStatus" role="status"></output>
+      </details>
+      <footer id="packLinks" hidden><a id="demo">Listen to the pack demo</a><a id="download" download>Download Rhythm pack ↓</a></footer>
+    </section>
+  </main>
+  <script type="module" src="./afterglow.js"></script>
+</body>
+</html>
