@@ -718,6 +718,37 @@ AudioRig.prototype.setRhythmSends = function(lane, sends) {
                 page.locator("#save").click()
                 assert snap()==before, "track controls must not change song or settings"
 
+                # Holding from FX is a temporary Sample preview, not an exit.
+                page.locator("#fxView").click()
+                track_fx = page.get_by_role("group", name="Rhythm Track FX pads")
+                expect(track_fx).to_be_visible()
+                track_fx.get_by_role("button", name="Pad 18 · Small Room Reverb").click()
+                tracks.nth(2).hover(); page.mouse.down()
+                expect(page.locator("#drumChoice")).to_be_visible()
+                expect(track_fx).to_be_hidden()
+                page.wait_for_timeout(650); page.mouse.up()
+                expect(track_fx).to_be_visible(timeout=750)
+                expect(page.locator("#viewInfo")).to_contain_text("Reverb sends")
+                expect(track_name).to_have_text("TRACK 2 / SNARE")
+
+                # A tap still commits the Sample view. An FX hold must not
+                # restart a latched performance effect on release.
+                tracks.nth(1).click()
+                expect(track_fx).to_be_hidden()
+                expect(page.locator("#drumChoice")).to_be_visible()
+                page.get_by_role("button", name="Shift + Mixer · Grid FX", exact=True).click()
+                grid_fx = page.locator("#fxpad")
+                latch = grid_fx.get_by_role("button", name="Pad 16 · Latch")
+                gater = grid_fx.get_by_role("button", name="Pad 27 · 1/16 Gater")
+                latch.click(); gater.click()
+                expect(gater).to_have_attribute("aria-pressed", "true")
+                tracks.nth(2).focus(); page.keyboard.down("Space")
+                expect(grid_fx).to_be_hidden()
+                page.wait_for_timeout(650); page.keyboard.up("Space")
+                expect(grid_fx).to_be_visible(timeout=750)
+                expect(latch).to_have_attribute("aria-pressed", "false")
+                expect(gater).to_have_attribute("aria-pressed", "false")
+
                 # Use existing hardware panel shortcut to reopen Rings, then preview
                 # a drum track while running, leave the synth and transport unchanged.
                 page.keyboard.down("Shift"); tracks.nth(4).click(); page.keyboard.up("Shift")
