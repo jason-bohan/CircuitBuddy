@@ -483,6 +483,14 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     const playback=Object.freeze({
       probe:trackTwoBass.probe,
       inspectNative:trackTwoBass.inspectNative,
+      captureBassKeys(onEdge){
+        return transition(null,async(_scope,current)=>{
+          if(!confirmedBass())return null;
+          const capture=await trackTwoBass.captureKeys(onEdge);
+          if(capture && (!current() || !confirmedBass())){capture.cancel();return null;}
+          return capture;
+        });
+      },
       readBassPatch(){
         return transition(null,async(_scope,current)=>{
           if(!confirmedBass())return null;
@@ -589,6 +597,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     };
     onTrackTwoPlayback?.(Object.freeze({
       probe:playback.probe,inspectNative:playback.inspectNative,readBassPatch:playback.readBassPatch,
+      captureBassKeys:playback.captureBassKeys,
       selectBass:bytes=>playback.selectBass(bytes),selectWts:()=>playback.selectWts(),
     }));
   }else if(trackTwoBass){

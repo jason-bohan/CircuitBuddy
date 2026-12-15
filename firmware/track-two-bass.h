@@ -12,6 +12,9 @@
  * reply also ends an active feed on focus loss or lane clear.
  * 10, version 1, slot/kind, tag, sequence (mod 128), physical key index,
  * pitch, velocity (0 = release) observes the keybed; this is not a MIDI note.
+ * 11 + slot/kind + tag seals the feed. Reply: 11, version 1, slot/kind,
+ * tag, accepted bit and total emitted edges (two 7-bit bytes). Ordinary
+ * focus loss or cancel is not a seal; the count detects missing tail edges.
  * The old version-1 probe and version-2 status remain unchanged.
  * Outside the explicit arm, legacy WTS and old Bass patch 72 are unchanged.
  * The primary FM-1 keyboard follows this lane only while it is armed.
@@ -26,7 +29,8 @@ static uint8_t track_two_bass_armed;
 static uint32_t track_two_bass_session,track_two_blocked_keys;
 static void cb_park_primary_wts(void);
 static int cb_track_two_capture_focus(void);
-static uint8_t t2_capture_active,t2_capture_token[4],t2_capture_sequence;
+static uint8_t t2_capture_active,t2_capture_token[4];
+static uint16_t t2_capture_count;
 static uint32_t t2_capture_held;
 
 static int track_two_capture_status(const uint8_t *tag,unsigned active){
@@ -50,23 +54,35 @@ static void track_two_capture_request(const uint8_t *tag,unsigned enable){
     const unsigned active=adopt || (enable && t2_capture_active && same);
     if(track_two_capture_status(tag,active)>=0 && adopt){
         memcpy(t2_capture_token,tag,4);
-        t2_capture_sequence=0;t2_capture_held=0;t2_capture_active=1;
+        t2_capture_count=0;t2_capture_held=0;t2_capture_active=1;
     }
+}
+
+static void track_two_capture_finish(const uint8_t *tag){
+    const unsigned accepted=t2_capture_active && !memcmp(tag,t2_capture_token,4) &&
+        cb_track_two_capture_focus();
+    const unsigned count=accepted?t2_capture_count:0;
+    if(accepted){t2_capture_active=0;t2_capture_held=0;}
+    const uint8_t msg[]={240,125,67,66,TRACK_TWO_BASS_COMMAND,11,1,
+        TRACK_TWO_BASS_WIRE,TRACK_TWO_BASS_KIND,tag[0],tag[1],tag[2],tag[3],
+        accepted,count&127,(count>>7)&127,247};
+    if(plat_sysex_room()>=sizeof msg)plat_sysex_send(msg,sizeof msg);
 }
 
 static void track_two_capture_edge(unsigned key,unsigned pitch,unsigned velocity){
     if(!t2_capture_active)return;
     const uint32_t mask=1u<<key;
     if(!velocity && !(t2_capture_held&mask))return;
+    if(t2_capture_count>=4096){track_two_capture_cancel();return;}
     const uint8_t *tag=t2_capture_token;
     const uint8_t msg[]={240,125,67,66,TRACK_TWO_BASS_COMMAND,10,1,
         TRACK_TWO_BASS_WIRE,TRACK_TWO_BASS_KIND,tag[0],tag[1],tag[2],tag[3],
-        t2_capture_sequence,key,pitch,velocity,247};
+        t2_capture_count&127,key,pitch,velocity,247};
     // An unavailable USB queue must never stall the local keybed.
     if(plat_sysex_room()<sizeof msg || plat_sysex_send(msg,sizeof msg)<0){
         track_two_capture_cancel();return;
     }
-    t2_capture_sequence=(t2_capture_sequence+1)&127;
+    t2_capture_count++;
     if(velocity)t2_capture_held|=mask;
     else t2_capture_held&=~mask;
 }
@@ -117,6 +133,9 @@ static int track_two_bass_message(const uint8_t *p,unsigned n){
     }else if(p[4]==9 && n==12 && p[11]<=1 && (p[7]|p[8]|p[9]|p[10]) &&
              !((p[7]|p[8]|p[9]|p[10])&128u)){
         track_two_capture_request(p+7,p[11]);
+    }else if(p[4]==11 && n==11 && (p[7]|p[8]|p[9]|p[10]) &&
+             !((p[7]|p[8]|p[9]|p[10])&128u)){
+        track_two_capture_finish(p+7);
     }else if(p[4]==1 && n==7+BASS_FIELDS){
         if(bass_load(BASS_TRACK_TWO_SLOT,p+7,BASS_FIELDS) && !track_two_bass_armed){
             track_two_blocked_keys|=cb_held;

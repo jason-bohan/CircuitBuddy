@@ -16,6 +16,72 @@ const value = (x, lo, hi) => Number.isInteger(x) && x >= lo && x <= hi;
 
 export function trackTwoBassRoute({ send, online, canClear = online, project, clock = () => performance.now() }) {
     let phase = "idle", deadline = 0, armed = null, epoch = Symbol(), check = null, probeWait = null;
+    let capture=null;
+    function settleCapture(s,ok,unsubscribe=false) {
+        if(capture!==s)return;
+        capture=null;
+        clearTimeout(s.timer);
+        if(unsubscribe && online() && project()===s.binding){
+            try{send(packet(9,1,4,...s.tag,0));}catch{}
+        }
+        s.start(null);
+        s.end(ok);
+    }
+    function captureRequest(s,command,...tail) {
+        clearTimeout(s.timer);
+        s.timer=setTimeout(()=>settleCapture(s,false,true),timeout);
+        try{send(packet(command,1,4,...s.tag,...tail));}
+        catch{settleCapture(s,false,true);}
+    }
+    function captureKeys(onEdge) {
+        refresh();
+        if(typeof onEdge!=="function" || phase!=="ready" || !armed || capture)return Promise.resolve(null);
+        return new Promise(start=>{
+            let end;
+            const done=new Promise(resolve=>{end=resolve;});
+            const s=capture={binding:armed,tag:trackTwoToken(),onEdge,start,end,done,
+                stage:"starting",count:0,held:new Map()};
+            captureRequest(s,9,1);
+        });
+    }
+    function receiveCapture(data) {
+        const s=capture,command=data?.[5];
+        if(!s || ![9,10,11].includes(command) ||
+           !header.every((v,i)=>data[i]===v) || data[6]!==1 || data[7]!==1 || data[8]!==4 ||
+           !s.tag.every((v,i)=>data[i+9]===v) || data.at(-1)!==247)return false;
+        const a=data[13],b=data[14],c=data[15],d=data[16];
+        if(command===9 && data.length===15 && value(a,0,1)){
+            if(a===0)settleCapture(s,false);
+            else if(s.stage==="starting"){
+                clearTimeout(s.timer);
+                s.stage="active";
+                // Provisional edges only, until the native lane seals the exact count.
+                // An abandoned capture cannot monopolize the lane indefinitely.
+                s.timer=setTimeout(()=>settleCapture(s,false,true),60000);
+                s.start(Object.freeze({
+                    done:s.done,
+                    finish(){
+                        if(capture===s && s.stage==="active"){
+                            s.stage="finishing";
+                            captureRequest(s,11);
+                        }
+                        return s.done;
+                    },
+                    cancel:()=>settleCapture(s,false,true),
+                }));
+            }
+        }else if(command===11 && data.length===17 && value(a,0,1) && value(b,0,127) && value(c,0,127)){
+            if(s.stage==="finishing")settleCapture(s,a===1 && (b+(c<<7))===s.count);
+        }else if(command===10 && data.length===18 && s.stage!=="starting" &&
+                 a===(s.count&127) && s.count<4096 && value(b,0,26) && value(c,29,103) && value(d,0,127) &&
+                 (d ? !s.held.has(b) : s.held.get(b)===c)){
+            s.count++;
+            if(d)s.held.set(b,c);else s.held.delete(b);
+            try{s.onEdge({key:b,pitch:c,velocity:d,time:clock()});}
+            catch{settleCapture(s,false,true);}
+        }else settleCapture(s,false,true);
+        return true;
+    }
     function settleProbe(value) {
         if (!probeWait) return;
         const {timer, resolve} = probeWait;
@@ -33,6 +99,7 @@ export function trackTwoBassRoute({ send, online, canClear = online, project, cl
     function retire(reassert = false) {
         epoch = Symbol(); // Even an unarmed reset invalidates a pending restore.
         settleStatus(null);
+        if(capture)settleCapture(capture,false);
         if (!armed && !reassert) return;
         armed = null;
         if (canClear()) {
@@ -99,8 +166,10 @@ export function trackTwoBassRoute({ send, online, canClear = online, project, cl
         },
         inspectNative: () => inspect(4),
         inspectPatch: () => inspect(8),
+        captureKeys,
         receive(data) {
             refresh();
+            if(receiveCapture(data))return true;
             if (check && data?.at(-1) === 247 && check.expected.every((byte,i) => data[i] === byte)) {
                 const at=check.expected.length, flag=data[at], fields=data.length-at-2;
                 if (check.command === 4 && fields === 0 && value(flag,0,1)) {
