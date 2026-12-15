@@ -113,6 +113,108 @@ Organ bench ELF `build/organ-bench/build/circuitbuddy.elf` · linker checks and 
 
 Each step must keep the native and bridge tests green and is checked on the bench for dropouts (xruns stay 0) before the next.
 
+## Audio budget (M3 software)
+
+Claude Code, 15 December 2026. This section measures the FM-1 render with every engine that can sound at once, and the Rhythm kit mixer with eight long tails. It sets a budget and caps what exceeds it. The FM-1 measurement on the device is the owner's bench check below.
+
+**How it was measured.** [`tests/audio_budget.c`](../tests/audio_budget.c) is compiled with the host simulator's own command line (`-O2 -ffp-contract=off`, the device's float model). It includes `plat_host.c`, so it runs the real `app_render` and the real panels. The block size and rate come from the firmware: `APP_BLOCK` = 256 frames at 44.1 kHz, so the render has 5.805 ms, which is **22,676 ns a frame**. Each scenario holds its notes for 400 blocks and then releases them, with 60 more blocks timed for the tails. Every block is timed. The scenario runs 7 times. For each block position the fastest of the 7 runs is kept, which removes the host's own interrupts. The table shows the mean and the **worst block**. The bench also reads the host's clock with a chain of dependent multiplies, so the same run gives cycles a frame. [`tests/test_audio_budget.py`](../tests/test_audio_budget.py) builds it, prints the table and runs the checks.
+
+The scenario patches are each engine's costliest settings:
+- **WTS:** chorus on.
+- **Bass:** Poly 4, saw-to-square morph, drive, resonance and env mod up.
+- **FM:** six voices, ratio 3, depth and feedback up.
+- **Chord:** three Maj7 roots, which makes 12 voices.
+- **Organ:** Full registration, fast rotor, 8 voices on a lane.
+- **Takes:** the 7 Resample tracks looping.
+
+**Host timing is not device timing.** The host is a 13th-gen Intel core at about 3.5 to 5 GHz, and it is out of order. The FM-1 runs at 360 MHz (`plat_cpu_khz`), single precision, and is built `-Os`. Two device estimates are shown, and both are **estimates**:
+- **Floor:** the device takes as many cycles as the host, `worst host cycles a frame ÷ 8,163`, where 8,163 is the device cycles in one frame's 22,676 ns at 360 MHz. A simpler in-order core cannot do the same C in fewer cycles.
+- **Plan:** twice the floor, for `-Os`, in-order issue and memory waits.
+
+The bench measurement replaces both. Host timings vary by about 20 % from run to run, because the host's clock and load change. The steal counts and costs in the table are deterministic.
+
+| Scenario (budget on) | Voices | Cost | Steals | Mean ns/frame | Worst ns/frame | Host % of block | Device floor % | Device plan % |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Idle | 0 | 100 | 0 | 26.0 | 28.2 | 0.12 | 1.2 | 2.5 |
+| WTS, 8 voices | 8 | 228 | 0 | 61.4 | 65.0 | 0.29 | 3.0 | 6.0 |
+| Bass Poly 4 | 4 | 420 | 0 | 101.1 | 107.2 | 0.47 | 5.1 | 10.2 |
+| FM, 6 voices | 6 | 400 | 0 | 90.3 | 132.1 | 0.58 | 7.0 | 13.9 |
+| Chord, 12 voices | 12 | 244 | 0 | 51.7 | 59.2 | 0.26 | 3.5 | 6.9 |
+| Organ, 8 voices | 8 | 332 | 0 | 67.4 | 82.3 | 0.36 | 5.5 | 11.0 |
+| **M3 rig**: all five above at once | 38 | 1,224 | 0 | **285.1** | **344.6** | **1.52** | **16.3** | **32.7** |
+| M3 rig + 7 Resample takes | 45 | 1,294 | 0 | 362.7 | 429.9 | 1.90 | 19.7 | 39.5 |
+| M3 rig, Organ on 2 lanes | 46 | 1,456 | 0 | 363.7 | 426.8 | 1.88 | 20.6 | 41.2 |
+| M3 rig, Organ on 4 lanes | 62 | 1,920 | 0 | 469.6 | 557.0 | 2.46 | 28.9 | 57.8 |
+| M3 rig, Organ on all 7 lanes, **uncapped** | 86 | 2,616 | — | 592.9 | 718.9 | 3.17 | 47.5 | **95.1** |
+| the same, capped | 60 | 1,872 | 26 | 416.4 | 529.0 | 2.33 | 30.3 | 60.6 |
+| M3 rig + 7 takes + 6 WTS lanes of 8, **uncapped** | 93 | 2,404 | — | 564.2 | 682.7 | 3.01 | 44.6 | **89.3** |
+| the same, capped | 74 | 1,927 | 19 | 443.0 | 517.2 | 2.28 | 33.7 | 67.4 |
+| Everything: 16 WTS, 6 WTS lanes of 16, Organ on 7 lanes, takes, **uncapped** | 169 | 4,340 | — | 1,059.7 | 1,244.2 | 5.49 | 69.0 | **138.0** |
+| the same, capped | 63 | 1,616 | 106 | 377.0 | 534.7 | 2.36 | 35.4 | 70.8 |
+
+**A full panel repaint**, measured as `app_redraw` and then `app_frame`, takes 47 to 69 µs on the host for every engine page and the visualizer. The FM page and the Engines page cost the most. A repaint runs in the main loop, which the audio interrupt pre-empts, so it does not add to the block. It does share the CPU: at one repaint per 16 ms UI frame, the device estimate is **4.9 % (floor) to 9.8 % (plan)** of the CPU.
+
+**The budget is 70 % of the block.** The other 30 % pays for:
+- the UI, with up to ~10 % for a full repaint every frame (planning estimate);
+- the 2 kHz USB interrupt, which nests inside the render, together with MIDI, BLE and the phone link;
+- the uncertainty of a host-to-device estimate.
+
+A render that hits 100 % drops a block, so 70 % is the highest share that keeps a full screen and the radios running without an xrun.
+
+**What exceeds it.** By the planning estimate, the M3 rig uses 33 % of the block. That stays true with the 7 takes and up to 4 Organ lanes (58 %). Everything in the M3 milestone fits without a cap. Two engines have no voice pool of their own: the Organ, with 8 voices on each of 7 lanes, and the WTS lanes, where any held pitch on 6 lanes is a voice. These two go past the line:
+- Organ on all 7 lanes: 95 %.
+- 6 WTS lanes of 8 voices: 89 %.
+- Everything at once: 138 %, which would drop audio.
+
+Bass (8 voices), FM (6) and Chord (12) are bounded by their own pools.
+
+**The cap is a cross-engine steal that releases cleanly.** [`firmware/voice-budget.h`](../firmware/voice-budget.h) runs once per block after every engine has chosen its voices. `app_render` gains one call, and the WTS lanes now choose their voices after it. It adds about 1.7 KB of RAM: 16-bit ages, flags and Organ tokens.
+- **Cost:** it adds up what is sounding in cost units. A unit is a host cycle a frame. The weights are VB_WTS 16, WTS lane 25 + 20 a voice, Bass 80, FM 50, Chord 12, Organ lane 40 + 24 a voice, take 10, and base 100. These were measured by the bench, and the Cost column above is this sum.
+- **Steal:** while the sum is over `VB_BUDGET` (2,000), it releases the **oldest** held Organ voice or WTS-lane voice.
+- **Release:** a stolen voice goes through its engine's own release, 18 ms for the Organ and the note-off fade for WTS, so it does not click. Its key plays again at its next note-on.
+- **No double steals:** a stolen voice that is still fading is not counted, so one overload never steals twice.
+- **Notes that never sounded:** a voice stolen in the block it starts costs nothing, because the WTS lanes now pick their voices after the budget.
+
+`VB_BUDGET` = 70 % × 8,163 device cycles ÷ 2 (planning) ÷ 1.4. The divisor 1.4 is the worst block's measured excess over the model's cost. With the cap on, the heaviest combinations sit at 61–71 % by the planning estimate.
+
+The test proves the cap on the host:
+- The M3 rig and the 4-lane Organ steal nothing.
+- Every over-budget combination is held under the budget.
+- Organ on 7 lanes fits until 6 WTS lanes of 8 arrive. Then 41 Organ voices, the oldest, are stolen, and all 48 new WTS notes sound.
+- Each stolen voice falls at exactly the Organ's release step (0.00126 a frame), with none cut. All are silent in 23 ms.
+- No stolen voice is stolen again.
+- A one-voice steal, measured against the same scene with no steal, has a largest frame-to-frame step of **0.0018** of full scale. Cutting the same voice gives **0.044**, a 24 times larger step.
+
+**Rhythm kit mixer.** [`tests/kit_budget.c`](../tests/kit_budget.c) runs `rhythm-companion/drum-engine.c` in the Arrhythmia engine's 32-frame blocks at 48 kHz, which allows 20,833 ns a frame. The kit has 16 sounds, with tails up to 2.4 s.
+
+| Kit scenario | Voices | Mean ns/frame | Worst ns/frame | Host % of block |
+| --- | ---: | ---: | ---: | ---: |
+| Idle | 0 | 3.6 | 3.7 | 0.018 |
+| 8 long tails | 8 | 9.8 | 13.2 | 0.063 |
+| 8 long tails, each with a cutoff lock (low-pass on) | 8 | 11.5 | 15.1 | 0.072 |
+| 16 hits on one step, filtered (8 sound, 8 replace the oldest) | 8 → 4 | 8.8 | 15.1 | 0.072 |
+
+The mixer is bounded at 8 voices by `KIT_VOICES` and needs no cap. It runs on the Rhythm's DSP56300, a different processor with a different instruction set. Host cycles say nothing about its cost there, so **no device estimate is given**. The figure that matters is the engine-span allowance: 65,626 cycles per 32-frame block, or 2,051 cycles a frame ([RHYTHM_FIRMWARE_DECISION.md](RHYTHM_FIRMWARE_DECISION.md)). That is for the bench.
+
+### Bench: audio budget on the device (owner)
+
+These are physical checks. Nothing here installs anything. Read `cpu` (`plat_cpu_pct`, % of the render budget) and `xruns` from the phone's second-screen STATUS ([SECOND_SCREEN.md](SECOND_SCREEN.md)). Note `xruns` before each step.
+
+1. **Idle.** Transport stopped, nothing held. Record `cpu`. Expect a few %.
+2. **M3 rig.** Play these together:
+   - WTS: hold 8 keys, chorus on.
+   - Bass on Poly 4: hold 4 notes, with Drive, Resonance and Env Mod up.
+   - FM: 6 notes, with depth and feedback up.
+   - Chord: three held roots on Maj7.
+   - Organ: 8 notes on Full with the fast rotor.
+
+   Hold them for 30 s. Record peak `cpu`, and whether `xruns` changed. Expect **at most 70 %** and no new xruns. This table plans for about 33 %.
+3. **The same with the screen redrawing.** Run the Rhythm's clock. Hold **LFO** for half a second to open the Visualizer, which follows the clock, and repeat step 2. Then, still holding, change pages between FM, Engines and Organ: each change is a full repaint, and these are the costliest pages. Expect `cpu` within a few points of step 2, and no new xruns.
+4. **Organ on every lane.** Put Organ on all six tracks plus the standalone lane. Hold 8 notes on each from the bridge, and listen. Expect no dropouts. Expect the oldest notes to fade out (budget steals) rather than click. Record peak `cpu`.
+5. **Rhythm kit.** Hit eight long tails (cymbals, rides, open hats) with step 2 running. Then hit a ninth. Read the Rhythm's DSP meter as well as the FM-1's `cpu`. Expect no click where the oldest tail is replaced.
+
+Report the four `cpu` figures. If step 2 or 3 reads above 70 %, or step 4 drops audio, lower `VB_BUDGET` in `firmware/voice-budget.h` in proportion: new = 2,000 × 70 ÷ the measured %. If the bench reads far below the plan, the budget can rise the same way.
+
 ## Not decided
 
 - How much pool to give back, and to what: more WTS voices, longer recording, or a 16-sound kit's state on the FM-1 (Product 3).

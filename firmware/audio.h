@@ -27,6 +27,7 @@ static float cb_inc[75];
 #include "chord.h"
 #include "fm.h"
 #include "organ-host.h"
+#include "voice-budget.h"
 static float cb_delay[512];
 static unsigned cb_delay_i;
 
@@ -94,9 +95,10 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12) {
         if(!velocity && level[pitch]<.0001f)continue;
         active[voices]=pitch;target[voices++]=velocity/127.0f;
     }
-    wts_block();
     bass_block(n);
     chord_block(n);organ_block(n);fm_block(n);
+    vb_block(voices);   /* M3: past the block budget the oldest Organ or WTS-lane voice gives way */
+    wts_block();        /* after the budget, so a WTS voice stolen as it starts costs nothing */
     for (uint32_t i=0;i<n;i++) {
         float mono=bass_sample()+chord_sample()+fm_sample()+track_sample(),extra_l=0,extra_r=0;
         organ_mix(&extra_l,&extra_r);
