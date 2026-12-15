@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+#ifndef CB_RHYTHM_PACKS_CONTROLLER_H
+#define CB_RHYTHM_PACKS_CONTROLLER_H
 /* Native controller for the read-only bridge 113 v1. The application owns
  * the USB-session identity, view entry/exit, redraw revision, and controls.
  * At most four labels are resident; the entire physical map is a bitset. */
@@ -103,3 +105,5 @@ static void rhythm_packs_draw(const struct rhythm_packs_controller *p){
     else if(p->ready&&p->total&&!p->count)view.notice="REFRESH PACK LIST";
     rhythm_packs_panel_draw(&view);
 }
+
+#endif

@@ -278,6 +278,7 @@ static void cb_park_primary_wts(void){
     }
     wts_next_pitch[0]=0;
 }
+static int cb_live_packs_reply(const uint8_t *p,uint32_t n);
 int app_sysex(const uint8_t *p,uint32_t n){
     /* The device SDK assembles computer USB SysEx before it calls the app. */
     if(n==4 && p[0]==125 && p[1]==70 && p[2]==83 && p[3]==2){phone_subscribe_usb();return 1;}
@@ -291,6 +292,7 @@ int app_sysex(const uint8_t *p,uint32_t n){
         if(before!=track_two_bass_armed || (track_two_bass_armed && n>4 && p[4]==1))cb_dirty=1;
         return result;
     }
+    if(p[3]==113)return cb_live_packs_reply(p,n);
     if(p[3]==107){mixer_message(p,n);return 1;}
     if(p[3]==110){
         if(n==7 && p[4]>=2 && p[4]<8 && p[5]>=1 && p[5]<=8 && p[6]<=3 &&
@@ -987,11 +989,14 @@ static void cb_panel_synth_keys(uint32_t keys){
         if(kind==6)cb_dirty=1;
     }
 }
+static int cb_live_packs_input(uint32_t buttons,uint32_t push,int sel);
 static void cb_input(void){
     static uint32_t previous;
     uint32_t buttons=plat_buttons(),push=buttons & ~previous; previous=buttons;
     int sel=plat_enc(EN_SELECT), k2=plat_enc(EN_K2),k1=plat_enc(EN_K1);
     t2_pick_tick();
+    const int packs_input=cb_live_packs_input(buttons,push,sel);
+    if(packs_input){sel=k1=k2=0;push=0;}
     const unsigned was_track_two_panel=cb_track_two_bass_panel();
     unsigned overlay=mixer_open;
     mixer_glo_input(buttons,push);
@@ -1027,6 +1032,7 @@ static void cb_input(void){
         }
     }
     static unsigned transport_used,transport_scope,rec_blocked;
+    if(packs_input){transport_scope=transport_used=0;cb_poll_inputs();return;}
     if((cb_track_two_bass_panel() || t2_pick_phase) && (buttons&(1u<<B_REC)))rec_blocked=1;
     unsigned rec=cb_track_two_bass_panel()||rec_blocked?0:1u<<B_REC;
     if(!(buttons&(1u<<B_REC)))rec_blocked=0;
@@ -1917,6 +1923,56 @@ static int cb_arp_input(unsigned push,int select){
     cb_arp_adjust(&arp_overlay,focus,select);
     return 1;
 }
+/* The Packs overlay is separate from EDIT's sample-folder browser and
+ * does not publish a new logical page ID to the companion displays. */
+#include "rhythm-packs-panel.h"
+#include "rhythm-packs-controller.h"
+static struct rhythm_packs_controller live_packs;
+static unsigned live_packs_overlay;
+static uint32_t live_packs_poll_at;
+static int cb_live_packs_input(uint32_t buttons,uint32_t push,int sel){
+    const uint32_t chord=(1u<<B_HOME)|(1u<<B_EDIT);
+    if(!live_packs_overlay){
+        if((buttons&chord)!=chord || !(push&(1u<<B_EDIT)) ||
+           mixer_open || vz_is_open() || t2_pick_phase || cb_track_fx || cb_arp_is_open())return 0;
+        live_packs_overlay=1;
+        live_packs_poll_at=plat_ms();
+        rhythm_packs_open(&live_packs,plat_usb_session(),live_packs_poll_at);
+        app_redraw();
+    }else if(push&((1u<<B_HOME)|(1u<<B_SEQ))){
+        live_packs_overlay=0;rhythm_packs_close(&live_packs);app_redraw();
+    }else if(push&(1u<<B_SEL)){
+        if(rhythm_packs_refresh(&live_packs,plat_ms()))app_redraw();
+    }else if(sel){
+        if(rhythm_packs_turn(&live_packs,sel,plat_ms()))app_redraw();
+    }
+    return 1;
+}
+static int cb_live_packs_reply(const uint8_t *p,uint32_t n){
+    if(live_packs_overlay && rhythm_packs_reply(&live_packs,p,n,plat_usb_session()))cb_dirty=1;
+    return 1;
+}
+static int cb_live_packs_frame(void){
+    if(!live_packs_overlay)return 0;
+    const uint32_t when=plat_ms(),session=plat_usb_session();
+    rhythm_packs_tick(&live_packs,session,when);
+    if(session && !live_packs.open){
+        rhythm_packs_open(&live_packs,session,when);live_packs_poll_at=when;
+    }else if(live_packs.open && !live_packs.pending && (uint32_t)(when-live_packs_poll_at)>=1800u){
+        live_packs_poll_at=when;rhythm_packs_status(&live_packs,when);
+    }
+    static uint32_t last_rev;
+    if(panel_last_layout!=0x4005 || last_rev!=live_packs.revision){
+        panel_last_layout=0x4005;last_rev=live_packs.revision;
+        if(live_packs.open)rhythm_packs_draw(&live_packs);
+        else{
+            struct rhythm_packs_panel disconnected={.active=-1,.highlighted=-1,.notice="CONNECT THE BRIDGE"};
+            rhythm_packs_panel_draw(&disconnected);
+        }
+        panel_keys(PK("SEL","Browse / refresh",P_SKY),PK("RHYTHM","Pad + Play",P_MINT),PN);
+    }
+    return 1;
+}
 /* The cue band covers the key hints (y 206) while a cue is pending or just landed. It repaints
    after anything else paints that row, and on clearing hands the row back to the page. */
 static void cb_band_frame(void){
@@ -2009,6 +2065,7 @@ void app_frame(void){
     if(cb_readout_until && (int32_t)(plat_ms()-cb_readout_until)>=0){cb_readout_until=0;cb_readout_rev++;cb_kit_dirty=1;}
     meter_enabled=mixer_open==CB_OVERLAY_MIXER;
     mixer_trims_step();
+    if(cb_live_packs_frame()){phone_step();return;}
     if(mixer_open){
         unsigned meter_full=panel_last_layout!=0x4000;
         if(mixer_dirty){
@@ -2097,6 +2154,10 @@ void app_frame(void){
 }
 #ifdef PLAT_HOST
 int app_expect(const char *what,int *got){
+    if(!strcmp(what,"packs_overlay")){*got=live_packs_overlay;return 1;}
+    if(!strcmp(what,"packs_active")){*got=live_packs.open?live_packs.active:-1;return 1;}
+    if(!strcmp(what,"packs_count")){*got=live_packs.total;return 1;}
+    if(!strcmp(what,"packs_highlight")){*got=live_packs.count?live_packs.ids[live_packs.cursor]:-1;return 1;}
     if(!strcmp(what,"direct_connected"))*got=direct.connected;
     else if(!strcmp(what,"direct_job"))*got=direct.job;
     else if(!strcmp(what,"direct_slot"))*got=cb_drum_slot;
