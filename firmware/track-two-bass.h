@@ -2,6 +2,9 @@
  * Internal app SysEx 111: 0 queries version/slot/kind without arming;
  * 1 + slot/kind + ten patch bytes arms the sequenced lane;
  * 2 + slot/kind + note/velocity sets an edge; 3 + slot/kind clears it.
+ * 4 + slot/kind + four 7-bit request bytes reads the native owner without
+ * changing it. Reply: 4, version 2, slot/kind, echoed request, armed bit.
+ * The old version-1 probe remains unchanged for existing callers.
  * Outside the explicit arm, legacy WTS and old Bass patch 72 are unchanged.
  * The primary FM-1 keyboard follows this lane only while it is armed.
  */
@@ -41,7 +44,12 @@ static int track_two_bass_message(const uint8_t *p,unsigned n){
         return 1;
     }
     if(n<7||p[5]!=TRACK_TWO_BASS_WIRE||p[6]!=TRACK_TWO_BASS_KIND)return 1;
-    if(p[4]==1 && n==7+BASS_FIELDS){
+    if(p[4]==4 && n==11 && !((p[7]|p[8]|p[9]|p[10])&128u)){
+        const uint8_t answer[]={240,125,67,66,TRACK_TWO_BASS_COMMAND,
+            4,2,TRACK_TWO_BASS_WIRE,TRACK_TWO_BASS_KIND,
+            p[7],p[8],p[9],p[10],track_two_bass_armed,247};
+        plat_sysex_send(answer,sizeof answer);
+    }else if(p[4]==1 && n==7+BASS_FIELDS){
         if(bass_load(BASS_TRACK_TWO_SLOT,p+7,BASS_FIELDS) && !track_two_bass_armed){
             track_two_blocked_keys|=cb_held;
             cb_park_primary_wts();
