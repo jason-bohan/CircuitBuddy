@@ -26,6 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
+| Play an original bright pad over Buddy Backbeat | 🚧 Codex (2026-12-15 13:12), `codex/buddy-play-pad`. Original Pressure Bloom WAV and generator, web/pressure-bloom.js, web/lab.js, web/index.html, web/afterglow.js and HTML, tests/test_afterglow_player.py and tests/test_pressure_bloom.py. Emulator rehearsal. |
 | Verify Buddy Play pack rebuild in the Windows-to-WSL suite | ✅ Codex (2026-12-15). The WSL test copy includes the root license. The full suite rebuilds and checks the downloadable pack. |
 | Edit and save Buddy Backbeat's one-bar Fill on the Rhythm grid | ✅ Codex (2026-12-15). The Pad editor selects Verse or Fill. A [cold browser reload](tests/test_lab_fill_cue.py) verifies a silenced Fill downbeat and an added step-3 kick on the cued bar, with the original kick pattern and Organ part intact. |
 | Original Afterglow sample pack and listening demo | ✅ Codex / ios_timing (2026-12-15). [Afterglow pack and Buddy Play module](web/afterglow-sounds/Buddy-Afterglow-Rhythm.zip) includes the eight original WAVs and two 96 BPM projects. SDK project decode and deterministic rebuild verified. [Listening demo](web/afterglow-sounds/Buddy-Afterglow-demo.wav). |
