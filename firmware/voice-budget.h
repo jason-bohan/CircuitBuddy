@@ -73,27 +73,28 @@ static void vb_block(unsigned primary){
         if(lane)cost+=VB_WTS_LANE;
     }
     vb_cost_now=cost;
+    /* Oldest first: find the longest-held gate, then take every voice that opened in that block
+     * (in scan order) until the sum fits, so a burst costs a few scans, not one per steal. */
     while(vb_enabled && cost-fading>vb_budget){
-        unsigned oldest=0,lane=0,index=0,organ=0,found=0;
+        unsigned oldest=0,found=0;
         for(unsigned s=0;s<ORGAN_LANES;s++)for(unsigned v=0;v<ORGAN_VOICES;v++){
             unsigned held=(uint16_t)(vb_tick-vb_organ_age[s][v]);
-            if((vb_organ_flags[s][v]&(VB_GATE|VB_STOLEN))==VB_GATE && (!found || held>oldest)){
-                oldest=held;lane=s;index=v;organ=1;found=1;
-            }
+            if((vb_organ_flags[s][v]&(VB_GATE|VB_STOLEN))==VB_GATE && (!found || held>oldest)){oldest=held;found=1;}
         }
         for(unsigned l=0;l<6;l++)for(unsigned p=0;p<75;p++){
             unsigned held=(uint16_t)(vb_tick-vb_wts_age[l][p]);
-            if((vb_wts_flags[l][p]&(VB_GATE|VB_STOLEN))==VB_GATE && (!found || held>oldest)){
-                oldest=held;lane=l;index=p;organ=0;found=1;
-            }
+            if((vb_wts_flags[l][p]&(VB_GATE|VB_STOLEN))==VB_GATE && (!found || held>oldest)){oldest=held;found=1;}
         }
         if(!found)break;   /* only bounded engines are left: they fit by construction */
-        if(organ){
-            organ_lanes[lane].voices[index].held=0;vb_organ_flags[lane][index]=VB_STOLEN;fading+=VB_ORGAN;
-        }else{
-            track_wts[lane].voices[index].velocity=0;wts_live[lane+1][index]=0;
-            vb_wts_flags[lane][index]=VB_STOLEN;fading+=VB_WTS_VOICE;
-        }
-        vb_steals++;
+        const uint16_t age=(uint16_t)(vb_tick-oldest);
+        for(unsigned s=0;s<ORGAN_LANES && cost-fading>vb_budget;s++)for(unsigned v=0;v<ORGAN_VOICES && cost-fading>vb_budget;v++)
+            if((vb_organ_flags[s][v]&(VB_GATE|VB_STOLEN))==VB_GATE && vb_organ_age[s][v]==age){
+                organ_lanes[s].voices[v].held=0;vb_organ_flags[s][v]=VB_STOLEN;fading+=VB_ORGAN;vb_steals++;
+            }
+        for(unsigned l=0;l<6 && cost-fading>vb_budget;l++)for(unsigned p=0;p<75 && cost-fading>vb_budget;p++)
+            if((vb_wts_flags[l][p]&(VB_GATE|VB_STOLEN))==VB_GATE && vb_wts_age[l][p]==age){
+                track_wts[l].voices[p].velocity=0;wts_live[l+1][p]=0;
+                vb_wts_flags[l][p]=VB_STOLEN;fading+=VB_WTS_VOICE;vb_steals++;
+            }
     }
 }
