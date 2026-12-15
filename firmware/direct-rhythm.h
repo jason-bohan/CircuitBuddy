@@ -276,7 +276,13 @@ static int direct_event(uint32_t pkt){
         for(unsigned i=0;i<8;i++)if(direct.channels[i]==(status&15)){
             direct.live_slot[i]=v;direct.live_mask|=1u<<i;
             if(direct.have_map){
-                if(direct.job!=DR_IDLE && direct.slot[i]!=v)direct_fail("Sample changed - tap again");
+                if(i==direct.row && direct.slot[i]!=v &&
+                   (direct.job==DR_NAMES || direct.job==DR_WAVE)){
+                    /* Drain the old slot's reply, then read the latest requested row. */
+                    if(!direct.wanted)direct.wanted=i+1;
+                    direct_end();
+                    direct.quiet=plat_ms()+250;
+                }
                 direct.slot[i]=v;
             }
         }

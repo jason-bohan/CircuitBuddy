@@ -125,3 +125,24 @@ class DirectRhythm(unittest.TestCase):
                            "usbh midi CF 09 00", "wait 20"] + tap + settings() + directory +
                            frame(PREFIX + [4]) + ["expect direct_job 3", "wait 4200", "expect direct_job 0"])
         self.assertIn(PREFIX + [1] + nib(0) + [3, 1, 9, 2, 247], sent)
+
+    def test_live_sample_changes_follow_the_selected_row(self):
+        tap = ["usbh midi AF 77 01", "wait 50"]
+        wave = kick_wave()
+        # Changing row 2 while row 1 is loading must leave the kick read open.
+        first = (HOST + tap + settings() + listing(3, 4, "04_Backbeat.ncs") +
+                 file_read(3, 4, native_project()) + listing(5, 37, "Kick.wav") +
+                 ["usbh midi B1 08 28", "wait 40", "expect direct_job 5"] +
+                 file_read(5, 37, wave) + ["expect direct_slot 37"])
+        # A new assignment on the selected row supersedes its in-flight file.
+        restart = (tap + settings() + listing(5, 37, "Kick.wav") +
+                   ["usbh midi B0 08 26", "wait 40", "expect direct_job 0"] +
+                   file_read(5, 37, wave) + ["expect direct_slot 37", "wait 300", "expect direct_job 1"] +
+                   settings() + listing(5, 38, "NewKick.wav") +
+                   file_read(5, 38, wave) + ["expect direct_slot 38"])
+        # A newer row tap wins even when the old row gets reassigned too.
+        latest = (tap + settings() + listing(5, 38, "NewKick.wav") +
+                  ["usbh midi AF 77 02", "usbh midi B0 08 29", "wait 320", "expect direct_job 1"] +
+                  settings() + listing(5, 40, "Snare.wav") +
+                  file_read(5, 40, wave) + ["expect direct_slot 40"])
+        self.replay(first + restart + latest)
