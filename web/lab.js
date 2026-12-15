@@ -88,7 +88,7 @@ const padPerformance=()=>padSelected()&&["step","engines"].includes(editPage)&&!
 function changePad(i,value){
  const patch=bloom.patch;
  padFocus=i;patch[i]=i>=13?(value>0?100:0):clamp(Math.round(value),0,100);
- const laneName=i===4?"cutoff":i===7?"bloom":null;
+ const laneName=Object.keys(motionKnobs).find(name=>motionKnobs[name]===i);
  if(laneName && clock!==null){
    if(padArmed){
      const lane=padMotion[laneName]??={0:panelPatch()[i]};

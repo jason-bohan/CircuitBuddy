@@ -26,7 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
-| Overdub Rhythm knob 6 on the Pressure Bloom sweep | 🚧 Codex (2026-12-15 16:20), codex/buddy-play-resonance. web/lab.js, web/pressure-bloom.js, tools/song_simulator.py, tests/test_pressure_bloom.py. Resonance automation, card recall and audio/LED rehearsal. |
+| Overdub Rhythm knob 6 on the Pressure Bloom sweep | ✅ Codex (2026-12-15). Recorded Resonance over saved Cutoff and Bloom. Rehearsal checks all three audio parameters and LED shapes on both displays across two loops after card reload. |
 | Give Buddy Play macros distinct LED contours | ✅ Codex (2026-12-15). Eight macro profiles follow the live patch and saved automation on both emulator screens. All eleven knob faces have a matching control symbol. Six Pressure Bloom tests pass. |
 | Record Cutoff and Bloom with the Pressure Bloom phrase | ✅ Codex (2026-12-15). Cutoff and Bloom overdubs follow the chord grid. The simulator reload test checks filter and shelf values, both LED displays and audible chords at matching steps over two loops. |
 | Buddy Play instrument panel, macros and performance effects | ✅ Codex (2026-12-15). Pressure Bloom has 11 dials, Pitch and Mod, four FX pads, a shared Output fader and knob-linked LED fields in the emulator. FM-1 and Rhythm controls share the patch. Browser, audio render and simulated-card recall checks in tests/test_pressure_bloom.py. |

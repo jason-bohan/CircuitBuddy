@@ -22,7 +22,7 @@ export function validBloomRegions(regions){
 }
 
 // Sparse per-sixteenth lanes share the recorded chord phrase's length.
-export const motionKnobs={cutoff:4,bloom:7};
+export const motionKnobs={cutoff:4,resonance:5,bloom:7};
 export function validPadMotion(m,length){
   return m && typeof m==="object" && !Array.isArray(m) && Object.entries(m).every(([name,lane])=>
     Object.hasOwn(motionKnobs,name) && lane && typeof lane==="object" && !Array.isArray(lane) &&
@@ -59,7 +59,10 @@ export function bloomPlayer() {
     else points.splice(index,Number(points[index].at===at),{at,value});
     motion.set(i,points);
     if(i===7)bus?.setBloom(value,at);
-    if(i===4 && bus)for(const voice of held.values())bus.edit(voice,patchAt(at),4,at);
+    if((i===motionKnobs.cutoff || i===motionKnobs.resonance) && bus){
+      const settings=patchAt(at);
+      for(const voice of held.values())bus.edit(voice,settings,i,at);
+    }
   }
   function load(context) {
     ready??=Promise.all(bloomTakes.map(async (take,i)=>{
@@ -107,7 +110,9 @@ export function bloomPlayer() {
     apply(source,index);
     const voice={source,gain,index,filter};
     fx.attack(voice,patchAt(at),velocity,at);
-    for(const point of motion.get(4)??[])if(point.at>at)fx.edit(voice,patchAt(point.at),4,point.at);
+    for(const knob of [motionKnobs.cutoff,motionKnobs.resonance]){
+      for(const point of motion.get(knob)??[])if(point.at>at)fx.edit(voice,patchAt(point.at),knob,point.at);
+    }
     source.connect(filter).connect(gain).connect(fx.input);
     source.onended=()=>{if(held.get(id)?.source===source)held.delete(id);fx.detach(source);source.disconnect();filter.disconnect();gain.disconnect();};
     held.set(id,voice);

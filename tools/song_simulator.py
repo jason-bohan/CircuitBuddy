@@ -99,7 +99,7 @@ def valid_pad_motion(motion, length):
         return False
     steps = {str(i) for i in range(length)}
     return (isinstance(motion, dict) and all(
-        name in ("cutoff", "bloom") and isinstance(lane, dict)
+        name in ("cutoff", "resonance", "bloom") and isinstance(lane, dict)
         and all(step in steps and integer(value, 0, 100) for step, value in lane.items())
         for name, lane in motion.items()))
 

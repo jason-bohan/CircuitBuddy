@@ -56,34 +56,40 @@ def record_two_chords(page, url):
     expect(page.locator("#status")).to_contain_text("Saved Buddy Backbeat")
 
 
-def perform_motion_pass(page, url):
-    """Turn the Rhythm Cutoff and Buddy Play Bloom controls in the existing loop."""
+def perform_motion_pass(page, url, resonance=False):
+    """Overdub using only the named controls, without touching the saved chords."""
     from playwright.sync_api import expect
+    if resonance:
+        names=["Rhythm Resonance"]
+        turns=[[0,12],[2,32],[3,48],[4,67],[5,75],[8,44],[10,26],[12,18],[14,10]]
+    else:
+        names=["Rhythm Cutoff","Buddy Play Bloom"]
+        turns=[[0,21,8],[1,33,8],[2,47,8],[3,62,8],[4,78,8],[5,88,8],
+               [8,86,14],[9,72,32],[10,56,52],[11,40,74],[12,26,92],[13,21,76],[14,21,48],[15,21,24]]
     page.route("**/audio.js", observe_drums)
     page.goto(url+"/?pattern=buddy-backbeat&card=sim&keys=pressure-bloom&panel=buddy-play")
     expect(page.locator("#status")).to_contain_text("revision", timeout=15000)
-    page.locator("#padRec").click()
     page.locator("#backbeatKeysPlay").click()
     page.wait_for_function("window.hits?.length")
-    page.evaluate("""async()=>{
+    page.locator("#recordOrgan").click()  # Record on the emulated Rhythm
+    expect(page.locator("#padRecState")).to_contain_text("Recording")
+    page.evaluate("""async({names,turns})=>{
       const beat=15/Number(document.querySelector('#tempo').value),bar=beat*16;
       const start=hits[0].at+bar*Math.ceil((audioTime()+.15-hits[0].at)/bar);
-      const ctl=name=>document.querySelector('input[aria-label="'+name+'"]');
-      const cutoff=ctl('Rhythm Cutoff'),bloom=ctl('Buddy Play Bloom');
-      for(const [step,a,b] of [[0,21,8],[1,33,8],[2,47,8],[3,62,8],[4,78,8],[5,88,8],
-                              [8,86,14],[9,72,32],[10,56,52],[11,40,74],[12,26,92],[13,21,76],[14,21,48],[15,21,24]]){
+      const controls=names.map(name=>document.querySelector('input[aria-label="'+name+'"]'));
+      for(const [step,...values] of turns){
         const at=start+(step+.14)*beat;
         while(audioTime()<at)await new Promise(r=>setTimeout(r,3));
-        for(const [knob,v] of [[cutoff,a],[bloom,b]])if(+knob.value!==v){
-          knob.value=v;knob.dispatchEvent(new Event('input',{bubbles:true}));
-        }
+        controls.forEach((knob,i)=>{
+          if(+knob.value===values[i])return;
+          knob.value=values[i];knob.dispatchEvent(new Event('input',{bubbles:true}));
+        });
       }
-      document.querySelector('#padRec').click();
+      document.querySelector('#recordOrgan').click();
       document.querySelector('#backbeatKeysPlay').click();
-    }""")
+    }""",dict(names=names,turns=turns))
     page.locator("#panelSave").click()
     expect(page.locator("#status")).to_contain_text("Saved Buddy Backbeat")
-
 
 
 class PressureBloomCardTest(unittest.TestCase):
@@ -98,7 +104,7 @@ class PressureBloomCardTest(unittest.TestCase):
                 with self.assertRaises(HTTPError) as error:
                     call(url,dict(revision=1,pattern=dict(song,padPatch=invalid)))
                 self.assertEqual(error.exception.code,400)
-            for invalid in ({"bloom":{"16":50}}, {"cutoff":{"1":101}}, {"other":{"0":42}}, {"bloom":None}):
+            for invalid in ({"bloom":{"16":50}}, {"cutoff":{"1":101}}, {"resonance":{"16":29}}, {"resonance":{"2":101}}, {"other":{"0":42}}, {"bloom":None}):
                 with self.assertRaises(HTTPError) as error:
                     call(url,dict(revision=1,pattern=dict(song,padMotion=invalid)))
                 self.assertEqual(error.exception.code,400)
@@ -130,7 +136,12 @@ class PressureBloomTest(unittest.TestCase):
                                     channel=os.getenv("CB_BROWSER_CHANNEL") or None,args=["--mute-audio"]) as browser:
                 p=browser.new_page()
                 perform_motion_pass(p,url)
+                first=call(url)["pattern"]["padMotion"]
+                perform_motion_pass(p,url,resonance=True)
                 saved=call(url)["pattern"]
+                self.assertEqual({k:saved["padMotion"][k] for k in first},first)
+                self.assertEqual(saved["padMotion"]["resonance"]["4"],67)
+                self.assertEqual(saved["padMotion"]["resonance"]["12"],18)
                 for lane,wanted in (("pressureBloom",chords),("organLoop",song["organLoop"]),("steps",song["steps"])):
                     self.assertEqual(saved[lane],wanted)
                 self.assertEqual(saved["padMotion"]["cutoff"]["4"],78)
@@ -142,7 +153,7 @@ class PressureBloomTest(unittest.TestCase):
                   const {PadEffects}=await import('/buddy-play-voice.js');
                   const attack=PadEffects.prototype.attack;
                   PadEffects.prototype.attack=function(v,...args){
-                    window.padFilter=v.filter.frequency;window.padShelf=this.bright.gain;
+                    window.padQ=v.filter.Q;window.padFilter=v.filter.frequency;window.padShelf=this.bright.gain;
                     const meter=v.filter.context.createAnalyser();v.filter.connect(meter);window.padMeter=meter;
                     return attack.call(this,v,...args);
                   };
@@ -157,14 +168,18 @@ class PressureBloomTest(unittest.TestCase):
                   for(const step of [4,12,20,28]){
                     while(audioTime()<start+(step+.74)*beat)await new Promise(r=>setTimeout(r,4));
                     const pcm=new Float32Array(padMeter.fftSize);padMeter.getFloatTimeDomainData(pcm);
-                    frames.push([+led(4).getAttribute('width'),+lcd(7).getAttribute('height'),padFilter.value,padShelf.value,Math.max(...pcm)]);
+                    const widths=[4,5,7].map(i=>+led(i).getAttribute('width'));
+                    const heights=[4,5,7].map(i=>+lcd(i).getAttribute('height'));
+                    frames.push([widths,heights,padFilter.value,padQ.value,padShelf.value,Math.max(...pcm)]);
                   }
                   return frames;
                 }""")
                 p.locator("#backbeatKeysPlay").click()
-                for (width,height,hz,shelf,peak),(cut,bloom) in zip(frames,[(78,8),(26,92)]*2):
-                    self.assertAlmostEqual(width,74+2.05*cut,places=3)
-                    self.assertAlmostEqual(height,78*(.24+.76*bloom/100),places=3)
+                for (widths,heights,hz,q,shelf,peak),(cut,res,bloom) in zip(frames,[(78,67,8),(26,18,92)]*2):
+                    for width,height,value in zip(widths,heights,(cut,res,bloom)):
+                        self.assertAlmostEqual(width,74+2.05*value,places=3)
+                        self.assertAlmostEqual(height,78*(.24+.76*value/100),places=3)
+                    self.assertAlmostEqual(q,.707+res*.17,delta=.15)
                     self.assertAlmostEqual(hz,80*240**(cut/100),delta=150)
                     self.assertAlmostEqual(shelf,9*bloom/100,delta=.35)
                     self.assertGreater(peak,.001)
