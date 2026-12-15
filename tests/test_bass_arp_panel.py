@@ -57,6 +57,49 @@ class BassArpPanel(unittest.TestCase):
             self.assertIsNone(ImageChops.difference(wts, cleared).getbbox())
             self.assertIsNone(ImageChops.difference(wts, unplugged).getbbox())
 
+    def test_track_two_picker_requires_fresh_matching_confirmation(self):
+        def picker(op, token, *tail):
+            return sysex(111, op, 1, 4, 11, 12, 13, token, *tail)
+
+        arm = sysex(111, 1, 1, 4, 62, 38, 0, 0, 80, 52, 96, 24, 0, 64)
+        script = [
+            "wait 120", picker(5, 1), "expect track_two_picker 0",
+            sysex(65, 1, 2), picker(5, 1), "wait 40",
+            "expect track_two_picker 1", "shot picker.png", "sysex_out",
+            "spin SELECT 1", "spin K1 9", "expect cb_scan 32",
+            "expect track_two_picked 1", "expect track_two_picker 1",
+            "tap SEL", "expect track_two_picker 2",
+            "expect_sysex F0 7D 43 42 6F 06 01 04 0B 0C 0D 01 01 F7",
+            "tap SEL", "tap SEQ", "expect track_two_picker 2",
+            "spin SELECT -1", "expect track_two_picked 1",
+            picker(7, 2, 1), "expect track_two_picker 2",
+            picker(7, 1, 1), "expect track_two_picker 2", # Not armed yet.
+            arm, picker(7, 1, 0), "expect track_two_picker 2", # Wrong engine.
+            picker(7, 1, 1), "expect track_two_picker 0",
+            picker(5, 1), "expect track_two_picker 0", # Never reuse intent.
+            picker(5, 2), "expect track_two_picked 1", "spin SELECT -1",
+            "tap SEL", "expect track_two_picker 2",
+            "expect_sysex F0 7D 43 42 6F 06 01 04 0B 0C 0D 02 00 F7",
+            picker(7, 2, 2), "expect track_two_picker 3",
+            "tap SEQ", "expect track_two_picker 0",
+            picker(5, 3), "spin SELECT -1", "tap SEL", "wait 5100",
+            "expect track_two_picker 3", picker(7, 3, 0), "expect track_two_picker 3",
+            "tap HOME", picker(5, 4), "expect track_two_picker 1",
+            "spin SELECT -1", "tap SEL", sysex(111, 3, 1, 4),
+            picker(7, 4, 0), "expect track_two_picker 0",
+            picker(5, 5), "expect track_two_picked 0", "spin SELECT 1", "tap SEL",
+            sysex(80, 0, 1, 1), "expect track_two_picker 0",
+            picker(7, 5, 1), "expect track_two_picker 0",
+            picker(5, 6), "expect track_two_picker 1",
+            sysex(65, 7, 4), sysex(65, 1, 2), "expect track_two_picker 0",
+            picker(5, 7), "expect track_two_picker 1", "usb unplug", "wait 40",
+            "expect track_two_picker 0", picker(5, 8), "expect track_two_picker 0",
+            "sysex_out",
+        ]
+        out, _, _ = run(script)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertEqual(out.stdout.count("sysex< F0 7D 43 42 6F 06 01 04"), 5)
+
     def test_assigned_synths_edit_current_lane_and_reject_stale_shortcuts(self):
         script = ["wait 100"]
         for kind, page in [(2, 0), (5, 14), (6, 15), (7, 16)]:

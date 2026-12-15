@@ -210,8 +210,60 @@ static int cb_track_two_bass_panel(void);
 static void cb_arp_remote(unsigned wire_slot,unsigned kind);
 static void cb_arp_restore(unsigned wire_slot,unsigned kind,unsigned mode);
 static unsigned cb_arp_is_open(void);
+static unsigned vz_is_open(void);
 static unsigned cb_arp_led(void);
 static int cb_arp_input(unsigned push,int select);
+/* 111 picker pilot (separate from legacy rack assignment 66):
+ * 5 open, 6 intent, 7 result. All carry slot 1, kind 4, a nonzero
+ * four-byte 7-bit token; intent/result add 0 WTS, 1 Bass (result: 2 unknown).
+ * The bridge allocates a fresh token per opening and owns the actual switch.
+ * This UI never arms an engine or reports success without native agreement. */
+enum { T2_PICK_CLOSED, T2_PICK_READY, T2_PICK_WAIT, T2_PICK_UNKNOWN };
+static uint8_t t2_pick_phase,t2_pick_choice,t2_pick_token[4];
+static uint32_t t2_pick_session,t2_pick_at;
+static int t2_pick_focus(void){
+    return cb_slot_number==1 && cb_slot_kind==2 && wts_focus==0 &&
+        (cb_page==CB_SYNTH || cb_page==CB_ROLL) && cb_sample_mode==CB_VOICE_SYNTH;
+}
+static void t2_pick_close(void){
+    if(t2_pick_phase){t2_pick_phase=T2_PICK_CLOSED;cb_dirty=1;}
+}
+static void t2_pick_tick(void){
+    if(!t2_pick_phase)return;
+    if(t2_pick_session!=plat_usb_session() || !t2_pick_focus())t2_pick_close();
+    else if(t2_pick_phase==T2_PICK_WAIT && plat_ms()-t2_pick_at>=5000u){
+        t2_pick_phase=T2_PICK_UNKNOWN;cb_dirty=1;
+    }
+}
+static void t2_pick_message(const uint8_t *p,unsigned n){
+    t2_pick_tick();
+    if(n<11 || !cb_record_usb || !t2_pick_focus() || p[5]!=1 || p[6]!=4 ||
+       !(p[7]|p[8]|p[9]|p[10]) || ((p[7]|p[8]|p[9]|p[10])&128u))return;
+    if(p[4]==5 && n==11 && t2_pick_phase==T2_PICK_CLOSED && !cb_track_fx &&
+       !mixer_open && !cb_arp_is_open() && !vz_is_open() &&
+       (t2_pick_session!=cb_record_usb || memcmp(t2_pick_token,p+7,4))){
+        t2_pick_session=cb_record_usb;
+        memcpy(t2_pick_token,p+7,4);
+        t2_pick_choice=track_two_bass_armed;
+        t2_pick_phase=T2_PICK_READY;cb_dirty=1;
+    }else if(p[4]==7 && n==12 && t2_pick_phase==T2_PICK_WAIT &&
+             !memcmp(t2_pick_token,p+7,4)){
+        if(p[11]==2){t2_pick_phase=T2_PICK_UNKNOWN;cb_dirty=1;}
+        else if(p[11]==t2_pick_choice && p[11]==track_two_bass_armed)t2_pick_close();
+    }
+}
+static void t2_pick_input(unsigned push,int sel){
+    if(t2_pick_phase==T2_PICK_WAIT)return;
+    if(push&((1u<<B_HOME)|(1u<<B_SEQ))){t2_pick_close();return;}
+    if(t2_pick_phase!=T2_PICK_READY)return;
+    if(sel){t2_pick_choice=sel>0;cb_dirty=1;}
+    if(push&(1u<<B_SEL)){
+        const uint8_t q[]={240,125,67,66,111,6,1,4,
+            t2_pick_token[0],t2_pick_token[1],t2_pick_token[2],t2_pick_token[3],t2_pick_choice,247};
+        t2_pick_phase=plat_sysex_send(q,sizeof q)>=0?T2_PICK_WAIT:T2_PICK_UNKNOWN;
+        t2_pick_at=plat_ms();cb_dirty=1;
+    }
+}
 /* A request token guards selection changes. Each packet also has a monotonic sequence and ACK. */
 static void phone_subscribe_usb(void);
 #include "formant-state.h"
@@ -233,6 +285,7 @@ int app_sysex(const uint8_t *p,uint32_t n){
     if(p[3]==TRACK_TWO_BASS_COMMAND){
         unsigned before=track_two_bass_armed;
         int result=track_two_bass_message(p,n);
+        if(n>=5 && (p[4]==5 || p[4]==7))t2_pick_message(p,n);
         if(before!=track_two_bass_armed && cb_track_two_bass_panel())cb_knob_page=0;
         if(before!=track_two_bass_armed || (track_two_bass_armed && n>4 && p[4]==1))cb_dirty=1;
         return result;
@@ -302,7 +355,7 @@ int app_sysex(const uint8_t *p,uint32_t n){
     if(p[3]==80 && n==7){
         unsigned next=p[4]*128u+p[5];
         if(next!=cb_project_id || p[6]){
-            track_two_bass_clear();
+            track_two_bass_clear();t2_pick_close();
             cb_clear_record_tracks();
             for(unsigned i=0;i<7;i++)synth_arp_reset(&synth_arps[i]);
             cb_track_fx=0;cb_dirty=1;
@@ -383,12 +436,14 @@ int app_sysex(const uint8_t *p,uint32_t n){
         cb_slot_number=p[4];cb_slot_kind=p[5];cb_enter(CB_SLOT);return 1;
     }
     if(p[3]==65 && n==6 && p[4]<2 && p[5]<=8){
+        if(p[4]!=1 || p[5]!=2)t2_pick_close();
         if(cb_slot_number!=p[4] || cb_slot_kind!=p[5]){cb_track_fx=0;cb_dirty=1;cb_live_state=0;}
         wts_focus=0;cb_select_take(TRACK_LOCAL);cb_slot_number=p[4];cb_slot_kind=p[5];
         if(p[4]==1 && p[5]==2 && (cb_page!=CB_SYNTH || cb_sample_mode!=CB_VOICE_SYNTH))cb_enter(CB_SYNTH);
         return 1;
     }
     if(p[3]==65 && n==6 && p[4]>=2 && p[4]<8 && p[5]<=8){
+        t2_pick_close();
         if(cb_slot_number!=p[4] || cb_slot_kind!=p[5])cb_live_state=0;
         if(cb_track_fx && cb_slot_number==p[4] && cb_slot_kind==p[5])return 1;
         if(cb_track_fx){cb_track_fx=0;cb_dirty=1;}
@@ -604,6 +659,7 @@ static int cb_fm_view(enum cb_page page){return page==CB_FM || (page==CB_ROLL &&
    moves between them (right: page 2, left: page 1), as SELECT moves within an editor elsewhere; SEL
    press and the ENV tap keep stepping their fields. Every page starts on 1. docs/FM1_PANEL_CONTROLS.md */
 static void cb_enter(enum cb_page page){
+    if((page!=CB_SYNTH && page!=CB_ROLL) || cb_slot_number!=1 || cb_slot_kind!=2)t2_pick_close();
     if(cb_track_fx && page!=cb_page){cb_track_fx=0;cb_dirty=1;}
     if(cb_page==CB_FORMANT && page!=CB_FORMANT && !formant_remote_close)formant_control(3,1);
     cb_finish_capture();cb_editor_frames=0;cb_stop_preview();cb_resample_keys=page==CB_RESAMPLE;cb_page=page;cb_loading=0;cb_knob_page=0;
@@ -770,7 +826,6 @@ static void cb_edit_organ(unsigned stops,unsigned speed){
  * stale playback even if the FM-1 itself remains connected to USB. */
 static unsigned cb_led_transport;
 static void vz_clock(unsigned status);   /* visualizer-panel.h */
-static unsigned vz_is_open(void);
 static int vz_input(uint32_t buttons,uint32_t push,unsigned overlay);
 static uint32_t cb_led_last_transport;
 static void cb_led_realtime(unsigned status){
@@ -920,6 +975,7 @@ static void cb_input(void){
     static uint32_t previous;
     uint32_t buttons=plat_buttons(),push=buttons & ~previous; previous=buttons;
     int sel=plat_enc(EN_SELECT), k2=plat_enc(EN_K2),k1=plat_enc(EN_K1);
+    t2_pick_tick();
     const unsigned was_track_two_panel=cb_track_two_bass_panel();
     unsigned overlay=mixer_open;
     mixer_glo_input(buttons,push);
@@ -955,7 +1011,7 @@ static void cb_input(void){
         }
     }
     static unsigned transport_used,transport_scope,rec_blocked;
-    if(cb_track_two_bass_panel() && (buttons&(1u<<B_REC)))rec_blocked=1;
+    if((cb_track_two_bass_panel() || t2_pick_phase) && (buttons&(1u<<B_REC)))rec_blocked=1;
     unsigned rec=cb_track_two_bass_panel()||rec_blocked?0:1u<<B_REC;
     if(!(buttons&(1u<<B_REC)))rec_blocked=0;
     unsigned play=1u<<B_PLAY, pair=rec|play;
@@ -983,6 +1039,9 @@ static void cb_input(void){
     if(!(buttons&pair))transport_used=0;
     transport_scope=scope?(buttons&pair):0;
     if(vz_input(buttons,push,overlay||mixer_open)){cb_poll_inputs();return;}
+    if(t2_pick_phase && !mixer_open && !vz_is_open()){
+        t2_pick_input(push,sel);cb_poll_inputs();return;
+    }
     if(cb_arp_input(push,sel) || mixer_open || cb_track_fx_input(push,k1,k2)){cb_poll_inputs();return;}
     static unsigned host_press,host_switched;
     static uint32_t host_since;
@@ -1651,6 +1710,27 @@ static void panel_engines(void){
     }
     panel_keys(PK("SELECT","Turn",0),PK("SEL",rack?"Assign":"Choose",P_SKY),PK("SEQ","Back",0));
 }
+static void panel_track_two_picker(void){
+    panel_header("TRACK 2","ENGINE",P_SKY,"PILOT");
+    panel_title("Choose an engine","");
+    for(unsigned i=0;i<2;i++){
+        unsigned on=t2_pick_choice==i;
+        uint16_t c=on?P_SKY:P_RULE;
+        cv_begin(224,30,RGB(10,14,18));panel_frame(0,0,224,30,c);
+        panel_icon(i?3:1,on?c:P_DIM);
+        cv_text(44,7,&FONT_B,i?"Bass":"Wavetable",on?P_TEXT:P_GRAY);
+        if(t2_pick_phase==T2_PICK_READY && i==track_two_bass_armed)
+            cv_text(165,8,&FONT_T,"ON FM-1",P_MINT);
+        cv_blit(8,62+35*i);
+    }
+    cv_begin(224,30,C_BLACK);
+    if(t2_pick_phase==T2_PICK_WAIT)cv_text(0,5,&FONT_T,"Waiting for the bridge",P_SKY);
+    if(t2_pick_phase==T2_PICK_UNKNOWN)cv_text(0,5,&FONT_T,"Switch not confirmed",P_WARN);
+    cv_blit(8,140);
+    unsigned ready=t2_pick_phase==T2_PICK_READY;
+    panel_keys(ready?PK("SELECT","Turn",0):PN,ready?PK("SEL","Choose",P_SKY):PN,
+               t2_pick_phase==T2_PICK_WAIT?PN:PK("SEQ","Back",0));
+}
 /* Chord: the notes of the chord on a two-octave keyboard; a dark dot marks the root. */
 static void panel_chord(void){
     struct chord_patch p=chord_lane[chord_slot].patch;char slot[20]="LOCAL",title[24];
@@ -1935,6 +2015,14 @@ void app_frame(void){
         cb_dirty=0;cb_scan_dirty=0;cb_roll_dirty=0;cb_kit_dirty=0;
         phone_step();return;
     }
+    if(t2_pick_phase){
+        if(panel_last_layout!=0x4004 || cb_dirty){
+            if(panel_last_layout!=0x4004)lcd_fill(0,0,240,240,C_BLACK);
+            panel_last_layout=0x4004;panel_track_two_picker();panel_paints++;
+        }
+        cb_dirty=0;cb_scan_dirty=0;cb_roll_dirty=0;cb_kit_dirty=0;
+        phone_step();return;
+    }
     if(arp_overlay.open){
         static unsigned last_mode=CB_ARP_MODE_COUNT;
         unsigned mode=cb_arp_value(arp_overlay.target);
@@ -2006,6 +2094,8 @@ int app_expect(const char *what,int *got){
     else if(!strcmp(what,"cb_band"))*got=cb_band[0]?(cb_band_until?2:1):0;
     else if(!strcmp(what,"cb_readout"))*got=cb_readout_until?(int)cb_readout_value:-1;
     else if(!strcmp(what,"cb_scan"))*got=cb_scan;
+    else if(!strcmp(what,"track_two_picker"))*got=t2_pick_phase;
+    else if(!strcmp(what,"track_two_picked"))*got=t2_pick_choice;
     else if(!strcmp(what,"track_two_cutoff"))*got=bass_lane[BASS_TRACK_TWO_SLOT].patch.cutoff;
     else if(!strcmp(what,"track_two_resonance"))*got=bass_lane[BASS_TRACK_TWO_SLOT].patch.resonance;
     else if(!strcmp(what,"track_two_decay"))*got=bass_lane[BASS_TRACK_TWO_SLOT].patch.decay;
