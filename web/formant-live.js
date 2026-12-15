@@ -30,6 +30,10 @@ export function formantLive(sendFM,sendCR,onEdit=()=>{},report=()=>{}){
     else if(held.delete(pitch))note(pitch,0);
   }
   const screen=open=>sendFM([...cb,104,open?0:1,state.preset,state.morph,state.attack,+state.saved,247]);
+  // Decay..Breath for the FM-1's Formant pages: a known-mask, then six values (0 while unknown).
+  // Older firmware ignores this length; it goes out before an open so the page starts complete.
+  const extras=()=>sendFM([...cb,104,4,state.extra.reduce((m,v,i)=>v===null?m:m|1<<i,0),
+    ...state.extra.map(v=>v??0),247]);
   function leave(close=true){
     if(!active)return;
     active=false;
@@ -52,7 +56,8 @@ export function formantLive(sendFM,sendCR,onEdit=()=>{},report=()=>{}){
     else if(cc===22)state.attack=value;
     else {
       state.extra[cc-23]=value;
-      return; // The legacy FM-1 page shows only Morph and Attack.
+      if(active)extras();
+      return;
     }
     if(active)screen(false);
   }
@@ -69,17 +74,21 @@ export function formantLive(sendFM,sendCR,onEdit=()=>{},report=()=>{}){
     const delta=d[2]-64;
     if(!delta)return true;
     if(index<2){adjust(index+1,delta);return true;}
-    const i=index-2,known=state.extra[i];
+    adjustExtra(index-2,delta);
+    return true;
+  }
+  // Decay..Breath (CC 23..28) edit only from an observed value; the first try asks for one.
+  function adjustExtra(i,delta){
+    const known=state.extra[i];
     if(known===null){
       if(!(state.prompted&(1<<i))){
         state.prompted|=1<<i;
         report("Formant: move "+extraNames[i]+" on native Rhythm Track 8 once to pick up its current value.");
       }
-      return true;
+      return;
     }
-    const cc=21+index,value=Math.max(0,Math.min(127,known+delta));
+    const cc=23+i,value=Math.max(0,Math.min(127,known+delta));
     if(value!==known){sendCR([176+state.channel,cc,value]);observe(cc,value);}
-    return true;
   }
   return {
     ownsTrack8:()=>!!state && published,
@@ -95,7 +104,7 @@ export function formantLive(sendFM,sendCR,onEdit=()=>{},report=()=>{}){
       held.clear();addressedKeys=true;
     },
     arpNote(index,pitch,velocity){if(active && index===slot && addressedKeys)liveNote(pitch,velocity);},
-    focus(index){if(!available())return false;slot=index;active=true;screen(true);return true;},
+    focus(index){if(!available())return false;slot=index;active=true;extras();screen(true);return true;},
     rhythm(d){
       if(prefix(d,card)){
         if(pending){published=publishedFormant(d,state.pack);if(published)pending=false;else leave();capability();}
@@ -118,6 +127,7 @@ export function formantLive(sendFM,sendCR,onEdit=()=>{},report=()=>{}){
       if(d.length===8 && prefix(d,[...cb,105]) && d[7]===247){
         if(d[5]===3)leave(false);
         else if(d[5]<3 && d[6]<128)adjust(d[5],d[6]-64);
+        else if(d[5]>=4 && d[5]<=9 && d[6]<128)adjustExtra(d[5]-4,d[6]-64); // FM-1 Formant pages
         return true;
       }
       if(d.length===3 && (d[0]===158 || d[0]===142)){

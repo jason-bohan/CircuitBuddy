@@ -22,6 +22,12 @@ assert.deepEqual(fm.pop(),[...cb,104,1,7,36,64,1,247]);
 live.rhythm([180,8,9]);assert.deepEqual(fm.pop(),[...cb,104,1,9,36,64,0,247]);
 live.rhythm([180,21,126]);live.fm([...cb,105,1,126,247]);assert.deepEqual(cr.pop(),[180,21,127]);
 live.fm([158,60,80]);assert.deepEqual(cr.pop(),[148,60,80]);
+// FM-1 Formant pages: controls 4..9 are CC 23..28, edited only from an observed value.
+const crBefore=cr.length;live.fm([...cb,105,7,66,247]);assert.equal(cr.length,crBefore);
+live.rhythm([180,26,50]);assert.deepEqual(fm.pop(),[...cb,104,4,8,0,0,0,50,0,0,247]);
+live.fm([...cb,105,7,66,247]);assert.deepEqual(cr.pop(),[180,26,52]);
+assert.deepEqual(fm.pop(),[...cb,104,4,8,0,0,0,52,0,0,247]);
+live.fm([...cb,105,10,66,247]);assert.equal(cr.length,crBefore);
 live.rhythm([175,119,9]);assert.deepEqual(cr.pop(),[132,60,0]);assert.deepEqual(fm.pop(),[...cb,104,2,247]);
 assert.equal(live.rhythm([175,96,66]),false);
 for(const invalid of [reply.slice(0,-1),reply.with(151,1),reply.with(11,16),reply.with(61,1)]){

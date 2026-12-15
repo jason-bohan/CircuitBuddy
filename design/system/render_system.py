@@ -668,6 +668,12 @@ def visualizer(beat=1, division=6, bar=1):
     return p.im
 
 
+def capture(key):
+    """A committed FM-1 host-simulator capture, used as is."""
+    with Image.open(OUT / f"{key}.png") as im:
+        return im.convert("RGB")
+
+
 SCREENS = [
     ("01-kit", "Kit", kit),
     ("02-trim", "Sample · Trim", lambda: editor()),
@@ -689,6 +695,11 @@ SCREENS = [
     ("18-chord-page2", "Chord · knob page 2/2", lambda: chord(page=2)),
     ("19-cue-band", "Cue band · CUE, then LIVE", lambda: kit(band=("CUE", "Live: Verse / Next: Fill"))),
     ("20-kit-readout", "Kit readout · Start, lilac on a lock", lambda: kit(readout=("START", "10_LO-FI TOM MID", 40))),
+    # Formant's four pages are host-simulator captures (tests/test_formant_pages.py script), kept as they are.
+    ("21-formant-voice", "Formant · Voice 1/4 (simulator)", lambda: capture("21-formant-voice")),
+    ("22-formant-envelope", "Formant · Envelope 2/4 (simulator)", lambda: capture("22-formant-envelope")),
+    ("23-formant-tail-tone", "Formant · Tail/Tone 3/4 (simulator)", lambda: capture("23-formant-tail-tone")),
+    ("24-formant-texture", "Formant · Texture 4/4 (simulator)", lambda: capture("24-formant-texture")),
 ]
 
 if __name__ == "__main__":

@@ -39,6 +39,21 @@ FM and Chord each have four patch fields and two knobs. Before this, FM Feedback
 
 **Owner bench.** On FM: turn SELECT right, turn K1 and listen for clean → buzzy, then K2 for a plucked → sustained modulator; tap ENV and press SEL and check they still step Decay and Feedback; turn SELECT left and check K1 is Ratio again. On Chord: page 2, K1 through the four strums against the drums, K2 Tone dark → bright. With the bridge open, check the bridge shows each change.
 
+## Formant pages
+
+When a pack runs Formant on native Rhythm Track 8, its FM-1 page has four knob pages, stepped by a SELECT turn as on Bass. Opening the page starts on Voice. The K1 label shows the page number (**1/4** to **4/4**). Flipping the page redraws its bands in place and never erases the LCD.
+
+| Page | K1 / K2 | Stage |
+| --- | --- | --- |
+| 1 Voice | Vowel (CC 21) / Formant Shift (CC 26) | The preset's cast over A–E–I–O–U; Shift is a lilac bar under the vowel ruler |
+| 2 Envelope | Attack (CC 22) / Decay (CC 23) | The note's envelope, with attack and decay lit |
+| 3 Tail/Tone | Sustain (CC 24) / Release (CC 25) | The held tone's level, key-up, and the release tail |
+| 4 Texture | Bandwidth (CC 27) / Breath (CC 28) | Three formant peaks at the current vowel and shift, widened by Bandwidth, over Breath noise |
+
+**SEL press** steps the preset and wraps after the 16th. Before these pages, SELECT turn selected the preset. Knob turns go out as SysEx 105 deltas, as before: control 1 Vowel, 2 Attack, and 4–9 for CC 23–28. The bridge (`web/formant-live.js`) applies them to Track 8 and returns the values: 104,1 for preset, vowel and attack, and 104,4 (a known-mask, then six values) for the rest. Decay through Breath edit only after the bridge has seen a value. Until then the control reads **--**, its stage draws dim, and the bridge asks you to move that macro on the Rhythm once. Tests: `tests/test_formant_pages.py`, `tests/formant-live.mjs`. Captures: `design/system/screens/21-formant-voice.png` to `24-formant-texture.png`.
+
+**Owner bench.** With Formant open on the FM-1, move each of macros 3–8 once on the Rhythm, then turn SELECT through the four pages. On each page, turn K1 and K2 and listen for the matching change: Voice moves the vowel and shifts it, Envelope slows the onset and lengthens the decay, Tail/Tone changes the held level and the ring after release, and Texture widens the vowel and adds breath. Press SEL to step the preset.
+
 ## Undo the last take
 
 **Hold REC alone for 0.6 s** on a synth track's page: the HOME synth page of the primary WTS (track 2) or an assigned WTS track, the Organ, Bass, Chord, FM or Formant page, or a synth roll. The FM-1 sends gesture 6 (`AF 75 06`). The bridge undoes exactly the last Overdub or Replace pass on that track, using the take-undo core in `web/jacquard-take.js`. `web/engine-slots.js` handles the assigned tracks; `web/jacquard-live.js` handles the primary WTS. It restores the notes, chords, gates, length and automation that were there before the pass.

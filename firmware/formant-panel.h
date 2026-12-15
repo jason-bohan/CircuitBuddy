@@ -1,6 +1,14 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* Include after the shared panel helpers. The stage is preset artwork, not
- * an audio trace. The ruler still shows the actual morph value. */
+ * an audio trace. The ruler still shows the actual morph value.
+ *
+ * Four knob pages (cb_knob_page), stepped by a SELECT turn as on Bass:
+ *   1 Voice      K1 Vowel,     K2 Shift     the cast over A-E-I-O-U; Shift under the ruler
+ *   2 Envelope   K1 Attack,    K2 Decay     the note's envelope, attack and decay lit
+ *   3 Tail/Tone  K1 Sustain,   K2 Release   the held tone's level and its tail after key-up
+ *   4 Texture    K1 Bandwidth, K2 Breath    three formant peaks at the vowel, their width, breath noise
+ * The values are the native Track 8 macros the bridge last observed (CC 21-28,
+ * formant-state.h); one it has not seen yet reads "--" and draws dim. */
 static const char *const formant_presets[] = {
     "Choir Ah","Choir Oo","Monk Om","Tenor Ee","Soprano Oh","Vowel Lead","Talk Bass","Yoi Sweep",
     "Whisper","Robot","Throat","Wah Pad","Kids Choir","Ghost","Vowel Pluck","Giant"
@@ -156,7 +164,7 @@ static void formant_character(unsigned preset,unsigned morph){
     formant_icon(icon,x,y,size,morph,hue);
 }
 
-static void formant_stage(unsigned preset,unsigned morph){
+static void formant_stage(unsigned preset,unsigned morph,int shift){
     unsigned art=preset<16 ? (morph+formant_art[preset][0]+1)/2 : morph;
     /* Nine sections from throat to lips, interpolated between five vowel poses. */
     static const unsigned char profile[5][9]={
@@ -193,23 +201,144 @@ static void formant_stage(unsigned preset,unsigned morph){
     cv_rect(18,96,189,1,P_RULE);
     int cursor=18+(188*morph+63)/127;
     cv_rect(cursor-2,93,5,4,P_MINT);
+    if(shift>=0){   /* Formant Shift: a lilac bar from the ruler's middle, down or up the scale */
+        int mid=18+94,at=18+(188*shift+63)/127;
+        cv_rect(at<mid?at:mid,99,(at<mid?mid-at:at-mid)+1,2,P_LILAC);
+        cv_rect(mid,98,1,4,P_GRAY);
+    }
     cv_blit(8,50);
 }
 
-static void panel_formant(unsigned full,unsigned preset,unsigned morph,unsigned attack,unsigned saved){
-    static unsigned old_preset,old_morph,old_attack,old_saved;
-    if((preset>=16 && preset!=127) || morph>127 || attack>127)return;
+/* A macro the bridge has observed, or a neutral 64 (drawn dim) until it has. */
+static unsigned formant_value(unsigned i,unsigned *known){
+    *known=(formant_known>>i)&1;
+    return *known?formant_extra[i]:64;
+}
+
+/* Envelope and Tail/Tone: the note's level over time, baseline at y 84.
+ * lit selects the segments in colour: 0 attack and decay, 1 sustain and release. */
+static void formant_envelope(unsigned lit){
+    unsigned kd,ks,kr,decay=formant_value(FORMANT_DECAY,&kd),
+             sustain=formant_value(FORMANT_SUSTAIN,&ks),release=formant_value(FORMANT_RELEASE,&kr);
+    const int base=84,top=8;
+    int ys=base-(int)(76*sustain/127);
+    uint16_t dim=panel_mix(P_STAGE,P_GRAY,55);
+    uint16_t color[4]={lit?dim:P_MINT,lit?dim:(kd?P_LILAC:P_DIM),!lit?dim:(ks?P_MINT:P_DIM),!lit?dim:(kr?P_LILAC:P_DIM)};
+    if(lit){
+        /* Tail/Tone: a short onset, a long held tone, key-up, then the release tail. */
+        int up=96,len=12+(int)(release*112/127),prev=base;
+        for(int x=4;x<up;x++){
+            int y=x<10?base-(base-top)*(x-4)/6:x<20?ys+(top-ys)*(20-x)*(20-x)/100:ys;
+            uint16_t c=x<20?dim:color[2];
+            cv_rect(x,y,1,base-y,panel_mix(P_STAGE,c,x<20?10:22));
+            cv_line(x-1,prev,x,y,c);prev=y;
+        }
+        for(int y=4;y<base;y+=4)cv_rect(up,y,1,2,P_RULE);
+        cv_text(up+4,2,&FONT_T,"KEY UP",P_GRAY);
+        for(int x=up;x<=up+len;x++){
+            int t=x-up,y=base-(base-ys)*(len-t)*(len-t)/(len*len);
+            unsigned fade=100-70*t/len;
+            if(t%4<2)cv_rect(x,y,1,base-y,panel_mix(P_STAGE,color[3],fade*35/100));
+            cv_line(x-1,prev,x,y,panel_mix(P_STAGE,color[3],fade));prev=y;
+        }
+        cv_text(50-text_w(&FONT_T,"HELD")/2,88,&FONT_T,"HELD",color[2]);
+        cv_text(up+len/2-text_w(&FONT_T,"TAIL")/2,88,&FONT_T,"TAIL",color[3]);
+        return;
+    }
+    int a=4+(int)(formant_attack*48/127),d=4+(int)(decay*48/127),w=40,r=4+(int)(release*60/127);
+    int edge[5]={8,8+a,8+a+d,8+a+d+w,8+a+d+w+r},prev=base;
+    for(int x=edge[0];x<=edge[4];x++){
+        int seg=x<edge[1]?0:x<edge[2]?1:x<edge[3]?2:3,y;
+        if(seg==0)y=base-(base-top)*(x-edge[0])/a;
+        else if(seg==1){int t=edge[2]-x;y=ys+(top-ys)*t*t/(d*d);}
+        else if(seg==2)y=ys;
+        else {int t=x-edge[3];y=base-(base-ys)*(r-t)*(r-t)/(r*r);}
+        cv_rect(x,y,1,base-y,panel_mix(P_STAGE,color[seg],18));
+        cv_line(x-1,prev,x,y,color[seg]);prev=y;
+    }
+    for(int y=4;y<base;y+=4)cv_rect(edge[3],y,1,2,P_RULE);
+    static const char *const names[]={"A","D","S","R"};
+    for(int i=0;i<4;i++)cv_text((edge[i]+edge[i+1])/2-text_w(&FONT_T,names[i])/2,88,&FONT_T,names[i],color[i]);
+}
+
+/* Texture: the three formant peaks of the current vowel on a log-frequency
+ * axis, moved by Shift, widened by Bandwidth, over a floor of breath noise. */
+static void formant_texture(void){
+    static const uint8_t peak[5][3]={{102,132,191},{78,170,193},{28,187,207},{84,112,190},{36,115,185}};
+    static const uint8_t height[3]={62,50,36};
+    unsigned ks,kb,kn,shift=formant_value(FORMANT_SHIFT,&ks),
+             width=formant_value(FORMANT_BANDWIDTH,&kb),breath=formant_value(FORMANT_BREATH,&kn);
+    const int base=80;
+    unsigned shape=formant_morph*4,pose=shape/127,frac=shape%127,next=pose==4?4:pose+1;
+    float sigma=2.5f+width*12.0f/127.0f;
+    int centre[3];
+    for(int f=0;f<3;f++)
+        centre[f]=(peak[pose][f]*(127-(int)frac)+peak[next][f]*(int)frac+63)/127+((int)shift-64)*20/64;
+    cv_rect(4,base,216,1,P_RULE);
+    for(int x=4;x<220;x+=23)cv_rect(x,base,1,3,P_RULE);
+    if(kn)for(int x=4;x<220;x+=2){       /* breath: a deterministic hiss, as tall as the knob */
+        unsigned h=(unsigned)(x*2654435761u)>>27,tall=breath*(4+h)/127;
+        if(tall)cv_rect(x,base-(int)tall,1,(int)tall,panel_mix(P_STAGE,P_GRAY,30+h*2));
+        if(tall>6 && h&1)cv_rect(x,base-(int)tall-3,1,1,P_GRAY);
+    }
+    uint16_t ink=kb?P_LILAC:P_DIM;
+    for(int x=4;x<220;x++){
+        float level=0;
+        for(int f=0;f<3;f++){float u=(x-centre[f])/sigma;level+=height[f]*fm_expf(-.5f*u*u);}
+        int y=base-(int)(level>74?74:level);
+        if(y<base){
+            cv_rect(x,y,1,base-y,panel_mix(P_STAGE,ink,22));
+            cv_rect(x,y,1,1,ink);
+        }
+    }
+    static const char *const names[]={"F1","F2","F3"};
+    for(int f=0;f<3;f++){
+        int x=centre[f]-text_w(&FONT_T,names[f])/2;
+        if(x<4)x=4;
+        if(x>204)x=204;
+        cv_text(x,86,&FONT_T,names[f],ks?P_GRAY:P_DIM);
+    }
+}
+
+static void formant_page_stage(unsigned page){
+    if(!page){formant_stage(formant_preset,formant_morph,(formant_known>>FORMANT_SHIFT)&1?formant_extra[FORMANT_SHIFT]:-1);return;}
+    panel_stage(102);
+    if(page==3)formant_texture();else formant_envelope(page==2);
+    cv_blit(8,50);
+}
+
+static void formant_knob(unsigned column,unsigned control,const char *label){
+    unsigned known=1,value=control==1?formant_morph:control==2?formant_attack:formant_value(control-4,&known);
+    char text[8]="--";
+    if(known)cb_number(value,text);
+    panel_control(column,label,text,known?(int)value:-1,column?P_LILAC:P_MINT);
+}
+
+static void panel_formant(unsigned full){
+    static unsigned old_preset,old_morph,old_attack,old_saved,old_page;
+    static uint8_t old_extra[6],old_known;
+    unsigned preset=formant_preset,morph=formant_morph,page=cb_knob_page<FORMANT_PAGES?cb_knob_page:0;
+    if((preset>=16 && preset!=127) || morph>127 || formant_attack>127)return;
+    unsigned flip=full || page!=old_page;
+    /* Which inputs each page's stage draws from; only a change among them repaints it. */
+    unsigned extra_changed=formant_known!=old_known;
+    for(unsigned i=0;i<6;i++)extra_changed|=formant_extra[i]!=old_extra[i];
+    unsigned stage=flip || extra_changed || (!page && preset!=old_preset) ||
+                   ((page==0 || page==3) && morph!=old_morph) || (page==1 && formant_attack!=old_attack);
     if(full)panel_header("RHYTHM","FORMANT",P_MINT,"TRACK 8");
-    if(full || preset!=old_preset || saved!=old_saved)
-        panel_title(preset==127?"Select preset":formant_presets[preset],saved?"SAVED":"POLY 4");
-    if(full || morph!=old_morph || preset!=old_preset)formant_stage(preset,morph);
-    if(full || morph!=old_morph){
-        char value[8];cb_number(morph,value);
-        panel_control(0,"K1 Vowel",value,morph,P_MINT);
-    }
-    if(full || attack!=old_attack){
-        char value[8];cb_number(attack,value);panel_control(1,"K2 Attack",value,attack,P_LILAC);
-    }
-    if(full)panel_keys(PK("SELECT","Preset",P_GRAY),PN,PN);
-    old_preset=preset;old_morph=morph;old_attack=attack;old_saved=saved;
+    if(full || preset!=old_preset || formant_saved!=old_saved)
+        panel_title(preset==127?"Select preset":formant_presets[preset],formant_saved?"SAVED":"POLY 4");
+    if(stage)formant_page_stage(page);
+    static const char *const k1[FORMANT_PAGES]={"K1 Vowel 1/4","K1 Attack 2/4","K1 Sustain 3/4","K1 Bandwidth 4/4"};
+    static const char *const k2[FORMANT_PAGES]={"K2 Shift","K2 Decay","K2 Release","K2 Breath"};
+    const uint8_t *c=formant_page_controls[page];
+    unsigned v1=c[0]==1?morph:c[0]==2?formant_attack:formant_extra[c[0]-4]|((formant_known>>(c[0]-4))&1)<<7;
+    unsigned o1=c[0]==1?old_morph:c[0]==2?old_attack:old_extra[c[0]-4]|((old_known>>(c[0]-4))&1)<<7;
+    unsigned v2=formant_extra[c[1]-4]|((formant_known>>(c[1]-4))&1)<<7;
+    unsigned o2=old_extra[c[1]-4]|((old_known>>(c[1]-4))&1)<<7;
+    if(flip || v1!=o1)formant_knob(0,c[0],k1[page]);
+    if(flip || v2!=o2)formant_knob(1,c[1],k2[page]);
+    if(full)panel_keys(PK("SEL","Preset",0),PK("TURN","Pages",P_MINT),PK("REC","Phrase",P_REC));
+    old_preset=preset;old_morph=morph;old_attack=formant_attack;old_saved=formant_saved;old_page=page;
+    memcpy(old_extra,formant_extra,sizeof old_extra);old_known=formant_known;
 }
