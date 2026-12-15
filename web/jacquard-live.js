@@ -36,9 +36,9 @@ export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()
   let cacheKey="",context=null,ready=null,serial=0,selection=false,roll=false,closing=false;
   let lastFrame="",lastPaint=0,write=null,stoppedByFM=false,nativeFrame=null,previousNative=null;
   let clockTimer=0,nextClock=0,clockInterval=25,lastClock=0,clockTimeout=0;
-  let parked=null, stoppedBinding=null, rhythmRunning=false, primaryEpoch=0, wtsNeedsStart=false;
+  let parked=null, stopped=null, rhythmRunning=false, primaryEpoch=0, wtsNeedsStart=false;
   const nativePitches=new Set(), splitPitches=new Map();
-  function switchable(){return trackTwoPlayback && !closing && stoppedBinding && stoppedBinding===binding() && !rhythmRunning &&
+  function switchable(){return trackTwoPlayback && !closing && stopped && stopped.binding===binding() && !rhythmRunning &&
     !take.running && !clockTimer && take.state==="idle" && !take.undoQueued && !write;}
   function silencePrimary(){
     take.silence();
@@ -115,7 +115,7 @@ export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()
   function detach(){
     take.cancelUndo();
     if(trackTwoPlayback){
-      primaryEpoch++;stoppedBinding=null;rhythmRunning=wtsNeedsStart=false;
+      primaryEpoch++;stopped=null;rhythmRunning=wtsNeedsStart=false;
       nativePitches.clear();splitPitches.clear();
       if(parked)take.running=false;
     }
@@ -332,8 +332,11 @@ export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()
         if(!clockTimer && delta>=10 && delta<=62.5)clockInterval=clockInterval*.92+delta*.08;}
       if(trackTwoPlayback){
         const code=d[0],previous=rhythmRunning;
-        if(code===250 || code===251){rhythmRunning=true;stoppedBinding=null;}
-        if(code===252){rhythmRunning=false;stoppedBinding=binding();}
+        if(code===250 || code===251){rhythmRunning=true;stopped=null;}
+        if(code===252){
+          rhythmRunning=false;
+          if(!stopped || stopped.binding!==binding())stopped={binding:binding()};
+        }
         if(parked){
           // Do not begin a new lane at an unknown point in a continued song.
           if(code===250 && !previous)parked.started=true;
@@ -441,6 +444,6 @@ export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()
     take.phrase=saved;take.owned=true;take.position=0;take.origin=0;persist();paint(true);await slots?.settled();return row;
   }
   return {receiveFM,receiveCR,transport,archive,restore,inputTrigger,mode,
-    parkTrackTwo,resumeWts,trackTwoRebind,trackTwoSnapshot,splitPrimary,switchable,parked:()=>!!parked,
+    parkTrackTwo,resumeWts,trackTwoRebind,trackTwoSnapshot,splitPrimary,switchable,stoppedInterval:()=>switchable()?stopped:null,parked:()=>!!parked,
     stop(){closing=true;take.cancelUndo();stopClock();if(!parked){take.finish();persist();}take.silence();},invalidate(){detach();parked=null;}};
 }

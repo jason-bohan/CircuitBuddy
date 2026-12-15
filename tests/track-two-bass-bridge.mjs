@@ -56,6 +56,7 @@ const inputCR=fake("Circuit Rhythm"),outputCR=fake(inputCR.name);
 const sent=[],rhythmSent=[];
 const nativeNotes = new Set();
 let nativeArmed = false, autoStatus = false, autoProbe = false, dropArm = false, dropClear = false;
+let nativePatch, autoPatch=true;
 const legacy = (...payload) => [240,125,67,66,...payload,247];
 const forced = legacy(80,3,7,1);
 const same = (a,b) => a.length===b.length && a.every((v,i)=>v===b[i]);
@@ -64,12 +65,16 @@ output.send=m=>{
     if (same(m,forced) || !dropClear && same(m,packet(3,1,4))) {
         nativeArmed=false;
         nativeNotes.clear();
-    } else if (!dropArm && (same(m,packet(1,1,4,...patch)) || same(m,packet(1,1,4,...defaultBass)))) {
+    } else if (!dropArm && m[4]===111 && m[5]===1 && m.length===19) {
         nativeArmed=true;
+        nativePatch=m.slice(8,-1);
     } else if (autoProbe && same(m,packet(0))) {
         queueMicrotask(()=>forward(input,packet(0,1,1,4)));
     } else if(autoStatus && m[4]===111 && m[5]===4){
         const reply=packet(4,2,1,4,...m.slice(8,12),Number(nativeArmed));
+        queueMicrotask(()=>forward(input,reply));
+    } else if (autoPatch && m[4]===111 && m[5]===8){
+        const reply=packet(8,1,1,4,...m.slice(8,12),Number(nativeArmed),...(nativeArmed?nativePatch:[]));
         queueMicrotask(()=>forward(input,reply));
     } else if (m[4]===111 && m[5]===2 && nativeArmed) {
         if (m[9]) nativeNotes.add(m[8]); else nativeNotes.delete(m[8]);
@@ -434,6 +439,7 @@ const answerPatch=()=>{
     assert.deepEqual(q.slice(5,8),[8,1,4]);
     return packet(8,1,1,4,...q.slice(8,12),1,...edited);
 };
+autoPatch=false; nativePatch=edited;
 const requestPatch=playback.readBassPatch();
 await reads();
 const patchAnswer=answerPatch();
@@ -446,7 +452,37 @@ cr(250);
 assert.equal(await playback.readBassPatch(),null);
 assert.equal(routePackets().length,afterRead);
 cr(252);
-const ownedLegacy=decodePhraseWave(await playback.selectWts());
+const crossing=playback.readBassPatch();
+await reads();
+const late=answerPatch();
+cr(250);cr(252);
+forward(input,late);
+assert.equal(await crossing,null); // A later Stop does not revive an older request.
+
+const denied=playback.selectWts();
+await reads();
+const q=routePackets().at(-1);
+assert.equal(q[5],8);
+forward(input,packet(8,1,1,4,...q.slice(8,12),0)); // No usable patch.
+assert.equal(await denied,null);
+assert(nativeArmed);
+assert.equal(routePackets().at(-1)[5],8); // No clear sent.
+const crossedSwitch=playback.selectWts();
+await reads();
+const beforeRestart=answerPatch();
+cr(251);cr(252);
+forward(input,beforeRestart);
+assert.equal(await crossedSwitch,null);
+assert(nativeArmed);
+assert.equal(routePackets().at(-1)[5],8); // Continue → Stop is a different interval too.
+const duplicateStop=playback.readBassPatch();
+await reads();
+cr(252);
+forward(input,answerPatch());
+assert.deepEqual(await duplicateStop,edited); // A repeated Stop is still the same interval.
+autoPatch=true;
+const legacyBytes=await playback.selectWts();
+const ownedLegacy=decodePhraseWave(legacyBytes);
 const {engineSlots,...restoredDraft}=ownedLegacy;
 assert.deepEqual(restoredDraft,owned);
 assert.deepEqual(engineSlots,[null,ownedPatch]); // no kit, Track 8 or other rack material
@@ -457,14 +493,32 @@ cr(250);at=sent.length;cr(248);cr(252);
 assert(sent.slice(at).some(m=>same(m,[158,60,80])));
 assert(sent.slice(at).some(m=>same(m,[158,64,77])));
 assert(await playback.selectBass()); // no need to reselect the current Rhythm track
-assert.deepEqual(decodePhraseWave(await playback.selectWts()),ownedLegacy);
+assert.deepEqual(nativePatch,edited);
+assert.deepEqual(await playback.selectWts(),legacyBytes);
+const importedPhrase={...blankPhrase(),notes:{0:{pitch:66,velocity:87,gate:6}}};
+const withPhrase=encodeTrackTwoAssignment({scope:project,legacy:legacyBytes,assignment:{
+    kind:"bass",patch,phrase:importedPhrase,
+}});
+assert(await playback.selectBass(withPhrase)); // Explicit assignment supersedes the parked draft.
+assert.deepEqual(nativePatch,patch);
+nativePatch=edited;
+assert.deepEqual(await playback.selectWts(),legacyBytes);
 assert(await playback.selectBass());
+assert.deepEqual(nativePatch,edited);
+cr(250);at=sent.length;cr(248);cr(252);
+assert(sent.slice(at).some(m=>same(m,packet(2,1,4,66,87)))); // Retained the assigned phrase as well.
+assert.deepEqual(await playback.selectWts(),legacyBytes);
+rebound({...project});cr(175,119,9);await reads();cr(252);
+assert(await playback.selectBass());
+assert.deepEqual(nativePatch,defaultBass); // Never recall across a same-number reload.
+autoPatch=false;
 const beforeResetPatch=playback.readBassPatch();await reads();
 const stalePatch=answerPatch();
 rebound({...project}); // Same slot, different session.
 forward(input,stalePatch);
 assert.equal(await beforeResetPatch,null);
 assert.equal(await playback.readBassPatch(),null);
+autoPatch=true;
 liveDisconnect();
 console.log("Rhythm receiver selects exactly one Track 2 source and keeps the parked WTS take read-only.");
 
