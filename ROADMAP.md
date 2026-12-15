@@ -26,7 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
-| Move a saved Pressure Bloom motion point from the FM-1 emulator | 🚧 Codex (2026-12-15 16:34), codex/pad-motion-editor. web/{lab.js,fm1.js,buddy-play-display.js,buddy-play-motion.js,index.html}, tests/test_pressure_bloom.py. Three sweep lanes, live grid edit, save and replay. |
+| Move a saved Pressure Bloom motion point from the FM-1 emulator | 🚧 Codex (2026-12-15 16:34), codex/pad-motion-editor. web/{lab.js,fm1.js,buddy-play-display.js,buddy-play-motion.js,buddy-play-panel.js,buddy-play-voice.js,index.html}, tools/song_simulator.py, tests/test_pressure_bloom.py. PRESETS encoder and named patches. Three sweep lanes, live grid edit, save and replay. |
 | Overdub Rhythm knob 6 on the Pressure Bloom sweep | ✅ Codex (2026-12-15). Recorded Resonance over saved Cutoff and Bloom. Rehearsal checks all three audio parameters and LED shapes on both displays across two loops after card reload. |
 | Give Buddy Play macros distinct LED contours | ✅ Codex (2026-12-15). Eight macro profiles follow the live patch and saved automation on both emulator screens. All eleven knob faces have a matching control symbol. Six Pressure Bloom tests pass. |
 | Record Cutoff and Bloom with the Pressure Bloom phrase | ✅ Codex (2026-12-15). Cutoff and Bloom overdubs follow the chord grid. The simulator reload test checks filter and shelf values, both LED displays and audible chords at matching steps over two loops. |
