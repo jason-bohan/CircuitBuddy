@@ -26,10 +26,10 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
-| Read attacks and wrapped gates on the emulator roll | 🚧 Codex (2026-12-15 11:01), `codex/emulator-controls`: `web/organ-roll.js`, new roll rendering regression. |
-| Undo the last Rings recording in the main lab | 🚧 Codex / rings_rehearsal (2026-12-15 11:01), `codex/emulator-controls`: `web/lab-rings.js`, Rings hooks in `web/lab.js` and `web/index.html`, focused Rings lab tests. |
-| Reuse Kit pad waveforms during live hits | 🚧 Codex / ios_timing (2026-12-15 11:01), `codex/emulator-controls`: browser Kit drawing in `web/second-screen.js` and focused second-screen tests. |
-| Reconnect a section player before a queued bar | 🚧 Codex / voice (2026-12-15 11:01), `codex/emulator-controls`: `web/section-launch.js` and `tests/section-launch.mjs`, launcher readiness and fresh confirmation. |
+| Read attacks and wrapped gates on the emulator roll | ✅ Codex (2026-12-15). [Chromium rehearsal](tests/test_roll_attacks.py) distinguishes repeated attacks from a held note across step 1 in both roll sizes and edits its gate from the wrapped tail. |
+| Undo the last Rings recording in the main lab | ✅ Codex / rings_rehearsal (2026-12-15). [Rings rehearsal](tests/test_lab_rings_roll.py) undoes a stopped pass, including the first take on an empty lane, and verifies save and reload alongside Organ and drums. |
+| Reuse Kit pad waveforms during live hits | ✅ Codex / ios_timing (2026-12-15). [Browser redraw replay](tests/second-screen-redraw.mjs) reuses each pad contour across hits, releases and selection, rebuilding only changed peaks. Pixel comparisons passed at two scales. |
+| Reconnect a section player before a queued bar | ✅ Codex / voice (2026-12-15). [Launcher rehearsal](tests/section-launch.mjs) preserves the current section's held note after a confirmed player disconnects; both players can take a freshly queued section on the next bar. |
 | Rehearse the module picker from a card backup | ✅ Codex (2026-12-15). The [card checker](docs/ARRHYTHMIA_MODULE_BUNDLE.md#check-a-card-backup-offline) previews all four rows, resolves competing pad numbers, and lists files outside the 32-entry picker. Checked against the real bundle and a conflicting backup fixture. |
 | Rehearse a partial backup recovery | ✅ Codex / rings_rehearsal (2026-12-15). [Recovery tests](tests/test_backup_recover.py) interrupt WAV copy and publication, retry successfully, retain duplicate take names sharing a WAV, and report the destination on a final sync error. |
 | Direct sample read across disconnect and reconnect | ✅ Codex / voice (2026-12-15). The [native USB replay](tests/test_direct_rhythm.py) drops the connection mid-WAV and changes project on reconnect. Only the verified replacement updates the display. Physical USB remains bench. |
