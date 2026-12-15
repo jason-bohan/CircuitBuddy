@@ -26,6 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
+| One-bar Fill over Buddy Backbeat in the emulator | 🚧 Codex (2026-12-15 12:11), `codex/one-bar-fill`. Files: `web/lab-section-cue.js`, `web/lab-cue-pads.js`, `tests/lab-section-cue.mjs`, `tests/test_lab_fill_cue.py`. |
 | FM-1 Rhythm Packs: named map and current slot | 🚧 Pacdot (2026-12-15 17:03), `task/pacdot-rhythm-packs`. Rehearse sparse pad mapping, confirmed active slot, and cursor movement in `web/rhythm-pack-map.js` and `tests/rhythm-pack-map.mjs`. Native hooks wait on the Formant app.c claim. Knob 2 and SELECT-to-load require separate verification. |
 | Cue Buddy Backbeat sections from the emulator Rhythm pads | ✅ Codex (2026-12-15). In Buddy Backbeat, hold Patterns and tap pad 2 for Fill or pad 1 for Verse. Click **Cue section** to use one mouse. A cue placed 44 ms before the bar landed on that downbeat in Chrome. |
 | Schedule the audible emulator Fill on the shared bar clock | ✅ Codex / voice (2026-12-15). The [cue model](web/lab-section-cue.js) uses the shared bar quantizer. Fill adds a three-hit ending on the snare lane, respects mute and existing hits, and repeats until Verse is cued. |
