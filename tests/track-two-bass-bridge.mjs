@@ -55,7 +55,7 @@ const input=fake("CircuitBuddy FM-1"),output=fake(input.name);
 const inputCR=fake("Circuit Rhythm"),outputCR=fake(inputCR.name);
 const sent=[],rhythmSent=[];
 const nativeNotes = new Set();
-let nativeArmed = false, autoStatus = false, dropArm = false, dropClear = false;
+let nativeArmed = false, autoStatus = false, autoProbe = false, dropArm = false, dropClear = false;
 const legacy = (...payload) => [240,125,67,66,...payload,247];
 const forced = legacy(80,3,7,1);
 const same = (a,b) => a.length===b.length && a.every((v,i)=>v===b[i]);
@@ -66,6 +66,8 @@ output.send=m=>{
         nativeNotes.clear();
     } else if (!dropArm && (same(m,packet(1,1,4,...patch)) || same(m,packet(1,1,4,...defaultBass)))) {
         nativeArmed=true;
+    } else if (autoProbe && same(m,packet(0))) {
+        queueMicrotask(()=>forward(input,packet(0,1,1,4)));
     } else if(autoStatus && m[4]===111 && m[5]===4){
         const reply=packet(4,2,1,4,...m.slice(8,12),Number(nativeArmed));
         queueMicrotask(()=>forward(input,reply));
@@ -80,6 +82,8 @@ globalThis.localStorage={getItem:()=>null,setItem(){}};
 const forward=(port,data)=>port.dispatchEvent(new MessageEvent("midimessage",{data:Uint8Array.from(data)}));
 const routePackets=()=>sent.filter(m=>m[0]===240&&m[4]===111);
 const vanilla=await connectBridge(()=>{});
+await new Promise(resolve=>setTimeout(resolve,0));
+forward(inputCR,[252]);forward(inputCR,[175,119,9]);
 await new Promise(resolve=>setTimeout(resolve,0));
 assert.deepEqual(routePackets(),[]);
 vanilla();
@@ -438,3 +442,79 @@ assert(await playback.selectBass()); // no need to reselect the current Rhythm t
 assert.deepEqual(decodePhraseWave(await playback.selectWts()),ownedLegacy);
 liveDisconnect();
 console.log("Rhythm receiver selects exactly one Track 2 source and keeps the parked WTS take read-only.");
+
+// The real bridge options and MIDI event handlers, not the manual API.
+autoProbe=false;
+const pickerDisconnect=await connectBridge(()=>{},undefined,undefined,undefined,undefined,{trackTwoPicker:true});
+await reads();
+const opens=()=>routePackets().filter(m=>m[5]===5);
+const results=()=>routePackets().filter(m=>m[5]===7);
+const intent=(opening,choice)=>packet(6,1,4,...opening.slice(8,12),choice);
+const result=(opening,choice)=>packet(7,1,4,...opening.slice(8,12),choice);
+const beforeOpen=opens().length, beforeResult=results().length, writesBeforePicker=primaryWrites;
+cr(250);cr(175,119,9);await reads();
+assert.equal(opens().length,beforeOpen); // A playing lane can't open a switch.
+cr(252);cr(175,119,9);await reads();
+assert.equal(opens().length,beforeOpen); // No capability reply, so no picker.
+assert(same(routePackets().at(-1),packet(0)));
+await new Promise(resolve=>setTimeout(resolve,800));
+autoProbe=true;
+at=sent.length;cr(175,119,9);await reads();
+assert.equal(opens().length,beforeOpen+1);
+const openBass=opens().at(-1);
+assert.deepEqual(sent.slice(at).filter(m=>m[0]===240&&[65,111].includes(m[4])).slice(0,3),[
+    legacy(65,1,2),packet(0),openBass,
+]);
+assert(!nativeArmed);
+cr(175,119,9);await reads(); // Native may still be displaying the original token.
+assert.equal(opens().length,beforeOpen+2);
+forward(inputCR,intent(openBass,1));
+forward(input,packet(6,1,4,0,0,0,0,1));
+await reads();assert.equal(results().length,beforeResult);assert(!nativeArmed);
+forward(input,intent(openBass,1));forward(input,intent(openBass,1));await reads();
+assert(nativeArmed);
+assert.deepEqual(results().slice(beforeResult),[result(openBass,1)]);
+cr(175,119,9);await reads();
+const openWts=opens().at(-1);
+forward(input,intent(openWts,0));await reads();
+assert(!nativeArmed);
+assert.deepEqual(results().at(-1),result(openWts,0));
+cr(175,119,9);await reads();
+const alreadyWts=opens().at(-1);
+forward(input,intent(alreadyWts,0));await reads();
+assert.deepEqual(results().at(-1),result(alreadyWts,0));
+
+cr(175,119,9);await reads();
+const staleFocus=opens().at(-1);
+cr(175,119,15);cr(175,119,9);await reads();
+const freshOpen=opens().at(-1);
+const nResults=results().length;
+forward(input,intent(staleFocus,1));await reads();
+assert(!nativeArmed);assert.equal(results().length,nResults);
+dropArm=true;forward(input,intent(freshOpen,1));await reads();dropArm=false;
+assert(!nativeArmed);assert.deepEqual(results().at(-1),result(freshOpen,2));
+
+cr(175,119,9);await reads();
+const staleProject=opens().at(-1);
+rebound({pack:3,project:7});cr(252);cr(175,119,9);await reads();
+const nNewResults=results().length;
+forward(input,intent(staleProject,1));await reads();
+assert(!nativeArmed);assert.equal(results().length,nNewResults);
+
+// The choice reached the right bridge, but lost focus while its native
+// read was pending. It must not arm and must not answer the old modal.
+const pendingOpen=opens().at(-1), beforePending=routePackets().length;
+autoStatus=false;forward(input,intent(pendingOpen,1));await reads();
+const pendingReply=buildReply();
+cr(175,119,15);forward(input,pendingReply);autoStatus=true;await reads();
+assert(!nativeArmed);
+assert(!routePackets().slice(beforePending).some(m=>m[5]===1 || m[5]===7));
+
+cr(175,119,9);await reads();
+const beforeDisconnect=opens().at(-1), packetsBeforeDisconnect=routePackets().length;
+inputCR.state="disconnected";access.dispatchEvent(new Event("statechange"));
+forward(input,intent(beforeDisconnect,1));await reads();
+assert(!routePackets().slice(packetsBeforeDisconnect).some(m=>m[5]===1 || m[5]===7));
+assert.equal(primaryWrites,writesBeforePicker);assert.equal(fileWrites,0);
+pickerDisconnect();
+console.log("Track 2 button opens the opt-in FM-1 picker and acknowledges only confirmed choices.");

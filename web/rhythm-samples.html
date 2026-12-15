@@ -173,7 +173,8 @@ bridge.onclick=async()=>{
   if(disconnect){stopLine();phrasePanel.hidden=true;recorder=null;disconnect();disconnect=null;kit=null;kitPanel.hidden=true;kitPanel.open=false;liveScan.hidden=true;takeForm.hidden=true;offered=null;bridge.textContent="Connect FM-1 bridge";browse.disabled=false;status.textContent="Bridge disconnected.";return;}
   bridge.disabled=true;browse.disabled=true;form.hidden=true;result.hidden=true;audio.pause();
   try{disconnect=await connectBridge(s=>status.textContent=s,showScan,offerTake,k=>{kit=k;kitPanel.hidden=false;},r=>{recorder=r;phrasePanel.hidden=false;},
-    {lengthMode:()=>document.querySelector("#takeLength").value,onMode:value=>{document.querySelector("#recordMode").value=value;}});bridge.textContent="Disconnect bridge";}
+    {trackTwoPicker:new URLSearchParams(location.search).get("track-two")==="pilot",
+      lengthMode:()=>document.querySelector("#takeLength").value,onMode:value=>{document.querySelector("#recordMode").value=value;}});bridge.textContent="Disconnect bridge";}
   catch(e){status.textContent=e.message;browse.disabled=false;}finally{bridge.disabled=false;}
 };
 const options=(select,rows)=>select.replaceChildren(...rows.map(r=>new Option(r.name,String(r.id))));
