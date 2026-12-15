@@ -25,6 +25,24 @@ links, MIT and MPL-2.0 notices, and SHA-256 sums. It contains no Novation
 firmware, .dse engines, samples, or projects. It writes no device data
 and does not install anything.
 
+## Check a card backup offline
+
+Point the checker at the backup directory that contains `modules/` or
+`MODULES/`. It reads the copy and compares it with the same pinned binaries
+used by the ZIP builder.
+
+~~~sh
+python tools/package_arrhythmia_modules.py --arrhythmia /path/to/arrhythmia --check-card /path/to/card-backup
+~~~
+
+Each line gives the expected pad, filename and whether its contents match.
+For example, a legacy `02cbgrid.mod` is flagged on Rain's pad even if
+`06cbgrid.mod` also exists. A matching set with no placement warnings
+exits with status 0. Missing or changed files, competing pad numbers,
+uncertain short names or more than 32 eligible modules give status 1.
+Extra modules on free pads are allowed. The physical picker and host
+firmware version still need a bench check.
+
 ## Owner bench check
 
 1. Back up the Rhythm card. Extract the ZIP on the computer first and

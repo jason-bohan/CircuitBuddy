@@ -3,6 +3,7 @@ import io
 import json
 import struct
 import sys
+import tempfile
 import unittest
 import zipfile
 import zlib
@@ -82,6 +83,40 @@ class ModuleBundleTest(unittest.TestCase):
         self.buddy[pack.BUDDY_SOURCE] = data[:-1] + bytes([data[-1] ^ 1])
         with self.assertRaisesRegex(ValueError, "06cbgrid.mod: invalid module header CRC"):
             self.build()
+
+    def test_card_backup_complete_and_conflicting_layouts_are_read_only(self):
+        bundle = self.build()
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            folder = root / "MODULES"
+            folder.mkdir()
+            with zipfile.ZipFile(io.BytesIO(bundle)) as archive:
+                for name in (*pack.STOCK, pack.BUDDY_NAME):
+                    (folder / name.upper()).write_bytes(archive.read("modules/" + name))
+            (folder / "07CUSTOM.MOD").write_bytes(module(3))
+            self.assertTrue(pack.check_card(root, bundle)[0])
+            (folder / "06CBGRID.MOD").rename(folder / "02CBGRID.MOD")
+            (folder / "01LIFE.MOD").write_bytes(module(33))
+            snapshot = {p.name: p.read_bytes() for p in folder.iterdir()}
+            ok, report = pack.check_card(root, bundle)
+            self.assertFalse(ok)
+            text = "\n".join(report)
+            self.assertRegex(text, r"01life\.mod +contents differ")
+            self.assertRegex(text, r"06cbgrid\.mod +missing")
+            self.assertIn("Pad 02 also requested by 02CBGRID.MOD", text)
+            self.assertIn("10/12 bundled files match", text)
+            self.assertEqual({p.name: p.read_bytes() for p in folder.iterdir()}, snapshot)
+
+    def test_card_backup_with_more_than_32_eligible_files(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            folder = root / "modules"
+            folder.mkdir()
+            for i in range(33):
+                (folder / f"x{i}.mod").write_bytes(module(i))
+            ok, report = pack.check_card(root, self.build())
+            self.assertFalse(ok)
+            self.assertIn("33 eligible files exceed the 32-pad picker", report)
 
     def test_cli_never_overwrites_output(self):
         self.upstream["web/module-assets.json"] = json.dumps(self.rows).encode()

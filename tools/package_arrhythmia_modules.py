@@ -3,6 +3,8 @@ import argparse
 import hashlib
 import io
 import json
+import re
+import stat
 import struct
 import subprocess
 import zipfile
@@ -97,11 +99,60 @@ def build_bundle(upstream, buddy, buddy_revision):
     return output.getvalue()
 
 
+def check_card(root, bundle):
+    """Compare a backup's module directory with a freshly built, trusted bundle."""
+    folders = [p for p in root.iterdir() if p.name.lower() == "modules" and p.is_dir()]
+    if len(folders) != 1:
+        raise ValueError("Expected one modules directory at the card backup root")
+    files = {}
+    by_pad = {}
+    issues = []
+    count = 0
+    for path in sorted(folders[0].iterdir()):
+        name = path.name.lower()
+        if path.suffix.lower() != ".mod" or path.name.startswith(".") or not path.is_file():
+            continue
+        info = path.stat()
+        if getattr(info, "st_file_attributes", 0) & (stat.FILE_ATTRIBUTE_HIDDEN | stat.FILE_ATTRIBUTE_SYSTEM):
+            continue
+        files.setdefault(name, []).append(path)
+        if 26 <= info.st_size <= 15360:
+            count += 1
+            by_pad.setdefault(name[:2], []).append(path.name)
+            if not re.fullmatch(r"[A-Za-z0-9!#$%&'()@^_`{}~-]{1,8}", path.stem):
+                issues.append(f"Check FAT short-name alias for {path.name}")
+    if count > 32:
+        issues.append(f"{count} eligible files exceed the 32-pad picker")
+
+    rows = []
+    matched = 0
+    with zipfile.ZipFile(io.BytesIO(bundle)) as archive:
+        for name in sorted((*STOCK, BUDDY_NAME)):
+            expected = archive.read(f"modules/{name}")
+            candidates = files.get(name, [])
+            if not candidates:
+                status = "missing"
+            elif len(candidates) > 1:
+                status = "ambiguous filename"
+            elif candidates[0].stat().st_size != len(expected) or candidates[0].read_bytes() != expected:
+                status = "contents differ"
+            else:
+                status = "matches"
+                matched += 1
+            rows.append(f"Pad {name[:2]}  {name:<13} {status}")
+            others = [other for other in by_pad.get(name[:2], []) if other.lower() != name]
+            if others:
+                issues.append(f"Pad {name[:2]} also requested by {', '.join(others)}")
+    return matched == len(rows) and not issues, [*rows, *issues, f"{matched}/{len(rows)} bundled files match"]
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--arrhythmia", type=Path, required=True,
                         help="Local Arrhythmia Git checkout with the pinned commit available")
-    parser.add_argument("--output", type=Path, required=True, help="New local ZIP path; will not overwrite")
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument("--output", type=Path, help="New local ZIP path; will not overwrite")
+    action.add_argument("--check-card", type=Path, help="Read-only comparison of a card backup root")
     args = parser.parse_args(argv)
     try:
         revision = read_git(ROOT, "rev-parse", "--verify", "HEAD^{commit}").decode("ascii").strip()
@@ -110,14 +161,18 @@ def main(argv=None):
             lambda path: read_git(ROOT, "show", f"{revision}:{path}"),
             revision,
         )
+        if args.check_card is not None:
+            ok, report = check_card(args.check_card, data)
+            print("\n".join(report))
+            return 0 if ok else 1
         with args.output.open("xb") as stream:
             stream.write(data)
     except subprocess.CalledProcessError as error:
         parser.exit(1, f"Could not read the required Git objects: {error.stderr.decode(errors='replace').strip()}\n")
     except (OSError, ValueError) as error:
-        parser.exit(1, f"Could not build module ZIP: {error}\n")
+        parser.exit(1, f"Module bundle: {error}\n")
     print(f"Wrote {args.output} ({len(STOCK) + 1} modules)")
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
