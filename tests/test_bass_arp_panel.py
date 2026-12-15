@@ -83,7 +83,10 @@ class BassArpPanel(unittest.TestCase):
             "key 7 down 107", "wait 40", "usb unplug", "wait 40", "usb plug", "wait 40",
             arm, capture(6, 1), "key 7 up", "wait 40",
             "key 7 down 108", "wait 40", "key 7 up", "wait 40",
-            "key 8 down 102", "wait 40", sysex(111, 5, 1, 4, 11, 12, 13, 98),
+            sysex(111, 11, 1, 4, 11, 12, 13, 99), # A wrong token cannot finish the feed.
+            "key 8 down 102", "wait 40", sysex(111, 11, 1, 4, 11, 12, 13, 6),
+            "key 8 up", "wait 40", sysex(111, 11, 1, 4, 11, 12, 13, 6),
+            capture(7, 1), "key 8 down 102", "wait 40", sysex(111, 5, 1, 4, 11, 12, 13, 98),
             "key 8 up", "wait 40", "sysex_out",
         ]
         out, _, _ = run(scripted)
@@ -94,7 +97,8 @@ class BassArpPanel(unittest.TestCase):
                           *payload, 247]).hex(" ").upper()
 
         capture_frames = [s.split("sysex< ", 1)[1] for s in map(str.strip, out.stdout.splitlines())
-                          if s.startswith(("sysex< F0 7D 43 42 6F 09", "sysex< F0 7D 43 42 6F 0A"))]
+                          if s.startswith(("sysex< F0 7D 43 42 6F 09", "sysex< F0 7D 43 42 6F 0A",
+                                           "sysex< F0 7D 43 42 6F 0B"))]
         self.assertEqual(capture_frames, [
             expected(9, 1, 0), expected(9, 2, 1), expected(10, 2, 0, 7, 60, 114),
             expected(9, 2, 1), expected(9, 3, 0), expected(10, 2, 1, 7, 60, 0),
@@ -103,7 +107,9 @@ class BassArpPanel(unittest.TestCase):
             expected(9, 4, 1), expected(10, 4, 0, 7, 60, 106), expected(9, 4, 0),
             expected(9, 5, 1), expected(10, 5, 0, 7, 60, 107),
             expected(9, 6, 1), expected(10, 6, 0, 7, 60, 108), expected(10, 6, 1, 7, 60, 0),
-            expected(10, 6, 2, 8, 61, 102), expected(9, 6, 0),
+            expected(11, 99, 0, 0, 0), expected(10, 6, 2, 8, 61, 102),
+            expected(11, 6, 1, 3, 0), expected(11, 6, 0, 0, 0),
+            expected(9, 7, 1), expected(10, 7, 0, 8, 61, 102), expected(9, 7, 0),
         ], out.stdout)
 
     def test_track_two_picker_requires_fresh_matching_confirmation(self):

@@ -511,6 +511,74 @@ assert.deepEqual(await playback.selectWts(),legacyBytes);
 rebound({...project});cr(175,119,9);await reads();cr(252);
 assert(await playback.selectBass());
 assert.deepEqual(nativePatch,defaultBass); // Never recall across a same-number reload.
+// The bridge observes the keybed, not the sequenced Bass MIDI route.
+const observed=[];
+const beginCapture=async()=>{
+    const pending=playback.captureBassKeys(edge=>observed.push(edge));
+    await reads();
+    const q=routePackets().at(-1);
+    assert.deepEqual(q.slice(5,8),[9,1,4]);
+    const token=q.slice(8,12);
+    assert.equal(q[12],1);
+    const reply=packet(9,1,1,4,...token,1);
+    forward(inputCR,reply); // Same payload on the wrong input is not an ACK.
+    forward(input,reply);
+    const lease=await pending;
+    assert(lease);
+    return {lease,token,edge:(sequence,key,pitch,velocity)=>packet(10,1,1,4,...token,sequence,key,pitch,velocity),
+        seal:(accepted,count)=>packet(11,1,1,4,...token,accepted,count&127,count>>7)};
+};
+const captureStart=routePackets().length;
+const captured=await beginCapture();
+assert.equal(await playback.captureBassKeys(()=>{}),null); // One owner at a time.
+forward(inputCR,captured.edge(0,7,60,114));
+forward(input,captured.edge(0,7,60,114));
+forward(input,captured.edge(1,19,60,100)); // Same pitch, distinct physical keys.
+forward(input,captured.edge(2,7,60,0));
+const completeCapture=captured.lease.finish();
+assert.deepEqual(routePackets().at(-1),packet(11,1,4,...captured.token));
+forward(input,captured.edge(3,19,60,0)); // Already in transit when asked to seal.
+forward(input,captured.seal(1,4));
+assert.equal(await completeCapture,true);
+assert.deepEqual(observed.map(({key,pitch,velocity})=>[key,pitch,velocity]),[[7,60,114],[19,60,100],[7,60,0],[19,60,0]]);
+assert(!routePackets().slice(captureStart).some(m=>m[5]===2)); // Never echo observed keys.
+
+const wrapped=await beginCapture();
+for(let i=0;i<130;i++)forward(input,wrapped.edge(i&127,7,60,i%2?0:114));
+const wrappedDone=wrapped.lease.finish();
+forward(input,wrapped.seal(1,130));
+assert.equal(await wrappedDone,true);
+const wrappedLoss=await beginCapture();
+forward(input,wrappedLoss.edge(0,7,60,114));
+forward(input,wrappedLoss.edge(1,7,60,0));
+const wrappedLossDone=wrappedLoss.lease.finish();
+forward(input,wrappedLoss.seal(1,130)); // A whole 128-event gap also fails the total.
+assert.equal(await wrappedLossDone,false);
+const dropped=await beginCapture();
+forward(input,dropped.edge(0,7,60,114));
+const incomplete=dropped.lease.finish();
+forward(input,dropped.seal(1,2)); // Last release went missing: no accepted take.
+assert.equal(await incomplete,false);
+const gap=await beginCapture();
+forward(input,gap.edge(2,7,60,114));
+assert.equal(await gap.lease.done,false);
+const cancelled=await beginCapture();
+const pendingSeal=cancelled.lease.finish();
+forward(input,packet(9,1,1,4,...cancelled.token,0)); // Focus loss is not a final seal.
+assert.equal(await pendingSeal,false);
+const cancelledStart=playback.captureBassKeys(()=>assert.fail("Retired capture delivered a key"));
+await reads();
+const retiredToken=routePackets().at(-1).slice(8,12);
+cr(250);cr(252);
+forward(input,packet(9,1,1,4,...retiredToken,1));
+assert.equal(await cancelledStart,null);
+assert.deepEqual(routePackets().at(-1),packet(9,1,4,...retiredToken,0));
+const staleCapture=await beginCapture();
+rebound({...project});
+forward(input,staleCapture.edge(0,7,60,114));
+assert.equal(await staleCapture.lease.done,false);
+cr(175,119,9);await reads();cr(252);
+assert(await playback.selectBass());
 autoPatch=false;
 const beforeResetPatch=playback.readBassPatch();await reads();
 const stalePatch=answerPatch();
