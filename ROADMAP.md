@@ -26,6 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
+| Direct waveform during live drum reassignment | 🚧 Codex (2026-12-15 09:59), `codex/direct-wave-row-selection`. Files: `firmware/direct-rhythm.h`, `tests/test_direct_rhythm.py`. Native simulator only. |
 | Offline Arrhythmia module card check | ✅ Codex (2026-12-15). [Read-only card check](docs/ARRHYTHMIA_MODULE_BUNDLE.md#check-a-card-backup-offline) matched all 12 real bundle files in a simulated card, flagged a legacy Buddy Grid on Rain’s pad, and passed six packaging and audit tests. |
 | **Priority 1: Assignable Buddy Track 2 engine** | ✅ Pacdot (2026-12-14), compatibility slice only. [Migration contract](docs/TRACK_TWO_ENGINE.md) and a reconnect regression pin legacy WTS patch, split and ARP behavior without touching Track 8. Feature is still open: give Track 2 its own engine lane and compatible project recall, then enable the selector. WTS remains the default, not a reservation. |
 | **Priority: Full Arrhythmia module bundle + Buddy Grid** | ✅ Pacdot (2026-12-14). The [offline bundle builder](docs/ARRHYTHMIA_MODULE_BUNDLE.md) verifies and packages all 11 pinned stock modules and Buddy Grid on pad 6; Rain stays on pad 2. Reproducibility and fail-closed input checks pass. Hardware/card installation remains owner bench. |
