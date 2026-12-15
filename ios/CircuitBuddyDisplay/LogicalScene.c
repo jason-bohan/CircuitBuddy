@@ -223,10 +223,36 @@ static void wavetable(const CBCanvas *c,const CBLogicalState *s){
     knob(c,276,2,9,s->scan,s->scan,SKY);
 }
 
+/* Bass (docs/BASS_ENGINE.md), drawn as web/second-screen.js drawBass does. The filter is the four-pole
+   ladder's response (1+k)/((1+s)^4 + k): 24 dB per octave past the cutoff, a resonant peak, and the
+   passband held at 0 dB, as the 150 Hz highpass in the engine's feedback keeps the low end. */
+static const char *const bass_presets[]={"Classic Acid","Squelch","Deep Sub","Rubber","Screamer","Square Pluck",
+    "Dark Roll","Bubble","Plastic","Hollow","Tight","Long Sweep","Grit","Velvet","Chirp","Mellow","Custom"};
+static float bass_cutoff_hz(unsigned cutoff){return 60*powf(4000.0f/60,cutoff/127.0f);}
+static float bass_db(float f,float fc,float k){
+    float w=f/fc,a=1-w*w,re=a*a-4*w*w+k,im=4*w*a;
+    return 20*log10f(1+k)-10*log10f(re*re+im*im);
+}
+static float bass_x(float f,float x,float w){return x+10+(w-20)*fminf(1,fmaxf(0,log2f(f/20)/9.6f));}
+static void bass_response(const CBCanvas *c,float x,float w,float fc,float k,float width,unsigned color,bool fill){
+    enum { points=160 };
+    float xy[(points+2)*2];
+    for(int i=0;i<points;i++){
+        float f=20*exp2f(9.6f*i/(points-1)),db=fminf(18,fmaxf(-54,bass_db(f,fc,k)));
+        xy[2*i]=x+10+(w-20)*i/(points-1);
+        xy[2*i+1]=128+(18-db)*88/72;
+    }
+    xy[2*points]=x+w-10;xy[2*points+1]=216;xy[2*points+2]=x+10;xy[2*points+3]=216;
+    if(fill)c->polygon(c->ctx,xy,points+2,0x1c2c37);
+    c->stroke(c->ctx,xy,points,width,color);
+}
 static void bass(const CBCanvas *c,const CBLogicalState *s){
     static const char *const arp[]={"ARP OFF","ARP UP","ARP DOWN","ARP UP/DOWN"};
     static const unsigned upDown[]={0,1,2,3,2,1};
+    bool x3=s->has_bass;
+    unsigned envmod=x3?s->bass_envmod:0,accent=x3?s->bass_accent:0;
     engine_header(c,s,"BASS",arp[s->arp]);
+    label(c,56,46,270,30,WHITE,x3?bass_presets[s->bass_preset<=16?s->bass_preset:16]:"Bass");
     for(unsigned i=0;i<2;i++){
         int x=604+i*92;bool active=i==s->poly;
         box(c,x,52,84,26,6,active?SKY:shade(SKY,18));
@@ -234,20 +260,76 @@ static void bass(const CBCanvas *c,const CBLogicalState *s){
         float w=c->text_width(c->ctx,14,mode);
         label(c,x+(84-w)/2,56,w,14,active?INK:GRAY,mode);
     }
-    box(c,56,88,732,150,8,PANEL);
-    for(int i=1;i<8;i++)box(c,56+i*91.5f,96,1,134,0,GRID);
-    float knee=86+s->cutoff*(642.0f/127),res=s->resonance/127.0f;
-    enum { points=180 };
-    float xy[(points+2)*2];
-    for(int i=0;i<points;i++){
-        float x=64+i*4,d=x-knee;
-        xy[2*i]=x;
-        xy[2*i+1]=138+fminf(92,fmaxf(0,d*1.15f))-46*res*expf(-d*d/260);
+    char text[32];
+    if(x3){ /* Accent and Drive meters between the name and the chips. */
+        const unsigned value[2]={accent,s->bass_drive},color[2]={AMBER,MINT};
+        const char *const name[2]={"ACCENT","DRIVE"};
+        for(unsigned i=0;i<2;i++){
+            float x=340+i*130;
+            label(c,x,50,70,12,color[i],name[i]);
+            snprintf(text,sizeof text,"%u",value[i]);
+            float tw=c->text_width(c->ctx,12,text);
+            label(c,x+110-tw,50,tw,12,WHITE,text);
+            box(c,x,70,110,5,2,RULE);box(c,x,70,110.0f*value[i]/127,5,2,color[i]);
+        }
     }
-    xy[2*points]=780;xy[2*points+1]=230;xy[2*points+2]=64;xy[2*points+3]=230;
-    c->polygon(c->ctx,xy,points+2,0x1c2c37);
-    c->stroke(c->ctx,xy,points,2.5f,SKY);
-    box(c,knee-1,226,3,8,1,MINT);
+    /* Filter: the response at rest, the envelope's peak (dim) and the reach of env mod and accent. */
+    const float fw=x3?330:732;
+    box(c,56,96,fw,132,8,PANEL);
+    label(c,66,104,200,12,GRAY,"FILTER  ·  24 dB/OCT");
+    for(int o=1;o<10;o++)box(c,bass_x(20*exp2f(o),56,fw),124,1,92,0,GRID);
+    float fc=bass_cutoff_hz(s->cutoff),k=3.88f*s->resonance/127;
+    float fe=fc*exp2f(4.25f*envmod/127),fa=fe*exp2f(3.0f*accent/127);
+    bass_response(c,56,fw,fc,k,2.5f,SKY,true);
+    if(envmod)bass_response(c,56,fw,fe,k,1.2f,shade(SKY,45),false);
+    float knee=bass_x(fc,56,fw),xe=bass_x(fe,56,fw),xa=bass_x(fa,56,fw);
+    box(c,knee,119,xe-knee,3,1,SKY);box(c,xe,119,xa-xe,3,1,AMBER);
+    box(c,knee-1,216,3,8,1,MINT);
+    if(x3){
+        /* Filter envelope over 1.5 s, in octaves of cutoff: a normal note, and an accented one (200 ms). */
+        const float ex=398,ew=200;
+        box(c,ex,96,ew,132,8,PANEL);
+        float tau=.2f*exp2f(3.32f*s->bass_decay/127);
+        snprintf(text,sizeof text,"DECAY  %u ms",(unsigned)(tau*1000+.5f));
+        label(c,ex+10,104,180,12,GRAY,text);
+        enum { points=60 };
+        float normal[points*2],accented[points*2],peak=4.25f*envmod/127,boost=3.0f*accent/127;
+        for(int i=0;i<points;i++){
+            float t=1.5f*i/(points-1),x=ex+10+(ew-20)*i/(points-1);
+            normal[2*i]=accented[2*i]=x;
+            normal[2*i+1]=218-peak*expf(-t/tau)*90/7.25f;
+            accented[2*i+1]=218-(peak+boost)*expf(-t/.2f)*90/7.25f;
+        }
+        box(c,ex+10,218,ew-20,1,0,RULE);
+        if(accent)c->stroke(c->ctx,accented,points,1.5f,AMBER);
+        c->stroke(c->ctx,normal,points,2.5f,SKY);
+        /* Voice: two cycles of the saw-to-square morph, then the slide's glide over 200 ms. */
+        const float vx=610,vw=178;
+        box(c,vx,96,vw,132,8,PANEL);
+        unsigned wave=s->bass_wave;
+        if(!wave)snprintf(text,sizeof text,"WAVE  SAW");
+        else if(wave==127)snprintf(text,sizeof text,"WAVE  SQUARE");
+        else snprintf(text,sizeof text,"WAVE  %u%% SQUARE",(wave*100+63)/127);
+        label(c,vx+10,104,158,12,GRAY,text);
+        float m=wave/127.0f,cycle[128*2];
+        for(int i=0;i<128;i++){
+            float ph=fmodf(2.0f*i/127,1.0f),saw=1-2*ph,sq=ph<.5f?1:-1;
+            if(i==127)saw=-1,sq=-1;
+            cycle[2*i]=vx+10+(vw-20)*i/127.0f;
+            cycle[2*i+1]=150-20*(saw+m*(sq-saw));
+        }
+        c->stroke(c->ctx,cycle,128,2,SKY);
+        float slide=6*exp2f(5.0f*s->bass_slide/127);
+        snprintf(text,sizeof text,"SLIDE  %u ms",(unsigned)(slide+.5f));
+        label(c,vx+10,180,158,12,GRAY,text);
+        float glide[40*2];
+        for(int i=0;i<40;i++){
+            float t=200.0f*i/39;
+            glide[2*i]=vx+90+78*i/39.0f;
+            glide[2*i+1]=216-22*(1-expf(-t/slide));
+        }
+        c->stroke(c->ctx,glide,40,1.5f,MINT);
+    }
     label(c,56,250,42,13,s->arp?SKY:DIM,"ARP");
     for(unsigned i=0;i<16;i++){
         unsigned note=0;

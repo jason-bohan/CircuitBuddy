@@ -65,6 +65,7 @@ The patch is ten numbers, the original four first:
 
 - **SysEx 72** (bridge to FM-1, `F0 7D 43 42 48 slot … F7`) carries either the original four fields or all ten. A four-field patch gets Classic Acid's six: env mod 80, decay 52, accent 96, drive 24, wave 0 (saw), slide 64. An out-of-range field, or any other length, leaves the patch as it was.
 - **SysEx 73** (FM-1 to bridge, after a knob or key changes the patch) now carries all ten fields (17 bytes). The bridge still accepts the old 11-byte report and keeps the extras it had.
+- **The second screen** gets the six new fields and the preset on ENGINE bytes 17–23 while the Bass page is open; the browser and iPhone draw the preset, the filter with its envelope and accent reach, the envelope, the wave and the slide ([SECOND_SCREEN.md](SECOND_SCREEN.md#bass-and-wts-views)).
 - **The bridge and the project archive** (`validBassPatch` in `web/engine-slots.js`, `_valid_bass` in `tools/project_store.py`) accept a four-field or a ten-field patch. A saved four-field patch loads as it was saved and plays with Classic Acid's extras (the bridge sends the FM-1 all ten); it is saved with ten fields once the patch is edited on the FM-1. A project saved with ten fields needs this version of the bridge to load.
 
 **The octave.** Bass now sounds each key at its own pitch, as WTS, Chord, FM and Organ do. Before this engine it played an octave below the key, with a sub-oscillator two octaves down. To get the old register, play an octave lower (Rhythm octave down, or the FM-1's octave).

@@ -140,6 +140,20 @@ static void test_engine(void) {
     assert(feed(CB_MSG_ENGINE, (uint8_t[]){48, 2, 70, 62, 38, 1, 1, 3, 2, 1, 60, 2, 90, 32, 48}, 15));
     assert(st.has_chord && st.has_fm && st.fm_ratio == 2 && st.fm_depth == 90 && st.fm_feedback == 32 && st.fm_decay == 48);
     assert(feed(CB_MSG_ENGINE, (uint8_t[]){48, 2, 70, 62, 38, 1, 1, 3, 2, 1, 60, 8, 90, 32, 48}, 15) && !st.has_fm); /* ratio 8 does not exist */
+    /* Bass 303 fields (bytes 17-23) count only on the Bass engine, and only all seven valid. */
+    uint8_t bass[24] = {48, 2, 70, 62, 38, 0, 1, 3, 2, 1, 60, 2, 90, 32, 48, 0, 0, 80, 52, 96, 24, 0, 64, 0};
+    assert(feed(CB_MSG_PAGE, (uint8_t[]){15, 4, 6, 9, 0}, 5));
+    assert(feed(CB_MSG_ENGINE, bass, 24) && !st.has_bass);                  /* page engine is FM, not Bass */
+    assert(feed(CB_MSG_PAGE, (uint8_t[]){13, 4, 4, 10, 0}, 5) && !st.has_bass);
+    assert(feed(CB_MSG_ENGINE, bass, 17) && st.has_engine && !st.has_bass);  /* an older 17-byte ENGINE */
+    assert(feed(CB_MSG_ENGINE, bass, 23) && !st.has_bass);                  /* one byte short */
+    assert(feed(CB_MSG_ENGINE, bass, 24) && st.has_bass && st.has_fm && st.cutoff == 62);
+    assert(st.bass_envmod == 80 && st.bass_decay == 52 && st.bass_accent == 96 && st.bass_drive == 24);
+    assert(st.bass_wave == 0 && st.bass_slide == 64 && st.bass_preset == 0);
+    bass[23] = 16; assert(feed(CB_MSG_ENGINE, bass, 24) && st.has_bass && st.bass_preset == 16); /* Custom */
+    bass[23] = 17; assert(feed(CB_MSG_ENGINE, bass, 24) && !st.has_bass);   /* no preset 17 */
+    bass[23] = 3; bass[19] = 127; assert(feed(CB_MSG_ENGINE, bass, 24) && st.has_bass && st.bass_accent == 127 && st.bass_preset == 3);
+    assert(feed(CB_MSG_PAGE, (uint8_t[]){15, 4, 6, 11, 0}, 5) && !st.has_bass);  /* another page drops it */
 }
 
 int main(void) {

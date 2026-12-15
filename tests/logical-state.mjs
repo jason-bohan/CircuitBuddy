@@ -75,3 +75,17 @@ assert.deepEqual(e.synth.fm,{ratio:2,depth:90,feedback:32,decay:48});
 assert.deepEqual(e.synth.chord,{quality:3,voicing:2,strum:1,root:60});
 assert.equal(receive(e,[240,125,70,83,0x16,48,2,70,62,38,1,1,3,2,1,60,8,90,32,48,247]),1);
 assert.equal(e.synth.fm,null);                                                   // ratio index 8 does not exist
+// ENGINE bytes 17-23 on the Bass page: env mod, decay, accent, drive, wave, slide, preset (16: Custom).
+const bass=[48,2,70,62,38,0,1,3,2,1,60,2,90,32,48,0,0,80,52,96,24,0,64,0];
+const engine=bytes=>receive(e,[240,125,70,83,0x16,...bytes,247]);
+assert.equal(engine(bass),1); assert.equal(e.synth.bass,undefined);              // not the Bass engine
+assert.equal(receive(e,[240,125,70,83,0x11,13,4,4,9,0,247]),1);
+assert.equal(engine(bass.slice(0,17)),1); assert.equal(e.synth.bass,null);       // an older 17-byte ENGINE
+assert.equal(e.synth.cutoff,62);
+assert.equal(engine(bass.slice(0,23)),1); assert.equal(e.synth.bass,null);       // one byte short
+assert.equal(engine(bass),1);
+assert.deepEqual(e.synth.bass,{envmod:80,decay:52,accent:96,drive:24,wave:0,slide:64,preset:0});
+assert.deepEqual(e.synth.fm,{ratio:2,depth:90,feedback:32,decay:48});
+assert.equal(engine([...bass.slice(0,23),16]),1); assert.equal(e.synth.bass.preset,16);  // Custom
+assert.equal(engine([...bass.slice(0,23),17]),1); assert.equal(e.synth.bass,null);       // no preset 17
+assert.equal(receive(e,[240,125,70,83,0x11,15,4,6,10,0,247]),1); assert.equal(e.synth.bass,null);

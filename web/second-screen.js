@@ -166,41 +166,91 @@ function drawWTS() {
   synthStrip(C.sky, [0, 0, 0], [9, e.scan, e.scan], "Hold a key and turn K2");
 }
 
-// Bass: the low-pass response from cutoff and resonance, Mono/Poly chips, and the arp lane.
+// Bass (docs/BASS_ENGINE.md): preset name, Accent and Drive meters, the four-pole filter with the
+// envelope's and the accent's reach, the filter envelope, the saw/square morph and slide, Mono/Poly
+// and the arp lane. Same geometry as bass() in ios/CircuitBuddyDisplay/LogicalScene.c. The filter is
+// the four-pole ladder's response (1+k)/((1+s)^4 + k), its passband held at 0 dB as the engine's
+// 150 Hz feedback highpass keeps the low end.
+const BASS_PRESETS = ["Classic Acid", "Squelch", "Deep Sub", "Rubber", "Screamer", "Square Pluck", "Dark Roll", "Bubble",
+  "Plastic", "Hollow", "Tight", "Long Sweep", "Grit", "Velvet", "Chirp", "Mellow", "Custom"];
+export function bassDb(f, fc, k) {
+  const w = f / fc, a = 1 - w * w, re = a * a - 4 * w * w + k, im = 4 * w * a;
+  return 20 * Math.log10(1 + k) - 10 * Math.log10(re * re + im * im);
+}
+const bassX = (f, x, w) => x + 10 + (w - 20) * Math.min(1, Math.max(0, Math.log2(f / 20) / 9.6));
+function bassResponse(x, w, fc, k, width, colour, fill) {
+  const pts = [];
+  for (let i = 0; i < 160; i++) {
+    const f = 20 * 2 ** (9.6 * i / 159), db = Math.min(18, Math.max(-54, bassDb(f, fc, k)));
+    pts.push([x + 10 + (w - 20) * i / 159, 128 + (18 - db) * 88 / 72]);
+  }
+  const path = () => { g.beginPath(); pts.forEach(([px, py], i) => i ? g.lineTo(px, py) : g.moveTo(px, py)); };
+  if (fill) { path(); g.lineTo(x + w - 10, 216); g.lineTo(x + 10, 216); g.closePath(); g.fillStyle = mix(C.panel, C.sky, .14); g.fill(); }
+  path(); g.strokeStyle = colour; g.lineWidth = width; g.lineJoin = "round"; g.stroke();
+}
+function polyline(pts, colour, width) {
+  g.beginPath(); pts.forEach(([px, py], i) => i ? g.lineTo(px, py) : g.moveTo(px, py));
+  g.strokeStyle = colour; g.lineWidth = width; g.lineJoin = "round"; g.stroke();
+}
 function drawBass() {
-  const e = state.synth, arp = ["OFF", "UP", "DOWN", "UP/DOWN"][e.arp];
-  const x0 = 56, y0 = 88, w = W - 112, h = 150;
-  stable("bass", [state.track, e.arp, e.poly, e.cutoff, e.resonance], () => {
-  header("ENGINE", "BASS", C.sky, [[state.track ? `TRACK ${state.track}` : "", C.white], [`ARP ${arp}`, e.arp ? C.sky : C.gray]]);
-  ["MONO", "POLY 4"].forEach((label, i) => {
-    const on = i === e.poly, x = W - 56 - (2 - i) * 92;
-    rect(x, 52, 84, 26, on ? C.sky : mix("#000000", C.sky, .15), 6);
-    text(x + 42, 57, label, 14, on ? C.ink : C.gray, "center", 700);
+  const e = state.synth, b = e.bass, arp = ["OFF", "UP", "DOWN", "UP/DOWN"][e.arp];
+  const envmod = b ? b.envmod : 0, accent = b ? b.accent : 0;
+  stable("bass", [state.page, state.engine, state.track, e.arp, e.poly, e.cutoff, e.resonance, b ?? null], () => {
+    header("ENGINE", "BASS", C.sky, [[state.track ? `TRACK ${state.track}` : "", C.white], [`ARP ${arp}`, e.arp ? C.sky : C.gray]]);
+    text(56, 46, b ? BASS_PRESETS[Math.min(b.preset, 16)] : "Bass", 30, C.white, "left", 700);
+    ["MONO", "POLY 4"].forEach((label, i) => {
+      const on = i === e.poly, x = W - 56 - (2 - i) * 92;
+      rect(x, 52, 84, 26, on ? C.sky : mix("#000000", C.sky, .15), 6);
+      text(x + 42, 57, label, 14, on ? C.ink : C.gray, "center", 700);
+    });
+    if (b) [["ACCENT", b.accent, C.amber], ["DRIVE", b.drive, C.mint]].forEach(([label, v, colour], i) => {
+      const x = 340 + i * 130;
+      text(x, 50, label, 12, colour); text(x + 110, 50, String(v), 12, C.white, "right");
+      rect(x, 70, 110, 5, C.rule, 2); rect(x, 70, 110 * v / 127, 5, colour, 2);
+    });
+    // Filter: the response at rest, the envelope's peak (dim) and the reach of env mod and accent.
+    const fw = b ? 330 : 732;
+    rect(56, 96, fw, 132, C.panel, 8);
+    text(66, 104, "FILTER  ·  24 dB/OCT", 12, C.gray);
+    for (let o = 1; o < 10; o++) rect(bassX(20 * 2 ** o, 56, fw), 124, 1, 92, C.grid);
+    const fc = 60 * (4000 / 60) ** (e.cutoff / 127), k = 3.88 * e.resonance / 127;
+    const fe = fc * 2 ** (4.25 * envmod / 127), fa = fe * 2 ** (3 * accent / 127);
+    bassResponse(56, fw, fc, k, 2.5, C.sky, true);
+    if (envmod) bassResponse(56, fw, fe, k, 1.2, mix(C.panel, C.sky, .45), false);
+    const knee = bassX(fc, 56, fw), xe = bassX(fe, 56, fw), xa = bassX(fa, 56, fw);
+    rect(knee, 119, xe - knee, 3, C.sky, 1); rect(xe, 119, xa - xe, 3, C.amber, 1);
+    rect(knee - 1, 216, 3, 8, C.mint, 1);
+    if (b) {
+      // Filter envelope over 1.5 s, in octaves of cutoff: a normal note, and an accented one (200 ms).
+      const ex = 398, ew = 200, tau = .2 * 2 ** (3.32 * b.decay / 127), peak = 4.25 * envmod / 127, boost = 3 * accent / 127;
+      rect(ex, 96, ew, 132, C.panel, 8);
+      text(ex + 10, 104, `DECAY  ${Math.round(tau * 1000)} ms`, 12, C.gray);
+      rect(ex + 10, 218, ew - 20, 1, C.rule);
+      const curve = (height, t0) => range60(i => [ex + 10 + (ew - 20) * i / 59, 218 - height * Math.exp(-1.5 * i / 59 / t0) * 90 / 7.25]);
+      if (accent) polyline(curve(peak + boost, .2), C.amber, 1.5);
+      polyline(curve(peak, tau), C.sky, 2.5);
+      // Voice: two cycles of the saw-to-square morph, then the slide's glide over 200 ms.
+      const vx = 610, vw = 178, m = b.wave / 127, slide = 6 * 2 ** (5 * b.slide / 127);
+      rect(vx, 96, vw, 132, C.panel, 8);
+      text(vx + 10, 104, b.wave === 0 ? "WAVE  SAW" : b.wave === 127 ? "WAVE  SQUARE" : `WAVE  ${Math.round(b.wave * 100 / 127)}% SQUARE`, 12, C.gray);
+      polyline(Array.from({length: 128}, (_, i) => {
+        const ph = i === 127 ? 1 : (2 * i / 127) % 1, saw = 1 - 2 * ph, sq = ph < .5 ? 1 : -1;
+        return [vx + 10 + (vw - 20) * i / 127, 150 - 20 * (saw + m * (sq - saw))];
+      }), C.sky, 2);
+      text(vx + 10, 180, `SLIDE  ${Math.round(slide)} ms`, 12, C.gray);
+      polyline(Array.from({length: 40}, (_, i) => [vx + 90 + 78 * i / 39, 216 - 22 * (1 - Math.exp(-200 * i / 39 / slide))]), C.mint, 1.5);
+    }
+    text(56, 250, "ARP", 13, e.arp ? C.sky : C.dim);
   });
-  rect(x0, y0, w, h, C.panel, 8);
-  for (let k = 1; k < 8; k++) rect(x0 + k * w / 8, y0 + 8, 1, h - 16, C.grid);
-  const knee = x0 + 30 + e.cutoff / 127 * (w - 90), q = e.resonance / 127;
-  const yAt = x => {
-    const d = x - knee, base = d < 0 ? 0 : Math.min(h - 40, d * 1.15);
-    return y0 + 34 + base - q * 46 * Math.exp(-(d * d) / 260);
-  };
-  g.beginPath(); g.moveTo(x0 + 8, y0 + h - 8);
-  for (let x = x0 + 8; x <= x0 + w - 8; x += 2) g.lineTo(x, yAt(x));
-  g.lineTo(x0 + w - 8, y0 + h - 8); g.closePath(); g.fillStyle = mix(C.panel, C.sky, .14); g.fill();
-  g.beginPath();
-  for (let x = x0 + 8; x <= x0 + w - 8; x += 2) x === x0 + 8 ? g.moveTo(x, yAt(x)) : g.lineTo(x, yAt(x));
-  g.strokeStyle = C.sky; g.lineWidth = 2.5; g.stroke();
-  rect(knee - 1, y0 + h - 12, 3, 8, C.mint, 1);
-  // Arp lane: sixteen steps of the chosen direction over four held notes.
-  text(x0, y0 + h + 14, "ARP", 13, e.arp ? C.sky : C.dim);
-  });
+  // Arp lane: sixteen steps of the chosen direction over four held notes; the playing step is white.
   const pattern = [[], [0, 1, 2, 3], [3, 2, 1, 0], [0, 1, 2, 3, 2, 1]][e.arp];
   for (let i = 0; i < 16; i++) {
-    const n = pattern.length ? pattern[i % pattern.length] : 0, x = x0 + 44 + i * (w - 44) / 16;
-    rect(x, y0 + h + 40 - n * 6, (w - 44) / 16 - 6, 4, e.arp ? (i === state.step ? C.white : mix(C.panel, C.sky, .7)) : C.rule, 2);
+    const n = pattern.length ? pattern[i % pattern.length] : 0;
+    rect(100 + 43 * i, 278 - n * 6, 37, 4, e.arp ? (i === state.step && state.playing ? C.white : mix(C.panel, C.sky, .7)) : C.rule, 2);
   }
   synthStrip(C.sky, [3, e.cutoff, e.cutoff], [4, e.resonance, e.resonance], e.poly ? "Hold a chord: four voices" : "SEL for Poly");
 }
+const range60 = f => Array.from({length: 60}, (_, i) => f(i));
 
 // Chord: the same chord rules as firmware/chord.h, drawn on a wide keyboard.
 const CHORD_QUALITY = ["Maj", "Min", "7", "Maj7", "Min7", "Sus2", "Sus4", "Dim", "Aug", "Add9"];

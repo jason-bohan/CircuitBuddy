@@ -27,7 +27,7 @@ static bool apply(CBLogicalState *s, uint8_t cmd, const uint8_t *p, size_t n) {
         uint16_t rev = u14(p + 3);
         if (rev != s->revision || s->page != p[0] || s->track != p[1]) {
             /* A new page: what belonged to the old one is gone. */
-            s->has_organ = false;
+            s->has_organ = false; s->has_bass = false;
             s->peaks_known = 0; s->note_count = 0; s->title[0] = 0; s->cursor = CB_CURSOR_NONE;
             s->view_in = 0; s->view_out = 16383;
             s->trim_in = s->trim_out = s->loop_in = s->loop_out = s->duration_ms = 0;
@@ -70,6 +70,11 @@ static bool apply(CBLogicalState *s, uint8_t cmd, const uint8_t *p, size_t n) {
         if (s->has_fm) { s->fm_ratio = p[11]; s->fm_depth = p[12]; s->fm_feedback = p[13]; s->fm_decay = p[14]; }
         s->has_organ = s->engine == 7 && n >= 17 && p[15] < 4 && p[16] < 128;
         if (s->has_organ) { s->organ_stops = p[15]; s->organ_speed = p[16]; }
+        /* Bytes 17-23 (Bass page only): env mod, decay, accent, drive, wave, slide, preset (16: Custom). */
+        s->has_bass = s->engine == 4 && n >= 24 && p[17] < 128 && p[18] < 128 && p[19] < 128 && p[20] < 128
+                      && p[21] < 128 && p[22] < 128 && p[23] <= 16;
+        if (s->has_bass) { s->bass_envmod = p[17]; s->bass_decay = p[18]; s->bass_accent = p[19]; s->bass_drive = p[20];
+                           s->bass_wave = p[21]; s->bass_slide = p[22]; s->bass_preset = p[23]; }
         return true;
     case CB_MSG_STATUS:
         if (n < 5) return false;
