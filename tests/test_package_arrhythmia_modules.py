@@ -94,7 +94,11 @@ class ModuleBundleTest(unittest.TestCase):
                 for name in (*pack.STOCK, pack.BUDDY_NAME):
                     (folder / name.upper()).write_bytes(archive.read("modules/" + name))
             (folder / "07CUSTOM.MOD").write_bytes(module(3))
-            self.assertTrue(pack.check_card(root, bundle)[0])
+            ok, report = pack.check_card(root, bundle)
+            self.assertTrue(ok)
+            row = next(line.split() for line in report if line.startswith("01-08"))
+            self.assertEqual(row[2], "02RAIN")
+            self.assertEqual(row[6:8], ["06CBGRID", "07CUSTOM"])
             (folder / "06CBGRID.MOD").rename(folder / "02CBGRID.MOD")
             (folder / "01LIFE.MOD").write_bytes(module(33))
             snapshot = {p.name: p.read_bytes() for p in folder.iterdir()}
@@ -105,6 +109,8 @@ class ModuleBundleTest(unittest.TestCase):
             self.assertRegex(text, r"06cbgrid\.mod +missing")
             self.assertIn("Pad 02 also requested by 02CBGRID.MOD", text)
             self.assertIn("10/12 bundled files match", text)
+            row = next(line.split() for line in report if line.startswith("01-08"))
+            self.assertEqual((row[2], row[6]), ("02CBGRID", "02RAIN"))
             self.assertEqual({p.name: p.read_bytes() for p in folder.iterdir()}, snapshot)
 
     def test_card_backup_with_more_than_32_eligible_files(self):
@@ -117,6 +123,24 @@ class ModuleBundleTest(unittest.TestCase):
             ok, report = pack.check_card(root, self.build())
             self.assertFalse(ok)
             self.assertIn("33 eligible files exceed the 32-pad picker", report)
+            self.assertIn("Outside the picker: x9.mod", report)
+
+    def test_picker_reserves_numbered_pads_before_filling_holes(self):
+        names = ["32LAST.MOD", "02B.mod", "z.mod", "0.mod", "02a.mod", "01x.mod", "00Y.mod"]
+        pads, omitted = pack.picker_layout(names)
+        self.assertEqual(pads[:6], ["01x.mod", "02a.mod", "02B.mod", "0.mod", "00Y.mod", "z.mod"])
+        self.assertEqual(pads[31], "32LAST.MOD")
+        self.assertEqual(omitted, [])
+
+    def test_ambiguous_short_name_suppresses_picker_preview(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "modules").mkdir()
+            (root / "modules/02custom long.mod").write_bytes(module(3))
+            ok, report = pack.check_card(root, self.build())
+            self.assertFalse(ok)
+            self.assertTrue(any(line.startswith("Picker layout unavailable") for line in report))
+            self.assertFalse(any(line.startswith("01-08") for line in report))
 
     def test_cli_never_overwrites_output(self):
         self.upstream["web/module-assets.json"] = json.dumps(self.rows).encode()

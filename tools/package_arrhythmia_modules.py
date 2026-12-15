@@ -99,6 +99,29 @@ def build_bundle(upstream, buddy, buddy_revision):
     return output.getvalue()
 
 
+def picker_layout(names):
+    """Arrhythmia 7474's list_cmp, name_insert and two-pass layout for known 8.3 names."""
+    def pad(name):
+        prefix = name[:2]
+        if prefix.isdigit() and 1 <= int(prefix) <= 32:
+            return int(prefix)
+        return 0
+
+    ordered = sorted(names, key=lambda name: (not pad(name), name.upper()))
+    pads = [None] * 32
+    unplaced = []
+    for name in ordered[:32]:
+        number = pad(name)
+        if number and pads[number - 1] is None:
+            pads[number - 1] = name
+        else:
+            unplaced.append(name)
+    free = (i for i, occupant in enumerate(pads) if occupant is None)
+    for name in unplaced:
+        pads[next(free)] = name
+    return pads, ordered[32:]
+
+
 def check_card(root, bundle):
     """Compare a backup's module directory with a freshly built, trusted bundle."""
     folders = [p for p in root.iterdir() if p.name.lower() == "modules" and p.is_dir()]
@@ -107,7 +130,8 @@ def check_card(root, bundle):
     files = {}
     by_pad = {}
     issues = []
-    count = 0
+    eligible = []
+    known_names = True
     for path in sorted(folders[0].iterdir()):
         name = path.name.lower()
         if path.suffix.lower() != ".mod" or path.name.startswith(".") or not path.is_file():
@@ -117,12 +141,16 @@ def check_card(root, bundle):
             continue
         files.setdefault(name, []).append(path)
         if 26 <= info.st_size <= 15360:
-            count += 1
+            eligible.append(path.name)
             by_pad.setdefault(name[:2], []).append(path.name)
             if not re.fullmatch(r"[A-Za-z0-9!#$%&'()@^_`{}~-]{1,8}", path.stem):
                 issues.append(f"Check FAT short-name alias for {path.name}")
-    if count > 32:
-        issues.append(f"{count} eligible files exceed the 32-pad picker")
+                known_names = False
+    if len({name.upper() for name in eligible}) != len(eligible):
+        issues.append("Some module names are identical on FAT")
+        known_names = False
+    if len(eligible) > 32:
+        issues.append(f"{len(eligible)} eligible files exceed the 32-pad picker")
 
     rows = []
     matched = 0
@@ -143,7 +171,18 @@ def check_card(root, bundle):
             others = [other for other in by_pad.get(name[:2], []) if other.lower() != name]
             if others:
                 issues.append(f"Pad {name[:2]} also requested by {', '.join(others)}")
-    return matched == len(rows) and not issues, [*rows, *issues, f"{matched}/{len(rows)} bundled files match"]
+    report = [*rows, *issues, f"{matched}/{len(rows)} bundled files match"]
+    if known_names:
+        pads, omitted = picker_layout(eligible)
+        report.append("Expected picker (top row first)")
+        for start in range(0, 32, 8):
+            cells = [Path(name).stem if name else "-" for name in pads[start:start+8]]
+            report.append(f"{start+1:02}-{start+8:02}  " + "  ".join(f"{s:<8}" for s in cells).rstrip())
+        if omitted:
+            report.append(f"Outside the picker: {', '.join(omitted)}")
+    else:
+        report.append("Picker layout unavailable: the backup does not establish unique FAT short names.")
+    return matched == len(rows) and not issues, report
 
 
 def main(argv=None):

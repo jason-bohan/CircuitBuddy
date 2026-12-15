@@ -43,6 +43,15 @@ uncertain short names or more than 32 eligible modules give status 1.
 Extra modules on free pads are allowed. The physical picker and host
 firmware version still need a bench check.
 
+The four rows underneath show the predicted pad layout, starting at the
+top left. A dash means an empty pad. For example, if both
+`02cbgrid.mod` and `02rain.mod` are present, Buddy Grid sorts first and
+takes pad 2. Rain moves to the first free pad after the numbered modules
+are placed. Files beyond the picker's 32-entry limit are listed separately.
+If the backup does not preserve an unambiguous short name, the checker
+withholds the preview. The ordering follows the pinned
+[Arrhythmia picker implementation](https://github.com/llcoolkm/arrhythmia/blob/9f4a5e2dc9cecdfb4a3be2c62d5dc48e77632d30/patches/src/devkit_abi3.c#L2093-L2124).
+
 ## Owner bench check
 
 1. Back up the Rhythm card. Extract the ZIP on the computer first and
