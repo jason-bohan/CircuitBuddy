@@ -1,3 +1,5 @@
+import {buddyPlayPanel} from "./buddy-play-panel.js";
+import {controlNames,controlValue,defaultPatch,validPatch} from "./buddy-play-voice.js";
 import {bindHeldButton} from "./rhythm-gestures.js";
 import {bloomTakes,bloomPlayer,pressureBloom,validBloomRegions} from "./pressure-bloom.js";
 import {bindCuePads} from "./lab-cue-pads.js";
@@ -79,6 +81,16 @@ let padLoop=new OrganLoop(),padArmed=false,padBuffer=null;
 const livePad=new Map();
 const sequencedPad=new Map();
 const padSelected=()=>keySound.value===pressureBloom.slot;
+let padFocus=0;
+const padPerformance=()=>padSelected()&&["step","engines"].includes(editPage)&&!mixer.open;
+function changePad(i,value){
+ const patch=bloom.patch;
+ padFocus=i;patch[i]=i>=13?(value>0?100:0):clamp(Math.round(value),0,100);
+ bloom.setPatch(patch);dirty();render();
+}
+const paintBuddyPanel=buddyPlayPanel($("buddyPlayPanel"),{change:changePad,focus(i){padFocus=i;render();},
+ output(v){$("master").value=v;$("master").dispatchEvent(new Event("input"));dirty();render();},noteOn:keyDown,noteOff:keyUp});
+
 const liveOrgan=new Map(),sequencedOrgan=new Map();
 if(backbeat && query.get("take")==="rotor"){
  for(const [step,root] of [[0,53],[8,58]])for(const interval of [0,4,7]){
@@ -459,7 +471,7 @@ function trackControl(i,v){tracks[selectedTrack()].macro[i]=clamp(v,0,127);dirty
 const index=i=>(Math.floor(tr/4)*4+(i>>3))*stride+page*8+i%8;
 function msg(s){$("status").textContent=s;}
 function dirty(){msg(cardMode?"Unsaved changes · Simulated card":"Unsaved changes · Browser storage");}
-function route(){rig.master(Number($("master").value),Number($("filter").value),line);rig.tempo(bpm());}
+function route(){rig.master(Number($("master").value),Number($("filter").value),line);rig.tempo(bpm());bloom.tempo(bpm());}
 async function enable(){
  const audioReady=rig.enable(!!(organLoop.notes.length||Object.keys(organLoop.rotor).length));
  const ringsReady=rig.ctx && (rings.hasLane||rig.engine==="Rings") ? rings.enable(rig.ctx,rig.filter) : null;
@@ -483,7 +495,10 @@ function sendState(force=false){
   const ringsVisible=!$("ringsRoll").hidden;
   const region=editingPad?bloom.editor:null;
   if(region)padView.editor=region;
-  const screenKey=padView?sKey+"/pad/"+padView.notes+"/"+(editingPad?[region.index,region.loop,region.loopStart,region.loopEnd,!!region.peaks]:padView.step)+"/"+padView.status:
+  if(padView){padView.patch=bloom.patch;padView.focus=padFocus;}
+  $("buddyPlayPanel").hidden=!padSelected();
+  if(padSelected())paintBuddyPanel(bloom.patch,padFocus,padNotes,Number($("master").value));
+  const screenKey=padView?sKey+"/pad/"+padFocus+"/"+padView.patch+"/"+padView.notes+"/"+(editingPad?[region.index,region.loop,region.loopStart,region.loopEnd,!!region.peaks]:padView.step)+"/"+padView.status:
     ringsVisible?sKey+"/rings/"+ringsVersion+"/"+ringsCursor:rollVisible?sKey+"/roll/"+rollRenderId+"/"+organCursor:sKey;
   if(!force&&lastScreen===screenKey)return;lastScreen=screenKey;
   const state={app:"CircuitBuddy",type:"state",track:track+1,step:selected%stride+1,velocity:s.velocity,repeats:s.repeats,midi,playing:clock!==null,page:editPage,start,end,peaks,name:names[tracks[track].sound]};
@@ -689,15 +704,18 @@ $("padLoopToggle").onclick=()=>{bloom.toggleLoop();dirty();render();};
 function dialTarget(i,shift=false){
  if(editPage==="padLoop"&&padSelected()&&!mixer.open&&(i===1||i===2))
    return {kind:i===1?"loopStart":"loopEnd",min:0,max:120};
+ if(padPerformance()&&view==="Steps")return {kind:"padMacro",min:0,max:100};
  const kind=view==="TrackFX"?sendFamily:mixer.open?(shiftHeld()||shift?"pan":"volume"):"macro";
  return {kind,lane:kind==="macro"?tr:i,min:kind==="pan"?-100:0,max:kind==="pan"?100:127};
 }
 function dialValue(i,{kind,lane}){
+ if(kind==="padMacro")return bloom.patch[i];
  if(kind==="loopStart"||kind==="loopEnd")return bloom.editor[kind]/2400;
  return kind==="macro"?tracks[lane].macro[i]:laneMix[lane][kind];
 }
 function changeDial(i,{kind,lane,min,max},value){
  const v=clamp(Math.round(value),min,max);
+ if(kind==="padMacro"){changePad(i,v);return;}
  if(kind==="loopStart"||kind==="loopEnd"){adjustPadMarker(kind,v*2400);return;}
  if(kind==="macro"){tracks[lane].macro[i]=v;dirty();}
  else{
@@ -727,6 +745,10 @@ for(let i=0;i<8;i++){
    label.dataset.send=send?kind:"";
    title.textContent=(i+1)+" "+(send?kind.toUpperCase():mix?parameter.toUpperCase():macros[i]);
    read.hidden=!mix;read.textContent=kind==="pan"?(v===0?"CTR":(v<0?"L ":"R ")+Math.abs(v)):valueText;
+   if(kind==="padMacro"){
+     range.setAttribute("aria-label","Rhythm "+controlNames[i]);range.setAttribute("aria-valuetext",controlValue(i,v));
+     title.textContent=(i+1)+" "+controlNames[i];read.textContent=controlValue(i,v);
+   }
    if(loop){
      const name=kind==="loopStart"?"Loop start":"Loop end",seconds=(v*.05).toFixed(2)+" s";
      range.setAttribute("aria-label",name);range.setAttribute("aria-valuetext",seconds);
@@ -1023,7 +1045,7 @@ $("soundColor").oninput=e=>{tracks[tr].color=e.target.value;dirty();render();};
 $("mute").onclick=()=>{tracks[tr].mute=!tracks[tr].mute;dirty();render();};
 for(const [field,hi] of [["velocity",127],["repeats",4]])$(field).oninput=()=>{if(midi){writeEditorStep(selected,{...editorStep(selected),[field]:clamp(Number($(field).value),1,hi)});dirty();render();}};
 const bpm=()=>clamp(Math.round(Number($("tempo").value)||112),40,240);
-$("tempo").onchange=()=>{$("tempo").value=bpm();route();dirty();};$("master").oninput=$("filter").oninput=route;
+$("tempo").onchange=()=>{$("tempo").value=bpm();route();dirty();};$("master").oninput=()=>{route();sendState();};$("filter").oninput=route;
 function schedule(){
  while(nextTime<rig.ctx.currentTime+.08){
   const at=Math.max(nextTime,rig.ctx.currentTime),col=nextCol,beat=15/bpm();
@@ -1116,7 +1138,7 @@ async function save(){if(cardBusy)return;try{
  const take=OrganLoop.load(organLoop.snapshot());take.held=new Map(organLoop.held);take.finish(recordTick());
  const part=rings.snapshot(recordTick());
  const pad=OrganLoop.load(padLoop.snapshot());pad.held=new Map(padLoop.held);pad.finish(recordTick());
- const pattern={version:3,patternLength,bpm:bpm(),steps,tracks,...(backbeat?{fillEdits,padRegions:bloom.regions}:{}),gridEffect:fx,chorus,scan,organ,
+ const pattern={version:3,patternLength,bpm:bpm(),steps,tracks,...(backbeat?{fillEdits,padRegions:bloom.regions,padPatch:bloom.patch.map((v,i)=>i===11?50:i===16?0:v)}:{}),gridEffect:fx,chorus,scan,organ,
    ...(pad.notes.length?{pressureBloom:{length:pad.length,notes:pad.notes}}:{}),
    organLoop:take.snapshot(),...(part?{rings:part}:{}),...(rig.engine==="Rings"?{rollView:"Rings"}:{}),engine:rig.engine==="Rings"?"Organ":rig.engine,arpMode,engineArps:{...engineArps},master:Number($("master").value),filter:Number($("filter").value)};
  if(cardMode){
@@ -1153,6 +1175,8 @@ async function loadProject(initial=false){if(cardBusy)return;cancelStepModifiers
  if(!int(restoredOrgan.stops,0,3)||!int(restoredOrgan.speed,0,127)||!["Organ","WTS"].includes(engine))throw Error();
  const restoredLoop=p.organLoop===undefined?new OrganLoop(p.patternLength):OrganLoop.load(p.organLoop);
  const restoredPad=p.pressureBloom===undefined?new OrganLoop(p.patternLength):OrganLoop.load({...p.pressureBloom,rotor:{}});
+ const restoredPatch=p.padPatch??defaultPatch;
+ if(!validPatch(restoredPatch))throw Error("Invalid Buddy Play patch");
  const restoredRegions=p.padRegions;
  if(restoredRegions!==undefined&&!validBloomRegions(restoredRegions))throw Error("Invalid pad loop points");
  if(!int(p.arpMode??0,0,3)||!int(p.master??75,0,100)||!int(p.filter??0,-64,63))throw Error("Invalid mixer or arp setting");
@@ -1170,7 +1194,7 @@ async function loadProject(initial=false){if(cardBusy)return;cancelStepModifiers
  });
  if(!initial)stop();
  padLoop=restoredPad;
- bloom.setRegions(restoredRegions);
+ bloom.setRegions(restoredRegions);bloom.setPatch(restoredPatch);
  organLoop=restoredLoop;cancelAll();scan=savedScan;rig.setScan(scan);chorus=restoredChorus;rig.setChorus(chorus);setEffect(restoredFX);steps=p.steps;tracks=p.tracks;patternLength=p.patternLength;fillEdits=p.fillEdits??Array(128).fill(null);$("tempo").value=p.bpm;
  setArp(engineArps[rig.engine]);$("master").value=p.master??75;$("filter").value=p.filter??0;
  if(cardMode)cardRevision=card.revision;
@@ -1204,7 +1228,15 @@ window.addEventListener("message",async e=>{
  if(e.origin!==location.origin||![pop,$("fm").contentWindow].includes(e.source)||e.data?.app!=="CircuitBuddy")return;
  const m=e.data,peer=e.source===pop?"pop":"dock",voice=peer+"-"+m.k;
  if(m.type==="ready"){sendState(true);return;}
+ if(padPerformance()&&m.type==="menuTurn"&&Number.isInteger(m.d)){
+   padFocus=clamp(padFocus+m.d,0,controlNames.length-1);render();return;
+ }
+ if(padPerformance()&&m.type==="delta"&&Number.isInteger(m.d)&&["velocity","repeats"].includes(m.field)){
+   changePad(padFocus,padFocus>=13?(m.d>0?100:0):bloom.patch[padFocus]+m.d*(m.field==="velocity"?5:1));return;
+ }
  if(m.type==="button"){
+   if(padPerformance()&&m.b==="FX"){padFocus=8;render();return;}
+   if(padPerformance()&&m.b==="SEL"&&padFocus>=13){changePad(padFocus,100-bloom.patch[padFocus]);return;}
    if(m.b==="EDIT"&&padSelected()){
      if(editPage==="padLoop"){openPage("step");return;}
      bloom.follow();cancelDials();openPage("padLoop");
@@ -1284,6 +1316,7 @@ window.addEventListener("blur",cancelAll);
 let midiPaint=0;
 setupHardwareMidi({
  padControl(cc,value){
+   if(padPerformance()&&view==="Steps"&&cc>=21&&cc<=28){changePad(cc-21,value*100/127);return true;}
    if(!padSelected()||editPage!=="padLoop"||![22,23,86,87].includes(cc))return false;
    if(cc===22||cc===23)adjustPadMarker(cc===22?"loopStart":"loopEnd",Math.round(value*120/127)*2400);
    return true;

@@ -1,3 +1,5 @@
+import {defaultPatch,PadEffects,validPatch} from "./buddy-play-voice.js";
+
 export const pressureBloom = {
   slot:"pressure-bloom", name:"Pressure Bloom", root:60,
   file:new URL("./buddy-pads/Pressure-Bloom-C4.wav",import.meta.url).href,
@@ -29,6 +31,7 @@ export function sustainBloom(source, offset=0) {
 // Shares the lab's audio clock and master bus with the backing pattern.
 export function bloomPlayer() {
   let ready,regions=defaultRegions(),selected=0,lastPlayed=0;
+  let patch=[...defaultPatch],bus,bpm=100;
   const held=new Map(),data=[],rounds=new Map();
   function load(context) {
     ready??=Promise.all(bloomTakes.map(async (take,i)=>{
@@ -56,22 +59,26 @@ export function bloomPlayer() {
     if(!voice)return;
     held.delete(id);
     const now=at??voice.source.context.currentTime;
-    voice.gain.gain.setTargetAtTime(0,now,.09);
-    voice.source.stop(now+.55);
+    const tail=.008+.91*(patch[3]/100)**2;
+    voice.gain.gain.cancelAndHoldAtTime(now);
+    voice.gain.gain.setTargetAtTime(0,now,tail);
+    voice.source.stop(now+tail*6);
   }
   function attack(context,output,buffer,id,pitch,velocity,at=context.currentTime) {
     release(id,at);
-    const source=context.createBufferSource(),gain=context.createGain();
+    if(!bus){bus=new PadEffects(context,output);bus.apply(patch,bpm);}
+    const fx=bus,source=context.createBufferSource(),gain=context.createGain(),filter=context.createBiquadFilter();
     const z=bloomZones.findIndex(zone=>pitch>=zone.noteStart&&pitch<=zone.noteEnd);
     const rr=rounds.get(pitch)??0,index=z*2+rr;
     rounds.set(pitch,1-rr);lastPlayed=index;
     source.buffer=data[index]?.buffer??buffer;
     source.playbackRate.value=2**((pitch-bloomTakes[index].root)/12);
     apply(source,index);
-    gain.gain.value=.45*velocity/127;
-    source.connect(gain).connect(output);
-    source.onended=()=>{if(held.get(id)?.source===source)held.delete(id);source.disconnect();gain.disconnect();};
-    held.set(id,{source,gain,index});
+    const voice={source,gain,index,filter};
+    fx.attack(voice,patch,velocity,at);
+    source.connect(filter).connect(gain).connect(fx.input);
+    source.onended=()=>{if(held.get(id)?.source===source)held.delete(id);fx.detach(source);source.disconnect();filter.disconnect();gain.disconnect();};
+    held.set(id,voice);
     source.start(at);
   }
   function setRegions(next){
@@ -96,9 +103,16 @@ export function bloomPlayer() {
     selected=playing.at(-1)?.[1].index??lastPlayed;
   }
   return {load,attack,release,setRegions,setMarker,toggleLoop,follow,
+    get patch(){return [...patch];},
+    setPatch(next){
+      if(!validPatch(next))throw Error("Invalid Buddy Play controls");
+      const old=patch;patch=[...next];bus?.apply(patch,bpm);
+      for(const voice of held.values())for(let i=0;i<13;i++)if(old[i]!==patch[i])bus.edit(voice,patch,i);
+    },
+    tempo(value){if(bpm!==value){bpm=value;if(bus)bus.apply(patch,bpm);}},
     select(index){if(Number.isInteger(index)&&index>=0&&index<bloomTakes.length)selected=index;},
     get regions(){return regions.map(r=>({...r}));},
     get editor(){return {...bloomTakes[selected],...regions[selected],index:selected,peaks:data[selected]?.peaks};},
-    clear(){for(const id of held.keys())release(id);rounds.clear();}
+    clear(){for(const id of held.keys())release(id);rounds.clear();bus?.dispose();bus=null;patch[11]=50;patch[16]=0;}
   };
 }

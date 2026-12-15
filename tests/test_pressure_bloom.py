@@ -62,7 +62,12 @@ class PressureBloomCardTest(unittest.TestCase):
             song = backbeat()
             lane = dict(length=16, notes=[dict(step=0, pitch=p, gate=7, velocity=90) for p in (60,64,67)])
             regions=[dict(loop=1,loopStart=12000,loopEnd=96000) for _ in range(4)]
-            call(url, dict(revision=0, pattern=dict(song, pressureBloom=lane,padRegions=regions)))
+            patch = [60]*11 + [50,0,100,0,0,0]
+            call(url, dict(revision=0, pattern=dict(song, pressureBloom=lane,padRegions=regions,padPatch=patch)))
+            for invalid in (patch[:-1], [101]+patch[1:], patch[:-1]+[4]):
+                with self.assertRaises(HTTPError) as error:
+                    call(url,dict(revision=1,pattern=dict(song,padPatch=invalid)))
+                self.assertEqual(error.exception.code,400)
             bad = dict(lane, notes=[dict(step=0, pitch=60, velocity=100, gate=17)])
             with self.assertRaises(HTTPError) as error:
                 call(url, dict(revision=1, pattern=dict(song, pressureBloom=bad)))
@@ -74,10 +79,72 @@ class PressureBloomCardTest(unittest.TestCase):
             call(url, song)
             self.assertEqual(call(url)["pattern"]["pressureBloom"], lane)
             self.assertEqual(call(url)["pattern"]["padRegions"], regions)
+            self.assertEqual(call(url)["pattern"]["padPatch"], patch)
 
 
 @unittest.skipUnless(os.getenv("CB_BROWSER_AFTERGLOW_TEST"), "Set CB_BROWSER_AFTERGLOW_TEST for Playwright")
 class PressureBloomTest(unittest.TestCase):
+    def test_performance_panel_sound_controls_and_card_recall(self):
+        from playwright.sync_api import expect, sync_playwright
+        with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:
+            song=backbeat()
+            call(url,song)
+            with pw.chromium.launch(executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None,
+                                    channel=os.getenv("CB_BROWSER_CHANNEL") or None,args=["--mute-audio"]) as browser:
+                p=browser.new_page()
+                p.goto(url+"/?pattern=buddy-backbeat&card=sim&keys=pressure-bloom&panel=buddy-play")
+                expect(p.locator("#status")).to_contain_text("revision 1",timeout=15000)
+                panel=p.locator("#buddyPlayPanel")
+                expect(panel.locator(".bp-dial")).to_have_count(11)
+                expect(panel.locator(".bp-slides input")).to_have_count(2)
+                expect(panel.locator(".bp-pads button")).to_have_count(4)
+                fm=p.frame_locator("#fm")
+                panel.get_by_label("Buddy Play Cutoff",exact=True).fill("61")
+                expect(p.get_by_role("slider",name="Rhythm Cutoff",exact=True)).to_have_value("61")
+                expect(fm.locator("[data-control]")).to_have_text("Cutoff")
+                fm.get_by_label("Cutoff fine",exact=True).press("ArrowUp")
+                expect(panel.get_by_label("Buddy Play Cutoff",exact=True)).to_have_value("62")
+                panel.get_by_role("button",name="Buddy Play Chorus").click()
+                p.locator("#master").fill("70")
+                expect(panel.get_by_label("Buddy Play Output",exact=True)).to_have_value("70")
+                panel.get_by_label("Buddy Play Output",exact=True).fill("69")
+                expect(p.locator("#master")).to_have_value("69")
+                p.locator("#panelSave").click()
+                expect(p.locator("#status")).to_contain_text("Saved Buddy Backbeat")
+                restored=call(url)["pattern"]
+                self.assertEqual((restored["padPatch"][4],restored["padPatch"][13],restored["master"]),(62,100,69))
+                self.assertEqual(restored["organLoop"],song["organLoop"])
+                p.reload()
+                expect(panel.get_by_label("Buddy Play Cutoff",exact=True)).to_have_value("62",timeout=15000)
+                expect(panel.get_by_label("Buddy Play Chorus")).to_have_attribute("aria-pressed","true")
+                # Exercise each distinct control against a repeatable, harmonically rich note.
+                # Freeze needs a loaded delay line, so engage it partway through the note.
+                differences=p.evaluate("""async()=>{
+                  const {bloomPlayer}=await import('/pressure-bloom.js');
+                  const {defaultPatch}=await import('/buddy-play-voice.js');
+                  const sr=24000,decode=new OfflineAudioContext(2,1,sr);
+                  const sample=await decode.decodeAudioData(await (await fetch('/buddy-pads/Pressure-Bloom-C4.wav')).arrayBuffer());
+                  async function run(i){
+                    const c=new OfflineAudioContext(2,Math.round(sr*1.65),sr),player=bloomPlayer(),patch=[...defaultPatch];
+                    patch[2]=58;patch[4]=48;
+                    if(i>=0 && i!==16)patch[i]=i>=13?100:86;
+                    player.setPatch(patch);
+                    player.attack(c,c.destination,sample,'test',60,110,0);
+                    player.release('test',.85);
+                    if(i===16)c.suspend(.5).then(()=>{patch[16]=100;player.setPatch(patch);return c.resume();});
+                    return (await c.startRendering()).getChannelData(0);
+                  }
+                  const ref=await run(-1),errors=[];
+                  for(let i=0;i<17;i++){
+                    const a=await run(i);let sum=0;
+                    for(let j=0;j<a.length;j++)sum+=(a[j]-ref[j])**2;
+                    errors.push(Math.sqrt(sum/a.length));
+                  }
+                  return errors;
+                }""")
+                for i,difference in enumerate(differences):
+                    self.assertGreater(difference,.0001,f"control {i} produced no measurable change")
+
     def test_shared_loop_markers_on_held_note_and_independent_takes(self):
         from playwright.sync_api import expect, sync_playwright
 
@@ -167,7 +234,7 @@ class PressureBloomTest(unittest.TestCase):
                 self.assertEqual(saved["padRegions"][0],dict(loop=1,loopStart=98400,loopEnd=100800))
                 self.assertEqual(saved["padRegions"][3]["loop"],0)
                 p.reload()
-                expect(p.locator("#status")).to_contain_text("revision 2")
+                expect(p.locator("#status")).to_contain_text("revision 2",timeout=15000)
                 edit.click()
                 expect(fm.locator("[data-start-time]")).to_have_text("2.05 s")
 

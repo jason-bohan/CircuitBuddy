@@ -1,5 +1,6 @@
 import {drawDisplay} from "./display.js";
 import {fm1Panel} from "./vendor/fm1panel.js";
+import {controlNames} from "./buddy-play-voice.js";
 import {menus} from "./menus.js";
 const embedded=parent!==window, lab=embedded?parent:opener;
 document.body.classList.toggle("embedded",embedded);
@@ -25,14 +26,18 @@ window.addEventListener("message",e=>{
  buddyKeys=!!s.buddyPlay;
  if(!buddyKeys || (wasPlaying&&!s.playing))for(const release of releaseLatched)release();
  wasPlaying=s.playing;
- panel.knobs.KNOB1.g.setAttribute("aria-label",s.buddyPlay?.editor?"Loop start":"velocity");
- panel.knobs.KNOB2.g.setAttribute("aria-label",s.buddyPlay?.editor?"Loop end":"repeats");
- const ed=s.buddyPlay?.editor;
- if(ed)for(const [key,value] of [["KNOB1",ed.loopStart],["KNOB2",ed.loopEnd]]){
-   const k=panel.knobs[key];k.angle=-135+270*value/ed.frames;
-   k.ind.setAttribute("transform",`rotate(${k.angle} ${k.x} ${k.y})`);
-   k.g.setAttribute("aria-disabled",String(!ed.loop));
- }else for(const key of ["KNOB1","KNOB2"])panel.knobs[key].g.removeAttribute("aria-disabled");
+ const bp=s.buddyPlay, ed=bp?.editor, name=controlNames[bp?.focus];
+ for(const [i,key] of ["KNOB1","KNOB2"].entries()){
+   const k=panel.knobs[key];
+   k.g.setAttribute("aria-label",ed?(i?"Loop end":"Loop start"):name?name+(i?" fine":" coarse"):(i?"repeats":"velocity"));
+   if(ed)k.g.setAttribute("aria-disabled",String(!ed.loop));
+   else k.g.removeAttribute("aria-disabled");
+   const fraction=ed?(i?ed.loopEnd:ed.loopStart)/ed.frames:name?bp.patch[bp.focus]/100:null;
+   if(fraction!==null){
+     k.angle=-135+270*fraction;
+     k.ind.setAttribute("transform",`rotate(${k.angle} ${k.x} ${k.y})`);
+   }
+ }
  if(!s.midi&&!menus[s.page]&&!["arp","trackfx","envelope"].includes(s.page)){lcd.replaceChildren();displayMessage("MIDI offline");}
  else drawDisplay(lcd,s,menus[s.page]);
  panel.buttonsByLabel.PLAY.g.classList.toggle("lit",s.midi&&s.playing);

@@ -1,3 +1,4 @@
+import {controlNames,controlValue,defaultPatch,macroColors} from "./buddy-play-voice.js";
 // The perforations stay fixed while the colored surfaces behind them respond to pitch.
 const screens=new WeakMap();
 let nextId=0;
@@ -38,6 +39,7 @@ function ledField(editor=false){
       <g data-layer=""><path data-led-wave="" fill="url(#${id}-rear)" d="M-20 151Q23 129 37 133T65 118Q86 92 103 111T133 116Q153 114 177 93T211 103Q223 110 235 101H260V212H-20Z"/></g>
       <g data-layer=""><path data-led-wave="" fill="#cc89b7" d="M-20 162Q23 157 38 143T70 142Q92 153 113 129T151 125Q171 141 193 124T235 124H260V212H-20Z"/></g>
       <g data-layer=""><path data-led-wave="" fill="url(#${id}-front)" d="M-20 159Q27 149 46 154T83 147Q103 131 119 142T147 149Q162 141 180 143T213 147Q224 148 235 139H260V212H-20Z"/></g>
+      ${!editor?macroColors.map((c,i)=>`<ellipse data-macro-light="" cx="${25+i*27}" cy="151" fill="${c}" opacity=".78"/>`).join(""):""}
       ${editor?`<g data-led-knobs=""><ellipse data-glow="loopStart" cy="117" rx="33" ry="85" fill="url(#${id}-mint)" opacity=".32"/>
     <ellipse data-glow="loopEnd" cy="117" rx="33" ry="85" fill="url(#${id}-lilac)" opacity=".32"/></g>`:""}
     </g></g>`;
@@ -74,8 +76,10 @@ function build(svg){
     <text x="12" y="52" fill="#eff7f5" font-weight="650" font-size="23">Pressure Bloom</text>
     <rect x="11" y="67" width="218" height="110" rx="4" fill="#090e17" stroke="#34404e"/>
     ${ledField()}
-    <text x="13" y="196" fill="#a1b5c5" font-size="9" letter-spacing="1.2">NOTES</text>
-    <text x="12" y="216" fill="#ecf4f3" font-weight="600" font-size="14" data-pitches=""/>
+    ${macroColors.map((c,i)=>`<g transform="translate(${25+i*27} 155)"><circle r="10" fill="#302e35" stroke="${c}" stroke-width="1.5"/><path data-needle="" d="M0 -8v4" stroke="#f7f3fc" stroke-width="1.6"/></g>`).join("")}
+    <text x="12" y="195" fill="#e2e6ef" font-weight="650" font-size="15" data-control=""/>
+    <text x="228" y="195" text-anchor="end" fill="#b9e9df" font-size="13" data-value=""/>
+    <text x="12" y="215" fill="#b4c3cf" font-size="11" data-pitches=""/>
     <g data-steps=""/></g>`;
   const root=svg.firstElementChild,steps=root.querySelector("[data-steps]");
   for(let i=0;i<16;i++){
@@ -135,12 +139,18 @@ function drawLoopEditor(svg,e,notes){
   root.querySelector("[data-hint]").textContent=!e.peaks?"Loading waveform…":e.loop?"Rhythm 2 Start  /  3 Length":"One-shot · Loop off";
 }
 
-export function drawBuddyPlay(svg,{notes,step,status,editor}){
+export function drawBuddyPlay(svg,{notes,step,status,editor,patch=defaultPatch,focus=0}){
   if(editor){drawLoopEditor(svg,editor,notes);return;}
   let screen=screens.get(svg);
   if(!screen||screen.root.parentNode!==svg)screen=build(svg);
   screen.status.textContent=status;
   screen.label.textContent=notes.length?notes.slice(0,6).map(noteName).join("   ")+(notes.length>6?"  +"+(notes.length-6):""):"—";
   updateLED(screen.root,notes);
+  screen.root.querySelector("[data-control]").textContent=controlNames[focus];
+  screen.root.querySelector("[data-value]").textContent=controlValue(focus,patch[focus]);
+  screen.root.querySelectorAll("[data-macro-light]").forEach((light,i)=>{
+    light.setAttribute("rx",3+patch[i]*.43);light.setAttribute("ry",4+patch[i]*.73);
+  });
+  screen.root.querySelectorAll("[data-needle]").forEach((needle,i)=>needle.setAttribute("transform","rotate("+(-128+2.56*patch[i])+")"));
   screen.marks.forEach((mark,i)=>mark.setAttribute("fill",i===step?"#a4f3d9":i%4===0?"#718493":"#3a4757"));
 }
