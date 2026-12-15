@@ -32,7 +32,7 @@ The 4×8 pad positions are numbered 1–32 left-to-right, top-to-bottom. Grid FX
 
 ## Buddy Grid overrides
 
-References: [FM‑1 panel contract](FM1_PANEL_CONTROLS.md#native-arp-bass-first), [sequencer gestures](SEQUENCER_GESTURES.md), [parameter lock scopes](PARAMETER_LOCKS.md#one-gesture-two-scopes), and [user manual](USER_MANUAL.md#editing-buddy-backbeat-on-the-rhythm-host-7474).
+References: [FM‑1 panel contract](FM1_PANEL_CONTROLS.md#play-the-selected-synth-with-arp), [sequencer gestures](SEQUENCER_GESTURES.md), [parameter lock scopes](PARAMETER_LOCKS.md#one-gesture-two-scopes), and [user manual](USER_MANUAL.md#editing-buddy-backbeat-on-the-rhythm-host-7474).
 
 | ID | Mode / input | Expected state | Visible and audible result | Evidence |
 | --- | --- | --- | --- | --- |

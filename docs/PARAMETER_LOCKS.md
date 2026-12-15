@@ -1,6 +1,6 @@
 # Make the knobs playable, then make them lockable
 
-This is the planned behavior, not a list of shipped mappings. Start with the [existing Note grid gestures](SEQUENCER_GESTURES.md): Length changes a held note's gate, and FM-1 K2 sets a WTS Scan lock for one pitch. The Organ bridge already gives Rhythm Start a different job, Rotor, in the [Organ sound view](ORGAN_ENGINE.md#sound-and-controls). Preserve those working gestures and verify the rest of the physical controls before remapping them.
+This started as the planned behavior; the first slice below and the LP Filter knob 7 row now ship, and the rest is still planned. Start with the [existing Note grid gestures](SEQUENCER_GESTURES.md): Length changes a held note's gate, and FM-1 K2 sets a WTS Scan lock for one pitch. The Organ bridge already gives Rhythm Start a different job, Rotor, in the [Organ sound view](ORGAN_ENGINE.md#sound-and-controls). Preserve those working gestures and verify the rest of the physical controls before remapping them.
 
 ## One gesture, two scopes
 
@@ -57,7 +57,7 @@ Kit layout edit ignores all eight knobs.
 
 The locks live in the bridge and the kit mixer, not in `grid.c`: the 16-sound kit's steps are bridge data, and the module has no RAM to spare. `02cbgrid.mod` is unchanged.
 
-- **Base sound edit.** With the kit focused and nothing held, Rhythm Start (`AF 111`) changes the sample Start of the last sound struck on a finger pad, so every hit of that sound moves. `editKitSound("cutoff", delta)` does the same for low-pass cutoff (browser panel; no physical knob yet). Values are stored as optional `kit.start` and `kit.cutoff` arrays of 16.
+- **Base sound edit.** With the kit focused and nothing held, Rhythm Start (`AF 111`) changes the sample Start of the last sound struck on a finger pad, so every hit of that sound moves. `editKitSound("cutoff", delta)` does the same for low-pass cutoff (browser panel, or Rhythm knob 7 with the Mixer closed; see below). Values are stored as optional `kit.start` and `kit.cutoff` arrays of 16.
 - **Per-hit locks.** `holdKitHit(step, sound)` holds one hit; the same turn then writes `start` or `cutoff` on that note only. `clearKitLock(id)` removes one lock and the hit inherits the sound again. Only locked values are stored, next to the existing WTS `scan` lock.
 - **Renderer.** A shaped hit is `F0 7D 43 42 58 pack sample velocity start cutoff F7`. Start is 0–127 of the sample length; cutoff 127 is the unfiltered sample, and an unshaped hit still uses the nine-byte packet. Each voice keeps its own one-pole filter, so a locked tail never colours another voice. See [DRUM_ENGINE.md](DRUM_ENGINE.md).
 - **Browser.** The drum kit panel has Start and Cutoff sliders and **Hold this step's hit**.
