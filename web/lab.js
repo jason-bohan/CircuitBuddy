@@ -77,6 +77,7 @@ let chordNotes=[53,57,60],nextTick=0,stepTime=.15;
 let organLoop=new OrganLoop(),organArmed=false,recordBase=0,heardSpeed=null;
 let padLoop=new OrganLoop(),padArmed=false,padBuffer=null;
 const livePad=new Map();
+const sequencedPad=new Map();
 const padSelected=()=>keySound.value===pressureBloom.slot;
 const liveOrgan=new Map(),sequencedOrgan=new Map();
 if(backbeat && query.get("take")==="rotor"){
@@ -138,7 +139,7 @@ async function keyDown(id,note,velocity=127){
      if(padArmed && clock!==null)padLoop.attack(id,note,velocity,recordTick());
      const [,buffer]=await Promise.all([audio,bloom.load(rig.ctx)]);
      padBuffer=buffer;
-     if(pendingNotes.get(id)===token)bloom.attack(rig.ctx,rig.filter,buffer,id,note,velocity);
+     if(pendingNotes.get(id)===token){bloom.attack(rig.ctx,rig.filter,buffer,id,note,velocity);sendState();}
    }else{
      await audio;
      if(pendingNotes.get(id)===token)panelArp.press(id,note,velocity);
@@ -148,8 +149,10 @@ async function keyDown(id,note,velocity=127){
  }
 }
 function keyUp(id){
- if(livePad.delete(id) && padArmed && clock!==null){padLoop.release(id,recordTick());dirty();}
+ const wasPad=livePad.delete(id);
+ if(wasPad && padArmed && clock!==null){padLoop.release(id,recordTick());dirty();}
  pendingNotes.delete(id);bloom.release(id);panelArp.lift(id);
+ if(wasPad)sendState();
 }
 keySound.onchange=()=>{
  for(const id of livePad.keys())keyUp(id);
@@ -469,14 +472,19 @@ function sendState(force=false){
     for(let col=0;col<100;col++){let lo=1,hi=-1;for(let i=Math.floor(col*data.length/100);i<Math.floor((col+1)*data.length/100);i++){lo=Math.min(lo,data[i]);hi=Math.max(hi,data[i]);}peaks.push([lo,hi]);}lastWaveTrack=tracks[track].sound;
   }
   const menuIndex=choices[editPage]??0;
+  const showPad=padSelected()&&["step","engines"].includes(editPage);
+  const padNotes=showPad?[...new Set([...livePad.values()].map(n=>n.note).concat([...sequencedPad.values()]))].sort((a,b)=>a-b):[];
+  const padView=showPad?{notes:padNotes,step:cursor<0?-1:cursor%16,
+    status:padArmed?(clock===null?"ARMED":"REC"):livePad.size?"LIVE":clock!==null?"PLAY":"READY"}:null;
   const sKey=[track,selected,s.velocity,s.repeats,midi,clock!==null,editPage,menuIndex,scan,organArmed,padArmed,rings.recording,organ.stops,heardSpeed??organ.speed,chorus.mode,chorus.tone,chorus.on,start,end,lastWaveTrack,arpMode,m[3],m[4],m[5],m[6]].join("/");
   const rollVisible=!$("organRoll").hidden;
   const ringsVisible=!$("ringsRoll").hidden;
-  const screenKey=ringsVisible?sKey+"/rings/"+ringsVersion+"/"+ringsCursor:
-    rollVisible?sKey+"/roll/"+rollRenderId+"/"+organCursor:sKey;
+  const screenKey=padView?sKey+"/pad/"+padView.notes+"/"+padView.step+"/"+padView.status:
+    ringsVisible?sKey+"/rings/"+ringsVersion+"/"+ringsCursor:rollVisible?sKey+"/roll/"+rollRenderId+"/"+organCursor:sKey;
   if(!force&&lastScreen===screenKey)return;lastScreen=screenKey;
   const state={app:"CircuitBuddy",type:"state",track:track+1,step:selected%stride+1,velocity:s.velocity,repeats:s.repeats,midi,playing:clock!==null,page:editPage,start,end,peaks,name:names[tracks[track].sound]};
   state.menuIndex=menuIndex;state.arpName=arpModes[arpMode];state.slots=m.slice();
+  if(padView)state.buddyPlay=padView;
   state.scan=scan;state.chorus=chorus;state.organ={...organ,speed:heardSpeed??organ.speed};state.organArmed=organArmed||padArmed||rings.recording;
   if(ringsVisible){
     state.ringsRoll=rings.snapshot(recordTick())??{length:16,notes:[]};
@@ -1005,7 +1013,8 @@ function schedule(){
   });
   const ringsStep=nextTick%16;
   rings.schedule(nextTick,at,rig.ctx);
-  if(padBuffer)for(const event of padLoop.events(nextTick)){
+  const padEvents=padBuffer?padLoop.events(nextTick):[];
+  for(const event of padEvents){
     if(event.type==="off")bloom.release(event.id,at);
     if(event.type==="on")bloom.attack(rig.ctx,rig.filter,padBuffer,event.id,event.note,event.velocity,at);
   }
@@ -1019,6 +1028,7 @@ function schedule(){
    sections?.advance(absoluteStep);
    boundaryLanes.forEach(playLane);
    cursor=col;ringsCursor=ringsStep;organCursor=organStep;
+   applyOrganNotes(sequencedPad,padEvents);
    if(rotor)heardSpeed=rotor.speed;applyOrganNotes(sequencedOrgan,events);render();
   },Math.max(0,(at-rig.ctx.currentTime)*1000));timers.add(id);
   nextTime=at+beat;nextCol=(col+1)%patternLength;
@@ -1026,7 +1036,7 @@ function schedule(){
 }
 function stop(){
  starting=false;
- finishPad();livePad.clear();padLoop.ends.clear();bloom.clear();
+ finishPad();livePad.clear();sequencedPad.clear();padLoop.ends.clear();bloom.clear();
  sections?.stop();cuePads?.cancel();
  rings.finish(recordTick());rings.stop();liveRings.clear();ringsCursor=-1;
  organCursor=-1;sequencedOrgan.clear();
