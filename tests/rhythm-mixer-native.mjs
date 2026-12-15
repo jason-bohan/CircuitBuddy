@@ -10,8 +10,9 @@ if(typeof mock.module!=="function"){
 }
 const files=await import("../web/rhythm-sample.js");
 const project=Uint8Array.from({length:0x29484},(_,i)=>[82,85,83,69][i]??0);
+let readProject=async()=>project;
 mock.module("../web/rhythm-sample.js",{exports:{
-  ...files,rhythmDirectory:async()=>[],fetchRhythmProject:async()=>project
+  ...files,rhythmDirectory:async()=>[],fetchRhythmProject:(...args)=>readProject(...args)
 }});
 const {connectBridge}=await import("../web/fm1-bridge.js");
 const cb=[240,125,67,66];
@@ -22,7 +23,8 @@ const emit=(p,data)=>p.dispatchEvent(new MessageEvent("midimessage",{data:Uint8A
 const settings=new Uint8Array(27);
 settings.set([240,0,32,41,1,99,9,0,1,2,3,4,5,6,7]);settings[25]=1;settings[26]=247;
 const ro=Object.assign(port(rhythm.name),{send:d=>{toRhythm.push([...d]);if(d[6]===73)emit(rhythm,settings);}});
-navigator.requestMIDIAccess=async()=>Object.assign(new EventTarget(),{inputs:[fm,rhythm],outputs:[fo,ro]});
+const access=Object.assign(new EventTarget(),{inputs:[fm,rhythm],outputs:[fo,ro]});
+navigator.requestMIDIAccess=async()=>access;
 const drafts=new Map();
 globalThis.localStorage={getItem:k=>drafts.get(k)??null,setItem:(k,v)=>drafts.set(k,v),removeItem:k=>drafts.delete(k)};
 let kit;
@@ -47,5 +49,70 @@ try{
   fx(...cb,107,4,0,247);cr(175,50,61);
   assert.equal(toFM.length,3);
   assert.deepEqual(toRhythm,[],"no Rhythm CC29, stock pan, notes or effects");
+  const trimReset=()=>toFM.filter(d=>d[4]===107 && d[5]===10);
+  const trimPacket=packet(10,1,0);
+  const projectOpen=(...d)=>[...cb,80,...d,247];
+  function clear(){toFM.length=toRhythm.length=0;}
+
+  // An FM-1 reselect or another plain Follow is not evidence of a reload.
+  clear();cr(175,119,9);await kit.follow(1,0);
+  assert.deepEqual(trimReset(),[]);
+  clear();cr(207,0);
+  assert.deepEqual(trimReset(),[],"An observed load alone never resets");
+  await kit.follow(1,0);
+  assert.deepEqual(trimReset(),[trimPacket]);
+  assert.deepEqual(toFM.filter(d=>d[4]===80),[projectOpen(1,0,0)],"No rack reset");
+  fx(...cb,107,9,...Array(8).fill(100),77,247);
+  assert.ok(!toRhythm.some(d=>d.length===3 && d[1]===29),"No native Rhythm trim write");
+  clear();await kit.follow(1,0);
+  assert.deepEqual(trimReset(),[],"Reload observation is one-shot");
+
+  clear();cr(207,64);await kit.follow(1,0);
+  assert.deepEqual(trimReset(),[],"A queued load doesn't qualify");
+  clear();cr(207,0);cr(207,64);await kit.follow(1,0);
+  assert.deepEqual(trimReset(),[],"A newer queued load invalidates");
+  clear();cr(207,0);cr(207,2);await kit.follow(1,0);
+  assert.deepEqual(trimReset(),[],"A newer slot invalidates");
+  clear();cr(207,0);await kit.follow(1,2);
+  assert.deepEqual(trimReset(),[]);
+  assert.deepEqual(toFM.filter(d=>d[4]===80),[projectOpen(1,2,0)],"Different-project handling unchanged");
+
+  await kit.follow(1,0);
+  clear();cr(207,0);settings[25]=2;
+  await kit.follow(2,0); // Same project index but another pack.
+  assert.deepEqual(trimReset(),[]);
+  settings[25]=1;await kit.follow(1,0);
+  clear();cr(207,0);settings[25]=2;cr(...settings);settings[25]=1;
+  await kit.follow(1,0);
+  assert.deepEqual(trimReset(),[],"An observed different pack invalidates even if the user returns");
+
+  clear();cr(207,0);
+  readProject=async()=>{settings[25]=2;return project;};
+  await assert.rejects(kit.follow(1,0),/pack changed/i);
+  assert.deepEqual(trimReset(),[],"A silent pack switch during card reads cannot consume the reset");
+  readProject=async()=>project;settings[25]=1;
+  await kit.follow(1,0);
+  assert.deepEqual(trimReset(),[],"A mismatched attempt cannot be reused");
+
+  clear();cr(207,0);
+  drafts.set("circuitbuddy.rhythm.followProject",JSON.stringify({pack:1,project:0}));
+  await kit.restore();
+  assert.deepEqual(trimReset(),[],"Auto-restore is not an explicit Follow");
+
+  clear();cr(207,0);
+  readProject=async()=>{cr(207,64);return project;};
+  await kit.follow(1,0);
+  assert.equal(kit.binding(),null);
+  assert.deepEqual(trimReset(),[],"New project event during asynchronous Follow cancels reset");
+  readProject=async()=>project;
+  await kit.follow(1,0);
+  clear();cr(207,0);
+  assert.equal(kit.binding(),null); // Establish a valid reload observation on the old port.
+  rhythm.state="disconnected";access.dispatchEvent(new Event("statechange"));
+  rhythm.state="connected";access.dispatchEvent(new Event("statechange"));
+  await new Promise(resolve=>setImmediate(resolve));
+  await kit.follow(1,0);
+  assert.deepEqual(trimReset(),[],"Reconnect invalidates a pending observation");
+
 }finally{disconnect();}
-console.log("Physical Buddy Mixer bridge: pan is open-view, address-checked WTS-only; release keeps plain level.");
+console.log("Buddy Mixer bridge: slot pan routes correctly; only a confirmed same-project reload and explicit Follow reset trims.");

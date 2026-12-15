@@ -3,14 +3,14 @@ import {isRhythm} from "./scan-midi.js";
 import {hitPacket} from "./drum-kit.js";
 
 // The Rhythm owns the voices. Only a file label, two controls and 100 peak pairs reach the FM-1.
-export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{}){
+export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onConfirmedReload=null){
   let pack,rows=[],tracks=[],epoch=0,selected=-1,running=false,queued=Promise.resolve(),audition;
   const peaks=new Map(),miniatures=new Map();
   let mappedSlots=[],readingMiniature=false,projectName="";
   const bindingKey="circuitbuddy.rhythm.followProject";
   let extraKit,polyPort=null,mapSignature="";
   const sampleAt=ch=>extraKit?extraKit.refs[ch]:tracks[ch]?.slot;
-  let binding, pendingRow, bindingInProgress=false, kitEntry;
+  let binding, pendingRow, bindingInProgress=false, kitEntry, confirmedReload, reloadInFlight;
   let synthSelected=false;
   const output=()=>[...access.outputs.values()].find(p=>isRhythm(p)&&p.state==="connected");
   const isSettings=d=>d.length>=27 && [240,0,32,41,1,99,9].every((v,i)=>d[i]===v);
@@ -42,33 +42,48 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{}){
       if(restoreSlot)port.send([176+ch,8,slot]);
     }
   }
-  function stop(restorePreview=true){kitEntry=null;projectName="";mappedSlots=[];miniatures.clear();extraKit=null;source=null;mapActive=false;heldMask=0;endPreview(restorePreview);epoch++;selected=-1;selectedSlot=-1;loadingRow=false;tracks=[];peaks.clear();binding=null;onBinding();pendingRow=undefined;bindingInProgress=false;synthSelected=false;}
+  function stop(restorePreview=true){confirmedReload=reloadInFlight=null;kitEntry=null;projectName="";mappedSlots=[];miniatures.clear();extraKit=null;source=null;mapActive=false;heldMask=0;endPreview(restorePreview);epoch++;selected=-1;selectedSlot=-1;loadingRow=false;tracks=[];peaks.clear();binding=null;onBinding();pendingRow=undefined;bindingInProgress=false;synthSelected=false;}
   function forget(restorePreview=true){stop(restorePreview);localStorage.removeItem(bindingKey);}
-  async function follow(id,project,firstRow){
-    stop();const current=epoch;bindingInProgress=true;pendingRow=firstRow;
+  const follow=(id,project,firstRow)=>followProject(id,project,firstRow,true);
+  async function followProject(id,project,firstRow,explicit){
+    // Only an explicit Follow can consume this observation. Stop, a newer
+    // project message, another Follow, or a port loss invalidates the attempt.
+    const reset=explicit && confirmedReload?.pack===id && confirmedReload?.project===project?confirmedReload:null;
+    stop();reloadInFlight=reset;const current=epoch;bindingInProgress=true;pendingRow=firstRow;
     try{
-      const device=await settings();
+      let device=await settings(!!reset);
       if(current!==epoch)return;
       if(device.id!==id)throw Error("Open the saved project's pack on the Rhythm.");
       const list=await rhythmDirectory(access,id),image=await fetchRhythmProject(access,id,project);
       if(current!==epoch)return;
       if(image.length!==0x29484||String.fromCharCode(...image.slice(0,4))!=="RUSE")
         throw Error("Choose a native Rhythm user project.");
+      if(reset){
+        // Recheck after the asynchronous card reads; a pack can change
+        // without a project message while reading the saved project.
+        device=await settings(true);
+        if(current!==epoch)return;
+        if(device.id!==id)throw Error("Rhythm pack changed. Follow its current project.");
+      }
       channels=device.channels;pack=id;rows=list;
       // Native session: eight sample slots, then per-track macro records (41 bytes each).
       tracks=Array.from({length:8},(_,i)=>({slot:image[0x28cec+i],
         volume:image[0x28d30+41*i]&127,tune:image[0x28d20+41*i]&127,start:image[0x28d21+41*i]&127,length:image[0x28d22+41*i]&127}));
       projectName=String.fromCharCode(...image.slice(16,48)).split("\0",1)[0].trimEnd().replace(/[^ -~]/g,"?");
-      binding={pack:id,project};onBinding();localStorage.setItem(bindingKey,JSON.stringify(binding));
+      const session={pack:id,project};
+      binding=session;onBinding();localStorage.setItem(bindingKey,JSON.stringify(session));
       bindingInProgress=false;
+      if(reset && reloadInFlight===reset && current===epoch && binding===session){
+        reloadInFlight=null;onConfirmedReload(session);
+      }
       report("Following "+projectName+". Tap a drum row.");
       if(pendingRow!==undefined)show(pendingRow,true);
-    }finally{if(current===epoch)bindingInProgress=false;}
+    }finally{if(current===epoch){bindingInProgress=false;reloadInFlight=null;}}
   }
   async function restore(firstRow){
     const saved=JSON.parse(localStorage.getItem(bindingKey)||"null");
     if(saved && Number.isInteger(saved.pack) && Number.isInteger(saved.project)){
-      await follow(saved.pack,saved.project,firstRow);
+      await followProject(saved.pack,saved.project,firstRow,false);
     }else if(firstRow!==undefined){
       report("Choose the current Rhythm project under Rhythm kit to follow its drums.");
     }
@@ -186,10 +201,18 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{}){
     finally{readingMiniature=false;}
   }
   function receive(d){
+    const reload=confirmedReload || reloadInFlight;
+    if(reload && isSettings(d) && d[d.length-1]===247 && d[25]!==reload.pack)
+      confirmedReload=reloadInFlight=null;
     if(d.length===2 && d[0]===0xcf){
       // A reload can replace the active tracks even when its slot number is the same.
       const checking=!!kitEntry;
-      forget(false);if(checking)kitStatus("Follow saved project");
+      // Channel 16 program changes 0–63 select immediately. 64–127
+      // queue a selection and must not qualify as an observed reload.
+      // A kit-only client has no Mixer reset to confirm.
+      const reloaded=typeof onConfirmedReload==="function" && d[1]<64 && binding?.project===d[1]?binding:null;
+      forget(false);confirmedReload=reloaded;
+      if(checking)kitStatus("Follow saved project");
       report("Rhythm project loaded. Follow the current project to edit its pads.");
       return false;
     }

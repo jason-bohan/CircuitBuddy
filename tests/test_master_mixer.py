@@ -53,6 +53,53 @@ class MasterMixer(unittest.TestCase):
         result, _, _ = run(script)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_confirmed_reload_resets_only_slot_trims(self):
+        # WTS 3 plus an Organ on 4. Reset must keep the held Organ, its
+        # recorder feedback and ARP mode, the rack, pan, and FM-1 Out.
+        rack = sysex(87, 1,1,1, 2,1,1, 2,1,1, 7,1,2, 2,1,1, 2,1,1, 2,1,1, 2,1,1)
+        script = ["wait 100", "master 1800", sysex(80,2,5,0), sysex(74,2,2),
+                  sysex(74,3,7), sysex(65,3,7), rack, sysex(107,5,1,0),
+                  sysex(109,3,7,2), "expect cb_arp_mode 2",
+                  sysex(110,3,7,1), "expect cb_record_lamp 1",
+                  "midi USB 99 45 64", "wait 100",
+                  "tap GLO", "expect mixer_selected 3", "spin K2 -18",
+                  sysex(107,8,2,32), "spin SELECT -3"]
+        for slot in range(8):
+            # Set every trim with the same path as the SELECTed encoder.
+            script += ["spin K1 -37", "expect mixer_level 63"]
+            if slot<7:
+                script += ["spin SELECT 1"]
+        script += ["out", "sysex_out", sysex(107,10,2,6), sysex(107,10,3,5),
+                   sysex(107,10,2), "wait 40", "expect mixer_level 63",
+                   "sysex_out", sysex(107,10,2,5), "wait 60",
+                   "expect mixer_open 1", "expect mixer_return 82",
+                   "expect cb_page 16", "expect cb_arp_mode 2", "expect cb_record_lamp 1",
+                   "expect_no_out USB 8E 45 00",
+                   "wav held.wav", "wait 100", "wavstop",
+                   "expect_sysex F0 7D 43 42 6B 09 " + "64 " * 8 + "52 F7",
+                   "sysex_out", "spin SELECT -7"]
+        for slot in range(8):
+            script += ["expect mixer_level 100"]
+            if slot==2:
+                script += ["expect mixer_pan -32"]
+            if slot<7:
+                script += ["spin SELECT 1"]
+        script += ["midi USB 89 45 00", "wait 600", "wav released.wav", "wait 100", "wavstop"]
+        result, wavs, _ = run(script)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.count("sysex< F0 7D 43 42 6B 06 "), 1)  # Initial kit K1 turn only.
+        self.assertGreater(max(map(abs,wavs["held"][0])), 200)
+        self.assertLess(max(map(abs,wavs["released"][0])), 5)
+
+    def test_confirmed_reload_does_not_finish_a_native_capture(self):
+        script = ["wait 100", sysex(80,2,5,0), sysex(74,4,3), sysex(65,4,3),
+                  "expect cb_take_count 0", "tap ENV", "key 7 down", "wait 80",
+                  "expect cb_record_lamp 2", sysex(107,10,2,5),
+                  "wait 90", "expect cb_record_lamp 2", "key 7 up",
+                  "tap ENV", "expect cb_record_lamp 0", "expect cb_take_count >100"]
+        result, _, _ = run(script)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_mixer_keeps_usb_notes_and_binds_knobs_to_their_slots(self):
         rack = sysex(87, 1,1,1, 2,1,2, *([0,0,0]*6))
         script = ["wait 100", rack, "tap EDIT", sysex(107,1),

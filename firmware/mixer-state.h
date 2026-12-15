@@ -59,6 +59,13 @@ static void mixer_message(const uint8_t *p,unsigned n){
     if(n==5 && p[4]==1)mixer_toggle();
     if(n==5 && p[4]==4)mixer_report_overlay();
     if(n==5 && p[4]==9)mixer_trims_force=1;
+    /* 107/10 <pack> <project>: confirmed same-slot reload followed again.
+       Restore only Buddy trims, not pan, return, rack, voices, or recording.
+       Report the resulting trims with 107/9; never echo a Rhythm trim write. */
+    if(n==7 && p[4]==10 && p[5]<32 && p[6]<64 && cb_project_id==(unsigned)p[5]*128u+p[6]){
+        for(unsigned i=0;i<8;i++)mixer_level[i]=100;
+        mixer_dirty=1;mixer_trims_force=1;
+    }
     /* Read-only bench snapshot of the two bars actually sent to the LCD. */
     if(n==5 && p[4]==7){
         uint8_t msg[]={240,125,67,66,107,7,mixer_open,mixer_selected,cb_rack[3*mixer_selected],
