@@ -69,6 +69,12 @@ def valid_step(s):
             and integer(s.get("velocity"), 1, 127) and integer(s.get("repeats"), 1, 4))
 
 
+def valid_pad_regions(regions):
+    return isinstance(regions, list) and len(regions) == 4 and all(
+        isinstance(r, dict) and integer(r.get("loop"), 0, 1) and integer(r.get("loopStart"), 0, 285600)
+        and integer(r.get("loopEnd"), r["loopStart"] + 2400, 288000) for r in regions)
+
+
 def valid_kit(tracks, steps):
     return (isinstance(steps, list) and len(steps) == 512 and all(map(valid_step, steps))
         and isinstance(tracks, list) and len(tracks) == 8 and all(
@@ -94,6 +100,7 @@ def valid_snapshot(p):
     try:
         return (step_count(p["patternLength"]) and integer(p["bpm"], 40, 240)
             and valid_kit(p["tracks"], p["steps"]) and valid_phrase(p["organLoop"])
+            and ("padRegions" not in p or valid_pad_regions(p["padRegions"]))
             and ("pressureBloom" not in p or
                  (isinstance(p["pressureBloom"], dict) and valid_phrase(dict(p["pressureBloom"], rotor={}))))
             and ("fillEdits" not in p or (isinstance(p["fillEdits"], list) and len(p["fillEdits"]) == 128
@@ -170,6 +177,7 @@ class Handler(SimpleHTTPRequestHandler):
                 # Legacy clients own the kit and Organ. Ignore even a stale Rings copy.
                 snapshot.pop("rings", None)
                 snapshot.pop("pressureBloom", None)
+                snapshot.pop("padRegions", None)
             else:
                 raise ValueError("Incomplete Buddy Backbeat snapshot")
         except (ValueError, RecursionError) as exc:
@@ -193,6 +201,8 @@ class Handler(SimpleHTTPRequestHandler):
                     snapshot["fillEdits"] = current["fillEdits"]
                 if "pressureBloom" not in snapshot and "pressureBloom" in current:
                     snapshot["pressureBloom"] = current["pressureBloom"]
+                if "padRegions" not in snapshot and "padRegions" in current:
+                    snapshot["padRegions"] = current["padRegions"]
                 revision = project_store.save(self.server.song_dir, snapshot, IDENTITY)
         except (OSError, project_store.ProjectError) as exc:
             return self.reply(503, dict(error=f"Card save failed: {exc}"))

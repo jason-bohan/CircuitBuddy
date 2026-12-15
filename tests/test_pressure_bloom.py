@@ -14,7 +14,7 @@ AudioBufferSourceNode.prototype.start=function(...args){
   if(this.loop && this.loopStart===2 && this.loopEnd===5){
     const meter=this.context.createAnalyser();
     this.connect(meter);
-    const voice={rate:this.playbackRate.value,at:args[0],ended:false,
+    const voice={source:this,meter,rate:this.playbackRate.value,at:args[0],ended:false,
       peak(){const a=new Float32Array(meter.fftSize);meter.getFloatTimeDomainData(a);return Math.max(...a);}};
     padVoices.push(voice);
     this.addEventListener('ended',()=>{voice.ended=true;meter.disconnect();});
@@ -61,17 +61,98 @@ class PressureBloomCardTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as card, running(card) as url:
             song = backbeat()
             lane = dict(length=16, notes=[dict(step=0, pitch=p, gate=7, velocity=90) for p in (60,64,67)])
-            call(url, dict(revision=0, pattern=dict(song, pressureBloom=lane)))
+            regions=[dict(loop=1,loopStart=12000,loopEnd=96000) for _ in range(4)]
+            call(url, dict(revision=0, pattern=dict(song, pressureBloom=lane,padRegions=regions)))
             bad = dict(lane, notes=[dict(step=0, pitch=60, velocity=100, gate=17)])
             with self.assertRaises(HTTPError) as error:
                 call(url, dict(revision=1, pattern=dict(song, pressureBloom=bad)))
             self.assertEqual(error.exception.code, 400)
+            crossed=[dict(regions[0],loopEnd=1000),*regions[1:]]
+            with self.assertRaises(HTTPError) as error:
+                call(url, dict(revision=1,pattern=dict(song,padRegions=crossed)))
+            self.assertEqual(error.exception.code,400)
             call(url, song)
             self.assertEqual(call(url)["pattern"]["pressureBloom"], lane)
+            self.assertEqual(call(url)["pattern"]["padRegions"], regions)
 
 
 @unittest.skipUnless(os.getenv("CB_BROWSER_AFTERGLOW_TEST"), "Set CB_BROWSER_AFTERGLOW_TEST for Playwright")
 class PressureBloomTest(unittest.TestCase):
+    def test_shared_loop_markers_on_held_note_and_independent_takes(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:
+            song=backbeat()
+            call(url,song)
+            with pw.chromium.launch(executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None,
+                                    channel=os.getenv("CB_BROWSER_CHANNEL") or None,args=["--mute-audio"]) as browser:
+                p=browser.new_page()
+                p.add_init_script(OBSERVE_PAD)
+                p.route("**/audio.js",observe_drums)
+                p.goto(url+"/?pattern=buddy-backbeat&card=sim&keys=pressure-bloom")
+                fm=p.frame_locator("#fm")
+                key=fm.get_by_role("button",name="White key 5",exact=True)
+                edit=fm.get_by_role("button",name="EDIT",exact=True)
+                p.locator("#backbeatKeysPlay").click()
+                key.click(modifiers=["Shift"])
+                p.wait_for_function("padVoices.length===1 && padVoices[0].peak()>.01")
+                edit.click()
+                editor=fm.locator("[data-pad-editor]")
+                expect(editor.locator("[data-wave]")).to_have_attribute("data-take","0")
+                fm.get_by_label("Loop start",exact=True).press("ArrowUp")
+                expect(p.get_by_role("slider",name="Loop start",exact=True)).to_have_attribute("aria-valuetext","2.05 s")
+                start=p.get_by_role("slider",name="Loop start",exact=True)
+                start.fill("40")
+                expect(editor.locator("[data-start-time]")).to_have_text("2.00 s")
+                start.fill("41")
+                fm.get_by_label("Loop end",exact=True).press("ArrowDown")
+                expect(p.get_by_role("slider",name="Loop end",exact=True)).to_have_attribute("aria-valuetext","4.95 s")
+                # Use Rhythm Length to shorten the running sustain to exactly 50 ms.
+                end=p.get_by_role("slider",name="Loop end",exact=True)
+                end.fill("42")
+                expect(editor.locator("[data-end-time]")).to_have_text("2.10 s")
+                self.assertEqual(p.evaluate("[padVoices[0].source.loopStart,padVoices[0].source.loopEnd]"),[2.05,2.1])
+                # Measure the actual waveform: the held oscillator-free sample now repeats
+                # every 50 ms. Changing two markers must not retrigger the note.
+                p.evaluate("padVoices[0].meter.fftSize=8192")
+                p.wait_for_function("""() => {
+                    const v=padVoices[0],a=new Float32Array(8192);v.meter.getFloatTimeDomainData(a);
+                    const lag=Math.round(.05*v.source.context.sampleRate);
+                    let error=0,signal=0;
+                    for(let i=lag;i<a.length;i++){error+=(a[i]-a[i-lag])**2;signal+=a[i]**2;}
+                    return signal>1 && error/signal<.003;
+                }""",timeout=10000)
+                self.assertEqual(p.evaluate("padVoices.length"),1)
+                self.assertGreaterEqual(p.evaluate("hits.filter(h=>h.lane===1).length"),2)
+                p.locator("#padTake").select_option("3")
+                expect(editor.locator("[data-zone]")).to_contain_text("Root 72")
+                expect(editor.locator("[data-wave]")).to_have_attribute("data-take","3")
+                p.locator("#padLoopToggle").click()
+                expect(editor.locator("[data-start]")).to_be_hidden()
+                expect(end).to_be_disabled()
+                self.assertTrue(p.evaluate("padVoices[0].source.loop"))
+                p.locator("#padTake").select_option("0")
+                expect(editor.locator("[data-start-time]")).to_have_text("2.05 s")
+                key.click()
+                p.wait_for_function("padVoices[0].ended")
+                edit.click()
+                key.click(modifiers=["Shift"])
+                edit.click()
+                expect(editor.locator("[data-wave]")).to_have_attribute("data-take","1")
+                key.click()
+                p.locator("#backbeatKeysPlay").click()
+                p.locator("#panelSave").click()
+                expect(p.locator("#status")).to_contain_text("Saved Buddy Backbeat")
+                saved=call(url)["pattern"]
+                self.assertEqual(saved["steps"],song["steps"])
+                self.assertEqual(saved["tracks"],song["tracks"])
+                self.assertEqual(saved["padRegions"][0],dict(loop=1,loopStart=98400,loopEnd=100800))
+                self.assertEqual(saved["padRegions"][3]["loop"],0)
+                p.reload()
+                expect(p.locator("#status")).to_contain_text("revision 2")
+                edit.click()
+                expect(fm.locator("[data-start-time]")).to_have_text("2.05 s")
+
     def test_record_save_and_hear_both_chords_after_cold_reload(self):
         from playwright.sync_api import expect, sync_playwright
 

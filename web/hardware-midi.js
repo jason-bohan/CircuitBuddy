@@ -1,6 +1,6 @@
 import {forwardStart, isBuddy} from "./scan-midi.js";
 // The two inputs have separate jobs. Only the FM-1 can allocate a synth voice.
-export function setupHardwareMidi({enableAudio, noteOn, noteOff, setScan, setTone}) {
+export function setupHardwareMidi({enableAudio, noteOn, noteOff, setScan, setTone, padControl}) {
   const el = id => document.getElementById(id);
   const connect = el("connectHardware"), learn = el("learnScan");
   const roles = [
@@ -45,6 +45,7 @@ export function setupHardwareMidi({enableAudio, noteOn, noteOff, setScan, setTon
   function knob({data}) {
     const [status, cc, value] = data;
     if ((status >> 4) !== 11 || cc >= 120) return;
+    if (padControl?.(cc,value)) return;
     if (cc === 22 && isBuddy(roles[0].port)) {
       const output = [...access.outputs.values()].find(p => isBuddy(p) && p.state === "connected");
       forwardStart(roles[1].port, output, data);

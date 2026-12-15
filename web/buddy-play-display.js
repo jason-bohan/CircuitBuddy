@@ -51,7 +51,52 @@ function build(svg){
   screens.set(svg,screen);return screen;
 }
 
-export function drawBuddyPlay(svg,{notes,step,status}){
+function drawLoopEditor(svg,e){
+  let root=svg.querySelector("[data-pad-editor]");
+  if(!root){
+    svg.setAttribute("viewBox","0 0 240 240");
+    svg.innerHTML=`<g data-pad-editor="" font-family="system-ui,sans-serif">
+      <rect width="240" height="240" fill="#10141d"/><rect width="240" height="22" fill="#233539"/>
+      <g font-size="10" fill="#aeefd9" font-weight="700" letter-spacing="1"><text x="12" y="15">BUDDY PLAY</text><text x="228" y="15" text-anchor="end">EDIT</text></g>
+      <text x="12" y="47" fill="#f3f8f8" font-size="20" font-weight="650">Pressure Bloom</text>
+      <text x="12" y="64" fill="#bad1d6" font-size="10" data-zone=""/>
+      <rect x="11" y="75" width="218" height="87" rx="3" stroke="#374c59" fill="#080e15"/>
+      <rect data-span="" y="76" height="85" fill="#20383f"/>
+      <path d="M12 118.5h216" stroke="#41515c"/><path data-wave="" fill="#cfe5ed"/>
+      <g data-start="" fill="#80efd1"><path d="M0 76v85" stroke="#80efd1"/><path d="M0 76h7l-7 8z"/></g>
+      <g data-end="" fill="#dcafff"><path d="M0 76v85" stroke="#dcafff"/><path d="M0 161h-7l7-8z"/></g>
+      <g data-values="" font-size="10" font-weight="650">
+        <text x="13" y="184" fill="#80efd1">K1 · START</text><text x="127" y="184" fill="#dcafff">K2 · END</text>
+        <g transform="translate(21 200)" stroke="#80efd1"><circle r="8" fill="#182a31"/><path data-ring-start="" d="M0 -3v-4" stroke-width="2"/></g>
+        <g transform="translate(135 200)" stroke="#dcafff"><circle r="8" fill="#292334"/><path data-ring-end="" d="M0 -3v-4" stroke-width="2"/></g>
+        <text x="37" y="205" font-size="16" fill="#e8f7f3" data-start-time=""/><text x="151" y="205" font-size="16" fill="#f3e8fc" data-end-time=""/>
+      </g>
+      <text x="12" y="228" font-size="10" fill="#b0c3ce" data-hint=""/></g>`;
+    root=svg.firstElementChild;
+  }
+  const x=frame=>12+216*frame/e.frames;
+  root.querySelector("[data-zone]").textContent="MIDI "+e.noteStart+"–"+e.noteEnd+"   ·   Root "+e.root+"   ·   RR "+(e.rr+1);
+  const wave=root.querySelector("[data-wave]");
+  if(e.peaks&&wave.dataset.take!==String(e.index)){
+    const edge=(i,amplitude)=>(12+216*i/(e.peaks.length-1)).toFixed(1)+" "+(118.5-amplitude*48).toFixed(1);
+    const top=e.peaks.map((p,i)=>edge(i,p[1])),bottom=e.peaks.map((p,i)=>edge(i,p[0])).reverse();
+    wave.setAttribute("d","M"+top.concat(bottom).join("L")+"Z");wave.dataset.take=e.index;
+  }
+  const a=x(e.loopStart),b=x(e.loopEnd);
+  const span=root.querySelector("[data-span]");
+  span.setAttribute("x",a);span.setAttribute("width",b-a);
+  root.querySelector("[data-start]").setAttribute("transform","translate("+a+" 0)");
+  root.querySelector("[data-end]").setAttribute("transform","translate("+b+" 0)");
+  for(const name of ["span","start","end","values"])root.querySelector("[data-"+name+"]").style.display=e.loop?"":"none";
+  for(const [name,value] of [["start",e.loopStart],["end",e.loopEnd]]){
+    root.querySelector("[data-"+name+"-time]").textContent=(value/e.samplerate).toFixed(2)+" s";
+    root.querySelector("[data-ring-"+name+"]").setAttribute("transform","rotate("+(-135+270*value/e.frames)+")");
+  }
+  root.querySelector("[data-hint]").textContent=!e.peaks?"Loading waveform…":e.loop?"Rhythm 2 Start  /  3 Length":"One-shot · Loop off";
+}
+
+export function drawBuddyPlay(svg,{notes,step,status,editor}){
+  if(editor){drawLoopEditor(svg,editor);return;}
   let screen=screens.get(svg);
   if(!screen||screen.root.parentNode!==svg)screen=build(svg);
   screen.status.textContent=status;

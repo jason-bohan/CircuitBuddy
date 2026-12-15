@@ -1,5 +1,5 @@
 import {bindHeldButton} from "./rhythm-gestures.js";
-import {bloomPlayer,pressureBloom} from "./pressure-bloom.js";
+import {bloomTakes,bloomPlayer,pressureBloom,validBloomRegions} from "./pressure-bloom.js";
 import {bindCuePads} from "./lab-cue-pads.js";
 import {LabSectionCue,fillSnareVelocity} from "./lab-section-cue.js";
 import {GATER_PAD,GridPerformance,LATCH_PAD} from "./rhythm-grid-performance.js";
@@ -155,6 +155,7 @@ function keyUp(id){
  if(wasPad)sendState();
 }
 keySound.onchange=()=>{
+ if(editPage==="padLoop")editPage="step";
  for(const id of livePad.keys())keyUp(id);
  finishPad();
  if(organArmed){organLoop.finish(recordTick());organArmed=false;}
@@ -472,14 +473,17 @@ function sendState(force=false){
     for(let col=0;col<100;col++){let lo=1,hi=-1;for(let i=Math.floor(col*data.length/100);i<Math.floor((col+1)*data.length/100);i++){lo=Math.min(lo,data[i]);hi=Math.max(hi,data[i]);}peaks.push([lo,hi]);}lastWaveTrack=tracks[track].sound;
   }
   const menuIndex=choices[editPage]??0;
-  const showPad=padSelected()&&["step","engines"].includes(editPage);
+  const editingPad=padSelected()&&editPage==="padLoop";
+  const showPad=padSelected()&&(["step","engines"].includes(editPage)||editingPad);
   const padNotes=showPad?[...new Set([...livePad.values()].map(n=>n.note).concat([...sequencedPad.values()]))].sort((a,b)=>a-b):[];
   const padView=showPad?{notes:padNotes,step:cursor<0?-1:cursor%16,
     status:padArmed?(clock===null?"ARMED":"REC"):livePad.size?"LIVE":clock!==null?"PLAY":"READY"}:null;
   const sKey=[track,selected,s.velocity,s.repeats,midi,clock!==null,editPage,menuIndex,scan,organArmed,padArmed,rings.recording,organ.stops,heardSpeed??organ.speed,chorus.mode,chorus.tone,chorus.on,start,end,lastWaveTrack,arpMode,m[3],m[4],m[5],m[6]].join("/");
   const rollVisible=!$("organRoll").hidden;
   const ringsVisible=!$("ringsRoll").hidden;
-  const screenKey=padView?sKey+"/pad/"+padView.notes+"/"+padView.step+"/"+padView.status:
+  const region=editingPad?bloom.editor:null;
+  if(region)padView.editor=region;
+  const screenKey=padView?sKey+"/pad/"+padView.notes+"/"+(editingPad?[region.index,region.loop,region.loopStart,region.loopEnd,!!region.peaks]:padView.step)+"/"+padView.status:
     ringsVisible?sKey+"/rings/"+ringsVersion+"/"+ringsCursor:rollVisible?sKey+"/roll/"+rollRenderId+"/"+organCursor:sKey;
   if(!force&&lastScreen===screenKey)return;lastScreen=screenKey;
   const state={app:"CircuitBuddy",type:"state",track:track+1,step:selected%stride+1,velocity:s.velocity,repeats:s.repeats,midi,playing:clock!==null,page:editPage,start,end,peaks,name:names[tracks[track].sound]};
@@ -537,6 +541,13 @@ function render(){
  $("recordOrgan").disabled=!padSelected()&&!["Rings","Organ"].includes(rig.engine);
  $("recordOrgan").setAttribute("aria-label","Record "+(padSelected()?pressureBloom.name:rig.engine));
  for(const id of ["recordOrgan","organRec"])$(id).setAttribute("aria-pressed",String(id==="recordOrgan"?organArmed||rings.recording||padArmed:organArmed));
+ const padEditing=padSelected()&&editPage==="padLoop";
+ $("padEditControls").hidden=!padEditing;
+ if(padEditing){
+   $("padTake").value=String(bloom.editor.index);
+   $("padLoopToggle").setAttribute("aria-pressed",String(!!bloom.editor.loop));
+   organText("padLoopToggle",bloom.editor.loop?"Loop on":"Loop off");
+ }
  $("padRec").hidden=$("padRecState").hidden=!padSelected();
  $("padRec").setAttribute("aria-pressed",String(padArmed));
  organText("padRecState",padArmed?(clock===null?"Armed · press Play":"Recording · overdub"):
@@ -668,15 +679,26 @@ function releaseTrack(i,cancelled){
    render();
  }
 }
+function adjustPadMarker(which,frame){
+ if(!bloom.editor.loop)return;
+ bloom.setMarker(which,frame);dirty();render();
+}
+for(const [i,take] of bloomTakes.entries())$("padTake").add(new Option("MIDI "+take.noteStart+"–"+take.noteEnd+" · RR "+(take.rr+1),i));
+$("padTake").onchange=()=>{bloom.select(Number($("padTake").value));render();};
+$("padLoopToggle").onclick=()=>{bloom.toggleLoop();dirty();render();};
 function dialTarget(i,shift=false){
+ if(editPage==="padLoop"&&padSelected()&&!mixer.open&&(i===1||i===2))
+   return {kind:i===1?"loopStart":"loopEnd",min:0,max:120};
  const kind=view==="TrackFX"?sendFamily:mixer.open?(shiftHeld()||shift?"pan":"volume"):"macro";
  return {kind,lane:kind==="macro"?tr:i,min:kind==="pan"?-100:0,max:kind==="pan"?100:127};
 }
 function dialValue(i,{kind,lane}){
+ if(kind==="loopStart"||kind==="loopEnd")return bloom.editor[kind]/2400;
  return kind==="macro"?tracks[lane].macro[i]:laneMix[lane][kind];
 }
 function changeDial(i,{kind,lane,min,max},value){
  const v=clamp(Math.round(value),min,max);
+ if(kind==="loopStart"||kind==="loopEnd"){adjustPadMarker(kind,v*2400);return;}
  if(kind==="macro"){tracks[lane].macro[i]=v;dirty();}
  else{
    laneMix[lane][kind]=v;
@@ -694,15 +716,22 @@ for(let i=0;i<8;i++){
  let drag=null;
  const paint=()=>{
    const target=drag?.target??dialTarget(i),{kind,min,max}=target,v=dialValue(i,target);
+   const loop=kind==="loopStart"||kind==="loopEnd";
    const mix=kind!=="macro",send=kind==="delay"||kind==="reverb";
    const parameter=send?kind+" send":kind==="pan"?"pan":"level";
    const valueText=kind==="pan"?(v===0?"Center":(v<0?"Left ":"Right ")+Math.abs(v)):(send?Math.round(v*100/127):v)+"%";
+   range.disabled=loop&&!bloom.editor.loop;
    range.min=min;range.max=max;range.value=v;
    range.setAttribute("aria-label",mix?"Track "+(i+1)+" "+parameter:macros[i]);
    if(mix)range.setAttribute("aria-valuetext",valueText);else range.removeAttribute("aria-valuetext");
    label.dataset.send=send?kind:"";
    title.textContent=(i+1)+" "+(send?kind.toUpperCase():mix?parameter.toUpperCase():macros[i]);
    read.hidden=!mix;read.textContent=kind==="pan"?(v===0?"CTR":(v<0?"L ":"R ")+Math.abs(v)):valueText;
+   if(loop){
+     const name=kind==="loopStart"?"Loop start":"Loop end",seconds=(v*.05).toFixed(2)+" s";
+     range.setAttribute("aria-label",name);range.setAttribute("aria-valuetext",seconds);
+     title.textContent=(i+1)+" "+name;read.textContent=seconds;
+   }
    pointer.style.transform="rotate("+(-125+250*(v-min)/(max-min))+"deg)";
  };
  range.oninput=()=>changeDial(i,drag?.target??dialTarget(i),Number(range.value));
@@ -1087,7 +1116,7 @@ async function save(){if(cardBusy)return;try{
  const take=OrganLoop.load(organLoop.snapshot());take.held=new Map(organLoop.held);take.finish(recordTick());
  const part=rings.snapshot(recordTick());
  const pad=OrganLoop.load(padLoop.snapshot());pad.held=new Map(padLoop.held);pad.finish(recordTick());
- const pattern={version:3,patternLength,bpm:bpm(),steps,tracks,...(backbeat?{fillEdits}:{}),gridEffect:fx,chorus,scan,organ,
+ const pattern={version:3,patternLength,bpm:bpm(),steps,tracks,...(backbeat?{fillEdits,padRegions:bloom.regions}:{}),gridEffect:fx,chorus,scan,organ,
    ...(pad.notes.length?{pressureBloom:{length:pad.length,notes:pad.notes}}:{}),
    organLoop:take.snapshot(),...(part?{rings:part}:{}),...(rig.engine==="Rings"?{rollView:"Rings"}:{}),engine:rig.engine==="Rings"?"Organ":rig.engine,arpMode,engineArps:{...engineArps},master:Number($("master").value),filter:Number($("filter").value)};
  if(cardMode){
@@ -1124,6 +1153,8 @@ async function loadProject(initial=false){if(cardBusy)return;cancelStepModifiers
  if(!int(restoredOrgan.stops,0,3)||!int(restoredOrgan.speed,0,127)||!["Organ","WTS"].includes(engine))throw Error();
  const restoredLoop=p.organLoop===undefined?new OrganLoop(p.patternLength):OrganLoop.load(p.organLoop);
  const restoredPad=p.pressureBloom===undefined?new OrganLoop(p.patternLength):OrganLoop.load({...p.pressureBloom,rotor:{}});
+ const restoredRegions=p.padRegions;
+ if(restoredRegions!==undefined&&!validBloomRegions(restoredRegions))throw Error("Invalid pad loop points");
  if(!int(p.arpMode??0,0,3)||!int(p.master??75,0,100)||!int(p.filter??0,-64,63))throw Error("Invalid mixer or arp setting");
  if(p.engineArps!==undefined && (!p.engineArps || !Object.keys(engineArps).every(name=>int(p.engineArps[name],0,3))))throw Error("Invalid synth arp setting");
  const showRings=(initial && query.get("view")==="rings") || p.rollView==="Rings";
@@ -1139,6 +1170,7 @@ async function loadProject(initial=false){if(cardBusy)return;cancelStepModifiers
  });
  if(!initial)stop();
  padLoop=restoredPad;
+ bloom.setRegions(restoredRegions);
  organLoop=restoredLoop;cancelAll();scan=savedScan;rig.setScan(scan);chorus=restoredChorus;rig.setChorus(chorus);setEffect(restoredFX);steps=p.steps;tracks=p.tracks;patternLength=p.patternLength;fillEdits=p.fillEdits??Array(128).fill(null);$("tempo").value=p.bpm;
  setArp(engineArps[rig.engine]);$("master").value=p.master??75;$("filter").value=p.filter??0;
  if(cardMode)cardRevision=card.revision;
@@ -1173,11 +1205,31 @@ window.addEventListener("message",async e=>{
  const m=e.data,peer=e.source===pop?"pop":"dock",voice=peer+"-"+m.k;
  if(m.type==="ready"){sendState(true);return;}
  if(m.type==="button"){
+   if(m.b==="EDIT"&&padSelected()){
+     if(editPage==="padLoop"){openPage("step");return;}
+     bloom.follow();cancelDials();openPage("padLoop");
+     try{
+       const audio=enable();
+       const [,buffer]=await Promise.all([audio,bloom.load(rig.ctx)]);
+       padBuffer=buffer;sendState();
+     }catch(error){msg("Could not load Pressure Bloom waveform · "+error.message);}
+     return;
+   }
    if(m.b==="SEQ"){openSequencer();return;}
    if(m.b==="GLO"){if(m.held){closeMixer();$("panelSettings").showModal();}else openMixer();return;}
    if(m.b==="FX"&&rig.engine==="Organ"){openPage("engines");openOrganPage("fx");return;}
    if(["SEL","HOME","FX","ARP","ENV"].includes(m.b)){openPage({SEL:"engines",HOME:"engines",FX:"trackfx",ARP:"arp",ENV:"envelope"}[m.b]);return;}
    if(m.b==="LFO"){if(rig.engine==="Organ"){openPage("engines");openOrganPage("edit");$("organRotor").focus();}else msg("No LFO control on this browser engine");return;}
+ }
+ if(m.type==="menuTurn"&&editPage==="padLoop"&&Number.isInteger(m.d)){
+   bloom.select(clamp(bloom.editor.index+m.d,0,bloomTakes.length-1));render();return;
+ }
+ if(m.type==="delta"&&editPage==="padLoop"&&padSelected()){
+   if(Number.isFinite(m.d)&&Number.isInteger(m.d)&&["velocity","repeats"].includes(m.field)){
+     const which=m.field==="velocity"?"loopStart":"loopEnd";
+     adjustPadMarker(which,bloom.editor[which]+m.d*2400);
+   }
+   return;
  }
  if(m.type==="delta"&&["arp","trackfx","envelope"].includes(editPage)&&Number.isInteger(m.d)){
    const slot={velocity:4,repeats:5,insert:6}[m.field];
@@ -1231,6 +1283,11 @@ window.addEventListener("pagehide",()=>{releaseChord();stop();if(pop&&!pop.close
 window.addEventListener("blur",cancelAll);
 let midiPaint=0;
 setupHardwareMidi({
+ padControl(cc,value){
+   if(!padSelected()||editPage!=="padLoop"||![22,23,86,87].includes(cc))return false;
+   if(cc===22||cc===23)adjustPadMarker(cc===22?"loopStart":"loopEnd",Math.round(value*120/127)*2400);
+   return true;
+ },
  enableAudio:enable,
  noteOn:keyDown,
  noteOff:keyUp,

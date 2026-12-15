@@ -7,18 +7,18 @@ import sys
 import wave
 
 
-def render(path):
-    rate, root = 48000, 440 * 2**(-9/12)
-    noise = random.Random(53217)
+def render(path, midi=60, alternate=False):
+    rate, root = 48000, 440 * 2**((midi-69)/12)
+    noise = random.Random(53217 + int(alternate))
     # Band-limited saws keep a bright edge without folding high harmonics.
     table = [sum(math.sin(math.tau*h*i/2048)/h for h in range(1, 25))
              for i in range(2048)]
-    phases = [0.12, 0.47, 0.81]
+    phases = [0.31, 0.05, 0.63] if alternate else [0.12, 0.47, 0.81]
     sample = []
     low = smooth = dark_noise = 0.
     for i in range(6*rate):
         t = i/rate
-        motion = math.sin(math.tau*.29*t)
+        motion = math.sin(math.tau*.29*t + (.9 if alternate else 0))
         body = 0.
         for j, cents in enumerate((-7, 0, 8)):
             phases[j] = (phases[j] + root/rate * 2**((cents+1.6*motion*(j-1))/1200)) % 1
@@ -56,4 +56,8 @@ def render(path):
 
 
 if __name__ == "__main__":
-    render(Path(__file__).resolve().parents[1] / "web/buddy-pads/Pressure-Bloom-C4.wav")
+    folder = Path(__file__).resolve().parents[1] / "web/buddy-pads"
+    for midi, name in [(60, "C4"), (72, "C5")]:
+        for alternate in (False, True):
+            suffix = "-RR2" if alternate else ""
+            render(folder / f"Pressure-Bloom-{name}{suffix}.wav", midi, alternate)
