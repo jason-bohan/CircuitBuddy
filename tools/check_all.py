@@ -92,7 +92,14 @@ def sh_quote(s):
     return "'" + s.replace("'", "'\"'\"'") + "'"
 
 
+def docs_links():
+    # Every relative link and #anchor in docs/*.md must resolve (tools/check_docs_links.py).
+    # README is left out: it links into the platform/fm1-base submodule, which the checker cannot see.
+    run("docs links", [sys.executable, str(ROOT / "tools" / "check_docs_links.py"), "--docs"])
+
+
 if __name__ == "__main__":
+    docs_links()
     node_suites()
     linux_suites()
     print("\n=== summary")
