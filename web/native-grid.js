@@ -2,7 +2,7 @@ import {bindHeldButton} from "./rhythm-gestures.js";
 
 // The stock pack picker belongs to the host. Inside Buddy Grid the same panel
 // layout sends edges to the Thumb image and displays its framebuffer.
-export function nativeGrid({pack, project, openPacks, transport, unlock, receive, saveProject, reloadProject}) {
+export function nativeGrid({pack, project, openPacks, openEffects, transport, unlock, receive, saveProject, reloadProject}) {
   const original = document.querySelector(".rhythm-case");
   const panel = original.cloneNode(true);
   const find = id => panel.querySelector("#" + id);
@@ -17,7 +17,7 @@ export function nativeGrid({pack, project, openPacks, transport, unlock, receive
   const play = find("play"), projects = find("projects"), shift = find("shiftKey");
   const sampleRec = find("sampleRecKey");
   const hostSampleRec = original.querySelector("#sampleRecKey");
-  const record = find("recordOrgan");
+  const record = find("recordOrgan"), fx = find("fxView");
   record.setAttribute("aria-label","Record");
   const info = document.createElement("output");
   const recall = document.createElement("button");
@@ -40,6 +40,7 @@ export function nativeGrid({pack, project, openPacks, transport, unlock, receive
     openPacks(shiftHeld || e.shiftKey ? "packs" : "projects");
     setShift(false);
   };
+  fx.onclick = e => openEffects(shiftHeld || e.shiftKey);
   numbers.forEach((button,i) => button.setAttribute("aria-label", "Number " + (i+1)));
   pads.forEach((button,i) => button.setAttribute("aria-label", "Row " + (1+Math.floor(i/8)) + " pad " + (1+i%8)));
   original.before(panel);
@@ -89,6 +90,7 @@ export function nativeGrid({pack, project, openPacks, transport, unlock, receive
   }
   function fail(error) {
     failed = true;
+    fx.disabled = true;
     for (const button of buttons.keys()) button.disabled = true;
     info.textContent = "Buddy Grid unavailable · " + (error.message || "Could not load the saved project");
   }
@@ -120,6 +122,7 @@ export function nativeGrid({pack, project, openPacks, transport, unlock, receive
     info.textContent = pack + " · " + project + " · " + description;
     if (state.exited) {
       exited = true;
+      fx.disabled = true;
       for (const button of buttons.keys()) button.disabled = button !== play;
       if (state.midi.includes(0x014baf)) {
         finishSave();
@@ -165,6 +168,18 @@ export function nativeGrid({pack, project, openPacks, transport, unlock, receive
   info.textContent = "Loading Buddy Grid…";
   return {
     command,
+    ownsSelection() { return !exited; },
+    selectSlot(slot) {
+      if (!token || failed || panel.hidden) return "Buddy Grid is not ready.";
+      if (record.getAttribute("aria-pressed")==="true") return "Finish recording before changing Buddy slots.";
+      if (!Number.isInteger(slot) || slot < 0 || slot >= numbers.length) return "Choose a valid Buddy slot.";
+      // Queue the same input edges as the simulated panel. Only the guest's
+      // selection reply changes the shared engine and hardware-style LEDs.
+      for (const [index,value] of [[8,1],[8,0],[slot,1],[slot,0]]) {
+        command({kind:"panel",group:2,index,value});
+      }
+      return null;
+    },
     fail,
     recording(active) { record.setAttribute("aria-pressed", String(active)); },
     hostTransport(running) {
@@ -187,6 +202,7 @@ export function nativeGrid({pack, project, openPacks, transport, unlock, receive
         const state = await request({kind:"open", revision});
         if (current !== generation) {request({kind:"close",session:state.session}).catch(()=>{}); return;}
         token = state.session;
+        fx.disabled = false;
         description = "Drum Kit";
         paint(state);
         for (const button of buttons.keys()) button.disabled = button === record && !buddyPlaySlot;
