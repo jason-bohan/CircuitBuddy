@@ -26,6 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
+| Bench: distinguish Packs and Arrhythmia Modules pads | 🚧 Pacdot (2026-12-16), task/pacdot-pack-module-bench-map; docs/{BENCH_PACK_KIT_MIXER,BENCH_FORMANT,SETUP_AND_RECOVERY}.md only. Document verified current bundle vs. legacy filenames; no code or SD actions. |
 | Rhythm Formant: wait for a stable published engine | ✅ Pacdot (2026-12-16). [Fake-MIDI rehearsal](tests/formant-live.mjs) keeps the Formant lane silent during a transient v5 pack/voice publication, then accepts the first stable matched reply. Legacy layout pairing still works. No firmware change; physical verification remains bench. |
 | Owner bench: Packs → Kit → Mixer in one session | ✅ Pacdot (2026-12-16). [Ten-minute no-save checklist](docs/BENCH_PACK_KIT_MIXER.md) checks the named pad map, fresh waveforms after a pack change, and trim persistence vs. a confirmed same-project reload + Follow. Physical results still pending. |
 | Extended Mixer: observed Rhythm delay/reverb sends (slices 7 and 13) | ✅ Pacdot (2026-12-16). [Extended Mixer](web/mixer.html) shows observed delay and reverb for eight physical Rhythm tracks, separate from Buddy slots. Read-only; reports 0 separately from unread, and clears on loss of project binding. [Rehearsal](tests/mixer-live.mjs); hardware remains bench. |
