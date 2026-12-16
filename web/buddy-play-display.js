@@ -1,3 +1,4 @@
+import {drawMotion} from "./buddy-play-motion.js";
 import {controlNames,controlValue,defaultPatch,macroColors} from "./buddy-play-voice.js";
 import {macroLight,sizeMacroLight} from "./buddy-play-shapes.js";
 // The perforations stay fixed while the colored surfaces behind them respond to pitch.
@@ -74,7 +75,7 @@ function build(svg){
     <g fill="#a9ebd6" font-size="10" font-weight="700" letter-spacing="1.3">
       <text x="12" y="16">BUDDY PLAY</text><text x="228" y="16" text-anchor="end" data-status=""/>
     </g>
-    <text x="12" y="52" fill="#eff7f5" font-weight="650" font-size="23">Pressure Bloom</text>
+    <text x="12" y="52" fill="#eff7f5" font-weight="650" font-size="23" data-program="">Pressure Bloom</text>
     <rect x="11" y="67" width="218" height="110" rx="4" fill="#090e17" stroke="#34404e"/>
     ${ledField()}
     ${macroColors.map((c,i)=>`<g transform="translate(${25+i*27} 155)"><circle r="10" fill="#302e35" stroke="${c}" stroke-width="1.5"/><path data-needle="" d="M0 -8v4" stroke="#f7f3fc" stroke-width="1.6"/></g>`).join("")}
@@ -92,21 +93,21 @@ function build(svg){
   screens.set(svg,screen);return screen;
 }
 
-function drawLoopEditor(svg,e,notes){
+function drawLoopEditor(svg,e,notes,program){
   let root=svg.querySelector("[data-pad-editor]");
   if(!root){
     svg.setAttribute("viewBox","0 0 240 240");
     svg.innerHTML=`<g data-pad-editor="" font-family="system-ui,sans-serif">
       <rect width="240" height="240" fill="#10141d"/><rect width="240" height="22" fill="#233539"/>
       <g font-size="10" fill="#aeefd9" font-weight="700" letter-spacing="1"><text x="12" y="15">BUDDY PLAY</text><text x="228" y="15" text-anchor="end">EDIT</text></g>
-      <text x="12" y="47" fill="#f3f8f8" font-size="20" font-weight="650">Pressure Bloom</text>
+      <text x="12" y="47" fill="#f3f8f8" font-size="20" font-weight="650" data-program="">Pressure Bloom</text>
       <text x="12" y="64" fill="#bad1d6" font-size="10" data-zone=""/>
       <rect x="11" y="75" width="218" height="87" rx="3" stroke="#374c59" fill="#080e15"/>
       <rect data-span="" y="76" height="85" fill="#20383f"/>
       ${ledField(true)}
       <path d="M12 118.5h216" stroke="#41515c"/><path data-wave="" fill="#cfe5ed" fill-opacity=".46" stroke="#d6eff3" stroke-width="1.25" stroke-linejoin="round"/>
-      <g data-start="" fill="#80efd1"><path d="M0 76v85" stroke="#80efd1"/><path d="M0 76h7l-7 8z"/></g>
-      <g data-end="" fill="#dcafff"><path d="M0 76v85" stroke="#dcafff"/><path d="M0 161h-7l7-8z"/></g>
+      <g data-start="" fill="#80efd1" style="pointer-events:all;cursor:ew-resize;touch-action:none"><rect x="-4" y="76" width="8" height="85" fill="transparent"/><path d="M0 76v85" stroke="#80efd1"/><path d="M0 76h7l-7 8z"/></g>
+      <g data-end="" fill="#dcafff" style="pointer-events:all;cursor:ew-resize;touch-action:none"><rect x="-4" y="76" width="8" height="85" fill="transparent"/><path d="M0 76v85" stroke="#dcafff"/><path d="M0 161h-7l7-8z"/></g>
       <g data-values="" font-size="10" font-weight="650">
         <text x="13" y="184" fill="#80efd1">K1 · START</text><text x="127" y="184" fill="#dcafff">K2 · END</text>
         <g transform="translate(21 200)" stroke="#80efd1"><circle r="8" fill="#182a31"/><path data-ring-start="" d="M0 -3v-4" stroke-width="2"/></g>
@@ -116,13 +117,15 @@ function drawLoopEditor(svg,e,notes){
       <text x="12" y="228" font-size="10" fill="#b0c3ce" data-hint=""/></g>`;
     root=svg.firstElementChild;
   }
+  root.querySelector("[data-program]").textContent=program;
   const x=frame=>12+216*frame/e.frames;
-  root.querySelector("[data-zone]").textContent="MIDI "+e.noteStart+"–"+e.noteEnd+"   ·   Root "+e.root+"   ·   RR "+(e.rr+1);
+  root.querySelector("[data-zone]").textContent=(e.midi!=null?e.midi+" · ":"")+"MIDI "+e.noteStart+"–"+e.noteEnd+"   ·   Root "+e.root+"   ·   RR "+(e.rr+1);
   const wave=root.querySelector("[data-wave]");
-  if(e.peaks&&wave.dataset.take!==String(e.index)){
+  if(!e.peaks){wave.removeAttribute("d");delete wave.dataset.take;}
+  if(e.peaks&&(wave.dataset.take!==String(e.index)||wave.dataset.program!==program)){
     const edge=(i,amplitude)=>(12+216*i/(e.peaks.length-1)).toFixed(1)+" "+(118.5-amplitude*48).toFixed(1);
     const top=e.peaks.map((p,i)=>edge(i,p[1])),bottom=e.peaks.map((p,i)=>edge(i,p[0])).reverse();
-    wave.setAttribute("d","M"+top.concat(bottom).join("L")+"Z");wave.dataset.take=e.index;
+    wave.setAttribute("d","M"+top.concat(bottom).join("L")+"Z");wave.dataset.take=e.index;wave.dataset.program=program;
   }
   const a=x(e.loopStart),b=x(e.loopEnd);
   updateLED(root,notes);
@@ -140,15 +143,17 @@ function drawLoopEditor(svg,e,notes){
   root.querySelector("[data-hint]").textContent=!e.peaks?"Loading waveform…":e.loop?"Rhythm 2 Start  /  3 Length":"One-shot · Loop off";
 }
 
-export function drawBuddyPlay(svg,{notes,step,status,editor,patch=defaultPatch,focus=0}){
-  if(editor){drawLoopEditor(svg,editor,notes);return;}
+export function drawBuddyPlay(svg,{notes,step,status,editor,motion,program="Pressure Bloom",factory=false,macros=controlNames,patch=defaultPatch,focus=0}){
+  if(motion){drawMotion(svg,motion);return;}
+  if(editor){drawLoopEditor(svg,editor,notes,program);return;}
   let screen=screens.get(svg);
   if(!screen||screen.root.parentNode!==svg)screen=build(svg);
+  screen.root.querySelector("[data-program]").textContent=program;
   screen.status.textContent=status;
   screen.label.textContent=notes.length?notes.slice(0,6).map(noteName).join("   ")+(notes.length>6?"  +"+(notes.length-6):""):"—";
   updateLED(screen.root,notes);
-  screen.root.querySelector("[data-control]").textContent=controlNames[focus];
-  screen.root.querySelector("[data-value]").textContent=controlValue(focus,patch[focus]);
+  screen.root.querySelector("[data-control]").textContent=macros[focus]??controlNames[focus];
+  screen.root.querySelector("[data-value]").textContent=controlValue(focus,patch[focus],factory);
   screen.root.querySelectorAll("[data-macro-light]").forEach((light,i)=>{
     sizeMacroLight(light,patch[i],25+i*27,153,27,78);
   });

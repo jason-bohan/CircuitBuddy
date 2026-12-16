@@ -6,7 +6,8 @@ export const controlNames=[...macroNames,"Reverb","Delay","Compressor","Pitch","
 export const defaultPatch=[0,30,100,30,100,0,0,0,0,0,0,50,0,0,0,0,0];
 export const validPatch=p=>Array.isArray(p)&&p.length===17&&p.every((v,i)=>
   Number.isInteger(v)&&v>=0&&v<=100&&(i<13||v===0||v===100));
-export function controlValue(i,v){
+export function controlValue(i,v,factoryMacros=false){
+  if(factoryMacros && i<8)return v+"%";
   if(i>=13)return v?"On":"Off";
   if(i===11)return ((v-50)*.04).toFixed(2)+" st";
   if(i===4)return Math.round(80*240**(v/100))+" Hz";

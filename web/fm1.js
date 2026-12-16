@@ -18,21 +18,35 @@ function displayMessage(message){
  panel.el("text",{x:14,y:124,fill:"white","font-size":27},lcd).textContent=message;
 }
 displayMessage("Connecting…");
-let buddyKeys=false,wasPlaying=false;
+let buddyKeys=false,wasPlaying=false,padEditor=null,dragMarker=null;
+lcd.addEventListener("pointerdown",e=>{
+ const handle=e.target.closest("[data-start],[data-end]");
+ if(!handle||!padEditor?.editor.loop||e.button!==0)return;
+ dragMarker={id:e.pointerId,which:handle.hasAttribute("data-start")?"loopStart":"loopEnd",
+            index:padEditor.editor.index,program:padEditor.program};
+ e.preventDefault();lcd.setPointerCapture(e.pointerId);
+});
+lcd.addEventListener("pointermove",e=>{
+ if(dragMarker?.id!==e.pointerId)return;
+ const local=new DOMPoint(e.clientX,e.clientY).matrixTransform(lcd.getScreenCTM().inverse());
+ send("padMarker",{...dragMarker,position:(local.x-12)/216});
+});
+lcd.addEventListener("lostpointercapture",()=>{dragMarker=null;});
 const releaseLatched=new Set();
 window.addEventListener("message",e=>{
  if(e.origin!==origin||e.source!==lab||e.data?.type!=="state"||e.data.app!=="CircuitBuddy")return;
  const s=e.data;
- buddyKeys=!!s.buddyPlay;
+ padEditor=s.buddyPlay?.editor?s.buddyPlay:null;buddyKeys=!!s.buddyPlay;
  if(!buddyKeys || (wasPlaying&&!s.playing))for(const release of releaseLatched)release();
  wasPlaying=s.playing;
- const bp=s.buddyPlay, ed=bp?.editor, name=controlNames[bp?.focus];
+ const bp=s.buddyPlay, ed=bp?.editor, name=bp?.macros?.[bp.focus]??controlNames[bp?.focus];
+ panel.knobs.PRESETS.g.setAttribute("aria-disabled",String(!bp));
  for(const [i,key] of ["KNOB1","KNOB2"].entries()){
-   const k=panel.knobs[key];
-   k.g.setAttribute("aria-label",ed?(i?"Loop end":"Loop start"):name?name+(i?" fine":" coarse"):(i?"repeats":"velocity"));
+   const k=panel.knobs[key], motion=bp?.motion;
+   k.g.setAttribute("aria-label",motion?(i?"Motion destination":"Motion point"):ed?(i?"Loop end":"Loop start"):name?name+(i?" fine":" coarse"):(i?"repeats":"velocity"));
    if(ed)k.g.setAttribute("aria-disabled",String(!ed.loop));
    else k.g.removeAttribute("aria-disabled");
-   const fraction=ed?(i?ed.loopEnd:ed.loopStart)/ed.frames:name?bp.patch[bp.focus]/100:null;
+   const fraction=motion?Math.max(0,i?motion.selection.to:motion.selection.from)/(motion.length-1):ed?(i?ed.loopEnd:ed.loopStart)/ed.frames:name?bp.patch[bp.focus]/100:null;
    if(fraction!==null){
      k.angle=-135+270*fraction;
      k.ind.setAttribute("transform",`rotate(${k.angle} ${k.x} ${k.y})`);
@@ -75,9 +89,9 @@ target(panel.buttonsByLabel.GLO.g,"GLO",()=>{
  clearTimeout(gloTimer);gloTimer=null;
  if(["pointerup","keyup"].includes(e?.type))send("button",{b:"GLO"});
 });
-for(const [label,field] of [["KNOB1","velocity"],["KNOB2","repeats"],["KNOB3","insert"],["SELECT","Menu selection"]]){
+for(const [label,field] of [["KNOB1","velocity"],["KNOB2","repeats"],["KNOB3","insert"],["SELECT","Menu selection"],["PRESETS","Presets"]]){
  const k=panel.knobs[label];let y=null;
- function change(d){if(k.g.getAttribute("aria-disabled")==="true")return;k.angle=Math.min(135,Math.max(-135,k.angle+d*6));k.ind.setAttribute("transform",`rotate(${k.angle} ${k.x} ${k.y})`);send(label==="SELECT"?"menuTurn":"delta",{field,d:label==="SELECT"?-d:d});}
+ function change(d){if(k.g.getAttribute("aria-disabled")==="true")return;k.angle=Math.min(135,Math.max(-135,k.angle+d*6));k.ind.setAttribute("transform",`rotate(${k.angle} ${k.x} ${k.y})`);send(label==="PRESETS"?"presetTurn":label==="SELECT"?"menuTurn":"delta",{field,d:label==="SELECT"?-d:d});}
  k.g.style.cursor="ns-resize";k.g.setAttribute("tabindex",0);k.g.setAttribute("aria-label",field);
  k.g.onpointerdown=e=>{y=e.clientY;k.g.setPointerCapture(e.pointerId);};k.g.onpointermove=e=>{if(y===null)return;const d=Math.trunc((y-e.clientY)/4);if(d){change(d);y=e.clientY;}};
  k.g.onpointerup=k.g.onpointercancel=k.g.onlostpointercapture=()=>{y=null;};k.g.onkeydown=e=>{if(["ArrowUp","ArrowDown"].includes(e.key)){e.preventDefault();change(e.key==="ArrowUp"?1:-1);}};

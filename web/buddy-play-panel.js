@@ -69,6 +69,7 @@ export function buddyPlayPanel(host,{change,focus,output,noteOn,noteOff}){
     b.setAttribute("aria-label","Buddy Play "+name);b.onclick=()=>change(i+13,b.getAttribute("aria-pressed")==="true"?0:100);
     group("pads").append(b);controls[i+13]={button:b};
   });
+  let keyboardBase=48;
   const white=[0,2,4,5,7,9,11],keyboard=group("keys"),keys=new Map();
   for(let n=0;n<25;n++){
     const pos=white.indexOf(n%12),oct=Math.floor(n/12);
@@ -78,27 +79,34 @@ export function buddyPlayPanel(host,{change,focus,output,noteOn,noteOff}){
     const left=oct*7+(pos<0?white.indexOf(n%12-1)+.68:pos);
     k.style.left=left/15*100+"%";k.style.width=(pos<0?.62:1)/15*100+"%";
     const id="bp-key-"+n;
-    k.onpointerdown=e=>{if(e.button===0){k.setPointerCapture(e.pointerId);noteOn(id,48+n);}};
+    k.onpointerdown=e=>{if(e.button===0){k.setPointerCapture(e.pointerId);noteOn(id,keyboardBase+n);}};
     k.onlostpointercapture=()=>noteOff(id);
-    k.onkeydown=e=>{if(["Enter"," "].includes(e.key)){e.preventDefault();if(!e.repeat)noteOn(id,48+n);}};
+    k.onkeydown=e=>{if(["Enter"," "].includes(e.key)){e.preventDefault();if(!e.repeat)noteOn(id,keyboardBase+n);}};
     k.onkeyup=e=>{if(["Enter"," "].includes(e.key))noteOff(id);};
-    k.onblur=()=>noteOff(id);keyboard.append(k);keys.set(48+n,k);
+    k.onblur=()=>noteOff(id);keyboard.append(k);keys.set(n,k);
   }
   let previous="";
-  return (patch,selected,notes,volume)=>{
-    const signature=[...patch,selected,volume,...notes].join("/");
+  return (patch,selected,notes,volume,program)=>{
+    const signature=[program.id,...patch,selected,volume,...notes].join("/");
     if(signature===previous)return;previous=signature;
+    host.querySelector("h3").textContent=program.name;
+    host.querySelector(".bp-banner span").textContent=program.source?program.category+" · "+program.source:"Polyphonic pad";
     controls.forEach(({input,label,button,read},i)=>{
       const v=i===17?volume:patch[i];
       if(button){button.setAttribute("aria-pressed",String(!!v));button.classList.toggle("chosen",i===selected);return;}
-      input.value=v;const valueText=i===17?v+"%":controlValue(i,v);
+      if(i<8){const name=program.macros[i];label.querySelector(".bp-name").textContent=name;input.setAttribute("aria-label","Buddy Play "+name);}
+      input.value=v;const valueText=i===17?v+"%":controlValue(i,v,!!program.source);
       read.textContent=valueText;
       if(i<8)sizeMacroLight(lights[i],v,50+i*100,119,100,113);
-      input.setAttribute("aria-valuetext",valueText);label.title=controlNames[i]??"Output";label.title+=" · "+valueText;
+      input.setAttribute("aria-valuetext",valueText);label.title=program.macros[i]??controlNames[i]??"Output";label.title+=" · "+valueText;
       label.classList.toggle("chosen",i===selected);
       label.style.setProperty("--angle",(-128+256*v/100)+"deg");label.style.setProperty("--strength",(v/100).toFixed(2));
     });
-    for(const [n,k] of keys)k.classList.toggle("sounding",notes.includes(n));
+    keyboardBase=program.category==="Kits"?36:48;
+    for(const [n,k] of keys){
+      k.setAttribute("aria-label","Pad note "+(keyboardBase+n));
+      k.classList.toggle("sounding",notes.includes(keyboardBase+n));
+    }
     host.classList.toggle("sounding",notes.length>0);
   };
 }

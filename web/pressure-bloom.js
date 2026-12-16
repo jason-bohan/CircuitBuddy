@@ -14,11 +14,20 @@ export const bloomTakes=bloomZones.flatMap((zone,z)=>zone.samples.map((file,rr)=
   file:new URL("./buddy-pads/"+file,import.meta.url).href,samplerate:48000,frames:288000,
   fundamental:440*2**((zone.root-69)/12),loop:1,loopStart:96000,loopEnd:240000,
 })));
-const defaultRegions=()=>bloomTakes.map(({loop,loopStart,loopEnd})=>({loop,loopStart,loopEnd}));
-export function validBloomRegions(regions){
-  return Array.isArray(regions)&&regions.length===bloomTakes.length&&regions.every((r,i)=>
+// Keep the guard interval in source frames, including short percussion hits.
+const minSpan=take=>Math.min(take.frames,Math.max(1,Math.round(take.samplerate*.05)));
+function defaultRegions(takes){
+  return takes.map(take=>({
+    loop:take.loop?1:0,
+    loopStart:take.loopStart,
+    loopEnd:take.loopEnd,
+  }));
+}
+export function validBloomRegions(regions,takes=bloomTakes){
+  return Array.isArray(regions)&&regions.length===takes.length&&regions.every((r,i)=>
     r && (r.loop===0||r.loop===1) && Number.isInteger(r.loopStart) && Number.isInteger(r.loopEnd) &&
-    r.loopStart>=0 && r.loopEnd<=bloomTakes[i].frames && r.loopEnd-r.loopStart>=2400);
+    r.loopStart>=0 && r.loopEnd<=takes[i].frames && r.loopEnd-r.loopStart>=
+      (takes===bloomTakes?minSpan(takes[i]):(r.loop?1:0)));
 }
 
 // Sparse per-sixteenth lanes share the recorded chord phrase's length.
@@ -37,10 +46,30 @@ export function sustainBloom(source, offset=0) {
 }
 
 // Shares the lab's audio clock and master bus with the backing pattern.
-export function bloomPlayer() {
-  let ready,regions=defaultRegions(),selected=0,lastPlayed=0;
+export function bloomPlayer(takes=bloomTakes) {
+  if(!Array.isArray(takes)||!takes.length)throw Error("This instrument has no sample takes");
+  let regions=defaultRegions(takes),selected=0,lastPlayed=0,lastMidi=null,selectedMidi=null,locked=false;
   let patch=[...defaultPatch],bus,bpm=100;
-  const held=new Map(),data=[],rounds=new Map();
+  const held=new Map(),data=[],pending=new Map(),rounds=new Map();
+  // A velocity is the top of its layer. Choose the next available layer up,
+  // or the loudest available take when the instrument has only a soft layer.
+  const zones=Array.from({length:128},(_,pitch)=>{
+    const grouped=new Map();
+    takes.forEach((take,index)=>{
+      if(pitch<take.noteStart||pitch>take.noteEnd)return;
+      const velocity=take.velocity??127;
+      if(!grouped.has(velocity))grouped.set(velocity,[]);
+      grouped.get(velocity).push(index);
+    });
+    return [...grouped].sort(([a],[b])=>a-b).map(([velocity,indices])=>({
+      velocity,indices:indices.sort((a,b)=>takes[a].rr-takes[b].rr),
+    }));
+  });
+  function layerFor(pitch,velocity){
+    const layers=zones[pitch];
+    return layers?.find(layer=>velocity<=layer.velocity)??layers?.at(-1);
+  }
+
   // Retain the last audible point and the scheduler's short lookahead. Live keys
   // between scheduling and the downbeat still start with the value heard then.
   const motion=new Map();
@@ -64,25 +93,50 @@ export function bloomPlayer() {
       for(const voice of held.values())bus.edit(voice,settings,i,at);
     }
   }
-  function load(context) {
-    ready??=Promise.all(bloomTakes.map(async (take,i)=>{
-      const response=await fetch(take.file);
-      if(!response.ok)throw Error("Pressure Bloom sample unavailable");
+  async function loadTake(context,i){
+    if(data[i])return data[i].buffer;
+    if(pending.has(i))return pending.get(i);
+    const request=(async()=>{
+      const response=await fetch(takes[i].file);
+      if(!response.ok)throw Error("Could not load "+(takes[i].name??"Pressure Bloom sample")+" (HTTP "+response.status+")");
       const buffer=await context.decodeAudioData(await response.arrayBuffer());
-      const pcm=buffer.getChannelData(0),bins=180;
-      const peaks=Array.from({length:bins},(_,col)=>{
-        let low=0,high=0;
-        for(let j=Math.floor(col*pcm.length/bins);j<Math.floor((col+1)*pcm.length/bins);j++){
-          low=Math.min(low,pcm[j]);high=Math.max(high,pcm[j]);
+      const bins=180,peaks=Array.from({length:bins},()=>[0,0]);
+      for(let ch=0;ch<buffer.numberOfChannels;ch++){
+        const pcm=buffer.getChannelData(ch);
+        for(let col=0;col<bins;col++){
+          const end=Math.floor((col+1)*pcm.length/bins);
+          let [low,high]=peaks[col];
+          for(let j=Math.floor(col*pcm.length/bins);j<end;j++){
+            low=Math.min(low,pcm[j]);high=Math.max(high,pcm[j]);
+          }
+          peaks[col]=[low,high];
         }
-        return [low,high];
-      });
+      }
       data[i]={buffer,peaks};
-    })).then(()=>data[0].buffer).catch(error=>{ready=null;throw error;});
-    return ready;
+      return buffer;
+    })();
+    pending.set(i,request);
+    try{return await request;}finally{pending.delete(i);}
+  }
+  async function load(context,notes=[],index){
+    let indices;
+    if(takes===bloomTakes)indices=takes.map((_,i)=>i);
+    else if(index!==undefined){
+      if(!Number.isInteger(index)||!takes[index])throw Error("Unknown sample take");
+      indices=[index];
+    }else if(notes.length){
+      const matching=new Set();
+      for(const note of notes){
+        const layer=layerFor(note.pitch??note,note.velocity??127);
+        for(const i of layer?.indices??[])matching.add(i);
+      }
+      indices=[...matching];
+    }else indices=[selected];
+    const buffers=await Promise.all(indices.map(i=>loadTake(context,i)));
+    return buffers[0]??null;
   }
   function apply(source,index){
-    const r=regions[index],rate=bloomTakes[index].samplerate;
+    const r=regions[index],rate=takes[index].samplerate;
     source.loopStart=r.loopStart/rate;source.loopEnd=r.loopEnd/rate;source.loop=!!r.loop;
   }
   function release(id,at) {
@@ -96,19 +150,24 @@ export function bloomPlayer() {
     voice.source.stop(now+tail*6);
   }
   function attack(context,output,buffer,id,pitch,velocity,at=context.currentTime) {
+    const layer=layerFor(pitch,velocity);
+    if(!layer)return false;
+    const rr=rounds.get(layer)??0,index=layer.indices[rr];
+    // The stock offline audio renderer can explicitly supply its C4 source.
+    // Factory voices require the buffer for their exact zone, layer and take.
+    const sample=data[index]?.buffer??(takes===bloomTakes&&index===0?buffer:null);
+    if(!sample)return false;
     release(id,at);
     if(!bus){
       bus=new PadEffects(context,output);bus.apply(patchAt(context.currentTime),bpm);
       for(const point of motion.get(7)??[])if(point.at>context.currentTime)bus.setBloom(point.value,point.at);
     }
     const fx=bus,source=context.createBufferSource(),gain=context.createGain(),filter=context.createBiquadFilter();
-    const z=bloomZones.findIndex(zone=>pitch>=zone.noteStart&&pitch<=zone.noteEnd);
-    const rr=rounds.get(pitch)??0,index=z*2+rr;
-    rounds.set(pitch,1-rr);lastPlayed=index;
-    source.buffer=data[index]?.buffer??buffer;
-    source.playbackRate.value=2**((pitch-bloomTakes[index].root)/12);
+    rounds.set(layer,(rr+1)%layer.indices.length);lastPlayed=index;lastMidi=pitch;
+    source.buffer=sample;
+    source.playbackRate.value=2**((pitch-takes[index].root)/12);
     apply(source,index);
-    const voice={source,gain,index,filter};
+    const voice={source,gain,index,filter,pitch};
     fx.attack(voice,patchAt(at),velocity,at);
     for(const knob of [motionKnobs.cutoff,motionKnobs.resonance]){
       for(const point of motion.get(knob)??[])if(point.at>at)fx.edit(voice,patchAt(point.at),knob,point.at);
@@ -117,29 +176,45 @@ export function bloomPlayer() {
     source.onended=()=>{if(held.get(id)?.source===source)held.delete(id);fx.detach(source);source.disconnect();filter.disconnect();gain.disconnect();};
     held.set(id,voice);
     source.start(at);
+    follow();
+    return true;
   }
   function setRegions(next){
-    if(next!==undefined&&!validBloomRegions(next))throw Error("Invalid Pressure Bloom loop points");
-    regions=next?next.map(r=>({...r})):defaultRegions();
+    if(next!==undefined&&!validBloomRegions(next,takes))throw Error("Invalid Pressure Bloom loop points");
+    regions=next?next.map(r=>({...r})):defaultRegions(takes);
     for(const {source,index} of held.values())apply(source,index);
   }
   function setMarker(which,frame){
     const r=regions[selected];
     if(!r.loop)return;
-    const min=which==="loopStart"?0:r.loopStart+2400;
-    const max=which==="loopEnd"?bloomTakes[selected].frames:r.loopEnd-2400;
+    if(which!=="loopStart"&&which!=="loopEnd"||!Number.isFinite(frame))return;
+    const span=Math.min(minSpan(takes[selected]),Math.max(1,r.loopEnd-r.loopStart));
+    const min=which==="loopStart"?0:r.loopStart+span;
+    const max=which==="loopEnd"?takes[selected].frames:r.loopEnd-span;
     r[which]=Math.max(min,Math.min(max,Math.round(frame)));
     for(const voice of held.values())if(voice.index===selected)apply(voice.source,selected);
   }
   function toggleLoop(){
-    regions[selected].loop=1-regions[selected].loop;
+    const r=regions[selected];
+    if(!r.loop && r.loopEnd<=r.loopStart){r.loopStart=0;r.loopEnd=takes[selected].frames;}
+    r.loop=1-r.loop;
     for(const voice of held.values())if(voice.index===selected)apply(voice.source,selected);
   }
   function follow(){
+    if(locked)return;
     const playing=[...held.entries()].filter(([id])=>typeof id==="string");
-    selected=playing.at(-1)?.[1].index??lastPlayed;
+    const live=playing.at(-1)?.[1];
+    selected=live?.index??lastPlayed;selectedMidi=live?.pitch??lastMidi;
   }
   return {load,attack,release,scheduleMacro,setRegions,setMarker,toggleLoop,follow,
+    get takes(){return takes;},
+    get lastMidi(){return lastMidi;},
+    get locked(){return locked;},
+    setLocked(value){locked=!!value;if(!locked)follow();},
+    readyNote(pitch,velocity=127){
+      const layer=layerFor(pitch,velocity);
+      return !!layer&&layer.indices.every(i=>data[i]);
+    },
     get patch(){return [...patch];},
     setPatch(next){
       if(!validPatch(next))throw Error("Invalid Buddy Play controls");
@@ -149,9 +224,9 @@ export function bloomPlayer() {
       for(const voice of held.values())for(let i=0;i<13;i++)if(old[i]!==patch[i])bus.edit(voice,audible,i);
     },
     tempo(value){if(bpm!==value){bpm=value;if(bus)bus.apply(patchAt(bus.c.currentTime),bpm,false);}},
-    select(index){if(Number.isInteger(index)&&index>=0&&index<bloomTakes.length)selected=index;},
+    select(index){if(Number.isInteger(index)&&index>=0&&index<takes.length){selected=index;selectedMidi=null;}},
     get regions(){return regions.map(r=>({...r}));},
-    get editor(){return {...bloomTakes[selected],...regions[selected],index:selected,peaks:data[selected]?.peaks};},
+    get editor(){return {...takes[selected],...regions[selected],index:selected,midi:selectedMidi,locked,peaks:data[selected]?.peaks};},
     clear(){for(const id of held.keys())release(id);rounds.clear();motion.clear();bus?.dispose();bus=null;patch[11]=50;patch[16]=0;}
   };
 }

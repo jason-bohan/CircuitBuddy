@@ -1,3 +1,4 @@
+import {motionPoint,editMotion,placePoint} from "./buddy-play-motion.js";
 import {buddyPlayPanel} from "./buddy-play-panel.js";
 import {controlNames,controlValue,defaultPatch,validPatch} from "./buddy-play-voice.js";
 import {bindHeldButton} from "./rhythm-gestures.js";
@@ -31,7 +32,61 @@ const query=new URLSearchParams(location.search);
 const cardMode=query.get("card")==="sim" && query.get("pattern")==="buddy-backbeat";
 let cardBusy=false,cardRevision=0;
 const backbeat=query.get("pattern")==="buddy-backbeat";
-const bloom=bloomPlayer(),keySound=$("keySound");
+const stockProgram={id:"pressure-bloom",name:"Pressure Bloom",patch:defaultPatch,takes:bloomTakes,macros:controlNames.slice(0,8)};
+const keySound=$("keySound"),programs=[stockProgram],programEdits=new Map();
+let bloom=bloomPlayer(),program=stockProgram,requestedProgram=program.id,programRequest=0,catalogReady;
+function getPrograms(){
+ if(!catalogReady)catalogReady=fetch("/api/play/catalog").then(async response=>{
+   if(!response.ok)throw Error("The local Play catalog is unavailable");
+   const entries=await response.json();
+   if(!Array.isArray(entries))throw Error("The simulator has no local Play catalog");
+   for(const entry of entries){
+     programs.push(entry);
+     const option=new Option(entry.name+" · "+entry.category,entry.id);
+     option.title=entry.source;$("padProgram").add(option);
+   }
+   return programs;
+ }).catch(error=>{catalogReady=null;throw error;});
+ return catalogReady;
+}
+function resetTakeMenu(){
+ const menu=$("padTake");menu.replaceChildren();
+ for(const [i,take] of program.takes.entries()){
+   const text="MIDI "+take.noteStart+"–"+take.noteEnd+" · RR "+(take.rr+1)+(take.velocity?" · Vel "+take.velocity:"");
+   menu.add(new Option(text,i));
+ }
+ $("padTakeLock").checked=bloom.locked;
+}
+function installProgram(next,player,buffer){
+ bloom.clear();bloom=player;program=next;requestedProgram=next.id;padBuffer=buffer;
+ for(const id of livePad.keys())pendingNotes.delete(id);
+ livePad.clear();sequencedPad.clear();padLoop.ends.clear();
+ $("padLoadState").textContent="";$("padProgram").value=next.id;resetTakeMenu();bloom.tempo(bpm());
+}
+async function chooseProgram(id){
+ const next=programs.find(p=>p.id===id);
+ if(!next)return;
+ const ticket=++programRequest;requestedProgram=id;
+ if(id===program.id){render();return;}
+ const player=bloomPlayer(next.takes),saved=programEdits.get(id);
+ player.setPatch(saved?.patch??next.patch);player.setRegions(saved?.regions);
+ try{
+   let buffer=null;
+   if(clock!==null){
+     msg("Loading "+next.name+"…");
+     buffer=await player.load(rig.ctx,padLoop.notes.length?padLoop.notes:[60]);
+   }
+   if(ticket!==programRequest)return;
+   programEdits.set(program.id,{patch:bloom.patch,regions:bloom.regions});
+   installProgram(next,player,buffer);
+   if(clock!==null)for(const [knob,value] of Object.entries(heardMacros))bloom.scheduleMacro(+knob,value,rig.ctx.currentTime,rig.ctx.currentTime);
+   dirty();render();msg(next.name+(next.source?" · "+next.source:""));
+   if(editPage==="padLoop")await loadSelectedTake();
+ }catch(error){if(ticket===programRequest){requestedProgram=program.id;$("padProgram").value=program.id;msg(error.message);}}
+}
+$("padProgram").onchange=()=>chooseProgram($("padProgram").value);
+if(cardMode && query.get("keys")===pressureBloom.slot)getPrograms().catch(()=>{});
+
 $("buddyKeys").hidden=!backbeat;
 if(backbeat && query.get("keys")===pressureBloom.slot)keySound.value=pressureBloom.slot;
 $("padKeyboard").hidden=keySound.value!==pressureBloom.slot;
@@ -84,6 +139,12 @@ const padSelected=()=>keySound.value===pressureBloom.slot;
 let padFocus=0,padMotion={},heardMacros={};
 function panelPatch(){return Object.assign(bloom.patch,heardMacros);}
 const hasPadMotion=()=>Object.values(padMotion).some(lane=>Object.keys(lane).length);
+let motionSelection=motionPoint(padMotion,"resonance"),padHead=-1;
+function openMotion(){
+ if(editPage==="padMotion"){openPage("step");return;}
+ motionSelection=motionPoint(padMotion,"resonance");openPage("padMotion");
+}
+$("padSweeps").onclick=openMotion;
 const padPerformance=()=>padSelected()&&["step","engines"].includes(editPage)&&!mixer.open;
 function changePad(i,value){
  const patch=bloom.patch;
@@ -160,15 +221,20 @@ async function keyDown(id,note,velocity=127){
    if(keySound.value===pressureBloom.slot){
      livePad.set(id,{note,velocity});
      if(padArmed && clock!==null)padLoop.attack(id,note,velocity,recordTick());
-     const [,buffer]=await Promise.all([audio,bloom.load(rig.ctx)]);
+     const player=bloom,needsLoad=program!==stockProgram && !player.readyNote(note,velocity);
+     if(needsLoad)$("padLoadState").textContent="Loading "+program.name+" · MIDI "+note+"…";
+     const [,buffer]=await Promise.all([audio,player.load(rig.ctx,[{pitch:note,velocity}])]);
+     if(player!==bloom)return;
+     if(needsLoad)$("padLoadState").textContent="";
+     if(!buffer){livePad.delete(id);msg("MIDI "+note+" is outside "+program.name+"’s mapped notes");sendState();return;}
      padBuffer=buffer;
-     if(pendingNotes.get(id)===token){bloom.attack(rig.ctx,rig.filter,buffer,id,note,velocity);sendState();}
+     if(pendingNotes.get(id)===token){bloom.attack(rig.ctx,rig.filter,buffer,id,note,velocity);if(editPage==="padLoop")render();else sendState();}
    }else{
      await audio;
      if(pendingNotes.get(id)===token)panelArp.press(id,note,velocity);
    }
  }catch(error){
-   if(pendingNotes.get(id)===token)msg("Could not play FM-1 key · "+error.message);
+   if(pendingNotes.get(id)===token){$("padLoadState").textContent="";msg("Could not play FM-1 key · "+error.message);}
  }
 }
 function keyUp(id){
@@ -178,7 +244,9 @@ function keyUp(id){
  if(wasPad)sendState();
 }
 keySound.onchange=()=>{
- if(editPage==="padLoop")editPage="step";
+ programRequest++;requestedProgram=program.id;
+ if(padSelected() && cardMode)getPrograms().catch(e=>msg(e.message));
+ if(["padLoop","padMotion"].includes(editPage))editPage="step";
  for(const id of livePad.keys())keyUp(id);
  finishPad();
  if(organArmed){organLoop.finish(recordTick());organArmed=false;}
@@ -497,7 +565,7 @@ function sendState(force=false){
   }
   const menuIndex=choices[editPage]??0;
   const editingPad=padSelected()&&editPage==="padLoop";
-  const showPad=padSelected()&&(["step","engines"].includes(editPage)||editingPad);
+  const showPad=padSelected()&&(["step","engines","padMotion"].includes(editPage)||editingPad);
   const padNotes=showPad?[...new Set([...livePad.values()].map(n=>n.note).concat([...sequencedPad.values()]))].sort((a,b)=>a-b):[];
   const padView=showPad?{notes:padNotes,step:cursor<0?-1:cursor%16,
     status:padArmed?(clock===null?"ARMED":"REC"):livePad.size?"LIVE":clock!==null?"PLAY":"READY"}:null;
@@ -505,11 +573,13 @@ function sendState(force=false){
   const rollVisible=!$("organRoll").hidden;
   const ringsVisible=!$("ringsRoll").hidden;
   const region=editingPad?bloom.editor:null;
+  if(padView && editPage==="padMotion")padView.motion={length:padLoop.length,lanes:padMotion,selection:motionSelection,
+    chords:[...new Set(padLoop.notes.map(n=>n.step))],head:padHead,armed:padArmed};
   if(region)padView.editor=region;
-  if(padView){padView.patch=panelPatch();padView.focus=padFocus;}
+  if(padView){padView.patch=panelPatch();padView.focus=padFocus;padView.program=program.name;padView.factory=program!==stockProgram;padView.macros=program.macros;}
   $("buddyPlayPanel").hidden=!padSelected();
-  if(padSelected())paintBuddyPanel(panelPatch(),padFocus,padNotes,Number($("master").value));
-  const screenKey=padView?sKey+"/pad/"+padFocus+"/"+padView.patch+"/"+padView.notes+"/"+(editingPad?[region.index,region.loop,region.loopStart,region.loopEnd,!!region.peaks]:padView.step)+"/"+padView.status:
+  if(padSelected())paintBuddyPanel(panelPatch(),padFocus,padNotes,Number($("master").value),program);
+  const screenKey=padView?sKey+"/pad/"+program.id+"/"+padFocus+"/"+padView.patch+"/"+padView.notes+"/"+(editingPad?[region.index,region.midi,region.locked,region.loop,region.loopStart,region.loopEnd,!!region.peaks]:padView.step)+"/"+padView.status+(padView.motion?JSON.stringify(padView.motion):""):
     ringsVisible?sKey+"/rings/"+ringsVersion+"/"+ringsCursor:rollVisible?sKey+"/roll/"+rollRenderId+"/"+organCursor:sKey;
   if(!force&&lastScreen===screenKey)return;lastScreen=screenKey;
   const state={app:"CircuitBuddy",type:"state",track:track+1,step:selected%stride+1,velocity:s.velocity,repeats:s.repeats,midi,playing:clock!==null,page:editPage,start,end,peaks,name:names[tracks[track].sound]};
@@ -565,15 +635,24 @@ function render(){
    drawOrganRoll(organLoop,organCursor);
  }
  $("recordOrgan").disabled=!padSelected()&&!["Rings","Organ"].includes(rig.engine);
- $("recordOrgan").setAttribute("aria-label","Record "+(padSelected()?pressureBloom.name:rig.engine));
+ $("recordOrgan").setAttribute("aria-label","Record "+(padSelected()?program.name:rig.engine));
  for(const id of ["recordOrgan","organRec"])$(id).setAttribute("aria-pressed",String(id==="recordOrgan"?organArmed||rings.recording||padArmed:organArmed));
  const padEditing=padSelected()&&editPage==="padLoop";
  $("padEditControls").hidden=!padEditing;
  if(padEditing){
-   $("padTake").value=String(bloom.editor.index);
+   const take=bloom.editor;
+   $("padTake").value=String(take.index);
+   $("padTakeInfo").hidden=program===stockProgram;
+   if(program!==stockProgram){
+     const note=take.midi==null?"":("MIDI "+take.midi+" · ");
+     organText("padTakeInfo",note+"Zone "+take.noteStart+"–"+take.noteEnd+" · root "+take.root+
+       " · RR "+(take.rr+1)+" · "+(take.samplerate/1000)+" kHz · "+(take.loop?take.loopStart+"–"+take.loopEnd+" frames":"one-shot")+" · "+take.name);
+   }
    $("padLoopToggle").setAttribute("aria-pressed",String(!!bloom.editor.loop));
    organText("padLoopToggle",bloom.editor.loop?"Loop on":"Loop off");
  }
+ $("padProgramLabel").hidden=!padSelected();
+ $("padSweeps").hidden=!padSelected();
  $("padRec").hidden=$("padRecState").hidden=!padSelected();
  $("padRec").setAttribute("aria-pressed",String(padArmed));
  organText("padRecState",padArmed?(clock===null?"Armed · press Play":"Recording · overdub"):
@@ -709,25 +788,33 @@ function adjustPadMarker(which,frame){
  if(!bloom.editor.loop)return;
  bloom.setMarker(which,frame);dirty();render();
 }
-for(const [i,take] of bloomTakes.entries())$("padTake").add(new Option("MIDI "+take.noteStart+"–"+take.noteEnd+" · RR "+(take.rr+1),i));
-$("padTake").onchange=()=>{bloom.select(Number($("padTake").value));render();};
+resetTakeMenu();
+function markerUnit(){return Math.max(1,Math.round(bloom.editor.samplerate*.05));}
+async function loadSelectedTake(){
+ const player=bloom;
+ try{await enable();await player.load(rig.ctx,[],player.editor.index);if(player===bloom)sendState(true);}
+ catch(error){if(player===bloom)msg("Could not load waveform · "+error.message);}
+}
+function selectTake(i){bloom.select(i);render();loadSelectedTake();}
+$("padTake").onchange=()=>selectTake(Number($("padTake").value));
+$("padTakeLock").onchange=()=>{bloom.setLocked($("padTakeLock").checked);render();};
 $("padLoopToggle").onclick=()=>{bloom.toggleLoop();dirty();render();};
 function dialTarget(i,shift=false){
  if(editPage==="padLoop"&&padSelected()&&!mixer.open&&(i===1||i===2))
-   return {kind:i===1?"loopStart":"loopEnd",min:0,max:120};
+   return {kind:i===1?"loopStart":"loopEnd",min:0,max:Math.ceil(bloom.editor.frames/markerUnit())};
  if(padPerformance()&&view==="Steps")return {kind:"padMacro",min:0,max:100};
  const kind=view==="TrackFX"?sendFamily:mixer.open?(shiftHeld()||shift?"pan":"volume"):"macro";
  return {kind,lane:kind==="macro"?tr:i,min:kind==="pan"?-100:0,max:kind==="pan"?100:127};
 }
 function dialValue(i,{kind,lane}){
  if(kind==="padMacro")return panelPatch()[i];
- if(kind==="loopStart"||kind==="loopEnd")return bloom.editor[kind]/2400;
+ if(kind==="loopStart"||kind==="loopEnd")return bloom.editor[kind]/markerUnit();
  return kind==="macro"?tracks[lane].macro[i]:laneMix[lane][kind];
 }
 function changeDial(i,{kind,lane,min,max},value){
  const v=clamp(Math.round(value),min,max);
  if(kind==="padMacro"){changePad(i,v);return;}
- if(kind==="loopStart"||kind==="loopEnd"){adjustPadMarker(kind,v*2400);return;}
+ if(kind==="loopStart"||kind==="loopEnd"){adjustPadMarker(kind,v*markerUnit());return;}
  if(kind==="macro"){tracks[lane].macro[i]=v;dirty();}
  else{
    laneMix[lane][kind]=v;
@@ -757,8 +844,8 @@ for(let i=0;i<8;i++){
    title.textContent=(i+1)+" "+(send?kind.toUpperCase():mix?parameter.toUpperCase():macros[i]);
    read.hidden=!mix;read.textContent=kind==="pan"?(v===0?"CTR":(v<0?"L ":"R ")+Math.abs(v)):valueText;
    if(kind==="padMacro"){
-     range.setAttribute("aria-label","Rhythm "+controlNames[i]);range.setAttribute("aria-valuetext",controlValue(i,v));
-     title.textContent=(i+1)+" "+controlNames[i];read.textContent=controlValue(i,v);
+     range.setAttribute("aria-label","Rhythm "+program.macros[i]);range.setAttribute("aria-valuetext",controlValue(i,v,program!==stockProgram));
+     title.textContent=(i+1)+" "+program.macros[i];read.textContent=controlValue(i,v,program!==stockProgram);
    }
    if(loop){
      const name=kind==="loopStart"?"Loop start":"Loop end",seconds=(v*.05).toFixed(2)+" s";
@@ -1083,10 +1170,11 @@ function schedule(){
     bloom.scheduleMacro(knob,value,at,rig.ctx.currentTime);
     moves.push([knob,value]);
   }
-  const padEvents=padBuffer?padLoop.events(nextTick):[];
-  for(const event of padEvents){
+  const padEvents=[];
+  for(const event of padBuffer?padLoop.events(nextTick):[]){
     if(event.type==="off")bloom.release(event.id,at);
-    if(event.type==="on")bloom.attack(rig.ctx,rig.filter,padBuffer,event.id,event.note,event.velocity,at);
+    if(event.type==="on" && !bloom.attack(rig.ctx,rig.filter,padBuffer,event.id,event.note,event.velocity,at))continue;
+    padEvents.push(event);
   }
   const events=organLoop.events(nextTick++);
   if(events.length)rig.organ?.schedule(at,events);
@@ -1097,7 +1185,7 @@ function schedule(){
    timers.delete(id);
    sections?.advance(absoluteStep);
    boundaryLanes.forEach(playLane);
-   cursor=col;ringsCursor=ringsStep;organCursor=organStep;
+   cursor=col;padHead=padStep;ringsCursor=ringsStep;organCursor=organStep;
    for(const [knob,value] of moves)heardMacros[knob]=value;
    applyOrganNotes(sequencedPad,padEvents);
    if(rotor)heardSpeed=rotor.speed;applyOrganNotes(sequencedOrgan,events);render();
@@ -1107,7 +1195,7 @@ function schedule(){
 }
 function stop(){
  starting=false;
- finishPad();heardMacros={};livePad.clear();sequencedPad.clear();padLoop.ends.clear();bloom.clear();
+ finishPad();padHead=-1;heardMacros={};livePad.clear();sequencedPad.clear();padLoop.ends.clear();bloom.clear();
  sections?.stop();cuePads?.cancel();
  rings.finish(recordTick());rings.stop();liveRings.clear();ringsCursor=-1;
  organCursor=-1;sequencedOrgan.clear();
@@ -1127,7 +1215,14 @@ async function togglePlay(){
      if(!loaded){starting=false;paintTransport();return;}
    }
    await enable();
-   if(padLoop.notes.length||padArmed)padBuffer=await bloom.load(rig.ctx);
+   if(padLoop.notes.length||padArmed){
+     let player;
+     do{
+       player=bloom;
+       const buffer=await player.load(rig.ctx,padLoop.notes.length?padLoop.notes:[60]);
+       if(player===bloom)padBuffer=buffer;
+     }while(token===epoch && player!==bloom);
+   }
    if(token!==epoch)return;
    nextTime=rig.ctx.currentTime+.025;nextCol=nextTick=0;stepTime=15/bpm();
    sections?.start();
@@ -1158,7 +1253,7 @@ async function save(){if(cardBusy)return;try{
  const take=OrganLoop.load(organLoop.snapshot());take.held=new Map(organLoop.held);take.finish(recordTick());
  const part=rings.snapshot(recordTick());
  const pad=OrganLoop.load(padLoop.snapshot());pad.held=new Map(padLoop.held);pad.finish(recordTick());
- const pattern={version:3,patternLength,bpm:bpm(),steps,tracks,...(backbeat?{fillEdits,padMotion,padRegions:bloom.regions,padPatch:bloom.patch.map((v,i)=>i===11?50:i===16?0:v)}:{}),gridEffect:fx,chorus,scan,organ,
+ const pattern={version:3,patternLength,bpm:bpm(),steps,tracks,...(backbeat?{fillEdits,padMotion,padPreset:program.id,padRegions:bloom.regions,padPatch:bloom.patch.map((v,i)=>i===11?50:i===16?0:v)}:{}),gridEffect:fx,chorus,scan,organ,
    ...(pad.notes.length||hasPadMotion()?{pressureBloom:{length:pad.length,notes:pad.notes}}:{}),
    organLoop:take.snapshot(),...(part?{rings:part}:{}),...(rig.engine==="Rings"?{rollView:"Rings"}:{}),engine:rig.engine==="Rings"?"Organ":rig.engine,arpMode,engineArps:{...engineArps},master:Number($("master").value),filter:Number($("filter").value)};
  if(cardMode){
@@ -1199,8 +1294,13 @@ async function loadProject(initial=false){if(cardBusy)return;cancelStepModifiers
  if(!validPadMotion(restoredMotion,restoredPad.length))throw Error("Invalid pad automation");
  const restoredPatch=p.padPatch??defaultPatch;
  if(!validPatch(restoredPatch))throw Error("Invalid Buddy Play patch");
+ let restoredProgram=stockProgram;
+ if(p.padPreset && p.padPreset!==stockProgram.id){
+   await getPrograms();restoredProgram=programs.find(entry=>entry.id===p.padPreset);
+   if(!restoredProgram)throw Error("Saved Play preset is unavailable");
+ }
  const restoredRegions=p.padRegions;
- if(restoredRegions!==undefined&&!validBloomRegions(restoredRegions))throw Error("Invalid pad loop points");
+ if(restoredRegions!==undefined&&!validBloomRegions(restoredRegions,restoredProgram.takes))throw Error("Invalid pad loop points");
  if(!int(p.arpMode??0,0,3)||!int(p.master??75,0,100)||!int(p.filter??0,-64,63))throw Error("Invalid mixer or arp setting");
  if(p.engineArps!==undefined && (!p.engineArps || !Object.keys(engineArps).every(name=>int(p.engineArps[name],0,3))))throw Error("Invalid synth arp setting");
  const showRings=(initial && query.get("view")==="rings") || p.rollView==="Rings";
@@ -1215,7 +1315,10 @@ async function loadProject(initial=false){if(cardBusy)return;cancelStepModifiers
    rig.setRhythmMix(lane,{volume:mix.volume,pan:mix.pan});
  });
  if(!initial)stop();
- padLoop=restoredPad;padMotion=restoredMotion;heardMacros={};
+ padLoop=restoredPad;padMotion=restoredMotion;heardMacros={};motionSelection=motionPoint(padMotion,"resonance");
+ if(initial && padSelected() && query.get("view")==="motion")editPage="padMotion";
+ programRequest++;programEdits.clear();
+ installProgram(restoredProgram,bloomPlayer(restoredProgram.takes),null);
  bloom.setRegions(restoredRegions);bloom.setPatch(restoredPatch);
  organLoop=restoredLoop;cancelAll();scan=savedScan;rig.setScan(scan);chorus=restoredChorus;rig.setChorus(chorus);setEffect(restoredFX);steps=p.steps;tracks=p.tracks;patternLength=p.patternLength;fillEdits=p.fillEdits??Array(128).fill(null);$("tempo").value=p.bpm;
  setArp(engineArps[rig.engine]);$("master").value=p.master??75;$("filter").value=p.filter??0;
@@ -1250,6 +1353,24 @@ window.addEventListener("message",async e=>{
  if(e.origin!==location.origin||![pop,$("fm").contentWindow].includes(e.source)||e.data?.app!=="CircuitBuddy")return;
  const m=e.data,peer=e.source===pop?"pop":"dock",voice=peer+"-"+m.k;
  if(m.type==="ready"){sendState(true);return;}
+ if(padSelected()&&editPage==="padLoop"&&m.type==="padMarker"&&m.index===bloom.editor.index&&
+    m.program===program.name&&Number.isFinite(m.position)&&["loopStart","loopEnd"].includes(m.which)){
+   adjustPadMarker(m.which,Math.round(clamp(m.position,0,1)*bloom.editor.frames));return;
+ }
+ if(padSelected()&&m.type==="presetTurn"&&Number.isInteger(m.d)){
+   try{await getPrograms();const index=programs.findIndex(p=>p.id===requestedProgram);
+     await chooseProgram(programs[clamp(index+m.d,0,programs.length-1)].id);
+   }catch(error){msg(error.message);}return;
+ }
+ if(padSelected()&&m.type==="button"&&m.b==="LFO"){openMotion();return;}
+ if(padSelected()&&editPage==="padMotion"){
+   const control=m.type==="menuTurn"?"lane":m.type==="delta"?({velocity:"from",repeats:"to"})[m.field]:null;
+   if(control && Number.isInteger(m.d)){motionSelection=editMotion(motionSelection,padMotion,padLoop.length,control,m.d);render();return;}
+   if(m.type==="button"&&m.b==="SEL"){
+     if(!padArmed && placePoint(padMotion,motionSelection)){motionSelection={...motionSelection,from:motionSelection.to};dirty();}
+     render();return;
+   }
+ }
  if(padPerformance()&&m.type==="menuTurn"&&Number.isInteger(m.d)){
    padFocus=clamp(padFocus+m.d,0,controlNames.length-1);render();return;
  }
@@ -1262,11 +1383,7 @@ window.addEventListener("message",async e=>{
    if(m.b==="EDIT"&&padSelected()){
      if(editPage==="padLoop"){openPage("step");return;}
      bloom.follow();cancelDials();openPage("padLoop");
-     try{
-       const audio=enable();
-       const [,buffer]=await Promise.all([audio,bloom.load(rig.ctx)]);
-       padBuffer=buffer;sendState();
-     }catch(error){msg("Could not load Pressure Bloom waveform · "+error.message);}
+     await loadSelectedTake();
      return;
    }
    if(m.b==="SEQ"){openSequencer();return;}
@@ -1276,12 +1393,12 @@ window.addEventListener("message",async e=>{
    if(m.b==="LFO"){if(rig.engine==="Organ"){openPage("engines");openOrganPage("edit");$("organRotor").focus();}else msg("No LFO control on this browser engine");return;}
  }
  if(m.type==="menuTurn"&&editPage==="padLoop"&&Number.isInteger(m.d)){
-   bloom.select(clamp(bloom.editor.index+m.d,0,bloomTakes.length-1));render();return;
+   selectTake(clamp(bloom.editor.index+m.d,0,program.takes.length-1));return;
  }
  if(m.type==="delta"&&editPage==="padLoop"&&padSelected()){
    if(Number.isFinite(m.d)&&Number.isInteger(m.d)&&["velocity","repeats"].includes(m.field)){
      const which=m.field==="velocity"?"loopStart":"loopEnd";
-     adjustPadMarker(which,bloom.editor[which]+m.d*2400);
+     adjustPadMarker(which,bloom.editor[which]+m.d*markerUnit());
    }
    return;
  }
@@ -1370,5 +1487,9 @@ if(cardMode){
  initialProject=loadProject(true).finally(()=>{
    for(const child of locked)child.inert=false;
    initialProject=null;render();
+   if(padSelected() && query.has("preset")){
+     const launch=new URL(location.href);launch.searchParams.delete("preset");history.replaceState(null,"",launch);
+     getPrograms().then(()=>chooseProgram(query.get("preset"))).catch(e=>msg(e.message));
+   }
  });
 }

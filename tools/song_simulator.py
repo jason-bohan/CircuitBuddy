@@ -1,5 +1,10 @@
 """Serve the playable Rhythm and a local, file-backed Buddy Backbeat test card."""
 import argparse
+import os
+import shutil
+import subprocess
+import sys
+from functools import lru_cache
 import json
 import re
 import threading
@@ -118,7 +123,11 @@ def valid_snapshot(p):
             and ("padMotion" not in p or valid_pad_motion(
                 p["padMotion"], p.get("pressureBloom", {}).get("length", p["patternLength"])))
             and ("padPatch" not in p or valid_pad_patch(p["padPatch"]))
-            and ("padRegions" not in p or valid_pad_regions(p["padRegions"]))
+            and ("padPreset" not in p or p["padPreset"]=="pressure-bloom" or (
+                isinstance(p["padPreset"],str) and p["padPreset"] in installed_programs()))
+            and ("padRegions" not in p or (valid_pad_regions(p["padRegions"]) if
+                 p.get("padPreset","pressure-bloom")=="pressure-bloom" else
+                 valid_program_regions(p["padRegions"],installed_programs()[p["padPreset"]]["takes"])))
             and ("pressureBloom" not in p or
                  (isinstance(p["pressureBloom"], dict) and valid_phrase(dict(p["pressureBloom"], rotor={}))))
             and ("fillEdits" not in p or (isinstance(p["fillEdits"], list) and len(p["fillEdits"]) == 128
@@ -137,7 +146,54 @@ def valid_snapshot(p):
         return False
 
 
+@lru_cache(maxsize=1)
+def installed_programs():
+    from play_presets import catalog
+    return {preset["id"]: preset for preset in catalog()}
+
+
+def valid_program_regions(regions, takes):
+    return isinstance(regions,list) and len(regions)==len(takes) and all(
+        isinstance(r,dict) and integer(r.get("loop"),0,1) and
+        integer(r.get("loopStart"),0,t["frames"]-1) and integer(r.get("loopEnd"),r["loopStart"]+1,t["frames"])
+        for r,t in zip(regions,takes))
+
+
 class Handler(SimpleHTTPRequestHandler):
+    def serve_play(self):
+        host = self.headers.get("Host")
+        if (host not in (f"localhost:{self.server.server_port}", f"127.0.0.1:{self.server.server_port}")
+                or self.headers.get("Sec-Fetch-Site") == "cross-site"):
+            return self.reply(403, dict(error="Open Play in the local simulator"))
+        try:
+            programs = installed_programs()
+            if self.path == "/api/play/catalog":
+                return self.reply(200,list(programs.values()))
+            match=re.fullmatch(r"/api/play/([a-z0-9-]+)/([0-9]{1,4})\.wav",self.path)
+            if not match or match[1] not in programs or int(match[2])>=len(programs[match[1]]["takes"]):
+                return self.reply(404,dict(error="Unknown Play take"))
+            key,index=match[1],int(match[2])
+            audio=ROOT/"build"/"play-presets"/key/f"{index}.wav"
+            if not audio.is_file():
+                with self.server.render_lock:
+                    if not audio.is_file():
+                        venv=ROOT/"build/play-vst-host/Scripts/python.exe"
+                        python=os.getenv("CB_PLAY_PYTHON") or (str(venv) if venv.is_file() else sys.executable)
+                        subprocess.run([python,str(ROOT/"tools/play_presets.py"),key,str(index)],
+                                       cwd=ROOT,timeout=180,check=True)
+            with audio.open("rb") as stream:
+                self.send_response(200)
+                self.send_header("Content-Type","audio/wav")
+                self.send_header("Content-Length",str(audio.stat().st_size))
+                self.send_header("Cache-Control","private, max-age=86400")
+                self.end_headers()
+                shutil.copyfileobj(stream,self.wfile)
+        except (BrokenPipeError,ConnectionResetError):
+            return
+        except (OSError,ValueError,RuntimeError,subprocess.SubprocessError) as error:
+            self.reply(503,dict(error=f"Local Play render unavailable: {error}"))
+
+
     def reply(self, status, data):
         body = json.dumps(data).encode()
         self.send_response(status)
@@ -148,6 +204,8 @@ class Handler(SimpleHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        if self.path.startswith("/api/play/"):
+            return self.serve_play()
         if self.path == "/":
             self.send_response(302)
             self.send_header("Location", LAUNCH)
@@ -197,6 +255,7 @@ class Handler(SimpleHTTPRequestHandler):
                 snapshot.pop("pressureBloom", None)
                 snapshot.pop("padRegions", None)
                 snapshot.pop("padPatch", None)
+                snapshot.pop("padPreset", None)
                 snapshot.pop("padMotion", None)
             else:
                 raise ValueError("Incomplete Buddy Backbeat snapshot")
@@ -227,7 +286,10 @@ class Handler(SimpleHTTPRequestHandler):
                         return self.reply(409, dict(error="The saved pad automation needs its original phrase length."))
                 if "padPatch" not in snapshot and "padPatch" in current:
                     snapshot["padPatch"] = current["padPatch"]
-                if "padRegions" not in snapshot and "padRegions" in current:
+                if "padPreset" not in snapshot and "padRegions" not in snapshot and "padPreset" in current:
+                    snapshot["padPreset"] = current["padPreset"]
+                if ("padRegions" not in snapshot and "padRegions" in current and
+                        snapshot.get("padPreset","pressure-bloom")==current.get("padPreset","pressure-bloom")):
                     snapshot["padRegions"] = current["padRegions"]
                 revision = project_store.save(self.server.song_dir, snapshot, IDENTITY)
         except (OSError, project_store.ProjectError) as exc:
@@ -239,6 +301,7 @@ def server_for(card, port):
     server = ThreadingHTTPServer(("127.0.0.1", port), partial(Handler, directory=str(ROOT / "web")))
     server.song_dir = Path(card) / "00_Buddy" / "Buddy Backbeat"
     server.card_lock = threading.Lock()
+    server.render_lock = threading.Lock()
     return server
 
 

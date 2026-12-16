@@ -1,7 +1,9 @@
 """Exercise the sustained Buddy Play voice through the actual embedded FM-1 keys."""
+import copy
 import os
 import tempfile
 import unittest
+from unittest.mock import patch
 from urllib.error import HTTPError
 
 from test_lab_fill_cue import observe_drums
@@ -92,6 +94,40 @@ def perform_motion_pass(page, url, resonance=False):
     expect(page.locator("#status")).to_contain_text("Saved Buddy Backbeat")
 
 
+def perform_peak_move(page, url):
+    """Move the existing first-chord Resonance peak while the Rhythm keeps playing."""
+    from playwright.sync_api import expect
+    page.route("**/audio.js", observe_drums)
+    page.goto(url+"/?pattern=buddy-backbeat&card=sim&keys=pressure-bloom&panel=buddy-play")
+    expect(page.locator("#padRecState")).to_contain_text("Motion recorded",timeout=15000)
+    play=page.locator("#backbeatKeysPlay")
+    play.click()
+    page.wait_for_function("window.hits?.length")
+    before=page.evaluate("({stops, hits:hits.length})")
+    fm=page.frame_locator("#fm")
+    fm.get_by_role("button",name="LFO",exact=True).press("Enter")
+    screen=fm.locator("[data-pad-motion]")
+    expect(screen.locator("[data-motion-lane]")).to_have_count(3)
+    expect(screen.locator("[data-head]")).to_have_attribute("visibility","visible")
+    pos=screen.locator("[data-position]")
+    expect(pos).to_have_text("6 → 6 · 75%")
+    dest=fm.get_by_label("Motion destination",exact=True)
+    for _ in range(3):
+        dest.press("ArrowUp")
+    expect(pos).to_have_text("6 → 9 · 75%")
+    expect(screen).to_contain_text("SEL to swap")
+    fm.get_by_role("button",name="SEL",exact=True).press("Enter")
+    expect(pos).to_have_text("9 → 9 · 75%")
+    page.wait_for_function("before=>hits.length>before",arg=before["hits"])
+    assert page.evaluate("stops")==before["stops"],"Moving the point stopped playback"
+    expect(play).to_have_text("Stop")
+    expect(page.locator("#recordOrgan")).to_have_attribute("aria-pressed","false")
+    fm.get_by_role("button",name="SAVE",exact=True).press("Enter")
+    expect(page.locator("#status")).to_contain_text("Saved Buddy Backbeat")
+    expect(play).to_have_text("Stop")
+    play.click()
+
+
 class PressureBloomCardTest(unittest.TestCase):
     def test_invalid_gate_and_older_writer_preserve_saved_chord(self):
         with tempfile.TemporaryDirectory() as card, running(card) as url:
@@ -125,6 +161,107 @@ class PressureBloomCardTest(unittest.TestCase):
 
 @unittest.skipUnless(os.getenv("CB_BROWSER_AFTERGLOW_TEST"), "Set CB_BROWSER_AFTERGLOW_TEST for Playwright")
 class PressureBloomTest(unittest.TestCase):
+    def test_fm1_presets_encoder_recalls_named_factory_patch(self):
+        from playwright.sync_api import expect, sync_playwright
+        take=dict(zone=0,root=60,noteStart=0,noteEnd=127,rr=0,velocity=127,name="Round Robin 1",
+                  samplerate=48000,frames=288000,loop=1,loopStart=96000,loopEnd=240000,
+                  file="/buddy-pads/Pressure-Bloom-C4.wav",fundamental="F261.626")
+        program=dict(id="fixture-brass",name="Amber Brass",source="Installed test patch",category="Pad",
+                     macros=["Attack","Decay","Sustain","Release","Cutoff","Resonance","Filter Env.","Brightness"],
+                     patch=[6,35,86,56,72,19,81,91,18,39,7,50,0,0,0,0,0],takes=[take])
+        with patch("song_simulator.installed_programs",return_value={program["id"]:program}), \
+                tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:
+            song=backbeat()
+            song["pressureBloom"]=dict(length=16,notes=[dict(step=0,pitch=60,gate=7,velocity=100)])
+            song["padMotion"]={"resonance":{"0":12,"8":75}}
+            call(url,dict(revision=0,pattern=song))
+            with pw.chromium.launch(executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None,
+                                    channel=os.getenv("CB_BROWSER_CHANNEL") or None,args=["--mute-audio"]) as browser:
+                page=browser.new_page()
+                page.goto(url+"/?pattern=buddy-backbeat&card=sim&keys=pressure-bloom&panel=buddy-play")
+                expect(page.locator("#status")).to_contain_text("revision 1",timeout=15000)
+                fm=page.frame_locator("#fm")
+                encoder=fm.get_by_label("Presets",exact=True)
+                page.locator("#backbeatKeysPlay").click()
+                expect(page.locator("#backbeatKeysPlay")).to_have_text("Stop")
+                encoder.press("ArrowUp")
+                title=page.locator("#buddyPlayPanel h3")
+                expect(title).to_have_text("Amber Brass")
+                expect(fm.locator("[data-program]")).to_have_text("Amber Brass")
+                expect(page.locator("#padProgram")).to_have_value("fixture-brass")
+                brightness=page.get_by_label("Buddy Play Brightness",exact=True)
+                expect(brightness).to_have_value("91")
+                brightness.fill("78")
+                encoder.press("ArrowDown")
+                expect(title).to_have_text("Pressure Bloom")
+                encoder.press("ArrowUp")
+                expect(brightness).to_have_value("78")
+                expect(page.locator("#backbeatKeysPlay")).to_have_text("Stop")
+                fm.get_by_role("button",name="SAVE",exact=True).press("Enter")
+                expect(page.locator("#status")).to_contain_text("Saved Buddy Backbeat")
+                page.locator("#backbeatKeysPlay").click()
+                saved=call(url)["pattern"]
+                self.assertEqual(saved["padPreset"],"fixture-brass")
+                self.assertEqual(saved["padPatch"][7],78)
+                for k in ("steps","pressureBloom","organLoop","padMotion"):
+                    self.assertEqual(saved[k],song[k])
+                page.reload()
+                expect(page.locator("#status")).to_contain_text("revision 2",timeout=15000)
+                expect(fm.locator("[data-program]")).to_have_text("Amber Brass")
+                expect(brightness).to_have_value("78")
+
+    def test_move_resonance_peak_during_playback_and_recall_without_record(self):
+        from playwright.sync_api import expect, sync_playwright
+        with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:
+            song=backbeat()
+            song["pressureBloom"]=dict(length=16,notes=[
+                dict(step=step,pitch=root+n,gate=7,velocity=112)
+                for step,root in ((0,60),(8,53)) for n in (0,4,7)])
+            song["padMotion"]=dict(cutoff={"0":21,"4":78,"8":86,"12":26},
+                                   resonance={"0":12,"4":67,"5":75,"8":44,"12":18},
+                                   bloom={"0":8,"8":14,"12":92})
+            call(url,dict(revision=0,pattern=song))
+            with pw.chromium.launch(executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None,
+                                    channel=os.getenv("CB_BROWSER_CHANNEL") or None,args=["--mute-audio"]) as browser:
+                page=browser.new_page()
+                perform_peak_move(page,url)
+                saved=call(url)
+                self.assertEqual(saved["revision"],2)
+                expected=copy.deepcopy(song["padMotion"])
+                expected["resonance"].update({"5":44,"8":75})
+                self.assertEqual(saved["pattern"]["padMotion"],expected)
+                for k in ("steps","pressureBloom","organLoop"):
+                    self.assertEqual(saved["pattern"][k],song[k])
+                page.close()
+                page=browser.new_page()
+                page.route("**/audio.js",observe_drums)
+                page.goto(url+"/?pattern=buddy-backbeat&card=sim&keys=pressure-bloom&view=motion")
+                fm=page.frame_locator("#fm")
+                screen=fm.locator("[data-pad-motion]")
+                expect(screen.locator("[data-position]")).to_have_text("9 → 9 · 75%",timeout=15000)
+                for lane in ("cutoff","resonance","bloom"):
+                    expect(screen.locator('[data-motion-lane="'+lane+'"] circle')).to_have_count(len(expected[lane]))
+                page.evaluate("""async()=>{
+                  const {PadEffects}=await import('/buddy-play-voice.js');
+                  const attack=PadEffects.prototype.attack;
+                  PadEffects.prototype.attack=function(v,...args){window.heardQ=v.filter.Q;return attack.call(this,v,...args);};
+                }""")
+                page.locator("#backbeatKeysPlay").click()
+                page.wait_for_function("window.hits?.length && window.heardQ")
+                heard=page.evaluate("""async()=>{
+                  const beat=15/Number(document.querySelector('#tempo').value),actual=[];
+                  for(const s of [5,8,21,24]){
+                    const at=hits[0].at+(s+.7)*beat;
+                    while(audioTime()<at)await new Promise(r=>setTimeout(r,4));
+                    actual.push(heardQ.value);
+                  }
+                  return actual;
+                }""")
+                page.locator("#backbeatKeysPlay").click()
+                for q,value in zip(heard,[44,75]*2):
+                    self.assertAlmostEqual(q,.707+.17*value,delta=.2)
+                self.assertEqual(call(url),saved)
+
     def test_macro_overdub_recalled_on_audio_clock_and_both_led_panels(self):
         from playwright.sync_api import expect, sync_playwright
         with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:
