@@ -62,3 +62,7 @@ jobs:
           CB_BROWSER_RHYTHM_MIXER_TEST: "1"
           CB_BROWSER_RHYTHM_SENDS_TEST: "1"
         run: python -m unittest discover -s tests -p 'test_rhythm_*_audio.py' -v
+      - name: Play FM-1 notes from the computer keyboard
+        env:
+          CB_BROWSER_FM1_TYPING_TEST: "1"
+        run: python -m unittest discover -s tests -p test_fm1_typing.py -v
