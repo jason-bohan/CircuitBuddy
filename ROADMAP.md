@@ -26,6 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
+| Edit one Buddy Play note velocity | 🚧 Codex (2026-12-16 16:46), codex/gilt-note-velocity. web/buddy-play-roll.js, web/index.html, web/lab.js, web/fm1.js, web/pressure-bloom.js (live velocity-layer loading) and tests/test_native_grid_rehearsal.py. |
 | Edit a single Buddy Play note gate | ✅ Codex (2026-12-16). Click a note or use SELECT, then adjust its gate with K3 or Shorter/Longer. Reloaded simulator revision 10 and measured G3/B3/D4 releasing after 2/2/6 sixteenths on step 13 for two loops. |
 | Edit Buddy Play chords in the native slot 8 roll | ✅ Codex (2026-12-16). The shipped Note gesture opens the saved Buddy Play piano roll on the simulated FM-1. K1 selects a chord and K2 moves it. Verified revision 9 moved G major from step 11 to 13 during playback, preserved gates, velocities and the rest of the project, and replayed both laps after reload. |
 | Record and save Gilt from the shipped Buddy Grid | ✅ Codex (2026-12-16). The module's Record and Save messages drive a slot 8 overdub and a single project save. Verified two chords on the FM-1 keys, saved gates, two laps of drum and chord audio after reload, and existing parts preserved on simulator revision 8. |
