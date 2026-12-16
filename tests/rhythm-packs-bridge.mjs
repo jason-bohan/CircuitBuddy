@@ -75,10 +75,11 @@ test("Rhythm file lock rechecks the stopped interval before sending anything",as
   }finally{Object.defineProperty(globalThis,"navigator",{configurable:true,value:previous});}
 });
 
-test("follows the paired Rhythm's real directory and settings frames without writes",async()=>{
+test("simulated MIDI ports: stopped refresh replaces a renamed slot on page two without writes",{timeout:5000},async()=>{
   const previous=globalThis.navigator;
   Object.defineProperty(globalThis,"navigator",{configurable:true,value:{locks:{request:async(_key,job)=>job()}}});
-  const midiPrefix=[240,0,32,41,1,99,3], crWire=[], fmWire=[];
+  const midiPrefix=[240,0,32,41,1,99,3], crWire=[];
+  const packs=new Map([[1,"Buddy Formant"],[3,"Buddy Rings"],[4,"Drums"],[5,"Keys"],[30,"Live A"]]);
   const input=Object.assign(new EventTarget(),{state:"connected",open:async()=>{}});
   const emit=data=>{const e=new Event("midimessage");e.data=Uint8Array.from(data);input.dispatchEvent(e);};
   const output={state:"connected",open:async()=>{},send:d=>{
@@ -86,20 +87,38 @@ test("follows the paired Rhythm's real directory and settings frames without wri
     if(d[6]===73)emit([...settings,...Array(18).fill(0),3,247]);
     else if(d[7]===64)emit([...midiPrefix,4,247]);
     else if(d[7]===11){
-      emit([...midiPrefix,11,2,2,247]);
-      emit([...midiPrefix,12,2,1,...Buffer.from("Buddy Formant"),247]);
-      emit([...midiPrefix,12,2,3,...Buffer.from("Buddy Rings"),247]);
+      emit([...midiPrefix,11,2,packs.size,247]);
+      for(const [slot,name] of packs)emit([...midiPrefix,12,2,slot,...Buffer.from(name),247]);
     }
   }};
   try{
-    const b=rhythmPacksBridge({send:x=>fmWire.push(x),readCatalogue:(pair,permit)=>rhythmDirectory(null,undefined,{pair,permit})});
+    let onReply;
+    const b=rhythmPacksBridge({send:x=>onReply(x),readCatalogue:(pair,permit)=>rhythmDirectory(null,undefined,{pair,permit})});
+    async function query(op,tag,page){
+      const reply=new Promise(resolve=>{onReply=resolve;});
+      assert.equal(b.packet(req(op,tag,page)),true);
+      const frame=await reply;
+      assert.deepEqual(frame.slice(0,12),[...header,2,1,tag,0,0,0,page]);
+      return frame;
+    }
+    const lastRow=name=>[30,name.length,...Buffer.from(name),247];
     b.attach(input,output); assert.equal(crWire.length,0);
-    b.observe(input,[252]);b.packet(req(1,6));
-    for(let i=0;i<4&&!fmWire.length;i++)await new Promise(r=>setImmediate(r));
-    assert.deepEqual(crWire.map(d=>d[6]===73?[73]:d.slice(7,-1)),[[64],[11,2],[65],[73]]);
-    assert.equal(fmWire.length,1);
-    const reply=fmWire[0];
-    assert.deepEqual(reply.slice(11,20),[0,1,3,2,10,0,0,0,0]);
-    assert.deepEqual(reply.slice(20),[1,13,...Buffer.from("Buddy Formant"),3,11,...Buffer.from("Buddy Rings"),247]);
+    b.observe(input,[252]);
+    const first=await query(1,6,0);
+    assert.deepEqual(first.slice(12,20),[1,3,5,58,0,0,0,4]);
+    assert.deepEqual(first.slice(20),[1,13,...Buffer.from("Buddy Formant"),3,11,...Buffer.from("Buddy Rings"),
+      4,5,...Buffer.from("Drums"),5,4,...Buffer.from("Keys"),247]);
+    assert.deepEqual((await query(0,7,1)).slice(20),lastRow("Live A"));
+    packs.set(30,"Evening set");
+    b.observe(input,[250]);
+    const playing=await query(1,8,1);
+    assert.equal(playing[12],3);
+    assert.deepEqual(playing.slice(20),lastRow("Live A"));
+    b.observe(input,[252]);
+    const refreshed=await query(1,9,1);
+    assert.deepEqual(refreshed.slice(12,20),first.slice(12,20));
+    assert.deepEqual(refreshed.slice(20),lastRow("Evening set"));
+    const scan=[[64],[11,2],[65],[73]];
+    assert.deepEqual(crWire.map(d=>d[6]===73?[73]:d.slice(7,-1)),[...scan,[73],[73],...scan]);
   }finally{Object.defineProperty(globalThis,"navigator",{configurable:true,value:previous});}
 });
