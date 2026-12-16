@@ -6,7 +6,7 @@ Open Buddy Backbeat and select Buddy Play as the FM-1 key sound. Pressure Bloom 
 
 Turn **PRESETS** by dragging vertically or focusing the encoder and pressing an arrow key. Use the list to jump directly to a sound.
 
-Press **EDIT** to inspect the last triggered zone and round robin. Hold a key, or Shift-click it to latch. Drag the waveform markers or turn **K1** and **K2** to change the loop. Choose a zone and take directly from the list. Enable **Lock take** to keep editing it while other notes play. Press **EDIT** again to return to performance.
+Press **EDIT** to inspect the last triggered zone and round robin. Hold a key, or Shift-click it to latch. Drag the waveform markers or turn **K1** and **K2** to change the loop. To slide it while keeping its length, turn **K3** on the emulated FM-1 or **knob 4** on the Rhythm panel. Choose a zone and take directly from the list. Enable **Lock take** to keep editing it while other notes play. Press **EDIT** again to return to performance.
 
 **Blunt** is the Buddy name for **Blunt Force**. From the default octave, tap **OCT−** once and play the first white key. MIDI 41 selects the zone spanning 41–44 with root 44. Its two takes alternate. The first take loops from frame 285074 to 730254 at 48 kHz. The eighth macro is Brightness.
 

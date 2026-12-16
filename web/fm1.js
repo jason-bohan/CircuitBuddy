@@ -42,7 +42,14 @@ window.addEventListener("message",e=>{
  wasPlaying=s.playing;
  const bp=s.buddyPlay, ed=bp?.editor, name=bp?.macros?.[bp.focus]??controlNames[bp?.focus];
  const tape=s.page==="inserts"&&menus.inserts.items[s.menuIndex]?.[0]==="Tape FX"?s.tape:null;
- panel.knobs.KNOB3.g.setAttribute("aria-label",tape?"Tape bypass":"insert");
+ const k3=panel.knobs.KNOB3;
+ k3.g.setAttribute("aria-label",tape?"Tape bypass":ed?"Move loop":"insert");
+ if(ed){
+   const travel=ed.frames-(ed.loopEnd-ed.loopStart);
+   k3.g.setAttribute("aria-disabled",String(!ed.loop||travel===0));
+   k3.angle=-135+270*(travel?ed.loopStart/travel:0);
+   k3.ind.setAttribute("transform",`rotate(${k3.angle} ${k3.x} ${k3.y})`);
+ }else k3.g.removeAttribute("aria-disabled");
  panel.knobs.PRESETS.g.setAttribute("aria-disabled",String(!bp));
  for(const [i,key] of ["KNOB1","KNOB2"].entries()){
    const k=panel.knobs[key], motion=bp?.motion;

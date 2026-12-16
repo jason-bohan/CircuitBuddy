@@ -187,11 +187,18 @@ export function bloomPlayer(takes=bloomTakes) {
   function setMarker(which,frame){
     const r=regions[selected];
     if(!r.loop)return;
-    if(which!=="loopStart"&&which!=="loopEnd"||!Number.isFinite(frame))return;
-    const span=Math.min(minSpan(takes[selected]),Math.max(1,r.loopEnd-r.loopStart));
-    const min=which==="loopStart"?0:r.loopStart+span;
-    const max=which==="loopEnd"?takes[selected].frames:r.loopEnd-span;
-    r[which]=Math.max(min,Math.min(max,Math.round(frame)));
+    if(!Number.isFinite(frame))return;
+    const width=r.loopEnd-r.loopStart;
+    if(which==="loopPosition"){
+      r.loopStart=Math.max(0,Math.min(takes[selected].frames-width,Math.round(frame)));
+      r.loopEnd=r.loopStart+width;
+    }else{
+      if(which!=="loopStart"&&which!=="loopEnd")return;
+      const span=Math.min(minSpan(takes[selected]),Math.max(1,width));
+      const min=which==="loopStart"?0:r.loopStart+span;
+      const max=which==="loopEnd"?takes[selected].frames:r.loopEnd-span;
+      r[which]=Math.max(min,Math.min(max,Math.round(frame)));
+    }
     for(const voice of held.values())if(voice.index===selected)apply(voice.source,selected);
   }
   function toggleLoop(){

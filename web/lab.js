@@ -818,6 +818,7 @@ function adjustPadMarker(which,frame){
 }
 resetTakeMenu();
 function markerUnit(){return Math.max(1,Math.round(bloom.editor.samplerate*.05));}
+function lastLoopPosition(){const e=bloom.editor;return e.frames-(e.loopEnd-e.loopStart);}
 async function loadSelectedTake(){
  const player=bloom;
  try{await enable();await player.load(rig.ctx,[],player.editor.index);if(player===bloom)sendState(true);}
@@ -830,6 +831,8 @@ $("padLoopToggle").onclick=()=>{bloom.toggleLoop();dirty();render();};
 function dialTarget(i,shift=false){
  if(editPage==="padLoop"&&padSelected()&&!mixer.open&&(i===1||i===2))
    return {kind:i===1?"loopStart":"loopEnd",min:0,max:Math.ceil(bloom.editor.frames/markerUnit())};
+ if(editPage==="padLoop"&&padSelected()&&!mixer.open&&i===3)
+   return {kind:"loopPosition",min:0,max:Math.ceil(lastLoopPosition()/markerUnit())};
  if(padPerformance()&&view==="Steps")return {kind:"padMacro",min:0,max:100};
  const kind=view==="TrackFX"?sendFamily:mixer.open?(shiftHeld()||shift?"pan":"volume"):"macro";
  return {kind,lane:kind==="macro"?tr:i,min:kind==="pan"?-100:0,max:kind==="pan"?100:127};
@@ -837,12 +840,13 @@ function dialTarget(i,shift=false){
 function dialValue(i,{kind,lane}){
  if(kind==="padMacro")return panelPatch()[i];
  if(kind==="loopStart"||kind==="loopEnd")return bloom.editor[kind]/markerUnit();
+ if(kind==="loopPosition")return bloom.editor.loopStart/markerUnit();
  return kind==="macro"?tracks[lane].macro[i]:laneMix[lane][kind];
 }
 function changeDial(i,{kind,lane,min,max},value){
  const v=clamp(Math.round(value),min,max);
  if(kind==="padMacro"){changePad(i,v);return;}
- if(kind==="loopStart"||kind==="loopEnd"){adjustPadMarker(kind,v*markerUnit());return;}
+ if(kind==="loopStart"||kind==="loopEnd"||kind==="loopPosition"){adjustPadMarker(kind,v*markerUnit());return;}
  if(kind==="macro"){tracks[lane].macro[i]=v;dirty();}
  else{
    laneMix[lane][kind]=v;
@@ -860,11 +864,11 @@ for(let i=0;i<8;i++){
  let drag=null;
  const paint=()=>{
    const target=drag?.target??dialTarget(i),{kind,min,max}=target,v=dialValue(i,target);
-   const loop=kind==="loopStart"||kind==="loopEnd";
+   const loop=kind==="loopStart"||kind==="loopEnd"||kind==="loopPosition";
    const mix=kind!=="macro",send=kind==="delay"||kind==="reverb";
    const parameter=send?kind+" send":kind==="pan"?"pan":"level";
    const valueText=kind==="pan"?(v===0?"Center":(v<0?"Left ":"Right ")+Math.abs(v)):(send?Math.round(v*100/127):v)+"%";
-   range.disabled=loop&&!bloom.editor.loop;
+   range.disabled=loop&&(!bloom.editor.loop||max===0);
    range.min=min;range.max=max;range.value=v;
    range.setAttribute("aria-label",mix?"Track "+(i+1)+" "+parameter:macros[i]);
    if(mix)range.setAttribute("aria-valuetext",valueText);else range.removeAttribute("aria-valuetext");
@@ -876,11 +880,11 @@ for(let i=0;i<8;i++){
      title.textContent=(i+1)+" "+program.macros[i];read.textContent=controlValue(i,v,program!==stockProgram);
    }
    if(loop){
-     const name=kind==="loopStart"?"Loop start":"Loop end",seconds=(v*.05).toFixed(2)+" s";
+     const name={loopStart:"Loop start",loopEnd:"Loop end",loopPosition:"Move loop"}[kind],seconds=(v*.05).toFixed(2)+" s";
      range.setAttribute("aria-label",name);range.setAttribute("aria-valuetext",seconds);
      title.textContent=(i+1)+" "+name;read.textContent=seconds;
    }
-   pointer.style.transform="rotate("+(-125+250*(v-min)/(max-min))+"deg)";
+   pointer.style.transform="rotate("+(-125+250*(v-min)/Math.max(1,max-min))+"deg)";
  };
  range.oninput=()=>changeDial(i,drag?.target??dialTarget(i),Number(range.value));
  const cancel=e=>{
@@ -1445,6 +1449,7 @@ window.addEventListener("message",async e=>{
    selectTake(clamp(bloom.editor.index+m.d,0,program.takes.length-1));return;
  }
  if(m.type==="delta"&&editPage==="padLoop"&&padSelected()){
+   if(m.field==="insert"&&Number.isInteger(m.d))adjustPadMarker("loopPosition",bloom.editor.loopStart+m.d*markerUnit());
    if(Number.isFinite(m.d)&&Number.isInteger(m.d)&&["velocity","repeats"].includes(m.field)){
      const which=m.field==="velocity"?"loopStart":"loopEnd";
      adjustPadMarker(which,bloom.editor[which]+m.d*markerUnit());
@@ -1511,7 +1516,8 @@ let midiPaint=0;
 setupHardwareMidi({
  padControl(cc,value){
    if(padPerformance()&&view==="Steps"&&cc>=21&&cc<=28){changePad(cc-21,value*100/127);return true;}
-   if(!padSelected()||editPage!=="padLoop"||![22,23,86,87].includes(cc))return false;
+   if(!padSelected()||editPage!=="padLoop"||![22,23,24,86,87].includes(cc))return false;
+   if(cc===24)adjustPadMarker("loopPosition",value*lastLoopPosition()/127);
    if(cc===22||cc===23)adjustPadMarker(cc===22?"loopStart":"loopEnd",Math.round(value*120/127)*2400);
    return true;
  },

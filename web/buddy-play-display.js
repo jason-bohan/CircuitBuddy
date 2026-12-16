@@ -140,7 +140,7 @@ function drawLoopEditor(svg,e,notes,program){
     root.querySelector("[data-"+name+"-time]").textContent=(value/e.samplerate).toFixed(2)+" s";
     root.querySelector("[data-ring-"+name+"]").setAttribute("transform","rotate("+(-135+270*value/e.frames)+")");
   }
-  root.querySelector("[data-hint]").textContent=!e.peaks?"Loading waveform…":e.loop?"Rhythm 2 Start  /  3 Length":"One-shot · Loop off";
+  root.querySelector("[data-hint]").textContent=!e.peaks?"Loading waveform…":e.loop?"CR 2 In · 3 Out · 4 / FM-1 K3 Move":"One-shot · Loop off";
 }
 
 export function drawBuddyPlay(svg,{notes,step,status,editor,motion,program="Pressure Bloom",factory=false,macros=controlNames,patch=defaultPatch,focus=0}){
