@@ -10,6 +10,10 @@
   canvas {display:block;width:min(100%,360px);margin:1.4rem 0;background:#0b1016}
   a {color:#82d0ff} audio {display:block;margin:1rem 0;max-width:100%}
   #polyKit {border-top:2px solid #86e3c1;padding:.65rem 0}
+  .kit-parameter {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;margin:.65rem 0}
+  .kit-parameter input {grid-column:1 / -1;width:100%;box-sizing:border-box;margin:0}
+  .kit-parameter span {color:#bdcbd4;font-variant-numeric:tabular-nums}
+  .kit-parameter span[data-locked="true"] {color:#86e3c1;font-weight:600}
   #fingerGrid button {border:1px solid var(--pad);border-radius:3px;color:var(--pad);background:#10161b}
   #fingerGrid button {touch-action:none}
   #fingerGrid button[aria-pressed="true"],#fingerGrid button:focus-visible {color:#10161b;background:#edf3f8}
@@ -39,11 +43,18 @@
 <label>Grid position <select id="kitAnchor"></select></label>
 <p><label>Step <select id="kitStep"></select></label><button id="kitToggle">Toggle hit</button>
 <button id="kitLoop">Play simulator loop</button></p>
-<p><label><input type="checkbox" id="kitHold"> Hold this step's hit</label>
-<label>Start <input id="kitStart" type="range" min="0" max="127"></label>
-<label>Cutoff <input id="kitCutoff" type="range" min="0" max="127"></label>
-<label>Drive <input id="kitDrive" type="range" min="0" max="127"></label>
-<button id="kitClearDrive">Clear Drive lock</button> <button id="kitClearLocks">Clear hit locks</button></p>
+<p><label><input type="checkbox" id="kitHold"> Hold this step's hit</label></p>
+<fieldset><legend id="kitEditScope">Sound settings</legend>
+<div class="kit-parameter"><label for="kitStart">Start</label><span id="kitStartReadout"></span>
+<input id="kitStart" type="range" min="0" max="127" aria-describedby="kitStartReadout"></div>
+<div class="kit-parameter"><label for="kitCutoff">Cutoff</label><span id="kitCutoffReadout"></span>
+<input id="kitCutoff" type="range" min="0" max="127" aria-describedby="kitCutoffReadout"></div>
+<div class="kit-parameter"><label for="kitDrive">Drive</label><span id="kitDriveReadout"></span>
+<input id="kitDrive" type="range" min="0" max="127" aria-describedby="kitDriveReadout"></div>
+<button id="kitClearStart" data-kit-clear="start">Clear Start lock</button>
+<button id="kitClearCutoff" data-kit-clear="cutoff">Clear Cutoff lock</button>
+<button id="kitClearDrive" data-kit-clear="drive">Clear Drive lock</button>
+<button id="kitClearLocks">Clear hit locks</button></fieldset>
 <button id="kitSave">Save simulator project</button> <button id="kitLoad">Reload simulator project</button>
 </section><p id="kitFeedback" role="status"></p></details>
 <details id="kitPanel" hidden><summary>Rhythm kit · up to eight tracks</summary>

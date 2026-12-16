@@ -13,6 +13,7 @@ export function mountDrumKit(linked){
   choices("kitAnchor",numbers(32,i=>"Row "+(1+(i>>3))+", column "+(1+i%8)));
   let rack,rows,ctx,node,timer,sim,running=false,projectKey,linkedMode=false;
   const controls={start:"kitStart",cutoff:"kitCutoff",drive:"kitDrive"};
+  const clearButtons=document.querySelectorAll("[data-kit-clear]");
   const drafts=new Map(),file="CircuitBuddy.DrumSimulator.project.1";
   const message=text=>{el("kitFeedback").textContent=text;};
   function stop(){
@@ -30,18 +31,27 @@ export function mountDrumKit(linked){
     const k=edit(),pad=+el("fingerNumber").value,sound=+el("kitSound").value;
     el("kitShape").selectedIndex=k.shape;el("kitAnchor").value=k.positions[k.shape===4?pad:0];
     el("kitSample").value=k.sounds[sound]??"";
-    const barCount=rack.snapshot()[0]?.phrase.bars??1;
+    const phrase=rack.snapshot()[0]?.phrase,barCount=phrase?.bars??1;
     if(el("kitStep").length!==barCount*16)choices("kitStep",numbers(barCount*16,i=>String(i+1)));
-    const step=+el("kitStep").value,phrase=rack.snapshot()[0]?.phrase;
+    const step=+el("kitStep").value;
     const hits=[phrase?.notes[step],...(phrase?.chords?.[step]||[])];
-    el("kitToggle").setAttribute("aria-pressed",String(hits.some(n=>n?.pitch===48+sound)));
-    el("kitToggle").textContent=hits.some(n=>n?.pitch===48+sound)?"Remove hit":"Add hit";
-    // Held: the hit's lock, else the sound's base value. Not held: the base value the knob edits.
-    const hit=el("kitHold").checked?hits.find(n=>n?.pitch===48+sound):null;
+    const hit=hits.find(n=>n?.pitch===48+sound);
+    el("kitToggle").setAttribute("aria-pressed",String(!!hit));
+    el("kitToggle").textContent=hit?"Remove hit":"Add hit";
+    if(!hit && el("kitHold").checked)releaseHold();
+    const held=el("kitHold").checked;
+    el("kitEditScope").textContent=held?`Step ${step+1} · Sound ${sound+1}`:`Sound ${sound+1} · Base settings`;
     for(const [id,inputId] of Object.entries(controls)){
-      const input=el(inputId),plain=kitShape[id].plain;
-      input.value=hit?.[id]??k[id]?.[sound]??plain;input.title=hit?.[id]!==undefined?"Locked on this hit":"Sound "+(sound+1)+" base";
+      const base=k[id]?.[sound]??kitShape[id].plain;
+      const locked=held && hit[id]!==undefined;
+      const value=locked?hit[id]:base;
+      el(inputId).value=value;
+      const readout=el(inputId+"Readout");
+      readout.dataset.locked=String(locked);
+      readout.textContent=locked?`Locked ${value} · Base ${base}`:(held?"Inherited ":"Base ")+base;
     }
+    for(const button of clearButtons)button.disabled=hit?.[button.dataset.kitClear]===undefined;
+    el("kitClearLocks").disabled=!Object.keys(controls).some(id=>hit?.[id]!==undefined);
     k.pads.forEach((s,i)=>{
       const b=tiles[i],pos=k.positions[i];
       const name=rows.find(r=>r.id===k.sounds[s])?.name??"Empty";
@@ -57,6 +67,7 @@ export function mountDrumKit(linked){
     const down=guarded(()=>{
       if(owner)return;
       const k=edit();owner=rack;
+      if(k.pads[i]!==+el("kitSound").value){releaseHold();message("");}
       el("fingerNumber").value=i;el("kitSound").value=k.pads[i];
       owner.finger(i,100);b.setAttribute("aria-pressed","true");draw();
     });
@@ -69,7 +80,11 @@ export function mountDrumKit(linked){
     b.setAttribute("aria-pressed","false");return b;
   });
   el("fingerGrid").replaceChildren(...tiles);
+  function releaseHold(){
+    el("kitHold").checked=false;rack?.releaseKitHit();
+  }
   function open(next,files,isLinked){
+    releaseHold();
     rack=next;rows=files;linkedMode=isLinked;projectKey=bindingKey();
     choices("kitSample",[["","Empty"],...rows.map(r=>[r.id,r.name])]);
     el("kitTitle").textContent=isLinked?"Drum kit · followed project":"Drum kit · simulator";
@@ -103,7 +118,7 @@ export function mountDrumKit(linked){
     message("Assignments use the followed project draft. Archive it from the recording panel. Playback needs the polyphonic Rhythm endpoint.");
   });
   const change=(id,f)=>el(id).onchange=guarded(()=>{const k=edit();f(k);rack.setKit(k);draw();});
-  el("kitSound").onchange=el("fingerNumber").onchange=el("kitStep").onchange=guarded(()=>{el("kitHold").checked=false;rack.releaseKitHit();draw();});
+  el("kitSound").onchange=el("fingerNumber").onchange=el("kitStep").onchange=guarded(()=>{releaseHold();draw();message("");});
   change("kitSample",k=>{const v=el("kitSample").value;k.sounds[+el("kitSound").value]=v===""?null:+v;});
   el("mapFinger").onclick=guarded(()=>{const k=edit();k.pads[+el("fingerNumber").value]=+el("kitSound").value;rack.setKit(k);draw();});
   change("kitShape",k=>{k.shape=el("kitShape").selectedIndex;if(k.shape<4)k.positions=placePads(k.shape,k.positions[0]);});
@@ -114,7 +129,7 @@ export function mountDrumKit(linked){
   });
   el("kitAudition").onclick=guarded(()=>{edit();if(!rack.strikeSound(+el("kitSound").value,100))message("Empty sound or Rhythm renderer unavailable");});
   el("kitToggle").onclick=guarded(()=>{const k=edit();if(!rack.snapshot()[0]?.kit)rack.setKit(k);
-    rack.toggleKitStep(+el("kitStep").value,+el("kitSound").value);draw();});
+    rack.toggleKitStep(+el("kitStep").value,+el("kitSound").value);draw();message("");});
   // One gesture, two scopes: with the hit held, the controls write locks on that hit only.
   function hold(){
     rack.releaseKitHit();rack.selectKitSound(+el("kitSound").value);
@@ -130,13 +145,21 @@ export function mountDrumKit(linked){
     draw();
     rack.editKitSound(id,target-el(input).value);draw();
   });
-  el("kitClearLocks").onclick=guarded(()=>{edit();el("kitHold").checked=true;hold();
-    for(const id of Object.keys(controls))rack.clearKitLock(id);draw();});
-  el("kitClearDrive").onclick=guarded(()=>{edit();el("kitHold").checked=true;hold();rack.clearKitLock("drive");draw();});
+  function clearLocks(ids,feedback){
+    edit();el("kitHold").checked=true;
+    if(!hold()){draw();return;}
+    for(const id of ids)rack.clearKitLock(id);
+    draw();message(feedback);
+  }
+  for(const button of clearButtons){
+    const id=button.dataset.kitClear,label=el(controls[id]).labels[0].textContent;
+    button.onclick=guarded(()=>clearLocks([id],label+" lock cleared"));
+  }
+  el("kitClearLocks").onclick=guarded(()=>clearLocks(Object.keys(controls),"Hit locks cleared"));
   el("kitLoop").onclick=guarded(()=>{if(running){stop();return;}running=true;sim.receiveCR([250]);sim.receiveCR([248]);
     timer=setInterval(()=>sim.receiveCR([248]),60000/(120*24));el("kitLoop").textContent="Stop simulator loop";});
   el("kitSave").onclick=guarded(()=>{localStorage.setItem(file,JSON.stringify(sim.snapshot()));message("Simulator project saved");});
   el("kitLoad").onclick=guarded(()=>{const data=localStorage.getItem(file);if(!data)throw Error("Save a simulator project first");
-    stop();sim.restore(JSON.parse(data));draw();message("Simulator project reloaded");});
+    stop();releaseHold();sim.restore(JSON.parse(data));draw();message("Simulator project reloaded");});
   window.addEventListener("pagehide",stop);
 }

@@ -1,6 +1,11 @@
 export const defaultTape = Object.freeze({on:false, drive:34, wow:29, flutter:15, mix:72});
 export const tapeParameters = ["drive", "wow", "flutter", "mix"];
 
+export const tapeKnobBanks = [
+  [{key:"drive", label:"Drive"}, {key:"mix", label:"Wet mix"}],
+  [{key:"wow", label:"Wow"}, {key:"flutter", label:"Flutter"}],
+];
+
 export function validTape(patch) {
   return patch && typeof patch.on === "boolean" && tapeParameters.every(key =>
     Number.isInteger(patch[key]) && patch[key] >= 0 && patch[key] <= 100);

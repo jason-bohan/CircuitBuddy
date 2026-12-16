@@ -1,3 +1,4 @@
+import {tapeKnobBanks} from "./wts-tape.js";
 import {drawDisplay} from "./display.js";
 import {fm1Panel} from "./vendor/fm1panel.js";
 import {controlNames} from "./buddy-play-voice.js";
@@ -45,10 +46,11 @@ window.addEventListener("message",e=>{
  panel.knobs.PRESETS.g.setAttribute("aria-disabled",String(!bp));
  for(const [i,key] of ["KNOB1","KNOB2"].entries()){
    const k=panel.knobs[key], motion=bp?.motion;
-   k.g.setAttribute("aria-label",tape?(i?"Tape wet mix":"Tape drive"):motion?(i?"Motion destination":"Motion point"):ed?(i?"Loop end":"Loop start"):name?name+(i?" fine":" coarse"):(i?"repeats":"velocity"));
+   const tapeKnob=tapeKnobBanks[s.tapeBank??0][i];
+   k.g.setAttribute("aria-label",tape?"Tape "+tapeKnob.label.toLowerCase():motion?(i?"Motion destination":"Motion point"):ed?(i?"Loop end":"Loop start"):name?name+(i?" fine":" coarse"):(i?"repeats":"velocity"));
    if(ed)k.g.setAttribute("aria-disabled",String(!ed.loop));
    else k.g.removeAttribute("aria-disabled");
-   const fraction=tape?(i?tape.mix:tape.drive)/100:motion?Math.max(0,i?motion.selection.to:motion.selection.from)/(motion.length-1):ed?(i?ed.loopEnd:ed.loopStart)/ed.frames:name?bp.patch[bp.focus]/100:null;
+   const fraction=tape?tape[tapeKnob.key]/100:motion?Math.max(0,i?motion.selection.to:motion.selection.from)/(motion.length-1):ed?(i?ed.loopEnd:ed.loopStart)/ed.frames:name?bp.patch[bp.focus]/100:null;
    if(fraction!==null){
      k.angle=-135+270*fraction;
      k.ind.setAttribute("transform",`rotate(${k.angle} ${k.x} ${k.y})`);
