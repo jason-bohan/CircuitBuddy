@@ -1,3 +1,4 @@
+import {arpIndex,arpModes} from "./fm1-arp.js";
 import {tapeKnobBanks} from "./wts-tape.js";
 import {shapes} from "./vendor/loom-shapes.js";
 import {defaultOrgan, registrations} from "./organ.js";
@@ -64,17 +65,46 @@ export function drawDisplay(svg,state,menu){
     for(const xx of [x+4,x+w-4])for(const yy of [y+4,y+h-4])circle(xx,yy,1.3,dim,black);
   }
   rect(0,0,240,240,0,"none",black);
-  if (["arp","trackfx","envelope"].includes(state.page)) {
-    const isArp=state.page==="arp", isEnv=state.page==="envelope";
-    rect(0,0,240,22,0,"none",band);label(8,15,isArp?"PERFORM · ARP":(isEnv?"ENV":"FX")+" · TRACK "+state.track,12,accent);
-    label(8,53,isArp?"Arpeggiator":state.name,25);
-    const controls=isArp?[["K1 Mode",state.arpName]]:isEnv?[["K1 Slope",state.slots[3]]]:
+  if(state.page==="arp"){
+    const mode=Math.max(0,arpModes.indexOf(state.arpName));
+    rect(0,0,240,22,0,"none",band);label(8,15,"FM-1 · LOCAL ARP",12,accent);
+    label(8,49,"Arpeggiator",24);
+    rect(8,58,224,98,5,"#314652","#101c25");
+    label(17,76,"ORDER PREVIEW",11,dim);
+    label(223,76,arpModes[mode],17,mode?accent:dim,"end");
+    for(const y of [91,107,123,139])path("M16 "+y+" H224","#263d4c");
+    if(mode){
+      // Example with four held pitches; this isn't a live playhead.
+      const order=Array.from({length:8},(_,i)=>arpIndex(mode,4,i));
+      const points=order.map((pitch,i)=>[22+28*i,139-16*pitch]);
+      const chart=element(group,"g",{"data-arp-preview":order.join(",")});
+      element(chart,"path",{d:"M"+points.map(point=>point.join(" ")).join(" L"),stroke:accent});
+      for(const [cx,cy] of points)element(chart,"circle",{cx,cy,r:3,fill:accent,stroke:black});
+    }else{
+      element(group,"path",{d:"M22 115 H218",stroke:dim,"stroke-dasharray":"4 6","data-arp-preview":"off"});
+    }
+    // Keep these read-only labels aligned with the browser scheduler in fm1-arp.js.
+    label(11,175,"RATE",11,dim);label(75,175,"1/16 FIXED",14,ink);
+    label(155,175,"GATE",11,dim);label(228,175,"72%",14,ink,"end");
+    for(const [i,text] of arpModes.entries()){
+      const x=8+57*i,selected=i===mode;
+      rect(x,185,53,25,3,selected?accent:"#314652",selected?band:black);
+      label(x+26.5,202,text.toUpperCase(),10,selected?accent:dim,"middle");
+    }
+    label(8,230,"K1 Mode",12,accent);label(232,230,"Hold keys to play",12,dim,"end");
+    return;
+  }
+  if (["trackfx","envelope"].includes(state.page)) {
+    const isEnv=state.page==="envelope";
+    rect(0,0,240,22,0,"none",band);label(8,15,(isEnv?"ENV":"FX")+" · TRACK "+state.track,12,accent);
+    label(8,53,state.name,25);
+    const controls=isEnv?[["K1 Slope",state.slots[3]]]:
       [["K1 Drive",state.slots[4]],["K2 High-pass",state.slots[5]],["K3 Low-pass",state.slots[6]]];
     controls.forEach(([key,value],i)=>{
       const y=85+37*i;
       label(10,y,key,14,accent);label(228,y,value,16,ink,"end");path("M10 "+(y+10)+"H230","#314652");
     });
-    label(8,224,isArp?"Hold keys to play":"Selected track only",13,dim);
+    label(8,224,"Selected track only",13,dim);
     return;
   }
   const remote=state.page==="effects";
