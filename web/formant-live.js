@@ -3,13 +3,24 @@ import {decodeRhythmEngineStatus} from "./rhythm-engine-status.js";
 // can differ from the running engine during a pack change: require both CRCs.
 const card=[240,0,32,41,0,96,16,11], cb=[240,125,67,66];
 const prefix=(d,p)=>p.every((v,i)=>d[i]===v);
+const cardWord=(d,i)=>d.slice(i,i+5).reduce((word,digit)=>word*128+digit,0);
+function stableV5(d){
+  // Match the readiness conditions of the stock engine decoder, but preserve
+  // the candidate/resident CRC match below for compatible custom Formants.
+  if((d[10]&25)!==25 || [217,237].some(i=>d[i]>15))return false;
+  const [,token,loader,queue,busy,excluded]=d.slice(151,157);
+  const phase=cardWord(d,217)&255,health=cardWord(d,237);
+  return !(token&1) && loader!==5 && queue===3 && !busy && !excluded &&
+    phase!==1 && phase!==2 && (health===1 || health===0x10001);
+}
 function publishedFormant(d,pack){
   if(d.length!==[0,163,203,223,248,253][d[9]] || d[8]!==69 || d.at(-1)!==247 ||
      d.slice(1,-1).some(v=>v>127) || (d[10]&24)!==24 || d[151]!==6)return false;
+  if(d[9]===5 && !stableV5(d))return false;
   const bytes=[];
   for(let i=11;i<71;i+=5){
     if(d[i]>15)return false;
-    let word=0;for(const v of d.slice(i,i+5))word=word*128+v;
+    const word=cardWord(d,i);
     for(let shift=0;shift<32;shift+=8)bytes.push((word>>>shift)&255);
   }
   return prefix(bytes,[69,79,80,49,0]) && bytes[8]===1 && bytes[9]===6 && !bytes[10] &&
