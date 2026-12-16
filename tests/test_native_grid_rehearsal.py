@@ -4,11 +4,28 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import song_simulator as sim
 from native_grid import IMAGE_SHA256, NativeGrid
+
+
+def play_gilt_chords(page):
+    # Send simultaneous key edges through the FM-1 panel handlers, just as three
+    # fingers on its keys would. Choose phases clear of the original pad hits.
+    keyboard = page.frame_locator("#fm").locator("body")
+    for pulse, keys in [(17, [6, 8, 10]), (65, [2, 4, 6])]:
+        page.wait_for_function("p => Number(document.querySelector('#nativeGrid').dataset.pulse) === p",
+                               arg=pulse)
+        for edge in ("keydown", "keyup"):
+            keyboard.evaluate("""(body, {keys, edge}) => {
+                for (const k of keys) body.querySelector('[aria-label="White key '+k+'"]')
+                    .dispatchEvent(new KeyboardEvent(edge,{key:'Enter',bubbles:true}));
+            }""", {"keys":keys, "edge":edge})
+            if edge == "keydown":
+                page.wait_for_timeout(290)
 
 
 @unittest.skipUnless(importlib.util.find_spec("unicorn"), "Install Unicorn 2 to run shipped Thumb module")
@@ -36,6 +53,12 @@ class NativeGridRehearsal(unittest.TestCase):
         self.assertGreater(selected["numbers"][7], selected["numbers"][0])
         self.assertTrue(selected["running"])
         self.assertFalse(grid.apply({"kind": "stop"})["running"])
+        button(16, 1)
+        self.assertIn(0x016daf, button(16, 0)["midi"])
+        saved = button(25, 1)
+        self.assertTrue(saved["exited"])
+        self.assertEqual(saved["midi"].count(0x014baf), 1)
+        self.assertEqual(button(25, 0)["midi"], [])
 
     @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"), "Enable Chromium panel checks")
     def test_pack_to_guest_slot_to_fm_screen_while_drums_play(self):
@@ -59,13 +82,18 @@ class NativeGridRehearsal(unittest.TestCase):
                                    takes=[dict(zone=0, rr=0, root=60, noteStart=0, noteEnd=127, samplerate=48000,
                                                frames=288000, loop=1, loopStart=96000, loopEnd=240000,
                                                file="/buddy-pads/Pressure-Bloom-C4.wav")])
-                    page.route("**/api/play/catalog", lambda route: route.fulfill(json=[program]))
-                    page.add_init_script("""window.sources = []; window.drums = new Set();
+                    catalog = patch.object(sim, "installed_programs", return_value={"golden-reese": program})
+                    catalog.start()
+                    self.addCleanup(catalog.stop)
+                    page.add_init_script("""window.sources = []; window.drums = new Set(); window.padAudio=[];
                         const start = AudioBufferSourceNode.prototype.start;
                         AudioBufferSourceNode.prototype.start = function(...args) {
                           if (this.buffer) {
                             window.sources.push(this.buffer.duration);
                             if (this.buffer.duration===0.5) window.drums.add(this.buffer);
+                            if (this.buffer.duration>5) window.padAudio.push({
+                              time:args[0],pitch:60+Math.round(12*Math.log2(this.playbackRate.value))
+                            });
                           }
                           return start.apply(this,args);
                         };""")
@@ -97,8 +125,39 @@ class NativeGridRehearsal(unittest.TestCase):
                     expect(native).to_have_attribute("data-running", "true")
                     native.get_by_role("button", name="Stop", exact=True).click()
                     expect(native).to_have_attribute("data-running", "false")
-                    browser.close()
                     self.assertEqual(sim.project_store.load(folder, sim.IDENTITY)[0], song)
+                    native.get_by_role("button", name="Play", exact=True).click()
+                    rec = native.get_by_role("button", name="Record", exact=True)
+                    rec.click()
+                    expect(rec).to_have_attribute("aria-pressed", "true")
+                    play_gilt_chords(page)
+                    rec.click()
+                    expect(rec).to_have_attribute("aria-pressed", "false")
+                    native.get_by_role("button", name="Setup Save").click()
+                    recall = native.get_by_role("button", name="Reload Buddy Backbeat")
+                    expect(recall).to_be_visible()
+                    saved, revision, _ = sim.project_store.load(folder, sim.IDENTITY)
+                    self.assertEqual(revision, 2)
+                    self.assertEqual(saved["steps"], song["steps"])
+                    self.assertEqual(saved["padPreset"], "golden-reese")
+                    chords = {}
+                    for note in saved["pressureBloom"]["notes"]:
+                        chords.setdefault(note["step"], set()).add(note["pitch"])
+                        self.assertGreaterEqual(note["gate"], 1)
+                    self.assertCountEqual(chords.values(), [{62,65,69},{55,59,62}])
+                    recall.click()
+                    expect(recall).to_be_hidden()
+                    expect(native.get_by_role("button", name="Play", exact=True)).to_be_enabled()
+                    page.evaluate("window.padAudio=[];window.drums.clear()")
+                    native.get_by_role("button", name="Play", exact=True).click()
+                    # Two laps without touching any FM-1 keys after reload.
+                    page.wait_for_function("window.padAudio.length >= 12 && window.drums.size >= 2")
+                    attacks = {}
+                    for note in page.evaluate("window.padAudio.slice(0,12)"):
+                        attacks.setdefault(note["time"],set()).add(note["pitch"])
+                    self.assertCountEqual(attacks.values(), [{62,65,69},{55,59,62}]*2)
+                    native.get_by_role("button", name="Stop", exact=True).click()
+                    browser.close()
                 finally:
                     server.shutdown()
                     thread.join()

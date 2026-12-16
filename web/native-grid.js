@@ -2,7 +2,7 @@ import {bindHeldButton} from "./rhythm-gestures.js";
 
 // The stock pack picker belongs to the host. Inside Buddy Grid the same panel
 // layout sends edges to the Thumb image and displays its framebuffer.
-export function nativeGrid({pack, project, openPacks, transport, unlock, receive}) {
+export function nativeGrid({pack, project, openPacks, transport, unlock, receive, saveProject, reloadProject}) {
   const original = document.querySelector(".rhythm-case");
   const panel = original.cloneNode(true);
   const find = id => panel.querySelector("#" + id);
@@ -11,11 +11,16 @@ export function nativeGrid({pack, project, openPacks, transport, unlock, receive
   const pads = [...find("grid").children];
   numbers.forEach((button, index) => buttons.set(button, [2, index]));
   pads.forEach((button, index) => buttons.set(button, [1, index]));
-  for (const [name, index] of Object.entries({sampleKey:8, seqView:9, patternsKey:13, play:17, first:19, second:20})) {
+  for (const [name, index] of Object.entries({sampleKey:8, seqView:9, patternsKey:13, recordOrgan:16, play:17, first:19, second:20, panelSave:25})) {
     buttons.set(find(name), [2, index]);
   }
   const play = find("play"), projects = find("projects"), shift = find("shiftKey");
+  const record = find("recordOrgan");
+  record.setAttribute("aria-label","Record");
   const info = document.createElement("output");
+  const recall = document.createElement("button");
+  recall.type = "button";
+  recall.hidden = true;
   info.style.cssText = "display:block;margin:.6em 0;font:14px monospace";
   panel.append(info);
   for (const node of panel.querySelectorAll("[id]")) node.removeAttribute("id");
@@ -24,6 +29,7 @@ export function nativeGrid({pack, project, openPacks, transport, unlock, receive
   panel.querySelectorAll("input, button").forEach(node => {
     node.disabled = !buttons.has(node) && node !== projects && node !== shift;
   });
+  panel.append(recall);
   let shiftHeld = false;
   function setShift(active) { shiftHeld = active; shift.setAttribute("aria-pressed", String(active)); }
   bindHeldButton(shift, {press:()=>setShift(true), release:()=>setShift(false)});
@@ -38,7 +44,25 @@ export function nativeGrid({pack, project, openPacks, transport, unlock, receive
   original.hidden = true;
   const endpoint = "/api/simulator/native-grid?" + new URLSearchParams({pack, project});
   let token = "", generation = 0, chain = Promise.resolve(), waiting = 0;
-  let description = "Drum Kit", failed = false;
+  let description = "Drum Kit", failed = false, exited = false;
+  let buddyPlaySlot = false;
+  async function finishSave() {
+    const current = generation;
+    recall.hidden = true;
+    info.textContent = "Saving " + project + "…";
+    const revision = await saveProject();
+    if (current !== generation) return;
+    if (revision) {
+      info.textContent = "Saved " + project + " · revision " + revision;
+      recall.textContent = "Reload " + project;
+      recall.onclick = reloadProject;
+    } else {
+      info.textContent = "Save incomplete · " + document.getElementById("status").textContent;
+      recall.textContent = "Retry Save";
+      recall.onclick = finishSave;
+    }
+    recall.hidden = false;
+  }
   async function request(command, keepalive=false) {
     const res = await fetch(endpoint, {method:"POST", headers:{"Content-Type":"application/json"},
       body:JSON.stringify(command), keepalive});
@@ -70,16 +94,25 @@ export function nativeGrid({pack, project, openPacks, transport, unlock, receive
       button.style.boxShadow = "none";
       button.setAttribute("aria-pressed", String(rgb.some(Boolean)));
     });
+    for (const message of state.midi) {
+      if ((message & 0xffff) === 0x77af) buddyPlaySlot = (message >>> 16) === 15;
+    }
+    record.disabled = !buddyPlaySlot;
     const selected = receive(state);
     if (selected) description = selected;
     info.textContent = pack + " · " + project + " · " + description;
+    if (state.exited) {
+      exited = true;
+      for (const button of buttons.keys()) button.disabled = button !== play;
+      if (state.midi.includes(0x014baf)) finishSave();
+    }
   }
   function command(cmd) {
-    if (!token || failed) return;
+    if (!token || failed || exited) return;
     const current = generation, session = token;
     waiting++;
     chain = chain.then(async () => {
-      if (current !== generation || failed) return;
+      if (current !== generation || failed || exited) return;
       const state = await request({...cmd, session});
       if (current === generation) paint(state);
     }).catch(error => { if (current === generation) fail(error); }).finally(() => waiting--);
@@ -109,18 +142,28 @@ export function nativeGrid({pack, project, openPacks, transport, unlock, receive
   return {
     command,
     fail,
+    recording(active) { record.setAttribute("aria-pressed", String(active)); },
+    hostTransport(running) {
+      if (!exited) return;
+      panel.dataset.running = running;
+      play.setAttribute("aria-label", running ? "Stop" : "Play");
+      play.textContent = running ? "■" : "▶";
+    },
     picker(active) { original.hidden = !active; panel.hidden = active; },
     async open(revision) {
       close();
       const current = generation;
       failed = false;
+      exited = false;
+      buddyPlaySlot = false;
+      recall.hidden = true;
       try {
         const state = await request({kind:"open", revision});
         if (current !== generation) {request({kind:"close",session:state.session}).catch(()=>{}); return;}
         token = state.session;
         description = "Drum Kit";
         paint(state);
-        for (const button of buttons.keys()) button.disabled = false;
+        for (const button of buttons.keys()) button.disabled = button === record && !buddyPlaySlot;
       } catch(error) { if (current === generation) fail(error); throw error; }
     }
   };

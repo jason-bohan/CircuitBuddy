@@ -52,6 +52,7 @@ class NativeGrid:
                 if hit["on"] and not hit.get("muted"):
                     row[5*step:5*step+5] = bytes([72, 1, hit["velocity"], 7, 0])
         self.frame_no = 0
+        self.exited = False
         self._call(self.init)
         for _ in range(16):
             self._frame()
@@ -66,9 +67,12 @@ class NativeGrid:
         cpu.emu_start(REGION + entry, 0x9000, count=80000)
         if cpu.reg_read(self.pc) != 0x9000:
             raise ValueError("Buddy Grid did not return from its callback")
+        return cpu.reg_read(self.args[0])
 
     def _frame(self):
-        self._call(self.frame, self.frame_no)
+        if self.exited:
+            return
+        self.exited = self._call(self.frame, self.frame_no) == 0
         self.frame_no += 1
         cpu, q = self.cpu, self.mail
         word, = struct.unpack("<I", cpu.mem_read(0x3f4, 4))
@@ -107,7 +111,7 @@ class NativeGrid:
             group, index, value = (cmd.get(k) for k in ("group", "index", "value"))
             if not all(type(x) is int for x in (group, index, value)):
                 raise ValueError("Expected integer panel input")
-            if not ((group == 2 and index in (*range(10), 13, 17, 19, 20) and value in (0, 1))
+            if not ((group == 2 and index in (*range(10), 13, 16, 17, 19, 20, 25) and value in (0, 1))
                     or (group == 1 and 0 <= index < 32 and (value == 0 or 257 <= value <= 511))):
                 raise ValueError("Unknown panel input")
         elif kind == "step":
@@ -121,6 +125,8 @@ class NativeGrid:
         for _ in range(min(94, int((now-self.last_time)*94))):
             self._frame()
         self.last_time = now
+        if self.exited:
+            return self.snapshot()
         if kind == "panel":
             self._call(self.event, group, index, value)
         elif kind in ("start", "stop"):
@@ -135,7 +141,7 @@ class NativeGrid:
         leds = self.cpu.mem_read(LEDS, 224)
         status = self.cpu.mem_read(0x3d0, 16)
         result = dict(image=IMAGE_SHA256, revision=self.revision, frame=self.frame_no,
-                      running=bool(status[14]), page=status[12], pulse=status[15],
+                      exited=self.exited, running=bool(status[14]), page=status[12], pulse=status[15],
                       pads=[[leds[k] for k in self.channels[i:i+3]] for i in range(0, 96, 3)],
                       numbers=[leds[k] for k in self.channels[96:104]],
                       midi=self.midi, notes=self.notes, edits=self.edits)

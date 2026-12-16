@@ -955,6 +955,8 @@ function render(){
    packPicker.draw(pad,$("viewInfo"));
  }
  modulePanel?.picker(Boolean(packPicker?.active()));
+ modulePanel?.recording(padArmed);
+ modulePanel?.hostTransport(clock!==null);
  showMenu();sendState();
 }
 function cancelAll(){for(const i of [...gesture.keys()])release(i,true);}
@@ -1616,7 +1618,7 @@ async function save(){if(cardBusy)return;try{
  if(cardMode){
    setCardBusy(true);msg("Saving "+songName+"…");
    // Omitting Rings preserves the card's lane. Undoing its first take must clear it.
-   const {revision}=await cardRequest("POST",JSON.stringify({revision:cardRevision,pattern:{...pattern,rings:part}}));cardRevision=revision;unsaved=false;msg("Saved "+songName+" · revision "+revision);
+   const {revision}=await cardRequest("POST",JSON.stringify({revision:cardRevision,pattern:{...pattern,rings:part}}));cardRevision=revision;unsaved=false;msg("Saved "+songName+" · revision "+revision);return revision;
  }else{localStorage.setItem(storage,JSON.stringify(pattern));msg("Saved in this browser");}
  }catch(e){msg(cardMode?"Could not save "+songName+" · "+e.message:"Browser storage unavailable");}
  finally{if(cardMode)setCardBusy(false);}}
@@ -1851,11 +1853,13 @@ setupHardwareMidi({
 if(cardMode && query.get("module")==="buddy-grid"){
  let lowerOctave=0;
  modulePanel=nativeGrid({pack:packName,project:songName,openPacks:kind=>packPicker.open(kind),
+   saveProject:()=>{finishPad();return save();},reloadProject:()=>loadProject(),
    transport:togglePlay,unlock:()=>rig.enable().catch(error=>msg(error.message)),
    receive({midi:messages,notes,edits}){
      let label="";
      for(const word of messages){
        const status=word&255,control=(word>>>8)&127,value=(word>>>16)&127;
+       if(status===0xaf && control===109 && value===1 && padSelected())toggleRecord();
        if(status===0xaf && control===119 && value>=1 && value<=15){
          if(value<=8)selectTrack(value-1);
          const slot=value<=8?0:value-8;
