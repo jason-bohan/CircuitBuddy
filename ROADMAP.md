@@ -26,6 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
+| [Two-device emulation roadmap](docs/EMULATION_ROADMAP.md) | Codex maintains the tracker. Emulator milestones, owners, reproductions and hardware comparisons are recorded separately. |
 | Rhythm external flash model / 7474 Renode | 🚧 Codex (2026-12-16 11:02), codex/rhythm-flash-model. Synthetic flash model and isolated bring-up tests in tools/rhythm-renode/; board evidence and results in docs/RHYTHM_RENODE.md. Owner retains paired runner and bridge. |
 | FM-1 actual firmware emulation proof | ✅ Pacdot (2026-12-16). [Reproduce on the real binary](docs/FM1_BINARY_EMULATION.md): flashable build 82304C25 boots, GLO opens and closes Mixer with exact LCD/LED readback, C4 produces digital output, and read-only USB MIDI replies arrive. Full Rhythm, connected pair and hardware comparison remain open. |
 | Polyphonic Blunt / native simulator | ✅ Codex (2026-12-16). Shift-add explicit native sample tracks for independent chord voices. Compiled picker and FM-1 host replay C–E–G, change one note, and release together on exit or link loss. Ten native Blunt tests, 30 related checks. [Controls and bench scope](docs/BUDDY_PLAY.md#blunt-on-buddy-backbeat-with-the-two-instruments). |
