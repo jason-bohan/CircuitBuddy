@@ -6,7 +6,7 @@ import {bloomTakes,bloomPlayer,pressureBloom,validBloomRegions,motionKnobs,valid
 import {bindCuePads} from "./lab-cue-pads.js";
 import {LabSectionCue,fillSnareVelocity} from "./lab-section-cue.js";
 import {GATER_PAD,GridPerformance,LATCH_PAD} from "./rhythm-grid-performance.js";
-import {defaultTape,tapeParameters,validTape} from "./wts-tape.js";
+import {defaultTape,tapeKnobBanks,tapeParameters,validTape} from "./wts-tape.js";
 import {defaultScan} from "./jacquard.js";
 import {defaultOrgan, registrations} from "./organ.js";
 import {applyOrganNotes,chorusSweep,keyboardDisplay,updateDrawbarDisplay} from "./organ-panel.js";
@@ -332,6 +332,7 @@ function updateChorus(values){
  chorus={...chorus,...values};rig.setChorus(chorus);dirty();render();
 }
 let tape={...defaultTape};
+let tapeBank=0;
 const tapeControls=[...document.querySelectorAll("[data-tape]")];
 function setTape(patch){
  tape=patch;
@@ -589,7 +590,7 @@ function sendState(force=false){
   const padNotes=showPad?[...new Set([...livePad.values()].map(n=>n.note).concat([...sequencedPad.values()]))].sort((a,b)=>a-b):[];
   const padView=showPad?{notes:padNotes,step:cursor<0?-1:cursor%16,
     status:padArmed?(clock===null?"ARMED":"REC"):livePad.size?"LIVE":clock!==null?"PLAY":"READY"}:null;
-  const sKey=[track,selected,s.velocity,s.repeats,midi,clock!==null,editPage,menuIndex,scan,organArmed,padArmed,rings.recording,organ.stops,heardSpeed??organ.speed,chorus.mode,chorus.tone,chorus.on,tape.on,...tapeParameters.map(key=>tape[key]),start,end,lastWaveTrack,arpMode,m[3],m[4],m[5],m[6]].join("/");
+  const sKey=[track,selected,s.velocity,s.repeats,midi,clock!==null,editPage,menuIndex,scan,organArmed,padArmed,rings.recording,organ.stops,heardSpeed??organ.speed,chorus.mode,chorus.tone,chorus.on,tapeBank,tape.on,...tapeParameters.map(key=>tape[key]),start,end,lastWaveTrack,arpMode,m[3],m[4],m[5],m[6]].join("/");
   const rollVisible=!$("organRoll").hidden;
   const ringsVisible=!$("ringsRoll").hidden;
   const region=editingPad?bloom.editor:null;
@@ -605,7 +606,7 @@ function sendState(force=false){
   const state={app:"CircuitBuddy",type:"state",track:track+1,step:selected%stride+1,velocity:s.velocity,repeats:s.repeats,midi,playing:clock!==null,page:editPage,start,end,peaks,name:names[tracks[track].sound]};
   state.menuIndex=menuIndex;state.arpName=arpModes[arpMode];state.slots=m.slice();
   if(padView)state.buddyPlay=padView;
-  state.scan=scan;state.chorus=chorus;state.tape=tape;state.organ={...organ,speed:heardSpeed??organ.speed};state.organArmed=organArmed||padArmed||rings.recording;
+  state.scan=scan;state.chorus=chorus;state.tape=tape;state.tapeBank=tapeBank;state.organ={...organ,speed:heardSpeed??organ.speed};state.organArmed=organArmed||padArmed||rings.recording;
   if(ringsVisible){
     state.ringsRoll=rings.snapshot(recordTick())??{length:16,notes:[]};
     state.ringsCursor=ringsCursor;
@@ -1399,7 +1400,9 @@ window.addEventListener("message",async e=>{
  if(padPerformance()&&m.type==="delta"&&Number.isInteger(m.d)&&["velocity","repeats"].includes(m.field)){
    changePad(padFocus,padFocus>=13?(m.d>0?100:0):panelPatch()[padFocus]+m.d*(m.field==="velocity"?5:1));return;
  }
+ const tapePage=editPage==="inserts"&&menus.inserts.items[choices.inserts][0]==="Tape FX";
  if(m.type==="button"){
+   if(tapePage&&m.b==="EDIT"){tapeBank=1-tapeBank;render();return;}
    if(padPerformance()&&m.b==="FX"){padFocus=8;render();return;}
    if(padPerformance()&&m.b==="SEL"&&padFocus>=13){changePad(padFocus,100-bloom.patch[padFocus]);return;}
    if(m.b==="EDIT"&&padSelected()){
@@ -1440,9 +1443,9 @@ window.addEventListener("message",async e=>{
    else if(int(m.note,0,127))await keyDown(voice,m.note);
    return;
  }
- if(m.type==="delta"&&editPage==="inserts"&&menus.inserts.items[choices.inserts][0]==="Tape FX"&&Number.isInteger(m.d)){
-   if(m.field==="velocity")editTape({drive:clamp(tape.drive+m.d,0,100)});
-   if(m.field==="repeats")editTape({mix:clamp(tape.mix+m.d,0,100)});
+ if(m.type==="delta"&&tapePage&&Number.isInteger(m.d)){
+   const knob=tapeKnobBanks[tapeBank][["velocity","repeats"].indexOf(m.field)];
+   if(knob)editTape({[knob.key]:clamp(tape[knob.key]+m.d,0,100)});
    if(m.field==="insert")editTape({on:m.d>0});
    return;
  }

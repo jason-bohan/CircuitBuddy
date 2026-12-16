@@ -1,3 +1,4 @@
+import {tapeKnobBanks} from "./wts-tape.js";
 import {shapes} from "./vendor/loom-shapes.js";
 import {defaultOrgan, registrations} from "./organ.js";
 import {drawOrganNotes} from "./organ-roll.js";
@@ -265,9 +266,12 @@ export function drawDisplay(svg,state,menu){
     knob(1,"K2 Repeats",Math.min(127,state.repeats*16),state.repeats,accent);
     keycaps([["HOLD","Step"],["PLAY","Transport"]]);
   }else if(name==="Tape FX"){
-    knob(0,"K1 Drive",state.tape.drive*1.27,state.tape.drive+" %",accent);
-    knob(1,"K2 Wet mix",state.tape.mix*1.27,state.tape.mix+" %",blue);
-    keycaps([["K3",state.tape.on?"Tape on":"Bypass",state.tape.on?accent:undefined]]);
+    const bank=state.tapeBank??0;
+    tapeKnobBanks[bank].forEach(({key,label},i)=>{
+      const value=state.tape[key];
+      knob(i,`K${i+1} ${label}`,value*1.27,value+" %",i?blue:accent);
+    });
+    keycaps([["EDIT",bank?"Main 1/2":"Motion 2/2"],["K3",state.tape.on?"Tape on":"Bypass",state.tape.on?accent:undefined]]);
   }else if(name==="Juno chorus"){
     const ch=state.chorus;
     knob(0,"K1 Mode",ch.mode*42,["I","II","I+II"][ch.mode],accent);

@@ -35,11 +35,11 @@ class TapeBrowser(unittest.TestCase):
                 result = page.evaluate("""async () => {
                     const {AudioRig} = await import("./audio.js");
                     const rate = 24000;
-                    async function render(mix, wts, bypassAt) {
+                    async function render(mix, wts, bypassAt, wow=70, flutter=50) {
                         const ctx = new OfflineAudioContext(2, rate, rate), rig = new AudioRig();
                         window.AudioContext = function(){return ctx};
                         ctx.resume = async () => {};
-                        const patch={on:mix !== null,drive:80,wow:70,flutter:50,mix:mix??80};
+                        const patch={on:mix !== null,drive:80,wow,flutter,mix:mix??80};
                         rig.setWtsTape(patch);
                         await rig.enable(true);
                         rig.master(85,0,true);
@@ -67,10 +67,12 @@ class TapeBrowser(unittest.TestCase):
                     const dry=await render(null,true), wet=await render(100,true);
                     const half=await render(50,true), zero=await render(0,true);
                     const bypass=await render(100,true,.45);
+                    const noWow=await render(100,true,null,0,50), noFlutter=await render(100,true,null,70,0);
                     const backing=await render(null,false), backingFx=await render(100,false);
                     return {wet:diff(wet,dry,5000,10000),half:diff(half,dry,5000,10000),
                             zero:diff(zero,dry,0,rate), before:diff(bypass,dry,5000,10000),
                             after:diff(bypass,dry,20000,rate), backing:diff(backingFx,backing,0,rate),
+                            wow:diff(wet,noWow,5000,20000), flutter:diff(wet,noFlutter,5000,20000),
                             backingRms:diff(backing,null,0,rate)};
                 }""")
                 self.assertGreater(result["wet"], .015, result)
@@ -78,6 +80,8 @@ class TapeBrowser(unittest.TestCase):
                 self.assertGreater(result["before"], .015, result)
                 self.assertLess(result["zero"], 1e-6, result)
                 self.assertLess(result["after"], 1e-6, result)
+                self.assertGreater(result["wow"], .001, result)
+                self.assertGreater(result["flutter"], .001, result)
                 self.assertGreater(result["backingRms"], .005, result)
                 self.assertLess(result["backing"], 1e-6, result)
 
@@ -100,17 +104,31 @@ class TapeBrowser(unittest.TestCase):
                 fm.get_by_label("Tape wet mix").press("ArrowUp")
                 fm.get_by_label("Tape drive").press("ArrowUp")
                 expect(page.locator('[data-tape="drive"]')).to_have_value("35")
+                edit = fm.get_by_role("button", name="EDIT", exact=True)
+                edit.press("Enter")
+                expect(page.locator("#enlargedDisplay")).to_contain_text("K1 Wow")
+                fm.get_by_label("Tape wow").press("ArrowUp")
+                fm.get_by_label("Tape flutter").press("ArrowDown")
+                expect(page.locator('[data-tape="wow"]')).to_have_value("30")
+                expect(page.locator('[data-tape="flutter"]')).to_have_value("14")
                 fm.get_by_label("Tape bypass").press("ArrowDown")
                 expect(page.locator("#tapeOn")).to_have_attribute("aria-pressed", "false")
                 fm.get_by_label("Tape bypass").press("ArrowUp")
+                edit.press("Enter")
+                expect(page.locator("#enlargedDisplay")).to_contain_text("K1 Drive")
                 expect(page.locator("#enlargedDisplay")).to_contain_text("61 %")
+                expect(page.locator("#play")).to_have_attribute("aria-label", "Stop")
                 expect(page.locator("#audition")).to_have_text("Release chord")
                 page.locator("#save").click()
                 expect(page.locator("#status")).to_contain_text("Saved Buddy Backbeat")
-                self.assertEqual(call(url)["pattern"]["tape"]["mix"], 61)
+                self.assertEqual(call(url)["pattern"]["tape"],
+                                 dict(on=True, drive=35, mix=61, wow=30, flutter=14))
                 page.reload()
                 expect(page.locator("#status")).to_contain_text("Loaded Buddy Backbeat")
                 page.locator("#inserts").click()
                 page.locator("#menuRows").get_by_role("button", name="Tape FX").click()
                 expect(knob).to_have_value("61")
+                edit.press("Enter")
+                expect(page.locator("#enlargedDisplay")).to_contain_text("30 %")
+                expect(page.locator("#enlargedDisplay")).to_contain_text("14 %")
                 expect(page.locator("#tapeOn")).to_have_attribute("aria-pressed", "true")
