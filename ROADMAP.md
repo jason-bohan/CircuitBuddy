@@ -27,6 +27,9 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 | Item | Status |
 | --- | --- |
 | [Two-device emulation roadmap](docs/EMULATION_ROADMAP.md) | Codex maintains the tracker. Emulator milestones, owners, reproductions and hardware comparisons are recorded separately. |
+| Individual per-hit lock clear (slice 12) | 🚧 Codex (2026-12-16 12:30), codex/kit-lock-clear. web/drum-panel.js, web/rhythm-samples.html and kit lock browser tests. Clear one of Start, Cutoff or Drive while the others keep looping. |
+| Smooth Tape control changes (slice 11) | 🚧 Codex (2026-12-16 12:30), codex/tape-live-sweeps. web/wts-tape.js, Tape worklet/DSP and focused audio tests. Rehearse live Drive and modulation edits on a sustained note. |
+| Packs bridge refresh after a renamed slot | 🚧 Codex (2026-12-16 12:30), codex/rhythm-flash-model. tests/rhythm-packs-bridge.mjs. Refresh and paginate a changed source through the real JS bridge with simulated MIDI ports. The paired binary runner remains separate. |
 | WTS Tape motion controls on the FM-1 emulator | ✅ Codex (2026-12-16). EDIT switches Drive/Mix and Wow/Flutter. The browser test exercises a held chord, looping transport and project recall. |
 | Visible per-hit lock readback in the software kit | ✅ Codex (2026-12-16). Hold a step to see its inherited or locked Start, Cutoff and Drive. The browser test covers explicit zero, clearing and project recall. |
 | Choose between same-named projects in a backup | ✅ Codex (2026-12-16). Check and recover by exact backup-relative folder. Duplicate titles and folder names, distinct WAVs, dry run and cold reload verified. [Recovery guide](docs/SETUP_AND_RECOVERY.md#recover-a-checked-song-to-a-separate-folder). |
