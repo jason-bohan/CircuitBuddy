@@ -1,3 +1,4 @@
+import {simulatorPacks} from "./simulator-packs.js";
 import {BuddyPresetCache} from "./buddy-play-preload.js";
 import {motionNames,laneLabel,motionPoint,editMotion,placePoint} from "./buddy-play-motion.js";
 import {buddyPlayPanel} from "./buddy-play-panel.js";
@@ -34,6 +35,8 @@ let duplicateHeld=false,duplicateArmed=false,duplicateBlocked=false,duplicateSou
 const query=new URLSearchParams(location.search);
 const cardMode=query.get("card")==="sim" && query.get("pattern")==="buddy-backbeat";
 let cardBusy=false,cardRevision=0;
+const songName=query.get("project")??"Buddy Backbeat";
+const packName=query.get("pack")??"00_Buddy";
 const backbeat=query.get("pattern")==="buddy-backbeat";
 const stockProgram={id:"pressure-bloom",name:"Pressure Bloom",patch:defaultPatch,takes:bloomTakes,macros:controlNames.slice(0,8)};
 const keySound=$("keySound"),programs=[stockProgram],programEdits=new Map();
@@ -168,13 +171,17 @@ function writeEditorStep(n,step){
 const mixer=$("panelMixer"),laneMix=Array.from({length:8},()=>({volume:100,pan:0,delay:0,reverb:0}));
 let sendFamily="delay";
 let tracks=names.map((_,i)=>({macro:[...defaults],mute:false,color:colours[i],sound:i}));
-const buddyPlayTrack=7;
+// The saved pattern stores one lane per kit sound. Numbered engine slots
+// are a separate selection, including while a different keyboard engine plays.
+const rehearsalSlots=["Drums","WTS",null,null,"Organ",null,"Rings","Buddy Play"];
+let kitPages=query.get("view")==="kit-grid",kitFollow=true,packPicker;
+let sampleHeld=false;
 let buddyPlayRack=keySound.value!=="project";
-let tr=keySound.value===pressureBloom.slot?buddyPlayTrack:0,selected=tr*stride,page=0,view="Steps",fx="",cursor=-1,midi=true,line=true,pop=null;
+let tr=0,selected=0,page=0,view="Steps",fx="",cursor=-1,midi=true,line=true,pop=null;
 const playButtons=["play","ringsRollPlay","organRollPlay","organPlay","backbeatKeysPlay"].map($);
 let starting=false, initialProject=null, paintedTransport=null;
 let clock=null,epoch=0,nextTime,nextCol,gesture=new Map(),timers=new Set(),pendingNotes=new Map();
-let editPage=keySound.value==="drums"?"sample":"step",lastScreen="",lastWaveTrack=-1,peaks=[];
+let editPage=keySound.value==="drums"&&!kitPages?"sample":"step",lastScreen="",lastWaveTrack=-1,peaks=[];
 const initialMenu=query.get("menu");
 if(keySound.value!==pressureBloom.slot && Object.hasOwn(menus,initialMenu))editPage=initialMenu;
 let scan=defaultScan;
@@ -383,9 +390,10 @@ function keyUp(id){
  if(wasPad)sendState();
 }
 keySound.onchange=()=>{
+ kitPages=false;
  programRequest++;requestedProgram=program.id;presetNotice="";$("padProgram").value=program.id;
  if(padSelected()){
-   buddyPlayRack=true;tr=buddyPlayTrack;selected=tr*stride+selected%stride;
+   buddyPlayRack=true;
    warmNearbyPresets();
  }else $("presetWarmState").textContent="";
  if(padSelected()||["padLoop","padMotion"].includes(editPage))editPage="step";
@@ -597,11 +605,16 @@ function setLabEngine(index){
 function turnEngine(delta){
  // Each entry has a playable keyboard route. The engine menu also contains sound-design previews.
  const engines=backbeat?["Drums","Buddy Play","WTS","Organ","Rings"]:["WTS","Organ","Rings"];
- const current=engines.indexOf(padSelected()?"Buddy Play":keySound.value==="drums"?"Drums":rig.engine);
+ const current=engines.indexOf(keyboardEngine());
  const name=engines[((current+delta)%engines.length+engines.length)%engines.length];
- if(engines[current]===name)return;
+ if(engines[current]!==name)selectKeyboardEngine(name);
+}
+function keyboardEngine(){
+ return padSelected()?"Buddy Play":keySound.value==="drums"?"Drums":rig.engine;
+}
+function selectKeyboardEngine(name){
+ kitPages=false;
  const sound=name==="Buddy Play"?pressureBloom.slot:name==="Drums"?"drums":"project";
- if(name==="Drums"){tr=0;selected=selected%stride;}
  if(keySound.value!==sound){
    keySound.value=sound;
    keySound.onchange();
@@ -732,7 +745,8 @@ const trackControls={trackSlope:3,trackDrive:4,trackHigh:5,trackLow:6};
 function trackControl(i,v){tracks[selectedTrack()].macro[i]=clamp(v,0,127);dirty();render();}
 const index=i=>(Math.floor(tr/4)*4+(i>>3))*stride+page*8+i%8;
 function msg(s){$("status").textContent=s;}
-function dirty(){msg(cardMode?"Unsaved changes · Simulated card":"Unsaved changes · Browser storage");}
+let unsaved=false;
+function dirty(){unsaved=true;msg(cardMode?"Unsaved changes · Simulated card":"Unsaved changes · Browser storage");}
 function route(){rig.master(Number($("master").value),Number($("filter").value),line);rig.tempo(bpm());bloom.tempo(bpm());}
 async function enable(){
  const audioReady=rig.enable(!!(organLoop.notes.length||Object.keys(organLoop.rotor).length));
@@ -770,7 +784,7 @@ function sendState(force=false){
     ringsVisible?sKey+"/rings/"+ringsVersion+"/"+ringsCursor:rollVisible?sKey+"/roll/"+rollRenderId+"/"+organCursor:sKey;
   const displayKey=padView?screenKey+"/"+presetNotice:screenKey;
   if(!force&&lastScreen===displayKey)return;lastScreen=displayKey;
-  const state={app:"CircuitBuddy",type:"state",track:track+1,step:selected%stride+1,velocity:s.velocity,repeats:s.repeats,midi,playing:clock!==null,page:editPage,start,end,peaks,name:names[tracks[track].sound]};
+  const state={app:"CircuitBuddy",type:"state",track:buddyPlayRack&&keySound.value==="drums"?1:track+1,step:selected%stride+1,velocity:s.velocity,repeats:s.repeats,midi,playing:clock!==null,page:editPage,start,end,peaks,name:names[tracks[track].sound]};
   state.menuIndex=menuIndex;state.arpName=arpModes[arpMode];state.slots=m.slice();
   if(padView)state.buddyPlay=padView;
   state.scan=scan;state.chorus=chorus;state.tape=tape;state.tapeBank=tapeBank;state.organ={...organ,speed:heardSpeed??organ.speed};state.organArmed=organArmed||padArmed||rings.recording;
@@ -865,7 +879,7 @@ function render(){
    "Play starts the drums. Hold a chord or play the keys to hear Organ.");
  updateOrganPanel();
  $("drumChoice").hidden=editPage!=="sample";$("drumSound").value=tracks[tr].sound;
- const s=editorStep(selected);$("track").textContent=midi?"TRACK "+((Math.floor(selected/stride))+1)+" / "+names[tracks[Math.floor(selected/stride)].sound].toUpperCase():"USB MIDI disconnected";
+ const s=editorStep(selected);$("track").textContent=midi?"TRACK "+(buddyPlayRack?1:Math.floor(selected/stride)+1)+" / "+names[tracks[Math.floor(selected/stride)].sound].toUpperCase():"USB MIDI disconnected";
  $("step").textContent=midi?"STEP "+String(selected%stride+1).padStart(2,"0"):"Offline";
  $("muteHit").hidden=editPage!=="step";
  $("muteHit").disabled=!midi||!s.on;
@@ -873,6 +887,13 @@ function render(){
  for(const [field,out] of [["velocity","vel"],["repeats","rep"]]){$(field).disabled=!midi;$(field).value=s[field];$(out).value=s[field];}
  const choosingEngine=$("shiftKey").getAttribute("aria-pressed")==="true";
  trackKeys.forEach((p,i)=>{
+   if(buddyPlayRack&&!choosingEngine){
+     p.disabled=kitPages?(editingFill&&i>=2):!rehearsalSlots[i];
+     p.setAttribute("aria-pressed",String(kitPages?page===i:rehearsalSlots[i]===keyboardEngine()));
+     p.setAttribute("aria-label",(kitPages?"Page ":"Track ")+(i+1));
+     p.title=kitPages?"Steps "+(i*8+1)+"–"+(i*8+8):(rehearsalSlots[i]??"Empty engine slot");
+     return;
+   }
    const engine=menus.engines.items[i];
    p.disabled=choosingEngine&&!engine;
    p.setAttribute("aria-pressed",choosingEngine?i===choices.engines:i===tr);
@@ -900,16 +921,22 @@ function render(){
  $("fxpad").hidden=view!=="FX"||cueOverlay;trackFxPads.hidden=view!=="TrackFX"||cueOverlay;
  $("seqView").classList.toggle("active",view==="Steps");$("mixerKey").classList.toggle("active",view==="FX"||mixer.open);
  $("fxView").classList.toggle("active",view==="TrackFX");$("fxView").setAttribute("aria-pressed",view==="TrackFX");
- $("viewInfo").textContent=view==="TrackFX"?"Track FX · "+(sendFamily==="delay"?"Delay":"Reverb")+" sends · Session only":view==="FX"?"Demo pack: hold pad 27 for 1/16 Gater. Pad 16 latches for this view only. Other pads are not implemented.":"Tracks "+(Math.floor(tr/4)*4+1)+"–"+(Math.floor(tr/4)*4+4)+" · Steps "+(page*8+1)+"–"+(page*8+8);
+ $("viewInfo").textContent=view==="TrackFX"?"Track FX · "+(sendFamily==="delay"?"Delay":"Reverb")+" sends · Session only":view==="FX"?"Demo pack: hold pad 27 for 1/16 Gater. Pad 16 latches for this view only. Other pads are not implemented.": (buddyPlayRack?"Buddy Grid · Track 1 Drum Kit · Sounds ":"Tracks ")+(Math.floor(tr/4)*4+1)+"–"+(Math.floor(tr/4)*4+4)+" · Steps "+(page*8+1)+"–"+(page*8+8)+(buddyPlayRack?(kitFollow?" · Follow":" · Pinned"):"");
  if(view==="FX")paintGridPerformance();
  if(view==="TrackFX")for(const [kind,button] of Object.entries(sendPads))button.setAttribute("aria-pressed",kind===sendFamily);
  demoStepPage.value=page;
+ if(packPicker?.active()){
+   $("grid").hidden=false;$("grid").style.display="grid";
+   $("fxpad").hidden=true;trackFxPads.hidden=true;
+   packPicker.draw(pad,$("viewInfo"));
+ }
  showMenu();sendState();
 }
 function cancelAll(){for(const i of [...gesture.keys()])release(i,true);}
 function selectTrack(i){cancelStepModifiers();cancelAll();tr=i;selected=tr*stride+page*8+selected%8;render();}
-function setPage(p){cancelStepModifiers();cancelAll();page=editingFill?p%2:p;selected=tr*stride+page*8+selected%8;render();}
+function setPage(p){if(buddyPlayRack&&clock!==null)kitFollow=false;cancelStepModifiers();cancelAll();page=editingFill?p%2:p;selected=tr*stride+page*8+selected%8;render();}
 function press(i){
+ if(packPicker?.press(i))return;
  if(cuePads?.consume(i))return;
  if(gesture.has(i)||view!=="Steps")return;
  const n=index(i),track=Math.floor(n/stride);
@@ -936,11 +963,11 @@ function press(i){
  }
  tr=track;if(midi){
    selected=n;
-   if(buddyPlayRack&&keySound.value!=="drums"){keySound.value="drums";keySound.onchange();}
-   editPage="sample";
+   if(!buddyPlayRack||keySound.value==="drums")editPage="sample";
  }
  const velocity=editorStep(n).velocity;
  enable().then(()=>{rig.drum(tracks[track].sound,velocity,rig.ctx.currentTime,tracks[track].macro,track);render();}).catch(()=>msg("Audio unavailable"));
+ if(buddyPlayRack&&!kitPages){render();return;}
  const g={n,held:false,since:performance.now()};gesture.set(i,g);
  g.timer=setTimeout(()=>{g.held=true;tr=Math.floor(n/stride);if(midi){selected=n;editPage="step";}render();},350);pad[i].classList.add("held");
 }
@@ -976,13 +1003,25 @@ function pressTrack(i,event){
    if(menus.engines.items[i])trackPress={i,engine:true};
    return;
  }
+ if(buddyPlayRack){
+   trackPress={i,rack:true,shortcut:sampleHeld};return;
+ }
  trackPress={i,at:performance.now(),prior:{tr,selected,editPage,view}};
  leaveRhythmEffectView();
  tr=i;selected=tr*stride+page*8+selected%8;editPage="sample";render();
 }
 function releaseTrack(i,cancelled){
  if(trackPress?.i!==i)return;
- const {engine,at,prior}=trackPress;trackPress=null;
+ const {rack,engine,at,prior,shortcut}=trackPress;trackPress=null;
+ if(rack){
+   if(cancelled)return;
+   if(kitPages)setPage(i);
+   else if(rehearsalSlots[i]){
+     selectKeyboardEngine(rehearsalSlots[i]);
+     if(shortcut)openSequencer();
+   }
+   return;
+ }
  if(engine){
    if(cancelled)return;
    openPage("engines");chooseMenu(i);
@@ -993,10 +1032,6 @@ function releaseTrack(i,cancelled){
    // Grid FX released those on press; don't silently reapply them.
    if(view==="Steps")view=prior.view;
    render();
- }else if(buddyPlayRack){
-   const sound=i===buddyPlayTrack?pressureBloom.slot:"drums";
-   if(keySound.value!==sound){keySound.value=sound;keySound.onchange();}
-   openPage(i===buddyPlayTrack?"step":"sample");
  }
 }
 function adjustPadMarker(which,frame){
@@ -1213,7 +1248,11 @@ $("openOrganRoll").onclick=showOrganRoll;
 $("closeOrganRoll").onclick=()=>{rollOpen=false;render();$("openOrganRoll").focus();};
 $("organRollPlay").onclick=$("organPlay").onclick=()=>togglePlay();
 $("organAudition").onclick=()=>$("audition").click();
-function openSequencer(){cancelStepModifiers();closeMixer();leaveRhythmEffectView();if(rig.engine==="Organ")showOrganRoll();else if(rig.engine==="Rings")switchRoll(ringsIndex);else openPage("step");}
+function openSequencer(){if(packPicker?.active())packPicker.close();cancelStepModifiers();closeMixer();leaveRhythmEffectView();
+ if(buddyPlayRack && (keySound.value==="drums"||padSelected())){
+   kitPages=true;openPage("step");return;
+ }
+ if(rig.engine==="Organ")showOrganRoll();else if(rig.engine==="Rings")switchRoll(ringsIndex);else openPage("step");}
 $("arpPage").onclick=()=>openPage("arp");
 $("trackFxPage").onclick=()=>openPage("trackfx");
 $("arpMode").onchange=e=>setArp(Number(e.target.value));
@@ -1245,7 +1284,22 @@ $("panelMaster").oninput=e=>{$("master").value=e.target.value;$("master").dispat
 $("settingsScreen").onclick=()=>{$("panelSettings").close();$("openScreen").click();};
 $("settingsMidi").onclick=()=>{$("panelSettings").close();$("connectHardware").focus();};
 
-$("panelSave").onclick=()=>save();$("projects").onclick=()=>cardMode?$("load").click():$("load").focus();
+if(cardMode){
+ packPicker=simulatorPacks({paint:render,message:msg,activePack:packName,activeProject:songName,
+   openProject(pack,project){
+     if(unsaved&&!window.confirm("Load "+project+" and discard unsaved edits?"))return;
+     const dest=new URL(location.href);
+     for(const [k,v] of Object.entries({pack,project,keys:"drums",view:"kit-grid"}))dest.searchParams.set(k,v);
+     dest.searchParams.delete("preset");
+     if(dest.href===location.href)location.reload();else location.assign(dest);
+   }});
+ window.addEventListener("keydown",e=>{if(e.key==="Escape"&&packPicker.active())packPicker.close();});
+}
+$("panelSave").onclick=()=>save();
+$("projects").onclick=e=>{
+ if(cardMode&&(buddyPlayRack||e.shiftKey||shiftHeld())){cancelAll();cuePads?.cancel();packPicker.open(e.shiftKey||shiftHeld()?"packs":"projects");}
+ else if(cardMode)$("load").click();else $("load").focus();
+};
 const tapTempo=new TapTempo();
 let tapTempoModified=false;
 bindHeldButton($("tempoKey"),{press(event){
@@ -1257,7 +1311,11 @@ bindHeldButton($("tempoKey"),{press(event){
  route();dirty();
 },release(cancelled){if(!cancelled&&!tapTempoModified)$("tempo").focus();}});
 $("pageSelect").onclick=()=>setPage((page+1)%8);
-function tapPatterns(){cancelStepModifiers();closeMixer();leaveRhythmEffectView();render();}
+function tapPatterns(){
+ cancelStepModifiers();closeMixer();leaveRhythmEffectView();
+ if(buddyPlayRack)kitFollow=!kitFollow;
+ render();
+}
 if(sections){
  $("sectionControls").hidden=false;
  cuePads=bindCuePads({
@@ -1270,7 +1328,15 @@ if(sections){
    }
  });
 }else $("patternsKey").onclick=tapPatterns;
-$("sampleKey").onclick=async()=>{cancelStepModifiers();closeMixer();leaveRhythmEffectView();render();await enable();openPage("sample");};
+bindHeldButton($("sampleKey"),{
+ press(){
+   if(packPicker?.active())packPicker.close();
+   cancelStepModifiers();closeMixer();leaveRhythmEffectView();
+   if(buddyPlayRack){sampleHeld=true;selectKeyboardEngine(keyboardEngine());return;}
+   render();enable().then(()=>openPage("sample")).catch(error=>msg(error.message));
+ },
+ release(){sampleHeld=false;}
+});
 $("velocityKey").onclick=()=>{cancelStepModifiers();closeMixer();leaveRhythmEffectView();openPage("step");$("velocity").focus();};
 function openGridFX(){cancelStepModifiers();closeMixer();if(view==="TrackFX")leaveRhythmEffectView();cancelAll();view="FX";render();}
 function openTrackFX(event){
@@ -1377,8 +1443,8 @@ for(const label of document.querySelectorAll(".global-knob")){
  knob.onpointercancel=knob.onlostpointercapture=knob.onpointerup=()=>drag=null;
  input.addEventListener("input",paint);knob.style.touchAction="none";paint();
 }
-$("first").onclick=()=>buddyShortcuts()&&["padMotion","padLoop"].includes(editPage)?turnTake(1):selectTrack(4+tr%4);
-$("second").onclick=()=>buddyShortcuts()&&["padMotion","padLoop"].includes(editPage)?turnTake(-1):selectTrack(tr%4);
+$("first").onclick=()=>packPicker?.bank(1)|| (buddyShortcuts()&&["padMotion","padLoop"].includes(editPage)?turnTake(1):selectTrack(4+tr%4));
+$("second").onclick=()=>packPicker?.bank(-1)|| (buddyShortcuts()&&["padMotion","padLoop"].includes(editPage)?turnTake(-1):selectTrack(tr%4));
 $("sampleRecKey").onclick=showBuddyTake;
 $("patternSettingsKey").onclick=openMotion;
 $("gateKey").onclick=()=>{if(inPadMotion()){commitMotion();return;}showBuddyTake();$("padLoopToggle").click();};
@@ -1442,6 +1508,10 @@ function schedule(){
    // Buffer-source loop bounds are properties, so apply them on the beat,
    // alongside the visible markers, rather than in the audio lookahead.
    bloom.playSlides(padStep);
+   if(buddyPlayRack&&kitFollow&&view==="Steps"&&!gesture.size&&!cuePads?.active()){
+     const head=editingFill?absoluteStep%16:col;
+     page=Math.floor(head/8);
+   }
    cursor=col;padHead=padStep;ringsCursor=ringsStep;organCursor=organStep;
    for(const [knob,value] of moves)heardMacros[knob]=value;
    applyOrganNotes(sequencedPad,padEvents);
@@ -1460,6 +1530,7 @@ function stop(){
  organArmed=false;releaseChord();panelArp.clear();pendingNotes.clear();organLoop.ends.clear();rig.organ?.stopLoop();heardSpeed=null;rig.setOrgan(organ);
  epoch++;clearInterval(clock);clock=null;for(const t of timers)clearTimeout(t);timers.clear();rig.stopDrums();cursor=-1;render();}
 async function togglePlay(){
+ if(packPicker?.active()){packPicker.confirm();return;}
  if(clock!==null){stop();return;}
  if(starting)return;
  const token=++epoch;
@@ -1496,7 +1567,8 @@ const int=(v,lo,hi)=>Number.isInteger(v)&&v>=lo&&v<=hi;
 const validStep=s=>s&&typeof s.on==="boolean"&&int(s.velocity,1,127)&&int(s.repeats,1,4)&&(s.muted===undefined||typeof s.muted==="boolean");
 const validSteps=(a,n)=>Array.isArray(a)&&a.length===n&&a.every(validStep);
 async function cardRequest(method,body){
- const res=await fetch("/api/simulator/buddy-backbeat",{method,body,cache:"no-store",signal:AbortSignal.timeout(8000),
+ const suffix=query.has("pack")||query.has("project")?"?"+new URLSearchParams({pack:packName,project:songName}):"";
+ const res=await fetch("/api/simulator/buddy-backbeat"+suffix,{method,body,cache:"no-store",signal:AbortSignal.timeout(8000),
    headers:body?{"Content-Type":"application/json"}:{}});
  if(!res.headers.get("Content-Type")?.includes("application/json"))throw Error("Start the local song simulator to use the card");
  const data=await res.json();
@@ -1514,11 +1586,11 @@ async function save(){if(cardBusy)return;try{
    ...(pad.notes.length||hasPadMotion()?{pressureBloom:{length:pad.length,notes:pad.notes}}:{}),
    organLoop:take.snapshot(),...(part?{rings:part}:{}),...(rig.engine==="Rings"?{rollView:"Rings"}:{}),engine:rig.engine==="Rings"?"Organ":rig.engine,arpMode,engineArps:{...engineArps},master:Number($("master").value),filter:Number($("filter").value)};
  if(cardMode){
-   setCardBusy(true);msg("Saving Buddy Backbeat…");
+   setCardBusy(true);msg("Saving "+songName+"…");
    // Omitting Rings preserves the card's lane. Undoing its first take must clear it.
-   const {revision}=await cardRequest("POST",JSON.stringify({revision:cardRevision,pattern:{...pattern,rings:part}}));cardRevision=revision;msg("Saved Buddy Backbeat · revision "+revision);
+   const {revision}=await cardRequest("POST",JSON.stringify({revision:cardRevision,pattern:{...pattern,rings:part}}));cardRevision=revision;unsaved=false;msg("Saved "+songName+" · revision "+revision);
  }else{localStorage.setItem(storage,JSON.stringify(pattern));msg("Saved in this browser");}
- }catch(e){msg(cardMode?"Could not save Buddy Backbeat · "+e.message:"Browser storage unavailable");}
+ }catch(e){msg(cardMode?"Could not save "+songName+" · "+e.message:"Browser storage unavailable");}
  finally{if(cardMode)setCardBusy(false);}}
 $("save").onclick=save;
 async function loadProject(initial=false){if(cardBusy)return;cancelStepModifiers();try{
@@ -1585,7 +1657,7 @@ async function loadProject(initial=false){if(cardBusy)return;cancelStepModifiers
  organLoop=restoredLoop;cancelAll();scan=savedScan;rig.setScan(scan);chorus=restoredChorus;rig.setChorus(chorus);setEffect(restoredFX);steps=p.steps;tracks=p.tracks;patternLength=p.patternLength;fillEdits=p.fillEdits??Array(128).fill(null);$("tempo").value=p.bpm;
  setArp(engineArps[rig.engine]);$("master").value=p.master??75;$("filter").value=p.filter??0;
  if(cardMode)cardRevision=card.revision;
- route();render();msg(cardMode?(card.recovered?"Recovered":"Loaded")+" Buddy Backbeat · revision "+card.revision:"Reloaded from this browser");
+ unsaved=false;route();render();msg(cardMode?(card.recovered?"Recovered":"Loaded")+" "+songName+" · revision "+card.revision:"Reloaded from this browser");
  }catch(e){
    if(initial&&e.status===404){
      if(query.get("duet")==="1"){
@@ -1594,7 +1666,7 @@ async function loadProject(initial=false){if(cardBusy)return;cancelStepModifiers
        msg("Buddy Backbeat · unsaved practice duet");
      }
    }else{
-     msg(cardMode?"Could not load Buddy Backbeat · "+e.message:"Could not read saved pattern");
+     msg(cardMode?"Could not load "+songName+" · "+e.message:"Could not read saved pattern");
      return false;
    }
  }finally{if(cardMode)setCardBusy(false);}

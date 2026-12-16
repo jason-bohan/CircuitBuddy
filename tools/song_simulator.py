@@ -11,6 +11,7 @@ import threading
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import project_store
 
@@ -18,7 +19,8 @@ ROOT = Path(__file__).resolve().parents[1]
 API = "/api/simulator/buddy-backbeat"
 RINGS_API = API + "/rings"
 IDENTITY = {"pack": "00_Buddy", "project": 1, "bank": "lab-drums-v1"}
-LAUNCH = "/?pattern=buddy-backbeat&engine=organ&take=rotor&card=sim"
+LAUNCH = "/?pattern=buddy-backbeat&engine=organ&take=rotor&card=sim"  # Organ rehearsal
+GRID_LAUNCH = "/?pattern=buddy-backbeat&card=sim&keys=drums&view=kit-grid"
 
 
 def integer(value, low, high):
@@ -39,9 +41,30 @@ def new_backbeat():
                 scan=48, chorus=dict(on=False, mode=0, tone=70), master=75, filter=0, arpMode=0, gridEffect="")
 
 
-def current_backbeat(folder):
+def card_projects(card):
+    """Index actual simulator saves by pack and project, never a client-supplied path."""
+    entries = {}
+    if card.is_dir():
+        for folder in sorted(card.glob("*/*")):
+            pack = folder.parent.name
+            if (not re.fullmatch(r"[0-9]{2}_.+", pack) or not folder.is_dir()
+                    or not folder.resolve().is_relative_to(card.resolve())):
+                continue
+            try:
+                revisions, _ = project_store.read_revisions(folder)
+            except (OSError, project_store.ProjectError):
+                continue
+            if revisions:
+                identity = revisions[-1][2]["rhythm"]
+                if (identity.get("pack") == pack and identity.get("bank") == IDENTITY["bank"]
+                        and integer(identity.get("project"), 1, 64)):
+                    entries[pack, folder.name] = (folder, identity)
+    return entries
+
+
+def current_backbeat(folder, identity=IDENTITY):
     try:
-        return project_store.load(folder, IDENTITY)
+        return project_store.load(folder, identity)
     except project_store.ProjectError as exc:
         if str(exc) != "Project not found":
             raise
@@ -218,28 +241,47 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def card_target(self):
+        query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+        if not query:
+            return self.server.song_dir, IDENTITY
+        if set(query) == {"pack", "project"} and all(len(v) == 1 for v in query.values()):
+            key = query["pack"][0], query["project"][0]
+            entry = card_projects(self.server.song_dir.parent.parent).get(key)
+            if entry:
+                return entry
+        raise project_store.ProjectError("Project not found")
+
     def do_GET(self):
         if self.path.startswith("/api/play/"):
             return self.serve_play()
+        if self.path == "/api/simulator/packs":
+            with self.server.card_lock:
+                entries = card_projects(self.server.song_dir.parent.parent)
+                return self.reply(200, [{"pack": pack, "project": name, "slot": target[1]["project"]}
+                                        for (pack, name), target in entries.items()])
         if self.path == "/":
             self.send_response(302)
-            self.send_header("Location", LAUNCH)
+            self.send_header("Location", GRID_LAUNCH)
             self.end_headers()
             return
-        if self.path not in (API, RINGS_API):
+        endpoint = urlsplit(self.path).path
+        if endpoint not in (API, RINGS_API):
             return super().do_GET()
         try:
             with self.server.card_lock:
-                if self.path == RINGS_API:
-                    song, revision, recovered = current_backbeat(self.server.song_dir)
+                folder, identity = self.card_target()
+                if endpoint == RINGS_API:
+                    song, revision, recovered = current_backbeat(folder, identity)
                 else:
-                    song, revision, recovered = project_store.load(self.server.song_dir, IDENTITY)
+                    song, revision, recovered = project_store.load(folder, identity)
             self.reply(200, dict(pattern=song, revision=revision, recovered=recovered))
         except (OSError, project_store.ProjectError) as exc:
             self.reply(404 if str(exc) == "Project not found" else 409, dict(error=str(exc)))
 
     def do_POST(self):
-        if self.path not in (API, RINGS_API):
+        endpoint = urlsplit(self.path).path
+        if endpoint not in (API, RINGS_API):
             return self.reply(404, dict(error="Unknown simulator project"))
         host = self.headers.get("Host")
         if (host not in (f"localhost:{self.server.server_port}", f"127.0.0.1:{self.server.server_port}")
@@ -251,7 +293,7 @@ class Handler(SimpleHTTPRequestHandler):
                 raise ValueError("Expected a project snapshot under 1 MiB")
             snapshot = json.loads(self.rfile.read(size))
             expected_revision = None
-            if self.path == RINGS_API:
+            if endpoint == RINGS_API:
                 if not valid_rings_edit(snapshot):
                     raise ValueError("Invalid Rings edit")
                 expected_revision = snapshot["revision"]
@@ -279,10 +321,14 @@ class Handler(SimpleHTTPRequestHandler):
             return self.reply(400, dict(error=str(exc)))
         try:
             with self.server.card_lock:
-                current, revision, _ = current_backbeat(self.server.song_dir)
+                try:
+                    folder, identity = self.card_target()
+                except project_store.ProjectError as exc:
+                    return self.reply(404, dict(error=str(exc)))
+                current, revision, _ = current_backbeat(folder, identity)
                 if expected_revision is not None and revision != expected_revision:
                     return self.reply(409, dict(error="The saved project changed. Reload it before saving."))
-                if self.path == RINGS_API:
+                if endpoint == RINGS_API:
                     current["rings"] = snapshot["rings"]
                     for row, step, on in snapshot["hits"]:
                         current["steps"][64*row+step]["on"] = on
@@ -311,7 +357,7 @@ class Handler(SimpleHTTPRequestHandler):
                     snapshot["padRegions"] = current["padRegions"]
                     if not valid_snapshot(snapshot):
                         return self.reply(409, dict(error="The saved loop movement needs its original phrase length."))
-                revision = project_store.save(self.server.song_dir, snapshot, IDENTITY)
+                revision = project_store.save(folder, snapshot, identity)
         except (OSError, project_store.ProjectError) as exc:
             return self.reply(503, dict(error=f"Card save failed: {exc}"))
         self.reply(200, dict(revision=revision))
@@ -331,5 +377,5 @@ if __name__ == "__main__":
     parser.add_argument("--port", type=int, default=8734)
     args = parser.parse_args()
     with server_for(args.card, args.port) as server:
-        print(f"http://127.0.0.1:{server.server_port}{LAUNCH}", flush=True)
+        print(f"http://127.0.0.1:{server.server_port}{GRID_LAUNCH}", flush=True)
         server.serve_forever()

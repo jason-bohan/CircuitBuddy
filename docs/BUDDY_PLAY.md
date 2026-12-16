@@ -4,7 +4,9 @@ Open Buddy Backbeat and select Buddy Play as the FM-1 key sound. Pressure Bloom 
 
 ## Performance and Edit
 
-In the Buddy Play rehearsal, tap Rhythm **1** to play the kick from the FM-1 keys, or **8** to return to the current Buddy Play preset. The sequencer continues across either selection.
+Buddy Backbeat uses one Drum Kit on track 1. In Sample, tap **1** for the kit or **8** for Buddy Play. Each grid row auditions a sound in the kit. With the kit selected, press **Note** to edit its playback grid: four sounds by eight steps. Tap **2** above the grid for steps 9–16; the sound stays selected. The arrows show the other four sounds. During playback the grid follows the beat. Tap **Patterns / View Lock** to pin or resume Follow; holding Patterns still cues sections. Press **Sample**, then **8** to play your saved preset while the beat continues.
+
+On the simulated card, hold **Shift** and tap **Projects (Packs)**. Tap a populated pad, then **Play** to load the pack. The first pad is reserved for internal memory; **00_Buddy** is the second pad. Tap **Projects** alone to choose a saved project within the active pack. **Esc** closes the picker. Only saved simulator projects on the mounted test card are listed.
 
 In the Buddy Backbeat emulator, turn **ALGO** to route the FM-1 keys through Drums, Buddy Play, WTS, Organ or Rings. Turning back to Buddy Play opens its performance screen with the selected preset.
 
