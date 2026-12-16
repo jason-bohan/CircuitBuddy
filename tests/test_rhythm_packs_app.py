@@ -10,13 +10,14 @@ def request(op, token, page=0):
     return "expect_sysex " + bytes([240,125,67,66,113,op,1,token,0,0,0,page,247]).hex(" ")
 
 
-def reply(token, active, entries=None):
+def reply(token, active, entries=None, page=0):
     mask = [0] * 5
     rows = []
-    for slot, name in entries or []:
+    for slot, _ in entries or []:
         mask[slot // 7] |= 1 << (slot % 7)
+    for slot, name in (entries or [])[page * 4:page * 4 + 4]:
         rows.extend([slot,len(name),*name.encode("ascii")])
-    return sysex(113,2,1,token,0,0,0,0,int(entries is not None),active,len(entries or []),*mask,*rows)
+    return sysex(113,2,1,token,0,0,0,page,int(entries is not None),active,len(entries or []),*mask,*rows)
 
 
 @unittest.skipUnless(HOST.is_file(), "build the CircuitBuddy host simulator first")
@@ -43,6 +44,24 @@ class RhythmPacksAppTest(unittest.TestCase):
             "expect packs_active 4", "expect packs_highlight 2",
             "tap SEQ", "wait 20", "expect packs_overlay 0", "expect cb_page 0",
             "tap EDIT", "wait 30", "expect cb_page 2", "expect packs_overlay 0",
+        ])
+
+    def test_scrolls_during_cached_status_and_retains_page_crossing(self):
+        catalog = [(1,"Buddy Formant"),(2,"Buddy303"),(3,"Buddy Rings"),
+                   (4,"Buddy FM"),(12,"Breakbeat"),(30,"Afterglow")]
+        self.replay([
+            "wait 100", "press HOME", "tap EDIT", "release HOME", "wait 40",
+            request(0,1), reply(1,3,catalog), "wait 2200", request(0,2),
+            "spin SELECT 1", "expect packs_highlight 2",  # cached row, no wait
+            "spin SELECT 1", "spin SELECT 1", "expect packs_highlight 4",
+            "spin SELECT 1", "spin SELECT 1", "expect packs_highlight 4",
+            reply(2,3,catalog), "wait 40", request(0,3,1),
+            "expect packs_highlight 4", "expect packs_active 3",
+            reply(3,3,catalog,page=1), "wait 40",
+            "expect packs_highlight 30", "expect packs_active 3",
+            "spin SELECT -1", "spin SELECT -1", "wait 40", request(0,4,0),
+            reply(4,3,catalog), "wait 40", "expect packs_highlight 4",
+            "expect packs_active 3",
         ])
 
     def test_identical_status_reply_does_not_repaint_the_lcd(self):

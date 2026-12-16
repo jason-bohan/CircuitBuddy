@@ -8,7 +8,7 @@ struct rhythm_packs_controller {
     uint32_t session,serial,started,revision,occupancy;
     uint8_t open,pending,wanted,page,total,count,cursor,ready,flags,tag[4],ids[4],backward;
     uint8_t refresh_queued,observed,refresh_flags;
-    int8_t active;
+    int8_t active,turn_queued;
     char names[4][41];
 };
 static int rhythm_packs_request(struct rhythm_packs_controller *p,unsigned op,unsigned page,uint32_t now){
@@ -23,7 +23,7 @@ static int rhythm_packs_request(struct rhythm_packs_controller *p,unsigned op,un
 }
 static void rhythm_packs_reset_view(struct rhythm_packs_controller *p){
     p->pending=p->page=p->total=p->count=p->cursor=p->ready=p->flags=0;
-    p->refresh_queued=p->observed=p->refresh_flags=0;p->occupancy=0;p->active=-1;p->revision++;
+    p->turn_queued=0;p->refresh_queued=p->observed=p->refresh_flags=0;p->occupancy=0;p->active=-1;p->revision++;
 }
 static int rhythm_packs_close(struct rhythm_packs_controller *p){
     if(!p->open)return 0;
@@ -36,6 +36,18 @@ static int rhythm_packs_open(struct rhythm_packs_controller *p,uint32_t session,
     rhythm_packs_request(p,0,0,now); // never scan the card just by entering.
     return 1;
 }
+/* Move immediately inside a cached page even during a status poll. Only
+ * crossing a page boundary needs the wire. -1 means wait, 0 means an end. */
+static int rhythm_packs_step(struct rhythm_packs_controller *p,int dir,uint32_t now){
+    if(!p->ready||!p->count)return 0;
+    if(p->pending && p->wanted!=p->page)return -1;
+    if(dir>0 && p->cursor+1u<p->count){p->cursor++;p->revision++;return 1;}
+    if(dir<0 && p->cursor){p->cursor--;p->revision++;return 1;}
+    if(dir>0 ? (p->page+1u)*4>=p->total : !p->page)return 0;
+    if(p->pending)return -1;
+    p->backward=dir<0;
+    return rhythm_packs_request(p,0,p->page+dir,now) ? 1 : -1;
+}
 static int rhythm_packs_tick(struct rhythm_packs_controller *p,uint32_t session,uint32_t now){
     if(!p->open)return 0;
     if(session!=p->session)return rhythm_packs_close(p);
@@ -43,36 +55,44 @@ static int rhythm_packs_tick(struct rhythm_packs_controller *p,uint32_t session,
     if(p->pending&&(uint32_t)(now-p->started)>=5600u){
         if(!p->observed || p->pending==2 || p->active>=0 || !(p->flags&4))p->revision++;
         if(p->pending==2)p->refresh_flags=4;
-        p->pending=0;p->observed=1;p->active=-1;p->flags|=4;
+        p->pending=0;p->turn_queued=0;p->observed=1;p->active=-1;p->flags|=4;
     }
     if(!p->pending && p->refresh_queued){
         p->backward=0;
         if(rhythm_packs_request(p,1,0,now))p->refresh_queued=0;
+    }else if(!p->pending && !p->refresh_queued){
+        while(p->turn_queued && !p->pending){
+            int dir=p->turn_queued>0 ? 1 : -1;
+            int moved=rhythm_packs_step(p,dir,now);
+            if(moved<0)break;
+            if(!moved){p->turn_queued=0;break;}
+            p->turn_queued-=dir;
+        }
     }
     return p->revision!=before;
 }
 static int rhythm_packs_status(struct rhythm_packs_controller *p,uint32_t now){
-    if(!p->open||p->pending||p->refresh_queued)return 0;
+    if(!p->open||p->pending||p->refresh_queued||p->turn_queued)return 0;
     p->backward=0;return rhythm_packs_request(p,0,p->page,now);
 }
 static int rhythm_packs_refresh(struct rhythm_packs_controller *p,uint32_t now){
     if(!p->open||p->pending==2||p->refresh_queued)return 0;
     // Keep one intentional refresh while a background poll owns the wire.
-    p->refresh_queued=1;p->revision++;
+    p->turn_queued=0;p->refresh_queued=1;p->revision++;
     rhythm_packs_tick(p,p->session,now);
     return 1;
 }
 static int rhythm_packs_turn(struct rhythm_packs_controller *p,int delta,uint32_t now){
-    if(!p->open||p->pending||p->refresh_queued||!p->ready||!p->count||!delta)return 0;
-    if(delta>0 && p->cursor+1u<p->count){p->cursor++;p->revision++;return 1;}
-    if(delta<0 && p->cursor){p->cursor--;p->revision++;return 1;}
-    if(delta>0 && (p->page+1u)*4<p->total){
-        p->backward=0;return rhythm_packs_request(p,0,p->page+1u,now);
+    if(!p->open||p->pending==2||p->refresh_queued||!p->ready||!p->count||!delta)return 0;
+    int dir=delta>0 ? 1 : -1;
+    if(!p->turn_queued){
+        int moved=rhythm_packs_step(p,dir,now);
+        if(moved>=0)return moved;
     }
-    if(delta<0 && p->page){
-        p->backward=1;return rhythm_packs_request(p,0,p->page-1u,now);
-    }
-    return 0;
+    // There are only 32 physical pads. Opposite turns cancel queued detents.
+    int queued=p->turn_queued+dir;
+    if(queued>=-31&&queued<=31)p->turn_queued=queued;
+    return 1;
 }
 static int rhythm_packs_reply(struct rhythm_packs_controller *p,const uint8_t *d,unsigned n,uint32_t session){
     const uint8_t h[]={125,67,66,113,2,1}; // outer F0 and F7 stripped by app.
