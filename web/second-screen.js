@@ -17,7 +17,7 @@ const canvas = document.getElementById("screen");
 let g = canvas.getContext("2d");
 const $ = id => document.getElementById(id);
 let live = createState(), state = live, songView = false, follow = true;
-let loadStats = null, loadPort = null;
+let loadStats = null, midiLink = null, connecting = false;
 
 function paintLoadStats(connected = true) {
   const output = $("loadStats"), reset = $("loadReset");
@@ -538,10 +538,11 @@ await document.fonts.ready; redraw();
 
 $("file").addEventListener("change", async e => {
   const f = e.target.files[0]; if (!f) return;
-  state = createState();
-  if (follow) live = state;
-  const bytes = new Uint8Array(await f.arrayBuffer()), n = timed("decode", () => receive(state, bytes));
-  $("status").textContent = `${f.name}: ${n} messages`; redraw();
+  const recording = createState(), bytes = new Uint8Array(await f.arrayBuffer());
+  const n = timed("decode", () => receive(recording, bytes));
+  // Offline recordings are held pictures, not new buffers for incoming MIDI.
+  setFollow(false, recording);
+  $("status").textContent = `${f.name}: ${n} messages`;
 });
 $("loadReset").addEventListener("click", () => {
   if (!loadStats) return;
@@ -550,32 +551,63 @@ $("loadReset").addEventListener("click", () => {
   paintLoadStats();
 });
 $("song").addEventListener("click", () => { songView = !songView; $("song").setAttribute("aria-pressed", songView); redraw(); });
-$("follow").addEventListener("click", () => { follow = !follow; state = follow ? live : structuredClone(state); redraw(); $("follow").setAttribute("aria-pressed", follow); });
+function setFollow(value, held = null) {
+  follow = value;
+  state = follow ? live : held ?? structuredClone(state);
+  $("follow").setAttribute("aria-pressed", follow);
+  redraw();
+}
+$("follow").addEventListener("click", () => setFollow(!follow));
+
+function retireLink(link, reason) {
+  if (midiLink !== link) return;
+  midiLink = null; // retire queued callbacks even if reconnect reuses the same port objects
+  if (link.timer !== null) clearInterval(link.timer);
+  link.input.onmidimessage = link.input.onstatechange = link.output.onstatechange = null;
+  live = createState();
+  loadStats = null; paintLoadStats(false);
+  if (follow) { state = live; redraw(); }
+  $("status").textContent = reason;
+  $("connect").hidden = false;
+}
 
 $("connect").addEventListener("click", async () => {
+  if (midiLink || connecting) return;
+  connecting = true;
   try {
     const access = await navigator.requestMIDIAccess({sysex: true});
-    const named = ports => [...ports.values()].find(p => /FM-1|CircuitBuddy/i.test(p.name));
+    const named = ports => [...ports.values()].find(p => p.state !== "disconnected" && /FM-1|CircuitBuddy/i.test(p.name));
     const input = named(access.inputs), output = named(access.outputs);
     if (!input || !output) { $("status").textContent = "No FM-1 MIDI port found"; return; }
-    live = createState(); if (follow) state = live;
-    loadPort = input;
+    const link = midiLink = {input, output, timer: null};
+    live = createState(); if (follow) { state = live; redraw(); }
     loadStats = null; paintLoadStats();
-    input.onstatechange = () => {
-      if (input !== loadPort || input.state !== "disconnected") return;
-      loadStats = null; paintLoadStats(false);
+    const present = () => {
+      if (midiLink !== link) return false;
+      if (input.state !== "disconnected" && output.state !== "disconnected") return true;
+      retireLink(link, "FM-1 MIDI disconnected. Connect again to resume.");
+      return false;
     };
+    input.onstatechange = output.onstatechange = present;
     input.onmidimessage = e => {
+      if (!present()) return;
       if (hooks.timing) hooks.onTime("receipt", performance.now() - e.timeStamp);
-      if (input !== loadPort) return;
       const updated = timed("decode", () => receive(live, e.data));
       if (updated && isCompleteStatus(e.data)) sampleLoad(live.cpu_pct, live.xruns);
       if (updated && follow) redraw();
     };
-    // Also the keep-alive: the FM-1 drops a viewer after 4.5 s.
-    const ask = () => { if (input === loadPort && output.state !== "disconnected") output.send(LOGICAL_REQUEST); };
-    ask(); setInterval(ask, 2000);
+    // Also the keepalive: the FM-1 drops a viewer after 4.5 s.
+    const ask = () => {
+      if (!present()) return;
+      try { output.send(LOGICAL_REQUEST); }
+      catch (err) { retireLink(link, "MIDI: " + err.message); }
+    };
     $("status").textContent = `Connected to ${output.name}`;
     $("connect").hidden = true;
-  } catch (err) { $("status").textContent = "MIDI: " + err.message; }
+    ask();
+    if (midiLink === link) link.timer = setInterval(ask, 2000);
+  } catch (err) {
+    if (midiLink) retireLink(midiLink, "MIDI: " + err.message);
+    else $("status").textContent = "MIDI: " + err.message;
+  } finally { connecting = false; }
 });
