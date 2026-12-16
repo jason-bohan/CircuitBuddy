@@ -1,0 +1,27 @@
+:root { color-scheme: dark; font-family: system-ui, sans-serif; color:#f0f6f8; background:#11171e; }
+* { box-sizing:border-box; }
+[hidden] { display:none !important; }
+main { max-width:1024px; margin:0 auto; padding:clamp(18px,5vw,60px) 20px; }
+header,.label,.summary { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+.tag, footer { color:#a8c4cc; font-size:.78rem; letter-spacing:.12em; }
+h1 { font-size:clamp(2.3rem,6vw,4.4rem); margin:.16em 0; letter-spacing:-.06em; line-height:1; }
+h2 { font-size:1.2rem; margin:0; }
+p { color:#c0cdd2; line-height:1.5; margin:.65em 0; }
+button { border:0; border-radius:8px; background:#b5ead7; color:#10291f; padding:12px 20px; font:inherit; font-weight:700; cursor:pointer; }
+button:disabled { opacity:.55; cursor:wait; }
+.summary,article { border:1px solid #39464e; background:#1c252d; border-radius:12px; padding:16px; }
+.summary { margin:22px 0 12px; justify-content:flex-start; }
+.summary code { margin-left:auto; }
+strong[data-state] { padding:.32em .55em; border-radius:5px; background:#35424d; color:#f3f7fa; font-size:.84rem; }
+strong[data-state=Passed] { background:#1c3b32; color:#b5ead7; }
+strong[data-state=Blocked] { background:#483823; color:#ffdcaa; }
+strong[data-state=Failed],strong[data-state=Unavailable] { background:#4e2d36; color:#ffd9df; }
+strong[data-state=Running] { background:#233d56; color:#c5e7ff; }
+.panels { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; }
+figure { margin:14px 0; }
+img { display:block; width:min(100%,240px); height:auto; image-rendering:pixelated; border-radius:4px; }
+figcaption,code { overflow-wrap:anywhere; color:#a8c4cc; font-size:.73rem; }
+nav { margin:18px 0; display:flex; flex-wrap:wrap; gap:16px; }
+a { color:#b5ead7; }
+footer { margin-top:25px; letter-spacing:.035em; }
+@media (max-width:760px) { .panels { grid-template-columns:1fr; } }

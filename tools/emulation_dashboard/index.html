@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CircuitBuddy Firmware Bench</title>
+<link rel="stylesheet" href="/dashboard.css">
+<script defer src="/dashboard.js"></script>
+<main>
+  <header>
+    <div><div class="tag">CIRCUITBUDDY / LOCAL TOOLS</div><h1>Firmware bench</h1><p>Run real firmware in emulation. No hardware is accessed.</p></div>
+    <button id="run">Run tests</button>
+  </header>
+  <section class="summary" aria-live="polite">
+    <strong id="state" data-state="Idle">Idle</strong>
+    <span id="reason">Run the preflight to see evidence from both devices.</span>
+    <code id="run-id"></code>
+  </section>
+  <div class="panels">
+    <article>
+      <div class="label"><h2>FM-1</h2><strong id="fm1-state" data-state="Idle">Idle</strong></div>
+      <p id="fm1-detail">LCD capture and USB MIDI readback</p>
+      <figure id="lcd" hidden><img id="capture" width="240" height="240" alt="Actual FM-1 emulator LCD capture"><figcaption>Captured LCD · Mixer</figcaption></figure>
+      <code id="fm1-hash"></code>
+    </article>
+    <article>
+      <div class="label"><h2>Circuit Rhythm</h2><strong id="rhythm-state" data-state="Idle">Idle</strong></div>
+      <p id="rhythm-detail">Application startup and MIDI readiness</p>
+      <code id="rhythm-hash"></code>
+    </article>
+    <article>
+      <div class="label"><h2>Paired Packs</h2><strong id="pair-state" data-state="Idle">Idle</strong></div>
+      <p id="pair-detail">Checks the bridge only once both firmwares are ready.</p>
+    </article>
+  </div>
+  <nav aria-label="Current run evidence" id="evidence" hidden></nav>
+  <footer>Emulator results and physical bench results are separate.</footer>
+</main>
+</html>

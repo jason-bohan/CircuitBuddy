@@ -1,0 +1,175 @@
+#!/usr/bin/env python3
+"""Loopback-only dashboard for the native-binary emulation preflight."""
+import argparse
+import json
+from pathlib import Path
+import re
+import secrets
+import struct
+import subprocess
+import sys
+import tempfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Lock, Thread
+from zlib import compress, crc32
+
+ASSETS = Path(__file__).resolve().parent
+FM1_CHECKS = ("mixer_frame_matches_reference", "usb_name_seen", "mixer_status_seen", "mixer_trim_seen")
+READBACK = {"fm1.log": "fm1/boot.log", "rhythm.log": "rhythm/boot.log",
+            "runner.log": "runner.log", "result.json": "result.json"}
+
+
+def lcd_png(path):
+    # Convert the runner's fixed-size binary PPM capture without dependencies.
+    data = path.read_bytes()
+    match = re.match(rb"P6\s+240\s+240\s+255\r?\n", data)
+    if not match or len(data) - match.end() != 240 * 240 * 3:
+        raise ValueError("Invalid 240 × 240 LCD capture")
+    pix = data[match.end():]
+    rows = b"".join(b"\0" + pix[i:i + 720] for i in range(0, len(pix), 720))
+    def chunk(kind, payload):
+        return struct.pack(">I", len(payload)) + kind + payload + struct.pack(">I", crc32(kind + payload))
+    hdr = struct.pack(">2I5B", 240, 240, 8, 2, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", hdr) + chunk(b"IDAT", compress(rows)) + chunk(b"IEND", b"")
+
+
+class Runs:
+    def __init__(self, args):
+        self.root = args.runs
+        self.command = [sys.executable, str(ASSETS / "preflight.py")]
+        for key in ("fm1_live", "fwsc", "renode", "rhythm"):
+            self.command += ["--" + key.replace("_", "-"), str(getattr(args, key))]
+        self.lock = Lock()
+        self.state = {"status": "Idle"}
+
+    def start(self):
+        with self.lock:
+            if self.state["status"] == "Running":
+                return False
+            run_id = secrets.token_hex(8)
+            self.state = {"status": "Running", "id": run_id}
+            Thread(target=self.worker, args=(run_id,), daemon=True).start()
+            return True
+
+    def snapshot(self):
+        with self.lock:
+            return dict(self.state)
+
+    def worker(self, run_id):
+        target = self.root / run_id
+        result = {"id": run_id, "status": "Failed", "reason": "The preflight did not finish."}
+        try:
+            with tempfile.TemporaryFile() as output:
+                finished = subprocess.run([*self.command, "--out", str(target)], stdout=output,
+                                          stderr=subprocess.STDOUT, timeout=90)
+                output.seek(0)
+                target.mkdir(exist_ok=True)
+                (target / "runner.log").write_bytes(output.read(65536))
+            report = json.loads((target / "result.json").read_text())
+            f, r = (report["checks"][name] for name in ("fm1", "rhythm"))
+            fm1_passed = all(f.get(key) is True for key in FM1_CHECKS)
+            rhythm_executed = r.get("executed_application") is True
+            if fm1_passed:
+                (target / "lcd.png").write_bytes(lcd_png(target / "fm1/work/lcd.ppm"))
+            blocked = (finished.returncode == 2 and report.get("status") == "BLOCKED_RHYTHM_READY"
+                       and fm1_passed and rhythm_executed)
+            result.update(
+                status="Blocked" if blocked else "Failed",
+                reason="No verified MIDI reply from the emulated Rhythm." if blocked else
+                       "One or more startup checks failed. See the logs.",
+                fm1={"status": "Passed" if fm1_passed else "Failed",
+                     "detail": str(f.get("error") or ("LCD and both USB replies verified." if fm1_passed else
+                                                     "LCD or USB readback did not match.")),
+                     "capture": fm1_passed, "build": "82304C25", "hash": f.get("firmware_sha256")},
+                rhythm={"status": "Blocked" if rhythm_executed else "Failed",
+                        "detail": str(r.get("error") or ("Application executed. MIDI readiness not verified."
+                                                       if rhythm_executed else "Application execution not verified.")),
+                        "build": "7474", "hash": r.get("firmware_sha256")},
+                files=[name for name, path in READBACK.items() if (target / path).is_file()],
+            )
+        except subprocess.TimeoutExpired:
+            result["reason"] = "The preflight timed out."
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            result["reason"] = "The runner did not produce valid current-run evidence. Check emulator paths and logs."
+            result["files"] = [name for name, path in READBACK.items() if (target / path).is_file()]
+        with self.lock:
+            self.state = result
+
+
+class Handler(BaseHTTPRequestHandler):
+    def send(self, status, media, data):
+        self.send_response(status)
+        self.send_header("Content-Type", media)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; form-action 'none'")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def json(self, status, payload):
+        self.send(status, "application/json", json.dumps(payload).encode())
+
+    def local_host(self):
+        return self.headers.get_all("Host") == [f"127.0.0.1:{self.server.server_port}"]
+
+    def do_POST(self):
+        origin = f"http://127.0.0.1:{self.server.server_port}"
+        if (not self.local_host() or self.headers.get_all("Origin") != [origin]
+                or self.headers.get("Content-Length", "0") != "0"
+                or self.headers.get("Transfer-Encoding") is not None):
+            self.json(403, {"error": "Open the dashboard at its local URL."})
+        elif self.path != "/api/run":
+            self.json(404, {"error": "Unknown route."})
+        elif not self.server.runs.start():
+            self.json(409, {"error": "A run is already in progress."})
+        else:
+            self.json(202, self.server.runs.snapshot())
+
+    def do_GET(self):
+        if not self.local_host():
+            self.json(403, {"error": "Open the dashboard at its local URL."})
+            return
+        if self.path == "/api/run":
+            self.json(200, self.server.runs.snapshot())
+            return
+        static = {"/": ("index.html", "text/html"), "/dashboard.js": ("dashboard.js", "text/javascript"),
+                  "/dashboard.css": ("dashboard.css", "text/css")}
+        if self.path in static:
+            name, media = static[self.path]
+            self.send(200, media + "; charset=utf-8", (ASSETS / name).read_bytes())
+            return
+        parts = self.path.split("/")
+        current = self.server.runs.snapshot()
+        if (len(parts) == 4 and parts[1] == "runs" and parts[2] == current.get("id")
+                and current["status"] in ("Blocked", "Failed")):
+            name = parts[3]
+            folder = self.server.runs.root / parts[2]
+            if name == "lcd.png" and current.get("fm1", {}).get("capture"):
+                self.send(200, "image/png", (folder / name).read_bytes())
+                return
+            if name in current.get("files", []) and name in READBACK:
+                with (folder / READBACK[name]).open("rb") as fh:
+                    self.send(200, "text/plain; charset=utf-8", fh.read(65536))
+                return
+        self.json(404, {"error": "No current-run artifact at this address."})
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for key in ("fm1-live", "fwsc", "renode", "rhythm", "runs"):
+        parser.add_argument("--" + key, required=True, type=lambda p: Path(p).resolve())
+    parser.add_argument("--port", type=int, default=8765)
+    args = parser.parse_args()
+    args.runs.mkdir(parents=True, exist_ok=True)
+    with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
+        server.runs = Runs(args)
+        print(f"Open http://127.0.0.1:{server.server_port}/", flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+
+
+if __name__ == "__main__":
+    main()
