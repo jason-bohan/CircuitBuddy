@@ -550,6 +550,8 @@ class PressureBloomTest(unittest.TestCase):
                 page = browser.new_page()
                 page.route("**/audio.js", observe_drums)
                 page.add_init_script(OBSERVE_PAD)
+                pending = []
+                page.route("**/Pressure-Bloom-C4.wav", lambda route: pending.append(route))
                 page.goto(url + "/?pattern=buddy-backbeat&card=sim&keys=pressure-bloom")
                 keys = page.frame_locator("#fm")
                 chord = [keys.get_by_role("button", name=f"White key {n}", exact=True) for n in (5, 7, 9)]
@@ -559,8 +561,6 @@ class PressureBloomTest(unittest.TestCase):
                 transport.click()
                 page.wait_for_function("window.hits?.length")
                 # Release during the first fetch. Completing the download must not sound a ghost note.
-                pending = []
-                page.route("**/Pressure-Bloom-C4.wav", lambda route: pending.append(route))
                 chord[0].dispatch_event("keydown", {"key": "Enter"})
                 for _ in range(100):
                     if pending:

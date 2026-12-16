@@ -50,11 +50,12 @@ export function sustainBloom(source, offset=0) {
 }
 
 // Shares the lab's audio clock and master bus with the backing pattern.
-export function bloomPlayer(takes=bloomTakes) {
+export function bloomPlayer(takes=bloomTakes,bank={data:[],pending:new Map()}) {
   if(!Array.isArray(takes)||!takes.length)throw Error("This instrument has no sample takes");
   let regions=defaultRegions(takes),selected=0,lastPlayed=0,lastMidi=null,selectedMidi=null,locked=false;
   let patch=[...defaultPatch],bus,bpm=100;
-  const held=new Map(),data=[],pending=new Map(),rounds=new Map();
+  const held=new Map(),{data,pending}=bank,rounds=new Map();
+  let outlet=null;
   const slideTakes=new Set(),heardStart=new Map(),sources=new Map(),sequenceRounds=new Map();
   // A velocity is the top of its layer. Choose the next available layer up,
   // or the loudest available take when the instrument has only a soft layer.
@@ -123,7 +124,7 @@ export function bloomPlayer(takes=bloomTakes) {
     pending.set(i,request);
     try{return await request;}finally{pending.delete(i);}
   }
-  async function load(context,notes=[],index){
+  function neededTakes(notes,index){
     let indices;
     if(takes===bloomTakes)indices=takes.map((_,i)=>i);
     else if(index!==undefined){
@@ -137,8 +138,19 @@ export function bloomPlayer(takes=bloomTakes) {
       }
       indices=[...matching];
     }else indices=[selected];
-    const buffers=await Promise.all(indices.map(i=>loadTake(context,i)));
+    return indices;
+  }
+  async function load(context,notes=[],index){
+    const buffers=await Promise.all(neededTakes(notes,index).map(i=>loadTake(context,i)));
     return buffers[0]??null;
+  }
+  async function preload(context,notes,current){
+    const indices=neededTakes(notes);
+    for(const i of indices){
+      if(!current())return false;
+      await loadTake(context,i);
+    }
+    return indices.length>0;
   }
   function audibleRegion(index){
     const r=regions[index],start=heardStart.get(index);
@@ -180,7 +192,8 @@ export function bloomPlayer(takes=bloomTakes) {
     if(!sample)return false;
     release(id,at);
     if(!bus){
-      bus=new PadEffects(context,output);bus.apply(patchAt(context.currentTime),bpm);
+      outlet=context.createGain();outlet.connect(output);
+      bus=new PadEffects(context,outlet);bus.apply(patchAt(context.currentTime),bpm);
       for(const point of motion.get(7)??[])if(point.at>context.currentTime)bus.setBloom(point.value,point.at);
     }
     const fx=bus,source=context.createBufferSource(),gain=context.createGain(),filter=context.createBiquadFilter();
@@ -245,7 +258,7 @@ export function bloomPlayer(takes=bloomTakes) {
     const live=playing.at(-1)?.[1];
     selected=live?.index??lastPlayed;selectedMidi=live?.pitch??lastMidi;
   }
-  return {load,attack,release,scheduleMacro,setRegions,setMarker,toggleLoop,follow,playSlides,
+  return {load,preload,attack,release,scheduleMacro,setRegions,setMarker,toggleLoop,follow,playSlides,
     get hasSlides(){return slideTakes.size>0;},
     slideLane(index){return regions[index].slides;},
     slideBase(index){return regions[index].loopStart;},
@@ -280,6 +293,12 @@ export function bloomPlayer(takes=bloomTakes) {
     select(index){if(Number.isInteger(index)&&index>=0&&index<takes.length){selected=index;selectedMidi=null;}},
     get regions(){return structuredClone(regions);},
     get editor(){return {...takes[selected],...audibleRegion(selected),index:selected,midi:selectedMidi,locked,peaks:data[selected]?.peaks};},
-    clear(){for(const id of held.keys())release(id);rounds.clear();motion.clear();heardStart.clear();bus?.dispose();bus=null;patch[11]=50;patch[16]=0;}
+    retire(){
+      if(!outlet){this.clear();return;}
+      const at=outlet.context.currentTime;
+      outlet.gain.setValueAtTime(1,at);outlet.gain.linearRampToValueAtTime(0,at+.012);
+      setTimeout(()=>this.clear(),30);
+    },
+    clear(){for(const id of held.keys())release(id);rounds.clear();motion.clear();heardStart.clear();bus?.dispose();bus=null;outlet?.disconnect();outlet=null;patch[11]=50;patch[16]=0;}
   };
 }
