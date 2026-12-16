@@ -18,6 +18,7 @@ import {applyOrganNotes,chorusSweep,keyboardDisplay,updateDrawbarDisplay} from "
 import {LabRings} from "./lab-rings.js";
 import {OrganLoop} from "./organ-loop.js";
 import {organRollEditor} from "./organ-roll.js";
+import {buddyPlayRoll} from "./buddy-play-roll.js";
 import {setupHardwareMidi} from "./hardware-midi.js";
 import {AudioRig} from "./audio.js";
 import {drawDisplay,sectionColors} from "./display.js";
@@ -192,6 +193,7 @@ function updateScan(value){scan=clamp(value,0,127);rig.setScan(scan);dirty();ren
 let chordNotes=[53,57,60],nextTick=0,stepTime=.15;
 let organLoop=new OrganLoop(),organArmed=false,recordBase=0,heardSpeed=null;
 let padLoop=new OrganLoop(),padArmed=false,padBuffer=null;
+const padRoll=buddyPlayRoll($("buddyPlayRoll"),edited=>{if(edited)dirty();render();});
 const livePad=new Map();
 const sequencedPad=new Map(),phraseVoices=new Map();
 const padSelected=()=>keySound.value===pressureBloom.slot;
@@ -786,7 +788,7 @@ function sendState(force=false){
   }
   const menuIndex=choices[editPage]??0;
   const editingPad=padSelected()&&editPage==="padLoop";
-  const showPad=padSelected()&&(["step","engines","padMotion"].includes(editPage)||editingPad);
+  const showPad=padSelected()&&(["step","engines","padMotion","padRoll"].includes(editPage)||editingPad);
   const padNotes=showPad?[...new Set([...livePad.values()].map(n=>n.note).concat([...sequencedPad.values()]))].sort((a,b)=>a-b):[];
   const padView=showPad?{notes:padNotes,step:cursor<0?-1:cursor%16,
     status:padArmed?(clock===null?"ARMED":"REC"):livePad.size?"LIVE":clock!==null?"PLAY":"READY"}:null;
@@ -802,11 +804,14 @@ function sendState(force=false){
   }
   if(region)padView.editor=region;
   if(padView){padView.patch=panelPatch();padView.focus=padFocus;padView.program=program.name;padView.presetNotice=presetNotice;padView.factory=program!==stockProgram;padView.macros=program.macros;}
-  $("buddyPlayPanel").hidden=!padSelected();
-  if(padSelected())paintBuddyPanel(panelPatch(),padFocus,padNotes,Number($("master").value),program);
+  const showRoll=padSelected()&&editPage==="padRoll";
+  $("buddyPlayRoll").hidden=!showRoll;
+  if(showRoll)padView.roll=padRoll.show(padLoop,program.name,padHead,padArmed);
+  $("buddyPlayPanel").hidden=!padSelected()||showRoll;
+  if(!$("buddyPlayPanel").hidden)paintBuddyPanel(panelPatch(),padFocus,padNotes,Number($("master").value),program);
   const screenKey=padView?sKey+"/pad/"+program.id+"/"+padFocus+"/"+padView.patch+"/"+padView.notes+"/"+(editingPad?[region.index,region.midi,region.locked,region.loop,region.loopStart,region.loopEnd,!!region.peaks]:padView.step)+"/"+padView.status+(padView.motion?JSON.stringify(padView.motion):""):
     ringsVisible?sKey+"/rings/"+ringsVersion+"/"+ringsCursor:rollVisible?sKey+"/roll/"+rollRenderId+"/"+organCursor:sKey;
-  const displayKey=padView?screenKey+"/"+presetNotice:screenKey;
+  const displayKey=padView?screenKey+"/"+presetNotice+(showRoll?JSON.stringify(padView.roll):""):screenKey;
   if(!force&&lastScreen===displayKey)return;lastScreen=displayKey;
   const state={app:"CircuitBuddy",type:"state",track:buddyPlayRack&&keySound.value==="drums"?1:track+1,step:selected%stride+1,velocity:s.velocity,repeats:s.repeats,midi,playing:clock!==null,page:editPage,start,end,peaks,name:names[tracks[track].sound]};
   state.menuIndex=menuIndex;state.arpName=arpModes[arpMode];state.slots=m.slice();
@@ -1676,6 +1681,7 @@ async function loadProject(initial=false){if(cardBusy)return;cancelStepModifiers
  });
  if(!initial)stop();
  padLoop=restoredPad;padMotion=restoredMotion;heardMacros={};motionSelection=motionPoint(padMotion,"resonance");
+ padRoll.reset();
  if(initial && padSelected() && query.get("view")==="motion")editPage="padMotion";
  programRequest++;presetNotice="";programEdits.clear();
  installProgram(restoredProgram,presetCache.player(restoredProgram),null);
@@ -1720,6 +1726,11 @@ window.addEventListener("message",async e=>{
  const m=e.data,peer=e.source===pop?"pop":"dock",voice=peer+"-"+m.k;
  if(m.type==="ready"){sendState(true);return;}
  if(m.type==="engineTurn"&&Number.isSafeInteger(m.d)){turnEngine(m.d);return;}
+ if(editPage==="padRoll"&&padSelected()&&m.type==="delta"&&Number.isSafeInteger(m.d)){
+   if(m.field==="velocity")padRoll.turn(m.d);
+   if(m.field==="repeats")padRoll.move(m.d);
+   return;
+ }
  if(padSelected()&&editPage==="padLoop"&&m.type==="padMarker"&&m.index===bloom.editor.index&&
     m.program===program.name&&Number.isFinite(m.position)&&["loopStart","loopEnd"].includes(m.which)){
    adjustPadMarker(m.which,Math.round(clamp(m.position,0,1)*bloom.editor.frames));return;
@@ -1851,7 +1862,7 @@ setupHardwareMidi({
  },
 });
 if(cardMode && query.get("module")==="buddy-grid"){
- let lowerOctave=0;
+ let lowerOctave=0, moduleSlot=0;
  modulePanel=nativeGrid({pack:packName,project:songName,openPacks:kind=>packPicker.open(kind),
    saveProject:()=>{finishPad();return save();},reloadProject:()=>loadProject(),
    transport:togglePlay,unlock:()=>rig.enable().catch(error=>msg(error.message)),
@@ -1859,10 +1870,15 @@ if(cardMode && query.get("module")==="buddy-grid"){
      let label="";
      for(const word of messages){
        const status=word&255,control=(word>>>8)&127,value=(word>>>16)&127;
+       if(status===0xad && moduleSlot===7 && padSelected()){
+         if(control===104 && editPage!=="padRoll")openPage("padRoll");
+         if(control===103 && value===0 && editPage==="padRoll")openPage("step");
+       }
        if(status===0xaf && control===109 && value===1 && padSelected())toggleRecord();
        if(status===0xaf && control===119 && value>=1 && value<=15){
          if(value<=8)selectTrack(value-1);
          const slot=value<=8?0:value-8;
+         moduleSlot=slot;
          const name=rehearsalSlots[slot];
          if(name)selectKeyboardEngine(name);
          label="Slot "+(slot+1)+" · "+(name==="Buddy Play"?program.name:name==="Drums"?"Drum Kit":name??"Empty");
