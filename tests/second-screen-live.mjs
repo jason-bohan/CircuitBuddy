@@ -13,7 +13,8 @@ globalThis.document={fonts:{ready:Promise.resolve()},getElementById(id){
 globalThis.requestAnimationFrame=callback=>callback();
 globalThis.devicePixelRatio=1;globalThis.addEventListener=()=>{};
 const timers=new Map();
-let timerID=0, sent=0, failSend=false;
+let timerID=0, sent=0, failSend=false, clock=0;
+Object.defineProperty(globalThis,"performance",{value:{now:()=>clock},configurable:true});
 globalThis.setInterval=callback=>{timers.set(++timerID,callback);return timerID;};
 globalThis.clearInterval=id=>timers.delete(id);
 const input={name:"FM-1",state:"connected"},output={name:"FM-1",state:"connected",send(){
@@ -104,4 +105,43 @@ assert.equal(timers.size,1);
 failSend=true;
 timers.values().next().value();
 assert.equal(connect.hidden,false,"a failed keepalive makes Connect available");
+assert.equal(timers.size,0);
+
+// Ports can stay connected while the actual instrument display stream stops.
+failSend=false;
+const advanceTo=ms=>{clock=ms;for(const pulse of timers.values())pulse();};
+await connect.click();
+assert.match(status.textContent,/waiting/i,"an open port is not a live display");
+send(17,8,1,1,1,0);send(21,88,1,0,0,0);
+assert.equal(stats.textContent,"Waiting for FM-1 load","unconfirmed packets cannot look live");
+advanceTo(7999);
+assert.equal(connect.hidden,true);
+advanceTo(8000);
+assert.equal(connect.hidden,false,"no display handshake should offer reconnect");
+assert.match(status.textContent,/No compatible/i);
+
+await connect.click();
+send(16,2,0);
+assert.equal(connect.hidden,false,"unknown display version should offer reconnect");
+assert.match(status.textContent,/unsupported/i);
+
+await connect.click();
+send(16,1,0);send(17,127,1,1,1,0);send(21,88,1,0,0,0);
+assert.match(status.textContent,/waiting/i,"an unknown page cannot finish the handshake");
+assert.equal(stats.textContent,"Waiting for FM-1 load");
+send(17,17,1,1,2,0);send(21,34,5,0,0,0);
+assert.match(status.textContent,/Connected/);
+assert.match(stats.textContent,/34%/);
+advanceTo(14000);
+send(21,55,6,0,0,0); // actual display data renews a live feed
+advanceTo(20000);
+send(16,1,0);
+assert.match(stats.textContent,/55%.*Dropouts \+1/,"a USB keepalive HELLO preserves live load history");
+input.onmidimessage({data:[248]});
+send(17,127,1,1,3,0);
+assert.equal(connect.hidden,true);
+advanceTo(21000);
+assert.equal(connect.hidden,false,"music and unknown pages never renew a stale scene");
+assert.match(status.textContent,/feed lost/i);
+assert.equal(stats.hidden,true);
 assert.equal(timers.size,0);
