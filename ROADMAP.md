@@ -27,6 +27,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 | Item | Status |
 | --- | --- |
 | [Two-device emulation roadmap](docs/EMULATION_ROADMAP.md) | Codex maintains the tracker. Emulator milestones, owners, reproductions and hardware comparisons are recorded separately. |
+| Edit Buddy Play loop slides on the FM-1 | 🚧 Codex (2026-12-16 13:25), codex/rhythm-flash-model. web/buddy-play-motion.js, web/lab.js, web/pressure-bloom.js, docs/BUDDY_PLAY.md and focused tests. |
 | Record Buddy Play loop position | ✅ Codex (2026-12-16). In Edit, Rhythm Record captures knob 4 on the pad phrase grid. Two post-reload laps verified the actual loop bounds on three sounding voices, including an untouched upper-zone take. [Controls](docs/BUDDY_PLAY.md) and [rehearsal](tests/test_bloom_loop_slide.py). |
 | Mute one drum hit and retain its edits | ✅ Codex (2026-12-16). Hold a drum step and choose Mute hit. Dim purple marks the muted hit. The Fill and Verse regression checks adjacent hits and restores both snare attacks after reopening. [OXI pad conventions](docs/PAD_STYLE.md) |
 | Move a Buddy Play sustain loop as one window | ✅ Codex (2026-12-16). In Edit, FM-1 K3 or Rhythm knob 4 moves both markers. The held-note test covers both edges and cold recall for the selected take. [Buddy Play controls](docs/BUDDY_PLAY.md) · [Workshop sampler](https://hundekraft.github.io/op1-workshop/manual.html#sampedit) |
