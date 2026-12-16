@@ -109,6 +109,27 @@ int main(void){
     old=packets;
     assert(rhythm_packs_tick(&p,9,15002) && !p.open && !p.refresh_queued && !p.refresh_flags);
     assert(rhythm_packs_open(&p,9,15003) && packets==old+1 && tx[5]==0);
+    // A queued turn is not a refresh, and a new session cannot inherit it.
+    n=reply(d,0,1,3);assert(rhythm_packs_reply(&p,d,n,9));
+    p.cursor=3;
+    assert(rhythm_packs_status(&p,15004));
+    old=packets;
+    for(int i=0;i<100;i++)assert(rhythm_packs_turn(&p,1,15005));
+    assert(p.turn_queued==31 && packets==old);
+    assert(rhythm_packs_tick(&p,9,20604) && !p.pending && !p.turn_queued && packets==old);
+
+    assert(rhythm_packs_status(&p,20605));
+    assert(rhythm_packs_turn(&p,1,20606) && p.turn_queued==1);
+    assert(rhythm_packs_refresh(&p,20607) && !p.turn_queued);
+    n=reply(d,0,1,3);assert(rhythm_packs_reply(&p,d,n,9));
+    rhythm_packs_tick(&p,9,20608);
+    assert(p.pending==2 && tx[5]==1);
+    assert(!rhythm_packs_turn(&p,1,20609));
+    n=reply(d,0,1,3);assert(rhythm_packs_reply(&p,d,n,9));
+    assert(rhythm_packs_status(&p,20610));
+    assert(rhythm_packs_turn(&p,1,20611) && p.turn_queued==1);
+    assert(rhythm_packs_tick(&p,10,20612) && !p.open && !p.turn_queued);
+    assert(rhythm_packs_open(&p,10,20613) && tx[5]==0 && tx[11]==0);
     assert(!cv_cuts);
     return 0;
 }
