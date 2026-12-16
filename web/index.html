@@ -203,6 +203,11 @@ nav.gearline button[aria-pressed=true],#menuRows button.active{background:var(--
 <label>Wow <input data-tape="wow" type="range" min="0" max="100"></label>
 <label>Flutter <input data-tape="flutter" type="range" min="0" max="100"></label>
 <label>Wet mix <input data-tape="mix" type="range" min="0" max="100"></label>
+</div><div id="unisonControls" hidden>
+<button id="unisonOn" type="button" aria-pressed="false">Enable Unison</button>
+<label for="unisonMix">Unison mix</label> <input id="unisonMix" type="range" min="0" max="100" value="45">
+<output id="unisonMixValue" for="unisonMix">45%</output>
+<p id="unisonUnavailable" hidden>Select WTS to use Unison.</p>
 </div><label id="scanControl" hidden>Scan <input id="scan" type="range" min="0" max="127"></label></section>
 <div class="screen" id="stepInspector"><small id="track"></small><label id="drumChoice" hidden>Track sample <select id="drumSound"></select></label><strong id="step"></strong>
 <div><label>Velocity <output id="vel"></output><input id="velocity" type="range" min="1" max="127"></label>

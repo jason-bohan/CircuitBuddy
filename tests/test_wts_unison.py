@@ -71,3 +71,43 @@ class UnisonBrowser(unittest.TestCase):
                 self.assertLess(result["backing"], 1e-6, result)
                 self.assertGreater(result["backingAudio"], .005, result)
                 self.assertGreater(result["stereo"], .008, result)
+
+    def test_menu_controls_the_running_wts_insert(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw, \
+                pw.chromium.launch(executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None) as browser:
+            page = browser.new_page()
+
+            def observe_rig(route):
+                response = route.fetch()
+                route.fulfill(response=response, body=response.text() + """
+const setUnisonForTest = AudioRig.prototype.setWtsUnison;
+AudioRig.prototype.setWtsUnison = function(patch) {
+  setUnisonForTest.call(this,patch);
+  window.unisonRig = this;
+};
+""")
+
+            page.route("**/audio.js", observe_rig)
+            page.goto(url + "/?engine=wts")
+            page.get_by_role("button", name="FM-1 inserts", exact=True).click()
+            page.get_by_role("button", name="Unison", exact=True).click(timeout=3500)
+            expect(page.get_by_role("slider", name="Unison mix")).to_have_value("45")
+            page.get_by_role("button", name="Hold chord", exact=True).click()
+            page.get_by_role("button", name="Enable Unison", exact=True).click()
+            page.wait_for_function("unisonRig.wtsUnison.amount === .18 && unisonRig.voices.size > 0")
+            page.get_by_role("slider", name="Unison mix").press("End")
+            page.wait_for_function("unisonRig.wtsUnison.amount === .4")
+            expect(page.get_by_role("button", name="Release chord", exact=True)).to_be_visible()
+            page.get_by_role("button", name="Bypass Unison", exact=True).click()
+            page.wait_for_function("unisonRig.wtsUnison.amount === 0")
+            page.get_by_role("button", name="Release chord", exact=True).click()
+            page.get_by_role("button", name="Engines", exact=True).click()
+            page.get_by_role("button", name="Organ", exact=True).click()
+            page.get_by_role("button", name="FM-1 inserts", exact=True).click()
+            expect(page.get_by_role("button", name="Enable Unison", exact=True)).to_be_disabled()
+            expect(page.get_by_role("slider", name="Unison mix")).to_be_disabled()
+            expect(page.get_by_text("Select WTS to use Unison.", exact=True)).to_be_visible()
+            page.get_by_role("button", name="Rhythm Grid FX", exact=True).click()
+            expect(page.get_by_role("button", name="Unison", exact=True)).to_have_count(0)
