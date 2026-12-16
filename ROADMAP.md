@@ -26,6 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
+| Rhythm Formant: wait for a stable published engine | 🚧 Pacdot (2026-12-16), task/pacdot-formant-published-state; web/formant-live.js and tests/formant-live.mjs only. Prevent audition and macros during a transient pack load; no shared bridge, firmware or control-matrix edits. |
 | Owner bench: Packs → Kit → Mixer in one session | ✅ Pacdot (2026-12-16). [Ten-minute no-save checklist](docs/BENCH_PACK_KIT_MIXER.md) checks the named pad map, fresh waveforms after a pack change, and trim persistence vs. a confirmed same-project reload + Follow. Physical results still pending. |
 | Extended Mixer: observed Rhythm delay/reverb sends (slices 7 and 13) | ✅ Pacdot (2026-12-16). [Extended Mixer](web/mixer.html) shows observed delay and reverb for eight physical Rhythm tracks, separate from Buddy slots. Read-only; reports 0 separately from unread, and clears on loss of project binding. [Rehearsal](tests/mixer-live.mjs); hardware remains bench. |
 | Move a saved Pressure Bloom motion point from the FM-1 emulator | 🚧 Codex (2026-12-15 16:34), codex/pad-motion-editor. web/{lab.js,fm1.js,buddy-play-display.js,buddy-play-motion.js,buddy-play-panel.js,buddy-play-voice.js,index.html}, web/pressure-bloom.js, tools/{song_simulator,play_presets}.py, tests/test_pressure_bloom.py, tests/test_pressure_bloom_voice.py, docs/BUDDY_PLAY.md. PRESETS encoder and 81 locally rendered and renamed factory presets. Three sweep lanes, live grid edit, save and replay. |
