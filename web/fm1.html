@@ -1,6 +1,7 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CircuitBuddy · FM-1</title>
-<style>*{box-sizing:border-box}body{margin:0;background:#25292c;color:#ddd;font:15px system-ui}#panel{display:block;width:100%;max-height:85vh;touch-action:manipulation}.ctl[role]{cursor:pointer;touch-action:none}.ctl[role]:focus-visible{outline:2px solid #8de2bf}.ctl[role]:hover{filter:brightness(1.2)}p{margin:10px 4%;color:#b4bbb9}body.embedded p{display:none}svg text{user-select:none}</style>
-<svg id="panel" viewBox="0 0 1000 640" aria-label="FM-1 controls"></svg>
+<style>*{box-sizing:border-box}body{margin:0;background:#25292c;color:#ddd;font:15px system-ui}#panel{display:block;width:100%;max-height:85vh;touch-action:manipulation}.ctl[role]{cursor:pointer;touch-action:none}.ctl[role]:focus-visible{outline:2px solid #8de2bf}.ctl[role]:hover{filter:brightness(1.2)}p{margin:10px 4%;color:#b4bbb9}body.embedded p:not(#typingHelp){display:none}svg text{user-select:none}</style>
+<svg id="panel" viewBox="0 0 1000 640" aria-label="FM-1 controls" aria-describedby="typingHelp" tabindex="0"></svg>
 <p><a id="midiSetup" style="color:#82d0ff" href="/?menu=engines#hardware-midi">MIDI setup in the main lab</a></p>
+<p id="typingHelp">Computer keyboard: focus the FM-1 panel and play A W S E D F T G Y H U J K (A is C4).</p>
 <p id="help">ARP opens the arpeggiator. SEQ opens the selected pattern or Organ piano roll. FX edits the selected track; Rhythm Grid FX has its own control. Tap GLO for Mixer, hold for FM-1 Settings. SEL opens Engines and EDIT opens the sample editor.</p>
 <script type="module" src="fm1.js"></script></html>

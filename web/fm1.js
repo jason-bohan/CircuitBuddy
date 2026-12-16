@@ -105,7 +105,36 @@ function target(g,name,press,release,isKey=false){
 }
 document.addEventListener("visibilitychange",()=>{if(document.hidden)for(const release of releaseLatched)release();});
 let octave=0;
-panel.keys.forEach(({g,name},k)=>target(g,name,()=>send("key",{k,note:53+k+12*octave,on:true}),()=>send("key",{k,on:false}),true));
+const noteSources=panel.keys.map(()=>new Set());
+function playKey(k,source,on){
+ const sources=noteSources[k],wasOn=sources.size>0;
+ if(on)sources.add(source);else sources.delete(source);
+ const nowOn=sources.size>0;
+ panel.keys[k].g.classList.toggle("lit",nowOn);
+ if(nowOn!==wasOn)send("key",nowOn?{k,note:53+k+12*octave,on:true}:{k,on:false});
+}
+panel.keys.forEach(({g,name},k)=>target(g,name,()=>playKey(k,"panel",true),()=>playKey(k,"panel",false),true));
+
+// Use the Buddy Play typing layout (A = C4) in either copy of the panel.
+const noteCodes=["KeyA","KeyW","KeyS","KeyE","KeyD","KeyF","KeyT","KeyG","KeyY","KeyH","KeyU","KeyJ","KeyK"];
+const heldTyping=new Set();
+function stopTyping(code){
+ if(heldTyping.delete(code))playKey(7+noteCodes.indexOf(code),"typing",false);
+}
+function releaseTyping(){for(const code of heldTyping)stopTyping(code);}
+window.addEventListener("keydown",e=>{
+ const index=noteCodes.indexOf(e.code);
+ if(index<0||!lab||lab.closed||e.isComposing||e.ctrlKey||e.altKey||e.metaKey||
+    e.target.isContentEditable||e.target.closest?.("input,textarea,select,dialog"))return;
+ e.preventDefault();
+ if(!e.repeat&&!heldTyping.has(e.code)){heldTyping.add(e.code);playKey(7+index,"typing",true);}
+});
+window.addEventListener("keyup",e=>{
+ if(heldTyping.has(e.code)){e.preventDefault();stopTyping(e.code);}
+});
+window.addEventListener("blur",releaseTyping);
+window.addEventListener("pagehide",releaseTyping);
+document.addEventListener("visibilitychange",()=>{if(document.hidden)releaseTyping();});
 for(const b of ["PLAY","REC","SAVE","OCT-","OCT+","EDIT","SEQ","SEL","FX","ARP","ENV","LFO","HOME"]){
  target(panel.buttonsByLabel[b].g,b,()=>{if(b.startsWith("OCT"))octave=Math.min(2,Math.max(-2,octave+(b==="OCT+"?1:-1)));else send("button",{b});});
 }
@@ -124,6 +153,13 @@ for(const [label,field] of [["KNOB1","velocity"],["KNOB2","repeats"],["KNOB3","i
  k.g.onpointerdown=e=>{y=e.clientY;k.g.setPointerCapture(e.pointerId);};k.g.onpointermove=e=>{if(y===null)return;const d=Math.trunc((y-e.clientY)/4);if(d){change(d);y=e.clientY;}};
  k.g.onpointerup=k.g.onpointercancel=k.g.onlostpointercapture=()=>{y=null;};k.g.onkeydown=e=>{if(["ArrowUp","ArrowDown"].includes(e.key)){e.preventDefault();change(e.key==="ArrowUp"?1:-1);}};
 }
-if(!lab){lcd.replaceChildren();displayMessage("Open lab");document.getElementById("help").innerHTML='<a style="color:white" href="/">Open the CircuitBuddy pattern lab</a> to connect this panel.';}
+if(!lab||lab.closed){
+ lcd.replaceChildren();displayMessage("Panel not connected");
+ document.getElementById("midiSetup").closest("p").hidden=true;
+ document.getElementById("typingHelp").hidden=true;
+ const help=document.getElementById("help"), link=document.createElement("a");
+ link.href="./";link.textContent="Open the CircuitBuddy pattern lab";link.style.color="white";
+ help.replaceChildren("To use these controls, ",link," and choose Pop out FM-1. Keep the lab tab open.");
+}
 send("ready");
 window.addEventListener("pagehide",()=>send("silence"));
