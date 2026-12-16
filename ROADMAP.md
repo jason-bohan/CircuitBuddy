@@ -26,6 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
+| FM-1 actual firmware emulation proof | 🚧 Pacdot (2026-12-16 15:30), task/pacdot-fm1-binary-emulation. New docs/FM1_BINARY_EMULATION.md only. Run a real flashable package in the AC791N emulator, record checks and limits, and identify the separate Rhythm full-system gate. No firmware, card, hardware or simulator changes. |
 | Polyphonic Blunt / native simulator | 🚧 Codex (2026-12-16 10:28), codex/blunt-poly. Rhythm blunt module + binary, firmware/buddy-play-direct.h, direct-rhythm.h and Blunt panel only, tests/test_native_blunt.py, docs/BUDDY_PLAY.md. Simulator chord rehearsal. |
 | Extended Mixer browser parity on feed loss | ✅ Pacdot (2026-12-16). [Playwright rehearsal](tests/test_song_simulator.py) uses the actual Mixer page and a second tab supplying simulated reports: Demo, live values, explicit loss, reconnect with a fresh zero, and silent timeout. No firmware, audio, or device change. |
 | Native Buddy Play / Blunt on the Backbeat card | ✅ Codex (2026-12-16). Compiled Rhythm module selects a native lane, FM-1 PRESETS finds Blunt by filename and keys play over direct USB. Five native regressions, full personal WAV and device candidate staged. Physical install, enumeration and sound are bench. [Controls](docs/BUDDY_PLAY.md#blunt-on-buddy-backbeat-with-the-two-instruments). |
