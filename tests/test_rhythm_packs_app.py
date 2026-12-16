@@ -10,14 +10,14 @@ def request(op, token, page=0):
     return "expect_sysex " + bytes([240,125,67,66,113,op,1,token,0,0,0,page,247]).hex(" ")
 
 
-def reply(token, active, entries=None, page=0):
+def reply(token, active, entries=None, page=0, notice=0):
     mask = [0] * 5
     rows = []
     for slot, _ in entries or []:
         mask[slot // 7] |= 1 << (slot % 7)
     for slot, name in (entries or [])[page * 4:page * 4 + 4]:
         rows.extend([slot,len(name),*name.encode("ascii")])
-    return sysex(113,2,1,token,0,0,0,page,int(entries is not None),active,len(entries or []),*mask,*rows)
+    return sysex(113,2,1,token,0,0,0,page,int(entries is not None) | notice,active,len(entries or []),*mask,*rows)
 
 
 @unittest.skipUnless(HOST.is_file(), "build the CircuitBuddy host simulator first")
@@ -62,6 +62,42 @@ class RhythmPacksAppTest(unittest.TestCase):
             "spin SELECT -1", "spin SELECT -1", "wait 40", request(0,4,0),
             reply(4,3,catalog), "wait 40", "expect packs_highlight 4",
             "expect packs_active 3",
+        ])
+
+    def test_refresh_keeps_later_page_on_success_and_stop_refusal(self):
+        catalog = [(1,"Buddy Formant"),(2,"Buddy303"),(3,"Buddy Rings"),
+                   (4,"Buddy FM"),(12,"Breakbeat"),(30,"Afterglow")]
+        first = [
+            "wait 100", "press HOME", "tap EDIT", "release HOME", "wait 40",
+            request(0,1), reply(1,3,catalog),
+            *(["spin SELECT 1"] * 4), "wait 40", request(0,2,1),
+            reply(2,3,catalog,page=1), "spin SELECT 1", "expect packs_highlight 30",
+        ]
+        self.replay(first + [
+            "tap SEL", "wait 40", request(1,3,1),
+            reply(3,3,catalog,page=1,notice=2),
+            "expect packs_highlight 30", "expect packs_active 3",
+            "tap SEL", "wait 40", request(1,4,1),
+            reply(4,12,catalog,page=1), "expect packs_highlight 30", "expect packs_active 12",
+        ])
+
+    def test_refresh_recovers_the_last_page_after_the_directory_shrinks(self):
+        catalog = [(1,"Buddy Formant"),(2,"Buddy303"),(3,"Buddy Rings"),
+                   (4,"Buddy FM"),(12,"Breakbeat"),(15,"Afterglow"),
+                   (19,"Dust"),(25,"Gold"),(30,"Night")]
+        smaller = catalog[:6]
+        self.replay([
+            "wait 100", "press HOME", "tap EDIT", "release HOME", "wait 40",
+            request(0,1), reply(1,3,catalog),
+            *(["spin SELECT 1"] * 4), "wait 40", request(0,2,1),
+            reply(2,3,catalog,page=1),
+            *(["spin SELECT 1"] * 4), "wait 40", request(0,3,2),
+            reply(3,3,catalog,page=2), "expect packs_highlight 30",
+            "tap SEL", "wait 40", request(1,4,2),
+            reply(4,2,smaller,page=2), "wait 40", request(0,5,1),
+            reply(5,2,smaller,page=1), "expect packs_count 6",
+            "expect packs_highlight 15", "expect packs_active 2",
+            "spin SELECT -1", "expect packs_highlight 12",
         ])
 
     def test_identical_status_reply_does_not_repaint_the_lcd(self):
