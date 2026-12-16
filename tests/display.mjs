@@ -122,7 +122,7 @@ checkCommon("chorus",chorus);
 checkHeader("chorus",chorus,"INSERT","·  FM-1");
 const chorusTexts=textsOf(chorus);
 assert.ok(chorusTexts.includes("Juno chorus"),"chorus: the title shows the insert");
-assert.ok(chorusTexts.includes("2 / 2"),"chorus: the menu position is shown");
+assert.ok(chorusTexts.includes("2 / 3"),"chorus: the menu position is shown");
 assert.ok(chorusTexts.includes("I+II"),"chorus: the active mode is drawn");
 assert.ok(chorusTexts.includes("K1 Mode"),"chorus: K1 Mode is labelled");
 assert.ok(chorusTexts.includes("70"),"chorus: the tone value is shown");
