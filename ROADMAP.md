@@ -27,8 +27,8 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 | Item | Status |
 | --- | --- |
 | [Two-device emulation roadmap](docs/EMULATION_ROADMAP.md) | Codex maintains the tracker. Emulator milestones, owners, reproductions and hardware comparisons are recorded separately. |
-| Tape FX on an audible emulator route (slice 11) | 🚧 Codex (2026-12-16 11:30), tape_audio, codex/playable-tape-fx; emulator Tape audio routing, controls and render tests. |
-| Per-hit FX locks and song recall (slice 12) | 🚧 Codex (2026-12-16 11:30), fx_locks, codex/persist-hit-fx; per-hit FX state, supported effect playback and persistence tests. |
+| Tape FX on an audible emulator route (slice 11) | ✅ Codex (2026-12-16). WTS has a Tape FX insert with wet/dry, drive and bypass. Chromium verifies rendered audio, unchanged backing and Buddy Backbeat recall (tests/test_wts_tape.py). |
+| Per-hit FX locks and song recall (slice 12) | ✅ Codex (2026-12-16). Per-voice kit Drive locks play on the targeted hit, clear to the base setting and survive a cold project reload. See docs/PARAMETER_LOCKS.md. |
 | Rhythm MIDI readiness after flash DMA | 🚧 Codex (2026-12-16 11:30), Codex, codex/rhythm-flash-model; tools/rhythm-renode/, docs/RHYTHM_RENODE.md and docs/EMULATION_ROADMAP.md. ADC conversions, guest USB bring-up and read-only identity. |
 | Rhythm external flash model / 7474 Renode | ✅ Codex (2026-12-16). [Renode reproduction](docs/RHYTHM_RENODE.md) verifies the unmodified guest reads synthetic NOR and handles five DMA completions. Rhythm MIDI identity remains with Codex. |
 | FM-1 actual firmware emulation proof | ✅ Pacdot (2026-12-16). [Reproduce on the real binary](docs/FM1_BINARY_EMULATION.md): flashable build 82304C25 boots, GLO opens and closes Mixer with exact LCD/LED readback, C4 produces digital output, and read-only USB MIDI replies arrive. Full Rhythm, connected pair and hardware comparison remain open. |
