@@ -1,0 +1,72 @@
+# CircuitBuddy control flow: one instrument, two panels
+
+The Circuit Rhythm and FM-1 share one selected Buddy track, one playing song,
+and one transport. The FM-1 screen tells you where you are. The Rhythm pads,
+knobs and buttons are another way to operate that same instrument, not a
+second editor with its own selected engine. The Extended display can show a
+different view, but does not take control of the instrument.
+
+This is the **intended Buddy behavior**, not a statement that each preview or
+hardware action already passes. For current evidence see the
+[Rhythm simulator contract](RHYTHM_SIMULATOR_CONTRACT.md) and
+[emulation roadmap](EMULATION_ROADMAP.md).
+
+## Choose or change a sound
+
+1. In Buddy Grid, press **Sample** and release it. The numbered Rhythm
+   buttons now select instruments. Tap **1** to focus the drum kit in the
+   Buddy Backbeat reference song. Tap **2** to focus the instrument assigned
+   to Buddy Track 2. It starts as **WTS**, not a reserved WTS slot.
+2. The FM-1 shows the chosen track and its engine. If you choose WTS from the
+   FM-1 instead, the Rhythm's selected track follows. Choosing a track alone
+   does not reassign it, alter a sample, overwrite notes, or stop playback.
+3. **Hold numbered 2** in Buddy Sample view to open the FM-1 engine picker
+   for **Buddy Track 2**. This is a hold of the numbered button, not a turn of
+   the second knob. The screen identifies the track and distinguishes its
+   current engine from a highlighted candidate. Turn **SELECT** to browse,
+   press **SEL** to confirm, or press **SEQ** to cancel. Release of the held
+   button alone does not replace the engine. Existing routes that use
+   held-number + Start/arrows on other slots are documented in the
+   [user manual](USER_MANUAL.md#select-an-instrument-or-open-its-grid).
+4. Show a choice as installed only after both sides accept it. Unavailable
+   engines are disabled with a reason. A Rhythm-hosted Arrhythmia engine is
+   tied to the loaded pack and the Rhythm's physical Track 8. That hardware
+   lane is not Buddy's logical Track 8. Don't offer a second live Rhythm
+   engine or substitute a different sound without saying so.
+5. In **Note**, a numbered button can choose a page rather than an
+   instrument. The FM-1 must make the current view clear. Returning to
+   **Sample** restores the numbered track controls. Stock Rhythm mode
+   keeps its own gestures outside Buddy Grid.
+
+## Follow the screen when you edit
+
+- Show **track, engine, and view** before the control names. Each visible
+  knob shows the current parameter and value. A mapped control changes
+  that parameter on the selected target, not the last drum you touched.
+  Unsupported controls must not show pretend values or silently edit a
+  different track.
+- **FX** on either face follows the shared selection. WTS opens its FM-1
+  inserts, including Unison where supported. The drum kit opens the
+  focused sound's Track FX (Kick in the clean fixture). Rhythm Grid FX and
+  Shift + FX are separate gestures. Opening the view adds no effect.
+- Opening **Mixer** changes what the knobs do, not which instrument plays.
+  A Rhythm macro changes its track level; hold **Shift** and turn it for
+  pan. On leaving Mixer, restore the prior view and its controls.
+- In Buddy Play, plain **Sample Rec** opens the take editor. **Hold Shift
+  and press Sample Rec** to leave Buddy Grid and show the normal Rhythm
+  panel. Leaving is not Save and does not stop transport. On a computer,
+  include a real held Shift key and the on-screen held Shift gesture in
+  testing; don't use a shape change as proof that the module exited.
+
+## Release check: run these steps on one build
+
+| Check | Pass condition |
+| --- | --- |
+| Track and FX follow both ways | From Sample, tap 1 → Drum Kit, tap 2 → WTS. Pick WTS on the FM-1 and confirm the Rhythm selected 2. Open FX on both faces: WTS inserts. Return to Kick, then open both FX buttons: Kick Track FX. Verify the guest confirms the selection and the same backing drums continue. |
+| Hold and choose | Short tap 2 only focuses it. Hold 2 opens a picker explicitly labeled for Track 2. Release alone, cancel and focus loss do not write an assignment. Apply an available engine and verify actual sound plus one mapped control before switching back to WTS. Other tracks and their notes, samples and takes stay intact. |
+| Contextual knobs | Check a WTS control (Scan), a drum control (Start or Length), and Mixer level / Shift pan. Read target and value on the screen; verify a real audio or parameter change on that target and none on a neighboring target. Label each other mapping verified, not wired, or hardware-only instead of claiming it from this spot check. |
+| Record, play and leave | Play notes with the computer keyboard in the embedded and popped-out FM-1. Open a Buddy Play take with Sample Rec. Hold Shift and press Sample Rec to exit; confirm the normal panel returns, transport is unchanged, and no revision is saved. |
+| Controls remain readable | Number labels, selected indicators, knob labels and the FM-1 title identify the active controls without relying on color alone. |
+
+Record the exact build and report browser, firmware emulator, and hardware
+results separately. If a row fails, keep the preview marked unverified.
