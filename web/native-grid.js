@@ -15,6 +15,8 @@ export function nativeGrid({pack, project, openPacks, transport, unlock, receive
     buttons.set(find(name), [2, index]);
   }
   const play = find("play"), projects = find("projects"), shift = find("shiftKey");
+  const sampleRec = find("sampleRecKey");
+  const hostSampleRec = original.querySelector("#sampleRecKey");
   const record = find("recordOrgan");
   record.setAttribute("aria-label","Record");
   const info = document.createElement("output");
@@ -27,7 +29,7 @@ export function nativeGrid({pack, project, openPacks, transport, unlock, receive
   panel.id = "nativeGrid";
   panel.setAttribute("aria-label", "Buddy Grid module");
   panel.querySelectorAll("input, button").forEach(node => {
-    node.disabled = !buttons.has(node) && node !== projects && node !== shift;
+    node.disabled = !buttons.has(node) && node !== projects && node !== shift && node !== sampleRec;
   });
   panel.append(recall);
   let shiftHeld = false;
@@ -46,6 +48,21 @@ export function nativeGrid({pack, project, openPacks, transport, unlock, receive
   let token = "", generation = 0, chain = Promise.resolve(), waiting = 0;
   let description = "Drum Kit", failed = false, exited = false;
   let buddyPlaySlot = false;
+  let returnedToHost = false, pickerOpen = false;
+  function showPanel() {
+    original.hidden = !returnedToHost && !pickerOpen;
+    panel.hidden = !original.hidden;
+  }
+  sampleRec.title = "Sample Rec edits a Buddy Play take; Shift + Sample Rec leaves Buddy Grid";
+  sampleRec.onclick = e => {
+    if (shiftHeld || e.shiftKey) {
+      setShift(false);
+      // The host owns the modifier chord; Projects is the guest's non-saving exit.
+      command({kind:"panel", group:2, index:26, value:1});
+    } else if (!hostSampleRec.disabled) {
+      hostSampleRec.click();
+    }
+  };
   async function finishSave() {
     const current = generation;
     recall.hidden = true;
@@ -104,7 +121,14 @@ export function nativeGrid({pack, project, openPacks, transport, unlock, receive
     if (state.exited) {
       exited = true;
       for (const button of buttons.keys()) button.disabled = button !== play;
-      if (state.midi.includes(0x014baf)) finishSave();
+      if (state.midi.includes(0x014baf)) {
+        finishSave();
+      } else {
+        close();
+        returnedToHost = true;
+        showPanel();
+        original.querySelector("#sampleKey").focus();
+      }
     }
   }
   function command(cmd) {
@@ -149,12 +173,14 @@ export function nativeGrid({pack, project, openPacks, transport, unlock, receive
       play.setAttribute("aria-label", running ? "Stop" : "Play");
       play.textContent = running ? "■" : "▶";
     },
-    picker(active) { original.hidden = !active; panel.hidden = active; },
+    picker(active) { pickerOpen = active; showPanel(); },
     async open(revision) {
       close();
       const current = generation;
       failed = false;
       exited = false;
+      returnedToHost = false;
+      showPanel();
       buddyPlaySlot = false;
       recall.hidden = true;
       try {

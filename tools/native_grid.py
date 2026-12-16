@@ -111,7 +111,7 @@ class NativeGrid:
             group, index, value = (cmd.get(k) for k in ("group", "index", "value"))
             if not all(type(x) is int for x in (group, index, value)):
                 raise ValueError("Expected integer panel input")
-            if not ((group == 2 and index in (*range(10), 13, 16, 17, 19, 20, 25) and value in (0, 1))
+            if not ((group == 2 and index in (*range(10), 13, 16, 17, 19, 20, 25, 26) and value in (0, 1))
                     or (group == 1 and 0 <= index < 32 and (value == 0 or 257 <= value <= 511))):
                 raise ValueError("Unknown panel input")
         elif kind == "step":
