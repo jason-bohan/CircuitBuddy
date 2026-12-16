@@ -115,19 +115,54 @@ public final class LiveDisplaySmoke {
         check(session.tick(100_000) == DisplaySession.Action.NONE, "no background keepalive");
     }
 
+    private static void inboxUnderPlayback() {
+        final byte[] hello = packet(0x10, 1, 0);
+        final byte[] page = packet(0x11, 17, 1, 1, 1, 0);
+        final byte[] clock = {(byte)0xF8};
+        final byte[] music = {(byte)0x90, 60, 96, (byte)0xB0, 20, 64, (byte)0xF8};
+        DisplayInbox inbox = new DisplayInbox();
+        check(inbox.offer(hello, 0, 3), "first display fragment schedules a drain");
+        for (int i = 0; i < DisplayInbox.MAX_PENDING * 3; i++) inbox.offer(clock, 0, clock.length);
+        inbox.offer(hello, 3, hello.length - 3);
+        for (int i = 0; i < DisplayInbox.MAX_PENDING * 3; i++) inbox.offer(music, 0, music.length);
+        byte[] mixed = Arrays.copyOf(music, music.length + page.length);
+        System.arraycopy(page, 0, mixed, music.length, page.length);
+        inbox.offer(mixed, 0, mixed.length);
+        DisplayInbox.Batch batch = inbox.drain();
+        check(!batch.overflow && batch.data.size() == 3, "music does not fill the display queue");
+        try (NativeDisplay display = new NativeDisplay()) {
+            display.startLive();
+            check(display.receiveLive(batch.data.get(0)) == 0, "first HELLO fragment preserved");
+            check(display.receiveLive(batch.data.get(1)) == 0, "HELLO completes despite clock burst");
+            check(display.receiveLive(batch.data.get(2)) == (NativeDisplay.READY | NativeDisplay.UPDATED),
+                    "FM-1 page arrives through mixed MIDI");
+            check(!inbox.offer(music, 0, music.length) && inbox.drain().data.isEmpty(),
+                    "ordinary playback neither schedules a drain nor renews the display");
+            display.startLive();
+            inbox.offer(hello, 0, 3);
+            inbox.offer(music, 0, music.length); // channel status interrupts a partial SysEx
+            inbox.offer(hello, 3, hello.length - 3);
+            inbox.offer(page, 0, page.length);
+            int flags = 0;
+            for (byte[] part : inbox.drain().data) flags = display.receiveLive(part);
+            check(flags == 0, "the tail of an interrupted HELLO cannot falsely mark the feed live");
+        }
+    }
+
     private static void inbox() {
         DisplayInbox inbox = new DisplayInbox();
-        byte[] binderBuffer = {1, 2, 3, 4};
+        byte[] binderBuffer = {1, (byte)0xF0, 0x7D, (byte)'F'};
         check(inbox.offer(binderBuffer, 1, 2), "first chunk posts the drain");
         binderBuffer[1] = 9;
-        check(!inbox.offer(binderBuffer, 2, 1), "queued chunk doesn't post a second task");
+        check(!inbox.offer(binderBuffer, 3, 1), "queued chunk doesn't post a second task");
         DisplayInbox.Batch batch = inbox.drain();
         check(!batch.overflow && batch.data.size() == 2, "one ordered batch");
-        check(Arrays.equals(batch.data.get(0), new byte[]{2, 3}), "copies offset and count before binder buffer reuse");
-        check(Arrays.equals(batch.data.get(1), new byte[]{3}), "next fragment ordering");
-        check(inbox.offer(binderBuffer, 0, 1), "second batch posts another drain");
+        check(Arrays.equals(batch.data.get(0), new byte[]{(byte)0xF0, 0x7D}), "copies offset and count before binder buffer reuse");
+        check(Arrays.equals(batch.data.get(1), new byte[]{(byte)'F'}), "next fragment ordering");
+        check(inbox.offer(binderBuffer, 0, 1), "next fragment survives a drain boundary");
+        final byte[] status = packet(0x15, 1, 2, 3, 4, 5);
         for (int i = 1; i <= DisplayInbox.MAX_PENDING; ++i) {
-            check(!inbox.offer(binderBuffer, 0, 1), "one task even on overflow");
+            check(!inbox.offer(status, 0, status.length), "one task even on display overflow");
         }
         batch = inbox.drain();
         check(batch.overflow && batch.data.isEmpty(), "overflow discards queued stream and requests reset");
@@ -135,12 +170,16 @@ public final class LiveDisplaySmoke {
         inbox.close();
         check(!inbox.offer(binderBuffer, 0, 1), "closed receiver cannot retain late data");
         DisplayInbox fresh = new DisplayInbox();
-        check(fresh.offer(new byte[1025], 0, 1025) && fresh.drain().overflow, "oversized callback aborts");
+        byte[] oversized = new byte[1025];
+        oversized[0] = (byte)0xF0;
+        check(fresh.offer(oversized, 0, oversized.length) && fresh.drain().overflow,
+                "oversized SysEx callback aborts");
     }
 
     public static void main(String[] args) {
         liveDecoder();
         timers();
+        inboxUnderPlayback();
         inbox();
         System.out.println("Android live display framing, sender, deadlines, and reconnect passed");
     }
