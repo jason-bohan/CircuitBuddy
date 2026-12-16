@@ -27,8 +27,8 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 | Item | Status |
 | --- | --- |
 | [Two-device emulation roadmap](docs/EMULATION_ROADMAP.md) | Codex maintains the tracker. Emulator milestones, owners, reproductions and hardware comparisons are recorded separately. |
-| WTS Tape motion controls on the FM-1 emulator | 🚧 Codex (2026-12-16 12:20), codex/tape-motion-controls; web/fm1.js, web/lab.js, web/display.js and Tape tests. Expose Wow and Flutter alongside Drive and Mix. |
-| Visible per-hit lock readback in the software kit | 🚧 Codex (2026-12-16 12:20), codex/kit-lock-readback; web/drum-panel.js, web/rhythm-samples.html and kit UI tests. Distinguish base values and explicit locks on the selected hit. |
+| WTS Tape motion controls on the FM-1 emulator | ✅ Codex (2026-12-16). EDIT switches Drive/Mix and Wow/Flutter. The browser test exercises a held chord, looping transport and project recall. |
+| Visible per-hit lock readback in the software kit | ✅ Codex (2026-12-16). Hold a step to see its inherited or locked Start, Cutoff and Drive. The browser test covers explicit zero, clearing and project recall. |
 | Choose between same-named projects in a backup | ✅ Codex (2026-12-16). Check and recover by exact backup-relative folder. Duplicate titles and folder names, distinct WAVs, dry run and cold reload verified. [Recovery guide](docs/SETUP_AND_RECOVERY.md#recover-a-checked-song-to-a-separate-folder). |
 | Tape FX on an audible emulator route (slice 11) | ✅ Codex (2026-12-16). WTS has a Tape FX insert with wet/dry, drive and bypass. Chromium verifies rendered audio, unchanged backing and Buddy Backbeat recall (tests/test_wts_tape.py). |
 | Chorus display menu count after Tape FX | ✅ Pacdot / Chorus expectation (2026-12-16). The display regression now verifies Chorus is the second of three inserts. Focused Node display checks passed; no production code changed. |
