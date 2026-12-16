@@ -125,6 +125,30 @@ const tick=()=>new Promise(r=>setTimeout(r,5));
   assert.equal(asked.length,2,"a project load asks again");
 }
 
+// Physical Rhythm sends are not the Buddy slot's effects, even when the indices match.
+{
+  const feed=mixerFeed({channel:null});
+  feed.rack([0,0,0, 7,1,2]);
+  const tracks=Array.from({length:8},(_,i)=>({track:i+1,delay:null,reverb:null}));
+  tracks[1].reverb=0;tracks[1].delay=94;tracks[7].delay=127;
+  const sends={source:"rhythm-midi-cc",active:true,tracks};
+  feed.sends(sends);
+  const view=liveMixer(feed.snapshot());
+  assert.equal(view.rhythmSends.active,true);
+  assert.deepEqual(view.rhythmSends.tracks,tracks);
+  assert.equal(view.channels[1].name,"Organ");
+  assert.equal(view.channels[1].controls.send,false);
+  assert.equal(view.channels[7].name,"Empty","Rhythm Track 8 is still shown in the separate send bank");
+
+  feed.sends({...sends,active:false});
+  const unbound=liveMixer(feed.snapshot()).rhythmSends;
+  assert.equal(unbound.active,false);
+  assert(unbound.tracks.every(t=>t.delay===null && t.reverb===null),
+    "an unbound project must not show the previous project's sends");
+  assert(liveMixer({...feed.snapshot(),rhythmSends:undefined}).rhythmSends.tracks.every(t=>t.delay===null && t.reverb===null),
+    "older bridge broadcasts have no send observations");
+}
+
 // 4. Demo mode is unchanged without a bridge.
 {
   let t=0;
