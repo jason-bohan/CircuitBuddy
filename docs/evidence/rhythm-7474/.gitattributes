@@ -1,0 +1,2 @@
+# Preserve the byte hash of the captured endpoint transcript on every platform.
+version-capture.json -text -diff

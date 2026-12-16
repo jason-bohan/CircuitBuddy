@@ -9,7 +9,9 @@ import subprocess
 import sys
 import tempfile
 from threading import Thread
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 
@@ -17,6 +19,69 @@ MODULE = Path(__file__).resolve().parents[1] / "tools/emulation_dashboard/dashbo
 spec = importlib.util.spec_from_file_location("dashboard", MODULE)
 dashboard = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(dashboard)
+
+
+class RunSummary(unittest.TestCase):
+    fm1_pass = dict.fromkeys(dashboard.FM1_CHECKS, True)
+    imported = {"readiness_source": "pinned_renode_usb_capture", "pad_or_midi_ready_verified": True}
+
+    def summarize(self, status, fm1, rhythm, with_capture):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            capture = root / "version-capture.json" if with_capture else None
+            args = SimpleNamespace(runs=root, fm1_live="fm1-live", fwsc="fwsc", rhythm="rhythm",
+                                   renode=None if with_capture else "renode", rhythm_capture=capture)
+            runs = dashboard.Runs(args)
+            target = root / "current"
+            target.mkdir()
+            (target / "result.json").write_text(json.dumps({
+                "status": status, "checks": {"fm1": fm1, "rhythm": rhythm}
+            }))
+            if fm1 == self.fm1_pass:
+                lcd = target / "fm1/work/lcd.ppm"
+                lcd.parent.mkdir(parents=True)
+                lcd.write_bytes(b"P6\n240 240\n255\n" + bytes(240 * 240 * 3))
+            if rhythm == self.imported:
+                saved = target / "rhythm/version-capture.json"
+                saved.parent.mkdir()
+                saved.write_text("{}")
+            exit_code = 1 if status == "FAIL_PREFLIGHT" else 2
+            with patch.object(dashboard.subprocess, "run", return_value=SimpleNamespace(returncode=exit_code)) as run:
+                runs.worker("current")
+            command = run.call_args.args[0]
+            if with_capture:
+                self.assertEqual(command[command.index("--rhythm-capture") + 1], str(capture))
+                self.assertNotIn("--renode", command)
+            else:
+                self.assertNotIn("--rhythm-capture", command)
+                self.assertIn("--renode", command)
+            return runs.snapshot()
+
+    def test_imported_rhythm_pass_survives_missing_fm1(self):
+        result = self.summarize("FAIL_PREFLIGHT", {"error": "FM-1 unavailable"}, self.imported, True)
+        self.assertEqual(result["status"], "Failed")
+        self.assertEqual(result["fm1"]["status"], "Failed")
+        self.assertEqual(result["rhythm"]["status"], "Passed")
+        self.assertIn("Imported Renode", result["rhythm"]["detail"])
+        self.assertIn("version-capture.json", result["files"])
+
+    def test_both_device_checks_pass_paired_packs_stays_blocked(self):
+        result = self.summarize("BLOCKED_PAIRED_PACKS", self.fm1_pass, self.imported, True)
+        self.assertEqual(result["status"], "Blocked")
+        self.assertEqual(result["rhythm"]["status"], "Passed")
+        self.assertEqual(result["fm1"]["status"], "Passed")
+        self.assertIn("renamed-slot", result["reason"])
+
+    def test_live_startup_without_proof_and_rejected_import(self):
+        for status, report, with_capture, expected in (
+            ("BLOCKED_RHYTHM_READY", {"executed_application": True}, False, "Blocked"),
+            ("FAIL_PREFLIGHT", {"error": "capture rejected"}, True, "Failed"),
+        ):
+            with self.subTest(status=status):
+                result = self.summarize(status, self.fm1_pass, report, with_capture)
+                self.assertEqual(result["status"], expected)
+                self.assertEqual(result["rhythm"]["status"], expected)
+                self.assertNotIn("version-capture.json", result["files"])
 
 
 class LocalDashboard(unittest.TestCase):

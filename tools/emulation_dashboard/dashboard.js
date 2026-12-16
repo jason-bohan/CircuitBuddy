@@ -5,7 +5,7 @@ function status(id, value) {
   el(id).dataset.state = value;
 }
 const labels = { "result.json": "Run report", "fm1.log": "FM-1 trace",
-  "rhythm.log": "Rhythm trace", "runner.log": "Runner log" };
+  "rhythm.log": "Rhythm trace", "version-capture.json": "Rhythm USB MIDI capture", "runner.log": "Runner log" };
 const defaults = { fm1: "LCD capture and USB MIDI readback", rhythm: "Application startup and MIDI readiness" };
 let busy = false;
 let generation = 0;
@@ -14,8 +14,6 @@ function paint(result) {
   const mode = result.status;
   status("state", mode);
   status("pair-state", ["Failed", "Blocked"].includes(mode) ? "Blocked" : mode);
-  el("pair-detail").textContent = ["Failed", "Blocked"].includes(mode) ?
-    "No verified end-to-end MIDI traffic. Not tested." : "Waits for both firmwares to be ready.";
   el("reason").textContent = result.reason || (mode === "Running" ?
     "Running the native firmware preflight…" : "Run the preflight to see evidence from both devices.");
   el("run-id").textContent = result.id ? "Run " + result.id : "";

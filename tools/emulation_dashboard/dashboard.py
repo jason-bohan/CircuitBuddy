@@ -18,6 +18,7 @@ from zlib import compress, crc32
 ASSETS = Path(__file__).resolve().parent
 FM1_CHECKS = ("mixer_frame_matches_reference", "usb_name_seen", "mixer_status_seen", "mixer_trim_seen")
 READBACK = {"fm1.log": "fm1/boot.log", "rhythm.log": "rhythm/boot.log",
+            "version-capture.json": "rhythm/version-capture.json",
             "runner.log": "runner.log", "result.json": "result.json"}
 
 
@@ -43,8 +44,10 @@ class Runs:
     def __init__(self, args):
         self.root = args.runs
         self.command = [sys.executable, str(ASSETS / "preflight.py")]
-        for key in ("fm1_live", "fwsc", "renode", "rhythm"):
-            self.command += ["--" + key.replace("_", "-"), str(getattr(args, key))]
+        for key in ("fm1_live", "fwsc", "renode", "rhythm", "rhythm_capture"):
+            value = getattr(args, key)
+            if value is not None:
+                self.command += ["--" + key.replace("_", "-"), str(value)]
         self.lock = Lock()
         self.state = {"status": "Idle"}
 
@@ -75,21 +78,32 @@ class Runs:
             f, r = (report["checks"][name] for name in ("fm1", "rhythm"))
             fm1_passed = all(f.get(key) is True for key in FM1_CHECKS)
             rhythm_executed = r.get("executed_application") is True
+            rhythm_captured = (r.get("readiness_source") == "pinned_renode_usb_capture"
+                               and r.get("pad_or_midi_ready_verified") is True)
+            rhythm_status = "Blocked" if rhythm_executed else "Failed"
+            rhythm_detail = r.get("error") or ("Application executed. MIDI readiness not verified."
+                                               if rhythm_executed else "Application execution not verified.")
+            if rhythm_captured:
+                rhythm_status = "Passed"
+                rhythm_detail = "Imported Renode USB MIDI capture verified the Rhythm version reply."
             if fm1_passed:
                 (target / "lcd.png").write_bytes(lcd_png(target / "fm1/work/lcd.ppm"))
-            blocked = (finished.returncode == 2 and report.get("status") == "BLOCKED_RHYTHM_READY"
-                       and fm1_passed and rhythm_executed)
+            reason = "One or more startup checks failed. See the logs."
+            run_status = "Failed"
+            if finished.returncode == 2 and fm1_passed:
+                if report.get("status") == "BLOCKED_RHYTHM_READY" and rhythm_executed:
+                    run_status = "Blocked"
+                    reason = "No verified MIDI reply from the emulated Rhythm."
+                elif report.get("status") == "BLOCKED_PAIRED_PACKS" and rhythm_captured:
+                    run_status = "Blocked"
+                    reason = "Both device checks passed. Paired Packs still needs bridge and renamed-slot evidence."
             result.update(
-                status="Blocked" if blocked else "Failed",
-                reason="No verified MIDI reply from the emulated Rhythm." if blocked else
-                       "One or more startup checks failed. See the logs.",
+                status=run_status, reason=reason,
                 fm1={"status": "Passed" if fm1_passed else "Failed",
                      "detail": str(f.get("error") or ("LCD and both USB replies verified." if fm1_passed else
                                                      "LCD or USB readback did not match.")),
                      "capture": fm1_passed, "build": "82304C25", "hash": f.get("firmware_sha256")},
-                rhythm={"status": "Blocked" if rhythm_executed else "Failed",
-                        "detail": str(r.get("error") or ("Application executed. MIDI readiness not verified."
-                                                       if rhythm_executed else "Application execution not verified.")),
+                rhythm={"status": rhythm_status, "detail": str(rhythm_detail),
                         "build": "7474", "hash": r.get("firmware_sha256")},
                 files=[name for name, path in READBACK.items() if (target / path).is_file()],
             )
@@ -201,10 +215,16 @@ def main():
     from live_fm1 import ACTIONS, LiveFM1
 
     parser = argparse.ArgumentParser(description=__doc__)
-    for key in ("fm1-live", "fwsc", "renode", "rhythm", "runs"):
+    for key in ("fm1-live", "fwsc", "rhythm", "runs"):
         parser.add_argument("--" + key, required=True, type=lambda p: Path(p).resolve())
+    parser.add_argument("--renode", type=lambda p: Path(p).resolve(),
+                        help="Renode executable for a fresh Rhythm startup probe")
+    parser.add_argument("--rhythm-capture", type=lambda p: Path(p).resolve(),
+                        help="import a verified Rhythm version capture for the readiness check")
     parser.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
+    if args.renode is None and args.rhythm_capture is None:
+        parser.error("--renode is required without --rhythm-capture")
     args.runs.mkdir(parents=True, exist_ok=True)
     def terminate(_signal, _frame):
         raise KeyboardInterrupt

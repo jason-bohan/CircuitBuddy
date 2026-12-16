@@ -31,10 +31,10 @@ runs after restart.
 
 - **FM-1 Passed:** real build `82304C25`, the reference Mixer LCD frame, and
   both device-to-host USB replies after their corresponding queries.
-- **Rhythm Blocked:** verified Arrhythmia `7474` bytes ran through the
-  application entry, but the baseline preflight does not check its MIDI
-  endpoint. It uses the generic STM32F746 platform, not the separate
-  Rhythm-specific boot and flash work.
+- **Rhythm Passed** with an imported capture means the bench verified the
+  supplied application hash and the recorded USB MIDI version exchange for
+  build `7474`. Without the capture, the baseline generic STM32F746 smoke
+  test still reports **Blocked** after it reaches the application.
 - **Paired Packs Blocked:** no actual bridge traffic was exercised. A
   genuine Rhythm MIDI reply is a separate milestone; a named catalogue
   test also needs a genuine Rhythm Stop. No mock pad grid or MIDI responses
@@ -44,6 +44,21 @@ runs after restart.
 
 The terminal preflight exits 2 for the expected blocked state and 1 for a
 failed preflight, so scripted runs cannot count either as success.
+
+### Use the recorded Rhythm version exchange
+
+Add `--rhythm-capture docs/evidence/rhythm-7474/version-capture.json` to the
+dashboard or preflight command. Supply the same `--rhythm` application binary.
+The capture came from Antigravity's Renode 1.17.1 run with a synthetic flash
+volume. It records a read-only request on endpoint 0x01 and the guest reply
+on 0x81 ten simulated milliseconds later. You can inspect it independently:
+
+```sh
+python3 tools/rhythm-renode/version_proof.py docs/evidence/rhythm-7474/version-capture.json
+```
+
+The bench labels this as recorded evidence. Pacdot's paired test needs the
+pack listing and the renamed slot on the FM-1 screen as it runs through the bridge.
 
 ## Drive the real FM-1 with Playwright
 
