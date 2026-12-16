@@ -4,8 +4,8 @@ panelAdc: Analog.RhythmPanelADC @ sysbus 0x40012000
 timer3:
     3 -> panelAdc@0 | gpioPortB#01@02 | gpioPortC#09@02
 
-// Unconnected external SPI pins have a deterministic low MISO. Neither peripheral
-// implements the audio DSP protocol. Replies cannot reach USB through these objects.
+// Minimal SPI2 DSP status responder returns 0x01 on the 0x80802b + 0x400000 query;
+// no audio DSP payload or USB/MIDI data is provided.
 spi2:
     DMAReceive -> spi2Rx@0
 spi2Rx: DMA.STM32F7_NormalDmaRequest @ none

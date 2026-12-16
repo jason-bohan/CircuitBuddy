@@ -117,7 +117,7 @@ def run(args):
     # the original trace and strip timestamped lines only for parsing stdout.
     monitor = re.sub(r"\[\d{2}:\d{2}:\d{2}\.\d+\] \[\w+\] [^\n]*\n", "", trace)
     pcs = re.findall(r"^0x[0-9a-f]+\s*$", monitor, re.I | re.M)
-    if "There was an error" in trace or len(pcs) != 2 or "Renode is quitting" not in trace:
+    if "There was an error" in trace or len(pcs) != 2 or "Renode is quitting" not in monitor:
         raise ValueError(f"Incomplete monitor script; inspect {log}")
     print("Guest PC samples:", ", ".join(pc.strip() for pc in pcs))
     if args.mode != "baseline":

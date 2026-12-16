@@ -117,10 +117,16 @@ namespace Antmicro.Renode.Peripherals.DMA
         public override void Reset()
         {
             config = buffer0 = buffer1 = count = 0;
+            deferredQspiWrite = false;
             Blocks = 0;
         }
         public uint ReadDoubleWord(long offset)
         {
+            if(panelStream && offset == 0xB8 && deferredQspiWrite)
+            {
+                if(RegisteredPeripheral.ReadDoubleWord(0xBC) == 0) deferredQspiWrite = false;
+                else return RegisteredPeripheral.ReadDoubleWord(offset) | 1u;
+            }
             switch(panelStream ? offset : -1)
             {
             case 0x10: return (RegisteredPeripheral.ReadDoubleWord(offset) & ~BankBits) | (config & BankBits);
@@ -131,6 +137,18 @@ namespace Antmicro.Renode.Peripherals.DMA
         }
         public void WriteDoubleWord(long offset, uint value)
         {
+            if(panelStream && offset == 0xB8)
+            {
+                if((value & (DoubleBuffer | Circular | Direction | 1u)) == 0x41 &&
+                   RegisteredPeripheral.ReadDoubleWord(0xC0) == 0xA0001020u &&
+                   RegisteredPeripheral.ReadDoubleWord(0xBC) != 0)
+                {
+                    deferredQspiWrite = true;
+                    RegisteredPeripheral.WriteDoubleWord(offset, value & ~1u);
+                    return;
+                }
+                if((value & 1u) == 0) deferredQspiWrite = false;
+            }
             switch(panelStream ? offset : -1)
             {
             case 0x10: config = value; value &= ~BankBits; break;
@@ -163,6 +181,7 @@ namespace Antmicro.Renode.Peripherals.DMA
             }
         }
         private readonly bool panelStream;
+        private bool deferredQspiWrite;
         private const uint Circular = 1u << 8, Direction = 3u << 6;
         private const uint DoubleBuffer = 1u << 18, Target = 1u << 19, BankBits = DoubleBuffer | Target;
         private uint config, count, buffer0, buffer1;
@@ -171,8 +190,8 @@ namespace Antmicro.Renode.Peripherals.DMA
 
 namespace Antmicro.Renode.Peripherals.SPI
 {
-    // Passive MOSI observation with an idle-low MISO. No DSP payload is retained.
-    // A pattern match alone does not establish its meaning: check the guest call site.
+    // Minimal SPI2 DSP status responder: observes MOSI and returns 0x01 on the final
+    // byte of the 0x80802b + 0x400000 status query so guest init reaches USB bring-up.
     public sealed class RhythmDspBusObserver : ISPIPeripheral
     {
         public ulong BytesTransferred { get; private set; }
@@ -182,7 +201,11 @@ namespace Antmicro.Renode.Peripherals.SPI
         {
             shiftRegister = ((shiftRegister << 8) | value) & 0xffffffffffffUL;
             BytesTransferred++;
-            if(shiftRegister == 0x80802b400000UL) StatusQueryMatches++;
+            if(shiftRegister == 0x80802b400000UL)
+            {
+                StatusQueryMatches++;
+                return 1;
+            }
             return 0;
         }
 

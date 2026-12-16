@@ -131,7 +131,7 @@ class RhythmUsbProbe(object):
     def packet(self, pipe, ep):
         ready, data = pipe.TryRead()
         if ready:
-            result = list(data)
+            result = [int(b) for b in data]
             self.trace("<", ep, "DATA", result)
             return result
         return None
