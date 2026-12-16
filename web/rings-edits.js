@@ -31,13 +31,13 @@ export function moveChord(notes, from, to, length=steps) {
   return updated;
 }
 
-export function setGate(notes, step, pitch, gate) {
-  checkStep(step);
+export function setGate(notes, step, pitch, gate, length=steps) {
+  checkStep(step, length);
   if (!Number.isInteger(pitch) || pitch < 0 || pitch > 127)
     throw new RangeError("Choose a MIDI pitch from 0 to 127.");
-  if (!Number.isInteger(gate) || gate < 1 || gate > steps)
-    throw new RangeError("Choose a gate from 1 to 16 sixteenths.");
-  const updated = copyNotes(notes);
+  if (!Number.isInteger(gate) || gate < 1 || gate > length)
+    throw new RangeError(`Choose a gate from 1 to ${length} sixteenths.`);
+  const updated = copyNotes(notes, length);
   const selected = updated.find(note => note.step === step && note.pitch === pitch);
   if (!selected) throw new Error(`Step ${step + 1} has no note at that pitch.`);
   if (selected.gate === gate) return notes;
