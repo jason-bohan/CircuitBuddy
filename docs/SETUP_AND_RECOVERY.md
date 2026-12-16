@@ -58,6 +58,13 @@ python tools/backup_recover.py Backups\Rhythm-2026-12-12 "Pocket break" Recovere
 python tools/backup_recover.py Backups\Rhythm-2026-12-12 "Pocket break" Recovered\Pocket-break
 ```
 
+If two sessions both contain **Buddy Backbeat**, use the folder printed beside the song name. The folder is relative to the backup root. For example, these commands select the show copy even when the rehearsal copy has the same title and folder name.
+
+```powershell
+python tools/backup_check.py Backups --folder "Show/CircuitBuddy/Buddy-1"
+python tools/backup_recover.py Backups --folder "Show/CircuitBuddy/Buddy-1" Recovered/Buddy-Show --dry-run
+```
+
 It always prints the same review as `backup_check.py` first. It refuses when the project has no verified revision to copy, when two slots claim the same revision number, when the name matches no project or several, and when the destination already holds files, is inside the backup (or contains it), or its parent folder does not exist. It copies only that revision's `song-N.json` and the takes it uses, checks each by SHA-256 in the backup and again after copying, and confirms the copy loads. It refuses if the selected manifest changes between the review and copying, even if its revision number stays the same. The copy is built in a temporary folder next to the destination and renamed into place only when everything checks out, so a failure leaves no destination. It never writes, moves or deletes anything in the backup.
 
 `recovery-manifest.json` in the new folder lists what was recovered and what was left out: CHANGED and MISSING takes, takes of the newer unfinished revision, and native Rhythm sample references. Those stay **UNVERIFIED** and are never copied or invented; they live in the Rhythm pack. The recovered folder is a safe desktop copy, not proof that the bridge-assisted save on the card is complete; check native samples by ear on the Rhythm.

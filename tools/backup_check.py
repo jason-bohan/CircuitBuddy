@@ -2,6 +2,7 @@
 
     python tools/backup_check.py Backups/Rhythm-2026-12-12            # every song folder
     python tools/backup_check.py Backups/Rhythm-2026-12-12 "Pocket"   # one project by name
+    python tools/backup_check.py Backups/Rhythm-2026-12-12 --folder CircuitBuddy/Night-4
 
 Finds every song folder (song-0.json / song-1.json, see project_store.py) under the
 path and reports, per project:
@@ -170,9 +171,28 @@ def verdict(report):
     return 2 if report["native"] else 0
 
 
-def check_backup(root, project=None):
-    """Reports for every song folder under root, optionally only the project named `project`."""
-    reports = [check_folder(f) for f in find_song_folders(root)]
+def split_folder_option(args):
+    """Remove an optional exact-folder selector from the command line."""
+    args = list(args)
+    if "--folder" not in args:
+        return args, None
+    index = args.index("--folder")
+    if args.count("--folder") != 1 or index + 1 == len(args) or not args[index + 1]:
+        raise ProjectError("Supply one backup-relative folder after --folder")
+    return args[:index] + args[index + 2:], args[index + 1]
+
+
+def check_backup(root, project=None, *, folder=None):
+    """Review by display name, or by the exact folder shown in the backup listing."""
+    if folder is not None and project is not None:
+        raise ProjectError("Choose either a project name or --folder")
+    folders = find_song_folders(root)
+    if folder is not None:
+        relative = Path(folder)
+        if not str(folder) or relative.anchor or ".." in relative.parts:
+            raise ProjectError("Use a folder relative to the backup root")
+        folders = [f for f in folders if f.relative_to(root) == relative]
+    reports = [check_folder(f) for f in folders]
     if project is not None:
         reports = [r for r in reports if project in (r["name"], Path(r["folder"]).name)]
     return reports
@@ -219,6 +239,11 @@ def format_report(report, root=None):
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
+    try:
+        argv, folder = split_folder_option(argv)
+    except ProjectError as exc:
+        print(exc)
+        return 1
     if not argv or len(argv) > 2 or argv[0] in ("-h", "--help"):
         print(__doc__.strip())
         return 1 if not argv or len(argv) > 2 else 0
@@ -226,9 +251,14 @@ def main(argv=None):
     if not root.is_dir():
         print(f"Not a folder: {root}")
         return 1
-    reports = check_backup(root, argv[1] if len(argv) > 1 else None)
+    try:
+        reports = check_backup(root, argv[1] if len(argv) > 1 else None, folder=folder)
+    except ProjectError as exc:
+        print(exc)
+        return 1
     if not reports:
-        print("No CircuitBuddy project found" + (f" named {argv[1]}" if len(argv) > 1 else "") + f" under {root}")
+        selector = f" in folder {folder}" if folder is not None else (f" named {argv[1]}" if len(argv) > 1 else "")
+        print(f"No CircuitBuddy project found{selector} under {root}")
         return 1
     for report in reports:
         print(format_report(report, root))

@@ -3,6 +3,9 @@
     python tools/backup_recover.py Backups/Rhythm-2026-12-12 "Pocket break" Recovered/Pocket-break
     python tools/backup_recover.py Backups/Rhythm-2026-12-12 "Pocket break" Recovered/Pocket-break --dry-run
 
+When names repeat, select the path printed by the check, for example:
+    python tools/backup_recover.py Backups/Rhythm-2026-12-12 --folder CircuitBuddy/Night-4 Recovered/Pocket-break
+
 It always runs and prints backup_check.py's read-only review first. It then copies only
 the proven-complete revision (or the verified older copy-out-only revision): that revision's
 song-N.json and the takes it references, each re-checked by SHA-256 in the source and
@@ -74,15 +77,17 @@ def check_destination(destination, source):
     return dest
 
 
-def select_report(source, project, log):
-    reports = backup_check.check_backup(source, project)
+def select_report(source, project, log, folder=None):
+    reports = backup_check.check_backup(source, project, folder=folder)
     for report in reports:
         log(backup_check.format_report(report, source))
         log("")
     if not reports:
-        raise RecoveryError("No CircuitBuddy project found" + (f" named {project}" if project else "") + f" under {source}")
+        selector = f" in folder {folder}" if folder is not None else (f" named {project}" if project else "")
+        raise RecoveryError(f"No CircuitBuddy project found{selector} under {source}")
     if len(reports) > 1:
-        raise RecoveryError(f"{len(reports)} projects match; name the one to recover")
+        choices = ", ".join(Path(r["folder"]).relative_to(source).as_posix() for r in reports)
+        raise RecoveryError(f"{len(reports)} projects match. Choose one with --folder: {choices}")
     report = reports[0]
     if report["candidate_slot"] is None:
         raise RecoveryError(f"{report['name']} has no proven-complete revision; nothing can be recovered safely")
@@ -198,7 +203,7 @@ def _publish(staging, dest):
         raise PublishedRecoveryError(f"Verified copy published to {dest}. Could not confirm it was flushed to disk: {e}") from e
 
 
-def recover(source, destination, project=None, dry_run=False, log=print):
+def recover(source, destination, project=None, dry_run=False, log=print, *, folder=None):
     """Review, then copy one verified revision into a new folder.
 
     Returns {"plan": ..., "manifest": ... or None when dry_run}. Raises RecoveryError.
@@ -206,7 +211,7 @@ def recover(source, destination, project=None, dry_run=False, log=print):
     source = Path(source)
     if not source.is_dir():
         raise RecoveryError(f"Not a folder: {source}")
-    report = select_report(source, project, log)
+    report = select_report(source, project, log, folder)
     dest = check_destination(destination, source)
     plan = plan_recovery(report)
     log(format_plan(plan, destination, dry_run))
@@ -231,13 +236,18 @@ def main(argv=None):
     if any(a in ("-h", "--help") for a in args):
         print(__doc__.strip())
         return 0
+    try:
+        args, folder = backup_check.split_folder_option(args)
+    except ProjectError as exc:
+        print(exc)
+        return 1
     if len(args) not in (2, 3):
         print(__doc__.strip())
         return 1
     source, destination = args[0], args[-1]
     project = args[1] if len(args) == 3 else None
     try:
-        recover(source, destination, project, dry_run)
+        recover(source, destination, project, dry_run, folder=folder)
     except PublishedRecoveryError as e:
         print(e)
         return 1

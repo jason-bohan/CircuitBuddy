@@ -141,6 +141,39 @@ class BackupRecoverTest(unittest.TestCase):
             self.recover("Groove", dest)
         self.assertNoDestination(dest)
 
+    def test_cli_selects_exact_copy_when_song_and_folder_names_repeat(self):
+        root = self.work / "Two sessions"
+        title = "Buddy Backbeat"
+        takes = {}
+        for session in ("Rehearsal", "Show"):
+            folder = root / session / "Buddy-1"
+            takes[session] = wav(1500, len(session))
+            save(folder, {"name": title}, {"pack": session, "slot": 1}, takes={"kick": takes[session]})
+        before = snapshot(root)
+        dest = self.out / "selected"
+        with quiet() as log:
+            self.assertEqual(backup_recover.main([str(root), title, str(dest)]), 1)
+        for session in takes:
+            self.assertIn(f"{session}/Buddy-1", log.getvalue())
+        self.assertNoDestination(dest)
+        with quiet() as log:
+            self.assertEqual(backup_check.main([str(root), "--folder", "Show/Buddy-1"]), 0)
+        self.assertIn("Show/Buddy-1", log.getvalue())
+        self.assertNotIn("Rehearsal/Buddy-1", log.getvalue())
+        for selector in ("Buddy-1", "Gone/Buddy-1", "../Two sessions/Show/Buddy-1", str(root / "Show/Buddy-1")):
+            with self.subTest(selector=selector), quiet():
+                self.assertEqual(backup_recover.main([str(root), "--folder", selector, str(dest)]), 1)
+                self.assertNoDestination(dest)
+        with quiet():
+            args = [str(root), "--folder", "Show/Buddy-1", str(dest)]
+            self.assertEqual(backup_recover.main(args + ["--dry-run"]), 0)
+            self.assertNoDestination(dest)
+            self.assertEqual(backup_recover.main(args), 0)
+        song, revision, fallback = project_store.load(dest, {"pack": "Show", "slot": 1})
+        self.assertEqual((song["name"], revision, fallback), (title, 1, False))
+        self.assertEqual([f.read_bytes() for f in (dest / "audio").glob("*.wav")], [takes["Show"]])
+        self.assertEqual(snapshot(root), before)
+
     def test_refuses_unknown_or_ambiguous_project(self):
         with self.assertRaisesRegex(RecoveryError, "No CircuitBuddy project found named Nope"):
             self.recover("Nope", self.out / "x")
