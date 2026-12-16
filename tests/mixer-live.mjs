@@ -164,9 +164,39 @@ const tick=()=>new Promise(r=>setTimeout(r,5));
   assert(source.receive(feed.snapshot()));
   assert.equal(source.live().live,true);
   t+=3000;
-  assert.equal(source.live(),null,"a silent bridge falls back to the demo");
+  const tracks=Array.from({length:8},(_,i)=>({track:i+1,delay:64,reverb:0}));
+  feed.sends({source:"rhythm-midi-cc",active:true,tracks});
+  feed.rack([0,0,0,2,1,2]);
+  feed.message([...cb,107,7,1,1,2,73,90,5,7,247]);
+  source.receive(feed.snapshot());
+  assert.equal(source.live().channels[1].level,73);
+  assert.deepEqual(source.live().master.meter,[5,7]);
+  assert.equal(source.live().rhythmSends.tracks[0].reverb,0);
+  const assertOffline=(model)=>{
+    assert.equal(model.connected,false);
+    assert.equal(model.status,"Bridge disconnected · waiting for live mixer data");
+    assert(model.channels.every(ch=>ch.level===null && !ch.controls.level));
+    assert.equal(model.master.level,null);
+    assert.equal(model.master.meter,null);
+    assert.equal(model.rhythmSends.active,false);
+    assert(model.rhythmSends.tracks.every(t=>t.delay===null && t.reverb===null));
+  };
+  t+=2501;
+  assertOffline(source.live());
+  // An explicit disconnect retires readings immediately, even with a cached feed payload.
+  source.receive(feed.snapshot());
+  assert.equal(source.live().channels[1].level,73);
   source.receive({...feed.snapshot(),connected:false});
-  assert.equal(source.live(),null,"a disconnected bridge falls back to the demo");
+  assertOffline(source.live());
+  const reconnected=mixerFeed({channel:null});
+  reconnected.rack([0,0,0,2,1,2]);
+  source.receive(reconnected.snapshot());
+  assert.equal(source.live().connected,true);
+  assert.equal(source.live().channels[1].level,null,"a fresh bridge never inherits the old trim");
+  reconnected.message([...cb,107,7,1,1,2,0,88,0,0,247]);
+  source.receive(reconnected.snapshot());
+  assert.equal(source.live().channels[1].level,0,"a fresh zero is shown as a real reading");
+  assert.equal(source.live().master.level,88);
 }
 
 // 5. Through the real bridge: a mixer view says hello, the bridge polls the FM-1, and

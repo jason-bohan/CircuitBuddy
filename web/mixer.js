@@ -31,16 +31,31 @@ export function channelStatus(mix,i){
   return {blocked:false,label:ch.solo?"Solo":"In mix"};
 }
 const LIVE_TIMEOUT=2500;
-// Demo until a bridge page (rhythm-samples.html) publishes real Buddy Mixer state on
-// MIXER_CHANNEL; back to the untouched demo if the bridge goes quiet or disconnects.
+// Keep demo values out of a console that was showing the rig. On a lost feed
+// retain the read-only layout, but do not retain any previous device readings.
+function offlineMixer(){
+  const mix=liveMixer({connected:false,mixerOpen:false,
+    slots:Array.from({length:8},()=>({type:0,level:null}))});
+  for(const channel of mix.channels){
+    channel.name="—";channel.source="";channel.note="Waiting for bridge";
+  }
+  mix.master.hint="";mix.master.note="Waiting for bridge";
+  mix.status="Bridge disconnected · waiting for live mixer data";
+  return mix;
+}
 export function mixerSource({now=()=>Date.now(),timeout=LIVE_TIMEOUT}={}){
-  let feed=null,at=-Infinity;
+  let feed=null,at=-Infinity,hasConnected=false;
   return {
     receive(data){
       if(data?.kind!=="buddy-mixer")return false;
+      if(data.connected)hasConnected=true;
       feed=data.connected?data:null;at=now();return true;
     },
-    live(){return feed && now()-at<=timeout?liveMixer(feed):null;},
+    live(){
+      if(feed && now()-at<=timeout)return liveMixer(feed);
+      feed=null;
+      return hasConnected?offlineMixer():null;
+    },
   };
 }
 function mount(){
@@ -57,10 +72,10 @@ function mount(){
     return {delay:row.insertCell(),reverb:row.insertCell()};
   });
   const setText=(node,text)=>{if(node.textContent!==text)node.textContent=text;};
-  function renderSends(snapshot){
+  function renderSends(snapshot,connected){
     sends.hidden=!snapshot;
     if(!snapshot)return;
-    setText(sendStatus,snapshot.active
+    setText(sendStatus,!connected?"Bridge disconnected. Sends stay blank until observed again.":snapshot.active
       ?"Physical Rhythm tracks · last observed values (0–127). — means unread."
       :"No Rhythm project followed. Sends stay blank until observed.");
     snapshot.tracks.forEach(({track,delay,reverb})=>{
@@ -115,9 +130,9 @@ function mount(){
     for(const row of strip.querySelectorAll(".cells i"))row.innerHTML="<b></b>".repeat(11);
     container.append(strip);return strip;
   };
-  let strips=[],master;
+  let strips=[],master,badgeConnected;
   function build(next){
-    mode=next;lanes.replaceChildren();main.replaceChildren();
+    mode=next;badgeConnected=undefined;lanes.replaceChildren();main.replaceChildren();
     const make=mode==="live"?makeLiveStrip:makeStrip;
     strips=mix.channels.map((_,i)=>make(i,lanes));
     master=make("master",main);
@@ -171,9 +186,15 @@ function mount(){
   }
   function render(){
     const live=source.live();
-    renderSends(live?.rhythmSends);
+    renderSends(live?.rhythmSends,live?.connected);
     if((live?"live":"demo")!==mode)build(live?"live":"demo");
     if(live){
+      if(badgeConnected!==live.connected){
+        badgeConnected=live.connected;
+        document.querySelector(".full-label").textContent=live.connected?"LIVE · READ-ONLY FROM THE RIG":"OFFLINE · READ-ONLY";
+        document.querySelector(".embed-label").textContent=live.connected?"LIVE · READ-ONLY":"OFFLINE";
+        document.querySelector(".badge").dataset.live=String(live.connected);
+      }
       live.channels.forEach((ch,i)=>renderLive(strips[i],ch,liveChannelStatus(live,i),i));
       renderLive(master,live.master,{blocked:false,label:live.master.note},"master");
       document.querySelector("#mixer-status").textContent=live.status;
