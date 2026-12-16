@@ -47,6 +47,28 @@ function mount(){
   let mix=createMixer(),mode="";
   const source=mixerSource();
   const lanes=document.querySelector("#lanes"),main=document.querySelector("#master");
+  const sends=document.querySelector("#rhythm-sends");
+  const sendStatus=document.querySelector("#rhythm-send-status");
+  const sendBody=sends.querySelector("tbody");
+  const sendRows=Array.from({length:8},(_,i)=>{
+    const row=sendBody.insertRow();
+    const name=document.createElement("th");name.scope="row";name.textContent="Rhythm "+(i+1);
+    row.append(name);
+    return {delay:row.insertCell(),reverb:row.insertCell()};
+  });
+  const setText=(node,text)=>{if(node.textContent!==text)node.textContent=text;};
+  function renderSends(snapshot){
+    sends.hidden=!snapshot;
+    if(!snapshot)return;
+    setText(sendStatus,snapshot.active
+      ?"Physical Rhythm tracks · last observed values (0–127). — means unread."
+      :"No Rhythm project followed. Sends stay blank until observed.");
+    snapshot.tracks.forEach(({track,delay,reverb})=>{
+      const cells=sendRows[track-1];
+      setText(cells.delay,String(delay??"—"));
+      setText(cells.reverb,String(reverb??"—"));
+    });
+  }
   const format=v=>v===-60?"−∞ dB":(v>0?"+":"")+String(v).replace("-","−")+" dB";
   const percent=v=>v===null?"—":v+"%";
   const makeStrip=(index,container)=>{
@@ -107,7 +129,7 @@ function mount(){
     document.querySelector(".subtitle").textContent=live?"Eight Buddy slots and the FM-1 output.":"Eight channels and a stereo master.";
     const footer=document.querySelector("footer");
     if(footer)footer.textContent=live
-      ?"Levels as the FM-1 reports them. Change them with K1, K2 or Rhythm knobs 1–8 while Buddy Mixer is open. Mute, solo and sends are not on this rig; slots have no meters."
+      ?"Levels as the FM-1 reports them. Change them with K1, K2 or Rhythm knobs 1–8 while Buddy Mixer is open. Buddy slots have no mute, solo, sends or individual meters. Observed Rhythm sends are listed separately."
       :"Demo controls only. Fader values are settings, not live meters. The FM-1 editor and audio routing are unchanged.";
   }
   function renderStrip(strip,ch,status){
@@ -149,6 +171,7 @@ function mount(){
   }
   function render(){
     const live=source.live();
+    renderSends(live?.rhythmSends);
     if((live?"live":"demo")!==mode)build(live?"live":"demo");
     if(live){
       live.channels.forEach((ch,i)=>renderLive(strips[i],ch,liveChannelStatus(live,i),i));

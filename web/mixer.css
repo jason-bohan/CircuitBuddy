@@ -88,3 +88,12 @@ button:disabled{opacity:.42;cursor:not-allowed;background:#1c2830;border-style:d
 .hint{font-size:.6rem;color:var(--muted);margin-top:3px;line-height:1.25}
 .embedded .hint{display:none}
 .trim[hidden],.guide[hidden]{display:none}
+
+/* Rhythm sends belong to the sampler's eight physical tracks, not the Buddy strips. */
+#rhythm-sends{border-top:1px solid #40525a;padding:9px 15px;color:var(--muted);font-size:.75rem}
+#rhythm-sends summary{cursor:pointer;color:#e8efef;font-weight:650}
+#rhythm-sends summary small{margin-inline-start:.4em;font-weight:400}
+#rhythm-send-status{margin:.5em 0}
+#rhythm-sends table{width:min(100%,360px);border-collapse:collapse}
+#rhythm-sends :is(th,td){text-align:left;padding:4px 8px;border-bottom:1px solid #364852}
+#rhythm-sends td{font: .75rem ui-monospace,monospace;color:#b8f2d8}

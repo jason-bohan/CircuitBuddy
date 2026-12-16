@@ -18,6 +18,14 @@
     <div id="lanes" tabindex="0" role="region" aria-label="Mixer channels, scroll for more"></div>
     <aside id="master" aria-label="Master output"></aside>
   </div>
+  <details id="rhythm-sends" hidden>
+    <summary>Rhythm delay &amp; reverb sends <small>Read-only</small></summary>
+    <p id="rhythm-send-status"></p>
+    <table aria-label="Physical Rhythm track sends">
+      <thead><tr><th scope="col">Track</th><th scope="col">Delay</th><th scope="col">Reverb</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </details>
   <footer>Demo controls only. Fader values are settings, not live meters. The FM-1 editor and audio routing are unchanged.</footer>
 </main>
 <script type="module" src="mixer.js"></script>
