@@ -134,6 +134,37 @@ class BackupCheckTest(unittest.TestCase):
         self.assertEqual((self.statuses(plain), plain["proven"]), ({"kick": OK}, 1))
         self.assertEqual(snapshot(self.root), before)
 
+    def test_damaged_slot_is_not_ready_even_with_a_complete_revision(self):
+        for native in (False, True):
+            for damage_newest in (False, True):
+                with self.subTest(native=native, damage_newest=damage_newest):
+                    folder = self.root / f"fallback-{native}-{damage_newest}"
+                    rhythm = {"pack": "Night", "slot": 1}
+                    if native:
+                        rhythm["sample_digests"] = {"3": "x"}
+                    save(folder, {"name": "Fallback"}, rhythm, takes={"kick": wav(100, 2)})
+                    save(folder, {"name": "Fallback"}, rhythm, keep_audio=["kick"])
+                    self.assertEqual(exit_code(check_backup(folder)), 2 if native else 0)
+                    revisions, _ = project_store.read_revisions(folder)
+                    _, slot, _ = revisions[int(damage_newest)]
+                    (folder / f"song-{slot}.json").write_bytes(b"torn write")
+                    before = snapshot(folder)
+
+                    report = check_backup(folder)[0]
+                    surviving = 1 if damage_newest else 2
+                    self.assertEqual((report["newest"], report["proven"]), (surviving, surviving))
+                    self.assertTrue(report["damaged"])
+                    self.assertEqual(self.statuses(report), {"kick": OK})
+                    with contextlib.redirect_stdout(io.StringIO()) as out:
+                        code = backup_check.main([str(folder)])
+                    self.assertEqual(snapshot(folder), before)
+                    self.assertEqual(code, 1)
+                    text = out.getvalue()
+                    self.assertIn(f"Newest readable revision: {surviving}", text)
+                    self.assertIn("one revision slot is damaged", text)
+                    self.assertIn(f"Proven complete revision: {surviving}", text)
+                    self.assertIn("Not ready:", text)
+
     def test_unreadable_project_is_reported_not_repaired(self):
         broken = self.root / "broken"
         broken.mkdir()
