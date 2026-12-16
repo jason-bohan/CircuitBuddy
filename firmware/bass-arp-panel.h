@@ -60,7 +60,7 @@ static void cb_draw_arp_overlay(const struct cb_arp_overlay *panel){
     char lane[20]="LOCAL";
     if(target.slot<8)panel_value(lane,"SLOT ",target.slot+1,"");
     lcd_fill(0,0,240,240,C_BLACK);
-    panel_header("ENGINE","ARP",P_SKY,target.kind?lane:"UNAVAILABLE");
+    panel_header("FM-1","LOCAL ARP",P_SKY,target.kind?lane:"UNAVAILABLE");
     panel_title("Arpeggiator",names[target.kind]);
     if(!target.kind){
         panel_stage(80);
@@ -73,17 +73,38 @@ static void cb_draw_arp_overlay(const struct cb_arp_overlay *panel){
     static const char *const labels[]={"Off","Up","Down","Up-down"};
     unsigned mode=cb_arp_value(target);
     if(mode>=CB_ARP_MODE_COUNT)mode=CB_ARP_OFF;
-    panel_stage(90);
+    /* Only the selected order is known here. The contour is a static
+     * illustration, not a note display, a step counter or a live playhead. */
+    static const uint8_t contour[3][8]={
+        {0,1,2,3,4,5,6,7}, {7,6,5,4,3,2,1,0}, {0,2,4,6,4,2,0,2}
+    };
+    panel_stage(101);
+    cv_text(9,7,&FONT_XS,"ORDER PREVIEW",P_GRAY);
+    cv_text(215-text_w(&FONT_B,labels[mode]),5,&FONT_B,labels[mode],mode?P_SKY:P_GRAY);
+    cv_rect(8,26,208,1,P_RULE);
+    for(unsigned row=0;row<3;row++)cv_rect(10,38+(int)row*16,204,1,P_RULE);
+    if(mode==CB_ARP_OFF){
+        for(int x=18;x<=202;x+=13)cv_rect(x,54,5,1,P_GRAY);
+    }else{
+        const uint8_t *points=contour[mode-1];
+        for(unsigned i=1;i<8;i++){
+            int x=19+26*(int)i,y=72-5*points[i],py=72-5*points[i-1];
+            cv_line(x-26,py,x,y,P_SKY);cv_line(x-26,py+1,x,y+1,P_SKY);
+        }
+        for(unsigned i=0;i<8;i++){
+            int x=19+26*(int)i,y=72-5*points[i];
+            cv_rect(x-2,y-2,5,5,P_SKY);
+        }
+    }
+    static const char *const chips[]={"OFF","UP","DOWN","UP/DOWN"};
     for(unsigned i=0;i<CB_ARP_MODE_COUNT;i++){
-        int x=8+108*(i%2),y=8+40*(i/2);
-        uint16_t ink=i==mode?P_SKY:P_GRAY;
-        panel_frame(x,y,100,34,i==mode?P_SKY:P_RULE);
-        if(i==mode)cv_rect(x+1,y+1,98,32,panel_mix(P_STAGE,P_SKY,25));
-        cv_text(x+9,y+7,&FONT_B,labels[i],ink);
-        if(i==mode)cv_rect(x+83,y+13,6,6,P_SKY);
+        int x=8+53*(int)i,w=48;
+        if(i==mode)cv_rect(x,82,w,15,panel_mix(P_STAGE,P_SKY,27));
+        panel_frame(x,82,w,15,i==mode?P_SKY:P_RULE);
+        cv_text(x+(w-text_w(&FONT_T,chips[i]))/2,82,&FONT_T,chips[i],i==mode?P_TEXT:P_GRAY);
     }
     cv_blit(8,52);
-    panel_control(0,"SELECT Mode",labels[mode],-1,P_SKY);
-    panel_control(1,"RATE","1/16",-1,P_GRAY);
-    panel_keys(PK("ARP","Back",0),PK("HOME","Back",0),PN);
+    panel_control(0,"RATE (FIXED)","1/16",-1,P_GRAY);
+    panel_control(1,"GATE (FIXED)","73%",-1,P_GRAY);
+    panel_keys(PK("SELECT","Order",P_SKY),PK("ARP","Back",0),PK("HOME","Back",0));
 }

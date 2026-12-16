@@ -173,24 +173,32 @@ int main(void){
     assert(panel.open && cb_arp_same(panel.target,focus) && !packets);
     assert(bass_clock_steps==37 && bass_lane[slot].origin==37 && target_count(slot,0)==2);
     cb_draw_arp_overlay(&panel);
-    assert(lcd[74][102]==swap16(P_SKY) && lcd[74][210]!=swap16(P_SKY));
+    /* Off selects its chip and does not draw a misleading active contour. */
+    assert(lcd[134][16]==swap16(P_SKY) && lcd[134][69]!=swap16(P_SKY));
+    assert(lcd[124][27]!=swap16(P_SKY) && lcd[89][209]!=swap16(P_SKY));
 
     assert(cb_arp_adjust(&panel,focus,1));
     const uint8_t expected[]={240,125,67,66,73,3,96,38,1,1,0,0,0,0,0,0,247};
     assert(packets==1 && bytes==sizeof expected && !memcmp(outgoing,expected,bytes));
     assert(bass_lane[other].patch.arp==3 && bass_clock_steps==37);
     cb_draw_arp_overlay(&panel);
-    assert(lcd[74][102]!=swap16(P_SKY) && lcd[74][210]==swap16(P_SKY));
+    assert(lcd[134][16]!=swap16(P_SKY) && lcd[134][69]==swap16(P_SKY));
+    assert(lcd[124][27]==swap16(P_SKY) && lcd[89][209]==swap16(P_SKY));
     bass_block(64);
     assert(target_count(slot,53)==1 && target_count(slot,60)==0);
     bass_clock_steps++;
     bass_block(64);
     assert(target_count(slot,60)==1 && target_count(slot,53)==0);
     assert(cb_arp_adjust(&panel,focus,1)); /* Down starts from the higher held note. */
+    cb_draw_arp_overlay(&panel);
+    assert(lcd[134][122]==swap16(P_SKY) && lcd[89][27]==swap16(P_SKY) && lcd[124][209]==swap16(P_SKY));
     bass_block(64);
     assert(target_count(slot,60)==1 && target_count(slot,53)==0);
     assert(cb_arp_adjust(&panel,focus,INT_MAX));
     assert(bass_lane[slot].patch.arp==3 && packets==3);
+    cb_draw_arp_overlay(&panel);
+    assert(lcd[134][175]==swap16(P_SKY));
+    assert(lcd[94][105]==swap16(P_SKY) && lcd[124][183]==swap16(P_SKY));
     assert(!cb_arp_adjust(&panel,focus,1) && packets==3);
 
     /* A focus change must not direct a stale editor event to the new track. */
