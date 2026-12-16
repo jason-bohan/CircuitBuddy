@@ -2,6 +2,7 @@ import {motionPoint,editMotion,placePoint} from "./buddy-play-motion.js";
 import {buddyPlayPanel} from "./buddy-play-panel.js";
 import {controlNames,controlValue,defaultPatch,validPatch} from "./buddy-play-voice.js";
 import {bindHeldButton} from "./rhythm-gestures.js";
+import {TapTempo} from "./tap-tempo.js";
 import {bloomTakes,bloomPlayer,pressureBloom,validBloomRegions,motionKnobs,validPadMotion} from "./pressure-bloom.js";
 import {bindCuePads} from "./lab-cue-pads.js";
 import {LabSectionCue,fillSnareVelocity} from "./lab-section-cue.js";
@@ -1037,7 +1038,17 @@ $("settingsScreen").onclick=()=>{$("panelSettings").close();$("openScreen").clic
 $("settingsMidi").onclick=()=>{$("panelSettings").close();$("connectHardware").focus();};
 
 $("panelSave").onclick=()=>save();$("projects").onclick=()=>cardMode?$("load").click():$("load").focus();
-$("tempoKey").onclick=()=>$("tempo").focus();$("pageSelect").onclick=()=>setPage((page+1)%8);
+const tapTempo=new TapTempo();
+let tapTempoModified=false;
+bindHeldButton($("tempoKey"),{press(event){
+ tapTempoModified=shiftHeld()||event.shiftKey;
+ if(!tapTempoModified){tapTempo.reset();return;}
+ const value=tapTempo.tap(event.timeStamp);
+ if(value===null){msg(`Tap tempo · ${tapTempo.taps.length} of 3`);return;}
+ $("tempo").value=value;
+ route();dirty();
+},release(cancelled){if(!cancelled&&!tapTempoModified)$("tempo").focus();}});
+$("pageSelect").onclick=()=>setPage((page+1)%8);
 function tapPatterns(){cancelStepModifiers();closeMixer();leaveRhythmEffectView();render();}
 if(sections){
  $("sectionControls").hidden=false;
@@ -1127,7 +1138,7 @@ for(const event of ["keydown","keyup"])window.addEventListener(event,e=>{
 });
 function cancelPanelButtons(){
  cuePads?.cancel();
- keyboardShifts.clear();cancelDials();cancelShift();cancelMixer();cancelNote();cancelFX();cancelStepModifiers();for(const cancel of cancelTrackKeys)cancel();clearGridPerformance();paintShift();
+ keyboardShifts.clear();tapTempo.reset();cancelDials();cancelShift();cancelMixer();cancelNote();cancelFX();cancelStepModifiers();for(const cancel of cancelTrackKeys)cancel();clearGridPerformance();paintShift();
 }
 window.addEventListener("blur",cancelPanelButtons);
 window.addEventListener("pagehide",cancelPanelButtons);
@@ -1164,7 +1175,7 @@ $("soundColor").oninput=e=>{tracks[tr].color=e.target.value;dirty();render();};
 $("mute").onclick=()=>{tracks[tr].mute=!tracks[tr].mute;dirty();render();};
 for(const [field,hi] of [["velocity",127],["repeats",4]])$(field).oninput=()=>{if(midi){writeEditorStep(selected,{...editorStep(selected),[field]:clamp(Number($(field).value),1,hi)});dirty();render();}};
 const bpm=()=>clamp(Math.round(Number($("tempo").value)||112),40,240);
-$("tempo").onchange=()=>{$("tempo").value=bpm();route();dirty();};$("master").oninput=()=>{route();sendState();};$("filter").oninput=route;
+$("tempo").onchange=()=>{tapTempo.reset();$("tempo").value=bpm();route();dirty();};$("master").oninput=()=>{route();sendState();};$("filter").oninput=route;
 function schedule(){
  while(nextTime<rig.ctx.currentTime+.08){
   const at=Math.max(nextTime,rig.ctx.currentTime),col=nextCol,beat=15/bpm();
@@ -1343,6 +1354,7 @@ async function loadProject(initial=false){if(cardBusy)return;cancelStepModifiers
  installProgram(restoredProgram,bloomPlayer(restoredProgram.takes),null);
  bloom.setRegions(restoredRegions);bloom.setPatch(restoredPatch);
  setTape(restoredTape);
+ tapTempo.reset();
  organLoop=restoredLoop;cancelAll();scan=savedScan;rig.setScan(scan);chorus=restoredChorus;rig.setChorus(chorus);setEffect(restoredFX);steps=p.steps;tracks=p.tracks;patternLength=p.patternLength;fillEdits=p.fillEdits??Array(128).fill(null);$("tempo").value=p.bpm;
  setArp(engineArps[rig.engine]);$("master").value=p.master??75;$("filter").value=p.filter??0;
  if(cardMode)cardRevision=card.revision;
