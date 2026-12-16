@@ -27,6 +27,9 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 | Item | Status |
 | --- | --- |
 | [Two-device emulation roadmap](docs/EMULATION_ROADMAP.md) | Codex maintains the tracker. Emulator milestones, owners, reproductions and hardware comparisons are recorded separately. |
+| WTS Tape motion controls on the FM-1 emulator | 🚧 Codex (2026-12-16 12:20), codex/tape-motion-controls; web/fm1.js, web/lab.js, web/display.js and Tape tests. Expose Wow and Flutter alongside Drive and Mix. |
+| Visible per-hit lock readback in the software kit | 🚧 Codex (2026-12-16 12:20), codex/kit-lock-readback; web/drum-panel.js, web/rhythm-samples.html and kit UI tests. Distinguish base values and explicit locks on the selected hit. |
+| Choose between same-named projects in a backup | 🚧 Codex (2026-12-16 12:20), codex/rhythm-flash-model; tools/backup_check.py, tools/backup_recover.py, backup tests and docs/SETUP_AND_RECOVERY.md. Identify a specific project folder during check and recovery. |
 | Tape FX on an audible emulator route (slice 11) | ✅ Codex (2026-12-16). WTS has a Tape FX insert with wet/dry, drive and bypass. Chromium verifies rendered audio, unchanged backing and Buddy Backbeat recall (tests/test_wts_tape.py). |
 | Chorus display menu count after Tape FX | ✅ Pacdot / Chorus expectation (2026-12-16). The display regression now verifies Chorus is the second of three inserts. Focused Node display checks passed; no production code changed. |
 | Per-hit FX locks and song recall (slice 12) | ✅ Codex (2026-12-16). Per-voice kit Drive locks play on the targeted hit, clear to the base setting and survive a cold project reload. See docs/PARAMETER_LOCKS.md. |
