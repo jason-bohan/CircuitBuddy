@@ -14,9 +14,7 @@ def fixture():
     return dict(backbeat(), pressureBloom=dict(length=16, notes=notes), padRegions=regions)
 
 
-def record_slide(page, url):
-    from playwright.sync_api import expect
-
+def observe_playback(page):
     page.route("**/audio.js", observe_drums)
     page.add_init_script("""window.loopVoices=[];
         const start=AudioBufferSourceNode.prototype.start;
@@ -24,6 +22,29 @@ def record_slide(page, url):
             if(this.loop && this.buffer?.duration===6) loopVoices.push({source:this,at});
             return start.call(this,at,...rest);
         };""")
+
+
+def check_slide_laps(page, steps, expected_starts):
+    laps = page.evaluate("""async steps => {
+        const beat=15/Number(document.querySelector('#tempo').value),bar=16*beat;
+        const start=hits[0].at+bar*Math.ceil((audioTime()+.15-hits[0].at)/bar);
+        const read=[];
+        for(let lap=0;lap<2;lap++)for(const step of steps){
+            const down=start+lap*bar;
+            while(audioTime()<down+(step+.55)*beat)await new Promise(r=>setTimeout(r,3));
+            const chord=loopVoices.filter(v=>Math.abs(v.at-down)<.025);
+            read.push(chord.map(({source})=>[source.loopStart,source.loopEnd].map(v=>Math.round(v*48000))));
+        }
+        return read;
+    }""", steps)
+    for chord, start in zip(laps, expected_starts*2, strict=True):
+        assert chord == [[start,start+9600],[9600,19200],[start,start+9600]], (chord, start)
+
+
+def record_slide(page, url):
+    from playwright.sync_api import expect
+
+    observe_playback(page)
     page.goto(url + "/?pattern=buddy-backbeat&card=sim&keys=pressure-bloom")
     expect(page.locator("#status")).to_contain_text("Loaded Buddy Backbeat", timeout=20000)
     page.frame_locator("#fm").get_by_role("button", name="EDIT", exact=True).click()
@@ -82,18 +103,5 @@ class LoopSlide(unittest.TestCase):
                 page.locator("#padTake").select_option("0")
                 page.locator("#play").click()
                 page.wait_for_function("window.hits?.length")
-                laps = page.evaluate("""async () => {
-                    const beat=15/Number(document.querySelector('#tempo').value),bar=16*beat;
-                    const start=hits[0].at+bar*Math.ceil((audioTime()+.15-hits[0].at)/bar);
-                    const read=[];
-                    for(let lap=0;lap<2;lap++)for(const step of [0,3,4,9,10,14]){
-                        const down=start+lap*bar;
-                        while(audioTime()<down+(step+.55)*beat)await new Promise(r=>setTimeout(r,3));
-                        const chord=loopVoices.filter(v=>Math.abs(v.at-down)<.025);
-                        read.push(chord.map(({source})=>[source.loopStart,source.loopEnd].map(v=>Math.round(v*48000))));
-                    }
-                    return read;
-                }""")
-                for chord, start in zip(laps, [9600,9600,28800,28800,57600,57600]*2, strict=True):
-                    self.assertEqual(chord, [[start,start+9600],[9600,19200],[start,start+9600]])
+                check_slide_laps(page,[0,3,4,9,10,14],[9600,9600,28800,28800,57600,57600])
                 expect(page.locator("#play")).to_have_attribute("aria-label", "Stop")

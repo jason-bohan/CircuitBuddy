@@ -18,9 +18,24 @@ To record a loop slide, start Buddy Backbeat, open **EDIT**, select the take and
 
 ## Move a sweep point
 
-Press **LFO** or **Sweep editor** to see all three lanes. Triangles mark note starts. The vertical line follows the phrase clock. With Record off, turn **SELECT** to choose a lane, **K1** to choose an existing point, and **K2** to preview its destination. Press **SEL** to commit. An occupied destination swaps values with the source. An empty destination moves the point. Press **Save** to keep the edit.
+Press **LFO** or **Sweep editor** to see Cutoff, Resonance and Bloom. A take with recorded loop slides adds a blue Loop slide lane. Triangles mark note starts. The vertical line follows the phrase clock. With Record off, turn **SELECT** to choose a lane, **K1** to choose an existing point, and **K2** to preview its destination. Press **SEL** to commit. An occupied destination swaps values with the source. An empty destination moves the point. Press **Save** to keep the edit.
 
 In the Buddy Backbeat rehearsal, the 75% Resonance point moved from step 6 to the second chord on step 9. Step 6 took the original 44% value from step 9.
+
+## Rhythm shortcuts for Buddy Play
+
+Press **Pattern Settings** to open or leave Motion. **Sample Rec** opens the waveform for the selected take. In either editor, **▼ / ▲** select the next or previous take. The Motion screen shows the root MIDI note and round robin for the slide lane.
+
+| Rhythm knob in Motion | Assignment | Rhythm knob in Motion | Assignment |
+| --- | --- | --- | --- |
+| 1 | Choose a lane | 5 | Cutoff value |
+| 2 | Select the source step | 6 | Resonance value |
+| 3 | Choose the destination step | 7 | Select the take |
+| 4 | Slide the loop, preserving its width | 8 | Bloom value |
+
+With Record off, the four value knobs write a point on the selected source step. To retime a slide while playing, select **Loop slide**, set knob 2 to **11**, set knob 3 to **13**, then press **Gate**. Use **Duplicate** to copy to an empty destination or **Clear** to remove the selected point. Step 1 anchors the initial loop position. Press **Save** to keep the edit with Buddy Backbeat.
+
+On the waveform page, **Gate** toggles the take's loop. Knobs 2 and 3 trim the loop ends and knob 4 slides it. Knobs 1 and 5–8 control the corresponding sound macros. On the performance page all eight knobs play the preset's macros.
 
 ## Local setup
 

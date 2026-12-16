@@ -1,4 +1,4 @@
-import {motionPoint,editMotion,placePoint} from "./buddy-play-motion.js";
+import {motionNames,laneLabel,motionPoint,editMotion,placePoint} from "./buddy-play-motion.js";
 import {buddyPlayPanel} from "./buddy-play-panel.js";
 import {controlNames,controlValue,defaultPatch,validPatch} from "./buddy-play-voice.js";
 import {bindHeldButton} from "./rhythm-gestures.js";
@@ -61,6 +61,7 @@ function resetTakeMenu(){
 }
 function installProgram(next,player,buffer){
  bloom.clear();bloom=player;program=next;requestedProgram=next.id;padBuffer=buffer;
+ resetMotion();
  for(const id of livePad.keys())pendingNotes.delete(id);
  livePad.clear();sequencedPad.clear();padLoop.ends.clear();
  $("padLoadState").textContent="";$("padProgram").value=next.id;resetTakeMenu();bloom.tempo(bpm());
@@ -142,9 +143,93 @@ let padFocus=0,padMotion={},heardMacros={};
 function panelPatch(){return Object.assign(bloom.patch,heardMacros);}
 const hasPadMotion=()=>bloom.hasSlides||Object.values(padMotion).some(lane=>Object.keys(lane).length);
 let motionSelection=motionPoint(padMotion,"resonance"),padHead=-1;
+let motionTake=0;
+const inPadMotion=()=>padSelected()&&editPage==="padMotion"&&!mixer.open;
+const motionLanes=()=>({...padMotion,slides:bloom.slideLane(motionTake)});
+function resetMotion(preferEditor=false){
+ motionTake=bloom.editor.index;
+ if(!preferEditor && bloom.hasSlides && !bloom.slideLane(motionTake))
+   motionTake=program.takes.findIndex((_,i)=>bloom.slideLane(i));
+ const lanes=motionLanes();
+ motionSelection=motionPoint(lanes,lanes.slides?"slides":"resonance");
+}
+function commitMotion(){
+ if(!padArmed && placePoint(motionLanes(),motionSelection)){
+   motionSelection={...motionSelection,from:motionSelection.to};dirty();
+ }
+ render();
+}
 function openMotion(){
  if(editPage==="padMotion"){openPage("step");return;}
- motionSelection=motionPoint(padMotion,"resonance");openPage("padMotion");
+ resetMotion(editPage==="padLoop");openPage("padMotion");
+}
+function selectMotionTake(index){
+ motionTake=clamp(index,0,program.takes.length-1);
+ motionSelection=motionPoint(motionLanes(),"slides");
+ render();
+}
+const buddyShortcuts=()=>padSelected()&&view==="Steps"&&!mixer.open&&["step","engines","padLoop","padMotion"].includes(editPage);
+function showBuddyTake(){
+ const index=inPadMotion()?motionTake:bloom.editor.index;
+ cancelDials();bloom.select(index);openPage("padLoop");loadSelectedTake();
+}
+function turnTake(delta){
+ if(inPadMotion()){selectMotionTake(motionTake+delta);return;}
+ bloom.setLocked(true);selectTake(clamp(bloom.editor.index+delta,0,program.takes.length-1));
+}
+function editSelectedPoint(copy){
+ const {name,from,to}=motionSelection,lane=motionLanes()[name];
+ if(padArmed){msg("Disarm Record to edit a point");return;}
+ if(!lane||!Object.hasOwn(lane,from)){msg("Choose a recorded point");return;}
+ if(copy){
+   if(from===to){msg("Choose a destination with knob 3");return;}
+   if(Object.hasOwn(lane,to)){msg("Choose an empty step to copy to");return;}
+   lane[to]=lane[from];motionSelection={name,from:to,to};
+ }else{
+   if(name==="slides"&&from===0){msg("Step 1 sets the starting loop position");return;}
+   delete lane[from];motionSelection=motionPoint(motionLanes(),name);
+ }
+ dirty();render();
+}
+const motionDials=["Lane","Point step","Destination","Loop slide","Cutoff","Resonance","Take","Bloom"];
+function motionMax(i){
+ if(i===0)return motionNames.length-1;
+ if(i===1||i===2)return padLoop.length-1;
+ if(i===6)return program.takes.length-1;
+ return 100;
+}
+function motionDialValue(i){
+ const {name,from,to}=motionSelection;
+ if(i===0)return motionNames.indexOf(name);
+ if(i===1||i===2)return Math.max(0,i===1?from:to);
+ if(i===6)return motionTake;
+ const key=i===3?"slides":motionDials[i].toLowerCase();
+ const lane=motionLanes()[key]??{};
+ const point=Object.keys(lane).map(Number).filter(n=>n<=Math.max(0,from)).at(-1);
+ if(key==="slides"){
+   const frame=lane[point]??bloom.slideBase(motionTake);
+   return clamp(Math.round(100*frame/Math.max(1,bloom.slideTravel(motionTake))),0,100);
+ }
+ return lane[point]??panelPatch()[i];
+}
+function changeMotionDial(i,value){
+ if(i===0)motionSelection=motionPoint(motionLanes(),motionNames[value]);
+ else if(i===1)motionSelection={...motionSelection,from:value,to:value};
+ else if(i===2)motionSelection={...motionSelection,to:value};
+ else if(i===6){selectMotionTake(value);return;}
+ else{
+   if(padArmed&&clock===null){msg("Press Play to record motion");return;}
+   const step=padArmed?recordTick()%padLoop.length:Math.max(0,motionSelection.from);
+   const name=i===3?"slides":motionDials[i].toLowerCase();
+   if(i===3){
+     if(!bloom.editSlide(motionTake,step,value*bloom.slideTravel(motionTake)/100,padArmed)){
+       msg("Enable the take loop in Edit");return;
+     }
+   }else if(padArmed){changePad(i,value);}
+   else{(padMotion[name]??={0:panelPatch()[i]})[step]=value;}
+   motionSelection={name,from:step,to:step};dirty();
+ }
+ render();
 }
 $("padSweeps").onclick=openMotion;
 const padPerformance=()=>padSelected()&&["step","engines"].includes(editPage)&&!mixer.open;
@@ -598,8 +683,12 @@ function sendState(force=false){
   const rollVisible=!$("organRoll").hidden;
   const ringsVisible=!$("ringsRoll").hidden;
   const region=editingPad?bloom.editor:null;
-  if(padView && editPage==="padMotion")padView.motion={length:padLoop.length,lanes:padMotion,selection:motionSelection,
-    chords:[...new Set(padLoop.notes.map(n=>n.step))],head:padHead,armed:padArmed};
+  if(padView && editPage==="padMotion"){
+    const take=program.takes[motionTake];
+    padView.motion={length:padLoop.length,lanes:motionLanes(),selection:motionSelection,
+      takeLabel:"Root "+take.root+" / RR "+(take.rr+1),rate:take.samplerate,travel:bloom.slideTravel(motionTake),
+      chords:[...new Set(padLoop.notes.map(n=>n.step))],head:padHead,armed:padArmed};
+  }
   if(region)padView.editor=region;
   if(padView){padView.patch=panelPatch();padView.focus=padFocus;padView.program=program.name;padView.factory=program!==stockProgram;padView.macros=program.macros;}
   $("buddyPlayPanel").hidden=!padSelected();
@@ -641,6 +730,19 @@ function paintTransport(){
 }
 function render(){
  paintTransport();
+ const shortcuts=buddyShortcuts(),motion=inPadMotion();
+ for(const [id,legend,action] of [["sampleRecKey","Drum Pads","Take editor"],["gateKey","Micro Step",motion?"Apply move":"Loop on / off"],["patternSettingsKey","Probability",motion?"Leave Motion":"Motion editor"]]){
+   const button=$(id),caption=button.querySelector("small,em");button.disabled=!shortcuts;
+   const text=shortcuts?action:legend;if(caption.textContent!==text)caption.textContent=text;
+   if(shortcuts)button.title=action;else button.removeAttribute("title");
+ }
+ if(shortcuts&&(motion||editPage==="padLoop")){
+   $("first").setAttribute("aria-label","Next take");$("second").setAttribute("aria-label","Previous take");
+ }else{
+   $("first").setAttribute("aria-label","Show sounds 5 to 8");$("second").setAttribute("aria-label","Show sounds 1 to 4");
+ }
+ $("clearKey").title=motion?"Clear this motion point":"Hold Clear and press a step pad";
+ $("duplicateKey").title=motion?"Copy this point to the selected empty destination":"Hold Duplicate, then press a source and destination steps on the same lane";
  const isOrgan=rig.engine==="Organ"&&editPage==="engines";
  const isRings=rig.engine==="Rings"&&editPage==="engines";
  $("ringsRoll").hidden=!isRings;
@@ -833,15 +935,18 @@ $("padTake").onchange=()=>selectTake(Number($("padTake").value));
 $("padTakeLock").onchange=()=>{bloom.setLocked($("padTakeLock").checked);render();};
 $("padLoopToggle").onclick=()=>{bloom.toggleLoop();dirty();render();};
 function dialTarget(i,shift=false){
+ if(inPadMotion()&&view==="Steps")return {kind:"motion",min:0,max:motionMax(i)};
  if(editPage==="padLoop"&&padSelected()&&!mixer.open&&(i===1||i===2))
    return {kind:i===1?"loopStart":"loopEnd",min:0,max:Math.ceil(bloom.editor.frames/markerUnit())};
  if(editPage==="padLoop"&&padSelected()&&!mixer.open&&i===3)
    return {kind:"loopPosition",min:0,max:Math.ceil(lastLoopPosition()/markerUnit())};
+ if(buddyShortcuts()&&editPage==="padLoop")return {kind:"padMacro",min:0,max:100};
  if(padPerformance()&&view==="Steps")return {kind:"padMacro",min:0,max:100};
  const kind=view==="TrackFX"?sendFamily:mixer.open?(shiftHeld()||shift?"pan":"volume"):"macro";
  return {kind,lane:kind==="macro"?tr:i,min:kind==="pan"?-100:0,max:kind==="pan"?100:127};
 }
 function dialValue(i,{kind,lane}){
+ if(kind==="motion")return motionDialValue(i);
  if(kind==="padMacro")return panelPatch()[i];
  if(kind==="loopStart"||kind==="loopEnd")return bloom.editor[kind]/markerUnit();
  if(kind==="loopPosition")return bloom.editor.loopStart/markerUnit();
@@ -849,6 +954,7 @@ function dialValue(i,{kind,lane}){
 }
 function changeDial(i,{kind,lane,min,max},value){
  const v=clamp(Math.round(value),min,max);
+ if(kind==="motion"){changeMotionDial(i,v);return;}
  if(kind==="padMacro"){changePad(i,v);return;}
  if(kind==="loopStart"||kind==="loopEnd"||kind==="loopPosition"){adjustPadMarker(kind,v*markerUnit());return;}
  if(kind==="macro"){tracks[lane].macro[i]=v;dirty();}
@@ -882,6 +988,12 @@ for(let i=0;i<8;i++){
    if(kind==="padMacro"){
      range.setAttribute("aria-label","Rhythm "+program.macros[i]);range.setAttribute("aria-valuetext",controlValue(i,v,program!==stockProgram));
      title.textContent=(i+1)+" "+program.macros[i];read.textContent=controlValue(i,v,program!==stockProgram);
+   }
+   if(kind==="motion"){
+     const value=i===0?laneLabel(motionNames[v]):i===6?"Root "+program.takes[v].root+" / RR "+(program.takes[v].rr+1):
+       i===1||i===2?"Step "+(v+1):v+"%";
+     range.setAttribute("aria-label","Motion "+motionDials[i]);range.setAttribute("aria-valuetext",value);
+     title.textContent=(i+1)+" "+motionDials[i];read.textContent=value;
    }
    if(loop){
      const name={loopStart:"Loop start",loopEnd:"Loop end",loopPosition:"Move loop"}[kind],seconds=(v*.05).toFixed(2)+" s";
@@ -1107,20 +1219,18 @@ const cancelMixer=bindHeldButton($("mixerKey"),{
 const cancelNote=bindHeldButton($("seqView"),{press:openSequencer});
 const cancelFX=bindHeldButton($("fxView"),{press:openTrackFX});
 const clearKey=$("clearKey");
-clearKey.title="Hold Clear and press a step pad";
 function paintClear(){
  clearKey.setAttribute("aria-pressed",clearHeld);
  clearShortcut.setAttribute("aria-pressed",clearNext);
 }
 const cancelClear=bindHeldButton(clearKey,{
- press(event){if(view==="Steps"&&!mixer.open&&!shiftHeld()&&!event.shiftKey){
+ press(event){if(inPadMotion()&&buddyShortcuts()){editSelectedPoint(false);return;}if(view==="Steps"&&!mixer.open&&!shiftHeld()&&!event.shiftKey){
    cancelDuplicateState();clearHeld=true;paintClear();
  }},
  release(){clearHeld=false;paintClear();}
 });
 function cancelClearState(){clearNext=false;cancelClear();paintClear();}
 const duplicateKey=$("duplicateKey");
-duplicateKey.title="Hold Duplicate, then press a source and destination steps on the same lane";
 function paintDuplicate(){
  duplicateKey.setAttribute("aria-pressed",duplicateHeld);
  duplicateShortcut.setAttribute("aria-pressed",duplicateArmed);
@@ -1131,6 +1241,7 @@ function discardDuplicateSource(){
 }
 const cancelDuplicate=bindHeldButton(duplicateKey,{
  press(event){
+   if(inPadMotion()&&buddyShortcuts()){editSelectedPoint(true);return;}
    if(view!=="Steps"||mixer.open||cardBusy)return;
    cancelClearState();duplicateArmed=false;
    duplicateHeld=true;duplicateBlocked=shiftHeld()||event.shiftKey;
@@ -1184,7 +1295,11 @@ for(const label of document.querySelectorAll(".global-knob")){
  knob.onpointercancel=knob.onlostpointercapture=knob.onpointerup=()=>drag=null;
  input.addEventListener("input",paint);knob.style.touchAction="none";paint();
 }
-$("first").onclick=()=>selectTrack(4+tr%4);$("second").onclick=()=>selectTrack(tr%4);
+$("first").onclick=()=>buddyShortcuts()&&["padMotion","padLoop"].includes(editPage)?turnTake(1):selectTrack(4+tr%4);
+$("second").onclick=()=>buddyShortcuts()&&["padMotion","padLoop"].includes(editPage)?turnTake(-1):selectTrack(tr%4);
+$("sampleRecKey").onclick=showBuddyTake;
+$("patternSettingsKey").onclick=openMotion;
+$("gateKey").onclick=()=>{if(inPadMotion()){commitMotion();return;}showBuddyTake();$("padLoopToggle").click();};
 $("soundColor").oninput=e=>{tracks[tr].color=e.target.value;dirty();render();};
 $("mute").onclick=()=>{tracks[tr].mute=!tracks[tr].mute;dirty();render();};
 $("muteHit").onclick=()=>{
@@ -1377,6 +1492,7 @@ async function loadProject(initial=false){if(cardBusy)return;cancelStepModifiers
  programRequest++;programEdits.clear();
  installProgram(restoredProgram,bloomPlayer(restoredProgram.takes),null);
  bloom.setRegions(restoredRegions);bloom.setPatch(restoredPatch);
+ resetMotion();
  setTape(restoredTape);
  tapTempo.reset();
  organLoop=restoredLoop;cancelAll();scan=savedScan;rig.setScan(scan);chorus=restoredChorus;rig.setChorus(chorus);setEffect(restoredFX);steps=p.steps;tracks=p.tracks;patternLength=p.patternLength;fillEdits=p.fillEdits??Array(128).fill(null);$("tempo").value=p.bpm;
@@ -1424,10 +1540,9 @@ window.addEventListener("message",async e=>{
  if(padSelected()&&m.type==="button"&&m.b==="LFO"){openMotion();return;}
  if(padSelected()&&editPage==="padMotion"){
    const control=m.type==="menuTurn"?"lane":m.type==="delta"?({velocity:"from",repeats:"to"})[m.field]:null;
-   if(control && Number.isInteger(m.d)){motionSelection=editMotion(motionSelection,padMotion,padLoop.length,control,m.d);render();return;}
+   if(control && Number.isInteger(m.d)){motionSelection=editMotion(motionSelection,motionLanes(),padLoop.length,control,m.d);render();return;}
    if(m.type==="button"&&m.b==="SEL"){
-     if(!padArmed && placePoint(padMotion,motionSelection)){motionSelection={...motionSelection,from:motionSelection.to};dirty();}
-     render();return;
+     commitMotion();return;
    }
  }
  if(padPerformance()&&m.type==="menuTurn"&&Number.isInteger(m.d)){
@@ -1523,8 +1638,12 @@ window.addEventListener("blur",cancelAll);
 let midiPaint=0;
 setupHardwareMidi({
  padControl(cc,value){
+   if(inPadMotion()&&view==="Steps"&&cc>=21&&cc<=28){
+     const i=cc-21;changeMotionDial(i,Math.round(value*motionMax(i)/127));return true;
+   }
    if(padPerformance()&&view==="Steps"&&cc>=21&&cc<=28){changePad(cc-21,value*100/127);return true;}
-   if(!padSelected()||editPage!=="padLoop"||![22,23,24,86,87].includes(cc))return false;
+   if(!buddyShortcuts()||editPage!=="padLoop"||!(cc>=21&&cc<=28||cc===86||cc===87))return false;
+   if(cc===21||cc>=25&&cc<=28)changePad(cc-21,value*100/127);
    if(cc===24)adjustPadMarker("loopPosition",value*lastLoopPosition()/127);
    if(cc===22||cc===23)adjustPadMarker(cc===22?"loopStart":"loopEnd",Math.round(value*120/127)*2400);
    return true;

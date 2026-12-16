@@ -247,6 +247,18 @@ export function bloomPlayer(takes=bloomTakes) {
   }
   return {load,attack,release,scheduleMacro,setRegions,setMarker,toggleLoop,follow,playSlides,
     get hasSlides(){return slideTakes.size>0;},
+    slideLane(index){return regions[index].slides;},
+    slideBase(index){return regions[index].loopStart;},
+    slideTravel(index){return takes[index].frames-(regions[index].loopEnd-regions[index].loopStart);},
+    editSlide(index,step,frame,audition=false){
+      const r=regions[index];
+      if(!r.loop)return false;
+      r.slides??={0:r.loopStart};
+      r.slides[step]=Math.max(0,Math.min(this.slideTravel(index),Math.round(frame)));
+      slideTakes.add(index);
+      if(audition){heardStart.set(index,r.slides[step]);updateSources(index);}
+      return true;
+    },
     beginPhrase(){sequenceRounds.clear();},
     get takes(){return takes;},
     get lastMidi(){return lastMidi;},
