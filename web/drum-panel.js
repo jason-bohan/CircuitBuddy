@@ -13,6 +13,7 @@ export function mountDrumKit(linked){
   choices("kitAnchor",numbers(32,i=>"Row "+(1+(i>>3))+", column "+(1+i%8)));
   let rack,rows,ctx,node,timer,sim,running=false,projectKey,linkedMode=false;
   const controls={start:"kitStart",cutoff:"kitCutoff",drive:"kitDrive"};
+  const clearButtons=document.querySelectorAll("[data-kit-clear]");
   const drafts=new Map(),file="CircuitBuddy.DrumSimulator.project.1";
   const message=text=>{el("kitFeedback").textContent=text;};
   function stop(){
@@ -49,7 +50,7 @@ export function mountDrumKit(linked){
       readout.dataset.locked=String(locked);
       readout.textContent=locked?`Locked ${value} · Base ${base}`:(held?"Inherited ":"Base ")+base;
     }
-    el("kitClearDrive").disabled=hit?.drive===undefined;
+    for(const button of clearButtons)button.disabled=hit?.[button.dataset.kitClear]===undefined;
     el("kitClearLocks").disabled=!Object.keys(controls).some(id=>hit?.[id]!==undefined);
     k.pads.forEach((s,i)=>{
       const b=tiles[i],pos=k.positions[i];
@@ -144,9 +145,17 @@ export function mountDrumKit(linked){
     draw();
     rack.editKitSound(id,target-el(input).value);draw();
   });
-  el("kitClearLocks").onclick=guarded(()=>{edit();el("kitHold").checked=true;if(!hold()){draw();return;}
-    for(const id of Object.keys(controls))rack.clearKitLock(id);draw();message("Hit locks cleared");});
-  el("kitClearDrive").onclick=guarded(()=>{edit();el("kitHold").checked=true;if(!hold()){draw();return;}rack.clearKitLock("drive");draw();message("Drive lock cleared");});
+  function clearLocks(ids,feedback){
+    edit();el("kitHold").checked=true;
+    if(!hold()){draw();return;}
+    for(const id of ids)rack.clearKitLock(id);
+    draw();message(feedback);
+  }
+  for(const button of clearButtons){
+    const id=button.dataset.kitClear,label=el(controls[id]).labels[0].textContent;
+    button.onclick=guarded(()=>clearLocks([id],label+" lock cleared"));
+  }
+  el("kitClearLocks").onclick=guarded(()=>clearLocks(Object.keys(controls),"Hit locks cleared"));
   el("kitLoop").onclick=guarded(()=>{if(running){stop();return;}running=true;sim.receiveCR([250]);sim.receiveCR([248]);
     timer=setInterval(()=>sim.receiveCR([248]),60000/(120*24));el("kitLoop").textContent="Stop simulator loop";});
   el("kitSave").onclick=guarded(()=>{localStorage.setItem(file,JSON.stringify(sim.snapshot()));message("Simulator project saved");});

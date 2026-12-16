@@ -51,7 +51,10 @@
 <input id="kitCutoff" type="range" min="0" max="127" aria-describedby="kitCutoffReadout"></div>
 <div class="kit-parameter"><label for="kitDrive">Drive</label><span id="kitDriveReadout"></span>
 <input id="kitDrive" type="range" min="0" max="127" aria-describedby="kitDriveReadout"></div>
-<button id="kitClearDrive">Clear Drive lock</button> <button id="kitClearLocks">Clear hit locks</button></fieldset>
+<button id="kitClearStart" data-kit-clear="start">Clear Start lock</button>
+<button id="kitClearCutoff" data-kit-clear="cutoff">Clear Cutoff lock</button>
+<button id="kitClearDrive" data-kit-clear="drive">Clear Drive lock</button>
+<button id="kitClearLocks">Clear hit locks</button></fieldset>
 <button id="kitSave">Save simulator project</button> <button id="kitLoad">Reload simulator project</button>
 </section><p id="kitFeedback" role="status"></p></details>
 <details id="kitPanel" hidden><summary>Rhythm kit · up to eight tracks</summary>
