@@ -27,6 +27,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 | Item | Status |
 | --- | --- |
 | [Two-device emulation roadmap](docs/EMULATION_ROADMAP.md) | Codex maintains the tracker. Emulator milestones, owners, reproductions and hardware comparisons are recorded separately. |
+| Record Buddy Play loop position | 🚧 Codex (2026-12-16 13:04), codex/rhythm-flash-model. Buddy Play editor, sequencer and simulator store in web/lab.js, web/pressure-bloom.js, tools/song_simulator.py, focused tests and docs/BUDDY_PLAY.md. |
 | Mute one drum hit and retain its edits | ✅ Codex (2026-12-16). Hold a drum step and choose Mute hit. Dim purple marks the muted hit. The Fill and Verse regression checks adjacent hits and restores both snare attacks after reopening. [OXI pad conventions](docs/PAD_STYLE.md) |
 | Move a Buddy Play sustain loop as one window | ✅ Codex (2026-12-16). In Edit, FM-1 K3 or Rhythm knob 4 moves both markers. The held-note test covers both edges and cold recall for the selected take. [Buddy Play controls](docs/BUDDY_PLAY.md) · [Workshop sampler](https://hundekraft.github.io/op1-workshop/manual.html#sampedit) |
 | Tap the Pattern Lab tempo with Shift | ✅ Codex (2026-12-16). Hold Shift and tap Tempo/Swing at least three times. The tempo updates during playback and saves with Buddy Backbeat. [Rhythm tempo reference](https://userguides.novationmusic.com/hc/en-gb/articles/25494352385810-Using-Circuit-Rhythm-s-patterns) |
