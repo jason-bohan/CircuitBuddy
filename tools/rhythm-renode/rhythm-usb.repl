@@ -1,0 +1,7 @@
+// The USB device controller model is built into Renode 1.17.1 (MIT), at
+// renode-infrastructure 137582ff0564c25f0bf3ea24870018c87a66f88c.
+// 7474 uses the STM32 OTG HS base and IRQ77; IRQ67 (FS) is a default handler.
+// Load after the STM32F746 handoff board. USB descriptors and replies must
+// traverse the guest endpoint FIFOs; the overlay supplies neither.
+rhythmOtg: USB.DesignWare_USB_OTG @ sysbus 0x40040000
+    IRQ -> nvic@77

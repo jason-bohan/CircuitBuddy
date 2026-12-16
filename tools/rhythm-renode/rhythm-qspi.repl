@@ -1,0 +1,6 @@
+// Shared SPI-command and memory-aperture backing for the 32 MiB Macronix NOR.
+rhythmNor: SPI.RhythmNor @ qspiCore
+    underlyingMemory: norBacking
+
+norBacking: Memory.MappedMemory @ sysbus 0x90000000
+    size: 0x2000000

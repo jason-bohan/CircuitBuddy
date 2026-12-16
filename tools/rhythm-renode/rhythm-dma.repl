@@ -1,0 +1,11 @@
+// Load STM32F7_QuadSPI.cs in Renode before loading this platform fragment.
+// The Rhythm routes QuadSPI receive requests to DMA2 stream 7.
+qspi: SPI.STM32F7_QuadSPI @ sysbus 0xA0001000
+    RxDMA -> qspiDma@0
+
+qspiCore: SPI.STM32H7_QuadSPI @ qspi
+    -> nvic@92
+
+qspiDma: DMA.STM32F7_NormalDmaRequest @ none
+    dma: dma2
+    stream: 7

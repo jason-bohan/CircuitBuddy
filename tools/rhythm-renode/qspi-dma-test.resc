@@ -1,0 +1,44 @@
+# Standalone controller and DMA regression. Run beside the generated synthetic
+# flash_probe.py files (probe.repl, flash-board.repl, both .cs and nor.bin).
+# No guest program is loaded; writes to RAM below are boundary sentinels.
+include @STM32F7_QuadSPI.cs
+include @RhythmNor.cs
+mach create "Rhythm flash DMA regression"
+machine LoadPlatformDescription @probe.repl
+machine LoadPlatformDescription @flash-board.repl
+sysbus LoadBinary @nor.bin 0x90000000
+python """
+bus = self.Machine["sysbus"]
+dst = 0x20006001
+def transfer(count):
+    bus.WriteByte(dst - 1, 0xa5)
+    bus.WriteByte(dst + count, 0x5a)
+    bus.WriteDoubleWord(0xa0001000, 0x0f01)
+    bus.WriteDoubleWord(0xa0001014, 0x135)
+    bus.WriteDoubleWord(0xa000100c, 2)  # clear prior QSPI TCF
+    bus.WriteDoubleWord(0x4002640c, 1 << 27)  # clear prior stream 7 TCIF
+    assert not (bus.ReadDoubleWord(0x40026404) & (1 << 27))
+    bus.WriteDoubleWord(0x400264c0, 0xa0001020)
+    bus.WriteDoubleWord(0x400264c4, dst)
+    bus.WriteDoubleWord(0x400264bc, count)
+    bus.WriteDoubleWord(0x400264b8, 0x06000411)
+    bus.WriteDoubleWord(0xa0001010, count - 1)
+    bus.WriteDoubleWord(0xa0001000, 0x0f05)
+    bus.WriteDoubleWord(0xa0001014, 0x07183fec)
+    assert bus.ReadDoubleWord(0xa0001014) == 0x07183fec
+    bus.WriteDoubleWord(0xa0001018, 0xd4000)
+    data = bytearray(bus.ReadBytes(dst, count))
+    exp = bytearray(bus.ReadBytes(0x900d4000, count))
+    print("dma test count={0} ndtr={1} first={2} status={3:x}".format(count, bus.ReadDoubleWord(0x400264bc), list(data[:12]), bus.ReadDoubleWord(0xa0001008)))
+    assert exp[:11] == bytearray(b"\xeb\x3c\x90BUDDYSIM")
+    assert data == exp
+    assert bus.ReadDoubleWord(0x400264bc) == 0
+    assert not (bus.ReadDoubleWord(0x400264b8) & 1)
+    assert bus.ReadDoubleWord(0x40026404) & (1 << 27)
+    assert bus.ReadByte(dst - 1) == 0xa5
+    assert bus.ReadByte(dst + count) == 0x5a
+transfer(23)
+transfer(4096)
+print("Genuine QSPI DMA transfers passed")
+"""
+quit

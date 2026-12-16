@@ -1,0 +1,50 @@
+# Run this chip test alongside RhythmNor.cs and nor.bin (synthetic_flash.py).
+include @RhythmNor.cs
+mach create "MX25L25635F chip test"
+machine LoadPlatformDescriptionFromString """
+qspi: SPI.STM32H7_QuadSPI @ sysbus 0xa0001000
+nor: SPI.RhythmNor @ qspi
+    underlyingMemory: backing
+backing: Memory.MappedMemory @ sysbus 0x90000000
+    size: 0x2000000
+"""
+sysbus LoadBinary @nor.bin 0x90000000
+python """
+nor = self.Machine["sysbus.qspi.nor"]
+def command(opcode):
+    nor.Transmit(opcode)
+    nor.FinishTransmission()
+def read_id(opcode):
+    nor.Transmit(opcode)
+    reply = [int(nor.Transmit(0)) for _ in range(3)]
+    nor.FinishTransmission()
+    return reply
+def read_quad_block(address, size):
+    nor.Transmit(0xec)
+    for shift in [24, 16, 8, 0]:
+        nor.Transmit((address >> shift) & 0xff)
+    for _ in range(3):
+        nor.Transmit(0)
+    data = bytearray(int(nor.Transmit(0)) for _ in range(size))
+    nor.FinishTransmission()
+    return data
+command(0xf5)
+assert not nor.QuadMode
+assert read_id(0x9f) == [0xc2, 0x20, 0x19]
+command(0x35)
+assert nor.QuadMode
+command(0xb7)
+assert read_id(0xaf) == [0xc2, 0x20, 0x19]
+expected = bytearray(self.Machine["sysbus"].ReadBytes(0x900d4000, 4096))
+assert expected[:11] == bytearray(b"\xeb\x3c\x90BUDDYSIM")
+assert read_quad_block(0xd4000, 4096) == expected
+command(0xf5)
+assert not nor.QuadMode
+command(0x35)
+"""
+machine Reset
+python """
+assert not nor.QuadMode
+print("PASS: QPI entry, exit, reset, flash ID, and exact 4096-byte EC read")
+"""
+quit
