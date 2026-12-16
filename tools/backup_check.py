@@ -9,6 +9,8 @@ path and reports, per project:
   * the project name and the newest readable revision on the card;
   * the newest proven-complete revision: the one project_store.load() would open,
     with every take present, hash-verified and passing the engine-track check (or none);
+  * when normal loading fails, an older verified same-Rhythm revision eligible only
+    for copying to a separate folder, if one exists;
   * each take the newest revision references, as
         OK         file present in this song's own audio/ folder and its SHA-256 matches
         CHANGED    file present but its content no longer matches the recorded hash
@@ -111,12 +113,27 @@ def audio_status(folder, record):
     return rows
 
 
+def copy_only_revision(folder, revisions):
+    """Look for a strictly older, independently loadable revision for desktop recovery."""
+    newest, _, current = revisions[-1]
+    for candidate in reversed(revisions[:-1]):
+        revision, _, record = candidate
+        if revision >= newest or record["rhythm"] != current["rhythm"]:
+            continue
+        try:
+            return project_store.checked_load_revision(folder, [candidate], current["rhythm"])
+        except ProjectError:
+            continue
+    return None
+
+
 def check_folder(folder):
     folder = Path(folder)
     report = dict(folder=str(folder), name=folder.name, newest=None, proven=None,
-                  damaged=False, error=None, audio=[], native=[])
+                  damaged=False, error=None, audio=[], native=[], copy_only=None,
+                  candidate_slot=None, fingerprints={})
     try:
-        revisions, damaged = project_store.read_revisions(folder)
+        revisions, damaged = project_store.read_revisions(folder, fingerprints=report["fingerprints"])
     except ProjectError as e:
         report["error"] = str(e)
         return report
@@ -131,10 +148,17 @@ def check_folder(folder):
     report["newest"] = revision
     report["audio"] = audio_status(folder, record)
     report["native"] = native_references(record)
-    try:  # the same validator a live load uses: hashes, Rhythm identity, engine tracks
-        _, report["proven"], _ = project_store.load(folder, record["rhythm"])
+    if len({rev for rev, _, _ in revisions}) != len(revisions):
+        report["error"] = "Both manifest slots claim the same revision number"
+        return report
+    try:
+        report["proven"], report["candidate_slot"], _ = project_store.checked_load_revision(
+            folder, revisions, record["rhythm"])
     except ProjectError as e:
         report["error"] = str(e)
+        copy_only = copy_only_revision(folder, revisions)
+        if copy_only is not None:
+            report["copy_only"], report["candidate_slot"], _ = copy_only
     return report
 
 
@@ -182,6 +206,8 @@ def format_report(report, root=None):
         lines.append(f"  Proven complete revision: {proven} (older; the newest is incomplete)")
     if report["error"]:
         lines.append(f"  Problem: {report['error']}")
+    if report["copy_only"] is not None:
+        lines.append(f"  Copy-out only revision: {report['copy_only']} (not a normal load)")
     for name, sha, status in report["audio"]:
         lines.append(f"  {status:<10} take {name}  audio/{sha}.wav")
     for label, status in report["native"]:
