@@ -4,7 +4,9 @@ import argparse
 import json
 from pathlib import Path
 import re
+import re
 import secrets
+import signal
 import struct
 import subprocess
 import sys
@@ -25,11 +27,15 @@ def lcd_png(path):
     match = re.match(rb"P6\s+240\s+240\s+255\r?\n", data)
     if not match or len(data) - match.end() != 240 * 240 * 3:
         raise ValueError("Invalid 240 × 240 LCD capture")
-    pix = data[match.end():]
-    rows = b"".join(b"\0" + pix[i:i + 720] for i in range(0, len(pix), 720))
+    return frame_png(data[match.end():], 3)
+
+
+def frame_png(pix, channels):
+    stride = 240 * channels
+    rows = b"".join(b"\0" + pix[i:i + stride] for i in range(0, len(pix), stride))
     def chunk(kind, payload):
         return struct.pack(">I", len(payload)) + kind + payload + struct.pack(">I", crc32(kind + payload))
-    hdr = struct.pack(">2I5B", 240, 240, 8, 2, 0, 0, 0)
+    hdr = struct.pack(">2I5B", 240, 240, 8, 6 if channels == 4 else 2, 0, 0, 0)
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", hdr) + chunk(b"IDAT", compress(rows)) + chunk(b"IEND", b"")
 
 
@@ -119,6 +125,8 @@ class Handler(BaseHTTPRequestHandler):
                 or self.headers.get("Content-Length", "0") != "0"
                 or self.headers.get("Transfer-Encoding") is not None):
             self.json(403, {"error": "Open the dashboard at its local URL."})
+        elif self.path.startswith("/api/fm1/"):
+            self.live_request(self.path.removeprefix("/api/fm1/"), write=True)
         elif self.path != "/api/run":
             self.json(404, {"error": "Unknown route."})
         elif not self.server.runs.start():
@@ -129,6 +137,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.local_host():
             self.json(403, {"error": "Open the dashboard at its local URL."})
+            return
+        if self.path.startswith("/api/fm1/"):
+            self.live_request(self.path.removeprefix("/api/fm1/"), write=False)
             return
         if self.path == "/api/run":
             self.json(200, self.server.runs.snapshot())
@@ -155,20 +166,60 @@ class Handler(BaseHTTPRequestHandler):
         self.json(404, {"error": "No current-run artifact at this address."})
 
 
+    def live_request(self, path, write):
+        live = getattr(self.server, "live", None)
+        if live is None:
+            self.json(404, {"error": "Live controls are unavailable."})
+            return
+        try:
+            if write and path == "start":
+                live.start()
+            elif write and path == "stop":
+                live.stop()
+            elif write and path in self.server.controls:
+                live.control(path)
+                self.json(200, {"accepted": True})
+                return
+            elif not write and re.fullmatch(r"lcd\.png(?:\?v=\d+-\d+)?", path):
+                self.send(200, "image/png", frame_png(live.frame(), 4))
+                return
+            elif not write and path == "audio":
+                self.json(200, live.audio())
+                return
+            elif write or path != "status":
+                self.json(404, {"error": "Unknown live panel action."})
+                return
+            self.json(200, live.status())
+        except (OSError, RuntimeError, ValueError, KeyError, TypeError):
+            # Do not show local paths or continue driving a stale endpoint.
+            self.json(409, {"error": ("Cannot start live FM-1. Check the reference firmware, runner, "
+                                       "and optional websocket-client dependency.") if path == "start" else
+                                    "No live FM-1 evidence for this request."})
+
+
 def main():
+    from live_fm1 import ACTIONS, LiveFM1
+
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("fm1-live", "fwsc", "renode", "rhythm", "runs"):
         parser.add_argument("--" + key, required=True, type=lambda p: Path(p).resolve())
     parser.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
     args.runs.mkdir(parents=True, exist_ok=True)
+    def terminate(_signal, _frame):
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM, terminate)
     with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
         server.runs = Runs(args)
+        server.live = LiveFM1(args.fm1_live, args.fwsc)
+        server.controls = frozenset(ACTIONS)
         print(f"Open http://127.0.0.1:{server.server_port}/", flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:
             pass
+        finally:
+            server.live.stop()
 
 
 if __name__ == "__main__":

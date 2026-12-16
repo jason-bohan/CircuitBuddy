@@ -1,8 +1,12 @@
 """Local dashboard protocol tests; synthetic artifacts never prove a real firmware pass."""
 from http.client import HTTPConnection
+import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 from threading import Thread
 import unittest
@@ -87,6 +91,113 @@ class LocalDashboard(unittest.TestCase):
         ppm.write_bytes(b"P6\n240 240\n255\n")
         with self.assertRaises(ValueError):
             dashboard.lcd_png(ppm)
+
+
+@unittest.skipUnless(os.getenv("CB_LIVE_FM1") and os.getenv("CB_LIVE_FWSC"),
+                     "set CB_LIVE_FM1 and CB_LIVE_FWSC for actual firmware browser test")
+class LiveFirmwareBrowser(unittest.TestCase):
+    # SHA-256 of the real emulator RGBA pixels, not of browser UI or PNG metadata.
+    HOME = "0bb2fa713a2e827e8c9f2d9e4b808a8dfce74e5c41a2c8e69c688fd1590bfda7"
+    MIXER = "382ef93d32bd4a067049c49f8bbb875820b952653349d1043be24b34c1be2aa5"
+    MIXER_LOWER = "90f165e1c88a88887e018d10623c63a8db64bf5dc98f6f89bc1d882de743bf64"
+
+    def assert_frame(self, page, expected):
+        # Wait for firmware redraw; an accepted command does not prove a visible change.
+        for _ in range(60):
+            # Read the image the browser itself displays, not an unrelated frame fetch.
+            raw = page.locator("#live-frame").evaluate("""image => {
+                if (!image.complete || image.naturalWidth !== 240) return null;
+                const canvas = document.createElement('canvas');
+                canvas.width = canvas.height = 240;
+                const ctx = canvas.getContext('2d');
+                ctx.drawImage(image, 0, 0);
+                return canvas.toDataURL('image/png');
+            }""")
+            if raw:
+                # The browser's canvas PNG can use different lossless filters.
+                from io import BytesIO
+                import base64
+                from PIL import Image
+                image = Image.open(BytesIO(base64.b64decode(raw.split(",", 1)[1]))).convert("RGBA")
+                got = hashlib.sha256(image.tobytes()).hexdigest()
+                if got == expected:
+                    return
+            page.wait_for_timeout(100)
+        self.fail("The browser did not show the expected native LCD frame")
+
+    def test_same_encoder_detent_has_native_usb_readback(self):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("FM1_")}
+        env.update(FM1_BENCH_KEYS="1800:GLO,1900:GLO^,2400:e3:-1",
+                   FM1_USB_SEND="2250:f07d43426b09f7;2800:f07d43426b09f7")
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "work").mkdir()
+            log = subprocess.run(
+                [os.environ["CB_LIVE_FM1"], "--fwsc", os.environ["CB_LIVE_FWSC"],
+                 "--midi", "none", "--usb", "--shot", "3500", "--lcd-only"],
+                cwd=folder, env=env, timeout=40, check=True,
+                capture_output=True, text=True,
+            )
+        lines = log.stdout.splitlines() + log.stderr.splitlines()
+        for sent, value in ((2250, "64"), (2800, "63")):
+            position = next(i for i, line in enumerate(lines)
+                            if f"{sent} ms] usb out: f0 7d 43 42 6b 09 f7" in line)
+            incoming = next(line for line in lines[position + 1:] if "usb in:" in line)
+            self.assertEqual(incoming.partition("usb in:")[2].split(),
+                             ["f0", "7d", "43", "42", "6b", "09", *["64"] * 8, value, "f7"])
+
+    def test_real_keys_buttons_and_encoders(self):
+        from playwright.sync_api import sync_playwright, expect
+        with tempfile.TemporaryDirectory() as folder:
+            args = [sys.executable, str(MODULE), "--port", "0",
+                    "--fm1-live", os.environ["CB_LIVE_FM1"], "--fwsc", os.environ["CB_LIVE_FWSC"],
+                    "--runs", str(Path(folder) / "runs"), "--renode", folder, "--rhythm", folder]
+            with subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) as server:
+                try:
+                    line = server.stdout.readline().strip()
+                    self.assertRegex(line, r"^Open http://127\.0\.0\.1:\d+/\Z")
+                    url = line.removeprefix("Open ").rstrip("/")
+                    with sync_playwright() as p:
+                        browser_args = {}
+                        if os.getenv("CB_BROWSER_EXECUTABLE"):
+                            browser_args["executable_path"] = os.environ["CB_BROWSER_EXECUTABLE"]
+                        browser = p.chromium.launch(**browser_args)
+                        page = browser.new_page()
+                        page.goto(url)
+                        glo = page.get_by_role("button", name="GLO", exact=True)
+                        expect(glo).to_be_disabled()
+                        page.get_by_role("button", name="Start live FM-1").click()
+                        expect(glo).to_be_enabled(timeout=15000)
+                        self.assert_frame(page, self.HOME)
+                        expect(page.locator("#live-leds")).to_have_attribute("data-ids", "8")
+                        glo.click()
+                        self.assert_frame(page, self.MIXER)
+                        expect(page.locator("#live-leds")).to_have_attribute("data-ids", "7")
+                        expect(glo).to_have_attribute("data-lit", "true")
+                        page.get_by_role("button", name="K2 counterclockwise").click()
+                        self.assert_frame(page, self.MIXER_LOWER)
+                        page.get_by_role("button", name="K2 clockwise").click()
+                        self.assert_frame(page, self.MIXER)
+                        glo.click()
+                        self.assert_frame(page, self.HOME)
+                        page.request.get(url + "/api/fm1/audio")  # reset previously accumulated peak
+                        page.get_by_role("button", name="C4", exact=True).click()
+                        peak = 0
+                        for _ in range(30):
+                            peak = page.request.get(url + "/api/fm1/audio").json()["peak"]
+                            if peak > 0:
+                                break
+                            page.wait_for_timeout(50)
+                        self.assertGreater(peak, 0, "native C4 should produce digital audio")
+                        self.assertEqual(page.request.post(url + "/api/fm1/sendMidi",
+                                                          headers={"Origin": url}).status, 404)
+                        page.get_by_role("button", name="Stop live FM-1").click()
+                        expect(glo).to_be_disabled()
+                        expect(page.locator("#live-frame")).to_be_hidden()
+                        self.assertEqual(page.request.get(url + "/api/fm1/lcd.png").status, 409)
+                        browser.close()
+                finally:
+                    server.terminate()
+                    server.wait(timeout=10)
 
 
 if __name__ == "__main__":

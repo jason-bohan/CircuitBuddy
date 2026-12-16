@@ -33,6 +33,63 @@
     </article>
   </div>
   <nav aria-label="Current run evidence" id="evidence" hidden></nav>
+  <section class="live-panel" aria-labelledby="live-title">
+    <div class="label"><div><div class="tag">NATIVE EMULATOR / MANUAL + PLAYWRIGHT</div>
+      <h2 id="live-title">Live FM-1 controls</h2></div>
+      <div class="actions"><button id="live-start">Start live FM-1</button>
+        <button type="button" id="live-stop" disabled>Stop live FM-1</button></div></div>
+    <p id="live-status" role="status">Stopped. The live session is separate from Run tests.</p>
+    <div class="live-content">
+      <figure id="live-lcd" hidden><img id="live-frame" width="240" height="240" alt="Live FM-1 firmware LCD"><figcaption id="live-leds"></figcaption></figure>
+      <div class="control-deck" id="control-deck">
+        <div class="control-strip" aria-label="FM-1 buttons">
+          <button type="button" data-fm1="home" data-led="8" disabled>HOME</button>
+          <button type="button" data-fm1="glo" data-led="7" disabled>GLO</button>
+          <button type="button" data-fm1="edit" data-led="6" disabled>EDIT</button>
+          <button type="button" data-fm1="arp" data-led="10" disabled>ARP</button>
+          <button type="button" data-fm1="seq" data-led="11" disabled>SEQ</button>
+          <button type="button" data-fm1="play" data-led="12" disabled>PLAY</button>
+        </div>
+        <div class="encoders" aria-label="FM-1 encoders">
+          <div class="encoder"><span>SEL</span><div>
+            <button type="button" data-fm1="sel-down" aria-label="SEL counterclockwise" disabled>−</button>
+            <button type="button" data-fm1="sel-up" aria-label="SEL clockwise" disabled>+</button>
+          </div></div>
+          <div class="encoder"><span>K1</span><div>
+            <button type="button" data-fm1="k1-down" aria-label="K1 counterclockwise" disabled>−</button>
+            <button type="button" data-fm1="k1-up" aria-label="K1 clockwise" disabled>+</button>
+          </div></div>
+          <div class="encoder"><span>K2</span><div>
+            <button type="button" data-fm1="k2-down" aria-label="K2 counterclockwise" disabled>−</button>
+            <button type="button" data-fm1="k2-up" aria-label="K2 clockwise" disabled>+</button>
+          </div></div>
+          <div class="encoder"><span>K3</span><div>
+            <button type="button" data-fm1="k3-down" aria-label="K3 counterclockwise" disabled>−</button>
+            <button type="button" data-fm1="k3-up" aria-label="K3 clockwise" disabled>+</button>
+          </div></div>
+          <div class="encoder"><span>K4</span><div>
+            <button type="button" data-fm1="k4-down" aria-label="K4 counterclockwise" disabled>−</button>
+            <button type="button" data-fm1="k4-up" aria-label="K4 clockwise" disabled>+</button>
+          </div></div>
+        </div>
+        <div class="keys" aria-label="FM-1 keys">
+          <button type="button" data-fm1="c4" data-led="21" disabled>C4</button>
+          <button type="button" data-fm1="cs4" data-led="22" disabled>C♯4</button>
+          <button type="button" data-fm1="d4" data-led="23" disabled>D4</button>
+          <button type="button" data-fm1="ds4" data-led="24" disabled>D♯4</button>
+          <button type="button" data-fm1="e4" data-led="25" disabled>E4</button>
+          <button type="button" data-fm1="f4" data-led="26" disabled>F4</button>
+          <button type="button" data-fm1="fs4" data-led="27" disabled>F♯4</button>
+          <button type="button" data-fm1="g4" data-led="28" disabled>G4</button>
+          <button type="button" data-fm1="gs4" data-led="29" disabled>G♯4</button>
+          <button type="button" data-fm1="a4" data-led="30" disabled>A4</button>
+          <button type="button" data-fm1="as4" data-led="31" disabled>A♯4</button>
+          <button type="button" data-fm1="b4" data-led="32" disabled>B4</button>
+        </div>
+      </div>
+    </div>
+    <p class="rhythm-note">Rhythm pads and knobs are unavailable until its real emulated input and output are verified.</p>
+  </section>
   <footer>Emulator results and physical bench results are separate.</footer>
 </main>
 </html>
