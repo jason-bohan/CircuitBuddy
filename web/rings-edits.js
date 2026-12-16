@@ -2,24 +2,24 @@ import {OrganLoop} from "./organ-loop.js";
 
 const steps = 16;
 
-function copyNotes(notes) {
+function copyNotes(notes, length=steps) {
   // Use the same note validation and copying as a Rings card reload.
   try {
-    return OrganLoop.load({length: steps, notes, rotor: {}}).notes;
+    return OrganLoop.load({length, notes, rotor: {}}).notes;
   } catch (cause) {
-    throw new Error("The Rings lane contains invalid notes.", {cause});
+    throw new Error("The lane contains invalid notes.", {cause});
   }
 }
 
-function checkStep(step) {
-  if (!Number.isInteger(step) || step < 0 || step >= steps)
-    throw new RangeError("Choose a step from 1 to 16.");
+function checkStep(step, length=steps) {
+  if (!Number.isInteger(step) || step < 0 || step >= length)
+    throw new RangeError(`Choose a step from 1 to ${length}.`);
 }
 
-export function moveChord(notes, from, to) {
-  checkStep(from);
-  checkStep(to);
-  const updated = copyNotes(notes);
+export function moveChord(notes, from, to, length=steps) {
+  checkStep(from, length);
+  checkStep(to, length);
+  const updated = copyNotes(notes, length);
   const chord = updated.filter(note => note.step === from);
   if (!chord.length) throw new Error(`Step ${from + 1} has no notes to move.`);
   if (from === to) return notes;

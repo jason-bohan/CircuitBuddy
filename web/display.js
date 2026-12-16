@@ -4,6 +4,7 @@ import {defaultOrgan, registrations} from "./organ.js";
 import {drawOrganNotes} from "./organ-roll.js";
 import {framePosition} from "./jacquard.js";
 import {drawBuddyPlay} from "./buddy-play-display.js";
+import {drawBuddyRollScreen} from "./buddy-play-roll.js";
 // All coordinates use the same 240-square display, including the dock's enlarged view.
 const ns="http://www.w3.org/2000/svg";
 const black="#0b1016",ink="#f2f5f8",dim="#b7c2cc",edge="#73818e";
@@ -24,6 +25,7 @@ function element(parent,tag,attributes){
   parent.append(node);return node;
 }
 export function drawDisplay(svg,state,menu){
+  if(state.buddyPlay?.roll){drawBuddyRollScreen(svg,state.buddyPlay.roll);return;}
   if(state.buddyPlay){drawBuddyPlay(svg,state.buddyPlay);return;}
   svg.replaceChildren();
   svg.setAttribute("viewBox","0 0 240 240");
