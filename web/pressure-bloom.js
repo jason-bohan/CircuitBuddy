@@ -23,11 +23,15 @@ function defaultRegions(takes){
     loopEnd:take.loopEnd,
   }));
 }
-export function validBloomRegions(regions,takes=bloomTakes){
+export function validBloomRegions(regions,takes=bloomTakes,length=64){
   return Array.isArray(regions)&&regions.length===takes.length&&regions.every((r,i)=>
     r && (r.loop===0||r.loop===1) && Number.isInteger(r.loopStart) && Number.isInteger(r.loopEnd) &&
     r.loopStart>=0 && r.loopEnd<=takes[i].frames && r.loopEnd-r.loopStart>=
-      (takes===bloomTakes?minSpan(takes[i]):(r.loop?1:0)));
+      (takes===bloomTakes?minSpan(takes[i]):(r.loop?1:0)) &&
+    (r.slides===undefined || (r.slides && typeof r.slides==="object" && !Array.isArray(r.slides) &&
+      Object.hasOwn(r.slides,"0") && Object.entries(r.slides).every(([s,frame])=>
+        String(+s)===s && Number.isInteger(+s) && +s>=0 && +s<length &&
+        Number.isInteger(frame) && frame>=0 && frame<takes[i].frames))));
 }
 
 // Sparse per-sixteenth lanes share the recorded chord phrase's length.
@@ -51,6 +55,7 @@ export function bloomPlayer(takes=bloomTakes) {
   let regions=defaultRegions(takes),selected=0,lastPlayed=0,lastMidi=null,selectedMidi=null,locked=false;
   let patch=[...defaultPatch],bus,bpm=100;
   const held=new Map(),data=[],pending=new Map(),rounds=new Map();
+  const slideTakes=new Set(),heardStart=new Map(),sources=new Map(),sequenceRounds=new Map();
   // A velocity is the top of its layer. Choose the next available layer up,
   // or the loudest available take when the instrument has only a soft layer.
   const zones=Array.from({length:128},(_,pitch)=>{
@@ -135,9 +140,24 @@ export function bloomPlayer(takes=bloomTakes) {
     const buffers=await Promise.all(indices.map(i=>loadTake(context,i)));
     return buffers[0]??null;
   }
+  function audibleRegion(index){
+    const r=regions[index],start=heardStart.get(index);
+    if(start===undefined||!r.loop)return r;
+    const width=r.loopEnd-r.loopStart,loopStart=Math.min(start,takes[index].frames-width);
+    return {...r,loopStart,loopEnd:loopStart+width};
+  }
   function apply(source,index){
-    const r=regions[index],rate=takes[index].samplerate;
+    const r=audibleRegion(index),rate=takes[index].samplerate;
     source.loopStart=r.loopStart/rate;source.loopEnd=r.loopEnd/rate;source.loop=!!r.loop;
+  }
+  function updateSources(index){
+    for(const [source,take] of sources)if(take===index)apply(source,index);
+  }
+  function playSlides(step){
+    for(const i of slideTakes){
+      const frame=regions[i].slides[step];
+      if(frame!==undefined){heardStart.set(i,frame);updateSources(i);}
+    }
   }
   function release(id,at) {
     const voice=held.get(id);
@@ -149,10 +169,11 @@ export function bloomPlayer(takes=bloomTakes) {
     voice.gain.gain.setTargetAtTime(0,now,tail);
     voice.source.stop(now+tail*6);
   }
-  function attack(context,output,buffer,id,pitch,velocity,at=context.currentTime) {
+  function attack(context,output,buffer,id,pitch,velocity,at=context.currentTime,sequenced=false) {
     const layer=layerFor(pitch,velocity);
     if(!layer)return false;
-    const rr=rounds.get(layer)??0,index=layer.indices[rr];
+    const order=sequenced&&slideTakes.size?sequenceRounds:rounds;
+    const rr=order.get(layer)??0,index=layer.indices[rr];
     // The stock offline audio renderer can explicitly supply its C4 source.
     // Factory voices require the buffer for their exact zone, layer and take.
     const sample=data[index]?.buffer??(takes===bloomTakes&&index===0?buffer:null);
@@ -163,7 +184,7 @@ export function bloomPlayer(takes=bloomTakes) {
       for(const point of motion.get(7)??[])if(point.at>context.currentTime)bus.setBloom(point.value,point.at);
     }
     const fx=bus,source=context.createBufferSource(),gain=context.createGain(),filter=context.createBiquadFilter();
-    rounds.set(layer,(rr+1)%layer.indices.length);lastPlayed=index;lastMidi=pitch;
+    order.set(layer,(rr+1)%layer.indices.length);lastPlayed=index;lastMidi=pitch;
     source.buffer=sample;
     source.playbackRate.value=2**((pitch-takes[index].root)/12);
     apply(source,index);
@@ -173,7 +194,8 @@ export function bloomPlayer(takes=bloomTakes) {
       for(const point of motion.get(knob)??[])if(point.at>at)fx.edit(voice,patchAt(point.at),knob,point.at);
     }
     source.connect(filter).connect(gain).connect(fx.input);
-    source.onended=()=>{if(held.get(id)?.source===source)held.delete(id);fx.detach(source);source.disconnect();filter.disconnect();gain.disconnect();};
+    sources.set(source,index);
+    source.onended=()=>{sources.delete(source);if(held.get(id)?.source===source)held.delete(id);fx.detach(source);source.disconnect();filter.disconnect();gain.disconnect();};
     held.set(id,voice);
     source.start(at);
     follow();
@@ -181,19 +203,29 @@ export function bloomPlayer(takes=bloomTakes) {
   }
   function setRegions(next){
     if(next!==undefined&&!validBloomRegions(next,takes))throw Error("Invalid Pressure Bloom loop points");
-    regions=next?next.map(r=>({...r})):defaultRegions(takes);
+    regions=next?structuredClone(next):defaultRegions(takes);
+    heardStart.clear();slideTakes.clear();
+    regions.forEach((r,i)=>{if(r.slides)slideTakes.add(i);});
     for(const {source,index} of held.values())apply(source,index);
   }
-  function setMarker(which,frame){
+  function setMarker(which,frame,step){
     const r=regions[selected];
     if(!r.loop)return;
     if(!Number.isFinite(frame))return;
-    const width=r.loopEnd-r.loopStart;
+    const audible=audibleRegion(selected),width=r.loopEnd-r.loopStart;
     if(which==="loopPosition"){
-      r.loopStart=Math.max(0,Math.min(takes[selected].frames-width,Math.round(frame)));
-      r.loopEnd=r.loopStart+width;
+      const position=Math.max(0,Math.min(takes[selected].frames-width,Math.round(frame)));
+      if(step!==undefined){
+        r.slides??={0:audible.loopStart};
+        r.slides[step]=position;
+        slideTakes.add(selected);heardStart.set(selected,position);
+      }else{
+        heardStart.delete(selected);
+        r.loopStart=position;r.loopEnd=position+width;
+      }
     }else{
       if(which!=="loopStart"&&which!=="loopEnd")return;
+      r.loopStart=audible.loopStart;r.loopEnd=audible.loopEnd;heardStart.delete(selected);
       const span=Math.min(minSpan(takes[selected]),Math.max(1,width));
       const min=which==="loopStart"?0:r.loopStart+span;
       const max=which==="loopEnd"?takes[selected].frames:r.loopEnd-span;
@@ -213,7 +245,9 @@ export function bloomPlayer(takes=bloomTakes) {
     const live=playing.at(-1)?.[1];
     selected=live?.index??lastPlayed;selectedMidi=live?.pitch??lastMidi;
   }
-  return {load,attack,release,scheduleMacro,setRegions,setMarker,toggleLoop,follow,
+  return {load,attack,release,scheduleMacro,setRegions,setMarker,toggleLoop,follow,playSlides,
+    get hasSlides(){return slideTakes.size>0;},
+    beginPhrase(){sequenceRounds.clear();},
     get takes(){return takes;},
     get lastMidi(){return lastMidi;},
     get locked(){return locked;},
@@ -232,8 +266,8 @@ export function bloomPlayer(takes=bloomTakes) {
     },
     tempo(value){if(bpm!==value){bpm=value;if(bus)bus.apply(patchAt(bus.c.currentTime),bpm,false);}},
     select(index){if(Number.isInteger(index)&&index>=0&&index<takes.length){selected=index;selectedMidi=null;}},
-    get regions(){return regions.map(r=>({...r}));},
-    get editor(){return {...takes[selected],...regions[selected],index:selected,midi:selectedMidi,locked,peaks:data[selected]?.peaks};},
-    clear(){for(const id of held.keys())release(id);rounds.clear();motion.clear();bus?.dispose();bus=null;patch[11]=50;patch[16]=0;}
+    get regions(){return structuredClone(regions);},
+    get editor(){return {...takes[selected],...audibleRegion(selected),index:selected,midi:selectedMidi,locked,peaks:data[selected]?.peaks};},
+    clear(){for(const id of held.keys())release(id);rounds.clear();motion.clear();heardStart.clear();bus?.dispose();bus=null;patch[11]=50;patch[16]=0;}
   };
 }

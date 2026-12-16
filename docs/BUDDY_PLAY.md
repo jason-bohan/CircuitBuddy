@@ -14,6 +14,8 @@ The first use of a factory take renders it through the locally installed Play VS
 
 **Save** stores the active program, knob settings, per-take loop edits, notes and automation on the simulated card. Reopening a factory project on another computer requires the corresponding Play installation. Personal renders stay in the ignored build directory.
 
+To record a loop slide, start Buddy Backbeat, open **EDIT**, select the take and enable **Lock take**. With its loop on, press **Record** on the Rhythm and turn **knob 4**. Press **Record** again to finish the overdub, then **Save**. The loop keeps its width and replays each move on the nearest sixteenth of the pad phrase. The waveform and sounding voices for that take follow the movement after reload. Other takes keep their own loop settings.
+
 ## Move a sweep point
 
 Press **LFO** or **Sweep editor** to see all three lanes. Triangles mark note starts. The vertical line follows the phrase clock. With Record off, turn **SELECT** to choose a lane, **K1** to choose an existing point, and **K2** to preview its destination. Press **SEL** to commit. An occupied destination swaps values with the source. An empty destination moves the point. Press **Save** to keep the edit.

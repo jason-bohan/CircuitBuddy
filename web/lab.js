@@ -140,7 +140,7 @@ const sequencedPad=new Map();
 const padSelected=()=>keySound.value===pressureBloom.slot;
 let padFocus=0,padMotion={},heardMacros={};
 function panelPatch(){return Object.assign(bloom.patch,heardMacros);}
-const hasPadMotion=()=>Object.values(padMotion).some(lane=>Object.keys(lane).length);
+const hasPadMotion=()=>bloom.hasSlides||Object.values(padMotion).some(lane=>Object.keys(lane).length);
 let motionSelection=motionPoint(padMotion,"resonance"),padHead=-1;
 function openMotion(){
  if(editPage==="padMotion"){openPage("step");return;}
@@ -281,7 +281,10 @@ function captureHeld(){
 }
 function finishPad(){
  if(!padArmed)return;
- padLoop.finish(recordTick());padArmed=false;dirty();
+ const length=padLoop.length;
+ padLoop.finish(recordTick());
+ if(hasPadMotion())padLoop.length=length;
+ padArmed=false;dirty();
 }
 function toggleRecord(){
  if(!padSelected()){toggleOrganRec();return;}
@@ -814,7 +817,8 @@ function releaseTrack(i,cancelled){
 }
 function adjustPadMarker(which,frame){
  if(!bloom.editor.loop)return;
- bloom.setMarker(which,frame);dirty();render();
+ const step=which==="loopPosition"&&padArmed&&clock!==null?recordTick()%padLoop.length:undefined;
+ bloom.setMarker(which,frame,step);dirty();render();
 }
 resetTakeMenu();
 function markerUnit(){return Math.max(1,Math.round(bloom.editor.samplerate*.05));}
@@ -1219,9 +1223,10 @@ function schedule(){
     moves.push([knob,value]);
   }
   const padEvents=[];
+  if(padStep===0)bloom.beginPhrase();
   for(const event of padBuffer?padLoop.events(nextTick):[]){
     if(event.type==="off")bloom.release(event.id,at);
-    if(event.type==="on" && !bloom.attack(rig.ctx,rig.filter,padBuffer,event.id,event.note,event.velocity,at))continue;
+    if(event.type==="on" && !bloom.attack(rig.ctx,rig.filter,padBuffer,event.id,event.note,event.velocity,at,true))continue;
     padEvents.push(event);
   }
   const events=organLoop.events(nextTick++);
@@ -1233,6 +1238,9 @@ function schedule(){
    timers.delete(id);
    sections?.advance(absoluteStep);
    boundaryLanes.forEach(playLane);
+   // Buffer-source loop bounds are properties, so apply them on the beat,
+   // alongside the visible markers, rather than in the audio lookahead.
+   bloom.playSlides(padStep);
    cursor=col;padHead=padStep;ringsCursor=ringsStep;organCursor=organStep;
    for(const [knob,value] of moves)heardMacros[knob]=value;
    applyOrganNotes(sequencedPad,padEvents);
@@ -1349,7 +1357,7 @@ async function loadProject(initial=false){if(cardBusy)return;cancelStepModifiers
    if(!restoredProgram)throw Error("Saved Play preset is unavailable");
  }
  const restoredRegions=p.padRegions;
- if(restoredRegions!==undefined&&!validBloomRegions(restoredRegions,restoredProgram.takes))throw Error("Invalid pad loop points");
+ if(restoredRegions!==undefined&&!validBloomRegions(restoredRegions,restoredProgram.takes,restoredPad.length))throw Error("Invalid pad loop points");
  if(!int(p.arpMode??0,0,3)||!int(p.master??75,0,100)||!int(p.filter??0,-64,63))throw Error("Invalid mixer or arp setting");
  if(p.engineArps!==undefined && (!p.engineArps || !Object.keys(engineArps).every(name=>int(p.engineArps[name],0,3))))throw Error("Invalid synth arp setting");
  const showRings=(initial && query.get("view")==="rings") || p.rollView==="Rings";

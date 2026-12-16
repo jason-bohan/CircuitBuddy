@@ -75,10 +75,20 @@ def valid_step(s):
             and ("muted" not in s or type(s["muted"]) is bool))
 
 
-def valid_pad_regions(regions):
+def valid_slides(region, frames, length):
+    if "slides" not in region:
+        return True
+    lane = region["slides"]
+    return (step_count(length) and isinstance(lane, dict) and "0" in lane and
+            lane.keys() <= {str(i) for i in range(length)} and
+            all(integer(position, 0, frames - 1) for position in lane.values()))
+
+
+def valid_pad_regions(regions, length=64):
     return isinstance(regions, list) and len(regions) == 4 and all(
         isinstance(r, dict) and integer(r.get("loop"), 0, 1) and integer(r.get("loopStart"), 0, 285600)
-        and integer(r.get("loopEnd"), r["loopStart"] + 2400, 288000) for r in regions)
+        and integer(r.get("loopEnd"), r["loopStart"] + 2400, 288000)
+        and valid_slides(r, 288000, length) for r in regions)
 
 
 def valid_kit(tracks, steps):
@@ -119,16 +129,17 @@ def valid_snapshot(p):
     if not isinstance(p, dict) or p.get("version") != 3:
         return False
     try:
+        pad_length = p.get("pressureBloom", {}).get("length", p["patternLength"])
         return (step_count(p["patternLength"]) and integer(p["bpm"], 40, 240)
             and valid_kit(p["tracks"], p["steps"]) and valid_phrase(p["organLoop"])
             and ("padMotion" not in p or valid_pad_motion(
-                p["padMotion"], p.get("pressureBloom", {}).get("length", p["patternLength"])))
+                p["padMotion"], pad_length))
             and ("padPatch" not in p or valid_pad_patch(p["padPatch"]))
             and ("padPreset" not in p or p["padPreset"]=="pressure-bloom" or (
                 isinstance(p["padPreset"],str) and p["padPreset"] in installed_programs()))
-            and ("padRegions" not in p or (valid_pad_regions(p["padRegions"]) if
+            and ("padRegions" not in p or (valid_pad_regions(p["padRegions"], pad_length) if
                  p.get("padPreset","pressure-bloom")=="pressure-bloom" else
-                 valid_program_regions(p["padRegions"],installed_programs()[p["padPreset"]]["takes"])))
+                 valid_program_regions(p["padRegions"],installed_programs()[p["padPreset"]]["takes"],pad_length)))
             and ("pressureBloom" not in p or
                  (isinstance(p["pressureBloom"], dict) and valid_phrase(dict(p["pressureBloom"], rotor={}))))
             and ("fillEdits" not in p or (isinstance(p["fillEdits"], list) and len(p["fillEdits"]) == 128
@@ -155,10 +166,11 @@ def installed_programs():
     return {preset["id"]: preset for preset in catalog()}
 
 
-def valid_program_regions(regions, takes):
+def valid_program_regions(regions, takes, length=64):
     return isinstance(regions,list) and len(regions)==len(takes) and all(
         isinstance(r,dict) and integer(r.get("loop"),0,1) and
         integer(r.get("loopStart"),0,t["frames"]-1) and integer(r.get("loopEnd"),r["loopStart"]+1,t["frames"])
+        and valid_slides(r,t["frames"],length)
         for r,t in zip(regions,takes))
 
 
@@ -297,6 +309,8 @@ class Handler(SimpleHTTPRequestHandler):
                 if ("padRegions" not in snapshot and "padRegions" in current and
                         snapshot.get("padPreset","pressure-bloom")==current.get("padPreset","pressure-bloom")):
                     snapshot["padRegions"] = current["padRegions"]
+                    if not valid_snapshot(snapshot):
+                        return self.reply(409, dict(error="The saved loop movement needs its original phrase length."))
                 revision = project_store.save(self.server.song_dir, snapshot, IDENTITY)
         except (OSError, project_store.ProjectError) as exc:
             return self.reply(503, dict(error=f"Card save failed: {exc}"))
