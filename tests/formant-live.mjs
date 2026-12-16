@@ -44,6 +44,24 @@ assert.equal(live.rhythm([175,96,66]),false);
 for(const invalid of [reply.slice(0,-1),reply.with(151,1),reply.with(11,16),reply.with(61,1)]){
   live.bind(seed);live.rhythm(invalid);assert.equal(live.focus(3),false);
 }
+// A v5 frame can still name matching Formant binaries while the pack/voice
+// publisher is in flight. Keep the lane silent until the same probe sees ready.
+for(const [at,value] of [[10,24],[152,1],[153,5],[154,0],[155,1],[156,1],[221,1],[221,2],[241,0]]){
+  live.bind(seed);
+  live.rhythm(reply.with(at,value));
+  const before=cr.length;
+  assert.equal(live.focus(3),false,"in-flight engine must not open Formant at "+at);
+  assert.equal(live.ownsTrack8(),false);
+  live.note(60,80);
+  live.fm(delta(0,3));
+  assert.equal(cr.length,before,"unpublished Formant must not send keys or macros");
+  live.rhythm(reply);
+  assert.equal(live.focus(3),true,"the first stable reply completes the pending probe");
+}
+// Older layouts did not carry the v5 pack phase/health and can still pair.
+live.bind(seed);
+live.rhythm([...reply.slice(0,162),247].with(9,1));
+assert.equal(live.focus(3),true,"legacy Formant status remains supported");
 live.bind(null);live.rhythm(reply);assert.equal(live.focus(3),false);
 live.bind({...seed,pack:2});live.rhythm(reply);assert.equal(live.focus(3),false);
 console.log("Formant focus, control routing, clock pass-through and session reset passed.");
