@@ -53,8 +53,11 @@ Install `websocket-client` in the same Python environment
 pinned firmware with a local control port and no physical MIDI or saved
 flash. Start and stop this instance independently of **Run tests**.
 
-The live controls send actual FM-1 front-panel button/key taps and encoder
-clicks. Check the returned LCD pixels, firmware LED state, or digital audio
+The live controls send actual FM-1 front-panel taps for the 14 buttons and
+27 keys (F3 to G5), and clockwise or counterclockwise clicks on all seven
+encoders: SEL, Algorithm, K1–K4 and Presets. This is the supported input set
+of the pinned emulator remote API. Its MASTER pot and encoder press are
+not exposed here. Check the returned LCD pixels, firmware LED state, or digital audio
 peak; a button animation is not evidence. The USB responses in the preflight
 belong to that separate run, not the live session. Keys here are short
 taps; held chords, the Rhythm grid, and paired gestures are not implemented.
@@ -68,7 +71,8 @@ CB_LIVE_FM1="$FM1_LIVE" CB_LIVE_FWSC="$FWSC" \
 ```
 
 The test presses GLO, checks the actual Mixer LCD and LED, turns K2 down and
-back up, then returns Home and checks that C4 makes nonzero digital audio.
+back up, then returns Home and checks that each of the 27 keys produces nonzero
+digital audio after silence.
 A separate native USB run checks the same K2 detent by querying FM-1 Out
 before and after (100% → 99%). Neither run checks physical latency or sound.
 
@@ -83,3 +87,21 @@ map, and that EDIT alone still shows Sample library after returning Home.
 The unpaired Pack map says **CONNECT THE BRIDGE** and does not show pack
 names. This verifies the local FM-1 shortcut and LCD only; **Paired Packs**
 remains a separate check requiring genuine Rhythm traffic.
+
+### What each view proves so far
+
+These are checks on the unmodified FM-1 reference build, not a claim that
+all inputs have a musical function on every screen. A successful input
+request only means the emulator accepted the physical gesture.
+
+| View | Verified using Firmware Bench + Playwright | Not verified in this run |
+| --- | --- | --- |
+| Wavetable Home | The 27 keys sound from silence. Algorithm and Presets turns reach the emulator but leave this view unchanged. | ALGO engine selection, per-engine PRESETS and other editor mappings. |
+| Mixer | GLO opens/closes it; the LED and native LCD agree. K2 −/+ changes/restores the output trim. A separate USB inquiry verifies the one-click 100% → 99% change. | A populated paired mixer or per-track K1 changes. |
+| Local ARP | ARP opens the local Wavetable arp, shows its rate as 1/16 and returns Home on a second press. | Native Arrhythmia menu hookup, clock accuracy or paired note routing. |
+| Local FX | FX opens the native Juno Chorus insert; HOME returns to Wavetable. | Edits, send behavior or other FX views in this regression. |
+| Sample library | Plain EDIT opens Sample library. | Reading or changing samples without a connected endpoint. |
+| Pack map | Held HOME + EDIT opens the unpaired native map; later EDIT still works alone. | Named packs, transport Stop and active-slot response from Rhythm. |
+
+Other pages and Rhythm pads/knobs need their own checks. Browser Pattern Lab and
+hardware bench results are tracked separately from this table.

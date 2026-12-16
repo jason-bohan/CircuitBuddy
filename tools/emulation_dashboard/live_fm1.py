@@ -11,10 +11,13 @@ from time import monotonic, sleep
 
 from preflight import FM1_HASH, verify
 
-BUTTONS = {"edit": 6, "glo": 7, "home": 8, "arp": 10, "seq": 11, "play": 12,
-           "c4": 21, "cs4": 22, "d4": 23, "ds4": 24, "e4": 25, "f4": 26,
-           "fs4": 27, "g4": 28, "gs4": 29, "a4": 30, "as4": 31, "b4": 32}
-ENCODERS = {"sel": 0, "k1": 2, "k2": 3, "k3": 4, "k4": 5}
+# Pin the guest's physical order to the fm1-emu v0.6.0 remote API.
+PANEL = ("oct-down", "oct-up", "fx", "scl", "env", "lfo", "edit", "glo",
+         "home", "save", "arp", "seq", "play", "rec")
+PITCH = ("c", "cs", "d", "ds", "e", "f", "fs", "g", "gs", "a", "as", "b")
+BUTTONS = {name: index for index, name in enumerate(PANEL)}
+BUTTONS.update({PITCH[midi % 12] + str(midi // 12 - 1): midi - 39 for midi in range(53, 80)})
+ENCODERS = {name: index for index, name in enumerate(("sel", "algo", "k1", "k2", "k3", "k4", "preset"))}
 ACTIONS = {name: ("FM1.pressButton", {"id": i, "ms": 100}) for name, i in BUTTONS.items()}
 ACTIONS.update({f"{name}-{side}": ("FM1.turnEncoder", {"encoder": i, "clicks": step})
                 for name, i in ENCODERS.items() for side, step in (("down", -1), ("up", 1))})

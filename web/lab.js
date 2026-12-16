@@ -2,6 +2,7 @@ import {motionPoint,editMotion,placePoint} from "./buddy-play-motion.js";
 import {buddyPlayPanel} from "./buddy-play-panel.js";
 import {controlNames,controlValue,defaultPatch,validPatch} from "./buddy-play-voice.js";
 import {bindHeldButton} from "./rhythm-gestures.js";
+import {TapTempo} from "./tap-tempo.js";
 import {bloomTakes,bloomPlayer,pressureBloom,validBloomRegions,motionKnobs,validPadMotion} from "./pressure-bloom.js";
 import {bindCuePads} from "./lab-cue-pads.js";
 import {LabSectionCue,fillSnareVelocity} from "./lab-section-cue.js";
@@ -687,6 +688,9 @@ function render(){
  $("drumChoice").hidden=editPage!=="sample";$("drumSound").value=tracks[tr].sound;
  const s=editorStep(selected);$("track").textContent=midi?"TRACK "+((Math.floor(selected/stride))+1)+" / "+names[tracks[Math.floor(selected/stride)].sound].toUpperCase():"USB MIDI disconnected";
  $("step").textContent=midi?"STEP "+String(selected%stride+1).padStart(2,"0"):"Offline";
+ $("muteHit").hidden=editPage!=="step";
+ $("muteHit").disabled=!midi||!s.on;
+ $("muteHit").textContent=s.on&&s.muted?"Unmute hit":"Mute hit";
  for(const [field,out] of [["velocity","vel"],["repeats","rep"]]){$(field).disabled=!midi;$(field).value=s[field];$(out).value=s[field];}
  const choosingEngine=$("shiftKey").getAttribute("aria-pressed")==="true";
  trackKeys.forEach((p,i)=>{
@@ -702,11 +706,12 @@ function render(){
  pad.forEach((p,i)=>{const n=index(i),r=Math.floor(n/stride);
    const cell=editorStep(n);
    p.style.setProperty("--ink",tracks[r].color);p.classList.toggle("on",cell.on);
+   p.classList.toggle("hit-muted",cell.on&&cell.muted&&!cuePads?.active());
    p.classList.toggle("head",(editingFill?(sections.live==="Fill"?ringsCursor:-1):cursor)===n%stride);p.setAttribute("aria-pressed",cell.on);
    const copying=duplicateSource?.index===n;
    p.style.outline=copying?"2px solid #8ce5a6":n===selected&&midi?"2px dashed #c5e4da":"";
    p.style.outlineOffset=copying||(n===selected&&midi)?"2px":"";
-   p.title=(editingFill?"Fill · ":"")+names[tracks[r].sound]+" step "+(n%stride+1)+(copying?" · Copy source":"");p.setAttribute("aria-label",p.title);});
+   p.title=(editingFill?"Fill · ":"")+names[tracks[r].sound]+" step "+(n%stride+1)+(cell.on&&cell.muted?" · Muted":"")+(copying?" · Copy source":"");p.setAttribute("aria-label",p.title);});
  $("first").setAttribute("aria-pressed",tr>=4);$("second").setAttribute("aria-pressed",tr<4);$("soundColor").value=tracks[tr].color;
  const cueOverlay=cuePads?.active();
  cuePads?.paint(pad,sections.live,sections.pending,cursor>=0&&cursor%4<2,clock!==null);
@@ -736,7 +741,7 @@ function press(i){
      if(step.on){duplicateSource={index:n,track,step:{...step}};render();}
    }else if(track===duplicateSource.track&&n!==duplicateSource.index){
      const source=duplicateSource.step;
-     if(!step.on||step.velocity!==source.velocity||step.repeats!==source.repeats){
+     if(!step.on||step.velocity!==source.velocity||step.repeats!==source.repeats||!!step.muted!==!!source.muted){
        writeEditorStep(n,{...source});dirty();render();
      }
    }
@@ -761,7 +766,9 @@ function release(i,cancel=false){
  if(!cancel){if(g.held||performance.now()-g.since>=350){tr=Math.floor(g.n/stride);if(midi)selected=g.n;}
  else{
    const step=editorStep(g.n);
-   writeEditorStep(g.n,{...step,on:!step.on});
+   const toggled={...step,on:!step.on};
+   delete toggled.muted;
+   writeEditorStep(g.n,toggled);
    if(!editingFill&&!step.on)patternLength=Math.max(patternLength,8*(1+Math.floor((g.n%stride)/8)));
    dirty();
  }}render();
@@ -811,6 +818,7 @@ function adjustPadMarker(which,frame){
 }
 resetTakeMenu();
 function markerUnit(){return Math.max(1,Math.round(bloom.editor.samplerate*.05));}
+function lastLoopPosition(){const e=bloom.editor;return e.frames-(e.loopEnd-e.loopStart);}
 async function loadSelectedTake(){
  const player=bloom;
  try{await enable();await player.load(rig.ctx,[],player.editor.index);if(player===bloom)sendState(true);}
@@ -823,6 +831,8 @@ $("padLoopToggle").onclick=()=>{bloom.toggleLoop();dirty();render();};
 function dialTarget(i,shift=false){
  if(editPage==="padLoop"&&padSelected()&&!mixer.open&&(i===1||i===2))
    return {kind:i===1?"loopStart":"loopEnd",min:0,max:Math.ceil(bloom.editor.frames/markerUnit())};
+ if(editPage==="padLoop"&&padSelected()&&!mixer.open&&i===3)
+   return {kind:"loopPosition",min:0,max:Math.ceil(lastLoopPosition()/markerUnit())};
  if(padPerformance()&&view==="Steps")return {kind:"padMacro",min:0,max:100};
  const kind=view==="TrackFX"?sendFamily:mixer.open?(shiftHeld()||shift?"pan":"volume"):"macro";
  return {kind,lane:kind==="macro"?tr:i,min:kind==="pan"?-100:0,max:kind==="pan"?100:127};
@@ -830,12 +840,13 @@ function dialTarget(i,shift=false){
 function dialValue(i,{kind,lane}){
  if(kind==="padMacro")return panelPatch()[i];
  if(kind==="loopStart"||kind==="loopEnd")return bloom.editor[kind]/markerUnit();
+ if(kind==="loopPosition")return bloom.editor.loopStart/markerUnit();
  return kind==="macro"?tracks[lane].macro[i]:laneMix[lane][kind];
 }
 function changeDial(i,{kind,lane,min,max},value){
  const v=clamp(Math.round(value),min,max);
  if(kind==="padMacro"){changePad(i,v);return;}
- if(kind==="loopStart"||kind==="loopEnd"){adjustPadMarker(kind,v*markerUnit());return;}
+ if(kind==="loopStart"||kind==="loopEnd"||kind==="loopPosition"){adjustPadMarker(kind,v*markerUnit());return;}
  if(kind==="macro"){tracks[lane].macro[i]=v;dirty();}
  else{
    laneMix[lane][kind]=v;
@@ -853,11 +864,11 @@ for(let i=0;i<8;i++){
  let drag=null;
  const paint=()=>{
    const target=drag?.target??dialTarget(i),{kind,min,max}=target,v=dialValue(i,target);
-   const loop=kind==="loopStart"||kind==="loopEnd";
+   const loop=kind==="loopStart"||kind==="loopEnd"||kind==="loopPosition";
    const mix=kind!=="macro",send=kind==="delay"||kind==="reverb";
    const parameter=send?kind+" send":kind==="pan"?"pan":"level";
    const valueText=kind==="pan"?(v===0?"Center":(v<0?"Left ":"Right ")+Math.abs(v)):(send?Math.round(v*100/127):v)+"%";
-   range.disabled=loop&&!bloom.editor.loop;
+   range.disabled=loop&&(!bloom.editor.loop||max===0);
    range.min=min;range.max=max;range.value=v;
    range.setAttribute("aria-label",mix?"Track "+(i+1)+" "+parameter:macros[i]);
    if(mix)range.setAttribute("aria-valuetext",valueText);else range.removeAttribute("aria-valuetext");
@@ -869,11 +880,11 @@ for(let i=0;i<8;i++){
      title.textContent=(i+1)+" "+program.macros[i];read.textContent=controlValue(i,v,program!==stockProgram);
    }
    if(loop){
-     const name=kind==="loopStart"?"Loop start":"Loop end",seconds=(v*.05).toFixed(2)+" s";
+     const name={loopStart:"Loop start",loopEnd:"Loop end",loopPosition:"Move loop"}[kind],seconds=(v*.05).toFixed(2)+" s";
      range.setAttribute("aria-label",name);range.setAttribute("aria-valuetext",seconds);
      title.textContent=(i+1)+" "+name;read.textContent=seconds;
    }
-   pointer.style.transform="rotate("+(-125+250*(v-min)/(max-min))+"deg)";
+   pointer.style.transform="rotate("+(-125+250*(v-min)/Math.max(1,max-min))+"deg)";
  };
  range.oninput=()=>changeDial(i,drag?.target??dialTarget(i),Number(range.value));
  const cancel=e=>{
@@ -1037,7 +1048,17 @@ $("settingsScreen").onclick=()=>{$("panelSettings").close();$("openScreen").clic
 $("settingsMidi").onclick=()=>{$("panelSettings").close();$("connectHardware").focus();};
 
 $("panelSave").onclick=()=>save();$("projects").onclick=()=>cardMode?$("load").click():$("load").focus();
-$("tempoKey").onclick=()=>$("tempo").focus();$("pageSelect").onclick=()=>setPage((page+1)%8);
+const tapTempo=new TapTempo();
+let tapTempoModified=false;
+bindHeldButton($("tempoKey"),{press(event){
+ tapTempoModified=shiftHeld()||event.shiftKey;
+ if(!tapTempoModified){tapTempo.reset();return;}
+ const value=tapTempo.tap(event.timeStamp);
+ if(value===null){msg(`Tap tempo · ${tapTempo.taps.length} of 3`);return;}
+ $("tempo").value=value;
+ route();dirty();
+},release(cancelled){if(!cancelled&&!tapTempoModified)$("tempo").focus();}});
+$("pageSelect").onclick=()=>setPage((page+1)%8);
 function tapPatterns(){cancelStepModifiers();closeMixer();leaveRhythmEffectView();render();}
 if(sections){
  $("sectionControls").hidden=false;
@@ -1127,7 +1148,7 @@ for(const event of ["keydown","keyup"])window.addEventListener(event,e=>{
 });
 function cancelPanelButtons(){
  cuePads?.cancel();
- keyboardShifts.clear();cancelDials();cancelShift();cancelMixer();cancelNote();cancelFX();cancelStepModifiers();for(const cancel of cancelTrackKeys)cancel();clearGridPerformance();paintShift();
+ keyboardShifts.clear();tapTempo.reset();cancelDials();cancelShift();cancelMixer();cancelNote();cancelFX();cancelStepModifiers();for(const cancel of cancelTrackKeys)cancel();clearGridPerformance();paintShift();
 }
 window.addEventListener("blur",cancelPanelButtons);
 window.addEventListener("pagehide",cancelPanelButtons);
@@ -1162,9 +1183,15 @@ for(const label of document.querySelectorAll(".global-knob")){
 $("first").onclick=()=>selectTrack(4+tr%4);$("second").onclick=()=>selectTrack(tr%4);
 $("soundColor").oninput=e=>{tracks[tr].color=e.target.value;dirty();render();};
 $("mute").onclick=()=>{tracks[tr].mute=!tracks[tr].mute;dirty();render();};
+$("muteHit").onclick=()=>{
+ const hit={...editorStep(selected)};
+ if(!midi||!hit.on)return;
+ if(hit.muted)delete hit.muted;else hit.muted=true;
+ writeEditorStep(selected,hit);dirty();render();
+};
 for(const [field,hi] of [["velocity",127],["repeats",4]])$(field).oninput=()=>{if(midi){writeEditorStep(selected,{...editorStep(selected),[field]:clamp(Number($(field).value),1,hi)});dirty();render();}};
 const bpm=()=>clamp(Math.round(Number($("tempo").value)||112),40,240);
-$("tempo").onchange=()=>{$("tempo").value=bpm();route();dirty();};$("master").oninput=()=>{route();sendState();};$("filter").oninput=route;
+$("tempo").onchange=()=>{tapTempo.reset();$("tempo").value=bpm();route();dirty();};$("master").oninput=()=>{route();sendState();};$("filter").oninput=route;
 function schedule(){
  while(nextTime<rig.ctx.currentTime+.08){
   const at=Math.max(nextTime,rig.ctx.currentTime),col=nextCol,beat=15/bpm();
@@ -1173,7 +1200,7 @@ function schedule(){
   function playLane(i){
    const t=tracks[i],verse=steps[i*stride+col];
    const hit=sections?.live==="Fill"?fillStep(i,absoluteStep,verse):verse;
-   if(!t.mute&&hit.on)for(let r=0;r<hit.repeats;r++)rig.drum(t.sound,hit.velocity,at+r*beat/hit.repeats,t.macro,i);
+   if(!t.mute&&hit.on&&!hit.muted)for(let r=0;r<hit.repeats;r++)rig.drum(t.sound,hit.velocity,at+r*beat/hit.repeats,t.macro,i);
   }
   tracks.forEach((_,i)=>{
    // An edited hit near a downbeat can still change with a last-moment cue.
@@ -1257,7 +1284,7 @@ async function togglePlay(){
 }
 $("play").onclick=$("backbeatKeysPlay").onclick=togglePlay;
 const int=(v,lo,hi)=>Number.isInteger(v)&&v>=lo&&v<=hi;
-const validStep=s=>s&&typeof s.on==="boolean"&&int(s.velocity,1,127)&&int(s.repeats,1,4);
+const validStep=s=>s&&typeof s.on==="boolean"&&int(s.velocity,1,127)&&int(s.repeats,1,4)&&(s.muted===undefined||typeof s.muted==="boolean");
 const validSteps=(a,n)=>Array.isArray(a)&&a.length===n&&a.every(validStep);
 async function cardRequest(method,body){
  const res=await fetch("/api/simulator/buddy-backbeat",{method,body,cache:"no-store",signal:AbortSignal.timeout(8000),
@@ -1343,6 +1370,7 @@ async function loadProject(initial=false){if(cardBusy)return;cancelStepModifiers
  installProgram(restoredProgram,bloomPlayer(restoredProgram.takes),null);
  bloom.setRegions(restoredRegions);bloom.setPatch(restoredPatch);
  setTape(restoredTape);
+ tapTempo.reset();
  organLoop=restoredLoop;cancelAll();scan=savedScan;rig.setScan(scan);chorus=restoredChorus;rig.setChorus(chorus);setEffect(restoredFX);steps=p.steps;tracks=p.tracks;patternLength=p.patternLength;fillEdits=p.fillEdits??Array(128).fill(null);$("tempo").value=p.bpm;
  setArp(engineArps[rig.engine]);$("master").value=p.master??75;$("filter").value=p.filter??0;
  if(cardMode)cardRevision=card.revision;
@@ -1421,6 +1449,7 @@ window.addEventListener("message",async e=>{
    selectTake(clamp(bloom.editor.index+m.d,0,program.takes.length-1));return;
  }
  if(m.type==="delta"&&editPage==="padLoop"&&padSelected()){
+   if(m.field==="insert"&&Number.isInteger(m.d))adjustPadMarker("loopPosition",bloom.editor.loopStart+m.d*markerUnit());
    if(Number.isFinite(m.d)&&Number.isInteger(m.d)&&["velocity","repeats"].includes(m.field)){
      const which=m.field==="velocity"?"loopStart":"loopEnd";
      adjustPadMarker(which,bloom.editor[which]+m.d*markerUnit());
@@ -1487,7 +1516,8 @@ let midiPaint=0;
 setupHardwareMidi({
  padControl(cc,value){
    if(padPerformance()&&view==="Steps"&&cc>=21&&cc<=28){changePad(cc-21,value*100/127);return true;}
-   if(!padSelected()||editPage!=="padLoop"||![22,23,86,87].includes(cc))return false;
+   if(!padSelected()||editPage!=="padLoop"||![22,23,24,86,87].includes(cc))return false;
+   if(cc===24)adjustPadMarker("loopPosition",value*lastLoopPosition()/127);
    if(cc===22||cc===23)adjustPadMarker(cc===22?"loopStart":"loopEnd",Math.round(value*120/127)*2400);
    return true;
  },

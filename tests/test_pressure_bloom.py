@@ -448,15 +448,29 @@ class PressureBloomTest(unittest.TestCase):
                 }""",timeout=10000)
                 self.assertEqual(p.evaluate("padVoices.length"),1)
                 self.assertGreaterEqual(p.evaluate("hits.filter(h=>h.lane===1).length"),2)
+                # Slide the same held source to each boundary. The rightmost position
+                # leaves exactly one loop width before the end of the six-second take.
+                move=p.get_by_role("slider",name="Move loop",exact=True)
+                for position,start_time,end_time in [("119","5.95 s","6.00 s"),("0","0.00 s","0.05 s")]:
+                    move.fill(position)
+                    expect(editor.locator("[data-start-time]")).to_have_text(start_time)
+                    expect(editor.locator("[data-end-time]")).to_have_text(end_time)
+                move.fill("42")
+                fm.get_by_label("Move loop",exact=True).press("ArrowUp")
+                expect(move).to_have_attribute("aria-valuetext","2.15 s")
+                expect(editor.locator("[data-end-time]")).to_have_text("2.20 s")
+                self.assertEqual(p.evaluate("[padVoices.length,padVoices[0].source.loopStart,padVoices[0].source.loopEnd]"),[1,2.15,2.2])
+                expect(p.locator("#play")).to_have_attribute("aria-label","Stop")
                 p.locator("#padTake").select_option("3")
                 expect(editor.locator("[data-zone]")).to_contain_text("Root 72")
                 expect(editor.locator("[data-wave]")).to_have_attribute("data-take","3")
                 p.locator("#padLoopToggle").click()
                 expect(editor.locator("[data-start]")).to_be_hidden()
                 expect(end).to_be_disabled()
+                expect(move).to_be_disabled()
                 self.assertTrue(p.evaluate("padVoices[0].source.loop"))
                 p.locator("#padTake").select_option("0")
-                expect(editor.locator("[data-start-time]")).to_have_text("2.05 s")
+                expect(editor.locator("[data-start-time]")).to_have_text("2.15 s")
                 key.click()
                 p.wait_for_function("padVoices[0].ended")
                 expect(drift).to_have_css("animation-play-state","paused")
@@ -476,12 +490,14 @@ class PressureBloomTest(unittest.TestCase):
                 saved=call(url)["pattern"]
                 self.assertEqual(saved["steps"],song["steps"])
                 self.assertEqual(saved["tracks"],song["tracks"])
-                self.assertEqual(saved["padRegions"][0],dict(loop=1,loopStart=98400,loopEnd=100800))
+                self.assertEqual(saved["padRegions"][0],dict(loop=1,loopStart=103200,loopEnd=105600))
+                self.assertEqual(saved["padRegions"][1:3],[dict(loop=1,loopStart=96000,loopEnd=240000)]*2)
                 self.assertEqual(saved["padRegions"][3]["loop"],0)
                 p.reload()
                 expect(p.locator("#status")).to_contain_text("revision 2",timeout=15000)
                 edit.click()
-                expect(fm.locator("[data-start-time]")).to_have_text("2.05 s")
+                expect(fm.locator("[data-start-time]")).to_have_text("2.15 s")
+                expect(fm.locator("[data-end-time]")).to_have_text("2.20 s")
 
     def test_record_save_and_hear_both_chords_after_cold_reload(self):
         from playwright.sync_api import expect, sync_playwright
