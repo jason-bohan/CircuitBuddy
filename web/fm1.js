@@ -43,8 +43,20 @@ window.addEventListener("message",e=>{
  const bp=s.buddyPlay, ed=bp?.editor, name=bp?.macros?.[bp.focus]??controlNames[bp?.focus];
  const tape=s.page==="inserts"&&menus.inserts.items[s.menuIndex]?.[0]==="Tape FX"?s.tape:null;
  const k3=panel.knobs.KNOB3;
- k3.g.setAttribute("aria-label",tape?"Tape bypass":ed?"Move loop":"insert");
- if(ed){
+ const k4=panel.knobs.KNOB4;
+ k4.g.setAttribute("aria-label",bp?.roll?"Note velocity":"Knob 4");
+ k4.g.setAttribute("aria-disabled",String(!bp?.roll||bp.roll.pitch===null||s.organArmed));
+ if(bp?.roll){
+   k4.angle=-135+270*((bp.roll.velocity??1)-1)/126;
+   k4.ind.setAttribute("transform",`rotate(${k4.angle} ${k4.x} ${k4.y})`);
+ }
+ panel.knobs.SELECT.g.setAttribute("aria-label",bp?.roll?"Select note in chord":"Menu selection");
+ k3.g.setAttribute("aria-label",bp?.roll?"Note gate":tape?"Tape bypass":ed?"Move loop":"insert");
+ if(bp?.roll){
+   k3.g.setAttribute("aria-disabled",String(bp.roll.pitch===null||s.organArmed));
+   k3.angle=-135+270*((bp.roll.gate??1)-1)/Math.max(1,bp.roll.length-1);
+   k3.ind.setAttribute("transform",`rotate(${k3.angle} ${k3.x} ${k3.y})`);
+ }else if(ed){
    const travel=ed.frames-(ed.loopEnd-ed.loopStart);
    k3.g.setAttribute("aria-disabled",String(!ed.loop||travel===0));
    k3.angle=-135+270*(travel?ed.loopStart/travel:0);
@@ -105,7 +117,7 @@ target(panel.buttonsByLabel.GLO.g,"GLO",()=>{
  clearTimeout(gloTimer);gloTimer=null;
  if(["pointerup","keyup"].includes(e?.type))send("button",{b:"GLO"});
 });
-for(const [label,field] of [["KNOB1","velocity"],["KNOB2","repeats"],["KNOB3","insert"],["SELECT","Menu selection"],["ALGORITHM","ALGO · Engine"],["PRESETS","Presets"]]){
+for(const [label,field] of [["KNOB1","velocity"],["KNOB2","repeats"],["KNOB3","insert"],["KNOB4","noteVelocity"],["SELECT","Menu selection"],["ALGORITHM","ALGO · Engine"],["PRESETS","Presets"]]){
  const k=panel.knobs[label];let y=null;
  function change(d){if(k.g.getAttribute("aria-disabled")==="true")return;k.angle=Math.min(135,Math.max(-135,k.angle+d*6));k.ind.setAttribute("transform",`rotate(${k.angle} ${k.x} ${k.y})`);send(label==="ALGORITHM"?"engineTurn":label==="PRESETS"?"presetTurn":label==="SELECT"?"menuTurn":"delta",{field,d:label==="SELECT"?-d:d});}
  k.g.style.cursor="ns-resize";k.g.setAttribute("tabindex",0);k.g.setAttribute("aria-label",field);

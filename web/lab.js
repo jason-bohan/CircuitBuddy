@@ -193,7 +193,10 @@ function updateScan(value){scan=clamp(value,0,127);rig.setScan(scan);dirty();ren
 let chordNotes=[53,57,60],nextTick=0,stepTime=.15;
 let organLoop=new OrganLoop(),organArmed=false,recordBase=0,heardSpeed=null;
 let padLoop=new OrganLoop(),padArmed=false,padBuffer=null;
-const padRoll=buddyPlayRoll($("buddyPlayRoll"),edited=>{if(edited)dirty();render();});
+const padRoll=buddyPlayRoll($("buddyPlayRoll"),edited=>{if(edited)dirty();render();},(pitch,velocity)=>{
+ if((clock!==null||starting)&&rig.ctx&&!bloom.readyNote(pitch,velocity))
+   bloom.load(rig.ctx,[{pitch,velocity}]).catch(error=>msg("Could not load velocity layer · "+error.message));
+});
 const livePad=new Map();
 const sequencedPad=new Map(),phraseVoices=new Map();
 const padSelected=()=>keySound.value===pressureBloom.slot;
@@ -1729,6 +1732,12 @@ window.addEventListener("message",async e=>{
  if(editPage==="padRoll"&&padSelected()&&m.type==="delta"&&Number.isSafeInteger(m.d)){
    if(m.field==="velocity")padRoll.turn(m.d);
    if(m.field==="repeats")padRoll.move(m.d);
+   if(m.field==="insert")padRoll.changeGate(m.d);
+   if(m.field==="noteVelocity")padRoll.turnVelocity(m.d);
+   return;
+ }
+ if(editPage==="padRoll"&&padSelected()&&m.type==="menuTurn"&&Number.isSafeInteger(m.d)){
+   padRoll.turnPitch(-m.d);
    return;
  }
  if(padSelected()&&editPage==="padLoop"&&m.type==="padMarker"&&m.index===bloom.editor.index&&
