@@ -212,7 +212,7 @@ def main():
     with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
         server.runs = Runs(args)
         server.live = LiveFM1(args.fm1_live, args.fwsc)
-        server.controls = frozenset(ACTIONS)
+        server.controls = frozenset(ACTIONS) | {"packs"}
         print(f"Open http://127.0.0.1:{server.server_port}/", flush=True)
         try:
             server.serve_forever()

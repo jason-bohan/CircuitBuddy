@@ -188,6 +188,17 @@ class LiveFirmwareBrowser(unittest.TestCase):
                                 break
                             page.wait_for_timeout(50)
                         self.assertGreater(peak, 0, "native C4 should produce digital audio")
+                        page.get_by_role("button", name="EDIT", exact=True).click()
+                        self.assert_frame(page, "55a2a0d1e1ae582c82ea8fde7f2775e99cbbf555fbe77c7a1f6849eb981b9773")
+                        page.get_by_role("button", name="HOME", exact=True).click()
+                        self.assert_frame(page, self.HOME)
+                        page.get_by_role("button", name="Pack map · HOME + EDIT", exact=True).click()
+                        self.assert_frame(page, "8a3fb2cc60c04b85a1dd8ba2121007794d31a65e93346ccb41fbbc8d30f6fd00")
+                        page.get_by_role("button", name="HOME", exact=True).click()
+                        self.assert_frame(page, self.HOME)
+                        page.get_by_role("button", name="EDIT", exact=True).click()
+                        # EDIT still acts alone after the shortcut: the HOME hold isn't stuck.
+                        self.assert_frame(page, "55a2a0d1e1ae582c82ea8fde7f2775e99cbbf555fbe77c7a1f6849eb981b9773")
                         self.assertEqual(page.request.post(url + "/api/fm1/sendMidi",
                                                           headers={"Origin": url}).status, 404)
                         page.get_by_role("button", name="Stop live FM-1").click()

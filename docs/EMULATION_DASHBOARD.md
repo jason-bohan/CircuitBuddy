@@ -71,3 +71,15 @@ The test presses GLO, checks the actual Mixer LCD and LED, turns K2 down and
 back up, then returns Home and checks that C4 makes nonzero digital audio.
 A separate native USB run checks the same K2 detent by querying FM-1 Out
 before and after (100% → 99%). Neither run checks physical latency or sound.
+
+### Open the native Pack map
+
+With the live FM-1 running, select **Pack map · HOME + EDIT**. The bench
+holds HOME, taps EDIT while HOME is still down, and then releases HOME.
+These are real guest button events, timed by the emulator. The browser test
+checks that EDIT alone shows Sample library, that the combination shows Pack
+map, and that EDIT alone still shows Sample library after returning Home.
+
+The unpaired Pack map says **CONNECT THE BRIDGE** and does not show pack
+names. This verifies the local FM-1 shortcut and LCD only; **Paired Packs**
+remains a separate check requiring genuine Rhythm traffic.
