@@ -6,7 +6,7 @@
 Finds every song folder (song-0.json / song-1.json, see project_store.py) under the
 path and reports, per project:
 
-  * the project name and the newest revision on the card;
+  * the project name and the newest readable revision on the card;
   * the newest proven-complete revision: the one project_store.load() would open,
     with every take present, hash-verified and passing the engine-track check (or none);
   * each take the newest revision references, as
@@ -24,7 +24,8 @@ Matching is by content hash inside the song's own folder only, so a like-named t
 in another song (or the same bytes elsewhere on the card) never counts as present.
 
 Exit code: 0 when every reference is OK; 2 when the archive is complete but native
-references are unverified; 1 when anything is missing, changed or unreadable.
+references are unverified; 1 when anything is missing, changed or unreadable,
+even if another revision can still be recovered.
 """
 import os
 import sys
@@ -138,7 +139,7 @@ def check_folder(folder):
 
 
 def verdict(report):
-    if report["proven"] is None:
+    if report["damaged"] or report["proven"] is None:
         return 1
     if any(status != OK for _, _, status in report["audio"]):
         return 1
@@ -169,7 +170,9 @@ def format_report(report, root=None):
             pass
     lines = [f"Project: {report['name']}  ({where})"]
     if report["newest"] is not None:
-        lines.append(f"  Newest revision: {report['newest']}" + ("  (one revision slot is damaged)" if report["damaged"] else ""))
+        label = "Newest readable revision" if report["damaged"] else "Newest revision"
+        warning = "  (one revision slot is damaged)" if report["damaged"] else ""
+        lines.append(f"  {label}: {report['newest']}{warning}")
     proven = report["proven"]
     if proven is None:
         lines.append("  Proven complete revision: none")
