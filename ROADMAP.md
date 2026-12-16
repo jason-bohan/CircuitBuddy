@@ -26,6 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
+| Extended Mixer: keep live and demo distinct on connection loss | 🚧 Pacdot (2026-12-16 14:30), task/pacdot-extended-mixer-disconnect. web/mixer.js and tests/mixer-live.mjs only: preserve the read-only console but blank old readings after live feed loss. No changes to adjacent bridge, firmware, or simulator claims. |
 | Bench: distinguish Packs and Arrhythmia Modules pads | ✅ Pacdot (2026-12-16). [Owner checklist](docs/BENCH_PACK_KIT_MIXER.md) distinguishes the four-pack example from the module picker, where bundled Buddy Grid is 6 and Rain is 2. Formant and recovery guides no longer suggest the colliding legacy name on bundled cards. |
 | Rhythm Formant: wait for a stable published engine | ✅ Pacdot (2026-12-16). [Fake-MIDI rehearsal](tests/formant-live.mjs) keeps the Formant lane silent during a transient v5 pack/voice publication, then accepts the first stable matched reply. Legacy layout pairing still works. No firmware change; physical verification remains bench. |
 | Owner bench: Packs → Kit → Mixer in one session | ✅ Pacdot (2026-12-16). [Ten-minute no-save checklist](docs/BENCH_PACK_KIT_MIXER.md) checks the named pad map, fresh waveforms after a pack change, and trim persistence vs. a confirmed same-project reload + Follow. Physical results still pending. |
