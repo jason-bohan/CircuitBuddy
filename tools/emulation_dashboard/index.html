@@ -43,18 +43,30 @@
       <figure id="live-lcd" hidden><img id="live-frame" width="240" height="240" alt="Live FM-1 firmware LCD"><figcaption id="live-leds"></figcaption></figure>
       <div class="control-deck" id="control-deck">
         <div class="control-strip" aria-label="FM-1 buttons">
-          <button type="button" data-fm1="home" data-led="8" disabled>HOME</button>
-          <button type="button" data-fm1="glo" data-led="7" disabled>GLO</button>
+          <button type="button" data-fm1="oct-down" data-led="0" disabled>OCT−</button>
+          <button type="button" data-fm1="oct-up" data-led="1" disabled>OCT+</button>
+          <button type="button" data-fm1="fx" data-led="2" disabled>FX</button>
+          <button type="button" data-fm1="scl" data-led="3" disabled>SCL</button>
+          <button type="button" data-fm1="env" data-led="4" disabled>ENV</button>
+          <button type="button" data-fm1="lfo" data-led="5" disabled>LFO</button>
           <button type="button" data-fm1="edit" data-led="6" disabled>EDIT</button>
+          <button type="button" data-fm1="glo" data-led="7" disabled>GLO</button>
+          <button type="button" data-fm1="home" data-led="8" disabled>HOME</button>
+          <button type="button" data-fm1="save" data-led="9" disabled>SAVE</button>
           <button type="button" data-fm1="arp" data-led="10" disabled>ARP</button>
           <button type="button" data-fm1="seq" data-led="11" disabled>SEQ</button>
           <button type="button" data-fm1="play" data-led="12" disabled>PLAY</button>
+          <button type="button" data-fm1="rec" data-led="13" disabled>REC</button>
           <button type="button" data-fm1="packs" disabled>Pack map · HOME + EDIT</button>
         </div>
         <div class="encoders" aria-label="FM-1 encoders">
           <div class="encoder"><span>SEL</span><div>
             <button type="button" data-fm1="sel-down" aria-label="SEL counterclockwise" disabled>−</button>
             <button type="button" data-fm1="sel-up" aria-label="SEL clockwise" disabled>+</button>
+          </div></div>
+          <div class="encoder"><span>Algorithm</span><div>
+            <button type="button" data-fm1="algo-down" aria-label="Algorithm counterclockwise" disabled>−</button>
+            <button type="button" data-fm1="algo-up" aria-label="Algorithm clockwise" disabled>+</button>
           </div></div>
           <div class="encoder"><span>K1</span><div>
             <button type="button" data-fm1="k1-down" aria-label="K1 counterclockwise" disabled>−</button>
@@ -72,8 +84,19 @@
             <button type="button" data-fm1="k4-down" aria-label="K4 counterclockwise" disabled>−</button>
             <button type="button" data-fm1="k4-up" aria-label="K4 clockwise" disabled>+</button>
           </div></div>
+          <div class="encoder"><span>Presets</span><div>
+            <button type="button" data-fm1="preset-down" aria-label="Presets counterclockwise" disabled>−</button>
+            <button type="button" data-fm1="preset-up" aria-label="Presets clockwise" disabled>+</button>
+          </div></div>
         </div>
-        <div class="keys" aria-label="FM-1 keys">
+        <div class="keys" aria-label="FM-1 keys F3 to G5">
+          <button type="button" data-fm1="f3" data-led="14" disabled>F3</button>
+          <button type="button" data-fm1="fs3" data-led="15" disabled>F♯3</button>
+          <button type="button" data-fm1="g3" data-led="16" disabled>G3</button>
+          <button type="button" data-fm1="gs3" data-led="17" disabled>G♯3</button>
+          <button type="button" data-fm1="a3" data-led="18" disabled>A3</button>
+          <button type="button" data-fm1="as3" data-led="19" disabled>A♯3</button>
+          <button type="button" data-fm1="b3" data-led="20" disabled>B3</button>
           <button type="button" data-fm1="c4" data-led="21" disabled>C4</button>
           <button type="button" data-fm1="cs4" data-led="22" disabled>C♯4</button>
           <button type="button" data-fm1="d4" data-led="23" disabled>D4</button>
@@ -86,10 +109,18 @@
           <button type="button" data-fm1="a4" data-led="30" disabled>A4</button>
           <button type="button" data-fm1="as4" data-led="31" disabled>A♯4</button>
           <button type="button" data-fm1="b4" data-led="32" disabled>B4</button>
+          <button type="button" data-fm1="c5" data-led="33" disabled>C5</button>
+          <button type="button" data-fm1="cs5" data-led="34" disabled>C♯5</button>
+          <button type="button" data-fm1="d5" data-led="35" disabled>D5</button>
+          <button type="button" data-fm1="ds5" data-led="36" disabled>D♯5</button>
+          <button type="button" data-fm1="e5" data-led="37" disabled>E5</button>
+          <button type="button" data-fm1="f5" data-led="38" disabled>F5</button>
+          <button type="button" data-fm1="fs5" data-led="39" disabled>F♯5</button>
+          <button type="button" data-fm1="g5" data-led="40" disabled>G5</button>
         </div>
       </div>
     </div>
-    <p class="rhythm-note">Rhythm pads and knobs are unavailable until its real emulated input and output are verified.</p>
+    <p class="rhythm-note">Inputs follow the active firmware page. Some controls are unassigned there. Rhythm pads and knobs are not available in this bench yet.</p>
   </section>
   <footer>Emulator results and physical bench results are separate.</footer>
 </main>

@@ -100,6 +100,8 @@ class LiveFirmwareBrowser(unittest.TestCase):
     HOME = "0bb2fa713a2e827e8c9f2d9e4b808a8dfce74e5c41a2c8e69c688fd1590bfda7"
     MIXER = "382ef93d32bd4a067049c49f8bbb875820b952653349d1043be24b34c1be2aa5"
     MIXER_LOWER = "90f165e1c88a88887e018d10623c63a8db64bf5dc98f6f89bc1d882de743bf64"
+    LOCAL_ARP = "4300873c18b137ab1a0e062062366d9f67e25d03f9f7ef71c29176b667310006"
+    CHORUS = "fe96256648a125ee077d98f3fabe8fc708f3cda565d89715cf51bcd0c948d160"
 
     def assert_frame(self, page, expected):
         # Wait for firmware redraw; an accepted command does not prove a visible change.
@@ -169,6 +171,25 @@ class LiveFirmwareBrowser(unittest.TestCase):
                         expect(glo).to_be_enabled(timeout=15000)
                         self.assert_frame(page, self.HOME)
                         expect(page.locator("#live-leds")).to_have_attribute("data-ids", "8")
+                        expect(page.locator(".encoders button")).to_have_count(14)
+                        expect(page.locator(".keys button")).to_have_count(27)
+                        expect(page.locator(".control-strip button")).to_have_count(15)
+                        # The reference WTS Home page has no Algo or preset assignment.
+                        accepted = set()
+                        def record(response):
+                            if response.request.method == "POST" and response.ok:
+                                accepted.add(response.url)
+                        page.on("response", record)
+                        for label, action in (("Algorithm clockwise", "algo-up"), ("Presets clockwise", "preset-up")):
+                            page.get_by_role("button", name=label, exact=True).click(timeout=5000)
+                            endpoint = url + "/api/fm1/" + action
+                            for _ in range(40):
+                                if endpoint in accepted:
+                                    break
+                                page.wait_for_timeout(75)
+                            self.assertIn(endpoint, accepted)
+                            self.assert_frame(page, self.HOME)
+
                         glo.click()
                         self.assert_frame(page, self.MIXER)
                         expect(page.locator("#live-leds")).to_have_attribute("data-ids", "7")
@@ -179,15 +200,36 @@ class LiveFirmwareBrowser(unittest.TestCase):
                         self.assert_frame(page, self.MIXER)
                         glo.click()
                         self.assert_frame(page, self.HOME)
-                        page.request.get(url + "/api/fm1/audio")  # reset previously accumulated peak
-                        page.get_by_role("button", name="C4", exact=True).click()
-                        peak = 0
-                        for _ in range(30):
-                            peak = page.request.get(url + "/api/fm1/audio").json()["peak"]
-                            if peak > 0:
-                                break
-                            page.wait_for_timeout(50)
-                        self.assertGreater(peak, 0, "native C4 should produce digital audio")
+                        page.get_by_role("button", name="ARP", exact=True).click()
+                        self.assert_frame(page, self.LOCAL_ARP)
+                        page.get_by_role("button", name="ARP", exact=True).click()
+                        self.assert_frame(page, self.HOME)
+                        page.get_by_role("button", name="FX", exact=True).click()
+                        self.assert_frame(page, self.CHORUS)
+                        page.get_by_role("button", name="HOME", exact=True).click()
+                        self.assert_frame(page, self.HOME)
+                        note_names = ("C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B")
+                        keys = page.locator(".keys button")
+                        self.assertEqual(keys.all_text_contents(), [
+                            note_names[n % 12] + str(n // 12 - 1) for n in range(53, 80)
+                        ])
+                        for key in keys.all():
+                            label = key.inner_text()
+                            for _ in range(30):
+                                page.request.get(url + "/api/fm1/audio")
+                                page.wait_for_timeout(90)
+                                if page.request.get(url + "/api/fm1/audio").json()["peak"] == 0:
+                                    break
+                            else:
+                                self.fail("The previous note had not stopped before " + label)
+                            key.click(timeout=5000)
+                            peak = 0
+                            for _ in range(30):
+                                peak = page.request.get(url + "/api/fm1/audio").json()["peak"]
+                                if peak > 0:
+                                    break
+                                page.wait_for_timeout(50)
+                            self.assertGreater(peak, 0, "native " + label + " should produce digital audio")
                         page.get_by_role("button", name="EDIT", exact=True).click()
                         self.assert_frame(page, "55a2a0d1e1ae582c82ea8fde7f2775e99cbbf555fbe77c7a1f6849eb981b9773")
                         page.get_by_role("button", name="HOME", exact=True).click()
