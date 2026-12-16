@@ -27,6 +27,9 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 | Item | Status |
 | --- | --- |
 | [Two-device emulation roadmap](docs/EMULATION_ROADMAP.md) | Codex maintains the tracker. Emulator milestones, owners, reproductions and hardware comparisons are recorded separately. |
+| Mute one drum hit and retain its edits | 🚧 Codex (2026-12-16 12:49), codex/step-mute. Pattern Lab drum step editor, grid render, playback and pattern validation in web/index.html, web/lab.js and tools/song_simulator.py, focused tests. OXI muted-step reference. |
+| Move a Buddy Play sustain loop as one window | 🚧 Codex (2026-12-16 12:49), codex/slide-sustain. web/pressure-bloom.js and waveform editor links in web/lab.js, relevant web panel and tests. OP-1 Workshop selection move. |
+| Tap the Pattern Lab tempo with Shift | 🚧 Codex (2026-12-16 12:49), codex/rhythm-flash-model. web/lab.js tempoKey, web/tap-tempo.js and focused tests. Novation Shift + Tempo/Swing, least three taps, five-tap averaging. |
 | Individual per-hit lock clear (slice 12) | ✅ Codex (2026-12-16). The emulator clears Start, Cutoff and Drive independently. Edge verified three adjacent hits and remaining zero locks after cold reload. |
 | Smooth Tape control changes (slice 11) | ✅ Codex (2026-12-16). Held-note audio regressions cover live Drive, Wow and Flutter edits at 44.1, 48 and 96 kHz, plus dry bypass. |
 | Packs bridge refresh after a renamed slot | ✅ Codex (2026-12-16). Five Packs bridge tests pass. Page two serves the cached name during playback, then the updated source name after Stop and refresh. Simulated MIDI ports only. |
