@@ -194,8 +194,11 @@ let chordNotes=[53,57,60],nextTick=0,stepTime=.15;
 let organLoop=new OrganLoop(),organArmed=false,recordBase=0,heardSpeed=null;
 let padLoop=new OrganLoop(),padArmed=false,padBuffer=null;
 const padRoll=buddyPlayRoll($("buddyPlayRoll"),edited=>{if(edited)dirty();render();},(pitch,velocity)=>{
- if((clock!==null||starting)&&rig.ctx&&!bloom.readyNote(pitch,velocity))
-   bloom.load(rig.ctx,[{pitch,velocity}]).catch(error=>msg("Could not load velocity layer · "+error.message));
+ const player=bloom;
+ if((clock!==null||starting)&&rig.ctx&&!player.readyNote(pitch,velocity))
+   return player.load(rig.ctx,[{pitch,velocity}]).then(buffer=>{
+     if(!buffer||player!==bloom)throw Error("The selected preset changed or its note is unavailable.");
+   });
 });
 const livePad=new Map();
 const sequencedPad=new Map(),phraseVoices=new Map();
@@ -809,7 +812,7 @@ function sendState(force=false){
   if(padView){padView.patch=panelPatch();padView.focus=padFocus;padView.program=program.name;padView.presetNotice=presetNotice;padView.factory=program!==stockProgram;padView.macros=program.macros;}
   const showRoll=padSelected()&&editPage==="padRoll";
   $("buddyPlayRoll").hidden=!showRoll;
-  if(showRoll)padView.roll=padRoll.show(padLoop,program.name,padHead,padArmed);
+  if(showRoll)padView.roll=padRoll.show(padLoop,program.name,padHead,padArmed,program.takes);
   $("buddyPlayPanel").hidden=!padSelected()||showRoll;
   if(!$("buddyPlayPanel").hidden)paintBuddyPanel(panelPatch(),padFocus,padNotes,Number($("master").value),program);
   const screenKey=padView?sKey+"/pad/"+program.id+"/"+padFocus+"/"+padView.patch+"/"+padView.notes+"/"+(editingPad?[region.index,region.midi,region.locked,region.loop,region.loopStart,region.loopEnd,!!region.peaks]:padView.step)+"/"+padView.status+(padView.motion?JSON.stringify(padView.motion):""):
@@ -1617,6 +1620,7 @@ function setCardBusy(value){
  cardBusy=value;for(const id of ["panelSave","save","load","projects"])$(id).disabled=value;
 }
 async function save(){if(cardBusy)return;try{
+ if(padRoll.pendingPitch){if(cardMode)setCardBusy(true);await padRoll.pendingPitch;}
  const take=OrganLoop.load(organLoop.snapshot());take.held=new Map(organLoop.held);take.finish(recordTick());
  const part=rings.snapshot(recordTick());
  const pad=OrganLoop.load(padLoop.snapshot());pad.held=new Map(padLoop.held);pad.finish(recordTick());

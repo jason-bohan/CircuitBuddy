@@ -88,7 +88,10 @@ class NativeGridRehearsal(unittest.TestCase):
                                                frames=288000, loop=1, loopStart=96000, loopEnd=240000,
                                                file="/buddy-pads/Pressure-Bloom-C4.wav")])
                     # Hold the soft velocity layer in flight during a live edit.
-                    program["takes"].append(dict(program["takes"][0], velocity=64,file="/fixture-soft-gilt.wav"))
+                    program["takes"].append(dict(program["takes"][0], velocity=64,noteEnd=63,file="/fixture-soft-gilt.wav"))
+                    program["takes"].append(dict(program["takes"][0], velocity=64,noteStart=64,file="/fixture-high-soft-gilt.wav"))
+                    upper_requests=[]
+                    page.route("**/fixture-high-soft-gilt.wav",lambda route:upper_requests.append(route))
                     soft_requests = []
                     soft_ready = False
                     def serve_soft(route):
@@ -292,6 +295,44 @@ class NativeGridRehearsal(unittest.TestCase):
                     for voice in replay[3:6]+replay[9:12]:
                         self.assertAlmostEqual(voice["peak"],.45*(64 if voice["pitch"]==62 else 127)/127)
                         self.assertAlmostEqual(voice["release"]-voice["time"],durations[voice["pitch"]]*15/song["bpm"],delta=.025)
+                    native.get_by_role("button",name="Sample Sample Mode").click()
+                    native.get_by_role("button",name="Number 8").click()
+                    native.get_by_role("button",name="Note Expand").click()
+                    target=roll.get_by_label("Set note pitch")
+                    expect(target).to_be_disabled()
+                    top.click()
+                    expect(target.locator("option[value='59']")).to_have_js_property("disabled",True)
+                    target.select_option("64")
+                    expect(roll.locator("output")).to_contain_text("Loading E4")
+                    expect(top).to_have_count(1)
+                    expect(native).to_have_attribute("data-running","true")
+                    expect(rec).to_have_attribute("aria-pressed","false")
+                    native.get_by_role("button", name="Setup Save").click()
+                    expect(native.locator("output").last).to_contain_text("Saving")
+                    expect(recall).to_be_hidden()
+                    self.assertTrue(upper_requests)
+                    for request in upper_requests:
+                        request.fulfill(path=sim.ROOT/"web/buddy-pads/Pressure-Bloom-C4-RR2.wav",content_type="audio/wav")
+                    page.unroute("**/fixture-high-soft-gilt.wav")
+                    page.route("**/fixture-high-soft-gilt.wav",serve_soft)
+                    expect(recall).to_be_visible()
+                    transposed,revision,_=sim.project_store.load(folder,sim.IDENTITY)
+                    expected_notes=[dict(n,pitch=64) if n["pitch"]==62 and n["step"]==moved else n for n in wanted]
+                    self.assertEqual(transposed,dict(softer,pressureBloom=dict(softer["pressureBloom"],notes=expected_notes)))
+                    self.assertEqual(revision,6)
+                    recall.click()
+                    expect(recall).to_be_hidden()
+                    expect(native.get_by_role("button",name="Play",exact=True)).to_be_enabled()
+                    page.evaluate("window.padAudio=[];window.drums.clear()")
+                    native.get_by_role("button",name="Play",exact=True).click()
+                    page.wait_for_function("window.padAudio.length>=12 && window.padAudio.slice(0,12).every(n=>n.release!==undefined) && window.drums.size>=2")
+                    replay=page.evaluate("window.padAudio.slice(0,12)")
+                    for chord in (replay[3:6],replay[9:12]):
+                        self.assertCountEqual([v["pitch"] for v in chord],[55,59,64])
+                        for v in chord:
+                            soft=v["pitch"]==64
+                            self.assertAlmostEqual(v["peak"],.45*(64 if soft else 127)/127)
+                            self.assertAlmostEqual(v["release"]-v["time"],durations[62 if soft else v["pitch"]]*15/song["bpm"],delta=.025)
                     native.get_by_role("button", name="Stop", exact=True).click()
                     browser.close()
                 finally:
