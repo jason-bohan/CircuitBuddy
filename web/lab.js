@@ -11,6 +11,7 @@ import {LabSectionCue,fillSnareVelocity} from "./lab-section-cue.js";
 import {GATER_PAD,GridPerformance,LATCH_PAD} from "./rhythm-grid-performance.js";
 import {defaultTape,tapeKnobBanks,tapeParameters,validTape} from "./wts-tape.js";
 import {defaultScan} from "./jacquard.js";
+import {defaultWtsUnison} from "./wts-unison.js";
 import {defaultOrgan, registrations} from "./organ.js";
 import {applyOrganNotes,chorusSweep,keyboardDisplay,updateDrawbarDisplay} from "./organ-panel.js";
 import {LabRings} from "./lab-rings.js";
@@ -497,6 +498,15 @@ function setTape(patch){
 function editTape(changes){setTape({...tape,...changes});dirty();render();}
 $("tapeOn").onclick=()=>editTape({on:!tape.on});
 for(const knob of tapeControls)knob.oninput=()=>editTape({[knob.dataset.tape]:Number(knob.value)});
+// Browser session only: does not change a project, hardware or Rhythm sends.
+let unison={...defaultWtsUnison};
+const unisonAvailable=()=>rig.engine==="WTS"&&keySound.value==="project";
+function editUnison(changes){
+ if(!unisonAvailable())return;
+ unison={...unison,...changes};rig.setWtsUnison(unison);render();
+}
+$("unisonOn").onclick=()=>editUnison({on:!unison.on});
+$("unisonMix").oninput=()=>editUnison({mix:Number($("unisonMix").value)});
 const choices={engines:0,effects:0,inserts:0};
 const ringsIndex=menus.engines.items.findIndex(([name])=>name==="Rings");
 const organIndex=menus.engines.items.findIndex(([name])=>name==="Organ");
@@ -690,6 +700,18 @@ function showMenu(){
  paintRhythmPicker();
  const menu=menus[editPage];
  const tapePage=editPage==="inserts"&&menu.items[choices.inserts][0]==="Tape FX";
+ const unisonPage=editPage==="inserts"&&menu.items[choices.inserts][0]==="Unison";
+ const unisonPlayable=unisonPage&&unisonAvailable();
+ $("unisonControls").hidden=!unisonPage;
+ if(unisonPage){
+   $("unisonOn").disabled=$("unisonMix").disabled=!unisonPlayable;
+   $("unisonOn").textContent=unison.on?"Bypass Unison":"Enable Unison";
+   $("unisonOn").setAttribute("aria-pressed",String(unison.on));
+   $("unisonMix").value=unison.mix;
+   $("unisonMix").setAttribute("aria-valuetext",unison.mix+"%");
+   $("unisonMixValue").textContent=unison.mix+"%";
+   $("unisonUnavailable").hidden=unisonPlayable;
+ }
  $("tapeControls").hidden=!tapePage;
  if(tapePage){
    $("tapeOn").textContent=tape.on?"Bypass Tape FX":"Enable Tape FX";
@@ -735,7 +757,7 @@ function showMenu(){
  $("scan").value=scan;
  const playable=editPage==="engines"&&[0,organIndex,ringsIndex].includes(index);
  $("organStops").value=organ.stops;$("organRotor").value=heardSpeed??organ.speed;
- $("audition").hidden=!(playable||editPage==="inserts"&&index===1||tapePage&&rig.engine==="WTS"||chordHeld);
+ $("audition").hidden=!(playable||editPage==="inserts"&&index===1||tapePage&&rig.engine==="WTS"||unisonPlayable||chordHeld);
  $("chorusControls").hidden=!((playable&&index===0)||menu.items[index][0]==="Juno chorus");
  $("chorusMode").value=chorus.mode;$("chorusTone").value=chorus.tone;
  $("chorusOn").setAttribute("aria-pressed",chorus.on);$("chorusOn").textContent=chorus.on?"Bypass Juno chorus":"Enable Juno chorus";
