@@ -4,12 +4,12 @@
     python tools/backup_recover.py Backups/Rhythm-2026-12-12 "Pocket break" Recovered/Pocket-break --dry-run
 
 It always runs and prints backup_check.py's read-only review first. It then copies only
-the proven-complete revision (the one project_store.load() would open): that revision's
+the proven-complete revision (or the verified older copy-out-only revision): that revision's
 song-N.json and the takes it references, each re-checked by SHA-256 in the source and
 again after copying. It refuses when:
 
   * no project, or more than one, matches (name a project when the copy holds several);
-  * the project has no proven-complete revision;
+  * the project has no proven-complete or verified copy-out-only revision;
   * the destination exists and is not an empty folder, its parent folder does not exist,
     or it lies inside the source tree (or the source inside it).
 
@@ -84,25 +84,24 @@ def select_report(source, project, log):
     if len(reports) > 1:
         raise RecoveryError(f"{len(reports)} projects match; name the one to recover")
     report = reports[0]
-    if report["proven"] is None:
+    if report["candidate_slot"] is None:
         raise RecoveryError(f"{report['name']} has no proven-complete revision; nothing can be recovered safely")
     return report
 
 
-def proven_revision(folder, revision):
-    """(slot file name, record) of the proven revision, read afresh from the source."""
-    revisions, _ = project_store.read_revisions(folder)
-    matches = [(slot, record) for rev, slot, record in revisions if rev == revision]
-    if not matches:
-        raise RecoveryError(f"Revision {revision} is no longer readable in the source")
-    slot, record = matches[-1]
-    return f"song-{slot}.json", record
-
-
 def plan_recovery(report):
-    """What to copy and what to leave out, from the review of one project."""
+    """What to copy and what to leave out, from the exact reviewed manifest slot."""
     folder = Path(report["folder"])
-    song_file, record = proven_revision(folder, report["proven"])
+    fingerprints = {}
+    try:
+        revisions, _ = project_store.read_revisions(folder, fingerprints=fingerprints)
+    except ProjectError as e:
+        raise RecoveryError(f"Manifest changed since the review: {e}") from e
+    if fingerprints != report["fingerprints"]:
+        raise RecoveryError("Manifest changed since the review")
+    slot = report["candidate_slot"]
+    revision, _, record = next(r for r in revisions if r[1] == slot)
+    song_file = f"song-{slot}.json"
     takes = backup_check.audio_status(folder, record)
     bad = [(name, status) for name, _, status in takes if status != OK]
     if bad:  # load() proved these; a change since the review means the source is moving
@@ -113,8 +112,8 @@ def plan_recovery(report):
                   for name, sha, status in report["audio"]
                   if status != OK or sha not in recovered_shas]
     return dict(
-        folder=folder, name=report["name"], revision=report["proven"], newest=report["newest"],
-        song_file=song_file, rhythm=record["rhythm"],
+        folder=folder, name=report["name"], revision=revision, newest=report["newest"],
+        song_file=song_file, song_sha=fingerprints[slot], rhythm=record["rhythm"],
         takes=[dict(take=name, file=f"audio/{sha}.wav", sha256=sha) for name, sha, _ in takes],
         left_out_takes=left_takes,
         native=[dict(reference=label, status=UNVERIFIED) for label, _ in backup_check.native_references(record)],
@@ -142,9 +141,9 @@ def _write_file(path, data):
         os.fsync(stream.fileno())
 
 
-def _read_source(path, sha=None):
+def _read_source(path, sha):
     data = path.read_bytes()
-    if sha is not None and project_store.digest(data) != sha:
+    if project_store.digest(data) != sha:
         raise RecoveryError(f"Source changed during recovery: {path.name}")
     return data
 
@@ -153,14 +152,8 @@ def build_copy(plan, staging):
     """Copy the plan into staging and verify every file by hash. Returns the manifest."""
     source = plan["folder"]
     copied = []
-    song_bytes = _read_source(source / plan["song_file"])
-    try:
-        revision = json.loads(song_bytes)["record"]["revision"]
-    except (ValueError, KeyError, TypeError):
-        revision = None
-    if revision != plan["revision"]:
-        raise RecoveryError("Source changed during recovery: " + plan["song_file"])
-    expected = {plan["song_file"]: project_store.digest(song_bytes)}
+    song_bytes = _read_source(source / plan["song_file"], plan["song_sha"])
+    expected = {plan["song_file"]: plan["song_sha"]}
     _write_file(staging / plan["song_file"], song_bytes)
     if plan["takes"]:
         (staging / "audio").mkdir()
@@ -206,7 +199,7 @@ def _publish(staging, dest):
 
 
 def recover(source, destination, project=None, dry_run=False, log=print):
-    """Review, then copy the proven-complete revision of one project into a new folder.
+    """Review, then copy one verified revision into a new folder.
 
     Returns {"plan": ..., "manifest": ... or None when dry_run}. Raises RecoveryError.
     """

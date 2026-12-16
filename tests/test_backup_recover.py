@@ -10,6 +10,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import backup_check
 import backup_recover
 import project_store
 from backup_recover import MANIFEST, RecoveryError, recover
@@ -282,6 +283,84 @@ class BackupRecoverTest(unittest.TestCase):
             with self.assertRaisesRegex(RecoveryError, "Source changed during recovery"):
                 self.recover("Pocket break", dest)
         self.assertNoDestination(dest)
+
+    def rewrite_revision(self, folder, revision, change):
+        _, slot, _ = next(r for r in project_store.read_revisions(folder)[0] if r[0] == revision)
+        path = folder / f"song-{slot}.json"
+        record = json.loads(path.read_bytes())["record"]
+        change(record)
+        path.write_bytes(project_store.encode(dict(record=record,
+                                                   sha256=project_store.digest(project_store.encode(record)))))
+        self.before = snapshot(self.root)
+        return path
+
+    def invalid_newest(self):
+        song = {"name": "Organ loop", "engines": self.engines}
+        save(self.c, song, self.rhythm_c, takes={"hit": self.hit, "later": self.snare})
+        self.rewrite_revision(self.c, 2, lambda r: r["song"].update(engines={}))
+
+    def test_copies_valid_older_revision_when_newest_engine_list_is_invalid(self):
+        self.invalid_newest()
+        with self.assertRaisesRegex(project_store.ProjectError, "Invalid engine track list"):
+            project_store.load(self.c, self.rhythm_c)
+        with quiet() as output:
+            self.assertEqual(backup_check.main([str(self.root), "Organ loop"]), 1)
+        self.assertIn("Invalid engine track list", output.getvalue())
+        self.assertIn("Copy-out only revision: 1", output.getvalue())
+        dest = self.out / "Organ"
+        self.recover("Organ loop", dest)
+        song, revision, _ = project_store.load(dest, self.rhythm_c)
+        self.assertEqual((song["engines"], revision), (self.engines, 1))
+        self.assertEqual(project_store.load_audio(dest, "hit"), self.hit)
+        self.assertEqual([t["take"] for t in self.manifest(dest)["left_out"]["takes"]], ["later"])
+        self.assertEqual(self.manifest(dest)["left_out"]["native"][0]["status"], "UNVERIFIED")
+
+    def test_refuses_copy_out_with_invalid_or_different_older_revision(self):
+        self.invalid_newest()
+        old = next(path for path in self.c.glob("song-*.json")
+                   if json.loads(path.read_bytes())["record"]["revision"] == 1)
+        original = old.read_bytes()
+        for name, change in [
+            ("identity", lambda r: r["rhythm"].update(sample_digests={"0": "different"})),
+            ("engines", lambda r: r["song"].update(engines={})),
+            ("audio", lambda r: r["audio"].update(hit="a" * 64)),
+            ("duplicate", lambda r: r.update(revision=2)),
+        ]:
+            with self.subTest(name=name):
+                old.write_bytes(original)
+                self.rewrite_revision(self.c, 1, change)
+                with self.assertRaisesRegex(RecoveryError, "no proven-complete revision"):
+                    self.recover("Organ loop", self.out / name)
+                self.assertNoDestination(self.out / name)
+
+    def test_duplicate_revision_numbers_refuse_even_when_both_slots_load_alone(self):
+        save(self.c, {"name": "Organ loop", "engines": self.engines}, self.rhythm_c, takes={"hit": self.hit})
+        self.rewrite_revision(self.c, 1, lambda r: r.update(revision=2))
+        report = backup_check.check_folder(self.c)
+        self.assertEqual(backup_check.verdict(report), 1)
+        self.assertIn("same revision number", report["error"])
+        dest = self.out / "duplicate"
+        with self.assertRaisesRegex(RecoveryError, "no proven-complete revision"):
+            self.recover("Organ loop", dest)
+        self.assertNoDestination(dest)
+
+    def test_same_revision_replacement_is_not_copied_after_review_or_plan(self):
+        for stage in ("review", "plan"):
+            with self.subTest(stage=stage):
+                dest = self.out / stage
+                real = backup_recover.plan_recovery
+
+                def replace(report):
+                    if stage == "plan":
+                        plan = real(report)
+                    self.rewrite_revision(self.a, 1, lambda r: r["song"].update(tempo=140))
+                    return real(report) if stage == "review" else plan
+
+                with mock.patch.object(backup_recover, "plan_recovery", replace):
+                    with self.assertRaisesRegex(RecoveryError, "changed (since the review|during recovery)"):
+                        self.recover("Pocket break", dest)
+                self.assertNoDestination(dest)
+                self.rewrite_revision(self.a, 1, lambda r: r["song"].pop("tempo"))
 
     def test_cli(self):
         dest = self.out / "Pocket"

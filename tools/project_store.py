@@ -227,7 +227,8 @@ def _valid_wts(p):  # scan, chorus mode, tone
     return isinstance(p, list) and len(p) == 3 and all(_int(v, 0, 3 if i == 1 else 127) for i, v in enumerate(p))
 
 
-def read_revisions(folder):
+def read_revisions(folder, *, fingerprints=None):
+    """Read revision slots; optionally capture hashes of the exact bytes parsed."""
     valid = []
     damaged = False
     for slot in (0, 1):
@@ -235,6 +236,8 @@ def read_revisions(folder):
             raw = (folder / f"song-{slot}.json").read_bytes()
         except FileNotFoundError:
             continue
+        if fingerprints is not None:
+            fingerprints[slot] = digest(raw)
         try:
             envelope = json.loads(raw)
             record = envelope["record"]
@@ -405,21 +408,32 @@ def save(folder, song, rhythm, takes=None, keep_audio=None):
     return revision
 
 
-def load(folder, connected_rhythm):
-    """Newest revision whose Rhythm half matches and whose audio is all present."""
-    folder = Path(folder)
-    revisions, damaged = read_revisions(folder)
-    if not revisions:
-        raise ProjectError("Project not found")
-    if revisions[-1][2]["rhythm"] != connected_rhythm:
-        raise ProjectError("Connect the matching Rhythm pack, project and sample revision")
-    (revision, _, record), missing = recover_audio_revision(folder, revisions)
-    if missing:
-        raise ProjectError("Audio missing on card: " + ", ".join(missing))
+def check_revision_engines(folder, record):
+    """Validate the engine state of a revision whose audio was already checked."""
     if "engines" in record["song"]:
         takes = {name: (folder / "audio" / f"{sha}.wav").read_bytes()
                  for name, sha in record["audio"].items()}
         check_engines(record["song"]["engines"], takes)
+
+
+def checked_load_revision(folder, revisions, connected_rhythm):
+    """Return the exact slot and record selected by the normal loader."""
+    if not revisions:
+        raise ProjectError("Project not found")
+    if revisions[-1][2]["rhythm"] != connected_rhythm:
+        raise ProjectError("Connect the matching Rhythm pack, project and sample revision")
+    selected, missing = recover_audio_revision(folder, revisions)
+    if missing:
+        raise ProjectError("Audio missing on card: " + ", ".join(missing))
+    check_revision_engines(folder, selected[2])
+    return selected
+
+
+def load(folder, connected_rhythm):
+    """Newest revision whose Rhythm half matches and whose audio is all present."""
+    folder = Path(folder)
+    revisions, damaged = read_revisions(folder)
+    revision, _, record = checked_load_revision(folder, revisions, connected_rhythm)
     return record["song"], revision, damaged or revision != revisions[-1][0]
 
 
