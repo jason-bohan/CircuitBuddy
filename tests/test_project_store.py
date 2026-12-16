@@ -418,7 +418,8 @@ store.save(folder, song, rhythm, takes={k: bytes.fromhex(v) for k,v in audio.ite
                "positions": [0, 1, 2, 3, 8, 9, 10, 11],
                "start": [0] * 15 + [40], "cutoff": [127] * 15 + [90]}
         beat = phrase(1, s0=48, s4=63, s8=48)
-        beat["notes"]["0"].update(start=20, cutoff=64)
+        kit["drive"] = [0] * 15 + [28]
+        beat["notes"]["0"].update(start=20, cutoff=64, drive=100)
         beat["notes"]["4"].update(start=127)
         beat["chords"] = {"0": [{"pitch": 49, "velocity": 90, "gate": 6, "cutoff": 0}]}
         return {"type": project_store.DRUM, "kit": kit, "phrase": beat}
@@ -449,6 +450,7 @@ store.save(folder, song, rhythm, takes={k: bytes.fromhex(v) for k,v in audio.ite
             return self.song()
         cases = [
             (lambda t: t["phrase"]["notes"]["0"].update(start=128), "start lock"),
+            (lambda t: t["phrase"]["chords"]["0"][0].update(drive=128), "drive lock"),
             (lambda t: t["phrase"]["notes"]["4"].update(cutoff=-1), "cutoff lock"),
             (lambda t: t["phrase"]["notes"]["4"].update(cutoff=True), "cutoff lock"),
             (lambda t: t["phrase"]["notes"]["4"].update(start=None), "start lock"),

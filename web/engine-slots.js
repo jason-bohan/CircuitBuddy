@@ -335,7 +335,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
   const shaped=(k,sound,id,hit)=>hit?.[id]??k?.[id]?.[sound]??kitShape[id].plain;
   function strikeSound(sound,velocity,hit){
     const k=slots[0]?.kit,sample=k?.sounds[sound];
-    const packet=hitPacket(kit.binding()?.pack,sample,velocity,shaped(k,sound,"start",hit),shaped(k,sound,"cutoff",hit));
+    const packet=hitPacket(kit.binding()?.pack,sample,velocity,shaped(k,sound,"start",hit),shaped(k,sound,"cutoff",hit),shaped(k,sound,"drive",hit));
     return packet?kit.sendKitHit?.(packet)===true:false;
   }
   // One gesture, two scopes (docs/PARAMETER_LOCKS.md): with a kit hit held, a turn
@@ -359,9 +359,10 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     if(hit)hit[id]=value;
     else{k[id]??=Array(16).fill(range.plain);k[id][sound]=value;}
     save();
-    report((hit?"Step "+(kitHold.step+1)+" · ":"")+"Sound "+(sound+1)+" · "+(id==="start"?"Start":"Cutoff")+" "+value+(hit?" · locked":""));
+    report((hit?"Step "+(kitHold.step+1)+" · ":"")+"Sound "+(sound+1)+" · "+(id==="start"?"Start":id==="drive"?"Drive":"Cutoff")+" "+value+(hit?" · locked":""));
     const name=kit.sampleList?.().find(r=>r.id===k.sounds[sound])?.name??"Sound "+(sound+1);
-    fm.send(bandMessage(2,hit?"LOCK step "+(kitHold.step+1):name.replace(/\.wav$/i,""),id==="start"?0:1,value));
+    // The current FM-1 readout supports only Start and Cutoff.
+    if(id!=="drive")fm.send(bandMessage(2,hit?"LOCK step "+(kitHold.step+1):name.replace(/\.wav$/i,""),id==="start"?0:1,value));
     return value;
   }
   function clearKitLock(id){

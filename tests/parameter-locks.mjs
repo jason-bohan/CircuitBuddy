@@ -121,4 +121,37 @@ const lockedRig=rig();
   assert.equal(r.rack.editKitSound("start",10),null);
   assert.equal(r.rack.kitState().start,undefined);
 }
-console.log("Kit Start/cutoff: base edit moves every kick, two locks change only the held hit, adjacent hit audio identical, clear one lock, save and legacy reload passed.");
+// A fresh project session renders the same parallel distortion on exactly the held kick.
+{
+  const original=rig(),{rack}=original;
+  rack.selectKitSound(0);rack.editKitSound("drive",20);
+  const inherited=play(original);
+  rack.holdKitHit(8,0);rack.editKitSound("drive",92);rack.releaseKitHit();
+  const locked=play(original);
+  assert.deepEqual(packetAt(locked,8),[hitPacket(0,0,96,0,127,112)]);
+  assert.notDeepEqual(window(locked.audio,8),window(inherited.audio,8));
+  for(const step of [0,4,16,20])assert.deepEqual(window(locked.audio,step),window(inherited.audio,step));
+
+  const reopened=rig();
+  reopened.rack.restore(JSON.parse(JSON.stringify(rack.snapshot())));
+  assert.deepEqual(play(reopened).audio,locked.audio);
+  reopened.rack.holdKitHit(8,0);
+  reopened.rack.editKitSound("drive",-127); // an explicit dry lock overrides a driven sound
+  assert.deepEqual(window(play(reopened).audio,8),window(baseline.audio,8));
+  assert(reopened.rack.clearKitLock("drive"));
+  reopened.rack.releaseKitHit();
+  assert.deepEqual(play(reopened).audio,inherited.audio);
+
+  // Render the same simultaneous tail and kick separately and together at unity velocity.
+  const render=(...packets)=>{
+    const mixer=new SimulatedRhythm(module,[Int16Array.of(9000,-9000,7000),Int16Array.of(-300,200,-300)]);
+    for(const packet of packets)assert(mixer.receive(packet));
+    const audio=new Float32Array(3);mixer.render(audio);return Array.from(audio,x=>x*32768);
+  };
+  const wet=hitPacket(0,0,127,0,127,127),tail=hitPacket(0,1,127);
+  assert.deepEqual(render(wet),[32767,-32768,28000]);
+  assert.deepEqual(render(wet,tail),render(wet).map((x,i)=>x+render(tail)[i]));
+  const bad=structuredClone(rack.snapshot());bad[0].phrase.notes[8].drive=128;
+  assert.throws(()=>validateSlots(bad),/drive lock/);
+}
+console.log("Per-hit Drive: adjacent audio, explicit dry, overlap, clear and reopen passed. Kit Start/cutoff: base edit moves every kick, two locks change only the held hit, adjacent hit audio identical, clear one lock, save and legacy reload passed.");

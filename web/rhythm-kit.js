@@ -8,7 +8,7 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
   const peaks=new Map(),miniatures=new Map();
   let mappedSlots=[],readingMiniature=false,projectName="";
   const bindingKey="circuitbuddy.rhythm.followProject";
-  let extraKit,polyPort=null,mapSignature="";
+  let extraKit,polyPort=null,polyVersion=0,reportedDriveFallback=false,mapSignature="";
   const sampleAt=ch=>extraKit?extraKit.refs[ch]:tracks[ch]?.slot;
   let binding, pendingRow, bindingInProgress=false, kitEntry, confirmedReload, reloadInFlight;
   let synthSelected=false;
@@ -219,7 +219,9 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
         :"Rhythm project loaded. Follow the current project to edit its pads.");
       return false;
     }
-    if(d.length===7 && [240,125,67,66,89,1,247].every((v,i)=>v===d[i])){polyPort=output();return true;}
+    if(d.length===7 && [240,125,67,66,89].every((v,i)=>v===d[i]) && (d[5]===1 || d[5]===2) && d[6]===247){
+      polyPort=output();polyVersion=d[5];reportedDriveFallback=false;return true;
+    }
     if(d[0]===175 && (d[1]===114||d[1]===113)){
       heldMask=d[1]===114?(heldMask&128)|d[2]:(heldMask&127)|((d[2]&1)<<7);
       if(mapActive && selected>=0)fm.send([240,125,67,66,61,selected,heldMask&127,heldMask>>7,247]);return true;
@@ -355,6 +357,11 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
   function sendKitHit(packet){
     const port=output();
     if(!packet || !binding || !port || port!==polyPort || packet[5]!==binding.pack)return false;
+    if(packet.length===12 && polyVersion<2){
+      // Keep the hit, Start and Cutoff audible on the original kit renderer.
+      packet=hitPacket(packet[5],packet[6],packet[7],packet[8],packet[9]);
+      if(!reportedDriveFallback){reportedDriveFallback=true;report("Kit Drive needs renderer v2. Playing the kit with Drive bypassed.");}
+    }
     port.send(packet);return true;
   }
   return {sourceWave,savePad,padOverview,printPhrase(id,dest,name,readWave,sourceCurrent){

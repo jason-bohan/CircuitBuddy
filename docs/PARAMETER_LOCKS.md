@@ -65,6 +65,12 @@ The locks live in the bridge and the kit mixer, not in `grid.c`: the 16-sound ki
 - **Held Rhythm pad (2026-12-13).** In Sample with the kit focused, a held Buddy Grid kit pad (the module's `AF 113/114` held mask) selects that pad's sound and its hit nearest the playhead, earlier first, through `holdKitHit`. The module now sends Start (`AF 111`) while that pad is held. Lifting the pad releases the hit. With no hit for the sound, Start edits the sound. Proof: `tests/rhythm-cue-lock.mjs` and the native `kit start` case.
 - **LP Filter.** With Mixer closed, Rhythm knob 7 edits the selected kit sound's cutoff or locks the held hit. The [routing test](../tests/rhythm-knob7.mjs) checks the target and the [FM-1 readout](SECTION_CUE_DISPLAY.md).
 
+### Lock Drive on one kit hit
+
+Open **Polyphonic drum kit → Open simulator** in the [kit editor](../web/rhythm-samples.html#polyKit). Choose a sound and add hits on steps 1 and 9. With **Hold this step's hit** clear, set **Drive** for both hits. Select step 9, check **Hold this step's hit**, and raise Drive. Play the loop to compare the kicks. Save the simulator project, reopen the page, and reload the project to hear the same two settings. **Clear Drive lock** makes the selected hit inherit its sound's current Drive level. An explicit zero keeps that hit dry even when the sound has Drive.
+
+Each kit voice blends its own filtered sample with a clipped signal at four times the gain. Drive is applied before velocity and mixing, so another hit can ring over the edited one with its original timbre. [PCM comparison and cold reopen](../tests/parameter-locks.mjs) and [project archive replay with seven other slots](../tests/drum-engine.mjs) exercise both paths.
+
 ### Eight-bar save and reopen
 
 Run `node tests/kit-lock-reopen.mjs`. The test writes the bridge's phrase archive to a temporary WAV, starts a fresh bridge session with empty local storage, and restores the kit from that file. It compares 36 scheduled hits and every rendered PCM sample over two continuous eight-bar laps before and after reopening. [Archive and playback test](../tests/kit-lock-reopen.mjs)

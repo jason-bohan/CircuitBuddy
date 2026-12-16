@@ -17,13 +17,16 @@ Open **Polyphonic drum kit → Open simulator** on the [Rhythm samples page](htt
 
 The Rhythm-side C mixer accepts read-only mono PCM at the output sample rate. Every hit gets a read pointer, remaining length and velocity. Finished voices are reused first. The ninth overlapping hit takes the oldest voice. Releasing a pad leaves its one-shot ringing. The browser AudioWorklet runs WebAssembly built from the same [C source](../rhythm-companion/drum-engine.c) used by the native tests. The FM-1 receives only the eight visible pad labels, their positions and held state for its existing Kit panel. The 44,028 bytes of free FM-1 pool from the previous build remain available.
 
-The bridge sends a hit only after the connected Rhythm port announces renderer version 1. The software protocol uses these hexadecimal packets. Pack IDs and sample IDs are zero-based.
+The bridge sends a hit only after the connected Rhythm port announces a supported renderer version. The software protocol uses these hexadecimal packets. Pack IDs and sample IDs are zero-based.
 
 | Message | Bytes |
 | --- | --- |
-| Renderer available | `F0 7D 43 42 59 01 F7` |
+| Renderer available | `F0 7D 43 42 59 version F7`, version 1 for shaped hits or 2 for Drive |
 | One-shot hit | `F0 7D 43 42 58 pack sample velocity F7` |
 | Shaped one-shot hit | `F0 7D 43 42 58 pack sample velocity start cutoff F7` (start 0–127 of the length, cutoff 127 = unfiltered; [parameter locks](PARAMETER_LOCKS.md#first-slice-kit-start-and-cutoff-2026-12-13)) |
+| One-shot with Drive (v2) | `F0 7D 43 42 58 pack sample velocity start cutoff drive F7`, Drive 1–127. At zero the sender uses the plain or shaped hit. |
+
+On a v1 endpoint the bridge bypasses Drive, preserves velocity, Start and Cutoff, and reports that fallback. The browser simulator renders all three parameters.
 
 A new connection needs a fresh announcement. The C receiver checks the active pack and obtains the PCM from the matching entry in a 128-entry bank supplied by the host. Each live voice must retain valid PCM until it finishes or the host clears the mixer. The kit panel uses CircuitBuddy's eight pad colours, with white for a pressed pad, following [PAD_STYLE.md](PAD_STYLE.md).
 

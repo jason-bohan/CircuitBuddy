@@ -46,7 +46,7 @@ def migrate(record):
 DRUM, WTS, RESAMPLE, BASS, CHORD, FM, ORGAN, FORMANT = 1, 2, 3, 4, 5, 6, 7, 8
 POOL_BLOCKS, BLOCK_FRAMES = 384, 128  # native take pool: 384 blocks of 128 frames
 TAKE_FRAMES = 32768  # one take, about 1.49 s at 22,050 Hz
-KIT_LOCKS = ("start", "cutoff")  # kitShape in web/drum-kit.js: sample start and low-pass cutoff, 0-127
+KIT_LOCKS = ("start", "cutoff", "drive")  # kitShape in web/drum-kit.js, 0-127
 PATCH_CONTROLS = {BASS: {"16", "17"}, CHORD: {"18"}, FM: {"19", "20", "23"}, FORMANT: {"21", "24"}}
 
 

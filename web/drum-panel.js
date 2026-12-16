@@ -1,5 +1,5 @@
 import {engineSlots} from "./engine-slots.js";
-import {newKit,placePads} from "./drum-kit.js";
+import {newKit,placePads,kitShape} from "./drum-kit.js";
 import {names,demoSample} from "./drum-simulator.js";
 
 // Browser controls beside the existing bridge. The instrument uses its native kit panel.
@@ -12,6 +12,7 @@ export function mountDrumKit(linked){
   choices("fingerNumber",numbers(8,i=>"Pad "+(i+1)));
   choices("kitAnchor",numbers(32,i=>"Row "+(1+(i>>3))+", column "+(1+i%8)));
   let rack,rows,ctx,node,timer,sim,running=false,projectKey,linkedMode=false;
+  const controls={start:"kitStart",cutoff:"kitCutoff",drive:"kitDrive"};
   const drafts=new Map(),file="CircuitBuddy.DrumSimulator.project.1";
   const message=text=>{el("kitFeedback").textContent=text;};
   function stop(){
@@ -37,8 +38,8 @@ export function mountDrumKit(linked){
     el("kitToggle").textContent=hits.some(n=>n?.pitch===48+sound)?"Remove hit":"Add hit";
     // Held: the hit's lock, else the sound's base value. Not held: the base value the knob edits.
     const hit=el("kitHold").checked?hits.find(n=>n?.pitch===48+sound):null;
-    for(const [id,plain] of [["start",0],["cutoff",127]]){
-      const input=el(id==="start"?"kitStart":"kitCutoff");
+    for(const [id,inputId] of Object.entries(controls)){
+      const input=el(inputId),plain=kitShape[id].plain;
       input.value=hit?.[id]??k[id]?.[sound]??plain;input.title=hit?.[id]!==undefined?"Locked on this hit":"Sound "+(sound+1)+" base";
     }
     k.pads.forEach((s,i)=>{
@@ -118,16 +119,20 @@ export function mountDrumKit(linked){
   function hold(){
     rack.releaseKitHit();rack.selectKitSound(+el("kitSound").value);
     if(el("kitHold").checked && !rack.holdKitHit(+el("kitStep").value,+el("kitSound").value)){
-      el("kitHold").checked=false;message("No hit for this sound on this step");
+      el("kitHold").checked=false;message("No hit for this sound on this step");return false;
     }
+    return true;
   }
   el("kitHold").onchange=guarded(()=>{edit();hold();draw();});
-  for(const [id,input] of [["start","kitStart"],["cutoff","kitCutoff"]])el(input).onchange=guarded(()=>{
-    edit();hold();const target=+el(input).value;draw();
+  for(const [id,input] of Object.entries(controls))el(input).onchange=guarded(()=>{
+    edit();const target=+el(input).value;
+    if(!hold()){draw();return;}
+    draw();
     rack.editKitSound(id,target-el(input).value);draw();
   });
   el("kitClearLocks").onclick=guarded(()=>{edit();el("kitHold").checked=true;hold();
-    rack.clearKitLock("start");rack.clearKitLock("cutoff");draw();});
+    for(const id of Object.keys(controls))rack.clearKitLock(id);draw();});
+  el("kitClearDrive").onclick=guarded(()=>{edit();el("kitHold").checked=true;hold();rack.clearKitLock("drive");draw();});
   el("kitLoop").onclick=guarded(()=>{if(running){stop();return;}running=true;sim.receiveCR([250]);sim.receiveCR([248]);
     timer=setInterval(()=>sim.receiveCR([248]),60000/(120*24));el("kitLoop").textContent="Stop simulator loop";});
   el("kitSave").onclick=guarded(()=>{localStorage.setItem(file,JSON.stringify(sim.snapshot()));message("Simulator project saved");});

@@ -112,13 +112,20 @@ rack.setKit(k);
 // The step stores a sound number. Moving a pad later leaves this hit intact.
 for(let i=0;i<16;i++)rack.toggleKitStep(0,i);
 k.pads.reverse();rack.setKit(k);
+// The v1 renderer still plays every voice; only v2 receives the extra Drive byte.
+rack.selectKitSound(15);rack.editKitSound("drive",24);
+assert(rack.holdKitHit(0,15));rack.editKitSound("drive",60);rack.releaseKitHit();
+assert(rack.strikeSound(15,96));assert.deepEqual(drumPackets.at(-1),hitPacket(0,15,96));
+emit(crIn,[240,125,67,66,89,2,247]);
+assert(rack.strikeSound(15,96));assert.deepEqual(drumPackets.at(-1),hitPacket(0,15,96,0,127,24));
 const expected=rack.snapshot();
 emit(crIn,[250]);emit(crIn,[248]);emit(crIn,[158,60,99]); // native primary WTS MIDI lane
 assert.deepEqual(drumPackets.slice(-16).map(p=>p[6]),k.sounds);
+assert.deepEqual(drumPackets.at(-1),hitPacket(0,15,96,0,127,84));
 assert(fmPackets.some(m=>m.join()==="158,60,99"));
 for(let i=0;i<6;i++)assert(fmPackets.some(m=>m.join()===[i===0?152:144+i+2,65+i,90].join()));
 const during=fmPackets.length;
-rack.finger(0,96);rack.finger(0,0);rack.setKit(k);
+rack.finger(0,96);rack.finger(0,0);rack.setKit(rack.kitState());
 // The finger onset and all 16 sequenced hits may share a block. Subsequent clocks run with audio.
 rhythm.render(buf);
 for(let tick=0;tick<96;tick++){emit(crIn,[248]);rhythm.render(buf);}
@@ -132,9 +139,14 @@ emit(crIn,[252]);await recorder.archive();assert(archive);
 disconnect();drafts.clear();rhythm.core.kit_clear();
 disconnect=await connect();rack=kit.rack;await recorder.restore();
 assert.deepEqual(rack.snapshot(),expected);
+assert.equal(rack.strikeSound(15,127),false); // reconnect must negotiate the endpoint again
+assert.deepEqual(rack.snapshot().slice(1),original.slice(1),"kit FX leaves all seven other slots intact");
+emit(crIn,[240,125,67,66,89,2,247]);
+emit(crIn,[250]);emit(crIn,[248]);
+assert.deepEqual(drumPackets.at(-1),hitPacket(0,15,96,0,127,84),"reopened chord's last member uses its lock");
+emit(crIn,[252]);
 const corrupt=structuredClone(expected);corrupt[0].kit.positions[7]=corrupt[0].kit.positions[0];
 assert.throws(()=>rack.restore(corrupt),/kit/i);assert.deepEqual(rack.snapshot(),expected);
-assert.equal(rack.strikeSound(15,127),false); // reconnect must negotiate the endpoint again
 emit(crIn,[240,125,67,66,89,1,247]);assert(rack.finger(7,127));
 assert.deepEqual(drumPackets.at(-1),hitPacket(0,k.sounds[k.pads[7]],127));
 disconnect();

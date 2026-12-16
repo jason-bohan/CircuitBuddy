@@ -133,3 +133,5 @@ class DrumEngine(unittest.TestCase):
             bad = (c.c_uint8 * 11)(240, 125, 67, 66, 88, 0, 5, 127, 128, 127, 247)
             self.assertFalse(lib.kit_receive(bad, 11, 0, bank))
             self.assertFalse(lib.kit_receive(msg, 10, 0, bank))
+            invalid_drive = (c.c_uint8 * 12)(240, 125, 67, 66, 88, 0, 5, 127, 0, 127, 128, 247)
+            self.assertFalse(lib.kit_receive(invalid_drive, len(invalid_drive), 0, bank))
