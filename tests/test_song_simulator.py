@@ -73,6 +73,86 @@ class SongCardTest(unittest.TestCase):
                 self.assertEqual(call(url), dict(pattern=edit, revision=2, recovered=False))
 
     @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"), "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
+    def test_extended_mixer_blanks_readings_until_fresh_feed(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:
+            with pw.chromium.launch(executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None) as browser:
+                context = browser.new_context()
+                monitor, bridge = context.new_page(), context.new_page()
+                errors = []
+                monitor.on("pageerror", lambda error: errors.append(str(error)))
+                # Only the bridge's broadcast is simulated. The actual Mixer page
+                # and its transport, expiry timer and rendering all run unchanged.
+                bridge.route(url + "/bridge-fixture", lambda route: route.fulfill(
+                    content_type="text/html", body="<title>Bridge feed fixture</title>"))
+                bridge.goto(url + "/bridge-fixture")
+                bridge.evaluate("window.feed = new BroadcastChannel('circuitbuddy-mixer')")
+                monitor.goto(url + "/mixer.html")
+
+                badge = monitor.locator(".full-label")
+                slot = monitor.locator("#lanes .strip").nth(1)
+                master = monitor.locator("#master")
+                cells = master.locator(".cells")
+                sends = monitor.locator("#rhythm-sends")
+                track2 = sends.locator("tbody tr").nth(1).locator("td")
+                demo_faders = monitor.get_by_role("slider")
+                expect(badge).to_have_text("SIMULATED · NOT CONNECTED")
+                expect(demo_faders).to_have_count(17)
+
+                slots = [dict(type=0, engine="Empty", level=None) for _ in range(8)]
+                slots[1] = dict(type=2, engine="WTS", level=73, focused=True)
+                tracks = [{"track": i, "delay": None, "reverb": None} for i in range(1, 9)]
+                tracks[1].update(delay=94, reverb=0)
+                snapshot = dict(kind="buddy-mixer", connected=True, mixerOpen=True, slots=slots,
+                                output=90, meter=[4, 6],
+                                rhythmSends=dict(source="rhythm-midi-cc", active=True, tracks=tracks))
+
+                def post(frame):
+                    bridge.evaluate("(frame) => feed.postMessage(frame)", frame)
+
+                post(snapshot)
+                expect(badge).to_have_text("LIVE · READ-ONLY FROM THE RIG")
+                expect(slot.locator(".level")).to_have_text("73%")
+                expect(master.locator(".level")).to_have_text("90%")
+                expect(cells).to_have_attribute("data-blank", "false")
+                expect(demo_faders).to_have_count(0)
+                sends.get_by_text("Rhythm delay & reverb sends", exact=False).click()
+                expect(track2).to_have_text(["94", "0"])
+
+                def check_offline():
+                    expect(badge).to_have_text("OFFLINE · READ-ONLY")
+                    expect(monitor.locator("#mixer-status")).to_contain_text("waiting for live mixer data")
+                    expect(slot.locator(".level")).to_have_text("—")
+                    expect(master.locator(".level")).to_have_text("—")
+                    expect(cells).to_have_attribute("data-blank", "true")
+                    expect(track2).to_have_text(["—", "—"])
+                    expect(demo_faders).to_have_count(0)
+                    expect(monitor.get_by_role("button", name="Reset demo")).not_to_be_visible()
+
+                post(dict(snapshot, connected=False))
+                check_offline()
+
+                new_slots = copy.deepcopy(slots)
+                new_slots[1]["level"] = None
+                fresh = dict(snapshot, slots=new_slots, output=None, meter=None,
+                             rhythmSends=dict(source="rhythm-midi-cc", active=False, tracks=tracks))
+                post(fresh)
+                expect(badge).to_have_text("LIVE · READ-ONLY FROM THE RIG")
+                expect(slot.locator(".level")).to_have_text("—")
+                expect(track2).to_have_text(["—", "—"])
+                new_slots[1]["level"] = 0
+                post(dict(fresh, output=88))
+                expect(slot.locator(".level")).to_have_text("0%")
+                expect(master.locator(".level")).to_have_text("88%")
+
+                # No explicit disconnect this time. The display must still age out
+                # the last read even though both same-origin tabs are still open.
+                check_offline()
+                self.assertFalse(bridge.is_closed())
+                self.assertEqual(errors, [])
+
+    @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"), "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
     def test_arrhythmia_picker_loaded_pack_and_no_identity(self):
         from playwright.sync_api import expect, sync_playwright
 

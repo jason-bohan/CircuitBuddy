@@ -26,7 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
-| Extended Mixer browser parity on feed loss | 🚧 Pacdot (2026-12-16 15:04), task/pacdot-extended-mixer-browser-test. tests/test_song_simulator.py only: exercise live, lost, and fresh readback across browser tabs. Does not edit the Rhythm control matrix, FM-1 bridge or firmware. |
+| Extended Mixer browser parity on feed loss | ✅ Pacdot (2026-12-16). [Playwright rehearsal](tests/test_song_simulator.py) uses the actual Mixer page and a second tab supplying simulated reports: Demo, live values, explicit loss, reconnect with a fresh zero, and silent timeout. No firmware, audio, or device change. |
 | Native Buddy Play / Blunt on the Backbeat card | 🚧 Codex (2026-12-16 10:02), codex/blunt-native. rhythm-companion/blunt/, firmware/buddy-play-direct.h, isolated direct input/panel hooks, tools/stage_blunt.py, tests/test_native_blunt.py and docs/BUDDY_PLAY.md. |
 | Extended Mixer: keep live and demo distinct on connection loss | ✅ Pacdot (2026-12-16). [Extended Mixer](web/mixer.html) blanks the live readings and stays read-only after a disconnect or silent bridge. Demo controls still appear on a fresh demo page. [Regression](tests/mixer-live.mjs) covers loss and fresh readback; no firmware or MIDI changes. |
 | Bench: distinguish Packs and Arrhythmia Modules pads | ✅ Pacdot (2026-12-16). [Owner checklist](docs/BENCH_PACK_KIT_MIXER.md) distinguishes the four-pack example from the module picker, where bundled Buddy Grid is 6 and Rain is 2. Formant and recovery guides no longer suggest the colliding legacy name on bundled cards. |
