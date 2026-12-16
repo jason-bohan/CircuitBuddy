@@ -23,13 +23,23 @@ async function readDirectory(access, pack, type = pack===undefined ? 2 : 5, {pai
   const packs=pack===undefined;
   const {input,send}=await rhythmPorts(access,pair);
   guard();
-  const entries=new Map(); let receive,timer,expected=-1,opened=false,started=false;
+  const entries=new Map(); let receive,timer,expected=-1,opened=false,started=false,refused=false;
   try {
     return await new Promise((resolve,reject)=>{
       const timeout=()=>{clearTimeout(timer);timer=setTimeout(()=>reject(Error("Incomplete Rhythm directory")),3500);};
       receive=({data})=>{
+        if(refused)return;
         if(!permit()){reject(Error("Stop the Rhythm before refreshing packs."));return;}
         if(!prefix.every((b,i)=>data[i]===b))return;
+        // The stock Begin refusal identifies an unacquired session, not silence.
+        // Keep the numeric code; it does not establish why the guest refused.
+        if(!opened && data.length===21 && data[7]===5 && data[19]===3 &&
+           data[20]===247 && data.slice(8,19).every(byte=>byte===0)){
+          refused=true;
+          reject(Object.assign(Error("Rhythm refused to open the file browser (code 03)."),
+            {code:"RHYTHM_DIRECTORY_BEGIN_REFUSED",reasonCode:3}));
+          return;
+        }
         if(data[7]===4&&!opened){opened=true;send(packs?[11,type]:[11,type,pack,2]);return;}
         if(!opened||data[8]!==type||(!packs && data[9]!==pack))return;
         if(data[7]===11)expected=packs?data[9]:data[10]+128*data[11];
@@ -44,7 +54,7 @@ async function readDirectory(access, pack, type = pack===undefined ? 2 : 5, {pai
       };
       input.addEventListener("midimessage",receive);timeout();guard();send([64]);started=true;
     });
-  } finally { clearTimeout(timer);input.removeEventListener("midimessage",receive);if(started)send([65]); }
+  } finally { clearTimeout(timer);input.removeEventListener("midimessage",receive);if(started&&!refused)send([65]); }
 }
 const unpack = bytes => {
   const out = [];
