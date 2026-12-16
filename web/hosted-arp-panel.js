@@ -60,16 +60,22 @@ export function hostedArpPanel({sendPanel,source,focus,target,onReturn=()=>{}}){
     if(!port || !context || context.engine!=="formant" || focusToken?.slot!==slot || panelWork || returnWork)return true;
     const work=panelWork={connection:port,ctx:context,focus:focusToken};
     const current=()=>panelWork===work && port===work.connection && source()===work.ctx && focus()===work.focus;
+    // A matched reply from Rhythm is authoritative; an FM-1 edit intent is not.
+    const retireIfOff=reply=>{
+      if(reply?.status==="OK" && !(reply.config.flags&1))disable();
+    };
     const send=(state,config)=>sendPanel([...header,op,1,slot,8,...tag,state,...(config?fields.map(f=>config[f]):[]),247]);
     void (async()=>{
       try{
         let {reply}=await arp.request(work.connection,work.ctx,"status");
         if(!current())return;
+        retireIfOff(reply);
         if(op===1){
           if(!writable(reply)){send(0);return;}
           const desired={...reply.config,[fields[d[13]]]:d[14]};
           ({reply}=await arp.request(work.connection,work.ctx,"set",desired));
           if(!current())return;
+          retireIfOff(reply);
         }
         if(reply?.status==="OK")send(writable(reply)?1:2,reply.config);
         else send(0);
