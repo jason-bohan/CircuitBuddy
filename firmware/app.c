@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "audio.h"
 #include "panel-leds.h"
-enum cb_page { CB_SYNTH, CB_FX, CB_PACKS, CB_FILES, CB_WAVE, CB_SLICE, CB_RESAMPLE, CB_OVERVIEW, CB_DRUM, CB_ENGINES, CB_ROLL, CB_KIT, CB_SLOT, CB_BASS, CB_CHORD, CB_FM, CB_ORGAN=16, CB_FORMANT };
+enum cb_page { CB_SYNTH, CB_FX, CB_PACKS, CB_FILES, CB_WAVE, CB_SLICE, CB_RESAMPLE, CB_OVERVIEW, CB_DRUM, CB_ENGINES, CB_ROLL, CB_KIT, CB_SLOT, CB_BASS, CB_CHORD, CB_FM, CB_ORGAN=16, CB_FORMANT, CB_BUDDY_PLAY };
 enum { CB_PACK_LIST, CB_FILE_LIST, CB_LOAD, CB_PREVIEW, CB_SELECT_REGION, CB_COPY_REGION, CB_EDITOR_AUDIO };
 static enum cb_page cb_page;
 enum { CB_NAME_WINDOW=16, CB_DIRECTORY_MAX=128 };
@@ -675,7 +675,7 @@ static void cb_enter(enum cb_page page){
     if(page==CB_SYNTH || page==CB_ROLL)cb_engine=0;
     if(page==CB_WAVE && cb_count)cb_engine=1;
     cb_sample_mode=cb_organ_view(page)?CB_VOICE_ORGAN:cb_bass_view(page)?CB_VOICE_BASS:cb_chord_view(page)?CB_VOICE_CHORD:cb_fm_view(page)?CB_VOICE_FM:page==CB_SLICE?CB_VOICE_SLICE:(page==CB_WAVE||page==CB_RESAMPLE||((page==CB_DRUM||page==CB_ENGINES)&&cb_engine))?CB_VOICE_WHOLE:
-        page==CB_FILES||page==CB_PACKS?CB_VOICE_BROWSER:
+        page==CB_FILES||page==CB_PACKS||page==CB_BUDDY_PLAY?CB_VOICE_BROWSER:
         page==CB_FORMANT || (page==CB_ROLL && cb_slot_kind==8)?CB_VOICE_HOSTED:CB_VOICE_SYNTH;
     if(t2_capture_active && !cb_track_two_capture_focus())track_two_capture_cancel();
     cb_record=0;cb_take_play=0;cb_say("");
@@ -878,6 +878,7 @@ static void cb_update_panel_leds(void){
     cb_panel_leds(modes,cb_held,cb_led_transport,record);
 }
 #include "direct-rhythm.h"
+#include "buddy-play-direct.h"
 static void cb_poll_inputs(void){
     cb_record_check_usb();
     unsigned lost=plat_usb_lost();
@@ -1009,6 +1010,7 @@ static void cb_input(void){
     }
     touch_poll();uint32_t keys=touch_keys();
     for(unsigned k=0;k<27;k++)if(keys&(1u<<k))cb_velocity[k]=touch_vel(k);
+    bp_input(plat_enc(EN_PRESET),keys,!mixer_open && !vz_is_open() && !t2_pick_phase && !packs_input && !cb_track_fx && !cb_arp_is_open());
     cb_panel_synth_keys(keys);
     static uint8_t sent[27],bass_key_slot[27],bass_key_pitch[27];
     for(unsigned k=0;k<27;k++){
@@ -2027,6 +2029,26 @@ static void cb_draw(void){
     case CB_FM: panel_fm();break;
     case CB_ORGAN: panel_organ(full);break;
     case CB_FORMANT: panel_formant(full);break;
+    case CB_BUDDY_PLAY: {
+        char lane[16];panel_value(lane,"TRACK ",direct.bp_lane,"");
+        panel_header("BUDDY PLAY","RHYTHM",P_MINT,lane);
+        panel_title("Blunt",bp_note?"KEY DOWN":"");
+        panel_stage(102);
+        for(unsigned x=0;x<34;x++){
+            unsigned distance=x>17?x-17:17-x;
+            unsigned height=(19-distance)*(bp_note?3:1)/4;
+            for(unsigned y=0;y<11;y++){
+                unsigned offset=y>5?y-5:5-y;
+                uint16_t ink=offset<height/2?panel_mix(P_MINT,P_LILAC,x*3):P_RULE;
+                cv_rect(12+6*x,14+5*y,2,2,ink);
+            }
+        }
+        cv_text(10,78,&FONT_XS,direct.status?direct.status:"Choose Rhythm track",P_TEXT);
+        cv_blit(8,50);
+        panel_control(0,"PRESETS",direct.bp_ready==2?"Blunt":"Find Blunt",-1,P_MINT);
+        panel_keys(PK("KEYS","Play",P_SKY),PK("OCT","Range",0),PK("HOME","Back",0));
+        break;
+    }
     case CB_SYNTH:
         cb_draw_scan(P_SKY);panel_keys(PK("SEL","Engine",0),PK("FX","Chorus",P_LILAC),PK("EDIT","Files",0));break;
     case CB_ROLL: cb_roll_labels=0;cb_draw_roll();break;
