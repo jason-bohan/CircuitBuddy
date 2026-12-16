@@ -30,15 +30,17 @@ export function drawBuddyRollScreen(svg,roll){
   plot(svg.querySelector("[data-buddy-roll]"),roll,true);
 }
 
-export function buddyPlayRoll(root, changed, warmVelocity){
+export function buddyPlayRoll(root, changed, warmNote){
   const select=root.querySelector("select"),svg=root.querySelector("svg"),output=root.querySelector("output");
   const pitchSelect=root.querySelector('[aria-label="Note in chord"]');
+  const destination=root.querySelector('[aria-label="Set note pitch"]');
   const velocity=root.querySelector('[aria-label="Note velocity"]');
   const buttons=[...root.querySelectorAll("button[data-delta]")],gates=[...root.querySelectorAll("button[data-gate]")];
   let selected=null, pitch=null, starts=[], pitches=[], take, armed, message="";
+  let sampleMap, pitchOptions=[], occupiedKey="", pending=null;
   function pick(step,note=null){selected=step;pitch=note;message="";changed(false);}
   function move(delta){
-    if(armed || selected===null || !delta)return;
+    if(armed || pending || selected===null || !delta)return;
     const to=Math.min(take.length-1,Math.max(0,selected+delta));
     if(to===selected)return;
     try{
@@ -51,7 +53,7 @@ export function buddyPlayRoll(root, changed, warmVelocity){
   svg.onclick=e=>{const rect=e.target.closest("[data-start]");if(rect)pick(+rect.dataset.start,+rect.dataset.pitch);};
   for(const button of buttons)button.onclick=()=>move(+button.dataset.delta);
   function changeGate(delta){
-    if(armed||pitch===null)return;
+    if(armed||pending||pitch===null)return;
     const note=take.notes.find(n=>n.step===selected&&n.pitch===pitch);
     if(!note)return;
     const next=Math.max(1,Math.min(take.length,note.gate+delta));
@@ -59,16 +61,41 @@ export function buddyPlayRoll(root, changed, warmVelocity){
   }
   for(const b of gates)b.onclick=()=>changeGate(+b.dataset.gate);
   function setVelocity(value){
-    if(armed||pitch===null||!Number.isInteger(value))return;
+    if(armed||pending||pitch===null||!Number.isInteger(value))return;
     const note=take.notes.find(n=>n.step===selected&&n.pitch===pitch);
     const next=Math.max(1,Math.min(127,value));
     if(!note||next===note.velocity)return;
     take.notes=take.notes.map(n=>n===note?{...n,velocity:next}:n);
-    warmVelocity(pitch,next);
+    warmNote(pitch,next)?.catch(error=>{message="Could not load velocity layer · "+error.message;changed(false);});
     message="";changed(true);
   }
   velocity.oninput=()=>setVelocity(velocity.valueAsNumber);
+  destination.onchange=()=>{
+    if(armed||pending||pitch===null||!destination.value)return;
+    const next=Number(destination.value), loop=take;
+    const source=loop.notes.find(n=>n.step===selected&&n.pitch===pitch);
+    if(!source||!pitchOptions.includes(next)||loop.notes.some(n=>n.step===selected&&n.pitch===next))return;
+    const apply=()=>{
+      if(loop!==take||!loop.notes.includes(source)||loop.notes.some(n=>n.step===source.step&&n.pitch===next))
+        throw Error("The source note or destination changed. Select the note again.");
+      loop.notes=loop.notes.map(n=>n===source?{...n,pitch:next}:n);
+      if(selected===source.step&&pitch===source.pitch)pitch=next;
+      message="";changed(true);
+    };
+    const ready=warmNote(next,source.velocity);
+    if(!ready){apply();return;}
+    message="Loading "+pitchName(next)+"…";
+    const request=ready.then(()=>{if(pending===request)apply();}).catch(error=>{
+      if(pending===request){message=error.message;throw error;}
+    }).finally(()=>{
+      if(pending===request){pending=null;changed(false);}
+    });
+    pending=request;
+    request.catch(()=>{}); // Save also awaits this promise when an edit is in flight.
+    changed(false);
+  };
   return {
+    get pendingPitch(){return pending;},
     move,changeGate,
     turnVelocity(delta){if(!velocity.disabled)setVelocity(velocity.valueAsNumber+delta);},
     turnPitch(delta){
@@ -76,8 +103,8 @@ export function buddyPlayRoll(root, changed, warmVelocity){
       pick(selected,choices[Math.max(0,Math.min(choices.length-1,choices.indexOf(pitch)+delta))]);
     },
     turn(delta){if(starts.length)pick(starts[Math.max(0,Math.min(starts.length-1,starts.indexOf(selected)+delta))]);},
-    reset(){selected=pitch=null;message="";},
-    show(loop,program,head,recording){
+    reset(){selected=pitch=pending=null;message="";},
+    show(loop,program,head,recording,takes){
       take=loop;armed=recording;
       root.querySelector("h2").textContent=program+" piano roll";
       const next=[...new Set(loop.notes.map(n=>n.step))].sort((a,b)=>a-b);
@@ -94,11 +121,27 @@ export function buddyPlayRoll(root, changed, warmVelocity){
       }
       const note=chord.find(n=>n.pitch===pitch);
       if(!note)pitch=null;
+      if(takes!==sampleMap){
+        sampleMap=takes;
+        occupiedKey="";
+        pitchOptions=Array.from({length:128},(_,i)=>i).filter(p=>takes.some(t=>p>=t.noteStart&&p<=t.noteEnd));
+        destination.replaceChildren(new Option("—",""),...pitchOptions.map(p=>new Option(pitchName(p),p)));
+        destination.options[0].disabled=true;
+      }
+      const occupancy=keys.join(",")+"/"+pitch;
+      if(occupiedKey!==occupancy){
+        occupiedKey=occupancy;
+        for(const option of destination.options){
+          if(option.value!=="")option.disabled=+option.value!==pitch&&keys.includes(+option.value);
+        }
+      }
+      destination.value=pitch??"";
+      destination.disabled=armed||!!pending||!note;
       pitchSelect.value=pitch??"";
       select.value=selected??"";
-      for(const b of buttons)b.disabled=armed||selected===null||selected+(+b.dataset.delta)<0||selected+(+b.dataset.delta)>=loop.length;
-      for(const b of gates)b.disabled=armed||!note||note.gate+(+b.dataset.gate)<1||note.gate+(+b.dataset.gate)>loop.length;
-      velocity.disabled=armed||!note;
+      for(const b of buttons)b.disabled=armed||!!pending||selected===null||selected+(+b.dataset.delta)<0||selected+(+b.dataset.delta)>=loop.length;
+      for(const b of gates)b.disabled=armed||!!pending||!note||note.gate+(+b.dataset.gate)<1||note.gate+(+b.dataset.gate)>loop.length;
+      velocity.disabled=armed||!!pending||!note;
       velocity.value=note?.velocity??1;
       output.textContent=armed?"Finish recording to edit.":message||(note?pitchName(pitch)+" · gate "+note.gate+"/16 · velocity "+note.velocity:"");
       const roll={program,length:loop.length,notes:loop.notes,selected,pitch,gate:note?.gate,velocity:note?.velocity,head};
