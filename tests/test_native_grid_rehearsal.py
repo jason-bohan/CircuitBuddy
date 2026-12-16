@@ -87,11 +87,25 @@ class NativeGridRehearsal(unittest.TestCase):
                                    takes=[dict(zone=0, rr=0, root=60, noteStart=0, noteEnd=127, samplerate=48000,
                                                frames=288000, loop=1, loopStart=96000, loopEnd=240000,
                                                file="/buddy-pads/Pressure-Bloom-C4.wav")])
+                    # Hold the soft velocity layer in flight during a live edit.
+                    program["takes"].append(dict(program["takes"][0], velocity=64,file="/fixture-soft-gilt.wav"))
+                    soft_requests = []
+                    soft_ready = False
+                    def serve_soft(route):
+                        if soft_ready:
+                            route.fulfill(path=sim.ROOT/"web/buddy-pads/Pressure-Bloom-C4-RR2.wav",content_type="audio/wav")
+                        else:
+                            soft_requests.append(route)
+                    page.route("**/fixture-soft-gilt.wav",serve_soft)
                     catalog = patch.object(sim, "installed_programs", return_value={"golden-reese": program})
                     catalog.start()
                     self.addCleanup(catalog.stop)
                     page.add_init_script("""window.sources = []; window.drums = new Set(); window.padAudio=[];
                         const destinations=new WeakMap(), voices=new WeakMap();
+                        const peaks=new WeakMap(), ramp=AudioParam.prototype.linearRampToValueAtTime;
+                        AudioParam.prototype.linearRampToValueAtTime=function(level,time){
+                          peaks.set(this,level);return ramp.call(this,level,time);
+                        };
                         const connect=AudioNode.prototype.connect;
                         AudioNode.prototype.connect=function(target,...args){
                           destinations.set(this,target);return connect.call(this,target,...args);
@@ -113,7 +127,7 @@ class NativeGridRehearsal(unittest.TestCase):
                               const voice={time:args[0],pitch:60+Math.round(12*Math.log2(this.playbackRate.value))};
                               window.padAudio.push(voice);
                               const gain=destinations.get(destinations.get(this));
-                              if(gain?.gain)voices.set(gain.gain,voice);
+                              if(gain?.gain){voices.set(gain.gain,voice);voice.peak=peaks.get(gain.gain);}
                             }
                           }
                           return start.apply(this,args);
@@ -243,6 +257,40 @@ class NativeGridRehearsal(unittest.TestCase):
                     durations={n["pitch"]:n["gate"] for n in notes if n["step"]==moved}
                     replay=page.evaluate("window.padAudio.slice(0,12)")
                     for voice in replay[3:6]+replay[9:12]:
+                        self.assertAlmostEqual(voice["release"]-voice["time"],durations[voice["pitch"]]*15/song["bpm"],delta=.025)
+                    native.get_by_role("button",name="Sample Sample Mode").click()
+                    native.get_by_role("button",name="Number 8").click()
+                    native.get_by_role("button",name="Note Expand").click()
+                    velocity=roll.get_by_role("slider",name="Note velocity")
+                    expect(velocity).to_be_disabled()
+                    top.click()
+                    velocity.fill("65")
+                    fm.get_by_label("Note velocity",exact=True).press("ArrowDown")
+                    expect(velocity).to_have_value("64")
+                    expect(fm.locator("[data-selected]")).to_contain_text("vel 64")
+                    page.evaluate("window.padAudio=[]")
+                    page.wait_for_function("window.padAudio.some(n=>n.pitch===62 && Math.abs(n.peak-.45*64/127)<.0001)")
+                    self.assertTrue(soft_requests)
+                    soft_ready=True
+                    for route in soft_requests:
+                        serve_soft(route)
+                    expect(native).to_have_attribute("data-running","true")
+                    expect(rec).to_have_attribute("aria-pressed","false")
+                    native.get_by_role("button",name="Setup Save").click()
+                    expect(recall).to_be_visible()
+                    softer, revision, _ = sim.project_store.load(folder, sim.IDENTITY)
+                    wanted=[dict(note,velocity=64) if note["step"]==moved and note["pitch"]==62 else note for note in notes]
+                    self.assertEqual(softer,dict(gated,pressureBloom=dict(gated["pressureBloom"],notes=wanted)))
+                    self.assertEqual(revision,5)
+                    recall.click()
+                    expect(recall).to_be_hidden()
+                    expect(native.get_by_role("button",name="Play",exact=True)).to_be_enabled()
+                    page.evaluate("window.padAudio=[];window.drums.clear()")
+                    native.get_by_role("button",name="Play",exact=True).click()
+                    page.wait_for_function("window.padAudio.length>=12 && window.padAudio.slice(0,12).every(n=>n.release!==undefined) && window.drums.size>=2")
+                    replay=page.evaluate("window.padAudio.slice(0,12)")
+                    for voice in replay[3:6]+replay[9:12]:
+                        self.assertAlmostEqual(voice["peak"],.45*(64 if voice["pitch"]==62 else 127)/127)
                         self.assertAlmostEqual(voice["release"]-voice["time"],durations[voice["pitch"]]*15/song["bpm"],delta=.025)
                     native.get_by_role("button", name="Stop", exact=True).click()
                     browser.close()

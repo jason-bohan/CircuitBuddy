@@ -25,14 +25,15 @@ export function drawBuddyRollScreen(svg,roll){
     svg.innerHTML='<rect width="240" height="240" fill="#101821"/><path d="M0 0H240V26H0" fill="#353250"/><g fill="#eeeafa" font-family="system-ui,sans-serif"><text x="10" y="18" font-size="12">BUDDY PLAY · PIANO ROLL</text><text x="10" y="53" font-size="23" data-program=""></text><text x="10" y="211" font-size="15" data-selected=""></text><text x="10" y="232" font-size="12">K1  Chord     K2  Move</text></g><svg data-buddy-roll="" x="5" y="64" width="230" height="130"></svg>';
   }
   svg.querySelector("[data-program]").textContent=roll.program;
-  svg.querySelector("[data-selected]").textContent=roll.selected===null?"No chord":roll.pitch===null?"Chord · step "+(roll.selected+1):pitchName(roll.pitch)+" · step "+(roll.selected+1)+" · "+roll.gate+"/16";
-  svg.querySelector("[data-selected]").nextElementSibling.textContent=roll.pitch===null?"K1 Chord   K2 Move   SELECT Note":"SELECT Note     K3 Gate";
+  svg.querySelector("[data-selected]").textContent=roll.selected===null?"No chord":roll.pitch===null?"Chord · step "+(roll.selected+1):pitchName(roll.pitch)+" · step "+(roll.selected+1)+" · "+roll.gate+"/16 · vel "+roll.velocity;
+  svg.querySelector("[data-selected]").nextElementSibling.textContent=roll.pitch===null?"K1 Chord   K2 Move   SELECT Note":"SELECT Note   K3 Gate   K4 Velocity";
   plot(svg.querySelector("[data-buddy-roll]"),roll,true);
 }
 
-export function buddyPlayRoll(root, changed){
+export function buddyPlayRoll(root, changed, warmVelocity){
   const select=root.querySelector("select"),svg=root.querySelector("svg"),output=root.querySelector("output");
   const pitchSelect=root.querySelector('[aria-label="Note in chord"]');
+  const velocity=root.querySelector('[aria-label="Note velocity"]');
   const buttons=[...root.querySelectorAll("button[data-delta]")],gates=[...root.querySelectorAll("button[data-gate]")];
   let selected=null, pitch=null, starts=[], pitches=[], take, armed, message="";
   function pick(step,note=null){selected=step;pitch=note;message="";changed(false);}
@@ -57,8 +58,19 @@ export function buddyPlayRoll(root, changed){
     if(next!==note.gate){take.notes=setGate(take.notes,selected,pitch,next,take.length);message="";changed(true);}
   }
   for(const b of gates)b.onclick=()=>changeGate(+b.dataset.gate);
+  function setVelocity(value){
+    if(armed||pitch===null||!Number.isInteger(value))return;
+    const note=take.notes.find(n=>n.step===selected&&n.pitch===pitch);
+    const next=Math.max(1,Math.min(127,value));
+    if(!note||next===note.velocity)return;
+    take.notes=take.notes.map(n=>n===note?{...n,velocity:next}:n);
+    warmVelocity(pitch,next);
+    message="";changed(true);
+  }
+  velocity.oninput=()=>setVelocity(velocity.valueAsNumber);
   return {
     move,changeGate,
+    turnVelocity(delta){if(!velocity.disabled)setVelocity(velocity.valueAsNumber+delta);},
     turnPitch(delta){
       const choices=[null,...pitches];
       pick(selected,choices[Math.max(0,Math.min(choices.length-1,choices.indexOf(pitch)+delta))]);
@@ -86,8 +98,10 @@ export function buddyPlayRoll(root, changed){
       select.value=selected??"";
       for(const b of buttons)b.disabled=armed||selected===null||selected+(+b.dataset.delta)<0||selected+(+b.dataset.delta)>=loop.length;
       for(const b of gates)b.disabled=armed||!note||note.gate+(+b.dataset.gate)<1||note.gate+(+b.dataset.gate)>loop.length;
-      output.textContent=armed?"Finish recording to edit.":message||(note?pitchName(pitch)+" · gate "+note.gate+"/16":"");
-      const roll={program,length:loop.length,notes:loop.notes,selected,pitch,gate:note?.gate,head};
+      velocity.disabled=armed||!note;
+      velocity.value=note?.velocity??1;
+      output.textContent=armed?"Finish recording to edit.":message||(note?pitchName(pitch)+" · gate "+note.gate+"/16 · velocity "+note.velocity:"");
+      const roll={program,length:loop.length,notes:loop.notes,selected,pitch,gate:note?.gate,velocity:note?.velocity,head};
       plot(svg,roll,false);
       return roll;
     }
