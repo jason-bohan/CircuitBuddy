@@ -40,6 +40,10 @@ for i, address in enumerate((p0, p1)):
 bus.WriteDoubleWord(0x40012008,0)
 adc.OnGPIO(0,True)
 assert int(adc.Scans) == 2
+observer = self.Machine["sysbus.spi2.spi2Idle"]
+for byte in (0x80,0x80,0x2b,0x40,0,1,0x80,0x80,0x2b,0x40,0,0):
+    assert observer.Transmit(byte) == 0
+assert int(observer.BytesTransferred) == 12 and int(observer.StatusQueryMatches) == 1
 print("PASS: triple ADC samples, gated edges, two DMA banks, guards and IRQ flags")
 """
 quit

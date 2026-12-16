@@ -168,3 +168,30 @@ namespace Antmicro.Renode.Peripherals.DMA
         private uint config, count, buffer0, buffer1;
     }
 }
+
+namespace Antmicro.Renode.Peripherals.SPI
+{
+    // Passive MOSI observation with an idle-low MISO. No DSP payload is retained.
+    // A pattern match alone does not establish its meaning: check the guest call site.
+    public sealed class RhythmDspBusObserver : ISPIPeripheral
+    {
+        public ulong BytesTransferred { get; private set; }
+        public ulong StatusQueryMatches { get; private set; }
+
+        public byte Transmit(byte value)
+        {
+            shiftRegister = ((shiftRegister << 8) | value) & 0xffffffffffffUL;
+            BytesTransferred++;
+            if(shiftRegister == 0x80802b400000UL) StatusQueryMatches++;
+            return 0;
+        }
+
+        public void FinishTransmission() { }
+
+        public void Reset()
+        {
+            BytesTransferred = StatusQueryMatches = shiftRegister = 0;
+        }
+        private ulong shiftRegister;
+    }
+}
