@@ -26,6 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
+| Change one Buddy Play note's pitch | 🚧 Codex (2026-12-16 16:55), codex/gilt-note-pitch. web/buddy-play-roll.js, web/index.html, isolated roll and save hooks in web/lab.js, tests/test_native_grid_rehearsal.py. |
 | Edit one Buddy Play note velocity | ✅ Codex (2026-12-16). Select a pitch and use Velocity or FM-1 K4. Simulator revision 11 replays step 13 G3/B3/D4 at 127/127/64 with gates of 2/2/6 sixteenths. Verified per-voice gain and release on two laps, and uninterrupted attacks during a cold velocity-layer fetch. |
 | Edit a single Buddy Play note gate | ✅ Codex (2026-12-16). Click a note or use SELECT, then adjust its gate with K3 or Shorter/Longer. Reloaded simulator revision 10 and measured G3/B3/D4 releasing after 2/2/6 sixteenths on step 13 for two loops. |
 | Edit Buddy Play chords in the native slot 8 roll | ✅ Codex (2026-12-16). The shipped Note gesture opens the saved Buddy Play piano roll on the simulated FM-1. K1 selects a chord and K2 moves it. Verified revision 9 moved G major from step 11 to 13 during playback, preserved gates, velocities and the rest of the project, and replayed both laps after reload. |
