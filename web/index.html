@@ -180,6 +180,13 @@ nav.gearline button[aria-pressed=true],#menuRows button.active{background:var(--
 <output id="presetWarmState" role="status"></output> <output id="padLoadState" role="status"></output><output id="padRecState" hidden></output> <small id="padKeyboard" hidden>Hold A + D + G for a chord, or Shift-click an FM-1 key to hold it. Press Edit to adjust its loop. Click the key again to release.</small>
 <span id="padEditControls" hidden><label><input id="padTakeLock" type="checkbox"> Lock take</label> <label>Zone / take <select id="padTake"></select></label> <button id="padLoopToggle" type="button" aria-pressed="true">Loop on</button> <output id="padTakeInfo" hidden></output></span></div>
 <section id="buddyPlayPanel" aria-label="Buddy Play performance controls" hidden></section>
+<section id="buddyPlayRoll" aria-label="Buddy Play piano roll" hidden>
+  <h2></h2>
+  <div style="overflow-x:auto"><svg style="display:block;width:100%" role="img" aria-label="Chord pitches and gates"></svg></div>
+  <div class="roll-edits"><label>Chord <select aria-label="Chord step"></select></label>
+    <button type="button" data-delta="-1">← Earlier</button><button type="button" data-delta="1">Later →</button>
+  </div><output aria-live="polite"></output>
+</section>
 <iframe id="fm" class="device" title="Playable FM-1 panel"></iframe>
 <nav class="gearline" aria-label="FM-1 pages"><button id="engines">Engines</button><button id="inserts">FM-1 inserts</button><button id="effects">Rhythm Grid FX</button><button id="stepPage">Step</button><button id="arpPage">ARP</button><button id="trackFxPage">Track FX</button><button id="openScreen">Pop out screen</button></nav>
 <p><a style="color:#84e7c2" href="rhythm-samples.html" target="_blank" rel="noopener">View saved Rhythm samples ↗</a></p>

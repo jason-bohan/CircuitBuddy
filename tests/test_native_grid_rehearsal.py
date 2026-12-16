@@ -16,16 +16,21 @@ def play_gilt_chords(page):
     # Send simultaneous key edges through the FM-1 panel handlers, just as three
     # fingers on its keys would. Choose phases clear of the original pad hits.
     keyboard = page.frame_locator("#fm").locator("body")
-    for pulse, keys in [(17, [6, 8, 10]), (65, [2, 4, 6])]:
-        page.wait_for_function("p => Number(document.querySelector('#nativeGrid').dataset.pulse) === p",
-                               arg=pulse)
-        for edge in ("keydown", "keyup"):
-            keyboard.evaluate("""(body, {keys, edge}) => {
-                for (const k of keys) body.querySelector('[aria-label="White key '+k+'"]')
-                    .dispatchEvent(new KeyboardEvent(edge,{key:'Enter',bubbles:true}));
-            }""", {"keys":keys, "edge":edge})
-            if edge == "keydown":
-                page.wait_for_timeout(290)
+    page.wait_for_function("Boolean(window.drumStart)")
+    keyboard.evaluate("""async body => {
+      const {ctx, at} = parent.drumStart;
+      const beat=15/Number(parent.document.querySelector("#tempo").value);
+      const bar=16*beat;
+      let base=at+Math.floor((ctx.currentTime-at)/bar)*bar;
+      if(base+2*beat < ctx.currentTime+.05)base+=bar;
+      for(const [step, keys] of [[2,[6,8,10]],[10,[2,4,6]]]){
+        for(const [edge, offset] of [["keydown",0],["keyup",2]]){
+          await new Promise(done=>setTimeout(done,1000*(base+(step+offset)*beat-ctx.currentTime)));
+          for(const k of keys)body.querySelector('[aria-label="White key '+k+'"]')
+            .dispatchEvent(new KeyboardEvent(edge,{key:'Enter',bubbles:true}));
+        }
+      }
+    }""")
 
 
 @unittest.skipUnless(importlib.util.find_spec("unicorn"), "Install Unicorn 2 to run shipped Thumb module")
@@ -90,7 +95,10 @@ class NativeGridRehearsal(unittest.TestCase):
                         AudioBufferSourceNode.prototype.start = function(...args) {
                           if (this.buffer) {
                             window.sources.push(this.buffer.duration);
-                            if (this.buffer.duration===0.5) window.drums.add(this.buffer);
+                            if (this.buffer.duration===0.5) {
+                              window.drums.add(this.buffer);
+                              window.drumStart ??= {ctx:this.context, at:args[0]};
+                            }
                             if (this.buffer.duration>5) window.padAudio.push({
                               time:args[0],pitch:60+Math.round(12*Math.log2(this.playbackRate.value))
                             });
@@ -126,6 +134,7 @@ class NativeGridRehearsal(unittest.TestCase):
                     native.get_by_role("button", name="Stop", exact=True).click()
                     expect(native).to_have_attribute("data-running", "false")
                     self.assertEqual(sim.project_store.load(folder, sim.IDENTITY)[0], song)
+                    page.evaluate("window.drumStart=null")
                     native.get_by_role("button", name="Play", exact=True).click()
                     rec = native.get_by_role("button", name="Record", exact=True)
                     rec.click()
@@ -156,6 +165,43 @@ class NativeGridRehearsal(unittest.TestCase):
                     for note in page.evaluate("window.padAudio.slice(0,12)"):
                         attacks.setdefault(note["time"],set()).add(note["pitch"])
                     self.assertCountEqual(attacks.values(), [{62,65,69},{55,59,62}]*2)
+                    native.get_by_role("button", name="Sample Sample Mode").click()
+                    native.get_by_role("button", name="Number 8").click()
+                    native.get_by_role("button", name="Note Expand").click()
+                    roll = page.get_by_role("region", name="Buddy Play piano roll")
+                    expect(roll).to_be_visible()
+                    source = next(s for s, pitches in chords.items() if 55 in pitches)
+                    roll.get_by_label("Chord step").select_option(str(source))
+                    roll.get_by_role("button",name="Later").click()
+                    fm = page.frame_locator("#fm")
+                    fm.get_by_label("Move chord").press("ArrowUp")
+                    moved = source+2
+                    expect(fm.locator(f"[data-buddy-roll] [data-start='{moved}']")).to_have_count(3)
+                    expect(roll.locator(f"[data-start='{source}']")).to_have_count(0)
+                    expect(native).to_have_attribute("data-running","true")
+                    expect(rec).to_have_attribute("aria-pressed","false")
+                    native.get_by_role("button", name="Setup Save").click()
+                    expect(recall).to_be_visible()
+                    edited, revision, _ = sim.project_store.load(folder, sim.IDENTITY)
+                    expected = [dict(note, step=moved) if note["step"]==source else note
+                                for note in saved["pressureBloom"]["notes"]]
+                    self.assertEqual(edited, dict(saved, pressureBloom=dict(saved["pressureBloom"], notes=expected)))
+                    self.assertEqual(revision,3)
+                    recall.click()
+                    expect(recall).to_be_hidden()
+                    expect(native.get_by_role("button", name="Play", exact=True)).to_be_enabled()
+                    page.evaluate("window.padAudio=[];window.drums.clear()")
+                    native.get_by_role("button",name="Play",exact=True).click()
+                    page.wait_for_function("window.padAudio.length >= 12 && window.drums.size >= 2")
+                    replay = page.evaluate("window.padAudio.slice(0,12)")
+                    triads = {}
+                    for note in replay:
+                        triads.setdefault(note["time"],set()).add(note["pitch"])
+                    first = next(s for s, pitches in chords.items() if 69 in pitches)
+                    self.assertEqual(list(triads.values()), [{62,65,69},{55,59,62}]*2)
+                    times = list(triads)
+                    for lap in (0,2):
+                        self.assertAlmostEqual(times[lap+1]-times[lap], (moved-first)*15/song["bpm"], delta=.025)
                     native.get_by_role("button", name="Stop", exact=True).click()
                     browser.close()
                 finally:

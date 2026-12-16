@@ -62,6 +62,11 @@ window.addEventListener("message",e=>{
      k.angle=-135+270*fraction;
      k.ind.setAttribute("transform",`rotate(${k.angle} ${k.x} ${k.y})`);
    }
+   if(bp?.roll){
+     k.g.setAttribute("aria-label",i?"Move chord":"Select chord");
+     k.angle=-135+270*Math.max(0,bp.roll.selected??0)/Math.max(1,bp.roll.length-1);
+     k.ind.setAttribute("transform",`rotate(${k.angle} ${k.x} ${k.y})`);
+   }
  }
  if(!bp&&!s.midi&&!menus[s.page]&&!["arp","trackfx","envelope"].includes(s.page)){lcd.replaceChildren();displayMessage("MIDI offline");}
  else drawDisplay(lcd,s,menus[s.page]);

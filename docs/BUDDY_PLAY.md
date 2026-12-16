@@ -16,6 +16,8 @@ python tools/song_simulator.py --native-grid --card "<simulator card directory>"
 
 With **8** selected and the drums playing, tap **Record** on the Rhythm. Play the FM-1 keys to overdub Gilt. With a mouse, Shift-click each FM-1 key to hold it and click it again to release. Tap **Record** again to finish the pass. Press **Save** once and wait for the revision number. Click **Reload Buddy Backbeat**, then press **Play** to hear the saved parts together.
 
+To edit that take, press **Sample**, **8**, then **Note** on the Rhythm. The FM-1 and the larger piano roll show the saved Buddy Play notes. With Record off, click any note in a chord or choose its **Chord step**. Press **Later** or **Earlier** to move the entire chord one sixteenth. On the FM-1, K1 selects the chord and K2 moves it. You can keep Play running. Press **Save**, wait for the revision number, then choose **Reload Buddy Backbeat**.
+
 The host executes the shipped ARM Thumb image `rhythm-companion/02cbgrid.mod`. Its input handler distinguishes page selection in Note from engine selection in Sample. Its MIDI output selects the instrument and its framebuffer drives the grid and number lights. The local host supplies the pattern mailbox and clock. The browser supplies the pack picker, FM-1 display, drum voices and local preset audio. Gilt requires the local Play catalog and rendered takes. Stock Rhythm boot, card loading and hardware DSP audio remain separate parity checks.
 
 ## Performance and Edit
