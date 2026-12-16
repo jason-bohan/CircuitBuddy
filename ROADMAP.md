@@ -26,6 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
+| Native Buddy Play / Blunt on the Backbeat card | 🚧 Codex (2026-12-16 10:02), codex/blunt-native. rhythm-companion/blunt/, firmware/buddy-play-direct.h, isolated direct input/panel hooks, tools/stage_blunt.py, tests/test_native_blunt.py and docs/BUDDY_PLAY.md. |
 | Extended Mixer: keep live and demo distinct on connection loss | ✅ Pacdot (2026-12-16). [Extended Mixer](web/mixer.html) blanks the live readings and stays read-only after a disconnect or silent bridge. Demo controls still appear on a fresh demo page. [Regression](tests/mixer-live.mjs) covers loss and fresh readback; no firmware or MIDI changes. |
 | Bench: distinguish Packs and Arrhythmia Modules pads | ✅ Pacdot (2026-12-16). [Owner checklist](docs/BENCH_PACK_KIT_MIXER.md) distinguishes the four-pack example from the module picker, where bundled Buddy Grid is 6 and Rain is 2. Formant and recovery guides no longer suggest the colliding legacy name on bundled cards. |
 | Rhythm Formant: wait for a stable published engine | ✅ Pacdot (2026-12-16). [Fake-MIDI rehearsal](tests/formant-live.mjs) keeps the Formant lane silent during a transient v5 pack/voice publication, then accepts the first stable matched reply. Legacy layout pairing still works. No firmware change; physical verification remains bench. |
