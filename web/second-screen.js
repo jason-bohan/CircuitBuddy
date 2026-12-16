@@ -5,6 +5,9 @@ import {createState, receive, LOGICAL_REQUEST, CURSOR_NONE, MSG} from "./logical
 import {shapes} from "./vendor/loom-shapes.js";
 
 const W = 844, H = 390, MAX = 16383;
+const HELLO_MS = 8000, SILENT_MS = 7000;
+// v1 pages 0..17 and tracks 0 (local)..8, as in firmware/app.c.
+const LAST_V1_PAGE = 17, TRACKS = 8;
 const C = {ink: "#000", panel: "#0a1117", rule: "#27363d", grid: "#162128", white: "#f0f4f6", gray: "#808c94", dim: "#465862",
   sky: "#87d5fb", mint: "#86e3c1", trim: "#86c8f9", loop: "#c4a1f4", wave: "#86dcd3", rec: "#ff5c5c", amber: "#f0c878"};
 const KIT = ["#20c8a0", "#e04868", "#4070e8", "#a45ce0", "#68d884", "#e06cb6", "#3cb6e8", "#b4a0dc"];
@@ -41,10 +44,10 @@ function sampleLoad(current, count) {
   paintLoadStats();
 }
 
-function isCompleteStatus(data) {
-  // Web MIDI delivers one complete message. Decode it first; replay files do
-  // not contribute to the live measurement.
-  return data?.[0] === 240 && data[4] === MSG.STATUS && data.at(-1) === 247;
+function isDisplayFrame(data) {
+  // Web MIDI delivers one complete message. Ignore unrelated ports' MIDI traffic.
+  return data?.length >= 6 && data[0] === 240 && data[1] === 125 &&
+    data[2] === 70 && data[3] === 83 && data.at(-1) === 247;
 }
 
 // Switchable hooks (tests/second-screen-redraw.mjs, or ?timing in the address for console times):
@@ -518,7 +521,11 @@ function paintFrame() {
   frame = `${canvas.width}x${canvas.height} ${view}`;
   g.setTransform(...view);
   rect(0, 0, W, H, C.ink);
-  if (!state.logical) { text(W / 2, H / 2 - 10, "Connect the FM-1, or open a recording", 18, C.gray, "center"); return; }
+  const waiting = state === live && midiLink && !midiLink.ready;
+  if (!state.logical || waiting) {
+    text(W / 2, H / 2 - 10, waiting ? "Waiting for FM-1 display…" : "Connect the FM-1, or open a recording",
+      18, C.gray, "center"); return;
+  }
   if (songView) drawSong();
   else if (state.page === PAGES.DRUM) drawSample();
   else if (state.page === PAGES.CHORD && state.synth?.chord) drawChord();
@@ -579,7 +586,7 @@ $("connect").addEventListener("click", async () => {
     const named = ports => [...ports.values()].find(p => p.state !== "disconnected" && /FM-1|CircuitBuddy/i.test(p.name));
     const input = named(access.inputs), output = named(access.outputs);
     if (!input || !output) { $("status").textContent = "No FM-1 MIDI port found"; return; }
-    const link = midiLink = {input, output, timer: null};
+    const link = midiLink = {input, output, timer: null, ready: false, deadline: performance.now() + HELLO_MS};
     live = createState(); if (follow) { state = live; redraw(); }
     loadStats = null; paintLoadStats();
     const present = () => {
@@ -588,21 +595,47 @@ $("connect").addEventListener("click", async () => {
       retireLink(link, "FM-1 MIDI disconnected. Connect again to resume.");
       return false;
     };
+    const current = () => {
+      if (!present()) return false;
+      if (performance.now() < link.deadline) return true;
+      retireLink(link, link.ready ? "FM-1 display feed lost. Connect again to resume." :
+        "No compatible FM-1 display. Check the firmware and connect again.");
+      return false;
+    };
     input.onstatechange = output.onstatechange = present;
     input.onmidimessage = e => {
-      if (!present()) return;
-      if (hooks.timing) hooks.onTime("receipt", performance.now() - e.timeStamp);
-      const updated = timed("decode", () => receive(live, e.data));
-      if (updated && isCompleteStatus(e.data)) sampleLoad(live.cpu_pct, live.xruns);
-      if (updated && follow) redraw();
+      if (!current() || !isDisplayFrame(e.data)) return;
+      const data = e.data, cmd = data[4], now = performance.now();
+      if (cmd === MSG.HELLO) {
+        if (data.length !== 8) return;
+        if (data[5] !== 1) { retireLink(link, "Unsupported FM-1 display protocol."); return; }
+        // USB sends another HELLO on every keepalive. It must not erase the
+        // picture, reset load history, or keep an otherwise silent feed alive.
+        if (link.ready) return;
+      } else {
+        if (!live.logical) return;
+        if (cmd === MSG.PAGE) {
+          if (data.length !== 11 || data[5] > LAST_V1_PAGE || data[6] > TRACKS) return;
+        } else if (!link.ready) return;
+      }
+      if (hooks.timing) hooks.onTime("receipt", now - e.timeStamp);
+      const updated = timed("decode", () => receive(live, data));
+      if (!updated) return;
+      if (cmd === MSG.PAGE && !link.ready) {
+        link.ready = true;
+        $("status").textContent = `Connected to ${output.name}`;
+      }
+      if (link.ready) link.deadline = now + SILENT_MS;
+      if (cmd === MSG.STATUS) sampleLoad(live.cpu_pct, live.xruns);
+      if (follow) redraw();
     };
     // Also the keepalive: the FM-1 drops a viewer after 4.5 s.
     const ask = () => {
-      if (!present()) return;
+      if (!current()) return;
       try { output.send(LOGICAL_REQUEST); }
       catch (err) { retireLink(link, "MIDI: " + err.message); }
     };
-    $("status").textContent = `Connected to ${output.name}`;
+    $("status").textContent = "Waiting for FM-1 display…";
     $("connect").hidden = true;
     ask();
     if (midiLink === link) link.timer = setInterval(ask, 2000);
