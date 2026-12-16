@@ -26,6 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
+| Polyphonic Blunt / native simulator | 🚧 Codex (2026-12-16 10:28), codex/blunt-poly. Rhythm blunt module + binary, firmware/buddy-play-direct.h, direct-rhythm.h and Blunt panel only, tests/test_native_blunt.py, docs/BUDDY_PLAY.md. Simulator chord rehearsal. |
 | Extended Mixer browser parity on feed loss | ✅ Pacdot (2026-12-16). [Playwright rehearsal](tests/test_song_simulator.py) uses the actual Mixer page and a second tab supplying simulated reports: Demo, live values, explicit loss, reconnect with a fresh zero, and silent timeout. No firmware, audio, or device change. |
 | Native Buddy Play / Blunt on the Backbeat card | ✅ Codex (2026-12-16). Compiled Rhythm module selects a native lane, FM-1 PRESETS finds Blunt by filename and keys play over direct USB. Five native regressions, full personal WAV and device candidate staged. Physical install, enumeration and sound are bench. [Controls](docs/BUDDY_PLAY.md#blunt-on-buddy-backbeat-with-the-two-instruments). |
 | Extended Mixer: keep live and demo distinct on connection loss | ✅ Pacdot (2026-12-16). [Extended Mixer](web/mixer.html) blanks the live readings and stays read-only after a disconnect or silent bridge. Demo controls still appear on a fresh demo page. [Regression](tests/mixer-live.mjs) covers loss and fresh readback; no firmware or MIDI changes. |
