@@ -26,6 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
+| Edit a single Buddy Play note gate | 🚧 Codex (2026-12-16 16:40), codex/gilt-note-gate. web/buddy-play-roll.js, web/index.html, web/rings-edits.js, isolated roll knob hooks in web/lab.js and web/fm1.js, tests/test_native_grid_rehearsal.py. |
 | Edit Buddy Play chords in the native slot 8 roll | ✅ Codex (2026-12-16). The shipped Note gesture opens the saved Buddy Play piano roll on the simulated FM-1. K1 selects a chord and K2 moves it. Verified revision 9 moved G major from step 11 to 13 during playback, preserved gates, velocities and the rest of the project, and replayed both laps after reload. |
 | Record and save Gilt from the shipped Buddy Grid | ✅ Codex (2026-12-16). The module's Record and Save messages drive a slot 8 overdub and a single project save. Verified two chords on the FM-1 keys, saved gates, two laps of drum and chord audio after reload, and existing parts preserved on simulator revision 8. |
 | Buddy Grid exit in the native Rhythm rehearsal | 🚧 Pacdot (2026-12-16 16:32), `task/pacdot-native-buddy-exit`. Wire Shift + Sample Rec to exit the emulated module without saving; verify playback and return to the host. Scope: `web/native-grid.js`, `tools/native_grid.py`, `tests/test_native_grid_exit.py`, `docs/BUDDY_PLAY.md` only. Adjacent stock Sample Rec/Control Matrix claim is out of scope. |
