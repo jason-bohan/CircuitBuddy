@@ -7,6 +7,58 @@ from test_song_simulator import running
 
 @unittest.skipUnless(os.getenv("CB_BROWSER_UNISON_TEST"), "Set CB_BROWSER_UNISON_TEST for Chromium")
 class UnisonBrowser(unittest.TestCase):
+    def test_held_note_has_fixed_left_and_right_pitches(self):
+        from playwright.sync_api import sync_playwright
+
+        with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw, \
+                pw.chromium.launch(executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None) as browser:
+            page = browser.new_page()
+            page.goto(url + "/audio.js")
+            spectrum = page.evaluate("""async () => {
+                const {AudioRig} = await import("./audio.js");
+                const rate = 24000, context = new OfflineAudioContext(2, 4 * rate, rate);
+                window.AudioContext = function(){return context};
+                context.resume = async () => {};
+                const rig = new AudioRig();
+                await rig.enable();
+                rig.setScan(0);
+                rig.master(85,0,true);
+                rig.note("A5",81,100);
+                context.suspend(.25).then(()=>{
+                    rig.setWtsUnison({on:true,mix:100});
+                    return OfflineAudioContext.prototype.resume.call(context);
+                });
+                context.suspend(3).then(()=>{
+                    rig.release("A5");
+                    return OfflineAudioContext.prototype.resume.call(context);
+                });
+                const wav = await context.startRendering();
+                const frequencies = [880, 880*2**(-12/1200), 880*2**(12/1200)];
+                function amplitudes(ch, time) {
+                    const x = wav.getChannelData(ch), start = Math.round(time * rate);
+                    return frequencies.map(frequency=>{
+                        let real=0, imaginary=0;
+                        for(let i=0;i<rate;i++){
+                            const window=(.5-.5*Math.cos(2*Math.PI*i/rate))*x[start+i];
+                            const at=2*Math.PI*frequency*i/rate;
+                            real+=window*Math.cos(at);imaginary+=window*Math.sin(at);
+                        }
+                        return Math.hypot(real,imaginary)/rate;
+                    });
+                }
+                return {
+                    held:[.45,1.65].map(time=>[amplitudes(0,time),amplitudes(1,time)]),
+                    released:Math.max(...[0,1].map(ch=>wav.getChannelData(ch)
+                        .slice(Math.round(3.2*rate)).reduce((peak,x)=>Math.max(peak,Math.abs(x)),0)))
+                };
+            }""")
+            for left, right in spectrum["held"]:
+                self.assertGreater(min(left[0], right[0]), .001, spectrum)
+                self.assertGreater(min(left[1], right[2]), .001, spectrum)
+                self.assertGreater(left[1], 5 * left[2], spectrum)
+                self.assertGreater(right[2], 5 * right[1], spectrum)
+            self.assertLess(spectrum["released"], 1e-6, spectrum)
+
     def test_audio_changes_only_the_wts_lane(self):
         from playwright.sync_api import sync_playwright
         with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:
