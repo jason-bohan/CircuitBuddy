@@ -182,8 +182,12 @@ export function bloomPlayer(takes=bloomTakes,bank={data:[],pending:new Map()}) {
     voice.source.stop(now+tail*6);
   }
   function attack(context,output,buffer,id,pitch,velocity,at=context.currentTime,sequenced=false) {
-    const layer=layerFor(pitch,velocity);
+    let layer=layerFor(pitch,velocity);
     if(!layer)return false;
+    // Keep the attack and its new gain on time while a live edit fetches a new layer.
+    if(sequenced && layer.indices.some(i=>pending.has(i)&&!data[i])){
+      layer=zones[pitch].find(candidate=>candidate.indices.every(i=>data[i]))??layer;
+    }
     const order=sequenced&&slideTakes.size?sequenceRounds:rounds;
     const rr=order.get(layer)??0,index=layer.indices[rr];
     // The stock offline audio renderer can explicitly supply its C4 source.
