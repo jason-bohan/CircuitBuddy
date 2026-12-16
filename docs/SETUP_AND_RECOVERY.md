@@ -32,7 +32,11 @@ The installer asks the running firmware to start the update loader. It writes on
 - **Stock is the safe state.** CircuitBuddy's sample editor and kit follow run on Novation firmware 2.0.1 with the laptop bridge.
 - **Arrhythmia** is a patch applied on your laptop to your own copy of Novation's 2.0.1 (build 5706) firmware, for a unit with bootloader 4799. It never ships Novation code. Back up the card first. See [RHYTHM_FIRMWARE_DECISION.md](RHYTHM_FIRMWARE_DECISION.md).
 - **Back to stock:** reinstall Novation's official firmware with Novation Components, then copy the card backup back if anything on it changed.
-- **Module only:** removing `modules/cbuddy.mod` (or `02cbgrid.mod`) from the card disables the companion grid without touching the firmware.
+- **Module only:** to disable Buddy Grid without changing firmware, first identify
+  its actual file and back it up. In the [full module bundle](ARRHYTHMIA_MODULE_BUNDLE.md)
+  it is `modules/06cbgrid.mod` (module pad 6); older single-module cards may use
+  `cbuddy.mod` or `02cbgrid.mod`. Removing that Buddy Grid file disables the grid;
+  don't remove or replace `02rain.mod` (Rain on module pad 2).
 
 ## Check a song backup before taking it live
 

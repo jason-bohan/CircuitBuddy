@@ -13,6 +13,16 @@ Connect both devices by USB. Close other apps or tabs using their MIDI ports.
 Open the [bridge](../web/rhythm-samples.html) from the matching served checkout,
 click **Connect FM-1 bridge**, and leave that tab open.
 
+**Packs and Modules are different pad grids.** On the four-pack bench layout,
+the Rhythm's **Shift + Projects** grid has **2 Buddy Formant**, **3 Buddy303**,
+**4 Buddy Rings**, and **5 Buddy FM**. Use the FM-1 map to check the card
+you're actually using; the browse highlight does not tell you what's active.
+The Arrhythmia **Shift + Sample Rec** picker instead has **6 Buddy Grid**
+(`06cbgrid.mod`) and **2 Rain** in the [full module bundle](ARRHYTHMIA_MODULE_BUNDLE.md).
+If you have the loader open before the test, use its **Card files → List**
+to check what is installed; staged assignments are not the card contents.
+There's nothing to copy or install for this checklist.
+
 | Step | Do this | Pass / if not |
 | --- | --- | --- |
 | 1 · Packs | With Rhythm playback stopped, hold FM-1 **HOME**, tap **EDIT**, then press **SEL** for a fresh read. Compare a known pad and pack name with the Rhythm. Turn **SELECT** to browse away from the active pad. | **RHYTHM PACKS** is view-only. The browse highlight moves, but **ACTIVE** stays with the loaded pack; the screen should not flicker at idle. If **STOP RHYTHM FIRST** persists while idle, on the test project start and then stop playback on the Rhythm to send a fresh Stop; retry **SEL** once. Record the exact notice if it still refuses. |
