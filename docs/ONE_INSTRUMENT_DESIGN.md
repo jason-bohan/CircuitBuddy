@@ -2,6 +2,8 @@
 
 **Roadmap proposals, not shipped features.** The FM-1 screen is the instrument's primary screen. The Rhythm is the performance surface for pads and the final audio path, not a second project to manage. Present one song, one transport, and one save outcome. Keep the optional browser or phone display useful without giving it control of the song.
 
+For the player-facing workflow and release checks, see [One-instrument control flow](ONE_INSTRUMENT_CONTROL_FLOW.md).
+
 ## 1. Give Extended and the FM-1 independent jobs
 
 **Mirror** remains an exact copy of the FM-1. **Extended** is a separate workspace for information that benefits from more room, not a larger copy of whatever page is open on the FM-1. The first view should be a landscape piano roll with pitch labels, individual gates, and a clear playhead. Then add a waveform with a whole-file overview and a zoomed region, and a rack overview with track, mute, and transport state. Where possible, use the existing [logical display data](SECOND_SCREEN.md); verify that a pinned track can keep receiving current data independently before promising live pinning. Follow Selection is optional, not the definition of Extended.
