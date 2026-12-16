@@ -2030,13 +2030,19 @@ static void cb_draw(void){
     case CB_ORGAN: panel_organ(full);break;
     case CB_FORMANT: panel_formant(full);break;
     case CB_BUDDY_PLAY: {
-        char lane[16];panel_value(lane,"TRACK ",direct.bp_lane,"");
-        panel_header("BUDDY PLAY","RHYTHM",P_MINT,lane);
-        panel_title("Blunt",bp_note?"KEY DOWN":"");
+        char label[24],held[16]="";
+        unsigned voices=bp_count(direct.bp_mask), sounding=bp_sounding();
+        if(voices==1){
+            unsigned i=0;while(!(direct.bp_mask&(1u<<i)))i++;
+            panel_value(label,"TRACK ",i+1,"");
+        }else panel_value(label,"",voices," VOICES");
+        if(sounding)panel_value(held,"",sounding,sounding==1?" KEY":" KEYS");
+        panel_header("BUDDY PLAY","RHYTHM",P_MINT,label);
+        panel_title("Blunt",held);
         panel_stage(102);
         for(unsigned x=0;x<34;x++){
             unsigned distance=x>17?x-17:17-x;
-            unsigned height=(19-distance)*(bp_note?3:1)/4;
+            unsigned height=(19-distance)*(sounding?3:1)/4;
             for(unsigned y=0;y<11;y++){
                 unsigned offset=y>5?y-5:5-y;
                 uint16_t ink=offset<height/2?panel_mix(P_MINT,P_LILAC,x*3):P_RULE;

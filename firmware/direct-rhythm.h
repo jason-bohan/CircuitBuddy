@@ -6,7 +6,7 @@ enum direct_job { DR_IDLE,DR_SETTINGS,DR_PROJECTS,DR_PROJECT,DR_NAMES,DR_WAVE,DR
 static struct {
     unsigned host,connected,raw,file_open,close_pending,ack,started,have_map,have_pack;
     enum direct_job job;
-    uint8_t bp_lane,bp_slot,bp_ready,bp_shown;
+    uint8_t bp_mask,bp_slot,bp_ready,bp_shown,bp_prepared;
     uint32_t bp_last;
     uint8_t pack,project,known_project,row,wanted,slot[8],start[8],length[8],channels[8],live_slot[8],live_mask;
     uint8_t header[112],seen[16],project_header[8],mask,group,streaming,bad;
@@ -134,7 +134,7 @@ static void direct_directory(unsigned n){
     if(direct.expected!=direct.row_count)return;
     if(direct.job==DR_PLAY_NAMES){
         if(direct.listed>=128){direct_fail(direct.listed==254?"Two Blunt WAVs on card":"Blunt missing on card");return;}
-        direct.bp_slot=direct.listed;direct.bp_ready=1;direct_end();return;
+        direct.bp_slot=direct.listed;direct.bp_prepared=0;direct.bp_ready=1;direct_end();return;
     }
     if(direct.job==DR_PROJECTS){
         if(!direct.known_project || !(direct.seen[direct.project/8]&(1u<<(direct.project%8)))){
@@ -150,12 +150,21 @@ static void direct_finish_frame(unsigned n){
     if(n>=26 && !memcmp(h,direct_prefix,6) && h[6]==9 && h[25]<32){
         unsigned changed=direct.have_pack && h[25]!=direct.pack;
         if(changed){direct.have_map=direct.known_project=direct.live_mask=0;direct.wanted=0;}
+        unsigned remapped=memcmp(direct.channels,h+7,8)!=0;
+        if(changed || remapped)direct.bp_ready=0;
         direct.pack=h[25];direct.have_pack=1;memcpy(direct.channels,h+7,8);
-        if(changed)direct.bp_ready=0;
+
+        if(remapped && direct.job==DR_PLAY_NAMES){
+            direct_fail("MIDI channels changed");return;
+        }
         if(direct.job==DR_PLAY_SETTINGS){
-            if(!direct.bp_lane || direct.channels[direct.bp_lane-1]>=15){direct_fail("Check track MIDI channel");return;}
-            for(unsigned i=0;i<8;i++)if(i+1!=direct.bp_lane && direct.channels[i]==direct.channels[direct.bp_lane-1]){
-                direct_fail("Channel shared by tracks");return;
+            if(!direct.bp_mask){direct_fail("Choose Rhythm tracks");return;}
+            for(unsigned lane=0;lane<8;lane++)if(direct.bp_mask & (1u<<lane)){
+                unsigned ch=direct.channels[lane];
+                if(ch>=15){direct_fail("Check track MIDI channel");return;}
+                for(unsigned i=0;i<8;i++)if(i!=lane && direct.channels[i]==ch){
+                    direct_fail("Channel shared by tracks");return;
+                }
             }
             direct_begin(DR_PLAY_NAMES);
         }else if(direct.job==DR_SETTINGS){
@@ -285,15 +294,15 @@ static int direct_event(uint32_t pkt){
         else direct.quiet=plat_ms()+250;
         return 1;
     }
-    if(cin==10 && status==0xab && key==126 && v>=80 && v<=88){
-        unsigned lane=v-80;
-        if(lane!=direct.bp_lane){
+    if(cin==10 && status==0xab && ((key==126 && v>=80 && v<=88) || ((key==124 || key==125) && v<128))){
+        unsigned mask=key==126 ? (v==80?0:1u<<(v-81)) : ((key-124)<<7)|v;
+        if(mask!=direct.bp_mask){
             direct.bp_ready=0;
             if(direct.job==DR_PLAY_SETTINGS || direct.job==DR_PLAY_NAMES)direct_fail("Rhythm track changed");
-            if(lane)direct_status("Buddy Play: turn PRESETS");
+            if(mask)direct_status("Buddy Play: turn PRESETS");
             cb_dirty=1;
         }
-        direct.bp_lane=lane;direct.bp_last=plat_ms();return 1;
+        direct.bp_mask=mask;direct.bp_last=plat_ms();return 1;
     }
     if(status==0xaf && key==119){
         if(v>=1 && v<=8)direct.wanted=v;
@@ -304,6 +313,7 @@ static int direct_event(uint32_t pkt){
         return 1;
     }
     if(status==0xcf && key<64){
+        direct.bp_ready=0;
         direct.project=key;direct.known_project=1;direct.have_map=direct.live_mask=direct.wanted=0;
         if(direct.job!=DR_IDLE)direct_fail("Project changed - tap again");
     }
