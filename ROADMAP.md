@@ -28,6 +28,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 | --- | --- |
 | [Two-device emulation roadmap](docs/EMULATION_ROADMAP.md) | Codex maintains the tracker. Emulator milestones, owners, reproductions and hardware comparisons are recorded separately. |
 | Tape FX on an audible emulator route (slice 11) | ✅ Codex (2026-12-16). WTS has a Tape FX insert with wet/dry, drive and bypass. Chromium verifies rendered audio, unchanged backing and Buddy Backbeat recall (tests/test_wts_tape.py). |
+| Chorus display menu count after Tape FX | 🚧 Pacdot / Chorus expectation (2026-12-16 11:42), task/pacdot-chorus-position; tests/display.mjs only. Tape FX slice is complete; no display implementation or active firmware FX files touched. |
 | Per-hit FX locks and song recall (slice 12) | ✅ Codex (2026-12-16). Per-voice kit Drive locks play on the targeted hit, clear to the base setting and survive a cold project reload. See docs/PARAMETER_LOCKS.md. |
 | Rhythm MIDI readiness after flash DMA | 🚧 Codex (2026-12-16 11:30), Codex, codex/rhythm-flash-model; tools/rhythm-renode/, docs/RHYTHM_RENODE.md and docs/EMULATION_ROADMAP.md. ADC conversions, guest USB bring-up and read-only identity. |
 | Rhythm external flash model / 7474 Renode | ✅ Codex (2026-12-16). [Renode reproduction](docs/RHYTHM_RENODE.md) verifies the unmodified guest reads synthetic NOR and handles five DMA completions. Rhythm MIDI identity remains with Codex. |
