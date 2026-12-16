@@ -11,7 +11,7 @@ spi2:
 spi2Rx: DMA.STM32F7_NormalDmaRequest @ none
     dma: dma1
     stream: 3
-spi2Idle: Mocks.DummySPISlave @ spi2
+spi2Idle: SPI.RhythmDspBusObserver @ spi2
 
 spi4: SPI.STM32SPI @ sysbus 0x40013400
     series: STM32Series.F7

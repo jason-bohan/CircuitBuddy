@@ -1,0 +1,52 @@
+# Copy this file to a flash_probe.py --midi stage and run in that directory:
+# renode --disable-xwt --plain --console dsp_boot_checkpoint.resc
+# The stage must contain the original verified 7474 image and the SPI2 observer.
+# Allow over ten minutes of wall time on a shared laptop. Retain console output.
+mach create "Rhythm DSP boot checkpoint"
+include @RhythmPanelADC.cs
+machine LoadPlatformDescription @panel-board.repl
+include @RhythmNor.cs
+include @STM32F7_QuadSPI.cs
+machine LoadPlatformDescription @flash-board.repl
+machine LoadPlatformDescription @rhythm-usb.repl
+machine LoadPlatformDescription @rhythm-panel.repl
+sysbus LoadBinary @nor.bin 0x90000000
+sysbus LoadBinary @rhythm.bin 0x08010000
+sysbus.cpu VectorTableOffset 0x08010000
+sysbus.cpu SP 0x20050000
+sysbus.cpu PC 0x08069589
+python """
+import json
+guest = self.Machine['sysbus.cpu']
+bus = self.Machine.SystemBus
+usb = self.Machine['sysbus.rhythmOtg']
+wire = self.Machine['sysbus.spi2.spi2Idle']
+connection = usb.ConnectUSB()
+"""
+logLevel 3
+emulation RunFor "2"
+sysbus.cpu PC
+emulation RunFor "2"
+sysbus.cpu PC
+emulation RunFor "2"
+python """
+sp = int(guest.SP.RawValue)
+# These are words in the active stack that point into the image, not unwound frames.
+stack = []
+for offset in range(0, min(0xc0, 0x20050000-sp), 4):
+    word = int(bus.ReadDoubleWord(sp + offset))
+    if 0x08010000 <= word < 0x08080000:
+        stack.append([hex(offset), hex(word)])
+dctl = int(bus.ReadDoubleWord(0x40040804))
+report = {
+    'simulated_seconds': 6,
+    'pc': hex(int(guest.PC.RawValue)), 'lr': hex(int(guest.LR.RawValue)),
+    'sp': hex(sp), 'stack_code_pointers': stack,
+    'panel_readiness': [int(bus.ReadWord(a)) for a in (0x2000aa32, 0x2000aaa2, 0x2000afaa)],
+    'spi2_bytes': int(wire.BytesTransferred),
+    'spi2_status_query_matches': int(wire.StatusQueryMatches),
+    'usb_dctl': hex(dctl), 'usb_soft_disconnected': bool(dctl & 2), 'usb_address': int(usb.Address)
+}
+print('DSP_CHECKPOINT ' + json.dumps(report, sort_keys=True))
+"""
+quit

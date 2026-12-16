@@ -59,3 +59,19 @@ python3 -m unittest discover -s "$model" -p '*test*.py'
 The USB host waits for the guest to connect, reads descriptors from endpoint zero, selects the MIDIStreaming bulk endpoints and sends `F0 00 20 29 00 70 F7`. Inspect `version-capture.json` for direction, endpoint and raw bytes. The probe exits unsuccessfully when the guest stays disconnected. On the panel-only run, both capture arrays were empty after the two-second attachment window. The subsequent DSP startup uses SPI2 at `0x40003800`, with DMA1 streams 3 (receive) and 4 (send). The probe wires full-duplex transfer completion for SPI2 and SPI4. Their simulated idle MISO inputs read low. This lets the guest clock its boot stream out to the DSP interface. It does not emulate DSP execution or generate replies on the DSP’s behalf.
 
 A complete capture must pass `python3 tools/rhythm-renode/version_proof.py version-capture.json` using a matching 19-byte guest response for build 7474. Unit fixtures test parsing. The paired Packs test needs the real guest response. Hardware parity remains an owner bench check.
+
+### DSP checkpoint before paired Packs (2026-12-16)
+
+The six-second run with the unmodified 7474 application reached the DSP boot status check. The earlier short run caught it sending program words and could not identify where it would wait. The two observations have different acceptance criteria.
+
+| Trace | What the run established |
+| --- | --- |
+| `build/rhythm-renode/usb-probe/dsp-client.log` | The guest clocks the DSP boot download over SPI2. The first 24-bit count was 8173. The trace observed at least 8192 word transactions including framing and later traffic. |
+| `build/rhythm-renode/usb-probe/dsp-full.log` | At six simulated seconds the stack had return addresses `0x08031297` and `0x080312BD` in the core-0 status-query path. The guest sends `80 80 2B` followed by `40 00 00` and repeats while its readback is zero. The passive SPI fixture holds MISO low. USB still reported device address 0 and DCTL = 2 (soft-disconnected). |
+| `build/rhythm-renode/panel-milestone-2/version-capture.json` | The earlier panel-only run recorded zero USB packets and zero MIDI frames. There is no captured version reply or paired Packs pass. |
+
+To repeat the six-second observation, copy [dsp_boot_checkpoint.resc](../tools/rhythm-renode/dsp_boot_checkpoint.resc) into a fresh `--midi` stage made with the SPI observer. From that folder run `renode --disable-xwt --plain --console dsp_boot_checkpoint.resc` and retain the `DSP_CHECKPOINT` line. It includes the program counter, stack words, SPI observation and USB device state. The six-second trace cited above predates the byte-match counter.
+
+The remaining dependency is an independently verified DSP-side implementation of this exchange. The return value's individual bits are unverified. The Arrhythmia SDK identifies a dual-core DSP56724 on the SPI bus. Its published engine harness runs CRE3 engines and does not supply the stock DSP boot/host protocol. [Upstream board notes](https://github.com/llcoolkm/arrhythmia/blob/9f4a5e2dc9cecdfb4a3be2c62d5dc48e77632d30/docs/dev/hardware.md) and [DSP harness scope](https://github.com/llcoolkm/arrhythmia/blob/9f4a5e2dc9cecdfb4a3be2c62d5dc48e77632d30/tools/dsp/emulator/README.md).
+
+The raw trace paths above are local to the test checkout. The repository keeps the model, test commands and findings. Once the endpoint produces a genuine 7474 reply, the paired runner can open Packs on the FM-1 and trace displayed names back to the Rhythm.
