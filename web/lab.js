@@ -1729,6 +1729,11 @@ window.addEventListener("message",async e=>{
  if(editPage==="padRoll"&&padSelected()&&m.type==="delta"&&Number.isSafeInteger(m.d)){
    if(m.field==="velocity")padRoll.turn(m.d);
    if(m.field==="repeats")padRoll.move(m.d);
+   if(m.field==="insert")padRoll.changeGate(m.d);
+   return;
+ }
+ if(editPage==="padRoll"&&padSelected()&&m.type==="menuTurn"&&Number.isSafeInteger(m.d)){
+   padRoll.turnPitch(-m.d);
    return;
  }
  if(padSelected()&&editPage==="padLoop"&&m.type==="padMarker"&&m.index===bloom.editor.index&&

@@ -43,8 +43,13 @@ window.addEventListener("message",e=>{
  const bp=s.buddyPlay, ed=bp?.editor, name=bp?.macros?.[bp.focus]??controlNames[bp?.focus];
  const tape=s.page==="inserts"&&menus.inserts.items[s.menuIndex]?.[0]==="Tape FX"?s.tape:null;
  const k3=panel.knobs.KNOB3;
- k3.g.setAttribute("aria-label",tape?"Tape bypass":ed?"Move loop":"insert");
- if(ed){
+ panel.knobs.SELECT.g.setAttribute("aria-label",bp?.roll?"Select note in chord":"Menu selection");
+ k3.g.setAttribute("aria-label",bp?.roll?"Note gate":tape?"Tape bypass":ed?"Move loop":"insert");
+ if(bp?.roll){
+   k3.g.setAttribute("aria-disabled",String(bp.roll.pitch===null||s.organArmed));
+   k3.angle=-135+270*((bp.roll.gate??1)-1)/Math.max(1,bp.roll.length-1);
+   k3.ind.setAttribute("transform",`rotate(${k3.angle} ${k3.x} ${k3.y})`);
+ }else if(ed){
    const travel=ed.frames-(ed.loopEnd-ed.loopStart);
    k3.g.setAttribute("aria-disabled",String(!ed.loop||travel===0));
    k3.angle=-135+270*(travel?ed.loopStart/travel:0);
