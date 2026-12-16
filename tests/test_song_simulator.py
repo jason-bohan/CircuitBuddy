@@ -864,10 +864,21 @@ AudioRig.prototype.setRhythmSends = function(lane, sends) {
                 expect(page.locator("#trackDrive")).to_be_visible()
 
                 page.goto(url + "/?pattern=buddy-backbeat")
+                page.locator("#engines").click()
+                page.locator("#menuRows").get_by_role("button", name="WTS", exact=True).click()
+                panel_fx.press("Enter")
+                expect(page.locator("#inserts")).to_have_attribute("aria-pressed", "true")
+                expect(page.locator("#menuTitle")).to_contain_text("FM-1 inserts")
+                expect(page.locator("#organControls")).to_be_hidden()
+
+                page.locator("#trackFxPage").click()
+                expect(page.locator("#menuTitle")).to_have_text("Track FX · Kick")
+                expect(page.locator("#trackDrive")).to_be_visible()
+
+                page.locator("#keySound").select_option("drums")
                 panel_fx.press("Enter")
                 expect(page.locator("#menuTitle")).to_have_text("Track FX · Kick")
                 expect(page.locator("#trackDrive")).to_be_visible()
-                expect(page.locator("#organControls")).to_be_hidden()
 
     @unittest.skipUnless(os.getenv("CB_BROWSER_SAVE_TEST"), "Set CB_BROWSER_SAVE_TEST to run in Playwright")
     def test_one_panel_press_and_cold_reload(self):

@@ -19,10 +19,10 @@ export class AudioRig {
       this.output=c.createGain();this.filter=c.createBiquadFilter();
       this.input=c.createGain();this.input.connect(this.filter);
       this.chorus=new Chorus(c,this.input);
-      this.wtsUnison=new WtsUnisonInsert(c,this.chorus.input);
+      this.wtsTape=new WtsTapeInsert(c,this.chorus.input);
+      this.wtsUnison=new WtsUnisonInsert(c,this.wtsTape.input);
       this.wtsUnison.set(this.wtsUnisonPatch??defaultWtsUnison,true);
-      this.wtsTape=new WtsTapeInsert(c,this.wtsUnison.input);
-      this.jacquard=new Jacquard(c,this.wtsTape.input,this.scan);
+      this.jacquard=new Jacquard(c,this.wtsUnison.layers,this.scan);
       if(this.chorusSettings)this.chorus.set(this.chorusSettings);
       this.output.connect(c.destination);
       this.ready=c.audioWorklet.addModule("./rhythm-fx.js").then(()=>{
