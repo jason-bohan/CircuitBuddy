@@ -688,6 +688,9 @@ function render(){
  $("drumChoice").hidden=editPage!=="sample";$("drumSound").value=tracks[tr].sound;
  const s=editorStep(selected);$("track").textContent=midi?"TRACK "+((Math.floor(selected/stride))+1)+" / "+names[tracks[Math.floor(selected/stride)].sound].toUpperCase():"USB MIDI disconnected";
  $("step").textContent=midi?"STEP "+String(selected%stride+1).padStart(2,"0"):"Offline";
+ $("muteHit").hidden=editPage!=="step";
+ $("muteHit").disabled=!midi||!s.on;
+ $("muteHit").textContent=s.on&&s.muted?"Unmute hit":"Mute hit";
  for(const [field,out] of [["velocity","vel"],["repeats","rep"]]){$(field).disabled=!midi;$(field).value=s[field];$(out).value=s[field];}
  const choosingEngine=$("shiftKey").getAttribute("aria-pressed")==="true";
  trackKeys.forEach((p,i)=>{
@@ -703,11 +706,12 @@ function render(){
  pad.forEach((p,i)=>{const n=index(i),r=Math.floor(n/stride);
    const cell=editorStep(n);
    p.style.setProperty("--ink",tracks[r].color);p.classList.toggle("on",cell.on);
+   p.classList.toggle("hit-muted",cell.on&&cell.muted&&!cuePads?.active());
    p.classList.toggle("head",(editingFill?(sections.live==="Fill"?ringsCursor:-1):cursor)===n%stride);p.setAttribute("aria-pressed",cell.on);
    const copying=duplicateSource?.index===n;
    p.style.outline=copying?"2px solid #8ce5a6":n===selected&&midi?"2px dashed #c5e4da":"";
    p.style.outlineOffset=copying||(n===selected&&midi)?"2px":"";
-   p.title=(editingFill?"Fill · ":"")+names[tracks[r].sound]+" step "+(n%stride+1)+(copying?" · Copy source":"");p.setAttribute("aria-label",p.title);});
+   p.title=(editingFill?"Fill · ":"")+names[tracks[r].sound]+" step "+(n%stride+1)+(cell.on&&cell.muted?" · Muted":"")+(copying?" · Copy source":"");p.setAttribute("aria-label",p.title);});
  $("first").setAttribute("aria-pressed",tr>=4);$("second").setAttribute("aria-pressed",tr<4);$("soundColor").value=tracks[tr].color;
  const cueOverlay=cuePads?.active();
  cuePads?.paint(pad,sections.live,sections.pending,cursor>=0&&cursor%4<2,clock!==null);
@@ -737,7 +741,7 @@ function press(i){
      if(step.on){duplicateSource={index:n,track,step:{...step}};render();}
    }else if(track===duplicateSource.track&&n!==duplicateSource.index){
      const source=duplicateSource.step;
-     if(!step.on||step.velocity!==source.velocity||step.repeats!==source.repeats){
+     if(!step.on||step.velocity!==source.velocity||step.repeats!==source.repeats||!!step.muted!==!!source.muted){
        writeEditorStep(n,{...source});dirty();render();
      }
    }
@@ -762,7 +766,9 @@ function release(i,cancel=false){
  if(!cancel){if(g.held||performance.now()-g.since>=350){tr=Math.floor(g.n/stride);if(midi)selected=g.n;}
  else{
    const step=editorStep(g.n);
-   writeEditorStep(g.n,{...step,on:!step.on});
+   const toggled={...step,on:!step.on};
+   delete toggled.muted;
+   writeEditorStep(g.n,toggled);
    if(!editingFill&&!step.on)patternLength=Math.max(patternLength,8*(1+Math.floor((g.n%stride)/8)));
    dirty();
  }}render();
@@ -1173,6 +1179,12 @@ for(const label of document.querySelectorAll(".global-knob")){
 $("first").onclick=()=>selectTrack(4+tr%4);$("second").onclick=()=>selectTrack(tr%4);
 $("soundColor").oninput=e=>{tracks[tr].color=e.target.value;dirty();render();};
 $("mute").onclick=()=>{tracks[tr].mute=!tracks[tr].mute;dirty();render();};
+$("muteHit").onclick=()=>{
+ const hit={...editorStep(selected)};
+ if(!midi||!hit.on)return;
+ if(hit.muted)delete hit.muted;else hit.muted=true;
+ writeEditorStep(selected,hit);dirty();render();
+};
 for(const [field,hi] of [["velocity",127],["repeats",4]])$(field).oninput=()=>{if(midi){writeEditorStep(selected,{...editorStep(selected),[field]:clamp(Number($(field).value),1,hi)});dirty();render();}};
 const bpm=()=>clamp(Math.round(Number($("tempo").value)||112),40,240);
 $("tempo").onchange=()=>{tapTempo.reset();$("tempo").value=bpm();route();dirty();};$("master").oninput=()=>{route();sendState();};$("filter").oninput=route;
@@ -1184,7 +1196,7 @@ function schedule(){
   function playLane(i){
    const t=tracks[i],verse=steps[i*stride+col];
    const hit=sections?.live==="Fill"?fillStep(i,absoluteStep,verse):verse;
-   if(!t.mute&&hit.on)for(let r=0;r<hit.repeats;r++)rig.drum(t.sound,hit.velocity,at+r*beat/hit.repeats,t.macro,i);
+   if(!t.mute&&hit.on&&!hit.muted)for(let r=0;r<hit.repeats;r++)rig.drum(t.sound,hit.velocity,at+r*beat/hit.repeats,t.macro,i);
   }
   tracks.forEach((_,i)=>{
    // An edited hit near a downbeat can still change with a last-moment cue.
@@ -1268,7 +1280,7 @@ async function togglePlay(){
 }
 $("play").onclick=$("backbeatKeysPlay").onclick=togglePlay;
 const int=(v,lo,hi)=>Number.isInteger(v)&&v>=lo&&v<=hi;
-const validStep=s=>s&&typeof s.on==="boolean"&&int(s.velocity,1,127)&&int(s.repeats,1,4);
+const validStep=s=>s&&typeof s.on==="boolean"&&int(s.velocity,1,127)&&int(s.repeats,1,4)&&(s.muted===undefined||typeof s.muted==="boolean");
 const validSteps=(a,n)=>Array.isArray(a)&&a.length===n&&a.every(validStep);
 async function cardRequest(method,body){
  const res=await fetch("/api/simulator/buddy-backbeat",{method,body,cache:"no-store",signal:AbortSignal.timeout(8000),

@@ -13,6 +13,8 @@
 #panelMixer{position:fixed;top:auto;bottom:1rem;z-index:6;box-shadow:0 8px 32px #0008}
 #panelMixer button[aria-pressed=true]{background:#ffc6a1;color:#481e11}
 #panelMixer form,#panelSettings form{margin-top:1rem}
+.rhythm-case .pad.on.hit-muted{background:#503960;border-color:#987cab;color:#f0e1fa}
+.rhythm-case .pad.on.hit-muted::after{content:"−";font-weight:bold}
 </style>
 <style>
 body{background:radial-gradient(ellipse at top left,#27292c,transparent 65%);max-width:1300px}.panel{box-shadow:0 12px 24px #10111455}.patch{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:8px 0}.patch button{background:#141719;font:13px monospace}.lead{display:inline-block;width:46px;height:10px;border:3px solid var(--wire);border-top:0;border-radius:0 0 50% 50%;margin:0 7px 2px}.patch button[aria-pressed=false] .lead{border-style:dashed;opacity:.3}.device{width:100%;border:0;aspect-ratio:1000/660;min-height:160px}.pop{float:right;padding:5px 10px;font-size:12px}.screen{aspect-ratio:auto;gap:10px}.panel h2{line-height:1.6}.dial{position:relative}.dial input{cursor:ns-resize}.gearline{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.gearline button.active{background:#c7e1d4;color:#142018}.cablebadge{font:12px monospace;color:#adc0be}
@@ -204,7 +206,8 @@ nav.gearline button[aria-pressed=true],#menuRows button.active{background:var(--
 </div><label id="scanControl" hidden>Scan <input id="scan" type="range" min="0" max="127"></label></section>
 <div class="screen" id="stepInspector"><small id="track"></small><label id="drumChoice" hidden>Track sample <select id="drumSound"></select></label><strong id="step"></strong>
 <div><label>Velocity <output id="vel"></output><input id="velocity" type="range" min="1" max="127"></label>
-<label>Repeats <output id="rep"></output><input id="repeats" type="range" min="1" max="4"></label></div></div></section></main>
+<label>Repeats <output id="rep"></output><input id="repeats" type="range" min="1" max="4"></label>
+<button id="muteHit" hidden>Mute hit</button></div></div></section></main>
 <div class="patch"><b>Virtual cables</b><button id="midi" aria-pressed="true" style="--wire:#8edabf">USB MIDI <i class="lead"></i> Connected</button><button id="line" aria-pressed="true" style="--wire:#ffae78">Audio L/R <i class="lead"></i> Connected</button><span class="cablebadge">FM-1 → Rhythm → master out</span></div>
 
 <div class="store"><div class="controls"><button id="save">Save pattern</button><button id="load">Reload pattern</button><output aria-live="polite" id="status">Demo pattern · Browser storage</output></div>

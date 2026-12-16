@@ -71,7 +71,8 @@ def valid_rings_edit(edit):
 
 def valid_step(s):
     return (isinstance(s, dict) and type(s.get("on")) is bool
-            and integer(s.get("velocity"), 1, 127) and integer(s.get("repeats"), 1, 4))
+            and integer(s.get("velocity"), 1, 127) and integer(s.get("repeats"), 1, 4)
+            and ("muted" not in s or type(s["muted"]) is bool))
 
 
 def valid_pad_regions(regions):
