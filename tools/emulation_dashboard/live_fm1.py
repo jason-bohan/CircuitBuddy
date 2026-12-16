@@ -109,10 +109,39 @@ class LiveFM1:
             raise RuntimeError("The emulator did not complete that request.")
         return reply["result"]
 
+    def _key_edge(self, button, down):
+        try:
+            self.ws.send(json.dumps({"type": "key", "id": BUTTONS[button], "down": down}))
+        except Exception as exc:
+            self._stop()
+            raise RuntimeError("The live FM-1 connection closed during the held gesture.") from exc
+
+    def _wait_guest(self, duration):
+        start = self._call("FM1.getInfo")["uptime_ms"]
+        deadline = monotonic() + 3
+        while self._call("FM1.getInfo")["uptime_ms"] - start < duration:
+            if monotonic() >= deadline:
+                raise RuntimeError("The FM-1 did not complete the held gesture.")
+            sleep(.025)
+
+    def _open_packs(self):
+        self._key_edge("home", True)
+        try:
+            self._wait_guest(120)
+            self._call("FM1.pressButton", {"id": BUTTONS["edit"], "ms": 100})
+            self._wait_guest(170)
+        finally:
+            # On disconnect _stop() has already discarded the guest; otherwise release.
+            if self.ws is not None:
+                self._key_edge("home", False)
+
     def control(self, action):
         with self.lock:
             if not self.ready:
                 raise RuntimeError("Wait for the reference firmware to reach Home.")
+            if action == "packs":
+                self._open_packs()
+                return
             method, params = ACTIONS[action]
             self._call(method, params)
 
