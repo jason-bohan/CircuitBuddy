@@ -1,0 +1,143 @@
+"""Local ABI-4 rehearsal host for the single shipped Buddy Grid Thumb module."""
+import hashlib
+import struct
+import time
+from pathlib import Path
+
+IMAGE = Path(__file__).resolve().parents[1] / "rhythm-companion/02cbgrid.mod"
+IMAGE_SHA256 = "97b5593c81fbda5a38d65e0d1385836d027ed6012d614abe54b349b09cb959cc"
+REGION = 0x400
+LEDS = 0x8000
+
+
+class NativeGrid:
+    def __init__(self, song, revision):
+        from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_HOOK_CODE
+        from unicorn.arm_const import (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3,
+                                       UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_PC)
+        image = IMAGE.read_bytes()
+        if hashlib.sha256(image).hexdigest() != IMAGE_SHA256:
+            raise ValueError("Unexpected Buddy Grid image; verify its ABI before updating the host")
+        if song["patternLength"] > 32:
+            raise ValueError("This rehearsal supports one native 32-step pattern per drum lane")
+        self.args = [UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3]
+        self.sp, self.lr, self.pc = UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_PC
+        self.cpu = cpu = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
+        self.init, self.frame, self.event, self.clock = struct.unpack_from("<4I", image, 12)
+        # The pinned image contains the pad RGB channel table followed by the
+        # eight number-key channels. These are LED addresses, not a palette.
+        offset = image.index(bytes.fromhex("25262718"))
+        self.channels = image[offset:offset+104]
+        cpu.mem_map(0, 0x10000)
+        cpu.mem_map(0x0806a000, 0x1000)
+        cpu.mem_map(0x08070000, 0x1000)
+        cpu.mem_write(REGION, image)
+        # ABI entry 4: note_port. Entry 7: outgoing MIDI. The remaining optional
+        # services stay absent and are checked by the module.
+        cpu.mem_write(0x0806a570, struct.pack("<8I", 0x31485243, 4, 0, 0, 0x08070001, 0, 0, 0x08070005))
+        cpu.mem_write(0x08070000, bytes.fromhex("0120704701207047"))
+        self.midi, self.notes, self.edits = [], [], []
+        def output(arm, address, size, user_data):
+            if address == 0x08070004:
+                self.midi.append(arm.reg_read(self.args[0]))
+            elif address == 0x08070000:
+                self.notes.append([arm.reg_read(r) for r in self.args[:3]])
+        cpu.hook_add(UC_HOOK_CODE, output, begin=0x08070000, end=0x08070007)
+        self.mail = REGION + len(image)
+        self.rows = [bytearray(160) for _ in range(8)]
+        self.length, self.bpm, self.revision = song["patternLength"], song["bpm"], revision
+        for track, row in enumerate(self.rows):
+            for step in range(self.length):
+                hit = song["steps"][64*track+step]
+                if hit["on"] and not hit.get("muted"):
+                    row[5*step:5*step+5] = bytes([72, 1, hit["velocity"], 7, 0])
+        self.frame_no = 0
+        self._call(self.init)
+        for _ in range(16):
+            self._frame()
+        self.last_time = time.monotonic()
+
+    def _call(self, entry, *args):
+        cpu = self.cpu
+        cpu.reg_write(self.sp, 0xf000)
+        cpu.reg_write(self.lr, 0x9001)
+        for reg, value in zip(self.args, (LEDS, *args)):
+            cpu.reg_write(reg, value)
+        cpu.emu_start(REGION + entry, 0x9000, count=80000)
+        if cpu.reg_read(self.pc) != 0x9000:
+            raise ValueError("Buddy Grid did not return from its callback")
+
+    def _frame(self):
+        self._call(self.frame, self.frame_no)
+        self.frame_no += 1
+        cpu, q = self.cpu, self.mail
+        word, = struct.unpack("<I", cpu.mem_read(0x3f4, 4))
+        if word >> 24 != 0x50:
+            return
+        op, count, seq = cpu.mem_read(q+4, 3)
+        if seq != (word >> 16) & 255 or count not in range(1, 5):
+            raise ValueError("Invalid pattern mailbox")
+        ok = op in (1, 2)
+        writes = []
+        for i in range(count):
+            e = q+16+i*328
+            track = cpu.mem_read(e, 1)[0]
+            if track >= len(self.rows):
+                raise ValueError("Invalid pattern mailbox track")
+            row = self.rows[track]
+            if op == 1:
+                cpu.mem_write(q+8, struct.pack("<I", self.revision))
+                cpu.mem_write(e+4, struct.pack("<HH", self.length-1, self.length-1))
+                cpu.mem_write(e+8, bytes(row)*2)
+            elif op == 2:
+                ok &= cpu.mem_read(e+8, 160) == row
+                writes.append((track, cpu.mem_read(e+168, 160)))
+        if ok:
+            for track, new in writes:
+                for step in range(self.length):
+                    start = step*5
+                    if self.rows[track][start:start+5] != new[start:start+5]:
+                        self.edits.append([track, step, bool(new[start+1]), new[start+2]])
+                self.rows[track] = new
+        cpu.mem_write(0x3f4, struct.pack("<I", 0x44000000 | seq << 16 | (1 if ok else 2)))
+
+    def apply(self, cmd):
+        kind = cmd.get("kind")
+        if kind == "panel":
+            group, index, value = (cmd.get(k) for k in ("group", "index", "value"))
+            if not all(type(x) is int for x in (group, index, value)):
+                raise ValueError("Expected integer panel input")
+            if not ((group == 2 and index in (*range(10), 13, 17, 19, 20) and value in (0, 1))
+                    or (group == 1 and 0 <= index < 32 and (value == 0 or 257 <= value <= 511))):
+                raise ValueError("Unknown panel input")
+        elif kind == "step":
+            pos = cmd.get("step")
+            if type(pos) is not int or not 0 <= pos < 16:
+                raise ValueError("Invalid transport position")
+        elif kind not in ("start", "stop", "frame"):
+            raise ValueError("Unknown rehearsal command")
+        # Age holds at the host panel's 94 Hz before delivering the next edge.
+        now = time.monotonic()
+        for _ in range(min(94, int((now-self.last_time)*94))):
+            self._frame()
+        self.last_time = now
+        if kind == "panel":
+            self._call(self.event, group, index, value)
+        elif kind in ("start", "stop"):
+            self._call(self.clock, 1 if kind == "start" else 3, 0, self.bpm)
+        elif kind == "step":
+            for tick in range(pos*6, pos*6+6):
+                self._call(self.clock, 2, tick, self.bpm)
+        self._frame()
+        return self.snapshot()
+
+    def snapshot(self):
+        leds = self.cpu.mem_read(LEDS, 224)
+        status = self.cpu.mem_read(0x3d0, 16)
+        result = dict(image=IMAGE_SHA256, revision=self.revision, frame=self.frame_no,
+                      running=bool(status[14]), page=status[12], pulse=status[15],
+                      pads=[[leds[k] for k in self.channels[i:i+3]] for i in range(0, 96, 3)],
+                      numbers=[leds[k] for k in self.channels[96:104]],
+                      midi=self.midi, notes=self.notes, edits=self.edits)
+        self.midi, self.notes, self.edits = [], [], []
+        return result

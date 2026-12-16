@@ -1,4 +1,5 @@
 import {simulatorPacks} from "./simulator-packs.js";
+import {nativeGrid} from "./native-grid.js";
 import {BuddyPresetCache} from "./buddy-play-preload.js";
 import {motionNames,laneLabel,motionPoint,editMotion,placePoint} from "./buddy-play-motion.js";
 import {buddyPlayPanel} from "./buddy-play-panel.js";
@@ -35,6 +36,7 @@ let trackPress=null,clearHeld=false,clearNext=false;
 let duplicateHeld=false,duplicateArmed=false,duplicateBlocked=false,duplicateSource=null;
 const query=new URLSearchParams(location.search);
 const cardMode=query.get("card")==="sim" && query.get("pattern")==="buddy-backbeat";
+let modulePanel;
 let cardBusy=false,cardRevision=0;
 const songName=query.get("project")??"Buddy Backbeat";
 const packName=query.get("pack")??"00_Buddy";
@@ -952,6 +954,7 @@ function render(){
    $("fxpad").hidden=true;trackFxPads.hidden=true;
    packPicker.draw(pad,$("viewInfo"));
  }
+ modulePanel?.picker(Boolean(packPicker?.active()));
  showMenu();sendState();
 }
 function cancelAll(){for(const i of [...gesture.keys()])release(i,true);}
@@ -1525,6 +1528,7 @@ function schedule(){
   const organStep=absoluteStep%organLoop.length;
   const id=setTimeout(()=>{
    timers.delete(id);
+   modulePanel?.command({kind:"step",step:absoluteStep%16});
    sections?.advance(absoluteStep);
    boundaryLanes.forEach(playLane);
    // Buffer-source loop bounds are properties, so apply them on the beat,
@@ -1543,6 +1547,7 @@ function schedule(){
  }
 }
 function stop(){
+ if(clock!==null)modulePanel?.command({kind:"stop"});
  starting=false;
  finishPad();padHead=-1;heardMacros={};livePad.clear();sequencedPad.clear();phraseVoices.clear();padLoop.ends.clear();bloom.clear();
  sections?.stop();cuePads?.cancel();
@@ -1577,6 +1582,7 @@ async function togglePlay(){
    nextTime=rig.ctx.currentTime+.025;nextCol=nextTick=0;stepTime=15/bpm();
    sections?.start();
    starting=false;clock=setInterval(schedule,20);
+   modulePanel?.command({kind:"start"});
    if(organArmed||rings.recording||padArmed)captureHeld();
    schedule();render();
  }catch(error){
@@ -1679,9 +1685,11 @@ async function loadProject(initial=false){if(cardBusy)return;cancelStepModifiers
  organLoop=restoredLoop;cancelAll();scan=savedScan;rig.setScan(scan);chorus=restoredChorus;rig.setChorus(chorus);setEffect(restoredFX);steps=p.steps;tracks=p.tracks;patternLength=p.patternLength;fillEdits=p.fillEdits??Array(128).fill(null);$("tempo").value=p.bpm;
  setArp(engineArps[rig.engine]);$("master").value=p.master??75;$("filter").value=p.filter??0;
  if(cardMode)cardRevision=card.revision;
+ if(modulePanel){selectTrack(0);selectKeyboardEngine("Drums");await modulePanel.open(card.revision);}
  unsaved=false;route();render();msg(cardMode?(card.recovered?"Recovered":"Loaded")+" "+songName+" · revision "+card.revision:"Reloaded from this browser");
  }catch(e){
-   if(initial&&e.status===404){
+   if(modulePanel)modulePanel.fail(e);
+   if(initial&&e.status===404&&!modulePanel){
      if(query.get("duet")==="1"){
        rings.setLane({length:16,level:75,base:60,notes:[[60,64,67],[62,65,69]].flatMap((chord,i)=>
          chord.map(pitch=>({step:i*8,pitch,velocity:96,gate:3})))});
@@ -1840,6 +1848,37 @@ setupHardwareMidi({
    if(!midiPaint)midiPaint=requestAnimationFrame(()=>{midiPaint=0;dirty();render();});
  },
 });
+if(cardMode && query.get("module")==="buddy-grid"){
+ let lowerOctave=0;
+ modulePanel=nativeGrid({pack:packName,project:songName,openPacks:kind=>packPicker.open(kind),
+   transport:togglePlay,unlock:()=>rig.enable().catch(error=>msg(error.message)),
+   receive({midi:messages,notes,edits}){
+     let label="";
+     for(const word of messages){
+       const status=word&255,control=(word>>>8)&127,value=(word>>>16)&127;
+       if(status===0xaf && control===119 && value>=1 && value<=15){
+         if(value<=8)selectTrack(value-1);
+         const slot=value<=8?0:value-8;
+         const name=rehearsalSlots[slot];
+         if(name)selectKeyboardEngine(name);
+         label="Slot "+(slot+1)+" · "+(name==="Buddy Play"?program.name:name==="Drums"?"Drum Kit":name??"Empty");
+       }
+       if(status===0xa5 && control===127 && (value===63||value===65))
+         lowerOctave=clamp(lowerOctave+(value===65?1:-1),-2,2);
+       if(status===0xa5 && control>=24 && control<=48){
+         const id="module-pad-"+control;
+         if(value)keyDown(id,29+control-24+12*lowerOctave,value);else keyUp(id);
+       }
+     }
+     for(const [lane,,velocity] of notes)if(velocity && tracks[lane])
+       enable().then(()=>rig.drum(tracks[lane].sound,velocity,rig.ctx.currentTime,tracks[lane].macro,lane)).catch(error=>msg(error.message));
+     for(const [lane,step,on,velocity] of edits){
+       const hit=steps[lane*stride+step];
+       if(hit){hit.on=on;if(on)hit.velocity=velocity;dirty();}
+     }
+     return label;
+   }});
+}
 $("fm").src="fm1.html";render();
 // Start alongside the project read. If warmup fails, Play retries on the live context.
 if(backbeat)rings.preload().catch(()=>{});

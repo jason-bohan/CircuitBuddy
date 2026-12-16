@@ -2,6 +2,20 @@
 
 Open Buddy Backbeat and select Buddy Play as the FM-1 key sound. Pressure Bloom is the built-in instrument. With Novation Play installed on this Windows computer, **PRESETS** and the **Preset** list also browse 81 local programs. The panel shows the Buddy name and the original source name. The project stores a stable preset ID.
 
+## Play Buddy Backbeat with the shipped Rhythm module
+
+Start the local simulator with an existing simulator card containing the saved project. Use a Python environment with `unicorn==2.1.4`. The command prints a browser link.
+
+```text
+python tools/song_simulator.py --native-grid --card "<simulator card directory>"
+```
+
+1. Open the link. To reload the pack, hold the computer's Shift key and click **Projects** on the Rhythm, select **00_Buddy** on the second pad in the top row, then press **Play** to confirm.
+2. Once Buddy Grid returns, press **Play** to start the drums. Press **Sample**, then numbered **1** for the entire drum kit.
+3. Press numbered **8** while the beat plays. The FM-1 shows the preset saved in Buddy Play. On the owner's test project this is **Gilt**. Hold an FM-1 key to play it over the drums. Press **1** to return to the kit.
+
+The host executes the shipped ARM Thumb image `rhythm-companion/02cbgrid.mod`. Its input handler distinguishes page selection in Note from engine selection in Sample. Its MIDI output selects the instrument and its framebuffer drives the grid and number lights. The local host supplies the pattern mailbox and clock. The browser supplies the pack picker, FM-1 display, drum voices and local preset audio. Gilt requires the local Play catalog and rendered takes. Stock Rhythm boot, card loading and hardware DSP audio remain separate parity checks.
+
 ## Performance and Edit
 
 Buddy Backbeat uses one Drum Kit on track 1. In Sample, tap **1** for the kit or **8** for Buddy Play. Each grid row auditions a sound in the kit. With the kit selected, press **Note** to edit its playback grid: four sounds by eight steps. Tap **2** above the grid for steps 9–16; the sound stays selected. The arrows show the other four sounds. During playback the grid follows the beat. Tap **Patterns / View Lock** to pin or resume Follow; holding Patterns still cues sections. Press **Sample**, then **8** to play your saved preset while the beat continues.

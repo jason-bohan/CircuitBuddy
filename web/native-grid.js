@@ -1,0 +1,127 @@
+import {bindHeldButton} from "./rhythm-gestures.js";
+
+// The stock pack picker belongs to the host. Inside Buddy Grid the same panel
+// layout sends edges to the Thumb image and displays its framebuffer.
+export function nativeGrid({pack, project, openPacks, transport, unlock, receive}) {
+  const original = document.querySelector(".rhythm-case");
+  const panel = original.cloneNode(true);
+  const find = id => panel.querySelector("#" + id);
+  const buttons = new Map();
+  const numbers = [...find("bank").children];
+  const pads = [...find("grid").children];
+  numbers.forEach((button, index) => buttons.set(button, [2, index]));
+  pads.forEach((button, index) => buttons.set(button, [1, index]));
+  for (const [name, index] of Object.entries({sampleKey:8, seqView:9, patternsKey:13, play:17, first:19, second:20})) {
+    buttons.set(find(name), [2, index]);
+  }
+  const play = find("play"), projects = find("projects"), shift = find("shiftKey");
+  const info = document.createElement("output");
+  info.style.cssText = "display:block;margin:.6em 0;font:14px monospace";
+  panel.append(info);
+  for (const node of panel.querySelectorAll("[id]")) node.removeAttribute("id");
+  panel.id = "nativeGrid";
+  panel.setAttribute("aria-label", "Buddy Grid module");
+  panel.querySelectorAll("input, button").forEach(node => {
+    node.disabled = !buttons.has(node) && node !== projects && node !== shift;
+  });
+  let shiftHeld = false;
+  function setShift(active) { shiftHeld = active; shift.setAttribute("aria-pressed", String(active)); }
+  bindHeldButton(shift, {press:()=>setShift(true), release:()=>setShift(false)});
+  projects.title = "Shift + Projects opens Packs";
+  projects.onclick = e => {
+    openPacks(shiftHeld || e.shiftKey ? "packs" : "projects");
+    setShift(false);
+  };
+  numbers.forEach((button,i) => button.setAttribute("aria-label", "Number " + (i+1)));
+  pads.forEach((button,i) => button.setAttribute("aria-label", "Row " + (1+Math.floor(i/8)) + " pad " + (1+i%8)));
+  original.before(panel);
+  original.hidden = true;
+  const endpoint = "/api/simulator/native-grid?" + new URLSearchParams({pack, project});
+  let token = "", generation = 0, chain = Promise.resolve(), waiting = 0;
+  let description = "Drum Kit", failed = false;
+  async function request(command, keepalive=false) {
+    const res = await fetch(endpoint, {method:"POST", headers:{"Content-Type":"application/json"},
+      body:JSON.stringify(command), keepalive});
+    const data = await res.json();
+    if (!res.ok) throw Error(data.error || "Module request failed");
+    return data;
+  }
+  function fail(error) {
+    failed = true;
+    for (const button of buttons.keys()) button.disabled = true;
+    info.textContent = "Buddy Grid unavailable · " + (error.message || "Could not load the saved project");
+  }
+  function paint(state) {
+    panel.dataset.frame = state.frame;
+    panel.dataset.image = state.image;
+    panel.dataset.pulse = state.pulse;
+    panel.dataset.running = state.running;
+    play.setAttribute("aria-label", state.running ? "Stop" : "Play");
+    play.textContent = state.running ? "■" : "▶";
+    numbers.forEach((button,i) => {
+      const level = state.numbers[i];
+      button.style.color = "rgb("+[level,level,level].join(",")+")";
+      button.setAttribute("aria-pressed", String(level > 127));
+    });
+    pads.forEach((button,i) => {
+      const rgb = state.pads[i];
+      button.style.background = "rgb("+rgb.join(",")+")";
+      button.style.outline = "none";
+      button.style.boxShadow = "none";
+      button.setAttribute("aria-pressed", String(rgb.some(Boolean)));
+    });
+    const selected = receive(state);
+    if (selected) description = selected;
+    info.textContent = pack + " · " + project + " · " + description;
+  }
+  function command(cmd) {
+    if (!token || failed) return;
+    const current = generation, session = token;
+    waiting++;
+    chain = chain.then(async () => {
+      if (current !== generation || failed) return;
+      const state = await request({...cmd, session});
+      if (current === generation) paint(state);
+    }).catch(error => { if (current === generation) fail(error); }).finally(() => waiting--);
+  }
+  for (const [button, [group,index]] of buttons) {
+    button.disabled = true;
+    bindHeldButton(button, {
+      press() {
+        if (!token || failed) return;
+        unlock();
+        command({kind:"panel", group, index, value:group === 1 ? 446 : 1});
+        if (button === play) transport();
+      },
+      release() { command({kind:"panel", group, index, value:0}); }
+    });
+  }
+  const poll = setInterval(() => {
+    if (token && !waiting && !document.hidden) command({kind:"frame"});
+  }, 200);
+  function close() {
+    generation++;
+    if (token) request({kind:"close", session:token}, true).catch(()=>{});
+    token = "";
+  }
+  window.addEventListener("pagehide", () => {clearInterval(poll); close();}, {once:true});
+  info.textContent = "Loading Buddy Grid…";
+  return {
+    command,
+    fail,
+    picker(active) { original.hidden = !active; panel.hidden = active; },
+    async open(revision) {
+      close();
+      const current = generation;
+      failed = false;
+      try {
+        const state = await request({kind:"open", revision});
+        if (current !== generation) {request({kind:"close",session:state.session}).catch(()=>{}); return;}
+        token = state.session;
+        description = "Drum Kit";
+        paint(state);
+        for (const button of buttons.keys()) button.disabled = false;
+      } catch(error) { if (current === generation) fail(error); throw error; }
+    }
+  };
+}

@@ -8,6 +8,8 @@ from functools import lru_cache
 import json
 import re
 import threading
+import secrets
+import time
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -262,7 +264,7 @@ class Handler(SimpleHTTPRequestHandler):
                                         for (pack, name), target in entries.items()])
         if self.path == "/":
             self.send_response(302)
-            self.send_header("Location", GRID_LAUNCH)
+            self.send_header("Location", GRID_LAUNCH + ("&module=buddy-grid" if self.server.native_sessions is not None else ""))
             self.end_headers()
             return
         endpoint = urlsplit(self.path).path
@@ -279,14 +281,59 @@ class Handler(SimpleHTTPRequestHandler):
         except (OSError, project_store.ProjectError) as exc:
             self.reply(404 if str(exc) == "Project not found" else 409, dict(error=str(exc)))
 
+    def native_grid(self):
+        if self.server.native_sessions is None:
+            return self.reply(503, dict(error="Start the simulator with --native-grid and Unicorn installed"))
+        try:
+            size = int(self.headers.get("Content-Length", 0))
+            if self.headers.get_content_type() != "application/json" or not 0 < size <= 2048:
+                raise ValueError("Expected a rehearsal command")
+            cmd = json.loads(self.rfile.read(size))
+            if not isinstance(cmd, dict):
+                raise ValueError("Invalid rehearsal command")
+            with self.server.native_lock:
+                sessions = self.server.native_sessions
+                now = time.monotonic()
+                for key in [k for k, (_, last) in sessions.items() if last < now-300]:
+                    del sessions[key]
+                if cmd.get("kind") == "open":
+                    if len(sessions) >= 12:
+                        return self.reply(429, dict(error="All rehearsal sessions are in use"))
+                    from native_grid import NativeGrid
+                    with self.server.card_lock:
+                        folder, identity = self.card_target()
+                        song, revision, _ = project_store.load(folder, identity)
+                    if cmd.get("revision") != revision:
+                        return self.reply(409, dict(error="Reload the saved project before starting the module"))
+                    grid = NativeGrid(song, revision)
+                    token = secrets.token_urlsafe(24)
+                    sessions[token] = (grid, now)
+                    state = dict(grid.snapshot(), session=token)
+                else:
+                    token = cmd.get("session")
+                    if not isinstance(token, str) or token not in sessions:
+                        return self.reply(409, dict(error="Reopen Buddy Grid to start a fresh module session"))
+                    grid, _ = sessions[token]
+                    if cmd.get("kind") == "close":
+                        del sessions[token]
+                        state = {"closed": True}
+                    else:
+                        sessions[token] = (grid, now)
+                        state = grid.apply(cmd)
+            return self.reply(200, state)
+        except (OSError, ImportError, ValueError, project_store.ProjectError) as error:
+            return self.reply(400, dict(error=str(error)))
+
     def do_POST(self):
         endpoint = urlsplit(self.path).path
-        if endpoint not in (API, RINGS_API):
+        if endpoint not in (API, RINGS_API, "/api/simulator/native-grid"):
             return self.reply(404, dict(error="Unknown simulator project"))
         host = self.headers.get("Host")
         if (host not in (f"localhost:{self.server.server_port}", f"127.0.0.1:{self.server.server_port}")
                 or self.headers.get("Origin") not in (None, f"http://{host}")):
             return self.reply(403, dict(error="Use the local simulator"))
+        if endpoint == "/api/simulator/native-grid":
+            return self.native_grid()
         try:
             size = int(self.headers.get("Content-Length", 0))
             if self.headers.get_content_type() != "application/json" or not 0 < size <= 1048576:
@@ -363,9 +410,11 @@ class Handler(SimpleHTTPRequestHandler):
         self.reply(200, dict(revision=revision))
 
 
-def server_for(card, port):
+def server_for(card, port, *, native_grid=False):
     server = ThreadingHTTPServer(("127.0.0.1", port), partial(Handler, directory=str(ROOT / "web")))
     server.song_dir = Path(card) / "00_Buddy" / "Buddy Backbeat"
+    server.native_sessions = {} if native_grid else None
+    server.native_lock = threading.Lock()
     server.card_lock = threading.Lock()
     server.render_lock = threading.Lock()
     return server
@@ -375,7 +424,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--card", type=Path, default=ROOT / "build/one-press-simulator/card")
     parser.add_argument("--port", type=int, default=8734)
+    parser.add_argument("--native-grid", action="store_true", help="Execute the shipped Buddy Grid module using Unicorn")
     args = parser.parse_args()
-    with server_for(args.card, args.port) as server:
-        print(f"http://127.0.0.1:{server.server_port}{GRID_LAUNCH}", flush=True)
+    with server_for(args.card, args.port, native_grid=args.native_grid) as server:
+        print(f"http://127.0.0.1:{server.server_port}{GRID_LAUNCH}" + ("&module=buddy-grid" if args.native_grid else ""), flush=True)
         server.serve_forever()
