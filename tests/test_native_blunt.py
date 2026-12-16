@@ -1,4 +1,5 @@
 """Replay the native picker beacon, file service and FM-1 physical input path."""
+import re
 import struct
 import unittest
 from pathlib import Path
@@ -9,7 +10,7 @@ from test_direct_rhythm import HOST, PREFIX, frame, listing
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def announcement():
+def announcement(lanes=(6,)):
     try:
         from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_HOOK_CODE
     except ModuleNotFoundError as exc:
@@ -45,18 +46,25 @@ def announcement():
     call(init)
     call(tick, 0)
     assert not messages
-    call(event, 2, 5, 1)  # numbered track 6
+    call(event, 2, lanes[0]-1, 1)
+    call(event, 2, 27, 1)  # Shift-add via the top row
+    for lane in lanes[1:]:
+        call(event, 1, lane-1, 256|100)
+        call(event, 1, lane-1, 0)
+    call(event, 2, 27, 0)
     call(tick, 1)
     call(tick, 8)
     call(event, 2, 26, 1)
     assert call(tick, 9) == 0
-    assert messages == [0x567eab, 0x567eab, 0x507eab]
+    mask = sum(1 << (lane-1) for lane in lanes)
+    expected = (0x507eab + (lanes[0]<<16) if len(lanes)==1 else
+                0xab | ((124+(mask>>7))<<8) | ((mask&127)<<16))
+    assert messages == [expected, expected, 0x507eab]
     return ["usbh pkt " + (m*256 + 10).to_bytes(4, "little").hex() for m in messages]
 
 
-def open_blunt(beacon, name):
+def open_blunt(beacon, name, channels=(0, 1, 2, 3, 4, 10, 6, 7)):
     # Track 6 is deliberately remapped from channel 6 to channel 11.
-    channels = [0, 1, 2, 3, 4, 10, 6, 7]
     return (HOST + [beacon, "wait 35", "turn PRESET 1", "wait 50", "expect cb_page 18"] +
             frame(PREFIX[:6] + [9, *channels, *([0]*10), 1]) + listing(5, 80, name))
 
@@ -103,3 +111,53 @@ class NativeBlunt(unittest.TestCase):
         events = [x for x in midi.upper().splitlines() if "9A " in x or "8A " in x]
         for line, expected in zip(events, ("9A 3C", "8A 3C", "9A 3E", "8A 3E"), strict=True):
             self.assertIn(expected, line)
+
+    def test_chord_leaves_drums_alone_and_reuses_just_the_released_voice(self):
+        beacon, heartbeat, close = announcement((4, 5, 6))
+        out, _, midi = run(open_blunt(beacon, "80_Blunt.wav") +
+            ["key 7 down", "key 11 down", "key 14 down", "wait 800", heartbeat,
+             "key 18 down", "wait 100", "key 11 up", "wait 100", "key 12 down",
+             "wait 700", heartbeat, "tap OCT+", "wait 100", close, "wait 150"])
+        self.assertEqual(out.returncode, 0, out.stdout+out.stderr)
+        events = [(int(t), int(s,16), int(k,16), int(v,16)) for t,s,k,v in
+                  re.findall(r"(\d+) ms: ([89B][0-9A-F]) ([0-9A-F]{2}) ([0-9A-F]{2}) -> USBH",midi,re.I)]
+        for ch in (3,4,10):
+            self.assertEqual([(k,v) for _,s,k,v in events if s==0xb0+ch],
+                             [(8,80),(12,1),(15,0),(16,0)])
+        notes = [(s,k) for _,s,k,_ in events if s>>4 in (8,9)]
+        self.assertEqual(notes, [(0x93,60),(0x94,64),(0x9a,67),(0x84,64),
+                                 (0x94,65),(0x83,60),(0x84,65),(0x8a,67)])
+        self.assertFalse(any(s&15 in (0,1) for _,s,_,_ in events))
+        self.assertGreater(min(t for t,s,_,_ in events if s>>4==8) -
+                           max(t for t,s,k,_ in events if s>>4==9 and k in (60,64,67)), 800)
+
+    def test_second_mask_byte_and_timeout_release_the_whole_chord(self):
+        beacon, _, _ = announcement((3,8))
+        out, _, midi = run(open_blunt(beacon, "Blunt.wav") +
+                           ["key 7 down","key 11 down","wait 1750","key 14 down","wait 50"])
+        self.assertEqual(out.returncode,0,out.stdout+out.stderr)
+        self.assertEqual(re.findall(r"ms: ([89][0-9A-F] [0-9A-F]{2})",midi),
+                         ["92 3C","97 40","82 3C","87 40"])
+
+    def test_conflicting_channel_on_any_selected_track_refuses_entire_group(self):
+        beacon="usbh pkt 0aab7c38"
+        out, _, midi=run(open_blunt(beacon,"Blunt.wav", (0,1,2,3,4,0,6,7)) +
+                         ["key 7 down","wait 50"])
+        self.assertEqual(out.returncode,0,out.stdout+out.stderr)
+        self.assertNotRegex(midi,r"ms: (B. 08|9. 3C)")
+
+    def test_group_change_releases_every_voice_before_a_new_preset_choice(self):
+        out, _, midi = run(open_blunt("usbh pkt 0aab7c38","Blunt.wav") +
+            ["key 7 down","key 11 down","key 14 down","wait 120",
+             "usbh pkt 0aab7e53","wait 80","key 16 down","wait 60"])
+        self.assertEqual(out.returncode,0,out.stdout+out.stderr)
+        self.assertEqual(re.findall(r"ms: ([89][0-9A-F] [0-9A-F]{2})",midi),
+                         ["93 3C","94 40","9A 43","83 3C","84 40","8A 43"])
+
+    def test_channel_remap_during_name_lookup_cannot_arm_unvalidated_channels(self):
+        names=listing(5,80,"Blunt.wav")
+        script=open_blunt("usbh pkt 0aab7c38","Blunt.wav")[:-len(names)]
+        script+=frame(PREFIX[:6]+[9,0,1,2,3,4,0,6,7,*([0]*10),1])
+        out, _, midi=run(script+names+["key 7 down","wait 80"])
+        self.assertEqual(out.returncode,0,out.stdout+out.stderr)
+        self.assertNotRegex(midi,r"ms: (B. 08|9. 3C)")
