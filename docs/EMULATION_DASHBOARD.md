@@ -44,3 +44,30 @@ runs after restart.
 
 The terminal preflight exits 2 for the expected blocked state and 1 for a
 failed preflight, so scripted runs cannot count either as success.
+
+## Drive the real FM-1 with Playwright
+
+Install `websocket-client` in the same Python environment
+(`python -m pip install 'websocket-client>=1.8,<2'`) to enable the optional
+**Start live FM-1** button. It opens a fresh, headless instance of the same
+pinned firmware with a local control port and no physical MIDI or saved
+flash. Start and stop this instance independently of **Run tests**.
+
+The live controls send actual FM-1 front-panel button/key taps and encoder
+clicks. Check the returned LCD pixels, firmware LED state, or digital audio
+peak; a button animation is not evidence. The USB responses in the preflight
+belong to that separate run, not the live session. Keys here are short
+taps; held chords, the Rhythm grid, and paired gestures are not implemented.
+
+The optional Playwright regression uses the production dashboard and
+emulator. With Playwright, Chromium, and Pillow installed, run:
+
+```sh
+CB_LIVE_FM1="$FM1_LIVE" CB_LIVE_FWSC="$FWSC" \
+  python -m unittest discover -s tests -p test_emulation_dashboard.py -v
+```
+
+The test presses GLO, checks the actual Mixer LCD and LED, turns K2 down and
+back up, then returns Home and checks that C4 makes nonzero digital audio.
+A separate native USB run checks the same K2 detent by querying FM-1 Out
+before and after (100% → 99%). Neither run checks physical latency or sound.
