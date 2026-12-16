@@ -4,7 +4,11 @@ Open Buddy Backbeat and select Buddy Play as the FM-1 key sound. Pressure Bloom 
 
 ## Performance and Edit
 
-Turn **PRESETS** by dragging vertically or focusing the encoder and pressing an arrow key. Use the list to jump directly to a sound. With playback stopped and Record off, turning PRESETS or choosing from the list auditions the sound. The FM-1 shows the preset name while its takes load. During playback, the saved notes play the new sound once it is ready. If a kit has no sounds mapped to those notes, Buddy plays one mapped hit and shows the kit's MIDI range.
+In the Buddy Play rehearsal, tap Rhythm **1** to play the kick from the FM-1 keys, or **8** to return to the current Buddy Play preset. The sequencer continues across either selection.
+
+In the Buddy Backbeat emulator, turn **ALGO** to route the FM-1 keys through Drums, Buddy Play, WTS, Organ or Rings. Turning back to Buddy Play opens its performance screen with the selected preset.
+
+Turn **PRESETS** by dragging vertically or focusing the encoder and pressing an arrow key. Use the list to jump directly to a sound. Buddy Backbeat prepares the current preset and its neighbors for the pitches, velocity layers and round robins in the phrase. Blunt is one detent up from Pressure Bloom. When you see **Blunt ready**, start or continue playback and turn PRESETS once: the sounding chord switches instruments and releases on its original steps. Browsing while stopped is silent unless you hold a key. The first preparation of an uncached factory sound can take time. Play stays available during preparation.
 
 Press **EDIT** to inspect the last triggered zone and round robin. Hold a key, or Shift-click it to latch. Drag the waveform markers or turn **K1** and **K2** to change the loop. To slide it while keeping its length, turn **K3** on the emulated FM-1 or **knob 4** on the Rhythm panel. Choose a zone and take directly from the list. Enable **Lock take** to keep editing it while other notes play. Press **EDIT** again to return to performance.
 

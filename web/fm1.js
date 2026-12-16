@@ -63,7 +63,7 @@ window.addEventListener("message",e=>{
      k.ind.setAttribute("transform",`rotate(${k.angle} ${k.x} ${k.y})`);
    }
  }
- if(!s.midi&&!menus[s.page]&&!["arp","trackfx","envelope"].includes(s.page)){lcd.replaceChildren();displayMessage("MIDI offline");}
+ if(!bp&&!s.midi&&!menus[s.page]&&!["arp","trackfx","envelope"].includes(s.page)){lcd.replaceChildren();displayMessage("MIDI offline");}
  else drawDisplay(lcd,s,menus[s.page]);
  panel.buttonsByLabel.PLAY.g.classList.toggle("lit",s.midi&&s.playing);
  panel.buttonsByLabel.REC.g.classList.toggle("lit",!!s.organArmed);
@@ -100,9 +100,9 @@ target(panel.buttonsByLabel.GLO.g,"GLO",()=>{
  clearTimeout(gloTimer);gloTimer=null;
  if(["pointerup","keyup"].includes(e?.type))send("button",{b:"GLO"});
 });
-for(const [label,field] of [["KNOB1","velocity"],["KNOB2","repeats"],["KNOB3","insert"],["SELECT","Menu selection"],["PRESETS","Presets"]]){
+for(const [label,field] of [["KNOB1","velocity"],["KNOB2","repeats"],["KNOB3","insert"],["SELECT","Menu selection"],["ALGORITHM","ALGO · Engine"],["PRESETS","Presets"]]){
  const k=panel.knobs[label];let y=null;
- function change(d){if(k.g.getAttribute("aria-disabled")==="true")return;k.angle=Math.min(135,Math.max(-135,k.angle+d*6));k.ind.setAttribute("transform",`rotate(${k.angle} ${k.x} ${k.y})`);send(label==="PRESETS"?"presetTurn":label==="SELECT"?"menuTurn":"delta",{field,d:label==="SELECT"?-d:d});}
+ function change(d){if(k.g.getAttribute("aria-disabled")==="true")return;k.angle=Math.min(135,Math.max(-135,k.angle+d*6));k.ind.setAttribute("transform",`rotate(${k.angle} ${k.x} ${k.y})`);send(label==="ALGORITHM"?"engineTurn":label==="PRESETS"?"presetTurn":label==="SELECT"?"menuTurn":"delta",{field,d:label==="SELECT"?-d:d});}
  k.g.style.cursor="ns-resize";k.g.setAttribute("tabindex",0);k.g.setAttribute("aria-label",field);
  k.g.onpointerdown=e=>{y=e.clientY;k.g.setPointerCapture(e.pointerId);};k.g.onpointermove=e=>{if(y===null)return;const d=Math.trunc((y-e.clientY)/4);if(d){change(d);y=e.clientY;}};
  k.g.onpointerup=k.g.onpointercancel=k.g.onlostpointercapture=()=>{y=null;};k.g.onkeydown=e=>{if(["ArrowUp","ArrowDown"].includes(e.key)){e.preventDefault();change(e.key==="ArrowUp"?1:-1);}};
