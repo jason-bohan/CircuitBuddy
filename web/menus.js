@@ -15,6 +15,7 @@ export const menus = {
     items: [
       ["Rackverb", "Reverb preview", "Workshop reference · a gated room on the FM-1 sound."],
       ["Juno chorus", "Stereo chorus", "Hold a key and switch between modes I, II and I+II. Tone darkens or brightens the delayed sound."],
+      ["Tape FX", "WTS insert", "Hold WTS keys and blend in tape drive, wow and flutter before the chorus."],
     ],
   },
   effects: {

@@ -136,6 +136,8 @@ def valid_snapshot(p):
             and integer(p["organ"]["speed"], 0, 127) and integer(p["scan"], 0, 127)
             and type(p["chorus"]["on"]) is bool and integer(p["chorus"]["mode"], 0, 2)
             and integer(p["chorus"]["tone"], 0, 127)
+            and ("tape" not in p or (isinstance(p["tape"], dict) and type(p["tape"]["on"]) is bool
+                and all(integer(p["tape"][key], 0, 100) for key in ("drive", "wow", "flutter", "mix"))))
             and p["gridEffect"] in ("", "Beat Repeat", "Reverser", "Gater", "Auto Filter",
                                     "Digitiser", "Phaser", "Vinyl")
             and integer(p["arpMode"], 0, 3) and integer(p["master"], 0, 100)
@@ -254,6 +256,7 @@ class Handler(SimpleHTTPRequestHandler):
                 snapshot.pop("rings", None)
                 snapshot.pop("pressureBloom", None)
                 snapshot.pop("padRegions", None)
+                snapshot.pop("tape", None)
                 snapshot.pop("padPatch", None)
                 snapshot.pop("padPreset", None)
                 snapshot.pop("padMotion", None)
@@ -276,6 +279,8 @@ class Handler(SimpleHTTPRequestHandler):
                 elif snapshot.get("rings") is None:
                     # Explicit null clears the optional lane in a revision-checked save.
                     snapshot.pop("rings", None)
+                if "tape" not in snapshot and "tape" in current:
+                    snapshot["tape"] = current["tape"]
                 if "fillEdits" not in snapshot and "fillEdits" in current:
                     snapshot["fillEdits"] = current["fillEdits"]
                 if "pressureBloom" not in snapshot and "pressureBloom" in current:

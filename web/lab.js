@@ -6,6 +6,7 @@ import {bloomTakes,bloomPlayer,pressureBloom,validBloomRegions,motionKnobs,valid
 import {bindCuePads} from "./lab-cue-pads.js";
 import {LabSectionCue,fillSnareVelocity} from "./lab-section-cue.js";
 import {GATER_PAD,GridPerformance,LATCH_PAD} from "./rhythm-grid-performance.js";
+import {defaultTape,tapeParameters,validTape} from "./wts-tape.js";
 import {defaultScan} from "./jacquard.js";
 import {defaultOrgan, registrations} from "./organ.js";
 import {applyOrganNotes,chorusSweep,keyboardDisplay,updateDrawbarDisplay} from "./organ-panel.js";
@@ -330,6 +331,18 @@ rig.setChorus(chorus);
 function updateChorus(values){
  chorus={...chorus,...values};rig.setChorus(chorus);dirty();render();
 }
+let tape={...defaultTape};
+const tapeControls=[...document.querySelectorAll("[data-tape]")];
+function setTape(patch){
+ tape=patch;
+ rig.setWtsTape(patch)?.catch(error=>{
+   if(tape!==patch)return;
+   tape={...patch,on:false};rig.setWtsTape(tape);render();msg("Tape FX unavailable: "+error.message);
+ });
+}
+function editTape(changes){setTape({...tape,...changes});dirty();render();}
+$("tapeOn").onclick=()=>editTape({on:!tape.on});
+for(const knob of tapeControls)knob.oninput=()=>editTape({[knob.dataset.tape]:Number(knob.value)});
 const choices={engines:0,effects:0,inserts:0};
 const ringsIndex=menus.engines.items.findIndex(([name])=>name==="Rings");
 const organIndex=menus.engines.items.findIndex(([name])=>name==="Organ");
@@ -500,6 +513,13 @@ function chooseMenu(index){
 function showMenu(){
  paintRhythmPicker();
  const menu=menus[editPage];
+ const tapePage=editPage==="inserts"&&menu.items[choices.inserts][0]==="Tape FX";
+ $("tapeControls").hidden=!tapePage;
+ if(tapePage){
+   $("tapeOn").textContent=tape.on?"Bypass Tape FX":"Enable Tape FX";
+   $("tapeOn").setAttribute("aria-pressed",String(tape.on));
+   for(const knob of tapeControls)knob.value=tape[knob.dataset.tape];
+ }
  const special=["arp","trackfx","envelope"].includes(editPage);
  for(const key of Object.keys(menus))$(key).setAttribute("aria-pressed",editPage===key);
  $("stepPage").setAttribute("aria-pressed",editPage==="step");
@@ -539,7 +559,7 @@ function showMenu(){
  $("scan").value=scan;
  const playable=editPage==="engines"&&[0,organIndex,ringsIndex].includes(index);
  $("organStops").value=organ.stops;$("organRotor").value=heardSpeed??organ.speed;
- $("audition").hidden=!(playable||editPage==="inserts"&&index===1||chordHeld);
+ $("audition").hidden=!(playable||editPage==="inserts"&&index===1||tapePage&&rig.engine==="WTS"||chordHeld);
  $("chorusControls").hidden=!((playable&&index===0)||menu.items[index][0]==="Juno chorus");
  $("chorusMode").value=chorus.mode;$("chorusTone").value=chorus.tone;
  $("chorusOn").setAttribute("aria-pressed",chorus.on);$("chorusOn").textContent=chorus.on?"Bypass Juno chorus":"Enable Juno chorus";
@@ -569,7 +589,7 @@ function sendState(force=false){
   const padNotes=showPad?[...new Set([...livePad.values()].map(n=>n.note).concat([...sequencedPad.values()]))].sort((a,b)=>a-b):[];
   const padView=showPad?{notes:padNotes,step:cursor<0?-1:cursor%16,
     status:padArmed?(clock===null?"ARMED":"REC"):livePad.size?"LIVE":clock!==null?"PLAY":"READY"}:null;
-  const sKey=[track,selected,s.velocity,s.repeats,midi,clock!==null,editPage,menuIndex,scan,organArmed,padArmed,rings.recording,organ.stops,heardSpeed??organ.speed,chorus.mode,chorus.tone,chorus.on,start,end,lastWaveTrack,arpMode,m[3],m[4],m[5],m[6]].join("/");
+  const sKey=[track,selected,s.velocity,s.repeats,midi,clock!==null,editPage,menuIndex,scan,organArmed,padArmed,rings.recording,organ.stops,heardSpeed??organ.speed,chorus.mode,chorus.tone,chorus.on,tape.on,...tapeParameters.map(key=>tape[key]),start,end,lastWaveTrack,arpMode,m[3],m[4],m[5],m[6]].join("/");
   const rollVisible=!$("organRoll").hidden;
   const ringsVisible=!$("ringsRoll").hidden;
   const region=editingPad?bloom.editor:null;
@@ -585,7 +605,7 @@ function sendState(force=false){
   const state={app:"CircuitBuddy",type:"state",track:track+1,step:selected%stride+1,velocity:s.velocity,repeats:s.repeats,midi,playing:clock!==null,page:editPage,start,end,peaks,name:names[tracks[track].sound]};
   state.menuIndex=menuIndex;state.arpName=arpModes[arpMode];state.slots=m.slice();
   if(padView)state.buddyPlay=padView;
-  state.scan=scan;state.chorus=chorus;state.organ={...organ,speed:heardSpeed??organ.speed};state.organArmed=organArmed||padArmed||rings.recording;
+  state.scan=scan;state.chorus=chorus;state.tape=tape;state.organ={...organ,speed:heardSpeed??organ.speed};state.organArmed=organArmed||padArmed||rings.recording;
   if(ringsVisible){
     state.ringsRoll=rings.snapshot(recordTick())??{length:16,notes:[]};
     state.ringsCursor=ringsCursor;
@@ -1253,7 +1273,7 @@ async function save(){if(cardBusy)return;try{
  const take=OrganLoop.load(organLoop.snapshot());take.held=new Map(organLoop.held);take.finish(recordTick());
  const part=rings.snapshot(recordTick());
  const pad=OrganLoop.load(padLoop.snapshot());pad.held=new Map(padLoop.held);pad.finish(recordTick());
- const pattern={version:3,patternLength,bpm:bpm(),steps,tracks,...(backbeat?{fillEdits,padMotion,padPreset:program.id,padRegions:bloom.regions,padPatch:bloom.patch.map((v,i)=>i===11?50:i===16?0:v)}:{}),gridEffect:fx,chorus,scan,organ,
+ const pattern={version:3,patternLength,bpm:bpm(),steps,tracks,...(backbeat?{fillEdits,padMotion,padPreset:program.id,padRegions:bloom.regions,padPatch:bloom.patch.map((v,i)=>i===11?50:i===16?0:v)}:{}),gridEffect:fx,chorus,tape,scan,organ,
    ...(pad.notes.length||hasPadMotion()?{pressureBloom:{length:pad.length,notes:pad.notes}}:{}),
    organLoop:take.snapshot(),...(part?{rings:part}:{}),...(rig.engine==="Rings"?{rollView:"Rings"}:{}),engine:rig.engine==="Rings"?"Organ":rig.engine,arpMode,engineArps:{...engineArps},master:Number($("master").value),filter:Number($("filter").value)};
  if(cardMode){
@@ -1285,6 +1305,7 @@ async function loadProject(initial=false){if(cardBusy)return;cancelStepModifiers
  if(restoredFX!==""&&!menus.effects.items.slice(1).some(([name])=>name===restoredFX))throw Error();
  const restoredChorus=p.chorus===undefined?{...defaultChorus}:p.chorus;
  if(!restoredChorus||typeof restoredChorus.on!=="boolean"||!int(restoredChorus.mode,0,2)||!int(restoredChorus.tone,0,127))throw Error();
+ const restoredTape=p.tape===undefined?defaultTape:p.tape;if(!validTape(restoredTape))throw Error("Invalid WTS Tape FX");
  const savedScan=p.scan===undefined?defaultScan:p.scan;if(!int(savedScan,0,127))throw Error();
  const restoredOrgan=p.organ??defaultOrgan,engine=p.engine??"WTS";
  if(!int(restoredOrgan.stops,0,3)||!int(restoredOrgan.speed,0,127)||!["Organ","WTS"].includes(engine))throw Error();
@@ -1320,6 +1341,7 @@ async function loadProject(initial=false){if(cardBusy)return;cancelStepModifiers
  programRequest++;programEdits.clear();
  installProgram(restoredProgram,bloomPlayer(restoredProgram.takes),null);
  bloom.setRegions(restoredRegions);bloom.setPatch(restoredPatch);
+ setTape(restoredTape);
  organLoop=restoredLoop;cancelAll();scan=savedScan;rig.setScan(scan);chorus=restoredChorus;rig.setChorus(chorus);setEffect(restoredFX);steps=p.steps;tracks=p.tracks;patternLength=p.patternLength;fillEdits=p.fillEdits??Array(128).fill(null);$("tempo").value=p.bpm;
  setArp(engineArps[rig.engine]);$("master").value=p.master??75;$("filter").value=p.filter??0;
  if(cardMode)cardRevision=card.revision;
@@ -1416,6 +1438,12 @@ window.addEventListener("message",async e=>{
  if(m.type==="key"&&int(m.k,0,26)){
    if(!m.on)keyUp(voice);
    else if(int(m.note,0,127))await keyDown(voice,m.note);
+   return;
+ }
+ if(m.type==="delta"&&editPage==="inserts"&&menus.inserts.items[choices.inserts][0]==="Tape FX"&&Number.isInteger(m.d)){
+   if(m.field==="velocity")editTape({drive:clamp(tape.drive+m.d,0,100)});
+   if(m.field==="repeats")editTape({mix:clamp(tape.mix+m.d,0,100)});
+   if(m.field==="insert")editTape({on:m.d>0});
    return;
  }
  if(m.type==="delta"&&editPage==="inserts"&&menus.inserts.items[choices.inserts][0]==="Juno chorus"&&Number.isInteger(m.d)){

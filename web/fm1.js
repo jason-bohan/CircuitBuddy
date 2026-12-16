@@ -40,13 +40,15 @@ window.addEventListener("message",e=>{
  if(!buddyKeys || (wasPlaying&&!s.playing))for(const release of releaseLatched)release();
  wasPlaying=s.playing;
  const bp=s.buddyPlay, ed=bp?.editor, name=bp?.macros?.[bp.focus]??controlNames[bp?.focus];
+ const tape=s.page==="inserts"&&menus.inserts.items[s.menuIndex]?.[0]==="Tape FX"?s.tape:null;
+ panel.knobs.KNOB3.g.setAttribute("aria-label",tape?"Tape bypass":"insert");
  panel.knobs.PRESETS.g.setAttribute("aria-disabled",String(!bp));
  for(const [i,key] of ["KNOB1","KNOB2"].entries()){
    const k=panel.knobs[key], motion=bp?.motion;
-   k.g.setAttribute("aria-label",motion?(i?"Motion destination":"Motion point"):ed?(i?"Loop end":"Loop start"):name?name+(i?" fine":" coarse"):(i?"repeats":"velocity"));
+   k.g.setAttribute("aria-label",tape?(i?"Tape wet mix":"Tape drive"):motion?(i?"Motion destination":"Motion point"):ed?(i?"Loop end":"Loop start"):name?name+(i?" fine":" coarse"):(i?"repeats":"velocity"));
    if(ed)k.g.setAttribute("aria-disabled",String(!ed.loop));
    else k.g.removeAttribute("aria-disabled");
-   const fraction=motion?Math.max(0,i?motion.selection.to:motion.selection.from)/(motion.length-1):ed?(i?ed.loopEnd:ed.loopStart)/ed.frames:name?bp.patch[bp.focus]/100:null;
+   const fraction=tape?(i?tape.mix:tape.drive)/100:motion?Math.max(0,i?motion.selection.to:motion.selection.from)/(motion.length-1):ed?(i?ed.loopEnd:ed.loopStart)/ed.frames:name?bp.patch[bp.focus]/100:null;
    if(fraction!==null){
      k.angle=-135+270*fraction;
      k.ind.setAttribute("transform",`rotate(${k.angle} ${k.x} ${k.y})`);

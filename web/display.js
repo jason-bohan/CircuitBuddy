@@ -28,7 +28,7 @@ export function drawDisplay(svg,state,menu){
   svg.setAttribute("viewBox","0 0 240 240");
   const entry=menu?.items[state.menuIndex];
   const name=entry?.[0]??(state.page==="sample"?state.name:"Step "+String(state.step).padStart(2,"0"));
-  const tape=["Beat Repeat","Reverser","Juno chorus"].includes(name);
+  const tape=["Beat Repeat","Reverser","Juno chorus","Tape FX"].includes(name);
   const {accent,band}=sectionColors[state.page]??sectionColors.step;
   const group=element(svg,"g",{fill:"none","stroke-width":1.4,"stroke-linecap":"round","stroke-linejoin":"round"});
   const path=(d,stroke=ink,fill="none")=>element(group,"path",{d,stroke,fill});
@@ -165,6 +165,12 @@ export function drawDisplay(svg,state,menu){
       path(`M177 119 l${13*Math.sin(angle)} ${-13*Math.cos(angle)}`,green);
       label(177,159,"ROTOR",10,green,"middle");break;
     }
+    case "Tape FX":{
+      chassis(24,81,184,87,7);spool(69,118);spool(163,118);
+      path("M47 129 L61 148 H171 L185 129",state.tape.on?accent:dim);
+      label(116,162,state.tape.on?"WTS  ·  TAPE":"WTS  ·  BYPASS",10,state.tape.on?accent:dim,"middle");
+      break;
+    }
     case "Beat Repeat":case "Reverser":
       chassis(32,85,169,80,9);spool(70,114);spool(162,114);path("M48 125 L63 151 H168 L184 125",ink);
       if(name==="Reverser")path("M138 174 H97 l9 -6 M97 174 l9 6",blue);
@@ -258,6 +264,10 @@ export function drawDisplay(svg,state,menu){
     knob(0,"K1 Velocity",state.velocity,state.velocity,blue);
     knob(1,"K2 Repeats",Math.min(127,state.repeats*16),state.repeats,accent);
     keycaps([["HOLD","Step"],["PLAY","Transport"]]);
+  }else if(name==="Tape FX"){
+    knob(0,"K1 Drive",state.tape.drive*1.27,state.tape.drive+" %",accent);
+    knob(1,"K2 Wet mix",state.tape.mix*1.27,state.tape.mix+" %",blue);
+    keycaps([["K3",state.tape.on?"Tape on":"Bypass",state.tape.on?accent:undefined]]);
   }else if(name==="Juno chorus"){
     const ch=state.chorus;
     knob(0,"K1 Mode",ch.mode*42,["I","II","I+II"][ch.mode],accent);

@@ -1,3 +1,4 @@
+import {WtsTapeInsert, defaultTape} from "./wts-tape.js";
 import {Chorus} from "./chorus.js";
 import {setOneShotSlope} from "./rhythm-macros.js";
 import {RhythmMixer} from "./rhythm-mixer.js";
@@ -17,7 +18,8 @@ export class AudioRig {
       this.output=c.createGain();this.filter=c.createBiquadFilter();
       this.input=c.createGain();this.input.connect(this.filter);
       this.chorus=new Chorus(c,this.input);
-      this.jacquard=new Jacquard(c,this.chorus.input,this.scan);
+      this.wtsTape=new WtsTapeInsert(c,this.chorus.input);
+      this.jacquard=new Jacquard(c,this.wtsTape.input,this.scan);
       if(this.chorusSettings)this.chorus.set(this.chorusSettings);
       this.output.connect(c.destination);
       this.ready=c.audioWorklet.addModule("./rhythm-fx.js").then(()=>{
@@ -35,7 +37,8 @@ export class AudioRig {
         this.organ=organ;organ.set(this.organPatch);
       }).catch(error=>{this.organReady=null;throw error;});
     }
-    await Promise.all([this.ready,running,loadOrgan?this.organReady:null]);
+    const tapeReady=this.tapePatch?.on&&!this.wtsTape.processor ? this.wtsTape.set(this.tapePatch) : null;
+    await Promise.all([this.ready,running,loadOrgan?this.organReady:null,tapeReady]);
   }
   makeDrum(row){
     const c=this.ctx, n=Math.floor(c.sampleRate*.5), buf=c.createBuffer(1,n,c.sampleRate);
@@ -59,6 +62,7 @@ export class AudioRig {
     this.gridFX?.port.postMessage({performanceGater:active});
   }
   setChorus(settings){this.chorusSettings=settings;this.chorus?.set(settings);}
+  setWtsTape(patch=defaultTape){this.tapePatch=patch;return this.wtsTape?.set(patch);}
   setScan(scan){this.scan=scan;this.jacquard?.setScan(scan);}
   setOrgan(patch){this.organPatch=patch;this.organ?.set(patch);}
   tempo(bpm){

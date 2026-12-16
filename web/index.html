@@ -195,7 +195,13 @@ nav.gearline button[aria-pressed=true],#menuRows button.active{background:var(--
 <label data-track-fx hidden>Distortion <input id="trackDrive" type="range" min="0" max="127"></label>
 <label data-track-fx hidden>High-pass <input id="trackHigh" type="range" min="0" max="127"></label>
 <label data-track-fx hidden>Low-pass <input id="trackLow" type="range" min="0" max="127"></label>
-</div><div id="chorusControls" hidden><button id="chorusOn">Enable Juno chorus</button> <label>Mode <select id="chorusMode"><option value="0">I</option><option value="1">II</option><option value="2">I+II</option></select></label> <label>Tone <input id="chorusTone" type="range" min="0" max="127"></label></div><label id="scanControl" hidden>Scan <input id="scan" type="range" min="0" max="127"></label></section>
+</div><div id="chorusControls" hidden><button id="chorusOn">Enable Juno chorus</button> <label>Mode <select id="chorusMode"><option value="0">I</option><option value="1">II</option><option value="2">I+II</option></select></label> <label>Tone <input id="chorusTone" type="range" min="0" max="127"></label></div>
+<div id="tapeControls" hidden><button id="tapeOn" type="button" aria-pressed="false">Enable Tape FX</button>
+<label>Drive <input data-tape="drive" type="range" min="0" max="100"></label>
+<label>Wow <input data-tape="wow" type="range" min="0" max="100"></label>
+<label>Flutter <input data-tape="flutter" type="range" min="0" max="100"></label>
+<label>Wet mix <input data-tape="mix" type="range" min="0" max="100"></label>
+</div><label id="scanControl" hidden>Scan <input id="scan" type="range" min="0" max="127"></label></section>
 <div class="screen" id="stepInspector"><small id="track"></small><label id="drumChoice" hidden>Track sample <select id="drumSound"></select></label><strong id="step"></strong>
 <div><label>Velocity <output id="vel"></output><input id="velocity" type="range" min="1" max="127"></label>
 <label>Repeats <output id="rep"></output><input id="repeats" type="range" min="1" max="4"></label></div></div></section></main>
