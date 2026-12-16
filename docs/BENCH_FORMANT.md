@@ -26,7 +26,17 @@ To return to the normal rig, stop playback, turn the Rhythm off, replace the spa
 
 ## Buddy view on the instruments
 
-Use the paired Formant FM-1 build and `rhythm-companion/02cbgrid.mod` with the updated USB bridge. The owner chooses when to install them. After installation, use a fresh bridge tab, connect both instruments and follow the open Buddy Backbeat project. Close any earlier temporary key router when making that switch.
+Use the installed Formant-capable FM-1 build and the matching USB bridge.
+On a card using the [full module bundle](ARRHYTHMIA_MODULE_BUNDLE.md), open
+**Shift + Sample Rec** and select **module pad 6** (`06cbgrid.mod`, Buddy Grid).
+**Module pad 2** is Rain. Don't copy `02cbgrid.mod` from a legacy single-module
+setup onto the bundled card; it can take Rain's pad. If your card differs,
+check the loader's **Card files → List**, not its staged assignments. This
+module selection is separate from choosing the Formant **pack** under
+**Shift + Projects**. Use a fresh bridge tab, connect both instruments and
+follow the open Buddy Backbeat project. Close any earlier temporary key router
+when making that switch. No reinstall is needed if the matching build and
+module are already present.
 
 1. In Buddy Grid press **Sample**, then an empty numbered button from **3 through 8**. Turn the FM-1 **SELECT** encoder to **Formant** and press it to assign. Tap that number again to open the preset and vowel display. **TRACK 8** identifies the native Rhythm mixer channel for every assignment. Slot 8 can hold another Buddy engine. To move Formant, hold its old number and use the arrows to choose a replacement, release, then assign Formant in the new slot. Each project can use the single pack engine once.
 2. **SAVED** beside the title identifies the preset from the last SD save. Native preset changes received on track 8 (CC 8) take precedence. If the preset was changed before the bridge connected, press FM-1 **SEL** to step through the presets. After the last preset it returns to the first. An unrecognized saved sound shows **Select preset**. Vowel and Attack initialize from the project and follow live CC 21 and 22.
