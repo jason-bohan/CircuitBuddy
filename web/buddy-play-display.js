@@ -143,7 +143,22 @@ function drawLoopEditor(svg,e,notes,program){
   root.querySelector("[data-hint]").textContent=!e.peaks?"Loading waveform…":e.loop?"CR 2 In · 3 Out · 4 / FM-1 K3 Move":"One-shot · Loop off";
 }
 
-export function drawBuddyPlay(svg,{notes,step,status,editor,motion,program="Pressure Bloom",factory=false,macros=controlNames,patch=defaultPatch,focus=0}){
+export function drawBuddyPlay(svg,state){
+  drawPage(svg,state);
+  const caption=state.presetNotice||(state.motion?"MOTION · "+state.program:"");
+  let banner=svg.querySelector("[data-preset-banner]");
+  if(!caption){banner?.remove();return;}
+  if(!banner){
+    banner=document.createElementNS(svg.namespaceURI,"g");
+    banner.setAttribute("data-preset-banner","");
+    banner.innerHTML='<rect x="4" y="2" width="230" height="21" rx="2" fill="#253b3e"/><text x="12" y="17" font-family="system-ui,sans-serif" font-size="12" font-weight="650" fill="#ebf1f5"></text>';
+    svg.appendChild(banner);
+  }
+  banner.firstElementChild.setAttribute("width",state.presetNotice?230:164);
+  banner.lastElementChild.textContent=caption;
+}
+
+function drawPage(svg,{notes,step,status,editor,motion,program="Pressure Bloom",factory=false,macros=controlNames,patch=defaultPatch,focus=0}){
   if(motion){drawMotion(svg,motion);return;}
   if(editor){drawLoopEditor(svg,editor,notes,program);return;}
   let screen=screens.get(svg);

@@ -37,6 +37,7 @@ const backbeat=query.get("pattern")==="buddy-backbeat";
 const stockProgram={id:"pressure-bloom",name:"Pressure Bloom",patch:defaultPatch,takes:bloomTakes,macros:controlNames.slice(0,8)};
 const keySound=$("keySound"),programs=[stockProgram],programEdits=new Map();
 let bloom=bloomPlayer(),program=stockProgram,requestedProgram=program.id,programRequest=0,catalogReady;
+let presetNotice="";
 function getPrograms(){
  if(!catalogReady)catalogReady=fetch("/api/play/catalog").then(async response=>{
    if(!response.ok)throw Error("The local Play catalog is unavailable");
@@ -66,26 +67,54 @@ function installProgram(next,player,buffer){
  livePad.clear();sequencedPad.clear();padLoop.ends.clear();
  $("padLoadState").textContent="";$("padProgram").value=next.id;resetTakeMenu();bloom.tempo(bpm());
 }
-async function chooseProgram(id){
+async function chooseProgram(id,audition=true){
  const next=programs.find(p=>p.id===id);
  if(!next)return;
+ if(requestedProgram===id&&id!==program.id)return;
  const ticket=++programRequest;requestedProgram=id;
- if(id===program.id){render();return;}
+ if(id===program.id){presetNotice="";$("padProgram").value=id;render();return;}
  const player=bloomPlayer(next.takes),saved=programEdits.get(id);
  player.setPatch(saved?.patch??next.patch);player.setRegions(saved?.regions);
  try{
+   const preview=audition&&clock===null&&!starting&&!padArmed;
+   const pitch=bloom.lastMidi??60;
+   // Kits can map a much smaller keyboard range than a chromatic preset.
+   const note=next.takes.some(t=>pitch>=t.noteStart&&pitch<=t.noteEnd)?pitch:next.takes[0].root;
    let buffer=null;
-   if(clock!==null){
-     msg("Loading "+next.name+"…");
+   presetNotice="Loading "+next.name+"…";$("padProgram").value=id;msg(presetNotice);render();
+   // Several encoder detents can arrive before the local VST starts its first render.
+   if(audition){
+     const audio=preview?enable():null;
+     await Promise.all([audio,new Promise(resolve=>setTimeout(resolve,140))]);
+     if(ticket!==programRequest)return;
+   }
+   if(preview){
+     buffer=await player.load(rig.ctx,[{pitch:note,velocity:100}]);
+   }
+   if(ticket!==programRequest)return;
+   let unmapped=false;
+   if(clock!==null||starting){
      buffer=await player.load(rig.ctx,padLoop.notes.length?padLoop.notes:[60]);
+     unmapped=!buffer&&padLoop.notes.length>0;
+     if(unmapped&&audition&&!padArmed&&ticket===programRequest)
+       buffer=await player.load(rig.ctx,[{pitch:note,velocity:100}]);
    }
    if(ticket!==programRequest)return;
    programEdits.set(program.id,{patch:bloom.patch,regions:bloom.regions});
-   installProgram(next,player,buffer);
+   presetNotice="";installProgram(next,player,buffer);
+   if(!padArmed&&((preview&&clock===null&&!starting)||(unmapped&&audition&&clock!==null))){
+     const at=rig.ctx.currentTime+.012;
+     if(player.attack(rig.ctx,rig.filter,buffer,"preset-preview",note,100,at))
+       player.release("preset-preview",at+.65);
+   }
+   if(clock!==null&&unmapped){
+     const low=Math.min(...next.takes.map(t=>t.noteStart)),high=Math.max(...next.takes.map(t=>t.noteEnd));
+     presetNotice="Play MIDI "+low+"–"+high;
+   }
    if(clock!==null)for(const [knob,value] of Object.entries(heardMacros))bloom.scheduleMacro(+knob,value,rig.ctx.currentTime,rig.ctx.currentTime);
    dirty();render();msg(next.name+(next.source?" · "+next.source:""));
    if(editPage==="padLoop")await loadSelectedTake();
- }catch(error){if(ticket===programRequest){requestedProgram=program.id;$("padProgram").value=program.id;msg(error.message);}}
+ }catch(error){if(ticket===programRequest){requestedProgram=program.id;$("padProgram").value=program.id;presetNotice="Could not load "+next.name;render();msg(presetNotice+" · "+error.message);}}
 }
 $("padProgram").onchange=()=>chooseProgram($("padProgram").value);
 if(cardMode && query.get("keys")===pressureBloom.slot)getPrograms().catch(()=>{});
@@ -331,7 +360,7 @@ function keyUp(id){
  if(wasPad)sendState();
 }
 keySound.onchange=()=>{
- programRequest++;requestedProgram=program.id;
+ programRequest++;requestedProgram=program.id;presetNotice="";$("padProgram").value=program.id;
  if(padSelected() && cardMode)getPrograms().catch(e=>msg(e.message));
  if(["padLoop","padMotion"].includes(editPage))editPage="step";
  for(const id of livePad.keys())keyUp(id);
@@ -690,12 +719,13 @@ function sendState(force=false){
       chords:[...new Set(padLoop.notes.map(n=>n.step))],head:padHead,armed:padArmed};
   }
   if(region)padView.editor=region;
-  if(padView){padView.patch=panelPatch();padView.focus=padFocus;padView.program=program.name;padView.factory=program!==stockProgram;padView.macros=program.macros;}
+  if(padView){padView.patch=panelPatch();padView.focus=padFocus;padView.program=program.name;padView.presetNotice=presetNotice;padView.factory=program!==stockProgram;padView.macros=program.macros;}
   $("buddyPlayPanel").hidden=!padSelected();
   if(padSelected())paintBuddyPanel(panelPatch(),padFocus,padNotes,Number($("master").value),program);
   const screenKey=padView?sKey+"/pad/"+program.id+"/"+padFocus+"/"+padView.patch+"/"+padView.notes+"/"+(editingPad?[region.index,region.midi,region.locked,region.loop,region.loopStart,region.loopEnd,!!region.peaks]:padView.step)+"/"+padView.status+(padView.motion?JSON.stringify(padView.motion):""):
     ringsVisible?sKey+"/rings/"+ringsVersion+"/"+ringsCursor:rollVisible?sKey+"/roll/"+rollRenderId+"/"+organCursor:sKey;
-  if(!force&&lastScreen===screenKey)return;lastScreen=screenKey;
+  const displayKey=padView?screenKey+"/"+presetNotice:screenKey;
+  if(!force&&lastScreen===displayKey)return;lastScreen=displayKey;
   const state={app:"CircuitBuddy",type:"state",track:track+1,step:selected%stride+1,velocity:s.velocity,repeats:s.repeats,midi,playing:clock!==null,page:editPage,start,end,peaks,name:names[tracks[track].sound]};
   state.menuIndex=menuIndex;state.arpName=arpModes[arpMode];state.slots=m.slice();
   if(padView)state.buddyPlay=padView;
@@ -1489,7 +1519,7 @@ async function loadProject(initial=false){if(cardBusy)return;cancelStepModifiers
  if(!initial)stop();
  padLoop=restoredPad;padMotion=restoredMotion;heardMacros={};motionSelection=motionPoint(padMotion,"resonance");
  if(initial && padSelected() && query.get("view")==="motion")editPage="padMotion";
- programRequest++;programEdits.clear();
+ programRequest++;presetNotice="";programEdits.clear();
  installProgram(restoredProgram,bloomPlayer(restoredProgram.takes),null);
  bloom.setRegions(restoredRegions);bloom.setPatch(restoredPatch);
  resetMotion();
@@ -1677,7 +1707,7 @@ if(cardMode){
    initialProject=null;render();
    if(padSelected() && query.has("preset")){
      const launch=new URL(location.href);launch.searchParams.delete("preset");history.replaceState(null,"",launch);
-     getPrograms().then(()=>chooseProgram(query.get("preset"))).catch(e=>msg(e.message));
+     getPrograms().then(()=>chooseProgram(query.get("preset"),false)).catch(e=>msg(e.message));
    }
  });
 }

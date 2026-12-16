@@ -4,7 +4,7 @@ Open Buddy Backbeat and select Buddy Play as the FM-1 key sound. Pressure Bloom 
 
 ## Performance and Edit
 
-Turn **PRESETS** by dragging vertically or focusing the encoder and pressing an arrow key. Use the list to jump directly to a sound.
+Turn **PRESETS** by dragging vertically or focusing the encoder and pressing an arrow key. Use the list to jump directly to a sound. With playback stopped and Record off, turning PRESETS or choosing from the list auditions the sound. The FM-1 shows the preset name while its takes load. During playback, the saved notes play the new sound once it is ready. If a kit has no sounds mapped to those notes, Buddy plays one mapped hit and shows the kit's MIDI range.
 
 Press **EDIT** to inspect the last triggered zone and round robin. Hold a key, or Shift-click it to latch. Drag the waveform markers or turn **K1** and **K2** to change the loop. To slide it while keeping its length, turn **K3** on the emulated FM-1 or **knob 4** on the Rhythm panel. Choose a zone and take directly from the list. Enable **Lock take** to keep editing it while other notes play. Press **EDIT** again to return to performance.
 
