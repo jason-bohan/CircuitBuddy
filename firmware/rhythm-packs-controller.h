@@ -48,6 +48,10 @@ static int rhythm_packs_step(struct rhythm_packs_controller *p,int dir,uint32_t 
     p->backward=dir<0;
     return rhythm_packs_request(p,0,p->page+dir,now) ? 1 : -1;
 }
+static unsigned rhythm_packs_available_page(const struct rhythm_packs_controller *p){
+    unsigned last=p->total ? (p->total-1u)/4u : 0;
+    return p->page<last ? p->page : last;
+}
 static int rhythm_packs_tick(struct rhythm_packs_controller *p,uint32_t session,uint32_t now){
     if(!p->open)return 0;
     if(session!=p->session)return rhythm_packs_close(p);
@@ -59,7 +63,7 @@ static int rhythm_packs_tick(struct rhythm_packs_controller *p,uint32_t session,
     }
     if(!p->pending && p->refresh_queued){
         p->backward=0;
-        if(rhythm_packs_request(p,1,0,now))p->refresh_queued=0;
+        if(rhythm_packs_request(p,1,rhythm_packs_available_page(p),now))p->refresh_queued=0;
     }else if(!p->pending && !p->refresh_queued){
         while(p->turn_queued && !p->pending){
             int dir=p->turn_queued>0 ? 1 : -1;
@@ -68,12 +72,21 @@ static int rhythm_packs_tick(struct rhythm_packs_controller *p,uint32_t session,
             if(!moved){p->turn_queued=0;break;}
             p->turn_queued-=dir;
         }
+        // A smaller directory can remove the page that was just refreshed.
+        // Get the last remaining page from the cache without scanning again.
+        unsigned page=rhythm_packs_available_page(p);
+        if(!p->pending && !(p->flags&4) && page<p->page){
+            p->backward=1;
+            rhythm_packs_request(p,0,page,now);
+        }
     }
     return p->revision!=before;
 }
 static int rhythm_packs_status(struct rhythm_packs_controller *p,uint32_t now){
     if(!p->open||p->pending||p->refresh_queued||p->turn_queued)return 0;
-    p->backward=0;return rhythm_packs_request(p,0,p->page,now);
+    unsigned page=rhythm_packs_available_page(p);
+    p->backward=page<p->page;
+    return rhythm_packs_request(p,0,page,now);
 }
 static int rhythm_packs_refresh(struct rhythm_packs_controller *p,uint32_t now){
     if(!p->open||p->pending==2||p->refresh_queued)return 0;
@@ -129,7 +142,7 @@ static int rhythm_packs_reply(struct rhythm_packs_controller *p,const uint8_t *d
         p->ids[i]=ids[i];memcpy(p->names[i],d+offsets[i],lengths[i]);p->names[i][lengths[i]]=0;
     }
     p->ready=d[11]&1;p->flags=d[11];p->active=active;p->observed=1;
-    p->occupancy=occupancy;p->total=idx;p->page=p->wanted;p->count=count;
+    p->occupancy=occupancy;p->total=idx;p->page=idx ? p->wanted : 0;p->count=count;
     p->cursor=cursor;p->pending=0;if(changed)p->revision++;
     return 1;
 }
@@ -138,7 +151,8 @@ static void rhythm_packs_draw(const struct rhythm_packs_controller *p){
     struct rhythm_packs_panel view={.active=p->active,.highlighted=-1,.ready=p->ready,.occupancy=p->occupancy};
     if(p->count)view.highlighted=p->ids[p->cursor];
     for(unsigned i=0;i<p->count;i++)view.names[p->ids[i]]=p->names[i];
-    if(!p->observed || p->pending==2 || p->refresh_queued)view.notice="READING RHYTHM";
+    if(!p->observed || p->pending==2 || p->refresh_queued ||
+       (!p->count && p->pending==1 && p->wanted<p->page))view.notice="READING RHYTHM";
     else if((p->refresh_flags?p->refresh_flags:p->flags)&2)view.notice="STOP RHYTHM FIRST";
     else if((p->refresh_flags?p->refresh_flags:p->flags)&4)view.notice="READ UNAVAILABLE";
     else if(p->ready&&p->total&&!p->count)view.notice="REFRESH PACK LIST";
