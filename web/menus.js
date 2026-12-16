@@ -16,7 +16,7 @@ export const menus = {
       ["Rackverb", "Reverb preview", "Workshop reference · a gated room on the FM-1 sound."],
       ["Juno chorus", "Stereo chorus", "Hold a key and switch between modes I, II and I+II. Tone darkens or brightens the delayed sound."],
       ["Tape FX", "WTS insert", "Hold WTS keys and blend in tape drive, wow and flutter before the chorus."],
-      ["Unison", "WTS stereo doubler", "Hold a WTS chord and adjust Mix to hear two modulated delay taps. Rhythm drums are unchanged."],
+      ["Unison", "WTS · Three voices", "Mix adds two fixed-detuned voices around the centered WTS note. No chorus sweep."],
     ],
   },
   effects: {

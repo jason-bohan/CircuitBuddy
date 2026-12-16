@@ -627,12 +627,22 @@ function turnEngine(delta){
  const engines=backbeat?["Drums","Buddy Play","WTS","Organ","Rings"]:["WTS","Organ","Rings"];
  const current=engines.indexOf(keyboardEngine());
  const name=engines[((current+delta)%engines.length+engines.length)%engines.length];
- if(engines[current]!==name)selectKeyboardEngine(name);
+ if(engines[current]!==name)requestKeyboardEngine(name);
 }
 function keyboardEngine(){
  return padSelected()?"Buddy Play":keySound.value==="drums"?"Drums":rig.engine;
 }
+function requestKeyboardEngine(name){
+ const slot=rehearsalSlots.indexOf(name);
+ if(modulePanel?.ownsSelection()&&slot>=0){
+   const blocked=modulePanel.selectSlot(slot);
+   if(blocked)msg(blocked);
+   return;
+ }
+ selectKeyboardEngine(name);
+}
 function selectKeyboardEngine(name){
+ leaveRhythmEffectView();
  kitPages=false;
  const sound=name==="Buddy Play"?pressureBloom.slot:name==="Drums"?"drums":"project";
  if(keySound.value!==sound){
@@ -642,7 +652,7 @@ function selectKeyboardEngine(name){
  if(name==="Buddy Play"){openPage("step");return;}
  if(name==="Drums"){openPage("sample");return;}
  editPage="engines";
- chooseMenu(menus.engines.items.findIndex(([label])=>label===name));
+ chooseMenu(menus.engines.items.findIndex(([label])=>label===name),true);
 }
 if(query.get("view")==="rings"||query.get("engine")==="rings"){
  editPage="engines";setLabEngine(ringsIndex);
@@ -697,11 +707,15 @@ function paintRhythmPicker(){
 for(const page of Object.keys(menus))$(page).style.setProperty("--section-accent",sectionColors[page].accent);
 $("stepPage").style.setProperty("--section-accent",sectionColors.step.accent);
 function openPage(name){editPage=name;render();}
-function chooseMenu(index){
+function chooseMenu(index,confirmed=false){
  const menu=menus[editPage];
  if(!menu||!Number.isInteger(index)||!menu.items[index])return;
  if(editPage==="effects"&&!midi){msg("Connect the virtual USB MIDI cable to control Rhythm effects");return;}
- if(editPage==="engines"){setLabEngine(index);dirty();}
+ if(editPage==="engines"){
+   const name=menu.items[index][0];
+   if(!confirmed&&["WTS","Organ","Rings"].includes(name)){requestKeyboardEngine(name);return;}
+   setLabEngine(index);dirty();
+ }
  else choices[editPage]=index;
  if(editPage==="effects"){setEffect(index===0?"":menu.items[index][0]);dirty();}
  render();
@@ -1377,9 +1391,20 @@ bindHeldButton($("sampleKey"),{
 });
 $("velocityKey").onclick=()=>{cancelStepModifiers();closeMixer();leaveRhythmEffectView();openPage("step");$("velocity").focus();};
 function openGridFX(){cancelStepModifiers();closeMixer();if(view==="TrackFX")leaveRhythmEffectView();cancelAll();view="FX";render();}
+function openFocusedEffects(fromFm1=false){
+ const engine=keyboardEngine();
+ if((buddyPlayRack||fromFm1)&&engine==="WTS"){
+   cancelStepModifiers();closeMixer();leaveRhythmEffectView();cancelDials();openPage("inserts");return true;
+ }
+ if(buddyPlayRack&&engine==="Drums"){
+   cancelStepModifiers();closeMixer();leaveRhythmEffectView();cancelDials();cancelAll();
+   view="TrackFX";openPage("trackfx");return true;
+ }
+ return false;
+}
 function openTrackFX(event){
  if(shiftHeld()||event.shiftKey){msg("Side Chain is not implemented in the simulator.");return;}
- if(view==="TrackFX")return;
+ if(openFocusedEffects()||view==="TrackFX")return;
  cancelStepModifiers();closeMixer();leaveRhythmEffectView();cancelDials();cancelAll();view="TrackFX";render();
 }
 let panelShift=false,mixerUsesShift=false;
@@ -1780,6 +1805,7 @@ window.addEventListener("message",async e=>{
    }
    if(m.b==="SEQ"){openSequencer();return;}
    if(m.b==="GLO"){if(m.held){closeMixer();$("panelSettings").showModal();}else openMixer();return;}
+   if(m.b==="FX"&&openFocusedEffects(true))return;
    if(m.b==="FX"&&rig.engine==="Organ"){openPage("engines");openOrganPage("fx");return;}
    if(["SEL","HOME","FX","ARP","ENV"].includes(m.b)){openPage({SEL:"engines",HOME:"engines",FX:"trackfx",ARP:"arp",ENV:"envelope"}[m.b]);return;}
    if(m.b==="LFO"){if(rig.engine==="Organ"){openPage("engines");openOrganPage("edit");$("organRotor").focus();}else msg("No LFO control on this browser engine");return;}
@@ -1877,6 +1903,7 @@ setupHardwareMidi({
 if(cardMode && query.get("module")==="buddy-grid"){
  let lowerOctave=0, moduleSlot=0;
  modulePanel=nativeGrid({pack:packName,project:songName,openPacks:kind=>packPicker.open(kind),
+   openEffects:shiftKey=>openTrackFX({shiftKey}),
    saveProject:()=>{finishPad();return save();},reloadProject:()=>loadProject(),
    transport:togglePlay,unlock:()=>rig.enable().catch(error=>msg(error.message)),
    receive({midi:messages,notes,edits}){
