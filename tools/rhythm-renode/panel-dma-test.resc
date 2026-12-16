@@ -1,0 +1,45 @@
+# In the staging directory from flash_probe.py --midi, with no guest loaded.
+include @STM32F7_QuadSPI.cs
+include @RhythmPanelADC.cs
+mach create "panel conversion regression"
+machine LoadPlatformDescription @panel-board.repl
+machine LoadPlatformDescription @rhythm-panel.repl
+python """
+bus = self.Machine.SystemBus
+adc = self.Machine["sysbus.panelAdc"]
+dma = self.Machine["sysbus.panelDma"]
+# Three resolutions give distinct halfwords for the three synthetic inputs.
+for unit in range(3):
+    addr = 0x40012000 + unit*0x100
+    bus.WriteDoubleWord(addr+4, unit << 24)
+    bus.WriteDoubleWord(addr+8, 1)
+bus.WriteDoubleWord(0x40012008, 0x16000301)
+bus.WriteDoubleWord(0x40012304, 0x6016)
+p0, p1 = 0x20006102, 0x20006202
+for address in (p0, p1):
+    for i in range(-1, 4):
+        bus.WriteWord(address + i*2, 0xabcd)
+dma0 = 0x40026400
+bus.WriteDoubleWord(dma0+0x14, 3)
+bus.WriteDoubleWord(dma0+0x18, 0x40012308)
+bus.WriteDoubleWord(dma0+0x1c, p0)
+bus.WriteDoubleWord(dma0+0x20, p1)
+bus.WriteDoubleWord(dma0+0x10, 0x42c11)
+adc.OnGPIO(0,False)
+assert int(adc.Scans) == 0
+for i, address in enumerate((p0, p1)):
+    adc.OnGPIO(0,True)
+    assert [bus.ReadWord(address+2*j) for j in range(-1,4)] == [0xabcd,2048,512,128,0xabcd]
+    assert int(dma.Blocks) == i+1 and int(adc.Scans) == i+1
+    assert bool(bus.ReadDoubleWord(dma0+0x10) & (1<<19)) == (i == 0)
+    assert bus.ReadDoubleWord(dma0+0x14) == 3
+    assert bus.ReadDoubleWord(dma0) & 0x20
+    bus.WriteDoubleWord(dma0+8,0x20)
+    assert not bus.ReadDoubleWord(dma0) & 0x20
+    adc.OnGPIO(0,False)
+bus.WriteDoubleWord(0x40012008,0)
+adc.OnGPIO(0,True)
+assert int(adc.Scans) == 2
+print("PASS: triple ADC samples, gated edges, two DMA banks, guards and IRQ flags")
+"""
+quit

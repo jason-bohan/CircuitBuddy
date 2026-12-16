@@ -1,12 +1,14 @@
 """Standalone 7474 flash bring-up using the owner's unmodified Renode handoff."""
 import argparse
 import hashlib
+import json
 import re
 import shutil
 import subprocess
 from pathlib import Path
 
 from synthetic_flash import make_image
+from version_proof import check_capture
 
 APP_HASH = "726cec727bbb2c7e10b24886b8d6661d01ad82f8f55639e5d378dd6d7d2fad43"
 BOARD_HASH = "0e2f47efe1194938a6b62e7e556a44070203caca949ad9c6c1ade9c9706d4307"
@@ -21,6 +23,51 @@ def verified(path, digest, text=False):
     if hashlib.sha256(data).hexdigest() != digest:
         raise ValueError(f"Unexpected SHA-256 for {path}")
     return data
+
+
+def add_panel_and_host(root, board, script):
+    for name in ("RhythmPanelADC.cs", "rhythm-panel.repl", "usb_host_probe.py"):
+        shutil.copyfile(HERE / name, root / name)
+    for instance, address, wrapper, options in (
+        ("dma1", "0x40026000", "dspDma", "\n    panelStream: false"),
+        ("dma2", "0x40026400", "panelDma", ""),
+    ):
+        declaration = f"{instance}: DMA.STM32DMA @ sysbus {address}".encode()
+        if board.count(declaration) != 1:
+            raise ValueError(f"Missing expected {instance} registration")
+        replacement = (f"{wrapper}: DMA.RhythmPanelDMA @ sysbus {address}{options}\n\n"
+                       f"{instance}: DMA.STM32DMA @ {wrapper}")
+        board = board.replace(declaration, replacement.encode())
+    (root / "panel-board.repl").write_bytes(board)
+    script = script.replace("machine LoadPlatformDescription @probe.repl",
+                            "include @RhythmPanelADC.cs\nmachine LoadPlatformDescription @panel-board.repl")
+    script = script.replace("machine LoadPlatformDescription @rhythm-usb.repl",
+                            "machine LoadPlatformDescription @rhythm-usb.repl\n"
+                            "machine LoadPlatformDescription @rhythm-panel.repl")
+    setup = f"execfile({str(root / 'usb_host_probe.py')!r}); probe = RhythmUsbProbe(self.Machine)"
+    script = script.replace("usb_host = self.Machine['sysbus.rhythmOtg'].ConnectUSB()", setup)
+    script = script.replace("LogPeripheralAccess dma2 true", "LogPeripheralAccess panelDma true")
+    # Each address below is observed after boot and is specific to the pinned build.
+    # The guest alone sets the counters. Keep an empty capture useful for diagnosis.
+    # Stop logging every DMA register access after the flash acceptance window.
+    finish = """sysbus LogPeripheralAccess panelDma false
+sysbus LogPeripheralAccess qspi false
+python \"\"\"
+bus = self.Machine.SystemBus
+info = {"scans": int(self.Machine["sysbus.panelAdc"].Scans),
+        "dma_blocks": int(self.Machine["sysbus.panelDma"].Blocks),
+        "readiness": [int(bus.ReadWord(addr)) for addr in (0x2000aa32, 0x2000aaa2, 0x2000afaa)]}
+with open("panel.json", "w") as output:
+    json.dump(info, output)
+try:
+    probe.run("version-capture.json")
+except ValueError as error:
+    print(str(error))
+\"\"\"
+quit"""
+    finish = finish.replace('"panel.json"', repr(str(root / "panel.json")))
+    finish = finish.replace('"version-capture.json"', repr(str(root / "version-capture.json")))
+    return script.replace("quit", finish)
 
 
 def run(args):
@@ -49,6 +96,8 @@ def run(args):
                                 "sysbus LogPeripheralAccess qspi true\n"
                                 "sysbus LogPeripheralAccess dma2 true\n"
                                 "sysbus LogPeripheralAccess rhythmOtg true\n" + marker)
+    if args.midi:
+        script = add_panel_and_host(root, board, script)
     (root / "launch.resc").write_text(script, encoding="utf-8")
     log = root / "boot.log"
     with log.open("wb") as stream:
@@ -57,7 +106,7 @@ def run(args):
         with subprocess.Popen([args.renode, "--disable-xwt", "--plain", "--console", "launch.resc"],
                               cwd=root, stdin=subprocess.PIPE, stdout=stream, stderr=subprocess.STDOUT) as proc:
             try:
-                code = proc.wait(timeout=240)
+                code = proc.wait(timeout=900 if args.midi else 240)
             except subprocess.TimeoutExpired:
                 proc.kill()
                 raise
@@ -83,12 +132,21 @@ def run(args):
             data = re.findall(r"qspi: \[cpu: [^\]]+\] ReadByte from 0x20(?: \((?:Data|unknown)\))?, returned (0x\w+)", trace[volume.end():])
             if bytes(int(v, 16) for v in data[:11]) != b"\xeb\x3c\x90BUDDYSIM":
                 raise ValueError(f"Content volume signature missing from guest DMA trace; inspect {log}")
-            complete = re.findall(r"dma2: \[cpu: 0x80645F0\] ReadUInt32 from 0x4 \(HighInterruptStatus\), returned 0x8000000\b", trace)
+            complete = re.findall(r"(?:dma2|panelDma): \[cpu: 0x80645F0\] ReadUInt32 from 0x4 \((?:unknown|HighInterruptStatus)\), returned 0x8000000\b", trace)
             if len(complete) < 5:
                 raise ValueError(f"Expected five guest DMA completion interrupts; inspect {log}")
             print(f"Guest DMA read the synthetic content volume signature; {len(complete)} stream 7 completions.")
         print("Guest requested the content volume at physical NOR offset 0xD4000.")
     print("Trace:", log)
+    if args.midi:
+        stats = json.loads((root / "panel.json").read_text())
+        if stats["readiness"] != [2, 2, 2] or stats["scans"] < 1 or stats["dma_blocks"] < 2:
+            raise ValueError(f"Panel readiness failed: {stats}")
+        print("Panel inputs:", stats)
+        capture = json.loads((root / "version-capture.json").read_text())
+        if not capture["frames"]:
+            raise SystemExit(f"MIDI pending: {capture['status']}. See {root / 'version-capture.json'}")
+        print(f"{check_capture(capture)} firmware-generated version reply captured.")
 
 
 if __name__ == "__main__":
@@ -98,4 +156,8 @@ if __name__ == "__main__":
     parser.add_argument("--handoff", required=True, type=Path, help="directory containing probe.repl and probe.resc")
     parser.add_argument("--out", required=True, type=Path, help="new directory for this run")
     parser.add_argument("--mode", choices=["baseline", "synthetic", "erased"], default="synthetic")
-    run(parser.parse_args())
+    parser.add_argument("--midi", action="store_true", help="wire panel inputs and exercise the guest USB endpoint")
+    args = parser.parse_args()
+    if args.midi and args.mode != "synthetic":
+        parser.error("--midi requires synthetic mode")
+    run(args)
