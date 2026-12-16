@@ -1,0 +1,170 @@
+// SPDX-License-Identifier: MPL-2.0
+using System;
+using Antmicro.Renode.Core;
+using Antmicro.Renode.Core.Structure;
+using Antmicro.Renode.Peripherals.Bus;
+using Antmicro.Renode.Peripherals.DMA;
+
+namespace Antmicro.Renode.Peripherals.Analog
+{
+    // Regular simultaneous triple conversions (RM0385), triggered by TIM3 CC4.
+    public sealed class RhythmPanelADC : IDoubleWordPeripheral, IWordPeripheral, IKnownSize, IGPIOReceiver
+    {
+        public long Size => 0x400;
+        public GPIO SampleRequest { get; } = new GPIO();
+        public GPIO IRQ { get; } = new GPIO();
+        public ulong Scans { get; private set; }
+
+        public RhythmPanelADC()
+        {
+            Reset();
+        }
+
+        public void Reset()
+        {
+            Array.Clear(registers, 0, registers.Length);
+            Scans = 0;
+            IRQ.Unset();
+            SampleRequest.Unset();
+        }
+
+        public uint ReadDoubleWord(long offset)
+        {
+            uint v = registers[offset / 4];
+            if(offset < 0x300 && (offset & 255) == 0x4c)
+            {
+                registers[(offset & 0x300) / 4] &= ~2u;
+                UpdateIrq();
+            }
+            return v;
+        }
+
+        public ushort ReadWord(long offset) => (ushort)(ReadDoubleWord(offset & ~3L) >> (int)((offset & 2) * 8));
+        public void WriteWord(long offset, ushort value)
+        {
+            int shift = (int)((offset & 2) * 8);
+            WriteDoubleWord(offset & ~3L, (registers[offset / 4] & ~(0xffffu << shift)) | ((uint)value << shift));
+        }
+
+        public void WriteDoubleWord(long offset, uint value)
+        {
+            if(offset == 0x308 || (offset < 0x300 && (offset & 255) == 0x4c)) return;
+            if(offset < 0x300 && (offset & 255) == 0)
+            {
+                registers[offset / 4] &= value;
+                UpdateIrq();
+                return;
+            }
+            registers[offset / 4] = value;
+        }
+
+        public void OnGPIO(int number, bool level)
+        {
+            uint master = registers[2], common = registers[0x304 / 4];
+            uint edges = (master >> 28) & 3;
+            if((edges & (level ? 1u : 2u)) == 0 || ((master >> 24) & 15) != 6) return;
+            if((common & 31) != 0x16 || ((common >> 14) & 3) != 1) return;
+            for(int unit = 0; unit < 3; unit++)
+            {
+                if((registers[unit * 64 + 2] & 1) == 0) return;
+            }
+            int count = (int)((registers[0x2c / 4] >> 20) & 15) + 1;
+            for(int rank = 0; rank < count; rank++)
+            {
+                for(int unit = 0; unit < 3; unit++)
+                {
+                    int baseIndex = unit * 64;
+                    // Fixed midscale panel voltages; pack to the guest's resolution and alignment.
+                    int bits = 12 - 2 * (int)((registers[baseIndex + 1] >> 24) & 3);
+                    uint result = 1u << (bits - 1);
+                    if((registers[baseIndex + 2] & (1u << 11)) != 0) result <<= 16 - bits;
+                    registers[baseIndex + 0x4c / 4] = result;
+                    registers[baseIndex] |= 2;
+                    registers[0x308 / 4] = result;
+                    SampleRequest.Blink();
+                }
+            }
+            Scans++;
+            UpdateIrq();
+        }
+
+        private void UpdateIrq()
+        {
+            bool active = false;
+            for(int unit = 0; unit < 3; unit++)
+            {
+                int b = unit * 64;
+                active |= (registers[b] & 2) != 0 && (registers[b + 1] & 32) != 0;
+            }
+            IRQ.Set(active);
+        }
+        private readonly uint[] registers = new uint[0x400 / 4];
+    }
+}
+
+namespace Antmicro.Renode.Peripherals.DMA
+{
+    // Add double-buffer mode for the panel's stream only. Stock DMA still
+    // transfers each halfword over the system bus and raises its completion IRQ.
+    public sealed class RhythmPanelDMA : NullRegistrationPointPeripheralContainer<STM32DMA>, IDoubleWordPeripheral, IKnownSize, IGPIOReceiver
+    {
+        public RhythmPanelDMA(IMachine machine, bool panelStream = true) : base(machine)
+        {
+            this.panelStream = panelStream;
+        }
+        public long Size => 0x400;
+        public ulong Blocks { get; private set; }
+        public override void Reset()
+        {
+            config = buffer0 = buffer1 = count = 0;
+            Blocks = 0;
+        }
+        public uint ReadDoubleWord(long offset)
+        {
+            switch(panelStream ? offset : -1)
+            {
+            case 0x10: return (RegisteredPeripheral.ReadDoubleWord(offset) & ~BankBits) | (config & BankBits);
+            case 0x1c: return buffer0;
+            case 0x20: return buffer1;
+            default: return RegisteredPeripheral.ReadDoubleWord(offset);
+            }
+        }
+        public void WriteDoubleWord(long offset, uint value)
+        {
+            switch(panelStream ? offset : -1)
+            {
+            case 0x10: config = value; value &= ~BankBits; break;
+            case 0x14: count = value & 0xffff; break;
+            case 0x1c: buffer0 = value; break;
+            case 0x20: buffer1 = value; return;
+            }
+            RegisteredPeripheral.WriteDoubleWord(offset, value);
+            // Stock DMA runs the normal memory-to-SPI stream immediately when armed.
+            if(offset == 0x70 && (value & (DoubleBuffer | Circular | Direction | 1u)) == 0x41 && RegisteredPeripheral.ReadDoubleWord(0x74) == 0)
+                RegisteredPeripheral.WriteDoubleWord(offset, value & ~1u);
+        }
+        public void OnGPIO(int number, bool value)
+        {
+            if(!value || (config & 1) == 0 || RegisteredPeripheral.ReadDoubleWord(0x14) == 0) return;
+            if((config & DoubleBuffer) != 0)
+                RegisteredPeripheral.WriteDoubleWord(0x1c, (config & Target) == 0 ? buffer0 : buffer1);
+            RegisteredPeripheral.OnGPIO(0, true);
+            if(RegisteredPeripheral.ReadDoubleWord(0x14) != 0) return;
+            Blocks++;
+            if((config & (DoubleBuffer | Circular)) != 0)
+            {
+                if((config & DoubleBuffer) != 0) config ^= Target;
+                RegisteredPeripheral.WriteDoubleWord(0x14, count);
+            }
+            else
+            {
+                config &= ~1u;
+                RegisteredPeripheral.WriteDoubleWord(0x10, config);
+            }
+        }
+        private readonly bool panelStream;
+        private const uint Circular = 1u << 8, Direction = 3u << 6;
+        private const uint DoubleBuffer = 1u << 18, Target = 1u << 19, BankBits = DoubleBuffer | Target;
+        private uint config, count, buffer0, buffer1;
+    }
+}

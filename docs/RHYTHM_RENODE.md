@@ -41,4 +41,21 @@ cp "$model/nor-chip-test.resc" "$model/qspi-dma-test.resc" "$run/"
 
 ## MIDI readiness
 
-The next check is to identify the event that makes the guest initialize USB, then capture enumeration, its real MIDI endpoints and a reply. Send the read-only vendor version query `F0 00 20 29 00 70 F7` to the guest. Save a direction-labelled capture and run `python3 tools/rhythm-renode/version_proof.py capture.json`. The checker accepts a matching 19-byte response from the capture and decodes build 7474. Its unit fixtures test parsing only. The paired Packs test requires a real inbound reply from the captured endpoint. Hardware parity remains an owner bench check.
+Run the same verified image with the panel and USB host attached. Use a new output directory on each run.
+
+```sh
+panel="$PWD/build/rhythm-renode/first-panel"
+python3 "$model/flash_probe.py" --midi --handoff "$handoff" --firmware "$firmware" --out "$panel"
+```
+
+On the local run, the firmware configured TIM3 channel 4 as a toggling output and selected it as ADC1's external trigger. The peripheral converts a fixed midscale input on each of the three ADCs and feeds their halfwords into DMA2 stream 0. The guest chooses the scan length, buffer addresses and interrupt enables. Its own completion handler and panel processing advanced three readiness counters from `0,0,0` to `2,2,2`. At one simulated second, `panel.json` recorded 864 scans and 108 completed blocks. The ADC and DMA test checks two distinct banks, sample order, disabled inputs, buffer boundaries and completion flags. [STM32F74xxx reference manual RM0385](https://www.st.com/resource/en/reference_manual/dm00124865-stm32f7-series-advanced-armbased-32bit-mcus-stmicroelectronics.pdf)
+
+```sh
+cp "$model/panel-dma-test.resc" "$panel/"
+(cd "$panel" && renode --disable-xwt --plain --console panel-dma-test.resc)
+python3 -m unittest discover -s "$model" -p '*test*.py'
+```
+
+The USB host waits for the guest to connect, reads descriptors from endpoint zero, selects the MIDIStreaming bulk endpoints and sends `F0 00 20 29 00 70 F7`. Inspect `version-capture.json` for direction, endpoint and raw bytes. The probe exits unsuccessfully when the guest stays disconnected. On the panel-only run, both capture arrays were empty after the two-second attachment window. The subsequent DSP startup uses SPI2 at `0x40003800`, with DMA1 streams 3 (receive) and 4 (send). The probe wires full-duplex transfer completion for SPI2 and SPI4. Their simulated idle MISO inputs read low. This lets the guest clock its boot stream out to the DSP interface. It does not emulate DSP execution or generate replies on the DSP’s behalf.
+
+A complete capture must pass `python3 tools/rhythm-renode/version_proof.py version-capture.json` using a matching 19-byte guest response for build 7474. Unit fixtures test parsing. The paired Packs test needs the real guest response. Hardware parity remains an owner bench check.
