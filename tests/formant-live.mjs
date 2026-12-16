@@ -256,6 +256,32 @@ emit(ri,[152,67,100]);
 assert.deepEqual(toFM.slice(routeAt).filter(m=>m[0]===159||m[0]===143),
   [[159,60,112],[143,60,0],[159,64,113],[143,64,0]]);
 assert.equal(toCR.length,feedbackAt,"returned native notes must never echo to the Rhythm");
+const armBeforeOff=arpReturn.enable(8);
+assert.deepEqual(toCR.at(-1),[...nativeArp,0,247]);
+emit(ri,nativeReply(0));assert.equal(await armBeforeOff,true);
+const offAt=toFM.length;
+const outputNotes=()=>toFM.slice(offAt).filter(m=>m[0]===159||m[0]===143);
+emit(ri,[152,62,111]);
+emit(fi,ask(1,4,6,0,0));
+emit(ri,nativeReply(0));await tick();
+assert.deepEqual(toCR.at(-1),[...nativeArp,1,0,3,4,2,1,247]);
+emit(fi,nativeReply(1,0));await tick(); // The wrong MIDI source must not disarm the return.
+assert.deepEqual(outputNotes(),[[159,62,111]]);
+emit(ri,nativeReply(1,0));await tick();
+assert.deepEqual(toFM.at(-1),ask(1,4,6,1,0,3,4,2,1));
+emit(ri,[152,65,111]);
+assert.deepEqual(outputNotes(),[[159,62,111],[143,62,0]],
+  "confirmed Rhythm ARP Off releases the routed note and disarms return");
+const blockedAfterOff=arpReturn.enable(8);
+emit(ri,nativeReply(0,0));assert.equal(await blockedAfterOff,false);
+const freshAfterOff=arpReturn.enable(8);
+emit(ri,nativeReply(0));assert.equal(await freshAfterOff,true);
+emit(ri,[152,67,100]);
+emit(fi,ask(0,4,7)); // Reopening the settings can also observe an Off change made on Rhythm.
+emit(ri,nativeReply(0,0));await tick();
+emit(ri,[152,69,100]);
+assert.deepEqual(outputNotes(),[[159,62,111],[143,62,0],[159,67,100],[143,67,0]],
+  "confirmed Rhythm ARP Off status also retires the return");
 emit(ri,[175,119,15]); // A focused FM-1 slot is not a safe return destination.
 const beforeRefused=toCR.length;
 assert.equal(await arpReturn.enable(8),false);
