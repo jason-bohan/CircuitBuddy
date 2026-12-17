@@ -832,7 +832,9 @@ void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
                         struct press *origin=&GRID->held[p];unsigned start=8*origin->page+p%8;
                         if(!origin->active || origin->age<HOLD_FRAMES || end<=start)continue;
                         midi(0xaau|(origin->velocity<<8)|((start+1)<<16));
-                        midi(0xa9u|(origin->velocity<<8)|(((end-start+1)*6)<<16));origin->edit=3;return;
+                        midi(0xa9u|(origin->velocity<<8)|(((end-start+1)*6)<<16));origin->edit=3;
+                        for(unsigned s=start+1;s<=end && s<16;s++)GRID->drawn[s/8]|=1u<<((index&24)|(s&7));
+                        return;
                     }
                     h->active=1;h->edit=2;h->age=0;
                     h->page=GRID->page;h->velocity=GRID->base+3-index/8;}

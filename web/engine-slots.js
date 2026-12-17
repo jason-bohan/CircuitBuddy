@@ -468,6 +468,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
   const displayedBar=take=>focus?.bar??gridBar(take);
   function showRoll(take){
     const f=take.frame(displayedBar(take)),state={armed:1,input:2,record:3,idle:4}[take.state];
+    console.info("[engine-slots] showRoll",{selected,state:take.state,pairs:f.pairs?.length??0,notes:Object.keys(take.phrase?.notes??{}).length});
     const hit=focus && take.pitches(f.bar*16+focus.step).find(n=>n.pitch===focus.pitch);
     const gate=hit?.gate;
     const stamp=JSON.stringify([f.bar,f.step,f.pairs,f.carry,f.carryTicks,state,take.mode,pinned,base]);
@@ -625,7 +626,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     if(d[0]===240 && d.length===11 && header.every((b,i)=>b===d[i]) && d[4]===95 && d[5]===selected && s?.type===chord){
       const patch=Array.from(d.slice(6,10));if(validChordPatch(patch))editPatch(s,patch);return true;
     }
-    if(d[0]===158||d[0]===142){if(s && s.type!==drum){if(d[0]===158 && d[2])inputTrigger();s.take.key(d[1],d[0]===158?d[2]:0);if(editView)showRoll(s.take);}return true;}
+    if(d[0]===158||d[0]===142){if(s && s.type!==drum){console.info("[engine-slots] fm key",{selected,pitch:d[1],vel:d[0]===158?d[2]:0,state:s.take.state});if(d[0]===158 && d[2])inputTrigger();s.take.key(d[1],d[0]===158?d[2]:0);if(editView)showRoll(s.take);}return true;}
     if(d[0]===175 && d[1]===117 && d[2]===6){undoTake();return true;}   // FM-1: hold REC (docs/FM1_PANEL_CONTROLS.md#undo-the-last-take)
     if(d[0]===175 && d[1]===117 && d[2]>=1 && d[2]<=15 && d[2]%10>=1 && d[2]%10<=5){record(d[2]%10);return true;}
     return false;
@@ -799,6 +800,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       if(pitch===undefined)return true;
       if(s.type===drum){const p=(pitch-29)%8;kit.drumNote(p,d[2],s.samples?.[p]);kit.showKit(p,d[2]?1<<p:0,s.samples);}
       else splitNote(selected,s.type,pitch,d[2]);
+      console.info("[engine-slots] cr key",{selected,pitch,vel:d[2],state:s.take.state});
       if(d[2])inputTrigger();
       s.take.key(pitch,d[2]);editView=false;return true;
     }
