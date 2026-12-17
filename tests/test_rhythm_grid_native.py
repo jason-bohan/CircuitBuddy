@@ -70,6 +70,9 @@ class NativeGrid(unittest.TestCase):
     def test_sample_hold_track2_opens_picker_after_hold_frames(self):
         self.exercise("track 2 hold")
 
+    def test_sample_hold_track3_opens_picker_after_hold_frames(self):
+        self.exercise("track 3 hold")
+
     def exercise(self, synth):
         mod = (Path(__file__).resolve().parents[1] / 'rhythm-companion/02cbgrid.mod').read_bytes()
         # The SDK pad map is a literal table in the image (first word 0x18272625).
@@ -592,6 +595,16 @@ class NativeGrid(unittest.TestCase):
                 call(frame,f)
             call(event,2,1,0);call(event,2,8,0)
             self.assertNotIn(0x076caf,notices)
+            return
+        if synth=="track 3 hold":
+            call(init)
+            call(event,2,8,1);call(event,2,8,0);call(frame,1);notices.clear()
+            call(event,2,2,1)
+            for f in range(2,45):
+                call(frame,f)
+            self.assertEqual(notices.count(0x0b6caf),1)
+            call(event,2,2,0);call(frame,45)
+            self.assertIn(0x0a6caf,notices)
             return
         if synth=="drum arm track 2":
             call(init);call(frame,0);host();call(frame,1)

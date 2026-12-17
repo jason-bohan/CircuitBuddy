@@ -492,6 +492,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
   }
   function record(action=1){
     const s=slots[selected];
+    console.info("[engine-slots] record",{action,selected,type:s?.type,state:s?.take?.state,running,hasKey:!!key});
     if(!s){if(action===1 || action===3)report("Choose an engine for slot "+(selected+1)+" before recording.");return;}
     if(action===4 || action===5){s.take.mode=action===5?"replace":"overdub";onMode(s.take.mode);}
     else if(action===2){if(s.take.state!=="input")transport(!running);}
@@ -673,7 +674,12 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       const index=d[2]>>2,action=d[2]&3;
       if(index!==selected || selected<2 || !key)return true;
       if(action===2){if(browsing)assign(browsing);}
-      else if(action<2){
+      else if(action===3){
+        browsing=slots[selected]?.type || (index===2?resample:drum);
+        hosted?.leave();
+        console.info("[engine-slots] open picker cmd 67",{index,browsing});
+        fm.send([...header,67,index,browsing,247]);
+      }else if(action<2){
         const current=browsing || slots[selected]?.type || (index===2?resample:drum);
         const next=assignable.indexOf(current)+(action?1:-1);
         const last=assignable.length-(hosted?.available()?1:2);

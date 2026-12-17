@@ -92,22 +92,30 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
   }
   async function openPicker(){
     const binding=trackTwoProject();
-    if(!binding || !pickerActions || !pickerFocus)return;
-    if(!pickerActions.changeable()){report("Stop the Rhythm before choosing a Track 2 engine.");return;}
+    if(!binding || !pickerActions || !pickerFocus){
+      console.info("[fm1-bridge] openPicker skip",{binding,hasActions:!!pickerActions,pickerFocus});
+      if(!binding && pickerFocus)report("Follow the current Rhythm project before choosing a Track 2 engine.");
+      return;
+    }
+    if(!pickerActions.changeable()){console.info("[fm1-bridge] openPicker not changeable");report("Stop the Rhythm before choosing a Track 2 engine.");return;}
     const offer=(pickerOffer??={binding,portGeneration:rhythmGeneration,issued:new Set()});
-    if(!pickerCurrent(offer) || offer.opening || offer.choosing)return;
+    if(!pickerCurrent(offer) || offer.opening || offer.choosing){
+      console.info("[fm1-bridge] openPicker skip offer",{current:pickerCurrent(offer),opening:!!offer.opening,choosing:!!offer.choosing});
+      return;
+    }
     // Firmware may still show the first offer, or have dismissed it locally.
     // Keep issued IDs for this focus until one is chosen or focus changes.
     if(offer.issued.size>=32){report("Choose on the FM-1, or switch away from Track 2 and back.");return;}
     offer.opening=true;
     try{
       const ready=await trackTwoBass.waitForCapability();
-      if(!pickerCurrent(offer) || !pickerActions.changeable())return;
-      if(!ready){report("Track 2 picker did not get a firmware reply. Press Track 2 to retry.");return;}
+      if(!pickerCurrent(offer) || !pickerActions.changeable()){console.info("[fm1-bridge] openPicker stale after cap",{ready});return;}
+      if(!ready){console.info("[fm1-bridge] openPicker no firmware reply");report("Track 2 picker did not get a firmware reply. Press Track 2 to retry.");return;}
       const token=trackTwoToken();
+      console.info("[fm1-bridge] sending cmd 111 op 5",token);
       output.send(pickPacket(5,token));
       offer.issued.add(token.join(","));
-    }catch{if(pickerCurrent(offer))report("Could not open the Track 2 picker.");}
+    }catch(e){console.info("[fm1-bridge] openPicker error",e);if(pickerCurrent(offer))report("Could not open the Track 2 picker.");}
     finally{offer.opening=false;}
   }
   function receivePicker(data){
