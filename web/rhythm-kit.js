@@ -14,8 +14,48 @@ export function* packPcm16Chunks(samples,chunkSize=160){
 }
 
 const KIT_POOL_FRAMES=16384;
+const FM_KIT_RATE=44100, RHYTHM_KIT_RATE=48000;
+// Exact 48 kHz → 44.1 kHz ratio. Match the per-slot rounding in inspect_legacy_kit.py.
+const KIT_RATE_UP=147,KIT_RATE_DOWN=160,KIT_FILTER_RADIUS=48;
+let kitRateKernels;
+function kitRateKernel(){
+  if(kitRateKernels)return kitRateKernels;
+  // Blackman-windowed sinc, with transition room below the new Nyquist.
+  const cutoff=.9,r=KIT_FILTER_RADIUS;
+  kitRateKernels=Array.from({length:KIT_RATE_UP},(_,phase)=>
+    Float64Array.from({length:r*2},(_,i)=>{
+      const x=i+1-r-phase/KIT_RATE_UP;
+      if(Math.abs(x)>=r)return 0;
+      const w=.42+.5*Math.cos(Math.PI*x/r)+.08*Math.cos(2*Math.PI*x/r);
+      return w*(x===0?cutoff:Math.sin(Math.PI*cutoff*x)/(Math.PI*x));
+    }));
+  return kitRateKernels;
+}
+function kitPcmAtDeviceRate(wav,{rate,count,pcmOffset},frames){
+  const view=new DataView(wav.buffer,wav.byteOffset,wav.byteLength);
+  const samples=new Int16Array(frames);
+  const at=i=>view.getInt16(pcmOffset+2*i,true);
+  if(rate===FM_KIT_RATE){
+    for(let i=0;i<frames;i++)samples[i]=at(i);
+    return samples;
+  }
+  const kernels=kitRateKernel(),r=KIT_FILTER_RADIUS;
+  for(let i=0;i<frames;i++){
+    const time=i*KIT_RATE_DOWN,center=Math.floor(time/KIT_RATE_UP);
+    const k=kernels[time%KIT_RATE_UP],first=center+1-r;
+    let sum=0,weight=0;
+    // Normalize only the taps inside the WAV at the two edges; no tail padding.
+    for(let j=Math.max(0,-first),end=Math.min(k.length,count-first);j<end;j++){
+      sum+=k[j]*at(first+j);
+      weight+=k[j];
+    }
+    samples[i]=Math.max(-32768,Math.min(32767,Math.round(sum/weight)));
+  }
+  return samples;
+}
 
-// The Rhythm owns the voices. Only a file label, two controls and 100 peak pairs reach the FM-1.
+// Following a native Rhythm project keeps its playback unchanged. The separate
+// FM-1 kit bank gets device-rate copies for routed kit hits.
 export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onConfirmedReload=null){
   let pack,rows=[],tracks=[],epoch=0,selected=-1,running=false,queued=Promise.resolve(),audition;
   const peaks=new Map(),miniatures=new Map();
@@ -109,14 +149,13 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
         }catch{continue;}
         if(interactiveCount>0)await waitForInteractive();
         if(current!==fmEpoch || !fmReady() || pack!==targetPack)return;
-        const {count,pcmOffset}=parsed;
-        // Never mark a truncated sample as available for a configured kit.
-        if(count>KIT_POOL_FRAMES-fmKitPoolUsed)continue;
-        const frames=count;
+        const {rate,count}=parsed;
+        if(rate!==FM_KIT_RATE && rate!==RHYTHM_KIT_RATE)continue;
+        const frames=rate===FM_KIT_RATE?count:Math.max(1,Math.round(count*KIT_RATE_UP/KIT_RATE_DOWN));
+        // Test the converted length before allocating; never shorten a required sound.
+        if(frames>KIT_POOL_FRAMES-fmKitPoolUsed)continue;
+        const samples=kitPcmAtDeviceRate(wav,parsed,frames);
         fm.send([240,125,67,66,56,targetPack,slot,frames&127,(frames>>7)&127,(frames>>14)&127,247]);
-        const view=new DataView(wav.buffer,wav.byteOffset,wav.byteLength);
-        const samples=new Int16Array(frames);
-        for(let i=0;i<frames;i++)samples[i]=view.getInt16(pcmOffset+2*i,true);
         for(const chunk of packPcm16Chunks(samples)){
           if(current!==fmEpoch || !fmReady() || pack!==targetPack)return;
           fm.send([240,125,67,66,58,targetPack,slot,...chunk,247]);

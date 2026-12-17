@@ -14,12 +14,12 @@ PROJECT_SIZE = 0x29484
 SAMPLE_SLOTS = 0x28CEC
 PATTERN_START, TRACK_STRIDE, PATTERN_STRIDE = 0x2E4, 0x5140, 0xA28
 POOL_FRAMES = 16384  # firmware/fm1-kit.h
-RATE = 48000
+SOURCE_RATE, DEVICE_RATE = 48000, 44100
 SAMPLE_NAME = re.compile(r"([0-9]{2,3})_.+\.wav", re.IGNORECASE)
 
 
-def pcm_frames(path):
-    """Validate one complete 48 kHz mono PCM16 file, including recorded zero-size RIFF."""
+def pcm_info(path):
+    """Validate one complete 48 or 44.1 kHz mono PCM16 file, including zero-size RIFF."""
     length = path.stat().st_size
     with path.open("rb") as wav:
         header = wav.read(12)
@@ -45,9 +45,15 @@ def pcm_frames(path):
                     raise ValueError("invalid WAV data chunk")
                 frames = size // 2
             wav.seek(end)
-        if fmt != (1, 1, RATE, RATE * 2, 2, 16) or frames is None:
-            raise ValueError("expected 48 kHz mono PCM16")
-        return frames
+        rate = fmt[2] if fmt else 0
+        if rate not in (SOURCE_RATE, DEVICE_RATE) or fmt != (1, 1, rate, rate * 2, 2, 16) or frames is None:
+            raise ValueError("expected 48 or 44.1 kHz mono PCM16")
+        return rate, frames
+
+
+def device_frames(rate, frames):
+    # Keep per-slot rounding identical to the uploader in web/rhythm-kit.js.
+    return max(1, (frames * DEVICE_RATE + rate // 2) // rate)
 
 
 def track_summary(image, track):
@@ -99,13 +105,14 @@ def inspect(image, pcm_folder, tracks):
         else:
             line["file"] = paths[0].name
             try:
-                line["frames"] = pcm_frames(paths[0])
+                rate, frames = pcm_info(paths[0])
+                line.update(source_rate_hz=rate, source_frames=frames, frames=device_frames(rate, frames))
             except (OSError, ValueError) as e:
                 line["error"] = str(e)
     total = None if any("error" in s for s in samples) else sum(s["frames"] for s in samples)
     return {
         "scope": "Base samples only. Pattern chains and per-step behavior are not converted or validated.",
-        "tracks": summaries, "samples": samples, "rate_hz": RATE, "budget_frames": POOL_FRAMES,
+        "tracks": summaries, "samples": samples, "rate_hz": DEVICE_RATE, "budget_frames": POOL_FRAMES,
         "required_frames": total,
         "over_budget_frames": None if total is None else max(total - POOL_FRAMES, 0),
         "fits_pcm": total is not None and total <= POOL_FRAMES,

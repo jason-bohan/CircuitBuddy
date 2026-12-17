@@ -16,6 +16,8 @@ let archive;
 // Deliberately stay inside the real FM-1 frame budget, with a long enough
 // cymbal to overlap subsequent steps. The FM port receives the actual upload.
 const pack0Samples = names.map((_, i) => demoSample(i, 8000).slice(0, i === 15 ? 3072 : 640));
+// This routing/overlap fixture is already device-rate. The bridge fidelity test
+// exercises conversion of a real 48 kHz source WAV separately.
 function wavOf(pcm) {
   const wav = new Uint8Array(44 + pcm.length * 2);
   const view = new DataView(wav.buffer);
@@ -24,8 +26,8 @@ function wavOf(pcm) {
   view.setUint32(16, 16, true);
   view.setUint16(20, 1, true);
   view.setUint16(22, 1, true);
-  view.setUint32(24, 48000, true);
-  view.setUint32(28, 96000, true);
+  view.setUint32(24, 44100, true);
+  view.setUint32(28, 88200, true);
   view.setUint16(32, 2, true);
   view.setUint16(34, 16, true);
   view.setUint32(40, pcm.length * 2, true);
