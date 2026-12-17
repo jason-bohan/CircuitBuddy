@@ -138,6 +138,36 @@ tests read the checked-in asset without rebuilding WebAssembly. Run
 tests, and `python -m unittest discover -s tests -p test_bass_wasm_parity.py`
 on Linux to compare the same input sequence with native-compiled PCM.
 
+
+### Live browser audio adapter (standalone)
+
+`createBassAudio(context, destination)` in `web/bass-audio.js` runs the
+checked-in DSP in its own `AudioWorklet` and Wasm instance. Start or resume the
+caller's context before creating it; route to the caller's existing output
+bus. It does not change the context rate or start a second audio clock.
+The renderer accumulates the exact 44,100 Hz source phase in context frames
+and linearly interpolates with one source sample of history. Scheduled events
+split a render span so native samples are never pre-rendered across them.
+
+- `noteOn(midi, velocity, source, when)` returns an opaque note reference.
+  The source is `"keys"` or `"sequencer"`. `noteOff(ref, when)` releases
+  only that reference. Multiple presses of the same pitch/source retain the
+  gate until the last reference releases; keys and sequencer own different
+  native bits.
+- `setCutoff(value, when)` sets the live 0–127 Cutoff. Times are in the
+  caller's AudioContext seconds. A late control takes effect on the next
+  render opportunity. `dispose()` disconnects only this voice.
+- A fetch, compile or worklet initialization failure rejects the Bass load;
+  it never routes through another engine. Overflow or processor failure stops
+  only this voice instead of silently losing a release.
+
+Run the actual live production worklet at both 44.1 and 48 kHz with
+`CB_BROWSER_BASS_WORKLET_TEST=1 python -m unittest discover -s tests -p test_bass_worklet_browser.py`
+with Playwright Chromium installed. This covers rendered pitch, Cutoff,
+gate release, two simultaneous instances and a failed asset load. It
+does not yet expose Bass in the Track 2 picker, route Buddy key or pattern
+events, persist settings, or change firmware.
+
 ## Bench (owner)
 
 Physical checks only; nothing here installs anything. On the FM-1 with a Bass on a Rhythm track:
