@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { mock } from "node:test";
+import * as kitExports from "../web/rhythm-kit.js";
 import * as rhythmFiles from "../web/rhythm-sample.js";
 import { blankPhrase } from "../web/jacquard-take.js";
 let archiveBytes, fileWrites=0;
@@ -24,7 +25,7 @@ mock.module("../web/jacquard-record.js",{exports:{jacquardPort:()=>({
 })}});
 let rebound;
 let project;
-mock.module("../web/rhythm-kit.js", { exports: { rhythmKit(_access,_out,_report,onBinding) {
+mock.module("../web/rhythm-kit.js", { exports: { ...kitExports, rhythmKit(_access,_out,_report,onBinding) {
     rebound=next=>{project=next;onBinding();};
     return {
         binding:()=>project,

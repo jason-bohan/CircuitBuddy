@@ -32,8 +32,7 @@ function apply(s, cmd, p) {
         s.kit_name.fill(""); s.kit_wave.fill(null);
         s.trim=[0,0]; s.loop=[0,0]; s.active_pair=s.duration_ms=s.phrase_track=s.phrase_bars=s.kit_held=0; s.fine=false;
         s.k1=[0,0,0]; s.k2=[0,0,0]; s.dest={pad:0,name:0,state:0};
-        if(s.synth?.organ) s.synth.organ=null;
-        if(s.synth?.bass) s.synth.bass=null;
+        s.synth = null;
       }
       s.page = p[0]; s.track = p[1]; s.engine = p[2]; s.revision = rev; return true;
     }

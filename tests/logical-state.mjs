@@ -88,4 +88,4 @@ assert.deepEqual(e.synth.bass,{envmod:80,decay:52,accent:96,drive:24,wave:0,slid
 assert.deepEqual(e.synth.fm,{ratio:2,depth:90,feedback:32,decay:48});
 assert.equal(engine([...bass.slice(0,23),16]),1); assert.equal(e.synth.bass.preset,16);  // Custom
 assert.equal(engine([...bass.slice(0,23),17]),1); assert.equal(e.synth.bass,null);       // no preset 17
-assert.equal(receive(e,[240,125,70,83,0x11,15,4,6,10,0,247]),1); assert.equal(e.synth.bass,null);
+assert.equal(receive(e,[240,125,70,83,0x11,15,4,6,10,0,247]),1); assert.equal(e.synth,null);

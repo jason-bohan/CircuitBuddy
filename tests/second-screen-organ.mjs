@@ -8,7 +8,7 @@ const decoded=createState();
 for(const packet of [hello,page,patch])assert.equal(receive(decoded,packet),1);
 assert.deepEqual(decoded.synth.organ,{stops:2,speed:65});
 receive(decoded,msg(17,16,5,7,2,0));
-assert.equal(decoded.synth.organ,null,"new track must not show the old drawbars");
+assert.equal(decoded.synth,null,"the new track waits for its own patch");
 receive(decoded,msg(22,...base));
 assert.equal(decoded.synth.organ,null,"old ENGINE packets have no Organ tail");
 receive(decoded,msg(22,...base,4,65));

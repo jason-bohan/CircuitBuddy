@@ -27,7 +27,7 @@ static bool apply(CBLogicalState *s, uint8_t cmd, const uint8_t *p, size_t n) {
         uint16_t rev = u14(p + 3);
         if (rev != s->revision || s->page != p[0] || s->track != p[1]) {
             /* A new page: what belonged to the old one is gone. */
-            s->has_organ = false; s->has_bass = false;
+            s->has_engine = s->has_organ = s->has_bass = s->has_fm = s->has_chord = false;
             s->peaks_known = 0; s->note_count = 0; s->title[0] = 0; s->cursor = CB_CURSOR_NONE;
             s->view_in = 0; s->view_out = 16383;
             s->trim_in = s->trim_out = s->loop_in = s->loop_out = s->duration_ms = 0;

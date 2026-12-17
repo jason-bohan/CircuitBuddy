@@ -90,6 +90,8 @@ The host tests replay the four recorded scenarios through the same C decoder and
 
 ## Bass and WTS views
 
+With **Follow FM-1** selected, assigning Bass to Track 2 shows its own preset, cutoff and voice mode over USB or Bluetooth. Switching back to WTS shows its saved Scan value. If the link is busy, the display waits for the new instrument’s settings before drawing its controls.
+
 On Bass, the title is the preset's name (**Custom** once a knob moves off it), with Accent and Drive meters beside it. Three panels follow: the four-pole filter's response (24 dB per octave past the cutoff, resonance as its peak) with its envelope peak dimmed and a bar for the reach of Env Mod (sky) and Accent (amber); the filter envelope over 1.5 s for a normal note at the Decay time and an accented one at 200 ms; and two cycles of the saw-to-square morph above the slide's glide. A firmware without the 303 fields (ENGINE shorter than 24 bytes) gets the filter across the whole stage. The highlighted chip shows Mono or four-voice Poly. The sixteen-step lane illustrates the selected arp direction, and the iPhone highlights the transport step during playback. On WTS, the bright trace blends the two neighboring wavetable frames at the current Scan position. The header shows the chorus mode. The browser and iPhone use ENGINE for the settings and TRANSPORT for the step. The iPhone uses the Phrase view for these pages until ENGINE arrives. [Native scene preview](../design/second-screen/synths-native-preview.png)
 
 On FM, the browser draws the modulator feeding the carrier (a loop when feedback is up), two carrier cycles bent by the current ratio, depth and feedback, and the modulator's decay curve in mint. K1 ratio, K2 depth and ENV decay sit along the bottom.

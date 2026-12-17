@@ -40,5 +40,43 @@ int main(void){
     /* Other pages carry no Bass fields. */
     cb_page=CB_SYNTH;send_frame(1,200);
     assert(sinks[1].has_engine && !sinks[1].has_bass);
+    /* The Track 2 assignment overlays either the WTS editor or its roll. The
+       ordinary Bass lane stays selected internally and has a different patch. */
+    wts_focus=0;cb_sample_mode=CB_VOICE_SYNTH;cb_scan=91;
+    struct bass_patch *primary=&bass_lane[BASS_TRACK_TWO_SLOT].patch;
+    bass_apply_preset(primary,3);
+    for(unsigned link=0;link<2;link++){
+        send_frame(link,200);
+        assert(sinks[link].page==CB_SYNTH && sinks[link].track==2 && sinks[link].scan==91);
+    }
+    track_two_bass_armed=1;
+    send_frame(1,4); /* PAGE only. The new lane must not inherit WTS controls. */
+    assert(sinks[1].page==CB_BASS && sinks[1].track==2 && !sinks[1].has_engine);
+    for(unsigned link=0;link<2;link++){
+        send_frame(link,200);assert(sinks[link].track==2);expect(link,primary,3);
+    }
+    primary->cutoff=101;primary->poly=1;
+    cb_page=CB_ROLL;cb_live_state=4;cb_segment_count=1;cb_poly_ready=1;
+    cb_segments[0]=(struct roll_segment){60,0,4,1};phone_revision++;
+    for(unsigned link=0;link<2;link++){
+        unsigned revision=sinks[link].revision;
+        send_frame(link,200);expect(link,primary,16);
+        assert(sinks[link].revision==revision && !sinks[link].note_count);
+    }
+    track_two_bass_armed=0;
+    for(unsigned link=0;link<2;link++){
+        send_frame(link,200);
+        assert(sinks[link].page==CB_ROLL && sinks[link].note_count==1);
+    }
+    cb_page=CB_SYNTH;
+    for(unsigned link=0;link<2;link++){
+        send_frame(link,200);
+        assert(sinks[link].page==CB_SYNTH && sinks[link].track==2 && sinks[link].engine==2);
+        assert(sinks[link].has_engine && !sinks[link].has_bass && sinks[link].scan==91);
+    }
+    cb_page=CB_BASS;
+    for(unsigned link=0;link<2;link++){
+        send_frame(link,200);assert(sinks[link].track==5);expect(link,&bass_lane[2].patch,11);
+    }
     return 0;
 }

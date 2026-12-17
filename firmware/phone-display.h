@@ -272,7 +272,7 @@ static unsigned pl_ms(unsigned mark){
 }
 /* Controls: the small messages a hand or the playhead just changed, each the current
    value. They go ahead of bulk transfers (docs/DISPLAY_FEEDBACK.md). 0: the link is full. */
-static int pl_controls(struct logical_view *pl,unsigned port,unsigned editor,unsigned synth,unsigned engine,unsigned bank){
+static int pl_controls(struct logical_view *pl,unsigned port,unsigned editor,unsigned synth,unsigned engine,unsigned bank,unsigned bass_index){
     unsigned bar=cb_live_bar%64+1u,step=cb_roll_cursor<16?cb_roll_cursor:0,playing=cb_live_state>=3;
     unsigned mode=cb_live_state==3?(cb_live_mode?2u:1u):0;
     unsigned transport=pl_mix(pl_mix(pl_mix(2166136261u,bar),step),playing|mode<<1);
@@ -344,7 +344,7 @@ static int pl_controls(struct logical_view *pl,unsigned port,unsigned editor,uns
        Scan, chorus mode, tone, then Bass cutoff, resonance, Poly, arp (0 when no Bass slot), then Chord. */
     if(synth || cb_page==CB_FX){
         struct bass_patch b={0};
-        if(bass_slot<BASS_SLOTS)b=bass_lane[bass_slot].patch;
+        if(bass_index<BASS_SLOTS)b=bass_lane[bass_index].patch;
         /* Bytes 7-10 (appended; 7-byte readers ignore them): Chord quality, voicing, strum, held root (0: none). */
         struct chord_patch c=chord_lane[chord_slot<CHORD_SLOTS?chord_slot:6].patch;
         unsigned root=0;
@@ -358,7 +358,7 @@ static int pl_controls(struct logical_view *pl,unsigned port,unsigned editor,uns
         if(engine==7){
             // Organ extension: registration and Rotor, only for the Organ lane.
             p[15]=organ_registration[organ_slot];p[16]=organ_speed[organ_slot];n=17;
-        }else if(engine==4 && bass_slot<BASS_SLOTS){
+        }else if(engine==4 && bass_index<BASS_SLOTS){
             /* Bytes 17-23, Bass page only (15-16 stay 0; readers take them as Organ only on the Organ page):
                env mod, decay, accent, drive, wave, slide, preset 0-15 or 16 when edited off a preset. */
             const uint8_t x[7]={b.envmod,b.decay,b.accent,b.drive,b.wave,b.slide,(uint8_t)bass_preset_of(&b)};
@@ -376,7 +376,7 @@ static int pl_controls(struct logical_view *pl,unsigned port,unsigned editor,uns
 
 /* Bulk: load, rack, title and the snapshot transfers (waveform peaks, pad names and
    thumbnails, the bar's notes). Each resumes where the link last filled. 0: the link is full. */
-static int pl_bulk(struct logical_view *pl,unsigned port,unsigned track,unsigned bank){
+static int pl_bulk(struct logical_view *pl,unsigned port,unsigned track,unsigned bank,enum cb_page page){
     /* Once a second: audio load in % of the render budget and xruns since boot, for the bench. */
     if(plat_ms()-pl->status_ms>=1000u){
         unsigned pct=plat_cpu_pct(),xr=plat_xruns();
@@ -389,7 +389,7 @@ static int pl_bulk(struct logical_view *pl,unsigned port,unsigned track,unsigned
         pl->rack=cb_rack_revision;
     }
     /* Title, 40 bytes per fragment. */
-    const char *title=cb_page==CB_DRUM?cb_drum_title:cb_page==CB_KIT?cb_kit_project:cb_title;
+    const char *title=page==CB_DRUM?cb_drum_title:page==CB_KIT?cb_kit_project:cb_title;
     unsigned len=0;while(title[len] && len<80)len++;
     while(pl->title_at<len){
         unsigned chunk=len-pl->title_at>40?40:len-pl->title_at;
@@ -398,18 +398,18 @@ static int pl_bulk(struct logical_view *pl,unsigned port,unsigned track,unsigned
         if(!pl_send(port,PL_TITLE,p,1+chunk))return 0;
         pl->title_at+=chunk;
     }
-    if(cb_page==CB_DRUM && pl->view_revision!=cb_view_revision){
+    if(page==CB_DRUM && pl->view_revision!=cb_view_revision){
         uint8_t p[4];pl_u14(p,cb_view_lo);pl_u14(p+2,cb_view_hi);
         if(!pl_send(port,PL_VIEW,p,sizeof p))return 0;
         pl->view_revision=cb_view_revision;pl->peaks_at=0;
     }
-    while(cb_page==CB_DRUM && pl->peaks_at<100){
+    while(page==CB_DRUM && pl->peaks_at<100){
         uint8_t p[41];p[0]=pl->peaks_at;
         memcpy(p+1,cb_plot_peaks()+2*pl->peaks_at,40);
         if(!pl_send(port,PL_PEAKS,p,41))return 0;
         pl->peaks_at+=20;
     }
-    if(cb_page==CB_KIT){
+    if(page==CB_KIT){
         /* One shared bridge reader. Hits and releases went out with the controls. */
         if(cb_kit_peak_cap && cb_kit_generation && cb_kit_answered!=255 && (int32_t)(plat_ms()-cb_kit_request_at)>=0){
             unsigned pad=cb_kit_next;
@@ -434,7 +434,7 @@ static int pl_bulk(struct logical_view *pl,unsigned port,unsigned track,unsigned
             pl->kit_peaks_sent|=bit;
         }
     }
-    if(cb_page==CB_ROLL){
+    if(page==CB_ROLL){
         /* The current bar, 7 notes per fragment; bit 6 of the bar byte continues it. */
         if(pl->phrase_at==255 && pl->roll!=phone_revision){phone_capture_roll(&pl->phrase);pl->roll=phone_revision;pl->phrase_at=0;}
         unsigned b=pl->phrase.bar?(pl->phrase.bar-1u)%64:0;
@@ -463,21 +463,24 @@ static int pl_bulk(struct logical_view *pl,unsigned port,unsigned track,unsigned
    running playhead cannot starve it: controls wait at most one extra step, and bulk
    makes progress at least every other step. */
 static void phone_logical_step(struct logical_view *pl,unsigned port){
-    unsigned editor=cb_page==CB_DRUM && cb_editor_cap;
+    const unsigned track_two_bass=cb_track_two_bass_panel();
+    const enum cb_page page=track_two_bass?CB_BASS:cb_page;
+    const unsigned bass_index=track_two_bass?BASS_TRACK_TWO_SLOT:bass_slot;
+    unsigned editor=page==CB_DRUM && cb_editor_cap;
     if(!pl->hello){
         uint8_t hello[]={1,editor?1:0};
         if(!pl_send(port,PL_HELLO,hello,2))return;
         unsigned revision=pl->revision;
         memset(pl,0,sizeof *pl);pl->revision=revision;pl->hello=1;pl->key=~0u;
     }
-    unsigned synth=cb_page==CB_SYNTH || cb_page==CB_ROLL || cb_page==CB_BASS || cb_page==CB_CHORD || cb_page==CB_FM || cb_page==CB_ORGAN;
-    unsigned engine=cb_bass_view(cb_page)?4:cb_chord_view(cb_page)?5:cb_fm_view(cb_page)?6:cb_organ_view(cb_page)?7:synth?2:cb_page==CB_RESAMPLE?3:1;
-    unsigned track=cb_page==CB_DRUM?cb_drum_track+1u:synth?(engine==7?(organ_slot<6?organ_slot+3u:0u):engine==4?(bass_slot<6?bass_slot+3u:0u):engine==5?(chord_slot<6?chord_slot+3u:0u):engine==6?(fm_slot<6?fm_slot+3u:0u):wts_focus+2u):
-                   cb_page==CB_KIT?(cb_slot_kind==1?cb_slot_number+1u:1u):0;
-    unsigned key=cb_page|track<<8|editor<<16|engine<<17;
+    unsigned synth=page==CB_SYNTH || page==CB_ROLL || page==CB_BASS || page==CB_CHORD || page==CB_FM || page==CB_ORGAN;
+    unsigned engine=cb_bass_view(page)?4:cb_chord_view(page)?5:cb_fm_view(page)?6:cb_organ_view(page)?7:synth?2:page==CB_RESAMPLE?3:1;
+    unsigned track=track_two_bass?2u:page==CB_DRUM?cb_drum_track+1u:synth?(engine==7?(organ_slot<6?organ_slot+3u:0u):engine==4?(bass_slot<6?bass_slot+3u:0u):engine==5?(chord_slot<6?chord_slot+3u:0u):engine==6?(fm_slot<6?fm_slot+3u:0u):wts_focus+2u):
+                   page==CB_KIT?(cb_slot_kind==1?cb_slot_number+1u:1u):0;
+    unsigned key=page|track<<8|editor<<16|engine<<17;
     unsigned bank=cb_live_bar/64;
-    if(key!=pl->key || bank!=pl->bank || (cb_page==CB_KIT && pl->kit_generation!=cb_kit_generation) || (cb_page==CB_DRUM && pl->drum_revision!=cb_drum_revision)){
-        uint8_t p[5]={(uint8_t)cb_page,(uint8_t)track,(uint8_t)engine};
+    if(key!=pl->key || bank!=pl->bank || (page==CB_KIT && pl->kit_generation!=cb_kit_generation) || (page==CB_DRUM && pl->drum_revision!=cb_drum_revision)){
+        uint8_t p[5]={(uint8_t)page,(uint8_t)track,(uint8_t)engine};
         pl_u14(p+3,(pl->revision+1)&0x3fff);
         if(!pl_send(port,PL_PAGE,p,5))return;
         pl->revision++;pl->key=key;pl->bank=bank;
@@ -487,17 +490,17 @@ static void phone_logical_step(struct logical_view *pl,unsigned port){
         pl->markers=pl->knobs=pl->cursor=pl->transport=pl->kit=pl->roll=pl->dest=pl->engine=~0u;
         pl->kit_shown=pl->kit_tap=0;pl->bulk_turn=0;
     }
-    if(cb_page==CB_KIT)pl->kit_tap|=(uint8_t)(cb_kit_held&~pl->kit_shown);
+    if(page==CB_KIT)pl->kit_tap|=(uint8_t)(cb_kit_held&~pl->kit_shown);
     if(pl->bulk_turn){
         pl->bulk_turn=0;
-        pl_bulk(pl,port,track,bank);
-        pl_controls(pl,port,editor,synth,engine,bank);
+        pl_bulk(pl,port,track,bank,page);
+        pl_controls(pl,port,editor,synth,engine,bank,bass_index);
         return;
     }
     unsigned before=pl_sent;
-    int controls=pl_controls(pl,port,editor,synth,engine,bank);
+    int controls=pl_controls(pl,port,editor,synth,engine,bank,bass_index);
     unsigned sent=pl_sent!=before;
-    if(!(controls && pl_bulk(pl,port,track,bank)) && sent)pl->bulk_turn=1;
+    if(!(controls && pl_bulk(pl,port,track,bank,page)) && sent)pl->bulk_turn=1;
 }
 
 static void phone_step(void){
