@@ -27,6 +27,10 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
   let synthSelected=false;
   let fmEpoch=0,fmUploadQueue=Promise.resolve(),fmKitPack=null,fmKitPoolUsed=0,fmKitReady=false;
   const fmKitSlots=new Set();
+  let interactiveCount=0;
+  const interactiveWaiters=[];
+  const waitForInteractive=()=>interactiveCount===0?Promise.resolve():new Promise(r=>interactiveWaiters.push(r));
+  const endInteractive=()=>{if(interactiveCount>0 && --interactiveCount===0)while(interactiveWaiters.length)interactiveWaiters.shift()();};
   const fmReady=()=>fm && fm.state==="connected" && typeof fm.send==="function";
   const output=()=>[...access.outputs.values()].find(p=>isRhythm(p)&&p.state==="connected");
   const isSettings=d=>d.length>=27 && [240,0,32,41,1,99,9].every((v,i)=>d[i]===v);
@@ -86,6 +90,7 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
         fmKitPack=targetPack;fmKitSlots.clear();fmKitPoolUsed=0;
       }
       for(const slot of slots){
+        if(interactiveCount>0)await waitForInteractive();
         if(current!==fmEpoch || !fmReady() || pack!==targetPack)return;
         if(fmKitSlots.has(slot))continue;
         let wav,parsed;
@@ -94,6 +99,8 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
           if(current!==fmEpoch || !fmReady() || pack!==targetPack || fmKitSlots.has(slot))continue;
           parsed=wavePreview(wav,1);
         }catch{continue;}
+        if(interactiveCount>0)await waitForInteractive();
+        if(current!==fmEpoch || !fmReady() || pack!==targetPack)return;
         const {count,pcmOffset}=parsed;
         const frames=Math.min(count,KIT_POOL_FRAMES-fmKitPoolUsed);
         if(frames<=0)continue;
@@ -146,10 +153,10 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
       if(reset && reloadInFlight===reset && current===epoch && binding===session){
         reloadInFlight=null;onConfirmedReload(session);
       }
+      if(pendingRow!==undefined)show(pendingRow,true);
       void syncFmKit();
       if(current!==epoch)return;
       report("Following "+projectName+". Tap a drum row.");
-      if(pendingRow!==undefined)show(pendingRow,true);
     }finally{if(current===epoch){bindingInProgress=false;reloadInFlight=null;}}
   }
   async function restore(firstRow){
@@ -220,7 +227,7 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
     if((!force||loadingRow) && selected===ch && selectedSlot===slot)return;
     const current=++epoch;selected=ch;selectedSlot=slot;
     if(!row){report("No saved sample in Rhythm slot "+(slot+1)+".");return;}
-    loadingRow=true;
+    loadingRow=true;interactiveCount++;
     queued=queued.catch(()=>{}).then(async()=>{
       if(current!==epoch)return;
       if(!peaks.has(row.id)){
@@ -230,10 +237,11 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
         peaks.set(row.id,Array.from({length:100},(_,i)=>p[Math.floor(i*p.length/100)]).flat().map(v=>Math.round((v+32768)*127/65535)));
       }
       const name=Array.from(row.name.slice(0,95),c=>Math.min(127,c.charCodeAt(0)));
+      console.info("[rhythm-kit] show cmd 52 track",ch+1,"slot",slot,row.name);
       fm.send([240,125,67,66,52,ch,slot,extraKit?0:t.start,extraKit?127:t.length,name.length,...name,...peaks.get(row.id),pack,247]);
       report("Rhythm track "+(ch+1)+" · "+row.name);
     }).catch(e=>{if(current===epoch){selectedSlot=-1;report(e.message);}})
-      .finally(()=>{if(current===epoch)loadingRow=false;});
+      .finally(()=>{endInteractive();if(current===epoch)loadingRow=false;});
   }
   let mapActive=false,heldMask=0;
   function kitMap(ch,refs,layout,preservePreview=false){
