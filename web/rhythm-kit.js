@@ -156,9 +156,12 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
         if(frames>KIT_POOL_FRAMES-fmKitPoolUsed)continue;
         const samples=kitPcmAtDeviceRate(wav,parsed,frames);
         fm.send([240,125,67,66,56,targetPack,slot,frames&127,(frames>>7)&127,(frames>>14)&127,247]);
+        let sentChunks=0;
         for(const chunk of packPcm16Chunks(samples)){
+          if(interactiveCount>0)await waitForInteractive();
           if(current!==fmEpoch || !fmReady() || pack!==targetPack)return;
           fm.send([240,125,67,66,58,targetPack,slot,...chunk,247]);
+          if(++sentChunks%8===0)await new Promise(r=>setTimeout(r,4));
         }
         fmKitSlots.add(slot);
         fmKitPoolUsed+=frames;
@@ -556,5 +559,5 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
       port.send([velocity?144+ch:128+ch,60,velocity]);
       if(flip)port.send([176+ch,8,previous]);},showDrum:ch=>{mapActive=false;if(tracks[ch])show(ch,true);},packs:async()=>{const {id}=await settings();return (await rhythmDirectory(access)).filter(p=>p.id===id);},
     projects:id=>rhythmProjects(access,id),currentProject:id=>binding?.pack===id?binding.project:null,
-    enterKit,leaveKit(){kitEntry=null;},kitDisplayPending:()=>!!kitEntry,syncFmKit,prepareFmKit,follow,restore,forget,assign,receive,edit,replace,preview,stop};
+    enterKit,leaveKit(){kitEntry=null;},kitDisplayPending:()=>!!kitEntry,syncFmKit,prepareFmKit,debugState:()=>({pack,selected,selectedSlot,running,loadingRow,interactiveCount,fmKitPack,fmKitReady,fmKitPoolUsed,fmKitSlots:[...fmKitSlots]}),follow,restore,forget,assign,receive,edit,replace,preview,stop};
 }

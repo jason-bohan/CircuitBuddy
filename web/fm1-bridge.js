@@ -638,7 +638,13 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     onTrackTwoBass(Object.freeze({probe,arm,note,clear,generation}));
   }
   onHostedArpReturn?.(Object.freeze({enable:hostedArp.enable,disable:hostedArp.disable}));
+  globalThis.__cbDump=()=>({
+    fm1:{in:input.state,out:output.state,trackProtocol,mixerOpen,mixerTypes,nativeMask,pendingMixerSlot,ack:!!ack,latest},
+    rhythm:{in:rhythm?.state??null,out:rhythmOutput?.state??null,binding:kit.binding(),kit:kit.debugState?.()},
+    trackTwo:{picker:trackTwoPicker,focus:pickerFocus,offer:pickerOffer?{opening:!!pickerOffer.opening,choosing:!!pickerOffer.choosing,issued:pickerOffer.issued.size}:null},
+  });
   return ()=>{
+    if(globalThis.__cbDump)delete globalThis.__cbDump;
     hostedArp.attach(null,null);packs.attach(null,null);
     retirePicker();
     trackTwoBass?.close();
