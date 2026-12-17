@@ -772,6 +772,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       if(d[1]===103){if(editView)display();viewStamp=polyStamp="";editView=false;focus=null;heldSteps.clear();return true;}
       if(d[1]===104)base=d[2];
       if(d[1]===107)pinned=d[2]?(pinned??displayedBar(lane.take)):null;
+      if(!editView && [synth,bass,chord,fmSynth,organ,formant].includes(lane.type)){fm.send([...header,65,selected,lane.type,247]);viewStamp=polyStamp="";}
       editView=true;if([synth,bass,chord,fmSynth,organ,formant].includes(lane.type))showRoll(lane.take);return true;
     }
     if(d[0]>=166 && d[0]<=172 && lane){
