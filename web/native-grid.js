@@ -2,7 +2,7 @@ import {bindHeldButton} from "./rhythm-gestures.js";
 
 // The stock pack picker belongs to the host. Inside Buddy Grid the same panel
 // layout sends edges to the Thumb image and displays its framebuffer.
-export function nativeGrid({pack, project, openPacks, openEffects, openTrackTwoPicker, closeTrackTwoPicker, transport, unlock, receive, saveProject, reloadProject}) {
+export function nativeGrid({pack, project, openPacks, openEffects, applyStart, openTrackTwoPicker, closeTrackTwoPicker, transport, unlock, receive, saveProject, reloadProject}) {
   const original = document.querySelector(".rhythm-case");
   const panel = original.cloneNode(true);
   const find = id => panel.querySelector("#" + id);
@@ -15,6 +15,11 @@ export function nativeGrid({pack, project, openPacks, openEffects, openTrackTwoP
     buttons.set(find(name), [2, index]);
   }
   const sample = find("sampleKey"), note = find("seqView"), trackTwo = numbers[1];
+  const startDial = find("macros").querySelectorAll(".dial:not(.global-knob)")[1];
+  const startInput = startDial.querySelector("input"), startPointer = startDial.querySelector("i");
+  startDial.querySelector("span").textContent = "2 Start";
+  startInput.setAttribute("aria-label", "Start");
+  startInput.min = 0; startInput.max = 127;
   const play = find("play"), projects = find("projects"), shift = find("shiftKey");
   const sampleRec = find("sampleRecKey");
   const hostSampleRec = original.querySelector("#sampleRecKey");
@@ -34,7 +39,10 @@ export function nativeGrid({pack, project, openPacks, openEffects, openTrackTwoP
   });
   panel.append(recall);
   let shiftHeld = false;
-  function setShift(active) { shiftHeld = active; shift.setAttribute("aria-pressed", String(active)); }
+  function setShift(active) {
+    if (shiftHeld !== active) startEpoch++;
+    shiftHeld = active; shift.setAttribute("aria-pressed", String(active)); paintStart();
+  }
   bindHeldButton(shift, {press:()=>setShift(true), release:()=>setShift(false)});
   projects.title = "Shift + Projects opens Packs";
   projects.onclick = e => {
@@ -51,6 +59,55 @@ export function nativeGrid({pack, project, openPacks, openEffects, openTrackTwoP
   let description = "Drum Kit", failed = false, exited = false;
   let buddyPlaySlot = false;
   let sampleHeld = false, trackTwoHold = null, cancelNumberTwo;
+  let startRoute = null, startEpoch = 0, guestSlot = null, startSample = false;
+  let guestSampleHeld = false, sampleChord = false, startPanelPending = 0, dragStart = null;
+  const heldPads = new Set();
+  function startReady() {
+    return token && !failed && !exited && !panel.hidden && !document.hidden && !shiftHeld &&
+      startSample && !startPanelPending && !heldPads.size && record.getAttribute("aria-pressed")!=="true" &&
+      startRoute?.slot === guestSlot;
+  }
+  function paintStart() {
+    const ready = startReady(), value = ready ? startRoute.value : 0;
+    startInput.disabled = !ready;
+    startInput.value = value;
+    startInput.setAttribute("aria-valuetext", ready ? startRoute.label + " " + value : "Unavailable in this view");
+    startPointer.style.transform = "rotate(" + (-125 + 250*value/127) + "deg)";
+  }
+  function turnStart(delta, epoch) {
+    const slot = startRoute?.slot;
+    const current = () => startEpoch === epoch && startReady() && startRoute.slot === slot;
+    if (!Number.isInteger(delta) || !delta || Math.abs(delta) > 16 || !current()) return;
+    command({kind:"panel", group:5, index:1, value:delta}, state => {
+      // Route only the Start reply from this exact command, after applying guest focus.
+      const replies = state.midi.filter(word => (word & 0xffff) === 0x6faf);
+      const confirmed = (replies[0] >>> 16) - 64;
+      if (current() && replies.length === 1 && confirmed === delta) applyStart(slot, confirmed);
+    }, current);
+  }
+  startInput.oninput = () => {
+    const delta = Number(startInput.value) - (startRoute?.value ?? 0);
+    turnStart(Math.max(-16, Math.min(16, delta)), startEpoch);
+    paintStart();
+  };
+  startPointer.style.touchAction = "none";
+  startPointer.onpointerdown = e => {
+    if (e.button !== 0 || e.shiftKey || dragStart || !startReady()) return;
+    e.preventDefault(); startPointer.setPointerCapture(e.pointerId);
+    dragStart = {id:e.pointerId, y:e.clientY, epoch:startEpoch};
+  };
+  startPointer.onpointermove = e => {
+    if (dragStart?.id !== e.pointerId || dragStart.epoch !== startEpoch) return;
+    const delta = Math.max(-16, Math.min(16, Math.trunc(dragStart.y - e.clientY)));
+    if (delta) { dragStart.y -= delta; turnStart(delta, dragStart.epoch); }
+  };
+  startPointer.onpointerup = startPointer.onpointercancel = startPointer.onlostpointercapture = e => {
+    if (dragStart?.id === e.pointerId) dragStart = null;
+  };
+  function invalidateStart() {
+    startEpoch++;
+    paintStart();
+  }
   function clearTrackTwoHold() {
     if (trackTwoHold) clearTimeout(trackTwoHold.timer);
     trackTwoHold = null;
@@ -65,12 +122,16 @@ export function nativeGrid({pack, project, openPacks, openEffects, openTrackTwoP
     clearTrackTwoHold();
     openTrackTwoPicker();
   }
-  window.addEventListener("blur", cancelTrackTwoHold);
-  document.addEventListener("visibilitychange", () => { if (document.hidden) cancelTrackTwoHold(); });
+  window.addEventListener("blur", () => { cancelTrackTwoHold(); invalidateStart(); });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) cancelTrackTwoHold();
+    invalidateStart();
+  });
   let returnedToHost = false, pickerOpen = false;
   function showPanel() {
     original.hidden = !returnedToHost && !pickerOpen;
     panel.hidden = !original.hidden;
+    paintStart();
   }
   sampleRec.title = "Sample Rec edits a Buddy Play take; Shift + Sample Rec leaves Buddy Grid";
   sampleRec.onclick = e => {
@@ -110,6 +171,7 @@ export function nativeGrid({pack, project, openPacks, openEffects, openTrackTwoP
   }
   function fail(error) {
     failed = true;
+    invalidateStart();
     cancelTrackTwoHold();
     closeTrackTwoPicker();
     fx.disabled = true;
@@ -136,7 +198,12 @@ export function nativeGrid({pack, project, openPacks, openEffects, openTrackTwoP
       button.setAttribute("aria-pressed", String(rgb.some(Boolean)));
     });
     for (const message of state.midi) {
-      if ((message & 0xffff) === 0x77af) buddyPlaySlot = (message >>> 16) === 15;
+      if ((message & 0xffff) === 0x77af) {
+        const slot = message >>> 16;
+        if (guestSlot !== slot) startEpoch++;
+        guestSlot = slot;
+        buddyPlaySlot = slot === 15;
+      }
     }
     record.disabled = !buddyPlaySlot;
     const selected = receive(state);
@@ -144,6 +211,7 @@ export function nativeGrid({pack, project, openPacks, openEffects, openTrackTwoP
     info.textContent = pack + " · " + project + " · " + description;
     if (state.exited) {
       exited = true;
+      invalidateStart();
       cancelTrackTwoHold();
       closeTrackTwoPicker();
       fx.disabled = true;
@@ -157,19 +225,44 @@ export function nativeGrid({pack, project, openPacks, openEffects, openTrackTwoP
         original.querySelector("#sampleKey").focus();
       }
     }
+    paintStart();
   }
-  function command(cmd, onResponse) {
+  function command(cmd, onResponse, stillCurrent) {
     if (!token || failed || exited) return;
     const current = generation, session = token;
+    const panelContext = cmd.kind === "panel" && (cmd.group === 1 ||
+      (cmd.group === 2 && (cmd.index < 10 || [16,25,26].includes(cmd.index))));
+    if (panelContext) {
+      startPanelPending++;
+      if (cmd.group === 1) {
+        if (cmd.value) heldPads.add(cmd.index); else heldPads.delete(cmd.index);
+      }
+      invalidateStart();
+    }
     waiting++;
     chain = chain.then(async () => {
-      if (current !== generation || failed || exited) return;
+      if (current !== generation || failed || exited || (stillCurrent && !stillCurrent())) return;
       const state = await request({...cmd, session});
       if (current === generation) {
+        if (cmd.kind === "panel" && cmd.group === 2) {
+          if (cmd.index === 8 && cmd.value) {
+            guestSampleHeld = true; sampleChord = false; startSample = false;
+          } else if (cmd.index === 8) {
+            startSample = guestSampleHeld && !sampleChord;
+            guestSampleHeld = false;
+          } else if (cmd.index === 9 && cmd.value) {
+            startSample = false;
+          } else if (cmd.index < 8 && cmd.value && guestSampleHeld) {
+            sampleChord = true;
+          }
+        }
         paint(state);
         if (current === generation && !exited) onResponse?.(state);
       }
-    }).catch(error => { if (current === generation) fail(error); }).finally(() => waiting--);
+    }).catch(error => { if (current === generation) fail(error); }).finally(() => {
+      waiting--;
+      if (current === generation && panelContext) { startPanelPending--; paintStart(); }
+    });
   }
   for (const [button, [group,index]] of buttons) {
     button.disabled = true;
@@ -217,6 +310,9 @@ export function nativeGrid({pack, project, openPacks, openEffects, openTrackTwoP
     generation++;
     const session = token;
     token = "";
+    guestSlot = null; startSample = guestSampleHeld = sampleChord = false;
+    startPanelPending = 0; heldPads.clear();
+    invalidateStart();
     cancelTrackTwoHold();
     sampleHeld = false;
     closeTrackTwoPicker();
@@ -228,6 +324,11 @@ export function nativeGrid({pack, project, openPacks, openEffects, openTrackTwoP
     command,
     ownsSelection() { return !exited; },
     cancelTrackTwoHold,
+    startTarget(route) {
+      if (startRoute?.slot !== route?.slot) startEpoch++;
+      startRoute = route;
+      paintStart();
+    },
     selectSlot(slot) {
       if (!token || failed || panel.hidden) return "Buddy Grid is not ready.";
       if (record.getAttribute("aria-pressed")==="true") return "Finish recording before changing Buddy slots.";
@@ -244,6 +345,7 @@ export function nativeGrid({pack, project, openPacks, openEffects, openTrackTwoP
     recording(active) {
       record.setAttribute("aria-pressed", String(active));
       if (active && trackTwoHold) cancelTrackTwoHold();
+      paintStart();
     },
     hostTransport(running) {
       if (!exited) return;

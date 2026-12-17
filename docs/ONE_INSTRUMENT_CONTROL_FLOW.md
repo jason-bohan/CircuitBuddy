@@ -58,6 +58,17 @@ hardware action already passes. For current evidence see the
   include a real held Shift key and the on-screen held Shift gesture in
   testing; don't use a shape change as proof that the module exited.
 
+### Rhythm Start in the playable simulator
+
+In the native Buddy Grid browser rehearsal, press and release **Sample**, then
+tap **2** for WTS or **1** for Kick. Drag the visible **Start** knob up or down
+(or focus it and use the arrow keys). The knob changes **WTS Scan** or
+**Kick Start** only after the guest replies to that turn. Moving between
+views or instruments, holding a pad, or leaving/reloading the module cancels
+a pending turn. This Start mapping is disabled in Note, Mixer, FX, and the
+Track 2 picker. Turning it does not save the project or stop transport.
+Other Rhythm knobs and hardware parity are not verified by this mapping.
+
 ## Release check: run these steps on one build
 
 | Check | Pass condition |
