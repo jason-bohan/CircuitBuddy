@@ -1008,6 +1008,18 @@ function render(){
  }
  modulePanel?.picker(Boolean(packPicker?.active()));
  modulePanel?.recording(padArmed);
+ if(modulePanel){
+   let target=null;
+   if(view==="Steps"&&!mixer.open&&!$("panelSettings").open&&!padArmed&&!shiftHeld()&&!cardBusy&&
+      !cuePads?.active()&&!packPicker?.active()){
+     const engine=keyboardEngine();
+     if(engine==="WTS"&&editPage==="engines"&&choices.engines===0)
+       target={slot:9,label:"WTS Scan",value:scan};
+     if(engine==="Drums"&&editPage==="sample"&&selectedTrack()===0&&tracks[0].sound===0)
+       target={slot:1,label:"Kick Start",value:tracks[0].macro[1]};
+   }
+   modulePanel.startTarget(target);
+ }
  modulePanel?.hostTransport(clock!==null);
  showMenu();sendState();
 }
@@ -1362,6 +1374,7 @@ function openMixer(){
  mixer.show();render();
 }
 $("panelMaster").oninput=e=>{$("master").value=e.target.value;$("master").dispatchEvent(new Event("input"));};
+$("panelSettings").addEventListener("close",()=>render());
 $("settingsScreen").onclick=()=>{$("panelSettings").close();$("openScreen").click();};
 $("settingsMidi").onclick=()=>{$("panelSettings").close();$("connectHardware").focus();};
 
@@ -1689,7 +1702,7 @@ async function save(){if(cardBusy)return;try{
  }catch(e){msg(cardMode?"Could not save "+songName+" · "+e.message:"Browser storage unavailable");}
  finally{if(cardMode)setCardBusy(false);}}
 $("save").onclick=save;
-async function loadProject(initial=false){if(cardBusy)return;modulePanel?.cancelTrackTwoHold();closeTrackTwoPicker();cancelStepModifiers();try{
+async function loadProject(initial=false){if(cardBusy)return;modulePanel?.startTarget(null);modulePanel?.cancelTrackTwoHold();closeTrackTwoPicker();cancelStepModifiers();try{
  let p,card;
  if(cardMode){
    setCardBusy(true);card=await cardRequest("GET");p=card.pattern;
@@ -1840,7 +1853,7 @@ window.addEventListener("message",async e=>{
      return;
    }
    if(m.b==="SEQ"){openSequencer();return;}
-   if(m.b==="GLO"){if(m.held){closeMixer();$("panelSettings").showModal();}else openMixer();return;}
+   if(m.b==="GLO"){if(m.held){closeMixer();modulePanel?.startTarget(null);$("panelSettings").showModal();}else openMixer();return;}
    if(m.b==="FX"&&openFocusedEffects(true))return;
    if(m.b==="FX"&&rig.engine==="Organ"){openPage("engines");openOrganPage("fx");return;}
    if(["SEL","HOME","FX","ARP","ENV"].includes(m.b)){openPage({SEL:"engines",HOME:"engines",FX:"trackfx",ARP:"arp",ENV:"envelope"}[m.b]);return;}
@@ -1940,6 +1953,10 @@ if(cardMode && query.get("module")==="buddy-grid"){
  let lowerOctave=0, moduleSlot=0;
  modulePanel=nativeGrid({pack:packName,project:songName,openPacks:kind=>packPicker.open(kind),
    openEffects:shiftKey=>openTrackFX({shiftKey}),openTrackTwoPicker,closeTrackTwoPicker,
+   applyStart(slot,delta){
+     if(slot===9)updateScan(scan+delta);
+     else if(slot===1)changeDial(1,{kind:"macro",lane:0,min:0,max:127},tracks[0].macro[1]+delta);
+   },
    saveProject:()=>{finishPad();return save();},reloadProject:()=>loadProject(),
    transport:togglePlay,unlock:()=>rig.enable().catch(error=>msg(error.message)),
    receive({midi:messages,notes,edits}){
