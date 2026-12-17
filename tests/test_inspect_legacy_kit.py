@@ -106,6 +106,69 @@ class LegacyKitPreflight(unittest.TestCase):
             }])
             self.assertIn("not converted or validated", report["scope"])
 
+    def test_fitting_wav_does_not_hide_base_controls_or_pattern_metadata(self):
+        image = bytearray(afterglow_pack.session(96, demo=True))
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            sample = folder / "04_Kick.wav"
+            write_sample(sample, 128)
+            fits = kit.inspect(image, folder, (5,))
+            self.assertTrue(fits["fits_pcm"])
+            self.assertFalse(fits["migration"]["has_known_differences"])
+            self.assertIn("pattern chains", fits["migration"]["unverified"])
+
+            base = kit.PATTERN_START + 4 * kit.TRACK_STRIDE
+            params = 0x28D16 + 41 * 4
+            image[params + 10] = 76  # Tune differs even on root steps with no locks.
+            image[params + 12] = 54
+            image[base + 0x102] = 5  # We report the difference, not the byte's meaning.
+            image[0x35] = 58
+            original = bytes(image), sample.read_bytes()
+            report = kit.inspect(image, folder, (5,))
+            self.assertTrue(report["fits_pcm"])
+            self.assertFalse(report["tracks"][0]["patterns"][0]["parameter_lock_data"])
+            self.assertEqual(report["tracks"][0]["patterns"][0]["steps_outside_authored_subset"], 0)
+            self.assertTrue(report["migration"]["has_known_differences"])
+            self.assertEqual(report["migration"]["project_metadata_differences"],
+                             [{"offset": "0x35", "found": 58, "reference": 50}])
+            detail = report["migration"]["tracks"][0]
+            self.assertEqual(detail["control_differences"], [
+                {"control": "Tune", "found": 76, "reference": 64},
+                {"control": "Length", "found": 54, "reference": 127},
+            ])
+            self.assertEqual(detail["patterns"][0]["metadata_differences"],
+                             [{"offset": "0x102", "found": 5, "reference": 3}])
+            self.assertEqual((bytes(image), sample.read_bytes()), original)
+
+    def test_a_shared_wav_does_not_collapse_two_editable_drum_sounds(self):
+        image = bytearray(afterglow_pack.session(96, demo=True))
+        image[0x28CEC + 5] = 4
+        base5 = kit.PATTERN_START + 4 * kit.TRACK_STRIDE
+        base6 = kit.PATTERN_START + 5 * kit.TRACK_STRIDE
+        image[base5:base5+8] = bytes((72, 6, 1, 100, 7, 255, 0, 0))
+        image[base6:base6+8] = bytes((72, 6, 1, 92, 7, 255, 0, 0))
+        image[0x28D16 + 41 * 5 + 11] = 17
+        image[kit.PATTERN_START + 7 * kit.TRACK_STRIDE + 0x102] = 42
+        original = bytes(image)
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            write_sample(folder / "04_Kick.wav", 128, 44100)
+            report = kit.inspect(image, folder, (6, 5))
+            self.assertEqual(report["required_frames"], 128)
+            self.assertEqual(len(report["samples"]), 1)
+            by_track = report["migration"]["tracks"]
+            self.assertEqual([(t["track"], t["sound_id"], t["sample_slot"]) for t in by_track],
+                             [(5, 4, 4), (6, 5, 4)])
+            self.assertEqual(report["migration"]["shared_pcm"], [{"sample_slot": 4, "sound_ids": [4, 5]}])
+            self.assertEqual(by_track[0]["control_differences"], [])
+            self.assertEqual(by_track[1]["control_differences"],
+                             [{"control": "Start", "found": 17, "reference": 0}])
+            self.assertEqual(image, original)
+            image[base5+3] = 0
+            zero = kit.inspect(image, folder, (5,))["migration"]["tracks"][0]
+            self.assertEqual(zero["sound_id"], 4)  # stable across track subset choice
+            self.assertEqual(zero["patterns"][0]["unplayable_velocity_steps"], [1])
+
     def test_track_eight_duplicates_and_bad_project_header_are_refused(self):
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp)
