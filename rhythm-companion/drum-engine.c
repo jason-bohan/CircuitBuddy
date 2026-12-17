@@ -11,6 +11,10 @@ struct voice {
     uint32_t remaining;
     uint8_t velocity, cutoff, drive; /* cutoff 127 bypasses the low-pass */
     int32_t lp;               /* one-pole state, sample << 8 */
+#ifdef KIT_PAGED_PCM
+    const int16_t *const *next_page;
+    const int16_t *page_end;
+#endif
 };
 static struct voice voices[KIT_VOICES];
 static struct voice hits[KIT_QUEUE];
@@ -39,10 +43,40 @@ static int enqueue_hit(const int16_t *pcm, uint32_t frames, unsigned velocity,
     unsigned write = atomic_load_explicit(&write_pos, memory_order_relaxed);
     unsigned read = atomic_load_explicit(&read_pos, memory_order_acquire);
     if (write - read >= KIT_QUEUE) return 0;
-    hits[write % KIT_QUEUE] = (struct voice){pcm + skip, frames - skip, (uint8_t)velocity, (uint8_t)cutoff, (uint8_t)drive, 0};
+    hits[write % KIT_QUEUE] = (struct voice){pcm + skip, frames - skip, (uint8_t)velocity, (uint8_t)cutoff, (uint8_t)drive, 0
+#ifdef KIT_PAGED_PCM
+        , 0, 0
+#endif
+    };
     atomic_store_explicit(&write_pos, write + 1, memory_order_release);
     return 1;
 }
+
+#ifdef KIT_PAGED_PCM
+enum { KIT_PCM_PAGE_FRAMES = 128, KIT_PCM_PAGE_LIMIT = 512 };
+/* The adapter validates the mapped blocks before publishing the slot. Each
+ * pointer names a full PCM page. The table and pages must remain immutable
+ * while queued or sounding. After the consumer clears, they can be reused. */
+int kit_hit_pages(const int16_t *const *pages, unsigned count, uint32_t frames,
+                  unsigned velocity, unsigned start, unsigned cutoff, unsigned drive) {
+    if (!pages || !frames || !velocity || velocity > 127 || start > 127 || cutoff > 127 || drive > 127
+        || count > KIT_PCM_PAGE_LIMIT || (frames - 1) / KIT_PCM_PAGE_FRAMES >= count) return 0;
+    const uint32_t skip = (uint32_t)((uint64_t)frames * start / 128);
+    const unsigned page = skip / KIT_PCM_PAGE_FRAMES;
+    const int16_t *block = pages[page];
+    if (!block) return 0;
+    unsigned write = atomic_load_explicit(&write_pos, memory_order_relaxed);
+    unsigned read = atomic_load_explicit(&read_pos, memory_order_acquire);
+    if (write - read >= KIT_QUEUE) return 0;
+    hits[write % KIT_QUEUE] = (struct voice){
+        .pcm=block + skip % KIT_PCM_PAGE_FRAMES, .remaining=frames - skip,
+        .velocity=(uint8_t)velocity, .cutoff=(uint8_t)cutoff, .drive=(uint8_t)drive,
+        .next_page=pages + page + 1, .page_end=block + KIT_PCM_PAGE_FRAMES};
+    atomic_store_explicit(&write_pos, write + 1, memory_order_release);
+    return 1;
+}
+#endif
+
 int kit_hit_shaped(const int16_t *pcm, uint32_t frames, unsigned velocity,
                    unsigned start, unsigned cutoff) {
     return enqueue_hit(pcm, frames, velocity, start, cutoff, 0);
@@ -91,6 +125,13 @@ void kit_render(int16_t *output, unsigned frames) {
             struct voice *v = &voices[i];
             if (v->remaining) {
                 int32_t x = *v->pcm++;
+#ifdef KIT_PAGED_PCM
+                /* Only cross to a fresh page when another PCM frame exists. */
+                if (v->remaining > 1 && v->next_page && v->pcm == v->page_end) {
+                    v->pcm = *v->next_page++;
+                    v->page_end = v->pcm + KIT_PCM_PAGE_FRAMES;
+                }
+#endif
                 if (v->cutoff < 127) {
                     /* Coefficient (c+1)^2/16384 of full scale: a quadratic sweep, dark at 0. */
                     int32_t alpha = (v->cutoff + 1) * (v->cutoff + 1) * 4;
