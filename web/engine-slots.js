@@ -468,7 +468,6 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
   const displayedBar=take=>focus?.bar??gridBar(take);
   function showRoll(take){
     const f=take.frame(displayedBar(take)),state={armed:1,input:2,record:3,idle:4}[take.state];
-    console.info("[engine-slots] showRoll",{selected,state:take.state,pairs:f.pairs?.length??0,notes:Object.keys(take.phrase?.notes??{}).length});
     const hit=focus && take.pitches(f.bar*16+focus.step).find(n=>n.pitch===focus.pitch);
     const gate=hit?.gate;
     const stamp=JSON.stringify([f.bar,f.step,f.pairs,f.carry,f.carryTicks,state,take.mode,pinned,base]);
