@@ -78,6 +78,10 @@ class NativeGrid(unittest.TestCase):
 
     def exercise(self, synth):
         mod = (Path(__file__).resolve().parents[1] / 'rhythm-companion/02cbgrid.mod').read_bytes()
+        magic, w1, w2, chk = struct.unpack_from('<4I', mod, len(mod) - 16)
+        self.assertEqual(magic, 0x31585243)
+        if w1 & 1:
+            self.assertLessEqual((w2 & 0xFFFF) + (w2 >> 16), 0x3e00)
         # The SDK pad map is a literal table in the image (first word 0x18272625).
         PAD_MAP = mod[mod.index(bytes.fromhex('25262718')):][:96]
         _, _, _, init, frame, event, clock = struct.unpack_from('<7I', mod)

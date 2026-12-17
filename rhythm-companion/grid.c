@@ -644,6 +644,17 @@ static void synth_edit(unsigned step,unsigned action,unsigned value){
     c->pattern=GRID->pattern[JQ];c->velocity=value;GRID->queue[i].action=action;GRID->count++;
 }
 
+static void clear_engine_hold(void){
+    GRID->engine_held=0;GRID->engine_browsed=0;GRID->engine_delta=0;GRID->engine_hold=0;
+}
+static __attribute__((noinline)) int rec_play_event(uint32_t index, uint32_t value, unsigned allow){
+    if(index==16)GRID->rec_down=value!=0;else GRID->play_down=value!=0;
+    int hit=0;
+    if(allow && GRID->rec_down && GRID->play_down && !GRID->chord_used){GRID->chord_used=1;hit=2;}
+    else if(allow && index==16 && !value && !GRID->chord_used)hit=1;
+    if(!GRID->rec_down && !GRID->play_down)GRID->chord_used=0;
+    return hit;
+}
 void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
     (void)leds;
     /* Hold Patterns and tap pad 1 (Verse) or 2 (Fill) to cue that section at the next
@@ -705,7 +716,7 @@ void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
         unsigned slot=GRID->engine_held-1;
         if(kind==2 && index==slot && !value){
             if(slot>=2 && GRID->engine_browsed)midi(0x6cafu|((slot*4+2)<<16));
-            GRID->engine_held=0;GRID->engine_browsed=0;GRID->engine_delta=0;GRID->engine_hold=0;
+            clear_engine_hold();
         }else if(slot>=2 && ((kind==2 && value && (index==BUTTON_UP || index==BUTTON_DOWN)) || (kind==5 && index==1))){
             int direction=index==BUTTON_UP?1:-1;
             if(kind==5){
@@ -750,7 +761,8 @@ void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
         if(!held)midi(0x5dafu|((index+8u*page_key)<<16));
         if(!page_key){
             if(held)return;
-            GRID->acid=0;GRID->engine_slot=index;GRID->engine_held=index>=1 && !GRID->sample_down?index+1:0;GRID->engine_browsed=0;GRID->engine_delta=0;GRID->engine_hold=0;
+            clear_engine_hold();
+            GRID->acid=0;GRID->engine_slot=index;if(index>=1 && !GRID->sample_down)GRID->engine_held=index+1;
             if(index){GRID->drum_arm=0;GRID->drum_wait=0;}
             if(index>=2){
                 GRID->synth_selected=0;publish_roll(0);GRID->edit=GRID->sample_down;GRID->page=0;GRID->drawn[0]=GRID->drawn[1]=0;
@@ -811,10 +823,8 @@ void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
         if(kind==2 && index==13 && value){GRID->follow^=1;roll_send(107,!GRID->follow);}
         if(kind==2 && index<2 && value && (!GRID->edit || GRID->sample_down))return;
         if(kind==2 && (index==16 || index==17)){
-            if(index==16)GRID->rec_down=!!value;else GRID->play_down=!!value;
-            if(GRID->rec_down && GRID->play_down && !GRID->chord_used){GRID->chord_used=1;midi(0x036daf);}
-            else if(index==16 && !value && !GRID->chord_used)midi(0x016daf);
-            if(!GRID->rec_down && !GRID->play_down)GRID->chord_used=0;
+            int hit=rec_play_event(index,value,1);
+            if(hit)midi(hit==2?0x036dafu:0x016dafu);
         }
         if(kind==5 && GRID->edit && index<4){
             unsigned which=index==3?2:index;
@@ -833,7 +843,7 @@ void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
                         if(!origin->active || origin->age<HOLD_FRAMES || end<=start)continue;
                         midi(0xaau|(origin->velocity<<8)|((start+1)<<16));
                         midi(0xa9u|(origin->velocity<<8)|(((end-start+1)*6)<<16));origin->edit=3;
-                        for(unsigned s=start;s<=end && s<16;s++)GRID->drawn[s/8]|=1u<<((index&24)|(s&7));
+                        for(unsigned s=start;s<=end;s++)if(s<16)GRID->drawn[s>>3]|=1u<<((index&24)|(s&7));
                         return;
                     }
                     h->active=1;h->edit=2;h->age=0;
@@ -873,26 +883,20 @@ void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
             GRID->replace=index==7;midi(0x73afu | ((GRID->replace?2u:1u)<<16));return;
         }
         if(index==16 || index==17){
-            if(index==16)GRID->rec_down=value!=0;else GRID->play_down=value!=0;
-            if(GRID->rec_down && GRID->play_down && !GRID->chord_used){
-                GRID->chord_used=1;GRID->drum_arm=1;GRID->drum_wait=1;GRID->touched=0;
-                for(unsigned t=0;t<8;t++)GRID->swept[t]=0;
-            }else if(index==16 && !value && !GRID->chord_used){
-                GRID->drum_arm^=1;GRID->drum_wait=0;GRID->touched=0;
+            int hit=rec_play_event(index,value,1);
+            if(hit){
+                GRID->drum_arm=hit==2?1:(GRID->drum_arm^1);GRID->drum_wait=hit==2;GRID->touched=0;
                 for(unsigned t=0;t<8;t++)GRID->swept[t]=0;
             }
-            if(!GRID->rec_down && !GRID->play_down)GRID->chord_used=0;
             return;
         }
     }
     if(kind==2 && GRID->synth_selected && (index==16 || index==17)){
-        if(index==16)GRID->rec_down=value!=0;else GRID->play_down=value!=0;
-        if(GRID->rec_down && GRID->play_down && !GRID->chord_used && GRID->eligible){
-            GRID->chord_used=1;GRID->edit=1;GRID->capture=1;GRID->record_notice=3;
-        }else if(index==16 && !value && !GRID->chord_used && GRID->eligible){
-            GRID->edit=1;GRID->capture^=1;GRID->record_notice=GRID->capture?1:2;
+        int hit=rec_play_event(index,value,GRID->eligible);
+        if(hit){
+            GRID->edit=1;GRID->capture=hit==2?1:(GRID->capture^1);
+            GRID->record_notice=hit==2?3:(GRID->capture?1:2);
         }
-        if(!GRID->rec_down && !GRID->play_down)GRID->chord_used=0;
         return;
     }
     if(kind==2 && index==BUTTON_SAMPLE)GRID->sample_down=value!=0;
