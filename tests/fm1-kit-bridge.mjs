@@ -1,0 +1,156 @@
+import assert from "node:assert/strict";
+import {mock} from "node:test";
+import * as files from "../web/rhythm-sample.js";
+import {hitPacket} from "../web/drum-kit.js";
+
+const header=[240,125,67,66];
+function makeWav(samples){
+  const buf=new Uint8Array(44+samples.length*2);
+  const v=new DataView(buf.buffer);
+  for(const [at,tag] of [[0,"RIFF"],[8,"WAVEfmt "],[36,"data"]])buf.set(Buffer.from(tag),at);
+  v.setUint32(4,buf.length-8,true);
+  v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);
+  v.setUint32(24,48000,true);v.setUint32(28,96000,true);
+  v.setUint16(32,2,true);v.setUint16(34,16,true);
+  v.setUint32(40,samples.length*2,true);
+  for(let i=0;i<samples.length;i++)v.setInt16(44+i*2,samples[i],true);
+  return buf;
+}
+
+// 200 samples (> 160 chunk size) with positive, negative, and boundary int16 values.
+const kickSamples=Int16Array.from({length:200},(_,i)=>i%2?32767-(i*17):-32768+(i*23));
+const snareSamples=Int16Array.from({length:64},(_,i)=>(i-32)*700);
+const pack5KickSamples=Int16Array.from({length:48},(_,i)=>10000-i*400);
+
+const waves=new Map([
+  ["4:0",makeWav(kickSamples)],
+  ["4:1",makeWav(snareSamples)],
+  ["5:0",makeWav(pack5KickSamples)],
+]);
+
+function makeProject(pack,slots){
+  const image=new Uint8Array(0x29484);
+  image.set(Buffer.from("RUSE"));
+  image.set(Buffer.from(`Pack ${pack} Kit\0`),16);
+  for(let i=0;i<8;i++)image[0x28cec+i]=slots[i]??0;
+  return image;
+}
+
+mock.module("../web/rhythm-sample.js",{exports:{
+  ...files,
+  rhythmDirectory:async(_,pack)=>pack===4
+    ? [{id:0,name:"Kick4.wav"},{id:1,name:"Snare4.wav"}]
+    : [{id:0,name:"Kick5.wav"}],
+  fetchRhythmProject:async(_,pack)=>makeProject(pack,pack===4?[0,1,0,0,0,0,0,0]:[0,0,0,0,0,0,0,0]),
+  fetchRhythmSample:async(_,pack,slot)=>waves.get(`${pack}:${slot}`),
+}});
+
+const {connectBridge}=await import("../web/fm1-bridge.js");
+
+const midi=name=>Object.assign(new EventTarget(),{name,state:"connected",open:async()=>{}});
+const crIn=midi("Circuit Rhythm"),fmIn=midi("CircuitBuddy FM-1");
+const emit=(input,msg)=>input.dispatchEvent(new MessageEvent("midimessage",{data:Uint8Array.from(msg)}));
+let activePack=4;
+const settingsPacket=pack=>Uint8Array.from([240,0,32,41,1,99,9,0,1,2,3,4,5,6,7,...Array(10).fill(0),pack,247]);
+const fmPackets=[],crPackets=[],reports=[];
+const crOut=Object.assign(midi(crIn.name),{send(m){
+  crPackets.push(Array.from(m));
+  if(m[6]===73)emit(crIn,settingsPacket(activePack));
+}});
+const fmOut=Object.assign(midi(fmIn.name),{send:m=>fmPackets.push(Array.from(m))});
+const access=Object.assign(new EventTarget(),{inputs:[fmIn,crIn],outputs:[fmOut,crOut]});
+navigator.requestMIDIAccess=async()=>access;
+const saved=new Map();
+globalThis.localStorage={getItem:k=>saved.get(k),setItem:(k,v)=>saved.set(k,v),removeItem:k=>saved.delete(k)};
+
+let kit;
+const close=await connectBridge(s=>reports.push(s),undefined,undefined,k=>kit=k);
+const settle=()=>new Promise(r=>setTimeout(r,0));
+const decodePcm16=bytes=>{
+  const out=[];
+  for(let i=0;i<bytes.length;i+=3){
+    const u=bytes[i]|(bytes[i+1]<<7)|((bytes[i+2]&3)<<14);
+    out.push(u>=32768?u-65536:u);
+  }
+  return out;
+};
+
+try{
+  await settle();
+  // Initial connect retires any stale kit on FM-1.
+  assert.ok(fmPackets.some(p=>p[4]===55 && p[5]===127 && p.at(-1)===247),"initial connect sends cmd 55 retire");
+
+  fmPackets.length=0;
+  await kit.follow(4,2);
+  await kit.syncFmKit();
+
+  const kitSysEx=fmPackets.filter(p=>header.every((b,i)=>p[i]===b) && [55,56,58].includes(p[4]));
+  assert.equal(kitSysEx[0][4],55,"cmd 55 precedes cmd 56/58");
+  assert.deepEqual(kitSysEx[0],[...header,55,4,247]);
+
+  const slot0Decl=kitSysEx.find(p=>p[4]===56 && p[5]===4 && p[6]===0);
+  assert.ok(slot0Decl,"cmd 56 declares pack 4 slot 0");
+  assert.equal(slot0Decl.length,11);
+  assert.equal(slot0Decl[7]+128*slot0Decl[8]+16384*slot0Decl[9],200);
+
+  const slot0Chunks=kitSysEx.filter(p=>p[4]===58 && p[5]===4 && p[6]===0);
+  assert.equal(slot0Chunks.length,2,"200 frames split into 160 + 40 sample chunks");
+  assert.equal(slot0Chunks[0].length,8+160*3);
+  assert.equal(slot0Chunks[1].length,8+40*3);
+  const decoded0=slot0Chunks.flatMap(c=>decodePcm16(c.slice(7,-1)));
+  assert.deepEqual(decoded0,Array.from(kickSamples),"cmd 58 PCM matches signed 16-bit source");
+
+  const slot1Decl=kitSysEx.find(p=>p[4]===56 && p[5]===4 && p[6]===1);
+  assert.ok(slot1Decl,"cmd 56 declares pack 4 slot 1");
+  assert.equal(slot1Decl[7]+128*slot1Decl[8]+16384*slot1Decl[9],64);
+  const decoded1=kitSysEx.filter(p=>p[4]===58 && p[5]===4 && p[6]===1).flatMap(c=>decodePcm16(c.slice(7,-1)));
+  assert.deepEqual(decoded1,Array.from(snareSamples));
+
+  // 2) hitPacket (cmd 88) forwarding to fm1Output and polyPort.
+  fmPackets.length=0;crPackets.length=0;
+  const hit12=hitPacket(4,0,110,12,96,45);
+  assert.equal(kit.sendKitHit(hit12),true,"returns true when FM-1 accepts hitPacket");
+  assert.deepEqual(fmPackets.at(-1),hit12,"FM-1 receives full 12-byte hitPacket");
+  assert.equal(crPackets.length,0,"Rhythm receives nothing without polyPort");
+
+  // Enable polyPort v1 and verify both FM-1 (12-byte) and polyPort (11-byte fallback) receive hit.
+  emit(crIn,[...header,89,1,247]);
+  fmPackets.length=0;crPackets.length=0;
+  assert.equal(kit.sendKitHit(hit12),true);
+  assert.deepEqual(fmPackets.at(-1),hit12);
+  assert.deepEqual(crPackets.at(-1),hitPacket(4,0,110,12,96));
+
+  // When FM-1 is disconnected, polyPort still receives hit; without polyPort it returns false.
+  fmOut.state="disconnected";
+  fmPackets.length=0;crPackets.length=0;
+  assert.equal(kit.sendKitHit(hit12),true,"returns true when polyPort accepts hit");
+  assert.equal(fmPackets.length,0);
+  assert.equal(crPackets.length,1);
+  kit.resetKitPort();
+  assert.equal(kit.sendKitHit(hit12),false,"returns false when neither FM-1 nor polyPort is connected");
+  fmOut.state="connected";
+
+  // 3) Pack-switch retirement (cmd 55) before new samples are sent.
+  fmPackets.length=0;
+  activePack=5;
+  emit(crIn,settingsPacket(5)); // Rhythm switched to pack 5 -> packChanged() retires pack 4.
+  await kit.follow(5,2);
+  await kit.syncFmKit();
+
+  const switchSysEx=fmPackets.filter(p=>header.every((b,i)=>p[i]===b) && [55,56,58].includes(p[4]));
+  assert.equal(switchSysEx[0][4],55,"retirement cmd 55 sent before new pack samples");
+  assert.equal(switchSysEx[0][5],127,"packChanged retires prior kit with pack=127");
+  const firstNewSample=switchSysEx.findIndex(p=>p[4]===56 || p[4]===58);
+  assert.ok(firstNewSample>0,"cmd 56/58 only sent after cmd 55");
+  const pack5Activate=switchSysEx.findIndex(p=>p[4]===55 && p[5]===5);
+  assert.ok(pack5Activate>0 && pack5Activate<firstNewSample,"cmd 55 [5] precedes pack 5 samples");
+  const decoded5=switchSysEx.filter(p=>p[4]===58 && p[5]===5 && p[6]===0).flatMap(c=>decodePcm16(c.slice(7,-1)));
+  assert.deepEqual(decoded5,Array.from(pack5KickSamples));
+
+  fmPackets.length=0;
+  close();
+  assert.ok(fmPackets.some(p=>p[4]===55 && p[5]===127 && p.at(-1)===247),"disconnect retires FM-1 kit");
+  console.log("FM-1 kit bridge upload (55/56/58), hitPacket (88) forwarding, and pack-switch retirement passed.");
+}finally{
+  close();
+}

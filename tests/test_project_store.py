@@ -535,6 +535,33 @@ let input=""; process.stdin.on("data",d=>input+=d).on("end",()=>{
             with self.subTest(name), self.assertRaisesRegex(ProjectError, name if name.startswith("Track") else "phrase note"):
                 save(self.folder, self.song(engines), self.rhythm, takes={"kick": wav(100), "snare": wav(100)})
 
+    def test_kit_on_track_three_and_dual_kit_reopen(self):
+        track3_kit = self.kit_track()
+        track3_kit["kit"]["pads"][0] = 12
+        wts_track2 = {"type": project_store.WTS, "patch": [0, 2, 42]}
+        engines = [None, wts_track2, track3_kit, None, None, None, None, None]
+        save(self.folder, self.song(engines), self.rhythm, takes={"kick": wav(100), "snare": wav(200)})
+        reopened = load(self.folder, self.rhythm)[0]["engines"]
+        self.assertIsNone(reopened[0])
+        self.assertEqual(reopened[1], wts_track2)
+        self.assertEqual(reopened[2], track3_kit)
+
+        # Dual-kit: Track 1 and Track 3 both hold independent Drum Kits while WTS stays on Track 2.
+        track1_kit = self.kit_track()
+        track1_kit["kit"]["sounds"] = list(reversed(range(16)))
+        track1_kit["kit"]["pads"][0] = 7
+        dual = [track1_kit, wts_track2, track3_kit, None, None, None, None, None]
+        save(self.folder, self.song(dual), self.rhythm, keep_audio=["kick", "snare"])
+        reopened_dual = load(self.folder, self.rhythm)[0]["engines"]
+        self.assertEqual(reopened_dual[0], track1_kit)
+        self.assertEqual(reopened_dual[1], wts_track2)
+        self.assertEqual(reopened_dual[2], track3_kit)
+
+        # Track 2 still refuses a Drum Kit.
+        bad_track2 = [None, track3_kit, None, None, None, None, None, None]
+        with self.assertRaisesRegex(ProjectError, "Invalid drum kit"):
+            project_store.check_engines(bad_track2, {})
+
 
 if __name__ == "__main__":
     unittest.main()

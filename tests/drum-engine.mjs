@@ -139,7 +139,9 @@ emit(crIn,[252]);await recorder.archive();assert(archive);
 disconnect();drafts.clear();rhythm.core.kit_clear();
 disconnect=await connect();rack=kit.rack;await recorder.restore();
 assert.deepEqual(rack.snapshot(),expected);
-assert.equal(rack.strikeSound(15,127),false); // reconnect must negotiate the endpoint again
+const beforeReconnectHit=drumPackets.length;
+assert.equal(rack.strikeSound(15,127),true); // FM-1 receives kit hit, while Rhythm stays unnegotiated
+assert.equal(drumPackets.length,beforeReconnectHit,"reconnect must negotiate the Rhythm endpoint again");
 assert.deepEqual(rack.snapshot().slice(1),original.slice(1),"kit FX leaves all seven other slots intact");
 emit(crIn,[240,125,67,66,89,2,247]);
 emit(crIn,[250]);emit(crIn,[248]);
@@ -149,6 +151,18 @@ const corrupt=structuredClone(expected);corrupt[0].kit.positions[7]=corrupt[0].k
 assert.throws(()=>rack.restore(corrupt),/kit/i);assert.deepEqual(rack.snapshot(),expected);
 emit(crIn,[240,125,67,66,89,1,247]);assert(rack.finger(7,127));
 assert.deepEqual(drumPackets.at(-1),hitPacket(0,k.sounds[k.pads[7]],127));
+rack.finger(7,0);
+// Rhythm pad focus (AF 116) and held mask (AF 114) sync FM-1 active pad and step lock readout without overwriting active kit refs.
+emit(crIn,[175,119,1]);emit(crIn,[175,116,4]);
+const syncMap=fmPackets.findLast(p=>p[4]===59);
+assert.equal(String.fromCharCode(...syncMap.slice(7,7+syncMap[6])),"Sample "+k.sounds[k.pads[0]]);
+assert.deepEqual(fmPackets.findLast(p=>p[4]===61).slice(4,-1),[61,3,0,0]);
+emit(crIn,[175,114,8]);
+assert.equal(rack.editKitSound("start",12),12);
+const lockBand=fmPackets.findLast(p=>p[4]===108 && p[5]===2);
+assert.equal(lockBand[6],0);assert.equal(lockBand[7],12);
+assert.equal(String.fromCharCode(...lockBand.slice(8,-1)),"LOCK step 1");
+emit(crIn,[175,114,0]);
 disconnect();
 // A legacy archive stays readable, and explicit conversion preserves its old
 // modulo-eight sound addresses and the musician's saved physical layout.

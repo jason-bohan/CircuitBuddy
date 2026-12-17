@@ -64,6 +64,9 @@ class NativeGrid(unittest.TestCase):
     def test_track8_303_keyboard_macros_and_native_follow(self):
         self.exercise("303")
 
+    def test_sample_track2_switches_while_drum_record_armed(self):
+        self.exercise("drum arm track 2")
+
     def exercise(self, synth):
         mod = (Path(__file__).resolve().parents[1] / 'rhythm-companion/02cbgrid.mod').read_bytes()
         # The SDK pad map is a literal table in the image (first word 0x18272625).
@@ -551,6 +554,18 @@ class NativeGrid(unittest.TestCase):
             call(event,2,9,1);call(event,2,9,0)                    # Note view keeps velocity on a held step
             call(event,1,0,448);notices.clear();call(event,5,1,0xfffd)
             self.assertFalse([n for n in notices if n&65535==0x6faf])
+            return
+        if synth=="drum arm track 2":
+            call(init);call(frame,0);host();call(frame,1)
+            call(event,2,8,1);call(event,2,8,0)                    # Sample: Drum Kit
+            call(event,2,16,1);call(event,2,16,0);call(frame,2)    # Record armed (drum_arm == 1)
+            self.assertEqual(cpu.mem_read(0x3d9,1)[0],1)
+            notices.clear()
+            call(event,2,1,1);call(event,2,1,0);call(frame,3)      # Sample -> Track 2
+            self.assertIn(0x015daf,notices)                        # AF 5D 01
+            self.assertIn(0x0977af,notices)                        # AF 77 09
+            self.assertEqual(cpu.mem_read(0x3d9,1)[0],0)           # drum_arm cleared
+            self.assertEqual(cpu.mem_read(0x8000+188,1)[0],30)     # synth_selected == 1 (away from Drum Kit)
             return
         if synth=="kit":
             call(init);call(frame,0);host();call(frame,1)

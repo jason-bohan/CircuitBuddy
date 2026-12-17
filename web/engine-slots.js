@@ -107,7 +107,7 @@ export function validateSlots(saved){
     if(s==null)return;
     if(s.arp!==undefined && (!liveArpKinds.includes(s.type)||!inRange(s.arp,4)))throw Error("Invalid synth arp mode.");
     if(s.kit!==undefined){
-      if(i!==0 || s.type!==drum || s.samples!==undefined)throw Error("Invalid drum kit owner");
+      if((i!==0 && (i<2 || i>=8)) || s.type!==drum || s.samples!==undefined)throw Error("Invalid drum kit owner");
       checkKit(s.kit);
     }
     if(i===1){
@@ -175,15 +175,15 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
   const pianoNotes=new Map();   // Buddy Grid key -> the pitch it started, so note off matches after an octave change
   let localOrgan=false;
   let kitBars=0,wtsBars=1,rackFocus=-1,lastRack="",kitHeld=0;
-  let kitSound=0,kitHold=null;   // kit sound for base edits; {step,sound} while a kit hit is held
+  let kitSounds=Array(8).fill(0),kitHold=null;   // per-track kit sound for base edits; {step,sound,track} while a kit hit is held
   let rhythmHeld=0,rhythmPad=-1;   // Buddy Grid kit pads held (AF 113/114) and the pad whose hit is held
   // A held Rhythm kit pad selects its sound's hit nearest the playhead, earlier first,
   // so Start writes a lock on that step (docs/PARAMETER_LOCKS.md). No hit: the sound itself.
-  function holdPadHit(pad){
-    const take=slots[0].take,sound=slots[0].kit.pads[pad],span=take.phrase.bars*16,now=Math.round(take.position/6);
-    kitSound=sound;rhythmPad=pad;kitHold=null;
+  function holdPadHit(pad,track=0){
+    const take=slots[track].take,sound=slots[track].kit.pads[pad],span=take.phrase.bars*16,now=Math.round(take.position/6);
+    kitSounds[track]=sound;rhythmPad=pad;kitHold=null;
     for(let d=0;d<=span/2;d++)for(const s of [now-d,now+d])
-      if(holdKitHit(((s%span)+span)%span,sound)){report("Step "+(kitHold.step+1)+" · Sound "+(sound+1)+" held");return;}
+      if(holdKitHit(((s%span)+span)%span,sound,track)){report("Step "+(kitHold.step+1)+" · Sound "+(sound+1)+" held");return;}
   }
   function publishRack(){
     const data=[];
@@ -239,7 +239,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     save();
   }
   function make(index,type,phrase,patch,clip,refs,drumKit){
-    const samples=type===drum?(refs?.slice()??(index!==0?kit.sampleRefs?.():undefined)):undefined;
+    const samples=type===drum && !drumKit?(refs?.slice()??(index!==0?kit.sampleRefs?.():undefined)):undefined;
     let reportedState="idle";
     const take=new JacquardTake(()=>{
       if(closed || index<2 || take.state===reportedState)return;
@@ -250,8 +250,8 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       const [command,pitch,velocity]=m;
       if(type===drum && (command===158||command===142)){
         const sound=pitch-recordNote;
-        if(index===0 && slots[0]?.kit){
-          if(command===158)strikeSound(sound,velocity,note);
+        if(slots[index]?.kit){
+          if(command===158)strikeSound(sound,velocity,note,index);
         }else{
           const row=(sound+128)%8;kit.drumNote(row,command===158?velocity:0,samples?.[row]);
         }
@@ -300,11 +300,12 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     }
     return {type,take,clip,samples,kit:drumKit?structuredClone(drumKit):undefined};
   }
-  function kitState(){
+  function kitState(track=0){
+    if(track===1 || !inRange(track,8))throw Error("Invalid drum kit track.");
     project();
     if(!key)throw Error("Follow a project first");
-    if(slots[0]?.kit)return structuredClone(slots[0].kit);
-    const k=newKit(slots[0]?.samples??kit.sampleRefs?.());
+    if(slots[track]?.kit)return structuredClone(slots[track].kit);
+    const k=newKit(slots[track]?.samples??kit.sampleRefs?.());
     const saved=storage.getItem("CircuitBuddy.drumLayout");
     if(saved){
       try{const layout=JSON.parse(saved);return checkKit({...k,shape:layout.shape,positions:layout.pads});}
@@ -312,10 +313,11 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     }
     return k;
   }
-  function setKit(data){
+  function setKit(data,track=0){
+    if(track===1 || !inRange(track,8))throw Error("Invalid drum kit track.");
     checkKit(data);project();
     if(!key)throw Error("Follow a project first");
-    const slot=slots[0]??=make(0,drum);
+    const slot=slots[track]??=make(track,drum);
     if(!slot.kit){
       // Legacy drum phrases interpreted pitches modulo eight. Preserve the
       // sounding rows when a musician explicitly converts a project.
@@ -329,32 +331,34 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       }
       delete slot.samples;
     }
-    kit.clearPrimaryPads?.();slot.kit=structuredClone(data);kitHeld=0;save();
+    kit.clearPrimaryPads?.();slot.kit=structuredClone(data);
+    if(kitHold?.track===track)kitHold=null;
+    kitHeld=0;save();
   }
   // A value locked on the hit wins; otherwise the sound's base value; otherwise the plain sample.
   const shaped=(k,sound,id,hit)=>hit?.[id]??k?.[id]?.[sound]??kitShape[id].plain;
-  function strikeSound(sound,velocity,hit){
-    const k=slots[0]?.kit,sample=k?.sounds[sound];
+  function strikeSound(sound,velocity,hit,track=0){
+    const k=slots[track]?.kit,sample=k?.sounds[sound];
     const packet=hitPacket(kit.binding()?.pack,sample,velocity,shaped(k,sound,"start",hit),shaped(k,sound,"cutoff",hit),shaped(k,sound,"drive",hit));
     return packet?kit.sendKitHit?.(packet)===true:false;
   }
   // One gesture, two scopes (docs/PARAMETER_LOCKS.md): with a kit hit held, a turn
   // writes a lock on that hit only; with nothing held, it edits the selected sound.
-  function holdKitHit(step,sound){
-    const lane=slots[0];
+  function holdKitHit(step,sound,track=0){
+    const lane=slots[track];
     if(!lane?.kit || !inRange(sound,16) || !lane.take.pitches(step).some(n=>n.pitch===recordNote+sound))return false;
-    kitHold={step,sound};kitSound=sound;return true;
+    kitHold={step,sound,track};kitSounds[track]=sound;return true;
   }
   function releaseKitHit(){kitHold=null;}
-  function selectKitSound(sound){if(!inRange(sound,16))return false;kitSound=sound;return true;}
-  function heldKitNote(){
-    return kitHold && slots[0]?.take.pitches(kitHold.step).find(n=>n.pitch===recordNote+kitHold.sound);
+  function selectKitSound(sound,track=0){if(!inRange(sound,16) || track===1 || !inRange(track,8))return false;kitSounds[track]=sound;return true;}
+  function heldKitNote(track=kitHold?.track??0){
+    return kitHold && kitHold.track===track && slots[track]?.take.pitches(kitHold.step).find(n=>n.pitch===recordNote+kitHold.sound);
   }
-  function editKitSound(id,delta){
-    const k=slots[0]?.kit,range=kitShape[id];
+  function editKitSound(id,delta,track=kitHold?.track??0){
+    const k=slots[track]?.kit,range=kitShape[id];
     if(!k || !range || !Number.isInteger(delta))return null;
-    const hit=heldKitNote(),sound=hit?kitHold.sound:kitSound;
-    if(kitHold && !hit)return null; // the held hit was removed: never fall through to the sound
+    const hit=heldKitNote(track),sound=hit?kitHold.sound:kitSounds[track];
+    if(kitHold && kitHold.track===track && !hit)return null; // the held hit was removed: never fall through to the sound
     const value=Math.max(range.min,Math.min(range.max,shaped(k,sound,id,hit)+delta));
     if(hit)hit[id]=value;
     else{k[id]??=Array(16).fill(range.plain);k[id][sound]=value;}
@@ -365,22 +369,22 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     if(id!=="drive")fm.send(bandMessage(2,hit?"LOCK step "+(kitHold.step+1):name.replace(/\.wav$/i,""),id==="start"?0:1,value));
     return value;
   }
-  function clearKitLock(id){
-    const hit=heldKitNote();
+  function clearKitLock(id,track=kitHold?.track??0){
+    const hit=heldKitNote(track);
     if(!hit || !(id in kitShape) || hit[id]===undefined)return false;
     delete hit[id];save();return true;
   }
-  function finger(pad,velocity){
-    const k=slots[0]?.kit;
+  function finger(pad,velocity,track=0){
+    const k=slots[track]?.kit;
     if(!k || !inRange(pad,8))return false;
-    if(velocity){kitSound=k.pads[pad];strikeSound(k.pads[pad],velocity);}
+    if(velocity){kitSounds[track]=k.pads[pad];strikeSound(k.pads[pad],velocity,undefined,track);}
     kitHeld=velocity?kitHeld|(1<<pad):kitHeld&~(1<<pad);
     kit.usePrimaryPads?.(k,save);
     kit.showKit?.(pad,kitHeld,k.pads.map(i=>k.sounds[i]),k);
     return true;
   }
-  function toggleKitStep(step,sound){
-    const lane=slots[0];
+  function toggleKitStep(step,sound,track=0){
+    const lane=slots[track];
     if(!lane?.kit || !inRange(sound,16) || !inRange(step,lane.take.phrase.bars*16))return false;
     const notes=lane.take.pitches(step),pitch=recordNote+sound;
     lane.take.store(step,notes.some(n=>n.pitch===pitch)?notes.filter(n=>n.pitch!==pitch):
@@ -397,7 +401,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     pianoNotes.clear();
   }
   function leave(){
-    hosted?.leave();kitHeld=0;kitHold=null;
+    hosted?.leave();kitHeld=0;kitHold=null;rhythmHeld=0;rhythmPad=-1;
     releaseLive();kit.selectSlotKit?.(null);primary=false;browsing=0;editView=false;viewStamp=polyStamp="";focus=null;pinned=null;base=60;heldSteps.clear();
     if(slots[selected]?.take.state!=="idle" && slots[selected]){slots[selected].take.finish();save();}
     selected=-1;
@@ -426,7 +430,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       fm.send(bandMessage(0,"")); // A previous launch may still have a timed banner.
     }
     dropUndo();leave();for(const s of slots)if(s)s.take.silence();
-    key=next;slots=[];primaryPatch=initialWTS();arpModes.fill(0);kitBars=0;rackFocus=-1;wtsBars=1;
+    key=next;slots=[];primaryPatch=initialWTS();arpModes.fill(0);kitSounds.fill(0);kitBars=0;rackFocus=-1;wtsBars=1;
     if(!key){publishRack();return;}
     const primaryDraft=storage.getItem("CircuitBuddy.Jacquard."+b.pack+"."+b.project);
     if(primaryDraft){const bars=JSON.parse(primaryDraft)?.bars;if(Number.isSafeInteger(bars) && bars>0)wtsBars=bars;}
@@ -446,7 +450,10 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     fm.send([...header,65,selected,slot?.type||0,247]);
     kit.selectSlotKit?.(slot?.samples,save);
     if(slot?.type===formant && !hosted?.focus(selected))report("This pack needs Formant on native Rhythm track 8.");
-    if(slot?.type===drum)kit.showKit(0,0,slot.samples);
+    if(slot?.type===drum){
+      if(slot.kit)kit.showKit(0,0,slot.kit.pads.map(i=>slot.kit.sounds[i]),slot.kit);
+      else kit.showKit(0,0,slot.samples);
+    }
   }
   const heldSteps=new HeldSteps();
   let viewSerial=0,viewStamp="",polyStamp="",focus=null,pinned=null,base=60;
@@ -632,15 +639,15 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     if(localOrgan && (relativeStart || absoluteStart)){
       fm.send([...header,relativeStart?101:100,d[2],247]);return true;
     }
-    if(d[0]===164 && rackFocus===0 && slots[0]?.kit && d[1]<8)return finger(d[1],d[2]);
-    if(d[0]===175 && (d[1]===114 || d[1]===113) && rackFocus===0 && slots[0]?.kit){
+    if(d[0]===164 && slots[rackFocus]?.kit && d[1]<8)return finger(d[1],d[2],rackFocus);
+    if(d[0]===175 && (d[1]===114 || d[1]===113) && slots[rackFocus]?.kit){
       const mask=d[1]===114?(rhythmHeld&128)|d[2]:(rhythmHeld&127)|((d[2]&1)<<7),pressed=mask&~rhythmHeld;
       rhythmHeld=mask;
-      if(pressed)holdPadHit(31-Math.clz32(pressed));
+      if(pressed)holdPadHit(31-Math.clz32(pressed),rackFocus);
       else if(!(mask>>rhythmPad&1)){
         // Releasing the target must not redirect the next turn to its base
         // sound while another pad is still held. Use the same tie order.
-        if(mask)holdPadHit(31-Math.clz32(mask));
+        if(mask)holdPadHit(31-Math.clz32(mask),rackFocus);
         else{releaseKitHit();rhythmPad=-1;}
       }
       return false;   // the drum panel also follows the held pads
@@ -685,7 +692,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       slot.patch[0]=scan;slot.take.control(22,scan);
       fm.send([...header,82,selected,22,scan,247]);save();return true;
     }
-    if(relativeStart && rackFocus===0 && slots[0]?.kit){editKitSound("start",d[2]-64);return true;}
+    if(relativeStart && slots[rackFocus]?.kit){editKitSound("start",d[2]-64,rackFocus);return true;}
     if(relativeStart)return true;
     if(d[0]===207){leave();return false;}
     if(d[0]>=248){
@@ -723,8 +730,9 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       rackFocus=d[2]>=9?d[2]-8:0;publishRack();
       primary=d[2]===9;
       if(d[2]<10)fm.send([...header,65,d[2]===9?1:0,d[2]===9?2:1,247]);
+      if(slots[rackFocus]?.kit)kit.usePrimaryPads?.(slots[rackFocus].kit,save);
       if(dashboard && rackFocus===0 && key){
-        const k=kitState();
+        const k=kitState(0);
         kit.showKit(0,0,k.pads.map(i=>k.sounds[i]),k);
         return true;
       }
@@ -830,7 +838,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     hostedControl(index,cc,value,previous){
       if(index===selected && slots[index]?.type===formant)slots[index].take.control(cc===22?24:cc,value,previous);
     },
-    holdKitHit,releaseKitHit,selectKitSound,editKitSound,clearKitLock,kitFocused:()=>rackFocus===0 && !!slots[0]?.kit,mode(value){if(selected<2)return false;record(value==="replace"?5:4);return true;},restore(saved){
+    holdKitHit,releaseKitHit,selectKitSound,editKitSound,clearKitLock,kitFocused:()=>!!slots[rackFocus]?.kit,mode(value){if(selected<2)return false;record(value==="replace"?5:4);return true;},restore(saved){
     project();if(!key)return;
     validateSlots(saved);
     const b=kit.binding();

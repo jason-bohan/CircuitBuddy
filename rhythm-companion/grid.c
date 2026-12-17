@@ -459,10 +459,13 @@ static unsigned slot_ink(unsigned slot){return (GRID->slot_inks>>(4*slot))&7u;}
 static void send_slot_colour(unsigned slot){
     midi(0x5eafu|((slot*8u+slot_ink(slot))<<16));
 }
-static unsigned busy(void){
-    unsigned b=GRID->capture || GRID->drum_arm;
+static unsigned pads_held(void){
+    unsigned b=GRID->capture;
     for(unsigned p=0;p<32 && !b;p++)b=GRID->held[p].active || GRID->held[p].piano;
     return b;
+}
+static unsigned busy(void){
+    return pads_held() || GRID->drum_arm;
 }
 uint32_t frame(uint8_t *leds, uint32_t frame_no) {
     const struct map *M=map();
@@ -737,11 +740,12 @@ void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
         /* A number key is distinct from a row audition. In Sample the normal
          * engine notice follows; in Note the same button navigates a page. */
         unsigned page_key=GRID->edit && !GRID->sample_down;
-        unsigned held=busy();
+        unsigned held=pads_held();
         if(!held)midi(0x5dafu|((index+8u*page_key)<<16));
         if(!page_key){
             if(held)return;
             GRID->acid=0;GRID->engine_slot=index;GRID->engine_held=index>=2 && !GRID->sample_down?index+1:0;GRID->engine_browsed=0;GRID->engine_delta=0;
+            if(index){GRID->drum_arm=0;GRID->drum_wait=0;}
             if(index>=2){
                 GRID->synth_selected=0;publish_roll(0);GRID->edit=GRID->sample_down;GRID->page=0;GRID->drawn[0]=GRID->drawn[1]=0;
                 GRID->row_notice=8+index;send_row_notice();

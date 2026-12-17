@@ -157,7 +157,7 @@ def check_engines(engines, takes):
                 values = k.get(field)
                 return isinstance(values, list) and len(values) == count and all(
                     (allow_empty and v is None) or _int(v, 0, maximum) for v in values)
-            if (i != 0 or kind != DRUM or "samples" in s or not isinstance(k, dict)
+            if (not (i == 0 or 2 <= i < 8) or kind != DRUM or "samples" in s or not isinstance(k, dict)
                     or not vector("sounds", 16, 127, True) or not vector("pads", 8, 15)
                     or not vector("positions", 8, 31) or len(set(k["positions"])) != 8
                     or not _int(k.get("shape"), 0, 4)

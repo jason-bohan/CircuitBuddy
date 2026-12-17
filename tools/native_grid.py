@@ -5,7 +5,7 @@ import time
 from pathlib import Path
 
 IMAGE = Path(__file__).resolve().parents[1] / "rhythm-companion/02cbgrid.mod"
-IMAGE_SHA256 = "97b5593c81fbda5a38d65e0d1385836d027ed6012d614abe54b349b09cb959cc"
+IMAGE_SHA256 = "089450d2acc2c844a86f34d8fc5d1ce8d579c6f1739af1a82bf34d02fabca94d"
 REGION = 0x400
 LEDS = 0x8000
 

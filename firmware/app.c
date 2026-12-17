@@ -528,6 +528,10 @@ int app_sysex(const uint8_t *p,uint32_t n){
     if(p[3]==86 && n==9 && p[4]==cb_slot_number && p[5]==cb_detail_step && p[6]==cb_detail_pitch && p[7]<=1){
         cb_detail_scan=p[7]?1u+p[8]:0;cb_roll_dirty=1;return 1;
     }
+    if(p[3]==55 && n==5){kit_retire(p[4]);return 1;}
+    if(p[3]==56 && n==9){kit_alloc_slot(p[4],p[5],p[6]+128u*p[7]+16384u*p[8]);return 1;}
+    if(p[3]==58 && n>=9 && (n-6)%3==0){kit_append_pcm(p[4],p[5],p+6,n-6);return 1;}
+    if(p[3]==88 && (n==7 || n==9 || n==10)){kit_sysex_hit(p,n);return 1;}
     if(p[3]==57){cb_live_roll(p,n);return 1;}
     if(p[3]==5){if(n>=7 && p[6]==1){uint8_t cap[]={240,125,67,66,83,1,247};plat_sysex_send(cap,sizeof cap);
         uint8_t arp[]={240,125,67,66,109,127,1,247};plat_sysex_send(arp,sizeof arp);
@@ -2065,7 +2069,7 @@ static void cb_draw(void){
     panel_paints++;
 }
 void app_init(void){for(unsigned f=0;f<FM_SLOTS;f++)fm_lane[f].patch=(struct fm_patch){1,64,0,48};for(unsigned i=0;i<ORGAN_LANES;i++)organ_reset(i);for(unsigned c=0;c<CHORD_SLOTS;c++)chord_lane[c].patch=(struct chord_patch){0,0,0,90};for(unsigned i=0;i<7;i++)track_wts_patch[i]=(struct track_wts_patch){32,1,70};for(unsigned s=0;s<BASS_SLOTS;s++)bass_load(s,(const uint8_t[]){62,38,0,0},4);for(unsigned i=0;i<75;i++)cb_inc[i]=128.0f*440.0f/44100.0f*fm_exp2f(((int)i+29-69)/12.0f);}
-void app_panic(void){track_two_capture_cancel();synth_arp_release(0);synth_arp_release(1);fm_release(3);organ_silence(3);chord_release(3);memset(chord_voices,0,sizeof chord_voices);chord_active_count=0;memset(track_wts,0,sizeof track_wts);for(unsigned i=0;i<7;i++)track_clips[i].playing=0;bass_release(3);cb_held=0;for(unsigned p=0;p<75;p++)cb_seq_velocity[p]=cb_slot_voices[p]=0;cb_count=0;cb_sample_mode=0;cb_record=cb_take_play=0;}
+void app_panic(void){kit_panic();track_two_capture_cancel();synth_arp_release(0);synth_arp_release(1);fm_release(3);organ_silence(3);chord_release(3);memset(chord_voices,0,sizeof chord_voices);chord_active_count=0;memset(track_wts,0,sizeof track_wts);for(unsigned i=0;i<7;i++)track_clips[i].playing=0;bass_release(3);cb_held=0;for(unsigned p=0;p<75;p++)cb_seq_velocity[p]=cb_slot_voices[p]=0;cb_count=0;cb_sample_mode=0;cb_record=cb_take_play=0;}
 void app_say(const char *a,const char *b){(void)b;cb_say(a);}
 void app_ui_init(void){touch_on(1);cb_dirty=1;}
 void app_redraw(void){panel_last_layout=~0u;cb_dirty=1;mixer_dirty=1;}
@@ -2256,6 +2260,11 @@ int app_expect(const char *what,int *got){
     else if(!strcmp(what,"vz_status"))*got=vz_status();
     else if(!strcmp(what,"vz_blits"))*got=vz.blits;
     else if(!strcmp(what,"vz_pixels"))*got=vz.pixels;
+    else if(!strcmp(what,"kit_active"))*got=(int)kit_active();
+    else if(!strcmp(what,"kit_pack"))*got=(int)kit_pack;
+    else if(!strcmp(what,"kit_pool_used"))*got=(int)kit_pool_cursor;
+    else if(!strcmp(what,"vb_cost_now"))*got=(int)vb_cost_now;
+    else if(!strcmp(what,"xruns"))*got=(int)plat_xruns();
     else return 0;
     return 1;
 }

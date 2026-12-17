@@ -18,28 +18,56 @@ export function demoSample(id,rate){
   return pcm;
 }
 export class SimulatedRhythm {
-  constructor(module,samples,pack=0){
+  constructor(module,samples,pack=0,generation=0){
     this.pack=pack;
+    this.generation=generation;
+    this.ready=false;
     this.core=new WebAssembly.Instance(module).exports;
-    const {memory,__heap_base}=this.core;
+    const {__heap_base}=this.core;
     this.out=__heap_base.value;
     this.table=this.out+256;
-    const messageAt=this.table+128*8;
-    let address=messageAt+12;
+    this.messageAt=this.table+128*8;
+    this.sampleBase=this.messageAt+12;
+    this._loadSamples(samples);
+    this.ready=true;
+  }
+  _loadSamples(samples){
+    if(samples.length>128)throw Error("Pack exceeds 128 samples");
+    const {memory}=this.core;
+    let address=this.sampleBase;
     const refs=samples.map(pcm=>{
-      const ref={address,frames:pcm.length};address+=pcm.length*2;return ref;
+      const ref={address,frames:pcm?pcm.length:0};
+      address+=ref.frames*2;
+      return ref;
     });
-    if(refs.length>128)throw Error("Pack exceeds 128 samples");
-    if(address>memory.buffer.byteLength)memory.grow(Math.ceil((address-memory.buffer.byteLength)/65536));
+    if(address>memory.buffer.byteLength){
+      memory.grow(Math.ceil((address-memory.buffer.byteLength)/65536));
+    }
     this.block=new Int16Array(memory.buffer,this.out,128);
-    this.message=new Uint8Array(memory.buffer,messageAt,12); // longest supported hit, including Drive
+    this.message=new Uint8Array(memory.buffer,this.messageAt,12); // longest supported hit, including Drive
     const table=new Uint32Array(memory.buffer,this.table,256);
+    table.fill(0);
     samples.forEach((pcm,i)=>{
-      table[i*2]=refs[i].address;table[i*2+1]=pcm.length;
+      if(!pcm||!pcm.length)return;
+      table[i*2]=refs[i].address;
+      table[i*2+1]=pcm.length;
       new Int16Array(memory.buffer,refs[i].address,pcm.length).set(pcm);
     });
   }
+  clear(){
+    this.core.kit_clear();
+  }
+  switchPack(samples,pack=this.pack,generation=this.generation+1){
+    if(pack<0||pack>=32)throw RangeError("Pack id out of range");
+    this.ready=false;
+    this.core.kit_clear();
+    this._loadSamples(samples);
+    this.pack=pack;
+    this.generation=generation;
+    this.ready=true;
+  }
   receive(m){
+    if(!this.ready)return false;
     if(m.length!==9 && m.length!==11 && m.length!==12)return false;
     this.message.set(m);
     return !!this.core.kit_receive(this.message.byteOffset,m.length,this.pack,this.table);

@@ -135,3 +135,59 @@ class DrumEngine(unittest.TestCase):
             self.assertFalse(lib.kit_receive(msg, 10, 0, bank))
             invalid_drive = (c.c_uint8 * 12)(240, 125, 67, 66, 88, 0, 5, 127, 0, 127, 128, 247)
             self.assertFalse(lib.kit_receive(invalid_drive, len(invalid_drive), 0, bank))
+
+    def test_pack_switch_and_kit_clear_retires_old_samples_without_stale_reads(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "kit.so"
+            subprocess.run(["cc", "-std=c11", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror",
+                            str(ROOT / "rhythm-companion/drum-engine.c"), "-o", str(path)], check=True)
+            lib = c.CDLL(str(path))
+            pcm = c.POINTER(c.c_int16)
+            lib.kit_render.argtypes = [pcm, c.c_uint]
+            lib.kit_receive.argtypes = [c.POINTER(c.c_uint8), c.c_uint, c.c_uint, c.c_void_p]
+
+            class Sample(c.Structure):
+                _fields_ = [("pcm", pcm), ("frames", c.c_uint32)]
+
+            def hit_msg(pack, slot, velocity=127):
+                return (c.c_uint8 * 9)(240, 125, 67, 66, 88, pack, slot, velocity, 247)
+
+            cymbal_a = (c.c_int16 * 64)(*range(1000, 1064))
+            kick_a = (c.c_int16 * 4)(500, -500, 200, -200)
+            bank_a = (Sample * 128)()
+            bank_a[0] = Sample(c.cast(cymbal_a, pcm), 64)
+            bank_a[1] = Sample(c.cast(kick_a, pcm), 4)
+
+            lib.kit_clear()
+            self.assertTrue(lib.kit_receive(hit_msg(0, 0), 9, 0, bank_a))
+            out = (c.c_int16 * 8)()
+            lib.kit_render(out, 4)
+            self.assertEqual(list(out[:4]), [1000, 1001, 1002, 1003])
+            self.assertEqual(lib.kit_active(), 1)
+
+            # Enqueue hits in pack 0 that remain in the ring when retirement occurs.
+            self.assertTrue(lib.kit_receive(hit_msg(0, 1), 9, 0, bank_a))
+            self.assertTrue(lib.kit_receive(hit_msg(0, 0), 9, 0, bank_a))
+
+            # Interface 1 retirement: clear drains queued hits and stops active voices before freeing/poisoning PCM.
+            lib.kit_clear()
+            self.assertEqual(lib.kit_active(), 0)
+            for i in range(len(cymbal_a)):
+                cymbal_a[i] = 30583
+            for i in range(len(kick_a)):
+                kick_a[i] = 30583
+
+            lib.kit_render(out, 8)
+            self.assertEqual(list(out), [0] * 8)
+            self.assertEqual(lib.kit_active(), 0)
+
+            # Publish pack 1: stale pack-0 messages and unassigned slots yield silence; pack-1 plays cleanly.
+            snare_b = (c.c_int16 * 4)(111, 222, 333, 444)
+            bank_b = (Sample * 128)()
+            bank_b[0] = Sample(c.cast(snare_b, pcm), 4)
+            self.assertFalse(lib.kit_receive(hit_msg(0, 0), 9, 1, bank_b))
+            self.assertFalse(lib.kit_receive(hit_msg(1, 1), 9, 1, bank_b))
+            self.assertTrue(lib.kit_receive(hit_msg(1, 0), 9, 1, bank_b))
+            lib.kit_render(out, 8)
+            self.assertEqual(list(out), [111, 222, 333, 444, 0, 0, 0, 0])
+            self.assertEqual(lib.kit_active(), 0)

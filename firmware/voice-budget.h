@@ -26,6 +26,7 @@
 #define VB_ORGAN_LANE 40u     /* one awake Organ lane's drawbar glide and cabinet */
 #define VB_ORGAN 24u          /* one sounding Organ voice */
 #define VB_TAKE 10u           /* one playing Resample take */
+#define VB_KIT 12u            /* one active Drum Kit voice */
 
 /* Per voice: when its gate opened (the block count, 16 bits: a note held past six minutes may be
  * misjudged as newer, nothing worse) and two flags. About 1.7 KB in all. */
@@ -45,7 +46,7 @@ static unsigned vb_track(uint8_t *flags,uint16_t *age,unsigned gate,unsigned ope
 
 /* primary: the voices app_render runs for the standalone WTS this block. */
 static void vb_block(unsigned primary){
-    unsigned cost=VB_BASE+primary*VB_WTS+bass_active_count*VB_BASS+fm_active_count*VB_FM+chord_active_count*VB_CHORD;
+    unsigned cost=VB_BASE+primary*VB_WTS+bass_active_count*VB_BASS+fm_active_count*VB_FM+chord_active_count*VB_CHORD+kit_active()*VB_KIT;
     unsigned fading=0;   /* voices this budget stole that are still in their release */
     vb_tick++;
     for(unsigned s=0;s<TRACK_COUNT;s++)if(track_clips[s].playing)cost+=VB_TAKE;

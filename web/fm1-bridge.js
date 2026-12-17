@@ -5,7 +5,7 @@ import {formantLive} from "./formant-live.js";
 import {engineSlots,fullBassPatch} from "./engine-slots.js";
 import {fetchRhythmSample, rhythmDirectory, wavePreview, saveRhythmTake} from "./rhythm-sample.js";
 import {readTake,readPCM,writeTrackPCM} from "./take-save.js";
-import {rhythmKit} from "./rhythm-kit.js";
+import {rhythmKit,packPcm16Chunks} from "./rhythm-kit.js";
 import {liveJacquard} from "./jacquard-live.js";
 import {blankPhrase} from "./jacquard-take.js";
 import {forwardStart, isRhythm, isScan} from "./scan-midi.js";
@@ -70,14 +70,9 @@ export async function* samplePackets(wav, preview=false, region=null, overviewOn
   if(renderRate!==targetRate)src.playbackRate.value=renderRate/targetRate;
   src.connect(ctx.destination);src.start();
   const pcm=(await ctx.startRendering()).getChannelData(0);
-  for(let i=0;i<pcm.length;i+=160){
-    const chunk=[];
-    for(const s of pcm.subarray(i,i+160)){
-      const n=Math.round(Math.max(-1,Math.min(32767/32768,s))*32768)&65535;
-      chunk.push(n&127,(n>>7)&127,n>>14);
-    }
-    yield [34,chunk];
-  }
+  const samples=new Int16Array(pcm.length);
+  for(let i=0;i<pcm.length;i++)samples[i]=Math.round(Math.max(-1,Math.min(32767/32768,pcm[i]))*32768);
+  for(const chunk of packPcm16Chunks(samples))yield [34,chunk];
 }
 export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKit=()=>{}, onRecorder=()=>{}, {lengthMode,onMode,onTrackTwoBass,onTrackTwoPlayback,onHostedArpReturn,onHostedArpRoute,trackTwoPicker=false}={}) {
   const access=await navigator.requestMIDIAccess({sysex:true});
@@ -476,7 +471,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     }).catch(e=>{if(current())report(e.message);});
   }
   refreshRhythm();
-  output.send([...header,107,4,247]);output.send([...header,107,9,247]);
+  output.send([...header,55,127,247]);output.send([...header,107,4,247]);output.send([...header,107,9,247]);
   access.addEventListener("statechange",refreshRhythm);
   output.send([...header,5,1,1,1,1,1,1,1,247]);
   report(trackTwoPicker?"Track 2 pilot connected. Stop the Rhythm, then press Track 2.":
