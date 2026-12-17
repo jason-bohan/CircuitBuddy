@@ -75,7 +75,8 @@ window.addEventListener("message",e=>{
      k.ind.setAttribute("transform",`rotate(${k.angle} ${k.x} ${k.y})`);
    }
    if(bp?.roll){
-     k.g.setAttribute("aria-label",i?"Move chord":"Select chord");
+     const moveLabel=bp.roll.pitch==null?"Move chord":"Move note";
+     k.g.setAttribute("aria-label",i?moveLabel:"Select chord");
      k.angle=-135+270*Math.max(0,bp.roll.selected??0)/Math.max(1,bp.roll.length-1);
      k.ind.setAttribute("transform",`rotate(${k.angle} ${k.x} ${k.y})`);
    }

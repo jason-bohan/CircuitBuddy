@@ -26,7 +26,7 @@ export function drawBuddyRollScreen(svg,roll){
   }
   svg.querySelector("[data-program]").textContent=roll.program;
   svg.querySelector("[data-selected]").textContent=roll.selected===null?"No chord":roll.pitch===null?"Chord · step "+(roll.selected+1):pitchName(roll.pitch)+" · step "+(roll.selected+1)+" · "+roll.gate+"/16 · vel "+roll.velocity;
-  svg.querySelector("[data-selected]").nextElementSibling.textContent=roll.pitch===null?"K1 Chord   K2 Move   SELECT Note":"SELECT Note   K3 Gate   K4 Velocity";
+  svg.querySelector("[data-selected]").nextElementSibling.textContent=roll.pitch===null?"K1 Chord   K2 Move   SELECT Note":"K2 Move note   K3 Gate   K4 Velocity";
   plot(svg.querySelector("[data-buddy-roll]"),roll,true);
 }
 
@@ -44,7 +44,7 @@ export function buddyPlayRoll(root, changed, warmNote){
     const to=Math.min(take.length-1,Math.max(0,selected+delta));
     if(to===selected)return;
     try{
-      take.notes=moveChord(take.notes,selected,to,take.length);
+      take.notes=moveChord(take.notes,selected,to,take.length,pitch);
       selected=to;message="";changed(true);
     }catch(error){message=error.message;changed(false);}
   }

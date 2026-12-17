@@ -333,6 +333,37 @@ class NativeGridRehearsal(unittest.TestCase):
                             soft=v["pitch"]==64
                             self.assertAlmostEqual(v["peak"],.45*(64 if soft else 127)/127)
                             self.assertAlmostEqual(v["release"]-v["time"],durations[62 if soft else v["pitch"]]*15/song["bpm"],delta=.025)
+                    native.get_by_role("button",name="Sample Sample Mode").click()
+                    native.get_by_role("button",name="Number 8").click()
+                    native.get_by_role("button",name="Note Expand").click()
+                    roll.locator(f"[data-start='{moved}'][data-pitch='64']").first.click()
+                    roll.get_by_role("button",name="Later").click()
+                    fm.get_by_label("Move note").press("ArrowUp")
+                    expect(fm.locator("[data-selected]")).to_contain_text(f"E4 · step {moved+3}")
+                    expect(native).to_have_attribute("data-running","true")
+                    expect(rec).to_have_attribute("aria-pressed","false")
+                    native.get_by_role("button",name="Setup Save").click()
+                    expect(recall).to_be_visible()
+                    shifted,revision,_=sim.project_store.load(folder,sim.IDENTITY)
+                    shifted_notes=[dict(n,step=moved+2) if n["step"]==moved and n["pitch"]==64 else n for n in expected_notes]
+                    self.assertEqual(shifted,dict(transposed,pressureBloom=dict(transposed["pressureBloom"],notes=shifted_notes)))
+                    self.assertEqual(revision,7)
+                    recall.click()
+                    expect(recall).to_be_hidden()
+                    page.evaluate("window.padAudio=[];window.drums.clear()")
+                    native.get_by_role("button",name="Play",exact=True).click()
+                    page.wait_for_function("window.padAudio.length>=12 && window.padAudio.slice(0,12).every(n=>n.release!==undefined) && window.drums.size>=2")
+                    replay=page.evaluate("window.padAudio.slice(0,12)")
+                    tick=15/song["bpm"]
+                    for voices in (replay[3:6],replay[9:12]):
+                        g,b,e=sorted(voices,key=lambda n:n["pitch"])
+                        self.assertEqual([g["pitch"],b["pitch"],e["pitch"]],[55,59,64])
+                        self.assertAlmostEqual(g["time"],b["time"])
+                        self.assertAlmostEqual(e["time"]-g["time"],2*tick,delta=.025)
+                        for voice in voices:
+                            soft=voice["pitch"]==64
+                            self.assertAlmostEqual(voice["peak"],.45*(64 if soft else 127)/127)
+                            self.assertAlmostEqual(voice["release"]-voice["time"],durations[62 if soft else voice["pitch"]]*tick,delta=.025)
                     native.get_by_role("button", name="Stop", exact=True).click()
                     browser.close()
                 finally:

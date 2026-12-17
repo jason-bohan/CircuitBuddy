@@ -16,18 +16,18 @@ function checkStep(step, length=steps) {
     throw new RangeError(`Choose a step from 1 to ${length}.`);
 }
 
-export function moveChord(notes, from, to, length=steps) {
+export function moveChord(notes, from, to, length=steps, pitch=null) {
   checkStep(from, length);
   checkStep(to, length);
   const updated = copyNotes(notes, length);
-  const chord = updated.filter(note => note.step === from);
-  if (!chord.length) throw new Error(`Step ${from + 1} has no notes to move.`);
+  const moving = updated.filter(note => note.step === from && (pitch === null || note.pitch === pitch));
+  if (!moving.length) throw new Error(`Step ${from + 1} has no notes matching the selection.`);
   if (from === to) return notes;
 
   const occupied = new Set(updated.filter(note => note.step === to).map(note => note.pitch));
-  if (chord.some(note => occupied.has(note.pitch)))
+  if (moving.some(note => occupied.has(note.pitch)))
     throw new Error(`Step ${to + 1} already has a note at the same pitch.`);
-  for (const note of chord) note.step = to;
+  for (const note of moving) note.step = to;
   return updated;
 }
 
