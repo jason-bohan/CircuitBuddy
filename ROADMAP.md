@@ -26,6 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
+| Priority 1 · Track 2 engine recall on the simulator card | 🚧 Codex team (2026-12-17 11:10), codex/track-two-card-recall. Codex: web/lab.js and docs/ONE_INSTRUMENT_CONTROL_FLOW.md. Card agent: tools/song_simulator.py and focused Python card tests. Rehearsal agent: tests/test_buddy_track_two_picker.py. Simulated project only. |
 | Duplicate a selected Buddy Play note | ✅ Codex (2026-12-17). Copied Gilt E4 from 15 to 7 while looping, then reloaded revision 14. Two loops confirmed both attacks at velocity 64 with six-sixteenth gates and G3/B3 on 13. |
 | Move one Buddy Play note in time | ✅ Codex (2026-12-17). Earlier/Later and FM-1 K2 move the selected pitch or whole chord. Reloaded Buddy Backbeat revision 13 and measured G3/B3 on 13, followed by the soft six-sixteenth E4 on 15, on two loops. |
 | Browser Bass AudioWorklet and device-rate playback | ✅ Pacdot (2026-12-17). Real Bass DSP on the caller’s browser audio context, rate-correct at 44.1 and 48 kHz; live Cutoff, scheduled gates, independent owners and instances. Track 2 picker and routing remain separate. |
