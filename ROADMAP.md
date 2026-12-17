@@ -26,7 +26,8 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
-| Playground design review and Track 2 Bass display | 🚧 Codex team (2026-12-17 11:48), codex/design-playground-upgrades. ROADMAP.md, Track 2 Bass in web/display.js, tests/test_buddy_track_two_picker.py. Review the instrument and companion screens against the playground and verify the first change in Chromium. |
+| Playground design review and Track 2 Bass display | 🚧 Codex team (2026-12-17 11:48), codex/design-playground-upgrades. ROADMAP.md, Track 2 Bass in web/display.js and web/fm1.js, tests/test_buddy_track_two_picker.py. Review the instrument and companion screens against the playground and verify in Chromium. |
+| Extended phrase roll for long takes | 🚧 Codex / design_pair (2026-12-17), codex/design-playground-upgrades. Eight-bar windows, gate continuations and beat/pitch references in web/second-screen.js and a focused tests/second-screen-phrase-window.mjs regression. |
 | Priority 1 · Track 2 engine recall on the simulator card | ✅ Codex team (2026-12-17). Rhythm Save and a cold open restored playable Bass at Cutoff 101. FM-1 Save recalled WTS on a second cold open. Card tests cover legacy and partial saves, corrupt fields and stale revisions. Bass phrase recording remains open. |
 | Duplicate a selected Buddy Play note | ✅ Codex (2026-12-17). Copied Gilt E4 from 15 to 7 while looping, then reloaded revision 14. Two loops confirmed both attacks at velocity 64 with six-sixteenth gates and G3/B3 on 13. |
 | Move one Buddy Play note in time | ✅ Codex (2026-12-17). Earlier/Later and FM-1 K2 move the selected pitch or whole chord. Reloaded Buddy Backbeat revision 13 and measured G3/B3 on 13, followed by the soft six-sixteenth E4 on 15, on two loops. |
