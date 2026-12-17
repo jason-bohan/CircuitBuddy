@@ -81,3 +81,16 @@ Other Rhythm knobs and hardware parity are not verified by this mapping.
 
 Record the exact build and report browser, firmware emulator, and hardware
 results separately. If a row fails, keep the preview marked unverified.
+
+
+### Browser Track 2 live audition
+
+In Buddy Grid Sample view, hold Rhythm Number 2. Choose Bass in the
+picker (or turn FM-1 SELECT), then press SEL or Apply to load it.
+The FM-1 shows **Track 2 · Bass** when the voice is ready. Play FM-1
+keys and turn K1 for Cutoff. Hold Number 2 again and Apply WTS to return;
+its Scan and settings are unchanged. Back cancels a staged choice.
+
+Bass here is a live, session-only audition using the FM-1 DSP: there is
+no Bass phrase scheduling or Bass assignment in the project file.
+Rhythm drums and other Buddy tracks keep their existing jobs.

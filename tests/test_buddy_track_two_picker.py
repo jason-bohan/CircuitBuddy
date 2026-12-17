@@ -1,4 +1,4 @@
-"""Browser proof of the real Buddy Grid Number 2 hold, without assigning an engine."""
+"""Browser proof of the guest-confirmed Buddy Grid Track 2 picker and live Bass."""
 import importlib.util
 import os
 import sys
@@ -16,7 +16,7 @@ import song_simulator as sim
                      "Install Unicorn and set CB_BROWSER_TRACK_TWO_PICKER_TEST for Chromium")
 class TrackTwoPicker(unittest.TestCase):
     @contextmanager
-    def panel(self):
+    def panel(self, *, saved_once=False):
         from playwright.sync_api import expect, sync_playwright
 
         with tempfile.TemporaryDirectory() as card, sync_playwright() as pw:
@@ -37,7 +37,12 @@ class TrackTwoPicker(unittest.TestCase):
                         expect(rhythm.locator("output").last).to_contain_text("Drum Kit")
                         yield page, rhythm, url
                         saved, revision, _ = sim.project_store.load(folder, sim.IDENTITY)
-                        self.assertEqual((saved, revision), (original, 1))
+                        if saved_once:
+                            self.assertEqual(revision, 2)
+                            for field in ("engine", "scan", "steps", "tracks"):
+                                self.assertEqual(saved.get(field), original.get(field), field)
+                        else:
+                            self.assertEqual((saved, revision), (original, 1))
                 finally:
                     server.shutdown()
                     thread.join()
@@ -64,6 +69,104 @@ class TrackTwoPicker(unittest.TestCase):
                 route.continue_()
         page.route("**/api/simulator/native-grid?*", request)
         return words, held, gates
+
+    def test_live_bass_apply_and_restore(self):
+        from playwright.sync_api import expect
+        with self.panel() as (page, rhythm, _):
+            page.evaluate("""() => {
+                const RealNode=AudioWorkletNode;
+                window.AudioWorkletNode=class extends RealNode {
+                    constructor(ctx,name,opts){super(ctx,name,opts);if(name==='fm1-bass'){
+                        const analyser=ctx.createAnalyser();analyser.fftSize=2048;this.connect(analyser);
+                        window.bassPeak=()=>{const pcm=new Float32Array(2048);analyser.getFloatTimeDomainData(pcm);return Math.max(...pcm.map(Math.abs));};
+                    }}
+                };
+            }""")
+            fm = page.frame_locator("#fm")
+            lcd = fm.get_by_role("img", name="FM-1 instrument display")
+            n2 = rhythm.get_by_role("button", name="Number 2", exact=True)
+            rhythm.get_by_role("button", name="Sample Sample Mode", exact=True).click()
+            self.press_pointer(page, n2)
+            expect(lcd).to_contain_text("PICK ENGINE · TRACK 2")
+            page.mouse.up()
+            page.get_by_role("button", name="Bass · Available", exact=True).click()
+            expect(lcd).to_contain_text("Staged")
+            page.get_by_role("button", name="Apply", exact=True).click()
+            expect(lcd).to_contain_text("SESSION ONLY")
+            expect(lcd).to_contain_text("K1 Cutoff")
+            fm.get_by_role("button", name="HOME", exact=True).focus()
+            page.keyboard.down("a")
+            page.wait_for_function("window.bassPeak && window.bassPeak() > 0.03")
+            page.get_by_role("slider", name="K1 Cutoff").fill("100")
+            expect(lcd).to_contain_text("100")
+            page.keyboard.up("a")
+            fm.get_by_label("velocity", exact=True).press("ArrowUp")
+            expect(lcd).to_contain_text("101")
+            page.wait_for_function("window.bassPeak() < 0.002")
+            n2.scroll_into_view_if_needed()
+            self.press_pointer(page, n2)
+            expect(lcd).to_contain_text("PICK ENGINE · TRACK 2")
+            page.mouse.up()
+            page.get_by_role("button", name="WTS · Available", exact=True).click()
+            page.get_by_role("button", name="Apply", exact=True).click()
+            expect(lcd).to_contain_text("WTS")
+
+    def test_bass_audition_saves_and_cold_opens_wts(self):
+        from playwright.sync_api import expect
+        with self.panel(saved_once=True) as (page, rhythm, _):
+            fm = page.frame_locator("#fm")
+            lcd = fm.get_by_role("img", name="FM-1 instrument display")
+            n2 = rhythm.get_by_role("button", name="Number 2", exact=True)
+            rhythm.get_by_role("button", name="Sample Sample Mode", exact=True).click()
+            self.press_pointer(page, n2)
+            expect(lcd).to_contain_text("PICK ENGINE · TRACK 2")
+            page.mouse.up()
+            page.get_by_role("button", name="Bass · Available", exact=True).click()
+            fm.get_by_role("button", name="SEL", exact=True).press("Enter")
+            expect(lcd).to_contain_text("SESSION ONLY")
+            fm.get_by_role("button", name="SAVE", exact=True).press("Enter")
+            expect(page.locator("#status")).to_contain_text("revision 2")
+            page.reload()
+            expect(rhythm.locator("output").last).to_contain_text("Drum Kit")
+            rhythm.get_by_role("button", name="Sample Sample Mode", exact=True).click()
+            n2.click()
+            expect(lcd).to_contain_text("WTS")
+
+    def test_bass_load_cannot_win_after_focus_moves(self):
+        from playwright.sync_api import expect
+        with self.panel() as (page, rhythm, _):
+            fm = page.frame_locator("#fm")
+            lcd = fm.get_by_role("img", name="FM-1 instrument display")
+            page.evaluate("""() => {
+                const Base=AudioWorkletNode;window.canceledBass=0;
+                window.AudioWorkletNode=class extends Base {
+                    constructor(ctx,name,opts){super(ctx,name,opts);if(name==='fm1-bass'){
+                        const send=this.port.postMessage.bind(this.port);
+                        this.port.postMessage=(m)=>{if(m.op==='dispose')window.canceledBass++;send(m);};
+                    }}
+                };
+            }""")
+            held = []
+            def postpone(route):
+                held.append((route, route.fetch()))
+            page.route("**/bass.wasm", postpone)
+            rhythm.get_by_role("button", name="Sample Sample Mode", exact=True).click()
+            self.press_pointer(page, rhythm.get_by_role("button", name="Number 2", exact=True))
+            expect(lcd).to_contain_text("PICK ENGINE · TRACK 2")
+            page.mouse.up()
+            page.get_by_role("button", name="Bass · Available", exact=True).click()
+            page.get_by_role("button", name="Apply", exact=True).click()
+            expect(lcd).to_contain_text("Loading…")
+            page.wait_for_timeout(200)
+            self.assertEqual(len(held), 1)
+            rhythm.get_by_role("button", name="Number 1", exact=True).click()
+            expect(rhythm.locator("output").last).to_contain_text("Drum Kit")
+            route, response = held.pop()
+            route.fulfill(response=response)
+            page.wait_for_function("window.canceledBass===1")
+            rhythm.get_by_role("button", name="Number 2", exact=True).click()
+            expect(rhythm.locator("output").last).to_contain_text("Slot 2 · WTS")
+            expect(lcd).not_to_contain_text("SESSION ONLY")
 
     def test_sample_tap_long_hold_picker_scope_fx_and_note(self):
         from playwright.sync_api import expect
@@ -97,7 +200,7 @@ class TrackTwoPicker(unittest.TestCase):
             page.mouse.up()
             expect(title).to_have_text("Pick engine · Track 2")
             expect(page.locator("#menuRows").get_by_role("button", name="WTS · Current")).to_be_disabled()
-            expect(page.locator("#menuRows").get_by_role("button", name="Bass · Unavailable")).to_be_disabled()
+            expect(page.locator("#menuRows").get_by_role("button", name="Bass · Available")).to_be_enabled()
             fm.get_by_role("button", name="SEL", exact=True).press("Enter")
             fm.get_by_label("Menu selection", exact=True).press("ArrowUp")
             expect(title).to_have_text("Pick engine · Track 2")
