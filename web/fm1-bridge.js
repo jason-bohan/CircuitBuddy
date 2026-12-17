@@ -462,7 +462,8 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
       start(event);
       // Decode the physical Track 2 gesture after the normal rack/recorder
       // routes have sent the primary focus and begun taking the WTS snapshot.
-      if(trackTwoPicker && track && d[2]===9){pickerFocus=true;void openPicker();}
+      const t2Hold=d.length===3 && d[0]===175 && d[1]===108 && d[2]===7;
+      if(trackTwoPicker && ((track && d[2]===9) || t2Hold)){pickerFocus=true;void openPicker();}
     };
     rhythm?.addEventListener("midimessage",rhythmListener);
     kit.stop();

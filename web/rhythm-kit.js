@@ -88,12 +88,13 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
       for(const slot of slots){
         if(current!==fmEpoch || !fmReady() || pack!==targetPack)return;
         if(fmKitSlots.has(slot))continue;
-        let wav;
+        let wav,parsed;
         try{
           wav=await sourceWave(targetPack,slot);
+          if(current!==fmEpoch || !fmReady() || pack!==targetPack || fmKitSlots.has(slot))continue;
+          parsed=wavePreview(wav,1);
         }catch{continue;}
-        if(current!==fmEpoch || !fmReady() || pack!==targetPack || fmKitSlots.has(slot))continue;
-        const {count,pcmOffset}=wavePreview(wav,1);
+        const {count,pcmOffset}=parsed;
         const frames=Math.min(count,KIT_POOL_FRAMES-fmKitPoolUsed);
         if(frames<=0)continue;
         fm.send([240,125,67,66,56,targetPack,slot,frames&127,(frames>>7)&127,(frames>>14)&127,247]);
@@ -414,6 +415,8 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
         message("WAV saved; pad changed");report("Saved "+row.name+". Pad assignment skipped after a project or device change.");return {...row,assigned:false};
       }
       if(!rows.some(r=>r.id===row.id))rows.push(row);
+      sampleCache.set(`${id}:${row.id}`,Promise.resolve(wav));
+      peaks.delete(row.id);miniatures.delete(row.id);
       endPreview();
       if(owner){
         owner.refs[dest]=row.id;owner.save(dest);message("Saved to pad "+(dest+1));

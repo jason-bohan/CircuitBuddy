@@ -67,6 +67,9 @@ class NativeGrid(unittest.TestCase):
     def test_sample_track2_switches_while_drum_record_armed(self):
         self.exercise("drum arm track 2")
 
+    def test_sample_hold_track2_opens_picker_after_hold_frames(self):
+        self.exercise("track 2 hold")
+
     def exercise(self, synth):
         mod = (Path(__file__).resolve().parents[1] / 'rhythm-companion/02cbgrid.mod').read_bytes()
         # The SDK pad map is a literal table in the image (first word 0x18272625).
@@ -554,6 +557,41 @@ class NativeGrid(unittest.TestCase):
             call(event,2,9,1);call(event,2,9,0)                    # Note view keeps velocity on a held step
             call(event,1,0,448);notices.clear();call(event,5,1,0xfffd)
             self.assertFalse([n for n in notices if n&65535==0x6faf])
+            return
+        if synth=="track 2 hold":
+            call(init)
+            # Tap and release Sample to enter Sample view, then short-tap 2 (< 33 frames): no picker open.
+            call(event,2,8,1);call(event,2,8,0);call(frame,1);notices.clear()
+            call(event,2,1,1)
+            for f in range(2,34):
+                call(frame,f)
+            call(event,2,1,0);call(frame,34)
+            self.assertIn(0x015daf,notices)
+            self.assertIn(0x0977af,notices)
+            self.assertNotIn(0x076caf,notices)
+            # Hold 2 for >= 33 frames in Sample view: emits 0x076caf once; release does not emit commit.
+            notices.clear()
+            call(event,2,1,1)
+            for f in range(35,80):
+                call(frame,f)
+            self.assertEqual(notices.count(0x076caf),1)
+            call(event,2,1,0);call(frame,80)
+            self.assertNotIn(0x066caf,notices)
+            # In Note view, holding 2 pages instead of opening the Track 2 picker.
+            call(event,2,9,1);call(event,2,9,0);call(frame,81);notices.clear()
+            call(event,2,1,1)
+            for f in range(82,120):
+                call(frame,f)
+            call(event,2,1,0)
+            self.assertIn(0x095daf,notices)
+            self.assertNotIn(0x076caf,notices)
+            # Holding Sample + 2 does not open the Track 2 picker.
+            call(event,2,8,1);call(frame,121);notices.clear()
+            call(event,2,1,1)
+            for f in range(122,160):
+                call(frame,f)
+            call(event,2,1,0);call(event,2,8,0)
+            self.assertNotIn(0x076caf,notices)
             return
         if synth=="drum arm track 2":
             call(init);call(frame,0);host();call(frame,1)

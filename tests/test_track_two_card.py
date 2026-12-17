@@ -49,3 +49,23 @@ class TrackTwoCard(unittest.TestCase):
                     call(url, dict(revision=1, pattern=dict(song, trackTwo=track)))
                 self.assertEqual(bad.exception.code, 400)
             self.assertEqual(call(url), dict(pattern=song, revision=1, recovered=False))
+
+    def test_bass_loop_persists_and_survives_partial_save_while_invalid_is_rejected(self):
+        song = dict(backbeat(), trackTwo=dict(engine="Bass", cutoff=88))
+        bass_loop = dict(length=16, notes=[dict(step=0, pitch=48, velocity=110, gate=3),
+                                           dict(step=8, pitch=55, velocity=96, gate=2)], rotor={})
+        invalid_loops = [None, [], {}, dict(length=12, notes=[], rotor={}),
+                         dict(length=16, notes=[dict(step=0, pitch=48, velocity=0, gate=2)], rotor={}),
+                         dict(length=16, notes=[dict(step=0, pitch=48, velocity=100, gate=2)], rotor={"0": 64})]
+        with tempfile.TemporaryDirectory() as card, running(card) as url:
+            call(url, dict(revision=0, pattern=dict(song, bassLoop=bass_loop)))
+            self.assertEqual(call(url), dict(pattern=dict(song, bassLoop=bass_loop), revision=1, recovered=False))
+            # A partial save without bassLoop preserves the saved Bass phrase.
+            call(url, dict(revision=1, pattern=dict(song, bpm=118)))
+            self.assertEqual(call(url), dict(pattern=dict(song, bpm=118, bassLoop=bass_loop),
+                                             revision=2, recovered=False))
+            for bad_loop in invalid_loops:
+                with self.subTest(bad_loop=bad_loop), self.assertRaises(HTTPError) as bad:
+                    call(url, dict(revision=2, pattern=dict(song, bpm=118, bassLoop=bad_loop)))
+                self.assertEqual(bad.exception.code, 400)
+            self.assertEqual(call(url)["revision"], 2)

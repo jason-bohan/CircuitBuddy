@@ -477,6 +477,11 @@ uint32_t frame(uint8_t *leds, uint32_t frame_no) {
         if((bars!=GRID->kit_bars_sent || !(frame_no&255)) && midi(0x6eafu|(bars<<16)))GRID->kit_bars_sent=bars;
     }
     send_row_notice();layout_messages();
+    if(GRID->engine_held==2){
+        if(GRID->edit || GRID->engine_slot!=1)GRID->engine_held=0;
+        else if(GRID->engine_delta<HOLD_FRAMES)GRID->engine_delta++;
+        else if(!GRID->engine_browsed && midi(0x076cafu))GRID->engine_browsed=1;
+    }
     /* Follow the native panel: track 8 in front in its Sample or Note view selects
      * the 303 keyboard, leaving track 8 leaves it. Act only on a change, and only
      * from Buddy Grid's Sample view with nothing held, so neither side fights. */
@@ -698,9 +703,9 @@ void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
     if(GRID->engine_held){
         unsigned slot=GRID->engine_held-1;
         if(kind==2 && index==slot && !value){
-            if(GRID->engine_browsed)midi(0x6cafu|((slot*4+2)<<16));
+            if(slot>=2 && GRID->engine_browsed)midi(0x6cafu|((slot*4+2)<<16));
             GRID->engine_held=0;GRID->engine_browsed=0;GRID->engine_delta=0;
-        }else if((kind==2 && value && (index==BUTTON_UP || index==BUTTON_DOWN)) || (kind==5 && index==1)){
+        }else if(slot>=2 && ((kind==2 && value && (index==BUTTON_UP || index==BUTTON_DOWN)) || (kind==5 && index==1))){
             int direction=index==BUTTON_UP?1:-1;
             if(kind==5){
                 int delta=GRID->engine_delta+(int16_t)value;
@@ -744,7 +749,7 @@ void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
         if(!held)midi(0x5dafu|((index+8u*page_key)<<16));
         if(!page_key){
             if(held)return;
-            GRID->acid=0;GRID->engine_slot=index;GRID->engine_held=index>=2 && !GRID->sample_down?index+1:0;GRID->engine_browsed=0;GRID->engine_delta=0;
+            GRID->acid=0;GRID->engine_slot=index;GRID->engine_held=index>=1 && !GRID->sample_down?index+1:0;GRID->engine_browsed=0;GRID->engine_delta=0;
             if(index){GRID->drum_arm=0;GRID->drum_wait=0;}
             if(index>=2){
                 GRID->synth_selected=0;publish_roll(0);GRID->edit=GRID->sample_down;GRID->page=0;GRID->drawn[0]=GRID->drawn[1]=0;

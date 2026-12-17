@@ -163,6 +163,7 @@ def valid_snapshot(p):
         return (step_count(p["patternLength"]) and integer(p["bpm"], 40, 240)
             and valid_kit(p["tracks"], p["steps"]) and valid_phrase(p["organLoop"])
             and ("trackTwo" not in p or valid_track_two(p["trackTwo"]))
+            and ("bassLoop" not in p or (isinstance(p["bassLoop"], dict) and p["bassLoop"].get("rotor") == {} and valid_phrase(p["bassLoop"])))
             and ("padMotion" not in p or valid_pad_motion(
                 p["padMotion"], pad_length))
             and ("padPatch" not in p or valid_pad_patch(p["padPatch"]))
@@ -362,6 +363,7 @@ class Handler(SimpleHTTPRequestHandler):
             elif valid_snapshot(snapshot):
                 # Legacy clients own the kit and Organ. Other parts may be stale copies.
                 snapshot.pop("trackTwo", None)
+                snapshot.pop("bassLoop", None)
                 snapshot.pop("rings", None)
                 snapshot.pop("pressureBloom", None)
                 snapshot.pop("padRegions", None)
@@ -394,6 +396,8 @@ class Handler(SimpleHTTPRequestHandler):
                     snapshot.pop("rings", None)
                 if "trackTwo" not in snapshot and "trackTwo" in current:
                     snapshot["trackTwo"] = current["trackTwo"]
+                if "bassLoop" not in snapshot and "bassLoop" in current:
+                    snapshot["bassLoop"] = current["bassLoop"]
                 if "tape" not in snapshot and "tape" in current:
                     snapshot["tape"] = current["tape"]
                 if "fillEdits" not in snapshot and "fillEdits" in current:

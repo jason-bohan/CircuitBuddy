@@ -421,3 +421,47 @@ class TrackTwoPicker(unittest.TestCase):
             self.assertNotIn(0x015daf, words[-1])
             expect(status).to_contain_text("Slot 1 · Drum Kit")
             expect(title).not_to_contain_text("Pick engine")
+
+    def test_record_replay_and_cold_recall_bass_phrase(self):
+        from playwright.sync_api import expect
+
+        song = sim.new_backbeat()
+        with self.panel(original=song, final_revision=2) as (page, rhythm, url):
+            self.monitor_bass(page)
+            fm = page.frame_locator("#fm")
+            lcd = fm.get_by_role("img", name="FM-1 instrument display")
+            n2 = rhythm.get_by_role("button", name="Number 2", exact=True)
+            rec = rhythm.get_by_role("button", name="Record", exact=True)
+            play = rhythm.get_by_role("button", name="Play", exact=True)
+
+            rhythm.get_by_role("button", name="Sample Sample Mode", exact=True).click()
+            self.press_pointer(page, n2)
+            expect(lcd).to_contain_text("PICK ENGINE · TRACK 2")
+            page.mouse.up()
+            page.get_by_role("button", name="Bass · Available", exact=True).click()
+            page.get_by_role("button", name="Apply", exact=True).click()
+            expect(lcd).to_contain_text("TRACK 2")
+            expect(rec).to_be_enabled()
+
+            rec.click()
+            expect(rec).to_have_attribute("aria-pressed", "true")
+            play.click()
+            fm.get_by_role("button", name="HOME", exact=True).focus()
+            page.keyboard.down("a")
+            page.wait_for_function("window.bassPeak && window.bassPeak() > 0.03")
+            page.wait_for_timeout(160)
+            page.keyboard.up("a")
+            rec.click()
+            expect(rec).to_have_attribute("aria-pressed", "false")
+            rhythm.get_by_role("button", name="Stop", exact=True).click()
+            page.wait_for_function("window.bassPeak() < 0.002")
+
+            rhythm.get_by_role("button", name="Save", exact=True).click()
+            expect(rhythm.locator("output").first).to_contain_text("revision 2")
+
+            page.goto(url)
+            self.monitor_bass(page)
+            expect(rhythm.locator("output").last).to_contain_text("Drum Kit")
+            rhythm.get_by_role("button", name="Play", exact=True).click()
+            page.wait_for_function("window.bassPeak && window.bassPeak() > 0.03")
+            rhythm.get_by_role("button", name="Stop", exact=True).click()

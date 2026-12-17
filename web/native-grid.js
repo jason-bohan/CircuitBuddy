@@ -2,7 +2,7 @@ import {bindHeldButton} from "./rhythm-gestures.js";
 
 // The stock pack picker belongs to the host. Inside Buddy Grid the same panel
 // layout sends edges to the Thumb image and displays its framebuffer.
-export function nativeGrid({pack, project, openPacks, openEffects, applyStart, openTrackTwoPicker, closeTrackTwoPicker, resetTrackTwo, transport, unlock, receive, saveProject, reloadProject}) {
+export function nativeGrid({pack, project, openPacks, openEffects, applyStart, openTrackTwoPicker, closeTrackTwoPicker, resetTrackTwo, toggleBassRecord, transport, unlock, receive, saveProject, reloadProject}) {
   const original = document.querySelector(".rhythm-case");
   const panel = original.cloneNode(true);
   const find = id => panel.querySelector("#" + id);
@@ -57,7 +57,8 @@ export function nativeGrid({pack, project, openPacks, openEffects, applyStart, o
   const endpoint = "/api/simulator/native-grid?" + new URLSearchParams({pack, project});
   let token = "", generation = 0, chain = Promise.resolve(), waiting = 0;
   let description = "Drum Kit", failed = false, exited = false;
-  let buddyPlaySlot = false;
+  let buddyPlaySlot = false, trackTwoEngine = "WTS";
+  const canRecord = () => buddyPlaySlot || (guestSlot === 9 && trackTwoEngine === "Bass");
   let sampleHeld = false, trackTwoHold = null, cancelNumberTwo;
   let startRoute = null, startEpoch = 0, guestSlot = null, startSample = false;
   let guestSampleHeld = false, sampleChord = false, startPanelPending = 0, dragStart = null;
@@ -206,7 +207,7 @@ export function nativeGrid({pack, project, openPacks, openEffects, applyStart, o
         buddyPlaySlot = slot === 15;
       }
     }
-    record.disabled = !buddyPlaySlot;
+    record.disabled = !canRecord();
     const selected = receive(state);
     if (selected) description = selected;
     info.textContent = pack + " · " + project + " · " + description;
@@ -300,6 +301,9 @@ export function nativeGrid({pack, project, openPacks, openEffects, applyStart, o
           if (!sentTrackTwoDown) return;
           sentTrackTwoDown = false;
         }
+        if (button === record && !cancelled && guestSlot === 9 && trackTwoEngine === "Bass") {
+          toggleBassRecord?.();
+        }
         command({kind:"panel", group, index, value:0});
       }
     });
@@ -345,6 +349,10 @@ export function nativeGrid({pack, project, openPacks, openEffects, applyStart, o
       return null;
     },
     fail,
+    setTrackTwoEngine(engine) {
+      trackTwoEngine = engine;
+      record.disabled = !canRecord();
+    },
     recording(active) {
       record.setAttribute("aria-pressed", String(active));
       if (active && trackTwoHold) cancelTrackTwoHold();
@@ -381,7 +389,7 @@ export function nativeGrid({pack, project, openPacks, openEffects, applyStart, o
         fx.disabled = false;
         description = "Drum Kit";
         paint(state);
-        for (const button of buttons.keys()) button.disabled = button === record && !buddyPlaySlot;
+        for (const button of buttons.keys()) button.disabled = button === record && !canRecord();
       } catch(error) { if (current === generation) fail(error); throw error; }
     }
   };
