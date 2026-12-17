@@ -2,7 +2,7 @@ import {bindHeldButton} from "./rhythm-gestures.js";
 
 // The stock pack picker belongs to the host. Inside Buddy Grid the same panel
 // layout sends edges to the Thumb image and displays its framebuffer.
-export function nativeGrid({pack, project, openPacks, openEffects, transport, unlock, receive, saveProject, reloadProject}) {
+export function nativeGrid({pack, project, openPacks, openEffects, openTrackTwoPicker, closeTrackTwoPicker, transport, unlock, receive, saveProject, reloadProject}) {
   const original = document.querySelector(".rhythm-case");
   const panel = original.cloneNode(true);
   const find = id => panel.querySelector("#" + id);
@@ -14,6 +14,7 @@ export function nativeGrid({pack, project, openPacks, openEffects, transport, un
   for (const [name, index] of Object.entries({sampleKey:8, seqView:9, patternsKey:13, recordOrgan:16, play:17, first:19, second:20, panelSave:25})) {
     buttons.set(find(name), [2, index]);
   }
+  const sample = find("sampleKey"), note = find("seqView"), trackTwo = numbers[1];
   const play = find("play"), projects = find("projects"), shift = find("shiftKey");
   const sampleRec = find("sampleRecKey");
   const hostSampleRec = original.querySelector("#sampleRecKey");
@@ -49,6 +50,23 @@ export function nativeGrid({pack, project, openPacks, openEffects, transport, un
   let token = "", generation = 0, chain = Promise.resolve(), waiting = 0;
   let description = "Drum Kit", failed = false, exited = false;
   let buddyPlaySlot = false;
+  let sampleHeld = false, trackTwoHold = null, cancelNumberTwo;
+  function clearTrackTwoHold() {
+    if (trackTwoHold) clearTimeout(trackTwoHold.timer);
+    trackTwoHold = null;
+  }
+  function cancelTrackTwoHold() {
+    clearTrackTwoHold();
+    cancelNumberTwo?.();
+  }
+  function maybeOpenTrackTwo(hold) {
+    if (trackTwoHold !== hold || !hold.elapsed || !hold.confirmed || !token ||
+        failed || exited || panel.hidden || document.hidden || record.getAttribute("aria-pressed")==="true") return;
+    clearTrackTwoHold();
+    openTrackTwoPicker();
+  }
+  window.addEventListener("blur", cancelTrackTwoHold);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) cancelTrackTwoHold(); });
   let returnedToHost = false, pickerOpen = false;
   function showPanel() {
     original.hidden = !returnedToHost && !pickerOpen;
@@ -58,6 +76,8 @@ export function nativeGrid({pack, project, openPacks, openEffects, transport, un
   sampleRec.onclick = e => {
     if (shiftHeld || e.shiftKey) {
       setShift(false);
+      cancelTrackTwoHold();
+      closeTrackTwoPicker();
       // The host owns the modifier chord; Projects is the guest's non-saving exit.
       command({kind:"panel", group:2, index:26, value:1});
     } else if (!hostSampleRec.disabled) {
@@ -90,6 +110,8 @@ export function nativeGrid({pack, project, openPacks, openEffects, transport, un
   }
   function fail(error) {
     failed = true;
+    cancelTrackTwoHold();
+    closeTrackTwoPicker();
     fx.disabled = true;
     for (const button of buttons.keys()) button.disabled = true;
     info.textContent = "Buddy Grid unavailable · " + (error.message || "Could not load the saved project");
@@ -122,6 +144,8 @@ export function nativeGrid({pack, project, openPacks, openEffects, transport, un
     info.textContent = pack + " · " + project + " · " + description;
     if (state.exited) {
       exited = true;
+      cancelTrackTwoHold();
+      closeTrackTwoPicker();
       fx.disabled = true;
       for (const button of buttons.keys()) button.disabled = button !== play;
       if (state.midi.includes(0x014baf)) {
@@ -134,45 +158,81 @@ export function nativeGrid({pack, project, openPacks, openEffects, transport, un
       }
     }
   }
-  function command(cmd) {
+  function command(cmd, onResponse) {
     if (!token || failed || exited) return;
     const current = generation, session = token;
     waiting++;
     chain = chain.then(async () => {
       if (current !== generation || failed || exited) return;
       const state = await request({...cmd, session});
-      if (current === generation) paint(state);
+      if (current === generation) {
+        paint(state);
+        if (current === generation && !exited) onResponse?.(state);
+      }
     }).catch(error => { if (current === generation) fail(error); }).finally(() => waiting--);
   }
   for (const [button, [group,index]] of buttons) {
     button.disabled = true;
-    bindHeldButton(button, {
+    let sentTrackTwoDown = false;
+    const cancel = bindHeldButton(button, {
       press() {
-        if (!token || failed) return;
+        if (!token || failed || exited) return;
+        clearTrackTwoHold();
+        if (button === trackTwo && record.getAttribute("aria-pressed")==="true") return;
+        if (button === sample || button === note) closeTrackTwoPicker();
+        if (button === sample) sampleHeld = true;
+        let hold = null;
+        if (button === trackTwo && !sampleHeld && !panel.hidden) {
+          hold = trackTwoHold = {elapsed:false, confirmed:false};
+          hold.timer = setTimeout(() => { hold.elapsed = true; maybeOpenTrackTwo(hold); }, 500);
+        }
+        if (button === trackTwo) sentTrackTwoDown = true;
         unlock();
-        command({kind:"panel", group, index, value:group === 1 ? 446 : 1});
+        command({kind:"panel", group, index, value:group === 1 ? 446 : 1}, hold && (state => {
+          // Only this Number 2 down response can establish Sample focus.
+          // Note paging emits a different 0x5d value; held pads can suppress both messages.
+          if (trackTwoHold !== hold || !state.midi.includes(0x015daf) || !state.midi.includes(0x0977af)) return;
+          hold.confirmed = true;
+          maybeOpenTrackTwo(hold);
+        }));
         if (button === play) transport();
       },
-      release() { command({kind:"panel", group, index, value:0}); }
+      release(cancelled) {
+        if (button === sample) sampleHeld = false;
+        if (button === trackTwo) {
+          clearTrackTwoHold();
+          if (cancelled) closeTrackTwoPicker();
+          if (!sentTrackTwoDown) return;
+          sentTrackTwoDown = false;
+        }
+        command({kind:"panel", group, index, value:0});
+      }
     });
+    if (button === trackTwo) cancelNumberTwo = cancel;
   }
   const poll = setInterval(() => {
     if (token && !waiting && !document.hidden) command({kind:"frame"});
   }, 200);
   function close() {
     generation++;
-    if (token) request({kind:"close", session:token}, true).catch(()=>{});
+    const session = token;
     token = "";
+    cancelTrackTwoHold();
+    sampleHeld = false;
+    closeTrackTwoPicker();
+    if (session) request({kind:"close", session}, true).catch(()=>{});
   }
   window.addEventListener("pagehide", () => {clearInterval(poll); close();}, {once:true});
   info.textContent = "Loading Buddy Grid…";
   return {
     command,
     ownsSelection() { return !exited; },
+    cancelTrackTwoHold,
     selectSlot(slot) {
       if (!token || failed || panel.hidden) return "Buddy Grid is not ready.";
       if (record.getAttribute("aria-pressed")==="true") return "Finish recording before changing Buddy slots.";
       if (!Number.isInteger(slot) || slot < 0 || slot >= numbers.length) return "Choose a valid Buddy slot.";
+      cancelTrackTwoHold();
       // Queue the same input edges as the simulated panel. Only the guest's
       // selection reply changes the shared engine and hardware-style LEDs.
       for (const [index,value] of [[8,1],[8,0],[slot,1],[slot,0]]) {
@@ -181,14 +241,25 @@ export function nativeGrid({pack, project, openPacks, openEffects, transport, un
       return null;
     },
     fail,
-    recording(active) { record.setAttribute("aria-pressed", String(active)); },
+    recording(active) {
+      record.setAttribute("aria-pressed", String(active));
+      if (active && trackTwoHold) cancelTrackTwoHold();
+    },
     hostTransport(running) {
       if (!exited) return;
       panel.dataset.running = running;
       play.setAttribute("aria-label", running ? "Stop" : "Play");
       play.textContent = running ? "■" : "▶";
     },
-    picker(active) { pickerOpen = active; showPanel(); },
+    picker(active) {
+      if (active && !pickerOpen) {
+        pickerOpen = true;
+        cancelTrackTwoHold();
+        closeTrackTwoPicker();
+      }
+      pickerOpen = active;
+      showPanel();
+    },
     async open(revision) {
       close();
       const current = generation;
