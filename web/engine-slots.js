@@ -109,6 +109,7 @@ export function validateSlots(saved){
     if(s.kit!==undefined){
       if((i!==0 && (i<2 || i>=8)) || s.type!==drum || s.samples!==undefined)throw Error("Invalid drum kit owner");
       checkKit(s.kit);
+      if(s.kit.output!==undefined && s.kit.output!=="fm1")throw Error("Invalid drum kit output");
     }
     if(i===1){
       if(s.type!==synth || !validWTSPatch(s.patch) || s.phrase || s.clip)throw Error("Invalid primary WTS patch.");
@@ -313,9 +314,15 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     }
     return k;
   }
+  function prepareDrumKits(){
+    void kit.prepareFmKit?.(slots.flatMap(slot=>slot?.kit?.output==="fm1"?slot.kit.sounds:[]));
+  }
+  const saveKitRefs=()=>{save();prepareDrumKits();};
   function setKit(data,track=0){
     if(track===1 || !inRange(track,8))throw Error("Invalid drum kit track.");
-    checkKit(data);project();
+    checkKit(data);
+    if(data.output!==undefined && data.output!=="fm1")throw Error("Invalid drum kit output");
+    project();
     if(!key)throw Error("Follow a project first");
     const slot=slots[track]??=make(track,drum);
     if(!slot.kit){
@@ -333,14 +340,14 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     }
     kit.clearPrimaryPads?.();slot.kit=structuredClone(data);
     if(kitHold?.track===track)kitHold=null;
-    kitHeld=0;save();
+    kitHeld=0;save();prepareDrumKits();
   }
   // A value locked on the hit wins; otherwise the sound's base value; otherwise the plain sample.
   const shaped=(k,sound,id,hit)=>hit?.[id]??k?.[id]?.[sound]??kitShape[id].plain;
   function strikeSound(sound,velocity,hit,track=0){
     const k=slots[track]?.kit,sample=k?.sounds[sound];
     const packet=hitPacket(kit.binding()?.pack,sample,velocity,shaped(k,sound,"start",hit),shaped(k,sound,"cutoff",hit),shaped(k,sound,"drive",hit));
-    return packet?kit.sendKitHit?.(packet)===true:false;
+    return packet?kit.sendKitHit?.(packet,k.output==="fm1"?k.sounds:undefined)===true:false;
   }
   // One gesture, two scopes (docs/PARAMETER_LOCKS.md): with a kit hit held, a turn
   // writes a lock on that hit only; with nothing held, it edits the selected sound.
@@ -379,7 +386,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     if(!k || !inRange(pad,8))return false;
     if(velocity){kitSounds[track]=k.pads[pad];strikeSound(k.pads[pad],velocity,undefined,track);}
     kitHeld=velocity?kitHeld|(1<<pad):kitHeld&~(1<<pad);
-    kit.usePrimaryPads?.(k,save);
+    kit.usePrimaryPads?.(k,saveKitRefs);
     kit.showKit?.(pad,kitHeld,k.pads.map(i=>k.sounds[i]),k);
     return true;
   }
@@ -442,7 +449,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
   saved.forEach((s,i)=>{if(s && (i===0||i>=2 && i<8) && assignable.includes(s.type))slots[i]=make(i,s.type,s.phrase,s.patch,s.clip,s.samples,s.kit);});
     }
     for(let i=2;i<8;i++)configure(i,slots[i]);
-    loadArpModes(saved);publishRack();publishArpModes();
+    loadArpModes(saved);publishRack();publishArpModes();prepareDrumKits();
   }
   function display(){
     const slot=slots[selected];
@@ -730,7 +737,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       rackFocus=d[2]>=9?d[2]-8:0;publishRack();
       primary=d[2]===9;
       if(d[2]<10)fm.send([...header,65,d[2]===9?1:0,d[2]===9?2:1,247]);
-      if(slots[rackFocus]?.kit)kit.usePrimaryPads?.(slots[rackFocus].kit,save);
+      if(slots[rackFocus]?.kit)kit.usePrimaryPads?.(slots[rackFocus].kit,saveKitRefs);
       if(dashboard && rackFocus===0 && key){
         const k=kitState(0);
         kit.showKit(0,0,k.pads.map(i=>k.sounds[i]),k);
@@ -848,7 +855,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     dropUndo();leave();for(const s of slots)if(s)s.take.silence();
     slots=saved.map((s,i)=>s && i!==1?make(i,s.type,s.phrase,s.patch,s.clip,s.samples,s.kit):null);
     for(let i=2;i<8;i++)configure(i,slots[i]);
-    loadArpModes(saved);save();publishArpModes();
+    loadArpModes(saved);save();publishArpModes();prepareDrumKits();
   },stop(){
     // A pending cue's amber band (108 kind 0) stays until replaced; nothing will replace it after Stop, so clear it.
     if(launcher?.pending || undoing)try{fm.send(bandMessage(0,""));}catch{}   // the port may already be gone

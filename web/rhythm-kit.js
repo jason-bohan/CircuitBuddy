@@ -25,7 +25,7 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
   const sampleAt=ch=>extraKit?extraKit.refs[ch]:tracks[ch]?.slot;
   let binding, pendingRow, bindingInProgress=false, kitEntry, confirmedReload, reloadInFlight;
   let synthSelected=false;
-  let fmEpoch=0,fmUploadQueue=Promise.resolve(),fmKitPack=null,fmKitPoolUsed=0,fmKitReady=false;
+  let fmEpoch=0,fmUploadQueue=Promise.resolve(),fmKitPack=null,fmKitPoolUsed=0,fmKitReady=false,fmKitRefs=null,fmKitWarning="";
   const fmKitSlots=new Set();
   let interactiveCount=0;
   const interactiveWaiters=[];
@@ -66,7 +66,7 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
   }
   function retireFmKit(){
     fmEpoch++;
-    fmKitReady=false;
+    fmKitReady=false;fmKitWarning="";
     if(fmKitPack!==null && fmReady()){
       try{fm.send([240,125,67,66,55,127,247]);}catch{}
     }
@@ -74,8 +74,16 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
   }
   function activeKitSlots(){
     if(pack===undefined || !Number.isInteger(pack) || pack<0 || pack>=32)return [];
-    const raw=extraKit?.primary ? extraKit.primary.sounds : extraKit?.refs ? extraKit.refs : tracks.map(t=>t.slot);
+    const raw=fmKitRefs??(extraKit?.primary ? extraKit.primary.sounds : extraKit?.refs ? extraKit.refs : tracks.map(t=>t.slot));
     return [...new Set(raw)].filter(s=>Number.isInteger(s) && s>=0 && s<128 && rows.some(r=>r.id===s));
+  }
+  function prepareFmKit(refs){
+    const next=[...new Set(refs.filter(s=>Number.isInteger(s) && s>=0 && s<128))].sort((a,b)=>a-b);
+    const plan=next.length?next:null;
+    if(JSON.stringify(plan)===JSON.stringify(fmKitRefs))return fmUploadQueue;
+    fmKitRefs=plan;
+    retireFmKit();
+    return syncFmKit();
   }
   function syncFmKit(){
     if(!fmReady())return Promise.resolve();
@@ -102,8 +110,9 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
         if(interactiveCount>0)await waitForInteractive();
         if(current!==fmEpoch || !fmReady() || pack!==targetPack)return;
         const {count,pcmOffset}=parsed;
-        const frames=Math.min(count,KIT_POOL_FRAMES-fmKitPoolUsed);
-        if(frames<=0)continue;
+        // Never mark a truncated sample as available for a configured kit.
+        if(count>KIT_POOL_FRAMES-fmKitPoolUsed)continue;
+        const frames=count;
         fm.send([240,125,67,66,56,targetPack,slot,frames&127,(frames>>7)&127,(frames>>14)&127,247]);
         const view=new DataView(wav.buffer,wav.byteOffset,wav.byteLength);
         const samples=new Int16Array(frames);
@@ -116,10 +125,15 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
         fmKitPoolUsed+=frames;
       }
       if(current===fmEpoch && fmReady() && pack===targetPack && fmKitSlots.size>0)fmKitReady=true;
+    }).catch(error=>{
+      if(current===fmEpoch){
+        retireFmKit();
+        report("FM-1 kit upload failed: "+error.message);
+      }
     });
     return fmUploadQueue;
   }
-  function stop(restorePreview=true){retireFmKit();confirmedReload=reloadInFlight=null;kitEntry=null;projectName="";mappedSlots=[];miniatures.clear();extraKit=null;sampleCache.clear();mapActive=false;heldMask=0;endPreview(restorePreview);epoch++;selected=-1;selectedSlot=-1;loadingRow=false;tracks=[];peaks.clear();binding=null;onBinding();pendingRow=undefined;bindingInProgress=false;synthSelected=false;}
+  function stop(restorePreview=true){retireFmKit();fmKitRefs=null;confirmedReload=reloadInFlight=null;kitEntry=null;projectName="";mappedSlots=[];miniatures.clear();extraKit=null;sampleCache.clear();mapActive=false;heldMask=0;endPreview(restorePreview);epoch++;selected=-1;selectedSlot=-1;loadingRow=false;tracks=[];peaks.clear();binding=null;onBinding();pendingRow=undefined;bindingInProgress=false;synthSelected=false;}
   function forget(restorePreview=true){stop(restorePreview);localStorage.removeItem(bindingKey);}
   const follow=(id,project,firstRow)=>followProject(id,project,firstRow,true);
   async function followProject(id,project,firstRow,explicit){
@@ -379,7 +393,9 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
     const ch=d[5],t=tracks[ch],port=output();
     if(!port||d.length!==9||!t||ch!==selected||sampleAt(ch)!==d[6]||!rows.some(r=>r.id===d[7]))return;
     if(extraKit?.primary){
-      if(!sendKitHit(hitPacket(pack,d[7],96)))report("Polyphonic Rhythm renderer unavailable");
+      const k=extraKit.primary;
+      if(!sendKitHit(hitPacket(pack,d[7],96),k.output==="fm1"?k.sounds:undefined) && k.output!=="fm1")
+        report("Polyphonic Rhythm renderer unavailable");
       return;
     }
     if(running){report("Stop the Rhythm transport to audition a replacement.");return;}
@@ -440,8 +456,21 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
       return {...row,assigned:true};
     }finally{saving=false;}
   }
-  function sendKitHit(packet){
+  function unavailableFmKit(message){
+    if(message!==fmKitWarning){fmKitWarning=message;report(message);}
+    return false;
+  }
+  function sendKitHit(packet,required){
     if(!packet || !binding || packet[5]!==binding.pack)return false;
+    if(required){
+      // One owner for a configured Buddy kit. Leave legacy Rhythm rendering alone.
+      if(!fmReady())return unavailableFmKit("Connect the FM-1 to play this kit.");
+      if(!fmKitReady || fmKitPack!==packet[5] ||
+        !fmKitSlots.has(packet[6]) || !required.every(slot=>slot===null || fmKitSlots.has(slot)))
+        return unavailableFmKit("FM-1 kit is not ready. Check the assigned samples and kit memory.");
+      try{fm.send(packet);fmKitWarning="";return true;}
+      catch{return unavailableFmKit("Could not send the drum hit to the FM-1.");}
+    }
     let sent=false;
     if(fmReady() && fmKitReady && fmKitPack===packet[5]){
       try{fm.send(packet);sent=true;}catch{}
@@ -488,5 +517,5 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
       port.send([velocity?144+ch:128+ch,60,velocity]);
       if(flip)port.send([176+ch,8,previous]);},showDrum:ch=>{mapActive=false;if(tracks[ch])show(ch,true);},packs:async()=>{const {id}=await settings();return (await rhythmDirectory(access)).filter(p=>p.id===id);},
     projects:id=>rhythmProjects(access,id),currentProject:id=>binding?.pack===id?binding.project:null,
-    enterKit,leaveKit(){kitEntry=null;},kitDisplayPending:()=>!!kitEntry,syncFmKit,follow,restore,forget,assign,receive,edit,replace,preview,stop};
+    enterKit,leaveKit(){kitEntry=null;},kitDisplayPending:()=>!!kitEntry,syncFmKit,prepareFmKit,follow,restore,forget,assign,receive,edit,replace,preview,stop};
 }
