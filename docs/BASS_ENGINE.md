@@ -101,6 +101,43 @@ A 303-class voice costs about three times an old Bass voice and under half an FM
 - [`tests/bass-engine.mjs`](../tests/bass-engine.mjs), [`tests/engine-slots.mjs`](../tests/engine-slots.mjs), [`tests/track-audio.mjs`](../tests/track-audio.mjs): four- and ten-field patches through the bridge, the 11- and 17-byte reports, an old project loading as saved and sending the FM-1 ten fields.
 - [`tests/test_project_store.py`](../tests/test_project_store.py): a ten-field patch round trip and refused bad fields.
 
+## Browser renderer prerequisite
+
+`web/bass.wasm` is the same Bass DSP from `firmware/bass.h`, built through
+`tools/bass_wasm.c`. Each WebAssembly instance has separate memory, keys, and
+Cutoff state. The adapter starts with Classic Acid in Mono and renders float
+mono PCM at **44.1 kHz**, not the browser device rate. It does not yet connect
+to the playable Track 2 picker, the sequencer clock, or project storage.
+
+Call `bass_web_init()` once per instance (it returns 44100). The exposed
+Cutoff range is 0–127. Note on/off accepts MIDI pitches 29–103 and a
+single owner bit from 1 to 128; one source's release does not cut a second
+source holding the same pitch. `bass_web_render(frames)` accepts 1–128 frames
+and returns a pointer to a scratch buffer that is reused on the next call.
+A future live browser adapter must account for device sample rate before
+routing it to the instrument; it must not advance the renderer at 48 kHz.
+
+Rebuild from the repository root with the pinned FM-1 submodule initialized,
+Clang 21.1.8 (wasm32) and the Wasm linker (LLD 23.1.6):
+
+```sh
+tmp="$(mktemp -d)"
+clang --target=wasm32-unknown-unknown -std=c11 -O2 -ffp-contract=off \
+  -ffreestanding -mbulk-memory -I platform/fm1-base/include \
+  -c tools/bass_wasm.c -o "$tmp/bass.o"
+wasm-ld --no-entry --strip-all --export-memory \
+  --export=bass_web_init --export=bass_web_cutoff --export=bass_web_set_cutoff \
+  --export=bass_web_note_on --export=bass_web_note_off --export=bass_web_render \
+  "$tmp/bass.o" -o web/bass.wasm
+chmod 644 web/bass.wasm
+```
+
+`lld -flavor wasm` is equivalent to the `wasm-ld` invocation. The normal
+tests read the checked-in asset without rebuilding WebAssembly. Run
+`node tests/bass-wasm.mjs` for Cutoff, retrigger and independent instance/owner
+tests, and `python -m unittest discover -s tests -p test_bass_wasm_parity.py`
+on Linux to compare the same input sequence with native-compiled PCM.
+
 ## Bench (owner)
 
 Physical checks only; nothing here installs anything. On the FM-1 with a Bass on a Rhythm track:
