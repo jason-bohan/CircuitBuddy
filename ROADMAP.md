@@ -26,7 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
-| Duplicate a selected Buddy Play note | 🚧 Codex (2026-12-17 10:36), codex/buddy-duplicate-note. web/buddy-play-roll.js, web/index.html, tests/test_native_grid_rehearsal.py. |
+| Duplicate a selected Buddy Play note | ✅ Codex (2026-12-17). Copied Gilt E4 from 15 to 7 while looping, then reloaded revision 14. Two loops confirmed both attacks at velocity 64 with six-sixteenth gates and G3/B3 on 13. |
 | Move one Buddy Play note in time | ✅ Codex (2026-12-17). Earlier/Later and FM-1 K2 move the selected pitch or whole chord. Reloaded Buddy Backbeat revision 13 and measured G3/B3 on 13, followed by the soft six-sixteenth E4 on 15, on two loops. |
 | Browser Bass AudioWorklet and device-rate playback | ✅ Pacdot (2026-12-17). Real Bass DSP on the caller’s browser audio context, rate-correct at 44.1 and 48 kHz; live Cutoff, scheduled gates, independent owners and instances. Track 2 picker and routing remain separate. |
 | Change one Buddy Play note's pitch | ✅ Codex (2026-12-16). Moved step 13 D4 to E4 during playback. Reloaded Buddy Backbeat revision 12 and measured G3/B3/E4 on two loops, velocities 127/127/64 and gates 2/2/6 sixteenths. |

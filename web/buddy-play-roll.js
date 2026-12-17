@@ -35,6 +35,8 @@ export function buddyPlayRoll(root, changed, warmNote){
   const pitchSelect=root.querySelector('[aria-label="Note in chord"]');
   const destination=root.querySelector('[aria-label="Set note pitch"]');
   const velocity=root.querySelector('[aria-label="Note velocity"]');
+  const copyStep=root.querySelector("[data-copy-step]");
+  const copyButton=root.querySelector("[data-copy-note]");
   const buttons=[...root.querySelectorAll("button[data-delta]")],gates=[...root.querySelectorAll("button[data-gate]")];
   let selected=null, pitch=null, starts=[], pitches=[], take, armed, message="";
   let sampleMap, pitchOptions=[], occupiedKey="", pending=null;
@@ -52,6 +54,26 @@ export function buddyPlayRoll(root, changed, warmNote){
   pitchSelect.onchange=()=>pick(selected,pitchSelect.value===""?null:Number(pitchSelect.value));
   svg.onclick=e=>{const rect=e.target.closest("[data-start]");if(rect)pick(+rect.dataset.start,+rect.dataset.pitch);};
   for(const button of buttons)button.onclick=()=>move(+button.dataset.delta);
+  function updateCopyButton(){
+    copyButton.disabled=copyStep.disabled || !copyStep.value || !copyStep.validity.valid;
+  }
+  copyStep.oninput=updateCopyButton;
+  copyButton.onclick=()=>{
+    if(armed || pending || copyButton.disabled)return;
+    const source=take.notes.find(n=>n.step===selected && n.pitch===pitch);
+    if(!source)return;
+    const to=copyStep.valueAsNumber-1;
+    if(take.notes.some(n=>n.step===to && n.pitch===pitch)){
+      message=pitchName(pitch)+" already starts on step "+(to+1)+".";
+      changed(false);
+      return;
+    }
+    take.notes=[...take.notes,{...source,step:to}];
+    selected=to;
+    copyStep.value="";
+    message="";
+    changed(true);
+  };
   function changeGate(delta){
     if(armed||pending||pitch===null)return;
     const note=take.notes.find(n=>n.step===selected&&n.pitch===pitch);
@@ -103,7 +125,7 @@ export function buddyPlayRoll(root, changed, warmNote){
       pick(selected,choices[Math.max(0,Math.min(choices.length-1,choices.indexOf(pitch)+delta))]);
     },
     turn(delta){if(starts.length)pick(starts[Math.max(0,Math.min(starts.length-1,starts.indexOf(selected)+delta))]);},
-    reset(){selected=pitch=pending=null;message="";},
+    reset(){selected=pitch=pending=null;copyStep.value="";message="";},
     show(loop,program,head,recording,takes){
       take=loop;armed=recording;
       root.querySelector("h2").textContent=program+" piano roll";
@@ -137,6 +159,9 @@ export function buddyPlayRoll(root, changed, warmNote){
       }
       destination.value=pitch??"";
       destination.disabled=armed||!!pending||!note;
+      copyStep.max=loop.length;
+      copyStep.disabled=destination.disabled;
+      updateCopyButton();
       pitchSelect.value=pitch??"";
       select.value=selected??"";
       for(const b of buttons)b.disabled=armed||!!pending||selected===null||selected+(+b.dataset.delta)<0||selected+(+b.dataset.delta)>=loop.length;

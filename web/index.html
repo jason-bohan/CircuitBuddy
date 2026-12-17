@@ -190,6 +190,9 @@ nav.gearline button[aria-pressed=true],#menuRows button.active{background:var(--
     <label>Pitch <select aria-label="Set note pitch"></select></label>
     <button type="button" data-gate="-1">Shorter</button><button type="button" data-gate="1">Longer</button>
     <label>Velocity <input aria-label="Note velocity" type="range" min="1" max="127" step="1"></label>
+  </div><div class="roll-edits">
+    <label>Copy to step <input type="number" min="1" step="1" data-copy-step></label>
+    <button type="button" data-copy-note>Duplicate note</button>
   </div><output aria-live="polite"></output>
 </section>
 <iframe id="fm" class="device" title="Playable FM-1 panel"></iframe>
