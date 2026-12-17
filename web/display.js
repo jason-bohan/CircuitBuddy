@@ -10,8 +10,12 @@ import {drawBuddyRollScreen} from "./buddy-play-roll.js";
 const ns="http://www.w3.org/2000/svg";
 const black="#0b1016",ink="#f2f5f8",dim="#b7c2cc",edge="#73818e";
 const blue="#82d0ff",green="#84e7c2";
+export const trackTwoEngines = [
+  ["WTS", "Current"], ["Bass", "Unavailable"], ["Organ", "Unavailable"], ["Rings", "Unavailable"],
+];
 export const sectionColors={
   engines:{accent:blue,band:"#183344"},
+  trackTwoPicker:{accent:blue,band:"#183344"},
   inserts:{accent:"#d2b8ff",band:"#342842"},
   effects:{accent:green,band:"#173a33"},
   step:{accent:"#becdeb",band:"#283449"},
@@ -65,6 +69,19 @@ export function drawDisplay(svg,state,menu){
     for(const xx of [x+4,x+w-4])for(const yy of [y+4,y+h-4])circle(xx,yy,1.3,dim,black);
   }
   rect(0,0,240,240,0,"none",black);
+  if(state.page==="trackTwoPicker"){
+    rect(0,0,240,22,0,"none",band);label(8,15,"PICK ENGINE · TRACK 2",12,accent);
+    label(8,49,"Track 2 engine",24);
+    trackTwoEngines.forEach(([name,status],i)=>{
+      const y=60+36*i;
+      rect(8,y,224,30,4,i===0?accent:edge,i===0?band:black);
+      label(16,y+20,name,16,i===0?ink:dim);
+      label(224,y+20,status,12,i===0?accent:dim,"end");
+    });
+    label(8,225,"SEQ Back",12,accent);
+    label(232,225,"No assignment changes",11,dim,"end");
+    return;
+  }
   if(state.page==="arp"){
     const mode=Math.max(0,arpModes.indexOf(state.arpName));
     rect(0,0,240,22,0,"none",band);label(8,15,"FM-1 · LOCAL ARP",12,accent);

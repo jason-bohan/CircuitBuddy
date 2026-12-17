@@ -1,0 +1,245 @@
+"""Browser proof of the real Buddy Grid Number 2 hold, without assigning an engine."""
+import importlib.util
+import os
+import sys
+import tempfile
+import threading
+import unittest
+from contextlib import contextmanager
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import song_simulator as sim
+
+
+@unittest.skipUnless(importlib.util.find_spec("unicorn") and os.getenv("CB_BROWSER_TRACK_TWO_PICKER_TEST"),
+                     "Install Unicorn and set CB_BROWSER_TRACK_TWO_PICKER_TEST for Chromium")
+class TrackTwoPicker(unittest.TestCase):
+    @contextmanager
+    def panel(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        with tempfile.TemporaryDirectory() as card, sync_playwright() as pw:
+            folder = Path(card, "00_Buddy", "Buddy Backbeat")
+            original = sim.new_backbeat()
+            sim.project_store.save(folder, original, sim.IDENTITY)
+            with sim.server_for(card, 0, native_grid=True) as server:
+                thread = threading.Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    with pw.chromium.launch(executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None,
+                                            args=["--mute-audio"]) as browser:
+                        page = browser.new_page()
+                        page.set_default_timeout(5000)
+                        url = f"http://127.0.0.1:{server.server_port}/"
+                        page.goto(url)
+                        rhythm = page.locator("#nativeGrid")
+                        expect(rhythm.locator("output").last).to_contain_text("Drum Kit")
+                        yield page, rhythm, url
+                        saved, revision, _ = sim.project_store.load(folder, sim.IDENTITY)
+                        self.assertEqual((saved, revision), (original, 1))
+                finally:
+                    server.shutdown()
+                    thread.join()
+
+    def press_pointer(self, page, button):
+        box = button.bounding_box()
+        self.assertIsNotNone(box)
+        page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+        page.mouse.down()
+
+    def track_guest(self, page):
+        words, held = [], []
+        gates = {"delay": False}
+        def request(route):
+            cmd = route.request.post_data_json
+            if all(cmd.get(k)==v for k,v in (("kind","panel"),("group",2),("index",1),("value",1))):
+                response = route.fetch()
+                words.append(response.json()["midi"])
+                if gates["delay"]:
+                    held.append((route,response))
+                    return
+                route.fulfill(response=response)
+            else:
+                route.continue_()
+        page.route("**/api/simulator/native-grid?*", request)
+        return words, held, gates
+
+    def test_sample_tap_long_hold_picker_scope_fx_and_note(self):
+        from playwright.sync_api import expect
+
+        with self.panel() as (page, rhythm, _):
+            words, _, _ = self.track_guest(page)
+            fm = page.frame_locator("#fm")
+            title = page.locator("#menuTitle")
+            lcd = fm.get_by_role("img", name="FM-1 instrument display")
+            status = rhythm.locator("output").last
+            number = lambda n: rhythm.get_by_role("button", name=f"Number {n}", exact=True)
+            sample = rhythm.get_by_role("button", name="Sample Sample Mode", exact=True)
+            fm_fx = fm.get_by_role("button", name="FX", exact=True)
+
+            rhythm.get_by_role("button", name="Play", exact=True).click()
+            expect(rhythm).to_have_attribute("data-running", "true")
+            sample.click()
+            number(1).click()
+            expect(status).to_contain_text("Slot 1 · Drum Kit")
+            number(2).click()
+            expect(status).to_contain_text("Slot 2 · WTS")
+            page.wait_for_timeout(650)
+            expect(title).not_to_contain_text("Pick engine")
+            self.assertTrue({0x015daf, 0x0977af}.issubset(words[-1]))
+
+            self.press_pointer(page, number(2))
+            page.wait_for_timeout(200)
+            expect(title).not_to_contain_text("Pick engine")
+            expect(lcd).to_contain_text("PICK ENGINE · TRACK 2")
+            expect(page.locator("#enlargedDisplay")).to_contain_text("PICK ENGINE · TRACK 2")
+            page.mouse.up()
+            expect(title).to_have_text("Pick engine · Track 2")
+            expect(page.locator("#menuRows").get_by_role("button", name="WTS · Current")).to_be_disabled()
+            expect(page.locator("#menuRows").get_by_role("button", name="Bass · Unavailable")).to_be_disabled()
+            fm.get_by_role("button", name="SEL", exact=True).press("Enter")
+            fm.get_by_label("Menu selection", exact=True).press("ArrowUp")
+            expect(title).to_have_text("Pick engine · Track 2")
+            fm.get_by_role("button", name="SEQ", exact=True).press("Enter")
+            expect(title).not_to_contain_text("Pick engine")
+            expect(status).to_contain_text("Slot 2 · WTS")
+            fm_fx.press("Enter")
+            expect(title).to_contain_text("FM-1 inserts")
+            rhythm.get_by_role("button", name="FX Side Chain").click()
+            expect(title).to_contain_text("FM-1 inserts")
+
+            before = len(words)
+            number(2).focus()
+            page.keyboard.down("Space")
+            try:
+                page.keyboard.down("Space")
+                expect(lcd).to_contain_text("PICK ENGINE · TRACK 2")
+                self.assertEqual(len(words), before+1)
+            finally:
+                page.keyboard.up("Space")
+            fm.get_by_role("button", name="HOME", exact=True).press("Enter")
+            expect(title).not_to_contain_text("Pick engine")
+
+            rhythm.get_by_role("button", name="Note Expand").click()
+            self.press_pointer(page, number(2))
+            page.wait_for_timeout(650)
+            page.mouse.up()
+            expect(title).not_to_contain_text("Pick engine")
+            self.assertIn(0x095daf, words[-1])
+            self.assertNotIn(0x015daf, words[-1])
+            expect(status).to_contain_text("Slot 2 · WTS")
+
+            sample.click()
+            number(1).click()
+            expect(status).to_contain_text("Slot 1 · Drum Kit")
+            fm_fx.press("Enter")
+            expect(title).to_have_text("Track FX · Kick")
+            rhythm.get_by_role("button", name="FX Side Chain").click()
+            expect(title).to_have_text("Track FX · Kick")
+            expect(rhythm).to_have_attribute("data-running", "true")
+
+    def test_real_late_replies_cancel_exit_and_reload(self):
+        from playwright.sync_api import expect
+
+        with self.panel() as (page, rhythm, url):
+            words, held, gates = self.track_guest(page)
+            title = page.locator("#menuTitle")
+            status = rhythm.locator("output").last
+            number = lambda n: rhythm.get_by_role("button", name=f"Number {n}", exact=True)
+            rhythm.get_by_role("button", name="Sample Sample Mode", exact=True).click()
+            number(1).click()
+
+            def wait_then_confirm():
+                page.wait_for_timeout(650)
+                self.assertEqual(len(held), 1)
+                self.assertTrue({0x015daf,0x0977af}.issubset(words[-1]))
+                expect(title).not_to_contain_text("Pick engine")
+                route, response = held.pop()
+                route.fulfill(response=response)
+
+            gates["delay"] = True
+            self.press_pointer(page, number(2))
+            wait_then_confirm()
+            expect(title).to_have_text("Pick engine · Track 2")
+            page.mouse.up()
+            page.locator("#menuRows").get_by_role("button", name="Back", exact=True).click()
+
+            for action in ("release", "pointercancel", "blur"):
+                number(1).click()
+                expect(status).to_contain_text("Slot 1 · Drum Kit")
+                self.press_pointer(page, number(2))
+                if action=="release":
+                    page.mouse.up()
+                elif action=="pointercancel":
+                    number(2).dispatch_event("pointercancel", {"pointerId":1, "pointerType":"mouse"})
+                    page.mouse.up()
+                else:
+                    page.wait_for_timeout(550)
+                    page.evaluate("window.dispatchEvent(new Event('blur'))")
+                    page.mouse.up()
+                wait_then_confirm()
+                expect(status).to_contain_text("Slot 2 · WTS")
+                expect(title).not_to_contain_text("Pick engine")
+
+            self.press_pointer(page, number(2))
+            for _ in range(40):
+                if held:
+                    break
+                page.wait_for_timeout(50)
+            self.assertEqual(len(held), 1)
+            page.locator("#load").dispatch_event("click")
+            expect(status).to_contain_text("Drum Kit")
+            wait_then_confirm()
+            expect(status).to_contain_text("Drum Kit")
+            expect(title).not_to_contain_text("Pick engine")
+            page.mouse.up()
+
+            rhythm.get_by_role("button", name="Sample Sample Mode", exact=True).click()
+            self.press_pointer(page, number(2))
+            rhythm.get_by_role("button", name="Drum Pads Sample Rec", exact=True).dispatch_event("click", {"shiftKey":True})
+            wait_then_confirm()
+            expect(rhythm).to_be_hidden()
+            expect(title).not_to_contain_text("Pick engine")
+            page.mouse.up()
+            page.goto(url)
+            expect(status).to_contain_text("Drum Kit")
+            expect(title).not_to_contain_text("Pick engine")
+
+    def test_recording_and_guest_busy_do_not_open_picker(self):
+        from playwright.sync_api import expect
+
+        with self.panel() as (page, rhythm, _):
+            title = page.locator("#menuTitle")
+            status = rhythm.locator("output").last
+            number = lambda n: rhythm.get_by_role("button", name=f"Number {n}", exact=True)
+
+            rhythm.get_by_role("button", name="Sample Sample Mode", exact=True).click()
+            number(8).click()
+            expect(status).to_contain_text("Slot 8 ·")
+            rec = rhythm.get_by_role("button", name="Record", exact=True)
+            rec.click()
+            expect(rec).to_have_attribute("aria-pressed", "true")
+            self.press_pointer(page, number(2))
+            page.wait_for_timeout(650)
+            page.mouse.up()
+            expect(rec).to_have_attribute("aria-pressed", "true")
+            expect(status).to_contain_text("Slot 8 ·")
+            expect(title).not_to_contain_text("Pick engine")
+            rec.click()
+            number(1).click()
+            expect(status).to_contain_text("Slot 1 · Drum Kit")
+            words, _, _ = self.track_guest(page)
+            drum = rhythm.get_by_role("button", name="Row 1 pad 1", exact=True)
+            drum.focus()
+            page.keyboard.down("Space")
+            try:
+                self.press_pointer(page, number(2))
+                page.wait_for_timeout(650)
+                page.mouse.up()
+            finally:
+                page.keyboard.up("Space")
+            self.assertTrue(words)
+            self.assertNotIn(0x015daf, words[-1])
+            expect(status).to_contain_text("Slot 1 · Drum Kit")
+            expect(title).not_to_contain_text("Pick engine")

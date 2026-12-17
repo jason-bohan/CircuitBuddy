@@ -21,7 +21,7 @@ import {organRollEditor} from "./organ-roll.js";
 import {buddyPlayRoll} from "./buddy-play-roll.js";
 import {setupHardwareMidi} from "./hardware-midi.js";
 import {AudioRig} from "./audio.js";
-import {drawDisplay,sectionColors} from "./display.js";
+import {drawDisplay,sectionColors,trackTwoEngines} from "./display.js";
 import {menus} from "./menus.js";
 import {rhythmEngineChoices} from "./arrhythmia-engine-choices.js";
 import {createArp,arpModes} from "./fm1-arp.js";
@@ -706,7 +706,16 @@ function paintRhythmPicker(){
 }
 for(const page of Object.keys(menus))$(page).style.setProperty("--section-accent",sectionColors[page].accent);
 $("stepPage").style.setProperty("--section-accent",sectionColors.step.accent);
-function openPage(name){editPage=name;render();}
+function openPage(name){
+ if(name!=="trackTwoPicker")modulePanel?.cancelTrackTwoHold();
+ editPage=name;render();
+}
+function openTrackTwoPicker(){
+ if(keyboardEngine()==="WTS"&&!padArmed)openPage("trackTwoPicker");
+}
+function closeTrackTwoPicker(){
+ if(editPage==="trackTwoPicker")openPage("engines");
+}
 function chooseMenu(index,confirmed=false){
  const menu=menus[editPage];
  if(!menu||!Number.isInteger(index)||!menu.items[index])return;
@@ -742,14 +751,32 @@ function showMenu(){
    $("tapeOn").setAttribute("aria-pressed",String(tape.on));
    for(const knob of tapeControls)knob.value=tape[knob.dataset.tape];
  }
- const special=["arp","trackfx","envelope"].includes(editPage);
+ const special=["arp","trackfx","envelope"].includes(editPage), picker=editPage==="trackTwoPicker";
  for(const key of Object.keys(menus))$(key).setAttribute("aria-pressed",editPage===key);
  $("stepPage").setAttribute("aria-pressed",editPage==="step");
- $("menuInspector").hidden=!menu&&!special;
- $("stepInspector").style.display=menu||special?"none":"";
+ $("menuInspector").hidden=!menu&&!special&&!picker;
+ $("stepInspector").style.display=menu||special||picker?"none":"";
  $("fm1Controls").hidden=!special;
  $("arpPage").setAttribute("aria-pressed",editPage==="arp");
  $("trackFxPage").setAttribute("aria-pressed",editPage==="trackfx");
+ if(picker){
+   $("menuInspector").style.setProperty("--section-accent",sectionColors.trackTwoPicker.accent);
+   $("menuTitle").textContent="Pick engine · Track 2";
+   $("menuDetail").textContent="WTS is assigned. Alternate engines cannot be assigned from this picker yet.";
+   if(displayedMenu!==editPage){
+     $("menuRows").replaceChildren();
+     for(const [name,status] of trackTwoEngines){
+       const row=el("button",$("menuRows"),"",name+" · "+status);
+       row.disabled=true;
+       if(status==="Current")row.setAttribute("aria-current","true");
+     }
+     const back=el("button",$("menuRows"),"","Back");
+     back.onclick=closeTrackTwoPicker;
+     displayedMenu=editPage;
+   }
+   $("chorusControls").hidden=$("scanControl").hidden=$("audition").hidden=true;
+   return;
+ }
  if(special){
    const track=selectedTrack();
    $("menuTitle").textContent=editPage==="arp"?"Arpeggiator":(editPage==="envelope"?"Envelope":"Track FX")+" · "+names[tracks[track].sound];
@@ -1318,6 +1345,8 @@ function closeMixer(){
  mixer.close();cancelDials();
 }
 function openMixer(){
+ modulePanel?.cancelTrackTwoHold();
+ closeTrackTwoPicker();
  cancelStepModifiers();leaveRhythmEffectView();
  if(mixer.open){closeMixer();render();return;}
  cancelDials();
@@ -1660,7 +1689,7 @@ async function save(){if(cardBusy)return;try{
  }catch(e){msg(cardMode?"Could not save "+songName+" · "+e.message:"Browser storage unavailable");}
  finally{if(cardMode)setCardBusy(false);}}
 $("save").onclick=save;
-async function loadProject(initial=false){if(cardBusy)return;cancelStepModifiers();try{
+async function loadProject(initial=false){if(cardBusy)return;modulePanel?.cancelTrackTwoHold();closeTrackTwoPicker();cancelStepModifiers();try{
  let p,card;
  if(cardMode){
    setCardBusy(true);card=await cardRequest("GET");p=card.pattern;
@@ -1757,6 +1786,13 @@ window.addEventListener("message",async e=>{
  if(e.origin!==location.origin||![pop,$("fm").contentWindow].includes(e.source)||e.data?.app!=="CircuitBuddy")return;
  const m=e.data,peer=e.source===pop?"pop":"dock",voice=peer+"-"+m.k;
  if(m.type==="ready"){sendState(true);return;}
+ if(editPage==="trackTwoPicker"){
+   if(m.type==="button"){
+     if(m.b==="SEL")return;
+     closeTrackTwoPicker();
+     if(["SEQ","HOME"].includes(m.b))return;
+   }else if(["delta","menuTurn","engineTurn","presetTurn"].includes(m.type))return;
+ }
  if(m.type==="engineTurn"&&Number.isSafeInteger(m.d)){turnEngine(m.d);return;}
  if(editPage==="padRoll"&&padSelected()&&m.type==="delta"&&Number.isSafeInteger(m.d)){
    if(m.field==="velocity")padRoll.turn(m.d);
@@ -1903,7 +1939,7 @@ setupHardwareMidi({
 if(cardMode && query.get("module")==="buddy-grid"){
  let lowerOctave=0, moduleSlot=0;
  modulePanel=nativeGrid({pack:packName,project:songName,openPacks:kind=>packPicker.open(kind),
-   openEffects:shiftKey=>openTrackFX({shiftKey}),
+   openEffects:shiftKey=>openTrackFX({shiftKey}),openTrackTwoPicker,closeTrackTwoPicker,
    saveProject:()=>{finishPad();return save();},reloadProject:()=>loadProject(),
    transport:togglePlay,unlock:()=>rig.enable().catch(error=>msg(error.message)),
    receive({midi:messages,notes,edits}){
