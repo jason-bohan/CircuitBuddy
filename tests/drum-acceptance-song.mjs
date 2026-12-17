@@ -13,19 +13,25 @@ project.set(Buffer.from("RUSE"));
 project.set(Buffer.from("Acceptance Song\0"), 16);
 let archive;
 
-const wav = new Uint8Array(48);
-const view = new DataView(wav.buffer);
-for (const [at, tag] of [[0, "RIFF"], [8, "WAVEfmt "], [36, "data"]]) wav.set(Buffer.from(tag), at);
-view.setUint32(4, 40, true);
-view.setUint32(16, 16, true);
-view.setUint16(20, 1, true);
-view.setUint16(22, 1, true);
-view.setUint32(24, 48000, true);
-view.setUint32(28, 96000, true);
-view.setUint16(32, 2, true);
-view.setUint16(34, 16, true);
-view.setUint32(40, 4, true);
-view.setInt16(44, 12000, true);
+// Deliberately stay inside the real FM-1 frame budget, with a long enough
+// cymbal to overlap subsequent steps. The FM port receives the actual upload.
+const pack0Samples = names.map((_, i) => demoSample(i, 8000).slice(0, i === 15 ? 3072 : 640));
+function wavOf(pcm) {
+  const wav = new Uint8Array(44 + pcm.length * 2);
+  const view = new DataView(wav.buffer);
+  for (const [at, tag] of [[0, "RIFF"], [8, "WAVEfmt "], [36, "data"]]) wav.set(Buffer.from(tag), at);
+  view.setUint32(4, wav.length - 8, true);
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, 48000, true);
+  view.setUint32(28, 96000, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  view.setUint32(40, pcm.length * 2, true);
+  pcm.forEach((sample, i) => view.setInt16(44 + 2 * i, sample, true));
+  return wav;
+}
 
 mock.module("../web/rhythm-sample.js", {
   exports: {
@@ -40,9 +46,7 @@ mock.module("../web/rhythm-sample.js", {
     },
     fetchRhythmSample: async (_a, _p, id) => {
       if (id === 100) return archive;
-      const bytes = wav.slice();
-      new DataView(bytes.buffer).setInt16(44, (id + 1) * 1500, true);
-      return bytes;
+      return wavOf(pack0Samples[id]);
     },
   },
 });
@@ -55,23 +59,44 @@ test("acceptance song: Track 1 kit overlap + Rings alongside + Tracks 2-7 free +
   const fmIn = midi("CircuitBuddy FM-1");
   const emit = (input, msg) => input.dispatchEvent(new MessageEvent("midimessage", {data: Uint8Array.from(msg)}));
 
-  const pack0Samples = names.map((_, i) => demoSample(i, 8000));
   const pack1Samples = [
     Int16Array.from({length: 128}, (_, i) => 2000 + i),
     Int16Array.from({length: 128}, (_, i) => -1500 - i),
   ];
   const module = await WebAssembly.compile(await readFile(new URL("../web/drum-engine.wasm", import.meta.url)));
-  const rhythm = new SimulatedRhythm(module, pack0Samples, 0, 1);
+  const rhythm = new SimulatedRhythm(module, [], 0, 1);
+  const uploaded = [];
+  let loadNeeded = false;
 
   const fmPackets = [];
   const drumPackets = [];
-  const fmOut = Object.assign(midi(fmIn.name), {send: (m) => fmPackets.push(Array.from(m))});
+  const fmOut = Object.assign(midi(fmIn.name), {send(m) {
+    fmPackets.push(Array.from(m));
+    if (m[0] !== 240 || m[1] !== 125 || m[2] !== 67 || m[3] !== 66) return;
+    if (m[4] === 55) { uploaded.length = 0; rhythm.clear(); loadNeeded = true; }
+    if (m[4] === 56) uploaded[m[6]] = {frames: m[7] + m[8] * 128 + m[9] * 16384, pcm: []};
+    if (m[4] === 58) {
+      const slot = uploaded[m[6]];
+      for (let i = 7; i < m.length - 1; i += 3) {
+        const value = m[i] | (m[i + 1] << 7) | (m[i + 2] << 14);
+        slot.pcm.push(value < 32768 ? value : value - 65536);
+      }
+    }
+    if (m[4] === 88) {
+      if (loadNeeded) {
+        for (const slot of uploaded) if (slot) assert.equal(slot.pcm.length, slot.frames);
+        rhythm.switchPack(uploaded.map(slot => Int16Array.from(slot.pcm)), m[5], 1);
+        loadNeeded = false;
+      }
+      assert.equal(rhythm.receive(m), true);
+    }
+  }});
   const settings = [240, 0, 32, 41, 1, 99, 9, 0, 1, 2, 3, 4, 5, 6, 7, ...Array(10).fill(0), 0, 247];
   const crOut = Object.assign(midi(crIn.name), {
     send(m) {
       if (m[4] === 88) {
         drumPackets.push(Array.from(m));
-        assert.equal(rhythm.receive(m), true);
+        assert.fail("a Buddy kit hit reached the physical Rhythm renderer");
       } else if (m[6] === 73) {
         emit(crIn, settings);
       } else {
@@ -115,11 +140,13 @@ test("acceptance song: Track 1 kit overlap + Rings alongside + Tracks 2-7 free +
 
   // Configure Buddy Track 1 (slots[0]) with Kick(0), Snare(1), Closed hat(2), Open hat(10), Long cymbal(15).
   const k = newKit();
+  k.output = "fm1";
   k.shape = 1;
   k.positions = placePads(1, 12);
   k.pads = [0, 1, 2, 10, 15, 4, 5, 6];
   for (let i = 0; i < 16; i++) k.sounds[i] = i;
   rack.setKit(k);
+  await kit.syncFmKit();
 
   // Overlapping acceptance song on Track 1:
   // Step 0: Long cymbal (15) + Kick (0) + Closed hat (2)
@@ -133,6 +160,7 @@ test("acceptance song: Track 1 kit overlap + Rings alongside + Tracks 2-7 free +
 
   const expected = rack.snapshot();
   assert.equal(expected[0].kit.sounds[15], 15);
+  assert.equal(expected[0].kit.output, "fm1");
   assert.equal(expected[1]?.phrase, undefined);
   assert.deepEqual(expected.slice(2, 7), [null, null, null, null, null]);
   assert.equal(expected[7].type, 4);
@@ -162,7 +190,8 @@ test("acceptance song: Track 1 kit overlap + Rings alongside + Tracks 2-7 free +
   const lap1 = runBar();
 
   // Verify Track 1 hits (10 hits across 4 active steps) overlapped in SimulatedRhythm.
-  assert.equal(lap1.drums.length, 10);
+  assert.equal(lap1.drums.length, 0);
+  assert.equal(lap1.fm.filter(m => m[0] === 240 && m[4] === 88).length, 10);
   assert.ok(rhythm.core.kit_active() >= 3, `Expected overlapping voices, got ${rhythm.core.kit_active()}`);
   // Step 0 mixes Long cymbal (15) + Kick (0) + Closed hat (2) at velocity 96.
   const ref = new SimulatedRhythm(module, pack0Samples, 0, 1);
@@ -200,6 +229,7 @@ test("acceptance song: Track 1 kit overlap + Rings alongside + Tracks 2-7 free +
   disconnect = await connect();
   rack = kit.rack;
   await recorder.restore();
+  await kit.syncFmKit();
   assert.deepEqual(rack.snapshot(), expected);
   assert.equal(rack.snapshot()[1]?.phrase, undefined);
   assert.deepEqual(rack.snapshot().slice(2, 7), [null, null, null, null, null]);

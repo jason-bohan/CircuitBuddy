@@ -26,6 +26,8 @@ const waves=new Map([
   ["4:0",makeWav(kickSamples)],
   ["4:1",makeWav(snareSamples)],
   ["5:0",makeWav(pack5KickSamples)],
+  ["5:2",makeWav(new Int16Array(16385))],
+  ["5:3",new Uint8Array([0])],
 ]);
 
 function makeProject(pack,slots){
@@ -40,7 +42,7 @@ mock.module("../web/rhythm-sample.js",{exports:{
   ...files,
   rhythmDirectory:async(_,pack)=>pack===4
     ? [{id:0,name:"Kick4.wav"},{id:1,name:"Snare4.wav"}]
-    : [{id:0,name:"Kick5.wav"}],
+    : [{id:0,name:"Kick5.wav"},{id:2,name:"Too long.wav"},{id:3,name:"Malformed.wav"}],
   fetchRhythmProject:async(_,pack)=>makeProject(pack,pack===4?[0,1,0,0,0,0,0,0]:[0,0,0,0,0,0,0,0]),
   fetchRhythmSample:async(_,pack,slot)=>waves.get(`${pack}:${slot}`),
 }});
@@ -120,6 +122,22 @@ try{
   assert.deepEqual(fmPackets.at(-1),hit12);
   assert.deepEqual(crPackets.at(-1),hitPacket(4,0,110,12,96));
 
+  // A configured Buddy kit has one owner even with the old renderer available.
+  fmPackets.length=0;crPackets.length=0;
+  assert.equal(kit.sendKitHit(hit12,[0,1]),true);
+  assert.deepEqual(fmPackets,[hit12]);
+  assert.deepEqual(crPackets,[],"configured kit hit must never reach the Rhythm polyPort");
+
+  fmPackets.length=0;crPackets.length=0;
+  assert.equal(kit.sendKitHit(hit12,[0,1,99]),false,"do not play a partial kit when a required sound is unavailable");
+  assert.deepEqual(fmPackets,[]);
+  assert.deepEqual(crPackets,[],"no fallback for an incomplete configured kit");
+
+  fmOut.state="disconnected";
+  assert.equal(kit.sendKitHit(hit12,[0,1]),false,"configured kit must not reroute when FM-1 disconnects");
+  assert.deepEqual(crPackets,[]);
+  fmOut.state="connected";
+
   // When FM-1 is disconnected, polyPort still receives hit; without polyPort it returns false.
   fmOut.state="disconnected";
   fmPackets.length=0;crPackets.length=0;
@@ -146,6 +164,12 @@ try{
   assert.ok(pack5Activate>0 && pack5Activate<firstNewSample,"cmd 55 [5] precedes pack 5 samples");
   const decoded5=switchSysEx.filter(p=>p[4]===58 && p[5]===5 && p[6]===0).flatMap(c=>decodePcm16(c.slice(7,-1)));
   assert.deepEqual(decoded5,Array.from(pack5KickSamples));
+
+  // Oversize or malformed required sounds must not upload a shortened kit.
+  fmPackets.length=0;
+  await kit.prepareFmKit([0,2,3]);
+  assert.equal(fmPackets.some(p=>p[4]===56 && [2,3].includes(p[6])),false);
+  assert.equal(kit.sendKitHit(hitPacket(5,0,96),[0,2,3]),false);
 
   fmPackets.length=0;
   close();
