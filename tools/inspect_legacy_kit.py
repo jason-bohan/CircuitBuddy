@@ -2,7 +2,7 @@
 """Read-only FM-1 sample budget check for selected tracks in an offline Rhythm copy.
 
 Example: python tools/inspect_legacy_kit.py COPY.ncs PACK/PCM --tracks 1 2 3
-The result covers base sample assignments, not sample flips or conversion safety.
+The result separates base sample fit from differences against the authored\npattern subset. It never approves or writes a conversion.
 """
 import argparse
 import json
@@ -79,6 +79,80 @@ def track_summary(image, track):
     return {"track": track, "sample_slot": slot, "hits": sum(p["hits"] for p in patterns), "patterns": patterns}
 
 
+def byte_differences(read, refs):
+    return [{"offset": hex(offset), "found": read(offset), "reference": reference}
+            for offset, reference in refs if read(offset) != reference]
+
+
+def migration_report(image, summaries):
+    """Flag differences from the authored subset, not equivalence to native playback."""
+    controls = (
+        ("Tune", 64), ("Start", 0), ("Length", 127), ("Slope", 64),
+        ("Distortion", 0), ("HP", 0), ("LP", 127), ("Resonance", 0),
+        ("Level", 100), ("Pan", 64),
+    )
+    tracks, by_pcm = [], {}
+    project_meta = byte_differences(image.__getitem__, ((0x35, 50), (0x36, 3)))
+    has_differences = bool(project_meta)
+    for summary in summaries:
+        track = summary["track"]
+        index = track - 1
+        slot = summary["sample_slot"]
+        params = 0x28D16 + 41 * index
+        # Match the authored defaults; equal numbers on Buddy controls alone would
+        # not prove that the native and Buddy DSPs work the same way.
+        offsets = (*range(10, 18), 26, 27)
+        changes = [{"control": name, "found": image[params + field], "reference": ref}
+                   for field, (name, ref) in zip(offsets, controls, strict=True)
+                   if image[params + field] != ref]
+        track_meta = byte_differences(image.__getitem__, (
+            (0x28CF4 + index, 72), (0x28D06 + index, 3), (params + 5, 16), (params + 19, 127),
+        ))
+        outcomes = []
+        counted = {p["pattern"]: p for p in summary["patterns"]}
+        for pat in range(8):
+            base = PATTERN_START + index * TRACK_STRIDE + pat * PATTERN_STRIDE
+            header = (31 if pat == 0 else 15, 0, 3, 0, *([0] * (0x128 - 0x104)))
+            metadata = byte_differences(
+                lambda offset: image[base + offset], enumerate(header, start=0x100)
+            )
+            invalid = [step + 1 for step in range(32)
+                       if image[base + step * 8 + 2] & 63
+                       and not 1 <= image[base + step * 8 + 3] <= 127]
+            row = counted.get(pat + 1, {})
+            outside = row.get("steps_outside_authored_subset", 0)
+            locks = row.get("parameter_lock_data", False)
+            if metadata or invalid or outside or locks:
+                outcomes.append({
+                    "pattern": pat + 1,
+                    "metadata_differences": metadata,
+                    "unplayable_velocity_steps": invalid,
+                    "steps_outside_authored_subset": outside,
+                    "parameter_lock_data": locks,
+                })
+        tracks.append({
+            "track": track,
+            # Keep editable identities stable across subsetting and independent
+            # of the shared PCM. Two native lanes may hit the same WAV together.
+            "sound_id": index,
+            "sample_slot": slot,
+            "control_differences": changes,
+            "track_metadata_differences": track_meta,
+            "patterns": outcomes,
+        })
+        by_pcm.setdefault(slot, []).append(index)
+        has_differences |= bool(changes or track_meta or outcomes)
+    return {
+        "scope": "Compared with the authored subset only; no conversion or parity is certified.",
+        "has_known_differences": has_differences,
+        "unverified": ["pattern chains", "track playback modes", "mix and FX", "timing and audio parity"],
+        "project_metadata_differences": project_meta,
+        "tracks": tracks,
+        "shared_pcm": [{"sample_slot": slot, "sound_ids": sound_ids}
+                       for slot, sound_ids in sorted(by_pcm.items()) if len(sound_ids) > 1],
+    }
+
+
 def inspect(image, pcm_folder, tracks):
     if len(image) != PROJECT_SIZE or struct.unpack_from("<4sII", image) != (b"RUSE", PROJECT_SIZE, 1):
         raise ValueError("expected a complete native RUSE v1 project")
@@ -116,6 +190,7 @@ def inspect(image, pcm_folder, tracks):
         "required_frames": total,
         "over_budget_frames": None if total is None else max(total - POOL_FRAMES, 0),
         "fits_pcm": total is not None and total <= POOL_FRAMES,
+        "migration": migration_report(image, summaries),
     }
 
 
