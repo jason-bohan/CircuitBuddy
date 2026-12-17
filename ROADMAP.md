@@ -26,6 +26,7 @@ Two milestone numberings exist. "Product #" is the dependency-ordered list in th
 
 | Item | Status |
 | --- | --- |
+| Move one Buddy Play note in time | 🚧 Codex (2026-12-17 10:31), codex/buddy-note-step. web/rings-edits.js, web/buddy-play-roll.js, tests/test_native_grid_rehearsal.py. |
 | Browser Bass AudioWorklet and device-rate playback | ✅ Pacdot (2026-12-17). Real Bass DSP on the caller’s browser audio context, rate-correct at 44.1 and 48 kHz; live Cutoff, scheduled gates, independent owners and instances. Track 2 picker and routing remain separate. |
 | Change one Buddy Play note's pitch | ✅ Codex (2026-12-16). Moved step 13 D4 to E4 during playback. Reloaded Buddy Backbeat revision 12 and measured G3/B3/E4 on two loops, velocities 127/127/64 and gates 2/2/6 sixteenths. |
 | Edit one Buddy Play note velocity | ✅ Codex (2026-12-16). Select a pitch and use Velocity or FM-1 K4. Simulator revision 11 replays step 13 G3/B3/D4 at 127/127/64 with gates of 2/2/6 sixteenths. Verified per-voice gain and release on two laps, and uninterrupted attacks during a cold velocity-layer fetch. |
