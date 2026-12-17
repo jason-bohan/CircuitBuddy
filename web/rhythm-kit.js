@@ -93,9 +93,9 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
           wav=await sourceWave(targetPack,slot);
         }catch{continue;}
         if(current!==fmEpoch || !fmReady() || pack!==targetPack || fmKitSlots.has(slot))continue;
-        let preview;
-        try{preview=wavePreview(wav,1);}catch(error){report(error.message);continue;}
-        const {count,pcmOffset}=preview;
+        let parsed;
+        try{parsed=wavePreview(wav,1);}catch(error){report(error.message);continue;}
+        const {count,pcmOffset}=parsed;
         const frames=Math.min(count,KIT_POOL_FRAMES-fmKitPoolUsed);
         if(frames<=0)continue;
         fm.send([240,125,67,66,56,targetPack,slot,frames&127,(frames>>7)&127,(frames>>14)&127,247]);
@@ -417,6 +417,7 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
       }
       if(!rows.some(r=>r.id===row.id))rows.push(row);
       sampleCache.set(`${id}:${row.id}`,Promise.resolve(wav));
+      peaks.delete(row.id);miniatures.delete(row.id);
       endPreview();
       if(owner){
         owner.refs[dest]=row.id;owner.save(dest);message("Saved to pad "+(dest+1));
