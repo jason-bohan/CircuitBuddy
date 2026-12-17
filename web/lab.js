@@ -41,22 +41,39 @@ const cardMode=query.get("card")==="sim" && query.get("pattern")==="buddy-backbe
 let modulePanel;
 let trackTwoFocus=false, trackTwoEngine="WTS", bassAudio=null, bassCutoff=62;
 let stagedEngine=null, bassLoad=null;
+let trackTwoAssigned=false, restoringBass=null;
 const bassKeys=new Map();
 function releaseBassKey(id){
  const note=bassKeys.get(id);
- if(note){bassKeys.delete(id);try{note.audio.noteOff(note.ref);}catch(error){msg(error.message);}}
+ if(note){bassKeys.delete(id);try{note.audio?.noteOff(note.ref);}catch(error){msg(error.message);}}
 }
 function releaseBassKeys(){
  for(const id of bassKeys.keys())releaseBassKey(id);
 }
-function resetTrackTwo(){
- trackTwoFocus=false;trackTwoEngine="WTS";bassCutoff=62;stagedEngine=bassLoad=null;
+// Buddy Grid exits before its Save callback. The assignment belongs to the project.
+function releaseTrackTwoSession(){
+ trackTwoFocus=false;stagedEngine=bassLoad=restoringBass=null;
  releaseBassKeys();bassAudio?.dispose();bassAudio=null;
+}
+// Opening a card can precede the first audio gesture. Prepare its voice on focus or key-down.
+function restoredBassVoice(){
+ if(bassAudio)return Promise.resolve(bassAudio);
+ if(restoringBass)return restoringBass;
+ const request=enable().then(async()=>{
+   if(restoringBass!==request)return null;
+   const voice=await createBassAudio(rig.ctx,rig.filter);
+   if(restoringBass!==request){voice.dispose();return null;}
+   voice.setCutoff(bassCutoff);
+   bassAudio=voice;
+   return voice;
+ }).finally(()=>{if(restoringBass===request)restoringBass=null;});
+ restoringBass=request;
+ return request;
 }
 function bassFocused(){return trackTwoFocus&&trackTwoEngine==="Bass";}
 function setBassCutoff(value){
  if(!bassFocused())return;
- try{bassAudio.setCutoff(value);bassCutoff=value;render();}catch(error){msg(error.message);}
+ try{bassAudio?.setCutoff(value);bassCutoff=value;dirty();render();}catch(error){msg(error.message);}
 }
 let cardBusy=false,cardRevision=0;
 const songName=query.get("project")??"Buddy Backbeat";
@@ -388,8 +405,16 @@ async function keyDown(id,note,velocity=127){
  if(editPage==="trackTwoPicker")return;
  if(bassFocused()){
    releaseBassKey(id);
-   try{const audio=bassAudio;bassKeys.set(id,{audio,ref:audio.noteOn(note,velocity,"keys")});}
-   catch(error){msg("Could not play Bass · "+error.message);}
+   // A key can be released or played again while the cold worklet starts.
+   const held={audio:null,ref:null};
+   bassKeys.set(id,held);
+   try{
+     const audio=bassAudio??await restoredBassVoice();
+     if(audio&&bassKeys.get(id)===held){
+       held.ref=audio.noteOn(note,velocity,"keys");
+       held.audio=audio;
+     }
+   }catch(error){if(bassKeys.get(id)===held){bassKeys.delete(id);msg("Could not play Bass · "+error.message);}}
    return;
  }
  const token={};
@@ -766,16 +791,17 @@ async function applyTrackTwo(){
      if(bassLoad!==request)return;
      const ready=await createBassAudio(rig.ctx,rig.filter);
      if(bassLoad!==request||!trackTwoFocus||editPage!=="trackTwoPicker"){ready.dispose();return;}
-     bassAudio=ready;bassCutoff=62;
+     ready.setCutoff(bassCutoff);bassAudio=ready;
    }catch(error){
      if(bassLoad===request){bassLoad=null;render();msg(error.message);}
      return;
    }
  }else{
-   releaseBassKeys();bassAudio?.dispose();bassAudio=null;
+   restoringBass=null;releaseBassKeys();bassAudio?.dispose();bassAudio=null;
  }
  releaseChord();panelArp.clear();pendingNotes.clear();
  trackTwoEngine=wanted;
+ trackTwoAssigned=true;dirty();
  closeTrackTwoPicker();
 }
 function chooseMenu(index,confirmed=false){
@@ -825,7 +851,7 @@ function showMenu(){
  if(picker){
    $("menuInspector").style.setProperty("--section-accent",sectionColors.trackTwoPicker.accent);
    $("menuTitle").textContent="Pick engine · Track 2";
-   $("menuDetail").textContent=bassLoad?"Loading Bass…":"Live keys only. Bass selection is not saved.";
+   $("menuDetail").textContent=bassLoad?"Loading Bass…":"Apply an engine, then Save to keep it with this project.";
    const menuKey=[editPage,trackTwoEngine,stagedEngine,!!bassLoad].join("/");
    if(displayedMenu!==menuKey){
      $("menuRows").replaceChildren();
@@ -846,7 +872,7 @@ function showMenu(){
  }
  if(bass){
    $("menuTitle").textContent="Track 2 · Bass";
-   $("menuDetail").textContent="Live keys only · Session only";
+   $("menuDetail").textContent="Live keys · Save stores Bass and Cutoff";
    $("chorusControls").hidden=$("scanControl").hidden=$("audition").hidden=true;
    if(displayedMenu!=="bass-live"){
      $("menuRows").replaceChildren();
@@ -1776,6 +1802,7 @@ async function save(){if(cardBusy)return;try{
  const part=rings.snapshot(recordTick());
  const pad=OrganLoop.load(padLoop.snapshot());pad.held=new Map(padLoop.held);pad.finish(recordTick());
  const pattern={version:3,patternLength,bpm:bpm(),steps,tracks,...(backbeat?{fillEdits,padMotion,padPreset:program.id,padRegions:bloom.regions,padPatch:bloom.patch.map((v,i)=>i===11?50:i===16?0:v)}:{}),gridEffect:fx,chorus,tape,scan,organ,
+   ...(trackTwoAssigned?{trackTwo:{engine:trackTwoEngine,cutoff:bassCutoff}}:{}),
    ...(pad.notes.length||hasPadMotion()?{pressureBloom:{length:pad.length,notes:pad.notes}}:{}),
    organLoop:take.snapshot(),...(part?{rings:part}:{}),...(rig.engine==="Rings"?{rollView:"Rings"}:{}),engine:rig.engine==="Rings"?"Organ":rig.engine,arpMode,engineArps:{...engineArps},master:Number($("master").value),filter:Number($("filter").value)};
  if(cardMode){
@@ -1786,7 +1813,7 @@ async function save(){if(cardBusy)return;try{
  }catch(e){msg(cardMode?"Could not save "+songName+" · "+e.message:"Browser storage unavailable");}
  finally{if(cardMode)setCardBusy(false);}}
 $("save").onclick=save;
-async function loadProject(initial=false){if(cardBusy)return;modulePanel?.startTarget(null);modulePanel?.cancelTrackTwoHold();closeTrackTwoPicker();resetTrackTwo();cancelStepModifiers();try{
+async function loadProject(initial=false){if(cardBusy)return;modulePanel?.startTarget(null);modulePanel?.cancelTrackTwoHold();closeTrackTwoPicker();releaseTrackTwoSession();cancelStepModifiers();try{
  let p,card;
  if(cardMode){
    setCardBusy(true);card=await cardRequest("GET");p=card.pattern;
@@ -1809,6 +1836,8 @@ async function loadProject(initial=false){if(cardBusy)return;modulePanel?.startT
  if(!restoredChorus||typeof restoredChorus.on!=="boolean"||!int(restoredChorus.mode,0,2)||!int(restoredChorus.tone,0,127))throw Error();
  const restoredTape=p.tape===undefined?defaultTape:p.tape;if(!validTape(restoredTape))throw Error("Invalid WTS Tape FX");
  const savedScan=p.scan===undefined?defaultScan:p.scan;if(!int(savedScan,0,127))throw Error();
+ const slotTwo=p.trackTwo===undefined?{engine:"WTS",cutoff:62}:p.trackTwo;
+ if(!slotTwo||!["WTS","Bass"].includes(slotTwo.engine)||!int(slotTwo.cutoff,0,127)||Object.keys(slotTwo).length!==2)throw Error("Invalid Track 2 assignment");
  const restoredOrgan=p.organ??defaultOrgan,engine=p.engine??"WTS";
  if(!int(restoredOrgan.stops,0,3)||!int(restoredOrgan.speed,0,127)||!["Organ","WTS"].includes(engine))throw Error();
  const restoredLoop=p.organLoop===undefined?new OrganLoop(p.patternLength):OrganLoop.load(p.organLoop);
@@ -1829,6 +1858,7 @@ async function loadProject(initial=false){if(cardBusy)return;modulePanel?.startT
  const showRings=(initial && query.get("view")==="rings") || p.rollView==="Rings";
  const focus=showRings?ringsIndex:engine==="Organ"?organIndex:0;
  rings.setLane(p.rings);ringsVersion++;
+ trackTwoAssigned=p.trackTwo!==undefined;trackTwoEngine=slotTwo.engine;bassCutoff=slotTwo.cutoff;
  for(const name of Object.keys(engineArps))engineArps[name]=p.engineArps?.[name]??p.arpMode??0;
  setLabEngine(focus);organ={...restoredOrgan};rig.setOrgan(organ);
  clearGridPerformance();cancelDials();
@@ -1878,7 +1908,7 @@ $("openScreen").onclick=()=>{
  if(screenWindow)screenWindow.focus();
  else msg("Allow the pop-up to open the screen");
 };
-window.addEventListener("pagehide",()=>{resetTrackTwo();screenWindow?.close();});
+window.addEventListener("pagehide",()=>{releaseTrackTwoSession();screenWindow?.close();});
 window.addEventListener("message",async e=>{
  if(e.origin!==location.origin||![pop,$("fm").contentWindow].includes(e.source)||e.data?.app!=="CircuitBuddy")return;
  const m=e.data,peer=e.source===pop?"pop":"dock",voice=peer+"-"+m.k;
@@ -2045,7 +2075,7 @@ setupHardwareMidi({
 if(cardMode && query.get("module")==="buddy-grid"){
  let lowerOctave=0, moduleSlot=0;
  modulePanel=nativeGrid({pack:packName,project:songName,openPacks:kind=>packPicker.open(kind),
-   openEffects:shiftKey=>openTrackFX({shiftKey}),openTrackTwoPicker,closeTrackTwoPicker,resetTrackTwo:()=>{resetTrackTwo();render();},
+   openEffects:shiftKey=>openTrackFX({shiftKey}),openTrackTwoPicker,closeTrackTwoPicker,resetTrackTwo:()=>{releaseTrackTwoSession();render();},
    applyStart(slot,delta){
      if(slot===9)updateScan(scan+delta);
      else if(slot===1)changeDial(1,{kind:"macro",lane:0,min:0,max:127},tracks[0].macro[1]+delta);
@@ -2066,6 +2096,7 @@ if(cardMode && query.get("module")==="buddy-grid"){
          const slot=value<=8?0:value-8;
          if(trackTwoFocus&&slot!==1){releaseBassKeys();closeTrackTwoPicker();}
          trackTwoFocus=slot===1;
+         if(bassFocused()&&!bassAudio&&!restoringBass)restoredBassVoice().catch(error=>{if(bassFocused())msg(error.message);});
          moduleSlot=slot;
          const name=rehearsalSlots[slot];
          if(name&&!(slot===1&&editPage==="trackTwoPicker"))selectKeyboardEngine(name);

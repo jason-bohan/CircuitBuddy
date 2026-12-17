@@ -82,13 +82,13 @@ export function drawDisplay(svg,state,menu){
       label(224,y+20,status,12,picked?accent:dim,"end");
     });
     label(8,225,"SEQ Back",12,accent);
-    label(232,225,loading?"Loading…":staged?"SEL Apply":"Live keys · Session only",11,dim,"end");
+    label(232,225,loading?"Loading…":staged?"SEL Apply":"Live keys",11,dim,"end");
     return;
   }
   if(typeof state.bassCutoff==="number"){
     rect(0,0,240,22,0,"none",band);label(8,15,"TRACK 2 · FM-1",12,accent);
     label(8,52,"Bass",32);
-    label(8,82,"LIVE KEYS · SESSION ONLY",13,dim);
+    label(8,82,"LIVE KEYS · PROJECT PATCH",13,dim);
     label(8,130,"K1 Cutoff",20);label(232,130,state.bassCutoff,20,accent,"end");
     rect(8,146,224,16,4,edge,black);
     if(state.bassCutoff)rect(8,146,224*state.bassCutoff/127,16,4,"none",accent);

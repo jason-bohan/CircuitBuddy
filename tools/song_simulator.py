@@ -150,6 +150,11 @@ def valid_pad_patch(patch):
         integer(v, 0, 100) and (i < 13 or v in (0, 100)) for i, v in enumerate(patch)))
 
 
+def valid_track_two(track):
+    return (isinstance(track, dict) and track.keys() == {"engine", "cutoff"}
+            and track["engine"] in ("WTS", "Bass") and integer(track["cutoff"], 0, 127))
+
+
 def valid_snapshot(p):
     if not isinstance(p, dict) or p.get("version") != 3:
         return False
@@ -157,6 +162,7 @@ def valid_snapshot(p):
         pad_length = p.get("pressureBloom", {}).get("length", p["patternLength"])
         return (step_count(p["patternLength"]) and integer(p["bpm"], 40, 240)
             and valid_kit(p["tracks"], p["steps"]) and valid_phrase(p["organLoop"])
+            and ("trackTwo" not in p or valid_track_two(p["trackTwo"]))
             and ("padMotion" not in p or valid_pad_motion(
                 p["padMotion"], pad_length))
             and ("padPatch" not in p or valid_pad_patch(p["padPatch"]))
@@ -354,7 +360,8 @@ class Handler(SimpleHTTPRequestHandler):
                 if snapshot.get("rings") is not None and not valid_rings(snapshot["rings"]):
                     raise ValueError("Invalid Rings lane")
             elif valid_snapshot(snapshot):
-                # Legacy clients own the kit and Organ. Ignore even a stale Rings copy.
+                # Legacy clients own the kit and Organ. Other parts may be stale copies.
+                snapshot.pop("trackTwo", None)
                 snapshot.pop("rings", None)
                 snapshot.pop("pressureBloom", None)
                 snapshot.pop("padRegions", None)
@@ -385,6 +392,8 @@ class Handler(SimpleHTTPRequestHandler):
                 elif snapshot.get("rings") is None:
                     # Explicit null clears the optional lane in a revision-checked save.
                     snapshot.pop("rings", None)
+                if "trackTwo" not in snapshot and "trackTwo" in current:
+                    snapshot["trackTwo"] = current["trackTwo"]
                 if "tape" not in snapshot and "tape" in current:
                     snapshot["tape"] = current["tape"]
                 if "fillEdits" not in snapshot and "fillEdits" in current:

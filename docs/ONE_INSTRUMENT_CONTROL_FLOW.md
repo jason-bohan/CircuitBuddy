@@ -91,6 +91,9 @@ The FM-1 shows **Track 2 · Bass** when the voice is ready. Play FM-1
 keys and turn K1 for Cutoff. Hold Number 2 again and Apply WTS to return;
 its Scan and settings are unchanged. Back cancels a staged choice.
 
-Bass here is a live, session-only audition using the FM-1 DSP: there is
-no Bass phrase scheduling or Bass assignment in the project file.
-Rhythm drums and other Buddy tracks keep their existing jobs.
+Press **Save** in Buddy Grid to keep the applied Track 2 engine and its Bass
+Cutoff on the simulator card. Reopen the project and tap **Sample → 2**
+to play the saved sound. Applying WTS and saving makes WTS the Track 2
+engine on the next load. Projects from before this feature open with WTS
+and a Bass Cutoff of 62. This page supports live Bass keys. Sequencing a
+Bass phrase is a separate roadmap item.

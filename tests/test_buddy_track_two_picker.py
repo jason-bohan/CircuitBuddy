@@ -16,12 +16,13 @@ import song_simulator as sim
                      "Install Unicorn and set CB_BROWSER_TRACK_TWO_PICKER_TEST for Chromium")
 class TrackTwoPicker(unittest.TestCase):
     @contextmanager
-    def panel(self, *, saved_once=False):
+    def panel(self, *, original=None, final_revision=1):
         from playwright.sync_api import expect, sync_playwright
 
         with tempfile.TemporaryDirectory() as card, sync_playwright() as pw:
             folder = Path(card, "00_Buddy", "Buddy Backbeat")
-            original = sim.new_backbeat()
+            if original is None:
+                original = sim.new_backbeat()
             sim.project_store.save(folder, original, sim.IDENTITY)
             with sim.server_for(card, 0, native_grid=True) as server:
                 thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -37,12 +38,12 @@ class TrackTwoPicker(unittest.TestCase):
                         expect(rhythm.locator("output").last).to_contain_text("Drum Kit")
                         yield page, rhythm, url
                         saved, revision, _ = sim.project_store.load(folder, sim.IDENTITY)
-                        if saved_once:
-                            self.assertEqual(revision, 2)
-                            for field in ("engine", "scan", "steps", "tracks"):
-                                self.assertEqual(saved.get(field), original.get(field), field)
+                        self.assertEqual(revision, final_revision)
+                        if revision > 1:
+                            for field, value in original.items():
+                                self.assertEqual(saved[field], value, field)
                         else:
-                            self.assertEqual((saved, revision), (original, 1))
+                            self.assertEqual(saved, original)
                 finally:
                     server.shutdown()
                     thread.join()
@@ -70,18 +71,33 @@ class TrackTwoPicker(unittest.TestCase):
         page.route("**/api/simulator/native-grid?*", request)
         return words, held, gates
 
+    def monitor_bass(self, page):
+        page.evaluate("""() => {
+            const RealNode = AudioWorkletNode;
+            window.AudioWorkletNode = class extends RealNode {
+                constructor(ctx, name, opts) {
+                    super(ctx, name, opts);
+                    if (name !== 'fm1-bass') return;
+                    const analyser = ctx.createAnalyser();
+                    this.connect(analyser);
+                    const pcm = new Float32Array(analyser.fftSize);
+                    window.bassPeak = () => {
+                        analyser.getFloatTimeDomainData(pcm);
+                        return Math.max(...pcm.map(Math.abs));
+                    };
+                    const send = this.port.postMessage.bind(this.port);
+                    this.port.postMessage = message => {
+                        if (message.op === 'cutoff') window.workletCutoff = message.cutoff;
+                        send(message);
+                    };
+                }
+            };
+        }""")
+
     def test_live_bass_apply_and_restore(self):
         from playwright.sync_api import expect
         with self.panel() as (page, rhythm, _):
-            page.evaluate("""() => {
-                const RealNode=AudioWorkletNode;
-                window.AudioWorkletNode=class extends RealNode {
-                    constructor(ctx,name,opts){super(ctx,name,opts);if(name==='fm1-bass'){
-                        const analyser=ctx.createAnalyser();analyser.fftSize=2048;this.connect(analyser);
-                        window.bassPeak=()=>{const pcm=new Float32Array(2048);analyser.getFloatTimeDomainData(pcm);return Math.max(...pcm.map(Math.abs));};
-                    }}
-                };
-            }""")
+            self.monitor_bass(page)
             fm = page.frame_locator("#fm")
             lcd = fm.get_by_role("img", name="FM-1 instrument display")
             n2 = rhythm.get_by_role("button", name="Number 2", exact=True)
@@ -92,8 +108,9 @@ class TrackTwoPicker(unittest.TestCase):
             page.get_by_role("button", name="Bass · Available", exact=True).click()
             expect(lcd).to_contain_text("Staged")
             page.get_by_role("button", name="Apply", exact=True).click()
-            expect(lcd).to_contain_text("SESSION ONLY")
+            expect(lcd).to_contain_text("LIVE KEYS · PROJECT PATCH")
             expect(lcd).to_contain_text("K1 Cutoff")
+            expect(page.get_by_role("slider", name="K1 Cutoff")).to_have_value("62")
             fm.get_by_role("button", name="HOME", exact=True).focus()
             page.keyboard.down("a")
             page.wait_for_function("window.bassPeak && window.bassPeak() > 0.03")
@@ -111,25 +128,75 @@ class TrackTwoPicker(unittest.TestCase):
             page.get_by_role("button", name="Apply", exact=True).click()
             expect(lcd).to_contain_text("WTS")
 
-    def test_bass_audition_saves_and_cold_opens_wts(self):
+    def test_save_and_cold_recall_bass_cutoff_then_wts(self):
         from playwright.sync_api import expect
-        with self.panel(saved_once=True) as (page, rhythm, _):
+
+        song = sim.new_backbeat()
+        song.update(bpm=113, scan=75)
+        song["steps"][5].update(on=True, velocity=79)
+        song["tracks"][0]["macro"][0] = 87
+        with self.panel(original=song, final_revision=3) as (page, rhythm, url):
+            browser = page.context.browser
+
+            def select_track(expected_engine):
+                status = rhythm.locator("output").last
+                expect(status).to_contain_text("Drum Kit")
+                rhythm.get_by_role("button", name="Sample Sample Mode", exact=True).click()
+                rhythm.get_by_role("button", name="Number 2", exact=True).click()
+                expect(status).to_contain_text(f"Slot 2 · {expected_engine}")
+
+            def assign(engine):
+                self.press_pointer(page, rhythm.get_by_role("button", name="Number 2", exact=True))
+                expect(lcd).to_contain_text("PICK ENGINE · TRACK 2")
+                page.mouse.up()
+                page.get_by_role("button", name=f"{engine} · Available", exact=True).click()
+                fm.get_by_role("button", name="SEL", exact=True).press("Enter")
+
+            def card_after_save(revision, engine):
+                expect(page.locator("#status")).to_contain_text(f"revision {revision}")
+                card = page.request.get(url.rstrip("/") + sim.API).json()
+                self.assertEqual(card["revision"], revision)
+                pattern = card["pattern"]
+                self.assertEqual(pattern.pop("trackTwo"), {"engine": engine, "cutoff": 101})
+                return pattern
+
+            def cold_open():
+                page.close()
+                fresh = browser.new_page()
+                fresh.set_default_timeout(5000)
+                fresh.goto(url)
+                panel = fresh.frame_locator("#fm")
+                return fresh, fresh.locator("#nativeGrid"), panel, panel.get_by_role("img", name="FM-1 instrument display")
+
             fm = page.frame_locator("#fm")
             lcd = fm.get_by_role("img", name="FM-1 instrument display")
-            n2 = rhythm.get_by_role("button", name="Number 2", exact=True)
-            rhythm.get_by_role("button", name="Sample Sample Mode", exact=True).click()
-            self.press_pointer(page, n2)
-            expect(lcd).to_contain_text("PICK ENGINE · TRACK 2")
-            page.mouse.up()
-            page.get_by_role("button", name="Bass · Available", exact=True).click()
-            fm.get_by_role("button", name="SEL", exact=True).press("Enter")
-            expect(lcd).to_contain_text("SESSION ONLY")
+            select_track("WTS")
+            assign("Bass")
+            page.get_by_role("slider", name="K1 Cutoff").fill("101")
+            expect(lcd).to_contain_text("101")
+            rhythm.get_by_role("button", name="Setup Save", exact=True).click()
+            expect(rhythm.get_by_role("button", name="Reload Buddy Backbeat")).to_be_visible()
+            bass_song = card_after_save(2, "Bass")
+
+            page, rhythm, fm, lcd = cold_open()
+            self.monitor_bass(page)
+            select_track("Bass")
+            expect(lcd).to_contain_text("101")
+            expect(page.get_by_role("slider", name="K1 Cutoff")).to_have_value("101")
+            fm.get_by_role("button", name="HOME", exact=True).focus()
+            page.keyboard.down("a")
+            try:
+                page.wait_for_function("window.workletCutoff === 101 && window.bassPeak?.() > 0.03")
+            finally:
+                page.keyboard.up("a")
+            page.wait_for_function("window.bassPeak() < 0.002")
+
+            assign("WTS")
+            expect(lcd).to_contain_text("WTS")
             fm.get_by_role("button", name="SAVE", exact=True).press("Enter")
-            expect(page.locator("#status")).to_contain_text("revision 2")
-            page.reload()
-            expect(rhythm.locator("output").last).to_contain_text("Drum Kit")
-            rhythm.get_by_role("button", name="Sample Sample Mode", exact=True).click()
-            n2.click()
+            self.assertEqual(card_after_save(3, "WTS"), bass_song)
+            page, rhythm, fm, lcd = cold_open()
+            select_track("WTS")
             expect(lcd).to_contain_text("WTS")
 
     def test_bass_load_cannot_win_after_focus_moves(self):
@@ -166,7 +233,7 @@ class TrackTwoPicker(unittest.TestCase):
             page.wait_for_function("window.canceledBass===1")
             rhythm.get_by_role("button", name="Number 2", exact=True).click()
             expect(rhythm.locator("output").last).to_contain_text("Slot 2 · WTS")
-            expect(lcd).not_to_contain_text("SESSION ONLY")
+            expect(lcd).not_to_contain_text("K1 Cutoff")
 
     def test_sample_tap_long_hold_picker_scope_fx_and_note(self):
         from playwright.sync_api import expect
