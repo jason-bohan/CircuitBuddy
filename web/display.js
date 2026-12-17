@@ -10,9 +10,10 @@ import {drawBuddyRollScreen} from "./buddy-play-roll.js";
 const ns="http://www.w3.org/2000/svg";
 const black="#0b1016",ink="#f2f5f8",dim="#b7c2cc",edge="#73818e";
 const blue="#82d0ff",green="#84e7c2";
-export const trackTwoEngines = [
-  ["WTS", "Current"], ["Bass", "Unavailable"], ["Organ", "Unavailable"], ["Rings", "Unavailable"],
-];
+export function trackTwoChoices(current="WTS",staged=null){
+  return ["WTS","Bass","Organ","Rings"].map((name,i)=>
+    [name,name===current?"Current":name===staged?"Staged":i<2?"Available":"Unavailable"]);
+}
 export const sectionColors={
   engines:{accent:blue,band:"#183344"},
   trackTwoPicker:{accent:blue,band:"#183344"},
@@ -72,14 +73,26 @@ export function drawDisplay(svg,state,menu){
   if(state.page==="trackTwoPicker"){
     rect(0,0,240,22,0,"none",band);label(8,15,"PICK ENGINE · TRACK 2",12,accent);
     label(8,49,"Track 2 engine",24);
-    trackTwoEngines.forEach(([name,status],i)=>{
+    const {current,staged,loading}=state.trackTwoPicker??{};
+    trackTwoChoices(current,staged).forEach(([name,status],i)=>{
       const y=60+36*i;
-      rect(8,y,224,30,4,i===0?accent:edge,i===0?band:black);
-      label(16,y+20,name,16,i===0?ink:dim);
-      label(224,y+20,status,12,i===0?accent:dim,"end");
+      const picked=status==="Current"||status==="Staged";
+      rect(8,y,224,30,4,picked?accent:edge,picked?band:black);
+      label(16,y+20,name,16,picked?ink:dim);
+      label(224,y+20,status,12,picked?accent:dim,"end");
     });
     label(8,225,"SEQ Back",12,accent);
-    label(232,225,"No assignment changes",11,dim,"end");
+    label(232,225,loading?"Loading…":staged?"SEL Apply":"Live keys · Session only",11,dim,"end");
+    return;
+  }
+  if(typeof state.bassCutoff==="number"){
+    rect(0,0,240,22,0,"none",band);label(8,15,"TRACK 2 · FM-1",12,accent);
+    label(8,52,"Bass",32);
+    label(8,82,"LIVE KEYS · SESSION ONLY",13,dim);
+    label(8,130,"K1 Cutoff",20);label(232,130,state.bassCutoff,20,accent,"end");
+    rect(8,146,224,16,4,edge,black);
+    if(state.bassCutoff)rect(8,146,224*state.bassCutoff/127,16,4,"none",accent);
+    label(8,222,"Hold 2 to change engine",12,dim);
     return;
   }
   if(state.page==="arp"){

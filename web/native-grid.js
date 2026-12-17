@@ -2,7 +2,7 @@ import {bindHeldButton} from "./rhythm-gestures.js";
 
 // The stock pack picker belongs to the host. Inside Buddy Grid the same panel
 // layout sends edges to the Thumb image and displays its framebuffer.
-export function nativeGrid({pack, project, openPacks, openEffects, applyStart, openTrackTwoPicker, closeTrackTwoPicker, transport, unlock, receive, saveProject, reloadProject}) {
+export function nativeGrid({pack, project, openPacks, openEffects, applyStart, openTrackTwoPicker, closeTrackTwoPicker, resetTrackTwo, transport, unlock, receive, saveProject, reloadProject}) {
   const original = document.querySelector(".rhythm-case");
   const panel = original.cloneNode(true);
   const find = id => panel.querySelector("#" + id);
@@ -171,6 +171,7 @@ export function nativeGrid({pack, project, openPacks, openEffects, applyStart, o
   }
   function fail(error) {
     failed = true;
+    resetTrackTwo();
     invalidateStart();
     cancelTrackTwoHold();
     closeTrackTwoPicker();
@@ -211,6 +212,7 @@ export function nativeGrid({pack, project, openPacks, openEffects, applyStart, o
     info.textContent = pack + " · " + project + " · " + description;
     if (state.exited) {
       exited = true;
+      resetTrackTwo();
       invalidateStart();
       cancelTrackTwoHold();
       closeTrackTwoPicker();
@@ -272,7 +274,7 @@ export function nativeGrid({pack, project, openPacks, openEffects, applyStart, o
         if (!token || failed || exited) return;
         clearTrackTwoHold();
         if (button === trackTwo && record.getAttribute("aria-pressed")==="true") return;
-        if (button === sample || button === note) closeTrackTwoPicker();
+        if (button === sample || button === note || (numbers.includes(button) && button !== trackTwo)) closeTrackTwoPicker();
         if (button === sample) sampleHeld = true;
         let hold = null;
         if (button === trackTwo && !sampleHeld && !panel.hidden) {
@@ -334,6 +336,7 @@ export function nativeGrid({pack, project, openPacks, openEffects, applyStart, o
       if (record.getAttribute("aria-pressed")==="true") return "Finish recording before changing Buddy slots.";
       if (!Number.isInteger(slot) || slot < 0 || slot >= numbers.length) return "Choose a valid Buddy slot.";
       cancelTrackTwoHold();
+      if(slot!==1)closeTrackTwoPicker();
       // Queue the same input edges as the simulated panel. Only the guest's
       // selection reply changes the shared engine and hardware-style LEDs.
       for (const [index,value] of [[8,1],[8,0],[slot,1],[slot,0]]) {
