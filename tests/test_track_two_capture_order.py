@@ -38,6 +38,9 @@ class NativeTrackTwoCaptureOrder(unittest.TestCase):
         cls.addClassCleanup(folder.cleanup)
         app = Path(folder.name) / "firmware"
         shutil.copytree(ROOT / "firmware", app, ignore=shutil.ignore_patterns("build"))
+        companion = Path(folder.name) / "rhythm-companion"
+        companion.mkdir()
+        shutil.copy2(ROOT / "rhythm-companion/drum-engine.c", companion / "drum-engine.c")
         result = subprocess.run(
             [sys.executable, str(BUILD), str(app), "--host"], cwd=ROOT,
             env={**os.environ, "FM1B_COMPANION": "1"},
