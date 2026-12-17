@@ -80,6 +80,16 @@ window.addEventListener("message",e=>{
      k.angle=-135+270*Math.max(0,bp.roll.selected??0)/Math.max(1,bp.roll.length-1);
      k.ind.setAttribute("transform",`rotate(${k.angle} ${k.x} ${k.y})`);
    }
+   if(typeof s.bassCutoff==="number"){
+     if(i===0){
+       k.g.setAttribute("aria-label","K1 Cutoff");
+       k.angle=-135+270*s.bassCutoff/127;
+       k.ind.setAttribute("transform",`rotate(${k.angle} ${k.x} ${k.y})`);
+     }else{
+       k.g.setAttribute("aria-label","Knob 2");
+       k.g.setAttribute("aria-disabled","true");
+     }
+   }
  }
  if(!bp&&!s.midi&&!menus[s.page]&&!["arp","trackfx","envelope"].includes(s.page)){lcd.replaceChildren();displayMessage("MIDI offline");}
  else drawDisplay(lcd,s,menus[s.page]);

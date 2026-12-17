@@ -335,29 +335,39 @@ function drawSample() {
 function drawPhrase() {
   const rec = ["", "REC  OVERDUB", "REC  REPLACE"][Math.min(state.record_mode, 2)];
   const bars = Math.max(1, state.phrase_bars || 8);
-  const x0 = 96, y0 = 56, w = W - 152, h = 230, bw = w / bars;
-  stable("phrase", [state.phrase_track, state.track, state.title, state.record_mode, state.bar_origin, state.bar, bars, state.bpm_x10, state.notes], () => {
+  const bar = state.bar ? (state.bar - 1) % bars : 0;
+  const first = Math.floor(bar / 8) * 8, end = Math.min(first + 8, bars);
+  const x0 = 96, y0 = 56, w = W - 152, h = 230, bw = w / Math.min(8, bars);
+  stable("phrase", [state.phrase_track, state.track, state.title, state.record_mode, state.bar_origin, bar, bars, state.bpm_x10, state.notes], () => {
   header(`TRACK ${state.phrase_track || state.track}`, state.title || "PHRASE", C.sky,
-    [[rec, C.rec], [`BAR ${state.bar_origin+state.bar} / ${state.bar_origin+bars}`, C.white], [state.bpm_x10 ? `${state.bpm_x10 / 10} BPM` : "", C.gray]]);
+    [[rec, C.rec], [`BAR ${state.bar_origin+bar+1} / ${state.bar_origin+bars}`, C.white], [state.bpm_x10 ? `${state.bpm_x10 / 10} BPM` : "", C.gray]]);
   const pitches = state.notes.map(n => n[2]);
   const low = Math.min(...pitches, 60) - 2, high = Math.max(...pitches, 64) + 2;
   const rows = high - low + 1, rh = h / rows;
   for (let r = 0; r < rows; r++) {
-    const black = [1, 3, 6, 8, 10].includes((high - r) % 12);
+    const pitch = high - r, black = [1, 3, 6, 8, 10].includes(pitch % 12);
     rect(x0, y0 + r * rh, w, rh, black ? "#0e161d" : C.panel);
     rect(56, y0 + r * rh + .5, 36, rh - 1, black ? "#1e242a" : "#c8ced4");
+    if (pitch % 12 === 0 && rh >= 10) text(59, y0 + r * rh, `C${pitch / 12 - 1}`, 10, C.ink);
   }
-  for (let b = 0; b <= bars; b++) {
-    rect(x0 + b * bw, y0, 1.5, h, C.rule);
-    if (b < bars) text(x0 + b * bw + 5, y0 - 15, String(state.bar_origin + b + 1), 11, b + 1 === state.bar ? C.white : C.gray);
+  for (let b = first; b < end; b++) {
+    const x = x0 + (b - first) * bw;
+    rect(x, y0, 1.5, h, C.rule);
+    text(x + 5, y0 - 15, String(state.bar_origin + b + 1), 11, b === bar ? C.white : C.gray);
+    for (let beat = 1; beat < 4; beat++) rect(x + beat * bw / 4, y0, 1, h, C.grid);
   }
+  rect(x0 + (end - first) * bw, y0, 1.5, h, C.rule);
   for (const [start, len, pitch, , flags] of state.notes) {
-    const x = x0 + start / 96 * bw, y = y0 + (high - pitch) * rh, done = Math.floor(start / 96) + 1 < state.bar;
-    rect(x + 1, y + 1, len / 96 * bw - 2, rh - 2, done ? C.sky : mix(C.panel, C.sky, .85), 2);
-    if (flags & 1) rect(x + 1, y + 1, 3, rh - 2, C.white, 1);
+    const from = Math.max(start, first * 96), to = Math.min(start + len, end * 96);
+    if (from >= to) continue;
+    const x = x0 + (from / 96 - first) * bw, y = y0 + (high - pitch) * rh + 1;
+    const span = (to - from) * bw / 96, width = Math.min(span, Math.max(1, span - 1));
+    const height = Math.max(1, rh - 2), done = Math.floor(start / 96) < bar;
+    rect(x, y, width, height, done ? C.sky : mix(C.panel, C.sky, .85), 2);
+    if ((flags & 1) && from === start) rect(x, y, Math.min(3, width), height, C.white, 1);
   }
   });
-  if (state.bar) rect(x0 + (state.bar - 1 + state.step / 16 + state.tick / 1536) * bw, y0 - 4, 2, h + 8, C.white);
+  if (state.bar) rect(x0 + (bar - first + state.step / 16 + state.tick / 1536) * bw, y0 - 4, 2, h + 8, C.white);
   strip(C.sky, "Hold a note for its gate and pitch");
 }
 

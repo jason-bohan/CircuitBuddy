@@ -72,6 +72,8 @@ const panel=[
 ["14-organ","Organ","Five drawbars, registration and the Rotor rate."]
 ].map(([key,title,desc])=>({kind:"FM‑1",title,desc,src:"../system/screens/"+key+".png",link:"../system/screens/"+key+"@2x.png"}));
 const screens=[...panel,
+{kind:"FM‑1",capture:true,title:"Track 2 Bass cutoff",desc:"The playable emulator at Cutoff 62. K1 moves the filter knee and dial together. Hold Rhythm 2 to choose another engine.",src:"captures/bass-cutoff.png"},
+{kind:"Second screen",capture:true,title:"Phrase crossing into bar 9",desc:"Browser replay of a 16-bar phrase. The first note carries in from bar 8. White leading edges mark fresh attacks.",src:"captures/extended-bar-9.png"},
 {kind:"Rhythm",title:"Split piano pads",desc:"Synth slots 3–8 show a two-octave pad keyboard. Return to a drum kit to restore its pads.",src:"../system/screens/15-rhythm-keyboard.png",link:"../system/screens/15-rhythm-keyboard@2x.png"},
 ...[
 ["1-sample-editor","Second-screen Sample","Waveform with room for trim and loop details."],
@@ -90,11 +92,12 @@ const detail=document.querySelector("#detail"), source=document.querySelector("#
 function select(i){
   active=i;
   const s=screens[i];
-  preview.src=s.src; preview.alt=s.title+" design reference";
-  badge.textContent=s.kind+" · design still"; index.textContent=String(i+1).padStart(2,"0")+" / "+screens.length;
+  const medium=s.capture?"Emulator capture":"Design still";
+  preview.src=s.src; preview.alt=s.title+" · "+medium;
+  badge.textContent=s.kind+" · "+medium; index.textContent=String(i+1).padStart(2,"0")+" / "+screens.length;
   title.textContent=s.title; detail.textContent=s.desc;
   source.href=s.link||s.src;
-  source.textContent=s.linkText||"Open full-size reference ↗";
+  source.textContent=s.linkText||(s.capture?"Open full-size capture ↗":"Open full-size reference ↗");
   for(const card of cards.children) card.setAttribute("aria-current",String(Number(card.dataset.index)===i));
 }
 function draw(){

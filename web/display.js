@@ -86,13 +86,33 @@ export function drawDisplay(svg,state,menu){
     return;
   }
   if(typeof state.bassCutoff==="number"){
-    rect(0,0,240,22,0,"none",band);label(8,15,"TRACK 2 · FM-1",12,accent);
-    label(8,52,"Bass",32);
-    label(8,82,"LIVE KEYS · PROJECT PATCH",13,dim);
-    label(8,130,"K1 Cutoff",20);label(232,130,state.bassCutoff,20,accent,"end");
-    rect(8,146,224,16,4,edge,black);
-    if(state.bassCutoff)rect(8,146,224*state.bassCutoff/127,16,4,"none",accent);
-    label(8,222,"Hold 2 to change engine",12,dim);
+    const amount=state.bassCutoff/127, knee=26+amount*178;
+    rect(0,0,240,18,0,"none",band);
+    label(8,13,"ENGINE · BASS",11,accent);label(232,13,"TRACK 2",11,ink,"end");
+    label(8,43,"Bass",25);
+    rect(183,25,49,18,2,"none",band);label(208,38,"MONO",11,accent,"middle");
+
+    // A control diagram of the low-pass filter. K1 moves the knee horizontally.
+    rect(8,51,224,95,0,"none","#0a1117");
+    for(let x=20;x<232;x+=28)path(`M${x} 58V140`,"#20303b");
+    const rolloff=Math.min(231,knee+58), floor=82+(rolloff-knee);
+    const response=`M9 89H${knee-12}L${knee} 82L${rolloff} ${floor}H231`;
+    path(response+"V141H9Z","none","#152d3b");
+    path(response,accent).setAttribute("stroke-width",2);
+    path(`M${knee} 60V77`,edge);
+    const marker=circle(knee,82,2.5,accent,ink);
+    marker.setAttribute("data-bass-knee","");
+
+    const ring=circle(24,177,12,edge);
+    ring.setAttribute("pathLength","360");
+    ring.setAttribute("stroke-dasharray","270 90");
+    ring.setAttribute("transform","rotate(135 24 177)");
+    const angle=(135+270*amount)*Math.PI/180;
+    path(`M24 177l${8*Math.cos(angle)} ${8*Math.sin(angle)}`,accent).setAttribute("stroke-width",2.5);
+    label(47,169,"K1 Cutoff",14,accent);label(47,196,state.bassCutoff,26);
+    path("M8 208H232","#27363d");
+    rect(8,216,41,16,2,edge);label(28,228,"HOLD 2",10,ink,"middle");label(55,229,"Engine",12,dim);
+    rect(143,216,32,16,2,edge);label(159,228,"SAVE",10,ink,"middle");label(181,229,"Project",12,dim);
     return;
   }
   if(state.page==="arp"){
