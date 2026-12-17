@@ -5,7 +5,10 @@ Run with the Linux host build:
   python3 platform/fm1-base/tools/build.py firmware --host
   python3 -B -m unittest tests.test_fm1_kit_host -v
 """
+import json
 import math
+import shutil
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -62,6 +65,31 @@ def hit_pkt(pack, slot, vel=127, start=None, cutoff=None, drive=None):
 
 
 class Fm1KitHostTest(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "requires Node for the bridge upload")
+    def test_rhythm_bridge_preserves_pitch_and_tail_duration(self):
+        script = Path(__file__).with_name("fm1-kit-bridge.mjs").resolve()
+        capture = subprocess.run(
+            ["node", "--experimental-test-module-mocks", "--no-warnings", str(script), "--emit-kit-fidelity"],
+            capture_output=True, text=True, check=True,
+        )
+        packets = json.loads(next(line.removeprefix("KIT_TRACE ") for line in capture.stdout.splitlines()
+                                  if line.startswith("KIT_TRACE ")))
+        self.assertEqual(packets[-1][4], CMD_KIT_HIT)
+        message = lambda packet: "sysex " + bytes(packet).hex(" ")
+        out, wavs, _ = run(["wait 40", "master 4096", *(message(p) for p in packets[:-1]),
+                            "wav burst.wav", message(packets[-1]), "wait 260", "wavstop",
+                            "expect xruns 0", "expect kit_active 0"])
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        pcm, rate = wavs["burst"]
+        self.assertEqual(rate, 44100)
+        audible = [i for i, sample in enumerate(pcm) if abs(sample) > 30]
+        self.assertTrue(audible)
+        crossings = [i for i in range(audible[0] + 500, audible[-1] - 500) if pcm[i-1] <= 0 < pcm[i]]
+        self.assertGreater(len(crossings), 100)
+        hz_measured = rate * (len(crossings) - 1) / (crossings[-1] - crossings[0])
+        self.assertAlmostEqual(hz_measured, 1000.0, delta=1.0)
+        self.assertAlmostEqual((audible[-1] - audible[0] + 1) / rate, 0.2, delta=0.0005)
+
     def test_kick_and_cymbal_overlap(self):
         cymbal = sine_pcm(6000, 3200.0, amp=14000)
         kick = sine_pcm(1200, 120.0, amp=14000)

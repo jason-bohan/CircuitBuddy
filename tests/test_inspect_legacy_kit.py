@@ -14,9 +14,9 @@ from tools import afterglow_pack, inspect_legacy_kit as kit
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def write_sample(path, frames):
+def write_sample(path, frames, rate=48000):
     with wave.open(str(path), "wb") as wav:
-        wav.setparams((1, 2, 48000, 0, "NONE", "not compressed"))
+        wav.setparams((1, 2, rate, 0, "NONE", "not compressed"))
         wav.writeframes(bytes(frames * 2))
 
 
@@ -41,8 +41,10 @@ class LegacyKitPreflight(unittest.TestCase):
             report = json.loads(result.stdout)
             self.assertEqual([t["hits"] for t in report["tracks"]], [6, 5, 16])
             self.assertEqual([s["slot"] for s in report["samples"]], [4, 5, 6])
-            self.assertEqual(report["required_frames"], 45600)
-            self.assertEqual(report["over_budget_frames"], 29216)
+            self.assertEqual(sum(s["source_frames"] for s in report["samples"]), 45600)
+            self.assertEqual(report["required_frames"], 41895)
+            self.assertEqual(report["rate_hz"], 44100)
+            self.assertEqual(report["over_budget_frames"], 25511)
             self.assertFalse(report["fits_pcm"])
             self.assertEqual({p.name: p.read_bytes() for p in directory.iterdir()}, before)
 
@@ -51,15 +53,24 @@ class LegacyKitPreflight(unittest.TestCase):
         image[0x28CEC + 5] = 4
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp)
-            write_sample(folder / "04_Kick.wav", 16384)
+            write_sample(folder / "04_Kick.wav", 17833)
             report = kit.inspect(image, folder, (5, 6))
             self.assertEqual(report["required_frames"], 16384)
             self.assertTrue(report["fits_pcm"])
             self.assertEqual(len(report["samples"]), 1)
-            write_sample(folder / "04_Kick.wav", 16385)
+            write_sample(folder / "04_Kick.wav", 17834)
             self.assertFalse(kit.inspect(image, folder, (5, 6))["fits_pcm"])
             write_sample(folder / "04_different.wav", 1)
             self.assertEqual(kit.inspect(image, folder, (5,))["samples"][0]["error"], "ambiguous sample slot")
+
+    def test_device_rate_pcm_keeps_its_original_frame_count(self):
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            write_sample(folder / "04_Kick.wav", 16384, 44100)
+            report = kit.inspect(afterglow_pack.session(96, demo=True), folder, (5,))
+            self.assertEqual(report["required_frames"], 16384)
+            self.assertEqual(report["samples"][0]["source_rate_hz"], 44100)
+            self.assertTrue(report["fits_pcm"])
 
     def test_missing_and_truncated_pcm_never_pretend_to_fit(self):
         image = afterglow_pack.session(96, demo=True)
@@ -88,7 +99,7 @@ class LegacyKitPreflight(unittest.TestCase):
             sample.write_bytes(wav)
             report = kit.inspect(image, folder, (5,))
             self.assertTrue(report["fits_pcm"])
-            self.assertEqual(report["required_frames"], 64)
+            self.assertEqual(report["required_frames"], 59)
             self.assertEqual(report["tracks"][0]["patterns"], [{
                 "pattern": 1, "hits": 6, "parameter_lock_data": True,
                 "steps_outside_authored_subset": 1,

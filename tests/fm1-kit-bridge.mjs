@@ -4,13 +4,13 @@ import * as files from "../web/rhythm-sample.js";
 import {hitPacket} from "../web/drum-kit.js";
 
 const header=[240,125,67,66];
-function makeWav(samples){
+function makeWav(samples,rate=44100){
   const buf=new Uint8Array(44+samples.length*2);
   const v=new DataView(buf.buffer);
   for(const [at,tag] of [[0,"RIFF"],[8,"WAVEfmt "],[36,"data"]])buf.set(Buffer.from(tag),at);
   v.setUint32(4,buf.length-8,true);
   v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);
-  v.setUint32(24,48000,true);v.setUint32(28,96000,true);
+  v.setUint32(24,rate,true);v.setUint32(28,rate*2,true);
   v.setUint16(32,2,true);v.setUint16(34,16,true);
   v.setUint32(40,samples.length*2,true);
   for(let i=0;i<samples.length;i++)v.setInt16(44+i*2,samples[i],true);
@@ -28,6 +28,10 @@ const waves=new Map([
   ["5:0",makeWav(pack5KickSamples)],
   ["5:2",makeWav(new Int16Array(16385))],
   ["5:3",new Uint8Array([0])],
+  ["5:4",makeWav(Int16Array.from({length:9600},(_,i)=>Math.round(14000*Math.sin(2*Math.PI*i/48))),48000)],
+  ["5:5",makeWav(Int16Array.from({length:9600},(_,i)=>Math.round(14000*Math.sin(2*Math.PI*23000*i/48000))),48000)],
+  ["5:6",makeWav(new Int16Array(17833).fill(271),48000)],
+  ["5:7",makeWav(new Int16Array(17834).fill(271),48000)],
 ]);
 
 function makeProject(pack,slots){
@@ -42,7 +46,7 @@ mock.module("../web/rhythm-sample.js",{exports:{
   ...files,
   rhythmDirectory:async(_,pack)=>pack===4
     ? [{id:0,name:"Kick4.wav"},{id:1,name:"Snare4.wav"}]
-    : [{id:0,name:"Kick5.wav"},{id:2,name:"Too long.wav"},{id:3,name:"Malformed.wav"}],
+    : [{id:0,name:"Kick5.wav"},{id:2,name:"Too long.wav"},{id:3,name:"Malformed.wav"},{id:4,name:"Burst.wav"},{id:5,name:"Ultrasonic.wav"},{id:6,name:"Exact.wav"},{id:7,name:"One over.wav"}],
   fetchRhythmProject:async(_,pack)=>makeProject(pack,pack===4?[0,1,0,0,0,0,0,0]:[0,0,0,0,0,0,0,0]),
   fetchRhythmSample:async(_,pack,slot)=>waves.get(`${pack}:${slot}`),
 }});
@@ -170,6 +174,34 @@ try{
   await kit.prepareFmKit([0,2,3]);
   assert.equal(fmPackets.some(p=>p[4]===56 && [2,3].includes(p[6])),false);
   assert.equal(kit.sendKitHit(hitPacket(5,0,96),[0,2,3]),false);
+
+  // Capture actual upload/hit packets for a native-host audio test, not a second converter.
+  fmPackets.length=0;crPackets.length=0;
+  await kit.prepareFmKit([4]);
+  assert.equal(kit.sendKitHit(hitPacket(5,4,127),[4]),true);
+  assert.deepEqual(crPackets,[]);
+  if(process.argv.includes("--emit-kit-fidelity")) console.log("KIT_TRACE "+JSON.stringify(fmPackets));
+  const framesFor=slot=>{
+    const m=fmPackets.find(p=>p[4]===56 && p[6]===slot);
+    return m?m[7]+128*m[8]+16384*m[9]:0;
+  };
+  if(!process.argv.includes("--emit-kit-fidelity")){
+    assert.equal(framesFor(4),8820,"200 ms remains 200 ms at the native FM-1 rate");
+    fmPackets.length=0;
+    await kit.prepareFmKit([5]);
+    const hf=fmPackets.filter(p=>p[4]===58 && p[6]===5).flatMap(p=>decodePcm16(p.slice(7,-1)));
+    assert.equal(hf.length,8820);
+    assert.ok(hf.slice(100,-100).every(v=>Math.abs(v)<20),"23 kHz is filtered instead of folding back into audible audio");
+    fmPackets.length=0;
+    await kit.prepareFmKit([6,7]);
+    assert.equal(framesFor(6),16384,"fits exactly after conversion");
+    assert.equal(framesFor(7),0,"does not truncate a sample to fit");
+    assert.equal(kit.sendKitHit(hitPacket(5,6,127),[6]),true);
+    fmPackets.length=0;
+    await kit.prepareFmKit([7]);
+    assert.equal(framesFor(7),0,"one device-rate frame over capacity is refused");
+    assert.equal(kit.sendKitHit(hitPacket(5,7,127),[7]),false);
+  }
 
   fmPackets.length=0;
   close();
