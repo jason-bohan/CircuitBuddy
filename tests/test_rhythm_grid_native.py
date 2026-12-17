@@ -73,6 +73,9 @@ class NativeGrid(unittest.TestCase):
     def test_sample_hold_track3_opens_picker_after_hold_frames(self):
         self.exercise("track 3 hold")
 
+    def test_track3_note_extend_lights_tail_on_cr_pads(self):
+        self.exercise("track 3 extend")
+
     def exercise(self, synth):
         mod = (Path(__file__).resolve().parents[1] / 'rhythm-companion/02cbgrid.mod').read_bytes()
         # The SDK pad map is a literal table in the image (first word 0x18272625).
@@ -605,6 +608,24 @@ class NativeGrid(unittest.TestCase):
             self.assertEqual(notices.count(0x0b6caf),1)
             call(event,2,2,0);call(frame,45)
             self.assertIn(0x0a6caf,notices)
+            return
+        if synth=="track 3 extend":
+            call(init)
+            call(event,2,8,1);call(event,2,8,0);call(event,2,2,1);call(event,2,2,0)
+            call(event,2,9,1);call(event,2,9,0);call(frame,1);notices.clear()
+            # Hold pad 0 for >= 33 frames, then tap pad 2 on the same row to extend.
+            call(event,1,0,448)
+            for f in range(2,40):
+                call(frame,f)
+            call(event,1,2,448);call(event,1,2,0);call(event,1,0,0)
+            call(frame,40)
+            self.assertIn(0xa9|(63<<8)|(18<<16),notices)
+            # Pads 0, 1, 2 on row 0 should all be lit in drawn color (blue > 100), pad 3 unlit (blue < 50).
+            lit=[cpu.mem_read(0x8000+PAD_MAP[3*p+2],1)[0] for p in range(4)]
+            self.assertGreater(lit[0],100)
+            self.assertGreater(lit[1],100)
+            self.assertGreater(lit[2],100)
+            self.assertLess(lit[3],50)
             return
         if synth=="drum arm track 2":
             call(init);call(frame,0);host();call(frame,1)
