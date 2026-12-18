@@ -3,6 +3,7 @@
     python tools/backup_check.py Backups/Rhythm-2026-12-12            # every song folder
     python tools/backup_check.py Backups/Rhythm-2026-12-12 "Pocket"   # one project by name
     python tools/backup_check.py Backups/Rhythm-2026-12-12 --folder CircuitBuddy/Night-4
+    python tools/backup_check.py Backups/Rhythm-2026-12-12 "Pocket" --recover-to Recovered/Pocket
 
 Finds every song folder (song-0.json / song-1.json, see project_store.py) under the
 path and reports, per project:
@@ -171,15 +172,78 @@ def verdict(report):
     return 2 if report["native"] else 0
 
 
+def _split_option(args, flag, message):
+    """Remove an optional single-value flag from the command line."""
+    args = list(args)
+    if flag not in args:
+        return args, None
+    index = args.index(flag)
+    if args.count(flag) != 1 or index + 1 == len(args) or not args[index + 1]:
+        raise ProjectError(message)
+    return args[:index] + args[index + 2:], args[index + 1]
+
+
 def split_folder_option(args):
     """Remove an optional exact-folder selector from the command line."""
-    args = list(args)
-    if "--folder" not in args:
-        return args, None
-    index = args.index("--folder")
-    if args.count("--folder") != 1 or index + 1 == len(args) or not args[index + 1]:
-        raise ProjectError("Supply one backup-relative folder after --folder")
-    return args[:index] + args[index + 2:], args[index + 1]
+    return _split_option(args, "--folder", "Supply one backup-relative folder after --folder")
+
+
+def split_recover_option(args):
+    """Remove an optional --recover-to destination from the command line."""
+    return _split_option(args, "--recover-to", "Supply one destination folder after --recover-to")
+
+
+def recover_song(report, dest_dir):
+    """Copy a verified revision and its takes into a fresh folder, then re-verify hashes."""
+    if verdict(report) == 1 or report["proven"] is None or report["candidate_slot"] is None:
+        raise ProjectError("Refusing recovery: source song has missing, changed or unreadable files")
+    folder = Path(report["folder"])
+    dest = Path(dest_dir)
+    if dest.exists() or dest.is_symlink():
+        raise ProjectError(f"Refusing recovery: destination already exists: {dest}")
+    if folder.resolve() in dest.resolve().parents:
+        raise ProjectError("Refusing recovery: destination cannot be inside the source song folder")
+
+    slot = report["candidate_slot"]
+    revisions, damaged = project_store.read_revisions(folder)
+    if damaged:
+        raise ProjectError("Refusing recovery: source song has a damaged revision slot")
+    selected = next(
+        (item for item in revisions if item[0] == report["proven"] and item[1] == slot),
+        None,
+    )
+    if selected is None:
+        raise ProjectError("Refusing recovery: verified revision is no longer present")
+    _, _, record = selected
+
+    manifest_name = f"song-{slot}.json"
+    raw_manifest = (folder / manifest_name).read_bytes()
+    manifest_sha = project_store.digest(raw_manifest)
+    expected_sha = report.get("fingerprints", {}).get(slot)
+    if expected_sha is not None and manifest_sha != expected_sha:
+        raise ProjectError("Refusing recovery: source manifest changed during check")
+
+    takes_bytes = {}
+    for sha in sorted(set(record["audio"].values())):
+        data = (folder / "audio" / f"{sha}.wav").read_bytes()
+        if project_store.digest(data) != sha:
+            raise ProjectError(f"Refusing recovery: audio/{sha}.wav hash mismatch")
+        takes_bytes[sha] = data
+
+    dest.mkdir(parents=True, exist_ok=False)
+    project_store.write_verified(dest / manifest_name, raw_manifest)
+    if takes_bytes:
+        (dest / "audio").mkdir()
+        for sha, data in takes_bytes.items():
+            project_store.write_verified(dest / "audio" / f"{sha}.wav", data)
+
+    if project_store.digest((dest / manifest_name).read_bytes()) != manifest_sha:
+        raise ProjectError("Recovery verification failed: manifest hash mismatch")
+    dest_report = check_folder(dest)
+    if (dest_report["damaged"] or dest_report["proven"] != report["proven"]
+            or dest_report["audio"] != report["audio"] or verdict(dest_report) == 1):
+        raise ProjectError("Recovery verification failed: destination check did not match")
+    return dest_report
 
 
 def check_backup(root, project=None, *, folder=None):
@@ -241,6 +305,7 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     try:
         argv, folder = split_folder_option(argv)
+        argv, recover_to = split_recover_option(argv)
     except ProjectError as exc:
         print(exc)
         return 1
@@ -267,6 +332,17 @@ def main(argv=None):
     print({0: "All references verified.",
            1: "Not ready: missing, changed or unreadable project data. Nothing was changed.",
            2: "Archive verified; native Rhythm sample references are unverified."}[code])
+    if recover_to is not None:
+        if len(reports) != 1:
+            print(f"Refusing recovery: expected 1 project, matched {len(reports)}. Pass a project name or --folder.")
+            return 1
+        try:
+            dest_report = recover_song(reports[0], recover_to)
+        except ProjectError as exc:
+            print(exc)
+            return 1
+        print(f"Recovered revision {dest_report['proven']} to {recover_to} "
+              f"({len(dest_report['audio'])} take(s), hashes re-verified).")
     return code
 
 

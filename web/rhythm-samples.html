@@ -24,8 +24,29 @@
   .status-badge[data-record="armed"],.status-badge[data-record="input"] {border-color:#f3c669;background:#2f2511;color:#ffe09c;font-weight:600}
   #midiPanic {border:1px solid #ff7b89;background:#2c1419;color:#ffd0d5}
   .project-actions {display:flex;flex-wrap:wrap;gap:.5rem;margin:.65rem 0}
+  .app-nav {display:flex;flex-wrap:wrap;align-items:center;gap:.5rem 1.25rem;margin:0 0 1rem;font-size:.9rem}
+  .app-nav a {color:#a9d8e5;text-underline-offset:.2em}
+  .connection-status {display:flex;flex-wrap:wrap;align-items:center;gap:.5rem .75rem;margin:.75rem 0}
+  .connection-status #status {margin:0;flex:1 1 16rem}
+  .status-badge[data-state="connected"] {border-color:#86e3c1;color:#86e3c1}
+  .status-badge[data-state="waiting"] {border-color:#f3c669;background:#2f2511;color:#ffe09c}
+  .status-badge[data-state="wrong-device"] {border-color:#ff7b89;background:#3a161d;color:#ffb4bd;font-weight:600}
+  .status-badge[data-state="disconnected"] {border-color:#536673;color:#bdcbd4}
 </style>
-<main><a href="/?menu=engines">CircuitBuddy lab</a><h1>Rhythm samples</h1>
+<main><nav class="app-nav" aria-label="CircuitBuddy apps">
+  <a href="./">Play</a>
+  <strong aria-current="page">USB Bridge</strong>
+  <a href="mixer.html">Extended Mixer</a>
+  <a href="second-screen.html">Second Screen</a>
+  <a href="http://127.0.0.1:8765/">Test Firmware</a>
+  <a id="designPlayground" href="http://127.0.0.1:8741/design/playground/">Explore Designs</a>
+</nav>
+<script>
+  if (/\/web\/(?:rhythm-samples\.html)?$/.test(location.pathname)) {
+    document.getElementById("designPlayground").href = "../design/playground/";
+  }
+</script>
+<a href="/?menu=engines">CircuitBuddy lab</a><h1>Rhythm samples</h1>
 <p><button id="bridge">Connect FM-1 bridge</button> <button id="browse">Browse on laptop</button> <button id="midiPanic" type="button" hidden>MIDI Panic · All Notes Off</button> <a target="circuitbuddy-display" href="./device-display.html">Open second display</a></p>
 <div id="bridgeStatusBar" class="status-bar" hidden>
   <span id="followBadge" class="status-badge">Not following</span>
@@ -40,7 +61,11 @@
 <form hidden><label>Pack folder<select id="pack"></select></label>
 <label>Samples<select id="slot"></select></label>
 <button>Open waveform</button></form>
-<p id="status" role="status">Connect your Rhythm by USB and choose a saved slot.</p>
+<div class="connection-status">
+  <span id="connectionBadge" class="status-badge" data-state="disconnected">Disconnected</span>
+  <p id="status" role="status">Disconnected · Connect your FM-1 and Circuit Rhythm by USB, then choose Connect FM-1 bridge or Browse on laptop.</p>
+  <button type="button" id="retryConnection" hidden>Retry connection</button>
+</div>
 <details id="arpReturnPanel" hidden><summary>Rhythm ARP → FM-1 (pilot)</summary>
 <p>Follow the active pack and project. Enable ARP on the Rhythm’s Track 8, then choose a spare FM-1 Bass, Chord, FM or Organ slot with no phrase. Keep it out of focus while it listens. Play the Rhythm’s Track 8 pads or sequencer; the FM-1 receives the Rhythm’s MIDI output. The Rhythm’s own engine still sounds unless you leave its audio unmonitored. Stop on the Rhythm to disconnect the route.</p>
 <label>FM-1 destination <select id="arpReturnSlot"><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option></select></label>
@@ -105,6 +130,52 @@ import {menus} from "./menus.js";
 import {mountDrumKit} from "./drum-panel.js";
 const form=document.querySelector("form"), result=document.querySelector("#result");
 const status=document.querySelector("#status"), audio=document.querySelector("audio"), save=document.querySelector("#save");
+const connectionBadge=document.querySelector("#connectionBadge"), retryConnection=document.querySelector("#retryConnection");
+const CONNECTION_LABELS={disconnected:"Disconnected",waiting:"Waiting",connected:"Connected","wrong-device":"Wrong device"};
+let lastRetryAction=null;
+function setConnectionState(state,message,{retryAction=null}={}){
+  connectionBadge.dataset.state=state;
+  connectionBadge.textContent=CONNECTION_LABELS[state]||"Disconnected";
+  status.textContent=message;
+  lastRetryAction=retryAction;
+  retryConnection.hidden=!retryAction;
+}
+function describeBridgeWaiting(target){
+  return target==="browse"
+    ?"Waiting for Circuit Rhythm… Allow Web MIDI access and keep Circuit Rhythm connected by USB."
+    :"Waiting for FM-1 bridge… Allow Web MIDI access and keep CircuitBuddy FM-1 connected by USB.";
+}
+function classifyConnectionError(error,{target="bridge",portNames=[]}={}){
+  const msg=error?.message||String(error||"");
+  if(error?.name==="NotAllowedError"||/denied|permission/i.test(msg)){
+    return {state:"disconnected",message:"MIDI permission blocked · Allow MIDI access in browser site settings, then choose Retry connection.",retryable:true};
+  }
+  if(!navigator?.requestMIDIAccess||error?.name==="NotSupportedError"||/Edge or Chrome/i.test(msg)){
+    return {state:"disconnected",message:"Web MIDI unavailable · Open this page in Edge or Chrome over HTTPS or localhost, then retry.",retryable:false};
+  }
+  const seen=portNames.length?` (saw: ${portNames.join(", ")})`:" (no MIDI devices found)";
+  if(/Connect an FM-1 running CircuitBuddy/i.test(msg)){
+    return {state:"wrong-device",message:`Wrong or missing device · Expected “CircuitBuddy FM-1”${seen}. Check USB cable and firmware, then Retry connection.`,retryable:true};
+  }
+  if(target==="browse"&&/Connect the Circuit Rhythm by USB/i.test(msg)){
+    return {state:"wrong-device",message:`Wrong or missing device · Expected “Circuit Rhythm”${seen}. Connect Circuit Rhythm by USB, then Retry connection.`,retryable:true};
+  }
+  if(/disconnected|unplugged|closed/i.test(msg)){
+    return {state:"disconnected",message:`Disconnected · ${msg}`,retryable:true};
+  }
+  return {state:"disconnected",message:msg||"Connection failed. Check USB cables and Retry connection.",retryable:true};
+}
+async function connectedPortNames(){
+  if(!navigator?.requestMIDIAccess)return [];
+  try{
+    const midi=await navigator.requestMIDIAccess({sysex:true});
+    return [...new Set([...midi.inputs.values(),...midi.outputs.values()].filter(p=>p.state==="connected").map(p=>p.name).filter(Boolean))];
+  }catch{return [];}
+}
+retryConnection.onclick=()=>{
+  if(lastRetryAction==="bridge")bridge.click();
+  else if(lastRetryAction==="browse")browse.click();
+};
 let url;
 const bridge=document.querySelector("#bridge"),browse=document.querySelector("#browse");
 const midiPanic=document.querySelector("#midiPanic"),bridgeStatusBar=document.querySelector("#bridgeStatusBar"),
@@ -260,14 +331,15 @@ function showScan(scan){
   drawDisplay(liveScan.querySelector("svg"),{page:"engines",menuIndex:0,scan},menus.engines);
 }
 bridge.onclick=async()=>{
-  if(disconnect){arpArmAttempt++;arpReturnPanel.hidden=true;arpReturn=null;stopLine();phrasePanel.hidden=true;recorder=null;disconnect();disconnect=null;kit=null;kitPanel.hidden=true;kitPanel.open=false;liveScan.hidden=true;takeForm.hidden=true;offered=null;bridge.textContent="Connect FM-1 bridge";browse.disabled=false;status.textContent="Bridge disconnected.";syncStatusBar();return;}
+  if(disconnect){arpArmAttempt++;arpReturnPanel.hidden=true;arpReturn=null;stopLine();phrasePanel.hidden=true;recorder=null;disconnect();disconnect=null;kit=null;kitPanel.hidden=true;kitPanel.open=false;liveScan.hidden=true;takeForm.hidden=true;offered=null;bridge.textContent="Connect FM-1 bridge";browse.disabled=false;setConnectionState("disconnected","Bridge disconnected. Reconnect FM-1 or Circuit Rhythm by USB and choose Connect FM-1 bridge to retry.");syncStatusBar();return;}
   bridge.disabled=true;browse.disabled=true;form.hidden=true;result.hidden=true;audio.pause();
+  setConnectionState("waiting",describeBridgeWaiting("bridge"));
   try{disconnect=await connectBridge(s=>{status.textContent=s;syncStatusBar();},showScan,offerTake,k=>{kit=k;kitPanel.hidden=false;syncStatusBar();},r=>{recorder=r;phrasePanel.hidden=false;syncStatusBar();},
     {trackTwoPicker:new URLSearchParams(location.search).get("track-two")!=="off",
       onHostedArpReturn:api=>{arpReturn=api;arpReturnPanel.hidden=false;showArpRoute(null);},
       onHostedArpRoute:showArpRoute,
-      lengthMode:()=>document.querySelector("#takeLength").value,onMode:value=>{document.querySelector("#recordMode").value=value;syncStatusBar();}});bridge.textContent="Disconnect bridge";syncStatusBar();}
-  catch(e){status.textContent=e.message;browse.disabled=false;}finally{bridge.disabled=false;}
+      lengthMode:()=>document.querySelector("#takeLength").value,onMode:value=>{document.querySelector("#recordMode").value=value;syncStatusBar();}});bridge.textContent="Disconnect bridge";setConnectionState("connected",status.textContent);syncStatusBar();}
+  catch(e){const info=classifyConnectionError(e,{target:"bridge",portNames:await connectedPortNames()});setConnectionState(info.state,info.message,{retryAction:info.retryable?"bridge":null});browse.disabled=false;}finally{bridge.disabled=false;}
 };
 const options=(select,rows)=>select.replaceChildren(...rows.map(r=>new Option(r.name,String(r.id))));
 async function files(){
@@ -280,9 +352,10 @@ async function files(){
 }
 browse.onclick=async()=>{
   browse.disabled=bridge.disabled=true;
+  setConnectionState("waiting",describeBridgeWaiting("browse"));
   try{access=await navigator.requestMIDIAccess({sysex:true});const rows=await rhythmDirectory(access);options(packList,rows);
-    form.hidden=!rows.length;if(rows.length)await files();else status.textContent="No packs found.";
-  }catch(e){status.textContent=e.message;}finally{browse.disabled=bridge.disabled=false;}
+    form.hidden=!rows.length;if(rows.length){await files();setConnectionState("connected",status.textContent);}else setConnectionState("connected","No packs found.");
+  }catch(e){const info=classifyConnectionError(e,{target:"browse",portNames:await connectedPortNames()});setConnectionState(info.state,info.message,{retryAction:info.retryable?"browse":null});}finally{browse.disabled=bridge.disabled=false;}
 };
 packList.onchange=async()=>{browse.disabled=bridge.disabled=true;try{await files();}finally{browse.disabled=bridge.disabled=false;}};
 slotList.onchange=()=>{result.hidden=true;audio.pause();};
