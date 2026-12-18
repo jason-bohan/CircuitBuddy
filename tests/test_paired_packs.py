@@ -51,6 +51,111 @@ class GuestMidiTest(unittest.TestCase):
 @unittest.skipUnless(DEFAULT_HOST_BIN.is_file() and (shutil.which("node") or shutil.which("node.exe")),
                      "build the native FM-1 and provide Node.js")
 class NativePacksFlow(unittest.TestCase):
+    def test_panel_toggle_only_pulses_when_a_transition_is_needed(self):
+        guest = DirectoryGuest()
+        guest.initial_packets = []
+        pressed = []
+        def panel(guest, action):
+            pressed.append(action)
+            return ["0ffa0000" if action == "play" else "0ffc0000"]
+        session = pair.PairedPacksSession(guest_factory=lambda **_: guest, transport_driver=panel)
+        try:
+            self.assertTrue(session.open()["session_open"])
+            self.assertEqual(session.transport("play")["transport_state"], "Playing")
+            self.assertEqual(session.transport("play")["transport_state"], "Playing")
+            self.assertEqual(session.transport("stop")["transport_state"], "Stopped")
+            self.assertEqual(session.transport("stop")["transport_state"], "Stopped")
+            self.assertEqual(pressed, ["play", "stop"])
+            self.assertEqual(session.refresh()["status"], "Passed")
+        finally:
+            session.close()
+
+    def test_initial_stop_only_retries_on_a_reported_start_or_continue(self):
+        cases = [
+            ([["0ffc0000"]], "Passed", "Stopped", False),
+            ([["0ffa0000"], ["0ffc0000"]], "Passed", "Stopped", True),
+            ([["0ffb0000"], []], "Blocked", "Playing", True),
+            ([[]], "Blocked", "Unknown", False),
+        ]
+        for replies, status, transport, corrective in cases:
+            with self.subTest(replies=replies):
+                guest = DirectoryGuest()
+                guest.initial_packets = []
+                pending = replies.copy()
+                def press(guest, action):
+                    self.assertEqual(action, "stop")
+                    return pending.pop(0)
+                session = pair.PairedPacksSession(guest_factory=lambda **_: guest, transport_driver=press)
+                try:
+                    session.open()
+                    state = session.transport("stop")
+                    self.assertEqual((state["status"], state["transport_state"]), (status, transport))
+                    self.assertFalse(pending)
+                    self.assertEqual("briefly started" in state["detail"], corrective)
+                    self.assertEqual(session.refresh()["status"], status)
+                finally:
+                    session.close()
+
+    def test_only_current_valid_begin_refusal_is_named(self):
+        guest = DirectoryGuest()
+        refused = bytes.fromhex("f000202901630305000000000000000000000003f7")
+        replies = iter([refused, b""])
+        dispatch = guest.send_usb_midi
+        def receive(packets, tick_ms):
+            message, = decode_usb_midi_sysex(packets)
+            if message == [*guest.file_header, 64, 247]:
+                return encode_midi_bytes_to_usb_packets(next(replies))
+            return dispatch(packets, tick_ms)
+        guest.send_usb_midi = receive
+        session = pair.PairedPacksSession(guest_factory=lambda **_: guest)
+        try:
+            state = session.open()
+            self.assertEqual(state["status"], "Blocked")
+            self.assertIn("(03)", state["detail"])
+            silent = session.refresh()
+            self.assertEqual(silent["status"], "Blocked")
+            self.assertNotIn("(03)", silent["detail"])
+        finally:
+            session.close()
+
+    def test_refresh_uses_transport_from_the_same_guest_and_ignores_host_stop(self):
+        guest = DirectoryGuest()
+        guest.initial_packets = []
+        # This controlled DUT ignores the first Stop and returns one on the second.
+        # The production FM-1 and bridge must not accept our outgoing command as proof.
+        with patch.object(pair, "LiveRhythmBridge", return_value=guest) as boot:
+            session = pair.PairedPacksSession()
+            try:
+                self.assertEqual(session.open()["status"], "Blocked")
+                host_pid = session.fm1.process.pid
+                fake_transport = iter([["0ffa0000"], [], ["0ffc0000"], []])
+                real_exchange = guest.send_usb_midi
+                def receive(packets, tick_ms):
+                    if packets in (["0ffa0000"], ["0ffc0000"]):
+                        return next(fake_transport)
+                    return real_exchange(packets, tick_ms)
+                guest.send_usb_midi = receive
+                self.assertEqual(session.transport("play")["transport_state"], "Playing")
+                unconfirmed = session.transport("stop")
+                self.assertEqual((unconfirmed["status"], unconfirmed["transport_state"]), ("Blocked", "Playing"))
+                self.assertEqual(session.refresh()["pack_names"], [])
+                self.assertEqual(session.transport("stop")["transport_state"], "Stopped")
+                refreshed = session.refresh()
+                self.assertTrue(refreshed["session_open"])
+                self.assertEqual(refreshed["pack_names"][0], guest.names[0][1])
+                self.assertEqual(session.transport("play")["status"], "Blocked")
+                read = session.refresh()
+                self.assertEqual(read["status"], "Blocked")  # the previous guest Stop expired
+                opens = [e for e in read["trace"] if e["data"] == "f0 00 20 29 01 63 03 40 f7"]
+                self.assertEqual(len(opens), 1)
+                self.assertEqual(session.fm1.process.pid, host_pid)
+                boot.assert_called_once()
+            finally:
+                session.close()
+            self.assertFalse(session.snapshot()["session_open"])
+            with self.assertRaises(RuntimeError):
+                session.refresh()
+
     def test_refresh_names_come_from_directory_and_active_from_settings(self):
         with patch.object(pair, "LiveRhythmBridge", return_value=DirectoryGuest()):
             state = pair.open_packs()

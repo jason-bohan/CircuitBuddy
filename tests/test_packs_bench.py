@@ -17,16 +17,28 @@ class PacksBench(unittest.TestCase):
         release = Event()
         calls = []
 
-        def exercise():
-            calls.append(True)
-            if not release.wait(5):
-                raise RuntimeError("Test timed out")
-            if len(calls) == 2:
-                raise RuntimeError("Guest unavailable")
-            return {"status": "Blocked", "png_bytes": b"test LCD", "packs": []}
+        class Guest:
+            def open(self):
+                calls.append(("open", self))
+                if not release.wait(5):
+                    raise RuntimeError("Test timed out")
+                if sum(action == "open" for action, _ in calls) == 2:
+                    raise RuntimeError("Guest unavailable")
+                return {"status": "Blocked", "session_open": True, "png_bytes": b"test LCD", "packs": []}
+
+            def transport(self, action):
+                calls.append((action, self))
+                return {"status": "Passed", "session_open": True}
+
+            def refresh(self):
+                calls.append(("refresh", self))
+                return {"status": "Blocked", "session_open": True}
+
+            def close(self):
+                calls.append(("close", self))
 
         with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
-            server.packs = PacksRun(exercise)
+            server.packs = PacksRun(Guest)
             service = Thread(target=server.serve_forever)
             service.start()
 
@@ -60,6 +72,12 @@ class PacksBench(unittest.TestCase):
                 frame = "lcd/" + first["id"] + ".png"
                 self.assertEqual(finished()["status"], "Blocked")
                 self.assertEqual(request(frame), (200, b"test LCD"))
+                sid = first["session_id"]
+                for action in ("play", "stop", "refresh"):
+                    self.assertEqual(request(sid + "/" + action, post=True)[0], 202)
+                    self.assertEqual(finished()["session_id"], sid)
+                self.assertEqual([act for act, _ in calls], ["open", "play", "stop", "refresh"])
+                self.assertEqual(len({guest for _, guest in calls}), 1)
                 release.clear()
                 self.assertNotEqual(request("open", post=True)[1]["id"], first["id"])
                 self.assertEqual(request(frame)[0], 404)
@@ -67,8 +85,10 @@ class PacksBench(unittest.TestCase):
                 failure = finished()
                 self.assertEqual(failure["status"], "Failed")
                 self.assertFalse(failure["capture"])
-                self.assertEqual(len(calls), 2)
+                self.assertEqual(request(sid + "/stop", post=True)[0], 409)
+                self.assertEqual([act for act, _ in calls][-3:], ["close", "open", "close"])
             finally:
                 release.set()
                 server.shutdown()
                 service.join()
+                server.packs.close()

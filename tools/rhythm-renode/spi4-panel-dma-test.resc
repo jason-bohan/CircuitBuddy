@@ -1,0 +1,34 @@
+# Run in a panel model staging directory. No CPU firmware or SD card needed.
+include @STM32F7_QuadSPI.cs
+include @RhythmPanelADC.cs
+mach create "SPI4 panel DMA regression"
+machine LoadPlatformDescription @panel-board.repl
+machine LoadPlatformDescription @rhythm-panel.repl
+python """
+bus = self.Machine.SystemBus
+rx, tx = 0x40026458, 0x40026470
+spi, source, dest = 0x40013400, 0x20006000, 0x20006100
+bus.WriteDoubleWord(spi + 4, 0x0703)
+bus.WriteDoubleWord(spi, 0x0344)
+for stream, address in ((rx, dest), (tx, source)):
+    bus.WriteDoubleWord(stream + 8, spi + 12)
+    bus.WriteDoubleWord(stream + 12, address)
+for count, program in ((7, True), (7, False), (3, True), (3, False)):
+    if program:
+        bus.WriteDoubleWord(tx + 4, count)
+        bus.WriteDoubleWord(rx + 4, count)
+    for i in range(8):
+        bus.WriteByte(dest + i, 0xcc)
+    bus.WriteDoubleWord(rx, 0x411)
+    assert bus.ReadDoubleWord(rx + 4) == count, "RX count before SPI transfer"
+    bus.WriteDoubleWord(tx, 0x451)
+    assert bus.ReadDoubleWord(rx + 4) == bus.ReadDoubleWord(tx + 4) == 0, "counts after SPI transfer"
+    assert not (bus.ReadDoubleWord(rx) | bus.ReadDoubleWord(tx)) & 1, "normal-mode EN clears"
+    assert bus.ReadByte(dest + count - 1) != 0xcc and bus.ReadByte(dest + count) == 0xcc, "received byte bounds"
+# Keeping the stream and changing its peripheral must never replay stale data.
+bus.WriteDoubleWord(rx + 8, spi + 4)
+bus.WriteDoubleWord(rx, 0x411)
+assert bus.ReadDoubleWord(rx + 4) == 0, "unrelated peripheral inherited SPI4 count"
+print("PASS: SPI4 RX/TX count reload, guest reprogramming and other peripheral untouched")
+"""
+quit

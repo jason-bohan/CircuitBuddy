@@ -143,10 +143,17 @@
   <section id="paired-packs" class="live-panel" aria-labelledby="packs-title">
     <div class="label">
       <h2 id="packs-title">Packs on the emulated FM-1</h2>
-      <button id="packs-open" type="button">Open Packs</button>
+      <div class="actions">
+        <button id="packs-open" type="button">Open Packs</button>
+        <button data-packs-action="play" type="button" disabled>Play</button>
+        <button data-packs-action="stop" type="button" disabled>Stop</button>
+        <button data-packs-action="refresh" type="button" disabled>Refresh Packs</button>
+        <button data-packs-action="close" type="button" class="secondary" disabled>Close pair</button>
+      </div>
     </div>
     <p>Open the FM-1’s pack map and request the directory from the Rhythm guest.</p>
     <p id="packs-result" role="status">Ready.</p>
+    <p id="packs-transport" hidden></p>
     <figure id="packs-figure" hidden><img id="packs-frame" width="240" height="240" alt="Pack map rendered by the compiled FM-1 firmware"><figcaption>FM-1 host build · current paired run</figcaption></figure>
     <ul id="packs-directory" aria-label="Pack names received from the Rhythm" hidden></ul>
     <details id="packs-exchange" hidden><summary>Paired MIDI exchange</summary><pre id="packs-trace"></pre></details>

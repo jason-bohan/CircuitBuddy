@@ -31,13 +31,18 @@ def observe(guest):
     check_capture({"frames": frames})
 
     responses = exchange("start", bytes([250]), 250)
-    start_seen = [250] in responses
-    exchange("clock", bytes([248]), 30)
+    responses.extend(exchange("clock", bytes([248]), 30))
+    # The guest can emit Start on a later USB poll, after the first clock.
+    # A guest Stop before our Stop command cannot confirm this gesture.
+    before_stop = [msg[0] for msg in responses if msg in ([250], [251], [252])]
+    start_seen = 250 in before_stop
+    playing_before_stop = start_seen and before_stop[-1] in (250, 251)
     responses = exchange("stop", bytes([252]), 1000)
     responses.extend(exchange("drain", b"", 1000))
     transitions = [msg[0] for msg in responses if msg in ([250], [251], [252])]
-    return {"version": EXPECTED_BUILD, "start_seen": start_seen, "transport_after_stop": transitions,
-            "status": "Passed" if start_seen and transitions[-1:] == [252] else "Blocked",
+    return {"version": EXPECTED_BUILD, "start_seen": start_seen,
+            "transport_before_stop": before_stop, "transport_after_stop": transitions,
+            "status": "Passed" if playing_before_stop and transitions[-1:] == [252] else "Blocked",
             "trace": trace}
 
 

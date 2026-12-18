@@ -117,6 +117,7 @@ namespace Antmicro.Renode.Peripherals.DMA
         public override void Reset()
         {
             config = buffer0 = buffer1 = count = 0;
+            spi4RxReload = spi4TxReload = 0;
             deferredQspiWrite = false;
             Blocks = 0;
         }
@@ -137,6 +138,26 @@ namespace Antmicro.Renode.Peripherals.DMA
         }
         public void WriteDoubleWord(long offset, uint value)
         {
+            if(panelStream)
+            {
+                // SPI4's panel scan programs NDTR once and then re-arms both
+                // normal-mode streams. Renode uses the depleted live counter
+                // on the next enable. Preserve the guest's last programmed N.
+                if(offset == Spi4RxControl + 4) spi4RxReload = value & 0xffff;
+                if(offset == Spi4TxControl + 4) spi4TxReload = value & 0xffff;
+                if(offset == Spi4RxControl || offset == Spi4TxControl)
+                {
+                    bool rx = offset == Spi4RxControl;
+                    uint mode = value & (DoubleBuffer | Circular | Direction | 1u);
+                    if(mode == (rx ? 1u : 0x41u)
+                        && RegisteredPeripheral.ReadDoubleWord(offset + 8) == Spi4Data
+                        && (RegisteredPeripheral.ReadDoubleWord(offset) & 1u) == 0
+                        && RegisteredPeripheral.ReadDoubleWord(offset + 4) == 0)
+                    {
+                        RegisteredPeripheral.WriteDoubleWord(offset + 4, rx ? spi4RxReload : spi4TxReload);
+                    }
+                }
+            }
             if(panelStream && offset == 0xB8)
             {
                 if((value & (DoubleBuffer | Circular | Direction | 1u)) == 0x41 &&
@@ -181,6 +202,9 @@ namespace Antmicro.Renode.Peripherals.DMA
             }
         }
         private readonly bool panelStream;
+        private const long Spi4RxControl = 0x58, Spi4TxControl = 0x70;
+        private const uint Spi4Data = 0x4001340C;
+        private uint spi4RxReload, spi4TxReload;
         private bool deferredQspiWrite;
         private const uint Circular = 1u << 8, Direction = 3u << 6;
         private const uint DoubleBuffer = 1u << 18, Target = 1u << 19, BankBits = DoubleBuffer | Target;

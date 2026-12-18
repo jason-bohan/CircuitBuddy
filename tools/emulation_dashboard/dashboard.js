@@ -346,11 +346,17 @@ for (const btn of runnerButtons) {
 }
 queueRehearsal("/api/rehearsal", "GET");
 
+const packsControls = Array.from(document.querySelectorAll("[data-packs-action]"));
+let packsSessionId = "";
 function paintPacks(run) {
   const status = run.status;
   const busy = status === "Running";
   el("packs-open").disabled = busy;
-  el("packs-open").textContent = busy ? "Opening Packs…" : "Open Packs";
+  el("packs-open").textContent = run.session_open ? "Restart pair" : "Open Packs";
+  packsSessionId = run.session_id || "";
+  for (const button of packsControls) button.disabled = busy || !run.session_open;
+  el("packs-transport").hidden = !run.session_open;
+  el("packs-transport").textContent = `Last Rhythm report: ${run.transport_state || "Unknown"} · Control via ${run.transport_source || "external MIDI"}`;
   el("packs-result").textContent = run.detail ? status + " · " + run.detail : status;
   const frame = el("packs-frame");
   if (run.capture) {
@@ -371,12 +377,14 @@ function paintPacks(run) {
   el("packs-trace").textContent = trace.map(event => event.source + "  " + event.data).join("\n");
 }
 
-async function updatePacks(open = false) {
+async function updatePacks(action = "") {
+  const path = action === "open" ? "open" : action ? packsSessionId + "/" + action : "status";
   el("packs-open").disabled = true;
-  if (open) paintPacks({status: "Running", detail: "Opening the emulated FM-1."});
+  for (const button of packsControls) button.disabled = true;
   try {
-    const response = await fetch(open ? "/api/packs/open" : "/api/packs/status",
-      {method: open ? "POST" : "GET", cache: "no-store"});
+    let response = await fetch("/api/packs/" + path,
+      {method: action ? "POST" : "GET", cache: "no-store"});
+    if (response.status === 409) response = await fetch("/api/packs/status", {cache: "no-store"});
     if (!response.ok) throw new Error("The paired runner is unavailable.");
     const run = await response.json();
     paintPacks(run);
@@ -385,5 +393,8 @@ async function updatePacks(open = false) {
     paintPacks({status: "Unavailable", detail: "Check the local Firmware Bench connection."});
   }
 }
-el("packs-open").addEventListener("click", () => updatePacks(true));
+el("packs-open").addEventListener("click", () => updatePacks("open"));
+for (const button of packsControls) {
+  button.addEventListener("click", () => updatePacks(button.dataset.packsAction));
+}
 updatePacks();

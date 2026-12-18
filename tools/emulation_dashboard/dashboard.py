@@ -145,7 +145,7 @@ class Handler(BaseHTTPRequestHandler):
             self.live_request(self.path.removeprefix("/api/fm1/"), write=True)
         elif self.path.startswith("/api/rehearsal/"):
             self.rehearsal_request(self.path.removeprefix("/api/rehearsal/"), write=True)
-        elif self.path == "/api/packs/open":
+        elif self.path == "/api/packs/open" or re.fullmatch(r"/api/packs/[0-9a-f]{16}/(play|stop|refresh|close)", self.path):
             self.packs_request(write=True)
         elif self.path != "/api/run":
             self.json(404, {"error": "Unknown route."})
@@ -197,7 +197,15 @@ class Handler(BaseHTTPRequestHandler):
         if packs is None:
             self.json(503, {"error": "Paired emulator controls are unavailable."})
         elif write:
-            self.json(202, packs.start())
+            try:
+                if self.path == "/api/packs/open":
+                    state = packs.start()
+                else:
+                    session_id, action = self.path.split("/")[-2:]
+                    state = packs.control(session_id, action)
+                self.json(202, state)
+            except ValueError as exc:
+                self.json(409, {"error": str(exc)})
         elif self.path == "/api/packs/status":
             self.json(200, packs.snapshot())
         elif re.fullmatch(r"/api/packs/lcd/[0-9a-f]{16}\.png", self.path):
@@ -277,8 +285,9 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     from live_fm1 import ACTIONS, LiveFM1
     from rehearsal import RehearsalSession
-    from paired_packs import open_packs
+    from paired_packs import PairedPacksSession
     from packs_run import PacksRun
+    from rhythm_panel_transport import make_guest, press_transport
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--packs-image", type=Path, help="Disposable FAT image for the emulated Rhythm")
@@ -302,7 +311,8 @@ def main():
         server.runs = Runs(args)
         server.live = LiveFM1(args.fm1_live, args.fwsc)
         server.rehearsal = RehearsalSession()
-        server.packs = PacksRun(lambda: open_packs(sd_image=args.packs_image))
+        server.packs = PacksRun(lambda: PairedPacksSession(
+            sd_image=args.packs_image, guest_factory=make_guest, transport_driver=press_transport))
         server.controls = frozenset(ACTIONS) | {"packs"}
         print(f"Open http://127.0.0.1:{server.server_port}/", flush=True)
         try:
@@ -310,6 +320,7 @@ def main():
         except KeyboardInterrupt:
             pass
         finally:
+            server.packs.close()
             server.live.stop()
             server.rehearsal.close()
 

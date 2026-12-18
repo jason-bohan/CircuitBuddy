@@ -209,10 +209,22 @@ before and after (100% → 99%). Neither run checks physical latency or sound.
 For a two-instrument run, open **Packs on the emulated FM-1** in the Bench
 and press **Open Packs**. This starts a private Rhythm 7474 guest and drives
 HOME + EDIT, then SEL on the compiled FM-1 host. The same Packs bridge used
-in the browser forwards the messages. The run shows the native LCD, the
-first directory page if one was received, and the MIDI exchange. Each
-press starts a fresh pair. The preflight and live reference FM-1 remain
-separate controls.
+in the browser forwards the messages. The Bench keeps the native FM-1,
+the Rhythm guest, and the bridge together until **Close pair** or
+**Restart pair**. Reloading the browser page reconnects to that session.
+
+1. Press **Play**. Look at **Last Rhythm report** to see whether the guest
+   actually started. The control source appears alongside the report.
+2. Press **Stop** and check the reply from **Rhythm** in the MIDI exchange.
+   Only a Stop received from that guest can authorize a directory refresh.
+3. Press **Refresh Packs** to operate SEL on the same FM-1. A successful read
+   puts guest directory entries on its screen. If the read fails, the Bench
+   shows the reason. A pack highlight is independent of project activation.
+
+You can also press **Stop** immediately after opening the map. The Rhythm
+has one Play/Stop switch. When its state is unknown, the Bench taps once
+and listens. If the guest reports Start, it taps again for Stop. A silent
+guest gets no second tap. This operates only on the private emulator.
 
 To attach a copy of a Buddy card, build the host described above and stage
 the Renode guest for **Live Emulators**. Install Node.js, dosfstools and
@@ -229,14 +241,25 @@ Renode mounts the image with persistence disabled.
 
 **December 18 bench result.** The private image contained the original
 `Rhythm/00_Buddy/Sessions/00_Buddy Backbeat.ncs`. The guest answered both
-settings queries with active slot 0. SEL produced **STOP RHYTHM FIRST**
-on the FM-1. With no Stop received from the Rhythm, the bridge kept the
-directory closed and displayed zero names. The independent transport
-[probe](../tools/emulation_dashboard/paired_transport_probe.py) distinguishes a
-Stop sent to the guest from a Stop received back. A separate file-session
-probe reached the guest and received refusal `03`. Named Packs and loading
-Buddy Backbeat remain open. Proving a load requires observing the actual
-project change in the guest. [Applied project checks](RHYTHM_APPLIED_PROJECT.md)
+settings queries with active slot 0. Before the first Stop, the FM-1
+displayed **STOP RHYTHM FIRST**. Pressing the emulated panel switch
+started playback and a second tap stopped it. The Rhythm emitted
+`0F FA 00 00` and `0F FC 00 00` on USB IN. Refresh then issued the
+directory request to the same guest. The guest refused the file session
+with code `03`. The FM-1 displayed **READ UNAVAILABLE**. No pack name or
+project load has been verified on that card through the live pair.
+[Applied project checks](RHYTHM_APPLIED_PROJECT.md)
+
+Run the same end-to-end check from the checkout on Linux:
+
+```sh
+CB_LIVE_PANEL_IMAGE="$PWD/build/paired-packs/buddy.img" \
+  python3 -m unittest discover -s tests -p test_live_panel_packs.py -v
+```
+
+The separate [external MIDI probe](../tools/emulation_dashboard/paired_transport_probe.py)
+checks transport commands sent over USB. The panel run drives the emulated
+SPI4 front-panel switch.
 
 ### Open Packs on the reference FM-1 alone
 

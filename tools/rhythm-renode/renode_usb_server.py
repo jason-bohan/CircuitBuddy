@@ -145,6 +145,16 @@ def serve_usb_bridge(machine, host="127.0.0.1", port=0, port_file=None, boot_ms=
                                 step_ms = int(req.get("step_ms", 5))
                                 in_pkts = server.send_midi_packets(pkts_hex, tick_ms, step_ms)
                                 resp = {"ok": True, "ms": server.ms, "in_packets": in_pkts}
+                            elif cmd == "panel_play":
+                                # The panel-enabled stage supplies this switch at SPI4.
+                                keys = machine["sysbus.spi4.panelKeys"]
+                                keys.PlayPressed = True
+                                try:
+                                    in_pkts = server.pump(230, 10)
+                                finally:
+                                    keys.PlayPressed = False
+                                in_pkts.extend(server.pump(230, 10))
+                                resp = {"ok": True, "ms": server.ms, "in_packets": in_pkts}
                             elif cmd == "status":
                                 pc = int(machine.SystemBus.ReadDoubleWord(0xE000EDF0))  # just status
                                 resp = {
