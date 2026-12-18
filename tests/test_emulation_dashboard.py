@@ -71,6 +71,8 @@ class RunSummary(unittest.TestCase):
         self.assertEqual(result["rhythm"]["status"], "Passed")
         self.assertEqual(result["fm1"]["status"], "Passed")
         self.assertIn("renamed-slot", result["reason"])
+        self.assertEqual(result["rhythm"]["evidence"], "recorded_usb_capture")
+        self.assertEqual(result["pair"]["status"], "Blocked")
 
     def test_live_startup_without_proof_and_rejected_import(self):
         for status, report, with_capture, expected in (
@@ -148,6 +150,69 @@ class LocalDashboard(unittest.TestCase):
         self.assertEqual(self.request("/runs/latest/runner.log"), (200, b"verified test log"))
         self.assertEqual(self.request("/runs/older/runner.log")[0], 404)
         self.assertEqual(self.request("/runs/latest/rhythm.bin")[0], 404)
+
+    @unittest.skipUnless(os.getenv("CB_BROWSER_EXECUTABLE"), "local Chromium executable is not configured")
+    def test_browser_separates_recorded_live_and_pair_evidence(self):
+        from playwright.sync_api import expect, sync_playwright
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=os.environ["CB_BROWSER_EXECUTABLE"])
+            page = browser.new_page()
+            page.goto(self.base)
+            expect(page.locator("#live-placeholder")).to_be_visible()
+            expect(page.locator("#pair-state")).to_have_text("Not run")
+
+            # Even an aggregate pass must not turn the pair green. A verified
+            # imported Rhythm reply is named as recorded, never live.
+            self.server.runs.state = {
+                "status": "Passed", "id": "fixture", "files": ["runner.log"],
+                "rhythm": {"status": "Passed", "evidence": "recorded_usb_capture"},
+            }
+            expect(page.locator("#rhythm-state")).to_have_text("Recorded proof")
+            expect(page.locator("#fm1-state")).to_have_text("Not verified")
+            expect(page.locator("#pair-state")).to_have_text("Not run")
+            expect(page.locator("#live-placeholder")).to_be_visible()
+            page.get_by_text("Run report and logs", exact=True).click()
+            link = page.get_by_role("link", name="Runner log")
+            link.focus()
+            before = link.element_handle()
+            self.server.runs.state["pair"] = {"status": "Blocked", "detail": "Waiting for paired evidence."}
+            expect(page.locator("#pair-state")).to_have_text("Blocked")
+            self.assertTrue(before.evaluate("(node) => node.isConnected && document.activeElement === node"))
+            self.server.runs.state = {"status": "Running", "id": "new"}
+            expect(page.locator("#evidence-details")).to_be_hidden()
+            expect(page.locator("#rhythm-state")).to_have_text("Running")
+            expect(page.locator("#pair-state")).to_have_text("Not run")
+            browser.close()
+
+    @unittest.skipUnless(os.getenv("CB_BROWSER_EXECUTABLE"), "local Chromium executable is not configured")
+    def test_browser_preserves_focused_evidence_across_polls(self):
+        from playwright.sync_api import expect, sync_playwright
+        root = self.server.runs.root
+        for run in ("old", "new"):
+            (root / run).mkdir()
+            (root / run / "runner.log").write_text(run + " log")
+        self.server.runs.state = {"status": "Blocked", "id": "old", "files": ["runner.log"]}
+        with sync_playwright() as p:
+            browser = p.chromium.launch(executable_path=os.environ["CB_BROWSER_EXECUTABLE"])
+            page = browser.new_page()
+            page.goto(self.base)
+            if page.locator("#evidence-details").count():
+                page.locator("#evidence-details > summary").click()
+            link = page.get_by_role("link", name="Runner log")
+            link.focus()
+            self.server.runs.state["reason"] = "Next poll arrived"
+            expect(page.locator("#reason")).to_have_text("Next poll arrived")
+            expect(link).to_be_focused()
+            with page.expect_navigation():
+                page.keyboard.press("Enter")
+            self.assertTrue(page.url.endswith("/runs/old/runner.log"))
+            page.go_back()
+            self.server.runs.state = {"status": "Blocked", "id": "new", "files": ["runner.log"]}
+            expect(page.locator("#evidence a")).to_have_attribute("href", "/runs/new/runner.log")
+            page.route("**/api/run", lambda route: route.abort())
+            expect(page.locator("#state")).to_have_text("Unavailable")
+            expect(page.locator("#evidence a")).to_have_count(0)
+            browser.close()
 
     def test_png_requires_exact_frame_size(self):
         ppm = self.server.runs.root / "lcd.ppm"

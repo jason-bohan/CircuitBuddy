@@ -6,41 +6,24 @@
 <link rel="stylesheet" href="/dashboard.css">
 <script defer src="/dashboard.js"></script>
 <main>
-  <header>
-    <div><div class="tag">CIRCUITBUDDY / LOCAL TOOLS</div><h1>Firmware bench</h1><p>Run real firmware in emulation. No hardware is accessed.</p></div>
-    <button id="run">Run tests</button>
+  <header class="bench-header">
+    <div class="tag">CIRCUITBUDDY / LOCAL EMULATION</div>
+    <h1>Firmware Bench</h1>
+    <p>Drive a live FM‑1 emulator or verify a firmware build. Neither connects to physical hardware.</p>
+    <nav class="jump" aria-label="Bench views"><a href="#live-title">Live controls</a><a href="#preflight-title">Preflight evidence</a></nav>
   </header>
-  <section class="summary" aria-live="polite">
-    <strong id="state" data-state="Idle">Idle</strong>
-    <span id="reason">Run the preflight to see evidence from both devices.</span>
-    <code id="run-id"></code>
-  </section>
-  <div class="panels">
-    <article>
-      <div class="label"><h2>FM-1</h2><strong id="fm1-state" data-state="Idle">Idle</strong></div>
-      <p id="fm1-detail">LCD capture and USB MIDI readback</p>
-      <figure id="lcd" hidden><img id="capture" width="240" height="240" alt="Actual FM-1 emulator LCD capture"><figcaption>Captured LCD · Mixer</figcaption></figure>
-      <code id="fm1-hash"></code>
-    </article>
-    <article>
-      <div class="label"><h2>Circuit Rhythm</h2><strong id="rhythm-state" data-state="Idle">Idle</strong></div>
-      <p id="rhythm-detail">Application startup and MIDI readiness</p>
-      <code id="rhythm-hash"></code>
-    </article>
-    <article>
-      <div class="label"><h2>Paired Packs</h2><strong id="pair-state" data-state="Idle">Idle</strong></div>
-      <p id="pair-detail">Pending a paired run that traces a Rhythm slot name across the bridge to the FM-1 screen and repeats the check after a rename.</p>
-    </article>
-  </div>
-  <nav aria-label="Current run evidence" id="evidence" hidden></nav>
+  <div class="workspace">
   <section class="live-panel" aria-labelledby="live-title">
-    <div class="label"><div><div class="tag">NATIVE EMULATOR / MANUAL + PLAYWRIGHT</div>
+    <div class="label"><div><div class="tag">01 / LIVE SESSION</div>
       <h2 id="live-title">Live FM-1 controls</h2></div>
       <div class="actions"><button id="live-start">Start live FM-1</button>
         <button type="button" id="live-stop" disabled>Stop live FM-1</button></div></div>
     <p id="live-status" role="status">Stopped. The live session is separate from Run tests.</p>
     <div class="live-content">
+      <div class="live-screen">
+        <div id="live-placeholder" class="lcd-standby" aria-hidden="true">LCD<br>NO LIVE FRAME</div>
       <figure id="live-lcd" hidden><img id="live-frame" width="240" height="240" alt="Live FM-1 firmware LCD"><figcaption id="live-leds"></figcaption></figure>
+      </div>
       <div class="control-deck" id="control-deck">
         <div class="control-strip" aria-label="FM-1 buttons">
           <button type="button" data-fm1="oct-down" data-led="0" disabled>OCT−</button>
@@ -122,6 +105,35 @@
     </div>
     <p class="rhythm-note">Inputs follow the active firmware page. Some controls are unassigned there. Rhythm pads and knobs are not available in this bench yet.</p>
   </section>
-  <footer>Emulator results and physical bench results are separate.</footer>
+  <section class="preflight" aria-labelledby="preflight-title">
+    <div class="label"><div><div class="tag">02 / VERIFIED EVIDENCE</div><h2 id="preflight-title">Preflight checks</h2></div>
+      <button type="button" id="run">Run tests</button></div>
+    <p>Runs a separate verification session. An archived reply never proves the pair ran.</p>
+    <div class="summary" role="status">
+      <strong id="state" data-state="Idle">Idle</strong>
+      <span id="reason">Run the preflight to see firmware evidence.</span>
+      <code id="run-id"></code>
+    </div>
+    <ol class="checks">
+      <li><div class="label"><h3>FM‑1</h3><strong id="fm1-state" data-state="Idle">Idle</strong></div>
+        <p id="fm1-detail">LCD capture and USB MIDI readback</p>
+        <details id="fm1-details" hidden><summary>Captured LCD and build</summary><code id="fm1-hash"></code>
+          <figure id="lcd" hidden><img id="capture" width="240" height="240" alt="FM-1 LCD captured by this preflight"><figcaption>Preflight capture · Mixer · not the live LCD</figcaption></figure>
+        </details>
+      </li>
+      <li><div class="label"><h3>Circuit Rhythm</h3><strong id="rhythm-state" data-state="Idle">Idle</strong></div>
+        <p id="rhythm-detail">Application startup and MIDI readiness</p>
+        <details id="rhythm-details" hidden><summary>Build details</summary><code id="rhythm-hash"></code></details>
+      </li>
+      <li><div class="label"><h3>Paired Packs</h3><strong id="pair-state" data-state="Idle">Idle</strong></div>
+        <p id="pair-detail">This preflight does not run the paired workflow.</p>
+      </li>
+    </ol>
+    <details id="evidence-details" hidden><summary>Run report and logs</summary>
+      <nav aria-label="Current run evidence" id="evidence"></nav>
+    </details>
+  </section>
+  </div>
+  <footer>Emulator evidence is separate from physical hardware checks.</footer>
 </main>
 </html>

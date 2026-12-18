@@ -104,7 +104,9 @@ class Runs:
                                                      "LCD or USB readback did not match.")),
                      "capture": fm1_passed, "build": "82304C25", "hash": f.get("firmware_sha256")},
                 rhythm={"status": rhythm_status, "detail": str(rhythm_detail),
+                        "evidence": "recorded_usb_capture" if rhythm_captured else None,
                         "build": "7474", "hash": r.get("firmware_sha256")},
+                pair={"status": "Blocked", "detail": "Needs a named pack and rename confirmed through the live bridge."},
                 files=[name for name, path in READBACK.items() if (target / path).is_file()],
             )
         except subprocess.TimeoutExpired:
