@@ -38,10 +38,12 @@ class TrackTwoCard(unittest.TestCase):
                                                  revision=7, recovered=False))
 
     def test_invalid_track_two_never_replaces_the_saved_revision(self):
-        song = dict(backbeat(), trackTwo=dict(engine="Bass", cutoff=73))
+        song = dict(backbeat(), trackTwo=dict(engine="Bass", cutoff=73, resonance=110))
         invalid = [None, "Bass", [], {}, {"engine": "Bass"}, {"cutoff": 73},
-                   dict(engine="Organ", cutoff=73), dict(engine="Bass", cutoff=73, level=64)]
+                   dict(engine="Organ", cutoff=73), dict(engine="Bass", cutoff=73, level=64),
+                   dict(engine="Bass", cutoff=73, resonance=10, extra=1)]
         invalid.extend(dict(engine="Bass", cutoff=value) for value in (-1, 128, True, 0.5, "73"))
+        invalid.extend(dict(engine="Bass", cutoff=73, resonance=value) for value in (-1, 128, True, 0.5, "110", None))
         with tempfile.TemporaryDirectory() as card, running(card) as url:
             call(url, dict(revision=0, pattern=song))
             for track in invalid:
@@ -49,6 +51,14 @@ class TrackTwoCard(unittest.TestCase):
                     call(url, dict(revision=1, pattern=dict(song, trackTwo=track)))
                 self.assertEqual(bad.exception.code, 400)
             self.assertEqual(call(url), dict(pattern=song, revision=1, recovered=False))
+
+    def test_legacy_cutoff_only_track_two_remains_valid_and_recalls(self):
+        song = dict(backbeat(), trackTwo=dict(engine="Bass", cutoff=73))
+        with tempfile.TemporaryDirectory() as card:
+            with running(card) as url:
+                call(url, dict(revision=0, pattern=song))
+            with running(card) as url:
+                self.assertEqual(call(url), dict(pattern=song, revision=1, recovered=False))
 
     def test_bass_loop_persists_and_survives_partial_save_while_invalid_is_rejected(self):
         song = dict(backbeat(), trackTwo=dict(engine="Bass", cutoff=88))

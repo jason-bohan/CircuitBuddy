@@ -22,7 +22,7 @@ function render(bass, blocks) {
 const events = [
   ["set_cutoff", 24], ["note_on", 45, 96, 1], ["render", 24],
   ["note_on", 45, 96, 2], ["note_off", 45, 1], ["render", 12],
-  ["set_cutoff", 112], ["render", 24], ["note_off", 45, 2], ["render", 60],
+  ["set_cutoff", 112], ["set_resonance", 108], ["render", 24], ["note_off", 45, 2], ["render", 60],
   ["note_on", 45, 116, 1], ["render", 30], ["note_off", 45, 1], ["render", 100],
 ];
 if (process.argv.includes("--parity")) {
@@ -52,8 +52,12 @@ if (process.argv.includes("--parity")) {
 
   assert.equal(left.bass_web_cutoff(), 62);
   assert.equal(right.bass_web_cutoff(), 62);
+  assert.equal(left.bass_web_resonance(), 38);
+  assert.equal(right.bass_web_resonance(), 38);
   assert.equal(left.bass_web_set_cutoff(128), 0);
   assert.equal(left.bass_web_set_cutoff(-1), 0);
+  assert.equal(left.bass_web_set_resonance(128), 0);
+  assert.equal(left.bass_web_set_resonance(-1), 0);
   assert.equal(left.bass_web_render(0), 0);
   assert.equal(left.bass_web_render(129), 0);
   assert.equal(left.bass_web_note_on(28, 96, 1), 0);
@@ -78,11 +82,16 @@ if (process.argv.includes("--parity")) {
   assert.equal(left.bass_web_init(), 44100, "repeat init does not reassign or reset a live voice");
   assert.equal(left.bass_web_cutoff(), 6);
   assert.equal(left.bass_web_set_cutoff(115), 1);
+  assert.equal(left.bass_web_set_resonance(120), 1);
   render(left, 16);
   const bright = render(left, 64);
   assert.ok(brightness(bright) > brightness(dark)*5,
     `cutoff moves real harmonics: ${brightness(dark)} to ${brightness(bright)}`);
   assert.equal(right.bass_web_cutoff(), 62, "patches are not shared");
+  assert.equal(right.bass_web_resonance(), 38, "resonance is not shared");
+  assert.equal(left.bass_web_resonance(), 120);
+  assert.equal(left.bass_web_init(), 44100, "repeat init does not reset resonance");
+  assert.equal(left.bass_web_resonance(), 120);
   assert.equal(left.bass_web_note_off(45, 2), 1);
   render(left, 100);
   assert.equal(rms(render(left, 8)), 0, "left tail has released");
@@ -96,5 +105,20 @@ if (process.argv.includes("--parity")) {
   assert.equal(left.bass_web_note_off(45, 1), 1);
   render(left, 210); // Accented gates need their genuine 50 ms release tail to decay.
   assert.equal(rms(render(left, 8)), 0);
-  console.log("FM-1 Bass WASM: held Cutoff changes PCM harmonics; separate memories and same-pitch owners release independently.");
+
+  // Resonance shapes the filter peak at a fixed mid cutoff.
+  assert.equal(left.bass_web_set_cutoff(56), 1);
+  assert.equal(left.bass_web_set_resonance(0), 1);
+  assert.equal(left.bass_web_note_on(45, 96, 1), 1);
+  render(left, 180);
+  const flat = render(left, 64);
+  assert.equal(left.bass_web_set_resonance(122), 1);
+  render(left, 16);
+  const peaked = render(left, 64);
+  assert.ok(brightness(peaked) > brightness(flat)*2,
+    `resonance boosts upper harmonics near cutoff: ${brightness(flat)} to ${brightness(peaked)}`);
+  assert.equal(left.bass_web_note_off(45, 1), 1);
+  render(left, 100);
+  assert.equal(rms(render(left, 8)), 0);
+  console.log("FM-1 Bass WASM: held Cutoff and Resonance change PCM harmonics; separate memories and same-pitch owners release independently.");
 }

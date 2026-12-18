@@ -85,6 +85,10 @@ window.addEventListener("message",e=>{
        k.g.setAttribute("aria-label","K1 Cutoff");
        k.angle=-135+270*s.bassCutoff/127;
        k.ind.setAttribute("transform",`rotate(${k.angle} ${k.x} ${k.y})`);
+     }else if(typeof s.bassResonance==="number"){
+       k.g.setAttribute("aria-label","K2 Resonance");
+       k.angle=-135+270*s.bassResonance/127;
+       k.ind.setAttribute("transform",`rotate(${k.angle} ${k.x} ${k.y})`);
      }else{
        k.g.setAttribute("aria-label","Knob 2");
        k.g.setAttribute("aria-disabled","true");

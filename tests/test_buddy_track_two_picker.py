@@ -88,6 +88,7 @@ class TrackTwoPicker(unittest.TestCase):
                     const send = this.port.postMessage.bind(this.port);
                     this.port.postMessage = message => {
                         if (message.op === 'cutoff') window.workletCutoff = message.cutoff;
+                        if (message.op === 'resonance') window.workletResonance = message.resonance;
                         send(message);
                     };
                 }
@@ -111,22 +112,34 @@ class TrackTwoPicker(unittest.TestCase):
             expect(lcd).to_contain_text("TRACK 2")
             expect(lcd).to_contain_text("MONO")
             expect(lcd).to_contain_text("K1 Cutoff")
+            expect(lcd).to_contain_text("K2 Resonance")
             expect(page.get_by_role("slider", name="K1 Cutoff")).to_have_value("62")
+            expect(page.get_by_role("slider", name="K2 Resonance")).to_have_value("38")
             cutoff=page.get_by_role("slider", name="K1 Cutoff")
+            resonance=page.get_by_role("slider", name="K2 Resonance")
             knee=lcd.locator("[data-bass-knee]")
             for value in (0,62,127):
                 cutoff.fill(str(value))
                 expect(lcd.get_by_text(str(value),exact=True)).to_be_visible()
                 self.assertAlmostEqual(float(knee.get_attribute("cx")),26+178*value/127,delta=.5)
-            expect(fm.get_by_label("Knob 2",exact=True)).to_have_attribute("aria-disabled","true")
+            for value in (0,38,127):
+                resonance.fill(str(value))
+                expect(lcd.get_by_text(str(value),exact=True)).to_be_visible()
+                self.assertAlmostEqual(float(knee.get_attribute("cy")),89-round(value*14/100),delta=.5)
+            expect(fm.get_by_label("K2 Resonance",exact=True)).not_to_have_attribute("aria-disabled","true")
             fm.get_by_role("button", name="HOME", exact=True).focus()
             page.keyboard.down("a")
             page.wait_for_function("window.bassPeak && window.bassPeak() > 0.03")
             page.get_by_role("slider", name="K1 Cutoff").fill("100")
             expect(lcd).to_contain_text("100")
+            page.get_by_role("slider", name="K2 Resonance").fill("120")
+            expect(lcd).to_contain_text("120")
+            page.wait_for_function("window.workletResonance === 120 && window.bassPeak() > 0.03")
             page.keyboard.up("a")
             fm.get_by_label("K1 Cutoff", exact=True).press("ArrowUp")
             expect(lcd).to_contain_text("101")
+            fm.get_by_label("K2 Resonance", exact=True).press("ArrowUp")
+            expect(lcd).to_contain_text("121")
             page.wait_for_function("window.bassPeak() < 0.002")
             n2.scroll_into_view_if_needed()
             self.press_pointer(page, n2)
@@ -165,7 +178,7 @@ class TrackTwoPicker(unittest.TestCase):
                 card = page.request.get(url.rstrip("/") + sim.API).json()
                 self.assertEqual(card["revision"], revision)
                 pattern = card["pattern"]
-                self.assertEqual(pattern.pop("trackTwo"), {"engine": engine, "cutoff": 101})
+                self.assertEqual(pattern.pop("trackTwo"), {"engine": engine, "cutoff": 101, "resonance": 110})
                 return pattern
 
             def cold_open():
@@ -181,7 +194,9 @@ class TrackTwoPicker(unittest.TestCase):
             select_track("WTS")
             assign("Bass")
             page.get_by_role("slider", name="K1 Cutoff").fill("101")
+            page.get_by_role("slider", name="K2 Resonance").fill("110")
             expect(lcd).to_contain_text("101")
+            expect(lcd).to_contain_text("110")
             rhythm.get_by_role("button", name="Setup Save", exact=True).click()
             expect(rhythm.get_by_role("button", name="Reload Buddy Backbeat")).to_be_visible()
             bass_song = card_after_save(2, "Bass")
@@ -190,11 +205,13 @@ class TrackTwoPicker(unittest.TestCase):
             self.monitor_bass(page)
             select_track("Bass")
             expect(lcd).to_contain_text("101")
+            expect(lcd).to_contain_text("110")
             expect(page.get_by_role("slider", name="K1 Cutoff")).to_have_value("101")
+            expect(page.get_by_role("slider", name="K2 Resonance")).to_have_value("110")
             fm.get_by_role("button", name="HOME", exact=True).focus()
             page.keyboard.down("a")
             try:
-                page.wait_for_function("window.workletCutoff === 101 && window.bassPeak?.() > 0.03")
+                page.wait_for_function("window.workletCutoff === 101 && window.workletResonance === 110 && window.bassPeak?.() > 0.03")
             finally:
                 page.keyboard.up("a")
             page.wait_for_function("window.bassPeak() < 0.002")

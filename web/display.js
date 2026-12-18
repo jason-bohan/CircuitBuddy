@@ -86,30 +86,35 @@ export function drawDisplay(svg,state,menu){
     return;
   }
   if(typeof state.bassCutoff==="number"){
-    const amount=state.bassCutoff/127, knee=26+amount*178;
+    const amount=state.bassCutoff/127, res=typeof state.bassResonance==="number"?state.bassResonance:38, knee=26+amount*178;
+    const peak=Math.round(res*14/100);
     rect(0,0,240,18,0,"none",band);
     label(8,13,"ENGINE · BASS",11,accent);label(232,13,"TRACK 2",11,ink,"end");
     label(8,43,"Bass",25);
     rect(183,25,49,18,2,"none",band);label(208,38,"MONO",11,accent,"middle");
 
-    // A control diagram of the low-pass filter. K1 moves the knee horizontally.
+    // A control diagram of the low-pass filter. K1 moves the knee horizontally; K2 shapes the peak.
     rect(8,51,224,95,0,"none","#0a1117");
     for(let x=20;x<232;x+=28)path(`M${x} 58V140`,"#20303b");
-    const rolloff=Math.min(231,knee+58), floor=82+(rolloff-knee);
-    const response=`M9 89H${knee-12}L${knee} 82L${rolloff} ${floor}H231`;
+    const base=89, top=base-peak, rolloff=Math.min(231,knee+51), floor=base+(rolloff-knee);
+    const response=`M9 ${base}H${knee-12}L${knee} ${top}L${rolloff} ${floor}H231`;
     path(response+"V141H9Z","none","#152d3b");
     path(response,accent).setAttribute("stroke-width",2);
-    path(`M${knee} 60V77`,edge);
-    const marker=circle(knee,82,2.5,accent,ink);
+    path(`M${knee} 60V${top-5}`,edge);
+    const marker=circle(knee,top,2.5,accent,ink);
     marker.setAttribute("data-bass-knee","");
 
-    const ring=circle(24,177,12,edge);
-    ring.setAttribute("pathLength","360");
-    ring.setAttribute("stroke-dasharray","270 90");
-    ring.setAttribute("transform","rotate(135 24 177)");
-    const angle=(135+270*amount)*Math.PI/180;
-    path(`M24 177l${8*Math.cos(angle)} ${8*Math.sin(angle)}`,accent).setAttribute("stroke-width",2.5);
-    label(47,169,"K1 Cutoff",14,accent);label(47,196,state.bassCutoff,26);
+    const knob=(cx,title,value)=>{
+      const ring=circle(cx,177,12,edge);
+      ring.setAttribute("pathLength","360");
+      ring.setAttribute("stroke-dasharray","270 90");
+      ring.setAttribute("transform",`rotate(135 ${cx} 177)`);
+      const angle=(135+270*value/127)*Math.PI/180;
+      path(`M${cx} 177l${8*Math.cos(angle)} ${8*Math.sin(angle)}`,accent).setAttribute("stroke-width",2.5);
+      label(cx+21,169,title,13,accent);label(cx+21,196,value,26);
+    };
+    knob(24,"K1 Cutoff",state.bassCutoff);
+    knob(132,"K2 Resonance",res);
     path("M8 208H232","#27363d");
     rect(8,216,41,16,2,edge);label(28,228,"HOLD 2",10,ink,"middle");label(55,229,"Engine",12,dim);
     rect(143,216,32,16,2,edge);label(159,228,"SAVE",10,ink,"middle");label(181,229,"Project",12,dim);

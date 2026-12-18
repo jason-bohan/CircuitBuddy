@@ -41,6 +41,9 @@ class Fm1BassProcessor extends AudioWorkletProcessor {
       case "cutoff":
         this.dsp.bass_web_set_cutoff(e.cutoff);
         break;
+      case "resonance":
+        this.dsp.bass_web_set_resonance(e.resonance);
+        break;
       case "on": {
         const index = (e.pitch - 29) * 2 + (e.owner === 2);
         const count = this.counts[index];

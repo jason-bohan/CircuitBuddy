@@ -203,9 +203,10 @@ export function bloomPlayer(takes=bloomTakes,bank={data:[],pending:new Map()}) {
     const fx=bus,source=context.createBufferSource(),gain=context.createGain(),filter=context.createBiquadFilter();
     order.set(layer,(rr+1)%layer.indices.length);lastPlayed=index;lastMidi=pitch;
     source.buffer=sample;
-    source.playbackRate.value=2**((pitch-takes[index].root)/12);
+    const rate=2**((pitch-takes[index].root)/12);
+    source.playbackRate.value=rate;
     apply(source,index);
-    const voice={source,gain,index,filter,pitch};
+    const voice={source,gain,index,filter,pitch,rate,startedAt:at};
     fx.attack(voice,patchAt(at),velocity,at);
     for(const knob of [motionKnobs.cutoff,motionKnobs.resonance]){
       for(const point of motion.get(knob)??[])if(point.at>at)fx.edit(voice,patchAt(point.at),knob,point.at);
@@ -296,7 +297,17 @@ export function bloomPlayer(takes=bloomTakes,bank={data:[],pending:new Map()}) {
     tempo(value){if(bpm!==value){bpm=value;if(bus)bus.apply(patchAt(bus.c.currentTime),bpm,false);}},
     select(index){if(Number.isInteger(index)&&index>=0&&index<takes.length){selected=index;selectedMidi=null;}},
     get regions(){return structuredClone(regions);},
-    get editor(){return {...takes[selected],...audibleRegion(selected),index:selected,midi:selectedMidi,locked,peaks:data[selected]?.peaks};},
+    get editor(){
+      const voice=[...held.values()].filter(v=>v.index===selected).at(-1);
+      const playback=voice?{startedAt:voice.startedAt,rate:voice.rate,now:voice.source.context.currentTime}:null;
+      return {...takes[selected],...audibleRegion(selected),index:selected,midi:selectedMidi,locked,peaks:data[selected]?.peaks,playback};
+    },
+    get soundingTake(){
+      const voice=[...held.values()].at(-1);
+      if(voice)return {index:voice.index,rr:takes[voice.index].rr,midi:voice.pitch};
+      if(lastMidi!==null)return {index:lastPlayed,rr:takes[lastPlayed].rr,midi:lastMidi};
+      return null;
+    },
     retire(){
       if(!outlet){this.clear();return;}
       const at=outlet.context.currentTime;

@@ -297,6 +297,15 @@ function drawChord() {
   if (state.has_status) text(W - 56, 326, `FM-1 ${state.cpu_pct} %` + (state.xruns ? ` · ${state.xruns} dropouts` : ""), 12, state.xruns ? C.amber : C.dim, "right");
 }
 
+function timeGridStep(spanMs) {
+  for (let mag = 1; ; mag *= 10) {
+    for (const m of mag >= 10 ? [1, 2, 2.5, 5] : [1, 2, 5]) {
+      const step = m * mag;
+      if (spanMs / step <= 10) return step;
+    }
+  }
+}
+
 function drawSample() {
   let {trim, loop, active_pair} = state;
   if (!trim[1]) { trim = [0, MAX]; loop = [0, MAX]; active_pair = 0; }
@@ -308,19 +317,91 @@ function drawSample() {
   header("SAMPLE", isLoop ? "LOOP" : "TRIM", C.mint,
     [[`PAD ${state.track}`, C.white], [state.duration_ms ? `${state.duration_ms} ms` : "", C.gray], [state.title, C.white]]);
   rect(x0, y0, w, h, C.panel, 8);
-  if (isLoop) rect(X(loop[0]), y0 + 10, X(loop[1]) - X(loop[0]), h - 20, "#201b34");
+  if (isLoop) {
+    const lx0 = X(loop[0]), lx1 = X(loop[1]);
+    if (lx1 > lx0) rect(lx0, y0 + 10, lx1 - lx0, h - 20, "#201b34");
+  }
+  if (state.duration_ms > 0) {
+    const tFrom = from / MAX * state.duration_ms, tTo = to / MAX * state.duration_ms, span = tTo - tFrom;
+    const step = timeGridStep(span);
+    for (let t = Math.ceil(tFrom / step) * step; t < tTo; t += step) {
+      if (t <= tFrom) continue;
+      const gx = x0 + (t - tFrom) / span * w;
+      if (gx <= x0 + 4 || gx >= x0 + w - 4) continue;
+      rect(gx, y0 + 10, 1, h - 20, C.grid);
+      const label = String(t);
+      g.font = font(10);
+      if (gx + g.measureText(label).width + 8 < x0 + w) text(gx + 4, y0 + h - 20, label, 10, C.dim);
+    }
+  }
   state.peaks.forEach(([lo, hi], i) => {
     const mark = from + i * (to-from) / 100;
     const inside = mark >= trim[0] && mark <= trim[1];
     rect(x0 + i / 100 * w, mid - (hi - 64) / 63 * (h / 2 - 16), w / 100 + .6, (hi - lo) / 63 * (h / 2 - 16) + 1, inside ? C.wave : C.dim);
   });
   const tc = isLoop ? mix(C.panel, C.trim, .5) : C.trim, lc = isLoop ? C.loop : mix(C.panel, C.loop, .5);
-  for (const [m, s] of [[trim[0], 1], [trim[1], -1]]) { rect(X(m) - (s < 0 ? 1 : 0), y0 + 6, 2, h - 40, tc); rect(s > 0 ? X(m) : X(m) - 12, y0 + 6, 13, 4, tc); }
-  for (const [m, s] of [[loop[0], 1], [loop[1], -1]]) {
-    rect(X(m) - (s < 0 ? 2 : 0), y0 + 70, 3, h - 82, lc);
-    g.fillStyle = lc; g.beginPath(); g.moveTo(X(m), y0 + h - 30); g.lineTo(X(m) + 12 * s, y0 + h - 18); g.lineTo(X(m), y0 + h - 18); g.fill();
+  for (const [m, s] of [[trim[0], 1], [trim[1], -1]]) {
+    if (m < from || m > to) continue;
+    const x = X(m);
+    rect(x - (s < 0 ? 1 : 0), y0 + 6, 2, h - 40, tc);
+    rect(s > 0 ? x : x - 12, y0 + 6, 13, 4, tc);
   }
-  rect(X(loop[0]), y0 + h - 18, X(loop[1]) - X(loop[0]), 2, lc);
+  for (const [m, s] of [[loop[0], 1], [loop[1], -1]]) {
+    if (m < from || m > to) continue;
+    const x = X(m);
+    rect(x - (s < 0 ? 2 : 0), y0 + 70, 3, h - 82, lc);
+    g.fillStyle = lc; g.beginPath(); g.moveTo(x, y0 + h - 30); g.lineTo(x + 12 * s, y0 + h - 18); g.lineTo(x, y0 + h - 18); g.fill();
+  }
+  {
+    const lx0 = X(loop[0]), lx1 = X(loop[1]);
+    if (lx1 > lx0) rect(lx0, y0 + h - 18, lx1 - lx0, 2, lc);
+  }
+  const active = isLoop ? loop : trim, ac = isLoop ? C.loop : C.trim;
+  const pillBg = isLoop ? "#28203e" : mix(C.panel, C.trim, .18), baseY = isLoop ? y0 + 74 : y0 + 34;
+  const items = [];
+  for (let i = 0; i < 2; i++) {
+    const m = active[i], s = i === 0 ? 1 : -1;
+    const offLeft = m < from, offRight = m > to, offscreen = offLeft || offRight;
+    const label = state.duration_ms > 0 ? `${Math.round(m / MAX * state.duration_ms)} ms` : "";
+    if (!offscreen && !label) continue;
+    g.font = font(13);
+    const tw = label ? g.measureText(label).width : 0;
+    const pillW = label ? tw + 10 + (offscreen ? 10 : 0) : 16;
+    const x = X(m);
+    let px;
+    if (offLeft) px = x0 + 6;
+    else if (offRight) px = x0 + w - 6 - pillW;
+    else {
+      px = s > 0 ? x + 3 : x - 3 - pillW;
+      if (px < x0 + 4) px = x + 3;
+      else if (px + pillW > x0 + w - 4) px = x - 3 - pillW;
+      px = Math.max(x0 + 4, Math.min(x0 + w - 4 - pillW, px));
+    }
+    items.push({x, px, py: baseY, pillW, label, offLeft, offRight, offscreen});
+  }
+  if (items.length === 2) {
+    const [a, b] = items;
+    const overlaps = (p, q) => p.px + p.pillW + 4 > q.px && q.px + q.pillW + 4 > p.px;
+    if (overlaps(a, b) && !a.offscreen && !b.offscreen) {
+      const altA = a.x - 3 - a.pillW, altB = b.x + 3;
+      if (altA >= x0 + 4 && altB + b.pillW <= x0 + w - 4 && altA + a.pillW + 4 <= altB) {
+        a.px = altA; b.px = altB;
+      }
+    }
+    if (overlaps(a, b)) b.py = baseY + 24;
+  }
+  for (const {px, py, pillW, label, offLeft, offRight} of items) {
+    rect(px, py, pillW, 20, pillBg, 4);
+    if (offLeft) {
+      g.fillStyle = ac; g.beginPath(); g.moveTo(px + 4, py + 10); g.lineTo(px + 10, py + 6); g.lineTo(px + 10, py + 14); g.fill();
+      if (label) text(px + 15, py + 3, label, 13, C.white);
+    } else if (offRight) {
+      if (label) text(px + 5, py + 3, label, 13, C.white);
+      g.fillStyle = ac; g.beginPath(); g.moveTo(px + pillW - 4, py + 10); g.lineTo(px + pillW - 10, py + 6); g.lineTo(px + pillW - 10, py + 14); g.fill();
+    } else {
+      text(px + 5, py + 3, label, 13, C.white);
+    }
+  }
   });
   if (state.cursor !== CURSOR_NONE && state.cursor >= from && state.cursor <= to) rect(X(state.cursor), y0 + 8, 2, h - 16, C.white);
   if (from || to !== MAX) {

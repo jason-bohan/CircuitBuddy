@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 
-const nodes=new Map(), labels=[], positions=[];
+const nodes=new Map(), labels=[], positions=[], rects=[];
 const canvas=new Proxy({
   fillText(value,x,y){labels.push(value);positions.push([value,x,y,this.textAlign]);},
+  roundRect(x,y,w,h,r){rects.push([x,y,w,h,r,this.fillStyle]);},
   measureText(value){return {width:value.length*8};}
 },{get(target,key){return target[key] ?? (()=>{});}});
 globalThis.document={fonts:{ready:Promise.resolve()},getElementById(id){
@@ -145,3 +146,74 @@ assert.equal(connect.hidden,false,"music and unknown pages never renew a stale s
 assert.match(status.textContent,/feed lost/i);
 assert.equal(stats.hidden,true);
 assert.equal(timers.size,0);
+
+// Design Upgrade #2: time grid, readable ms values at active trim/loop flags,
+// zoom past one flag (offscreen vs edge), closely spaced labels, and moving cursor.
+const u14 = v => [v & 127, v >> 7];
+const sx = (cmd, ...p) => Uint8Array.of(0xF0, 0x7D, 0x46, 0x53, cmd, ...p, 0xF7);
+const replayStream = async (...msgs) => {
+  labels.length = 0; positions.length = 0; rects.length = 0;
+  const bytes = Uint8Array.from(msgs.flatMap(m => [...m]));
+  await nodes.get("file").change({target:{files:[{name:"sample-474.syx",arrayBuffer:async()=>bytes.buffer}]}});
+};
+const sampleBase = (trim, loop, active, view = [0, 16383], cursor = 0x3FFF, fine = 0) => [
+  sx(0x10, 1, 0), sx(0x11, 8, 3, 1, 10, 0),
+  sx(0x12, 0, ...Buffer.from("10_LO-FI TOM MID.WAV")),
+  sx(0x24, ...u14(view[0]), ...u14(view[1])),
+  sx(0x20, ...u14(trim[0]), ...u14(trim[1]), ...u14(loop[0]), ...u14(loop[1]), active | (fine << 1), ...u14(474)),
+  sx(0x13, 1, 38, ...u14(71), 2, 70, ...u14(260)),
+  ...(cursor !== 0x3FFF ? [sx(0x22, ...u14(cursor))] : [])
+];
+
+// 1. 474 ms file with Loop flags at 71 ms and 260 ms, 50 ms grid, and moving cursor
+await replayStream(...sampleBase([0, 14089], [2454, 8986], 1, [0, 16383], 5079));
+for (const tick of ["50", "100", "150", "200", "250", "300", "350", "400", "450"]) {
+  assert(positions.some(([t, , y]) => t === tick && y === 248), `expected 50 ms grid label ${tick}`);
+}
+const loopInLabel = positions.find(([t, , y]) => t === "71 ms" && y === 149);
+const loopOutLabel = positions.find(([t, , y]) => t === "260 ms" && y === 149);
+assert(loopInLabel && loopOutLabel, "Loop flags show 71 ms and 260 ms pills");
+assert(loopInLabel[1] < loopOutLabel[1], "Loop In label sits to the left of Loop Out label");
+const cursorRect1 = rects.find(([, y, w, h]) => y === 80 && w === 2 && h === 180);
+assert(cursorRect1, "moving cursor renders inside the waveform stage");
+
+await replayStream(...sampleBase([0, 14089], [2454, 8986], 1, [0, 16383], 7500));
+const cursorRect2 = rects.find(([, y, w, h]) => y === 80 && w === 2 && h === 180);
+assert(cursorRect2 && cursorRect2[0] > cursorRect1[0], "moving cursor advances right with position");
+
+// 2. Active Trim pair shows ms values clear of ZOOM and FINE
+await replayStream(...sampleBase([2454, 8986], [4000, 7000], 0, [0, 16383], 0x3FFF, 1));
+assert(positions.some(([t, , y]) => t === "71 ms" && y === 109), "Trim In shows 71 ms clear of ZOOM/FINE");
+assert(positions.some(([t, , y]) => t === "260 ms" && y === 109), "Trim Out shows 260 ms clear of ZOOM/FINE");
+
+// 3. Zooming past one flag: offscreen endpoint vs actual edit point at the edge
+await replayStream(...sampleBase([0, 14089], [2454, 8986], 1, [4000, 12000]));
+assert(!rects.some(([x, y, w, h]) => x === 56 && y === 142 && w === 3 && h === 114),
+  "offscreen left loop endpoint must not draw a flag pole at x=56");
+const offLeftLabel = positions.find(([t, , y]) => t === "71 ms" && y === 149);
+assert(offLeftLabel && offLeftLabel[1] === 77, "offscreen left endpoint shows arrow + 71 ms pill at left edge");
+assert(positions.some(([t, , y]) => t === "260 ms" && y === 149), "onscreen 260 ms flag remains visible");
+
+await replayStream(...sampleBase([0, 14089], [4000, 8986], 1, [4000, 12000]));
+assert(rects.some(([x, y, w, h]) => x === 56 && y === 142 && w === 3 && h === 114),
+  "actual edit point at left edge (m === from) draws the flag pole at x=56");
+const edgeLeftLabel = positions.find(([t, , y]) => t === "116 ms" && y === 149);
+assert(edgeLeftLabel && edgeLeftLabel[1] === 65, "edge edit point pill has no offscreen arrow offset");
+
+await replayStream(...sampleBase([0, 14089], [2454, 8986], 1, [1000, 7000]));
+assert(!rects.some(([x, y, w, h]) => x === 786 && y === 142 && w === 3 && h === 114),
+  "offscreen right loop endpoint must not draw a flag pole at right edge");
+assert(positions.some(([t, x, y]) => t === "260 ms" && y === 149 && x > 700),
+  "offscreen right endpoint shows 260 ms pill at right edge");
+
+// 4. Closely spaced labels stay legible (flip outward, or stagger vertically near edges)
+await replayStream(...sampleBase([0, 14089], [6913, 7259], 1));
+const closeA = positions.find(([t, , y]) => t === "200 ms" && y === 149);
+const closeB = positions.find(([t, , y]) => t === "210 ms" && y === 149);
+assert(closeA && closeB && closeA[1] + closeA[0].length * 8 + 10 <= closeB[1],
+  "closely spaced 200 ms and 210 ms pills flip outward without overlapping");
+
+await replayStream(...sampleBase([0, 14089], [173, 415], 1));
+const edgeCloseA = positions.find(([t, , y]) => t === "5 ms" && y === 149);
+const edgeCloseB = positions.find(([t, , y]) => t === "12 ms" && y === 173);
+assert(edgeCloseA && edgeCloseB, "closely spaced edge labels (5 ms, 12 ms) stagger vertically");
