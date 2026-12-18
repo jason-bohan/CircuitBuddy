@@ -1,4 +1,4 @@
-import {JacquardTake,HeldSteps} from "./jacquard-take.js";
+import {JacquardTake,HeldSteps,blankPhrase} from "./jacquard-take.js";
 import {checkKit,newKit,inRange,hitPacket,kitShape} from "./drum-kit.js";
 
 import {decodeClip,encodeClip} from "./take-save.js";
@@ -11,6 +11,8 @@ export const bandMessage=(kind,text,...data)=>[...header,108,kind,...data,...asc
 const drum=1,synth=2,resample=3,bass=4,chord=5,fmSynth=6,organ=7,formant=8;   // fmSynth: "fm" is the FM-1 connection below
 const assignable=[drum,synth,resample,bass,chord,fmSynth,organ,formant];
 const liveArpKinds=[synth,chord,fmSynth,organ,formant];
+const rollEngines=[synth,bass,chord,fmSynth,organ,formant];
+const engineNames={[drum]:"Drum Kit",[synth]:"WTS",[resample]:"Resample",[bass]:"Bass",[chord]:"Chord",[fmSynth]:"FM",[organ]:"Organ",[formant]:"Formant"};
 export const validOrganPatch=p=>Array.isArray(p) && p.length===2 &&
   p.every((v,i)=>Number.isInteger(v) && v>=0 && v<=(i?127:3));
 const bassChannels=[8,9,10,11,12,15];
@@ -485,22 +487,29 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     if(gate)fm.send([...header,86,selected,focus.step,focus.pitch,Number(hit.scan!==undefined),hit.scan??0,247]);
   }
   let editView=false;
+  function openRoll(s){
+    if(!s || !rollEngines.includes(s.type))return;
+    if(!editView){fm.send([...header,65,selected,s.type,247]);viewStamp=polyStamp="";}
+    editView=true;showRoll(s.take);
+  }
   function inputTrigger(){
-    const take=slots[selected]?.take;if(!take || take.state!=="input")return false;
+    const s=slots[selected],take=s?.take;if(!take || take.state!=="input")return false;
     if(!running)transport(true);
-    take.start(true);if(editView)showRoll(take);return true;
+    take.start(true);if(rollEngines.includes(s.type))openRoll(s);else if(editView)showRoll(take);return true;
   }
   function record(action=1){
     const s=slots[selected];
     console.info("[engine-slots] record",{action,selected,type:s?.type,state:s?.take?.state,running,hasKey:!!key});
-    if(!s){if(action===1 || action===3)report("Choose an engine for slot "+(selected+1)+" before recording.");return;}
+    if(!key){if(action===1 || action===3 || action===4 || action===5)report("Follow a Rhythm project before recording on Track "+(selected+1)+".");return;}
+    if(!s){if(action===1 || action===3 || action===4 || action===5)report("Choose an engine for slot "+(selected+1)+" before recording.");return;}
     if(action===4 || action===5){s.take.mode=action===5?"replace":"overdub";onMode(s.take.mode);}
     else if(action===2){if(s.take.state!=="input")transport(!running);}
     else if(action===3)s.take.arm(true);
     else if(s.take.state!=="idle"){s.take.finish();save();}
     else{s.take.arm();if(running)s.take.start();}
-    if(editView)showRoll(s.take);
-    report("Engine "+(selected+1)+" · "+s.take.state+" · "+s.take.mode+(s.take.state==="record"?(s.take.fixedLoop?" · fixed loop":" · growing take"):""));
+    if(rollEngines.includes(s.type) && selected>=2 && (s.take.state!=="idle" || action===1 || action===3 || editView))openRoll(s);
+    else if(editView)showRoll(s.take);
+    report("Track "+(selected+1)+" ("+(engineNames[s.type]||"Engine")+") · "+s.take.state.toUpperCase()+" · "+s.take.mode+(s.take.state==="record"?(s.take.fixedLoop?" · fixed loop":" · growing take"):""));
   }
   /* Undo the selected synth lane's last Overdub/Replace pass (ROADMAP slice 1). Stopped, it lands
    * at once; playing, at the next bar line, so the drums and the other lanes never skip. The FM-1
@@ -600,6 +609,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       if(!primary)slots[selected].take.control(d[1],d[2]);
       return !primary;
     }
+    if((d[0]&240)===176 && d[1]===123){panic();return true;}
     if(selected<2)return false;
     const s=slots[selected];
     if((d.length===9 || d.length===10) && header.every((v,i)=>d[i]===v) && d[4]===85){
@@ -625,12 +635,13 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     if(d[0]===240 && d.length===11 && header.every((b,i)=>b===d[i]) && d[4]===95 && d[5]===selected && s?.type===chord){
       const patch=Array.from(d.slice(6,10));if(validChordPatch(patch))editPatch(s,patch);return true;
     }
-    if(d[0]===158||d[0]===142){if(s && s.type!==drum){console.info("[engine-slots] fm key",{selected,pitch:d[1],vel:d[0]===158?d[2]:0,state:s.take.state});if(d[0]===158 && d[2])inputTrigger();s.take.key(d[1],d[0]===158?d[2]:0);if(editView)showRoll(s.take);}return true;}
+    if(d[0]===158||d[0]===142){if(s && s.type!==drum){console.info("[engine-slots] fm key",{selected,pitch:d[1],vel:d[0]===158?d[2]:0,state:s.take.state});if(d[0]===158 && d[2])inputTrigger();s.take.key(d[1],d[0]===158?d[2]:0);if(rollEngines.includes(s.type) && s.take.state==="record")openRoll(s);else if(editView)showRoll(s.take);}return true;}
     if(d[0]===175 && d[1]===117 && d[2]===6){undoTake();return true;}   // FM-1: hold REC (docs/FM1_PANEL_CONTROLS.md#undo-the-last-take)
     if(d[0]===175 && d[1]===117 && d[2]>=1 && d[2]<=15 && d[2]%10>=1 && d[2]%10<=5){record(d[2]%10);return true;}
     return false;
   }
   function receiveCR(d,dashboard=false){
+    if((d[0]&240)===176 && d[1]===123){panic();return true;}
     if(d.length===3 && d[0]===175 && d[1]===92){
       const slot=d[2];
       if(!closed && !deferredProject && key && !browsing && slot===rackFocus &&
@@ -720,9 +731,13 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
         s.take.clock(d[0]);
         if(d[0]===252 && previous!=="idle"){
           s.take.finish();save();
-          if(s===slots[selected])report("Engine "+(selected+1)+(previous==="record"?" · take saved in bridge":" · disarmed"));
+          if(s===slots[selected]){
+            if(rollEngines.includes(s.type) && selected>=2 && previous==="record")openRoll(s);
+            report("Track "+(selected+1)+" ("+(engineNames[s.type]||"Engine")+")"+(previous==="record"?" · take saved in bridge":" · disarmed"));
+          }
         }else if(s===slots[selected] && previous==="armed" && s.take.state==="record"){
-          report("Engine "+(selected+1)+" · record · "+s.take.mode+(s.take.fixedLoop?" · fixed loop":" · growing take"));
+          if(rollEngines.includes(s.type) && selected>=2)openRoll(s);
+          report("Track "+(selected+1)+" ("+(engineNames[s.type]||"Engine")+") · RECORD · "+s.take.mode+(s.take.fixedLoop?" · fixed loop":" · growing take"));
         }
       }
       const recording=slots[selected];
@@ -749,7 +764,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
         kit.showKit(0,0,k.pads.map(i=>k.sounds[i]),k);
         return true;
       }
-      if(d[2]>=10 && d[2]<=15){selected=d[2]-8;if(key)display();else report("Follow the current project before assigning an engine.");return true;}
+      if(d[2]>=10 && d[2]<=15){selected=d[2]-8;if(key){display();const lane=slots[selected];report("Track "+(selected+1)+" · "+(lane?(engineNames[lane.type]||"Engine")+(lane.take.state!=="idle"?" · "+lane.take.state.toUpperCase():""):"Empty (choose an engine)"));}else report("Follow the current project before assigning an engine.");return true;}
     }
     // Older projects keep their primary WTS notes on native track seven.
     // Capture its drum separately when the companion reports a hit on that lane.
@@ -765,6 +780,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       if(d[2])keep.push({pitch:recordNote+6,velocity:d[2],gate:5});
       lane.store(step,keep);save();return true;
     }
+    if((d[0]&240)===176 && d[1]===123){panic();return true;}
     if(selected<2)return false;
     if(d[0]===175 && d[1]===109){record(d[2]);return true;}
     const lane=slots[selected];
@@ -802,7 +818,10 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       else splitNote(selected,s.type,pitch,d[2]);
       console.info("[engine-slots] cr key",{selected,pitch,vel:d[2],state:s.take.state});
       if(d[2])inputTrigger();
-      s.take.key(pitch,d[2]);editView=false;return true;
+      s.take.key(pitch,d[2]);
+      if(s.take.state==="record" && rollEngines.includes(s.type))openRoll(s);
+      else editView=false;
+      return true;
     }
     if(d[0]!==164)return false;
     const s=slots[selected];if(!s)return true;
@@ -813,7 +832,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       const pitch=s.type===drum?recordNote+(3-(p>>3)):60+3-(p>>3);
       s.take.phrase.bars=Math.max(s.take.phrase.bars,1+Math.floor(step/16));
       s.take.toggle(step,pitch);save();
-      if(s.type===synth){editView=true;showRoll(s.take);}
+      if(rollEngines.includes(s.type))openRoll(s);
       report("Engine "+(selected+1)+" · step "+(step+1)+" · "+s.take.pitches(step).length+" notes");
     }else if(pad<8){
       editView=false;
@@ -839,7 +858,73 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     launcher=new SectionLauncher({sections:names,initial,tracks,onEvent:e=>{onEvent(e);if(e.kind==="cued")report(launcher.status());cueBand(e);}});
     return launcher;
   }
+  function panic(){
+    hosted?.leave();
+    releaseLive();
+    for(const s of slots)if(s)s.take.silence();
+    for(let ch=0;ch<16;ch++)fm.send([176+ch,123,0]);
+    report("MIDI Panic: All notes off.");
+  }
+  let clearedBackup=null;
+  function clearProject({keepEngines=true}={}){
+    project();
+    if(!key){report("Follow a Rhythm project before clearing.");return false;}
+    clearedBackup={key,saved:snapshot()};
+    const b=kit.binding();
+    dropUndo();leave();
+    for(const s of slots)if(s)s.take.silence();
+    if(keepEngines){
+      slots=slots.map((s,i)=>{
+        if(!s || i===1)return null;
+        return make(i,s.type,blankPhrase(),s.patch,undefined,s.samples,s.kit);
+      });
+      for(let i=2;i<8;i++)configure(i,slots[i]);
+    }else{
+      slots=[];primaryPatch=initialWTS();arpModes.fill(0);kitSounds.fill(0);
+      fm.send([...header,80,b.pack,b.project,1,247]);
+      fm.send([...header,81,1,...primaryPatch,247]);
+      for(let i=2;i<8;i++)configure(i,null);
+    }
+    save();publishArpModes();prepareDrumKits();
+    report(keepEngines?"Cleared project patterns (kept engines).":"Full cleared project to blank state.");
+    return true;
+  }
+  function restore(saved){
+    project();if(!key)return;
+    validateSlots(saved);
+    const b=kit.binding();
+    fm.send([...header,80,b.pack,b.project,1,247]);
+    primaryPatch=saved[1]?.patch.slice()||initialWTS();
+    fm.send([...header,81,1,...primaryPatch,247]);
+    dropUndo();leave();for(const s of slots)if(s)s.take.silence();
+    slots=saved.map((s,i)=>s && i!==1?make(i,s.type,s.phrase,s.patch,s.clip,s.samples,s.kit):null);
+    for(let i=2;i<8;i++)configure(i,slots[i]);
+    loadArpModes(saved);save();publishArpModes();prepareDrumKits();
+  }
+  function undoClearProject(){
+    project();
+    if(!clearedBackup || clearedBackup.key!==key)return false;
+    const saved=clearedBackup.saved;
+    clearedBackup=null;
+    restore(saved);
+    report("Restored cleared project.");
+    return true;
+  }
+  function statusSummary(){
+    const s=selected>=0?slots[selected]:null;
+    return {
+      following:!!key,
+      binding:kit.binding?.()??null,
+      track:selected>=0?selected+1:rackFocus>=0?rackFocus+1:null,
+      engine:s?(engineNames[s.type]||"Engine"):rackFocus===1?"WTS":rackFocus===0?"Drum Kit":null,
+      recordState:s?s.take.state:"idle",
+      mode:s?s.take.mode:null,
+      editView,
+      canUndoClear:!!(clearedBackup && clearedBackup.key===key),
+    };
+  }
   return {sections,receiveFM,receiveCR,project,snapshot,primarySnapshotFor,settled,inputTrigger,undo:undoTake,primaryBars,primarySplit:(pitch,vel)=>splitNote(1,synth,pitch,vel),kitState,setKit,finger,strikeSound,toggleKitStep,
+    panic,clearProject,undoClearProject,statusSummary,
     arpReturnTarget(number){
       const i=number-1,slot=slots[i],scope=kit.binding(),kind=slot?.type;
       const sameSlot=()=>!closed && slots[i]===slot;
@@ -853,18 +938,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     hostedControl(index,cc,value,previous){
       if(index===selected && slots[index]?.type===formant)slots[index].take.control(cc===22?24:cc,value,previous);
     },
-    holdKitHit,releaseKitHit,selectKitSound,editKitSound,clearKitLock,kitFocused:()=>!!slots[rackFocus]?.kit,mode(value){if(selected<2)return false;record(value==="replace"?5:4);return true;},restore(saved){
-    project();if(!key)return;
-    validateSlots(saved);
-    const b=kit.binding();
-    fm.send([...header,80,b.pack,b.project,1,247]);
-    primaryPatch=saved[1]?.patch.slice()||initialWTS();
-    fm.send([...header,81,1,...primaryPatch,247]);
-    dropUndo();leave();for(const s of slots)if(s)s.take.silence();
-    slots=saved.map((s,i)=>s && i!==1?make(i,s.type,s.phrase,s.patch,s.clip,s.samples,s.kit):null);
-    for(let i=2;i<8;i++)configure(i,slots[i]);
-    loadArpModes(saved);save();publishArpModes();prepareDrumKits();
-  },stop(){
+    holdKitHit,releaseKitHit,selectKitSound,editKitSound,clearKitLock,kitFocused:()=>!!slots[rackFocus]?.kit,mode(value){if(selected<2)return false;record(value==="replace"?5:4);return true;},restore,stop(){
     // A pending cue's amber band (108 kind 0) stays until replaced; nothing will replace it after Stop, so clear it.
     if(launcher?.pending || undoing)try{fm.send(bandMessage(0,""));}catch{}   // the port may already be gone
     for(let i=2;i<slots.length;i++)if(slots[i] && slots[i].take.state!=="idle"){

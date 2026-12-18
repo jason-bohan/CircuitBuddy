@@ -76,6 +76,15 @@ class NativeGrid(unittest.TestCase):
     def test_track3_note_extend_lights_tail_on_cr_pads(self):
         self.exercise("track 3 extend")
 
+    def test_tracks_3_to_8_record_led_state(self):
+        self.exercise("slot record led")
+
+    def test_double_tap_stop_sends_midi_panic(self):
+        self.exercise("double tap stop")
+
+    def test_selected_track_button_pulses_in_tempo(self):
+        self.exercise("track tempo pulse")
+
     def exercise(self, synth):
         mod = (Path(__file__).resolve().parents[1] / 'rhythm-companion/02cbgrid.mod').read_bytes()
         magic, w1, w2, chk = struct.unpack_from('<4I', mod, len(mod) - 16)
@@ -642,6 +651,76 @@ class NativeGrid(unittest.TestCase):
             self.assertIn(0x0977af,notices)                        # AF 77 09
             self.assertEqual(cpu.mem_read(0x3d9,1)[0],0)           # drum_arm cleared
             self.assertEqual(cpu.mem_read(0x8000+188,1)[0],30)     # synth_selected == 1 (away from Drum Kit)
+            return
+        if synth=="slot record led":
+            call(init);call(frame,0);host();call(frame,1)
+            call(event,2,8,1);call(event,2,8,0)                    # Sample
+            call(event,2,4,1);call(event,2,4,0);call(frame,2)      # Track 5 (engine_slot == 4)
+            self.assertEqual(cpu.mem_read(0x8000+188,1)[0],30)     # Record available on Track 5
+            notices.clear()
+            call(event,2,16,1);call(event,2,16,0)                  # Record tap -> armed
+            self.assertIn(0x016daf,notices)
+            call(frame,20)
+            self.assertGreaterEqual(cpu.mem_read(0x8000+188,1)[0],50)
+            call(frame,94)
+            self.assertEqual(cpu.mem_read(0x8000+188,1)[0],200)    # slow_pulse peak at frame 94
+            call(event,2,16,1);call(event,2,16,0);call(frame,95)   # Record tap -> disarm
+            self.assertEqual(cpu.mem_read(0x8000+188,1)[0],30)
+            notices.clear()
+            call(event,2,16,1);call(event,2,17,1)                  # Rec+Play -> armed
+            call(event,2,16,0);call(event,2,17,0);call(frame,94)
+            self.assertIn(0x036daf,notices)
+            self.assertEqual(cpu.mem_read(0x8000+188,1)[0],200)
+            call(clock,3,0,100);call(frame,94)                     # Stop clears slot_rec
+            self.assertEqual(cpu.mem_read(0x8000+188,1)[0],30)
+            call(event,2,16,1);call(event,2,16,0);call(frame,94)   # Re-arm, then switch to Track 1
+            self.assertEqual(cpu.mem_read(0x8000+188,1)[0],200)
+            call(event,2,0,1);call(event,2,0,0);call(frame,94)
+            self.assertEqual(cpu.mem_read(0x8000+188,1)[0],0)
+            return
+        if synth=="double tap stop":
+            # Mock ABI-3 note_port (word 4) to verify 303 silence on panic too.
+            calls4=[]
+            cpu.mem_write(0x0806a570+16,struct.pack('<I',0x08070101))
+            cpu.mem_write(0x08070100,bytes.fromhex('01207047'))
+            regs=(UC_ARM_REG_R0,UC_ARM_REG_R1,UC_ARM_REG_R2,UC_ARM_REG_R3)
+            cpu.hook_add(UC_HOOK_CODE,lambda arm,*_:calls4.append(tuple(arm.reg_read(r) for r in regs)),
+                         begin=0x08070100,end=0x08070100)
+            call(init);call(frame,0);host();call(frame,1)
+            call(event,2,8,1);call(event,2,8,0)                    # Sample
+            call(event,2,10,1);call(event,2,10,0)                  # Velocity -> 303 mode
+            call(event,1,24,448)                                   # Sound 303 note
+            self.assertEqual(len(calls4),1)
+            notices.clear()
+            call(event,2,17,1);call(event,2,17,0)                  # First Stop/Play tap
+            self.assertNotIn(0x7bbc,notices)
+            self.assertNotIn(0x7bbe,notices)
+            call(frame,10)
+            call(event,2,17,1);call(event,2,17,0)                  # Second tap within HOLD_FRAMES -> Panic
+            self.assertIn(0x7bbc,notices)
+            self.assertIn(0x7bbe,notices)
+            self.assertEqual(calls4[-1][:3],(7,calls4[0][1],0))    # 303 note silenced
+            # Taps separated by > HOLD_FRAMES (33 frames) must NOT panic.
+            notices.clear()
+            call(event,2,17,1);call(event,2,17,0)
+            for f in range(11,46):call(frame,f)
+            call(event,2,17,1);call(event,2,17,0)
+            self.assertNotIn(0x7bbc,notices)
+            self.assertNotIn(0x7bbe,notices)
+            return
+        if synth=="track tempo pulse":
+            call(init);call(frame,0);host();call(frame,1)
+            call(event,2,8,1);call(event,2,8,0)                    # Sample
+            call(event,2,2,1);call(event,2,2,0)                    # Track 3 (page_led[2] == 111)
+            call(frame,2)
+            self.assertEqual(cpu.mem_read(0x8000+111,1)[0],210)    # Stopped: solid 210
+            call(clock,1,0,100)
+            call(clock,2,0,100);call(frame,3)                      # On-beat (pulse 0): 210
+            self.assertEqual(cpu.mem_read(0x8000+111,1)[0],210)
+            call(clock,2,12,100);call(frame,4)                     # Off-beat (pulse 12): 120
+            self.assertEqual(cpu.mem_read(0x8000+111,1)[0],120)
+            call(clock,2,24,100);call(frame,5)                     # Next beat (pulse 24): 210
+            self.assertEqual(cpu.mem_read(0x8000+111,1)[0],210)
             return
         if synth=="kit":
             call(init);call(frame,0);host();call(frame,1)

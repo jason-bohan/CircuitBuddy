@@ -1140,7 +1140,8 @@ function render(){
  $("fxpad").hidden=view!=="FX"||cueOverlay;trackFxPads.hidden=view!=="TrackFX"||cueOverlay;
  $("seqView").classList.toggle("active",view==="Steps");$("mixerKey").classList.toggle("active",view==="FX"||mixer.open);
  $("fxView").classList.toggle("active",view==="TrackFX");$("fxView").setAttribute("aria-pressed",view==="TrackFX");
- $("viewInfo").textContent=view==="TrackFX"?"Track FX · "+(sendFamily==="delay"?"Delay":"Reverb")+" sends · Session only":view==="FX"?"Demo pack: hold pad 27 for 1/16 Gater. Pad 16 latches for this view only. Other pads are not implemented.": (buddyPlayRack?"Buddy Grid · Track 1 Drum Kit · Sounds ":"Tracks ")+(Math.floor(tr/4)*4+1)+"–"+(Math.floor(tr/4)*4+4)+" · Steps "+(page*8+1)+"–"+(page*8+8)+(buddyPlayRack?(kitFollow?" · Follow":" · Pinned"):"");
+ const recState=(organArmed||padArmed||rings.recording||bassArmed)?" · REC ARMED":"";
+ $("viewInfo").textContent=(view==="TrackFX"?"Track FX · "+(sendFamily==="delay"?"Delay":"Reverb")+" sends · Session only":view==="FX"?"Demo pack: hold pad 27 for 1/16 Gater. Pad 16 latches for this view only. Other pads are not implemented.": (buddyPlayRack?"Buddy Grid · Track 1 Drum Kit · Sounds ":"Tracks ")+(Math.floor(tr/4)*4+1)+"–"+(Math.floor(tr/4)*4+4)+" · Steps "+(page*8+1)+"–"+(page*8+8)+(buddyPlayRack?(kitFollow?" · Follow ON":" · Pinned (tap Patterns to follow)"):""))+recState;
  if(view==="FX")paintGridPerformance();
  if(view==="TrackFX")for(const [kind,button] of Object.entries(sendPads))button.setAttribute("aria-pressed",kind===sendFamily);
  demoStepPage.value=page;
@@ -1851,7 +1852,7 @@ async function cardRequest(method,body){
  return data;
 }
 function setCardBusy(value){
- cardBusy=value;for(const id of ["panelSave","save","load","projects"])$(id).disabled=value;
+ cardBusy=value;for(const id of ["panelSave","save","load","projects","newClearProject"])if($(id))$(id).disabled=value;
 }
 async function save(){if(cardBusy)return;try{
  if(padRoll.pendingPitch){if(cardMode)setCardBusy(true);await padRoll.pendingPitch;}
@@ -1961,6 +1962,57 @@ async function loadProject(initial=false){if(cardBusy)return;modulePanel?.startT
  return true;
 }
 $("load").onclick=()=>loadProject();
+let clearedLabBackup=null;
+const storeControls=document.querySelector(".store > .controls");
+const newClearBtn=storeControls?el("button",storeControls,"","New / Clear"):null;
+const undoClearLabBtn=storeControls?el("button",storeControls,"","Undo clear"):null;
+if(newClearBtn){
+ newClearBtn.id="newClearProject";newClearBtn.type="button";
+ newClearBtn.title="Reset patterns, loops, and tracks to a clean blank project";
+ newClearBtn.onclick=()=>{
+  if(cardBusy)return;
+  clearedLabBackup={
+   patternLength,bpm:bpm(),steps:structuredClone(steps),tracks:structuredClone(tracks),fillEdits:structuredClone(fillEdits),
+   fx,chorus:structuredClone(chorus),tape:structuredClone(tape),scan,organ:structuredClone(organ),
+   organLoop:organLoop.snapshot(),bassLoop:bassLoop.snapshot(),padLoop:padLoop.snapshot(),padMotion:structuredClone(padMotion),
+   rings:rings.snapshot(recordTick()),trackTwoAssigned,trackTwoEngine,bassCutoff,engineArps:{...engineArps},
+   master:Number($("master").value),filter:Number($("filter").value)
+  };
+  stop();cancelAll();clearGridPerformance();cancelDials();
+  patternLength=16;
+  steps=Array.from({length:8*stride},()=>({on:false,velocity:96,repeats:1}));
+  tracks=names.map((_,i)=>({macro:[...defaults],mute:false,color:colours[i],sound:i}));
+  fillEdits=Array(128).fill(null);
+  trackTwoAssigned=false;trackTwoEngine="WTS";bassCutoff=62;
+  organLoop=new OrganLoop(16);bassLoop=new OrganLoop(16);padLoop=new OrganLoop(16);padMotion={};
+  rings.setLane(null);ringsVersion++;
+  setEffect("");chorus={...defaultChorus};rig.setChorus(chorus);setTape(defaultTape);scan=defaultScan;rig.setScan(scan);
+  organ={...defaultOrgan};rig.setOrgan(organ);$("tempo").value=120;
+  for(const name of Object.keys(engineArps))engineArps[name]=0;
+  setArp(0);$("master").value=75;$("filter").value=0;
+  if(undoClearLabBtn)undoClearLabBtn.hidden=false;
+  dirty();route();render();msg("New blank project ready · click Undo clear to restore");
+ };
+}
+if(undoClearLabBtn){
+ undoClearLabBtn.id="undoClearLab";undoClearLabBtn.type="button";undoClearLabBtn.hidden=true;
+ undoClearLabBtn.onclick=()=>{
+  if(cardBusy||!clearedLabBackup)return;
+  const b=clearedLabBackup;clearedLabBackup=null;
+  stop();cancelAll();clearGridPerformance();cancelDials();
+  patternLength=b.patternLength;$("tempo").value=b.bpm;steps=b.steps;tracks=b.tracks;fillEdits=b.fillEdits;
+  setEffect(b.fx);chorus=b.chorus;rig.setChorus(chorus);setTape(b.tape);scan=b.scan;rig.setScan(scan);
+  organ=b.organ;rig.setOrgan(organ);
+  organLoop=OrganLoop.load(b.organLoop);bassLoop=OrganLoop.load({...b.bassLoop,rotor:{}});
+  padLoop=OrganLoop.load({...b.padLoop,rotor:{}});padMotion=b.padMotion;
+  rings.setLane(b.rings);ringsVersion++;
+  trackTwoAssigned=b.trackTwoAssigned;trackTwoEngine=b.trackTwoEngine;bassCutoff=b.bassCutoff;
+  Object.assign(engineArps,b.engineArps);setArp(engineArps[rig.engine]);
+  $("master").value=b.master;$("filter").value=b.filter;
+  undoClearLabBtn.hidden=true;
+  dirty();route();render();msg("Restored cleared project");
+ };
+}
 for(const id of ["midi","line"])$(id).onclick=()=>{if(id==="midi")midi=!midi;else line=!line;const on=id==="midi"?midi:line;
  $(id).lastChild.textContent=on?" Connected":" Disconnected";$(id).setAttribute("aria-pressed",on);route();render();};
 $("pop").onclick=()=>{enable().catch(()=>{});pop=window.open("fm1.html","circuitbuddy_fm1","popup,width=720,height=540");if(pop)pop.focus();else msg("Allow the pop-up to open the FM-1 window");};

@@ -194,6 +194,108 @@ class Fm1KitHostTest(unittest.TestCase):
         newp, rate = wavs["newpack"]
         self.assertGreater(tone_energy(newp, rate, 1760.0), 1000.0)
 
+    def test_double_tap_back_returns_home(self):
+        # Single tap SEQ (Back) steps up one level (CB_RESAMPLE=6 -> CB_WAVE=4);
+        # double-tap SEQ within 350 ms returns directly to CB_SYNTH (0).
+        script = [
+            "wait 100",
+            "tap HOME",
+            "tap SEL",
+            "spin SELECT 2",
+            "tap SEL",
+            "expect cb_page 6",
+            "wait 450",
+            "tap SEQ",
+            "expect cb_page 4",
+            "tap HOME",
+            "tap SEL",
+            "spin SELECT 2",
+            "tap SEL",
+            "expect cb_page 6",
+            "wait 450",
+            "tap SEQ",
+            "wait 100",
+            "tap SEQ",
+            "expect cb_page 0",
+        ]
+        out, _, _ = run(script)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+
+    def test_hold_to_reset_defaults(self):
+        script = [
+            "wait 100",
+            # Hold FX on CB_FX resets chorus=1, tone=70
+            "tap FX",
+            "expect cb_page 1",
+            "spin K1 2",
+            "spin K2 20",
+            "expect cb_chorus 3",
+            "expect cb_tone 90",
+            "press FX",
+            "wait 750",
+            "release FX",
+            "expect cb_chorus 1",
+            "expect cb_tone 70",
+            # Hold HOME on CB_SYNTH resets scan=32
+            "tap HOME",
+            "expect cb_page 0",
+            "spin K2 20",
+            "expect cb_scan 52",
+            "press HOME",
+            "wait 750",
+            "release HOME",
+            "expect cb_scan 32",
+            # Hold SEL on CB_ORGAN resets stops=0, speed=0
+            "tap SEL",
+            "spin SELECT 5",
+            "tap SEL",
+            "expect cb_page 16",
+            "spin K1 2",
+            "spin K2 30",
+            "expect organ_stops 3",
+            "expect organ_speed 30",
+            "press SEL",
+            "wait 750",
+            "release SEL",
+            "expect organ_stops 1",
+            "expect organ_speed 0",
+        ]
+        out, _, _ = run(script)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+
+    def test_midi_cc123_all_notes_off_silences_kit_and_synth(self):
+        long_tone = sine_pcm(12000, 880.0, amp=16000)
+        script = [
+            "wait 40",
+            "master 4096",
+            sysex(CMD_KIT_RETIRE, 5),
+            *load_slot(5, 0, long_tone),
+            hit_pkt(5, 0, 127),
+            "wait 10",
+            "expect kit_active 1",
+            # Also hold a local chord voice
+            "tap HOME",
+            "tap SEL",
+            "spin SELECT 4",
+            "tap SEL",
+            "expect cb_page 14",
+            "key 0 down",
+            "wait 30",
+            "expect chord_voices 3",
+            # CC 123 (0x7B) on MIDI ch 1 (0xB0) silences both kit and synth immediately
+            "midi USB b0 7b 00",
+            "wait 20",
+            "expect kit_active 0",
+            "expect chord_voices 0",
+            "wav silence.wav",
+            "wait 20",
+            "wavstop",
+        ]
+        out, wavs, _ = run(script)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        pcm, _ = wavs["silence"]
+        self.assertEqual(max(abs(v) for v in pcm), 0, "voices remained audible after CC 123 panic")
+
 
 if __name__ == "__main__":
     unittest.main()

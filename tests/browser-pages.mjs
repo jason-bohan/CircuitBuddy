@@ -166,5 +166,9 @@ await expectCropRefused(newToken,1);
 await browse(6,1);await settle();
 await kit.follow(3,6,0);await settle();
 await expectCropRefused(token,1);  // same pack and slot in another project
+// Incoming CC 123 (All Notes Off) triggers immediate MIDI Panic output.
+const beforePanic=sent.length;
+receive([0xb0,123,0]);
+assert(sent.slice(beforePanic).some(m=>m[0]===0xbe && m[1]===123 && m[2]===0));
 disconnect();
 console.log("Bridge directory paging, zoom ranges and editor-bound crop saves passed.");

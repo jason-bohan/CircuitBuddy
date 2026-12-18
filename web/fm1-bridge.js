@@ -97,7 +97,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
       if(!binding && pickerFocus)report("Follow the current Rhythm project before choosing a Track 2 engine.");
       return;
     }
-    if(!pickerActions.changeable()){console.info("[fm1-bridge] openPicker not changeable");report("Stop the Rhythm before choosing a Track 2 engine.");return;}
+    if(!pickerActions.changeable()){console.info("[fm1-bridge] openPicker not changeable");report("Stop the Rhythm (or wait for SD save/restore) before choosing a Track 2 engine.");return;}
     const offer=(pickerOffer??={binding,portGeneration:rhythmGeneration,issued:new Set()});
     if(!pickerCurrent(offer) || offer.opening || offer.choosing){
       console.info("[fm1-bridge] openPicker skip offer",{current:pickerCurrent(offer),opening:!!offer.opening,choosing:!!offer.choosing});
@@ -109,7 +109,8 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     offer.opening=true;
     try{
       const ready=await trackTwoBass.waitForCapability();
-      if(!pickerCurrent(offer) || !pickerActions.changeable()){console.info("[fm1-bridge] openPicker stale after cap",{ready});return;}
+      if(!pickerCurrent(offer)){console.info("[fm1-bridge] openPicker stale after cap",{ready});return;}
+      if(!pickerActions.changeable()){console.info("[fm1-bridge] openPicker not changeable after cap",{ready});report("Stop the Rhythm before choosing a Track 2 engine.");return;}
       if(!ready){console.info("[fm1-bridge] openPicker no firmware reply");report("Track 2 picker did not get a firmware reply. Press Track 2 to retry.");return;}
       const token=trackTwoToken();
       console.info("[fm1-bridge] sending cmd 111 op 5",token);
@@ -211,7 +212,19 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     trackProtocol:()=>trackProtocol,transport:start=>recorder.transport(start),
     readClip:(slot,rev,count)=>readPCM(input,output,rev,count,slot),
     writeClip:(slot,id,pcm,current)=>writeTrackPCM(input,output,slot,id,pcm,current)});
-  onKit(Object.assign(kit,{rack:slots}));
+  let lastStopAt=0;
+  function panic(){
+    keyboard.close();
+    slots.panic();
+    if(live && output.state==="connected"){
+      output.send([0xbe,123,0]);
+      output.send([0xbc,123,0]);
+    }
+    if(live && rhythmOutput?.state==="connected"){
+      for(let ch=0;ch<16;ch++)rhythmOutput.send([0xb0+ch,123,0]);
+    }
+  }
+  onKit(Object.assign(kit,{rack:slots,panic}));
   recorder=liveJacquard({fm:output,report,slots,lengthMode,onMode,trackTwoPlayback:playbackEnabled,binding:()=>kit.binding(),
     ports:()=>({input:rhythm,output:rhythmOutput})});
   let archiveJob=null,restoreJobs=0;
@@ -225,7 +238,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     }
     return archiveJob;
   }
-  onRecorder({mode:value=>slots.mode(value)||recorder.mode(value),inputTrigger:()=>slots.inputTrigger()||recorder.inputTrigger(),archive,async restore(){
+  onRecorder({mode:value=>slots.mode(value)||recorder.mode(value),inputTrigger:()=>slots.inputTrigger()||recorder.inputTrigger(),panic,archive,async restore(){
     restoreJobs++;
     try{return await recorder.restore(access);}finally{restoreJobs--;}
   }});
@@ -275,6 +288,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     }finally{clearInterval(heartbeat);}
   }
   function receive({data,currentTarget}){
+    if((data[0]&240)===176 && data[1]===123){panic();return;}
     if(currentTarget===input && (receivePicker(data) || trackTwoBass?.receive(data) || hostedArp.packet(data) || packs.packet(data)))return;
     if(data[4]===107 && data.at(-1)===247 && header.every((b,i)=>data[i]===b)){
       mixerView.message(data);
@@ -369,6 +383,12 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
   }
   input.addEventListener("midimessage",receive);
   function start({data}){
+    if((data[0]&240)===176 && data[1]===123){panic();return;}
+    if(data[0]===252){
+      const now=performance.now();
+      if(now-lastStopAt<400){lastStopAt=0;panic();}
+      else lastStopAt=now;
+    }
     if(data.length===3 && data[0]===175 && data[1]===75){
       if(data[2]===1 && !archiveJob && live && rhythm?.state==="connected" && rhythmOutput?.state==="connected"){
         const generation=rhythmGeneration,project=kit.binding();

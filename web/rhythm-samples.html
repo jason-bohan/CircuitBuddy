@@ -17,9 +17,26 @@
   #fingerGrid button {border:1px solid var(--pad);border-radius:3px;color:var(--pad);background:#10161b}
   #fingerGrid button {touch-action:none}
   #fingerGrid button[aria-pressed="true"],#fingerGrid button:focus-visible {color:#10161b;background:#edf3f8}
+  .status-bar {display:flex;flex-wrap:wrap;gap:.5rem;margin:.75rem 0;align-items:center}
+  .status-badge {font-size:.85rem;padding:.2rem .55rem;border-radius:4px;border:1px solid #30424d;background:#162129;color:#bdcbd4}
+  .status-badge[data-active="true"] {border-color:#86e3c1;color:#86e3c1}
+  .status-badge[data-record="record"] {border-color:#ff7b89;background:#3a161d;color:#ffb4bd;font-weight:600}
+  .status-badge[data-record="armed"],.status-badge[data-record="input"] {border-color:#f3c669;background:#2f2511;color:#ffe09c;font-weight:600}
+  #midiPanic {border:1px solid #ff7b89;background:#2c1419;color:#ffd0d5}
+  .project-actions {display:flex;flex-wrap:wrap;gap:.5rem;margin:.65rem 0}
 </style>
 <main><a href="/?menu=engines">CircuitBuddy lab</a><h1>Rhythm samples</h1>
-<p><button id="bridge">Connect FM-1 bridge</button> <button id="browse">Browse on laptop</button> <a target="circuitbuddy-display" href="./device-display.html">Open second display</a></p>
+<p><button id="bridge">Connect FM-1 bridge</button> <button id="browse">Browse on laptop</button> <button id="midiPanic" type="button" hidden>MIDI Panic · All Notes Off</button> <a target="circuitbuddy-display" href="./device-display.html">Open second display</a></p>
+<div id="bridgeStatusBar" class="status-bar" hidden>
+  <span id="followBadge" class="status-badge">Not following</span>
+  <span id="trackBadge" class="status-badge">Track —</span>
+  <span id="recordBadge" class="status-badge" data-record="idle">IDLE</span>
+</div>
+<div id="projectBar" class="project-actions" hidden>
+  <button type="button" id="clearPatterns" title="Clear all patterns/phrases while keeping engine assignments">Clear patterns</button>
+  <button type="button" id="fullClearProject" title="Reset all tracks, patterns, and engines to a blank project">New / Full clear project</button>
+  <button type="button" id="undoClearProject" hidden>Undo clear</button>
+</div>
 <form hidden><label>Pack folder<select id="pack"></select></label>
 <label>Samples<select id="slot"></select></label>
 <button>Open waveform</button></form>
@@ -90,6 +107,23 @@ const form=document.querySelector("form"), result=document.querySelector("#resul
 const status=document.querySelector("#status"), audio=document.querySelector("audio"), save=document.querySelector("#save");
 let url;
 const bridge=document.querySelector("#bridge"),browse=document.querySelector("#browse");
+const midiPanic=document.querySelector("#midiPanic"),bridgeStatusBar=document.querySelector("#bridgeStatusBar"),
+      followBadge=document.querySelector("#followBadge"),trackBadge=document.querySelector("#trackBadge"),
+      recordBadge=document.querySelector("#recordBadge"),projectBar=document.querySelector("#projectBar"),
+      clearPatternsBtn=document.querySelector("#clearPatterns"),fullClearBtn=document.querySelector("#fullClearProject"),
+      undoClearBtn=document.querySelector("#undoClearProject");
+function syncStatusBar(){
+  const info=kit?.rack?.statusSummary?.();
+  if(!info){bridgeStatusBar.hidden=true;projectBar.hidden=true;midiPanic.hidden=true;return;}
+  bridgeStatusBar.hidden=false;projectBar.hidden=false;midiPanic.hidden=false;
+  followBadge.dataset.active=String(info.following);
+  followBadge.textContent=info.following&&info.binding?`Following Pack ${info.binding.pack+1} · Project ${info.binding.project+1}`:"Not following a project";
+  trackBadge.dataset.active=String(info.track!==null);
+  trackBadge.textContent=info.track!==null?`Track ${info.track}${info.engine?" · "+info.engine:" · Empty"}`:"No track selected";
+  recordBadge.dataset.record=info.recordState||"idle";
+  recordBadge.textContent=(info.recordState||"idle").toUpperCase()+(info.mode?" · "+info.mode:"");
+  undoClearBtn.hidden=!info.canUndoClear;
+}
 const packList=form.querySelector("#pack"),slotList=form.querySelector("#slot");
 let access,disconnect;
 const arpReturnPanel=document.querySelector("#arpReturnPanel"),arpMessage=document.querySelector("#arpReturnStatus"),
@@ -151,12 +185,34 @@ document.querySelector("#followProject").onclick=async()=>{
   const project=document.querySelector("#kitProject").value;
   if(!kit||!kitPack.value||!project)return;
   try{await kit.follow(Number(kitPack.value),Number(project));}catch(e){status.textContent=e.message;}
+  syncStatusBar();
 };
 document.querySelector("#assignKit").onclick=async()=>{
   if(!kit||!kitPack.value)return;
   try{await kit.assign(Number(kitPack.value));}catch(e){status.textContent=e.message;}
+  syncStatusBar();
 };
-document.querySelector("#stopKit").onclick=()=>{kit?.forget();status.textContent="Kit follow stopped.";};
+document.querySelector("#stopKit").onclick=()=>{kit?.forget();status.textContent="Kit follow stopped.";syncStatusBar();};
+midiPanic.onclick=()=>{
+  if(recorder?.panic)recorder.panic();
+  else if(kit?.panic)kit.panic();
+  else kit?.rack?.panic?.();
+  status.textContent="MIDI Panic: All notes off.";
+  syncStatusBar();
+};
+clearPatternsBtn.onclick=()=>{
+  kit?.rack?.clearProject?.({keepEngines:true});
+  syncStatusBar();
+};
+fullClearBtn.onclick=()=>{
+  if(!window.confirm("New / Full Clear Project: Reset all tracks, patterns, and engine assignments to a blank state? (You can Undo clear immediately after.)"))return;
+  kit?.rack?.clearProject?.({keepEngines:false});
+  syncStatusBar();
+};
+undoClearBtn.onclick=()=>{
+  kit?.rack?.undoClearProject?.();
+  syncStatusBar();
+};
 const takeTrack=document.querySelector("#takeTrack"),phraseTrack=document.querySelector("#phraseTrack");
 for(let i=0;i<8;i++){
   phraseTrack.add(new Option("Rhythm track "+(i+1),i));
@@ -204,13 +260,13 @@ function showScan(scan){
   drawDisplay(liveScan.querySelector("svg"),{page:"engines",menuIndex:0,scan},menus.engines);
 }
 bridge.onclick=async()=>{
-  if(disconnect){arpArmAttempt++;arpReturnPanel.hidden=true;arpReturn=null;stopLine();phrasePanel.hidden=true;recorder=null;disconnect();disconnect=null;kit=null;kitPanel.hidden=true;kitPanel.open=false;liveScan.hidden=true;takeForm.hidden=true;offered=null;bridge.textContent="Connect FM-1 bridge";browse.disabled=false;status.textContent="Bridge disconnected.";return;}
+  if(disconnect){arpArmAttempt++;arpReturnPanel.hidden=true;arpReturn=null;stopLine();phrasePanel.hidden=true;recorder=null;disconnect();disconnect=null;kit=null;kitPanel.hidden=true;kitPanel.open=false;liveScan.hidden=true;takeForm.hidden=true;offered=null;bridge.textContent="Connect FM-1 bridge";browse.disabled=false;status.textContent="Bridge disconnected.";syncStatusBar();return;}
   bridge.disabled=true;browse.disabled=true;form.hidden=true;result.hidden=true;audio.pause();
-  try{disconnect=await connectBridge(s=>status.textContent=s,showScan,offerTake,k=>{kit=k;kitPanel.hidden=false;},r=>{recorder=r;phrasePanel.hidden=false;},
+  try{disconnect=await connectBridge(s=>{status.textContent=s;syncStatusBar();},showScan,offerTake,k=>{kit=k;kitPanel.hidden=false;syncStatusBar();},r=>{recorder=r;phrasePanel.hidden=false;syncStatusBar();},
     {trackTwoPicker:new URLSearchParams(location.search).get("track-two")!=="off",
       onHostedArpReturn:api=>{arpReturn=api;arpReturnPanel.hidden=false;showArpRoute(null);},
       onHostedArpRoute:showArpRoute,
-      lengthMode:()=>document.querySelector("#takeLength").value,onMode:value=>{document.querySelector("#recordMode").value=value;}});bridge.textContent="Disconnect bridge";}
+      lengthMode:()=>document.querySelector("#takeLength").value,onMode:value=>{document.querySelector("#recordMode").value=value;syncStatusBar();}});bridge.textContent="Disconnect bridge";syncStatusBar();}
   catch(e){status.textContent=e.message;browse.disabled=false;}finally{bridge.disabled=false;}
 };
 const options=(select,rows)=>select.replaceChildren(...rows.map(r=>new Option(r.name,String(r.id))));

@@ -37,4 +37,36 @@ for(const kind of [1,2,3,4,5,6,7,8]){
   assert.deepEqual(rack.snapshot()[lane],edited[lane]);
   rack.stop();
 }
+// Tracks 3-8 synth engines (including Track 5 FM) auto-open CB_ROLL (SysEx 57/64) on live record & step pad taps.
+for(const kind of [2,4,5,6,7,8]){
+  const wire=[], reports=[], stored=new Map();
+  const rack=engineSlots({
+    storage:{getItem:k=>stored.get(k)??null,setItem:(k,v)=>stored.set(k,v)},
+    fm:{send:m=>wire.push(m)}, report:s=>reports.push(s), lengthMode:()=>"fixed",
+    kit:{binding:()=>({pack:1,project:0}),showKit(){},drumNote(){}},
+    hosted:{available:()=>true,focus:()=>true,leave(){},note(){}},
+  });
+  const track5=4; // 0-based index 4 = Track 5
+  const init=[null,null];init[track5]={type:kind,phrase:blankPhrase()};
+  rack.restore(init);
+  rack.receiveCR([175,119,8+track5]);
+  wire.length=0;
+  rack.receiveFM([175,117,1]); // live record arm from FM-1
+  assert(wire.some(m=>m[0]===240 && m[4]===57),"Track 5 kind "+kind+" opens CB_ROLL (57) on record arm");
+  assert(wire.some(m=>m[0]===240 && m[4]===64),"Track 5 kind "+kind+" sends CB_ROLL geometry (64)");
+  assert.equal(rack.statusSummary().track,5);
+  assert.equal(rack.statusSummary().editView,true);
+  rack.receiveCR([250]);rack.receiveCR([248]);
+  rack.receiveFM([158,60,100]);rack.receiveCR([248]);rack.receiveFM([142,60,0]);
+  wire.length=0;
+  rack.receiveFM([175,117,1]); // finish recording
+  assert(wire.some(m=>m[0]===240 && m[4]===57),"Track 5 kind "+kind+" updates CB_ROLL on finish");
+  assert(Object.keys(rack.snapshot()[track5].phrase.notes).length>0);
+  // Step pad tap on Tracks 3-8 also opens CB_ROLL across all synth engines.
+  rack.receiveCR([175,119,8+track5]); // re-select to reset editView
+  wire.length=0;
+  rack.receiveCR([164,56,96]);
+  assert(wire.some(m=>m[0]===240 && m[4]===57),"Track 5 kind "+kind+" opens CB_ROLL on step pad tap");
+  rack.stop();
+}
 console.log("Both Record gestures reach every assigned engine kind; fixed loops, selected-slot feedback and reload passed.");

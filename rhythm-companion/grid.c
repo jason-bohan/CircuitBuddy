@@ -32,7 +32,7 @@ struct grid {
     uint8_t edit, synth_selected, page, base, pulse, engine_slot, count, follow;
     uint8_t mixer_button, marked, chord_used, error, drum_arm, capture, playing, layout_edit;
     uint8_t head, exit_requested, sample_down, rec_down, play_down, layout_tx, eligible, drum_wait;
-    uint8_t cue_next, shape, ready, bank, syncing_edit, layout_sound, acid, custom_pick;
+    uint8_t cue_next, shape, ready, bank, syncing_edit, slot_rec, acid, stop_timer;
     uint8_t pad_led[96], page_led[8];
     uint8_t steps[8][8]; /* [track][page], one bit per step */
     struct press held[32];
@@ -64,6 +64,7 @@ struct grid {
      * (the 303) instead of the FM-1, and the knobs turn its macros 1-8. */
     uint8_t acid_base, acid_note, acid_show, acid_knob, ui_t8;
     uint8_t macro[8]; /* last value sent per macro; 64 = the preset as designed */
+    uint8_t layout_sound, custom_pick;
 };
 _Static_assert(sizeof(struct grid) <= 0x3d0 - MC_RAM, "module RAM budget");
 /* An opaque base: the compiler keeps it in a register and reaches fields by
@@ -144,7 +145,7 @@ static __attribute__((noinline)) unsigned midi(unsigned msg) {
 }
 #undef mc_note_port
 #define mc_note_port(t,n,v) host(4,t,n,v)
-static void release_synth(void){
+static __attribute__((noinline)) void release_synth(void){
     if(GRID->sounding && midi(0x8eu | ((unsigned)GRID->sounding<<8)))GRID->sounding=0;
 }
 
@@ -180,13 +181,19 @@ static void layout_messages(void){
     }
 }
 static uint8_t limit(int v,int lo,int hi);
+static __attribute__((noinline)) void queue_push(unsigned t,unsigned step,unsigned action,unsigned velocity){
+    if(GRID->count>=16){GRID->error=94;return;}
+    struct change *c=&GRID->queue[(GRID->head+GRID->count)&15];
+    c->generation=GRID->generation;c->track=t;c->action=action;
+    c->pattern=GRID->pattern[t];c->step=step;c->velocity=velocity;GRID->count++;
+}
 static void drum_change(unsigned t,unsigned step,unsigned action,unsigned velocity){
-    if(action==DRUM_VELOCITY && t==JQ && GRID->marked){midi(0xa2u|(step<<8)|(limit((int8_t)velocity+64,1,127)<<16));return;}
-    if(t==JQ && GRID->marked){midi(0xa3u|(step<<8)|((action==DRUM_CLEAR?0:velocity)<<16));return;}
-    if(!(GRID->ready&(1u<<t)) || GRID->count>=16){GRID->error=94;return;}
-    unsigned i=(GRID->head+GRID->count)&15;
-    struct change *c=&GRID->queue[i];c->generation=GRID->generation;c->track=t;
-    c->pattern=GRID->pattern[t];c->step=step;c->velocity=velocity;GRID->queue[i].action=action;GRID->count++;
+    if(t==JQ && GRID->marked){
+        unsigned v=action==DRUM_VELOCITY?limit((int8_t)velocity+64,1,127):action==DRUM_CLEAR?0:velocity;
+        midi((action==DRUM_VELOCITY?0xa2u:0xa3u)|(step<<8)|(v<<16));return;
+    }
+    if(!(GRID->ready&(1u<<t))){GRID->error=94;return;}
+    queue_push(t,step,action,velocity);
 }
 static unsigned playing_step(unsigned track);
 /* The transport supplies 96 pulses per bar. Use its position even when the
@@ -195,7 +202,7 @@ void clock(uint8_t *leds,uint32_t event,uint32_t pos,uint32_t bpm) {
     (void)leds; (void)bpm;
     if (event==1 || event==3) {
         release_synth();
-        if(event==3){GRID->drum_arm=0;GRID->drum_wait=0;GRID->pending_kit=0;}
+        if(event==3){GRID->drum_arm=0;GRID->drum_wait=0;GRID->pending_kit=0;GRID->slot_rec=0;}
         GRID->cue_next=0; /* the bridge launcher drops a cue on Start and Stop */
         if(event==3 && GRID->capture){GRID->capture=0;GRID->record_notice=2;}
         GRID->playing=event==1;
@@ -272,7 +279,7 @@ static void take_snapshot(volatile struct mc_pw_ent *e, unsigned written) {
             unsigned velocity=GRID->marked && v[s][1]?v[s][2]:0;
             if ((velocity!=0)!=(n->velocity!=0) || (velocity && (pitch!=n->pitch || v[16+s][2]!=n->gate)))
                 GRID->roll_dirty=1;
-            n->pitch=v[s][0]>=12?v[s][0]-12:0;n->velocity=GRID->marked && v[s][1]?v[s][2]:0;
+            n->pitch=pitch;n->velocity=velocity;
             n->gate=v[16+s][2];
         }
         STATUS->generation=GRID->generation; STATUS->pattern=e->pattern;
@@ -290,10 +297,13 @@ static void take_snapshot(volatile struct mc_pw_ent *e, unsigned written) {
 static void mark_clip(volatile struct mc_pw_ent *e){
     e->neu[16][0]=74;e->neu[17][0]=81;e->neu[18][0]=55;e->neu[19][0]=49;
 }
+static __attribute__((noinline)) void write_step(volatile uint8_t *v,unsigned pitch,unsigned vel){
+    v[0]=pitch;v[1]=1;v[2]=vel;v[3]=7;v[4]&=0xc1;
+}
 static void put_note(volatile struct mc_pw_ent *e,unsigned s,struct clip_note n){
     volatile uint8_t *v=e->neu[s];
     if(!n.velocity){v[1]=0;return;}
-    v[0]=n.pitch+12;v[1]=1;v[2]=n.velocity;v[3]=7;v[4]&=0xc1;
+    write_step(v,n.pitch+12,n.velocity);
     e->neu[16+s][2]=n.gate;
 }
 static __attribute__((noinline)) uint8_t limit(int v,int lo,int hi){return v<lo?lo:v>hi?hi:v;}
@@ -354,7 +364,7 @@ static void service_pattern(void) {
                     step[2]=limit(step[2]+(int8_t)c->velocity,1,127);
                 }else if(action==DRUM_HIT || action==DRUM_CLEAR){
                     if(action==DRUM_CLEAR)step[1]=0;
-                    else {if(!step[1]){step[0]=72;step[1]=1;step[3]=7;step[4]&=0xc1;}step[2]=c->velocity;}
+                    else {if(!step[1])write_step(step,72,c->velocity);else step[2]=c->velocity;}
                 }else if(action && c->track==JQ){
                     if(!GRID->eligible){discard_change();GRID->error=94;return;}
                     struct clip_note n=GRID->note[c->step];
@@ -371,10 +381,7 @@ static void service_pattern(void) {
                     mark_clip(&q->e[0]);put_note(&q->e[0],c->step,n);
                 }else if(c->track==JQ && GRID->marked){discard_change();GRID->error=94;return;}
                 else if (step[1]) step[1]=0;
-                else {
-                    step[0]=72; step[1]=1; step[2]=c->velocity;
-                    step[3]=7; step[4]&=0xc1;
-                }
+                else write_step(step,72,c->velocity);
                 offer(MC_PW_WRITE);
                 return;
             }
@@ -398,9 +405,12 @@ static void service_pattern(void) {
     offer(MC_PW_READ);
 }
 
+static __attribute__((noinline)) void send_notice(uint8_t *p,unsigned cc){
+    if(*p && midi(cc|((unsigned)*p<<16)))*p=0;
+}
 static void send_row_notice(void) {
     /* A physical selection, independent of the native sequencer's notes. */
-    if (GRID->row_notice && midi(0x77afu | ((unsigned)GRID->row_notice<<16))) GRID->row_notice=0;
+    send_notice(&GRID->row_notice,0x77afu);
 }
 
 /* Display-only poly pressure on channel 14. A complete snapshot has a start,
@@ -409,6 +419,12 @@ static void send_row_notice(void) {
 static unsigned roll_send(unsigned key,unsigned value){
     return midi(0xadu | key<<8 | value<<16);
 }
+static __attribute__((noinline)) void send_roll_view(void){
+    roll_send(104,GRID->base);roll_send(107,!GRID->follow);
+}
+static __attribute__((noinline)) void acid_off(void){
+    if(GRID->acid_note){mc_note_port(7,GRID->acid_note,0);GRID->acid_note=0;}
+}
 static void publish_roll(unsigned running){
     unsigned active=GRID->edit && GRID->synth_selected && !GRID->exit_requested;
     if(!active){
@@ -416,9 +432,7 @@ static void publish_roll(unsigned running){
         return;
     }
     if(!(GRID->ready & (1u<<JQ)))return;
-    if(!GRID->roll_active){
-        GRID->roll_pin=255;GRID->roll_active=1;GRID->roll_dirty=1;GRID->roll_cursor=255;GRID->roll_view=255;GRID->roll_selection=255;
-    }
+    if(!GRID->roll_active){GRID->roll_pin=255;GRID->roll_active=1;GRID->roll_refresh=150;}
     if(++GRID->roll_refresh>=150){GRID->roll_refresh=0;GRID->roll_dirty=1;GRID->roll_view=255;GRID->roll_cursor=255;GRID->roll_selection=255;}
     if(GRID->roll_pin!=GRID->follow && roll_send(107,!GRID->follow))GRID->roll_pin=GRID->follow;
     unsigned view=(GRID->base-29)*2+(GRID->page&1);
@@ -492,11 +506,12 @@ uint32_t frame(uint8_t *leds, uint32_t frame_no) {
         if(t8){GRID->engine_slot=7;GRID->synth_selected=0;GRID->page=0;}
     }
     if(GRID->acid_show)GRID->acid_show--;
+    if(GRID->stop_timer)GRID->stop_timer--;
     /* Refresh one slot at a time so a late bridge or dropped event recovers. */
     if(!(frame_no&15))send_slot_colour((frame_no>>4)&7);
     if(GRID->kit_mask!=GRID->kit_sent && midi(0x72afu|((GRID->kit_mask&127u)<<16)) && midi(0x71afu|((GRID->kit_mask>>7)<<16)))GRID->kit_sent=GRID->kit_mask;
-    if(GRID->kit_notice && midi(0x74afu | ((unsigned)GRID->kit_notice<<16)))GRID->kit_notice=0;
-    if(GRID->record_notice && midi(0x76afu | ((unsigned)GRID->record_notice<<16)))GRID->record_notice=0;
+    send_notice(&GRID->kit_notice,0x74afu);
+    send_notice(&GRID->record_notice,0x76afu);
     STATUS->running=GRID->playing;STATUS->pulse=GRID->pulse;
     STATUS->capture=GRID->synth_selected?GRID->capture:(GRID->drum_arm|(GRID->drum_wait<<1)|(GRID->replace<<2));STATUS->base=GRID->base;STATUS->page=GRID->page;
     STATUS->safe=0;
@@ -555,8 +570,8 @@ uint32_t frame(uint8_t *leds, uint32_t frame_no) {
                 tail=lit=gate>6*back;
                 break;
             }
-            unsigned edge=n.velocity && ((row==0 && n.pitch>GRID->base+3) || (row==3 && n.pitch<GRID->base));
-            for(unsigned k=0;k<3;k++){unsigned q=GRID->chord[s][k];if(q && ((row==0 && q>GRID->base+3)||(row==3 && q<GRID->base)))edge=1;}
+            unsigned edge=0;
+            for(unsigned k=0;k<4;k++){unsigned q=k?GRID->chord[s][k-1]:n.velocity?n.pitch:0;if(q && ((row==0 && q>GRID->base+3)||(row==3 && q<GRID->base)))edge=1;}
             unsigned cursor=running && GRID->pulse/6==s;
             unsigned pulse=slow_pulse(frame_no)*3/4;
             /* On an occupied edge, tint only red so attack, sustain and cursor
@@ -595,18 +610,20 @@ uint32_t frame(uint8_t *leds, uint32_t frame_no) {
             paint(leds,p,rgb[0]>>shift,rgb[1]>>shift,rgb[2]>>shift);
     }
     for (unsigned i=0; i<8; ++i) leds[GRID->page_led[i]]= i==GRID->page ? 190 : 12;
+    unsigned beat=GRID->pulse%24<12;
     if (native) {
         for (unsigned i=4;i<8;i++) leds[GRID->page_led[i]]=0;
         if(GRID->synth_selected){leds[GRID->page_led[2]]=0;leds[GRID->page_led[3]]=0;}
         if (running && live_page!=GRID->page) leds[GRID->page_led[live_page]]=90;
         if (!GRID->edit) {
-            for (unsigned i=0;i<8;i++) leds[GRID->page_led[i]]=i==GRID->engine_slot ? 210 : 22;
+            unsigned sel=running && !beat ? 120 : 210;
+            for (unsigned i=0;i<8;i++) leds[GRID->page_led[i]]=i==GRID->engine_slot ? sel : 22;
         }
         leds[200]=GRID->follow ? 170 : 8; /* Patterns / View Lock */
         leds[201]=GRID->follow ? 140 : 8;
         leds[179]=running ? 185 : 16;
         leds[217]=GRID->dirty ? 160 : 16;
-        leds[188]=(GRID->capture||GRID->drum_arm)?slow_pulse(frame_no):GRID->synth_selected?30:0;
+        leds[188]=(GRID->capture||GRID->drum_arm||GRID->slot_rec)?slow_pulse(frame_no):(GRID->synth_selected||GRID->engine_slot>=2)?30:0;
         leds[216]=GRID->error ? 240 : 0;
         if (GRID->error) GRID->error--;
     }
@@ -622,7 +639,7 @@ uint32_t frame(uint8_t *leds, uint32_t frame_no) {
     }
     /* OXI pending action: the queued section flashes green in tempo until the bar line;
      * the live one is solid white. Pads 1-2 show it while Patterns is held. */
-    unsigned flash=GRID->cue_next && GRID->pulse%24<12;
+    unsigned flash=GRID->cue_next && beat;
     if(GRID->cue_next)leds[200]=leds[201]=flash?220:0;
     if(GRID->cue_hold)for(unsigned i=0;i<2;i++){
         unsigned live=i==GRID->cue_live;
@@ -638,10 +655,8 @@ uint32_t frame(uint8_t *leds, uint32_t frame_no) {
 }
 
 static void synth_edit(unsigned step,unsigned action,unsigned value){
-    if(!GRID->eligible || GRID->count>=16 || GRID->capture){GRID->error=94;return;}
-    unsigned i=(GRID->head+GRID->count)&15;
-    struct change *c=&GRID->queue[i];c->track=JQ;c->step=step;c->generation=GRID->generation;
-    c->pattern=GRID->pattern[JQ];c->velocity=value;GRID->queue[i].action=action;GRID->count++;
+    if(!GRID->eligible || GRID->capture){GRID->error=94;return;}
+    queue_push(JQ,step,action,value);
 }
 
 static void clear_engine_hold(void){
@@ -700,6 +715,12 @@ void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
         return;
     }
     if(kind==2 && index==BUTTON_SAMPLE)GRID->sample_down=value!=0;
+    if(kind==2 && index==17 && value && !GRID->rec_down){
+        if(GRID->stop_timer){
+            GRID->stop_timer=0;
+            midi(0x7bbcu);midi(0x7bbeu);release_synth();acid_off();
+        }else GRID->stop_timer=HOLD_FRAMES;
+    }
     /* Hold Record and choose 7/8 without navigating to that engine. Suppress
        the ordinary arm toggle when Record is lifted after choosing a mode. */
     if(kind==2 && GRID->rec_down && (index==6 || index==7)){
@@ -762,12 +783,12 @@ void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
         if(!page_key){
             if(held)return;
             clear_engine_hold();
-            GRID->acid=0;GRID->engine_slot=index;if(index>=1 && !GRID->sample_down)GRID->engine_held=index+1;
+            GRID->acid=0;GRID->engine_slot=index;GRID->slot_rec=0;if(index>=1 && !GRID->sample_down)GRID->engine_held=index+1;
             if(index){GRID->drum_arm=0;GRID->drum_wait=0;}
             if(index>=2){
                 GRID->synth_selected=0;publish_roll(0);GRID->edit=GRID->sample_down;GRID->page=0;GRID->drawn[0]=GRID->drawn[1]=0;
                 GRID->row_notice=8+index;send_row_notice();
-                if(GRID->edit){roll_send(104,GRID->base);roll_send(107,!GRID->follow);}return;
+                if(GRID->edit)send_roll_view();return;
             }
         }
     }
@@ -803,7 +824,7 @@ void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
                 unsigned n=h->velocity;
                 if(!ok){
                     if(vel){if((ok=mc_note_port(7,n,vel)))GRID->acid_note=n;}
-                    else{ok=1;if(n==GRID->acid_note){mc_note_port(7,n,0);GRID->acid_note=0;}}
+                    else{ok=1;if(n==GRID->acid_note)acid_off();}
                 }
             }else if(!ok)ok=midi(0xa5u|((24u+k)<<8)|(vel<<16));
             if(ok)h->piano=vel!=0;
@@ -812,7 +833,7 @@ void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
     }
     if(GRID->engine_slot>=2){
         if(kind==2 && value && index==BUTTON_SAMPLE){GRID->edit=0;roll_send(103,0);}
-        if(kind==2 && value && index==BUTTON_NOTE){GRID->edit=1;roll_send(104,GRID->base);roll_send(107,!GRID->follow);}
+        if(kind==2 && value && index==BUTTON_NOTE){GRID->edit=1;send_roll_view();}
         if(kind==2 && value && (index==BUTTON_UP || index==BUTTON_DOWN)){
             int d=index==BUTTON_UP?1:-1;
             GRID->base=limit(GRID->base+4*d,29,100);roll_send(104,GRID->base);GRID->drawn[0]=GRID->drawn[1]=0;
@@ -824,7 +845,7 @@ void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
         if(kind==2 && index<2 && value && (!GRID->edit || GRID->sample_down))return;
         if(kind==2 && (index==16 || index==17)){
             int hit=rec_play_event(index,value,1);
-            if(hit)midi(hit==2?0x036dafu:0x016dafu);
+            if(hit){midi(hit==2?0x036dafu:0x016dafu);GRID->slot_rec=hit==2?1:(GRID->slot_rec^1);}
         }
         if(kind==5 && GRID->edit && index<4){
             unsigned which=index==3?2:index;
@@ -899,7 +920,6 @@ void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
         }
         return;
     }
-    if(kind==2 && index==BUTTON_SAMPLE)GRID->sample_down=value!=0;
     if(kind==5 && GRID->edit && !GRID->synth_selected && index==1){
         for(unsigned p=0;p<32;p++){struct press *h=&GRID->held[p];if(!h->active || h->edit!=1)continue;
             drum_change(h->track,8*h->page+p%8,DRUM_VELOCITY,(uint8_t)(int16_t)value);h->age=HOLD_FRAMES;}
@@ -907,25 +927,19 @@ void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
     }
     if(kind==5 && GRID->edit && GRID->synth_selected && index<4){
         if(index==3)index=2; /* Physical Length and the original gate macro. */
+        int delta=(int8_t)(int16_t)value;unsigned encoded=limit(delta+64,1,127);
         for(unsigned p=0;p<32;p++)if(GRID->held[p].active && GRID->held[p].edit>=2){
             unsigned step=8*GRID->held[p].page+p%8;
             unsigned pitch=GRID->held[p].velocity;
             int extra=chord_index(step,pitch);
+            if(extra<0 && (!GRID->note[step].velocity || (GRID->held[p].edit==2 && GRID->note[step].pitch!=pitch)))continue;
+            midi(0xaau|(pitch<<8)|((step+1)<<16));midi((0xa6u+index)|(pitch<<8)|(encoded<<16));
+            GRID->held[p].edit=3;
             if(extra>=0){
-                int delta=(int8_t)(int16_t)value;unsigned encoded=limit(delta+64,1,127);
-                midi(0xaau|(pitch<<8)|((step+1)<<16));midi((0xa6u+index)|(pitch<<8)|(encoded<<16));
                 if(!index){unsigned next=limit((int)pitch+delta,29,103);
                     if(next!=GRID->note[step].pitch && chord_index(step,next)<0){GRID->chord[step][extra]=next;GRID->held[p].velocity=next;}}
                 if(index==2)GRID->chord_gate[step][extra]=limit(GRID->chord_gate[step][extra]+delta,1,96);
-                GRID->held[p].edit=3;
-                if(index==2)continue;
-                break;
-            }
-            if(!GRID->note[step].velocity || (GRID->held[p].edit==2 && GRID->note[step].pitch!=pitch))continue;
-            midi(0xaau|(pitch<<8)|((step+1)<<16));
-            midi((0xa6u+index)|(pitch<<8)|(limit((int8_t)(int16_t)value+64,1,127)<<16));
-            GRID->held[p].edit=3;
-            synth_edit(step,TUNE+index,(unsigned)(int8_t)(int16_t)value);
+            }else synth_edit(step,TUNE+index,(unsigned)delta);
             if(index!=2)break;
         }
         return;
@@ -986,17 +1000,18 @@ void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
                 primary.pitch=c->velocity;
             }
             int extra=chord_index(step,pitch);
+            unsigned sent=1;
             if(!primary.velocity || primary.pitch==pitch){
                 unsigned promote=pitch,promoted_gate=0;
                 if(primary.velocity)for(unsigned i=0;i<3;i++)if(GRID->chord[step][i]){
                     promote=GRID->chord[step][i];promoted_gate=GRID->chord_gate[step][i];GRID->chord[step][i]=0;break;}
                 synth_edit(step,SET_PITCH,promote);
                 if(promoted_gate && promoted_gate!=primary.gate)synth_edit(step,DURATION,promoted_gate-primary.gate);
-                midi(0xabu|(pitch<<8)|((step+1)<<16));
-            }else if(extra>=0){GRID->chord[step][extra]=0;midi(0xabu|(pitch<<8)|((step+1)<<16));}
+            }else if(extra>=0)GRID->chord[step][extra]=0;
             else{int free=chord_index(step,0);
-                if(free>=0){GRID->chord[step][free]=pitch;GRID->chord_gate[step][free]=5;midi(0xabu|(pitch<<8)|((step+1)<<16));}
-                else GRID->error=94;}
+                if(free>=0){GRID->chord[step][free]=pitch;GRID->chord_gate[step][free]=5;}
+                else{GRID->error=94;sent=0;}}
+            if(sent)midi(0xabu|(pitch<<8)|((step+1)<<16));
         }
         midi(0xacu|(pitch<<8)|((step+1)<<16));
         held->active=0;return;
@@ -1016,7 +1031,7 @@ void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
         GRID->last_drum=held->track;
         if(corner){
             unsigned t=held->track;GRID->kit_mask|=1u<<t;GRID->kit_notice=t+1;
-            if(midi(0x74afu | ((t+1)<<16)))GRID->kit_notice=0;
+            send_notice(&GRID->kit_notice,0x74afu);
             if(GRID->drum_arm && GRID->drum_wait && (!GRID->playing || GRID->pulse>=96)){
                 GRID->drum_wait=0;GRID->pending_kit=t+1;GRID->pending_velocity=held->velocity;midi(0x0776afu);
             }else if(GRID->drum_arm && GRID->playing && GRID->pulse<96){
@@ -1030,13 +1045,8 @@ void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
         if (held->edit && held->age<HOLD_FRAMES) {
             unsigned t=held->track, s=8*held->page+index%8;
             if (!pattern_host()) GRID->steps[t][held->page] ^= 1u << (index%8);
-            else if ((GRID->ready>>t & 1) && in_loop(t,s) && GRID->count<16) {
-                struct change *c=&GRID->queue[(GRID->head+GRID->count)&15];
-                GRID->queue[(GRID->head+GRID->count)&15].action=0;
-                c->generation=GRID->generation; c->pattern=GRID->pattern[t];
-                c->track=t; c->step=s; c->velocity=held->velocity;
-                GRID->count++;
-            } else GRID->error=94;
+            else if ((GRID->ready>>t & 1) && in_loop(t,s)) queue_push(t,s,0,held->velocity);
+            else GRID->error=94;
         }
         if(!held->edit && kit_pad(index))GRID->kit_mask&=~(1u<<held->track);
         if (!--GRID->voices[held->track]) mc_note_port(held->track,60,0);

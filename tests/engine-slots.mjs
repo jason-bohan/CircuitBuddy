@@ -209,3 +209,48 @@ console.log("Two clocked lanes, independent gates, Scan, pin, arm/play, key and 
   }
   e.stop();
 }
+
+// Clear Project (keepEngines vs full clear), Undo Clear, and MIDI Panic (CC 123).
+{
+  const messages=[], reports=[], draft=new Map();
+  const storage={getItem:k=>draft.get(k)??null,setItem:(k,v)=>draft.set(k,v)};
+  const e=engineSlots({kit,storage,fm:{send:m=>messages.push(m)},report:s=>reports.push(s)});
+  const p=blankPhrase();p.notes[0]={pitch:60,velocity:100,gate:12};
+  e.restore([null,{type:2,patch:[64,0,64]},{type:4,patch:[50,20,0,0,80,52,96,24,0,64],phrase:p},null,{type:6,patch:[2,80,10,60],phrase:structuredClone(p)}]);
+  assert.equal(Object.keys(e.snapshot()[2].phrase.notes).length,1);
+  assert.equal(Object.keys(e.snapshot()[4].phrase.notes).length,1);
+
+  // Clear patterns (keepEngines: true) clears notes while preserving engine types and patches.
+  assert.equal(e.clearProject({keepEngines:true}),true);
+  assert.equal(e.snapshot()[2].type,4);
+  assert.equal(e.snapshot()[4].type,6);
+  assert.deepEqual(e.snapshot()[2].phrase.notes,{});
+  assert.deepEqual(e.snapshot()[4].phrase.notes,{});
+  assert.equal(e.statusSummary().canUndoClear,true);
+
+  // Undo clear restores the previous project state.
+  assert.equal(e.undoClearProject(),true);
+  assert.equal(Object.keys(e.snapshot()[2].phrase.notes).length,1);
+  assert.equal(Object.keys(e.snapshot()[4].phrase.notes).length,1);
+  assert.equal(e.statusSummary().canUndoClear,false);
+
+  // Full clear (keepEngines: false) resets all slots to blank.
+  assert.equal(e.clearProject({keepEngines:false}),true);
+  assert.equal(e.snapshot()[2],null);
+  assert.equal(e.snapshot()[4],null);
+  assert.equal(e.undoClearProject(),true);
+  assert.equal(e.snapshot()[4].type,6);
+
+  // MIDI Panic via CC 123 on CR and FM stops all notes immediately.
+  e.receiveCR([175,119,12]); // Track 5 (index 4)
+  e.receiveCR([164,0,100]); // hold pad note
+  messages.length=0;
+  assert.equal(e.receiveCR([0xb0,123,0]),true);
+  assert(messages.some(m=>m[0]===176 && m[1]===123 && m[2]===0));
+  assert.match(reports.at(-1),/MIDI Panic/);
+
+  messages.length=0;
+  assert.equal(e.receiveFM([0xb5,123,0]),true);
+  assert(messages.some(m=>m[0]===190 && m[1]===123 && m[2]===0));
+  e.stop();
+}
