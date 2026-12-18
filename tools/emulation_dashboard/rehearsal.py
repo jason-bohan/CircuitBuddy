@@ -1,17 +1,26 @@
-"""Connection Rehearsal state machine and fixture runner for the Firmware Bench."""
+"""Connection Rehearsal state machine and fixture/live-emulator runner for the Firmware Bench."""
 from pathlib import Path
 import re
 import struct
 import subprocess
+import sys
 import tempfile
 from threading import Lock
 import zlib
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_HOST_BIN = REPO_ROOT / "firmware/build/host/circuitbuddy_host"
+RHYTHM_RENODE_DIR = REPO_ROOT / "tools/rhythm-renode"
 
 PREFIX = [240, 0, 32, 41, 1, 99, 3]
 EVIDENCE_LABELS = ("fixture", "live_emulators", "physical_hardware")
+
+RUNNER_MODES = (
+    {"id": "fixture", "label": "Fixture"},
+    {"id": "live_emulators", "label": "Live Emulators (1:1 Renode + FM-1)"},
+)
+RUNNER_MODE_MAP = {item["id"]: item for item in RUNNER_MODES}
+LIVE_EXECUTABLE_STEPS = frozenset({"hold_env", "connect_rhythm", "read_disposable_pack"})
 
 MODES = (
     {
@@ -109,15 +118,63 @@ def _summarize_sysex(raw_bytes):
             2: "Novation SysEx: File data block",
             3: "Novation SysEx: File read EOF",
             4: "Novation SysEx: File session ack",
+            5: "Novation SysEx: File session refused",
             11: "Novation SysEx: Directory list",
             12: "Novation SysEx: Directory entry",
             64: "Novation SysEx: File session begin",
             65: "Novation SysEx: File session end",
         }
         return names.get(cmd, f"Novation SysEx cmd {cmd}")
-    if raw_bytes[:6] == PREFIX[:6] and len(raw_bytes) > 6 and raw_bytes[6] == 73:
-        return "Novation SysEx: Settings / identity query"
+    if raw_bytes[:6] == PREFIX[:6] and len(raw_bytes) > 6:
+        if raw_bytes[6] == 73:
+            return "Novation SysEx: Settings / identity query"
+        if raw_bytes[6] == 9:
+            return "Novation SysEx: Settings reply"
     return "SysEx (" + " ".join(f"{b:02X}" for b in raw_bytes[:8]) + (" ..." if len(raw_bytes) > 8 else "") + ")"
+
+
+def _import_live_bridge():
+    if str(RHYTHM_RENODE_DIR) not in sys.path:
+        sys.path.insert(0, str(RHYTHM_RENODE_DIR))
+    import live_usb_bridge
+    return live_usb_bridge
+
+
+def _live_available(host_bin=DEFAULT_HOST_BIN):
+    try:
+        bridge_mod = _import_live_bridge()
+        return bool(bridge_mod.live_emulators_available(host_bin=host_bin))
+    except (ImportError, OSError):
+        return False
+
+
+def parse_live_rounds_trace(rounds, step_id):
+    """Build bidirectional MIDI trace entries from run_live_exchange rounds."""
+    bridge_mod = _import_live_bridge()
+    trace = []
+    seq = 1
+    for rnd in rounds or ():
+        for key, direction in (("fm1_to_rhythm", "FM-1 -> Rhythm"), ("rhythm_to_fm1", "Rhythm -> FM-1")):
+            for msg in bridge_mod.decode_usb_midi_sysex(rnd.get(key, ())):
+                trace.append({
+                    "seq": seq,
+                    "step_id": step_id,
+                    "direction": direction,
+                    "channel": "USBH",
+                    "hex": " ".join(f"{b:02X}" for b in msg),
+                    "summary": _summarize_sysex(msg),
+                })
+                seq += 1
+    return trace
+
+
+def _has_sd_refusal(rounds):
+    bridge_mod = _import_live_bridge()
+    for rnd in rounds or ():
+        for msg in bridge_mod.decode_usb_midi_sysex(rnd.get("rhythm_to_fm1", ())):
+            if msg[:8] == [240, 0, 32, 41, 1, 99, 3, 5]:
+                return True
+    return False
 
 
 def parse_usbh_trace(midi_text, step_id):
@@ -364,15 +421,21 @@ def run_host_fixture(script, host_bin=DEFAULT_HOST_BIN):
 class RehearsalSession:
     """Thread-safe state machine for the Connection Rehearsal walkthrough."""
 
-    def __init__(self, host_bin=None, runner=None):
+    def __init__(self, host_bin=None, runner=None, live_runner=None, runner_mode="fixture"):
+        if runner_mode not in RUNNER_MODE_MAP:
+            raise ValueError(f"Unknown rehearsal runner mode: {runner_mode}")
         self.host_bin = Path(host_bin) if host_bin is not None else DEFAULT_HOST_BIN
         self.runner = runner or run_host_fixture
+        self.live_runner = live_runner
+        self._live_bridge = None
         self.fixture_scripts = _build_fixture_scripts()
         self.lock = Lock()
-        self._reset_locked(mode="direct_usb")
+        self._reset_locked(mode="direct_usb", runner_mode=runner_mode)
 
-    def _reset_locked(self, mode):
+    def _reset_locked(self, mode, runner_mode=None):
         self.mode = mode
+        if runner_mode is not None:
+            self.runner_mode = runner_mode
         self.current_index = -1
         self.revision = 0
         self.lcd_png = None
@@ -398,6 +461,17 @@ class RehearsalSession:
             "mode_note": MODE_MAP[mode]["label"],
         }
 
+    def close(self):
+        with self.lock:
+            self._close_live_bridge_locked()
+
+    def _close_live_bridge_locked(self):
+        if self._live_bridge is not None:
+            try:
+                self._live_bridge.close()
+            finally:
+                self._live_bridge = None
+
     def set_mode(self, mode):
         if mode not in MODE_MAP:
             raise ValueError(f"Unknown rehearsal mode: {mode}")
@@ -408,9 +482,18 @@ class RehearsalSession:
                 self._evaluate_current_locked()
             return self._snapshot_locked()
 
+    def set_runner_mode(self, runner_mode):
+        if runner_mode not in RUNNER_MODE_MAP:
+            raise ValueError(f"Unknown rehearsal runner mode: {runner_mode}")
+        with self.lock:
+            self.runner_mode = runner_mode
+            if 0 <= self.current_index < len(STEPS):
+                self._evaluate_current_locked()
+            return self._snapshot_locked()
+
     def reset(self):
         with self.lock:
-            self._reset_locked(mode=self.mode)
+            self._reset_locked(mode=self.mode, runner_mode=self.runner_mode)
             return self._snapshot_locked()
 
     def next_step(self):
@@ -443,6 +526,41 @@ class RehearsalSession:
                 lines.extend(self.fixture_scripts[step_id])
         return lines
 
+    def _live_base_script(self, step_id):
+        s_hold_env = self.fixture_scripts["hold_env"]
+        s_connect = self.fixture_scripts["connect_rhythm"]
+        if step_id == "hold_env":
+            return list(s_hold_env)
+        if step_id == "connect_rhythm":
+            return [*s_hold_env, *s_connect]
+        if step_id == "read_disposable_pack":
+            return [*s_hold_env, *s_connect, "usbh midi AF 77 01", "wait 50"]
+        return []
+
+    def _run_live_step_locked(self, step_id):
+        base_script = self._live_base_script(step_id)
+        if self.live_runner is not None:
+            return self.live_runner(step_id, base_script)
+        bridge_mod = _import_live_bridge()
+        if self._live_bridge is None:
+            bridge = bridge_mod.LiveRhythmBridge()
+            bridge.start()
+            self._live_bridge = bridge
+        if step_id == "read_disposable_pack":
+            live = bridge_mod.run_live_exchange(
+                self._live_bridge,
+                base_script,
+                host_bin=self.host_bin,
+                max_rounds=8,
+                tick_ms_per_round=150,
+            )
+            host_out = dict(live["host"])
+            host_out["rounds"] = live["rounds"]
+            return host_out
+        host_out = bridge_mod.run_circuitbuddy_host(base_script, host_bin=self.host_bin)
+        host_out["rounds"] = []
+        return host_out
+
     def _evaluate_current_locked(self):
         step = STEPS[self.current_index]
         step_id = step["id"]
@@ -464,6 +582,92 @@ class RehearsalSession:
                 "sample_name": step["sample_name"],
                 "revision": self.revision,
             })
+            return
+
+        if self.runner_mode == "live_emulators":
+            if step_id not in LIVE_EXECUTABLE_STEPS:
+                status = "Bench required" if not step["executable_fixture"] else "Unavailable"
+                note = (
+                    "Live Emulators covers hold_env, connect_rhythm, and read_disposable_pack; "
+                    "switch to Fixture for fixture-only steps or use physical hardware."
+                )
+                self.step_results[step_id] = {
+                    "status": status,
+                    "evidence": "fixture",
+                    "bridge_note": note,
+                }
+                self.lcd.update({
+                    "status_text": step["lcd_status"],
+                    "revision": self.revision,
+                })
+                return
+            if self.live_runner is None and not _live_available(self.host_bin):
+                self.step_results[step_id] = {
+                    "status": "Unavailable",
+                    "evidence": "fixture",
+                    "bridge_note": "Renode 7474 stage or circuitbuddy_host is unavailable.",
+                }
+                return
+            try:
+                run_out = self._run_live_step_locked(step_id)
+            except (OSError, RuntimeError, TimeoutError, ValueError) as exc:
+                self._close_live_bridge_locked()
+                self.step_results[step_id] = {
+                    "status": "Failed",
+                    "evidence": "live_emulators",
+                    "bridge_note": f"Live Emulators run failed: {exc}",
+                }
+                return
+            if run_out.get("returncode", 1) != 0:
+                self.step_results[step_id] = {
+                    "status": "Failed",
+                    "evidence": "live_emulators",
+                    "bridge_note": "Live Emulators host run exited non-zero.",
+                }
+                return
+            probes = run_out.get("probes", {})
+            connected = bool(probes.get("direct_connected", 0))
+            slot = probes.get("direct_slot", 0)
+            peak = probes.get("direct_peak", 0)
+            page = probes.get("cb_page", 0)
+            job = probes.get("direct_job", 0)
+            self.lcd_png = run_out.get("png_bytes")
+            rounds = run_out.get("rounds") or []
+            if rounds:
+                self.midi_trace = parse_live_rounds_trace(rounds, step_id)
+            else:
+                self.midi_trace = parse_usbh_trace(run_out.get("midi_text", ""), step_id)
+            sd_refused = step_id == "read_disposable_pack" and _has_sd_refusal(rounds)
+            pack_name = "" if sd_refused else (step["pack_name"] if slot or step_id == "read_disposable_pack" else "")
+            sample_name = "" if sd_refused else (step["sample_name"] if slot else "")
+            lcd_status = "Rhythm refused SD read" if sd_refused else step["lcd_status"]
+            self.lcd = {
+                "status_text": lcd_status,
+                "connected": connected,
+                "job": job,
+                "page": page,
+                "pack_name": pack_name,
+                "sample_name": sample_name,
+                "slot": slot,
+                "peak": peak,
+                "image_url": f"/api/rehearsal/lcd.png?v={self.revision}" if self.lcd_png else None,
+                "revision": self.revision,
+            }
+            self.rhythm = {
+                "connected": connected,
+                "pack_name": pack_name,
+                "slot": slot,
+                "sample_name": sample_name,
+                "mode_note": MODE_MAP[self.mode]["label"],
+            }
+            self.step_results[step_id] = {
+                "status": "Blocked" if sd_refused else "Passed",
+                "evidence": "live_emulators",
+                "bridge_note": (
+                    "7474.bin in Renode replied with File session refused (03 05 ... 03): "
+                    "no SD card mounted in Renode SDMMC."
+                ) if sd_refused else None,
+            }
             return
 
         if step["executable_fixture"] and (self.runner is not run_host_fixture or self.host_bin.is_file()):
@@ -545,8 +749,11 @@ class RehearsalSession:
             "mode": self.mode,
             "mode_label": MODE_MAP[self.mode]["label"],
             "modes": list(MODES),
+            "runner_mode": self.runner_mode,
+            "runner_modes": list(RUNNER_MODES),
+            "live_emulators_available": self.live_runner is not None or _live_available(self.host_bin),
             "audio_note": MODE_MAP[self.mode]["audio_note"],
-            "evidence": "fixture",
+            "evidence": self.runner_mode,
             "physical_checks": {
                 "cable": "unverified",
                 "dock_power": "unverified",

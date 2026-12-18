@@ -242,6 +242,13 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as exc:
                 self.json(400, {"error": str(exc)})
             return
+        if write and (path.startswith("runner/") or path.startswith("set_runner/")):
+            runner_mode = path.split("/", 1)[1]
+            try:
+                self.json(200, rehearsal.set_runner_mode(runner_mode))
+            except ValueError as exc:
+                self.json(400, {"error": str(exc)})
+            return
         self.json(404, {"error": "Unknown rehearsal action."})
 
 
@@ -276,6 +283,7 @@ def main():
             pass
         finally:
             server.live.stop()
+            server.rehearsal.close()
 
 
 if __name__ == "__main__":

@@ -170,7 +170,8 @@ function setCheckState(id, value) {
   node.dataset.state = text;
 }
 const modeButtons = Array.from(document.querySelectorAll("[data-rehearsal-mode]"));
-const rehearsalActionButtons = [el("rehearsal-next"), el("rehearsal-repeat"), el("rehearsal-reset"), ...modeButtons];
+const runnerButtons = Array.from(document.querySelectorAll("[data-rehearsal-runner]"));
+const rehearsalActionButtons = [el("rehearsal-next"), el("rehearsal-repeat"), el("rehearsal-reset"), ...modeButtons, ...runnerButtons];
 let rehearsalLcdUrl = "";
 let rehearsalQueue = Promise.resolve();
 let rehearsalBusy = false;
@@ -184,6 +185,15 @@ function paintRehearsal(data) {
   for (const btn of modeButtons) {
     const active = btn.dataset.rehearsalMode === data.mode;
     btn.setAttribute("aria-pressed", String(active));
+  }
+  for (const btn of runnerButtons) {
+    const active = btn.dataset.rehearsalRunner === (data.runner_mode || "fixture");
+    btn.setAttribute("aria-pressed", String(active));
+    if (btn.dataset.rehearsalRunner === "live_emulators" && data.live_emulators_available === false) {
+      btn.title = "Renode 7474 stage or circuitbuddy_host unavailable";
+    } else {
+      btn.title = "";
+    }
   }
   setEvidence(el("rehearsal-evidence"), data.evidence);
   const total = data.total_steps || (data.steps ? data.steps.length : 0);
@@ -309,5 +319,8 @@ el("rehearsal-repeat").addEventListener("click", () => queueRehearsal("/api/rehe
 el("rehearsal-reset").addEventListener("click", () => queueRehearsal("/api/rehearsal/reset", "POST"));
 for (const btn of modeButtons) {
   btn.addEventListener("click", () => queueRehearsal("/api/rehearsal/mode/" + btn.dataset.rehearsalMode, "POST"));
+}
+for (const btn of runnerButtons) {
+  btn.addEventListener("click", () => queueRehearsal("/api/rehearsal/runner/" + btn.dataset.rehearsalRunner, "POST"));
 }
 queueRehearsal("/api/rehearsal", "GET");
