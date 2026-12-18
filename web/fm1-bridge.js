@@ -74,7 +74,7 @@ export async function* samplePackets(wav, preview=false, region=null, overviewOn
   for(let i=0;i<pcm.length;i++)samples[i]=Math.round(Math.max(-1,Math.min(32767/32768,pcm[i]))*32768);
   for(const chunk of packPcm16Chunks(samples))yield [34,chunk];
 }
-export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKit=()=>{}, onRecorder=()=>{}, {lengthMode,onMode,onTrackTwoBass,onTrackTwoPlayback,onHostedArpReturn,onHostedArpRoute,trackTwoPicker=false}={}) {
+export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKit=()=>{}, onRecorder=()=>{}, {lengthMode,onMode,onTrackTwoBass,onTrackTwoPlayback,onHostedArpReturn,onHostedArpRoute,onTransport,trackTwoPicker=false}={}) {
   const access=await navigator.requestMIDIAccess({sysex:true});
   const fm=ports=>[...ports.values()].find(p=>/CircuitBuddy FM-1/i.test(p.name)&&p.state==="connected");
   const input=fm(access.inputs),output=fm(access.outputs);
@@ -82,6 +82,13 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
   await Promise.all([input.open(),output.open()]);
   let latest,editorSource,takeOffer,queue=Promise.resolve(),ack,live=true,trackProtocol=false;
   let rhythm,rhythmOutput,rhythmListener,rhythmGeneration=0,trackTwoBass,recorder;
+  let rhythmPlaying=false,stopBlocked=false;
+  const transportState=()=>({playing:rhythmPlaying,stopBlocked});
+  const isStopBlockedError=error=>{
+    const message=error?.message||String(error||"");
+    return error?.code==="RHYTHM_DIRECTORY_BEGIN_REFUSED" ||
+      /Stop the Rhythm|Stop Rhythm|refused to open the file browser|refreshing packs/i.test(message);
+  };
   const playbackEnabled=trackTwoPicker || typeof onTrackTwoPlayback==="function";
   let pickerFocus=false,pickerOffer=null,pickerActions;
   function retirePicker(){pickerOffer=null;pickerFocus=false;}
@@ -142,8 +149,39 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     target:i=>slots.arpReturnTarget(i),onReturn:onHostedArpRoute,
   });
   const packs=rhythmPacksBridge({
-    send:m=>{if(live && input.state==="connected" && output.state==="connected")output.send(m);},
-    readCatalogue:(pair,permit)=>rhythmDirectory(access,undefined,{pair,permit}),
+    send:m=>{
+      if(live && input.state==="connected" && output.state==="connected"){
+        output.send(m);
+        if(m[4]===113 && m[5]===2){
+          const flags=m[12];
+          if(flags&2){
+            stopBlocked=true;
+            report("Stop Rhythm to refresh packs.");
+            onTransport?.(transportState());
+          }else if((flags&1) && !(flags&6) && stopBlocked){
+            stopBlocked=false;
+            onTransport?.(transportState());
+          }
+        }
+      }
+    },
+    readCatalogue:async(pair,permit)=>{
+      try{
+        const rows=await rhythmDirectory(access,undefined,{pair,permit});
+        if(stopBlocked){
+          stopBlocked=false;
+          onTransport?.(transportState());
+        }
+        return rows;
+      }catch(e){
+        if(isStopBlockedError(e) || rhythmPlaying){
+          stopBlocked=true;
+          report("Stop Rhythm to refresh packs.");
+          onTransport?.(transportState());
+        }
+        throw e;
+      }
+    },
     canScan:()=>live && !archiveJob && !restoreJobs,
   });
   function syncHostedArp(){hostedArp.refresh();hostedArp.panelFocus(formant.arpFocus());}
@@ -225,7 +263,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
       for(let ch=0;ch<16;ch++)rhythmOutput.send([0xb0+ch,123,0]);
     }
   }
-  onKit(Object.assign(kit,{rack:slots,panic}));
+  onKit(Object.assign(kit,{rack:slots,panic,transportState}));
   recorder=liveJacquard({fm:output,report,slots,lengthMode,onMode,trackTwoPlayback:playbackEnabled,binding:()=>kit.binding(),
     ports:()=>({input:rhythm,output:rhythmOutput})});
   let archiveJob=null,restoreJobs=0;
@@ -272,6 +310,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
       report(kind<2?"Reading names from the Rhythmâ€¦":"Reading sample audioâ€¦");
       if(kind<2){
         for await(const [cmd,data] of directory(kind,pack,request))await send(cmd,data);
+        if(stopBlocked){stopBlocked=false;onTransport?.(transportState());}
         report("Directory ready on the FM-1.");
       }else if(kind>=2 && kind<=6){
         const wav=kind===6?await kit.sourceWave(pack,slot):await fetchRhythmSample(access,pack,slot);
@@ -284,8 +323,14 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
       }
     }catch(e){
       if(latest!==request||!live)return;
-      report(e.message);
-      try{await send(36,label(e.message));}catch{/* The FM-1 has its own timeout. */}
+      const blocked=isStopBlockedError(e) || rhythmPlaying;
+      const message=blocked?"Stop Rhythm to refresh packs.":e.message;
+      if(blocked){
+        stopBlocked=true;
+        onTransport?.(transportState());
+      }
+      report(message);
+      try{await send(36,label(message));}catch{/* The FM-1 has its own timeout. */}
     }finally{clearInterval(heartbeat);}
   }
   function receive({data,currentTarget}){
@@ -470,6 +515,8 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     // pads and release held notes until both halves of the link are back.
     if(next===rhythm && pairedOutput===rhythmOutput)return;
     lastStopAt=null;
+    rhythmPlaying=false;
+    stopBlocked=false;
     const generation=++rhythmGeneration;
     retirePicker();
     trackTwoBass?.clear();
@@ -486,8 +533,18 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
       if(!current() || event.currentTarget!==source || source.state!=="connected" ||
          rhythmOutput?.state!=="connected" || input.state!=="connected" || output.state!=="connected")return;
       packs.observe(source,event.data);
+      const d=event.data;
+      if(d.length===1 && (d[0]===250 || d[0]===251)){
+        if(!rhythmPlaying){rhythmPlaying=true;onTransport?.(transportState());}
+      }else if(d.length===1 && d[0]===252){
+        const wasPlaying=rhythmPlaying,wasBlocked=stopBlocked;
+        rhythmPlaying=false;
+        stopBlocked=false;
+        if(wasBlocked)report("Rhythm stopped. Ready to refresh packs.");
+        if(wasPlaying || wasBlocked)onTransport?.(transportState());
+      }
       if(hostedArp.rhythm(source,event.data)||rhythmSends.receive(event.data))return;
-      const d=event.data, track=d.length===3 && d[0]===175 && d[1]===119;
+      const track=d.length===3 && d[0]===175 && d[1]===119;
       if(trackTwoPicker && (track && d[2]!==9 || d[0]===207))retirePicker();
       start(event);
       // Decode the physical Track 2 gesture after the normal rack/recorder
@@ -662,7 +719,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
   onHostedArpReturn?.(Object.freeze({enable:hostedArp.enable,disable:hostedArp.disable}));
   globalThis.__cbDump=()=>({
     fm1:{in:input.state,out:output.state,trackProtocol,mixerOpen,mixerTypes,nativeMask,pendingMixerSlot,ack:!!ack,latest},
-    rhythm:{in:rhythm?.state??null,out:rhythmOutput?.state??null,binding:kit.binding(),kit:kit.debugState?.()},
+    rhythm:{in:rhythm?.state??null,out:rhythmOutput?.state??null,binding:kit.binding(),kit:kit.debugState?.(),transport:transportState()},
     trackTwo:{picker:trackTwoPicker,focus:pickerFocus,offer:pickerOffer?{opening:!!pickerOffer.opening,choosing:!!pickerOffer.choosing,issued:pickerOffer.issued.size}:null},
   });
   return ()=>{

@@ -243,3 +243,73 @@ test("rhythm-samples.html exposes waiting, wrong-device, disconnected, and retry
   retryConnection.onclick();
   assert.equal(browseClicks,1);
 });
+
+test("Stop-state UX surfaces Stop Rhythm to refresh packs and recovers on Stop (252)",async()=>{
+  const html=readFileSync(new URL("../web/rhythm-samples.html",import.meta.url),"utf8");
+  assert(html.includes('id="transportBadge"'),"transportBadge element should exist");
+  const helperSlice=html.match(/const CONNECTION_LABELS=[\s\S]*?retryConnection\.onclick=[\s\S]*?\};/)?.[0];
+  assert(helperSlice,"connection recovery helpers should be defined in web/rhythm-samples.html");
+  const connectionBadge={dataset:{},textContent:""};
+  const status={textContent:""};
+  const retryConnection={hidden:true,onclick:null};
+  const fn=new Function("connectionBadge","status","retryConnection","bridge","browse","navigator",
+    `${helperSlice}\nreturn {setConnectionState,classifyConnectionError};`);
+  const {setConnectionState,classifyConnectionError}=
+    fn(connectionBadge,status,retryConnection,{click(){}},{click(){}},{requestMIDIAccess:async()=>({})});
+
+  const refused=classifyConnectionError(Object.assign(new Error("Rhythm refused to open the file browser (code 03)."),
+    {code:"RHYTHM_DIRECTORY_BEGIN_REFUSED"}),{target:"browse",portNames:["Circuit Rhythm"]});
+  assert.equal(refused.state,"waiting");
+  assert.equal(refused.stopRequired,true);
+  assert.equal(refused.retryable,true);
+  assert.match(refused.message,/Stop Rhythm to refresh packs/i);
+
+  const stopErr=classifyConnectionError(new Error("Stop the Rhythm before refreshing packs."),{target:"browse"});
+  assert.equal(stopErr.state,"waiting");
+  assert.equal(stopErr.stopRequired,true);
+  setConnectionState(stopErr.state,stopErr.message,{retryAction:"browse"});
+  assert.equal(connectionBadge.dataset.state,"waiting");
+  assert.equal(connectionBadge.textContent,"Waiting");
+  assert.equal(retryConnection.hidden,false);
+
+  const reports=[];
+  const transports=[];
+  let bridgeKit;
+  rows=[{id:0,name:"Factory"}];
+  const close=await connectBridge(
+    s=>reports.push(s),
+    undefined,
+    undefined,
+    k=>{bridgeKit=k;},
+    undefined,
+    {onTransport:t=>transports.push(t)}
+  );
+  try{
+    assert.deepEqual(bridgeKit.transportState(),{playing:false,stopBlocked:false});
+    cr.dispatchEvent(new MessageEvent("midimessage",{data:Uint8Array.from([250])}));
+    assert.deepEqual(bridgeKit.transportState(),{playing:true,stopBlocked:false});
+
+    const packStart=sent.length;
+    receive([...header,113,1,1,0,0,0,1,0,247]);
+    await settle();
+    const blockedReply=sent.slice(packStart).find(p=>p[4]===113 && p[5]===2);
+    assert(blockedReply && (blockedReply[12]&2)!==0,"pack refresh before Stop should flag bit 1");
+    assert.deepEqual(bridgeKit.transportState(),{playing:true,stopBlocked:true});
+    assert.match(reports.at(-1),/Stop Rhythm to refresh packs/i);
+
+    cr.dispatchEvent(new MessageEvent("midimessage",{data:Uint8Array.from([252])}));
+    assert.deepEqual(bridgeKit.transportState(),{playing:false,stopBlocked:false});
+    assert.match(reports.at(-1),/Rhythm stopped/i);
+    assert(transports.some(t=>t.playing&&t.stopBlocked));
+    assert.deepEqual(transports.at(-1),{playing:false,stopBlocked:false});
+
+    const afterStop=sent.length;
+    receive([...header,113,1,1,0,0,0,2,0,247]);
+    await settle();
+    const okReply=sent.slice(afterStop).find(p=>p[4]===113 && p[5]===2);
+    assert(okReply && (okReply[12]&1)!==0 && (okReply[12]&6)===0,"pack refresh after Stop (252) should succeed");
+    assert.deepEqual(bridgeKit.transportState(),{playing:false,stopBlocked:false});
+  }finally{
+    close();
+  }
+});
