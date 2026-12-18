@@ -41,34 +41,69 @@ window.addEventListener("message",e=>{
  if(!buddyKeys || (wasPlaying&&!s.playing))for(const release of releaseLatched)release();
  wasPlaying=s.playing;
  const bp=s.buddyPlay, ed=bp?.editor, name=bp?.macros?.[bp.focus]??controlNames[bp?.focus];
- const tape=s.page==="inserts"&&menus.inserts.items[s.menuIndex]?.[0]==="Tape FX"?s.tape:null;
+ const insertName=s.page==="inserts"?menus.inserts.items[s.menuIndex]?.[0]:null;
+ const engineName=s.page==="engines"?menus.engines.items[s.menuIndex]?.[0]:null;
+ const tape=insertName==="Tape FX"?s.tape:null;
  const k3=panel.knobs.KNOB3;
  const k4=panel.knobs.KNOB4;
- k4.g.setAttribute("aria-label",bp?.roll?"Note velocity":"Knob 4");
+ const setDisabled=(k,off)=>off?k.g.setAttribute("aria-disabled","true"):k.g.removeAttribute("aria-disabled");
+ k4.g.setAttribute("aria-label",bp?.roll?"Note velocity":"Knob 4 (unavailable)");
  k4.g.setAttribute("aria-disabled",String(!bp?.roll||bp.roll.pitch===null||s.organArmed));
  if(bp?.roll){
    k4.angle=-135+270*((bp.roll.velocity??1)-1)/126;
    k4.ind.setAttribute("transform",`rotate(${k4.angle} ${k4.x} ${k4.y})`);
  }
  panel.knobs.SELECT.g.setAttribute("aria-label",bp?.roll?"Select note in chord":"Menu selection");
- k3.g.setAttribute("aria-label",bp?.roll?"Note gate":tape?"Tape bypass":ed?"Move loop":"insert");
  if(bp?.roll){
+   k3.g.setAttribute("aria-label","Note gate");
    k3.g.setAttribute("aria-disabled",String(bp.roll.pitch===null||s.organArmed));
    k3.angle=-135+270*((bp.roll.gate??1)-1)/Math.max(1,bp.roll.length-1);
    k3.ind.setAttribute("transform",`rotate(${k3.angle} ${k3.x} ${k3.y})`);
+ }else if(tape){
+   k3.g.setAttribute("aria-label","Tape bypass");setDisabled(k3,false);
  }else if(ed){
    const travel=ed.frames-(ed.loopEnd-ed.loopStart);
+   k3.g.setAttribute("aria-label","Move loop");
    k3.g.setAttribute("aria-disabled",String(!ed.loop||travel===0));
    k3.angle=-135+270*(travel?ed.loopStart/travel:0);
    k3.ind.setAttribute("transform",`rotate(${k3.angle} ${k3.x} ${k3.y})`);
- }else k3.g.removeAttribute("aria-disabled");
+ }else if(s.page==="trackfx"){
+   k3.g.setAttribute("aria-label","K3 Low-pass");setDisabled(k3,false);
+ }else if(insertName==="Juno chorus"){
+   k3.g.setAttribute("aria-label","K3 Insert");setDisabled(k3,false);
+ }else{
+   k3.g.setAttribute("aria-label","Knob 3 (unavailable)");setDisabled(k3,true);
+ }
+ panel.knobs.PRESETS.g.setAttribute("aria-label",bp?"Presets":"Presets (unavailable)");
  panel.knobs.PRESETS.g.setAttribute("aria-disabled",String(!bp));
  for(const [i,key] of ["KNOB1","KNOB2"].entries()){
    const k=panel.knobs[key], motion=bp?.motion;
    const tapeKnob=tapeKnobBanks[s.tapeBank??0][i];
-   k.g.setAttribute("aria-label",tape?"Tape "+tapeKnob.label.toLowerCase():motion?(i?"Motion destination":"Motion point"):ed?(i?"Loop end":"Loop start"):name?name+(i?" fine":" coarse"):(i?"repeats":"velocity"));
-   if(ed)k.g.setAttribute("aria-disabled",String(!ed.loop));
-   else k.g.removeAttribute("aria-disabled");
+   let label=null, disabled=false;
+   if(tape)label="Tape "+tapeKnob.label.toLowerCase();
+   else if(motion)label=i?"Motion destination":"Motion point";
+   else if(ed){label=i?"Loop end":"Loop start";disabled=!ed.loop;}
+   else if(name)label=name+(i?" fine":" coarse");
+   else if(s.page==="arp"){label=i?"Knob 2 (unavailable)":"velocity";disabled=i===1;}
+   else if(s.page==="envelope"){label=i?"Knob 2 (unavailable)":"K1 Slope";disabled=i===1;}
+   else if(s.page==="trackfx")label=i?"K2 High-pass":"K1 Drive";
+   else if(s.page==="fxrack")label=i?"K2 Mix":"K1 FX";
+   else if(s.page==="inserts"){
+     if(insertName==="Juno chorus")label=i?"K2 Tone":"K1 Mode";
+     else{label=`Knob ${i+1} (unavailable)`;disabled=true;}
+   }else if(s.page==="engines"){
+     if(engineName==="WTS"){label=i?"K2 Scan":"Knob 1 (unavailable)";disabled=i===0;}
+     else if(engineName==="Organ")label=i?"K2 Rotor":"K1 Stops";
+     else{label=`Knob ${i+1} (unavailable)`;disabled=true;}
+   }else if(s.page==="effects"||s.page==="trackTwoPicker"){
+     label=`Knob ${i+1} (unavailable)`;disabled=true;
+   }else{
+     const base=i?"repeats":"velocity";
+     disabled=!s.midi;
+     label=disabled?base+" (unavailable)":base;
+   }
+   k.g.setAttribute("aria-label",label);
+   setDisabled(k,disabled);
    const fraction=tape?tape[tapeKnob.key]/100:motion?Math.max(0,i?motion.selection.to:motion.selection.from)/(motion.length-1):ed?(i?ed.loopEnd:ed.loopStart)/ed.frames:name?bp.patch[bp.focus]/100:null;
    if(fraction!==null){
      k.angle=-135+270*fraction;
@@ -77,21 +112,24 @@ window.addEventListener("message",e=>{
    if(bp?.roll){
      const moveLabel=bp.roll.pitch==null?"Move chord":"Move note";
      k.g.setAttribute("aria-label",i?moveLabel:"Select chord");
+     setDisabled(k,false);
      k.angle=-135+270*Math.max(0,bp.roll.selected??0)/Math.max(1,bp.roll.length-1);
      k.ind.setAttribute("transform",`rotate(${k.angle} ${k.x} ${k.y})`);
    }
    if(typeof s.bassCutoff==="number"){
      if(i===0){
        k.g.setAttribute("aria-label","K1 Cutoff");
+       setDisabled(k,false);
        k.angle=-135+270*s.bassCutoff/127;
        k.ind.setAttribute("transform",`rotate(${k.angle} ${k.x} ${k.y})`);
      }else if(typeof s.bassResonance==="number"){
        k.g.setAttribute("aria-label","K2 Resonance");
+       setDisabled(k,false);
        k.angle=-135+270*s.bassResonance/127;
        k.ind.setAttribute("transform",`rotate(${k.angle} ${k.x} ${k.y})`);
      }else{
-       k.g.setAttribute("aria-label","Knob 2");
-       k.g.setAttribute("aria-disabled","true");
+       k.g.setAttribute("aria-label","Knob 2 (unavailable)");
+       setDisabled(k,true);
      }
    }
  }
@@ -103,6 +141,7 @@ window.addEventListener("message",e=>{
    controls?.forEach(([label,value,max],i)=>{
      const k=panel.knobs["KNOB"+(i+1)];
      k.g.setAttribute("aria-label",`K${i+1} ${label}`);
+     setDisabled(k,false);
      k.angle=-135+270*value/max;
      k.ind.setAttribute("transform",`rotate(${k.angle} ${k.x} ${k.y})`);
    });

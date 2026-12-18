@@ -148,7 +148,7 @@ export function drawDisplay(svg,state,menu){
       rect(x,185,53,25,3,selected?accent:"#314652",selected?band:black);
       label(x+26.5,202,text.toUpperCase(),10,selected?accent:dim,"middle");
     }
-    label(8,230,"K1 Mode",12,accent);label(232,230,"Hold keys to play",12,dim,"end");
+    label(8,230,"K1 Mode",12,accent);label(97,230,"K2–K4 N/A",10,dim,"middle");label(232,230,"Hold keys to play",12,dim,"end");
     return;
   }
   if (["trackfx","envelope"].includes(state.page)) {
@@ -389,7 +389,8 @@ export function drawDisplay(svg,state,menu){
     knob(1,"K2 Scan",state.scan,state.scan,accent);
     keycaps([["SEL","Engine"],["FX","Chorus"],["EDIT","Files"]]);
   }else{
-    label(8,186,entry[1],15,ink);
-    label(8,226,remote?(state.midi?"RHYTHM MASTER":"MIDI OFF"):"DESIGN PREVIEW",11,dim);
+    const unavailable=!remote&&["Rayon","Knit","Rackverb"].includes(name);
+    label(8,186,unavailable?entry[1]+" · Unavailable":entry[1],15,ink);
+    label(8,226,remote?(state.midi?"RHYTHM MASTER":"MIDI OFF"):unavailable?"UNAVAILABLE · PREVIEW ONLY":"DESIGN PREVIEW",11,dim);
   }
 }
