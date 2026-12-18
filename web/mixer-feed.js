@@ -17,18 +17,27 @@ function openChannel(){
 // hello, so a bridge with no mixer open sends nothing new to the FM-1.
 // trims(): asks once for the 107/9 report of all eight slot trims and FM-1 Out. The FM-1
 // also sends it unasked when its mixer opens and after any trim change (rate-limited).
-export function mixerFeed({request=()=>{},trims=()=>{},channel=openChannel(),now=()=>Date.now(),pollMs=250,watchMs=3000}={}){
+export function mixerFeed({request=()=>{},trims=()=>{},trim=()=>{},onLineIn=()=>{},channel=openChannel(),now=()=>Date.now(),pollMs=250,watchMs=3000}={}){
   const state={connected:true,mixerOpen:false,types:Array(8).fill(0),focus:-1,mask:0,
     levels:Array(8).fill(null),selected:null,output:null,meter:null,meterAt:0,
-    rhythmSends:{source:"rhythm-midi-cc",active:false,tracks:Array.from({length:8},(_,i)=>({track:i+1,delay:null,reverb:null}))}};
+    rhythmSends:{source:"rhythm-midi-cc",active:false,tracks:Array.from({length:8},(_,i)=>({track:i+1,delay:null,reverb:null}))},
+    lineIn:{available:false,source:"External line-in",level:null,monitor:null,dryWet:null,meter:null,
+      controls:{level:false,monitor:false,dryWet:false}}};
   let watchedAt=-Infinity,timer=null,closed=false,project=-1;
   const publish=()=>{if(channel && !closed)channel.postMessage(snapshot());};
+  const hasFader=slot=>{
+    const type=state.types[slot];
+    return (type>=2 && type<=7) || ((type===1 || type===8) && !!(state.mask>>slot&1));
+  };
   function snapshot(){
+    const li=state.lineIn;
     return {kind:"buddy-mixer",connected:state.connected,mixerOpen:state.mixerOpen,
       slots:state.types.map((type,i)=>({type,engine:ENGINES[type]??"Unknown",focused:state.focus===i,
         native:!!(state.mask>>i&1),level:state.levels[i]})),
       selected:state.selected,output:state.output,
       rhythmSends:{...state.rhythmSends,tracks:state.rhythmSends.tracks.map(t=>({...t}))},
+      lineIn:{...li,controls:{...(li.controls||{})},
+        meter:Array.isArray(li.meter)?li.meter.slice(0,2):null},
       meter:state.meter && now()-state.meterAt<1000?state.meter.slice():null};
   }
   function poll(){
@@ -37,13 +46,59 @@ export function mixerFeed({request=()=>{},trims=()=>{},channel=openChannel(),now
     request();
   }
   if(channel)channel.onmessage=({data})=>{
-    if(data?.kind!=="buddy-mixer-hello" || closed)return;
-    watchedAt=now();publish();
-    if(!timer){timer=setInterval(poll,pollMs);timer.unref?.();request();trims();}
+    if(closed)return;
+    if(data?.kind==="buddy-mixer-hello"){
+      watchedAt=now();publish();
+      if(!timer){timer=setInterval(poll,pollMs);timer.unref?.();request();trims();}
+      return;
+    }
+    if(data?.kind==="buddy-mixer-trim" && state.connected && state.mixerOpen){
+      const {slot,level}=data;
+      if(!Number.isInteger(slot) || slot<0 || slot>=8)return;
+      if(!Number.isInteger(level) || level<0 || level>100)return;
+      if(!hasFader(slot) || !Number.isInteger(state.levels[slot]))return;
+      let rem=level-state.levels[slot];
+      if(!rem)return;
+      state.levels[slot]=level;
+      publish();
+      while(rem!==0){
+        const step=Math.max(-64,Math.min(63,rem));
+        trim(slot,step);
+        rem-=step;
+      }
+      return;
+    }
+    if(data?.kind==="buddy-mixer-line-in" && state.connected && state.lineIn?.available===true){
+      const li=state.lineIn,ctrl=li.controls||{};
+      let changed=false;
+      if(typeof data.monitor==="boolean" && ctrl.monitor && typeof li.monitor==="boolean" && li.monitor!==data.monitor){
+        li.monitor=data.monitor;changed=true;
+      }
+      if(Number.isInteger(data.dryWet) && data.dryWet>=0 && data.dryWet<=100 && ctrl.dryWet && Number.isInteger(li.dryWet) && li.dryWet!==data.dryWet){
+        li.dryWet=data.dryWet;changed=true;
+      }
+      if(Number.isInteger(data.level) && data.level>=0 && data.level<=100 && ctrl.level && Number.isInteger(li.level) && li.level!==data.level){
+        li.level=data.level;changed=true;
+      }
+      if(changed){onLineIn(snapshot().lineIn);publish();}
+    }
   };
   return {
     snapshot,
     sends(value){state.rhythmSends=value;publish();},
+    lineIn(value){
+      state.lineIn=value?{
+        available:value.available===true,
+        source:typeof value.source==="string" && value.source?value.source:"External line-in",
+        level:Number.isInteger(value.level)?value.level:null,
+        monitor:typeof value.monitor==="boolean"?value.monitor:null,
+        dryWet:Number.isInteger(value.dryWet)?value.dryWet:null,
+        meter:Array.isArray(value.meter)?value.meter.slice(0,2):null,
+        controls:{level:!!value.controls?.level,monitor:!!value.controls?.monitor,dryWet:!!value.controls?.dryWet},
+      }:{available:false,source:"External line-in",level:null,monitor:null,dryWet:null,meter:null,
+        controls:{level:false,monitor:false,dryWet:false}};
+      publish();
+    },
     // Rack triplets [type,bars,focus]: a slot whose engine changed has an unread level.
     rack(data){
       let changed=false;

@@ -180,9 +180,10 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
   const keyboard=splitKeyboard(m=>output.send(m),m=>recorder.receiveFM(m),data=>start({data}),report,
     m=>recorder.splitPrimary(m[1],m[2],slots.primarySplit));
   let mixerOpen=false,mixerTypes=[],nativeMask=-1,pendingMixerSlot=-1;
-  // Read-only Buddy Mixer state for web/mixer.html; polls 107/7 only while a mixer view is open.
+  // Buddy Mixer state for web/mixer.html; polls 107/7 only while a mixer view is open.
   const mixerView=mixerFeed({request:()=>{if(live && output.state==="connected")output.send([...header,107,7,247]);},
-    trims:()=>{if(live && output.state==="connected")output.send([...header,107,9,247]);}});
+    trims:()=>{if(live && output.state==="connected")output.send([...header,107,9,247]);},
+    trim:(slot,delta)=>{if(live && mixerOpen && output.state==="connected")output.send([...header,107,3,slot,64+delta,247]);}});
   const rhythmSends=rhythmSendReadback(snapshot=>mixerView.sends(snapshot));
   function syncRhythmSends(){
     const ready=live && rhythm?.state==="connected" && rhythmOutput?.state==="connected" &&

@@ -9,6 +9,8 @@ first, then choose the control for the result you want.
 | **Start live FM-1** | Current LCD, LEDs and digital audio from the pinned FM-1 emulator as you operate its controls. |
 | **Connection Rehearsal** | Step-by-step USB host exercise using the selected fixture or live-emulator runner. Cable, power and analog audio require the physical pair. |
 
+For engineering packet, SysEx and channel definitions used by the traces and runners, see the [MIDI and SysEx map](MIDI_MAP.md).
+
 ## Run on Linux
 
 Use Python 3.10 or newer, the documented

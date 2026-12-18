@@ -209,7 +209,7 @@ nav.gearline button[aria-pressed=true],#menuRows button.active{background:var(--
   </div><output aria-live="polite"></output>
 </section>
 <iframe id="fm" class="device" title="Playable FM-1 panel"></iframe>
-<nav class="gearline" aria-label="FM-1 pages"><button id="engines">Engines</button><button id="inserts">FM-1 inserts</button><button id="effects">Rhythm Grid FX</button><button id="stepPage">Step</button><button id="arpPage">ARP</button><button id="trackFxPage">Track FX</button><button id="openScreen">Pop out screen</button></nav>
+<nav class="gearline" aria-label="FM-1 pages"><button id="engines">Engines</button><button id="inserts">FM-1 inserts</button><button id="fxRackPage">FX Rack</button><button id="effects">Rhythm Grid FX</button><button id="stepPage">Step</button><button id="arpPage">ARP</button><button id="trackFxPage">Track FX</button><button id="openScreen">Pop out screen</button></nav>
 <p><a style="color:#84e7c2" href="rhythm-samples.html" target="_blank" rel="noopener">View saved Rhythm samples ↗</a></p>
 <section id="hardware-midi" aria-label="Hardware MIDI input">
   <button id="openOrganRoll" hidden>Organ piano roll</button>
@@ -236,7 +236,7 @@ nav.gearline button[aria-pressed=true],#menuRows button.active{background:var(--
 <label for="unisonMix">Unison mix</label> <input id="unisonMix" type="range" min="0" max="100" value="45">
 <output id="unisonMixValue" for="unisonMix">45%</output>
 <p id="unisonUnavailable" hidden>Select WTS to use Unison.</p>
-</div><label id="scanControl" hidden>Scan <input id="scan" type="range" min="0" max="127"></label></section>
+</div><div id="fxRackControls" hidden><p id="fxRackRoute" class="hint"></p><div class="gearline"><label>Effect <select id="fxRackSelect"><option value="dry">Dry</option><option value="chorus">Juno chorus</option><option value="tape">Tape FX</option></select></label> <button id="fxRackBypass" type="button" aria-pressed="false">Bypass</button> <button id="fxRackDry" type="button">Return to dry</button> <label>Dry/Wet <input id="fxRackMix" type="range" min="0" max="100"></label></div><div id="fxRackChorusParams" class="gearline" hidden><label>Mode <select id="fxRackChorusMode"><option value="0">I</option><option value="1">II</option><option value="2">I+II</option></select></label> <label>Tone <input id="fxRackChorusTone" type="range" min="0" max="127"></label></div><div id="fxRackTapeParams" class="gearline" hidden><label>Drive <input id="fxRackTapeDrive" type="range" min="0" max="100"></label> <label>Wow <input id="fxRackTapeWow" type="range" min="0" max="100"></label> <label>Flutter <input id="fxRackTapeFlutter" type="range" min="0" max="100"></label></div></div><label id="scanControl" hidden>Scan <input id="scan" type="range" min="0" max="127"></label></section>
 <div class="screen" id="stepInspector"><small id="track"></small><label id="drumChoice" hidden>Track sample <select id="drumSound"></select></label><strong id="step"></strong>
 <div><label>Velocity <output id="vel"></output><input id="velocity" type="range" min="1" max="127"></label>
 <label>Repeats <output id="rep"></output><input id="repeats" type="range" min="1" max="4"></label>

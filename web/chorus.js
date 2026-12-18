@@ -31,15 +31,16 @@ export class Chorus {
     });
     this.lfo.start();
   }
-  set({on, mode, tone}) {
+  set({on, mode, tone, mix}) {
     const now = this.ctx.currentTime;
     const smooth = (param, value) => param.setTargetAtTime(value, now, .012);
     const {rate, depth}=chorusModulation[mode];
+    const wetScale = mix === undefined ? (on ? 1 : 0) : (on ? Math.max(0, Math.min(1, mix / 100)) : 0);
     smooth(this.lfo.frequency, rate);
     smooth(this.depth[0].gain, depth);
     smooth(this.depth[1].gain, -depth);
     smooth(this.tone.frequency, 3000 + 9000 * tone / 127);
-    smooth(this.wet.gain, on ? .44 : 0);
-    smooth(this.dry.gain, on ? .76 : 1);
+    smooth(this.wet.gain, wetScale * .44);
+    smooth(this.dry.gain, 1 - wetScale * .24);
   }
 }

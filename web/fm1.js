@@ -107,7 +107,7 @@ window.addEventListener("message",e=>{
      k.ind.setAttribute("transform",`rotate(${k.angle} ${k.x} ${k.y})`);
    });
  }
- if(!bp&&!s.midi&&!menus[s.page]&&!["arp","trackfx","envelope"].includes(s.page)){lcd.replaceChildren();displayMessage("MIDI offline");}
+ if(!bp&&!s.midi&&!menus[s.page]&&!["arp","trackfx","envelope","fxrack"].includes(s.page)){lcd.replaceChildren();displayMessage("MIDI offline");}
  else drawDisplay(lcd,s,menus[s.page]);
  panel.buttonsByLabel.PLAY.g.classList.toggle("lit",s.midi&&s.playing);
  panel.buttonsByLabel.REC.g.classList.toggle("lit",!!s.organArmed);

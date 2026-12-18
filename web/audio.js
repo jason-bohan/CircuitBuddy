@@ -1,6 +1,7 @@
 import {WtsTapeInsert, defaultTape} from "./wts-tape.js";
 import {WtsUnisonInsert,defaultWtsUnison} from "./wts-unison.js";
 import {Chorus} from "./chorus.js";
+import {FxRack} from "./fx-rack.js";
 import {setOneShotSlope} from "./rhythm-macros.js";
 import {RhythmMixer} from "./rhythm-mixer.js";
 import {connectOrgan, defaultOrgan} from "./organ.js";
@@ -13,24 +14,36 @@ export class AudioRig {
   scan = defaultScan;
   engine = "WTS";
   organPatch = defaultOrgan;
+  fxRack = new FxRack();
   async enable(needOrgan=false){
     if(!this.ctx){
       const c=this.ctx=new AudioContext();
       this.output=c.createGain();this.filter=c.createBiquadFilter();
       this.input=c.createGain();this.input.connect(this.filter);
-      this.chorus=new Chorus(c,this.input);
+      this.fxMid=c.createGain();this.fxMid.connect(this.input);
+      this.chorus=new Chorus(c,this.fxMid);
       this.wtsTape=new WtsTapeInsert(c,this.chorus.input);
       this.wtsUnison=new WtsUnisonInsert(c,this.wtsTape.input);
       this.wtsUnison.set(this.wtsUnisonPatch??defaultWtsUnison,true);
       this.jacquard=new Jacquard(c,this.wtsUnison.layers,this.scan);
       if(this.chorusSettings)this.chorus.set(this.chorusSettings);
+      else this.applyFxRack();
       this.output.connect(c.destination);
-      this.ready=c.audioWorklet.addModule("./rhythm-fx.js").then(()=>{
-        this.gridFX=new AudioWorkletNode(c,"rhythm-grid-fx",{outputChannelCount:[2]});
-        this.filter.connect(this.gridFX);this.gridFX.connect(this.output);
-        if(this.effectCC)this.gridFX.port.postMessage({cc:this.effectCC,value:1});
-        if(this.performanceGater)this.gridFX.port.postMessage({performanceGater:true});
-      });
+      this.ready=Promise.all([
+        c.audioWorklet.addModule("./rhythm-fx.js").then(()=>{
+          this.gridFX=new AudioWorkletNode(c,"rhythm-grid-fx",{outputChannelCount:[2]});
+          this.filter.connect(this.gridFX);this.gridFX.connect(this.output);
+          if(this.effectCC)this.gridFX.port.postMessage({cc:this.effectCC,value:1});
+          if(this.performanceGater)this.gridFX.port.postMessage({performanceGater:true});
+        }),
+        c.audioWorklet.addModule("./tape-worklet.js").then(()=>{
+          this.tapeNode=new AudioWorkletNode(c,"buddy-tape",{outputChannelCount:[2]});
+          this.fxMid.disconnect();
+          this.fxMid.connect(this.tapeNode);
+          this.tapeNode.connect(this.input);
+          this.applyFxRack();
+        }),
+      ]);
       this.drums=Array.from({length:8},(_,i)=>this.makeDrum(i));
     }
     const running=this.ctx.state==="running"?null:this.ctx.resume();
@@ -67,6 +80,22 @@ export class AudioRig {
   setChorus(settings){this.chorusSettings=settings;this.chorus?.set(settings);}
   setWtsTape(patch=defaultTape){this.tapePatch=patch;return this.wtsTape?.set(patch);}
   setWtsUnison(patch=defaultWtsUnison){this.wtsUnisonPatch=patch;this.wtsUnison?.set(patch);}
+  applyFxRack(){
+    const {chorus,tape}=this.fxRack.audioSettings();
+    this.chorus?.set(chorus);
+    if(this.tapeNode&&this.ctx){
+      const t=this.ctx.currentTime;
+      for(const [k,v] of Object.entries(tape)){
+        this.tapeNode.parameters.get(k)?.setTargetAtTime(v,t,.012);
+      }
+    }
+  }
+  setFxRack(fn){
+    if(typeof fn==="function")fn(this.fxRack);
+    this.chorusSettings=null;
+    this.applyFxRack();
+    return this.fxRack;
+  }
   setScan(scan){this.scan=scan;this.jacquard?.setScan(scan);}
   setOrgan(patch){this.organPatch=patch;this.organ?.set(patch);}
   tempo(bpm){

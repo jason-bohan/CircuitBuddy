@@ -870,14 +870,16 @@ function showMenu(){
    for(const knob of tapeControls)knob.value=tape[knob.dataset.tape];
  }
  const bass=bassFocused()&&editPage==="engines";
- const special=["arp","trackfx","envelope"].includes(editPage), picker=editPage==="trackTwoPicker";
+ const special=["arp","trackfx","envelope","fxrack"].includes(editPage), picker=editPage==="trackTwoPicker";
  for(const key of Object.keys(menus))$(key).setAttribute("aria-pressed",editPage===key);
  $("stepPage").setAttribute("aria-pressed",editPage==="step");
  $("menuInspector").hidden=!menu&&!special&&!picker;
  $("stepInspector").style.display=menu||special||picker?"none":"";
- $("fm1Controls").hidden=!special;
+ $("fm1Controls").hidden=!special||editPage==="fxrack";
  $("arpPage").setAttribute("aria-pressed",editPage==="arp");
  $("trackFxPage").setAttribute("aria-pressed",editPage==="trackfx");
+ $("fxRackPage").setAttribute("aria-pressed",editPage==="fxrack");
+ $("fxRackControls").hidden=editPage!=="fxrack";
  if(picker){
    $("menuInspector").style.setProperty("--section-accent",sectionColors.trackTwoPicker.accent);
    $("menuTitle").textContent="Pick engine · Track 2";
@@ -919,6 +921,28 @@ function showMenu(){
    return;
  }
  if(special){
+   if(editPage==="fxrack"){
+     $("menuInspector").style.setProperty("--section-accent",sectionColors.fxrack.accent);
+     const ext=rig.fxRack.extendedView();
+     $("menuTitle").textContent="FM-1 FX Rack · "+ext.label;
+     $("menuDetail").textContent="Supported browser insert route · "+ext.route;
+     $("menuRows").replaceChildren();displayedMenu="";
+     $("chorusControls").hidden=$("scanControl").hidden=true;
+     $("fxRackRoute").textContent=ext.route;
+     $("fxRackSelect").value=ext.effect;
+     $("fxRackBypass").setAttribute("aria-pressed",String(ext.bypass));
+     $("fxRackBypass").textContent=ext.bypass?"Bypassed":"Bypass";
+     $("fxRackMix").value=ext.mix;
+     $("fxRackChorusParams").hidden=ext.effect!=="chorus";
+     $("fxRackTapeParams").hidden=ext.effect!=="tape";
+     $("fxRackChorusMode").value=ext.chorus.mode;
+     $("fxRackChorusTone").value=ext.chorus.tone;
+     $("fxRackTapeDrive").value=ext.tape.drive;
+     $("fxRackTapeWow").value=ext.tape.wow;
+     $("fxRackTapeFlutter").value=ext.tape.flutter;
+     $("audition").hidden=false;
+     return;
+   }
    const track=selectedTrack();
    $("menuTitle").textContent=editPage==="arp"?"Arpeggiator":(editPage==="envelope"?"Envelope":"Track FX")+" · "+names[tracks[track].sound];
    $("menuDetail").textContent=editPage==="arp"?"Hold FM-1 keys or a chord. Uses the pattern tempo; does not rewrite steps.":"These controls affect only track "+(track+1)+".";
@@ -981,7 +1005,8 @@ function sendState(force=false){
   const sounding=showPad?bloom.soundingTake:null;
   const padView=showPad?{notes:padNotes,step:cursor<0?-1:cursor%16,rr:sounding?.rr??null,
     status:padArmed?(clock===null?"ARMED":"REC"):livePad.size?"LIVE":clock!==null?"PLAY":"READY"}:null;
-  const sKey=[track,selected,s.velocity,s.repeats,midi,clock!==null,editPage,menuIndex,trackTwoEngine,stagedEngine,!!bassLoad,bassFocused(),bassArmed,bassCutoff,bassResonance,scan,organArmed,padArmed,rings.recording,organ.stops,heardSpeed??organ.speed,chorus.mode,chorus.tone,chorus.on,tapeBank,tape.on,...tapeParameters.map(key=>tape[key]),start,end,lastWaveTrack,arpMode,m[3],m[4],m[5],m[6]].join("/");
+  const rackKey=[rig.fxRack.effect,rig.fxRack.bypass,rig.fxRack.mix,rig.fxRack.activeControl,rig.fxRack.chorus.mode,rig.fxRack.chorus.tone,rig.fxRack.tape.drive,rig.fxRack.tape.wow,rig.fxRack.tape.flutter].join(",");
+  const sKey=[track,selected,s.velocity,s.repeats,midi,clock!==null,editPage,menuIndex,trackTwoEngine,stagedEngine,!!bassLoad,bassFocused(),bassArmed,bassCutoff,bassResonance,scan,organArmed,padArmed,rings.recording,organ.stops,heardSpeed??organ.speed,chorus.mode,chorus.tone,chorus.on,tapeBank,tape.on,...tapeParameters.map(key=>tape[key]),start,end,lastWaveTrack,arpMode,m[3],m[4],m[5],m[6],rackKey].join("/");
   const rollVisible=!$("organRoll").hidden;
   const ringsVisible=!$("ringsRoll").hidden;
   const region=editingPad?bloom.editor:null;
@@ -1017,6 +1042,7 @@ function sendState(force=false){
   state.menuIndex=menuIndex;state.arpName=arpModes[arpMode];state.slots=m.slice();
   if(padView)state.buddyPlay=padView;
   state.scan=scan;state.chorus=chorus;state.tape=tape;state.tapeBank=tapeBank;state.organ={...organ,speed:heardSpeed??organ.speed};state.organArmed=organArmed||padArmed||rings.recording||bassArmed;
+  if(editPage==="fxrack")state.fxRack=rig.fxRack.compactView();
   if(ringsVisible){
     state.ringsRoll=rings.snapshot(recordTick())??{length:16,notes:[]};
     state.ringsCursor=ringsCursor;
@@ -1459,6 +1485,17 @@ function leaveRhythmEffectView(){
  view="Steps";
 }
 for(const name of Object.keys(menus))$(name).onclick=()=>openPage(name);
+$("fxRackPage").onclick=()=>openPage("fxrack");
+const updateFxRack=fn=>{rig.setFxRack(fn);dirty();render();};
+$("fxRackSelect").onchange=e=>updateFxRack(r=>r.select(e.target.value));
+$("fxRackBypass").onclick=()=>updateFxRack(r=>r.setBypass(!r.bypass));
+$("fxRackDry").onclick=()=>updateFxRack(r=>r.returnToDry());
+$("fxRackMix").oninput=e=>updateFxRack(r=>r.setMix(Number(e.target.value)));
+$("fxRackChorusMode").onchange=e=>updateFxRack(r=>r.setParam("mode",Number(e.target.value)));
+$("fxRackChorusTone").oninput=e=>updateFxRack(r=>r.setParam("tone",Number(e.target.value)));
+$("fxRackTapeDrive").oninput=e=>updateFxRack(r=>r.setParam("drive",Number(e.target.value)));
+$("fxRackTapeWow").oninput=e=>updateFxRack(r=>r.setParam("wow",Number(e.target.value)));
+$("fxRackTapeFlutter").oninput=e=>updateFxRack(r=>r.setParam("flutter",Number(e.target.value)));
 $("chorusOn").onclick=()=>updateChorus({on:!chorus.on});
 $("chorusMode").onchange=()=>updateChorus({mode:Number($("chorusMode").value)});
 $("chorusTone").oninput=()=>updateChorus({tone:Number($("chorusTone").value)});
@@ -2131,6 +2168,21 @@ window.addEventListener("message",async e=>{
    if(editPage==="envelope"&&m.field==="velocity")trackControl(3,tracks[selectedTrack()].macro[3]+m.d);
    if(editPage==="trackfx"&&slot)trackControl(slot,tracks[selectedTrack()].macro[slot]+m.d);
    return;
+ }
+ if(m.type==="menuTurn"&&editPage==="fxrack"&&Number.isInteger(m.d)){
+  const ids=["dry","chorus","tape"];
+  const next=clamp(ids.indexOf(rig.fxRack.effect)+m.d,0,ids.length-1);
+  updateFxRack(r=>r.select(ids[next]));return;
+ }
+ if(m.type==="delta"&&editPage==="fxrack"&&Number.isInteger(m.d)){
+  if(m.field==="repeats")updateFxRack(r=>r.setMix(r.mix+m.d));
+  else if(m.field==="velocity"){
+   const r=rig.fxRack;
+   if(r.activeControl==="mix")updateFxRack(x=>x.setMix(x.mix+m.d));
+   else if(r.effect==="chorus")updateFxRack(x=>x.setParam(x.activeControl,x.chorus[x.activeControl]+m.d));
+   else if(r.effect==="tape")updateFxRack(x=>x.setParam(x.activeControl,x.tape[x.activeControl]+m.d));
+  }
+  return;
  }
  if(m.type==="menuTurn"&&menus[editPage]&&Number.isInteger(m.d)){
    chooseMenu(clamp(choices[editPage]+m.d,0,menus[editPage].items.length-1));return;
