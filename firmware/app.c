@@ -178,7 +178,7 @@ struct roll_segment{uint8_t pitch,start,length,attack;};
 static struct roll_segment cb_segments[144],cb_segments_pending[144];
 static unsigned cb_segment_count,cb_poly_ready,cb_pending_count,cb_chunk,cb_serial;
 static unsigned cb_roll_labels,cb_roll_dirty,cb_phone_notes_dirty;
-static unsigned cb_detail_pitch,cb_detail_step=127,cb_detail_gate,cb_detail_scan;
+static unsigned cb_detail_pitch,cb_detail_step=127,cb_detail_gate,cb_detail_scan,cb_detail_vel=96,cb_roll_zoom;
 static uint8_t wts_next_pitch[7],wts_next_scan[7];
 static uint8_t cb_rack[24];
 static unsigned cb_rack_revision;
@@ -508,8 +508,9 @@ int app_sysex(const uint8_t *p,uint32_t n){
             if(!cb_poly_ready || cb_segment_count!=cb_pending_count ||
                memcmp(cb_segments,cb_segments_pending,4*cb_pending_count))cb_phone_notes_dirty=1;
             memcpy(cb_segments,cb_segments_pending,4*cb_pending_count);cb_segment_count=cb_pending_count;cb_poly_ready=1;
-            if(cb_detail_step!=p[7] || cb_detail_pitch!=p[8])cb_detail_scan=0;
-            cb_detail_step=p[7];cb_detail_pitch=p[8];cb_detail_gate=p[9]+128u*p[10];cb_roll_dirty=1;
+            if(cb_detail_step!=p[7] || cb_detail_pitch!=p[8]){cb_detail_scan=0;cb_detail_vel=96;}
+            cb_detail_step=p[7];cb_detail_pitch=p[8];cb_detail_gate=p[9]+128u*p[10];if(cb_detail_step>=16)cb_detail_vel=96;
+            cb_roll_dirty=1;
         }
         return 1;
     }
@@ -525,8 +526,10 @@ int app_sysex(const uint8_t *p,uint32_t n){
         }
         return 1;
     }
-    if(p[3]==86 && n==9 && p[4]==cb_slot_number && p[5]==cb_detail_step && p[6]==cb_detail_pitch && p[7]<=1){
-        cb_detail_scan=p[7]?1u+p[8]:0;cb_roll_dirty=1;return 1;
+    if(p[3]==86 && (n==9 || n==10) && p[4]==cb_slot_number && p[5]==cb_detail_step && p[6]==cb_detail_pitch && p[7]<=1){
+        cb_detail_scan=p[7]?1u+p[8]:0;
+        if(n==10 && p[9])cb_detail_vel=p[9];
+        cb_roll_dirty=1;return 1;
     }
     if(p[3]==55 && n==5){kit_retire(p[4]);return 1;}
     if(p[3]==56 && n==9){kit_alloc_slot(p[4],p[5],p[6]+128u*p[7]+16384u*p[8]);return 1;}
@@ -706,6 +709,73 @@ static void cb_hit_scan(unsigned encoded){
     if(encoded)lock[8]=encoded-1;else lock[8]=247;
     plat_sysex_send(lock,encoded?sizeof lock:sizeof lock-1);
     cb_detail_scan=encoded;cb_roll_dirty=1;
+}
+static unsigned cb_roll_detail_active(unsigned *step_out,unsigned *pitch_out,unsigned *gate_out){
+    unsigned poly=cb_live_state && cb_poly_ready;
+    unsigned selected=cb_detail_step<16?cb_detail_step:cb_roll_selected;
+    unsigned pitch=selected<16?(poly && cb_detail_step<16?cb_detail_pitch:cb_roll_notes[2*selected]):0;
+    if(!pitch && poly && selected<16)for(unsigned i=0;i<cb_segment_count;i++)
+        if(cb_segments[i].start==selected*6){pitch=cb_segments[i].pitch;break;}
+    if(step_out)*step_out=selected;
+    if(pitch_out)*pitch_out=pitch;
+    if(gate_out){
+        unsigned g=(poly && cb_detail_step<16)?cb_detail_gate:(selected<16?cb_roll_notes[2*selected+1]:0);
+        if(!g && poly && selected<16)for(unsigned i=0;i<cb_segment_count;i++)
+            if(cb_segments[i].start==selected*6){g=cb_segments[i].length;break;}
+        *gate_out=g;
+    }
+    return selected<16 && pitch!=0;
+}
+static void cb_roll_edit(unsigned param,int delta){
+    unsigned step=0,pitch=0,gate=0;
+    if(!cb_roll_detail_active(&step,&pitch,&gate))return;
+    int enc=cb_bound(delta+64,127);
+    if(enc<1)enc=1;
+    uint8_t msg[]={240,125,67,66,89,cb_slot_number,step,pitch,param,(uint8_t)enc,247};
+    plat_sysex_send(msg,sizeof msg);
+    if(param==1){
+        int next=(int)gate+delta;
+        if(next<1)next=1;
+        if(next>16383)next=16383;
+        cb_detail_gate=(unsigned)next;
+        cb_roll_notes[2*step+1]=(uint8_t)(next>96?96:next);
+    }else if(param==2){
+        int v=cb_bound((int)cb_detail_vel+delta,127);
+        cb_detail_vel=(uint8_t)(v<1?1:v);
+    }
+    cb_roll_dirty=1;
+}
+static void cb_roll_select_step(int dir){
+    if(!dir)return;
+    int step=dir>0?1:-1;
+    int cur=cb_roll_selected<16?(int)cb_roll_selected:(cb_detail_step<16?(int)cb_detail_step:(dir>0?-1:16));
+    for(int tries=0;tries<16;tries++){
+        cur=(cur+step+16)%16;
+        unsigned pitch=cb_roll_notes[2*cur];
+        if(!pitch && cb_poly_ready)for(unsigned i=0;i<cb_segment_count;i++)
+            if(cb_segments[i].start==(unsigned)cur*6){pitch=cb_segments[i].pitch;break;}
+        if(pitch){
+            cb_roll_selected=(uint8_t)cur;
+            cb_detail_step=(uint8_t)cur;
+            cb_detail_pitch=pitch;
+            cb_detail_gate=cb_roll_notes[2*cur+1];
+            uint8_t msg[]={240,125,67,66,90,cb_slot_number,(uint8_t)cur,247};
+            plat_sysex_send(msg,sizeof msg);
+            cb_roll_dirty=1;
+            return;
+        }
+    }
+}
+static void cb_roll_jump_cr(void){
+    unsigned step=0,pitch=0,gate=0;
+    if(!cb_roll_detail_active(&step,&pitch,&gate))return;
+    cb_roll_page=(uint8_t)((step/8)&1u);
+    int b=cb_bound((int)pitch-1,100);
+    cb_roll_base=(uint8_t)(b<29?29:b);
+    uint8_t msg[]={240,125,67,66,91,cb_slot_number,(uint8_t)step,(uint8_t)pitch,247};
+    plat_sysex_send(msg,sizeof msg);
+    cb_say("CR grid -> note");
+    cb_roll_dirty=1;
 }
 static void cb_gesture(unsigned v){
     if(cb_page==CB_KIT || cb_page==CB_DRUM)v+=10;
@@ -1142,16 +1212,23 @@ static void cb_input(void){
     }
     if(push&(1u<<B_HOME))cb_enter(CB_SYNTH);
     else if(push&(1u<<B_FX))cb_enter(CB_FX);
+    else if((push&(1u<<B_EDIT)) && cb_page==CB_ROLL){
+        cb_roll_zoom=(cb_roll_zoom+1)%3;
+        cb_roll_labels=0;cb_roll_dirty=1;
+    }
     else if((push&(1u<<B_EDIT)) && cb_page==CB_DRUM && cb_editor_cap){
         panel_pack_name[0]=0;cb_pack=cb_kit_pack;cb_file_index=0;cb_replacing=1;cb_request(CB_FILE_LIST);
     }
     else if(push&(1u<<B_EDIT)){cb_replacing=0;cb_region_browser=cb_page==CB_RESAMPLE;cb_request(CB_PACK_LIST);}
     else if(push&(1u<<B_SEQ)){
         uint32_t now=plat_ms();
-        if(back_armed && now-last_back_ms<=350u){
+        /* Cancelling a request or modal is not the first tap of Go Home. */
+        unsigned cancelling=(cb_page==CB_DRUM && cb_editor_cap && cb_dest_mode) ||
+            (cb_page==CB_FILES && (cb_replacing || (cb_loading && cb_kind>=CB_LOAD)));
+        if(!cancelling && back_armed && now-last_back_ms<=350u){
             back_armed=0;cb_dest_mode=0;cb_replacing=0;cb_enter(CB_SYNTH);
         }else{
-            back_armed=1;last_back_ms=now;
+            back_armed=!cancelling;last_back_ms=now;
             if(cb_page==CB_DRUM && cb_editor_cap && cb_dest_mode){if(cb_dest_mode==1)cb_dest_mode=0;cb_dirty=1;}
             else if(cb_page==CB_FILES && cb_replacing){cb_replacing=0;cb_enter(CB_DRUM);if(cb_editor_cap)cb_request(CB_EDITOR_AUDIO);}
             else if(cb_page==CB_FILES && cb_loading && cb_kind>=CB_LOAD)cb_enter(CB_FILES);
@@ -1167,6 +1244,7 @@ static void cb_input(void){
             bass_lane[BASS_TRACK_TWO_SLOT].patch.poly^=1;
             cb_dirty=1;
         }else if(cb_page==CB_ROLL && cb_detail_step<16 && cb_detail_scan && !cb_organ_view(cb_page))cb_hit_scan(0);
+        else if(cb_page==CB_ROLL && cb_roll_detail_active(0,0,0))cb_roll_jump_cr();
         else if(cb_page==CB_SLOT){
             uint8_t reply[]={240,125,67,66,66,cb_slot_number,cb_slot_kind,247};plat_sysex_send(reply,sizeof reply);
         }else if(cb_page==CB_KIT){uint8_t q[]={240,125,67,66,60,cb_kit_hit,247};plat_sysex_send(q,sizeof q);}
@@ -1227,9 +1305,13 @@ static void cb_input(void){
         cb_dirty=1;
         sel=k1=k2=0; /* Never send primary WTS or legacy slot patch edits. */
     }
+    if(cb_page==CB_ROLL && sel){cb_roll_select_step(sel);sel=0;}
     if((cb_page==CB_ROLL || cb_page==CB_KIT) && k1){
-        cb_gesture(k1>0?5:4);
-        k1=0; /* Selecting a take mode must not also move the underlying patch. */
+        if(cb_page==CB_ROLL && cb_roll_detail_active(0,0,0)){cb_roll_edit(1,k1);k1=0;}
+        else{cb_gesture(k1>0?5:4);k1=0;} /* Selecting a take mode must not also move the underlying patch. */
+    }
+    if(cb_page==CB_ROLL && k2 && cb_roll_detail_active(0,0,0)){
+        cb_roll_edit(2,k2);k2=0;
     }
     if((cb_page==CB_SYNTH || cb_page==CB_ROLL) && !cb_bass_view(cb_page) && !cb_chord_view(cb_page) && !cb_organ_view(cb_page) && k2){
         if(cb_page==CB_ROLL && cb_live_state && cb_detail_step<16){
@@ -1475,11 +1557,11 @@ static void cb_draw_scan(uint16_t accent){
     cb_number(cb_scan,n);panel_control(1,"K2 Scan",n,cb_scan,accent);
 }
 static void cb_draw_roll(void){
+    unsigned selected=0,selectedPitch=0,selectedGate=0;
+    unsigned detail=cb_roll_detail_active(&selected,&selectedPitch,&selectedGate);
     unsigned poly=cb_live_state && cb_poly_ready;
-    unsigned selected=poly?cb_detail_step:cb_roll_selected,detail=selected<16 && (poly?cb_detail_pitch:cb_roll_notes[2*selected]);
-    unsigned selectedPitch=detail?(poly?cb_detail_pitch:cb_roll_notes[2*selected]):0;
-    unsigned selectedGate=detail?(poly?cb_detail_gate:cb_roll_notes[2*selected+1]):0;
-    unsigned first=detail?(selected/8)*8:0,columns=detail?8:16;
+    unsigned first=cb_roll_zoom==2?(cb_roll_page&1)*8:0;
+    unsigned columns=cb_roll_zoom==2?8:16;
     unsigned low=103,high=29;
     for(unsigned s=0;s<16;s++){
         unsigned pitch=cb_roll_notes[2*s];if(!pitch)continue;
@@ -1488,21 +1570,26 @@ static void cb_draw_roll(void){
     }
     if(poly){for(unsigned i=0;i<cb_segment_count;i++){unsigned p=cb_segments[i].pitch;if(p<low)low=p;if(p>high)high=p;}}
     if(cb_carry_gate){if(cb_carry_pitch<low)low=cb_carry_pitch;if(cb_carry_pitch>high)high=cb_carry_pitch;}
-    if(detail){low=cb_roll_base;high=low+3;
-        unsigned pitch=selectedPitch;if(pitch<low)low=pitch;
-        if(pitch>high)high=pitch;
-    }else if(high<low){low=cb_roll_base;high=low+3;}
+    if(cb_roll_zoom==2){low=cb_roll_base;high=low+3;}
+    else if(high<low){low=cb_roll_base;high=low+3;}
+    if(cb_roll_zoom==1){
+        while(high-low<15 && (low>29 || high<103)){if(low>29)low--;if(high-low<15 && high<103)high++;}
+    }
     while(high-low<3){if(low>29)low--;else high++;}
     uint16_t blue=P_SKY,white=P_TEXT;
-    unsigned labels=1u+selected+(cb_live_state<<8)+(cb_live_mode<<11)+(cb_live_bar<<12);
-    if(detail)labels=(labels*16777619u ^ selectedPitch)*16777619u ^ selectedGate;
+    unsigned labels=1u+selected+(cb_live_state<<8)+(cb_live_mode<<11)+(cb_live_bar<<12)+(cb_roll_zoom<<16);
+    if(detail)labels=(labels*16777619u ^ selectedPitch)*16777619u ^ selectedGate ^ (cb_detail_vel<<20);
     labels=labels*16777619u ^ (cb_organ_view(cb_page)?organ_speed[organ_slot]:cb_bass_view(cb_page)?bass_lane[bass_slot].patch.resonance:cb_scan);
-    labels=(labels*16777619u ^ cb_roll_pin)*16777619u ^ cb_detail_scan;
+    labels=(labels*16777619u ^ cb_roll_pin)*16777619u ^ cb_detail_scan ^ cb_roll_base ^ (cb_roll_page<<7);
     unsigned refresh=labels!=cb_roll_labels;cb_roll_labels=labels;
     char heading[32];panel_value(heading,"BAR ",cb_live_bar+1,cb_live_state==3?"  REC":cb_roll_pin?"  PIN":"");
     if(refresh){
         panel_header("GRID",cb_organ_view(cb_page)?"ORGAN":cb_bass_view(cb_page)?"BASS":"WTS",blue,heading);
-        panel_title(detail?(first?"Steps 9-16":"Steps 1-8"):"Phrase",cb_live_mode?"REPLACE":"OVERDUB");
+        static const char *const zoom_names[3]={"16-Step","Wide 2-Oct","CR 8x4"};
+        const char *title=zoom_names[cb_roll_zoom%3];
+        if(detail && (selectedPitch<cb_roll_base || selectedPitch>cb_roll_base+3 || selected/8!=(cb_roll_page&1)))
+            title=selected/8?"CR: Page 2":"CR: Page 1";
+        panel_title(title,cb_live_mode?"REPLACE":"OVERDUB");
     }
     panel_stage(96);
     unsigned width=224/columns,rowHeight=80/(high-low+1);
@@ -1514,6 +1601,15 @@ static void cb_draw_roll(void){
             cv_rect(0,4+(high-pitch)*80/(high-low+1),224,rowHeight,RGB(14,22,29));
     }
     for(unsigned c=0;c<columns;c++)cv_rect(c*width,4,1,80,c%4?P_GRID:P_RULE);
+    /* Show where the Circuit Rhythm's 8x4 pad window sits inside wider views. */
+    if(columns==16 && cb_roll_base+3>=low && cb_roll_base<=high){
+        unsigned cr_lo=cb_roll_base<low?low:cb_roll_base,cr_hi=cb_roll_base+3>high?high:cb_roll_base+3;
+        unsigned vy=4+(high-cr_hi)*80/(high-low+1);
+        unsigned vh=4+(high-cr_lo)*80/(high-low+1)+rowHeight-vy;
+        unsigned vx=(cb_roll_page&1)*8*width;
+        cv_rect(vx,vy,8*width,1,P_MINT);
+        cv_rect(vx,vy+vh-1,8*width,1,P_MINT);
+    }
     if(poly){
         for(unsigned i=0;i<cb_segment_count;i++){struct roll_segment n=cb_segments[i];
             if(n.pitch<low||n.pitch>high){
@@ -1557,17 +1653,18 @@ static void cb_draw_roll(void){
     char val[24];
     if(detail){
         static const char *const names[]={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
-        char note[24];panel_value(note,names[selectedPitch%12],selectedPitch/12-1," / gate");
-        panel_value(val,"",selectedGate," ticks");panel_control(0,note,val,-1,P_LILAC);
+        char note[24];panel_value(note,names[selectedPitch%12],selectedPitch/12-1," K1 Gate");
+        panel_value(val,"",selectedGate," ticks");panel_control(0,note,val,selectedGate>127?127:(int)selectedGate,P_LILAC);
+        cb_number(cb_detail_vel,val);panel_control(1,"K2 Vel",val,cb_detail_vel,P_LILAC);
     }else{
         const char *state=cb_live_state==1?"Armed":cb_live_state==2?"Wait input":cb_live_state==3?"Recording":cb_live_state==4?"Playback":"Overview";
         panel_control(0,"Phrase",state,-1,blue);
+        unsigned knob=cb_organ_view(cb_page)?organ_speed[organ_slot]:cb_bass_view(cb_page)?bass_lane[bass_slot].patch.resonance:cb_scan;
+        cb_number(knob,val);panel_control(1,cb_organ_view(cb_page)?"K2 Rotor":cb_bass_view(cb_page)?"K2 Res":"K2 Scan",val,knob,blue);
     }
-    unsigned knob=cb_organ_view(cb_page)?organ_speed[organ_slot]:cb_bass_view(cb_page)?bass_lane[bass_slot].patch.resonance:cb_scan;
-    if(detail && cb_detail_scan && !cb_bass_view(cb_page) && !cb_organ_view(cb_page))knob=cb_detail_scan-1;
-    cb_number(knob,val);panel_control(1,cb_organ_view(cb_page)?"K2 Rotor":cb_bass_view(cb_page)?"K2 Res":detail && cb_live_state?"K2 Hit Scan":"K2 Scan",val,knob,blue);
-    if(detail && cb_detail_scan && !cb_organ_view(cb_page))panel_keys(PK("SEL","Clear lock",P_LILAC),PK("REC","Arm",P_REC),PK("PLAY","Transport",0));
-    else panel_keys(PK("HOLD","Detail",0),PK("REC","Arm",P_REC),PK("PLAY","Transport",0));
+    if(detail && cb_detail_scan && !cb_organ_view(cb_page))panel_keys(PK("EDIT","Zoom",0),PK("SEL","Clear lock",P_LILAC),PK("REC","Arm",P_REC));
+    else if(detail)panel_keys(PK("EDIT","Zoom",0),PK("SEL","Go CR",P_SKY),PK("REC","Arm",P_REC));
+    else panel_keys(PK("EDIT","Zoom",0),PK("SEL","Note",0),PK("REC","Arm",P_REC));
 }
 struct panel_sample{char name[96];uint8_t peaks[200],pack;unsigned ms;};
 static struct panel_sample panel_samples[8];
@@ -2262,6 +2359,12 @@ int app_expect(const char *what,int *got){
     else if(!strcmp(what,"cb_band"))*got=cb_band[0]?(cb_band_until?2:1):0;
     else if(!strcmp(what,"cb_readout"))*got=cb_readout_until?(int)cb_readout_value:-1;
     else if(!strcmp(what,"cb_scan"))*got=cb_scan;
+    else if(!strcmp(what,"cb_roll_zoom"))*got=(int)cb_roll_zoom;
+    else if(!strcmp(what,"cb_roll_selected"))*got=(int)cb_roll_selected;
+    else if(!strcmp(what,"cb_detail_gate"))*got=(int)cb_detail_gate;
+    else if(!strcmp(what,"cb_detail_vel"))*got=(int)cb_detail_vel;
+    else if(!strcmp(what,"cb_roll_base"))*got=(int)cb_roll_base;
+    else if(!strcmp(what,"cb_roll_page"))*got=(int)cb_roll_page;
     else if(!strcmp(what,"track_two_picker"))*got=t2_pick_phase;
     else if(!strcmp(what,"track_two_picked"))*got=t2_pick_choice;
     else if(!strcmp(what,"track_two_cutoff"))*got=bass_lane[BASS_TRACK_TWO_SLOT].patch.cutoff;

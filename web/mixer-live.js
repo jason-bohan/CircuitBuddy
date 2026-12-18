@@ -21,10 +21,50 @@ function rhythmSends(snapshot){
   })};
 }
 
+function normalizeLineIn(raw,connected){
+  if(!connected || !raw || raw.available!==true){
+    return {
+      available:false,
+      source:"External line-in",
+      level:null,
+      monitor:null,
+      dryWet:null,
+      meter:null,
+      controls:{level:false,monitor:false,dryWet:false},
+      note:connected?"No line-in source connected":"Bridge disconnected",
+      meterNote:"Meter unavailable",
+    };
+  }
+  const pct=v=>Number.isInteger(v) && v>=0 && v<=100?v:null;
+  const level=pct(raw.level);
+  const dryWet=pct(raw.dryWet);
+  const monitor=typeof raw.monitor==="boolean"?raw.monitor:null;
+  const meter=Array.isArray(raw.meter) && raw.meter.length>=2 &&
+    raw.meter.slice(0,2).every(v=>Number.isInteger(v) && v>=0 && v<=11)
+    ?raw.meter.slice(0,2):null;
+  const ctrl=raw.controls||{};
+  return {
+    available:true,
+    source:typeof raw.source==="string" && raw.source?raw.source:"External line-in",
+    level,
+    monitor,
+    dryWet,
+    meter,
+    controls:{
+      level:Boolean(ctrl.level && level!==null),
+      monitor:Boolean(ctrl.monitor && monitor!==null),
+      dryWet:Boolean(ctrl.dryWet && dryWet!==null),
+    },
+    note:monitor===true?"Direct monitor ON":monitor===false?"Direct monitor OFF":"Routing unread",
+    meterNote:meter?"Live L/R input":"Meter unavailable",
+  };
+}
+
 export function liveMixer(feed){
   const channels=feed.slots.map((slot,i)=>{
     const fader=faderOf(slot),hasFader=fader==="fm1" || fader==="native";
     const level=hasFader && Number.isInteger(slot.level)?slot.level:null;
+    const canEdit=Boolean(feed.connected && feed.mixerOpen && hasFader && level!==null);
     let note;
     if(fader==="empty")note="Empty slot";
     else if(fader==="rhythm")note="Rhythm mixer";
@@ -37,9 +77,8 @@ export function liveMixer(feed){
       kind:slot.type===1 || slot.type===8?"drum":slot.type?"synth":"empty",
       focused:slot.focused,selected:feed.selected===i,
       fader,level,
-      // Changes go through the instruments (K1, Rhythm knob i+1); this page only reads.
-      controls:{level:false,mute:false,solo:false,send:false},
-      hint:hasFader?"K1 or Rhythm knob "+(i+1)+" with Buddy Mixer open":fader==="rhythm"?"Use the Rhythm's own mixer":"",
+      controls:{level:canEdit,mute:false,solo:false,send:false},
+      hint:hasFader?(canEdit?"Drag fader, K1 or Rhythm knob "+(i+1):"K1 or Rhythm knob "+(i+1)+" with Buddy Mixer open"):fader==="rhythm"?"Use the Rhythm's own mixer":"",
       meter:null,   // The FM-1 has no per-slot meter.
       note,
     };
@@ -48,6 +87,7 @@ export function liveMixer(feed){
   return {
     live:true,connected:feed.connected,mixerOpen:feed.mixerOpen,channels,
     rhythmSends:rhythmSends(feed.rhythmSends),
+    lineIn:normalizeLineIn(feed.lineIn,feed.connected),
     master:{name:"FM-1 out",source:"Synth return to Rhythm",fader:"fm1",
       level:Number.isInteger(feed.output)?feed.output:null,
       controls:{level:false,mute:false},hint:"K2 with Buddy Mixer open",

@@ -276,6 +276,24 @@ const tick=()=>new Promise(r=>setTimeout(r,5));
     emit(fi,[...cb,107,7,1,1,2,69,88,2,8,247]);
     await tick();
     assert.deepEqual(liveMixer(latest).master.meter,[2,8]);
+
+    // Web mixer edits a supported slot trim through the real bridge, with matching readback.
+    const trimStart=toFM.length;
+    view.postMessage({kind:"buddy-mixer-trim",slot:1,level:50});
+    await tick();
+    assert.deepEqual(toFM.slice(trimStart).filter(m=>m[5]===3),[[...cb,107,3,1,45,247]],
+      "web trim edit 69->50 sends relative delta -19 (64-19=45)");
+    emit(fi,[...cb,107,9,100,50,100,100,100,100,100,100,77,247]);
+    await tick();
+    assert.equal(liveMixer(latest).channels[1].level,50,"FM-1 readback matches web edit");
+
+    // Subsequent Rhythm knob turn starts from 50% with no gain jump.
+    const knobStart=toFM.length;
+    emit(ri,[175,81,68]);
+    assert.deepEqual(toFM.slice(knobStart).filter(m=>m[5]===3),[[...cb,107,3,1,68,247]]);
+    emit(fi,[...cb,107,9,100,54,100,100,100,100,100,100,77,247]);
+    await tick();
+    assert.equal(liveMixer(latest).channels[1].level,54);
   }finally{disconnect?.();}
   await tick();
   assert.equal(latest.connected,false,"disconnect tells the view");
@@ -284,4 +302,98 @@ const tick=()=>new Promise(r=>setTimeout(r,5));
   assert.equal(polls(),after,"polling stops with the bridge");
   view.close();
 }
-console.log("Mixer live: bridge state reaches the view, unavailable controls disabled, blank meters blank, demo unchanged.");
+
+// 6. Bidirectional supported trim edit with no gain jumps, plus distinct line-in & unavailable-meter handling.
+{
+  const trimsSent=[];
+  const chA=new BroadcastChannel(MIXER_CHANNEL);
+  const chB=new BroadcastChannel(MIXER_CHANNEL);
+  const feed=mixerFeed({channel:chA,trim:(slot,delta)=>trimsSent.push([slot,delta])});
+  try{
+    feed.rack([1,2,1, 2,1,2, 0,0,0, 4,1,1, 0,0,0, 0,0,0, 0,0,0, 8,1,1]);
+    feed.message([...cb,107,9,100,73,100,82,100,100,100,100,90,247]);
+    // Mixer closed: supported fader is read-only; web trim edits are ignored.
+    let view=liveMixer(feed.snapshot());
+    assert.equal(view.channels[3].controls.level,false);
+    chB.postMessage({kind:"buddy-mixer-trim",slot:3,level:50});
+    await tick();
+    assert.deepEqual(trimsSent,[],"closed mixer ignores web trim edits");
+
+    // Mixer open: Bass (slot 3) is editable; kit (slot 0, unrouted) & empty (slot 2) & master stay read-only.
+    feed.message([...cb,107,4,1,247]);
+    view=liveMixer(feed.snapshot());
+    assert.equal(view.channels[3].controls.level,true);
+    assert.equal(view.channels[0].controls.level,false);
+    assert.equal(view.channels[2].controls.level,false);
+    assert.equal(view.master.controls.level,false);
+
+    // Consecutive web edits compute incremental deltas with no double-counting / gain jumps.
+    chB.postMessage({kind:"buddy-mixer-trim",slot:3,level:70});
+    chB.postMessage({kind:"buddy-mixer-trim",slot:3,level:65});
+    chB.postMessage({kind:"buddy-mixer-trim",slot:3,level:60});
+    await tick();
+    assert.deepEqual(trimsSent,[[3,-12],[3,-5],[3,-5]]);
+    assert.equal(liveMixer(feed.snapshot()).channels[3].level,60);
+
+    // Hardware 107/9 readback updates the baseline so next web edit has no gain jump.
+    trimsSent.length=0;
+    feed.message([...cb,107,9,100,73,100,42,100,100,100,100,90,247]);
+    assert.equal(liveMixer(feed.snapshot()).channels[3].level,42);
+    chB.postMessage({kind:"buddy-mixer-trim",slot:3,level:50});
+    await tick();
+    assert.deepEqual(trimsSent,[[3,8]]);
+
+    // Large jump (50 -> 0 -> 100) chunks cleanly into [-64, 63] steps.
+    trimsSent.length=0;
+    chB.postMessage({kind:"buddy-mixer-trim",slot:3,level:0});
+    chB.postMessage({kind:"buddy-mixer-trim",slot:3,level:100});
+    await tick();
+    assert.deepEqual(trimsSent,[[3,-50],[3,63],[3,37]]);
+
+    // Unknown level (after project reset) disables editing to prevent gain jumps.
+    trimsSent.length=0;
+    feed.sent([...cb,80,0,1,0,247]);
+    assert.equal(liveMixer(feed.snapshot()).channels[3].controls.level,false);
+    chB.postMessage({kind:"buddy-mixer-trim",slot:3,level:40});
+    await tick();
+    assert.deepEqual(trimsSent,[],"unknown level cannot be edited");
+
+    // Distinct external line-in source: unavailable by default, blank meter, independent monitor & dry/wet.
+    view=liveMixer(feed.snapshot());
+    assert.equal(view.lineIn.available,false);
+    assert.equal(view.lineIn.meter,null);
+    assert.deepEqual(view.lineIn.controls,{level:false,monitor:false,dryWet:false});
+    assert.equal(liveMixer({...feed.snapshot(),lineIn:undefined}).lineIn.available,false);
+
+    feed.lineIn({available:true,source:"AudioBox USB",level:75,monitor:false,dryWet:25,meter:null,
+      controls:{level:true,monitor:true,dryWet:true}});
+    view=liveMixer(feed.snapshot());
+    assert.equal(view.lineIn.available,true);
+    assert.equal(view.lineIn.source,"AudioBox USB");
+    assert.equal(view.lineIn.meter,null,"unavailable line-in meter stays blank");
+    assert.equal(view.lineIn.meterNote,"Meter unavailable");
+
+    // Toggle monitor without changing dry/wet or level; change dry/wet without changing monitor or level.
+    chB.postMessage({kind:"buddy-mixer-line-in",monitor:true});
+    await tick();
+    view=liveMixer(feed.snapshot());
+    assert.equal(view.lineIn.monitor,true);
+    assert.equal(view.lineIn.dryWet,25,"monitor toggle leaves dry/wet unchanged");
+    assert.equal(view.lineIn.level,75);
+
+    chB.postMessage({kind:"buddy-mixer-line-in",dryWet:80});
+    await tick();
+    view=liveMixer(feed.snapshot());
+    assert.equal(view.lineIn.dryWet,80);
+    assert.equal(view.lineIn.monitor,true,"dry/wet edit leaves monitor unchanged");
+    assert.equal(view.lineIn.level,75);
+    assert.equal(view.channels[0].name,"Drum kit","line-in stays separate from Buddy slots");
+
+    feed.close();
+    view=liveMixer(feed.snapshot());
+    assert.equal(view.lineIn.available,false);
+    assert.equal(view.lineIn.meter,null);
+    assert.deepEqual(view.lineIn.controls,{level:false,monitor:false,dryWet:false});
+  }finally{feed.close();chB.close();}
+}
+console.log("Mixer live: bridge state reaches the view, editable trim with matching readback, distinct line-in & blank meters, demo unchanged.");

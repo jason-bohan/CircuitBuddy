@@ -145,6 +145,8 @@ class Handler(BaseHTTPRequestHandler):
             self.live_request(self.path.removeprefix("/api/fm1/"), write=True)
         elif self.path.startswith("/api/rehearsal/"):
             self.rehearsal_request(self.path.removeprefix("/api/rehearsal/"), write=True)
+        elif self.path == "/api/packs/open":
+            self.packs_request(write=True)
         elif self.path != "/api/run":
             self.json(404, {"error": "Unknown route."})
         elif not self.server.runs.start():
@@ -164,6 +166,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path == "/api/run":
             self.json(200, self.server.runs.snapshot())
+            return
+        if self.path.startswith("/api/packs/"):
+            self.packs_request()
             return
         static = {"/": ("index.html", "text/html"), "/dashboard.js": ("dashboard.js", "text/javascript"),
                   "/dashboard.css": ("dashboard.css", "text/css")}
@@ -186,6 +191,23 @@ class Handler(BaseHTTPRequestHandler):
                 return
         self.json(404, {"error": "No current-run artifact at this address."})
 
+
+    def packs_request(self, write=False):
+        packs = getattr(self.server, "packs", None)
+        if packs is None:
+            self.json(503, {"error": "Paired emulator controls are unavailable."})
+        elif write:
+            self.json(202, packs.start())
+        elif self.path == "/api/packs/status":
+            self.json(200, packs.snapshot())
+        elif re.fullmatch(r"/api/packs/lcd/[0-9a-f]{16}\.png", self.path):
+            frame = packs.frame(self.path.split("/")[-1][:-4])
+            if frame:
+                self.send(200, "image/png", frame)
+            else:
+                self.json(404, {"error": "No FM-1 Packs capture for that run."})
+        else:
+            self.json(404, {"error": "Unknown paired emulator action."})
 
     def live_request(self, path, write):
         live = getattr(self.server, "live", None)
@@ -255,8 +277,11 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     from live_fm1 import ACTIONS, LiveFM1
     from rehearsal import RehearsalSession
+    from paired_packs import open_packs
+    from packs_run import PacksRun
 
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--packs-image", type=Path, help="Disposable FAT image for the emulated Rhythm")
     for key in ("fm1-live", "fwsc", "rhythm", "runs"):
         parser.add_argument("--" + key, required=True, type=lambda p: Path(p).resolve())
     parser.add_argument("--renode", type=lambda p: Path(p).resolve(),
@@ -265,6 +290,8 @@ def main():
                         help="import a verified Rhythm version capture for the readiness check")
     parser.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
+    if args.packs_image and not args.packs_image.is_file():
+        parser.error("--packs-image must name a regular image file")
     if args.renode is None and args.rhythm_capture is None:
         parser.error("--renode is required without --rhythm-capture")
     args.runs.mkdir(parents=True, exist_ok=True)
@@ -275,6 +302,7 @@ def main():
         server.runs = Runs(args)
         server.live = LiveFM1(args.fm1_live, args.fwsc)
         server.rehearsal = RehearsalSession()
+        server.packs = PacksRun(lambda: open_packs(sd_image=args.packs_image))
         server.controls = frozenset(ACTIONS) | {"packs"}
         print(f"Open http://127.0.0.1:{server.server_port}/", flush=True)
         try:

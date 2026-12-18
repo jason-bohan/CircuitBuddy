@@ -38,6 +38,44 @@ The installer asks the running firmware to start the update loader. It writes on
   `cbuddy.mod` or `02cbgrid.mod`. Removing that Buddy Grid file disables the grid;
   don't remove or replace `02rain.mod` (Rain on module pad 2).
 
+## Pack vs. Project vs. Buddy Archive
+
+Every sound and song state lives in one of four places. Knowing which layer an action touches prevents accidental overwrites and lost takes.
+
+| Layer | Where it lives | What it holds | Writes native project settings (`.ncs`)? |
+| --- | --- | --- | --- |
+| **Rhythm Pack** | MicroSD card (`06_PACK`, or a spare test pack) | Up to 64 native projects, the pack's WAV sample pool, and any pack-level Arrhythmia engine choice (e.g. `303.dse` or Rings). | No. Browsing packs or slots does not load or overwrite a pack until confirmed. |
+| **Native Rhythm Project** | `.ncs` inside a pack on the microSD card (e.g. Buddy Backbeat in `06_PACK` project 3; Buddy Grid in project 6) | The 8 native sample-track slot assignments, start/length trims, native track FX/macros, and native 8-track patterns (including Track 7's 1-bar WTS reference pitch and Track 8's native pattern). | **Yes**, when saved from the ordinary Rhythm panel (**Save** twice). |
+| **Buddy Archive (`cbSQ`)** | A 1-frame silent WAV in a free Rhythm pack sample slot, with a `cbSQ` RIFF JSON chunk | Full multi-bar Buddy phrases, FM-1 engine slots, kit mappings, and rack/take metadata. | **No.** Uses one free sample slot in the active pack; native `.ncs` project settings are untouched. |
+| **Browser draft** | Computer `localStorage` (`CircuitBuddy.Slots.<pack>.<project>`, `.Jacquard.*`, `.drumLayout`) | Working multi-bar draft and simulator kit edits while the PC bridge is connected. | **No.** Computer-local only until exported to a Buddy archive and/or saved on the Rhythm. |
+
+### Supported save routes
+
+1. **Native Rhythm project save (Rhythm hardware):** Leave Buddy Grid (press **Save** after pending edits finish, or hold **Shift + Sample Rec**—note that leaving Buddy Grid alone is *not* Save and does not stop transport). On the ordinary Rhythm panel, press **Save** once to arm and **Save** again to confirm the current slot. Wait for saving to finish before powering off.
+2. **Sample / Take WAV save to a pack slot:**
+   - **FM-1 Resample:** Press **SAVE** on the Resample screen to write a 48 kHz mono WAV take to a Rhythm pack slot via the bridge (verified by re-read).
+   - **Bridge print / crop-save:** **Print phrase to Rhythm track** or crop-save writes a verified 48 kHz mono WAV to a pack slot and updates that track's CCs (slot, start, length) in memory. You must still **save the native Rhythm project** on the Rhythm to persist the track assignment in `.ncs`.
+   - **Rhythm Sample Rec (laptop-free):** Select an empty slot in **Sample Rec** (pad **31** off captures the input; pad **31** **RSP** on captures the processed mix) and record directly to the pack, then assign the sample and save the native Rhythm project.
+3. **Buddy Archive (`cbSQ` WAV):** In the bridge, stop playback and use **Save full phrase to empty SD sample slot** to write a verified `cbSQ` WAV archive into a free pack slot. Save the native Rhythm project separately so native drum tracks and assignments stay in step. To restore later, follow the same pack and project, stop playback, and use **Load latest SD phrase**.
+4. **Browser / Simulator project save:** **Save simulator project** keeps kit and phrase drafts in browser `localStorage` on the laptop; export to a Buddy archive and save the native Rhythm project before disconnecting for standalone use.
+
+*(Note: SD trim writes, bridge-only kit overrides, and `cbSQ` archive saves currently require the PC bridge; direct FM-1 host writes are tracked in [LAPTOP_FREE.md](LAPTOP_FREE.md).)*
+
+## Keeping Rhythm native Track 8 distinct from Buddy tracks
+
+- **Rhythm physical Track 8** is the Rhythm's eighth native hardware sample/synth lane. When an Arrhythmia pack-hosted engine (such as `303.dse` or Rings) is selected for a pack, it is tied to that **pack** and runs directly on **Rhythm physical Track 8** (monophonic, recording into the Rhythm's own Track 8 pattern when you arm native **Rec**).
+- **Buddy Tracks (logical Track 1, Track 2, … Track 8)** are CircuitBuddy's logical instrument and phrase slots (for example, Buddy Track 1 for the 16-sound Drum kit lane and Buddy Track 2 for WTS/Bass).
+- **Do not conflate them:** Rhythm physical Track 8 is **not** Buddy's logical Track 8. Editing, muting, or reassigning Buddy's logical tracks does not replace a pack-hosted engine on physical Track 8, and a pack-hosted Rhythm engine cannot be selected as a second live Buddy synth slot on the FM-1. On a spare pack, a Buddy drum lane can play overlapping drums while a pack-hosted engine (such as Rings or `303.dse`) continues playing on native Track 8.
+
+## Spare-pack A/B testing
+
+Use a **spare microSD card** (or a dedicated spare test pack on a backed-up card) whenever testing new firmware, Arrhythmia modules, kit mappings, or engine/FX changes—never test unverified writes on your primary show card.
+
+1. **Back up first:** Copy the full primary microSD card to a dated folder (`Backups\Rhythm-YYYY-MM-DD\`) and verify it with `tools/backup_check.py`.
+2. **Stage the spare pack ("B"):** On the spare card or spare pack, keep your reference pack/project ("A", such as `06_PACK` project 3 or 6) untouched, and configure the spare pack for the test (for example, a single-project test card for direct FM-1 host waveform reads, or a spare pack with `303.dse` / Rings on physical Track 8 alongside a Buddy drum lane).
+3. **Compare and confirm:** Browse without loading first; apply changes only after confirmation. Test cold power-off and reopen on the matching project/archive to confirm that original and neighboring tracks stay intact.
+4. **Verify the backup copy:** Run `python tools/backup_check.py` on a laptop copy of the spare card. Remember that native Rhythm sample slots remain **UNVERIFIED** by hash in `backup_check.py` and must be checked by ear on the Rhythm.
+
 ## Check a song backup before taking it live
 
 Run this on the dated **copy** on the laptop, never on the card in the Rhythm. It only reads; it does not repair, move or delete anything.

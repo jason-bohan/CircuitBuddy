@@ -151,8 +151,10 @@ def valid_pad_patch(patch):
 
 
 def valid_track_two(track):
-    return (isinstance(track, dict) and track.keys() == {"engine", "cutoff"}
-            and track["engine"] in ("WTS", "Bass") and integer(track["cutoff"], 0, 127))
+    return (isinstance(track, dict)
+            and track.keys() in ({"engine", "cutoff"}, {"engine", "cutoff", "resonance"})
+            and track["engine"] in ("WTS", "Bass") and integer(track["cutoff"], 0, 127)
+            and ("resonance" not in track or integer(track["resonance"], 0, 127)))
 
 
 def valid_snapshot(p):

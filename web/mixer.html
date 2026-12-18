@@ -18,6 +18,18 @@
     <div id="lanes" tabindex="0" role="region" aria-label="Mixer channels, scroll for more"></div>
     <aside id="master" aria-label="Master output"></aside>
   </div>
+  <section id="line-in" class="line-in" aria-label="External line-in" hidden>
+    <header>
+      <div><p class="kicker">External source</p><h2>Line-In</h2><small id="line-in-source"></small></div>
+      <div class="cells" id="line-in-meter" data-blank="true" aria-label="Meter unavailable"><i data-ch="0"></i><i data-ch="1"></i></div>
+    </header>
+    <div class="line-in-controls">
+      <label class="line-ctrl"><span>Input trim <output id="line-in-level-out">—</output></span><input id="line-in-level" type="range" min="0" max="100" disabled></label>
+      <button id="line-in-monitor" type="button" aria-pressed="false" disabled>Monitor</button>
+      <label class="line-ctrl"><span>Dry / Wet <output id="line-in-drywet-out">—</output></span><input id="line-in-drywet" type="range" min="0" max="100" disabled></label>
+    </div>
+    <p id="line-in-status" class="readout"></p>
+  </section>
   <details id="rhythm-sends" hidden>
     <summary>Rhythm delay &amp; reverb sends <small>Read-only</small></summary>
     <p id="rhythm-send-status"></p>

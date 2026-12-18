@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CircuitBuddy · Pattern lab</title><link rel="icon" href="data:,">
+<title>CB Web App · CircuitBuddy</title><link rel="icon" href="data:,">
 <link rel="stylesheet" href="buddy-play.css">
 <style>
 :root{color-scheme:dark;font-family:"Segoe UI",system-ui,sans-serif;background:#181a1d;color:#f2efe5}
@@ -19,6 +19,8 @@
 <style>
 body{background:radial-gradient(ellipse at top left,#27292c,transparent 65%);max-width:1300px}.panel{box-shadow:0 12px 24px #10111455}.patch{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:8px 0}.patch button{background:#141719;font:13px monospace}.lead{display:inline-block;width:46px;height:10px;border:3px solid var(--wire);border-top:0;border-radius:0 0 50% 50%;margin:0 7px 2px}.patch button[aria-pressed=false] .lead{border-style:dashed;opacity:.3}.device{width:100%;border:0;aspect-ratio:1000/660;min-height:160px}.pop{float:right;padding:5px 10px;font-size:12px}.screen{aspect-ratio:auto;gap:10px}.panel h2{line-height:1.6}.dial{position:relative}.dial input{cursor:ns-resize}.gearline{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.gearline button.active{background:#c7e1d4;color:#142018}.cablebadge{font:12px monospace;color:#adc0be}
 #hardware-midi {scroll-margin:20px}
+.app-nav {display:flex;flex-wrap:wrap;align-items:center;gap:.5rem 1.25rem;margin:0 0 1rem;font-size:.9rem}
+.app-nav a {color:#a9d8e5;text-underline-offset:.2em}
 #connectHardware {background:#82d0ff;color:#0b1016;font-weight:700}
 nav.gearline button {border-bottom:3px solid var(--section-accent)}
 nav.gearline button[aria-pressed=true],#menuRows button.active{background:var(--section-accent);color:#0b1016}
@@ -28,7 +30,18 @@ nav.gearline button[aria-pressed=true],#menuRows button.active{background:var(--
 <link rel="stylesheet" href="lab-cue-pads.css">
 <link rel="stylesheet" href="organ-roll.css">
 <link rel="stylesheet" href="organ-panel.css">
-<header><h1>CircuitBuddy</h1><span>Pattern lab · Browser preview</span> <nav class="roll-picker" aria-label="Piano rolls"><button id="viewOrganRoll" aria-pressed="false">Organ roll</button><button id="viewRingsRoll" aria-pressed="false">Rings roll</button></nav></header>
+<nav class="app-nav" aria-label="CircuitBuddy apps">
+  <strong aria-current="page">Play</strong>
+  <a href="http://127.0.0.1:8765/">Test Firmware</a>
+  <a id="designPlayground" href="http://127.0.0.1:8741/design/playground/">Explore Designs</a>
+</nav>
+<script>
+  // The song simulator serves web/ as its root. A repository preview also serves design/.
+  if (/\/web\/(?:index\.html)?$/.test(location.pathname)) {
+    document.getElementById("designPlayground").href = "../design/playground/";
+  }
+</script>
+<header><h1>CircuitBuddy</h1><span>CB Web App · Pattern lab</span> <nav class="roll-picker" aria-label="Piano rolls"><button id="viewOrganRoll" aria-pressed="false">Organ roll</button><button id="viewRingsRoll" aria-pressed="false">Rings roll</button></nav></header>
 <section id="ringsRoll" hidden aria-label="Rings piano roll">
   <header><h2>Rings piano roll</h2><div><button id="ringsRollPlay">Play</button> <button id="ringsRec" aria-pressed="false">Record Rings</button> <button id="ringsUndo" disabled>Undo last take</button></div></header>
   <div class="roll-scroll"><svg role="group" aria-label="Rings notes and gates"></svg></div>
@@ -196,7 +209,7 @@ nav.gearline button[aria-pressed=true],#menuRows button.active{background:var(--
   </div><output aria-live="polite"></output>
 </section>
 <iframe id="fm" class="device" title="Playable FM-1 panel"></iframe>
-<nav class="gearline" aria-label="FM-1 pages"><button id="engines">Engines</button><button id="inserts">FM-1 inserts</button><button id="effects">Rhythm Grid FX</button><button id="stepPage">Step</button><button id="arpPage">ARP</button><button id="trackFxPage">Track FX</button><button id="openScreen">Pop out screen</button></nav>
+<nav class="gearline" aria-label="FM-1 pages"><button id="engines">Engines</button><button id="inserts">FM-1 inserts</button><button id="fxRackPage">FX Rack</button><button id="effects">Rhythm Grid FX</button><button id="stepPage">Step</button><button id="arpPage">ARP</button><button id="trackFxPage">Track FX</button><button id="openScreen">Pop out screen</button></nav>
 <p><a style="color:#84e7c2" href="rhythm-samples.html" target="_blank" rel="noopener">View saved Rhythm samples ↗</a></p>
 <section id="hardware-midi" aria-label="Hardware MIDI input">
   <button id="openOrganRoll" hidden>Organ piano roll</button>
@@ -223,7 +236,7 @@ nav.gearline button[aria-pressed=true],#menuRows button.active{background:var(--
 <label for="unisonMix">Unison mix</label> <input id="unisonMix" type="range" min="0" max="100" value="45">
 <output id="unisonMixValue" for="unisonMix">45%</output>
 <p id="unisonUnavailable" hidden>Select WTS to use Unison.</p>
-</div><label id="scanControl" hidden>Scan <input id="scan" type="range" min="0" max="127"></label></section>
+</div><div id="fxRackControls" hidden><p id="fxRackRoute" class="hint"></p><div class="gearline"><label>Effect <select id="fxRackSelect"><option value="dry">Dry</option><option value="chorus">Juno chorus</option><option value="tape">Tape FX</option></select></label> <button id="fxRackBypass" type="button" aria-pressed="false">Bypass</button> <button id="fxRackDry" type="button">Return to dry</button> <label>Dry/Wet <input id="fxRackMix" type="range" min="0" max="100"></label></div><div id="fxRackChorusParams" class="gearline" hidden><label>Mode <select id="fxRackChorusMode"><option value="0">I</option><option value="1">II</option><option value="2">I+II</option></select></label> <label>Tone <input id="fxRackChorusTone" type="range" min="0" max="127"></label></div><div id="fxRackTapeParams" class="gearline" hidden><label>Drive <input id="fxRackTapeDrive" type="range" min="0" max="100"></label> <label>Wow <input id="fxRackTapeWow" type="range" min="0" max="100"></label> <label>Flutter <input id="fxRackTapeFlutter" type="range" min="0" max="100"></label></div></div><label id="scanControl" hidden>Scan <input id="scan" type="range" min="0" max="127"></label></section>
 <div class="screen" id="stepInspector"><small id="track"></small><label id="drumChoice" hidden>Track sample <select id="drumSound"></select></label><strong id="step"></strong>
 <div><label>Velocity <output id="vel"></output><input id="velocity" type="range" min="1" max="127"></label>
 <label>Repeats <output id="rep"></output><input id="repeats" type="range" min="1" max="4"></label>

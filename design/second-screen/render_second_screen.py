@@ -120,54 +120,126 @@ def tom(f):
 
 # ---------------------------------------------------------------- 1 sample editor
 
-def editor():
+def time_grid_step(span_ms):
+    mag = 1
+    while True:
+        for m in ((1, 2, 2.5, 5) if mag >= 10 else (1, 2, 5)):
+            step = m * mag
+            if span_ms / step <= 10:
+                return step
+        mag *= 10
+
+
+def editor(name="1-sample-editor", view=(0.0, 1.0), active="loop", ti=0.0, to=0.86, li=0.15, lo=0.55, duration_ms=474):
     sc = Screen()
-    sc.header("SAMPLE", "LOOP", MINT, [("PAD 3", WHITE), ("474 ms", GRAY), ("10_LO-FI TOM MID.WAV", WHITE)])
+    is_loop = active == "loop"
+    sc.header("SAMPLE", "LOOP" if is_loop else "TRIM", MINT, [("PAD 3", WHITE), (f"{duration_ms} ms", GRAY), ("10_LO-FI TOM MID.WAV", WHITE)])
     x0, y0, w, h = 56, 72, W - 112, 196
     sc.rect(x0, y0, w, h, PANEL, 8)
-    ti, to, li, lo = 0.0, 0.86, 0.15, 0.55
-    X = lambda f: x0 + f * w
-    sc.rect(X(li), y0 + 10, X(lo) - X(li), h - 20, (32, 27, 52))
-    for g in range(1, 10):  # 50 ms grid
-        gx = x0 + g * w / 9.48
-        sc.rect(gx, y0 + 10, 1, h - 20, GRID)
-        sc.text(gx + 4, y0 + h - 20, f"{g * 50}", face("SemiBold", 10), DIM)
+    v0, v1 = view
+    X = lambda f: x0 + max(0.0, min(1.0, (f - v0) / (v1 - v0))) * w
+    if is_loop and X(lo) > X(li):
+        sc.rect(X(li), y0 + 10, X(lo) - X(li), h - 20, (32, 27, 52))
+    t_from, t_to = v0 * duration_ms, v1 * duration_ms
+    span_ms = t_to - t_from
+    step = time_grid_step(span_ms)
+    t = math.ceil(t_from / step) * step
+    f10 = face("SemiBold", 10)
+    while t < t_to:
+        if t > t_from:
+            gx = x0 + (t - t_from) / span_ms * w
+            if x0 + 4 < gx < x0 + w - 4:
+                sc.rect(gx, y0 + 10, 1, h - 20, GRID)
+                label = str(int(t)) if t == int(t) else str(t)
+                if gx + sc.tw(f10, label) + 8 < x0 + w:
+                    sc.text(gx + 4, y0 + h - 20, label, f10, DIM)
+        t += step
     mid = y0 + h / 2
     top, bot = [], []
     for i in range(0, 900):
-        f = i / 899
+        f = v0 + (v1 - v0) * i / 899
         a = tom(f) * (h / 2 - 16)
         top.append((X(f), mid - a)); bot.append((X(f), mid + a))
     # filled wave, dim outside trim
-    for seg, col in (((0, to), WAVE), ((to, 1), DIM)):
-        pts = [p for p in top if seg[0] <= (p[0] - x0) / w <= seg[1]]
-        pts += [p for p in reversed(bot) if seg[0] <= (p[0] - x0) / w <= seg[1]]
+    for seg, col in (((ti, to), WAVE), ((0, ti), DIM), ((to, 1), DIM)):
+        pts = [p for p in top if seg[0] <= v0 + (v1 - v0) * (p[0] - x0) / w <= seg[1]]
+        pts += [p for p in reversed(bot) if seg[0] <= v0 + (v1 - v0) * (p[0] - x0) / w <= seg[1]]
         if len(pts) > 2:
             sc.poly(pts, col)
     sc.rect(x0, mid, w, 1, mix(PANEL, DIM, 0.6))
-    # trim brackets (dim: Loop page active)
-    tc = mix(PANEL, TRIM, 0.5)
+    # trim brackets (dim when Loop page active); omit offscreen endpoints
+    tc = mix(PANEL, TRIM, 0.5) if is_loop else TRIM
     for f, sgn in ((ti, 1), (to, -1)):
+        if not (v0 <= f <= v1):
+            continue
         x = X(f)
         sc.rect(x - (1 if sgn < 0 else 0), y0 + 6, 2, h - 40, tc)
         sc.rect(x if sgn > 0 else x - 12, y0 + 6, 13, 4, tc)
-    # loop flags, lit, with their own time labels
-    for f, sgn, label in ((li, 1, "71 ms"), (lo, -1, "260 ms")):
+    # loop flags (dim when Trim page active); omit offscreen endpoints
+    lc = LOOP if is_loop else mix(PANEL, LOOP, 0.5)
+    for f, sgn in ((li, 1), (lo, -1)):
+        if not (v0 <= f <= v1):
+            continue
         x = X(f)
-        sc.rect(x - (2 if sgn < 0 else 0), y0 + 70, 3, h - 82, LOOP)
-        sc.poly([(x, y0 + h - 30), (x + 12 * sgn, y0 + h - 18), (x, y0 + h - 18)], LOOP)
-        f13 = face("SemiBold", 13)
-        lx = x + 8 if sgn > 0 else x - 8 - sc.tw(f13, label)
-        sc.rect(lx - 5, y0 + 74, sc.tw(f13, label) + 10, 20, (40, 32, 62), 4)
-        sc.text(lx, y0 + 77, label, f13, WHITE)
-    sc.rect(X(li), y0 + h - 18, X(lo) - X(li), 2, LOOP)
-    sc.rect(X(0.31), y0 + 8, 2, h - 16, WHITE)  # playhead while a key is held
-    # overview of the whole file with the view window (here: whole file)
+        sc.rect(x - (2 if sgn < 0 else 0), y0 + 70, 3, h - 82, lc)
+        sc.poly([(x, y0 + h - 30), (x + 12 * sgn, y0 + h - 18), (x, y0 + h - 18)], lc)
+    if X(lo) > X(li):
+        sc.rect(X(li), y0 + h - 18, X(lo) - X(li), 2, lc)
+    # active pair ms pills with collision avoidance and offscreen indicators
+    f13 = face("SemiBold", 13)
+    pair = (li, lo) if is_loop else (ti, to)
+    ac = LOOP if is_loop else TRIM
+    pill_bg = (40, 32, 62) if is_loop else mix(PANEL, TRIM, 0.18)
+    base_y = y0 + 74 if is_loop else y0 + 34
+    items = []
+    for i, f in enumerate(pair):
+        sgn = 1 if i == 0 else -1
+        off_left, off_right = f < v0, f > v1
+        offscreen = off_left or off_right
+        label = f"{round(f * duration_ms)} ms"
+        pill_w = sc.tw(f13, label) + 10 + (10 if offscreen else 0)
+        x = X(f)
+        if off_left:
+            px = x0 + 6
+        elif off_right:
+            px = x0 + w - 6 - pill_w
+        else:
+            px = x + 3 if sgn > 0 else x - 3 - pill_w
+            if px < x0 + 4:
+                px = x + 3
+            elif px + pill_w > x0 + w - 4:
+                px = x - 3 - pill_w
+            px = max(x0 + 4, min(x0 + w - 4 - pill_w, px))
+        items.append({"x": x, "px": px, "py": base_y, "w": pill_w, "label": label,
+                      "off_left": off_left, "off_right": off_right, "offscreen": offscreen})
+    a, b = items
+    overlaps = lambda p, q: p["px"] + p["w"] + 4 > q["px"] and q["px"] + q["w"] + 4 > p["px"]
+    if overlaps(a, b) and not a["offscreen"] and not b["offscreen"]:
+        alt_a, alt_b = a["x"] - 3 - a["w"], b["x"] + 3
+        if alt_a >= x0 + 4 and alt_b + b["w"] <= x0 + w - 4 and alt_a + a["w"] + 4 <= alt_b:
+            a["px"], b["px"] = alt_a, alt_b
+    if overlaps(a, b):
+        b["py"] = base_y + 24
+    for it in items:
+        px, py, pw = it["px"], it["py"], it["w"]
+        sc.rect(px, py, pw, 20, pill_bg, 4)
+        if it["off_left"]:
+            sc.poly([(px + 4, py + 10), (px + 10, py + 6), (px + 10, py + 14)], ac)
+            sc.text(px + 15, py + 3, it["label"], f13, WHITE)
+        elif it["off_right"]:
+            sc.text(px + 5, py + 3, it["label"], f13, WHITE)
+            sc.poly([(px + pw - 4, py + 10), (px + pw - 10, py + 6), (px + pw - 10, py + 14)], ac)
+        else:
+            sc.text(px + 5, py + 3, it["label"], f13, WHITE)
+    if v0 <= 0.31 <= v1:
+        sc.rect(X(0.31), y0 + 8, 2, h - 16, WHITE)  # playhead while a key is held
+    # overview of the whole file with the view window
     sc.rect(x0, y0 + h + 12, w, 6, RULE, 3)
-    sc.rect(x0, y0 + h + 12, w * 0.86, 6, mix(INK, WAVE, 0.5), 3)
-    sc.strip(("K1  Loop in", "71 ms", 38), ("K2  Loop out", "260 ms", 70), LOOP,
-             ("Hold a key: plays In, then loops", GRAY))
-    return sc.done("1-sample-editor")
+    sc.rect(x0 + w * v0, y0 + h + 12, max(2, w * (v1 - v0)), 6, mix(INK, WAVE, 0.5), 3)
+    sc.strip(("K1  Loop in", f"{round(li * duration_ms)} ms", 38),
+             ("K2  Loop out", f"{round(lo * duration_ms)} ms", 70),
+             ac, ("Hold a key: plays In, then loops" if is_loop else "Hold a key: plays In to Out", GRAY))
+    return sc.done(name)
 
 
 # ---------------------------------------------------------------- 2 phrase

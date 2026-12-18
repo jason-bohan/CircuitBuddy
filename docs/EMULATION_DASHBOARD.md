@@ -1,9 +1,15 @@
 # Local firmware bench
 
-This is a standalone launcher for the actual firmware emulators, not the
-playable web preview. It serves only its loopback address and never opens
-physical MIDI ports, flashes firmware, or writes to a device's card. The
-reference preflight deliberately cannot certify the paired Packs workflow.
+**Test Firmware** opens the local Firmware Bench. Start its loopback launcher
+first, then choose the control for the result you want.
+
+| Firmware Bench control | Result to inspect |
+| --- | --- |
+| **Run tests** | Reference FM-1 binary preflight and a Rhythm startup probe or imported identity capture. **Recorded proof** means the preflight validated a saved exchange. |
+| **Start live FM-1** | Current LCD, LEDs and digital audio from the pinned FM-1 emulator as you operate its controls. |
+| **Connection Rehearsal** | Step-by-step USB host exercise using the selected fixture or live-emulator runner. Cable, power and analog audio require the physical pair. |
+
+For engineering packet, SysEx and channel definitions used by the traces and runners, see the [MIDI and SysEx map](MIDI_MAP.md).
 
 ## Run on Linux
 
@@ -22,8 +28,8 @@ python3 tools/emulation_dashboard/dashboard.py \
   --runs ./build/emulation-dashboard
 ```
 
-Open http://127.0.0.1:8765/ and select **Run tests**. Use Ctrl+C to stop
-the local launcher. You can also use the preflight script directly with
+Open the [local bench](http://127.0.0.1:8765/) and select **Run tests**. Use Ctrl+C to stop
+the local launcher. You can also run `python3 tools/emulation_dashboard/preflight.py` directly with
 the same four input flags and a new `--out` directory instead of `--runs`.
 Run directories are retained under the chosen output folder. The dashboard
 only serves the latest run's selected evidence; it does not rehydrate older
@@ -47,8 +53,19 @@ failed preflight, so scripted runs cannot count either as success.
 
 ### Use the recorded Rhythm version exchange
 
-Add `--rhythm-capture docs/evidence/rhythm-7474/version-capture.json` to the
-dashboard or preflight command. Supply the same `--rhythm` application binary.
+Run from the repository root. The launcher requires `--fm1-live`, `--fwsc`,
+`--rhythm` and `--runs`, plus either `--renode` for a fresh Rhythm startup
+probe or `--rhythm-capture` for the saved identity check. For example,
+to launch with the checked-in capture:
+
+```sh
+python3 tools/emulation_dashboard/dashboard.py \
+  --fm1-live "$FM1_LIVE" --fwsc "$FWSC" --rhythm "$RHYTHM_BIN" \
+  --rhythm-capture docs/evidence/rhythm-7474/version-capture.json \
+  --runs ./build/emulation-dashboard
+```
+
+Supply the same `--rhythm` application binary for the recorded check.
 The capture came from Antigravity's Renode 1.17.1 run with a synthetic flash
 volume. It records a read-only request on endpoint 0x01 and the guest reply
 on 0x81 ten simulated milliseconds later. You can inspect it independently:
@@ -62,9 +79,8 @@ pack listing and the renamed slot on the FM-1 screen as it runs through the brid
 
 ## Rehearse a connection
 
-This is the **Connection Rehearsal** section of the same Firmware Bench, not
-the playable CB Web App and not a live USB connection. Build the local host
-simulator once from the repository root, with the pinned submodule present:
+Build the local host simulator once from the repository root, with the
+pinned submodule present. It runs the FM-1 side of the rehearsal here:
 
 ```sh
 python3 platform/fm1-base/tools/build.py firmware --host
@@ -75,16 +91,20 @@ bridge**, **Direct USB**, or **Powered dock**. Choose **Reset** after switching
 if you want a fresh walkthrough. Changing modes alone rechecks the current
 step. **Next step** advances; **Repeat** rechecks the selected step.
 
-1. Advance from **Looking for Rhythm** to **Rhythm connected**. Check the
+Compare your starting LCD and reconnect result with the [working-screen fixture captures](../design/playground/astra-connect/README.md).
+
+1. Choose **Fixture**. Advance from **Looking for Rhythm** to **Rhythm connected**. Check the
    FM-1 LCD, link state, and outgoing MIDI trace in the same view.
-2. Read the disposable fixture and tap the first drum row. Look for slot 37
-   and the sample waveform on FM-1. These are fixture files, not your pack.
+2. Read the disposable fixture and tap the first drum row. The fixture supplies
+   project `04_Backbeat.ncs`, then `37_Backbeat Kick.wav` in slot 37. Check
+   the FM-1 waveform and the file-read request in the trace.
 3. Continue through the steps marked **Requires PC bridge** in Direct USB
    or Powered dock. In PC bridge mode these steps say **Bench required**;
    the walkthrough describes them but does not run a live bridge.
-4. Step through unplug during the read and reconnect. The script rejects
-   the stale file reply and reads the new sample. **Reset** clears the
-   walkthrough. It does not reset a real unit or touch the SD card.
+4. Step through unplug during the read. The job clears and the last valid
+   selection stays visible. Reconnect and repeat the read. The script rejects
+   the stale completion and reads `52_New.wav` in project `09_Second.ncs`.
+   **Reset** clears the walkthrough.
 
 **What the labels prove:** **Passed · fixture** means local host code ran
 against scripted device responses. The MIDI trace is from that run, not
@@ -110,16 +130,15 @@ The rehearsal replays the same host script for executable steps in all three
 modes. Its hold-ENV step is **not** a physical PC-bridge instruction.
 On hardware, record cold and hot attach separately, then test a read
 interruption and a held-note release separately. See [Laptop-free
-setup](LAPTOP_FREE.md#direct-drum-waveform-bench) and [Novation’s hardware
+setup diagrams and recovery](LAPTOP_FREE.md#choose-the-usb-host) and [Novation’s hardware
 guide](https://userguides.novationmusic.com/hc/en-gb/articles/25494352288146-Circuit-Rhythm-hardware-overview).
 
 ### Use the live emulator runner
 
-On builds with the runner selector, **Live Emulators (1:1 Renode + FM-1)**
-uses the compiled CircuitBuddy host application and a live Rhythm 7474
-guest in Renode. This does not emulate the FM-1 chip or a physical cable
-or dock. Use the full launcher command above; supplying only
-`--renode` will exit without starting the dashboard. The live rehearsal
+**Live Emulators (1:1 Renode + FM-1)** uses the compiled CircuitBuddy host
+application and a live Rhythm 7474 guest in Renode. The FM-1 chip, cable
+and dock are outside this test. Use either complete dashboard command above.
+The live rehearsal
 also expects its own executable at `/tmp/cb-renode-7474/renode` and its
 prepared [Rhythm boot stage](RHYTHM_RENODE.md) under
 `build/rhythm-renode/midi-verified-4/`, including the firmware, NOR image,
@@ -130,15 +149,28 @@ compiled CircuitBuddy host are missing for that run.
 Select **Live Emulators**, then **Reset** and step through the first three
 entries. The checked-in [live regression](../tests/test_rehearsal_live_emulators.py)
 expects a genuine guest build 7474 identity reply and a genuine file-session
-refusal at the first project read. See the response and the stop point in
-the trace: **Rhythm connected** is not a named-pack or waveform pass. On
-commit `a8a8942`, the dashboard reproduced **Rhythm refused SD read** at
-step three. Use
-**Fixture** for the later scripted steps. For a headless check from the
-same checkout and Python environment:
+refusal at the first project read. On commit `a8a8942`, the dashboard
+reproduced **Rhythm refused SD read** at step three. Check the two directions
+in the trace. The guest returns settings, refuses the file-session request,
+and acknowledges its close. A live project name and waveform are still pending.
+When a live connection or read needs attention, **Next step** is disabled.
+Read the current step and trace, then use **Retry step** to rerun that
+step. Switch to **Fixture** for the later scripted steps.
+
+| Live feedback | Recovery |
+| --- | --- |
+| **Waiting** | The expected guest identity or FM-1 link has yet to appear. Retry the current step. |
+| **Wrong device** | Check that the staged guest enumerates as Circuit Rhythm with USB ID `1235:0138`. Retry after correcting the guest setup. |
+| **Disconnected** | Retry to establish the guest link again and issue a fresh request. |
+| **Blocked** | Inspect the guest reply. A repeated file-session refusal still blocks the read. Keep the pack and sample names unconfirmed until a successful exchange supplies them. |
+| **Failed** or **Unavailable** | Check the reported runner error or missing inputs. For the first three steps, verify the compiled host and the staged Renode files before retrying. |
+
+If the page loses its launcher, start the dashboard again on the same port
+and use **Reconnect to Bench**. For the headless live regression, run this
+from the same checkout and Python environment:
 
 ```sh
-PYTHONPATH=tests python3 -m unittest -v tests/test_rehearsal_live_emulators.py
+python3 -m unittest discover -s tests -p test_rehearsal_live_emulators.py -v
 ```
 
 ## Drive the real FM-1 with Playwright
@@ -173,6 +205,40 @@ A separate native USB run checks the same K2 detent by querying FM-1 Out
 before and after (100% → 99%). Neither run checks physical latency or sound.
 
 ### Open the native Pack map
+
+For a two-instrument run, open **Packs on the emulated FM-1** in the Bench
+and press **Open Packs**. This starts a private Rhythm 7474 guest and drives
+HOME + EDIT, then SEL on the compiled FM-1 host. The same Packs bridge used
+in the browser forwards the messages. The run shows the native LCD, the
+first directory page if one was received, and the MIDI exchange. Each
+press starts a fresh pair. The preflight and live reference FM-1 remain
+separate controls.
+
+To attach a copy of a Buddy card, build the host described above and stage
+the Renode guest for **Live Emulators**. Install Node.js, dosfstools and
+mtools in the runner environment. From the checkout, run:
+
+```sh
+python3 tools/emulation_dashboard/stage_buddy_card.py /path/to/backup/00_Buddy \
+  --engines /path/to/backup/engines --output build/paired-packs/buddy.img
+```
+
+Add `--packs-image build/paired-packs/buddy.img` to the dashboard launch
+command. The stager verifies each file by reading it back from the image.
+Renode mounts the image with persistence disabled.
+
+**December 18 bench result.** The private image contained the original
+`Rhythm/00_Buddy/Sessions/00_Buddy Backbeat.ncs`. The guest answered both
+settings queries with active slot 0. SEL produced **STOP RHYTHM FIRST**
+on the FM-1. With no Stop received from the Rhythm, the bridge kept the
+directory closed and displayed zero names. The independent transport
+[probe](../tools/emulation_dashboard/paired_transport_probe.py) distinguishes a
+Stop sent to the guest from a Stop received back. A separate file-session
+probe reached the guest and received refusal `03`. Named Packs and loading
+Buddy Backbeat remain open. Proving a load requires observing the actual
+project change in the guest. [Applied project checks](RHYTHM_APPLIED_PROJECT.md)
+
+### Open Packs on the reference FM-1 alone
 
 With the live FM-1 running, select **Pack map · HOME + EDIT**. The bench
 holds HOME, taps EDIT while HOME is still down, and then releases HOME.

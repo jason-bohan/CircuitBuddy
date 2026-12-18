@@ -32,6 +32,16 @@ int bass_web_set_cutoff(unsigned cutoff) {
     return 1;
 }
 
+unsigned bass_web_resonance(void) {
+    return bass_lane[BASS_TRACK_TWO_SLOT].patch.resonance;
+}
+
+int bass_web_set_resonance(unsigned resonance) {
+    if (!ready || resonance > 127) return 0;
+    bass_lane[BASS_TRACK_TWO_SLOT].patch.resonance = (uint8_t)resonance;
+    return 1;
+}
+
 static int key_owner(unsigned pitch, unsigned owner) {
     return ready && pitch >= 29 && pitch <= 103 && owner && owner <= 128 && !(owner & (owner - 1));
 }

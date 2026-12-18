@@ -833,7 +833,7 @@ void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
     }
     if(GRID->engine_slot>=2){
         if(kind==2 && value && index==BUTTON_SAMPLE){GRID->edit=0;roll_send(103,0);}
-        if(kind==2 && value && index==BUTTON_NOTE){GRID->edit=1;send_roll_view();}
+        if(kind==2 && value && index==BUTTON_NOTE){if(GRID->edit)roll_send(108,1);else{GRID->edit=1;send_roll_view();}}
         if(kind==2 && value && (index==BUTTON_UP || index==BUTTON_DOWN)){
             int d=index==BUTTON_UP?1:-1;
             GRID->base=limit(GRID->base+4*d,29,100);roll_send(104,GRID->base);GRID->drawn[0]=GRID->drawn[1]=0;
@@ -963,7 +963,18 @@ void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
         else if (index==BUTTON_UP) GRID->bank=0;
         else if (index==BUTTON_SAMPLE) GRID->edit=0;
         else if (index==BUTTON_NOTE) {
-            GRID->edit=1;
+            if (GRID->edit && GRID->synth_selected) {
+                unsigned start=(GRID->page&1)*8u;
+                for(unsigned off=1;off<=16;off++){
+                    unsigned s=(start+off)&15u;
+                    if(GRID->note[s].velocity && GRID->note[s].pitch){
+                        GRID->page=(s/8u)&1u;
+                        GRID->base=limit((int)GRID->note[s].pitch-1,29,100);
+                        roll_send(104,GRID->base);roll_send(105,GRID->page);
+                        break;
+                    }
+                }
+            } else GRID->edit=1;
         }
         else if (index==BUTTON_PROJECTS || (index==25 && pattern_host())) GRID->exit_requested=index==25?2:1;
         return;

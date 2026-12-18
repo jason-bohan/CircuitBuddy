@@ -254,3 +254,28 @@ console.log("Two clocked lanes, independent gates, Scan, pin, arm/play, key and 
   assert(messages.some(m=>m[0]===190 && m[1]===123 && m[2]===0));
   e.stop();
 }
+
+// Hold-a-note FM-1 Gate/Velocity edits (SysEx 89), SEL step selection (SysEx 90), and CR grid jump (SysEx 91 / 0xAD 108).
+{
+  const messages=[], reports=[], jumps=[], draft=new Map();
+  const storage={getItem:k=>draft.get(k)??null,setItem:(k,v)=>draft.set(k,v)};
+  const e=engineSlots({kit,storage,fm:{send:m=>messages.push(m)},report:s=>reports.push(s),onJumpCR:j=>jumps.push(j)});
+  const p=blankPhrase();
+  p.notes[10]={pitch:64,velocity:96,gate:18};
+  e.restore([null,{type:2,patch:[64,0,64]},{type:4,patch:[50,20,0,0,80,52,96,24,0,64],phrase:p}]);
+  e.receiveCR([175,119,10]); // Track 3 (slot 2, Bass)
+  // FM-1 selects step 10 via SysEx 90
+  assert.equal(e.receiveFM([240,125,67,66,90,2,10,247]),true);
+  assert(messages.some(m=>m[0]===240 && m[4]===86 && m[5]===2 && m[6]===10 && m[7]===64 && m[10]===96));
+  // FM-1 K1 Gate (+4) and K2 Velocity (-10) via SysEx 89
+  assert.equal(e.receiveFM([240,125,67,66,89,2,10,64,1,68,247]),true);
+  assert.equal(e.receiveFM([240,125,67,66,89,2,10,64,2,54,247]),true);
+  assert.equal(e.snapshot()[2].phrase.notes[10].gate,22);
+  assert.equal(e.snapshot()[2].phrase.notes[10].velocity,86);
+  // CR BUTTON_NOTE in Note view (0xAD 108 1) jumps CR grid to step 10 (page 1, base 63)
+  assert.equal(e.receiveCR([173,108,1]),true);
+  assert.deepEqual(jumps.at(-1),{slot:2,step:10,pitch:64,base:63,page:1});
+  assert(messages.some(m=>m[0]===173 && m[1]===104 && m[2]===63));
+  assert(messages.some(m=>m[0]===173 && m[1]===105 && m[2]===1));
+  e.stop();
+}

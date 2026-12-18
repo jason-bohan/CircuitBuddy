@@ -180,9 +180,10 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
   const keyboard=splitKeyboard(m=>output.send(m),m=>recorder.receiveFM(m),data=>start({data}),report,
     m=>recorder.splitPrimary(m[1],m[2],slots.primarySplit));
   let mixerOpen=false,mixerTypes=[],nativeMask=-1,pendingMixerSlot=-1;
-  // Read-only Buddy Mixer state for web/mixer.html; polls 107/7 only while a mixer view is open.
+  // Buddy Mixer state for web/mixer.html; polls 107/7 only while a mixer view is open.
   const mixerView=mixerFeed({request:()=>{if(live && output.state==="connected")output.send([...header,107,7,247]);},
-    trims:()=>{if(live && output.state==="connected")output.send([...header,107,9,247]);}});
+    trims:()=>{if(live && output.state==="connected")output.send([...header,107,9,247]);},
+    trim:(slot,delta)=>{if(live && mixerOpen && output.state==="connected")output.send([...header,107,3,slot,64+delta,247]);}});
   const rhythmSends=rhythmSendReadback(snapshot=>mixerView.sends(snapshot));
   function syncRhythmSends(){
     const ready=live && rhythm?.state==="connected" && rhythmOutput?.state==="connected" &&
@@ -212,7 +213,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     trackProtocol:()=>trackProtocol,transport:start=>recorder.transport(start),
     readClip:(slot,rev,count)=>readPCM(input,output,rev,count,slot),
     writeClip:(slot,id,pcm,current)=>writeTrackPCM(input,output,slot,id,pcm,current)});
-  let lastStopAt=0;
+  let lastStopAt=null;
   function panic(){
     keyboard.close();
     slots.panic();
@@ -386,9 +387,9 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     if((data[0]&240)===176 && data[1]===123){panic();return;}
     if(data[0]===252){
       const now=performance.now();
-      if(now-lastStopAt<400){lastStopAt=0;panic();}
+      if(lastStopAt!==null && now-lastStopAt<400){lastStopAt=null;panic();}
       else lastStopAt=now;
-    }
+    }else if(data[0]===250 || data[0]===251)lastStopAt=null;
     if(data.length===3 && data[0]===175 && data[1]===75){
       if(data[2]===1 && !archiveJob && live && rhythm?.state==="connected" && rhythmOutput?.state==="connected"){
         const generation=rhythmGeneration,project=kit.binding();
@@ -468,6 +469,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     // A Web MIDI device can lose one port before the other. Stop routing its
     // pads and release held notes until both halves of the link are back.
     if(next===rhythm && pairedOutput===rhythmOutput)return;
+    lastStopAt=null;
     const generation=++rhythmGeneration;
     retirePicker();
     trackTwoBass?.clear();

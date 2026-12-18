@@ -85,6 +85,10 @@ window.addEventListener("message",e=>{
        k.g.setAttribute("aria-label","K1 Cutoff");
        k.angle=-135+270*s.bassCutoff/127;
        k.ind.setAttribute("transform",`rotate(${k.angle} ${k.x} ${k.y})`);
+     }else if(typeof s.bassResonance==="number"){
+       k.g.setAttribute("aria-label","K2 Resonance");
+       k.angle=-135+270*s.bassResonance/127;
+       k.ind.setAttribute("transform",`rotate(${k.angle} ${k.x} ${k.y})`);
      }else{
        k.g.setAttribute("aria-label","Knob 2");
        k.g.setAttribute("aria-disabled","true");
@@ -103,7 +107,7 @@ window.addEventListener("message",e=>{
      k.ind.setAttribute("transform",`rotate(${k.angle} ${k.x} ${k.y})`);
    });
  }
- if(!bp&&!s.midi&&!menus[s.page]&&!["arp","trackfx","envelope"].includes(s.page)){lcd.replaceChildren();displayMessage("MIDI offline");}
+ if(!bp&&!s.midi&&!menus[s.page]&&!["arp","trackfx","envelope","fxrack"].includes(s.page)){lcd.replaceChildren();displayMessage("MIDI offline");}
  else drawDisplay(lcd,s,menus[s.page]);
  panel.buttonsByLabel.PLAY.g.classList.toggle("lit",s.midi&&s.playing);
  panel.buttonsByLabel.REC.g.classList.toggle("lit",!!s.organArmed);

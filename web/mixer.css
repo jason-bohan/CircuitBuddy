@@ -87,7 +87,19 @@ button:disabled{opacity:.42;cursor:not-allowed;background:#1c2830;border-style:d
 .cells[data-blank=true] b{background:transparent;outline:1px dashed #2c3a42;outline-offset:-1px}
 .hint{font-size:.6rem;color:var(--muted);margin-top:3px;line-height:1.25}
 .embedded .hint{display:none}
-.trim[hidden],.guide[hidden]{display:none}
+.trim[hidden],.guide[hidden],.live .fader input[hidden]{display:none}
+.live .fader input[type=range]{--ink:#91deca}
+.line-in[hidden]{display:none}
+.line-in{border-top:1px solid #40525a;padding:11px 15px;background:#152028}
+.line-in header{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:8px}
+.line-in h2{font-size:.98rem;margin:2px 0}
+.line-in .cells{min-width:110px;margin:0}
+.line-in-controls{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:6px}
+.line-ctrl{display:grid;gap:3px;min-width:140px;font-size:.7rem;color:var(--muted)}
+.line-ctrl span{display:flex;justify-content:space-between;gap:8px}
+.line-ctrl output{font:650 .7rem ui-monospace,monospace;color:#dce4e2}
+.line-ctrl input[type=range]:disabled{opacity:.42;cursor:not-allowed}
+#line-in-monitor[aria-pressed=true]{background:#91deca;color:#10221d;border-color:#91deca}
 
 /* Rhythm sends belong to the sampler's eight physical tracks, not the Buddy strips. */
 #rhythm-sends{border-top:1px solid #40525a;padding:9px 15px;color:var(--muted);font-size:.75rem}

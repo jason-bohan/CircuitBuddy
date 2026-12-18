@@ -297,5 +297,49 @@ class Fm1KitHostTest(unittest.TestCase):
         self.assertEqual(max(abs(v) for v in pcm), 0, "voices remained audible after CC 123 panic")
 
 
+    def test_cb_roll_hold_note_zoom_and_jump_cr(self):
+        # Enter CB_ROLL on Track 3 (slot 2, Bass), select/hold a recorded note,
+        # verify K1 edits Gate, K2 edits Velocity, B_EDIT cycles zoom, and B_SEL jumps CR.
+        roll_notes = [0] * 32
+        roll_notes[10 * 2] = 64  # step 10 (Page 2), E4
+        roll_notes[10 * 2 + 1] = 18  # gate 18
+        sysex65 = "sysex f0 " + " ".join(f"{b:02x}" for b in [0x7d, 0x43, 0x42, 65, 2, 4]) + " f7"
+        sysex57 = "sysex f0 " + " ".join(f"{b:02x}" for b in [0x7d, 0x43, 0x42, 57, 4, 0, 0, 0, 0, 127, 0, 0, 1, *roll_notes]) + " f7"
+        sysex64 = "sysex f0 " + " ".join(f"{b:02x}" for b in [0x7d, 0x43, 0x42, 64, 1, 0, 1, 10, 64, 18, 0, 64, 60, 18, 1]) + " f7"
+        sysex86 = "sysex f0 " + " ".join(f"{b:02x}" for b in [0x7d, 0x43, 0x42, 86, 2, 10, 64, 0, 0, 96]) + " f7"
+        script = [
+            "wait 20",
+            sysex65,
+            sysex57,
+            sysex64,
+            sysex86,
+            "wait 20",
+            "expect cb_page 10",
+            "expect cb_detail_gate 18",
+            "expect cb_detail_vel 96",
+            "expect cb_roll_zoom 0",
+            # K1 edits Gate, K2 edits Velocity while note is held
+            "spin K1 4",
+            "spin K2 -10",
+            "wait 10",
+            "expect cb_detail_gate 22",
+            "expect cb_detail_vel 86",
+            # EDIT cycles zoom 0 -> 1 -> 2 -> 0
+            "tap EDIT",
+            "expect cb_roll_zoom 1",
+            "tap EDIT",
+            "expect cb_roll_zoom 2",
+            "tap EDIT",
+            "expect cb_roll_zoom 0",
+            # SEL jumps CR window to step 10 (page 1) and pitch 64 (base 63)
+            "tap SEL",
+            "wait 10",
+            "expect cb_roll_page 1",
+            "expect cb_roll_base 63",
+        ]
+        out, _, _ = run(script)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

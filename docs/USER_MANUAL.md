@@ -35,6 +35,25 @@ When the trim region spans less than 15% of the file, **ZOOM** appears. The whit
 
 **When too many voices play at once.** Bass, FM and Chord have fixed voice counts: eight, six and twelve. The Organ and the WTS lanes share the FM-1's audio budget. If you hold more notes than it can render, the oldest held Organ or WTS notes fade out early through their own release instead of being cut off, so the FM-1 keeps playing without clicks or glitches. Press a faded note again to sound it. [Audio budget](WORK_SPLIT.md#audio-budget-m3-software)
 
+### Per-engine controls and unavailable knobs
+
+Each engine maps **K1**, **K2**, **SELECT** and **SEL** to the parameters it actually supports. Controls that are not wired on a given engine are marked **Unavailable** (or **Target** where planned) rather than silently substituted.
+
+- **Local FM-1 ARP vs hosted Rhythm ARP:** The FM-1's **ARP** button runs a local sixteenth-note arpeggiator (**Off**, **Up**, **Down**, **Up/down**) per synth slot. Hosted Rhythm ARP options (such as Random or custom lengths) are **not** available on the local FM-1 path.
+- **Track FX vs FM-1 inserts vs Rhythm Grid FX:** **Track FX** shapes an individual Rhythm drum sound (Distortion, High-pass, Low-pass). **FM-1 inserts** (Juno Chorus via **FX**) process the FM-1 synth bus before it enters the Rhythm. **Rhythm Grid FX** (**Shift + Mixer** on Rhythm) processes the combined stereo mix.
+
+| Engine | K1 / K2 (and knob pages via SELECT) | SEL press | PRESETS / ALGO | ARP | FX |
+| --- | --- | --- | --- | --- | --- |
+| **Drum Kit** (Track 1) | Trim: In / Out. Loop: Loop In / Loop Out. Hold **PLAY** for Fine. Kit page: Rhythm Start / Length (or Sound Start / Cutoff). K3/K4 unavailable on hardware. | Switch Trim ↔ Loop; confirm destination pad on **SAVE**. | **Unavailable** (use **Sample** + held number **1–8** to switch slots). | **Unavailable** | **Track FX** (per-drum Distortion, HP, LP) + **Rhythm Grid FX** on mix. |
+| **WTS** | K1 **Unavailable** on Home (Overdub/Replace in roll); K2 **Scan**. K3/K4 unavailable on hardware. | Confirm slot / view actions. | **PRESETS** unavailable on hardware; **ALGO** slot switching is a **target** (not yet wired). | **Local FM-1 ARP** (Off, Up, Down, Up/down). No hosted Random/lengths. | **FM-1 insert** (Juno Chorus: Mode, Tone) + **Rhythm Grid FX**. |
+| **Resample** | **EDIT** crop: K1 In, K2 Out. Main Resample page: K1/K2 **Unavailable** (**REC**, **PLAY**, **SAVE** only). | Load highlighted WAV / copy region into take. | **Unavailable** | **Unavailable** | Captures pre-chorus; **FM-1 insert** applies on playback. |
+| **Bass** (303-class) | 5 pages via **SELECT turn**: **1/5** Cutoff / Resonance; **2/5** Env Mod / Decay; **3/5** Accent / Drive; **4/5** Wave / Slide; **5/5** Preset / Env Mod. (Roll: Cutoff / Resonance.) | Toggle **Mono** / **Poly 4**. | 16 presets on page **5/5** (**K1**). **PRESETS** / **ALGO** encoders are **targets** where not wired. | **Local FM-1 ARP** (Off, Up, Down, Up/down). No hosted Random/lengths. | **FM-1 insert** (Juno Chorus) + **Rhythm Grid FX**. |
+| **Chord** | 2 pages via **SELECT turn**: **1/2** Quality / Voicing; **2/2** Strum / Tone. | Step **Strum** (Off → Slow down). | **PRESETS** / **ALGO** unavailable (**target**). | **Local FM-1 ARP** (Off, Up, Down, Up/down). | **FM-1 insert** (Juno Chorus) + **Rhythm Grid FX**. |
+| **FM** (6-voice) | 2 pages via **SELECT turn**: **1/2** Ratio / Depth; **2/2** Feedback / Decay. | Step **Feedback** (**ENV** tap steps Decay). | **PRESETS** / **ALGO** unavailable (**target**). | **Local FM-1 ARP** (Off, Up, Down, Up/down). | **FM-1 insert** (Juno Chorus) + **Rhythm Grid FX**. |
+| **Organ** | K1 **Stops** (registration), K2 **Rotor** (cabinet speed). K3/K4 unavailable on hardware. | Standard slot/view confirmation. | Registration via **K1 Stops**; **PRESETS** / **ALGO** encoders are **targets**. | **Local FM-1 ARP** (Off, Up, Down, Up/down). | Built-in **Rotor** (K2) + **FM-1 insert** (Juno Chorus) + **Rhythm Grid FX**. |
+| **Formant** (Rhythm Track 8) | 4 pages via **SELECT turn**: **1/4** Vowel / Shift; **2/4** Attack / Decay; **3/4** Sustain / Release; **4/4** Bandwidth / Breath. Unobserved macros show `--` until moved on Rhythm. | Step 16 presets (Choir Ah → Giant). | 16 presets via **SEL**; **PRESETS** / **ALGO** encoders **unavailable**. | **Hosted / paired** Track 8 ARP via bridge. | **Rhythm Track 8 / Grid FX** (runs on Rhythm, not FM-1 inserts). |
+| **Arrhythmia 303** (Rhythm Track 8) | FM-1 K1/K2 **Unavailable** (use Rhythm knobs **1–8** for Cutoff, Resonance, Env Mod, Decay, Accent, Wave, Drive, Slide). | FM-1 **SEL** **Unavailable** (use **Velocity** on Rhythm). | **Unavailable** | **Hosted Rhythm** Track 8 only. | **Rhythm Track 8 / Grid FX** only. |
+
 ## Use an iPhone or laptop as a second screen
 
 The FM-1 keeps the complete sample editor on its own panel. You can select and trim the same sample with the phone connected, disconnected, or switched off.

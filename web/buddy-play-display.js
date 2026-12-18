@@ -82,6 +82,7 @@ function build(svg){
     <text x="12" y="195" fill="#e2e6ef" font-weight="650" font-size="15" data-control=""/>
     <text x="228" y="195" text-anchor="end" fill="#b9e9df" font-size="13" data-value=""/>
     <text x="12" y="215" fill="#b4c3cf" font-size="11" data-pitches=""/>
+    <text x="228" y="215" text-anchor="end" fill="#a9ebd6" font-size="11" font-weight="650" data-rr=""/>
     <g data-steps=""/></g>`;
   const root=svg.firstElementChild,steps=root.querySelector("[data-steps]");
   for(let i=0;i<16;i++){
@@ -89,8 +90,24 @@ function build(svg){
     for(const [k,v] of Object.entries({x:12+i*13.6,y:228,width:10.8,height:3,rx:1}))mark.setAttribute(k,v);
     steps.append(mark);
   }
-  const screen={root,marks:[...steps.children],label:root.querySelector("[data-pitches]"),status:root.querySelector("[data-status]")};
+  const screen={root,marks:[...steps.children],label:root.querySelector("[data-pitches]"),rr:root.querySelector("[data-rr]"),status:root.querySelector("[data-status]")};
   screens.set(svg,screen);return screen;
+}
+
+const cursors=new WeakMap();
+function stopCursor(svg){
+  const active=cursors.get(svg);
+  if(active?.raf!=null&&typeof cancelAnimationFrame==="function")cancelAnimationFrame(active.raf);
+  cursors.delete(svg);
+}
+export function playbackFrame(e,elapsed){
+  if(!e||!Number.isFinite(elapsed)||elapsed<0||!e.frames||!e.samplerate)return null;
+  const frame=elapsed*e.samplerate*(e.playback?.rate??1);
+  if(e.loop&&e.loopEnd>e.loopStart){
+    if(frame<e.loopEnd)return frame;
+    return e.loopStart+((frame-e.loopStart)%(e.loopEnd-e.loopStart));
+  }
+  return frame<=e.frames?frame:null;
 }
 
 function drawLoopEditor(svg,e,notes,program){
@@ -108,6 +125,7 @@ function drawLoopEditor(svg,e,notes,program){
       <path d="M12 118.5h216" stroke="#41515c"/><path data-wave="" fill="#cfe5ed" fill-opacity=".46" stroke="#d6eff3" stroke-width="1.25" stroke-linejoin="round"/>
       <g data-start="" fill="#80efd1" style="pointer-events:all;cursor:ew-resize;touch-action:none"><rect x="-4" y="76" width="8" height="85" fill="transparent"/><path d="M0 76v85" stroke="#80efd1"/><path d="M0 76h7l-7 8z"/></g>
       <g data-end="" fill="#dcafff" style="pointer-events:all;cursor:ew-resize;touch-action:none"><rect x="-4" y="76" width="8" height="85" fill="transparent"/><path d="M0 76v85" stroke="#dcafff"/><path d="M0 161h-7l7-8z"/></g>
+      <line data-cursor="" y1="76" y2="161" stroke="#f5fbff" stroke-width="1.5" visibility="hidden"/>
       <g data-values="" font-size="10" font-weight="650">
         <text x="13" y="184" fill="#80efd1">K1 · START</text><text x="127" y="184" fill="#dcafff">K2 · END</text>
         <g transform="translate(21 200)" stroke="#80efd1"><circle r="8" fill="#182a31"/><path data-ring-start="" d="M0 -3v-4" stroke-width="2"/></g>
@@ -141,6 +159,38 @@ function drawLoopEditor(svg,e,notes,program){
     root.querySelector("[data-ring-"+name+"]").setAttribute("transform","rotate("+(-135+270*value/e.frames)+")");
   }
   root.querySelector("[data-hint]").textContent=!e.peaks?"Loading waveform…":e.loop?"CR 2 In · 3 Out · 4 / FM-1 K3 Move":"One-shot · Loop off";
+  const cursor=root.querySelector("[data-cursor]");
+  const paintCursor=frame=>{
+    if(frame===null||!Number.isFinite(frame)){cursor.setAttribute("visibility","hidden");return false;}
+    const cx=x(frame).toFixed(2);
+    cursor.setAttribute("x1",cx);cursor.setAttribute("x2",cx);
+    cursor.setAttribute("visibility","visible");
+    return true;
+  };
+  stopCursor(svg);
+  if(e.cursorFrame!=null){
+    paintCursor(e.cursorFrame);
+  }else if(e.playback){
+    const base=e.playback.elapsed??(e.playback.now-e.playback.startedAt);
+    const started=typeof performance==="object"?performance.now():0;
+    const step=()=>{
+      const active=cursors.get(svg);
+      if(!active||svg.firstElementChild!==root){stopCursor(svg);return;}
+      const now=typeof performance==="object"?performance.now():started;
+      const frame=playbackFrame(active.e,active.base+(now-active.started)/1000);
+      if(!paintCursor(frame)){stopCursor(svg);return;}
+      if(typeof requestAnimationFrame==="function")active.raf=requestAnimationFrame(step);
+    };
+    const frame=playbackFrame(e,base);
+    paintCursor(frame);
+    if(typeof requestAnimationFrame==="function"&&(frame!==null||base<0)){
+      const entry={e,base,started,raf:null};
+      cursors.set(svg,entry);
+      entry.raf=requestAnimationFrame(step);
+    }
+  }else{
+    paintCursor(null);
+  }
 }
 
 export function drawBuddyPlay(svg,state){
@@ -158,14 +208,16 @@ export function drawBuddyPlay(svg,state){
   banner.lastElementChild.textContent=caption;
 }
 
-function drawPage(svg,{notes,step,status,editor,motion,program="Pressure Bloom",factory=false,macros=controlNames,patch=defaultPatch,focus=0}){
-  if(motion){drawMotion(svg,motion);return;}
+function drawPage(svg,{notes,step,status,rr=null,editor,motion,program="Pressure Bloom",factory=false,macros=controlNames,patch=defaultPatch,focus=0}){
+  if(motion){stopCursor(svg);drawMotion(svg,motion);return;}
   if(editor){drawLoopEditor(svg,editor,notes,program);return;}
+  stopCursor(svg);
   let screen=screens.get(svg);
   if(!screen||screen.root.parentNode!==svg)screen=build(svg);
   screen.root.querySelector("[data-program]").textContent=program;
   screen.status.textContent=status;
   screen.label.textContent=notes.length?notes.slice(0,6).map(noteName).join("   ")+(notes.length>6?"  +"+(notes.length-6):""):"—";
+  screen.rr.textContent=rr!=null?"RR "+(rr+1):"";
   updateLED(screen.root,notes);
   screen.root.querySelector("[data-control]").textContent=macros[focus]??controlNames[focus];
   screen.root.querySelector("[data-value]").textContent=controlValue(focus,patch[focus],factory);

@@ -7,6 +7,65 @@ from performance"). This page is the transport plan only: it inventories what
 FM-1 as USB host, to the Rhythm module, or to the phone, names the message each needs,
 lists the bench measurements that decide the shape, and fixes an order.
 
+## Choose the USB host
+
+USB carries **MIDI and SD file-service traffic only**—never assume USB carries the FM-1's sound into the Rhythm. In all three topologies below, **analog audio travels on a separate cable** (`FM-1 stereo out -> Rhythm Sample In L/Mono & R -> Rhythm Input Monitor -> Rhythm phones / master outputs`), and the **PC bridge** and **FM-1 USB host mode** are mutually exclusive.
+
+| Topology | USB host | USB device(s) | Analog audio route | Hardware status |
+| --- | --- | --- | --- | --- |
+| **PC bridge** | PC (Chrome / Edge browser bridge) | FM-1 (device mode) and Circuit Rhythm (device mode) | `FM-1 analog out -> Rhythm Sample In -> Rhythm Input Monitor (Mn) -> phones / outputs` | Working; required today for SD trim writes, bridge-only kit overrides, and `cbSQ` archive saves ([save routes](SETUP_AND_RECOVERY.md#supported-save-routes)). |
+| **Direct USB (no dock)** | FM-1 (host mode via 1.2 s **ENV** hold; supplies no 5 V VBUS) | Circuit Rhythm (device mode, own power) | `FM-1 analog out -> Rhythm Sample In -> Rhythm Input Monitor (Mn) -> phones / outputs` | **Unverified on physical hardware:** direct no-dock enumeration with independent power is an open bench check. |
+| **Powered dock** | FM-1 (host mode via 1.2 s **ENV** hold) | Powered USB hub -> Circuit Rhythm (device mode) | `FM-1 analog out -> Rhythm Sample In -> Rhythm Input Monitor (Mn) -> phones / outputs` | Fallback when direct USB stays on **Looking for Rhythm**; physical dock enumeration and monitoring still need bench recording. |
+
+### PC bridge
+
+```text
+                 ┌── USB data ── FM-1 (device mode)
+PC (USB host) ───┤
+                 └── USB data ── Circuit Rhythm (device)
+FM-1 analog out ───────────────► Rhythm Sample In ──► Rhythm phones / outputs
+```
+
+Use this setup for the browser bridge. From the repository root, run
+`python -m http.server 8716 --bind 127.0.0.1 --directory web`. Open the
+[Rhythm sample bridge](http://127.0.0.1:8716/rhythm-samples.html) in Chrome
+or Edge, click **Connect FM-1 bridge**, allow MIDI access and leave the tab
+open. The FM-1 starts in device mode. If it was hosting the Rhythm, detach
+the direct cable and hold **ENV** for about 1.2 seconds to return to device
+mode before connecting it to the PC. Under **Rhythm kit**, choose the project
+playing on the Rhythm and click **Follow drum waveforms**. If a port drops,
+reconnect its USB data cable. The page watches for MIDI port changes. To
+start a fresh session, click **Disconnect bridge**, then **Connect FM-1
+bridge** and check the selected project. [Bridge walkthrough](USER_MANUAL.md#follow-a-physical-rhythm-drum)
+
+### Direct USB
+
+```text
+FM-1 (host, own power) ◄──── USB data ────► Circuit Rhythm (device, own power)
+FM-1 analog out ─────────────────────────► Rhythm Sample In ──► phones / outputs
+```
+
+The FM-1 supplies no USB bus power. Power both instruments and use the
+**ENV** gesture in the [direct drum waveform procedure](#direct-drum-waveform-bench).
+Whether the Rhythm enumerates on this cable with independent power is an
+open hardware check. Note the cable and the FM-1 status before changing the wiring.
+
+### Powered dock
+
+```text
+                                       external power
+                                             │
+FM-1 (host) ◄── upstream USB data ──► powered hub ◄── downstream USB data ──► Rhythm
+FM-1 analog out ────────────────────────────────────────────────► Rhythm Sample In
+```
+
+Power the FM-1 and the hub. Use one hub, connect its upstream port to the
+FM-1, and plug the Rhythm into a downstream data port. Repeat the direct
+read below and record the hub model, port and returned filename. Physical
+dock enumeration and audio monitoring need their own observations. In all
+three diagrams, listen at the Rhythm and enable its external input monitor
+for the FM-1. [Audio routing and monitoring](RHYTHM_AUDIO_ROUTE.md)
+
 ## Direct drum waveform bench
 
 The FM-1 can now identify a USB MIDI device whose product name is Circuit Rhythm and read a native drum row's waveform. The simulator exercises both USB directions, including the actual requests, project sample assignment, WAV packets and checksum. Detection with the owner's direct cable, sustained transfer time and playing feel are **bench**.
@@ -16,6 +75,15 @@ The FM-1 can now identify a USB MIDI device whose product name is Circuit Rhythm
 3. On the Rhythm select **Sample**, kit **1**, then tap the kick row outside the finger pads. The Rhythm auditions the sound. The FM-1 reads the active pack, opens the single saved project on the test card, finds that row's native slot, and displays the verified filename and 100 peak pairs. With several projects in a pack, reload the playing native project so the FM-1 sees its program change. Tap again after a read error.
 
 This first read-only page follows native track assignments. SD trim writes, bridge-only kit overrides and independent synth phrases still require the laptop. The project map lasts for the current session. Each row tap checks the active pack and reads the WAV again, so a replaced file can appear on the next tap. Try a powered host adapter if the direct cable stays on **Looking for Rhythm**. Keep FM-1 audio connected to the Rhythm's audio input throughout.
+
+### Recover a direct or dock connection
+
+| FM-1 feedback | What to do |
+| --- | --- |
+| **Looking for Rhythm** | Check the FM-1 is hosting, the Rhythm has power and the cable carries data. Try the powered-dock wiring and record whether the status changes. |
+| **Other USB MIDI device** | Remove the other MIDI device. Attach the Circuit Rhythm and wait for **Rhythm connected** before tapping the row. |
+| **Rhythm unplugged** during a read | Reconnect, wait for **Rhythm connected**, then tap the drum row again. An old waveform can stay visible during the interruption. Confirm the new filename and waveform after the fresh read. |
+| **SD timeout - tap again** | Check the active project and card, then tap the row again. If the pack has several projects, reload the playing project first. |
 
 Sources read for this page: `docs/ROADMAP-product-2026-12-12.md` row 6 and "Milestones in
 dependency order"; [SECOND_SCREEN.md](SECOND_SCREEN.md);
@@ -31,7 +99,7 @@ memory", §"Sequencing and optional Rhythm firmware"; `web/fm1-bridge.js`;
 
 | Destination | Takes | Cannot take |
 | --- | --- | --- |
-| **FM-1 as USB MIDI host** | The Rhythm's file service (lists, sample and project reads, WAV and `.ncs` writes, verify), Rhythm CCs and notes, MIDI clock in, its own take capture, the engine phrases (slot 1 stays pinned to WTS), the status screen, the one-card record. | Anything while a computer is attached: host mode stops USB audio, CDC and the USB mirror. No 5 V on the port, so the Rhythm needs a powered hub. Bulk traffic has to fit a 64-byte-packet endpoint and the host ring. |
+| **FM-1 as USB MIDI host** | The Rhythm's file service (lists, sample and project reads, WAV and `.ncs` writes, verify), Rhythm CCs and notes, MIDI clock in, its own take capture, the engine phrases (slot 1 stays pinned to WTS), the status screen, the one-card record. | Host mode stops USB audio, CDC and the USB mirror. The FM-1 supplies no 5 V to the Rhythm. Direct and powered-hub enumeration each need a bench result. Bulk traffic has to fit a 64-byte-packet endpoint and the host ring. |
 | **Rhythm module (Arrhythmia)** | Pad grid input and lighting, page buttons, pattern writes into the native project (`MC_PW_WRITE`), kit-flag and layout gestures, the frame-accurate half of ownership. | 8-track phrase storage (module RAM is under 1 KB), any card file read or write (the host calls are note/param/MIDI/UI only; the SD picker is read-only), and **any MIDI input** — `host_midi` is output only, so it cannot receive a state message from the FM-1. |
 | **Phone (BLE MIDI)** | The four second-screen views from FM-1 state (`FS` 0x10–0x32), Mirror as it is today. | Bulk audio. A 30 s mono 48 kHz slot is 2.88 MB; at BLE MIDI's packet rate that is minutes at best, so it is not a transport (estimate; measure only if it ever matters). Default: it shows, it does not command. |
 

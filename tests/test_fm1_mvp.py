@@ -383,8 +383,9 @@ class NativePerformance(unittest.TestCase):
         segments=[60,0,18,1,72,6,6,1,48,12,6,1]
         script=["wait 120",msg(65,3,4),msg(57,4,0,0,0,0,127,0,0,1,*roots),
                 msg(64,1,0,1,0,60,18,0,*segments),"wait 100","expect cb_page 10",
+                "tap EDIT","tap EDIT","expect cb_roll_zoom 2",
                 "shot follow.png","midi USB AD 6B 01","wait 100","shot pin.png",
-                msg(64,2,0,1,127,0,0,0,*segments),"wait 100","shot overview.png"]
+                msg(64,2,0,1,127,0,0,0,*segments),"tap EDIT","expect cb_roll_zoom 0","wait 100","shot overview.png"]
         with tempfile.TemporaryDirectory() as folder:
             path=Path(folder)/"pin.txt";path.write_text("\n".join(script)+"\n")
             subprocess.run([str(HOST),str(path),folder],cwd=folder,check=True)

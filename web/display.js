@@ -18,6 +18,7 @@ export const sectionColors={
   engines:{accent:blue,band:"#183344"},
   trackTwoPicker:{accent:blue,band:"#183344"},
   inserts:{accent:"#d2b8ff",band:"#342842"},
+  fxrack:{accent:"#d2b8ff",band:"#342842"},
   effects:{accent:green,band:"#173a33"},
   step:{accent:"#becdeb",band:"#283449"},
   sample:{accent:"#a5dedf",band:"#21393f"},
@@ -36,7 +37,8 @@ export function drawDisplay(svg,state,menu){
   svg.replaceChildren();
   svg.setAttribute("viewBox","0 0 240 240");
   const entry=menu?.items[state.menuIndex];
-  const name=entry?.[0]??(state.page==="sample"?state.name:"Step "+String(state.step).padStart(2,"0"));
+  const rack=state.page==="fxrack"?state.fxRack:null;
+  const name=rack?.label??entry?.[0]??(state.page==="sample"?state.name:"Step "+String(state.step).padStart(2,"0"));
   const tape=["Beat Repeat","Reverser","Juno chorus","Tape FX"].includes(name);
   const {accent,band}=sectionColors[state.page]??sectionColors.step;
   const group=element(svg,"g",{fill:"none","stroke-width":1.4,"stroke-linecap":"round","stroke-linejoin":"round"});
@@ -86,30 +88,35 @@ export function drawDisplay(svg,state,menu){
     return;
   }
   if(typeof state.bassCutoff==="number"){
-    const amount=state.bassCutoff/127, knee=26+amount*178;
+    const amount=state.bassCutoff/127, res=typeof state.bassResonance==="number"?state.bassResonance:38, knee=26+amount*178;
+    const peak=Math.round(res*14/100);
     rect(0,0,240,18,0,"none",band);
     label(8,13,"ENGINE · BASS",11,accent);label(232,13,"TRACK 2",11,ink,"end");
     label(8,43,"Bass",25);
     rect(183,25,49,18,2,"none",band);label(208,38,"MONO",11,accent,"middle");
 
-    // A control diagram of the low-pass filter. K1 moves the knee horizontally.
+    // A control diagram of the low-pass filter. K1 moves the knee horizontally; K2 shapes the peak.
     rect(8,51,224,95,0,"none","#0a1117");
     for(let x=20;x<232;x+=28)path(`M${x} 58V140`,"#20303b");
-    const rolloff=Math.min(231,knee+58), floor=82+(rolloff-knee);
-    const response=`M9 89H${knee-12}L${knee} 82L${rolloff} ${floor}H231`;
+    const base=89, top=base-peak, rolloff=Math.min(231,knee+51), floor=base+(rolloff-knee);
+    const response=`M9 ${base}H${knee-12}L${knee} ${top}L${rolloff} ${floor}H231`;
     path(response+"V141H9Z","none","#152d3b");
     path(response,accent).setAttribute("stroke-width",2);
-    path(`M${knee} 60V77`,edge);
-    const marker=circle(knee,82,2.5,accent,ink);
+    path(`M${knee} 60V${top-5}`,edge);
+    const marker=circle(knee,top,2.5,accent,ink);
     marker.setAttribute("data-bass-knee","");
 
-    const ring=circle(24,177,12,edge);
-    ring.setAttribute("pathLength","360");
-    ring.setAttribute("stroke-dasharray","270 90");
-    ring.setAttribute("transform","rotate(135 24 177)");
-    const angle=(135+270*amount)*Math.PI/180;
-    path(`M24 177l${8*Math.cos(angle)} ${8*Math.sin(angle)}`,accent).setAttribute("stroke-width",2.5);
-    label(47,169,"K1 Cutoff",14,accent);label(47,196,state.bassCutoff,26);
+    const knob=(cx,title,value)=>{
+      const ring=circle(cx,177,12,edge);
+      ring.setAttribute("pathLength","360");
+      ring.setAttribute("stroke-dasharray","270 90");
+      ring.setAttribute("transform",`rotate(135 ${cx} 177)`);
+      const angle=(135+270*value/127)*Math.PI/180;
+      path(`M${cx} 177l${8*Math.cos(angle)} ${8*Math.sin(angle)}`,accent).setAttribute("stroke-width",2.5);
+      label(cx+21,169,title,13,accent);label(cx+21,196,value,26);
+    };
+    knob(24,"K1 Cutoff",state.bassCutoff);
+    knob(132,"K2 Resonance",res);
     path("M8 208H232","#27363d");
     rect(8,216,41,16,2,edge);label(28,228,"HOLD 2",10,ink,"middle");label(55,229,"Engine",12,dim);
     rect(143,216,32,16,2,edge);label(159,228,"SAVE",10,ink,"middle");label(181,229,"Project",12,dim);
@@ -160,11 +167,12 @@ export function drawDisplay(svg,state,menu){
   const remote=state.page==="effects";
   // Header band y 0-17: domain colour, "SECTION · PAGE" left, position right.
   rect(0,0,240,18,0,"none",band);rect(0,17,240,1,0,"none",accent+"88");
-  const section=menu?(remote?"RHYTHM":state.page==="inserts"?"INSERT":"ENGINE"):(state.page==="sample"?"SAMPLE":"STEP");
-  const page=menu?(remote?"GRID FX":state.page==="inserts"?"FM-1":"FM-1"):"TRACK "+state.track;
+  const section=rack?"FX RACK":menu?(remote?"RHYTHM":state.page==="inserts"?"INSERT":"ENGINE"):(state.page==="sample"?"SAMPLE":"STEP");
+  const page=rack?"FM-1":menu?(remote?"GRID FX":state.page==="inserts"?"FM-1":"FM-1"):"TRACK "+state.track;
   if(state.panelHeading)label(8,13,state.panelHeading,12,accent);
   else{label(8,13,section,11,accent);label(14+section.length*6.2,13,"·  "+page,11,ink);}
-  if(menu)label(232,13,(state.menuIndex+1)+" / "+menu.items.length,11,ink,"end");
+  if(rack)label(232,13,rack.status,11,rack.isDry?dim:accent,"end");
+  else if(menu)label(232,13,(state.menuIndex+1)+" / "+menu.items.length,11,ink,"end");
   // Title y 21-45.
   label(8,40,state.ringsRoll?"Rings piano roll":state.organRoll?"Organ piano roll":name,23,ink);
   // Stage y 50-151: each page's picture, drawn in its original coordinates and fitted here.
@@ -250,15 +258,18 @@ export function drawDisplay(svg,state,menu){
       label(177,159,"ROTOR",10,green,"middle");break;
     }
     case "Tape FX":{
-      chassis(24,81,184,87,7);spool(69,118);spool(163,118);
-      path("M47 129 L61 148 H171 L185 129",state.tape.on?accent:dim);
-      label(116,162,state.tape.on?"WTS  ·  TAPE":"WTS  ·  BYPASS",10,state.tape.on?accent:dim,"middle");
-      break;
+      if(!rack&&state.tape){
+        chassis(24,81,184,87,7);spool(69,118);spool(163,118);
+        path("M47 129 L61 148 H171 L185 129",state.tape.on?accent:dim);
+        label(116,162,state.tape.on?"WTS  ·  TAPE":"WTS  ·  BYPASS",10,state.tape.on?accent:dim,"middle");
+        break;
+      }
     }
     case "Beat Repeat":case "Reverser":
       chassis(32,85,169,80,9);spool(70,114);spool(162,114);path("M48 125 L63 151 H168 L184 125",ink);
       if(name==="Reverser")path("M138 174 H97 l9 -6 M97 174 l9 6",blue);
-      else path("M97 174 h34 l-5 -5 M137 168 v11",accent);break;
+      else if(name==="Beat Repeat")path("M97 174 h34 l-5 -5 M137 168 v11",accent);
+      else path("M70 114 H162",rack&&!rack.isDry?accent:dim);break;
     case "Gater":
       path("M24 156 H216",dim);
       for(let i=0;i<5;i++){const x=27+38*i;path(`M${x} 153 v-47 h18 v47`,i===2?accent:ink);}
@@ -273,7 +284,7 @@ export function drawDisplay(svg,state,menu){
       chassis(26,83,180,83,5);
       for(let i=0;i<3;i++)curve(34,115+i*7,162,18,1.4,[ink,dim,accent][i],i*.7);break;
     case "Juno chorus":{
-      const chorus=state.chorus;
+      const chorus=rack?{...rack.chorus,on:!rack.isDry}:state.chorus;
       chassis(16,78,201,94,7);
       rect(23,85,187,15,0,"none","#b4c3cb");label(29,96,"STEREO   /   CHORUS",11,black);
       ["I","II","I+II"].forEach((value,i)=>{
@@ -300,7 +311,7 @@ export function drawDisplay(svg,state,menu){
       circle(148,122,10,dim,black);circle(185,122,10,dim,black);
       path("M148 122 l-4 -7 M185 122 l5 -6",ink);
       label(147,152,"DECAY",11,dim,"middle");label(185,152,"MIX",11,dim,"middle");break;
-    case "Bypass":
+    case "Bypass":case "Dry":
       circle(36,130,7,ink);circle(204,130,7,ink);path("M44 130 H196",green);break;
     default:
       if(state.page==="sample"){
@@ -344,6 +355,10 @@ export function drawDisplay(svg,state,menu){
     knob(0,"K1 In",Math.round(state.start*127),Math.round(state.start*100)+" %",blue);
     knob(1,"K2 Out",Math.round(state.end*127),Math.round(state.end*100)+" %",blue);
     keycaps([["SEL","Loop"],["PLAY","Fine"],["SAVE","To pad",green]]);
+  }else if(rack){
+    knob(0,"K1 "+rack.controlLabel,rack.controlNorm,rack.controlValue,accent);
+    knob(1,"K2 Mix",Math.round(rack.mix*127/100),rack.mix+"%",rack.isDry?dim:accent);
+    keycaps([["SEL","Effect"],["FX",rack.bypass?"Bypassed":"Active",rack.bypass?undefined:accent]]);
   }else if(!menu){
     knob(0,"K1 Velocity",state.velocity,state.velocity,blue);
     knob(1,"K2 Repeats",Math.min(127,state.repeats*16),state.repeats,accent);

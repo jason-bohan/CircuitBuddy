@@ -17,6 +17,17 @@ Designs: [design/second-screen/](../design/second-screen/) ([sheet](../design/se
 
 The FM-1 stays complete on its own. The phone only shows more; it never holds the only copy of anything.
 
+## Follow vs Pin, logical vs pixel display, and supported connections
+
+- **Logical display vs pixel mirror.** When the FM-1 answers `0x02` with `HELLO`, the companion receives structured instrument state (`PAGE`, `PHRASE`, `PEAKS`, `KIT`, `RACK`, `ENGINE`, `TRANSPORT`, `STATUS`) and renders at the companion screen's own resolution. Do not describe or treat the logical screen as a 240 × 240 pixel mirror. Only older firmware that ignores `0x02` and replies to `00`/`01` streams a 240 × 240 pixel picture; on that fallback path, the iPhone app displays the mirrored 240 × 240 frame and logical-only views such as **Song** are unavailable.
+- **Follow vs Pin.**
+  - **Follow (`Follow FM-1` on / `Live`):** Tracks the FM-1's active page and selected track in real time. Tapping **Song** inspects all eight rack slots on the companion without changing the FM-1's edit target, and tapping **Live** returns to the active page.
+  - **Pin (`Follow FM-1` off):** Freezes the current companion view (for example, a Phrase roll or Sample waveform) while you switch tracks or edit another slot on the FM-1. Incoming state continues to update in the background; turning **Follow FM-1** back on catches up immediately to the FM-1's live view.
+- **Supported connections:**
+  - **iPhone app (`ios/CircuitBuddyDisplay`):** Connects over **Bluetooth MIDI** (`BLE`). Requests logical state (`0x02`) and falls back to the 240 × 240 pixel mirror (`00`/`01`) if no `HELLO` arrives. Physical iPhone pairing and BLE timing require an owner bench check in Xcode.
+  - **Browser viewer (`web/second-screen.html`):** Connects over **USB Web MIDI** (**Connect FM-1** in Edge/Chrome) for live logical state and the `STATUS` audio-load / dropout readout, or replays saved `.syx` captures via **Open recording**. It uses the logical stream only (not the legacy pixel-mirror fallback).
+  - **Audio routing:** Neither Bluetooth MIDI nor USB MIDI carries audio; keep FM-1 analog audio routed into the Rhythm or your monitor path.
+
 ## Protocol (Bluetooth MIDI SysEx, existing "FS" namespace)
 
 All messages are `F0 7D 46 53 <cmd> <payload, 7-bit> F7` and fit in one 58-byte fragment, as the pixel rows do. Numbers above 127 are sent as 7-bit pairs, low byte first.

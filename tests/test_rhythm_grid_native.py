@@ -85,6 +85,9 @@ class NativeGrid(unittest.TestCase):
     def test_selected_track_button_pulses_in_tempo(self):
         self.exercise("track tempo pulse")
 
+    def test_button_note_in_note_view_jumps_to_recorded_note_or_requests_sync(self):
+        self.exercise("note jump")
+
     def exercise(self, synth):
         mod = (Path(__file__).resolve().parents[1] / 'rhythm-companion/02cbgrid.mod').read_bytes()
         magic, w1, w2, chk = struct.unpack_from('<4I', mod, len(mod) - 16)
@@ -721,6 +724,28 @@ class NativeGrid(unittest.TestCase):
             self.assertEqual(cpu.mem_read(0x8000+111,1)[0],120)
             call(clock,2,24,100);call(frame,5)                     # Next beat (pulse 24): 210
             self.assertEqual(cpu.mem_read(0x8000+111,1)[0],210)
+            return
+        if synth=="note jump":
+            for i,mark in enumerate(b"JQ71"):
+                rows[6][(16+i)*5]=mark
+            rows[6][10 * 5 : 10 * 5 + 5] = bytes((72, 1, 100, 7, 0))
+            rows[6][(10 + 16) * 5 + 2] = 12
+            call(init)
+            call(event, 2, 8, 1); call(event, 2, 1, 1); call(event, 2, 8, 0)
+            call(frame, 0); host()
+            for i in range(1, 13): call(frame, i)
+            call(event, 2, 9, 1); call(event, 2, 9, 0)
+            call(frame, 13)
+            notices.clear()
+            call(event, 2, 9, 1); call(event, 2, 9, 0)
+            call(frame, 14)
+            self.assertIn(0xad | (104 << 8) | (59 << 16), notices)
+            self.assertIn(0xad | (105 << 8) | (1 << 16), notices)
+            call(event, 2, 8, 1); call(event, 2, 2, 1); call(event, 2, 8, 0)
+            call(event, 2, 9, 1); call(event, 2, 9, 0)
+            notices.clear()
+            call(event, 2, 9, 1); call(event, 2, 9, 0)
+            self.assertIn(0xad | (108 << 8) | (1 << 16), notices)
             return
         if synth=="kit":
             call(init);call(frame,0);host();call(frame,1)

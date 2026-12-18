@@ -1,7 +1,7 @@
 # CircuitBuddy UI/UX and docs roadmap
 **Astra handoff · December 18, 2026 · Proposed work, not a release announcement**
 
-**First workflow (browser verified):** Astra / Codex landed Sample → WTS → FX → Kit FX on main. Start with the [240 × 240 storyboard](../design/playground/astra-fx/README.md) and [quick start](USER_MANUAL.md#switch-between-wts-and-kit-effects-in-the-browser). The next job is to reuse this complete flow for the connection and Mixer work, then capture the physical pair separately.
+**Browser-verified workflows.** Follow Sample → WTS → FX → Kit FX in the [240 × 240 storyboard](../design/playground/astra-fx/README.md) and [quick start](USER_MANUAL.md#switch-between-wts-and-kit-effects-in-the-browser). For setup, use the [connection walkthrough](EMULATION_DASHBOARD.md) and its [fixture captures](../design/playground/astra-connect/README.md). Mixer and physical-panel parity remain open.
 
 ## Product rules
 
@@ -22,14 +22,14 @@
 ## What Astra can design against today
 
 - **Browser rehearsal:** the [shared FX flow](../tests/test_astra_fx_flow.py) now checks both buttons through delayed Rhythm replies, per-target knob edits, continuing drums and no card writes. Track 2 hold-to-picker also has software coverage. That does not make every macro or mixer value correct on hardware.
-- **Firmware Bench:** [#455 is on main](https://github.com/jason-bohan/CircuitBuddy/pull/455). Live FM‑1 controls and preflight evidence are separate. FM‑1 build 82304C25 runs in the emulator; Rhythm build 7474 in this Bench uses recorded proof. [Connection Rehearsal](https://github.com/jason-bohan/CircuitBuddy/commit/527355f) now steps through all three setups with fixture evidence. **Live Paired Packs and physical direct USB/dock are unverified**; the fixture labels are not device detection. Don’t assume the local Windows preview already pulled main.
+- **Firmware Bench.** Preflight can validate a recorded Rhythm 7474 identity exchange. Connection Rehearsal can also run the compiled FM‑1 host with the live Renode 7474 guest. That pair connects and exchanges MIDI. The guest refuses the SD file session with code `03`, so live named Packs remains blocked there. The separate Fixture runner reads named project and sample files and exercises unplug/reconnect. Cable enumeration, dock power and analog audio still need a physical bench check. [Evidence and recovery steps](EMULATION_DASHBOARD.md)
 - **Kit and Rings:** [a separate staged pack copy](https://github.com/jason-bohan/CircuitBuddy/pull/454) and simulator overlap are verified. A cold reopen on the spare card with both instruments is still a hardware gate. Not every older seven-track arrangement can be converted.
 - **Visual references:** start from the [repo Playground](../design/playground/index.html), [one-instrument design](ONE_INSTRUMENT_DESIGN.md) and [pad conventions](PAD_STYLE.md). The Playground is for design review, not evidence that controls are wired.
 
 ## Fix these stale descriptions first
 
-1. **Bench status language:** the guide still says “Rhythm Passed” for an imported capture. Update it to match the UI: **Recorded proof**. Show the split between **Start live FM‑1**, **Run tests**, and the **Connection Rehearsal** fixture. Keep Paired Packs visibly blocked until there is a live paired trace.
-2. **Standalone setup:** the laptop-free doc has a newer direct waveform procedure and older prose that reads as though there is no direct device path. Separate “works with the read-only fixture” from “confirmed on this cable/dock” and “still needs the bridge.” Add a quick wiring diagram for each topology; never suggest the PC bridge is present in FM‑1 host mode.
+1. **Bench status language updated.** The guide distinguishes recorded proof, live FM‑1 controls, and both Connection Rehearsal runners. A live read requires a matching observed file before the Bench displays its name.
+2. **Standalone setup updated.** The setup guide shows the USB host, MIDI path, and analog audio route for all three topologies. Physical direct-cable and dock results still need recording. [Wiring diagrams](LAPTOP_FREE.md)
 3. **Gallery drift:** recapture the starting screen and end state for every P0 flow from the same tested build. Put build/source and “concept vs working screen” beside each image. Preserve the separate design references rather than replacing them with screenshots of an older preview.
 
 4. **Control reference:** link [the current MIDI map](MIDI_MAP.md) from the guide for engineering. The player’s manual should use the panel labels and gestures, not packet numbers.

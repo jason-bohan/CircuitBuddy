@@ -71,6 +71,10 @@ export async function createBassAudio(context, destination, {
       if (!value(cutoff, 0, 127)) throw RangeError("Invalid Bass Cutoff");
       node.port.postMessage({op:"cutoff", at:frame(when), cutoff});
     },
+    setResonance(resonance, when=context.currentTime) {
+      if (!value(resonance, 0, 127)) throw RangeError("Invalid Bass Resonance");
+      node.port.postMessage({op:"resonance", at:frame(when), resonance});
+    },
     dispose() {
       error = Error("Bass audio disposed");
       refs.clear();
