@@ -16,9 +16,13 @@ from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 
 MODULE = Path(__file__).resolve().parents[1] / "tools/emulation_dashboard/dashboard.py"
+REHEARSAL_MODULE = Path(__file__).resolve().parents[1] / "tools/emulation_dashboard/rehearsal.py"
 spec = importlib.util.spec_from_file_location("dashboard", MODULE)
 dashboard = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(dashboard)
+rehearsal_spec = importlib.util.spec_from_file_location("rehearsal", REHEARSAL_MODULE)
+rehearsal = importlib.util.module_from_spec(rehearsal_spec)
+rehearsal_spec.loader.exec_module(rehearsal)
 
 
 class RunSummary(unittest.TestCase):
@@ -221,6 +225,51 @@ class LocalDashboard(unittest.TestCase):
         ppm.write_bytes(b"P6\n240 240\n255\n")
         with self.assertRaises(ValueError):
             dashboard.lcd_png(ppm)
+
+    def test_rehearsal_routes_and_controls(self):
+        fake_png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
+        def fake_runner(_script):
+            return {
+                "returncode": 0,
+                "stdout": "",
+                "stderr": "",
+                "midi_text": "1588 ms: F0 00 20 -> USBH\n1588 ms: 29 01 63 -> USBH\n1588 ms: 49 F7 00 -> USBH\n",
+                "png_bytes": fake_png,
+                "probes": {"direct_connected": 1, "direct_job": 0, "cb_page": 8, "direct_slot": 37, "direct_peak": 127},
+            }
+        self.server.rehearsal = rehearsal.RehearsalSession(runner=fake_runner)
+        status, body = self.request("/api/rehearsal")
+        self.assertEqual(status, 200)
+        initial = json.loads(body)
+        self.assertEqual(initial["mode"], "direct_usb")
+        self.assertEqual(initial["current_index"], -1)
+        self.assertEqual(self.request("/api/rehearsal/lcd.png")[0], 404)
+
+        # POST without Origin is rejected with 403.
+        self.assertEqual(self.request("/api/rehearsal/next_step", post=True)[0], 403)
+
+        status, body = self.request("/api/rehearsal/next_step", self.base, True)
+        self.assertEqual(status, 200)
+        stepped = json.loads(body)
+        self.assertEqual(stepped["current_step"]["id"], "hold_env")
+        self.assertEqual(stepped["current_step"]["status"], "Passed")
+        self.assertEqual(stepped["midi_trace"][0]["hex"], "F0 00 20 29 01 63 49 F7")
+        self.assertEqual(self.request("/api/rehearsal/lcd.png?v=1"), (200, fake_png))
+
+        self.assertEqual(self.request("/api/rehearsal/mode/bad_mode", self.base, True)[0], 400)
+        status, body = self.request("/api/rehearsal/mode/powered_dock", self.base, True)
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["mode"], "powered_dock")
+
+        status, body = self.request("/api/rehearsal/repeat", self.base, True)
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["current_step"]["id"], "hold_env")
+
+        status, body = self.request("/api/rehearsal/reset", self.base, True)
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["current_index"], -1)
+        self.assertEqual(self.request("/api/rehearsal/lcd.png")[0], 404)
+        self.assertEqual(self.request("/api/rehearsal/unknown", self.base, True)[0], 404)
 
 
 @unittest.skipUnless(os.getenv("CB_LIVE_FM1") and os.getenv("CB_LIVE_FWSC"),

@@ -65,3 +65,52 @@ summary { color:#b5ead7; cursor:pointer; }
 @media (max-width:1060px) {
   .workspace,.live-content,.live-content:has(figure[hidden]) { grid-template-columns:1fr; }
 }
+
+.rehearsal-panel { margin-top:18px; padding:16px; border:1px solid #3a435b; border-radius:10px; background:#1b2030; }
+.rehearsal-panel .tag { color:#c8b7e4; font-family:ui-monospace,monospace; }
+.rehearsal-panel h2 { margin-top:.3rem; }
+.rehearsal-panel button.secondary { background:#394752; color:#eaf5f7; }
+.rehearsal-toolbar { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin:12px 0; }
+.mode-group { display:flex; flex-wrap:wrap; gap:6px; padding:4px; border:1px solid #3a435b; border-radius:8px; background:#131a22; }
+.mode-btn { padding:8px 13px; background:transparent; color:#c0cdd2; border-radius:6px; font-weight:600; }
+.mode-btn[aria-pressed="true"] { background:#b5ead7; color:#10291f; }
+.rehearsal-badges { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.evidence-badge { display:inline-block; padding:.26em .58em; border-radius:5px; font:700 .76rem ui-monospace,monospace; letter-spacing:.04em; background:#253751; color:#c9dfff; border:1px solid #3b5378; }
+.evidence-badge[data-evidence="fixture"] { background:#2a2540; color:#d8c3ff; border-color:#574880; }
+.evidence-badge[data-evidence="live_emulators"] { background:#1c3b32; color:#b5ead7; border-color:#346e5d; }
+.evidence-badge[data-evidence="physical_hardware"] { background:#483823; color:#ffdcaa; border-color:#7d623b; }
+.step-counter { font:600 .82rem ui-monospace,monospace; color:#a8c4cc; }
+.rehearsal-notes { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; padding:10px 12px; border:1px solid #3a435b; border-radius:8px; background:#171b28; margin-bottom:12px; }
+.audio-note { margin:0; color:#e4cba8; font-size:.9rem; }
+.physical-checks { display:flex; flex-wrap:wrap; gap:8px; }
+.check-pill { font-size:.82rem; color:#c0cdd2; display:inline-flex; align-items:center; gap:6px; }
+strong[data-state="unverified"],strong[data-state="Pending"] { background:#35424d; color:#d8e2e8; }
+strong[data-state="Requires PC bridge"],strong[data-state="Bench required"] { background:#483823; color:#ffdcaa; }
+.rehearsal-current { padding:12px 14px; border:1px solid #3a435b; border-radius:8px; background:#171b28; margin-bottom:14px; }
+.rehearsal-current h3 { margin:.25rem 0 0; font-size:1.05rem; }
+.bridge-note { margin:.5em 0 0; padding:8px 10px; border-left:3px solid #ffdcaa; background:#2b241b; color:#ffdcaa; border-radius:4px; font-size:.88rem; }
+.rehearsal-stage { display:grid; grid-template-columns:minmax(240px, 270px) minmax(0, 1.35fr) minmax(220px, .9fr); gap:14px; align-items:start; }
+.device-panel { border:1px solid #3a435b; border-radius:8px; background:#151a26; padding:14px; min-width:0; }
+.device-panel h3 { margin:0; font-size:1rem; }
+.rehearsal-lcd-box { margin:12px 0; }
+.rehearsal-lcd-box figure { margin:0; }
+.telemetry { display:grid; gap:6px; margin:10px 0 0; }
+.telemetry div { display:flex; justify-content:space-between; gap:10px; border-top:1px solid #2b3246; padding-top:6px; font-size:.86rem; }
+.telemetry dt { color:#a8c4cc; }
+.telemetry dd { margin:0; color:#f3f2fb; font-family:ui-monospace,monospace; text-align:right; overflow-wrap:anywhere; }
+.midi-trace { list-style:none; margin:10px 0 0; padding:0; max-height:360px; overflow-y:auto; display:grid; gap:6px; }
+.midi-trace li { padding:8px 10px; border:1px solid #2b3246; border-radius:6px; background:#10141f; font-size:.82rem; }
+.midi-trace li.current-trace { border-color:#b5ead7; background:#152524; }
+.trace-head { display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap; color:#c8b7e4; font-family:ui-monospace,monospace; font-size:.75rem; }
+.trace-hex { display:block; margin-top:4px; color:#b5ead7; font-family:ui-monospace,monospace; font-size:.78rem; }
+.trace-summary { display:block; margin-top:3px; color:#d7dee6; }
+.walkthrough-details { margin-top:14px; }
+.walkthrough-steps { list-style:none; margin:10px 0 0; padding:0; display:grid; gap:8px; }
+.walkthrough-steps li { padding:10px 12px; border:1px solid #2f374d; border-radius:8px; background:#171b28; display:grid; gap:4px; }
+.walkthrough-steps li.is-current { border-color:#b5ead7; background:#18242b; }
+.walkthrough-step-head { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+.walkthrough-step-title { font-weight:700; color:#f3f2fb; }
+.walkthrough-step-meta { color:#a8c4cc; font-size:.82rem; }
+@media (max-width:1060px) {
+  .rehearsal-stage { grid-template-columns:1fr; }
+}

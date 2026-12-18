@@ -152,3 +152,162 @@ el("live-stop").addEventListener("click", () => queueLive("stop"));
 for (const control of liveControls) control.addEventListener("click", () => queueLive(control.dataset.fm1));
 updateLive();
 setInterval(updateLive, 400);
+
+const evidenceLabels = {
+  fixture: "fixture",
+  live_emulators: "live emulators",
+  physical_hardware: "physical hardware",
+};
+function setEvidence(node, value) {
+  const key = value || "fixture";
+  node.dataset.evidence = key;
+  node.textContent = evidenceLabels[key] || key.replaceAll("_", " ");
+}
+function setCheckState(id, value) {
+  const node = el(id);
+  const text = value || "unverified";
+  node.textContent = text;
+  node.dataset.state = text;
+}
+const modeButtons = Array.from(document.querySelectorAll("[data-rehearsal-mode]"));
+const rehearsalActionButtons = [el("rehearsal-next"), el("rehearsal-repeat"), el("rehearsal-reset"), ...modeButtons];
+let rehearsalLcdUrl = "";
+let rehearsalQueue = Promise.resolve();
+let rehearsalBusy = false;
+
+function setRehearsalBusy(flag) {
+  rehearsalBusy = flag;
+  for (const btn of rehearsalActionButtons) btn.disabled = flag;
+}
+
+function paintRehearsal(data) {
+  for (const btn of modeButtons) {
+    const active = btn.dataset.rehearsalMode === data.mode;
+    btn.setAttribute("aria-pressed", String(active));
+  }
+  setEvidence(el("rehearsal-evidence"), data.evidence);
+  const total = data.total_steps || (data.steps ? data.steps.length : 0);
+  const idx = typeof data.current_index === "number" ? Math.min(data.current_index + 1, total) : 0;
+  el("rehearsal-counter").textContent = total ? `Step ${idx} / ${total}` : "Step 0 / 0";
+  el("rehearsal-audio-note").textContent = data.audio_note || "";
+
+  const phys = data.physical_checks || {};
+  setCheckState("phys-cable", phys.cable);
+  setCheckState("phys-dock", phys.dock_power);
+  setCheckState("phys-audio", phys.audio);
+
+  const step = data.current_step || {};
+  el("rehearsal-phase").textContent = (step.phase_title || step.phase || "Rehearsal").toUpperCase();
+  el("rehearsal-step-title").textContent = step.title || "Ready to start";
+  el("rehearsal-step-desc").textContent = step.description || "";
+  status("rehearsal-step-status", step.status || "Pending");
+  setEvidence(el("rehearsal-step-evidence"), step.evidence || data.evidence);
+  const bridgeNote = step.bridge_note || (step.requires_pc_bridge ? "This step still requires PC bridge." : "");
+  el("rehearsal-bridge-note").textContent = bridgeNote;
+  el("rehearsal-bridge-note").hidden = !bridgeNote;
+
+  const lcd = data.lcd || {};
+  setEvidence(el("rehearsal-fm1-evidence"), step.evidence || data.evidence);
+  const nextLcd = lcd.image_url || "";
+  if (nextLcd !== rehearsalLcdUrl) {
+    rehearsalLcdUrl = nextLcd;
+    if (nextLcd) el("rehearsal-lcd-img").src = nextLcd;
+    else el("rehearsal-lcd-img").removeAttribute("src");
+  }
+  el("rehearsal-lcd-figure").hidden = !nextLcd;
+  el("rehearsal-lcd-placeholder").hidden = Boolean(nextLcd);
+  el("rehearsal-lcd-caption").textContent = lcd.revision ? `LCD rev ${lcd.revision} · ${lcd.status_text || ""}` : "";
+  el("rehearsal-fm1-status").textContent = lcd.status_text || "—";
+  el("rehearsal-fm1-link").textContent = lcd.connected ? "Connected" : "Disconnected";
+  el("rehearsal-fm1-pack").textContent = lcd.pack_name || "—";
+  el("rehearsal-fm1-sample").textContent = lcd.sample_name || "—";
+  el("rehearsal-fm1-slot").textContent = lcd.slot ? `Slot ${lcd.slot} · Peak ${lcd.peak ?? 0}` : "—";
+
+  const rhythm = data.rhythm || {};
+  setEvidence(el("rehearsal-rhythm-evidence"), step.evidence || data.evidence);
+  el("rehearsal-rhythm-link").textContent = rhythm.connected ? "Connected" : "Disconnected";
+  el("rehearsal-rhythm-mode").textContent = rhythm.mode_note || data.mode_label || "—";
+  el("rehearsal-rhythm-pack").textContent = rhythm.pack_name || "—";
+  el("rehearsal-rhythm-sample").textContent = rhythm.sample_name || "—";
+  el("rehearsal-rhythm-slot").textContent = rhythm.slot ? `Slot ${rhythm.slot}` : "—";
+
+  const trace = data.midi_trace || [];
+  el("rehearsal-trace-count").textContent = `${trace.length} event${trace.length === 1 ? "" : "s"}`;
+  const traceItems = trace.map((entry) => {
+    const li = document.createElement("li");
+    if (step.id && entry.step_id === step.id) li.className = "current-trace";
+    const head = document.createElement("div");
+    head.className = "trace-head";
+    const dir = document.createElement("span");
+    dir.textContent = `#${entry.seq} · ${entry.direction || ""}`;
+    const chan = document.createElement("span");
+    chan.textContent = `${entry.channel || ""} (${entry.step_id || ""})`;
+    head.append(dir, chan);
+    const hex = document.createElement("code");
+    hex.className = "trace-hex";
+    hex.textContent = entry.hex || "";
+    const sum = document.createElement("span");
+    sum.className = "trace-summary";
+    sum.textContent = entry.summary || "";
+    li.append(head, hex, sum);
+    return li;
+  });
+  el("rehearsal-trace").replaceChildren(...traceItems);
+
+  const steps = data.steps || [];
+  const stepItems = steps.map((item, i) => {
+    const li = document.createElement("li");
+    if (i === data.current_index) li.className = "is-current";
+    const head = document.createElement("div");
+    head.className = "walkthrough-step-head";
+    const title = document.createElement("span");
+    title.className = "walkthrough-step-title";
+    title.textContent = `${i + 1}. ${item.title}`;
+    const badges = document.createElement("div");
+    badges.className = "rehearsal-badges";
+    const st = document.createElement("strong");
+    st.textContent = item.status || "Pending";
+    st.dataset.state = item.status || "Pending";
+    const ev = document.createElement("span");
+    ev.className = "evidence-badge";
+    setEvidence(ev, item.evidence || data.evidence);
+    badges.append(st, ev);
+    head.append(title, badges);
+    const meta = document.createElement("div");
+    meta.className = "walkthrough-step-meta";
+    meta.textContent = `${item.phase_title || item.phase || ""}${item.requires_pc_bridge ? " · Requires PC bridge" : ""}`;
+    li.append(head, meta);
+    return li;
+  });
+  el("rehearsal-steps").replaceChildren(...stepItems);
+}
+
+async function callRehearsal(path, method = "GET") {
+  setRehearsalBusy(true);
+  try {
+    const response = await fetch(path, {method, cache: "no-store"});
+    const payload = await response.json();
+    if (!response.ok) {
+      el("rehearsal-status").textContent = payload.error || "Connection Rehearsal request failed.";
+      return;
+    }
+    el("rehearsal-status").textContent = "Walk through FM-1 and Circuit Rhythm pairing without touching physical hardware or the Rhythm SD card.";
+    paintRehearsal(payload);
+  } catch {
+    el("rehearsal-status").textContent = "Connection Rehearsal disconnected. Reopen the local launcher.";
+  } finally {
+    setRehearsalBusy(false);
+  }
+}
+
+function queueRehearsal(path, method = "GET") {
+  rehearsalQueue = rehearsalQueue.then(() => callRehearsal(path, method));
+}
+
+el("rehearsal-next").addEventListener("click", () => queueRehearsal("/api/rehearsal/next_step", "POST"));
+el("rehearsal-repeat").addEventListener("click", () => queueRehearsal("/api/rehearsal/repeat", "POST"));
+el("rehearsal-reset").addEventListener("click", () => queueRehearsal("/api/rehearsal/reset", "POST"));
+for (const btn of modeButtons) {
+  btn.addEventListener("click", () => queueRehearsal("/api/rehearsal/mode/" + btn.dataset.rehearsalMode, "POST"));
+}
+queueRehearsal("/api/rehearsal", "GET");

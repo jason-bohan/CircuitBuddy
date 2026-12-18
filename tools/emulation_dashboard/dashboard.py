@@ -143,6 +143,8 @@ class Handler(BaseHTTPRequestHandler):
             self.json(403, {"error": "Open the dashboard at its local URL."})
         elif self.path.startswith("/api/fm1/"):
             self.live_request(self.path.removeprefix("/api/fm1/"), write=True)
+        elif self.path.startswith("/api/rehearsal/"):
+            self.rehearsal_request(self.path.removeprefix("/api/rehearsal/"), write=True)
         elif self.path != "/api/run":
             self.json(404, {"error": "Unknown route."})
         elif not self.server.runs.start():
@@ -156,6 +158,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path.startswith("/api/fm1/"):
             self.live_request(self.path.removeprefix("/api/fm1/"), write=False)
+            return
+        if self.path == "/api/rehearsal" or self.path.startswith("/api/rehearsal/"):
+            self.rehearsal_request(self.path.removeprefix("/api/rehearsal").lstrip("/"), write=False)
             return
         if self.path == "/api/run":
             self.json(200, self.server.runs.snapshot())
@@ -212,9 +217,37 @@ class Handler(BaseHTTPRequestHandler):
                                        "and optional websocket-client dependency.") if path == "start" else
                                     "No live FM-1 evidence for this request."})
 
+    def rehearsal_request(self, path, write):
+        rehearsal = getattr(self.server, "rehearsal", None)
+        if rehearsal is None:
+            self.json(404, {"error": "Rehearsal controls are unavailable."})
+            return
+        if not write and path in ("", "status"):
+            self.json(200, rehearsal.snapshot())
+            return
+        if not write and re.fullmatch(r"lcd\.png(?:\?v=\d+)?", path):
+            data = rehearsal.lcd_bytes()
+            if data is None:
+                self.json(404, {"error": "No rehearsal LCD capture yet."})
+            else:
+                self.send(200, "image/png", data)
+            return
+        if write and path in ("next_step", "repeat", "reset"):
+            self.json(200, getattr(rehearsal, path)())
+            return
+        if write and (path.startswith("mode/") or path.startswith("set_mode/")):
+            mode = path.split("/", 1)[1]
+            try:
+                self.json(200, rehearsal.set_mode(mode))
+            except ValueError as exc:
+                self.json(400, {"error": str(exc)})
+            return
+        self.json(404, {"error": "Unknown rehearsal action."})
+
 
 def main():
     from live_fm1 import ACTIONS, LiveFM1
+    from rehearsal import RehearsalSession
 
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("fm1-live", "fwsc", "rhythm", "runs"):
@@ -234,6 +267,7 @@ def main():
     with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
         server.runs = Runs(args)
         server.live = LiveFM1(args.fm1_live, args.fwsc)
+        server.rehearsal = RehearsalSession()
         server.controls = frozenset(ACTIONS) | {"packs"}
         print(f"Open http://127.0.0.1:{server.server_port}/", flush=True)
         try:

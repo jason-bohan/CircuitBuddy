@@ -10,7 +10,7 @@
     <div class="tag">CIRCUITBUDDY / LOCAL EMULATION</div>
     <h1>Firmware Bench</h1>
     <p>Drive a live FM‑1 emulator or verify a firmware build. Neither connects to physical hardware.</p>
-    <nav class="jump" aria-label="Bench views"><a href="#live-title">Live controls</a><a href="#preflight-title">Preflight evidence</a></nav>
+    <nav class="jump" aria-label="Bench views"><a href="#live-title">Live controls</a><a href="#preflight-title">Preflight checks</a><a href="#rehearsal-title">Connection Rehearsal</a></nav>
   </header>
   <div class="workspace">
   <section class="live-panel" aria-labelledby="live-title">
@@ -134,6 +134,107 @@
     </details>
   </section>
   </div>
+  <section class="rehearsal-panel" aria-labelledby="rehearsal-title">
+    <div class="label">
+      <div>
+        <div class="tag">03 / CONNECTION REHEARSAL</div>
+        <h2 id="rehearsal-title">Connection Rehearsal</h2>
+      </div>
+      <div class="actions">
+        <button type="button" id="rehearsal-next">Next step</button>
+        <button type="button" id="rehearsal-repeat" class="secondary">Repeat</button>
+        <button type="button" id="rehearsal-reset" class="secondary">Reset</button>
+      </div>
+    </div>
+    <p id="rehearsal-status" role="status">Walk through FM-1 and Circuit Rhythm pairing without touching physical hardware or the Rhythm SD card.</p>
+
+    <div class="rehearsal-toolbar">
+      <div class="mode-group" role="group" aria-label="Transport mode">
+        <button type="button" class="mode-btn" data-rehearsal-mode="pc_bridge" aria-pressed="false">PC bridge</button>
+        <button type="button" class="mode-btn" data-rehearsal-mode="direct_usb" aria-pressed="false">Direct USB</button>
+        <button type="button" class="mode-btn" data-rehearsal-mode="powered_dock" aria-pressed="false">Powered dock</button>
+      </div>
+      <div class="rehearsal-badges">
+        <span class="evidence-badge" id="rehearsal-evidence" data-evidence="fixture">fixture</span>
+        <span class="step-counter" id="rehearsal-counter">Step 0 / 0</span>
+      </div>
+    </div>
+
+    <div class="rehearsal-notes">
+      <p id="rehearsal-audio-note" class="audio-note"></p>
+      <div class="physical-checks" aria-label="Physical hardware checks">
+        <span class="check-pill">Cable: <strong id="phys-cable" data-state="unverified">unverified</strong></span>
+        <span class="check-pill">Dock power: <strong id="phys-dock" data-state="unverified">unverified</strong></span>
+        <span class="check-pill">Audio: <strong id="phys-audio" data-state="unverified">unverified</strong></span>
+      </div>
+    </div>
+
+    <div class="rehearsal-current" id="rehearsal-current">
+      <div class="label">
+        <div>
+          <span class="tag" id="rehearsal-phase">BOOT AND CONNECT</span>
+          <h3 id="rehearsal-step-title">Ready to start</h3>
+        </div>
+        <div class="rehearsal-badges">
+          <strong id="rehearsal-step-status" data-state="Pending">Pending</strong>
+          <span class="evidence-badge" id="rehearsal-step-evidence" data-evidence="fixture">fixture</span>
+        </div>
+      </div>
+      <p id="rehearsal-step-desc"></p>
+      <p id="rehearsal-bridge-note" class="bridge-note" hidden></p>
+    </div>
+
+    <div class="rehearsal-stage">
+      <article class="device-panel fm1-rehearsal" aria-labelledby="rehearsal-fm1-title">
+        <div class="label">
+          <h3 id="rehearsal-fm1-title">FM-1</h3>
+          <span class="evidence-badge" id="rehearsal-fm1-evidence" data-evidence="fixture">fixture</span>
+        </div>
+        <div class="rehearsal-lcd-box">
+          <div id="rehearsal-lcd-placeholder" class="lcd-standby" aria-hidden="true">FM-1 LCD<br>STEP TO CAPTURE</div>
+          <figure id="rehearsal-lcd-figure" hidden>
+            <img id="rehearsal-lcd-img" width="240" height="240" alt="Connection Rehearsal FM-1 LCD">
+            <figcaption id="rehearsal-lcd-caption"></figcaption>
+          </figure>
+        </div>
+        <dl class="telemetry">
+          <div><dt>Status</dt><dd id="rehearsal-fm1-status">—</dd></div>
+          <div><dt>Link</dt><dd id="rehearsal-fm1-link">Disconnected</dd></div>
+          <div><dt>Pack</dt><dd id="rehearsal-fm1-pack">—</dd></div>
+          <div><dt>Sample</dt><dd id="rehearsal-fm1-sample">—</dd></div>
+          <div><dt>Slot / Peak</dt><dd id="rehearsal-fm1-slot">—</dd></div>
+        </dl>
+      </article>
+
+      <article class="device-panel trace-panel" aria-labelledby="rehearsal-trace-title">
+        <div class="label">
+          <h3 id="rehearsal-trace-title">MIDI trace</h3>
+          <span class="tag" id="rehearsal-trace-count">0 events</span>
+        </div>
+        <ol id="rehearsal-trace" class="midi-trace" aria-live="polite"></ol>
+      </article>
+
+      <article class="device-panel rhythm-rehearsal" aria-labelledby="rehearsal-rhythm-title">
+        <div class="label">
+          <h3 id="rehearsal-rhythm-title">Circuit Rhythm</h3>
+          <span class="evidence-badge" id="rehearsal-rhythm-evidence" data-evidence="fixture">fixture</span>
+        </div>
+        <dl class="telemetry">
+          <div><dt>Link</dt><dd id="rehearsal-rhythm-link">Disconnected</dd></div>
+          <div><dt>Mode</dt><dd id="rehearsal-rhythm-mode">—</dd></div>
+          <div><dt>Pack</dt><dd id="rehearsal-rhythm-pack">—</dd></div>
+          <div><dt>Sample</dt><dd id="rehearsal-rhythm-sample">—</dd></div>
+          <div><dt>Slot</dt><dd id="rehearsal-rhythm-slot">—</dd></div>
+        </dl>
+        <p class="rhythm-note" id="rehearsal-rhythm-note">Physical cable, dock power, and analog audio checks require physical hardware.</p>
+      </article>
+    </div>
+
+    <details class="walkthrough-details" open>
+      <summary>Walkthrough steps</summary>
+      <ol id="rehearsal-steps" class="walkthrough-steps"></ol>
+    </details>
+  </section>
   <footer>Emulator evidence is separate from physical hardware checks.</footer>
 </main>
 </html>
