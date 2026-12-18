@@ -20,7 +20,7 @@ About 20 minutes. This follows the roadmap's musician story: open a song, shape 
 | **EDIT** | Open the sample browser (in the editor: choose a replacement file) |
 | **SEQ** | Back / cancel |
 | **HOME** | WTS synth page |
-| **FX** | Juno chorus insert |
+| **FX** | On native WTS, opens chorus. In the Buddy Grid browser rehearsal, opens effects for the selected instrument. |
 | **OCT− / OCT+** | Keyboard octave |
 | **GLO** (alone) | Phone display on/off |
 | **ENV** | On the FM page, a short tap steps the modulator decay; **hold ~1.2 s** to switch the FM-1's USB port to host mode, for a direct Rhythm connection, and back |
@@ -44,6 +44,12 @@ About 20 minutes. This follows the roadmap's musician story: open a song, shape 
 ## 2 · See a drum
 
 4. Stop the transport. In **Note** view, tap the kick pad. The FM-1 shows the **Kit** page ([01-kit](../design/system/screens/01-kit.png)): eight pads in their colours, the kick's name and its waveform.
+
+**Try WTS and kit effects over the beat (browser).** Open Buddy Backbeat in the [shipped Buddy Grid rehearsal](BUDDY_PLAY.md#play-buddy-backbeat-with-the-shipped-rhythm-module) with WTS on track 2. Press **Play**.
+
+1. Tap **Sample**, release it, then tap **2**. Play an FM-1 key to hear WTS over the kick and snare.
+2. Tap **FX** on either panel with Shift released. Look for **WTS** and **Track 2** on the FM-1, with **Juno chorus** selected. Hold a key and compare chorus on and off.
+3. With the Rhythm still in Sample view, tap **1** for the kit and press **FX** again. On the starting kit the FM-1 shows **KIT FX · TRACK 1** and **Kick**. Turn FM-1 **K1** to add Drive to the kick while the snare plays. [Knobs and screen labels](USER_MANUAL.md#switch-between-wts-and-kit-effects-in-the-browser)
 
 ## 3 · Find the attack
 

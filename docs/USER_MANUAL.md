@@ -282,7 +282,13 @@ The enlarged display below the FM-1 shows the same artwork as its panel. On **WT
 
 
 
-**FX** opens **Rhythm Grid FX**. Press it again to see **FM-1 inserts**, and select **Juno chorus**. Hold an FM-1 key and click **Enable Juno chorus**. Switch between modes I, II and I+II and turn Tone down to darken the stereo return. On the virtual panel, knob 1 selects mode, knob 2 adjusts tone, and knob 3 turns the chorus on clockwise or bypasses it counterclockwise. The chorus stays on the FM-1 sound while the Rhythm drums play. Save pattern stores it with the song. Rackverb is a visual preview.
+### Switch between WTS and kit effects in the browser
+
+Open [Buddy Backbeat with the shipped Buddy Grid module](BUDDY_PLAY.md#play-buddy-backbeat-with-the-shipped-rhythm-module), with WTS assigned to track 2. Start the beat. Tap **Sample**, release it, then tap **2**. Play an FM-1 key and turn **K2** to hear Scan change the wavetable.
+
+Tap the Rhythm's **FX** key (above *Side Chain*) with Shift released, or tap **FX** on the virtual FM-1. The **FM-1 inserts** menu identifies **WTS** on **Track 2** and initially selects **Juno chorus**. Hold a key, turn **K3** clockwise to enable chorus, then use **K1** for mode I, II or I+II and **K2** for Tone. Turn **K3** counterclockwise to hear the dry note. Juno processes the FM-1 sound before it reaches the Rhythm input. Save pattern stores the chorus settings. Rackverb is a visual preview.
+
+With the Rhythm still in Sample view, tap **1** for the kit and press **FX** again. The FM-1 reads **KIT FX · TRACK 1** above the selected sound. On the starting kit, the larger controls name the target **Track FX · Kick**. **K1** adds Drive (labeled **Distortion** below the screen), **K2** adjusts High-pass and **K3** adjusts Low-pass. Listen to the kick against the snare as you turn a knob. Tap **2**, then **FX**, to return to WTS while the beat plays. The physical pair still needs a bench check for these gestures and labels.
 
 
 
@@ -290,7 +296,7 @@ Press **SEL** on the virtual FM-1 and select **Organ**. Play the keys or click *
 
 
 
-Press **Play** on the Rhythm and **FX** on the FM-1. Choose **Gater** to chop the whole mix, then **Bypass** to hear it dry. Beat Repeat, Reverser, Gater, Auto Filter, Digitiser, Phaser and Vinyl are audible browser models. Their on/off commands use the Rhythm's Grid FX controller numbers. Disconnecting the virtual MIDI cable prevents the FM-1 from changing effects. The Rhythm's own Grid FX buttons still work. Save pattern stores the selected effect with your browser pattern. **SEQ** returns to your selected step. The pop-out shares its current page with the docked panel.
+For master effects in the browser, click **Rhythm Grid FX** beside **FM-1 inserts**. Press **Play** and choose **Gater** to chop the whole mix, then **Bypass** to hear it dry. Beat Repeat, Reverser, Gater, Auto Filter, Digitiser, Phaser and Vinyl are audible browser models. Their on/off commands use the Rhythm's Grid FX controller numbers. Disconnecting the virtual MIDI cable prevents the FM-1 from changing effects. The Rhythm's own Grid FX buttons still work. Save pattern stores the selected effect with your browser pattern. **SEQ** returns to your selected step. The pop-out shares its current page with the docked panel.
 
 
 
