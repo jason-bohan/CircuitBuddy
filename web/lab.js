@@ -26,6 +26,7 @@ import {drawDisplay,sectionColors,trackTwoChoices} from "./display.js";
 import {menus} from "./menus.js";
 import {rhythmEngineChoices} from "./arrhythmia-engine-choices.js";
 import {createArp,arpModes} from "./fm1-arp.js";
+import {FxLockStore,FxLockSession,serializeFxSong,restoreFxSong} from "./fx-locks.js";
 const $=id=>document.getElementById(id),clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
 const names=["Kick","Snare","Hat","Perc","Bass","Clap","Tom","Ride"];
 const colours=["#ffa977","#80d3ff","#8ce5a6","#e1b2ff","#ff878c","#f1ce80","#a3b6ff","#82d9ce"];
@@ -33,6 +34,7 @@ const macros=["Tune","Start","Length","Slope","Distortion","HP Filter","LP Filte
 const stride=64;
 let patternLength=16;
 const storage="circuitbuddy.pattern.v3",rig=new AudioRig(),pad=[],trackKeys=[],cancelTrackKeys=[],dials=[];
+let fxLocks=new FxLockStore(),fxLockSession=new FxLockSession(fxLocks);
 const trackHoldMS=500;
 let trackPress=null,clearHeld=false,clearNext=false;
 let duplicateHeld=false,duplicateArmed=false,duplicateBlocked=false,duplicateSource=null;
@@ -921,28 +923,33 @@ function showMenu(){
    return;
  }
  if(special){
-   if(editPage==="fxrack"){
-     $("menuInspector").style.setProperty("--section-accent",sectionColors.fxrack.accent);
-     const ext=rig.fxRack.extendedView();
-     $("menuTitle").textContent="FM-1 FX Rack · "+ext.label;
-     $("menuDetail").textContent="Supported browser insert route · "+ext.route;
-     $("menuRows").replaceChildren();displayedMenu="";
-     $("chorusControls").hidden=$("scanControl").hidden=true;
-     $("fxRackRoute").textContent=ext.route;
-     $("fxRackSelect").value=ext.effect;
-     $("fxRackBypass").setAttribute("aria-pressed",String(ext.bypass));
-     $("fxRackBypass").textContent=ext.bypass?"Bypassed":"Bypass";
-     $("fxRackMix").value=ext.mix;
-     $("fxRackChorusParams").hidden=ext.effect!=="chorus";
-     $("fxRackTapeParams").hidden=ext.effect!=="tape";
-     $("fxRackChorusMode").value=ext.chorus.mode;
-     $("fxRackChorusTone").value=ext.chorus.tone;
-     $("fxRackTapeDrive").value=ext.tape.drive;
-     $("fxRackTapeWow").value=ext.tape.wow;
-     $("fxRackTapeFlutter").value=ext.tape.flutter;
-     $("audition").hidden=false;
-     return;
-   }
+  if(editPage==="fxrack"){
+   $("menuInspector").style.setProperty("--section-accent",sectionColors.fxrack.accent);
+   const ext=rig.fxRack.extendedView();
+   const targetStep=heldFxStep()??{track:selectedTrack(),step:selected%stride};
+   const stepParams=fxLocks.resolveStepParams(rig.fxRack,targetStep.track,targetStep.step);
+   const lockBadge=stepParams.locked?` · Track ${targetStep.track+1} step ${targetStep.step+1} locked`:"";
+   $("menuTitle").textContent="FM-1 FX Rack · "+ext.label;
+   $("menuDetail").textContent="Supported browser insert route · "+ext.route+lockBadge;
+   $("menuRows").replaceChildren();displayedMenu="";
+   $("chorusControls").hidden=$("scanControl").hidden=true;
+   $("fxRackRoute").textContent=ext.route+lockBadge;
+   $("fxRackSelect").value=ext.effect;
+   $("fxRackBypass").setAttribute("aria-pressed",String(ext.bypass));
+   $("fxRackBypass").textContent=ext.bypass?"Bypassed":"Bypass";
+   $("fxRackMix").value=stepParams.mix;
+   $("fxRackChorusParams").hidden=ext.effect!=="chorus";
+   $("fxRackTapeParams").hidden=ext.effect!=="tape";
+   $("fxRackChorusMode").value=stepParams.chorus.mode;
+   $("fxRackChorusTone").value=stepParams.chorus.tone;
+   $("fxRackTapeDrive").value=stepParams.tape.drive;
+   $("fxRackTapeWow").value=stepParams.tape.wow;
+   $("fxRackTapeFlutter").value=stepParams.tape.flutter;
+   clearStepFxLockBtn.hidden=!stepParams.locked;
+   clearStepFxLockBtn.disabled=!stepParams.locked;
+   $("audition").hidden=false;
+   return;
+  }
    const track=selectedTrack();
    $("menuTitle").textContent=editPage==="arp"?"Arpeggiator":(editPage==="envelope"?"Envelope":"Track FX")+" · "+names[tracks[track].sound];
    $("menuDetail").textContent=editPage==="arp"?"Hold FM-1 keys or a chord. Uses the pattern tempo; does not rewrite steps.":"These controls affect only track "+(track+1)+".";
@@ -1164,9 +1171,11 @@ function render(){
    p.classList.toggle("hit-muted",cell.on&&cell.muted&&!cuePads?.active());
    p.classList.toggle("head",(editingFill?(sections.live==="Fill"?ringsCursor:-1):cursor)===n%stride);p.setAttribute("aria-pressed",cell.on);
    const copying=duplicateSource?.index===n;
+   const fxLocked=fxLocks.hasLock(r,n%stride);
+   p.classList.toggle("fx-locked",fxLocked);
    p.style.outline=copying?"2px solid #8ce5a6":n===selected&&midi?"2px dashed #c5e4da":"";
    p.style.outlineOffset=copying||(n===selected&&midi)?"2px":"";
-   p.title=(editingFill?"Fill · ":"")+names[tracks[r].sound]+" step "+(n%stride+1)+(cell.on&&cell.muted?" · Muted":"")+(copying?" · Copy source":"");p.setAttribute("aria-label",p.title);});
+   p.title=(editingFill?"Fill · ":"")+names[tracks[r].sound]+" step "+(n%stride+1)+(cell.on&&cell.muted?" · Muted":"")+(fxLocked?" · FX lock":"")+(copying?" · Copy source":"");p.setAttribute("aria-label",p.title);});
  $("first").setAttribute("aria-pressed",tr>=4);$("second").setAttribute("aria-pressed",tr<4);$("soundColor").value=tracks[tr].color;
  const cueOverlay=cuePads?.active();
  cuePads?.paint(pad,sections.live,sections.pending,cursor>=0&&cursor%4<2,clock!==null);
@@ -1203,7 +1212,7 @@ function render(){
  modulePanel?.hostTransport(clock!==null);
  showMenu();sendState();
 }
-function cancelAll(){for(const i of [...gesture.keys()])release(i,true);}
+function cancelAll(){for(const i of [...gesture.keys()])release(i,true);fxLockSession.releaseStep();}
 function selectTrack(i){cancelStepModifiers();cancelAll();tr=i;selected=tr*stride+page*8+selected%8;render();}
 function setPage(p){if(buddyPlayRack&&clock!==null)kitFollow=false;cancelStepModifiers();cancelAll();page=editingFill?p%2:p;selected=tr*stride+page*8+selected%8;render();}
 function press(i){
@@ -1227,7 +1236,9 @@ function press(i){
  if(!mixer.open&&(clearHeld||clearNext)){
    clearNext=false;paintClear();
    const step=editorStep(n);
-   if(step.on||step.velocity!==96||step.repeats!==1){
+   const clearedLock=fxLocks.clearLock(track,n%stride);
+   if(step.on||step.velocity!==96||step.repeats!==1||clearedLock){
+     if(clearedLock)rig.applyFxRack();
      writeEditorStep(n,{on:false,velocity:96,repeats:1});dirty();
    }
    render();return;
@@ -1240,10 +1251,11 @@ function press(i){
  enable().then(()=>{rig.drum(tracks[track].sound,velocity,rig.ctx.currentTime,tracks[track].macro,track);render();}).catch(()=>msg("Audio unavailable"));
  if(buddyPlayRack&&!kitPages){render();return;}
  const g={n,held:false,since:performance.now()};gesture.set(i,g);
- g.timer=setTimeout(()=>{g.held=true;tr=Math.floor(n/stride);if(midi){selected=n;editPage="step";}render();},350);pad[i].classList.add("held");
+ g.timer=setTimeout(()=>{g.held=true;tr=Math.floor(n/stride);fxLockSession.holdStep(tr,n%stride);if(midi){selected=n;if(editPage!=="fxrack")editPage="step";}render();},350);pad[i].classList.add("held");
 }
 function release(i,cancel=false){
  const g=gesture.get(i);if(!g)return;gesture.delete(i);clearTimeout(g.timer);pad[i].classList.remove("held");
+ if(gesture.size===0)fxLockSession.releaseStep();
  if(!cancel){if(g.held||performance.now()-g.since>=350){tr=Math.floor(g.n/stride);if(midi)selected=g.n;}
  else{
    const step=editorStep(g.n);
@@ -1487,15 +1499,53 @@ function leaveRhythmEffectView(){
 for(const name of Object.keys(menus))$(name).onclick=()=>openPage(name);
 $("fxRackPage").onclick=()=>openPage("fxrack");
 const updateFxRack=fn=>{rig.setFxRack(fn);dirty();render();};
+function heldFxStep(){
+ if(gesture.size!==1)return null;
+ const [g]=gesture.values();
+ if(!g.held&&performance.now()-g.since<350)return null;
+ const held={track:Math.floor(g.n/stride),step:g.n%stride};
+ fxLockSession.holdStep(held.track,held.step);
+ return held;
+}
+function applyFxSettingsAt(settings,at=rig.ctx?.currentTime??0){
+ rig.chorus?.set(settings.chorus);
+ if(rig.tapeNode&&rig.ctx){
+  for(const [k,v] of Object.entries(settings.tape)){
+   rig.tapeNode.parameters.get(k)?.setTargetAtTime(v,at,.012);
+  }
+ }
+}
+function updateFxRackParam(param,value){
+ const held=heldFxStep();
+ if(held){
+  try{
+   const res=fxLockSession.editParam(rig.fxRack,param,value);
+   applyFxSettingsAt(fxLocks.resolveStepSettings(rig.fxRack,res.track,res.step));
+   dirty();render();
+   msg(`Locked ${rig.fxRack.extendedView().label} ${param} = ${res.value} on Track ${res.track+1} step ${res.step+1}`);
+  }catch(error){msg(error.message);}
+  return;
+ }
+ updateFxRack(r=>r.setParam(param,value));
+}
+const clearStepFxLockBtn=el("button",$("fxRackControls"),"","Clear step FX lock");
+clearStepFxLockBtn.id="fxRackClearLock";clearStepFxLockBtn.type="button";clearStepFxLockBtn.hidden=true;
+clearStepFxLockBtn.onclick=()=>{
+ const target=heldFxStep()??{track:selectedTrack(),step:selected%stride};
+ if(fxLocks.clearLock(target.track,target.step,rig.fxRack.effect)){
+  rig.applyFxRack();dirty();render();
+  msg(`Cleared FX lock on Track ${target.track+1} step ${target.step+1}`);
+ }
+};
 $("fxRackSelect").onchange=e=>updateFxRack(r=>r.select(e.target.value));
 $("fxRackBypass").onclick=()=>updateFxRack(r=>r.setBypass(!r.bypass));
 $("fxRackDry").onclick=()=>updateFxRack(r=>r.returnToDry());
-$("fxRackMix").oninput=e=>updateFxRack(r=>r.setMix(Number(e.target.value)));
-$("fxRackChorusMode").onchange=e=>updateFxRack(r=>r.setParam("mode",Number(e.target.value)));
-$("fxRackChorusTone").oninput=e=>updateFxRack(r=>r.setParam("tone",Number(e.target.value)));
-$("fxRackTapeDrive").oninput=e=>updateFxRack(r=>r.setParam("drive",Number(e.target.value)));
-$("fxRackTapeWow").oninput=e=>updateFxRack(r=>r.setParam("wow",Number(e.target.value)));
-$("fxRackTapeFlutter").oninput=e=>updateFxRack(r=>r.setParam("flutter",Number(e.target.value)));
+$("fxRackMix").oninput=e=>updateFxRackParam("mix",Number(e.target.value));
+$("fxRackChorusMode").onchange=e=>updateFxRackParam("mode",Number(e.target.value));
+$("fxRackChorusTone").oninput=e=>updateFxRackParam("tone",Number(e.target.value));
+$("fxRackTapeDrive").oninput=e=>updateFxRackParam("drive",Number(e.target.value));
+$("fxRackTapeWow").oninput=e=>updateFxRackParam("wow",Number(e.target.value));
+$("fxRackTapeFlutter").oninput=e=>updateFxRackParam("flutter",Number(e.target.value));
 $("chorusOn").onclick=()=>updateChorus({on:!chorus.on});
 $("chorusMode").onchange=()=>updateChorus({mode:Number($("chorusMode").value)});
 $("chorusTone").oninput=()=>updateChorus({tone:Number($("chorusTone").value)});
@@ -1773,12 +1823,21 @@ function schedule(){
    const hit=sections?.live==="Fill"?fillStep(i,absoluteStep,verse):verse;
    if(!t.mute&&hit.on&&!hit.muted)for(let r=0;r<hit.repeats;r++)rig.drum(t.sound,hit.velocity,at+r*beat/hit.repeats,t.macro,i);
   }
+  let fxLockSettings=null;
   tracks.forEach((_,i)=>{
+   const t=tracks[i],verse=steps[i*stride+col];
+   const hit=sections?.live==="Fill"?fillStep(i,absoluteStep,verse):verse;
+   if(!fxLockSettings&&!rig.fxRack.isDry()&&!t.mute&&hit.on&&!hit.muted&&fxLocks.hasLock(i,col,rig.fxRack.effect)){
+    fxLockSettings=fxLocks.resolveStepSettings(rig.fxRack,i,col);
+   }
    // An edited hit near a downbeat can still change with a last-moment cue.
    // Keep common hits and the rest of the bar on the normal audio lookahead.
    if(sections&&nearBar&&fillEdits[i*16+absoluteStep%16])boundaryLanes.push(i);
    else playLane(i);
   });
+  if(!rig.fxRack.isDry()&&fxLocks.hasAny(rig.fxRack.effect)){
+   applyFxSettingsAt(fxLockSettings??rig.fxRack.audioSettings(),at);
+  }
   const ringsStep=nextTick%16;
   rings.schedule(nextTick,at,rig.ctx);
   const padStep=absoluteStep%padLoop.length, moves=[];
@@ -1846,7 +1905,7 @@ function stop(){
  if(organArmed)organLoop.finish(recordTick());
  finishBass();liveBass.clear();stopBassSequenced();
  organArmed=false;releaseChord();panelArp.clear();pendingNotes.clear();organLoop.ends.clear();rig.organ?.stopLoop();heardSpeed=null;rig.setOrgan(organ);
- epoch++;clearInterval(clock);clock=null;for(const t of timers)clearTimeout(t);timers.clear();rig.stopDrums();cursor=-1;render();}
+ epoch++;clearInterval(clock);clock=null;for(const t of timers)clearTimeout(t);timers.clear();rig.stopDrums();rig.applyFxRack();cursor=-1;render();}
 async function togglePlay(){
  if(packPicker?.active()){packPicker.confirm();return;}
  if(clock!==null){stop();return;}
@@ -1907,7 +1966,7 @@ async function save(){if(cardBusy)return;try{
  const part=rings.snapshot(recordTick());
  const pad=OrganLoop.load(padLoop.snapshot());pad.held=new Map(padLoop.held);pad.finish(recordTick());
  const bass=OrganLoop.load(bassLoop.snapshot());bass.held=new Map(bassLoop.held);bass.finish(recordTick());
- const pattern={version:3,patternLength,bpm:bpm(),steps,tracks,...(backbeat?{fillEdits,padMotion,padPreset:program.id,padRegions:bloom.regions,padPatch:bloom.patch.map((v,i)=>i===11?50:i===16?0:v)}:{}),gridEffect:fx,chorus,tape,scan,organ,
+ const pattern={version:3,patternLength,bpm:bpm(),steps,tracks,...(backbeat?{fillEdits,padMotion,padPreset:program.id,padRegions:bloom.regions,padPatch:bloom.patch.map((v,i)=>i===11?50:i===16?0:v)}:{}),gridEffect:fx,...serializeFxSong(rig.fxRack,fxLocks),chorus,tape,scan,organ,
    ...(trackTwoAssigned?{trackTwo:{engine:trackTwoEngine,cutoff:bassCutoff,resonance:bassResonance}}:{}),
    ...(bass.notes.length?{bassLoop:bass.snapshot()}:{}),
    ...(pad.notes.length||hasPadMotion()?{pressureBloom:{length:pad.length,notes:pad.notes}}:{}),
@@ -1942,6 +2001,7 @@ async function loadProject(initial=false){if(cardBusy)return;modulePanel?.startT
  const restoredChorus=p.chorus===undefined?{...defaultChorus}:p.chorus;
  if(!restoredChorus||typeof restoredChorus.on!=="boolean"||!int(restoredChorus.mode,0,2)||!int(restoredChorus.tone,0,127))throw Error();
  const restoredTape=p.tape===undefined?defaultTape:p.tape;if(!validTape(restoredTape))throw Error("Invalid WTS Tape FX");
+ const {fxRack:restoredFxRack,fxLocks:restoredFxLocks}=restoreFxSong(p);
  const savedScan=p.scan===undefined?defaultScan:p.scan;if(!int(savedScan,0,127))throw Error();
  const slotTwo=p.trackTwo===undefined?{engine:"WTS",cutoff:62,resonance:38}:p.trackTwo;
  if(!slotTwo||!["WTS","Bass"].includes(slotTwo.engine)||!int(slotTwo.cutoff,0,127))throw Error("Invalid Track 2 assignment");
@@ -1989,6 +2049,8 @@ async function loadProject(initial=false){if(cardBusy)return;modulePanel?.startT
  bloom.setRegions(restoredRegions);bloom.setPatch(restoredPatch);
  resetMotion();
  setTape(restoredTape);
+ rig.setFxRack(r=>Object.assign(r,restoredFxRack.snapshot()));
+ fxLocks=restoredFxLocks;fxLockSession=new FxLockSession(fxLocks);
  tapTempo.reset();
  organLoop=restoredLoop;cancelAll();scan=savedScan;rig.setScan(scan);chorus=restoredChorus;rig.setChorus(chorus);setEffect(restoredFX);steps=p.steps;tracks=p.tracks;patternLength=p.patternLength;fillEdits=p.fillEdits??Array(128).fill(null);$("tempo").value=p.bpm;
  setArp(engineArps[rig.engine]);$("master").value=p.master??75;$("filter").value=p.filter??0;
@@ -2022,7 +2084,7 @@ if(newClearBtn){
   if(cardBusy)return;
   clearedLabBackup={
    patternLength,bpm:bpm(),steps:structuredClone(steps),tracks:structuredClone(tracks),fillEdits:structuredClone(fillEdits),
-   fx,chorus:structuredClone(chorus),tape:structuredClone(tape),scan,organ:structuredClone(organ),
+   fx,fxRack:rig.fxRack.snapshot(),fxLocks:fxLocks.snapshot(),chorus:structuredClone(chorus),tape:structuredClone(tape),scan,organ:structuredClone(organ),
    organLoop:organLoop.snapshot(),bassLoop:bassLoop.snapshot(),padLoop:padLoop.snapshot(),padMotion:structuredClone(padMotion),
    rings:rings.snapshot(recordTick()),trackTwoAssigned,trackTwoEngine,bassCutoff,bassResonance,engineArps:{...engineArps},
    master:Number($("master").value),filter:Number($("filter").value)
@@ -2035,7 +2097,7 @@ if(newClearBtn){
   trackTwoAssigned=false;trackTwoEngine="WTS";bassCutoff=62;bassResonance=38;
   organLoop=new OrganLoop(16);bassLoop=new OrganLoop(16);padLoop=new OrganLoop(16);padMotion={};
   rings.setLane(null);ringsVersion++;
-  setEffect("");chorus={...defaultChorus};rig.setChorus(chorus);setTape(defaultTape);scan=defaultScan;rig.setScan(scan);
+  setEffect("");rig.setFxRack(r=>r.returnToDry());fxLocks=new FxLockStore();fxLockSession=new FxLockSession(fxLocks);chorus={...defaultChorus};rig.setChorus(chorus);setTape(defaultTape);scan=defaultScan;rig.setScan(scan);
   organ={...defaultOrgan};rig.setOrgan(organ);$("tempo").value=120;
   for(const name of Object.keys(engineArps))engineArps[name]=0;
   setArp(0);$("master").value=75;$("filter").value=0;
@@ -2050,7 +2112,7 @@ if(undoClearLabBtn){
   const b=clearedLabBackup;clearedLabBackup=null;
   stop();cancelAll();clearGridPerformance();cancelDials();
   patternLength=b.patternLength;$("tempo").value=b.bpm;steps=b.steps;tracks=b.tracks;fillEdits=b.fillEdits;
-  setEffect(b.fx);chorus=b.chorus;rig.setChorus(chorus);setTape(b.tape);scan=b.scan;rig.setScan(scan);
+  setEffect(b.fx);rig.setFxRack(r=>Object.assign(r,b.fxRack));fxLocks=FxLockStore.load(b.fxLocks);fxLockSession=new FxLockSession(fxLocks);chorus=b.chorus;rig.setChorus(chorus);setTape(b.tape);scan=b.scan;rig.setScan(scan);
   organ=b.organ;rig.setOrgan(organ);
   organLoop=OrganLoop.load(b.organLoop);bassLoop=OrganLoop.load({...b.bassLoop,rotor:{}});
   padLoop=OrganLoop.load({...b.padLoop,rotor:{}});padMotion=b.padMotion;
@@ -2175,12 +2237,14 @@ window.addEventListener("message",async e=>{
   updateFxRack(r=>r.select(ids[next]));return;
  }
  if(m.type==="delta"&&editPage==="fxrack"&&Number.isInteger(m.d)){
-  if(m.field==="repeats")updateFxRack(r=>r.setMix(r.mix+m.d));
+  const held=heldFxStep();
+  const r=rig.fxRack;
+  const base=held?fxLocks.resolveStepParams(r,held.track,held.step):r;
+  if(m.field==="repeats")updateFxRackParam("mix",base.mix+m.d);
   else if(m.field==="velocity"){
-   const r=rig.fxRack;
-   if(r.activeControl==="mix")updateFxRack(x=>x.setMix(x.mix+m.d));
-   else if(r.effect==="chorus")updateFxRack(x=>x.setParam(x.activeControl,x.chorus[x.activeControl]+m.d));
-   else if(r.effect==="tape")updateFxRack(x=>x.setParam(x.activeControl,x.tape[x.activeControl]+m.d));
+   if(r.activeControl==="mix")updateFxRackParam("mix",base.mix+m.d);
+   else if(r.effect==="chorus")updateFxRackParam(r.activeControl,base.chorus[r.activeControl]+m.d);
+   else if(r.effect==="tape")updateFxRackParam(r.activeControl,base.tape[r.activeControl]+m.d);
   }
   return;
  }

@@ -9,7 +9,14 @@ export const fxRackEffects = Object.freeze([
 ]);
 
 const byId = new Map(fxRackEffects.map((e) => [e.id, e]));
+const paramRanges = Object.freeze({
+  dry: Object.freeze({}),
+  chorus: Object.freeze({ mode: [0, 2], tone: [0, 127], mix: [0, 100] }),
+  tape: Object.freeze({ drive: [0, 100], wow: [0, 100], flutter: [0, 100], mix: [0, 100] }),
+});
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, Math.round(Number(v) || 0)));
+const isPlainObject = (v) => Boolean(v) && typeof v === "object" && !Array.isArray(v);
+const isIntInRange = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
 
 export class FxRack {
   constructor(initial = {}) {
@@ -99,26 +106,120 @@ export class FxRack {
     return this.audioSettings();
   }
 
+  static isLockableParam(effect, param) {
+    const ranges = paramRanges[effect];
+    return Boolean(ranges && Object.hasOwn(ranges, param));
+  }
+
+  static clampParam(effect, param, value) {
+    const ranges = paramRanges[effect];
+    if (!ranges) throw new Error(`Effect ${effect} does not support parameter locks`);
+    const bounds = ranges[param];
+    if (!bounds) throw new Error(`Unknown ${effect} parameter: ${param}`);
+    const num = Number(value);
+    if (!Number.isFinite(num)) throw new Error(`Invalid value for ${effect}.${param}`);
+    return clamp(num, bounds[0], bounds[1]);
+  }
+
+  static fromSnapshot(raw) {
+    if (!isPlainObject(raw)) throw new Error("Invalid FX rack snapshot");
+    const spec = byId.get(raw.effect);
+    if (!spec) throw new Error(`Unsupported FX rack effect: ${raw.effect}`);
+    if (raw.bypass !== undefined && typeof raw.bypass !== "boolean") {
+      throw new Error("Invalid FX rack bypass flag");
+    }
+    if (raw.mix !== undefined && !isIntInRange(raw.mix, 0, 100)) {
+      throw new Error("Invalid FX rack mix");
+    }
+    if (raw.chorus !== undefined) {
+      if (!isPlainObject(raw.chorus) ||
+          (raw.chorus.mode !== undefined && !isIntInRange(raw.chorus.mode, 0, 2)) ||
+          (raw.chorus.tone !== undefined && !isIntInRange(raw.chorus.tone, 0, 127))) {
+        throw new Error("Invalid FX rack chorus settings");
+      }
+    }
+    if (raw.tape !== undefined) {
+      if (!isPlainObject(raw.tape) ||
+          ["drive", "wow", "flutter"].some((k) => raw.tape[k] !== undefined && !isIntInRange(raw.tape[k], 0, 100))) {
+        throw new Error("Invalid FX rack tape settings");
+      }
+    }
+    const rack = new FxRack({
+      effect: raw.effect,
+      bypass: raw.bypass ?? false,
+      mix: raw.mix ?? 100,
+      chorus: raw.chorus,
+      tape: raw.tape,
+    });
+    if (raw.activeControl !== undefined) {
+      if (!spec.controls.includes(raw.activeControl)) {
+        throw new Error(`Invalid FX rack active control: ${raw.activeControl}`);
+      }
+      rack.activeControl = raw.activeControl;
+    }
+    return rack;
+  }
+
+  snapshot() {
+    return {
+      effect: this.effect,
+      bypass: this.bypass,
+      mix: this.mix,
+      activeControl: this.activeControl,
+      chorus: { ...this.chorus },
+      tape: { ...this.tape },
+    };
+  }
+
   isDry() {
     return this.effect === "dry" || this.bypass || this.mix === 0;
   }
 
-  audioSettings() {
-    const chorusActive = this.effect === "chorus" && !this.bypass && this.mix > 0;
-    const tapeActive = this.effect === "tape" && !this.bypass && this.mix > 0;
+  effectiveParams(overrides = null) {
+    const hasOverrides = isPlainObject(overrides);
+    const mix = hasOverrides && overrides.mix !== undefined && this.effect !== "dry"
+      ? clamp(overrides.mix, 0, 100)
+      : this.mix;
+    const chorus = {
+      mode: hasOverrides && this.effect === "chorus" && overrides.mode !== undefined
+        ? clamp(overrides.mode, 0, 2)
+        : this.chorus.mode,
+      tone: hasOverrides && this.effect === "chorus" && overrides.tone !== undefined
+        ? clamp(overrides.tone, 0, 127)
+        : this.chorus.tone,
+    };
+    const tape = {
+      drive: hasOverrides && this.effect === "tape" && overrides.drive !== undefined
+        ? clamp(overrides.drive, 0, 100)
+        : this.tape.drive,
+      wow: hasOverrides && this.effect === "tape" && overrides.wow !== undefined
+        ? clamp(overrides.wow, 0, 100)
+        : this.tape.wow,
+      flutter: hasOverrides && this.effect === "tape" && overrides.flutter !== undefined
+        ? clamp(overrides.flutter, 0, 100)
+        : this.tape.flutter,
+    };
+    return { mix, chorus, tape };
+  }
+
+  audioSettings(overrides = null) {
+    const { mix, chorus, tape } = this.effectiveParams(overrides);
+    const dry = this.effect === "dry" || this.bypass || mix === 0;
+    const chorusActive = this.effect === "chorus" && !this.bypass && mix > 0;
+    const tapeActive = this.effect === "tape" && !this.bypass && mix > 0;
     return {
-      isDry: this.isDry(),
+      isDry: dry,
       chorus: {
         on: chorusActive,
-        mode: this.chorus.mode,
-        tone: this.chorus.tone,
-        mix: chorusActive ? this.mix : 0,
+        mode: chorus.mode,
+        tone: chorus.tone,
+        mix: chorusActive ? mix : 0,
       },
       tape: {
-        drive: this.tape.drive / 100,
-        wow: this.tape.wow / 100,
-        flutter: this.tape.flutter / 100,
-        mix: tapeActive ? this.mix / 100 : 0,
+        drive: tape.drive / 100,
+        wow: tape.wow / 100,
+        flutter: tape.flutter / 100,
+        mix: tapeActive ? mix / 100 : 0,
       },
     };
   }
