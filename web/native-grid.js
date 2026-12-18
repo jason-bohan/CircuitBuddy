@@ -49,7 +49,10 @@ export function nativeGrid({pack, project, openPacks, openEffects, applyStart, o
     openPacks(shiftHeld || e.shiftKey ? "packs" : "projects");
     setShift(false);
   };
-  fx.onclick = e => openEffects(shiftHeld || e.shiftKey);
+  fx.onclick = e => {
+    const shifted = shiftHeld || e.shiftKey;
+    afterPanelInput(() => openEffects(shifted));
+  };
   numbers.forEach((button,i) => button.setAttribute("aria-label", "Number " + (i+1)));
   pads.forEach((button,i) => button.setAttribute("aria-label", "Row " + (1+Math.floor(i/8)) + " pad " + (1+i%8)));
   original.before(panel);
@@ -61,11 +64,11 @@ export function nativeGrid({pack, project, openPacks, openEffects, applyStart, o
   const canRecord = () => buddyPlaySlot || (guestSlot === 9 && trackTwoEngine === "Bass");
   let sampleHeld = false, trackTwoHold = null, cancelNumberTwo;
   let startRoute = null, startEpoch = 0, guestSlot = null, startSample = false;
-  let guestSampleHeld = false, sampleChord = false, startPanelPending = 0, dragStart = null;
+  let guestSampleHeld = false, sampleChord = false, pendingPanelInputs = 0, dragStart = null;
   const heldPads = new Set();
   function startReady() {
     return token && !failed && !exited && !panel.hidden && !document.hidden && !shiftHeld &&
-      startSample && !startPanelPending && !heldPads.size && record.getAttribute("aria-pressed")!=="true" &&
+      startSample && !pendingPanelInputs && !heldPads.size && record.getAttribute("aria-pressed")!=="true" &&
       startRoute?.slot === guestSlot;
   }
   function paintStart() {
@@ -230,13 +233,22 @@ export function nativeGrid({pack, project, openPacks, openEffects, applyStart, o
     }
     paintStart();
   }
+  // Let earlier panel edges settle before looking up the target of a host-side control.
+  function afterPanelInput(action) {
+    const current = generation;
+    function apply() {
+      if (current === generation && token && !failed && !exited && !panel.hidden) action();
+    }
+    if (pendingPanelInputs) chain.then(apply);
+    else apply();
+  }
   function command(cmd, onResponse, stillCurrent) {
     if (!token || failed || exited) return;
     const current = generation, session = token;
     const panelContext = cmd.kind === "panel" && (cmd.group === 1 ||
       (cmd.group === 2 && (cmd.index < 10 || [16,25,26].includes(cmd.index))));
     if (panelContext) {
-      startPanelPending++;
+      pendingPanelInputs++;
       if (cmd.group === 1) {
         if (cmd.value) heldPads.add(cmd.index); else heldPads.delete(cmd.index);
       }
@@ -264,7 +276,7 @@ export function nativeGrid({pack, project, openPacks, openEffects, applyStart, o
       }
     }).catch(error => { if (current === generation) fail(error); }).finally(() => {
       waiting--;
-      if (current === generation && panelContext) { startPanelPending--; paintStart(); }
+      if (current === generation && panelContext) { pendingPanelInputs--; paintStart(); }
     });
   }
   for (const [button, [group,index]] of buttons) {
@@ -317,7 +329,7 @@ export function nativeGrid({pack, project, openPacks, openEffects, applyStart, o
     const session = token;
     token = "";
     guestSlot = null; startSample = guestSampleHeld = sampleChord = false;
-    startPanelPending = 0; heldPads.clear();
+    pendingPanelInputs = 0; heldPads.clear();
     invalidateStart();
     cancelTrackTwoHold();
     sampleHeld = false;
@@ -328,6 +340,7 @@ export function nativeGrid({pack, project, openPacks, openEffects, applyStart, o
   info.textContent = "Loading Buddy Grid…";
   return {
     command,
+    afterPanelInput,
     ownsSelection() { return !exited; },
     cancelTrackTwoHold,
     startTarget(route) {

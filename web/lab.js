@@ -594,7 +594,7 @@ function editUnison(changes){
 }
 $("unisonOn").onclick=()=>editUnison({on:!unison.on});
 $("unisonMix").oninput=()=>editUnison({mix:Number($("unisonMix").value)});
-const choices={engines:0,effects:0,inserts:0};
+const choices={engines:0,effects:0,inserts:menus.inserts.items.findIndex(([name])=>name==="Juno chorus")};
 const ringsIndex=menus.engines.items.findIndex(([name])=>name==="Rings");
 const organIndex=menus.engines.items.findIndex(([name])=>name==="Organ");
 let organ={...defaultOrgan};
@@ -990,10 +990,19 @@ function sendState(force=false){
   if(!$("buddyPlayPanel").hidden)paintBuddyPanel(panelPatch(),padFocus,padNotes,Number($("master").value),program);
   const screenKey=padView?sKey+"/pad/"+program.id+"/"+padFocus+"/"+padView.patch+"/"+padView.notes+"/"+(editingPad?[region.index,region.midi,region.locked,region.loop,region.loopStart,region.loopEnd,!!region.peaks]:padView.step)+"/"+padView.status+(padView.motion?JSON.stringify(padView.motion):""):
     ringsVisible?sKey+"/rings/"+ringsVersion+"/"+ringsCursor:rollVisible?sKey+"/roll/"+rollRenderId+"/"+organCursor:sKey;
-  const displayKey=padView?screenKey+"/"+presetNotice+(showRoll?JSON.stringify(padView.roll):""):screenKey;
+  let panelHeading;
+  if(trackTwoFocus && keyboardEngine()==="WTS"){
+    if(editPage==="inserts")panelHeading="WTS · TRACK 2";
+    if(editPage==="engines")panelHeading="ENGINE · TRACK 2";
+  }else if(buddyPlayRack && keySound.value==="drums"){
+    if(editPage==="trackfx")panelHeading="KIT FX · TRACK 1";
+    if(editPage==="sample")panelHeading="KIT · TRACK 1";
+  }
+  const displayKey=padView?screenKey+"/"+presetNotice+(showRoll?JSON.stringify(padView.roll):""):screenKey+"/"+(panelHeading??"");
   if(!force&&lastScreen===displayKey)return;lastScreen=displayKey;
   const state={app:"CircuitBuddy",type:"state",track:buddyPlayRack&&keySound.value==="drums"?1:track+1,step:selected%stride+1,velocity:s.velocity,repeats:s.repeats,midi,playing:clock!==null,page:editPage,start,end,peaks,name:names[tracks[track].sound]};
   if(editPage==="trackTwoPicker")state.trackTwoPicker={current:trackTwoEngine,staged:stagedEngine,loading:!!bassLoad};
+  if(panelHeading)state.panelHeading=panelHeading;
   if(bassFocused()&&editPage==="engines")state.bassCutoff=bassCutoff;
   state.menuIndex=menuIndex;state.arpName=arpModes[arpMode];state.slots=m.slice();
   if(padView)state.buddyPlay=padView;
@@ -1584,6 +1593,13 @@ function openTrackFX(event){
  if(openFocusedEffects()||view==="TrackFX")return;
  cancelStepModifiers();closeMixer();leaveRhythmEffectView();cancelDials();cancelAll();view="TrackFX";render();
 }
+function openFmEffects(){
+ closeTrackTwoPicker();
+ if(padPerformance()){padFocus=8;render();return;}
+ if(openFocusedEffects(true))return;
+ if(rig.engine==="Organ"){openPage("engines");openOrganPage("fx");return;}
+ openPage("trackfx");
+}
 let panelShift=false,mixerUsesShift=false;
 const keyboardShifts=new Set();
 const shiftHeld=()=>panelShift||keyboardShifts.size>0;
@@ -1959,6 +1975,11 @@ window.addEventListener("message",async e=>{
  if(e.origin!==location.origin||![pop,$("fm").contentWindow].includes(e.source)||e.data?.app!=="CircuitBuddy")return;
  const m=e.data,peer=e.source===pop?"pop":"dock",voice=peer+"-"+m.k;
  if(m.type==="ready"){sendState(true);return;}
+ if(m.type==="button"&&m.b==="FX"){
+   if(modulePanel?.ownsSelection())modulePanel.afterPanelInput(openFmEffects);
+   else openFmEffects();
+   return;
+ }
  if(editPage==="trackTwoPicker"){
    if(m.type==="button"){
      if(m.b==="SEL"){applyTrackTwo();return;}
@@ -1971,7 +1992,7 @@ window.addEventListener("message",async e=>{
  }
  if(bassFocused()){
    if(m.type==="delta"){if(m.field==="velocity"&&Number.isSafeInteger(m.d))setBassCutoff(clamp(bassCutoff+m.d,0,127));return;}
-   if(m.type==="button"&&["FX","ARP","ENV","LFO","EDIT","HOME","SEL","REC"].includes(m.b)){
+   if(m.type==="button"&&["ARP","ENV","LFO","EDIT","HOME","SEL","REC"].includes(m.b)){
      openPage("engines");return;
    }
  }
@@ -2013,7 +2034,6 @@ window.addEventListener("message",async e=>{
  const tapePage=editPage==="inserts"&&menus.inserts.items[choices.inserts][0]==="Tape FX";
  if(m.type==="button"){
    if(tapePage&&m.b==="EDIT"){tapeBank=1-tapeBank;render();return;}
-   if(padPerformance()&&m.b==="FX"){padFocus=8;render();return;}
    if(padPerformance()&&m.b==="SEL"&&padFocus>=13){changePad(padFocus,100-bloom.patch[padFocus]);return;}
    if(m.b==="EDIT"&&padSelected()){
      if(editPage==="padLoop"){openPage("step");return;}
@@ -2023,9 +2043,7 @@ window.addEventListener("message",async e=>{
    }
    if(m.b==="SEQ"){openSequencer();return;}
    if(m.b==="GLO"){if(m.held){closeMixer();modulePanel?.startTarget(null);$("panelSettings").showModal();}else openMixer();return;}
-   if(m.b==="FX"&&openFocusedEffects(true))return;
-   if(m.b==="FX"&&rig.engine==="Organ"){openPage("engines");openOrganPage("fx");return;}
-   if(["SEL","HOME","FX","ARP","ENV"].includes(m.b)){openPage({SEL:"engines",HOME:"engines",FX:"trackfx",ARP:"arp",ENV:"envelope"}[m.b]);return;}
+   if(["SEL","HOME","ARP","ENV"].includes(m.b)){openPage({SEL:"engines",HOME:"engines",ARP:"arp",ENV:"envelope"}[m.b]);return;}
    if(m.b==="LFO"){if(rig.engine==="Organ"){openPage("engines");openOrganPage("edit");$("organRotor").focus();}else msg("No LFO control on this browser engine");return;}
  }
  if(m.type==="menuTurn"&&editPage==="padLoop"&&Number.isInteger(m.d)){

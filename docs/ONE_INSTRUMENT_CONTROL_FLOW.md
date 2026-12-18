@@ -58,6 +58,21 @@ hardware action already passes. For current evidence see the
   include a real held Shift key and the on-screen held Shift gesture in
   testing; don't use a shape change as proof that the module exited.
 
+### Sample → WTS → FX → Kit FX
+
+Start Buddy Backbeat with WTS assigned to Buddy Track 2, Kick selected in the Track 1 kit, and the drums playing. Tap **Sample** and release it. Keep Shift released for both FX buttons. The browser runs the shipped Buddy Grid module and draws the FM-1 LCD. The storyboard shows the four screens at 240 × 240. [Player walkthrough](USER_MANUAL.md#switch-between-wts-and-kit-effects-in-the-browser) · [LCD storyboard and build](../design/playground/astra-fx/README.md)
+
+| View | Gesture | Edit target | Feedback | Cancel or recover | Surface and evidence |
+| --- | --- | --- | --- | --- | --- |
+| Buddy Sample | Tap Rhythm **2** | The instrument assigned to Track 2 | The module confirms **WTS** and the FM-1 shows the synth. | Tap **1** to return to the kit. | Browser verified, [panel rehearsal](../tests/test_astra_fx_flow.py) |
+| WTS | Tap **FX** on either face. Turn FM-1 **K1**. | Juno chorus on the FM-1 sound | **WTS · TRACK 2** and **Juno chorus** identify the page. K1 changes Mode while the beat plays. | Tap **1** to leave WTS. Returning via **2**, **FX** recalls the edited mode in this session. | Browser verified, both FX buttons and Mode readback |
+| WTS FX, Rhythm still in Sample | Tap **1** | Track 1 Drum Kit, initially Kick | The Rhythm reports **Drum Kit**. The FM-1 returns to the kit sound. | Tap **2** to focus WTS again. | Browser verified, slot and LCD readback |
+| Drum Kit | Tap **FX** on either face. Turn FM-1 **K1**. | The selected kit sound | **KIT FX · TRACK 1** appears above **Kick**. K1 changes Drive. K2 and K3 are labeled High-pass and Low-pass. | Tap **2**, then **FX**, to return to WTS. | Browser verified, both FX buttons and Drive readback |
+| Number tap awaiting confirmation | Tap **FX** before the Rhythm reply arrives. | The last confirmed instrument stays selected until the module reports the new one. | FX waits for the reply, then opens the confirmed target. The same backing drums continue. | Let the reply finish. A second FX press is unnecessary. | Browser verified, delayed **2** and **1** replies |
+| Module request failed | Read **Buddy Grid unavailable** and its reason below the Rhythm. | The failed request supplies no new target. | The module panel disables FX and its numbered buttons. Pending FM-1 FX requests are discarded. | Once the simulator and saved project are available, reload the rehearsal, tap **Sample** and select the track again. A fresh session discards old requests. | [Browser implementation](../web/native-grid.js), failure and recovery inspected in code |
+
+The browser rehearsal checks one uninterrupted transport run and zero project writes during the sequence. Cold recall of the knob edits and physical FM-1/Rhythm operation remain unverified for this flow. [Acceptance check](../tests/test_astra_fx_flow.py)
+
 ### Rhythm Start in the playable simulator
 
 In the native Buddy Grid browser rehearsal, press and release **Sample**, then

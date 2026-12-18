@@ -91,6 +91,18 @@ window.addEventListener("message",e=>{
      }
    }
  }
+ if(s.panelHeading){
+   let controls;
+   if(s.page==="trackfx")controls=[["Drive",s.slots[4],127],["High-pass",s.slots[5],127],["Low-pass",s.slots[6],127]];
+   if(s.page==="inserts"&&menus.inserts.items[s.menuIndex]?.[0]==="Juno chorus")
+     controls=[["Mode",s.chorus.mode,2],["Tone",s.chorus.tone,127],["Insert",Number(s.chorus.on),1]];
+   controls?.forEach(([label,value,max],i)=>{
+     const k=panel.knobs["KNOB"+(i+1)];
+     k.g.setAttribute("aria-label",`K${i+1} ${label}`);
+     k.angle=-135+270*value/max;
+     k.ind.setAttribute("transform",`rotate(${k.angle} ${k.x} ${k.y})`);
+   });
+ }
  if(!bp&&!s.midi&&!menus[s.page]&&!["arp","trackfx","envelope"].includes(s.page)){lcd.replaceChildren();displayMessage("MIDI offline");}
  else drawDisplay(lcd,s,menus[s.page]);
  panel.buttonsByLabel.PLAY.g.classList.toggle("lit",s.midi&&s.playing);
