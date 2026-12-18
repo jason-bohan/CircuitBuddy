@@ -461,6 +461,10 @@ async function keyDown(id,note,velocity=127){
      if(pendingNotes.get(id)===token){bloom.attack(rig.ctx,rig.filter,buffer,id,note,velocity);if(editPage==="padLoop")render();else sendState();}
    }else{
      await audio;
+     if(editPage==="engines"&&["Rayon","Knit"].includes(menus.engines.items[choices.engines]?.[0])){
+       msg(menus.engines.items[choices.engines][0]+" is unavailable (design preview only)");
+       return;
+     }
      if(pendingNotes.get(id)===token)panelArp.press(id,note,velocity);
    }
  }catch(error){
@@ -843,9 +847,11 @@ function chooseMenu(index,confirmed=false){
  if(editPage==="engines"){
    const name=menu.items[index][0];
    if(!confirmed&&["WTS","Organ","Rings"].includes(name)){requestKeyboardEngine(name);return;}
+   if(["Rayon","Knit"].includes(name)){choices.engines=index;msg(name+" is unavailable (design preview only)");render();return;}
    setLabEngine(index);dirty();
  }
  else choices[editPage]=index;
+ if(editPage==="inserts"&&menu.items[index][0]==="Rackverb")msg("Rackverb is unavailable (design preview only)");
  if(editPage==="effects"){setEffect(index===0?"":menu.items[index][0]);dirty();}
  render();
 }
@@ -951,8 +957,8 @@ function showMenu(){
    return;
   }
    const track=selectedTrack();
-   $("menuTitle").textContent=editPage==="arp"?"Arpeggiator":(editPage==="envelope"?"Envelope":"Track FX")+" · "+names[tracks[track].sound];
-   $("menuDetail").textContent=editPage==="arp"?"Hold FM-1 keys or a chord. Uses the pattern tempo; does not rewrite steps.":"These controls affect only track "+(track+1)+".";
+   $("menuTitle").textContent=editPage==="arp"?"FM-1 · Local Arpeggiator":(editPage==="envelope"?"Envelope":"Track FX")+" · "+names[tracks[track].sound];
+   $("menuDetail").textContent=editPage==="arp"?"Hold FM-1 keys or a chord (1/16 fixed, 72% gate). Uses the pattern tempo; does not rewrite steps. Hosted Rhythm ARP options (Random, lengths) are unavailable on local FM-1.":"These controls affect only track "+(track+1)+".";
    $("menuRows").replaceChildren();displayedMenu="";
    $("chorusControls").hidden=$("scanControl").hidden=true;
    $("arpControl").hidden=editPage!=="arp";
@@ -968,14 +974,15 @@ function showMenu(){
  $("menuInspector").style.setProperty("--section-accent",sectionColors[editPage].accent);
  const index=choices[editPage];
  $("menuTitle").textContent=menu.title+" · "+menu.caption;
+ const isUnavailableItem=(page,itemName)=>page==="engines"&&["Rayon","Knit"].includes(itemName)||page==="inserts"&&itemName==="Rackverb";
  if(displayedMenu!==editPage){
    $("menuRows").replaceChildren();
-   menu.items.forEach(([name],i)=>{const b=el("button",$("menuRows"),"",name);b.onclick=()=>chooseMenu(i);});
+   menu.items.forEach(([name],i)=>{const b=el("button",$("menuRows"),"",isUnavailableItem(editPage,name)?name+" (Unavailable)":name);b.onclick=()=>chooseMenu(i);});
    displayedMenu=editPage;
  }
  Array.from($("menuRows").children).forEach((b,i)=>{b.setAttribute("aria-pressed",i===index);b.classList.toggle("active",i===index);});
- const [,kind,detail]=menu.items[index];
- $("menuDetail").textContent=kind+" · "+detail;
+ const [itemName,kind,detail]=menu.items[index];
+ $("menuDetail").textContent=(isUnavailableItem(editPage,itemName)?"Unavailable · preview only · ":"")+kind+" · "+detail;
  $("scanControl").hidden=editPage!=="engines"||index!==0;
  $("scan").value=scan;
  const playable=editPage==="engines"&&[0,organIndex,ringsIndex].includes(index);
@@ -1308,7 +1315,7 @@ function releaseTrack(i,cancelled){
  if(engine){
    if(cancelled)return;
    openPage("engines");chooseMenu(i);
-   msg(menus.engines.items[i][0]+(i&&i!==organIndex&&i!==ringsIndex?" · engine preview":" · playable synth"));
+   msg(menus.engines.items[i][0]+(i&&i!==organIndex&&i!==ringsIndex?" · unavailable (preview only)":" · playable synth"));
  }else if(cancelled||performance.now()-at>=trackHoldMS){
    ({tr,selected,editPage}=prior);
    // Restore the view, not a latched or held performance effect. Leaving

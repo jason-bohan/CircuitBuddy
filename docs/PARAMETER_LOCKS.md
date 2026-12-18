@@ -1,6 +1,6 @@
 # Make the knobs playable, then make them lockable
 
-This started as the planned behavior; the first slice below and the LP Filter knob 7 row now ship, and the rest is still planned. Start with the [existing Note grid gestures](SEQUENCER_GESTURES.md): Length changes a held note's gate, and FM-1 K2 sets a WTS Scan lock for one pitch. The Organ bridge already gives Rhythm Start a different job, Rotor, in the [Organ sound view](ORGAN_ENGINE.md#sound-and-controls). Preserve those working gestures and verify the rest of the physical controls before remapping them.
+This started as the planned behavior; the kit Start, Cutoff (LP Filter knob 7), and Drive locks below now ship and are summarized in the [verified destination matrix](#verified-destination-matrix), while the remaining controls are still planned. Start with the [existing Note grid gestures](SEQUENCER_GESTURES.md): Length changes a held note's gate, and FM-1 K2 sets a WTS Scan lock for one pitch. The Organ bridge already gives Rhythm Start a different job, Rotor, in the [Organ sound view](ORGAN_ENGINE.md#sound-and-controls). Preserve those working gestures and verify the rest of the physical controls before remapping them.
 
 ## One gesture, two scopes
 
@@ -27,7 +27,7 @@ Source-level trace of every physical encoder, after the Buddy Mixer, Bass ARP, S
 | 2 · Start | `AF 111`: Organ → Rotor; assigned WTS → Scan; Formant → control 2; **16-sound kit → selected sound's sample Start (this slice)**; Mixer open → slot 2 trim. Held track number: engine browse | Native drum: hit velocity, not Start. Synth: note velocity. **Kit hit held in the bridge: Start lock (this slice)**. **Sample kit view, Rhythm kit pad held: `AF 111` still goes out and the bridge locks that sound's hit nearest the playhead** | Native drum Start lock |
 | 3 · Length | `AF 82`: Mixer slot 3 trim only | Synth: gate | No base edit |
 | 4 · Slope | `AF 83`: Mixer slot 4 trim only | Synth: gate (same as Length) | No Slope destination |
-| 5 · Distortion | `AF 84`: Mixer slot 5 trim only | Nothing | No destination |
+| 5 · Distortion | `AF 84`: Mixer slot 5 trim; Formant macro when Formant is active; otherwise consumed | Nothing (kit Drive is currently edited in the kit panel / `editKitSound("drive", ...)` without `AF 84`) | No Rhythm knob or FM-1 readout for kit Drive |
 | 6 · HP Filter | `AF 85`: Mixer slot 6 trim only | Nothing | No destination |
 | 7 · LP Filter | `AF 86`: Mixer open → slot 7 trim (unchanged). **Mixer closed, 16-sound kit focused → selected sound's base cutoff**; FM-1 Kit page reads CUTOFF ([test](../tests/rhythm-knob7.mjs)). Otherwise consumed | **Kit hit held in the bridge: cutoff lock** | Native drum and synth cutoff |
 | 8 · Resonance | `AF 87`: Mixer slot 8 trim only | Nothing | No destination |
@@ -53,6 +53,19 @@ Kit layout edit ignores all eight knobs.
 | Resample overview | — | Region in | Region out | — |
 | Packs, Files, Wave, Slot | List / choice / engine kind | — | — | — |
 
+## Verified destination matrix
+
+Every destination below is exercised in the simulator/bridge test suite with its exact storage field, clear-to-base rule, and wire/audio isolation.
+
+| Destination | Scope & storage | Range (plain) | Controls & readout | Clear-to-base & isolation | Proof |
+| --- | --- | --- | --- | --- | --- |
+| Kit · Start (`start`) | Base `kit.start[sound]` or per-hit `phrase.notes[step].start` | `0–127` (`0`) | Rhythm Start (`AF 111`, kit focused; held hit or held Rhythm kit pad `AF 113/114` nearest playhead), kit panel slider, `editKitSound("start", delta)`; FM-1 Kit readout param `0` | `clearKitLock("start")` restores `kit.start[sound]` (or `0`) without clearing Cutoff or Drive; adjacent hits/lanes stay sample-identical | [parameter-locks](../tests/parameter-locks.mjs), [rhythm-cue-lock](../tests/rhythm-cue-lock.mjs), [kit-lock-reopen](../tests/kit-lock-reopen.mjs), [multilock-reopen](../tests/multilock-reopen.mjs) |
+| Kit · Cutoff (`cutoff`) | Base `kit.cutoff[sound]` or per-hit `phrase.notes[step].cutoff` | `0–127` (`127`, unfiltered) | Rhythm LP Filter (`AF 86`, Mixer closed & kit focused), kit panel slider, `editKitSound("cutoff", delta)`; FM-1 Kit readout param `1` (`CUTOFF`) | `clearKitLock("cutoff")` restores `kit.cutoff[sound]` (or `127`) without clearing Start or Drive; per-voice filter isolates overlapping tails | [parameter-locks](../tests/parameter-locks.mjs), [rhythm-knob7](../tests/rhythm-knob7.mjs), [kit-lock-reopen](../tests/kit-lock-reopen.mjs), [multilock-reopen](../tests/multilock-reopen.mjs) |
+| Kit · Drive (`drive`) | Base `kit.drive[sound]` or per-hit `phrase.notes[step].drive` | `0–127` (`0`, dry) | Kit panel slider, `editKitSound("drive", delta)` (no `AF 84` Rhythm knob or FM-1 readout yet); 12-byte SysEx `58` when `drive > 0` | `clearKitLock("drive")` restores `kit.drive[sound]` (or `0`) without clearing Start or Cutoff; explicit `0` overrides a driven base; pre-mix per voice | [parameter-locks](../tests/parameter-locks.mjs), [drum-engine](../tests/drum-engine.mjs), [kit-track3-reopen](../tests/kit-track3-reopen.mjs) |
+| WTS / Assigned Synth · Scan (`scan`) | Base `slot.patch[0]` or per-note `phrase.notes[step].scan` | `0–127` | Rhythm Start (`AF 111`) in Sample view for base; FM-1 K2 in Roll for held-step Scan lock | **SEL** clears Scan lock on held step without deleting the note | [wts-archive](../tests/wts-archive.mjs), [SEQUENCER_GESTURES](SEQUENCER_GESTURES.md) |
+| Synth · Pitch / Velocity / Gate | Per-note on held step (`pitch`, `velocity`, `gate`) | MIDI / `1–16383` | Rhythm Tune (`AF 80`, primary WTS pitch), Start (`AF 111`, velocity), Length/Slope (`AF 82/83`, gate) | Edits only the held step | [SEQUENCER_GESTURES](SEQUENCER_GESTURES.md) |
+| FX Rack · Step locks | Per-step per-track lock in `FxLockStore` | Effect-specific | `FxLockSession.holdStep(track, step)` + `editParam(rack, param, value)` | Clearing a step lock restores the rack base value; adjacent steps and other tracks stay at base | [fx-locks-recall](../tests/fx-locks-recall.mjs) |
+
 ## First slice: kit Start and cutoff (2026-12-13)
 
 The locks live in the bridge and the kit mixer, not in `grid.c`: the 16-sound kit's steps are bridge data, and the module has no RAM to spare. `02cbgrid.mod` is unchanged.
@@ -61,7 +74,7 @@ The locks live in the bridge and the kit mixer, not in `grid.c`: the 16-sound ki
 - **Per-hit locks.** `holdKitHit(step, sound)` holds one hit; the same turn then writes `start` or `cutoff` on that note only. `clearKitLock(id)` removes one lock and the hit inherits the sound again. Only locked values are stored, next to the existing WTS `scan` lock.
 - **Renderer.** A shaped hit is `F0 7D 43 42 58 pack sample velocity start cutoff F7`. Start is 0–127 of the sample length; cutoff 127 is the unfiltered sample, and an unshaped hit still uses the nine-byte packet. Each voice keeps its own one-pole filter, so a locked tail never colours another voice. See [DRUM_ENGINE.md](DRUM_ENGINE.md).
 - **Browser.** The drum kit panel has Start and Cutoff sliders and **Hold this step's hit**.
-- **Proof.** [`tests/parameter-locks.mjs`](../tests/parameter-locks.mjs) runs the real bridge lane through the compiled mixer: a base Start edit changes both kicks identically and leaves the snare's packets alone; two locks on the step-9 kick leave the step-1 kick and the snare sample-identical in both bars; clearing cutoff keeps Start; save, reload and legacy material check out. [`tests/test_drum_engine.py`](../tests/test_drum_engine.py) proves the voice-level isolation in C.
+- **Proof.** [`tests/parameter-locks.mjs`](../tests/parameter-locks.mjs) runs the real bridge lane through the compiled mixer across 6 test cases: base Start, Cutoff, and Drive edits move every kick identically and leave the snare untouched; Start, Cutoff, and Drive locks on the step-9 kick leave the step-1 kick and the snare sample-identical in both bars; `clearKitLock` restores Start, Cutoff, and Drive independently to their inherited base (and explicit dry `0` overrides a driven base); cold save/reopen recall into an empty session preserves all three locks, rejects out-of-range values, and loads legacy kits unchanged; a removed held hit never falls through to a base edit, and simultaneous tails mix linearly. [`tests/test_drum_engine.py`](../tests/test_drum_engine.py) proves the voice-level isolation in C.
 - **Held Rhythm pad (2026-12-13).** In Sample with the kit focused, a held Buddy Grid kit pad (the module's `AF 113/114` held mask) selects that pad's sound and its hit nearest the playhead, earlier first, through `holdKitHit`. The module now sends Start (`AF 111`) while that pad is held. Lifting the pad releases the hit. With no hit for the sound, Start edits the sound. Proof: `tests/rhythm-cue-lock.mjs` and the native `kit start` case.
 - **LP Filter.** With Mixer closed, Rhythm knob 7 edits the selected kit sound's cutoff or locks the held hit. The [routing test](../tests/rhythm-knob7.mjs) checks the target and the [FM-1 readout](SECTION_CUE_DISPLAY.md).
 

@@ -396,4 +396,108 @@ const tick=()=>new Promise(r=>setTimeout(r,5));
     assert.deepEqual(view.lineIn.controls,{level:false,monitor:false,dryWet:false});
   }finally{feed.close();chB.close();}
 }
+
+// 7. Slice 7: Extended Mixer stays live and preserves fader & line-in state across FM-1
+//    view/Visualizer switches (Kick Trim -> WTS -> Visualizer -> Buddy Mixer reopen).
+{
+  let t=0;
+  const chA=new BroadcastChannel(MIXER_CHANNEL);
+  const chB=new BroadcastChannel(MIXER_CHANNEL);
+  const feed=mixerFeed({channel:chA,now:()=>t});
+  const source=mixerSource({now:()=>t});
+  chB.onmessage=({data})=>{source.receive(data);};
+  try{
+    feed.rack([1,2,1, 2,1,2, 0,0,0, 4,1,1, 0,0,0, 0,0,0, 0,0,0, 8,1,1]);
+    feed.mask(0b10000001);
+    feed.lineIn({available:true,source:"AudioBox USB",level:72,monitor:true,dryWet:35,meter:null,
+      controls:{level:true,monitor:true,dryWet:true}});
+    feed.message([...cb,107,4,1,247]);
+    feed.message([...cb,107,9,100,68,100,81,100,100,100,100,88,247]);
+    feed.message([...cb,107,7,1,1,2,68,88,4,6,247]);
+    await tick();
+
+    let model=source.live();
+    assert.equal(model.live,true);
+    assert.equal(model.connected,true);
+    assert.equal(model.mixerOpen,true);
+    assert.equal(model.channels[1].level,68);
+    assert.equal(model.channels[1].controls.level,true);
+    assert.equal(model.channels[3].level,81);
+    assert.equal(model.master.level,88);
+    assert.deepEqual(model.master.meter,[4,6]);
+    assert.equal(model.lineIn.level,72);
+    assert.equal(model.lineIn.monitor,true);
+    assert.equal(model.lineIn.dryWet,35);
+
+    // Switch FM-1 to Kick Trim (mixerOpen=false, vz=false): Extended stays live and preserves state.
+    t+=400;
+    feed.message([...cb,107,4,0,247]);
+    await tick();
+    source.receive({...feed.snapshot(),vz:false});
+    model=source.live();
+    assert.equal(model.live,true);
+    assert.equal(model.connected,true);
+    assert.equal(model.mixerOpen,false);
+    assert.equal(model.channels[1].level,68);
+    assert.equal(model.channels[3].level,81);
+    assert.equal(model.channels[1].controls.level,false);
+    assert.equal(model.master.level,88);
+    assert.equal(model.master.meter,null);
+    assert.equal(model.lineIn.available,true);
+    assert.equal(model.lineIn.level,72);
+    assert.equal(model.lineIn.monitor,true);
+    assert.equal(model.lineIn.dryWet,35);
+    assert.deepEqual(model.lineIn.controls,{level:true,monitor:true,dryWet:true});
+
+    // Switch FM-1 to WTS (mixerOpen=false, vz=false): fader & line-in state remain preserved.
+    t+=400;
+    source.receive({...feed.snapshot(),vz:false});
+    model=source.live();
+    assert.equal(model.live,true);
+    assert.equal(model.connected,true);
+    assert.equal(model.mixerOpen,false);
+    assert.equal(model.channels[1].level,68);
+    assert.equal(model.channels[3].level,81);
+    assert.equal(model.lineIn.level,72);
+    assert.equal(model.lineIn.monitor,true);
+    assert.equal(model.lineIn.dryWet,35);
+
+    // Switch FM-1 to Visualizer (mixerOpen=false, vz=true): Extended stays live, read-only trims & line-in intact.
+    t+=400;
+    source.receive({...feed.snapshot(),vz:true});
+    model=source.live();
+    assert.equal(model.live,true);
+    assert.equal(model.connected,true);
+    assert.equal(model.mixerOpen,false);
+    assert.equal(model.status,"Buddy Mixer closed · levels as last read");
+    assert.equal(model.channels[1].level,68);
+    assert.equal(model.channels[3].level,81);
+    assert.equal(model.master.level,88);
+    assert.equal(model.master.meter,null);
+    assert.equal(model.lineIn.available,true);
+    assert.equal(model.lineIn.level,72);
+    assert.equal(model.lineIn.monitor,true);
+    assert.equal(model.lineIn.dryWet,35);
+
+    // Reopen Buddy Mixer over Visualizer (mixerOpen=true, vz=true): editable trims & line-in preserved, meter waits for fresh snapshot.
+    t+=400;
+    feed.message([...cb,107,4,1,247]);
+    await tick();
+    source.receive({...feed.snapshot(),vz:true});
+    model=source.live();
+    assert.equal(model.live,true);
+    assert.equal(model.connected,true);
+    assert.equal(model.mixerOpen,true);
+    assert.equal(model.channels[1].level,68);
+    assert.equal(model.channels[1].controls.level,true);
+    assert.equal(model.channels[3].level,81);
+    assert.equal(model.channels[3].controls.level,true);
+    assert.equal(model.master.level,88);
+    assert.equal(model.master.meter,null);
+    assert.equal(model.master.note,"Waiting for meter");
+    assert.equal(model.lineIn.level,72);
+    assert.equal(model.lineIn.monitor,true);
+    assert.equal(model.lineIn.dryWet,35);
+  }finally{feed.close();chB.close();}
+}
 console.log("Mixer live: bridge state reaches the view, editable trim with matching readback, distinct line-in & blank meters, demo unchanged.");
