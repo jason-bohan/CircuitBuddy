@@ -40,3 +40,28 @@ footer { margin-top:25px; letter-spacing:.035em; }
 @media (max-width:760px) { .live-content { grid-template-columns:1fr; } }
 
 .control-deck button[data-lit=true] { background:#b5ead7; color:#10291f; box-shadow:0 0 0 2px #447964; }
+
+/* The two jobs look related without implying a live session verifies a build. */
+:root { background:#10131d; color:#f3f2fb; }
+main { max-width:1390px; }
+.bench-header { display:block; border-bottom:1px solid #3a435b; padding-bottom:6px; }
+.bench-header .tag,.workspace .tag { color:#c8b7e4; font-family:ui-monospace,monospace; }
+.jump { margin:12px 0; gap:18px; }
+.workspace { display:grid; grid-template-columns:minmax(0,1.45fr) minmax(0,1fr); gap:16px; align-items:start; margin-top:18px; }
+.workspace .live-panel,.preflight { margin:0; padding:16px; border:1px solid #3a435b; border-radius:10px; background:#1b2030; min-width:0; }
+.preflight h2 { margin-top:.3rem; }
+.preflight .summary { margin-top:12px; padding:9px; border-color:#3a435b; background:#171b28; border-radius:5px; }
+.checks { list-style:none; margin:12px 0; padding:0; }
+.checks li { border-top:1px solid #3a435b; padding:10px 0 4px; }
+.checks h3 { margin:0; font-size:1rem; }
+.checks p { margin:.35em 0; }
+strong[data-state="Recorded proof"] { background:#253751; color:#c9dfff; }
+summary { color:#b5ead7; cursor:pointer; }
+.live-content, .live-content:has(figure[hidden]) { grid-template-columns:minmax(0, 240px) minmax(0, 1fr); align-items:start; }
+.live-screen { min-width:0; }
+.live-screen figure { margin:0; }
+.lcd-standby { width:min(100%,240px); aspect-ratio:1; display:grid; place-content:center; text-align:center; background:#111222; border:6px solid #4a3a68; border-radius:6px; color:#c7b7e3; font:700 .79rem/1.6 ui-monospace,monospace; }
+:focus-visible { outline:2px solid #d8c3ff; outline-offset:3px; }
+@media (max-width:1060px) {
+  .workspace,.live-content,.live-content:has(figure[hidden]) { grid-template-columns:1fr; }
+}

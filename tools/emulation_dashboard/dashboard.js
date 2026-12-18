@@ -10,18 +10,25 @@ const defaults = { fm1: "LCD capture and USB MIDI readback", rhythm: "Applicatio
 let busy = false;
 let generation = 0;
 let captureUrl = "";
+let evidenceKey = null;
 function paint(result) {
   const mode = result.status;
   status("state", mode);
-  status("pair-state", ["Failed", "Blocked"].includes(mode) ? "Blocked" : mode);
+  const paired = result.pair?.status === "Blocked" ? "Blocked" : "Not run";
+  status("pair-state", paired);
+  el("pair-detail").textContent = result.pair?.detail || "This preflight does not run the paired workflow.";
   el("reason").textContent = result.reason || (mode === "Running" ?
     "Running the native firmware preflight…" : "Run the preflight to see evidence from both devices.");
   el("run-id").textContent = result.id ? "Run " + result.id : "";
   for (const device of ["fm1", "rhythm"]) {
     const data = result[device] || {};
-    status(device + "-state", data.status || (mode === "Failed" ? "Not verified" : mode));
+    const mark = data.evidence === "recorded_usb_capture" && data.status === "Passed" ?
+      "Recorded proof" : data.status || (["Idle", "Running"].includes(mode) ? mode : "Not verified");
+    status(device + "-state", mark);
     el(device + "-detail").textContent = data.detail || defaults[device];
-    el(device + "-hash").textContent = data.hash ? "Build " + data.build + " · SHA-256 " + data.hash : "";
+    el(device + "-hash").textContent = data.build ? "Build " + data.build +
+      (data.hash ? " · SHA-256 " + data.hash : "") : "";
+    el(device + "-details").hidden = !data.build && !data.capture;
   }
   const prefix = result.id ? "/runs/" + result.id + "/" : "";
   const nextCapture = result.fm1?.capture ? prefix + "lcd.png" : "";
@@ -31,14 +38,18 @@ function paint(result) {
     else el("capture").removeAttribute("src");
   }
   el("lcd").hidden = !nextCapture;
-  const links = Object.keys(labels).filter((key) => result.files?.includes(key));
-  el("evidence").replaceChildren(...links.map((key) => {
-    const a = document.createElement("a");
-    a.textContent = labels[key];
-    a.href = prefix + key;
-    return a;
-  }));
-  el("evidence").hidden = !links.length;
+  const links = prefix ? Object.keys(labels).filter((key) => result.files?.includes(key)) : [];
+  const keyset = JSON.stringify([prefix, links]);
+  if (evidenceKey !== keyset) {
+    evidenceKey = keyset;
+    el("evidence").replaceChildren(...links.map((key) => {
+      const a = document.createElement("a");
+      a.textContent = labels[key];
+      a.href = prefix + key;
+      return a;
+    }));
+  }
+  el("evidence-details").hidden = !links.length;
   el("run").disabled = mode === "Running";
 }
 async function refresh(start = false) {
@@ -81,6 +92,7 @@ function paintLive(data) {
     }
   }
   el("live-lcd").hidden = !active;
+  el("live-placeholder").hidden = active;
   if (active) {
     const frameId = data.generation + "-" + data.revision;
     if (frameId !== liveFrameId) {
