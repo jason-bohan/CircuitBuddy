@@ -9,6 +9,14 @@ lists the bench measurements that decide the shape, and fixes an order.
 
 ## Choose the USB host
 
+USB carries **MIDI and SD file-service traffic only**—never assume USB carries the FM-1's sound into the Rhythm. In all three topologies below, **analog audio travels on a separate cable** (`FM-1 stereo out -> Rhythm Sample In L/Mono & R -> Rhythm Input Monitor -> Rhythm phones / master outputs`), and the **PC bridge** and **FM-1 USB host mode** are mutually exclusive.
+
+| Topology | USB host | USB device(s) | Analog audio route | Hardware status |
+| --- | --- | --- | --- | --- |
+| **PC bridge** | PC (Chrome / Edge browser bridge) | FM-1 (device mode) and Circuit Rhythm (device mode) | `FM-1 analog out -> Rhythm Sample In -> Rhythm Input Monitor (Mn) -> phones / outputs` | Working; required today for SD trim writes, bridge-only kit overrides, and `cbSQ` archive saves ([save routes](SETUP_AND_RECOVERY.md#supported-save-routes)). |
+| **Direct USB (no dock)** | FM-1 (host mode via 1.2 s **ENV** hold; supplies no 5 V VBUS) | Circuit Rhythm (device mode, own power) | `FM-1 analog out -> Rhythm Sample In -> Rhythm Input Monitor (Mn) -> phones / outputs` | **Unverified on physical hardware:** direct no-dock enumeration with independent power is an open bench check. |
+| **Powered dock** | FM-1 (host mode via 1.2 s **ENV** hold) | Powered USB hub -> Circuit Rhythm (device mode) | `FM-1 analog out -> Rhythm Sample In -> Rhythm Input Monitor (Mn) -> phones / outputs` | Fallback when direct USB stays on **Looking for Rhythm**; physical dock enumeration and monitoring still need bench recording. |
+
 ### PC bridge
 
 ```text
