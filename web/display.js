@@ -146,7 +146,7 @@ export function drawDisplay(svg,state,menu){
   }
   if (["trackfx","envelope"].includes(state.page)) {
     const isEnv=state.page==="envelope";
-    rect(0,0,240,22,0,"none",band);label(8,15,(isEnv?"ENV":"FX")+" · TRACK "+state.track,12,accent);
+    rect(0,0,240,22,0,"none",band);label(8,15,state.panelHeading??((isEnv?"ENV":"FX")+" · TRACK "+state.track),12,accent);
     label(8,53,state.name,25);
     const controls=isEnv?[["K1 Slope",state.slots[3]]]:
       [["K1 Drive",state.slots[4]],["K2 High-pass",state.slots[5]],["K3 Low-pass",state.slots[6]]];
@@ -154,7 +154,7 @@ export function drawDisplay(svg,state,menu){
       const y=85+37*i;
       label(10,y,key,14,accent);label(228,y,value,16,ink,"end");path("M10 "+(y+10)+"H230","#314652");
     });
-    label(8,224,"Selected track only",13,dim);
+    label(8,224,state.panelHeading?"Selected kit sound":"Selected track only",13,dim);
     return;
   }
   const remote=state.page==="effects";
@@ -162,7 +162,8 @@ export function drawDisplay(svg,state,menu){
   rect(0,0,240,18,0,"none",band);rect(0,17,240,1,0,"none",accent+"88");
   const section=menu?(remote?"RHYTHM":state.page==="inserts"?"INSERT":"ENGINE"):(state.page==="sample"?"SAMPLE":"STEP");
   const page=menu?(remote?"GRID FX":state.page==="inserts"?"FM-1":"FM-1"):"TRACK "+state.track;
-  label(8,13,section,11,accent);label(14+section.length*6.2,13,"·  "+page,11,ink);
+  if(state.panelHeading)label(8,13,state.panelHeading,12,accent);
+  else{label(8,13,section,11,accent);label(14+section.length*6.2,13,"·  "+page,11,ink);}
   if(menu)label(232,13,(state.menuIndex+1)+" / "+menu.items.length,11,ink,"end");
   // Title y 21-45.
   label(8,40,state.ringsRoll?"Rings piano roll":state.organRoll?"Organ piano roll":name,23,ink);
@@ -358,7 +359,7 @@ export function drawDisplay(svg,state,menu){
     const ch=state.chorus;
     knob(0,"K1 Mode",ch.mode*42,["I","II","I+II"][ch.mode],accent);
     knob(1,"K2 Tone",ch.tone,ch.tone,accent);
-    keycaps([["HOME","WTS"],["SEL",ch.on?"Insert on":"Insert off",ch.on?accent:undefined]]);
+    keycaps([["HOME","Engine"],["K3",ch.on?"Insert on":"Bypassed",ch.on?accent:undefined]]);
   }else if(name==="Rings"){
     knob(0,"Sound",null,"Str pluck",blue);
     knob(1,"Loop",null,"16 steps",green);
