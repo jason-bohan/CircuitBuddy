@@ -129,7 +129,7 @@ export function validateSlots(saved){
   return saved;
 }
 
-export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},onRack=()=>{},onMode=()=>{},hosted,onReassign=()=>{},lengthMode,trackProtocol=()=>true,storage=localStorage}){
+export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},onRack=()=>{},onMode=()=>{},onJumpCR=()=>{},hosted,onReassign=()=>{},lengthMode,trackProtocol=()=>true,storage=localStorage}){
   const voiceChannel=(type,index)=>type===bass||type===chord||type===fmSynth||type===organ?bassChannels[index-2]:type===resample && !trackProtocol()?13:index;
   let browsing=0,transfer=0,closed=false,primary=false,primaryPatch=initialWTS();
   let arpCapable=false;
@@ -478,13 +478,24 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       fm.send([173,104,base]);fm.send([173,107,Number(pinned!==null)]);
       fm.send([...header,57,state,Number(take.mode==="replace"),f.bar&127,f.bar>>7&127,f.bar>>14&127,f.step,f.carry,f.carryTicks,1,...f.pairs,247]);
     }
-    const geometry=JSON.stringify([f.bar,f.segments,focus,gate,hit?.scan]);
+    const geometry=JSON.stringify([f.bar,f.segments,focus,gate,hit?.scan,hit?.velocity]);
     if(polyStamp===geometry)return;
     polyStamp=geometry;
     viewSerial=(viewSerial+1)&127;
     const parts=Math.max(1,Math.ceil(f.segments.length/32));
     for(let i=0;i<parts;i++)fm.send([...header,64,viewSerial,i,parts,gate?focus.step:127,gate?focus.pitch:0,(gate||0)&127,Math.min(16383,gate||0)>>7,...f.segments.slice(i*32,i*32+32).flat(),247]);
-    if(gate)fm.send([...header,86,selected,focus.step,focus.pitch,Number(hit.scan!==undefined),hit.scan??0,247]);
+    if(gate)fm.send([...header,86,selected,focus.step,focus.pitch,Number(hit.scan!==undefined),hit.scan??0,hit?.velocity??96,247]);
+  }
+  function jumpCRToNote(){
+    if(selected<2 || !slots[selected] || !focus)return false;
+    const targetPage=Math.floor(focus.step/8)&1;
+    const targetBase=Math.max(29,Math.min(100,focus.pitch-1));
+    base=targetBase;
+    fm.send([173,104,base]);fm.send([173,105,targetPage]);
+    onJumpCR({slot:selected,step:focus.step,pitch:focus.pitch,base:targetBase,page:targetPage});
+    report("CR grid -> Step "+(focus.step+1)+" · Page "+(targetPage+1)+" · Base "+targetBase);
+    showRoll(slots[selected].take);
+    return true;
   }
   let editView=false;
   function openRoll(s){
@@ -617,6 +628,28 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
         const hit=s.take.pitches(focus.bar*16+focus.step).find(n=>n.pitch===focus.pitch);
         if(hit){if(d.length===9)delete hit.scan;else hit.scan=d[8];save();showRoll(s.take);}
       }
+      return true;
+    }
+    if(d.length===11 && header.every((v,i)=>d[i]===v) && d[4]===89 && d[5]===selected && s){
+      const bar=focus?.bar??gridBar(s.take),step=d[6],pitch=d[7],param=d[8],delta=d[9]-64;
+      const voices=s.take.pitches(bar*16+step),n=voices.find(v=>v.pitch===pitch);
+      if(n){
+        if(param===1)n.gate=Math.max(1,Math.min(16383,n.gate+delta));
+        else if(param===2)n.velocity=Math.max(1,Math.min(127,n.velocity+delta));
+        else if(param===3){const next=Math.max(29,Math.min(103,n.pitch+delta));if(!voices.some(v=>v!==n && v.pitch===next)){n.pitch=next;if(focus)focus.pitch=next;}}
+        s.take.polyBar=-1;save();showRoll(s.take);
+      }
+      return true;
+    }
+    if(d.length===8 && header.every((v,i)=>d[i]===v) && d[4]===90 && d[5]===selected && s){
+      const bar=gridBar(s.take),step=d[6],voices=s.take.pitches(bar*16+step);
+      if(voices.length){focus=heldSteps.select(voices[0].pitch,step,bar);editView=true;showRoll(s.take);}
+      return true;
+    }
+    if(d.length===9 && header.every((v,i)=>d[i]===v) && d[4]===91 && d[5]===selected && s){
+      const bar=focus?.bar??gridBar(s.take),step=d[6],pitch=d[7];
+      if(!focus || focus.step!==step || focus.pitch!==pitch)focus=heldSteps.select(pitch,step,bar);
+      jumpCRToNote();
       return true;
     }
     if(d[0]===240 && (d.length===11 || d.length===17) && header.every((b,i)=>b===d[i]) && d[4]===73 && d[5]===selected && s?.type===bass){
@@ -788,6 +821,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       if(d[1]===103){if(editView)display();viewStamp=polyStamp="";editView=false;focus=null;heldSteps.clear();return true;}
       if(d[1]===104)base=d[2];
       if(d[1]===107)pinned=d[2]?(pinned??displayedBar(lane.take)):null;
+      if(d[1]===108){jumpCRToNote();return true;}
       if(!editView && [synth,bass,chord,fmSynth,organ,formant].includes(lane.type)){fm.send([...header,65,selected,lane.type,247]);viewStamp=polyStamp="";}
       editView=true;if([synth,bass,chord,fmSynth,organ,formant].includes(lane.type))showRoll(lane.take);return true;
     }
@@ -924,7 +958,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     };
   }
   return {sections,receiveFM,receiveCR,project,snapshot,primarySnapshotFor,settled,inputTrigger,undo:undoTake,primaryBars,primarySplit:(pitch,vel)=>splitNote(1,synth,pitch,vel),kitState,setKit,finger,strikeSound,toggleKitStep,
-    panic,clearProject,undoClearProject,statusSummary,
+    panic,clearProject,undoClearProject,statusSummary,jumpCRToNote,
     arpReturnTarget(number){
       const i=number-1,slot=slots[i],scope=kit.binding(),kind=slot?.type;
       const sameSlot=()=>!closed && slots[i]===slot;
