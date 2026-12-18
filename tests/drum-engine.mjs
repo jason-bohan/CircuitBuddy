@@ -35,9 +35,11 @@ const module=await WebAssembly.compile(await readFile(new URL("../web/drum-engin
 const rhythm=new SimulatedRhythm(module,samples),fmPackets=[],drumPackets=[];
 const fmOut=Object.assign(midi(fmIn.name),{send:m=>fmPackets.push(Array.from(m))});
 const settings=[240,0,32,41,1,99,9,0,1,2,3,4,5,6,7,...Array(10).fill(0),0,247];
+let expectedPanic=null;
 const crOut=Object.assign(midi(crIn.name),{send(m){
   if(m[4]===88){drumPackets.push(m);assert(rhythm.receive(m));}
   else if(m[6]===73)emit(crIn,settings);
+  else if(expectedPanic && m.length===3 && (m[0]&240)===176 && m[1]===123 && m[2]===0)expectedPanic.push(m);
   else assert.fail("Unexpected native track write: "+m);
 }});
 const access=Object.assign(new EventTarget(),{inputs:[fmIn,crIn],outputs:[fmOut,crOut]});
@@ -164,6 +166,18 @@ assert.equal(lockBand[6],0);assert.equal(lockBand[7],12);
 assert.equal(String.fromCharCode(...lockBand.slice(8,-1)),"LOCK step 1");
 emit(crIn,[175,114,0]);
 disconnect();
+// Model the first STOP just after launch and distinguish two deliberate STOPs
+// from STOP/START/STOP across separate playback cycles.
+expectedPanic=[];
+disconnect=await connect();
+let clock=100;
+const mockedClock=mock.method(performance,"now",()=>clock);
+try{
+  emit(crIn,[252]);assert.equal(expectedPanic.length,0,"first Stop is never double Stop");
+  clock=130;emit(crIn,[250]);
+  clock=160;emit(crIn,[252]);assert.equal(expectedPanic.length,0,"Start resets the Stop sequence");
+  clock=200;emit(crIn,[252]);assert.deepEqual(expectedPanic,Array.from({length:16},(_,ch)=>[176+ch,123,0]));
+}finally{mockedClock.mock.restore();expectedPanic=null;disconnect();}
 // A legacy archive stays readable, and explicit conversion preserves its old
 // modulo-eight sound addresses and the musician's saved physical layout.
 const legacyRefs=[4,3,2,1,0,9,8,7],oldPhrase=phrase(36);

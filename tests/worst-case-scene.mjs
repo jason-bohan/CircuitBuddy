@@ -115,7 +115,7 @@ function scene(seed){
 
   // Focus FM (slot 4), arm an Overdub pass, open its roll on the FM-1.
   cr([175,119,11]);cr([175,109,4]);cr([175,109,1]);cr([173,104,60]);
-  assert.match(reports.at(-1),/Engine 4 · armed · overdub/);
+  assert.match(reports.at(-1),/Track 4 \(FM\) · ARMED · overdub/);
 
   // The second screen: a waveform/trim edit on the sample editor, then the kit page later.
   const screen=createState(), editor=streams["sample-editor"], kitPage=streams.kit;

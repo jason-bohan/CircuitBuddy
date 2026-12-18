@@ -96,9 +96,9 @@ class SongCardTest(unittest.TestCase):
                 cells = master.locator(".cells")
                 sends = monitor.locator("#rhythm-sends")
                 track2 = sends.locator("tbody tr").nth(1).locator("td")
-                demo_faders = monitor.get_by_role("slider")
+                faders = monitor.locator("#lanes, #master").get_by_role("slider")
                 expect(badge).to_have_text("SIMULATED · NOT CONNECTED")
-                expect(demo_faders).to_have_count(17)
+                expect(faders).to_have_count(17)
 
                 slots = [dict(type=0, engine="Empty", level=None) for _ in range(8)]
                 slots[1] = dict(type=2, engine="WTS", level=73, focused=True)
@@ -112,11 +112,14 @@ class SongCardTest(unittest.TestCase):
                     bridge.evaluate("(frame) => feed.postMessage(frame)", frame)
 
                 post(snapshot)
-                expect(badge).to_have_text("LIVE · READ-ONLY FROM THE RIG")
+                expect(badge).to_have_text("LIVE · RIG SYNC")
                 expect(slot.locator(".level")).to_have_text("73%")
                 expect(master.locator(".level")).to_have_text("90%")
                 expect(cells).to_have_attribute("data-blank", "false")
-                expect(demo_faders).to_have_count(0)
+                expect(faders).to_have_count(1)
+                trim = slot.get_by_role("slider", name="WTS trim")
+                expect(trim).to_be_enabled()
+                expect(trim).to_have_value("73")
                 sends.get_by_text("Rhythm delay & reverb sends", exact=False).click()
                 expect(track2).to_have_text(["94", "0"])
 
@@ -127,7 +130,7 @@ class SongCardTest(unittest.TestCase):
                     expect(master.locator(".level")).to_have_text("—")
                     expect(cells).to_have_attribute("data-blank", "true")
                     expect(track2).to_have_text(["—", "—"])
-                    expect(demo_faders).to_have_count(0)
+                    expect(faders).to_have_count(0)
                     expect(monitor.get_by_role("button", name="Reset demo")).not_to_be_visible()
 
                 post(dict(snapshot, connected=False))
@@ -138,13 +141,18 @@ class SongCardTest(unittest.TestCase):
                 fresh = dict(snapshot, slots=new_slots, output=None, meter=None,
                              rhythmSends=dict(source="rhythm-midi-cc", active=False, tracks=tracks))
                 post(fresh)
-                expect(badge).to_have_text("LIVE · READ-ONLY FROM THE RIG")
+                expect(badge).to_have_text("LIVE · RIG SYNC")
                 expect(slot.locator(".level")).to_have_text("—")
                 expect(track2).to_have_text(["—", "—"])
+                expect(faders).to_have_count(0)
                 new_slots[1]["level"] = 0
                 post(dict(fresh, output=88))
                 expect(slot.locator(".level")).to_have_text("0%")
                 expect(master.locator(".level")).to_have_text("88%")
+
+                expect(faders).to_have_count(1)
+                expect(trim).to_be_enabled()
+                expect(trim).to_have_value("0")
 
                 # No explicit disconnect this time. The display must still age out
                 # the last read even though both same-origin tabs are still open.

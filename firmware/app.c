@@ -1222,10 +1222,13 @@ static void cb_input(void){
     else if(push&(1u<<B_EDIT)){cb_replacing=0;cb_region_browser=cb_page==CB_RESAMPLE;cb_request(CB_PACK_LIST);}
     else if(push&(1u<<B_SEQ)){
         uint32_t now=plat_ms();
-        if(back_armed && now-last_back_ms<=350u){
+        /* Cancelling a request or modal is not the first tap of Go Home. */
+        unsigned cancelling=(cb_page==CB_DRUM && cb_editor_cap && cb_dest_mode) ||
+            (cb_page==CB_FILES && (cb_replacing || (cb_loading && cb_kind>=CB_LOAD)));
+        if(!cancelling && back_armed && now-last_back_ms<=350u){
             back_armed=0;cb_dest_mode=0;cb_replacing=0;cb_enter(CB_SYNTH);
         }else{
-            back_armed=1;last_back_ms=now;
+            back_armed=!cancelling;last_back_ms=now;
             if(cb_page==CB_DRUM && cb_editor_cap && cb_dest_mode){if(cb_dest_mode==1)cb_dest_mode=0;cb_dirty=1;}
             else if(cb_page==CB_FILES && cb_replacing){cb_replacing=0;cb_enter(CB_DRUM);if(cb_editor_cap)cb_request(CB_EDITOR_AUDIO);}
             else if(cb_page==CB_FILES && cb_loading && cb_kind>=CB_LOAD)cb_enter(CB_FILES);
