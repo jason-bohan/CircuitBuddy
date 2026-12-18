@@ -1,4 +1,5 @@
 using Antmicro.Renode.Core;
+using Antmicro.Renode.Peripherals.DMA;
 using Antmicro.Renode.Peripherals.Bus;
 
 namespace Antmicro.Renode.Peripherals.SD
@@ -21,7 +22,7 @@ namespace Antmicro.Renode.Peripherals.SD
                 // instead of CMDREND (bit 6).
                 if((val & 0x40u) != 0)
                 {
-                    return (val & ~0x40u) | 0x01u;
+                    return (val & ~0xC0u) | 0x01u;
                 }
             }
             if(offset == 0x14)
@@ -50,12 +51,89 @@ namespace Antmicro.Renode.Peripherals.SD
             {
                 prevCmd = lastCmd;
                 lastCmd = value & 0x3Fu;
+                if(lastCmd == 17 || lastCmd == 18) DmaReadSeeded = false;
             }
             base.WriteDoubleWord(offset, value);
+            if(offset == 0x2C && (value & 0xBu) == 9u && (lastCmd == 24 || lastCmd == 25))
+            {
+                Machine.LocalTimeSource.ExecuteInNearestSyncedState(_ => { if(DmaWriteActive) DMAReceive.Blink(); });
+            }
         }
 
+        protected override void ReadCard(SDCard card, uint size)
+        {
+            base.ReadCard(card, size);
+            if(!DmaReadActive) return;
+            // The base loop compares its index to a queue length that shrinks
+            // on each synchronous DMA burst. Drain any remaining real bytes.
+            int previous;
+            do
+            {
+                previous = ReadDataBuffer.Count;
+                if(previous == 0) break;
+                DMAReceive.Blink();
+            }
+            while(ReadDataBuffer.Count < previous);
+        }
+
+        public bool DmaWriteActive => (lastCmd == 24 || lastCmd == 25) && (base.ReadDoubleWord(0x2C) & 0xAu) == 8u && WriteDataLeft != 0;
+        public bool DmaReadSeeded { get; set; }
+        public bool DmaReadActive => (lastCmd == 17 || lastCmd == 18) && (base.ReadDoubleWord(0x2C) & 0xAu) == 0xAu;
+        public uint DataLength => base.ReadDoubleWord(0x28);
         private uint prevCmd;
         private uint lastCmd;
         private uint lastArg;
+    }
+
+    // The Rhythm read driver uses the controller as DMA flow controller.
+    // The stock DMA model needs an explicit count rather than PFCTRL.
+    public sealed class RhythmSdDmaRequest : IGPIOReceiver
+    {
+        public RhythmSdDmaRequest(STM32DMA dma, RhythmSDMMC sd)
+        {
+            this.dma = dma;
+            this.sd = sd;
+        }
+        public void Reset() { }
+        public void OnGPIO(int number, bool value)
+        {
+            if(!value || (!sd.DmaReadActive && !sd.DmaWriteActive)) return;
+            if(dma.ReadDoubleWord(0xA8) != 0x40012C80u) return;
+            var control = dma.ReadDoubleWord(0xA0);
+            if(sd.DmaWriteActive)
+            {
+                if((control & 0xC0u) != 0x40u) return;
+                var width = 1u << (int)((control >> 11) & 3u);
+                var bytes = sd.DataLength;
+                if(bytes == 0 || bytes % width != 0 || bytes / width > 0xFFFF) return;
+                dma.WriteDoubleWord(0xA0, control & ~1u);
+                dma.WriteDoubleWord(0xA4, bytes / width);
+                dma.WriteDoubleWord(0xA0, control | 1u);
+                if(dma.ReadDoubleWord(0xA4) == 0) dma.WriteDoubleWord(0xA0, control & ~1u);
+                return;
+            }
+            if((control & 0xC1u) != 1u) return;
+            var count = dma.ReadDoubleWord(0xA4);
+            if(!sd.DmaReadSeeded)
+            {
+                sd.DmaReadSeeded = true;
+                var width = 1u << (int)((control >> 11) & 3u);
+                var bytes = sd.DataLength;
+                if(count == 0 && bytes != 0 && bytes % width == 0 && bytes / width <= 0xFFFF)
+                {
+                    count = bytes / width;
+                    dma.WriteDoubleWord(0xA4, count);
+                }
+            }
+            if(count == 0) return;
+            dma.OnGPIO(6, true);
+            if(dma.ReadDoubleWord(0xA4) == 0)
+            {
+                dma.WriteDoubleWord(0xA0, control & ~1u);
+            }
+        }
+
+        private readonly STM32DMA dma;
+        private readonly RhythmSDMMC sd;
     }
 }
