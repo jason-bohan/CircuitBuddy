@@ -128,10 +128,10 @@ static void test_transport_rack_kit(void) {
 static void test_engine(void) {
     assert(!st.has_engine);
     assert(feed(CB_MSG_ENGINE, (uint8_t[]){48, 2, 70, 62, 38, 1, 1}, 7));
-    assert(st.has_engine && st.scan == 48 && st.chorus == 2 && st.tone == 70 && st.cutoff == 62 && st.poly == 1 && st.arp == 1);
+    assert(st.has_engine && st.scan == 48 && st.chorus == 2 && st.tone == 70 && st.cutoff == 62 && st.resonance == 38 && st.poly == 1 && st.arp == 1);
     assert(!feed(CB_MSG_ENGINE, (uint8_t[]){48, 4, 70, 62, 38, 1, 1}, 7)); /* chorus mode 4 does not exist */
     assert(!feed(CB_MSG_ENGINE, (uint8_t[]){48, 2, 70, 62, 38, 2, 1}, 7)); /* Poly is 0 or 1 */
-    assert(st.chorus == 2);                                                  /* refused messages change nothing */
+    assert(st.chorus == 2 && st.cutoff == 62 && st.resonance == 38);        /* refused messages change nothing */
     assert(!st.has_chord);                                                   /* a 7-byte ENGINE carries no chord */
     assert(feed(CB_MSG_ENGINE, (uint8_t[]){48, 2, 70, 62, 38, 1, 1, 3, 2, 1, 60}, 11));
     assert(st.has_chord && st.chord_quality == 3 && st.chord_voicing == 2 && st.chord_strum == 1 && st.chord_root == 60);
@@ -147,11 +147,12 @@ static void test_engine(void) {
     assert(feed(CB_MSG_PAGE, (uint8_t[]){13, 4, 4, 10, 0}, 5) && !st.has_bass);
     assert(feed(CB_MSG_ENGINE, bass, 17) && st.has_engine && !st.has_bass);  /* an older 17-byte ENGINE */
     assert(feed(CB_MSG_ENGINE, bass, 23) && !st.has_bass);                  /* one byte short */
-    assert(feed(CB_MSG_ENGINE, bass, 24) && st.has_bass && st.has_fm && st.cutoff == 62);
+    assert(feed(CB_MSG_ENGINE, bass, 24) && st.has_bass && st.has_fm && st.cutoff == 62 && st.resonance == 38);
     assert(st.bass_envmod == 80 && st.bass_decay == 52 && st.bass_accent == 96 && st.bass_drive == 24);
     assert(st.bass_wave == 0 && st.bass_slide == 64 && st.bass_preset == 0);
-    bass[23] = 16; assert(feed(CB_MSG_ENGINE, bass, 24) && st.has_bass && st.bass_preset == 16); /* Custom */
-    bass[23] = 17; assert(feed(CB_MSG_ENGINE, bass, 24) && !st.has_bass);   /* no preset 17 */
+    bass[3] = 101; bass[4] = 95; bass[23] = 16;                              /* K1 Cutoff + K2 Resonance off preset: Custom */
+    assert(feed(CB_MSG_ENGINE, bass, 24) && st.has_bass && st.cutoff == 101 && st.resonance == 95 && st.bass_preset == 16);
+    bass[23] = 17; assert(feed(CB_MSG_ENGINE, bass, 24) && !st.has_bass && st.cutoff == 101 && st.resonance == 95); /* no preset 17 */
     bass[23] = 3; bass[19] = 127; assert(feed(CB_MSG_ENGINE, bass, 24) && st.has_bass && st.bass_accent == 127 && st.bass_preset == 3);
     assert(feed(CB_MSG_PAGE, (uint8_t[]){15, 4, 6, 11, 0}, 5) && !st.has_bass);  /* another page drops it */
 }

@@ -55,7 +55,7 @@ int main(void){
     for(unsigned link=0;link<2;link++){
         send_frame(link,200);assert(sinks[link].track==2);expect(link,primary,3);
     }
-    primary->cutoff=101;primary->poly=1;
+    primary->cutoff=101;primary->resonance=95;primary->poly=1;
     cb_page=CB_ROLL;cb_live_state=4;cb_segment_count=1;cb_poly_ready=1;
     cb_segments[0]=(struct roll_segment){60,0,4,1};phone_revision++;
     for(unsigned link=0;link<2;link++){
