@@ -54,8 +54,8 @@ class PanelRhythmBridge(LiveRhythmBridge):
             self.stage_dir = self.source_stage
 
 
-def make_guest(sd_image=None):
-    return PanelRhythmBridge(sd_image=sd_image)
+def make_guest(sd_image=None, **kwargs):
+    return PanelRhythmBridge(sd_image=sd_image, **kwargs)
 
 
 def press_transport(guest, action):

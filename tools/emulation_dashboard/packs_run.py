@@ -29,7 +29,13 @@ class PacksRun:
                     or session_id != self.session_id or self.result["status"] == "Running"):
                 raise ValueError("The pairing changed or is busy. Read the current session and try again.")
             labels = {"play": "Pressing Play.", "stop": "Pressing Stop.",
-                      "refresh": "Refreshing the FM-1 Packs map.", "close": "Closing the paired emulators."}
+                      "refresh": "Refreshing the FM-1 Packs map.",
+                      "prev_page": "Turning to the previous Packs page.",
+                      "next_page": "Turning to the next Packs page.",
+                      "load_backbeat": "Loading Buddy Backbeat on the Rhythm guest.",
+                      "read_project": "Reading back the active Rhythm project.",
+                      "verify_playback": "Verifying repeatable Rhythm playback.",
+                      "close": "Closing the paired emulators."}
             if action not in labels:
                 raise ValueError("Unknown paired emulator action.")
             self._begin(action, labels[action])
@@ -60,6 +66,14 @@ class PacksRun:
                 result = {"status": "Idle", "detail": "Paired session closed."}
             elif action == "refresh":
                 result = self.session.refresh()
+            elif action in ("prev_page", "next_page"):
+                result = self.session.turn_page("prev" if action == "prev_page" else "next")
+            elif action == "load_backbeat":
+                result = self.session.load_buddy_backbeat()
+            elif action == "read_project":
+                result = self.session.readback_project()
+            elif action == "verify_playback":
+                result = self.session.verify_playback()
             else:
                 result = self.session.transport(action)
             result = dict(result)

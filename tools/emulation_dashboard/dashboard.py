@@ -145,7 +145,9 @@ class Handler(BaseHTTPRequestHandler):
             self.live_request(self.path.removeprefix("/api/fm1/"), write=True)
         elif self.path.startswith("/api/rehearsal/"):
             self.rehearsal_request(self.path.removeprefix("/api/rehearsal/"), write=True)
-        elif self.path == "/api/packs/open" or re.fullmatch(r"/api/packs/[0-9a-f]{16}/(play|stop|refresh|close)", self.path):
+        elif self.path == "/api/packs/open" or re.fullmatch(
+                r"/api/packs/[0-9a-f]{16}/(play|stop|refresh|prev_page|next_page|load_backbeat|read_project|verify_playback|close)",
+                self.path):
             self.packs_request(write=True)
         elif self.path != "/api/run":
             self.json(404, {"error": "Unknown route."})
@@ -282,12 +284,30 @@ class Handler(BaseHTTPRequestHandler):
         self.json(404, {"error": "Unknown rehearsal action."})
 
 
+def wire_live_inventory_adapter():
+    """Route the live Renode Bench's bridge subprocess through pack_inventory_adapter.mjs only."""
+    import paired_packs
+    adapter = "tools/rhythm-renode/pack_inventory_adapter.mjs"
+    launch = paired_packs._Lines
+    if getattr(launch, "_live_inventory_adapter_wired", False) is True:
+        return
+
+    def _adapter_lines(cmd, cwd):
+        if cmd and cmd[-1] == "tools/emulation_dashboard/paired_packs_bridge.mjs":
+            cmd = [*cmd[:-1], adapter]
+        return launch(cmd, cwd)
+
+    _adapter_lines._live_inventory_adapter_wired = True
+    paired_packs._Lines = _adapter_lines
+
+
 def main():
     from live_fm1 import ACTIONS, LiveFM1
     from rehearsal import RehearsalSession
-    from paired_packs import PairedPacksSession
+    from live_usb_bridge import DEFAULT_RENODE_BIN, DEFAULT_STAGE_DIR
     from packs_run import PacksRun
     from rhythm_panel_transport import make_guest, press_transport
+    from rhythm_project_load import BenchPacksSession
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--packs-image", type=Path, help="Disposable FAT image for the emulated Rhythm")
@@ -295,6 +315,8 @@ def main():
         parser.add_argument("--" + key, required=True, type=lambda p: Path(p).resolve())
     parser.add_argument("--renode", type=lambda p: Path(p).resolve(),
                         help="Renode executable for a fresh Rhythm startup probe")
+    parser.add_argument("--rhythm-stage", type=lambda p: Path(p).resolve(), default=DEFAULT_STAGE_DIR,
+                        help="Staged 7474 Renode directory for paired Packs sessions")
     parser.add_argument("--rhythm-capture", type=lambda p: Path(p).resolve(),
                         help="import a verified Rhythm version capture for the readiness check")
     parser.add_argument("--port", type=int, default=8765)
@@ -304,6 +326,8 @@ def main():
     if args.renode is None and args.rhythm_capture is None:
         parser.error("--renode is required without --rhythm-capture")
     args.runs.mkdir(parents=True, exist_ok=True)
+    wire_live_inventory_adapter()
+    renode_bin = str(args.renode) if args.renode else DEFAULT_RENODE_BIN
     def terminate(_signal, _frame):
         raise KeyboardInterrupt
     signal.signal(signal.SIGTERM, terminate)
@@ -311,8 +335,11 @@ def main():
         server.runs = Runs(args)
         server.live = LiveFM1(args.fm1_live, args.fwsc)
         server.rehearsal = RehearsalSession()
-        server.packs = PacksRun(lambda: PairedPacksSession(
-            sd_image=args.packs_image, guest_factory=make_guest, transport_driver=press_transport))
+        server.packs = PacksRun(lambda: BenchPacksSession(
+            sd_image=args.packs_image,
+            guest_factory=lambda sd_image=None: make_guest(
+                sd_image=sd_image, stage_dir=args.rhythm_stage, renode_bin=renode_bin),
+            transport_driver=press_transport))
         server.controls = frozenset(ACTIONS) | {"packs"}
         print(f"Open http://127.0.0.1:{server.server_port}/", flush=True)
         try:

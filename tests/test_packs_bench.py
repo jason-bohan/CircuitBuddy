@@ -1,15 +1,26 @@
 """HTTP contract for the paired Packs runner, without a guest or physical devices."""
+import hashlib
 import json
 from http.client import HTTPConnection
 from pathlib import Path
+import shutil
+import struct
 import sys
 from threading import Event, Thread
 from time import monotonic, sleep
 import unittest
+from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/emulation_dashboard"))
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools/emulation_dashboard"))
+sys.path.insert(0, str(ROOT / "tools/rhythm-renode"))
+import dashboard
 from dashboard import Handler, ThreadingHTTPServer
+from live_usb_bridge import DEFAULT_HOST_BIN, decode_usb_midi_sysex, encode_midi_bytes_to_usb_packets
 from packs_run import PacksRun
+import paired_packs
+import rhythm_panel_transport
+from rhythm_project_load import BenchPacksSession, PROJECT_SIZE
 
 
 class PacksBench(unittest.TestCase):
@@ -92,3 +103,250 @@ class PacksBench(unittest.TestCase):
                 server.shutdown()
                 service.join()
                 server.packs.close()
+
+    def test_live_bench_adapter_wiring_and_renode_stage_forwarding(self):
+        launched = []
+
+        def fake_lines(cmd, cwd):
+            launched.append((list(cmd), cwd))
+            return "ok"
+
+        with patch.object(paired_packs, "_Lines", side_effect=fake_lines):
+            dashboard.wire_live_inventory_adapter()
+            paired_packs._Lines(["node", "tools/emulation_dashboard/paired_packs_bridge.mjs"], ROOT)
+            paired_packs._Lines(["node", "other.mjs"], ROOT)
+        self.assertEqual(
+            launched[0][0],
+            ["node", "tools/rhythm-renode/pack_inventory_adapter.mjs"],
+        )
+        self.assertEqual(launched[1][0], ["node", "other.mjs"])
+
+        guest = rhythm_panel_transport.make_guest(
+            sd_image="/tmp/card.img",
+            stage_dir="/tmp/stage-7474",
+            renode_bin="/tmp/custom-renode",
+        )
+        self.assertEqual(guest.renode_bin, "/tmp/custom-renode")
+        self.assertEqual(guest.stage_dir, Path("/tmp/stage-7474"))
+        self.assertEqual(guest.sd_image, Path("/tmp/card.img").resolve())
+
+
+class _BackbeatGuest:
+    """Synthetic Rhythm 7474 guest supporting directory, project readback, and repeatable playback."""
+
+    initial_packets = []
+    enum_info = {"vid": "1235", "pid": "0138"}
+    file_header = [240, 0, 32, 41, 1, 99, 3]
+
+    def __init__(self, has_card=True):
+        self.has_card = has_card
+        self.playing = False
+        self.active_pack = 0
+        self.active_project = 1
+        self.packs = [
+            (0, "00_Buddy"),
+            (1, "01_After"),
+            (2, "02_Breeze"),
+            (3, "03_Cedar"),
+            (4, "04_Dusk"),
+            (5, "05_Echo"),
+        ]
+        self.project_bytes = bytearray(PROJECT_SIZE)
+        struct.pack_into("<4sI", self.project_bytes, 0, b"RUSE", PROJECT_SIZE)
+        self.project_bytes[16:16 + len(b"Buddy Backbeat\0")] = b"Buddy Backbeat\0"
+        self.project_bytes[0x28CEC:0x28CEC + 8] = bytes([10, 11, 12, 13, 14, 15, 16, 17])
+
+    def start(self):
+        pass
+
+    def close(self):
+        pass
+
+    def tick(self, ms):
+        if self.playing and ms >= 200:
+            return ["0ff80000", "0ff80000", "09902464"]
+        return []
+
+    def toggle_play(self):
+        self.playing = not self.playing
+        return ["0ffa0000" if self.playing else "0ffc0000"]
+
+    @staticmethod
+    def _pack_7bit(raw):
+        out = bytearray()
+        for i in range(0, len(raw), 7):
+            chunk = raw[i:i + 7]
+            hdr = 0
+            for j, b in enumerate(chunk):
+                if b & 0x80:
+                    hdr |= 1 << j
+            out.append(hdr)
+            out.extend(b & 0x7F for b in chunk)
+        return list(out)
+
+    def send_usb_midi(self, packets, tick_ms=100):
+        out = []
+        i = 0
+        while i < len(packets):
+            pkt = bytes.fromhex(packets[i])
+            cin = pkt[0] & 0x0F
+            if cin == 0x0B and pkt[1] == 0xBF and pkt[2] == 0:
+                self.active_pack = pkt[3]
+                i += 1
+                continue
+            if cin == 0x0C and pkt[1] == 0xCF:
+                self.active_project = pkt[2]
+                out.extend(["0ccf{:02x}00".format(self.active_project)])
+                i += 1
+                continue
+            break
+        sysex_msgs = decode_usb_midi_sysex(packets[i:])
+        for msg in sysex_msgs:
+            if msg == [240, 0, 32, 41, 1, 99, 73, 247]:
+                out.extend(encode_midi_bytes_to_usb_packets(
+                    [240, 0, 32, 41, 1, 99, 9, *range(8), *([0] * 10), self.active_pack, 247]
+                ))
+            elif msg == [*self.file_header, 64, 247]:
+                if not self.has_card:
+                    out.extend(encode_midi_bytes_to_usb_packets(
+                        [*self.file_header, 5, *([0] * 11), 3, 247]
+                    ))
+                else:
+                    out.extend(encode_midi_bytes_to_usb_packets([*self.file_header, 4, 247]))
+            elif msg == [*self.file_header, 65, 247]:
+                out.extend(encode_midi_bytes_to_usb_packets([*self.file_header, 4, 247]))
+            elif msg == [*self.file_header, 11, 2, 247]:
+                out.extend(encode_midi_bytes_to_usb_packets(
+                    [*self.file_header, 11, 2, len(self.packs), 247]
+                ))
+                for slot, name in self.packs:
+                    out.extend(encode_midi_bytes_to_usb_packets(
+                        [*self.file_header, 12, 2, slot, *name.encode("ascii"), 247]
+                    ))
+            elif msg == [*self.file_header, 11, 3, 0, 2, 247]:
+                out.extend(encode_midi_bytes_to_usb_packets([*self.file_header, 11, 3, 0, 1, 0, 247]))
+                out.extend(encode_midi_bytes_to_usb_packets(
+                    [*self.file_header, 12, 3, 0, 0, *b"00_Buddy Backbeat", 247]
+                ))
+            elif msg[:7] == self.file_header and msg[7] == 1 and msg[16:19] == [3, 0, 0]:
+                size_nibbles = [(PROJECT_SIZE >> (4 * s)) & 0x0F for s in range(7, -1, -1)]
+                out.extend(encode_midi_bytes_to_usb_packets(
+                    [*self.file_header, 1, *([0] * 8), 3, 0, 0, 1, *size_nibbles, 247]
+                ))
+            elif msg[:7] == self.file_header and msg[7] == 2:
+                block = sum(v << (4 * (7 - idx)) for idx, v in enumerate(msg[8:16]))
+                chunk = bytes(self.project_bytes[block * 8192:(block + 1) * 8192])
+                kind = 3 if (block + 1) * 8192 >= PROJECT_SIZE else 2
+                out.extend(encode_midi_bytes_to_usb_packets(
+                    [*self.file_header, kind, *([0] * 8), 3, 0, 0, 1, *self._pack_7bit(chunk), 247]
+                ))
+        return out
+
+
+@unittest.skipUnless(DEFAULT_HOST_BIN.is_file() and (shutil.which("node") or shutil.which("node.exe")),
+                     "build the native FM-1 and provide Node.js")
+class BenchSessionWorkflowTests(unittest.TestCase):
+    def test_stop_refresh_page2_rescan_backbeat_readback_and_playback_http(self):
+        guest = _BackbeatGuest(has_card=True)
+
+        with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+            server.packs = PacksRun(lambda: BenchPacksSession(
+                guest_factory=lambda **_: guest,
+                transport_driver=lambda g, _action: g.toggle_play(),
+            ))
+            service = Thread(target=server.serve_forever)
+            service.start()
+
+            def post_and_wait(path):
+                conn = HTTPConnection("127.0.0.1", server.server_port, timeout=10)
+                origin = f"http://127.0.0.1:{server.server_port}"
+                try:
+                    conn.request("POST", "/api/packs/" + path, headers={"Origin": origin})
+                    resp = conn.getresponse()
+                    body = json.loads(resp.read())
+                    self.assertEqual(resp.status, 202, body)
+                finally:
+                    conn.close()
+                deadline = monotonic() + 15
+                while monotonic() < deadline:
+                    conn = HTTPConnection("127.0.0.1", server.server_port, timeout=10)
+                    try:
+                        conn.request("GET", "/api/packs/status", headers={"Origin": origin})
+                        status = json.loads(conn.getresponse().read())
+                    finally:
+                        conn.close()
+                    if status["status"] != "Running":
+                        return status
+                    sleep(0.02)
+                self.fail(f"Timed out waiting for {path}")
+
+            try:
+                opened = post_and_wait("open")
+                self.assertTrue(opened["session_open"], opened)
+                self.assertEqual(opened["status"], "Blocked")
+                sid = opened["session_id"]
+
+                stopped = post_and_wait(f"{sid}/stop")
+                self.assertEqual(stopped["transport_state"], "Stopped")
+
+                page1 = post_and_wait(f"{sid}/refresh")
+                self.assertEqual(page1["status"], "Passed", page1)
+                self.assertEqual(page1["page"], 0)
+                self.assertEqual(page1["total_packs"], 6)
+                self.assertEqual(page1["pack_names"], ["00_Buddy", "01_After", "02_Breeze", "03_Cedar"])
+
+                page2 = post_and_wait(f"{sid}/next_page")
+                self.assertEqual(page2["status"], "Passed", page2)
+                self.assertEqual(page2["page"], 1)
+                self.assertEqual(page2["pack_names"], ["04_Dusk", "05_Echo"])
+
+                rescan = post_and_wait(f"{sid}/refresh")
+                self.assertEqual(rescan["status"], "Passed", rescan)
+                self.assertEqual(rescan["page"], 1)
+                self.assertEqual(rescan["pack_names"], ["04_Dusk", "05_Echo"])
+
+                back = post_and_wait(f"{sid}/prev_page")
+                self.assertEqual(back["status"], "Passed", back)
+                self.assertEqual(back["page"], 0)
+                self.assertEqual(back["pack_names"], ["00_Buddy", "01_After", "02_Breeze", "03_Cedar"])
+
+                loaded = post_and_wait(f"{sid}/load_backbeat")
+                self.assertEqual(loaded["status"], "Passed", loaded)
+                self.assertEqual(loaded["active_project"]["name"], "Buddy Backbeat")
+                self.assertEqual(loaded["active_project"]["slot"], 0)
+                self.assertEqual(loaded["active_project"]["pack"], 0)
+
+                readback = post_and_wait(f"{sid}/read_project")
+                self.assertEqual(readback["status"], "Passed", readback)
+                self.assertEqual(
+                    readback["active_project"]["sha256"],
+                    hashlib.sha256(guest.project_bytes).hexdigest(),
+                )
+
+                playback = post_and_wait(f"{sid}/verify_playback")
+                self.assertEqual(playback["status"], "Passed", playback)
+                self.assertTrue(playback["playback"]["repeatable"])
+                self.assertEqual(playback["playback"]["passed_passes"], 2)
+                self.assertEqual(playback["playback"]["clocks_per_pass"], [2, 2])
+                self.assertEqual(playback["transport_state"], "Stopped")
+            finally:
+                server.shutdown()
+                service.join()
+                server.packs.close()
+
+    def test_no_names_without_card(self):
+        guest = _BackbeatGuest(has_card=False)
+        session = BenchPacksSession(
+            guest_factory=lambda **_: guest,
+            transport_driver=lambda g, _action: g.toggle_play(),
+        )
+        try:
+            opened = session.open()
+            self.assertTrue(opened["session_open"], opened)
+            session.transport("stop")
+            refreshed = session.refresh()
+            self.assertEqual(refreshed["status"], "Blocked")
+            self.assertEqual(refreshed["packs"], [])
+            self.assertEqual(refreshed["pack_names"], [])
+        finally:
+            session.close()
