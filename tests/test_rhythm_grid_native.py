@@ -64,6 +64,9 @@ class NativeGrid(unittest.TestCase):
     def test_track8_303_keyboard_macros_and_native_follow(self):
         self.exercise("303")
 
+    def test_303_accent_slide_and_clean_release(self):
+        self.exercise("303 accent slide release")
+
     def test_sample_track2_switches_while_drum_record_armed(self):
         self.exercise("drum arm track 2")
 
@@ -258,6 +261,52 @@ class NativeGrid(unittest.TestCase):
             ui[0]=0x80010003;call(frame,107);ui[0]=0x80010007;call(frame,108)
             self.assertEqual(velocity_led(),(150,150))
             ui[0]=0x80010002;call(frame,109)                             # native leaves track 8
+            return
+        if synth=="303 accent slide release":
+            # Mock ABI-3 note_port (word 4) to verify 303 accent, legato slide, and clean release.
+            calls4=[]
+            cpu.mem_write(0x0806a570+16,struct.pack('<I',0x08070101))
+            cpu.mem_write(0x08070100,bytes.fromhex('01207047'))
+            regs=(UC_ARM_REG_R0,UC_ARM_REG_R1,UC_ARM_REG_R2,UC_ARM_REG_R3)
+            cpu.hook_add(UC_HOOK_CODE,lambda arm,*_:calls4.append(tuple(arm.reg_read(r) for r in regs)),
+                         begin=0x08070100,end=0x08070100)
+            call(init);call(frame,1);host()
+            call(event,2,8,1);call(event,2,8,0)                          # Sample view
+            call(event,2,10,1);call(event,2,10,0);call(frame,2)          # Velocity -> 303 mode
+            notices.clear()
+            # 1. Accent threshold: vel < 100 is non-accented; vel >= 100 is accented.
+            call(event,1,24,256+198)                                     # C3, vel 99 (< 100)
+            call(event,1,24,0)
+            call(event,1,24,256+200)                                     # C3, vel 100 (>= 100, accent)
+            call(event,1,24,0)
+            self.assertEqual(calls4,[(7,36,99,1),(7,36,0,1),(7,36,100,1),(7,36,0,1)])
+            self.assertLess(calls4[0][2],100)
+            self.assertGreaterEqual(calls4[2][2],100)
+            # 2. Legato slide: pressing D3 while C3 is held sends D3 with no premature note-off,
+            #    releasing C3 while D3 sounds does not cut D3, and lifting D3 cleanly releases.
+            calls4.clear()
+            call(event,1,24,448)                                         # C3, vel 96
+            call(event,1,25,256+255)                                     # D3 while C3 held: vel 127 (>= 100)
+            self.assertEqual(calls4,[(7,36,96,1),(7,38,127,1)])
+            self.assertGreaterEqual(calls4[1][2],100)
+            call(event,1,24,0)                                           # Lift C3: no premature note-off
+            self.assertEqual(calls4,[(7,36,96,1),(7,38,127,1)])
+            call(event,1,25,0)                                           # Lift D3: clean release
+            self.assertEqual(calls4,[(7,36,96,1),(7,38,127,1),(7,38,0,1)])
+            self.assertFalse([n for n in notices if n&255==0xa5])
+            # 3. Double-tap Stop: cleanly releases held 303 note and suppresses duplicate off on lift.
+            calls4.clear();notices.clear()
+            call(event,1,26,256+220)                                     # E3, vel 110 (>= 100)
+            self.assertEqual(calls4,[(7,40,110,1)])
+            call(event,2,17,1);call(event,2,17,0)
+            call(frame,10)
+            call(event,2,17,1);call(event,2,17,0)
+            self.assertIn(0x7bbc,notices)
+            self.assertIn(0x7bbe,notices)
+            self.assertEqual(calls4,[(7,40,110,1),(7,40,0,1)])
+            call(event,1,26,0)                                           # Lift E3 after panic: no duplicate off
+            self.assertEqual(calls4,[(7,40,110,1),(7,40,0,1)])
+            return
             self.assertEqual(velocity_led(),(0,0))
             return
         if synth=="save queue":
