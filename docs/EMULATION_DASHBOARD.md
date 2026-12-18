@@ -31,7 +31,7 @@ runs after restart.
 
 - **FM-1 Passed:** real build `82304C25`, the reference Mixer LCD frame, and
   both device-to-host USB replies after their corresponding queries.
-- **Rhythm Passed** with an imported capture means the bench verified the
+- **Rhythm Recorded proof** with an imported capture means the bench verified the
   supplied application hash and the recorded USB MIDI version exchange for
   build `7474`. Without the capture, the baseline generic STM32F746 smoke
   test still reports **Blocked** after it reaches the application.
@@ -59,6 +59,87 @@ python3 tools/rhythm-renode/version_proof.py docs/evidence/rhythm-7474/version-c
 
 The bench labels this as recorded evidence. Pacdot's paired test needs the
 pack listing and the renamed slot on the FM-1 screen as it runs through the bridge.
+
+## Rehearse a connection
+
+This is the **Connection Rehearsal** section of the same Firmware Bench, not
+the playable CB Web App and not a live USB connection. Build the local host
+simulator once from the repository root, with the pinned submodule present:
+
+```sh
+python3 platform/fm1-base/tools/build.py firmware --host
+```
+
+Start the launcher above, open **Connection Rehearsal**, and choose **PC
+bridge**, **Direct USB**, or **Powered dock**. Choose **Reset** after switching
+if you want a fresh walkthrough. Changing modes alone rechecks the current
+step. **Next step** advances; **Repeat** rechecks the selected step.
+
+1. Advance from **Looking for Rhythm** to **Rhythm connected**. Check the
+   FM-1 LCD, link state, and outgoing MIDI trace in the same view.
+2. Read the disposable fixture and tap the first drum row. Look for slot 37
+   and the sample waveform on FM-1. These are fixture files, not your pack.
+3. Continue through the steps marked **Requires PC bridge** in Direct USB
+   or Powered dock. In PC bridge mode these steps say **Bench required**;
+   the walkthrough describes them but does not run a live bridge.
+4. Step through unplug during the read and reconnect. The script rejects
+   the stale file reply and reads the new sample. **Reset** clears the
+   walkthrough. It does not reset a real unit or touch the SD card.
+
+**What the labels prove:** **Passed · fixture** means local host code ran
+against scripted device responses. The MIDI trace is from that run, not
+a capture from a physical Rhythm. **Unavailable** on an executable step
+usually means the local host simulator has not been built at
+`firmware/build/host/circuitbuddy_host` in the same checkout. This is separate
+from the `--fm1-live` runner and the Rhythm capture. Cable, dock power and analog
+audio stay **unverified** throughout. Unplug/read recovery does not prove
+held-note release or cold attachment on the real pair. The recorded Rhythm
+reply is a different check.
+
+For a separate physical pass, use the same backed-up or disposable project
+in each topology. Keep FM-1 analog out connected to Rhythm audio in for
+sound checks; Rhythm USB does not carry audio.
+
+| Setup | USB host and power | First physical check |
+| --- | --- | --- |
+| PC bridge | The PC hosts both instruments. Leave the FM-1 in **USB device mode**; do not hold ENV. | Both ports appear in the PC bridge. |
+| Direct USB | Power both instruments independently; hold ENV on the FM-1 to switch it to host. The FM-1 supplies no USB bus power. | See whether this cable and Rhythm enumerate. A powered-on Rhythm alone does not prove the link. |
+| Powered dock | Same FM-1 host mode, with one externally powered hub/adapter and the Rhythm on a downstream data port. | Repeat the connection and fresh waveform read; report which hub and port were used. |
+
+The rehearsal replays the same host script for executable steps in all three
+modes. Its hold-ENV step is **not** a physical PC-bridge instruction.
+On hardware, record cold and hot attach separately, then test a read
+interruption and a held-note release separately. See [Laptop-free
+setup](LAPTOP_FREE.md#direct-drum-waveform-bench) and [Novation’s hardware
+guide](https://userguides.novationmusic.com/hc/en-gb/articles/25494352288146-Circuit-Rhythm-hardware-overview).
+
+### Use the live emulator runner
+
+On builds with the runner selector, **Live Emulators (1:1 Renode + FM-1)**
+uses the compiled CircuitBuddy host application and a live Rhythm 7474
+guest in Renode. This does not emulate the FM-1 chip or a physical cable
+or dock. Use the full launcher command above; supplying only
+`--renode` will exit without starting the dashboard. The live rehearsal
+also expects its own executable at `/tmp/cb-renode-7474/renode` and its
+prepared [Rhythm boot stage](RHYTHM_RENODE.md) under
+`build/rhythm-renode/midi-verified-4/`, including the firmware, NOR image,
+and board model files. The dashboard’s preflight flags do not build or
+stage those inputs. If the test says **skipped**, those inputs or the
+compiled CircuitBuddy host are missing for that run.
+
+Select **Live Emulators**, then **Reset** and step through the first three
+entries. The checked-in [live regression](../tests/test_rehearsal_live_emulators.py)
+expects a genuine guest build 7474 identity reply and a genuine file-session
+refusal at the first project read. See the response and the stop point in
+the trace: **Rhythm connected** is not a named-pack or waveform pass. On
+commit `a8a8942`, the dashboard reproduced **Rhythm refused SD read** at
+step three. Use
+**Fixture** for the later scripted steps. For a headless check from the
+same checkout and Python environment:
+
+```sh
+PYTHONPATH=tests python3 -m unittest -v tests/test_rehearsal_live_emulators.py
+```
 
 ## Drive the real FM-1 with Playwright
 
