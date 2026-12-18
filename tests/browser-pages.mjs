@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import {mock} from "node:test";
+import {readFileSync} from "node:fs";
+import test, {mock} from "node:test";
 import * as files from "../web/rhythm-sample.js";
 
 let rows=Array.from({length:128},(_,i)=>({id:127-i,name:"Sample "+i})),reads=0;
@@ -172,3 +173,73 @@ receive([0xb0,123,0]);
 assert(sent.slice(beforePanic).some(m=>m[0]===0xbe && m[1]===123 && m[2]===0));
 disconnect();
 console.log("Bridge directory paging, zoom ranges and editor-bound crop saves passed.");
+
+test("app-nav cross-links are consistent across Play and USB Bridge pages",()=>{
+  const indexHtml=readFileSync(new URL("../web/index.html",import.meta.url),"utf8");
+  const samplesHtml=readFileSync(new URL("../web/rhythm-samples.html",import.meta.url),"utf8");
+  for(const [name,html,currentLabel] of [
+    ["web/index.html",indexHtml,"Play"],
+    ["web/rhythm-samples.html",samplesHtml,"USB Bridge"],
+  ]){
+    const navMatch=html.match(/<nav class="app-nav" aria-label="CircuitBuddy apps">([\s\S]*?)<\/nav>/);
+    assert(navMatch,`${name} should include .app-nav`);
+    const nav=navMatch[1];
+    assert(nav.includes(`<strong aria-current="page">${currentLabel}</strong>`),`${name} should mark ${currentLabel} as current`);
+    for(const label of ["Play","USB Bridge","Extended Mixer","Second Screen","Explore Designs"]){
+      assert(nav.includes(label),`${name} .app-nav should include ${label}`);
+    }
+    assert(nav.includes('href="mixer.html"'),`${name} should link to Extended Mixer`);
+    assert(nav.includes('href="second-screen.html"'),`${name} should link to Second Screen`);
+    assert(nav.includes('id="designPlayground"'),`${name} should include designPlayground link`);
+    assert(html.includes("../design/playground/"),`${name} should rewrite Explore Designs when served under /web/`);
+  }
+});
+
+test("rhythm-samples.html exposes waiting, wrong-device, disconnected, and retry helpers",()=>{
+  const html=readFileSync(new URL("../web/rhythm-samples.html",import.meta.url),"utf8");
+  assert(html.includes('id="connectionBadge"'),"connectionBadge element should exist");
+  assert(html.includes('id="retryConnection"'),"retryConnection button should exist");
+  const helperSlice=html.match(/const CONNECTION_LABELS=[\s\S]*?retryConnection\.onclick=[\s\S]*?\};/)?.[0];
+  assert(helperSlice,"connection recovery helpers should be defined in web/rhythm-samples.html");
+  const connectionBadge={dataset:{},textContent:""};
+  const status={textContent:""};
+  const retryConnection={hidden:true,onclick:null};
+  let bridgeClicks=0,browseClicks=0;
+  const bridge={click:()=>{bridgeClicks++;}};
+  const browse={click:()=>{browseClicks++;}};
+  const fn=new Function("connectionBadge","status","retryConnection","bridge","browse","navigator",
+    `${helperSlice}\nreturn {setConnectionState,describeBridgeWaiting,classifyConnectionError};`);
+  const {setConnectionState,describeBridgeWaiting,classifyConnectionError}=
+    fn(connectionBadge,status,retryConnection,bridge,browse,{requestMIDIAccess:async()=>({})});
+
+  assert.match(describeBridgeWaiting("bridge"),/Waiting for FM-1 bridge/i);
+  assert.match(describeBridgeWaiting("browse"),/Waiting for Circuit Rhythm/i);
+
+  const wrongFm=classifyConnectionError(new Error("Connect an FM-1 running CircuitBuddy, then retry."),{target:"bridge",portNames:["Circuit Rhythm"]});
+  assert.equal(wrongFm.state,"wrong-device");
+  assert.equal(wrongFm.retryable,true);
+  assert.match(wrongFm.message,/CircuitBuddy FM-1/);
+  assert.match(wrongFm.message,/saw: Circuit Rhythm/);
+
+  const wrongRhythm=classifyConnectionError(new Error("Connect the Circuit Rhythm by USB."),{target:"browse",portNames:[]});
+  assert.equal(wrongRhythm.state,"wrong-device");
+  assert.match(wrongRhythm.message,/Circuit Rhythm/);
+  assert.match(wrongRhythm.message,/no MIDI devices found/);
+
+  const denied=classifyConnectionError(Object.assign(new Error("Permission denied"),{name:"NotAllowedError"}));
+  assert.equal(denied.state,"disconnected");
+  assert.equal(denied.retryable,true);
+  assert.match(denied.message,/MIDI permission blocked/i);
+
+  setConnectionState(wrongFm.state,wrongFm.message,{retryAction:"bridge"});
+  assert.equal(connectionBadge.dataset.state,"wrong-device");
+  assert.equal(connectionBadge.textContent,"Wrong device");
+  assert.equal(retryConnection.hidden,false);
+  retryConnection.onclick();
+  assert.equal(bridgeClicks,1);
+
+  setConnectionState("disconnected","Bridge disconnected.",{retryAction:"browse"});
+  assert.equal(connectionBadge.dataset.state,"disconnected");
+  retryConnection.onclick();
+  assert.equal(browseClicks,1);
+});

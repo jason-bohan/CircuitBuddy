@@ -254,5 +254,135 @@ class KitSoundReferenceTest(unittest.TestCase):
                           "Track 1 kit sounds (1 of 16 assigned) use pack samples [0]"])
 
 
+class RecoverToTest(unittest.TestCase):
+    """--recover-to performs the read-only check first, refuses bad sources/destinations, and re-verifies."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.backup = self.root / "backup"
+        self.song_dir = self.backup / "CircuitBuddy" / "Night-1"
+        self.rhythm = {"pack": "Night", "slot": 1}
+        self.kick = wav(1000, 3)
+        self.snare = wav(1200, 7)
+        # Revision 1 has kick; revision 2 drops kick and keeps only snare.
+        save(self.song_dir, {"name": "Clean"}, self.rhythm, takes={"kick": self.kick})
+        save(self.song_dir, {"name": "Clean"}, self.rhythm, takes={"snare": self.snare})
+
+    def test_recover_to_copies_verified_revision_and_takes_and_reverifies(self):
+        dest = self.root / "recovered" / "Clean"
+        before = snapshot(self.backup)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            code = backup_check.main([str(self.backup), "Clean", "--recover-to", str(dest)])
+        self.assertEqual(code, 0)
+        self.assertEqual(snapshot(self.backup), before)
+        text = out.getvalue()
+        self.assertIn("Project: Clean", text)
+        self.assertIn("Recovered revision 2 to", text)
+        self.assertIn("hashes re-verified", text)
+
+        # Only the verified revision slot and its referenced takes were copied.
+        dest_reports = check_backup(dest)
+        self.assertEqual(len(dest_reports), 1)
+        self.assertEqual(dest_reports[0]["proven"], 2)
+        self.assertEqual(exit_code(dest_reports), 0)
+        snare_sha = project_store.digest(self.snare)
+        self.assertEqual(
+            (dest / "audio" / f"{snare_sha}.wav").read_bytes(),
+            self.snare,
+        )
+        kick_sha = project_store.digest(self.kick)
+        self.assertFalse((dest / "audio" / f"{kick_sha}.wav").exists())
+        song, rev, recovered_flag = project_store.load(dest, self.rhythm)
+        self.assertEqual((song["name"], rev, recovered_flag), ("Clean", 2, False))
+
+    def test_recover_to_allows_native_only_verified_archive_with_exit_two(self):
+        native_dir = self.backup / "CircuitBuddy" / "Native-2"
+        save(native_dir, {"name": "NativeSong"}, {"pack": "Night", "slot": 2, "sample_digests": {"1": "hat"}})
+        dest = self.root / "recovered-native"
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            code = backup_check.main([str(self.backup), "NativeSong", "--recover-to", str(dest)])
+        self.assertEqual(code, 2)
+        self.assertIn("Recovered revision 1 to", out.getvalue())
+        self.assertEqual(exit_code(check_backup(dest)), 2)
+
+    def test_recover_to_refuses_missing_changed_or_damaged_song(self):
+        # Missing take
+        missing_dir = self.backup / "missing"
+        save(missing_dir, {"name": "Miss"}, self.rhythm, takes={"kick": self.kick})
+        (missing_dir / "audio" / f"{project_store.digest(self.kick)}.wav").unlink()
+        dest_missing = self.root / "dest-missing"
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            code = backup_check.main([str(missing_dir), "--recover-to", str(dest_missing)])
+        self.assertEqual(code, 1)
+        self.assertIn("Refusing recovery", out.getvalue())
+        self.assertFalse(dest_missing.exists())
+
+        # Changed take
+        changed_dir = self.backup / "changed"
+        save(changed_dir, {"name": "Chg"}, self.rhythm, takes={"kick": self.kick})
+        (changed_dir / "audio" / f"{project_store.digest(self.kick)}.wav").write_bytes(wav(1000, 4))
+        dest_changed = self.root / "dest-changed"
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            code = backup_check.main([str(changed_dir), "--recover-to", str(dest_changed)])
+        self.assertEqual(code, 1)
+        self.assertIn("Refusing recovery", out.getvalue())
+        self.assertFalse(dest_changed.exists())
+
+        # Damaged slot even with another complete revision
+        damaged_dir = self.backup / "damaged"
+        save(damaged_dir, {"name": "Dmg"}, self.rhythm, takes={"kick": self.kick})
+        save(damaged_dir, {"name": "Dmg"}, self.rhythm, keep_audio=["kick"])
+        (damaged_dir / "song-0.json").write_bytes(b"corrupt")
+        dest_damaged = self.root / "dest-damaged"
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            code = backup_check.main([str(damaged_dir), "--recover-to", str(dest_damaged)])
+        self.assertEqual(code, 1)
+        self.assertIn("Refusing recovery", out.getvalue())
+        self.assertFalse(dest_damaged.exists())
+
+    def test_recover_to_refuses_existing_or_nonempty_destination(self):
+        existing_empty = self.root / "existing-empty"
+        existing_empty.mkdir()
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            code = backup_check.main([str(self.backup), "Clean", "--recover-to", str(existing_empty)])
+        self.assertEqual(code, 1)
+        self.assertIn("destination already exists", out.getvalue())
+        self.assertEqual(list(existing_empty.iterdir()), [])
+
+        existing_nonempty = self.root / "existing-nonempty"
+        existing_nonempty.mkdir()
+        (existing_nonempty / "keep.txt").write_text("do not touch", encoding="utf-8")
+        before = snapshot(existing_nonempty)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            code = backup_check.main([str(self.backup), "Clean", "--recover-to", str(existing_nonempty)])
+        self.assertEqual(code, 1)
+        self.assertIn("destination already exists", out.getvalue())
+        self.assertEqual(snapshot(existing_nonempty), before)
+
+        existing_file = self.root / "existing-file"
+        existing_file.write_text("file", encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            code = backup_check.main([str(self.backup), "Clean", "--recover-to", str(existing_file)])
+        self.assertEqual(code, 1)
+        self.assertIn("destination already exists", out.getvalue())
+        self.assertEqual(existing_file.read_text(encoding="utf-8"), "file")
+
+    def test_recover_to_refuses_ambiguous_multi_project_match_and_missing_arg(self):
+        save(self.backup / "CircuitBuddy" / "Day-2", {"name": "Second"}, {"pack": "Day", "slot": 2})
+        dest = self.root / "dest-multi"
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            code = backup_check.main([str(self.backup), "--recover-to", str(dest)])
+        self.assertEqual(code, 1)
+        self.assertIn("expected 1 project", out.getvalue())
+        self.assertFalse(dest.exists())
+
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            code = backup_check.main([str(self.backup), "Clean", "--recover-to"])
+        self.assertEqual(code, 1)
+        self.assertIn("Supply one destination folder after --recover-to", out.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

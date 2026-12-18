@@ -2,21 +2,39 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>CircuitBuddy · Second screen</title>
 <style>
 @font-face{font-family:"Barlow SC";src:url(vendor/fonts/BarlowSemiCondensed-SemiBold.ttf);font-weight:600}
 @font-face{font-family:"Barlow SC";src:url(vendor/fonts/BarlowSemiCondensed-Bold.ttf);font-weight:700}
-html,body{margin:0;height:100%;background:#000;color:#f0f4f6;font-family:"Barlow SC",system-ui,sans-serif}
-body{display:flex;flex-direction:column}
+html,body{margin:0;height:100%;height:100dvh;background:#000;color:#f0f4f6;font-family:"Barlow SC",system-ui,sans-serif}
+body{display:flex;flex-direction:column;overflow:hidden}
 canvas{flex:1;width:100%;min-height:0;display:block}
-nav{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 12px;background:#0a1117;font-size:15px}
-button,label{font:inherit;font-weight:600;background:#14212a;color:#f0f4f6;border:1px solid #2b3d48;border-radius:6px;padding:6px 12px;cursor:pointer}
+nav{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 12px max(8px,env(safe-area-inset-bottom));background:#0a1117;font-size:15px}
+button,label{font:inherit;font-weight:600;background:#14212a;color:#f0f4f6;border:1px solid #2b3d48;border-radius:6px;padding:6px 12px;cursor:pointer;transition:background-color .15s ease,color .15s ease,border-color .15s ease}
+button:focus-visible,label:focus-within{outline:2px solid #86d5fb;outline-offset:2px}
 button[aria-pressed=true]{background:#86d5fb;color:#000}
 #status{margin-left:auto;color:#808c94}
 #loadStats{color:#c3deee;font-variant-numeric:tabular-nums}
 #loadReset:disabled{cursor:default;opacity:.55}
 input[type=file]{display:none}
+@media (max-width:640px){
+  nav{gap:6px;padding:8px 10px max(8px,env(safe-area-inset-bottom));font-size:14px}
+  button,label{min-height:44px;display:inline-flex;align-items:center;justify-content:center;padding:8px 12px}
+  #loadStats,#status{flex-basis:100%;margin-left:0}
+}
+@media (max-height:460px){
+  nav{gap:6px;padding:4px 10px max(4px,env(safe-area-inset-bottom));font-size:13px}
+  button,label{min-height:32px;padding:4px 10px}
+}
+@media (min-width:1024px){
+  nav{gap:10px;padding:10px 16px}
+  button,label{padding:7px 14px}
+}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
+  button,label{transition:none}
+}
 </style>
 </head>
 <body>

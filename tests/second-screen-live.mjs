@@ -1,18 +1,29 @@
 import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
 
 const nodes=new Map(), labels=[], positions=[], rects=[];
+let lastTransform=null;
 const canvas=new Proxy({
   fillText(value,x,y){labels.push(value);positions.push([value,x,y,this.textAlign]);},
   roundRect(x,y,w,h,r){rects.push([x,y,w,h,r,this.fillStyle]);},
+  setTransform(...m){lastTransform=m;},
   measureText(value){return {width:value.length*8};}
 },{get(target,key){return target[key] ?? (()=>{});}});
 globalThis.document={fonts:{ready:Promise.resolve()},getElementById(id){
-  if(!nodes.has(id))nodes.set(id,{getContext:()=>canvas,clientWidth:844,clientHeight:390,
+  if(!nodes.has(id))nodes.set(id,{getContext:()=>canvas,clientWidth:844,clientHeight:390,dataset:{},
     addEventListener(type,handler){this[type]=handler;},setAttribute(){}});
   return nodes.get(id);
 }};
 globalThis.requestAnimationFrame=callback=>callback();
-globalThis.devicePixelRatio=1;globalThis.addEventListener=()=>{};
+globalThis.devicePixelRatio=1;
+let windowResize=()=>{};
+globalThis.addEventListener=(type,fn)=>{if(type==="resize")windowResize=fn;};
+const motionState={matches:false,listeners:[]};
+globalThis.matchMedia=query=>query==="(prefers-reduced-motion: reduce)"
+  ?{get matches(){return motionState.matches;},addEventListener(t,fn){if(t==="change")motionState.listeners.push(fn);}}
+  :{matches:false,addEventListener(){}};
+let resizeObserverCb=null, observedNode=null;
+globalThis.ResizeObserver=class{constructor(cb){resizeObserverCb=cb;}observe(node){observedNode=node;}};
 const timers=new Map();
 let timerID=0, sent=0, failSend=false, clock=0;
 Object.defineProperty(globalThis,"performance",{value:{now:()=>clock},configurable:true});
@@ -23,7 +34,7 @@ const input={name:"FM-1",state:"connected"},output={name:"FM-1",state:"connected
   sent++;
 }};
 Object.defineProperty(globalThis,"navigator",{value:{requestMIDIAccess:async()=>({inputs:[input],outputs:[output]})},configurable:true});
-await import("../web/second-screen.js");
+const {prefersReducedMotion} = await import("../web/second-screen.js");
 await nodes.get("connect").click();
 const send=(cmd,...payload)=>input.onmidimessage({data:[240,125,70,83,cmd,...payload,247]});
 send(16,1,0);send(17,8,1,1,1,0);
@@ -217,3 +228,46 @@ await replayStream(...sampleBase([0, 14089], [173, 415], 1));
 const edgeCloseA = positions.find(([t, , y]) => t === "5 ms" && y === 149);
 const edgeCloseB = positions.find(([t, , y]) => t === "12 ms" && y === 173);
 assert(edgeCloseA && edgeCloseB, "closely spaced edge labels (5 ms, 12 ms) stagger vertically");
+
+// 5. Reduced-motion support and responsive phone/desktop sizing
+const screenNode = nodes.get("screen");
+assert.equal(prefersReducedMotion(), false);
+assert.equal(screenNode.dataset.reducedMotion, "false");
+labels.length = 0;
+motionState.matches = true;
+for (const fn of motionState.listeners) fn();
+assert.equal(prefersReducedMotion(), true);
+assert.equal(screenNode.dataset.reducedMotion, "true");
+assert(labels.length > 0, "reduced-motion change triggers a redraw");
+
+assert.equal(observedNode, screenNode, "ResizeObserver watches the second-screen canvas");
+screenNode.clientWidth = 390; screenNode.clientHeight = 664;
+resizeObserverCb();
+assert.equal(screenNode.width, 390);
+assert.equal(screenNode.height, 664);
+assert(Math.abs(lastTransform[0] - 390 / 844) < 1e-6, "phone portrait scales width to fit");
+assert(lastTransform[5] > 0, "phone portrait centers vertically");
+
+screenNode.clientWidth = 1440; screenNode.clientHeight = 900;
+windowResize();
+assert.equal(screenNode.width, 1440);
+assert.equal(screenNode.height, 900);
+assert(Math.abs(lastTransform[0] - 1440 / 844) < 1e-6, "desktop viewport scales to fit");
+
+screenNode.clientWidth = 0; screenNode.clientHeight = 0;
+resizeObserverCb();
+assert.equal(screenNode.width, 1440, "collapsed 0x0 viewport skips resize");
+
+screenNode.clientWidth = 844; screenNode.clientHeight = 390;
+resizeObserverCb();
+assert.deepEqual(lastTransform, [1, 0, 0, 1, 0, 0], "native 844x390 restores 1:1 transform");
+
+const html = readFileSync(new URL("../web/second-screen.html", import.meta.url), "utf8");
+assert.match(html, /viewport-fit=cover/);
+assert.match(html, /100dvh/);
+assert.match(html, /safe-area-inset-bottom/);
+assert.match(html, /@media\s*\(max-width:\s*640px\)/);
+assert.match(html, /@media\s*\(max-height:\s*460px\)/);
+assert.match(html, /@media\s*\(min-width:\s*1024px\)/);
+assert.match(html, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
+assert.match(html, /transition:\s*none/);

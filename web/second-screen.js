@@ -606,6 +606,7 @@ function drawOrgan() {
 function draw() { timed("draw", paintFrame); }
 function paintFrame() {
   const dpr = devicePixelRatio || 1, cw = canvas.clientWidth, ch = canvas.clientHeight;
+  if (!cw || !ch) return;
   canvas.width = cw * dpr; canvas.height = ch * dpr;
   const k = Math.min(cw / W, ch / H);
   view = [dpr * k, 0, 0, dpr * k, dpr * (cw - W * k) / 2, dpr * (ch - H * k) / 2];
@@ -629,9 +630,16 @@ function paintFrame() {
 }
 // The benchmark's entry: draw one decoded state now, as a received message would.
 export function replay(next) { state = next; draw(); }
+const motionQuery = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)") ?? {matches: false};
+export const prefersReducedMotion = () => Boolean(motionQuery.matches);
+const syncMotionAttr = () => { if (canvas.dataset) canvas.dataset.reducedMotion = String(prefersReducedMotion()); };
+syncMotionAttr();
 let pending = false;
 const redraw = () => { if (!pending) { pending = true; requestAnimationFrame(() => { pending = false; draw(); }); } };
+motionQuery.addEventListener?.("change", () => { syncMotionAttr(); redraw(); });
 addEventListener("resize", redraw);
+if (globalThis.ResizeObserver) new ResizeObserver(() => redraw()).observe(canvas);
+globalThis.visualViewport?.addEventListener?.("resize", redraw);
 await document.fonts.ready; redraw();
 
 $("file").addEventListener("change", async e => {
