@@ -65,7 +65,7 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
   const sampleAt=ch=>extraKit?extraKit.refs[ch]:tracks[ch]?.slot;
   let binding, pendingRow, bindingInProgress=false, kitEntry, confirmedReload, reloadInFlight;
   let synthSelected=false;
-  let fmEpoch=0,fmUploadQueue=Promise.resolve(),fmKitPack=null,fmKitPoolUsed=0,fmKitReady=false,fmKitRefs=null,fmKitWarning="";
+  let fmEpoch=0,fmUploadQueue=Promise.resolve(),fmKitPack=null,fmKitPoolUsed=0,fmKitQueued=false,fmKitRefs=null,fmKitWarning="",fmKitRetry=false;
   const fmKitSlots=new Set();
   let interactiveCount=0;
   const interactiveWaiters=[];
@@ -106,7 +106,7 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
   }
   function retireFmKit(){
     fmEpoch++;
-    fmKitReady=false;fmKitWarning="";
+    fmKitQueued=false;fmKitWarning="";fmKitRetry=false;
     if(fmKitPack!==null && fmReady()){
       try{fm.send([240,125,67,66,55,127,247]);}catch{}
     }
@@ -120,7 +120,11 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
   function prepareFmKit(refs){
     const next=[...new Set(refs.filter(s=>Number.isInteger(s) && s>=0 && s<128))].sort((a,b)=>a-b);
     const plan=next.length?next:null;
-    if(JSON.stringify(plan)===JSON.stringify(fmKitRefs))return fmUploadQueue;
+    if(JSON.stringify(plan)===JSON.stringify(fmKitRefs)){
+      // A repeated assignment can recover a failed send, without restarting a
+      // completed or still-pending upload (or retrying on every hit).
+      return fmKitRetry && fmReady()?syncFmKit():fmUploadQueue;
+    }
     fmKitRefs=plan;
     retireFmKit();
     return syncFmKit();
@@ -130,10 +134,11 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
     const targetPack=pack,slots=activeKitSlots();
     if(targetPack===undefined || !slots.length)return Promise.resolve();
     const current=fmEpoch;
+    fmKitRetry=false;
     fmUploadQueue=fmUploadQueue.catch(()=>{}).then(async()=>{
       if(current!==fmEpoch || !fmReady() || pack!==targetPack)return;
       if(fmKitPack!==targetPack){
-        fmKitReady=false;
+        fmKitQueued=false;
         fm.send([240,125,67,66,55,targetPack,247]);
         fmKitPack=targetPack;fmKitSlots.clear();fmKitPoolUsed=0;
       }
@@ -163,13 +168,16 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
           fm.send([240,125,67,66,58,targetPack,slot,...chunk,247]);
           if(++sentChunks%8===0)await new Promise(r=>setTimeout(r,4));
         }
+        if(current!==fmEpoch || !fmReady() || pack!==targetPack)return;
         fmKitSlots.add(slot);
         fmKitPoolUsed+=frames;
       }
-      if(current===fmEpoch && fmReady() && pack===targetPack && fmKitSlots.size>0)fmKitReady=true;
+      // Web MIDI send only queues data. It is not a device acknowledgement.
+      if(current===fmEpoch && fmReady() && pack===targetPack && fmKitSlots.size>0)fmKitQueued=true;
     }).catch(error=>{
       if(current===fmEpoch){
         retireFmKit();
+        fmKitRetry=true;
         report("FM-1 kit upload failed: "+error.message);
       }
     });
@@ -507,14 +515,14 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
     if(required){
       // One owner for a configured Buddy kit. Leave legacy Rhythm rendering alone.
       if(!fmReady())return unavailableFmKit("Connect the FM-1 to play this kit.");
-      if(!fmKitReady || fmKitPack!==packet[5] ||
+      if(!fmKitQueued || fmKitPack!==packet[5] ||
         !fmKitSlots.has(packet[6]) || !required.every(slot=>slot===null || fmKitSlots.has(slot)))
         return unavailableFmKit("FM-1 kit is not ready. Check the assigned samples and kit memory.");
       try{fm.send(packet);fmKitWarning="";return true;}
       catch{return unavailableFmKit("Could not send the drum hit to the FM-1.");}
     }
     let sent=false;
-    if(fmReady() && fmKitReady && fmKitPack===packet[5]){
+    if(fmReady() && fmKitQueued && fmKitPack===packet[5]){
       try{fm.send(packet);sent=true;}catch{}
     }
     const port=output();
@@ -559,5 +567,5 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
       port.send([velocity?144+ch:128+ch,60,velocity]);
       if(flip)port.send([176+ch,8,previous]);},showDrum:ch=>{mapActive=false;if(tracks[ch])show(ch,true);},packs:async()=>{const {id}=await settings();return (await rhythmDirectory(access)).filter(p=>p.id===id);},
     projects:id=>rhythmProjects(access,id),currentProject:id=>binding?.pack===id?binding.project:null,
-    enterKit,leaveKit(){kitEntry=null;},kitDisplayPending:()=>!!kitEntry,syncFmKit,prepareFmKit,debugState:()=>({pack,selected,selectedSlot,running,loadingRow,interactiveCount,fmKitPack,fmKitReady,fmKitPoolUsed,fmKitSlots:[...fmKitSlots]}),follow,restore,forget,assign,receive,edit,replace,preview,stop};
+    enterKit,leaveKit(){kitEntry=null;},kitDisplayPending:()=>!!kitEntry,syncFmKit,prepareFmKit,debugState:()=>({pack,selected,selectedSlot,running,loadingRow,interactiveCount,fmKitPack,fmKitQueued,fmKitPoolUsed,fmKitSlots:[...fmKitSlots]}),follow,restore,forget,assign,receive,edit,replace,preview,stop};
 }

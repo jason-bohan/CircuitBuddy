@@ -32,6 +32,7 @@ const waves=new Map([
   ["5:5",makeWav(Int16Array.from({length:9600},(_,i)=>Math.round(14000*Math.sin(2*Math.PI*23000*i/48000))),48000)],
   ["5:6",makeWav(new Int16Array(17833).fill(271),48000)],
   ["5:7",makeWav(new Int16Array(17834).fill(271),48000)],
+  ["5:8",makeWav(new Int16Array(1280).fill(310))],
 ]);
 
 function makeProject(pack,slots){
@@ -46,7 +47,7 @@ mock.module("../web/rhythm-sample.js",{exports:{
   ...files,
   rhythmDirectory:async(_,pack)=>pack===4
     ? [{id:0,name:"Kick4.wav"},{id:1,name:"Snare4.wav"}]
-    : [{id:0,name:"Kick5.wav"},{id:2,name:"Too long.wav"},{id:3,name:"Malformed.wav"},{id:4,name:"Burst.wav"},{id:5,name:"Ultrasonic.wav"},{id:6,name:"Exact.wav"},{id:7,name:"One over.wav"}],
+    : [{id:0,name:"Kick5.wav"},{id:2,name:"Too long.wav"},{id:3,name:"Malformed.wav"},{id:4,name:"Burst.wav"},{id:5,name:"Ultrasonic.wav"},{id:6,name:"Exact.wav"},{id:7,name:"One over.wav"},{id:8,name:"Eight chunks.wav"}],
   fetchRhythmProject:async(_,pack)=>makeProject(pack,pack===4?[0,1,0,0,0,0,0,0]:[0,0,0,0,0,0,0,0]),
   fetchRhythmSample:async(_,pack,slot)=>waves.get(`${pack}:${slot}`),
 }});
@@ -63,7 +64,8 @@ const crOut=Object.assign(midi(crIn.name),{send(m){
   crPackets.push(Array.from(m));
   if(m[6]===73)emit(crIn,settingsPacket(activePack));
 }});
-const fmOut=Object.assign(midi(fmIn.name),{send:m=>fmPackets.push(Array.from(m))});
+let beforeSend=()=>{};
+const fmOut=Object.assign(midi(fmIn.name),{send(m){beforeSend(m);fmPackets.push(Array.from(m));}});
 const access=Object.assign(new EventTarget(),{inputs:[fmIn,crIn],outputs:[fmOut,crOut]});
 navigator.requestMIDIAccess=async()=>access;
 const saved=new Map();
@@ -201,6 +203,44 @@ try{
     await kit.prepareFmKit([7]);
     assert.equal(framesFor(7),0,"one device-rate frame over capacity is refused");
     assert.equal(kit.sendKitHit(hitPacket(5,7,127),[7]),false);
+
+    // One transient write failure retires the partial kit. Reapplying the same
+    // assignment from the UI must retry, but must not fall back to Rhythm.
+    emit(crIn,[...header,89,1,247]);
+    fmPackets.length=0;crPackets.length=0;
+    let calls=0;
+    beforeSend=m=>{if(m[4]===58 && m[6]===8 && ++calls===2)throw Error("injected MIDI write failure");};
+    await kit.prepareFmKit([8]);
+    const hit8=hitPacket(5,8,127);
+    assert.ok(reports.some(r=>r.includes("injected MIDI write failure")));
+    assert.equal(kit.sendKitHit(hit8,[8]),false);
+    assert.deepEqual(crPackets,[]);
+    const sent=fmPackets.length;
+    fmOut.state="disconnected";
+    await kit.prepareFmKit([8]);
+    assert.equal(fmPackets.length,sent,"an offline retry does not send anything");
+    fmOut.state="connected";
+    await Promise.all([kit.prepareFmKit([8]),kit.prepareFmKit([8,8])]);
+    assert.equal(kit.sendKitHit(hit8,[8]),true,"retrying the same assignment queues a usable complete kit");
+    assert.equal(fmPackets.filter(m=>m[4]===56 && m[6]===8).length,2,"coalesce overlapping retry requests");
+    assert.equal(fmPackets.filter(m=>m[4]===58 && m[6]===8).length,9,"retry sends all eight chunks, not only the missing ones");
+    const afterRetry=fmPackets.length;
+    await kit.prepareFmKit([8]);
+    assert.equal(fmPackets.length,afterRetry,"a completed assignment is not uploaded again");
+
+    // Retire during the final pacing window, after all eight chunks were handed
+    // to MIDI but before the old job could commit its bookkeeping.
+    await kit.prepareFmKit([7]);
+    let chunks=0;
+    beforeSend=m=>{if(m[4]===58 && m[6]===8 && ++chunks===8)queueMicrotask(()=>kit.stop());};
+    await kit.prepareFmKit([8]);
+    assert.equal(chunks,8);
+    assert.equal(kit.debugState().fmKitPack,null);
+    assert.equal(kit.debugState().fmKitPoolUsed,0,"stopped upload cannot restore its committed frame count");
+    assert.deepEqual(kit.debugState().fmKitSlots,[]);
+    beforeSend=()=>{};
+    await kit.follow(5,2);
+    await kit.syncFmKit();
   }
 
   fmPackets.length=0;
