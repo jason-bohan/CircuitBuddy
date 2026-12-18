@@ -354,9 +354,21 @@ function paintPacks(run) {
   el("packs-open").disabled = busy;
   el("packs-open").textContent = run.session_open ? "Restart pair" : "Open Packs";
   packsSessionId = run.session_id || "";
-  for (const button of packsControls) button.disabled = busy || !run.session_open;
+  for (const button of packsControls) {
+    const act = button.dataset.packsAction;
+    let disabled = busy || !run.session_open;
+    if (!disabled && act === "prev_page") disabled = (run.page || 0) <= 0;
+    if (!disabled && act === "next_page") disabled = ((run.page || 0) + 1) * 4 >= (run.total_packs || 0);
+    button.disabled = disabled;
+  }
   el("packs-transport").hidden = !run.session_open;
   el("packs-transport").textContent = `Last Rhythm report: ${run.transport_state || "Unknown"} · Control via ${run.transport_source || "external MIDI"}`;
+  const proj = run.active_project;
+  el("packs-project").hidden = !proj;
+  el("packs-project").textContent = proj ? `Active project: Pack ${proj.pack + 1}, Slot ${proj.slot + 1} · ${proj.name} (${proj.size} bytes)` : "";
+  const pb = run.playback;
+  el("packs-playback").hidden = !pb;
+  el("packs-playback").textContent = pb ? `Playback: ${pb.passed_passes}/${pb.passes} passes · clocks ${pb.clocks_per_pass.join("/")}` : "";
   el("packs-result").textContent = run.detail ? status + " · " + run.detail : status;
   const frame = el("packs-frame");
   if (run.capture) {

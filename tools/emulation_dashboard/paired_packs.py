@@ -18,6 +18,8 @@ from live_usb_bridge import DEFAULT_HOST_BIN, LiveRhythmBridge, encode_midi_byte
 PACKS = bytes([240, 125, 67, 66, 113])
 OPEN = ["wait 100", "press HOME", "tap EDIT", "release HOME", "wait 50", "expect packs_overlay 1"]
 REFRESH = ["tap SEL", "wait 30"]
+MAX_GUEST_EXCHANGES = 600
+SCAN_DEADLINE_SECONDS = 60
 
 
 class GuestMidi:
@@ -180,8 +182,10 @@ class PairedPacksSession:
 
     def _serve_request(self, request):
         self._post("fm1", request)
-        deadline = monotonic() + 12
-        for _ in range(16):
+        deadline = monotonic() + SCAN_DEADLINE_SECONDS
+        for _ in range(MAX_GUEST_EXCHANGES):
+            if monotonic() >= deadline:
+                raise TimeoutError("A paired emulator process timed out")
             packet = json.loads(self.adapter.line(deadline))
             if packet["port"] == "directory-error":
                 self.read_refusal = packet["code"]
@@ -267,12 +271,14 @@ class PairedPacksSession:
             flags = reply[12]
             if flags & 2:
                 self.state.update(status="Blocked", detail="The FM-1 shows STOP RHYTHM FIRST. "
-                                  "The bridge needs a Stop from this Rhythm guest before scanning the card.")
+                                  "The bridge needs a Stop from this Rhythm guest before scanning the card.",
+                                  packs=[], pack_names=[], highlighted_slot=None)
             elif flags & 4 or not flags & 1:
                 detail = "Packs opened. The Rhythm directory read did not complete."
                 if self.read_refusal is not None:
                     detail = f"The Rhythm refused the SD file session ({self.read_refusal:02X})."
-                self.state.update(status="Blocked", detail=detail)
+                self.state.update(status="Blocked", detail=detail,
+                                  packs=[], pack_names=[], highlighted_slot=None)
             else:
                 self.state.update(status="Passed", detail=f"The FM-1 accepted {reply[14]} Rhythm directory entries. "
                                   f"The first page shows {len(self.state['packs'])}. Its Packs map is view-only.")
