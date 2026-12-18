@@ -224,8 +224,30 @@ class LiveRhythmBridge:
         server_wsl = to_wsl_path(self.server_script)
         port_file_wsl = to_wsl_path(port_file)
 
+        board_lines = f"machine LoadPlatformDescription @{stage_wsl}/panel-board.repl\n"
         sd_lines = ""
+        qspi_line = f"include @{stage_wsl}/STM32F7_QuadSPI.cs\n"
         if self.sd_image is not None:
+            # flash_probe stages an unmodified board. Attach the Rhythm-specific
+            # controller before the board is loaded, without editing that stage.
+            board = (self.stage_dir / "panel-board.repl").read_text(encoding="utf-8")
+            stock = "sdmmc: SD.STM32FSDMMC @"
+            route = "    DMAReceive -> dma2@3"
+            if board.count(stock) == 1 and board.count(route) == 1:
+                card_board = tmp_path / "sd-panel-board.repl"
+                card_board.write_text(
+                    board.replace(stock, "sdmmc: SD.RhythmSDMMC @", 1).replace(
+                        route, "    DMAReceive -> sdDmaRequest@0\n\nsdDmaRequest: SD.RhythmSdDmaRequest @ none"
+                        "\n    dma: dma2\n    sd: sdmmc", 1,
+                    ), encoding="utf-8",
+                )
+                sd_model = Path(__file__).resolve().with_name("RhythmSDMMC.cs")
+                board_lines = (
+                    f"include @{stage_wsl}/STM32F7_QuadSPI.cs\n"
+                    f"include @{to_wsl_path(sd_model)}\n"
+                    f"machine LoadPlatformDescription @{to_wsl_path(card_board)}\n"
+                )
+                qspi_line = ""
             sd_wsl = to_wsl_path(self.sd_image)
             sd_size = self.sd_image.stat().st_size
             sd_repl = tmp_path / "sd.repl"
@@ -241,10 +263,8 @@ class LiveRhythmBridge:
 
         resc_content = f"""mach create "Rhythm live bridge"
 include @{stage_wsl}/RhythmPanelADC.cs
-machine LoadPlatformDescription @{stage_wsl}/panel-board.repl
-include @{stage_wsl}/RhythmNor.cs
-include @{stage_wsl}/STM32F7_QuadSPI.cs
-machine LoadPlatformDescription @{stage_wsl}/flash-board.repl
+{board_lines}include @{stage_wsl}/RhythmNor.cs
+{qspi_line}machine LoadPlatformDescription @{stage_wsl}/flash-board.repl
 machine LoadPlatformDescription @{stage_wsl}/rhythm-usb.repl
 machine LoadPlatformDescription @{stage_wsl}/rhythm-panel.repl
 {sd_lines}sysbus LoadBinary @{stage_wsl}/nor.bin 0x90000000
