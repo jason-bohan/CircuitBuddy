@@ -120,11 +120,12 @@ promise that it is easy.
 
 ### FM-1 as USB host
 
-The capability is real and already enabled, but unused for files. Evidence:
-`firmware/fm1.toml` sets `usb_host = true`; `plat.h:152–176` documents host
-state, messages, raw packet input, product string and `plat_usb_lost`; `app.c:440–452`
-toggles host mode after a 1.2 s ENV hold; `app.c` never calls `plat_usb_host_raw`, so
-CircuitBuddy has not yet spoken a device protocol itself.
+CircuitBuddy can switch the FM-1 into USB host mode with a roughly 1.2 s ENV
+hold. The read-only direct waveform slice already requests the active pack,
+reads the native project and WAV, and checks the sample before displaying
+it. The host fixture exercises that path; it does not verify a physical
+cable, dock, or sustained transfer. Direct file writes and other bridge
+features are separate. See the [Firmware Bench walkthrough](EMULATION_DASHBOARD.md#rehearse-a-connection).
 
 Limits that shape the plan (`platform/fm1-base/bsp/docs/USB_HOST.md`):
 
@@ -132,8 +133,9 @@ Limits that shape the plan (`platform/fm1-base/bsp/docs/USB_HOST.md`):
   active device, no nested hubs. Large Novation SysEx therefore arrives as many packets;
   the raw ring is 64 packets and back-pressures instead of dropping, so the drain rate is
   the throughput.
-- No VBUS: a powered hub or adapter is mandatory. A Circuit Rhythm must be powered
-  independently of the FM-1's port.
+- No VBUS: the Rhythm must get power independently of the FM-1’s port. Try a
+  single externally powered hub or adapter if the direct cable does not
+  enumerate. A battery-powered Rhythm is not proof a particular cable works.
 - Entering host mode stops USB audio, CDC and pending device SysEx/mirror traffic. **The
   laptop bridge and the standalone link are mutually exclusive**, and flashing needs
   device mode. Boot is always a device, so the standalone flow needs a remembered
