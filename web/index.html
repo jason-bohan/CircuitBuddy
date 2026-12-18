@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CircuitBuddy · Pattern lab</title><link rel="icon" href="data:,">
+<title>CB Web App · CircuitBuddy</title><link rel="icon" href="data:,">
 <link rel="stylesheet" href="buddy-play.css">
 <style>
 :root{color-scheme:dark;font-family:"Segoe UI",system-ui,sans-serif;background:#181a1d;color:#f2efe5}
@@ -19,6 +19,8 @@
 <style>
 body{background:radial-gradient(ellipse at top left,#27292c,transparent 65%);max-width:1300px}.panel{box-shadow:0 12px 24px #10111455}.patch{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:8px 0}.patch button{background:#141719;font:13px monospace}.lead{display:inline-block;width:46px;height:10px;border:3px solid var(--wire);border-top:0;border-radius:0 0 50% 50%;margin:0 7px 2px}.patch button[aria-pressed=false] .lead{border-style:dashed;opacity:.3}.device{width:100%;border:0;aspect-ratio:1000/660;min-height:160px}.pop{float:right;padding:5px 10px;font-size:12px}.screen{aspect-ratio:auto;gap:10px}.panel h2{line-height:1.6}.dial{position:relative}.dial input{cursor:ns-resize}.gearline{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.gearline button.active{background:#c7e1d4;color:#142018}.cablebadge{font:12px monospace;color:#adc0be}
 #hardware-midi {scroll-margin:20px}
+.app-nav {display:flex;flex-wrap:wrap;align-items:center;gap:.5rem 1.25rem;margin:0 0 1rem;font-size:.9rem}
+.app-nav a {color:#a9d8e5;text-underline-offset:.2em}
 #connectHardware {background:#82d0ff;color:#0b1016;font-weight:700}
 nav.gearline button {border-bottom:3px solid var(--section-accent)}
 nav.gearline button[aria-pressed=true],#menuRows button.active{background:var(--section-accent);color:#0b1016}
@@ -28,7 +30,18 @@ nav.gearline button[aria-pressed=true],#menuRows button.active{background:var(--
 <link rel="stylesheet" href="lab-cue-pads.css">
 <link rel="stylesheet" href="organ-roll.css">
 <link rel="stylesheet" href="organ-panel.css">
-<header><h1>CircuitBuddy</h1><span>Pattern lab · Browser preview</span> <nav class="roll-picker" aria-label="Piano rolls"><button id="viewOrganRoll" aria-pressed="false">Organ roll</button><button id="viewRingsRoll" aria-pressed="false">Rings roll</button></nav></header>
+<nav class="app-nav" aria-label="CircuitBuddy apps">
+  <strong aria-current="page">Play</strong>
+  <a href="http://127.0.0.1:8765/">Test Firmware</a>
+  <a id="designPlayground" href="http://127.0.0.1:8741/design/playground/">Explore Designs</a>
+</nav>
+<script>
+  // The song simulator serves web/ as its root. A repository preview also serves design/.
+  if (/\/web\/(?:index\.html)?$/.test(location.pathname)) {
+    document.getElementById("designPlayground").href = "../design/playground/";
+  }
+</script>
+<header><h1>CircuitBuddy</h1><span>CB Web App · Pattern lab</span> <nav class="roll-picker" aria-label="Piano rolls"><button id="viewOrganRoll" aria-pressed="false">Organ roll</button><button id="viewRingsRoll" aria-pressed="false">Rings roll</button></nav></header>
 <section id="ringsRoll" hidden aria-label="Rings piano roll">
   <header><h2>Rings piano roll</h2><div><button id="ringsRollPlay">Play</button> <button id="ringsRec" aria-pressed="false">Record Rings</button> <button id="ringsUndo" disabled>Undo last take</button></div></header>
   <div class="roll-scroll"><svg role="group" aria-label="Rings notes and gates"></svg></div>

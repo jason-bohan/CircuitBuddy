@@ -2,11 +2,15 @@
 import sys
 from pathlib import Path
 import unittest
+from unittest.mock import Mock, patch
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 RHYTHM_RENODE_DIR = REPO_ROOT / "tools" / "rhythm-renode"
 if str(RHYTHM_RENODE_DIR) not in sys.path:
     sys.path.insert(0, str(RHYTHM_RENODE_DIR))
+
+sys.path.insert(0, str(REPO_ROOT / "tools" / "emulation_dashboard"))
+import rehearsal
 
 from live_usb_bridge import (  # noqa: E402
     LiveRhythmBridge,
@@ -16,6 +20,120 @@ from live_usb_bridge import (  # noqa: E402
     run_circuitbuddy_host,
     run_live_exchange,
 )
+
+
+class LiveRecoveryTest(unittest.TestCase):
+    identity = {"vid": "1235", "pid": "0138"}
+
+    def output(self, connected, **fields):
+        return {"enum_info": self.identity, "returncode": 0,
+                "probes": {"direct_connected": connected}, **fields}
+
+    def session(self, *results):
+        runner = Mock(side_effect=results)
+        return rehearsal.RehearsalSession(live_runner=runner, runner_mode="live_emulators")
+
+    def assert_state(self, snapshot, step, status):
+        self.assertEqual((snapshot["current_step"]["id"], snapshot["current_step"]["status"]),
+                         (step, status))
+        self.assertEqual(snapshot["current_step"]["evidence"], "live_emulators")
+        self.assertEqual(snapshot["can_advance"], status == "Passed")
+        self.assertEqual(set(snapshot["physical_checks"].values()), {"unverified"})
+
+    def test_identity_probe_and_retry_are_required_to_advance(self):
+        session = self.session(self.output(0), self.output(1, enum_info=None),
+                               self.output(1, enum_info={"vid": "9999", "pid": "1234"}),
+                               self.output(0), self.output(1))
+        self.assert_state(session.next_step(), "hold_env", "Passed")
+        waiting = session.next_step()
+        self.assert_state(waiting, "connect_rhythm", "Waiting")
+        self.assertIsNone(waiting["rhythm"]["connected"])
+        self.assertEqual(session.next_step(), waiting)
+        wrong = session.repeat()
+        self.assert_state(wrong, "connect_rhythm", "Wrong device")
+        self.assertIn("9999:1234", wrong["current_step"]["bridge_note"])
+        self.assertFalse(wrong["rhythm"]["connected"])
+        self.assert_state(session.repeat(), "connect_rhythm", "Waiting")
+        self.assert_state(session.repeat(), "connect_rhythm", "Passed")
+
+    def test_read_requires_received_files_and_editor_publish(self):
+        project = "02_Ocean.ncs"
+        sample = "00_Wind.wav"
+        file_messages = []
+        for kind, slot, name in [(3, 2, project), (5, 0, sample)]:
+            handle = [kind, 1, slot]
+            file_messages.extend([
+                [*rehearsal.PREFIX, 12, *handle, *name.encode(), 247],
+                [*rehearsal.PREFIX, 3, *([0] * 8), *handle, *([0] * 8), 247],
+            ])
+        packets = [pkt for msg in file_messages for pkt in encode_midi_bytes_to_usb_packets(msg)]
+        probes = {"direct_connected": 1, "direct_job": 0, "cb_page": 8, "direct_slot": 0,
+                  "direct_title": rehearsal.title_checksum(sample)}
+        confirmed = self.output(1, probes=probes, rounds=[{"rhythm_to_fm1": packets}])
+        session = self.session(self.output(0), self.output(1),
+                               self.output(1, probes=probes, rounds=[{"fm1_to_rhythm": packets}]),
+                               {**confirmed, "probes": {**probes, "direct_title": 0}}, confirmed)
+        session.next_step()
+        session.next_step()
+        for recheck in (session.next_step, session.repeat):
+            pending = recheck()
+            self.assert_state(pending, "read_disposable_pack", "Waiting")
+            for panel in ("lcd", "rhythm"):
+                self.assertEqual(pending[panel]["pack_name"], "")
+                self.assertEqual(pending[panel]["sample_name"], "")
+        done = session.repeat()
+        self.assert_state(done, "read_disposable_pack", "Passed")
+        for panel in ("lcd", "rhythm"):
+            self.assertEqual((done[panel]["pack_name"], done[panel]["sample_name"], done[panel]["slot"]),
+                             (project, sample, 0))
+
+    def test_refusal_disconnect_and_exception_clear_previous_artifacts(self):
+        refusal = encode_midi_bytes_to_usb_packets(bytes.fromhex("f000202901630305000000000000000000000003f7"))
+        refused = self.output(1, png_bytes=b"captured", rounds=[{"rhythm_to_fm1": refusal}])
+        session = self.session(self.output(0), self.output(1), refused, self.output(0),
+                               RuntimeError("Renode USB bridge socket closed"), TimeoutError("boot"))
+        session.next_step()
+        session.next_step()
+        blocked = session.next_step()
+        self.assert_state(blocked, "read_disposable_pack", "Blocked")
+        self.assertIn("code 03", blocked["current_step"]["bridge_note"])
+        self.assertTrue(blocked["midi_trace"])
+        self.assertEqual(session.lcd_bytes(), b"captured")
+        for status in ("Disconnected", "Disconnected", "Waiting"):
+            observed = session.repeat()
+            self.assert_state(observed, "read_disposable_pack", status)
+            self.assertIsNone(session.lcd_bytes())
+            self.assertEqual(observed["midi_trace"], [])
+            self.assertEqual(observed["rhythm"]["sample_name"], "")
+
+    def test_unavailable_fixture_clears_the_previous_live_observation(self):
+        runner = Mock(side_effect=[self.output(0), self.output(1, png_bytes=b"captured")])
+        session = rehearsal.RehearsalSession(host_bin="absent-circuitbuddy-host",
+                                             runner_mode="live_emulators", live_runner=runner)
+        session.next_step()
+        self.assert_state(session.next_step(), "connect_rhythm", "Passed")
+        self.assertEqual(session.lcd_bytes(), b"captured")
+        switched = session.set_runner_mode("fixture")
+        self.assertEqual(switched["current_step"]["status"], "Unavailable")
+        self.assertIsNone(session.lcd_bytes())
+        self.assertIsNone(switched["lcd"]["connected"])
+        self.assertEqual(switched["midi_trace"], [])
+
+    def test_failed_start_releases_its_guest_and_retry_boots_a_fresh_one(self):
+        first, second = Mock(), Mock()
+        first.start.side_effect = RuntimeError("guest did not report Circuit Rhythm 1235:0138")
+        second.start.return_value = {"enum": self.identity}
+        session = rehearsal.RehearsalSession(runner_mode="live_emulators")
+        with patch.object(rehearsal, "_live_available", return_value=True), \
+             patch("live_usb_bridge.LiveRhythmBridge", side_effect=[first, second]), \
+             patch("live_usb_bridge.run_circuitbuddy_host", side_effect=[self.output(0), self.output(1)]) as host:
+            self.assert_state(session.next_step(), "hold_env", "Passed")
+            self.assert_state(session.next_step(), "connect_rhythm", "Wrong device")
+            first.close.assert_called_once()
+            self.assertEqual(host.call_count, 1)
+            self.assert_state(session.repeat(), "connect_rhythm", "Passed")
+            session.reset()
+            second.close.assert_called_once()
 
 
 @unittest.skipUnless(live_emulators_available(), "Renode 7474 stage or circuitbuddy_host unavailable")

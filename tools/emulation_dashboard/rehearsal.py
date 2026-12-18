@@ -1,4 +1,5 @@
 """Connection Rehearsal state machine and fixture/live-emulator runner for the Firmware Bench."""
+from dataclasses import dataclass
 from pathlib import Path
 import re
 import struct
@@ -26,17 +27,20 @@ MODES = (
     {
         "id": "pc_bridge",
         "label": "PC bridge",
-        "audio_note": "Browser/PC bridge routes MIDI between FM-1 and Circuit Rhythm.",
+        "audio_note": ("On hardware, the PC hosts both USB devices and the FM-1 stays in device mode. "
+                       "This rehearsal runs the emulated FM-1 host link. Route FM-1 analog out to Rhythm Sample In."),
     },
     {
         "id": "direct_usb",
         "label": "Direct USB",
-        "audio_note": "Standalone USB-C OTG: connect FM-1 analog out -> Rhythm audio in.",
+        "audio_note": ("The FM-1 hosts the Rhythm over USB. Power both instruments separately. The emulated link "
+                       "leaves direct-cable detection unverified. Route FM-1 analog out to Rhythm Sample In."),
     },
     {
         "id": "powered_dock",
         "label": "Powered dock",
-        "audio_note": "Powered USB-C dock/hub: connect FM-1 analog out -> Rhythm audio in and verify dock power.",
+        "audio_note": ("The FM-1 hosts the Rhythm through a powered hub. The emulated link leaves hub enumeration "
+                       "and power unverified. Route FM-1 analog out to Rhythm Sample In."),
     },
 )
 MODE_MAP = {item["id"]: item for item in MODES}
@@ -168,13 +172,99 @@ def parse_live_rounds_trace(rounds, step_id):
     return trace
 
 
-def _has_sd_refusal(rounds):
-    bridge_mod = _import_live_bridge()
-    for rnd in rounds or ():
-        for msg in bridge_mod.decode_usb_midi_sysex(rnd.get("rhythm_to_fm1", ())):
-            if msg[:8] == [240, 0, 32, 41, 1, 99, 3, 5]:
-                return True
-    return False
+@dataclass
+class LiveObservation:
+    status: str
+    caption: str
+    note: str | None = None
+    connected: bool | None = None
+    pack_name: str = ""
+    sample_name: str = ""
+
+
+def _live_read_result(rounds, probes):
+    """Match guest directory entries to completed file handles and the FM-1 editor."""
+    bridge = _import_live_bridge()
+    names, completed = {}, set()
+    for exchange in rounds:
+        for msg in bridge.decode_usb_midi_sysex(exchange.get("rhythm_to_fm1", ())):
+            if msg[:7] != PREFIX or len(msg) < 9 or msg[-1] != 247:
+                continue
+            if msg[7] == 5 and len(msg) == 21:
+                return LiveObservation("Blocked", "Rhythm refused SD read",
+                                       f"The guest refused the file session (code {msg[-2]:02X}). "
+                                       "Check the emulator SD setup and retry this step.", connected=True)
+            if msg[7] == 12 and len(msg) > 12:
+                names[tuple(msg[8:11])] = bytes(msg[11:-1]).split(b"\0")[0].decode("ascii")
+            if msg[7] == 3 and len(msg) == 28:
+                completed.add(tuple(msg[16:19]))
+
+    if probes.get("cb_page") == 8 and probes.get("direct_job") == 0:
+        for kind, pack, slot in completed:
+            sample = names.get((kind, pack, slot))
+            if (kind == 5 and slot == probes.get("direct_slot") and sample
+                    and title_checksum(sample) == probes.get("direct_title")):
+                projects = [names[handle] for handle in completed
+                            if handle[:2] == (3, pack) and handle in names]
+                if len(projects) == 1:
+                    return LiveObservation("Passed", f"Project read: {projects[0]}", connected=True,
+                                           pack_name=projects[0], sample_name=sample)
+    return LiveObservation("Waiting", "Waiting for pack read",
+                           "The FM-1 has not confirmed a named read. Retry this step to request the files again.",
+                           connected=True)
+
+
+def _live_observation(step_id, output):
+    probes = output.get("probes", {})
+    link = probes.get("direct_connected")
+    connected = bool(link) if link in (0, 1) else None
+    if step_id != "hold_env":
+        identity = output.get("enum_info") or {}
+        vid, pid = identity.get("vid"), identity.get("pid")
+        if not vid or not pid:
+            return LiveObservation("Waiting", "Waiting for Rhythm identity",
+                                   "Renode has not reported a USB identity. Retry this step to enumerate again.")
+        if (vid, pid) != ("1235", "0138"):
+            return LiveObservation("Wrong device", "Wrong USB device",
+                                   f"Guest reported {vid}:{pid}. Check the Circuit Rhythm guest image and retry this step.",
+                                   connected=False)
+    if output.get("returncode") != 0:
+        return LiveObservation("Failed", "FM-1 host failed",
+                               "The FM-1 host did not finish successfully. Check its build and retry this step.")
+    if connected is None:
+        return LiveObservation("Waiting", "Waiting for FM-1 link",
+                               "The FM-1 did not report its link state. Retry this step.")
+    if step_id == "hold_env":
+        if connected:
+            return LiveObservation("Failed", "Unexpected FM-1 link",
+                                   "The FM-1 reported a link before the plug step. Retry this step.", connected=True)
+        return LiveObservation("Passed", "Looking for Rhythm", connected=False)
+    if step_id == "connect_rhythm":
+        if connected:
+            return LiveObservation("Passed", "Rhythm connected",
+                                   "Renode enumerated Circuit Rhythm 1235:0138 and the FM-1 reported its host link.",
+                                   connected=True)
+        return LiveObservation("Waiting", "Waiting for FM-1 link",
+                               "The FM-1 is still waiting for the Rhythm link. Retry this step.", connected=False)
+    if not connected:
+        return LiveObservation("Disconnected", "Rhythm disconnected",
+                               "The FM-1 lost the Rhythm link. Retry this step to reconnect and repeat the read.",
+                               connected=False)
+    return _live_read_result(output.get("rounds") or (), probes)
+
+
+def _live_error(exc):
+    error = str(exc)
+    if "guest did not report Circuit Rhythm 1235:0138" in error:
+        return LiveObservation("Wrong device", "Rhythm identity rejected",
+                               "Renode rejected the USB device descriptor. Check the guest image and retry this step.")
+    if isinstance(exc, (ConnectionError, EOFError)) or "bridge socket closed" in error:
+        return LiveObservation("Disconnected", "Emulator link disconnected",
+                               "The local USB bridge connection closed. Retry this step to start a fresh guest.")
+    if isinstance(exc, (TimeoutError, subprocess.TimeoutExpired)):
+        return LiveObservation("Waiting", "Waiting for emulator response",
+                               "The emulator timed out. Check the local guest and retry this step.")
+    return LiveObservation("Failed", "Live emulator failed", f"Check the live runner and retry this step. {exc}")
 
 
 def parse_usbh_trace(midi_text, step_id):
@@ -486,6 +576,9 @@ class RehearsalSession:
         if runner_mode not in RUNNER_MODE_MAP:
             raise ValueError(f"Unknown rehearsal runner mode: {runner_mode}")
         with self.lock:
+            if self.runner_mode != runner_mode:
+                self._close_live_bridge_locked()
+                self.step_results.clear()
             self.runner_mode = runner_mode
             if 0 <= self.current_index < len(STEPS):
                 self._evaluate_current_locked()
@@ -493,14 +586,23 @@ class RehearsalSession:
 
     def reset(self):
         with self.lock:
+            self._close_live_bridge_locked()
             self._reset_locked(mode=self.mode, runner_mode=self.runner_mode)
             return self._snapshot_locked()
 
+    def _can_advance_locked(self):
+        if self.current_index + 1 >= len(STEPS):
+            return False
+        if self.current_index < 0 or self.runner_mode != "live_emulators":
+            return True
+        step_id = STEPS[self.current_index]["id"]
+        return step_id not in LIVE_EXECUTABLE_STEPS or self.step_results[step_id]["status"] == "Passed"
+
     def next_step(self):
         with self.lock:
-            if self.current_index + 1 < len(STEPS):
+            if self._can_advance_locked():
                 self.current_index += 1
-            self._evaluate_current_locked()
+                self._evaluate_current_locked()
             return self._snapshot_locked()
 
     def repeat(self):
@@ -528,7 +630,7 @@ class RehearsalSession:
 
     def _live_base_script(self, step_id):
         s_hold_env = self.fixture_scripts["hold_env"]
-        s_connect = self.fixture_scripts["connect_rhythm"]
+        s_connect = ["usbh plug Circuit_Rhythm", "wait 220"]
         if step_id == "hold_env":
             return list(s_hold_env)
         if step_id == "connect_rhythm":
@@ -542,10 +644,16 @@ class RehearsalSession:
         if self.live_runner is not None:
             return self.live_runner(step_id, base_script)
         bridge_mod = _import_live_bridge()
+        if step_id == "hold_env":
+            return bridge_mod.run_circuitbuddy_host(base_script, host_bin=self.host_bin)
         if self._live_bridge is None:
-            bridge = bridge_mod.LiveRhythmBridge()
-            bridge.start()
-            self._live_bridge = bridge
+            self._live_bridge = bridge_mod.LiveRhythmBridge()
+            ping = self._live_bridge.start()
+        else:
+            ping = self._live_bridge.request({"cmd": "ping"})
+        identity = ping.get("enum") or {}
+        if (identity.get("vid"), identity.get("pid")) != ("1235", "0138"):
+            return {"enum_info": identity}
         if step_id == "read_disposable_pack":
             live = bridge_mod.run_live_exchange(
                 self._live_bridge,
@@ -556,10 +664,47 @@ class RehearsalSession:
             )
             host_out = dict(live["host"])
             host_out["rounds"] = live["rounds"]
-            return host_out
-        host_out = bridge_mod.run_circuitbuddy_host(base_script, host_bin=self.host_bin)
-        host_out["rounds"] = []
+        else:
+            host_out = bridge_mod.run_circuitbuddy_host(base_script, host_bin=self.host_bin)
+        host_out["enum_info"] = identity
         return host_out
+
+    def _evaluate_live_locked(self, step):
+        step_id = step["id"]
+        output = {}
+        self.midi_trace = []
+        if step_id not in LIVE_EXECUTABLE_STEPS:
+            status = "Unavailable" if step["executable_fixture"] else "Bench required"
+            if step["requires_pc_bridge"] and self.mode != "pc_bridge":
+                status = "Requires PC bridge"
+            observation = LiveObservation(status, "No emulator observation",
+                                          "Live Emulators covers hold ENV, connection and the first pack read.")
+        elif self.live_runner is None and not _live_available(self.host_bin):
+            observation = LiveObservation("Unavailable", "No emulator observation",
+                                          "Build the FM-1 host and stage the Renode guest, then retry this step.")
+        else:
+            try:
+                output = self._run_live_step_locked(step_id)
+                rounds = output.get("rounds") or []
+                self.midi_trace = (parse_live_rounds_trace(rounds, step_id) if rounds else
+                                   parse_usbh_trace(output.get("midi_text", ""), step_id))
+                observation = _live_observation(step_id, output)
+            except (OSError, EOFError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
+                observation = _live_error(exc)
+        if observation.status != "Passed":
+            self._close_live_bridge_locked()
+        probes = output.get("probes", {})
+        self.lcd_png = output.get("png_bytes")
+        panel = {"connected": observation.connected, "pack_name": observation.pack_name,
+                 "sample_name": observation.sample_name,
+                 "slot": probes.get("direct_slot") if observation.sample_name else None}
+        self.lcd = dict(panel, status_text=observation.caption, revision=self.revision,
+                        job=probes.get("direct_job"), page=probes.get("cb_page"),
+                        peak=probes.get("direct_peak") if observation.sample_name else None,
+                        image_url=f"/api/rehearsal/lcd.png?v={self.revision}" if self.lcd_png else None)
+        self.rhythm = dict(panel, mode_note=MODE_MAP[self.mode]["label"])
+        self.step_results[step_id] = {"status": observation.status, "evidence": "live_emulators",
+                                      "bridge_note": observation.note}
 
     def _evaluate_current_locked(self):
         step = STEPS[self.current_index]
@@ -567,6 +712,10 @@ class RehearsalSession:
         needs_bridge = step["requires_pc_bridge"] and self.mode in ("direct_usb", "powered_dock")
         self.revision += 1
 
+        if self.runner_mode == "live_emulators":
+            self._evaluate_live_locked(step)
+            return
+        self._clear_fixture_observations_locked()
         if needs_bridge:
             self.step_results[step_id] = {
                 "status": "Requires PC bridge",
@@ -575,98 +724,6 @@ class RehearsalSession:
                     f"{step['title']} requires PC bridge; not substituted in "
                     f"{MODE_MAP[self.mode]['label']} mode."
                 ),
-            }
-            self.lcd.update({
-                "status_text": f"Requires PC bridge ({step['lcd_status']})",
-                "pack_name": step["pack_name"],
-                "sample_name": step["sample_name"],
-                "revision": self.revision,
-            })
-            return
-
-        if self.runner_mode == "live_emulators":
-            if step_id not in LIVE_EXECUTABLE_STEPS:
-                status = "Bench required" if not step["executable_fixture"] else "Unavailable"
-                note = (
-                    "Live Emulators covers hold_env, connect_rhythm, and read_disposable_pack; "
-                    "switch to Fixture for fixture-only steps or use physical hardware."
-                )
-                self.step_results[step_id] = {
-                    "status": status,
-                    "evidence": "fixture",
-                    "bridge_note": note,
-                }
-                self.lcd.update({
-                    "status_text": step["lcd_status"],
-                    "revision": self.revision,
-                })
-                return
-            if self.live_runner is None and not _live_available(self.host_bin):
-                self.step_results[step_id] = {
-                    "status": "Unavailable",
-                    "evidence": "fixture",
-                    "bridge_note": "Renode 7474 stage or circuitbuddy_host is unavailable.",
-                }
-                return
-            try:
-                run_out = self._run_live_step_locked(step_id)
-            except (OSError, RuntimeError, TimeoutError, ValueError) as exc:
-                self._close_live_bridge_locked()
-                self.step_results[step_id] = {
-                    "status": "Failed",
-                    "evidence": "live_emulators",
-                    "bridge_note": f"Live Emulators run failed: {exc}",
-                }
-                return
-            if run_out.get("returncode", 1) != 0:
-                self.step_results[step_id] = {
-                    "status": "Failed",
-                    "evidence": "live_emulators",
-                    "bridge_note": "Live Emulators host run exited non-zero.",
-                }
-                return
-            probes = run_out.get("probes", {})
-            connected = bool(probes.get("direct_connected", 0))
-            slot = probes.get("direct_slot", 0)
-            peak = probes.get("direct_peak", 0)
-            page = probes.get("cb_page", 0)
-            job = probes.get("direct_job", 0)
-            self.lcd_png = run_out.get("png_bytes")
-            rounds = run_out.get("rounds") or []
-            if rounds:
-                self.midi_trace = parse_live_rounds_trace(rounds, step_id)
-            else:
-                self.midi_trace = parse_usbh_trace(run_out.get("midi_text", ""), step_id)
-            sd_refused = step_id == "read_disposable_pack" and _has_sd_refusal(rounds)
-            pack_name = "" if sd_refused else (step["pack_name"] if slot or step_id == "read_disposable_pack" else "")
-            sample_name = "" if sd_refused else (step["sample_name"] if slot else "")
-            lcd_status = "Rhythm refused SD read" if sd_refused else step["lcd_status"]
-            self.lcd = {
-                "status_text": lcd_status,
-                "connected": connected,
-                "job": job,
-                "page": page,
-                "pack_name": pack_name,
-                "sample_name": sample_name,
-                "slot": slot,
-                "peak": peak,
-                "image_url": f"/api/rehearsal/lcd.png?v={self.revision}" if self.lcd_png else None,
-                "revision": self.revision,
-            }
-            self.rhythm = {
-                "connected": connected,
-                "pack_name": pack_name,
-                "slot": slot,
-                "sample_name": sample_name,
-                "mode_note": MODE_MAP[self.mode]["label"],
-            }
-            self.step_results[step_id] = {
-                "status": "Blocked" if sd_refused else "Passed",
-                "evidence": "live_emulators",
-                "bridge_note": (
-                    "7474.bin in Renode replied with File session refused (03 05 ... 03): "
-                    "no SD card mounted in Renode SDMMC."
-                ) if sd_refused else None,
             }
             return
 
@@ -722,12 +779,14 @@ class RehearsalSession:
             "evidence": "fixture",
             "bridge_note": "Executable host fixture covers USB host steps; live/physical checks require emulators or hardware.",
         }
-        self.lcd.update({
-            "status_text": step["lcd_status"],
-            "pack_name": step["pack_name"],
-            "sample_name": step["sample_name"],
-            "revision": self.revision,
-        })
+
+    def _clear_fixture_observations_locked(self):
+        self.lcd_png = None
+        self.midi_trace = []
+        panel = {"connected": None, "pack_name": "", "sample_name": "", "slot": None}
+        self.lcd = dict(panel, status_text="No fixture observation", job=None, page=None, peak=None,
+                        image_url=None, revision=self.revision)
+        self.rhythm = dict(panel, mode_note=MODE_MAP[self.mode]["label"])
 
     def _snapshot_locked(self):
         steps_out = []
@@ -741,10 +800,16 @@ class RehearsalSession:
                 "description": step["description"],
                 "requires_pc_bridge": step["requires_pc_bridge"],
                 "status": res.get("status", "Pending"),
-                "evidence": res.get("evidence", "fixture"),
+                "evidence": res.get("evidence", self.runner_mode),
                 "bridge_note": res.get("bridge_note"),
             })
         current_step = steps_out[self.current_index] if 0 <= self.current_index < len(steps_out) else None
+        if self.runner_mode == "live_emulators":
+            for step in steps_out:
+                if step["id"] == "read_disposable_pack":
+                    step["title"] = "Read the selected drum row from the guest"
+                    step["description"] = "Verify the project and sample names from the guest replies and FM-1 readback."
+                    break
         return {
             "mode": self.mode,
             "mode_label": MODE_MAP[self.mode]["label"],
@@ -759,6 +824,7 @@ class RehearsalSession:
                 "dock_power": "unverified",
                 "audio": "unverified",
             },
+            "can_advance": self._can_advance_locked(),
             "current_index": self.current_index,
             "total_steps": len(STEPS),
             "current_step": current_step,

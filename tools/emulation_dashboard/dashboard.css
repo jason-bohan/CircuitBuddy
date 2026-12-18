@@ -70,6 +70,8 @@ summary { color:#b5ead7; cursor:pointer; }
 .rehearsal-panel .tag { color:#c8b7e4; font-family:ui-monospace,monospace; }
 .rehearsal-panel h2 { margin-top:.3rem; }
 .rehearsal-panel button.secondary { background:#394752; color:#eaf5f7; }
+.rehearsal-panel[data-offline="true"] :is(.rehearsal-notes,.rehearsal-current,.rehearsal-stage,.walkthrough-details,.rehearsal-badges) { display:none; }
+strong[data-state="Waiting"],strong[data-state="Wrong device"],strong[data-state="Disconnected"] { background:#483823; color:#ffdcaa; }
 .rehearsal-toolbar { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin:12px 0; }
 .mode-group { display:flex; flex-wrap:wrap; gap:6px; padding:4px; border:1px solid #3a435b; border-radius:8px; background:#131a22; }
 .mode-btn { padding:8px 13px; background:transparent; color:#c0cdd2; border-radius:6px; font-weight:600; }

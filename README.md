@@ -2,6 +2,18 @@
 
 [Product roadmap, design references and agent handoff](ROADMAP.md)
 
+## Choose an app
+
+| Task | Where to go | What you can do |
+| --- | --- | --- |
+| Play | [CB Web App](http://127.0.0.1:8741/web/) | Play browser instruments and hear their audio on your computer. |
+| Test Firmware | [Firmware Bench](http://127.0.0.1:8765/) | Drive the FM-1 emulator, inspect preflight evidence or rehearse a connection with a fixture. |
+| Explore Designs | [Design Playground](http://127.0.0.1:8741/design/playground/) | Browse FM-1 and Rhythm screen references and try design demos. |
+
+For **Play** and **Explore Designs**, run `python -m http.server 8741 --bind 127.0.0.1` from the repository root. For **Test Firmware**, start the separate launcher with the inputs in the [Firmware Bench guide](docs/EMULATION_DASHBOARD.md).
+
+To rehearse Buddy Backbeat with the shipped Rhythm grid module and a simulated card, install the Unicorn dependency below, run `python tools/song_simulator.py --native-grid` and open the [song simulator](http://127.0.0.1:8734/). Its printed URL opens the kit grid.
+
 ## Work from a Linux checkout
 
 Install Git, a C compiler with AddressSanitizer and UndefinedBehaviorSanitizer, Node.js 26 and Python 3.11 or later with venv support. Clone the SDK and its board support package with the project.

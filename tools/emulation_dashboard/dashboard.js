@@ -173,12 +173,24 @@ const modeButtons = Array.from(document.querySelectorAll("[data-rehearsal-mode]"
 const runnerButtons = Array.from(document.querySelectorAll("[data-rehearsal-runner]"));
 const rehearsalActionButtons = [el("rehearsal-next"), el("rehearsal-repeat"), el("rehearsal-reset"), ...modeButtons, ...runnerButtons];
 let rehearsalLcdUrl = "";
-let rehearsalQueue = Promise.resolve();
 let rehearsalBusy = false;
+let rehearsalState = null;
 
 function setRehearsalBusy(flag) {
   rehearsalBusy = flag;
-  for (const btn of rehearsalActionButtons) btn.disabled = flag;
+  for (const btn of rehearsalActionButtons) btn.disabled = flag || !rehearsalState;
+  const repeat = el("rehearsal-repeat");
+  if (!rehearsalState) {
+    repeat.textContent = "Reconnect to Bench";
+    repeat.disabled = flag;
+    return;
+  }
+  const step = rehearsalState.current_step;
+  const recovery = rehearsalState.runner_mode === "live_emulators" && step && rehearsalState.can_advance === false
+    && ["Waiting", "Wrong device", "Disconnected", "Blocked", "Failed", "Unavailable"].includes(step.status);
+  repeat.textContent = recovery ? "Retry step" : "Repeat";
+  repeat.disabled = flag || !step;
+  el("rehearsal-next").disabled = flag || rehearsalState.can_advance === false;
 }
 
 function paintRehearsal(data) {
@@ -228,18 +240,18 @@ function paintRehearsal(data) {
   el("rehearsal-lcd-placeholder").hidden = Boolean(nextLcd);
   el("rehearsal-lcd-caption").textContent = lcd.revision ? `LCD rev ${lcd.revision} · ${lcd.status_text || ""}` : "";
   el("rehearsal-fm1-status").textContent = lcd.status_text || "—";
-  el("rehearsal-fm1-link").textContent = lcd.connected ? "Connected" : "Disconnected";
+  el("rehearsal-fm1-link").textContent = linkLabel(lcd.connected);
   el("rehearsal-fm1-pack").textContent = lcd.pack_name || "—";
   el("rehearsal-fm1-sample").textContent = lcd.sample_name || "—";
-  el("rehearsal-fm1-slot").textContent = lcd.slot ? `Slot ${lcd.slot} · Peak ${lcd.peak ?? 0}` : "—";
+  el("rehearsal-fm1-slot").textContent = lcd.sample_name && lcd.slot != null ? `Slot ${lcd.slot} · Peak ${lcd.peak ?? "—"}` : "—";
 
   const rhythm = data.rhythm || {};
   setEvidence(el("rehearsal-rhythm-evidence"), step.evidence || data.evidence);
-  el("rehearsal-rhythm-link").textContent = rhythm.connected ? "Connected" : "Disconnected";
+  el("rehearsal-rhythm-link").textContent = linkLabel(rhythm.connected);
   el("rehearsal-rhythm-mode").textContent = rhythm.mode_note || data.mode_label || "—";
   el("rehearsal-rhythm-pack").textContent = rhythm.pack_name || "—";
   el("rehearsal-rhythm-sample").textContent = rhythm.sample_name || "—";
-  el("rehearsal-rhythm-slot").textContent = rhythm.slot ? `Slot ${rhythm.slot}` : "—";
+  el("rehearsal-rhythm-slot").textContent = rhythm.sample_name && rhythm.slot != null ? `Slot ${rhythm.slot}` : "—";
 
   const trace = data.midi_trace || [];
   el("rehearsal-trace-count").textContent = `${trace.length} event${trace.length === 1 ? "" : "s"}`;
@@ -292,30 +304,39 @@ function paintRehearsal(data) {
   el("rehearsal-steps").replaceChildren(...stepItems);
 }
 
-async function callRehearsal(path, method = "GET") {
+function linkLabel(connected) {
+  if (connected === true) return "Connected";
+  if (connected === false) return "Disconnected";
+  return "Unknown";
+}
+
+async function queueRehearsal(path, method = "GET") {
+  if (rehearsalBusy) return;
   setRehearsalBusy(true);
+  el("rehearsal-status").textContent = "Waiting for the Firmware Bench…";
   try {
     const response = await fetch(path, {method, cache: "no-store"});
     const payload = await response.json();
-    if (!response.ok) {
-      el("rehearsal-status").textContent = payload.error || "Connection Rehearsal request failed.";
-      return;
-    }
-    el("rehearsal-status").textContent = "Walk through FM-1 and Circuit Rhythm pairing without touching physical hardware or the Rhythm SD card.";
+    if (!response.ok) throw new Error(payload.error || "Could not read the rehearsal state.");
     paintRehearsal(payload);
-  } catch {
-    el("rehearsal-status").textContent = "Connection Rehearsal disconnected. Reopen the local launcher.";
+    rehearsalState = payload;
+    el("rehearsal-panel").dataset.offline = "false";
+    const step = payload.current_step;
+    el("rehearsal-status").textContent = step ? `${step.title} · ${step.status}` : "Choose a setup, then press Next step.";
+  } catch (error) {
+    rehearsalState = null;
+    rehearsalLcdUrl = "";
+    el("rehearsal-lcd-img").removeAttribute("src");
+    el("rehearsal-panel").dataset.offline = "true";
+    el("rehearsal-status").textContent = "Rehearsal state unavailable. Check the local Bench is running, then reconnect. " + error.message;
   } finally {
     setRehearsalBusy(false);
   }
 }
 
-function queueRehearsal(path, method = "GET") {
-  rehearsalQueue = rehearsalQueue.then(() => callRehearsal(path, method));
-}
-
 el("rehearsal-next").addEventListener("click", () => queueRehearsal("/api/rehearsal/next_step", "POST"));
-el("rehearsal-repeat").addEventListener("click", () => queueRehearsal("/api/rehearsal/repeat", "POST"));
+el("rehearsal-repeat").addEventListener("click", () => rehearsalState
+  ? queueRehearsal("/api/rehearsal/repeat", "POST") : queueRehearsal("/api/rehearsal"));
 el("rehearsal-reset").addEventListener("click", () => queueRehearsal("/api/rehearsal/reset", "POST"));
 for (const btn of modeButtons) {
   btn.addEventListener("click", () => queueRehearsal("/api/rehearsal/mode/" + btn.dataset.rehearsalMode, "POST"));

@@ -7,6 +7,11 @@
 <script defer src="/dashboard.js"></script>
 <main>
   <header class="bench-header">
+    <nav class="jump" aria-label="CircuitBuddy apps">
+      <a href="http://127.0.0.1:8741/web/">Play</a>
+      <strong aria-current="page">Test Firmware</strong>
+      <a href="http://127.0.0.1:8741/design/playground/">Explore Designs</a>
+    </nav>
     <div class="tag">CIRCUITBUDDY / LOCAL EMULATION</div>
     <h1>Firmware Bench</h1>
     <p>Drive a live FM‑1 emulator or verify a firmware build. Neither connects to physical hardware.</p>
@@ -134,7 +139,7 @@
     </details>
   </section>
   </div>
-  <section class="rehearsal-panel" aria-labelledby="rehearsal-title">
+  <section class="rehearsal-panel" id="rehearsal-panel" aria-labelledby="rehearsal-title">
     <div class="label">
       <div>
         <div class="tag">03 / CONNECTION REHEARSAL</div>
@@ -204,7 +209,7 @@
         <dl class="telemetry">
           <div><dt>Status</dt><dd id="rehearsal-fm1-status">—</dd></div>
           <div><dt>Link</dt><dd id="rehearsal-fm1-link">Disconnected</dd></div>
-          <div><dt>Pack</dt><dd id="rehearsal-fm1-pack">—</dd></div>
+          <div><dt>Project file</dt><dd id="rehearsal-fm1-pack">—</dd></div>
           <div><dt>Sample</dt><dd id="rehearsal-fm1-sample">—</dd></div>
           <div><dt>Slot / Peak</dt><dd id="rehearsal-fm1-slot">—</dd></div>
         </dl>
@@ -226,7 +231,7 @@
         <dl class="telemetry">
           <div><dt>Link</dt><dd id="rehearsal-rhythm-link">Disconnected</dd></div>
           <div><dt>Mode</dt><dd id="rehearsal-rhythm-mode">—</dd></div>
-          <div><dt>Pack</dt><dd id="rehearsal-rhythm-pack">—</dd></div>
+          <div><dt>Project file</dt><dd id="rehearsal-rhythm-pack">—</dd></div>
           <div><dt>Sample</dt><dd id="rehearsal-rhythm-sample">—</dd></div>
           <div><dt>Slot</dt><dd id="rehearsal-rhythm-slot">—</dd></div>
         </dl>

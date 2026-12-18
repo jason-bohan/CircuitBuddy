@@ -1,6 +1,6 @@
 # CircuitBuddy emulation roadmap
 
-Updated 2026-12-16. A pass belongs to the named firmware build, stimulus and observed output. The Dot paths below are local to the owner’s cloud Linux machine.
+Updated 2026-12-18. A pass belongs to the named firmware build, stimulus and observed output.
 
 | Milestone | Owner | Emulator status | Firmware build | Reproduce or inspect | Evidence and next acceptance check |
 | --- | --- | --- | --- | --- | --- |
@@ -8,6 +8,15 @@ Updated 2026-12-16. A pass belongs to the named firmware build, stimulus and obs
 | Rhythm boot and MIDI identity | Antigravity (guest capture), Codex (independent transcript check) | **Verified in Renode 1.17.1.** | Arrhythmia `7474` | `python tools/rhythm-renode/version_proof.py docs/evidence/rhythm-7474/version-capture.json` | The host sent the version query on endpoint 0x01 at 420 ms. The guest returned the version on 0x81 at 430 ms. [Raw USB packets and decoded MIDI](evidence/rhythm-7474/version-capture.json) |
 | Paired Packs test | Pacdot, paired runner and bridge on Dot | **Rhythm identity prerequisite passed. Paired names pending.** | Rhythm `7474`, FM-1 reference `82304C25` | Open Packs with HOME held and tap EDIT on the emulated FM-1. Capture the first listing, rename a synthetic Rhythm slot, refresh, and capture the same slot again. | The two names must agree with the corresponding Rhythm replies, bridge traffic and FM-1 screens. |
 | Live test dashboard | Pacdot (dashboard), Codex (Rhythm capture import) | Standalone bench available. | FM-1 `82304C25`, Rhythm `7474` | Follow the [local dashboard instructions](EMULATION_DASHBOARD.md). | Reports each instrument separately. A paired Packs pass needs its own bridge and screen evidence. |
+
+## Connection rehearsal and recovery
+
+| Evidence | Reproduce | What the result establishes |
+| --- | --- | --- |
+| Host fixture | Build `circuitbuddy_host` and choose **Fixture** in [Connection Rehearsal](EMULATION_DASHBOARD.md#rehearse-a-connection). | Scripted replies supply project `04_Backbeat.ncs` and kick slot 37. Unplug during a read, reconnect and tap again. The fixture rejects the stale completion and reads `52_New.wav` in project `09_Second.ncs`. [Fixture assertions](../tests/test_rehearsal_fixture.py) |
+| Recorded guest reply | Run the version-proof command above on the checked-in capture. | The saved endpoint packets identify Rhythm build 7474. Importing the capture rechecks that earlier exchange. |
+| Live paired emulator exchange | Use the [live runner](EMULATION_DASHBOARD.md#use-the-live-emulator-runner) with its staged Renode guest and compiled CircuitBuddy host application. | Build 7474 answers Settings, refuses the file-session open with error 03, then acknowledges session close. The recorded stop point precedes a project listing or waveform. [Exchange assertions](../tests/test_rehearsal_live_emulators.py) |
+| Physical pair | Use the [PC, direct and powered-dock diagrams](LAPTOP_FREE.md#choose-the-usb-host). | Awaiting observations for each setup. Record USB role, power, cold/hot attachment, fresh read after unplug and analog monitoring. Test release during a held note separately. |
 
 ## Hardware parity
 
