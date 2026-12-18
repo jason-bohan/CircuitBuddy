@@ -1,18 +1,28 @@
 # CircuitBuddy
 
-[Product roadmap, design references and agent handoff](ROADMAP.md)
+[Product roadmap, design references and agent handoff](ROADMAP.md) · [UI/UX & docs roadmap](docs/UI_UX_DOCS_ROADMAP.md) · [MIDI & SysEx map](docs/MIDI_MAP.md)
 
-## Choose an app
+## Entry points
 
-| Task | Where to go | What you can do |
-| --- | --- | --- |
-| Play | [CB Web App](http://127.0.0.1:8741/web/) | Play browser instruments and hear their audio on your computer. |
-| Test Firmware | [Firmware Bench](http://127.0.0.1:8765/) | Drive the FM-1 emulator, inspect preflight evidence or rehearse a connection with a fixture. |
-| Explore Designs | [Design Playground](http://127.0.0.1:8741/design/playground/) | Browse FM-1 and Rhythm screen references and try design demos. |
+Start the static web server from the repository root for the browser pages (`python -m http.server 8741 --bind 127.0.0.1`, or `--directory web` on port `8716` for the USB bridge rig), or launch the separate Firmware Bench server for emulation.
 
-For **Play** and **Explore Designs**, run `python -m http.server 8741 --bind 127.0.0.1` from the repository root. For **Test Firmware**, start the separate launcher with the inputs in the [Firmware Bench guide](docs/EMULATION_DASHBOARD.md).
+| Job | Entry point | Local URL | What it is for |
+| --- | --- | --- | --- |
+| **Play** | [`web/index.html`](web/index.html) | `http://127.0.0.1:8741/web/` | **CB Web App** — play browser synths and drum kits, sequence steps, and hear Web Audio on your computer. |
+| **USB Bridge** | [`web/rhythm-samples.html`](web/rhythm-samples.html) | `http://127.0.0.1:8716/rhythm-samples.html` | Connect a physical FM-1 and Circuit Rhythm over Web MIDI (Chrome/Edge) to read packs/WAVs, transfer waveforms, and bridge live controls. |
+| **Extended Mixer** | [`web/mixer.html`](web/mixer.html) | `http://127.0.0.1:8716/mixer.html` | Eight-channel and master trim console; runs as a standalone demo and switches to **LIVE · READ-ONLY** when the USB Bridge is connected. |
+| **Second Screen** | [`web/second-screen.html`](web/second-screen.html) | `http://127.0.0.1:8716/second-screen.html` | Browser logical display for Sample, Phrase, Kit, Song, and synth pages; can follow or pin views independently of the FM-1 panel. |
+| **Test Firmware** | [`tools/emulation_dashboard/`](tools/emulation_dashboard/) | `http://127.0.0.1:8765/` | **Firmware Bench** — run FM-1 binary preflight, live FM-1 emulator, and Connection Rehearsal (fixture or live Renode 7474). See the [Firmware Bench guide](docs/EMULATION_DASHBOARD.md). |
+| **Explore Designs** | [`design/playground/index.html`](design/playground/index.html) | `http://127.0.0.1:8741/design/playground/` | **Design Playground** — browse 240 × 240 FM-1 and Rhythm screen references and design demos (for design review, not evidence of wired controls). |
 
 To rehearse Buddy Backbeat with the shipped Rhythm grid module and a simulated card, install the Unicorn dependency below, run `python tools/song_simulator.py --native-grid` and open the [song simulator](http://127.0.0.1:8734/). Its printed URL opens the kit grid.
+
+### Connecting hardware and USB topologies
+
+- **Separate analog audio:** USB carries **MIDI and SD file-service traffic only**. In every topology, FM-1 audio travels on a separate analog cable (`FM-1 stereo out -> Rhythm Sample In -> Rhythm Input Monitor -> phones / master outputs`).
+- **Host role:** The **PC bridge** (browser as USB host) and **FM-1 USB host mode** (**hold ENV** 1.2 s) are mutually exclusive.
+- **No-dock direct USB is unverified:** Direct FM-1-to-Rhythm USB without a powered hub/dock remains **unverified on physical hardware**; use a powered USB dock if direct USB stays on **Looking for Rhythm**. See [Laptop-Free setup](docs/LAPTOP_FREE.md) for wiring diagrams and [Firmware Bench guide](docs/EMULATION_DASHBOARD.md) for simulated vs. recorded vs. hardware evidence.
+- **Engineering protocol:** See the [MIDI & SysEx map](docs/MIDI_MAP.md) for device ports, SysEx headers, and channel/CC assignments.
 
 ## Work from a Linux checkout
 
@@ -44,7 +54,7 @@ CircuitBuddy's original code is available under the [Mozilla Public License 2.0]
 
 ## What is here
 
-- [`docs/`](docs/) — the written material. Start with the [user manual](docs/USER_MANUAL.md), then [BENCH_SESSION](docs/BENCH_SESSION.md) (every hardware check in one sitting), [FIRST_SONG](docs/FIRST_SONG.md) (a first song, step by step), [SETUP_AND_RECOVERY](docs/SETUP_AND_RECOVERY.md) (install, back up, roll back), [SECOND_SCREEN](docs/SECOND_SCREEN.md) (the iPhone app as a logical display), [WORK_SPLIT](docs/WORK_SPLIT.md) (what runs on which box), [RHYTHM_FIRMWARE_DECISION](docs/RHYTHM_FIRMWARE_DECISION.md), [RHYTHM_AUDIO_ROUTE](docs/RHYTHM_AUDIO_ROUTE.md), [DRUM_ENGINE](docs/DRUM_ENGINE.md), [CHORD_ENGINE](docs/CHORD_ENGINE.md), [FM_ENGINE](docs/FM_ENGINE.md), [ORGAN_ENGINE](docs/ORGAN_ENGINE.md), [SYNTH_PADS](docs/SYNTH_PADS.md), [RHYTHM_303](docs/RHYTHM_303.md) (Buddy Grid plays the Rhythm's 303 on track 8), [SEQUENCER_GESTURES](docs/SEQUENCER_GESTURES.md), [PAD_STYLE](docs/PAD_STYLE.md), [LAPTOP_FREE](docs/LAPTOP_FREE.md) and [ARRHYTHMIA_PCM_EXTENSION](docs/ARRHYTHMIA_PCM_EXTENSION.md).
+- [`docs/`](docs/) — the written material. Start with the [user manual](docs/USER_MANUAL.md), then [BENCH_SESSION](docs/BENCH_SESSION.md) (every hardware check in one sitting), [FIRST_SONG](docs/FIRST_SONG.md) (a first song, step by step), [SETUP_AND_RECOVERY](docs/SETUP_AND_RECOVERY.md) (install, back up, roll back), [EMULATION_DASHBOARD](docs/EMULATION_DASHBOARD.md) (Firmware Bench and Connection Rehearsal), [UI_UX_DOCS_ROADMAP](docs/UI_UX_DOCS_ROADMAP.md) (UI/UX and docs queue), [MIDI_MAP](docs/MIDI_MAP.md) (source-verified MIDI and SysEx map), [SECOND_SCREEN](docs/SECOND_SCREEN.md) (the iPhone app as a logical display), [WORK_SPLIT](docs/WORK_SPLIT.md) (what runs on which box), [RHYTHM_FIRMWARE_DECISION](docs/RHYTHM_FIRMWARE_DECISION.md), [RHYTHM_AUDIO_ROUTE](docs/RHYTHM_AUDIO_ROUTE.md), [DRUM_ENGINE](docs/DRUM_ENGINE.md), [CHORD_ENGINE](docs/CHORD_ENGINE.md), [FM_ENGINE](docs/FM_ENGINE.md), [ORGAN_ENGINE](docs/ORGAN_ENGINE.md), [SYNTH_PADS](docs/SYNTH_PADS.md), [RHYTHM_303](docs/RHYTHM_303.md) (Buddy Grid plays the Rhythm's 303 on track 8), [SEQUENCER_GESTURES](docs/SEQUENCER_GESTURES.md), [PAD_STYLE](docs/PAD_STYLE.md), [LAPTOP_FREE](docs/LAPTOP_FREE.md) and [ARRHYTHMIA_PCM_EXTENSION](docs/ARRHYTHMIA_PCM_EXTENSION.md).
 - [`design/`](design/) — `system/` holds one visual language for every FM-1 screen ([sheet](design/system/system-sheet.png), drawn by `design/system/render_system.py`); `second-screen/` holds the phone layouts and their renderer ([sheet](design/second-screen/second-screen-sheet.png)); `review/` holds the drum editor review ([README](design/review/README.md), ten before/after frames, drawn by `design/review/render_review.py`).
 - [`web/second-screen.html`](web/second-screen.html) — the browser second screen. It draws the Sample, Phrase, Kit and Song views and the Bass, WTS, Chord, FM and [Organ](docs/ORGAN_SECOND_SCREEN.md) synth pages from the same logical messages as the iPhone app, so it works on a laptop or Android today. It repaints only the layers that move and shows a knob turn ahead of waveform and phrase transfers, so feedback lands within one step while a take loads ([display feedback](docs/DISPLAY_FEEDBACK.md#controls-ahead-of-bulk-transfers-slice-8)). Open it from the lab's server (see the web rig below).
 

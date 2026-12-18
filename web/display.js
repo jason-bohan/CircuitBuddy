@@ -173,8 +173,20 @@ export function drawDisplay(svg,state,menu){
   else{label(8,13,section,11,accent);label(14+section.length*6.2,13,"·  "+page,11,ink);}
   if(rack)label(232,13,rack.status,11,rack.isDry?dim:accent,"end");
   else if(menu)label(232,13,(state.menuIndex+1)+" / "+menu.items.length,11,ink,"end");
+  const ringsPatch=()=>{
+    const raw=state.rings??{};
+    const modeVal=raw.mode??state.ringsMode??"modal";
+    const sympathetic=modeVal===1||String(modeVal).toLowerCase()==="sympathetic";
+    const damping=Math.max(0,Math.min(127,Number(raw.damping??state.ringsDamping??48)||0));
+    return {mode:sympathetic?"sympathetic":"modal",sympathetic,damping};
+  };
   // Title y 21-45.
   label(8,40,state.ringsRoll?"Rings piano roll":state.organRoll?"Organ piano roll":name,23,ink);
+  if(name==="Rings"&&!state.ringsRoll){
+    const patch=ringsPatch();
+    rect(154,25,78,18,2,"none",band);
+    label(193,38,patch.sympathetic?"SYMPATHETIC":"MODAL",11,accent,"middle");
+  }
   // Stage y 50-151: each page's picture, drawn in its original coordinates and fitted here.
   rect(8,50,224,102,4,"none","#0a1117");
   const art=element(svg,"g",{transform:"translate(120 50) scale(.81) translate(-120 -62)"});
@@ -233,8 +245,58 @@ export function drawDisplay(svg,state,menu){
     case "Knit":
       for(let i=0;i<4;i++){const y=166-i*12,x=24+i*5;path(`M${x} ${y} l43 -45 v45 l43 -45 v45 l43 -45 v45 h18`,i===1?accent:i===2?blue:ink);}break;
     case "Rings":{
-      const inset=element(art,"svg",{x:0,y:66,width:240,height:112});
-      drawOrganNotes(inset,state.ringsRoll??{length:16,notes:[]},true)(state.ringsCursor??-1);
+      if(state.ringsRoll){
+        const inset=element(art,"svg",{x:0,y:66,width:240,height:112});
+        drawOrganNotes(inset,state.ringsRoll,true)(state.ringsCursor??-1);
+        break;
+      }
+      const patch=ringsPatch(),damp=patch.damping/127,decayRate=.8+damp*4.2;
+      const stage=element(group,"g",{"data-rings-mode":patch.mode,"data-rings-damping":patch.damping});
+      const stagePath=(d,stroke,attrs={})=>element(stage,"path",{d,stroke,fill:"none",...attrs});
+      if(!patch.sympathetic){
+        // Modal: flowing harmonic resonator ring + smooth exponentially damped tail.
+        const cx=66,cy=124;
+        const ringPoints=(radius,modA,modB,phase)=>{
+          const pts=[];
+          for(let i=0;i<=48;i++){
+            const a=i/48*Math.PI*2;
+            const r=radius+modA*Math.sin(a*3+phase)+modB*Math.cos(a*2-phase);
+            pts.push(`${(cx+r*Math.cos(a)).toFixed(1)} ${(cy+r*Math.sin(a)).toFixed(1)}`);
+          }
+          return "M"+pts.join(" L")+" Z";
+        };
+        stagePath(ringPoints(38,4.2,2.6,0),blue,{"data-rings-shape":"modal-ring"});
+        stagePath(ringPoints(25,2.8,1.8,1.1),ink);
+        element(stage,"circle",{cx,cy,r:11,stroke:green,fill:"none"});
+        const envTop=[],envBot=[],wave=[];
+        for(let i=0;i<=40;i++){
+          const t=i/40,x=108+t*114,env=34*Math.exp(-t*decayRate);
+          envTop.push(`${x.toFixed(1)} ${(cy-env).toFixed(1)}`);
+          envBot.push(`${x.toFixed(1)} ${(cy+env).toFixed(1)}`);
+          wave.push(`${x.toFixed(1)} ${(cy-env*Math.sin(t*Math.PI*5)).toFixed(1)}`);
+        }
+        stagePath("M"+envTop.join(" L")+" M"+envBot.join(" L"),dim,{"stroke-dasharray":"3 3","data-rings-envelope":"modal"});
+        stagePath("M"+wave.join(" L"),accent,{"data-rings-tail":"modal"});
+      }else{
+        // Sympathetic: angular interlocking weave + distinct coupled second response with damped tail.
+        const cx=64,cy=124;
+        const weaveA="M24 124 L44 90 L64 124 L84 90 L104 124 L84 158 L64 124 L44 158 Z";
+        const weaveB="M32 104 L64 84 L96 104 L76 124 L96 144 L64 164 L32 144 L52 124 Z";
+        stagePath(weaveA,blue,{"data-rings-shape":"sympathetic-weave"});
+        stagePath(weaveB,ink);
+        stagePath("M44 124 L64 106 L84 124 L64 142 Z",green);
+        const primary=[],second=[];
+        for(let i=0;i<=16;i++){
+          const t=i/16,x=110+t*112,env=28*Math.exp(-t*decayRate);
+          const sign=i===0||i===16?0:(i%2?1:-1);
+          primary.push(`${x.toFixed(1)} ${(104-sign*env).toFixed(1)}`);
+          const t2=Math.max(0,(t-.18)/.82),env2=t<.18?0:24*Math.exp(-t2*decayRate);
+          const sign2=t<.18||i===16?0:(i%2?-1:1);
+          second.push(`${x.toFixed(1)} ${(146-sign2*env2).toFixed(1)}`);
+        }
+        stagePath("M"+primary.join(" L"),accent,{"data-rings-tail":"sympathetic"});
+        stagePath("M110 146 L130 146 L"+second.slice(3).join(" L"),green,{"data-rings-second-response":"sympathetic","data-rings-tail":"sympathetic-second"});
+      }
       break;
     }
     case "Organ":{
@@ -376,8 +438,14 @@ export function drawDisplay(svg,state,menu){
     knob(1,"K2 Tone",ch.tone,ch.tone,accent);
     keycaps([["HOME","Engine"],["K3",ch.on?"Insert on":"Bypassed",ch.on?accent:undefined]]);
   }else if(name==="Rings"){
-    knob(0,"Sound",null,"Str pluck",blue);
-    knob(1,"Loop",null,"16 steps",green);
+    if(state.ringsRoll){
+      knob(0,"Sound",null,"Str pluck",blue);
+      knob(1,"Loop",null,"16 steps",green);
+    }else{
+      const patch=ringsPatch();
+      knob(0,"K1 Mode",patch.sympathetic?127:0,patch.sympathetic?"Sympath":"Modal",blue);
+      knob(1,"K2 Damping",patch.damping,Math.round(patch.damping/127*100)+"%",green);
+    }
     keycaps([["REC","Overdub"],["PLAY","Transport"]]);
   }else if(name==="Organ"){
     const patch=state.organ??defaultOrgan;
