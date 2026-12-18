@@ -345,3 +345,45 @@ for (const btn of runnerButtons) {
   btn.addEventListener("click", () => queueRehearsal("/api/rehearsal/runner/" + btn.dataset.rehearsalRunner, "POST"));
 }
 queueRehearsal("/api/rehearsal", "GET");
+
+function paintPacks(run) {
+  const status = run.status;
+  const busy = status === "Running";
+  el("packs-open").disabled = busy;
+  el("packs-open").textContent = busy ? "Opening Packs…" : "Open Packs";
+  el("packs-result").textContent = run.detail ? status + " · " + run.detail : status;
+  const frame = el("packs-frame");
+  if (run.capture) {
+    const path = "/api/packs/lcd/" + run.id + ".png";
+    if (frame.getAttribute("src") !== path) frame.src = path;
+  } else frame.removeAttribute("src");
+  el("packs-figure").hidden = !run.capture;
+
+  const packs = run.packs || [];
+  el("packs-directory").replaceChildren(...packs.map(pack => {
+    const item = document.createElement("li");
+    item.textContent = `Pad ${pack.slot + 1} · ${pack.name}` + (pack.slot === run.active_slot ? " · active" : "");
+    return item;
+  }));
+  el("packs-directory").hidden = !packs.length;
+  const trace = run.trace || [];
+  el("packs-exchange").hidden = !trace.length;
+  el("packs-trace").textContent = trace.map(event => event.source + "  " + event.data).join("\n");
+}
+
+async function updatePacks(open = false) {
+  el("packs-open").disabled = true;
+  if (open) paintPacks({status: "Running", detail: "Opening the emulated FM-1."});
+  try {
+    const response = await fetch(open ? "/api/packs/open" : "/api/packs/status",
+      {method: open ? "POST" : "GET", cache: "no-store"});
+    if (!response.ok) throw new Error("The paired runner is unavailable.");
+    const run = await response.json();
+    paintPacks(run);
+    if (run.status === "Running") setTimeout(updatePacks, 700);
+  } catch {
+    paintPacks({status: "Unavailable", detail: "Check the local Firmware Bench connection."});
+  }
+}
+el("packs-open").addEventListener("click", () => updatePacks(true));
+updatePacks();

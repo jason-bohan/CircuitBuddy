@@ -132,6 +132,7 @@
       </li>
       <li><div class="label"><h3>Paired Packs</h3><strong id="pair-state" data-state="Idle">Idle</strong></div>
         <p id="pair-detail">This preflight does not run the paired workflow.</p>
+        <a href="#paired-packs">Open Packs with the emulated Rhythm</a>
       </li>
     </ol>
     <details id="evidence-details" hidden><summary>Run report and logs</summary>
@@ -139,6 +140,17 @@
     </details>
   </section>
   </div>
+  <section id="paired-packs" class="live-panel" aria-labelledby="packs-title">
+    <div class="label">
+      <h2 id="packs-title">Packs on the emulated FM-1</h2>
+      <button id="packs-open" type="button">Open Packs</button>
+    </div>
+    <p>Open the FM-1’s pack map and request the directory from the Rhythm guest.</p>
+    <p id="packs-result" role="status">Ready.</p>
+    <figure id="packs-figure" hidden><img id="packs-frame" width="240" height="240" alt="Pack map rendered by the compiled FM-1 firmware"><figcaption>FM-1 host build · current paired run</figcaption></figure>
+    <ul id="packs-directory" aria-label="Pack names received from the Rhythm" hidden></ul>
+    <details id="packs-exchange" hidden><summary>Paired MIDI exchange</summary><pre id="packs-trace"></pre></details>
+  </section>
   <section class="rehearsal-panel" id="rehearsal-panel" aria-labelledby="rehearsal-title">
     <div class="label">
       <div>

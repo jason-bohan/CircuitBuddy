@@ -204,6 +204,40 @@ before and after (100% → 99%). Neither run checks physical latency or sound.
 
 ### Open the native Pack map
 
+For a two-instrument run, open **Packs on the emulated FM-1** in the Bench
+and press **Open Packs**. This starts a private Rhythm 7474 guest and drives
+HOME + EDIT, then SEL on the compiled FM-1 host. The same Packs bridge used
+in the browser forwards the messages. The run shows the native LCD, the
+first directory page if one was received, and the MIDI exchange. Each
+press starts a fresh pair. The preflight and live reference FM-1 remain
+separate controls.
+
+To attach a copy of a Buddy card, build the host described above and stage
+the Renode guest for **Live Emulators**. Install Node.js, dosfstools and
+mtools in the runner environment. From the checkout, run:
+
+```sh
+python3 tools/emulation_dashboard/stage_buddy_card.py /path/to/backup/00_Buddy \
+  --engines /path/to/backup/engines --output build/paired-packs/buddy.img
+```
+
+Add `--packs-image build/paired-packs/buddy.img` to the dashboard launch
+command. The stager verifies each file by reading it back from the image.
+Renode mounts the image with persistence disabled.
+
+**December 18 bench result.** The private image contained the original
+`Rhythm/00_Buddy/Sessions/00_Buddy Backbeat.ncs`. The guest answered both
+settings queries with active slot 0. SEL produced **STOP RHYTHM FIRST**
+on the FM-1. With no Stop received from the Rhythm, the bridge kept the
+directory closed and displayed zero names. The independent transport
+[probe](../tools/emulation_dashboard/paired_transport_probe.py) distinguishes a
+Stop sent to the guest from a Stop received back. A separate file-session
+probe reached the guest and received refusal `03`. Named Packs and loading
+Buddy Backbeat remain open. Proving a load requires observing the actual
+project change in the guest. [Applied project checks](RHYTHM_APPLIED_PROJECT.md)
+
+### Open Packs on the reference FM-1 alone
+
 With the live FM-1 running, select **Pack map · HOME + EDIT**. The bench
 holds HOME, taps EDIT while HOME is still down, and then releases HOME.
 These are real guest button events, timed by the emulator. The browser test

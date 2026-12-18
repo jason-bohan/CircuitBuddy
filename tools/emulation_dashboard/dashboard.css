@@ -116,3 +116,4 @@ strong[data-state="Requires PC bridge"],strong[data-state="Bench required"] { ba
 @media (max-width:1060px) {
   .rehearsal-stage { grid-template-columns:1fr; }
 }
+#packs-trace { white-space:pre-wrap; overflow-wrap:anywhere; max-height:16rem; overflow:auto; }
