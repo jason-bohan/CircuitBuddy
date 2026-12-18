@@ -25,7 +25,7 @@ class NativeSequencerNavigation(unittest.TestCase):
             packet(34, 3, 1, [0, 64, 0]), packet(35, 3, 2, []),
             "expect cb_page 3", "expect cb_count 0", "expect cb_rows 1",
             "expect_no_out USB AF 75 02", "expect_no_out USB FA",
-            "tap SEQ", "expect cb_page 2",
+            "wait 400", "tap SEQ", "expect cb_page 2",
         ]
         self.replay(script)
 

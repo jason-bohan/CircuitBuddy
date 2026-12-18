@@ -210,6 +210,8 @@ test("acceptance song: Track 1 kit overlap, Bass alongside and cold paired copy"
         const reply = settings.slice();
         if (diskPack) reply[25] = 4;
         emit(crIn, reply);
+      } else if ((m[0] & 0xf0) === 0xb0 && m[1] === 123 && m[2] === 0) {
+        // Double-Stop MIDI panic broadcasts CC 123 All Notes Off.
       } else {
         assert.fail(`Unexpected native track write: ${m}`);
       }
@@ -426,8 +428,23 @@ test("acceptance song: Track 1 kit overlap, Bass alongside and cold paired copy"
   const draftKeys = join(diskRoot, "draft-keys.json");
   await writeFile(draftKeys, JSON.stringify(["CircuitBuddy.Slots.4.9", "CircuitBuddy.Jacquard.4.10"]));
   const planner = fileURLToPath(new URL("../tools/plan_drum_copy_destination.py", import.meta.url));
-  const plan = JSON.parse(execFileSync("python3", [planner, pairFolder, "--pack", "4",
-    "--source-project", "7", "--draft-keys", draftKeys], {encoding: "utf8"}));
+  const runPlanner = () => {
+    const args = [planner, pairFolder, "--pack", "4", "--source-project", "7", "--draft-keys", draftKeys];
+    for (const cmd of [process.env.PYTHON, "python3", "python", ...(process.platform === "win32" ? ["py"] : [])].filter(Boolean)) {
+      try {
+        return execFileSync(cmd, args, {encoding: "utf8"});
+      } catch (err) {
+        if (err?.code !== "ENOENT") throw err;
+      }
+    }
+    if (process.platform === "win32") {
+      const toWsl = (p) => execFileSync("wsl", ["wslpath", "-a", p.replaceAll("\\", "/")], {encoding: "utf8"}).trim();
+      return execFileSync("wsl", ["python3", toWsl(planner), toWsl(pairFolder), "--pack", "4",
+        "--source-project", "7", "--draft-keys", toWsl(draftKeys)], {encoding: "utf8"});
+    }
+    throw new Error("No python3 executable found for plan_drum_copy_destination.py");
+  };
+  const plan = JSON.parse(runPlanner());
   assert.deepEqual(plan.candidate, {project: 12, project_slot: 11, sample_slot: 16, archive_prefix: "JQ12-"});
   const {project_slot: destination, sample_slot: archiveSlot} = plan.candidate;
 
