@@ -401,6 +401,23 @@ For the laptop's logical screen, connect the FM-1 by USB, open the [second-scree
 
 Hold **Sample** and tap **2** on the Rhythm to open WTS's piano roll. A column is one step and each row is a pitch. Tap two pads in the same column to stack two notes. You can add up to four pitches to a step. The up and down buttons scroll by four semitones, so you can build a wider chord in the same column. Tap a lit pitch to remove it. Hold a note's starting pad and turn **Length** (macro 4) to change its gate. Macro **3** also adjusts gate. Hold several starting pads to change every held gate by the same number of ticks. Different starting lengths keep their difference until a gate reaches its limit. Each pitch lights its own tail across the Rhythm grid. The FM-1 shows each pitch on its own line and the length of its gate.
 
+### Piano Roll Zoom, Hold-Note Editing & Quick Resets
+
+In the FM-1 piano roll (**GRID**), you can zoom between overview and pad-level views, edit held or selected notes directly with **K1** and **K2**, jump the Rhythm's 8×4 pad window to a note, and use OXI-style quick resets and panic gestures.
+
+- **3-level Zoom (`EDIT`):** Tap **EDIT** (**Zoom**) on the FM-1 to cycle the roll title between **16-Step** (full 16-step bar fitted to the active pitches), **Wide 2-Oct** (full 16-step bar expanded to at least 16 semitones), and **CR 8x4** (zoomed into the Rhythm's current 8-step page and 4-pitch window). In the wider 16-step views, a mint outline marks where the Rhythm's 8×4 pad window sits.
+- **Hold-Note & Selected-Note Editing (`K1 Gate`, `K2 Vel`):** Hold a note's starting pad on the Rhythm, or turn **SELECT** on the FM-1 to step through notes in the roll. The selected note highlights in lilac, and the two rings switch to **`<Note> K1 Gate`** (in ticks) and **`K2 Vel`** (1–127) so you can shape gate length and velocity directly. Release the pad to return to the overview (**Phrase** / **K2 Scan**).
+- **Note Stepping & Rhythm Window Jump (`SEL` `Note` / `Go CR` & Rhythm `Note`):**
+  - On the FM-1 roll overview, the **SEL** footer label reads **Note**; turn **SELECT** to step to a note.
+  - Once a note is selected (with no Scan lock active), the **SEL** footer label switches to **Go CR**. Press **SEL** to jump the Rhythm's 8×4 pad window to that note's step page and pitch range (the status bar confirms **`CR grid -> note`**). If a Scan lock is active on that step, **SEL** reads **Clear lock** and clears the lock first; press **SEL** again for **Go CR**. If a selected note sits outside the Rhythm's current window, the roll title shows **`CR: Page 1`** or **`CR: Page 2`** as a cue.
+  - On the Rhythm, with a synth slot focused, press **Note** to jump the 8×4 pad window directly to the focused step and pitch range.
+- **Quick Home, Hold-to-Reset & MIDI Panic:**
+  - **Double-tap `SEQ` (`Back`) Home:** From nested FM-1 pages (such as Files, Waveform, Slice, or Resample), a single tap of **SEQ** steps back one level; double-tapping **SEQ** quickly (within ~0.35 s) returns straight to **WTS Home**. Cancelling an active save destination or file-replace prompt does not arm the double-tap.
+  - **Hold-to-Reset (`HOME`, `FX`, `SEL`):** Hold **HOME** on WTS Home for ~0.7 s to reset **Scan** to its default (**`Scan reset`**); hold **FX** on the FX page for ~0.7 s to reset Chorus and Tone (**`FX reset`**); hold **SEL** on the Organ page for ~0.7 s to reset Organ settings (**`Organ reset`**). Release earlier than 0.7 s to leave settings unchanged.
+  - **Double-tap `Stop` MIDI Panic:** Tapping **Stop** twice in a row on the Rhythm (without pressing **Start** in between) broadcasts MIDI All Notes Off across all 16 channels to silence any stuck kit or synth voices immediately. Press **Play** to resume.
+
+[One Instrument Control Flow](ONE_INSTRUMENT_CONTROL_FLOW.md#sequencer-roll-cb_roll-and-oxi-navigation-gestures) · [Sequencer gestures](SEQUENCER_GESTURES.md)
+
 ### Live recording and automation
 
 Select the current project in the laptop bridge and leave it connected. In WTS view, tap **Rec** while stopped to arm, then **Play** to begin. During playback, **Rec** punches in or out. Hold **Rec** and press **Play** to wait for the first key or input onset. The Rhythm host starts its own backing transport when its physical Play button is pressed. The FM-1 shows whether WTS is armed, waiting, recording or playing the phrase.
