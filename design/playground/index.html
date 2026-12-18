@@ -17,7 +17,11 @@
 .status-badge[data-status="emulator-verified"]{border-color:var(--sky);color:var(--sky)}
 .status-badge[data-status="hardware-verified"]{border-color:var(--amber);color:var(--amber)}
 .status-badge[data-status="blocked"]{border-color:var(--red);color:var(--red)}
-.meta-date{font:600 .68rem/1.3 ui-monospace,monospace;color:var(--muted)}
+.meta-date,.meta-source{font:600 .68rem/1.3 ui-monospace,monospace;color:var(--muted)}
+.card-source{display:block;padding:0 .15rem .2rem;font:500 .64rem/1.3 ui-monospace,monospace;color:var(--muted);overflow-wrap:anywhere}
+.type-badge{display:inline-flex;align-items:center;padding:.12rem .42rem;border-radius:999px;font:600 .66rem/1.3 ui-monospace,monospace;text-transform:uppercase;letter-spacing:.06em;border:1px solid var(--edge);background:#0f191e;color:var(--ink)}
+.type-badge[data-type="working"]{border-color:var(--mint);color:var(--mint)}
+.type-badge[data-type="concept"]{border-color:#5a6b70;color:var(--muted)}
 .viewer-links{display:flex;flex-wrap:wrap;gap:.6rem 1rem;align-items:center}
 .demo .meta-row{margin:.55rem 0 0}
 .demo .meta-row a{font-size:.78rem}
@@ -40,13 +44,13 @@
 <p class="kicker">Select any thumbnail to inspect it. These are design or simulator stills, not a live device feed.</p>
 <div class="screen-layout">
 <article class="viewer" aria-live="polite" aria-atomic="true">
-<div class="viewer-head"><span class="tag" id="badge">FM‑1 · design still</span><span class="count" id="index">01</span></div>
+<div class="viewer-head"><span class="tag" id="badge">FM‑1 · Concept</span><span class="count" id="index">01</span></div>
 <div class="display"><img id="preview" src="../system/screens/01-kit.png" alt="FM‑1 Kit screen"></div>
 <div class="viewer-text"><h3 id="detail-title">Finger drum kit</h3><div class="meta-row" id="detail-meta"></div><p id="detail">Rhythm kit voices and their selected pad on the FM‑1 panel.</p><div class="viewer-links"><a id="source" href="../system/screens/01-kit@2x.png">Open full-size reference ↗</a><a id="evidence" href="../../docs/ONE_INSTRUMENT_DESIGN.md">Evidence ↗</a></div></div>
 </article>
 <div><div class="filters" aria-label="Filter screens" role="group"></div><div id="cards" class="cards" aria-label="Screen thumbnails"></div><noscript><p>JavaScript is needed for this gallery. Open the <a href="../system/system-sheet.png">FM‑1 system sheet</a> or the <a href="../second-screen/second-screen-sheet.png">second-screen sheet</a>.</p></noscript></div>
 </div>
-<details><summary>Open overview sheets</summary><p><a href="../system/system-sheet.png">FM‑1 design system sheet</a> · <a href="../second-screen/second-screen-sheet.png">Second-screen sheet</a> · <a href="../second-screen/synths-native-preview.png">Native synth previews</a></p></details>
+<details><summary>Open overview sheets</summary><p><a href="../system/system-sheet.png">FM‑1 design system sheet</a> (Concept · <code>main</code> · <code>design/system/render_system.py</code>) · <a href="../second-screen/second-screen-sheet.png">Second-screen sheet</a> (Concept · <code>main</code> · <code>design/second-screen/render_second_screen.py</code>) · <a href="../second-screen/synths-native-preview.png">Native synth previews</a> (Working screen · <code>main</code> · <code>design/second-screen/synths-native-preview.png</code>)</p></details>
 </section>
 <section id="conventions" aria-labelledby="convention-title">
 <p class="eyebrow">02 / Visual language</p><h2 id="convention-title">What the colors and lights mean</h2>
@@ -89,18 +93,18 @@ const panel=[
 ["12-chord","Chord","A voicing view for notes played as a group."],
 ["13-fm","FM","Read the carrier and modulator controls at panel size."],
 ["14-organ","Organ","Five drawbars, registration and the Rotor rate."]
-].map(([key,title,desc])=>({kind:"FM‑1",title,desc,src:"../system/screens/"+key+".png",link:"../system/screens/"+key+"@2x.png",status:"concept",statusLabel:"Concept",date:"2026-12-12",evidenceText:"FM-1 design spec",evidenceHref:"../../docs/ONE_INSTRUMENT_DESIGN.md"}));
+].map(([key,title,desc])=>({kind:"FM‑1",screenType:"Concept",title,desc,src:"../system/screens/"+key+".png",link:"../system/screens/"+key+"@2x.png",status:"concept",statusLabel:"Concept",date:"2026-12-12",source:"main · design/system/render_system.py",evidenceText:"FM-1 design spec",evidenceHref:"../../docs/ONE_INSTRUMENT_DESIGN.md"}));
 const screens=[...panel,
-{kind:"FM‑1",capture:true,title:"Track 2 Bass cutoff",desc:"The playable emulator at Cutoff 62. K1 moves the filter knee and dial together. Hold Rhythm 2 to choose another engine.",src:"captures/bass-cutoff.png",status:"browser-verified",statusLabel:"Browser verified",date:"2026-12-18",evidenceText:"Bass engine",evidenceHref:"../../docs/BASS_ENGINE.md"},
-{kind:"Second screen",capture:true,title:"Phrase crossing into bar 9",desc:"Browser replay of a 16-bar phrase. The first note carries in from bar 8. White leading edges mark fresh attacks.",src:"captures/extended-bar-9.png",status:"browser-verified",statusLabel:"Browser verified",date:"2026-12-18",evidenceText:"Second-screen tests",evidenceHref:"../../tests/second-screen-live.mjs"},
-{kind:"Rhythm",title:"Split piano pads",desc:"Synth slots 3–8 show a two-octave pad keyboard. Return to a drum kit to restore its pads.",src:"../system/screens/15-rhythm-keyboard.png",link:"../system/screens/15-rhythm-keyboard@2x.png",status:"concept",statusLabel:"Concept",date:"2026-12-12",evidenceText:"Piano pads manual",evidenceHref:"../../docs/USER_MANUAL.md#piano-pads-on-tracks-3-8"},
+{kind:"FM‑1",screenType:"Working screen",capture:true,title:"Track 2 Bass cutoff",desc:"The playable emulator at Cutoff 62. K1 moves the filter knee and dial together. Hold Rhythm 2 to choose another engine.",src:"captures/bass-cutoff.png",status:"browser-verified",statusLabel:"Browser verified",date:"2026-12-18",source:"main · web/fm1.js (captures/bass-cutoff.png)",evidenceText:"Bass engine",evidenceHref:"../../docs/BASS_ENGINE.md"},
+{kind:"Second screen",screenType:"Working screen",capture:true,title:"Phrase crossing into bar 9",desc:"Browser replay of a 16-bar phrase. The first note carries in from bar 8. White leading edges mark fresh attacks.",src:"captures/extended-bar-9.png",status:"browser-verified",statusLabel:"Browser verified",date:"2026-12-18",source:"main · web/second-screen.js (captures/extended-bar-9.png)",evidenceText:"Second-screen tests",evidenceHref:"../../tests/second-screen-live.mjs"},
+{kind:"Rhythm",screenType:"Concept",title:"Split piano pads",desc:"Synth slots 3–8 show a two-octave pad keyboard. Return to a drum kit to restore its pads.",src:"../system/screens/15-rhythm-keyboard.png",link:"../system/screens/15-rhythm-keyboard@2x.png",status:"concept",statusLabel:"Concept",date:"2026-12-12",source:"main · design/system/render_system.py",evidenceText:"Piano pads manual",evidenceHref:"../../docs/USER_MANUAL.md#piano-pads-on-tracks-3-8"},
 ...[
 ["1-sample-editor","Second-screen Sample","Waveform with room for trim and loop details."],
 ["2-phrase","Second-screen Phrase","A wide roll shows pitch, gate and playhead."],
 ["3-song","Second-screen Song","See the song and its slot context at a glance."],
 ["4-kit","Second-screen Kit","The larger display shows the active drum pads."]
-].map(([key,title,desc])=>({kind:"Second screen",title,desc,src:"../second-screen/screens/"+key+".png",status:"concept",statusLabel:"Concept",date:"2026-12-12",evidenceText:"Second-screen spec",evidenceHref:"../../docs/SECOND_SCREEN.md"})),
-{kind:"Second screen",title:"Native synth panels",desc:"Side-by-side reference for the native companion’s synth layouts. The Organ’s newer drawbar and Rotor behavior is documented separately.",src:"../second-screen/synths-native-preview.png",link:"../../docs/ORGAN_SECOND_SCREEN.md",linkText:"Read Organ display notes ↗",status:"emulator-verified",statusLabel:"Firmware-emulator verified",date:"2026-12-18",evidenceText:"Organ display notes",evidenceHref:"../../docs/ORGAN_SECOND_SCREEN.md"}
+].map(([key,title,desc])=>({kind:"Second screen",screenType:"Concept",title,desc,src:"../second-screen/screens/"+key+".png",status:"concept",statusLabel:"Concept",date:"2026-12-12",source:"main · design/second-screen/render_second_screen.py",evidenceText:"Second-screen spec",evidenceHref:"../../docs/SECOND_SCREEN.md"})),
+{kind:"Second screen",screenType:"Working screen",title:"Native synth panels",desc:"Side-by-side reference for the native companion’s synth layouts. The Organ’s newer drawbar and Rotor behavior is documented separately.",src:"../second-screen/synths-native-preview.png",link:"../../docs/ORGAN_SECOND_SCREEN.md",linkText:"Read Organ display notes ↗",status:"emulator-verified",statusLabel:"Firmware-emulator verified",date:"2026-12-18",source:"main · design/second-screen/synths-native-preview.png",evidenceText:"Organ display notes",evidenceHref:"../../docs/ORGAN_SECOND_SCREEN.md"}
 ];
 let category="All", active=0;
 const categories=["All","FM‑1","Rhythm","Second screen"];
@@ -111,14 +115,17 @@ const detailMeta=document.querySelector("#detail-meta"), detail=document.querySe
 function select(i){
   active=i;
   const s=screens[i];
-  const medium=s.capture?"Working screen capture":"Concept / design still";
+  const medium=s.screenType||(s.capture?"Working screen":"Concept");
   preview.src=s.src; preview.alt=s.title+" · "+medium;
   badge.textContent=s.kind+" · "+medium; index.textContent=String(i+1).padStart(2,"0")+" / "+screens.length;
   title.textContent=s.title; detail.textContent=s.desc;
   detailMeta.replaceChildren();
-  const st=document.createElement("span");st.className="status-badge";st.dataset.status=s.status;st.textContent=s.statusLabel;
+  const tp=document.createElement("span");tp.className="type-badge";tp.dataset.type=medium==="Working screen"?"working":"concept";tp.textContent=medium;
+  detailMeta.append(tp);
+  if(s.statusLabel!==medium){const st=document.createElement("span");st.className="status-badge";st.dataset.status=s.status;st.textContent=s.statusLabel;detailMeta.append(st);}
   const dt=document.createElement("span");dt.className="meta-date";dt.textContent=s.date;
-  detailMeta.append(st,dt);
+  const sr=document.createElement("span");sr.className="meta-source";sr.textContent=s.source;
+  detailMeta.append(dt,sr);
   source.href=s.link||s.src;
   source.textContent=s.linkText||(s.capture?"Open full-size capture ↗":"Open full-size reference ↗");
   evidence.href=s.evidenceHref;
@@ -134,10 +141,14 @@ function draw(){
     const img=document.createElement("img");img.src=s.src;img.alt="";img.loading="lazy";
     const label=document.createElement("span");label.textContent=s.title;
     const meta=document.createElement("div");meta.className="card-meta";
-    const st=document.createElement("span");st.className="status-badge";st.dataset.status=s.status;st.textContent=s.statusLabel;
+    const medium=s.screenType||(s.capture?"Working screen":"Concept");
+    const tp=document.createElement("span");tp.className="type-badge";tp.dataset.type=medium==="Working screen"?"working":"concept";tp.textContent=medium;
+    meta.append(tp);
+    if(s.statusLabel!==medium){const st=document.createElement("span");st.className="status-badge";st.dataset.status=s.status;st.textContent=s.statusLabel;meta.append(st);}
     const dt=document.createElement("span");dt.className="meta-date";dt.textContent=s.date;
-    meta.append(st,dt);
-    button.append(img,label,meta);button.addEventListener("click",()=>{select(i); if(matchMedia("(max-width: 760px)").matches&&button.getBoundingClientRect().top>innerHeight/2)document.querySelector(".viewer").scrollIntoView({block:"start"});});
+    meta.append(dt);
+    const sr=document.createElement("div");sr.className="card-source";sr.textContent=s.source;
+    button.append(img,label,meta,sr);button.addEventListener("click",()=>{select(i); if(matchMedia("(max-width: 760px)").matches&&button.getBoundingClientRect().top>innerHeight/2)document.querySelector(".viewer").scrollIntoView({block:"start"});});
     cards.append(button);
   });
   if(category!=="All"&&category!==screens[active].kind) active=screens.findIndex(s=>s.kind===category);

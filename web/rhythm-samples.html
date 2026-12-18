@@ -52,6 +52,7 @@
   <span id="followBadge" class="status-badge">Not following</span>
   <span id="trackBadge" class="status-badge">Track —</span>
   <span id="recordBadge" class="status-badge" data-record="idle">IDLE</span>
+  <span id="transportBadge" class="status-badge" data-state="connected">Rhythm stopped</span>
 </div>
 <div id="projectBar" class="project-actions" hidden>
   <button type="button" id="clearPatterns" title="Clear all patterns/phrases while keeping engine assignments">Clear patterns</button>
@@ -145,6 +146,11 @@ function describeBridgeWaiting(target){
     ?"Waiting for Circuit Rhythm… Allow Web MIDI access and keep Circuit Rhythm connected by USB."
     :"Waiting for FM-1 bridge… Allow Web MIDI access and keep CircuitBuddy FM-1 connected by USB.";
 }
+function isStopBlockedError(error){
+  const msg=error?.message||String(error||"");
+  return error?.code==="RHYTHM_DIRECTORY_BEGIN_REFUSED"||
+    /Stop the Rhythm|Stop Rhythm|refused to open the file browser|refreshing packs/i.test(msg);
+}
 function classifyConnectionError(error,{target="bridge",portNames=[]}={}){
   const msg=error?.message||String(error||"");
   if(error?.name==="NotAllowedError"||/denied|permission/i.test(msg)){
@@ -152,6 +158,14 @@ function classifyConnectionError(error,{target="bridge",portNames=[]}={}){
   }
   if(!navigator?.requestMIDIAccess||error?.name==="NotSupportedError"||/Edge or Chrome/i.test(msg)){
     return {state:"disconnected",message:"Web MIDI unavailable · Open this page in Edge or Chrome over HTTPS or localhost, then retry.",retryable:false};
+  }
+  if(isStopBlockedError(error)){
+    return {
+      state:"waiting",
+      stopRequired:true,
+      message:"Stop Rhythm to refresh packs · Stop playback on the Circuit Rhythm, then choose Retry connection.",
+      retryable:true,
+    };
   }
   const seen=portNames.length?` (saw: ${portNames.join(", ")})`:" (no MIDI devices found)";
   if(/Connect an FM-1 running CircuitBuddy/i.test(msg)){
@@ -175,12 +189,15 @@ async function connectedPortNames(){
 retryConnection.onclick=()=>{
   if(lastRetryAction==="bridge")bridge.click();
   else if(lastRetryAction==="browse")browse.click();
+  else if(lastRetryAction==="files")void files();
+  else if(lastRetryAction==="kitPacks")void loadKitPacks();
 };
 let url;
 const bridge=document.querySelector("#bridge"),browse=document.querySelector("#browse");
 const midiPanic=document.querySelector("#midiPanic"),bridgeStatusBar=document.querySelector("#bridgeStatusBar"),
       followBadge=document.querySelector("#followBadge"),trackBadge=document.querySelector("#trackBadge"),
-      recordBadge=document.querySelector("#recordBadge"),projectBar=document.querySelector("#projectBar"),
+      recordBadge=document.querySelector("#recordBadge"),transportBadge=document.querySelector("#transportBadge"),
+      projectBar=document.querySelector("#projectBar"),
       clearPatternsBtn=document.querySelector("#clearPatterns"),fullClearBtn=document.querySelector("#fullClearProject"),
       undoClearBtn=document.querySelector("#undoClearProject");
 function syncStatusBar(){
@@ -193,6 +210,22 @@ function syncStatusBar(){
   trackBadge.textContent=info.track!==null?`Track ${info.track}${info.engine?" · "+info.engine:" · Empty"}`:"No track selected";
   recordBadge.dataset.record=info.recordState||"idle";
   recordBadge.textContent=(info.recordState||"idle").toUpperCase()+(info.mode?" · "+info.mode:"");
+  const transport=kit?.transportState?.();
+  if(transport?.stopBlocked){
+    transportBadge.dataset.state="waiting";
+    transportBadge.textContent="Stop Rhythm to refresh packs";
+    setConnectionState("waiting",status.textContent||"Stop Rhythm to refresh packs.",{retryAction:kitPanel.open?"kitPacks":null});
+  }else if(transport?.playing){
+    transportBadge.dataset.state="waiting";
+    transportBadge.textContent="Playing · Stop to refresh packs";
+    if(connectionBadge.dataset.state==="waiting"&&!lastRetryAction)setConnectionState("connected",status.textContent);
+  }else{
+    transportBadge.dataset.state="connected";
+    transportBadge.textContent="Rhythm stopped";
+    if(connectionBadge.dataset.state==="waiting"&&(!lastRetryAction||lastRetryAction==="kitPacks")){
+      setConnectionState("connected",status.textContent);
+    }
+  }
   undoClearBtn.hidden=!info.canUndoClear;
 }
 const packList=form.querySelector("#pack"),slotList=form.querySelector("#slot");
@@ -241,7 +274,7 @@ for(const [id,action] of [["archivePhrase","archive"],["restorePhrase","restore"
 let kit;
 mountDrumKit(()=>kit);
 const kitPanel=document.querySelector("#kitPanel"),kitPack=document.querySelector("#kitPack");
-kitPanel.ontoggle=async()=>{
+async function loadKitPacks(){
   if(!kit||!kitPanel.open)return;
   try{
     options(kitPack,await kit.packs());
@@ -250,8 +283,14 @@ kitPanel.ontoggle=async()=>{
     options(project,await kit.projects(id));
     const current=kit.currentProject(id);
     if(current!==null)project.value=String(current);
-  }catch(e){status.textContent=e.message;}
-};
+    if(connectionBadge.dataset.state==="waiting"&&lastRetryAction==="kitPacks")setConnectionState("connected",status.textContent);
+  }catch(e){
+    const info=classifyConnectionError(e,{target:"browse",portNames:await connectedPortNames()});
+    if(info.stopRequired)setConnectionState(info.state,info.message,{retryAction:"kitPacks"});
+    else status.textContent=e.message;
+  }
+}
+kitPanel.ontoggle=loadKitPacks;
 document.querySelector("#followProject").onclick=async()=>{
   const project=document.querySelector("#kitProject").value;
   if(!kit||!kitPack.value||!project)return;
@@ -338,6 +377,7 @@ bridge.onclick=async()=>{
     {trackTwoPicker:new URLSearchParams(location.search).get("track-two")!=="off",
       onHostedArpReturn:api=>{arpReturn=api;arpReturnPanel.hidden=false;showArpRoute(null);},
       onHostedArpRoute:showArpRoute,
+      onTransport:()=>syncStatusBar(),
       lengthMode:()=>document.querySelector("#takeLength").value,onMode:value=>{document.querySelector("#recordMode").value=value;syncStatusBar();}});bridge.textContent="Disconnect bridge";setConnectionState("connected",status.textContent);syncStatusBar();}
   catch(e){const info=classifyConnectionError(e,{target:"bridge",portNames:await connectedPortNames()});setConnectionState(info.state,info.message,{retryAction:info.retryable?"bridge":null});browse.disabled=false;}finally{bridge.disabled=false;}
 };
@@ -347,8 +387,12 @@ async function files(){
   try{
     const files=await rhythmDirectory(access,Number(packList.value));options(slotList,files);
     form.querySelector("button").disabled=!files.length;
-    status.textContent=files.length+" WAV files.";
-  }catch(e){status.textContent=e.message;}finally{packList.disabled=false;}
+    setConnectionState("connected",files.length+" WAV files.");
+  }catch(e){
+    const info=classifyConnectionError(e,{target:"browse",portNames:await connectedPortNames()});
+    if(info.stopRequired)setConnectionState(info.state,info.message,{retryAction:"files"});
+    else status.textContent=e.message;
+  }finally{packList.disabled=false;}
 }
 browse.onclick=async()=>{
   browse.disabled=bridge.disabled=true;

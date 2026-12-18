@@ -1,8 +1,11 @@
 """Track 2 shares the revision-checked simulator card with the other Buddy parts."""
+import sys
 import tempfile
 import unittest
+from pathlib import Path
 from urllib.error import HTTPError
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_rings_project import rings
 from test_song_simulator import backbeat, call, running
 
@@ -79,3 +82,28 @@ class TrackTwoCard(unittest.TestCase):
                     call(url, dict(revision=2, pattern=dict(song, bpm=118, bassLoop=bad_loop)))
                 self.assertEqual(bad.exception.code, 400)
             self.assertEqual(call(url)["revision"], 2)
+
+    def test_non_default_bass_cutoff_resonance_and_phrase_recall_after_cold_reload(self):
+        song = dict(backbeat(), trackTwo=dict(engine="Bass", cutoff=91, resonance=104))
+        bass_loop = dict(length=16, notes=[dict(step=0, pitch=45, velocity=112, gate=3),
+                                           dict(step=8, pitch=52, velocity=98, gate=2)], rotor={})
+        with tempfile.TemporaryDirectory() as card:
+            with running(card) as url:
+                self.assertEqual(call(url, dict(revision=0, pattern=dict(song, bassLoop=bass_loop))),
+                                 {"revision": 1})
+            with running(card) as url:
+                recalled = call(url)
+                self.assertEqual(recalled, dict(pattern=dict(song, bassLoop=bass_loop),
+                                                revision=1, recovered=False))
+                self.assertEqual(recalled["pattern"]["trackTwo"], dict(engine="Bass", cutoff=91, resonance=104))
+                self.assertEqual(recalled["pattern"]["bassLoop"], bass_loop)
+                self.assertEqual([i for i in range(16) if recalled["pattern"]["steps"][i]["on"]], [0, 8, 10])
+                # A partial save without trackTwo or bassLoop keeps both across another cold reload.
+                call(url, dict(revision=1, pattern=dict(backbeat(), bpm=124)))
+            with running(card) as url:
+                reloaded = call(url)
+                self.assertEqual(reloaded["revision"], 2)
+                self.assertEqual(reloaded["pattern"]["bpm"], 124)
+                self.assertEqual(reloaded["pattern"]["trackTwo"], dict(engine="Bass", cutoff=91, resonance=104))
+                self.assertEqual(reloaded["pattern"]["bassLoop"], bass_loop)
+                self.assertEqual([i for i in range(16) if reloaded["pattern"]["steps"][i]["on"]], [0, 8, 10])
