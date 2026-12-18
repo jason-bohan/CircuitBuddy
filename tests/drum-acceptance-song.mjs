@@ -2,7 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {mock} from "node:test";
 import {createHash} from "node:crypto";
-import {readFile} from "node:fs/promises";
+import {mkdir, mkdtemp, readFile, readdir, rm, writeFile} from "node:fs/promises";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {execFileSync} from "node:child_process";
+import {fileURLToPath} from "node:url";
 import * as files from "../web/rhythm-sample.js";
 import {newKit, placePads, hitPacket} from "../web/drum-kit.js";
 import {SimulatedRhythm, names, demoSample} from "../web/drum-simulator.js";
@@ -104,18 +108,45 @@ function wavOf(pcm) {
   return wav;
 }
 
+// Only the paired copy's cold reopen uses disk. The production bridge sees
+// the names and bytes from that directory, not a cloned in-memory rack.
+let diskPack;
+async function diskRows(directory, extension) {
+  return (await readdir(join(diskPack, directory))).map(file => {
+    assert.equal(file.slice(-extension.length), extension);
+    assert.match(file, /^\d{2,3}_/);
+    return {id: Number(file.split("_")[0]), name: file, path: join(diskPack, directory, file)};
+  });
+}
+
 mock.module("../web/rhythm-sample.js", {
   exports: {
     ...files,
-    rhythmDirectory: async () => rows.slice(),
-    fetchRhythmProject: async (_access, _pack, slot) => projects.get(slot)?.slice(),
+    rhythmDirectory: async (_access, pack) => {
+      if (!diskPack) return rows.slice();
+      assert.equal(pack, 4);
+      return diskRows("PCM", ".wav");
+    },
+    fetchRhythmProject: async (_access, pack, slot) => {
+      if (!diskPack) return projects.get(slot)?.slice();
+      assert.equal(pack, 4);
+      const row = (await diskRows("Sessions", ".ncs")).find(r => r.id === slot);
+      return row && new Uint8Array(await readFile(row.path));
+    },
     saveRhythmTake: async (_access, _pack, name, bytes) => {
+      assert.equal(diskPack, undefined, "the disk fixture reopens read-only");
       const row = {id: 100 + archives.size, name: `${name}.wav`};
       archives.set(row.id, bytes.slice());
       rows.push(row);
       return row;
     },
-    fetchRhythmSample: async (_a, _p, id) => {
+    fetchRhythmSample: async (_a, pack, id) => {
+      if (diskPack) {
+        assert.equal(pack, 4);
+        const row = (await diskRows("PCM", ".wav")).find(r => r.id === id);
+        assert.ok(row, `sample slot ${id} absent from disk`);
+        return new Uint8Array(await readFile(row.path));
+      }
       if (archives.has(id)) return archives.get(id).slice();
       return wavOf(pack0Samples[id]);
     },
@@ -125,7 +156,10 @@ mock.module("../web/rhythm-sample.js", {
 const {decodePhraseWave} = await import("../web/jacquard-live.js");
 const {connectBridge} = await import("../web/fm1-bridge.js");
 
-test("acceptance song: Track 1 kit overlap, Bass alongside and cold paired copy", async () => {
+test("acceptance song: Track 1 kit overlap, Bass alongside and cold paired copy", async (t) => {
+  const diskRoot = await mkdtemp(join(tmpdir(), "cb-drum-pair-"));
+  t.after(() => { diskPack = undefined; return rm(diskRoot, {recursive: true, force: true}); });
+  const pairFolder = join(diskRoot, "03_Drum Copy Rehearsal");
   const midi = (name) => Object.assign(new EventTarget(), {name, state: "connected", open: async () => {}});
   const crIn = midi("Circuit Rhythm");
   const fmIn = midi("CircuitBuddy FM-1");
@@ -173,7 +207,9 @@ test("acceptance song: Track 1 kit overlap, Bass alongside and cold paired copy"
         drumPackets.push(Array.from(m));
         assert.fail("a Buddy kit hit reached the physical Rhythm renderer");
       } else if (m[6] === 73) {
-        emit(crIn, settings);
+        const reply = settings.slice();
+        if (diskPack) reply[25] = 4;
+        emit(crIn, reply);
       } else {
         assert.fail(`Unexpected native track write: ${m}`);
       }
@@ -191,11 +227,11 @@ test("acceptance song: Track 1 kit overlap, Bass alongside and cold paired copy"
 
   let kit;
   let recorder;
-  const connect = async (slot = 2) => {
+  const connect = async (slot = 2, pack = 0) => {
     const disconnect = await connectBridge(() => {}, undefined, undefined, (k) => { kit = k; }, (r) => { recorder = r; });
     await new Promise((r) => setImmediate(r));
-    if (!kit.binding()) await kit.follow(0, slot);
-    assert.deepEqual(kit.binding(), {pack: 0, project: slot});
+    if (!kit.binding()) await kit.follow(pack, slot);
+    assert.deepEqual(kit.binding(), {pack, project: slot});
     return disconnect;
   };
 
@@ -341,7 +377,7 @@ test("acceptance song: Track 1 kit overlap, Bass alongside and cold paired copy"
   disconnect();
   drafts.clear();
 
-  const sourceSlot = 6, destination = 11, reused = 8;
+  const sourceSlot = 6, reused = 8;
   projects.set(sourceSlot, nativeFixture());
   const sourceHash = sha(projects.get(sourceSlot));
   const otherSlots = [null, {type: 2, patch: [61, 2, 90]}, null,
@@ -373,6 +409,28 @@ test("acceptance song: Track 1 kit overlap, Bass alongside and cold paired copy"
   assert.equal(projects.has(reused), false);
   assert.equal(sha(archives.get(staleArchive.id)), staleHash);
 
+  // Put the synthetic pack on disk using the native numbered layout. The
+  // planner must skip the stale JQ9 and drafts for projects 10 and 11.
+  const put = (dir, slot, name, bytes) => writeFile(join(pairFolder, dir,
+    `${String(slot).padStart(2, "0")}_${name}`), bytes, {flag: "wx"});
+  await mkdir(join(pairFolder, "Sessions"), {recursive: true});
+  await mkdir(join(pairFolder, "PCM"));
+  for (let slot = 0; slot < 8; slot++) {
+    await put("Sessions", slot, slot === sourceSlot ? "Legacy Pair.ncs" : "Occupied.ncs", projects.get(sourceSlot));
+  }
+  for (let slot = 0; slot < pack0Samples.length; slot++) {
+    await put("PCM", slot, `Demo ${slot}.wav`, wavOf(pack0Samples[slot]));
+  }
+  await put("PCM", 100, sourceArchive.name, archives.get(sourceArchive.id));
+  await put("PCM", 101, staleArchive.name, archives.get(staleArchive.id));
+  const draftKeys = join(diskRoot, "draft-keys.json");
+  await writeFile(draftKeys, JSON.stringify(["CircuitBuddy.Slots.4.9", "CircuitBuddy.Jacquard.4.10"]));
+  const planner = fileURLToPath(new URL("../tools/plan_drum_copy_destination.py", import.meta.url));
+  const plan = JSON.parse(execFileSync("python3", [planner, pairFolder, "--pack", "4",
+    "--source-project", "7", "--draft-keys", draftKeys], {encoding: "utf8"}));
+  assert.deepEqual(plan.candidate, {project: 12, project_slot: 11, sample_slot: 16, archive_prefix: "JQ12-"});
+  const {project_slot: destination, sample_slot: archiveSlot} = plan.candidate;
+
   assert.throws(() => stagePair(sourceSlot, sourceSlot, sourcePair.engineSlots), /fresh destination/);
   const copySlots = stagePair(sourceSlot, destination, sourcePair.engineSlots);
   assert.deepEqual(copySlots.slice(1), sourcePair.engineSlots.slice(1));
@@ -391,9 +449,26 @@ test("acceptance song: Track 1 kit overlap, Bass alongside and cold paired copy"
   disconnect();
   drafts.clear();
 
-  disconnect = await connect(destination);
+  await put("Sessions", destination, "Buddy Copy.ncs", nativeCopy);
+  diskPack = pairFolder;
+  disconnect = await connect(destination, 4);
+  await assert.rejects(recorder.restore(), /No WTS archive/, "a native project on disk is not the pair");
+  disconnect();
+  // A WAV can still audition normally even when the Buddy chunk is absent.
+  await put("PCM", archiveSlot, "JQ12-AudioOnly.wav", wavOf(new Int16Array(1)));
+  disconnect = await connect(destination, 4);
+  await assert.rejects(recorder.restore(), /No complete phrase archive/);
+  disconnect();
+  await rm(join(pairFolder, "PCM", "16_JQ12-AudioOnly.wav"));
+  await put("PCM", archiveSlot, paired.name, archives.get(paired.id));
+  drafts.clear();
+  disconnect = await connect(destination, 4);
+  assert.deepEqual(new Uint8Array(await readFile(join(pairFolder, "Sessions", "11_Buddy Copy.ncs"))), expectedCopy);
+  const savedPath = join(pairFolder, "PCM", `${archiveSlot}_${paired.name}`);
+  const expectedArchiveHash = sha(archives.get(paired.id));
+  assert.equal(sha(await readFile(savedPath)), expectedArchiveHash);
   const coldFrom = fmPackets.length;
-  assert.equal((await recorder.restore()).id, paired.id);
+  assert.equal((await recorder.restore()).id, archiveSlot);
   await kit.syncFmKit();
   assert.deepEqual(kit.rack.snapshot(), copySlots);
   assert.ok(fmPackets.slice(coldFrom).some(m => m[4] === 78 && m[5] === 3 && m[8] === 1 &&
@@ -401,6 +476,7 @@ test("acceptance song: Track 1 kit overlap, Bass alongside and cold paired copy"
   const lap = runBar(2);
   assert.deepEqual(lap.fm.filter(m => m[0] === 240 && m[4] === 88).map(m => [m[6], m[7]]),
     [[0, 92], [0, 74], [0, 105]], "both editable hits and the second bar play exactly once");
+  assert.ok(lap.fm.filter(m => m[4] === 88).every(m => m[5] === 4), "all kit hits use the reopened pack");
   assert.equal(lap.drums.length, 0);
   assert.ok(lap.pcm[0].some(v => v !== 0));
   emit(crIn, [252]);
@@ -419,5 +495,11 @@ test("acceptance song: Track 1 kit overlap, Bass alongside and cold paired copy"
   assert.equal(sha(archives.get(sourceArchive.id)), sourceArchiveHash);
   assert.equal(sha(archives.get(staleArchive.id)), staleHash);
   assert.deepEqual(projects.get(destination), expectedCopy);
+  assert.equal(sha(await readFile(savedPath)), expectedArchiveHash);
+  for (const [dir, file, hash] of [
+    ["Sessions", "06_Legacy Pair.ncs", sourceHash],
+    ["PCM", "100_" + sourceArchive.name, sourceArchiveHash],
+    ["PCM", "101_" + staleArchive.name, staleHash],
+  ]) assert.equal(sha(await readFile(join(pairFolder, dir, file))), hash);
   disconnect();
 });
