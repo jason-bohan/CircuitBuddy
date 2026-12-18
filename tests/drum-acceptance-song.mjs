@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {mock} from "node:test";
+import {createHash} from "node:crypto";
 import {readFile} from "node:fs/promises";
 import * as files from "../web/rhythm-sample.js";
 import {newKit, placePads, hitPacket} from "../web/drum-kit.js";
@@ -11,7 +12,75 @@ const rows = Array.from({length: 16}, (_, id) => ({id, name: names[id] ?? `Sampl
 const project = new Uint8Array(0x29484);
 project.set(Buffer.from("RUSE"));
 project.set(Buffer.from("Acceptance Song\0"), 16);
-let archive;
+const projects = new Map([[2, project]]);
+const archives = new Map();
+const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const nativeSize = 0x29484, sampleSlots = 0x28cec;
+const stepOf = (track, step) => 0x2e4 + (track - 1) * 0x5140 + step * 8;
+const emptyStep = [0, 6, 0, 0, 7, 255, 0, 0];
+const nativeHit = (velocity) => [72, 6, 1, velocity, 7, 255, 0, 0];
+
+function nativeFixture() {
+  // The authored RUSE v1 subset in tools/afterglow_pack.py, not a card dump.
+  const bytes = new Uint8Array(nativeSize);
+  bytes.set(Buffer.from("RUSE"));
+  const view = new DataView(bytes.buffer);
+  [nativeSize, 1, 1].forEach((value, i) => view.setUint32(4 + i * 4, value, true));
+  bytes.set(Buffer.from("Legacy Pair\0"), 16);
+  bytes.set([120, 50, 3], 0x34);
+  for (let track = 1; track <= 8; track++) {
+    const i = track - 1, params = 0x28d16 + i * 41;
+    bytes[sampleSlots + i] = i;
+    bytes[0x28cf4 + i] = 72;
+    bytes[0x28d06 + i] = 3;
+    bytes[params + 5] = 16;
+    bytes.set([64, 0, 127, 64, 0, 0, 127, 0], params + 10);
+    bytes[params + 19] = 127;
+    bytes.set([100, 64], params + 26);
+    for (let pattern = 0; pattern < 8; pattern++) {
+      const start = stepOf(track, 0) + pattern * 0xa28;
+      for (let step = 0; step < 32; step++) bytes.set(emptyStep, start + step * 8);
+      bytes.set([pattern ? 15 : 31, 0, 3, 0], start + 0x100);
+      bytes.fill(255, start + 0x128, start + 0xa28);
+    }
+  }
+  bytes[sampleSlots + 2] = 0;  // Native Tracks 1 and 3 share PCM, not sound identity.
+  bytes.set(nativeHit(92), stepOf(1, 0));
+  bytes.set(nativeHit(74), stepOf(3, 0));
+  bytes.set(nativeHit(105), stepOf(3, 20));
+  bytes.set(nativeHit(81), stepOf(8, 7)); // Keep native Track 8 in the copied file.
+  return bytes;
+}
+
+function stagePair(sourceSlot, destination, sourceArrangement) {
+  // In-memory rehearsal of copying just this known neutral fixture.
+  // Do not use it as a general Rhythm project converter.
+  const prefix = `JQ${destination + 1}-`;
+  if (projects.has(destination) || rows.some(r => r.name.replace(/^\d+_/, "").toUpperCase().startsWith(prefix)))
+    throw Error("Choose a fresh destination for both halves of the copy.");
+  const source = projects.get(sourceSlot);
+  const copy = source.slice(), slots = structuredClone(sourceArrangement), kit = newKit();
+  const phrase = {...blankPhrase(), bars: 2, chords: {}};
+  kit.output = "fm1";
+  for (const track of [1, 3]) {
+    const sound = track - 1;
+    kit.sounds[sound] = source[sampleSlots + sound];
+    for (let step = 0; step < 32; step++) {
+      const at = stepOf(track, step), bytes = source.slice(at, at + 8);
+      if (!bytes[2]) continue;
+      assert.deepEqual(Array.from(bytes), nativeHit(bytes[3]));
+      const hit = {pitch: 48 + sound, velocity: bytes[3], gate: 6};
+      if (phrase.notes[step]) (phrase.chords[step] ??= []).push(hit);
+      else phrase.notes[step] = hit;
+      copy.set(emptyStep, at);
+    }
+  }
+  assert.equal(slots[0], null, "do not replace an existing Buddy drum lane");
+  slots[0] = {type: 1, kit, phrase};
+  projects.set(destination, copy);
+  return slots;
+}
+
 
 // Deliberately stay inside the real FM-1 frame budget, with a long enough
 // cymbal to overlap subsequent steps. The FM port receives the actual upload.
@@ -39,23 +108,24 @@ mock.module("../web/rhythm-sample.js", {
   exports: {
     ...files,
     rhythmDirectory: async () => rows.slice(),
-    fetchRhythmProject: async () => project,
+    fetchRhythmProject: async (_access, _pack, slot) => projects.get(slot)?.slice(),
     saveRhythmTake: async (_access, _pack, name, bytes) => {
-      archive = bytes;
-      const row = {id: 100, name: `${name}.wav`};
+      const row = {id: 100 + archives.size, name: `${name}.wav`};
+      archives.set(row.id, bytes.slice());
       rows.push(row);
       return row;
     },
     fetchRhythmSample: async (_a, _p, id) => {
-      if (id === 100) return archive;
+      if (archives.has(id)) return archives.get(id).slice();
       return wavOf(pack0Samples[id]);
     },
   },
 });
 
+const {decodePhraseWave} = await import("../web/jacquard-live.js");
 const {connectBridge} = await import("../web/fm1-bridge.js");
 
-test("acceptance song: Track 1 kit overlap + Rings alongside + Tracks 2-7 free + stop/reopen/pack-switch", async () => {
+test("acceptance song: Track 1 kit overlap, Bass alongside and cold paired copy", async () => {
   const midi = (name) => Object.assign(new EventTarget(), {name, state: "connected", open: async () => {}});
   const crIn = midi("Circuit Rhythm");
   const fmIn = midi("CircuitBuddy FM-1");
@@ -75,6 +145,9 @@ test("acceptance song: Track 1 kit overlap + Rings alongside + Tracks 2-7 free +
   const fmOut = Object.assign(midi(fmIn.name), {send(m) {
     fmPackets.push(Array.from(m));
     if (m[0] !== 240 || m[1] !== 125 || m[2] !== 67 || m[3] !== 66) return;
+    // Acknowledge hosted take writes in this simulated FM-1 transport. This
+    // validates the bridge transfer, not hardware storage or playback.
+    if (m[4] === 78) emit(fmIn, [...m.slice(0, 4), 79, ...m.slice(5, 10), 1, 247]);
     if (m[4] === 55) { uploaded.length = 0; rhythm.clear(); loadNeeded = true; }
     if (m[4] === 56) uploaded[m[6]] = {frames: m[7] + m[8] * 128 + m[9] * 16384, pcm: []};
     if (m[4] === 58) {
@@ -118,25 +191,26 @@ test("acceptance song: Track 1 kit overlap + Rings alongside + Tracks 2-7 free +
 
   let kit;
   let recorder;
-  const connect = async () => {
+  const connect = async (slot = 2) => {
     const disconnect = await connectBridge(() => {}, undefined, undefined, (k) => { kit = k; }, (r) => { recorder = r; });
     await new Promise((r) => setImmediate(r));
-    if (!kit.binding()) await kit.follow(0, 2);
+    if (!kit.binding()) await kit.follow(0, slot);
+    assert.deepEqual(kit.binding(), {pack: 0, project: slot});
     return disconnect;
   };
 
   let disconnect = await connect();
   let rack = kit.rack;
 
-  // Track 8 (slots[7]) plays Rings alongside; Tracks 2-7 (slots[1..6]) remain free (null).
-  const ringsPhrase = {
+  // Track 8 (slots[7]) plays Bass alongside; Tracks 2-7 (slots[1..6]) remain free (null).
+  const bassPhrase = {
     ...blankPhrase(),
     notes: {0: {pitch: 64, velocity: 96, gate: 80}, 8: {pitch: 67, velocity: 90, gate: 80}},
   };
   const initialSlots = [
     null,
     null, null, null, null, null, null, // Tracks 2-7 free
-    {type: 4, patch: [64, 44, 1, 0], phrase: ringsPhrase}, // Track 8: Rings
+    {type: 4, patch: [64, 44, 1, 0], phrase: bassPhrase}, // Buddy slot 8: Bass
   ];
   rack.restore(initialSlots);
 
@@ -167,12 +241,12 @@ test("acceptance song: Track 1 kit overlap + Rings alongside + Tracks 2-7 free +
   assert.deepEqual(expected.slice(2, 7), [null, null, null, null, null]);
   assert.equal(expected[7].type, 4);
 
-  const runBar = () => {
+  const runBar = (bars = 1) => {
     const startFm = fmPackets.length;
     const startDrum = drumPackets.length;
     const blocks = [];
     emit(crIn, [250]); // Start
-    for (let tick = 0; tick < 96; tick++) {
+    for (let tick = 0; tick < bars * 96; tick++) {
       emit(crIn, [248]);
       if (tick % 6 === 0) {
         const buf = new Float32Array(128);
@@ -203,7 +277,7 @@ test("acceptance song: Track 1 kit overlap + Rings alongside + Tracks 2-7 free +
   assert.deepEqual(lap1.pcm[0], refBlock);
   assert.ok(lap1.pcm[0].some((v) => v !== 0));
 
-  // Verify Rings/slot 8 (slots[7], type 4 -> bassChannels[5] = ch 15: 0x9F = 159, 0x8F = 143) played alongside while Tracks 2-7 stayed silent.
+  // Verify Bass/slot 8 (slots[7], type 4 -> bassChannels[5] = ch 15: 0x9F = 159, 0x8F = 143) played alongside while Tracks 2-7 stayed silent.
   assert.ok(lap1.fm.some((m) => m[0] === 159 && m[1] === 64 && m[2] === 96));
   assert.ok(lap1.fm.some((m) => m[0] === 159 && m[1] === 67 && m[2] === 90));
   assert.ok(lap1.fm.some((m) => m[0] === 143 && m[1] === 64));
@@ -222,8 +296,8 @@ test("acceptance song: Track 1 kit overlap + Rings alongside + Tracks 2-7 free +
   assert.ok(stopTail.every((v) => v === 0));
 
   // Save and cold archive reload.
-  await recorder.archive();
-  assert.ok(archive);
+  const original = await recorder.archive();
+  assert.ok(archives.has(original.id));
   disconnect();
   drafts.clear();
   rhythm.clear();
@@ -264,5 +338,86 @@ test("acceptance song: Track 1 kit overlap + Rings alongside + Tracks 2-7 free +
     assert.ok(Math.abs(pack1Out[i] - pack1Samples[0][i] / 32768) < 1e-6);
   }
 
+  disconnect();
+  drafts.clear();
+
+  const sourceSlot = 6, destination = 11, reused = 8;
+  projects.set(sourceSlot, nativeFixture());
+  const sourceHash = sha(projects.get(sourceSlot));
+  const otherSlots = [null, {type: 2, patch: [61, 2, 90]}, null,
+    {type: 3, clip: "AAABAA==", phrase: {...blankPhrase(), notes: {4: {pitch: 60, velocity: 70, gate: 6}}}},
+    null, null, null, initialSlots[7]];
+  const staleSlots = structuredClone(otherSlots);
+  staleSlots[3].clip = "AAACAA==";
+
+  disconnect = await connect(sourceSlot);
+  kit.rack.restore(otherSlots);
+  const sourceArchive = await recorder.archive();
+  const sourceArchiveHash = sha(archives.get(sourceArchive.id));
+  const sourcePair = decodePhraseWave(archives.get(sourceArchive.id));
+  assert.equal(sourcePair.rackOnly, true);
+  assert.deepEqual(sourcePair.engineSlots, otherSlots);
+  disconnect();
+  drafts.clear();
+
+  // A valid stale archive exists even when native destination appears empty.
+  projects.set(reused, projects.get(sourceSlot).slice());
+  disconnect = await connect(reused);
+  kit.rack.restore(staleSlots);
+  const staleArchive = await recorder.archive();
+  const staleHash = sha(archives.get(staleArchive.id));
+  disconnect();
+  drafts.clear();
+  projects.delete(reused);
+  assert.throws(() => stagePair(sourceSlot, reused, sourcePair.engineSlots), /fresh destination/);
+  assert.equal(projects.has(reused), false);
+  assert.equal(sha(archives.get(staleArchive.id)), staleHash);
+
+  assert.throws(() => stagePair(sourceSlot, sourceSlot, sourcePair.engineSlots), /fresh destination/);
+  const copySlots = stagePair(sourceSlot, destination, sourcePair.engineSlots);
+  assert.deepEqual(copySlots.slice(1), sourcePair.engineSlots.slice(1));
+  assert.deepEqual(copySlots[0].phrase.chords[0], [{pitch: 50, velocity: 74, gate: 6}]);
+  assert.equal(copySlots[0].kit.sounds[0], copySlots[0].kit.sounds[2]);
+  const nativeCopy = projects.get(destination);
+  const expectedCopy = projects.get(sourceSlot).slice();
+  for (const [track, step] of [[1, 0], [3, 0], [3, 20]]) expectedCopy.set(emptyStep, stepOf(track, step));
+  assert.deepEqual(nativeCopy, expectedCopy, "only selected native hits changed; Track 8 is intact");
+
+  disconnect = await connect(destination);
+  await assert.rejects(recorder.restore(), /No WTS archive/, "native copy alone cannot recover Buddy");
+  kit.rack.restore(copySlots);
+  const paired = await recorder.archive();
+  assert.match(paired.name, /^JQ12-/);
+  disconnect();
+  drafts.clear();
+
+  disconnect = await connect(destination);
+  const coldFrom = fmPackets.length;
+  assert.equal((await recorder.restore()).id, paired.id);
+  await kit.syncFmKit();
+  assert.deepEqual(kit.rack.snapshot(), copySlots);
+  assert.ok(fmPackets.slice(coldFrom).some(m => m[4] === 78 && m[5] === 3 && m[8] === 1 &&
+    m.slice(10, -1).join() === "2,0,0,0,0,1,0,0"), "restored clip PCM reaches its original lane");
+  const lap = runBar(2);
+  assert.deepEqual(lap.fm.filter(m => m[0] === 240 && m[4] === 88).map(m => [m[6], m[7]]),
+    [[0, 92], [0, 74], [0, 105]], "both editable hits and the second bar play exactly once");
+  assert.equal(lap.drums.length, 0);
+  assert.ok(lap.pcm[0].some(v => v !== 0));
+  emit(crIn, [252]);
+
+  // Select newly freed Buddy Track 3 with the real bridge gesture, then assign
+  // Organ from the simulated FM-1 and play it without changing the kit.
+  emit(crIn, [175, 119, 10]);
+  emit(fmIn, [240, 125, 67, 66, 66, 2, 7, 247]);
+  assert.equal(kit.rack.snapshot()[2].type, 7);
+  const liveFrom = fmPackets.length;
+  emit(crIn, [164, 0, 91]);
+  emit(crIn, [164, 0, 0]);
+  assert.ok(fmPackets.slice(liveFrom).some(m => m.join() === "152,60,91"));
+  assert.deepEqual(kit.rack.snapshot()[0], copySlots[0]);
+  assert.equal(sha(projects.get(sourceSlot)), sourceHash);
+  assert.equal(sha(archives.get(sourceArchive.id)), sourceArchiveHash);
+  assert.equal(sha(archives.get(staleArchive.id)), staleHash);
+  assert.deepEqual(projects.get(destination), expectedCopy);
   disconnect();
 });
