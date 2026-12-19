@@ -19,7 +19,7 @@ const ENGINE = {1: ["Drum kit", C.mint], 2: ["WTS", C.sky], 3: ["Resample", C.re
 const canvas = document.getElementById("screen");
 let g = canvas.getContext("2d");
 const $ = id => document.getElementById(id);
-let live = createState(), state = live, songView = false, follow = true;
+let live = createState(), state = live, songView = false, mixerView = false, follow = true;
 let loadStats = null, midiLink = null, connecting = false;
 
 function paintLoadStats(connected = true) {
@@ -605,6 +605,7 @@ function drawOrgan() {
 
 function draw() { timed("draw", paintFrame); }
 function paintFrame() {
+  if (mixerView) return;
   const dpr = devicePixelRatio || 1, cw = canvas.clientWidth, ch = canvas.clientHeight;
   if (!cw || !ch) return;
   canvas.width = cw * dpr; canvas.height = ch * dpr;
@@ -640,6 +641,14 @@ motionQuery.addEventListener?.("change", () => { syncMotionAttr(); redraw(); });
 addEventListener("resize", redraw);
 if (globalThis.ResizeObserver) new ResizeObserver(() => redraw()).observe(canvas);
 globalThis.visualViewport?.addEventListener?.("resize", redraw);
+function syncSurface() {
+  canvas.hidden = mixerView;
+  const frame = $("mixerFrame");
+  if (frame) frame.hidden = !mixerView;
+  $("mixer")?.setAttribute?.("aria-pressed", String(mixerView));
+  $("song")?.setAttribute?.("aria-pressed", String(!mixerView && songView));
+}
+syncSurface();
 await document.fonts.ready; redraw();
 
 $("file").addEventListener("change", async e => {
@@ -656,7 +665,18 @@ $("loadReset").addEventListener("click", () => {
   loadStats.peak = null; // wait for the first sample in the new rehearsal
   paintLoadStats();
 });
-$("song").addEventListener("click", () => { songView = !songView; $("song").setAttribute("aria-pressed", songView); redraw(); });
+$("song").addEventListener("click", () => {
+  if (mixerView) { mixerView = false; songView = true; }
+  else songView = !songView;
+  syncSurface();
+  redraw();
+});
+$("mixer").addEventListener("click", () => {
+  mixerView = !mixerView;
+  if (mixerView) songView = false;
+  syncSurface();
+  if (!mixerView) redraw();
+});
 function setFollow(value, held = null) {
   follow = value;
   state = follow ? live : held ?? structuredClone(state);
