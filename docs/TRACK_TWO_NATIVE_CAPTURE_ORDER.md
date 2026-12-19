@@ -1,7 +1,7 @@
 # Track 2 Bass: native input order and capture timestamps
 
 [Browser replay](TRACK_TWO_CAPTURE_CLOCK.md) showed why a valid capture seal
-can't prove musical timing. The [native replay](../tests/test_track_two_capture_order.py)
+can't prove musical timing. The [native replay](../tests/store/test_track_two_capture_order.py)
 queues a top-row digital key update and Rhythm-like MIDI input before the same native
 input pass. With either injection order, the fourth Clock after Start can
 share a pass with a key press and yield the same un-timed key edge. A release

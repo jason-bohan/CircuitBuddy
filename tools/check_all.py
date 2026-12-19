@@ -33,7 +33,7 @@ def node_suites():
     if not node:
         results.append(("node (not installed)", False))
         return
-    for test in sorted((ROOT / "tests").glob("*.mjs")):
+    for test in sorted((ROOT / "tests").rglob("*.mjs")):
         run(f"node {test.name}", [node, "--experimental-test-module-mocks", "--no-warnings", str(test)])
 
 
@@ -43,21 +43,21 @@ set -u
 fail=0
 step(){ echo; echo "=== $1"; }
 cc_test(){ step "$1"; shift; if "$@"; then echo PASS; else echo FAIL; fail=1; fi; }
-cc_test "C waveform" sh -c 'cc -std=c11 -Wall -Wextra -Werror src/waveform.c tests/waveform_test.c -o ./cb_wt && ./cb_wt'
-cc_test "C logical decoder (sanitizers)" sh -c 'cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -I ios/CircuitBuddyDisplay ios/CircuitBuddyDisplay/LogicalState.c tests/logical_state_test.c -o ./cb_lt && ./cb_lt'
+cc_test "C waveform" sh -c 'cc -std=c11 -Wall -Wextra -Werror src/waveform.c tests/firmware/waveform_test.c -o ./cb_wt && ./cb_wt'
+cc_test "C logical decoder (sanitizers)" sh -c 'cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -I ios/CircuitBuddyDisplay ios/CircuitBuddyDisplay/LogicalState.c tests/firmware/logical_state_test.c -o ./cb_lt && ./cb_lt'
 # The drum queue's thread test runs inside tests/test_drum_engine.py, with drum-engine.c.
-cc_test "C chord engine (sanitizers)" sh -c 'cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined tests/chord_test.c -lm -o ./cb_ch && ./cb_ch'
-cc_test "C FM engine (sanitizers)" sh -c 'cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined tests/fm_test.c -lm -o ./cb_fm && ./cb_fm'
-cc_test "Python project store" python3 -B -m unittest discover -s tests -p 'test_project_store.py'
+cc_test "C chord engine (sanitizers)" sh -c 'cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined tests/firmware/chord_test.c -lm -o ./cb_ch && ./cb_ch'
+cc_test "C FM engine (sanitizers)" sh -c 'cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined tests/firmware/fm_test.c -lm -o ./cb_fm && ./cb_fm'
+cc_test "Python project store" env PYTHONPATH=tests:tests/bench:tests/browser:tests/firmware:tests/rhythm:tests/store python3 -B -m unittest discover -s tests/store -p 'test_project_store.py'
 if [ "${QUICK:-0}" = 1 ]; then exit $fail; fi
 step "host simulator build"
 if python3 platform/fm1-base/tools/build.py firmware --host >./cb_build.log 2>&1; then echo PASS; else echo FAIL; tail -20 ./cb_build.log; exit 1; fi
-for t in tests/test_*.py; do
+for t in $(find tests -name 'test_*.py' | sort); do
   case "$t" in *test_project_store.py) continue;; esac
-  if [ "$t" = tests/test_rhythm_grid_native.py ] && ! python3 -c 'import unicorn' 2>/dev/null; then
+  if [ "$t" = tests/rhythm/test_rhythm_grid_native.py ] && ! python3 -c 'import unicorn' 2>/dev/null; then
     step "$t"; echo "SKIP (needs: pip install unicorn)"; continue
   fi
-  cc_test "$t" python3 -B -m unittest discover -s tests -p "$(basename "$t")"
+  cc_test "$t" env PYTHONPATH=tests:tests/bench:tests/browser:tests/firmware:tests/rhythm:tests/store python3 -B -m unittest discover -s "$(dirname "$t")" -p "$(basename "$t")"
 done
 exit $fail
 """

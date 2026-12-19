@@ -54,7 +54,7 @@ an Organ chord with a distinct gate and Rotor change. Stop and disarm.
    Mark the hardware gesture and restart as passed only after this check.
 
 You can rehearse the bridge half without either instrument by running
-`node tests/wts-archive.mjs`. The Buddy Backbeat test changes the kick sample,
+`node tests/engines/wts-archive.mjs`. The Buddy Backbeat test changes the kick sample,
 records a Gospel Organ chord with three different release times, and sweeps Rotor
 from both controllers. It clears browser storage, reconnects, and reads the saved
 archive from a simulated Rhythm file service. It compares all eight slots and
@@ -107,7 +107,7 @@ writer process after replacement WAVs reach disk but before publishing the new
 song record. Reloading returns the original song and both original WAVs
 byte-for-byte. The rehearsal uses a temporary directory.
 
-The [host recovery tests](../tests/test_project_store.py) use temporary
+The [host recovery tests](../tests/store/test_project_store.py) use temporary
 directories. They cover an interrupted save and a missing take in the newest
 revision. Recovery must return the older complete song with its own audio for
 the same Rhythm project, never an older WAV paired with a newer song. That is

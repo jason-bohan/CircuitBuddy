@@ -5,7 +5,7 @@
  * (8 voices on each of 7 lanes) and the WTS lanes (any held pitch on 6 lanes) are not, and
  * together they can ask for more than an audio block holds. Once per block, after every
  * engine has chosen its voices, this sums what is sounding in cost units (host cycles per
- * frame at -O2 -ffp-contract=off, measured by tests/audio_budget.c) and, while that is
+ * frame at -O2 -ffp-contract=off, measured by tests/firmware/audio_budget.c) and, while that is
  * over the budget, releases the oldest held Organ or WTS-lane voice. A stolen voice goes
  * through its engine's own release (Organ 18 ms, WTS the same fade as a note-off), so it
  * ends without a click, and the next note-on of that key plays it again. A stolen voice

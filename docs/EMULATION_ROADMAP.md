@@ -14,9 +14,9 @@ Updated 2026-12-18. A pass belongs to the named firmware build, stimulus and obs
 
 | Evidence | Reproduce | What the result establishes |
 | --- | --- | --- |
-| Host fixture | Build `circuitbuddy_host` and choose **Fixture** in [Connection Rehearsal](EMULATION_DASHBOARD.md#rehearse-a-connection). | Scripted replies supply project `04_Backbeat.ncs` and kick slot 37. Unplug during a read, reconnect and tap again. The fixture rejects the stale completion and reads `52_New.wav` in project `09_Second.ncs`. [Fixture assertions](../tests/test_rehearsal_fixture.py) |
+| Host fixture | Build `circuitbuddy_host` and choose **Fixture** in [Connection Rehearsal](EMULATION_DASHBOARD.md#rehearse-a-connection). | Scripted replies supply project `04_Backbeat.ncs` and kick slot 37. Unplug during a read, reconnect and tap again. The fixture rejects the stale completion and reads `52_New.wav` in project `09_Second.ncs`. [Fixture assertions](../tests/bench/test_rehearsal_fixture.py) |
 | Recorded guest reply | Run the version-proof command above on the checked-in capture. | The saved endpoint packets identify Rhythm build 7474. Importing the capture rechecks that earlier exchange. |
-| Live paired emulator exchange | Use the [live runner](EMULATION_DASHBOARD.md#use-the-live-emulator-runner) with its staged Renode guest and compiled CircuitBuddy host application. | Build 7474 answers Settings, refuses the file-session open with error 03, then acknowledges session close. The recorded stop point precedes a project listing or waveform. [Exchange assertions](../tests/test_rehearsal_live_emulators.py) |
+| Live paired emulator exchange | Use the [live runner](EMULATION_DASHBOARD.md#use-the-live-emulator-runner) with its staged Renode guest and compiled CircuitBuddy host application. | Build 7474 answers Settings, refuses the file-session open with error 03, then acknowledges session close. The recorded stop point precedes a project listing or waveform. [Exchange assertions](../tests/bench/test_rehearsal_live_emulators.py) |
 | Physical pair | Use the [PC, direct and powered-dock diagrams](LAPTOP_FREE.md#choose-the-usb-host). | Awaiting observations for each setup. Record USB role, power, cold/hot attachment, fresh read after unplug and analog monitoring. Test release during a held note separately. |
 
 ## Hardware parity

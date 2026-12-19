@@ -37,8 +37,8 @@ screen flickers, a short clip while nothing is being pressed is more useful
 than a still. Restore any temporary trim by hand on the test project; do not save.
 
 **Software evidence, not a physical result:**
-[Native Packs](../tests/test_rhythm_packs_app.py),
-[active-pack kit guard](../tests/kit-active-pack-guard.mjs), and
-[bridge Mixer reload replay](../tests/rhythm-mixer-native.mjs).
+[Native Packs](../tests/store/test_rhythm_packs_app.py),
+[active-pack kit guard](../tests/rhythm/kit-active-pack-guard.mjs), and
+[bridge Mixer reload replay](../tests/rhythm/rhythm-mixer-native.mjs).
 For longer sessions or Formant, return to the [bench index](BENCH_SESSION.md)
 or [Formant walkthrough](BENCH_FORMANT.md#buddy-view-on-the-instruments).

@@ -70,7 +70,7 @@ Toolchain: **Ubuntu clang 21.1.8** with `llvm-readelf-21` and `llvm-objcopy-21`,
 
 ## Tests
 
-`tests/test_rhythm_grid_native.py::test_track8_303_keyboard_macros_and_native_follow` runs the shipped Thumb image in unicorn. Mocks for host words 4, 5 and 6 record calls. It checks that:
+`tests/rhythm/test_rhythm_grid_native.py::test_track8_303_keyboard_macros_and_native_follow` runs the shipped Thumb image in unicorn. Mocks for host words 4, 5 and 6 record calls. It checks that:
 
 * Velocity does nothing in Note view, and in Sample view it lights and selects the track-8 keyboard in slot 8's colour;
 * pads reach `host_note_port(7, …, 1)` with the right pitch and velocity, a hard press arrives as 127 (an accent at ≥ 100), and a second key while one sounds is a new note with no early note off;

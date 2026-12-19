@@ -96,10 +96,10 @@ A 303-class voice costs about three times an old Bass voice and under half an FM
 
 ## Tests
 
-- [`tests/test_bass_engine.py`](../tests/test_bass_engine.py) (native simulator, recorded audio): the key's own pitch and nothing an octave below; Mono, Poly and the arp; cutoff and resonance; the filter envelope opening then decaying (and staying flat at env mod 0); accent louder and brighter, and velocities under 100 the same level; legato slide gliding through the notes between with no new filter burst and no level jump, against a separate note's fresh attack; Poly not sliding; no alias above −40 dB at G7 for saw, mix and square; output bounded, symmetric and silent after release at every extreme setting, Mono and Poly; the five knob pages, a preset load keeping Mono/Poly, and an old four-field 72 getting Classic Acid's extras.
-- [`tests/bass_arp_panel_test.c`](../tests/bass_arp_panel_test.c), [`tests/test_fm1_mvp.py`](../tests/test_fm1_mvp.py): the 17-byte 73 report.
-- [`tests/bass-engine.mjs`](../tests/bass-engine.mjs), [`tests/engine-slots.mjs`](../tests/engine-slots.mjs), [`tests/track-audio.mjs`](../tests/track-audio.mjs): four- and ten-field patches through the bridge, the 11- and 17-byte reports, an old project loading as saved and sending the FM-1 ten fields.
-- [`tests/test_project_store.py`](../tests/test_project_store.py): a ten-field patch round trip and refused bad fields.
+- [`tests/store/test_bass_engine.py`](../tests/store/test_bass_engine.py) (native simulator, recorded audio): the key's own pitch and nothing an octave below; Mono, Poly and the arp; cutoff and resonance; the filter envelope opening then decaying (and staying flat at env mod 0); accent louder and brighter, and velocities under 100 the same level; legato slide gliding through the notes between with no new filter burst and no level jump, against a separate note's fresh attack; Poly not sliding; no alias above −40 dB at G7 for saw, mix and square; output bounded, symmetric and silent after release at every extreme setting, Mono and Poly; the five knob pages, a preset load keeping Mono/Poly, and an old four-field 72 getting Classic Acid's extras.
+- [`tests/firmware/bass_arp_panel_test.c`](../tests/firmware/bass_arp_panel_test.c), [`tests/firmware/test_fm1_mvp.py`](../tests/firmware/test_fm1_mvp.py): the 17-byte 73 report.
+- [`tests/engines/bass-engine.mjs`](../tests/engines/bass-engine.mjs), [`tests/engines/engine-slots.mjs`](../tests/engines/engine-slots.mjs), [`tests/engines/track-audio.mjs`](../tests/engines/track-audio.mjs): four- and ten-field patches through the bridge, the 11- and 17-byte reports, an old project loading as saved and sending the FM-1 ten fields.
+- [`tests/store/test_project_store.py`](../tests/store/test_project_store.py): a ten-field patch round trip and refused bad fields.
 
 ## Browser renderer prerequisite
 
@@ -134,7 +134,7 @@ chmod 644 web/bass.wasm
 
 `lld -flavor wasm` is equivalent to the `wasm-ld` invocation. The normal
 tests read the checked-in asset without rebuilding WebAssembly. Run
-`node tests/bass-wasm.mjs` for Cutoff, retrigger and independent instance/owner
+`node tests/engines/bass-wasm.mjs` for Cutoff, retrigger and independent instance/owner
 tests, and `python -m unittest discover -s tests -p test_bass_wasm_parity.py`
 on Linux to compare the same input sequence with native-compiled PCM.
 

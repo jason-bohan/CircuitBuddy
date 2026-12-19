@@ -672,7 +672,7 @@ def visualizer(beat=1, division=6, bar=1):
 # Formant's four knob pages (firmware/formant-panel.h) are FM-1 host-simulator captures, not
 # redrawn here. `python3 design/system/render_system.py --capture-formant` (Linux/WSL, after
 # `python3 platform/fm1-base/tools/build.py firmware --host`) replaces them: Robot, Vowel 50,
-# Attack 40, and all six later macros observed, as in tests/test_formant_pages.py.
+# Attack 40, and all six later macros observed, as in tests/store/test_formant_pages.py.
 FORMANT_PAGES = ["21-formant-voice", "22-formant-envelope", "23-formant-tail-tone", "24-formant-texture"]
 
 
