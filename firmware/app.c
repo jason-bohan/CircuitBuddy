@@ -35,7 +35,7 @@ static char cb_crop_status[48];
 static unsigned cb_editor_redraw;
 static unsigned cb_engine_pick,cb_engine,cb_slot_number,cb_slot_kind;
 static unsigned cb_project_id=~0u;
-/* 0 closed, 1 unsupported, 2–7 the assigned WTS rack address. */
+/* 0 closed, 1 unavailable, 2–7 the assigned WTS rack address, 8 shared route. */
 static unsigned cb_track_fx;
 static unsigned cb_replacing,cb_kit_pack;
 static void cb_enter(enum cb_page page);
@@ -805,8 +805,9 @@ static int cb_track_fx_input(unsigned push,int k1,int k2){
         if(slot<2 && (cb_slot_kind==2 || (!slot && !cb_slot_kind &&
            cb_page!=CB_ORGAN && cb_page!=CB_BASS && cb_page!=CB_CHORD &&
            cb_page!=CB_FM && cb_page!=CB_FORMANT)))return 0; /* FM-1 OUT */
-        cb_track_fx=slot>=2 && slot<8 && wts_focus==slot-1u &&
-            track_kind[slot-2u]==2?slot:1;
+        if(slot>=2 && slot<8 && wts_focus==slot-1u && track_kind[slot-2u]==2)cb_track_fx=slot;
+        else if(cb_organ_view(cb_page) || (slot>=2 && cb_slot_kind==7))cb_track_fx=8;
+        else cb_track_fx=1;
         app_redraw();
         return 1;
     }
@@ -814,7 +815,7 @@ static int cb_track_fx_input(unsigned push,int k1,int k2){
     if(push&((1u<<B_FX)|(1u<<B_SEQ)|(1u<<B_HOME))){
         cb_track_fx=0;app_redraw();return 1;
     }
-    if(cb_track_fx>1){
+    if(cb_track_fx>=2 && cb_track_fx<8){
         if(slot!=cb_track_fx || wts_focus!=slot-1u || track_kind[slot-2u]!=2){
             cb_track_fx=0;app_redraw();return 1;
         }
@@ -938,6 +939,7 @@ static void cb_update_panel_leds(void){
     uint32_t modes=phone_enabled ? 1u<<B_GLO : 0;
     if(mixer_open)modes|=1u<<B_GLO;
     else if(vz_is_open())modes|=1u<<B_LFO;   /* the Visualizer is the mode now */
+    else if(cb_track_fx)modes|=1u<<B_FX;
     else switch(cb_page){
     case CB_FX: modes|=1u<<B_FX;break;
     case CB_ROLL:case CB_KIT: modes|=1u<<B_SEQ;break;
@@ -2299,6 +2301,7 @@ void app_frame(void){
             if(panel_last_layout!=0x4003)lcd_fill(0,0,240,240,C_BLACK);
             panel_last_layout=0x4003;
             if(cb_track_fx==1)panel_track_fx_unavailable();
+            else if(cb_track_fx==8)panel_track_fx_shared();
             else panel_chorus(cb_track_fx+1u);
             panel_paints++;cb_dirty=0;
         }
