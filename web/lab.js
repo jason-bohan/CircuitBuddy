@@ -515,11 +515,10 @@ window.addEventListener("keyup",event=>{
 window.addEventListener("blur",()=>{
  for(const code of typingNotes)keyUp("typing-"+code);
 });
-let arpMode=0;
-const engineArps={WTS:0,Organ:0,Rings:0,Bass:0};
-const activeArpEngine=()=>bassFocused()?"Bass":rig.engine;
-function syncArpMode(){arpMode=engineArps[activeArpEngine()]??0;panelArp.setMode(arpMode);}
-function setArp(mode){arpMode=clamp(mode,0,3);engineArps[activeArpEngine()]=arpMode;releaseChord();panelArp.setMode(arpMode);pendingNotes.clear();render();}
+let arpMode=0, bassArpMode=0;
+const engineArps={WTS:0,Organ:0,Rings:0};
+function syncArpMode(){arpMode=bassFocused()?bassArpMode:(engineArps[rig.engine]??0);panelArp.setMode(arpMode);}
+function setArp(mode){arpMode=clamp(mode,0,3);if(bassFocused())bassArpMode=arpMode;else engineArps[rig.engine]=arpMode;releaseChord();panelArp.setMode(arpMode);pendingNotes.clear();render();}
 function captureHeld(){
  if(rings.recording)for(const [id,n] of liveRings)rings.attack(id,n.note,n.velocity,recordTick());
  if(organArmed)for(const [key,n] of liveOrgan)organLoop.attack(key,n.note,n.velocity,recordTick());
@@ -1732,12 +1731,11 @@ const cancelShift=bindHeldButton($("shiftKey"),{
  press(){panelShift=true;paintShift();},
  release(){panelShift=false;paintShift();}
 });
-let mixerHeld=false,mixerChord=false;
 const cancelMixer=bindHeldButton($("mixerKey"),{
- press(e){mixerHeld=true;mixerChord=false;mixerUsesShift=shiftHeld()||e.shiftKey;if(mixerUsesShift)openGridFX();},
- release(cancelled){const fire=!cancelled&&!mixerUsesShift&&!mixerChord;mixerHeld=false;mixerChord=false;if(fire)openMixer();}
+ press(e){mixerUsesShift=shiftHeld()||e.shiftKey;if(mixerUsesShift)openGridFX();},
+ release(cancelled){if(!cancelled&&!mixerUsesShift)openMixer();}
 });
-const cancelNote=bindHeldButton($("seqView"),{press(e){if(shiftHeld()||e.shiftKey){msg("Expand is not implemented in the simulator.");return;}if(mixerHeld){mixerChord=true;openPage("arp");return;}openSequencer();}});
+const cancelNote=bindHeldButton($("seqView"),{press(e){if(shiftHeld()||e.shiftKey){msg("Expand is not implemented in the simulator.");return;}openSequencer();}});
 const cancelFX=bindHeldButton($("fxView"),{press:openTrackFX});
 const clearKey=$("clearKey");
 function paintClear(){
