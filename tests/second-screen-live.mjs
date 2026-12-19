@@ -293,3 +293,65 @@ assert.equal(timings.filter(([w]) => w === "receipt").length, 0, "missing e.time
 assert.ok(timings.every(([, ms]) => Number.isFinite(ms) && ms >= 0), "all emitted timings are finite");
 hooks.timing = prevTiming;
 hooks.onTime = prevOnTime;
+
+// Queue the actual frame boundary to separate receipt from render work.
+const pendingFrames = [];
+const previousRAF = globalThis.requestAnimationFrame;
+globalThis.requestAnimationFrame = cb => pendingFrames.push(cb);
+const flushFrame = () => pendingFrames.splice(0).forEach(cb => cb(clock));
+hooks.timing = true;
+hooks.onTime = (what, ms) => timings.push([what, ms]);
+const firstDraw = () => timings.filter(([name]) => name === "firstDraw").map(([, ms]) => ms);
+input.state = "disconnected";
+input.onstatechange();
+input.state = "connected";
+await connect.click();
+flushFrame();
+
+timings.length = 0;
+clock = 26000;
+send(16, 1, 0); // HELLO does not produce a drawable scene.
+clock = 26016;
+flushFrame();
+assert.deepEqual(firstDraw(), []);
+clock = 26900;
+send(17, 8, 1, 1, 1, 0);
+clock = 26907;
+send(18, 0, 75, 105, 116);
+assert.equal(pendingFrames.length, 1, "live updates coalesce into one paint");
+clock = 26916;
+flushFrame();
+assert.deepEqual(firstDraw(), [16], "first draw excludes the pre-PAGE handshake");
+
+timings.length = 0;
+nodes.get("mixer").click();
+clock = 27000;
+send(18, 0, 65);
+for (const hiddenAt of [29000, 31000, 33000, 35000]) {
+  clock = hiddenAt;
+  send(18, 0, 65, 98);
+  flushFrame();
+}
+clock = 37000;
+flushFrame();
+assert.deepEqual(firstDraw(), [], "Mixer has no native scene to measure");
+nodes.get("mixer").click();
+clock = 37016;
+flushFrame();
+assert.deepEqual(firstDraw(), [], "returning to the canvas does not time hidden MIDI");
+clock = 37020;
+send(18, 0, 66);
+clock = 37028;
+flushFrame();
+assert.deepEqual(firstDraw(), [8], "visible updates resume normal measurement");
+
+timings.length = 0;
+clock = 37100;
+send(18, 0, 67);
+nodes.get("follow").click();
+clock = 37116;
+flushFrame();
+assert.deepEqual(firstDraw(), [], "pinning cancels a queued live timing sample");
+hooks.timing = prevTiming;
+hooks.onTime = prevOnTime;
+globalThis.requestAnimationFrame = previousRAF;
