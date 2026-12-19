@@ -40,29 +40,68 @@ class TestBassWorklet(unittest.TestCase):
                         return Math.hypot(a,b)/x.length;
                       }
                       function rms(x) { return Math.sqrt(x.reduce((s,v)=>s+v*v,0)/x.length); }
+                      // Capture on the audio render thread, not via main-thread
+                      // ScriptProcessor callbacks whose timestamps may jump/repeat.
+                      const recorderSource = `
+                        class BassPcmRecorder extends AudioWorkletProcessor {
+                          constructor({processorOptions: {first, count}}) {
+                            super();
+                            this.first=first;
+                            this.end=first+count;
+                            this.next=first;
+                            this.pcm=[new Float32Array(count),new Float32Array(count)];
+                          }
+                          process([input], [output]) {
+                            const first=Math.max(this.first,currentFrame);
+                            const end=Math.min(this.end,currentFrame+output[0].length);
+                            if(end<=first)return true;
+                            if(first!==this.next || input.length!==2 ||
+                               input[0].length<end-currentFrame || input[1].length<end-currentFrame) {
+                              this.port.postMessage({error:'Non-contiguous stereo Bass PCM at frame '+first});
+                              return false;
+                            }
+                            for(let c=0;c<2;c++)
+                              this.pcm[c].set(input[c].subarray(first-currentFrame,end-currentFrame),first-this.first);
+                            this.next=end;
+                            if(end<this.end)return true;
+                            this.port.postMessage({pcm:this.pcm},this.pcm.map(x=>x.buffer));
+                            return false;
+                          }
+                        }
+                        registerProcessor('test-bass-pcm',BassPcmRecorder);
+                      `;
+                      const recorderURL=URL.createObjectURL(new Blob([recorderSource],{type:'text/javascript'}));
                       async function run(rate) {
                         const ctx=new AudioContext({sampleRate:rate});
                         const active=ctx.createGain(), peer=ctx.createGain();
                         const merger=ctx.createChannelMerger(2);
                         active.connect(merger,0,0);peer.connect(merger,0,1);
-                        const tap=ctx.createScriptProcessor(1024,2,1);
-                        merger.connect(tap).connect(ctx.destination);
+                        let tap;
                         try {
                           await ctx.resume();
+                          await ctx.audioWorklet.addModule(recorderURL);
                           const [voice, separate]=await Promise.all([
                             createBassAudio(ctx,active),createBassAudio(ctx,peer),
                           ]);
-                          const base=ctx.currentTime+.25, until=base+2.44;
-                          const capture=[[],[]];
+                          const first=Math.round((ctx.currentTime+.25)*rate), base=first/rate;
+                          tap=new AudioWorkletNode(ctx,'test-bass-pcm',{
+                            numberOfInputs:1, numberOfOutputs:1, outputChannelCount:[1],
+                            channelCount:2, channelCountMode:'explicit',
+                            processorOptions:{first,count:Math.round(2.44*rate)},
+                          });
                           const recorded=new Promise((resolve,reject)=>{
                             const timeout=setTimeout(()=>reject(Error('Bass PCM capture timed out')),8000);
-                            tap.onaudioprocess=e=>{
-                              for(let c=0;c<2;c++) capture[c].push([
-                                e.playbackTime, new Float32Array(e.inputBuffer.getChannelData(c)),
-                              ]);
-                              if(e.playbackTime>=until){clearTimeout(timeout);resolve();}
+                            tap.onprocessorerror=()=>{
+                              clearTimeout(timeout);
+                              reject(Error('Bass PCM recorder failed'));
+                            };
+                            tap.port.onmessage=({data})=>{
+                              clearTimeout(timeout);
+                              if(data.error)reject(Error(data.error));
+                              else resolve(data.pcm);
                             };
                           });
+                          merger.connect(tap).connect(ctx.destination);
                           const time = n => base+n;
                           voice.setCutoff(32,time(0));
                           const keyA=voice.noteOn(45,110,'keys',time(.08));
@@ -81,16 +120,8 @@ class TestBassWorklet(unittest.TestCase):
                           separate.setCutoff(104,time(0));
                           const own=separate.noteOn(57,110,'keys',time(1.5));
                           separate.noteOff(own,time(1.85));
-                          await recorded;
-                          function get(c,a,b){
-                            const out=[];
-                            for(const [t,data] of capture[c]) {
-                              const l=Math.max(0,Math.round((time(a)-t)*rate));
-                              const r=Math.min(data.length,Math.round((time(b)-t)*rate));
-                              for(let i=l;i<r;i++)out.push(data[i]);
-                            }
-                            return out;
-                          }
+                          const capture=await recorded;
+                          const get=(c,a,b)=>capture[c].subarray(Math.round(a*rate),Math.round(b*rate));
                           const x=get(0,.94,1.32), low=get(0,.49,.90);
                           const pitch=(x,from,to)=>{
                             let best=[0,0];
@@ -117,9 +148,11 @@ class TestBassWorklet(unittest.TestCase):
                           };
                           voice.dispose();separate.dispose();
                           return result;
-                        } finally {tap.disconnect();await ctx.close();}
+                        } finally {tap?.disconnect();tap?.port.close();await ctx.close();}
                       }
-                      const outputs=await Promise.all([run(44100),run(48000)]);
+                      let outputs;
+                      try { outputs=await Promise.all([run(44100),run(48000)]); }
+                      finally {URL.revokeObjectURL(recorderURL);}
                       let failure='';
                       const ctx=new AudioContext();
                       try {
