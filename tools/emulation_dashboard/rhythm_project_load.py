@@ -1,4 +1,4 @@
-"""Buddy Backbeat project load, active-project readback, page navigation, and repeatable playback."""
+"""Project requests, saved-file readback, and MIDI diagnostics for paired Packs."""
 import hashlib
 from time import monotonic
 
@@ -66,7 +66,11 @@ class BenchPacksSession(PairedPacksSession):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.state.update(page=0, total_packs=0, active_project=None, active_project_slot=None, playback=None)
+        self.state.update(page=0, total_packs=0, requested_project=None, saved_project=None, playback=None)
+
+    def close(self):
+        super().close()
+        self.state.update(requested_project=None, saved_project=None, playback=None)
 
     def _update_map(self, requests, expected_op):
         reply = super()._update_map(requests, expected_op)
@@ -81,8 +85,6 @@ class BenchPacksSession(PairedPacksSession):
                 self.transport_uncertain = False
                 if self.adapter:
                     self._post("rhythm", msg)
-            elif len(msg) == 2 and msg[0] == 0xCF and msg[1] < 64:
-                self.state["active_project_slot"] = msg[1]
         return messages
 
     def _pump_until(self, predicate, timeout_s=4.0, step_ms=50):
@@ -236,6 +238,7 @@ class BenchPacksSession(PairedPacksSession):
     def load_buddy_backbeat(self):
         if not self.state["session_open"]:
             raise RuntimeError("Open a paired Packs session before loading Buddy Backbeat")
+        self.state.update(requested_project=None, saved_project=None, playback=None)
         blocked = self._ensure_stopped()
         if blocked:
             return blocked
@@ -273,63 +276,62 @@ class BenchPacksSession(PairedPacksSession):
             pc_msg = [0xCF, proj_slot]
             self.trace.append({"source": "Bench → rhythm", "data": bytes(pc_msg).hex(" ")})
             pkts = self.guest.send_usb_midi(encode_midi_bytes_to_usb_packets(pc_msg), tick_ms=200)
-            confirmed = any(m == [0xCF, proj_slot] for m in self._observe_packets(pkts))
-            if not confirmed:
-                confirmed = self._pump_until(lambda m: m == [0xCF, proj_slot], timeout_s=1.0) is not None
-            if confirmed:
-                self.state["active_project_slot"] = proj_slot
-            return self.readback_project(expected_pack=pack_id, expected_slot=proj_slot, expected_name="Buddy Backbeat")
+            # Echoed Program Change is only a request diagnostic. It cannot
+            # establish which saved slot actually reached the playback engine.
+            self._observe_packets(pkts)
+            self.state["requested_project"] = {"pack": pack_id, "slot": proj_slot,
+                                               "name": "Buddy Backbeat"}
+            result = self.readback_project()
+            if result["status"] == "Passed":
+                self.state.update(status="Blocked",
+                    detail=f"Requested '{proj_name}' and verified its saved file. "
+                           "The Rhythm has not provided active-project proof.")
+            return self.snapshot()
         except PermissionError as exc:
             self.state.update(status="Blocked", detail=str(exc))
             return self.snapshot()
         except (RuntimeError, ValueError, OSError, TimeoutError) as exc:
             return self._failure(exc)
 
-    def readback_project(self, expected_pack=None, expected_slot=None, expected_name=None):
+    def readback_project(self):
         if not self.state["session_open"]:
-            raise RuntimeError("Open a paired Packs session before reading the active project")
+            raise RuntimeError("Open a paired Packs session before reading a saved project")
+        self.state.update(saved_project=None, playback=None)
+        target = self.state.get("requested_project")
+        if target is None:
+            self.state.update(status="Blocked", detail="Request a project before reading its saved file.")
+            return self.snapshot()
         blocked = self._ensure_stopped()
         if blocked:
             return blocked
         try:
             settings = self._query_settings()
-            pack_id = settings["active_pack"]
-            if pack_id >= 32:
-                self.state.update(status="Blocked", detail="The Rhythm guest did not report a valid active pack.")
+            pack_id, slot = target["pack"], target["slot"]
+            if pack_id >= 32 or settings["active_pack"] != pack_id:
+                self.state.update(requested_project=None, status="Blocked",
+                                  detail="The Rhythm did not confirm the requested pack.")
                 return self.snapshot()
-            slot = expected_slot if expected_slot is not None else self.state.get("active_project_slot")
-            if slot is None:
-                projects = self._read_directory(pack=pack_id, file_type=3)
-                if not projects:
-                    self.state.update(status="Blocked", detail=f"Pack {pack_id + 1} has no saved projects.")
-                    return self.snapshot()
-                slot = projects[0]["slot"]
             image = self._read_project_bytes(pack_id, slot)
             if len(image) != PROJECT_SIZE or image[:4] != b"RUSE":
-                self.state.update(status="Blocked", detail="Readback did not return a valid Circuit Rhythm project.")
+                self.state.update(status="Blocked", detail="Readback did not return a valid saved Rhythm project.")
                 return self.snapshot()
             name = image[16:48].split(b"\x00", 1)[0].decode("ascii", errors="replace").strip()
-            tracks = [image[0x28CEC + i] for i in range(8)]
+            if name.casefold() != target["name"].casefold():
+                self.state.update(status="Blocked",
+                                  detail=f"Saved project is '{name}', expected '{target['name']}'.")
+                return self.snapshot()
             info = {
                 "pack": pack_id,
                 "slot": slot,
                 "name": name,
                 "size": len(image),
                 "sha256": hashlib.sha256(image).hexdigest(),
-                "tracks": tracks,
+                "tracks": list(image[0x28CEC:0x28CEC + 8]),
                 "channels": settings["channels"],
             }
-            self.state.update(active_slot=pack_id, active_project_slot=slot, active_project=info)
-            if expected_pack is not None and pack_id != expected_pack:
-                self.state.update(status="Blocked", detail=f"Active pack is {pack_id + 1}, expected {expected_pack + 1}.")
-                return self.snapshot()
-            if expected_name and expected_name.lower() not in name.lower():
-                self.state.update(status="Blocked", detail=f"Active project is '{name}', expected '{expected_name}'.")
-                return self.snapshot()
-            self.state.update(
-                status="Passed",
-                detail=f"Read back active project '{name}' (Pack {pack_id + 1}, Slot {slot + 1}, {len(image)} bytes).",
-            )
+            self.state.update(active_slot=pack_id, saved_project=info, status="Passed",
+                detail=f"Read saved project '{name}' (Pack {pack_id + 1}, Slot {slot + 1}). "
+                       "This does not verify the active project.")
             return self.snapshot()
         except PermissionError as exc:
             self.state.update(status="Blocked", detail=str(exc))
@@ -340,45 +342,49 @@ class BenchPacksSession(PairedPacksSession):
     def verify_playback(self, passes=2):
         if not self.state["session_open"]:
             raise RuntimeError("Open a paired Packs session before verifying playback")
+        self.state["playback"] = None
+        saved = self.state.get("saved_project")
+        if not saved:
+            self.state.update(status="Blocked", detail="Read the requested saved project before checking playback.")
+            return self.snapshot()
         blocked = self._ensure_stopped()
         if blocked:
             return blocked
         clocks_per_pass = []
-        events_per_pass = []
-        passed_passes = 0
+        note_ons_per_pass = []
+        completed_passes = 0
         try:
+            if self._query_settings()["active_pack"] != saved["pack"]:
+                self.state.update(requested_project=None, saved_project=None, status="Blocked",
+                                  detail="The Rhythm changed packs. Read the requested project again.")
+                return self.snapshot()
             for _ in range(passes):
                 play_state = self.transport("play")
                 if play_state.get("transport_state") != "Playing":
                     break
                 msgs = self._observe_packets(self.guest.tick(250))
                 clocks = sum(1 for m in msgs if m == [248])
-                events = sum(1 for m in msgs if 0x80 <= m[0] <= 0xEF and m[0] != 0xCF)
+                notes = sum(1 for m in msgs if len(m)==3 and m[0] & 0xF0 == 0x90 and m[2] > 0)
                 clocks_per_pass.append(clocks)
-                events_per_pass.append(events)
+                note_ons_per_pass.append(notes)
                 stop_state = self.transport("stop")
                 if stop_state.get("transport_state") != "Stopped":
                     break
-                passed_passes += 1
-            repeatable = passed_passes == passes
-            playback = {
+                completed_passes += 1
+            self.state["playback"] = {
                 "passes": passes,
-                "passed_passes": passed_passes,
+                "transport_passes": completed_passes,
                 "clocks_per_pass": clocks_per_pass,
-                "events_per_pass": events_per_pass,
-                "repeatable": repeatable,
+                "note_ons_per_pass": note_ons_per_pass,
+                "verified": False,
             }
-            self.state["playback"] = playback
-            if repeatable:
-                self.state.update(
-                    status="Passed",
-                    detail=f"Verified repeatable playback across {passed_passes}/{passes} play/stop passes.",
-                )
+            if completed_passes != passes:
+                detail = f"Transport only completed {completed_passes}/{passes} Play/Stop passes."
+            elif not all(note_ons_per_pass):
+                detail = "At least one pass emitted no note-on events. Transport alone is not playback proof."
             else:
-                self.state.update(
-                    status="Blocked",
-                    detail=f"Playback only completed {passed_passes}/{passes} play/stop passes.",
-                )
+                detail = "MIDI notes observed. They are not yet verified against the intended project's pattern."
+            self.state.update(status="Blocked", detail=detail)
             return self.snapshot()
         except (RuntimeError, ValueError, OSError, TimeoutError) as exc:
             return self._failure(exc)
