@@ -45,3 +45,11 @@ static void panel_track_fx_unavailable(void){
     panel_control(0,"Available on","Assigned WTS",-1,P_GRAY);
     panel_keys(PK("FX","Back",0),PN,PN);
 }
+static void panel_track_fx_shared(void){
+    char slot[12]="";
+    if(cb_slot_number>=2)panel_value(slot,"TRACK ",cb_slot_number+1u,"");
+    panel_header("TRACK FX","SHARED",P_LILAC,slot);
+    panel_title("Organ chorus","SHARED BUS");
+    panel_control(0,"Route","Shared insert",-1,P_GRAY);
+    panel_keys(PK("FX","Back",0),PN,PN);
+}
