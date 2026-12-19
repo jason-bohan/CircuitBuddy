@@ -187,6 +187,8 @@ try{
   change("disconnected");change("connected");releaseWrite();
   await assert.rejects(waiting,/changed before save/);
   assert.equal(writes,1,"The queued save must recheck its session before opening a slot");
+  await settle(); // The restore includes a fresh post-read Settings round trip.
+  assert.deepEqual(kit.binding(),{pack:7,project:5});
 
   writeTake=async()=>{offer(7);return {id:11,name:"Completed.wav"};};
   const writing=offer(6);
