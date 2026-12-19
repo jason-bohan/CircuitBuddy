@@ -2,7 +2,7 @@ import {bindHeldButton} from "./rhythm-gestures.js";
 
 // The stock pack picker belongs to the host. Inside Buddy Grid the same panel
 // layout sends edges to the Thumb image and displays its framebuffer.
-export function nativeGrid({pack, project, openPacks, openEffects, applyStart, openTrackTwoPicker, closeTrackTwoPicker, resetTrackTwo, toggleBassRecord, transport, unlock, receive, saveProject, reloadProject}) {
+export function nativeGrid({pack, project, openPacks, openEffects, openGridFx, notify, applyStart, openTrackTwoPicker, closeTrackTwoPicker, resetTrackTwo, toggleBassRecord, transport, unlock, receive, saveProject, reloadProject}) {
   const original = document.querySelector(".rhythm-case");
   const panel = original.cloneNode(true);
   const find = id => panel.querySelector("#" + id);
@@ -11,10 +11,10 @@ export function nativeGrid({pack, project, openPacks, openEffects, applyStart, o
   const pads = [...find("grid").children];
   numbers.forEach((button, index) => buttons.set(button, [2, index]));
   pads.forEach((button, index) => buttons.set(button, [1, index]));
-  for (const [name, index] of Object.entries({sampleKey:8, seqView:9, patternsKey:13, recordOrgan:16, play:17, first:19, second:20, panelSave:25})) {
+  for (const [name, index] of Object.entries({sampleKey:8, seqView:9, patternsKey:13, mixerKey:14, recordOrgan:16, play:17, first:19, second:20, panelSave:25})) {
     buttons.set(find(name), [2, index]);
   }
-  const sample = find("sampleKey"), note = find("seqView"), trackTwo = numbers[1];
+  const sample = find("sampleKey"), note = find("seqView"), mixer = find("mixerKey"), trackTwo = numbers[1];
   const startDial = find("macros").querySelectorAll(".dial:not(.global-knob)")[1];
   const startInput = startDial.querySelector("input"), startPointer = startDial.querySelector("i");
   startDial.querySelector("span").textContent = "2 Start";
@@ -35,7 +35,15 @@ export function nativeGrid({pack, project, openPacks, openEffects, applyStart, o
   panel.id = "nativeGrid";
   panel.setAttribute("aria-label", "Buddy Grid module");
   panel.querySelectorAll("input, button").forEach(node => {
-    node.disabled = !buttons.has(node) && node !== projects && node !== shift && node !== sampleRec;
+    const supported = buttons.has(node) || node === projects || node === shift || node === sampleRec;
+    node.disabled = !supported;
+    if (!supported && node !== fx) {
+      node.dataset.unimplemented = "true";
+      node.title = "Not implemented in Buddy Grid";
+      if (node.tagName === "INPUT" && node !== startInput) {
+        node.setAttribute("aria-valuetext", "Not implemented in Buddy Grid");
+      }
+    }
   });
   panel.append(recall);
   let shiftHeld = false;
@@ -131,9 +139,9 @@ export function nativeGrid({pack, project, openPacks, openEffects, applyStart, o
     if (document.hidden) cancelTrackTwoHold();
     invalidateStart();
   });
-  let returnedToHost = false, pickerOpen = false;
+  let returnedToHost = false, pickerOpen = false, gridFxOpen = false;
   function showPanel() {
-    original.hidden = !returnedToHost && !pickerOpen;
+    original.hidden = !returnedToHost && !pickerOpen && !gridFxOpen;
     panel.hidden = !original.hidden;
     paintStart();
   }
@@ -246,7 +254,7 @@ export function nativeGrid({pack, project, openPacks, openEffects, applyStart, o
     if (!token || failed || exited) return;
     const current = generation, session = token;
     const panelContext = cmd.kind === "panel" && (cmd.group === 1 ||
-      (cmd.group === 2 && (cmd.index < 10 || [16,25,26].includes(cmd.index))));
+      (cmd.group === 2 && (cmd.index < 10 || [14,16,25,26].includes(cmd.index))));
     if (panelContext) {
       pendingPanelInputs++;
       if (cmd.group === 1) {
@@ -279,13 +287,33 @@ export function nativeGrid({pack, project, openPacks, openEffects, applyStart, o
       if (current === generation && panelContext) { pendingPanelInputs--; paintStart(); }
     });
   }
+  const shiftBlockedLabels = new Map([
+    [sample, "Sample Mode"],
+    [note, "Expand"],
+    [find("patternsKey"), "View Lock"],
+    [record, "Rec Quantise"],
+    [find("panelSave"), "Setup"],
+  ]);
   for (const [button, [group,index]] of buttons) {
     button.disabled = true;
-    let sentTrackTwoDown = false;
+    let sentTrackTwoDown = false, mixerUsesShift = false, shiftBlocked = false;
     const cancel = bindHeldButton(button, {
-      press() {
+      press(e) {
         if (!token || failed || exited) return;
         clearTrackTwoHold();
+        const shifted = shiftHeld || Boolean(e?.shiftKey);
+        if (button === mixer && shifted) {
+          mixerUsesShift = true;
+          setShift(false);
+          afterPanelInput(() => openGridFx?.());
+          return;
+        }
+        if (shifted && shiftBlockedLabels.has(button)) {
+          shiftBlocked = true;
+          setShift(false);
+          notify?.(shiftBlockedLabels.get(button) + " is not implemented in Buddy Grid.");
+          return;
+        }
         if (button === trackTwo && record.getAttribute("aria-pressed")==="true") return;
         if (button === sample || button === note || (numbers.includes(button) && button !== trackTwo)) closeTrackTwoPicker();
         if (button === sample) sampleHeld = true;
@@ -306,6 +334,8 @@ export function nativeGrid({pack, project, openPacks, openEffects, applyStart, o
         if (button === play) transport();
       },
       release(cancelled) {
+        if (mixerUsesShift) { mixerUsesShift = false; return; }
+        if (shiftBlocked) { shiftBlocked = false; return; }
         if (button === sample) sampleHeld = false;
         if (button === trackTwo) {
           clearTrackTwoHold();
@@ -384,6 +414,16 @@ export function nativeGrid({pack, project, openPacks, openEffects, applyStart, o
         closeTrackTwoPicker();
       }
       pickerOpen = active;
+      showPanel();
+    },
+    gridFx(active) {
+      const next = Boolean(active);
+      if (next && !gridFxOpen) {
+        cancelTrackTwoHold();
+        closeTrackTwoPicker();
+      }
+      if (gridFxOpen === next) return;
+      gridFxOpen = next;
       showPanel();
     },
     async open(revision) {
