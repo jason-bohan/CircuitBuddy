@@ -18,6 +18,7 @@
 #define VB_BUDGET 2000u
 #define VB_BASE 100u          /* the render with nothing sounding: chorus, mixer, meter */
 #define VB_WTS 16u            /* one primary WTS voice */
+#define VB_UNISON_PAIR (2u*VB_WTS) /* two optional detuned voices */
 #define VB_WTS_LANE 25u       /* one sounding WTS lane's chorus and filter */
 #define VB_WTS_VOICE 20u      /* one voice on a WTS lane */
 #define VB_BASS 80u
@@ -44,8 +45,8 @@ static unsigned vb_track(uint8_t *flags,uint16_t *age,unsigned gate,unsigned ope
     return (*flags&VB_STOLEN)!=0;
 }
 
-/* primary: the voices app_render runs for the standalone WTS this block. */
-static void vb_block(unsigned primary){
+/* Account for the base instruments first; return the headroom for optional inserts. */
+static unsigned vb_block(unsigned primary){
     unsigned cost=VB_BASE+primary*VB_WTS+bass_active_count*VB_BASS+fm_active_count*VB_FM+chord_active_count*VB_CHORD+kit_active()*VB_KIT;
     unsigned fading=0;   /* voices this budget stole that are still in their release */
     vb_tick++;
@@ -98,4 +99,6 @@ static void vb_block(unsigned primary){
                 vb_wts_flags[l][p]=VB_STOLEN;fading+=VB_WTS_VOICE;vb_steals++;
             }
     }
+    /* Don't spend the headroom created by a steal: those notes are still fading. */
+    return !vb_enabled ? WU_LIMIT : cost<vb_budget ? (vb_budget-cost)/VB_UNISON_PAIR : 0;
 }

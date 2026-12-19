@@ -123,6 +123,21 @@ class AudioBudget(unittest.TestCase):
         self.assertEqual(push["steals_after"], push["stolen"], "a fading steal is not stolen again")
         self.assertLessEqual(push["cost_after"], push["budget"])
 
+    def test_unison_yields_before_stealing_backing(self):
+        cases = self.fm["unison"]
+        for stage, pairs, assigned in [
+            ("bypass", 0, 17), ("constrained", 7, 17), ("no_headroom", 0, 17),
+            ("recovered", 8, 0), ("bypass_again", 0, 0),
+        ]:
+            with self.subTest(stage=stage):
+                state = cases[stage]
+                self.assertEqual(state["steals"], 0)
+                self.assertEqual(state["organ"], 40)
+                self.assertEqual(state["assigned"], assigned)
+                self.assertEqual(state["pairs"], pairs)
+                self.assertLessEqual(state["cost"], self.fm["budget"])
+        self.assertEqual(cases["no_headroom"]["cost"], cases["bypass"]["cost"])
+
     def test_a_steal_does_not_click(self):
         click = self.fm["steal"]["click"]
         self.assertEqual(click["reference_steals"], 0)
