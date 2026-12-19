@@ -396,6 +396,16 @@ function recordTick(){
 }
 function liveOn(id,note,velocity=127){
  liveOff(id);
+ if(bassFocused()){
+   liveBass.set(id,{note,velocity});
+   if(bassArmed && clock!==null)bassLoop.attack(id,note,velocity,recordTick());
+   if(bassAudio){
+     const held={audio:bassAudio,ref:null};
+     try{held.ref=bassAudio.noteOn(note,velocity,"keys");bassKeys.set(id,held);}
+     catch(error){msg("Could not play Bass · "+error.message);}
+   }
+   return;
+ }
  if(rig.engine==="Rings"){
    liveRings.set(id,{note,velocity});
    if(clock!==null)rings.attack(id,note,velocity,recordTick());
@@ -409,6 +419,11 @@ function liveOn(id,note,velocity=127){
  rig.note(id,note,velocity);
 }
 function liveOff(id){
+ if(bassKeys.has(id)||liveBass.has(id)){
+   releaseBassKey(id);
+   if(liveBass.delete(id) && bassArmed && clock!==null)bassLoop.release(id,recordTick());
+   return;
+ }
  if(liveRings.delete(id)){
    if(clock!==null)rings.release(id,recordTick());
    rings.noteOff(id);return;
@@ -422,26 +437,16 @@ function liveOff(id){
 const panelArp=createArp({attack:liveOn,release:liveOff,tempo:()=>bpm()});
 async function keyDown(id,note,velocity=127){
  if(editPage==="trackTwoPicker")return;
- if(bassFocused()){
-   releaseBassKey(id);
-   liveBass.set(id,{note,velocity});
-   if(bassArmed && clock!==null){bassLoop.attack(id,note,velocity,recordTick());dirty();}
-   // A key can be released or played again while the cold worklet starts.
-   const held={audio:null,ref:null};
-   bassKeys.set(id,held);
-   try{
-     const audio=bassAudio??await restoredBassVoice();
-     if(audio&&bassKeys.get(id)===held){
-       held.ref=audio.noteOn(note,velocity,"keys");
-       held.audio=audio;
-     }
-   }catch(error){if(bassKeys.get(id)===held){bassKeys.delete(id);msg("Could not play Bass · "+error.message);}}
-   return;
- }
  const token={};
  pendingNotes.set(id,token);
  try{
    const audio=enable();
+   if(bassFocused()){
+     await audio;
+     if(!bassAudio)await restoredBassVoice();
+     if(pendingNotes.get(id)===token && bassFocused())panelArp.press(id,note,velocity);
+     return;
+   }
    if(keySound.value==="drums"){
      const lane=tr;
      await audio;
@@ -510,9 +515,10 @@ window.addEventListener("keyup",event=>{
 window.addEventListener("blur",()=>{
  for(const code of typingNotes)keyUp("typing-"+code);
 });
-let arpMode=0;
+let arpMode=0, bassArpMode=0;
 const engineArps={WTS:0,Organ:0,Rings:0};
-function setArp(mode){arpMode=clamp(mode,0,3);engineArps[rig.engine]=arpMode;releaseChord();panelArp.setMode(arpMode);pendingNotes.clear();render();}
+function syncArpMode(){arpMode=bassFocused()?bassArpMode:(engineArps[rig.engine]??0);panelArp.setMode(arpMode);}
+function setArp(mode){arpMode=clamp(mode,0,3);if(bassFocused())bassArpMode=arpMode;else engineArps[rig.engine]=arpMode;releaseChord();panelArp.setMode(arpMode);pendingNotes.clear();render();}
 function captureHeld(){
  if(rings.recording)for(const [id,n] of liveRings)rings.attack(id,n.note,n.velocity,recordTick());
  if(organArmed)for(const [key,n] of liveOrgan)organLoop.attack(key,n.note,n.velocity,recordTick());
@@ -800,6 +806,7 @@ function openPage(name){
    modulePanel?.cancelTrackTwoHold();
    if(editPage==="trackTwoPicker"){stagedEngine=bassLoad=null;}
  }
+ if(name==="arp")syncArpMode();
  editPage=name;render();
 }
 function openTrackTwoPicker(){
@@ -1091,7 +1098,8 @@ function render(){
  for(const [id,legend,action] of [["sampleRecKey","Drum Pads","Take editor"],["gateKey","Micro Step",motion?"Apply move":"Loop on / off"],["patternSettingsKey","Probability",motion?"Leave Motion":"Motion editor"]]){
    const button=$(id),caption=button.querySelector("small,em");button.disabled=!shortcuts;
    const text=shortcuts?action:legend;if(caption.textContent!==text)caption.textContent=text;
-   if(shortcuts)button.title=action;else button.removeAttribute("title");
+   button.dataset.unimplemented=String(!shortcuts);
+   button.title=shortcuts?action:"Not implemented in the simulator";
  }
  if(shortcuts&&(motion||editPage==="padLoop")){
    $("first").setAttribute("aria-label","Next take");$("second").setAttribute("aria-label","Previous take");
@@ -1203,6 +1211,7 @@ function render(){
    packPicker.draw(pad,$("viewInfo"));
  }
  modulePanel?.picker(Boolean(packPicker?.active()));
+ modulePanel?.gridFx?.(view==="FX");
  modulePanel?.recording(padArmed||bassArmed);
  if(modulePanel){
    let target=null;
@@ -1637,7 +1646,7 @@ if(cardMode){
    }});
  window.addEventListener("keydown",e=>{if(e.key==="Escape"&&packPicker.active())packPicker.close();});
 }
-$("panelSave").onclick=()=>save();
+$("panelSave").onclick=e=>{if(shiftHeld()||e.shiftKey){msg("Setup is not implemented in the simulator.");return;}save();};
 $("projects").onclick=e=>{
  if(cardMode&&(buddyPlayRack||e.shiftKey||shiftHeld())){cancelAll();cuePads?.cancel();packPicker.open(e.shiftKey||shiftHeld()?"packs":"projects");}
  else if(cardMode)$("load").click();else $("load").focus();
@@ -1671,7 +1680,8 @@ if(sections){
  });
 }else $("patternsKey").onclick=tapPatterns;
 bindHeldButton($("sampleKey"),{
- press(){
+ press(event){
+   if(shiftHeld()||event.shiftKey){msg("Sample Mode is not implemented in the simulator.");return;}
    if(packPicker?.active())packPicker.close();
    cancelStepModifiers();closeMixer();leaveRhythmEffectView();
    if(buddyPlayRack){sampleHeld=true;selectKeyboardEngine(keyboardEngine());return;}
@@ -1679,7 +1689,7 @@ bindHeldButton($("sampleKey"),{
  },
  release(){sampleHeld=false;}
 });
-$("velocityKey").onclick=()=>{cancelStepModifiers();closeMixer();leaveRhythmEffectView();openPage("step");$("velocity").focus();};
+$("velocityKey").onclick=e=>{if(shiftHeld()||e.shiftKey){msg("Fixed Velocity is not implemented in the simulator.");return;}cancelStepModifiers();closeMixer();leaveRhythmEffectView();openPage("step");$("velocity").focus();};
 function openGridFX(){cancelStepModifiers();closeMixer();if(view==="TrackFX")leaveRhythmEffectView();cancelAll();view="FX";render();}
 function openFocusedEffects(fromFm1=false){
  const engine=keyboardEngine();
@@ -1725,7 +1735,7 @@ const cancelMixer=bindHeldButton($("mixerKey"),{
  press(e){mixerUsesShift=shiftHeld()||e.shiftKey;if(mixerUsesShift)openGridFX();},
  release(cancelled){if(!cancelled&&!mixerUsesShift)openMixer();}
 });
-const cancelNote=bindHeldButton($("seqView"),{press:openSequencer});
+const cancelNote=bindHeldButton($("seqView"),{press(e){if(shiftHeld()||e.shiftKey){msg("Expand is not implemented in the simulator.");return;}openSequencer();}});
 const cancelFX=bindHeldButton($("fxView"),{press:openTrackFX});
 const clearKey=$("clearKey");
 function paintClear(){
@@ -1733,7 +1743,7 @@ function paintClear(){
  clearShortcut.setAttribute("aria-pressed",clearNext);
 }
 const cancelClear=bindHeldButton(clearKey,{
- press(event){if(inPadMotion()&&buddyShortcuts()){editSelectedPoint(false);return;}if(view==="Steps"&&!mixer.open&&!shiftHeld()&&!event.shiftKey){
+ press(event){if(inPadMotion()&&buddyShortcuts()){editSelectedPoint(false);return;}if(shiftHeld()||event.shiftKey){msg("Click is not implemented in the simulator.");return;}if(view==="Steps"&&!mixer.open){
    cancelDuplicateState();clearHeld=true;paintClear();
  }},
  release(){clearHeld=false;paintClear();}
@@ -1754,6 +1764,7 @@ const cancelDuplicate=bindHeldButton(duplicateKey,{
    if(view!=="Steps"||mixer.open||cardBusy)return;
    cancelClearState();duplicateArmed=false;
    duplicateHeld=true;duplicateBlocked=shiftHeld()||event.shiftKey;
+   if(duplicateBlocked)msg("Mutate is not implemented in the simulator.");
    discardDuplicateSource();paintDuplicate();
  },
  release(){duplicateHeld=false;duplicateBlocked=false;discardDuplicateSource();paintDuplicate();}
@@ -2330,7 +2341,7 @@ setupHardwareMidi({
 if(cardMode && query.get("module")==="buddy-grid"){
  let lowerOctave=0, moduleSlot=0;
   modulePanel=nativeGrid({pack:packName,project:songName,openPacks:kind=>packPicker.open(kind),
-   openEffects:shiftKey=>openTrackFX({shiftKey}),openTrackTwoPicker,closeTrackTwoPicker,resetTrackTwo:()=>{releaseTrackTwoSession();render();},
+   openEffects:shiftKey=>openTrackFX({shiftKey}),openGridFx:openGridFX,notify:msg,openTrackTwoPicker,closeTrackTwoPicker,resetTrackTwo:()=>{releaseTrackTwoSession();render();},
    toggleBassRecord:()=>{if(bassFocused())toggleRecord();},
    applyStart(slot,delta){
      if(slot===9)updateScan(scan+delta);
@@ -2347,6 +2358,8 @@ if(cardMode && query.get("module")==="buddy-grid"){
          if(control===103 && value===0 && editPage==="padRoll")openPage("step");
        }
        if(status===0xaf && control===109 && value===1 && (padSelected()||bassFocused()))toggleRecord();
+       if(status===0xaf && control===95 && value===1)openMixer();
+       if(status===0xaf && control===92 && value>=1)openPage("arp");
        if(status===0xaf && control===119 && value>=1 && value<=15){
          if(value<=8)selectTrack(value-1);
          const slot=value<=8?0:value-8;
