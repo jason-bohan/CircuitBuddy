@@ -124,7 +124,7 @@ export function drawDisplay(svg,state,menu){
   }
   if(state.page==="arp"){
     const mode=Math.max(0,arpModes.indexOf(state.arpName));
-    rect(0,0,240,22,0,"none",band);label(8,15,"FM-1 · LOCAL ARP",12,accent);
+    rect(0,0,240,22,0,"none",band);label(8,15,state.panelHeading??"FM-1 · LOCAL ARP",12,accent);
     label(8,49,"Arpeggiator",24);
     rect(8,58,224,98,5,"#314652","#101c25");
     label(17,76,"ORDER PREVIEW",11,dim);

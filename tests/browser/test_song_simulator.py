@@ -100,6 +100,148 @@ class SongCardTest(unittest.TestCase):
                     server.shutdown()
                     thread.join()
 
+    @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"),
+                         "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
+    def test_buddy_grid_mixer_note_targets_bass_and_k1_changes_arp(self):
+        from playwright.sync_api import expect, sync_playwright
+        from native_grid import IMAGE_SHA256
+
+        song = sim.new_backbeat()
+        with tempfile.TemporaryDirectory() as card, sync_playwright() as pw:
+            folder = Path(card, "00_Buddy", "Buddy Backbeat")
+            sim.project_store.save(folder, song, sim.IDENTITY)
+            with sim.server_for(card, 0, native_grid=True) as server:
+                thread = threading.Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    with pw.chromium.launch(executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None) as browser:
+                        page = browser.new_page(has_touch=True, viewport={"width": 1440, "height": 1150})
+                        page.add_init_script("""(() => {
+                          const Original = window.AudioWorkletNode;
+                          window.AudioWorkletNode = class extends Original {
+                            constructor(context, name, options) {
+                              super(context, name, options);
+                              if (name !== "fm1-bass") return;
+                              const tap = context.createAnalyser();
+                              tap.fftSize = 4096;
+                              this.connect(tap);
+                              const pcm = new Float32Array(tap.fftSize);
+                              window.bassSpectrum = () => {
+                                tap.getFloatTimeDomainData(pcm);
+                                const score = hz => {
+                                  let re = 0, im = 0;
+                                  const step = 2 * Math.PI * hz / context.sampleRate;
+                                  for (let i = 0; i < pcm.length; i++) {
+                                    const value = pcm[i] * (.5 - .5 * Math.cos(2 * Math.PI * i / pcm.length));
+                                    re += value * Math.cos(step * i);
+                                    im += value * Math.sin(step * i);
+                                  }
+                                  return Math.hypot(re, im) / pcm.length;
+                                };
+                                return [score(261.626), score(329.628)];
+                              };
+                            }
+                          };
+                        })();""")
+                        page.goto(f"http://127.0.0.1:{server.server_port}/")
+                        native = page.locator("#nativeGrid")
+                        fm = page.frame_locator("#fm")
+                        lcd = fm.get_by_role("img", name="FM-1 instrument display")
+                        expect(native).to_have_attribute("data-image", IMAGE_SHA256)
+                        sample = native.get_by_role("button", name="Sample Sample Mode")
+                        two = native.get_by_role("button", name="Number 2", exact=True)
+                        mixer = native.get_by_role("button", name=re.compile(r"^Mixer\b"))
+                        note = native.get_by_role("button", name=re.compile(r"^Note\b"))
+                        cdp = page.context.new_cdp_session(page)
+
+                        def note_request(request):
+                            if request.method != "POST" or "/api/simulator/native-grid?" not in request.url:
+                                return False
+                            d = request.post_data_json
+                            return (d.get("kind"), d.get("group"), d.get("index"), d.get("value")) == (
+                                "panel", 2, 9, 1)
+
+                        def chord(expected=0x015caf):
+                            mixer.scroll_into_view_if_needed()
+                            def point(locator, ident):
+                                box = locator.bounding_box()
+                                return dict(x=box["x"]+box["width"]/2, y=box["y"]+box["height"]/2, id=ident)
+                            mp, np = point(mixer, 1), point(note, 2)
+                            with page.expect_response(lambda response: note_request(response.request)) as response:
+                                cdp.send("Input.dispatchTouchEvent", dict(type="touchStart", touchPoints=[mp]))
+                                cdp.send("Input.dispatchTouchEvent", dict(type="touchStart", touchPoints=[mp, np]))
+                            self.assertEqual(response.value.status, 200, response.value.text())
+                            self.assertEqual(response.value.json()["midi"].count(expected), 1)
+                            cdp.send("Input.dispatchTouchEvent", dict(type="touchEnd", touchPoints=[mp]))
+                            cdp.send("Input.dispatchTouchEvent", dict(type="touchEnd", touchPoints=[]))
+                            page.wait_for_timeout(250)  # let both real release responses and the LCD settle
+                            expect(page.get_by_role("dialog", name="Buddy Mixer")).not_to_be_visible()
+
+                        sample.click()
+                        two.click()
+                        expect(native.locator("output").last).to_contain_text("Slot 2 · WTS")
+                        chord()
+                        expect(page.locator("#arpPage")).not_to_have_attribute("aria-pressed", "true")
+
+                        sample.click()
+                        two.click(delay=800)
+                        expect(page.locator("#menuTitle")).to_contain_text("Pick engine")
+                        page.locator("#menuRows").get_by_role("button", name=re.compile(r"^Bass ")).click()
+                        page.locator("#menuRows").get_by_role("button", name="Apply", exact=True).click()
+                        expect(page.locator("#menuTitle")).to_have_text("Track 2 · Bass")
+                        native.get_by_role("button", name="Play", exact=True).click()
+                        expect(native).to_have_attribute("data-running", "true")
+                        chord()
+                        expect(lcd).to_contain_text("BASS · TRACK 2")
+                        mode = page.locator("#arpMode")
+                        expect(mode).to_have_value("0")  # opening never enables the arp
+                        fm.locator('[aria-label="K1 Mode"]').press("ArrowUp")
+                        expect(mode).to_have_value("1")
+                        fm.locator('[aria-label="Menu selection"]').press("ArrowDown")
+                        expect(mode).to_have_value("2")
+                        fm.locator('[aria-label="K1 Mode"]').press("ArrowDown")
+                        expect(mode).to_have_value("1")
+                        page.wait_for_function("typeof window.bassSpectrum === 'function'")
+                        fm.locator('[aria-label="K1 Mode"]').focus()
+                        page.keyboard.down("a")
+                        page.keyboard.down("d")
+                        try:
+                            heard = set()
+                            for _ in range(40):
+                                c, e = page.evaluate("window.bassSpectrum()")
+                                if c > .008 and c > 2*e:
+                                    heard.add("C4")
+                                if e > .008 and e > 2*c:
+                                    heard.add("E4")
+                                if len(heard) == 2:
+                                    break
+                                page.wait_for_timeout(25)
+                            self.assertEqual(heard, {"C4", "E4"})
+                        finally:
+                            page.keyboard.up("d")
+                            page.keyboard.up("a")
+
+                        # Negative control: the real guest accepts the chord, but
+                        # the reply is labeled for a previously focused slot.
+                        page.locator("#engines").click()
+                        def wrong_slot(route):
+                            if not note_request(route.request):
+                                route.continue_()
+                                return
+                            response = route.fetch()
+                            state = response.json()
+                            self.assertIn(0x015caf, state["midi"])
+                            state["midi"] = [0x025caf if m == 0x015caf else m for m in state["midi"]]
+                            route.fulfill(response=response, json=state)
+                        page.route("**/api/simulator/native-grid?*", wrong_slot)
+                        chord(expected=0x025caf)
+                        expect(page.locator("#arpPage")).not_to_have_attribute("aria-pressed", "true")
+                        expect(native).to_have_attribute("data-running", "true")
+                        self.assertEqual(sim.project_store.load(folder, sim.IDENTITY)[0], song)
+                finally:
+                    server.shutdown()
+                    thread.join()
+
     def test_interrupted_replacement_preserves_the_whole_previous_pass(self):
         original = backbeat()
         edit = copy.deepcopy(original)

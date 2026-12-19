@@ -64,8 +64,10 @@ function finishBass(){
  bassArmed=false;dirty();
 }
 function releaseTrackTwoSession(){
+ const wasBass=bassFocused();
  trackTwoFocus=false;stagedEngine=bassLoad=restoringBass=null;
  finishBass();liveBass.clear();releaseBassKeys();stopBassSequenced();bassAudio?.dispose();bassAudio=null;
+ if(wasBass)syncArpMode();
 }
 // Opening a card can precede the first audio gesture. Prepare its voice on focus or key-down.
 function restoredBassVoice(){
@@ -842,7 +844,7 @@ async function applyTrackTwo(){
    finishBass();stopBassSequenced();restoringBass=null;releaseBassKeys();bassAudio?.dispose();bassAudio=null;
  }
  releaseChord();panelArp.clear();pendingNotes.clear();
- trackTwoEngine=wanted;
+ trackTwoEngine=wanted;syncArpMode();
  modulePanel?.setTrackTwoEngine?.(trackTwoEngine);
  trackTwoAssigned=true;dirty();
  closeTrackTwoPicker();
@@ -964,7 +966,7 @@ function showMenu(){
    return;
   }
    const track=selectedTrack();
-   $("menuTitle").textContent=editPage==="arp"?"FM-1 · Local Arpeggiator":(editPage==="envelope"?"Envelope":"Track FX")+" · "+names[tracks[track].sound];
+   $("menuTitle").textContent=editPage==="arp"?(bassFocused()?"Track 2 · Bass ARP":"FM-1 · Local Arpeggiator"):(editPage==="envelope"?"Envelope":"Track FX")+" · "+names[tracks[track].sound];
    $("menuDetail").textContent=editPage==="arp"?"Hold FM-1 keys or a chord (1/16 fixed, 72% gate). Uses the pattern tempo; does not rewrite steps. Hosted Rhythm ARP options (Random, lengths) are unavailable on local FM-1.":"These controls affect only track "+(track+1)+".";
    $("menuRows").replaceChildren();displayedMenu="";
    $("chorusControls").hidden=$("scanControl").hidden=true;
@@ -1047,7 +1049,8 @@ function sendState(force=false){
   const screenKey=padView?sKey+"/pad/"+program.id+"/"+padFocus+"/"+padView.patch+"/"+padView.notes+"/"+padView.rr+"/"+(editingPad?[region.index,region.midi,region.locked,region.loop,region.loopStart,region.loopEnd,!!region.peaks,region.playback?.startedAt,region.playback?.rate]:padView.step)+"/"+padView.status+(padView.motion?JSON.stringify(padView.motion):""):
     ringsVisible?sKey+"/rings/"+ringsVersion+"/"+ringsCursor:rollVisible?sKey+"/roll/"+rollRenderId+"/"+organCursor:sKey;
   let panelHeading;
-  if(trackTwoFocus && keyboardEngine()==="WTS"){
+  if(editPage==="arp" && bassFocused())panelHeading="BASS · TRACK 2";
+  else if(trackTwoFocus && keyboardEngine()==="WTS"){
     if(editPage==="inserts")panelHeading="WTS · TRACK 2";
     if(editPage==="engines")panelHeading="ENGINE · TRACK 2";
   }else if(buddyPlayRack && keySound.value==="drums"){
@@ -2172,9 +2175,15 @@ window.addEventListener("message",async e=>{
    }else if(["delta","engineTurn","presetTurn"].includes(m.type))return;
  }
  if(bassFocused()){
+   if(editPage==="arp"&&Number.isSafeInteger(m.d)&&
+      (m.type==="menuTurn"||m.type==="delta"&&m.field==="velocity")){
+     setArp(arpMode+m.d);return;
+   }
    if(m.type==="delta"&&Number.isSafeInteger(m.d)){
-     if(m.field==="velocity")setBassCutoff(clamp(bassCutoff+m.d,0,127));
-     else if(m.field==="repeats")setBassResonance(clamp(bassResonance+m.d,0,127));
+     if(editPage!=="arp"){
+       if(m.field==="velocity")setBassCutoff(clamp(bassCutoff+m.d,0,127));
+       else if(m.field==="repeats")setBassResonance(clamp(bassResonance+m.d,0,127));
+     }
      return;
    }
    if(m.type==="button"&&["ARP","ENV","LFO","EDIT","HOME","SEL","REC"].includes(m.b)){
@@ -2359,16 +2368,23 @@ if(cardMode && query.get("module")==="buddy-grid"){
        }
        if(status===0xaf && control===109 && value===1 && (padSelected()||bassFocused()))toggleRecord();
        if(status===0xaf && control===95 && value===1)openMixer();
-       if(status===0xaf && control===92 && value>=1)openPage("arp");
+       if(status===0xaf && control===92){
+         // The guest labels the chord with its zero-based engine slot.
+         // Do not open a global ARP for another lane or an old focus reply.
+         if(value===moduleSlot && bassFocused())openPage("arp");
+         continue;
+       }
        if(status===0xaf && control===119 && value>=1 && value<=15){
          if(value<=8)selectTrack(value-1);
          const slot=value<=8?0:value-8;
+         const wasBass=bassFocused();
          if(trackTwoFocus&&slot!==1){finishBass();liveBass.clear();releaseBassKeys();closeTrackTwoPicker();}
          trackTwoFocus=slot===1;
          if(bassFocused()&&!bassAudio&&!restoringBass)restoredBassVoice().catch(error=>{if(bassFocused())msg(error.message);});
          moduleSlot=slot;
          const name=rehearsalSlots[slot];
          if(name&&!(slot===1&&editPage==="trackTwoPicker"))selectKeyboardEngine(name);
+         if(wasBass!==bassFocused())syncArpMode();
          label="Slot "+(slot+1)+" · "+(name==="Buddy Play"?program.name:name==="Drums"?"Drum Kit":slot===1?trackTwoEngine:name??"Empty");
        }
        if(status===0xa5 && control===127 && (value===63||value===65))
