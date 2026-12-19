@@ -2,7 +2,7 @@
 
 Baseline: `6c975eb`. This covers the eight track encoders in Buddy Grid for a **synth assigned to slot 4**, not the stock Rhythm UI, master controls, or every engine. Panel names come from [Novation's sample-track guide](https://userguides.novationmusic.com/hc/en-gb/articles/25494393500562-Using-Circuit-Rhythm-sample-tracks).
 
-I ran the checked-in `02cbgrid.mod` in the [native Thumb test harness](../tests/test_rhythm_grid_native.py), turned each encoder by +4 in Sample, then in Note with no pad held and with one pad held. I traced the resulting messages into [the bridge](../web/engine-slots.js). No physical knobs, hardware audio, or card writes were tested.
+I ran the checked-in `02cbgrid.mod` in the [native Thumb test harness](../tests/rhythm/test_rhythm_grid_native.py), turned each encoder by +4 in Sample, then in Note with no pad held and with one pad held. I traced the resulting messages into [the bridge](../web/engine-slots.js). No physical knobs, hardware audio, or card writes were tested.
 
 | Rhythm encoder | Sample or Note, no pad held | Note, one synth pad held |
 | --- | --- | --- |
@@ -21,7 +21,7 @@ The bridge's existing Organ test covers the relative Rotor change; the native te
 
 ## First fix, now shipped and tested
 
-The bridge now does this; [`tests/wts-start.mjs`](../tests/wts-start.mjs) checks the WTS Scan side and that held-hit Scan and Organ Rotor are untouched.
+The bridge now does this; [`tests/engines/wts-start.mjs`](../tests/engines/wts-start.mjs) checks the WTS Scan side and that held-hit Scan and Organ Rotor are untouched.
 
 1. Select assigned WTS in Sample with no pad held. Start +4 should change that slot's Scan by +4, clamp at the ends, and update the FM-1 from the same value. Another slot must stay unchanged.
 2. Repeat in Note. Without a held pad, edit the base value. With a held pad, preserve the existing hit gesture and do not change base Scan; the existing FM-1 K2 per-hit Scan path must still work.

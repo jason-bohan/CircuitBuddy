@@ -56,7 +56,7 @@ archive check or enabling a picker row alone does not route audio.
 - Verify on the owner bench once the simulator and matched builds pass.
 
 The focused legacy regression is
-[tests/track-two-legacy.mjs](../tests/track-two-legacy.mjs).
-The existing [archive replay](../tests/wts-archive.mjs) exercises old WTS
+[tests/engines/track-two-legacy.mjs](../tests/engines/track-two-legacy.mjs).
+The existing [archive replay](../tests/engines/wts-archive.mjs) exercises old WTS
 phrases with a chord, a tie and automation after save/reconnect. This
 document and regression do not enable the new route.

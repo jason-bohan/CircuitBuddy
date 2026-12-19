@@ -1,7 +1,7 @@
 """Check the second screen end to end without an iPhone.
 
 1. A scenario writes the exact SysEx stream the FM-1 would send (docs/SECOND_SCREEN.md).
-2. The real decoder (ios/CircuitBuddyDisplay/LogicalState.c, via tests/logical_state_dump.c)
+2. The real decoder (ios/CircuitBuddyDisplay/LogicalState.c, via tests/firmware/logical_state_dump.c)
    turns it into state.
 3. The views are drawn from that decoded state alone.
 
@@ -93,7 +93,7 @@ SCENARIOS = {"sample-editor": sample_editor_stream, "phrase": phrase_stream, "so
 # ---------------------------------------------------------------- the phone side: decode with the real C
 
 def decoder():
-    src = ["ios/CircuitBuddyDisplay/LogicalState.c", "tests/logical_state_dump.c"]
+    src = ["ios/CircuitBuddyDisplay/LogicalState.c", "tests/firmware/logical_state_dump.c"]
     if shutil.which("cc"):
         exe = ROOT / "build/logical_state_dump"
         exe.parent.mkdir(exist_ok=True)

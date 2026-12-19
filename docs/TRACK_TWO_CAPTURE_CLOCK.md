@@ -1,6 +1,6 @@
 # Track 2 Bass: establishing the recording clock
 
-The [offline rehearsal](../tests/track-two-capture-clock.mjs) sends the real
+The [offline rehearsal](../tests/engines/track-two-capture-clock.mjs) sends the real
 bridge capture route a fake FM-1's tagged key edges and matching Finish count.
 The v1 edge order and count can be exact without telling us where a note was
 played against the Rhythm clock. Its time is when the browser handled the

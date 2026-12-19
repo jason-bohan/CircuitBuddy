@@ -35,9 +35,9 @@ The page shows the chord's name (for example "C Maj7"), the chord on a two-octav
 
 ## Tests
 
-- `tests/chord_test.c` (C, run with sanitizers): chord shapes and voicings, octave folding, held chords keeping their voices, two chords without clipping, release to silence, strum timing.
-- `tests/test_chord_engine.py` (native simulator): reached from the engine picker; K1, K2 and SEL; the second knob page (Strum, Tone) and its SysEx 95 reports; four voices; the four chord tones present in the audio (Hann-windowed DFT); a bridge-assigned slot playing through its channel and reporting its patch.
-- `tests/chord-engine.mjs` (bridge): patch validation, assignment, patch both ways, routing, recall, archive validation.
+- `tests/firmware/chord_test.c` (C, run with sanitizers): chord shapes and voicings, octave folding, held chords keeping their voices, two chords without clipping, release to silence, strum timing.
+- `tests/firmware/test_chord_engine.py` (native simulator): reached from the engine picker; K1, K2 and SEL; the second knob page (Strum, Tone) and its SysEx 95 reports; four voices; the four chord tones present in the audio (Hann-windowed DFT); a bridge-assigned slot playing through its channel and reporting its patch.
+- `tests/engines/chord-engine.mjs` (bridge): patch validation, assignment, patch both ways, routing, recall, archive validation.
 
 All run from `python tools/check_all.py`.
 

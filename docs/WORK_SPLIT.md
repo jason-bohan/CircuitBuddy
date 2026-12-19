@@ -117,7 +117,7 @@ Each step must keep the native and bridge tests green and is checked on the benc
 
 Claude Code, 15 December 2026. This section measures the FM-1 render with every engine that can sound at once, and the Rhythm kit mixer with eight long tails. It sets a budget and caps what exceeds it. The FM-1 measurement on the device is the owner's bench check below.
 
-**How it was measured.** [`tests/audio_budget.c`](../tests/audio_budget.c) is compiled with the host simulator's own command line (`-O2 -ffp-contract=off`, the device's float model). It includes `plat_host.c`, so it runs the real `app_render` and the real panels. The block size and rate come from the firmware: `APP_BLOCK` = 256 frames at 44.1 kHz, so the render has 5.805 ms, which is **22,676 ns a frame**. Each scenario holds its notes for 400 blocks and then releases them, with 60 more blocks timed for the tails. Every block is timed. The scenario runs 7 times. For each block position the fastest of the 7 runs is kept, which removes the host's own interrupts. The table shows the mean and the **worst block**. The bench also reads the host's clock with a chain of dependent multiplies, so the same run gives cycles a frame. [`tests/test_audio_budget.py`](../tests/test_audio_budget.py) builds it, prints the table and runs the checks.
+**How it was measured.** [`tests/firmware/audio_budget.c`](../tests/firmware/audio_budget.c) is compiled with the host simulator's own command line (`-O2 -ffp-contract=off`, the device's float model). It includes `plat_host.c`, so it runs the real `app_render` and the real panels. The block size and rate come from the firmware: `APP_BLOCK` = 256 frames at 44.1 kHz, so the render has 5.805 ms, which is **22,676 ns a frame**. Each scenario holds its notes for 400 blocks and then releases them, with 60 more blocks timed for the tails. Every block is timed. The scenario runs 7 times. For each block position the fastest of the 7 runs is kept, which removes the host's own interrupts. The table shows the mean and the **worst block**. The bench also reads the host's clock with a chain of dependent multiplies, so the same run gives cycles a frame. [`tests/firmware/test_audio_budget.py`](../tests/firmware/test_audio_budget.py) builds it, prints the table and runs the checks.
 
 The scenario patches are each engine's costliest settings:
 - **WTS:** chorus on.
@@ -185,7 +185,7 @@ The test proves the cap on the host:
 - No stolen voice is stolen again.
 - A one-voice steal, measured against the same scene with no steal, has a largest frame-to-frame step of **0.0018** of full scale. Cutting the same voice gives **0.044**, a 24 times larger step.
 
-**Rhythm kit mixer.** [`tests/kit_budget.c`](../tests/kit_budget.c) runs `rhythm-companion/drum-engine.c` in the Arrhythmia engine's 32-frame blocks at 48 kHz, which allows 20,833 ns a frame. The kit has 16 sounds, with tails up to 2.4 s.
+**Rhythm kit mixer.** [`tests/firmware/kit_budget.c`](../tests/firmware/kit_budget.c) runs `rhythm-companion/drum-engine.c` in the Arrhythmia engine's 32-frame blocks at 48 kHz, which allows 20,833 ns a frame. The kit has 16 sounds, with tails up to 2.4 s.
 
 | Kit scenario | Voices | Mean ns/frame | Worst ns/frame | Host % of block |
 | --- | ---: | ---: | ---: | ---: |

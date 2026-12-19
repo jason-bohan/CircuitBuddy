@@ -147,7 +147,7 @@ stage those inputs. If the test says **skipped**, those inputs or the
 compiled CircuitBuddy host are missing for that run.
 
 Select **Live Emulators**, then **Reset** and step through the first three
-entries. The checked-in [live regression](../tests/test_rehearsal_live_emulators.py)
+entries. The checked-in [live regression](../tests/bench/test_rehearsal_live_emulators.py)
 expects a genuine guest build 7474 identity reply and a genuine file-session
 refusal at the first project read. On commit `a8a8942`, the dashboard
 reproduced **Rhythm refused SD read** at step three. Check the two directions

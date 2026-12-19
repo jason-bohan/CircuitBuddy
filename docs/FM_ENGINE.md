@@ -10,7 +10,7 @@ Both captured from the native simulator (`firmware/build/host/circuitbuddy_host`
 
 ## Where it sits in the engine list
 
-FM is engine type 6. On the panel, HOME → SEL opens the local engine list as WTS, Sampler, Resample, Bass, Chord, Organ, FM: FM is its last row, directly after Organ, six `SELECT` steps from the top — the distance `tests/test_fm_engine.py` turns to reach it. In a rack slot FM's kind is 6, the sixth row of the rack list (between Chord and Organ); the bridge assigns tracks 3–8 to it, patch down on SysEx 92 and a knob or patch change up on 84.
+FM is engine type 6. On the panel, HOME → SEL opens the local engine list as WTS, Sampler, Resample, Bass, Chord, Organ, FM: FM is its last row, directly after Organ, six `SELECT` steps from the top — the distance `tests/firmware/test_fm_engine.py` turns to reach it. In a rack slot FM's kind is 6, the sixth row of the rack list (between Chord and Organ); the bridge assigns tracks 3–8 to it, patch down on SysEx 92 and a knob or patch change up on 84.
 
 ## Controls
 
@@ -49,13 +49,13 @@ What the voice deliberately does not have yet: a separate carrier envelope, oper
 | --- | --- |
 | `firmware/fm.h` | `struct fm_patch {ratio, depth, feedback, decay}`, `fm_lane[FM_SLOTS]` (slots 0–5 = tracks 3–8, slot 6 = the standalone engine), `fm_slot`, `fm_note()`, `fm_release()`, `fm_block()`, `fm_sample()`, the ratio table `fm_ratio[] / fm_ratio_name[]` and the envelope mapping `fm_decay_tau()` that both the audio and the panel use. |
 | `firmware/fm-panel.h` | `panel_fm()`, the 240 × 240 page. |
-| `tests/fm_test.c` | Standalone test; see below. |
+| `tests/firmware/fm_test.c` | Standalone test; see below. |
 | `docs/FM_ENGINE.md` | This page. |
 
 ## Test
 
 ```
-cc -std=c11 -Wall -Wextra -Werror -lm tests/fm_test.c -o /tmp/cb_fm && /tmp/cb_fm
+cc -std=c11 -Wall -Wextra -Werror -lm tests/firmware/fm_test.c -o /tmp/cb_fm && /tmp/cb_fm
 ```
 
 The test stubs the three things the firmware normally supplies — `cb_inc[75]`, `fm_exp2f()` and `fm_sin_turns()` — so it builds without the SDK, and it includes no `<math.h>`: the device links no libm, so the test carries the double-precision sine and 2^x it needs as a reference, after checking both against known values. (`-lm` is then harmless either side of the file name.) It asserts:
@@ -153,7 +153,7 @@ Engine type 6, alongside Chord's type 5. The files below are the ones the Chord 
 - `web/engine-slots.js`, `firmware/phone-display.h`'s ENGINE message and the iOS engine names need type 6 = **"FM"**, with the four patch bytes in the same order as the SysEx.
 - `tools/project_store.py`: if the eight engine slots record a patch, FM's four fields go in the same place Chord's do.
 - `tools/check_all.py`: a line beside the waveform test —
-  `cc_test "C FM engine" sh -c 'cc -std=c11 -Wall -Wextra -Werror -lm tests/fm_test.c -o /tmp/cb_fm && /tmp/cb_fm'`.
+  `cc_test "C FM engine" sh -c 'cc -std=c11 -Wall -Wextra -Werror -lm tests/firmware/fm_test.c -o /tmp/cb_fm && /tmp/cb_fm'`.
 
 ## Bench · owner
 

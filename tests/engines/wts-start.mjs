@@ -1,0 +1,36 @@
+import assert from "node:assert/strict";
+import {engineSlots} from "../../web/engine-slots.js";
+const sent=[],drafts=new Map();
+const options={fm:{send:m=>sent.push(m)},kit:{binding:()=>({pack:6,project:5})},report:()=>{},
+ storage:{getItem:k=>drafts.get(k),setItem:(k,v)=>drafts.set(k,v)}};
+const h=[240,125,67,66];
+let rack=engineSlots(options);
+rack.project();
+const select=(slot,type)=>{rack.receiveCR([175,119,slot+8]);rack.receiveFM([...h,66,slot,type,247]);};
+const start=n=>rack.receiveCR([175,111,64+n]);
+const scan=(slot=3)=>rack.snapshot()[slot].patch[0];
+select(2,2);select(3,2);
+start(4);assert.equal(scan(),36,"relative Start must reach WTS Scan");
+assert.equal(scan(2),32,"other WTS slot untouched");
+assert.deepEqual(sent.at(-1),[...h,82,3,22,36,247]);
+start(-63);assert.equal(scan(),0);
+const last=sent.length;start(-4);assert.equal(sent.length,last);
+rack.receiveCR([176,22,126]);start(4);assert.equal(scan(),127);
+rack.receiveCR([173,104,60]); // open Note
+start(-4);assert.equal(scan(),123);
+rack.receiveCR([170,60,1]);rack.receiveCR([171,60,1]);
+start(-4);assert.equal(scan(),123,"held note must not edit base Scan");
+rack.receiveFM([...h,85,3,0,60,77,247]);
+assert.equal(rack.snapshot()[3].phrase.notes[0].scan,77);
+assert.equal(scan(),123);
+rack.receiveCR([172,60,1]);start(-4);
+assert.equal(scan(),119);
+assert.equal(rack.snapshot()[3].phrase.notes[0].scan,77);
+select(4,7);start(4);assert.equal(rack.snapshot()[4].patch[1],4);
+assert.deepEqual(sent.at(-1),[...h,98,4,1,4,247]);
+assert.equal(scan(),119);
+rack.stop();rack=engineSlots(options);rack.project();
+assert.equal(scan(),119);
+assert.equal(rack.snapshot()[3].phrase.notes[0].scan,77);
+rack.stop();
+console.log("WTS Start: signed moves, both bounds, correct FM-1 target, held lock, Organ and reload");

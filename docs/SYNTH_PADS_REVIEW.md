@@ -11,7 +11,7 @@
 
 ## Bridge follow-up
 
-The later main snapshot `6a2338c` includes bridge commit `37473e8`. Replaying the identical live pad packets there produced FM-1 channel-9 note-on/off pairs for pitches **29 and 31** at the default octave. Its `tests/synth-pads.mjs` also passed (octave follow, matching note-offs, releasing on slot change, and routing an assigned drum kit). The chord and gate trace also still passed against that bridge. This was a targeted follow-up, not a full-suite result for later main.
+The later main snapshot `6a2338c` includes bridge commit `37473e8`. Replaying the identical live pad packets there produced FM-1 channel-9 note-on/off pairs for pitches **29 and 31** at the default octave. Its `tests/engines/synth-pads.mjs` also passed (octave follow, matching note-offs, releasing on slot change, and routing an assigned drum kit). The chord and gate trace also still passed against that bridge. This was a targeted follow-up, not a full-suite result for later main.
 
 The lit chord on the Rhythm proves local drawing, not readback of notes created on the FM-1. The design notes on later main document that Arrhythmia modules cannot receive MIDI; the local drawing cache is not bidirectional sync.
 

@@ -27,7 +27,7 @@ The counts are **send opportunities, not milliseconds**. Assertions check correc
 
 A pad pressed and released while the link is full is shown pressed once, then released, so a whole tap no longer disappears. A held pad stays shown as held.
 
-`tests/logical_priority.c` (run by `tests/test_display_feedback.py`) measures this with 24 packets per step. One 20-packet note fragment fits in a step; two do not. It checks the worst case over every point in each transfer. After each case, a fresh viewer gets a full snapshot with unlimited room, and the interrupted viewer must match it field for field.
+`tests/firmware/logical_priority.c` (run by `tests/firmware/test_display_feedback.py`) measures this with 24 packets per step. One 20-packet note fragment fits in a step; two do not. It checks the worst case over every point in each transfer. After each case, a fresh viewer gets a full snapshot with unlimited room, and the interrupted viewer must match it field for field.
 
 | Worst case, 24 packets per step | Before (`594aff8`) | After |
 | --- | --- | --- |
@@ -37,7 +37,7 @@ A pad pressed and released while the link is full is shown pressed once, then re
 | Pad tapped and released while the link is full | press and release lost | both shown |
 | Final state equals a full snapshot | yes | yes |
 
-The snapshot check found one decoder difference. The iPhone decoder kept the previous page's knob values after a page change, while the browser decoder cleared them. `LogicalState.c` now clears them too. The older harness, `tests/logical_pressure.c`, now gives the first notes 24 packets instead of 20, because ENGINE goes ahead of them.
+The snapshot check found one decoder difference. The iPhone decoder kept the previous page's knob values after a page change, while the browser decoder cleared them. `LogicalState.c` now clears them too. The older harness, `tests/firmware/logical_pressure.c`, now gives the first notes 24 packets instead of 20, because ENGINE goes ahead of them.
 
 These numbers are still send steps in the simulator, not phone redraw time. Real USB and Bluetooth delays are the owner bench in step 3 below.
 
@@ -45,7 +45,7 @@ These numbers are still send steps in the simulator, not phone redraw time. Real
 
 The browser second screen (`web/second-screen.js`) now paints what doesn't move into offscreen layers and copies them back: the sample waveform with its markers, the phrase roll with its keyboard and notes, the song rack, each kit pad, the WTS frame stack, the Bass filter curve, the FM operators and trace, and the Organ drawbars. Only the playhead, cursor, arp step, knob strip and Scan, Decay or Rotor readouts repaint each message. Each layer's key holds everything it reads plus the canvas size and transform. Page, track, zoom, marker, engine and resize changes therefore repaint it. Add `?timing` to the address to log receipt, decode and draw times to the console.
 
-[`tests/second-screen-redraw.mjs`](../tests/second-screen-redraw.mjs) replays every `design/second-screen/*.syx` recording through the real decoder and drawing code. Each recording gets a motion tail: playhead, pad hits, knob turns, zoom, and page, track and engine changes, plus a resize. It replays once with layers and once without. A recording canvas resolves each layer copy into the operations it holds, and all 279 frames draw identically. Canvas calls per message, before → after:
+[`tests/second_screen/second-screen-redraw.mjs`](../tests/second_screen/second-screen-redraw.mjs) replays every `design/second-screen/*.syx` recording through the real decoder and drawing code. Each recording gets a motion tail: playhead, pad hits, knob turns, zoom, and page, track and engine changes, plus a resize. It replays once with layers and once without. A recording canvas resolves each layer copy into the operations it holds, and all 279 frames draw identically. Canvas calls per message, before → after:
 
 | Message | Before | After |
 | --- | --- | --- |
@@ -75,7 +75,7 @@ Wait for the initial logical display to draw. In Live, turn Scan on the WTS page
 
 Each control retains one pending timestamp. Duplicate values and unrelated traffic preserve it. A newer value replaces it and increments `superseded`. Returning to the previously drawn value before UIKit draws produces a superseded count alone. Each callback contributes its final decoded state, so press and release within a single callback can yield no row. For split SysEx the receipt time comes from the callback that completes it. The first draw after connection or a local Song/Live switch establishes a baseline. Pixel fallback is outside this probe.
 
-Report the median and worst total for each gesture and link, and record superseded counts and missing gestures separately. The phone clock starts after the MIDI link and ends before screen presentation. Use the same-frame video in step 3 for physical control-to-visible latency. `tests/test_display_timing.py` checks timestamp selection with the real decoder and a synthetic clock. The Xcode build, Core Graphics timing and USB/Bluetooth comparisons require the Mac and phone bench.
+Report the median and worst total for each gesture and link, and record superseded counts and missing gestures separately. The phone clock starts after the MIDI link and ends before screen presentation. Use the same-frame video in step 3 for physical control-to-visible latency. `tests/store/test_display_timing.py` checks timestamp selection with the real decoder and a synthetic clock. The Xcode build, Core Graphics timing and USB/Bluetooth comparisons require the Mac and phone bench.
 
 ## Next slices
 

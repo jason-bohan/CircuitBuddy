@@ -1,0 +1,119 @@
+"""Run Start input through the real simulator endpoint and pinned Thumb module."""
+import importlib.util
+import json
+import sys
+import tempfile
+import threading
+import unittest
+from contextlib import contextmanager
+from pathlib import Path
+from urllib.error import HTTPError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+import song_simulator as sim
+from native_grid import IMAGE_SHA256
+
+
+@unittest.skipUnless(importlib.util.find_spec("unicorn"), "Install Unicorn to run the Thumb guest")
+class NativeGridMacroInput(unittest.TestCase):
+    @contextmanager
+    def panel(self):
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp, "00_Buddy", "Buddy Backbeat")
+            original = sim.new_backbeat()
+            sim.project_store.save(folder, original, sim.IDENTITY)
+
+            def card_bytes():
+                return {p.relative_to(folder): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+
+            before = card_bytes()
+            with sim.server_for(temp, 0, native_grid=True) as server:
+                thread = threading.Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    query = urlencode(dict(pack="00_Buddy", project="Buddy Backbeat"))
+                    url = f"http://127.0.0.1:{server.server_port}/api/simulator/native-grid?{query}"
+
+                    def post(command):
+                        request = Request(url, headers={"Content-Type": "application/json"},
+                                          data=json.dumps(command).encode())
+                        try:
+                            with urlopen(request, timeout=5) as result:
+                                return result.status, json.load(result)
+                        except HTTPError as error:
+                            with error:
+                                return error.code, json.load(error)
+
+                    code, state = post(dict(kind="open", revision=1))
+                    self.assertEqual(code, 200, state)
+                    self.assertEqual(state["image"], IMAGE_SHA256)
+                    token = state["session"]
+
+                    def command(**data):
+                        return post(dict(data, session=token))
+
+                    yield command
+                    self.assertEqual(command(kind="close"), (200, {"closed": True}))
+                    self.assertEqual(card_bytes(), before)
+                    saved, revision, _ = sim.project_store.load(folder, sim.IDENTITY)
+                    self.assertEqual((saved, revision), (original, 1))
+                finally:
+                    server.shutdown()
+                    thread.join()
+
+    def accepted(self, command, **data):
+        status, state = command(**data)
+        self.assertEqual(status, 200, state)
+        return state
+
+    def press(self, command, index):
+        state = self.accepted(command, kind="panel", group=2, index=index, value=1)
+        self.accepted(command, kind="panel", group=2, index=index, value=0)
+        return state
+
+    def start_delta(self, command, delta, running, page, pulse):
+        state = self.accepted(command, kind="panel", group=5, index=1, value=delta)
+        emitted = [word for word in state["midi"] if (word & 0xffff) == 0x6faf]
+        self.assertEqual(emitted, [((64 + delta) << 16) | 0x6faf])
+        self.assertEqual((state["running"], state["page"], state["pulse"]), (running, page, pulse))
+        self.assertEqual(state["revision"], 1)
+        self.assertFalse(state["exited"])
+        self.assertEqual((state["notes"], state["edits"]), ([], []))
+
+    def test_real_guest_reports_signed_start_in_confirmed_kick_and_wts(self):
+        with self.panel() as command:
+            self.press(command, 8)  # Sample, not Note/page selection.
+            for slot, notice in ((0, 0x0177af), (1, 0x0977af)):
+                with self.subTest(slot=slot):
+                    self.assertIn(notice, self.press(command, slot)["midi"])
+                    idle = self.accepted(command, kind="frame")
+                    self.assertFalse(idle["running"])
+                    for delta in (-16, -1, 1, 16):
+                        with self.subTest(delta=delta):
+                            self.start_delta(command, delta, False, idle["page"], idle["pulse"])
+
+            running = self.accepted(command, kind="start")
+            self.assertTrue(running["running"])
+            self.start_delta(command, -1, True, running["page"], running["pulse"])
+            self.assertFalse(self.accepted(command, kind="stop")["running"])
+
+    def test_only_nonzero_bounded_integer_start_is_newly_accepted(self):
+        with self.panel() as command:
+            for group, index, value in (
+                (5, 1, 0), (5, 1, -17), (5, 1, 17), (5, 1, 65535), (5, 1, 2**40),
+                (5, 1, True), (5, 1, False), (5, 1, "1"), (5, 1, 1.0), (5, 1, None),
+                (5, True, 1), (5, "1", 1), (5, 0, 1), (5, 2, -1), (5, 7, 1),
+                (True, 1, 1), (4, 1, 1), (6, 1, 1),
+                (1, 1, -1), (2, 1, -1), (2, 1, 2), (2, 10, 1),
+            ):
+                with self.subTest(group=group, index=index, value=value):
+                    code, state = command(kind="panel", group=group, index=index, value=value)
+                    self.assertEqual(code, 400, state)
+                    self.assertIn(state["error"], ("Unknown panel input", "Expected integer panel input"))
+            self.assertEqual(command(kind="panel", group=5, index=1)[0], 400)
+            self.assertEqual(command(kind="macro", group=5, index=1, value=1)[0], 400)
+            self.assertFalse(self.accepted(command, kind="panel", group=1, index=0, value=0)["running"])
+            self.press(command, 8)
+            self.assertIn(0x0177af, self.press(command, 0)["midi"])

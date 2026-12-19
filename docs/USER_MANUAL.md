@@ -476,5 +476,5 @@ With the module running, start with transport stopped and Record off. The four r
 
 
 
-The physical build is [cbuddy.mod](../rhythm-companion/cbuddy.mod). Building uses Arrhythmia SDK revision `9f4a5e2dc9cecdfb4a3be2c62d5dc48e77632d30`. Set `C_INCLUDE_PATH` to its `modules` directory and run `python /path/to/sdk/tools/build_module.py rhythm-companion/grid.c rhythm-companion/cbuddy.mod` from the CircuitBuddy repository. Run `python tests/test_rhythm_grid.py` with Unicorn installed to exercise the compiled binary. The SDK’s MIT notice accompanies the build. [Host compatibility and prerequisites](https://github.com/llcoolkm/arrhythmia#requirements)
+The physical build is [cbuddy.mod](../rhythm-companion/cbuddy.mod). Building uses Arrhythmia SDK revision `9f4a5e2dc9cecdfb4a3be2c62d5dc48e77632d30`. Set `C_INCLUDE_PATH` to its `modules` directory and run `python /path/to/sdk/tools/build_module.py rhythm-companion/grid.c rhythm-companion/cbuddy.mod` from the CircuitBuddy repository. Run `python tests/store/test_rhythm_grid.py` with Unicorn installed to exercise the compiled binary. The SDK’s MIT notice accompanies the build. [Host compatibility and prerequisites](https://github.com/llcoolkm/arrhythmia#requirements)
 

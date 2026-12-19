@@ -11,4 +11,4 @@
 
 **Physical bench.** Repeat on the linked instruments, first using the Rhythm FX button and then the FM-1 FX button. Check the track name, the knob's audible target and the continuing kick and snare. In the browser the FM-1 panel is drawn by the web app; physical LCD and audio parity need that separate check.
 
-[Player walkthrough](../../../docs/USER_MANUAL.md#switch-between-wts-and-kit-effects-in-the-browser) · [Gesture matrix and recovery](../../../docs/ONE_INSTRUMENT_CONTROL_FLOW.md#sample--wts--fx--kit-fx) · [Rehearsal test](../../../tests/test_astra_fx_flow.py)
+[Player walkthrough](../../../docs/USER_MANUAL.md#switch-between-wts-and-kit-effects-in-the-browser) · [Gesture matrix and recovery](../../../docs/ONE_INSTRUMENT_CONTROL_FLOW.md#sample--wts--fx--kit-fx) · [Rehearsal test](../../../tests/browser/test_astra_fx_flow.py)

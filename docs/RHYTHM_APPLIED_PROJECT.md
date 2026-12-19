@@ -14,7 +14,7 @@
 Run:
 
 ```sh
-node tests/rhythm-applied-project.mjs
+node tests/rhythm/rhythm-applied-project.mjs
 ```
 
 The test drives the real engine rack with Rhythm pad, Record, and clock events. It checks outgoing Organ MIDI note-on and note-off packets, 12 clocks of held-note recording, the draft key, and project projection. The applied status and write gate are supplied by the **test fixture**, not the live bridge. This measures events and recorded gates, not audio from an FM‑1, and sends no physical MIDI.

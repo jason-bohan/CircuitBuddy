@@ -1,0 +1,943 @@
+import copy
+import json
+import os
+import sys
+import tempfile
+import threading
+import unittest
+from contextlib import contextmanager
+from pathlib import Path
+from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+import song_simulator as sim
+
+
+@contextmanager
+def running(card):
+    with sim.server_for(card, 0) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}"
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def call(url, project=None):
+    body = None if project is None else json.dumps(project).encode()
+    req = Request(url + sim.API, data=body, headers={"Content-Type": "application/json"})
+    with urlopen(req, timeout=5) as response:
+        return json.load(response)
+
+
+def backbeat():
+    steps = [dict(on=False, velocity=94, repeats=1) for _ in range(512)]
+    for i in (0, 8, 10, 64+4, 64+12):
+        steps[i]["on"] = True
+    return dict(version=3, bpm=100, patternLength=16, steps=steps,
+                tracks=[dict(sound=i, color="#80d3ff", mute=False, macro=[64]*8) for i in range(8)],
+                engine="Organ", organ=dict(stops=2, speed=19), gridEffect="", scan=82,
+                master=72, filter=-7, arpMode=1, chorus=dict(on=True, mode=0, tone=90),
+                organLoop=dict(length=32, notes=[dict(step=7, pitch=p, velocity=101, gate=g)
+                                                for p, g in [(53, 4), (57, 8), (60, 11)]],
+                              rotor={"12": 119}))
+
+
+class SongCardTest(unittest.TestCase):
+    def test_interrupted_replacement_preserves_the_whole_previous_pass(self):
+        original = backbeat()
+        edit = copy.deepcopy(original)
+        edit["tracks"][0]["sound"] = 6
+        edit["steps"][6]["on"] = True
+        edit["organLoop"]["rotor"] = {"15": 28}
+        with tempfile.TemporaryDirectory() as card:
+            with running(card) as url:
+                self.assertEqual(call(url, original)["revision"], 1)
+                with patch.object(sim.project_store, "publish", side_effect=OSError("interrupted")):
+                    with self.assertRaises(HTTPError) as fail:
+                        call(url, edit)
+                    self.assertEqual(fail.exception.code, 503)
+            with running(card) as url:
+                self.assertEqual(call(url), dict(pattern=original, revision=1, recovered=False))
+                self.assertEqual(call(url, edit)["revision"], 2)
+                broken = copy.deepcopy(edit)
+                del broken["organLoop"]["notes"]
+                with self.assertRaises(HTTPError) as fail:
+                    call(url, broken)
+                self.assertEqual(fail.exception.code, 400)
+            with running(card) as url:
+                self.assertEqual(call(url), dict(pattern=edit, revision=2, recovered=False))
+
+    @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"), "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
+    def test_extended_mixer_blanks_readings_until_fresh_feed(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:
+            with pw.chromium.launch(executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None) as browser:
+                context = browser.new_context()
+                monitor, bridge = context.new_page(), context.new_page()
+                errors = []
+                monitor.on("pageerror", lambda error: errors.append(str(error)))
+                # Only the bridge's broadcast is simulated. The actual Mixer page
+                # and its transport, expiry timer and rendering all run unchanged.
+                bridge.route(url + "/bridge-fixture", lambda route: route.fulfill(
+                    content_type="text/html", body="<title>Bridge feed fixture</title>"))
+                bridge.goto(url + "/bridge-fixture")
+                bridge.evaluate("window.feed = new BroadcastChannel('circuitbuddy-mixer')")
+                monitor.goto(url + "/mixer.html")
+
+                badge = monitor.locator(".full-label")
+                slot = monitor.locator("#lanes .strip").nth(1)
+                master = monitor.locator("#master")
+                cells = master.locator(".cells")
+                sends = monitor.locator("#rhythm-sends")
+                track2 = sends.locator("tbody tr").nth(1).locator("td")
+                faders = monitor.locator("#lanes, #master").get_by_role("slider")
+                expect(badge).to_have_text("SIMULATED · NOT CONNECTED")
+                expect(faders).to_have_count(17)
+
+                slots = [dict(type=0, engine="Empty", level=None) for _ in range(8)]
+                slots[1] = dict(type=2, engine="WTS", level=73, focused=True)
+                tracks = [{"track": i, "delay": None, "reverb": None} for i in range(1, 9)]
+                tracks[1].update(delay=94, reverb=0)
+                snapshot = dict(kind="buddy-mixer", connected=True, mixerOpen=True, slots=slots,
+                                output=90, meter=[4, 6],
+                                rhythmSends=dict(source="rhythm-midi-cc", active=True, tracks=tracks))
+
+                def post(frame):
+                    bridge.evaluate("(frame) => feed.postMessage(frame)", frame)
+
+                post(snapshot)
+                expect(badge).to_have_text("LIVE · RIG SYNC")
+                expect(slot.locator(".level")).to_have_text("73%")
+                expect(master.locator(".level")).to_have_text("90%")
+                expect(cells).to_have_attribute("data-blank", "false")
+                expect(faders).to_have_count(1)
+                trim = slot.get_by_role("slider", name="WTS trim")
+                expect(trim).to_be_enabled()
+                expect(trim).to_have_value("73")
+                sends.get_by_text("Rhythm delay & reverb sends", exact=False).click()
+                expect(track2).to_have_text(["94", "0"])
+
+                def check_offline():
+                    expect(badge).to_have_text("OFFLINE · READ-ONLY")
+                    expect(monitor.locator("#mixer-status")).to_contain_text("waiting for live mixer data")
+                    expect(slot.locator(".level")).to_have_text("—")
+                    expect(master.locator(".level")).to_have_text("—")
+                    expect(cells).to_have_attribute("data-blank", "true")
+                    expect(track2).to_have_text(["—", "—"])
+                    expect(faders).to_have_count(0)
+                    expect(monitor.get_by_role("button", name="Reset demo")).not_to_be_visible()
+
+                post(dict(snapshot, connected=False))
+                check_offline()
+
+                new_slots = copy.deepcopy(slots)
+                new_slots[1]["level"] = None
+                fresh = dict(snapshot, slots=new_slots, output=None, meter=None,
+                             rhythmSends=dict(source="rhythm-midi-cc", active=False, tracks=tracks))
+                post(fresh)
+                expect(badge).to_have_text("LIVE · RIG SYNC")
+                expect(slot.locator(".level")).to_have_text("—")
+                expect(track2).to_have_text(["—", "—"])
+                expect(faders).to_have_count(0)
+                new_slots[1]["level"] = 0
+                post(dict(fresh, output=88))
+                expect(slot.locator(".level")).to_have_text("0%")
+                expect(master.locator(".level")).to_have_text("88%")
+
+                expect(faders).to_have_count(1)
+                expect(trim).to_be_enabled()
+                expect(trim).to_have_value("0")
+
+                # No explicit disconnect this time. The display must still age out
+                # the last read even though both same-origin tabs are still open.
+                check_offline()
+                self.assertFalse(bridge.is_closed())
+                self.assertEqual(errors, [])
+
+    @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"), "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
+    def test_arrhythmia_picker_loaded_pack_and_no_identity(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:
+            with pw.chromium.launch(executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None,
+                                    args=["--mute-audio"]) as browser:
+                page = browser.new_page()
+                errors = []
+                page.on("pageerror", lambda error: errors.append(str(error)))
+                group = page.get_by_role("region", name="Rhythm engine availability rehearsal")
+                menu = page.locator("#menuRows")
+                page.goto(url + "/?rhythm-engine=303&rhythm-assigned-track=4")
+                page.locator("#engines").click()
+                expect(group.get_by_text("Assigned to Buddy Track 4", exact=False)).to_be_visible()
+                expect(group.get_by_role("button", name="303", exact=False)).to_be_enabled()
+                for label in ("Formant", "Rings", "FM"):
+                    expect(group.get_by_role("button", name=label, exact=True)).to_be_disabled()
+                expect(menu.get_by_role("button", name="Organ")).to_be_enabled()
+                menu.get_by_role("button", name="Organ").click()
+                expect(menu.get_by_role("button", name="Organ")).to_have_attribute("aria-pressed", "true")
+                expect(group.get_by_text("Assigned to Buddy Track 4", exact=False)).to_be_visible()
+                group.get_by_role("button", name="303", exact=False).click()
+                expect(page.locator("#rhythmEngineAvailability")).to_be_focused()
+                expect(menu.get_by_role("button", name="Organ")).to_have_attribute("aria-pressed", "true")
+
+                page.goto(url + "/?rhythm-assigned-track=4")
+                page.locator("#engines").click()
+                expect(group.get_by_text("hasn’t been verified", exact=False)).to_be_visible()
+                expect(group.locator("button:disabled")).to_have_count(4)
+                self.assertEqual(errors, [])
+
+    @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"), "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
+    def test_hold_clear_erases_only_the_addressed_step_without_audition(self):
+        from playwright.sync_api import expect, sync_playwright
+        with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:
+            with pw.chromium.launch(channel=os.getenv("CB_BROWSER_CHANNEL") or None,
+                                    executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None,
+                                    args=["--mute-audio"]) as browser:
+                page = browser.new_page(viewport={"width": 1280, "height": 1400}, has_touch=True)
+                original = backbeat()
+                original["patternLength"] = 24
+                cells = original["steps"]
+                cells[272] = dict(on=True, velocity=55, repeats=3)
+                cells[273] = dict(on=True, velocity=81, repeats=2)
+                call(url, original)
+
+                def observe_auditions(route):
+                    response = route.fetch()
+                    route.fulfill(response=response, body=response.text() + """
+window.drumCalls = [];
+const originalDrum = AudioRig.prototype.drum;
+AudioRig.prototype.drum = function(sound, velocity, time, macros, lane) {
+  window.drumCalls.push({ lane, velocity });
+  return originalDrum.call(this, sound, velocity, time, macros, lane);
+};
+""")
+
+                page.route("**/audio.js", observe_auditions)
+                page.goto(url + "/?card=sim&pattern=buddy-backbeat")
+                expect(page.locator("#status")).to_contain_text("revision 1")
+                clear = page.locator("#clearKey")
+                self.assertTrue(clear.is_enabled(), "Clear is disabled")
+                page.locator("#bank button").nth(4).click()
+                page.get_by_role("combobox", name="Demo step page").select_option("2")
+                target, neighbor = page.locator("#grid .pad").nth(0), page.locator("#grid .pad").nth(1)
+                expect(target).to_have_attribute("aria-pressed", "true")
+                expect(neighbor).to_have_attribute("aria-pressed", "true")
+                clear.scroll_into_view_if_needed()
+                target.scroll_into_view_if_needed()
+                clear_box, target_box = clear.bounding_box(), target.bounding_box()
+                devtools = page.context.new_cdp_session(page)
+
+                def pt(box, finger):
+                    return {"x": box["x"] + box["width"]/2, "y": box["y"] + box["height"]/2, "id": finger}
+
+                one, two = pt(clear_box, 1), pt(target_box, 2)
+                devtools.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [one]})
+                expect(clear).to_have_attribute("aria-pressed", "true")
+                devtools.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [one, two]})
+                devtools.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": [two]})
+                devtools.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+                expect(clear).to_have_attribute("aria-pressed", "false")
+                expect(target).to_have_attribute("aria-pressed", "false")
+                expect(neighbor).to_have_attribute("aria-pressed", "true")
+                self.assertEqual(page.evaluate("drumCalls"), [])
+
+                devtools.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [one]})
+                expect(clear).to_have_attribute("aria-pressed", "true")
+                devtools.send("Input.dispatchTouchEvent", {"type": "touchCancel", "touchPoints": []})
+                expect(clear).to_have_attribute("aria-pressed", "false")
+
+                shortcut = page.get_by_role("button", name="Clear next step")
+                shortcut.click()
+                expect(shortcut).to_have_attribute("aria-pressed", "true")
+                page.keyboard.press("Escape")
+                expect(shortcut).to_have_attribute("aria-pressed", "false")
+                shortcut.click()
+                target.click()                 # Clearing a blank is not a toggle.
+                expect(target).to_have_attribute("aria-pressed", "false")
+                expect(shortcut).to_have_attribute("aria-pressed", "false")
+                self.assertEqual(page.evaluate("drumCalls"), [])
+
+                page.locator("#save").evaluate("(button) => button.click()")
+                expect(page.locator("#status")).to_contain_text("revision 2")
+                saved = call(url)["pattern"]
+                expected = copy.deepcopy(cells)
+                expected[272] = dict(on=False, velocity=96, repeats=1)
+                self.assertEqual(saved["steps"], expected)
+                self.assertEqual(saved["tracks"], original["tracks"])
+                self.assertEqual(saved["patternLength"], 24)
+
+                page.locator("#play").click()
+                page.wait_for_function("drumCalls.some(hit => hit.lane === 4 && hit.velocity === 81)", timeout=10000)
+                self.assertFalse(page.evaluate("drumCalls.some(hit => hit.lane === 4 && hit.velocity === 55)"))
+
+    @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"), "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
+    def test_duplicate_step_retains_source_and_copies_supported_fields(self):
+        from playwright.sync_api import expect, sync_playwright
+        with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:
+            with pw.chromium.launch(channel=os.getenv("CB_BROWSER_CHANNEL") or None,
+                                    executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None,
+                                    args=["--mute-audio"]) as browser:
+                page = browser.new_page(viewport={"width": 1280, "height": 1400}, has_touch=True)
+                original = backbeat()
+                original["patternLength"] = 24
+                source = dict(on=True, velocity=55, repeats=3)
+                original["steps"][272] = source
+                original["steps"][273] = dict(on=True, velocity=81, repeats=2)
+                call(url, original)
+
+                def observe_hits(route):
+                    response = route.fetch()
+                    route.fulfill(response=response, body=response.text() + """
+window.drumCalls = [];
+const originalDrum = AudioRig.prototype.drum;
+AudioRig.prototype.drum = function(sound, velocity, time, macros, lane) {
+  window.drumCalls.push({ lane, velocity, time });
+  return originalDrum.call(this, sound, velocity, time, macros, lane);
+};
+""")
+
+                page.route("**/audio.js", observe_hits)
+                page.goto(url + "/?card=sim&pattern=buddy-backbeat")
+                expect(page.locator("#status")).to_contain_text("revision 1")
+                duplicate = page.locator("#duplicateKey")
+                expect(duplicate).to_be_enabled()
+                page.locator("#bank button").nth(4).click()
+                paging = page.get_by_role("combobox", name="Demo step page")
+                paging.select_option("2")
+                pads = page.locator("#grid .pad")
+                duplicate.scroll_into_view_if_needed()
+                pads.nth(0).scroll_into_view_if_needed()
+                devtools = page.context.new_cdp_session(page)
+
+                def point(locator, finger):
+                    box = locator.bounding_box()
+                    return {"x": box["x"] + box["width"]/2, "y": box["y"] + box["height"]/2, "id": finger}
+
+                def touch(kind, points=()):
+                    devtools.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": list(points)})
+
+                mod = point(duplicate, 1)
+                touch("touchStart", [mod])
+                expect(duplicate).to_have_attribute("aria-pressed", "true")
+
+                def tap_pad(i):
+                    touch("touchStart", [mod, point(pads.nth(i), 2)])
+                    touch("touchEnd", [point(pads.nth(i), 2)])  # Lift the pad finger, not Duplicate.
+                    expect(duplicate).to_have_attribute("aria-pressed", "true")
+
+                tap_pad(3)  # Empty pads cannot become the source or toggle on.
+                expect(pads.nth(3)).to_have_attribute("aria-pressed", "false")
+                tap_pad(0)
+                expect(pads.nth(0)).to_have_attribute("aria-label", "Bass step 17 · Copy source")
+                tap_pad(1)  # Overwrite a hit.
+                tap_pad(8)  # Ignore a different lane.
+                tap_pad(2)  # Original source remains available.
+                expect(pads.nth(2)).to_have_attribute("aria-pressed", "true")
+                expect(pads.nth(8)).to_have_attribute("aria-pressed", "false")
+                # Lifting Duplicate before a destination must not replay its release as a toggle.
+                touch("touchStart", [mod, point(pads.nth(2), 2)])
+                touch("touchEnd", [mod])
+                expect(duplicate).to_have_attribute("aria-pressed", "false")
+                touch("touchEnd")
+                expect(pads.nth(2)).to_have_attribute("aria-pressed", "true")
+                expect(pads.nth(0)).to_have_attribute("aria-label", "Bass step 17")
+
+                touch("touchStart", [mod])
+                tap_pad(0)
+                touch("touchCancel")
+                expect(duplicate).to_have_attribute("aria-pressed", "false")
+                expect(pads.nth(0)).to_have_attribute("aria-label", "Bass step 17")
+
+                page.keyboard.down("Shift")
+                touch("touchStart", [mod])
+                page.keyboard.up("Shift")
+                tap_pad(0)
+                tap_pad(5)
+                expect(pads.nth(5)).to_have_attribute("aria-pressed", "false")
+                touch("touchEnd")
+
+                shortcut = page.get_by_role("button", name="Duplicate steps", exact=True)
+                shortcut.focus()
+                page.keyboard.press("Space")
+                expect(shortcut).to_have_attribute("aria-pressed", "true")
+                pads.nth(0).focus()
+                page.keyboard.press("Enter")
+                pads.nth(4).click()
+                expect(pads.nth(4)).to_have_attribute("aria-pressed", "true")
+                page.keyboard.press("Escape")
+                expect(shortcut).to_have_attribute("aria-pressed", "false")
+                shortcut.click()
+                pads.nth(0).click()
+                paging.select_option("1")
+                expect(shortcut).to_have_attribute("aria-pressed", "false")
+                paging.select_option("2")
+
+                shortcut.click()
+                pads.nth(0).click()
+                clear = page.get_by_role("button", name="Clear next step")
+                clear.click()
+                expect(shortcut).to_have_attribute("aria-pressed", "false")
+                pads.nth(4).click()
+                expect(clear).to_have_attribute("aria-pressed", "false")
+                expect(pads.nth(4)).to_have_attribute("aria-pressed", "false")
+                self.assertEqual(page.evaluate("drumCalls"), [])
+
+                page.locator("#save").evaluate("(button) => button.click()")
+                expect(page.locator("#status")).to_contain_text("revision 2")
+                saved = call(url)["pattern"]
+                expected = copy.deepcopy(original["steps"])
+                expected[273] = expected[274] = source
+                expected[276] = dict(on=False, velocity=96, repeats=1)
+                self.assertEqual(saved["steps"], expected)
+                self.assertEqual(saved["tracks"], original["tracks"])
+                self.assertEqual(saved["patternLength"], 24)
+
+                page.reload()
+                expect(page.locator("#status")).to_contain_text("revision 2")
+                page.locator("#play").click()
+                expect(page.locator("#play")).to_have_attribute("aria-label", "Stop")
+                page.wait_for_function("drumCalls.filter(hit => hit.lane === 4 && hit.velocity === 55).length >= 9", timeout=10000)
+                hits = page.evaluate("drumCalls.filter(hit => hit.lane === 4 && hit.velocity === 55).slice(0,9)")
+                for left, right in zip(hits, hits[1:]):
+                    self.assertAlmostEqual(right["time"] - left["time"], 0.05, places=5)
+                self.assertFalse(page.evaluate("drumCalls.some(hit => hit.lane === 4 && hit.velocity === 81)"))
+                page.locator("#bank button").nth(4).click()
+                paging.select_option("2")
+                shortcut.click()
+                pads.nth(0).click()
+                pads.nth(3).click()
+                page.keyboard.press("Escape")
+                expect(page.locator("#play")).to_have_attribute("aria-label", "Stop")
+                page.wait_for_function(
+                    """after => drumCalls.filter(hit => hit.lane === 4 && hit.velocity === 55 && hit.time > after).length >= 14""",
+                    arg=hits[-1]["time"], timeout=12000)
+                scheduled = page.evaluate(
+                    "() => drumCalls.filter(hit => hit.lane === 4 && hit.velocity === 55).map(hit => hit.time)")
+                self.assertTrue(any(abs(t - hits[0]["time"] - 4.05) < 0.00001 for t in scheduled))
+
+
+    @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"), "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
+    def test_track_fx_uses_independent_session_sends(self):
+        from playwright.sync_api import expect, sync_playwright
+        with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:
+            with pw.chromium.launch(channel=os.getenv("CB_BROWSER_CHANNEL") or None,
+                                    executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None,
+                                    args=["--mute-audio"]) as browser:
+                page = browser.new_page(viewport={"width": 1320, "height": 1000})
+                errors = []
+                page.on("pageerror", lambda error: errors.append(str(error)))
+
+                def observe_sends(route):
+                    response = route.fetch()
+                    source = response.text() + """
+window.sendEdits = [];
+const originalSends = AudioRig.prototype.setRhythmSends;
+AudioRig.prototype.setRhythmSends = function(lane, sends) {
+  window.sendEdits.push([lane, sends]);
+  return originalSends.call(this, lane, sends);
+};
+"""
+                    route.fulfill(response=response, body=source)
+                page.route("**/audio.js", observe_sends)
+                call(url, backbeat())
+                page.goto(url + "/?card=sim&pattern=buddy-backbeat")
+                expect(page.locator("#status")).to_contain_text("revision 1")
+                page.evaluate("sendEdits.length = 0")
+                fx = page.locator("#fxView")
+                self.assertTrue(fx.is_enabled(), "Rhythm FX button is disabled")
+                fx.click()
+                pads = page.get_by_role("group", name="Rhythm Track FX pads")
+                knobs = page.locator("#macros .dial:not(.global-knob) input")
+                delay = pads.get_by_role("button", name="Pad 11 · Eighth-note Delay")
+                room = pads.get_by_role("button", name="Pad 18 · Small Room Reverb")
+                expect(pads.get_by_role("button")).to_have_count(32)
+                expect(pads.get_by_role("button", name="Pad 1 · Not implemented")).to_be_disabled()
+                expect(delay).to_have_attribute("aria-pressed", "true")
+                self.assertEqual(page.evaluate("sendEdits"), [])
+                page.get_by_role("slider", name="Track 2 delay send").press("End")
+                expect(knobs.nth(2)).to_have_value("0")
+                room.click()
+                expect(delay).to_have_attribute("aria-pressed", "false")
+                expect(knobs.nth(1)).to_have_value("0")
+                page.get_by_role("slider", name="Track 4 reverb send").press("ArrowRight")
+                expect(knobs.nth(3)).to_have_value("1")
+                delay.click()
+                expect(knobs.nth(1)).to_have_value("127")
+                self.assertEqual(page.evaluate("sendEdits"), [[1, {"delay": 127}], [3, {"reverb": 1}]])
+
+                fx.press("Shift+Enter")
+                expect(page.locator("#status")).to_contain_text("Side Chain is not implemented")
+                expect(pads).to_be_visible()
+                page.locator("#mixerKey").press("Shift+Enter")
+                expect(pads).to_be_hidden()
+                expect(page.get_by_role("group", name="Grid FX demo performance pads")).to_be_visible()
+                fx.click()
+                expect(delay).to_have_attribute("aria-pressed", "true")
+                expect(knobs.nth(1)).to_have_value("127")
+                self.assertEqual(call(url)["pattern"], backbeat())
+                page.locator("#save").evaluate("(button) => button.click()")
+                expect(page.locator("#status")).to_contain_text("revision 2")
+                saved = call(url)["pattern"]
+                self.assertEqual(saved["tracks"], backbeat()["tracks"])
+                self.assertEqual(saved["steps"], backbeat()["steps"])
+                for field in ("delay", "reverb", "laneMix", "rhythmSends"):
+                    self.assertNotIn(field, saved)
+                page.locator("#load").evaluate("(button) => button.click()")
+                expect(knobs.nth(1)).to_have_value("0")
+                room.click()
+                expect(knobs.nth(3)).to_have_value("0")
+                page.locator("#bank button").nth(4).click()
+                expect(pads).to_be_hidden()
+                expect(knobs.nth(1)).to_have_attribute("aria-label", "Start")
+                self.assertEqual(call(url)["pattern"], saved)
+                self.assertEqual(errors, [])
+
+    @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"), "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
+    def test_buddy_mixer_knobs_target_sample_lanes_and_keep_gestures_separate(self):
+        from playwright.sync_api import expect, sync_playwright
+        with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:
+            with pw.chromium.launch(channel=os.getenv("CB_BROWSER_CHANNEL") or None,
+                                    executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None,
+                                    args=["--mute-audio"]) as browser:
+                page = browser.new_page(viewport={"width": 1400, "height": 1200}, has_touch=True)
+                errors = []
+                page.on("pageerror", lambda error: errors.append(str(error)))
+                page.goto(url + "/?engine=organ")
+                page.locator("#bank button").nth(4).click()
+                knobs = page.locator("#macros .dial:not(.global-knob)")
+                knob = knobs.nth(1).locator("i")
+                ranges = knobs.locator("input")
+                original_macros = ranges.evaluate_all("(inputs) => inputs.map(input => input.value)")
+                mixer, dialog = page.locator("#mixerKey"), page.locator("#panelMixer")
+                mixer.click()
+                expect(dialog).to_be_visible()
+                expect(ranges.nth(1)).to_have_attribute("aria-label", "Track 2 level")
+                expect(dialog).to_contain_text("Session only")
+                ranges.nth(1).focus()
+                page.keyboard.press("ArrowDown")
+                expect(ranges.nth(1)).to_have_value("99")
+                expect(ranges.nth(4)).to_have_value("100")
+
+                knob.scroll_into_view_if_needed()
+                box = knob.bounding_box()
+                x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+                page.keyboard.down("Shift")
+                expect(ranges.nth(1)).to_have_attribute("aria-valuetext", "Center")
+                page.mouse.move(x, y)
+                page.mouse.down()
+                page.mouse.move(x, y - 10)
+                page.keyboard.up("Shift")
+                expect(ranges.nth(1)).to_have_attribute("aria-label", "Track 2 pan")
+                page.mouse.move(x, y - 18)
+                expect(ranges.nth(1)).to_have_attribute("aria-valuetext", "Right 18")
+                page.mouse.up()
+                expect(ranges.nth(1)).to_have_value("99")
+                expect(ranges.nth(1)).to_have_attribute("aria-label", "Track 2 level")
+
+                # Two actual contacts: hold the Rhythm Shift key with one finger,
+                # turn knob 2 with the other, then cancel both via Chromium.
+                cdp = page.context.new_cdp_session(page)
+                shift = page.locator("#shiftKey")
+                shift_box = shift.bounding_box()
+                modifier = {"x": shift_box["x"] + shift_box["width"] / 2,
+                            "y": shift_box["y"] + shift_box["height"] / 2, "id": 1}
+                turning = {"x": x, "y": y, "id": 2}
+                cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [modifier]})
+                expect(shift).to_have_attribute("aria-pressed", "true")
+                cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [modifier, turning]})
+                cdp.send("Input.dispatchTouchEvent", {"type": "touchMove",
+                         "touchPoints": [modifier, {**turning, "y": y - 20}]})
+                expect(ranges.nth(1)).to_have_attribute("aria-valuetext", "Right 38")
+                cdp.send("Input.dispatchTouchEvent", {"type": "touchCancel", "touchPoints": []})
+                expect(shift).to_have_attribute("aria-pressed", "false")
+                expect(ranges.nth(1)).to_have_value("99")
+                page.keyboard.down("Shift")
+                expect(ranges.nth(4)).to_have_attribute("aria-valuetext", "Center")
+                mixer.click()
+                page.keyboard.up("Shift")
+                expect(dialog).to_be_hidden()
+                expect(page.locator("#fxpad")).to_be_visible()
+                self.assertEqual(ranges.evaluate_all("(inputs) => inputs.map(input => input.value)"),
+                                 original_macros)
+
+                page.locator("#save").click()
+                state = page.evaluate("JSON.parse(localStorage.getItem('circuitbuddy.pattern.v3'))")
+                self.assertEqual(state["version"], 3)
+                self.assertNotIn("mix", state)
+                self.assertNotIn("volume", state["tracks"][1])
+                self.assertNotIn("pan", state["tracks"][1])
+                page.locator("#load").click()
+                mixer.click()
+                expect(ranges.nth(1)).to_have_value("100")
+                page.keyboard.down("Shift")
+                expect(ranges.nth(1)).to_have_attribute("aria-valuetext", "Center")
+                page.keyboard.up("Shift")
+                page.locator("#sampleKey").click()
+                expect(dialog).to_be_hidden()
+                self.assertEqual(ranges.evaluate_all("(inputs) => inputs.map(input => input.value)"),
+                                 original_macros)
+
+                # Wrap (don't replace) AudioRig's playback to distinguish sound index from lane.
+                page.evaluate("""async () => {
+                    const {AudioRig} = await import('/audio.js');
+                    const realDrum = AudioRig.prototype.drum;
+                    window.drumRoutes = [];
+                    AudioRig.prototype.drum = function (...args) {
+                        drumRoutes.push([args[0], args[4]]);
+                        return realDrum.apply(this, args);
+                    };
+                }""")
+                page.locator("#drumSound").select_option("0")
+                page.wait_for_function("drumRoutes.some(([sound, lane]) => sound === 0 && lane === 4)")
+                page.evaluate("drumRoutes.length = 0")
+                page.locator("#grid .pad").first.click()
+                page.wait_for_function("drumRoutes.some(([sound, lane]) => sound === 0 && lane === 4)")
+                page.evaluate("drumRoutes.length = 0")
+                page.locator("#play").click()
+                page.wait_for_function("drumRoutes.some(([sound, lane]) => sound === 0 && lane === 4)")
+                page.locator("#play").click()
+                self.assertEqual(errors, [])
+
+    @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"), "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
+    def test_virtual_rhythm_buttons_hold_and_release_without_inventing_buddy_arp(self):
+        from playwright.sync_api import expect, sync_playwright
+        with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:
+            with pw.chromium.launch(channel=os.getenv("CB_BROWSER_CHANNEL") or None,
+                                    executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None,
+                                    args=["--mute-audio"]) as browser:
+                page = browser.new_page(viewport={"width": 1400, "height": 1200})
+                page.goto(url + "/?pattern=buddy-backbeat")
+                shift = page.locator("#shiftKey")
+                mixer = page.locator("#mixerKey")
+                note = page.locator("#seqView")
+                grid_fx = page.locator("#fxpad")
+                dialog = page.locator("#panelMixer")
+
+                shift.click()
+                expect(shift).to_have_attribute("aria-pressed", "false")
+                mixer.hover()
+                page.mouse.down()
+                expect(dialog).to_be_hidden()
+                page.mouse.up()
+                expect(dialog).to_be_visible()
+                dialog.evaluate("(dialog) => dialog.close()")
+
+                page.keyboard.down("Shift")
+                expect(shift).to_have_attribute("aria-pressed", "true")
+                mixer.focus()
+                page.keyboard.down("Enter")
+                expect(grid_fx).to_be_visible()
+                page.keyboard.down("Enter")
+                page.keyboard.up("Shift")
+                page.keyboard.up("Enter")
+                expect(shift).to_have_attribute("aria-pressed", "false")
+                expect(dialog).to_be_hidden()
+
+                note.click()
+                expect(grid_fx).to_be_hidden()
+                shortcut = page.get_by_role("button", name="Shift + Mixer · Grid FX", exact=True)
+                self.assertTrue(shortcut.evaluate("(button) => !button.closest('.rhythm-case')"))
+                shortcut.click()
+                expect(grid_fx).to_be_visible()
+                expect(dialog).to_be_hidden()
+
+                mixer.hover()
+                page.mouse.down()
+                mixer.dispatch_event("pointercancel", {"pointerId": 1})
+                page.mouse.up()
+                expect(dialog).to_be_hidden()
+                expect(grid_fx).to_be_visible()
+
+                pads = grid_fx.get_by_role("button")
+                self.assertEqual(pads.count(), 32)
+                self.assertEqual(grid_fx.evaluate("(grid) => getComputedStyle(grid).gridTemplateColumns.split(' ').length"), 8)
+                self.assertEqual(grid_fx.locator("button:enabled").count(), 2)
+                latch = grid_fx.get_by_role("button", name="Pad 16 · Latch")
+                gater = grid_fx.get_by_role("button", name="Pad 27 · 1/16 Gater")
+                expect(latch).to_have_attribute("aria-pressed", "false")
+                expect(gater).to_have_attribute("aria-pressed", "false")
+                page.locator("#save").click()
+                page.evaluate("""() => {
+                    const key = 'circuitbuddy.pattern.v3';
+                    const pattern = JSON.parse(localStorage.getItem(key));
+                    pattern.gridEffect = 'Auto Filter';
+                    localStorage.setItem(key, JSON.stringify(pattern));
+                }""")
+                page.locator("#load").click()
+                gater.hover()
+                page.mouse.down()
+                expect(gater).to_have_attribute("aria-pressed", "true")
+                page.mouse.up()
+                expect(gater).to_have_attribute("aria-pressed", "false")
+                gater.hover()
+                page.mouse.down()
+                gater.dispatch_event("pointercancel", {"pointerId": 1})
+                expect(gater).to_have_attribute("aria-pressed", "false")
+                page.mouse.up()
+                gater.focus()
+                page.keyboard.down("Space")
+                expect(gater).to_have_attribute("aria-pressed", "true")
+                page.keyboard.up("Space")
+                expect(gater).to_have_attribute("aria-pressed", "false")
+
+                latch.click()
+                expect(latch).to_have_attribute("aria-pressed", "true")
+                gater.click()
+                expect(gater).to_have_attribute("aria-pressed", "true")
+                gater.hover()
+                page.mouse.down()
+                expect(gater).to_have_attribute("aria-pressed", "true")
+                page.mouse.up()
+                expect(gater).to_have_attribute("aria-pressed", "false")
+                gater.click()
+                latch.click()
+                expect(gater).to_have_attribute("aria-pressed", "false")
+                latch.click()
+                gater.click()
+                page.locator("#save").click()
+                self.assertEqual(page.evaluate("""() =>
+                    JSON.parse(localStorage.getItem('circuitbuddy.pattern.v3')).gridEffect
+                """), "Auto Filter")
+                page.locator("#load").click()
+                expect(gater).to_have_attribute("aria-pressed", "false")
+                expect(latch).to_have_attribute("aria-pressed", "false")
+                latch.click()
+                gater.click()
+                note.click()
+                expect(grid_fx).to_be_hidden()
+                shortcut.click()
+                expect(gater).to_have_attribute("aria-pressed", "false")
+                expect(latch).to_have_attribute("aria-pressed", "false")
+                for control in ["#sampleKey", "#velocityKey"]:
+                    latch.click()
+                    gater.click()
+                    page.locator(control).click()
+                    expect(grid_fx).to_be_hidden(timeout=2000)
+                    shortcut.click()
+                    expect(gater).to_have_attribute("aria-pressed", "false")
+                    expect(latch).to_have_attribute("aria-pressed", "false")
+
+                page.goto(url + sim.LAUNCH)
+                mixer.hover()
+                page.mouse.down()
+                note.press("Enter")
+                expect(page.locator("#organRoll")).to_be_visible()
+                expect(page.locator("#arpControl")).to_be_hidden()
+                expect(dialog).to_be_hidden()
+                page.mouse.up()
+                expect(dialog).to_be_visible()
+
+                mobile = browser.new_page(has_touch=True, is_mobile=True, viewport={"width": 390, "height": 844})
+                mobile.goto(url + "/?pattern=buddy-backbeat")
+                mobile.locator("#shiftKey").tap()
+                expect(mobile.locator("#shiftKey")).to_have_attribute("aria-pressed", "false")
+                mobile.get_by_role("button", name="Shift + Mixer · Grid FX", exact=True).tap()
+                expect(mobile.locator("#fxpad")).to_be_visible()
+                expect(mobile.locator("#panelMixer")).to_be_hidden()
+                mobile.locator("#seqView").tap()
+                expect(mobile.locator("#fxpad")).to_be_hidden()
+
+    @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"), "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
+    def test_virtual_track_tap_latches_and_hold_restores_without_editing_song(self):
+        from playwright.sync_api import expect, sync_playwright
+        with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:
+            with pw.chromium.launch(channel=os.getenv("CB_BROWSER_CHANNEL") or None,
+                                    executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None,
+                                    args=["--mute-audio"]) as browser:
+                page=browser.new_page(viewport={"width":1400,"height":1200})
+                page.goto(url+"/?pattern=buddy-backbeat")
+                tracks=page.locator("#bank button")
+                track_name=page.locator("#track")
+                step_view=page.locator("#stepPage")
+                snap=lambda: page.evaluate("JSON.parse(localStorage.getItem('circuitbuddy.pattern.v3'))")
+                page.locator("#save").click()
+                before=snap()
+                tracks.nth(1).click()
+                expect(track_name).to_have_text("TRACK 2 / SNARE")
+                expect(page.locator("#drumChoice")).to_be_visible()
+                expect(tracks.nth(1)).to_have_attribute("aria-pressed","true")
+
+                # Separate direct page navigation remains through step 64.
+                paging=page.get_by_role("combobox",name="Demo step page")
+                assert paging.evaluate("(control) => !control.closest('.rhythm-case')")
+                paging.select_option(index=7)
+                expect(page.locator("#viewInfo")).to_contain_text("Steps 57–64")
+                page.locator("#pageSelect").click()
+                expect(page.locator("#viewInfo")).to_contain_text("Steps 1–8")
+                paging.select_option(index=1)
+
+                # Pointer hold restores Sample and the exact step/page.
+                original_step=page.locator("#step").inner_text()
+                tracks.nth(2).hover(); page.mouse.down()
+                expect(track_name).to_have_text("TRACK 3 / HAT",timeout=500)
+                page.wait_for_timeout(650)
+                page.mouse.up()
+                expect(track_name).to_have_text("TRACK 2 / SNARE")
+                expect(page.locator("#drumChoice")).to_be_visible()
+                expect(page.locator("#step")).to_have_text(original_step)
+
+                # Keyboard hold from Note restores Note rather than Sample.
+                page.locator("#seqView").click()
+                expect(step_view).to_have_attribute("aria-pressed","true")
+                tracks.nth(2).focus(); page.keyboard.down("Space")
+                expect(track_name).to_have_text("TRACK 3 / HAT",timeout=500)
+                expect(page.locator("#drumChoice")).to_be_visible()
+                page.wait_for_timeout(650)
+                page.keyboard.up("Space")
+                expect(track_name).to_have_text("TRACK 2 / SNARE")
+                expect(step_view).to_have_attribute("aria-pressed","true")
+                expect(page.locator("#drumChoice")).to_be_hidden()
+                expect(page.locator("#step")).to_have_text(original_step)
+
+                # A cancelled preview doesn't latch even if cancelled before 500 ms.
+                tracks.nth(3).hover(); page.mouse.down()
+                expect(track_name).to_have_text("TRACK 4 / PERC",timeout=500)
+                tracks.nth(3).dispatch_event("pointercancel", {"pointerId": 1})
+                page.mouse.up()
+                expect(track_name).to_have_text("TRACK 2 / SNARE")
+                expect(step_view).to_have_attribute("aria-pressed","true")
+
+                page.locator("#save").click()
+                assert snap()==before, "track controls must not change song or settings"
+
+                # Holding from FX is a temporary Sample preview, not an exit.
+                page.locator("#fxView").click()
+                track_fx = page.get_by_role("group", name="Rhythm Track FX pads")
+                expect(track_fx).to_be_visible()
+                track_fx.get_by_role("button", name="Pad 18 · Small Room Reverb").click()
+                tracks.nth(2).hover(); page.mouse.down()
+                expect(page.locator("#drumChoice")).to_be_visible()
+                expect(track_fx).to_be_hidden()
+                page.wait_for_timeout(650); page.mouse.up()
+                expect(track_fx).to_be_visible(timeout=750)
+                expect(page.locator("#viewInfo")).to_contain_text("Reverb sends")
+                expect(track_name).to_have_text("TRACK 2 / SNARE")
+
+                # A tap still commits the Sample view. An FX hold must not
+                # restart a latched performance effect on release.
+                tracks.nth(1).click()
+                expect(track_fx).to_be_hidden()
+                expect(page.locator("#drumChoice")).to_be_visible()
+                page.get_by_role("button", name="Shift + Mixer · Grid FX", exact=True).click()
+                grid_fx = page.locator("#fxpad")
+                latch = grid_fx.get_by_role("button", name="Pad 16 · Latch")
+                gater = grid_fx.get_by_role("button", name="Pad 27 · 1/16 Gater")
+                latch.click(); gater.click()
+                expect(gater).to_have_attribute("aria-pressed", "true")
+                tracks.nth(2).focus(); page.keyboard.down("Space")
+                expect(grid_fx).to_be_hidden()
+                page.wait_for_timeout(650); page.keyboard.up("Space")
+                expect(grid_fx).to_be_visible(timeout=750)
+                expect(latch).to_have_attribute("aria-pressed", "false")
+                expect(gater).to_have_attribute("aria-pressed", "false")
+
+                # Use existing hardware panel shortcut to reopen Rings, then preview
+                # a drum track while running, leave the synth and transport unchanged.
+                page.keyboard.down("Shift"); tracks.nth(4).click(); page.keyboard.up("Shift")
+                expect(page.locator("#ringsRoll")).to_be_visible()
+                page.locator("#play").click()
+                expect(page.locator("#play")).to_have_attribute("aria-label","Stop")
+                tracks.nth(4).focus(); page.keyboard.down("Enter")
+                expect(page.locator("#drumChoice")).to_be_visible()
+                page.wait_for_timeout(650); page.keyboard.up("Enter")
+                expect(page.locator("#ringsRoll")).to_be_visible()
+                expect(page.locator("#play")).to_have_attribute("aria-label","Stop")
+                page.locator("#play").click()
+
+    @unittest.skipUnless(os.getenv("CB_BROWSER_ORGAN_FX_TEST"), "Set CB_BROWSER_ORGAN_FX_TEST to run in Playwright")
+    def test_virtual_fm1_fx_follows_organ_without_replacing_track_fx(self):
+        from playwright.sync_api import expect, sync_playwright
+        with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:
+            with pw.chromium.launch(channel=os.getenv("CB_BROWSER_CHANNEL") or None,
+                                    executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None,
+                                    args=["--mute-audio"]) as browser:
+                page = browser.new_page()
+                page.goto(url + sim.LAUNCH)
+                panel_fx = page.frame_locator("#fm").get_by_role("button", name="FX", exact=True)
+                expect(page.locator("#organEditPage")).to_be_visible()
+                panel_fx.press("Enter")
+                expect(page.locator("#organFxTab")).to_have_attribute("aria-pressed", "true")
+                expect(page.locator("#organFxPage")).to_be_visible()
+                expect(page.locator("#organChorusOn")).to_be_visible()
+                expect(page.locator("#trackFxPage")).to_have_attribute("aria-pressed", "false")
+
+                page.locator("#trackFxPage").click()
+                expect(page.locator("#menuTitle")).to_have_text("Track FX · Kick")
+                expect(page.locator("#trackDrive")).to_be_visible()
+
+                page.goto(url + "/?pattern=buddy-backbeat")
+                page.locator("#engines").click()
+                page.locator("#menuRows").get_by_role("button", name="WTS", exact=True).click()
+                panel_fx.press("Enter")
+                expect(page.locator("#inserts")).to_have_attribute("aria-pressed", "true")
+                expect(page.locator("#menuTitle")).to_contain_text("FM-1 inserts")
+                expect(page.locator("#organControls")).to_be_hidden()
+
+                page.locator("#trackFxPage").click()
+                expect(page.locator("#menuTitle")).to_have_text("Track FX · Kick")
+                expect(page.locator("#trackDrive")).to_be_visible()
+
+                page.locator("#keySound").select_option("drums")
+                panel_fx.press("Enter")
+                expect(page.locator("#menuTitle")).to_have_text("Track FX · Kick")
+                expect(page.locator("#trackDrive")).to_be_visible()
+
+    @unittest.skipUnless(os.getenv("CB_BROWSER_SAVE_TEST"), "Set CB_BROWSER_SAVE_TEST to run in Playwright")
+    def test_one_panel_press_and_cold_reload(self):
+        from playwright.sync_api import sync_playwright
+        with tempfile.TemporaryDirectory() as card, sync_playwright() as pw:
+            browser = pw.chromium.launch(channel=os.getenv("CB_BROWSER_CHANNEL") or None,
+                args=["--mute-audio", "--autoplay-policy=no-user-gesture-required"])
+            with running(card) as url:
+                ctx = browser.new_context()
+                page = ctx.new_page()
+                page.goto(url + sim.LAUNCH + "&view=roll")
+                page.locator("#grid .pad").nth(6).click()
+                page.locator("#sampleKey").click()
+                page.locator("#drumSound").select_option("6")
+                page.locator("#engines").click()
+                page.locator("#organStops").select_option("2")
+                lane = page.locator("#organRoll .rotor-steps button")
+                lane.nth(8).click()
+                lane.nth(12).click()
+                page.locator("#arpPage").click()
+                page.locator("#arpMode").select_option("2")
+                page.locator("#panelSave").click()
+                page.wait_for_function("document.querySelector('#status').textContent.includes('revision 1')")
+                saved = call(url)["pattern"]
+                self.assertTrue(saved["steps"][6]["on"])
+                self.assertTrue(saved["steps"][64+4]["on"])
+                self.assertEqual(saved["tracks"][0]["sound"], 6)
+                self.assertEqual(saved["organ"]["stops"], 2)
+                self.assertEqual(saved["engineArps"], {"WTS": 0, "Organ": 2, "Rings": 0})
+                self.assertEqual(saved["organLoop"]["rotor"], {"0": 0, "12": 120})
+                self.assertEqual(sorted((n["step"], n["pitch"], n["gate"])
+                                        for n in saved["organLoop"]["notes"]),
+                                 [(0, 53, 8), (0, 57, 8), (0, 60, 8),
+                                  (8, 58, 7), (8, 62, 7), (8, 65, 7)])
+                self.assertIsNone(page.evaluate("localStorage.getItem('circuitbuddy.pattern.v3')"))
+                ctx.close()
+            with running(card) as url:
+                ctx = browser.new_context()
+                page = ctx.new_page()
+                page.goto(url + "/?pattern=buddy-backbeat&card=sim&view=roll")
+                page.locator("#projects").click()
+                page.wait_for_function("document.querySelector('#status').textContent.includes('Loaded Buddy Backbeat')")
+                page.locator("#engines").click()
+                self.assertEqual(page.locator("#organRoll [data-pitch]").count(), 6)
+                self.assertEqual(page.locator("#organStops").input_value(), "2")
+                self.assertEqual(page.locator("#drumSound").input_value(), "6")
+                self.assertEqual(page.locator("#organRoll .rotor-steps button").nth(12).inner_text(), "120")
+                page.locator("#arpPage").click()
+                self.assertEqual(page.locator("#arpMode").input_value(), "2")
+                page.locator("#panelSave").click()
+                page.wait_for_function("document.querySelector('#status').textContent.includes('revision 2')")
+                self.assertEqual(call(url)["pattern"], saved)
+                ctx.close()
+            browser.close()

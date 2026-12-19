@@ -33,14 +33,14 @@ engines and the custom kit layout retain their own knob behavior.
 
 - The compiled Rhythm module emulator verifies signed left/right turns, no
   extra Mixer toggle on release, and the old level and shortcut gestures.
-  [Module test](../tests/test_rhythm_grid_native.py)
+  [Module test](../tests/rhythm/test_rhythm_grid_native.py)
 - The actual bridge, with simulated MIDI ports, accepts those packets only
   while Buddy Mixer is open and the addressed WTS lane is assigned. It does not
   send a stock Rhythm CC or fall through to a level or editor action.
-  [Bridge test](../tests/rhythm-mixer-native.mjs)
+  [Bridge test](../tests/rhythm/rhythm-mixer-native.mjs)
 - Native FM-1 WAV tests verify dry center and stereo endpoints, one lane's
   chorus and pan, and an unaffected second lane. They exercise the mixer
-  state with the same routed messages. [Native test](../tests/test_master_mixer.py)
+  state with the same routed messages. [Native test](../tests/firmware/test_master_mixer.py)
 - **Owner bench:** try steps 1–4 with matching builds. Confirm both sides of
   the stereo return are audible before testing, then pan the two WTS lanes
   in opposite directions and check that unshifted levels, Mixer+Note and

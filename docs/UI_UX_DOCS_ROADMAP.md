@@ -21,7 +21,7 @@
 
 ## What Astra can design against today
 
-- **Browser rehearsal:** the [shared FX flow](../tests/test_astra_fx_flow.py) now checks both buttons through delayed Rhythm replies, per-target knob edits, continuing drums and no card writes. Track 2 hold-to-picker also has software coverage. That does not make every macro or mixer value correct on hardware.
+- **Browser rehearsal:** the [shared FX flow](../tests/browser/test_astra_fx_flow.py) now checks both buttons through delayed Rhythm replies, per-target knob edits, continuing drums and no card writes. Track 2 hold-to-picker also has software coverage. That does not make every macro or mixer value correct on hardware.
 - **Firmware Bench.** Preflight can validate a recorded Rhythm 7474 identity exchange. Connection Rehearsal can also run the compiled FM‑1 host with the live Renode 7474 guest. That pair connects and exchanges MIDI. The guest refuses the SD file session with code `03`, so live named Packs remains blocked there. The separate Fixture runner reads named project and sample files and exercises unplug/reconnect. Cable enumeration, dock power and analog audio still need a physical bench check. [Evidence and recovery steps](EMULATION_DASHBOARD.md)
 - **Kit and Rings:** [a separate staged pack copy](https://github.com/jason-bohan/CircuitBuddy/pull/454) and simulator overlap are verified. A cold reopen on the spare card with both instruments is still a hardware gate. Not every older seven-track arrangement can be converted.
 - **Visual references:** start from the [repo Playground](../design/playground/index.html), [one-instrument design](ONE_INSTRUMENT_DESIGN.md) and [pad conventions](PAD_STYLE.md). The Playground is for design review, not evidence that controls are wired.

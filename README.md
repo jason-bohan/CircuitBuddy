@@ -96,7 +96,7 @@ The web rig accepts performance input from two physical MIDI devices. **Connect 
 
 Try the [engine menu](http://127.0.0.1:8716/?menu=engines) or [effects menu](http://127.0.0.1:8716/?menu=effects) in the local web rig. Start the rig from the repository root with `python -m http.server 8716 --bind 127.0.0.1 --directory web`. WTS plays Loom’s eight-frame Shapes table across the FM-1 keyboard. Scan blends adjacent frames on held notes before the Juno chorus. [Organ](http://127.0.0.1:8716/?engine=organ) plays eight tonewheel voices through a stereo rotary cabinet. Rayon and Knit are design previews. Seven Grid FX listening models run on the virtual Rhythm's master bus. Browser saves store steps, tempo and track settings locally.
 
-The [Visual Mixer](web/mixer.html) switches from its demo to **LIVE · READ-ONLY** when the bridge page is connected, showing the eight slot engines, the focused and selected slot and the FM-1 output trims exactly as the FM-1 reports them; unread levels stay blank and the page changes no audio ([test](tests/mixer-live.mjs)).
+The [Visual Mixer](web/mixer.html) switches from its demo to **LIVE · READ-ONLY** when the bridge page is connected, showing the eight slot engines, the focused and selected slot and the FM-1 output trims exactly as the FM-1 reports them; unread levels stay blank and the page changes no audio ([test](tests/engines/mixer-live.mjs)).
 
 Save a named song, restart both boxes and reopen the same sounds, sample regions and arrangement. Verify the Rhythm pack, project slot and sample identities before restoring playback. Show which device still needs saving after a disconnection. A complete one-card archive on the Rhythm microSD is the target.
 
@@ -184,8 +184,8 @@ Run these from the repository root. They use POSIX paths and a C compiler, and t
 
 ```sh
 # C: waveform peaks and the iPhone logical decoder.
-cc -std=c11 -Wall -Wextra -Werror src/waveform.c tests/waveform_test.c -o /tmp/circuitbuddy-waveform-test
-cc -std=c11 -Wall -Wextra -Werror -I ios/CircuitBuddyDisplay ios/CircuitBuddyDisplay/LogicalState.c tests/logical_state_test.c -o /tmp/circuitbuddy-logical-test
+cc -std=c11 -Wall -Wextra -Werror src/waveform.c tests/firmware/waveform_test.c -o /tmp/circuitbuddy-waveform-test
+cc -std=c11 -Wall -Wextra -Werror -I ios/CircuitBuddyDisplay ios/CircuitBuddyDisplay/LogicalState.c tests/firmware/logical_state_test.c -o /tmp/circuitbuddy-logical-test
 /tmp/circuitbuddy-waveform-test
 /tmp/circuitbuddy-logical-test
 
@@ -194,17 +194,17 @@ python3 -B -m unittest discover -s tests -p 'test_*.py' -v
 
 # Browser modules, one suite per file. The suites that use node:test module mocks
 # need the flag: browser-pages, drum-engine, kit-waveform-follow, process-phrase, track-audio.
-node --experimental-test-module-mocks tests/browser-pages.mjs
-node --experimental-test-module-mocks tests/drum-engine.mjs
-node tests/engine-slots.mjs
-node tests/jacquard-live.mjs
-node tests/kit-focus.mjs
-node --experimental-test-module-mocks tests/kit-waveform-follow.mjs
-node tests/logical-state.mjs
-node --experimental-test-module-mocks tests/process-phrase.mjs
-node tests/resample-region.mjs
-node tests/second-screen-live.mjs
-node --experimental-test-module-mocks tests/track-audio.mjs
+node --experimental-test-module-mocks tests/browser/browser-pages.mjs
+node --experimental-test-module-mocks tests/rhythm/drum-engine.mjs
+node tests/engines/engine-slots.mjs
+node tests/engines/jacquard-live.mjs
+node tests/rhythm/kit-focus.mjs
+node --experimental-test-module-mocks tests/rhythm/kit-waveform-follow.mjs
+node tests/engines/logical-state.mjs
+node --experimental-test-module-mocks tests/engines/process-phrase.mjs
+node tests/engines/resample-region.mjs
+node tests/second_screen/second-screen-live.mjs
+node --experimental-test-module-mocks tests/engines/track-audio.mjs
 ```
 
 The flag has to come before the file name, because Node treats anything after the script as its arguments. Without it, `mock.module` is missing and those five suites fail with `TypeError: mock.module is not a function`. The two Rhythm grid suites in the Python run need `unicorn` (`python3 -m pip install unicorn`).

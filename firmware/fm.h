@@ -16,7 +16,7 @@
  *
  * Included by audio.h after fastmath.h, bass.h and chord.h. It needs
  * cb_inc[75] (phase increment per pitch, 128 = one cycle), fm_exp2f() and
- * fm_sin_turns() from the firmware's maths; tests/fm_test.c supplies its own
+ * fm_sin_turns() from the firmware's maths; tests/firmware/fm_test.c supplies its own
  * copies of those three, which is why nothing here includes a header. */
 #define FM_SLOTS 7
 #define FM_VOICES 6

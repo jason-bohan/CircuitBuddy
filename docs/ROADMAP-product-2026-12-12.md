@@ -14,7 +14,7 @@ The native screen is drawn in [firmware/app.c](../firmware/app.c). The [phone re
 | --- | --- |
 | First assignment: drum editor design review at 240 × 240 | ✅ Claude Code (2026-12-12). [Review](../design/review/README.md) with before/after frames ([contact sheet](../design/review/contact-sheet.png)). |
 | 1. Sample editor playable | Open. Bench checklist ✅ Claude Code: [BENCH_M1.md](BENCH_M1.md). |
-| 2. Engine-track contract | 🚧 Codex (2026-12-12 16:12). Files: `firmware/app.c`, `firmware/audio.h`, `firmware/track-audio.h`, `web/engine-slots.js`, `web/fm1-bridge.js`, `web/jacquard-live.js`, `web/take-save.js`, `web/rhythm-kit.js`, `tests/engine-slots.mjs`, `tests/track-audio.mjs`, `tests/test_fm1_mvp.py`, `docs/ENGINE_TRACKS.md`. |
+| 2. Engine-track contract | 🚧 Codex (2026-12-12 16:12). Files: `firmware/app.c`, `firmware/audio.h`, `firmware/track-audio.h`, `web/engine-slots.js`, `web/fm1-bridge.js`, `web/jacquard-live.js`, `web/take-save.js`, `web/rhythm-kit.js`, `tests/engines/engine-slots.mjs`, `tests/engines/track-audio.mjs`, `tests/firmware/test_fm1_mvp.py`, `docs/ENGINE_TRACKS.md`. |
 | 3. Kit, synthesis and FX | Open. |
 | 4. Sequencer gestures | Open. |
 | 5. One authoritative SD project | Host reference ✅ Claude Code: `tools/project_store.py` format 2, verified audio before publish, migration, 14 tests. Engine fields, Rhythm-side protocol and card-pull test open. |

@@ -8,4 +8,4 @@ From the repository root, start `python -m http.server 8717 --bind 127.0.0.1` an
 
 4. Select **Mixer** to pin the eight-strip demo while editing Kick Trim or watching Visualizer. Change a fader, switch to Piano roll and back, then disconnect and reconnect: the fader stays put, and the offline mixer cannot be edited. The master stays visible while you scroll the channel strips. Settings are simulated; there is no meter feed or device routing.
 
-Run `node tests/extended-pin.mjs` for the state and UI-wiring checks. This does not establish that device firmware can deliver a pinned track's live data while another page has focus.
+Run `node tests/second_screen/extended-pin.mjs` for the state and UI-wiring checks. This does not establish that device firmware can deliver a pinned track's live data while another page has focus.

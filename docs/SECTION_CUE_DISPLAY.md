@@ -20,8 +20,8 @@ The band repaints whenever the page repaints its key-hint row. While the Mixer, 
 
 ## Tests
 
-- `tests/fm1-cue-band.mjs`: which messages the bridge sends for cue, launch, skip, cancel, Stop, a base edit and a lock.
-- `tests/test_cue_band.py`: the host simulator shows the band and readout, restores the row exactly, and makes no full clear.
-- `tests/take-undo-gesture.mjs`, `tests/wts-undo.mjs` and `tests/test_undo_gesture.py`: the Undo messages on both sides.
+- `tests/engines/fm1-cue-band.mjs`: which messages the bridge sends for cue, launch, skip, cancel, Stop, a base edit and a lock.
+- `tests/firmware/test_cue_band.py`: the host simulator shows the band and readout, restores the row exactly, and makes no full clear.
+- `tests/engines/take-undo-gesture.mjs`, `tests/engines/wts-undo.mjs` and `tests/firmware/test_undo_gesture.py`: the Undo messages on both sides.
 
 Bench: cue Fill from the bridge with the Rhythm clock running. The FM-1 shows the amber band until the bar line, then **LIVE · Live: Fill** for about a second and a half. On the Kit page, turn Rhythm Start with and without a kit hit held.
