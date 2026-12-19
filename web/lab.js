@@ -1754,10 +1754,10 @@ function discardDuplicateSource(){
 const cancelDuplicate=bindHeldButton(duplicateKey,{
  press(event){
    if(inPadMotion()&&buddyShortcuts()){editSelectedPoint(true);return;}
-   if(shiftHeld()||event.shiftKey){msg("Mutate is not implemented in the simulator.");return;}
    if(view!=="Steps"||mixer.open||cardBusy)return;
    cancelClearState();duplicateArmed=false;
-   duplicateHeld=true;duplicateBlocked=false;
+   duplicateHeld=true;duplicateBlocked=shiftHeld()||event.shiftKey;
+   if(duplicateBlocked)msg("Mutate is not implemented in the simulator.");
    discardDuplicateSource();paintDuplicate();
  },
  release(){duplicateHeld=false;duplicateBlocked=false;discardDuplicateSource();paintDuplicate();}
