@@ -643,9 +643,10 @@ if (globalThis.ResizeObserver) new ResizeObserver(() => redraw()).observe(canvas
 globalThis.visualViewport?.addEventListener?.("resize", redraw);
 function syncSurface() {
   canvas.hidden = mixerView;
-  $("mixerFrame").hidden = !mixerView;
-  $("mixer").setAttribute("aria-pressed", String(mixerView));
-  $("song").setAttribute("aria-pressed", String(!mixerView && songView));
+  const frame = $("mixerFrame");
+  if (frame) frame.hidden = !mixerView;
+  $("mixer")?.setAttribute?.("aria-pressed", String(mixerView));
+  $("song")?.setAttribute?.("aria-pressed", String(!mixerView && songView));
 }
 syncSurface();
 await document.fonts.ready; redraw();
