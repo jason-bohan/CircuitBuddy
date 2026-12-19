@@ -1,4 +1,4 @@
-"""Run Start input through the real simulator endpoint and pinned Thumb module."""
+"""Run panel input through the real simulator endpoint and pinned Thumb module."""
 import importlib.util
 import json
 import sys
@@ -98,6 +98,22 @@ class NativeGridMacroInput(unittest.TestCase):
             self.assertTrue(running["running"])
             self.start_delta(command, -1, True, running["page"], running["pulse"])
             self.assertFalse(self.accepted(command, kind="stop")["running"])
+
+    def test_mixer_opens_only_on_release_and_preserves_guest_selection(self):
+        with self.panel() as command:
+            def edge(value):
+                return self.accepted(command, kind="panel", group=2, index=14, value=value)
+
+            self.assertNotIn(0x015faf, edge(1)["midi"])
+            self.assertEqual(edge(0)["midi"].count(0x015faf), 1)
+            self.assertNotIn(0x015faf, edge(0)["midi"])
+            self.assertEqual(command(kind="panel", group=2, index=14, value=2)[0], 400)
+            self.press(command, 8)  # Sample
+            state = self.press(command, 1)
+            self.assertIn(0x0977af, state["midi"])
+            self.assertFalse(state["exited"])
+            self.assertFalse(state["running"])
+            self.assertEqual((state["notes"], state["edits"]), ([], []))
 
     def test_only_nonzero_bounded_integer_start_is_newly_accepted(self):
         with self.panel() as command:

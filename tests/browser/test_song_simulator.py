@@ -1,6 +1,7 @@
 import copy
 import json
 import os
+import re
 import sys
 import tempfile
 import threading
@@ -48,6 +49,57 @@ def backbeat():
 
 
 class SongCardTest(unittest.TestCase):
+    @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"),
+                         "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
+    def test_buddy_grid_mixer_release_keeps_track_controls_live(self):
+        from playwright.sync_api import expect, sync_playwright
+        from native_grid import IMAGE_SHA256
+
+        def mixer_edge(value):
+            def matches(response):
+                request = response.request
+                if request.method != "POST" or "/api/simulator/native-grid?" not in response.url:
+                    return False
+                d = request.post_data_json
+                return (d.get("kind"), d.get("group"), d.get("index"), d.get("value")) == (
+                    "panel", 2, 14, value)
+            return matches
+
+        song = sim.new_backbeat()
+        with tempfile.TemporaryDirectory() as card, sync_playwright() as pw:
+            folder = Path(card, "00_Buddy", "Buddy Backbeat")
+            sim.project_store.save(folder, song, sim.IDENTITY)
+            with sim.server_for(card, 0, native_grid=True) as server:
+                thread = threading.Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    with pw.chromium.launch(executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None) as browser:
+                        page = browser.new_page()
+                        page.goto(f"http://127.0.0.1:{server.server_port}/")
+                        native = page.locator("#nativeGrid")
+                        expect(native).to_have_attribute("data-image", IMAGE_SHA256)
+                        mixer = native.get_by_role("button", name=re.compile(r"^Mixer\b"))
+                        panel = page.get_by_role("dialog", name="Buddy Mixer")
+                        mixer.hover()
+                        with page.expect_response(mixer_edge(1)) as press:
+                            page.mouse.down()
+                        self.assertEqual(press.value.status, 200, press.value.text())
+                        self.assertNotIn(0x015faf, press.value.json()["midi"])
+                        expect(panel).not_to_be_visible()
+                        with page.expect_response(mixer_edge(0)) as release:
+                            page.mouse.up()
+                        self.assertEqual(release.value.status, 200, release.value.text())
+                        self.assertIn(0x015faf, release.value.json()["midi"])
+                        expect(panel).to_be_visible()
+                        panel.get_by_role("button", name="Back to editor").click()
+                        native.get_by_role("button", name="Sample Sample Mode").click()
+                        native.get_by_role("button", name="Number 2", exact=True).click()
+                        expect(native.locator("output").last).to_contain_text("Slot 2 · WTS")
+                        self.assertEqual(sim.project_store.load(folder, sim.IDENTITY)[0], song)
+                finally:
+                    server.shutdown()
+                    thread.join()
+
     def test_interrupted_replacement_preserves_the_whole_previous_pass(self):
         original = backbeat()
         edit = copy.deepcopy(original)
