@@ -67,7 +67,7 @@ def hit_pkt(pack, slot, vel=127, start=None, cutoff=None, drive=None):
 class Fm1KitHostTest(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "requires Node for the bridge upload")
     def test_rhythm_bridge_preserves_pitch_and_tail_duration(self):
-        script = Path(__file__).with_name("fm1-kit-bridge.mjs").resolve()
+        script = (Path(__file__).resolve().parents[1] / "engines" / "fm1-kit-bridge.mjs").resolve()
         capture = subprocess.run(
             ["node", "--experimental-test-module-mocks", "--no-warnings", str(script), "--emit-kit-fidelity"],
             capture_output=True, text=True, check=True,

@@ -8,7 +8,7 @@ import {fileURLToPath} from "node:url";
 import {decodePhraseWave, phraseWave} from "../../web/jacquard-live.js";
 import {blankPhrase} from "../../web/jacquard-take.js";
 
-const cwd = fileURLToPath(new URL("..", import.meta.url));
+const cwd = fileURLToPath(new URL("../..", import.meta.url));
 const step = (track, index, pattern = 0) => 0x2e4 + (track - 1) * 0x5140 + pattern * 0xa28 + index * 8;
 const empty = [0, 6, 0, 0, 7, 255, 0, 0];
 const row = (velocity) => [72, 6, 1, velocity, 7, 255, 0, 0];
