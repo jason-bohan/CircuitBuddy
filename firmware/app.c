@@ -35,8 +35,23 @@ static char cb_crop_status[48];
 static unsigned cb_editor_redraw;
 static unsigned cb_engine_pick,cb_engine,cb_slot_number,cb_slot_kind;
 static unsigned cb_project_id=~0u;
-/* 0 closed, 1 unavailable, 2–7 the assigned WTS rack address, 8 shared route. */
+/* 0 closed, 1 unavailable, 2–7 assigned WTS, 8 shared, 9 kit audition. */
+enum { CB_KIT_FX = 9 };
 static unsigned cb_track_fx;
+static uint32_t cb_kit_fx_at;
+static uint8_t cb_kit_fx_velocity,cb_kit_fx_drive,cb_kit_fx_cutoff=127,cb_kit_fx_highpass,cb_kit_fx_trim=127;
+static uint8_t cb_kit_fx_edit[4]={0,0,127,127},cb_kit_fx_touched,cb_kit_fx_missing;
+
+static void cb_kit_fx_hit(unsigned velocity,unsigned drive,unsigned highpass,unsigned lowpass,unsigned trim){
+    cb_kit_fx_at=plat_ms();cb_kit_fx_velocity=velocity;
+    cb_kit_fx_drive=drive;cb_kit_fx_highpass=highpass;cb_kit_fx_cutoff=lowpass;cb_kit_fx_trim=trim;
+    cb_kit_fx_missing=0;cb_dirty=1;
+}
+static void cb_kit_fx_reset(void){
+    cb_kit_fx_velocity=cb_kit_fx_touched=cb_kit_fx_missing=0;
+    cb_kit_fx_drive=cb_kit_fx_highpass=cb_kit_fx_edit[0]=cb_kit_fx_edit[1]=0;
+    cb_kit_fx_cutoff=cb_kit_fx_edit[2]=cb_kit_fx_trim=cb_kit_fx_edit[3]=127;
+}
 static unsigned cb_replacing,cb_kit_pack;
 static void cb_enter(enum cb_page page);
 static unsigned panel_fine,panel_last_marker,panel_preview_since;
@@ -531,10 +546,23 @@ int app_sysex(const uint8_t *p,uint32_t n){
         if(n==10 && p[9])cb_detail_vel=p[9];
         cb_roll_dirty=1;return 1;
     }
-    if(p[3]==55 && n==5){kit_retire(p[4]);return 1;}
+    if(p[3]==55 && n==5){
+        kit_retire(p[4]);
+        if(cb_track_fx==CB_KIT_FX){cb_kit_fx_reset();cb_dirty=1;}
+        return 1;
+    }
     if(p[3]==56 && n==9){kit_alloc_slot(p[4],p[5],p[6]+128u*p[7]+16384u*p[8]);return 1;}
     if(p[3]==58 && n>=9 && (n-6)%3==0){kit_append_pcm(p[4],p[5],p+6,n-6);return 1;}
-    if(p[3]==88 && (n==7 || n==9 || n==10)){kit_sysex_hit(p,n);return 1;}
+    if(p[3]==88 && (n==7 || n==9 || n==10)){
+        if(kit_sysex_hit(p,n) && cb_track_fx==CB_KIT_FX &&
+           p[4]==cb_kit_pack && p[5]==cb_drum_slot){
+            cb_kit_fx_hit(p[6],n==10?p[9]:0,0,n>=9?p[8]:127,127);
+            if(!cb_kit_fx_touched){
+                cb_kit_fx_edit[0]=cb_kit_fx_drive;cb_kit_fx_edit[2]=cb_kit_fx_cutoff;
+            }
+        }
+        return 1;
+    }
     if(p[3]==57){cb_live_roll(p,n);return 1;}
     if(p[3]==5){if(n>=7 && p[6]==1){uint8_t cap[]={240,125,67,66,83,1,247};plat_sysex_send(cap,sizeof cap);
         uint8_t arp[]={240,125,67,66,109,127,1,247};plat_sysex_send(arp,sizeof arp);
@@ -560,6 +588,7 @@ int app_sysex(const uint8_t *p,uint32_t n){
     if(p[3]==52 && n>=210 && p[4]<8 && p[8]<=95 && n==210u+p[8] && p[n-1]<32){
         if(cb_editor_cap && cb_page==CB_DRUM && cb_kit_pack==p[n-1] && cb_drum_track==p[4] &&
            cb_drum_slot==p[5] && (cb_editor_frames || cb_loading))return 1;
+        if(cb_track_fx==CB_KIT_FX)cb_track_fx=0;
         cb_kit_pack=p[n-1];cb_replacing=0;
         cb_drum_track=p[4];cb_drum_slot=p[5];cb_start=p[6];cb_length=p[7];
         cb_copy(cb_drum_title,sizeof cb_drum_title,p+9,p[8]);
@@ -805,7 +834,9 @@ static int cb_track_fx_input(unsigned push,int k1,int k2){
         if(slot<2 && (cb_slot_kind==2 || (!slot && !cb_slot_kind &&
            cb_page!=CB_ORGAN && cb_page!=CB_BASS && cb_page!=CB_CHORD &&
            cb_page!=CB_FM && cb_page!=CB_FORMANT)))return 0; /* FM-1 OUT */
-        if(slot>=2 && slot<8 && wts_focus==slot-1u && track_kind[slot-2u]==2)cb_track_fx=slot;
+        if(cb_page==CB_DRUM && !slot && cb_slot_kind==1 && !cb_drum_track && cb_drum_revision){
+            cb_track_fx=CB_KIT_FX;cb_kit_fx_reset();
+        }else if(slot>=2 && slot<8 && wts_focus==slot-1u && track_kind[slot-2u]==2)cb_track_fx=slot;
         else if(cb_organ_view(cb_page) || (slot>=2 && cb_slot_kind==7))cb_track_fx=8;
         else cb_track_fx=1;
         app_redraw();
@@ -814,6 +845,21 @@ static int cb_track_fx_input(unsigned push,int k1,int k2){
     if(!cb_track_fx)return 0;
     if(push&((1u<<B_FX)|(1u<<B_SEQ)|(1u<<B_HOME))){
         cb_track_fx=0;app_redraw();return 1;
+    }
+    if(cb_track_fx==CB_KIT_FX){
+        const int turn[4]={k1,k2,plat_enc(EN_K3),plat_enc(EN_K4)};
+        for(unsigned i=0;i<4;i++)if(turn[i]){
+            cb_kit_fx_edit[i]=cb_bound(cb_kit_fx_edit[i]+turn[i],127);
+            cb_kit_fx_touched=1;cb_kit_fx_missing=0;cb_dirty=1;
+        }
+        if(push&(1u<<B_SEL)){
+            cb_kit_fx_touched=1;
+            if(kit_fx_audition(cb_kit_pack,cb_drum_slot,cb_start,
+                              cb_kit_fx_edit[0],cb_kit_fx_edit[1],cb_kit_fx_edit[2],cb_kit_fx_edit[3])){
+                cb_kit_fx_hit(96,cb_kit_fx_edit[0],cb_kit_fx_edit[1],cb_kit_fx_edit[2],cb_kit_fx_edit[3]);
+            }else{cb_kit_fx_missing=1;cb_dirty=1;}
+        }
+        return 1;
     }
     if(cb_track_fx>=2 && cb_track_fx<8){
         if(slot!=cb_track_fx || wts_focus!=slot-1u || track_kind[slot-2u]!=2){
@@ -2017,6 +2063,7 @@ static void panel_sample_view(void){
 #include "organ-panel.h"
 #include "chorus-panel.h"
 static unsigned panel_last_layout=~0u;
+#include "kick-fx-panel.h"
 #ifdef PLAT_HOST
 static unsigned panel_full_clears;
 #endif
@@ -2295,6 +2342,11 @@ void app_frame(void){
         }
         cb_dirty=0;cb_scan_dirty=0;cb_roll_dirty=0;cb_kit_dirty=0;
         phone_step();return;
+    }
+    if(cb_track_fx==CB_KIT_FX){
+        panel_kit_fx();
+        cb_scan_dirty=cb_roll_dirty=cb_kit_dirty=0;
+        cb_band_frame();phone_step();return;
     }
     if(cb_track_fx){
         if(panel_last_layout!=0x4003 || cb_dirty){

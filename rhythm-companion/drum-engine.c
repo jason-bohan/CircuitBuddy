@@ -11,6 +11,11 @@ struct voice {
     uint32_t remaining;
     uint8_t velocity, cutoff, drive; /* cutoff 127 bypasses the low-pass */
     int32_t lp;               /* one-pole state, sample << 8 */
+#ifdef CB_KIT_AUDITION_FX
+    uint32_t hp_alpha;
+    int32_t hp;
+    uint8_t trim;             /* 127 is unity; 0 is silence */
+#endif
 #ifdef KIT_PAGED_PCM
     const int16_t *const *next_page;
     const int16_t *page_end;
@@ -37,15 +42,21 @@ unsigned kit_active(void) {
  * cutoff (0-127; 127 is the unfiltered original). Each voice keeps its own
  * filter state, so a lock on one hit never colours an overlapping tail. */
 static int enqueue_hit(const int16_t *pcm, uint32_t frames, unsigned velocity,
-                       unsigned start, unsigned cutoff, unsigned drive) {
+                       unsigned start, unsigned cutoff, unsigned drive
+#ifdef CB_KIT_AUDITION_FX
+                       , unsigned highpass, unsigned trim
+#endif
+                       ) {
     if (!pcm || !frames || !velocity || velocity > 127 || start > 127 || cutoff > 127 || drive > 127) return 0;
     uint32_t skip = (uint32_t)((uint64_t)frames * start / 128);
     unsigned write = atomic_load_explicit(&write_pos, memory_order_relaxed);
     unsigned read = atomic_load_explicit(&read_pos, memory_order_acquire);
     if (write - read >= KIT_QUEUE) return 0;
-    hits[write % KIT_QUEUE] = (struct voice){pcm + skip, frames - skip, (uint8_t)velocity, (uint8_t)cutoff, (uint8_t)drive, 0
-#ifdef KIT_PAGED_PCM
-        , 0, 0
+    hits[write % KIT_QUEUE] = (struct voice){
+        .pcm=pcm+skip, .remaining=frames-skip, .velocity=(uint8_t)velocity,
+        .cutoff=(uint8_t)cutoff, .drive=(uint8_t)drive,
+#ifdef CB_KIT_AUDITION_FX
+        .hp_alpha=highpass*highpass*4u, .trim=(uint8_t)trim,
 #endif
     };
     atomic_store_explicit(&write_pos, write + 1, memory_order_release);
@@ -71,7 +82,11 @@ int kit_hit_pages(const int16_t *const *pages, unsigned count, uint32_t frames,
     hits[write % KIT_QUEUE] = (struct voice){
         .pcm=block + skip % KIT_PCM_PAGE_FRAMES, .remaining=frames - skip,
         .velocity=(uint8_t)velocity, .cutoff=(uint8_t)cutoff, .drive=(uint8_t)drive,
-        .next_page=pages + page + 1, .page_end=block + KIT_PCM_PAGE_FRAMES};
+        .next_page=pages + page + 1, .page_end=block + KIT_PCM_PAGE_FRAMES,
+#ifdef CB_KIT_AUDITION_FX
+        .trim=127u,
+#endif
+    };
     atomic_store_explicit(&write_pos, write + 1, memory_order_release);
     return 1;
 }
@@ -79,7 +94,11 @@ int kit_hit_pages(const int16_t *const *pages, unsigned count, uint32_t frames,
 
 int kit_hit_shaped(const int16_t *pcm, uint32_t frames, unsigned velocity,
                    unsigned start, unsigned cutoff) {
-    return enqueue_hit(pcm, frames, velocity, start, cutoff, 0);
+    return enqueue_hit(pcm, frames, velocity, start, cutoff, 0
+#ifdef CB_KIT_AUDITION_FX
+                       , 0, 127
+#endif
+    );
 }
 int kit_hit(const int16_t *pcm, uint32_t frames, unsigned velocity) {
     return kit_hit_shaped(pcm, frames, velocity, 0, 127);
@@ -107,7 +126,11 @@ int kit_receive(const uint8_t *message, unsigned length, unsigned pack,
         message[6] >= 128 || message[length-1] != 247) return 0;
     const struct kit_sample *s = &bank[message[6]];
     if (length >= 11) return enqueue_hit(s->pcm, s->frames, message[7], message[8], message[9],
-                                         length == 12 ? message[10] : 0);
+                                         length == 12 ? message[10] : 0
+#ifdef CB_KIT_AUDITION_FX
+                                         , 0, 127
+#endif
+    );
     return kit_hit(s->pcm, s->frames, message[7]);
 }
 void kit_render(int16_t *output, unsigned frames) {
@@ -132,6 +155,14 @@ void kit_render(int16_t *output, unsigned frames) {
                     v->page_end = v->pcm + KIT_PCM_PAGE_FRAMES;
                 }
 #endif
+#ifdef CB_KIT_AUDITION_FX
+                if (v->hp_alpha) {
+                    /* High-pass = dry minus the per-voice low-pass. At zero the
+                     * bypass is bit exact and existing performance voices are unchanged. */
+                    v->hp += (int32_t)(((int64_t)(x * 256 - v->hp) * v->hp_alpha) >> 16);
+                    x -= v->hp / 256;
+                }
+#endif
                 if (v->cutoff < 127) {
                     /* Coefficient (c+1)^2/16384 of full scale: a quadratic sweep, dark at 0. */
                     int32_t alpha = (v->cutoff + 1) * (v->cutoff + 1) * 4;
@@ -144,6 +175,9 @@ void kit_render(int16_t *output, unsigned frames) {
                     wet = wet < -32768 ? -32768 : wet > 32767 ? 32767 : wet;
                     x += (wet - x) * v->drive / 127;
                 }
+#ifdef CB_KIT_AUDITION_FX
+                if(v->trim!=127u)x=x*(int32_t)v->trim/127;
+#endif
                 sum += x * (int32_t)v->velocity;
                 --v->remaining;
             }
