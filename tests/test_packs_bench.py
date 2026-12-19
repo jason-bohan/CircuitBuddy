@@ -243,6 +243,61 @@ class _BackbeatGuest:
         return out
 
 
+class BenchEvidenceTests(unittest.TestCase):
+    def make_session(self, packets=(), pack=0):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        session = BenchPacksSession()
+        session.state.update(session_open=True, transport_state="Stopped")
+        session._query_settings = Mock(return_value={"active_pack":pack,"channels":list(range(8))})
+        session.guest = SimpleNamespace(tick=lambda _: packets)
+        session.transport = Mock(side_effect=lambda action: {
+            "transport_state":"Playing" if action=="play" else "Stopped"})
+        return session
+
+    def test_no_implicit_first_project_or_program_change_proof(self):
+        from unittest.mock import Mock
+        session = self.make_session()
+        session._read_directory=Mock()
+        session._read_project_bytes=Mock()
+        session._observe_packets(["0ccf0000"])
+        self.assertEqual(session.readback_project()["status"],"Blocked")
+        session._read_directory.assert_not_called()
+        session._read_project_bytes.assert_not_called()
+        self.assertEqual(session.verify_playback()["status"],"Blocked")
+        session.transport.assert_not_called()
+
+    def test_pack_change_invalidates_evidence_even_when_slot_number_matches(self):
+        session = self.make_session(pack=1)
+        session.state.update(requested_project={"pack":0,"slot":0,"name":"Buddy Backbeat"},
+                             saved_project={"pack":0,"slot":0,"name":"Buddy Backbeat"})
+        result=session.verify_playback()
+        self.assertEqual(result["status"],"Blocked")
+        self.assertIsNone(result["requested_project"])
+        self.assertIsNone(result["saved_project"])
+        session.transport.assert_not_called()
+
+    def test_transport_and_non_notes_never_verify_playback(self):
+        for packets in ([], ["0ff80000", "0bb00764", "09902400"]):
+            with self.subTest(packets=packets):
+                session=self.make_session(packets)
+                session.state["saved_project"]={"pack":0}
+                result=session.verify_playback()
+                self.assertEqual(result["status"],"Blocked")
+                self.assertFalse(result["playback"]["verified"])
+                self.assertEqual(result["playback"]["transport_passes"],2)
+                self.assertEqual(result["playback"]["note_ons_per_pass"],[0,0])
+                self.assertIn("no note-on",result["detail"])
+
+    def test_notes_without_clock_are_diagnostic_not_verified(self):
+        session=self.make_session(["09902464"])
+        session.state["saved_project"]={"pack":0}
+        result=session.verify_playback()
+        self.assertEqual(result["status"],"Blocked")
+        self.assertEqual(result["playback"]["note_ons_per_pass"],[1,1])
+        self.assertEqual(result["playback"]["clocks_per_pass"],[0,0])
+        self.assertIn("not yet verified",result["detail"])
+
 @unittest.skipUnless(DEFAULT_HOST_BIN.is_file() and (shutil.which("node") or shutil.which("node.exe")),
                      "build the native FM-1 and provide Node.js")
 class BenchSessionWorkflowTests(unittest.TestCase):
@@ -311,22 +366,26 @@ class BenchSessionWorkflowTests(unittest.TestCase):
                 self.assertEqual(back["pack_names"], ["00_Buddy", "01_After", "02_Breeze", "03_Cedar"])
 
                 loaded = post_and_wait(f"{sid}/load_backbeat")
-                self.assertEqual(loaded["status"], "Passed", loaded)
-                self.assertEqual(loaded["active_project"]["name"], "Buddy Backbeat")
-                self.assertEqual(loaded["active_project"]["slot"], 0)
-                self.assertEqual(loaded["active_project"]["pack"], 0)
+                self.assertEqual(loaded["status"], "Blocked", loaded)
+                self.assertIn("active-project proof",loaded["detail"])
+                self.assertNotIn("active_project",loaded)
+                self.assertEqual(loaded["saved_project"]["name"], "Buddy Backbeat")
+                self.assertEqual(loaded["saved_project"]["slot"], 0)
+                self.assertEqual(loaded["saved_project"]["pack"], 0)
 
                 readback = post_and_wait(f"{sid}/read_project")
                 self.assertEqual(readback["status"], "Passed", readback)
                 self.assertEqual(
-                    readback["active_project"]["sha256"],
+                    readback["saved_project"]["sha256"],
                     hashlib.sha256(guest.project_bytes).hexdigest(),
                 )
 
                 playback = post_and_wait(f"{sid}/verify_playback")
-                self.assertEqual(playback["status"], "Passed", playback)
-                self.assertTrue(playback["playback"]["repeatable"])
-                self.assertEqual(playback["playback"]["passed_passes"], 2)
+                self.assertEqual(playback["status"], "Blocked", playback)
+                self.assertFalse(playback["playback"]["verified"])
+                self.assertEqual(playback["playback"]["transport_passes"], 2)
+                self.assertEqual(playback["playback"]["note_ons_per_pass"], [1, 1])
+                self.assertIn("not yet verified", playback["detail"])
                 self.assertEqual(playback["playback"]["clocks_per_pass"], [2, 2])
                 self.assertEqual(playback["transport_state"], "Stopped")
             finally:
