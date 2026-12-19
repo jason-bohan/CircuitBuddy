@@ -118,7 +118,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
       const ready=await trackTwoBass.waitForCapability();
       if(!pickerCurrent(offer)){console.info("[fm1-bridge] openPicker stale after cap",{ready});return;}
       if(!pickerActions.changeable()){console.info("[fm1-bridge] openPicker not changeable after cap",{ready});report("Stop the Rhythm before choosing a Track 2 engine.");return;}
-      if(!ready){console.info("[fm1-bridge] openPicker no firmware reply");report("Track 2 picker did not get a firmware reply. Press Track 2 to retry.");return;}
+      if(!ready){console.info("[fm1-bridge] openPicker no firmware reply");report("Track 2 picker did not get a firmware reply. Hold Track 2 to retry.");return;}
       const token=trackTwoToken();
       console.info("[fm1-bridge] sending cmd 111 op 5",token);
       output.send(pickPacket(5,token));
@@ -548,12 +548,12 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
       }
       if(hostedArp.rhythm(source,event.data)||rhythmSends.receive(event.data))return;
       const track=d.length===3 && d[0]===175 && d[1]===119;
-      if(trackTwoPicker && (track && d[2]!==9 || d[0]===207))retirePicker();
+      if(trackTwoPicker && (track || d[0]===207))retirePicker();
       start(event);
-      // Decode the physical Track 2 gesture after the normal rack/recorder
-      // routes have sent the primary focus and begun taking the WTS snapshot.
+      // Decode the physical Track 2 hold gesture after the normal rack/recorder
+      // routes have settled. A Track 2 tap (AF 77 09) only focuses Track 2.
       const t2Hold=d.length===3 && d[0]===175 && d[1]===108 && d[2]===7;
-      if(trackTwoPicker && ((track && d[2]===9) || t2Hold)){console.info("[fm1-bridge] opening Track 2 picker",t2Hold?"hold-2":"track-2");pickerFocus=true;void openPicker();}
+      if(trackTwoPicker && t2Hold){console.info("[fm1-bridge] opening Track 2 picker","hold-2");pickerFocus=true;void openPicker();}
     };
     rhythm?.addEventListener("midimessage",rhythmListener);
     kit.stop();
@@ -565,7 +565,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
   output.send([...header,55,127,247]);output.send([...header,107,4,247]);output.send([...header,107,9,247]);
   access.addEventListener("statechange",refreshRhythm);
   output.send([...header,5,1,1,1,1,1,1,1,247]);
-  report(trackTwoPicker?"Track 2 pilot connected. Stop the Rhythm, then press Track 2.":
+  report(trackTwoPicker?"Track 2 pilot connected. Stop the Rhythm, then hold Track 2.":
     "Connected. Press EDIT on the FM-1 to browse the Rhythm.");
   if(playbackEnabled){
     // Opt-in bridge pilot: no default traffic or Save integration.

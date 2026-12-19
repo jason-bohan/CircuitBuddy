@@ -600,21 +600,35 @@ const results=()=>routePackets().filter(m=>m[5]===7);
 const intent=(opening,choice)=>packet(6,1,4,...opening.slice(8,12),choice);
 const result=(opening,choice)=>packet(7,1,4,...opening.slice(8,12),choice);
 const beforeOpen=opens().length, beforeResult=results().length, writesBeforePicker=primaryWrites;
-cr(250);cr(175,119,9);await reads();
-assert.equal(opens().length,beforeOpen); // A playing lane can't open a switch.
+cr(250);cr(175,119,9);cr(175,108,7);await reads();
+assert.equal(opens().length,beforeOpen); // A playing lane can't open a switch on tap or hold.
 cr(252);cr(175,119,9);await reads();
+assert.equal(opens().length,beforeOpen); // Tap only focuses Track 2 even when stopped.
+cr(175,108,7);await reads();
 assert.equal(opens().length,beforeOpen); // No capability reply, so no picker.
 assert(same(routePackets().at(-1),packet(0)));
 await new Promise(resolve=>setTimeout(resolve,800));
 autoProbe=true;
 at=sent.length;cr(175,119,9);await reads();
+assert.equal(opens().length,beforeOpen); // Tap focuses Track 2 without opening the picker.
+assert.deepEqual(sent.slice(at).filter(m=>m[0]===240&&m[4]===65).slice(0,1),[legacy(65,1,2)]);
+for(const msg of [[175,119,9],[175,108,7],[175,108,4],[175,108,5],[175,108,6]]){
+    forward(input,msg);
+}
+for(const msg of [[175,108,4],[175,108,5],[175,108,6]]){
+    cr(...msg);
+}
+await reads();
+assert.equal(opens().length,beforeOpen);
+assert(!nativeArmed);
+at=sent.length;cr(175,108,7);await reads();
 assert.equal(opens().length,beforeOpen+1);
 const openBass=opens().at(-1);
-assert.deepEqual(sent.slice(at).filter(m=>m[0]===240&&[65,111].includes(m[4])).slice(0,3),[
-    legacy(65,1,2),packet(0),openBass,
+assert.deepEqual(sent.slice(at).filter(m=>m[0]===240&&[65,111].includes(m[4])).slice(0,2),[
+    packet(0),openBass,
 ]);
 assert(!nativeArmed);
-cr(175,119,9);await reads(); // Native may still be displaying the original token.
+cr(175,108,7);await reads(); // Native may still be displaying the original token.
 assert.equal(opens().length,beforeOpen+2);
 forward(inputCR,intent(openBass,1));
 forward(input,packet(6,1,4,0,0,0,0,1));
@@ -622,19 +636,31 @@ await reads();assert.equal(results().length,beforeResult);assert(!nativeArmed);
 forward(input,intent(openBass,1));forward(input,intent(openBass,1));await reads();
 assert(nativeArmed);
 assert.deepEqual(results().slice(beforeResult),[result(openBass,1)]);
-cr(175,119,9);await reads();
+cr(175,108,7);await reads();
+const openWhilePlaying=opens().at(-1);
+cr(250);forward(input,intent(openWhilePlaying,0));await reads();
+assert(nativeArmed); // SEL while playback is running must not switch or write.
+assert.deepEqual(results().at(-1),result(openWhilePlaying,2));
+cr(252);cr(175,108,7);await reads();
 const openWts=opens().at(-1);
 forward(input,intent(openWts,0));await reads();
 assert(!nativeArmed);
 assert.deepEqual(results().at(-1),result(openWts,0));
-cr(175,119,9);await reads();
+cr(175,108,7);await reads();
 const alreadyWts=opens().at(-1);
 forward(input,intent(alreadyWts,0));await reads();
 assert.deepEqual(results().at(-1),result(alreadyWts,0));
 
-cr(175,119,9);await reads();
+cr(175,108,7);await reads();
+const staleTap=opens().at(-1);
+cr(175,119,9);await reads(); // Tapping Track 2 retires the old offer without opening a new one.
+assert.equal(opens().length,beforeOpen+6);
+forward(input,intent(staleTap,1));await reads();
+assert(!nativeArmed);
+
+cr(175,108,7);await reads();
 const staleFocus=opens().at(-1);
-cr(175,119,15);cr(175,119,9);await reads();
+cr(175,119,15);cr(175,119,9);cr(175,108,7);await reads();
 const freshOpen=opens().at(-1);
 const nResults=results().length;
 forward(input,intent(staleFocus,1));await reads();
@@ -642,9 +668,9 @@ assert(!nativeArmed);assert.equal(results().length,nResults);
 dropArm=true;forward(input,intent(freshOpen,1));await reads();dropArm=false;
 assert(!nativeArmed);assert.deepEqual(results().at(-1),result(freshOpen,2));
 
-cr(175,119,9);await reads();
+cr(175,108,7);await reads();
 const staleProject=opens().at(-1);
-rebound({pack:3,project:7});cr(252);cr(175,119,9);await reads();
+rebound({pack:3,project:7});cr(252);cr(175,119,9);cr(175,108,7);await reads();
 const nNewResults=results().length;
 forward(input,intent(staleProject,1));await reads();
 assert(!nativeArmed);assert.equal(results().length,nNewResults);
@@ -658,11 +684,11 @@ cr(175,119,15);forward(input,pendingReply);autoStatus=true;await reads();
 assert(!nativeArmed);
 assert(!routePackets().slice(beforePending).some(m=>m[5]===1 || m[5]===7));
 
-cr(175,119,9);await reads();
+cr(175,108,7);await reads();
 const beforeDisconnect=opens().at(-1), packetsBeforeDisconnect=routePackets().length;
 inputCR.state="disconnected";access.dispatchEvent(new Event("statechange"));
 forward(input,intent(beforeDisconnect,1));await reads();
 assert(!routePackets().slice(packetsBeforeDisconnect).some(m=>m[5]===1 || m[5]===7));
 assert.equal(primaryWrites,writesBeforePicker);assert.equal(fileWrites,0);
 pickerDisconnect();
-console.log("Track 2 button opens the opt-in FM-1 picker and acknowledges only confirmed choices.");
+console.log("Track 2 hold opens the opt-in FM-1 picker once, tap only focuses, and SEL-only choices write.");
