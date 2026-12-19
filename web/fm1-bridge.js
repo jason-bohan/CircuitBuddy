@@ -491,7 +491,10 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
       if(slot>=0 && slot<8 && (mixerOpen || (control>=80 && control<=87))){
         if(mixerOpen){output.send([...header,107,3,slot,data[2],247]);mixerView.knob(slot);}
         // Mixer closed: on Formant these are native synth macros, not sample filters.
-        else if(!formant.turn(data) && control===86 && slots.kitFocused())slots.editKitSound("cutoff",data[2]-64);
+        else if(!formant.turn(data) && slots.kitFocused()){
+          const param=control===84?"drive":control===86?"cutoff":null;
+          if(param)slots.editKitSound(param,data[2]-64);
+        }
         return;
       }
       if(control===110)output.send([...header,107,4,247]); // recover after reconnect

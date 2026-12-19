@@ -374,8 +374,8 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     save();
     report((hit?"Step "+(kitHold.step+1)+" · ":"")+"Sound "+(sound+1)+" · "+(id==="start"?"Start":id==="drive"?"Drive":"Cutoff")+" "+value+(hit?" · locked":""));
     const name=kit.sampleList?.().find(r=>r.id===k.sounds[sound])?.name??"Sound "+(sound+1);
-    // The current FM-1 readout supports only Start and Cutoff.
-    if(id!=="drive")fm.send(bandMessage(2,hit?"LOCK step "+(kitHold.step+1):name.replace(/\.wav$/i,""),id==="start"?0:1,value));
+    const param=id==="start"?0:id==="cutoff"?1:2;
+    fm.send(bandMessage(2,hit?"LOCK step "+(kitHold.step+1):name.replace(/\.wav$/i,""),param,value));
     return value;
   }
   function clearKitLock(id,track=kitHold?.track??0){
