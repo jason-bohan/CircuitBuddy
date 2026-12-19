@@ -136,7 +136,7 @@ browser preview is not evidence of native button routing.
   one hit, then switch to B and verify that B's notes and settings are unchanged.
 
 Run the [native regression](../tests/store/test_panel_seq.py) after building the host:
-`python -B -m unittest discover -s tests -p test_panel_seq.py`. It verifies
+`python -B -m unittest discover -s tests/store -p test_panel_seq.py`. It verifies
 the current load cancellation, crop cancellation, and held-note/transport
 behavior through the real firmware simulator. When replacing the Back or
 Cancel gesture, update the button in the replay without weakening the checks.

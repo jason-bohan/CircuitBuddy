@@ -135,7 +135,7 @@ chmod 644 web/bass.wasm
 `lld -flavor wasm` is equivalent to the `wasm-ld` invocation. The normal
 tests read the checked-in asset without rebuilding WebAssembly. Run
 `node tests/engines/bass-wasm.mjs` for Cutoff, retrigger and independent instance/owner
-tests, and `python -m unittest discover -s tests -p test_bass_wasm_parity.py`
+tests, and `python -m unittest discover -s tests/store -p test_bass_wasm_parity.py`
 on Linux to compare the same input sequence with native-compiled PCM.
 
 
@@ -162,7 +162,7 @@ split a render span so native samples are never pre-rendered across them.
   only this voice instead of silently losing a release.
 
 Run the actual live production worklet at both 44.1 and 48 kHz with
-`CB_BROWSER_BASS_WORKLET_TEST=1 python -m unittest discover -s tests -p test_bass_worklet_browser.py`
+`CB_BROWSER_BASS_WORKLET_TEST=1 python -m unittest discover -s tests/browser -p test_bass_worklet_browser.py`
 with Playwright Chromium installed. This covers rendered pitch, Cutoff,
 gate release, two simultaneous instances and a failed asset load. It
 does not yet expose Bass in the Track 2 picker, route Buddy key or pattern

@@ -6,7 +6,7 @@ first, then choose the control for the result you want.
 | Firmware Bench control | Result to inspect |
 | --- | --- |
 | **Run tests** | Reference FM-1 binary preflight and a Rhythm startup probe or imported identity capture. **Recorded proof** means the preflight validated a saved exchange. |
-| **Start live FM-1** | Current LCD, LEDs and digital audio from the pinned FM-1 emulator as you operate its controls. |
+| **Start live FM-1** | Volatile no-flash/no-Save smoke entry: current LCD, LEDs and digital audio from the pinned FM-1 emulator as you operate its controls. |
 | **Connection Rehearsal** | Step-by-step USB host exercise using the selected fixture or live-emulator runner. Cable, power and analog audio require the physical pair. |
 
 For engineering packet, SysEx and channel definitions used by the traces and runners, see the [MIDI and SysEx map](MIDI_MAP.md).
@@ -170,16 +170,17 @@ and use **Reconnect to Bench**. For the headless live regression, run this
 from the same checkout and Python environment:
 
 ```sh
-python3 -m unittest discover -s tests -p test_rehearsal_live_emulators.py -v
+python3 -m unittest discover -s tests/bench -p test_rehearsal_live_emulators.py -v
 ```
 
 ## Drive the real FM-1 with Playwright
 
 Install `websocket-client` in the same Python environment
 (`python -m pip install 'websocket-client>=1.8,<2'`) to enable the optional
-**Start live FM-1** button. It opens a fresh, headless instance of the same
-pinned firmware with a local control port and no physical MIDI or saved
-flash. Start and stop this instance independently of **Run tests**.
+**Start live FM-1** button. It opens a fresh, headless no-flash/no-Save smoke
+instance of the same pinned firmware with a local control port and no physical
+MIDI, persistent flash, or Save-backed storage. Start and stop this smoke
+instance independently of **Run tests**.
 
 The live controls send actual FM-1 front-panel taps for the 14 buttons and
 27 keys (F3 to G5), and clockwise or counterclockwise clicks on all seven
@@ -195,7 +196,7 @@ emulator. With Playwright, Chromium, and Pillow installed, run:
 
 ```sh
 CB_LIVE_FM1="$FM1_LIVE" CB_LIVE_FWSC="$FWSC" \
-  python -m unittest discover -s tests -p test_emulation_dashboard.py -v
+  python -m unittest discover -s tests/bench -p test_emulation_dashboard.py -v
 ```
 
 The test presses GLO, checks the actual Mixer LCD and LED, turns K2 down and
@@ -254,7 +255,7 @@ Run the same end-to-end check from the checkout on Linux:
 
 ```sh
 CB_LIVE_PANEL_IMAGE="$PWD/build/paired-packs/buddy.img" \
-  python3 -m unittest discover -s tests -p test_live_panel_packs.py -v
+  python3 -m unittest discover -s tests/bench -p test_live_panel_packs.py -v
 ```
 
 The separate [external MIDI probe](../tools/emulation_dashboard/paired_transport_probe.py)

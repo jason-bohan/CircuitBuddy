@@ -22,7 +22,7 @@ through-latency measurement.
 
 ```sh
 python -B tools/rehearse_doubler.py
-python -B -m unittest discover -s tests -p test_doubler_rehearsal.py -v
+python -B -m unittest discover -s tests/bench -p test_doubler_rehearsal.py -v
 ```
 
 The 48 kHz rehearsal compares PCM for dry bypass and drum-only output. It also
