@@ -105,8 +105,9 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12) {
     const float cents=((unison>>15)&31u)/1200.f;
     const float up=fm_exp2f(cents),down=fm_exp2f(-cents);
     const float mix_target=unison_mix/127.f, width_target=((unison>>7)&127u)/127.f;
-    wu_block(active,voices,phase,unison_mix);
-    vb_block(voices);   /* M3: past the block budget the oldest Organ or WTS-lane voice gives way */
+    const unsigned unison_limit=vb_block(voices);
+    wu_block(active,voices,phase,unison_mix,unison_limit);
+    vb_cost_now+=wu_count*VB_UNISON_PAIR;
     wts_block();        /* after the budget, so a WTS voice stolen as it starts costs nothing */
     float wu_peak=0.f;
     for (uint32_t i=0;i<n;i++) {

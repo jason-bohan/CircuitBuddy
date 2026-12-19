@@ -18,21 +18,23 @@ struct wu_voice { float left,right; unsigned owner; };
 static struct wu_voice wu_voices[WU_LIMIT];
 static uint8_t wu_map[75];
 
-static void wu_block(const uint8_t *active,unsigned count,const float *dry_phase,unsigned wanted){
+static void wu_block(const uint8_t *active,unsigned count,const float *dry_phase,unsigned wanted,unsigned limit){
+    if(limit>WU_LIMIT)limit=WU_LIMIT;
     if(!wanted && wu_mix==0.f && wu_count==0)return;
     memset(wu_map,0,sizeof wu_map);
     /* Keep an owned voice through its WTS release; never reassign its phase to
-       another sustained note. Pitches over the cap keep their original dry path. */
+       another sustained note. If the budget shrinks, yield optional pairs in stable
+       slot order. Pitches without a pair keep their original dry path. */
     uint8_t present[75]={0};
     for(unsigned i=0;i<count;i++)present[active[i]]=1;
     wu_count=0;
     for(unsigned v=0;v<WU_LIMIT;v++){
         struct wu_voice *s=&wu_voices[v];
-        if(s->owner && (!present[s->owner-1] || (!wanted && wu_mix==0.f)))s->owner=0;
+        if(s->owner && (!present[s->owner-1] || wu_count>=limit || (!wanted && wu_mix==0.f)))s->owner=0;
         if(s->owner){wu_map[s->owner-1]=v+1;wu_count++;}
     }
     if(!wanted)return;
-    for(unsigned i=0;i<count && wu_count<WU_LIMIT;i++){
+    for(unsigned i=0;i<count && wu_count<limit;i++){
         unsigned p=active[i];
         if(wu_map[p])continue;
         unsigned v=0;while(wu_voices[v].owner)v++;
