@@ -55,6 +55,11 @@ function isDisplayFrame(data) {
 export const hooks = {cache: true, timing: /[?&]timing\b/.test(globalThis.location?.search ?? ""),
   onTime: (what, ms) => console.debug(`second screen ${what}: ${ms.toFixed(2)} ms`)};
 let pendingDrawSince = null;
+function timeNextVisibleDraw(now) {
+  if (hooks.timing && !mixerView && canvas.clientWidth && canvas.clientHeight &&
+      state.logical && !(state === live && midiLink && !midiLink.ready) &&
+      pendingDrawSince === null) pendingDrawSince = now;
+}
 function timed(what, run) {
   if (!hooks.timing) return run();
   const t = performance.now(), result = run();
@@ -606,9 +611,9 @@ function drawOrgan() {
 
 function draw() { timed("draw", paintFrame); }
 function paintFrame() {
-  if (mixerView) return;
+  if (mixerView) { pendingDrawSince = null; return; }
   const dpr = devicePixelRatio || 1, cw = canvas.clientWidth, ch = canvas.clientHeight;
-  if (!cw || !ch) return;
+  if (!cw || !ch) { pendingDrawSince = null; return; }
   canvas.width = cw * dpr; canvas.height = ch * dpr;
   const k = Math.min(cw / W, ch / H);
   view = [dpr * k, 0, 0, dpr * k, dpr * (cw - W * k) / 2, dpr * (ch - H * k) / 2];
@@ -617,6 +622,7 @@ function paintFrame() {
   rect(0, 0, W, H, C.ink);
   const waiting = state === live && midiLink && !midiLink.ready;
   if (!state.logical || waiting) {
+    pendingDrawSince = null;
     text(W / 2, H / 2 - 10, waiting ? "Waiting for FM-1 display…" : "Connect the FM-1, or open a recording",
       18, C.gray, "center"); return;
   }
@@ -636,7 +642,7 @@ function paintFrame() {
   }
 }
 // The benchmark's entry: draw one decoded state now, as a received message would.
-export function replay(next) { state = next; draw(); }
+export function replay(next) { pendingDrawSince = null; state = next; draw(); }
 const motionQuery = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)") ?? {matches: false};
 export const prefersReducedMotion = () => Boolean(motionQuery.matches);
 const syncMotionAttr = () => { if (canvas.dataset) canvas.dataset.reducedMotion = String(prefersReducedMotion()); };
@@ -662,7 +668,6 @@ $("file").addEventListener("change", async e => {
   const recording = createState(), bytes = new Uint8Array(await f.arrayBuffer());
   const n = timed("decode", () => receive(recording, bytes));
   // Offline recordings are held pictures, not new buffers for incoming MIDI.
-  pendingDrawSince = performance.now();
   setFollow(false, recording);
   $("status").textContent = `${f.name}: ${n} messages`;
 });
@@ -673,21 +678,25 @@ $("loadReset").addEventListener("click", () => {
   paintLoadStats();
 });
 $("song").addEventListener("click", () => {
+  pendingDrawSince = null;
   if (mixerView) { mixerView = false; songView = true; }
   else songView = !songView;
   syncSurface();
   redraw();
 });
 $("mixer").addEventListener("click", () => {
+  pendingDrawSince = null;
   mixerView = !mixerView;
   if (mixerView) songView = false;
   syncSurface();
   if (!mixerView) redraw();
 });
 function setFollow(value, held = null) {
+  pendingDrawSince = null;
   follow = value;
   state = follow ? live : held ?? structuredClone(state);
   $("follow").setAttribute("aria-pressed", follow);
+  if (held && hooks.timing) timeNextVisibleDraw(performance.now());
   redraw();
 }
 $("follow").addEventListener("click", () => setFollow(!follow));
@@ -755,7 +764,7 @@ $("connect").addEventListener("click", async () => {
       if (link.ready) link.deadline = now + SILENT_MS;
       if (cmd === MSG.STATUS) sampleLoad(live.cpu_pct, live.xruns);
       if (follow) {
-        if (pendingDrawSince === null) pendingDrawSince = now;
+        if (link.ready) timeNextVisibleDraw(now);
         redraw();
       }
     };
