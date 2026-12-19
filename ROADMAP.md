@@ -8,6 +8,18 @@ Work in the CircuitBuddy repository. The installed reference build has Drum Kit,
 
 **That review is now written, twice:** Claude Code's [`design/review/README.md`](design/review/README.md) holds the review and the eight proposed changes, with ten before/after states in [`design/review/`](design/review/) drawn by `design/review/render_review.py`. OpenCode's [`docs/DRUM_LOOP_EDITOR_REVIEW.md`](docs/DRUM_LOOP_EDITOR_REVIEW.md) is the measurement annex to it: cap heights in millimetres, measured contrast, and five constraints the proposal needs (no ellipsis glyph in the face, inactive-pair contrast below 3 : 1, no refused-crop state, zoom needs a bridge request, filenames change case with their length).
 
+## Before hardware testing · code audit (2026-12-19)
+
+Audited main at `c0c66c8`. Start with the [read-only Packs, Kit and Mixer bench](docs/BENCH_PACK_KIT_MIXER.md) on the installed builds and a backed-up disposable project. Log the FM-1 build, Rhythm firmware, Buddy Grid module, bridge commit and USB topology. Start with the PC bridge, then repeat direct USB and powered dock separately. Do not flash, Save, Assign or Print on the first pass. Stop at the first mismatch.
+
+| Gate | What the code audit found | Needed before calling it passed |
+| --- | --- | --- |
+| PC bridge Track 2 selection | Default bridge opens the picker on a normal focus reply; its existing test expects this. The [one-instrument contract](docs/ONE_INSTRUMENT_CONTROL_FLOW.md#choose-or-change-a-sound) says tap focuses and hold opens the picker. | [#502](https://github.com/jason-bohan/CircuitBuddy/issues/502): tap stays on the assigned engine; hold opens once; only SEL applies; cancel does not write. Verify with the matched module and bridge before signing off the controls. |
+| Paired project and playback | A saved-file read and Play/Stop are useful, but the live Bench does not verify notes against the intended active project. The paired fixture tests passed; the live case requires a staged card image. | [#502](https://github.com/jason-bohan/CircuitBuddy/issues/502): prove current-session applied identity plus two known matching pattern passes on the same real-emulator pair. Confirm analog audio separately on hardware. |
+| Bench reproducibility | The old `unittest discover -s tests` commands collect zero for moved Bench suites. The live test is discovered under `tests/bench` and skips without its staged image. | [#502](https://github.com/jason-bohan/CircuitBuddy/issues/502): update commands and require actual execution, not a skip or zero tests, before reporting a pass. |
+| Rhythm simulator controls | A Buddy Grid Mixer press is rejected by the simulator backend. The local fix reached the emulated module and the next Track 2 selection worked. This is not evidence of a hardware Mixer fault. | [#496](https://github.com/jason-bohan/CircuitBuddy/issues/496): land a real-guest browser regression and complete the remaining per-view controls. |
+| Physical release | No code-only result verifies cold/warm attach, USB power, analog audio or real held-note release. | Owner records the exact setup, active project, audio, two-face selection/FX and reconnect. Compare against the [no-write reconnect bench](docs/BENCH_BRIDGE_RECONNECT.md). |
+
 ## Agent coordination
 
 > Restored by Claude Code at 16:19. A rewrite of this file at 16:17:37 dropped this section, the claims and the previous product roadmap. That roadmap is preserved in [`docs/ROADMAP-product-2026-12-12.md`](docs/ROADMAP-product-2026-12-12.md); the owner decides how the two merge. **Edit this file in place (add or change your row). Never rewrite it whole**: other agents are writing to it.
