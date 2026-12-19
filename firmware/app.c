@@ -698,13 +698,14 @@ static int cb_bass_view(enum cb_page page){return page==CB_BASS || (page==CB_ROL
 static int cb_organ_view(enum cb_page page){return page==CB_ORGAN || (page==CB_ROLL && cb_slot_number>=2 && cb_slot_kind==7);}
 static int cb_chord_view(enum cb_page page){return page==CB_CHORD || (page==CB_ROLL && cb_slot_number>=2 && cb_slot_kind==5);}
 static int cb_fm_view(enum cb_page page){return page==CB_FM || (page==CB_ROLL && cb_slot_number>=2 && cb_slot_kind==6);}
+static int cb_formant_view(enum cb_page page){return page==CB_FORMANT || (page==CB_ROLL && cb_slot_number>=2 && cb_slot_kind==8);}
 /* FM and Chord have four patch fields and two knobs, so their K1/K2 have two pages. Turning SELECT
    moves between them (right: page 2, left: page 1), as SELECT moves within an editor elsewhere; SEL
    press and the ENV tap keep stepping their fields. Every page starts on 1. docs/FM1_PANEL_CONTROLS.md */
 static void cb_enter(enum cb_page page){
     if((page!=CB_SYNTH && page!=CB_ROLL) || cb_slot_number!=1 || cb_slot_kind!=2)t2_pick_close();
     if(cb_track_fx && page!=cb_page){cb_track_fx=0;cb_dirty=1;}
-    if(cb_page==CB_FORMANT && page!=CB_FORMANT && !formant_remote_close)formant_control(3,1);
+    if(cb_formant_view(cb_page) && !cb_formant_view(page) && !formant_remote_close)formant_control(3,1);
     cb_finish_capture();cb_editor_frames=0;cb_stop_preview();cb_resample_keys=page==CB_RESAMPLE;cb_page=page;cb_loading=0;cb_knob_page=0;
     if(page!=CB_FILES)cb_replacing=0;
     if(page!=CB_FILES && page!=CB_PACKS && page!=CB_OVERVIEW)cb_region_browser=0;
@@ -731,7 +732,7 @@ static void cb_live_roll(const uint8_t *p,unsigned n){
     cb_live_state=p[4];cb_live_mode=p[5];cb_live_bar=bar;
     cb_roll_cursor=p[9];cb_carry_pitch=p[10];cb_carry_gate=p[11];
     memcpy(cb_roll_notes,p+13,32);cb_roll_selected=127;cb_roll_dirty=1;
-    if(!cb_track_fx && !cb_track_two_bass_panel() && cb_page!=CB_FORMANT && cb_page!=CB_RESAMPLE && cb_page!=CB_DRUM && (!cb_roll_present || ((cb_page==CB_SYNTH || cb_page==CB_BASS || cb_page==CB_ORGAN || cb_page==CB_FM || cb_page==CB_CHORD) && cb_live_state))){cb_roll_present=1;cb_enter(CB_ROLL);}
+    if(!cb_track_fx && !cb_track_two_bass_panel() && cb_page!=CB_RESAMPLE && cb_page!=CB_DRUM && (!cb_roll_present || ((cb_page==CB_SYNTH || cb_page==CB_BASS || cb_page==CB_ORGAN || cb_page==CB_FM || cb_page==CB_CHORD || cb_page==CB_FORMANT) && cb_live_state))){cb_roll_present=1;cb_enter(CB_ROLL);}
 }
 static void cb_hit_scan(unsigned encoded){
     uint8_t lock[]={240,125,67,66,85,cb_slot_number,cb_detail_step,cb_detail_pitch,0,247};
@@ -892,12 +893,12 @@ static void cb_roll_event(unsigned key,unsigned value){
             if((pitch && (pitch<29 || pitch>103 || !gate || gate>96)) || (!pitch && gate))return;
         }
         if(memcmp(cb_roll_notes,cb_roll_pending,32)){memcpy(cb_roll_notes,cb_roll_pending,32);cb_roll_dirty=cb_phone_notes_dirty=1;}
-        if(!cb_track_fx && !cb_roll_present && cb_page!=CB_RESAMPLE && cb_page!=CB_FORMANT){cb_roll_present=1;cb_enter(CB_ROLL);}
+        if(!cb_track_fx && !cb_roll_present && cb_page!=CB_RESAMPLE){cb_roll_present=1;cb_enter(CB_ROLL);}
         return;
     }
     if(key==103){
         cb_poly_ready=0;cb_detail_step=127;cb_live_state=cb_live_bar=cb_carry_gate=0;cb_roll_present=0;cb_roll_index=255;cb_roll_selected=cb_roll_cursor=127;
-        if(cb_page==CB_ROLL)cb_enter(cb_organ_view(cb_page)?CB_ORGAN:cb_bass_view(cb_page)?CB_BASS:CB_SYNTH);
+        if(cb_page==CB_ROLL)cb_enter(cb_organ_view(cb_page)?CB_ORGAN:cb_bass_view(cb_page)?CB_BASS:cb_chord_view(cb_page)?CB_CHORD:cb_fm_view(cb_page)?CB_FM:cb_formant_view(cb_page)?CB_FORMANT:CB_SYNTH);
         return;
     }
     uint8_t *field=0;
