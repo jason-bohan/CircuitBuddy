@@ -46,7 +46,7 @@ static unsigned vb_track(uint8_t *flags,uint16_t *age,unsigned gate,unsigned ope
 
 /* primary: the voices app_render runs for the standalone WTS this block. */
 static void vb_block(unsigned primary){
-    unsigned cost=VB_BASE+primary*VB_WTS+bass_active_count*VB_BASS+fm_active_count*VB_FM+chord_active_count*VB_CHORD+kit_active()*VB_KIT;
+    unsigned cost=VB_BASE+(primary+2*wu_count)*VB_WTS+bass_active_count*VB_BASS+fm_active_count*VB_FM+chord_active_count*VB_CHORD+kit_active()*VB_KIT;
     unsigned fading=0;   /* voices this budget stole that are still in their release */
     vb_tick++;
     for(unsigned s=0;s<TRACK_COUNT;s++)if(track_clips[s].playing)cost+=VB_TAKE;

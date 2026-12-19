@@ -37,7 +37,7 @@ static void panel_chorus(unsigned track){
     cv_blit(8,50);
     panel_control(0,"K1 Mode",panel_modes[mode],mode*127/3,P_LILAC);
     cb_number(cb_tone,value);panel_control(1,"K2 Tone",value,cb_tone,P_LILAC);
-    panel_keys(track?PK("FX","Back",0):PK("HOME","WTS",0),PK("SEL","Next mode",P_LILAC),PN);
+    panel_keys(track?PK("FX","Back",0):PK("HOME","WTS",0),PK("SEL","Next mode",P_LILAC),!track && cb_unison_available()?PK("SELECT","Unison",P_LILAC):PN);
 }
 static void panel_track_fx_unavailable(void){
     panel_header("TRACK FX","UNAVAILABLE",P_LILAC,"");

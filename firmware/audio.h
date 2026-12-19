@@ -28,6 +28,7 @@ static float cb_inc[75];
 #include "fm.h"
 #include "organ-host.h"
 #include "fm1-kit.h"
+#include "wts-unison.h"
 #include "voice-budget.h"
 static float cb_delay[512];
 static unsigned cb_delay_i;
@@ -98,20 +99,50 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12) {
     }
     bass_block(n);
     chord_block(n);organ_block(n);fm_block(n);kit_block(n);
+    const uint32_t unison=wu_control;
+    const unsigned unison_mix=(unison&WU_ENABLED)?unison&127u:0u;
+    const float trim_target=(unison&WU_ENABLED)?((unison>>20)&127u)/127.f:1.f;
+    const float cents=((unison>>15)&31u)/1200.f;
+    const float up=fm_exp2f(cents),down=fm_exp2f(-cents);
+    const float mix_target=unison_mix/127.f, width_target=((unison>>7)&127u)/127.f;
+    wu_block(active,voices,phase,unison_mix);
     vb_block(voices);   /* M3: past the block budget the oldest Organ or WTS-lane voice gives way */
     wts_block();        /* after the budget, so a WTS voice stolen as it starts costs nothing */
+    float wu_peak=0.f;
     for (uint32_t i=0;i<n;i++) {
         float mono=bass_sample()+chord_sample()+fm_sample()+track_sample(),extra_l=0,extra_r=0;
         organ_mix(&extra_l,&extra_r);
         wts_sample(cb_inc,&extra_l,&extra_r);
         smooth_scan += ((float)track_wts_patch[0].scan-smooth_scan)*0.004f;
         float table=smooth_scan*(7.0f/127.0f);
+        float wts_side=0.f;
+        if(wu_trim!=trim_target){
+            wu_trim+=(trim_target-wu_trim)*.003f;
+            if(fm_fabsf(wu_trim-trim_target)<.00001f)wu_trim=trim_target;
+        }
+        if(wu_count || wu_mix!=mix_target){
+            wu_mix+=(mix_target-wu_mix)*.003f;
+            wu_width+=(width_target-wu_width)*.003f;
+            if(fm_fabsf(wu_mix-mix_target)<.00001f)wu_mix=mix_target;
+            if(fm_fabsf(wu_width-width_target)<.00001f)wu_width=width_target;
+        }
         for (unsigned voice=0;voice<voices;voice++) {
             unsigned k=active[voice],pitch=k;
             float goal=target[voice];
             level[k]+=(goal-level[k])*(goal ? .004f : .0015f);
             float ph=phase[k];
-            mono+=wts_wave(ph,table,wts_hit_scan[0][k])*level[k]*(.14f/128.0f)*mixer_gain[1];
+            const unsigned hit_scan=wts_hit_scan[0][k];
+            const float dry=wts_wave(ph,table,hit_scan)*level[k]*(.14f/128.0f)*mixer_gain[1]*wu_trim;
+            unsigned index=wu_count?wu_map[k]:0;
+            if(index && wu_mix>0.f){
+                struct wu_voice *v=&wu_voices[index-1];
+                const float wet_l=wts_wave(v->left,table,hit_scan)*level[k]*(.14f/128.0f)*mixer_gain[1]*wu_trim;
+                const float wet_r=wts_wave(v->right,table,hit_scan)*level[k]*(.14f/128.0f)*mixer_gain[1]*wu_trim;
+                mono+=dry+((wet_l+wet_r)*.5f-dry)*wu_mix;
+                wts_side+=(wet_l-wet_r)*.5f*wu_mix*wu_width;
+                v->left=wu_phase(v->left, cb_inc[pitch]*down);
+                v->right=wu_phase(v->right,cb_inc[pitch]*up);
+            }else mono+=dry;
             ph+=cb_inc[pitch]; phase[k]=ph>=128.0f ? ph-128.0f : ph;
         }
         if (player && position<boundary) {
@@ -135,6 +166,12 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12) {
         float left=mono,right=mono;
         if(track_wts_patch[0].chorus){left=.76f*mono+.44f*cb_delayed(154.57f+sweep);right=.76f*mono+.44f*cb_delayed(154.57f-sweep);}
         cb_delay_i=(cb_delay_i+1u)&511u;
+        if(wts_side!=0.f){
+            const float peak=fm_fabsf(wts_side);
+            if(peak>wu_peak)wu_peak=peak;
+            const float side=wts_side*(track_wts_patch[0].chorus?.76f:1.f);
+            left+=side;right-=side;
+        }
         left+=extra_l;right+=extra_r;
         {float ks=kit_block_buf[i]*(1.0f/32768.0f);left+=ks;right+=ks;}
         if(play_edit){
@@ -155,6 +192,8 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12) {
         lr[2*i]=(int32_t)((left>1?1:left< -1?-1:left)*gain);
         lr[2*i+1]=(int32_t)((right>1?1:right< -1?-1:right)*gain);
     }
+    const float wu_level=wu_peak*2000.f;
+    wu_meter=wu_level>127.f?127u:(unsigned)wu_level;
     meter_capture(lr,n);
     cb_editor_cursor=play_edit?(unsigned)edit_pos*CB_MARK_MAX/edit_frames:CB_MARK_MAX;
 }
