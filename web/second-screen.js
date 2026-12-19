@@ -51,9 +51,10 @@ function isDisplayFrame(data) {
 }
 
 // Switchable hooks (tests/second-screen-redraw.mjs, or ?timing in the address for console times):
-// cache turns the stable layers below on or off; onTime(what, ms) receives receipt, decode and draw times.
+// cache turns the stable layers below on or off; onTime(what, ms) receives receipt, decode, draw and firstDraw times.
 export const hooks = {cache: true, timing: /[?&]timing\b/.test(globalThis.location?.search ?? ""),
   onTime: (what, ms) => console.debug(`second screen ${what}: ${ms.toFixed(2)} ms`)};
+let pendingDrawSince = null;
 function timed(what, run) {
   if (!hooks.timing) return run();
   const t = performance.now(), result = run();
@@ -628,6 +629,11 @@ function paintFrame() {
   else if (state.page === PAGES.SYNTH && state.synth) drawWTS();
   else if ([PAGES.ROLL, PAGES.BASS, PAGES.SYNTH, PAGES.CHORD, PAGES.FM, PAGES.ORGAN].includes(state.page)) drawPhrase();
   else drawKit();
+  if (pendingDrawSince !== null) {
+    const since = pendingDrawSince;
+    pendingDrawSince = null;
+    if (hooks.timing) hooks.onTime("firstDraw", performance.now() - since);
+  }
 }
 // The benchmark's entry: draw one decoded state now, as a received message would.
 export function replay(next) { state = next; draw(); }
@@ -656,6 +662,7 @@ $("file").addEventListener("change", async e => {
   const recording = createState(), bytes = new Uint8Array(await f.arrayBuffer());
   const n = timed("decode", () => receive(recording, bytes));
   // Offline recordings are held pictures, not new buffers for incoming MIDI.
+  pendingDrawSince = performance.now();
   setFollow(false, recording);
   $("status").textContent = `${f.name}: ${n} messages`;
 });
@@ -691,6 +698,7 @@ function retireLink(link, reason) {
   if (link.timer !== null) clearInterval(link.timer);
   link.input.onmidimessage = link.input.onstatechange = link.output.onstatechange = null;
   live = createState();
+  pendingDrawSince = null;
   loadStats = null; paintLoadStats(false);
   if (follow) { state = live; redraw(); }
   $("status").textContent = reason;
@@ -706,7 +714,7 @@ $("connect").addEventListener("click", async () => {
     const input = named(access.inputs), output = named(access.outputs);
     if (!input || !output) { $("status").textContent = "No FM-1 MIDI port found"; return; }
     const link = midiLink = {input, output, timer: null, ready: false, deadline: performance.now() + HELLO_MS};
-    live = createState(); if (follow) { state = live; redraw(); }
+    live = createState(); pendingDrawSince = null; if (follow) { state = live; redraw(); }
     loadStats = null; paintLoadStats();
     const present = () => {
       if (midiLink !== link) return false;
@@ -737,7 +745,7 @@ $("connect").addEventListener("click", async () => {
           if (data.length !== 11 || data[5] > LAST_V1_PAGE || data[6] > TRACKS) return;
         } else if (!link.ready) return;
       }
-      if (hooks.timing) hooks.onTime("receipt", now - e.timeStamp);
+      if (hooks.timing && Number.isFinite(e.timeStamp)) hooks.onTime("receipt", now - e.timeStamp);
       const updated = timed("decode", () => receive(live, data));
       if (!updated) return;
       if (cmd === MSG.PAGE && !link.ready) {
@@ -746,7 +754,10 @@ $("connect").addEventListener("click", async () => {
       }
       if (link.ready) link.deadline = now + SILENT_MS;
       if (cmd === MSG.STATUS) sampleLoad(live.cpu_pct, live.xruns);
-      if (follow) redraw();
+      if (follow) {
+        if (pendingDrawSince === null) pendingDrawSince = now;
+        redraw();
+      }
     };
     // Also the keepalive: the FM-1 drops a viewer after 4.5 s.
     const ask = () => {

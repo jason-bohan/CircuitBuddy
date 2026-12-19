@@ -222,3 +222,22 @@ for (const cached of [false, true]) {
     ["Drum kit", "WTS", "Empty", "Empty", "Empty", "Empty", "Empty", "Formant"]
   ]);
 }
+
+// Page and zoom (VIEW) changes must invalidate cached waveform art even without new PEAKS,
+// and subsequent cursor moves must reuse the newly cached zoomed waveform.
+const pageZoomStream = {name: "Page & zoom invalidation", messages: [
+  sx(0x10, 1, 0), sx(0x11, 8, 1, 1, 1, 0), ...peaks(1), sx(0x22, ...u14(2000)),
+  sx(0x22, ...u14(5000)),                                  // -6: cursor hit on full view
+  sx(0x24, ...u14(3000), ...u14(10000)),                   // -5: zoom VIEW alone -> must invalidate & repaint
+  sx(0x22, ...u14(6000)),                                  // -4: cursor hit on zoomed view
+  sx(0x11, 8, 2, 1, 2, 0),                                 // -3: PAGE track change -> must invalidate & repaint
+  sx(0x11, 11, 2, 1, 3, 0),                                // -2: PAGE switch to KIT
+  sx(0x11, 8, 1, 1, 4, 0),                                 // -1: PAGE switch back to DRUM track 1
+]};
+const directPZ = run(pageZoomStream, false), cachedPZ = run(pageZoomStream, true), nPZ = directPZ.length;
+for (const [i, frame] of cachedPZ.entries()) assert.equal(frame.picture, directPZ[i].picture, `Page/zoom frame ${i} matches direct`);
+assert.ok(cachedPZ[nPZ - 6].ops < directPZ[nPZ - 6].ops * 0.5, "cursor move reuses cached waveform");
+assert.ok(cachedPZ[nPZ - 5].ops >= directPZ[nPZ - 5].ops, "VIEW zoom invalidates and repaints waveform");
+assert.ok(cachedPZ[nPZ - 4].ops < directPZ[nPZ - 4].ops * 0.5, "cursor move after zoom reuses zoomed cache");
+assert.ok(cachedPZ[nPZ - 3].ops >= directPZ[nPZ - 3].ops, "PAGE track change invalidates and repaints");
+console.log("Page & zoom invalidation: VIEW and PAGE changes invalidate cached art and match direct drawing.");
