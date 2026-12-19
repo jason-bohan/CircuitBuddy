@@ -814,6 +814,14 @@ static int cb_assigned_resample(void){
     return cb_page==CB_RESAMPLE && track_focus<TRACK_LOCAL && track_kind[track_focus]==3 &&
         cb_slot_number==track_focus+2 && cb_slot_kind==3;
 }
+static unsigned cb_unison_insert;
+static int cb_unison_available(void){
+    return !wts_focus && !track_two_bass_armed &&
+        ((cb_slot_number==1 && cb_slot_kind==2) || (!cb_slot_number && !cb_slot_kind));
+}
+static int cb_unison_view(void){
+    return cb_page==CB_FX && cb_unison_insert && cb_unison_available();
+}
 static void cb_physical_control(unsigned cc,unsigned v){
     plat_midi_send(11u|(0xbeu<<8)|(cc<<16)|(v<<24),TO_USB);
 }
@@ -1232,7 +1240,7 @@ static void cb_input(void){
     static uint8_t back_armed,hold_reset_done;
     if(push&~(1u<<B_SEQ))back_armed=0;
     uint32_t reset_eligible=0;
-    if(buttons==(1u<<B_FX) && cb_page==CB_FX)reset_eligible=buttons;
+    if(buttons==(1u<<B_FX) && cb_page==CB_FX && !cb_unison_view())reset_eligible=buttons;
     else if(buttons==(1u<<B_HOME) && cb_page==CB_SYNTH)reset_eligible=buttons;
     else if(buttons==(1u<<B_SEL) && cb_page==CB_ORGAN)reset_eligible=buttons;
     if(reset_eligible){
@@ -1259,7 +1267,7 @@ static void cb_input(void){
         direct_status("Direct waveform preview");cb_poll_inputs();return;
     }
     if(push&(1u<<B_HOME))cb_enter(CB_SYNTH);
-    else if(push&(1u<<B_FX))cb_enter(CB_FX);
+    else if(push&(1u<<B_FX)){if(cb_page!=CB_FX)cb_unison_insert=0;cb_enter(CB_FX);}
     else if((push&(1u<<B_EDIT)) && cb_page==CB_ROLL){
         cb_roll_zoom=(cb_roll_zoom+1)%3;
         cb_roll_labels=0;cb_roll_dirty=1;
@@ -1322,6 +1330,7 @@ static void cb_input(void){
             else if(cb_engine_pick && !cb_count)cb_request(CB_PACK_LIST);
             else cb_enter(cb_engine_pick?CB_WAVE:CB_SYNTH);
         }
+        else if(cb_unison_view()){wu_control^=WU_ENABLED;cb_dirty=1;}
         else if(cb_page==CB_FX){cb_chorus=(cb_chorus+1)%4;cb_physical_control(93,cb_chorus);cb_dirty=1;}
         else if(!cb_loading && cb_page==CB_PACKS && cb_rows){
             if(cb_pack!=cb_ids[cb_sel-cb_list_base])cb_file_index=0;
@@ -1432,7 +1441,14 @@ static void cb_input(void){
         uint8_t edit[]={0xf0,125,67,66,54,cb_drum_track,cb_drum_slot,cb_start,cb_length,0xf7};
         plat_sysex_send(edit,sizeof edit);cb_dirty=1;
     }
-    if(cb_page==CB_FX && (k1||k2)){
+    if(cb_page==CB_FX && sel && cb_unison_available()){
+        cb_unison_insert=sel>0;
+        cb_dirty=1;
+    }
+    if(cb_unison_view()){
+        int k3=plat_enc(EN_K3),k4=plat_enc(EN_K4);
+        if(k1||k2||k3||k4){wu_control=wu_set(wu_control,k1,k2,k3,k4);cb_dirty=1;}
+    }else if(cb_page==CB_FX && (k1||k2)){
         cb_chorus=cb_bound((int)cb_chorus+k1,3);cb_tone=cb_bound((int)cb_tone+k2,127);if(k1)cb_physical_control(93,cb_chorus);if(k2)cb_physical_control(74,cb_tone);cb_dirty=1;
     }
     if(sel && cb_rows && (cb_page==CB_PACKS||cb_page==CB_FILES) && (!cb_loading||cb_kind==CB_PREVIEW||cb_kind<CB_LOAD)){
@@ -2051,6 +2067,7 @@ static void panel_sample_view(void){
 }
 #include "organ-panel.h"
 #include "chorus-panel.h"
+#include "wts-unison-panel.h"
 static unsigned panel_last_layout=~0u;
 #include "kick-fx-panel.h"
 #ifdef PLAT_HOST
@@ -2246,7 +2263,7 @@ static void cb_draw(void){
         cb_draw_scan(P_SKY);panel_keys(PK("SEL","Engine",0),PK("FX","Chorus",P_LILAC),PK("EDIT","Files",0));break;
     case CB_ROLL: cb_roll_labels=0;cb_draw_roll();break;
     case CB_RESAMPLE: panel_resample();break;
-    case CB_FX: panel_chorus(0);break;
+    case CB_FX: if(cb_unison_view())panel_wts_unison();else panel_chorus(0);break;
     default: panel_sample_view();break;
     }
     panel_paints++;
@@ -2268,6 +2285,15 @@ void app_frame(void){
     panel_fine=fine;
     if(track_capture && !cb_record)cb_finish_capture();cb_input();
     cb_update_panel_leds();
+    static uint32_t unison_paint_ms;
+    static unsigned unison_last_meter;
+    if(cb_unison_view()){
+        unsigned meter=wu_meter/8u;
+        uint32_t now=plat_ms();
+        if(meter!=unison_last_meter && now-unison_paint_ms>=50u){
+            unison_last_meter=meter;unison_paint_ms=now;cb_dirty=1;
+        }
+    }
     unsigned local_organ=cb_page==CB_ORGAN && organ_slot==ORGAN_LOCAL;
     if(cb_focus_reports && local_organ!=cb_sent_local_focus){
         uint8_t m[]={240,125,67,66,99,local_organ,247};
@@ -2404,6 +2430,13 @@ int app_expect(const char *what,int *got){
     else if(!strcmp(what,"cb_band"))*got=cb_band[0]?(cb_band_until?2:1):0;
     else if(!strcmp(what,"cb_readout"))*got=cb_readout_until?(int)cb_readout_value:-1;
     else if(!strcmp(what,"cb_scan"))*got=cb_scan;
+    else if(!strcmp(what,"wu_view"))*got=cb_unison_view();
+    else if(!strcmp(what,"wu_enabled"))*got=(wu_control&WU_ENABLED)!=0;
+    else if(!strcmp(what,"wu_mix"))*got=wu_control&127u;
+    else if(!strcmp(what,"wu_width"))*got=(wu_control>>7)&127u;
+    else if(!strcmp(what,"wu_cents"))*got=(wu_control>>15)&31u;
+    else if(!strcmp(what,"wu_trim"))*got=(wu_control>>20)&127u;
+    else if(!strcmp(what,"wu_doubled"))*got=wu_count;
     else if(!strcmp(what,"cb_roll_zoom"))*got=(int)cb_roll_zoom;
     else if(!strcmp(what,"cb_roll_selected"))*got=(int)cb_roll_selected;
     else if(!strcmp(what,"cb_detail_gate"))*got=(int)cb_detail_gate;

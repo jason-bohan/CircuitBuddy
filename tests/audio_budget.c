@@ -254,6 +254,45 @@ static double ab_cycles_per_ns(void){
 #endif
 }
 
+
+/* Exercise the real render with an older, held backing and eight optional detune pairs. */
+static void ab_unison_state(const char *stage){
+    unsigned organ=0,assigned=0;
+    for(unsigned s=0;s<ORGAN_LANES;s++)for(unsigned v=0;v<ORGAN_VOICES;v++)
+        organ+=!!organ_lanes[s].voices[v].held;
+    for(unsigned p=17;p<34;p++)assigned+=!!track_wts[5].voices[p].velocity;
+    printf("  \"%s\":{\"cost\":%u,\"pairs\":%u,\"steals\":%u,\"organ\":%u,\"assigned\":%u}",
+           stage,vb_cost_now,wu_count,vb_steals,organ,assigned);
+}
+static void ab_unison_headroom(void){
+    static int32_t blk[2*APP_BLOCK];
+    const struct ab_rig organ={0,0,0,0,0,5,8,0}, primary={8,0,0,0,0,0,0,0};
+    wu_control=WU_DEFAULT;vb_enabled=1;vb_budget=VB_BUDGET;
+    ab_quiet();vb_steals=0;
+    ab_hold(&organ,100);
+    for(unsigned b=0;b<40;b++)app_render(blk,APP_BLOCK,4096u);
+    ab_hold(&primary,100);
+    for(unsigned p=17;p<34;p++)track_wts[5].voices[p].velocity=100;
+    for(unsigned b=0;b<40;b++)app_render(blk,APP_BLOCK,4096u);
+    const unsigned baseline=vb_cost_now;
+    ab_unison_state("bypass");printf(",\n");
+    wu_control=WU_DEFAULT|WU_ENABLED;
+    app_render(blk,APP_BLOCK,4096u);
+    ab_unison_state("constrained");printf(",\n");
+    /* Tighten just to the original load; already-running pairs must also yield. */
+    vb_budget=baseline;
+    app_render(blk,APP_BLOCK,4096u);
+    ab_unison_state("no_headroom");printf(",\n");
+    /* Free the assigned notes and let their tails finish; full doubling comes back. */
+    vb_budget=VB_BUDGET;
+    for(unsigned p=17;p<34;p++)track_wts[5].voices[p].velocity=0;
+    for(unsigned b=0;b<40;b++)app_render(blk,APP_BLOCK,4096u);
+    ab_unison_state("recovered");printf(",\n");
+    wu_control=WU_DEFAULT;
+    for(unsigned b=0;b<40;b++)app_render(blk,APP_BLOCK,4096u);
+    ab_unison_state("bypass_again");
+}
+
 int main(int argc, char **argv){
     (void)argc;(void)argv;
     plat_host_dir="/tmp";
@@ -291,6 +330,8 @@ int main(int argc, char **argv){
     printf("\n },\n \"steal\": {\n");
     ab_steal_push();
     ab_click_report();
+    printf(" },\n \"unison\": {\n");
+    ab_unison_headroom();
     printf(" },\n \"redraw_cycles_per_ns\": %.3f,\n \"redraw\": {\n",ab_cycles_per_ns());
     static const struct {const char *name;enum cb_page page;int vz;} pages[]={
         {"synth",CB_SYNTH,0},{"bass",CB_BASS,0},{"chord",CB_CHORD,0},{"fm",CB_FM,0},{"organ",CB_ORGAN,0},
