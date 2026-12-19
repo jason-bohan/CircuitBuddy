@@ -1579,30 +1579,19 @@ static void panel_wave(const uint8_t *peaks,int w,int h,int lo,int hi,uint16_t c
         cv_rect(x,top,1,bottom>=top?bottom-top+1:1,x<lo||x>hi?P_DIM:c);
     }
 }
-/* The bright contour uses the same two tables and blend as the oscillator. */
-static void cb_trace(unsigned position,uint16_t c,int weight){
-    unsigned k=position/127,next=k<7?k+1:7,blend=position%127;
-    int depth=position*5/127,last=0;
-    for(int x=0;x<170;x++){
-        unsigned j=x*127/169;
-        int sample=(cb_shapes[k][j]*(127-(int)blend)+cb_shapes[next][j]*(int)blend)/127;
-        int y=62-depth-x*8/169-sample*16/128;
-        int top=x && last<y?last:y,bottom=x && last>y?last:y;
-        cv_rect(10+depth+x,top,weight==3?2:1,bottom-top+weight,c);last=y;
-    }
-}
+#include "wts-home-panel.h"
 static void cb_draw_scan(uint16_t accent){
     char n[16],shape[20],slot[20];
+    unsigned scan=cb_scan;
     panel_value(slot,"SLOT ",wts_focus?wts_focus+2:2,"");
     panel_header("ENGINE","WTS",accent,slot);
-    unsigned index=1+(cb_scan*7+63)/127;
-    panel_value(shape,"SHAPE ",index," / 8");panel_title("Wave Table Synth",shape);
-    panel_stage(102);
-    for(int k=7;k>=0;k--)cb_trace(k*127,panel_mix(P_STAGE,accent,18+5*(7-k)),1);
-    cb_trace(cb_scan*7,accent,3);
-    unsigned x=204*cb_scan/127;cv_rect(10,92,204,2,P_RULE);cv_rect(10,92,x,2,accent);cv_rect(8+x,88,5,10,P_TEXT);
-    cv_blit(8,50);cb_number(index,n);panel_control(0,"Shape",n,-1,accent);
-    cb_number(cb_scan,n);panel_control(1,"K2 Scan",n,cb_scan,accent);
+    unsigned index=1+(scan*7+63)/127;
+    panel_value(shape,"SHAPE ",index," / 8");
+    wts_home_led_title(shape);
+    wts_home_tunnel(scan,accent);
+    cb_number(index,n);panel_control(0,"Shape",n,-1,accent);
+    panel_control(1,"K2 Scan","",scan,accent);
+    wts_home_scan_number(scan);
 }
 static void cb_draw_roll(void){
     unsigned selected=0,selectedPitch=0,selectedGate=0;
