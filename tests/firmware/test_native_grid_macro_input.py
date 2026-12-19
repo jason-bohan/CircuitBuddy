@@ -115,9 +115,39 @@ class NativeGridMacroInput(unittest.TestCase):
             self.assertFalse(state["running"])
             self.assertEqual((state["notes"], state["edits"]), ([], []))
 
-    def test_only_nonzero_bounded_integer_start_is_newly_accepted(self):
+    def test_length_detent_extends_only_the_held_pitch_in_a_shared_column(self):
+        with self.panel() as command:
+            def edge(group, index, value):
+                return self.accepted(command, kind="panel", group=group, index=index, value=value)
+
+            edge(2, 8, 1)  # Sample + Track 2 opens the guest WTS roll.
+            self.assertIn(0x0977af, edge(2, 1, 1)["midi"])
+            edge(2, 1, 0)
+            edge(2, 8, 0)
+            for pad, pitch in ((24, 60), (8, 62)):
+                edge(1, pad, 448)
+                self.assertIn(0xab | (pitch << 8) | (1 << 16), edge(1, pad, 0)["midi"])
+            before = self.accepted(command, kind="frame")
+            self.assertEqual(before["pads"][8], before["pads"][24])
+            self.assertNotEqual(before["pads"][8], before["pads"][9])
+            self.assertEqual(before["pads"][9], before["pads"][25])
+
+            edge(1, 8, 448)  # Hold D4 only; C4 is on the same step.
+            longer = edge(5, 3, 16)  # Physical Length is zero-based macro index 3.
+            self.assertEqual([n for n in longer["midi"] if n & 255 in (0xaa, 0xa8)],
+                             [0x013eaa, 0x503ea8])
+            edge(1, 8, 0)
+            after = self.accepted(command, kind="frame")
+            self.assertNotEqual(after["pads"][9], before["pads"][9])
+            self.assertEqual(after["pads"][24:26], before["pads"][24:26])
+            self.assertEqual((after["running"], after["page"], after["revision"]),
+                             (before["running"], before["page"], before["revision"]))
+            self.assertFalse(any(n & 255 in (0xaa, 0xa8) for n in edge(5, 3, -16)["midi"]))
+
+    def test_rejects_invalid_detents_and_unsupported_macros(self):
         with self.panel() as command:
             for group, index, value in (
+                (5, 3, 0), (5, 3, -17), (5, 3, 17), (5, 3, True),
                 (5, 1, 0), (5, 1, -17), (5, 1, 17), (5, 1, 65535), (5, 1, 2**40),
                 (5, 1, True), (5, 1, False), (5, 1, "1"), (5, 1, 1.0), (5, 1, None),
                 (5, True, 1), (5, "1", 1), (5, 0, 1), (5, 2, -1), (5, 7, 1),

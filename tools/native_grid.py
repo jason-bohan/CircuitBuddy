@@ -113,10 +113,10 @@ class NativeGrid:
                 raise ValueError("Expected integer panel input")
             if not ((group == 2 and index in (*range(10), 13, 14, 16, 17, 19, 20, 25, 26) and value in (0, 1))
                     or (group == 1 and 0 <= index < 32 and (value == 0 or 257 <= value <= 511))
-                    or (group == 5 and index == 1 and 0 < abs(value) <= 16)):
+                    or (group == 5 and index in (1, 3) and 0 < abs(value) <= 16)):
                 raise ValueError("Unknown panel input")
             if group == 5:
-                # Start is a relative turn; the guest ABI reads its low 16 bits as signed.
+                # Start and Length are relative turns; the guest ABI reads its low 16 bits as signed.
                 value &= 0xffff
         elif kind == "step":
             pos = cmd.get("step")
