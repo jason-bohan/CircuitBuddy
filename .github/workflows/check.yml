@@ -49,7 +49,7 @@ jobs:
           python-version: "3.12"
       - name: Install pinned Playwright and Chromium
         run: |
-          python -m pip install playwright==1.66.0
+          python -m pip install playwright==1.66.0 unicorn==2.1.4
           python -m playwright install --with-deps --only-shell chromium
       - name: Play the simulator in a browser
         env:
