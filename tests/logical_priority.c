@@ -36,6 +36,7 @@ static CBLogicalState drawn(const CBLogicalState *s){
         d.bass_envmod=d.bass_decay=d.bass_accent=d.bass_drive=d.bass_wave=d.bass_slide=d.bass_preset=0;
     }
     for(unsigned p=0;p<CB_TRACKS;p++){size_t n=strlen(d.kit_name[p]);memset(d.kit_name[p]+n,0,sizeof d.kit_name[p]-n);}
+    if(d.page!=CB_KIT){d.kit_hit=d.kit_selected=0;}
     return d;
 }
 /* Compare decoded values, not object representations: assigning a CBNote or
@@ -168,13 +169,37 @@ int main(void){
     cb_kit_held=0;step_room(ROOM);assert(phone->kit_held==0);
     settle();assert(matches_full_snapshot());
 
+    /* E. Short button feedback (VIEW zoom and CURSOR) during PEAKS + TITLE transfer. */
+    cb_page=CB_DRUM;cb_editor_cap=1;cb_view_lo=0;cb_view_hi=CB_MARK_MAX;
+    snprintf(cb_drum_title,sizeof cb_drum_title,"Long_Sample_Name_For_Priority_Check_0123456789_ABCDEFGHIJKLMN");
+    cb_drum_revision++;settle();
+    unsigned cursor_steps=0,view_steps=0;
+    for(unsigned k=1;k<=3;k++){
+        cb_drum_revision++;
+        for(unsigned i=0;i<k;i++)step_room(ROOM);
+        cb_editor_cursor=1500+k*250;
+        cb_view_lo=1000*k;cb_view_hi=CB_MARK_MAX-1000*k;cb_view_revision++;
+        unsigned steps=0;
+        while((phone->cursor!=cb_editor_cursor || phone->view_in!=cb_view_lo || phone->view_out!=cb_view_hi) && steps<64){
+            step_room(ROOM);steps++;
+        }
+        if(steps>cursor_steps)cursor_steps=steps;
+        if(steps>view_steps)view_steps=steps;
+        assert(phone->peaks_known<CB_PEAK_BINS); /* arrived ahead of remaining PEAKS */
+        settle();
+        assert(phone->peaks_known==CB_PEAK_BINS);
+        assert(matches_full_snapshot());
+    }
+
     printf("Room %u packets/step. Worst knob latency: Trim during peaks %u steps (%u packets), "
            "Scan during phrase %u steps (%u packets), Scan sweep %u steps behind with the bar done after %s%u steps. "
-           "Peaks done within %u steps. Tap while blocked: press %s, release %s.\n",
+           "Peaks done within %u steps. Tap while blocked: press %s, release %s. View/Cursor during peaks+title: %u/%u steps.\n",
            ROOM,trim_steps,trim_packets,scan_steps,scan_packets,sweep_worst,phrase_done?"":"never, ",
-           phrase_done?phrase_done:sweep_steps,peaks_steps,saw_press?"shown":"lost",saw_release?"shown":"lost");
+           phrase_done?phrase_done:sweep_steps,peaks_steps,saw_press?"shown":"lost",saw_release?"shown":"lost",
+           view_steps,cursor_steps);
 #ifndef PL_REPORT_ONLY
     assert(trim_steps<=1 && scan_steps<=1);  /* control first: the next step with room */
+    assert(view_steps<=1 && cursor_steps<=1);
     assert(sweep_worst<=1 && phrase_done && phrase_done<=2*20+2); /* fair share for the bar */
     assert(saw_press && saw_release);
 #endif

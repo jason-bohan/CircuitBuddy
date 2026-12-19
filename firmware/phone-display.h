@@ -327,6 +327,11 @@ static int pl_controls(struct logical_view *pl,unsigned port,unsigned editor,uns
             pl->dest=dest;
         }
     }
+    if(cb_page==CB_DRUM && pl->view_revision!=cb_view_revision){
+        uint8_t p[4];pl_u14(p,cb_view_lo);pl_u14(p+2,cb_view_hi);
+        if(!pl_send(port,PL_VIEW,p,sizeof p))return 0;
+        pl->view_revision=cb_view_revision;pl->peaks_at=0;
+    }
     if(cb_page==CB_KIT){
         /* A pad pressed and released while the link was full is still shown pressed
            once, then released: a whole tap never vanishes. */
@@ -397,11 +402,6 @@ static int pl_bulk(struct logical_view *pl,unsigned port,unsigned track,unsigned
         for(unsigned i=0;i<chunk;i++)p[1+i]=(uint8_t)title[pl->title_at+i]&127;
         if(!pl_send(port,PL_TITLE,p,1+chunk))return 0;
         pl->title_at+=chunk;
-    }
-    if(page==CB_DRUM && pl->view_revision!=cb_view_revision){
-        uint8_t p[4];pl_u14(p,cb_view_lo);pl_u14(p+2,cb_view_hi);
-        if(!pl_send(port,PL_VIEW,p,sizeof p))return 0;
-        pl->view_revision=cb_view_revision;pl->peaks_at=0;
     }
     while(page==CB_DRUM && pl->peaks_at<100){
         uint8_t p[41];p[0]=pl->peaks_at;
