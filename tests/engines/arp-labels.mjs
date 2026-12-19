@@ -130,9 +130,9 @@ test("FM-1 panel labels and disables unavailable knobs per page/engine", () => {
   const presets = findKnob("Presets");
   assert.ok(k1 && k2 && k3 && k4 && presets);
 
-  // Local ARP: K1 active ("velocity"), K2/K3/K4/Presets disabled and labeled unavailable.
+  // Local ARP: K1 active ("K1 Mode"), K2/K3/K4/Presets disabled and labeled unavailable.
   dispatchState({page: "arp", arpName: "Off", midi: false, playing: false});
-  assert.equal(k1.getAttribute("aria-label"), "velocity");
+  assert.equal(k1.getAttribute("aria-label"), "K1 Mode");
   assert.equal(k1.getAttribute("aria-disabled"), null);
   assert.equal(k2.getAttribute("aria-label"), "Knob 2 (unavailable)");
   assert.equal(k2.getAttribute("aria-disabled"), "true");

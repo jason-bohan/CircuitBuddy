@@ -84,7 +84,7 @@ window.addEventListener("message",e=>{
    else if(motion)label=i?"Motion destination":"Motion point";
    else if(ed){label=i?"Loop end":"Loop start";disabled=!ed.loop;}
    else if(name)label=name+(i?" fine":" coarse");
-   else if(s.page==="arp"){label=i?"Knob 2 (unavailable)":"velocity";disabled=i===1;}
+   else if(s.page==="arp"){label=i?"Knob 2 (unavailable)":"K1 Mode";disabled=i===1;}
    else if(s.page==="envelope"){label=i?"Knob 2 (unavailable)":"K1 Slope";disabled=i===1;}
    else if(s.page==="trackfx")label=i?"K2 High-pass":"K1 Drive";
    else if(s.page==="fxrack")label=i?"K2 Mix":"K1 FX";
