@@ -20,6 +20,20 @@ Audited main at `c0c66c8`. Start with the [read-only Packs, Kit and Mixer bench]
 | Rhythm simulator controls | A Buddy Grid Mixer press is rejected by the simulator backend. The local fix reached the emulated module and the next Track 2 selection worked. This is not evidence of a hardware Mixer fault. | [#496](https://github.com/jason-bohan/CircuitBuddy/issues/496): land a real-guest browser regression and complete the remaining per-view controls. |
 | Physical release | No code-only result verifies cold/warm attach, USB power, analog audio or real held-note release. | Owner records the exact setup, active project, audio, two-face selection/FX and reconnect. Compare against the [no-write reconnect bench](docs/BENCH_BRIDGE_RECONNECT.md). |
 
+
+## Playability fixes from the first hardware session · 2026-12-19
+
+**Next acceptance pass:** With the pair already connected, load a different backed-up test pack once. The new project's samples and Finger Drums should work, a selected synth should sound like its saved engine, and Rhythm **Note** should show that lane's phrase on the FM-1. No second trip to the browser, no Save, and no new firmware install during this check. Verify the screen and the sound, not just MIDI or a Connected badge.
+
+| Priority | Problem and evidence | Finish line |
+| --- | --- | --- |
+| 1 · Load and follow the correct project | [#512](https://github.com/jason-bohan/CircuitBuddy/issues/512). Follow can bind the previous pack if the pack changes during a card read; [PR #514](https://github.com/jason-bohan/CircuitBuddy/pull/514) guards that race. The extra Follow step remains. | Follow only a confirmed active project, not a Program Change echo or a saved-file read. Test two packs with different drums and saved engine assignments. Select a later synth lane as well as Track 2; verify its sound and its roll. Keep the old take with its original project. |
+| 2 · Report a dropped USB bridge | [#511](https://github.com/jason-bohan/CircuitBuddy/issues/511). Rhythm can drop out while the browser still looks connected. [PR #513](https://github.com/jason-bohan/CircuitBuddy/pull/513) identifies the missing device; physical unplug/replug remains to verify. | Show whether Rhythm or FM-1 is missing. Don't make a dropped link look like an empty pack. Restore the connection state only after the needed MIDI ports return; don't start playback. |
+| 3 · Open the piano roll for Formant | [#515](https://github.com/jason-bohan/CircuitBuddy/issues/515). On the compiled FM-1 emulator, the same Note-view data opened the roll for Organ on Buddy Track 8 but left hosted Formant on its engine page. This does not establish a three-track limit on hardware. | Rhythm **Note** opens the Formant lane's phrase on the FM-1; returning to the controls keeps Formant assigned and keeps sound routed through physical Rhythm Track 8. |
+| 4 · Keep CR-only zoom separate from FM-1 EDIT | [#504](https://github.com/jason-bohan/CircuitBuddy/issues/504). FM-1 local EDIT zoom exists; the requested hardware grid move is not verified. | A Go CR gesture follows the selected note on the Rhythm grid without changing FM-1 zoom, the selected note, or playback. |
+
+**Buddy Play is a separate feature:** the PC bank has 81 presets; the standalone Blunt path is not that bank. Prove a small native preset bank and switching on a disposable card before expanding it. [Current Buddy Play paths](docs/BUDDY_PLAY.md).
+
 ## Agent coordination
 
 > Restored by Claude Code at 16:19. A rewrite of this file at 16:17:37 dropped this section, the claims and the previous product roadmap. That roadmap is preserved in [`docs/ROADMAP-product-2026-12-12.md`](docs/ROADMAP-product-2026-12-12.md); the owner decides how the two merge. **Edit this file in place (add or change your row). Never rewrite it whole**: other agents are writing to it.
