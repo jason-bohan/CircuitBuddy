@@ -183,6 +183,7 @@ export function nativeGrid({pack, project, openPacks, openEffects, openGridFx, n
   }
   function fail(error) {
     failed = true;
+    clearInterval(poll);
     resetTrackTwo();
     invalidateStart();
     cancelTrackTwoHold();
@@ -356,6 +357,7 @@ export function nativeGrid({pack, project, openPacks, openEffects, openGridFx, n
   }, 200);
   function close() {
     generation++;
+    clearInterval(poll);
     const session = token;
     token = "";
     guestSlot = null; startSample = guestSampleHeld = sampleChord = false;
@@ -370,6 +372,7 @@ export function nativeGrid({pack, project, openPacks, openEffects, openGridFx, n
   info.textContent = "Loading Buddy Grid…";
   return {
     command,
+    close,
     afterPanelInput,
     ownsSelection() { return !exited; },
     cancelTrackTwoHold,

@@ -333,6 +333,7 @@ function buildMockCase() {
   assert.equal(arpCalls, 1);
 
   ctrl.fail(new Error("done"));
+  ctrl.close();
 }
 
 // 2. Stock simulator parity checks in web/index.html and web/lab.js
@@ -346,7 +347,9 @@ function buildMockCase() {
   assert.match(lab, /performance\.now\(\)-at>=trackHoldMS/, "Stock track hold restores prior state on release");
   assert.match(lab, /mixerUsesShift=shiftHeld\(\)\|\|e\.shiftKey;if\(mixerUsesShift\)openGridFX\(\);/, "Stock Shift + Mixer opens Grid FX");
   assert.match(lab, /if\(status===0xaf && control===95 && value===1\)openMixer\(\);/, "Buddy Grid plain Mixer message opens Mixer");
-  assert.match(lab, /if\(status===0xaf && control===92 && value>=1\)openPage\("arp"\);/, "Buddy Grid Mixer + Note message opens ARP");
+  assert.match(lab, /if\(mixerHeld\)\{mixerChord=true;openPage\("arp"\);return;\}/, "Stock Mixer + Note opens ARP without firing Mixer or Note");
+  assert.match(lab, /engineArps=\{WTS:0,Organ:0,Rings:0,Bass:0\}/, "Bass has its own ARP mode routed through panelArp");
+  assert.match(lab, /if\(pendingNotes\.get\(id\)===token && bassFocused\(\)\)panelArp\.press\(id,note,velocity\);/, "Bass keys route through panelArp");
   assert.match(lab, /modulePanel\?\.gridFx\?\.\(view==="FX"\);/, "render() syncs Grid FX view with Buddy Grid");
   for (const label of ["Setup", "Sample Mode", "Fixed Velocity", "Expand", "Click", "Mutate", "Side Chain"]) {
     assert.ok(lab.includes(`${label} is not implemented in the simulator.`), `Stock unimplemented shift message for ${label}`);

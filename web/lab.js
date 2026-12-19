@@ -396,6 +396,16 @@ function recordTick(){
 }
 function liveOn(id,note,velocity=127){
  liveOff(id);
+ if(bassFocused()){
+   liveBass.set(id,{note,velocity});
+   if(bassArmed && clock!==null)bassLoop.attack(id,note,velocity,recordTick());
+   if(bassAudio){
+     const held={audio:bassAudio,ref:null};
+     try{held.ref=bassAudio.noteOn(note,velocity,"keys");bassKeys.set(id,held);}
+     catch(error){msg("Could not play Bass · "+error.message);}
+   }
+   return;
+ }
  if(rig.engine==="Rings"){
    liveRings.set(id,{note,velocity});
    if(clock!==null)rings.attack(id,note,velocity,recordTick());
@@ -409,6 +419,11 @@ function liveOn(id,note,velocity=127){
  rig.note(id,note,velocity);
 }
 function liveOff(id){
+ if(bassKeys.has(id)||liveBass.has(id)){
+   releaseBassKey(id);
+   if(liveBass.delete(id) && bassArmed && clock!==null)bassLoop.release(id,recordTick());
+   return;
+ }
  if(liveRings.delete(id)){
    if(clock!==null)rings.release(id,recordTick());
    rings.noteOff(id);return;
@@ -422,26 +437,16 @@ function liveOff(id){
 const panelArp=createArp({attack:liveOn,release:liveOff,tempo:()=>bpm()});
 async function keyDown(id,note,velocity=127){
  if(editPage==="trackTwoPicker")return;
- if(bassFocused()){
-   releaseBassKey(id);
-   liveBass.set(id,{note,velocity});
-   if(bassArmed && clock!==null){bassLoop.attack(id,note,velocity,recordTick());dirty();}
-   // A key can be released or played again while the cold worklet starts.
-   const held={audio:null,ref:null};
-   bassKeys.set(id,held);
-   try{
-     const audio=bassAudio??await restoredBassVoice();
-     if(audio&&bassKeys.get(id)===held){
-       held.ref=audio.noteOn(note,velocity,"keys");
-       held.audio=audio;
-     }
-   }catch(error){if(bassKeys.get(id)===held){bassKeys.delete(id);msg("Could not play Bass · "+error.message);}}
-   return;
- }
  const token={};
  pendingNotes.set(id,token);
  try{
    const audio=enable();
+   if(bassFocused()){
+     await audio;
+     if(!bassAudio)await restoredBassVoice();
+     if(pendingNotes.get(id)===token && bassFocused())panelArp.press(id,note,velocity);
+     return;
+   }
    if(keySound.value==="drums"){
      const lane=tr;
      await audio;
@@ -511,8 +516,10 @@ window.addEventListener("blur",()=>{
  for(const code of typingNotes)keyUp("typing-"+code);
 });
 let arpMode=0;
-const engineArps={WTS:0,Organ:0,Rings:0};
-function setArp(mode){arpMode=clamp(mode,0,3);engineArps[rig.engine]=arpMode;releaseChord();panelArp.setMode(arpMode);pendingNotes.clear();render();}
+const engineArps={WTS:0,Organ:0,Rings:0,Bass:0};
+const activeArpEngine=()=>bassFocused()?"Bass":rig.engine;
+function syncArpMode(){arpMode=engineArps[activeArpEngine()]??0;panelArp.setMode(arpMode);}
+function setArp(mode){arpMode=clamp(mode,0,3);engineArps[activeArpEngine()]=arpMode;releaseChord();panelArp.setMode(arpMode);pendingNotes.clear();render();}
 function captureHeld(){
  if(rings.recording)for(const [id,n] of liveRings)rings.attack(id,n.note,n.velocity,recordTick());
  if(organArmed)for(const [key,n] of liveOrgan)organLoop.attack(key,n.note,n.velocity,recordTick());
@@ -800,6 +807,7 @@ function openPage(name){
    modulePanel?.cancelTrackTwoHold();
    if(editPage==="trackTwoPicker"){stagedEngine=bassLoad=null;}
  }
+ if(name==="arp")syncArpMode();
  editPage=name;render();
 }
 function openTrackTwoPicker(){
@@ -1724,11 +1732,12 @@ const cancelShift=bindHeldButton($("shiftKey"),{
  press(){panelShift=true;paintShift();},
  release(){panelShift=false;paintShift();}
 });
+let mixerHeld=false,mixerChord=false;
 const cancelMixer=bindHeldButton($("mixerKey"),{
- press(e){mixerUsesShift=shiftHeld()||e.shiftKey;if(mixerUsesShift)openGridFX();},
- release(cancelled){if(!cancelled&&!mixerUsesShift)openMixer();}
+ press(e){mixerHeld=true;mixerChord=false;mixerUsesShift=shiftHeld()||e.shiftKey;if(mixerUsesShift)openGridFX();},
+ release(cancelled){const fire=!cancelled&&!mixerUsesShift&&!mixerChord;mixerHeld=false;mixerChord=false;if(fire)openMixer();}
 });
-const cancelNote=bindHeldButton($("seqView"),{press(e){if(shiftHeld()||e.shiftKey){msg("Expand is not implemented in the simulator.");return;}openSequencer();}});
+const cancelNote=bindHeldButton($("seqView"),{press(e){if(shiftHeld()||e.shiftKey){msg("Expand is not implemented in the simulator.");return;}if(mixerHeld){mixerChord=true;openPage("arp");return;}openSequencer();}});
 const cancelFX=bindHeldButton($("fxView"),{press:openTrackFX});
 const clearKey=$("clearKey");
 function paintClear(){
