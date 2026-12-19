@@ -12,7 +12,9 @@
 #define atomic_store_explicit(ptr, val, order) \
     do { __asm__ volatile("" ::: "memory"); *(ptr) = (val); } while (0)
 #endif
+#define CB_KIT_AUDITION_FX 1
 #include "../rhythm-companion/drum-engine.c"
+#undef CB_KIT_AUDITION_FX
 
 #define KIT_POOL_FRAMES 16384u
 #define KIT_PACK_NONE 32u
@@ -80,13 +82,20 @@ static void kit_append_pcm(unsigned pack, unsigned slot, const uint8_t *pcm7, ui
     }
 }
 
-static void kit_sysex_hit(const uint8_t *p, uint32_t n) {
-    if (n != 7u && n != 9u && n != 10u) return;
+static int kit_sysex_hit(const uint8_t *p, uint32_t n) {
+    if (n != 7u && n != 9u && n != 10u) return 0;
     uint8_t msg[12];
     msg[0] = 240u;
     memcpy(msg + 1, p, n);
     msg[n + 1] = 247u;
-    kit_receive(msg, n + 2u, kit_pack, kit_bank);
+    return kit_receive(msg, n + 2u, kit_pack, kit_bank);
+}
+
+static int kit_fx_audition(unsigned pack, unsigned sample, unsigned start,
+                           unsigned drive, unsigned highpass, unsigned lowpass,unsigned trim){
+    if(pack>=32u || pack!=kit_pack || sample>=128u || highpass>127u || trim>127u)return 0;
+    const struct kit_sample *entry=&kit_bank[sample];
+    return enqueue_hit(entry->pcm,entry->frames,96u,start,lowpass,drive,highpass,trim);
 }
 
 static void kit_block(uint32_t n) {
