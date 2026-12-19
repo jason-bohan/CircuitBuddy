@@ -34,7 +34,7 @@ const input={name:"FM-1",state:"connected"},output={name:"FM-1",state:"connected
   sent++;
 }};
 Object.defineProperty(globalThis,"navigator",{value:{requestMIDIAccess:async()=>({inputs:[input],outputs:[output]})},configurable:true});
-const {prefersReducedMotion} = await import("../web/second-screen.js");
+const {prefersReducedMotion, hooks} = await import("../web/second-screen.js");
 await nodes.get("connect").click();
 const send=(cmd,...payload)=>input.onmidimessage({data:[240,125,70,83,cmd,...payload,247]});
 send(16,1,0);send(17,8,1,1,1,0);
@@ -271,3 +271,25 @@ assert.match(html, /@media\s*\(max-height:\s*460px\)/);
 assert.match(html, /@media\s*\(min-width:\s*1024px\)/);
 assert.match(html, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
 assert.match(html, /transition:\s*none/);
+
+// 6. Packet receipt, main-thread decode, draw, and firstDraw timing hooks
+const timings = [];
+const prevTiming = hooks.timing, prevOnTime = hooks.onTime;
+hooks.timing = true;
+hooks.onTime = (what, ms) => timings.push([what, ms]);
+nodes.get("follow").click();
+await connect.click();
+clock = 25000;
+input.onmidimessage({data: [240, 125, 70, 83, 16, 1, 0, 247], timeStamp: 24995});
+input.onmidimessage({data: [240, 125, 70, 83, 17, 11, 1, 1, 1, 0, 247], timeStamp: 24998});
+assert.deepEqual(timings.filter(([w]) => w === "receipt").map(([, ms]) => ms), [5, 2],
+  "receipt timing measures now - e.timeStamp");
+assert.equal(timings.filter(([w]) => w === "decode").length, 2, "decode timing fires for each packet");
+assert.ok(timings.some(([w, ms]) => w === "draw" && Number.isFinite(ms) && ms >= 0), "draw timing fires");
+assert.ok(timings.some(([w, ms]) => w === "firstDraw" && Number.isFinite(ms) && ms >= 0), "firstDraw timing fires");
+timings.length = 0;
+input.onmidimessage({data: [240, 125, 70, 83, 18, 0, 65, 247]});
+assert.equal(timings.filter(([w]) => w === "receipt").length, 0, "missing e.timeStamp does not emit NaN receipt");
+assert.ok(timings.every(([, ms]) => Number.isFinite(ms) && ms >= 0), "all emitted timings are finite");
+hooks.timing = prevTiming;
+hooks.onTime = prevOnTime;
