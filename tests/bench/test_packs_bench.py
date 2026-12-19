@@ -20,7 +20,7 @@ from live_usb_bridge import DEFAULT_HOST_BIN, decode_usb_midi_sysex, encode_midi
 from packs_run import PacksRun
 import paired_packs
 import rhythm_panel_transport
-from rhythm_project_load import BenchPacksSession, PROJECT_SIZE
+from rhythm_project_load import BenchPacksSession, PATTERN_START, PROJECT_SIZE, TRACK_STRIDE, extract_ruse_expected_notes
 
 
 class PacksBench(unittest.TestCase):
@@ -154,6 +154,7 @@ class _BackbeatGuest:
         self.project_bytes = bytearray(PROJECT_SIZE)
         struct.pack_into("<4sI", self.project_bytes, 0, b"RUSE", PROJECT_SIZE)
         self.project_bytes[16:16 + len(b"Buddy Backbeat\0")] = b"Buddy Backbeat\0"
+        self.project_bytes[PATTERN_START:PATTERN_START + 8] = bytes([0x24, 6, 1, 0x64, 7, 255, 0, 0])
         self.project_bytes[0x28CEC:0x28CEC + 8] = bytes([10, 11, 12, 13, 14, 15, 16, 17])
 
     def start(self):
@@ -298,6 +299,88 @@ class BenchEvidenceTests(unittest.TestCase):
         self.assertEqual(result["playback"]["clocks_per_pass"],[0,0])
         self.assertIn("not yet verified",result["detail"])
 
+    @staticmethod
+    def _make_ruse_project(name, hits):
+        image = bytearray(PROJECT_SIZE)
+        struct.pack_into("<4sI", image, 0, b"RUSE", PROJECT_SIZE)
+        encoded = name.encode("ascii") + b"\0"
+        image[16:16 + len(encoded)] = encoded
+        for step_idx, (track, note, vel) in enumerate(hits):
+            pos = PATTERN_START + track * TRACK_STRIDE + step_idx * 8
+            image[pos:pos + 8] = bytes([note, 6, 1, vel, 7, 255, 0, 0])
+        return bytes(image)
+
+    def test_staged_ab_projects_verify_matching_pattern_and_reject_mismatches(self):
+        from unittest.mock import Mock
+        proj_a = self._make_ruse_project("Project A", [(0, 36, 100)])
+        proj_b = self._make_ruse_project("Project B", [(1, 48, 90)])
+
+        self.assertEqual(extract_ruse_expected_notes(proj_a), [[0, 36]])
+        self.assertEqual(extract_ruse_expected_notes(proj_b), [[1, 48]])
+
+        # Load A and verify A's 2-pass pattern passes
+        session_a = self.make_session(["0ff80000", "09902464"])
+        session_a._read_project_bytes = Mock(return_value=proj_a)
+        session_a.state["requested_project"] = {"pack": 0, "slot": 0, "name": "Project A"}
+        self.assertEqual(session_a.readback_project()["status"], "Passed")
+        res_a = session_a.verify_playback()
+        self.assertEqual(res_a["status"], "Passed")
+        self.assertTrue(res_a["playback"]["verified"])
+        self.assertEqual(res_a["playback"]["transport_passes"], 2)
+        self.assertEqual(res_a["playback"]["note_ons_per_pass"], [1, 1])
+        self.assertEqual(res_a["playback"]["expected_notes"], [[0, 36]])
+
+        # Load B and verify B's 2-pass pattern passes
+        session_b = self.make_session(["0ff80000", "0991305a"])
+        session_b._read_project_bytes = Mock(return_value=proj_b)
+        session_b.state["requested_project"] = {"pack": 0, "slot": 1, "name": "Project B"}
+        self.assertEqual(session_b.readback_project()["status"], "Passed")
+        res_b = session_b.verify_playback()
+        self.assertEqual(res_b["status"], "Passed")
+        self.assertTrue(res_b["playback"]["verified"])
+        self.assertEqual(res_b["playback"]["expected_notes"], [[1, 48]])
+
+        # Checking A's emitted notes against loaded B is rejected
+        session_mismatch = self.make_session(["0ff80000", "09902464"])
+        session_mismatch._read_project_bytes = Mock(return_value=proj_b)
+        session_mismatch.state["requested_project"] = {"pack": 0, "slot": 1, "name": "Project B"}
+        self.assertEqual(session_mismatch.readback_project()["status"], "Passed")
+        res_mismatch = session_mismatch.verify_playback()
+        self.assertEqual(res_mismatch["status"], "Blocked")
+        self.assertFalse(res_mismatch["playback"]["verified"])
+
+        # Pass-to-pass pattern drift is rejected
+        passes = iter([["0991305a"], ["09902464"]])
+        session_drift = self.make_session()
+        session_drift.guest.tick = lambda _: next(passes)
+        session_drift._read_project_bytes = Mock(return_value=proj_b)
+        session_drift.state["requested_project"] = {"pack": 0, "slot": 1, "name": "Project B"}
+        self.assertEqual(session_drift.readback_project()["status"], "Passed")
+        res_drift = session_drift.verify_playback()
+        self.assertEqual(res_drift["status"], "Blocked")
+        self.assertFalse(res_drift["playback"]["verified"])
+
+        # Stale active_slot is rejected
+        session_stale = self.make_session(["09902464"])
+        session_stale._read_project_bytes = Mock(return_value=proj_a)
+        session_stale.state["requested_project"] = {"pack": 0, "slot": 0, "name": "Project A"}
+        self.assertEqual(session_stale.readback_project()["status"], "Passed")
+        session_stale.state["active_slot"] = 1
+        res_stale = session_stale.verify_playback()
+        self.assertEqual(res_stale["status"], "Blocked")
+        self.assertFalse(res_stale["playback"]["verified"])
+
+        # Transport-only and velocity-zero note-ons are rejected even with expected_notes
+        for bad_packets in (["0ff80000"], ["09902400"]):
+            with self.subTest(bad_packets=bad_packets):
+                session_bad = self.make_session(bad_packets)
+                session_bad._read_project_bytes = Mock(return_value=proj_a)
+                session_bad.state["requested_project"] = {"pack": 0, "slot": 0, "name": "Project A"}
+                self.assertEqual(session_bad.readback_project()["status"], "Passed")
+                res_bad = session_bad.verify_playback()
+                self.assertEqual(res_bad["status"], "Blocked")
+                self.assertFalse(res_bad["playback"]["verified"])
+
 @unittest.skipUnless(DEFAULT_HOST_BIN.is_file() and (shutil.which("node") or shutil.which("node.exe")),
                      "build the native FM-1 and provide Node.js")
 class BenchSessionWorkflowTests(unittest.TestCase):
@@ -381,11 +464,12 @@ class BenchSessionWorkflowTests(unittest.TestCase):
                 )
 
                 playback = post_and_wait(f"{sid}/verify_playback")
-                self.assertEqual(playback["status"], "Blocked", playback)
-                self.assertFalse(playback["playback"]["verified"])
+                self.assertEqual(playback["status"], "Passed", playback)
+                self.assertTrue(playback["playback"]["verified"])
                 self.assertEqual(playback["playback"]["transport_passes"], 2)
                 self.assertEqual(playback["playback"]["note_ons_per_pass"], [1, 1])
-                self.assertIn("not yet verified", playback["detail"])
+                self.assertEqual(playback["playback"]["expected_notes"], [[0, 36]])
+                self.assertIn("Verified 2/2", playback["detail"])
                 self.assertEqual(playback["playback"]["clocks_per_pass"], [2, 2])
                 self.assertEqual(playback["transport_state"], "Stopped")
             finally:

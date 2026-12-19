@@ -9,6 +9,9 @@ NOVATION_FILE_PREFIX = [240, 0, 32, 41, 1, 99, 3]
 SETTINGS_QUERY = [240, 0, 32, 41, 1, 99, 73, 247]
 SETTINGS_HEADER = [240, 0, 32, 41, 1, 99, 9]
 PROJECT_SIZE = 0x29484
+PATTERN_START = 0x2E4
+TRACK_STRIDE = 0x5140
+PATTERN_STRIDE = 0xA28
 
 
 def decode_usb_midi_packets(packets):
@@ -59,6 +62,29 @@ def _unpack_7bit(data):
                 break
             out.append(data[i + j] | (((hdr >> (j - 1)) & 1) << 7))
     return bytes(out)
+
+
+def extract_ruse_expected_notes(image, channels=None):
+    """Extract unique (channel, note) pairs with velocity > 0 from a RUSE v1 project image."""
+    if len(image) != PROJECT_SIZE or image[:4] != b"RUSE":
+        raise ValueError("Expected a valid RUSE project image")
+    ch_map = list(channels) if channels is not None else list(range(8))
+    notes = set()
+    for track in range(8):
+        ch = (ch_map[track] if track < len(ch_map) else track) & 0x0F
+        for pat in range(8):
+            base = PATTERN_START + track * TRACK_STRIDE + pat * PATTERN_STRIDE
+            for step_idx in range(32):
+                step = image[base + step_idx * 8:base + (step_idx + 1) * 8]
+                if (step[2] & 63) and 1 <= step[3] <= 127:
+                    notes.add((ch, step[0] & 0x7F))
+    return [list(pair) for pair in sorted(notes)]
+
+
+def _normalize_expected_notes(expected_notes):
+    if not expected_notes:
+        return set()
+    return {(int(ch) & 0x0F, int(note) & 0x7F) for ch, note in expected_notes}
 
 
 class BenchPacksSession(PairedPacksSession):
@@ -328,6 +354,7 @@ class BenchPacksSession(PairedPacksSession):
                 "sha256": hashlib.sha256(image).hexdigest(),
                 "tracks": list(image[0x28CEC:0x28CEC + 8]),
                 "channels": settings["channels"],
+                "expected_notes": extract_ruse_expected_notes(image, settings["channels"]),
             }
             self.state.update(active_slot=pack_id, saved_project=info, status="Passed",
                 detail=f"Read saved project '{name}' (Pack {pack_id + 1}, Slot {slot + 1}). "
@@ -339,9 +366,11 @@ class BenchPacksSession(PairedPacksSession):
         except (RuntimeError, ValueError, OSError, TimeoutError) as exc:
             return self._failure(exc)
 
-    def verify_playback(self, passes=2):
+    def verify_playback(self, passes=2, expected_notes=None):
         if not self.state["session_open"]:
             raise RuntimeError("Open a paired Packs session before verifying playback")
+        if passes < 1:
+            raise ValueError("passes must be at least 1")
         self.state["playback"] = None
         saved = self.state.get("saved_project")
         if not saved:
@@ -352,11 +381,45 @@ class BenchPacksSession(PairedPacksSession):
             return blocked
         clocks_per_pass = []
         note_ons_per_pass = []
+        observed_per_pass = []
         completed_passes = 0
+        raw_expected = saved.get("expected_notes") if expected_notes is None else expected_notes
+        expected_set = _normalize_expected_notes(raw_expected)
         try:
-            if self._query_settings()["active_pack"] != saved["pack"]:
-                self.state.update(requested_project=None, saved_project=None, status="Blocked",
-                                  detail="The Rhythm changed packs. Read the requested project again.")
+            active_pack = self._query_settings()["active_pack"]
+            active_slot = self.state.get("active_slot")
+            if active_pack != saved.get("pack") or (active_slot is not None and active_slot != saved.get("pack")):
+                self.state.update(
+                    requested_project=None,
+                    saved_project=None,
+                    playback={
+                        "passes": passes,
+                        "transport_passes": 0,
+                        "clocks_per_pass": [],
+                        "note_ons_per_pass": [],
+                        "expected_notes": [list(pair) for pair in sorted(expected_set)],
+                        "observed_notes_per_pass": [],
+                        "verified": False,
+                    },
+                    status="Blocked",
+                    detail="The Rhythm changed packs. Read the requested project again.",
+                )
+                return self.snapshot()
+            req = self.state.get("requested_project")
+            if req is not None and (req.get("pack") != saved.get("pack") or req.get("slot") != saved.get("slot")):
+                self.state.update(
+                    playback={
+                        "passes": passes,
+                        "transport_passes": 0,
+                        "clocks_per_pass": [],
+                        "note_ons_per_pass": [],
+                        "expected_notes": [list(pair) for pair in sorted(expected_set)],
+                        "observed_notes_per_pass": [],
+                        "verified": False,
+                    },
+                    status="Blocked",
+                    detail="Saved project does not match the requested slot. Read the requested project again.",
+                )
                 return self.snapshot()
             for _ in range(passes):
                 play_state = self.transport("play")
@@ -364,27 +427,48 @@ class BenchPacksSession(PairedPacksSession):
                     break
                 msgs = self._observe_packets(self.guest.tick(250))
                 clocks = sum(1 for m in msgs if m == [248])
-                notes = sum(1 for m in msgs if len(m)==3 and m[0] & 0xF0 == 0x90 and m[2] > 0)
+                notes = [(m[0] & 0x0F, m[1] & 0x7F) for m in msgs if len(m) == 3 and (m[0] & 0xF0) == 0x90 and m[2] > 0]
                 clocks_per_pass.append(clocks)
-                note_ons_per_pass.append(notes)
+                note_ons_per_pass.append(len(notes))
+                observed_per_pass.append(notes)
                 stop_state = self.transport("stop")
                 if stop_state.get("transport_state") != "Stopped":
                     break
                 completed_passes += 1
+
+            verified = False
+            status = "Blocked"
+            if completed_passes != passes:
+                detail = f"Transport only completed {completed_passes}/{passes} Play/Stop passes."
+            elif not all(note_ons_per_pass):
+                detail = "At least one pass emitted no note-on events. Transport alone is not playback proof."
+            elif not expected_set:
+                detail = "MIDI notes observed. They are not yet verified against the intended project's pattern."
+            elif len({tuple(evs) for evs in observed_per_pass}) != 1:
+                detail = f"Playback note-on pattern differed across {passes} passes."
+            elif set(observed_per_pass[0]) != expected_set:
+                detail = (
+                    f"Playback note-on pattern {sorted(set(observed_per_pass[0]))} "
+                    f"did not match expected project pattern {sorted(expected_set)}."
+                )
+            else:
+                verified = True
+                status = "Passed"
+                detail = (
+                    f"Verified {completed_passes}/{passes} Play/Stop passes matching expected project pattern "
+                    f"({sum(note_ons_per_pass)} note-ons across {len(expected_set)} expected note(s))."
+                )
+
             self.state["playback"] = {
                 "passes": passes,
                 "transport_passes": completed_passes,
                 "clocks_per_pass": clocks_per_pass,
                 "note_ons_per_pass": note_ons_per_pass,
-                "verified": False,
+                "expected_notes": [list(pair) for pair in sorted(expected_set)],
+                "observed_notes_per_pass": [[list(pair) for pair in evs] for evs in observed_per_pass],
+                "verified": verified,
             }
-            if completed_passes != passes:
-                detail = f"Transport only completed {completed_passes}/{passes} Play/Stop passes."
-            elif not all(note_ons_per_pass):
-                detail = "At least one pass emitted no note-on events. Transport alone is not playback proof."
-            else:
-                detail = "MIDI notes observed. They are not yet verified against the intended project's pattern."
-            self.state.update(status="Blocked", detail=detail)
+            self.state.update(status=status, detail=detail)
             return self.snapshot()
         except (RuntimeError, ValueError, OSError, TimeoutError) as exc:
             return self._failure(exc)

@@ -49,7 +49,7 @@ same external interpreter and its two required patches described in
 No engine binary or GPL interpreter is bundled in CircuitBuddy.
 
 ```sh
-CB_ARRHYTHMIA_SDK="$SDK" python -B -m unittest discover -s tests -p test_303_rehearsal.py -v
+CB_ARRHYTHMIA_SDK="$SDK" python -B -m unittest discover -s tests/bench -p test_303_rehearsal.py -v
 python -I -B "$SDK/tools/module.py" card engine-put --check=7474 "$SDK/web/engines/303.dse"
 python -I -B tools/rehearse_303.py --sdk "$SDK" --harness /path/to/dsp-harness --out /path/to/new/303-take
 ```

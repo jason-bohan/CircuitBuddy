@@ -7,7 +7,7 @@ The OP-Z is a useful reference for a screen that responds to physical controls, 
 Run the following after generating the host simulator headers with the Linux setup in the README:
 
 ```sh
-python -B -m unittest discover -s tests -p 'test_display_feedback.py'
+python -B -m unittest discover -s tests/firmware -p 'test_display_feedback.py'
 ```
 
 The regression drives the existing firmware sender and iPhone decoder with fixed packet budgets. It simulates **the state after a control changes**; it does not press an actual knob or draw an iPhone frame.

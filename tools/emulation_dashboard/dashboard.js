@@ -365,10 +365,11 @@ function paintPacks(run) {
   el("packs-transport").textContent = `Last Rhythm report: ${run.transport_state || "Unknown"} · Control via ${run.transport_source || "external MIDI"}`;
   const proj = run.saved_project;
   el("packs-project").hidden = !proj;
-  el("packs-project").textContent = proj ? `Saved project (active unverified): Pack ${proj.pack + 1}, Slot ${proj.slot + 1} · ${proj.name} (${proj.size} bytes)` : "";
   const pb = run.playback;
+  const projLabel = pb && pb.verified ? "verified" : "active unverified";
+  el("packs-project").textContent = proj ? `Saved project (${projLabel}): Pack ${proj.pack + 1}, Slot ${proj.slot + 1} · ${proj.name} (${proj.size} bytes)` : "";
   el("packs-playback").hidden = !pb;
-  el("packs-playback").textContent = pb ? `Transport: ${pb.transport_passes}/${pb.passes} passes · note-ons ${pb.note_ons_per_pass.join("/")} · clocks ${pb.clocks_per_pass.join("/")}` : "";
+  el("packs-playback").textContent = pb ? `Transport: ${pb.transport_passes}/${pb.passes} passes · note-ons ${pb.note_ons_per_pass.join("/")} · clocks ${pb.clocks_per_pass.join("/")} · ${pb.verified ? "pattern verified" : "unverified"}` : "";
   el("packs-result").textContent = run.detail ? status + " · " + run.detail : status;
   const frame = el("packs-frame");
   if (run.capture) {
