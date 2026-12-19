@@ -81,6 +81,7 @@ class CueBand(unittest.TestCase):
         script = ["wait 100", sysex(*KIT), "wait 80", f"expect cb_page {CB_KIT}", "shot before.png",
                   sample("panel_full_clears"),
                   band(2, "Kick", 0, 40), "wait 30", "expect cb_readout 40", "shot sound.png",
+                  band(2, "Kick", 2, 60), "wait 30", "expect cb_readout 60",
                   band(2, "LOCK step 5", 1, 100), "wait 30", "expect cb_readout 100", "shot lock.png",
                   "wait 1600", "expect cb_readout -1", "wait 30", "shot after.png",
                   sample("panel_full_clears")]
@@ -96,7 +97,7 @@ class CueBand(unittest.TestCase):
 
     def test_malformed_band_messages_are_ignored(self):
         script = ["wait 100", sysex(*KIT), "wait 80",
-                  sysex(108, 3, *b"x"), sysex(108, 2, 2, 5, *b"x"), sysex(108, 2), "wait 30",
+                  sysex(108, 3, *b"x"), sysex(108, 2, 3, 5, *b"x"), sysex(108, 2), "wait 30",
                   "expect cb_band 0", "expect cb_readout -1", f"expect cb_page {CB_KIT}"]
         self.run_shots(script)
 

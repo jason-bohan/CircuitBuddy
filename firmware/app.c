@@ -546,7 +546,7 @@ int app_sysex(const uint8_t *p,uint32_t n){
     if(p[3]==49 && n==8){cb_read_take(p,track_focus,0);return 1;}
     if(p[3]==108 && n>=5 && p[4]<=2){
         if(p[4]==2){
-            if(n<7 || p[5]>1)return 1;
+            if(n<7 || p[5]>2)return 1;
             cb_readout_param=p[5];cb_readout_value=p[6];cb_copy(cb_readout,sizeof cb_readout,p+7,n-7);
             cb_readout_until=(plat_ms()+1500u)|1u;cb_readout_rev++;cb_kit_dirty=1;return 1;
         }
@@ -1719,7 +1719,8 @@ static void cb_draw_kit(unsigned force){
         /* K-style readout of the Rhythm Start knob: target, parameter, ring and value. */
         uint16_t c=cb_readout[0]=='L'?P_LILAC:P_MINT;char value[8];cb_number(cb_readout_value,value);
         cv_begin(224,49,C_BLACK);cv_rect(0,0,224,1,P_RULE);panel_ring(0,8,21,cb_readout_value,c);
-        int x=cv_text(30,3,&FONT_XS,cb_readout_param?"CUTOFF":"START",c);
+        const char *label=cb_readout_param==2?"DRIVE":cb_readout_param?"CUTOFF":"START";
+        int x=cv_text(30,3,&FONT_XS,label,c);
         char target[40];panel_filename(cb_readout,target,214-x,&FONT_XS);
         cv_text(x+8,3,&FONT_XS,target,P_TEXT);cv_text(30,17,&FONT_M,value,P_TEXT);cv_blit(8,152);
     }else if(layout || hit!=select || flags!=cb_kit_flags || readout!=cb_readout_rev){

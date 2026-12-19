@@ -65,7 +65,7 @@ try{
 
   // 4. Other knobs keep their behaviour with the Mixer closed: consumed, nothing sent.
   before=toFM.length;
-  for(const control of [80,82,83,84,85,87])emit(ri,[175,control,70]);
+  for(const control of [80,82,83,85,87])emit(ri,[175,control,70]);
   assert.equal(toFM.length,before);
   assert.equal(rack.kitState().cutoff[0],107);
   console.log("Rhythm knob 7: Mixer trim unchanged, kit cutoff base edit, held-hit lock and CUTOFF readout passed.");
