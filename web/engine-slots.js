@@ -378,6 +378,12 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     fm.send(bandMessage(2,hit?"LOCK step "+(kitHold.step+1):name.replace(/\.wav$/i,""),param,value));
     return value;
   }
+  function editFocusedKitSound(id,delta){
+    // Physical Rhythm turns follow confirmed rack focus, not the editor default.
+    // A held hit on a different lane is stale; never redirect it into a base edit.
+    if(kitHold && kitHold.track!==rackFocus)return null;
+    return editKitSound(id,delta,rackFocus);
+  }
   function clearKitLock(id,track=kitHold?.track??0){
     const hit=heldKitNote(track);
     if(!hit || !(id in kitShape) || hit[id]===undefined)return false;
@@ -972,7 +978,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     hostedControl(index,cc,value,previous){
       if(index===selected && slots[index]?.type===formant)slots[index].take.control(cc===22?24:cc,value,previous);
     },
-    holdKitHit,releaseKitHit,selectKitSound,editKitSound,clearKitLock,kitFocused:()=>!!slots[rackFocus]?.kit,mode(value){if(selected<2)return false;record(value==="replace"?5:4);return true;},restore,stop(){
+    holdKitHit,releaseKitHit,selectKitSound,editKitSound,editFocusedKitSound,clearKitLock,kitFocused:()=>!!slots[rackFocus]?.kit,mode(value){if(selected<2)return false;record(value==="replace"?5:4);return true;},restore,stop(){
     // A pending cue's amber band (108 kind 0) stays until replaced; nothing will replace it after Stop, so clear it.
     if(launcher?.pending || undoing)try{fm.send(bandMessage(0,""));}catch{}   // the port may already be gone
     for(let i=2;i<slots.length;i++)if(slots[i] && slots[i].take.state!=="idle"){

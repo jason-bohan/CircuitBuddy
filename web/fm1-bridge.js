@@ -493,7 +493,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
         // Mixer closed: on Formant these are native synth macros, not sample filters.
         else if(!formant.turn(data) && slots.kitFocused()){
           const param=control===84?"drive":control===86?"cutoff":null;
-          if(param)slots.editKitSound(param,data[2]-64);
+          if(param)slots.editFocusedKitSound(param,data[2]-64);
         }
         return;
       }
