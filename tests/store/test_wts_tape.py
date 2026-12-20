@@ -81,6 +81,102 @@ class TapeBrowser(unittest.TestCase):
                                             zip(dry["samples"], fallback["samples"], strict=True)), 1e-6)
                 self.assertIn("error", render("rhythm-fx.js"))
 
+    def test_echo_throw_feeds_only_wts_while_held(self):
+        from playwright.sync_api import sync_playwright
+        with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:
+            with pw.chromium.launch(channel=os.getenv("CB_BROWSER_CHANNEL") or None) as browser:
+                page = browser.new_page()
+                page.goto(url + "/audio.js")
+                result = page.evaluate("""async () => {
+                    const {AudioRig} = await import("./audio.js");
+                    const rate = 24000;
+                    async function render(throwing, wts) {
+                        const ctx = new OfflineAudioContext(2, rate, rate), rig = new AudioRig();
+                        window.AudioContext = function(){return ctx};
+                        ctx.resume = async () => {};
+                        const patch={on:false,drive:34,wow:29,flutter:15,mix:72};
+                        rig.setWtsTape(patch);
+                        await rig.enable();
+                        rig.master(85,0,true);
+                        if(wts) for(const time of [.07,.46]){
+                            const pulse=ctx.createBufferSource();
+                            pulse.buffer=ctx.createBuffer(1,240,rate);
+                            pulse.buffer.getChannelData(0).fill(.6);
+                            pulse.connect(rig.wtsTape.input);
+                            pulse.start(time);
+                        }
+                        rig.drum(0,100,.08,[64,0,127,88,0,0,127,0],0);
+                        if(throwing) for(const [time,active] of [[.03,true],[.15,false]]){
+                            ctx.suspend(time).then(()=>{
+                                rig.setWtsEchoThrow(active);
+                                return OfflineAudioContext.prototype.resume.call(ctx);
+                            });
+                        }
+                        const audio=await ctx.startRendering();
+                        return {audio,patch:rig.tapePatch};
+                    }
+                    function delta(a,b,start,end){
+                        let energy=0,n=0;
+                        for(let ch=0;ch<2;ch++){
+                            const x=a.audio.getChannelData(ch),y=b.audio.getChannelData(ch);
+                            for(let i=Math.round(start*rate);i<Math.round(end*rate);i++,n++)energy+=(x[i]-y[i])**2;
+                        }
+                        return Math.sqrt(energy/n);
+                    }
+                    // Fail fast before scheduling a suspended graph if the control doesn't exist.
+                    if(typeof AudioRig.prototype.setWtsEchoThrow!=="function")throw Error("Echo Throw is unimplemented");
+                    const dry=await render(false,true), wet=await render(true,true);
+                    const drums=await render(false,false), drumsWet=await render(true,false);
+                    return {early:delta(wet,dry,0,.24),tail:delta(wet,dry,.30,.34),
+                            repeat:delta(wet,dry,.54,.58),lateInput:delta(wet,dry,.69,.74),
+                            drums:delta(drumsWet,drums,0,1),patch:wet.patch};
+                }""")
+                self.assertLess(result["early"], 1e-6, result)
+                self.assertGreater(result["tail"], .005, result)
+                self.assertGreater(result["repeat"], .001, result)
+                self.assertLess(result["repeat"], result["tail"], result)
+                self.assertLess(result["lateInput"], 1e-5, result)
+                self.assertLess(result["drums"], 1e-6, result)
+                self.assertEqual(result["patch"], dict(on=False,drive=34,wow=29,flutter=15,mix=72))
+
+    def test_echo_throw_button_is_momentary(self):
+        from playwright.sync_api import expect, sync_playwright
+        with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:
+            saved = dict(on=False, drive=42, wow=26, flutter=11, mix=55)
+            song = {**backbeat(), "engine":"WTS"}
+            revision = call(url, song)["revision"]
+            call(url, dict(revision=revision, pattern={**song, "tape":saved}))
+            with pw.chromium.launch(channel=os.getenv("CB_BROWSER_CHANNEL") or None) as browser:
+                page = browser.new_page()
+                page.goto(url + "/?pattern=buddy-backbeat&card=sim")
+                expect(page.locator("#status")).to_contain_text("Loaded Buddy Backbeat")
+                page.locator("#play").click()
+                page.locator("#inserts").click()
+                page.locator("#menuRows").get_by_role("button", name="Tape FX").click()
+                button = page.get_by_role("button", name="Hold Echo Throw")
+                button.hover()
+                page.mouse.down()
+                expect(button).to_have_attribute("aria-pressed", "true")
+                page.mouse.move(1, 1)
+                page.mouse.up()
+                expect(button).to_have_attribute("aria-pressed", "false")
+                button.focus()
+                page.keyboard.down("Space")
+                expect(button).to_have_attribute("aria-pressed", "true")
+                page.keyboard.up("Space")
+                expect(button).to_have_attribute("aria-pressed", "false")
+                page.keyboard.down("Enter")
+                expect(button).to_have_attribute("aria-pressed", "true")
+                page.locator("#play").focus()
+                expect(button).to_have_attribute("aria-pressed", "false")
+                page.keyboard.up("Enter")
+                expect(page.locator("#play")).to_have_attribute("aria-label", "Stop")
+                page.locator("#save").click()
+                expect(page.locator("#status")).to_contain_text("Saved Buddy Backbeat")
+                pattern = call(url)["pattern"]
+                self.assertEqual(pattern["tape"], saved)
+                self.assertFalse(any("echo" in key.lower() for key in pattern))
+
     def test_render_wts_with_backbeat_and_return_to_dry(self):
         from playwright.sync_api import sync_playwright
         with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:

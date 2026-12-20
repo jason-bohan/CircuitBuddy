@@ -97,6 +97,7 @@ export class AudioRig {
   }
   setChorus(settings){this.chorusSettings=settings;this.chorus?.set(settings);}
   setWtsTape(patch=defaultTape){this.tapePatch=patch;return this.wtsTape?.set(patch);}
+  setWtsEchoThrow(held){this.wtsTape?.echoThrow(held);}
   setWtsUnison(patch=defaultWtsUnison){this.wtsUnisonPatch=patch;this.wtsUnison?.set(patch);}
   applyFxRack(){
     const {chorus,tape}=this.fxRack.audioSettings();

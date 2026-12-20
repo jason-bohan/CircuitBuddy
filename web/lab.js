@@ -604,6 +604,48 @@ function setTape(patch){
 function editTape(changes){setTape({...tape,...changes});dirty();render();}
 $("tapeOn").onclick=()=>editTape({on:!tape.on});
 for(const knob of tapeControls)knob.oninput=()=>editTape({[knob.dataset.tape]:Number(knob.value)});
+const echoThrowButton=$("echoThrow");
+const echoThrowAvailable=()=>rig.engine==="WTS"&&keySound.value==="project";
+let echoHold=null;
+function releaseEchoThrow(){
+ if(!echoHold)return;
+ echoHold=null;
+ rig.setWtsEchoThrow(false);
+ echoThrowButton.setAttribute("aria-pressed","false");
+}
+async function holdEchoThrow(source){
+ if(echoHold || !echoThrowAvailable() || echoThrowButton.disabled || $("tapeControls").hidden)return;
+ const hold=echoHold={source};
+ echoThrowButton.setAttribute("aria-pressed","true");
+ try{
+   await enable();
+   if(echoHold===hold)rig.setWtsEchoThrow(true);
+ }catch{
+   if(echoHold===hold){releaseEchoThrow();msg("Echo Throw needs browser audio.");}
+ }
+}
+echoThrowButton.onpointerdown=e=>{
+ if(e.button!==0||!e.isPrimary||echoHold)return;
+ e.preventDefault();
+ echoThrowButton.setPointerCapture(e.pointerId);
+ void holdEchoThrow(e.pointerId);
+};
+for(const type of ["pointerup","pointercancel","lostpointercapture"])
+ echoThrowButton.addEventListener(type,e=>{if(echoHold?.source===e.pointerId)releaseEchoThrow();});
+echoThrowButton.onkeydown=e=>{
+ if(!["Space","Enter"].includes(e.code))return;
+ e.preventDefault();e.stopPropagation();
+ if(!e.repeat)void holdEchoThrow(e.code);
+};
+echoThrowButton.onkeyup=e=>{
+ if(!["Space","Enter"].includes(e.code))return;
+ e.preventDefault();e.stopPropagation();
+ if(echoHold?.source===e.code)releaseEchoThrow();
+};
+echoThrowButton.onblur=releaseEchoThrow;
+window.addEventListener("blur",releaseEchoThrow);
+document.addEventListener("visibilitychange",()=>{if(document.hidden)releaseEchoThrow();});
+
 // Browser session only: does not change a project, hardware or Rhythm sends.
 let unison={...defaultWtsUnison};
 const unisonAvailable=()=>rig.engine==="WTS"&&keySound.value==="project";
@@ -881,6 +923,8 @@ function showMenu(){
    $("unisonUnavailable").hidden=unisonPlayable;
  }
  $("tapeControls").hidden=!tapePage;
+ echoThrowButton.disabled=!echoThrowAvailable();
+ if(!tapePage || echoThrowButton.disabled)releaseEchoThrow();
  if(tapePage){
    $("tapeOn").textContent=tape.on?"Bypass Tape FX":"Enable Tape FX";
    $("tapeOn").setAttribute("aria-pressed",String(tape.on));
@@ -1917,6 +1961,7 @@ function schedule(){
  }
 }
 function stop(){
+ releaseEchoThrow();
  if(clock!==null)modulePanel?.command({kind:"stop"});
  starting=false;
  finishPad();padHead=-1;heardMacros={};livePad.clear();sequencedPad.clear();phraseVoices.clear();padLoop.ends.clear();bloom.clear();
