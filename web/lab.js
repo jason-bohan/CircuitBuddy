@@ -220,6 +220,7 @@ function fillStep(lane,tick,verse){
  const velocity=lane===1&&!verse.on?fillSnareVelocity(column):0;
  return velocity?{on:true,velocity,repeats:1}:verse;
 }
+const probabilityLevel=hit=>hit.probability??8;
 function editorStep(n){
  if(!editingFill)return steps[n];
  const lane=Math.floor(n/stride),col=n%stride;
@@ -239,6 +240,7 @@ let kitPages=query.get("view")==="kit-grid",kitFollow=true,packPicker;
 let sampleHeld=false;
 let buddyPlayRack=keySound.value!=="project";
 let tr=0,selected=0,page=0,view="Steps",fx="",cursor=-1,midi=true,line=true,pop=null;
+let probabilityPress=null;
 const playButtons=["play","ringsRollPlay","organRollPlay","organPlay","backbeatKeysPlay"].map($);
 let starting=false, initialProject=null, paintedTransport=null;
 let clock=null,epoch=0,nextTime,nextCol,gesture=new Map(),timers=new Set(),pendingNotes=new Map();
@@ -1182,6 +1184,7 @@ function render(){
  }
  if(stock&&shiftHeld())velocityKey.dataset.velocityMode=stockFixedVelocity?"fixed":"variable";
  else delete velocityKey.dataset.velocityMode;
+ if(view==="Probability"&&!stockProbabilityAvailable())leaveRhythmEffectView();
  paintTransport();
  const shortcuts=buddyShortcuts(),motion=inPadMotion();
  for(const [id,legend,action] of [["sampleRecKey","Drum Pads","Take editor"],["gateKey","Micro Step",motion?"Apply move":"Loop on / off"],["patternSettingsKey","Probability",motion?"Leave Motion":"Motion editor"]]){
@@ -1195,6 +1198,12 @@ function render(){
    }
  }
  $("sampleRecKey").classList.toggle("active",view==="DrumPads");
+ const probabilityKey=$("patternSettingsKey");
+ if(stockProbabilityAvailable()){
+   probabilityKey.disabled=false;delete probabilityKey.dataset.unimplemented;
+   probabilityKey.title="Shift + Pattern Settings: Step Probability";
+ }
+ probabilityKey.classList.toggle("active",view==="Probability");
  if(stockMixerArrows()){
    $("first").setAttribute("aria-label","Mixer Pan page");
    $("second").setAttribute("aria-label","Mixer Level page");
@@ -1332,6 +1341,7 @@ function render(){
  $("fxView").classList.toggle("active",view==="TrackFX");$("fxView").setAttribute("aria-pressed",view==="TrackFX");
  const recState=(organArmed||padArmed||rings.recording||bassArmed)?" · REC ARMED":"";
  $("viewInfo").textContent=(view==="DrumPads"?"Live Drum Pads · "+(stockFixedVelocity?"Fixed at 96":"Variable velocity")+" · Audition only":view==="TrackFX"?"Track FX · "+(sendFamily==="delay"?"Delay":"Reverb")+" sends · Session only":view==="FX"?"Demo pack: hold pad 27 for 1/16 Gater. Pad 16 latches for this view only. Other pads are not implemented.": (buddyPlayRack?"Buddy Grid · Track 1 Drum Kit · Sounds ":"Tracks ")+(Math.floor(tr/4)*4+1)+"–"+(Math.floor(tr/4)*4+4)+" · Steps "+(page*8+1)+"–"+(page*8+8)+(buddyPlayRack?(kitFollow?" · Follow ON":" · Pinned (tap Patterns to follow)"):""))+recState;
+ paintProbability(cueOverlay||packPicker?.active());
  if(view==="FX")paintGridPerformance();
  if(view==="TrackFX")for(const [kind,button] of Object.entries(sendPads))button.setAttribute("aria-pressed",kind===sendFamily);
  demoStepPage.value=page;
@@ -1359,6 +1369,7 @@ function render(){
  showMenu();sendState();
 }
 function cancelAll(){
+ probabilityPress=null;
  for(const i of [...gesture.keys()])release(i,true);
  fxLockSession.releaseStep();
  if(cancelMixerMutes())render();
@@ -1385,7 +1396,7 @@ function press(i,owner){
      if(step.on){duplicateSource={index:n,track,step:{...step}};render();}
    }else if(track===duplicateSource.track&&n!==duplicateSource.index){
      const source=duplicateSource.step;
-     if(!step.on||step.velocity!==source.velocity||step.repeats!==source.repeats||!!step.muted!==!!source.muted){
+     if(!step.on||step.velocity!==source.velocity||step.repeats!==source.repeats||!!step.muted!==!!source.muted||probabilityLevel(step)!==probabilityLevel(source)){
        writeEditorStep(n,{...source});dirty();render();
      }
    }
@@ -1395,7 +1406,7 @@ function press(i,owner){
    clearNext=false;paintClear();
    const step=editorStep(n);
    const clearedLock=fxLocks.clearLock(track,n%stride);
-   if(step.on||step.velocity!==96||step.repeats!==1||clearedLock){
+   if(step.on||step.velocity!==96||step.repeats!==1||probabilityLevel(step)!==8||clearedLock){
      if(clearedLock)rig.applyFxRack();
      writeEditorStep(n,{on:false,velocity:96,repeats:1});dirty();
    }
@@ -1719,7 +1730,90 @@ function leaveRhythmEffectView(){
  if(view==="Steps")return;
  if(view==="FX")clearGridPerformance();
  if(view==="TrackFX")cancelDials();
+ if(view==="Probability")probabilityPress=null;
  view="Steps";
+}
+const stockProbabilityAvailable=()=>rig.stockSampleTuning()&&!editingFill;
+const probabilityGrid=document.createElement("div");
+probabilityGrid.className="grid stock-probability";probabilityGrid.hidden=true;
+probabilityGrid.setAttribute("role","group");probabilityGrid.setAttribute("aria-label","Step Probability");
+$("grid").after(probabilityGrid);
+const probabilityPageBase=()=>Math.floor(page/2)*16;
+const probabilitySteps=[],probabilityMeter=[];
+function editProbability(level){
+ if(view!=="Probability"||!stockProbabilityAvailable()||probabilityGrid.hidden)return;
+ const n=clock!==null?probabilityPress?.n:selected;
+ if(n===undefined){msg("Hold a step to set its probability during playback.");return;}
+ const hit=editorStep(n);
+ if(probabilityLevel(hit)!==level){
+   const next={...hit};
+   if(level===8)delete next.probability;else next.probability=level;
+   writeEditorStep(n,next);dirty();
+ }
+ render();
+}
+function selectProbabilityStep(i,owner){
+ if(view!=="Probability"||probabilityGrid.hidden)return;
+ const col=probabilityPageBase()+i,n=tr*stride+col;
+ // Latch the step while stopped, but require a held pad to edit during play.
+ if(owner!==null){
+   if(probabilityPress&&probabilityPress.owner!==owner)return;
+   probabilityPress={n,owner};
+ }
+ selected=n;page=Math.floor(col/8);render();
+}
+function releaseProbabilityStep(i,owner){
+ if(probabilityPress?.owner===owner&&probabilityPress.n%16===i)probabilityPress=null;
+}
+for(let i=0;i<32;i++){
+ const p=el("button",probabilityGrid,"pad");
+ p.type="button";
+ if(i<16){
+   probabilitySteps.push(p);
+   p.onpointerdown=e=>{
+     if(e.button!==0)return;
+     p.setPointerCapture(e.pointerId);selectProbabilityStep(i,e.pointerId);
+   };
+   p.onpointerup=p.onpointercancel=p.onlostpointercapture=e=>releaseProbabilityStep(i,e.pointerId);
+   p.onkeydown=e=>{
+     if(["Space","Enter"].includes(e.code)){
+       e.preventDefault();if(!e.repeat)selectProbabilityStep(i,e.code);
+     }else if((e.key==="ArrowUp"||e.key==="ArrowDown")&&probabilityPress?.n===selected){
+       e.preventDefault();editProbability(clamp(probabilityLevel(editorStep(selected))+(e.key==="ArrowUp"?1:-1),1,8));
+     }
+   };
+   p.onkeyup=e=>releaseProbabilityStep(i,e.code);
+   p.onblur=()=>{if(probabilityPress?.n%16===i)probabilityPress=null;};
+   p.onclick=e=>{if(e.detail===0)selectProbabilityStep(i,null);};
+ }else if(i<24){
+   const level=i-15,label=String(level*12.5)+"%";
+   probabilityMeter.push(p);
+   p.title=label;p.setAttribute("aria-label",label);p.textContent=label;
+   // A simultaneous pointer press must not blur a keyboard-held step.
+   p.onpointerdown=e=>{if(probabilityPress)e.preventDefault();};
+   p.onclick=()=>editProbability(level);
+ }else{
+   p.disabled=true;p.setAttribute("aria-hidden","true");p.style.setProperty("--ink","#343739");
+ }
+}
+function paintProbability(covered){
+ probabilityGrid.hidden=view!=="Probability"||Boolean(covered);
+ if(probabilityGrid.hidden)return;
+ const lane=tracks[tr],base=probabilityPageBase(),level=probabilityLevel(editorStep(selected));
+ probabilitySteps.forEach((p,i)=>{
+   const n=tr*stride+base+i,hit=editorStep(n),label="Step "+(base+i+1);
+   p.title=label;p.setAttribute("aria-label",label);p.textContent=String(base+i+1);
+   p.style.setProperty("--ink",lane.color);
+   p.classList.toggle("on",hit.on);
+   p.classList.toggle("head",cursor===base+i);
+   p.setAttribute("aria-pressed",String(n===selected));
+ });
+ probabilityMeter.forEach((p,i)=>{
+   p.style.setProperty("--ink",lane.color);
+   p.dataset.probabilityLit=String(i<level);
+   p.setAttribute("aria-pressed",String(i+1===level));
+ });
+ $("viewInfo").textContent="Track "+(tr+1)+" · Step "+(selected%stride+1)+" · Probability "+(level*12.5)+"%";
 }
 for(const name of Object.keys(menus))$(name).onclick=()=>openPage(name);
 $("fxRackPage").onclick=()=>openPage("fxrack");
@@ -1872,7 +1966,7 @@ bindHeldButton($("tempoKey"),{press(event){
  $("tempo").value=value;
  route();dirty();
 },release(cancelled){if(!cancelled&&!tapTempoModified)$("tempo").focus();}});
-$("pageSelect").onclick=()=>setPage((page+1)%8);
+$("pageSelect").onclick=()=>setPage(view==="Probability"?(Math.floor(page/2)*2+2)%8:(page+1)%8);
 function tapPatterns(){
  cancelStepModifiers();closeMixer();leaveRhythmEffectView();
  if(buddyPlayRack)kitFollow=!kitFollow;
@@ -2054,7 +2148,15 @@ $("sampleRecKey").onclick=e=>{
  cancelStepModifiers();closeMixer();leaveRhythmEffectView();cancelDials();cancelAll();
  view="DrumPads";render();
 };
-$("patternSettingsKey").onclick=openMotion;
+$("patternSettingsKey").onclick=e=>{
+ if(!stockProbabilityAvailable()){openMotion();return;}
+ if(view==="Probability"){leaveRhythmEffectView();render();return;}
+ if(!shiftHeld()&&!e.shiftKey){msg("Pattern Settings is not implemented. Use Shift + Pattern Settings for Step Probability.");return;}
+ if(packPicker?.active())packPicker.close();
+ cuePads?.cancel();
+ cancelStepModifiers();closeMixer();leaveRhythmEffectView();cancelDials();cancelAll();
+ view="Probability";render();
+};
 $("gateKey").onclick=()=>{if(inPadMotion()){commitMotion();return;}showBuddyTake();$("padLoopToggle").click();};
 $("soundColor").oninput=e=>{tracks[tr].color=e.target.value;dirty();render();};
 $("mute").onclick=()=>{tracks[tr].mute=!tracks[tr].mute;dirty();render();};
@@ -2071,17 +2173,24 @@ function schedule(){
  while(nextTime<rig.ctx.currentTime+.08){
   const at=Math.max(nextTime,rig.ctx.currentTime),col=nextCol,beat=15/bpm();
   const absoluteStep=nextTick,nearBar=(absoluteStep%16)*beat<.08;
-  const boundaryLanes=[];
+  const boundaryLanes=[],rolls=new Map(),stock=rig.stockSampleTuning();
+  function canPlay(i,hit){
+   if(tracks[i].mute||!hit.on||hit.muted)return false;
+   const level=probabilityLevel(hit);
+   if(!stock||level===8)return true;
+   if(!rolls.has(i))rolls.set(i,Math.random());
+   return rolls.get(i)<level/8;
+  }
   function playLane(i){
    const t=tracks[i],verse=steps[i*stride+col];
    const hit=sections?.live==="Fill"?fillStep(i,absoluteStep,verse):verse;
-   if(!t.mute&&hit.on&&!hit.muted)for(let r=0;r<hit.repeats;r++)rig.drum(t.sound,hit.velocity,at+r*beat/hit.repeats,t.macro,i);
+   if(canPlay(i,hit))for(let r=0;r<hit.repeats;r++)rig.drum(t.sound,hit.velocity,at+r*beat/hit.repeats,t.macro,i);
   }
   let fxLockSettings=null;
   tracks.forEach((_,i)=>{
-   const t=tracks[i],verse=steps[i*stride+col];
+   const verse=steps[i*stride+col];
    const hit=sections?.live==="Fill"?fillStep(i,absoluteStep,verse):verse;
-   if(!fxLockSettings&&!rig.fxRack.isDry()&&!t.mute&&hit.on&&!hit.muted&&fxLocks.hasLock(i,col,rig.fxRack.effect)){
+   if(!fxLockSettings&&!rig.fxRack.isDry()&&fxLocks.hasLock(i,col,rig.fxRack.effect)&&canPlay(i,hit)){
     fxLockSettings=fxLocks.resolveStepSettings(rig.fxRack,i,col);
    }
    // An edited hit near a downbeat can still change with a last-moment cue.
@@ -2201,7 +2310,7 @@ async function togglePlay(){
 }
 $("play").onclick=$("backbeatKeysPlay").onclick=togglePlay;
 const int=(v,lo,hi)=>Number.isInteger(v)&&v>=lo&&v<=hi;
-const validStep=s=>s&&typeof s.on==="boolean"&&int(s.velocity,1,127)&&int(s.repeats,1,4)&&(s.muted===undefined||typeof s.muted==="boolean");
+const validStep=s=>s&&typeof s.on==="boolean"&&int(s.velocity,1,127)&&int(s.repeats,1,4)&&(s.muted===undefined||typeof s.muted==="boolean")&&(s.probability===undefined||int(s.probability,1,8));
 const validSteps=(a,n)=>Array.isArray(a)&&a.length===n&&a.every(validStep);
 async function cardRequest(method,body){
  const suffix=query.has("pack")||query.has("project")?"?"+new URLSearchParams({pack:packName,project:songName}):"";
