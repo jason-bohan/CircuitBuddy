@@ -2,7 +2,7 @@
 // for the linked route tests (docs/LINKED_ROUTE_TESTS.md, #540). Each line in is
 // {"port":"fm"|"rhythm","data":[...]}: a MIDI message arriving from that device.
 // Each line out is {"port":...,"data":[...]} (the bridge sending to a device) or
-// {"report":"..."}. Card file reads are stubbed with an empty project; the MIDI
+// {"report":"..."}. Card file reads come from an optional fixture (argv[3]); the MIDI
 // routes are the bridge's own.
 import {spawnSync} from "node:child_process";
 import {mock} from "node:test";
@@ -55,7 +55,9 @@ const access=Object.assign(new EventTarget(),{inputs:new Map([["fm",fmIn],["cr",
 Object.defineProperty(globalThis,"navigator",{configurable:true,value:{requestMIDIAccess:async()=>access,locks:{request:(_,f)=>f()}}});
 
 const {connectBridge}=await import("../../web/fm1-bridge.js");
-await connectBridge(message=>say({report:String(message)}));
+// argv[4]: connectBridge options, as a page passes them (e.g. {"trackTwoPicker":true},
+// which web/rhythm-samples.html sets unless ?track-two=off).
+await connectBridge(message=>say({report:String(message)}),undefined,undefined,undefined,undefined,JSON.parse(process.argv[4]||"{}"));
 say({ready:true});
 for await(const line of createInterface({input:process.stdin})){
   if(!line.trim())continue;
