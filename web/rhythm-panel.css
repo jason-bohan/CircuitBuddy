@@ -84,6 +84,10 @@
 .rhythm-case #velocityKey[data-velocity-mode="fixed"] {box-shadow:inset 0 -3px #7fea9b}
 .rhythm-case #clearKey[data-click-state="on"] {box-shadow:inset 0 -3px #7fea9b}
 .rhythm-case #clearKey[data-click-state="off"] {box-shadow:inset 0 -3px #a44a55}
+/* Step Page is a stock transport indicator, not a change to lane pad colors. */
+.rhythm-case #pageSelect[data-step-page="short"] {box-shadow:inset 0 -3px #41647c}
+.rhythm-case #pageSelect[data-step-page="one"] {box-shadow:inset 0 -3px #78c9ff}
+.rhythm-case #pageSelect[data-step-page="two"] {box-shadow:inset 0 -3px #ffad66}
 
 /* Micro timing slots are independent; lit pads keep the track color. */
 .rhythm-case .stock-probability .pad[data-micro-lit=true][aria-pressed=true] {background:var(--ink);color:#242624}
