@@ -1,3 +1,4 @@
+import {stockTuneByte,stockTuneStep} from "./rhythm-macros.js";
 import {simulatorPacks} from "./simulator-packs.js";
 import {nativeGrid} from "./native-grid.js";
 import {BuddyPresetCache} from "./buddy-play-preload.js";
@@ -33,7 +34,7 @@ const colours=["#ffa977","#80d3ff","#8ce5a6","#e1b2ff","#ff878c","#f1ce80","#a3b
 const macros=["Tune","Start","Length","Slope","Distortion","HP Filter","LP Filter","Resonance"],defaults=[64,0,127,64,0,0,127,0];
 const stride=64;
 let patternLength=16;
-const storage="circuitbuddy.pattern.v3",rig=new AudioRig(),pad=[],trackKeys=[],cancelTrackKeys=[],dials=[];
+const storage="circuitbuddy.pattern.v3",rig=new AudioRig({stockSampleTuning:()=>!buddyPlayRack&&!modulePanel}),pad=[],trackKeys=[],cancelTrackKeys=[],dials=[];
 let fxLocks=new FxLockStore(),fxLockSession=new FxLockSession(fxLocks);
 const trackHoldMS=500;
 let trackPress=null,clearHeld=false,clearNext=false;
@@ -1487,6 +1488,8 @@ function dialTarget(i,shift=false){
  if(buddyShortcuts()&&editPage==="padLoop")return {kind:"padMacro",min:0,max:100};
  if(padPerformance()&&view==="Steps")return {kind:"padMacro",min:0,max:100};
  const kind=view==="TrackFX"?sendFamily:mixer.open?(shiftHeld()||shift||stockMixerArrows()&&mixerMacroPage==="pan"?"pan":"volume"):"macro";
+ if(kind==="macro"&&i===0&&rig.stockSampleTuning())
+   return {kind:"stockTune",lane:tr,min:-60,max:60,step:shiftHeld()||shift?5:1};
  return {kind,lane:kind==="macro"?tr:i,min:kind==="pan"?-100:0,max:kind==="pan"?100:127};
 }
 function dialValue(i,{kind,lane}){
@@ -1494,6 +1497,7 @@ function dialValue(i,{kind,lane}){
  if(kind==="padMacro")return panelPatch()[i];
  if(kind==="loopStart"||kind==="loopEnd")return bloom.editor[kind]/markerUnit();
  if(kind==="loopPosition")return bloom.editor.loopStart/markerUnit();
+ if(kind==="stockTune")return stockTuneStep(tracks[lane].macro[0]);
  return kind==="macro"?tracks[lane].macro[i]:laneMix[lane][kind];
 }
 function changeDial(i,{kind,lane,min,max},value){
@@ -1501,7 +1505,10 @@ function changeDial(i,{kind,lane,min,max},value){
  if(kind==="motion"){changeMotionDial(i,v);return;}
  if(kind==="padMacro"){changePad(i,v);return;}
  if(kind==="loopStart"||kind==="loopEnd"||kind==="loopPosition"){adjustPadMarker(kind,v*markerUnit());return;}
- if(kind==="macro"){tracks[lane].macro[i]=v;dirty();}
+ if(kind==="stockTune"){
+   const next=stockTuneByte(v);
+   if(tracks[lane].macro[0]!==next){tracks[lane].macro[0]=next;dirty();}
+ }else if(kind==="macro"){tracks[lane].macro[i]=v;dirty();}
  else{
    laneMix[lane][kind]=v;
    if(kind==="delay"||kind==="reverb")rig.setRhythmSends(lane,{[kind]:v});
@@ -1519,7 +1526,7 @@ for(let i=0;i<8;i++){
  const paint=()=>{
    const target=drag?.target??dialTarget(i),{kind,min,max}=target,v=dialValue(i,target);
    const loop=kind==="loopStart"||kind==="loopEnd"||kind==="loopPosition";
-   const mix=kind!=="macro",send=kind==="delay"||kind==="reverb";
+   const mix=kind!=="macro"&&kind!=="stockTune",send=kind==="delay"||kind==="reverb";
    const parameter=send?kind+" send":kind==="pan"?"pan":"level";
    const valueText=kind==="pan"?(v===0?"Center":(v<0?"Left ":"Right ")+Math.abs(v)):(send?Math.round(v*100/127):v)+"%";
    range.disabled=loop&&(!bloom.editor.loop||max===0);
@@ -1529,6 +1536,11 @@ for(let i=0;i<8;i++){
    label.dataset.send=send?kind:"";
    title.textContent=(i+1)+" "+(send?kind.toUpperCase():mix?parameter.toUpperCase():macros[i]);
    read.hidden=!mix;read.textContent=kind==="pan"?(v===0?"CTR":(v<0?"L ":"R ")+Math.abs(v)):valueText;
+   if(kind==="stockTune"){
+     const cents=v===0?"Center":(v>0?"+":"")+v*20+" cents";
+     range.setAttribute("aria-valuetext",cents);
+     read.hidden=false;read.textContent=cents;
+   }
    if(kind==="padMacro"){
      range.setAttribute("aria-label","Rhythm "+program.macros[i]);range.setAttribute("aria-valuetext",controlValue(i,v,program!==stockProgram));
      title.textContent=(i+1)+" "+program.macros[i];read.textContent=controlValue(i,v,program!==stockProgram);
@@ -1547,6 +1559,14 @@ for(let i=0;i<8;i++){
    pointer.style.transform="rotate("+(-125+250*(v-min)/Math.max(1,max-min))+"deg)";
  };
  range.oninput=()=>changeDial(i,drag?.target??dialTarget(i),Number(range.value));
+ range.onkeydown=e=>{
+   const target=dialTarget(i,e.shiftKey);
+   if(target.kind!=="stockTune")return;
+   const direction=["ArrowUp","ArrowRight"].includes(e.key)?1:["ArrowDown","ArrowLeft"].includes(e.key)?-1:0;
+   if(!direction)return;
+   e.preventDefault();e.stopPropagation();
+   changeDial(i,target,dialValue(i,target)+direction*target.step);
+ };
  const cancel=e=>{
    if(!drag||(e&&e.pointerId!==drag.id))return;
    const {id}=drag;drag=null;
@@ -1561,7 +1581,7 @@ for(let i=0;i<8;i++){
    drag={id:e.pointerId,target,y:e.clientY,v:dialValue(i,target)};paint();
  };
  pointer.onpointermove=e=>{
-   if(drag?.id===e.pointerId)changeDial(i,drag.target,drag.v+drag.y-e.clientY);
+   if(drag?.id===e.pointerId)changeDial(i,drag.target,drag.v+(drag.y-e.clientY)*(drag.target.step??1));
  };
  pointer.onpointerup=pointer.onpointercancel=pointer.onlostpointercapture=cancel;
  dials.push({paint,cancel});const button=el("button",$("bank"),"",String(i+1));

@@ -2,12 +2,15 @@ import {WtsTapeInsert, defaultTape} from "./wts-tape.js";
 import {WtsUnisonInsert,defaultWtsUnison} from "./wts-unison.js";
 import {Chorus} from "./chorus.js";
 import {FxRack} from "./fx-rack.js";
-import {setOneShotSlope} from "./rhythm-macros.js";
+import {sampleTuneRate,setOneShotSlope} from "./rhythm-macros.js";
 import {RhythmMixer} from "./rhythm-mixer.js";
 import {connectOrgan, defaultOrgan} from "./organ.js";
 import {Jacquard,defaultScan} from "./jacquard.js";
 // Original demonstration voices. Signal flow matches the two virtual cables.
 export class AudioRig {
+  constructor({stockSampleTuning=()=>false}={}){
+    this.stockSampleTuning=stockSampleTuning;
+  }
   voices = new Map();
   scheduled = new Set();
   rhythmMixer = new RhythmMixer();
@@ -139,7 +142,7 @@ export class AudioRig {
   drum(sound,velocity,at,m,lane){
     const c=this.ctx,output=lane===undefined?this.filter:this.rhythmMixer.input(c,this.filter,lane);
     const src=c.createBufferSource(),g=c.createGain(),hp=c.createBiquadFilter(),lp=c.createBiquadFilter();
-    src.buffer=this.drums[sound];src.playbackRate.value=2**((m[0]-64)/64);
+    src.buffer=this.drums[sound];src.playbackRate.value=sampleTuneRate(m[0],this.stockSampleTuning());
     const offset=m[1]/128*src.buffer.duration,duration=(src.buffer.duration-offset)*(m[2]+1)/128;
     hp.type="highpass";hp.frequency.value=25*2**(m[5]/17);hp.Q.value=.6;
     lp.type="lowpass";lp.frequency.value=120*2**(m[6]/17);lp.Q.value=.6+5*m[7]/127;
