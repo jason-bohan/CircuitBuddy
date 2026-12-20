@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Safe Dub · CircuitBuddy</title>
+<style>
+:root{color-scheme:dark;font:16px/1.5 system-ui;background:#14101d;color:#f4edff}
+body{margin:0;padding:clamp(1rem,5vw,3rem)}
+main{max-width:42rem;margin:auto} h1{margin:.6rem 0 .15rem} p{margin:.35rem 0 1rem}
+a{color:#e1c8ff} small{color:#c6badb}
+fieldset{margin:1rem 0;padding:1rem;border:1px solid #71618c;border-radius:10px;background:#21192f}
+legend{padding:0 .4rem;color:#e1c8ff} label{display:block;margin-bottom:.6rem}
+button,select,input{max-width:100%;min-height:2.65rem;font:inherit}
+button,select{padding:.35rem .7rem;border:1px solid #a591c6;border-radius:6px;background:#302541;color:inherit}
+button:disabled{opacity:.5} button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #ffd58b;outline-offset:3px}
+.actions{display:flex;gap:.5rem;flex-wrap:wrap} audio{display:block;width:100%;margin:1rem 0} audio[hidden]{display:none}
+#status{min-height:1.6em;color:#ffd58b} ol{margin-top:.25rem} li{overflow-wrap:anywhere}
+</style>
+<script type="module" src="./safe-dub.js"></script>
+</head>
+<body><main>
+<a href="./index.html">Back to CircuitBuddy</a>
+<h1>Safe Dub</h1>
+<p>Audition a half-speed copy, then save it to an empty slot. These slots live in this browser only, not on the Rhythm card.</p>
+<fieldset><legend>Load a loop</legend>
+<label for="loopFile">Local audio · mono or stereo, up to 15 seconds</label>
+<input id="loopFile" type="file" accept="audio/*,.wav">
+<button id="importLoop" type="button" disabled>Import to empty slot</button>
+</fieldset>
+<fieldset><legend>Dub a loop</legend>
+<label for="sourceSlot">Source slot <select id="sourceSlot" disabled></select></label>
+<label for="targetSlot">Empty destination <select id="targetSlot" disabled></select></label>
+<div class="actions">
+<button id="auditionDub" type="button" disabled>Prepare half-speed audition</button>
+<button id="cancelDub" type="button" disabled>Cancel dub</button>
+<button id="saveDub" type="button" disabled>Save dub</button>
+</div>
+<audio id="dubPlayer" controls hidden aria-label="Half-speed audition"></audio>
+<small>The copy plays at half speed and an octave lower. The source is not changed.</small>
+</fieldset>
+<p id="status" role="status" aria-live="polite">Opening browser slots…</p>
+<h2>Browser slots</h2><ol id="slotList"></ol>
+</main></body>
+</html>
