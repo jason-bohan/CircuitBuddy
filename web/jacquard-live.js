@@ -409,37 +409,47 @@ export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()
     return saveRhythmTake(access,b.pack,"JQ"+(b.project+1)+"-"+stamp,phraseWave({...phrase,engineSlots:slots?.snapshot()}),current);
   }
   async function restore(access){
-    const b=binding();if(!b||take.running||take.state!=="idle")throw Error("Stop transport and select the saved project first.");
+    const b=binding();if(!b||closing||take.running||take.state!=="idle")throw Error("Stop transport and select the saved project first.");
+    // Follow creates a new binding even for the same pack and slot. Those
+    // numbers name the archive but can't authorize applying a delayed read.
+    const requireCurrent=()=>{
+      if(closing || binding()!==b || take.running || take.state!=="idle")
+        throw Error("Project changed during restore.");
+    };
     const prefix="JQ"+(b.project+1)+"-";
     const rows=(await rhythmDirectory(access,b.pack)).filter(r=>r.name.replace(/^\d+_/,"").toUpperCase().startsWith(prefix));
+    requireCurrent();
     rows.sort((a,b)=>b.name.replace(/^\d+_/,"").localeCompare(a.name.replace(/^\d+_/,"")));
     if(!rows.length)throw Error("No WTS archive in this project’s pack.");
     let saved,row,lastError;
     for(const candidate of rows){
-      if(binding()?.pack!==b.pack || binding()?.project!==b.project || take.running)throw Error("Project changed during restore.");
       // Only a completed read can distinguish a bad archive from a bad connection.
       const wav=await fetchRhythmSample(access,b.pack,candidate.id,{allowShortFile:true});
+      requireCurrent();
       try{saved=decodePhraseWave(wav);}
       catch(e){lastError=e;continue;}
       row=candidate===rows[0]?candidate:{...candidate,recoveredFrom:rows[0].name};break;
     }
     if(!row)throw Error("No complete phrase archive for this project. "+lastError.message);
     const extra=saved.engineSlots;
-    if(binding()?.pack!==b.pack || binding()?.project!==b.project || take.running)throw Error("Project changed during restore.");
     await slots?.settled();
-    if(binding()?.pack!==b.pack || binding()?.project!==b.project || take.running)throw Error("Project changed during restore.");
+    requireCurrent();
     if(saved.rackOnly===true){
       slots?.restore(extra??[]);await slots?.settled();return row;
     }
     if(parked)throw Error("Return Track 2 to WTS before restoring a WTS take.");
-    if(!await setup())throw Error("Open WTS first.");
+    const prepared=await setup();
+    requireCurrent();
+    if(!prepared)throw Error("Open WTS first.");
     const first=Array.from({length:16},(_,s)=>saved.notes[s]?{...saved.notes[s],gate:Math.min(saved.notes[s].gate,96)}:null);
     const io=await ready,state=context;
     await navigator.locks.request("circuitbuddy-rhythm-files",()=>{
-      if(context!==state || binding()?.pack!==b.pack || binding()?.project!==b.project || take.running)throw Error("Project changed during restore.");
+      requireCurrent();
+      if(context!==state)throw Error("Project changed during restore.");
       return io.commit(first,state,saved.chords);
     });
-    if(context!==state || binding()?.pack!==b.pack || binding()?.project!==b.project)throw Error("Project changed during restore.");
+    requireCurrent();
+    if(context!==state)throw Error("Project changed during restore.");
     slots?.restore(extra??[]);delete saved.engineSlots;
     take.phrase=saved;take.owned=true;take.position=0;take.origin=0;persist();paint(true);await slots?.settled();return row;
   }

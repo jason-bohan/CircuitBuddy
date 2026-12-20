@@ -156,7 +156,7 @@ const project=new Uint8Array(0x29484);project.set(Buffer.from("RUSE"));
 project.set(Buffer.from("Buddy Phrase\0"),16);
 const archives=new Map();
 let nextId=100;
-let saveCut,unreadable;
+let saveCut,unreadable,holdArchiveRead;
 mock.module("../../web/rhythm-sample.js",{exports:{...files,
   rhythmDirectory:async()=>rows.slice(),fetchRhythmProject:async()=>project,
   saveRhythmTake:async(access,pack,name,wav)=>{
@@ -169,7 +169,9 @@ mock.module("../../web/rhythm-sample.js",{exports:{...files,
   },
   fetchRhythmSample:async(a,p,id)=>{
     if(id===unreadable)throw Error("Rhythm disconnected during read");
-    return archives.get(id)?.slice()??new Uint8Array(48);
+    const bytes=archives.get(id)?.slice()??new Uint8Array(48);
+    if(holdArchiveRead)await holdArchiveRead(id);
+    return bytes;
   }}});
 const {connectBridge}=await import("../../web/fm1-bridge.js");
 const midi=name=>Object.assign(new EventTarget(),{name,state:"connected",open:async()=>{}});
@@ -224,6 +226,32 @@ assert.deepEqual(playback(cr,fmPackets),before);
 disconnect();disconnect=await connect();rack=kit.rack;
 assert.deepEqual(rack.snapshot(),expected);
 assert.deepEqual(playback(cr,fmPackets),before);
+
+// An old read must not restore the rack after a same-slot re-follow.
+{
+  const started=Promise.withResolvers(), resume=Promise.withResolvers();
+  holdArchiveRead=async id=>{assert.equal(id,row.id);started.resolve();await resume.promise;};
+  const oldBinding=kit.binding();
+  const pending=assert.rejects(recorder.restore(),/Project changed during restore/);
+  await started.promise;
+  cr([207,2]);
+  await kit.follow(1,2);
+  assert.deepEqual(kit.binding(),oldBinding);
+  assert.notEqual(kit.binding(),oldBinding);
+  cr([175,119,8+slot]);
+  fm([190,22,61]); // a distinct edit on the newly followed rack
+  const newRack=rack.snapshot(),newDraft=drafts.get(key),afterEdit=fmPackets.length;
+  assert.equal(newRack[slot].patch[0],61);
+  holdArchiveRead=undefined;
+  resume.resolve();
+  await pending;
+  assert.deepEqual(rack.snapshot(),newRack);
+  assert.equal(drafts.get(key),newDraft);
+  assert(!fmPackets.slice(afterEdit).some(m=>header.every((v,i)=>m[i]===v) && m[4]===80),
+    "discarding a stale archive must not reset the FM-1 rack");
+  await recorder.restore();
+  assert.deepEqual(rack.snapshot(),expected,"a fresh restore on the current binding still works");
+}
 
 // With no previous candidate, corrupt data must leave the rack and storage intact.
 const goodStored=drafts.get(key);
