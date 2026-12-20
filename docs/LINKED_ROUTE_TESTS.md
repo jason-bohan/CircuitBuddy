@@ -30,7 +30,11 @@ The rest of [#550](https://github.com/jason-bohan/CircuitBuddy/issues/550) cover
 - [Mixer](../tests/linked/test_mixer_chain.py): the Rhythm's Mixer button opens and closes the FM-1 mixer. The FM-1 kit fader trims each native track (CC 29) from its own saved level and leaves Track 8 to a published Formant. The return level stays on the FM-1.
 - [WTS commit](../tests/linked/test_wts_commit_chain.py): a take recorded from FM-1 keys is staged into Buddy Grid with one restart. The module writes exactly those notes to native track 7 through the pattern mailbox, and to no other track. Native steps store MIDI pitch + 12.
 
-What it doesn't cover yet: card file reads are stubbed in the harness (an empty project).
+[#568](https://github.com/jason-bohan/CircuitBuddy/issues/568) adds two more:
+- [Finger Drums](../tests/linked/test_finger_drums_chain.py): a held kit pad in Buddy Grid sends its kit-map notice (`AF 74`) and held mask (`AF 72`/`AF 71`). The bridge gives the FM-1 the layout, the card's sound names and the held pads, and the FM-1 opens its Finger Drums page. The Rhythm sounds the hits; nothing is written.
+- [Track 2 tap vs hold](../tests/linked/test_track_two_pick_chain.py): runs the bridge as `web/rhythm-samples.html` does (`bridge_options={"trackTwoPicker": True}`). After a Stop, a tap only focuses Track 2's engine, a hold makes one picker offer on the FM-1, HOME cancels without a choice, and SEL applies Bass with the bridge's confirmation. The Rhythm is only read.
+
+What it doesn't cover yet: card reads come from a fixture, not a card image, and the stand-in models the SDK service rather than the real 7474 host (step 3).
 
 One Python test drives all three CI-able parts in sequence over pipes, with no hand-written frames between them:
 
