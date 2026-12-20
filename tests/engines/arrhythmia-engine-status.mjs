@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { encodeEngineStatusRequest, decodeRhythmEngineStatus } from "../../web/rhythm-engine-status.js";
+import { encodeEngineStatusRequest, decodeRhythmEngineStatus, decodeRhythmTrack8Owner } from "../../web/rhythm-engine-status.js";
 
 assert.deepEqual([...encodeEngineStatusRequest()], [240, 0, 32, 41, 0, 96, 16, 11, 247]);
 const shipped = [[3, 0x1441440d, "303"], [1, 0xc1aec46d, "fm"],
@@ -47,3 +47,25 @@ const stock = fixture(0, 0);
 stock[25] = 0; stock[154] = 0; // Pair, published kind, and queue are all stock.
 assert.deepEqual(decodeRhythmEngineStatus(stock), { state: "samples" });
 console.log("Read-only Rhythm engine status: all four pinned resident fingerprints, samples, malformed, busy and faults.");
+
+const setWord=(f,at,value)=>{
+    for(let i=4;i>=0;i--){f[at+i]=value%128;value=Math.floor(value/128);}
+};
+function currentOwner(kind,crc){
+    const frame=fixture(kind,crc);
+    setWord(frame,31,7+kind*256);
+    setWord(frame,36,crc);
+    return frame;
+}
+for(const [kind,crc,name] of [[3,0x1441440d,"303"],[1,0xc1aec46d,"FM"],[6,0xe5973c87,"Formant"],[5,0x763198ef,"Rings"]]){
+    const frame=currentOwner(kind,crc);
+    assert.equal(decodeRhythmTrack8Owner(frame,7),name);
+    assert.equal(decodeRhythmTrack8Owner(frame,8),null,"stale pack cannot reserve the track");
+    assert.equal(decodeRhythmTrack8Owner(frame.with(152,1),7),null,"not published yet");
+}
+const custom=currentOwner(9,0x76543210);
+setWord(custom,61,0x646f6863); // "chod" in the card's little-endian name field
+assert.equal(decodeRhythmTrack8Owner(custom,7),"chod");
+assert.deepEqual(decodeRhythmEngineStatus(custom),{state:"unknown"},"reservation does not enable custom DSP");
+assert.equal(decodeRhythmTrack8Owner(fixture(5,0x763198ef),7),null,"mismatched candidate must not reserve");
+assert.equal(decodeRhythmTrack8Owner(stock,7),null);

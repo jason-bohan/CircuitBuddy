@@ -23,6 +23,8 @@ The handoffs between them are written by hand in each test: an expected SysEx fr
 
 The FM-1's notes and CCs reach the bridge too ([#544](https://github.com/jason-bohan/CircuitBuddy/issues/544)): [`tests/linked/test_fm1_record_chain.py`](../tests/linked/test_fm1_record_chain.py) records FM-1 keys into Track 3 from the Rhythm's Rec button, then shows the note with Go CR. **Stopgap:** the host logs that MIDI to `midi_out.txt` block-buffered, and a test-only `LD_PRELOAD` shim ([`fm1_midi_line_buffer.c`](../tests/linked/fm1_midi_line_buffer.c)) makes it line-buffered. The cleaner fix is in `platform/fm1-base`: flush that log per packet in `--serve` mode, then delete the shim.
 
+The [Track 8 engine-picker rehearsal](../tests/linked/test_engine_pick_chain.py) covers #550's assignment slice. A confirmed pack module reserves physical Rhythm Track 8. The Rhythm picker offers Formant when its route is available; a different loaded engine (such as Rings) is named and left alone. The bridge refuses conflicting FM-1 assignments, leaves other tracks editable, and leaves Track 8 editable on sample-only packs. It does not load a different engine or rewrite the Rhythm pattern.
+
 What it doesn't cover yet: card file reads are stubbed in the harness (an empty project).
 
 One Python test drives all three CI-able parts in sequence over pipes, with no hand-written frames between them:

@@ -196,10 +196,10 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     recorder?.trackTwoRebind();
     hostedArp.disable();
     slots.project();
-    formant.bind(kit.formantSeed());publishMixerRoutes();syncRhythmSends();
+    formant.bind(kit.formantSeed(),kit.binding()?.pack??null);publishMixerRoutes();syncRhythmSends();
   },()=>{
     // A remap can make the former Formant channel a different track.
-    formant.bind(kit.formantSeed());publishMixerRoutes();syncRhythmSends();
+    formant.bind(kit.formantSeed(),kit.binding()?.pack??null);publishMixerRoutes();syncRhythmSends();
   },session=>{
     // 107/10 resets only FM-1 Buddy trims for this exact followed project.
     // The resulting 107/9 report is read-only; do not send Rhythm CC29 here.

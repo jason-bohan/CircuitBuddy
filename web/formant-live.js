@@ -1,4 +1,4 @@
-import {decodeRhythmEngineStatus} from "./rhythm-engine-status.js";
+import {decodeRhythmEngineStatus,decodeRhythmTrack8Owner} from "./rhythm-engine-status.js";
 // Arrhythmia card engstatus, as decoded by SDK tools/module.py. The candidate
 // can differ from the running engine during a pack change: require both CRCs.
 const card=[240,0,32,41,0,96,16,11], cb=[240,125,67,66];
@@ -31,7 +31,7 @@ function publishedFormant(d,pack){
 // Native Formant macros are CC21–28, not stock sample-track knob names.
 const extraNames=["Decay","Sustain","Release","Formant Shift","Bandwidth","Breath"];
 export function formantLive(sendFM,sendCR,onEdit=()=>{},report=()=>{},onArpState=()=>{}){
-  let state,capable=false,published=false,active=false,pending=false,arpSource=null,arpFocus=null;
+  let state,boundPack=null,track8Module=null,capable=false,published=false,active=false,pending=false,arpSource=null,arpFocus=null;
   const held=new Set();
   let slot=-1, addressedKeys=false;
   const available=()=>!!(state && published && capable);
@@ -52,9 +52,10 @@ export function formantLive(sendFM,sendCR,onEdit=()=>{},report=()=>{},onArpState
     held.clear();
     if(close)sendFM([...cb,104,2,247]);
   }
-  function probe(){if(state && capable){pending=true;sendCR([...card,247]);}}
-  function bind(seed){
+  function probe(){if(Number.isInteger(boundPack) && capable){pending=true;sendCR([...card,247]);}}
+  function bind(seed,pack=seed?.pack??null){
     leave();published=pending=false;
+    boundPack=pack;track8Module=null;
     arpSource=null;onArpState();
     state=seed?{...seed,saved:true,extra:Array(6).fill(null),prompted:0}:null;
     if(capable)capability();probe();
@@ -104,6 +105,7 @@ export function formantLive(sendFM,sendCR,onEdit=()=>{},report=()=>{},onArpState
   }
   return {
     ownsTrack8:()=>!!state && published,
+    track8Module:()=>track8Module,
     bind, leave, available, note, turn,
     control(cc,value){
       if(!available() || (cc!==21 && cc!==22))return;
@@ -131,10 +133,11 @@ export function formantLive(sendFM,sendCR,onEdit=()=>{},report=()=>{},onArpState
           // enable a native route during a card or pack swap.
           const pack=d.slice(31,36).reduce((v,n)=>v*128+n,0)&255;
           const matched=d.slice(26,31).every((v,i)=>v===d[36+i]);
-          arpSource=engine?.state==="loaded" && pack===state.pack && matched ?
+          arpSource=state && engine?.state==="loaded" && pack===boundPack && matched ?
             {engine:engine.engine,channel:state.channel} : null;
-          published=publishedFormant(d,state.pack);
-          if(published || arpSource)pending=false;else leave();
+          published=Boolean(state && publishedFormant(d,boundPack));
+          track8Module=published?"Formant":decodeRhythmTrack8Owner(d,boundPack);
+          if(track8Module || arpSource)pending=false;else leave();
           onArpState();capability();
         }
         return true;

@@ -560,7 +560,20 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     undoing=null;
     try{fm.send(bandMessage(0,launcher?.pending?launcher.status():""));}catch{}   // the port may already be gone
   }
+  const track8Owner=()=>hosted?.track8Module?.()??null;
+  function assignmentRefusal(index,type){
+    const owner=track8Owner();
+    if(!owner||index!==7)return "";
+    if(owner==="Formant" && type===formant && hosted?.available())return "";
+    return "Track 8 is reserved for "+owner+(owner==="Formant"&&hosted?.available()?".":"; no bridge controls.");
+  }
+  function refuseAssignment(message){
+    browsing=0;display();report(message);fm.send(bandMessage(1,message));
+    return false;
+  }
   function assign(type){
+    const refusal=assignmentRefusal(selected,type);
+    if(refusal)return refuseAssignment(refusal);
     const old=slots[selected];
     if(type===formant && (!hosted?.available() || slots.some((s,i)=>i!==selected && s?.type===formant))){
       browsing=0;display();report("Formant needs the active pack engine and one free assignment.");return false;
@@ -596,8 +609,10 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     }
     if(d.length===8 && d[7]===247 && header.every((v,i)=>d[i]===v) && d[4]===66){
       project();
-      if(key && d[5]===selected && selected>=2 && (!slots[selected] || browsing) && assignable.includes(d[6])){
-        if(assign(d[6]))report("Assigned engine "+(selected+1)+".");
+      if(key && d[5]===selected && selected>=2 && assignable.includes(d[6])){
+        const refusal=assignmentRefusal(selected,d[6]);
+        if(refusal)refuseAssignment(refusal);
+        else if((!slots[selected] || browsing) && assign(d[6]))report("Assigned engine "+(selected+1)+".");
       }
       return true;
     }
@@ -731,7 +746,14 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       const index=d[2]>>2,action=d[2]&3;
       if(index!==selected || selected<2 || !key)return true;
       if(action===2){if(browsing)assign(browsing);}
-      else if(action===3){
+      else if(index===7 && track8Owner()){
+        const refusal=assignmentRefusal(index,formant);
+        if(refusal){if(action===3 || browsing)refuseAssignment(refusal);}
+        else{
+          browsing=formant;hosted?.leave();
+          fm.send([...header,67,index,browsing,247]);
+        }
+      }else if(action===3){
         browsing=slots[selected]?.type || (index===2?resample:drum);
         hosted?.leave();
         console.info("[engine-slots] open picker cmd 67",{index,browsing});

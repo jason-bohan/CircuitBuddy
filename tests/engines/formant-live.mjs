@@ -63,7 +63,10 @@ live.bind(seed);
 live.rhythm([...reply.slice(0,162),247].with(9,1));
 assert.equal(live.focus(3),true,"legacy Formant status remains supported");
 live.bind(null);live.rhythm(reply);assert.equal(live.focus(3),false);
-live.bind({...seed,pack:2});live.rhythm(reply);assert.equal(live.focus(3),false);
+live.bind(null,1);live.rhythm(reply);
+assert.equal(live.track8Module(),"Formant","ownership does not need an unambiguous MIDI channel");
+assert.equal(live.available(),false,"a reserved track is not itself a working Formant note route");
+live.bind({...seed,pack:2});live.rhythm(reply);assert.equal(live.focus(3),false);assert.equal(live.track8Module(),null);
 console.log("Formant focus, control routing, clock pass-through and session reset passed.");
 
 // Run the normal connect/follow path with a saved track 8 on MIDI channel 5.
@@ -123,9 +126,12 @@ assert.ok(toFM.some(m=>m[4]===59 && m[5]===0));
 emit(fi,[...cb,107,4,0,247]);
 const closedLength=toFM.length;emit(ri,[175,93,11]);assert.equal(toFM.length,closedLength);
 emit(ri,[175,119,15]);
-assert.ok(!toFM.some(m=>m[4]===104 && m[5]===0),"publishing the engine must not claim slot 8");
-emit(fi,[...cb,66,7,7,247]); // Keep Organ on Buddy 8.
-emit(ri,[175,119,11]); // Slot 4, offer Formant as an explicit choice.
+assert.ok(!toFM.some(m=>m[4]===104 && m[5]===0),"publication must not auto-assign a Buddy slot");
+emit(fi,[...cb,66,7,7,247]); // Track 8 belongs to the pack; no Organ assignment.
+assert.equal(kit.rack.snapshot()[7],null);
+emit(ri,[175,119,14]);
+emit(fi,[...cb,66,6,7,247]); // Use Track 7 as the spare Organ.
+emit(ri,[175,119,11]); // Slot 4 can explicitly address the native Formant.
 emit(fi,[...cb,66,3,8,247]);
 assert.deepEqual(toFM.at(-1),[...cb,104,0,9,20,40,1,247]);
 const kitWrites=toCR.length;
@@ -160,7 +166,7 @@ emit(fi,[...cb,107,4,0,247]);
 emit(ri,[248]);assert.ok(toFM.some(m=>m.length===1 && m[0]===248));
 emit(ri,[180,8,1]);assert.deepEqual(toFM.at(-1),[...cb,104,1,1,25,40,0,247]);
 assert.ok(!toCR.some(m=>m[0]===250 || m[0]===252));
-assert.equal(kit.rack.snapshot()[7].type,7);
+assert.equal(kit.rack.snapshot()[6].type,7);
 const saved=kit.rack.snapshot();
 assert.equal(saved[3].type,8);
 emit(ri,[175,119,12]);emit(fi,[...cb,66,4,8,247]);
@@ -188,7 +194,7 @@ assert.deepEqual(toCR.at(-1),[132,60,0],"leave releases the last generated nativ
 assert.equal(kit.rack.snapshot()[3].type,7);
 emit(ri,[175,119,12]);emit(fi,[...cb,66,4,8,247]);
 assert.equal(kit.rack.snapshot()[4].type,8,"move the assignment to slot 5");
-assert.equal(kit.rack.snapshot()[7].type,7);
+assert.equal(kit.rack.snapshot()[6].type,7);
 // The native knob and FM-1 encoder write only the armed Formant lane.
 emit(ri,[252]);emit(ri,[175,109,1]);emit(ri,[250]);
 for(let i=0;i<7;i++)emit(ri,[248]);
@@ -197,9 +203,9 @@ emit(fi,[175,117,1]);emit(ri,[252]);
 const recorded=kit.rack.snapshot(),moves=recorded[4].phrase.automation;
 assert.equal(moves[6][21],77);
 assert.equal(moves[6][24],45);
-assert.deepEqual(recorded[7].phrase.automation,{});
+assert.deepEqual(recorded[6].phrase.automation,{});
 kit.rack.restore(recorded);
-emit(ri,[175,119,15]); // Audition Organ while the saved vowel plays on native track 8.
+emit(ri,[175,119,14]); // Audition Organ while the saved vowel plays on native track 8.
 const replayStart=toCR.length;
 emit(ri,[250]);for(let i=0;i<7;i++)emit(ri,[248]);
 for(const [cc,value] of [[21,77],[22,45]])
@@ -219,7 +225,7 @@ emit(ri,[175,119,12]);
 emit(ri,[184,24,63]);emit(ri,[175,83,70]);
 assert.deepEqual(toCR.at(-1),[184,24,69]);
 const newRack=kit.rack.snapshot();
-newRack[7]=saved[7]; // Follow selected a different project; give it a spare Organ.
+newRack[6]=saved[6]; // Follow selected a different project; give it a spare Organ.
 kit.rack.restore(newRack);
 emit(ri,[175,119,12]);
 const nativeArp=[240,0,32,41,0,96,17];
@@ -243,7 +249,7 @@ emit(ri,nativeReply(1,3,4));await tick();
 assert.deepEqual(toFM.at(-1),ask(1,4,3,1,3,4,4,2,1));
 
 assert(arpReturn);
-const configured=arpReturn.enable(8); // The spare Organ lane; its phrase is empty.
+const configured=arpReturn.enable(7); // The spare Organ lane; its phrase is empty.
 assert.deepEqual(toCR.at(-1),[...nativeArp,0,247]);
 emit(ri,nativeReply(0));assert.equal(await configured,true);
 const routeAt=toFM.length, feedbackAt=toCR.length;
@@ -253,38 +259,38 @@ emit(ri,[152,60,112]); // No duplicate attack while the pitch is held.
 emit(ri,[152,60,0]);emit(ri,[152,64,113]); // Velocity-zero release and a new note.
 emit(ri,[252]); // Release outstanding notes and disarm.
 emit(ri,[152,67,100]);
-assert.deepEqual(toFM.slice(routeAt).filter(m=>m[0]===159||m[0]===143),
-  [[159,60,112],[143,60,0],[159,64,113],[143,64,0]]);
+assert.deepEqual(toFM.slice(routeAt).filter(m=>m[0]===156||m[0]===140),
+  [[156,60,112],[140,60,0],[156,64,113],[140,64,0]]);
 assert.equal(toCR.length,feedbackAt,"returned native notes must never echo to the Rhythm");
-const armBeforeOff=arpReturn.enable(8);
+const armBeforeOff=arpReturn.enable(7);
 assert.deepEqual(toCR.at(-1),[...nativeArp,0,247]);
 emit(ri,nativeReply(0));assert.equal(await armBeforeOff,true);
 const offAt=toFM.length;
-const outputNotes=()=>toFM.slice(offAt).filter(m=>m[0]===159||m[0]===143);
+const outputNotes=()=>toFM.slice(offAt).filter(m=>m[0]===156||m[0]===140);
 emit(ri,[152,62,111]);
 emit(fi,ask(1,4,6,0,0));
 emit(ri,nativeReply(0));await tick();
 assert.deepEqual(toCR.at(-1),[...nativeArp,1,0,3,4,2,1,247]);
 emit(fi,nativeReply(1,0));await tick(); // The wrong MIDI source must not disarm the return.
-assert.deepEqual(outputNotes(),[[159,62,111]]);
+assert.deepEqual(outputNotes(),[[156,62,111]]);
 emit(ri,nativeReply(1,0));await tick();
 assert.deepEqual(toFM.at(-1),ask(1,4,6,1,0,3,4,2,1));
 emit(ri,[152,65,111]);
-assert.deepEqual(outputNotes(),[[159,62,111],[143,62,0]],
+assert.deepEqual(outputNotes(),[[156,62,111],[140,62,0]],
   "confirmed Rhythm ARP Off releases the routed note and disarms return");
-const blockedAfterOff=arpReturn.enable(8);
+const blockedAfterOff=arpReturn.enable(7);
 emit(ri,nativeReply(0,0));assert.equal(await blockedAfterOff,false);
-const freshAfterOff=arpReturn.enable(8);
+const freshAfterOff=arpReturn.enable(7);
 emit(ri,nativeReply(0));assert.equal(await freshAfterOff,true);
 emit(ri,[152,67,100]);
 emit(fi,ask(0,4,7)); // Reopening the settings can also observe an Off change made on Rhythm.
 emit(ri,nativeReply(0,0));await tick();
 emit(ri,[152,69,100]);
-assert.deepEqual(outputNotes(),[[159,62,111],[143,62,0],[159,67,100],[143,67,0]],
+assert.deepEqual(outputNotes(),[[156,62,111],[140,62,0],[156,67,100],[140,67,0]],
   "confirmed Rhythm ARP Off status also retires the return");
-emit(ri,[175,119,15]); // A focused FM-1 slot is not a safe return destination.
+emit(ri,[175,119,14]); // A focused FM-1 slot is not a safe return destination.
 const beforeRefused=toCR.length;
-assert.equal(await arpReturn.enable(8),false);
+assert.equal(await arpReturn.enable(7),false);
 assert.equal(toCR.length,beforeRefused);
 emit(ri,[175,119,12]);
 const saveEngine=(kind,crc)=>{
@@ -295,17 +301,17 @@ const saveEngine=(kind,crc)=>{
 for(const [kind,crc] of [[3,0x1441440d],[5,0x763198ef],[1,0xc1aec46d]]){
   saveEngine(kind,crc);
   await kit.follow(1,2);
-  const clean=kit.rack.snapshot();clean[7]=saved[7];kit.rack.restore(clean);
-  const rejected=arpReturn.enable(8);
+  const clean=kit.rack.snapshot();clean[6]=saved[6];kit.rack.restore(clean);
+  const rejected=arpReturn.enable(7);
   emit(ri,nativeReply(0,0));assert.equal(await rejected,false); // Do not arm against a disabled ARP.
-  const arm=arpReturn.enable(8);
+  const arm=arpReturn.enable(7);
   assert.deepEqual(toCR.at(-1),[...nativeArp,0,247]);
   emit(ri,nativeReply(0));assert.equal(await arm,true);
   const begin=toFM.length;
   emit(ri,[152,64,110]);
-  if(kind===3)emit(ri,[175,119,15]); // Focusing the dedicated destination releases its note first.
+  if(kind===3)emit(ri,[175,119,14]); // Focusing the dedicated destination releases its note first.
   else arpReturn.disable();
-  assert.deepEqual(toFM.slice(begin).filter(m=>m[0]===159||m[0]===143),[[159,64,110],[143,64,0]]);
+  assert.deepEqual(toFM.slice(begin).filter(m=>m[0]===156||m[0]===140),[[156,64,110],[140,64,0]]);
 }
 saveEngine(6,0xe5973c87);
 await kit.follow(1,1);
@@ -313,7 +319,7 @@ emit(ri,[175,119,12]);emit(fi,[...cb,66,4,8,247]);
 emit(fi,ask(0,4,4));
 assert.deepEqual(toCR.at(-1),[...nativeArp,0,247]);
 const pendingQuery=toCR.length;
-emit(ri,[175,119,15]); // Focus moves before the valid reply arrives.
+emit(ri,[175,119,14]); // Focus moves before the valid reply arrives.
 emit(ri,nativeReply(0));await tick();
 assert.equal(toCR.length,pendingQuery);
 assert(!toFM.some(m=>m[4]===112 && m[12]===4),"no late native status redraws a different engine");
