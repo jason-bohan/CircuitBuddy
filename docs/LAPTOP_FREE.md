@@ -86,6 +86,24 @@ Use a disposable or backed-up project. This bench needs no writes, Save or firmw
 4. Load a different project or pack, or unplug and replug, then tap a row read earlier. Expected: no cached paint, a full read, and no waveform from the previous project.
 5. Play the pattern while repeating step 2. Compare Rhythm audio with and without the read, as in roadmap item 4. Expected: no new dropouts.
 
+### When a repeat tap can skip a WAV read
+
+The [native USB replay](../tests/bench/test_direct_rhythm.py) replaces audio
+under the same pack, project, slot, filename, and byte length. The file-open
+reply is unchanged; the checksum arrives only after the data. Current firmware
+must keep the full read and show the replacement's peaks on the next tap.
+An active-project reply alone would not resolve this case.
+
+For [#525](https://github.com/jason-bohan/CircuitBuddy/issues/525), look for a
+read-only sample version that can be returned without rescanning the WAV.
+A possible firmware contract is a mount/session epoch plus a slot revision
+advanced on every committed sample change, including an in-place replacement.
+Use it only if all mutation paths are observed; remount, external writes,
+pending changes or an unknown version must cause a miss. Bind any reply to the
+current request and link. For a hit, the bench must prove **zero WAV payload
+requests** and the correct peaks; for a miss, it must prove the full verified
+read. Measure cold and warm taps separately on the physical dock.
+
 ### Recover a direct or dock connection
 
 | FM-1 feedback | What to do |
