@@ -354,7 +354,8 @@ function buildMockCase() {
   assert.match(lab, /openStockEditor\("SampleMode"\);return;/, "Stock Shift + Sample opens playback modes");
   assert.match(lab, /openStockEditor\(shiftHeld\(\)\|\|e\.shiftKey\|\|view==="Gate"\?"MicroStep":"Gate"\)/,
     "Stock Gate and Shift + Gate open separate step editors");
-  for (const label of ["Setup", "Expand", "Click", "Mutate", "Side Chain"]) {
+  assert.match(lab, /stockMetronome.tick\(rig.ctx,rig.output,at\)/, "Stock metronome is routed to the master level");
+  for (const label of ["Setup", "Expand", "Mutate", "Side Chain"]) {
     assert.ok(lab.includes(`${label} is not implemented in the simulator.`), `Stock unimplemented shift message for ${label}`);
   }
 }

@@ -8,6 +8,7 @@ import {buddyPlayPanel} from "./buddy-play-panel.js";
 import {controlNames,controlValue,defaultPatch,validPatch} from "./buddy-play-voice.js";
 import {bindHeldButton} from "./rhythm-gestures.js";
 import {TapTempo} from "./tap-tempo.js";
+import {RhythmMetronome} from "./rhythm-metronome.js";
 import {bloomTakes,pressureBloom,validBloomRegions,motionKnobs,validPadMotion} from "./pressure-bloom.js";
 import {bindCuePads} from "./lab-cue-pads.js";
 import {LabSectionCue,fillSnareVelocity} from "./lab-section-cue.js";
@@ -38,7 +39,8 @@ let patternLength=16;
 const storage="circuitbuddy.pattern.v3",rig=new AudioRig({stockSampleTuning:()=>!buddyPlayRack&&!modulePanel}),pad=[],trackKeys=[],cancelTrackKeys=[],dials=[];
 let fxLocks=new FxLockStore(),fxLockSession=new FxLockSession(fxLocks);
 const trackHoldMS=500;
-let trackPress=null,clearHeld=false,clearNext=false;
+let trackPress=null,clearHeld=false,clearNext=false,stockClickEnabled=false;
+const stockMetronome=new RhythmMetronome();
 let duplicateHeld=false,duplicateArmed=false,duplicateBlocked=false,duplicateSource=null;
 const query=new URLSearchParams(location.search);
 const cardMode=query.get("card")==="sim" && query.get("pattern")==="buddy-backbeat";
@@ -1226,7 +1228,10 @@ function render(){
  }else{
    $("first").setAttribute("aria-label","Show sounds 5 to 8");$("second").setAttribute("aria-label","Show sounds 1 to 4");
  }
- $("clearKey").title=motion?"Clear this motion point":"Hold Clear and press a step pad";
+ const clear=$("clearKey");
+ clear.title=motion?"Clear this motion point":stock?"Hold Clear and press a step pad · Shift + Clear: metronome":"Hold Clear and press a step pad";
+ if(stock&&shiftHeld())clear.dataset.clickState=stockClickEnabled?"on":"off";
+ else delete clear.dataset.clickState;
  $("duplicateKey").title=motion?"Copy this point to the selected empty destination":"Hold Duplicate, then press a source and destination steps on the same lane";
  const isOrgan=rig.engine==="Organ"&&editPage==="engines";
  const isRings=rig.engine==="Rings"&&editPage==="engines";
@@ -2243,9 +2248,18 @@ function paintClear(){
  clearShortcut.setAttribute("aria-pressed",clearNext);
 }
 const cancelClear=bindHeldButton(clearKey,{
- press(event){if(inPadMotion()&&buddyShortcuts()){editSelectedPoint(false);return;}if(shiftHeld()||event.shiftKey){msg("Click is not implemented in the simulator.");return;}if(view==="Steps"&&!mixer.open){
-   cancelDuplicateState();clearHeld=true;paintClear();
- }},
+ press(event){
+   if(inPadMotion()&&buddyShortcuts()){editSelectedPoint(false);return;}
+   if(shiftHeld()||event.shiftKey){
+     if(!rig.stockSampleTuning()){msg("Click is not implemented in this simulator mode.");return;}
+     clearNext=false;paintClear();
+     stockClickEnabled=!stockClickEnabled;
+     if(!stockClickEnabled)stockMetronome.stop();
+     msg(stockClickEnabled?"Metronome on":"Metronome off");render();
+     return;
+   }
+   if(view==="Steps"&&!mixer.open){cancelDuplicateState();clearHeld=true;paintClear();}
+ },
  release(){clearHeld=false;paintClear();}
 });
 function cancelClearState(){clearNext=false;cancelClear();paintClear();}
@@ -2377,6 +2391,8 @@ function schedule(){
  while(nextTime<rig.ctx.currentTime+.08){
   const at=Math.max(nextTime,rig.ctx.currentTime),col=nextCol,beat=15/bpm();
   const absoluteStep=nextTick,nearBar=(absoluteStep%16)*beat<.08;
+  if(stockClickEnabled&&rig.stockSampleTuning()&&absoluteStep%4===0)
+    stockMetronome.tick(rig.ctx,rig.output,at);
   const boundaryLanes=[],rolls=new Map(),stock=rig.stockSampleTuning();
   function canPlay(i,hit){
    if(tracks[i].mute||!hit.on||hit.muted)return false;
@@ -2469,6 +2485,7 @@ function schedule(){
  }
 }
 function stop(){
+ stockMetronome.stop();
  cancelLiveDrumRepeat(true);
  releaseTapeGestures();
  if(clock!==null)modulePanel?.command({kind:"stop"});
