@@ -296,3 +296,102 @@ class DirectRhythm(unittest.TestCase):
                   settings() + listing(5, 40, "Snare.wav") +
                   file_read(5, 40, wave) + ["expect direct_slot 40"])
         self.replay(first + restart + latest)
+
+
+def long_wave(first_pair, frames=300):
+    """A valid mono WAV of another length, for a replacement under the same name."""
+    fmt = struct.pack("<HHIIHH", 1, 1, 48000, 96000, 2, 16)
+    pcm = struct.pack(f"<{frames}h", *first_pair, *([0] * (frames - 2)))
+    chunks = b"fmt " + struct.pack("<I", 16) + fmt + b"data" + struct.pack("<I", len(pcm)) + pcm
+    return b"RIFF" + struct.pack("<I", len(chunks) + 4) + b"WAVE" + chunks
+
+
+class DirectPeakCache(unittest.TestCase):
+    """Repeat previews paint cached peaks (never PCM) at once, then the full read checks them."""
+    replay = DirectRhythm.replay
+    TAP = ["usbh midi AF 77 01", "wait 50"]
+    HOME = ["tap HOME", "wait 40", "expect cb_page 0"]
+
+    def first_read(self, name="Kick.wav", wave=None):
+        return (HOST + self.TAP + settings() + listing(3, 4, "Backbeat.ncs") +
+                file_read(3, 4, native_project()) + listing(5, 37, name) +
+                file_read(5, 37, wave or kick_wave()) +
+                ["expect cb_page 8", "expect direct_cached 0", "expect direct_peak 127"])
+
+    def shown(self, name, peak, cached):
+        return ["expect cb_page 8", "expect direct_slot 37", f"expect direct_peak {peak}",
+                f"expect direct_title {title_checksum(name)}", f"expect direct_cached {cached}"]
+
+    def reads(self, sent):
+        read_prefix = PREFIX + [1] + nib(0)
+        return [msg[len(read_prefix):-1] for msg in sent if msg[:len(read_prefix)] == read_prefix]
+
+    def test_repeat_tap_paints_cached_peaks_then_checks_them(self):
+        # Away and back: the tap paints the cached row before any Rhythm reply.
+        sent = self.replay(self.first_read() + self.HOME + self.TAP + self.shown("Kick.wav", 127, 1) +
+                           ["expect direct_job 1"] + settings() + listing(5, 37, "Kick.wav") +
+                           ["expect direct_job 5", "expect direct_cached 1"] + file_read(5, 37, kick_wave()) +
+                           self.shown("Kick.wav", 127, 0) + ["expect direct_job 0"])
+        # The cache never skips the verifying read: two full WAV reads.
+        self.assertEqual(self.reads(sent), [[3, 1, 4, 2], [5, 1, 37, 2], [5, 1, 37, 2]])
+
+    def test_same_name_replacement_updates_the_cached_preview(self):
+        # Same name and size, new audio: the check replaces the cached peaks.
+        self.replay(self.first_read() + self.HOME + self.TAP + self.shown("Kick.wav", 127, 1) +
+                    settings() + listing(5, 37, "Kick.wav") + file_read(5, 37, kick_wave((32767, 32767))) +
+                    self.shown("Kick.wav", 16383, 0) +
+                    # The replacement is now what a later repeat tap paints.
+                    self.HOME + self.TAP + self.shown("Kick.wav", 16383, 1))
+
+    def test_renamed_or_resized_file_is_never_painted_again(self):
+        renamed = (self.HOME + self.TAP + self.shown("Kick.wav", 127, 1) + settings() +
+                   listing(5, 37, "Snare.wav") + ["expect direct_cached 2"] +
+                   file_read(5, 37, kick_wave(), bad_crc=True) +
+                   # The failed check leaves the old peaks marked Unchecked, and drops them.
+                   ["expect direct_job 0", "expect direct_cached 2"] + self.HOME + ["wait 260"] +
+                   self.TAP + ["expect cb_page 0", "expect direct_job 1"] + settings() +
+                   listing(5, 37, "Snare.wav") + file_read(5, 37, long_wave((32767, 32767))) +
+                   self.shown("Snare.wav", 8319, 0))  # 3 frames per column: 0 and 32767
+        # Same name, new size: the entry goes at the size header, before any PCM.
+        ack, header, payload, eof = file_frames(5, 37, kick_wave((-32768, -32768)))
+        resized = (self.HOME + self.TAP + self.shown("Snare.wav", 8319, 1) + settings() +
+                   listing(5, 37, "Snare.wav") + ack + header + ["expect direct_cached 2"] +
+                   ["usbh unplug", "wait 60", "usbh plug Circuit_Rhythm", "wait 220",
+                    "expect direct_connected 1"])
+        self.replay(self.first_read() + renamed + resized)
+
+    def test_unplug_project_pack_and_slot_changes_drop_the_cache(self):
+        not_cached = self.HOME + ["wait 260"] + self.TAP + ["expect cb_page 0", "expect direct_job 1"]
+        cases = {
+            "unplug": ["usbh unplug", "wait 60", "usbh plug Circuit_Rhythm", "wait 220",
+                       "expect direct_connected 1"],
+            "project": ["usbh midi CF 04 00", "wait 40"],
+            "queued project": ["usbh midi CF 49 00", "wait 40"],
+            "slot": ["usbh midi B0 08 26", "wait 40"],
+        }
+        for case, change in cases.items():
+            with self.subTest(case=case):
+                self.replay(self.first_read() + self.HOME + change + not_cached)
+        with self.subTest(case="pack"):
+            other_pack = frame(PREFIX[:6] + [9, *range(8), *([0] * 10), 2])
+            self.replay(self.first_read() + self.HOME + self.TAP + self.shown("Kick.wav", 127, 1) +
+                        other_pack + ["expect direct_job 2", "expect direct_cached 2"] + not_cached)
+
+    def test_cached_tap_on_another_row_ignores_the_older_rows_late_reply(self):
+        project = native_project()
+        project[0x28ced] = 40
+        tap2 = ["usbh midi AF 77 02", "wait 50"]
+        ack, header, payload, eof = file_frames(5, 37, kick_wave((32767, 32767)))
+        script = (HOST + self.TAP + settings() + listing(3, 4, "Backbeat.ncs") + file_read(3, 4, project) +
+                  listing(5, 37, "Kick.wav") + file_read(5, 37, kick_wave()) +
+                  tap2 + ["wait 260"] + settings() + listing(5, 40, "Snare.wav") +
+                  file_read(5, 40, kick_wave((-32768, -32768))) +
+                  ["expect direct_slot 40", "expect direct_peak 0", "expect direct_cached 0", "wait 260"] +
+                  # Row 1 again (cached), then row 2 (cached) before row 1's check ends.
+                  self.TAP + self.shown("Kick.wav", 127, 1) + settings() + listing(5, 37, "Kick.wav") +
+                  ack + header + payload + tap2 +
+                  ["expect direct_slot 40", "expect direct_peak 0", "expect direct_cached 1"] + eof +
+                  # Row 1's late reply is cached for row 1 but does not repaint row 2.
+                  ["expect direct_slot 40", "expect direct_peak 0", "wait 300"] + self.HOME +
+                  ["wait 260"] + self.TAP + self.shown("Kick.wav", 16383, 1))
+        self.replay(script)

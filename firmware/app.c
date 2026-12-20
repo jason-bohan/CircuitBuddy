@@ -30,6 +30,8 @@ static uint8_t cb_zoom_peaks[200];
 static char cb_save_status[80];
 static char cb_drum_title[96];
 static uint8_t cb_drum_peaks[200],cb_drum_track,cb_drum_slot,cb_start,cb_length;
+/* The drum page's dock peaks: 0 read now, 1 cached and being checked, 2 cached and unchecked. */
+static uint8_t cb_drum_cached;
 static unsigned cb_editor_cap,cb_dest_mode,cb_destination;
 static char cb_crop_status[48];
 static unsigned cb_editor_redraw;
@@ -593,6 +595,7 @@ int app_sysex(const uint8_t *p,uint32_t n){
         cb_drum_track=p[4];cb_drum_slot=p[5];cb_start=p[6];cb_length=p[7];
         cb_copy(cb_drum_title,sizeof cb_drum_title,p+9,p[8]);
         memcpy(cb_drum_peaks,p+9+p[8],200);
+        cb_drum_cached=0;
         cb_drum_revision++;
         panel_last_marker=0;panel_remember_sample(0);
         cb_enter(CB_DRUM);
@@ -2062,7 +2065,7 @@ static void panel_sample_view(void){
     unsigned overview=cb_page==CB_OVERVIEW,drum=cb_page==CB_DRUM,slice=cb_page==CB_SLICE;
     const char *name=overview?cb_title:drum?cb_drum_title:cb_loaded_title;
     panel_header("SAMPLE",overview?"REGION":drum?"DRUM":slice?"SLICE":"WHOLE",P_MINT,"");
-    panel_title(*name?name:"Sampler","");
+    panel_title(*name?name:"Sampler",drum && direct.connected && cb_drum_cached?(cb_drum_cached==1?"Checking":"Unchecked"):"");
     panel_stage(102);
     if(overview || drum || cb_count)panel_wave(overview?cb_pending_peaks:drum?cb_drum_peaks:cb_peaks,224,102,0,223,P_WAVE);
     else cv_text(8,36,&FONT_B,"Choose a sample",P_GRAY);
@@ -2498,6 +2501,7 @@ int app_expect(const char *what,int *got){
         *got=sum&0x7fffffffu;
     }
     else if(!strcmp(what,"direct_slot"))*got=cb_drum_slot;
+    else if(!strcmp(what,"direct_cached"))*got=cb_drum_cached;
     else if(!strcmp(what,"direct_peak"))*got=cb_drum_peaks[0]*128+cb_drum_peaks[1];
     else if(!strcmp(what,"direct_title")){
         uint32_t hash=0;for(const char *p=cb_drum_title;*p;p++)hash=hash*31+(unsigned)*p;

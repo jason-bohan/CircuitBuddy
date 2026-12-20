@@ -74,7 +74,17 @@ The FM-1 can now identify a USB MIDI device whose product name is Circuit Rhythm
 2. The FM-1 reports **Rhythm connected** when it identifies the USB device. Hold **GLO** to inspect the persistent USB Mode line in Settings. **Looking for Rhythm** means it is waiting. **Other USB MIDI device** means a MIDI interface connected under a different product name. Press **HOME** to leave Settings.
 3. On the Rhythm select **Sample**, kit **1**, then tap the kick row outside the finger pads. The Rhythm auditions the sound. The FM-1 reads the active pack, opens the single saved project on the test card, finds that row's native slot, and displays the verified filename and 100 peak pairs. With several projects in a pack, reload the playing native project so the FM-1 sees its program change. Tap again after a read error.
 
-This first read-only page follows native track assignments. SD trim writes, bridge-only kit overrides and independent synth phrases still require the laptop. The project map lasts for the current session. Each row tap checks the active pack and reads the WAV again, so a replaced file can appear on the next tap. Try a powered host adapter if the direct cable stays on **Looking for Rhythm**. Keep FM-1 audio connected to the Rhythm's audio input throughout.
+This first read-only page follows native track assignments. SD trim writes, bridge-only kit overrides and independent synth phrases still require the laptop. The project map lasts for the current session. Each row tap checks the active pack and reads the WAV again, so a replaced file can appear on the next tap. A row already read on this connection paints its last verified waveform at once, marked **Checking** in the title, while that read runs. The FM-1 keeps 100 peak pairs and the filename per row, never PCM (2.4 KB of pool). The check then shows **Rhythm waveform checked** or, if the audio changed under the same name, **Rhythm waveform updated** with the new peaks. A failed check leaves the old peaks marked **Unchecked** and forgets them. Unplugging, a pack or project change, a new sample on that row, or a different filename or file size also forgets them. Try a powered host adapter if the direct cable stays on **Looking for Rhythm**. Keep FM-1 audio connected to the Rhythm's audio input throughout.
+
+### Repeat-preview cache bench (owner)
+
+Use a disposable or backed-up project. This bench needs no writes, Save or firmware install.
+
+1. Tap a kick row and wait for **Rhythm waveform ready**. Note the time from tap to waveform (the cold read was 935 ms on build BA98C992).
+2. Press **HOME**, then tap the same row again. Expected: the same waveform appears immediately with **Checking** in the title, then **Rhythm waveform checked**. Record the time to first paint and to the check.
+3. On the Rhythm, assign a different sample to that row, then tap it. Expected: no cached paint. The new filename and waveform arrive after a full read.
+4. Load a different project or pack, or unplug and replug, then tap a row read earlier. Expected: no cached paint, a full read, and no waveform from the previous project.
+5. Play the pattern while repeating step 2. Compare Rhythm audio with and without the read, as in roadmap item 4. Expected: no new dropouts.
 
 ### Recover a direct or dock connection
 
