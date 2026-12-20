@@ -190,6 +190,30 @@ class DirectRhythm(unittest.TestCase):
                 self.assertNotEqual(held.getpixel((215, 115)), released.getpixel((215, 115)))
                 self.assertEqual(held.crop((8, 50, 61, 96)).tobytes(), released.crop((8, 50, 61, 96)).tobytes())
 
+    def test_same_name_and_size_replacement_reads_fresh_peaks(self):
+        # No project, link, or assignment event between taps. Even the file
+        # ACK and header match; only streaming bytes and their CRC expose the
+        # replacement with the current file protocol.
+        tap = ["usbh midi AF 77 01", "wait 50"]
+        title = "Same Kick.wav"
+        original = kick_wave()
+        replacement = kick_wave((-16384, 16384))
+        self.assertEqual(len(original), len(replacement))
+        self.assertNotEqual(zlib.crc32(original), zlib.crc32(replacement))
+        self.assertEqual(list(file_frames(5, 37, original))[:2],
+                         list(file_frames(5, 37, replacement))[:2])
+        names = listing(5, 37, title)
+        sent = self.replay(
+            HOST + ["usbh midi CF 04 00", "wait 30"] + tap + settings() +
+            listing(3, 4, "Backbeat.ncs") + file_read(3, 4, native_project()) +
+            names + file_read(5, 37, original) +
+            ["expect cb_page 8", "expect direct_peak 127", "expect direct_job 0"] +
+            tap + settings() + names + file_read(5, 37, replacement) +
+            ["expect cb_page 8", "expect direct_peak 4191", "expect direct_job 0",
+             f"expect direct_title {title_checksum(title)}"])
+        read_wav = [1] + nib(0) + [5, 1, 37, 2]
+        self.assertEqual(sum(msg[:7] == PREFIX and msg[7:-1] == read_wav for msg in sent), 2)
+
     def test_home_or_fx_ignores_a_late_wave_and_new_tap_still_opens_it(self):
         tap = ["usbh midi AF 77 01", "wait 50"]
         a, h, data, footer = file_frames(5, 37, kick_wave())
