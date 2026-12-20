@@ -289,3 +289,41 @@ console.log("Two clocked lanes, independent gates, Scan, pin, arm/play, key and 
   assert(!messages.some(m=>m[0]===240 && m[4]===64),"the FM-1 roll is not republished");
   e.stop();
 }
+
+// A published module owns physical Track 8; other FM-1 lanes are still editable.
+for(const name of ["Rings","303","FM","Formant"]){
+  const packets=[],reports=[],drafts=new Map();
+  let owner=name;
+  const bridge=engineSlots({kit,storage:{getItem:k=>drafts.get(k),setItem:(k,v)=>drafts.set(k,v)},
+    fm:{send:m=>packets.push(m)},report:m=>reports.push(m),
+    hosted:{track8Module:()=>owner,available:()=>owner==="Formant",focus:()=>true,leave(){}}});
+  bridge.project();
+  bridge.receiveCR([175,119,15]);
+  bridge.receiveFM([240,125,67,66,66,7,4,247]);
+  assert.equal(bridge.snapshot()[7],null,"FM-1 cannot overwrite "+name);
+  assert.match(reports.at(-1),new RegExp("Track 8.*"+name));
+  const before=packets.length;
+  bridge.receiveCR([175,108,31]); // slot 8 hold
+  bridge.receiveCR([175,108,29]); // next engine
+  const offers=packets.slice(before).filter(m=>m[4]===67);
+  if(name==="Formant"){
+    assert.ok(offers.length>0);
+    assert.ok(offers.every(m=>m[6]===8));
+    bridge.receiveCR([175,108,30]);
+    assert.equal(bridge.snapshot()[7].type,8);
+  }else{
+    assert.deepEqual(offers,[],"never offer a fallback on "+name);
+    bridge.receiveCR([175,108,30]);
+    assert.equal(bridge.snapshot()[7],null);
+  }
+  bridge.receiveCR([175,119,10]);
+  bridge.receiveFM([240,125,67,66,66,2,4,247]);
+  assert.equal(bridge.snapshot()[2].type,4,"Track 3 stays editable");
+  if(name!=="Formant"){
+    owner=null; // no published engine on the new binding
+    bridge.receiveCR([175,119,15]);
+    bridge.receiveFM([240,125,67,66,66,7,4,247]);
+    assert.equal(bridge.snapshot()[7].type,4,"unreserved Track 8 remains editable");
+  }
+  bridge.stop();
+}
