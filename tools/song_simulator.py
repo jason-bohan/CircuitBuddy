@@ -126,7 +126,9 @@ def valid_kit(tracks, steps):
                  and t["stockStepLength"] in (16, 32))
             and integer(t.get("stockStart", 0), 0, 31)
             and integer(t.get("stockEnd", 31), 0, 31)
-            and t.get("stockStart", 0) <= t.get("stockEnd", 31) for t in tracks))
+            and t.get("stockStart", 0) <= t.get("stockEnd", 31)
+            and t.get("stockPlayOrder", "forward") in ("forward", "reverse", "ping-pong", "random")
+            for t in tracks))
 
 
 def valid_phrase(loop):
