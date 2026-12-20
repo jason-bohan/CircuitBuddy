@@ -182,11 +182,14 @@ static void place_kit(unsigned shape,unsigned anchor){
     for(unsigned i=0;i<8;i++)GRID->kit_pos[i]=8*(y+i/width)+x+i%width;
     GRID->shape=shape;GRID->layout_tx=1;
 }
+/* The layout travels on AF 56..66, apart from the AF 80..87 knob turns:
+ * 56..63 pad positions, 64 shape, 65 edit/sound, 66 save. */
+#define LAYOUT_CC 56u
 static void layout_messages(void){
     for(unsigned budget=0;GRID->layout_tx && budget<2;budget++){
         unsigned i=GRID->layout_tx-1;
         unsigned value=i<8?GRID->kit_pos[i]:i==8?GRID->shape:i==9?(GRID->layout_edit?1+GRID->layout_sound:0):GRID->layout_save;
-        if(!midi(0xafu|((80+i)<<8)|(value<<16)))return;
+        if(!midi(0xafu|((LAYOUT_CC+i)<<8)|(value<<16)))return;
         if(++GRID->layout_tx>11){GRID->layout_tx=GRID->layout_save=0;}
     }
 }

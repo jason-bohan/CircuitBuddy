@@ -580,8 +580,9 @@ class NativeGrid(unittest.TestCase):
             call(event,2,12,1);call(event,2,1,1)
             tap(0);call(event,2,12,1)
             for i in range(9):call(frame,i)
-            positions=[(v>>16)&127 for v in notices if v&255==175 and 80<=((v>>8)&127)<=87]
+            positions=[(v>>16)&127 for v in notices if v&255==175 and 56<=((v>>8)&127)<=63]
             self.assertEqual(positions[-8:],[0,1,2,8,9,10,16,17])
+            self.assertFalse([v for v in notices if v&255==175 and 80<=((v>>8)&127)<=90])  # knob turns keep AF 80..87
             tap(9);self.assertIn(0x0574af,notices)
             self.assertFalse(any(rows[4]))
             return
