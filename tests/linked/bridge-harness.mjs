@@ -61,7 +61,10 @@ await connectBridge(message=>say({report:String(message)}),undefined,undefined,u
 say({ready:true});
 for await(const line of createInterface({input:process.stdin})){
   if(!line.trim())continue;
-  const {port:to,data}=JSON.parse(line);
+  const msg=JSON.parse(line);
+  // {"storage":true}: report the bridge's localStorage, e.g. a saved drum layout (#571).
+  if(msg.storage){say({storage:Object.fromEntries(store)});continue;}
+  const {port:to,data}=msg;
   (to==="fm"?fmIn:crIn).dispatchEvent(new MessageEvent("midimessage",{data:Uint8Array.from(data)}));
 }
 process.exit(0);

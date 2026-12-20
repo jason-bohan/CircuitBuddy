@@ -36,7 +36,7 @@ The rest of [#550](https://github.com/jason-bohan/CircuitBuddy/issues/550) cover
 
 [#571](https://github.com/jason-bohan/CircuitBuddy/issues/571):
 - [Finger Drums recording](../tests/linked/test_drum_record_chain.py): with the kit focused and the Rhythm playing, Rec arms Buddy Grid and each kit-pad hit is written to its own native drum track at the playing step. Overdub keeps earlier hits. Knob 1 on the FM-1 kit page chooses Replace through the bridge (one restart), and a pass then clears only the tracks it played. The stand-in now keeps each written pattern row and returns it on the next read, as the host does.
-- The kit layout editor isn't tested yet: the bridge reads Buddy Grid's layout messages (`AF 80`–`AF 90`) as macro knob turns, so the layout never reaches the FM-1 and can change the focused kit sound. See the finding on #571.
+- [Kit layout](../tests/linked/test_kit_layout_chain.py): Pattern Settings (button 12) opens Buddy Grid's layout editor. Each shape (numbers 1–4), pad move and Custom placement (number 5) reaches the FM-1 as SysEx 63 with the edit flag set, on its Finger Drums page. Leaving the editor clears the flag and saves `CircuitBuddy.drumLayout`; nothing is saved before that, and the focused kit sound and Mixer are never touched. A saved layout goes back to the module with one restart when the idle kit is focused, and the kit pads follow it. The layout travels on `AF 56`–`AF 66` since #573; before that the bridge read it as macro knob turns (`AF 80`–`AF 87`). The harness now reports the bridge's storage (`Chain.bridge_storage()`).
 
 What it doesn't cover yet: card reads come from a fixture, not a card image, and the stand-in models the SDK service rather than the real 7474 host (step 3).
 
