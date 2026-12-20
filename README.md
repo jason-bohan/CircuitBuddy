@@ -176,6 +176,7 @@ Other candidate messages include a recording-complete event with the pack and sl
 - [FM-1 platform layer](https://github.com/charlesvestal/fm1-base)
 - [Live stereo routing and mono sample slots](https://support.novationmusic.com/hc/en-gb/articles/8370508081810-Are-Circuit-Rhythm-s-audio-input-mono-or-stereo)
 - [Rhythm packs and projects](https://userguides.novationmusic.com/hc/en-gb/articles/26207088302482-Managing-your-data-on-the-Circuit-Rhythm)
+- [CIRCUIT-HACKS RC6.01](https://ghillermo.github.io/CIRCUIT-HACKS-RC/) — Circuit Tracks design reference for visible save/restore states, discoverable Shift shortcuts, and keeping a captured loop playing through a pack change. Not a Circuit Rhythm protocol or firmware reference.
 
 ## Run the host check
 
