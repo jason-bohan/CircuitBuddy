@@ -2,7 +2,7 @@
 /* Read-only Novation file protocol, matching web/rhythm-sample.js. One open
    file session, no full SysEx block or WAV in RAM. Never send file writes. */
 #include "direct-rhythm-wave.h"
-enum direct_job { DR_IDLE,DR_SETTINGS,DR_PROJECTS,DR_PROJECT,DR_NAMES,DR_WAVE,DR_PLAY_SETTINGS,DR_PLAY_NAMES };
+enum direct_job { DR_IDLE,DR_SETTINGS,DR_PROJECTS,DR_PROJECT,DR_NAMES,DR_WAVE,DR_PLAY_SETTINGS,DR_PLAY_NAMES,DR_KIT_NAMES };
 static struct {
     unsigned host,connected,raw,file_open,close_pending,ack,started,have_map,have_pack;
     enum direct_job job;
@@ -13,10 +13,24 @@ static struct {
     unsigned rx_len,row_count,expected,listed,counter,declared,received;
     uint32_t crc,deadline,quiet;
     uint8_t in_frame;
+    uint8_t kit_pending,kit_loading,kit_ready,kit_hit,kit_held;
+    char kit_names[8][49];
     char filename[96];
     const char *status;
     struct direct_wave wave;
 } direct;
+/* The dock view owns a names-only map, separate from browser waveforms. */
+static const char *direct_kit_label(void){
+    if(!direct.connected || !direct.known_project)return "Project unknown";
+    if(direct.kit_loading || direct.kit_pending)return "Reading kit";
+    if(!direct.kit_ready)return "Tap a Rhythm pad";
+    const char *name=direct.kit_names[direct.kit_hit];
+    return name[0]?name:"Empty";
+}
+static void direct_kit_clear(void){
+    direct.kit_ready=direct.kit_loading=direct.kit_pending=direct.kit_held=0;
+    if(cb_direct_kit && cb_page==CB_KIT)cb_dirty=1;
+}
 static const char *direct_label(void){
     if(direct.connected)return "Connected: Circuit Rhythm";
     return direct.status?direct.status:"USB device mode";
@@ -48,6 +62,7 @@ static void direct_end(void){
     direct.file_open=direct.ack=direct.started=0;direct.job=DR_IDLE;
 }
 static void direct_fail(const char *s){
+    if(direct.kit_loading)direct_kit_clear();
     direct_end();direct_status(s);cb_dirty=1;
     direct.quiet=plat_ms()+250;
 }
@@ -124,6 +139,10 @@ static void direct_directory(unsigned n){
                 unsigned j=0;while(j<9 && (h[i+j]|32)==(unsigned)name[j])j++;
                 if(j==9 && direct.listed!=id)direct.listed=direct.listed==255?id:254;
             }
+        }else if(direct.job==DR_KIT_NAMES){
+            for(unsigned i=0;i<8;i++)if(direct.slot[i]==id){
+                cb_copy(direct.kit_names[i],49,h+11,n-11<48?n-11:48);
+            }
         }else if(direct.job==DR_PROJECTS)direct.listed=id;
         else if(id==direct.slot[direct.row]){
             cb_copy(direct.filename,sizeof direct.filename,h+11,n-11<95?n-11:95);
@@ -132,6 +151,11 @@ static void direct_directory(unsigned n){
     }else return;
     direct.deadline=plat_ms()+4000;
     if(direct.expected!=direct.row_count)return;
+    if(direct.job==DR_KIT_NAMES){
+        direct.kit_loading=0;direct.kit_ready=1;direct_end();
+        if(cb_direct_kit && cb_page==CB_KIT)cb_dirty=1;
+        return;
+    }
     if(direct.job==DR_PLAY_NAMES){
         if(direct.listed>=128){direct_fail(direct.listed==254?"Two Blunt WAVs on card":"Blunt missing on card");return;}
         direct.bp_slot=direct.listed;direct.bp_prepared=0;direct.bp_ready=1;direct_end();return;
@@ -149,11 +173,13 @@ static void direct_finish_frame(unsigned n){
     const uint8_t *h=direct.header;
     if(n>=26 && !memcmp(h,direct_prefix,6) && h[6]==9 && h[25]<32){
         unsigned changed=direct.have_pack && h[25]!=direct.pack;
-        if(changed){direct.have_map=direct.known_project=direct.live_mask=0;direct.wanted=0;}
+        unsigned kit_was_loading=direct.kit_loading;
+        if(changed){direct_kit_clear();direct.have_map=direct.known_project=direct.live_mask=0;direct.wanted=0;}
         unsigned remapped=memcmp(direct.channels,h+7,8)!=0;
         if(changed || remapped)direct.bp_ready=0;
         direct.pack=h[25];direct.have_pack=1;memcpy(direct.channels,h+7,8);
 
+        if(changed && kit_was_loading){direct_fail("Reload the Rhythm project");return;}
         if(remapped && direct.job==DR_PLAY_NAMES){
             direct_fail("MIDI channels changed");return;
         }
@@ -168,7 +194,8 @@ static void direct_finish_frame(unsigned n){
             }
             direct_begin(DR_PLAY_NAMES);
         }else if(direct.job==DR_SETTINGS){
-            direct_begin(direct.have_map?DR_NAMES:DR_PROJECTS);
+            if(direct.kit_loading && !direct.known_project){direct_fail("Reload the Rhythm project");return;}
+            direct_begin(direct.have_map?(direct.kit_loading?DR_KIT_NAMES:DR_NAMES):DR_PROJECTS);
         }else if(changed && direct.job!=DR_IDLE)direct_fail("Pack changed - tap again");
         return;
     }
@@ -179,12 +206,12 @@ static void direct_finish_frame(unsigned n){
         uint8_t kind=direct_type();
         uint8_t dir[]={11,kind,direct.pack,2};
         uint8_t file[]={1,0,0,0,0,0,0,0,0,kind,direct.pack,(uint8_t)direct_slot(),2};
-        int ok=direct.job==DR_PROJECTS || direct.job==DR_NAMES?direct_send(dir,sizeof dir,0):direct_send(file,sizeof file,0);
+        int ok=direct.job==DR_PROJECTS || direct.job==DR_NAMES || direct.job==DR_KIT_NAMES?direct_send(dir,sizeof dir,0):direct_send(file,sizeof file,0);
         if(!ok)direct_fail("USB busy - tap again");
         return;
     }
     if(!direct.ack)return;
-    if(direct.job==DR_PROJECTS || direct.job==DR_NAMES || direct.job==DR_PLAY_NAMES){direct_directory(n);return;}
+    if(direct.job==DR_PROJECTS || direct.job==DR_NAMES || direct.job==DR_PLAY_NAMES || direct.job==DR_KIT_NAMES){direct_directory(n);return;}
     if(n<19 || h[16]!=direct_type() || h[17]!=direct.pack || h[18]!=direct_slot())return;
     if(h[7]==1 && n==28 && !direct.started && h[19]==1){
         uint32_t size;
@@ -209,7 +236,7 @@ static void direct_finish_frame(unsigned n){
                     direct_fail("Invalid Rhythm project");return;
                 }
                 for(unsigned i=0;i<8;i++)if(direct.live_mask&(1u<<i))direct.slot[i]=direct.live_slot[i];
-                direct.have_map=1;direct_begin(DR_NAMES);
+                direct.have_map=1;direct_begin(direct.kit_loading?DR_KIT_NAMES:DR_NAMES);
             }else{
                 if(direct.wave.invalid || !direct.wave.data_ok || direct.wave.begin!=direct.wave.size){
                     direct_fail("Unsupported Rhythm WAV");return;
@@ -261,6 +288,7 @@ static void direct_poll_link(unsigned lost){
         unsigned was_rhythm=direct.connected;
         if(direct.raw)plat_usb_host_raw(0);
         unsigned was=direct.host;
+        direct_kit_clear();
         memset(&direct,0,sizeof direct);
         direct.host=host;
         if(host==USBH_CONNECTED){
@@ -279,7 +307,11 @@ static void direct_poll_link(unsigned lost){
     }
     if(direct.job!=DR_IDLE && (int32_t)(plat_ms()-direct.deadline)>=0)direct_fail("SD timeout - tap again");
     if(direct.quiet && (int32_t)(plat_ms()-direct.quiet)>=0)direct.quiet=0;
-    if(direct.job==DR_IDLE && direct.wanted && !direct.quiet){
+    if(direct.job==DR_IDLE && direct.kit_pending && !direct.quiet){
+        direct.kit_pending=0;direct.kit_loading=1;
+        memset(direct.kit_names,0,sizeof direct.kit_names);
+        direct_begin(DR_SETTINGS);
+    }else if(direct.job==DR_IDLE && direct.wanted && !direct.quiet){
         direct.row=direct.wanted-1;direct.wanted=0;
         direct.filename[0]=0;direct_status("Reading Rhythm sample");
         direct_begin(DR_SETTINGS);
@@ -304,7 +336,27 @@ static int direct_event(uint32_t pkt){
         }
         direct.bp_mask=mask;direct.bp_last=plat_ms();return 1;
     }
+    if(cin==10 && status==0xaf && (key==113 || key==114) && v<128){
+        if(key==114)direct.kit_held=(direct.kit_held&128)|v;
+        else direct.kit_held=(direct.kit_held&127)|((v&1)<<7);
+        if(cb_direct_kit && cb_page==CB_KIT)cb_kit_dirty=1;
+        return 1;
+    }
+    if(cin==10 && status==0xaf && key==116 && v>=1 && v<=8){
+        direct.kit_hit=v-1;direct.wanted=0;
+        if(!cb_direct_kit || cb_page!=CB_KIT){
+            /* Reopening after another view requires a fresh pack check. */
+            direct.kit_ready=0;cb_direct_kit=1;cb_enter(CB_KIT);
+        }
+        if(direct.known_project && !direct.kit_ready && !direct.kit_loading && !direct.kit_pending){
+            if(direct.job!=DR_IDLE){direct_end();direct.quiet=plat_ms()+250;}
+            direct.kit_pending=1;cb_dirty=1;
+        }
+        cb_kit_dirty=1;return 1;
+    }
     if(status==0xaf && key==119){
+        if(direct.kit_loading){direct_end();direct.quiet=plat_ms()+250;}
+        direct.kit_pending=direct.kit_loading=0;
         if(v>=1 && v<=8)direct.wanted=v;
         else if(v>=9 && v<=15){
             direct.wanted=0;
@@ -312,13 +364,26 @@ static int direct_event(uint32_t pkt){
         }
         return 1;
     }
+    if(status==0xcf && key>=64){
+        /* A queued change need not emit a second notice at commit. Never
+           reuse the old kit or treat the target as already applied. */
+        if(direct.kit_loading || (direct.job>=DR_SETTINGS && direct.job<=DR_WAVE)){
+            direct_end();direct.quiet=plat_ms()+250;
+        }
+        direct_kit_clear();direct.known_project=direct.have_map=direct.live_mask=direct.wanted=0;
+    }
     if(status==0xcf && key<64){
+        direct_kit_clear();
         direct.bp_ready=0;
         direct.project=key;direct.known_project=1;direct.have_map=direct.live_mask=direct.wanted=0;
         if(direct.job!=DR_IDLE)direct_fail("Project changed - tap again");
     }
     if((status&240)==176 && key==8 && direct.have_pack && v<128){
         for(unsigned i=0;i<8;i++)if(direct.channels[i]==(status&15)){
+            if(direct.have_map && direct.slot[i]!=v){
+                if(direct.kit_loading){direct_end();direct.quiet=plat_ms()+250;}
+                direct_kit_clear();
+            }
             direct.live_slot[i]=v;direct.live_mask|=1u<<i;
             if(direct.have_map){
                 if(i==direct.row && direct.slot[i]!=v &&

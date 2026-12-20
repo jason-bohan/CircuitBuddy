@@ -1,4 +1,9 @@
 """Drive the FM-1's hosted USB endpoint with Rhythm directory, NCS and WAV replies."""
+import importlib.util
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
 import struct
 import re
 import unittest
@@ -96,6 +101,94 @@ class DirectRhythm(unittest.TestCase):
                         messages.append(current)
                         current = []
         return messages
+
+    def test_dock_kit_switches_saved_projects_and_clears_held_pads(self):
+        project_dir = (frame(PREFIX + [4]) + frame(PREFIX + [11, 3, 1, 2, 0]) +
+                       frame(PREFIX + [12, 3, 1, 4, 65]) + frame(PREFIX + [12, 3, 1, 9, 66]))
+        pad = ["usbh midi AF 74 01", "wait 50", "expect cb_page 11"]
+        dock = ["expect dock_kit_ready 0", "expect dock_kit_name0 0"]
+        a, b = "Backbeat Kick.wav", "Air Kick.wav"
+        sent = self.replay(HOST + pad + dock +
+                           ["expect direct_job 0", "usbh midi CF 04 00", "wait 20"] + pad +
+                           ["expect direct_job 1", "usbh midi AF 72 01", "wait 40", "expect dock_kit_held 1"] +
+                           settings() + project_dir + file_read(3, 4, native_project(37)) +
+                           listing(5, 37, a) + ["expect direct_job 0", "expect dock_kit_ready 1",
+                           f"expect dock_kit_name0 {title_checksum(a)}", "expect dock_kit_held 1",
+                           "usbh midi AF 72 00", "wait 30", "expect dock_kit_held 0",
+                           "usbh midi AF 74 08", "usbh midi AF 71 01", "wait 40",
+                           "expect dock_kit_held 128", "expect dock_kit_hit 7", "expect direct_job 0",
+                           "usbh midi CF 49 00", "wait 30", "expect dock_kit_held 0"] + dock +
+                           pad + ["expect direct_job 0", "usbh midi CF 09 00", "wait 30"] + pad +
+                           settings() + project_dir + file_read(3, 9, native_project(54)) +
+                           listing(5, 54, b) + ["expect dock_kit_ready 1",
+                           f"expect dock_kit_name0 {title_checksum(b)}",
+                           "usbh midi AF 72 01", "wait 20", "usbh unplug", "wait 60",
+                           "expect dock_kit_held 0", "expect cb_page 11"] + dock)
+        commands = [msg[7:-1] for msg in sent if msg[:7] == PREFIX]
+        expected = []
+        for slot in (4, 9):
+            for body in ([11, 3, 1, 2], [1] + nib(0) + [3, 1, slot, 2], [11, 5, 1, 2]):
+                expected += [[64], body, [65]]
+        self.assertEqual(commands, expected)  # No WAV, project selection, save, or playback command.
+
+    def test_dock_kit_ignores_abandoned_directory_and_bad_project_crc(self):
+        pad = ["usbh midi AF 74 01", "wait 40", "expect cb_page 11"]
+        old = (HOST + ["usbh midi CF 04 00", "wait 40"] + pad + settings() +
+               listing(3, 4, "First.ncs") + file_read(3, 4, native_project(37)) +
+               frame(PREFIX + [4]) + frame(PREFIX + [11, 5, 1, 1, 0]))
+        sent = self.replay(old + ["usbh midi CF 09 00", "wait 30"] +
+                           frame(PREFIX + [12, 5, 1, 37, *b"Stale.wav"]) +
+                           ["expect dock_kit_ready 0", "expect dock_kit_name0 0", "wait 300"] +
+                           pad + settings() + listing(3, 9, "Second.ncs") +
+                           file_read(3, 9, native_project(54), True) +
+                           ["expect direct_job 0", "expect dock_kit_ready 0", "expect dock_kit_name0 0"])
+        self.assertEqual(sum(msg[7:-1] == [11, 5, 1, 2] for msg in sent), 1)
+
+    @unittest.skipUnless(importlib.util.find_spec("unicorn"), "run the shipped Buddy Grid module")
+    def test_real_buddy_grid_sample_view_pad_eight_reaches_fm1_lcd(self):
+        from PIL import Image
+        from test_fm1_mvp import HOST as executable
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+        try:
+            from native_grid import NativeGrid
+            from song_simulator import new_backbeat
+        finally:
+            sys.path.pop(0)
+        grid = NativeGrid(new_backbeat(), 7)
+
+        def event(group, index, value):
+            snapshot = grid.apply(dict(kind="panel", group=group, index=index, value=value))
+            return [[m & 255, m >> 8 & 127, m >> 16 & 127] for m in snapshot["midi"] if m & 255 == 0xaf]
+
+        # With Buddy Grid already open: tap Sample, then bottom-right kit pad.
+        event(2, 8, 1)
+        event(2, 8, 0)
+        down, up = event(1, 31, 400), event(1, 31, 0)
+        self.assertIn([175, 116, 8], down)
+        self.assertIn([175, 113, 1], down)
+        self.assertIn([175, 113, 0], up)
+
+        def wire(messages):
+            return ["usbh midi " + bytes(m).hex(" ") for m in messages] + ["wait 60"]
+
+        project = native_project()
+        project[0x28cf3] = 54
+        script = (["wait 60"] + HOST + ["usbh midi CF 04 00", "wait 40"] + wire(down) +
+                  ["expect cb_page 11", "expect dock_kit_hit 7", "expect dock_kit_held 128"] +
+                  settings() + listing(3, 4, "First.ncs") + file_read(3, 4, project) +
+                  listing(5, 54, "Air Kick.wav") + ["expect dock_kit_ready 1", "shot held.png"] +
+                  wire(up) + ["expect dock_kit_held 0", "shot released.png"])
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            commands = folder / "pad.txt"
+            commands.write_text("\n".join(script) + "\n")
+            proc = subprocess.run([str(executable), str(commands), tmp], cwd=tmp, capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            with Image.open(folder / "held.png") as held, Image.open(folder / "released.png") as released:
+                # The later lane lights on press and dims on release. Its
+                # opposite tile must not flash as the held mask changes.
+                self.assertNotEqual(held.getpixel((215, 115)), released.getpixel((215, 115)))
+                self.assertEqual(held.crop((8, 50, 61, 96)).tobytes(), released.crop((8, 50, 61, 96)).tobytes())
 
     def test_detection_requires_rhythm_and_survives_reconnect(self):
         self.replay(["press ENV", "wait 1300", "release ENV", "expect direct_connected 0",
