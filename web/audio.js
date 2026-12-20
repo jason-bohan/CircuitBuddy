@@ -37,11 +37,24 @@ export class AudioRig {
           if(this.performanceGater)this.gridFX.port.postMessage({performanceGater:true});
         }),
         c.audioWorklet.addModule("./tape-worklet.js").then(()=>{
-          this.tapeNode=new AudioWorkletNode(c,"buddy-tape",{outputChannelCount:[2]});
-          this.fxMid.disconnect();
-          this.fxMid.connect(this.tapeNode);
-          this.tapeNode.connect(this.input);
+          const node=new AudioWorkletNode(c,"buddy-tape",{
+            outputChannelCount:[2], parameterData:this.fxRack.audioSettings().tape,
+          });
+          node.connect(this.input);
+          this.fxMid.connect(node);
+          this.fxMid.disconnect(this.input);
+          this.tapeNode=node;
           this.applyFxRack();
+        }).catch(error=>{
+          // The direct route is already wired. If tape setup failed after
+          // insertion, restore that route before allowing playback to start.
+          if(this.tapeNode){
+            this.fxMid.connect(this.input);
+            this.fxMid.disconnect(this.tapeNode);
+            this.tapeNode.disconnect();
+            this.tapeNode=null;
+          }
+          console.warn("Rack Tape FX unavailable; insert bypassed.",error);
         }),
       ]);
       this.drums=Array.from({length:8},(_,i)=>this.makeDrum(i));
@@ -53,7 +66,12 @@ export class AudioRig {
         this.organ=organ;organ.set(this.organPatch);
       }).catch(error=>{this.organReady=null;throw error;});
     }
-    const tapeReady=this.tapePatch?.on&&!this.wtsTape.processor ? this.wtsTape.set(this.tapePatch) : null;
+    // A restored patch may enable Tape before audio starts. The insert keeps
+    // its direct output during worklet load; don't let its failure mute the
+    // whole project or change the stored patch.
+    const tapeReady=this.tapePatch?.on&&!this.wtsTape.processor
+      ? this.wtsTape.set(this.tapePatch).catch(error=>console.warn("WTS Tape FX unavailable; insert bypassed.",error))
+      : null;
     await Promise.all([this.ready,running,loadOrgan?this.organReady:null,tapeReady]);
   }
   makeDrum(row){
