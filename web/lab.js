@@ -1214,6 +1214,9 @@ function render(){
  if(stockMixerArrows()){
    $("first").setAttribute("aria-label","Mixer Pan page");
    $("second").setAttribute("aria-label","Mixer Level page");
+ }else if(view==="DrumPads"){
+   $("first").setAttribute("aria-label","Left-handed Drum Pads");
+   $("second").setAttribute("aria-label","Right-handed Drum Pads");
  }else if(shortcuts&&(motion||editPage==="padLoop")){
    $("first").setAttribute("aria-label","Next take");$("second").setAttribute("aria-label","Previous take");
  }else{
@@ -1330,7 +1333,8 @@ function render(){
    up.dataset.mixerArrowLit=String(mixerMacroPage==="pan");
  }else{
    delete down.dataset.mixerArrowLit;delete up.dataset.mixerArrowLit;
-   down.setAttribute("aria-pressed",tr>=4);up.setAttribute("aria-pressed",tr<4);
+   const left=view==="DrumPads"?leftHandedDrums:tr>=4;
+   down.setAttribute("aria-pressed",left);up.setAttribute("aria-pressed",!left);
  }
  $("soundColor").value=tracks[tr].color;
  const cueOverlay=cuePads?.active();
@@ -1658,7 +1662,7 @@ liveDrumGrid.hidden=true;
 liveDrumGrid.setAttribute("role","group");liveDrumGrid.setAttribute("aria-label","Live Drum Pads");
 const liveRepeat=new RhythmNoteRepeat({now:()=>rig.ctx?.currentTime??0,bpm:()=>bpm()});
 const liveDrumPads=[],liveRatePads=[],heldLiveDrums=new Map();
-let liveLatchPad,liveDrumEpoch=0;
+let liveLatchPad,liveDrumEpoch=0,leftHandedDrums=false;
 function cancelLiveDrumRepeat(force=false){
  if(force||heldLiveDrums.size||liveRepeat.latch||liveRepeat.held.size){
    liveDrumEpoch++;heldLiveDrums.clear();liveRepeat.reset();
@@ -1740,6 +1744,22 @@ for(let i=0;i<32;i++){
  }else{
    button.disabled=true;button.setAttribute("aria-hidden","true");
  }
+}
+const rightHandedDrumOrder=Array.from(liveDrumGrid.children);
+function setDrumPadHand(left){
+ if(leftHandedDrums===left)return;
+ leftHandedDrums=left;
+ // Moving a held pad must not leave a repeating voice behind. Keep the
+ // selected latched rate and fixed-velocity mode, but require a fresh hit.
+ liveDrumEpoch++;
+ for(const owner of heldLiveDrums.keys())liveRepeat.release(owner);
+ heldLiveDrums.clear();
+ for(const owner of liveRepeat.held.keys())liveRepeat.releaseRate(owner);
+ // The manual swaps half-rows without reversing rates or track numbers.
+ // The latch crosses the center line, from column 5 to column 4.
+ const order=left?rightHandedDrumOrder.map((_,i)=>rightHandedDrumOrder[i===3?4:i===0?7:i^4]):rightHandedDrumOrder;
+ liveDrumGrid.replaceChildren(...order);
+ render();
 }
 const effects=document.createElement("div");effects.id="fxpad";$("grid").after(effects);
 function setEffect(name){
@@ -2226,6 +2246,10 @@ function rhythmArrow(delta){
  if(stockMixerArrows()){
    const next=delta>0?"pan":"volume";
    if(mixerMacroPage!==next){cancelDials();mixerMacroPage=next;render();}
+   return;
+ }
+ if(view==="DrumPads"){
+   if(!liveDrumGrid.hidden)setDrumPadHand(delta>0);
    return;
  }
  if(buddyShortcuts()&&["padMotion","padLoop"].includes(editPage)){turnTake(delta);return;}
