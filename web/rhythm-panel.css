@@ -94,6 +94,10 @@
 .rhythm-case .stock-probability .pad[data-probability-lit][aria-pressed="true"] {box-shadow:inset 0 -3px #fff}
 .rhythm-case .stock-probability .pad[data-gate-lit="true"] {background:#ede8d6;color:#242624}
 .rhythm-case .stock-probability .pad[data-gate-lit][aria-pressed="true"] {box-shadow:inset 0 -3px #fff}
+.rhythm-case .stock-probability .pad[data-velocity-lit="full"] {background:#ede8d6;color:#242624}
+.rhythm-case .stock-probability .pad[data-velocity-lit="partial"] {background:#807c69;color:#fff}
+.rhythm-case .stock-probability .pad[data-velocity-lit][aria-pressed="true"] {box-shadow:inset 0 -3px #fff}
+.rhythm-case .stock-probability .pad.velocity-held {background:#f36b74;color:#242624}
 
 /* OXI convention: soft active pads and a white selected rate/latch. */
 .rhythm-case .stock-drum-pads [data-repeat-rate] {--ink:#a888d9;font-size:clamp(6px,1.2cqw,11px)}

@@ -245,7 +245,7 @@ let sampleHeld=false;
 let buddyPlayRack=keySound.value!=="project";
 let tr=0,selected=0,page=0,view="Steps",fx="",cursor=-1,midi=true,line=true,pop=null;
 let stockStepPress=null;
-const inStockStepEditor=()=>view==="Probability"||view==="MicroStep"||view==="Gate";
+const inStockStepEditor=()=>["Probability","MicroStep","Gate","Velocity"].includes(view);
 const playButtons=["play","ringsRollPlay","organRollPlay","organPlay","backbeatKeysPlay"].map($);
 let starting=false, initialProject=null, paintedTransport=null;
 let clock=null,epoch=0,nextTime,nextCol,gesture=new Map(),timers=new Set(),pendingNotes=new Map();
@@ -1181,12 +1181,13 @@ function render(){
  if(view==="DrumPads"&&!stock)view="Steps";
  const velocityKey=$("velocityKey");
  if(stock){
-   velocityKey.setAttribute("aria-pressed",String(stockFixedVelocity));
+   velocityKey.setAttribute("aria-pressed",String(shiftHeld()?stockFixedVelocity:view==="Velocity"));
    velocityKey.title="Velocity editor · Shift toggles "+(stockFixedVelocity?"variable":"fixed")+" live velocity";
  }else{
    velocityKey.removeAttribute("aria-pressed");
    velocityKey.removeAttribute("title");
  }
+ velocityKey.classList.toggle("active",view==="Velocity");
  if(stock&&shiftHeld())velocityKey.dataset.velocityMode=stockFixedVelocity?"fixed":"variable";
  else delete velocityKey.dataset.velocityMode;
  if(inStockStepEditor()&&!stockStepEditAvailable())leaveRhythmEffectView();
@@ -1864,6 +1865,17 @@ function paintStockSampleMode(covered){
  });
  $("viewInfo").textContent="Track "+(tr+1)+" · Sample Playback Mode";
 }
+const stockVelocityLevel=i=>Math.min((i+1)*8,127);
+function editStepVelocity(value){
+ if(view!=="Velocity"||!stockStepEditAvailable()||stockStepGrid.hidden)return;
+ const n=clock!==null?stockStepPress?.n:selected;
+ if(n===undefined){msg("Hold a step to set its velocity during playback.");return;}
+ const hit=editorStep(n);
+ if(!hit.on&&stockStepPress?.n!==n){msg("Hold an empty step to add a hit.");return;}
+ if(hit.on&&hit.velocity===value)return;
+ if(!hit.on)patternLength=Math.max(patternLength,8*(1+Math.floor((n%stride)/8)));
+ writeEditorStep(n,{...hit,on:true,velocity:value});dirty();render();
+}
 function editGate(length){
  if(view!=="Gate"||!stockStepEditAvailable()||stockStepGrid.hidden)return;
  const n=clock!==null?stockStepPress?.n:selected;
@@ -1904,9 +1916,20 @@ function selectStockStep(i,owner){
    stockStepPress={n,owner};
  }
  selected=n;page=Math.floor(col/8);render();
+ if(view==="Velocity"&&clock===null&&editorStep(n).on){
+   const lane=tr,velocity=editorStep(n).velocity;
+   enable().then(()=>{
+     if(view==="Velocity"&&selected===n&&clock===null){
+       const t=tracks[lane];
+       rig.drum(t.sound,velocity,rig.ctx.currentTime,t.macro,lane);
+     }
+   }).catch(()=>msg("Audio unavailable"));
+ }
 }
 function releaseStockStep(i,owner){
- if(stockStepPress?.owner===owner&&stockStepPress.n%16===i)stockStepPress=null;
+ if(stockStepPress?.owner===owner&&stockStepPress.n%16===i){
+   stockStepPress=null;if(view==="Velocity")render();
+ }
 }
 for(let i=0;i<32;i++){
  const p=el("button",stockStepGrid,"pad");
@@ -1926,21 +1949,21 @@ for(let i=0;i<32;i++){
      }
    };
    p.onkeyup=e=>releaseStockStep(i,e.code);
-   p.onblur=()=>{if(stockStepPress?.n%16===i)stockStepPress=null;};
+   p.onblur=()=>{if(stockStepPress?.n%16===i)releaseStockStep(i,stockStepPress.owner);};
    p.onclick=e=>{if(e.detail===0)selectStockStep(i,null);};
  }else{
    const slot=i-16;
    stockStepControls.push(p);
    // A simultaneous pointer press must not blur a keyboard-held step.
    p.onpointerdown=e=>{if(stockStepPress)e.preventDefault();};
-   p.onclick=()=>view==="Gate"?editGate(slot+1):view==="MicroStep"?editMicroStep(slot):editProbability(slot+1);
+   p.onclick=()=>view==="Velocity"?editStepVelocity(stockVelocityLevel(slot)):view==="Gate"?editGate(slot+1):view==="MicroStep"?editMicroStep(slot):editProbability(slot+1);
  }
 }
 function paintStockStepEditor(covered){
  stockStepGrid.hidden=!inStockStepEditor()||Boolean(covered);
  if(stockStepGrid.hidden)return;
- const micro=view==="MicroStep",gate=view==="Gate",hit=editorStep(selected);
- stockStepGrid.setAttribute("aria-label",gate?"Step Gate":micro?"Micro Step":"Step Probability");
+ const micro=view==="MicroStep",gate=view==="Gate",velocity=view==="Velocity",hit=editorStep(selected);
+ stockStepGrid.setAttribute("aria-label",velocity?"Step Velocity":gate?"Step Gate":micro?"Micro Step":"Step Probability");
  const lane=tracks[tr],base=stockStepPageBase(),level=probabilityLevel(hit),mask=microStepMask(hit);
  stockStepPads.forEach((p,i)=>{
    const n=tr*stride+base+i,hit=editorStep(n),label="Step "+(base+i+1);
@@ -1948,15 +1971,19 @@ function paintStockStepEditor(covered){
    p.style.setProperty("--ink",lane.color);
    p.classList.toggle("on",hit.on);
    p.classList.toggle("head",cursor===base+i);
+   p.classList.toggle("velocity-held",velocity&&stockStepPress?.n===n);
    p.setAttribute("aria-pressed",String(n===selected));
  });
  stockStepControls.forEach((p,i)=>{
-   p.disabled=gate?!hit.on:i>=(micro?6:8);
+   p.disabled=!velocity&&(gate?!hit.on:i>=(micro?6:8));
    const lit=gate?hit.on&&i<gateLength(hit):Boolean(mask&(1<<i));
-   const label=gate?"Gate "+(i+1)+(i===0?" step":" steps"):micro?"Micro step "+(i+1):String((i+1)*12.5)+"%";
+   const value=stockVelocityLevel(i);
+   const label=velocity?"Velocity "+value:gate?"Gate "+(i+1)+(i===0?" step":" steps"):micro?"Micro step "+(i+1):String((i+1)*12.5)+"%";
    p.style.setProperty("--ink",p.disabled?"#343739":lane.color);
-   delete p.dataset.gateLit;delete p.dataset.microLit;delete p.dataset.probabilityLit;
-   if(gate){
+   delete p.dataset.gateLit;delete p.dataset.microLit;delete p.dataset.probabilityLit;delete p.dataset.velocityLit;
+   if(velocity){
+     p.dataset.velocityLit=!hit.on||hit.velocity<=i*8?"off":hit.velocity<value?"partial":"full";
+   }else if(gate){
      p.dataset.gateLit=String(lit);
    }else if(micro){
      if(!p.disabled)p.dataset.microLit=String(lit);
@@ -1964,13 +1991,13 @@ function paintStockStepEditor(covered){
      p.dataset.probabilityLit=String(i<level);
    }
    if(p.disabled&&!gate)p.setAttribute("aria-hidden","true");else p.removeAttribute("aria-hidden");
-   p.setAttribute("aria-pressed",String(!p.disabled&&(gate?i+1===gateLength(hit):micro?lit:i+1===level)));
+   p.setAttribute("aria-pressed",String(!p.disabled&&(velocity?hit.on&&hit.velocity===value:gate?i+1===gateLength(hit):micro?lit:i+1===level)));
    p.setAttribute("aria-label",p.disabled&&!gate?"Unused":label);
-   p.textContent=p.disabled&&!gate?"":gate||micro?String(i+1):label;
+   p.textContent=p.disabled&&!gate?"":velocity?String(value):gate||micro?String(i+1):label;
    p.title=p.disabled&&!gate?"":label;
  });
  const microSlots=Array.from({length:6},(_,i)=>mask&(1<<i)?i+1:null).filter(Boolean);
- $("viewInfo").textContent="Track "+(tr+1)+" · Step "+(selected%stride+1)+" · "+(gate?"Gate "+(hit.on?gateLength(hit):"—"):micro?"Micro Step "+(microSlots.join(", ")||"none"):"Probability "+(level*12.5)+"%");
+ $("viewInfo").textContent="Track "+(tr+1)+" · Step "+(selected%stride+1)+" · "+(velocity?"Velocity "+(hit.on?hit.velocity:"—"):gate?"Gate "+(hit.on?gateLength(hit):"—"):micro?"Micro Step "+(microSlots.join(", ")||"none"):"Probability "+(level*12.5)+"%");
 }
 for(const name of Object.keys(menus))$(name).onclick=()=>openPage(name);
 $("fxRackPage").onclick=()=>openPage("fxrack");
@@ -2160,6 +2187,7 @@ $("velocityKey").onclick=e=>{
    else msg("Fixed Velocity is not implemented in this simulator mode.");
    return;
  }
+ if(stockStepEditAvailable()){openStockEditor("Velocity");return;}
  cancelStepModifiers();closeMixer();leaveRhythmEffectView();openPage("step");$("velocity").focus();
 };
 function openGridFX(){cancelStepModifiers();closeMixer();if(view==="TrackFX")leaveRhythmEffectView();cancelAll();view="FX";render();}
