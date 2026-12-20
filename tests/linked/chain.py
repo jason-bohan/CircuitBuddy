@@ -230,6 +230,12 @@ class Chain:
             self.to_bridge("rhythm", msg)
         self.to_bridge("rhythm", [0xFA])
 
+    def rhythm_stop(self):
+        self.playing = False
+        for msg in self.rhythm.clock(3):
+            self.to_bridge("rhythm", msg)
+        self.to_bridge("rhythm", [0xFC])
+
     def close(self):
         for proc in (self.fm1, self.bridge):
             try:

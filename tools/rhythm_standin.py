@@ -65,6 +65,7 @@ class RhythmStandin:
         self.running = False
         self.restarts = 0
         self.pattern_writes = []
+        self.rows = {}               # native pattern rows by track, as last written
         self.received = []          # channel messages the bridge sent the Rhythm
         self.start()
 
@@ -129,12 +130,16 @@ class RhythmStandin:
         op, n, seq = self.cpu.mem_read(self.queue + 4, 3)
         for i in range(n):
             entry = self.queue + 16 + i * 328
-            if op == 1:   # read: an empty native pattern, steps 1-16
+            track = self.cpu.mem_read(entry, 1)[0]
+            if op == 1:   # read: the track's native pattern, steps 1-16; empty until written
+                row = self.rows.get(track, bytes(160))
                 self.cpu.mem_write(self.queue + 8, struct.pack("<I", 19))
                 self.cpu.mem_write(entry + 4, struct.pack("<HH", 15, 15))
-                self.cpu.mem_write(entry + 8, bytes(320))
+                self.cpu.mem_write(entry + 8, row + row)      # old and new steps, as the host fills both
             elif op == 2:
-                self.pattern_writes.append((self.cpu.mem_read(entry, 1)[0], bytes(self.cpu.mem_read(entry + 168, 160))))
+                row = bytes(self.cpu.mem_read(entry + 168, 160))
+                self.rows[track] = row
+                self.pattern_writes.append((track, row))
         self.cpu.mem_write(0x3F4, struct.pack("<I", (0x44 << 24) | (seq << 16) | 1))
 
     # --- what the bridge sees ----------------------------------------------------

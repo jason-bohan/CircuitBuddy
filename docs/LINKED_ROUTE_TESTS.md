@@ -34,6 +34,10 @@ The rest of [#550](https://github.com/jason-bohan/CircuitBuddy/issues/550) cover
 - [Finger Drums](../tests/linked/test_finger_drums_chain.py): a held kit pad in Buddy Grid sends its kit-map notice (`AF 74`) and held mask (`AF 72`/`AF 71`). The bridge gives the FM-1 the layout, the card's sound names and the held pads, and the FM-1 opens its Finger Drums page. The Rhythm sounds the hits; nothing is written.
 - [Track 2 tap vs hold](../tests/linked/test_track_two_pick_chain.py): runs the bridge as `web/rhythm-samples.html` does (`bridge_options={"trackTwoPicker": True}`). After a Stop, a tap only focuses Track 2's engine, a hold makes one picker offer on the FM-1, HOME cancels without a choice, and SEL applies Bass with the bridge's confirmation. The Rhythm is only read.
 
+[#571](https://github.com/jason-bohan/CircuitBuddy/issues/571):
+- [Finger Drums recording](../tests/linked/test_drum_record_chain.py): with the kit focused and the Rhythm playing, Rec arms Buddy Grid and each kit-pad hit is written to its own native drum track at the playing step. Overdub keeps earlier hits. Knob 1 on the FM-1 kit page chooses Replace through the bridge (one restart), and a pass then clears only the tracks it played. The stand-in now keeps each written pattern row and returns it on the next read, as the host does.
+- The kit layout editor isn't tested yet: the bridge reads Buddy Grid's layout messages (`AF 80`–`AF 90`) as macro knob turns, so the layout never reaches the FM-1 and can change the focused kit sound. See the finding on #571.
+
 What it doesn't cover yet: card reads come from a fixture, not a card image, and the stand-in models the SDK service rather than the real 7474 host (step 3).
 
 One Python test drives all three CI-able parts in sequence over pipes, with no hand-written frames between them:
