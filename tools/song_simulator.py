@@ -128,6 +128,7 @@ def valid_kit(tracks, steps):
             and integer(t.get("stockEnd", 31), 0, 31)
             and t.get("stockStart", 0) <= t.get("stockEnd", 31)
             and t.get("stockPlayOrder", "forward") in ("forward", "reverse", "ping-pong", "random")
+            and integer(t.get("stockSyncRate", 4), 0, 7)
             for t in tracks))
 
 
