@@ -21,7 +21,9 @@ The handoffs between them are written by hand in each test: an expected SysEx fr
 
 **Done for Go CR** ([#540](https://github.com/jason-bohan/CircuitBuddy/issues/540)): [`tests/linked/test_go_cr_chain.py`](../tests/linked/test_go_cr_chain.py), with the rig in [`tests/linked/chain.py`](../tests/linked/chain.py), the bridge harness in [`tests/linked/bridge-harness.mjs`](../tests/linked/bridge-harness.mjs) and the stand-in in [`tools/rhythm_standin.py`](../tools/rhythm_standin.py). It runs in `check_all`. Removing the bridge's Go CR wiring or making Go CR move the FM-1 roll again both fail it. To add a route, drive it with the rig's buttons, pads, encoders and transport, and assert on what each part received.
 
-What it doesn't cover yet: card file reads are stubbed in the harness (an empty project), and the FM-1 host's `--serve` mode passes SysEx only, so its other MIDI output doesn't reach the bridge.
+The FM-1's notes and CCs reach the bridge too ([#544](https://github.com/jason-bohan/CircuitBuddy/issues/544)): [`tests/linked/test_fm1_record_chain.py`](../tests/linked/test_fm1_record_chain.py) records FM-1 keys into Track 3 from the Rhythm's Rec button, then shows the note with Go CR. **Stopgap:** the host logs that MIDI to `midi_out.txt` block-buffered, and a test-only `LD_PRELOAD` shim ([`fm1_midi_line_buffer.c`](../tests/linked/fm1_midi_line_buffer.c)) makes it line-buffered. The cleaner fix is in `platform/fm1-base`: flush that log per packet in `--serve` mode, then delete the shim.
+
+What it doesn't cover yet: card file reads are stubbed in the harness (an empty project).
 
 One Python test drives all three CI-able parts in sequence over pipes, with no hand-written frames between them:
 

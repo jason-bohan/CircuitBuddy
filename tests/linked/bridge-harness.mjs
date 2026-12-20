@@ -14,6 +14,8 @@ if(typeof mock.module!=="function"){
   process.exit(run.status??1);
 }
 const say=line=>process.stdout.write(JSON.stringify(line)+"\n");
+// stdout carries the protocol only: the bridge's own logging goes to stderr.
+for(const level of ["log","info","debug","warn"])console[level]=(...args)=>process.stderr.write(args.map(a=>typeof a==="string"?a:JSON.stringify(a)).join(" ")+"\n");
 const project=new Uint8Array(0x29484);project.set(new TextEncoder().encode("RUSE"));
 const clips=await import("../../web/rhythm-sample.js");
 mock.module("../../web/rhythm-sample.js",{exports:{...clips,
