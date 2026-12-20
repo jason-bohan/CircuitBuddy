@@ -82,6 +82,8 @@
 .rhythm-case .stock-drum-pads .pad:not(:disabled):active {background:var(--ink);color:#181b1c}
 .rhythm-case #velocityKey[data-velocity-mode="variable"] {box-shadow:inset 0 -3px #f36b74}
 .rhythm-case #velocityKey[data-velocity-mode="fixed"] {box-shadow:inset 0 -3px #7fea9b}
+.rhythm-case #clearKey[data-click-state="on"] {box-shadow:inset 0 -3px #7fea9b}
+.rhythm-case #clearKey[data-click-state="off"] {box-shadow:inset 0 -3px #a44a55}
 
 /* Micro timing slots are independent; lit pads keep the track color. */
 .rhythm-case .stock-probability .pad[data-micro-lit=true][aria-pressed=true] {background:var(--ink);color:#242624}
