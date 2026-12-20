@@ -162,6 +162,17 @@ class Chain:
         self.bridge.stdin.write(json.dumps({"port": port, "data": list(data)}) + "\n")
         self.bridge.stdin.flush()
 
+    def bridge_storage(self):
+        """The bridge's localStorage now, as a dict."""
+        self.drain()
+        self.bridge.stdin.write(json.dumps({"storage": True}) + "\n")
+        self.bridge.stdin.flush()
+        while True:
+            line = self.lines.get(timeout=20)
+            if "storage" in line:
+                return line["storage"]
+            self._route(line)
+
     def _route(self, line):
         if "report" in line:
             self.reports.append(line["report"])
