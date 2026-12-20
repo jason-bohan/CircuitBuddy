@@ -1009,7 +1009,10 @@ static void cb_update_panel_leds(void){
     old_modes=modes;old_keys=cb_held;old_playing=cb_led_transport;old_record=record;
     cb_panel_leds(modes,cb_held,cb_led_transport,record);
 }
+static uint8_t cb_module_view;
+static void modules_reply(const uint8_t *p,unsigned n);
 #include "direct-rhythm.h"
+#include "rhythm-modules.h"
 #include "buddy-play-direct.h"
 static void cb_silence_voices(void){
     kit_panic();
@@ -1028,6 +1031,7 @@ static void cb_silence_voices(void){
 static void cb_poll_inputs(void){
     cb_record_check_usb();
     unsigned lost=plat_usb_lost();
+    if(lost && cb_module_view)modules_link_lost();
     direct_poll_link(lost);
     if(lost){
         cb_clear_record_tracks();
@@ -1137,12 +1141,13 @@ static void cb_panel_synth_keys(uint32_t keys){
     }
 }
 static int cb_live_packs_input(uint32_t buttons,uint32_t push,int sel);
+static int cb_live_modules_input(uint32_t buttons,uint32_t push,int sel);
 static void cb_input(void){
     static uint32_t previous;
     uint32_t buttons=plat_buttons(),push=buttons & ~previous; previous=buttons;
     int sel=plat_enc(EN_SELECT), k2=plat_enc(EN_K2),k1=plat_enc(EN_K1);
     t2_pick_tick();
-    const int packs_input=cb_live_packs_input(buttons,push,sel);
+    const int packs_input=cb_live_modules_input(buttons,push,sel) || cb_live_packs_input(buttons,push,sel);
     if(packs_input){sel=k1=k2=0;push=0;}
     const unsigned was_track_two_panel=cb_track_two_bass_panel();
     unsigned overlay=mixer_open;
@@ -2196,6 +2201,54 @@ static int cb_live_packs_frame(void){
     }
     return 1;
 }
+/* Hold HOME and tap FX: separate from HOME + EDIT's Packs overlay. */
+static int cb_live_modules_input(uint32_t buttons,uint32_t push,int sel){
+    const unsigned chord=(1u<<B_HOME)|(1u<<B_FX);
+    if(!cb_module_view){
+        if((buttons&chord)!=chord || !(push&(1u<<B_FX)) || live_packs_overlay ||
+           mixer_open || vz_is_open() || t2_pick_phase || cb_track_fx || cb_arp_is_open())return 0;
+        cb_module_view=1;modules.cursor=0;modules_link_lost();
+        direct.wanted=0;
+        if(direct.job!=DR_IDLE){direct_end();direct_kit_clear();direct.quiet=plat_ms()+250;}
+        app_redraw();
+    }else if(push&((1u<<B_HOME)|(1u<<B_SEQ))){
+        cb_module_view=0;modules_link_lost();app_redraw();
+    }else if(push&(1u<<B_SEL)){
+        if(modules.phase==RM_IDLE){
+            modules_clear(RM_READING);modules.next_poll=plat_ms();
+        }
+    }else if(sel){
+        unsigned next=cb_bound((int)modules.cursor+sel,31);
+        if(next!=modules.cursor){modules.cursor=next;modules.revision++;}
+    }
+    return 1;
+}
+static int cb_live_modules_frame(void){
+    if(!cb_module_view)return 0;
+    static const char *const notice[]={"Connect Rhythm in USB Host","Reading the picker","Needs Arrhythmia 7474",
+        "Open picker on Rhythm","No card","No modules folder","Cannot read picker","No modules","Live picker"};
+    static uint32_t drawn;
+    modules_tick();
+    if(panel_last_layout==0x4006 && drawn==modules.revision)return 1;
+    panel_last_layout=0x4006;drawn=modules.revision;
+    lcd_fill(0,0,240,240,C_BLACK);
+    panel_header("RHYTHM","MODULES",P_MINT,"DOCK");
+    panel_title("Module Map",notice[modules.note]);
+    /* Solid light outline is the FM-1 cursor, not a running module. */
+    for(unsigned i=0;i<32;i++){
+        unsigned present=modules.pad[i],cursor=i==modules.cursor;
+        int x=8+(i%8)*28,y=55+(i/8)*25;
+        cv_begin(25,21,present?panel_mix(C_BLACK,P_MINT,35):P_STAGE);
+        panel_frame(0,0,25,21,cursor?P_TEXT:present?P_MINT:P_RULE);
+        char digit[4];cb_number(i+1,digit);cv_text(4,2,&FONT_XS,digit,present?P_TEXT:P_GRAY);
+        cv_blit(x,y);
+    }
+    unsigned index=modules.pad[modules.cursor];
+    const char *name=index?modules.names[index-1]:modules.note==RM_READY?"Empty pad":notice[modules.note];
+    draw_text_box(8,165,224,&FONT_B,name,index?P_MINT:P_GRAY,0);
+    panel_keys(PK("SEL","Refresh",P_SKY),PK("HOME","Back",0),PN);
+    return 1;
+}
 /* The cue band covers the key hints (y 206) while a cue is pending or just landed. It repaints
    after anything else paints that row, and on clearing hands the row back to the page. */
 static void cb_band_frame(void){
@@ -2323,7 +2376,7 @@ void app_frame(void){
     if(cb_readout_until && (int32_t)(plat_ms()-cb_readout_until)>=0){cb_readout_until=0;cb_readout_rev++;cb_kit_dirty=1;}
     meter_enabled=mixer_open==CB_OVERLAY_MIXER;
     mixer_trims_step();
-    if(cb_live_packs_frame()){
+    if(cb_live_modules_frame() || cb_live_packs_frame()){
         cb_dirty=0;cb_scan_dirty=0;cb_roll_dirty=0;cb_kit_dirty=0;
         phone_step();return;
     }
@@ -2421,6 +2474,15 @@ void app_frame(void){
 }
 #ifdef PLAT_HOST
 int app_expect(const char *what,int *got){
+    if(!strcmp(what,"module_overlay")){*got=cb_module_view;return 1;}
+    if(!strcmp(what,"module_count")){*got=modules.count;return 1;}
+    if(!strcmp(what,"module_focus")){*got=modules.cursor;return 1;}
+    if(!strncmp(what,"module_pad",10)){
+        unsigned pad=0;
+        for(const char *p=what+10;*p;p++){if(*p<'0'||*p>'9'||pad>32)return 0;pad=pad*10+*p-'0';}
+        if(!pad || pad>32)return 0;
+        *got=modules.pad[pad-1];return 1;
+    }
     if(!strcmp(what,"packs_overlay")){*got=live_packs_overlay;return 1;}
     if(!strcmp(what,"packs_active")){*got=live_packs.open?live_packs.active:-1;return 1;}
     if(!strcmp(what,"packs_count")){*got=live_packs.total;return 1;}

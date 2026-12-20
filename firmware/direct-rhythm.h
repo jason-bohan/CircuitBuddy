@@ -41,11 +41,7 @@ static void direct_status(const char *s){
     cb_band_until=(plat_ms()+2600u)|1u;cb_band_rev++;
 }
 static const uint8_t direct_prefix[]={240,0,32,41,1,99,3};
-static int direct_send(const uint8_t *body,unsigned len,int settings){
-    uint8_t msg[24];
-    unsigned n=settings?6:7;
-    memcpy(msg,direct_prefix,n);
-    memcpy(msg+n,body,len);n+=len;msg[n++]=247;
+static int direct_usb_frame(const uint8_t *msg,unsigned n){
     if(plat_midi_out_room(TO_USB)<(n+2)/3)return 0;
     for(unsigned i=0;i<n;i+=3){
         unsigned left=n-i,cin=left>3?4:4+left;
@@ -55,6 +51,13 @@ static int direct_send(const uint8_t *body,unsigned len,int settings){
         plat_midi_send(pkt,TO_USB);
     }
     return 1;
+}
+static int direct_send(const uint8_t *body,unsigned len,int settings){
+    uint8_t msg[24];
+    unsigned n=settings?6:7;
+    memcpy(msg,direct_prefix,n);
+    memcpy(msg+n,body,len);n+=len;msg[n++]=247;
+    return direct_usb_frame(msg,n);
 }
 static int direct_command(uint8_t op){return direct_send(&op,1,0);}
 static void direct_end(void){
@@ -171,6 +174,7 @@ static void direct_directory(unsigned n){
 }
 static void direct_finish_frame(unsigned n){
     const uint8_t *h=direct.header;
+    if(cb_module_view && n<=sizeof direct.header)modules_reply(h,n);
     if(n>=26 && !memcmp(h,direct_prefix,6) && h[6]==9 && h[25]<32){
         unsigned changed=direct.have_pack && h[25]!=direct.pack;
         unsigned kit_was_loading=direct.kit_loading;
@@ -336,6 +340,7 @@ static int direct_event(uint32_t pkt){
         }
         direct.bp_mask=mask;direct.bp_last=plat_ms();return 1;
     }
+    if(cb_module_view && status==0xaf && (key==113 || key==114 || key==116 || key==119))return 1;
     if(cin==10 && status==0xaf && (key==113 || key==114) && v<128){
         if(key==114)direct.kit_held=(direct.kit_held&128)|v;
         else direct.kit_held=(direct.kit_held&127)|((v&1)<<7);
