@@ -22,7 +22,7 @@
   box-shadow:0 1px 3px #3338;min-width:0;
 }
 .rhythm-case button:disabled {color:#c3c0c5;cursor:default}
-.rhythm-case button[aria-pressed=true],.rhythm-case button.active {color:#a2edff;box-shadow:inset 0 -2px #82cbd7}
+.rhythm-case button[aria-pressed=true],.rhythm-case button.active,.rhythm-case button[data-mixer-arrow-lit=true] {color:#a2edff;box-shadow:inset 0 -2px #82cbd7}
 .utility {margin-bottom:1.6%}
 .utility button {min-height:4.6cqw}
 .utility small {position:absolute;left:0;right:0;bottom:calc(100% + .55cqw);white-space:nowrap;color:#1b1d19;font:600 1.25cqw Arial,sans-serif}
