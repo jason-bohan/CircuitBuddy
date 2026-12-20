@@ -45,9 +45,9 @@ All messages emitted by `rhythm-companion/grid.c` via `midi(msg)` (`host(7, msg,
 | CC (Hex) | CC (Dec) | Data2 / Payload | Meaning & Trigger | Source |
 | --- | --- | --- | --- | --- |
 | `0x30..0x37` | `48..55` | `64 + delta` (`1..127`) | Held **Mixer** + encoder `0..7` turn -> slot pan in Bridge Mixer (`slot = CC - 48`) | `grid.c:751-752`, `fm1-bridge.js:416-422` |
+| `0x38..0x42` | `56..66` | `0..31` / `0..3` / `0..8` / `0..1` | Kit layout dump (`layout_messages()`), at start-up and on every layout change: `56..63`=pad pos `0..7`, `64`=shape, `65`=edit (`0` or sound `+1`), `66`=save. Kept apart from the `80..87` knob turns; `jacquard-live.js` sends it to the FM-1 as SysEx `63` and saves it on `66 = 1` | `grid.c:185-195`, `jacquard-live.js:325-337` |
 | `0x4B` | `75` | `1` (`0x014BAF`) | **Save** / exit gesture (`index == 25`, `pattern_host()`) -> triggers Buddy archive save | `grid.c:512`, `fm1-bridge.js:372-382` |
 | `0x50..0x57` | `80..87` | `64 + delta` (`1..127`) | Plain encoder `0..7` turn (Mixer open, or no held pad; `knob = CC - 80`) | `grid.c:751-752`, `fm1-bridge.js:423-430` |
-| `0x50..0x5A` | `80..90` | `0..31` / `0..4` / `0..8` | Kit layout dump (`layout_messages()`): `80..87`=pad pos `0..7`, `88`=shape, `89`=edit/sound, `90`=save | `grid.c:174-181` |
 | `0x5C` | `92` | `slot` (`1..7`) | Hold **Mixer** + tap **Note** on slot >= 1 -> toggle ARP/Bass overlay on FM-1 | `grid.c:691`, `engine-slots.js:634-644` |
 | `0x5D` | `93` | `0..7` (Sample) / `8..15` (Note) | Number button `1..8` tap (`index + 8 * page_key`) when no pads held | `grid.c:761`, `fm1-bridge.js:386-399` |
 | `0x5E` | `94` | `(slot * 8) + ink` (`0..63`) | Slot colour (`slot 0..7`, `ink 0..7`), cycled on Mixer+slot or refreshed 1/frame | `grid.c:459-461,699`, `fm1-bridge.js:411-415` |

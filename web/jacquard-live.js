@@ -322,8 +322,9 @@ export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()
     }
     if(d[0]===207){detach();return false;}
     if(d[0]===175 && d[1]===115){if(d[2]===1||d[2]===2)setKitMode(d[2]===2);return true;}
-    if(d[0]===175 && d[1]>=80 && d[1]<=90){
-      const i=d[1]-80;if(i===0){layoutData=[];layoutIndex=0;}
+    // Buddy Grid sends the pad layout on AF 56..66, apart from its AF 80..87 knob turns.
+    if(d[0]===175 && d[1]>=56 && d[1]<=66){
+      const i=d[1]-56;if(i===0){layoutData=[];layoutIndex=0;}
       if(i===layoutIndex){layoutData.push(d[2]);layoutIndex++;}
       if(i===10 && layoutData.length===11){
         const pads=layoutData.slice(0,8),shape=layoutData[8],edit=layoutData[9];
