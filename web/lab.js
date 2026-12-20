@@ -1251,7 +1251,7 @@ function render(){
  if(stockStepPageAvailable()&&page<4){
    const length=stockLength(tr),state=length<=16?"short":page<2?"one":"two";
    pageKey.dataset.stepPage=state;
-   pageKey.title=length<=16?"Extend track to 32 steps":"Switch step page · Hold Clear to shorten without erasing";
+   pageKey.title=(length<=16?"Extend track to 32 steps":"Switch step page · Hold Clear to shorten without erasing")+" · Hold Duplicate to copy page 1 over page 2";
    pageKey.setAttribute("aria-label","Step Page · "+(state==="short"?"16 steps":state==="one"?"1–16":"17–32"));
  }else if(!modulePanel){
    delete pageKey.dataset.stepPage;
@@ -1987,7 +1987,7 @@ function editMicroStep(slot){
  writeEditorStep(selected,next);dirty();render();
 }
 function selectStockStep(i,owner){
- if(!inStockStepEditor()||stockStepGrid.hidden||clearHeld)return;
+ if(!inStockStepEditor()||stockStepGrid.hidden||clearHeld||duplicateHeld)return;
  const col=stockStepPageBase()+i,n=tr*stride+col;
  // Latch the step while stopped, but require a held pad to edit during play.
  if(owner!==null){
@@ -2236,10 +2236,25 @@ bindHeldButton($("tempoKey"),{press(event){
  if(!wasOpen)view="Tempo";
  render();$("tempo").focus();
 }});
-$("pageSelect").onclick=()=>{
+function duplicateStockStepPage(lane){
+ const start=lane*stride;
+ for(let col=0;col<16;col++){
+   steps[start+16+col]={...steps[start+col]};
+   fxLocks.clearLock(lane,16+col);
+   for(const [effect,params] of Object.entries(fxLocks.getLocks(lane,col)))
+     for(const [param,value] of Object.entries(params))
+       fxLocks.setLock(lane,16+col,effect,param,value);
+ }
+ tracks[lane].stockStepLength=32;
+ dirty();setPage(2);
+}
+$("pageSelect").onclick=event=>{
  if(stockStepPageAvailable()){
    if(cardBusy)return;
-   if(duplicateHeld){msg("Duplicate + Step Page is not implemented.");return;}
+   if(duplicateHeld){
+     if(!duplicateBlocked&&!shiftHeld()&&!event.shiftKey)duplicateStockStepPage(tr);
+     return;
+   }
    const track=tracks[tr],length=stockLength(tr);
    if(clearHeld){
      if(length!==16){track.stockStepLength=16;dirty();}
@@ -2371,7 +2386,7 @@ function discardDuplicateSource(){
 const cancelDuplicate=bindHeldButton(duplicateKey,{
  press(event){
    if(inPadMotion()&&buddyShortcuts()){editSelectedPoint(true);return;}
-   if(view!=="Steps"||mixer.open||cardBusy)return;
+   if((view!=="Steps"&&!stockStepPageAvailable())||mixer.open||cardBusy)return;
    cancelClearState();duplicateArmed=false;
    duplicateHeld=true;duplicateBlocked=shiftHeld()||event.shiftKey;
    if(duplicateBlocked)msg("Mutate is not implemented in the simulator.");
