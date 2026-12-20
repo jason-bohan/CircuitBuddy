@@ -10,7 +10,7 @@ assert.equal(wavePreview(pcm,1).rate,48000);
 assert.throws(()=>rhythmPhraseWave([new Float32Array(30*48000+1)]));
 const project=new Uint8Array(0x29484);project.set(Buffer.from("RUSE"));
 const input=Object.assign(new EventTarget(),{name:"Circuit Rhythm",state:"connected",open:async()=>{}});
-const settings=new Uint8Array(27);settings.set([240,0,32,41,1,99,9,0,1,2,3,4,5,6,7]);settings[25]=4;
+const settings=new Uint8Array(27);settings.set([240,0,32,41,1,99,9,0,1,2,3,4,5,6,7]);settings[25]=4;settings[26]=247;
 const controls=[];
 const output={name:input.name,state:"connected",send(m){
   if(m[0]===240)input.dispatchEvent(new MessageEvent("midimessage",{data:settings}));

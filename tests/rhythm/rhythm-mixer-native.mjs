@@ -59,7 +59,8 @@ try{
   clear();cr(175,119,9);await kit.follow(1,0);
   assert.deepEqual(trimReset(),[]);
   clear();cr(207,0);
-  assert.match(reports.at(-1),/^Rhythm project loaded\./);
+  assert.match(reports.at(-1),/^Rhythm project change detected\. Once it switches, follow/);
+  assert.equal(kit.binding(),null,"An observed program change does not prove the project is active");
   assert.deepEqual(trimReset(),[],"An observed load alone never resets");
   await kit.follow(1,0);
   assert.deepEqual(trimReset(),[trimPacket]);
