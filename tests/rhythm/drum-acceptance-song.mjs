@@ -210,6 +210,8 @@ test("acceptance song: Track 1 kit overlap, Bass alongside and cold paired copy"
         const reply = settings.slice();
         if (diskPack) reply[25] = 4;
         emit(crIn, reply);
+      } else if (m.join(",") === "240,0,32,41,0,96,16,11,247") {
+        // Read-only engine status request; this stock Rhythm fixture does not reply.
       } else if ((m[0] & 0xf0) === 0xb0 && m[1] === 123 && m[2] === 0) {
         // Double-Stop MIDI panic broadcasts CC 123 All Notes Off.
       } else {
