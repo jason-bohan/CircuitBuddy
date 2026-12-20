@@ -26,6 +26,7 @@ STATE = """() => {
     open: document.querySelector('#panelMixer').open,
     mixer: pads.map(p => p.dataset.mixer || '-'),
     lit: pads.map(p => p.classList.contains('on')),
+    pending: pads.map(p => p.dataset.mutePending || '-'),
     pressed: pads.slice(0, 8).map(p => p.getAttribute('aria-pressed')),
     rows: [...document.querySelector('#mixerMuteRows').children].map(b => b.getAttribute('aria-pressed')),
     mute: mixProbe.tracks.map(t => t.mute),
@@ -140,7 +141,21 @@ class TestRhythmMixerMutePads(unittest.TestCase):
                     page.click("#mixerKey")
                     opened = page.evaluate(STATE)
 
-                    pads.nth(0).click()           # mute track 1
+                    page.evaluate("document.addEventListener('pointerdown', e => window.lastMutePointer=e.pointerId, true)")
+                    pads.nth(1).hover()
+                    page.mouse.down()
+                    self.assertEqual(page.evaluate(STATE)["pending"][1], "mute")
+                    self.assertEqual(pads.nth(1).evaluate("(p) => getComputedStyle(p).animationName"), "stock-mute-pulse")
+                    pads.nth(1).dispatch_event("pointercancel", {"pointerId": page.evaluate("lastMutePointer")})
+                    page.mouse.up()
+                    canceled = page.evaluate(STATE)
+
+                    page.emulate_media(reduced_motion="reduce")
+                    pads.nth(0).hover()
+                    page.mouse.down()             # show pending red, but keep playing
+                    pending_mute = page.evaluate(STATE)
+                    self.assertEqual(pads.nth(0).evaluate("(p) => getComputedStyle(p).animationName"), "none")
+                    page.mouse.up()               # commit track 1 mute
                     pads.nth(13).click()          # a lower-row pad: nothing
                     page.wait_for_timeout(100)
                     muted = page.evaluate(STATE)
@@ -149,7 +164,14 @@ class TestRhythmMixerMutePads(unittest.TestCase):
                     page.click("#play")
                     page.wait_for_timeout(2200)   # past one bar at the default tempo
                     while_muted = page.evaluate("hits.slice()")
-                    pads.nth(0).click()           # unmute while playing
+                    pads.nth(0).focus()
+                    page.keyboard.down("Space")   # show pending green, but stay muted
+                    pending_unmute = page.evaluate(STATE)
+                    page.keyboard.press("Escape")
+                    page.keyboard.up("Space")
+                    canceled_unmute = page.evaluate(STATE)
+                    page.keyboard.down("Space")
+                    page.keyboard.up("Space")     # commit unmute while playing
                     page.evaluate("hits.length = 0")
                     page.wait_for_timeout(2200)
                     after_unmute = page.evaluate("hits.slice()")
@@ -167,6 +189,15 @@ class TestRhythmMixerMutePads(unittest.TestCase):
         self.assertEqual(opened["lit"], [True] * 8 + [False] * 24)
         self.assertEqual(opened["pressed"], ["false"] * 8)
 
+        self.assertEqual(canceled["pending"], ["-"] * 32)
+        self.assertEqual(canceled["mute"], [False] * 8)
+        self.assertEqual(pending_mute["pending"], ["mute"] + ["-"] * 31)
+        self.assertEqual(pending_mute["mute"], [False] * 8)
+        self.assertEqual(pending_unmute["pending"], ["unmute"] + ["-"] * 31)
+        self.assertEqual(pending_unmute["mute"], [True] + [False] * 7)
+        self.assertEqual(canceled_unmute["pending"], ["-"] * 32)
+        self.assertEqual(canceled_unmute["mute"], [True] + [False] * 7)
+        self.assertEqual(muted["pending"], ["-"] * 32)
         self.assertEqual(muted["mute"], [True] + [False] * 7)
         self.assertEqual(muted["mixer"][:8], ["muted"] + ["playing"] * 7)
         self.assertEqual(muted["lit"][:8], [False] + [True] * 7, "a muted track is unlit, others stay lit")
