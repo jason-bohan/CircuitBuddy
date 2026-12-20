@@ -2,9 +2,10 @@
 import os
 import tempfile
 import unittest
+from unittest.mock import patch
 from urllib.error import HTTPError
 
-from test_song_simulator import backbeat, call, running
+from test_song_simulator import backbeat, call, running, sim
 
 
 class TapeRecall(unittest.TestCase):
@@ -26,6 +27,60 @@ class TapeRecall(unittest.TestCase):
 
 @unittest.skipUnless(os.getenv("CB_BROWSER_TAPE_TEST"), "Set CB_BROWSER_TAPE_TEST for Chromium")
 class TapeBrowser(unittest.TestCase):
+    def test_missing_optional_tape_keeps_browser_audio_dry(self):
+        from playwright.sync_api import sync_playwright
+        with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:
+            with pw.chromium.launch(channel=os.getenv("CB_BROWSER_CHANNEL") or None) as browser:
+                def render(blocked=None, tape_on=False):
+                    original_get = sim.Handler.do_GET
+                    failed_requests = []
+
+                    def get(handler):
+                        if blocked and handler.path == f"/{blocked}":
+                            failed_requests.append(handler.path)
+                            handler.send_error(503)
+                        else:
+                            original_get(handler)
+
+                    # Worklet fetches need not surface as page routes.
+                    with patch.object(sim.Handler, "do_GET", get), browser.new_page() as page:
+                        page.goto(url + "/audio.js")
+                        result = page.evaluate("""async tapeOn => {
+                            const {AudioRig} = await import("./audio.js");
+                            const ctx = new OfflineAudioContext(2, 12000, 24000);
+                            window.AudioContext = function(){return ctx};
+                            ctx.resume = async () => {};
+                            const rig = new AudioRig();
+                            const patch = {on:tapeOn, drive:80, wow:70, flutter:50, mix:100};
+                            rig.setWtsTape(patch);
+                            try { await rig.enable(); }
+                            catch (error) { return {error:error.message}; }
+                            rig.master(85, 0, true);
+                            rig.note(60, 60, 80);
+                            rig.drum(0, 100, .08, [64,0,127,88,0,0,127,0], 0);
+                            const audio = await ctx.startRendering();
+                            const samples = [0,1].flatMap(ch => Array.from(
+                                audio.getChannelData(ch).filter((_, i) => i % 23 === 0)));
+                            return {samples, patch:rig.tapePatch, gridReady:!!rig.gridFX};
+                        }""", tape_on)
+                    if blocked:
+                        self.assertIn(f"/{blocked}", failed_requests)
+                    return result
+
+                dry = render()
+                self.assertNotIn("error", dry)
+                self.assertGreater(max(map(abs, dry["samples"])), .01)
+                for tape_on in (False, True):
+                    with self.subTest(tape_on=tape_on):
+                        fallback = render("tape-worklet.js", tape_on)
+                        self.assertNotIn("error", fallback)
+                        self.assertTrue(fallback["gridReady"])
+                        self.assertEqual(fallback["patch"],
+                                         dict(on=tape_on, drive=80, wow=70, flutter=50, mix=100))
+                        self.assertLess(max(abs(a-b) for a,b in
+                                            zip(dry["samples"], fallback["samples"], strict=True)), 1e-6)
+                self.assertIn("error", render("rhythm-fx.js"))
+
     def test_render_wts_with_backbeat_and_return_to_dry(self):
         from playwright.sync_api import sync_playwright
         with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:
