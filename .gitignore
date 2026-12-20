@@ -10,3 +10,10 @@
 xcuserdata/
 .pytest_cache/
 __pycache__/
+# Scratch output tools/check_all.py writes at the repository root.
+/cb_build.log
+/cb_ch
+/cb_fm
+/cb_lt
+/cb_wt
+/midi_out.txt
