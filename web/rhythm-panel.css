@@ -74,6 +74,7 @@
 .rhythm-case .track-fx-pads .pad:focus-visible {outline:2px solid white;outline-offset:1px}
 .rhythm-case .dial[data-send=delay] .mix-dial-value {background:#f5ae88}
 .rhythm-case .dial[data-send=reverb] .mix-dial-value {background:#f4e6bf}
+.rhythm-case .dial[data-tempo-swing]::after {background:#ffad66}
 
 /* Stock live trigger pads use track colors; inactive positions stay unlit. */
 .rhythm-case .stock-drum-pads[hidden] {display:none}
