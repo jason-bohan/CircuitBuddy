@@ -80,7 +80,9 @@ function newSession(liveJacquard) {
     removeItem: key => drafts.delete(key),
   };
   const rhythm = new SimulatedRhythm(module, samples), packets = [];
-  const binding = () => ({pack, project});
+  // A Follow returns one stable binding for this session.
+  const followedProject = {pack, project};
+  const binding = () => followedProject;
   const kit = {binding, sendKitHit(packet) {
     packets.push([...packet]); assert(rhythm.receive(packet), "the compiled mixer accepts " + packet); return true;
   }};
