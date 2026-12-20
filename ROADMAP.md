@@ -23,6 +23,14 @@ Audited main at `c0c66c8`. Start with the [read-only Packs, Kit and Mixer bench]
 
 ## Playability fixes from the first hardware session · 2026-12-19
 
+**Current priority: standalone FM-1 ↔ Rhythm over the powered dock** ([#520](https://github.com/jason-bohan/CircuitBuddy/issues/520)).
+
+1. **Prove reliable reconnect.** One physical sample read passed on test build `BA98C992`. Repeat on the same dock without rebooting, reflashing, or writing the SD card. Verify both the Rhythm identity and the selected project's sample. The captured final USB handshake stall is confirmed; the separate product-name failure is a bench reproduction, not a confirmed hardware diagnosis.
+2. **Make repeat previews fast and safe.** The measured waveform read took **935 ms**; earlier project lookup is separate. Cache peaks, not PCM. Show repeat previews while verifying them, drop cached data on disconnect or pack/project/slot change, and test same-name replacements and stale replies.
+3. **Measure the cold path and audio separately.** Measure first-open time versus cached paint. Verify range or version support before skipping a full WAV read. Compare the same physical playback with and without a sample read; a clean FM-1 underrun count alone does not prove clean Rhythm output.
+
+Flutter-inspired work remains [backlog #519](https://github.com/jason-bohan/CircuitBuddy/issues/519), not part of the current fix.
+
 **Next acceptance pass:** With the pair already connected, load a different backed-up test pack once. The new project's samples and Finger Drums should work, a selected synth should sound like its saved engine, and Rhythm **Note** should show that lane's phrase on the FM-1. No second trip to the browser, no Save, and no new firmware install during this check. Verify the screen and the sound, not just MIDI or a Connected badge.
 
 | Priority | Problem and evidence | Finish line |
