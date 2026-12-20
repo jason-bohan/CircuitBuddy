@@ -1,0 +1,118 @@
+"""Stock Mixer mute pads in the browser Rhythm simulator (contract row STK-05), in Chromium.
+
+    CB_BROWSER_RHYTHM_MIXER_TEST=1 python -m unittest discover -s tests/browser -p test_rhythm_mixer_mute_audio.py
+
+With Mixer open, the top row's eight pads mute tracks 1-8: lit in the track colour while the
+track plays, unlit when muted (docs/PAD_STYLE.md). The other rows do nothing. A pad press
+neither auditions nor selects a track, and a muted track schedules no hits while playing.
+"""
+import os
+import threading
+import unittest
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+
+class QuietServer(SimpleHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+
+PROBE = "\nwindow.mixProbe={rig,get tracks(){return tracks},get tr(){return tr}};"
+STATE = """() => {
+  const pads=[...document.querySelectorAll('#grid .pad')];
+  return {
+    open: document.querySelector('#panelMixer').open,
+    mixer: pads.map(p => p.dataset.mixer || '-'),
+    lit: pads.map(p => p.classList.contains('on')),
+    pressed: pads.slice(0, 8).map(p => p.getAttribute('aria-pressed')),
+    rows: [...document.querySelector('#mixerMuteRows').children].map(b => b.getAttribute('aria-pressed')),
+    mute: mixProbe.tracks.map(t => t.mute),
+    tr: mixProbe.tr,
+  };
+}"""
+
+
+@unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_MIXER_TEST") == "1", "opt-in Chromium simulator test")
+class TestRhythmMixerMutePads(unittest.TestCase):
+    def test_top_row_mutes_tracks_and_silences_them(self):
+        from playwright.sync_api import sync_playwright
+
+        web = Path(__file__).resolve().parents[2] / "web"
+        with ThreadingHTTPServer(("127.0.0.1", 0), partial(QuietServer, directory=str(web))) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with sync_playwright() as pw, pw.chromium.launch(
+                    executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None,
+                    args=["--mute-audio", "--autoplay-policy=no-user-gesture-required"],
+                ) as browser:
+                    page = browser.new_page()
+                    errors = []
+                    page.on("pageerror", errors.append)
+
+                    def instrument(route):
+                        response = route.fetch()
+                        route.fulfill(response=response, body=response.text() + PROBE)
+
+                    page.route("**/lab.js", instrument)
+                    page.goto(f"http://127.0.0.1:{server.server_port}/")
+                    page.wait_for_function("!!window.mixProbe")
+                    # Record every drum hit the rig is asked to play, by lane.
+                    page.evaluate("""() => {
+                      const rig = mixProbe.rig, drum = rig.drum.bind(rig);
+                      window.hits = [];
+                      rig.drum = (...args) => { hits.push(args[4]); return drum(...args); };
+                    }""")
+                    pads = page.locator("#grid .pad")
+                    page.click("#mixerKey")
+                    opened = page.evaluate(STATE)
+
+                    pads.nth(0).click()           # mute track 1
+                    pads.nth(13).click()          # a lower-row pad: nothing
+                    page.wait_for_timeout(100)
+                    muted = page.evaluate(STATE)
+                    auditioned = page.evaluate("hits.length")
+
+                    page.click("#play")
+                    page.wait_for_timeout(2200)   # past one bar at the default tempo
+                    while_muted = page.evaluate("hits.slice()")
+                    pads.nth(0).click()           # unmute while playing
+                    page.evaluate("hits.length = 0")
+                    page.wait_for_timeout(2200)
+                    after_unmute = page.evaluate("hits.slice()")
+                    page.click("#play")
+
+                    page.click("#mixerKey")       # close Mixer: pads are steps again
+                    closed = page.evaluate(STATE)
+            finally:
+                server.shutdown()
+                thread.join(timeout=2)
+
+        self.assertEqual(errors, [])
+        self.assertTrue(opened["open"])
+        self.assertEqual(opened["mixer"], ["playing"] * 8 + ["idle"] * 24)
+        self.assertEqual(opened["lit"], [True] * 8 + [False] * 24)
+        self.assertEqual(opened["pressed"], ["false"] * 8)
+
+        self.assertEqual(muted["mute"], [True] + [False] * 7)
+        self.assertEqual(muted["mixer"][:8], ["muted"] + ["playing"] * 7)
+        self.assertEqual(muted["lit"][:8], [False] + [True] * 7, "a muted track is unlit, others stay lit")
+        self.assertEqual(muted["pressed"][0], "true")
+        self.assertEqual(muted["rows"], ["true"] + ["false"] * 7, "the mute list follows the pads")
+        self.assertEqual(muted["mixer"][8:], ["idle"] * 24, "lower rows stay inert")
+        self.assertEqual(muted["tr"], opened["tr"], "a mute pad does not select a track")
+        self.assertEqual(auditioned, 0, "a mute pad does not audition")
+
+        self.assertTrue(while_muted, "other tracks keep playing")
+        self.assertNotIn(0, while_muted, "a muted track schedules no hits")
+        self.assertIn(0, after_unmute, "unmuting brings its hits back")
+
+        self.assertFalse(closed["open"])
+        self.assertEqual(closed["mixer"], ["-"] * 32, "closing Mixer returns the pads to steps")
+        self.assertEqual(closed["mute"], [False] * 8)
+
+
+if __name__ == "__main__":
+    unittest.main()
