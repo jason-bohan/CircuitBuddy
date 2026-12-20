@@ -20,6 +20,28 @@ export class WtsTapeInsert {
     this.input.connect(output);
   }
 
+  echoThrow(held) {
+    if (!this.throwSend) {
+      if (!held) return;
+      const c = this.context;
+      const send = c.createGain(), delay = c.createDelay(.5);
+      const feedback = c.createGain(), wet = c.createGain();
+      send.gain.value = 0;
+      delay.delayTime.value = .24;
+      feedback.gain.value = .32;
+      wet.gain.value = .36;
+      // Only WTS feeds this return. Leave the main insert and project
+      // parameters alone, and close only the send on release.
+      this.input.connect(send).connect(delay);
+      delay.connect(feedback).connect(delay);
+      delay.connect(wet).connect(this.output);
+      this.throwSend = send;
+    }
+    const gain = this.throwSend.gain, now = this.context.currentTime;
+    gain.cancelScheduledValues(now);
+    gain.setTargetAtTime(held ? 1 : 0, now, .003);
+  }
+
   async set(patch) {
     this.patch = patch;
     if (!this.processor) {
