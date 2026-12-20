@@ -41,6 +41,12 @@ let fxLocks=new FxLockStore(),fxLockSession=new FxLockSession(fxLocks);
 const trackHoldMS=500;
 let trackPress=null,clearHeld=false,clearNext=false,stockClickEnabled=false;
 const stockMetronome=new RhythmMetronome();
+const clickLevelKey="circuitbuddy.rhythm.clickLevel";
+let stockClickLevel=100;
+try{
+ const saved=localStorage.getItem(clickLevelKey);
+ if(saved!==null&&/^\d{1,3}$/.test(saved)&&Number(saved)<=100)stockClickLevel=Number(saved);
+}catch{/* The click still works when browser storage is blocked. */}
 let duplicateHeld=false,duplicateArmed=false,duplicateBlocked=false,duplicateSource=null;
 const query=new URLSearchParams(location.search);
 const cardMode=query.get("card")==="sim" && query.get("pattern")==="buddy-backbeat";
@@ -1181,7 +1187,11 @@ function paintTransport(){
 let stockFixedVelocity=false;
 function render(){
  const stock=rig.stockSampleTuning();
- if(view==="DrumPads"&&!stock)view="Steps";
+ if((view==="DrumPads"||view==="Tempo")&&!stock)view="Steps";
+ const tempoKey=$("tempoKey");
+ tempoKey.classList.toggle("active",view==="Tempo");
+ if(stock)tempoKey.setAttribute("aria-pressed",String(view==="Tempo"));
+ else tempoKey.removeAttribute("aria-pressed");
  const velocityKey=$("velocityKey");
  if(stock){
    velocityKey.setAttribute("aria-pressed",String(shiftHeld()?stockFixedVelocity:view==="Velocity"));
@@ -1359,7 +1369,7 @@ function render(){
  $("seqView").classList.toggle("active",view==="Steps");$("mixerKey").classList.toggle("active",view==="FX"||mixer.open);
  $("fxView").classList.toggle("active",view==="TrackFX");$("fxView").setAttribute("aria-pressed",view==="TrackFX");
  const recState=(organArmed||padArmed||rings.recording||bassArmed)?" · REC ARMED":"";
- $("viewInfo").textContent=(view==="DrumPads"?"Live Drum Pads · "+(stockFixedVelocity?"Fixed at 96":"Variable velocity")+" · Audition only":view==="TrackFX"?"Track FX · "+(sendFamily==="delay"?"Delay":"Reverb")+" sends · Session only":view==="FX"?"Demo pack: hold pad 27 for 1/16 Gater. Pad 16 latches for this view only. Other pads are not implemented.": (buddyPlayRack?"Buddy Grid · Track 1 Drum Kit · Sounds ":"Tracks ")+(Math.floor(tr/4)*4+1)+"–"+(Math.floor(tr/4)*4+4)+" · Steps "+(page*8+1)+"–"+(page*8+8)+(buddyPlayRack?(kitFollow?" · Follow ON":" · Pinned (tap Patterns to follow)"):""))+recState;
+ $("viewInfo").textContent=(view==="Tempo"?`Tempo/Swing · ${bpm()} BPM · Click ${stockClickLevel}%`:view==="DrumPads"?"Live Drum Pads · "+(stockFixedVelocity?"Fixed at 96":"Variable velocity")+" · Audition only":view==="TrackFX"?"Track FX · "+(sendFamily==="delay"?"Delay":"Reverb")+" sends · Session only":view==="FX"?"Demo pack: hold pad 27 for 1/16 Gater. Pad 16 latches for this view only. Other pads are not implemented.": (buddyPlayRack?"Buddy Grid · Track 1 Drum Kit · Sounds ":"Tracks ")+(Math.floor(tr/4)*4+1)+"–"+(Math.floor(tr/4)*4+4)+" · Steps "+(page*8+1)+"–"+(page*8+8)+(buddyPlayRack?(kitFollow?" · Follow ON":" · Pinned (tap Patterns to follow)"):""))+recState;
  paintStockStepEditor(cueOverlay||packPicker?.active());
  paintStockSampleMode(cueOverlay||packPicker?.active());
  if(view==="FX")paintGridPerformance();
@@ -1534,6 +1544,8 @@ $("padTake").onchange=()=>selectTake(Number($("padTake").value));
 $("padTakeLock").onchange=()=>{bloom.setLocked($("padTakeLock").checked);render();};
 $("padLoopToggle").onclick=()=>{bloom.toggleLoop();dirty();render();};
 function dialTarget(i,shift=false){
+ if(view==="Tempo"&&rig.stockSampleTuning())
+   return i===0?{kind:"tempo",min:40,max:240}:i===4?{kind:"clickLevel",min:0,max:100}:{kind:"unused",min:0,max:100};
  if(inPadMotion()&&view==="Steps")return {kind:"motion",min:0,max:motionMax(i)};
  if(editPage==="padLoop"&&padSelected()&&!mixer.open&&(i===1||i===2))
    return {kind:i===1?"loopStart":"loopEnd",min:0,max:Math.ceil(bloom.editor.frames/markerUnit())};
@@ -1550,6 +1562,9 @@ function dialTarget(i,shift=false){
 const stockTrimDial=(i,target)=>target.kind==="macro"&&(i===1||i===2)&&rig.stockSampleTuning();
 const STOCK_TRIM_FINE_RATIO=4;
 function dialValue(i,{kind,lane}){
+ if(kind==="tempo")return bpm();
+ if(kind==="clickLevel")return stockClickLevel;
+ if(kind==="unused")return 0;
  if(kind==="motion")return motionDialValue(i);
  if(kind==="padMacro")return panelPatch()[i];
  if(kind==="loopStart"||kind==="loopEnd")return bloom.editor[kind]/markerUnit();
@@ -1559,6 +1574,20 @@ function dialValue(i,{kind,lane}){
 }
 function changeDial(i,{kind,lane,min,max},value){
  const v=clamp(Math.round(value),min,max);
+ if(kind==="unused")return;
+ if(kind==="tempo"){
+   if(v!==bpm()){$("tempo").value=v;$("tempo").onchange();}
+   return;
+ }
+ if(kind==="clickLevel"){
+   if(v!==stockClickLevel){
+     stockClickLevel=v;
+     if(!v)stockMetronome.stop();
+     try{localStorage.setItem(clickLevelKey,String(v));}catch{/* Keep the session value. */}
+     render();
+   }
+   return;
+ }
  if(kind==="motion"){changeMotionDial(i,v);return;}
  if(kind==="padMacro"){changePad(i,v);return;}
  if(kind==="loopStart"||kind==="loopEnd"||kind==="loopPosition"){adjustPadMarker(kind,v*markerUnit());return;}
@@ -1586,13 +1615,21 @@ for(let i=0;i<8;i++){
    const mix=kind!=="macro"&&kind!=="stockTune",send=kind==="delay"||kind==="reverb";
    const parameter=send?kind+" send":kind==="pan"?"pan":"level";
    const valueText=kind==="pan"?(v===0?"Center":(v<0?"Left ":"Right ")+Math.abs(v)):(send?Math.round(v*100/127):v)+"%";
-   range.disabled=loop&&(!bloom.editor.loop||max===0);
+   range.disabled=kind==="unused"||loop&&(!bloom.editor.loop||max===0);
    range.min=min;range.max=max;range.value=v;
    range.setAttribute("aria-label",mix?"Track "+(i+1)+" "+parameter:macros[i]);
    if(mix)range.setAttribute("aria-valuetext",valueText);else range.removeAttribute("aria-valuetext");
    label.dataset.send=send?kind:"";
    title.textContent=(i+1)+" "+(send?kind.toUpperCase():mix?parameter.toUpperCase():macros[i]);
    read.hidden=!mix;read.textContent=kind==="pan"?(v===0?"CTR":(v<0?"L ":"R ")+Math.abs(v)):valueText;
+   if(kind==="tempo"||kind==="clickLevel"||kind==="unused"){
+     const name=kind==="tempo"?"Tempo":kind==="clickLevel"?"Click level":"Unassigned in Tempo/Swing";
+     const result=kind==="tempo"?v+" BPM":kind==="clickLevel"?v+"%":"";
+     range.setAttribute("aria-label",name);
+     range.setAttribute("aria-valuetext",result);
+     title.textContent=(i+1)+" "+(kind==="unused"?"":name);
+     read.hidden=kind==="unused";read.textContent=result;
+   }
    if(kind==="stockTune"){
      const cents=v===0?"Center":(v>0?"+":"")+v*20+" cents";
      range.setAttribute("aria-valuetext",cents);
@@ -1635,8 +1672,9 @@ for(let i=0;i<8;i++){
  pointer.style.touchAction="none";
  pointer.onpointerdown=e=>{
    if(e.button!==0||drag)return;
-   e.preventDefault();pointer.setPointerCapture(e.pointerId);
    const target=dialTarget(i,e.shiftKey);
+   if(target.kind==="unused")return;
+   e.preventDefault();pointer.setPointerCapture(e.pointerId);
    const fine=stockTrimDial(i,target)&&(shiftHeld()||e.shiftKey);
    drag={id:e.pointerId,target,y:e.clientY,v:dialValue(i,target),fine};paint();
  };
@@ -2168,8 +2206,15 @@ bindHeldButton($("tempoKey"),{press(event){
  const value=tapTempo.tap(event.timeStamp);
  if(value===null){msg(`Tap tempo · ${tapTempo.taps.length} of 3`);return;}
  $("tempo").value=value;
- route();dirty();
-},release(cancelled){if(!cancelled&&!tapTempoModified)$("tempo").focus();}});
+ route();dirty();if(view==="Tempo")render();
+},release(cancelled){
+ if(cancelled||tapTempoModified)return;
+ if(!rig.stockSampleTuning()){$("tempo").focus();return;}
+ const wasOpen=view==="Tempo";
+ cancelDials();cancelStepModifiers();closeMixer();leaveRhythmEffectView();
+ if(!wasOpen)view="Tempo";
+ render();$("tempo").focus();
+}});
 $("pageSelect").onclick=()=>setPage(inStockStepEditor()?(Math.floor(page/2)*2+2)%8:(page+1)%8);
 function tapPatterns(){
  cancelStepModifiers();closeMixer();leaveRhythmEffectView();
@@ -2401,13 +2446,13 @@ $("muteHit").onclick=()=>{
 };
 for(const [field,hi] of [["velocity",127],["repeats",4]])$(field).oninput=()=>{if(midi){writeEditorStep(selected,{...editorStep(selected),[field]:clamp(Number($(field).value),1,hi)});dirty();render();}};
 const bpm=()=>clamp(Math.round(Number($("tempo").value)||112),40,240);
-$("tempo").onchange=()=>{tapTempo.reset();$("tempo").value=bpm();route();dirty();};$("master").oninput=()=>{route();sendState();};$("filter").oninput=route;
+$("tempo").onchange=()=>{tapTempo.reset();$("tempo").value=bpm();route();dirty();if(view==="Tempo")render();};$("master").oninput=()=>{route();sendState();};$("filter").oninput=route;
 function schedule(){
  while(nextTime<rig.ctx.currentTime+.08){
   const at=Math.max(nextTime,rig.ctx.currentTime),col=nextCol,beat=15/bpm();
   const absoluteStep=nextTick,nearBar=(absoluteStep%16)*beat<.08;
   if(stockClickEnabled&&rig.stockSampleTuning()&&absoluteStep%4===0)
-    stockMetronome.tick(rig.ctx,rig.output,at);
+    stockMetronome.tick(rig.ctx,rig.output,at,stockClickLevel/100);
   const boundaryLanes=[],rolls=new Map(),stock=rig.stockSampleTuning();
   function canPlay(i,hit){
    if(tracks[i].mute||!hit.on||hit.muted)return false;
