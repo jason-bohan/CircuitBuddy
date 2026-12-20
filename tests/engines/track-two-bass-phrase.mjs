@@ -58,7 +58,10 @@ assert.match(labSrc, /trackTwo:\s*\{\s*engine:\s*trackTwoEngine,\s*cutoff:\s*bas
 assert.match(labSrc, /bassCutoff\s*=\s*slotTwo\.cutoff;\s*bassResonance\s*=\s*slotTwo\.resonance\s*\?\?\s*38;/);
 assert.match(labSrc, /restoredBass\s*=\s*p\.bassLoop\s*===\s*undefined\s*\?\s*new OrganLoop\(p\.patternLength\)\s*:\s*OrganLoop\.load\(\{\.\.\.p\.bassLoop,\s*rotor:\s*\{\}\}\)/);
 assert.match(labSrc, /voice\.setCutoff\(bassCutoff\);\s*voice\.setResonance\(bassResonance\);/);
-assert.match(labSrc, /playLane\(i\);[\s\S]*bassEvents\s*=\s*trackTwoEngine\s*===\s*"Bass"\s*&&\s*bassAudio\s*\?\s*bassLoop\.events\(nextTick\)\s*:\s*\[\]/);
+// Sample lanes use independent event timing; Bass still advances once on the transport step.
+const scheduleSrc=labSrc.slice(labSrc.indexOf("function schedule(){"),labSrc.indexOf("function stop(){"));
+assert.match(scheduleSrc, /else playLane\(event\);[\s\S]*bassEvents\s*=\s*trackTwoEngine\s*===\s*"Bass"\s*&&\s*bassAudio\s*\?\s*bassLoop\.events\(nextTick\)\s*:\s*\[\]/);
+assert.equal([...scheduleSrc.matchAll(/bassLoop\.events\(/g)].length,1);
 assert.match(gridSrc, /canRecord\s*=\s*\(\)\s*=>\s*buddyPlaySlot\s*\|\|\s*\(guestSlot\s*===\s*9\s*&&\s*trackTwoEngine\s*===\s*"Bass"\)/);
 assert.match(gridSrc, /setTrackTwoEngine\(engine\)/);
 
