@@ -249,6 +249,12 @@ let tracks=names.map((_,i)=>({macro:[...defaults],mute:false,color:colours[i],so
 // Explicit stock lengths are per lane. Unedited browser demos keep their
 // original shared 8–64-step length and eight-step navigation.
 const stockLength=(lane)=>tracks[lane].stockStepLength??patternLength;
+function stockRange(lane){
+ const t=tracks[lane],length=stockLength(lane);
+ const end=Math.min(t.stockEnd??length-1,length-1);
+ // A 32-step range can be temporarily hidden by Clear + Step Page.
+ return {start:(t.stockStart??0)<=end?(t.stockStart??0):0,end};
+}
 function growDemoPattern(n){
  if(!rig.stockSampleTuning()||tracks[Math.floor(n/stride)].stockStepLength===undefined)
    patternLength=Math.max(patternLength,8*(1+Math.floor((n%stride)/8)));
@@ -260,9 +266,9 @@ let kitPages=query.get("view")==="kit-grid",kitFollow=true,packPicker;
 let sampleHeld=false;
 let buddyPlayRack=keySound.value!=="project";
 let tr=0,selected=0,page=0,view="Steps",fx="",cursor=-1,midi=true,line=true,pop=null;
-let stockStepPress=null,stockCursorTick=-1;
-const laneCursor=lane=>stockCursorTick<0||tracks[lane].stockStepLength===undefined?cursor:stockCursorTick%stockLength(lane);
-const inStockStepEditor=()=>["Probability","MicroStep","Gate","Velocity"].includes(view);
+let stockStepPress=null,stockCursors=null;
+const laneCursor=lane=>stockCursors?.[lane]??cursor;
+const inStockStepEditor=()=>["Probability","MicroStep","Gate","Velocity","PatternSettings"].includes(view);
 const playButtons=["play","ringsRollPlay","organRollPlay","organPlay","backbeatKeysPlay"].map($);
 let starting=false, initialProject=null, paintedTransport=null;
 let clock=null,epoch=0,nextTime,nextCol,gesture=new Map(),timers=new Set(),pendingNotes=new Map();
@@ -1229,11 +1235,11 @@ function render(){
  const gateKey=$("gateKey");
  if(stockStepEditAvailable()){
    probabilityKey.disabled=false;delete probabilityKey.dataset.unimplemented;
-   probabilityKey.title="Shift + Pattern Settings: Step Probability";
+   probabilityKey.title="Pattern Settings: loop start and end · Shift + Pattern Settings: Step Probability";
    gateKey.disabled=false;delete gateKey.dataset.unimplemented;
    gateKey.title="Gate: Step Gate · Shift + Gate: Micro Step";
  }
- probabilityKey.classList.toggle("active",view==="Probability");
+ probabilityKey.classList.toggle("active",view==="Probability"||view==="PatternSettings");
  gateKey.classList.toggle("active",view==="MicroStep"||view==="Gate");
  $("sampleKey").classList.toggle("active",view==="SampleMode");
  if(stockMixerArrows()){
@@ -1986,9 +1992,23 @@ function editMicroStep(slot){
  }else delete next.microSteps;
  writeEditorStep(selected,next);dirty();render();
 }
-function selectStockStep(i,owner){
+function selectStockStep(i,owner,shift=false){
  if(!inStockStepEditor()||stockStepGrid.hidden||clearHeld||duplicateHeld)return;
  const col=stockStepPageBase()+i,n=tr*stride+col;
+ if(view==="PatternSettings"){
+   if(cardBusy||col>=Math.min(32,stockLength(tr)))return;
+   const {start,end}=stockRange(tr),track=tracks[tr],startMode=shiftHeld()||shift;
+   if(startMode?col>end:col<start){msg("Pattern start must be on or before the end.");return;}
+   // Replace both values when the hidden 32-step bounds would conflict.
+   if(startMode){
+     if(track.stockEnd!==undefined&&track.stockEnd<col)track.stockEnd=end;
+     track.stockStart=col;
+   }else{
+     if(track.stockStart!==undefined&&track.stockStart>col)track.stockStart=start;
+     track.stockEnd=col;
+   }
+   dirty();render();return;
+ }
  // Latch the step while stopped, but require a held pad to edit during play.
  if(owner!==null){
    if(stockStepPress&&stockStepPress.owner!==owner)return;
@@ -2017,19 +2037,19 @@ for(let i=0;i<32;i++){
    stockStepPads.push(p);
    p.onpointerdown=e=>{
      if(e.button!==0)return;
-     p.setPointerCapture(e.pointerId);selectStockStep(i,e.pointerId);
+     p.setPointerCapture(e.pointerId);selectStockStep(i,e.pointerId,e.shiftKey);
    };
    p.onpointerup=p.onpointercancel=p.onlostpointercapture=e=>releaseStockStep(i,e.pointerId);
    p.onkeydown=e=>{
      if(["Space","Enter"].includes(e.code)){
-       e.preventDefault();if(!e.repeat)selectStockStep(i,e.code);
+       e.preventDefault();if(!e.repeat)selectStockStep(i,e.code,e.shiftKey);
      }else if(view==="Probability"&&(e.key==="ArrowUp"||e.key==="ArrowDown")&&stockStepPress?.n===selected){
        e.preventDefault();editProbability(clamp(probabilityLevel(editorStep(selected))+(e.key==="ArrowUp"?1:-1),1,8));
      }
    };
    p.onkeyup=e=>releaseStockStep(i,e.code);
    p.onblur=()=>{if(stockStepPress?.n%16===i)releaseStockStep(i,stockStepPress.owner);};
-   p.onclick=e=>{if(e.detail===0)selectStockStep(i,null);};
+   p.onclick=e=>{if(e.detail===0)selectStockStep(i,null,e.shiftKey);};
  }else{
    const slot=i-16;
    stockStepControls.push(p);
@@ -2041,8 +2061,9 @@ for(let i=0;i<32;i++){
 function paintStockStepEditor(covered){
  stockStepGrid.hidden=!inStockStepEditor()||Boolean(covered);
  if(stockStepGrid.hidden)return;
+ const pattern=view==="PatternSettings",showStart=pattern&&shiftHeld(),{start,end}=stockRange(tr);
  const micro=view==="MicroStep",gate=view==="Gate",velocity=view==="Velocity",hit=editorStep(selected);
- stockStepGrid.setAttribute("aria-label",velocity?"Step Velocity":gate?"Step Gate":micro?"Micro Step":"Step Probability");
+ stockStepGrid.setAttribute("aria-label",pattern?"Pattern Settings":velocity?"Step Velocity":gate?"Step Gate":micro?"Micro Step":"Step Probability");
  const lane=tracks[tr],base=stockStepPageBase(),level=probabilityLevel(hit),mask=microStepMask(hit);
  stockStepPads.forEach((p,i)=>{
    const n=tr*stride+base+i,hit=editorStep(n),label="Step "+(base+i+1);
@@ -2051,10 +2072,19 @@ function paintStockStepEditor(covered){
    p.classList.toggle("on",hit.on);
    p.classList.toggle("head",laneCursor(tr)===base+i);
    p.classList.toggle("velocity-held",velocity&&stockStepPress?.n===n);
-   p.setAttribute("aria-pressed",String(n===selected));
+   p.disabled=pattern&&base+i>=Math.min(32,stockLength(tr));
+   if(pattern){
+     const bound=showStart?start:end;
+     if(base+i===bound)p.dataset.patternBound=showStart?"start":"end";else delete p.dataset.patternBound;
+     if(base+i<start||base+i>end)p.dataset.patternOutside=hit.on?"hit":"empty";else delete p.dataset.patternOutside;
+     p.setAttribute("aria-pressed",String(base+i===bound));
+   }else{
+     delete p.dataset.patternBound;delete p.dataset.patternOutside;
+     p.setAttribute("aria-pressed",String(n===selected));
+   }
  });
  stockStepControls.forEach((p,i)=>{
-   p.disabled=!velocity&&(gate?!hit.on:i>=(micro?6:8));
+   p.disabled=pattern||!velocity&&(gate?!hit.on:i>=(micro?6:8));
    const lit=gate?hit.on&&i<gateLength(hit):Boolean(mask&(1<<i));
    const value=stockVelocityLevel(i);
    const label=velocity?"Velocity "+value:gate?"Gate "+(i+1)+(i===0?" step":" steps"):micro?"Micro step "+(i+1):String((i+1)*12.5)+"%";
@@ -2075,6 +2105,10 @@ function paintStockStepEditor(covered){
    p.textContent=p.disabled&&!gate?"":velocity?String(value):gate||micro?String(i+1):label;
    p.title=p.disabled&&!gate?"":label;
  });
+ if(pattern){
+   $("viewInfo").textContent=`Track ${tr+1} · Steps ${start+1}–${end+1} · ${showStart?"Set start":"Set end · Shift sets start"}`;
+   return;
+ }
  const microSlots=Array.from({length:6},(_,i)=>mask&(1<<i)?i+1:null).filter(Boolean);
  $("viewInfo").textContent="Track "+(tr+1)+" · Step "+(selected%stride+1)+" · "+(velocity?"Velocity "+(hit.on?hit.velocity:"—"):gate?"Gate "+(hit.on?gateLength(hit):"—"):micro?"Micro Step "+(microSlots.join(", ")||"none"):"Probability "+(level*12.5)+"%");
 }
@@ -2472,12 +2506,11 @@ function openStockEditor(name){
  if(packPicker?.active())packPicker.close();
  cuePads?.cancel();
  cancelStepModifiers();closeMixer();leaveRhythmEffectView();cancelDials();cancelAll();
- view=name;render();
+ view=name;if(name==="PatternSettings"&&page>=4)setPage(0);else render();
 }
 $("patternSettingsKey").onclick=e=>{
  if(!stockStepEditAvailable()){openMotion();return;}
- if(view==="Probability"||shiftHeld()||e.shiftKey)openStockEditor("Probability");
- else msg("Pattern Settings is not implemented. Use Shift + Pattern Settings for Step Probability.");
+ openStockEditor(shiftHeld()||e.shiftKey?"Probability":"PatternSettings");
 };
 $("gateKey").onclick=e=>{
  if(stockStepEditAvailable()){
@@ -2505,7 +2538,11 @@ function schedule(){
   if(stockClickEnabled&&rig.stockSampleTuning()&&absoluteStep%4===0)
     stockMetronome.tick(rig.ctx,rig.output,at,stockClickLevel/100);
   const boundaryLanes=[],rolls=new Map(),stock=rig.stockSampleTuning();
-  const laneCols=tracks.map((track,i)=>stock&&track.stockStepLength!==undefined?absoluteStep%stockLength(i):col);
+  const laneCols=tracks.map((track,i)=>{
+    if(!stock||(track.stockStepLength===undefined&&track.stockStart===undefined&&track.stockEnd===undefined))return col;
+    const {start,end}=stockRange(i);
+    return start+absoluteStep%(end-start+1);
+  });
   function canPlay(i,hit){
    if(tracks[i].mute||!hit.on||hit.muted)return false;
    const level=probabilityLevel(hit);
@@ -2589,7 +2626,7 @@ function schedule(){
      const head=editingFill?absoluteStep%16:col;
      page=Math.floor(head/8);
    }
-   cursor=col;stockCursorTick=stock?absoluteStep:-1;padHead=padStep;ringsCursor=ringsStep;organCursor=organStep;
+   cursor=col;stockCursors=stock?laneCols:null;padHead=padStep;ringsCursor=ringsStep;organCursor=organStep;
    for(const [knob,value] of moves)heardMacros[knob]=value;
    applyOrganNotes(sequencedPad,padEvents);
    if(rotor)heardSpeed=rotor.speed;applyOrganNotes(sequencedOrgan,events);render();
@@ -2610,7 +2647,7 @@ function stop(){
  if(organArmed)organLoop.finish(recordTick());
  finishBass();liveBass.clear();stopBassSequenced();
  organArmed=false;releaseChord();panelArp.clear();pendingNotes.clear();organLoop.ends.clear();rig.organ?.stopLoop();heardSpeed=null;rig.setOrgan(organ);
- epoch++;clearInterval(clock);clock=null;for(const t of timers)clearTimeout(t);timers.clear();rig.stopDrums();rig.applyFxRack();cursor=stockCursorTick=-1;render();}
+ epoch++;clearInterval(clock);clock=null;for(const t of timers)clearTimeout(t);timers.clear();rig.stopDrums();rig.applyFxRack();cursor=-1;stockCursors=null;render();}
 async function togglePlay(){
  if(packPicker?.active()){packPicker.confirm();return;}
  if(clock!==null){stop();return;}
@@ -2699,7 +2736,9 @@ async function loadProject(initial=false){if(cardBusy)return;modulePanel?.startT
    p.tracks=p.tracks.map((track,i)=>({...track,color:colours[i],sound:i}));p.patternLength=16;p.version=3;
  }
  if(p.version!==3||!int(p.patternLength,8,64)||p.patternLength%8||!validSteps(p.steps,8*stride)||!Array.isArray(p.tracks)||p.tracks.length!==8||!p.tracks.every(t=>t&&typeof t.mute==="boolean"&&/^#[0-9a-f]{6}$/i.test(t.color)&&Array.isArray(t.macro)&&t.macro.length===8&&t.macro.every(v=>int(v,0,127))))throw Error();
- p.tracks.forEach((t,i)=>{if(t.sound===undefined)t.sound=i;if(!int(t.sound,0,7)||(t.sampleMode!==undefined&&!stockSampleModes.includes(t.sampleMode))||(t.sampleReverse!==undefined&&typeof t.sampleReverse!=="boolean")||(t.stockStepLength!==undefined&&![16,32].includes(t.stockStepLength)))throw Error();});
+ p.tracks.forEach((t,i)=>{if(t.sound===undefined)t.sound=i;if(!int(t.sound,0,7)||(t.sampleMode!==undefined&&!stockSampleModes.includes(t.sampleMode))||(t.sampleReverse!==undefined&&typeof t.sampleReverse!=="boolean")||(t.stockStepLength!==undefined&&![16,32].includes(t.stockStepLength))
+  ||(t.stockStart!==undefined&&!int(t.stockStart,0,31))||(t.stockEnd!==undefined&&!int(t.stockEnd,0,31))
+  ||(t.stockStart??0)>(t.stockEnd??31))throw Error();});
  if(p.fillEdits!==undefined&&!(Array.isArray(p.fillEdits)&&p.fillEdits.length===128&&p.fillEdits.every(s=>s===null||validStep(s))))throw Error("Invalid Fill steps");
  const restoredFX=p.gridEffect??"";
  if(restoredFX!==""&&!menus.effects.items.slice(1).some(([name])=>name===restoredFX))throw Error();

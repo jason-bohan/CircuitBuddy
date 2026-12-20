@@ -123,7 +123,10 @@ def valid_kit(tracks, steps):
             and integer(t["sound"], 0, 7) and isinstance(t["macro"], list) and len(t["macro"]) == 8
             and all(integer(v, 0, 127) for v in t["macro"])
             and ("stockStepLength" not in t or integer(t["stockStepLength"], 16, 32)
-                 and t["stockStepLength"] in (16, 32)) for t in tracks))
+                 and t["stockStepLength"] in (16, 32))
+            and integer(t.get("stockStart", 0), 0, 31)
+            and integer(t.get("stockEnd", 31), 0, 31)
+            and t.get("stockStart", 0) <= t.get("stockEnd", 31) for t in tracks))
 
 
 def valid_phrase(loop):

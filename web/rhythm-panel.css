@@ -89,6 +89,10 @@
 .rhythm-case #pageSelect[data-step-page="one"] {box-shadow:inset 0 -3px #78c9ff}
 .rhythm-case #pageSelect[data-step-page="two"] {box-shadow:inset 0 -3px #ffad66}
 
+/* Stock range edits keep the lane colors, with a sand marker on the bound. */
+.rhythm-case .stock-probability .pad[data-pattern-outside="empty"] {opacity:.35}
+.rhythm-case .stock-probability .pad[data-pattern-outside="hit"] {background:#442e32;color:#efb0a7}
+.rhythm-case .stock-probability .pad[data-pattern-bound] {outline:2px solid #efd6a8;outline-offset:-3px}
 /* Micro timing slots are independent; lit pads keep the track color. */
 .rhythm-case .stock-probability .pad[data-micro-lit=true][aria-pressed=true] {background:var(--ink);color:#242624}
 
