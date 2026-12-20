@@ -72,3 +72,29 @@ jobs:
         env:
           CB_BROWSER_FM1_TYPING_TEST: "1"
         run: PYTHONPATH=tests:tests/bench:tests/browser:tests/firmware:tests/rhythm:tests/store python -m unittest discover -s tests/browser -p test_fm1_typing.py -v
+
+  # The committed Buddy Grid image must be what grid.c builds: rebuild it with the
+  # pinned Arrhythmia SDK and LLVM 21 and compare bytes (tools/check_grid_build.py).
+  grid_module_rebuild:
+    name: Buddy Grid module rebuild
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install LLVM 21
+        run: |
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/llvm.gpg
+          echo "deb [signed-by=/usr/share/keyrings/llvm.gpg] http://apt.llvm.org/noble/ llvm-toolchain-noble-21 main" | sudo tee /etc/apt/sources.list.d/llvm21.list
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang-21 llvm-21
+      - name: Fetch the pinned Arrhythmia SDK
+        run: |
+          git clone --filter=blob:none https://github.com/llcoolkm/arrhythmia.git build/product4-sdk
+          git -C build/product4-sdk checkout --detach 9f4a5e2dc9cecdfb4a3be2c62d5dc48e77632d30
+      - name: Rebuild 02cbgrid.mod and compare bytes
+        run: python tools/check_grid_build.py build/product4-sdk

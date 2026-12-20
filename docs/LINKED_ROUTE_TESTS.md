@@ -1,0 +1,64 @@
+# Linked route tests: FM-1 → bridge → Rhythm in one run
+
+Claude Code, 2026-12-20, from the #504 Go CR work. A plan, not finished work: each step below is a separate claim.
+
+## The gap
+
+Each part of a cross-device route is tested on its own, against the real code for that part:
+
+| Part | Runs | Where |
+| --- | --- | --- |
+| FM-1 | the compiled firmware host (`circuitbuddy_host`) | `tests/firmware` |
+| Bridge | the real `web/*.js` modules under Node, with mocked MIDI ports | `tests/engines`, `tests/rhythm/*.mjs` |
+| Buddy Grid | the shipped `02cbgrid.mod` Thumb binary in Unicorn | `tests/rhythm/test_rhythm_grid_native.py` |
+| Rhythm host (Arrhythmia 7474) | the real firmware image in Renode, owner-local | `tools/rhythm-renode`, `tests/bench` (env-gated) |
+
+The handoffs between them are written by hand in each test: an expected SysEx frame, a fake Rhythm that answers SDK commands the way `jacquard-record.js` expects, or a hand-made take table. A test can pass on both sides of a handoff that doesn't actually line up. The fake Rhythm is the weakest link: it models the SDK upload protocol from the code it tests.
+
+`tests/rhythm/test_go_cr_linked.py` closes one handoff: it boots the exact image the real bridge code stages. The steps below close the rest, cheapest first.
+
+## Step 1 · One CI chain with no hardware
+
+One Python test drives all three CI-able parts in sequence over pipes, with no hand-written frames between them:
+
+1. **FM-1 host** runs a script (`tap SEL` on a selected note) with `sysex_log` on. The test reads what the firmware actually sent.
+2. **Bridge** runs under Node: a small harness around the real `connectBridge` (`web/fm1-bridge.js`), fed the FM-1 frames on its FM-1 input port. Its Rhythm output port goes to step 3.
+3. **Rhythm stand-in** in Python: Unicorn running `02cbgrid.mod`, plus a thin SDK service that answers status (`7F`), memory read (`7D`), image write (`04`) and restart (`05`) from the emulator's real memory. Restart calls the module's `init` again, so the module itself decides what it boots into.
+4. Assert on the outputs: Buddy Grid's pad LEDs and `STATUS`, the bridge's reports, and the FM-1 host's `expect` keys (roll page, base, zoom, selected note). Assert on silence too: no pattern writes, no Save, no FM-1 roll change.
+
+The stand-in's SDK service is still a model, but now it sits under the module instead of in place of it. The same chain serves other routes: WTS commit, kit layout, Mixer, Finger Drums.
+
+Cost: a Node harness for `connectBridge` (the rig in `tests/engines/control-priority.mjs` is most of it) and about 100 lines of Python. It runs in `check_all` like the other suites.
+
+## Step 2 · The simulator uses the same stand-in
+
+The song simulator's Buddy Grid (`tools/song_simulator.py --native-grid`, `tools/native_grid.py`) already runs the shipped module behind the browser lab. Give `NativeGrid.apply` the same SDK service as step 1 (`upload`, `restart`), so the browser bridge path restarts the rehearsal module the way it would restart the real one.
+
+Then a Chromium test (env-gated, like `test_song_simulator.py`) presses Go CR on the FM-1 panel and checks the Buddy Grid pads on the page. That checks the browser bridge, `jacquard-live.js`'s queue and the module together, as the owner sees them.
+
+## Step 3 · The real Arrhythmia host in Renode (owner-local)
+
+Only the real 7474 host can answer what the stand-ins assume:
+
+- Does the host accept the `04`/`05` upload and restart from the bridge while the transport runs?
+- How long are the pads dark?
+- Does the host re-send Start after a restart, and does the running bit line the playhead back up?
+- Does the image CRC check pass on the real loader?
+
+The emulation dashboard (`tools/emulation_dashboard`) already pairs the FM-1 host with the Renode 7474 guest. Add a Go CR rehearsal:
+
+- load `02cbgrid.mod` from the synthetic card image, never the owner's card
+- drive SEL from the FM-1 host
+- read the guest's LED frame buffer before and after
+
+Gate it on `CB_LIVE_RHYTHM_PANEL` like the other live bench tests, and record its JSON under `docs/evidence/`. It needs the owner's local `7474.bin`, so it can't run in CI.
+
+## Step 4 · Owner bench
+
+Unchanged: physical sign-off with the steps in `docs/BENCH_SESSION.md` (row 1.19 for Go CR). Steps 1–3 should leave only what a person has to see and hear.
+
+## Across all steps
+
+- **One shared fixture:** Track 3 Bass, MIDI 64 at zero-based step 10, starting from a different page and base while running. Every step asserts the same observables, so a difference points at one handoff.
+- **Built from source:** the "Buddy Grid module rebuild" CI job checks that `02cbgrid.mod` is what `grid.c` builds with LLVM 21 and the pinned SDK (`tools/check_grid_build.py`).
+- **No device writes:** none of these steps flash, install or write a real SD card.

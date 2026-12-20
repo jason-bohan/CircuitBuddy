@@ -46,6 +46,8 @@ function rhythm({safe=3,running=1,open=true}={}){
   const stored=new DataView(image.buffer).getUint32(8,true);image.fill(0,8,12);
   assert.equal(crc(image),stored,"the restarted image passes the loader's CRC");
   assert.equal(r.restarts(),1);
+  // test_go_cr_linked.py boots exactly this staged image in the Thumb emulator.
+  if(process.argv.includes("--emit")){process.stdout.write(Buffer.from(r.mem.slice(0x400,0x400+mod.length)).toString("hex"));process.exit(0);}
 }
 // Stopped: no running bit, so the module waits for the next Start.
 {
