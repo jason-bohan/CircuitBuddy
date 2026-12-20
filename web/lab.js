@@ -246,6 +246,13 @@ function writeEditorStep(n,step){
 const mixer=$("panelMixer"),laneMix=Array.from({length:8},()=>({volume:100,pan:0,delay:0,reverb:0}));
 let sendFamily="delay",mixerMacroPage="volume";
 let tracks=names.map((_,i)=>({macro:[...defaults],mute:false,color:colours[i],sound:i}));
+// Explicit stock lengths are per lane. Unedited browser demos keep their
+// original shared 8–64-step length and eight-step navigation.
+const stockLength=(lane)=>tracks[lane].stockStepLength??patternLength;
+function growDemoPattern(n){
+ if(!rig.stockSampleTuning()||tracks[Math.floor(n/stride)].stockStepLength===undefined)
+   patternLength=Math.max(patternLength,8*(1+Math.floor((n%stride)/8)));
+}
 // The saved pattern stores one lane per kit sound. Numbered engine slots
 // are a separate selection, including while a different keyboard engine plays.
 const rehearsalSlots=["Drums","WTS",null,null,"Organ",null,"Rings","Buddy Play"];
@@ -253,7 +260,8 @@ let kitPages=query.get("view")==="kit-grid",kitFollow=true,packPicker;
 let sampleHeld=false;
 let buddyPlayRack=keySound.value!=="project";
 let tr=0,selected=0,page=0,view="Steps",fx="",cursor=-1,midi=true,line=true,pop=null;
-let stockStepPress=null;
+let stockStepPress=null,stockCursorTick=-1;
+const laneCursor=lane=>stockCursorTick<0||tracks[lane].stockStepLength===undefined?cursor:stockCursorTick%stockLength(lane);
 const inStockStepEditor=()=>["Probability","MicroStep","Gate","Velocity"].includes(view);
 const playButtons=["play","ringsRollPlay","organRollPlay","organPlay","backbeatKeysPlay"].map($);
 let starting=false, initialProject=null, paintedTransport=null;
@@ -1239,6 +1247,17 @@ function render(){
  }else{
    $("first").setAttribute("aria-label","Show sounds 5 to 8");$("second").setAttribute("aria-label","Show sounds 1 to 4");
  }
+ const pageKey=$("pageSelect");
+ if(stockStepPageAvailable()&&page<4){
+   const length=stockLength(tr),state=length<=16?"short":page<2?"one":"two";
+   pageKey.dataset.stepPage=state;
+   pageKey.title=length<=16?"Extend track to 32 steps":"Switch step page · Hold Clear to shorten without erasing";
+   pageKey.setAttribute("aria-label","Step Page · "+(state==="short"?"16 steps":state==="one"?"1–16":"17–32"));
+ }else if(!modulePanel){
+   delete pageKey.dataset.stepPage;
+   pageKey.title="Switch the visible group of eight steps";
+   pageKey.removeAttribute("aria-label");
+ }
  const clear=$("clearKey");
  clear.title=motion?"Clear this motion point":stock?"Hold Clear and press a step pad · Shift + Clear: metronome":"Hold Clear and press a step pad";
  if(stock&&shiftHeld())clear.dataset.clickState=stockClickEnabled?"on":"off";
@@ -1320,7 +1339,7 @@ function render(){
    const cell=editorStep(n);
    p.style.setProperty("--ink",tracks[r].color);p.classList.toggle("on",cell.on);
    p.classList.toggle("hit-muted",cell.on&&cell.muted&&!cuePads?.active());
-   p.classList.toggle("head",(editingFill?(sections.live==="Fill"?ringsCursor:-1):cursor)===n%stride);p.setAttribute("aria-pressed",cell.on);
+   p.classList.toggle("head",(editingFill?(sections.live==="Fill"?ringsCursor:-1):laneCursor(r))===n%stride);p.setAttribute("aria-pressed",cell.on);
    const copying=duplicateSource?.index===n;
    const fxLocked=fxLocks.hasLock(r,n%stride);
    p.classList.toggle("fx-locked",fxLocked);
@@ -1471,7 +1490,7 @@ function release(i,cancel=false,owner){
    const toggled={...step,on:!step.on};
    delete toggled.muted;
    writeEditorStep(g.n,toggled);
-   if(!editingFill&&!step.on)patternLength=Math.max(patternLength,8*(1+Math.floor((g.n%stride)/8)));
+   if(!editingFill&&!step.on)growDemoPattern(g.n);
    dirty();
  }}render();
 }
@@ -1874,6 +1893,8 @@ function leaveRhythmEffectView(){
  view="Steps";
 }
 const stockStepEditAvailable=()=>rig.stockSampleTuning()&&!editingFill;
+const stockStepPageAvailable=()=>stockStepEditAvailable()&&!mixer.open&&!cuePads?.active()&&!packPicker?.active()&&
+ (view==="Steps"||inStockStepEditor());
 const stockStepGrid=document.createElement("div");
 stockStepGrid.className="grid stock-probability";stockStepGrid.hidden=true;
 stockStepGrid.setAttribute("role","group");
@@ -1931,7 +1952,7 @@ function editStepVelocity(value){
  const hit=editorStep(n);
  if(!hit.on&&stockStepPress?.n!==n){msg("Hold an empty step to add a hit.");return;}
  if(hit.on&&hit.velocity===value)return;
- if(!hit.on)patternLength=Math.max(patternLength,8*(1+Math.floor((n%stride)/8)));
+ if(!hit.on)growDemoPattern(n);
  writeEditorStep(n,{...hit,on:true,velocity:value});dirty();render();
 }
 function editGate(length){
@@ -1961,12 +1982,12 @@ function editMicroStep(slot){
  const hit=editorStep(selected),mask=microStepMask(hit)^(1<<slot),next={...hit,on:mask!==0};
  if(mask){
    next.microSteps=mask;
-   patternLength=Math.max(patternLength,8*(1+Math.floor((selected%stride)/8)));
+   growDemoPattern(selected);
  }else delete next.microSteps;
  writeEditorStep(selected,next);dirty();render();
 }
 function selectStockStep(i,owner){
- if(!inStockStepEditor()||stockStepGrid.hidden)return;
+ if(!inStockStepEditor()||stockStepGrid.hidden||clearHeld)return;
  const col=stockStepPageBase()+i,n=tr*stride+col;
  // Latch the step while stopped, but require a held pad to edit during play.
  if(owner!==null){
@@ -2028,7 +2049,7 @@ function paintStockStepEditor(covered){
    p.title=label;p.setAttribute("aria-label",label);p.textContent=String(base+i+1);
    p.style.setProperty("--ink",lane.color);
    p.classList.toggle("on",hit.on);
-   p.classList.toggle("head",cursor===base+i);
+   p.classList.toggle("head",laneCursor(tr)===base+i);
    p.classList.toggle("velocity-held",velocity&&stockStepPress?.n===n);
    p.setAttribute("aria-pressed",String(n===selected));
  });
@@ -2215,7 +2236,22 @@ bindHeldButton($("tempoKey"),{press(event){
  if(!wasOpen)view="Tempo";
  render();$("tempo").focus();
 }});
-$("pageSelect").onclick=()=>setPage(inStockStepEditor()?(Math.floor(page/2)*2+2)%8:(page+1)%8);
+$("pageSelect").onclick=()=>{
+ if(stockStepPageAvailable()){
+   if(cardBusy)return;
+   if(duplicateHeld){msg("Duplicate + Step Page is not implemented.");return;}
+   const track=tracks[tr],length=stockLength(tr);
+   if(clearHeld){
+     if(length!==16){track.stockStepLength=16;dirty();}
+     setPage(0);return;
+   }
+   // The separate demo picker may be on steps 33–64.
+   if(page>=4){setPage(0);return;}
+   if(length<32){track.stockStepLength=32;dirty();setPage(2);return;}
+   setPage(page<2?2:0);return;
+ }
+ setPage(inStockStepEditor()?(Math.floor(page/2)*2+2)%8:(page+1)%8);
+};
 function tapPatterns(){
  cancelStepModifiers();closeMixer();leaveRhythmEffectView();
  if(buddyPlayRack)kitFollow=!kitFollow;
@@ -2318,7 +2354,7 @@ const cancelClear=bindHeldButton(clearKey,{
      msg(stockClickEnabled?"Metronome on":"Metronome off");render();
      return;
    }
-   if(view==="Steps"&&!mixer.open){cancelDuplicateState();clearHeld=true;paintClear();}
+   if((view==="Steps"&&!mixer.open)||stockStepPageAvailable()){cancelDuplicateState();clearHeld=true;paintClear();}
  },
  release(){clearHeld=false;paintClear();}
 });
@@ -2454,6 +2490,7 @@ function schedule(){
   if(stockClickEnabled&&rig.stockSampleTuning()&&absoluteStep%4===0)
     stockMetronome.tick(rig.ctx,rig.output,at,stockClickLevel/100);
   const boundaryLanes=[],rolls=new Map(),stock=rig.stockSampleTuning();
+  const laneCols=tracks.map((track,i)=>stock&&track.stockStepLength!==undefined?absoluteStep%stockLength(i):col);
   function canPlay(i,hit){
    if(tracks[i].mute||!hit.on||hit.muted)return false;
    const level=probabilityLevel(hit);
@@ -2462,7 +2499,7 @@ function schedule(){
    return rolls.get(i)<level/8;
   }
   function playLane(i){
-   const t=tracks[i],verse=steps[i*stride+col];
+   const t=tracks[i],verse=steps[i*stride+laneCols[i]];
    const hit=sections?.live==="Fill"?fillStep(i,absoluteStep,verse):verse;
    if(!canPlay(i,hit))return;
    const mode=stock?t.sampleMode:undefined;
@@ -2475,10 +2512,10 @@ function schedule(){
   }
   let fxLockSettings=null;
   tracks.forEach((_,i)=>{
-   const verse=steps[i*stride+col];
+   const laneCol=laneCols[i],verse=steps[i*stride+laneCol];
    const hit=sections?.live==="Fill"?fillStep(i,absoluteStep,verse):verse;
-   if(!fxLockSettings&&!rig.fxRack.isDry()&&fxLocks.hasLock(i,col,rig.fxRack.effect)&&canPlay(i,hit)){
-    fxLockSettings=fxLocks.resolveStepSettings(rig.fxRack,i,col);
+   if(!fxLockSettings&&!rig.fxRack.isDry()&&fxLocks.hasLock(i,laneCol,rig.fxRack.effect)&&canPlay(i,hit)){
+    fxLockSettings=fxLocks.resolveStepSettings(rig.fxRack,i,laneCol);
    }
    // An edited hit near a downbeat can still change with a last-moment cue.
    // Keep common hits and the rest of the bar on the normal audio lookahead.
@@ -2537,7 +2574,7 @@ function schedule(){
      const head=editingFill?absoluteStep%16:col;
      page=Math.floor(head/8);
    }
-   cursor=col;padHead=padStep;ringsCursor=ringsStep;organCursor=organStep;
+   cursor=col;stockCursorTick=stock?absoluteStep:-1;padHead=padStep;ringsCursor=ringsStep;organCursor=organStep;
    for(const [knob,value] of moves)heardMacros[knob]=value;
    applyOrganNotes(sequencedPad,padEvents);
    if(rotor)heardSpeed=rotor.speed;applyOrganNotes(sequencedOrgan,events);render();
@@ -2558,7 +2595,7 @@ function stop(){
  if(organArmed)organLoop.finish(recordTick());
  finishBass();liveBass.clear();stopBassSequenced();
  organArmed=false;releaseChord();panelArp.clear();pendingNotes.clear();organLoop.ends.clear();rig.organ?.stopLoop();heardSpeed=null;rig.setOrgan(organ);
- epoch++;clearInterval(clock);clock=null;for(const t of timers)clearTimeout(t);timers.clear();rig.stopDrums();rig.applyFxRack();cursor=-1;render();}
+ epoch++;clearInterval(clock);clock=null;for(const t of timers)clearTimeout(t);timers.clear();rig.stopDrums();rig.applyFxRack();cursor=stockCursorTick=-1;render();}
 async function togglePlay(){
  if(packPicker?.active()){packPicker.confirm();return;}
  if(clock!==null){stop();return;}
@@ -2647,7 +2684,7 @@ async function loadProject(initial=false){if(cardBusy)return;modulePanel?.startT
    p.tracks=p.tracks.map((track,i)=>({...track,color:colours[i],sound:i}));p.patternLength=16;p.version=3;
  }
  if(p.version!==3||!int(p.patternLength,8,64)||p.patternLength%8||!validSteps(p.steps,8*stride)||!Array.isArray(p.tracks)||p.tracks.length!==8||!p.tracks.every(t=>t&&typeof t.mute==="boolean"&&/^#[0-9a-f]{6}$/i.test(t.color)&&Array.isArray(t.macro)&&t.macro.length===8&&t.macro.every(v=>int(v,0,127))))throw Error();
- p.tracks.forEach((t,i)=>{if(t.sound===undefined)t.sound=i;if(!int(t.sound,0,7)||(t.sampleMode!==undefined&&!stockSampleModes.includes(t.sampleMode))||(t.sampleReverse!==undefined&&typeof t.sampleReverse!=="boolean"))throw Error();});
+ p.tracks.forEach((t,i)=>{if(t.sound===undefined)t.sound=i;if(!int(t.sound,0,7)||(t.sampleMode!==undefined&&!stockSampleModes.includes(t.sampleMode))||(t.sampleReverse!==undefined&&typeof t.sampleReverse!=="boolean")||(t.stockStepLength!==undefined&&![16,32].includes(t.stockStepLength)))throw Error();});
  if(p.fillEdits!==undefined&&!(Array.isArray(p.fillEdits)&&p.fillEdits.length===128&&p.fillEdits.every(s=>s===null||validStep(s))))throw Error("Invalid Fill steps");
  const restoredFX=p.gridEffect??"";
  if(restoredFX!==""&&!menus.effects.items.slice(1).some(([name])=>name===restoredFX))throw Error();
