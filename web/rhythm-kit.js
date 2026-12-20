@@ -199,13 +199,11 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
       if(current!==epoch)return;
       if(image.length!==0x29484||String.fromCharCode(...image.slice(0,4))!=="RUSE")
         throw Error("Choose a native Rhythm user project.");
-      if(reset){
-        // Recheck after the asynchronous card reads; a pack can change
-        // without a project message while reading the saved project.
-        device=await settings(true);
-        if(current!==epoch)return;
-        if(device.id!==id)throw Error("Rhythm pack changed. Follow its current project.");
-      }
+      // A pack can change silently during the file reads, even on reconnect.
+      // Settings confirms the pack, not which project slot has applied.
+      device=await settings(true);
+      if(current!==epoch)return;
+      if(device.id!==id)throw Error("Rhythm pack changed. Follow its current project.");
       channels=device.channels;pack=id;rows=list;
       // Native session: eight sample slots, then per-track macro records (41 bytes each).
       tracks=Array.from({length:8},(_,i)=>({slot:image[0x28cec+i],
@@ -361,7 +359,7 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
       if(checking)kitStatus("Follow saved project");
       report(queuedProject
         ?"Rhythm project change queued. Once it switches, follow the current project to edit its pads."
-        :"Rhythm project loaded. Follow the current project to edit its pads.");
+        :"Rhythm project change detected. Once it switches, follow the current project to edit its pads.");
       return false;
     }
     if(d.length===7 && [240,125,67,66,89].every((v,i)=>v===d[i]) && (d[5]===1 || d[5]===2) && d[6]===247){

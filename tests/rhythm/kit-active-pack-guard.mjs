@@ -7,6 +7,7 @@ import {rhythmPhraseWave} from "../../web/take-save.js";
 const header=[240,125,67,66];
 const pcm=amplitude=>rhythmPhraseWave([Float32Array.from({length:256},(_,i)=>i%2?amplitude:-amplitude)]);
 const waves=[pcm(.35),pcm(.9)],reads=[];
+let waitOnProject;
 const project=id=>{
   const p=new Uint8Array(0x29484);
   p.set(Buffer.from("RUSE"));p.set(Buffer.from(`Pack ${id} practice\0`),16);
@@ -14,7 +15,7 @@ const project=id=>{
 };
 mock.module("../../web/rhythm-sample.js",{exports:{...files,
   rhythmDirectory:async(_,pack)=>[{id:0,name:pack===4?"Pack A kick":"Pack B kick"}],
-  fetchRhythmProject:async(_,pack,slot)=>{reads.push(["project",pack,slot]);return project(pack);},
+  fetchRhythmProject:async(_,pack,slot)=>{reads.push(["project",pack,slot]);await waitOnProject?.();return project(pack);},
   fetchRhythmSample:async(_,pack,slot)=>{reads.push(["wav",pack,slot]);return waves[pack-4];}
 }});
 const {connectBridge}=await import("../../web/fm1-bridge.js");
@@ -114,5 +115,46 @@ try{
   assert.equal(label(packet(59).at(-1),6),"Pack B kick");
   assert.equal(crPackets.length,1);
   assert.equal(crPackets[0][6],73,"verification alone must not restore the audition sample");
+  // Changing only the active pack while card I/O is pending need not send
+  // Program Change. Neither manual Follow nor a reconnect may adopt A in B.
+  const stateChange=()=>access.dispatchEvent(new Event("statechange"));
+  let resume,reading;
+  function holdProject(){
+    let started;
+    const ready=new Promise(resolve=>{started=resolve;});
+    reading=new Promise(resolve=>{resume=resolve;});
+    waitOnProject=()=>{started();return reading;};
+    return ready;
+  }
+  auto=true;pack=4;
+  const manualRead=holdProject();
+  const manual=kit.follow(4,2);
+  const result=manual.then(()=>null,error=>error);
+  await manualRead;
+  pack=5;
+  resume();
+  const manualError=await result;
+  assert.equal(kit.binding(),null,"manual Follow may not bind A after switching to B");
+  assert.match(manualError?.message??"",/Rhythm pack changed/);
+
+  waitOnProject=undefined;pack=4;
+  await kit.follow(4,2);
+  ro.state="disconnected";stateChange();
+  const restoreRead=holdProject();
+  ro.state="connected";stateChange();
+  await restoreRead;
+  pack=5;
+  fmPackets.length=0;
+  resume();
+  await settle();
+  assert.equal(kit.binding(),null,"reconnect may not silently bind A after switching to B");
+  assert.match(reports.at(-1),/Rhythm pack changed/);
+  assert.equal(packet(56).length,0,"no stale kit may begin uploading");
+
+  waitOnProject=undefined;
+  await kit.follow(5,2);
+  assert.deepEqual(kit.binding(),{pack:5,project:2});
+  kit.receive([0xcf,3]);
+  assert.match(reports.at(-1),/project change detected.*follow the current project/i);
 }finally{close();}
 console.log("Kit pack guard: exact Sample Track 1 event, silent pack switch, one read-only query, no stale display, explicit re-follow, and late reply cancellation.");
