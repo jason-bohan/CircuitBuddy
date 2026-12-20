@@ -16,12 +16,13 @@ if(typeof mock.module!=="function"){
 const say=line=>process.stdout.write(JSON.stringify(line)+"\n");
 // stdout carries the protocol only: the bridge's own logging goes to stderr.
 for(const level of ["log","info","debug","warn"])console[level]=(...args)=>process.stderr.write(args.map(a=>typeof a==="string"?a:JSON.stringify(a)).join(" ")+"\n");
-// The card: argv[3] is an optional fixture {name, slots: [8 sample ids], samples: [{id, name,
-// rate, pcm: [int16...]}]} for the followed project. Without one, an empty project.
+// The card: argv[3] is an optional fixture {name, slots: [8 sample ids], volumes: [8 levels],
+// samples: [{id, name, rate, pcm: [int16...]}]} for the followed project. Without one, an empty project.
 const card=JSON.parse(process.argv[3]||"{}");
 const project=new Uint8Array(0x29484);project.set(new TextEncoder().encode("RUSE"));
 project.set(new TextEncoder().encode((card.name??"").slice(0,31)),16);
 (card.slots??[]).forEach((id,i)=>{project[0x28cec+i]=id;});
+(card.volumes??[]).forEach((v,i)=>{project[0x28d30+41*i]=v;});   // each track's saved level (0-127)
 function wav({pcm,rate=44100}){
   const buf=new Uint8Array(44+pcm.length*2),v=new DataView(buf.buffer);
   for(const [at,tag] of [[0,"RIFF"],[8,"WAVEfmt "],[36,"data"]])buf.set(new TextEncoder().encode(tag),at);
