@@ -37,6 +37,16 @@
 .rhythm-case .pad {aspect-ratio:1;border-radius:2px;border:1px solid color-mix(in srgb,var(--ink),#404448 60%);background:color-mix(in srgb,var(--ink),#202428 75%);box-shadow:inset 0 0 3px #353832}
 .rhythm-case .pad.on {background:radial-gradient(circle,#f7ffff 4%,var(--ink) 67%,color-mix(in srgb,var(--ink),#303c43 42%) 100%)}
 .rhythm-case .pad.head {box-shadow:inset 0 -4px #fff}
+
+/* OXI-inspired pending mute/unmute, only for stock Mixer pad holds. */
+.rhythm-case .pad[data-mute-pending] {background:var(--pending-mute);border-color:#f8f2ef}
+.rhythm-case .pad[data-mute-pending=mute] {--pending-mute:#f36b74}
+.rhythm-case .pad[data-mute-pending=unmute] {--pending-mute:#7fea9b}
+@media(prefers-reduced-motion:no-preference){
+ .rhythm-case .pad[data-mute-pending] {animation:stock-mute-pulse .64s ease-in-out infinite alternate}
+ @keyframes stock-mute-pulse {from{filter:brightness(1)}to{filter:brightness(.45)}}
+}
+
 .rhythm-case #fxpad:not([hidden]) {display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:.85cqw}
 .rhythm-case #fxpad .pad {--ink:#8b8d85}
 .rhythm-case #fxpad .latch-pad {--ink:#f6f6ee}
