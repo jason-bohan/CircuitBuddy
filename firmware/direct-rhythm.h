@@ -19,6 +19,25 @@ static struct {
     const char *status;
     struct direct_wave wave;
 } direct;
+/* Peaks, never PCM, for each Rhythm row read on this link. An entry is valid
+   only for the pack, project and slot it was read under. A repeat tap paints
+   it at once, marked as checking, while the full read verifies it. Dropped on
+   unplug, pack or project change, a slot change on its row, a different name
+   or size, and any failed verification. */
+static struct {
+    uint8_t valid,slot,peaks[200];
+    uint32_t size;
+    char name[sizeof cb_drum_title];
+} direct_cache[8] PLAT_POOL;   /* 2.4 KB in the pool (zeroed at boot), not ordinary RAM */
+static struct {uint8_t pack,project,slot,row;} direct_reading;
+static void direct_cache_drop(unsigned row){
+    if(row<8)direct_cache[row].valid=0;
+    if(row==cb_drum_track && cb_drum_cached==1){cb_drum_cached=2;cb_dirty=1;}
+}
+static void direct_cache_clear(void){
+    for(unsigned i=0;i<8;i++)direct_cache[i].valid=0;
+    if(cb_drum_cached==1){cb_drum_cached=2;cb_dirty=1;}
+}
 /* The dock view owns a names-only map, separate from browser waveforms. */
 static const char *direct_kit_label(void){
     if(!direct.connected || !direct.known_project)return "Project unknown";
@@ -70,6 +89,7 @@ static void direct_leave_preview(void){
        footer is already queued. Do not interrupt the independent kit or
        Buddy Play lookups. A later Rhythm row tap can request a fresh read. */
     direct.wanted=0;
+    if(cb_drum_cached==1)cb_drum_cached=2;   /* the check never finished */
     if(direct.kit_loading || direct.job<DR_SETTINGS || direct.job>DR_WAVE)return;
     direct_end();
     direct.quiet=plat_ms()+250;
@@ -79,6 +99,7 @@ static void direct_leave_preview(void){
 }
 static void direct_fail(const char *s){
     if(direct.kit_loading)direct_kit_clear();
+    if(direct.job==DR_NAMES || direct.job==DR_WAVE)direct_cache_drop(direct.row);
     direct_end();direct_status(s);cb_dirty=1;
     direct.quiet=plat_ms()+250;
 }
@@ -119,18 +140,47 @@ static void direct_data(uint8_t b){
         }
     }else direct_wave_byte(&direct.wave,b);
 }
-static void direct_publish(void){
+static void direct_show(unsigned row,const uint8_t *peaks,const char *name,unsigned cached){
     cb_editor_cap=0;cb_loading=0;cb_replacing=0;
-    cb_kit_pack=direct.pack;cb_drum_track=direct.row;cb_drum_slot=direct.slot[direct.row];
-    cb_start=direct.start[direct.row];cb_length=direct.length[direct.row];
-    cb_copy(cb_drum_title,sizeof cb_drum_title,(const uint8_t *)direct.filename,sizeof direct.filename-1);
-    for(unsigned i=0;i<100;i++){
-        unsigned k=i*direct.wave.columns/100;
-        cb_drum_peaks[2*i]=((direct.wave.low[k]+32768)*127+32767)/65535;
-        cb_drum_peaks[2*i+1]=((direct.wave.high[k]+32768)*127+32767)/65535;
-    }
+    cb_kit_pack=direct.pack;cb_drum_track=row;cb_drum_slot=direct.slot[row];
+    cb_start=direct.start[row];cb_length=direct.length[row];
+    cb_copy(cb_drum_title,sizeof cb_drum_title,(const uint8_t *)name,sizeof cb_drum_title-1);
+    memcpy(cb_drum_peaks,peaks,sizeof cb_drum_peaks);
+    cb_drum_cached=cached;
     cb_drum_revision++;panel_last_marker=0;panel_remember_sample(0);
     cb_enter(CB_DRUM);cb_dirty=1;
+}
+/* A finished, checked read: keep its peaks for this row, then show them
+   unless a newer tap or local navigation superseded it. */
+static void direct_publish(int show){
+    uint8_t peaks[200];
+    for(unsigned i=0;i<100;i++){
+        unsigned k=i*direct.wave.columns/100;
+        peaks[2*i]=((direct.wave.low[k]+32768)*127+32767)/65535;
+        peaks[2*i+1]=((direct.wave.high[k]+32768)*127+32767)/65535;
+    }
+    unsigned row=direct_reading.row;
+    if(row<8 && direct_reading.pack==direct.pack && direct_reading.project==direct.project &&
+       direct_reading.slot==direct.slot[row] && direct.have_map){
+        direct_cache[row].valid=1;direct_cache[row].slot=direct_reading.slot;
+        direct_cache[row].size=direct.wave.size;
+        memcpy(direct_cache[row].peaks,peaks,sizeof peaks);
+        cb_copy(direct_cache[row].name,sizeof direct_cache[row].name,(const uint8_t *)direct.filename,sizeof direct.filename-1);
+    }
+    if(!show)return;
+    unsigned same=cb_drum_cached && cb_page==CB_DRUM && cb_drum_track==direct.row &&
+        cb_drum_slot==direct.slot[direct.row] && !memcmp(cb_drum_peaks,peaks,sizeof peaks) &&
+        !strncmp(cb_drum_title,direct.filename,sizeof cb_drum_title-1);
+    if(same){cb_drum_cached=0;cb_dirty=1;direct_status("Rhythm waveform checked");return;}
+    unsigned replaced=cb_drum_cached && cb_page==CB_DRUM && cb_drum_track==direct.row;
+    direct_show(direct.row,peaks,direct.filename,0);
+    direct_status(replaced?"Rhythm waveform updated":"Rhythm waveform ready");
+}
+/* A repeat tap: paint this row's verified peaks now, if they still belong to
+   the current pack, project and slot. The full read still follows. */
+static void direct_cached(unsigned row){
+    if(row>=8 || !direct.have_map || !direct_cache[row].valid || direct_cache[row].slot!=direct.slot[row])return;
+    direct_show(row,direct_cache[row].peaks,direct_cache[row].name,1);
 }
 static void direct_directory(unsigned n){
     const uint8_t *h=direct.header;
@@ -183,7 +233,14 @@ static void direct_directory(unsigned n){
         }
         direct_begin(DR_PROJECT);
     }else if(direct.listed!=direct.slot[direct.row] || !direct.filename[0])direct_fail("Sample slot empty");
-    else direct_begin(DR_WAVE);
+    else{
+        if(direct_cache[direct.row].valid &&
+           strncmp(direct_cache[direct.row].name,direct.filename,sizeof direct_cache[direct.row].name-1))
+            direct_cache_drop(direct.row);   /* renamed or replaced: never show the old peaks again */
+        direct_reading.pack=direct.pack;direct_reading.project=direct.project;
+        direct_reading.slot=direct.slot[direct.row];direct_reading.row=direct.row;
+        direct_begin(DR_WAVE);
+    }
 }
 static void direct_finish_frame(unsigned n){
     const uint8_t *h=direct.header;
@@ -191,7 +248,7 @@ static void direct_finish_frame(unsigned n){
     if(n>=26 && !memcmp(h,direct_prefix,6) && h[6]==9 && h[25]<32){
         unsigned changed=direct.have_pack && h[25]!=direct.pack;
         unsigned kit_was_loading=direct.kit_loading;
-        if(changed){direct_kit_clear();direct.have_map=direct.known_project=direct.live_mask=0;direct.wanted=0;}
+        if(changed){direct_kit_clear();direct_cache_clear();direct.have_map=direct.known_project=direct.live_mask=0;direct.wanted=0;}
         unsigned remapped=memcmp(direct.channels,h+7,8)!=0;
         if(changed || remapped)direct.bp_ready=0;
         direct.pack=h[25];direct.have_pack=1;memcpy(direct.channels,h+7,8);
@@ -236,7 +293,10 @@ static void direct_finish_frame(unsigned n){
             direct_fail("Invalid SD file size");return;
         }
         direct.started=1;direct.declared=size;direct.received=0;direct.counter=1;direct.crc=~0u;
-        if(direct.job==DR_WAVE){memset(&direct.wave,0,sizeof direct.wave);direct.wave.size=size;}
+        if(direct.job==DR_WAVE){
+            memset(&direct.wave,0,sizeof direct.wave);direct.wave.size=size;
+            if(direct_cache[direct.row].valid && direct_cache[direct.row].size!=size)direct_cache_drop(direct.row);
+        }
     }else if(direct.started && (h[7]==2 || h[7]==3)){
         uint32_t counter,crc;
         if(!direct_nibbles(h+8,&counter) || counter!=direct.counter++ || direct.bad){
@@ -258,9 +318,9 @@ static void direct_finish_frame(unsigned n){
                 if(direct.wave.invalid || !direct.wave.data_ok || direct.wave.begin!=direct.wave.size){
                     direct_fail("Unsupported Rhythm WAV");return;
                 }
-                if(!direct.wanted || direct.wanted==direct.row+1){
-                    direct.wanted=0;direct_publish();direct_status("Rhythm waveform ready");
-                }
+                int show=!direct.wanted || direct.wanted==direct.row+1;
+                if(show)direct.wanted=0;
+                direct_publish(show);
                 direct_end();
             }
         }
@@ -305,7 +365,7 @@ static void direct_poll_link(unsigned lost){
         unsigned was_rhythm=direct.connected;
         if(direct.raw)plat_usb_host_raw(0);
         unsigned was=direct.host;
-        direct_kit_clear();
+        direct_kit_clear();direct_cache_clear();
         memset(&direct,0,sizeof direct);
         direct.host=host;
         if(host==USBH_CONNECTED){
@@ -375,7 +435,7 @@ static int direct_event(uint32_t pkt){
     if(status==0xaf && key==119){
         if(direct.kit_loading){direct_end();direct.quiet=plat_ms()+250;}
         direct.kit_pending=direct.kit_loading=0;
-        if(v>=1 && v<=8)direct.wanted=v;
+        if(v>=1 && v<=8){direct.wanted=v;direct_cached(v-1);}
         else if(v>=9 && v<=15){
             direct.wanted=0;
             if(direct.job!=DR_IDLE){direct_end();direct.quiet=plat_ms()+250;}
@@ -388,10 +448,10 @@ static int direct_event(uint32_t pkt){
         if(direct.kit_loading || (direct.job>=DR_SETTINGS && direct.job<=DR_WAVE)){
             direct_end();direct.quiet=plat_ms()+250;
         }
-        direct_kit_clear();direct.known_project=direct.have_map=direct.live_mask=direct.wanted=0;
+        direct_kit_clear();direct_cache_clear();direct.known_project=direct.have_map=direct.live_mask=direct.wanted=0;
     }
     if(status==0xcf && key<64){
-        direct_kit_clear();
+        direct_kit_clear();direct_cache_clear();
         direct.bp_ready=0;
         direct.project=key;direct.known_project=1;direct.have_map=direct.live_mask=direct.wanted=0;
         if(direct.job!=DR_IDLE)direct_fail("Project changed - tap again");
@@ -402,6 +462,7 @@ static int direct_event(uint32_t pkt){
                 if(direct.kit_loading){direct_end();direct.quiet=plat_ms()+250;}
                 direct_kit_clear();
             }
+            if(direct_cache[i].valid && direct_cache[i].slot!=v)direct_cache_drop(i);
             direct.live_slot[i]=v;direct.live_mask|=1u<<i;
             if(direct.have_map){
                 if(i==direct.row && direct.slot[i]!=v &&
