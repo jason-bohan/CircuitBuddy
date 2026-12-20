@@ -13,6 +13,7 @@ export class AudioRig {
   }
   voices = new Map();
   scheduled = new Set();
+  reversedDrums = new WeakMap();
   rhythmMixer = new RhythmMixer();
   scan = defaultScan;
   engine = "WTS";
@@ -139,11 +140,25 @@ export class AudioRig {
   setRhythmMix(lane,mix){this.rhythmMixer.set(lane,mix);}
   setRhythmSends(lane,sends){this.rhythmMixer.setSends(lane,sends);}
   resetRhythmSends(){this.rhythmMixer.resetSends();}
+  reverseDrum(buffer){
+    let reversed=this.reversedDrums.get(buffer);
+    if(!reversed){
+      reversed=this.ctx.createBuffer(buffer.numberOfChannels,buffer.length,buffer.sampleRate);
+      for(let channel=0;channel<buffer.numberOfChannels;channel++)
+        reversed.copyToChannel(buffer.getChannelData(channel).slice().reverse(),channel);
+      this.reversedDrums.set(buffer,reversed);
+    }
+    return reversed;
+  }
   drum(sound,velocity,at,m,lane,playback){
     const c=this.ctx,output=lane===undefined?this.filter:this.rhythmMixer.input(c,this.filter,lane);
     const src=c.createBufferSource(),g=c.createGain(),hp=c.createBiquadFilter(),lp=c.createBiquadFilter();
-    src.buffer=this.drums[sound];src.playbackRate.value=sampleTuneRate(m[0],this.stockSampleTuning());
-    const offset=m[1]/128*src.buffer.duration,duration=(src.buffer.duration-offset)*(m[2]+1)/128;
+    const buffer=this.drums[sound],reverse=playback?.reverse===true;
+    src.buffer=reverse?this.reverseDrum(buffer):buffer;
+    src.playbackRate.value=sampleTuneRate(m[0],this.stockSampleTuning());
+    const start=m[1]/128*buffer.duration,duration=(buffer.duration-start)*(m[2]+1)/128;
+    // In the mirrored buffer, start at the end of the same trimmed window.
+    const offset=reverse?Math.max(0,buffer.duration-start-duration):start;
     hp.type="highpass";hp.frequency.value=25*2**(m[5]/17);hp.Q.value=.6;
     lp.type="lowpass";lp.frequency.value=120*2**(m[6]/17);lp.Q.value=.6+5*m[7]/127;
     const level=velocity/127*.6;
