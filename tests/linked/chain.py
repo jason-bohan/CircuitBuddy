@@ -60,7 +60,7 @@ def lane_storage(notes=None, pack=7, project=5):
 
 
 class Chain:
-    def __init__(self, host, storage, pack=7):
+    def __init__(self, host, storage, pack=7, card=None):
         host, shim = host if isinstance(host, tuple) else (host, None)
         self.out_dir = tempfile.TemporaryDirectory()
         env = {**os.environ, **({"LD_PRELOAD": str(shim)} if shim else {})}
@@ -68,7 +68,7 @@ class Chain:
                                     stdout=subprocess.PIPE, text=True, bufsize=1, env=env)
         self.midi_log, self.midi_at = Path(self.out_dir.name) / "midi_out.txt", 0
         self.fm1_midi = []          # the FM-1's non-SysEx MIDI to the computer, as messages
-        self.bridge = subprocess.Popen(["node", str(ROOT / "tests/linked/bridge-harness.mjs"), json.dumps(storage)],
+        self.bridge = subprocess.Popen(["node", str(ROOT / "tests/linked/bridge-harness.mjs"), json.dumps(storage), json.dumps(card or {})],
                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
         self.lines = queue.Queue()
         threading.Thread(target=self._read_bridge, daemon=True).start()
