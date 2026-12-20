@@ -139,7 +139,7 @@ export class AudioRig {
   setRhythmMix(lane,mix){this.rhythmMixer.set(lane,mix);}
   setRhythmSends(lane,sends){this.rhythmMixer.setSends(lane,sends);}
   resetRhythmSends(){this.rhythmMixer.resetSends();}
-  drum(sound,velocity,at,m,lane){
+  drum(sound,velocity,at,m,lane,playback){
     const c=this.ctx,output=lane===undefined?this.filter:this.rhythmMixer.input(c,this.filter,lane);
     const src=c.createBufferSource(),g=c.createGain(),hp=c.createBiquadFilter(),lp=c.createBiquadFilter();
     src.buffer=this.drums[sound];src.playbackRate.value=sampleTuneRate(m[0],this.stockSampleTuning());
@@ -147,11 +147,25 @@ export class AudioRig {
     hp.type="highpass";hp.frequency.value=25*2**(m[5]/17);hp.Q.value=.6;
     lp.type="lowpass";lp.frequency.value=120*2**(m[6]/17);lp.Q.value=.6+5*m[7]/127;
     const level=velocity/127*.6;
-    setOneShotSlope(g.gain,m[3],level,at,duration/src.playbackRate.value);
+    const naturalSeconds=duration/src.playbackRate.value;
+    const gate=playback?.gateSeconds;
+    const loop=playback?.mode==="loop";
+    const stops=gate>0&&(loop||(playback?.mode==="gated"&&gate<naturalSeconds));
+    const release=stops?c.createGain():null;
+    setOneShotSlope(g.gain,m[3],level,at,stops?gate:naturalSeconds);
+    if(release){
+      release.gain.setValueAtTime(1,at+Math.max(0,gate-.004));
+      release.gain.linearRampToValueAtTime(0,at+gate);
+    }
     const shaper=c.createWaveShaper();if(m[4]){const drive=1+m[4]/12;shaper.curve=Float32Array.from({length:129},(_,i)=>Math.tanh(drive*(i/64-1))/Math.tanh(drive));}
-    src.connect(shaper);shaper.connect(hp);hp.connect(lp);lp.connect(g);g.connect(output);
-    this.scheduled.add(src);src.onended=()=>{this.scheduled.delete(src);for(const node of [src,shaper,hp,lp,g])node.disconnect();};
-    src.start(at,offset,duration);
+    src.connect(shaper);shaper.connect(hp);hp.connect(lp);lp.connect(g);
+    if(release){g.connect(release);release.connect(output);}else g.connect(output);
+    this.scheduled.add(src);src.onended=()=>{this.scheduled.delete(src);for(const node of [src,shaper,hp,lp,g,release])node?.disconnect();};
+    if(loop&&stops){
+      src.loop=true;src.loopStart=offset;src.loopEnd=offset+duration;
+      src.start(at,offset);
+    }else src.start(at,offset,duration);
+    if(stops)src.stop(at+gate);
     return src;
   }
   note(id,note,velocity=127){

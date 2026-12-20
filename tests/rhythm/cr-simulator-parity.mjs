@@ -351,7 +351,10 @@ function buildMockCase() {
   assert.match(lab, /if\(bassFocused\(\)\)bassArpMode=arpMode;else engineArps\[rig\.engine\]=arpMode;/, "Bass has its own ARP mode routed through panelArp");
   assert.match(lab, /if\(pendingNotes\.get\(id\)===token && bassFocused\(\)\)panelArp\.press\(id,note,velocity\);/, "Bass keys route through panelArp");
   assert.match(lab, /modulePanel\?\.gridFx\?\.\(view==="FX"\);/, "render() syncs Grid FX view with Buddy Grid");
-  for (const label of ["Setup", "Sample Mode", "Expand", "Click", "Mutate", "Side Chain"]) {
+  assert.match(lab, /openStockEditor\("SampleMode"\);return;/, "Stock Shift + Sample opens playback modes");
+  assert.match(lab, /openStockEditor\(shiftHeld\(\)\|\|e\.shiftKey\|\|view==="Gate"\?"MicroStep":"Gate"\)/,
+    "Stock Gate and Shift + Gate open separate step editors");
+  for (const label of ["Setup", "Expand", "Click", "Mutate", "Side Chain"]) {
     assert.ok(lab.includes(`${label} is not implemented in the simulator.`), `Stock unimplemented shift message for ${label}`);
   }
 }

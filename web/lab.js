@@ -222,6 +222,8 @@ function fillStep(lane,tick,verse){
  return velocity?{on:true,velocity,repeats:1}:verse;
 }
 const probabilityLevel=hit=>hit.probability??8;
+const gateLength=hit=>hit.gate??1;
+const stockSampleModes=["one-shot","gated","loop"];
 const microStepMask=hit=>hit.on?(hit.microSteps??1):0;
 function editorStep(n){
  if(!editingFill)return steps[n];
@@ -243,7 +245,7 @@ let sampleHeld=false;
 let buddyPlayRack=keySound.value!=="project";
 let tr=0,selected=0,page=0,view="Steps",fx="",cursor=-1,midi=true,line=true,pop=null;
 let stockStepPress=null;
-const inStockStepEditor=()=>view==="Probability"||view==="MicroStep";
+const inStockStepEditor=()=>view==="Probability"||view==="MicroStep"||view==="Gate";
 const playButtons=["play","ringsRollPlay","organRollPlay","organPlay","backbeatKeysPlay"].map($);
 let starting=false, initialProject=null, paintedTransport=null;
 let clock=null,epoch=0,nextTime,nextCol,gesture=new Map(),timers=new Set(),pendingNotes=new Map();
@@ -1207,10 +1209,11 @@ function render(){
    probabilityKey.disabled=false;delete probabilityKey.dataset.unimplemented;
    probabilityKey.title="Shift + Pattern Settings: Step Probability";
    gateKey.disabled=false;delete gateKey.dataset.unimplemented;
-   gateKey.title="Shift + Gate: Micro Step";
+   gateKey.title="Gate: Step Gate · Shift + Gate: Micro Step";
  }
  probabilityKey.classList.toggle("active",view==="Probability");
- gateKey.classList.toggle("active",view==="MicroStep");
+ gateKey.classList.toggle("active",view==="MicroStep"||view==="Gate");
+ $("sampleKey").classList.toggle("active",view==="SampleMode");
  if(stockMixerArrows()){
    $("first").setAttribute("aria-label","Mixer Pan page");
    $("second").setAttribute("aria-label","Mixer Level page");
@@ -1351,6 +1354,7 @@ function render(){
  const recState=(organArmed||padArmed||rings.recording||bassArmed)?" · REC ARMED":"";
  $("viewInfo").textContent=(view==="DrumPads"?"Live Drum Pads · "+(stockFixedVelocity?"Fixed at 96":"Variable velocity")+" · Audition only":view==="TrackFX"?"Track FX · "+(sendFamily==="delay"?"Delay":"Reverb")+" sends · Session only":view==="FX"?"Demo pack: hold pad 27 for 1/16 Gater. Pad 16 latches for this view only. Other pads are not implemented.": (buddyPlayRack?"Buddy Grid · Track 1 Drum Kit · Sounds ":"Tracks ")+(Math.floor(tr/4)*4+1)+"–"+(Math.floor(tr/4)*4+4)+" · Steps "+(page*8+1)+"–"+(page*8+8)+(buddyPlayRack?(kitFollow?" · Follow ON":" · Pinned (tap Patterns to follow)"):""))+recState;
  paintStockStepEditor(cueOverlay||packPicker?.active());
+ paintStockSampleMode(cueOverlay||packPicker?.active());
  if(view==="FX")paintGridPerformance();
  if(view==="TrackFX")for(const [kind,button] of Object.entries(sendPads))button.setAttribute("aria-pressed",kind===sendFamily);
  demoStepPage.value=page;
@@ -1405,7 +1409,7 @@ function press(i,owner){
      if(step.on){duplicateSource={index:n,track,step:{...step}};render();}
    }else if(track===duplicateSource.track&&n!==duplicateSource.index){
      const source=duplicateSource.step;
-     if(!step.on||step.velocity!==source.velocity||step.repeats!==source.repeats||!!step.muted!==!!source.muted||probabilityLevel(step)!==probabilityLevel(source)||step.microSteps!==source.microSteps){
+     if(!step.on||step.velocity!==source.velocity||step.repeats!==source.repeats||!!step.muted!==!!source.muted||probabilityLevel(step)!==probabilityLevel(source)||step.microSteps!==source.microSteps||step.gate!==source.gate){
        writeEditorStep(n,{...source});dirty();render();
      }
    }
@@ -1415,7 +1419,7 @@ function press(i,owner){
    clearNext=false;paintClear();
    const step=editorStep(n);
    const clearedLock=fxLocks.clearLock(track,n%stride);
-   if(step.on||step.velocity!==96||step.repeats!==1||probabilityLevel(step)!==8||step.microSteps!==undefined||clearedLock){
+   if(step.on||step.velocity!==96||step.repeats!==1||probabilityLevel(step)!==8||step.microSteps!==undefined||step.gate!==undefined||clearedLock){
      if(clearedLock)rig.applyFxRack();
      writeEditorStep(n,{on:false,velocity:96,repeats:1});dirty();
    }
@@ -1830,6 +1834,46 @@ stockStepGrid.setAttribute("role","group");
 $("grid").after(stockStepGrid);
 const stockStepPageBase=()=>Math.floor(page/2)*16;
 const stockStepPads=[],stockStepControls=[];
+const sampleModeGrid=el("div",$("grid").parentElement,"grid stock-probability");
+stockStepGrid.after(sampleModeGrid);sampleModeGrid.hidden=true;
+sampleModeGrid.setAttribute("role","group");
+sampleModeGrid.setAttribute("aria-label","Sample Playback Mode");
+const sampleModePads=[];
+for(let i=0;i<32;i++){
+ const mode=stockSampleModes[i-24],p=el("button",sampleModeGrid,"pad");
+ p.type="button";p.disabled=!mode;
+ if(!mode){p.setAttribute("aria-hidden","true");continue;}
+ p.textContent=["One Shot","Gated","Loop"][i-24];
+ p.dataset.pad=i+1;
+ sampleModePads.push(p);
+ p.onclick=()=>{
+   if(sampleModeGrid.hidden)return;
+   const lane=tracks[tr];
+   if((lane.sampleMode??"one-shot")===mode)return;
+   if(mode==="one-shot")delete lane.sampleMode;else lane.sampleMode=mode;
+   dirty();render();
+ };
+}
+function paintStockSampleMode(covered){
+ sampleModeGrid.hidden=view!=="SampleMode"||Boolean(covered);
+ if(sampleModeGrid.hidden)return;
+ const lane=tracks[tr];
+ sampleModePads.forEach((p,i)=>{
+   p.style.setProperty("--ink",lane.color);
+   p.setAttribute("aria-pressed",String((lane.sampleMode??"one-shot")===stockSampleModes[i]));
+ });
+ $("viewInfo").textContent="Track "+(tr+1)+" · Sample Playback Mode";
+}
+function editGate(length){
+ if(view!=="Gate"||!stockStepEditAvailable()||stockStepGrid.hidden)return;
+ const n=clock!==null?stockStepPress?.n:selected;
+ if(n===undefined){msg("Hold a step to set its gate during playback.");return;}
+ const hit=editorStep(n);
+ if(!hit.on||gateLength(hit)===length)return;
+ const next={...hit};
+ if(length===1)delete next.gate;else next.gate=length;
+ writeEditorStep(n,next);dirty();render();
+}
 function editProbability(level){
  if(view!=="Probability"||!stockStepEditAvailable()||stockStepGrid.hidden)return;
  const n=clock!==null?stockStepPress?.n:selected;
@@ -1884,21 +1928,19 @@ for(let i=0;i<32;i++){
    p.onkeyup=e=>releaseStockStep(i,e.code);
    p.onblur=()=>{if(stockStepPress?.n%16===i)stockStepPress=null;};
    p.onclick=e=>{if(e.detail===0)selectStockStep(i,null);};
- }else if(i<24){
+ }else{
    const slot=i-16;
    stockStepControls.push(p);
    // A simultaneous pointer press must not blur a keyboard-held step.
    p.onpointerdown=e=>{if(stockStepPress)e.preventDefault();};
-   p.onclick=()=>view==="MicroStep"?editMicroStep(slot):editProbability(slot+1);
- }else{
-   p.disabled=true;p.setAttribute("aria-hidden","true");p.style.setProperty("--ink","#343739");
+   p.onclick=()=>view==="Gate"?editGate(slot+1):view==="MicroStep"?editMicroStep(slot):editProbability(slot+1);
  }
 }
 function paintStockStepEditor(covered){
  stockStepGrid.hidden=!inStockStepEditor()||Boolean(covered);
  if(stockStepGrid.hidden)return;
- const micro=view==="MicroStep",hit=editorStep(selected);
- stockStepGrid.setAttribute("aria-label",micro?"Micro Step":"Step Probability");
+ const micro=view==="MicroStep",gate=view==="Gate",hit=editorStep(selected);
+ stockStepGrid.setAttribute("aria-label",gate?"Step Gate":micro?"Micro Step":"Step Probability");
  const lane=tracks[tr],base=stockStepPageBase(),level=probabilityLevel(hit),mask=microStepMask(hit);
  stockStepPads.forEach((p,i)=>{
    const n=tr*stride+base+i,hit=editorStep(n),label="Step "+(base+i+1);
@@ -1909,23 +1951,26 @@ function paintStockStepEditor(covered){
    p.setAttribute("aria-pressed",String(n===selected));
  });
  stockStepControls.forEach((p,i)=>{
-   p.disabled=micro&&i>=6;
-   const lit=Boolean(mask&(1<<i)),label=micro?"Micro step "+(i+1):String((i+1)*12.5)+"%";
+   p.disabled=gate?!hit.on:i>=(micro?6:8);
+   const lit=gate?hit.on&&i<gateLength(hit):Boolean(mask&(1<<i));
+   const label=gate?"Gate "+(i+1)+(i===0?" step":" steps"):micro?"Micro step "+(i+1):String((i+1)*12.5)+"%";
    p.style.setProperty("--ink",p.disabled?"#343739":lane.color);
-   if(micro){
-     delete p.dataset.probabilityLit;
-     if(!p.disabled)p.dataset.microLit=String(lit);else delete p.dataset.microLit;
-   }else{
-     delete p.dataset.microLit;p.dataset.probabilityLit=String(i<level);
+   delete p.dataset.gateLit;delete p.dataset.microLit;delete p.dataset.probabilityLit;
+   if(gate){
+     p.dataset.gateLit=String(lit);
+   }else if(micro){
+     if(!p.disabled)p.dataset.microLit=String(lit);
+   }else if(!p.disabled){
+     p.dataset.probabilityLit=String(i<level);
    }
-   if(p.disabled)p.setAttribute("aria-hidden","true");else p.removeAttribute("aria-hidden");
-   p.setAttribute("aria-pressed",String(!p.disabled&&(micro?lit:i+1===level)));
-   p.setAttribute("aria-label",p.disabled?"Unused":label);
-   p.textContent=p.disabled?"":micro?String(i+1):label;
-   p.title=p.disabled?"":label;
+   if(p.disabled&&!gate)p.setAttribute("aria-hidden","true");else p.removeAttribute("aria-hidden");
+   p.setAttribute("aria-pressed",String(!p.disabled&&(gate?i+1===gateLength(hit):micro?lit:i+1===level)));
+   p.setAttribute("aria-label",p.disabled&&!gate?"Unused":label);
+   p.textContent=p.disabled&&!gate?"":gate||micro?String(i+1):label;
+   p.title=p.disabled&&!gate?"":label;
  });
  const microSlots=Array.from({length:6},(_,i)=>mask&(1<<i)?i+1:null).filter(Boolean);
- $("viewInfo").textContent="Track "+(tr+1)+" · Step "+(selected%stride+1)+" · "+(micro?"Micro Step "+(microSlots.join(", ")||"none"):"Probability "+(level*12.5)+"%");
+ $("viewInfo").textContent="Track "+(tr+1)+" · Step "+(selected%stride+1)+" · "+(gate?"Gate "+(hit.on?gateLength(hit):"—"):micro?"Micro Step "+(microSlots.join(", ")||"none"):"Probability "+(level*12.5)+"%");
 }
 for(const name of Object.keys(menus))$(name).onclick=()=>openPage(name);
 $("fxRackPage").onclick=()=>openPage("fxrack");
@@ -2098,7 +2143,10 @@ if(sections){
 }else $("patternsKey").onclick=tapPatterns;
 bindHeldButton($("sampleKey"),{
  press(event){
-   if(shiftHeld()||event.shiftKey){msg("Sample Mode is not implemented in the simulator.");return;}
+   if(shiftHeld()||event.shiftKey||view==="SampleMode"){
+     if(!stockStepEditAvailable()){msg("Sample Mode is not implemented in this simulator mode.");return;}
+     openStockEditor("SampleMode");return;
+   }
    if(packPicker?.active())packPicker.close();
    cancelStepModifiers();closeMixer();leaveRhythmEffectView();
    if(buddyPlayRack){sampleHeld=true;selectKeyboardEngine(keyboardEngine());return;}
@@ -2266,9 +2314,8 @@ $("sampleRecKey").onclick=e=>{
  cancelStepModifiers();closeMixer();leaveRhythmEffectView();cancelDials();cancelAll();
  view="DrumPads";render();
 };
-function toggleStockStepEditor(e,name,availableHint){
+function openStockEditor(name){
  if(view===name){leaveRhythmEffectView();render();return;}
- if(!shiftHeld()&&!e.shiftKey){msg(availableHint);return;}
  if(packPicker?.active())packPicker.close();
  cuePads?.cancel();
  cancelStepModifiers();closeMixer();leaveRhythmEffectView();cancelDials();cancelAll();
@@ -2276,11 +2323,12 @@ function toggleStockStepEditor(e,name,availableHint){
 }
 $("patternSettingsKey").onclick=e=>{
  if(!stockStepEditAvailable()){openMotion();return;}
- toggleStockStepEditor(e,"Probability","Pattern Settings is not implemented. Use Shift + Pattern Settings for Step Probability.");
+ if(view==="Probability"||shiftHeld()||e.shiftKey)openStockEditor("Probability");
+ else msg("Pattern Settings is not implemented. Use Shift + Pattern Settings for Step Probability.");
 };
 $("gateKey").onclick=e=>{
  if(stockStepEditAvailable()){
-   toggleStockStepEditor(e,"MicroStep","Gate is not implemented. Use Shift + Gate for Micro Step.");
+   openStockEditor(shiftHeld()||e.shiftKey||view==="Gate"?"MicroStep":"Gate");
    return;
  }
  if(inPadMotion()){commitMotion();return;}
@@ -2313,9 +2361,12 @@ function schedule(){
    const t=tracks[i],verse=steps[i*stride+col];
    const hit=sections?.live==="Fill"?fillStep(i,absoluteStep,verse):verse;
    if(!canPlay(i,hit))return;
+   const mode=stock?t.sampleMode:undefined;
+   const playback=mode?{mode,gateSeconds:gateLength(hit)*beat}:undefined;
+   const playHit=when=>rig.drum(t.sound,hit.velocity,when,t.macro,i,playback);
    if(stock&&hit.microSteps!==undefined){
-     for(let slot=0;slot<6;slot++)if(hit.microSteps&(1<<slot))rig.drum(t.sound,hit.velocity,at+slot*beat/6,t.macro,i);
-   }else for(let r=0;r<hit.repeats;r++)rig.drum(t.sound,hit.velocity,at+r*beat/hit.repeats,t.macro,i);
+     for(let slot=0;slot<6;slot++)if(hit.microSteps&(1<<slot))playHit(at+slot*beat/6);
+   }else for(let r=0;r<hit.repeats;r++)playHit(at+r*beat/hit.repeats);
   }
   let fxLockSettings=null;
   tracks.forEach((_,i)=>{
@@ -2442,7 +2493,7 @@ async function togglePlay(){
 }
 $("play").onclick=$("backbeatKeysPlay").onclick=togglePlay;
 const int=(v,lo,hi)=>Number.isInteger(v)&&v>=lo&&v<=hi;
-const validStep=s=>s&&typeof s.on==="boolean"&&int(s.velocity,1,127)&&int(s.repeats,1,4)&&(s.muted===undefined||typeof s.muted==="boolean")&&(s.probability===undefined||int(s.probability,1,8))&&(s.microSteps===undefined||int(s.microSteps,1,63));
+const validStep=s=>s&&typeof s.on==="boolean"&&int(s.velocity,1,127)&&int(s.repeats,1,4)&&(s.muted===undefined||typeof s.muted==="boolean")&&(s.probability===undefined||int(s.probability,1,8))&&(s.microSteps===undefined||int(s.microSteps,1,63))&&(s.gate===undefined||int(s.gate,1,16));
 const validSteps=(a,n)=>Array.isArray(a)&&a.length===n&&a.every(validStep);
 async function cardRequest(method,body){
  const suffix=query.has("pack")||query.has("project")?"?"+new URLSearchParams({pack:packName,project:songName}):"";
@@ -2490,7 +2541,7 @@ async function loadProject(initial=false){if(cardBusy)return;modulePanel?.startT
    p.tracks=p.tracks.map((track,i)=>({...track,color:colours[i],sound:i}));p.patternLength=16;p.version=3;
  }
  if(p.version!==3||!int(p.patternLength,8,64)||p.patternLength%8||!validSteps(p.steps,8*stride)||!Array.isArray(p.tracks)||p.tracks.length!==8||!p.tracks.every(t=>t&&typeof t.mute==="boolean"&&/^#[0-9a-f]{6}$/i.test(t.color)&&Array.isArray(t.macro)&&t.macro.length===8&&t.macro.every(v=>int(v,0,127))))throw Error();
- p.tracks.forEach((t,i)=>{if(t.sound===undefined)t.sound=i;if(!int(t.sound,0,7))throw Error();});
+ p.tracks.forEach((t,i)=>{if(t.sound===undefined)t.sound=i;if(!int(t.sound,0,7)||(t.sampleMode!==undefined&&!stockSampleModes.includes(t.sampleMode)))throw Error();});
  if(p.fillEdits!==undefined&&!(Array.isArray(p.fillEdits)&&p.fillEdits.length===128&&p.fillEdits.every(s=>s===null||validStep(s))))throw Error("Invalid Fill steps");
  const restoredFX=p.gridEffect??"";
  if(restoredFX!==""&&!menus.effects.items.slice(1).some(([name])=>name===restoredFX))throw Error();
