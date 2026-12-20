@@ -25,6 +25,11 @@ The FM-1's notes and CCs reach the bridge too ([#544](https://github.com/jason-b
 
 The [Track 8 engine-picker rehearsal](../tests/linked/test_engine_pick_chain.py) covers #550's assignment slice. A confirmed pack module reserves physical Rhythm Track 8. The Rhythm picker offers Formant when its route is available; a different loaded engine (such as Rings) is named and left alone. The bridge refuses conflicting FM-1 assignments, leaves other tracks editable, and leaves Track 8 editable on verified sample-only packs. Delayed or wrong-pack replies never permit or queue an assignment; a missing reply leaves Track 8 unverified and a new attempt can retry the read. Other tracks and playback are unaffected. It does not load a different engine or rewrite the Rhythm pattern.
 
+The rest of [#550](https://github.com/jason-bohan/CircuitBuddy/issues/550) covers three more routes. The harness now takes an optional card fixture (`card=` in `Chain`): a project name, the track sample map and saved levels, and WAVs.
+- [Kit](../tests/linked/test_kit_chain.py): following the project uploads exactly its samples to the FM-1 host (pack, pool size, PCM). A drum row chosen in Buddy Grid's Sample view shows that track's sample on the FM-1.
+- [Mixer](../tests/linked/test_mixer_chain.py): the Rhythm's Mixer button opens and closes the FM-1 mixer. The FM-1 kit fader trims each native track (CC 29) from its own saved level and leaves Track 8 to a published Formant. The return level stays on the FM-1.
+- [WTS commit](../tests/linked/test_wts_commit_chain.py): a take recorded from FM-1 keys is staged into Buddy Grid with one restart. The module writes exactly those notes to native track 7 through the pattern mailbox, and to no other track. Native steps store MIDI pitch + 12.
+
 What it doesn't cover yet: card file reads are stubbed in the harness (an empty project).
 
 One Python test drives all three CI-able parts in sequence over pipes, with no hand-written frames between them:
