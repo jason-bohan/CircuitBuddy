@@ -273,9 +273,19 @@ console.log("Two clocked lanes, independent gates, Scan, pin, arm/play, key and 
   assert.equal(e.snapshot()[2].phrase.notes[10].gate,22);
   assert.equal(e.snapshot()[2].phrase.notes[10].velocity,86);
   // CR BUTTON_NOTE in Note view (0xAD 108 1) jumps CR grid to step 10 (page 1, base 63)
+  messages.length=0;
   assert.equal(e.receiveCR([173,108,1]),true);
-  assert.deepEqual(jumps.at(-1),{slot:2,step:10,pitch:64,base:63,page:1});
-  assert(messages.some(m=>m[0]===173 && m[1]===104 && m[2]===63));
-  assert(messages.some(m=>m[0]===173 && m[1]===105 && m[2]===1));
+  // #504: the jump goes to the Rhythm only, with the bar's notes for its pads.
+  const jump=jumps.at(-1);
+  assert.deepEqual([jump.slot,jump.step,jump.pitch,jump.base,jump.page],[2,10,64,63,1]);
+  assert.deepEqual(jump.notes[10],{pitch:64,velocity:86,gate:22});
+  assert.equal(jump.notes.filter(Boolean).length,1);
+  assert(!messages.some(m=>m[0]===173 && (m[1]===104 || m[1]===105)));
+  // FM-1 Go CR (SysEx 91) takes the same Rhythm-only route.
+  messages.length=0;
+  assert.equal(e.receiveFM([240,125,67,66,91,2,10,64,247]),true);
+  assert.deepEqual(jumps.at(-1),jump);
+  assert(!messages.some(m=>m[0]===173 && (m[1]===104 || m[1]===105)));
+  assert(!messages.some(m=>m[0]===240 && m[4]===64),"the FM-1 roll is not republished");
   e.stop();
 }

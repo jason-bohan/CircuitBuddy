@@ -46,6 +46,7 @@ git clone https://github.com/llcoolkm/arrhythmia.git build/product4-sdk
 git -C build/product4-sdk checkout --detach 9f4a5e2dc9cecdfb4a3be2c62d5dc48e77632d30
 C_INCLUDE_PATH="$PWD/build/product4-sdk/modules" python build/product4-sdk/tools/build_module.py rhythm-companion/grid.c rhythm-companion/02cbgrid.mod
 python -m unittest discover -s tests -p test_rhythm_grid_native.py
+python tools/check_grid_build.py build/product4-sdk   # the committed .mod must match; CI checks this too
 ```
 
 ## License

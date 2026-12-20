@@ -299,7 +299,7 @@ class Fm1KitHostTest(unittest.TestCase):
 
     def test_cb_roll_hold_note_zoom_and_jump_cr(self):
         # Enter CB_ROLL on Track 3 (slot 2, Bass), select/hold a recorded note,
-        # verify K1 edits Gate, K2 edits Velocity, B_EDIT cycles zoom, and B_SEL jumps CR.
+        # verify K1 edits Gate, K2 edits Velocity, B_EDIT cycles zoom, and B_SEL asks for a CR-only jump.
         roll_notes = [0] * 32
         roll_notes[10 * 2] = 64  # step 10 (Page 2), E4
         roll_notes[10 * 2 + 1] = 18  # gate 18
@@ -331,11 +331,23 @@ class Fm1KitHostTest(unittest.TestCase):
             "expect cb_roll_zoom 2",
             "tap EDIT",
             "expect cb_roll_zoom 0",
-            # SEL jumps CR window to step 10 (page 1) and pitch 64 (base 63)
+            "expect cb_roll_page 0",
+            "expect cb_roll_base 60",
+            # SEL (Go CR) asks the bridge to move only the Circuit Rhythm's pad
+            # window to step 10 and pitch 64. The FM-1 keeps its own view,
+            # zoom and selected note (#504).
+            "tap EDIT",
+            "expect cb_roll_zoom 1",
+            "sysex_out",
             "tap SEL",
             "wait 10",
-            "expect cb_roll_page 1",
-            "expect cb_roll_base 63",
+            "expect_sysex F0 7D 43 42 5B 02 0A 40 F7",
+            "expect cb_roll_page 0",
+            "expect cb_roll_base 60",
+            "expect cb_roll_zoom 1",
+            "expect cb_page 10",
+            "expect cb_detail_gate 22",
+            "expect cb_detail_vel 86",
         ]
         out, _, _ = run(script)
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)

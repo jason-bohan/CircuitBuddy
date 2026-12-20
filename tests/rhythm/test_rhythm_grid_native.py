@@ -76,6 +76,9 @@ class NativeGrid(unittest.TestCase):
     def test_sample_hold_track3_opens_picker_after_hold_frames(self):
         self.exercise("track 3 hold")
 
+    def test_go_cr_restart_opens_track3_window_and_holds_it_while_running(self):
+        self.exercise("cr view")
+
     def test_track3_note_extend_lights_tail_on_cr_pads(self):
         self.exercise("track 3 extend")
 
@@ -773,6 +776,51 @@ class NativeGrid(unittest.TestCase):
             self.assertEqual(cpu.mem_read(0x8000+111,1)[0],120)
             call(clock,2,24,100);call(frame,5)                     # Next beat (pulse 24): 210
             self.assertEqual(cpu.mem_read(0x8000+111,1)[0],210)
+            return
+        if synth=="cr view":
+            # #504: Go CR restarts Buddy Grid in Track 3's Note view at the FM-1
+            # note's window: MIDI 64 at step 10 -> page 1 (second page), base 63.
+            ops=[]
+            def serve():
+                if cpu.mem_read(0x3f7,1)[0]==0x50:ops.append(host())
+            def boot(page_byte,base=63):
+                take=bytearray(cpu.mem_read(0x420,64))
+                self.assertEqual(bytes(take[:8]),b"CBJQ0001")
+                take[12:16]=bytes((0,6,base,page_byte));take[16:64]=bytes(48)
+                take[16+10*3:16+11*3]=bytes((64,96,18))   # step 10, E4: in the window
+                take[16+3*3:16+4*3]=bytes((40,96,6))      # step 3, E2: outside it
+                cpu.mem_write(0x420,bytes(take))
+                notices.clear();call(init);call(frame,0);serve()
+            status=lambda:tuple(cpu.mem_read(0x3db,3))  # base, page, safe
+            boot(1|2<<1|16)                               # page 1, slot 2 (Track 3), running
+            self.assertIn(0x77af|(10<<16),notices)        # Track 3 selected on the bridge
+            lit,dim=(55,150,215),(8,16,24)
+            for i in range(1,4):call(frame,i);serve()
+            self.assertEqual(status(),(63,1,3))
+            self.assertEqual(pad(18),lit)                 # row 2 = MIDI 64, column 3 = step 11
+            self.assertEqual(sum(pad(p)==lit for p in range(32)),1)
+            # Running: the window holds through a whole bar (Follow is off), and the
+            # playhead column passes over the note.
+            for pos in range(96):
+                call(clock,2,pos,100);call(frame,10+pos);serve()
+                self.assertEqual(status()[:2],(63,1))
+                if pos==60:self.assertEqual(pad(18),(165,205,245))
+                if pos==60:self.assertEqual(pad(10),(64,78,96))
+            self.assertEqual(pad(18),lit)
+            # Nothing was written: no note edits or pattern writes, no Save.
+            self.assertNotIn(2,ops)
+            self.assertFalse([n for n in notices if n&255 in (0xaa,0xab) or n==0x014baf])
+            # A held pad is not a safe moment for the next restart.
+            call(event,1,0,448);call(frame,200);self.assertEqual(status()[2],0)
+            call(event,1,0,0);call(frame,201)
+            # Patterns turns Follow back on: the window follows the playhead again.
+            call(event,2,13,1);call(event,2,13,0)
+            call(clock,2,12,100);call(frame,300);call(frame,301)  # STATUS trails the page by a frame
+            self.assertEqual(status()[1],0)
+            # Tracks 1-2 are not a Go CR target: the grid boots as usual.
+            boot(1|1<<1)
+            self.assertEqual(status()[:2],(60,0))
+            self.assertNotIn(0x77af|(9<<16),notices)
             return
         if synth=="note jump":
             for i,mark in enumerate(b"JQ71"):

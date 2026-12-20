@@ -1,7 +1,8 @@
 // Slice 8 control priority (docs/DISPLAY_FEEDBACK.md):
 // CB_ROLL K1/K2 Gate & Vel, Jump CR, and Mixer live trim messages go out ahead
 // of in-flight bulk waveform (33/34/35) and bulk track PCM (78/79) transfers,
-// and the interrupted bulk transfers still complete cleanly.
+// and the interrupted bulk transfers still complete cleanly. Jump CR (#504)
+// goes to the Rhythm only: it asks Buddy Grid for its state, never moves the FM-1 roll.
 import assert from "node:assert/strict";
 import test, {mock} from "node:test";
 import * as clips from "../../web/rhythm-sample.js";
@@ -56,6 +57,8 @@ globalThis.OfflineAudioContext = class {
 const {connectBridge} = await import("../../web/fm1-bridge.js");
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
+// Buddy Grid's status query (jacquard-record.js): F0 00 20 29 00 60 7F F7.
+const isGridQuery = m => [240, 0, 32, 41, 0, 96, 127, 247].every((b, i) => m[i] === b) && m.length === 8;
 const emit = (target, data) => target.dispatchEvent(new MessageEvent("midimessage", {data: Uint8Array.from(data)}));
 
 function setupRig(extraStorage = []) {
@@ -63,6 +66,7 @@ function setupRig(extraStorage = []) {
   const input = port("CircuitBuddy FM-1");
   const rhythmIn = port("Circuit Rhythm");
   const sent = [];
+  const rhythmSent = [];
   const channels = [];
   let onSend = () => {};
 
@@ -83,10 +87,10 @@ function setupRig(extraStorage = []) {
   const rhythmOut = {
     name: rhythmIn.name,
     state: "connected",
-    send: d => { if (d[6] === 73) emit(rhythmIn, settings); },
+    send: d => { rhythmSent.push(Array.from(d)); if (d[6] === 73) emit(rhythmIn, settings); },
   };
   const access = Object.assign(new EventTarget(), {inputs: [input, rhythmIn], outputs: [fmOut, rhythmOut]});
-  Object.defineProperty(globalThis, "navigator", {value: {requestMIDIAccess: async () => access}, configurable: true});
+  Object.defineProperty(globalThis, "navigator", {value: {requestMIDIAccess: async () => access, locks: {request: (_, f) => f()}}, configurable: true});
   globalThis.BroadcastChannel = class {
     constructor() { channels.push(this); }
     postMessage() {}
@@ -103,7 +107,7 @@ function setupRig(extraStorage = []) {
   };
 
   return {
-    input, rhythmIn, sent, channels,
+    input, rhythmIn, sent, rhythmSent, channels,
     setOnSend(fn) { onSend = fn; },
     async connect() {
       const close = await connectBridge(() => {});
@@ -166,8 +170,9 @@ test("CB_ROLL K1/K2 Gate & Vel, Jump CR, and Mixer live trim jump ahead of bulk 
     assert.ok(burst.some(m => m[4] === 107 && m[5] === 3 && m[6] === 2 && m[7] === 39), "BroadcastChannel Mixer trim sent ahead of bulk waveform");
     assert.ok(burst.some(m => m[4] === 86 && m[5] === 2 && m[6] === 2 && m[7] === 60 && m[10] === 88), "CB_ROLL K1/K2 Gate & Vel update (86) sent ahead of bulk waveform");
     assert.ok(burst.some(m => m[4] === 64), "CB_ROLL geometry (64) sent ahead of bulk waveform");
-    assert.ok(burst.some(m => m[0] === 173 && m[1] === 104 && m[2] === 59), "Jump CR base (0xAD 104) sent ahead of bulk waveform");
-    assert.ok(burst.some(m => m[0] === 173 && m[1] === 105 && m[2] === 0), "Jump CR page (0xAD 105) sent ahead of bulk waveform");
+    assert.ok(!burst.some(m => m[0] === 173 && (m[1] === 105 || (m[1] === 104 && m[2] === 59))), "Jump CR leaves the FM-1 roll's page and base");
+    await settle();
+    assert.ok(rig.rhythmSent.some(isGridQuery), "Jump CR asks Buddy Grid for its state ahead of bulk waveform");
     assert.equal(burst.filter(m => m[0] === 240 && (m[4] === 34 || m[4] === 35)).length, 0, "no further bulk waveform chunks sent before controls");
 
     // Release remaining ACKs and confirm the bulk waveform transfer completes.
@@ -225,8 +230,9 @@ test("CB_ROLL K1/K2 Gate & Vel, Jump CR, and Mixer live trim jump ahead of bulk 
     const burst = rig.sent.slice(mark);
     assert.ok(burst.some(m => m[4] === 107 && m[5] === 3 && m[6] === 2 && m[7] === 70), "Mixer live trim sent ahead of bulk track PCM");
     assert.ok(burst.some(m => m[4] === 86 && m[5] === 2 && m[6] === 4 && m[7] === 64 && m[10] === 90), "CB_ROLL K1/K2 Gate & Vel sent ahead of bulk track PCM");
-    assert.ok(burst.some(m => m[0] === 173 && m[1] === 104 && m[2] === 63), "Jump CR base sent ahead of bulk track PCM");
-    assert.ok(burst.some(m => m[0] === 173 && m[1] === 105 && m[2] === 0), "Jump CR page sent ahead of bulk track PCM");
+    assert.ok(!burst.some(m => m[0] === 173 && (m[1] === 105 || (m[1] === 104 && m[2] === 63))), "Jump CR leaves the FM-1 roll's page and base");
+    await settle();
+    assert.ok(rig.rhythmSent.some(isGridQuery), "Jump CR asks Buddy Grid for its state ahead of bulk track PCM");
     assert.equal(burst.filter(m => m[0] === 240 && m[4] === 78).length, 0, "no further cmd 78 chunks sent before controls");
 
     holdPcmAck = false;
@@ -268,8 +274,12 @@ test("CB_ROLL K1/K2 Gate & Vel and Jump CR emit synchronously over dense multi-p
   assert.equal(slots.snapshot()[2].phrase.notes[10].velocity, 100);
   assert.equal(messages.filter(m => m[0] === 240 && m[4] === 64).length, 4, "multi-part cmd 64 geometry emitted for each K1/K2 edit");
   assert.ok(messages.some(m => m[0] === 240 && m[4] === 86 && m[6] === 10 && m[7] === 58 && m[10] === 100), "CB_ROLL note detail (86) reflects updated velocity");
-  assert.deepEqual(jumps.at(-1), {slot: 2, step: 10, pitch: 58, base: 57, page: 1});
-  assert.ok(messages.some(m => m[0] === 173 && m[1] === 104 && m[2] === 57));
-  assert.ok(messages.some(m => m[0] === 173 && m[1] === 105 && m[2] === 1));
+  const jump = jumps.at(-1);
+  assert.deepEqual({...jump, notes: undefined}, {slot: 2, step: 10, pitch: 58, base: 57, page: 1, notes: undefined});
+  // The pads get the voice inside the new window (57-60): 58 at step 10, 60 at step 0.
+  assert.deepEqual(jump.notes[10], {pitch: 58, velocity: 100, gate: 17});
+  assert.deepEqual(jump.notes[0], {pitch: 60, velocity: 90, gate: 12});
+  assert.equal(jump.notes[13], null); // 61, 73 and 85 are all outside the window
+  assert.ok(!messages.some(m => m[0] === 173 && (m[1] === 105 || (m[1] === 104 && m[2] === 57))), "the FM-1 roll keeps its window");
   slots.stop();
 });

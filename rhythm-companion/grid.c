@@ -129,6 +129,16 @@ void init(uint8_t *leds) {
         GRID->replace=(TAKE->base>>2)&1;GRID->last_drum=TAKE->page&7;GRID->kit_notice=GRID->last_drum+1;
     }
     if((enabled==1 || enabled==2)){GRID->engine_slot=1;GRID->synth_selected=1;GRID->base=TAKE->base;GRID->page=TAKE->page&1;}
+    /* Go CR (#504): the bridge restarts the grid in one synth slot's Note view
+     * at the FM-1 note's page and pitch window. Page byte: bit 0 page, bits 1-3
+     * slot, bit 4 running. Follow is off so the window holds while it plays. */
+    unsigned view=TAKE->page,slot=(view>>1)&7;
+    if(enabled==6 && slot>=2){
+        GRID->engine_slot=slot;GRID->page=view&1;GRID->base=TAKE->base;GRID->follow=0;GRID->playing=(view>>4)&1;
+        GRID->row_notice=8+slot;
+        for(unsigned s=0;s<16;s++){unsigned row=GRID->base+3u-TAKE->note[s].pitch;
+            if(TAKE->note[s].velocity && row<4)GRID->drawn[s>>3]|=1u<<(row*8+s%8);}
+    }
 }
 
 static __attribute__((noinline)) unsigned pattern_host(void) { return mc_abi()>=4; }
@@ -518,6 +528,7 @@ uint32_t frame(uint8_t *leds, uint32_t frame_no) {
     if(!GRID->count && !GRID->exit_requested){
         if(GRID->synth_selected && GRID->eligible)STATUS->safe=1;
         if(!GRID->synth_selected && !GRID->edit && !GRID->kit_mask)STATUS->safe=2;
+        if(GRID->engine_slot>=2 && GRID->edit && !GRID->slot_rec && !pads_held())STATUS->safe=3;
     }
     unsigned kit_state=GRID->engine_slot<2 && !GRID->synth_selected && !GRID->edit ? 16+STATUS->capture+(GRID->playing<<3):0;
     if(kit_state!=GRID->kit_state_sent && midi(0x70afu | kit_state<<16))GRID->kit_state_sent=kit_state;
