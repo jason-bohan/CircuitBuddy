@@ -1,5 +1,6 @@
 """Stock Rhythm live drums respect Fixed Velocity without rewriting old hits."""
 import os
+import re
 import threading
 import unittest
 from functools import partial
@@ -52,10 +53,12 @@ class RhythmFixedVelocity(unittest.TestCase):
                         page.keyboard.up("Shift")
 
                     def hit(lane, velocity, count):
-                        grid.get_by_role("button", name=f"Play Track {lane}", exact=True).dispatch_event(
+                        button = grid.get_by_role("button", name=f"Play Track {lane}", exact=True)
+                        button.dispatch_event(
                             "pointerdown", {"button": 0, "pointerType": "pen", "pressure": velocity / 127,
-                                            "isPrimary": True})
+                                            "isPrimary": True, "pointerId": lane})
                         page.wait_for_function("n=>velocityProbe.hits.length===n", arg=count)
+                        button.dispatch_event("pointerup", {"pointerId": lane})
 
                     def preview_step(count):
                         # Do not toggle this programmed step: hold it long enough to audition then select.
@@ -72,7 +75,7 @@ class RhythmFixedVelocity(unittest.TestCase):
                     preview_step(1)
                     shifted(trigger)
                     expect(grid).to_be_visible()
-                    expect(grid.get_by_role("button")).to_have_count(8)
+                    expect(grid.get_by_role("button", name=re.compile("^Play Track "))).to_have_count(8)
                     hit(1, 40, 2)
                     hit(2, 120, 3)
                     hit(1, 96, 4)

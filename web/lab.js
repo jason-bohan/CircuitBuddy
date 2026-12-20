@@ -1,3 +1,4 @@
+import {RhythmNoteRepeat,rhythmRepeatRates} from "./rhythm-note-repeat.js";
 import {stockTuneByte,stockTuneStep} from "./rhythm-macros.js";
 import {simulatorPacks} from "./simulator-packs.js";
 import {nativeGrid} from "./native-grid.js";
@@ -1333,10 +1334,8 @@ function render(){
  $("grid").style.display=$("grid").hidden?"none":"grid";
  $("fxpad").hidden=view!=="FX"||cueOverlay;trackFxPads.hidden=view!=="TrackFX"||cueOverlay;
  liveDrumGrid.hidden=view!=="DrumPads"||Boolean(cueOverlay)||Boolean(packPicker?.active());
- if(!liveDrumGrid.hidden)for(const [lane,button] of liveDrumPads.entries()){
-   button.style.setProperty("--ink",tracks[lane].color);
-   button.title=names[tracks[lane].sound];
- }
+ if(liveDrumGrid.hidden)cancelLiveDrumRepeat();
+ else paintLiveDrumRepeat();
  $("seqView").classList.toggle("active",view==="Steps");$("mixerKey").classList.toggle("active",view==="FX"||mixer.open);
  $("fxView").classList.toggle("active",view==="TrackFX");$("fxView").setAttribute("aria-pressed",view==="TrackFX");
  const recState=(organArmed||padArmed||rings.recording||bassArmed)?" · REC ARMED":"";
@@ -1651,27 +1650,91 @@ liveDrumGrid.className="grid stock-drum-pads";
 $("grid").after(liveDrumGrid);
 liveDrumGrid.hidden=true;
 liveDrumGrid.setAttribute("role","group");liveDrumGrid.setAttribute("aria-label","Live Drum Pads");
-const liveDrumPads=Array.from({length:32},(_,i)=>{
+const liveRepeat=new RhythmNoteRepeat({now:()=>rig.ctx?.currentTime??0,bpm:()=>bpm()});
+const liveDrumPads=[],liveRatePads=[],heldLiveDrums=new Map();
+let liveLatchPad,liveDrumEpoch=0;
+function cancelLiveDrumRepeat(force=false){
+ if(force||heldLiveDrums.size||liveRepeat.latch||liveRepeat.held.size){
+   liveDrumEpoch++;heldLiveDrums.clear();liveRepeat.reset();
+ }
+}
+function paintLiveDrumRepeat(){
+ for(const [lane,button] of liveDrumPads.entries()){
+   button.style.setProperty("--ink",tracks[lane].color);
+   button.title=names[tracks[lane].sound];
+   button.classList.toggle("on",[...heldLiveDrums.values()].some(hit=>hit.lane===lane));
+ }
+ for(const [rate,pad] of liveRatePads.entries())pad.setAttribute("aria-pressed",String(liveRepeat.rate===rate));
+ liveLatchPad.setAttribute("aria-pressed",String(liveRepeat.latch));
+}
+function bindLiveDrumHold(button,press,release){
+ let key=null;
+ button.onpointerdown=e=>{
+   if(e.button!==0)return;
+   if(e.isTrusted){e.preventDefault();button.setPointerCapture(e.pointerId);}
+   press(e.pointerId,e.pointerType==="mouse"?0:e.pressure);
+ };
+ button.onpointerup=button.onpointercancel=button.onlostpointercapture=e=>release(e.pointerId);
+ button.onkeydown=e=>{
+   if(!["Space","Enter"].includes(e.code))return;
+   e.preventDefault();
+   if(!e.repeat&&key===null){key=Symbol(e.code);press(key,0);}
+ };
+ button.onkeyup=e=>{
+   if(!["Space","Enter"].includes(e.code))return;
+   e.preventDefault();if(key!==null){release(key);key=null;}
+ };
+ button.onblur=()=>{if(key!==null){release(key);key=null;}};
+}
+for(let i=0;i<32;i++){
  const button=el("button",liveDrumGrid,"pad");
  button.type="button";
  const row=i>>3,col=i%8;
- button.disabled=row<2||col<4;
- if(button.disabled){button.setAttribute("aria-hidden","true");return null;}
- const lane=(row-2)*4+col-4;
- button.setAttribute("aria-label","Play Track "+(lane+1));
- button.textContent=String(lane+1);
- const hit=pressure=>{
-   if(view!=="DrumPads"||liveDrumGrid.hidden)return;
-   const velocity=stockFixedVelocity?96:pressure>0?clamp(Math.round(pressure*127),1,127):127;
-   const {sound,macro}=tracks[lane];
-   const patch=[...macro];
-   selectTrack(lane);
-   enable().then(()=>rig.drum(sound,velocity,rig.ctx.currentTime,patch,lane)).catch(()=>msg("Audio unavailable"));
- };
- button.onpointerdown=e=>{if(e.button===0&&e.isPrimary)hit(e.pointerType==="mouse"?0:e.pressure);};
- button.onclick=e=>{if(e.detail===0)hit(0);};
- return button;
-}).filter(Boolean);
+ if(row<2&&col<4){
+   const rate=row*4+col,label=rhythmRepeatRates[rate].label;
+   liveRatePads[rate]=button;button.dataset.repeatRate=rate;
+   button.textContent=label.replace(" triplet","T");button.setAttribute("aria-label",label);
+   bindLiveDrumHold(button,owner=>{
+     if(liveDrumGrid.hidden)return;
+     liveRepeat.holdRate(owner,rate);paintLiveDrumRepeat();
+   },owner=>{liveRepeat.releaseRate(owner);paintLiveDrumRepeat();});
+   button.onclick=e=>{
+     if(e.detail===0&&liveRepeat.latch&&!liveDrumGrid.hidden){
+       const owner=Symbol();liveRepeat.holdRate(owner,rate);liveRepeat.releaseRate(owner);paintLiveDrumRepeat();
+     }
+   };
+ }else if(i===4){
+   liveLatchPad=button;button.dataset.repeatLatch="";button.textContent="Latch";
+   button.setAttribute("aria-label","Latch repeat rate");
+   button.onclick=()=>{if(!liveDrumGrid.hidden){liveRepeat.toggleLatch();paintLiveDrumRepeat();}};
+ }else if(row>=2&&col>=4){
+   const lane=(3-row)*4+col-4;
+   liveDrumPads[lane]=button;
+   button.setAttribute("aria-label","Play Track "+(lane+1));button.textContent=String(lane+1);
+   const hit=(owner,pressure)=>{
+     if(view!=="DrumPads"||liveDrumGrid.hidden||heldLiveDrums.has(owner))return;
+     const velocity=stockFixedVelocity?96:pressure>0?clamp(Math.round(pressure*127),1,127):127;
+     const {sound,macro}=tracks[lane],patch=[...macro],token={lane},epoch=liveDrumEpoch;
+     if(owner!==null)heldLiveDrums.set(owner,token);
+     selectTrack(lane);
+     enable().then(()=>{
+       if(epoch!==liveDrumEpoch||liveDrumGrid.hidden)return;
+       const at=rig.ctx.currentTime;
+       rig.drum(sound,velocity,at,patch,lane);
+       if(heldLiveDrums.get(owner)===token)liveRepeat.start(owner,when=>{
+         const source=rig.drum(sound,velocity,when,patch,lane);
+         return ()=>source?.stop();
+       },at);
+     }).catch(()=>msg("Audio unavailable"));
+   };
+   bindLiveDrumHold(button,hit,owner=>{
+     if(heldLiveDrums.delete(owner)){liveRepeat.release(owner);paintLiveDrumRepeat();}
+   });
+   button.onclick=e=>{if(e.detail===0)hit(null,0);};
+ }else{
+   button.disabled=true;button.setAttribute("aria-hidden","true");
+ }
+}
 const effects=document.createElement("div");effects.id="fxpad";$("grid").after(effects);
 function setEffect(name){
  const index=name?menus.effects.items.findIndex(([item])=>item===name):0;
@@ -1728,6 +1791,7 @@ for(let number=1;number<=32;number++){
 }
 function leaveRhythmEffectView(){
  if(view==="Steps")return;
+ if(view==="DrumPads")cancelLiveDrumRepeat(true);
  if(view==="FX")clearGridPerformance();
  if(view==="TrackFX")cancelDials();
  if(view==="Probability")probabilityPress=null;
@@ -2094,6 +2158,8 @@ for(const event of ["keydown","keyup"])window.addEventListener(event,e=>{
  paintShift();
 });
 function cancelPanelButtons(){
+ cancelLiveDrumRepeat(true);
+ if(!liveDrumGrid.hidden)paintLiveDrumRepeat();
  cuePads?.cancel();
  keyboardShifts.clear();tapTempo.reset();cancelDials();cancelShift();cancelMixer();cancelNote();cancelFX();cancelStepModifiers();for(const cancel of cancelTrackKeys)cancel();clearGridPerformance();paintShift();
 }
@@ -2259,6 +2325,7 @@ function schedule(){
  }
 }
 function stop(){
+ cancelLiveDrumRepeat(true);
  releaseTapeGestures();
  if(clock!==null)modulePanel?.command({kind:"stop"});
  starting=false;
