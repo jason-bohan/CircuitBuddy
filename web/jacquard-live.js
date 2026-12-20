@@ -240,6 +240,22 @@ export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()
     if(modeChange)setKitMode(flags&4);
     if(v===6 && !state.running)transport(true);
   }
+  // Go CR from the FM-1 or the Rhythm's Note button (#504). Only the latest
+  // request runs; Buddy Grid restarts in that slot's Note view.
+  let jumpRequest=null;
+  function jumpCR(job){
+    const queued=jumpRequest;jumpRequest=job;if(queued)return kitJob;
+    kitJob=kitJob.then(async()=>{
+      const next=jumpRequest;jumpRequest=null;
+      const {input,output}=ports();if(!input||!output)throw Error("Connect the Rhythm for Go CR.");
+      if(take.state!=="idle")throw Error("Finish the WTS take before Go CR.");
+      const io=jacquardPort(input,output);
+      await navigator.locks.request("circuitbuddy-rhythm-files",()=>io.view(next));
+      // A restart drops a custom drum layout: restore it when drums are idle.
+      restoreLayout=false;
+    }).catch(e=>{jumpRequest=null;report(e.message);});
+    return kitJob;
+  }
   function setKitMode(replace){
     kitMode=replace?"replace":"overdub";
     if(kitSelected)onMode(kitMode);
@@ -453,7 +469,7 @@ export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()
     slots?.restore(extra??[]);delete saved.engineSlots;
     take.phrase=saved;take.owned=true;take.position=0;take.origin=0;persist();paint(true);await slots?.settled();return row;
   }
-  return {receiveFM,receiveCR,transport,archive,restore,inputTrigger,mode,
+  return {receiveFM,receiveCR,transport,archive,restore,inputTrigger,mode,jumpCR,
     parkTrackTwo,resumeWts,trackTwoRebind,trackTwoSnapshot,splitPrimary,switchable,stoppedInterval:()=>switchable()?stopped:null,parked:()=>!!parked,
     stop(){closing=true;take.cancelUndo();stopClock();if(!parked){take.finish();persist();}take.silence();},invalidate(){detach();parked=null;}};
 }

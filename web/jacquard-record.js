@@ -112,6 +112,16 @@ export function jacquardPort(input,output) {
       const data=positions.map((pitch,i)=>({pitch,velocity:i===0?77:0,gate:i===0?layout.shape:0}));
       await configure(state,3,flags&7,lastPad&7,data);
     },
+    // Go CR (#504): restart Buddy Grid in one synth slot's Note view at the
+    // note's page and pitch window, Follow off, with that bar's notes lit.
+    // The module has no live input, so the SDK restart is the only route.
+    // Musical data, the project and the transport are not touched.
+    async view({slot,base,page,notes=[]}){
+      const state=await status();
+      if(!(slot>=2 && slot<=7) || !(base>=29 && base<=100))throw Error("Go CR needs Tracks 3–8.");
+      if(!state.safe)throw Error("Release the Rhythm pads before Go CR.");
+      await configure(state,6,base,(page&1)|slot<<1|(state.running?16:0),notes);
+    },
     async commit(notes,expected,chords){
       const state=await status();
       if(state.safe!==1||state.gen!==expected.gen||state.pattern!==expected.pattern)

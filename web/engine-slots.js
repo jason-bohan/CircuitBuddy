@@ -494,13 +494,20 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
   }
   function jumpCRToNote(){
     if(selected<2 || !slots[selected] || !focus)return false;
+    // Go CR moves only the Circuit Rhythm's 8x4 pad window (#504). The FM-1
+    // roll keeps its page, base and zoom, so nothing goes back to the FM-1.
     const targetPage=Math.floor(focus.step/8)&1;
     const targetBase=Math.max(29,Math.min(100,focus.pitch-1));
-    base=targetBase;
-    fm.send([173,104,base]);fm.send([173,105,targetPage]);
-    onJumpCR({slot:selected,step:focus.step,pitch:focus.pitch,base:targetBase,page:targetPage});
+    const take=slots[selected].take,bar=focus.bar??gridBar(take);
+    // One note per step for the Rhythm's pads: the voice inside the new
+    // window, the focused note first.
+    const notes=Array.from({length:16},(_,step)=>{
+      const voices=take.pitches(bar*16+step).filter(n=>n.pitch>=targetBase && n.pitch<=targetBase+3);
+      const n=voices.find(v=>step===focus.step && v.pitch===focus.pitch)??voices[0];
+      return n?{pitch:n.pitch,velocity:Math.max(1,Math.min(127,n.velocity||96)),gate:Math.max(1,Math.min(96,n.gate||6))}:null;
+    });
+    onJumpCR({slot:selected,step:focus.step,pitch:focus.pitch,base:targetBase,page:targetPage,notes});
     report("CR grid -> Step "+(focus.step+1)+" · Page "+(targetPage+1)+" · Base "+targetBase);
-    showRoll(slots[selected].take);
     return true;
   }
   let editView=false;

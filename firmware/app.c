@@ -802,13 +802,12 @@ static void cb_roll_select_step(int dir){
 static void cb_roll_jump_cr(void){
     unsigned step=0,pitch=0,gate=0;
     if(!cb_roll_detail_active(&step,&pitch,&gate))return;
-    cb_roll_page=(uint8_t)((step/8)&1u);
-    int b=cb_bound((int)pitch-1,100);
-    cb_roll_base=(uint8_t)(b<29?29:b);
+    /* Only the Circuit Rhythm's pad window moves (#504): the FM-1 keeps its
+     * own page, base, zoom and selected note. The bridge restarts Buddy Grid
+     * at the note's page and pitch. */
     uint8_t msg[]={240,125,67,66,91,cb_slot_number,(uint8_t)step,(uint8_t)pitch,247};
     plat_sysex_send(msg,sizeof msg);
     cb_say("CR grid -> note");
-    cb_roll_dirty=1;
 }
 static void cb_gesture(unsigned v){
     if(cb_page==CB_KIT && cb_direct_kit)return; /* read-only dock view */
