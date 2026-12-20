@@ -267,6 +267,14 @@ const hasPadMotion=()=>bloom.hasSlides||Object.values(padMotion).some(lane=>Obje
 let motionSelection=motionPoint(padMotion,"resonance"),padHead=-1;
 let motionTake=0;
 const inPadMotion=()=>padSelected()&&editPage==="padMotion"&&!mixer.open;
+/* Stock Mixer (STK-05): the top row's eight pads are track mutes; the other rows do nothing.
+   PAD_STYLE: a playing track is lit in its colour, a muted one unlit. The Buddy Grid guest
+   keeps its own Buddy Mixer, which has no mute. */
+const mixerPads=()=>mixer.open&&!buddyPlayRack&&view==="Steps";
+function syncMuteRows(){
+ const rows=$("mixerMuteRows")?.children??[];
+ tracks.forEach((t,i)=>rows[i]?.setAttribute("aria-pressed",t.mute));
+}
 const motionLanes=()=>({...padMotion,slides:bloom.slideLane(motionTake)});
 function resetMotion(preferEditor=false){
  motionTake=bloom.editor.index;
@@ -1193,7 +1201,18 @@ function render(){
    p.classList.toggle("fx-locked",fxLocked);
    p.style.outline=copying?"2px solid #8ce5a6":n===selected&&midi?"2px dashed #c5e4da":"";
    p.style.outlineOffset=copying||(n===selected&&midi)?"2px":"";
-   p.title=(editingFill?"Fill · ":"")+names[tracks[r].sound]+" step "+(n%stride+1)+(cell.on&&cell.muted?" · Muted":"")+(fxLocked?" · FX lock":"")+(copying?" · Copy source":"");p.setAttribute("aria-label",p.title);});
+   p.title=(editingFill?"Fill · ":"")+names[tracks[r].sound]+" step "+(n%stride+1)+(cell.on&&cell.muted?" · Muted":"")+(fxLocked?" · FX lock":"")+(copying?" · Copy source":"");p.setAttribute("aria-label",p.title);
+   delete p.dataset.mixer;
+   if(!mixerPads())return;
+   const t=i<8?tracks[i]:null;
+   p.dataset.mixer=t?(t.mute?"muted":"playing"):"idle";
+   p.classList.remove("hit-muted","head","fx-locked");p.style.outline="";
+   if(t)p.style.setProperty("--ink",t.color);
+   p.classList.toggle("on",Boolean(t&&!t.mute));
+   p.setAttribute("aria-pressed",String(Boolean(t?.mute)));
+   p.title=t?"Track "+(i+1)+" "+names[t.sound]+(t.mute?" · Muted":" · Playing"):"Mixer";
+   p.setAttribute("aria-label",t?"Mute track "+(i+1)+" "+names[t.sound]:"Unused in Mixer");});
+ if(mixer.open)syncMuteRows();
  $("first").setAttribute("aria-pressed",tr>=4);$("second").setAttribute("aria-pressed",tr<4);$("soundColor").value=tracks[tr].color;
  const cueOverlay=cuePads?.active();
  cuePads?.paint(pad,sections.live,sections.pending,cursor>=0&&cursor%4<2,clock!==null);
@@ -1238,6 +1257,10 @@ function press(i){
  if(packPicker?.press(i))return;
  if(cuePads?.consume(i))return;
  if(gesture.has(i)||view!=="Steps")return;
+ if(mixerPads()){
+   if(i<tracks.length){tracks[i].mute=!tracks[i].mute;syncMuteRows();dirty();}
+   render();return;
+ }
  const n=index(i),track=Math.floor(n/stride);
  if(!mixer.open&&(duplicateHeld||duplicateArmed)){
    if(duplicateBlocked||cardBusy)return;

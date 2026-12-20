@@ -33,6 +33,13 @@ def node_suites():
     if not node:
         results.append(("node (not installed)", False))
         return
+    # CI runs Node 26 (.github/workflows/check.yml). Older Node ignores mock.module(..., {exports}),
+    # so mocked bridge suites fail for the wrong reason: refuse instead of reporting false failures.
+    version = subprocess.run([node, "--version"], capture_output=True, text=True).stdout.strip()
+    if int(version.lstrip("v").split(".")[0] or 0) < 26:
+        print(f"\n=== node {version}: Node 26 or later is required, as in CI", flush=True)
+        results.append((f"node {version} (need 26 or later, as CI)", False))
+        return
     for test in sorted((ROOT / "tests").rglob("*.mjs")):
         run(f"node {test.name}", [node, "--experimental-test-module-mocks", "--no-warnings", str(test)])
 
@@ -54,7 +61,7 @@ step "host simulator build"
 if python3 platform/fm1-base/tools/build.py firmware --host >./cb_build.log 2>&1; then echo PASS; else echo FAIL; tail -20 ./cb_build.log; exit 1; fi
 for t in $(find tests -name 'test_*.py' | sort); do
   case "$t" in *test_project_store.py) continue;; esac
-  if [ "$t" = tests/rhythm/test_rhythm_grid_native.py ] && ! python3 -c 'import unicorn' 2>/dev/null; then
+  if { [ "$t" = tests/rhythm/test_rhythm_grid_native.py ] || [ "$t" = tests/store/test_rhythm_grid.py ]; } && ! python3 -c 'import unicorn' 2>/dev/null; then
     step "$t"; echo "SKIP (needs: pip install unicorn)"; continue
   fi
   cc_test "$t" env PYTHONPATH=tests:tests/bench:tests/browser:tests/firmware:tests/rhythm:tests/store python3 -B -m unittest discover -s "$(dirname "$t")" -p "$(basename "$t")"

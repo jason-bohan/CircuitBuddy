@@ -124,7 +124,9 @@ export class AudioRig {
     if(!this.ctx)return;
     const t=this.ctx.currentTime, value=filt;
     this.filter.type=value>0?"highpass":"lowpass";
-    this.filter.frequency.setTargetAtTime(value>0?35*2**(value/9):19000*2**(value/10),t,.012);
+    // Centre is dry (STK-05): Web Audio defines a lowpass at Nyquist as unity gain.
+    const hz=value>0?35*2**(value/9):value<0?19000*2**(value/10):this.ctx.sampleRate/2;
+    this.filter.frequency.setTargetAtTime(hz,t,.012);
     this.filter.Q.value=.6;
     this.output.gain.setTargetAtTime(vol/100*.65,t,.012);
     this.input.gain.setTargetAtTime(line?.44:0,t,.008);
