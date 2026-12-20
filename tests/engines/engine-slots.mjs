@@ -327,3 +327,40 @@ for(const name of ["Rings","303","FM","Formant"]){
   }
   bridge.stop();
 }
+
+// A slow or absent reply must not create a Track 8 draft from either face.
+{
+  let status="checking",owner=null,retries=0;
+  const drafts=new Map(),sent=[],reports=[];
+  const bridge=engineSlots({kit,storage:{getItem:k=>drafts.get(k),setItem:(k,v)=>drafts.set(k,v)},
+    fm:{send:m=>sent.push(m)},report:m=>reports.push(m),
+    hosted:{track8State:()=>status,track8Module:()=>owner,available:()=>false,leave(){},
+      retryTrack8Status(){retries++;}}});
+  bridge.project();
+  bridge.receiveCR([175,119,15]);
+  const before=sent.length;
+  bridge.receiveFM([240,125,67,66,66,7,4,247]);
+  assert.equal(bridge.snapshot()[7],null,"FM-1 must not assign before status");
+  assert.match(reports.at(-1),/Checking Track 8/);
+  bridge.receiveCR([175,108,31]);bridge.receiveCR([175,108,29]);bridge.receiveCR([175,108,30]);
+  assert.equal(bridge.snapshot()[7],null,"Rhythm must not assign before status");
+  assert.equal(drafts.size,0,"no draft writes during the checking window");
+  assert.ok(!sent.slice(before).some(m=>m[4]===67),"no candidate is offered while checking");
+  bridge.receiveCR([175,119,10]);bridge.receiveFM([240,125,67,66,66,2,4,247]);
+  assert.equal(bridge.snapshot()[2].type,4,"other tracks remain editable");
+  bridge.receiveCR([175,119,15]);
+  status="unverified";
+  bridge.receiveFM([240,125,67,66,66,7,4,247]);
+  assert.equal(bridge.snapshot()[7],null,"timeout is not sample-only evidence");
+  assert.equal(retries,1,"a new assignment gesture can retry the read");
+  status="owned";owner="Rings";
+  bridge.receiveFM([240,125,67,66,66,7,4,247]);
+  assert.equal(bridge.snapshot()[7],null);
+  assert.match(reports.at(-1),/Rings/);
+  owner=null;status="samples";
+  bridge.receiveCR([175,108,30]);
+  assert.equal(bridge.snapshot()[7],null,"late proof never applies the old choice");
+  bridge.receiveFM([240,125,67,66,66,7,4,247]);
+  assert.equal(bridge.snapshot()[7].type,4,"a new choice works after samples-only proof");
+  bridge.stop();
+}

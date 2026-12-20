@@ -324,3 +324,20 @@ emit(ri,nativeReply(0));await tick();
 assert.equal(toCR.length,pendingQuery);
 assert(!toFM.some(m=>m[4]===112 && m[12]===4),"no late native status redraws a different engine");
 disconnect();
+
+// No response is not proof of a sample-only pack. A retry starts a new wait
+// and a reply can still resolve the active binding after the earlier timeout.
+const slowCR=[];
+const slow=formantLive(()=>{},m=>slowCR.push(m));
+slow.bind(seed);
+assert.equal(slow.track8State(),"checking","check does not depend on FM-1 playback capability");
+await new Promise(resolve=>setTimeout(resolve,1250));
+assert.equal(slow.track8State(),"unverified");
+slow.retryTrack8Status();
+assert.equal(slow.track8State(),"checking");
+assert.deepEqual(slowCR,[ [...card,247], [...card,247] ]);
+slow.rhythm(reply);
+assert.equal(slow.track8State(),"owned");
+assert.equal(slow.track8Module(),"Formant");
+assert.equal(slow.available(),false);
+slow.bind(null);

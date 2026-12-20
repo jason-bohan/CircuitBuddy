@@ -39,6 +39,9 @@ let expectedPanic=null;
 const crOut=Object.assign(midi(crIn.name),{send(m){
   if(m[4]===88){drumPackets.push(m);assert(rhythm.receive(m));}
   else if(m[6]===73)emit(crIn,settings);
+  else if(m.join(",")==="240,0,32,41,0,96,16,11,247"){
+    // Read-only engine status request; this stock Rhythm fixture does not reply.
+  }
   else if(expectedPanic && m.length===3 && (m[0]&240)===176 && m[1]===123 && m[2]===0)expectedPanic.push(m);
   else assert.fail("Unexpected native track write: "+m);
 }});

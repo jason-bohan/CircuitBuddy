@@ -561,15 +561,31 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     try{fm.send(bandMessage(0,launcher?.pending?launcher.status():""));}catch{}   // the port may already be gone
   }
   const track8Owner=()=>hosted?.track8Module?.()??null;
+  function track8Wait(index){
+    if(index!==7)return "";
+    const state=hosted?.track8State?.();
+    return state==="checking"?"Checking Track 8 engine.":
+      state==="unverified"?"Track 8 engine unverified. Try again to check.":"";
+  }
   function assignmentRefusal(index,type){
+    const waiting=track8Wait(index);
+    if(waiting)return waiting;
     const owner=track8Owner();
     if(!owner||index!==7)return "";
     if(owner==="Formant" && type===formant && hosted?.available())return "";
     return "Track 8 is reserved for "+owner+(owner==="Formant"&&hosted?.available()?".":"; no bridge controls.");
   }
+  function announceTrack8(message){report(message);fm.send(bandMessage(1,message));}
   function refuseAssignment(message){
-    browsing=0;display();report(message);fm.send(bandMessage(1,message));
+    browsing=0;display();announceTrack8(message);
+    if(selected===7 && hosted?.track8State?.()==="unverified")hosted.retryTrack8Status?.();
     return false;
+  }
+  function track8StatusChanged(){
+    if(selected!==7||!key||deferredProject)return;
+    if(browsing){browsing=0;display();}
+    const message=track8Wait(7)||(track8Owner()?"Track 8: "+track8Owner()+".":"Track 8: samples only.");
+    announceTrack8(message);
   }
   function assign(type){
     const refusal=assignmentRefusal(selected,type);
@@ -746,7 +762,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       const index=d[2]>>2,action=d[2]&3;
       if(index!==selected || selected<2 || !key)return true;
       if(action===2){if(browsing)assign(browsing);}
-      else if(index===7 && track8Owner()){
+      else if(index===7 && (track8Owner()||track8Wait(index))){
         const refusal=assignmentRefusal(index,formant);
         if(refusal){if(action===3 || browsing)refuseAssignment(refusal);}
         else{
@@ -832,7 +848,15 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
         kit.showKit(0,0,k.pads.map(i=>k.sounds[i]),k);
         return true;
       }
-      if(d[2]>=10 && d[2]<=15){selected=d[2]-8;if(key){display();const lane=slots[selected];report("Track "+(selected+1)+" · "+(lane?(engineNames[lane.type]||"Engine")+(lane.take.state!=="idle"?" · "+lane.take.state.toUpperCase():""):"Empty (choose an engine)"));}else report("Follow the current project before assigning an engine.");return true;}
+      if(d[2]>=10 && d[2]<=15){
+        selected=d[2]-8;
+        if(key){
+          display();const lane=slots[selected],waiting=track8Wait(selected);
+          if(waiting)announceTrack8(waiting);
+          else report("Track "+(selected+1)+" · "+(lane?(engineNames[lane.type]||"Engine")+(lane.take.state!=="idle"?" · "+lane.take.state.toUpperCase():""):"Empty (choose an engine)"));
+        }else report("Follow the current project before assigning an engine.");
+        return true;
+      }
     }
     // Older projects keep their primary WTS notes on native track seven.
     // Capture its drum separately when the companion reports a hit on that lane.
@@ -993,7 +1017,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     };
   }
   return {sections,receiveFM,receiveCR,project,snapshot,primarySnapshotFor,settled,inputTrigger,undo:undoTake,primaryBars,primarySplit:(pitch,vel)=>splitNote(1,synth,pitch,vel),kitState,setKit,finger,strikeSound,toggleKitStep,
-    panic,clearProject,undoClearProject,statusSummary,jumpCRToNote,
+    panic,clearProject,undoClearProject,statusSummary,jumpCRToNote,track8StatusChanged,
     arpReturnTarget(number){
       const i=number-1,slot=slots[i],scope=kit.binding(),kind=slot?.type;
       const sameSlot=()=>!closed && slots[i]===slot;
