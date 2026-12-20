@@ -40,6 +40,8 @@ The song simulator's Buddy Grid (`tools/song_simulator.py --native-grid`, `tools
 
 Then a Chromium test (env-gated, like `test_song_simulator.py`) presses Go CR on the FM-1 panel and checks the Buddy Grid pads on the page. That checks the browser bridge, `jacquard-live.js`'s queue and the module together, as the owner sees them.
 
+**Done for Go CR** ([#541](https://github.com/jason-bohan/CircuitBuddy/issues/541)): [`tests/browser/test_go_cr_simulator.py`](../tests/browser/test_go_cr_simulator.py), gated on `CB_BROWSER_GO_CR_TEST` and run in CI's Chromium job. The simulator lab's FM-1 panel does not run the bridge, so the test loads the bridge page itself (`web/rhythm-samples.html`) and gives it a thin Web MIDI shim. The FM-1 end is the compiled FM-1 host, as in step 1. The Rhythm end is a Buddy Grid session on the simulator's rehearsal endpoint, which now answers the bridge's SysEx with the stand-in's SDK service (`sdk_answer` in `tools/rhythm_standin.py`, `kind: "sdk"` in `tools/native_grid.py`). Card file reads are stubbed as in step 1. The test asserts on the session's pads and `STATUS`, not on the lab's drawing of them, which `test_song_simulator.py` covers. [`tests/linked/test_native_grid_sdk.py`](../tests/linked/test_native_grid_sdk.py) checks the endpoint's SDK service in `check_all`. Removing the bridge's Go CR wiring or skipping the module's `init` on restart both fail the Chromium test.
+
 ## Step 3 · The real Arrhythmia host in Renode (owner-local)
 
 Only the real 7474 host can answer what the stand-ins assume:
