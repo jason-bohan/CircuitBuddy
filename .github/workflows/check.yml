@@ -46,12 +46,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          submodules: recursive   # platform/fm1-base: the Go CR test builds the FM-1 host
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - name: Install pinned Playwright and Chromium
         run: |
-          python -m pip install playwright==1.66.0 unicorn==2.1.4
+          python -m pip install playwright==1.66.0 unicorn==2.1.4 Pillow   # Pillow: the FM-1 host build (Go CR test)
           python -m playwright install --with-deps --only-shell chromium
       - name: Play the simulator in a browser
         env:
@@ -72,6 +73,10 @@ jobs:
         env:
           CB_BROWSER_FM1_TYPING_TEST: "1"
         run: PYTHONPATH=tests:tests/bench:tests/browser:tests/firmware:tests/rhythm:tests/store python -m unittest discover -s tests/browser -p test_fm1_typing.py -v
+      - name: Go CR through the bridge page and the simulator's Buddy Grid
+        env:
+          CB_BROWSER_GO_CR_TEST: "1"
+        run: PYTHONPATH=tests:tests/bench:tests/browser:tests/firmware:tests/rhythm:tests/store python -m unittest discover -s tests/browser -p test_go_cr_simulator.py -v
 
   # The committed Buddy Grid image must be what grid.c builds: rebuild it with the
   # pinned Arrhythmia SDK and LLVM 21 and compare bytes (tools/check_grid_build.py).

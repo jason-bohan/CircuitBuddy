@@ -145,49 +145,62 @@ class RhythmStandin:
         if msg[0] != 0xF0:
             self.received.append(msg)
             return []
-        body = msg[1:-1]
-        if tuple(body[:5]) == FILES and body[5:6] == [0x49]:
-            reply = [0xF0, *FILES, 0x09, *self.channels] + [0] * 10
-            reply[25:] = [self.pack, 0xF7]
-            return [reply]
-        if tuple(body[:5]) != SDK:
-            return []
-        cmd, rest = body[5], body[6:]
-        if cmd == 0x7F:
-            return [self.sdk_reply(0x7F, self.active())]
-        if cmd == 0x7D:   # read 32 bytes at a 14-bit address
-            address = rest[3] << 7 | rest[4]
-            data = bytes(self.cpu.mem_read(address, 32))
-            return [self.sdk_reply(0x7D, [*rest[:5], *[n for b in data for n in (b >> 4, b & 15)]])]
-        if cmd == 0x04:   # write into the module image; the uploader stops the module first
-            self.running = False
-            offset, nibbles = rest[1] << 7 | rest[2], rest[3:]
-            data = bytes(nibbles[i] << 4 | nibbles[i + 1] for i in range(0, len(nibbles) - 1, 2))
-            self.cpu.mem_write(REGION + offset, data)
-            return []
-        if cmd == 0x05:   # restart: the loader's checks, then the module's own init
-            image = bytearray(self.cpu.mem_read(REGION, len(self.image)))
-            magic, size, crc = struct.unpack_from("<3I", image)
-            image[8:12] = bytes(4)
-            if magic == 0x324D5243 and size == len(self.image) and zlib.crc32(image) == crc:
-                self.restarts += 1
-                self.start()
-            return [self.sdk_reply(0x7F, self.active())]
-        if cmd == 0x06:   # picker: 06 00 stop, 06 01 01 start the card's module
-            if rest[:1] == [0]:
-                self.running = False
-            else:
-                self.cpu.mem_write(REGION, self.image)
-                self.start()
-            return []
+        return sdk_answer(self, msg, self.channels, self.pack)
+
+
+
+def sdk_answer(model, msg, channels, pack):
+    """The host's SysEx replies to one bridge message, for any model of the host
+    that runs the module in Unicorn: this stand-in, and the song simulator's
+    rehearsal module (tools/native_grid.py). The model provides cpu, image (the
+    pinned bytes), running (the module is in front), restarts and start() (run
+    the module's init from its own memory)."""
+    body = list(msg)[1:-1]
+    if tuple(body[:5]) == FILES and body[5:6] == [0x49]:
+        reply = [0xF0, *FILES, 0x09, *channels] + [0] * 10
+        reply[25:] = [pack, 0xF7]
+        return [reply]
+    if tuple(body[:5]) != SDK or len(body) < 6:
         return []
+    cmd, rest = body[5], body[6:]
+    if cmd == 0x7F:
+        return [sdk_reply(0x7F, active(model))]
+    if cmd == 0x7D and len(rest) >= 5:   # read 32 bytes at a 14-bit address
+        address = rest[3] << 7 | rest[4]
+        data = bytes(model.cpu.mem_read(address, 32))
+        return [sdk_reply(0x7D, [*rest[:5], *[n for b in data for n in (b >> 4, b & 15)]])]
+    if cmd == 0x04 and len(rest) >= 3:   # write into the module image; the uploader stops the module first
+        model.running = False
+        offset, nibbles = rest[1] << 7 | rest[2], rest[3:]
+        data = bytes(nibbles[i] << 4 | nibbles[i + 1] for i in range(0, len(nibbles) - 1, 2))
+        if offset + len(data) > len(model.image):
+            return []
+        model.cpu.mem_write(REGION + offset, data)
+        return []
+    if cmd == 0x05:   # restart: the loader's checks, then the module's own init
+        image = bytearray(model.cpu.mem_read(REGION, len(model.image)))
+        magic, size, crc = struct.unpack_from("<3I", image)
+        image[8:12] = bytes(4)
+        if magic == 0x324D5243 and size == len(model.image) and zlib.crc32(image) == crc:
+            model.restarts += 1
+            model.start()
+        return [sdk_reply(0x7F, active(model))]
+    if cmd == 0x06:   # picker: 06 00 stop, 06 01 01 start the card's module
+        if rest[:1] == [0]:
+            model.running = False
+        else:
+            model.cpu.mem_write(REGION, model.image)
+            model.start()
+        return []
+    return []
 
-    def active(self):
-        a = [0] * 13
-        if self.running:
-            a[0], a[11] = 3, 1   # a module in front, and it is Buddy Grid
-        return a
 
-    @staticmethod
-    def sdk_reply(cmd, data):
-        return [0xF0, *SDK, cmd, *data, 0xF7]
+def active(model):
+    a = [0] * 13
+    if model.running:
+        a[0], a[11] = 3, 1   # a module in front, and it is Buddy Grid
+    return a
+
+
+def sdk_reply(cmd, data):
+    return [0xF0, *SDK, cmd, *data, 0xF7]

@@ -32,6 +32,7 @@ class NativeGrid:
         cpu.mem_map(0x0806a000, 0x1000)
         cpu.mem_map(0x08070000, 0x1000)
         cpu.mem_write(REGION, image)
+        self.image, self.running, self.restarts = image, True, 0
         # ABI entry 4: note_port. Entry 7: outgoing MIDI. The remaining optional
         # services stay absent and are checked by the module.
         cpu.mem_write(0x0806a570, struct.pack("<8I", 0x31485243, 4, 0, 0, 0x08070001, 0, 0, 0x08070005))
@@ -69,8 +70,16 @@ class NativeGrid:
             raise ValueError("Buddy Grid did not return from its callback")
         return cpu.reg_read(self.args[0])
 
+    def start(self):
+        """The host's restart after an SDK upload: the module's own init, from
+        the entry points in its memory (tools/rhythm_standin.sdk_answer)."""
+        header = bytes(self.cpu.mem_read(REGION, 28))
+        self.init, self.frame, self.event, self.clock = struct.unpack_from("<4I", header, 12)
+        self.exited, self.running = False, True
+        self._call(self.init)
+
     def _frame(self):
-        if self.exited:
+        if self.exited or not self.running:
             return
         self.exited = self._call(self.frame, self.frame_no) == 0
         self.frame_no += 1
@@ -122,6 +131,13 @@ class NativeGrid:
             pos = cmd.get("step")
             if type(pos) is not int or not 0 <= pos < 16:
                 raise ValueError("Invalid transport position")
+        elif kind == "sdk":
+            # The bridge's SysEx to the Rhythm (#541): the same SDK service as the
+            # linked-route stand-in, against this module's memory.
+            data = cmd.get("data")
+            if (not isinstance(data, list) or not 3 <= len(data) <= 600 or data[0] != 0xF0 or data[-1] != 0xF7
+                    or not all(type(x) is int and 0 <= x < 128 for x in data[1:-1])):
+                raise ValueError("Invalid SysEx")
         elif kind not in ("start", "stop", "frame"):
             raise ValueError("Unknown rehearsal command")
         # Age holds at the host panel's 94 Hz before delivering the next edge.
@@ -129,7 +145,12 @@ class NativeGrid:
         for _ in range(min(94, int((now-self.last_time)*94))):
             self._frame()
         self.last_time = now
-        if self.exited:
+        if kind == "sdk":
+            from rhythm_standin import sdk_answer
+            replies = sdk_answer(self, data, tuple(range(8)), 7)
+            self._frame()
+            return dict(self.snapshot(), sdk=replies)
+        if self.exited or not self.running:
             return self.snapshot()
         if kind == "panel":
             self._call(self.event, group, index, value)
@@ -146,6 +167,7 @@ class NativeGrid:
         status = self.cpu.mem_read(0x3d0, 16)
         result = dict(image=IMAGE_SHA256, revision=self.revision, frame=self.frame_no,
                       exited=self.exited, running=bool(status[14]), page=status[12], pulse=status[15],
+                      base=status[11], safe=status[13], module=self.running, restarts=self.restarts,
                       pads=[[leds[k] for k in self.channels[i:i+3]] for i in range(0, 96, 3)],
                       numbers=[leds[k] for k in self.channels[96:104]],
                       midi=self.midi, notes=self.notes, edits=self.edits)
