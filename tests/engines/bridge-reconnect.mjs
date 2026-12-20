@@ -38,11 +38,13 @@ const drafts=new Map([["circuitbuddy.rhythm.followProject",JSON.stringify({pack:
 globalThis.localStorage={getItem:k=>drafts.get(k)??null,setItem:(k,v)=>drafts.set(k,v),removeItem:k=>drafts.delete(k)};
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
 let kit;
-const close=await connectBridge(()=>{},undefined,value=>{take=value;},value=>{kit=value;});
+const links=[];
+const close=await connectBridge(()=>{},undefined,value=>{take=value;},value=>{kit=value;},undefined,{onLink:s=>links.push(s)});
 try{
   await settle();
   assert.deepEqual(kit.binding(),{pack:7,project:5});
   assert.equal(sends().active,true);
+  assert.deepEqual(links,["rhythm-connecting","connected"]);
   assert.equal(sends().tracks[0].reverb,null);
   const writesBefore=[sent.length,rhythmWrites.length];
   emit(input,[176,31,99]); // FM-1, not the observed Rhythm port.
@@ -72,6 +74,7 @@ try{
   // Web MIDI can report the two ports separately. The input object is unchanged.
   rhythmOut.state="disconnected";
   access.dispatchEvent(new Event("statechange"));
+  assert.equal(links.at(-1),"rhythm-disconnected");
   assert.deepEqual(notes(),[[153,29,96],[137,29,0]]);
   assert.equal(kit.binding(),null);
   assert.equal(sends().active,false);
@@ -87,6 +90,7 @@ try{
   assert.deepEqual(kit.binding(),{pack:7,project:5});
   assert.equal(sends().active,true);
   assert.equal(sends().tracks[0].delay,null,"Same physical port, but a fresh session");
+  assert.deepEqual(links.slice(-3),["rhythm-disconnected","rhythm-connecting","connected"]);
   emit(rhythmIn,[175,119,11]);
   emit(rhythmIn,[165,26,90]);
   emit(rhythmIn,[165,26,0]);
@@ -104,9 +108,11 @@ try{
   await settle();
   assert.deepEqual(kit.binding(),{pack:7,project:5});
   const reads=projectReads;
+  const linkCount=links.length;
   finishOldOpen();
   await settle();
   assert.equal(projectReads,reads,"Stale open must not refollow a live session");
+  assert.equal(links.length,linkCount,"Stale open must not change the warning");
 
   // An overview read may finish after reconnecting to the same pack and port IDs.
   const wav=Buffer.alloc(52);
@@ -199,6 +205,13 @@ try{
   assert.equal(sends().active,false);
   emit(rhythmIn,[176,31,127]);
   assert.equal(sends().tracks[0].reverb,null);
+  fmOut.state="disconnected";
+  access.dispatchEvent(new Event("statechange"));
+  assert.equal(links.at(-1),"fm1-disconnected");
+  fmOut.state="connected";
+  access.dispatchEvent(new Event("statechange"));
+  await settle();
+  assert.deepEqual(links.slice(-3),["fm1-disconnected","rhythm-connecting","connected"]);
 }finally{
   close();
 }

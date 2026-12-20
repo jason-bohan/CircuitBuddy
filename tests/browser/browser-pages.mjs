@@ -244,6 +244,36 @@ test("rhythm-samples.html exposes waiting, wrong-device, disconnected, and retry
   assert.equal(browseClicks,1);
 });
 
+test("USB link warnings stay visible through unrelated pack and transport updates",()=>{
+  const html=readFileSync(new URL("../../web/rhythm-samples.html",import.meta.url),"utf8");
+  assert(html.includes('id="bridgeLinkWarning" role="status" hidden'));
+  const source=html.match(/const bridgeLinkWarning=[\s\S]*?\nconst CONNECTION_LABELS=/)?.[0];
+  assert(source);
+  const banner={textContent:"",hidden:true}, connection={hidden:false}, transport={hidden:false};
+  const show=new Function("document","connectionBadge","transportBadge",
+    source.slice(0,-"const CONNECTION_LABELS=".length)+"\nreturn showBridgeLink;")(
+      {querySelector:()=>banner},connection,transport);
+  show("rhythm-disconnected");
+  assert.match(banner.textContent,/Circuit Rhythm disconnected/);
+  assert.equal(banner.hidden,false);
+  assert.equal(connection.hidden,true);
+  assert.equal(transport.hidden,true);
+  connection.textContent="Connected";
+  transport.textContent="Rhythm stopped";
+  assert.equal(connection.hidden,true);
+  assert.equal(transport.hidden,true);
+  assert.match(banner.textContent,/disconnected/);
+  show("fm1-disconnected");
+  assert.match(banner.textContent,/FM-1 disconnected/);
+  show("rhythm-connecting");
+  assert.equal(banner.hidden,false);
+  show("connected");
+  assert.equal(banner.hidden,true);
+  assert.equal(banner.textContent,"");
+  assert.equal(connection.hidden,false);
+  assert.equal(transport.hidden,false);
+});
+
 test("Stop-state UX surfaces Stop Rhythm to refresh packs and recovers on Stop (252)",async()=>{
   const html=readFileSync(new URL("../../web/rhythm-samples.html",import.meta.url),"utf8");
   assert(html.includes('id="transportBadge"'),"transportBadge element should exist");

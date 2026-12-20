@@ -74,7 +74,7 @@ export async function* samplePackets(wav, preview=false, region=null, overviewOn
   for(let i=0;i<pcm.length;i++)samples[i]=Math.round(Math.max(-1,Math.min(32767/32768,pcm[i]))*32768);
   for(const chunk of packPcm16Chunks(samples))yield [34,chunk];
 }
-export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKit=()=>{}, onRecorder=()=>{}, {lengthMode,onMode,onTrackTwoBass,onTrackTwoPlayback,onHostedArpReturn,onHostedArpRoute,onTransport,trackTwoPicker=false}={}) {
+export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKit=()=>{}, onRecorder=()=>{}, {lengthMode,onMode,onTrackTwoBass,onTrackTwoPlayback,onHostedArpReturn,onHostedArpRoute,onTransport,onLink,trackTwoPicker=false}={}) {
   const access=await navigator.requestMIDIAccess({sysex:true});
   const fm=ports=>[...ports.values()].find(p=>/CircuitBuddy FM-1/i.test(p.name)&&p.state==="connected");
   const input=fm(access.inputs),output=fm(access.outputs);
@@ -507,15 +507,24 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     if(data[0]===0xad){output.send(data);return;}
     if(!kit.receive(data))forwardStart(rhythm,output,data);
   }
+  let linkState;
+  const reportLink=state=>{
+    if(linkState===state)return;
+    linkState=state;
+    onLink?.(state);
+  };
   function refreshRhythm(){
     trackTwoBass?.refresh();
     const connected=ports=>[...ports.values()].find(p=>isRhythm(p)&&p.state==="connected");
     hostedArp.attach(connected(access.inputs),connected(access.outputs));
-    const nextOutput=input.state==="connected" && output.state==="connected"?connected(access.outputs):undefined;
+    const fmOnline=input.state==="connected" && output.state==="connected";
+    const nextOutput=fmOnline?connected(access.outputs):undefined;
     const next=nextOutput?connected(access.inputs):undefined;
     const pairedOutput=next?nextOutput:undefined;
     // A Web MIDI device can lose one port before the other. Stop routing its
     // pads and release held notes until both halves of the link are back.
+    if(!fmOnline)reportLink("fm1-disconnected");
+    else if(!next)reportLink("rhythm-disconnected");
     if(next===rhythm && pairedOutput===rhythmOutput)return;
     lastStopAt=null;
     rhythmPlaying=false;
@@ -557,9 +566,20 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     };
     rhythm?.addEventListener("midimessage",rhythmListener);
     kit.stop();
-    if(rhythm)rhythm.open().then(()=>{
-      if(current())return kit.restore().then(()=>{if(current())slots.project();});
-    }).catch(e=>{if(current())report(e.message);});
+    if(rhythm){
+      reportLink("rhythm-connecting");
+      rhythm.open().then(()=>{
+        if(!current() || rhythm.state!=="connected" || rhythmOutput?.state!=="connected"
+           || input.state!=="connected" || output.state!=="connected")return;
+        reportLink("connected");
+        return kit.restore().then(()=>{if(current())slots.project();});
+      },e=>{
+        if(current()){
+          reportLink("rhythm-unavailable");
+          report(e.message);
+        }
+      }).catch(e=>{if(current())report(e.message);});
+    }
   }
   refreshRhythm();
   output.send([...header,55,127,247]);output.send([...header,107,4,247]);output.send([...header,107,9,247]);
