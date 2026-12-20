@@ -1492,6 +1492,9 @@ function dialTarget(i,shift=false){
    return {kind:"stockTune",lane:tr,min:-60,max:60,step:shiftHeld()||shift?5:1};
  return {kind,lane:kind==="macro"?tr:i,min:kind==="pan"?-100:0,max:kind==="pan"?100:127};
 }
+// Preserve saved macro bytes; Shift changes only the stock trim gesture.
+const stockTrimDial=(i,target)=>target.kind==="macro"&&(i===1||i===2)&&rig.stockSampleTuning();
+const STOCK_TRIM_FINE_RATIO=4;
 function dialValue(i,{kind,lane}){
  if(kind==="motion")return motionDialValue(i);
  if(kind==="padMacro")return panelPatch()[i];
@@ -1561,11 +1564,13 @@ for(let i=0;i<8;i++){
  range.oninput=()=>changeDial(i,drag?.target??dialTarget(i),Number(range.value));
  range.onkeydown=e=>{
    const target=dialTarget(i,e.shiftKey);
-   if(target.kind!=="stockTune")return;
+   const trim=stockTrimDial(i,target);
+   if(target.kind!=="stockTune"&&!trim)return;
    const direction=["ArrowUp","ArrowRight"].includes(e.key)?1:["ArrowDown","ArrowLeft"].includes(e.key)?-1:0;
    if(!direction)return;
    e.preventDefault();e.stopPropagation();
-   changeDial(i,target,dialValue(i,target)+direction*target.step);
+   const step=trim?(shiftHeld()||e.shiftKey?1:STOCK_TRIM_FINE_RATIO):target.step;
+   changeDial(i,target,dialValue(i,target)+direction*step);
  };
  const cancel=e=>{
    if(!drag||(e&&e.pointerId!==drag.id))return;
@@ -1578,10 +1583,16 @@ for(let i=0;i<8;i++){
    if(e.button!==0||drag)return;
    e.preventDefault();pointer.setPointerCapture(e.pointerId);
    const target=dialTarget(i,e.shiftKey);
-   drag={id:e.pointerId,target,y:e.clientY,v:dialValue(i,target)};paint();
+   const fine=stockTrimDial(i,target)&&(shiftHeld()||e.shiftKey);
+   drag={id:e.pointerId,target,y:e.clientY,v:dialValue(i,target),fine};paint();
  };
  pointer.onpointermove=e=>{
-   if(drag?.id===e.pointerId)changeDial(i,drag.target,drag.v+(drag.y-e.clientY)*(drag.target.step??1));
+   if(drag?.id!==e.pointerId)return;
+   const dy=drag.y-e.clientY;
+   const delta=drag.fine?Math.trunc(dy/STOCK_TRIM_FINE_RATIO):dy*(drag.target.step??1);
+   const next=drag.v+delta;
+   if(!drag.fine||clamp(next,drag.target.min,drag.target.max)!==dialValue(i,drag.target))
+     changeDial(i,drag.target,next);
  };
  pointer.onpointerup=pointer.onpointercancel=pointer.onlostpointercapture=cancel;
  dials.push({paint,cancel});const button=el("button",$("bank"),"",String(i+1));
