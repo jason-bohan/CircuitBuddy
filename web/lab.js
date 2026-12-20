@@ -612,47 +612,54 @@ function setTape(patch){
 function editTape(changes){setTape({...tape,...changes});dirty();render();}
 $("tapeOn").onclick=()=>editTape({on:!tape.on});
 for(const knob of tapeControls)knob.oninput=()=>editTape({[knob.dataset.tape]:Number(knob.value)});
-const echoThrowButton=$("echoThrow");
-const echoThrowAvailable=()=>rig.engine==="WTS"&&keySound.value==="project";
-let echoHold=null;
-function releaseEchoThrow(){
- if(!echoHold)return;
- echoHold=null;
- rig.setWtsEchoThrow(false);
- echoThrowButton.setAttribute("aria-pressed","false");
-}
-async function holdEchoThrow(source){
- if(echoHold || !echoThrowAvailable() || echoThrowButton.disabled || $("tapeControls").hidden)return;
- const hold=echoHold={source};
- echoThrowButton.setAttribute("aria-pressed","true");
- try{
-   await enable();
-   if(echoHold===hold)rig.setWtsEchoThrow(true);
- }catch{
-   if(echoHold===hold){releaseEchoThrow();msg("Echo Throw needs browser audio.");}
+function momentaryTapeButton(id,label,apply){
+ const button=$(id);
+ let held=null;
+ function release(){
+   if(!held)return;
+   held=null;
+   apply(false);
+   button.setAttribute("aria-pressed","false");
  }
+ async function hold(source){
+   if(held || button.disabled || $("tapeControls").hidden)return;
+   const ticket=held={source};
+   button.setAttribute("aria-pressed","true");
+   try{
+     await enable();
+     if(held===ticket)apply(true);
+   }catch{
+     if(held===ticket){release();msg(label+" needs browser audio.");}
+   }
+ }
+ button.onpointerdown=e=>{
+   if(e.button!==0||!e.isPrimary||held)return;
+   e.preventDefault();
+   button.setPointerCapture(e.pointerId);
+   void hold(e.pointerId);
+ };
+ for(const type of ["pointerup","pointercancel","lostpointercapture"])
+   button.addEventListener(type,e=>{if(held?.source===e.pointerId)release();});
+ button.onkeydown=e=>{
+   if(!["Space","Enter"].includes(e.code))return;
+   e.preventDefault();e.stopPropagation();
+   if(!e.repeat)void hold(e.code);
+ };
+ button.onkeyup=e=>{
+   if(!["Space","Enter"].includes(e.code))return;
+   e.preventDefault();e.stopPropagation();
+   if(held?.source===e.code)release();
+ };
+ button.onblur=release;
+ return {button,release};
 }
-echoThrowButton.onpointerdown=e=>{
- if(e.button!==0||!e.isPrimary||echoHold)return;
- e.preventDefault();
- echoThrowButton.setPointerCapture(e.pointerId);
- void holdEchoThrow(e.pointerId);
-};
-for(const type of ["pointerup","pointercancel","lostpointercapture"])
- echoThrowButton.addEventListener(type,e=>{if(echoHold?.source===e.pointerId)releaseEchoThrow();});
-echoThrowButton.onkeydown=e=>{
- if(!["Space","Enter"].includes(e.code))return;
- e.preventDefault();e.stopPropagation();
- if(!e.repeat)void holdEchoThrow(e.code);
-};
-echoThrowButton.onkeyup=e=>{
- if(!["Space","Enter"].includes(e.code))return;
- e.preventDefault();e.stopPropagation();
- if(echoHold?.source===e.code)releaseEchoThrow();
-};
-echoThrowButton.onblur=releaseEchoThrow;
-window.addEventListener("blur",releaseEchoThrow);
-document.addEventListener("visibilitychange",()=>{if(document.hidden)releaseEchoThrow();});
+const tapeGestures=[
+ momentaryTapeButton("echoThrow","Echo Throw",held=>rig.setWtsEchoThrow(held)),
+ momentaryTapeButton("tapeDrag","Tape Drag",held=>rig.setWtsTapeDrag(held)),
+];
+function releaseTapeGestures(){for(const gesture of tapeGestures)gesture.release();}
+window.addEventListener("blur",releaseTapeGestures);
+document.addEventListener("visibilitychange",()=>{if(document.hidden)releaseTapeGestures();});
 
 // Browser session only: does not change a project, hardware or Rhythm sends.
 let unison={...defaultWtsUnison};
@@ -931,8 +938,11 @@ function showMenu(){
    $("unisonUnavailable").hidden=unisonPlayable;
  }
  $("tapeControls").hidden=!tapePage;
- echoThrowButton.disabled=!echoThrowAvailable();
- if(!tapePage || echoThrowButton.disabled)releaseEchoThrow();
+ const gesturesAvailable=rig.engine==="WTS"&&keySound.value==="project";
+ for(const {button,release} of tapeGestures){
+   button.disabled=!gesturesAvailable;
+   if(!tapePage || !gesturesAvailable)release();
+ }
  if(tapePage){
    $("tapeOn").textContent=tape.on?"Bypass Tape FX":"Enable Tape FX";
    $("tapeOn").setAttribute("aria-pressed",String(tape.on));
@@ -1984,7 +1994,7 @@ function schedule(){
  }
 }
 function stop(){
- releaseEchoThrow();
+ releaseTapeGestures();
  if(clock!==null)modulePanel?.command({kind:"stop"});
  starting=false;
  finishPad();padHead=-1;heardMacros={};livePad.clear();sequencedPad.clear();phraseVoices.clear();padLoop.ends.clear();bloom.clear();
