@@ -1145,6 +1145,7 @@ static int cb_live_modules_input(uint32_t buttons,uint32_t push,int sel);
 static void cb_input(void){
     static uint32_t previous;
     uint32_t buttons=plat_buttons(),push=buttons & ~previous; previous=buttons;
+    if(push&((1u<<B_HOME)|(1u<<B_FX)))direct_leave_preview();
     int sel=plat_enc(EN_SELECT), k2=plat_enc(EN_K2),k1=plat_enc(EN_K1);
     t2_pick_tick();
     const int packs_input=cb_live_modules_input(buttons,push,sel) || cb_live_packs_input(buttons,push,sel);

@@ -190,6 +190,22 @@ class DirectRhythm(unittest.TestCase):
                 self.assertNotEqual(held.getpixel((215, 115)), released.getpixel((215, 115)))
                 self.assertEqual(held.crop((8, 50, 61, 96)).tobytes(), released.crop((8, 50, 61, 96)).tobytes())
 
+    def test_home_or_fx_ignores_a_late_wave_and_new_tap_still_opens_it(self):
+        tap = ["usbh midi AF 77 01", "wait 50"]
+        a, h, data, footer = file_frames(5, 37, kick_wave())
+        start = (HOST + tap + settings() + listing(3, 4, "Backbeat.ncs") +
+                 file_read(3, 4, native_project()) + listing(5, 37, "Old.wav") + a + h + data)
+        for key, page in (("HOME", 0), ("FX", 1)):
+            with self.subTest(key=key):
+                sent = self.replay(start + [f"tap {key}", "wait 40", f"expect cb_page {page}",
+                                            "expect direct_job 0", "expect cb_band 0"] +
+                    footer + [f"expect cb_page {page}", "expect direct_title 0",
+                              "expect direct_job 0", "expect cb_band 0", "wait 280"] + tap + settings() +
+                    listing(5, 37, "Fresh.wav") + file_read(5, 37, kick_wave()) +
+                    ["expect cb_page 8", f"expect direct_title {title_checksum('Fresh.wav')}"])
+                # Close the abandoned read even though its valid footer arrives later.
+                self.assertEqual(sum(msg[7:-1] == [65] for msg in sent), 6)
+
     def test_detection_requires_rhythm_and_survives_reconnect(self):
         self.replay(["press ENV", "wait 1300", "release ENV", "expect direct_connected 0",
                      "usbh plug Other_Keyboard", "wait 220", "expect direct_connected 0",

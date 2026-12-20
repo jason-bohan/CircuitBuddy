@@ -64,6 +64,19 @@ static void direct_end(void){
     if(direct.file_open && direct.connected && !direct_command(65))direct.close_pending=1;
     direct.file_open=direct.ack=direct.started=0;direct.job=DR_IDLE;
 }
+static const char direct_preview_loading[]="Reading Rhythm sample";
+static void direct_leave_preview(void){
+    /* Deliberate local navigation wins, even if the same row's valid WAV
+       footer is already queued. Do not interrupt the independent kit or
+       Buddy Play lookups. A later Rhythm row tap can request a fresh read. */
+    direct.wanted=0;
+    if(direct.kit_loading || direct.job<DR_SETTINGS || direct.job>DR_WAVE)return;
+    direct_end();
+    direct.quiet=plat_ms()+250;
+    if(!memcmp(cb_band,direct_preview_loading,sizeof direct_preview_loading)){
+        cb_band[0]=0;cb_band_until=0;cb_band_rev++;
+    }
+}
 static void direct_fail(const char *s){
     if(direct.kit_loading)direct_kit_clear();
     direct_end();direct_status(s);cb_dirty=1;
@@ -317,7 +330,7 @@ static void direct_poll_link(unsigned lost){
         direct_begin(DR_SETTINGS);
     }else if(direct.job==DR_IDLE && direct.wanted && !direct.quiet){
         direct.row=direct.wanted-1;direct.wanted=0;
-        direct.filename[0]=0;direct_status("Reading Rhythm sample");
+        direct.filename[0]=0;direct_status(direct_preview_loading);
         direct_begin(DR_SETTINGS);
     }
 }
