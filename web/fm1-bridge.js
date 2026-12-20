@@ -187,7 +187,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
   function syncHostedArp(){hostedArp.refresh();hostedArp.panelFocus(formant.arpFocus());}
   const formant=formantLive(m=>{if(output.state==="connected")output.send(m);},
     m=>{if(rhythmOutput?.state==="connected")rhythmOutput.send(m);},
-    (slot,cc,value,previous)=>slots.hostedControl(slot,cc,value,previous),report,syncHostedArp);
+    (slot,cc,value,previous)=>slots.hostedControl(slot,cc,value,previous),report,syncHostedArp,()=>slots.track8StatusChanged());
   const kit=rhythmKit(access,output,report,()=>{
     if(latest?.[2]===6)latest=undefined;
     editorSource=undefined;
@@ -195,8 +195,8 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     trackTwoBass?.refresh();
     recorder?.trackTwoRebind();
     hostedArp.disable();
-    slots.project();
-    formant.bind(kit.formantSeed(),kit.binding()?.pack??null);publishMixerRoutes();syncRhythmSends();
+    formant.bind(kit.formantSeed(),kit.binding()?.pack??null);
+    slots.project();publishMixerRoutes();syncRhythmSends();
   },()=>{
     // A remap can make the former Formant channel a different track.
     formant.bind(kit.formantSeed(),kit.binding()?.pack??null);publishMixerRoutes();syncRhythmSends();

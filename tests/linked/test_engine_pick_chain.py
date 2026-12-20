@@ -9,6 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from chain import Chain, build_serve_host, lane_storage, node_ok  # noqa: E402
+from rhythm_standin import engine_status  # noqa: E402
 
 try:
     import unicorn  # noqa: F401
@@ -174,6 +175,57 @@ class Track8ModuleChain(EnginePickerHarness):
         racks = [m[5:-1] for m in c.to_fm1 if m[:5] == [*CB, 87]]
         self.assertEqual(racks[-1][21], 0)
         self.assertEqual(c.rhythm.pattern_writes, [])
+
+
+class Track8DelayedChain(EnginePickerHarness):
+    # The stand-in stays silent until the test explicitly releases its reply.
+    track8_module = None
+
+    def attempt_from_both_faces(self):
+        c = self.c
+        c.rhythm_tap(7)
+        c.pump(200)
+        self.assertEqual(c.fm1_value("cb_page"), CB_SLOT)
+        c.fm1_turn("SELECT",3)
+        c.pump(80)
+        before = len(c.fm1_out)
+        c.fm1_tap("SEL")
+        self.assertIn([*CB,66,7,BASS,247],c.fm1_out[before:])
+        self.assertEqual(self.rack_type(7),0)
+        before = len(c.to_fm1)
+        self.hold(7)
+        self.browse(1)
+        self.release(7)
+        self.assertEqual(self.cb(67,before),[])
+        self.assertEqual(self.rack_type(7),0)
+
+    def test_delayed_owner_refuses_both_faces_and_never_applies_the_old_choice(self):
+        c = self.c
+        self.attempt_from_both_faces()
+        self.assertTrue(any("Checking Track 8" in m or "Track 8 engine unverified" in m for m in c.reports))
+        c.to_bridge("rhythm",engine_status("samples",6))  # previous pack
+        c.pump(100)
+        self.attempt_from_both_faces()
+        c.to_bridge("rhythm",engine_status("rings",7))
+        c.pump(250)
+        self.assertEqual(self.rack_type(7),0)  # nothing queued or assigned after verification
+        self.assertTrue(any("Track 8" in m and "Rings" in m for m in c.reports))
+        self.attempt_from_both_faces()
+        self.assertEqual(c.rhythm.pattern_writes,[])
+
+    def test_verified_sample_only_reopens_track_8_for_a_fresh_choice(self):
+        c = self.c
+        self.attempt_from_both_faces()
+        c.to_bridge("rhythm",engine_status("samples",7))
+        c.pump(250)
+        self.assertEqual(self.rack_type(7),0)
+        self.assertIn("Track 8: samples only.",c.reports)
+        c.fm1_turn("SELECT",3)
+        c.pump(100)
+        c.fm1_tap("SEL")
+        c.pump(150)
+        self.assertEqual(self.rack_type(7),BASS)
+        self.assertEqual(c.rhythm.pattern_writes,[])
 
 
 if __name__ == "__main__":

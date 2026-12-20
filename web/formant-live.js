@@ -1,4 +1,4 @@
-import {decodeRhythmEngineStatus,decodeRhythmTrack8Owner} from "./rhythm-engine-status.js";
+import {decodeRhythmEngineStatus,decodeRhythmTrack8Owner,isRhythmTrack8SamplePack} from "./rhythm-engine-status.js";
 // Arrhythmia card engstatus, as decoded by SDK tools/module.py. The candidate
 // can differ from the running engine during a pack change: require both CRCs.
 const card=[240,0,32,41,0,96,16,11], cb=[240,125,67,66];
@@ -30,8 +30,13 @@ function publishedFormant(d,pack){
 
 // Native Formant macros are CC21–28, not stock sample-track knob names.
 const extraNames=["Decay","Sustain","Release","Formant Shift","Bandwidth","Breath"];
-export function formantLive(sendFM,sendCR,onEdit=()=>{},report=()=>{},onArpState=()=>{}){
+export function formantLive(sendFM,sendCR,onEdit=()=>{},report=()=>{},onArpState=()=>{},onTrack8State=()=>{}){
   let state,boundPack=null,track8Module=null,capable=false,published=false,active=false,pending=false,arpSource=null,arpFocus=null;
+  let track8State="unbound",probeTimer;
+  const stopProbeTimer=()=>{clearTimeout(probeTimer);probeTimer=undefined;};
+  function setTrack8State(next){
+    if(track8State!==next){track8State=next;onTrack8State();}
+  }
   const held=new Set();
   let slot=-1, addressedKeys=false;
   const available=()=>!!(state && published && capable);
@@ -52,13 +57,26 @@ export function formantLive(sendFM,sendCR,onEdit=()=>{},report=()=>{},onArpState
     held.clear();
     if(close)sendFM([...cb,104,2,247]);
   }
-  function probe(){if(Number.isInteger(boundPack) && capable){pending=true;sendCR([...card,247]);}}
+  function probe(announce=true){
+    if(!Number.isInteger(boundPack)||track8State==="owned"||track8State==="samples"||probeTimer!==undefined)return;
+    pending=true;
+    if(announce)setTrack8State("checking");else track8State="checking";
+    probeTimer=setTimeout(()=>{
+      probeTimer=undefined;
+      if(pending)setTrack8State("unverified");
+    },1200);
+    probeTimer.unref?.();
+    sendCR([...card,247]);
+  }
   function bind(seed,pack=seed?.pack??null){
-    leave();published=pending=false;
-    boundPack=pack;track8Module=null;
+    leave();stopProbeTimer();published=pending=false;
+    boundPack=pack;track8Module=null;track8State="unbound";
     arpSource=null;onArpState();
     state=seed?{...seed,saved:true,extra:Array(6).fill(null),prompted:0}:null;
-    if(capable)capability();probe();
+    // Ownership is a Rhythm fact; an FM-1 without hosted playback support
+    // still must not assign over a module.
+    probe(false);
+    if(capable)capability();
   }
   function observe(cc,value,liveEdit=true){
     const previous=cc===21?state.morph:state.attack;
@@ -106,6 +124,8 @@ export function formantLive(sendFM,sendCR,onEdit=()=>{},report=()=>{},onArpState
   return {
     ownsTrack8:()=>!!state && published,
     track8Module:()=>track8Module,
+    track8State:()=>track8State,
+    retryTrack8Status(){if(track8State==="unverified")probe();},
     bind, leave, available, note, turn,
     control(cc,value){
       if(!available() || (cc!==21 && cc!==22))return;
@@ -137,8 +157,9 @@ export function formantLive(sendFM,sendCR,onEdit=()=>{},report=()=>{},onArpState
             {engine:engine.engine,channel:state.channel} : null;
           published=Boolean(state && publishedFormant(d,boundPack));
           track8Module=published?"Formant":decodeRhythmTrack8Owner(d,boundPack);
-          if(track8Module || arpSource)pending=false;else leave();
-          onArpState();capability();
+          const known=track8Module?"owned":isRhythmTrack8SamplePack(d,boundPack)?"samples":null;
+          if(known){pending=false;stopProbeTimer();setTrack8State(known);}else leave();
+          onArpState();if(capable)capability();
         }
         return true;
       }
@@ -154,7 +175,9 @@ export function formantLive(sendFM,sendCR,onEdit=()=>{},report=()=>{},onArpState
       return false;
     },
     fm(d){
-      if(d.length===7 && prefix(d,[...cb,106,1]) && d[6]===247){capable=true;probe();return true;}
+      if(d.length===7 && prefix(d,[...cb,106,1]) && d[6]===247){
+        capable=true;capability();if(track8State==="unverified")probe();return true;
+      }
       if(!active)return false;
       if(d.length===8 && prefix(d,[...cb,105]) && d[7]===247){
         if(d[5]===3)leave(false);

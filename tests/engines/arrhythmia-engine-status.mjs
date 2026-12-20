@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { encodeEngineStatusRequest, decodeRhythmEngineStatus, decodeRhythmTrack8Owner } from "../../web/rhythm-engine-status.js";
+import { encodeEngineStatusRequest, decodeRhythmEngineStatus, decodeRhythmTrack8Owner, isRhythmTrack8SamplePack } from "../../web/rhythm-engine-status.js";
 
 assert.deepEqual([...encodeEngineStatusRequest()], [240, 0, 32, 41, 0, 96, 16, 11, 247]);
 const shipped = [[3, 0x1441440d, "303"], [1, 0xc1aec46d, "fm"],
@@ -69,3 +69,9 @@ assert.equal(decodeRhythmTrack8Owner(custom,7),"chod");
 assert.deepEqual(decodeRhythmEngineStatus(custom),{state:"unknown"},"reservation does not enable custom DSP");
 assert.equal(decodeRhythmTrack8Owner(fixture(5,0x763198ef),7),null,"mismatched candidate must not reserve");
 assert.equal(decodeRhythmTrack8Owner(stock,7),null);
+
+setWord(stock,31,7);
+assert.equal(isRhythmTrack8SamplePack(stock,7),true);
+assert.equal(isRhythmTrack8SamplePack(stock,6),false,"same sample state from another pack does not unlock Track 8");
+const candidate=stock.slice();setWord(candidate,31,7+5*256);
+assert.equal(isRhythmTrack8SamplePack(candidate,7),false,"stock resident with a candidate is not a sample-only pack");

@@ -78,3 +78,11 @@ export function decodeRhythmTrack8Owner(frame,pack) {
     const name=String.fromCharCode(...label).replace(/\0+$/,"");
     return /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,7}$/.test(name)?name:"published engine";
 }
+
+// The candidate pack is populated by pack access even when its native voices
+// are samples. A stock resident on another pack or a pending candidate is not
+// evidence that the currently followed pack is sample-only.
+export function isRhythmTrack8SamplePack(frame,pack) {
+    return Number.isInteger(pack) && pack >= 0 && pack < 128 &&
+      decodeRhythmEngineStatus(frame)?.state==="samples" && (word(frame,31)&0xffff)===pack;
+}
