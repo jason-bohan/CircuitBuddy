@@ -60,7 +60,7 @@ def lane_storage(notes=None, pack=7, project=5):
 
 
 class Chain:
-    def __init__(self, host, storage, pack=7, card=None):
+    def __init__(self, host, storage, pack=7, card=None, track8_module=None):
         host, shim = host if isinstance(host, tuple) else (host, None)
         self.out_dir = tempfile.TemporaryDirectory()
         env = {**os.environ, **({"LD_PRELOAD": str(shim)} if shim else {})}
@@ -72,7 +72,7 @@ class Chain:
                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
         self.lines = queue.Queue()
         threading.Thread(target=self._read_bridge, daemon=True).start()
-        self.rhythm = RhythmStandin(pack=pack)
+        self.rhythm = RhythmStandin(pack=pack, track8_module=track8_module)
         self.reports, self.to_fm1, self.to_rhythm = [], [], []
         self.fm1_out = []
         self.now = 0

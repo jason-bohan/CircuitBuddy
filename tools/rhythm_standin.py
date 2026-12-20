@@ -29,7 +29,7 @@ LIT = (55, 150, 215)  # a drawn note in a synth slot's Note view
 
 
 class RhythmStandin:
-    def __init__(self, image=None, pack=7, channels=tuple(range(8))):
+    def __init__(self, image=None, pack=7, channels=tuple(range(8)), track8_module=None):
         from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_HOOK_CODE
         from unicorn.arm_const import (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3,
                                        UC_ARM_REG_SP, UC_ARM_REG_LR)
@@ -37,6 +37,9 @@ class RhythmStandin:
         self.sp, self.lr = UC_ARM_REG_SP, UC_ARM_REG_LR
         self.image = bytes(image or IMAGE.read_bytes())
         self.pack, self.channels = pack, channels
+        # An Arrhythmia engine the pack publishes on Track 8 ("formant"), as the card's
+        # engine status reports it; None for a pack without one.
+        self.track8_module = track8_module
         self.cpu = cpu = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
         cpu.mem_map(0, 0x10000)
         cpu.mem_map(HOST & ~0xFFF, 0x1000)
@@ -105,6 +108,13 @@ class RhythmStandin:
             self.call(self.header[5], 1, index, 256 + 2 * velocity if velocity else 0)
         return self.take_midi()
 
+    def knob(self, index, delta):
+        """A relative turn of a Rhythm macro knob (1 Start, 3 Length), as the host
+        reports it: the module reads the low 16 bits as signed."""
+        if self.running:
+            self.call(self.header[5], 5, index, delta & 0xFFFF)
+        return self.take_midi()
+
     def tap(self, index):
         return self.button(index, True) + self.button(index, False)
 
@@ -165,6 +175,9 @@ def sdk_answer(model, msg, channels, pack):
     cmd, rest = body[5], body[6:]
     if cmd == 0x7F:
         return [sdk_reply(0x7F, active(model))]
+    if cmd == 0x10 and rest == [0x0B]:   # card engine status
+        engine = getattr(model, "track8_module", None)
+        return [engine_status(engine, pack)] if engine else []
     if cmd == 0x7D and len(rest) >= 5:   # read 32 bytes at a 14-bit address
         address = rest[3] << 7 | rest[4]
         data = bytes(model.cpu.mem_read(address, 32))
@@ -193,6 +206,25 @@ def sdk_answer(model, msg, channels, pack):
             model.start()
         return []
     return []
+
+
+def engine_status(name, pack, crc=0xE5973C87):
+    """The card's engine status, SDK layout 5 (as tests/engines/formant-live.mjs
+    builds it): a loaded, stable engine NAME for PACK, with matching candidate and
+    resident CRCs. Struct words travel as five big-endian 7-bit digits."""
+    reply = [0] * 253
+    reply[:11] = [0xF0, *SDK, 0x10, 0x0B, 69, 5, 29]
+    reply[151], reply[154], reply[241], reply[252] = 6, 3, 1, 0xF7
+    b = bytearray(48)
+    b[0:4] = b"EOP1"
+    b[8], b[9], b[16], b[17] = 1, 6, pack, 6
+    b[12:16] = b[20:24] = struct.pack("<I", crc)
+    b[40:40 + len(name)] = name.encode()
+    for i in range(12):
+        w, = struct.unpack_from("<I", b, 4 * i)
+        for j in range(5):
+            reply[11 + 5 * i + j] = (w >> (28 - 7 * j)) & 127
+    return reply
 
 
 def active(model):
