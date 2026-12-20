@@ -25,7 +25,9 @@ function newSession(liveJacquard) {
     removeItem: key => drafts.delete(key),
   };
   const packets = [];
-  const binding = () => ({pack, project});
+  // A Follow returns one stable binding for this session.
+  const followedProject = {pack, project};
+  const binding = () => followedProject;
   const kit = {binding, sendKitHit(packet) { packets.push([...packet]); return true; }};
   const fm = {send() {}};
   const rack = engineSlots({kit, fm, report() {}});
