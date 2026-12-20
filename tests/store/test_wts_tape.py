@@ -81,6 +81,88 @@ class TapeBrowser(unittest.TestCase):
                                             zip(dry["samples"], fallback["samples"], strict=True)), 1e-6)
                 self.assertIn("error", render("rhythm-fx.js"))
 
+    def test_tape_drag_bends_a_held_wts_note_and_recovers(self):
+        from playwright.sync_api import sync_playwright
+        with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:
+            with pw.chromium.launch(channel=os.getenv("CB_BROWSER_CHANNEL") or None) as browser:
+                page = browser.new_page()
+                page.goto(url + "/audio.js")
+                result = page.evaluate("""async () => {
+                    const {AudioRig} = await import("./audio.js");
+                    if(typeof AudioRig.prototype.setWtsTapeDrag!=="function")throw Error("Tape Drag is unimplemented");
+                    const rate=48000;
+                    async function render(drag,wts){
+                        const ctx=new OfflineAudioContext(2,rate,rate),rig=new AudioRig();
+                        window.AudioContext=function(){return ctx};
+                        ctx.resume=async()=>{};
+                        await rig.enable();
+                        rig.master(80,0,true);
+                        if(wts)rig.note(69,69,90);
+                        for(const t of [.06,.36,.82])
+                            rig.drum(0,80,t,[64,0,127,88,0,0,127,0],0);
+                        // Match render boundaries in the control as well as the gesture.
+                        for(const [time,held] of [[.25,true],[.62,false]]){
+                            ctx.suspend(time).then(()=>{
+                                if(drag)rig.setWtsTapeDrag(held);
+                                return OfflineAudioContext.prototype.resume.call(ctx);
+                            });
+                        }
+                        return await ctx.startRendering();
+                    }
+                    function frequency(data,start,end){
+                        let bestLag=0,bestEnergy=Infinity;
+                        for(let lag=97;lag<=145;lag++){
+                            let error=0;
+                            for(let i=Math.round(start*rate);i<Math.round(end*rate);i++)
+                                error+=(data[i]-data[i+lag])**2;
+                            if(error<bestEnergy){bestLag=lag;bestEnergy=error;}
+                        }
+                        return rate/bestLag;
+                    }
+                    const take=(await render(true,true)).getChannelData(0);
+                    const a=await render(false,false),b=await render(true,false);
+                    let drums=0;
+                    for(let ch=0;ch<2;ch++){
+                        const x=a.getChannelData(ch),y=b.getChannelData(ch);
+                        for(let i=0;i<x.length;i++)drums=Math.max(drums,Math.abs(x[i]-y[i]));
+                    }
+                    return {before:frequency(take,.16,.23),held:frequency(take,.48,.59),
+                            released:frequency(take,.88,.97),drums};
+                }""")
+                self.assertAlmostEqual(result["before"], 440, delta=5, msg=result)
+                self.assertAlmostEqual(result["held"], 370, delta=6, msg=result)
+                self.assertAlmostEqual(result["released"], 440, delta=5, msg=result)
+                # Separate offline filter graphs differ at the numerical
+                # noise floor; reject any peak difference above -90 dBFS.
+                self.assertLess(result["drums"], 3e-5, result)
+
+    def test_tape_drag_releases_on_pointer_up_and_view_exit(self):
+        from playwright.sync_api import expect, sync_playwright
+        with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:
+            call(url, {**backbeat(), "engine":"WTS"})
+            with pw.chromium.launch(channel=os.getenv("CB_BROWSER_CHANNEL") or None) as browser:
+                page = browser.new_page()
+                page.goto(url + "/?pattern=buddy-backbeat&card=sim")
+                expect(page.locator("#status")).to_contain_text("Loaded Buddy Backbeat")
+                page.locator("#play").click()
+                page.locator("#inserts").click()
+                page.locator("#menuRows").get_by_role("button", name="Tape FX").click()
+                drag=page.get_by_role("button", name="Hold Tape Drag")
+                drag.hover()
+                page.mouse.down()
+                expect(drag).to_have_attribute("aria-pressed", "true")
+                page.mouse.move(1,1)
+                page.mouse.up()
+                expect(drag).to_have_attribute("aria-pressed", "false")
+                drag.focus()
+                page.keyboard.down("Space")
+                expect(drag).to_have_attribute("aria-pressed", "true")
+                page.locator("#stepPage").click()
+                expect(page.locator("#tapeDrag")).to_be_hidden()
+                expect(page.locator("#tapeDrag")).to_have_attribute("aria-pressed", "false")
+                page.keyboard.up("Space")
+                expect(page.locator("#play")).to_have_attribute("aria-label", "Stop")
+
     def test_echo_throw_feeds_only_wts_while_held(self):
         from playwright.sync_api import sync_playwright
         with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:

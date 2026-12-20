@@ -229,7 +229,7 @@ function writeEditorStep(n,step){
  else steps[n]=step;
 }
 const mixer=$("panelMixer"),laneMix=Array.from({length:8},()=>({volume:100,pan:0,delay:0,reverb:0}));
-let sendFamily="delay";
+let sendFamily="delay",mixerMacroPage="volume";
 let tracks=names.map((_,i)=>({macro:[...defaults],mute:false,color:colours[i],sound:i}));
 // The saved pattern stores one lane per kit sound. Numbered engine slots
 // are a separate selection, including while a different keyboard engine plays.
@@ -271,6 +271,10 @@ const inPadMotion=()=>padSelected()&&editPage==="padMotion"&&!mixer.open;
    PAD_STYLE: a playing track is lit in its colour, a muted one unlit. The Buddy Grid guest
    keeps its own Buddy Mixer, which has no mute. */
 const mixerPads=()=>mixer.open&&!buddyPlayRack&&view==="Steps";
+const stockMixerArrows=()=>mixerPads()&&!modulePanel;
+const mixerHint=()=>"Knobs 1–8: "+(stockMixerArrows()?
+ (mixerMacroPage==="pan"?"Pan · Up returns to Level.":"Level · Down opens Pan."):
+ "Rhythm sample levels. Hold Shift for pan.")+" Session only; these trims are not saved.";
 function syncMuteRows(){
  const rows=$("mixerMuteRows")?.children??[];
  tracks.forEach((t,i)=>rows[i]?.setAttribute("aria-pressed",t.mute));
@@ -612,47 +616,54 @@ function setTape(patch){
 function editTape(changes){setTape({...tape,...changes});dirty();render();}
 $("tapeOn").onclick=()=>editTape({on:!tape.on});
 for(const knob of tapeControls)knob.oninput=()=>editTape({[knob.dataset.tape]:Number(knob.value)});
-const echoThrowButton=$("echoThrow");
-const echoThrowAvailable=()=>rig.engine==="WTS"&&keySound.value==="project";
-let echoHold=null;
-function releaseEchoThrow(){
- if(!echoHold)return;
- echoHold=null;
- rig.setWtsEchoThrow(false);
- echoThrowButton.setAttribute("aria-pressed","false");
-}
-async function holdEchoThrow(source){
- if(echoHold || !echoThrowAvailable() || echoThrowButton.disabled || $("tapeControls").hidden)return;
- const hold=echoHold={source};
- echoThrowButton.setAttribute("aria-pressed","true");
- try{
-   await enable();
-   if(echoHold===hold)rig.setWtsEchoThrow(true);
- }catch{
-   if(echoHold===hold){releaseEchoThrow();msg("Echo Throw needs browser audio.");}
+function momentaryTapeButton(id,label,apply){
+ const button=$(id);
+ let held=null;
+ function release(){
+   if(!held)return;
+   held=null;
+   apply(false);
+   button.setAttribute("aria-pressed","false");
  }
+ async function hold(source){
+   if(held || button.disabled || $("tapeControls").hidden)return;
+   const ticket=held={source};
+   button.setAttribute("aria-pressed","true");
+   try{
+     await enable();
+     if(held===ticket)apply(true);
+   }catch{
+     if(held===ticket){release();msg(label+" needs browser audio.");}
+   }
+ }
+ button.onpointerdown=e=>{
+   if(e.button!==0||!e.isPrimary||held)return;
+   e.preventDefault();
+   button.setPointerCapture(e.pointerId);
+   void hold(e.pointerId);
+ };
+ for(const type of ["pointerup","pointercancel","lostpointercapture"])
+   button.addEventListener(type,e=>{if(held?.source===e.pointerId)release();});
+ button.onkeydown=e=>{
+   if(!["Space","Enter"].includes(e.code))return;
+   e.preventDefault();e.stopPropagation();
+   if(!e.repeat)void hold(e.code);
+ };
+ button.onkeyup=e=>{
+   if(!["Space","Enter"].includes(e.code))return;
+   e.preventDefault();e.stopPropagation();
+   if(held?.source===e.code)release();
+ };
+ button.onblur=release;
+ return {button,release};
 }
-echoThrowButton.onpointerdown=e=>{
- if(e.button!==0||!e.isPrimary||echoHold)return;
- e.preventDefault();
- echoThrowButton.setPointerCapture(e.pointerId);
- void holdEchoThrow(e.pointerId);
-};
-for(const type of ["pointerup","pointercancel","lostpointercapture"])
- echoThrowButton.addEventListener(type,e=>{if(echoHold?.source===e.pointerId)releaseEchoThrow();});
-echoThrowButton.onkeydown=e=>{
- if(!["Space","Enter"].includes(e.code))return;
- e.preventDefault();e.stopPropagation();
- if(!e.repeat)void holdEchoThrow(e.code);
-};
-echoThrowButton.onkeyup=e=>{
- if(!["Space","Enter"].includes(e.code))return;
- e.preventDefault();e.stopPropagation();
- if(echoHold?.source===e.code)releaseEchoThrow();
-};
-echoThrowButton.onblur=releaseEchoThrow;
-window.addEventListener("blur",releaseEchoThrow);
-document.addEventListener("visibilitychange",()=>{if(document.hidden)releaseEchoThrow();});
+const tapeGestures=[
+ momentaryTapeButton("echoThrow","Echo Throw",held=>rig.setWtsEchoThrow(held)),
+ momentaryTapeButton("tapeDrag","Tape Drag",held=>rig.setWtsTapeDrag(held)),
+];
+function releaseTapeGestures(){for(const gesture of tapeGestures)gesture.release();}
+window.addEventListener("blur",releaseTapeGestures);
+document.addEventListener("visibilitychange",()=>{if(document.hidden)releaseTapeGestures();});
 
 // Browser session only: does not change a project, hardware or Rhythm sends.
 let unison={...defaultWtsUnison};
@@ -931,8 +942,11 @@ function showMenu(){
    $("unisonUnavailable").hidden=unisonPlayable;
  }
  $("tapeControls").hidden=!tapePage;
- echoThrowButton.disabled=!echoThrowAvailable();
- if(!tapePage || echoThrowButton.disabled)releaseEchoThrow();
+ const gesturesAvailable=rig.engine==="WTS"&&keySound.value==="project";
+ for(const {button,release} of tapeGestures){
+   button.disabled=!gesturesAvailable;
+   if(!tapePage || !gesturesAvailable)release();
+ }
  if(tapePage){
    $("tapeOn").textContent=tape.on?"Bypass Tape FX":"Enable Tape FX";
    $("tapeOn").setAttribute("aria-pressed",String(tape.on));
@@ -1156,7 +1170,10 @@ function render(){
    button.dataset.unimplemented=String(!shortcuts);
    button.title=shortcuts?action:"Not implemented in the simulator";
  }
- if(shortcuts&&(motion||editPage==="padLoop")){
+ if(stockMixerArrows()){
+   $("first").setAttribute("aria-label","Mixer Pan page");
+   $("second").setAttribute("aria-label","Mixer Level page");
+ }else if(shortcuts&&(motion||editPage==="padLoop")){
    $("first").setAttribute("aria-label","Next take");$("second").setAttribute("aria-label","Previous take");
  }else{
    $("first").setAttribute("aria-label","Show sounds 5 to 8");$("second").setAttribute("aria-label","Show sounds 1 to 4");
@@ -1256,8 +1273,21 @@ function render(){
    p.setAttribute("aria-pressed",String(Boolean(t?.mute)));
    p.title=t?"Track "+(i+1)+" "+names[t.sound]+(t.mute?" · Muted":" · Playing"):"Mixer";
    p.setAttribute("aria-label",t?"Mute track "+(i+1)+" "+names[t.sound]:"Unused in Mixer");});
- if(mixer.open)syncMuteRows();
- $("first").setAttribute("aria-pressed",tr>=4);$("second").setAttribute("aria-pressed",tr<4);$("soundColor").value=tracks[tr].color;
+ if(mixer.open){
+   syncMuteRows();
+   const hint=mixer.querySelector("p"),next=mixerHint();
+   if(hint.textContent!==next)hint.textContent=next;
+ }
+ const down=$("first"),up=$("second");
+ if(stockMixerArrows()){
+   down.removeAttribute("aria-pressed");up.removeAttribute("aria-pressed");
+   down.dataset.mixerArrowLit=String(mixerMacroPage==="volume");
+   up.dataset.mixerArrowLit=String(mixerMacroPage==="pan");
+ }else{
+   delete down.dataset.mixerArrowLit;delete up.dataset.mixerArrowLit;
+   down.setAttribute("aria-pressed",tr>=4);up.setAttribute("aria-pressed",tr<4);
+ }
+ $("soundColor").value=tracks[tr].color;
  const cueOverlay=cuePads?.active();
  cuePads?.paint(pad,sections.live,sections.pending,cursor>=0&&cursor%4<2,clock!==null);
  $("mute").textContent=(tracks[tr].mute?"Unmute ":"Mute ")+names[tr];
@@ -1428,7 +1458,7 @@ function dialTarget(i,shift=false){
    return {kind:"loopPosition",min:0,max:Math.ceil(lastLoopPosition()/markerUnit())};
  if(buddyShortcuts()&&editPage==="padLoop")return {kind:"padMacro",min:0,max:100};
  if(padPerformance()&&view==="Steps")return {kind:"padMacro",min:0,max:100};
- const kind=view==="TrackFX"?sendFamily:mixer.open?(shiftHeld()||shift?"pan":"volume"):"macro";
+ const kind=view==="TrackFX"?sendFamily:mixer.open?(shiftHeld()||shift||stockMixerArrows()&&mixerMacroPage==="pan"?"pan":"volume"):"macro";
  return {kind,lane:kind==="macro"?tr:i,min:kind==="pan"?-100:0,max:kind==="pan"?100:127};
 }
 function dialValue(i,{kind,lane}){
@@ -1677,7 +1707,7 @@ $("arpMode").onchange=e=>setArp(Number(e.target.value));
 for(const [id,i] of Object.entries(trackControls))$(id).oninput=e=>trackControl(i,Number(e.target.value));
 document.querySelector(".rhythm-case").after(mixer);
 $("panelMixerTitle").textContent="Buddy Mixer";
-mixer.querySelector("p").textContent="Knobs 1–8: Rhythm sample levels. Hold Shift for pan. Session only; these trims are not saved.";
+mixer.querySelector("p").textContent=mixerHint();
 mixer.addEventListener("close",()=>{if(!mixer.open){cancelDials();render();}});
 function closeMixer(){
  if(!mixer.open)return;
@@ -1689,6 +1719,7 @@ function openMixer(){
  cancelStepModifiers();leaveRhythmEffectView();
  if(mixer.open){closeMixer();render();return;}
  cancelDials();
+ mixerMacroPage="volume";
  $("panelMaster").value=$("master").value;
  const muteRows=$("mixerMuteRows");
  muteRows.replaceChildren();
@@ -1885,8 +1916,18 @@ for(const label of document.querySelectorAll(".global-knob")){
  knob.onpointercancel=knob.onlostpointercapture=knob.onpointerup=()=>drag=null;
  input.addEventListener("input",paint);knob.style.touchAction="none";paint();
 }
-$("first").onclick=()=>packPicker?.bank(1)|| (buddyShortcuts()&&["padMotion","padLoop"].includes(editPage)?turnTake(1):selectTrack(4+tr%4));
-$("second").onclick=()=>packPicker?.bank(-1)|| (buddyShortcuts()&&["padMotion","padLoop"].includes(editPage)?turnTake(-1):selectTrack(tr%4));
+function rhythmArrow(delta){
+ if(packPicker?.bank(delta))return;
+ if(stockMixerArrows()){
+   const next=delta>0?"pan":"volume";
+   if(mixerMacroPage!==next){cancelDials();mixerMacroPage=next;render();}
+   return;
+ }
+ if(buddyShortcuts()&&["padMotion","padLoop"].includes(editPage)){turnTake(delta);return;}
+ selectTrack((delta>0?4:0)+tr%4);
+}
+$("first").onclick=()=>rhythmArrow(1);
+$("second").onclick=()=>rhythmArrow(-1);
 $("sampleRecKey").onclick=showBuddyTake;
 $("patternSettingsKey").onclick=openMotion;
 $("gateKey").onclick=()=>{if(inPadMotion()){commitMotion();return;}showBuddyTake();$("padLoopToggle").click();};
@@ -1984,7 +2025,7 @@ function schedule(){
  }
 }
 function stop(){
- releaseEchoThrow();
+ releaseTapeGestures();
  if(clock!==null)modulePanel?.command({kind:"stop"});
  starting=false;
  finishPad();padHead=-1;heardMacros={};livePad.clear();sequencedPad.clear();phraseVoices.clear();padLoop.ends.clear();bloom.clear();

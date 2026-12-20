@@ -6,6 +6,8 @@ export const framePosition = scan => scan * (shapes.length - 1) / 127;
 export class Jacquard {
   constructor(ctx, layers, scan) {
     this.ctx = ctx;
+    this.activeSources = new Map();
+    this.dragCents = 0;
     const length = shapes[0].length;
     this.cycles = ctx.createBuffer(shapes.length, length, ctx.sampleRate);
     shapes.forEach((frame,index)=>{
@@ -33,6 +35,18 @@ export class Jacquard {
       gain.setTargetAtTime(this.weight(index,scan),now,.008);
     });
   }
+  setTapeDrag(held) {
+    const bend=held?-300:0;
+    if(bend===this.dragCents)return;
+    this.dragCents=bend;
+    const now=this.ctx.currentTime;
+    // Preserve each layer's unison offset. Only the WTS read speed bends;
+    // transport and envelope timing keep their normal clock.
+    for(const [source,detune] of this.activeSources){
+      source.detune.cancelAndHoldAtTime(now);
+      source.detune.setTargetAtTime(detune+bend,now,.032);
+    }
+  }
   start(note,velocity=127) {
     const hz = 440 * 2 ** ((note - 69) / 12);
     const now = this.ctx.currentTime;
@@ -42,11 +56,12 @@ export class Jacquard {
       source.buffer=this.cycles;
       source.loop=true;
       source.playbackRate.value=hz*this.cycles.duration;
-      source.detune.value=detune;
+      source.detune.value=detune+this.dragCents;
+      this.activeSources.set(source,detune);
       envelope.gain.setValueAtTime(0,now);
       envelope.gain.linearRampToValueAtTime(.22*velocity/127,now+.012);
       source.connect(envelope).connect(bus);
-      source.onended=()=>{source.disconnect();envelope.disconnect();};
+      source.onended=()=>{this.activeSources.delete(source);source.disconnect();envelope.disconnect();};
       source.start(now);
       return {source,envelope};
     });

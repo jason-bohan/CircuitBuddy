@@ -36,6 +36,77 @@ STATE = """() => {
 
 @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_MIXER_TEST") == "1", "opt-in Chromium simulator test")
 class TestRhythmMixerMutePads(unittest.TestCase):
+    def test_stock_mixer_arrows_switch_macro_pages_without_selecting_tracks(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        web = Path(__file__).resolve().parents[2] / "web"
+        with ThreadingHTTPServer(("127.0.0.1", 0), partial(QuietServer, directory=str(web))) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with sync_playwright() as pw, pw.chromium.launch(
+                    executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None,
+                    args=["--mute-audio", "--autoplay-policy=no-user-gesture-required"],
+                ) as browser:
+                    page = browser.new_page()
+
+                    def instrument(route):
+                        response = route.fetch()
+                        route.fulfill(response=response, body=response.text() + PROBE)
+
+                    page.route("**/lab.js", instrument)
+                    page.goto(f"http://127.0.0.1:{server.server_port}/")
+                    page.wait_for_function("!!window.mixProbe")
+                    page.evaluate("""() => {
+                      const rig = mixProbe.rig, set = rig.setRhythmMix.bind(rig);
+                      window.mixerEdits=[];
+                      rig.setRhythmMix = (lane,values) => {mixerEdits.push([lane,values]); set(lane,values);};
+                    }""")
+                    page.locator("#play").click()
+                    page.locator("#mixerKey").click()
+                    before = page.evaluate(STATE)
+                    down, up = page.locator("#first"), page.locator("#second")
+                    expect(page.get_by_label("Track 1 level", exact=True)).to_have_value("100")
+                    expect(down).to_have_attribute("data-mixer-arrow-lit", "true")
+                    expect(up).to_have_attribute("data-mixer-arrow-lit", "false")
+                    down.click()
+                    expect(up).to_have_attribute("data-mixer-arrow-lit", "true")
+                    expect(down).to_have_attribute("data-mixer-arrow-lit", "false")
+                    expect(page.locator("#panelMixer p").first).to_contain_text("Pan")
+                    pan7 = page.get_by_label("Track 7 pan", exact=True)
+                    expect(pan7).to_have_value("0")
+                    pan7.press("End")
+                    expect(pan7).to_have_value("100")
+                    expect(page.get_by_label("Track 8 pan", exact=True)).to_have_value("0")
+                    up.focus()
+                    up.press("Enter")
+                    level7 = page.get_by_label("Track 7 level", exact=True)
+                    expect(level7).to_have_value("100")
+                    level7.press("ArrowDown")
+                    expect(level7).to_have_value("99")
+                    self.assertEqual(page.evaluate("mixerEdits"), [[6,{"pan":1}], [6,{"volume":99}]])
+                    after = page.evaluate(STATE)
+                    for key in ("tr","mute","pressed","rows"):
+                        self.assertEqual(after[key], before[key], key)
+                    expect(page.locator("#play")).to_have_attribute("aria-label", "Stop")
+                    page.locator("#mixerKey").click()
+                    expect(down).to_have_attribute("aria-label", "Show sounds 5 to 8")
+                    expect(down).not_to_have_attribute("data-mixer-arrow-lit", "true")
+                    down.click()
+                    self.assertEqual(page.evaluate("mixProbe.tr"), before["tr"]+4)
+
+                    # Buddy Grid keeps its existing modifier and bank behavior.
+                    page.goto(f"http://127.0.0.1:{server.server_port}/?pattern=buddy-backbeat&card=sim&keys=drums&view=kit-grid")
+                    page.wait_for_function("!!window.mixProbe")
+                    page.locator("#mixerKey").click()
+                    expect(down).to_have_attribute("aria-label", "Show sounds 5 to 8")
+                    expect(page.get_by_label("Track 1 level", exact=True)).to_have_value("100")
+                    down.click()
+                    expect(page.get_by_label("Track 1 level", exact=True)).to_have_value("100")
+            finally:
+                server.shutdown()
+                thread.join(timeout=2)
+
     def test_top_row_mutes_tracks_and_silences_them(self):
         from playwright.sync_api import sync_playwright
 
