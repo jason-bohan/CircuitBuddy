@@ -17,7 +17,8 @@ export class RhythmPatternOrder {
       // On a first mid-cycle request, join the existing forward playhead.
       this.phase=tick%cycle(this.active);
     }
-    if(this.phase===0)this.active=requested;
+    this.cycleStart=this.phase===0;
+    if(this.cycleStart)this.active=requested;
     const phase=this.phase;
     this.phase=(phase+1)%cycle(this.active);
     if(this.active==="reverse")return end-phase;
@@ -25,4 +26,17 @@ export class RhythmPatternOrder {
     if(this.active==="ping-pong"&&phase>=width)return end-(phase-width+1);
     return start+phase;
   }
+}
+
+// Six integer units per sixteenth note represent all straight and triplet rates.
+export const rhythmSyncLabels = Object.freeze(["1/4","1/4T","1/8","1/8T","1/16","1/16T","1/32","1/32T"]);
+export const rhythmSyncUnits = Object.freeze([24,16,12,8,6,4,3,2]);
+export const rhythmDefaultSyncRate = 4;
+export const rhythmUnitsPerStep = 6;
+
+// Map positions on the unswung grid to seconds within the current swing pair.
+export function rhythmTimeAt(units,stepSeconds,stretch){
+  const steps=Math.floor(units/rhythmUnitsPerStep);
+  const fraction=units/rhythmUnitsPerStep-steps;
+  return steps*stepSeconds+(steps%2?stretch:0)+fraction*(stepSeconds+(steps%2?-stretch:stretch));
 }

@@ -96,6 +96,9 @@
 .rhythm-case .stock-probability .pad[data-pattern-bound] {outline:2px solid #efd6a8;outline-offset:-3px}
 .rhythm-case .stock-probability .pad[data-play-order="active"] {background:#f0f5ff;color:#22272b}
 .rhythm-case .stock-probability .pad[data-play-order="queued"] {outline:2px solid #ffad66;outline-offset:-3px}
+.rhythm-case .stock-probability .pad[data-sync-rate="active"] {background:#f0f5ff;color:#22272b}
+.rhythm-case .stock-probability .pad[data-sync-rate="queued"] {outline:2px solid #ffad66;outline-offset:-3px}
+
 
 /* Micro timing slots are independent; lit pads keep the track color. */
 .rhythm-case .stock-probability .pad[data-micro-lit=true][aria-pressed=true] {background:var(--ink);color:#242624}
