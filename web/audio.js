@@ -152,6 +152,7 @@ export class AudioRig {
     src.connect(shaper);shaper.connect(hp);hp.connect(lp);lp.connect(g);g.connect(output);
     this.scheduled.add(src);src.onended=()=>{this.scheduled.delete(src);for(const node of [src,shaper,hp,lp,g])node.disconnect();};
     src.start(at,offset,duration);
+    return src;
   }
   note(id,note,velocity=127){
     const synth=this.engine==="Organ"?this.organ:this.jacquard;
