@@ -1,0 +1,193 @@
+"""A Circuit Rhythm stand-in for linked route tests (docs/LINKED_ROUTE_TESTS.md).
+
+The shipped Buddy Grid module (rhythm-companion/02cbgrid.mod) runs in Unicorn as
+the Arrhythmia ABI-4 host would run it. Around it, a thin model of the host
+answers what the bridge asks over MIDI:
+
+- Novation settings query (F0 00 20 29 01 63 49): track channels and the pack
+- Arrhythmia SDK (F0 00 20 29 00 60 ..): 7F status, 7D memory read, 04 image
+  write (stops the module), 05 restart (checks the image CRC, then re-runs the
+  module's init from its own memory), 06 picker stop/start
+- the pattern mailbox: reads answer with an empty project; writes are recorded
+
+The SDK model follows web/jacquard-record.js and the pinned SDK's loader, not
+the real 7474 host: only the Renode bench (#542) checks that.
+"""
+import struct
+import zlib
+from pathlib import Path
+
+IMAGE = Path(__file__).resolve().parents[1] / "rhythm-companion/02cbgrid.mod"
+SDK = (0x00, 0x20, 0x29, 0x00, 0x60)
+FILES = (0x00, 0x20, 0x29, 0x01, 0x63)
+REGION = 0x400
+LEDS = 0x8000
+STATUS = 0x3D0
+HOST = 0x0806A570
+STUBS = 0x08070000
+LIT = (55, 150, 215)  # a drawn note in a synth slot's Note view
+
+
+class RhythmStandin:
+    def __init__(self, image=None, pack=7, channels=tuple(range(8))):
+        from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_HOOK_CODE
+        from unicorn.arm_const import (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3,
+                                       UC_ARM_REG_SP, UC_ARM_REG_LR)
+        self.regs = (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3)
+        self.sp, self.lr = UC_ARM_REG_SP, UC_ARM_REG_LR
+        self.image = bytes(image or IMAGE.read_bytes())
+        self.pack, self.channels = pack, channels
+        self.cpu = cpu = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
+        cpu.mem_map(0, 0x10000)
+        cpu.mem_map(HOST & ~0xFFF, 0x1000)
+        cpu.mem_map(STUBS, 0x1000)
+        # ABI-4 host words: 4 note_port, 5 param, 6 ui (0: native panel elsewhere), 7 MIDI out.
+        cpu.mem_write(HOST, struct.pack("<8I", 0x31485243, 4, 0, 0, STUBS + 0x101, STUBS + 0x201,
+                                        STUBS + 0x301, STUBS + 1))
+        for at in (0, 0x100, 0x200):
+            cpu.mem_write(STUBS + at, bytes.fromhex("01207047"))  # return 1 (queued)
+        cpu.mem_write(STUBS + 0x300, bytes.fromhex("00207047"))   # return 0
+        self.out, self.notes, self.params = [], [], []
+        cpu.hook_add(UC_HOOK_CODE, lambda arm, *_: self.out.append(arm.reg_read(self.regs[0])),
+                     begin=STUBS, end=STUBS)
+        cpu.hook_add(UC_HOOK_CODE, lambda arm, *_: self.notes.append(tuple(arm.reg_read(r) for r in self.regs[:3])),
+                     begin=STUBS + 0x100, end=STUBS + 0x100)
+        cpu.hook_add(UC_HOOK_CODE, lambda arm, *_: self.params.append(tuple(arm.reg_read(r) for r in self.regs[:3])),
+                     begin=STUBS + 0x200, end=STUBS + 0x200)
+        cpu.mem_write(REGION, self.image)
+        self.header = struct.unpack_from("<7I", self.image)
+        self.pad_map = self.image[self.image.index(bytes.fromhex("25262718")):][:96]
+        self.queue = REGION + len(self.image)
+        self.frame_no = 0
+        self.running = False
+        self.restarts = 0
+        self.pattern_writes = []
+        self.received = []          # channel messages the bridge sent the Rhythm
+        self.start()
+
+    # --- the module -------------------------------------------------------------
+    def call(self, entry, *args):
+        self.cpu.reg_write(self.sp, 0xF000)
+        self.cpu.reg_write(self.lr, 0x9001)
+        for reg, arg in zip(self.regs, (LEDS, *args)):
+            self.cpu.reg_write(reg, arg & 0xFFFFFFFF)
+        self.cpu.emu_start(REGION + entry, 0x9000, count=200000)
+        return self.cpu.reg_read(self.regs[0])
+
+    def start(self):
+        self.header = struct.unpack_from("<7I", bytes(self.cpu.mem_read(REGION, 28)))
+        self.call(self.header[3])
+        self.running = True
+
+    def frame(self):
+        """One host frame (about 10.6 ms at 94 Hz): the module's MIDI out, as messages."""
+        if self.running:
+            self.call(self.header[4], self.frame_no)
+            self.frame_no += 1
+            self.serve_mailbox()
+        return self.take_midi()
+
+    def clock(self, event, pos=0, bpm=120):
+        """event 1 Start, 2 pulse at pos (0-95 in a bar), 3 Stop."""
+        if self.running:
+            self.call(self.header[6], event, pos, bpm)
+        return self.take_midi()
+
+    def button(self, index, down=True):
+        """A Rhythm button (8 Sample, 9 Note, 13 Patterns, 19 Down, 20 Up, 0-7 numbers)."""
+        if self.running:
+            self.call(self.header[5], 2, index, int(down))
+        return self.take_midi()
+
+    def pad(self, index, velocity=96):
+        """Press (velocity > 0) or release a pad, 0-31 from the top left."""
+        if self.running:
+            self.call(self.header[5], 1, index, 256 + 2 * velocity if velocity else 0)
+        return self.take_midi()
+
+    def tap(self, index):
+        return self.button(index, True) + self.button(index, False)
+
+    def take_midi(self):
+        words, self.out = self.out, []
+        return [[w & 0xFF, (w >> 8) & 0x7F, (w >> 16) & 0x7F] for w in words]
+
+    def serve_mailbox(self):
+        word, = struct.unpack("<I", self.cpu.mem_read(0x3F4, 4))
+        if word >> 24 != 0x50:
+            return
+        op, n, seq = self.cpu.mem_read(self.queue + 4, 3)
+        for i in range(n):
+            entry = self.queue + 16 + i * 328
+            if op == 1:   # read: an empty native pattern, steps 1-16
+                self.cpu.mem_write(self.queue + 8, struct.pack("<I", 19))
+                self.cpu.mem_write(entry + 4, struct.pack("<HH", 15, 15))
+                self.cpu.mem_write(entry + 8, bytes(320))
+            elif op == 2:
+                self.pattern_writes.append((self.cpu.mem_read(entry, 1)[0], bytes(self.cpu.mem_read(entry + 168, 160))))
+        self.cpu.mem_write(0x3F4, struct.pack("<I", (0x44 << 24) | (seq << 16) | 1))
+
+    # --- what the bridge sees ----------------------------------------------------
+    def status(self):
+        tag, gen, pattern, capture, result, base, page, safe, running, pulse = struct.unpack(
+            "<2I8B", bytes(self.cpu.mem_read(STATUS, 16)))
+        return dict(tag=tag, gen=gen, pattern=pattern, capture=capture, result=result, base=base, page=page,
+                    safe=safe, running=running, pulse=pulse)
+
+    def led(self, p):
+        """A pad's RGB light."""
+        leds = self.cpu.mem_read(LEDS, 224)
+        return tuple(leds[self.pad_map[3 * p + k]] for k in range(3))
+
+    def receive(self, msg):
+        """A message from the bridge. Returns the Rhythm's replies, as messages."""
+        msg = list(msg)
+        if msg[0] != 0xF0:
+            self.received.append(msg)
+            return []
+        body = msg[1:-1]
+        if tuple(body[:5]) == FILES and body[5:6] == [0x49]:
+            reply = [0xF0, *FILES, 0x09, *self.channels] + [0] * 10
+            reply[25:] = [self.pack, 0xF7]
+            return [reply]
+        if tuple(body[:5]) != SDK:
+            return []
+        cmd, rest = body[5], body[6:]
+        if cmd == 0x7F:
+            return [self.sdk_reply(0x7F, self.active())]
+        if cmd == 0x7D:   # read 32 bytes at a 14-bit address
+            address = rest[3] << 7 | rest[4]
+            data = bytes(self.cpu.mem_read(address, 32))
+            return [self.sdk_reply(0x7D, [*rest[:5], *[n for b in data for n in (b >> 4, b & 15)]])]
+        if cmd == 0x04:   # write into the module image; the uploader stops the module first
+            self.running = False
+            offset, nibbles = rest[1] << 7 | rest[2], rest[3:]
+            data = bytes(nibbles[i] << 4 | nibbles[i + 1] for i in range(0, len(nibbles) - 1, 2))
+            self.cpu.mem_write(REGION + offset, data)
+            return []
+        if cmd == 0x05:   # restart: the loader's checks, then the module's own init
+            image = bytearray(self.cpu.mem_read(REGION, len(self.image)))
+            magic, size, crc = struct.unpack_from("<3I", image)
+            image[8:12] = bytes(4)
+            if magic == 0x324D5243 and size == len(self.image) and zlib.crc32(image) == crc:
+                self.restarts += 1
+                self.start()
+            return [self.sdk_reply(0x7F, self.active())]
+        if cmd == 0x06:   # picker: 06 00 stop, 06 01 01 start the card's module
+            if rest[:1] == [0]:
+                self.running = False
+            else:
+                self.cpu.mem_write(REGION, self.image)
+                self.start()
+            return []
+        return []
+
+    def active(self):
+        a = [0] * 13
+        if self.running:
+            a[0], a[11] = 3, 1   # a module in front, and it is Buddy Grid
+        return a
+
+    @staticmethod
+    def sdk_reply(cmd, data):
+        return [0xF0, *SDK, cmd, *data, 0xF7]

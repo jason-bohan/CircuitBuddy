@@ -19,6 +19,10 @@ The handoffs between them are written by hand in each test: an expected SysEx fr
 
 ## Step 1 · One CI chain with no hardware
 
+**Done for Go CR** ([#540](https://github.com/jason-bohan/CircuitBuddy/issues/540)): [`tests/linked/test_go_cr_chain.py`](../tests/linked/test_go_cr_chain.py), with the rig in [`tests/linked/chain.py`](../tests/linked/chain.py), the bridge harness in [`tests/linked/bridge-harness.mjs`](../tests/linked/bridge-harness.mjs) and the stand-in in [`tools/rhythm_standin.py`](../tools/rhythm_standin.py). It runs in `check_all`. Removing the bridge's Go CR wiring or making Go CR move the FM-1 roll again both fail it. To add a route, drive it with the rig's buttons, pads, encoders and transport, and assert on what each part received.
+
+What it doesn't cover yet: card file reads are stubbed in the harness (an empty project), and the FM-1 host's `--serve` mode passes SysEx only, so its other MIDI output doesn't reach the bridge.
+
 One Python test drives all three CI-able parts in sequence over pipes, with no hand-written frames between them:
 
 1. **FM-1 host** runs a script (`tap SEL` on a selected note) with `sysex_log` on. The test reads what the firmware actually sent.

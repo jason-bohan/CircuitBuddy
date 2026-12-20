@@ -41,6 +41,8 @@ def node_suites():
         results.append((f"node {version} (need 26 or later, as CI)", False))
         return
     for test in sorted((ROOT / "tests").rglob("*.mjs")):
+        if test.name.endswith("-harness.mjs"):
+            continue  # driven by a Python test (tests/linked), not a suite of its own
         run(f"node {test.name}", [node, "--experimental-test-module-mocks", "--no-warnings", str(test)])
 
 
