@@ -2,14 +2,13 @@
 the real bridge (web/fm1-bridge.js) under Node, and the shipped Buddy Grid module
 behind the Rhythm stand-in (tools/rhythm_standin.py). Each part only hears what
 the others actually send. Shared fixture: Track 3 Bass, MIDI 64 at step 10."""
-import json
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from chain import Chain, build_serve_host, node_ok  # noqa: E402
+from chain import Chain, build_serve_host, lane_storage, node_ok  # noqa: E402
 
 try:
     import unicorn  # noqa: F401
@@ -21,12 +20,7 @@ LIT = (55, 150, 215)
 
 
 def storage():
-    phrase = {"version": 1, "bars": 1, "notes": {"10": {"pitch": 64, "velocity": 96, "gate": 18}},
-              "chords": {}, "automation": {}}
-    slots = [None, {"type": 2, "patch": [32, 1, 70]},
-             {"type": 4, "patch": [50, 20, 0, 0, 80, 52, 96, 24, 0, 64], "phrase": phrase}]
-    return {"circuitbuddy.rhythm.followProject": json.dumps({"pack": 7, "project": 5}),
-            "CircuitBuddy.Slots.7.5": json.dumps(slots)}
+    return lane_storage({10: {"pitch": 64, "velocity": 96, "gate": 18}})
 
 
 @unittest.skipIf(unicorn is None, "unicorn is not installed")
@@ -36,7 +30,7 @@ class GoCrChain(unittest.TestCase):
     def setUpClass(cls):
         cls.folder = tempfile.TemporaryDirectory()
         cls.addClassCleanup(cls.folder.cleanup)
-        cls.host = build_serve_host(cls.folder.name)
+        cls.host = build_serve_host(cls.folder.name)  # (host, shim)
 
     def setUp(self):
         self.c = Chain(self.host, storage())

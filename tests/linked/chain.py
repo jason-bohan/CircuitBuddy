@@ -41,14 +41,33 @@ def build_serve_host(folder):
                             env={**os.environ, "FM1B_COMPANION": "1"}, capture_output=True, text=True, timeout=180)
     if result.returncode:
         raise AssertionError(result.stdout + result.stderr)
-    return app / "build/host/circuitbuddy_host"
+    # Stopgap (#544): see fm1_midi_line_buffer.c for why and the cleaner fix.
+    shim = Path(folder) / "fm1_midi_line_buffer.so"
+    subprocess.run(["cc", "-shared", "-fPIC", "-O2", "-o", str(shim),
+                    str(ROOT / "tests/linked/fm1_midi_line_buffer.c"), "-ldl"], check=True, timeout=60)
+    return app / "build/host/circuitbuddy_host", shim
+
+
+def lane_storage(notes=None, pack=7, project=5):
+    """Bridge storage for a followed project with Track 3 assigned to Bass.
+    notes: {step: {"pitch", "velocity", "gate"}} for its phrase."""
+    phrase = {"version": 1, "bars": 1, "notes": {str(k): v for k, v in (notes or {}).items()},
+              "chords": {}, "automation": {}}
+    slots = [None, {"type": 2, "patch": [32, 1, 70]},
+             {"type": 4, "patch": [50, 20, 0, 0, 80, 52, 96, 24, 0, 64], "phrase": phrase}]
+    return {"circuitbuddy.rhythm.followProject": json.dumps({"pack": pack, "project": project}),
+            f"CircuitBuddy.Slots.{pack}.{project}": json.dumps(slots)}
 
 
 class Chain:
     def __init__(self, host, storage, pack=7):
+        host, shim = host if isinstance(host, tuple) else (host, None)
         self.out_dir = tempfile.TemporaryDirectory()
+        env = {**os.environ, **({"LD_PRELOAD": str(shim)} if shim else {})}
         self.fm1 = subprocess.Popen([str(host), "--serve", self.out_dir.name], stdin=subprocess.PIPE,
-                                    stdout=subprocess.PIPE, text=True, bufsize=1)
+                                    stdout=subprocess.PIPE, text=True, bufsize=1, env=env)
+        self.midi_log, self.midi_at = Path(self.out_dir.name) / "midi_out.txt", 0
+        self.fm1_midi = []          # the FM-1's non-SysEx MIDI to the computer, as messages
         self.bridge = subprocess.Popen(["node", str(ROOT / "tests/linked/bridge-harness.mjs"), json.dumps(storage)],
                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
         self.lines = queue.Queue()
@@ -90,6 +109,26 @@ class Chain:
                 frame = list(bytes.fromhex(text[3:]))
                 self.fm1_out.append(frame)
                 self.to_bridge("fm", frame)
+        self.read_fm1_midi()
+
+    def read_fm1_midi(self):
+        """Notes and CCs the FM-1 sent over USB since the last read (midi_out.txt:
+        "306 ms: 9E 3A 64 -> USB"). Needs the line-buffer shim to arrive live."""
+        if not self.midi_log.exists():
+            return
+        with open(self.midi_log) as log:
+            log.seek(self.midi_at)
+            text = log.read()
+        complete = text[:text.rfind("\n") + 1]
+        self.midi_at += len(complete.encode())
+        for line in complete.splitlines():
+            match = re.match(r"\d+ ms: ([0-9A-F]{2}) ([0-9A-F]{2}) ([0-9A-F]{2}) ->(.*)", line)
+            if not match or "USB" not in match.group(4).split():
+                continue
+            status, d1, d2 = (int(match.group(i), 16) for i in (1, 2, 3))
+            msg = [status, d1] if status & 0xF0 in (0xC0, 0xD0) else [status] if status >= 0xF8 else [status, d1, d2]
+            self.fm1_midi.append(msg)
+            self.to_bridge("fm", msg)
 
     def fm1_value(self, key):
         lines = self.fm1_cmd(f"expect {key} -12345", lambda t: "expect" in t or t.startswith("fail"))
@@ -109,6 +148,10 @@ class Chain:
         self.pump(40)
         self.fm1_buttons()
         self.pump(40)
+
+    def fm1_key(self, key, velocity):
+        """A key on the FM-1 keyboard (0 = up)."""
+        self.fm1_cmd(f"key {key} {velocity}", lambda t: t.startswith("ok"))
 
     def fm1_turn(self, name, steps):
         self.fm1_cmd(f"turn {ENCODERS.index(name)} {steps}", lambda t: t.startswith("ok"))
@@ -171,6 +214,10 @@ class Chain:
             self.to_bridge("rhythm", msg)
         self.pump(30)
 
+    def rhythm_press(self, index, down=True):
+        for msg in self.rhythm.button(index, down):
+            self.to_bridge("rhythm", msg)
+
     def rhythm_start(self):
         self.playing, self.pos = True, 0
         for msg in self.rhythm.clock(1) + self.rhythm.clock(2, 0):
@@ -188,4 +235,6 @@ class Chain:
                 proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 proc.kill()
+                proc.wait()
+            proc.stdout.close()
         self.out_dir.cleanup()
