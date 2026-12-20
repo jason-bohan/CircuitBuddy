@@ -168,6 +168,7 @@ def valid_snapshot(p):
     try:
         pad_length = p.get("pressureBloom", {}).get("length", p["patternLength"])
         return (step_count(p["patternLength"]) and integer(p["bpm"], 40, 240)
+            and integer(p.get("swing", 50), 20, 80)
             and valid_kit(p["tracks"], p["steps"]) and valid_phrase(p["organLoop"])
             and ("trackTwo" not in p or valid_track_two(p["trackTwo"]))
             and ("bassLoop" not in p or (isinstance(p["bassLoop"], dict) and p["bassLoop"].get("rotor") == {} and valid_phrase(p["bassLoop"])))
