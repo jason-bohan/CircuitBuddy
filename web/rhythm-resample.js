@@ -14,10 +14,10 @@ export async function prepareRhythmResample(ctx){
   await ready;
 }
 
-export function startRhythmResample(ctx,master,onComplete){
+export function startRhythmResample(ctx,master,onComplete,onLevel){
   const node=new AudioWorkletNode(ctx,"rhythm-resample",{
     channelCount:2,channelCountMode:"explicit",
-    outputChannelCount:[1],processorOptions:{maxFrames:Math.floor(resampleSeconds*ctx.sampleRate)},
+    outputChannelCount:[1],processorOptions:{maxFrames:Math.floor(resampleSeconds*ctx.sampleRate),meter:!!onLevel},
   });
   let open=true,timeout;
   function dispose(){
@@ -30,7 +30,12 @@ export function startRhythmResample(ctx,master,onComplete){
   function failed(){
     if(dispose())onComplete(null,"Resample interrupted · slot unchanged");
   }
-  node.port.onmessage=({data:{frames,channels,peak}})=>{
+  node.port.onmessage=({data})=>{
+    if(data.type==="level"){
+      if(open)onLevel?.(data.peak);
+      return;
+    }
+    const {frames,channels,peak}=data;
     if(!dispose())return;
     if(!frames||!(peak>0.00001)){onComplete(null,"No audio captured · slot unchanged");return;}
     const clip=ctx.createBuffer(2,frames,ctx.sampleRate);

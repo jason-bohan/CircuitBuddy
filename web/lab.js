@@ -1979,11 +1979,29 @@ function cancelSampleRec(){
  const take=sampleRecTake;sampleRecTake=null;
  take?.capture?.cancel();releaseSampleRecInput(take);
 }
+const sampleRecInputMeter=$("sampleRecInputMeter"),sampleRecInputLevel=$("sampleRecInputLevel");
+const sampleRecInputDb=$("sampleRecInputDb"),sampleRecInputClip=$("sampleRecInputClip");
+function resetSampleRecMeter(){
+ sampleRecInputLevel.value=-60;
+ sampleRecInputDb.textContent="−∞ dBFS";
+ sampleRecInputClip.textContent="";
+}
+function updateSampleRecMeter(take,peak){
+ if(sampleRecTake!==take||sampleRecInputMeter.hidden||!Number.isFinite(peak))return;
+ const db=Math.min(0,20*Math.log10(peak));
+ sampleRecInputLevel.value=Math.max(-60,db);
+ sampleRecInputDb.textContent=db<-60?"< −60 dBFS":Math.round(db)+" dBFS";
+ // Latch a near-full-scale warning until this take ends, even for one transient.
+ if(peak>=.999&&!sampleRecInputClip.textContent)sampleRecInputClip.textContent="Clipping · lower input gain";
+}
 function paintSampleRec(covered){
  sampleRecGrid.hidden=view!=="SampleRec"||Boolean(covered);
  const download=$("downloadResample"),external=sampleRecExternal();
  $("sampleRecControls").hidden=sampleRecGrid.hidden;
  $("sampleRecDeviceLabel").hidden=!external;
+ const metering=!sampleRecGrid.hidden&&external&&!!sampleRecTake?.capture&&!sampleRecTake.finishing;
+ if(!metering&&!sampleRecInputMeter.hidden)resetSampleRecMeter();
+ sampleRecInputMeter.hidden=!metering;
  sampleRecSource.disabled=sampleRecDevice.disabled=!!sampleRecTake;
  download.hidden=sampleRecGrid.hidden;
  download.disabled=sampleRecGrid.hidden||exportingResample||!!sampleRecTake||!sampleRecSlots[sampleRecSlot];
@@ -2091,7 +2109,7 @@ async function toggleSampleRec(){
      if(clip)sampleRecSlots[slot]={audio:clip,external};
      render();msg(clip?(external?"External take":"Resample")+" captured in slot "+(slot+1)+" · This tab only":
        external&&message.startsWith("Resample")?"External recording interrupted · slot unchanged":message);
-   });
+   },external?peak=>updateSampleRecMeter(take,peak):undefined);
    take.pending=false;render();
  }catch(error){
    if(sampleRecTake!==take)return;

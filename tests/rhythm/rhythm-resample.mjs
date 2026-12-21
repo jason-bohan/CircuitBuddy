@@ -10,7 +10,7 @@ class AudioWorkletProcessor {
   }
 }
 runInNewContext(readFileSync(new URL("../../web/rhythm-resample-worklet.js",import.meta.url),"utf8"),{
-  AudioWorkletProcessor,
+  AudioWorkletProcessor, sampleRate:48000,
   registerProcessor(name,implementation){
     assert.equal(name,"rhythm-resample");
     Processor=implementation;
@@ -36,6 +36,21 @@ assert.equal(silence.messages[0].frames,4);
 assert.equal(silence.messages[0].peak,0);
 assert.equal(silence.process([[]],[[out]]),false);
 console.log("Rhythm resample frame cap, stereo, silent output and stop passed");
+
+const metered=new Processor({processorOptions:{maxFrames:10000,meter:true}});
+const quiet=new Float32Array(128).fill(.125),right=quiet.slice();
+right[7]=-1; // One clipped transient, on the right only.
+const silentOutput=new Float32Array(128);
+for(let block=0;block<38;block++){
+  metered.process([[quiet,block===0?right:quiet]],[[silentOutput]]);
+  const expected=block<18?0:block<37?1:2;
+  assert.equal(metered.messages.length,expected,"peak traffic is bounded to about 20 Hz");
+}
+assert.deepEqual(metered.messages,[{type:"level",peak:1},{type:"level",peak:.125}]);
+metered.port.onmessage();
+assert.equal(metered.messages[2].frames,38*128);
+assert.equal(metered.messages[2].channels[1][7],-1,"metering does not alter PCM");
+assert.ok(silentOutput.every(value=>value===0),"metering is not live monitoring");
 
 const {rhythmResampleWav}=await import("../../web/rhythm-resample.js");
 const channels=[Float32Array.of(.75,1,-1,.4),Float32Array.of(-.25,1,-1,-.4)];

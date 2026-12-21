@@ -1,10 +1,13 @@
 // Tap the simulator master without sending a second signal to the speakers.
 class RhythmResampleProcessor extends AudioWorkletProcessor {
-  constructor({processorOptions:{maxFrames}}){
+  constructor({processorOptions:{maxFrames,meter=false}}){
     super();
     this.channels=[new Float32Array(maxFrames),new Float32Array(maxFrames)];
     this.frames=0;
     this.peak=0;
+    this.meterInterval=meter?Math.ceil(sampleRate/20):0;
+    this.nextMeterFrame=this.meterInterval;
+    this.meterPeak=0;
     this.port.onmessage=()=>this.finish();
   }
   finish(){
@@ -16,13 +19,23 @@ class RhythmResampleProcessor extends AudioWorkletProcessor {
   process([input],[output]){
     if(!this.channels)return false;
     const count=Math.min(output[0].length,this.channels[0].length-this.frames);
+    let blockPeak=0;
     for(let i=0;i<count;i++){
       const left=input?.[0]?.[i]??0,right=input?.[1]?.[i]??left;
       this.channels[0][this.frames+i]=left;
       this.channels[1][this.frames+i]=right;
-      this.peak=Math.max(this.peak,Math.abs(left),Math.abs(right));
+      blockPeak=Math.max(blockPeak,Math.abs(left),Math.abs(right));
     }
     this.frames+=count;
+    this.peak=Math.max(this.peak,blockPeak);
+    if(this.meterInterval){
+      this.meterPeak=Math.max(this.meterPeak,blockPeak);
+      if(this.frames>=this.nextMeterFrame){
+        this.port.postMessage({type:"level",peak:this.meterPeak});
+        this.meterPeak=0;
+        this.nextMeterFrame=this.frames+this.meterInterval;
+      }
+    }
     if(this.frames===this.channels[0].length)this.finish();
     return !!this.channels;
   }
