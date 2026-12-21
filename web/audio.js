@@ -1,3 +1,4 @@
+import {sliceCounts,sliceFrameRange} from "./rhythm-slices.js";
 import {WtsTapeInsert, defaultTape} from "./wts-tape.js";
 import {WtsUnisonInsert,defaultWtsUnison} from "./wts-unison.js";
 import {Chorus} from "./chorus.js";
@@ -196,11 +197,10 @@ export class AudioRig {
     // In the mirrored buffer, start at the end of the same source window.
     let offset=reverse?Math.max(0,buffer.duration-start-duration):start;
     const slice=playback?.slice;
-    if(stock&&slice&&[4,8,16].includes(slice.count)&&Number.isInteger(slice.index)&&
+    if(stock&&slice&&sliceCounts.includes(slice.count)&&Number.isInteger(slice.index)&&
        slice.index>=0&&slice.index<slice.count){
       // Adjacent slices share the same frame boundary, even on odd-length samples.
-      const from=Math.floor(slice.index*buffer.length/slice.count);
-      const to=Math.floor((slice.index+1)*buffer.length/slice.count);
+      const [from,to]=sliceFrameRange(buffer.length,slice);
       duration=(to-from)/buffer.sampleRate;
       offset=(reverse?buffer.length-to:from)/buffer.sampleRate;
     }

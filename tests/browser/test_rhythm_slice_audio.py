@@ -34,8 +34,8 @@ class RhythmSliceNote(unittest.TestCase):
                             tracks[2].macro[1]=64;tracks[2].macro[2]=7;render();
                             const hits=[],play=rig.drum.bind(rig);
                             rig.drum=(...a)=>{hits.push(a);return play(...a);};
-                            window.sliceProbe={hits,seed:()=>{steps[129]={on:true,velocity:75,repeats:1,gate:2};},steps:()=>steps,tracks:()=>tracks,async pcm(args,stock=true){
-                              const rate=48000,frames=30723,c=new OfflineAudioContext(1,rate*.72,rate);
+                            window.sliceProbe={hits,flip:()=>{steps[128].sampleFlip=3;},seed:()=>{steps[129]={on:true,velocity:75,repeats:1,gate:2};},steps:()=>steps,tracks:()=>tracks,async pcm(args,stock=true){
+                              const rate=48000,frames=args[0]===3?24579:30723,c=new OfflineAudioContext(1,rate*.72,rate);
                               const probe=new rig.constructor({stockSampleTuning:()=>stock});
                               probe.ctx=c;probe.filter=c.createGain();probe.filter.connect(c.destination);
                               const sample=c.createBuffer(1,frames,rate),data=sample.getChannelData(0);
@@ -128,9 +128,11 @@ class RhythmSliceNote(unittest.TestCase):
                         page.locator("#play").click()
                         hits=page.evaluate("n=>sliceProbe.hits.slice(n).filter(a=>a[4]===2&&a[5]?.slice).slice(0,3)",n)
                         self.assertEqual([a[5]["slice"]["index"] for a in hits],[2,0,3])
+                        frames=24579 if hits[0][0]==3 else 30723
+                        boundaries=[(i*frames//4,(i+1)*frames//4) for i in [2,0,3]]
                         self.assertEqual([pcm(a)["span"] for a in hits],
-                                         [[7681,7681],[23043,7680],[0,7681]] if reverse else
-                                         [[15361,7681],[0,7680],[23042,7681]])
+                                         [[frames-end if reverse else start,end-start]
+                                          for start,end in boundaries])
 
                     check_order()
                     open_modes()
@@ -152,6 +154,56 @@ class RhythmSliceNote(unittest.TestCase):
                     self.assertNotEqual(bypass["span"],high["span"])
                     check_order(reverse=True)
                     self.assertEqual(page.evaluate("sliceProbe.steps()"),programmed)
+
+                    # Trim only source 2, slice 3 of 4. Start/Length are not track trim.
+                    hit(3)
+                    start=page.get_by_role("slider",name="Slice Start",exact=True)
+                    length=page.get_by_role("slider",name="Slice Length",exact=True)
+                    expect(start).to_have_value("2048")
+                    start.press("ArrowRight")
+                    expect(start).to_have_value("2080")
+                    start.press("Shift+ArrowLeft")
+                    expect(start).to_have_value("2079")
+                    length.press("Shift+ArrowLeft")
+                    expect(length).to_have_value("1023")
+                    window=lambda frames: [frames-(3102*frames//4096),
+                                           3102*frames//4096-2079*frames//4096]
+                    self.assertEqual(pcm(hit(3))["span"],window(30723))
+                    self.assertEqual(pcm(hit(4))["span"],[0,7681])
+                    self.assertEqual(page.evaluate("sliceProbe.tracks()[2].macro.slice(1,3)"),[64,7])
+
+                    open_modes()
+                    mode("8 slices").click()
+                    note.click()
+                    eighth=pcm(hit(3))
+                    self.assertEqual(eighth["span"],[19202,3841])
+                    open_modes()
+                    mode("4 slices").click()
+                    note.click()
+
+                    # A different-length sample flip keeps its own equal division.
+                    page.evaluate("sliceProbe.flip()")
+                    before=page.evaluate("sliceProbe.hits.length")
+                    page.locator("#play").click()
+                    page.wait_for_function("n=>sliceProbe.hits.slice(n).some(a=>a[0]===3&&a[4]===2&&a[5]?.slice)",arg=before)
+                    page.locator("#play").click()
+                    flipped=page.evaluate("n=>sliceProbe.hits.slice(n).find(a=>a[0]===3&&a[4]===2&&a[5]?.slice)",before)
+                    self.assertEqual(pcm(flipped)["span"],[6145,6145])
+                    page.evaluate("delete sliceProbe.steps()[128].sampleFlip")
+                    page.locator("#save").click()
+                    page.reload()
+                    page.locator("#load").click()
+                    expect(page.locator("#status")).to_have_text("Reloaded from this browser")
+                    page.get_by_role("button",name="Track 3",exact=True).click()
+                    note.click()
+                    self.assertEqual(pcm(hit(3))["span"],window(30723))
+                    self.assertEqual(pcm(hit(4))["span"],[0,7681])
+                    before=page.evaluate("sliceProbe.hits.length")
+                    page.locator("#play").click()
+                    page.wait_for_function("n=>sliceProbe.hits.slice(n).some(a=>a[0]===2&&a[4]===2&&a[5]?.slice?.index===2)",arg=before)
+                    page.locator("#play").click()
+                    resumed=page.evaluate("n=>sliceProbe.hits.slice(n).find(a=>a[0]===2&&a[4]===2&&a[5]?.slice?.index===2)",before)
+                    self.assertEqual(pcm(resumed)["span"],window(30723))
 
                     sample.click()
                     n=page.evaluate("sliceProbe.hits.length")
@@ -195,6 +247,7 @@ class SliceSnapshot(unittest.TestCase):
             pattern=backbeat()
             pattern["tracks"][2].update(sampleNoteMode="slice",sampleSliceCount=8)
             pattern["steps"][128]["sampleSlice"]={"index":3,"count":8}
+            pattern["tracks"][2]["sampleSliceTrims"]={"2:4:2":[2079,1023]}
             call(url,pattern)
             self.assertEqual(call(url)["pattern"],pattern)
             for field,value in [("sampleNoteMode","random"),("sampleSliceCount",12),("sampleSliceCount",True)]:
@@ -209,6 +262,15 @@ class SliceSnapshot(unittest.TestCase):
                         {"index":1,"count":12}, {"index":1,"count":4,"extra":0}]:
                 broken=backbeat()
                 broken["steps"][128]["sampleSlice"]=bad
+                with self.assertRaises(HTTPError) as invalid:
+                    call(url,broken)
+                self.assertEqual(invalid.exception.code,400)
+            self.assertEqual(call(url)["pattern"],pattern)
+
+            for bad in [None, [], {"2:4:4":[0,1]}, {"2:4:2":[4000,1024]},
+                        {"2:8:2":[0,0]}, {"8:4:2":[0,1]}, {"2:4:2":[True,14]}]:
+                broken=backbeat()
+                broken["tracks"][2]["sampleSliceTrims"]=bad
                 with self.assertRaises(HTTPError) as invalid:
                     call(url,broken)
                 self.assertEqual(invalid.exception.code,400)
