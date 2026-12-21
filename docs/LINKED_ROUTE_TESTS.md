@@ -52,6 +52,9 @@ The rest of [#550](https://github.com/jason-bohan/CircuitBuddy/issues/550) cover
 [#586](https://github.com/jason-bohan/CircuitBuddy/issues/586):
 - [Mixer + Note ARP](../tests/linked/test_bass_arp_chain.py) (BDY-01, BDY-02): with Track 3 Bass focused, holding Mixer and tapping Note sends one `AF 5C 2`, and the bridge opens Bass ARP on the FM-1 once (SysEx 109). The mode stays Off until SELECT sets Up on that lane, the FM-1 mixer stays shut, and the Rhythm is neither restarted nor written. Track 2 WTS opens its own live ARP (SysEx 109 with kind 2) and keeps its own mode. Resample, and a late Track 3 request after the focus moved to the drum kit, open nothing.
 
+[#599](https://github.com/jason-bohan/CircuitBuddy/issues/599):
+- [303 keyboard](../tests/linked/test_303_keyboard_chain.py): with the 303 published on physical Track 8, Sample then Velocity selects Buddy Grid's 303 keyboard. A pad plays and releases the 303 through the host's note port on Track 8, and knob 1 sets its first macro (host parameter 6) from 64. Neither reaches the FM-1 or changes a synth lane, and no Rhythm pattern is written. Number 2 returns the pads to the FM-1's Track 2 WTS, and the 303 stays silent.
+
 [#592](https://github.com/jason-bohan/CircuitBuddy/issues/592): card reads are the bridge's own. The harness no longer stubs `web/rhythm-sample.js`. A synthetic card ([`tools/rhythm_card.py`](../tools/rhythm_card.py)) answers the Rhythm's file SysEx: the session begin and end, the directory, and project and sample reads with their CRC. Each test's card fixture becomes the followed project on that card. [Kit](../tests/linked/test_kit_chain.py) checks that following reads the project and only the samples its tracks use, writes nothing to the card, and sends no PCM for a sample whose read fails its checksum.
 
 What it doesn't cover yet: the synthetic card follows the bridge's reader and Novation's published layout, not a real card or the real 7474 host (step 3).
