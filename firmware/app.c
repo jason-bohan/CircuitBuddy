@@ -966,12 +966,27 @@ static void cb_edit_organ(unsigned stops,unsigned speed){
  * Idle clock never starts Play. After a silent lost bridge, stop showing
  * stale playback even if the FM-1 itself remains connected to USB. */
 static unsigned cb_led_transport;
+/* Notes sounding from the Rhythm's streams, by pitch 29..103: one bit per MIDI channel.
+ * The keys light for these as well as for the ones held. */
+static uint16_t cb_led_notes[75];
+static void cb_led_note(unsigned channel,unsigned note,unsigned on){
+    if(note<29 || note>103)return;
+    if(on)cb_led_notes[note-29]|=(uint16_t)(1u<<channel);else cb_led_notes[note-29]&=(uint16_t)~(1u<<channel);
+}
+static uint32_t cb_led_sounding_keys(void){
+    uint32_t keys=0;
+    for(unsigned k=0;k<27;k++){
+        unsigned pitch=29+cb_octave*12+k;
+        if(pitch<=103 && cb_led_notes[pitch-29])keys|=1u<<k;
+    }
+    return keys;
+}
 static void vz_clock(unsigned status);   /* visualizer-panel.h */
 static int vz_input(uint32_t buttons,uint32_t push,unsigned overlay);
 static uint32_t cb_led_last_transport;
 static void cb_led_realtime(unsigned status){
     if(status==250 || status==251)cb_led_transport=1;
-    else if(status==252)cb_led_transport=0;
+    else if(status==252){cb_led_transport=0;memset(cb_led_notes,0,sizeof cb_led_notes);}
     if(status==248 || status==250 || status==251)cb_led_last_transport=plat_ms();
 }
 static enum cb_panel_record cb_record_lamp(void){
@@ -991,6 +1006,7 @@ static enum cb_panel_record cb_record_lamp(void){
 }
 static void cb_update_panel_leds(void){
     static uint32_t old_modes=~0u,old_keys;
+    const uint32_t lit_keys=cb_held|cb_led_sounding_keys();
     static unsigned old_playing;
     static enum cb_panel_record old_record;
     if(cb_led_transport && plat_ms()-cb_led_last_transport>=2000u)cb_led_transport=0;
@@ -1007,9 +1023,9 @@ static void cb_update_panel_leds(void){
     }
     if(cb_arp_led())modes|=1u<<B_ARP;
     enum cb_panel_record record=cb_record_lamp();
-    if(modes==old_modes && cb_held==old_keys && cb_led_transport==old_playing && record==old_record)return;
-    old_modes=modes;old_keys=cb_held;old_playing=cb_led_transport;old_record=record;
-    cb_panel_leds(modes,cb_held,cb_led_transport,record);
+    if(modes==old_modes && lit_keys==old_keys && cb_led_transport==old_playing && record==old_record)return;
+    old_modes=modes;old_keys=lit_keys;old_playing=cb_led_transport;old_record=record;
+    cb_panel_leds(modes,lit_keys,cb_led_transport,record);
 }
 static uint8_t cb_module_view;
 static void modules_reply(const uint8_t *p,unsigned n);
@@ -1017,6 +1033,7 @@ static void modules_reply(const uint8_t *p,unsigned n);
 #include "rhythm-modules.h"
 #include "buddy-play-direct.h"
 static void cb_silence_voices(void){
+    memset(cb_led_notes,0,sizeof cb_led_notes);
     kit_panic();
     synth_arp_release(0);
     synth_arp_release(1);
@@ -1045,6 +1062,7 @@ static void cb_poll_inputs(void){
         bass_release(2);chord_release(2);fm_release(2);organ_silence(2);bass_clock_seen=0;
         for(unsigned i=0;i<6;i++)memset(&track_wts[i],0,sizeof track_wts[i]);
         for(unsigned pitch=0;pitch<75;pitch++)cb_seq_velocity[pitch]=cb_slot_voices[pitch]=0;
+        memset(cb_led_notes,0,sizeof cb_led_notes);
     }
     uint32_t packet,from;
     unsigned budget=128;
@@ -1052,6 +1070,12 @@ static void cb_poll_inputs(void){
         if(phone_request(packet,from))continue;
         unsigned status=(packet>>8)&255,note=(packet>>16)&127,velocity=(packet>>24)&127;
         if((status&0xf0)==0xb0 && note==123){cb_silence_voices();continue;}
+        {   /* the melodic streams (Buddy tracks 2..8, synth slots, primary WTS): light their keys */
+            unsigned ch=status&15,kd=status&240;
+            if(status<240 && ch>=2 && ch!=13 && (kd==144 || kd==128))cb_led_note(ch,note,kd==144 && velocity);
+            else if(status<240 && kd==176 && (note==120 || note==123))
+                for(unsigned p=0;p<75;p++)cb_led_notes[p]&=(uint16_t)~(1u<<ch);
+        }
         if(status>=248){cb_led_realtime(status);bass_clock(status);vz_clock(status);continue;}
         /* Legacy channel 15 carries the primary WTS stream, not Track 8. */
         if(track_two_bass_armed && status<240 && (status&15)==14)continue;

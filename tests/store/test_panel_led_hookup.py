@@ -38,6 +38,20 @@ class PanelLEDHookup(unittest.TestCase):
         self.assertEqual(rows[1][rows[1].index("white") + 1].count("#"), 1)
         self.assertEqual(rows[2][rows[2].index("white") + 1], "." * 16)
 
+    def test_sounding_notes_light_their_keys(self):
+        rows = self.replay(
+            "wait 80", "leds",
+            "midi USB 9E 3B 64", "wait 40", "leds",      # primary WTS stream
+            "midi USB 8E 3B 00", "wait 40", "leds",
+            "midi USB 98 41 64", "wait 40", "leds",      # a synth slot's stream
+            "key 2 down", "wait 40", "leds",             # held and sounding together
+            "key 2 up", "midi USB B8 7B 00", "wait 40", "leds",   # all notes off
+            "midi USB 9E 3B 64", "midi USB FA", "midi USB FC", "wait 40", "leds",
+        )
+        lit = [row[row.index("white") + 1] + row[row.index("black") + 1] for row in rows]
+        self.assertEqual([keys.count("#") for keys in lit], [0, 1, 0, 1, 2, 0, 0])
+        self.assertNotEqual(lit[1], lit[3])
+
     def test_local_record_does_not_light_play(self):
         rows = self.replay(
             "wait 80", "sysex f0 7d 43 42 41 04 03 f7", "wait 40",
