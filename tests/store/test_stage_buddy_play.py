@@ -7,7 +7,8 @@ import unittest
 import wave
 from pathlib import Path
 
-import numpy as np
+import array
+import math
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -16,11 +17,13 @@ from tools.rhythm_card import project  # noqa: E402
 
 
 def stereo(path, seconds, rate=48000):
-    t = np.arange(round(seconds * rate)) / rate
-    tone = (8000 * np.sin(2 * np.pi * 261.6 * t)).astype("<i2")
+    frames = array.array("h")
+    for i in range(round(seconds * rate)):
+        value = round(8000 * math.sin(2 * math.pi * 261.6 * i / rate))
+        frames.extend((value, value))
     with wave.open(str(path), "wb") as w:
         w.setparams((2, 2, rate, 0, "NONE", ""))
-        w.writeframes(np.repeat(tone, 2).tobytes())
+        w.writeframes(frames.tobytes())
     return path
 
 

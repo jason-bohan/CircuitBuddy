@@ -80,18 +80,32 @@ def pack_name(category):
 
 
 def mono(path, frames=None):
-    import numpy as np
+    """Mix a stereo 16-bit 48 kHz capture to mono, trim it and fade its last 10 ms."""
+    import array
+    import sys
     with wave.open(str(path)) as source:
         check(source.getparams()[:3] == (2, 2, RATE), f"Expected a stereo 16-bit 48 kHz capture: {path}")
-        pcm = np.frombuffer(source.readframes(source.getnframes()), "<i2")
-    out = pcm.reshape(-1, 2).mean(axis=1)
+        pcm = array.array("h", source.readframes(source.getnframes()))
+    if sys.byteorder == "big":
+        pcm.byteswap()
+    left, right = pcm[0::2], pcm[1::2]
     if frames is not None:
-        out = out[:frames]
-    out = out.copy()
-    fade = min(480, len(out))
-    out[len(out) - fade:] *= np.linspace(1, 0, fade)
-    check(len(out) and max(abs(out)) >= 128, f"Silent capture: {path}")
-    return out.round().astype("<i2")
+        left, right = left[:frames], right[:frames]
+    count = len(left)
+    fade = min(480, count)
+    out = array.array("h", bytes(2 * count))
+    peak = 0
+    for i in range(count):
+        value = (left[i] + right[i]) / 2
+        if i >= count - fade:
+            value *= (count - 1 - i) / max(1, fade - 1)
+        value = round(value)
+        out[i] = value
+        peak = max(peak, abs(value))
+    check(count and peak >= 128, f"Silent capture: {path}")
+    if sys.byteorder == "big":
+        out.byteswap()
+    return out
 
 
 def write_mono(path, pcm):
