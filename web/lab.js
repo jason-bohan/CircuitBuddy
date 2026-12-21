@@ -1,3 +1,4 @@
+import {sliceUnits,sliceCounts as stockSliceCounts,sliceTrimKey,defaultSliceTrim,validSliceTrims} from "./rhythm-slices.js";
 import {RhythmNoteRepeat,rhythmRepeatRates} from "./rhythm-note-repeat.js";
 import {stockTuneByte,stockTuneStep} from "./rhythm-macros.js";
 import {simulatorPacks} from "./simulator-packs.js";
@@ -234,9 +235,33 @@ function fillStep(lane,tick,verse){
 }
 const probabilityLevel=hit=>hit.probability??8;
 const gateLength=hit=>hit.gate??1;
-const stockSampleModes=["one-shot","gated","loop"],stockSliceCounts=[4,8,16];
+const stockSampleModes=["one-shot","gated","loop"];
 const stockSliceMode=track=>track.sampleNoteMode==="slice";
 const stockSliceCount=track=>track.sampleSliceCount??16;
+function readSliceTrim(track,sound,count,index){
+ return track.sampleSliceTrims?.[sliceTrimKey(sound,count,index)];
+}
+function slicePlayback(track,sound,slice){
+ const trim=readSliceTrim(track,sound,slice.count,slice.index);
+ return trim?{...slice,trim}:slice;
+}
+function dialSliceTrim({lane,sound,count,index}){
+ return readSliceTrim(tracks[lane],sound,count,index)??defaultSliceTrim(count,index);
+}
+function changeSliceTrim(i,target,value){
+ const {lane,sound,count,index}=target,track=tracks[lane];
+ // A drag is pinned to the source and division it started on.
+ if(view!=="SliceNote"||cardBusy||lane!==tr||track.sound!==sound||stockSliceCount(track)!==count||
+    Math.max(0,sliceSelected)!==index)return;
+ const old=dialSliceTrim(target),trim=[...old],part=i-1;
+ trim[part]=clamp(value,part?1:0,sliceUnits-old[1-part]);
+ if(trim[part]===old[part])return;
+ const key=sliceTrimKey(sound,count,index),equal=defaultSliceTrim(count,index);
+ const map={...track.sampleSliceTrims};
+ if(trim[0]===equal[0]&&trim[1]===equal[1])delete map[key];else map[key]=trim;
+ if(Object.keys(map).length)track.sampleSliceTrims=map;else delete track.sampleSliceTrims;
+ dirty();render();
+}
 function stockAudition(track){
  if(!rig.stockSampleTuning())return;
  const reverse=track.sampleReverse===true,choke=track.sampleChoke===true;
@@ -1678,6 +1703,11 @@ $("padTake").onchange=()=>selectTake(Number($("padTake").value));
 $("padTakeLock").onchange=()=>{bloom.setLocked($("padTakeLock").checked);render();};
 $("padLoopToggle").onclick=()=>{bloom.toggleLoop();dirty();render();};
 function dialTarget(i,shift=false){
+ if(view==="SliceNote"&&(i===1||i===2)&&stockSliceAvailable()&&!mixer.open&&!packPicker?.active()&&!cuePads?.active()){
+   const track=tracks[tr],target={kind:"sliceTrim",lane:tr,sound:track.sound,count:stockSliceCount(track),
+     index:Math.min(stockSliceCount(track)-1,Math.max(0,sliceSelected)),step:32};
+   return {...target,min:i===1?0:1,max:sliceUnits-dialSliceTrim(target)[2-i]};
+ }
  if(view==="Tempo"&&rig.stockSampleTuning())
    return i===0?{kind:"tempo",min:40,max:240}:i===1?{kind:"swing",min:20,max:80}:i===4?{kind:"clickLevel",min:0,max:100}:{kind:"unused",min:0,max:100};
  if(inPadMotion()&&view==="Steps")return {kind:"motion",min:0,max:motionMax(i)};
@@ -1693,9 +1723,11 @@ function dialTarget(i,shift=false){
  return {kind,lane:kind==="macro"?tr:i,min:kind==="pan"?-100:0,max:kind==="pan"?100:127};
 }
 // Preserve saved macro bytes; Shift changes only the stock trim gesture.
-const stockTrimDial=(i,target)=>target.kind==="macro"&&(i===1||i===2)&&rig.stockSampleTuning();
+const stockTrimDial=(i,target)=>target.kind==="sliceTrim"||target.kind==="macro"&&(i===1||i===2)&&rig.stockSampleTuning();
 const STOCK_TRIM_FINE_RATIO=4;
-function dialValue(i,{kind,lane}){
+function dialValue(i,target){
+ const {kind,lane}=target;
+ if(kind==="sliceTrim")return dialSliceTrim(target)[i-1];
  if(kind==="tempo")return bpm();
  if(kind==="clickLevel")return stockClickLevel;
  if(kind==="swing")return stockSwing;
@@ -1707,9 +1739,11 @@ function dialValue(i,{kind,lane}){
  if(kind==="stockTune")return stockTuneStep(tracks[lane].macro[0]);
  return kind==="macro"?tracks[lane].macro[i]:laneMix[lane][kind];
 }
-function changeDial(i,{kind,lane,min,max},value){
+function changeDial(i,target,value){
+ const {kind,lane,min,max}=target;
  const v=clamp(Math.round(value),min,max);
  if(kind==="unused")return;
+ if(kind==="sliceTrim"){changeSliceTrim(i,target,v);return;}
  if(kind==="tempo"){
    if(v!==bpm()){$("tempo").value=v;$("tempo").onchange();}
    return;
@@ -1770,6 +1804,12 @@ for(let i=0;i<8;i++){
      title.textContent=(i+1)+" "+(kind==="unused"?"":name);
      read.hidden=kind==="unused";read.textContent=result;
    }
+   if(kind==="sliceTrim"){
+     const name=i===1?"Slice Start":"Slice Length",percent=(100*v/sliceUnits).toFixed(1)+"%";
+     range.setAttribute("aria-label",name);range.setAttribute("aria-valuetext",percent);
+     range.disabled=cardBusy;
+     title.textContent=(i+1)+" "+name;read.textContent=percent;
+   }
    if(kind==="stockTune"){
      const cents=v===0?"Center":(v>0?"+":"")+v*20+" cents";
      range.setAttribute("aria-valuetext",cents);
@@ -1800,7 +1840,7 @@ for(let i=0;i<8;i++){
    const direction=["ArrowUp","ArrowRight"].includes(e.key)?1:["ArrowDown","ArrowLeft"].includes(e.key)?-1:0;
    if(!direction)return;
    e.preventDefault();e.stopPropagation();
-   const step=trim?(shiftHeld()||e.shiftKey?1:STOCK_TRIM_FINE_RATIO):target.step;
+   const step=trim?(shiftHeld()||e.shiftKey?1:target.step??STOCK_TRIM_FINE_RATIO):target.step;
    changeDial(i,target,dialValue(i,target)+direction*step);
  };
  const cancel=e=>{
@@ -2322,14 +2362,15 @@ for(let i=0;i<32;i++){
  sliceKeys.push(key);
  function play(pressure){
    if(sliceGrid.hidden||key.disabled)return;
-   const lane=tr,track=tracks[lane],count=stockSliceCount(track),epoch=sliceEpoch;
+   const lane=tr,track=tracks[lane],sound=track.sound,count=stockSliceCount(track),epoch=sliceEpoch;
    const velocity=stockFixedVelocity?96:pressure>0?clamp(Math.round(pressure*127),1,127):127;
-   const playback={...stockAudition(track),slice:{index,count}};
+   const playback={...stockAudition(track),slice:slicePlayback(track,sound,{index,count})};
+   if(sliceSelected!==index)cancelDials();
    sliceSelected=index;
-   paintSliceNote(false);
+   paintSliceNote(false);dials[1].paint();dials[2].paint();
    enable().then(()=>{
-     if(epoch!==sliceEpoch||sliceGrid.hidden||lane!==tr)return;
-     rig.drum(track.sound,velocity,rig.ctx.currentTime,track.macro,lane,playback);
+     if(epoch!==sliceEpoch||sliceGrid.hidden||lane!==tr||track.sound!==sound)return;
+     rig.drum(sound,velocity,rig.ctx.currentTime,track.macro,lane,playback);
    }).catch(()=>msg("Audio unavailable"));
  }
  bindLiveDrumHold(key,(owner,pressure)=>{
@@ -3211,11 +3252,11 @@ function schedule(){
     const {i,offset,units}=event,t=tracks[i],hit=hitFor(event);
     if(!canPlay(event,hit))return;
     const mode=stock?t.sampleMode:undefined,reverse=stock&&t.sampleReverse===true,choke=stock&&t.sampleChoke===true;
-    const sliceMode=stock&&stockSliceMode(t),slice=sliceMode?hit.sampleSlice:undefined;
+    const sound=stock?(hit.sampleFlip??t.sound):t.sound;
+    const sliceMode=stock&&stockSliceMode(t),slice=sliceMode&&hit.sampleSlice?slicePlayback(t,sound,hit.sampleSlice):undefined;
     const semitones=stock&&!sliceMode?hit.samplePitch:undefined;
     const playback=mode||reverse||choke||slice||semitones!==undefined?{mode,reverse,...(choke?{choke}:{}),
       ...(semitones!==undefined?{semitones}:{}),...(slice?{slice}:{}),gateSeconds:timeAt(offset+gateLength(hit)*units)-timeAt(offset)}:undefined;
-    const sound=stock?(hit.sampleFlip??t.sound):t.sound;
     const macro=stock?[...t.macro]:t.macro;
     const playHit=position=>{
       const args=[sound,hit.velocity,timeAt(offset+position),macro,i,playback];
@@ -3420,6 +3461,7 @@ async function loadProject(initial=false){if(cardBusy)return;modulePanel?.startT
   ||(t.sideChainPreset!==undefined&&!int(t.sideChainPreset,0,7))||(t.sideChainSource!==undefined&&!int(t.sideChainSource,0,7))
   ||(t.sampleNoteMode!==undefined&&!["keyboard","slice"].includes(t.sampleNoteMode))
   ||(t.sampleSliceCount!==undefined&&!stockSliceCounts.includes(t.sampleSliceCount))
+  ||(t.sampleSliceTrims!==undefined&&!validSliceTrims(t.sampleSliceTrims))
   ||(t.sampleChoke!==undefined&&typeof t.sampleChoke!=="boolean")||(t.stockStepLength!==undefined&&![16,32].includes(t.stockStepLength))
   ||(t.stockStart!==undefined&&!int(t.stockStart,0,31))||(t.stockEnd!==undefined&&!int(t.stockEnd,0,31))
   ||(t.stockStart??0)>(t.stockEnd??31)

@@ -125,6 +125,18 @@ def valid_pad_regions(regions, length=64):
         and valid_slides(r, 288000, length) for r in regions)
 
 
+def valid_slice_trims(trims):
+    if not isinstance(trims, dict):
+        return False
+    for key, trim in trims.items():
+        match = re.fullmatch(r"[0-7]:(4|8|16):([0-9]|1[0-5])", key)
+        if (not match or int(match[2]) >= int(match[1]) or not isinstance(trim, list)
+                or len(trim) != 2 or not integer(trim[0], 0, 4095)
+                or not integer(trim[1], 1, 4096 - trim[0])):
+            return False
+    return True
+
+
 def valid_kit(tracks, steps):
     return (isinstance(steps, list) and len(steps) == 512 and all(map(valid_step, steps))
         and isinstance(tracks, list) and len(tracks) == 8 and all(
@@ -136,6 +148,7 @@ def valid_kit(tracks, steps):
             and t.get("sampleNoteMode", "keyboard") in ("keyboard", "slice")
             and integer(t.get("sampleSliceCount", 16), 4, 16)
             and t.get("sampleSliceCount", 16) in (4, 8, 16)
+            and valid_slice_trims(t.get("sampleSliceTrims", {}))
             and all(integer(v, 0, 127) for v in t["macro"])
             and ("stockStepLength" not in t or integer(t["stockStepLength"], 16, 32)
                  and t["stockStepLength"] in (16, 32))
