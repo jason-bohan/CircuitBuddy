@@ -164,3 +164,48 @@ class RhythmExternalSampleRec(unittest.TestCase):
             finally:
                 server.shutdown()
                 thread.join(timeout=2)
+
+    def test_progress_waits_for_permission_advances_and_resets(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        web = Path(__file__).resolve().parents[2] / "web"
+        with ThreadingHTTPServer(("127.0.0.1", 0), partial(QuietServer, directory=str(web))) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with sync_playwright() as pw, pw.chromium.launch(
+                    executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None,
+                    args=["--mute-audio", "--autoplay-policy=no-user-gesture-required"],
+                ) as browser:
+                    page = browser.new_page()
+                    page.add_init_script("""
+                        navigator.mediaDevices.getUserMedia=()=>new Promise(resolve=>{
+                          window.startSilentInput=()=>{
+                            const ctx=new AudioContext(), dest=ctx.createMediaStreamDestination();
+                            window.inputFixture={ctx,dest};
+                            resolve(dest.stream);
+                          };
+                        });
+                    """)
+                    page.goto(f"http://127.0.0.1:{server.server_port}/")
+                    page.locator("#sampleRecKey").click()
+                    page.get_by_role("combobox", name="Recording source").select_option("external")
+                    record = page.locator("#recordOrgan")
+                    progress = page.get_by_role("progressbar", name="Sample recording progress", include_hidden=True)
+                    record.click()
+                    page.wait_for_function("Boolean(window.startSilentInput)")
+                    expect(record).to_have_accessible_name("Cancel external recording")
+                    expect(progress).to_be_hidden()
+                    page.evaluate("startSilentInput()")
+                    expect(progress).to_be_visible()
+                    page.wait_for_function('Number(document.querySelector(".sample-rec-progress")'
+                                           '.getAttribute("aria-valuenow")) > 0')
+                    record.click()
+                    expect(progress).to_be_hidden()
+                    expect(progress).to_have_attribute("aria-valuenow", "0")
+                    expect(page.locator("#status")).to_contain_text("No audio captured")
+                    page.wait_for_function('inputFixture.dest.stream.getAudioTracks()[0].readyState==="ended"')
+                    page.evaluate("inputFixture.ctx.close()")
+            finally:
+                server.shutdown()
+                thread.join(timeout=2)

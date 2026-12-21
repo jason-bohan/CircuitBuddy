@@ -11,7 +11,7 @@ import {buddyPlayPanel} from "./buddy-play-panel.js";
 import {controlNames,controlValue,defaultPatch,validPatch} from "./buddy-play-voice.js";
 import {bindHeldButton} from "./rhythm-gestures.js";
 import {TapTempo} from "./tap-tempo.js";
-import {prepareRhythmResample,startRhythmResample,resampleSeconds,rhythmResampleWav} from "./rhythm-resample.js";
+import {prepareRhythmResample,startRhythmResample,resampleSeconds,rhythmResampleWav,fixedResampleSteps,fixedResampleSeconds} from "./rhythm-resample.js";
 import {RhythmMetronome} from "./rhythm-metronome.js";
 import {RhythmPatternOrder,rhythmPlayOrderKeys,rhythmPlayOrders,rhythmSyncLabels,rhythmSyncUnits,
   rhythmDefaultSyncRate,rhythmTimeAt,rhythmUnitsPerStep} from "./rhythm-pattern-order.js";
@@ -1970,9 +1970,16 @@ function externalSampleError(error){
  return "Could not record external input · "+error.message;
 }
 let sampleRecSlot=8,sampleRecTake=null,sampleRecPreview=null,sampleRecEpoch=0,exportingResample=false;
+let sampleRecLoopEnabled=false,sampleRecLoopOwner=null;
 function stopSampleRecPreview(){
+ sampleRecLoopOwner=null;
  if(sampleRecPreview){sampleRecPreview.stop();sampleRecPreview=null;}
 }
+function releaseSampleRecLoop(owner){
+ if(!owner||sampleRecLoopOwner!==owner)return;
+ sampleRecEpoch++;stopSampleRecPreview();
+}
+window.addEventListener("blur",()=>releaseSampleRecLoop(sampleRecLoopOwner));
 function cancelSampleRec(){
  sampleRecEpoch++;
  stopSampleRecPreview();
@@ -1994,6 +2001,19 @@ function updateSampleRecMeter(take,peak){
  // Latch a near-full-scale warning until this take ends, even for one transient.
  if(peak>=.999&&!sampleRecInputClip.textContent)sampleRecInputClip.textContent="Clipping · lower input gain";
 }
+let sampleRecProgressState="";
+let sampleRecFixed=false,sampleRecLength=16;
+const sampleRecLimit=()=>sampleRecFixed?fixedResampleSeconds(sampleRecLength,bpm()):resampleSeconds;
+const showSampleRecSeconds=seconds=>String(Number(seconds.toFixed(2)));
+function paintSampleRecProgress(count){
+ const limit=sampleRecTake?.limit??resampleSeconds,state=count+"/"+limit;
+ if(state===sampleRecProgressState)return;
+ sampleRecProgressState=state;
+ sampleRecProgress.setAttribute("aria-valuenow",String(count));
+ sampleRecProgress.setAttribute("aria-valuetext",
+   showSampleRecSeconds(count*limit/16)+" of "+showSampleRecSeconds(limit)+" seconds recorded");
+ sampleRecProgressPads.forEach((pad,i)=>pad.toggleAttribute("data-filled",i<count));
+}
 function paintSampleRec(covered){
  sampleRecGrid.hidden=view!=="SampleRec"||Boolean(covered);
  const download=$("downloadResample"),external=sampleRecExternal();
@@ -2002,15 +2022,30 @@ function paintSampleRec(covered){
  const metering=!sampleRecGrid.hidden&&external&&!!sampleRecTake?.capture&&!sampleRecTake.finishing;
  if(!metering&&!sampleRecInputMeter.hidden)resetSampleRecMeter();
  sampleRecInputMeter.hidden=!metering;
+ sampleRecProgress.hidden=sampleRecGrid.hidden||!sampleRecTake?.capture||sampleRecTake.finishing;
+ if(sampleRecProgress.hidden||sampleRecProgressState==="")paintSampleRecProgress(0);
  sampleRecSource.disabled=sampleRecDevice.disabled=!!sampleRecTake;
  download.hidden=sampleRecGrid.hidden;
  download.disabled=sampleRecGrid.hidden||exportingResample||!!sampleRecTake||!sampleRecSlots[sampleRecSlot];
  download.title=sampleRecSlots[sampleRecSlot]?"Save the selected take as a mono WAV":"Record and select a take first";
+ $("sampleRecLoop").disabled=!!sampleRecTake;
+ $("sampleRecLoop").setAttribute("aria-pressed",String(sampleRecLoopEnabled));
  if(sampleRecGrid.hidden){
-   if(sampleRecTake||sampleRecPreview)cancelSampleRec();
+   if(sampleRecTake||sampleRecPreview||sampleRecLoopOwner)cancelSampleRec();
    return;
  }
  const take=sampleRecTake,record=$("recordOrgan");
+ const empty=sampleRecSlot>=names.length&&!sampleRecSlots[sampleRecSlot];
+ const limit=sampleRecLimit();
+ sampleRecFixedPanel.hidden=!empty||!!take;
+ sampleRecFixedToggle.setAttribute("aria-pressed",String(sampleRecFixed));
+ for(const [index,button] of sampleRecLengthPads.entries()){
+   const length=fixedResampleSteps[index],seconds=fixedResampleSeconds(length,bpm());
+   button.hidden=!sampleRecFixed;
+   button.disabled=seconds===null;
+   button.setAttribute("aria-pressed",String(sampleRecLength===length));
+   button.title=seconds===null?"Exceeds the demo’s eight-second limit at this tempo":showSampleRecSeconds(seconds)+" seconds";
+ }
  sampleRecPads.forEach((button,i)=>{
    const clip=sampleRecSlots[i];
    const label=names[i]??(clip?(clip.external?"External take ":"Resample ")+(i+1):"Empty");
@@ -2019,26 +2054,30 @@ function paintSampleRec(covered){
    button.setAttribute("aria-pressed",String(sampleRecSlot===i));
    button.disabled=!!take;
  });
- record.disabled=take?(take.pending&&!take.external)||take.finishing:sampleRecSlot<names.length||!!sampleRecSlots[sampleRecSlot];
+ record.disabled=take?(take.pending&&!take.external)||take.finishing:!empty||limit===null;
  record.setAttribute("aria-pressed",String(!!take));
  record.setAttribute("aria-label",external?(take?.pending?"Cancel external recording":
     take?"Stop external recording":"Record external input"):(take?"Stop resampling":"Start resampling"));
  const detail=take?.pending?(external?"Allow access to the audio input · press Record to cancel":"Preparing…"):
    take?.finishing?"Finishing…":take?"Recording · press Record to stop":
-   sampleRecSlot<names.length||sampleRecSlots[sampleRecSlot]?"Audition · select an empty slot to record":
+   !empty?(sampleRecLoopEnabled&&sampleRecSlots[sampleRecSlot]?
+     "Hold this pad to audition the loop":"Audition · select an empty slot to record"):
+   limit===null?"Fixed take exceeds eight seconds · choose fewer steps":
+   sampleRecFixed?"Fixed · "+sampleRecLength+" steps · "+showSampleRecSeconds(limit)+" seconds":
    "Empty slot · up to "+resampleSeconds+" seconds";
  $("viewInfo").textContent="Sample Rec · "+(external?"External input":"Resample")+" · Slot "+(sampleRecSlot+1)+" · "+detail;
 }
-async function selectSampleRecSlot(i){
+async function selectSampleRecSlot(i,owner=null){
  if(sampleRecGrid.hidden||sampleRecTake)return;
  const token=++sampleRecEpoch;
- stopSampleRecPreview();sampleRecSlot=i;render();
+ stopSampleRecPreview();sampleRecLoopOwner=owner;sampleRecSlot=i;render();
  if(i>=names.length&&!sampleRecSlots[i])return;
  try{
    await enable();
    if(token!==sampleRecEpoch||sampleRecGrid.hidden)return;
    const source=rig.ctx.createBufferSource();
    source.buffer=sampleRecSlots[i]?.audio??rig.drums[i];
+   source.loop=!!owner;
    const gain=rig.ctx.createGain();
    gain.gain.value=sampleRecSlots[i]?1:.55;
    source.connect(gain);gain.connect(rig.ctx.destination);
@@ -2049,6 +2088,11 @@ async function selectSampleRecSlot(i){
    sampleRecPreview=source;source.start();
  }catch(error){if(token===sampleRecEpoch)msg("Could not audition sample · "+error.message);}
 }
+$("sampleRecLoop").onclick=()=>{
+ if(sampleRecGrid.hidden||sampleRecTake)return;
+ sampleRecLoopEnabled=!sampleRecLoopEnabled;
+ sampleRecEpoch++;stopSampleRecPreview();render();
+};
 $("downloadResample").onclick=async ()=>{
  const slot=sampleRecSlot,clip=sampleRecSlots[slot];
  if(sampleRecGrid.hidden||!clip||sampleRecTake||exportingResample)return;
@@ -2072,11 +2116,11 @@ async function toggleSampleRec(){
    sampleRecTake.finishing=true;
    sampleRecTake.capture.stop();render();return;
  }
- const slot=sampleRecSlot;
- if(slot<names.length||sampleRecSlots[slot])return;
+ const slot=sampleRecSlot,limit=sampleRecLimit();
+ if(slot<names.length||sampleRecSlots[slot]||limit===null)return;
  cancelSampleRec();
  const external=sampleRecExternal(),deviceId=sampleRecDevice.value;
- const take=sampleRecTake={pending:true,external};
+ const take=sampleRecTake={pending:true,external,limit};
  render();
  try{
    if(external&&!navigator.mediaDevices?.getUserMedia)
@@ -2109,21 +2153,71 @@ async function toggleSampleRec(){
      if(clip)sampleRecSlots[slot]={audio:clip,external};
      render();msg(clip?(external?"External take":"Resample")+" captured in slot "+(slot+1)+" · This tab only":
        external&&message.startsWith("Resample")?"External recording interrupted · slot unchanged":message);
-   },external?peak=>updateSampleRecMeter(take,peak):undefined);
+   },external?peak=>updateSampleRecMeter(take,peak):undefined,(frames,maxFrames)=>{
+     if(sampleRecTake!==take||sampleRecProgress.hidden||!Number.isFinite(frames))return;
+     paintSampleRecProgress(Math.max(0,Math.min(16,Math.floor(16*frames/maxFrames))));
+   },limit);
    take.pending=false;render();
  }catch(error){
    if(sampleRecTake!==take)return;
    cancelSampleRec();render();msg(external?externalSampleError(error):"Could not resample · "+error.message);
  }
 }
-for(let i=0;i<32;i++){
- if(i>=sampleRecSlots.length){
-   const unused=el("span",sampleRecGrid,"pad sample-rec-unused");
-   unused.setAttribute("aria-hidden","true");continue;
- }
+for(let i=0;i<sampleRecSlots.length;i++){
  const button=el("button",sampleRecGrid,"pad",String(i+1));
- button.type="button";button.onclick=()=>selectSampleRecSlot(i);sampleRecPads.push(button);
+ button.type="button";sampleRecPads.push(button);
+ const canLoop=()=>sampleRecLoopEnabled&&!sampleRecGrid.hidden&&!sampleRecTake&&!!sampleRecSlots[i];
+ let pointer=null,key=null,owner=null;
+ const begin=()=>{owner={};void selectSampleRecSlot(i,owner);};
+ const end=()=>{releaseSampleRecLoop(owner);owner=null;};
+ button.addEventListener("pointerdown",event=>{
+   if(event.button!==0||!canLoop()||pointer!==null||key!==null)return;
+   event.preventDefault();button.setPointerCapture(event.pointerId);pointer=event.pointerId;begin();
+ });
+ for(const eventName of ["pointerup","pointercancel","lostpointercapture"])button.addEventListener(eventName,event=>{
+   if(pointer!==event.pointerId)return;
+   pointer=null;end();
+ });
+ button.addEventListener("keydown",event=>{
+   if(!canLoop()||!["Enter","Space"].includes(event.code))return;
+   event.preventDefault();
+   if(!event.repeat&&key===null&&pointer===null){key=event.code;begin();}
+ });
+ button.addEventListener("keyup",event=>{
+   if(event.code!==key)return;
+   event.preventDefault();key=null;end();
+ });
+ button.addEventListener("blur",()=>{if(key!==null){key=null;end();}});
+ button.onclick=()=>{if(!canLoop())void selectSampleRecSlot(i);};
 }
+const sampleRecLower=el("div",sampleRecGrid,"sample-rec-lower");
+const sampleRecProgress=el("div",sampleRecLower,"grid sample-rec-progress");
+sampleRecProgress.hidden=true;
+sampleRecProgress.setAttribute("role","progressbar");
+sampleRecProgress.setAttribute("aria-label","Sample recording progress");
+sampleRecProgress.setAttribute("aria-valuemin","0");
+sampleRecProgress.setAttribute("aria-valuemax","16");
+const sampleRecProgressPads=Array.from({length:16},()=>{
+ const pad=el("span",sampleRecProgress,"pad");pad.setAttribute("aria-hidden","true");return pad;
+});
+const sampleRecFixedPanel=el("div",sampleRecLower,"grid sample-rec-fixed");
+sampleRecFixedPanel.hidden=true;
+sampleRecFixedPanel.setAttribute("role","group");
+sampleRecFixedPanel.setAttribute("aria-label","Sample recording length");
+const sampleRecFixedToggle=el("button",sampleRecFixedPanel,"pad","Fix");
+sampleRecFixedToggle.type="button";
+sampleRecFixedToggle.setAttribute("aria-label","Fixed recording length");
+sampleRecFixedToggle.onclick=()=>{if(!sampleRecFixedPanel.hidden){sampleRecFixed=!sampleRecFixed;render();}};
+const sampleRecLengthPads=fixedResampleSteps.map(steps=>{
+ const pad=el("button",sampleRecFixedPanel,"pad",String(steps));pad.type="button";
+ pad.setAttribute("aria-label",steps+" steps");
+ pad.onclick=()=>{
+   if(sampleRecFixed&&!sampleRecFixedPanel.hidden&&fixedResampleSeconds(steps,bpm())!==null){
+     sampleRecLength=steps;render();
+   }
+ };
+ return pad;
+});
 const liveDrumGrid=document.createElement("div");
 liveDrumGrid.className="grid stock-drum-pads";
 $("grid").after(liveDrumGrid);
@@ -3655,7 +3749,7 @@ $("muteHit").onclick=()=>{
 };
 for(const [field,hi] of [["velocity",127],["repeats",4]])$(field).oninput=()=>{if(midi){writeEditorStep(selected,{...editorStep(selected),[field]:clamp(Number($(field).value),1,hi)});dirty();render();}};
 const bpm=()=>clamp(Math.round(Number($("tempo").value)||112),40,240);
-$("tempo").onchange=()=>{tapTempo.reset();$("tempo").value=bpm();route();dirty();if(view==="Tempo")render();};$("master").oninput=()=>{route();sendState();};$("filter").oninput=route;
+$("tempo").onchange=()=>{tapTempo.reset();$("tempo").value=bpm();route();dirty();if(view==="Tempo"||view==="SampleRec")render();};$("master").oninput=()=>{route();sendState();};$("filter").oninput=route;
 function schedule(){
  if(repeatTakes.size){
    const now=rig.ctx.currentTime;syncRepeatTakes(now);checkpointRepeatTakes(now);
