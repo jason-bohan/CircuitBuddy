@@ -4,8 +4,9 @@ Buddy Grid module. Two pads in one column draw two pitches on the same step
 (AB). Holding one and turning Length (knob 4) selects it (AA) and sends a gate
 change (A8). The real bridge stores both pitches on that step, changes only the
 held one's gate, and the compiled FM-1 shows the roll and the held note's gate.
-Going back to the drum kit leaves the Bass patch as it was. Nothing is written
-to the Rhythm patterns.
+Going back to the drum kit leaves the Bass patch as it was. Holding an onset and
+tapping a later step on its row ties the note through that step (#614). Nothing
+is written to the Rhythm patterns.
 
 On an assigned WTS lane (contract row BDY-04, WTS half), a held hit's Scan is
 locked from FM-1 K3 (SysEx 85) and SEL clears it; K2 keeps editing the held
@@ -28,6 +29,7 @@ CB = [0xF0, 0x7D, 0x43, 0x42]
 CB_ROLL, CB_KIT_OR_DRUM = 10, (8, 11)     # FM-1 pages: piano roll; drum or Finger Drums
 SAMPLE, LENGTH = 8, 3                     # Rhythm button; zero-based macro knob
 C4_PAD, D4_PAD = 24, 8                    # step 1 of the Bass Note grid at base 60: C4 and D4
+C4_STEP4_PAD = 27                         # C4's row, step 4
 C4, D4 = 60, 62
 SLOTS = "CircuitBuddy.Slots.7.5"
 
@@ -103,6 +105,26 @@ class NoteGridChain(unittest.TestCase):
             c.to_bridge("rhythm", msg)
         c.pump(200)
         self.assertEqual(self.step1(), {C4: 5, D4: 21})
+
+    def test_hold_an_onset_and_tap_a_later_step_ties_through_it(self):
+        """#614: hold C4's onset about a third of a second, then tap step 4 on the same row."""
+        c = self.c
+        self.tap(C4_PAD)
+        self.assertEqual(self.step1(), {C4: 5})
+        c.rhythm_pad(C4_PAD)
+        c.pump(450)                         # past the module's hold time
+        c.rhythm_pad(C4_STEP4_PAD)
+        c.pump(60)
+        c.rhythm_pad(C4_STEP4_PAD, 0)
+        c.pump(100)
+        self.assertEqual(c.fm1_value("cb_detail_gate"), 24, "the FM-1 reads the tied gate while held")
+        c.rhythm_pad(C4_PAD, 0)
+        c.pump(300)
+        phrase = self.track3()["phrase"]
+        self.assertEqual(phrase["notes"], {"0": {"pitch": C4, "velocity": 96, "gate": 24}},
+                         "one C4 through step 4 (four sixteenths), no second attack")
+        self.assertEqual(phrase.get("chords", {}), {})
+        self.assertEqual(c.rhythm.pattern_writes, [])
 
     def test_back_to_the_drum_kit_keeps_the_bass_patch(self):
         c = self.c
