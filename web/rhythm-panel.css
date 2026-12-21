@@ -180,3 +180,6 @@
 .rhythm-case .stock-slice-note [data-live-marker="ready"] {background:#77582d;color:#fff2c8}
 .rhythm-case .stock-slice-note [data-live-marker="marked"] {background:#4e4737;color:#f8e6bc}
 .rhythm-case .stock-slice-note [data-live-marker="active"] {background:#f8f6eb;color:#242624}
+
+/* Keep the trigger pads' lane colors; Record is the stock armed indicator. */
+.rhythm-case:has(.stock-drum-pads:not([hidden])) #recordOrgan[aria-pressed="true"] {box-shadow:inset 0 -3px #ed6577}
