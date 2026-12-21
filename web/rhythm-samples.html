@@ -151,6 +151,9 @@ function showBridgeLink(state){
   bridgeLinkWarning.hidden=!warning;
   connectionBadge.hidden=!!warning;
   transportBadge.hidden=!!warning;
+}
+function updateBridgeLink(state){
+  showBridgeLink(state);
   if(state!==kitLinkState){
     kitLinkState=state;
     if(state==="connected"){if(kitPanel.open)void loadKitPacks();}
@@ -419,7 +422,7 @@ function showScan(scan){
   drawDisplay(liveScan.querySelector("svg"),{page:"engines",menuIndex:0,scan},menus.engines);
 }
 bridge.onclick=async()=>{
-  if(disconnect){arpArmAttempt++;arpReturnPanel.hidden=true;arpReturn=null;stopLine();phrasePanel.hidden=true;recorder=null;disconnect();disconnect=null;showBridgeLink(null);kit=null;kitPanel.hidden=true;kitPanel.open=false;liveScan.hidden=true;takeForm.hidden=true;offered=null;bridge.textContent="Connect FM-1 bridge";browse.disabled=false;setConnectionState("disconnected","Bridge disconnected. Reconnect FM-1 or Circuit Rhythm by USB and choose Connect FM-1 bridge to retry.");syncStatusBar();return;}
+  if(disconnect){arpArmAttempt++;arpReturnPanel.hidden=true;arpReturn=null;stopLine();phrasePanel.hidden=true;recorder=null;disconnect();disconnect=null;updateBridgeLink(null);kit=null;kitPanel.hidden=true;kitPanel.open=false;liveScan.hidden=true;takeForm.hidden=true;offered=null;bridge.textContent="Connect FM-1 bridge";browse.disabled=false;setConnectionState("disconnected","Bridge disconnected. Reconnect FM-1 or Circuit Rhythm by USB and choose Connect FM-1 bridge to retry.");syncStatusBar();return;}
   bridge.disabled=true;browse.disabled=true;form.hidden=true;result.hidden=true;audio.pause();
   setConnectionState("waiting",describeBridgeWaiting("bridge"));
   try{disconnect=await connectBridge(s=>{status.textContent=s;syncStatusBar();},showScan,offerTake,k=>{kit=k;kitPanel.hidden=false;syncStatusBar();},r=>{recorder=r;phrasePanel.hidden=false;syncStatusBar();},
@@ -427,9 +430,9 @@ bridge.onclick=async()=>{
       onHostedArpReturn:api=>{arpReturn=api;arpReturnPanel.hidden=false;showArpRoute(null);},
       onHostedArpRoute:showArpRoute,
       onTransport:()=>syncStatusBar(),
-      onLink:showBridgeLink,
+      onLink:updateBridgeLink,
       lengthMode:()=>document.querySelector("#takeLength").value,onMode:value=>{document.querySelector("#recordMode").value=value;syncStatusBar();}});bridge.textContent="Disconnect bridge";setConnectionState("connected",status.textContent);syncStatusBar();}
-  catch(e){showBridgeLink(null);const info=classifyConnectionError(e,{target:"bridge",portNames:await connectedPortNames()});setConnectionState(info.state,info.message,{retryAction:info.retryable?"bridge":null});browse.disabled=false;}finally{bridge.disabled=false;}
+  catch(e){updateBridgeLink(null);const info=classifyConnectionError(e,{target:"bridge",portNames:await connectedPortNames()});setConnectionState(info.state,info.message,{retryAction:info.retryable?"bridge":null});browse.disabled=false;}finally{bridge.disabled=false;}
 };
 const options=(select,rows)=>select.replaceChildren(...rows.map(r=>new Option(r.name,String(r.id))));
 async function files(){
