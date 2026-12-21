@@ -21,3 +21,27 @@ export function sliceFrameRange(frames,{index,count,trim}){
  }
  return [Math.floor(index*frames/count),Math.floor((index+1)*frames/count)];
 }
+
+// Capture uses the output clock so a slow paint or a queued audio buffer does
+// not move the cut to a point the listener has not heard yet.
+export function liveSliceOffset(ctx,startedAt,eventAt,duration){
+ const stamp=ctx.getOutputTimestamp?.();
+ const stamped=Number.isFinite(eventAt)&&stamp?.contextTime>0&&stamp?.performanceTime>0&&
+   Math.abs(eventAt-stamp.performanceTime)<1000;
+ const heard=stamped?stamp.contextTime+(eventAt-stamp.performanceTime)/1000:
+   ctx.currentTime-(ctx.outputLatency??0);
+ return Math.round((heard-startedAt)/duration*sliceUnits);
+}
+
+export function recordLiveSliceMark(marks,index,offset,count){
+ if(!sliceCounts.includes(count)||!Number.isInteger(index)||index<0||index>=count||
+    !Number.isInteger(offset)||offset<0||offset>=sliceUnits||
+    (marks.length?offset<=marks.at(-1).offset:offset!==0)||marks.some(mark=>mark.index===index))return false;
+ marks.push({index,offset});
+ return true;
+}
+
+export function liveSliceTrims(marks){
+ if(marks.length<2)return [];
+ return marks.map(({index,offset},i)=>[index,[offset,(marks[i+1]?.offset??sliceUnits)-offset]]);
+}

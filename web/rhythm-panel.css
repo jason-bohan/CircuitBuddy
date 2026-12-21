@@ -174,3 +174,9 @@
 .rhythm-case [data-beat-match]:not(:disabled) {background:#8b5371;color:#fff}
 .rhythm-case [data-beat-match][aria-pressed="true"] {background:#f5a7cf;color:#26101d}
 .rhythm-case [data-beat-match]:disabled:not([aria-pressed="true"]) {background:#4d3038;color:#aaa}
+
+/* Gold marks stock capture-ready pads; white identifies the current boundary. */
+.rhythm-case .stock-slice-note[data-live-slice="true"] [data-slice-step] {visibility:hidden}
+.rhythm-case .stock-slice-note [data-live-marker="ready"] {background:#77582d;color:#fff2c8}
+.rhythm-case .stock-slice-note [data-live-marker="marked"] {background:#4e4737;color:#f8e6bc}
+.rhythm-case .stock-slice-note [data-live-marker="active"] {background:#f8f6eb;color:#242624}
