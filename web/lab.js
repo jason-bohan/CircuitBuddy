@@ -1,3 +1,4 @@
+import {beatMatchOptions,validBeatMatch} from "./rhythm-beat-match.js";
 import {sliceUnits,sliceCounts as stockSliceCounts,sliceTrimKey,defaultSliceTrim,validSliceTrims} from "./rhythm-slices.js";
 import {RhythmNoteRepeat,rhythmRepeatRates} from "./rhythm-note-repeat.js";
 import {stockTuneByte,stockTuneStep} from "./rhythm-macros.js";
@@ -39,7 +40,8 @@ const colours=["#ffa977","#80d3ff","#8ce5a6","#e1b2ff","#ff878c","#f1ce80","#a3b
 const macros=["Tune","Start","Length","Slope","Distortion","HP Filter","LP Filter","Resonance"],defaults=[64,0,127,64,0,0,127,0];
 const stride=64;
 let patternLength=16,stockSwing=50,swingReturn=null;
-const storage="circuitbuddy.pattern.v3",rig=new AudioRig({stockSampleTuning:()=>!buddyPlayRack&&!modulePanel,sideChainSourceActive:lane=>!tracks[lane].mute}),pad=[],trackKeys=[],cancelTrackKeys=[],dials=[];
+const storage="circuitbuddy.pattern.v3",rig=new AudioRig({stockSampleTuning:()=>!buddyPlayRack&&!modulePanel,sideChainSourceActive:lane=>!tracks[lane].mute,
+ stockBeatMatchRate:(lane,sound)=>activeBeatMatch(tracks[lane],sound)?.rate}),pad=[],trackKeys=[],cancelTrackKeys=[],dials=[];
 let fxLocks=new FxLockStore(),fxLockSession=new FxLockSession(fxLocks);
 const trackHoldMS=500;
 let trackPress=null,clearHeld=false,clearNext=false,stockClickEnabled=false;
@@ -238,6 +240,19 @@ const gateLength=hit=>hit.gate??1;
 const stockSampleModes=["one-shot","gated","loop"];
 const stockSliceMode=track=>track.sampleNoteMode==="slice";
 const stockSliceCount=track=>track.sampleSliceCount??16;
+function activeBeatMatch(track,sound=track?.sound){
+ const match=track?.sampleBeatMatch;
+ return match&&match.sound===sound?match:undefined;
+}
+function matchesForTrack(track){
+ const buffer=rig.drums?.[track.sound],macro=track.macro;
+ const seconds=buffer?.duration*(1-macro[1]/128)*(macro[2]+1)/128;
+ return beatMatchOptions(seconds,bpm());
+}
+function selectStockSound(track,sound){
+ if(track.sound!==sound)delete track.sampleBeatMatch;
+ track.sound=sound;
+}
 function readSliceTrim(track,sound,count,index){
  return track.sampleSliceTrims?.[sliceTrimKey(sound,count,index)];
 }
@@ -1142,7 +1157,11 @@ function showMenu(){
 }
 const selectedTrack=()=>Math.floor(selected/stride);
 const trackControls={trackSlope:3,trackDrive:4,trackHigh:5,trackLow:6};
-function trackControl(i,v){tracks[selectedTrack()].macro[i]=clamp(v,0,127);dirty();render();}
+function trackControl(i,v){
+ const track=tracks[selectedTrack()];
+ if(i===0)delete track.sampleBeatMatch;
+ track.macro[i]=clamp(v,0,127);dirty();render();
+}
 const index=i=>(Math.floor(tr/4)*4+(i>>3))*stride+page*8+i%8;
 function msg(s){$("status").textContent=s;}
 let unsaved=false;
@@ -1216,7 +1235,7 @@ function sendState(force=false){
 }
 $("drumSound").replaceChildren(...names.map((name,i)=>new Option(name,String(i))));
 $("drumSound").onchange=async e=>{
- const lane=tr,track=tracks[lane];track.sound=Number(e.target.value);dirty();render();
+ const lane=tr,track=tracks[lane];selectStockSound(track,Number(e.target.value));dirty();render();
  await enable();
  const macro=rig.stockSampleTuning()&&stockSliceMode(track)
    ?track.macro.map((value,i)=>i===1?0:i===2?127:value):track.macro;
@@ -1607,7 +1626,7 @@ function release(i,cancel=false,owner){
    if(owner!==undefined&&owner!==heldBy)return;
    sampleFlipHold=null;
    if(!cancel&&!used&&view==="StockSample"&&lane===tr&&performance.now()-since<350&&tracks[lane].sound!==sound){
-     tracks[lane].sound=sound;dirty();
+     selectStockSound(tracks[lane],sound);dirty();
    }
    render();return;
  }
@@ -1736,7 +1755,10 @@ function dialValue(i,target){
  if(kind==="padMacro")return panelPatch()[i];
  if(kind==="loopStart"||kind==="loopEnd")return bloom.editor[kind]/markerUnit();
  if(kind==="loopPosition")return bloom.editor.loopStart/markerUnit();
- if(kind==="stockTune")return stockTuneStep(tracks[lane].macro[0]);
+ if(kind==="stockTune"){
+   const match=activeBeatMatch(tracks[lane]);
+   return match?Math.round(Math.log2(match.rate)*60):stockTuneStep(tracks[lane].macro[0]);
+ }
  return kind==="macro"?tracks[lane].macro[i]:laneMix[lane][kind];
 }
 function changeDial(i,target,value){
@@ -1766,7 +1788,10 @@ function changeDial(i,target,value){
  if(kind==="loopStart"||kind==="loopEnd"||kind==="loopPosition"){adjustPadMarker(kind,v*markerUnit());return;}
  if(kind==="stockTune"){
    const next=stockTuneByte(v);
-   if(tracks[lane].macro[0]!==next){tracks[lane].macro[0]=next;dirty();}
+   if(tracks[lane].macro[0]!==next||tracks[lane].sampleBeatMatch){
+     delete tracks[lane].sampleBeatMatch;
+     tracks[lane].macro[0]=next;dirty();
+   }
  }else if(kind==="macro"){tracks[lane].macro[i]=v;dirty();}
  else{
    laneMix[lane][kind]=v;
@@ -2413,11 +2438,23 @@ const sampleModeGrid=el("div",$("grid").parentElement,"grid stock-probability");
 stockStepGrid.after(sampleModeGrid);sampleModeGrid.hidden=true;
 sampleModeGrid.setAttribute("role","group");
 sampleModeGrid.setAttribute("aria-label","Sample Playback Mode");
-const sampleModePads=[],sampleSliceCountPads=[],sampleNoteModePads=[];
+const sampleModePads=[],sampleSliceCountPads=[],sampleNoteModePads=[],beatMatchPads=[];
 let sampleReversePad,sampleChokePad;
 for(let i=0;i<32;i++){
  const mode=stockSampleModes[i-24],p=el("button",sampleModeGrid,"pad");
  p.type="button";p.disabled=!mode&&i!==27&&i!==28;
+ if(i<2){
+   const direction=i===0?"shorter":"longer";
+   beatMatchPads.push({p,direction});p.dataset.pad=i+1;p.dataset.beatMatch=direction;
+   p.textContent=i===0?"Match −":"Match +";p.setAttribute("aria-label","Beat Match "+direction);
+   p.onclick=()=>{
+     if(sampleModeGrid.hidden||cardBusy)return;
+     const track=tracks[tr],match=matchesForTrack(track)[direction];
+     if(!match)return;
+     track.sampleBeatMatch={...match,sound:track.sound};dirty();render();
+   };
+   continue;
+ }
  if(i>=21&&i<=23){
    const count=stockSliceCounts[i-21];
    sampleSliceCountPads.push(p);
@@ -2480,7 +2517,13 @@ for(let i=0;i<32;i++){
 function paintStockSampleMode(covered){
  sampleModeGrid.hidden=view!=="SampleMode"||Boolean(covered);
  if(sampleModeGrid.hidden)return;
- const lane=tracks[tr];
+ const lane=tracks[tr],options=matchesForTrack(lane),active=activeBeatMatch(lane);
+ for(const {p,direction} of beatMatchPads){
+   const match=options[direction],chosen=active?.direction===direction;
+   p.disabled=cardBusy||!match;
+   p.setAttribute("aria-pressed",String(chosen));
+   p.title=chosen?active.steps+" steps at "+active.bpm+" BPM":match?match.steps+" steps":"No available tempo division";
+ }
  sampleModePads.forEach((p,i)=>{
    p.style.setProperty("--ink",lane.color);
    p.setAttribute("aria-pressed",String((lane.sampleMode??"one-shot")===stockSampleModes[i]));
@@ -3166,6 +3209,10 @@ function openStockEditor(name){
  cuePads?.cancel();
  cancelStepModifiers();closeMixer();leaveRhythmEffectView();cancelDials();cancelAll();
  view=name;if(name==="PatternSettings"&&page>=4)setPage(0);else render();
+ // Only an opening gesture needs to load the sound lengths for Beat Match.
+ if(name==="SampleMode"&&!rig.drums)enable().then(()=>{
+   if(view==="SampleMode")render();
+ }).catch(()=>msg("Audio unavailable"));
 }
 $("patternSettingsKey").onclick=e=>{
  if(!stockStepEditAvailable()){openMotion();return;}
@@ -3459,6 +3506,7 @@ async function loadProject(initial=false){if(cardBusy)return;modulePanel?.startT
  if(p.version!==3||!int(p.patternLength,8,64)||p.patternLength%8||!validSteps(p.steps,8*stride)||!Array.isArray(p.tracks)||p.tracks.length!==8||!p.tracks.every(t=>t&&typeof t.mute==="boolean"&&/^#[0-9a-f]{6}$/i.test(t.color)&&Array.isArray(t.macro)&&t.macro.length===8&&t.macro.every(v=>int(v,0,127))))throw Error();
  p.tracks.forEach((t,i)=>{if(t.sound===undefined)t.sound=i;if(!int(t.sound,0,7)||(t.sampleMode!==undefined&&!stockSampleModes.includes(t.sampleMode))||(t.sampleReverse!==undefined&&typeof t.sampleReverse!=="boolean")
   ||(t.sideChainPreset!==undefined&&!int(t.sideChainPreset,0,7))||(t.sideChainSource!==undefined&&!int(t.sideChainSource,0,7))
+  ||(t.sampleBeatMatch!==undefined&&!validBeatMatch(t.sampleBeatMatch))
   ||(t.sampleNoteMode!==undefined&&!["keyboard","slice"].includes(t.sampleNoteMode))
   ||(t.sampleSliceCount!==undefined&&!stockSliceCounts.includes(t.sampleSliceCount))
   ||(t.sampleSliceTrims!==undefined&&!validSliceTrims(t.sampleSliceTrims))

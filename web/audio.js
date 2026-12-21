@@ -9,8 +9,9 @@ import {connectOrgan, defaultOrgan} from "./organ.js";
 import {Jacquard,defaultScan} from "./jacquard.js";
 // Original demonstration voices. Signal flow matches the two virtual cables.
 export class AudioRig {
-  constructor({stockSampleTuning=()=>false,sideChainSourceActive=()=>true}={}){
+  constructor({stockSampleTuning=()=>false,sideChainSourceActive=()=>true,stockBeatMatchRate=()=>undefined}={}){
     this.stockSampleTuning=stockSampleTuning;
+    this.stockBeatMatchRate=stockBeatMatchRate;
     this.sideChainSourceActive=sideChainSourceActive;
   }
   voices = new Map();
@@ -188,7 +189,8 @@ export class AudioRig {
     const src=c.createBufferSource(),g=c.createGain(),hp=c.createBiquadFilter(),lp=c.createBiquadFilter();
     const buffer=this.drums[sound],reverse=playback?.reverse===true;
     src.buffer=reverse?this.reverseDrum(buffer):buffer;
-    const stock=this.stockSampleTuning(),tune=sampleTuneRate(m[0],stock);
+    const stock=this.stockSampleTuning();
+    const tune=(stock?this.stockBeatMatchRate(lane,sound):undefined)??sampleTuneRate(m[0],stock);
     const pitch=playback?.semitones;
     src.playbackRate.value=stock&&Number.isInteger(pitch)
       ?Math.min(8,Math.max(1/8,tune*2**(pitch/12))):tune;

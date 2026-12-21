@@ -137,6 +137,17 @@ def valid_slice_trims(trims):
     return True
 
 
+def valid_beat_match(match):
+    if not isinstance(match, dict) or set(match) != {"sound", "direction", "rate", "steps", "bpm"}:
+        return False
+    rate = match["rate"]
+    return (integer(match["sound"], 0, 7) and integer(match["steps"], 4, 128)
+            and match["steps"] in (4, 8, 16, 32, 64, 128) and integer(match["bpm"], 40, 240)
+            and type(rate) in (int, float) and .5 <= rate <= 2
+            and ((match["direction"] == "shorter" and rate > 1)
+                 or (match["direction"] == "longer" and rate < 1)))
+
+
 def valid_kit(tracks, steps):
     return (isinstance(steps, list) and len(steps) == 512 and all(map(valid_step, steps))
         and isinstance(tracks, list) and len(tracks) == 8 and all(
@@ -146,6 +157,7 @@ def valid_kit(tracks, steps):
             and integer(t.get("sideChainPreset", 0), 0, 7)
             and integer(t.get("sideChainSource", 0), 0, 7)
             and t.get("sampleNoteMode", "keyboard") in ("keyboard", "slice")
+            and ("sampleBeatMatch" not in t or valid_beat_match(t["sampleBeatMatch"]))
             and integer(t.get("sampleSliceCount", 16), 4, 16)
             and t.get("sampleSliceCount", 16) in (4, 8, 16)
             and valid_slice_trims(t.get("sampleSliceTrims", {}))
