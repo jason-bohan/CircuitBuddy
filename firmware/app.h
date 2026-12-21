@@ -10,8 +10,9 @@
 #define APP_REDRAW
 #define APP_HOST_EXPECT
 #define APP_BLE_AT_BOOT 0
-enum { OBJ_PANEL, OBJ_BLE, OBJ_NOBJ };
-#define APP_STORE_MAP {0xDC000u, 0xDE000u}
+/* Keep the calibration and BLE object numbers and sector pairs unchanged. */
+enum { OBJ_PANEL, OBJ_BLE, OBJ_BUDDY_KNOBS, OBJ_NOBJ };
+#define APP_STORE_MAP {0xDC000u, 0xDE000u, 0xDA000u}
 void app_init(void);
 void app_render(int32_t *lr, uint32_t n, uint32_t master_q12);
 void app_ui_init(void);

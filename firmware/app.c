@@ -1039,6 +1039,7 @@ static void modules_reply(const uint8_t *p,unsigned n);
 #include "direct-rhythm.h"
 #include "rhythm-modules.h"
 #include "buddy-play-direct.h"
+#include "buddy-play-store.h"
 static void cb_silence_voices(void){
     memset(cb_led_notes,0,sizeof cb_led_notes);
     kit_panic();
@@ -1198,7 +1199,7 @@ static void cb_input(void){
         const int turn[4]={k1,k2,plat_enc(EN_K3),plat_enc(EN_K4)};
         unsigned page=cb_knob_page<BP_PAGES?cb_knob_page:0;
         if(sel){page=cb_knob_page=(unsigned)cb_bound((int)page+sel,BP_PAGES-1);bp_focus=bp_page_knobs[page][0];cb_dirty=1;}
-        for(unsigned i=0;i<4;i++)if(turn[i]){bp_knob_turn(bp_page_knobs[page][i],turn[i]);cb_dirty=1;}
+        for(unsigned i=0;i<4;i++)if(turn[i]){if(bp_knob_turn(bp_page_knobs[page][i],turn[i]))bp_store_mark();cb_dirty=1;}
         sel=k1=k2=0;
     }
     touch_poll();uint32_t keys=touch_keys();
@@ -2399,7 +2400,7 @@ static void cb_draw(void){
     }
     panel_paints++;
 }
-void app_init(void){for(unsigned f=0;f<FM_SLOTS;f++)fm_lane[f].patch=(struct fm_patch){1,64,0,48};for(unsigned i=0;i<ORGAN_LANES;i++)organ_reset(i);for(unsigned c=0;c<CHORD_SLOTS;c++)chord_lane[c].patch=(struct chord_patch){0,0,0,90};for(unsigned i=0;i<7;i++)track_wts_patch[i]=(struct track_wts_patch){32,1,70};for(unsigned s=0;s<BASS_SLOTS;s++)bass_load(s,(const uint8_t[]){62,38,0,0},4);for(unsigned i=0;i<75;i++)cb_inc[i]=128.0f*440.0f/44100.0f*fm_exp2f(((int)i+29-69)/12.0f);}
+void app_init(void){bp_store_init();for(unsigned f=0;f<FM_SLOTS;f++)fm_lane[f].patch=(struct fm_patch){1,64,0,48};for(unsigned i=0;i<ORGAN_LANES;i++)organ_reset(i);for(unsigned c=0;c<CHORD_SLOTS;c++)chord_lane[c].patch=(struct chord_patch){0,0,0,90};for(unsigned i=0;i<7;i++)track_wts_patch[i]=(struct track_wts_patch){32,1,70};for(unsigned s=0;s<BASS_SLOTS;s++)bass_load(s,(const uint8_t[]){62,38,0,0},4);for(unsigned i=0;i<75;i++)cb_inc[i]=128.0f*440.0f/44100.0f*fm_exp2f(((int)i+29-69)/12.0f);}
 void app_panic(void){cb_silence_voices();track_two_capture_cancel();cb_held=0;cb_count=0;cb_sample_mode=0;cb_record=cb_take_play=0;}
 void app_say(const char *a,const char *b){(void)b;cb_say(a);}
 void app_ui_init(void){touch_on(1);cb_dirty=1;}
@@ -2416,6 +2417,12 @@ void app_frame(void){
     panel_fine=fine;
     if(track_capture && !cb_record)cb_finish_capture();cb_input();
     cb_update_panel_leds();
+    if(bp_store_dirty && !cb_led_transport && cb_live_state!=3 && !cb_record && !cb_loading &&
+       !cb_held && !touch_keys() && !bp_voice_busy() && direct.job==DR_IDLE && !direct.quiet && !direct.close_pending){
+        int saved=bp_store_poll();
+        if(saved && cb_page==CB_BUDDY_PLAY)
+            direct_status(saved>0?"Preset knobs saved":"Preset save failed; retrying");
+    }
     static uint32_t unison_paint_ms;
     static unsigned unison_last_meter;
     if(cb_unison_view()){

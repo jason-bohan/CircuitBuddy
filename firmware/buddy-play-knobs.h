@@ -33,7 +33,17 @@ static const char *const bp_page_names[BP_PAGES]={"FILTER","ENVELOPE","EFFECTS",
 /* The simulator's defaults (web/buddy-play-voice.js defaultPatch), on 0-127, except
  * Chorus: the simulator plays Play's stereo renders, the Rhythm a mono take per track,
  * so voices start spread left/right (#637). */
-static uint8_t bp_knob[BPK_COUNT]={127,0,0,0, 0,38,127,38, 0,0,0,100, 64,0, 127,0,0,0};
+#define BP_KNOB_DEFAULTS {127,0,0,0, 0,38,127,38, 0,0,0,100, 64,0, 127,0,0,0}
+static const uint8_t bp_defaults[BPK_COUNT]=BP_KNOB_DEFAULTS;
+static uint8_t bp_knob[BPK_COUNT]=BP_KNOB_DEFAULTS;
+#undef BP_KNOB_DEFAULTS
+/* In-memory settings are indexed by the resolved catalog name, never the
+ * WAV slot. The versioned store encodes the names, not these indices. */
+static struct {uint8_t valid,knobs[BPK_COUNT];} bp_settings[BP_NAMES] PLAT_POOL;
+static void bp_load_knobs(unsigned preset){
+    memcpy(bp_knob,preset<BP_NAMES && bp_settings[preset].valid?
+           bp_settings[preset].knobs:bp_defaults,sizeof bp_knob);
+}
 /* A wide preset's left/right pairs (buddy-play-direct.h bp_voices): those tracks sit hard
  * left and right. bp_spread: more than one voice plays, so Chorus spreads them. */
 static uint8_t bp_wide_left,bp_wide_right,bp_spread;
@@ -123,9 +133,14 @@ static int bp_env_tail(unsigned i,uint32_t now){
     return 1;
 }
 static uint8_t bp_focus=BPK_CUTOFF;   /* the control last turned: the screen names it */
-static void bp_knob_turn(unsigned k,int delta){
-    if(k>=BPK_COUNT || !delta)return;
+static int bp_adjust_knob(unsigned preset,unsigned k,int delta){
+    if(preset>=BP_NAMES || k>=BPK_COUNT || !delta)return 0;
+    unsigned old=bp_knob[k];
     bp_focus=(uint8_t)k;
     if(BP_PAD(k))bp_knob[k]=delta>0?127:0;
     else{int v=(int)bp_knob[k]+delta;bp_knob[k]=(uint8_t)(v<0?0:v>127?127:v);}
+    if(bp_knob[k]==old)return 0;
+    memcpy(bp_settings[preset].knobs,bp_knob,sizeof bp_knob);
+    bp_settings[preset].valid=1;
+    return 1;
 }
