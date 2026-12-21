@@ -37,12 +37,37 @@ static const char *const bp_page_names[BP_PAGES]={"FILTER","ENVELOPE","EFFECTS",
 static const uint8_t bp_defaults[BPK_COUNT]=BP_KNOB_DEFAULTS;
 static uint8_t bp_knob[BPK_COUNT]=BP_KNOB_DEFAULTS;
 #undef BP_KNOB_DEFAULTS
-/* In-memory settings are indexed by the resolved catalog name, never the
- * WAV slot. The versioned store encodes the names, not these indices. */
-static struct {uint8_t valid,knobs[BPK_COUNT];} bp_settings[BP_NAMES] PLAT_POOL;
+/* A single memory image doubles as the A/B object's payload. Each preset
+ * takes 16 bytes: 18 seven-bit knobs, a reserved bit, then a valid bit. */
+enum { BP_STORE_ROWS=81, BP_STORE_BYTES=16, BP_STORE_HEADER=4 };
+_Static_assert(BPK_COUNT*7==126,"Update Buddy Play preset wire layout");
+static uint8_t bp_store_wire[BP_STORE_HEADER+BP_STORE_ROWS*BP_STORE_BYTES];
+static unsigned bp_store_slot(unsigned preset);
+static uint8_t *bp_preset_row(unsigned preset){
+    unsigned id=bp_store_slot(preset);
+    return id<BP_STORE_ROWS?bp_store_wire+BP_STORE_HEADER+id*BP_STORE_BYTES:0;
+}
 static void bp_load_knobs(unsigned preset){
-    memcpy(bp_knob,preset<BP_NAMES && bp_settings[preset].valid?
-           bp_settings[preset].knobs:bp_defaults,sizeof bp_knob);
+    const uint8_t *row=bp_preset_row(preset);
+    if(!row || !(row[15]&128u)){memcpy(bp_knob,bp_defaults,sizeof bp_knob);return;}
+    for(unsigned i=0;i<BPK_COUNT;i++){
+        unsigned bit=i*7, byte=bit/8, shift=bit%8;
+        unsigned v=row[byte]>>shift;
+        if(shift>1)v|=(unsigned)row[byte+1]<<(8-shift);
+        bp_knob[i]=(uint8_t)(v&127u);
+    }
+}
+static int bp_remember_knobs(unsigned preset){
+    uint8_t *row=bp_preset_row(preset);
+    if(!row)return 0;
+    memset(row,0,BP_STORE_BYTES);
+    for(unsigned i=0;i<BPK_COUNT;i++){
+        unsigned bit=i*7, byte=bit/8, shift=bit%8, v=bp_knob[i];
+        row[byte]|=(uint8_t)(v<<shift);
+        if(shift>1)row[byte+1]|=(uint8_t)(v>>(8-shift));
+    }
+    row[15]|=128u;
+    return 1;
 }
 /* A wide preset's left/right pairs (buddy-play-direct.h bp_voices): those tracks sit hard
  * left and right. bp_spread: more than one voice plays, so Chorus spreads them. */
@@ -140,7 +165,5 @@ static int bp_adjust_knob(unsigned preset,unsigned k,int delta){
     if(BP_PAD(k))bp_knob[k]=delta>0?127:0;
     else{int v=(int)bp_knob[k]+delta;bp_knob[k]=(uint8_t)(v<0?0:v>127?127:v);}
     if(bp_knob[k]==old)return 0;
-    memcpy(bp_settings[preset].knobs,bp_knob,sizeof bp_knob);
-    bp_settings[preset].valid=1;
-    return 1;
+    return bp_remember_knobs(preset);
 }

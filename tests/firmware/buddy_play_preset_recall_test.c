@@ -40,6 +40,8 @@ static void direct_status(const char *msg){(void)msg;}
 static void direct_begin(unsigned job){direct.job=job;}
 static void cb_enter(unsigned page){cb_page=page;}
 #include "../../firmware/buddy-play-direct.h"
+static unsigned bp_store_slot(unsigned preset){return preset<BP_NAMES?preset:BP_STORE_ROWS;}
+
 
 static void poll(int preset){
     now+=20;
@@ -47,6 +49,17 @@ static void poll(int preset){
     bp_input(preset,0,1);
 }
 int main(void){
+    /* Verify all 18 knob positions, including the final packed bits. */
+    uint8_t values[BPK_COUNT];
+    for(unsigned i=0;i<BPK_COUNT;i++)values[i]=(uint8_t)((i*43u+19u)&127u);
+    memcpy(bp_knob,values,sizeof values);
+    assert(bp_remember_knobs(2));
+    bp_load_knobs(1);
+    assert(!memcmp(bp_knob,bp_defaults,sizeof bp_knob));
+    bp_load_knobs(2);
+    assert(!memcmp(bp_knob,values,sizeof values));
+    memset(bp_store_wire,0,sizeof bp_store_wire);
+    bp_load_knobs(BP_NAMES);
     direct.connected=1;
     direct.bp_mask=1;
     direct.bp_found[0]=12;direct.bp_found[1]=42;direct.bp_found[2]=255;
