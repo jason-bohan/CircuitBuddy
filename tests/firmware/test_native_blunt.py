@@ -370,14 +370,21 @@ class BuddyPlayVoicing(unittest.TestCase):
         self.assertEqual(flags, expected)
 
 
-class BuddyPlayWide(unittest.TestCase):
-    """A wide preset staged as a left/right pair (tools/stage_buddy_play.py, #637) plays each
-    key on two tracks, the left take hard left and the right take hard right."""
+# Bend page K3 turned right: Stereo Pairs on.
+PAIRS_ON = ["spin SELECT 3", "wait 30", "turn K3 3", "wait 30"]
 
-    def play(self, rows, keys, lanes=(3, 4, 5, 6)):
+
+class BuddyPlayWide(unittest.TestCase):
+    """A wide preset staged as a left/right pair (tools/stage_buddy_play.py, #637). By default
+    each chosen track is a voice, the tracks taking the left and right takes in turn; with
+    Stereo Pairs on each key plays on two tracks, the left take hard left, the right hard right."""
+
+    def play(self, rows, keys, lanes=(3, 4, 5, 6), pairs=True):
         beacon, heartbeat, _ = announcement(lanes)
         script = open_blunt(beacon, "unused")
         script = script[:-len(listing(5, 80, "unused"))] + pack_listing(rows) + ["wait 60", heartbeat]
+        if pairs:
+            script += PAIRS_ON + [heartbeat]
         script += [f"key {k} down" for k in keys] + ["wait 200", heartbeat]
         script += [f"key {k} up" for k in keys] + ["wait 400", heartbeat, "wait 400", heartbeat]
         out, _, midi = run(script)
@@ -413,8 +420,16 @@ class BuddyPlayWide(unittest.TestCase):
         self.assertEqual(sorted(ons[-2:]), [(0x92, 64), (0x93, 64)])
         self.assertEqual(self.last(ccs, 4, 30), 64)
 
-    def test_mono_wide_preset_plays_one_pair(self):
-        ccs, notes = self.play([(3, "03_Gilt.wav"), (4, "04_Gilt R.wav")], (7, 11, 14))
+    def test_by_default_every_track_is_a_voice_with_sides_in_turn(self):
+        ccs, notes = self.play([(3, "03_Blunt.wav"), (4, "04_Blunt R.wav")], (7, 11, 14, 17), pairs=False)
+        ons = sorted((s, k) for _, s, k in notes if s >> 4 == 9)
+        self.assertEqual(ons, [(0x92, 60), (0x93, 64), (0x94, 67), (0x9a, 70)])
+        # Tracks 3 and 5 play the left take left of centre; 4 and 6 the right take right of it.
+        self.assertEqual([self.last(ccs, ch, 8) for ch in (2, 3, 4, 10)], [3, 4, 3, 4])
+        self.assertEqual([self.last(ccs, ch, 30) for ch in (2, 3, 4, 10)], [24, 104, 24, 104])
+
+    def test_mono_wide_preset_plays_one_pair_even_with_pairs_off(self):
+        ccs, notes = self.play([(3, "03_Gilt.wav"), (4, "04_Gilt R.wav")], (7, 11, 14), pairs=False)
         self.assertEqual({s & 15 for _, s, _ in notes if s >> 4 == 9}, {2, 3})
         self.assertEqual([self.last(ccs, ch, 30) for ch in (2, 3)], [0, 127])
 
@@ -475,6 +490,7 @@ class BuddyPlayZones(unittest.TestCase):
         beacon, heartbeat, _ = announcement((3, 4))
         script = open_blunt(beacon, "unused")
         script = script[:-len(listing(5, 80, "unused"))] + pack_listing(rows) + ["wait 60", heartbeat]
+        script += PAIRS_ON + [heartbeat]
         script += ["tap OCT+", "tap OCT+", "wait 30", heartbeat, "key 7 down", "wait 60", heartbeat]
         out, _, midi = run(script)
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
@@ -633,3 +649,83 @@ class SplitKeyboard(unittest.TestCase):
         midi = self.play([pad_word(127, 65), "wait 50", pad_word(24, 90), "wait 50", "key 0 down", "wait 50"])
         ons = [k for _, s, k in note_events(midi) if s >> 4 == 9]
         self.assertEqual(ons, [41, 65])
+
+
+def knob_word(knob, detents):
+    """A Blunt Rhythm-knob word (AF 80+knob, 64 + detents) as the FM-1's USB host receives it."""
+    msg = 0xaf | ((80 + knob) << 8) | ((64 + detents) << 16)
+    return "usbh pkt " + (msg*256 + 10).to_bytes(4, "little").hex()
+
+
+class RhythmKnobsAndVoices(unittest.TestCase):
+    """The Rhythm's eight knobs play the macros; Voices picks poly or mono per preset."""
+
+    def test_module_forwards_knob_turns_once_tracks_are_chosen(self):
+        call, (init, tick, event), messages = blunt_module()
+        call(init)
+        call(event, 5, 4, 3)               # no tracks yet: nothing
+        self.assertEqual(messages, [])
+        call(event, 1, 3, 256 | 100)
+        call(event, 1, 3, 0)
+        call(event, 5, 4, 3)
+        call(event, 5, 0, 0xffff & -2)     # turned left two detents
+        self.assertEqual(messages, [0xaf | 84 << 8 | 67 << 16, 0xaf | 80 << 8 | 62 << 16])
+
+    def play(self, name, steps, keys=(), lanes=(4, 5, 6)):
+        beacon, heartbeat, _ = announcement(lanes)
+        script = open_blunt(beacon, name) + ["wait 60", heartbeat]
+        for step in steps:
+            script += [step, "wait 30", heartbeat]
+        script += [f"key {k} down" for k in keys] + ["wait 200", heartbeat]
+        out, _, midi = run(script)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        return midi
+
+    def test_rhythm_knob_five_is_cutoff(self):
+        midi = self.play("80_Blunt.wav", [knob_word(4, -27)])
+        ccs = cc_events(midi)
+        for ch in (3, 4, 10):
+            self.assertEqual([v for _, s, k, v in ccs if s == 0xb0 + ch and k == 27][-1], 100)
+
+    def test_held_sample_rec_turns_knobs_one_and_two_into_pitch_and_mod(self):
+        call, (init, tick, event), messages = blunt_module()
+        call(init)
+        call(event, 1, 3, 256 | 100)
+        call(event, 1, 3, 0)
+        call(event, 2, 18, 1)              # hold Sample Rec
+        call(event, 5, 0, 2)
+        call(event, 5, 1, 5)
+        call(event, 5, 6, 3)               # knob 7: Mod at 5.3 Hz
+        call(event, 2, 18, 0)
+        call(event, 5, 0, 1)
+        self.assertEqual(messages, [0xaf | 88 << 8 | 66 << 16, 0xaf | 89 << 8 | 69 << 16,
+                                    0xaf | 94 << 8 | 67 << 16, 0xaf | 80 << 8 | 65 << 16])
+
+    def test_pitch_from_the_held_sample_rec_knob(self):
+        midi = self.play("80_Blunt.wav", [knob_word(8, 63)])   # knob 1, slow: +2 semitones
+        ccs = cc_events(midi)
+        for ch in (3, 4, 10):
+            self.assertEqual([v for _, s, k, v in ccs if s == 0xb0 + ch and k == 21][-1], 66)
+
+    def test_knob_three_bends_a_whole_octave(self):
+        midi = self.play("80_Blunt.wav", [knob_word(10, 63)])  # knob 3, fast: 12 semitones
+        ccs = cc_events(midi)
+        self.assertEqual([v for _, s, k, v in ccs if s == 0xb3 and k == 21][-1], 76)
+
+    def test_wash_raises_reverb_and_echo_raises_delay(self):
+        midi = self.play("80_Blunt.wav", [knob_word(12, 50), knob_word(13, 40)])
+        ccs = cc_events(midi)
+        reverb = [v for _, s, k, v in ccs if s == 0xb3 and k == 31][-1]
+        delay = [v for _, s, k, v in ccs if s == 0xb3 and k == 32][-1]
+        self.assertEqual((reverb, delay), (70, 40))
+
+    def test_voices_poly_overrides_a_mono_preset(self):
+        midi = self.play("80_Gilt.wav", ["spin SELECT 3", "turn K4 1"], keys=(7, 11, 14))
+        ons = {s for _, s, _ in note_events(midi) if s >> 4 == 9}
+        self.assertEqual(ons, {0x93, 0x94, 0x9a})
+
+    def test_voices_mono_overrides_a_poly_preset(self):
+        midi = self.play("80_Ember Bass.wav", ["spin SELECT 3", "turn K4 1", "turn K4 1"], keys=(7, 11, 14))
+        ons = [(s, k) for _, s, k in note_events(midi) if s >> 4 == 9]
+        self.assertEqual({s for s, _ in ons}, {0x93})
+        self.assertEqual(ons[-1], (0x93, 67))
