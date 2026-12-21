@@ -5,7 +5,8 @@
  * The page's knobs, slides and pads live in buddy-play-knobs.h.
  */
 #include "buddy-play-knobs.h"
-static struct { uint8_t key,pitch,channel; } bp_voice[8]; /* key is one-based */
+static struct { uint8_t key,pitch,note,channel; } bp_voice[8]; /* key is one-based; note is what the track was sent */
+static uint8_t bp_track_slot[8];   /* the sample each chosen track was last sent (CC 8) */
 static unsigned bp_mask;
 /* Keys as one keyboard: bit u < 25 is the Rhythm pad keyboard's semitone u, two octaves
    below the FM-1; bit 24 + k is FM-1 key k (the pads' top C is the FM-1's lowest). */
@@ -38,7 +39,7 @@ static int bp_release_mode(uint64_t keep,int soft){
         }
         if(direct.connected){
             if(!plat_midi_out_room(TO_USB))return 0;
-            bp_send(8,bp_voice[i].channel,bp_voice[i].pitch,0);
+            bp_send(8,bp_voice[i].channel,bp_voice[i].note,0);
         }
         bp_voice[i].key=0;bp_env[i].phase=BPV_IDLE;cb_dirty=1;
     }
@@ -47,8 +48,28 @@ static int bp_release_mode(uint64_t keep,int soft){
 static int bp_release(uint64_t keep){return bp_release_mode(keep,0);}
 /* The chosen preset's flags from buddy-play-names.h (loop, mono). */
 static unsigned bp_preset_flags(void){return direct.bp_choice<BP_NAMES?bp_flags[direct.bp_choice]:0;}
+/* The chosen preset's take for a zone and side (direct-rhythm.h bp_takes), or 255. */
+static unsigned bp_take(unsigned zone,unsigned side){
+    unsigned slot=direct.bp_choice<BP_NAMES?bp_takes[direct.bp_choice][zone][side]:255;
+    return slot<128?slot:255;
+}
 /* A wide preset's right side, staged as NN_<name> R.wav next to its left side (#637). */
-static unsigned bp_right_slot(void){return direct.bp_choice<BP_NAMES?direct.bp_right[direct.bp_choice]:255;}
+static unsigned bp_right_slot(void){return bp_take(1,1);}
+/* The take a track plays for a pitch (#635): the zone whose root is nearest, the higher one
+ * on a tie, among those staged for this side; middle C when it has no other. Returns the
+ * slot and sets *note to what the track is sent so the take sounds at that pitch. */
+static unsigned bp_zone_take(unsigned pitch,unsigned side,unsigned *note){
+    unsigned zone=1,dist=255;
+    for(unsigned z=0;z<BP_ZONES;z++){
+        if(bp_take(z,side)==255)continue;
+        unsigned d=pitch>bp_roots[z]?pitch-bp_roots[z]:bp_roots[z]-pitch;
+        if(d<=dist){zone=z;dist=d;}
+    }
+    int n=(int)pitch+60-(int)bp_roots[zone];
+    *note=(unsigned)(n<0?0:n>127?127:n);
+    unsigned slot=bp_take(zone,side);
+    return slot<128?slot:side?bp_right_slot():direct.bp_slot;
+}
 /* The tracks a key starts: a mono preset plays one voice, on the first chosen track.
  * A wide preset pairs the chosen tracks in order: the first of each pair plays the left
  * take panned hard left, the next the right take hard right (an odd last track rests).
@@ -79,7 +100,8 @@ static int bp_prepare(int poly){
         if(!(bp_mask&bit) || (direct.bp_prepared&bit))continue;
         if(plat_midi_out_room(TO_USB)<4u)return 0;
         unsigned ch=direct.channels[i];
-        bp_send(11,ch,8,bp_wide_right&bit?bp_right_slot():direct.bp_slot);
+        bp_track_slot[i]=(uint8_t)(bp_wide_right&bit?bp_right_slot():direct.bp_slot);
+        bp_send(11,ch,8,bp_track_slot[i]);
         /* A sustaining preset loops its take until note-off; the rest play it once, gated. */
         if(poly || loop || (bp_looped&bit))bp_send(11,ch,12,loop?2:1);
         bp_looped=(uint8_t)(loop?bp_looped|bit:bp_looped&~bit);
@@ -107,7 +129,7 @@ static void bp_stream(void){
         bp_env_gain(i,now,&done);
         if(bp_env[i].phase==BPV_TAIL && done){
             if(!plat_midi_out_room(TO_USB))return;
-            bp_send(8,bp_voice[i].channel,bp_voice[i].pitch,0);
+            bp_send(8,bp_voice[i].channel,bp_voice[i].note,0);
             bp_env[i].phase=BPV_IDLE;continue;
         }
         v[4]=(uint8_t)level;
@@ -189,22 +211,25 @@ static void bp_input(int preset,uint32_t fm1_keys,int visible){
         if(!(voices&(1u<<i)) || bp_voice[i].key)continue;
         if(bp_env[i].phase==BPV_TAIL && !pass)continue;       /* steal a tail only when no track is free */
         unsigned twin=bp_partner(i);
-        if(plat_midi_out_room(TO_USB)<(twin<8?6u:3u))return;
+        if(plat_midi_out_room(TO_USB)<(twin<8?8u:4u))return;
         unsigned k=0;
         while(!(bp_pending&BP_KEY(k)))k++;
         if(!poly)while((bp_pending>>k)>1)k++; /* existing mono high-key priority */
         unsigned pitch=5+12*cb_octave+k,ch=direct.channels[i];
         unsigned vel=k<25 && (direct.bp_pads>>k&1)?direct.bp_pad_vel[k]:cb_velocity[k-24];
-        if(bp_env[i].phase==BPV_TAIL)bp_send(8,bp_voice[i].channel,bp_voice[i].pitch,0);
+        if(bp_env[i].phase==BPV_TAIL)bp_send(8,bp_voice[i].channel,bp_voice[i].note,0);
         uint32_t now=plat_ms();
         /* A wide preset's right track plays the same key with the same envelope. */
         for(unsigned t=i;t<8;t=t==i?twin:8){
             uint8_t v[8];unsigned level;ch=direct.channels[t];
-            if(t!=i && bp_env[t].phase==BPV_TAIL)bp_send(8,bp_voice[t].channel,bp_voice[t].pitch,0);
+            if(t!=i && bp_env[t].phase==BPV_TAIL)bp_send(8,bp_voice[t].channel,bp_voice[t].note,0);
+            /* The nearest recorded pitch: a new take goes to the track before its note-on. */
+            unsigned note,slot=bp_zone_take(pitch,t!=i,&note);
+            if(slot!=bp_track_slot[t]){bp_send(11,ch,8,slot);bp_track_slot[t]=(uint8_t)slot;}
             bp_env_start(t,now);bp_targets(t,0,now,v,&level);
             if(bp_cc_sent[t][4]!=level){bp_send(11,ch,29,level);bp_cc_sent[t][4]=(uint8_t)level;}
-            bp_send(9,ch,pitch,vel?vel:96);
-            bp_voice[t].key=k+1;bp_voice[t].pitch=pitch;bp_voice[t].channel=ch;
+            bp_send(9,ch,note,vel?vel:96);
+            bp_voice[t].key=k+1;bp_voice[t].pitch=pitch;bp_voice[t].note=note;bp_voice[t].channel=ch;
         }
         bp_pending &= ~BP_KEY(k);cb_dirty=1;
     }

@@ -434,6 +434,64 @@ class BuddyPlayWide(unittest.TestCase):
         self.assertIsNone(self.last(ccs, 2, 8))
 
 
+class BuddyPlayZones(unittest.TestCase):
+    """Low, middle and high C takes (tools/stage_buddy_play.py, #635): each key plays the
+    nearest one, sent so it sounds at the key's pitch."""
+    ROWS = [(3, "03_Ember Bass.wav"), (4, "04_Ember Bass lo.wav"), (5, "05_Ember Bass hi.wav")]
+
+    def play(self, steps, rows=ROWS, lanes=(4,)):
+        beacon, heartbeat, _ = announcement(lanes)
+        script = open_blunt(beacon, "unused")
+        script = script[:-len(listing(5, 80, "unused"))] + pack_listing(rows) + ["wait 60", heartbeat]
+        for step in steps:
+            script += [step, "wait 30", heartbeat]
+        out, _, midi = run(script + ["wait 400", heartbeat])
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        # (kind, value) on track 4's channel: ("slot", n) for CC 8, ("on"/"off", note).
+        events = re.findall(r"ms: (B3 08|93|83) ([0-9A-F]{2})", midi, re.I)
+        return [({"B3 08": "slot", "93": "on", "83": "off"}[k.upper()], int(v, 16)) for k, v in events]
+
+    def test_each_key_takes_the_nearest_root_before_its_note_on(self):
+        events = self.play(["key 7 down", "key 7 up", "wait 300",       # C4: middle C as prepared
+                            "tap OCT+", "tap OCT+", "key 7 down", "key 7 up", "wait 300",   # C6
+                            "tap OCT-", "tap OCT-", "tap OCT-", "tap OCT-", "key 7 down", "key 7 up"])  # C2
+        self.assertEqual(events, [("slot", 3), ("on", 60), ("off", 60),
+                                  ("slot", 5), ("on", 60), ("off", 60),
+                                  ("slot", 4), ("on", 60), ("off", 60)])
+
+    def test_between_roots_the_note_is_sent_relative_to_the_take(self):
+        # G5 (79) is nearer high C (84): the high take, sent 5 below middle C.
+        events = self.play(["tap OCT+", "key 14 down", "key 14 up", "wait 300",
+                            "key 0 down", "key 0 up"])           # F4 (65): middle C's take
+        self.assertEqual(events, [("slot", 3), ("slot", 5), ("on", 55), ("off", 55),
+                                  ("slot", 3), ("on", 65), ("off", 65)])
+
+    def test_without_zones_every_key_plays_middle_c(self):
+        events = self.play(["tap OCT+", "tap OCT+", "key 7 down", "key 7 up"], rows=self.ROWS[:1])
+        self.assertEqual(events, [("slot", 3), ("on", 84), ("off", 84)])
+
+    def test_a_wide_pair_takes_each_side_of_the_zone(self):
+        rows = [(3, "03_Blunt.wav"), (4, "04_Blunt R.wav"), (5, "05_Blunt hi.wav"), (6, "06_Blunt hi R.wav")]
+        beacon, heartbeat, _ = announcement((3, 4))
+        script = open_blunt(beacon, "unused")
+        script = script[:-len(listing(5, 80, "unused"))] + pack_listing(rows) + ["wait 60", heartbeat]
+        script += ["tap OCT+", "tap OCT+", "wait 30", heartbeat, "key 7 down", "wait 60", heartbeat]
+        out, _, midi = run(script)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        slots = {ch: [int(v, 16) for v in re.findall(rf"ms: B{ch} 08 ([0-9A-F]{{2}})", midi, re.I)] for ch in "23"}
+        self.assertEqual(slots, {"2": [3, 5], "3": [4, 6]})
+        self.assertEqual(sorted(re.findall(r"ms: (9[23] 3C)", midi)), ["92 3C", "93 3C"])
+
+    def test_zone_names_are_not_other_presets(self):
+        import sys
+        sys.path.insert(0, str(ROOT / "tools"))
+        from play_presets import ALIASES
+        names = {n.lower() for n in ALIASES.values()}
+        for n in names:
+            for sfx in (" lo", " hi", " r", " lo r", " hi r"):
+                self.assertNotIn(n + sfx, names)
+
+
 def pad_word(key, value):
     """A Blunt keyboard word (channel-6 poly pressure) as the FM-1's USB host receives it."""
     msg = 0xa5 | (key << 8) | (value << 16)

@@ -10,7 +10,6 @@ static struct {
     uint8_t bp_mask,bp_slot,bp_ready,bp_shown,bp_prepared;
     uint8_t bp_choice;              /* index into bp_names, kept across finds */
     uint8_t bp_found[BP_NAMES];     /* sample slot per name; 255 absent, 254 duplicated */
-    uint8_t bp_right[BP_NAMES];     /* the same for a wide preset's right side, NN_<name> R.wav */
     uint32_t bp_last;
     uint32_t bp_pads;               /* 08blunt.mod keyboard keys held, bit = semitone 0..24 */
     uint8_t bp_pad_vel[25];
@@ -26,6 +25,13 @@ static struct {
     const char *status;
     struct direct_wave wave;
 } direct;
+/* Each Buddy name's takes in the loaded pack, by zone (low, middle, high C) and side
+   (left, or a wide preset's right): a sample slot, 255 absent, 254 duplicated. In the
+   pool (zeroed at boot, filled at each listing), not ordinary RAM. */
+#define BP_ZONES 3u
+static uint8_t bp_takes[BP_NAMES][BP_ZONES][2] PLAT_POOL;
+static const uint8_t bp_roots[BP_ZONES]={36,60,84};
+static const char *const bp_suffix[BP_ZONES][2]={{" lo"," lo r"},{""," r"},{" hi"," hi r"}};
 /* Peaks, never PCM, for each Rhythm row read on this link. An entry is valid
    only for the pack, project and slot it was read under. A repeat tap paints
    it at once, marked as checking, while the full read verifies it. Dropped on
@@ -120,7 +126,7 @@ static void direct_begin(enum direct_job job){
     if(direct.close_pending){direct_fail("USB busy - tap again");return;}
     direct.job=job;direct.deadline=plat_ms()+4000;
     direct.row_count=0;direct.expected=~0u;direct.listed=255;
-    if(job==DR_PLAY_NAMES){memset(direct.bp_found,255,sizeof direct.bp_found);memset(direct.bp_right,255,sizeof direct.bp_right);}
+    if(job==DR_PLAY_NAMES){memset(direct.bp_found,255,sizeof direct.bp_found);memset(bp_takes,255,sizeof bp_takes);}
     memset(direct.seen,0,sizeof direct.seen);
     if(job==DR_SETTINGS || job==DR_PLAY_SETTINGS){
         uint8_t query=73;
@@ -219,20 +225,27 @@ static void direct_directory(unsigned n){
             while(i<n && h[i]>='0' && h[i]<='9')i++;
             if(i>11 && i<n && h[i]=='_')i++;else i=11;
             unsigned end=n;while(end>i && !h[end-1])end--;
-            /* A wide preset adds its right side as <name> R.wav (tools/stage_buddy_play.py). */
+            /* Each name's takes (tools/stage_buddy_play.py): <name>.wav at middle C, with
+               " lo" or " hi" for low and high C (#635) and " R" for a wide preset's right side (#637). */
+            unsigned rest=end-i;
             for(unsigned k=0;k<BP_NAMES;k++){
                 const char *name=bp_names[k];
                 unsigned len=0,j=0;while(name[len])len++;
-                unsigned right=end-i==len+6;
-                if(end-i!=len+4 && !right)continue;
+                if(rest<len+4)continue;
                 while(j<len && (h[i+j]|32)==(unsigned)(name[j]|32))j++;
                 if(j<len)continue;
-                const char *ext=right?" r.wav":".wav";
-                unsigned m=0;
-                while(ext[m] && (h[i+j+m]|32)==(unsigned)ext[m])m++;
-                if(ext[m])continue;
-                uint8_t *found=right?direct.bp_right:direct.bp_found;
-                if(found[k]!=id)found[k]=found[k]==255?id:254;
+                int hit=-1;
+                for(unsigned t=0;t<BP_ZONES*2u && hit<0;t++){
+                    const char *sfx=bp_suffix[t/2][t%2];
+                    unsigned n=0,m=0;while(sfx[n])n++;
+                    if(rest!=len+n+4)continue;
+                    while(m<n+4 && (h[i+len+m]|32)==(unsigned)(m<n?sfx[m]:".wav"[m-n]))m++;
+                    if(m==n+4)hit=(int)t;
+                }
+                if(hit<0)continue;
+                uint8_t *slot=&bp_takes[k][hit/2][hit%2];
+                if(*slot!=id)*slot=*slot==255?id:254;
+                if(hit==2)direct.bp_found[k]=*slot;
                 break;
             }
         }else if(direct.job==DR_KIT_NAMES){
@@ -255,7 +268,10 @@ static void direct_directory(unsigned n){
     if(direct.job==DR_PLAY_NAMES){
         unsigned pick=255,dup=0;
         for(unsigned k=0;k<BP_NAMES;k++){
-            if(direct.bp_found[k]==254 || direct.bp_right[k]==254)dup=1;
+            const uint8_t *takes=&bp_takes[k][0][0];
+            unsigned twice=0;
+            for(unsigned t=0;t<BP_ZONES*2u;t++)twice|=takes[t]==254;
+            if(twice)dup=1;
             else if(direct.bp_found[k]<128 && (pick==255 || k==direct.bp_choice))pick=k;
         }
         if(pick==255){direct_fail(dup?"Duplicate preset WAVs":"No Buddy Play WAVs in pack");return;}
