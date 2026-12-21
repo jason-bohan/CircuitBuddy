@@ -105,8 +105,8 @@
 <details id="kitPanel" hidden><summary>Rhythm kit · up to eight tracks</summary>
 <p>Choose the project currently open on the Rhythm to display its drums on the FM-1. Assign kit changes the track sounds to the first eight samples in the pack.</p>
 <select id="kitPack" aria-label="Active Rhythm pack"></select>
-<label>Current Rhythm project <select id="kitProject"></select></label>
-<button id="followProject">Follow drum waveforms</button>
+<label>Current Rhythm project <select id="kitProject" disabled></select></label>
+<button id="followProject" disabled>Follow drum waveforms</button>
 <button id="assignKit">Assign kit to Rhythm tracks</button> <button id="stopKit">Stop following</button>
 <form id="printPhrase"><label>Recorded FM-1 phrase (WAV, up to 30 s)<input id="phraseAudio" type="file" accept=".wav,audio/wav" required></label>
 <label>Replace sound on <select id="phraseTrack"></select></label><button>Print phrase to Rhythm track</button></form></details>
@@ -151,6 +151,14 @@ function showBridgeLink(state){
   bridgeLinkWarning.hidden=!warning;
   connectionBadge.hidden=!!warning;
   transportBadge.hidden=!!warning;
+}
+function updateBridgeLink(state){
+  showBridgeLink(state);
+  if(state!==kitLinkState){
+    kitLinkState=state;
+    if(state==="connected"){if(kitPanel.open)void loadKitPacks();}
+    else resetKitChoices();
+  }
 }
 const CONNECTION_LABELS={disconnected:"Disconnected",waiting:"Waiting",connected:"Connected","wrong-device":"Wrong device"};
 let lastRetryAction=null;
@@ -293,29 +301,53 @@ for(const [id,action] of [["archivePhrase","archive"],["restorePhrase","restore"
 }
 let kit;
 mountDrumKit(()=>kit);
-const kitPanel=document.querySelector("#kitPanel"),kitPack=document.querySelector("#kitPack");
+const kitPanel=document.querySelector("#kitPanel"),kitPack=document.querySelector("#kitPack"),
+      kitProject=document.querySelector("#kitProject"),followProjectBtn=document.querySelector("#followProject");
+let kitLinkState=null,kitListTicket=0;
+function resetKitChoices(){
+  kitListTicket++;
+  kitPack.replaceChildren();
+  kitProject.replaceChildren();kitProject.disabled=true;followProjectBtn.disabled=true;
+}
+function chooseKitProject(){
+  followProjectBtn.disabled=kitLinkState!=="connected" || kitProject.disabled || !kitProject.value;
+}
+kitProject.onchange=chooseKitProject;
 async function loadKitPacks(){
-  if(!kit||!kitPanel.open)return;
+  resetKitChoices();
+  if(!kit||!kitPanel.open||kitLinkState!=="connected")return;
+  const owner=kit,ticket=kitListTicket;
+  const current=()=>kit===owner && ticket===kitListTicket && kitPanel.open && kitLinkState==="connected";
   try{
-    options(kitPack,await kit.packs());
-    if(!kitPack.value)return;
-    const project=document.querySelector("#kitProject"),id=Number(kitPack.value);
-    options(project,await kit.projects(id));
-    const current=kit.currentProject(id);
-    if(current!==null)project.value=String(current);
+    const packs=await owner.packs();
+    if(!current()||!packs.length)return;
+    const id=packs[0].id,projects=await owner.projects(id);
+    if(!current())return;
+    options(kitPack,packs);
+    options(kitProject,[{id:"",name:projects.length?"Choose current project":"No saved projects"},...projects]);
+    const followed=owner.currentProject(id);
+    if(followed!==null && projects.some(p=>p.id===followed))kitProject.value=String(followed);
+    kitProject.disabled=!projects.length;
+    chooseKitProject();
     if(connectionBadge.dataset.state==="waiting"&&lastRetryAction==="kitPacks")setConnectionState("connected",status.textContent);
   }catch(e){
+    if(!current())return;
     const info=classifyConnectionError(e,{target:"browse",portNames:await connectedPortNames()});
+    if(!current())return;
     if(info.stopRequired)setConnectionState(info.state,info.message,{retryAction:"kitPacks"});
     else status.textContent=e.message;
   }
 }
 kitPanel.ontoggle=loadKitPacks;
-document.querySelector("#followProject").onclick=async()=>{
-  const project=document.querySelector("#kitProject").value;
-  if(!kit||!kitPack.value||!project)return;
-  try{await kit.follow(Number(kitPack.value),Number(project));}catch(e){status.textContent=e.message;}
-  syncStatusBar();
+followProjectBtn.onclick=async()=>{
+  if(followProjectBtn.disabled||!kit||!kitPack.value||!kitProject.value)return;
+  const owner=kit,ticket=kitListTicket;
+  kitProject.disabled=true;chooseKitProject();
+  try{await owner.follow(Number(kitPack.value),Number(kitProject.value));}
+  catch(e){if(owner===kit&&ticket===kitListTicket)status.textContent=e.message;}
+  finally{
+    if(owner===kit&&ticket===kitListTicket){kitProject.disabled=false;chooseKitProject();syncStatusBar();}
+  }
 };
 document.querySelector("#assignKit").onclick=async()=>{
   if(!kit||!kitPack.value)return;
@@ -390,7 +422,7 @@ function showScan(scan){
   drawDisplay(liveScan.querySelector("svg"),{page:"engines",menuIndex:0,scan},menus.engines);
 }
 bridge.onclick=async()=>{
-  if(disconnect){arpArmAttempt++;arpReturnPanel.hidden=true;arpReturn=null;stopLine();phrasePanel.hidden=true;recorder=null;disconnect();disconnect=null;showBridgeLink(null);kit=null;kitPanel.hidden=true;kitPanel.open=false;liveScan.hidden=true;takeForm.hidden=true;offered=null;bridge.textContent="Connect FM-1 bridge";browse.disabled=false;setConnectionState("disconnected","Bridge disconnected. Reconnect FM-1 or Circuit Rhythm by USB and choose Connect FM-1 bridge to retry.");syncStatusBar();return;}
+  if(disconnect){arpArmAttempt++;arpReturnPanel.hidden=true;arpReturn=null;stopLine();phrasePanel.hidden=true;recorder=null;disconnect();disconnect=null;updateBridgeLink(null);kit=null;kitPanel.hidden=true;kitPanel.open=false;liveScan.hidden=true;takeForm.hidden=true;offered=null;bridge.textContent="Connect FM-1 bridge";browse.disabled=false;setConnectionState("disconnected","Bridge disconnected. Reconnect FM-1 or Circuit Rhythm by USB and choose Connect FM-1 bridge to retry.");syncStatusBar();return;}
   bridge.disabled=true;browse.disabled=true;form.hidden=true;result.hidden=true;audio.pause();
   setConnectionState("waiting",describeBridgeWaiting("bridge"));
   try{disconnect=await connectBridge(s=>{status.textContent=s;syncStatusBar();},showScan,offerTake,k=>{kit=k;kitPanel.hidden=false;syncStatusBar();},r=>{recorder=r;phrasePanel.hidden=false;syncStatusBar();},
@@ -398,9 +430,9 @@ bridge.onclick=async()=>{
       onHostedArpReturn:api=>{arpReturn=api;arpReturnPanel.hidden=false;showArpRoute(null);},
       onHostedArpRoute:showArpRoute,
       onTransport:()=>syncStatusBar(),
-      onLink:showBridgeLink,
+      onLink:updateBridgeLink,
       lengthMode:()=>document.querySelector("#takeLength").value,onMode:value=>{document.querySelector("#recordMode").value=value;syncStatusBar();}});bridge.textContent="Disconnect bridge";setConnectionState("connected",status.textContent);syncStatusBar();}
-  catch(e){showBridgeLink(null);const info=classifyConnectionError(e,{target:"bridge",portNames:await connectedPortNames()});setConnectionState(info.state,info.message,{retryAction:info.retryable?"bridge":null});browse.disabled=false;}finally{bridge.disabled=false;}
+  catch(e){updateBridgeLink(null);const info=classifyConnectionError(e,{target:"bridge",portNames:await connectedPortNames()});setConnectionState(info.state,info.message,{retryAction:info.retryable?"bridge":null});browse.disabled=false;}finally{bridge.disabled=false;}
 };
 const options=(select,rows)=>select.replaceChildren(...rows.map(r=>new Option(r.name,String(r.id))));
 async function files(){
