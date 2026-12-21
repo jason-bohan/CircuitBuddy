@@ -10,8 +10,10 @@ from test_direct_rhythm import HOST, PREFIX, frame, listing
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def blunt_module():
-    """Load the compiled 08blunt.mod in an ARM emulator: (call, entries, messages)."""
+def blunt_module(abi=3, patterns=None):
+    """Load the compiled 08blunt.mod in an ARM emulator: (call, entries, messages).
+    With abi 4, call.service() answers its pattern reads from patterns: eight lists
+    of 32 step-on flags, as host 7474 would (tools/native_grid.py)."""
     try:
         from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_HOOK_CODE
     except ModuleNotFoundError as exc:
@@ -27,7 +29,7 @@ def blunt_module():
     cpu.mem_map(0x0806a000, 0x2000)
     cpu.mem_write(0x400, image)
     address = 0x0806b000
-    cpu.mem_write(0x0806a570, struct.pack("<8I", 0x31485243, 3, 0, 0, 0, 0, 0, address+1))
+    cpu.mem_write(0x0806a570, struct.pack("<8I", 0x31485243, abi, 0, 0, 0, 0, 0, address+1))
     cpu.mem_write(address, bytes.fromhex("7047"))
     messages = []
 
@@ -44,6 +46,27 @@ def blunt_module():
         cpu.emu_start(0x400+entry, 0x9000, count=50000)
         return cpu.reg_read(UC_ARM_REG_R0)
 
+    def service():
+        """Answer a posted read; returns the tracks it asked for."""
+        word, = struct.unpack("<I", cpu.mem_read(0x3f4, 4))
+        if word >> 24 != 0x50:
+            return []
+        q = 0x400 + size
+        op, count, seq = cpu.mem_read(q+4, 3)
+        assert op == 1 and seq == (word >> 16) & 255 and 1 <= count <= 4  # reads only, never writes
+        tracks = []
+        for i in range(count):
+            e = q + 16 + i*328
+            track = cpu.mem_read(e, 1)[0]
+            tracks.append(track)
+            row = b"".join(bytes([72, 1, 100, 7, 0]) if on else bytes(5) for on in patterns[track])
+            cpu.mem_write(e+4, struct.pack("<HH", 31, 31))
+            cpu.mem_write(e+8, row*2)
+        cpu.mem_write(0x3f4, struct.pack("<I", 0x44000000 | seq << 16 | 1))
+        return tracks
+
+    call.service = service
+    call.mailbox = lambda: struct.unpack("<I", cpu.mem_read(0x3f4, 4))[0]
     return call, (init, tick, event), messages
 
 
@@ -427,6 +450,32 @@ class SplitKeyboard(unittest.TestCase):
         ons = [s for _, s, _ in note_events(midi) if s >> 4 == 9]
         # Tracks 3-8 on their channels (track 6 is remapped to channel 11 in open_blunt).
         self.assertEqual(sorted(ons), [0x92, 0x93, 0x94, 0x96, 0x97, 0x9a])
+
+    def test_shift_note_picks_the_tracks_with_empty_patterns_on_host_7474(self):
+        # Tracks 1, 2 and 5 carry notes; 3, 4, 6, 7 and 8 are empty.
+        patterns = [[s % 4 == 0 for s in range(32)] if t in (0, 1, 4) else [False]*32 for t in range(8)]
+        call, (init, tick, event), messages = blunt_module(4, patterns)
+        call(init)
+        asked, frame = [], 0
+        while frame < 200 and sorted(set(asked)) != list(range(8)):
+            call(tick, frame)
+            asked += call.service()
+            frame += 1
+        self.assertEqual(sorted(set(asked)), list(range(8)))
+        call(tick, frame)
+        call(event, 2, 27, 1)
+        call(event, 2, 9, 1)
+        call(tick, frame+1)
+        self.assertEqual(messages[-1], 0xab | 125 << 8 | 0x6c << 16)
+
+    def test_picker_closes_without_leaving_a_read_posted(self):
+        call, (init, tick, event), messages = blunt_module(4, [[False]*32]*8)
+        call(init)
+        call(tick, 0)
+        self.assertEqual(call.mailbox() >> 24, 0x50)   # a read is posted, not yet taken
+        call(event, 2, 26, 1)
+        self.assertEqual(call(tick, 1), 0)
+        self.assertEqual(call.mailbox(), 0)            # withdrawn on exit
 
     def test_note_does_nothing_before_tracks_are_chosen(self):
         call, (init, tick, event), messages = blunt_module()
