@@ -1,6 +1,6 @@
 import {beatMatchOptions,validBeatMatch} from "./rhythm-beat-match.js";
 import {sliceUnits,sliceCounts as stockSliceCounts,sliceTrimKey,defaultSliceTrim,validSliceTrims,liveSliceOffset,recordLiveSliceMark,liveSliceTrims} from "./rhythm-slices.js";
-import {DrumPadStepClock} from "./rhythm-live-drum-record.js";
+import {DrumPadStepClock,repeatWindowEdits} from "./rhythm-live-drum-record.js";
 import {RhythmNoteRepeat,rhythmRepeatRates} from "./rhythm-note-repeat.js";
 import {stockTuneByte,stockTuneStep} from "./rhythm-macros.js";
 import {simulatorPacks} from "./simulator-packs.js";
@@ -1503,7 +1503,7 @@ function render(){
  const stockFxView=view==="TrackFX"||view==="SideChain";
  $("fxView").classList.toggle("active",stockFxView);$("fxView").setAttribute("aria-pressed",stockFxView);
  const recState=(organArmed||padArmed||rings.recording||bassArmed)?" · REC ARMED":"";
- $("viewInfo").textContent=(view==="Tempo"?`Tempo/Swing · ${bpm()} BPM · Swing ${stockSwing}% · Click ${stockClickLevel}%`:view==="DrumPads"?"Live Drum Pads · "+(stockFixedVelocity?"Fixed at 96":"Variable velocity")+(stockDrumRecordArmed?(clock===null?" · Armed · Press Play":" · Recording single taps"):" · Audition only"):view==="TrackFX"?"Track FX · "+(sendFamily==="delay"?"Delay":"Reverb")+" sends · Session only":view==="FX"?"Demo pack: hold pad 27 for 1/16 Gater. Pad 16 latches for this view only. Other pads are not implemented.": (buddyPlayRack?"Buddy Grid · Track 1 Drum Kit · Sounds ":"Tracks ")+(Math.floor(tr/4)*4+1)+"–"+(Math.floor(tr/4)*4+4)+" · Steps "+(page*8+1)+"–"+(page*8+8)+(buddyPlayRack?(kitFollow?" · Follow ON":" · Pinned (tap Patterns to follow)"):""))+recState;
+ $("viewInfo").textContent=(view==="Tempo"?`Tempo/Swing · ${bpm()} BPM · Swing ${stockSwing}% · Click ${stockClickLevel}%`:view==="DrumPads"?"Live Drum Pads · "+(stockFixedVelocity?"Fixed at 96":"Variable velocity")+(stockDrumRecordArmed?(clock===null?" · Armed · Press Play":" · Recording taps and repeats"):" · Audition only"):view==="TrackFX"?"Track FX · "+(sendFamily==="delay"?"Delay":"Reverb")+" sends · Session only":view==="FX"?"Demo pack: hold pad 27 for 1/16 Gater. Pad 16 latches for this view only. Other pads are not implemented.": (buddyPlayRack?"Buddy Grid · Track 1 Drum Kit · Sounds ":"Tracks ")+(Math.floor(tr/4)*4+1)+"–"+(Math.floor(tr/4)*4+4)+" · Steps "+(page*8+1)+"–"+(page*8+8)+(buddyPlayRack?(kitFollow?" · Follow ON":" · Pinned (tap Patterns to follow)"):""))+recState;
  paintSideChain(cueOverlay||packPicker?.active());
  if(samplePads)$("viewInfo").textContent="Track "+(tr+1)+" · Sample · Hold a sound, tap a step";
  paintExpandedNote(cueOverlay||packPicker?.active());
@@ -2142,9 +2142,60 @@ function recordDrumPadHit(lane,velocity){
  writeEditorStep(n,hit.on?{...hit,velocity}:{on:true,velocity,repeats:1});
  dirty();
 }
+const repeatTakes=new Map();
+function finishRepeatTake(lane,at){
+ const take=repeatTakes.get(lane);
+ if(!take)return;
+ repeatTakes.delete(lane);
+ applyRepeatTake(lane,take,at);
+}
+function applyRepeatTake(lane,take,at,checkpoint=false){
+ if(tracks[lane]!==take.track)return;
+ const base=lane*stride;
+ const attacks=take.attacks.filter(hit=>!hit.cancelled&&(!checkpoint||hit.at<at));
+ const edits=repeatWindowEdits(take.visits,attacks,take.start,at,col=>steps[base+col]);
+ if(!edits.size)return;
+ for(const [col,step] of edits)steps[base+col]=step;
+ dirty();
+}
+function checkpointRepeatTakes(now){
+ // Long rolls keep only the outstanding window. Split at an actual lane
+ // boundary so a rounded attack cannot migrate to the next write.
+ for(const [lane,take] of repeatTakes){
+   if(take.visits.length<=64||take.visits[32].at>now)continue;
+   const boundary=take.visits[32].at;
+   applyRepeatTake(lane,take,boundary,true);
+   take.visits.splice(0,32);take.start=boundary;
+   take.attacks=take.attacks.filter(hit=>!hit.cancelled&&hit.at>=boundary);
+ }
+}
+function syncRepeatTakes(now){
+ const owners=new Map();
+ if(stockDrumRecordArmed&&clock!==null&&!liveDrumGrid.hidden&&stockStepEditAvailable()&&
+    !cardBusy&&sections?.live!=="Fill"&&liveRepeat.rate!==null){
+   for(const owner of liveRepeat.voices.keys()){
+     const lane=heldLiveDrums.get(owner)?.lane;
+     if(lane!==undefined&&!(rhythmFixture&&rhythmAssigned===lane+1)&&!owners.has(lane))owners.set(lane,owner);
+   }
+ }
+ for(const [lane,take] of repeatTakes)if(owners.get(lane)!==take.owner)finishRepeatTake(lane,now);
+ for(const [lane,owner] of owners)if(!repeatTakes.has(lane))
+   repeatTakes.set(lane,{owner,track:tracks[lane],start:now,visits:drumPadStepClock.lanes[lane].slice(),attacks:[]});
+}
+function queueRepeatCapture(lane,owner,at,velocity){
+ const take=repeatTakes.get(lane);
+ if(!take||take.owner!==owner||at<take.start)return;
+ const hit={at,velocity};take.attacks.push(hit);
+ return ()=>{hit.cancelled=true;};
+}
+function finishRepeatTakes(){
+ const now=rig.ctx?.currentTime??0;
+ for(const lane of repeatTakes.keys())finishRepeatTake(lane,now);
+}
 const queuedStockDrums=new Set();
 const stockRepeatOverrides=new Set();
-function syncStockRepeatOverrides(){
+function syncStockRepeatOverrides(now=rig.ctx?.currentTime??0){
+ syncRepeatTakes(now);
  const active=new Set();
  if(rig.stockSampleTuning()&&liveRepeat.rate!==null)
    for(const owner of liveRepeat.voices.keys()){
@@ -2154,7 +2205,6 @@ function syncStockRepeatOverrides(){
  if(active.size===stockRepeatOverrides.size&&[...active].every(lane=>stockRepeatOverrides.has(lane)))return;
  stockRepeatOverrides.clear();
  for(const lane of active)stockRepeatOverrides.add(lane);
- const now=rig.ctx?.currentTime??0;
  for(const hit of queuedStockDrums){
    if(hit.at<=now){queuedStockDrums.delete(hit);continue;}
    // Cancel only future attacks, not the tail of a note that already played.
@@ -2243,9 +2293,11 @@ for(let i=0;i<32;i++){
        rig.drum(sound,velocity,at,patch,lane,playback);
        if(heldLiveDrums.get(owner)===token)liveRepeat.start(owner,when=>{
          const source=rig.drum(sound,velocity,when,patch,lane,playback);
-         return ()=>rig.cancelDrum(source);
+         const discard=queueRepeatCapture(lane,owner,when,velocity);
+         return ()=>{discard?.();rig.cancelDrum(source);};
        },at);
-       syncStockRepeatOverrides();
+       syncStockRepeatOverrides(at);
+       queueRepeatCapture(lane,owner,at,velocity);
      }).catch(()=>msg("Audio unavailable"));
    };
    bindLiveDrumHold(button,hit,owner=>{
@@ -3587,6 +3639,9 @@ for(const [field,hi] of [["velocity",127],["repeats",4]])$(field).oninput=()=>{i
 const bpm=()=>clamp(Math.round(Number($("tempo").value)||112),40,240);
 $("tempo").onchange=()=>{tapTempo.reset();$("tempo").value=bpm();route();dirty();if(view==="Tempo")render();};$("master").oninput=()=>{route();sendState();};$("filter").oninput=route;
 function schedule(){
+ if(repeatTakes.size){
+   const now=rig.ctx.currentTime;syncRepeatTakes(now);checkpointRepeatTakes(now);
+ }
  for(const hit of queuedStockDrums)if(hit.at<=rig.ctx.currentTime)queuedStockDrums.delete(hit);
  while(nextTime<rig.ctx.currentTime+.08){
   const at=Math.max(nextTime,rig.ctx.currentTime),col=nextCol,absoluteStep=nextTick;
@@ -3681,7 +3736,12 @@ function schedule(){
       applyFxSettingsAt(locked?fxLocks.resolveStepSettings(rig.fxRack,locked.i,locked.column):rig.fxRack.audioSettings(),timeAt(offset));
     }
     for(const event of group){
-      if(stock)drumPadStepClock.visit(event.i,event.column,timeAt(offset));
+      if(stock){
+        const take=repeatTakes.get(event.i);
+        const micro=Array.from({length:6},(_,slot)=>timeAt(offset+slot*event.units/6));
+        const visit=drumPadStepClock.visit(event.i,event.column,timeAt(offset),micro,timeAt(offset+event.units));
+        if(take)take.visits.push(visit);
+      }
       // The first tick of a cued bar resolves after sections.advance().
       if(!offset&&sections&&nearBar&&fillEdits[event.i*16+absoluteStep%16])boundaryLanes.push(event);
       else playLane(event);
@@ -3752,6 +3812,7 @@ function schedule(){
  }
 }
 function stop(){
+ finishRepeatTakes();
  cancelLiveSliceTake();
  if(view==="LiveSlicePoints")view="SliceNote";
  stockDrumRecordArmed=false;disarmSliceRecord();drumPadStepClock.clear();
@@ -3825,7 +3886,9 @@ async function cardRequest(method,body){
 function setCardBusy(value){
  cardBusy=value;for(const id of ["panelSave","save","load","projects","newClearProject"])if($(id))$(id).disabled=value;
 }
-async function save(){if(cardBusy)return;try{
+async function save(){if(cardBusy)return;
+ if(repeatTakes.size){msg("Release the Drum Pads to finish the roll before saving");return;}
+ try{
  if(padRoll.pendingPitch){if(cardMode)setCardBusy(true);await padRoll.pendingPitch;}
  const take=OrganLoop.load(organLoop.snapshot());take.held=new Map(organLoop.held);take.finish(recordTick());
  const part=rings.snapshot(recordTick());
