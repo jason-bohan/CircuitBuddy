@@ -182,7 +182,10 @@ export class AudioRig {
     const src=c.createBufferSource(),g=c.createGain(),hp=c.createBiquadFilter(),lp=c.createBiquadFilter();
     const buffer=this.drums[sound],reverse=playback?.reverse===true;
     src.buffer=reverse?this.reverseDrum(buffer):buffer;
-    src.playbackRate.value=sampleTuneRate(m[0],this.stockSampleTuning());
+    const stock=this.stockSampleTuning(),tune=sampleTuneRate(m[0],stock);
+    const pitch=playback?.semitones;
+    src.playbackRate.value=stock&&Number.isInteger(pitch)
+      ?Math.min(8,Math.max(1/8,tune*2**(pitch/12))):tune;
     const start=m[1]/128*buffer.duration,duration=(buffer.duration-start)*(m[2]+1)/128;
     // In the mirrored buffer, start at the end of the same trimmed window.
     const offset=reverse?Math.max(0,buffer.duration-start-duration):start;

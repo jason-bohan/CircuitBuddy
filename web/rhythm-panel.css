@@ -119,6 +119,15 @@
 .rhythm-case .stock-probability .pad[data-sample-reverse][aria-pressed="true"] {background:#f793b6;color:#242624}
 .rhythm-case .stock-probability .pad[data-sample-choke]:not([aria-pressed="true"]) {background:#6a583d;color:#fff1d2}
 
+/* Stock piano geometry with the shared OXI-style lane colour and white selection. */
+.rhythm-case .stock-expanded-note[hidden] {display:none}
+.rhythm-case .stock-expanded-note .pad {font-size:clamp(6px,1.2cqw,11px)}
+.rhythm-case .stock-expanded-note .pad:disabled {background:#232325;opacity:.55}
+.rhythm-case .stock-expanded-note .pad[data-note-role] {background:color-mix(in srgb,var(--ink) 54%,#272329);color:#fff}
+.rhythm-case .stock-expanded-note .pad[data-note-role="black"] {background:color-mix(in srgb,var(--ink) 30%,#272329)}
+.rhythm-case .stock-expanded-note .pad[data-note-role="root"] {background:color-mix(in srgb,var(--ink) 80%,#fff);color:#222}
+.rhythm-case .stock-expanded-note .pad[aria-pressed="true"] {background:#f8f6eb;color:#242624}
+
 /* OXI convention: soft active pads and a white selected rate/latch. */
 .rhythm-case .stock-drum-pads [data-repeat-rate] {--ink:#a888d9;font-size:clamp(6px,1.2cqw,11px)}
 .rhythm-case .stock-drum-pads [data-repeat-latch] {--ink:#cdd4cd;font-size:clamp(6px,1.2cqw,11px)}
