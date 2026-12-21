@@ -535,7 +535,8 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     formant.bind(null);
     latest=editorSource=undefined;
     ack?.cancel();
-    if(rhythm){if(output.state==="connected")keyboard.close();recorder.invalidate();}
+    const hadRhythm=!!rhythm;
+    if(hadRhythm){if(output.state==="connected")keyboard.close();recorder.invalidate();}
     kit.resetKitPort();
     rhythm?.removeEventListener("midimessage",rhythmListener);
     rhythm=next;rhythmOutput=pairedOutput;packs.attach(rhythm,rhythmOutput);directory=directoryPages(pack=>rhythmDirectory(access,pack));
@@ -565,7 +566,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
       if(trackTwoPicker && t2Hold){console.info("[fm1-bridge] opening Track 2 picker","hold-2");pickerFocus=true;void openPicker();}
     };
     rhythm?.addEventListener("midimessage",rhythmListener);
-    kit.stop();
+    if(hadRhythm)kit.loseLink();else kit.stop();
     if(rhythm){
       reportLink("rhythm-connecting");
       rhythm.open().then(()=>{

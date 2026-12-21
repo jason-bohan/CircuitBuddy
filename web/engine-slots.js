@@ -983,11 +983,15 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     report("MIDI Panic: All notes off.");
   }
   let clearedBackup=null;
+  function currentClearBinding(binding=kit.binding()){
+    // A button press may not attach the rack to a different project.
+    return !closed && !deferredProject && binding &&
+      key===`CircuitBuddy.Slots.${binding.pack}.${binding.project}` ? binding : null;
+  }
   function clearProject({keepEngines=true}={}){
-    project();
-    if(!key){report("Follow a Rhythm project before clearing.");return false;}
+    const b=currentClearBinding();
+    if(!b){report("Follow a Rhythm project before clearing its Buddy arrangement.");return false;}
     clearedBackup={key,saved:snapshot()};
-    const b=kit.binding();
     dropUndo();leave();
     for(const s of slots)if(s)s.take.silence();
     if(keepEngines){
@@ -1019,8 +1023,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     loadArpModes(saved);save();publishArpModes();prepareDrumKits();
   }
   function undoClearProject(){
-    project();
-    if(!clearedBackup || clearedBackup.key!==key)return false;
+    if(!currentClearBinding() || !clearedBackup || clearedBackup.key!==key)return false;
     const saved=clearedBackup.saved;
     clearedBackup=null;
     restore(saved);
@@ -1029,15 +1032,17 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
   }
   function statusSummary(){
     const s=selected>=0?slots[selected]:null;
+    const binding=kit.binding?.()??null, canClear=Boolean(currentClearBinding(binding));
     return {
-      following:!!key,
-      binding:kit.binding?.()??null,
+      following:canClear,
+      binding,
+      canClear,
       track:selected>=0?selected+1:rackFocus>=0?rackFocus+1:null,
       engine:s?(engineNames[s.type]||"Engine"):rackFocus===1?"WTS":rackFocus===0?"Drum Kit":null,
       recordState:s?s.take.state:"idle",
       mode:s?s.take.mode:null,
       editView,
-      canUndoClear:!!(clearedBackup && clearedBackup.key===key),
+      canUndoClear:!!(canClear && clearedBackup && clearedBackup.key===key),
     };
   }
   return {sections,receiveFM,receiveCR,project,snapshot,primarySnapshotFor,settled,inputTrigger,undo:undoTake,primaryBars,primarySplit:(pitch,vel)=>splitNote(1,synth,pitch,vel),kitState,setKit,finger,strikeSound,toggleKitStep,

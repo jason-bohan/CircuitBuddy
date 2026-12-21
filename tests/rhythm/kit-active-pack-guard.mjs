@@ -140,16 +140,13 @@ try{
   waitOnProject=undefined;pack=4;
   await kit.follow(4,2);
   ro.state="disconnected";stateChange();
-  const restoreRead=holdProject();
-  ro.state="connected";stateChange();
-  await restoreRead;
   pack=5;
-  fmPackets.length=0;
-  resume();
+  const beforeReconnect=reads.length;
+  ro.state="connected";stateChange();
   await settle();
-  assert.equal(kit.binding(),null,"reconnect may not silently bind A after switching to B");
-  assert.match(reports.at(-1),/Rhythm pack changed/);
-  assert.equal(packet(56).length,0,"no stale kit may begin uploading");
+  assert.equal(kit.binding(),null,"reconnect may not silently bind the remembered project");
+  assert.match(reports.at(-1),/reconnected.*follow/i);
+  assert.equal(reads.length,beforeReconnect,"no old file opens during reconnect");
 
   waitOnProject=undefined;
   await kit.follow(5,2);

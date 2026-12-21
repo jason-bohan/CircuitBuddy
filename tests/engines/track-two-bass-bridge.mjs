@@ -26,6 +26,7 @@ mock.module("../../web/jacquard-record.js",{exports:{jacquardPort:()=>({
 let rebound;
 let project;
 mock.module("../../web/rhythm-kit.js", { exports: { ...kitExports, rhythmKit(_access,_out,_report,onBinding) {
+    let lost=false;
     rebound=next=>{project=next;onBinding();};
     return {
         binding:()=>project,
@@ -35,7 +36,8 @@ mock.module("../../web/rhythm-kit.js", { exports: { ...kitExports, rhythmKit(_ac
         resetKitPort(){},
         receive:()=>true,
         stop:()=>rebound(null),
-        restore:async()=>rebound({pack:3,project:7}),
+        loseLink(){lost=true;rebound(null);},
+        restore:async()=>{if(!lost)rebound({pack:3,project:7});},
     };
 }}});
 const { rehearseTrackTwoClock } = await import("../../web/track-two-clock.js");

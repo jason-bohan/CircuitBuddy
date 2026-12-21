@@ -24,6 +24,8 @@
   .status-badge[data-record="armed"],.status-badge[data-record="input"] {border-color:#f3c669;background:#2f2511;color:#ffe09c;font-weight:600}
   #midiPanic {border:1px solid #ff7b89;background:#2c1419;color:#ffd0d5}
   .project-actions {display:flex;flex-wrap:wrap;gap:.5rem;margin:.65rem 0}
+  .project-actions[hidden], .status-bar[hidden] {display:none}
+  #projectClearHint {flex-basis:100%;margin:0;color:#bdcbd4;font-size:.9rem}
   .app-nav {display:flex;flex-wrap:wrap;align-items:center;gap:.5rem 1.25rem;margin:0 0 1rem;font-size:.9rem}
   .app-nav a {color:#a9d8e5;text-underline-offset:.2em}
   .connection-status {display:flex;flex-wrap:wrap;align-items:center;gap:.5rem .75rem;margin:.75rem 0}
@@ -57,9 +59,10 @@
   <span id="transportBadge" class="status-badge" data-state="connected">Rhythm stopped</span>
 </div>
 <div id="projectBar" class="project-actions" hidden>
-  <button type="button" id="clearPatterns" title="Clear all patterns/phrases while keeping engine assignments">Clear patterns</button>
-  <button type="button" id="fullClearProject" title="Reset all tracks, patterns, and engines to a blank project">New / Full clear project</button>
-  <button type="button" id="undoClearProject" hidden>Undo clear</button>
+  <button type="button" id="clearPatterns" aria-describedby="projectClearHint" disabled>Clear Buddy patterns</button>
+  <button type="button" id="fullClearProject" aria-describedby="projectClearHint" disabled>Full clear Buddy project</button>
+  <button type="button" id="undoClearProject" aria-describedby="projectClearHint" hidden disabled>Undo clear</button>
+  <p id="projectClearHint" role="status"></p>
 </div>
 <form hidden><label>Pack folder<select id="pack"></select></label>
 <label>Samples<select id="slot"></select></label>
@@ -227,9 +230,22 @@ const midiPanic=document.querySelector("#midiPanic"),bridgeStatusBar=document.qu
       recordBadge=document.querySelector("#recordBadge"),transportBadge=document.querySelector("#transportBadge"),
       projectBar=document.querySelector("#projectBar"),
       clearPatternsBtn=document.querySelector("#clearPatterns"),fullClearBtn=document.querySelector("#fullClearProject"),
-      undoClearBtn=document.querySelector("#undoClearProject");
+      undoClearBtn=document.querySelector("#undoClearProject"),projectClearHint=document.querySelector("#projectClearHint");
+function clearTarget(info=kit?.rack?.statusSummary?.()){
+  return bridgeLinkWarning.hidden && info?.canClear ? info.binding : null;
+}
+function syncClearActions(info){
+  const scope=clearTarget(info), canUndo=Boolean(scope && info.canUndoClear);
+  clearPatternsBtn.disabled=fullClearBtn.disabled=!scope;
+  undoClearBtn.hidden=undoClearBtn.disabled=!canUndo;
+  const hint=!bridgeLinkWarning.hidden ? "Reconnect the bridge before clearing a Buddy project."
+    : scope ? "Buddy arrangement only. This does not erase patterns on Circuit Rhythm."
+      : "Follow a Rhythm project before clearing its Buddy arrangement.";
+  if(projectClearHint.textContent!==hint)projectClearHint.textContent=hint;
+}
 function syncStatusBar(){
   const info=kit?.rack?.statusSummary?.();
+  syncClearActions(info);
   if(!info){bridgeStatusBar.hidden=true;projectBar.hidden=true;midiPanic.hidden=true;return;}
   bridgeStatusBar.hidden=false;projectBar.hidden=false;midiPanic.hidden=false;
   followBadge.dataset.active=String(info.following);
@@ -254,7 +270,6 @@ function syncStatusBar(){
       setConnectionState("connected",status.textContent);
     }
   }
-  undoClearBtn.hidden=!info.canUndoClear;
 }
 const packList=form.querySelector("#pack"),slotList=form.querySelector("#slot");
 let access,disconnect;
@@ -363,16 +378,22 @@ midiPanic.onclick=()=>{
   syncStatusBar();
 };
 clearPatternsBtn.onclick=()=>{
-  kit?.rack?.clearProject?.({keepEngines:true});
+  if(!clearTarget())return;
+  kit.rack.clearProject({keepEngines:true});
   syncStatusBar();
 };
 fullClearBtn.onclick=()=>{
-  if(!window.confirm("New / Full Clear Project: Reset all tracks, patterns, and engine assignments to a blank state? (You can Undo clear immediately after.)"))return;
-  kit?.rack?.clearProject?.({keepEngines:false});
+  const scope=clearTarget();
+  if(!scope)return;
+  if(!window.confirm(`Clear the Buddy arrangement for Pack ${scope.pack+1} · Project ${scope.project+1}? It clears Buddy patterns and engine assignments, not the patterns on Circuit Rhythm. You can Undo clear.`))return;
+  if(clearTarget()!==scope){syncStatusBar();return;}
+  kit.rack.clearProject({keepEngines:false});
   syncStatusBar();
 };
 undoClearBtn.onclick=()=>{
-  kit?.rack?.undoClearProject?.();
+  const info=kit?.rack?.statusSummary?.();
+  if(!clearTarget(info)||!info.canUndoClear)return;
+  kit.rack.undoClearProject();
   syncStatusBar();
 };
 const takeTrack=document.querySelector("#takeTrack"),phraseTrack=document.querySelector("#phraseTrack");
@@ -430,7 +451,7 @@ bridge.onclick=async()=>{
       onHostedArpReturn:api=>{arpReturn=api;arpReturnPanel.hidden=false;showArpRoute(null);},
       onHostedArpRoute:showArpRoute,
       onTransport:()=>syncStatusBar(),
-      onLink:updateBridgeLink,
+      onLink:state=>{updateBridgeLink(state);syncStatusBar();},
       lengthMode:()=>document.querySelector("#takeLength").value,onMode:value=>{document.querySelector("#recordMode").value=value;syncStatusBar();}});bridge.textContent="Disconnect bridge";setConnectionState("connected",status.textContent);syncStatusBar();}
   catch(e){updateBridgeLink(null);const info=classifyConnectionError(e,{target:"bridge",portNames:await connectedPortNames()});setConnectionState(info.state,info.message,{retryAction:info.retryable?"bridge":null});browse.disabled=false;}finally{bridge.disabled=false;}
 };

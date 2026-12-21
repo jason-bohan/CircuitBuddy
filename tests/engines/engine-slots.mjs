@@ -364,3 +364,30 @@ for(const name of ["Rings","303","FM","Formant"]){
   assert.equal(bridge.snapshot()[7].type,4,"a new choice works after samples-only proof");
   bridge.stop();
 }
+
+// The bridge can see a new binding before the rack has attached to it.
+// A clear mounted against A must not implicitly bind and clear B.
+{
+  let scope={pack:0,project:1};
+  const sent=[],draft=new Map(),reports=[];
+  const storage={getItem:k=>draft.get(k)??null,setItem:(k,v)=>draft.set(k,v)};
+  const e=engineSlots({kit:{...kit,binding:()=>scope},storage,fm:{send:m=>sent.push(m)},report:s=>reports.push(s)});
+  const p=blankPhrase();p.notes[0]={pitch:60,velocity:100,gate:12};
+  e.restore([null,{type:2,patch:[64,0,64]},{type:4,patch:[50,20,0,0,80,52,96,24,0,64],phrase:p}]);
+  assert.equal(e.clearProject(),true);
+  const a=draft.get("CircuitBuddy.Slots.0.1");
+  scope={pack:0,project:4};
+  const n=sent.length;
+  assert.equal(e.clearProject({keepEngines:false}),false,"stale action cannot attach to and edit B");
+  assert.equal(e.undoClearProject(),false,"Undo is not offered across bindings");
+  assert.equal(sent.length,n,"refusal sends no MIDI");
+  assert.equal(draft.get("CircuitBuddy.Slots.0.1"),a);
+  assert.equal(draft.has("CircuitBuddy.Slots.0.4"),false);
+  assert.equal(e.statusSummary().canClear,false);
+  scope=null;
+  assert.equal(e.clearProject(),false,"unbound rack is not cleared");
+  assert.equal(sent.length,n);
+  scope={pack:0,project:4};e.project();
+  assert.equal(e.statusSummary().canClear,true);
+  assert.equal(e.clearProject(),true,"a freshly bound rack can be cleared");
+}
