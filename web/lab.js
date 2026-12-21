@@ -2974,11 +2974,7 @@ bindHeldButton($("sampleKey"),{
  press(event){
    if(shiftHeld()||event.shiftKey||view==="SampleMode"){
      if(!stockStepEditAvailable()){msg("Sample Mode is not implemented in this simulator mode.");return;}
-     openStockEditor("SampleMode");
-     if(view==="SampleMode"&&!rig.drums)enable().then(()=>{
-       if(view==="SampleMode")render();
-     }).catch(()=>msg("Audio unavailable"));
-     return;
+     openStockEditor("SampleMode");return;
    }
    if(packPicker?.active())packPicker.close();
    cancelStepModifiers();closeMixer();leaveRhythmEffectView();
@@ -3213,6 +3209,10 @@ function openStockEditor(name){
  cuePads?.cancel();
  cancelStepModifiers();closeMixer();leaveRhythmEffectView();cancelDials();cancelAll();
  view=name;if(name==="PatternSettings"&&page>=4)setPage(0);else render();
+ // Only an opening gesture needs to load the sound lengths for Beat Match.
+ if(name==="SampleMode"&&!rig.drums)enable().then(()=>{
+   if(view==="SampleMode")render();
+ }).catch(()=>msg("Audio unavailable"));
 }
 $("patternSettingsKey").onclick=e=>{
  if(!stockStepEditAvailable()){openMotion();return;}

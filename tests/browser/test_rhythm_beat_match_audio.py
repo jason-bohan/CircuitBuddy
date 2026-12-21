@@ -64,7 +64,8 @@ class RhythmBeatMatch(unittest.TestCase):
                         """)
                     page.route("**/lab.js", instrument)
                     page.goto(f"http://127.0.0.1:{server.server_port}/")
-                    page.evaluate("beatProbe.setup()")
+                    # Enter Sample Mode before audio has been enabled. The pad
+                    # lengths must be ready without needing to hit Play first.
                     sample, play = page.locator("#sampleKey"), page.locator("#play")
                     mode=page.get_by_role("group",name="Sample Playback Mode")
                     faster=mode.get_by_role("button",name="Beat Match shorter",exact=True)
