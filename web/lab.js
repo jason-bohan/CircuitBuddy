@@ -50,6 +50,7 @@ try{
  if(saved!==null&&/^\d{1,3}$/.test(saved)&&Number(saved)<=100)stockClickLevel=Number(saved);
 }catch{/* The click still works when browser storage is blocked. */}
 let duplicateHeld=false,duplicateArmed=false,duplicateBlocked=false,duplicateSource=null;
+let sampleFlipHold=null,samplePreviewEpoch=0;
 const query=new URLSearchParams(location.search);
 const cardMode=query.get("card")==="sim" && query.get("pattern")==="buddy-backbeat";
 let modulePanel;
@@ -1218,6 +1219,7 @@ function render(){
  tracks.forEach((track,lane)=>rig.setRhythmSideChain(lane,{source:track.sideChainSource??0,preset:stock?(track.sideChainPreset??0):0}));
  if(view==="ExpandedNote"&&!stockExpandedAvailable())leaveRhythmEffectView();
  if(view==="SliceNote"&&!stockSliceAvailable())leaveRhythmEffectView();
+ if(view==="StockSample"&&!stockFlipAvailable())leaveRhythmEffectView();
  const tempoKey=$("tempoKey");
  tempoKey.classList.toggle("active",view==="Tempo");
  if(stock)tempoKey.setAttribute("aria-pressed",String(view==="Tempo"));
@@ -1257,7 +1259,7 @@ function render(){
  }
  probabilityKey.classList.toggle("active",view==="Probability"||view==="PatternSettings");
  gateKey.classList.toggle("active",view==="MicroStep"||view==="Gate");
- $("sampleKey").classList.toggle("active",view==="SampleMode");
+ $("sampleKey").classList.toggle("active",view==="SampleMode"||view==="StockSample");
  if(stockMixerArrows()){
    $("first").setAttribute("aria-label","Mixer Pan page");
    $("second").setAttribute("aria-label","Mixer Level page");
@@ -1363,8 +1365,43 @@ function render(){
  dials.forEach(dial=>dial.paint());
 
 
- pad.forEach((p,i)=>{const n=index(i),r=Math.floor(n/stride);
+ const samplePads=view==="StockSample"&&!cuePads?.active()&&!packPicker?.active();
+ const grid=$("grid");
+ if(samplePads){
+   grid.dataset.stockSample="";grid.setAttribute("role","group");
+   grid.setAttribute("aria-label","Rhythm Sample pads");
+ }else if(grid.hasAttribute("data-stock-sample")){
+   delete grid.dataset.stockSample;grid.removeAttribute("role");
+   grid.setAttribute("aria-label","Pattern steps");
+ }
+ pad.forEach((p,i)=>{
+   if(p.hasAttribute("data-sample-step")||p.hasAttribute("data-sample-choice")){
+     delete p.dataset.sampleStep;delete p.dataset.sampleChoice;
+     delete p.dataset.sampleFlipped;delete p.dataset.sampleFlipHeld;
+     p.disabled=false;p.textContent="";
+   }
+   if(samplePads&&i>=16){
+     const sound=i-16,t=tracks[tr],used=sound<names.length;
+     p.dataset.sampleChoice=sound;p.disabled=!used;
+     p.textContent=used?names[sound]:"";
+     p.style.setProperty("--ink",t.color);
+     p.classList.remove("hit-muted","head","fx-locked");p.style.outline="";
+     p.classList.toggle("on",used&&sound===t.sound);
+     p.dataset.sampleFlipHeld=String(sampleFlipHold?.sound===sound||
+       [...gesture.values()].some(g=>g.held&&editorStep(g.n).sampleFlip===sound));
+     p.setAttribute("aria-pressed",String(used&&sound===t.sound));
+     p.title=used?"Sample "+names[sound]:"Unused sample pad";p.setAttribute("aria-label",p.title);
+     return;
+   }
+   const n=samplePads?sampleViewIndex(i):index(i),r=Math.floor(n/stride);
    const cell=editorStep(n);
+   if(samplePads){
+     const step=n%stride+1;
+     p.dataset.sampleStep=step;p.textContent=step;
+     p.disabled=step>stockLength(r);
+     p.dataset.sampleFlipped=String(cell.on&&cell.sampleFlip!==undefined);
+     p.dataset.sampleFlipHeld=String(cell.on&&cell.sampleFlip===sampleFlipHold?.sound&&sampleFlipHold!==null);
+   }
    p.style.setProperty("--ink",tracks[r].color);p.classList.toggle("on",cell.on);
    p.classList.toggle("hit-muted",cell.on&&cell.muted&&!cuePads?.active());
    p.classList.toggle("head",(editingFill?(sections.live==="Fill"?ringsCursor:-1):laneCursor(r))===n%stride);p.setAttribute("aria-pressed",cell.on);
@@ -1373,7 +1410,7 @@ function render(){
    p.classList.toggle("fx-locked",fxLocked);
    p.style.outline=copying?"2px solid #8ce5a6":n===selected&&midi?"2px dashed #c5e4da":"";
    p.style.outlineOffset=copying||(n===selected&&midi)?"2px":"";
-   p.title=(editingFill?"Fill · ":"")+names[tracks[r].sound]+" step "+(n%stride+1)+(cell.on&&cell.muted?" · Muted":"")+(fxLocked?" · FX lock":"")+(copying?" · Copy source":"");p.setAttribute("aria-label",p.title);
+   p.title=(editingFill?"Fill · ":"")+names[stockStepSound(r,cell)]+" step "+(n%stride+1)+(cell.on&&cell.muted?" · Muted":"")+(fxLocked?" · FX lock":"")+(copying?" · Copy source":"");p.setAttribute("aria-label",p.title);
    delete p.dataset.mixer;delete p.dataset.mutePending;
    if(!mixerPads())return;
    const t=i<8?tracks[i]:null;
@@ -1407,7 +1444,7 @@ function render(){
  const cueOverlay=cuePads?.active();
  cuePads?.paint(pad,sections.live,sections.pending,cursor>=0&&cursor%4<2,clock!==null);
  $("mute").textContent=(tracks[tr].mute?"Unmute ":"Mute ")+names[tr];
- $("grid").hidden=view!=="Steps"&&!cueOverlay;
+ $("grid").hidden=view!=="Steps"&&!samplePads&&!cueOverlay;
  $("grid").style.display=$("grid").hidden?"none":"grid";
  $("fxpad").hidden=view!=="FX"||cueOverlay;trackFxPads.hidden=view!=="TrackFX"||cueOverlay;
  liveDrumGrid.hidden=view!=="DrumPads"||Boolean(cueOverlay)||Boolean(packPicker?.active());
@@ -1419,6 +1456,7 @@ function render(){
  const recState=(organArmed||padArmed||rings.recording||bassArmed)?" · REC ARMED":"";
  $("viewInfo").textContent=(view==="Tempo"?`Tempo/Swing · ${bpm()} BPM · Swing ${stockSwing}% · Click ${stockClickLevel}%`:view==="DrumPads"?"Live Drum Pads · "+(stockFixedVelocity?"Fixed at 96":"Variable velocity")+" · Audition only":view==="TrackFX"?"Track FX · "+(sendFamily==="delay"?"Delay":"Reverb")+" sends · Session only":view==="FX"?"Demo pack: hold pad 27 for 1/16 Gater. Pad 16 latches for this view only. Other pads are not implemented.": (buddyPlayRack?"Buddy Grid · Track 1 Drum Kit · Sounds ":"Tracks ")+(Math.floor(tr/4)*4+1)+"–"+(Math.floor(tr/4)*4+4)+" · Steps "+(page*8+1)+"–"+(page*8+8)+(buddyPlayRack?(kitFollow?" · Follow ON":" · Pinned (tap Patterns to follow)"):""))+recState;
  paintSideChain(cueOverlay||packPicker?.active());
+ if(samplePads)$("viewInfo").textContent="Track "+(tr+1)+" · Sample · Hold a sound, tap a step";
  paintExpandedNote(cueOverlay||packPicker?.active());
  paintSliceNote(cueOverlay||packPicker?.active());
  paintStockStepEditor(cueOverlay||packPicker?.active());
@@ -1450,6 +1488,7 @@ function render(){
  showMenu();sendState();
 }
 function cancelAll(){
+ cancelSampleFlip();
  stockStepPress=null;
  for(const i of [...gesture.keys()])release(i,true);
  fxLockSession.releaseStep();
@@ -1457,10 +1496,30 @@ function cancelAll(){
 }
 function selectTrack(i){cancelStepModifiers();cancelAll();tr=i;selected=tr*stride+page*8+selected%8;render();}
 function setPage(p){if(buddyPlayRack&&clock!==null)kitFollow=false;cancelStepModifiers();cancelAll();page=editingFill?p%2:p;selected=tr*stride+page*8+selected%8;render();}
+const stockStepSound=(lane,step)=>rig.stockSampleTuning()?(step.sampleFlip??tracks[lane].sound):tracks[lane].sound;
+const sampleViewIndex=i=>tr*stride+Math.floor(page/2)*16+i;
+function cancelSampleFlip(){
+ sampleFlipHold=null;samplePreviewEpoch++;
+}
+function playSampleChoice(sound,lane){
+ const track=tracks[lane],token=samplePreviewEpoch;
+ const patch=track.sampleNoteMode==="slice"
+   ?track.macro.map((v,i)=>i===1?0:i===2?127:v):track.macro;
+ enable().then(()=>{
+   if(token===samplePreviewEpoch)rig.drum(sound,96,rig.ctx.currentTime,patch,lane,stockAudition(track));
+ }).catch(()=>msg("Audio unavailable"));
+}
+function startSampleChoice(i,owner){
+ if(cardBusy||sampleFlipHold||i-16>=names.length)return;
+ sampleFlipHold={i,owner,sound:i-16,lane:tr,since:performance.now(),used:false};
+ playSampleChoice(i-16,tr);render();
+}
 function press(i,owner){
  if(packPicker?.press(i))return;
  if(cuePads?.consume(i))return;
- if(gesture.has(i)||view!=="Steps")return;
+ const sampleView=view==="StockSample";
+ if(sampleView&&i>=16){startSampleChoice(i,owner);return;}
+ if(gesture.has(i)||(view!=="Steps"&&!sampleView))return;
  if(mixerPads()){
    if(i<tracks.length){
      const track=tracks[i];
@@ -1469,7 +1528,8 @@ function press(i,owner){
    }
    render();return;
  }
- const n=index(i),track=Math.floor(n/stride);
+ const n=sampleView?sampleViewIndex(i):index(i),track=Math.floor(n/stride);
+ if(sampleView&&(n%stride>=stockLength(track)||cardBusy))return;
  if(!mixer.open&&(duplicateHeld||duplicateArmed)){
    if(duplicateBlocked||cardBusy)return;
    const step=editorStep(n);
@@ -1477,7 +1537,7 @@ function press(i,owner){
      if(step.on){duplicateSource={index:n,track,step:{...step}};render();}
    }else if(track===duplicateSource.track&&n!==duplicateSource.index){
      const source=duplicateSource.step;
-     if(!step.on||step.velocity!==source.velocity||step.repeats!==source.repeats||!!step.muted!==!!source.muted||probabilityLevel(step)!==probabilityLevel(source)||step.microSteps!==source.microSteps||step.gate!==source.gate){
+     if(!step.on||step.velocity!==source.velocity||step.repeats!==source.repeats||!!step.muted!==!!source.muted||probabilityLevel(step)!==probabilityLevel(source)||step.microSteps!==source.microSteps||step.gate!==source.gate||step.sampleFlip!==source.sampleFlip){
        writeEditorStep(n,{...source});dirty();render();
      }
    }
@@ -1487,9 +1547,17 @@ function press(i,owner){
    clearNext=false;paintClear();
    const step=editorStep(n);
    const clearedLock=fxLocks.clearLock(track,n%stride);
-   if(step.on||step.velocity!==96||step.repeats!==1||probabilityLevel(step)!==8||step.microSteps!==undefined||step.gate!==undefined||clearedLock){
+   if(step.on||step.velocity!==96||step.repeats!==1||probabilityLevel(step)!==8||step.microSteps!==undefined||step.gate!==undefined||step.sampleFlip!==undefined||clearedLock){
      if(clearedLock)rig.applyFxRack();
      writeEditorStep(n,{on:false,velocity:96,repeats:1});dirty();
+   }
+   render();return;
+ }
+ if(sampleView&&sampleFlipHold?.lane===track){
+   const step=editorStep(n),sound=sampleFlipHold.sound;
+   sampleFlipHold.used=true;
+   if(!step.on||step.sampleFlip!==sound){
+     writeEditorStep(n,{...step,on:true,sampleFlip:sound});dirty();
    }
    render();return;
  }
@@ -1497,13 +1565,22 @@ function press(i,owner){
    selected=n;
    if(!buddyPlayRack||keySound.value==="drums")editPage="sample";
  }
- const velocity=editorStep(n).velocity;
- enable().then(()=>{rig.drum(tracks[track].sound,velocity,rig.ctx.currentTime,tracks[track].macro,track,stockAudition(tracks[track]));render();}).catch(()=>msg("Audio unavailable"));
+ const step=editorStep(n),sound=stockStepSound(track,step);
+ enable().then(()=>{rig.drum(sound,step.velocity,rig.ctx.currentTime,tracks[track].macro,track,stockAudition(tracks[track]));render();}).catch(()=>msg("Audio unavailable"));
  if(buddyPlayRack&&!kitPages){render();return;}
  const g={n,held:false,since:performance.now()};gesture.set(i,g);
  g.timer=setTimeout(()=>{g.held=true;tr=Math.floor(n/stride);fxLockSession.holdStep(tr,n%stride);if(midi){selected=n;if(editPage!=="fxrack")editPage="step";}render();},350);pad[i].classList.add("held");
 }
 function release(i,cancel=false,owner){
+ if(sampleFlipHold?.i===i){
+   const {sound,lane,since,used,owner:heldBy}=sampleFlipHold;
+   if(owner!==undefined&&owner!==heldBy)return;
+   sampleFlipHold=null;
+   if(!cancel&&!used&&view==="StockSample"&&lane===tr&&performance.now()-since<350&&tracks[lane].sound!==sound){
+     tracks[lane].sound=sound;dirty();
+   }
+   render();return;
+ }
  const pending=pendingMixerMutes.get(i);
  if(pending){
    if(owner!==undefined && owner!==pending.owner)return;
@@ -1521,6 +1598,7 @@ function release(i,cancel=false,owner){
    const step=editorStep(g.n);
    const toggled={...step,on:!step.on};
    delete toggled.muted;
+   if(!toggled.on&&rig.stockSampleTuning())delete toggled.sampleFlip;
    writeEditorStep(g.n,toggled);
    if(!editingFill&&!step.on)growDemoPattern(g.n);
    dirty();
@@ -1755,11 +1833,15 @@ for(let i=0;i<8;i++){
 for(let i=0;i<32;i++){
  const p=el("button",$("grid"),"pad");pad.push(p);
  p.onclick=e=>{if(e.detail===0)cuePads?.consume(i);};
- p.onpointerdown=e=>{if(e.button===0){p.setPointerCapture(e.pointerId);press(i,e.pointerId);}};
+ p.onpointerdown=e=>{
+   if(e.button!==0)return;
+   if(view==="StockSample"&&sampleFlipHold)e.preventDefault();
+   p.setPointerCapture(e.pointerId);press(i,e.pointerId);
+ };
  p.onpointerup=e=>release(i,false,e.pointerId);
  p.onpointercancel=p.onlostpointercapture=e=>release(i,true,e.pointerId);
  p.oncontextmenu=e=>e.preventDefault();p.onkeydown=e=>{if(["Space","Enter"].includes(e.code)){e.preventDefault();if(!e.repeat)press(i,e.code);}};
- p.onkeyup=e=>{if(["Space","Enter"].includes(e.code)){e.preventDefault();release(i,false,e.code);}};p.onblur=()=>release(i,true);
+ p.onkeyup=e=>{if(["Space","Enter"].includes(e.code)){e.preventDefault();release(i,false,e.code);}};p.onblur=()=>{if(sampleFlipHold?.i!==i||typeof sampleFlipHold.owner!=="number")release(i,true);};
 }
 const liveDrumGrid=document.createElement("div");
 liveDrumGrid.className="grid stock-drum-pads";
@@ -1982,6 +2064,7 @@ function leaveRhythmEffectView(){
  if(view==="DrumPads")cancelLiveDrumRepeat(true);
  if(view==="ExpandedNote")cancelExpandedNote();
  if(view==="SliceNote")cancelSliceNote();
+ if(view==="StockSample"){cancelSampleFlip();cancelAll();}
  if(view==="FX")clearGridPerformance();
  if(view==="TrackFX")cancelDials();
  if(inStockStepEditor())stockStepPress=null;
@@ -1991,6 +2074,7 @@ const stockStepEditAvailable=()=>rig.stockSampleTuning()&&!editingFill;
 const stockSampleNoteAvailable=()=>stockStepEditAvailable()&&!(rhythmFixture&&rhythmAssigned===tr+1);
 const stockExpandedAvailable=()=>stockSampleNoteAvailable()&&!stockSliceMode(tracks[tr]);
 const stockSliceAvailable=()=>stockSampleNoteAvailable()&&stockSliceMode(tracks[tr]);
+const stockFlipAvailable=stockSampleNoteAvailable;
 const expandedGrid=el("div",$("grid").parentElement,"grid stock-expanded-note");
 $("grid").after(expandedGrid);expandedGrid.hidden=true;
 expandedGrid.setAttribute("role","group");
@@ -2103,7 +2187,7 @@ function paintSliceNote(covered){
  $("viewInfo").textContent="Track "+(tr+1)+" · Slice Note · "+count+" slices · Audition only";
 }
 const stockStepPageAvailable=()=>stockStepEditAvailable()&&!mixer.open&&!cuePads?.active()&&!packPicker?.active()&&
- (view==="Steps"||inStockStepEditor());
+ (view==="Steps"||view==="StockSample"||inStockStepEditor());
 const stockStepGrid=document.createElement("div");
 stockStepGrid.className="grid stock-probability";stockStepGrid.hidden=true;
 stockStepGrid.setAttribute("role","group");
@@ -2633,6 +2717,9 @@ bindHeldButton($("sampleKey"),{
    if(packPicker?.active())packPicker.close();
    cancelStepModifiers();closeMixer();leaveRhythmEffectView();
    if(buddyPlayRack){sampleHeld=true;selectKeyboardEngine(keyboardEngine());return;}
+   if(stockFlipAvailable()){
+     cuePads?.cancel();cancelDials();cancelAll();view="StockSample";editPage="sample";render();return;
+   }
    render();enable().then(()=>openPage("sample")).catch(error=>msg(error.message));
  },
  release(){sampleHeld=false;}
@@ -2745,7 +2832,7 @@ function cancelDuplicateState(){
 function cancelStepModifiers(){cancelClearState();cancelDuplicateState();}
 
 for(const event of ["keydown","keyup"])window.addEventListener(event,e=>{
- if(e.key==="Escape"&&event==="keydown"){cuePads?.cancel();cancelStepModifiers();return;}
+ if(e.key==="Escape"&&event==="keydown"){cuePads?.cancel();cancelStepModifiers();if(view==="StockSample"){cancelSampleFlip();render();}return;}
  if(e.key!=="Shift")return;
  if(event==="keydown")keyboardShifts.add(e.code);
  else keyboardShifts.delete(e.code);
@@ -2947,7 +3034,8 @@ function schedule(){
     const mode=stock?t.sampleMode:undefined,reverse=stock&&t.sampleReverse===true,choke=stock&&t.sampleChoke===true;
     const playback=mode||reverse||choke?{mode,reverse,...(choke?{choke}:{}),
       gateSeconds:timeAt(offset+gateLength(hit)*units)-timeAt(offset)}:undefined;
-    const playHit=position=>rig.drum(t.sound,hit.velocity,timeAt(offset+position),t.macro,i,playback);
+    const sound=stock?(hit.sampleFlip??t.sound):t.sound;
+   const playHit=position=>rig.drum(sound,hit.velocity,timeAt(offset+position),t.macro,i,playback);
     if(stock&&hit.microSteps!==undefined){
       for(let slot=0;slot<6;slot++)if(hit.microSteps&(1<<slot))playHit(slot*units/6);
     }else for(let r=0;r<hit.repeats;r++)playHit(r*units/hit.repeats);
@@ -3092,7 +3180,7 @@ async function togglePlay(){
 }
 $("play").onclick=$("backbeatKeysPlay").onclick=togglePlay;
 const int=(v,lo,hi)=>Number.isInteger(v)&&v>=lo&&v<=hi;
-const validStep=s=>s&&typeof s.on==="boolean"&&int(s.velocity,1,127)&&int(s.repeats,1,4)&&(s.muted===undefined||typeof s.muted==="boolean")&&(s.probability===undefined||int(s.probability,1,8))&&(s.microSteps===undefined||int(s.microSteps,1,63))&&(s.gate===undefined||int(s.gate,1,16));
+const validStep=s=>s&&typeof s.on==="boolean"&&int(s.velocity,1,127)&&int(s.repeats,1,4)&&(s.muted===undefined||typeof s.muted==="boolean")&&(s.probability===undefined||int(s.probability,1,8))&&(s.microSteps===undefined||int(s.microSteps,1,63))&&(s.gate===undefined||int(s.gate,1,16))&&(s.sampleFlip===undefined||int(s.sampleFlip,0,7));
 const validSteps=(a,n)=>Array.isArray(a)&&a.length===n&&a.every(validStep);
 async function cardRequest(method,body){
  const suffix=query.has("pack")||query.has("project")?"?"+new URLSearchParams({pack:packName,project:songName}):"";

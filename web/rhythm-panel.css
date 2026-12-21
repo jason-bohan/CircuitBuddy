@@ -155,3 +155,11 @@
 .rhythm-case .stock-drum-pads [data-repeat-rate] {--ink:#a888d9;font-size:clamp(6px,1.2cqw,11px)}
 .rhythm-case .stock-drum-pads [data-repeat-latch] {--ink:#cdd4cd;font-size:clamp(6px,1.2cqw,11px)}
 .rhythm-case .stock-drum-pads [aria-pressed="true"] {background:#f8f6eb;color:#242624}
+
+
+/* Track colour and selected white follow OXI; the lilac/red flip cues follow Rhythm. */
+.rhythm-case [data-stock-sample] .pad {touch-action:none;font-size:clamp(6px,1.2cqw,11px)}
+.rhythm-case [data-stock-sample] [data-sample-choice].on {background:#f8f6eb;color:#242624}
+.rhythm-case [data-stock-sample] [data-sample-flipped="true"].on {background:#c9a0fb;color:#242624}
+.rhythm-case [data-stock-sample] [data-sample-flip-held="true"] {background:#ea6c68;color:#242624}
+.rhythm-case [data-stock-sample] [data-sample-flip-held="true"].on {background:#ea6c68;color:#242624}
