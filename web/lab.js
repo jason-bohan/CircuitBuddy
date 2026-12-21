@@ -1933,6 +1933,42 @@ sampleRecGrid.hidden=true;
 sampleRecGrid.setAttribute("role","group");
 sampleRecGrid.setAttribute("aria-label","Sample Rec slots");
 const sampleRecSlots=Array(16).fill(null),sampleRecPads=[];
+const sampleRecSource=$("sampleRecSource"),sampleRecDevice=$("sampleRecDevice");
+function sampleRecExternal(){return sampleRecSource.value==="external";}
+async function refreshSampleRecDevices(){
+ try{
+   const devices=await navigator.mediaDevices?.enumerateDevices?.();
+   if(!devices||sampleRecGrid.hidden||!sampleRecExternal())return;
+   const previous=sampleRecDevice.value;
+   const inputs=devices.filter(device=>device.kind==="audioinput"&&device.deviceId&&device.deviceId!=="default");
+   sampleRecDevice.replaceChildren(new Option("System default",""),...inputs.map((device,i)=>
+     new Option(device.label||"Audio input "+(i+1),device.deviceId)));
+   if(inputs.some(device=>device.deviceId===previous))sampleRecDevice.value=previous;
+ }catch{ /* The system default remains available when listing devices is blocked. */ }
+}
+sampleRecSource.onchange=()=>{
+ cancelSampleRec();render();
+ if(sampleRecExternal())refreshSampleRecDevices();
+};
+navigator.mediaDevices?.addEventListener("devicechange",()=>{
+ if(!sampleRecGrid.hidden&&sampleRecExternal())refreshSampleRecDevices();
+});
+function releaseSampleRecInput(take){
+ if(!take)return;
+ for(const track of take.stream?.getTracks()??[]){
+   if(take.onInputEnded)track.removeEventListener("ended",take.onInputEnded);
+   track.stop();
+ }
+ take.stream=null;
+ take.input?.disconnect();
+ take.input=null;
+}
+function externalSampleError(error){
+ if(error.name==="NotAllowedError"||error.name==="SecurityError")return "Microphone permission denied · slot unchanged";
+ if(error.name==="NotFoundError"||error.name==="OverconstrainedError")return "Audio input not found · try System default";
+ if(error.name==="NotReadableError")return "Audio input unavailable · check the device or close other audio apps";
+ return "Could not record external input · "+error.message;
+}
 let sampleRecSlot=8,sampleRecTake=null,sampleRecPreview=null,sampleRecEpoch=0,exportingResample=false;
 function stopSampleRecPreview(){
  if(sampleRecPreview){sampleRecPreview.stop();sampleRecPreview=null;}
@@ -1940,34 +1976,40 @@ function stopSampleRecPreview(){
 function cancelSampleRec(){
  sampleRecEpoch++;
  stopSampleRecPreview();
- sampleRecTake?.capture?.cancel();
- sampleRecTake=null;
+ const take=sampleRecTake;sampleRecTake=null;
+ take?.capture?.cancel();releaseSampleRecInput(take);
 }
 function paintSampleRec(covered){
  sampleRecGrid.hidden=view!=="SampleRec"||Boolean(covered);
- const download=$("downloadResample");
+ const download=$("downloadResample"),external=sampleRecExternal();
+ $("sampleRecControls").hidden=sampleRecGrid.hidden;
+ $("sampleRecDeviceLabel").hidden=!external;
+ sampleRecSource.disabled=sampleRecDevice.disabled=!!sampleRecTake;
  download.hidden=sampleRecGrid.hidden;
  download.disabled=sampleRecGrid.hidden||exportingResample||!!sampleRecTake||!sampleRecSlots[sampleRecSlot];
- download.title=sampleRecSlots[sampleRecSlot]?"Save the selected resample as a mono WAV":"Record and select a resample first";
+ download.title=sampleRecSlots[sampleRecSlot]?"Save the selected take as a mono WAV":"Record and select a take first";
  if(sampleRecGrid.hidden){
    if(sampleRecTake||sampleRecPreview)cancelSampleRec();
    return;
  }
  const take=sampleRecTake,record=$("recordOrgan");
  sampleRecPads.forEach((button,i)=>{
-   const label=names[i]??(sampleRecSlots[i]?"Resample "+(i+1):"Empty");
+   const clip=sampleRecSlots[i];
+   const label=names[i]??(clip?(clip.external?"External take ":"Resample ")+(i+1):"Empty");
    button.dataset.slotState=names[i]||sampleRecSlots[i]?"occupied":"empty";
    button.setAttribute("aria-label","Slot "+(i+1)+": "+label);
    button.setAttribute("aria-pressed",String(sampleRecSlot===i));
    button.disabled=!!take;
  });
- record.disabled=take?take.pending||take.finishing:sampleRecSlot<names.length||!!sampleRecSlots[sampleRecSlot];
+ record.disabled=take?(take.pending&&!take.external)||take.finishing:sampleRecSlot<names.length||!!sampleRecSlots[sampleRecSlot];
  record.setAttribute("aria-pressed",String(!!take));
- record.setAttribute("aria-label",take?"Stop resampling":"Start resampling");
- const detail=take?.pending?"Preparing…":take?.finishing?"Finishing…":take?"Recording · press Record to stop":
+ record.setAttribute("aria-label",external?(take?.pending?"Cancel external recording":
+    take?"Stop external recording":"Record external input"):(take?"Stop resampling":"Start resampling"));
+ const detail=take?.pending?(external?"Allow access to the audio input · press Record to cancel":"Preparing…"):
+   take?.finishing?"Finishing…":take?"Recording · press Record to stop":
    sampleRecSlot<names.length||sampleRecSlots[sampleRecSlot]?"Audition · select an empty slot to record":
    "Empty slot · up to "+resampleSeconds+" seconds";
- $("viewInfo").textContent="Sample Rec · Resample · Slot "+(sampleRecSlot+1)+" · "+detail;
+ $("viewInfo").textContent="Sample Rec · "+(external?"External input":"Resample")+" · Slot "+(sampleRecSlot+1)+" · "+detail;
 }
 async function selectSampleRecSlot(i){
  if(sampleRecGrid.hidden||sampleRecTake)return;
@@ -1978,7 +2020,7 @@ async function selectSampleRecSlot(i){
    await enable();
    if(token!==sampleRecEpoch||sampleRecGrid.hidden)return;
    const source=rig.ctx.createBufferSource();
-   source.buffer=sampleRecSlots[i]??rig.drums[i];
+   source.buffer=sampleRecSlots[i]?.audio??rig.drums[i];
    const gain=rig.ctx.createGain();
    gain.gain.value=sampleRecSlots[i]?1:.55;
    source.connect(gain);gain.connect(rig.ctx.destination);
@@ -1994,10 +2036,10 @@ $("downloadResample").onclick=async ()=>{
  if(sampleRecGrid.hidden||!clip||sampleRecTake||exportingResample)return;
  exportingResample=true;render();
  try{
-   const wav=await rhythmResampleWav(clip);
+   const wav=await rhythmResampleWav(clip.audio);
    const url=URL.createObjectURL(new Blob([wav],{type:"audio/wav"}));
    const link=document.createElement("a");
-   link.href=url;link.download="CircuitBuddy-Resample-"+String(slot+1).padStart(2,"0")+".wav";
+   link.href=url;link.download="CircuitBuddy-"+(clip.external?"External-":"Resample-")+String(slot+1).padStart(2,"0")+".wav";
    document.body.append(link);
    try{link.click();}finally{link.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);}
    msg("WAV download started · slot "+(slot+1));
@@ -2007,6 +2049,7 @@ $("downloadResample").onclick=async ()=>{
 async function toggleSampleRec(){
  if(sampleRecGrid.hidden)return;
  if(sampleRecTake){
+   if(sampleRecTake.pending&&sampleRecTake.external){cancelSampleRec();render();return;}
    if(!sampleRecTake.capture||sampleRecTake.finishing)return;
    sampleRecTake.finishing=true;
    sampleRecTake.capture.stop();render();return;
@@ -2014,23 +2057,45 @@ async function toggleSampleRec(){
  const slot=sampleRecSlot;
  if(slot<names.length||sampleRecSlots[slot])return;
  cancelSampleRec();
- const take=sampleRecTake={pending:true};
+ const external=sampleRecExternal(),deviceId=sampleRecDevice.value;
+ const take=sampleRecTake={pending:true,external};
  render();
  try{
-   await enable();
+   if(external&&!navigator.mediaDevices?.getUserMedia)
+     throw Error("External input needs HTTPS or localhost in a supported browser");
+   const inputReady=external?navigator.mediaDevices.getUserMedia({video:false,audio:{
+     echoCancellation:false,autoGainControl:false,noiseSuppression:false,
+     ...(deviceId?{deviceId:{exact:deviceId}}:{}),
+   }}).then(stream=>{
+     take.stream=stream;
+     if(sampleRecTake!==take){releaseSampleRecInput(take);return;}
+     take.onInputEnded=()=>{
+       if(sampleRecTake!==take)return;
+       cancelSampleRec();render();msg("Audio input disconnected · slot unchanged");
+     };
+     const tracks=stream.getAudioTracks();
+     if(!tracks.some(track=>track.readyState==="live")){take.onInputEnded();return;}
+     for(const track of tracks)track.addEventListener("ended",take.onInputEnded,{once:true});
+     refreshSampleRecDevices();
+   }):null;
+   await Promise.all([enable(),inputReady]);
    if(sampleRecTake!==take)return;
    await prepareRhythmResample(rig.ctx);
    if(sampleRecTake!==take)return;
-   take.capture=startRhythmResample(rig.ctx,rig.output,(clip,message)=>{
+   if(external)take.input=rig.ctx.createMediaStreamSource(take.stream);
+   // The capture worklet outputs silence. Never route a live input to the monitor.
+   take.capture=startRhythmResample(rig.ctx,take.input??rig.output,(clip,message)=>{
+     releaseSampleRecInput(take);
      if(sampleRecTake!==take)return;
      sampleRecTake=null;
-     if(clip)sampleRecSlots[slot]=clip;
-     render();msg(clip?"Resample captured in slot "+(slot+1)+" · This tab only":message);
+     if(clip)sampleRecSlots[slot]={audio:clip,external};
+     render();msg(clip?(external?"External take":"Resample")+" captured in slot "+(slot+1)+" · This tab only":
+       external&&message.startsWith("Resample")?"External recording interrupted · slot unchanged":message);
    });
    take.pending=false;render();
  }catch(error){
    if(sampleRecTake!==take)return;
-   cancelSampleRec();render();msg("Could not resample · "+error.message);
+   cancelSampleRec();render();msg(external?externalSampleError(error):"Could not resample · "+error.message);
  }
 }
 for(let i=0;i<32;i++){
