@@ -118,6 +118,7 @@ static void mixer_glo_input(uint32_t buttons,uint32_t push){
     }
     if(push==select && buttons==select){
         if(!settings_selected)phone_toggle();
+        else if(settings_selected==2)mixer_boost=(mixer_boost+1u)%MIXER_BOOST_STEPS;
         else plat_usb_host(plat_usb_host_state()==USBH_OFF);
         mixer_dirty=1;
     }
@@ -127,7 +128,7 @@ static void mixer_glo_input(uint32_t buttons,uint32_t push){
 
 static void mixer_adjust(int sel,int k1,int k2){
     if(mixer_open==CB_OVERLAY_SETTINGS){
-        unsigned next=cb_bound((int)settings_selected+sel,1);
+        unsigned next=cb_bound((int)settings_selected+sel,2);
         if(next!=settings_selected){settings_selected=next;mixer_dirty=1;}
         return;
     }

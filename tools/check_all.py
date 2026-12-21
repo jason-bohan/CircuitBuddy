@@ -57,6 +57,7 @@ cc_test "C logical decoder (sanitizers)" sh -c 'cc -std=c11 -Wall -Wextra -Werro
 # The drum queue's thread test runs inside tests/test_drum_engine.py, with drum-engine.c.
 cc_test "C chord engine (sanitizers)" sh -c 'cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined tests/firmware/chord_test.c -lm -o ./cb_ch && ./cb_ch'
 cc_test "C FM engine (sanitizers)" sh -c 'cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined tests/firmware/fm_test.c -lm -o ./cb_fm && ./cb_fm'
+cc_test "C output boost and soft clip (sanitizers)" sh -c 'cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined tests/firmware/mixer_levels_test.c -lm -o ./cb_ml && ./cb_ml'
 cc_test "Python project store" env PYTHONPATH=tests:tests/bench:tests/browser:tests/firmware:tests/rhythm:tests/store python3 -B -m unittest discover -s tests/store -p 'test_project_store.py'
 if [ "${QUICK:-0}" = 1 ]; then exit $fail; fi
 step "host simulator build"

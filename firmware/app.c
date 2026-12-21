@@ -2550,6 +2550,7 @@ int app_expect(const char *what,int *got){
     else if(!strcmp(what,"mixer_level"))*got=mixer_level[mixer_selected];
     else if(!strcmp(what,"mixer_pan"))*got=mixer_can_pan(mixer_selected)?(int)mixer_pan[mixer_selected-2]-100:0;
     else if(!strcmp(what,"mixer_return"))*got=mixer_return;
+    else if(!strcmp(what,"mixer_boost"))*got=mixer_boost;
     else if(!strcmp(what,"formant_morph"))*got=formant_morph;
     else if(!strcmp(what,"formant_preset"))*got=formant_preset;
     else if(!strcmp(what,"formant_shift"))*got=formant_extra[FORMANT_SHIFT];

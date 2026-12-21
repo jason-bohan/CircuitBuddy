@@ -190,8 +190,8 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12) {
             if(edit_pos>=high){float extra=edit_pos-high;edit_pos=low+(extra<high-low?extra:0);}
         }
         float gain=mixer_return_gain*master_q12*(8200000.0f/4096.0f);
-        lr[2*i]=(int32_t)((left>1?1:left< -1?-1:left)*gain);
-        lr[2*i+1]=(int32_t)((right>1?1:right< -1?-1:right)*gain);
+        lr[2*i]=(int32_t)(mixer_soft_clip(left*mixer_boost_gain)*gain);
+        lr[2*i+1]=(int32_t)(mixer_soft_clip(right*mixer_boost_gain)*gain);
     }
     const float wu_level=wu_peak*2000.f;
     wu_meter=wu_level>127.f?127u:(unsigned)wu_level;

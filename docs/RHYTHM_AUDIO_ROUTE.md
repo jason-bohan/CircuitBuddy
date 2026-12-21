@@ -16,7 +16,7 @@ The bridge passively observes the sample tracks’ Reverb (CC 31) and Delay (CC 
 ### Play live
 
 1. Connect the FM‑1 stereo output to the Rhythm’s **Sample In L/Mono and R** with a stereo breakout. For a mono test, feed one output channel to L/Mono. Listen at the Rhythm headphones or master outputs.
-2. Open **Sample Rec** and enable **Input Monitor** with pad **32**. Its green state is marked **Mn**. Start with the master filter centered. Play WTS or Bass and audition a Grid FX phaser.
+2. Open **Sample Rec** and enable **Input Monitor** with pad **32**. Its green state is marked **Mn**. Start with the master filter centered. Play WTS or Bass and audition a Grid FX phaser. If the FM-1 is quiet next to the drums, turn its **MASTER** fully up first (it is square-law: noon is −12 dB), then raise **Output Boost** in FM-1 Settings (hold **GLO**).
 3. For the shortest laptop-free print, select an empty slot in Sample Rec. Pad **31** off captures the input. Pad **31** on (**RSP**) captures the processed mix, including any playing drums. Solo the intended source for an isolated phrase. Press Record, play the phrase, then press Record again. Choose that sample on the destination Rhythm track. Stock recording supports up to 32 seconds per slot, subject to remaining pack capacity. [Novation Sample Rec guide](https://userguides.novationmusic.com/hc/en-gb/articles/25494368059282-Recording-samples-with-the-Circuit-Rhythm-sample-rec-view)
 
 ### Print from CircuitBuddy during development
