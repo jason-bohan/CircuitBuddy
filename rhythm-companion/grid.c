@@ -780,8 +780,9 @@ void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
         unsigned pan=GRID->mixer_button&1u;
         unsigned p=0;while(p<32 && !GRID->held[p].active)p++;
         unsigned tune=index==0 && GRID->engine_slot>=2 && !GRID->edit;
-        /* In Sample a held kit pad keeps Start: the bridge locks that pad's nearest hit. */
-        if(pan || p==32 || tune || (index==1 && !GRID->edit)){
+        /* In Sample a held kit pad keeps Start, Distortion and LP Filter: the bridge
+         * locks that pad's nearest hit (docs/PARAMETER_LOCKS.md). */
+        if(pan || p==32 || tune || ((index==1 || index==4 || index==6) && !GRID->edit)){
             if(pan)GRID->mixer_button=3;
             unsigned control=pan?48+index:tune?96:index==1?111:80+index;
             midi(0xafu|(control<<8)|(limit(64+(int16_t)value,1,127)<<16));

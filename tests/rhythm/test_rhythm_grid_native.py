@@ -58,7 +58,7 @@ class NativeGrid(unittest.TestCase):
     def test_patterns_hold_cues_a_section_on_the_bar_line(self):
         self.exercise("section cue")
 
-    def test_held_kit_pad_keeps_start_for_a_step_lock(self):
+    def test_held_kit_pad_keeps_start_drive_and_cutoff_for_a_step_lock(self):
         self.exercise("kit start")
 
     def test_track8_303_keyboard_macros_and_native_follow(self):
@@ -626,8 +626,11 @@ class NativeGrid(unittest.TestCase):
             call(event,1,20,448);call(frame,2)
             self.assertIn(0x0172af,notices)                        # pad 1 held
             notices.clear()
-            call(event,5,1,0xfffd);call(event,5,0,2)
-            self.assertEqual(notices,[(61<<16)|(111<<8)|0xaf])     # Start only, for the held hit
+            call(event,5,1,0xfffd);call(event,5,0,2);call(event,5,2,3)
+            self.assertEqual(notices,[(61<<16)|(111<<8)|0xaf])     # Start, not Tune or knob 3, for the held hit
+            notices.clear()
+            call(event,5,4,5);call(event,5,6,0xfff6)              # Distortion and LP Filter lock it too
+            self.assertEqual(notices,[(69<<16)|(84<<8)|0xaf,(54<<16)|(86<<8)|0xaf])
             call(event,1,20,0)
             call(event,2,9,1);call(event,2,9,0)                    # Note view keeps velocity on a held step
             call(event,1,0,448);notices.clear();call(event,5,1,0xfffd)

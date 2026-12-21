@@ -2,13 +2,9 @@
 the 16-sound kit focused, a held Rhythm kit pad in the shipped Buddy Grid module
 reaches the real bridge as its held mask (AF 114 / AF 113), which holds that
 sound's nearest hit. Rhythm Start (AF 111) then locks that hit only, and the
-compiled FM-1 reads "LOCK step n". Released, the same knob edits the sound's base.
-With nothing held, LP Filter (AF 86) and Distortion (AF 84) edit the base sound;
-knob turns stay on AF 80..87, apart from the layout on AF 56..66 (#573).
-
-Not covered here: Cutoff and Drive locks from a held Rhythm pad. The module
-sends only Start while a pad is held (grid.c, kind 5), so those locks are
-reachable from the bridge's own held hit but not from the Rhythm. See #575."""
+compiled FM-1 reads "LOCK step n"; LP Filter (AF 86) and Distortion (AF 84)
+lock its Cutoff and Drive the same way (#575). Released, the same knobs edit the
+sound's base. Knob turns stay on AF 80..87, apart from the layout on AF 56..66 (#573)."""
 import json
 import sys
 import tempfile
@@ -116,6 +112,20 @@ class KitLockChain(unittest.TestCase):
         self.assertEqual((notes["4"].get("start"), notes["0"].get("start")), (20, 7))
         self.assertNotIn("start", notes["8"])
         self.assertNotIn("start", kit)
+
+    def test_a_held_kit_pad_locks_cutoff_and_drive_on_its_hit_only(self):
+        self.hold(1)                # Snare, step 5
+        out = self.turn(LP_FILTER, -30)
+        self.assertEqual([self.readout(m) for m in out], [(1, 97, "LOCK step 5")])
+        out = self.turn(DISTORTION, 40)
+        self.assertEqual([self.readout(m) for m in out], [(2, 40, "LOCK step 5")])
+        self.hold(1, False)
+        notes, kit = self.saved()
+        self.assertEqual((notes["4"].get("cutoff"), notes["4"].get("drive")), (97, 40))
+        for step in ("0", "8"):
+            self.assertFalse({"cutoff", "drive"} & set(notes[step]), f"the kick on step {int(step) + 1} is untouched")
+        self.assertFalse({"cutoff", "drive"} & set(kit), "the sounds' bases are untouched")
+        self.assertEqual(self.c.rhythm.pattern_writes, [])
 
     def test_with_nothing_held_cutoff_and_drive_edit_the_base_sound(self):
         # The last sound struck is the base target: strike the Snare, then release it.
