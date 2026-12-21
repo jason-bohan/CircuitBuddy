@@ -183,3 +183,9 @@
 
 /* Keep the trigger pads' lane colors; Record is the stock armed indicator. */
 .rhythm-case:has(.stock-drum-pads:not([hidden])) #recordOrgan[aria-pressed="true"] {box-shadow:inset 0 -3px #ed6577}
+
+.rhythm-case .stock-sample-rec[hidden] {display:none}
+.rhythm-case .stock-sample-rec [data-slot-state="occupied"] {--ink:#a8ada9}
+.rhythm-case .stock-sample-rec [data-slot-state="empty"] {--ink:#985b5d}
+.rhythm-case .stock-sample-rec [aria-pressed="true"] {background:#f8f6eb;color:#242624}
+.rhythm-case .stock-sample-rec .sample-rec-unused {visibility:hidden}

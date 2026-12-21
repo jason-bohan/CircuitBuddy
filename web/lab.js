@@ -11,6 +11,7 @@ import {buddyPlayPanel} from "./buddy-play-panel.js";
 import {controlNames,controlValue,defaultPatch,validPatch} from "./buddy-play-voice.js";
 import {bindHeldButton} from "./rhythm-gestures.js";
 import {TapTempo} from "./tap-tempo.js";
+import {prepareRhythmResample,startRhythmResample,resampleSeconds,rhythmResampleWav} from "./rhythm-resample.js";
 import {RhythmMetronome} from "./rhythm-metronome.js";
 import {RhythmPatternOrder,rhythmPlayOrderKeys,rhythmPlayOrders,rhythmSyncLabels,rhythmSyncUnits,
   rhythmDefaultSyncRate,rhythmTimeAt,rhythmUnitsPerStep} from "./rhythm-pattern-order.js";
@@ -636,6 +637,7 @@ function finishPad(){
  padArmed=false;warmNearbyPresets();dirty();
 }
 function toggleRecord(){
+ if(view==="SampleRec"){toggleSampleRec();return;}
  if(bassFocused()){
    if(bassArmed)finishBass();
    else{
@@ -1260,7 +1262,7 @@ function paintTransport(){
 let stockFixedVelocity=false;
 function render(){
  const stock=rig.stockSampleTuning();
- if((view==="DrumPads"||view==="Tempo"||view==="SideChain")&&!stock)view="Steps";
+ if((view==="DrumPads"||view==="SampleRec"||view==="Tempo"||view==="SideChain")&&!stock)view="Steps";
  tracks.forEach((track,lane)=>rig.setRhythmSideChain(lane,{source:track.sideChainSource??0,preset:stock?(track.sideChainPreset??0):0}));
  if((view==="ExpandedNote"||view==="KeyboardNote")&&!stockExpandedAvailable())leaveRhythmEffectView();
  if((view==="SliceNote"||view==="LiveSlicePoints")&&!stockSliceAvailable())leaveRhythmEffectView();
@@ -1290,10 +1292,10 @@ function render(){
    button.title=shortcuts?action:"Not implemented in the simulator";
    if(id==="sampleRecKey"&&stock){
      button.disabled=false;delete button.dataset.unimplemented;
-     button.title="Shift + Sample Rec: Live Drum Pads";
+     button.title="Sample Rec: resample playback · Shift + Sample Rec: Live Drum Pads";
    }
  }
- $("sampleRecKey").classList.toggle("active",view==="DrumPads");
+ $("sampleRecKey").classList.toggle("active",view==="DrumPads"||view==="SampleRec");
  const probabilityKey=$("patternSettingsKey");
  const gateKey=$("gateKey");
  if(stockStepEditAvailable()){
@@ -1507,6 +1509,7 @@ function render(){
  paintSliceNote(cueOverlay||packPicker?.active());
  paintStockStepEditor(cueOverlay||packPicker?.active());
  paintStockSampleMode(cueOverlay||packPicker?.active());
+ paintSampleRec(cueOverlay||packPicker?.active());
  if(view==="FX")paintGridPerformance();
  if(view==="TrackFX")for(const [kind,button] of Object.entries(sendPads))button.setAttribute("aria-pressed",kind===sendFamily);
  demoStepPage.value=page;
@@ -1914,6 +1917,121 @@ for(let i=0;i<32;i++){
  p.oncontextmenu=e=>e.preventDefault();p.onkeydown=e=>{if(["Space","Enter"].includes(e.code)){e.preventDefault();if(!e.repeat)press(i,e.code);}};
  p.onkeyup=e=>{if(["Space","Enter"].includes(e.code)){e.preventDefault();release(i,false,e.code);}};p.onblur=()=>{if(sampleFlipHold?.i!==i||typeof sampleFlipHold.owner!=="number")release(i,true);};
 }
+// First stock Sample Rec page. The demo's original sounds are protected; the
+// other eight slots hold audition-only clips for this browser tab.
+const sampleRecGrid=el("div",$("grid").parentElement,"grid stock-sample-rec");
+sampleRecGrid.hidden=true;
+sampleRecGrid.setAttribute("role","group");
+sampleRecGrid.setAttribute("aria-label","Sample Rec slots");
+const sampleRecSlots=Array(16).fill(null),sampleRecPads=[];
+let sampleRecSlot=8,sampleRecTake=null,sampleRecPreview=null,sampleRecEpoch=0,exportingResample=false;
+function stopSampleRecPreview(){
+ if(sampleRecPreview){sampleRecPreview.stop();sampleRecPreview=null;}
+}
+function cancelSampleRec(){
+ sampleRecEpoch++;
+ stopSampleRecPreview();
+ sampleRecTake?.capture?.cancel();
+ sampleRecTake=null;
+}
+function paintSampleRec(covered){
+ sampleRecGrid.hidden=view!=="SampleRec"||Boolean(covered);
+ const download=$("downloadResample");
+ download.hidden=sampleRecGrid.hidden;
+ download.disabled=sampleRecGrid.hidden||exportingResample||!!sampleRecTake||!sampleRecSlots[sampleRecSlot];
+ download.title=sampleRecSlots[sampleRecSlot]?"Save the selected resample as a mono WAV":"Record and select a resample first";
+ if(sampleRecGrid.hidden){
+   if(sampleRecTake||sampleRecPreview)cancelSampleRec();
+   return;
+ }
+ const take=sampleRecTake,record=$("recordOrgan");
+ sampleRecPads.forEach((button,i)=>{
+   const label=names[i]??(sampleRecSlots[i]?"Resample "+(i+1):"Empty");
+   button.dataset.slotState=names[i]||sampleRecSlots[i]?"occupied":"empty";
+   button.setAttribute("aria-label","Slot "+(i+1)+": "+label);
+   button.setAttribute("aria-pressed",String(sampleRecSlot===i));
+   button.disabled=!!take;
+ });
+ record.disabled=take?take.pending||take.finishing:sampleRecSlot<names.length||!!sampleRecSlots[sampleRecSlot];
+ record.setAttribute("aria-pressed",String(!!take));
+ record.setAttribute("aria-label",take?"Stop resampling":"Start resampling");
+ const detail=take?.pending?"Preparing…":take?.finishing?"Finishing…":take?"Recording · press Record to stop":
+   sampleRecSlot<names.length||sampleRecSlots[sampleRecSlot]?"Audition · select an empty slot to record":
+   "Empty slot · up to "+resampleSeconds+" seconds";
+ $("viewInfo").textContent="Sample Rec · Resample · Slot "+(sampleRecSlot+1)+" · "+detail;
+}
+async function selectSampleRecSlot(i){
+ if(sampleRecGrid.hidden||sampleRecTake)return;
+ const token=++sampleRecEpoch;
+ stopSampleRecPreview();sampleRecSlot=i;render();
+ if(i>=names.length&&!sampleRecSlots[i])return;
+ try{
+   await enable();
+   if(token!==sampleRecEpoch||sampleRecGrid.hidden)return;
+   const source=rig.ctx.createBufferSource();
+   source.buffer=sampleRecSlots[i]??rig.drums[i];
+   const gain=rig.ctx.createGain();
+   gain.gain.value=sampleRecSlots[i]?1:.55;
+   source.connect(gain);gain.connect(rig.ctx.destination);
+   source.onended=()=>{
+     source.disconnect();gain.disconnect();
+     if(sampleRecPreview===source)sampleRecPreview=null;
+   };
+   sampleRecPreview=source;source.start();
+ }catch(error){if(token===sampleRecEpoch)msg("Could not audition sample · "+error.message);}
+}
+$("downloadResample").onclick=async ()=>{
+ const slot=sampleRecSlot,clip=sampleRecSlots[slot];
+ if(sampleRecGrid.hidden||!clip||sampleRecTake||exportingResample)return;
+ exportingResample=true;render();
+ try{
+   const wav=await rhythmResampleWav(clip);
+   const url=URL.createObjectURL(new Blob([wav],{type:"audio/wav"}));
+   const link=document.createElement("a");
+   link.href=url;link.download="CircuitBuddy-Resample-"+String(slot+1).padStart(2,"0")+".wav";
+   document.body.append(link);
+   try{link.click();}finally{link.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);}
+   msg("WAV download started · slot "+(slot+1));
+ }catch(error){msg("Could not export WAV · "+error.message);}
+ finally{exportingResample=false;render();}
+};
+async function toggleSampleRec(){
+ if(sampleRecGrid.hidden)return;
+ if(sampleRecTake){
+   if(!sampleRecTake.capture||sampleRecTake.finishing)return;
+   sampleRecTake.finishing=true;
+   sampleRecTake.capture.stop();render();return;
+ }
+ const slot=sampleRecSlot;
+ if(slot<names.length||sampleRecSlots[slot])return;
+ cancelSampleRec();
+ const take=sampleRecTake={pending:true};
+ render();
+ try{
+   await enable();
+   if(sampleRecTake!==take)return;
+   await prepareRhythmResample(rig.ctx);
+   if(sampleRecTake!==take)return;
+   take.capture=startRhythmResample(rig.ctx,rig.output,(clip,message)=>{
+     if(sampleRecTake!==take)return;
+     sampleRecTake=null;
+     if(clip)sampleRecSlots[slot]=clip;
+     render();msg(clip?"Resample captured in slot "+(slot+1)+" · This tab only":message);
+   });
+   take.pending=false;render();
+ }catch(error){
+   if(sampleRecTake!==take)return;
+   cancelSampleRec();render();msg("Could not resample · "+error.message);
+ }
+}
+for(let i=0;i<32;i++){
+ if(i>=sampleRecSlots.length){
+   const unused=el("span",sampleRecGrid,"pad sample-rec-unused");
+   unused.setAttribute("aria-hidden","true");continue;
+ }
+ const button=el("button",sampleRecGrid,"pad",String(i+1));
+ button.type="button";button.onclick=()=>selectSampleRecSlot(i);sampleRecPads.push(button);
+}
 const liveDrumGrid=document.createElement("div");
 liveDrumGrid.className="grid stock-drum-pads";
 $("grid").after(liveDrumGrid);
@@ -2192,6 +2310,7 @@ function openSideChain(){
 function leaveRhythmEffectView(){
  if(view==="Steps")return;
  if(view==="DrumPads"){stockDrumRecordArmed=false;cancelLiveDrumRepeat(true);}
+ if(view==="SampleRec")cancelSampleRec();
  if(view==="ExpandedNote")cancelExpandedNote();
  if(view==="KeyboardNote"){cancelKeyboardNote();expandedArrows.clear();expandedReset=false;}
  if(view==="SliceNote"||view==="LiveSlicePoints")cancelSliceNote();
@@ -3197,7 +3316,7 @@ function cancelDuplicateState(){
 function cancelStepModifiers(){cancelClearState();cancelDuplicateState();}
 
 for(const event of ["keydown","keyup"])window.addEventListener(event,e=>{
- if(e.key==="Escape"&&event==="keydown"){cuePads?.cancel();cancelStepModifiers();if(view==="StockSample"){cancelSampleFlip();render();}if(view==="LiveSlicePoints")openSequencer();return;}
+ if(e.key==="Escape"&&event==="keydown"){cuePads?.cancel();cancelStepModifiers();if(view==="SampleRec"){cancelSampleRec();render();}if(view==="StockSample"){cancelSampleFlip();render();}if(view==="LiveSlicePoints")openSequencer();return;}
  if(e.key!=="Shift")return;
  if(event==="keydown")keyboardShifts.add(e.code);
  else keyboardShifts.delete(e.code);
@@ -3300,12 +3419,12 @@ for(const [id,delta] of [["first",1],["second",-1]]){
 }
 $("sampleRecKey").onclick=e=>{
  if(!rig.stockSampleTuning()){showBuddyTake();return;}
- if(view==="DrumPads"){leaveRhythmEffectView();render();return;}
- if(!shiftHeld()&&!e.shiftKey){msg("Sample recording is not implemented. Use Shift + Sample Rec for Live Drum Pads.");return;}
+ const target=shiftHeld()||e.shiftKey?"DrumPads":"SampleRec";
+ if(view===target){leaveRhythmEffectView();render();return;}
  if(packPicker?.active())packPicker.close();
  cuePads?.cancel();
  cancelStepModifiers();closeMixer();leaveRhythmEffectView();cancelDials();cancelAll();
- view="DrumPads";render();
+ view=target;render();
 };
 function openStockEditor(name){
  if(view===name){leaveRhythmEffectView();render();return;}
@@ -3600,6 +3719,7 @@ async function save(){if(cardBusy)return;try{
  finally{if(cardMode)setCardBusy(false);}}
 $("save").onclick=save;
 async function loadProject(initial=false){if(cardBusy)return;if(stockDrumRecordArmed){stockDrumRecordArmed=false;render();}if(view==="LiveSlicePoints")openSequencer();modulePanel?.startTarget(null);modulePanel?.cancelTrackTwoHold();closeTrackTwoPicker();releaseTrackTwoSession();cancelStepModifiers();try{
+ cancelSampleRec();
  let p,card;
  if(cardMode){
    setCardBusy(true);card=await cardRequest("GET");p=card.pattern;
@@ -3720,7 +3840,7 @@ if(newClearBtn){
    rings:rings.snapshot(recordTick()),trackTwoAssigned,trackTwoEngine,bassCutoff,bassResonance,engineArps:{...engineArps},
    master:Number($("master").value),filter:Number($("filter").value)
   };
-  stop();cancelAll();clearGridPerformance();cancelDials();
+  cancelSampleRec();stop();cancelAll();clearGridPerformance();cancelDials();
   patternLength=16;stockSwing=50;
   steps=Array.from({length:8*stride},()=>({on:false,velocity:96,repeats:1}));
   tracks=names.map((_,i)=>({macro:[...defaults],mute:false,color:colours[i],sound:i}));
@@ -3741,7 +3861,7 @@ if(undoClearLabBtn){
  undoClearLabBtn.onclick=()=>{
   if(cardBusy||!clearedLabBackup)return;
   const b=clearedLabBackup;clearedLabBackup=null;
-  stop();cancelAll();clearGridPerformance();cancelDials();
+  cancelSampleRec();stop();cancelAll();clearGridPerformance();cancelDials();
   patternLength=b.patternLength;stockSwing=b.stockSwing;$("tempo").value=b.bpm;steps=b.steps;tracks=b.tracks;fillEdits=b.fillEdits;
   setEffect(b.fx);rig.setFxRack(r=>Object.assign(r,b.fxRack));fxLocks=FxLockStore.load(b.fxLocks);fxLockSession=new FxLockSession(fxLocks);chorus=b.chorus;rig.setChorus(chorus);setTape(b.tape);scan=b.scan;rig.setScan(scan);
   organ=b.organ;rig.setOrgan(organ);
@@ -3932,7 +4052,7 @@ window.addEventListener("message",async e=>{
    }
    dirty();render();}
 });
-window.addEventListener("pagehide",()=>{releaseChord();stop();if(pop&&!pop.closed)pop.close();});
+window.addEventListener("pagehide",()=>{cancelSampleRec();releaseChord();stop();if(pop&&!pop.closed)pop.close();});
 window.addEventListener("blur",cancelAll);
 let midiPaint=0;
 setupHardwareMidi({
