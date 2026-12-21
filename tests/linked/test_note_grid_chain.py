@@ -5,8 +5,10 @@ Buddy Grid module. Two pads in one column draw two pitches on the same step
 change (A8). The real bridge stores both pitches on that step, changes only the
 held one's gate, and the compiled FM-1 shows the roll and the held note's gate.
 Going back to the drum kit leaves the Bass patch as it was. Holding an onset and
-tapping a later step on its row ties the note through that step (#614). Nothing
-is written to the Rhythm patterns.
+tapping a later step on its row ties the note through that step (#614). With a
+pad held, macro 1 moves its pitch (A6) and macro 2 its velocity (A7); a pitch
+move onto a sibling's pitch is refused (#619). Nothing is written to the Rhythm
+patterns.
 
 On an assigned WTS lane (contract row BDY-04, WTS half), a held hit's Scan is
 locked from FM-1 K3 (SysEx 85) and SEL clears it; K2 keeps editing the held
@@ -28,6 +30,7 @@ except ImportError:
 CB = [0xF0, 0x7D, 0x43, 0x42]
 CB_ROLL, CB_KIT_OR_DRUM = 10, (8, 11)     # FM-1 pages: piano roll; drum or Finger Drums
 SAMPLE, LENGTH = 8, 3                     # Rhythm button; zero-based macro knob
+PITCH, VELOCITY = 0, 1                    # zero-based macros 1 and 2 on a held Note grid pad
 C4_PAD, D4_PAD = 24, 8                    # step 1 of the Bass Note grid at base 60: C4 and D4
 C4_STEP4_PAD = 27                         # C4's row, step 4
 C4, D4 = 60, 62
@@ -124,6 +127,48 @@ class NoteGridChain(unittest.TestCase):
         self.assertEqual(phrase["notes"], {"0": {"pitch": C4, "velocity": 96, "gate": 24}},
                          "one C4 through step 4 (four sixteenths), no second attack")
         self.assertEqual(phrase.get("chords", {}), {})
+        self.assertEqual(c.rhythm.pattern_writes, [])
+
+    def notes1(self):
+        """Track 3's step 1 as {pitch: velocity}."""
+        phrase = self.track3()["phrase"]
+        notes = [phrase["notes"].get("0")] + phrase.get("chords", {}).get("0", [])
+        return {n["pitch"]: n["velocity"] for n in notes if n}
+
+    def turn_held(self, pad, knob, delta):
+        c = self.c
+        c.rhythm_pad(pad)
+        c.pump(60)
+        since = len(c.to_fm1)
+        for msg in c.rhythm.knob(knob, delta):
+            c.to_bridge("rhythm", msg)
+        c.pump(150)
+        c.rhythm_pad(pad, 0)
+        c.pump(200)
+        return since
+
+    def test_macro_1_moves_the_held_pitch_and_macro_2_its_velocity(self):
+        """#619: Note grid pitch and velocity on a held pad, with a sibling on the same step."""
+        c = self.c
+        self.tap(C4_PAD)
+        self.tap(D4_PAD)
+        self.assertEqual(self.notes1(), {C4: 96, D4: 96})
+
+        # Macro 1 up 2 on held D4: it becomes E4 and the FM-1 detail names E4 on step 1.
+        since = self.turn_held(D4_PAD, PITCH, 2)
+        self.assertEqual(self.notes1(), {C4: 96, D4 + 2: 96}, "only the held note moved")
+        frames = [m for m in c.to_fm1[since:] if m[:5] == CB + [64]]
+        self.assertTrue(any(f[8] == 0 and f[9] == D4 + 2 for f in frames),
+                        "the FM-1 roll's held note is E4 on step 1")
+
+        # Macro 2 up 10 on C4: only C4's velocity rises; gates stay default.
+        self.turn_held(C4_PAD, VELOCITY, 10)
+        self.assertEqual(self.notes1(), {C4: 106, D4 + 2: 96})
+        self.assertEqual(self.step1(), {C4: 5, D4 + 2: 5})
+
+        # Macro 1 up 4 on C4 would land on E4, which step 1 already holds: the bridge keeps C4.
+        self.turn_held(C4_PAD, PITCH, 4)
+        self.assertEqual(self.notes1(), {C4: 106, D4 + 2: 96}, "no two notes share a pitch on one step")
         self.assertEqual(c.rhythm.pattern_writes, [])
 
     def test_back_to_the_drum_kit_keeps_the_bass_patch(self):
