@@ -1856,12 +1856,41 @@ liveDrumGrid.setAttribute("role","group");liveDrumGrid.setAttribute("aria-label"
 const liveRepeat=new RhythmNoteRepeat({now:()=>rig.ctx?.currentTime??0,bpm:()=>bpm()});
 const liveDrumPads=[],liveRatePads=[],heldLiveDrums=new Map();
 let liveLatchPad,liveDrumEpoch=0,leftHandedDrums=false;
+const queuedStockDrums=new Set();
+const stockRepeatOverrides=new Set();
+function syncStockRepeatOverrides(){
+ const active=new Set();
+ if(rig.stockSampleTuning()&&liveRepeat.rate!==null)
+   for(const owner of liveRepeat.voices.keys()){
+     const hit=heldLiveDrums.get(owner);
+     if(hit)active.add(hit.lane);
+   }
+ if(active.size===stockRepeatOverrides.size&&[...active].every(lane=>stockRepeatOverrides.has(lane)))return;
+ stockRepeatOverrides.clear();
+ for(const lane of active)stockRepeatOverrides.add(lane);
+ const now=rig.ctx?.currentTime??0;
+ for(const hit of queuedStockDrums){
+   if(hit.at<=now){queuedStockDrums.delete(hit);continue;}
+   // Cancel only future attacks, not the tail of a note that already played.
+   // Keep the event until its deadline in case the player releases in time.
+   if(active.has(hit.lane)){
+     if(hit.source)rig.cancelDrum(hit.source);
+     hit.source=null;
+   }else if(!hit.source)hit.source=rig.drum(...hit.args);
+ }
+}
+function scheduleStockDrum(args){
+ const at=args[2],lane=args[4];
+ const source=stockRepeatOverrides.has(lane)?null:rig.drum(...args);
+ if(at>rig.ctx.currentTime)queuedStockDrums.add({at,lane,args,source});
+}
 function cancelLiveDrumRepeat(force=false){
  if(force||heldLiveDrums.size||liveRepeat.latch||liveRepeat.held.size){
-   liveDrumEpoch++;heldLiveDrums.clear();liveRepeat.reset();
+   liveDrumEpoch++;heldLiveDrums.clear();liveRepeat.reset();syncStockRepeatOverrides();
  }
 }
 function paintLiveDrumRepeat(){
+ syncStockRepeatOverrides();
  for(const [lane,button] of liveDrumPads.entries()){
    button.style.setProperty("--ink",tracks[lane].color);
    button.title=names[tracks[lane].sound];
@@ -1929,6 +1958,7 @@ for(let i=0;i<32;i++){
          const source=rig.drum(sound,velocity,when,patch,lane,playback);
          return ()=>rig.cancelDrum(source);
        },at);
+       syncStockRepeatOverrides();
      }).catch(()=>msg("Audio unavailable"));
    };
    bindLiveDrumHold(button,hit,owner=>{
@@ -3120,6 +3150,7 @@ for(const [field,hi] of [["velocity",127],["repeats",4]])$(field).oninput=()=>{i
 const bpm=()=>clamp(Math.round(Number($("tempo").value)||112),40,240);
 $("tempo").onchange=()=>{tapTempo.reset();$("tempo").value=bpm();route();dirty();if(view==="Tempo")render();};$("master").oninput=()=>{route();sendState();};$("filter").oninput=route;
 function schedule(){
+ for(const hit of queuedStockDrums)if(hit.at<=rig.ctx.currentTime)queuedStockDrums.delete(hit);
  while(nextTime<rig.ctx.currentTime+.08){
   const at=Math.max(nextTime,rig.ctx.currentTime),col=nextCol,absoluteStep=nextTick;
   const offbeat=absoluteStep%2===1;
@@ -3185,7 +3216,12 @@ function schedule(){
     const playback=mode||reverse||choke||slice||semitones!==undefined?{mode,reverse,...(choke?{choke}:{}),
       ...(semitones!==undefined?{semitones}:{}),...(slice?{slice}:{}),gateSeconds:timeAt(offset+gateLength(hit)*units)-timeAt(offset)}:undefined;
     const sound=stock?(hit.sampleFlip??t.sound):t.sound;
-    const playHit=position=>rig.drum(sound,hit.velocity,timeAt(offset+position),t.macro,i,playback);
+    const macro=stock?[...t.macro]:t.macro;
+    const playHit=position=>{
+      const args=[sound,hit.velocity,timeAt(offset+position),macro,i,playback];
+      if(stock)scheduleStockDrum(args);
+      else rig.drum(...args);
+    };
     if(stock&&hit.microSteps!==undefined){
       for(let slot=0;slot<6;slot++)if(hit.microSteps&(1<<slot))playHit(slot*units/6);
     }else for(let r=0;r<hit.repeats;r++)playHit(r*units/hit.repeats);
@@ -3277,6 +3313,7 @@ function schedule(){
  }
 }
 function stop(){
+ queuedStockDrums.clear();
  stockMetronome.stop();
  cancelLiveDrumRepeat(true);
  releaseTapeGestures();
