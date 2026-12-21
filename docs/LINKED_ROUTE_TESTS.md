@@ -57,6 +57,9 @@ The rest of [#550](https://github.com/jason-bohan/CircuitBuddy/issues/550) cover
 
 [#592](https://github.com/jason-bohan/CircuitBuddy/issues/592): card reads are the bridge's own. The harness no longer stubs `web/rhythm-sample.js`. A synthetic card ([`tools/rhythm_card.py`](../tools/rhythm_card.py)) answers the Rhythm's file SysEx: the session begin and end, the directory, and project and sample reads with their CRC. Each test's card fixture becomes the followed project on that card. [Kit](../tests/linked/test_kit_chain.py) checks that following reads the project and only the samples its tracks use, writes nothing to the card, and sends no PCM for a sample whose read fails its checksum.
 
+[#602](https://github.com/jason-bohan/CircuitBuddy/issues/602):
+- [Double-tap Stop panic](../tests/linked/test_panic_chain.py): with Track 3 Chord focused and an FM-1 chord held, two Rhythm Play/Stop taps 100 ms apart make the module send CC 123. The bridge reports the panic and sends All Notes Off on all 16 channels, and the FM-1's chord voices drop to 0. Two taps 800 ms apart silence nothing. With the 303 keyboard sounding on Track 8, the panic releases the 303 note once, and lifting the pad sends no second release.
+
 What it doesn't cover yet: the synthetic card follows the bridge's reader and Novation's published layout, not a real card or the real 7474 host (step 3).
 
 One Python test drives all three CI-able parts in sequence over pipes, with no hand-written frames between them:
