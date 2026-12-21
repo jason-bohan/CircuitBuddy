@@ -191,7 +191,7 @@
 .rhythm-case .stock-sample-rec [data-slot-state="empty"] {--ink:#985b5d}
 .rhythm-case .stock-sample-rec [aria-pressed="true"] {background:#f8f6eb;color:#242624}
 .rhythm-case .sample-rec-lower {grid-column:1/-1;display:grid;min-width:0}
-.rhythm-case .sample-rec-progress,.rhythm-case .sample-rec-fixed,.rhythm-case .sample-rec-trim {grid-area:1/1;align-self:start}
+.rhythm-case .sample-rec-progress,.rhythm-case .sample-rec-fixed,.rhythm-case .sample-rec-trim,.rhythm-case .sample-rec-input-pads {grid-area:1/1;align-self:start}
 .rhythm-case .sample-rec-progress {pointer-events:none}
 .rhythm-case .sample-rec-fixed[hidden],.rhythm-case .sample-rec-fixed .pad[hidden] {display:none}
 .rhythm-case .sample-rec-fixed .pad {--ink:#bbae91;font-size:clamp(6px,1.4cqw,11px)}
@@ -203,3 +203,11 @@
 .rhythm-case .sample-rec-trim {pointer-events:none}
 .rhythm-case .sample-rec-trim[hidden] {display:none}
 .rhythm-case .sample-rec-trim .pad {--ink:#bbac89;background:color-mix(in srgb,#aa8f61 calc(100% * var(--trim-fill,0)),#22211e)}
+
+/* Existing white selected-pad cue; these two positions follow the stock Rhythm. */
+.rhythm-case .sample-rec-input-pads {pointer-events:none;align-self:stretch;grid-template-rows:repeat(2,minmax(0,1fr))}
+.rhythm-case .sample-rec-input-pads[hidden] {display:none}
+.rhythm-case .sample-rec-input-pads .pad {pointer-events:auto;grid-row:2;--ink:#ab514d;font-size:clamp(6px,1.4cqw,11px)}
+.rhythm-case .sample-rec-input-pads .pad[aria-pressed="true"] {--ink:#77d897}
+.rhythm-case .sample-rec-input-pads [data-sample-rec-threshold] {grid-column:5}
+.rhythm-case .sample-rec-input-pads [data-sample-rec-pad] {grid-column:6}

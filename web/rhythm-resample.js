@@ -1,11 +1,22 @@
 import {rhythmPhraseWave} from "./take-save.js";
 
 export const resampleSeconds=8;
+export const sampleRecThreshold=10**(-54/20);
+const sampleRecArmSeconds=30;
 export const fixedResampleSteps=Object.freeze([8,16,32,64]);
 export function fixedResampleSeconds(steps,bpm){
   if(!fixedResampleSteps.includes(steps)||!Number.isFinite(bpm)||bpm<=0)return null;
   const seconds=15*steps/bpm; // Four sixteenth-note steps per quarter-note beat.
   return seconds<=resampleSeconds?seconds:null;
+}
+// This digital pad only changes the completed clip, never the device's
+// analog input or the raw meter. It cannot undo clipping before the browser.
+const sampleRecPadGain=10**(-12/20);
+export function attenuateSampleRecInput(clip){
+  for(let channel=0;channel<clip.numberOfChannels;channel++){
+    const samples=clip.getChannelData(channel);
+    for(let frame=0;frame<samples.length;frame++)samples[frame]*=sampleRecPadGain;
+  }
 }
 const modules=new WeakMap();
 
@@ -20,15 +31,15 @@ export async function prepareRhythmResample(ctx){
   await ready;
 }
 
-export function startRhythmResample(ctx,master,onComplete,onLevel,onProgress,seconds=resampleSeconds){
+export function startRhythmResample(ctx,master,onComplete,onLevel,onProgress,seconds=resampleSeconds,{threshold=false,onStarted}={}){
   if(!Number.isFinite(seconds)||seconds<=0||seconds>resampleSeconds)
     throw new RangeError("Invalid sample recording duration");
   const maxFrames=Math.max(1,Math.round(seconds*ctx.sampleRate));
   const node=new AudioWorkletNode(ctx,"rhythm-resample",{
     channelCount:2,channelCountMode:"explicit",
-    outputChannelCount:[1],processorOptions:{maxFrames,meter:!!onLevel,progress:!!onProgress},
+    outputChannelCount:[1],processorOptions:{maxFrames,meter:!!onLevel,progress:!!onProgress,threshold:threshold?sampleRecThreshold:0},
   });
-  let open=true,timeout;
+  let open=true,timeout,waiting=threshold;
   function dispose(){
     if(!open)return false;
     open=false;
@@ -40,11 +51,17 @@ export function startRhythmResample(ctx,master,onComplete,onLevel,onProgress,sec
     if(dispose())onComplete(null,"Resample interrupted · slot unchanged");
   }
   node.port.onmessage=({data})=>{
-    if(data.type==="level"||data.type==="progress"){
-      if(open){
-        if(data.type==="level")onLevel?.(data.peak);
-        if(data.frames!==undefined)onProgress?.(data.frames,maxFrames);
+    if(!open)return;
+    if(data.type==="started"){
+      if(waiting){
+        waiting=false;clearTimeout(timeout);timeout=setTimeout(failed,(seconds+4)*1000);
+        onStarted?.();
       }
+      return;
+    }
+    if(data.type==="level"||data.type==="progress"){
+      if(data.type==="level")onLevel?.(data.peak);
+      if(data.frames!==undefined)onProgress?.(data.frames,maxFrames);
       return;
     }
     const {frames,channels,peak}=data;
@@ -57,7 +74,9 @@ export function startRhythmResample(ctx,master,onComplete,onLevel,onProgress,sec
   node.onprocessorerror=failed;
   master.connect(node);
   node.connect(ctx.destination); // Keeps the tap pulling; its output is silent.
-  timeout=setTimeout(failed,(seconds+4)*1000);
+  timeout=waiting?setTimeout(()=>{
+    if(dispose())onComplete(null,"No input crossed the threshold · slot unchanged");
+  },sampleRecArmSeconds*1000):setTimeout(failed,(seconds+4)*1000);
   return {stop:()=>{if(open)node.port.postMessage("stop");},cancel:dispose};
 }
 
