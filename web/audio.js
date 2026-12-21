@@ -191,9 +191,19 @@ export class AudioRig {
     const pitch=playback?.semitones;
     src.playbackRate.value=stock&&Number.isInteger(pitch)
       ?Math.min(8,Math.max(1/8,tune*2**(pitch/12))):tune;
-    const start=m[1]/128*buffer.duration,duration=(buffer.duration-start)*(m[2]+1)/128;
-    // In the mirrored buffer, start at the end of the same trimmed window.
-    const offset=reverse?Math.max(0,buffer.duration-start-duration):start;
+    const start=m[1]/128*buffer.duration;
+    let duration=(buffer.duration-start)*(m[2]+1)/128;
+    // In the mirrored buffer, start at the end of the same source window.
+    let offset=reverse?Math.max(0,buffer.duration-start-duration):start;
+    const slice=playback?.slice;
+    if(stock&&slice&&[4,8,16].includes(slice.count)&&Number.isInteger(slice.index)&&
+       slice.index>=0&&slice.index<slice.count){
+      // Adjacent slices share the same frame boundary, even on odd-length samples.
+      const from=Math.floor(slice.index*buffer.length/slice.count);
+      const to=Math.floor((slice.index+1)*buffer.length/slice.count);
+      duration=(to-from)/buffer.sampleRate;
+      offset=(reverse?buffer.length-to:from)/buffer.sampleRate;
+    }
     hp.type="highpass";hp.frequency.value=25*2**(m[5]/17);hp.Q.value=.6;
     lp.type="lowpass";lp.frequency.value=120*2**(m[6]/17);lp.Q.value=.6+5*m[7]/127;
     const level=velocity/127*.6;

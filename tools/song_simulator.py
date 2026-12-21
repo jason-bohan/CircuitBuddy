@@ -124,6 +124,9 @@ def valid_kit(tracks, steps):
             and type(t.get("sampleChoke", False)) is bool
             and integer(t.get("sideChainPreset", 0), 0, 7)
             and integer(t.get("sideChainSource", 0), 0, 7)
+            and t.get("sampleNoteMode", "keyboard") in ("keyboard", "slice")
+            and integer(t.get("sampleSliceCount", 16), 4, 16)
+            and t.get("sampleSliceCount", 16) in (4, 8, 16)
             and all(integer(v, 0, 127) for v in t["macro"])
             and ("stockStepLength" not in t or integer(t["stockStepLength"], 16, 32)
                  and t["stockStepLength"] in (16, 32))
