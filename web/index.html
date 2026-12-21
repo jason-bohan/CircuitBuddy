@@ -15,6 +15,10 @@
 #panelMixer form,#panelSettings form{margin-top:1rem}
 .rhythm-case .pad.on.hit-muted{background:#503960;border-color:#987cab;color:#f0e1fa}
 .rhythm-case .pad.on.hit-muted::after{content:"−";font-weight:bold}
+#sampleRecInputMeter:not([hidden]){display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;margin-top:8px;font:13px monospace}
+#sampleRecInputLevel{width:112px;vertical-align:middle}
+#sampleRecInputDb{min-width:10ch}
+#sampleRecInputClip{color:#ff9b9b}
 </style>
 <style>
 body{background:radial-gradient(ellipse at top left,#27292c,transparent 65%);max-width:1300px}.panel{box-shadow:0 12px 24px #10111455}.patch{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:8px 0}.patch button{background:#141719;font:13px monospace}.lead{display:inline-block;width:46px;height:10px;border:3px solid var(--wire);border-top:0;border-radius:0 0 50% 50%;margin:0 7px 2px}.patch button[aria-pressed=false] .lead{border-style:dashed;opacity:.3}.device{width:100%;border:0;aspect-ratio:1000/660;min-height:160px}.pop{float:right;padding:5px 10px;font-size:12px}.screen{aspect-ratio:auto;gap:10px}.panel h2{line-height:1.6}.dial{position:relative}.dial input{cursor:ns-resize}.gearline{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.gearline button.active{background:#c7e1d4;color:#142018}.cablebadge{font:12px monospace;color:#adc0be}
@@ -189,6 +193,11 @@ nav.gearline button[aria-pressed=true],#menuRows button.active{background:var(--
 <div class="controls"><label>Tempo <input id="tempo" type="number" min="40" max="240" value="112"> BPM</label><button id="mute">Mute track</button><label>Sound color <input type="color" id="soundColor"></label><span id="viewInfo" class="hint"></span><span id="sampleRecControls" hidden>
 <label>Recording source <select id="sampleRecSource"><option value="resample">Resample</option><option value="external">External input</option></select></label>
 <label id="sampleRecDeviceLabel" hidden>Audio input <select id="sampleRecDevice"><option value="">System default</option></select></label>
+<span id="sampleRecInputMeter" hidden>
+  <label>Input level <meter id="sampleRecInputLevel" min="-60" max="0" low="-45" high="-3" optimum="-12" value="-60"></meter></label>
+  <span id="sampleRecInputDb" aria-hidden="true">−∞ dBFS</span>
+  <strong id="sampleRecInputClip" role="status"></strong>
+</span>
 </span><button id="downloadResample" type="button" hidden disabled>Download WAV</button></div></section>
 <section class="panel"><button class="pop" id="pop">Pop out FM-1 ↗</button><h2>M-VAVE FM-1</h2>
 <div id="buddyKeys" hidden><label>FM-1 key sound <select id="keySound"><option value="project">Selected engine</option><option value="drums">Selected Rhythm drum</option><option value="pressure-bloom">Buddy Play · Pressure Bloom</option></select></label>

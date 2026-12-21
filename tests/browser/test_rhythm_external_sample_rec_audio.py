@@ -45,7 +45,17 @@ class RhythmExternalSampleRec(unittest.TestCase):
                           if(this.buffer?.numberOfChannels===2)probe.preview=this.buffer;
                           return start.apply(this,args);
                         };
-                        window.probe={calls:[], streams:[], mode:"real", preview:null};
+                        const input=AudioContext.prototype.createMediaStreamSource;
+                        AudioContext.prototype.createMediaStreamSource=function(stream){
+                          const source=input.call(this,stream);
+                          if(!probe.boost)return source;
+                          const gain=this.createGain();
+                          gain.gain.value=8;
+                          source.connect(gain);
+                          probe.boostGain=gain;
+                          return gain;
+                        };
+                        window.probe={calls:[], streams:[], mode:"real", preview:null, boost:false};
                         media.getUserMedia=async constraints=>{
                           probe.calls.push(constraints);
                           if(probe.mode==="deny")throw new DOMException("Test denial","NotAllowedError");
@@ -61,8 +71,10 @@ class RhythmExternalSampleRec(unittest.TestCase):
                     slots = page.get_by_role("group", name="Sample Rec slots")
                     source = page.get_by_role("combobox", name="Recording source")
                     status = page.locator("#status")
+                    meter = page.get_by_role("meter", name="Input level")
                     sample.click()
                     expect(source).to_have_value("resample", timeout=2300)
+                    expect(meter).to_be_hidden()
                     source.select_option("external")
                     self.assertEqual(page.evaluate("probe.calls.length"), 0)
                     slots.get_by_role("button", name="Slot 1: Kick").click()
@@ -79,6 +91,7 @@ class RhythmExternalSampleRec(unittest.TestCase):
                     page.evaluate('probe.mode="pause"')
                     record.click()
                     page.wait_for_function("Boolean(probe.resume)")
+                    expect(meter).to_be_hidden()
                     sample.click(modifiers=["Shift"])
                     expect(page.get_by_role("group", name="Live Drum Pads")).to_be_visible()
                     page.evaluate("probe.resume()")
@@ -89,10 +102,16 @@ class RhythmExternalSampleRec(unittest.TestCase):
                     page.evaluate('probe.mode="real"')
                     record.click()
                     expect(record).to_have_accessible_name("Stop external recording")
+                    expect(meter).to_be_visible(timeout=1800)
+                    page.wait_for_function('document.querySelector("#sampleRecInputLevel")?.value > -25')
+                    self.assertLess(float(meter.get_attribute("value")), -3)
+                    expect(page.locator("#sampleRecInputClip")).to_be_empty()
+                    self.assertEqual(page.evaluate("probe.calls.length"), 3)
                     page.wait_for_timeout(620)
                     record.click()
                     clip = slots.get_by_role("button", name="Slot 9: External take 9")
                     expect(clip).to_be_visible()
+                    expect(meter).to_be_hidden()
                     page.wait_for_function('probe.streams[1]?.getAudioTracks()[0].readyState==="ended"')
                     constraints = page.evaluate("probe.calls.at(-1)")
                     self.assertFalse(constraints["video"])
@@ -119,14 +138,28 @@ class RhythmExternalSampleRec(unittest.TestCase):
 
                     slot10 = slots.get_by_role("button", name="Slot 10: Empty")
                     slot10.click()
+                    page.evaluate("probe.boost=true")
                     record.click()
                     expect(record).to_have_accessible_name("Stop external recording")
+                    expect(meter).to_be_visible()
+                    clip_warning = page.locator("#sampleRecInputClip")
+                    expect(clip_warning).to_have_text("Clipping · lower input gain")
+                    page.evaluate("probe.boostGain.gain.value=1")
+                    page.wait_for_function('document.querySelector("#sampleRecInputLevel").value < -3')
+                    expect(clip_warning).to_have_text("Clipping · lower input gain")
                     page.keyboard.press("Escape")
+                    expect(clip_warning).to_be_empty()
+                    expect(meter).to_be_hidden()
                     page.wait_for_function('probe.streams[2]?.getAudioTracks()[0].readyState==="ended"')
                     expect(slot10).to_be_visible()
                     expect(clip).to_be_visible()
+                    expect(meter).to_be_hidden()
                     source.select_option("resample")
                     expect(record).to_have_accessible_name("Start resampling")
+                    record.click()
+                    expect(record).to_have_accessible_name("Stop resampling")
+                    expect(meter).to_be_hidden()
+                    page.keyboard.press("Escape")
                     self.assertEqual(page.evaluate("probe.calls.length"), 4)
             finally:
                 server.shutdown()
