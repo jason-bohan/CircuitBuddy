@@ -123,6 +123,8 @@ export function validateSlots(saved){
       s.samples.some(v=>!Number.isInteger(v)||v<0||v>127)))throw Error("Invalid kit sample references.");
     if(s.clip!==undefined){if(s.type!==resample)throw Error("Unexpected take.");pages+=Math.ceil(decodeClip(s.clip).length/128);}
     checkedPhrase(s.phrase,s.kit?16:4,s.type);
+    // A synth lane's Fill section (Patterns + pad 2): its own phrase, saved beside Verse.
+    if(s.fill!==undefined){if(i<2 || s.type===drum)throw Error("Invalid Fill owner.");checkedPhrase(s.fill,4,s.type);}
     if(s.kit && [...Object.values(s.phrase.notes),...Object.values(s.phrase.chords||{}).flat()].some(n=>!inRange(n.pitch-recordNote,16)))throw Error("Invalid kit note");
   });
   if(pages>384)throw Error("Project takes exceed the FM-1 track RAM pool.");
@@ -175,6 +177,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
   }
   let key="",slots=[],selected=-1,running=false,tick=-1,held=0,fmOctave=2;
   let launcher=null,sectionNames=[];   // Cue Verse / Fill (slice 3): sees each realtime byte before the players
+  const sectionTrack=i=>"Engine "+(i+1);   // a synth lane's name in the launcher
   const pianoNotes=new Map();   // Buddy Grid key -> the pitch it started, so note off matches after an octave change
   let localOrgan=false;
   let kitBars=0,wtsBars=1,rackFocus=-1,lastRack="",kitHeld=0;
@@ -212,7 +215,10 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     return Array.from({length:8},(_,i)=>{
       if(i===1)return primarySnapshot();
       const s=slots[i];if(!s)return null;
-      const result={type:s.type,phrase:structuredClone(s.take.phrase)};
+      // While Fill is live the player holds the Fill phrase: save each section in its own field.
+      const verse=launcher?.phrase(sectionNames[0],sectionTrack(i),s.take),fill=launcher?.phrase(sectionNames[1],sectionTrack(i),s.take)??s.fill;
+      const result={type:s.type,phrase:structuredClone(verse??s.take.phrase)};
+      if(fill)result.fill=structuredClone(fill);
       if(arpModes[i])result.arp=arpModes[i];
       if(s.patch)result.patch=s.patch.slice();
       if(s.samples)result.samples=s.samples.slice();
@@ -454,7 +460,10 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       primaryPatch=saved[1]?.patch.slice()||initialWTS();
       fm.send([...header,81,1,...primaryPatch,247]);
       if(saved.filter(s=>s?.type===formant).length>1)throw Error("Only one Rhythm Formant can be assigned.");
-  saved.forEach((s,i)=>{if(s && (i===0||i>=2 && i<8) && assignable.includes(s.type))slots[i]=make(i,s.type,s.phrase,s.patch,s.clip,s.samples,s.kit);});
+  saved.forEach((s,i)=>{if(s && (i===0||i>=2 && i<8) && assignable.includes(s.type)){
+    slots[i]=make(i,s.type,s.phrase,s.patch,s.clip,s.samples,s.kit);
+    if(s.fill)slots[i].fill=s.fill;
+  }});
     }
     for(let i=2;i<8;i++)configure(i,slots[i]);
     loadArpModes(saved);publishRack();publishArpModes();prepareDrumKits();
@@ -752,7 +761,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     if(d[0]===175 && d[1]===120){
       const l=launcher;
       if(!l)report("Press Play to cue a section.");
-      else if(d[2]?l.cue(sectionNames[d[2]-1])===null:!l.cancel())report("No section cued · "+l.status());
+      else if(d[2]?cueSection(l,sectionNames[d[2]-1])===null:!l.cancel())report("No section cued · "+l.status());
       else if(!d[2])report(l.status());
       return true;
     }
@@ -945,10 +954,25 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     const what=e.kind==="skipped"?"Skipped "+e.section+" - ":e.kind==="cancelled"?"Cancelled - ":"";
     fm.send(bandMessage(1,what+launcher.status()));
   }
+  // A lane cued into a section it has never played starts that section from a copy of
+  // what it plays now; recording or editing while the section is live changes only it.
+  function cueSection(l,section){
+    if(section===undefined || section===l.live)return l.cue(section);
+    let seeded=false;
+    for(let i=2;i<8;i++){
+      const name=sectionTrack(i),live=slots[i] && l.phrase(l.live,name,slots[i].take);
+      if(!live || l.phrase(section,name))continue;
+      const copy=structuredClone(live);
+      if(l.store(section,name,copy)){if(section===sectionNames[1])slots[i].fill=copy;seeded=true;}
+    }
+    if(seeded)save();
+    return l.cue(section);
+  }
   function sections({names=["Verse","Fill"],initial=names[0],onEvent=()=>{}}={}){
     const tracks={};sectionNames=names;
-    for(let i=2;i<8;i++)if(slots[i] && slots[i].type!==drum)tracks["Engine "+(i+1)]=slots[i].take;
+    for(let i=2;i<8;i++)if(slots[i] && slots[i].type!==drum)tracks[sectionTrack(i)]=slots[i].take;
     launcher=new SectionLauncher({sections:names,initial,tracks,onEvent:e=>{onEvent(e);if(e.kind==="cued")report(launcher.status());cueBand(e);}});
+    for(let i=2;i<8;i++)if(slots[i]?.fill && tracks[sectionTrack(i)])launcher.store(names[1],sectionTrack(i),slots[i].fill);
     return launcher;
   }
   function panic(){

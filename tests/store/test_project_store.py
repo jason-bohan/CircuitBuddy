@@ -442,6 +442,17 @@ store.save(folder, song, rhythm, takes={k: bytes.fromhex(v) for k,v in audio.ite
         save(self.folder, {"name": "Legacy", "engines": legacy}, self.rhythm)
         self.assertEqual(load(self.folder, self.rhythm)[0]["engines"], before)
 
+    def test_a_synth_lane_fill_survives_save_and_a_bad_one_is_refused(self):
+        # Track 5 Bass keeps its Fill section (Patterns + pad 2) beside its Verse phrase.
+        self.engines[4] = {**self.engines[4], "fill": phrase(1, s0=45)}
+        save(self.folder, self.song(), self.rhythm, takes={"kick": wav(1), "snare": wav(1)})
+        self.assertEqual(load(self.folder, self.rhythm)[0]["engines"][4]["fill"], phrase(1, s0=45))
+        for track, fill, message in ((4, {"bars": 1}, "phrase"), (0, phrase(1, s0=36), "Fill owner")):
+            engines = [e and dict(e) for e in self.engines]
+            engines[track] = {**engines[track], "fill": fill}
+            with self.subTest(message=message), self.assertRaisesRegex(ProjectError, message):
+                save(self.folder, self.song(engines), self.rhythm, takes={"kick": wav(1), "snare": wav(1)})
+
     def test_bad_kit_locks_are_refused_before_publish(self):
         def bad(change):
             track = self.kit_track()

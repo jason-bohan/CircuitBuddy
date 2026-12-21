@@ -195,6 +195,10 @@ def check_engines(engines, takes):
                 raise ProjectError(f"Track {i + 1}: take is longer than one FM-1 take (1.49 s)")
             frames_used += -(-frames // BLOCK_FRAMES) * BLOCK_FRAMES
         phrase = check_phrase(s.get("phrase"), 16 if "kit" in s else 4, kind)
+        if "fill" in s:  # a synth lane's Fill section, as validateSlots() in web/engine-slots.js
+            if kind == DRUM:
+                raise ProjectError(f"Track {i + 1}: invalid Fill owner")
+            check_phrase(s["fill"], 4, kind)
         if "kit" in s:
             hits = list(phrase["notes"].values())
             for extra in (phrase.get("chords") or {}).values():
