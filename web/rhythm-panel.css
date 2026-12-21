@@ -127,6 +127,12 @@
 .rhythm-case .stock-expanded-note .pad[data-note-role="black"] {background:color-mix(in srgb,var(--ink) 30%,#272329)}
 .rhythm-case .stock-expanded-note .pad[data-note-role="root"] {background:color-mix(in srgb,var(--ink) 80%,#fff);color:#222}
 .rhythm-case .stock-expanded-note .pad[aria-pressed="true"] {background:#f8f6eb;color:#242624}
+/* Stock Note uses lane colour for steps, white for the selected key. */
+.rhythm-case .stock-keyboard-note [data-note-step][data-hit="true"] {background:var(--ink);color:#181616}
+.rhythm-case .stock-keyboard-note [data-note-step][data-hit="false"] {background:#322f33;color:#eee}
+.rhythm-case .stock-keyboard-note [data-note-step][data-cursor="true"] {box-shadow:inset 0 0 0 2px #fff}
+.rhythm-case .stock-keyboard-note [data-note-step][data-copy="true"] {box-shadow:inset 0 0 0 2px #78ef8b}
+
 
 /* Stock red Off, lane-colour presets, and OXI-style white source selection. */
 .rhythm-case .stock-side-chain[hidden] {display:none}

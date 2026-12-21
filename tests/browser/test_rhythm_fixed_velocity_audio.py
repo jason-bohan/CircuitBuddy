@@ -36,7 +36,7 @@ class RhythmFixedVelocity(unittest.TestCase):
                                 drum(sound,velocity,at,macro,lane);
                             };
                             steps[0].velocity=40;
-                            window.velocityProbe={hits,stored:()=>JSON.stringify(steps),held:()=>gesture.get(0)?.held};
+                            window.velocityProbe={hits,stored:()=>JSON.stringify(steps),held:()=>gesture.get(0)?.held||[...heldKeyboardSteps.values()].some(s=>s.preview)};
                         """)
 
                     page.route("**/lab.js", instrument)
@@ -60,9 +60,9 @@ class RhythmFixedVelocity(unittest.TestCase):
                         page.wait_for_function("n=>velocityProbe.hits.length===n", arg=count)
                         button.dispatch_event("pointerup", {"pointerId": lane})
 
-                    def preview_step(count):
+                    def preview_step(count, keyboard=False):
                         # Do not toggle this programmed step: hold it long enough to audition then select.
-                        step = page.locator("#grid button").first
+                        step = page.locator("[data-note-step]").first if keyboard else page.locator("#grid button").first
                         step.hover()
                         page.mouse.down()
                         page.wait_for_function("n=>velocityProbe.hits.length===n", arg=count)
@@ -86,9 +86,10 @@ class RhythmFixedVelocity(unittest.TestCase):
                     expect(grid).to_be_visible()
                     hit(1, 40, 5)
                     hit(2, 120, 6)
+                    page.get_by_role("button", name="Track 1", exact=True).click()
                     note.click()
                     expect(grid).to_be_hidden()
-                    preview_step(7)
+                    preview_step(7, keyboard=True)
                     shifted(trigger)
                     shifted(toggle)
                     hit(1, 40, 8)
