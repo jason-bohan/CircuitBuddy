@@ -2,11 +2,14 @@
 /* Read-only Novation file protocol, matching web/rhythm-sample.js. One open
    file session, no full SysEx block or WAV in RAM. Never send file writes. */
 #include "direct-rhythm-wave.h"
+#include "buddy-play-names.h"
 enum direct_job { DR_IDLE,DR_SETTINGS,DR_PROJECTS,DR_PROJECT,DR_NAMES,DR_WAVE,DR_PLAY_SETTINGS,DR_PLAY_NAMES,DR_KIT_NAMES };
 static struct {
     unsigned host,connected,raw,file_open,close_pending,ack,started,have_map,have_pack;
     enum direct_job job;
     uint8_t bp_mask,bp_slot,bp_ready,bp_shown,bp_prepared;
+    uint8_t bp_choice;              /* index into bp_names, kept across finds */
+    uint8_t bp_found[BP_NAMES];     /* sample slot per name; 255 absent, 254 duplicated */
     uint32_t bp_last;
     uint8_t pack,project,known_project,row,wanted,slot[8],start[8],length[8],channels[8],live_slot[8],live_mask;
     uint8_t header[112],seen[16],project_header[8],mask,group,streaming,bad;
@@ -108,6 +111,7 @@ static void direct_begin(enum direct_job job){
     if(direct.close_pending){direct_fail("USB busy - tap again");return;}
     direct.job=job;direct.deadline=plat_ms()+4000;
     direct.row_count=0;direct.expected=~0u;direct.listed=255;
+    if(job==DR_PLAY_NAMES)memset(direct.bp_found,255,sizeof direct.bp_found);
     memset(direct.seen,0,sizeof direct.seen);
     if(job==DR_SETTINGS || job==DR_PLAY_SETTINGS){
         uint8_t query=73;
@@ -200,10 +204,16 @@ static void direct_directory(unsigned n){
             while(i<n && h[i]>='0' && h[i]<='9')i++;
             if(i>11 && i<n && h[i]=='_')i++;else i=11;
             unsigned end=n;while(end>i && !h[end-1])end--;
-            const char *name="blunt.wav";
-            if(end-i==9){
-                unsigned j=0;while(j<9 && (h[i+j]|32)==(unsigned)name[j])j++;
-                if(j==9 && direct.listed!=id)direct.listed=direct.listed==255?id:254;
+            for(unsigned k=0;k<BP_NAMES;k++){
+                const char *name=bp_names[k];
+                unsigned len=(unsigned)strlen(name),j=0;
+                if(end-i!=len+4)continue;
+                while(j<len && (h[i+j]|32)==(unsigned)(name[j]|32))j++;
+                if(j<len)continue;
+                const char *ext=".wav";
+                while(j<len+4 && (h[i+j]|32)==(unsigned)ext[j-len])j++;
+                if(j==len+4 && direct.bp_found[k]!=id)direct.bp_found[k]=direct.bp_found[k]==255?id:254;
+                break;
             }
         }else if(direct.job==DR_KIT_NAMES){
             for(unsigned i=0;i<8;i++)if(direct.slot[i]==id){
@@ -223,8 +233,14 @@ static void direct_directory(unsigned n){
         return;
     }
     if(direct.job==DR_PLAY_NAMES){
-        if(direct.listed>=128){direct_fail(direct.listed==254?"Two Blunt WAVs on card":"Blunt missing on card");return;}
-        direct.bp_slot=direct.listed;direct.bp_prepared=0;direct.bp_ready=1;direct_end();return;
+        unsigned pick=255,dup=0;
+        for(unsigned k=0;k<BP_NAMES;k++){
+            if(direct.bp_found[k]==254)dup=1;
+            else if(direct.bp_found[k]<128 && (pick==255 || k==direct.bp_choice))pick=k;
+        }
+        if(pick==255){direct_fail(dup?"Duplicate preset WAVs":"No Buddy Play WAVs in pack");return;}
+        direct.bp_choice=pick;direct.bp_slot=direct.bp_found[pick];
+        direct.bp_prepared=0;direct.bp_ready=1;direct_end();return;
     }
     if(direct.job==DR_PROJECTS){
         if(!direct.known_project || !(direct.seen[direct.project/8]&(1u<<(direct.project%8)))){

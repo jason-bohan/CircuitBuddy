@@ -203,7 +203,7 @@ def catalog():
         patch = [min(100, max(0, round(100 * controls[k]))) for k in knobs] + [50, 0, 0, 0, 0, 0]
         takes = [dict(t, file=f"/api/play/{identity}/{i}.wav") for i, t in enumerate(records)]
         result.append(dict(id=identity, name=ALIASES.get(source, source), source=source, category=category,
-                           macros=macros, patch=patch, takes=takes))
+                           kit=is_kit, macros=macros, patch=patch, takes=takes))
     return result
 
 
@@ -279,6 +279,29 @@ def render(identity, index):
             path = next(p for p in preset_files() if preset_id(p) == identity)
             render_pair(path, pair, folder)
     return folder / f"{index}.wav"
+
+
+def render_held(identity, seconds, note=60, velocity=127, tail=0.6):
+    """One note held for `seconds`, then `tail` seconds of release, as a cached stereo WAV."""
+    preset = next((entry for entry in catalog() if entry["id"] == identity), None)
+    if preset is None or not 0.5 <= seconds <= 30:
+        raise ValueError("Unknown preset or hold length")
+    folder = CACHE / identity
+    target = folder / f"held-{note}-{velocity}-{round(seconds * 1000)}.wav"
+    with host_lock():
+        if not target.is_file():
+            from pedalboard import load_plugin
+            folder.mkdir(parents=True, exist_ok=True)
+            plugin = load_plugin(str(VST))
+            apply_preset(plugin, next(p for p in preset_files() if preset_id(p) == identity))
+            rate = 48000
+            frames = round((seconds + tail) * rate)
+            audio = plugin([(bytes((0x90, note, velocity)), 0.0), (bytes((0x80, note, 0)), seconds)],
+                           sample_rate=rate, duration=frames / rate, num_channels=2, buffer_size=64)
+            if audio.shape[0] != 2 or audio.shape[1] < frames:
+                raise RuntimeError("Incomplete stereo render for " + identity)
+            write_wav(target, audio[:, :frames], rate)
+    return target
 
 
 def render_pair(path, pair, folder):

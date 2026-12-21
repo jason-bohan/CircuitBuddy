@@ -122,9 +122,13 @@
 <div id="liveScan" hidden><svg width="240" height="240" role="img" aria-label="WTS Scan on the FM-1"></svg>
 <p>Turn FM-1 knob 2 or Rhythm Start to sweep Scan.</p></div>
 <section hidden id="result"><canvas width="240" height="240" aria-label="Saved sample waveform"></canvas>
-<audio controls></audio><a id="save">Save WAV</a></section></main>
+<audio controls></audio><a id="save">Save WAV</a>
+<form id="packCopy"><label>Copy to pack<select id="copyPack" required></select></label>
+<label>WAV name<input id="copyName" maxlength="24" required></label><button>Copy to empty slot</button>
+<p>Copies the whole sample, up to 30 seconds, and reads it back to check it. The Rhythm loads about 220 seconds of samples per pack.</p></form></section></main>
 <script type="module">
 import {fetchRhythmSample,wavePreview,rhythmDirectory} from "./rhythm-sample.js";
+import {copyRhythmSample,copyStem} from "./pack-copy.js";
 import {lineInputEdge} from "./jacquard-take.js";
 import {filePhraseWave} from "./take-save.js";
 import {connectBridge} from "./fm1-bridge.js";
@@ -420,6 +424,25 @@ browse.onclick=async()=>{
 };
 packList.onchange=async()=>{browse.disabled=bridge.disabled=true;try{await files();}finally{browse.disabled=bridge.disabled=false;}};
 slotList.onchange=()=>{result.hidden=true;audio.pause();};
+const copyForm=document.querySelector("#packCopy"),copyPack=document.querySelector("#copyPack"),copyName=document.querySelector("#copyName");
+let copySource=null;
+function offerCopy(from,slot,name){
+  copySource={from,slot};copyName.value=copyStem(name);
+  options(copyPack,[...packList.options].filter(o=>Number(o.value)!==from && Number(o.value)>0).map(o=>({id:Number(o.value),name:o.textContent})));
+  copyForm.hidden=!copyPack.options.length;
+}
+copyForm.onsubmit=async e=>{
+  e.preventDefault();
+  if(!copySource||!copyPack.value)return;
+  const source=copySource;
+  for(const field of copyForm.elements)field.disabled=true;
+  browse.disabled=bridge.disabled=true;
+  status.textContent="Copying to "+copyPack.selectedOptions[0].textContent+"…";
+  try{const row=await copyRhythmSample(access,source.from,source.slot,Number(copyPack.value),copyName.value.trim());
+    status.textContent="Verified on SD: "+copyPack.selectedOptions[0].textContent+" / "+row.name;}
+  catch(err){status.textContent=err.message;}
+  finally{for(const field of copyForm.elements)field.disabled=false;browse.disabled=bridge.disabled=false;}
+};
 form.onsubmit=async event=>{
   event.preventDefault();
   if (form.querySelector("button").disabled) return;
@@ -443,6 +466,7 @@ form.onsubmit=async event=>{
     ctx.fillStyle="#b7c2cc";ctx.font="16px monospace";ctx.fillText((count/rate).toFixed(3)+" s   "+rate/1000+" kHz",12,220);
     url=URL.createObjectURL(new Blob([wav],{type:"audio/wav"}));
     audio.src=url; save.href=url; save.download=name;
+    offerCopy(pack-1,slot-1,name);
     result.hidden=false;status.textContent="Read "+count.toLocaleString()+" frames from the Rhythm.";
   } catch(error) {status.textContent=error.message;}
   finally {for(const field of form.elements) field.disabled=false;browse.disabled=bridge.disabled=false;}

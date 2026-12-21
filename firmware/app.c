@@ -2339,7 +2339,7 @@ static void cb_draw(void){
         }else panel_value(label,"",voices," VOICES");
         if(sounding)panel_value(held,"",sounding,sounding==1?" KEY":" KEYS");
         panel_header("BUDDY PLAY","RHYTHM",P_MINT,label);
-        panel_title("Blunt",held);
+        panel_title(direct.bp_ready?bp_name():"Buddy Play",held);
         panel_stage(102);
         for(unsigned x=0;x<34;x++){
             unsigned distance=x>17?x-17:17-x;
@@ -2352,7 +2352,7 @@ static void cb_draw(void){
         }
         cv_text(10,78,&FONT_XS,direct.status?direct.status:"Choose Rhythm track",P_TEXT);
         cv_blit(8,50);
-        panel_control(0,"PRESETS",direct.bp_ready==2?"Blunt":"Find Blunt",-1,P_MINT);
+        panel_control(0,"PRESETS",direct.bp_ready==2?bp_name():"Find presets",-1,P_MINT);
         panel_keys(PK("KEYS","Play",P_SKY),PK("OCT","Range",0),PK("HOME","Back",0));
         break;
     }
