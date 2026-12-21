@@ -150,12 +150,13 @@ class NativeBlunt(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stdout+out.stderr)
         events = [(int(t), int(s,16), int(k,16), int(v,16)) for t,s,k,v in
                   re.findall(r"(\d+) ms: ([89B][0-9A-F]) ([0-9A-F]{2}) ([0-9A-F]{2}) -> USBH",midi,re.I)]
-        for ch in (3,4,10):
-            # Sample setup (Blunt sustains, so Loop), the knob defaults (buddy-play-knobs.h),
-            # then Level fading in from silence: a looped take starts mid-sustain.
+        for ch,pan in ((3,24),(4,104),(10,24)):
+            # Sample setup (Blunt sustains, so Loop), the knob defaults (buddy-play-knobs.h:
+            # Chorus spreads the voices), then Level fading in from silence: a looped take
+            # starts mid-sustain.
             self.assertEqual([(k,v) for _,s,k,v in events if s==0xb0+ch][:12],
                              [(8,80),(12,2),(15,0),(16,0),(21,64),(25,0),(27,127),(28,0),
-                              (30,64),(31,0),(32,0),(29,0)])
+                              (30,pan),(31,0),(32,0),(29,0)])
         notes = [(s,k) for _,s,k,_ in events if s>>4 in (8,9)]
         self.assertEqual(notes, [(0x93,60),(0x94,64),(0x9a,67),(0x84,64),
                                  (0x94,65),(0x83,60),(0x84,65),(0x8a,67)])
@@ -227,6 +228,8 @@ class CategoryPack(unittest.TestCase):
         from play_presets import ALIASES
         header = (ROOT / "firmware/buddy-play-names.h").read_text()
         self.assertEqual(re.findall(r'"([^"]+)"', header), list(ALIASES.values()))
+        # A wide preset's right side is "<name> R.wav": no name may already end that way.
+        self.assertFalse([n for n in ALIASES.values() if n.endswith(" R")])
 
 
 def cc_events(midi):
@@ -365,6 +368,70 @@ class BuddyPlayVoicing(unittest.TestCase):
             loops, mono, _ = voicing_flags(*VOICING[name]) if name in VOICING else (False, False, 0)
             expected.append(int(loops) | int(mono) << 1)
         self.assertEqual(flags, expected)
+
+
+class BuddyPlayWide(unittest.TestCase):
+    """A wide preset staged as a left/right pair (tools/stage_buddy_play.py, #637) plays each
+    key on two tracks, the left take hard left and the right take hard right."""
+
+    def play(self, rows, keys, lanes=(3, 4, 5, 6)):
+        beacon, heartbeat, _ = announcement(lanes)
+        script = open_blunt(beacon, "unused")
+        script = script[:-len(listing(5, 80, "unused"))] + pack_listing(rows) + ["wait 60", heartbeat]
+        script += [f"key {k} down" for k in keys] + ["wait 200", heartbeat]
+        script += [f"key {k} up" for k in keys] + ["wait 400", heartbeat, "wait 400", heartbeat]
+        out, _, midi = run(script)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        return cc_events(midi), note_events(midi)
+
+    @staticmethod
+    def last(ccs, ch, cc):
+        values = [v for _, s, k, v in ccs if s == 0xb0 + ch and k == cc]
+        return values[-1] if values else None
+
+    def test_pairs_play_each_key_left_and_right(self):
+        ccs, notes = self.play([(3, "03_Blunt.wav"), (4, "04_Blunt R.wav")], (7, 11))
+        # Tracks 3+4 and 5+6 (channel 11) pair up; each pair's second track plays the right take.
+        self.assertEqual([self.last(ccs, ch, 8) for ch in (2, 3, 4, 10)], [3, 4, 3, 4])
+        self.assertEqual([self.last(ccs, ch, 30) for ch in (2, 3, 4, 10)], [0, 127, 0, 127])
+        self.assertEqual({self.last(ccs, ch, 15) for ch in (2, 3, 4, 10)}, {0})   # no choke inside a pair
+        ons = sorted((s, k) for _, s, k in notes if s >> 4 == 9)
+        self.assertEqual(ons, [(0x92, 60), (0x93, 60), (0x94, 64), (0x9a, 64)])
+        offs = sorted((s, k) for _, s, k in notes if s >> 4 == 8)
+        self.assertEqual(offs, [(0x82, 60), (0x83, 60), (0x84, 64), (0x8a, 64)])
+        # Both sides of a voice start together and carry the same Level.
+        start = {s & 15: t for t, s, k in notes if s >> 4 == 9}
+        self.assertEqual(start[2], start[3])
+        self.assertEqual([v for _, s, k, v in ccs if s == 0xb2 and k == 29],
+                         [v for _, s, k, v in ccs if s == 0xb3 and k == 29])
+
+    def test_an_odd_last_track_rests(self):
+        ccs, notes = self.play([(3, "03_Blunt.wav"), (4, "04_Blunt R.wav")], (7, 11), lanes=(3, 4, 5))
+        # One pair is one voice: the second key moves it, as a single track would.
+        ons = [(s, k) for _, s, k in notes if s >> 4 == 9]
+        self.assertEqual({s & 15 for s, _ in ons}, {2, 3})
+        self.assertEqual(sorted(ons[-2:]), [(0x92, 64), (0x93, 64)])
+        self.assertEqual(self.last(ccs, 4, 30), 64)
+
+    def test_mono_wide_preset_plays_one_pair(self):
+        ccs, notes = self.play([(3, "03_Gilt.wav"), (4, "04_Gilt R.wav")], (7, 11, 14))
+        self.assertEqual({s & 15 for _, s, _ in notes if s >> 4 == 9}, {2, 3})
+        self.assertEqual([self.last(ccs, ch, 30) for ch in (2, 3)], [0, 127])
+
+    def test_one_track_plays_the_left_take_centred(self):
+        ccs, notes = self.play([(3, "03_Blunt.wav"), (4, "04_Blunt R.wav")], (7,), lanes=(4,))
+        self.assertEqual((self.last(ccs, 3, 8), self.last(ccs, 3, 30)), (3, 64))
+        self.assertEqual([(s, k) for _, s, k in notes if s >> 4 == 9], [(0x93, 60)])
+
+    def test_a_mono_preset_alone_stays_centred_with_chorus_on(self):
+        ccs, notes = self.play([(3, "03_Gilt.wav")], (7,), lanes=(3, 4, 5))
+        self.assertEqual(self.last(ccs, 2, 30), 64)
+        self.assertEqual([(s, k) for _, s, k in notes if s >> 4 == 9], [(0x92, 60)])
+
+    def test_a_right_take_alone_is_not_a_preset(self):
+        ccs, notes = self.play([(4, "04_Blunt R.wav")], (7,))
+        self.assertEqual(notes, [])
+        self.assertIsNone(self.last(ccs, 2, 8))
 
 
 def pad_word(key, value):

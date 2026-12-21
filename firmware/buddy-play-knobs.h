@@ -12,7 +12,7 @@
  *   2 Envelope  Attack, Decay, Sustain, Release
  *   3 Effects   Reverb, Delay, Compressor, Output
  *   4 Bend      Pitch (+-2 st in semitone steps), Mod (tremolo)
- *   5 Pads      Chorus (voices spread left/right), Cassette (tape drive),
+ *   5 Pads      Chorus (voices spread left/right, on by default), Cassette (tape drive),
  *               Spinner (auto-pan), Freeze (held chord keeps sounding)
  */
 enum { BPK_CUTOFF,BPK_RESO,BPK_FENV,BPK_BLOOM,BPK_ATTACK,BPK_DECAY,BPK_SUSTAIN,BPK_RELEASE,
@@ -30,8 +30,13 @@ static const char *const bp_knob_names[BPK_COUNT]={
     "Reverb","Delay","Compressor","Output","Pitch","Mod","Chorus","Cassette","Spinner","Freeze"
 };
 static const char *const bp_page_names[BP_PAGES]={"FILTER","ENVELOPE","EFFECTS","BEND","PADS"};
-/* The simulator's defaults (web/buddy-play-voice.js defaultPatch), on 0-127. */
-static uint8_t bp_knob[BPK_COUNT]={127,0,0,0, 0,38,127,38, 0,0,0,100, 64,0, 0,0,0,0};
+/* The simulator's defaults (web/buddy-play-voice.js defaultPatch), on 0-127, except
+ * Chorus: the simulator plays Play's stereo renders, the Rhythm a mono take per track,
+ * so voices start spread left/right (#637). */
+static uint8_t bp_knob[BPK_COUNT]={127,0,0,0, 0,38,127,38, 0,0,0,100, 64,0, 127,0,0,0};
+/* A wide preset's left/right pairs (buddy-play-direct.h bp_voices): those tracks sit hard
+ * left and right. bp_spread: more than one voice plays, so Chorus spreads them. */
+static uint8_t bp_wide_left,bp_wide_right,bp_spread;
 #define BP_PAD(k) ((k)>=BPK_CHORUS)
 
 /* One FM-1 envelope per selected track. gain is 0..4096. */
@@ -93,8 +98,12 @@ static void bp_targets(unsigned i,unsigned voice,uint32_t now,uint8_t *v,unsigne
     }
     unsigned drive=(k[BPK_CASSETTE]?64u:0u)+k[BPK_COMP]/4u+k[BPK_BLOOM]/8u;
     int pan=64;
-    if(k[BPK_CHORUS])pan+=voice&1?40:-40;
-    if(k[BPK_SPINNER])pan+=((int)bp_tri(now,1429,(voice*250)%1000)-512)*48/512;
+    if(bp_wide_left&(1u<<i))pan=0;
+    else if(bp_wide_right&(1u<<i))pan=127;
+    else{
+        if(k[BPK_CHORUS] && bp_spread)pan+=voice&1?40:-40;
+        if(k[BPK_SPINNER])pan+=((int)bp_tri(now,1429,(voice*250)%1000)-512)*48/512;
+    }
     v[0]=(uint8_t)(64+((int)k[BPK_PITCH]-64)*2/63);
     v[1]=(uint8_t)(drive>127?127:drive);
     v[2]=(uint8_t)(cut>127?127:cut);

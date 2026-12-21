@@ -85,10 +85,11 @@ To rebuild the private card additions, run `tools/stage_blunt.py <reference-00_B
 
 ## All presets as category packs
 
-The same native path plays every Buddy Play preset. Each Play category becomes its own Rhythm pack: the synth packs hold a copy of Buddy Backbeat and one mono take per preset, and the drum kit pack holds twelve hits per kit. The renders are Novation's samples, so they stay on your computer and out of Git.
+The same native path plays every Buddy Play preset. Each Play category becomes its own Rhythm pack: the synth packs hold a copy of Buddy Backbeat and one mono take per preset (two for a wide preset), and the drum kit pack holds twelve hits per kit. The renders are Novation's samples, so they stay on your computer and out of Git.
 
 1. Copy the card's `Rhythm` folder to the laptop. With the local Play host Python, run `build/play-vst-host/Scripts/python.exe tools/stage_buddy_play.py <copy>/Rhythm/00_Buddy build/buddy-play-packs`. The tool takes free pack numbers from the copy and prints each pack's sample count and time.
 2. Each synth take is middle C held for an equal share of the pack's free time, up to 20 seconds, with its release. A pack has 220 seconds of sample time. Buddy Backbeat's eight track samples come first, so a category of 21 presets gets about 9 seconds each. A sustaining preset, one whose Play program keeps a sustain loop with its amp sustain up (54 of the 71 synths, listed by `python3 tools/play_presets.py`), is staged as a loop instead: the take keeps its attack and decay, and its tail from just after the decay is trimmed to the point that best matches the loop start and crossfaded over 0.25 seconds, so it wraps without a click. Other takes, such as plucks and keys that decay, play once and stop when they end. Takes are named by their Buddy name, such as `05_Ember Bass.wav`. Kit hits are named `07_Slate 01.wav` through `Slate 12`. Kits recorded at 44.1 kHz are converted to 48 kHz.
+   Wide presets and levels are handled at staging (#637, #638). The stager measures how alike each synth take's left and right sides are. A take whose sides differ (correlation under 0.6) would lose its width and some of its level if mixed to mono, so it is staged as a pair: `05_Wide Arc.wav` holds the left side and `06_Wide Arc R.wav` the right. A pair takes two slots, so when a category has wide presets every take in that pack gets a slightly shorter share. Then every synth take is scaled to one loudness, -18 dBFS RMS over its held part, unless that would push a peak past -1 dBFS. A kit gets one gain for all twelve hits, set by its loudest peak, so the hits keep their balance. Buddy Backbeat's drum samples are copied untouched. For each preset the stager prints the left/right correlation, how many dB the mono mix would lose (marked over 3 dB), whether it is mono or a pair, and the gain applied.
 3. With the Rhythm powered off, copy each staged `Rhythm/NN_<Category>` folder to the card. Keep `Modules/08blunt.mod` from the Blunt bundle. Install the matching FM-1 build.
 4. Load a category pack's Buddy Backbeat, choose tracks with `08blunt.mod` as above, and turn **PRESETS**. The first turn finds every Buddy-named WAV in the loaded pack and selects the first. Each further turn selects the next or previous one, wrapping at the ends, and re-sends the sample choice to every selected track. The FM-1 shows the preset's name. Changing pack or tracks makes the next turn search again. A name found twice in one pack is skipped.
 
@@ -112,7 +113,7 @@ On the pads page turn a knob right for **On** and left for **Off**. The FM-1 sen
 - **Filter Env** opens the LP Filter at the note-on and closes it to Cutoff over the attack and decay. **Bloom** opens the filter part way and adds light drive.
 - **Compressor** raises Level and drive together. **Cassette** adds tape-style drive.
 - **Pitch** moves in semitone steps, up to 2 either way; the knob doesn't spring back. **Mod** is a 5.3 Hz tremolo on Level, not vibrato.
-- **Chorus** spreads the voices left and right. **Spinner** swings each voice's pan at 0.7 Hz. **Freeze** keeps a released chord sounding until you play a new one on empty keys.
+- **Chorus** spreads the voices left and right. It starts **On** on the FM-1 (the simulator starts it off) because the simulator plays Play's stereo renders and the Rhythm plays a mono take per track. A single voice, or a mono preset, stays centred. **Spinner** swings each voice's pan at 0.7 Hz. **Freeze** keeps a released chord sounding until you play a new one on empty keys.
 
 ### Loop and voices per preset
 
@@ -122,6 +123,10 @@ Each preset carries two flags from its Play program, kept in `firmware/buddy-pla
 - **Mono**: a preset Play plays monophonically (legato on) uses only the lowest chosen track, so a new key takes over the sounding note at its own pitch. Poly presets use every chosen track, one note per track, so polyphony equals the number of chosen tracks. Every Rhythm track plays one note at a time, so this is the ceiling.
 
 The FM-1 header shows the voices in use out of the chosen tracks, such as **3/6 VOICES**, or **MONO TRACK 3** for a mono preset.
+
+### Wide presets on two tracks
+
+When the loaded pack holds a preset's right side (`NN_<name> R.wav`), the FM-1 pairs the chosen tracks in order, lowest first: the first track of each pair plays the left take panned hard left (`CC 30 = 0`) and the second plays the right take hard right (`CC 30 = 127`), with choke off. Each key starts both tracks together with the same envelope and Level, so a wide preset sounds as wide as in the simulator but has half the voices: six chosen tracks give three. An odd last track rests. A mono wide preset uses the lowest pair. With a single chosen track the FM-1 plays the left take, centred. Chorus and Spinner don't move a pair's pan. The header reads **1/3 STEREO**, or **STEREO TRACK 3** for one pair. A right take without its left take is ignored.
 
 Packs staged before this change hold one-shot takes: re-run the stager and copy the packs again for the loops to work. The mono flag is read from Play's legato setting, which is a best guess for presets that only glide.
 
