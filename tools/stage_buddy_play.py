@@ -18,6 +18,8 @@ writes a new staging directory only, never a card. Copy the staged
 """
 import argparse
 import io
+import math
+import operator
 import re
 import shutil
 import struct
@@ -79,27 +81,55 @@ def pack_name(category):
     return " ".join(name.split())[:20] or "Buddy Play"
 
 
+def resample(samples, rate, half=16):
+    """Convert mono samples to 48 kHz with a Hann-windowed sinc, without extra packages."""
+    step = math.gcd(rate, RATE)
+    up, down = RATE // step, rate // step
+    phases = []
+    for phase in range(up):
+        taps = []
+        for k in range(1 - half, half + 1):
+            x = k - phase / up
+            sinc = math.sin(math.pi * x) / (math.pi * x) if x else 1.0
+            taps.append(sinc * (0.5 + 0.5 * math.cos(math.pi * x / half)))
+        gain = sum(taps)
+        phases.append([t / gain for t in taps])
+    padded = [0.0] * (half - 1) + list(samples) + [0.0] * (half + 1)
+    out = []
+    for n in range(len(samples) * up // down):
+        at, phase = divmod(n * down, up)
+        out.append(sum(map(operator.mul, phases[phase], padded[at:at + 2 * half])))
+    return out
+
+
 def mono(path, frames=None):
-    """Mix a stereo 16-bit 48 kHz capture to mono, trim it and fade its last 10 ms."""
+    """Mix a stereo 16-bit capture to 48 kHz mono, trim it and fade its last 10 ms.
+
+    Some Play kits are recorded at 44.1 kHz and are converted here.
+    """
     import array
     import sys
     with wave.open(str(path)) as source:
-        check(source.getparams()[:3] == (2, 2, RATE), f"Expected a stereo 16-bit 48 kHz capture: {path}")
+        rate = source.getframerate()
+        check(source.getparams()[:2] == (2, 2) and rate in (44100, RATE),
+              f"Expected a stereo 16-bit 44.1 or 48 kHz capture: {path}")
         pcm = array.array("h", source.readframes(source.getnframes()))
     if sys.byteorder == "big":
         pcm.byteswap()
-    left, right = pcm[0::2], pcm[1::2]
+    mix = [(left + right) / 2 for left, right in zip(pcm[0::2], pcm[1::2])]
+    if rate != RATE:
+        mix = resample(mix, rate)
     if frames is not None:
-        left, right = left[:frames], right[:frames]
-    count = len(left)
+        mix = mix[:frames]
+    count = len(mix)
     fade = min(480, count)
     out = array.array("h", bytes(2 * count))
     peak = 0
     for i in range(count):
-        value = (left[i] + right[i]) / 2
+        value = mix[i]
         if i >= count - fade:
             value *= (count - 1 - i) / max(1, fade - 1)
-        value = round(value)
+        value = max(-32768, min(32767, round(value)))
         out[i] = value
         peak = max(peak, abs(value))
     check(count and peak >= 128, f"Silent capture: {path}")
