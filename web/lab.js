@@ -1,5 +1,5 @@
 import {beatMatchOptions,validBeatMatch} from "./rhythm-beat-match.js";
-import {sliceUnits,sliceCounts as stockSliceCounts,sliceTrimKey,defaultSliceTrim,validSliceTrims} from "./rhythm-slices.js";
+import {sliceUnits,sliceCounts as stockSliceCounts,sliceTrimKey,defaultSliceTrim,validSliceTrims,liveSliceOffset,recordLiveSliceMark,liveSliceTrims} from "./rhythm-slices.js";
 import {RhythmNoteRepeat,rhythmRepeatRates} from "./rhythm-note-repeat.js";
 import {stockTuneByte,stockTuneStep} from "./rhythm-macros.js";
 import {simulatorPacks} from "./simulator-packs.js";
@@ -1262,7 +1262,7 @@ function render(){
  if((view==="DrumPads"||view==="Tempo"||view==="SideChain")&&!stock)view="Steps";
  tracks.forEach((track,lane)=>rig.setRhythmSideChain(lane,{source:track.sideChainSource??0,preset:stock?(track.sideChainPreset??0):0}));
  if((view==="ExpandedNote"||view==="KeyboardNote")&&!stockExpandedAvailable())leaveRhythmEffectView();
- if(view==="SliceNote"&&!stockSliceAvailable())leaveRhythmEffectView();
+ if((view==="SliceNote"||view==="LiveSlicePoints")&&!stockSliceAvailable())leaveRhythmEffectView();
  if(view==="StockSample"&&!stockFlipAvailable())leaveRhythmEffectView();
  const tempoKey=$("tempoKey");
  tempoKey.classList.toggle("active",view==="Tempo");
@@ -1494,7 +1494,7 @@ function render(){
  liveDrumGrid.hidden=view!=="DrumPads"||Boolean(cueOverlay)||Boolean(packPicker?.active());
  if(liveDrumGrid.hidden)cancelLiveDrumRepeat();
  else paintLiveDrumRepeat();
- $("seqView").classList.toggle("active",view==="Steps"||view==="ExpandedNote"||view==="SliceNote"||view==="KeyboardNote");$("mixerKey").classList.toggle("active",view==="FX"||mixer.open);
+ $("seqView").classList.toggle("active",view==="Steps"||view==="ExpandedNote"||view==="SliceNote"||view==="LiveSlicePoints"||view==="KeyboardNote");$("mixerKey").classList.toggle("active",view==="FX"||mixer.open);
  const stockFxView=view==="TrackFX"||view==="SideChain";
  $("fxView").classList.toggle("active",stockFxView);$("fxView").setAttribute("aria-pressed",stockFxView);
  const recState=(organArmed||padArmed||rings.recording||bassArmed)?" · REC ARMED":"";
@@ -1969,13 +1969,13 @@ function bindLiveDrumHold(button,press,release){
  button.onpointerdown=e=>{
    if(e.button!==0)return;
    if(e.isTrusted){e.preventDefault();button.setPointerCapture(e.pointerId);}
-   press(e.pointerId,e.pointerType==="mouse"?0:e.pressure);
+   press(e.pointerId,e.pointerType==="mouse"?0:e.pressure,e.timeStamp);
  };
  button.onpointerup=button.onpointercancel=button.onlostpointercapture=e=>release(e.pointerId,e.type!=="pointerup");
  button.onkeydown=e=>{
    if(!["Space","Enter"].includes(e.code))return;
    e.preventDefault();
-   if(!e.repeat&&key===null){key=Symbol(e.code);press(key,0);}
+   if(!e.repeat&&key===null){key=Symbol(e.code);press(key,0,e.timeStamp);}
  };
  button.onkeyup=e=>{
    if(!["Space","Enter"].includes(e.code))return;
@@ -2164,7 +2164,7 @@ function leaveRhythmEffectView(){
  if(view==="DrumPads")cancelLiveDrumRepeat(true);
  if(view==="ExpandedNote")cancelExpandedNote();
  if(view==="KeyboardNote"){cancelKeyboardNote();expandedArrows.clear();expandedReset=false;}
- if(view==="SliceNote")cancelSliceNote();
+ if(view==="SliceNote"||view==="LiveSlicePoints")cancelSliceNote();
  if(view==="StockSample"){cancelSampleFlip();cancelAll();}
  if(view==="FX")clearGridPerformance();
  if(view==="TrackFX")cancelDials();
@@ -2224,7 +2224,14 @@ function paintExpandedNote(covered){
  $("viewInfo").textContent="Track "+(tr+1)+" · Expanded Note · Audition only";
 }
 function openExpandedNote(){
- if(stockSliceAvailable()){msg("Live slice recording is not available. Use Note to audition slices.");return;}
+ if(stockSliceAvailable()){
+   if(clock!==null||starting){msg("Stop the sequencer before recording slice points.");return;}
+   if(view==="LiveSlicePoints"){openSequencer();return;}
+   if(view!=="SliceNote"){msg("Open Note in Slice Mode, then hold Shift and press Note.");return;}
+   if(packPicker?.active()||cuePads?.active()||cardBusy)return;
+   cancelStepModifiers();closeMixer();cancelDials();cancelAll();cancelSliceNote();
+   view="LiveSlicePoints";render();return;
+ }
  if(!stockExpandedAvailable()){msg("Expanded Note is only available on stock sample tracks.");return;}
  if(view==="ExpandedNote"){leaveRhythmEffectView();render();return;}
  if(packPicker?.active())packPicker.close();
@@ -2357,8 +2364,62 @@ expandedGrid.after(sliceGrid);sliceGrid.hidden=true;
 sliceGrid.setAttribute("role","group");
 sliceGrid.setAttribute("aria-label","Slice Note pads");
 const sliceKeys=[],sliceSteps=[],heldSlices=new Map();
-let sliceEpoch=0,sliceSelected=-1;
-function cancelSliceNote(){sliceEpoch++;sliceSelected=-1;heldSlices.clear();}
+let sliceEpoch=0,sliceSelected=-1,liveSliceTake=null;
+function cancelLiveSliceTake(){
+ const take=liveSliceTake;
+ liveSliceTake=null;
+ if(!take?.source)return;
+ clearTimeout(take.finishTimer);
+ take.source.onended=null;take.source.stop();take.source.disconnect();take.gain.disconnect();
+}
+function cancelSliceNote(){sliceEpoch++;sliceSelected=-1;heldSlices.clear();cancelLiveSliceTake();}
+function validLiveSliceTake(take){
+ return view==="LiveSlicePoints"&&liveSliceTake===take&&!sliceGrid.hidden&&
+   clock===null&&!starting&&!cardBusy&&stockSliceAvailable()&&tr===take.lane&&
+   tracks[tr]===take.track&&take.track.sound===take.sound&&stockSliceCount(take.track)===take.count;
+}
+async function tapLiveSlice(index,eventAt){
+ if(view!=="LiveSlicePoints"||sliceGrid.hidden||clock!==null||starting||cardBusy)return;
+ const take=liveSliceTake;
+ if(take){
+   if(!take.source||!validLiveSliceTake(take))return;
+   const offset=liveSliceOffset(rig.ctx,take.at,eventAt,take.source.buffer.duration);
+   if(recordLiveSliceMark(take.marks,index,offset,take.count))paintSliceNote(false);
+   return;
+ }
+ const track=tracks[tr],count=stockSliceCount(track);
+ const next={lane:tr,track,count,sound:track.sound,marks:[]};
+ if(!recordLiveSliceMark(next.marks,index,0,count))return;
+ liveSliceTake=next;paintSliceNote(false);
+ try{
+   await enable();
+   if(!validLiveSliceTake(next))return;
+   const ctx=rig.ctx,buffer=rig.drums[next.sound];
+   if(!buffer?.duration)throw Error("sample unavailable");
+   const source=ctx.createBufferSource(),gain=ctx.createGain();
+   source.buffer=buffer;source.connect(gain);gain.gain.value=.75;gain.connect(rig.output);
+   next.source=source;next.gain=gain;next.at=ctx.currentTime+.02;
+   const finish=()=>{
+     if(!validLiveSliceTake(next)){if(liveSliceTake===next)cancelLiveSliceTake();return;}
+     source.disconnect();gain.disconnect();next.source=null;
+     liveSliceTake=null;view="SliceNote";
+     const trims=liveSliceTrims(next.marks);
+     if(trims.length){
+       const map={...next.track.sampleSliceTrims};
+       for(const [pad,trim] of trims)map[sliceTrimKey(next.sound,next.count,pad)]=trim;
+       next.track.sampleSliceTrims=map;sliceSelected=next.marks[0].index;
+       dirty();msg(trims.length+" slices marked · save to keep them");
+     }else msg("No new slice points · previous cuts unchanged");
+     render();
+   };
+   // onended belongs to the render clock; let the audible tail reach the player.
+   source.onended=()=>{next.finishTimer=setTimeout(finish,(ctx.outputLatency??0)*1000);};
+   source.start(next.at);paintSliceNote(false);
+ }catch(error){
+   if(liveSliceTake!==next)return;
+   cancelLiveSliceTake();render();msg("Could not play sample · "+error.message);
+ }
+}
 function editSliceStep(i){
  if(sliceGrid.hidden||cardBusy||sliceSteps[i].disabled)return;
  const col=Math.floor(page/2)*16+i,n=tr*stride+col;
@@ -2398,20 +2459,25 @@ for(let i=0;i<32;i++){
      rig.drum(sound,velocity,rig.ctx.currentTime,track.macro,lane,playback);
    }).catch(()=>msg("Audio unavailable"));
  }
- bindLiveDrumHold(key,(owner,pressure)=>{
+ bindLiveDrumHold(key,(owner,pressure,eventAt)=>{
    if(sliceGrid.hidden||key.disabled)return;
+   if(view==="LiveSlicePoints"){tapLiveSlice(index,eventAt);return;}
    heldSlices.set(owner,index);play(pressure);
  },owner=>heldSlices.delete(owner));
- key.onclick=e=>{if(e.detail===0)play(0);};
+ key.onclick=e=>{if(e.detail===0){if(view==="LiveSlicePoints")tapLiveSlice(index,e.timeStamp);else play(0);}};
 }
 function paintSliceNote(covered){
- sliceGrid.hidden=view!=="SliceNote"||Boolean(covered);
- if(sliceGrid.hidden){heldSlices.clear();return;}
+ const live=view==="LiveSlicePoints";
+ sliceGrid.hidden=(!live&&view!=="SliceNote")||Boolean(covered);
+ if(sliceGrid.hidden){heldSlices.clear();cancelLiveSliceTake();return;}
+ sliceGrid.dataset.liveSlice=String(live);
+ sliceGrid.setAttribute("aria-label",live?"Live Slice Points":"Slice Note pads");
+ if(liveSliceTake&&!validLiveSliceTake(liveSliceTake))cancelLiveSliceTake();
  const track=tracks[tr],count=stockSliceCount(track),base=Math.floor(page/2)*16;
  if(sliceSelected>=count)sliceSelected=-1;
  sliceSteps.forEach((key,i)=>{
    const step=steps[tr*stride+base+i],slice=step.on?step.sampleSlice:null;
-   key.disabled=cardBusy||base+i>=(track.stockStepLength??32);
+   key.disabled=live||cardBusy||base+i>=(track.stockStepLength??32);
    key.textContent=slice?String(slice.index+1):"";
    key.setAttribute("aria-pressed",String(step.on));
    key.style.setProperty("--ink",track.color);
@@ -2420,11 +2486,17 @@ function paintSliceNote(covered){
    key.setAttribute("aria-label","Step "+(base+i+1)+(slice?" · Slice "+(slice.index+1)+" of "+slice.count:""));
  });
  sliceKeys.forEach((key,i)=>{
-   key.disabled=i>=count;
+   const mark=live?liveSliceTake?.marks.find(item=>item.index===i):undefined;
+   const active=live?mark===liveSliceTake?.marks.at(-1)&&!!mark:i===Math.max(0,sliceSelected);
+   key.disabled=i>=count||Boolean(live&&(mark||cardBusy||clock!==null||starting));
+   if(live&&i<count)key.dataset.liveMarker=active?"active":mark?"marked":"ready";
+   else delete key.dataset.liveMarker;
    key.style.setProperty("--ink",track.color);
-   key.setAttribute("aria-pressed",String(i===Math.max(0,sliceSelected)));
+   key.setAttribute("aria-pressed",String(active));
  });
- $("viewInfo").textContent="Track "+(tr+1)+" · Slice Note · "+count+" slices · Tap steps to place a slice";
+ $("viewInfo").textContent=live?"Track "+(tr+1)+" · Live Slice Points · "+
+   (liveSliceTake?.source?"Tap another pad to cut":liveSliceTake?"Preparing sample…":"Tap a gold pad to start · Esc cancels"):
+   "Track "+(tr+1)+" · Slice Note · "+count+" slices · Tap steps to place a slice";
 }
 const stockStepPageAvailable=()=>stockStepEditAvailable()&&!mixer.open&&!cuePads?.active()&&!packPicker?.active()&&
  (view==="Steps"||view==="StockSample"||view==="KeyboardNote"||view==="SliceNote"||inStockStepEditor());
@@ -3094,7 +3166,7 @@ function cancelDuplicateState(){
 function cancelStepModifiers(){cancelClearState();cancelDuplicateState();}
 
 for(const event of ["keydown","keyup"])window.addEventListener(event,e=>{
- if(e.key==="Escape"&&event==="keydown"){cuePads?.cancel();cancelStepModifiers();if(view==="StockSample"){cancelSampleFlip();render();}return;}
+ if(e.key==="Escape"&&event==="keydown"){cuePads?.cancel();cancelStepModifiers();if(view==="StockSample"){cancelSampleFlip();render();}if(view==="LiveSlicePoints")openSequencer();return;}
  if(e.key!=="Shift")return;
  if(event==="keydown")keyboardShifts.add(e.code);
  else keyboardShifts.delete(e.code);
@@ -3401,6 +3473,8 @@ function schedule(){
  }
 }
 function stop(){
+ cancelLiveSliceTake();
+ if(view==="LiveSlicePoints")view="SliceNote";
  queuedStockDrums.clear();
  stockMetronome.stop();
  cancelLiveDrumRepeat(true);
@@ -3419,6 +3493,7 @@ async function togglePlay(){
  if(packPicker?.active()){packPicker.confirm();return;}
  if(clock!==null){stop();return;}
  if(starting)return;
+ if(view==="LiveSlicePoints"){cancelLiveSliceTake();view="SliceNote";render();}
  const token=++epoch;
  starting=true;paintTransport();
  try{
@@ -3489,7 +3564,7 @@ async function save(){if(cardBusy)return;try{
  }catch(e){msg(cardMode?"Could not save "+songName+" · "+e.message:"Browser storage unavailable");}
  finally{if(cardMode)setCardBusy(false);}}
 $("save").onclick=save;
-async function loadProject(initial=false){if(cardBusy)return;modulePanel?.startTarget(null);modulePanel?.cancelTrackTwoHold();closeTrackTwoPicker();releaseTrackTwoSession();cancelStepModifiers();try{
+async function loadProject(initial=false){if(cardBusy)return;if(view==="LiveSlicePoints")openSequencer();modulePanel?.startTarget(null);modulePanel?.cancelTrackTwoHold();closeTrackTwoPicker();releaseTrackTwoSession();cancelStepModifiers();try{
  let p,card;
  if(cardMode){
    setCardBusy(true);card=await cardRequest("GET");p=card.pattern;
