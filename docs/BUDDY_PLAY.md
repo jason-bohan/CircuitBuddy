@@ -99,7 +99,7 @@ The FM-1 matches names from `firmware/buddy-play-names.h`, generated from the al
 
 ## Knobs on the FM-1
 
-The FM-1's Buddy Play page carries the simulator panel's controls on the emulator's LED screen: the perforated field's colored surfaces rise with the held pitches and drift while notes sound, and the eight macro lights grow with their knobs. Turn **SELECT** for the page and **K1–K4** for its four controls. On the Filter and Envelope pages the ring row is the eight macros, with the four that K1–K4 edit lit; the other pages show their own four rings. Under the field are the last control turned with its value, the page name and number, and the held notes.
+The FM-1's Buddy Play page carries the simulator panel's controls on the emulator's LED screen: the perforated field's colored surfaces rise with the held pitches and drift while notes sound, and the eight macro lights grow with their knobs. Turn **SELECT** for the page and **K1–K4** for its four controls. Each ready preset remembers its own settings until the FM-1 reboots. Untouched presets use their defaults. Session recall does not save to FM-1 flash or the Rhythm SD card. On the Filter and Envelope pages the ring row is the eight macros, with the four that K1–K4 edit lit; the other pages show their own four rings. Under the field are the last control turned with its value, the page name and number, and the held notes.
 
 | Page | K1 | K2 | K3 | K4 |
 | --- | --- | --- | --- | --- |

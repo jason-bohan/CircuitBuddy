@@ -33,7 +33,7 @@ static const uint8_t bp_profile[8][11][2]={
 static unsigned bp_macro_of(unsigned k){return k<BPK_ATTACK?k+4:k<BPK_REVERB?k-4:255;}
 static uint16_t bp_ink(unsigned k){unsigned m=bp_macro_of(k);return m<8?bp_macro_ink[m]:bp_other_ink[k-BPK_REVERB];}
 static unsigned bp_percent(unsigned k){
-    if(k==BPK_VOICES)return direct.bp_choice<BP_NAMES?bp_voice_mode[direct.bp_choice]*50u:0;
+    if(k==BPK_VOICES)return direct.bp_choice<BP_NAMES?bp_voice_choice()*50u:0;
     return bp_knob[k]*100u/127u;
 }
 static int bp_profile_top(unsigned m,int u){
@@ -114,7 +114,7 @@ static void bp_value_text(unsigned k,char *value){
     unsigned v=bp_knob[k];
     if(BP_PAD(k)){const char *t=v?"On":"Off";for(unsigned n=0;(value[n]=t[n]);n++){}}
     else if(k==BPK_VOICES){
-        unsigned m=direct.bp_choice<BP_NAMES?bp_voice_mode[direct.bp_choice]:0;
+        unsigned m=direct.bp_choice<BP_NAMES?bp_voice_choice():0;
         unsigned mono=direct.bp_choice<BP_NAMES && (bp_flags[direct.bp_choice]&BP_MONO);
         const char *t=m==BPV_POLY?"Poly":m==BPV_MONO?"Mono":mono?"Auto Mono":"Auto Poly";
         for(unsigned n=0;(value[n]=t[n]);n++){}

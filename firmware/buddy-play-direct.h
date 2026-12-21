@@ -12,6 +12,15 @@ static unsigned bp_mask;
    below the FM-1; bit 24 + k is FM-1 key k (the pads' top C is the FM-1's lowest). */
 static uint64_t bp_previous,bp_pending;
 #define BP_KEY(u) ((uint64_t)1<<(u))
+static int bp_live(void){
+    return direct.connected && direct.bp_mask && plat_ms()-direct.bp_last<1500u;
+}
+static int bp_knob_turn(unsigned k,int delta){
+    if(direct.bp_ready!=2 || !bp_live() || direct.bp_mask!=bp_mask ||
+       !bp_adjust_knob(direct.bp_choice,k,delta))return 0;
+    if(k==BPK_VOICES){direct.bp_prepared=0;direct.bp_ready=1;}
+    return 1;
+}
 
 static unsigned bp_count(unsigned bits){
     unsigned count=0;
@@ -49,7 +58,7 @@ static int bp_release(uint64_t keep){return bp_release_mode(keep,0);}
 /* The chosen preset's flags from buddy-play-names.h (loop, mono). */
 static unsigned bp_preset_flags(void){
     if(direct.bp_choice>=BP_NAMES)return 0;
-    unsigned f=bp_flags[direct.bp_choice],m=bp_voice_mode[direct.bp_choice];
+    unsigned f=bp_flags[direct.bp_choice],m=bp_voice_choice();
     return m==BPV_POLY?f&~BP_MONO:m==BPV_MONO?f|BP_MONO:f;
 }
 /* The chosen preset's take for a zone and side (direct-rhythm.h bp_takes), or 255. */
@@ -165,7 +174,7 @@ static const char *bp_name(void){
     return direct.bp_choice<BP_NAMES?bp_names[direct.bp_choice]:"Preset";
 }
 static void bp_input(int preset,uint32_t fm1_keys,int visible){
-    unsigned live=direct.connected && direct.bp_mask && plat_ms()-direct.bp_last<1500u;
+    unsigned live=bp_live();
     if(!live){direct.bp_pads=0;direct.bp_pad_octave=0;}
     /* Rhythm knobs 1-8 are the simulator's eight macros: Attack, Decay, Sustain, Release,
        Cutoff, Resonance, Filter Env, Bloom (the ring row on the Filter and Envelope pages);
@@ -226,6 +235,7 @@ static void bp_input(int preset,uint32_t fm1_keys,int visible){
         return;
     }
     direct.bp_shown=1;
+    if(direct.bp_ready==1)bp_load_knobs(direct.bp_choice);
     unsigned voices=bp_voices(),poly=voices&(voices-1);
     if(direct.bp_ready==1){
         if(!bp_prepare(poly || bp_wide_right))return;   /* a pair must not choke itself */
