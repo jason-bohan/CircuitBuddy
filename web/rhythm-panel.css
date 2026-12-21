@@ -169,3 +169,8 @@
 .rhythm-case [data-stock-sample] [data-sample-flipped="true"].on {background:#c9a0fb;color:#242624}
 .rhythm-case [data-stock-sample] [data-sample-flip-held="true"] {background:#ea6c68;color:#242624}
 .rhythm-case [data-stock-sample] [data-sample-flip-held="true"].on {background:#ea6c68;color:#242624}
+
+/* Beat Match uses the stock pink cue, bright only for the chosen direction. */
+.rhythm-case [data-beat-match]:not(:disabled) {background:#8b5371;color:#fff}
+.rhythm-case [data-beat-match][aria-pressed="true"] {background:#f5a7cf;color:#26101d}
+.rhythm-case [data-beat-match]:disabled:not([aria-pressed="true"]) {background:#4d3038;color:#aaa}
