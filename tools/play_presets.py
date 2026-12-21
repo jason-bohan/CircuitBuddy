@@ -297,7 +297,9 @@ def render_held(identity, seconds, note=60, velocity=127, tail=0.6):
             rate = 48000
             frames = round((seconds + tail) * rate)
             audio = plugin([(bytes((0x90, note, velocity)), 0.0), (bytes((0x80, note, 0)), seconds)],
-                           sample_rate=rate, duration=frames / rate, num_channels=2, buffer_size=64)
+                           sample_rate=rate, duration=(frames + 2) / rate, num_channels=2, buffer_size=64)
+            # The host rounds the duration down to whole frames, sometimes one
+            # short. The two spare frames are trimmed off below.
             if audio.shape[0] != 2 or audio.shape[1] < frames:
                 raise RuntimeError("Incomplete stereo render for " + identity)
             write_wav(target, audio[:, :frames], rate)

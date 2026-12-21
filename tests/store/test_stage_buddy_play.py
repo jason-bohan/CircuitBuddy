@@ -3,15 +3,18 @@
 import re
 import sys
 import tempfile
+import types
 import unittest
 import wave
 from pathlib import Path
+from unittest import mock
 
 import array
 import math
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
+import play_presets  # noqa: E402
 import stage_buddy_play as sbp  # noqa: E402
 from tools.rhythm_card import project  # noqa: E402
 
@@ -99,6 +102,39 @@ class StageBuddyPlayTest(unittest.TestCase):
         (self.ref / "PCM/02_Hat.wav").unlink()
         with self.assertRaisesRegex(ValueError, "track sample is missing"):
             sbp.stage(self.ref, self.root / "again", self.catalog, self.render_held, self.render_take)
+
+    def test_converts_44100_hz_kit_hits_to_48000_hz(self):
+        path = stereo(self.renders / "tape.wav", 0.5, rate=44100)
+        out = sbp.mono(path)
+        self.assertEqual(len(out), 24000)
+        # Same pitch, level and timing as the source tone, away from the edges.
+        for i in range(100, 23000):
+            self.assertAlmostEqual(out[i], 8000 * math.sin(2 * math.pi * 261.6 * i / 48000), delta=12)
+        with self.assertRaisesRegex(ValueError, "44.1 or 48 kHz"):
+            sbp.mono(stereo(self.renders / "low.wav", 0.1, rate=22050))
+
+
+class RenderHeldTest(unittest.TestCase):
+    def test_host_rounding_one_frame_short_still_fills_the_take(self):
+        class Audio:
+            def __init__(self, frames):
+                self.shape = (2, frames)
+
+            def __getitem__(self, key):
+                return Audio(len(range(self.shape[1])[key[1]]))
+
+        def plugin(messages, sample_rate, duration, **_):
+            return Audio(round(duration * sample_rate) - 1)
+
+        written = []
+        with tempfile.TemporaryDirectory() as temp, \
+                mock.patch.dict(sys.modules, pedalboard=types.SimpleNamespace(load_plugin=lambda path: plugin)), \
+                mock.patch.multiple(play_presets, CACHE=Path(temp), catalog=lambda: [dict(id="pad")],
+                                    preset_files=lambda: [Path("01_Pad.sampreset")], apply_preset=lambda *a: None,
+                                    write_wav=lambda path, pcm, rate: written.append(pcm.shape)):
+            seconds = 488881 / 48000 - 0.6      # the Pad pack's share, which came back one frame short
+            play_presets.render_held("pad", seconds)
+        self.assertEqual(written, [(2, 488881)])
 
 
 if __name__ == "__main__":
