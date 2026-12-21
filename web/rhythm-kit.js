@@ -64,7 +64,7 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
   let extraKit,polyPort=null,polyVersion=0,reportedDriveFallback=false,mapSignature="";
   const sampleAt=ch=>extraKit?extraKit.refs[ch]:tracks[ch]?.slot;
   let binding, pendingRow, bindingInProgress=false, kitEntry, confirmedReload, reloadInFlight;
-  let synthSelected=false;
+  let synthSelected=false,requireFreshFollow=false;
   let fmEpoch=0,fmUploadQueue=Promise.resolve(),fmKitPack=null,fmKitPoolUsed=0,fmKitQueued=false,fmKitRefs=null,fmKitWarning="",fmKitRetry=false;
   const fmKitSlots=new Set();
   let interactiveCount=0;
@@ -221,7 +221,18 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
       report("Following "+projectName+". Tap a drum row.");
     }finally{if(current===epoch){bindingInProgress=false;reloadInFlight=null;}}
   }
+  function loseLink(){
+    // The pack can stay the same while the applied project changes offline.
+    // Keep the persisted draft/last selection, but never revive it automatically after reconnect.
+    requireFreshFollow=true;
+    channels=[];pack=undefined;rows=[];
+    stop(false);
+  }
   async function restore(firstRow){
+    if(requireFreshFollow){
+      report("Rhythm reconnected. Follow its current project under Rhythm kit.");
+      return;
+    }
     const saved=JSON.parse(localStorage.getItem(bindingKey)||"null");
     if(saved && Number.isInteger(saved.pack) && Number.isInteger(saved.project)){
       await followProject(saved.pack,saved.project,firstRow,false);
@@ -565,5 +576,5 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
       port.send([velocity?144+ch:128+ch,60,velocity]);
       if(flip)port.send([176+ch,8,previous]);},showDrum:ch=>{mapActive=false;if(tracks[ch])show(ch,true);},packs:async()=>{const {id}=await settings();return (await rhythmDirectory(access)).filter(p=>p.id===id);},
     projects:id=>rhythmProjects(access,id),currentProject:id=>binding?.pack===id?binding.project:null,
-    enterKit,leaveKit(){kitEntry=null;},kitDisplayPending:()=>!!kitEntry,syncFmKit,prepareFmKit,debugState:()=>({pack,selected,selectedSlot,running,loadingRow,interactiveCount,fmKitPack,fmKitQueued,fmKitPoolUsed,fmKitSlots:[...fmKitSlots]}),follow,restore,forget,assign,receive,edit,replace,preview,stop};
+    enterKit,leaveKit(){kitEntry=null;},kitDisplayPending:()=>!!kitEntry,syncFmKit,prepareFmKit,debugState:()=>({pack,selected,selectedSlot,running,loadingRow,interactiveCount,fmKitPack,fmKitQueued,fmKitPoolUsed,fmKitSlots:[...fmKitSlots]}),follow,restore,forget,assign,receive,edit,replace,preview,stop,loseLink};
 }

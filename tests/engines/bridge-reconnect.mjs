@@ -38,8 +38,8 @@ const drafts=new Map([["circuitbuddy.rhythm.followProject",JSON.stringify({pack:
 globalThis.localStorage={getItem:k=>drafts.get(k)??null,setItem:(k,v)=>drafts.set(k,v),removeItem:k=>drafts.delete(k)};
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
 let kit;
-const links=[];
-const close=await connectBridge(()=>{},undefined,value=>{take=value;},value=>{kit=value;},undefined,{onLink:s=>links.push(s)});
+const links=[],reports=[];
+const close=await connectBridge(s=>reports.push(s),undefined,value=>{take=value;},value=>{kit=value;},undefined,{onLink:s=>links.push(s)});
 try{
   await settle();
   assert.deepEqual(kit.binding(),{pack:7,project:5});
@@ -71,6 +71,8 @@ try{
   emit(rhythmIn,[165,24,96]);
   assert.deepEqual(notes(),[[153,29,96]]);
 
+  const draftAKey="CircuitBuddy.Slots.7.5",draftA=drafts.get(draftAKey);
+  assert.ok(draftA,"A has a saved Buddy engine draft");
   // Web MIDI can report the two ports separately. The input object is unchanged.
   rhythmOut.state="disconnected";
   access.dispatchEvent(new Event("statechange"));
@@ -83,15 +85,35 @@ try{
   emit(rhythmIn,[165,26,90]);
   assert.equal(notes().length,2);
 
+  // The Rhythm switched to project 6 while unplugged. Settings still reports
+  // pack 7 and cannot report the active project slot. No project event arrives.
+  const readsBeforeReconnect=projectReads,framesBeforeReconnect=sent.length;
   rhythmOut.state="connected";
   access.dispatchEvent(new Event("statechange"));
   access.dispatchEvent(new Event("statechange"));
   await settle();
-  assert.deepEqual(kit.binding(),{pack:7,project:5});
+  assert.equal(kit.binding(),null,"same pack does not prove the previous project is active");
+  assert.match(reports.at(-1),/reconnected.*follow/i);
+  assert.equal(sends().active,false);
+  assert.equal(projectReads,readsBeforeReconnect,"never open the last project just to guess");
+  assert.equal(sent.slice(framesBeforeReconnect).some(d=>d[0]===240 && d[4]===80),false,"no FM-1 project load");
+  emit(rhythmIn,[175,119,1]); // a drum row must not implicitly restore it either
+  await settle();
+  assert.equal(projectReads,readsBeforeReconnect);
+  const beforeStaleNote=rhythmWrites.length;
+  kit.drumNote(0,96);kit.drumNote(0,0);
+  assert.equal(rhythmWrites.length,beforeStaleNote,"old channel map cannot play notes");
+  assert.deepEqual(JSON.parse(drafts.get("circuitbuddy.rhythm.followProject")),{pack:7,project:5});
+  await kit.follow(7,6); // explicit selection made after checking the Rhythm
+  assert.deepEqual(kit.binding(),{pack:7,project:6});
+  assert.equal(drafts.get(draftAKey),draftA,"preserve A's draft unchanged");
   assert.equal(sends().active,true);
   assert.equal(sends().tracks[0].delay,null,"Same physical port, but a fresh session");
   assert.deepEqual(links.slice(-3),["rhythm-disconnected","rhythm-connecting","connected"]);
   emit(rhythmIn,[175,119,11]);
+  emit(rhythmIn,[165,26,90]);
+  assert.equal(notes().length,2,"project B did not inherit A's routed engine");
+  emit(input,[240,125,67,66,66,3,6,247]);
   emit(rhythmIn,[165,26,90]);
   emit(rhythmIn,[165,26,0]);
   assert.deepEqual(notes(),[[153,29,96],[137,29,0],[153,31,90],[137,31,0]]);
@@ -106,7 +128,8 @@ try{
   rhythmIn.open=async()=>{};
   change("connected");
   await settle();
-  assert.deepEqual(kit.binding(),{pack:7,project:5});
+  assert.equal(kit.binding(),null);
+  await kit.follow(7,6);
   const reads=projectReads;
   const linkCount=links.length;
   finishOldOpen();
@@ -193,8 +216,9 @@ try{
   change("disconnected");change("connected");releaseWrite();
   await assert.rejects(waiting,/changed before save/);
   assert.equal(writes,1,"The queued save must recheck its session before opening a slot");
-  await settle(); // The restore includes a fresh post-read Settings round trip.
-  assert.deepEqual(kit.binding(),{pack:7,project:5});
+  await settle();
+  assert.equal(kit.binding(),null);
+  await kit.follow(7,6);
 
   writeTake=async()=>{offer(7);return {id:11,name:"Completed.wav"};};
   const writing=offer(6);
@@ -202,7 +226,7 @@ try{
   assert.ok(!sent.some(d=>d[4]===51 && d[5]===6),"Do not acknowledge over a newer FM-1 offer");
   emit(rhythmIn,[176,31,96]);
   assert.equal(sends().tracks[0].reverb,96);
-  emit(rhythmIn,[207,5]); // Even a reload of the same slot invalidates readback.
+  emit(rhythmIn,[207,6]); // Even a reload of the same slot invalidates readback.
   assert.equal(kit.binding(),null);
   assert.equal(sends().active,false);
   emit(rhythmIn,[176,31,127]);
