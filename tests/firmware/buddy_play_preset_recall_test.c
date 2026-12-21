@@ -5,20 +5,20 @@
 
 #define PLAT_POOL
 #define BP_NAMES 3u
-#define BP_ZONES 1u
+#define BP_ZONES 3u
 #define BP_MONO 2u
 #define BP_LOOP 1u
 #define TO_USB 1u
 enum { CB_BUDDY_PLAY=18, DR_IDLE=0, DR_PLAY_SETTINGS };
 static const char *const bp_names[BP_NAMES]={"First","Second","Third"};
 static const uint8_t bp_flags[BP_NAMES]={0,0,0};
-static const uint8_t bp_takes[BP_NAMES][BP_ZONES][2]={{{255,255}},{{255,255}},{{255,255}}};
-static const uint8_t bp_roots[BP_ZONES]={60};
+static const uint8_t bp_takes[BP_NAMES][BP_ZONES][2]={{{255,255},{255,21},{255,255}},{{255,255},{255,43},{255,255}},{{255,255},{255,255},{255,255}}};
+static const uint8_t bp_roots[BP_ZONES]={48,60,72};
 static struct {
     unsigned connected,quiet,job;
     uint8_t bp_choice,bp_slot,bp_ready,bp_shown,bp_mask,bp_prepared,bp_found[BP_NAMES],channels[8];
     uint32_t bp_last,bp_pads;
-    int8_t bp_pad_octave;
+    int8_t bp_pad_octave,bp_turn[16];
     uint8_t bp_pad_vel[25];
 } direct;
 
@@ -51,6 +51,7 @@ int main(void){
     /* Verify all 18 knob positions, including the final packed bits. */
     uint8_t values[BPK_COUNT];
     for(unsigned i=0;i<BPK_COUNT;i++)values[i]=(uint8_t)((i*43u+19u)&127u);
+    values[BPK_PAIRS]=127;values[BPK_VOICES]=127;
     memcpy(bp_knob,values,sizeof values);
     assert(bp_remember_knobs(2));
     bp_load_knobs(1);
@@ -101,5 +102,26 @@ int main(void){
     direct.bp_choice=0;direct.bp_slot=25;direct.bp_ready=1;direct.bp_prepared=0;
     poll(0);
     assert(sample_cc==25 && cutoff_cc==100 && resonance_cc==40);
+    /* Four tracks: default alternates L/R, A overrides to paired/poly,
+       B overrides to mono. Both routing and timbre survive the round trip. */
+    direct.bp_mask=15;
+    poll(0);
+    direct.bp_ready=1;direct.bp_prepared=0;
+    poll(0);
+    assert(bp_alt_right==10 && bp_wide_right==0);
+    assert(bp_knob_turn(BPK_PAIRS,1));poll(0);
+    assert(bp_knob_turn(BPK_VOICES,1));poll(0);
+    assert(bp_wide_right==10 && bp_wide_left==5 && bp_voice_choice()==BPV_POLY);
+    poll(1);
+    assert(bp_alt_right==10 && bp_wide_right==0 && bp_voice_choice()==BPV_AUTO && cutoff_cc==55);
+    assert(bp_knob_turn(BPK_VOICES,1));poll(0);
+    assert(bp_knob_turn(BPK_VOICES,1));poll(0);
+    assert(bp_wide_right==2 && bp_wide_left==1 && bp_voice_choice()==BPV_MONO);
+    poll(-1);
+    assert(bp_wide_right==10 && bp_wide_left==5 && bp_voice_choice()==BPV_POLY && cutoff_cc==100);
+    assert(bp_track_slot[1]==21 && bp_track_slot[3]==21);
+    poll(1);
+    assert(bp_wide_right==2 && bp_wide_left==1 && bp_voice_choice()==BPV_MONO && cutoff_cc==55);
+    assert(bp_track_slot[1]==43 && bp_track_slot[3]==42);
     return 0;
 }

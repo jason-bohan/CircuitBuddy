@@ -10,9 +10,9 @@
 MC_CAPABILITY(MC_CAP_PW, 0x3f4);
 #define MAILBOX ((volatile uint32_t *)0x3f4u)
 
-enum { BUTTON_NOTE = 9, BUTTON_DOWN = 19, BUTTON_UP = 20, BUTTON_PROJECTS = 26, BUTTON_SHIFT = 27 };
+enum { BUTTON_NOTE = 9, BUTTON_SAMPLE_REC = 18, BUTTON_DOWN = 19, BUTTON_UP = 20, BUTTON_PROJECTS = 26, BUTTON_SHIFT = 27 };
 struct picker {
-    uint8_t leds[96], mask, shift, closing, send, keyboard;
+    uint8_t leds[96], mask, shift, closing, send, keyboard, bend;
     uint8_t used, known, op, seq, bank, wait;   /* tracks with notes, tracks read, the read in flight */
     uint32_t held;
 };
@@ -100,7 +100,7 @@ static unsigned announce(void) {
 void init(uint8_t *leds) {
     mc_clear(leds);
     mc_led_table(PICK->leds);
-    PICK->mask = PICK->shift = PICK->closing = PICK->send = PICK->keyboard = 0;
+    PICK->mask = PICK->shift = PICK->closing = PICK->send = PICK->keyboard = PICK->bend = 0;
     PICK->held = 0;
     PICK->used = PICK->known = PICK->op = PICK->seq = PICK->bank = PICK->wait = 0;
 }
@@ -109,6 +109,16 @@ void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
     (void)leds;
     if (PICK->closing) return;
     if (kind == 2 && index == BUTTON_SHIFT) { PICK->shift = !!value; return; }
+    /* The eight Rhythm knobs play the preset's eight macros on the FM-1, as the simulator's
+     * Rhythm panel does: Buddy Grid's relative knob words, AF 80+knob, 64 + detents. */
+    /* Held Sample Rec: the slides and shoegaze moves on the FM-1, AF 88+knob: 1 Pitch and
+     * 2 Mod slow, 3 and 4 fast, 5 Wash, 6 Echo, 7 Fuzz, 8 Swirl. */
+    if (kind == 2 && index == BUTTON_SAMPLE_REC) { PICK->bend = !!value; return; }
+    if (kind == 5 && index < 8 && value && PICK->mask) {
+        int d = 64 + (int16_t)value;
+        midi(0xafu | (((PICK->bend ? 88u : 80u) + index) << 8) | ((unsigned)(d < 1 ? 1 : d > 127 ? 127 : d) << 16));
+        return;
+    }
     /* Shift + Note: one tap chooses every track with no notes in its current pattern,
      * or, before all eight are read (or on an older host), tracks 3-8 beside Buddy
      * Backbeat's drums. */

@@ -17,43 +17,52 @@
  */
 enum { BPK_CUTOFF,BPK_RESO,BPK_FENV,BPK_BLOOM,BPK_ATTACK,BPK_DECAY,BPK_SUSTAIN,BPK_RELEASE,
        BPK_REVERB,BPK_DELAY,BPK_COMP,BPK_OUTPUT,BPK_PITCH,BPK_MOD,BPK_CHORUS,BPK_CASSETTE,
-       BPK_SPINNER,BPK_FREEZE,BPK_COUNT };
+       BPK_SPINNER,BPK_FREEZE,BPK_PAIRS,BPK_VOICES,BPK_COUNT };
 #define BP_PAGES 5
 #define BPK_NONE 255
 static const uint8_t bp_page_knobs[BP_PAGES][4]={
     {BPK_CUTOFF,BPK_RESO,BPK_FENV,BPK_BLOOM},{BPK_ATTACK,BPK_DECAY,BPK_SUSTAIN,BPK_RELEASE},
-    {BPK_REVERB,BPK_DELAY,BPK_COMP,BPK_OUTPUT},{BPK_PITCH,BPK_MOD,BPK_NONE,BPK_NONE},
+    {BPK_REVERB,BPK_DELAY,BPK_COMP,BPK_OUTPUT},{BPK_PITCH,BPK_MOD,BPK_PAIRS,BPK_VOICES},
     {BPK_CHORUS,BPK_CASSETTE,BPK_SPINNER,BPK_FREEZE}
 };
 static const char *const bp_knob_names[BPK_COUNT]={
     "Cutoff","Resonance","Filter Env","Bloom","Attack","Decay","Sustain","Release",
-    "Reverb","Delay","Compressor","Output","Pitch","Mod","Chorus","Cassette","Spinner","Freeze"
+    "Reverb","Delay","Compressor","Output","Pitch","Mod","Chorus","Cassette","Spinner","Freeze","Stereo Pairs","Voices"
 };
 static const char *const bp_page_names[BP_PAGES]={"FILTER","ENVELOPE","EFFECTS","BEND","PADS"};
 /* The simulator's defaults (web/buddy-play-voice.js defaultPatch), on 0-127, except
  * Chorus: the simulator plays Play's stereo renders, the Rhythm a mono take per track,
  * so voices start spread left/right (#637). */
-#define BP_KNOB_DEFAULTS {127,0,0,0, 0,38,127,38, 0,0,0,100, 64,0, 127,0,0,0}
+#define BP_KNOB_DEFAULTS {127,0,0,0, 0,38,127,38, 0,0,0,100, 64,0, 127,0,0,0, 0,0}
 static const uint8_t bp_defaults[BPK_COUNT]=BP_KNOB_DEFAULTS;
 static uint8_t bp_knob[BPK_COUNT]=BP_KNOB_DEFAULTS;
 #undef BP_KNOB_DEFAULTS
-/* Session-only table: 18 seven-bit controls and one valid bit per preset.
+enum { BPV_AUTO, BPV_POLY, BPV_MONO };
+static unsigned bp_voice_choice(void){
+    return bp_knob[BPK_VOICES]==127 ? BPV_MONO : bp_knob[BPK_VOICES] ? BPV_POLY : BPV_AUTO;
+}
+/* Session-only table: 18 seven-bit continuous/pad controls; the final
+ * byte holds Stereo Pairs and the three-state Voices choice.
  * No settings object or nonvolatile write is needed for in-session recall. */
-enum { BP_SESSION_BYTES=16 };
-_Static_assert(BPK_COUNT*7==126,"Update Buddy Play preset packing");
+enum { BP_SESSION_CORE_BYTES=16, BP_SESSION_BYTES=BP_SESSION_CORE_BYTES+1 };
+_Static_assert(BPK_PAIRS*7==126 && BPK_VOICES==BPK_PAIRS+1 && BPK_COUNT==BPK_VOICES+1,
+               "Update Buddy Play preset packing");
 static uint8_t bp_session_knobs[BP_NAMES][BP_SESSION_BYTES];
 static uint8_t *bp_preset_row(unsigned preset){
     return preset<BP_NAMES?bp_session_knobs[preset]:0;
 }
 static void bp_load_knobs(unsigned preset){
     const uint8_t *row=bp_preset_row(preset);
-    if(!row || !(row[15]&128u)){memcpy(bp_knob,bp_defaults,sizeof bp_knob);return;}
-    for(unsigned i=0;i<BPK_COUNT;i++){
+    if(!row || !(row[BP_SESSION_CORE_BYTES-1]&128u)){memcpy(bp_knob,bp_defaults,sizeof bp_knob);return;}
+    for(unsigned i=0;i<BPK_PAIRS;i++){
         unsigned bit=i*7, byte=bit/8, shift=bit%8;
         unsigned v=row[byte]>>shift;
         if(shift>1)v|=(unsigned)row[byte+1]<<(8-shift);
         bp_knob[i]=(uint8_t)(v&127u);
     }
+    unsigned mode=row[BP_SESSION_CORE_BYTES]&3u;
+    bp_knob[BPK_PAIRS]=row[BP_SESSION_CORE_BYTES]&4u ? 127 : 0;
+    bp_knob[BPK_VOICES]=mode==BPV_MONO?127:mode==BPV_POLY?63:0;
 }
 static void bp_session_init(void){
     memset(bp_session_knobs,0,sizeof bp_session_knobs);
@@ -63,18 +72,27 @@ static int bp_remember_knobs(unsigned preset){
     uint8_t *row=bp_preset_row(preset);
     if(!row)return 0;
     memset(row,0,BP_SESSION_BYTES);
-    for(unsigned i=0;i<BPK_COUNT;i++){
+    for(unsigned i=0;i<BPK_PAIRS;i++){
         unsigned bit=i*7, byte=bit/8, shift=bit%8, v=bp_knob[i];
         row[byte]|=(uint8_t)(v<<shift);
         if(shift>1)row[byte+1]|=(uint8_t)(v>>(8-shift));
     }
-    row[15]|=128u;
+    row[BP_SESSION_CORE_BYTES-1]|=128u;
+    row[BP_SESSION_CORE_BYTES]=(uint8_t)(bp_voice_choice()|(bp_knob[BPK_PAIRS]?4u:0u));
     return 1;
-}
-/* A wide preset's left/right pairs (buddy-play-direct.h bp_voices): those tracks sit hard
+}/* A wide preset's left/right pairs (buddy-play-direct.h bp_voices): those tracks sit hard
  * left and right. bp_spread: more than one voice plays, so Chorus spreads them. */
 static uint8_t bp_wide_left,bp_wide_right,bp_spread;
-#define BP_PAD(k) ((k)>=BPK_CHORUS)
+/* Stereo Pairs off (the default): a wide preset keeps one voice per track, the chosen
+ * tracks taking its left and right takes in turn, so the chord stays wide. */
+static uint8_t bp_alt_left,bp_alt_right;
+#define BP_PAD(k) ((k)>=BPK_CHORUS && (k)!=BPK_VOICES)
+/* Sample Rec held on the Rhythm (08blunt.mod): knob 1 Pitch and knob 2 Mod slow (a two-
+ * semitone bend, a 1.5 Hz tremolo), knobs 3 and 4 the same fast (an octave, 9 Hz); the last
+ * one turned sets the range or speed, which the Bend page's Pitch and Mod then keep.
+ * Knobs 5-8 are shoegaze moves made of the page's own controls (buddy-play-direct.h). */
+static uint8_t bp_pitch_range=2;
+static uint16_t bp_mod_ms=189;
 
 /* One FM-1 envelope per selected track. gain is 0..4096. */
 enum { BPV_IDLE,BPV_HELD,BPV_TAIL };
@@ -122,7 +140,7 @@ static void bp_targets(unsigned i,unsigned voice,uint32_t now,uint8_t *v,unsigne
     const uint8_t *k=bp_knob;
     int done;
     unsigned g=bp_env_gain(i,now,&done);
-    if(k[BPK_MOD])g=g*(4096u-k[BPK_MOD]*bp_tri(now,189,0)*2u/127u)/4096u;
+    if(k[BPK_MOD])g=g*(4096u-k[BPK_MOD]*bp_tri(now,bp_mod_ms,0)*2u/127u)/4096u;
     unsigned out=k[BPK_OUTPUT]+k[BPK_OUTPUT]*k[BPK_COMP]*2u/(5u*127u);
     if(out>127)out=127;
     *level=out*g/4096u;
@@ -138,10 +156,12 @@ static void bp_targets(unsigned i,unsigned voice,uint32_t now,uint8_t *v,unsigne
     if(bp_wide_left&(1u<<i))pan=0;
     else if(bp_wide_right&(1u<<i))pan=127;
     else{
-        if(k[BPK_CHORUS] && bp_spread)pan+=voice&1?40:-40;
+        if(bp_alt_left&(1u<<i))pan=24;
+        else if(bp_alt_right&(1u<<i))pan=104;
+        else if(k[BPK_CHORUS] && bp_spread)pan+=voice&1?40:-40;
         if(k[BPK_SPINNER])pan+=((int)bp_tri(now,1429,(voice*250)%1000)-512)*48/512;
     }
-    v[0]=(uint8_t)(64+((int)k[BPK_PITCH]-64)*2/63);
+    v[0]=(uint8_t)(64+((int)k[BPK_PITCH]-64)*(int)bp_pitch_range/63);
     v[1]=(uint8_t)(drive>127?127:drive);
     v[2]=(uint8_t)(cut>127?127:cut);
     v[3]=k[BPK_RESO];
@@ -164,7 +184,10 @@ static int bp_adjust_knob(unsigned preset,unsigned k,int delta){
     if(preset>=BP_NAMES || k>=BPK_COUNT || !delta)return 0;
     unsigned old=bp_knob[k];
     bp_focus=(uint8_t)k;
-    if(BP_PAD(k))bp_knob[k]=delta>0?127:0;
+    if(k==BPK_VOICES){
+        int mode=(int)bp_voice_choice()+(delta>0?1:-1);
+        bp_knob[k]=(uint8_t)(mode>=BPV_MONO?127:mode==BPV_POLY?63:0);
+    }else if(BP_PAD(k))bp_knob[k]=delta>0?127:0;
     else{int v=(int)bp_knob[k]+delta;bp_knob[k]=(uint8_t)(v<0?0:v>127?127:v);}
     if(bp_knob[k]==old)return 0;
     return bp_remember_knobs(preset);

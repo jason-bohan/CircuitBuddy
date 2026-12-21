@@ -13,10 +13,11 @@ static const uint16_t bp_macro_ink[8]={
     RGB(88,209,195),RGB(225,170,97),RGB(172,151,245),RGB(250,129,159)
 };
 /* Rings for the controls that are not macros, in knob order from Reverb. */
-static const uint16_t bp_other_ink[10]={
+static const uint16_t bp_other_ink[12]={
     RGB(201,178,225),RGB(139,208,220),RGB(238,166,173),RGB(159,218,201),
     RGB(201,178,225),RGB(139,208,220),
-    RGB(237,173,174),RGB(229,221,155),RGB(158,220,215),RGB(167,188,235)
+    RGB(237,173,174),RGB(229,221,155),RGB(158,220,215),RGB(167,188,235),
+    RGB(139,208,220),RGB(229,221,155)
 };
 /* The emulator's macro light profiles as polylines on 0-100, top edge only. */
 static const uint8_t bp_profile[8][11][2]={
@@ -31,7 +32,10 @@ static const uint8_t bp_profile[8][11][2]={
 };
 static unsigned bp_macro_of(unsigned k){return k<BPK_ATTACK?k+4:k<BPK_REVERB?k-4:255;}
 static uint16_t bp_ink(unsigned k){unsigned m=bp_macro_of(k);return m<8?bp_macro_ink[m]:bp_other_ink[k-BPK_REVERB];}
-static unsigned bp_percent(unsigned k){return bp_knob[k]*100u/127u;}
+static unsigned bp_percent(unsigned k){
+    if(k==BPK_VOICES)return direct.bp_choice<BP_NAMES?bp_voice_choice()*50u:0;
+    return bp_knob[k]*100u/127u;
+}
 static int bp_profile_top(unsigned m,int u){
     const uint8_t (*p)[2]=bp_profile[m];
     for(unsigned i=1;i<11 && (i==1 || p[i][0]);i++)
@@ -109,8 +113,14 @@ static void bp_ring(int cx,int cy,unsigned percent,uint16_t ink,int lit){
 static void bp_value_text(unsigned k,char *value){
     unsigned v=bp_knob[k];
     if(BP_PAD(k)){const char *t=v?"On":"Off";for(unsigned n=0;(value[n]=t[n]);n++){}}
+    else if(k==BPK_VOICES){
+        unsigned m=direct.bp_choice<BP_NAMES?bp_voice_choice():0;
+        unsigned mono=direct.bp_choice<BP_NAMES && (bp_flags[direct.bp_choice]&BP_MONO);
+        const char *t=m==BPV_POLY?"Poly":m==BPV_MONO?"Mono":mono?"Auto Mono":"Auto Poly";
+        for(unsigned n=0;(value[n]=t[n]);n++){}
+    }
     else if(k==BPK_PITCH){
-        int st=((int)v-64)*2/63;
+        int st=((int)v-64)*(int)bp_pitch_range/63;
         panel_value(value,st<0?"-":st?"+":"",(unsigned)(st<0?-st:st)," st");
     }else cb_number(v,value);
 }

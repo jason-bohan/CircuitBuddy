@@ -16,9 +16,10 @@ static int bp_live(void){
     return direct.connected && direct.bp_mask && plat_ms()-direct.bp_last<1500u;
 }
 static int bp_knob_turn(unsigned k,int delta){
-    if(direct.bp_ready==2 && bp_live() && direct.bp_mask==bp_mask)
-        return bp_adjust_knob(direct.bp_choice,k,delta);
-    return 0;
+    if(direct.bp_ready!=2 || !bp_live() || direct.bp_mask!=bp_mask ||
+       !bp_adjust_knob(direct.bp_choice,k,delta))return 0;
+    if(k==BPK_VOICES){direct.bp_prepared=0;direct.bp_ready=1;}
+    return 1;
 }
 
 static unsigned bp_count(unsigned bits){
@@ -55,7 +56,11 @@ static int bp_release_mode(uint64_t keep,int soft){
 }
 static int bp_release(uint64_t keep){return bp_release_mode(keep,0);}
 /* The chosen preset's flags from buddy-play-names.h (loop, mono). */
-static unsigned bp_preset_flags(void){return direct.bp_choice<BP_NAMES?bp_flags[direct.bp_choice]:0;}
+static unsigned bp_preset_flags(void){
+    if(direct.bp_choice>=BP_NAMES)return 0;
+    unsigned f=bp_flags[direct.bp_choice],m=bp_voice_choice();
+    return m==BPV_POLY?f&~BP_MONO:m==BPV_MONO?f|BP_MONO:f;
+}
 /* The chosen preset's take for a zone and side (direct-rhythm.h bp_takes), or 255. */
 static unsigned bp_take(unsigned zone,unsigned side){
     unsigned slot=direct.bp_choice<BP_NAMES?bp_takes[direct.bp_choice][zone][side]:255;
@@ -79,19 +84,27 @@ static unsigned bp_zone_take(unsigned pitch,unsigned side,unsigned *note){
     return slot<128?slot:side?bp_right_slot():direct.bp_slot;
 }
 /* The tracks a key starts: a mono preset plays one voice, on the first chosen track.
- * A wide preset pairs the chosen tracks in order: the first of each pair plays the left
- * take panned hard left, the next the right take hard right (an odd last track rests).
- * One chosen track plays the left take alone. Updates the pairs bp_targets pans. */
+ * A wide preset (one with a right take) keeps one voice per chosen track: the tracks take
+ * its left and right takes in turn, panned left and right (bp_alt_*). With Stereo Pairs on,
+ * or for a mono wide preset, it pairs the chosen tracks in order instead: the first of each
+ * pair plays the left take hard left, the next the right take hard right, so each key is in
+ * stereo but there are half the voices (an odd last track rests). One chosen track plays
+ * the left take alone. Updates the masks bp_targets pans by. */
 static unsigned bp_voices(void){
-    unsigned lefts=bp_mask,rights=0;
-    if(bp_right_slot()<128 && bp_count(bp_mask)>1){
+    unsigned lefts=bp_mask,rights=0,alt=0,mono=bp_preset_flags()&BP_MONO;
+    unsigned wide=bp_right_slot()<128 && bp_count(bp_mask)>1;
+    if(wide && !mono && !bp_knob[BPK_PAIRS]){
+        /* Stereo Pairs off: every chosen track is a voice, sides alternating. */
+        for(unsigned i=0,odd=0;i<8;i++)if(bp_mask&(1u<<i)){if(odd)alt|=1u<<i;odd^=1;}
+    }else if(wide){
         lefts=0;
         for(unsigned i=0,odd=0;i<8;i++)if(bp_mask&(1u<<i)){*(odd?&rights:&lefts)|=1u<<i;odd^=1;}
         if(bp_count(lefts)>bp_count(rights))lefts&=~(1u<<(31-__builtin_clz(lefts)));
     }
-    if(bp_preset_flags()&BP_MONO){lefts&=-lefts;rights&=-rights;}
+    if(mono){lefts&=-lefts;rights&=-rights;}
     bp_wide_left=(uint8_t)(rights?lefts:0);bp_wide_right=(uint8_t)rights;
-    bp_spread=!rights && !!(lefts&(lefts-1));
+    bp_alt_right=(uint8_t)alt;bp_alt_left=(uint8_t)(alt?lefts&~alt:0);
+    bp_spread=!rights && !alt && !!(lefts&(lefts-1));
     return lefts;
 }
 /* The right track that doubles a wide preset's left track i, or 8. */
@@ -108,7 +121,7 @@ static int bp_prepare(int poly){
         if(!(bp_mask&bit) || (direct.bp_prepared&bit))continue;
         if(plat_midi_out_room(TO_USB)<4u)return 0;
         unsigned ch=direct.channels[i];
-        bp_track_slot[i]=(uint8_t)(bp_wide_right&bit?bp_right_slot():direct.bp_slot);
+        bp_track_slot[i]=(uint8_t)((bp_wide_right|bp_alt_right)&bit?bp_right_slot():direct.bp_slot);
         bp_send(11,ch,8,bp_track_slot[i]);
         /* A sustaining preset loops its take until note-off; the rest play it once, gated. */
         if(poly || loop || (bp_looped&bit))bp_send(11,ch,12,loop?2:1);
@@ -163,6 +176,28 @@ static const char *bp_name(void){
 static void bp_input(int preset,uint32_t fm1_keys,int visible){
     unsigned live=bp_live();
     if(!live){direct.bp_pads=0;direct.bp_pad_octave=0;}
+    /* Rhythm knobs 1-8 are the simulator's eight macros: Attack, Decay, Sustain, Release,
+       Cutoff, Resonance, Filter Env, Bloom (the ring row on the Filter and Envelope pages);
+       with Sample Rec held, 1-4 are Pitch and Mod slow and fast, 5-8 Wash, Echo, Fuzz and
+       Swirl (buddy-play-knobs.h). */
+    for(unsigned m=0;m<16;m++)if(direct.bp_turn[m]){
+        int d=direct.bp_turn[m];
+        if(live && cb_page==CB_BUDDY_PLAY){
+            if(m<8)bp_knob_turn(m<4?BPK_ATTACK+m:m-4,d);
+            else switch(m-8){
+            case 0: bp_pitch_range=2;bp_knob_turn(BPK_PITCH,d);break;      /* slow bend */
+            case 1: bp_mod_ms=667;bp_knob_turn(BPK_MOD,d);break;           /* slow tremolo */
+            case 2: bp_pitch_range=12;bp_knob_turn(BPK_PITCH,d);break;     /* fast: octave */
+            case 3: bp_mod_ms=111;bp_knob_turn(BPK_MOD,d);break;           /* fast tremolo */
+            case 4: bp_knob_turn(BPK_RELEASE,d);bp_knob_turn(BPK_REVERB,d);break;   /* Wash */
+            case 5: bp_knob_turn(BPK_DELAY,d);bp_knob_turn(BPK_REVERB,d/2);break;   /* Echo */
+            case 6: bp_knob_turn(BPK_CASSETTE,d);bp_knob_turn(BPK_COMP,d);break;    /* Fuzz */
+            default: bp_knob_turn(BPK_CHORUS,d);bp_knob_turn(BPK_SPINNER,d);         /* Swirl */
+            }
+            cb_dirty=1;
+        }
+        direct.bp_turn[m]=0;
+    }
     if(direct.bp_pad_octave){
         cb_keyboard_octave((int)cb_octave+(direct.bp_pad_octave>0?1:-1));
         direct.bp_pad_octave=0;cb_dirty=1;
@@ -200,10 +235,10 @@ static void bp_input(int preset,uint32_t fm1_keys,int visible){
         return;
     }
     direct.bp_shown=1;
+    if(direct.bp_ready==1)bp_load_knobs(direct.bp_choice);
     unsigned voices=bp_voices(),poly=voices&(voices-1);
     if(direct.bp_ready==1){
         if(!bp_prepare(poly || bp_wide_right))return;   /* a pair must not choke itself */
-        bp_load_knobs(direct.bp_choice);
         direct.bp_ready=2;direct_status("Play FM-1 keys");cb_dirty=1;
     }
     if(direct.bp_ready!=2)return;
@@ -233,7 +268,7 @@ static void bp_input(int preset,uint32_t fm1_keys,int visible){
             uint8_t v[8];unsigned level;ch=direct.channels[t];
             if(t!=i && bp_env[t].phase==BPV_TAIL)bp_send(8,bp_voice[t].channel,bp_voice[t].note,0);
             /* The nearest recorded pitch: a new take goes to the track before its note-on. */
-            unsigned note,slot=bp_zone_take(pitch,t!=i,&note);
+            unsigned note,slot=bp_zone_take(pitch,t!=i || (bp_alt_right>>t&1),&note);
             if(slot!=bp_track_slot[t]){bp_send(11,ch,8,slot);bp_track_slot[t]=(uint8_t)slot;}
             bp_env_start(t,now);bp_targets(t,0,now,v,&level);
             if(bp_cc_sent[t][4]!=level){bp_send(11,ch,29,level);bp_cc_sent[t][4]=(uint8_t)level;}
