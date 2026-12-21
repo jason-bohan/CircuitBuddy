@@ -80,6 +80,11 @@ assert.equal(view.getUint16(34,true),16);
 assert.equal(view.getUint32(40,true),8);
 assert.deepEqual([44,46,48,50].map(i=>view.getInt16(i,true)),[8192,32767,-32768,0]);
 assert.deepEqual([...channels[0]], [.75,1,-1,Math.fround(.4)],"export does not change the stereo slot");
+const trimmedWav=await rhythmResampleWav(clip,1,3),trimmedView=new DataView(trimmedWav.buffer);
+assert.equal(trimmedView.getUint32(40,true),4);
+assert.deepEqual([44,46].map(i=>trimmedView.getInt16(i,true)),[32767,-32768]);
+for(const [start,end] of [[0,0],[-1,3],[1,5],[.5,3]])
+  await assert.rejects(()=>rhythmResampleWav(clip,start,end),/valid trim/);
 await assert.rejects(()=>rhythmResampleWav(null),/valid resample/);
 console.log("WAV export mono fold, PCM16 limits, frame count and source integrity passed");
 
