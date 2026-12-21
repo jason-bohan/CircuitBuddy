@@ -72,7 +72,7 @@ done
 exit $fail
 """
 
-SOURCES = ["firmware", "platform/fm1-base", "src", "tests", "tools", "ios", "web", "rhythm-companion", "design"]
+SOURCES = ["firmware", "platform/fm1-base", "platform/patches", "src", "tests", "tools", "ios", "web", "rhythm-companion", "design"]
 
 
 def linux_suites():

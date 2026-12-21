@@ -1,5 +1,9 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "audio.h"
+/* tools/build_fm1.py applies platform/patches, without which the FM-1 cannot reach the Rhythm through a hub. */
+#if !defined(PLAT_HOST) && !defined(FELUCCA_USB_HOST_STATUS_RETRY)
+#error "Build the FM-1 firmware with: python tools/build_fm1.py firmware"
+#endif
 #include "panel-leds.h"
 enum cb_page { CB_SYNTH, CB_FX, CB_PACKS, CB_FILES, CB_WAVE, CB_SLICE, CB_RESAMPLE, CB_OVERVIEW, CB_DRUM, CB_ENGINES, CB_ROLL, CB_KIT, CB_SLOT, CB_BASS, CB_CHORD, CB_FM, CB_ORGAN=16, CB_FORMANT, CB_BUDDY_PLAY };
 enum { CB_PACK_LIST, CB_FILE_LIST, CB_LOAD, CB_PREVIEW, CB_SELECT_REGION, CB_COPY_REGION, CB_EDITOR_AUDIO };
@@ -33,6 +37,7 @@ static char cb_drum_title[96];
 static uint8_t cb_drum_peaks[200],cb_drum_track,cb_drum_slot,cb_start,cb_length;
 /* The drum page's dock peaks: 0 read now, 1 cached and being checked, 2 cached and unchecked. */
 static uint8_t cb_drum_cached;
+static uint8_t cb_direct_view;   /* the drum page: 0 bridge, 1 read over the direct link, 2 that read is no longer valid */
 static unsigned cb_editor_cap,cb_dest_mode,cb_destination;
 static char cb_crop_status[48];
 static unsigned cb_editor_redraw;
@@ -707,6 +712,7 @@ static int cb_formant_view(enum cb_page page){return page==CB_FORMANT || (page==
    moves between them (right: page 2, left: page 1), as SELECT moves within an editor elsewhere; SEL
    press and the ENV tap keep stepping their fields. Every page starts on 1. docs/FM1_PANEL_CONTROLS.md */
 static void cb_enter(enum cb_page page){
+    cb_direct_view=0;
     if((page!=CB_SYNTH && page!=CB_ROLL) || cb_slot_number!=1 || cb_slot_kind!=2)t2_pick_close();
     if(cb_track_fx && page!=cb_page){cb_track_fx=0;cb_dirty=1;}
     if(cb_formant_view(cb_page) && !cb_formant_view(page) && !formant_remote_close)formant_control(3,1);
@@ -1306,7 +1312,7 @@ static void cb_input(void){
         }
     }else{hold_reset_btn=0;hold_reset_done=0;}
 
-    if(cb_page==CB_DRUM && direct.connected && (push&((1u<<B_SEL)|(1u<<B_EDIT)))){
+    if(cb_page==CB_DRUM && (direct.connected || cb_direct_view==2) && (push&((1u<<B_SEL)|(1u<<B_EDIT)))){
         direct_status("Direct waveform preview");cb_poll_inputs();return;
     }
     if(push&(1u<<B_HOME))cb_enter(CB_SYNTH);
@@ -1487,7 +1493,7 @@ static void cb_input(void){
         }
         if(cb_dest_mode==1 && sel){cb_destination=cb_bound((int)cb_destination+sel,7);cb_dirty=1;}
         if(!cb_loading && !cb_editor_frames && (push&(1u<<B_PLAY)))cb_request(CB_EDITOR_AUDIO);
-    }else if(cb_page==CB_DRUM && !direct.connected && (k1||k2)){
+    }else if(cb_page==CB_DRUM && !direct.connected && cb_direct_view!=2 && (k1||k2)){
         cb_start=cb_bound((int)cb_start+k1,127);cb_length=cb_bound((int)cb_length+k2,127);
         uint8_t edit[]={0xf0,125,67,66,54,cb_drum_track,cb_drum_slot,cb_start,cb_length,0xf7};
         plat_sysex_send(edit,sizeof edit);cb_dirty=1;
@@ -2314,12 +2320,21 @@ static void cb_band_frame(void){
     panel_filename(cb_band,text,224-w-12,&FONT_XS);cv_text(w+20,6,&FONT_XS,text,c);
     cv_blit(0,206);paints=++panel_paints;shown=1;
 }
+/* The direct waveform's link or project has gone: say so instead of drawing it. */
+static void panel_retired_wave(void){
+    panel_header("SAMPLE","RHYTHM",P_SKY,"");
+    panel_title(!direct.connected?"Rhythm disconnected":direct.known_project?"Project changed":"Project unknown","");
+    panel_stage(102);
+    cv_text(8,36,&FONT_T,direct.connected?"Tap a row to read it":"Reconnect the Rhythm",P_TEXT);
+    cv_blit(8,50);
+    panel_keys(PN,PN,PK("HOME","Back",0));
+}
 static void cb_draw(void){
     /* Each band paints its own background. Erase the whole LCD only when
      * the bands move or disappear, or the platform invalidates the display. */
     const unsigned track_two=cb_track_two_bass_panel();
     unsigned layout=cb_page|(track_two<<8);
-    if(cb_page==CB_DRUM)layout|=(!!cb_editor_cap<<8)|(!!cb_dest_mode<<9)|(!!cb_crop_status[0]<<10);
+    if(cb_page==CB_DRUM)layout|=(!!cb_editor_cap<<8)|(!!cb_dest_mode<<9)|(!!cb_crop_status[0]<<10)|((cb_direct_view==2)<<11);
     if(cb_page==CB_RESAMPLE)layout|=(!!cb_record<<8)|(!!cb_take_count<<9)|(!!cb_save_status[0]<<10);
     if(cb_page==CB_OVERVIEW)layout|=!!cb_message[0]<<8;
     unsigned full=layout!=panel_last_layout;
@@ -2332,7 +2347,7 @@ static void cb_draw(void){
     if(track_two)panel_bass(BASS_TRACK_TWO_SLOT);
     else switch(cb_page){
     case CB_KIT: cb_draw_kit(1);break;
-    case CB_DRUM: if(cb_editor_cap)cb_editor_screen();else panel_sample_view();break;
+    case CB_DRUM: if(cb_direct_view==2)panel_retired_wave();else if(cb_editor_cap)cb_editor_screen();else panel_sample_view();break;
     case CB_PACKS: case CB_FILES: panel_files();break;
     case CB_ENGINES: case CB_SLOT: panel_engines();break;
     case CB_BASS: panel_bass(bass_slot);break;
@@ -2530,6 +2545,7 @@ int app_expect(const char *what,int *got){
         *got=sum&0x7fffffffu;
     }
     else if(!strcmp(what,"direct_slot"))*got=cb_drum_slot;
+    else if(!strcmp(what,"direct_view"))*got=cb_direct_view;
     else if(!strcmp(what,"direct_cached"))*got=cb_drum_cached;
     else if(!strcmp(what,"direct_peak"))*got=cb_drum_peaks[0]*128+cb_drum_peaks[1];
     else if(!strcmp(what,"direct_title")){

@@ -109,8 +109,10 @@ read. Measure cold and warm taps separately on the physical dock.
 | FM-1 feedback | What to do |
 | --- | --- |
 | **Looking for Rhythm** | Check the FM-1 is hosting, the Rhythm has power and the cable carries data. Try the powered-dock wiring and record whether the status changes. |
+| **USB MIDI name unknown** | A MIDI device connected but did not give its name, so the FM-1 cannot tell that it is a Rhythm. Unplug it and connect it again. |
 | **Other USB MIDI device** | Remove the other MIDI device. Attach the Circuit Rhythm and wait for **Rhythm connected** before tapping the row. |
-| **Rhythm unplugged** during a read | Reconnect, wait for **Rhythm connected**, then tap the drum row again. An old waveform can stay visible during the interruption. Confirm the new filename and waveform after the fresh read. |
+| **Rhythm unplugged** during a read | Reconnect, wait for **Rhythm connected**, then tap the drum row again. The old waveform is replaced by **Rhythm disconnected** until a fresh read finishes. |
+| **Project changed** or **Project unknown** on the sample page | The Rhythm changed pack or project, so the waveform on screen no longer applies. Tap a drum row to read the new one. If the FM-1 then says **Reload the Rhythm project**, select the project on the Rhythm and tap again. |
 | **SD timeout - tap again** | Check the active project and card, then tap the row again. If the pack has several projects, reload the playing project first. |
 
 Sources read for this page: `docs/ROADMAP-product-2026-12-12.md` row 6 and "Milestones in

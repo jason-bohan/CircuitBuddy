@@ -300,6 +300,28 @@ class DirectRhythm(unittest.TestCase):
         self.assertEqual(reads, [[3, 1, 4, 2], [5, 1, 37, 2], [5, 1, 38, 2],
                                  [3, 1, 9, 2], [5, 1, 52, 2]])
 
+    def test_old_waveform_is_hidden_until_the_new_project_is_read(self):
+        tap = ["usbh midi AF 77 01", "wait 50", "expect direct_job 1"]
+        kick = ["expect cb_page 8", "expect direct_view 1", "expect direct_slot 37",
+                f"expect direct_title {title_checksum('Kick.wav')}"]
+        script = (HOST + tap + settings() + listing(3, 4, "First.ncs") + file_read(3, 4, native_project()) +
+                  listing(5, 37, "Kick.wav") + file_read(5, 37, kick_wave()) + kick)
+        # Unplug, change project while away, reconnect: nothing on this link vouches for the old kick.
+        script += ["usbh unplug", "wait 80", "expect direct_connected 0", "expect cb_page 8", "expect direct_view 2",
+                   "usbh plug Circuit_Rhythm", "wait 220", "expect direct_connected 1", "expect direct_view 2",
+                   "usbh midi CF 09 00", "wait 40", "expect direct_view 2"]
+        script += (tap + settings() + listing(3, 9, "Second.ncs") + file_read(3, 9, native_project(52)) +
+                   listing(5, 52, "Alternate.wav") + ["expect direct_view 2"] +
+                   file_read(5, 52, kick_wave((32767, 32767))) +
+                   ["expect direct_view 1", "expect direct_slot 52",
+                    f"expect direct_title {title_checksum('Alternate.wav')}"])
+        # A project change with the cable still in hides it too, and reading the same wave again shows it.
+        script += ["wait 300", "usbh midi CF 09 00", "wait 40", "expect direct_view 2"]
+        script += (tap + settings() + listing(3, 9, "Second.ncs") + file_read(3, 9, native_project(52)) +
+                   listing(5, 52, "Alternate.wav") + file_read(5, 52, kick_wave((32767, 32767))) +
+                   ["expect direct_view 1", "expect direct_slot 52"])
+        self.replay(script)
+
     def test_live_sample_changes_follow_the_selected_row(self):
         tap = ["usbh midi AF 77 01", "wait 50"]
         wave = kick_wave()
