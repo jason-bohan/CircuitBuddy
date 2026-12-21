@@ -399,6 +399,35 @@ class SplitKeyboard(unittest.TestCase):
         call(tick, 1)
         self.assertEqual(messages, [0x517eab])
 
+    def test_shift_note_chooses_tracks_three_to_eight_in_one_tap(self):
+        call, (init, tick, event), messages = blunt_module()
+        call(init)
+        call(event, 2, 27, 1)
+        call(event, 2, 9, 1)          # Shift + Note: six voices, drums on 1-2 untouched
+        call(event, 2, 27, 0)
+        call(tick, 1)
+        self.assertEqual(messages, [0xab | 125 << 8 | 0x7c << 16])
+        messages.clear()
+        call(event, 2, 9, 1)          # Note alone still opens the keyboard
+        call(event, 1, 24, 256|100)
+        self.assertEqual(messages, [0xa5 | 24 << 8 | 50 << 16])
+
+    def test_six_tracks_from_the_shortcut_play_a_six_note_chord(self):
+        call, (init, tick, event), messages = blunt_module()
+        call(init)
+        call(event, 2, 27, 1)
+        call(event, 2, 9, 1)
+        call(tick, 1)
+        beacon = "usbh pkt " + (messages[0]*256 + 10).to_bytes(4, "little").hex()
+        script = open_blunt(beacon, "80_Blunt.wav") + ["wait 60", beacon]
+        for k in (0, 4, 7, 11, 14, 17):
+            script += [f"key {k} down", beacon]
+        out, _, midi = run(script + ["wait 100", beacon])
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        ons = [s for _, s, _ in note_events(midi) if s >> 4 == 9]
+        # Tracks 3-8 on their channels (track 6 is remapped to channel 11 in open_blunt).
+        self.assertEqual(sorted(ons), [0x92, 0x93, 0x94, 0x96, 0x97, 0x9a])
+
     def test_note_does_nothing_before_tracks_are_chosen(self):
         call, (init, tick, event), messages = blunt_module()
         call(init)

@@ -64,6 +64,11 @@ void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
     (void)leds;
     if (PICK->closing) return;
     if (kind == 2 && index == BUTTON_SHIFT) { PICK->shift = !!value; return; }
+    /* Shift + Note: one tap chooses tracks 3-8, six voices beside Buddy Backbeat's drums. */
+    if (kind == 2 && value && index == BUTTON_NOTE && PICK->shift && !PICK->keyboard) {
+        PICK->mask = 0xfcu; PICK->send = 1;
+        return;
+    }
     if (kind == 2 && value && index == BUTTON_NOTE && (PICK->mask || PICK->keyboard)) {
         release_keys();
         PICK->keyboard = !PICK->keyboard;
