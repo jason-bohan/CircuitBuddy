@@ -105,8 +105,8 @@
 <details id="kitPanel" hidden><summary>Rhythm kit · up to eight tracks</summary>
 <p>Choose the project currently open on the Rhythm to display its drums on the FM-1. Assign kit changes the track sounds to the first eight samples in the pack.</p>
 <select id="kitPack" aria-label="Active Rhythm pack"></select>
-<label>Current Rhythm project <select id="kitProject"></select></label>
-<button id="followProject">Follow drum waveforms</button>
+<label>Current Rhythm project <select id="kitProject" disabled></select></label>
+<button id="followProject" disabled>Follow drum waveforms</button>
 <button id="assignKit">Assign kit to Rhythm tracks</button> <button id="stopKit">Stop following</button>
 <form id="printPhrase"><label>Recorded FM-1 phrase (WAV, up to 30 s)<input id="phraseAudio" type="file" accept=".wav,audio/wav" required></label>
 <label>Replace sound on <select id="phraseTrack"></select></label><button>Print phrase to Rhythm track</button></form></details>
@@ -151,6 +151,11 @@ function showBridgeLink(state){
   bridgeLinkWarning.hidden=!warning;
   connectionBadge.hidden=!!warning;
   transportBadge.hidden=!!warning;
+  if(state!==kitLinkState){
+    kitLinkState=state;
+    if(state==="connected"){if(kitPanel.open)void loadKitPacks();}
+    else resetKitChoices();
+  }
 }
 const CONNECTION_LABELS={disconnected:"Disconnected",waiting:"Waiting",connected:"Connected","wrong-device":"Wrong device"};
 let lastRetryAction=null;
@@ -293,29 +298,53 @@ for(const [id,action] of [["archivePhrase","archive"],["restorePhrase","restore"
 }
 let kit;
 mountDrumKit(()=>kit);
-const kitPanel=document.querySelector("#kitPanel"),kitPack=document.querySelector("#kitPack");
+const kitPanel=document.querySelector("#kitPanel"),kitPack=document.querySelector("#kitPack"),
+      kitProject=document.querySelector("#kitProject"),followProjectBtn=document.querySelector("#followProject");
+let kitLinkState=null,kitListTicket=0;
+function resetKitChoices(){
+  kitListTicket++;
+  kitPack.replaceChildren();
+  kitProject.replaceChildren();kitProject.disabled=true;followProjectBtn.disabled=true;
+}
+function chooseKitProject(){
+  followProjectBtn.disabled=kitLinkState!=="connected" || kitProject.disabled || !kitProject.value;
+}
+kitProject.onchange=chooseKitProject;
 async function loadKitPacks(){
-  if(!kit||!kitPanel.open)return;
+  resetKitChoices();
+  if(!kit||!kitPanel.open||kitLinkState!=="connected")return;
+  const owner=kit,ticket=kitListTicket;
+  const current=()=>kit===owner && ticket===kitListTicket && kitPanel.open && kitLinkState==="connected";
   try{
-    options(kitPack,await kit.packs());
-    if(!kitPack.value)return;
-    const project=document.querySelector("#kitProject"),id=Number(kitPack.value);
-    options(project,await kit.projects(id));
-    const current=kit.currentProject(id);
-    if(current!==null)project.value=String(current);
+    const packs=await owner.packs();
+    if(!current()||!packs.length)return;
+    const id=packs[0].id,projects=await owner.projects(id);
+    if(!current())return;
+    options(kitPack,packs);
+    options(kitProject,[{id:"",name:projects.length?"Choose current project":"No saved projects"},...projects]);
+    const followed=owner.currentProject(id);
+    if(followed!==null && projects.some(p=>p.id===followed))kitProject.value=String(followed);
+    kitProject.disabled=!projects.length;
+    chooseKitProject();
     if(connectionBadge.dataset.state==="waiting"&&lastRetryAction==="kitPacks")setConnectionState("connected",status.textContent);
   }catch(e){
+    if(!current())return;
     const info=classifyConnectionError(e,{target:"browse",portNames:await connectedPortNames()});
+    if(!current())return;
     if(info.stopRequired)setConnectionState(info.state,info.message,{retryAction:"kitPacks"});
     else status.textContent=e.message;
   }
 }
 kitPanel.ontoggle=loadKitPacks;
-document.querySelector("#followProject").onclick=async()=>{
-  const project=document.querySelector("#kitProject").value;
-  if(!kit||!kitPack.value||!project)return;
-  try{await kit.follow(Number(kitPack.value),Number(project));}catch(e){status.textContent=e.message;}
-  syncStatusBar();
+followProjectBtn.onclick=async()=>{
+  if(followProjectBtn.disabled||!kit||!kitPack.value||!kitProject.value)return;
+  const owner=kit,ticket=kitListTicket;
+  kitProject.disabled=true;chooseKitProject();
+  try{await owner.follow(Number(kitPack.value),Number(kitProject.value));}
+  catch(e){if(owner===kit&&ticket===kitListTicket)status.textContent=e.message;}
+  finally{
+    if(owner===kit&&ticket===kitListTicket){kitProject.disabled=false;chooseKitProject();syncStatusBar();}
+  }
 };
 document.querySelector("#assignKit").onclick=async()=>{
   if(!kit||!kitPack.value)return;
