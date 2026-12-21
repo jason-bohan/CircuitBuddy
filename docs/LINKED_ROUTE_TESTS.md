@@ -72,6 +72,9 @@ The rest of [#550](https://github.com/jason-bohan/CircuitBuddy/issues/550) cover
 [#616](https://github.com/jason-bohan/CircuitBuddy/issues/616):
 - [View Lock](../tests/linked/test_view_lock_chain.py): Track 3 Bass has a two-bar phrase and the Rhythm is playing. Holding a bar-1 note and tapping Patterns sends `AD 6B 01`, and the bridge pins the FM-1 roll (`AD 6B 1`), which keeps showing bar 1 while playback crosses into bar 2. A second tap unpins it, and the roll follows playback into bar 2.
 
+[#625](https://github.com/jason-bohan/CircuitBuddy/issues/625):
+- Buddy Play knobs on the FM-1 have no bridge in their path: the FM-1 in USB host mode sends Rhythm track CCs straight to the tracks chosen in `08blunt.mod`. Their chain test is therefore native, [`BuddyPlayKnobs`](../tests/firmware/test_native_blunt.py): the compiled Blunt module's beacon picks Tracks 4 to 6, and the FM-1 host's USB output must carry Cutoff (`CC 27`), Resonance (`CC 28`), Reverb and Delay sends (`CC 31`/`32`), Pitch (`CC 21`), the Chorus spread and Cassette drive (`CC 30`/`25`) on those tracks' channels only, Level (`CC 29`) rising through Attack and falling through Release before the note-off, and Freeze holding a released chord until the next one. No drum channel gets a CC.
+
 What it doesn't cover yet: the synthetic card follows the bridge's reader and Novation's published layout, not a real card or the real 7474 host (step 3).
 
 One Python test drives all three CI-able parts in sequence over pipes, with no hand-written frames between them:

@@ -2,7 +2,9 @@
  * Each explicitly selected native Rhythm sample track owns one held FM-1 key.
  * PRESETS finds every Buddy Play WAV in the loaded pack, then steps through them.
  * Snapshot its channel and pitch so release is independent of octave/settings.
+ * The page's knobs, slides and pads live in buddy-play-knobs.h.
  */
+#include "buddy-play-knobs.h"
 static struct { uint8_t key,pitch,channel; } bp_voice[8]; /* key is one-based */
 static unsigned bp_mask,bp_previous,bp_pending;
 
@@ -19,18 +21,25 @@ static unsigned bp_sounding(void){
 static void bp_send(unsigned cin,unsigned channel,unsigned key,unsigned value){
     plat_midi_send(cin | ((cin*16u+channel)<<8) | (key<<16) | (value<<24),TO_USB);
 }
-static int bp_release(unsigned keep){
+/* soft: a key-up starts the voice's Release tail instead of its note-off. */
+static int bp_release_mode(unsigned keep,int soft){
+    uint32_t now=plat_ms();
     for(unsigned i=0;i<8;i++){
-        unsigned key=bp_voice[i].key;
-        if(!key || (keep&(1u<<(key-1))))continue;
+        unsigned key=bp_voice[i].key,tail=bp_env[i].phase==BPV_TAIL;
+        if(key ? !!(keep&(1u<<(key-1))) : !tail)continue;
+        if(soft && (!key || bp_env_tail(i,now))){
+            if(key){bp_voice[i].key=0;cb_dirty=1;}
+            continue;
+        }
         if(direct.connected){
             if(!plat_midi_out_room(TO_USB))return 0;
             bp_send(8,bp_voice[i].channel,bp_voice[i].pitch,0);
         }
-        bp_voice[i].key=0;cb_dirty=1;
+        bp_voice[i].key=0;bp_env[i].phase=BPV_IDLE;cb_dirty=1;
     }
     return 1;
 }
+static int bp_release(unsigned keep){return bp_release_mode(keep,0);}
 static int bp_prepare(int poly){
     for(unsigned i=0;i<8;i++){
         unsigned bit=1u<<i;
@@ -44,8 +53,34 @@ static int bp_prepare(int poly){
             bp_send(11,ch,16,0); /* Chromatic keyboard */
         }
         direct.bp_prepared|=bit;
+        memset(bp_cc_sent[i],255,sizeof bp_cc_sent[i]);
     }
     return 1;
+}
+/* Send each selected track what the knobs and its envelope want now. */
+static void bp_stream(void){
+    uint32_t now=plat_ms();
+    if(now-bp_tick_ms<5u)return;
+    bp_tick_ms=now;
+    for(unsigned i=0,voice=0;i<8;i++){
+        if(!(bp_mask&(1u<<i)))continue;
+        uint8_t v[8];unsigned level;
+        bp_targets(i,voice++,now,v,&level);
+        int done;
+        bp_env_gain(i,now,&done);
+        if(bp_env[i].phase==BPV_TAIL && done){
+            if(!plat_midi_out_room(TO_USB))return;
+            bp_send(8,bp_voice[i].channel,bp_voice[i].pitch,0);
+            bp_env[i].phase=BPV_IDLE;continue;
+        }
+        v[4]=(uint8_t)level;
+        for(unsigned c=0;c<8;c++){
+            if(c==4 && bp_env[i].phase==BPV_IDLE)continue;   /* an idle track keeps its last Level */
+            if(bp_cc_sent[i][c]==v[c])continue;
+            if(!plat_midi_out_room(TO_USB))return;
+            bp_send(11,direct.channels[i],bp_ccs[c],v[c]);bp_cc_sent[i][c]=v[c];
+        }
+    }
 }
 /* Step to the next preset found in this pack, wrapping. 0 if there is no other. */
 static int bp_step(int delta){
@@ -99,18 +134,31 @@ static void bp_input(int preset,uint32_t keys,int visible){
     }
     if(direct.bp_ready!=2)return;
     bp_pending=(bp_pending & keys) | fresh;
-    if(!bp_release(!poly && bp_pending?0:keys))return;
-    for(unsigned i=0;i<8 && bp_pending;i++){
+    unsigned keep=keys;
+    if(bp_knob[BPK_FREEZE]){
+        /* Freeze: released keys keep sounding until a new chord starts on empty keys. */
+        unsigned held=0;
+        for(unsigned i=0;i<8;i++)if(bp_voice[i].key)held|=1u<<(bp_voice[i].key-1);
+        if(!(fresh && !(keys&~fresh)))keep|=held;
+    }
+    if(!bp_release_mode(!poly && bp_pending?0:keep,!(!poly && bp_pending)))return;
+    for(unsigned pass=0;pass<2;pass++)for(unsigned i=0;i<8 && bp_pending;i++){
         if(!(bp_mask&(1u<<i)) || bp_voice[i].key)continue;
-        if(!plat_midi_out_room(TO_USB))return;
+        if(bp_env[i].phase==BPV_TAIL && !pass)continue;       /* steal a tail only when no track is free */
+        if(plat_midi_out_room(TO_USB)<3u)return;
         unsigned k=0;
         while(!(bp_pending&(1u<<k)))k++;
         if(!poly)while((bp_pending>>k)>1)k++; /* existing mono high-key priority */
         unsigned pitch=29+12*cb_octave+k,ch=direct.channels[i];
+        if(bp_env[i].phase==BPV_TAIL)bp_send(8,bp_voice[i].channel,bp_voice[i].pitch,0);
+        uint32_t now=plat_ms();uint8_t v[8];unsigned level;
+        bp_env_start(i,now);bp_targets(i,0,now,v,&level);
+        if(bp_cc_sent[i][4]!=level){bp_send(11,ch,29,level);bp_cc_sent[i][4]=(uint8_t)level;}
         bp_send(9,ch,pitch,cb_velocity[k]?cb_velocity[k]:96);
         bp_voice[i].key=k+1;bp_voice[i].pitch=pitch;bp_voice[i].channel=ch;
         bp_pending &= ~(1u<<k);cb_dirty=1;
     }
     /* A full chord keeps its voices. Extra keys need a new attack. */
     bp_pending=0;
+    bp_stream();
 }

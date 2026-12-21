@@ -122,8 +122,10 @@ class NativeBlunt(unittest.TestCase):
         events = [(int(t), int(s,16), int(k,16), int(v,16)) for t,s,k,v in
                   re.findall(r"(\d+) ms: ([89B][0-9A-F]) ([0-9A-F]{2}) ([0-9A-F]{2}) -> USBH",midi,re.I)]
         for ch in (3,4,10):
-            self.assertEqual([(k,v) for _,s,k,v in events if s==0xb0+ch],
-                             [(8,80),(12,1),(15,0),(16,0)])
+            # Sample setup, then the Buddy Play knob defaults (buddy-play-knobs.h), then Level at the attack.
+            self.assertEqual([(k,v) for _,s,k,v in events if s==0xb0+ch][:12],
+                             [(8,80),(12,1),(15,0),(16,0),(21,64),(25,0),(27,127),(28,0),
+                              (30,64),(31,0),(32,0),(29,100)])
         notes = [(s,k) for _,s,k,_ in events if s>>4 in (8,9)]
         self.assertEqual(notes, [(0x93,60),(0x94,64),(0x9a,67),(0x84,64),
                                  (0x94,65),(0x83,60),(0x84,65),(0x8a,67)])
@@ -195,3 +197,86 @@ class CategoryPack(unittest.TestCase):
         from play_presets import ALIASES
         header = (ROOT / "firmware/buddy-play-names.h").read_text()
         self.assertEqual(re.findall(r'"([^"]+)"', header), list(ALIASES.values()))
+
+
+def cc_events(midi):
+    return [(int(t), int(s, 16), int(k, 16), int(v, 16)) for t, s, k, v in
+            re.findall(r"(\d+) ms: (B[0-9A-F]) ([0-9A-F]{2}) ([0-9A-F]{2}) -> USBH", midi, re.I)]
+
+
+def note_events(midi):
+    return [(int(t), int(s, 16), int(k, 16)) for t, s, k in
+            re.findall(r"(\d+) ms: ([89][0-9A-F]) ([0-9A-F]{2}) [0-9A-F]{2} -> USBH", midi, re.I)]
+
+
+class BuddyPlayKnobs(unittest.TestCase):
+    """The simulator's Buddy Play controls on the FM-1 (firmware/buddy-play-knobs.h)."""
+
+    def play(self, steps, lanes=(4, 5, 6)):
+        beacon, heartbeat, _ = announcement(lanes)
+        # The Blunt module repeats its beacon; without it the FM-1 drops the tracks after 1.5 s.
+        script = []
+        for step in steps:
+            if step.startswith("wait "):
+                for _ in range(int(step[5:]) // 400):
+                    script += ["wait 400", heartbeat]
+                step = f"wait {int(step[5:]) % 400}"
+            script += [step, heartbeat]
+        out, _, midi = run(open_blunt(beacon, "80_Blunt.wav") + ["wait 60"] + script + ["wait 60"])
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        return midi
+
+    def test_cutoff_and_resonance_reach_every_chosen_track_and_no_drum_track(self):
+        midi = self.play(["turn K1 -27 5", "turn K2 40 5", "wait 60"])
+        ccs = cc_events(midi)
+        for ch in (3, 4, 10):
+            self.assertEqual([v for _, s, k, v in ccs if s == 0xb0 + ch and k == 27][-1], 100)
+            self.assertEqual([v for _, s, k, v in ccs if s == 0xb0 + ch and k == 28][-1], 40)
+        self.assertFalse(any(s & 15 in (0, 1) for _, s, _, _ in ccs))
+
+    def test_select_turns_to_the_effects_page_for_reverb_delay_and_output(self):
+        midi = self.play(["turn SELECT 2", "turn K1 30 5", "turn K2 20 5", "turn K4 -40 5", "wait 60"])
+        ccs = cc_events(midi)
+        last = lambda cc: [v for _, s, k, v in ccs if s == 0xb3 and k == cc][-1]
+        self.assertEqual((last(31), last(32)), (30, 20))
+        self.assertEqual([v for _, s, k, v in ccs if s == 0xb3 and k == 27], [127])
+        # Output moves Level only once a note sounds.
+        midi = self.play(["turn SELECT 2", "turn K4 -40 5", "key 7 down", "wait 60"])
+        self.assertIn(60, [v for _, s, k, v in cc_events(midi) if s == 0xb3 and k == 29])
+
+    def test_release_fades_level_before_the_note_off(self):
+        midi = self.play(["turn SELECT 1", "turn K4 89 2", "key 7 down", "wait 200",
+                          "key 7 up", "wait 1600"], lanes=(4,))
+        notes = note_events(midi)
+        self.assertEqual([(s, k) for _, s, k in notes], [(0x93, 60), (0x83, 60)])
+        up = [t for t, s, _ in notes if s == 0x83][0] - [t for t, s, _ in notes if s == 0x93][0]
+        self.assertGreater(up, 200 + 1000)
+        levels = [v for t, s, k, v in cc_events(midi) if s == 0xb3 and k == 29]
+        self.assertEqual(levels[0], 100)
+        self.assertLess(levels[-1], 10)
+        self.assertEqual(levels, sorted(levels, reverse=True))
+
+    def test_attack_starts_silent_and_rises(self):
+        midi = self.play(["turn SELECT 1", "turn K1 90 2", "key 7 down", "wait 1500"], lanes=(4,))
+        levels = [v for _, s, k, v in cc_events(midi) if s == 0xb3 and k == 29]
+        self.assertEqual(levels[0], 0)
+        self.assertEqual(levels[-1], 100)
+        self.assertEqual(levels, sorted(levels))
+
+    def test_freeze_holds_the_chord_until_a_new_chord(self):
+        pads = ["turn SELECT 4", "turn K4 1", "turn SELECT -3", "turn K4 -38 2"]  # Freeze on, Release 0
+        midi = self.play(pads + ["key 7 down", "key 11 down", "wait 100", "key 7 up", "key 11 up",
+                                 "wait 400", "key 14 down", "wait 100"])
+        self.assertEqual([(s, k) for _, s, k in note_events(midi)],
+                         [(0x93, 60), (0x94, 64), (0x83, 60), (0x84, 64), (0x93, 67)])
+
+    def test_chorus_spreads_voices_and_cassette_drives_them(self):
+        midi = self.play(["turn SELECT 4", "turn K1 1", "turn K2 1", "wait 60"])
+        ccs = cc_events(midi)
+        last = lambda ch, cc: [v for _, s, k, v in ccs if s == 0xb0 + ch and k == cc][-1]
+        self.assertEqual([last(ch, 30) for ch in (3, 4, 10)], [24, 104, 24])
+        self.assertEqual({last(ch, 25) for ch in (3, 4, 10)}, {64})
+
+    def test_pitch_moves_in_semitone_steps(self):
+        midi = self.play(["turn SELECT 3", "turn K1 63 2", "wait 60"])
+        self.assertEqual([v for _, s, k, v in cc_events(midi) if s == 0xb3 and k == 21][-1], 66)

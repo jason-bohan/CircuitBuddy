@@ -218,6 +218,8 @@ All commands use header `F0 7D 43 42` (`240, 125, 67, 66`).
   - `176+ch CC 22 <start>` & `CC 86 <0>`: Sample Start coarse/fine.
   - `176+ch CC 23 <len>` & `CC 87 <127>`: Sample Length coarse/fine.
   - `176+ch CC 29 <level>`: Native track mixer trim (`Math.round(tracks[i].volume * percent / 100)`).
+- **Buddy Play knobs, FM-1 USB host → chosen Rhythm tracks** (`firmware/buddy-play-knobs.h`, no bridge):
+  - `176+ch CC 21` Pitch (64 ± 2 semitones), `CC 25` Distortion (Cassette, Compressor, Bloom), `CC 27` LP Filter (Cutoff, Filter Env, Bloom), `CC 28` Resonance, `CC 29` Level (Output × envelope × Mod tremolo), `CC 30` Pan (Chorus spread, Spinner), `CC 31` Reverb send, `CC 32` Delay send.
 - **Formant (Track 8) & Scan Forwarding**:
   - `F0 00 20 29 00 60 10 0B F7`: Card `engstatus` probe for Formant on Track 8 (`web/formant-live.js:4,55`).
   - `144+ch` / `128+ch` & `176+ch CC 8, 21..28`: Live Formant notes, preset (`CC 8`), Vowel (`CC 21`), Attack (`CC 22`), and extra macros (`CC 23..28`, `web/formant-live.js:32,39,66-81`).

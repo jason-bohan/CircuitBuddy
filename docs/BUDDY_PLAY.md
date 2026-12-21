@@ -93,6 +93,28 @@ The same native path plays every Buddy Play preset. Each Play category becomes i
 
 The FM-1 matches names from `firmware/buddy-play-names.h`, generated from the aliases in `tools/play_presets.py`. The Blunt bundle's `80_Blunt.wav` is one of those names, so the existing rehearsal pack keeps working. Kits play their hits from the Rhythm's own drum tracks: assign them on the Rhythm.
 
+## Knobs on the FM-1
+
+The FM-1's Buddy Play page carries the simulator panel's controls. Turn **SELECT** for the page and **K1–K4** for its four controls. The page name and number show above the four rings.
+
+| Page | K1 | K2 | K3 | K4 |
+| --- | --- | --- | --- | --- |
+| 1 Filter | Cutoff | Resonance | Filter Env | Bloom |
+| 2 Envelope | Attack | Decay | Sustain | Release |
+| 3 Effects | Reverb | Delay | Compressor | Output |
+| 4 Bend | Pitch | Mod | | |
+| 5 Pads | Chorus | Cassette | Spinner | Freeze |
+
+On the pads page turn a knob right for **On** and left for **Off**. The FM-1 sends each value to every chosen track as the Rhythm's own track controls: Pitch `CC 21`, Distortion `CC 25`, LP Filter `CC 27`, Resonance `CC 28`, Level `CC 29`, Pan `CC 30`, Reverb send `CC 31`, Delay send `CC 32`. The drum tracks and the Rhythm's Grid FX are untouched. Each held key owns one track, so each note gets its own envelope:
+
+- **Attack, Decay, Sustain, Release** move the track's Level after the note-on. A released key fades over Release, then gets its note-off; a new key takes a free track first and a fading one only when none is free.
+- **Filter Env** opens the LP Filter at the note-on and closes it to Cutoff over the attack and decay. **Bloom** opens the filter part way and adds light drive.
+- **Compressor** raises Level and drive together. **Cassette** adds tape-style drive.
+- **Pitch** moves in semitone steps, up to 2 either way; the knob doesn't spring back. **Mod** is a 5.3 Hz tremolo on Level, not vibrato.
+- **Chorus** spreads the voices left and right. **Spinner** swings each voice's pan at 0.7 Hz. **Freeze** keeps a released chord sounding until you play a new one on empty keys.
+
+The knob values start at the simulator's defaults at power-on and are sent again after every **PRESETS** step and track change. Saving the Rhythm project keeps the values the FM-1 last sent to those tracks. The sound differs from the simulator, which applies Web Audio effects to the render; the Rhythm uses its own filter, reverb and delay.
+
 ## Copy a sample to another pack
 
 The Rhythm saves a resampled take in the loaded pack. To use it in another pack, open [rhythm-samples.html](../web/rhythm-samples.html), choose **Browse on laptop**, select the pack and WAV and press **Open waveform**. Under the waveform choose **Copy to pack**, check the WAV name and press **Copy to empty slot**. The bridge reads the whole WAV from the card and writes it to the first free slot of the chosen pack, up to 30 seconds, at 48 kHz. It then reads the file back and compares every byte. Other rates are converted to 48 kHz. Pack 00 can't be a destination. The tool doesn't check the destination's 220 seconds of sample time, so leave room. The FM-1 Resample **SAVE** route still works for takes up to about 1.5 seconds.
