@@ -1187,6 +1187,14 @@ static void cb_input(void){
         formant_input(sel,k1,k2,!!(push&(1u<<B_SEL)));   /* four knob pages: firmware/formant-panel.h */
         push&=~(1u<<B_SEL);
     }
+    if(cb_page==CB_BUDDY_PLAY && !overlay && !mixer_open && !vz_is_open() && !t2_pick_phase && !cb_arp_is_open()){
+        /* Five knob pages (firmware/buddy-play-knobs.h): SELECT turns, K1-K4 edit. */
+        const int turn[4]={k1,k2,plat_enc(EN_K3),plat_enc(EN_K4)};
+        unsigned page=cb_knob_page<BP_PAGES?cb_knob_page:0;
+        if(sel){page=cb_knob_page=(unsigned)cb_bound((int)page+sel,BP_PAGES-1);bp_focus=bp_page_knobs[page][0];cb_dirty=1;}
+        for(unsigned i=0;i<4;i++)if(turn[i]){bp_knob_turn(bp_page_knobs[page][i],turn[i]);cb_dirty=1;}
+        sel=k1=k2=0;
+    }
     touch_poll();uint32_t keys=touch_keys();
     for(unsigned k=0;k<27;k++)if(keys&(1u<<k))cb_velocity[k]=touch_vel(k);
     bp_input(plat_enc(EN_PRESET),keys,!mixer_open && !vz_is_open() && !t2_pick_phase && !packs_input && !cb_track_fx && !cb_arp_is_open());
@@ -2124,6 +2132,7 @@ static unsigned panel_last_layout=~0u;
 static unsigned panel_full_clears;
 #endif
 #include "formant-panel.h"
+#include "buddy-play-panel.h"
 #include "master-mixer-panel.h"
 #include "output-meter-panel.h"
 #include "bass-arp-panel.h"
@@ -2332,29 +2341,17 @@ static void cb_draw(void){
     case CB_ORGAN: panel_organ(full);break;
     case CB_FORMANT: panel_formant(full);break;
     case CB_BUDDY_PLAY: {
-        char label[24],held[16]="";
-        unsigned voices=bp_count(direct.bp_mask), sounding=bp_sounding();
+        /* The emulator's LED screen (firmware/buddy-play-panel.h) with the knob pages. */
+        char label[24];
+        unsigned voices=bp_count(direct.bp_mask);
         if(voices==1){
             unsigned i=0;while(!(direct.bp_mask&(1u<<i)))i++;
             panel_value(label,"TRACK ",i+1,"");
         }else panel_value(label,"",voices," VOICES");
-        if(sounding)panel_value(held,"",sounding,sounding==1?" KEY":" KEYS");
         panel_header("BUDDY PLAY","RHYTHM",P_MINT,label);
-        panel_title(direct.bp_ready?bp_name():"Buddy Play",held);
-        panel_stage(102);
-        for(unsigned x=0;x<34;x++){
-            unsigned distance=x>17?x-17:17-x;
-            unsigned height=(19-distance)*(sounding?3:1)/4;
-            for(unsigned y=0;y<11;y++){
-                unsigned offset=y>5?y-5:5-y;
-                uint16_t ink=offset<height/2?panel_mix(P_MINT,P_LILAC,x*3):P_RULE;
-                cv_rect(12+6*x,14+5*y,2,2,ink);
-            }
-        }
-        cv_text(10,78,&FONT_XS,direct.status?direct.status:"Choose Rhythm track",P_TEXT);
-        cv_blit(8,50);
-        panel_control(0,"PRESETS",direct.bp_ready==2?bp_name():"Find presets",-1,P_MINT);
-        panel_keys(PK("KEYS","Play",P_SKY),PK("OCT","Range",0),PK("HOME","Back",0));
+        panel_title(direct.bp_ready?bp_name():"Buddy Play",bp_sounding()?"PLAYING":"");
+        bp_draw_page(cb_knob_page<BP_PAGES?cb_knob_page:0,direct.status?direct.status:"Choose Rhythm track");
+        panel_keys(PK("KEYS","Play",P_SKY),PK("SELECT","Pages",P_MINT),PK("HOME","Back",0));
         break;
     }
     case CB_SYNTH:
