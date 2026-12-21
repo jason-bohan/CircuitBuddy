@@ -2,7 +2,7 @@
 
 Claude Code, 12 December 2026. Almost everything left on the roadmap now waits on physical checks. They were spread over eight documents; this page orders them into one session. Each phase keeps the same wiring, safe steps come before risky ones, and anything destructive is last. Each check keeps its ID from its source document, so results land where the agents look for them.
 
-**Time:** phases 0–2 take about 4 hours 30 minutes and unblock the most work. Phase 3 needs the Arrhythmia devkit on the Rhythm (about 1 hour). Phase 4 is destructive (20 minutes). Stop anywhere: a partial sheet is still useful.
+**Time:** phases 0–2 take about 4 hours 50 minutes and unblock the most work. Phase 3 needs the Arrhythmia devkit on the Rhythm (about 1 hour). Phase 4 is destructive (20 minutes). Stop anywhere: a partial sheet is still useful.
 
 **Hand back:** fill the results sheet at the bottom and save it as `docs/bench/2026-MM-DD.md` (create the `docs/bench/` folder first), or paste it into the chat. Write numbers, not just "OK".
 
@@ -14,7 +14,7 @@ Claude Code, 12 December 2026. Almost everything left on the roadmap now waits o
 4. Wire for phase 1: both boxes on laptop USB. FM-1 stereo out → Rhythm Sample In L/R (a stereo breakout; mono to L is fine for most checks). Headphones on the Rhythm.
 5. Open the bridge ([rhythm-samples.html](http://127.0.0.1:8716/rhythm-samples.html)), click **Connect FM-1 bridge**, and follow the project. Optional: open the browser second screen ([second-screen.html](http://127.0.0.1:8716/second-screen.html)) and click **Connect FM-1**. It shows the FM-1's audio load and dropouts in the corner for the whole session.
 
-## Phase 1 · With the laptop: features (about 210 min)
+## Phase 1 · With the laptop: features (about 230 min)
 
 | Order | Source | Checks | Minutes |
 | --- | --- | --- | --- |
@@ -47,6 +47,8 @@ Claude Code, 12 December 2026. Almost everything left on the roadmap now waits o
 | 1.27 | [BUDDY_PLAY.md](BUDDY_PLAY.md#blunt-on-buddy-backbeat-with-the-two-instruments) | One keyboard (#641): install the new `08blunt.mod` and FM-1 build. Choose three tracks, press **Note** on the Rhythm: the pads show a keyboard with bright Cs. Hold a bass note on the pads and a two-note chord on the FM-1: all three sound, the pad note two octaves lower. Pad velocity follows how hard you hit. Press **Up** on the Rhythm: both the pads and the FM-1 move up an octave. Press **Note** while holding a pad: it stops and the pads go back to the track picker. | 5 |
 | 1.28 | [BUDDY_PLAY.md](BUDDY_PLAY.md#blunt-on-buddy-backbeat-with-the-two-instruments) | Six voices in one tap (#633, #643): open `08blunt.mod` on Buddy Backbeat: within a second the empty tracks 3–8 light dim green and the drum tracks 1–2 dim blue. Hold **Shift** and press **Note**: pads 3–8 light white. Record a note on track 5, reopen the picker: track 5 turns blue and Shift + Note leaves it out. Turn **PRESETS** to a poly preset and hold a six-note chord: all six sound, and the FM-1 header counts **6/6 VOICES**. On a mono preset the header reads **MONO TRACK 3**. | 3 |
 | 1.29 | [BUDDY_PLAY.md](BUDDY_PLAY.md#wide-presets-on-two-tracks) | Buddy Play width and level (#637, #638): re-stage the packs and keep the stager's report (it lists each preset's correlation, mono-fold loss and gain). Copy the packs and install the matching FM-1 build. Choose tracks 3–8 with Shift + Note and play Buddy Backbeat. Step **PRESETS** to a preset the report calls a left/right pair: the header reads **0/3 STEREO**, a held chord sounds wide on headphones, and it does not thin out or drop in level the way the mono version did. Step to a mono preset: it sits in the middle. Step through several presets with one held note: each sits at about the same loudness, and level with the drums at the master out with Output at 100 (note any preset that is clearly louder or quieter, and the Output value that matches the drums). | 10 |
+| 1.30 | [BUDDY_PLAY.md](BUDDY_PLAY.md#recorded-pitches) | Buddy Play recorded pitches (#635): after re-staging, check the stager's report for a pack with "zones at C2, C4, C6" and load it. Choose one track and play a sustained preset from C2 up to C6 in octaves: each C is in tune with the next (no octave jump where the take changes, at C3 and C5), high notes hold as long as middle C, and low notes keep their brightness. Play a fast run across C5: note any audible step in tone or level where the take changes. Load a crowded pack (middle C only): it plays as before. | 5 |
+| 1.31 | [BUDDY_PLAY.md](BUDDY_PLAY.md#compare-the-hardware-with-the-simulator) | Simulator against hardware (#640): connect the Rhythm's main outs to an audio interface. Calibrate first: record one Buddy Backbeat drum bar in the simulator and on the Rhythm, compare them, and note the level difference. Then for three presets (a wide pad such as Wide Arc, a mono bass such as Gilt, a decaying key): run `buddy_compare.py sim`, hold C-E-G-B on the FM-1 for `record`, then `compare` with `--level-offset`. Paste the three reports into the results sheet. Expect width and length to match on the pad after #637/#635; list each row marked DIFFERS. | 15 |
 
 ## Phase 2 · Toward no laptop (about 45 min)
 

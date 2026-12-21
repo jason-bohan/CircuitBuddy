@@ -19,11 +19,11 @@ import stage_buddy_play as sbp  # noqa: E402
 from tools.rhythm_card import project  # noqa: E402
 
 
-def stereo(path, seconds, rate=48000, level=8000, right=261.6):
-    """A middle C on the left; the right plays `right` Hz (the same note unless it differs)."""
+def stereo(path, seconds, rate=48000, level=8000, right=261.6, left=261.6):
+    """`left` Hz (middle C) on the left; the right plays `right` Hz (the same note unless it differs)."""
     frames = array.array("h")
     for i in range(round(seconds * rate)):
-        value = round(level * math.sin(2 * math.pi * 261.6 * i / rate))
+        value = round(level * math.sin(2 * math.pi * left * i / rate))
         frames.extend((value, round(level * math.sin(2 * math.pi * right * i / rate))))
     with wave.open(str(path), "wb") as w:
         w.setparams((2, 2, rate, 0, "NONE", ""))
@@ -52,15 +52,26 @@ class PackFixture(unittest.TestCase):
         self.renders.mkdir()
         self.held = []
         self.shapes = {}   # identity -> stereo() keywords for its held take
+        self.zoned = []    # (identity, seconds, note) captured away from middle C
+        # Most tests stage middle C only; WidthAndLevel.test_zones... lets the zones in.
+        zones = mock.patch.object(sbp, "ZONE_MIN", 1000.0)
+        zones.start()
+        self.addCleanup(zones.stop)
 
     def catalog(self):
         synths = [dict(id=f"bass-{i}", name=f"Bass {i}", category="Bass", kit=False, takes=[]) for i in range(15)]
         kits = [dict(id=f"kit-{i}", name=f"Kit {i}", category="Drums", kit=True, takes=[{}] * 12) for i in range(10)]
         return synths + kits
 
-    def render_held(self, identity, seconds):
-        self.held.append((identity, seconds))
-        return stereo(self.renders / f"{identity}-held.wav", seconds + sbp.TAIL, **self.shapes.get(identity, {}))
+    def render_held(self, identity, seconds, note=60):
+        shape = dict(self.shapes.get(identity, {}))
+        if note == 60:
+            self.held.append((identity, seconds))
+        else:
+            self.zoned.append((identity, seconds, note))
+            hz = 261.6 * 2 ** ((note - 60) / 12)     # the tone follows the root
+            shape.update(left=hz, right=shape.get("right", 261.6) * hz / 261.6)
+        return stereo(self.renders / f"{identity}-held-{note}.wav", seconds + sbp.TAIL, **shape)
 
     def render_take(self, identity, index):
         return stereo(self.renders / f"{identity}-{index}.wav", 0.4)
@@ -186,6 +197,47 @@ class WidthAndLevel(PackFixture):
         first, second = (rms_db(next(pcm.glob(f"*_Kit 0 {n:02}.wav")))[1] for n in (1, 2))
         self.assertAlmostEqual(first, sbp.CEILING_DB, delta=0.05)
         self.assertAlmostEqual(first - second, 20 * math.log10(4), delta=0.1)
+
+
+class Zones(PackFixture):
+    """Low and high C takes when the pack has room (#635)."""
+
+    def catalog(self):
+        synths = [dict(id=f"pad-{i}", name=f"Pad {i}", category="Pads", kit=False, takes=[]) for i in range(4)]
+        return synths
+
+    def test_small_pack_stages_three_roots_and_their_pairs(self):
+        sbp.ZONE_MIN = 4.0
+        self.shapes["pad-1"] = dict(right=329.6)           # wide: a pair in every zone
+        out, report = self.stage()
+        pcm = out / "Rhythm/02_Pads/PCM"
+        names = sorted(p.name[3:] for p in pcm.iterdir() if "Pad" in p.name)
+        self.assertEqual(names, sorted([f"Pad {i}{z}.wav" for i in (0, 2, 3) for z in ("", " lo", " hi")] +
+                                       [f"Pad 1{z}{s}.wav" for z in ("", " lo", " hi") for s in ("", " R")]))
+        # Five takes (four presets, one wide) times three roots share the free time.
+        share = (sbp.PACK_SECONDS - sbp.MARGIN - 15) / 15
+        self.assertTrue(all(abs(s - (share - sbp.TAIL)) < 1e-9 for _, s, _ in self.zoned))
+        self.assertEqual(sorted({n for _, _, n in self.zoned}), [36, 84])
+        self.assertIn("zones at C2, C4, C6", report[1])
+        # Low C holds the low tone: about 65 Hz, two octaves under middle C.
+        with wave.open(str(next(pcm.glob("*_Pad 0 lo.wav")))) as w:
+            pcm16 = array.array("h", w.readframes(48000))
+        crossings = sum(1 for a, b in zip(pcm16, pcm16[1:]) if a < 0 <= b)
+        self.assertAlmostEqual(crossings, 65.4, delta=2)
+
+    def test_zones_share_middle_c_gain(self):
+        sbp.ZONE_MIN = 4.0
+        out, report = self.stage()
+        pcm = out / "Rhythm/02_Pads/PCM"
+        levels = [rms_db(next(pcm.glob(f"*_Pad 0{z}.wav")))[0] for z in ("", " lo", " hi")]
+        self.assertAlmostEqual(max(levels) - min(levels), 0, delta=0.1)
+
+    def test_a_crowded_pack_stays_at_middle_c(self):
+        sbp.ZONE_MIN = 20.0
+        out, report = self.stage()
+        self.assertEqual(self.zoned, [])
+        self.assertFalse([p for p in (out / "Rhythm/02_Pads/PCM").iterdir() if " lo" in p.name or " hi" in p.name])
+        self.assertFalse([l for l in report if "zones at" in l])
 
 
 class RenderHeldTest(unittest.TestCase):

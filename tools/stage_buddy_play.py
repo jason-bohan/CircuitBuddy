@@ -17,8 +17,11 @@ twelve hits per kit (`NN_Slate 01.wav`), with no Backbeat copy.
 A wide preset, whose left and right sides differ (correlation under WIDE_CORRELATION),
 is staged as a pair instead: `NN_Name.wav` holds the left side and `NN_Name R.wav`
 the right, and the FM-1 plays each key on two tracks panned hard left and right.
-Every synth take is brought to a common loudness (TARGET_RMS_DB, peaks under
-CEILING_DB); each kit gets one gain for all its hits. The report lists each preset's
+When the pack has room (ZONE_MIN seconds a take), each synth preset is also captured
+at low and high C (`NN_Name lo.wav`, `NN_Name hi.wav`, and `lo R`, `hi R` for a pair),
+and the FM-1 plays each key from the nearest one. Every synth take is brought to a
+common loudness (TARGET_RMS_DB, peaks under CEILING_DB); each kit gets one gain for all
+its hits. The report lists each preset's
 width, how much the mono fold would lose, and the gain applied.
 
 The renders are Novation's samples: they stay on this computer. The tool
@@ -245,9 +248,18 @@ def write_mono(path, pcm):
         w.writeframes(pcm.tobytes())
 
 
-def plan(presets, base_seconds, base_slots, wide=0):
-    """Each synth take gets an equal share of the pack's free time; a wide preset has two takes."""
-    takes = len(presets) + wide
+# Zones (#635). The Rhythm transposes one take for every key, so far from its root the
+# timbre shifts and the take runs longer (down) or shorter (up). When a pack has the time,
+# each synth preset is also captured at low and high C, and the FM-1 plays the nearest.
+ROOTS = (60, 36, 84)                    # MIDI notes: middle C first, then C two octaves down and up
+ZONE_SUFFIX = {60: "", 36: " lo", 84: " hi"}
+ZONE_MIN = 4.0                          # zones only when every take still gets this many seconds
+
+
+def plan(presets, base_seconds, base_slots, wide=0, zones=1):
+    """Each synth take gets an equal share of the pack's free time; a wide preset has two takes
+    per zone."""
+    takes = (len(presets) + wide) * zones
     check(takes + base_slots <= PACK_SLOTS, "Too many presets for one pack")
     free = PACK_SECONDS - MARGIN - base_seconds
     share = min(MAX_TAKE, free / max(1, takes))
@@ -255,44 +267,63 @@ def plan(presets, base_seconds, base_slots, wide=0):
     return share
 
 
-def capture(render_held, preset, share):
-    """A preset's held take for this share: (left, right), correlation, dB lost in the fold."""
-    sides = stereo(render_held(preset["id"], share - TAIL), round(share * RATE))
+def capture(render_held, preset, share, note=60):
+    """A preset's held take at `note` for this share: (left, right), correlation, dB lost in the fold."""
+    sides = stereo(render_held(preset["id"], share - TAIL, note=note), round(share * RATE))
     held = round((share - TAIL) * RATE)
     return (sides,) + width(sides[0][:held], sides[1][:held])
+
+
+def note_name(note):
+    return f"C{note // 12 - 1}"
 
 
 def synth_pack(synths, base_seconds, base_slots, render_held):
     """[(name, 16-bit take)] and report lines for a synth pack's presets.
 
-    Every preset is captured at the mono share first and its width measured. Wide presets
-    take two slots, so when there are any, the takes are captured again at the smaller share."""
+    Every preset is captured at middle C at the mono share first and its width measured. Wide
+    presets take two slots per zone, and low and high C are added when every take still gets
+    ZONE_MIN seconds; when either changes the share, middle C is captured again to fit."""
     share = plan(synths, base_seconds, base_slots)
     takes = {p["id"]: capture(render_held, p, share) for p in synths}
     wide = {p["id"] for p in synths if takes[p["id"]][1] < WIDE_CORRELATION}
+    try:
+        roots = ROOTS if plan(synths, base_seconds, base_slots, len(wide), len(ROOTS)) >= ZONE_MIN else ROOTS[:1]
+    except ValueError:
+        roots = ROOTS[:1]
     for p in synths:
-        check(p["id"] not in wide or len(p["name"]) <= 22, f"Name too long for a left/right pair: {p['name']!r}")
-    paired = plan(synths, base_seconds, base_slots, len(wide))
-    if paired != share:
-        share = paired
+        longest = p["name"] + max(ZONE_SUFFIX[r] for r in roots) + (" R" if p["id"] in wide else "")
+        check(len(longest) <= 24, f"Name too long for its zone and side takes: {p['name']!r}")
+    fitted = plan(synths, base_seconds, base_slots, len(wide), len(roots))
+    if fitted != share:
+        share = fitted
         takes = {p["id"]: (capture(render_held, p, share)[0],) + takes[p["id"]][1:] for p in synths}
     slots, lines = [], []
+    if len(roots) > 1:
+        lines.append(f"  zones at {', '.join(note_name(r) for r in sorted(roots))}, {share:.1f} s per take")
     for p in synths:
         (left, right), correlation, lost = takes[p["id"]]
-        sides = [left, right] if p["id"] in wide else [[(a + b) / 2 for a, b in zip(left, right)]]
-        held = round((share - TAIL) * RATE)
         loop = bool(p.get("loop"))   # Play loops it and its level holds: loop it on the Rhythm too
-        if loop:
-            points = loop_points([(a + b) / 2 for a, b in zip(left, right)], p.get("settle", 0.0), share - TAIL)
-            sides = [loop_take(side, points) for side in sides]
-            held = len(sides[0])
-        gain = level_gain(sides, held)
-        names = [p["name"], p["name"] + " R"]
-        for name, side in zip(names, sides):
-            slots.append((name, finish(side, name, gain, fade_out=not loop)))
+        gain = None
+        for root in roots:
+            if root != 60:
+                (left, right), _, _ = capture(render_held, p, share, root)
+            sides = [left, right] if p["id"] in wide else [[(a + b) / 2 for a, b in zip(left, right)]]
+            held = round((share - TAIL) * RATE)
+            if loop:
+                points = loop_points([(a + b) / 2 for a, b in zip(left, right)], p.get("settle", 0.0), share - TAIL)
+                sides = [loop_take(side, points) for side in sides]
+                held = len(sides[0])
+            # Middle C sets the preset's gain; the other zones share it, so the level follows the
+            # keyboard as Play's does, lowered only where a zone would pass the ceiling.
+            zone_gain = level_gain(sides, held) if gain is None else min(gain, level_gain(sides, 0))
+            gain = zone_gain if gain is None else gain
+            name = p["name"] + ZONE_SUFFIX[root]
+            for side_name, side in zip([name, name + " R"], sides):
+                slots.append((side_name, finish(side, side_name, zone_gain, fade_out=not loop)))
         lines.append(f"  {p['name']}: L/R correlation {correlation:+.2f}, fold loses {lost:.1f} dB"
                      f"{' (over %.0f dB)' % FOLD_REPORT_DB if lost > FOLD_REPORT_DB else ''}, "
-                     f"{'left/right pair' if len(sides) == 2 else 'mono'}, gain {db(gain):+.1f} dB")
+                     f"{'left/right pair' if p['id'] in wide else 'mono'}, gain {db(gain):+.1f} dB")
     return slots, lines
 
 

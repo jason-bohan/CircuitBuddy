@@ -90,6 +90,8 @@ The same native path plays every Buddy Play preset. Each Play category becomes i
 1. Copy the card's `Rhythm` folder to the laptop. With the local Play host Python, run `build/play-vst-host/Scripts/python.exe tools/stage_buddy_play.py <copy>/Rhythm/00_Buddy build/buddy-play-packs`. The tool takes free pack numbers from the copy and prints each pack's sample count and time.
 2. Each synth take is middle C held for an equal share of the pack's free time, up to 20 seconds, with its release. A pack has 220 seconds of sample time. Buddy Backbeat's eight track samples come first, so a category of 21 presets gets about 9 seconds each. A sustaining preset, one whose Play program keeps a sustain loop with its amp sustain up (54 of the 71 synths, listed by `python3 tools/play_presets.py`), is staged as a loop instead: the take keeps its attack and decay, and its tail from just after the decay is trimmed to the point that best matches the loop start and crossfaded over 0.25 seconds, so it wraps without a click. Other takes, such as plucks and keys that decay, play once and stop when they end. Takes are named by their Buddy name, such as `05_Ember Bass.wav`. Kit hits are named `07_Slate 01.wav` through `Slate 12`. Kits recorded at 44.1 kHz are converted to 48 kHz.
    Wide presets and levels are handled at staging (#637, #638). The stager measures how alike each synth take's left and right sides are. A take whose sides differ (correlation under 0.6) would lose its width and some of its level if mixed to mono, so it is staged as a pair: `05_Wide Arc.wav` holds the left side and `06_Wide Arc R.wav` the right. A pair takes two slots, so when a category has wide presets every take in that pack gets a slightly shorter share. Then every synth take is scaled to one loudness, -18 dBFS RMS over its held part, unless that would push a peak past -1 dBFS. A kit gets one gain for all twelve hits, set by its loudest peak, so the hits keep their balance. Buddy Backbeat's drum samples are copied untouched. For each preset the stager prints the left/right correlation, how many dB the mono mix would lose (marked over 3 dB), whether it is mono or a pair, and the gain applied.
+
+   Low and high C are added when the pack has room (#635). The Rhythm transposes a take for every key, so two octaves from its root the timbre shifts and the take plays four times as long or as short. When every take in a pack can still get 4 seconds with three of them per preset, the stager also captures each synth preset at C2 and C6 (MIDI 36 and 84) and names them `Name lo.wav` and `Name hi.wav` (`Name lo R.wav`, `Name hi R.wav` for a pair). A crowded pack, such as a category of 21 presets, keeps middle C only; the report says "zones at C2, C4, C6" for a pack that has them. The low and high takes share middle C's gain, so the level follows the keyboard as Play's does.
 3. With the Rhythm powered off, copy each staged `Rhythm/NN_<Category>` folder to the card. Keep `Modules/08blunt.mod` from the Blunt bundle. Install the matching FM-1 build.
 4. Load a category pack's Buddy Backbeat, choose tracks with `08blunt.mod` as above, and turn **PRESETS**. The first turn finds every Buddy-named WAV in the loaded pack and selects the first. Each further turn selects the next or previous one, wrapping at the ends, and re-sends the sample choice to every selected track. The FM-1 shows the preset's name. Changing pack or tracks makes the next turn search again. A name found twice in one pack is skipped.
 
@@ -128,9 +130,32 @@ The FM-1 header shows the voices in use out of the chosen tracks, such as **3/6 
 
 When the loaded pack holds a preset's right side (`NN_<name> R.wav`), the FM-1 pairs the chosen tracks in order, lowest first: the first track of each pair plays the left take panned hard left (`CC 30 = 0`) and the second plays the right take hard right (`CC 30 = 127`), with choke off. Each key starts both tracks together with the same envelope and Level, so a wide preset sounds as wide as in the simulator but has half the voices: six chosen tracks give three. An odd last track rests. A mono wide preset uses the lowest pair. With a single chosen track the FM-1 plays the left take, centred. Chorus and Spinner don't move a pair's pan. The header reads **1/3 STEREO**, or **STEREO TRACK 3** for one pair. A right take without its left take is ignored.
 
+### Recorded pitches
+
+When the pack holds a preset's `lo` and `hi` takes, each key plays the take whose root is nearest its pitch: up to B2 the low take, from C3 to B4 middle C, from C5 the high take (C3 and C5 sit midway and go to the higher root). Before the note-on the FM-1 sends that track the take's sample (`CC 8`) if it holds another, and sends the note shifted by the take's root so it sounds at the key's pitch: G5 on the high take is sent as G3. A wide pair picks the same zone on both sides. Without zones every key plays middle C as before.
+
 Packs staged before this change hold one-shot takes: re-run the stager and copy the packs again for the loops to work. The mono flag is read from Play's legato setting, which is a best guess for presets that only glide.
 
 The knob values start at the simulator's defaults at power-on and are sent again after every **PRESETS** step and track change. Saving the Rhythm project keeps the values the FM-1 last sent to those tracks. The sound differs from the simulator, which applies Web Audio effects to the render; the Rhythm uses its own filter, reverb and delay.
+
+## Compare the hardware with the simulator
+
+`tools/buddy_compare.py` makes "as big as the simulator" something you can measure (#640). It records the same held chord, C-E-G-B around middle C for 8 seconds and then released, from both sides and reports how far apart they are. Run it on the laptop that has Play installed. Rendering needs Playwright (`pip install playwright`, then `python -m playwright install chromium`), and recording needs `pip install sounddevice`.
+
+1. **Simulator:** `python tools/buddy_compare.py sim "Wide Arc" build/compare/wide-arc-sim.wav`. This renders the chord offline through the simulator's own Buddy Play voice (`web/pressure-bloom.js`), with the preset's own takes and controls, in headless Chromium.
+2. **Hardware:** connect the Rhythm's main outputs to an audio interface. On the FM-1 open Buddy Play, choose tracks 3-8 (Shift + Note in `08blunt.mod`) and step **PRESETS** to the same preset. Run `python tools/buddy_compare.py record build/compare/wide-arc-hw.wav` (`--device` picks the interface, and `python -m sounddevice` lists them). When the countdown ends, hold C-E-G-B from middle C for 8 seconds, then let go. It records 11 seconds and finds the chord's start itself.
+3. **Compare:** `python tools/buddy_compare.py compare build/compare/wide-arc-sim.wav build/compare/wide-arc-hw.wav`.
+
+For each recording the report lists:
+
+- the level: RMS over the held chord, from half a second in, plus the peak;
+- the width: L/R correlation, and the side level under the mid;
+- how long it sounds: from the start to the last 50 ms within 30 dB of the loudest;
+- the spectrum: centroid and the share of each octave band from 63 Hz to 8 kHz.
+
+It then gives the hardware's difference and marks each result **match** or **DIFFERS**. The match limits are: level within 3 dB, correlation within 0.2, length within 25 %, centroid within a third of an octave, and loud bands within 6 dB. The exit status is 0 only when everything matches. Width, length and spectrum don't depend on the interface's gain, but level does. To calibrate, record the same drum bar once from each side, compare those two with `--hold` set to the bar's length in seconds, and pass the level difference to the chord comparison as `--level-offset`. `--json` adds both analyses as JSON.
+
+The analysis uses only the Python standard library. CI runs it on synthetic recordings, and runs the simulator render on a synthetic take in Chromium (`tests/browser/test_buddy_compare_sim.py`). Play's renders stay on your computer.
 
 ## Copy a sample to another pack
 
