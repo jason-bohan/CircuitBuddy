@@ -1,3 +1,4 @@
+import {RhythmSideChain} from "./rhythm-sidechain.js";
 import {DEFAULT_RHYTHM_BPM, RHYTHM_SEND_SMOOTH, RHYTHM_SENDS, RhythmSends} from "./rhythm-sends.js";
 
 // Browser sample-lane mixer: slot identity never depends on the sample index.
@@ -6,7 +7,7 @@ const CENTER_GAIN = Math.SQRT2;
 const SMOOTH_SECONDS = .012;
 
 export class RhythmMixer {
-  #lanes = Array.from({length:LANES}, () => ({volume:100, pan:0, delay:0, reverb:0, route:null}));
+  #lanes = Array.from({length:LANES}, () => ({volume:100, pan:0, delay:0, reverb:0, source:0, preset:0, route:null}));
 
   #returns;
   #bpm = DEFAULT_RHYTHM_BPM;
@@ -41,6 +42,47 @@ export class RhythmMixer {
       if (lane.route) this.#setTap(lane.route, kind, value, true);
       lane[kind] = value;
     }
+  }
+
+  setSideChain(index, {source,preset}) {
+    const lane=this.#lane(index);
+    if(!Number.isInteger(source)||source<0||source>=LANES||!Number.isInteger(preset)||preset<0||preset>7)
+      throw new RangeError("Rhythm Side Chain source and preset must be 0–7");
+    if(lane.source===source&&lane.preset===preset)return;
+    lane.source=source;lane.preset=preset;
+    if(lane.route)this.#configureSideChain(lane.route,preset);
+  }
+
+  #configureSideChain(route,preset) {
+    const {ctx,gain,panner}=route;
+    if(route.sideChain){
+      route.sideChain.clear(preset);
+      if(preset)return;
+      gain.disconnect(route.duck);
+      route.duck.disconnect();
+      route.duck=route.sideChain=null;
+      gain.connect(panner);
+    }else if(preset){
+      const duck=ctx.createGain();
+      gain.disconnect(panner);
+      gain.connect(duck).connect(panner);
+      route.duck=duck;
+      route.sideChain=new RhythmSideChain(ctx,duck.gain,preset);
+    }
+  }
+
+  triggerSideChain(ctx, output, source, at) {
+    const cancel=[];
+    this.#lanes.forEach((lane,index)=>{
+      if(!lane.preset||lane.source!==source)return;
+      this.input(ctx,output,index);
+      cancel.push(lane.route.sideChain.trigger(at));
+    });
+    return cancel.length?()=>cancel.forEach(fn=>fn()):null;
+  }
+
+  resetSideChains() {
+    for(const lane of this.#lanes)lane.route?.sideChain?.clear();
   }
 
   resetSends() {
@@ -88,7 +130,8 @@ export class RhythmMixer {
       gain.gain.value = lane.volume / 100 * CENTER_GAIN;
       panner.pan.value = lane.pan;
       gain.connect(panner).connect(output);
-      lane.route = {ctx, output, gain, panner, taps:{}};
+      lane.route = {ctx, output, gain, panner, taps:{}, duck:null, sideChain:null};
+      this.#configureSideChain(lane.route,lane.preset);
       for (const kind of RHYTHM_SENDS) this.#setTap(lane.route, kind, lane[kind], false);
     }
     return lane.route.gain;

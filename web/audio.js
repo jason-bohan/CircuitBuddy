@@ -8,12 +8,14 @@ import {connectOrgan, defaultOrgan} from "./organ.js";
 import {Jacquard,defaultScan} from "./jacquard.js";
 // Original demonstration voices. Signal flow matches the two virtual cables.
 export class AudioRig {
-  constructor({stockSampleTuning=()=>false}={}){
+  constructor({stockSampleTuning=()=>false,sideChainSourceActive=()=>true}={}){
     this.stockSampleTuning=stockSampleTuning;
+    this.sideChainSourceActive=sideChainSourceActive;
   }
   voices = new Map();
   scheduled = new Set();
   chokeVoices = new Map();
+  sideChainCancellations = new WeakMap();
   reversedDrums = new WeakMap();
   rhythmMixer = new RhythmMixer();
   scan = defaultScan;
@@ -140,6 +142,7 @@ export class AudioRig {
   }
   setRhythmMix(lane,mix){this.rhythmMixer.set(lane,mix);}
   setRhythmSends(lane,sends){this.rhythmMixer.setSends(lane,sends);}
+  setRhythmSideChain(lane,settings){this.rhythmMixer.setSideChain(lane,settings);}
   resetRhythmSends(){this.rhythmMixer.resetSends();}
   reverseDrum(buffer){
     let reversed=this.reversedDrums.get(buffer);
@@ -170,6 +173,8 @@ export class AudioRig {
   }
   cancelDrum(source){
     if(!source)return;
+    this.sideChainCancellations.get(source)?.();
+    this.sideChainCancellations.delete(source);
     const voice=this.chokeVoices.get(source),now=this.ctx.currentTime;
     if(voice&&voice.at>now){
       this.chokeVoices.delete(source);
@@ -218,6 +223,10 @@ export class AudioRig {
       src.start(at,offset);
     }else src.start(at,offset,duration);
     if(stops)src.stop(at+gate);
+    if(lane!==undefined&&this.stockSampleTuning()&&this.sideChainSourceActive(lane)){
+      const cancel=this.rhythmMixer.triggerSideChain(c,this.filter,lane,at);
+      if(cancel)this.sideChainCancellations.set(src,cancel);
+    }
     if(choke){
       const now=c.currentTime;
       this.chokeVoices.set(src,{lane,at:Math.max(at,now),output:choke,cut:Infinity});
@@ -232,5 +241,9 @@ export class AudioRig {
   release(id){
     const release=this.voices.get(id);if(!release)return;this.voices.delete(id);release();
   }
-  stopDrums(){this.chokeVoices.clear();for(const source of this.scheduled)source.stop();}
+  stopDrums(){
+    this.chokeVoices.clear();this.sideChainCancellations=new WeakMap();
+    this.rhythmMixer.resetSideChains();
+    for(const source of this.scheduled)source.stop();
+  }
 }

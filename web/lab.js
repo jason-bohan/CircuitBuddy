@@ -38,7 +38,7 @@ const colours=["#ffa977","#80d3ff","#8ce5a6","#e1b2ff","#ff878c","#f1ce80","#a3b
 const macros=["Tune","Start","Length","Slope","Distortion","HP Filter","LP Filter","Resonance"],defaults=[64,0,127,64,0,0,127,0];
 const stride=64;
 let patternLength=16,stockSwing=50,swingReturn=null;
-const storage="circuitbuddy.pattern.v3",rig=new AudioRig({stockSampleTuning:()=>!buddyPlayRack&&!modulePanel}),pad=[],trackKeys=[],cancelTrackKeys=[],dials=[];
+const storage="circuitbuddy.pattern.v3",rig=new AudioRig({stockSampleTuning:()=>!buddyPlayRack&&!modulePanel,sideChainSourceActive:lane=>!tracks[lane].mute}),pad=[],trackKeys=[],cancelTrackKeys=[],dials=[];
 let fxLocks=new FxLockStore(),fxLockSession=new FxLockSession(fxLocks);
 const trackHoldMS=500;
 let trackPress=null,clearHeld=false,clearNext=false,stockClickEnabled=false;
@@ -1209,7 +1209,8 @@ function paintTransport(){
 let stockFixedVelocity=false;
 function render(){
  const stock=rig.stockSampleTuning();
- if((view==="DrumPads"||view==="Tempo")&&!stock)view="Steps";
+ if((view==="DrumPads"||view==="Tempo"||view==="SideChain")&&!stock)view="Steps";
+ tracks.forEach((track,lane)=>rig.setRhythmSideChain(lane,{source:track.sideChainSource??0,preset:stock?(track.sideChainPreset??0):0}));
  if(view==="ExpandedNote"&&!stockExpandedAvailable())leaveRhythmEffectView();
  const tempoKey=$("tempoKey");
  tempoKey.classList.toggle("active",view==="Tempo");
@@ -1257,6 +1258,9 @@ function render(){
  }else if(view==="ExpandedNote"){
    $("first").setAttribute("aria-label","Octave down");
    $("second").setAttribute("aria-label","Octave up");
+ }else if(view==="SideChain"){
+   $("first").setAttribute("aria-label","Previous Side Chain tracks");
+   $("second").setAttribute("aria-label","Next Side Chain tracks");
  }else if(view==="DrumPads"){
    $("first").setAttribute("aria-label","Left-handed Drum Pads");
    $("second").setAttribute("aria-label","Right-handed Drum Pads");
@@ -1404,9 +1408,11 @@ function render(){
  if(liveDrumGrid.hidden)cancelLiveDrumRepeat();
  else paintLiveDrumRepeat();
  $("seqView").classList.toggle("active",view==="Steps"||view==="ExpandedNote");$("mixerKey").classList.toggle("active",view==="FX"||mixer.open);
- $("fxView").classList.toggle("active",view==="TrackFX");$("fxView").setAttribute("aria-pressed",view==="TrackFX");
+ const stockFxView=view==="TrackFX"||view==="SideChain";
+ $("fxView").classList.toggle("active",stockFxView);$("fxView").setAttribute("aria-pressed",stockFxView);
  const recState=(organArmed||padArmed||rings.recording||bassArmed)?" · REC ARMED":"";
  $("viewInfo").textContent=(view==="Tempo"?`Tempo/Swing · ${bpm()} BPM · Swing ${stockSwing}% · Click ${stockClickLevel}%`:view==="DrumPads"?"Live Drum Pads · "+(stockFixedVelocity?"Fixed at 96":"Variable velocity")+" · Audition only":view==="TrackFX"?"Track FX · "+(sendFamily==="delay"?"Delay":"Reverb")+" sends · Session only":view==="FX"?"Demo pack: hold pad 27 for 1/16 Gater. Pad 16 latches for this view only. Other pads are not implemented.": (buddyPlayRack?"Buddy Grid · Track 1 Drum Kit · Sounds ":"Tracks ")+(Math.floor(tr/4)*4+1)+"–"+(Math.floor(tr/4)*4+4)+" · Steps "+(page*8+1)+"–"+(page*8+8)+(buddyPlayRack?(kitFollow?" · Follow ON":" · Pinned (tap Patterns to follow)"):""))+recState;
+ paintSideChain(cueOverlay||packPicker?.active());
  paintExpandedNote(cueOverlay||packPicker?.active());
  paintStockStepEditor(cueOverlay||packPicker?.active());
  paintStockSampleMode(cueOverlay||packPicker?.active());
@@ -1908,6 +1914,61 @@ for(let number=1;number<=32;number++){
    button.setAttribute("aria-pressed","false");
    button.onclick=()=>{cancelDials();sendFamily=kind;render();};
  }
+}
+const sideChainGrid=el("div",effects.parentElement,"grid stock-side-chain");
+sideChainGrid.hidden=true;
+sideChainGrid.setAttribute("role","group");
+sideChainGrid.setAttribute("aria-label","Rhythm Side Chain pads");
+let sideChainTarget=0;
+const sideChainPads=[];
+for(let i=0;i<32;i++){
+ const pad=el("button",sideChainGrid,"pad");
+ pad.type="button";pad.dataset.pad=i+1;
+ sideChainPads.push(pad);
+ if(i>=8&&i<16){
+   pad.disabled=true;pad.setAttribute("aria-hidden","true");continue;
+ }
+ pad.onclick=()=>{
+   if(sideChainGrid.hidden||cardBusy)return;
+   if(i<8){
+     const track=tracks[sideChainTarget];
+     if((track.sideChainSource??0)===i)return;
+     if(i===0)delete track.sideChainSource;else track.sideChainSource=i;
+   }else{
+     const lane=(sideChainTarget&~1)+((i-16)>>3),track=tracks[lane],preset=i%8;
+     sideChainTarget=lane;
+     if((track.sideChainPreset??0)===preset){render();return;}
+     if(preset===0)delete track.sideChainPreset;else track.sideChainPreset=preset;
+   }
+   dirty();render();
+ };
+}
+function paintSideChain(covered){
+ sideChainGrid.hidden=view!=="SideChain"||Boolean(covered);
+ if(sideChainGrid.hidden)return;
+ const selected=tracks[sideChainTarget],first=sideChainTarget&~1;
+ sideChainPads.forEach((pad,i)=>{
+   if(pad.disabled)return;
+   if(i<8){
+     pad.textContent=i+1;pad.dataset.sideSource="";
+     pad.style.setProperty("--ink",tracks[i].color);
+     pad.setAttribute("aria-label","Trigger track "+(i+1));
+     pad.setAttribute("aria-pressed",String((selected.sideChainSource??0)===i));
+   }else{
+     const lane=first+((i-16)>>3),preset=i%8;
+     pad.textContent=preset===0?"Off":preset;pad.dataset.sidePreset=preset;
+     pad.style.setProperty("--ink",tracks[lane].color);
+     pad.setAttribute("aria-label",`Track ${lane+1} ${preset===0?"Off":"preset "+preset}`);
+     pad.setAttribute("aria-pressed",String((tracks[lane].sideChainPreset??0)===preset));
+   }
+ });
+ $("viewInfo").textContent=`Side Chain · Tracks ${first+1}–${first+2} · Target ${sideChainTarget+1}`;
+}
+function openSideChain(){
+ if(packPicker?.active())packPicker.close();
+ cuePads?.cancel();
+ cancelStepModifiers();closeMixer();leaveRhythmEffectView();cancelDials();cancelAll();
+ sideChainTarget=tr;view="SideChain";render();
 }
 function leaveRhythmEffectView(){
  if(view==="Steps")return;
@@ -2505,7 +2566,12 @@ function openFocusedEffects(fromFm1=false){
  return false;
 }
 function openTrackFX(event){
- if(shiftHeld()||event.shiftKey){msg("Side Chain is not implemented in the simulator.");return;}
+ if(shiftHeld()||event.shiftKey){
+   if(rig.stockSampleTuning())openSideChain();
+   else msg("Side Chain is not implemented in the simulator.");
+   return;
+ }
+ if(view==="TrackFX"&&rig.stockSampleTuning()){openSideChain();return;}
  if(openFocusedEffects()||view==="TrackFX")return;
  cancelStepModifiers();closeMixer();leaveRhythmEffectView();cancelDials();cancelAll();view="TrackFX";render();
 }
@@ -2633,6 +2699,11 @@ function rhythmArrow(delta){
  if(stockMixerArrows()){
    const next=delta>0?"pan":"volume";
    if(mixerMacroPage!==next){cancelDials();mixerMacroPage=next;render();}
+   return;
+ }
+ if(view==="SideChain"){
+   const pair=clamp((sideChainTarget>>1)-delta,0,3);
+   sideChainTarget=pair*2+(sideChainTarget%2);render();
    return;
  }
  if(view==="DrumPads"){
@@ -2976,6 +3047,7 @@ async function loadProject(initial=false){if(cardBusy)return;modulePanel?.startT
  }
  if(p.version!==3||!int(p.patternLength,8,64)||p.patternLength%8||!validSteps(p.steps,8*stride)||!Array.isArray(p.tracks)||p.tracks.length!==8||!p.tracks.every(t=>t&&typeof t.mute==="boolean"&&/^#[0-9a-f]{6}$/i.test(t.color)&&Array.isArray(t.macro)&&t.macro.length===8&&t.macro.every(v=>int(v,0,127))))throw Error();
  p.tracks.forEach((t,i)=>{if(t.sound===undefined)t.sound=i;if(!int(t.sound,0,7)||(t.sampleMode!==undefined&&!stockSampleModes.includes(t.sampleMode))||(t.sampleReverse!==undefined&&typeof t.sampleReverse!=="boolean")
+  ||(t.sideChainPreset!==undefined&&!int(t.sideChainPreset,0,7))||(t.sideChainSource!==undefined&&!int(t.sideChainSource,0,7))
   ||(t.sampleChoke!==undefined&&typeof t.sampleChoke!=="boolean")||(t.stockStepLength!==undefined&&![16,32].includes(t.stockStepLength))
   ||(t.stockStart!==undefined&&!int(t.stockStart,0,31))||(t.stockEnd!==undefined&&!int(t.stockEnd,0,31))
   ||(t.stockStart??0)>(t.stockEnd??31)
