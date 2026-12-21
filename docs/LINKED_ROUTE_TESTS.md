@@ -113,13 +113,17 @@ Only the real 7474 host can answer what the stand-ins assume:
 - Does the host re-send Start after a restart, and does the running bit line the playhead back up?
 - Does the image CRC check pass on the real loader?
 
-The emulation dashboard (`tools/emulation_dashboard`) already pairs the FM-1 host with the Renode 7474 guest. Add a Go CR rehearsal:
+**Rehearsal ([#542](https://github.com/jason-bohan/CircuitBuddy/issues/542)):** [`tools/emulation_dashboard/go_cr_renode.py`](../tools/emulation_dashboard/go_cr_renode.py), run by [`tests/bench/test_go_cr_renode.py`](../tests/bench/test_go_cr_renode.py) with `CB_LIVE_RHYTHM_PANEL=1`. It needs the owner's staged 7474 guest and Renode 1.17.1, so it can't run in CI. It:
 
-- load `02cbgrid.mod` from the synthetic card image, never the owner's card
-- drive SEL from the FM-1 host
-- read the guest's LED frame buffer before and after
+- builds a synthetic FAT32 card with only `Modules/02cbgrid.mod` under `build/go-cr-renode/`. The guest opens it read-only; the owner's card is never used.
+- opens Buddy Grid with the picker (`06 00`, then `06 01 pad`) and checks its published status at `0x3d0` over `7D`
+- starts the transport with the panel's Play switch
+- runs the bridge's own Go CR uploader (`jacquardPort().view` in `web/jacquard-record.js`, under Node via `go_cr_view.mjs`) for Track 3, base 63, page 2
+- with `--bad-crc`, also writes a wrong image checksum, records the loader's answer, and reopens the module from the card
 
-Gate it on `CB_LIVE_RHYTHM_PANEL` like the other live bench tests, and record its JSON under `docs/evidence/`. It needs the owner's local `7474.bin`, so it can't run in CI.
+It saves the answers to `docs/evidence/go-cr-renode-7474.json`. The guest's LED buffer isn't on USB, so "how long the pads are dark" is recorded as three times from the first `04` write: the `05` acknowledgement, the module's first MIDI word after it, and the first status read that shows it running. The guest's panel has only Play, so no Rhythm gesture can open a synth Note view. The script reports the pads as released (`safe` 1) to the uploader, which is the only check that flag feeds, and the evidence says so (`safe_assumed`). The FM-1's SEL side is already covered by the linked Go CR test.
+
+[`tests/linked/test_go_cr_renode_script.py`](../tests/linked/test_go_cr_renode_script.py) runs the same script against the Rhythm stand-in in CI, so the script itself is checked before each bench run.
 
 ## Step 4 · Owner bench
 
