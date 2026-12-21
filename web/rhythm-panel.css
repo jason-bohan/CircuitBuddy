@@ -139,6 +139,18 @@
 .rhythm-case .stock-side-chain [data-side-preset="0"] {background:#713537;color:#fff}
 .rhythm-case .stock-side-chain [data-side-preset="0"][aria-pressed="true"] {background:#e95357;color:#181616}
 
+/* Unavailable count choices keep their grid cells; Slice follows the lane colour. */
+.rhythm-case .stock-probability [data-slice-count][hidden] {display:block;visibility:hidden}
+.rhythm-case .stock-probability [data-note-mode]:not([aria-pressed="true"]) {background:#613642;color:#ffe9f1}
+.rhythm-case .stock-slice-note[hidden] {display:none}
+.rhythm-case .stock-slice-note [data-slice]:not(:disabled) {
+  background:color-mix(in srgb,var(--ink) 70%,#fff);color:#242624
+}
+.rhythm-case .stock-slice-note [data-slice][aria-pressed="true"]:not(:disabled) {background:#f8f6eb}
+.rhythm-case .stock-slice-note [data-slice]:disabled {color:transparent;opacity:.45}
+.rhythm-case .stock-slice-note [data-slice-step][data-hit="true"] {background:var(--ink);opacity:.67}
+.rhythm-case .stock-slice-note [data-slice-step][data-cursor="true"] {box-shadow:inset 0 0 0 2px #fff}
+
 /* OXI convention: soft active pads and a white selected rate/latch. */
 .rhythm-case .stock-drum-pads [data-repeat-rate] {--ink:#a888d9;font-size:clamp(6px,1.2cqw,11px)}
 .rhythm-case .stock-drum-pads [data-repeat-latch] {--ink:#cdd4cd;font-size:clamp(6px,1.2cqw,11px)}

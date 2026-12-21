@@ -233,7 +233,9 @@ function fillStep(lane,tick,verse){
 }
 const probabilityLevel=hit=>hit.probability??8;
 const gateLength=hit=>hit.gate??1;
-const stockSampleModes=["one-shot","gated","loop"];
+const stockSampleModes=["one-shot","gated","loop"],stockSliceCounts=[4,8,16];
+const stockSliceMode=track=>track.sampleNoteMode==="slice";
+const stockSliceCount=track=>track.sampleSliceCount??16;
 function stockAudition(track){
  if(!rig.stockSampleTuning())return;
  const reverse=track.sampleReverse===true,choke=track.sampleChoke===true;
@@ -1189,7 +1191,10 @@ function sendState(force=false){
 $("drumSound").replaceChildren(...names.map((name,i)=>new Option(name,String(i))));
 $("drumSound").onchange=async e=>{
  const lane=tr,track=tracks[lane];track.sound=Number(e.target.value);dirty();render();
- await enable();rig.drum(track.sound,96,rig.ctx.currentTime,track.macro,lane,stockAudition(track));render();
+ await enable();
+ const macro=rig.stockSampleTuning()&&stockSliceMode(track)
+   ?track.macro.map((value,i)=>i===1?0:i===2?127:value):track.macro;
+ rig.drum(track.sound,96,rig.ctx.currentTime,macro,lane,stockAudition(track));render();
 };
 function paintTransport(){
  $("ringsUndo").disabled=starting||clock!==null||!rings.canUndo;
@@ -1212,6 +1217,7 @@ function render(){
  if((view==="DrumPads"||view==="Tempo"||view==="SideChain")&&!stock)view="Steps";
  tracks.forEach((track,lane)=>rig.setRhythmSideChain(lane,{source:track.sideChainSource??0,preset:stock?(track.sideChainPreset??0):0}));
  if(view==="ExpandedNote"&&!stockExpandedAvailable())leaveRhythmEffectView();
+ if(view==="SliceNote"&&!stockSliceAvailable())leaveRhythmEffectView();
  const tempoKey=$("tempoKey");
  tempoKey.classList.toggle("active",view==="Tempo");
  if(stock)tempoKey.setAttribute("aria-pressed",String(view==="Tempo"));
@@ -1407,13 +1413,14 @@ function render(){
  liveDrumGrid.hidden=view!=="DrumPads"||Boolean(cueOverlay)||Boolean(packPicker?.active());
  if(liveDrumGrid.hidden)cancelLiveDrumRepeat();
  else paintLiveDrumRepeat();
- $("seqView").classList.toggle("active",view==="Steps"||view==="ExpandedNote");$("mixerKey").classList.toggle("active",view==="FX"||mixer.open);
+ $("seqView").classList.toggle("active",view==="Steps"||view==="ExpandedNote"||view==="SliceNote");$("mixerKey").classList.toggle("active",view==="FX"||mixer.open);
  const stockFxView=view==="TrackFX"||view==="SideChain";
  $("fxView").classList.toggle("active",stockFxView);$("fxView").setAttribute("aria-pressed",stockFxView);
  const recState=(organArmed||padArmed||rings.recording||bassArmed)?" · REC ARMED":"";
  $("viewInfo").textContent=(view==="Tempo"?`Tempo/Swing · ${bpm()} BPM · Swing ${stockSwing}% · Click ${stockClickLevel}%`:view==="DrumPads"?"Live Drum Pads · "+(stockFixedVelocity?"Fixed at 96":"Variable velocity")+" · Audition only":view==="TrackFX"?"Track FX · "+(sendFamily==="delay"?"Delay":"Reverb")+" sends · Session only":view==="FX"?"Demo pack: hold pad 27 for 1/16 Gater. Pad 16 latches for this view only. Other pads are not implemented.": (buddyPlayRack?"Buddy Grid · Track 1 Drum Kit · Sounds ":"Tracks ")+(Math.floor(tr/4)*4+1)+"–"+(Math.floor(tr/4)*4+4)+" · Steps "+(page*8+1)+"–"+(page*8+8)+(buddyPlayRack?(kitFollow?" · Follow ON":" · Pinned (tap Patterns to follow)"):""))+recState;
  paintSideChain(cueOverlay||packPicker?.active());
  paintExpandedNote(cueOverlay||packPicker?.active());
+ paintSliceNote(cueOverlay||packPicker?.active());
  paintStockStepEditor(cueOverlay||packPicker?.active());
  paintStockSampleMode(cueOverlay||packPicker?.active());
  if(view==="FX")paintGridPerformance();
@@ -1974,13 +1981,16 @@ function leaveRhythmEffectView(){
  if(view==="Steps")return;
  if(view==="DrumPads")cancelLiveDrumRepeat(true);
  if(view==="ExpandedNote")cancelExpandedNote();
+ if(view==="SliceNote")cancelSliceNote();
  if(view==="FX")clearGridPerformance();
  if(view==="TrackFX")cancelDials();
  if(inStockStepEditor())stockStepPress=null;
  view="Steps";
 }
 const stockStepEditAvailable=()=>rig.stockSampleTuning()&&!editingFill;
-const stockExpandedAvailable=()=>stockStepEditAvailable()&&!(rhythmFixture&&rhythmAssigned===tr+1);
+const stockSampleNoteAvailable=()=>stockStepEditAvailable()&&!(rhythmFixture&&rhythmAssigned===tr+1);
+const stockExpandedAvailable=()=>stockSampleNoteAvailable()&&!stockSliceMode(tracks[tr]);
+const stockSliceAvailable=()=>stockSampleNoteAvailable()&&stockSliceMode(tracks[tr]);
 const expandedGrid=el("div",$("grid").parentElement,"grid stock-expanded-note");
 $("grid").after(expandedGrid);expandedGrid.hidden=true;
 expandedGrid.setAttribute("role","group");
@@ -2029,6 +2039,7 @@ function paintExpandedNote(covered){
  $("viewInfo").textContent="Track "+(tr+1)+" · Expanded Note · Audition only";
 }
 function openExpandedNote(){
+ if(stockSliceAvailable()){msg("Live slice recording is not available. Use Note to audition slices.");return;}
  if(!stockExpandedAvailable()){msg("Expanded Note is only available on stock sample tracks.");return;}
  if(view==="ExpandedNote"){leaveRhythmEffectView();render();return;}
  if(packPicker?.active())packPicker.close();
@@ -2039,6 +2050,57 @@ function openExpandedNote(){
 function changeExpandedOctave(delta){
  expandedOctave=delta?clamp(expandedOctave+delta,-3,3):0;
  expandedSelected=null;render();
+}
+const sliceGrid=el("div",$("grid").parentElement,"grid stock-slice-note");
+expandedGrid.after(sliceGrid);sliceGrid.hidden=true;
+sliceGrid.setAttribute("role","group");
+sliceGrid.setAttribute("aria-label","Slice Note pads");
+const sliceKeys=[],sliceSteps=[];
+let sliceEpoch=0,sliceSelected=-1;
+function cancelSliceNote(){sliceEpoch++;sliceSelected=-1;}
+for(let i=0;i<32;i++){
+ const key=el("button",sliceGrid,"pad");
+ key.type="button";key.dataset.pad=i+1;
+ if(i<16){
+   key.disabled=true;key.dataset.sliceStep=i;
+   sliceSteps.push(key);continue;
+ }
+ const index=i-16;
+ key.dataset.slice=index;key.textContent=index+1;
+ key.setAttribute("aria-label","Slice "+(index+1));
+ sliceKeys.push(key);
+ function play(pressure){
+   if(sliceGrid.hidden||key.disabled)return;
+   const lane=tr,track=tracks[lane],count=stockSliceCount(track),epoch=sliceEpoch;
+   const velocity=stockFixedVelocity?96:pressure>0?clamp(Math.round(pressure*127),1,127):127;
+   const playback={...stockAudition(track),slice:{index,count}};
+   sliceSelected=index;
+   paintSliceNote(false);
+   enable().then(()=>{
+     if(epoch!==sliceEpoch||sliceGrid.hidden||lane!==tr)return;
+     rig.drum(track.sound,velocity,rig.ctx.currentTime,track.macro,lane,playback);
+   }).catch(()=>msg("Audio unavailable"));
+ }
+ bindLiveDrumHold(key,(_owner,pressure)=>play(pressure),()=>{});
+ key.onclick=e=>{if(e.detail===0)play(0);};
+}
+function paintSliceNote(covered){
+ sliceGrid.hidden=view!=="SliceNote"||Boolean(covered);
+ if(sliceGrid.hidden)return;
+ const track=tracks[tr],count=stockSliceCount(track),base=Math.floor(page/2)*16;
+ sliceSteps.forEach((key,i)=>{
+   const step=steps[tr*stride+base+i];
+   key.style.setProperty("--ink",track.color);
+   key.dataset.hit=String(step.on&&!step.muted);
+   key.dataset.cursor=String(laneCursor(tr)===base+i);
+   key.setAttribute("aria-label","Step "+(base+i+1)+" · read only");
+ });
+ sliceKeys.forEach((key,i)=>{
+   key.disabled=i>=count;
+   key.style.setProperty("--ink",track.color);
+   key.setAttribute("aria-pressed",String(i===sliceSelected));
+ });
+ $("viewInfo").textContent="Track "+(tr+1)+" · Slice Note · "+count+" slices · Audition only";
 }
 const stockStepPageAvailable=()=>stockStepEditAvailable()&&!mixer.open&&!cuePads?.active()&&!packPicker?.active()&&
  (view==="Steps"||inStockStepEditor());
@@ -2052,11 +2114,36 @@ const sampleModeGrid=el("div",$("grid").parentElement,"grid stock-probability");
 stockStepGrid.after(sampleModeGrid);sampleModeGrid.hidden=true;
 sampleModeGrid.setAttribute("role","group");
 sampleModeGrid.setAttribute("aria-label","Sample Playback Mode");
-const sampleModePads=[];
+const sampleModePads=[],sampleSliceCountPads=[],sampleNoteModePads=[];
 let sampleReversePad,sampleChokePad;
 for(let i=0;i<32;i++){
  const mode=stockSampleModes[i-24],p=el("button",sampleModeGrid,"pad");
  p.type="button";p.disabled=!mode&&i!==27&&i!==28;
+ if(i>=21&&i<=23){
+   const count=stockSliceCounts[i-21];
+   sampleSliceCountPads.push(p);
+   p.textContent=count+" slices";p.dataset.pad=i+1;p.dataset.sliceCount=count;
+   p.hidden=true;
+   p.onclick=()=>{
+     const track=tracks[tr];
+     if(sampleModeGrid.hidden||cardBusy||!stockSliceMode(track)||stockSliceCount(track)===count)return;
+     if(count===16)delete track.sampleSliceCount;else track.sampleSliceCount=count;
+     dirty();render();
+   };
+   continue;
+ }
+ if(i===30||i===31){
+   const slice=i===31;
+   sampleNoteModePads.push(p);p.disabled=false;
+   p.textContent=slice?"Slice":"Keyboard";p.dataset.pad=i+1;p.dataset.noteMode="";
+   p.onclick=()=>{
+     const track=tracks[tr];
+     if(sampleModeGrid.hidden||cardBusy||stockSliceMode(track)===slice)return;
+     if(slice)track.sampleNoteMode="slice";else delete track.sampleNoteMode;
+     dirty();render();
+   };
+   continue;
+ }
  if(i===27){
    sampleReversePad=p;
    p.textContent="Reverse";p.dataset.pad=28;p.dataset.sampleReverse="";
@@ -2101,7 +2188,13 @@ function paintStockSampleMode(covered){
  });
  sampleReversePad.setAttribute("aria-pressed",String(lane.sampleReverse===true));
  sampleChokePad.setAttribute("aria-pressed",String(lane.sampleChoke===true));
- $("viewInfo").textContent="Track "+(tr+1)+" · Sample Playback Mode"+(lane.sampleReverse?" · Reverse":"")+(lane.sampleChoke?" · Choke":"");
+ const slice=stockSliceMode(lane);
+ sampleNoteModePads.forEach((p,i)=>p.setAttribute("aria-pressed",String(Boolean(i)===slice)));
+ sampleSliceCountPads.forEach((p,i)=>{
+   p.hidden=!slice;p.disabled=!slice;
+   p.setAttribute("aria-pressed",String(stockSliceCount(lane)===stockSliceCounts[i]));
+ });
+ $("viewInfo").textContent="Track "+(tr+1)+" · Sample Playback Mode"+(lane.sampleReverse?" · Reverse":"")+(lane.sampleChoke?" · Choke":"")+(slice?" · "+stockSliceCount(lane)+" slices":"");
 }
 const stockVelocityLevel=i=>Math.min((i+1)*8,127);
 function editStepVelocity(value){
@@ -2384,6 +2477,7 @@ $("closeOrganRoll").onclick=()=>{rollOpen=false;render();$("openOrganRoll").focu
 $("organRollPlay").onclick=$("organPlay").onclick=()=>togglePlay();
 $("organAudition").onclick=()=>$("audition").click();
 function openSequencer(){if(packPicker?.active())packPicker.close();cancelStepModifiers();closeMixer();leaveRhythmEffectView();
+ if(stockSliceAvailable()){cuePads?.cancel();cancelDials();cancelAll();view="SliceNote";render();return;}
  if(buddyPlayRack && (keySound.value==="drums"||padSelected())){
    kitPages=true;openPage("step");return;
  }
@@ -2658,7 +2752,7 @@ for(const event of ["keydown","keyup"])window.addEventListener(event,e=>{
  paintShift();
 });
 function cancelPanelButtons(){
- cancelExpandedNote();
+ cancelExpandedNote();cancelSliceNote();
  cancelLiveDrumRepeat(true);
  if(!liveDrumGrid.hidden)paintLiveDrumRepeat();
  cuePads?.cancel();
@@ -3048,6 +3142,8 @@ async function loadProject(initial=false){if(cardBusy)return;modulePanel?.startT
  if(p.version!==3||!int(p.patternLength,8,64)||p.patternLength%8||!validSteps(p.steps,8*stride)||!Array.isArray(p.tracks)||p.tracks.length!==8||!p.tracks.every(t=>t&&typeof t.mute==="boolean"&&/^#[0-9a-f]{6}$/i.test(t.color)&&Array.isArray(t.macro)&&t.macro.length===8&&t.macro.every(v=>int(v,0,127))))throw Error();
  p.tracks.forEach((t,i)=>{if(t.sound===undefined)t.sound=i;if(!int(t.sound,0,7)||(t.sampleMode!==undefined&&!stockSampleModes.includes(t.sampleMode))||(t.sampleReverse!==undefined&&typeof t.sampleReverse!=="boolean")
   ||(t.sideChainPreset!==undefined&&!int(t.sideChainPreset,0,7))||(t.sideChainSource!==undefined&&!int(t.sideChainSource,0,7))
+  ||(t.sampleNoteMode!==undefined&&!["keyboard","slice"].includes(t.sampleNoteMode))
+  ||(t.sampleSliceCount!==undefined&&!stockSliceCounts.includes(t.sampleSliceCount))
   ||(t.sampleChoke!==undefined&&typeof t.sampleChoke!=="boolean")||(t.stockStepLength!==undefined&&![16,32].includes(t.stockStepLength))
   ||(t.stockStart!==undefined&&!int(t.stockStart,0,31))||(t.stockEnd!==undefined&&!int(t.stockEnd,0,31))
   ||(t.stockStart??0)>(t.stockEnd??31)
