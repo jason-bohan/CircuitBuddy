@@ -5,8 +5,17 @@
 // the FM-1 plays those keys on the chosen tracks, two octaves below its own.
 #include <module_common.h>
 
+/* On host 7474 (abi 4) the picker reads, never writes, the loaded patterns to light
+ * the free tracks: the request block follows the image, the handshake is MAILBOX[0]. */
+MC_CAPABILITY(MC_CAP_PW, 0x3f4);
+#define MAILBOX ((volatile uint32_t *)0x3f4u)
+
 enum { BUTTON_NOTE = 9, BUTTON_DOWN = 19, BUTTON_UP = 20, BUTTON_PROJECTS = 26, BUTTON_SHIFT = 27 };
-struct picker { uint8_t leds[96], mask, shift, closing, send, keyboard; uint32_t held; };
+struct picker {
+    uint8_t leds[96], mask, shift, closing, send, keyboard;
+    uint8_t used, known, op, seq, bank, wait;   /* tracks with notes, tracks read, the read in flight */
+    uint32_t held;
+};
 #define PICK ((struct picker *)MC_RAM)
 
 static unsigned midi(unsigned msg) {
@@ -39,6 +48,41 @@ static void release_keys(void) {
     for (unsigned p = 0; p < 32; ++p) if (PICK->held >> p & 1) piano(p, 0);
 }
 
+/* Read four tracks' current patterns at a time, tracks 1-4 then 5-8, again every
+ * second or so, so a pattern recorded while the picker is open is seen. */
+static void read_patterns(void) {
+    if (mc_abi() < 4) return;
+    volatile struct mc_pw_req *q = mc_pw_block();
+    unsigned word = MAILBOX[0], tag = word >> 24;
+    if (PICK->op) {
+        if (tag != MC_PW_D || ((word >> 16) & 255) != PICK->seq) return;
+        mc_dmb();
+        unsigned ok = (word & 65535) == MC_PW_OK;
+        if (ok) for (unsigned i = 0; i < q->n && i < 4; ++i) {
+            unsigned t = q->e[i].track, notes = 0;
+            if (t >= 8) continue;
+            for (unsigned s = 0; s < 32; ++s) notes |= q->e[i].old[s][1];
+            PICK->used = notes ? PICK->used | 1u << t : PICK->used & ~(1u << t);
+            PICK->known |= 1u << t;
+        }
+        MAILBOX[0] = 0;
+        PICK->op = 0;
+        if (ok) PICK->bank ^= 1;
+        PICK->wait = !ok ? 24 : PICK->bank ? 1 : 48;
+        return;
+    }
+    if (PICK->wait) { PICK->wait--; return; }
+    if (tag && tag != MC_PW_D) return;
+    q->magic = MC_PW_MAGIC;
+    q->zero = 0; q->zero2 = 0;
+    q->n = 4;
+    for (unsigned i = 0; i < 4; ++i) { q->e[i].track = (uint8_t)(4u * PICK->bank + i); q->e[i].flags = 0; }
+    q->op = PICK->op = MC_PW_READ;
+    q->seq = ++PICK->seq;
+    mc_dmb();
+    MAILBOX[0] = (MC_PW_P << 24) | ((unsigned)PICK->seq << 16);
+}
+
 static unsigned announce(void) {
     unsigned mask=PICK->mask, lane=0;
     // Single-lane and close beacons also work with the first Blunt build.
@@ -58,12 +102,21 @@ void init(uint8_t *leds) {
     mc_led_table(PICK->leds);
     PICK->mask = PICK->shift = PICK->closing = PICK->send = PICK->keyboard = 0;
     PICK->held = 0;
+    PICK->used = PICK->known = PICK->op = PICK->seq = PICK->bank = PICK->wait = 0;
 }
 
 void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
     (void)leds;
     if (PICK->closing) return;
     if (kind == 2 && index == BUTTON_SHIFT) { PICK->shift = !!value; return; }
+    /* Shift + Note: one tap chooses every track with no notes in its current pattern,
+     * or, before all eight are read (or on an older host), tracks 3-8 beside Buddy
+     * Backbeat's drums. */
+    if (kind == 2 && value && index == BUTTON_NOTE && PICK->shift && !PICK->keyboard) {
+        unsigned free = PICK->known == 0xffu ? (uint8_t)~PICK->used : 0;
+        PICK->mask = free ? free : 0xfcu; PICK->send = 1;
+        return;
+    }
     if (kind == 2 && value && index == BUTTON_NOTE && (PICK->mask || PICK->keyboard)) {
         release_keys();
         PICK->keyboard = !PICK->keyboard;
@@ -93,6 +146,12 @@ void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
 }
 
 uint32_t frame(uint8_t *leds, uint32_t frame_no) {
+    if (PICK->closing && PICK->op) {
+        /* Withdraw a read not yet taken; one the host took must finish before exit. */
+        unsigned tag = MAILBOX[0] >> 24;
+        if (tag == MC_PW_P) { MAILBOX[0] = 0; PICK->op = 0; }
+        else { read_patterns(); if (PICK->op) return 1; }
+    } else if (!PICK->closing) read_patterns();
     if (PICK->send || (PICK->mask && !(frame_no % 8))) PICK->send = !announce();
     if (PICK->keyboard) {
         /* White keys dim, black keys dimmer, every C bright (the OXI's root); held keys white. */
@@ -106,8 +165,10 @@ uint32_t frame(uint8_t *leds, uint32_t frame_no) {
     }
     for (unsigned i = 0; i < 8; ++i) {
         int selected = PICK->mask & (1u << i);
+        /* Chosen white; a free track (no notes) dim green; a track with notes, or not read yet, dim blue. */
+        int free = (PICK->known & ~PICK->used) >> i & 1;
         mc_rgb(PICK->leds, leds, i, selected ? 170 : 12,
-               selected ? 170 : 24, selected ? 170 : 35);
+               selected ? 170 : free ? 60 : 24, selected ? 170 : free ? 30 : 35);
     }
     for (unsigned p = 8; p < 32; ++p) mc_rgb(PICK->leds, leds, p, 0, 0, 0);
     return !PICK->closing;

@@ -2360,13 +2360,20 @@ static void cb_draw(void){
          * An animation tick repaints only the LED field; the bands around it
          * repaint when what they show changes, so they don't flicker. */
         static uint32_t shown;
-        unsigned voices=bp_count(direct.bp_mask),playing=!!bp_sounding();
-        uint32_t now=(uint32_t)voices|(direct.bp_ready?1u:0u)<<4|(uint32_t)direct.bp_choice<<5|playing<<13|(uint32_t)direct.bp_mask<<14;
+        unsigned voices=bp_count(direct.bp_mask),sounding=bp_sounding(),playing=!!sounding;
+        unsigned mono=direct.bp_ready && voices>1 && (bp_preset_flags()&BP_MONO);
+        uint32_t now=(uint32_t)voices|(direct.bp_ready?1u:0u)<<4|(uint32_t)direct.bp_choice<<5|playing<<13|(uint32_t)direct.bp_mask<<14|
+                     (uint32_t)sounding<<22|(uint32_t)mono<<26;
         if(full || now!=shown){
             char label[24];
-            if(voices==1){
+            if(voices==1 || mono){
+                /* One track plays: a single choice, or a mono preset on the lowest chosen track. */
                 unsigned i=0;while(!(direct.bp_mask&(1u<<i)))i++;
-                panel_value(label,"TRACK ",i+1,"");
+                panel_value(label,mono?"MONO TRACK ":"TRACK ",i+1,"");
+            }else if(direct.bp_ready){
+                /* Voices in use out of the chosen tracks: every Rhythm track plays one note. */
+                char *o=label;cb_number(sounding,o);while(*o)o++;*o++='/';
+                panel_value(o,"",voices," VOICES");
             }else panel_value(label,"",voices," VOICES");
             panel_header("BUDDY PLAY","RHYTHM",P_MINT,label);
             panel_title(direct.bp_ready?bp_name():"Buddy Play",playing?"PLAYING":"");
