@@ -41,6 +41,11 @@ static void direct_cache_clear(void){
     for(unsigned i=0;i<8;i++)direct_cache[i].valid=0;
     if(cb_drum_cached==1){cb_drum_cached=2;cb_dirty=1;}
 }
+/* The waveform on screen came over this link, and the link, pack or project it
+   belonged to has gone: stop showing it until a tap reads the new one. */
+static void direct_retire_wave(void){
+    if(cb_direct_view){cb_direct_view=2;cb_dirty=1;}   /* also redraws the reason */
+}
 /* The dock view owns a names-only map, separate from browser waveforms. */
 static const char *direct_kit_label(void){
     if(!direct.connected || !direct.known_project)return "Project unknown";
@@ -152,7 +157,7 @@ static void direct_show(unsigned row,const uint8_t *peaks,const char *name,unsig
     memcpy(cb_drum_peaks,peaks,sizeof cb_drum_peaks);
     cb_drum_cached=cached;
     cb_drum_revision++;panel_last_marker=0;panel_remember_sample(0);
-    cb_enter(CB_DRUM);cb_dirty=1;
+    cb_enter(CB_DRUM);cb_direct_view=1;cb_dirty=1;
 }
 /* The FM-1 image has no C library, so strlen and strncmp would not link. */
 static unsigned direct_same(const char *a,const char *b,unsigned n){
@@ -162,6 +167,7 @@ static unsigned direct_same(const char *a,const char *b,unsigned n){
 /* A finished, checked read: keep its peaks for this row, then show them
    unless a newer tap or local navigation superseded it. */
 static void direct_publish(int show){
+    if(show)cb_direct_view=1;   /* also when the same wave is read again and only its status changes */
     uint8_t peaks[200];
     for(unsigned i=0;i<100;i++){
         unsigned k=i*direct.wave.columns/100;
@@ -269,7 +275,7 @@ static void direct_finish_frame(unsigned n){
     if(n>=26 && !memcmp(h,direct_prefix,6) && h[6]==9 && h[25]<32){
         unsigned changed=direct.have_pack && h[25]!=direct.pack;
         unsigned kit_was_loading=direct.kit_loading;
-        if(changed){direct_kit_clear();direct_cache_clear();direct.have_map=direct.known_project=direct.live_mask=0;direct.wanted=0;}
+        if(changed){direct_retire_wave();direct_kit_clear();direct_cache_clear();direct.have_map=direct.known_project=direct.live_mask=0;direct.wanted=0;}
         unsigned remapped=memcmp(direct.channels,h+7,8)!=0;
         if(changed || remapped)direct.bp_ready=0;
         direct.pack=h[25];direct.have_pack=1;memcpy(direct.channels,h+7,8);
@@ -301,7 +307,7 @@ static void direct_finish_frame(unsigned n){
         uint8_t kind=direct_type();
         uint8_t dir[]={11,kind,direct.pack,2};
         uint8_t file[]={1,0,0,0,0,0,0,0,0,kind,direct.pack,(uint8_t)direct_slot(),2};
-        int ok=direct.job==DR_PROJECTS || direct.job==DR_NAMES || direct.job==DR_KIT_NAMES?direct_send(dir,sizeof dir,0):direct_send(file,sizeof file,0);
+        int ok=direct.job==DR_PROJECTS || direct.job==DR_NAMES || direct.job==DR_PLAY_NAMES || direct.job==DR_KIT_NAMES?direct_send(dir,sizeof dir,0):direct_send(file,sizeof file,0);
         if(!ok)direct_fail("USB busy - tap again");
         return;
     }
@@ -386,13 +392,16 @@ static void direct_poll_link(unsigned lost){
         unsigned was_rhythm=direct.connected;
         if(direct.raw)plat_usb_host_raw(0);
         unsigned was=direct.host;
+        if(was_rhythm)direct_retire_wave();
         direct_kit_clear();direct_cache_clear();
         memset(&direct,0,sizeof direct);
         direct.host=host;
         if(host==USBH_CONNECTED){
-            direct.connected=direct_product(plat_usb_host_name());
+            const char *name=plat_usb_host_name();
+            direct.connected=direct_product(name);
             if(direct.connected){plat_usb_host_raw(1);direct.raw=1;}
-            direct_status(direct.connected?"Rhythm connected":"Other USB MIDI device");
+            direct_status(direct.connected?"Rhythm connected":name && *name?"Other USB MIDI device":"USB MIDI name unknown");
+            if(cb_direct_view==2)cb_dirty=1;
         }else if(host==USBH_LOOKING)direct_status(was_rhythm?"Rhythm unplugged":"Looking for Rhythm");
         else if(was!=USBH_OFF)direct_status("USB device mode");
     }
@@ -469,10 +478,10 @@ static int direct_event(uint32_t pkt){
         if(direct.kit_loading || (direct.job>=DR_SETTINGS && direct.job<=DR_WAVE)){
             direct_end();direct.quiet=plat_ms()+250;
         }
-        direct_kit_clear();direct_cache_clear();direct.known_project=direct.have_map=direct.live_mask=direct.wanted=0;
+        direct_retire_wave();direct_kit_clear();direct_cache_clear();direct.known_project=direct.have_map=direct.live_mask=direct.wanted=0;
     }
     if(status==0xcf && key<64){
-        direct_kit_clear();direct_cache_clear();
+        direct_retire_wave();direct_kit_clear();direct_cache_clear();
         direct.bp_ready=0;
         direct.project=key;direct.known_project=1;direct.have_map=direct.live_mask=direct.wanted=0;
         if(direct.job!=DR_IDLE)direct_fail("Project changed - tap again");

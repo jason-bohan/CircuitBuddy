@@ -1,0 +1,218 @@
+diff --git a/bsp/chip/usb_host.c b/bsp/chip/usb_host.c
+index e4614f8..8fb174b 100644
+--- a/bsp/chip/usb_host.c
++++ b/bsp/chip/usb_host.c
+@@ -30,9 +30,11 @@ enum { S_DEVCTL = 15, S_TXTYPE = 24, S_TXINTERVAL = 25, S_RXTYPE = 26, S_RXINTER
+ enum { UH_MSG_NONE, UH_MSG_ON, UH_MSG_OFF, UH_MSG_MIDI, UH_MSG_NOMIDI, UH_MSG_LOW, UH_MSG_LOST };
+ #define UH_FIRST_ADDR 1u
+ #define UH_MAX_ERRORS 16u
++#define FELUCCA_USB_HOST_STATUS_RETRY 1                  /* CircuitBuddy: a descriptor whose status stage stalled is read once more */
+ #define UH_ROOT_TRIES 5u                                /* resets of a device that does not answer at all (uh_connect) */
+ 
+ static uint8_t uh_rx[64 + 4] __attribute__((aligned(4)));
++static uint8_t uh_ctl_status_stall;                      /* the last transfer's status stage stalled: 2 = after all its data, 1 = after some */
+ static uint8_t uh_cfg[320];                                  /* a configuration, cut short if longer */
+ static struct {
+     uint8_t want;                                       /* requested mode (main loop) */
+@@ -136,6 +138,7 @@ static int uh_ctl(uint8_t addr, uint8_t rt, uint8_t rq, uint16_t val, uint16_t i
+ {
+     uint32_t got = 0, n, i;
+     int r;
++    uh_ctl_status_stall = 0;
+     sie_wr(S_FADDR, addr);
+     sie_wr(S_INDEX, 0);
+     ep0buf[0] = rt;
+@@ -172,6 +175,7 @@ static int uh_ctl(uint8_t addr, uint8_t rt, uint8_t rq, uint16_t val, uint16_t i
+             got = len;
+         sie_wr(S_CSR0, 0x42u);                          /* status: StatusPkt | TxPktRdy (zero-length OUT) */
+         r = uh_csr0(0, 0x02u);
++        uh_ctl_status_stall = r == -2 ? (got == len ? 2u : 1u) : 0u;
+     } else {
+         sie_wr(S_CSR0, 0x60u);                          /* status: StatusPkt | ReqPkt (zero-length IN) */
+         r = uh_csr0(0x01u, 0);
+@@ -182,6 +186,16 @@ static int uh_ctl(uint8_t addr, uint8_t rt, uint8_t rq, uint16_t val, uint16_t i
+ }
+ 
+ #if FELUCCA_USB_HOST_NAME
++/* The name is optional for MIDI. Retry only a descriptor whose final status stage stalled; no new reset. */
++static int uh_name_desc(uint8_t addr, uint16_t val, uint16_t idx, uint16_t len, uint8_t *b, uint8_t mps)
++{
++    int r = uh_ctl(addr, 0x80, 6, val, idx, len, b, mps);
++    if (uh_ctl_status_stall) {
++        uh_wait(10);
++        r = uh_ctl(addr, 0x80, 6, val, idx, len, b, mps);
++    }
++    return r;
++}
+ static void uh_name_read(uint8_t addr, uint8_t mps)     /* main loop, after SET_CONFIGURATION */
+ {
+     uint8_t b[2u + 2u * UH_NAME_MAX], dd[18];
+@@ -189,11 +203,11 @@ static void uh_name_read(uint8_t addr, uint8_t mps)     /* main loop, after SET_
+     uint32_t i, n = 0;
+     int r;
+     uh_name[0] = 0;
+-    if (uh_ctl(addr, 0x80, 6, 0x0100, 0, 18, dd, mps) < 16 || !dd[15])   /* the device descriptor: iProduct */
++    if (uh_name_desc(addr, 0x0100, 0, 18, dd, mps) < 16 || !dd[15])   /* the device descriptor: iProduct */
+         return;
+     if (uh_ctl(addr, 0x80, 6, 0x0300, 0, 4, b, mps) >= 4 && b[1] == 3u)   /* string 0: the languages, the first */
+         lang = (uint16_t)(b[2] | b[3] << 8);
+-    r = uh_ctl(addr, 0x80, 6, (uint16_t)(0x0300u | dd[15]), lang, (uint16_t)sizeof b, b, mps);
++    r = uh_name_desc(addr, (uint16_t)(0x0300u | dd[15]), lang, (uint16_t)sizeof b, b, mps);
+     if (r < 2 || b[1] != 3u)
+         return;
+     if ((uint32_t)r > b[0])
+@@ -236,10 +250,17 @@ static int uh_probe(uint8_t depth, uh_midi_t *m)
+     if (total > sizeof uh_cfg)
+         total = sizeof uh_cfg;
+     if (total > 9u) {
+-        r = uh_ctl(addr, 0x80, 6, 0x0200, 0, (uint16_t)total, uh_cfg, mps);
+-        if (r < 9)
+-            return 0;
+-        total = (uint32_t)r;
++        /* A Circuit Rhythm behind a powered dock sent all 94 bytes, then stalled the status stage. Repeat the whole
++         * request: up to twice after a short read, once per downstream device after such a stall. Parse only a clean one. */
++        unsigned stalls = 0, attempt;
++        for (attempt = 0; ; attempt++) {
++            r = uh_ctl(addr, 0x80, 6, 0x0200, 0, (uint16_t)total, uh_cfg, mps);
++            if ((r < 0 && (!depth || uh_ctl_status_stall != 2u || stalls++)) || (r != (int)total && attempt == 2))
++                return 0;
++            if (r == (int)total)
++                break;
++            uh_wait(10);
++        }
+     }
+     if (cls == 9u)                                      /* a hub */
+         return depth == 0u ? uh_hub_probe(addr, mps, uh_cfg[5], m) : 0;
+diff --git a/bsp/tests/usb_host_test.c b/bsp/tests/usb_host_test.c
+index 9225400..8739808 100644
+--- a/bsp/tests/usb_host_test.c
++++ b/bsp/tests/usb_host_test.c
+@@ -85,6 +85,8 @@ static void *ep_radr[5];
+ static void *ep_tadr[5];
+ static uint32_t USB_CON0, line_state;
+ static uint8_t bus_dead;                /* nothing answers (cable pulled) */
++static unsigned short_cfg_once, cfg_stall_phase, cfg_status_stall_once;
++static unsigned product_status_stall_count;
+ static uint8_t ep0_timeout;             /* SETUP stays busy until the driver's deadline */
+ static uint32_t slow_until;              /* nothing answers before this many root resets (a device slow after a reset) */
+ static uint8_t devctl_ls;               /* the device is low speed */
+@@ -144,6 +146,7 @@ static int answer(dev_t_ *d, const uint8_t *s)
+     } else if (rt == 0x80 && rq == 6 && (val >> 8) == 2) {
+         memcpy(rsp, d->cfgd, d->cfglen);
+         n = d->cfglen;
++        if (short_cfg_once && d == &dev[KBD] && len > 64u) { n = 64u; short_cfg_once--; }
+     } else if (rt == 0x80 && rq == 6 && (val >> 8) == 3 && str_on) {   /* strings: languages, then iProduct (2) */
+         uint32_t i;
+         if ((val & 0xFFu) == 0) {
+@@ -243,10 +246,18 @@ static void mock_write(uint32_t r, uint32_t v)
+         common[r] = (uint8_t)v;
+     } else if (index_reg == 0 && r == 17 && ep_radr[0]) { /* EP0 CSR, host (the host code gave EP0 its buffer) */
+         dev_t_ *d = by_addr(common[0]);
++        static uint8_t trace_test_stall;
+         if (v == 0x0A) {
+             setup_requests++;
+             uint8_t s[8];
+             memcpy(s, ep_radr[0], 8);
++            trace_test_stall = d == &dev[KBD] && s[0]==0x80 && s[1]==6 && s[3]==2 && s[6]==94 && !s[7] ? cfg_stall_phase : 0;
++            if (trace_test_stall == 3 && cfg_status_stall_once) cfg_stall_phase = 0, cfg_status_stall_once = 0;
++            if (product_status_stall_count && d == &dev[KBD] && s[0]==0x80 && s[1]==6 && s[2]==2 && s[3]==3) {
++                product_status_stall_count--;
++                trace_test_stall = 3;
++            }
++            if (trace_test_stall==1) { regs[0][17]=0x04; return; }
+             if (ep0_timeout)
+                 regs[0][17] = 2;
+             else if (bus_dead || !d || root_resets < slow_until || !answer(d, s))
+@@ -254,6 +265,7 @@ static void mock_write(uint32_t r, uint32_t v)
+             else
+                 regs[0][17] = 0;
+         } else if (v == 0x20) {
++            if (trace_test_stall==2 && rsp_pos>=64) { regs[0][17]=0x04; return; }
+             uint32_t mps = d && d->mps0 ? d->mps0 : 8u, n = rsp_len - rsp_pos;
+             if (n > mps)
+                 n = mps;
+@@ -272,7 +284,7 @@ static void mock_write(uint32_t r, uint32_t v)
+                 pend_dev = 0;
+             }
+         } else if (v == 0x42) {
+-            regs[0][17] = bus_dead || !d ? 0x10 : 0;
++            regs[0][17] = trace_test_stall==3 ? 0x04 : bus_dead || !d ? 0x10 : 0;
+         } else {
+             regs[0][17] = (uint8_t)v;
+         }
+@@ -870,6 +882,47 @@ static void test_raw(void)
+     puts("USB host: raw input: every packet, padding left out, back-pressure, off again: OK");
+ }
+ 
++/* Configuration captured from an unmodified Circuit Rhythm (firmware 7474) in an emulator. */
++static void test_rhythm_7474_through_hub(void)
++{
++    static const uint8_t cfg[] = {9,2,125,0,3,1,0,128,250,8,11,0,2,1,3,0,0,9,4,0,0,0,1,1,0,0,9,36,1,0,1,9,0,1,1,9,4,1,0,2,1,3,0,0,7,36,1,0,1,50,0,6,36,2,1,1,8,9,36,3,1,2,1,1,1,10,9,5,1,2,64,0,0,0,0,5,37,1,1,1,9,5,129,2,64,0,0,0,0,5,37,1,1,2,8,11,2,1,8,6,80,6,9,4,2,0,2,8,6,80,6,7,5,130,2,64,0,1,7,5,2,2,64,0,1};
++    for (int truncated = 0; truncated < 2; truncated++) {
++        connect(HUB);
++        dev[HUB].port_dev[1] = 0;
++        dev[KBD].cfgd = cfg;
++        dev[KBD].cfglen = truncated ? 64 : sizeof cfg;
++        host_on();
++        if (truncated) {
++            assert(!enumerate());
++            assert(uh.msg == UH_MSG_NOMIDI);
++        } else {
++            assert(enumerate());
++            assert(uh.in_ep == 1 && uh.out_mps == 64);
++        }
++        usb_host_switch(0);
++        usb_host_task(fm1_ms);
++    }
++    puts("USB host: captured Rhythm 7474 config behind hub, full and truncated: OK");
++}
++
++/* The 94-byte configuration a physical Rhythm sent through a powered dock on 19 December 2026, then stalled the
++ * status stage of. Each case: {stalled phase, stall once, short once, connects} */
++static void test_rhythm_physical_config_through_hub(void)
++{
++    static const uint8_t cfg[] = {9,2,94,0,2,1,0,128,250,8,11,0,2,1,3,0,0,9,4,0,0,0,1,1,0,0,9,36,1,0,1,9,0,1,1,9,4,1,0,2,1,3,0,0,7,36,1,0,1,50,0,6,36,2,1,1,8,9,36,3,1,2,1,1,1,10,9,5,1,2,64,0,0,0,0,5,37,1,1,1,9,5,129,2,64,0,0,0,0,5,37,1,1,2};
++    static const uint8_t c[][4]={{0,0,0,1},{0,0,1,1},{1,0,0,0},{2,0,0,0},{3,0,0,0},{3,1,0,1}};
++    for(unsigned i=0;i<sizeof c/sizeof c[0];i++){
++        connect(HUB); dev[HUB].port_dev[1]=0; dev[KBD].cfgd=cfg; dev[KBD].cfglen=sizeof cfg;
++        cfg_stall_phase=c[i][0]; cfg_status_stall_once=c[i][1]; short_cfg_once=c[i][2];
++        host_on();
++        int ok=enumerate();
++        assert(!!ok==c[i][3]);
++        if(ok)assert(uh.in_ep==1 && uh.out_mps==64); else assert(uh.msg==UH_MSG_NOMIDI);
++        usb_host_switch(0); usb_host_task(fm1_ms); cfg_stall_phase=0;
++    }
++    puts("USB host: physical Rhythm config behind hub, stalls and short read: OK");
++}
++
+ static void test_no_midi(void)
+ {
+     connect(STICK);
+@@ -1069,6 +1122,18 @@ static void test_name(void)
+     str_on = 0;                                         /* the strings stall */
+     host_on(); assert(enumerate() && !strcmp(usb_host_name(), "") && uh.msg == UH_MSG_MIDI);
+     usb_host_switch(0); usb_host_task(fm1_ms); uh.msg = 0;
++    for (unsigned stalls = 1; stalls <= 2; stalls++) {
++        connect(HUB);
++        str_on = 1;
++        str_product = "Circuit Rhythm";
++        reads = str_reads;
++        product_status_stall_count = stalls;
++        host_on(); assert(enumerate() && uh.msg == UH_MSG_MIDI);
++        assert(!strcmp(usb_host_name(), stalls == 1 ? "Circuit Rhythm" : ""));
++        assert(str_reads == reads + 2u && !product_status_stall_count);
++        usb_host_switch(0); usb_host_task(fm1_ms); uh.msg = 0;
++    }
++    str_on = 0;
+     str_product = "Test Keys 25";
+     puts("USB host: the device's product string (direct, behind a hub, cut, ASCII; none: connected): OK");
+ }
+@@ -1244,6 +1309,8 @@ int main(void)
+     test_keyboard(1);
+     test_raw();
+     test_no_midi();
++    test_rhythm_7474_through_hub();
++    test_rhythm_physical_config_through_hub();
+     test_idle_hub(0);
+     test_idle_hub(1);
+     test_failed_probe();

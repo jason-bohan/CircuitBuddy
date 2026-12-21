@@ -43,7 +43,7 @@ These are device ELF section sizes in bytes, measured with `readelf -SW firmware
 
 The default build frees **20,552 bytes of pool and 5,312 bytes of BSS**. The browser's name buffer fell from 12,288 to 1,536 bytes. Selection still spans up to 128 entries. Crossing a 16-name boundary fetches the next window from the bridge. An older bridge can still supply its full listing, from which the device keeps the selected window.
 
-Both builds answer the logical display request on its incoming USB or BLE port. A USB browser can connect with Bluetooth off. For USB pixel debugging, build with `FM1B_MIRROR=1 python3 platform/fm1-base/tools/build.py firmware`. The default manifest sets `mirror = false`. Comparing the two current builds isolates the SDK mirror cost at 9,800 pool bytes and 5,872 BSS bytes. `nm -S` confirms the mirror buffers are absent from the default ELF.
+Both builds answer the logical display request on its incoming USB or BLE port. A USB browser can connect with Bluetooth off. For USB pixel debugging, build with `FM1B_MIRROR=1 python3 tools/build_fm1.py firmware`. The default manifest sets `mirror = false`. Comparing the two current builds isolates the SDK mirror cost at 9,800 pool bytes and 5,872 BSS bytes. `nm -S` confirms the mirror buffers are absent from the default ELF.
 
 The native simulator, phone decoder and bridge suites cover port isolation, USB reconnect, page boundaries and legacy listings. **Bench** checks remain for a physical browser connection, simultaneous USB and BLE viewing, and dropout counts while scrolling during playback.
 
