@@ -71,7 +71,7 @@ static void panel_remember_sample(unsigned ms);
    replaced or cleared; 1 what the cue did, for 1.5 s; 2 a kit Start/cutoff readout on the Kit page. */
 static char cb_band[64],cb_readout[40];
 static uint32_t cb_band_until,cb_readout_until;
-static unsigned cb_band_rev,cb_readout_rev,cb_readout_param,cb_readout_value,panel_paints;
+static unsigned cb_band_rev,cb_readout_rev,cb_readout_param,cb_readout_value,panel_paints,panel_key_paints;
 
 static int cb_bound(int value,int maximum){return value<0?0:value>maximum?maximum:value;}
 static unsigned cb_zoomed(void){return cb_view_lo!=0 || cb_view_hi!=CB_MARK_MAX;}
@@ -1637,7 +1637,7 @@ static void panel_keys(struct panel_key a,struct panel_key b,struct panel_key c)
         cv_text(x+4,8,&FONT_T,keys[i].key,P_TEXT);
         x=cv_text(x+w+4,6,&FONT_XS,keys[i].verb,color)+10;
     }
-    cv_blit(0,206);panel_paints++;
+    cv_blit(0,206);panel_paints++;panel_key_paints++;
 }
 #define PK(k,v,c) ((struct panel_key){k,v,c})
 #include "bass-panel.h"
@@ -2356,17 +2356,28 @@ static void cb_draw(void){
     case CB_ORGAN: panel_organ(full);break;
     case CB_FORMANT: panel_formant(full);break;
     case CB_BUDDY_PLAY: {
-        /* The emulator's LED screen (firmware/buddy-play-panel.h) with the knob pages. */
-        char label[24];
-        unsigned voices=bp_count(direct.bp_mask);
-        if(voices==1){
-            unsigned i=0;while(!(direct.bp_mask&(1u<<i)))i++;
-            panel_value(label,"TRACK ",i+1,"");
-        }else panel_value(label,"",voices," VOICES");
-        panel_header("BUDDY PLAY","RHYTHM",P_MINT,label);
-        panel_title(direct.bp_ready?bp_name():"Buddy Play",bp_sounding()?"PLAYING":"");
-        bp_draw_page(cb_knob_page<BP_PAGES?cb_knob_page:0,direct.status?direct.status:"Choose Rhythm track");
-        panel_keys(PK("KEYS","Play",P_SKY),PK("SELECT","Pages",P_MINT),PK("HOME","Back",0));
+        /* The emulator's LED screen (firmware/buddy-play-panel.h) with the knob pages.
+         * An animation tick repaints only the LED field; the bands around it
+         * repaint when what they show changes, so they don't flicker. */
+        static uint32_t shown;
+        unsigned voices=bp_count(direct.bp_mask),playing=!!bp_sounding();
+        uint32_t now=(uint32_t)voices|(direct.bp_ready?1u:0u)<<4|(uint32_t)direct.bp_choice<<5|playing<<13|(uint32_t)direct.bp_mask<<14;
+        if(full || now!=shown){
+            char label[24];
+            if(voices==1){
+                unsigned i=0;while(!(direct.bp_mask&(1u<<i)))i++;
+                panel_value(label,"TRACK ",i+1,"");
+            }else panel_value(label,"",voices," VOICES");
+            panel_header("BUDDY PLAY","RHYTHM",P_MINT,label);
+            panel_title(direct.bp_ready?bp_name():"Buddy Play",playing?"PLAYING":"");
+            shown=now;
+        }
+        bp_draw_page(cb_knob_page<BP_PAGES?cb_knob_page:0,direct.status?direct.status:"Choose Rhythm track",full);
+        static unsigned keys_rev;   /* the cue band hands the key row back when it clears */
+        if(full || keys_rev!=cb_band_rev){
+            panel_keys(PK("KEYS","Play",P_SKY),PK("SELECT","Pages",P_MINT),PK("HOME","Back",0));
+            keys_rev=cb_band_rev;
+        }
         break;
     }
     case CB_SYNTH:
@@ -2554,6 +2565,7 @@ int app_expect(const char *what,int *got){
     }
     else if(!strcmp(what,"cb_page"))*got=cb_page;
     else if(!strcmp(what,"panel_full_clears"))*got=panel_full_clears;
+    else if(!strcmp(what,"panel_key_paints"))*got=panel_key_paints;
     else if(!strcmp(what,"cb_rows"))*got=cb_rows;
     else if(!strcmp(what,"cb_band"))*got=cb_band[0]?(cb_band_until?2:1):0;
     else if(!strcmp(what,"cb_readout"))*got=cb_readout_until?(int)cb_readout_value:-1;

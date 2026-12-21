@@ -40,15 +40,24 @@ static int bp_release_mode(unsigned keep,int soft){
     return 1;
 }
 static int bp_release(unsigned keep){return bp_release_mode(keep,0);}
+/* The chosen preset's flags from buddy-play-names.h (loop, mono). */
+static unsigned bp_preset_flags(void){return direct.bp_choice<BP_NAMES?bp_flags[direct.bp_choice]:0;}
+/* The tracks that play: a mono preset plays one voice, on the first chosen track. */
+static unsigned bp_voices(void){return bp_preset_flags()&BP_MONO?bp_mask&-bp_mask:bp_mask;}
+static uint8_t bp_looped;   /* tracks this page set to Loop, to put back on a non-looping preset */
 static int bp_prepare(int poly){
+    unsigned loop=!!(bp_preset_flags()&BP_LOOP);
+    bp_loop_attack=loop;
     for(unsigned i=0;i<8;i++){
         unsigned bit=1u<<i;
         if(!(bp_mask&bit) || (direct.bp_prepared&bit))continue;
-        if(plat_midi_out_room(TO_USB)<(poly?4u:1u))return 0;
+        if(plat_midi_out_room(TO_USB)<4u)return 0;
         unsigned ch=direct.channels[i];
         bp_send(11,ch,8,direct.bp_slot);
+        /* A sustaining preset loops its take until note-off; the rest play it once, gated. */
+        if(poly || loop || (bp_looped&bit))bp_send(11,ch,12,loop?2:1);
+        bp_looped=(uint8_t)(loop?bp_looped|bit:bp_looped&~bit);
         if(poly){
-            bp_send(11,ch,12,1); /* Gated */
             bp_send(11,ch,15,0); /* Independent tails, no choke */
             bp_send(11,ch,16,0); /* Chromatic keyboard */
         }
@@ -129,7 +138,7 @@ static void bp_input(int preset,uint32_t keys,int visible){
         return;
     }
     direct.bp_shown=1;
-    unsigned poly=bp_mask&(bp_mask-1);
+    unsigned voices=bp_voices(),poly=voices&(voices-1);
     if(direct.bp_ready==1){
         if(!bp_prepare(poly))return;
         direct.bp_ready=2;direct_status("Play FM-1 keys");cb_dirty=1;
@@ -145,7 +154,7 @@ static void bp_input(int preset,uint32_t keys,int visible){
     }
     if(!bp_release_mode(!poly && bp_pending?0:keep,!(!poly && bp_pending)))return;
     for(unsigned pass=0;pass<2;pass++)for(unsigned i=0;i<8 && bp_pending;i++){
-        if(!(bp_mask&(1u<<i)) || bp_voice[i].key)continue;
+        if(!(voices&(1u<<i)) || bp_voice[i].key)continue;
         if(bp_env[i].phase==BPV_TAIL && !pass)continue;       /* steal a tail only when no track is free */
         if(plat_midi_out_room(TO_USB)<3u)return;
         unsigned k=0;

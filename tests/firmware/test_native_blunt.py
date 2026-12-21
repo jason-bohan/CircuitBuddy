@@ -122,10 +122,11 @@ class NativeBlunt(unittest.TestCase):
         events = [(int(t), int(s,16), int(k,16), int(v,16)) for t,s,k,v in
                   re.findall(r"(\d+) ms: ([89B][0-9A-F]) ([0-9A-F]{2}) ([0-9A-F]{2}) -> USBH",midi,re.I)]
         for ch in (3,4,10):
-            # Sample setup, then the Buddy Play knob defaults (buddy-play-knobs.h), then Level at the attack.
+            # Sample setup (Blunt sustains, so Loop), the knob defaults (buddy-play-knobs.h),
+            # then Level fading in from silence: a looped take starts mid-sustain.
             self.assertEqual([(k,v) for _,s,k,v in events if s==0xb0+ch][:12],
-                             [(8,80),(12,1),(15,0),(16,0),(21,64),(25,0),(27,127),(28,0),
-                              (30,64),(31,0),(32,0),(29,100)])
+                             [(8,80),(12,2),(15,0),(16,0),(21,64),(25,0),(27,127),(28,0),
+                              (30,64),(31,0),(32,0),(29,0)])
         notes = [(s,k) for _,s,k,_ in events if s>>4 in (8,9)]
         self.assertEqual(notes, [(0x93,60),(0x94,64),(0x9a,67),(0x84,64),
                                  (0x94,65),(0x83,60),(0x84,65),(0x8a,67)])
@@ -252,9 +253,10 @@ class BuddyPlayKnobs(unittest.TestCase):
         up = [t for t, s, _ in notes if s == 0x83][0] - [t for t, s, _ in notes if s == 0x93][0]
         self.assertGreater(up, 200 + 1000)
         levels = [v for t, s, k, v in cc_events(midi) if s == 0xb3 and k == 29]
-        self.assertEqual(levels[0], 100)
+        peak = levels.index(100)   # Blunt loops, so it fades in over 10 ms first
+        self.assertEqual(levels[:peak + 1], sorted(levels[:peak + 1]))
         self.assertLess(levels[-1], 10)
-        self.assertEqual(levels, sorted(levels, reverse=True))
+        self.assertEqual(levels[peak:], sorted(levels[peak:], reverse=True))
 
     def test_attack_starts_silent_and_rises(self):
         midi = self.play(["turn SELECT 1", "turn K1 90 2", "key 7 down", "wait 1500"], lanes=(4,))
@@ -280,3 +282,57 @@ class BuddyPlayKnobs(unittest.TestCase):
     def test_pitch_moves_in_semitone_steps(self):
         midi = self.play(["turn SELECT 3", "turn K1 63 2", "wait 60"])
         self.assertEqual([v for _, s, k, v in cc_events(midi) if s == 0xb3 and k == 21][-1], 66)
+
+
+class BuddyPlayScreen(unittest.TestCase):
+    """The LED field animates without repainting the bands around it (owner: redraw glitches)."""
+
+    def test_animation_repaints_only_the_field(self):
+        beacon, heartbeat, _ = announcement((4, 5, 6))
+        steps = ["wait 200", heartbeat, "key 7 down", "key 11 down", "wait 300", heartbeat,
+                 "expect panel_key_paints >-1"]
+        for _ in range(4):
+            steps += ["wait 300", heartbeat]
+        steps += ["expect panel_key_paints >-1"]
+        out, _, _ = run(open_blunt(beacon, "80_Blunt.wav") + steps)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        before, after = [int(v) for v in re.findall(r"^  ok panel_key_paints == (-?\d+)", out.stdout, re.M)]
+        # 1.2 s of drift is about 15 field frames; the key row repaints only when the cue band changes.
+        self.assertLessEqual(after - before, 2)
+
+
+class BuddyPlayVoicing(unittest.TestCase):
+    """Loop and mono per preset, from Play's own data (tools/play_presets.py VOICING)."""
+
+    def play(self, name, keys, lanes=(4, 5, 6)):
+        beacon, heartbeat, _ = announcement(lanes)
+        script = open_blunt(beacon, name) + ["wait 60", heartbeat]
+        script += [f"key {k} down" for k in keys] + ["wait 200", heartbeat]
+        out, _, midi = run(script)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        return midi
+
+    def test_mono_preset_plays_one_voice_on_the_first_track(self):
+        midi = self.play("80_Gilt.wav", (7, 11, 14))
+        ons = [(s, k) for _, s, k in note_events(midi) if s >> 4 == 9]
+        # Each new key retriggers the one voice on track 4; the other tracks stay silent.
+        self.assertEqual({s for s, _ in ons}, {0x93})
+        self.assertEqual(ons[-1], (0x93, 67))
+
+    def test_non_sustaining_preset_stays_gated_and_poly(self):
+        midi = self.play("80_Ember Bass.wav", (7, 11))
+        ccs = cc_events(midi)
+        self.assertEqual({v for _, s, k, v in ccs if k == 12 and s in (0xb3, 0xb4, 0xba)}, {1})
+        self.assertEqual(len([1 for _, s, _ in note_events(midi) if s >> 4 == 9]), 2)
+
+    def test_header_flags_follow_play_voicing(self):
+        import sys
+        sys.path.insert(0, str(ROOT / "tools"))
+        from play_presets import ALIASES, VOICING, voicing_flags
+        header = (ROOT / "firmware/buddy-play-names.h").read_text()
+        flags = [int(v) for v in re.search(r"bp_flags\[BP_NAMES\]=\{([^}]*)\}", header)[1].replace("\n", "").split(",") if v.strip()]
+        expected = []
+        for name in ALIASES.values():
+            loops, mono, _ = voicing_flags(*VOICING[name]) if name in VOICING else (False, False, 0)
+            expected.append(int(loops) | int(mono) << 1)
+        self.assertEqual(flags, expected)

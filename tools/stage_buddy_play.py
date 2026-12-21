@@ -9,7 +9,9 @@ Each synth category becomes a pack holding a copy of Buddy Backbeat and its
 eight track samples, plus one mono take per preset, named by its Buddy name
 (`NN_Ember Bass.wav`). The FM-1 finds those names on whichever pack is loaded
 and PRESETS steps through them. Each take is middle C held for an equal share
-of the pack's free sample time. A drum kit category becomes a pack of
+of the pack's free sample time. A preset that Play loops and whose level holds
+(VOICING in play_presets.py) is cut to a seamless sustain loop instead, which
+the FM-1 plays in the Rhythm's Loop mode. A drum kit category becomes a pack of
 twelve hits per kit (`NN_Slate 01.wav`), with no Backbeat copy.
 
 The renders are Novation's samples: they stay on this computer. The tool
@@ -138,6 +140,40 @@ def mono(path, frames=None):
     return out
 
 
+LOOP_FADE = 0.25        # seconds crossfaded where a sustain loop wraps
+
+
+def loop_take(pcm, settle, held):
+    """A seamless sustain loop from a held take (the Rhythm's Loop mode repeats the whole sample).
+
+    It starts once the attack and decay have settled (at most half way into the hold) and runs to
+    the note-off. Its last LOOP_FADE seconds fade into the audio just before its start, so the
+    wrap continues the sound instead of jumping. The attack is left out: the FM-1 fades each
+    looped note in."""
+    import array
+    end = min(len(pcm), round(held * RATE))
+    start = min(round((settle + 0.1) * RATE), end // 2)
+    fade = min(round(LOOP_FADE * RATE), (end - start) // 4, start)
+    # Move the end back to where the waveform best matches the audio just before the start,
+    # so the crossfade joins two copies in phase rather than cancelling (up to 50 ms, 20 Hz).
+    probe = min(480, fade)
+    reference = pcm[start - probe:start]
+    best, best_score = end, None
+    for e in range(end, max(start + 2 * fade, end - round(0.05 * RATE)), -1):
+        window = pcm[e - probe:e]
+        score = sum(a * b for a, b in zip(window, reference))
+        if best_score is None or score > best_score:
+            best, best_score = e, score
+    end = best
+    out = array.array("h", pcm[start:end])
+    count = len(out)
+    for i in range(fade):
+        w = (i + 1) / (fade + 1)
+        j = count - fade + i
+        out[j] = max(-32768, min(32767, round(out[j] * (1 - w) + pcm[start - fade + i] * w)))
+    return out
+
+
 def write_mono(path, pcm):
     with wave.open(str(path), "wb") as w:
         w.setparams((1, 2, RATE, 0, "NONE", ""))
@@ -190,6 +226,8 @@ def stage(reference, output, catalog=None, render_held=None, render_take=None):
             share = plan(synths, base_seconds, len(base))
             for p in synths:
                 take = mono(render_held(p["id"], share - TAIL), round(share * RATE))
+                if p.get("loop"):   # Play loops it and its level holds: loop it on the Rhythm too
+                    take = loop_take(take, p.get("settle", 0.0), share - TAIL)
                 slots.append((p["name"], take))
         else:
             for p in kits:

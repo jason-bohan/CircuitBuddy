@@ -139,3 +139,35 @@ class RenderHeldTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SustainLoop(unittest.TestCase):
+    """A looping preset becomes a seamless sustain loop (tools/stage_buddy_play.py loop_take)."""
+
+    def test_loop_skips_the_attack_and_wraps_without_a_jump(self):
+        import array, math
+        rate = sbp.RATE
+        # A swell into a steady 220 Hz tone, then silence after the note-off.
+        pcm = array.array("h", [round(12000 * min(1, i / (0.5 * rate)) * math.sin(2 * math.pi * 220.7 * i / rate))
+                                if i < 4 * rate else 0 for i in range(5 * rate)])
+        loop = sbp.loop_take(pcm, settle=0.5, held=4.0)
+        self.assertGreater(len(loop), 4 * rate - round(0.65 * rate))
+        self.assertGreater(min(abs(v) for v in loop[:200]) + max(abs(v) for v in loop[:200]), 8000)
+        step = max(abs(loop[i + 1] - loop[i]) for i in range(len(loop) - 1))
+        self.assertLessEqual(abs(loop[0] - loop[-1]), step * 1.5)   # the wrap is no bigger than a normal step
+        self.assertGreater(min(max(abs(v) for v in loop[i:i + 480]) for i in range(0, len(loop) - 480, 480)), 8000)
+
+    def test_only_flagged_presets_loop(self):
+        test = StageBuddyPlayTest("test_category_packs_share_free_time_and_keep_backbeat")
+        test.setUp()
+        try:
+            base = test.catalog
+            test.catalog = lambda: [dict(p, loop=p["id"] == "bass-0", settle=0.2) for p in base()]
+            out, _ = test.stage()
+            pack = next(p for p in (out / "Rhythm").iterdir() if p.name.endswith("Bass"))
+            lengths = {w.name: wave.open(str(w)).getnframes() for w in (pack / "PCM").glob("*Bass *.wav")}
+            looped = [n for n in lengths if "Bass 0." in n]
+            self.assertEqual(len(looped), 1)
+            self.assertLess(lengths[looped[0]], min(v for n, v in lengths.items() if n not in looped))
+        finally:
+            test.tearDown()

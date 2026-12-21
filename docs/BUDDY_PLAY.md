@@ -87,7 +87,7 @@ To rebuild the private card additions, run `tools/stage_blunt.py <reference-00_B
 The same native path plays every Buddy Play preset. Each Play category becomes its own Rhythm pack: the synth packs hold a copy of Buddy Backbeat and one mono take per preset, and the drum kit pack holds twelve hits per kit. The renders are Novation's samples, so they stay on your computer and out of Git.
 
 1. Copy the card's `Rhythm` folder to the laptop. With the local Play host Python, run `build/play-vst-host/Scripts/python.exe tools/stage_buddy_play.py <copy>/Rhythm/00_Buddy build/buddy-play-packs`. The tool takes free pack numbers from the copy and prints each pack's sample count and time.
-2. Each synth take is middle C held for an equal share of the pack's free time, up to 20 seconds, with its release. A pack has 220 seconds of sample time. Buddy Backbeat's eight track samples come first, so a category of 21 presets gets about 9 seconds each. Notes held longer than the take stop when it ends. Takes are named by their Buddy name, such as `05_Ember Bass.wav`. Kit hits are named `07_Slate 01.wav` through `Slate 12`. Kits recorded at 44.1 kHz are converted to 48 kHz.
+2. Each synth take is middle C held for an equal share of the pack's free time, up to 20 seconds, with its release. A pack has 220 seconds of sample time. Buddy Backbeat's eight track samples come first, so a category of 21 presets gets about 9 seconds each. A sustaining preset, one whose Play program keeps a sustain loop with its amp sustain up (54 of the 71 synths, listed by `python3 tools/play_presets.py`), is staged as a loop instead: the take keeps its attack and decay, and its tail from just after the decay is trimmed to the point that best matches the loop start and crossfaded over 0.25 seconds, so it wraps without a click. Other takes, such as plucks and keys that decay, play once and stop when they end. Takes are named by their Buddy name, such as `05_Ember Bass.wav`. Kit hits are named `07_Slate 01.wav` through `Slate 12`. Kits recorded at 44.1 kHz are converted to 48 kHz.
 3. With the Rhythm powered off, copy each staged `Rhythm/NN_<Category>` folder to the card. Keep `Modules/08blunt.mod` from the Blunt bundle. Install the matching FM-1 build.
 4. Load a category pack's Buddy Backbeat, choose tracks with `08blunt.mod` as above, and turn **PRESETS**. The first turn finds every Buddy-named WAV in the loaded pack and selects the first. Each further turn selects the next or previous one, wrapping at the ends, and re-sends the sample choice to every selected track. The FM-1 shows the preset's name. Changing pack or tracks makes the next turn search again. A name found twice in one pack is skipped.
 
@@ -112,6 +112,15 @@ On the pads page turn a knob right for **On** and left for **Off**. The FM-1 sen
 - **Compressor** raises Level and drive together. **Cassette** adds tape-style drive.
 - **Pitch** moves in semitone steps, up to 2 either way; the knob doesn't spring back. **Mod** is a 5.3 Hz tremolo on Level, not vibrato.
 - **Chorus** spreads the voices left and right. **Spinner** swings each voice's pan at 0.7 Hz. **Freeze** keeps a released chord sounding until you play a new one on empty keys.
+
+### Loop and voices per preset
+
+Each preset carries two flags from its Play program, kept in `firmware/buddy-play-names.h`:
+
+- **Loop**: the FM-1 sets the track's Playback Mode to Loop (`CC 12 = 2`) so a held note keeps sounding, and to Gated (`CC 12 = 1`) for a preset that decays. Because a looped take starts again from its loop start, the FM-1 always fades the Level in over at least 10 ms on those presets.
+- **Mono**: a preset Play plays monophonically (legato on) uses only the lowest chosen track, so a new key takes over the sounding note at its own pitch. Poly presets use every chosen track, one note per track, so polyphony equals the number of chosen tracks. Every Rhythm track plays one note at a time, so this is the ceiling.
+
+Packs staged before this change hold one-shot takes: re-run the stager and copy the packs again for the loops to work. The mono flag is read from Play's legato setting, which is a best guess for presets that only glide.
 
 The knob values start at the simulator's defaults at power-on and are sent again after every **PRESETS** step and track change. Saving the Rhythm project keeps the values the FM-1 last sent to those tracks. The sound differs from the simulator, which applies Web Audio effects to the render; the Rhythm uses its own filter, reverb and delay.
 

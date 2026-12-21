@@ -19,3 +19,13 @@ static const char *const bp_names[BP_NAMES]={
     "Crossbreeze", "Dry Strike", "Slate", "Canvas", "Spool", "Red Cap", "Needle Dust",
     "Odd Measure", "Frostlight"
 };
+/* How each preset plays on the Rhythm (tools/play_presets.py VOICING, from Play's
+ * own data): BP_LOOP loops a sustaining take (Playback Mode Loop), BP_MONO plays one
+ * voice however many tracks are chosen. Kits have neither. */
+#define BP_LOOP 1u
+#define BP_MONO 2u
+static const uint8_t bp_flags[BP_NAMES]={
+    0,3,1,3,3,1,2,1,0,0,3,0,2,1,1,1,0,3,3,3,3,3,0,2,0,1,1,
+    1,1,0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0,0,1,1,1,1,
+    0,1,0,0,1,3,0,1,1,1,1,3,3,1,1,1,1,0,0,0,0,0,0,0,0,0,0,
+};
