@@ -357,7 +357,9 @@ function buildMockCase() {
   assert.match(lab, /stockMetronome\.tick\(rig\.ctx,rig\.output,at,stockClickLevel\/100\)/, "Stock metronome is routed to the master level");
   assert.match(lab, /if\(duplicateBlocked&&stockStepPageAvailable\(\)\)mutateStockPattern\(tr\);/,
     "Shift + Duplicate mutates only in a stock step view");
-  for (const label of ["Setup", "Expand", "Side Chain"]) {
+  assert.match(lab, /if\(shiftHeld\(\)\|\|e\.shiftKey\)\{openExpandedNote\(\);return;\}openSequencer\(\);/,
+    "Shift + Note opens the stock audition keyboard without replacing plain Note");
+  for (const label of ["Setup", "Side Chain"]) {
     assert.ok(lab.includes(`${label} is not implemented in the simulator.`), `Stock unimplemented shift message for ${label}`);
   }
 }

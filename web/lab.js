@@ -1210,6 +1210,7 @@ let stockFixedVelocity=false;
 function render(){
  const stock=rig.stockSampleTuning();
  if((view==="DrumPads"||view==="Tempo")&&!stock)view="Steps";
+ if(view==="ExpandedNote"&&!stockExpandedAvailable())leaveRhythmEffectView();
  const tempoKey=$("tempoKey");
  tempoKey.classList.toggle("active",view==="Tempo");
  if(stock)tempoKey.setAttribute("aria-pressed",String(view==="Tempo"));
@@ -1253,6 +1254,9 @@ function render(){
  if(stockMixerArrows()){
    $("first").setAttribute("aria-label","Mixer Pan page");
    $("second").setAttribute("aria-label","Mixer Level page");
+ }else if(view==="ExpandedNote"){
+   $("first").setAttribute("aria-label","Octave down");
+   $("second").setAttribute("aria-label","Octave up");
  }else if(view==="DrumPads"){
    $("first").setAttribute("aria-label","Left-handed Drum Pads");
    $("second").setAttribute("aria-label","Right-handed Drum Pads");
@@ -1399,10 +1403,11 @@ function render(){
  liveDrumGrid.hidden=view!=="DrumPads"||Boolean(cueOverlay)||Boolean(packPicker?.active());
  if(liveDrumGrid.hidden)cancelLiveDrumRepeat();
  else paintLiveDrumRepeat();
- $("seqView").classList.toggle("active",view==="Steps");$("mixerKey").classList.toggle("active",view==="FX"||mixer.open);
+ $("seqView").classList.toggle("active",view==="Steps"||view==="ExpandedNote");$("mixerKey").classList.toggle("active",view==="FX"||mixer.open);
  $("fxView").classList.toggle("active",view==="TrackFX");$("fxView").setAttribute("aria-pressed",view==="TrackFX");
  const recState=(organArmed||padArmed||rings.recording||bassArmed)?" · REC ARMED":"";
  $("viewInfo").textContent=(view==="Tempo"?`Tempo/Swing · ${bpm()} BPM · Swing ${stockSwing}% · Click ${stockClickLevel}%`:view==="DrumPads"?"Live Drum Pads · "+(stockFixedVelocity?"Fixed at 96":"Variable velocity")+" · Audition only":view==="TrackFX"?"Track FX · "+(sendFamily==="delay"?"Delay":"Reverb")+" sends · Session only":view==="FX"?"Demo pack: hold pad 27 for 1/16 Gater. Pad 16 latches for this view only. Other pads are not implemented.": (buddyPlayRack?"Buddy Grid · Track 1 Drum Kit · Sounds ":"Tracks ")+(Math.floor(tr/4)*4+1)+"–"+(Math.floor(tr/4)*4+4)+" · Steps "+(page*8+1)+"–"+(page*8+8)+(buddyPlayRack?(kitFollow?" · Follow ON":" · Pinned (tap Patterns to follow)"):""))+recState;
+ paintExpandedNote(cueOverlay||packPicker?.active());
  paintStockStepEditor(cueOverlay||packPicker?.active());
  paintStockSampleMode(cueOverlay||packPicker?.active());
  if(view==="FX")paintGridPerformance();
@@ -1907,12 +1912,73 @@ for(let number=1;number<=32;number++){
 function leaveRhythmEffectView(){
  if(view==="Steps")return;
  if(view==="DrumPads")cancelLiveDrumRepeat(true);
+ if(view==="ExpandedNote")cancelExpandedNote();
  if(view==="FX")clearGridPerformance();
  if(view==="TrackFX")cancelDials();
  if(inStockStepEditor())stockStepPress=null;
  view="Steps";
 }
 const stockStepEditAvailable=()=>rig.stockSampleTuning()&&!editingFill;
+const stockExpandedAvailable=()=>stockStepEditAvailable()&&!(rhythmFixture&&rhythmAssigned===tr+1);
+const expandedGrid=el("div",$("grid").parentElement,"grid stock-expanded-note");
+$("grid").after(expandedGrid);expandedGrid.hidden=true;
+expandedGrid.setAttribute("role","group");
+expandedGrid.setAttribute("aria-label","Expanded Note keyboard");
+const expandedBlack=[null,1,3,null,6,8,10,null],expandedWhite=[0,2,4,5,7,9,11,12];
+const expandedNames=["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"];
+let expandedOctave=0,expandedEpoch=0,expandedSelected=null,expandedReset=false;
+const expandedArrows=new Set(),expandedKeys=[];
+function cancelExpandedNote(){
+ expandedEpoch++;expandedSelected=null;expandedArrows.clear();expandedReset=false;
+}
+for(let i=0;i<32;i++){
+ const row=i>>3,col=i%8,black=row%2===0;
+ const step=(black?expandedBlack:expandedWhite)[col];
+ const key=el("button",expandedGrid,"pad");
+ key.type="button";key.dataset.pad=i+1;
+ if(step===null){key.disabled=true;key.setAttribute("aria-hidden","true");continue;}
+ const offset=step+(row<2?12:0);
+ key.dataset.noteRole=step%12===0?"root":black?"black":"white";
+ expandedKeys.push({key,offset});
+ function play(pressure){
+   if(expandedGrid.hidden)return;
+   const lane=tr,track=tracks[lane],epoch=expandedEpoch,semitones=offset+expandedOctave*12;
+   const velocity=stockFixedVelocity?96:pressure>0?clamp(Math.round(pressure*127),1,127):127;
+   const playback={reverse:track.sampleReverse===true,choke:track.sampleChoke===true,semitones};
+   expandedSelected=key;
+   paintExpandedNote(false);
+   enable().then(()=>{
+     if(epoch!==expandedEpoch||expandedGrid.hidden||lane!==tr)return;
+     rig.drum(track.sound,velocity,rig.ctx.currentTime,track.macro,lane,playback);
+   }).catch(()=>msg("Audio unavailable"));
+ }
+ bindLiveDrumHold(key,(_owner,pressure)=>play(pressure),()=>{});
+ key.onclick=e=>{if(e.detail===0)play(0);};
+}
+function paintExpandedNote(covered){
+ expandedGrid.hidden=view!=="ExpandedNote"||Boolean(covered);
+ if(expandedGrid.hidden)return;
+ for(const {key,offset} of expandedKeys){
+   const name=expandedNames[offset%12]+(4+expandedOctave+Math.floor(offset/12));
+   if(key.textContent!==name)key.textContent=name;
+   key.style.setProperty("--ink",tracks[tr].color);
+   key.setAttribute("aria-label","Play "+name);
+   key.setAttribute("aria-pressed",String(key===expandedSelected));
+ }
+ $("viewInfo").textContent="Track "+(tr+1)+" · Expanded Note · Audition only";
+}
+function openExpandedNote(){
+ if(!stockExpandedAvailable()){msg("Expanded Note is only available on stock sample tracks.");return;}
+ if(view==="ExpandedNote"){leaveRhythmEffectView();render();return;}
+ if(packPicker?.active())packPicker.close();
+ cuePads?.cancel();
+ cancelStepModifiers();closeMixer();leaveRhythmEffectView();cancelDials();cancelAll();
+ view="ExpandedNote";render();
+}
+function changeExpandedOctave(delta){
+ expandedOctave=delta?clamp(expandedOctave+delta,-3,3):0;
+ expandedSelected=null;render();
+}
 const stockStepPageAvailable=()=>stockStepEditAvailable()&&!mixer.open&&!cuePads?.active()&&!packPicker?.active()&&
  (view==="Steps"||inStockStepEditor());
 const stockStepGrid=document.createElement("div");
@@ -2470,7 +2536,7 @@ const cancelMixer=bindHeldButton($("mixerKey"),{
  press(e){mixerUsesShift=shiftHeld()||e.shiftKey;if(mixerUsesShift)openGridFX();},
  release(cancelled){if(!cancelled&&!mixerUsesShift)openMixer();}
 });
-const cancelNote=bindHeldButton($("seqView"),{press(e){if(shiftHeld()||e.shiftKey){msg("Expand is not implemented in the simulator.");return;}openSequencer();}});
+const cancelNote=bindHeldButton($("seqView"),{press(e){if(shiftHeld()||e.shiftKey){openExpandedNote();return;}openSequencer();}});
 const cancelFX=bindHeldButton($("fxView"),{press:openTrackFX});
 const clearKey=$("clearKey");
 function paintClear(){
@@ -2526,6 +2592,7 @@ for(const event of ["keydown","keyup"])window.addEventListener(event,e=>{
  paintShift();
 });
 function cancelPanelButtons(){
+ cancelExpandedNote();
  cancelLiveDrumRepeat(true);
  if(!liveDrumGrid.hidden)paintLiveDrumRepeat();
  cuePads?.cancel();
@@ -2575,8 +2642,44 @@ function rhythmArrow(delta){
  if(buddyShortcuts()&&["padMotion","padLoop"].includes(editPage)){turnTake(delta);return;}
  selectTrack((delta>0?4:0)+tr%4);
 }
-$("first").onclick=()=>rhythmArrow(1);
-$("second").onclick=()=>rhythmArrow(-1);
+for(const [id,delta] of [["first",1],["second",-1]]){
+ const button=$(id),octave=-delta; // First is the down arrow.
+ // Only take over arrow presses while this keyboard is visible. Mixer and
+ // Drum Pads still use their original click handlers, including under touch.
+ let pointer=null,keyboard=null;
+ function pressOctave(){
+   expandedArrows.add(octave);
+   if(expandedArrows.size===2){expandedReset=true;changeExpandedOctave(0);}
+ }
+ function releaseOctave(cancelled){
+   if(!expandedArrows.delete(octave))return;
+   if(!cancelled&&!expandedReset&&!expandedGrid.hidden)changeExpandedOctave(octave);
+   if(!expandedArrows.size)expandedReset=false;
+ }
+ button.addEventListener("pointerdown",e=>{
+   if(expandedGrid.hidden||e.button!==0||pointer!==null||keyboard!==null)return;
+   pointer=e.pointerId;e.preventDefault();button.setPointerCapture(pointer);pressOctave();
+ });
+ for(const event of ["pointerup","pointercancel","lostpointercapture"])
+   button.addEventListener(event,e=>{
+     if(e.pointerId!==pointer)return;
+     pointer=null;releaseOctave(event!=="pointerup");
+   });
+ button.addEventListener("keydown",e=>{
+   if(expandedGrid.hidden||!["Enter","Space"].includes(e.code))return;
+   e.preventDefault();
+   if(!e.repeat&&pointer===null&&keyboard===null){keyboard=e.code;pressOctave();}
+ });
+ button.addEventListener("keyup",e=>{
+   if(e.code!==keyboard)return;
+   e.preventDefault();keyboard=null;releaseOctave(false);
+ });
+ button.addEventListener("blur",()=>{if(keyboard!==null){keyboard=null;releaseOctave(true);}});
+ button.onclick=e=>{
+   if(view!=="ExpandedNote")rhythmArrow(delta);
+   else if(e.detail===0&&!expandedGrid.hidden)changeExpandedOctave(octave);
+ };
+}
 $("sampleRecKey").onclick=e=>{
  if(!rig.stockSampleTuning()){showBuddyTake();return;}
  if(view==="DrumPads"){leaveRhythmEffectView();render();return;}
