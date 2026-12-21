@@ -49,7 +49,9 @@ The rest of [#550](https://github.com/jason-bohan/CircuitBuddy/issues/550) cover
 [#586](https://github.com/jason-bohan/CircuitBuddy/issues/586):
 - [Mixer + Note ARP](../tests/linked/test_bass_arp_chain.py) (BDY-01, BDY-02): with Track 3 Bass focused, holding Mixer and tapping Note sends one `AF 5C 2`, and the bridge opens Bass ARP on the FM-1 once (SysEx 109). The mode stays Off until SELECT sets Up on that lane, the FM-1 mixer stays shut, and the Rhythm is neither restarted nor written. Track 2 WTS opens its own live ARP (SysEx 109 with kind 2) and keeps its own mode. Resample, and a late Track 3 request after the focus moved to the drum kit, open nothing.
 
-What it doesn't cover yet: card reads come from a fixture, not a card image, and the stand-in models the SDK service rather than the real 7474 host (step 3).
+[#592](https://github.com/jason-bohan/CircuitBuddy/issues/592): card reads are the bridge's own. The harness no longer stubs `web/rhythm-sample.js`. A synthetic card ([`tools/rhythm_card.py`](../tools/rhythm_card.py)) answers the Rhythm's file SysEx: the session begin and end, the directory, and project and sample reads with their CRC. Each test's card fixture becomes the followed project on that card. [Kit](../tests/linked/test_kit_chain.py) checks that following reads the project and only the samples its tracks use, writes nothing to the card, and sends no PCM for a sample whose read fails its checksum.
+
+What it doesn't cover yet: the synthetic card follows the bridge's reader and Novation's published layout, not a real card or the real 7474 host (step 3).
 
 One Python test drives all three CI-able parts in sequence over pipes, with no hand-written frames between them:
 

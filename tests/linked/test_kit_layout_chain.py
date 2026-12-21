@@ -4,7 +4,8 @@ layout on AF 56..66. The real bridge shows each change on the compiled FM-1
 host (SysEx 63, Finger Drums page, edit flag set), saves it only when editing
 ends (CircuitBuddy.drumLayout), and never edits the focused kit sound. A saved
 layout goes back to the module after a restart, and the kit pads then follow it.
-The card is a fixture served by tests/linked/bridge-harness.mjs."""
+The card is a fixture on a synthetic card (tools/rhythm_card.py) that
+the bridge reads over the Rhythm's file SysEx."""
 import json
 import sys
 import tempfile

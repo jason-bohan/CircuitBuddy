@@ -2,7 +2,8 @@
 Buddy Grid module reaches the real bridge as its kit-map notice (AF 74) and
 held-pad mask (AF 72 / AF 71). The bridge names the followed card's sounds and
 the held pads for the compiled FM-1 host, which opens its Finger Drums page.
-The card is a fixture served by tests/linked/bridge-harness.mjs."""
+The card is a fixture on a synthetic card (tools/rhythm_card.py) that
+the bridge reads over the Rhythm's file SysEx."""
 import json
 import sys
 import tempfile
