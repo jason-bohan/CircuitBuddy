@@ -165,6 +165,22 @@ class Rehearsal:
                 return pad, tried
         return None, tried
 
+    def upload_grid(self, chunk=32):
+        """Load Buddy Grid without the picker: the SDK image writes (04) of the whole
+        module, as the bridge stages a Go CR, then a restart (05)."""
+        image = MODULE.read_bytes()
+        for offset in range(0, len(image), chunk):
+            part = image[offset:offset + chunk]
+            self.send(SDK + [0x04, 0, offset >> 7, offset & 127, *[n for v in part for n in (v >> 4, v & 15)], 0xF7],
+                      ms=10)
+        ack = self.ask(SDK + [0x05, 0xF7], 0x7F)
+        for _ in range(50):
+            self.tick()
+        return {"bytes": len(image), "writes": -(-len(image) // chunk),
+                "ack": {"mode": ack[7], "owned": ack[8] >> 1 & 1, "mod_check": ack[18]}
+                if ack and len(ack) >= 20 else ack,
+                "status7f": self.status7f(), "grid": self.grid_status()}
+
     def go_cr(self, view=VIEW, node="node", timeout=120, assume_safe=True):
         """Run the bridge's uploader; return its outcome and the guest times of its steps."""
         proc = subprocess.Popen([node, str(HARNESS), json.dumps(view)], stdin=subprocess.PIPE,
@@ -221,7 +237,7 @@ def summarize_clock(heard, since, until):
     return {"clocks": len(clocks), "max_gap_ms": max(gaps) if gaps else None}
 
 
-def rehearse(guest, press_play, bad_crc=False, node="node"):
+def rehearse(guest, press_play, bad_crc=False, node="node", upload=True):
     r = Rehearsal(guest, press_play)
     evidence = {"module_sha256": hashlib.sha256(MODULE.read_bytes()).hexdigest(), "view": VIEW,
                 "enum": getattr(guest, "enum_info", None)}
@@ -230,8 +246,14 @@ def rehearse(guest, press_play, bad_crc=False, node="node"):
     evidence["before"] = {"status7f": r.status7f()}
     pad, tried = r.open_grid()
     evidence["picker"] = {"pad": pad, "tries": tried}
-    if pad is None:
-        evidence["result"] = "Buddy Grid did not open from the synthetic card"
+    if pad is None and upload:
+        evidence["upload"] = r.upload_grid()
+        grid = evidence["upload"]["grid"]
+        loaded = bool(grid) and grid.get("tag") == hex(GRID_TAG)
+    else:
+        loaded = pad is not None
+    if not loaded:
+        evidence["result"] = "Buddy Grid did not open from the synthetic card" + (" or by upload" if upload else "")
         return evidence
 
     play_from = r.ms
@@ -290,6 +312,8 @@ def bad_crc_probe(r):
               "status7f_after": r.status7f()}
     pad, _ = r.open_grid()               # put the card's module back, as the bridge's own fallback does
     result["reopened_pad"] = pad
+    if pad is None:
+        result["reuploaded"] = r.upload_grid()
     return result
 
 

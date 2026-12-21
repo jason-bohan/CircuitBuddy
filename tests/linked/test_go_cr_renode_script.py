@@ -43,10 +43,15 @@ class StandinGuest:
                 out += self.rhythm.clock(2, self.pos) + [[0xF8]]
         return self._packets(out)
 
+    picker = True                               # False: answer 06 as the 7474 guest did (picker closed)
+
     def send_usb_midi(self, packets, tick_ms=50, step_ms=5):
-        from go_cr_renode import packets_to_messages
+        from go_cr_renode import SDK, packets_to_messages
         out = []
         for msg in packets_to_messages(packets):
+            if not self.picker and msg[:7] == SDK + [0x06]:
+                out.append(SDK + [0x06, 0, 0, 0, 0, 0, 0, 0, 0xF7])
+                continue
             out += self.rhythm.receive(msg)
         return self._packets(out) + self.tick(tick_ms)
 
@@ -81,6 +86,20 @@ class GoCrRenodeScript(unittest.TestCase):
         self.assertEqual(ev["bad_crc"]["ack"]["mod_check"], 0, "the stand-in's loader refuses a wrong checksum")
         self.assertEqual(ev["bad_crc"]["reopened_pad"], 1)
         self.assertEqual(guest.rhythm.pattern_writes, [])
+
+    def test_without_the_picker_it_uploads_the_module(self):
+        """The 7474 guest answered every 06 with the picker closed (#542, first run)."""
+        from go_cr_renode import rehearse
+        guest = StandinGuest()
+        guest.picker = False
+        guest.rhythm.cpu.mem_write(0x100, bytes(0x3F00))   # no module in memory, as on the guest
+        ev = rehearse(guest, guest.press_play)
+        self.assertIsNone(ev["picker"]["pad"])
+        self.assertEqual(ev["upload"]["ack"]["mod_check"], 1, ev["upload"])
+        self.assertEqual(ev["upload"]["grid"]["tag"], "0x3153514a")
+        self.assertEqual(ev["result"], "done")
+        self.assertEqual(ev["go_cr"]["outcome"], {"done": True})
+        self.assertTrue(ev["go_cr"]["view_applied"])
 
 
 if __name__ == "__main__":

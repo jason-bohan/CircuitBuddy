@@ -116,7 +116,7 @@ Only the real 7474 host can answer what the stand-ins assume:
 **Rehearsal ([#542](https://github.com/jason-bohan/CircuitBuddy/issues/542)):** [`tools/emulation_dashboard/go_cr_renode.py`](../tools/emulation_dashboard/go_cr_renode.py), run by [`tests/bench/test_go_cr_renode.py`](../tests/bench/test_go_cr_renode.py) with `CB_LIVE_RHYTHM_PANEL=1`. It needs the owner's staged 7474 guest and Renode 1.17.1, so it can't run in CI. It:
 
 - builds a synthetic FAT32 card with only `Modules/02cbgrid.mod` under `build/go-cr-renode/`. The guest opens it read-only; the owner's card is never used.
-- opens Buddy Grid with the picker (`06 00`, then `06 01 pad`) and checks its published status at `0x3d0` over `7D`
+- opens Buddy Grid with the picker (`06 00`, then `06 01 pad`) and checks its published status at `0x3d0` over `7D`. On the first run (2026-12-21), the 7474 guest answered every `06` with the picker closed (phase 0, mode 0), unlike the stand-in. When that happens, the script loads the module with `04` writes of the whole image and a `05` restart instead.
 - starts the transport with the panel's Play switch
 - runs the bridge's own Go CR uploader (`jacquardPort().view` in `web/jacquard-record.js`, under Node via `go_cr_view.mjs`) for Track 3, base 63, page 2
 - with `--bad-crc`, also writes a wrong image checksum, records the loader's answer, and reopens the module from the card
