@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Each explicitly selected native Rhythm sample track owns one held FM-1 key.
+ * PRESETS finds every Buddy Play WAV in the loaded pack, then steps through them.
  * Snapshot its channel and pitch so release is independent of octave/settings.
  */
 static struct { uint8_t key,pitch,channel; } bp_voice[8]; /* key is one-based */
@@ -46,6 +47,17 @@ static int bp_prepare(int poly){
     }
     return 1;
 }
+/* Step to the next preset found in this pack, wrapping. 0 if there is no other. */
+static int bp_step(int delta){
+    for(unsigned n=1;n<BP_NAMES;n++){
+        unsigned k=(direct.bp_choice+(delta>0?n:BP_NAMES-n))%BP_NAMES;
+        if(direct.bp_found[k]<128){direct.bp_choice=k;direct.bp_slot=direct.bp_found[k];return 1;}
+    }
+    return 0;
+}
+static const char *bp_name(void){
+    return direct.bp_choice<BP_NAMES?bp_names[direct.bp_choice]:"Preset";
+}
 static void bp_input(int preset,uint32_t keys,int visible){
     unsigned live=direct.connected && direct.bp_mask && plat_ms()-direct.bp_last<1500u;
     unsigned fresh=keys & ~bp_previous;
@@ -62,10 +74,16 @@ static void bp_input(int preset,uint32_t keys,int visible){
     }
     if(preset && live && visible && direct.job==DR_IDLE && !direct.quiet){
         if(!bp_release(0))return;
-        cb_enter(CB_BUDDY_PLAY);
-        direct.bp_ready=0;
-        direct_status("Finding Blunt on card");
-        direct_begin(DR_PLAY_SETTINGS);
+        if(direct.bp_ready==2 && cb_page==CB_BUDDY_PLAY && bp_step(preset)){
+            /* Same pack and tracks: re-select the sample on each track. */
+            direct.bp_prepared=0;direct.bp_ready=1;
+            direct_status(bp_name());cb_dirty=1;
+        }else{
+            cb_enter(CB_BUDDY_PLAY);
+            direct.bp_ready=0;
+            direct_status("Finding presets in pack");
+            direct_begin(DR_PLAY_SETTINGS);
+        }
         fresh=0;
     }
     if(cb_page!=CB_BUDDY_PLAY || !visible)return;

@@ -161,3 +161,37 @@ class NativeBlunt(unittest.TestCase):
         out, _, midi=run(script+names+["key 7 down","wait 80"])
         self.assertEqual(out.returncode,0,out.stdout+out.stderr)
         self.assertNotRegex(midi,r"ms: (B. 08|9. 3C)")
+
+
+def pack_listing(rows):
+    script = frame(PREFIX + [4]) + frame(PREFIX + [11, 5, 1, len(rows), 0])
+    for slot, name in rows:
+        script += frame(PREFIX + [12, 5, 1, slot, *name.encode()])
+    return script
+
+
+class CategoryPack(unittest.TestCase):
+    """A staged category pack (tools/stage_buddy_play.py): PRESETS steps through its Buddy names."""
+    ROWS = [(3, "03_Ember Bass.wav"), (5, "05_GILT.WAV"), (7, "07_Kick.wav"), (9, "09_Slate 01.wav")]
+
+    def open_pack(self, turns):
+        script = open_blunt("usbh pkt 0aab7e56", "unused")
+        script = script[:-len(listing(5, 80, "unused"))] + pack_listing(self.ROWS)
+        for turn in turns:
+            script += ["wait 60", f"turn PRESET {turn}", "wait 60"]
+        out, _, midi = run(script + ["key 7 down", "wait 60", "key 7 up", "wait 40"])
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        return re.findall(r"ms: BA 08 ([0-9A-F]{2})", midi, re.I)
+
+    def test_first_turn_finds_the_pack_and_later_turns_step_and_wrap(self):
+        self.assertEqual(self.open_pack([]), ["03"])
+        self.assertEqual(self.open_pack([1]), ["03", "05"])
+        self.assertEqual(self.open_pack([1, 1]), ["03", "05", "03"])
+        self.assertEqual(self.open_pack([-1]), ["03", "05"])
+
+    def test_names_follow_the_play_catalog_aliases(self):
+        import sys
+        sys.path.insert(0, str(ROOT / "tools"))
+        from play_presets import ALIASES
+        header = (ROOT / "firmware/buddy-play-names.h").read_text()
+        self.assertEqual(re.findall(r'"([^"]+)"', header), list(ALIASES.values()))

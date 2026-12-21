@@ -1,0 +1,171 @@
+# SPDX-License-Identifier: MPL-2.0
+"""Stage one Rhythm pack per Buddy Play category from the local Play install.
+
+Example (Windows, with the local Play host Python):
+  build/play-vst-host/Scripts/python.exe tools/stage_buddy_play.py \
+      "Backups/Rhythm-2026-12-21/Rhythm/00_Buddy" build/buddy-play-packs
+
+Each synth category becomes a pack holding a copy of Buddy Backbeat and its
+eight track samples, plus one mono take per preset, named by its Buddy name
+(`NN_Ember Bass.wav`). The FM-1 finds those names on whichever pack is loaded
+and PRESETS steps through them. Each take is middle C held for an equal share
+of the pack's free sample time. A drum kit category becomes a pack of
+twelve hits per kit (`NN_Slate 01.wav`), with no Backbeat copy.
+
+The renders are Novation's samples: they stay on this computer. The tool
+writes a new staging directory only, never a card. Copy the staged
+`Rhythm/NN_...` folders to the card yourself, with the Rhythm powered off.
+"""
+import argparse
+import io
+import re
+import shutil
+import struct
+import wave
+from pathlib import Path
+
+PACK_SECONDS = 220      # sample time the Rhythm loads for one pack
+PACK_SLOTS = 128
+MARGIN = 1.0            # seconds left free in each pack
+MAX_TAKE = 20.0         # longest held take; Blunt's full take was 15.16 s
+TAIL = 0.6              # release captured after the note-off
+RATE = 48000
+SLOTS_AT = 0x28CEC      # eight track sample slots in a native project
+STEM = re.compile(r"[A-Za-z0-9][A-Za-z0-9 _-]{0,23}")
+
+
+def check(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def wav_seconds(data):
+    data = bytearray(data)
+    # Rhythm-authored WAVs may leave RIFF length at zero. Repair in memory.
+    if data[:8] == b"RIFF\0\0\0\0":
+        struct.pack_into("<I", data, 4, len(data) - 8)
+    with wave.open(io.BytesIO(bytes(data))) as w:
+        return w.getnframes() / w.getframerate()
+
+
+def backbeat(pack):
+    """The Buddy Backbeat project and the WAVs its eight tracks play."""
+    sessions = sorted((pack / "Sessions").glob("*_Buddy Backbeat.ncs"))
+    check(len(sessions) == 1, "Expected one Buddy Backbeat project in the reference pack")
+    image = sessions[0].read_bytes()
+    check(image[:4] == b"RUSE", "Buddy Backbeat is not a native Rhythm project")
+    wanted = set(image[SLOTS_AT:SLOTS_AT + 8])
+    samples = {}
+    for path in (pack / "PCM").iterdir():
+        match = re.fullmatch(r"(\d+)_(.+)\.wav", path.name, re.I)
+        if match and int(match[1]) in wanted:
+            check(int(match[1]) not in samples, f"Duplicate sample slot {match[1]}")
+            samples[int(match[1])] = path
+    check(set(samples) == {s for s in wanted if s < PACK_SLOTS},
+          "A Buddy Backbeat track sample is missing from the reference pack")
+    seconds = sum(wav_seconds(p.read_bytes()) for p in samples.values())
+    return sessions[0], samples, seconds
+
+
+def free_pack_numbers(rhythm, count):
+    used = {int(m[1]) for p in rhythm.iterdir() if (m := re.match(r"(\d\d)_", p.name))} if rhythm.is_dir() else set()
+    free = [n for n in range(1, 32) if n not in used]
+    check(len(free) >= count, f"The card needs {count} free pack numbers, only {len(free)} are free")
+    return free[:count]
+
+
+def pack_name(category):
+    name = re.sub(r"[^A-Za-z0-9 &_-]+", " ", category).strip()
+    return " ".join(name.split())[:20] or "Buddy Play"
+
+
+def mono(path, frames=None):
+    import numpy as np
+    with wave.open(str(path)) as source:
+        check(source.getparams()[:3] == (2, 2, RATE), f"Expected a stereo 16-bit 48 kHz capture: {path}")
+        pcm = np.frombuffer(source.readframes(source.getnframes()), "<i2")
+    out = pcm.reshape(-1, 2).mean(axis=1)
+    if frames is not None:
+        out = out[:frames]
+    out = out.copy()
+    fade = min(480, len(out))
+    out[len(out) - fade:] *= np.linspace(1, 0, fade)
+    check(len(out) and max(abs(out)) >= 128, f"Silent capture: {path}")
+    return out.round().astype("<i2")
+
+
+def write_mono(path, pcm):
+    with wave.open(str(path), "wb") as w:
+        w.setparams((1, 2, RATE, 0, "NONE", ""))
+        w.writeframes(pcm.tobytes())
+
+
+def plan(presets, base_seconds, base_slots):
+    """Each synth preset gets an equal share of the pack's free time."""
+    check(len(presets) + base_slots <= PACK_SLOTS, "Too many presets for one pack")
+    free = PACK_SECONDS - MARGIN - base_seconds
+    share = min(MAX_TAKE, free / max(1, len(presets)))
+    check(share >= 1.0, f"Only {share:.2f} s per preset; free some sample time in the reference pack")
+    return share
+
+
+def stage(reference, output, catalog=None, render_held=None, render_take=None):
+    if catalog is None or render_held is None or render_take is None:
+        import play_presets
+        catalog = catalog or play_presets.catalog
+        render_held = render_held or play_presets.render_held
+        render_take = render_take or play_presets.render
+    reference = reference.absolute()
+    session, base, base_seconds = backbeat(reference)
+    groups = {}
+    for preset in catalog():
+        groups.setdefault(preset["category"], []).append(preset)
+    check(groups, "The Play catalog is empty")
+    for presets in groups.values():
+        for p in presets:
+            check(STEM.fullmatch(p["name"]) and p["name"] == p["name"].strip(),
+                  f"Buddy name unsuitable for a Rhythm file: {p['name']!r}")
+    numbers = free_pack_numbers(reference.parent, len(groups))
+    output.mkdir(parents=True, exist_ok=False)
+    report = []
+    for number, (category, presets) in zip(numbers, groups.items()):
+        folder = output / "Rhythm" / f"{number:02}_{pack_name(category)}"
+        pcm_dir = folder / "PCM"
+        pcm_dir.mkdir(parents=True)
+        kits = [p for p in presets if p.get("kit")]
+        synths = [p for p in presets if not p.get("kit")]
+        check(not (kits and synths), f"{category} mixes drum kits and instruments")
+        used, slots, seconds = set(), [], 0.0
+        if synths:
+            (folder / "Sessions").mkdir()
+            shutil.copyfile(session, folder / "Sessions" / session.name)
+            for slot, path in base.items():
+                shutil.copyfile(path, pcm_dir / path.name)
+                used.add(slot)
+            seconds = base_seconds
+            share = plan(synths, base_seconds, len(base))
+            for p in synths:
+                take = mono(render_held(p["id"], share - TAIL), round(share * RATE))
+                slots.append((p["name"], take))
+        else:
+            for p in kits:
+                for i, t in enumerate(p["takes"]):
+                    slots.append((f"{p['name'][:20]} {i + 1:02}", mono(render_take(p["id"], i))))
+        free = (n for n in range(PACK_SLOTS) if n not in used)
+        for name, pcm in slots:
+            slot = next(free, None)
+            check(slot is not None, f"{category}: more than {PACK_SLOTS} samples")
+            write_mono(pcm_dir / f"{slot:02}_{name}.wav", pcm)
+            seconds += len(pcm) / RATE
+        check(seconds <= PACK_SECONDS, f"{category}: {seconds:.1f} s exceeds the pack's {PACK_SECONDS} s")
+        report.append(f"{folder.name}: {len(slots)} samples, {seconds:.1f} of {PACK_SECONDS} s")
+    return report
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("reference_pack", type=Path, help="read-only copy of 00_Buddy, inside a copy of the card's Rhythm folder")
+    parser.add_argument("output", type=Path, help="new staging directory")
+    args = parser.parse_args()
+    for line in stage(args.reference_pack, args.output):
+        print(line)
