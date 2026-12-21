@@ -77,6 +77,10 @@ jobs:
         env:
           CB_BROWSER_GO_CR_TEST: "1"
         run: PYTHONPATH=tests:tests/bench:tests/browser:tests/firmware:tests/rhythm:tests/store python -m unittest discover -s tests/browser -p test_go_cr_simulator.py -v
+      - name: Render the simulator's Buddy Play voice for the hardware comparison
+        env:
+          CB_BROWSER_BUDDY_COMPARE_TEST: "1"
+        run: PYTHONPATH=tests:tests/bench:tests/browser:tests/firmware:tests/rhythm:tests/store python -m unittest discover -s tests/browser -p test_buddy_compare_sim.py -v
 
   # The other jobs build the simulator only. This is the image that goes on the FM-1, with
   # platform/patches applied: it must compile, link without a C library and fit its memory.

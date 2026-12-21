@@ -138,6 +138,25 @@ Packs staged before this change hold one-shot takes: re-run the stager and copy 
 
 The knob values start at the simulator's defaults at power-on and are sent again after every **PRESETS** step and track change. Saving the Rhythm project keeps the values the FM-1 last sent to those tracks. The sound differs from the simulator, which applies Web Audio effects to the render; the Rhythm uses its own filter, reverb and delay.
 
+## Compare the hardware with the simulator
+
+`tools/buddy_compare.py` makes "as big as the simulator" something you can measure (#640). It records the same held chord, C-E-G-B around middle C for 8 seconds and then released, from both sides and reports how far apart they are. Run it on the laptop that has Play installed. Rendering needs Playwright (`pip install playwright`, then `python -m playwright install chromium`), and recording needs `pip install sounddevice`.
+
+1. **Simulator:** `python tools/buddy_compare.py sim "Wide Arc" build/compare/wide-arc-sim.wav`. This renders the chord offline through the simulator's own Buddy Play voice (`web/pressure-bloom.js`), with the preset's own takes and controls, in headless Chromium.
+2. **Hardware:** connect the Rhythm's main outputs to an audio interface. On the FM-1 open Buddy Play, choose tracks 3-8 (Shift + Note in `08blunt.mod`) and step **PRESETS** to the same preset. Run `python tools/buddy_compare.py record build/compare/wide-arc-hw.wav` (`--device` picks the interface, and `python -m sounddevice` lists them). When the countdown ends, hold C-E-G-B from middle C for 8 seconds, then let go. It records 11 seconds and finds the chord's start itself.
+3. **Compare:** `python tools/buddy_compare.py compare build/compare/wide-arc-sim.wav build/compare/wide-arc-hw.wav`.
+
+For each recording the report lists:
+
+- the level: RMS over the held chord, from half a second in, plus the peak;
+- the width: L/R correlation, and the side level under the mid;
+- how long it sounds: from the start to the last 50 ms within 30 dB of the loudest;
+- the spectrum: centroid and the share of each octave band from 63 Hz to 8 kHz.
+
+It then gives the hardware's difference and marks each result **match** or **DIFFERS**. The match limits are: level within 3 dB, correlation within 0.2, length within 25 %, centroid within a third of an octave, and loud bands within 6 dB. The exit status is 0 only when everything matches. Width, length and spectrum don't depend on the interface's gain, but level does. To calibrate, record the same drum bar once from each side, compare those two with `--hold` set to the bar's length in seconds, and pass the level difference to the chord comparison as `--level-offset`. `--json` adds both analyses as JSON.
+
+The analysis uses only the Python standard library. CI runs it on synthetic recordings, and runs the simulator render on a synthetic take in Chromium (`tests/browser/test_buddy_compare_sim.py`). Play's renders stay on your computer.
+
 ## Copy a sample to another pack
 
 The Rhythm saves a resampled take in the loaded pack. To use it in another pack, open [rhythm-samples.html](../web/rhythm-samples.html), choose **Browse on laptop**, select the pack and WAV and press **Open waveform**. Under the waveform choose **Copy to pack**, check the WAV name and press **Copy to empty slot**. The bridge reads the whole WAV from the card and writes it to the first free slot of the chosen pack, up to 30 seconds, at 48 kHz. It then reads the file back and compares every byte. Other rates are converted to 48 kHz. Pack 00 can't be a destination. The tool doesn't check the destination's 220 seconds of sample time, so leave room. The FM-1 Resample **SAVE** route still works for takes up to about 1.5 seconds.
