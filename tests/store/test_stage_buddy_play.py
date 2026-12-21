@@ -19,18 +19,21 @@ import stage_buddy_play as sbp  # noqa: E402
 from tools.rhythm_card import project  # noqa: E402
 
 
-def stereo(path, seconds, rate=48000):
+def stereo(path, seconds, rate=48000, level=8000, right=261.6):
+    """A middle C on the left; the right plays `right` Hz (the same note unless it differs)."""
     frames = array.array("h")
     for i in range(round(seconds * rate)):
-        value = round(8000 * math.sin(2 * math.pi * 261.6 * i / rate))
-        frames.extend((value, value))
+        value = round(level * math.sin(2 * math.pi * 261.6 * i / rate))
+        frames.extend((value, round(level * math.sin(2 * math.pi * right * i / rate))))
     with wave.open(str(path), "wb") as w:
         w.setparams((2, 2, rate, 0, "NONE", ""))
         w.writeframes(frames.tobytes())
     return path
 
 
-class StageBuddyPlayTest(unittest.TestCase):
+class PackFixture(unittest.TestCase):
+    """A card with 00_Buddy and a fake catalog: fifteen bass presets and ten kits."""
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -48,6 +51,7 @@ class StageBuddyPlayTest(unittest.TestCase):
         self.renders = self.root / "renders"
         self.renders.mkdir()
         self.held = []
+        self.shapes = {}   # identity -> stereo() keywords for its held take
 
     def catalog(self):
         synths = [dict(id=f"bass-{i}", name=f"Bass {i}", category="Bass", kit=False, takes=[]) for i in range(15)]
@@ -56,7 +60,7 @@ class StageBuddyPlayTest(unittest.TestCase):
 
     def render_held(self, identity, seconds):
         self.held.append((identity, seconds))
-        return stereo(self.renders / f"{identity}-held.wav", seconds + sbp.TAIL)
+        return stereo(self.renders / f"{identity}-held.wav", seconds + sbp.TAIL, **self.shapes.get(identity, {}))
 
     def render_take(self, identity, index):
         return stereo(self.renders / f"{identity}-{index}.wav", 0.4)
@@ -65,6 +69,8 @@ class StageBuddyPlayTest(unittest.TestCase):
         out = self.root / "staged"
         return out, sbp.stage(self.ref, out, self.catalog, self.render_held, self.render_take)
 
+
+class StageBuddyPlayTest(PackFixture):
     def test_category_packs_share_free_time_and_keep_backbeat(self):
         out, report = self.stage()
         packs = sorted(p.name for p in (out / "Rhythm").iterdir())
@@ -114,6 +120,74 @@ class StageBuddyPlayTest(unittest.TestCase):
             sbp.mono(stereo(self.renders / "low.wav", 0.1, rate=22050))
 
 
+def rms_db(path):
+    with wave.open(str(path)) as w:
+        pcm = array.array("h", w.readframes(w.getnframes()))
+    held = pcm[:len(pcm) - round(sbp.TAIL * 48000)]
+    return sbp.db(math.sqrt(sum(v * v for v in held) / len(held)) / 32768), sbp.db(max(map(abs, pcm)) / 32768)
+
+
+class WidthAndLevel(PackFixture):
+    """Wide presets keep their stereo as a left/right pair (#637); takes share one loudness (#638)."""
+
+    def test_wide_preset_is_staged_as_a_left_right_pair_and_reported(self):
+        self.shapes["bass-1"] = dict(right=329.6)            # unrelated sides: correlation near 0
+        out, report = self.stage()
+        pcm = out / "Rhythm/02_Bass/PCM"
+        left, right = next(pcm.glob("*_Bass 1.wav")), next(pcm.glob("*_Bass 1 R.wav"))
+        self.assertEqual((left.name[3:], right.name[3:]), ("Bass 1.wav", "Bass 1 R.wav"))
+        with wave.open(str(left)) as l, wave.open(str(right)) as r:
+            self.assertEqual(l.getnframes(), r.getnframes())
+            self.assertEqual(l.getnchannels(), 1)
+        self.assertEqual(len(list(pcm.iterdir())), 3 + 16)
+        # Sixteen takes share the free time, so every preset was captured again at the shorter share.
+        share = (sbp.PACK_SECONDS - sbp.MARGIN - 15) / 16
+        self.assertTrue(all(abs(s - (share - sbp.TAIL)) < 1e-9 for _, s in self.held[15:]))
+        self.assertEqual(len(self.held), 30)
+        line = next(l for l in report if l.startswith("  Bass 1:"))
+        self.assertIn("left/right pair", line)
+        self.assertRegex(next(l for l in report if l.startswith("  Bass 0:")), r"correlation \+1\.00, fold loses 0\.0 dB, mono")
+
+    def test_cancelling_sides_lose_more_than_3_db_and_are_flagged(self):
+        left = [math.sin(i / 7) for i in range(4800)]
+        right = [-0.8 * v for v in left]
+        correlation, lost = sbp.width(left, right)
+        self.assertAlmostEqual(correlation, -1.0, places=6)
+        self.assertGreater(lost, sbp.FOLD_REPORT_DB)
+        self.shapes["bass-2"] = dict(right=-261.6)            # the right side inverted
+        _, report = self.stage()
+        self.assertIn("(over 3 dB), left/right pair", next(l for l in report if l.startswith("  Bass 2:")))
+
+    def test_quiet_and_loud_takes_come_out_at_one_loudness_under_the_ceiling(self):
+        self.shapes["bass-3"] = dict(level=800)               # 20 dB quieter
+        self.shapes["bass-4"] = dict(level=32000)
+        out, report = self.stage()
+        pcm = out / "Rhythm/02_Bass/PCM"
+        levels = [rms_db(next(pcm.glob(f"*_Bass {i}.wav"))) for i in (0, 3, 4)]
+        for rms, peak in levels:
+            self.assertAlmostEqual(rms, sbp.TARGET_RMS_DB, delta=0.1)
+            self.assertLessEqual(peak, sbp.CEILING_DB)
+        self.assertIn("gain +17.3 dB", next(l for l in report if l.startswith("  Bass 3:")))
+        # The Backbeat samples are copied untouched.
+        self.assertEqual((pcm / "00_Kick.wav").read_bytes(), (self.ref / "PCM/00_Kick.wav").read_bytes())
+
+    def test_a_peaky_take_stops_at_the_ceiling(self):
+        level = 32767 * 10 ** (sbp.CEILING_DB / 20)
+        channels = [[0.0] * 9600 + [1000.0] + [0.0] * 9600]
+        gain = sbp.level_gain(channels, len(channels[0]))
+        self.assertAlmostEqual(1000 * gain, level, places=3)
+
+    def test_a_kit_keeps_its_hits_relative_levels(self):
+        hits = {0: 2000, 1: 500}
+        self.render_take = lambda identity, i: stereo(self.renders / f"{identity}-{i}.wav", 0.4,
+                                                      level=hits.get(i, 1000))
+        out, _ = self.stage()
+        pcm = out / "Rhythm/03_Drums/PCM"
+        first, second = (rms_db(next(pcm.glob(f"*_Kit 0 {n:02}.wav")))[1] for n in (1, 2))
+        self.assertAlmostEqual(first, sbp.CEILING_DB, delta=0.05)
+        self.assertAlmostEqual(first - second, 20 * math.log10(4), delta=0.1)
+
+
 class RenderHeldTest(unittest.TestCase):
     def test_host_rounding_one_frame_short_still_fills_the_take(self):
         class Audio:
@@ -150,7 +224,7 @@ class SustainLoop(unittest.TestCase):
         # A swell into a steady 220 Hz tone, then silence after the note-off.
         pcm = array.array("h", [round(12000 * min(1, i / (0.5 * rate)) * math.sin(2 * math.pi * 220.7 * i / rate))
                                 if i < 4 * rate else 0 for i in range(5 * rate)])
-        loop = sbp.loop_take(pcm, settle=0.5, held=4.0)
+        loop = sbp.loop_take(pcm, sbp.loop_points(pcm, settle=0.5, held=4.0))
         self.assertGreater(len(loop), 4 * rate - round(0.65 * rate))
         self.assertGreater(min(abs(v) for v in loop[:200]) + max(abs(v) for v in loop[:200]), 8000)
         step = max(abs(loop[i + 1] - loop[i]) for i in range(len(loop) - 1))

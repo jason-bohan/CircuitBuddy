@@ -17,9 +17,10 @@ static unsigned bp_count(unsigned bits){
     while(bits){bits&=bits-1;count++;}
     return count;
 }
+/* Keys sounding: a wide preset's right track doubles its left track's key. */
 static unsigned bp_sounding(void){
     unsigned count=0;
-    for(unsigned i=0;i<8;i++)count+=!!bp_voice[i].key;
+    for(unsigned i=0;i<8;i++)count+=bp_voice[i].key && !(bp_wide_right&(1u<<i));
     return count;
 }
 static void bp_send(unsigned cin,unsigned channel,unsigned key,unsigned value){
@@ -46,8 +47,29 @@ static int bp_release_mode(uint64_t keep,int soft){
 static int bp_release(uint64_t keep){return bp_release_mode(keep,0);}
 /* The chosen preset's flags from buddy-play-names.h (loop, mono). */
 static unsigned bp_preset_flags(void){return direct.bp_choice<BP_NAMES?bp_flags[direct.bp_choice]:0;}
-/* The tracks that play: a mono preset plays one voice, on the first chosen track. */
-static unsigned bp_voices(void){return bp_preset_flags()&BP_MONO?bp_mask&-bp_mask:bp_mask;}
+/* A wide preset's right side, staged as NN_<name> R.wav next to its left side (#637). */
+static unsigned bp_right_slot(void){return direct.bp_choice<BP_NAMES?direct.bp_right[direct.bp_choice]:255;}
+/* The tracks a key starts: a mono preset plays one voice, on the first chosen track.
+ * A wide preset pairs the chosen tracks in order: the first of each pair plays the left
+ * take panned hard left, the next the right take hard right (an odd last track rests).
+ * One chosen track plays the left take alone. Updates the pairs bp_targets pans. */
+static unsigned bp_voices(void){
+    unsigned lefts=bp_mask,rights=0;
+    if(bp_right_slot()<128 && bp_count(bp_mask)>1){
+        lefts=0;
+        for(unsigned i=0,odd=0;i<8;i++)if(bp_mask&(1u<<i)){*(odd?&rights:&lefts)|=1u<<i;odd^=1;}
+        if(bp_count(lefts)>bp_count(rights))lefts&=~(1u<<(31-__builtin_clz(lefts)));
+    }
+    if(bp_preset_flags()&BP_MONO){lefts&=-lefts;rights&=-rights;}
+    bp_wide_left=(uint8_t)(rights?lefts:0);bp_wide_right=(uint8_t)rights;
+    bp_spread=!rights && !!(lefts&(lefts-1));
+    return lefts;
+}
+/* The right track that doubles a wide preset's left track i, or 8. */
+static unsigned bp_partner(unsigned i){
+    unsigned above=bp_wide_right&~((2u<<i)-1u);
+    return bp_wide_left&(1u<<i) && above?(unsigned)__builtin_ctz(above):8u;
+}
 static uint8_t bp_looped;   /* tracks this page set to Loop, to put back on a non-looping preset */
 static int bp_prepare(int poly){
     unsigned loop=!!(bp_preset_flags()&BP_LOOP);
@@ -57,7 +79,7 @@ static int bp_prepare(int poly){
         if(!(bp_mask&bit) || (direct.bp_prepared&bit))continue;
         if(plat_midi_out_room(TO_USB)<4u)return 0;
         unsigned ch=direct.channels[i];
-        bp_send(11,ch,8,direct.bp_slot);
+        bp_send(11,ch,8,bp_wide_right&bit?bp_right_slot():direct.bp_slot);
         /* A sustaining preset loops its take until note-off; the rest play it once, gated. */
         if(poly || loop || (bp_looped&bit))bp_send(11,ch,12,loop?2:1);
         bp_looped=(uint8_t)(loop?bp_looped|bit:bp_looped&~bit);
@@ -150,7 +172,7 @@ static void bp_input(int preset,uint32_t fm1_keys,int visible){
     direct.bp_shown=1;
     unsigned voices=bp_voices(),poly=voices&(voices-1);
     if(direct.bp_ready==1){
-        if(!bp_prepare(poly))return;
+        if(!bp_prepare(poly || bp_wide_right))return;   /* a pair must not choke itself */
         direct.bp_ready=2;direct_status("Play FM-1 keys");cb_dirty=1;
     }
     if(direct.bp_ready!=2)return;
@@ -166,18 +188,24 @@ static void bp_input(int preset,uint32_t fm1_keys,int visible){
     for(unsigned pass=0;pass<2;pass++)for(unsigned i=0;i<8 && bp_pending;i++){
         if(!(voices&(1u<<i)) || bp_voice[i].key)continue;
         if(bp_env[i].phase==BPV_TAIL && !pass)continue;       /* steal a tail only when no track is free */
-        if(plat_midi_out_room(TO_USB)<3u)return;
+        unsigned twin=bp_partner(i);
+        if(plat_midi_out_room(TO_USB)<(twin<8?6u:3u))return;
         unsigned k=0;
         while(!(bp_pending&BP_KEY(k)))k++;
         if(!poly)while((bp_pending>>k)>1)k++; /* existing mono high-key priority */
         unsigned pitch=5+12*cb_octave+k,ch=direct.channels[i];
         unsigned vel=k<25 && (direct.bp_pads>>k&1)?direct.bp_pad_vel[k]:cb_velocity[k-24];
         if(bp_env[i].phase==BPV_TAIL)bp_send(8,bp_voice[i].channel,bp_voice[i].pitch,0);
-        uint32_t now=plat_ms();uint8_t v[8];unsigned level;
-        bp_env_start(i,now);bp_targets(i,0,now,v,&level);
-        if(bp_cc_sent[i][4]!=level){bp_send(11,ch,29,level);bp_cc_sent[i][4]=(uint8_t)level;}
-        bp_send(9,ch,pitch,vel?vel:96);
-        bp_voice[i].key=k+1;bp_voice[i].pitch=pitch;bp_voice[i].channel=ch;
+        uint32_t now=plat_ms();
+        /* A wide preset's right track plays the same key with the same envelope. */
+        for(unsigned t=i;t<8;t=t==i?twin:8){
+            uint8_t v[8];unsigned level;ch=direct.channels[t];
+            if(t!=i && bp_env[t].phase==BPV_TAIL)bp_send(8,bp_voice[t].channel,bp_voice[t].pitch,0);
+            bp_env_start(t,now);bp_targets(t,0,now,v,&level);
+            if(bp_cc_sent[t][4]!=level){bp_send(11,ch,29,level);bp_cc_sent[t][4]=(uint8_t)level;}
+            bp_send(9,ch,pitch,vel?vel:96);
+            bp_voice[t].key=k+1;bp_voice[t].pitch=pitch;bp_voice[t].channel=ch;
+        }
         bp_pending &= ~BP_KEY(k);cb_dirty=1;
     }
     /* A full chord keeps its voices. Extra keys need a new attack. */
