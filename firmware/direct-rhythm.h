@@ -11,6 +11,9 @@ static struct {
     uint8_t bp_choice;              /* index into bp_names, kept across finds */
     uint8_t bp_found[BP_NAMES];     /* sample slot per name; 255 absent, 254 duplicated */
     uint32_t bp_last;
+    uint32_t bp_pads;               /* 08blunt.mod keyboard keys held, bit = semitone 0..24 */
+    uint8_t bp_pad_vel[25];
+    int8_t bp_pad_octave;           /* pending octave steps from the Rhythm's Up/Down */
     uint8_t pack,project,known_project,row,wanted,slot[8],start[8],length[8],channels[8],live_slot[8],live_mask;
     uint8_t header[112],seen[16],project_header[8],mask,group,streaming,bad;
     unsigned rx_len,row_count,expected,listed,counter,declared,received;
@@ -442,6 +445,17 @@ static int direct_event(uint32_t pkt){
             cb_dirty=1;
         }
         direct.bp_mask=mask;direct.bp_last=plat_ms();return 1;
+    }
+    /* 08blunt.mod's keyboard (Note on the Rhythm): Buddy Grid's channel-6 poly pressure,
+       key 24 + semitone with the velocity (0 releases), key 127 = 63 / 65 octave down / up. */
+    if(cin==10 && status==0xa5 && direct.bp_mask){
+        if(key==127){if(v==63 || v==65)direct.bp_pad_octave+=v==65?1:-1;}
+        else if(key>=24 && key<=48){
+            unsigned bit=1u<<(key-24);
+            if(v){direct.bp_pads|=bit;direct.bp_pad_vel[key-24]=(uint8_t)v;}
+            else direct.bp_pads&=~bit;
+        }
+        return 1;
     }
     if(cb_module_view && status==0xaf && (key==113 || key==114 || key==116 || key==119))return 1;
     if(cin==10 && status==0xaf && (key==113 || key==114) && v<128){

@@ -10,7 +10,8 @@ from test_direct_rhythm import HOST, PREFIX, frame, listing
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def announcement(lanes=(6,)):
+def blunt_module():
+    """Load the compiled 08blunt.mod in an ARM emulator: (call, entries, messages)."""
     try:
         from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_HOOK_CODE
     except ModuleNotFoundError as exc:
@@ -43,6 +44,11 @@ def announcement(lanes=(6,)):
         cpu.emu_start(0x400+entry, 0x9000, count=50000)
         return cpu.reg_read(UC_ARM_REG_R0)
 
+    return call, (init, tick, event), messages
+
+
+def announcement(lanes=(6,)):
+    call, (init, tick, event), messages = blunt_module()
     call(init)
     call(tick, 0)
     assert not messages
@@ -336,3 +342,91 @@ class BuddyPlayVoicing(unittest.TestCase):
             loops, mono, _ = voicing_flags(*VOICING[name]) if name in VOICING else (False, False, 0)
             expected.append(int(loops) | int(mono) << 1)
         self.assertEqual(flags, expected)
+
+
+def pad_word(key, value):
+    """A Blunt keyboard word (channel-6 poly pressure) as the FM-1's USB host receives it."""
+    msg = 0xa5 | (key << 8) | (value << 16)
+    return "usbh pkt " + (msg*256 + 10).to_bytes(4, "little").hex()
+
+
+class SplitKeyboard(unittest.TestCase):
+    """Rhythm pads and FM-1 keys as one keyboard for Buddy Play (#641)."""
+
+    def keyboard(self, lanes=(4, 5, 6)):
+        call, (init, tick, event), messages = blunt_module()
+        call(init)
+        call(event, 1, lanes[0]-1, 256|100)
+        call(event, 1, lanes[0]-1, 0)
+        call(event, 2, 27, 1)
+        for lane in lanes[1:]:
+            call(event, 1, lane-1, 256|100)
+            call(event, 1, lane-1, 0)
+        call(event, 2, 27, 0)
+        call(tick, 1)
+        messages.clear()
+        call(event, 2, 9, 1)  # Note: the pads become the keyboard
+        call(event, 2, 9, 0)
+        return call, tick, event, messages
+
+    def test_module_sends_buddy_grid_keyboard_words(self):
+        call, tick, event, messages = self.keyboard()
+        call(event, 1, 24, 256|200)   # lower white C: semitone 0, velocity 100
+        call(event, 1, 17, 256|120)   # black key above it: semitone 1
+        call(event, 1, 16, 256|120)   # a gap between black keys sends nothing
+        call(event, 1, 24, 0)
+        call(event, 1, 1, 256|80)     # top row plays the upper octave, not a track choice
+        call(event, 2, 20, 1)         # Up: the FM-1 owns the octave
+        call(event, 2, 19, 1)
+        self.assertEqual(messages, [0xa5 | 24 << 8 | 100 << 16, 0xa5 | 25 << 8 | 60 << 16,
+                                    0xa5 | 24 << 8, 0xa5 | 37 << 8 | 40 << 16,
+                                    0xa5 | 127 << 8 | 65 << 16, 0xa5 | 127 << 8 | 63 << 16])
+        messages.clear()
+        call(tick, 8)  # the beacon still names the same three tracks
+        self.assertEqual(messages, [0xab | 124 << 8 | 0x38 << 16])
+
+    def test_shared_upper_c_and_leaving_the_keyboard_release_every_key(self):
+        call, tick, event, messages = self.keyboard()
+        call(event, 1, 8, 256|100)    # pads 8 and 31 are both the middle C
+        call(event, 1, 31, 256|100)
+        call(event, 1, 8, 0)
+        self.assertEqual(messages, [0xa5 | 36 << 8 | 50 << 16])
+        call(event, 1, 15, 256|100)   # top C, semitone 24
+        call(event, 2, 9, 1)          # Note again: back to the track picker
+        self.assertEqual(messages[1:], [0xa5 | 48 << 8 | 50 << 16, 0xa5 | 48 << 8, 0xa5 | 36 << 8])
+        messages.clear()
+        call(event, 1, 0, 256|100)    # the top row picks tracks again
+        call(tick, 1)
+        self.assertEqual(messages, [0x517eab])
+
+    def test_note_does_nothing_before_tracks_are_chosen(self):
+        call, (init, tick, event), messages = blunt_module()
+        call(init)
+        call(event, 2, 9, 1)
+        call(event, 1, 24, 256|100)
+        call(tick, 1)
+        self.assertEqual(messages, [])
+
+    def play(self, steps, lanes=(4, 5, 6)):
+        beacon, heartbeat, _ = announcement(lanes)
+        script = open_blunt(beacon, "80_Blunt.wav") + ["wait 60", heartbeat]
+        for step in steps:
+            script += [step, heartbeat]
+        out, _, midi = run(script + ["wait 60"])
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        return midi
+
+    def test_pad_and_fm1_keys_share_the_chosen_tracks(self):
+        # Pad semitone 0 is two octaves below FM-1 key 0 (pitch 53 at the default octave).
+        midi = self.play([pad_word(24, 90), "wait 50", "key 7 down", "wait 50",
+                          pad_word(48, 70), "wait 50", pad_word(24, 0), "wait 300"])
+        ons = [(s, k) for _, s, k in note_events(midi) if s >> 4 == 9]
+        self.assertEqual(ons, [(0x93, 29), (0x94, 60), (0x9a, 53)])
+        self.assertIn("9A 35 46 -> USBH", midi.upper())
+        offs = [(s, k) for _, s, k in note_events(midi) if s >> 4 == 8]
+        self.assertEqual(offs, [(0x83, 29)])
+
+    def test_rhythm_up_and_down_move_the_fm1_octave(self):
+        midi = self.play([pad_word(127, 65), "wait 50", pad_word(24, 90), "wait 50", "key 0 down", "wait 50"])
+        ons = [k for _, s, k in note_events(midi) if s >> 4 == 9]
+        self.assertEqual(ons, [41, 65])
