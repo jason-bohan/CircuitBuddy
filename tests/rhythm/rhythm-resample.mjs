@@ -94,9 +94,9 @@ assert.deepEqual([8,16,32,64].map(steps=>fixedResampleSeconds(steps,60)),[2,4,8,
 assert.equal(fixedResampleSeconds(24,120),null);
 assert.equal(fixedResampleSeconds(8,0),null);
 assert.equal(fixedResampleSeconds(8,Infinity),null);
-let capturedFrames;
+let capturedFrames,worklet;
 globalThis.AudioWorkletNode=class {
-  constructor(_ctx,_name,options){capturedFrames=options.processorOptions.maxFrames;this.port={close(){}};}
+  constructor(_ctx,_name,options){capturedFrames=options.processorOptions.maxFrames;this.port={close(){}};worklet=this;}
   connect(){}
   disconnect(){}
 };
@@ -105,4 +105,51 @@ const take=startRhythmResample(fakeCtx,tapSource,()=>{},undefined,undefined,1.5)
 assert.equal(capturedFrames,66150,"the frame cap is calculated on the audio clock");
 take.cancel();
 assert.throws(()=>startRhythmResample(fakeCtx,tapSource,()=>{},undefined,undefined,8.01),/duration/i);
-delete globalThis.AudioWorkletNode;
+const savedTimers={setTimeout,clearTimeout},timeouts=new Map();
+let timerId=0;
+try{
+  globalThis.setTimeout=(fn,ms)=>{const id=++timerId;timeouts.set(id,{fn,ms});return id;};
+  globalThis.clearTimeout=id=>timeouts.delete(id);
+  let started=0,expired;
+  const armedTake=startRhythmResample(fakeCtx,tapSource,()=>assert.fail("cancel should not publish"),null,null,1.5,
+    {threshold:true,onStarted:()=>started++});
+  assert.deepEqual([...timeouts.values()].map(t=>t.ms),[30000]);
+  worklet.port.onmessage({data:{type:"started"}});
+  worklet.port.onmessage({data:{type:"started"}});
+  assert.equal(started,1);
+  assert.deepEqual([...timeouts.values()].map(t=>t.ms),[5500]);
+  armedTake.cancel();
+  assert.equal(timeouts.size,0);
+  startRhythmResample(fakeCtx,tapSource,(clip,message)=>{expired={clip,message};},null,null,1.5,{threshold:true});
+  [...timeouts.values()][0].fn();
+  assert.deepEqual(expired,{clip:null,message:"No input crossed the threshold · slot unchanged"});
+  assert.equal(timeouts.size,0);
+}finally{
+  Object.assign(globalThis,savedTimers);
+  delete globalThis.AudioWorkletNode;
+}
+
+const armed=new Processor({processorOptions:{maxFrames:4,threshold:.002,meter:true,progress:true}});
+for(let block=0;block<20;block++){
+  assert.equal(armed.process([[quiet.map(()=>.001)]],[[silentOutput]]),true,"quiet input remains armed");
+}
+assert.equal(armed.frames,0);
+assert.ok(armed.messages.every(m=>m.type==="level"&&m.frames===0),"meter works without capture progress");
+const left=Float32Array.of(0,0,.001,.1,.2,.3),onsetRight=Float32Array.of(0,0,.02,.1,.2,.3);
+assert.equal(armed.process([[left,onsetRight]],[[new Float32Array(6)]]),false);
+assert.deepEqual(armed.messages.at(-2),{type:"started"});
+const captured=armed.messages.at(-1);
+assert.equal(captured.frames,4);
+assert.deepEqual([...captured.channels[0]],[...left.slice(2)]);
+assert.deepEqual([...captured.channels[1]],[...onsetRight.slice(2)]);
+const noSignal=new Processor({processorOptions:{maxFrames:5,threshold:.002}});
+noSignal.process([[Float32Array.of(.001,0,0)]],[[new Float32Array(3)]]);
+noSignal.port.onmessage();
+assert.equal(noSignal.messages.at(-1).frames,0,"stop before onset returns no recording");
+
+const {attenuateSampleRecInput}=await import("../../web/rhythm-resample.js");
+const padded=[Float32Array.of(1,-.5,0),Float32Array.of(.25,-1,0)];
+attenuateSampleRecInput({numberOfChannels:2,getChannelData:i=>padded[i]});
+const expectedGain=10**(-12/20);
+assert.deepEqual([...padded[0]],[Math.fround(expectedGain),Math.fround(-.5*expectedGain),0]);
+assert.deepEqual([...padded[1]],[Math.fround(.25*expectedGain),Math.fround(-expectedGain),0]);

@@ -12,7 +12,7 @@ import {buddyPlayPanel} from "./buddy-play-panel.js";
 import {controlNames,controlValue,defaultPatch,validPatch} from "./buddy-play-voice.js";
 import {bindHeldButton} from "./rhythm-gestures.js";
 import {TapTempo} from "./tap-tempo.js";
-import {prepareRhythmResample,startRhythmResample,resampleSeconds,rhythmResampleWav,fixedResampleSteps,fixedResampleSeconds} from "./rhythm-resample.js";
+import {prepareRhythmResample,startRhythmResample,resampleSeconds,rhythmResampleWav,fixedResampleSteps,fixedResampleSeconds,attenuateSampleRecInput} from "./rhythm-resample.js";
 import {RhythmMetronome} from "./rhythm-metronome.js";
 import {RhythmPatternOrder,rhythmPlayOrderKeys,rhythmPlayOrders,rhythmSyncLabels,rhythmSyncUnits,
   rhythmDefaultSyncRate,rhythmTimeAt,rhythmUnitsPerStep} from "./rhythm-pattern-order.js";
@@ -2015,6 +2015,8 @@ function externalSampleError(error){
  return "Could not record external input · "+error.message;
 }
 let sampleRecSlot=8,sampleRecTake=null,sampleRecPreview=null,sampleRecEpoch=0,exportingResample=false;
+let sampleRecThresholdEnabled=false;
+let sampleRecPadEnabled=false;
 let sampleRecLoopEnabled=false,sampleRecLoopOwner=null;
 function stopSampleRecPreview(){
  sampleRecLoopOwner=null;
@@ -2067,7 +2069,7 @@ function paintSampleRec(covered){
  const metering=!sampleRecGrid.hidden&&external&&!!sampleRecTake?.capture&&!sampleRecTake.finishing;
  if(!metering&&!sampleRecInputMeter.hidden)resetSampleRecMeter();
  sampleRecInputMeter.hidden=!metering;
- sampleRecProgress.hidden=sampleRecGrid.hidden||!sampleRecTake?.capture||sampleRecTake.finishing;
+ sampleRecProgress.hidden=sampleRecGrid.hidden||!sampleRecTake?.capture||sampleRecTake.armed||sampleRecTake.finishing;
  if(sampleRecProgress.hidden||sampleRecProgressState==="")paintSampleRecProgress(0);
  paintSampleRecTrim(sampleRecGrid.hidden?null:editableSampleRecClip());
  sampleRecSource.disabled=sampleRecDevice.disabled=!!sampleRecTake;
@@ -2084,6 +2086,9 @@ function paintSampleRec(covered){
  const empty=sampleRecSlot>=names.length&&!sampleRecSlots[sampleRecSlot];
  const limit=sampleRecLimit();
  sampleRecFixedPanel.hidden=!empty||!!take;
+ sampleRecInputPads.hidden=!external||!empty||!!take;
+ sampleRecThresholdPad.setAttribute("aria-pressed",String(sampleRecThresholdEnabled));
+ sampleRecAttenuator.setAttribute("aria-pressed",String(sampleRecPadEnabled));
  sampleRecFixedToggle.setAttribute("aria-pressed",String(sampleRecFixed));
  for(const [index,button] of sampleRecLengthPads.entries()){
    const length=fixedResampleSteps[index],seconds=fixedResampleSeconds(length,bpm());
@@ -2103,9 +2108,10 @@ function paintSampleRec(covered){
  record.disabled=take?(take.pending&&!take.external)||take.finishing:!empty||limit===null;
  record.setAttribute("aria-pressed",String(!!take));
  record.setAttribute("aria-label",external?(take?.pending?"Cancel external recording":
-    take?"Stop external recording":"Record external input"):(take?"Stop resampling":"Start resampling"));
+    take?.armed?"Cancel waiting for input":take?"Stop external recording":"Record external input"):(take?"Stop resampling":"Start resampling"));
  const detail=take?.pending?(external?"Allow access to the audio input · press Record to cancel":"Preparing…"):
-   take?.finishing?"Finishing…":take?"Recording · press Record to stop":
+   take?.armed?"Armed · waiting for input above −54 dBFS · press Record to cancel":
+   take?.finishing?"Finishing…":take?"Recording"+(take.attenuate?" · input pad −12 dB":"")+" · press Record to stop":
    !empty?(sampleRecLoopEnabled&&sampleRecSlots[sampleRecSlot]?
      "Hold this pad to audition the loop":"Audition · select an empty slot to record"):
    limit===null?"Fixed take exceeds eight seconds · choose fewer steps":
@@ -2162,7 +2168,7 @@ $("downloadResample").onclick=async ()=>{
 async function toggleSampleRec(){
  if(sampleRecGrid.hidden)return;
  if(sampleRecTake){
-   if(sampleRecTake.pending&&sampleRecTake.external){cancelSampleRec();render();return;}
+   if(sampleRecTake.external&&(sampleRecTake.pending||sampleRecTake.armed)){cancelSampleRec();render();return;}
    if(!sampleRecTake.capture||sampleRecTake.finishing)return;
    sampleRecTake.finishing=true;
    sampleRecTake.capture.stop();render();return;
@@ -2171,7 +2177,7 @@ async function toggleSampleRec(){
  if(slot<names.length||sampleRecSlots[slot]||limit===null)return;
  cancelSampleRec();
  const external=sampleRecExternal(),deviceId=sampleRecDevice.value;
- const take=sampleRecTake={pending:true,external,limit};
+ const take=sampleRecTake={pending:true,external,limit,armed:external&&sampleRecThresholdEnabled,attenuate:external&&sampleRecPadEnabled};
  render();
  try{
    if(external&&!navigator.mediaDevices?.getUserMedia)
@@ -2201,13 +2207,19 @@ async function toggleSampleRec(){
      releaseSampleRecInput(take);
      if(sampleRecTake!==take)return;
      sampleRecTake=null;
-     if(clip)sampleRecSlots[slot]={audio:clip,external};
+     if(clip){
+       if(take.attenuate)attenuateSampleRecInput(clip);
+       sampleRecSlots[slot]={audio:clip,external};
+     }
      render();msg(clip?(external?"External take":"Resample")+" captured in slot "+(slot+1)+" · This tab only":
        external&&message.startsWith("Resample")?"External recording interrupted · slot unchanged":message);
    },external?peak=>updateSampleRecMeter(take,peak):undefined,(frames,maxFrames)=>{
      if(sampleRecTake!==take||sampleRecProgress.hidden||!Number.isFinite(frames))return;
      paintSampleRecProgress(Math.max(0,Math.min(16,Math.floor(16*frames/maxFrames))));
-   },limit);
+   },limit,{threshold:take.armed,onStarted:()=>{
+     if(sampleRecTake!==take)return;
+     take.armed=false;render();
+   }});
    take.pending=false;render();
  }catch(error){
    if(sampleRecTake!==take)return;
@@ -2257,6 +2269,24 @@ sampleRecTrimRow.setAttribute("role","img");
 const sampleRecTrimPads=Array.from({length:8},()=>{
  const pad=el("span",sampleRecTrimRow,"pad");pad.setAttribute("aria-hidden","true");return pad;
 });
+const sampleRecInputPads=el("div",sampleRecLower,"grid sample-rec-input-pads");
+sampleRecInputPads.hidden=true;
+const sampleRecThresholdPad=el("button",sampleRecInputPads,"pad","Thr");
+sampleRecThresholdPad.type="button";sampleRecThresholdPad.dataset.sampleRecThreshold="";
+sampleRecThresholdPad.setAttribute("aria-label","Recording threshold");
+sampleRecThresholdPad.title="Start when external input reaches −54 dBFS";
+sampleRecThresholdPad.onclick=()=>{
+ if(sampleRecGrid.hidden||sampleRecInputPads.hidden)return;
+ sampleRecThresholdEnabled=!sampleRecThresholdEnabled;render();
+};
+const sampleRecAttenuator=el("button",sampleRecInputPads,"pad","−12");
+sampleRecAttenuator.type="button";sampleRecAttenuator.dataset.sampleRecPad="";
+sampleRecAttenuator.setAttribute("aria-label","Input pad −12 dB");
+sampleRecAttenuator.title="Reduce the recorded take by 12 dB; input clipping is unchanged";
+sampleRecAttenuator.onclick=()=>{
+ if(sampleRecGrid.hidden||sampleRecInputPads.hidden)return;
+ sampleRecPadEnabled=!sampleRecPadEnabled;render();
+};
 const sampleRecFixedPanel=el("div",sampleRecLower,"grid sample-rec-fixed");
 sampleRecFixedPanel.hidden=true;
 sampleRecFixedPanel.setAttribute("role","group");
