@@ -116,12 +116,26 @@ Only the real 7474 host can answer what the stand-ins assume:
 **Rehearsal ([#542](https://github.com/jason-bohan/CircuitBuddy/issues/542)):** [`tools/emulation_dashboard/go_cr_renode.py`](../tools/emulation_dashboard/go_cr_renode.py), run by [`tests/bench/test_go_cr_renode.py`](../tests/bench/test_go_cr_renode.py) with `CB_LIVE_RHYTHM_PANEL=1`. It needs the owner's staged 7474 guest and Renode 1.17.1, so it can't run in CI. It:
 
 - builds a synthetic FAT32 card with only `Modules/02cbgrid.mod` under `build/go-cr-renode/`. The guest opens it read-only; the owner's card is never used.
-- opens Buddy Grid with the picker (`06 00`, then `06 01 pad`) and checks its published status at `0x3d0` over `7D`. On the first run (2026-12-21), the 7474 guest answered every `06` with the picker closed (phase 0, mode 0), unlike the stand-in. When that happens, the script loads the module with `04` writes of the whole image and a `05` restart instead.
+- opens Buddy Grid with the picker (`06 00`, then `06 01 pad`) and checks its published status at `0x3d0` over `7D`. If the picker doesn't open, the script loads the module with `04` writes of the whole image and a `05` restart instead.
 - starts the transport with the panel's Play switch
 - runs the bridge's own Go CR uploader (`jacquardPort().view` in `web/jacquard-record.js`, under Node via `go_cr_view.mjs`) for Track 3, base 63, page 2
 - with `--bad-crc`, also writes a wrong image checksum, records the loader's answer, and reopens the module from the card
 
 It saves the answers to `docs/evidence/go-cr-renode-7474.json`. The guest's LED buffer isn't on USB, so "how long the pads are dark" is recorded as three times from the first `04` write: the `05` acknowledgement, the module's first MIDI word after it, and the first status read that shows it running. The guest's panel has only Play, so no Rhythm gesture can open a synth Note view. The script reports the pads as released (`safe` 1) to the uploader, which is the only check that flag feeds, and the evidence says so (`safe_assumed`). The FM-1's SEL side is already covered by the linked Go CR test.
+
+**Board fix:** the owner's F746 board description maps no ITCM RAM at `0x0`, and its NVIC reads ITCMCR (`0xE000EF90`) as 0. Arrhythmia's `itcm_ok()` then fails, so `7F` reports `mod_check` 3 ("ITCM unavailable"), and the host refuses `7D` in module memory and ignores `04`, `05` and `06`. `LiveRhythmBridge(itcm=True)` adds 16 KB of RAM at `0x0` and a read hook that returns `0x2F` (enabled, 16 KB) for ITCMCR. The rehearsal turns it on, and other live tests are unchanged.
+
+**Result (2026-12-21, [evidence](evidence/go-cr-renode-7474.json)):**
+
+- The picker opened Buddy Grid on pad 1, and the panel's Play sent Start.
+- The host accepted the bridge's `04` writes and `05` restart while the transport ran, and the loader's CRC check passed (`mod_check` 1).
+- The view was applied (Track 3, base 63, page 2) with the module running.
+- Buddy Grid was out of front for 300 ms (to the `05` ack) and 440 ms (until its status read running), in guest time.
+- No module word arrived in the window after the restart.
+- The host did not send Start again. Its clock kept going across the restart (longest gap 180 ms of guest time).
+- With a wrong checksum, the loader answered `mod_check` 2 and took the module out of front, and the picker reopened it.
+
+These match the stand-in's model. The uploader was told the pads were released (`safe_assumed`).
 
 [`tests/linked/test_go_cr_renode_script.py`](../tests/linked/test_go_cr_renode_script.py) runs the same script against the Rhythm stand-in in CI, so the script itself is checked before each bench run.
 

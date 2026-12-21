@@ -22,7 +22,7 @@ class GoCrRenode(unittest.TestCase):
         from go_cr_renode import build_card, rehearse
         from rhythm_panel_transport import make_guest, press_transport
         out = Path(os.getenv("CB_GO_CR_EVIDENCE", ROOT / "docs/evidence/go-cr-renode-7474.json"))
-        with make_guest(sd_image=build_card()) as guest:
+        with make_guest(sd_image=build_card(), itcm=True) as guest:
             evidence = rehearse(guest, lambda g: press_transport(g, "play"), bad_crc=True,
                                 node=os.getenv("CB_NODE", "node"))
         evidence["recorded"] = time.strftime("%Y-%m-%d")

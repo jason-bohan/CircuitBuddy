@@ -328,7 +328,7 @@ def main():
     from rhythm_panel_transport import make_guest, press_transport
     kwargs = {k: v for k, v in (("stage_dir", args.stage), ("renode_bin", args.renode)) if v}
     card = build_card()
-    with make_guest(sd_image=card, **kwargs) as guest:
+    with make_guest(sd_image=card, itcm=True, **kwargs) as guest:
         evidence = rehearse(guest, lambda g: press_transport(g, "play"), bad_crc=args.bad_crc, node=args.node)
     evidence["recorded"] = time.strftime("%Y-%m-%d")
     args.out.parent.mkdir(parents=True, exist_ok=True)
