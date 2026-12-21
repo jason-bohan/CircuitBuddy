@@ -63,6 +63,9 @@ The rest of [#550](https://github.com/jason-bohan/CircuitBuddy/issues/550) cover
 [#606](https://github.com/jason-bohan/CircuitBuddy/issues/606):
 - [Undo the last take](../tests/linked/test_undo_chain.py): an FM-1 key is recorded into Track 3 Bass from the Rhythm's Rec while playing. Holding FM-1 REC sends `AF 75 06`. The bridge shows the undo pending, then the result, on the FM-1's cue band (SysEx 108 kinds 0 and 1), removes the take at the bar line and stores the empty phrase. A second hold reports nothing to undo. While a pass is armed, a hold finishes it and keeps the take. Nothing restarts or writes the Rhythm patterns.
 
+[#608](https://github.com/jason-bohan/CircuitBuddy/issues/608):
+- [Organ Rotor](../tests/linked/test_organ_rotor_chain.py): with Track 3 Organ focused, turning Rhythm Start sends `AF 111` from the stored speed. The bridge sends the Organ patch to the FM-1 (SysEx 98) and saves it, and the FM-1's rotor speed follows with the stops unchanged. With Track 2 WTS focused, the same knob leaves the Organ patch alone.
+
 What it doesn't cover yet: the synthetic card follows the bridge's reader and Novation's published layout, not a real card or the real 7474 host (step 3).
 
 One Python test drives all three CI-able parts in sequence over pipes, with no hand-written frames between them:
