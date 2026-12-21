@@ -13,6 +13,7 @@ export class AudioRig {
   }
   voices = new Map();
   scheduled = new Set();
+  chokeVoices = new Map();
   reversedDrums = new WeakMap();
   rhythmMixer = new RhythmMixer();
   scan = defaultScan;
@@ -150,6 +151,32 @@ export class AudioRig {
     }
     return reversed;
   }
+  // Sequencer and repeat lookahead can enqueue later attacks before a live hit.
+  // Use a separate gain for Choke so we never replace a shorter source Gate.
+  updateChoke(now){
+    const voices=[...this.chokeVoices.values()].sort((a,b)=>a.at-b.at);
+    let cut=Infinity;
+    for(let i=voices.length-1;i>=0;i--){
+      const voice=voices[i],next=voices[i+1];
+      // Chase the next different lane, not another hit/repeat on this lane.
+      if(next&&next.lane!==voice.lane)cut=next.at;
+      if(voice.cut<=now||cut===voice.cut)continue; // Never revive a voice after its choke.
+      const gain=voice.output.gain;
+      gain.cancelScheduledValues(now);
+      gain.setValueAtTime(1,now);
+      if(Number.isFinite(cut))gain.setValueAtTime(0,Math.max(now,cut));
+      voice.cut=cut;
+    }
+  }
+  cancelDrum(source){
+    if(!source)return;
+    const voice=this.chokeVoices.get(source),now=this.ctx.currentTime;
+    if(voice&&voice.at>now){
+      this.chokeVoices.delete(source);
+      this.updateChoke(now);
+    }
+    source.stop();
+  }
   drum(sound,velocity,at,m,lane,playback){
     const c=this.ctx,output=lane===undefined?this.filter:this.rhythmMixer.input(c,this.filter,lane);
     const src=c.createBufferSource(),g=c.createGain(),hp=c.createBiquadFilter(),lp=c.createBiquadFilter();
@@ -174,13 +201,25 @@ export class AudioRig {
     }
     const shaper=c.createWaveShaper();if(m[4]){const drive=1+m[4]/12;shaper.curve=Float32Array.from({length:129},(_,i)=>Math.tanh(drive*(i/64-1))/Math.tanh(drive));}
     src.connect(shaper);shaper.connect(hp);hp.connect(lp);lp.connect(g);
-    if(release){g.connect(release);release.connect(output);}else g.connect(output);
-    this.scheduled.add(src);src.onended=()=>{this.scheduled.delete(src);for(const node of [src,shaper,hp,lp,g,release])node?.disconnect();};
+    const choke=playback?.choke===true&&lane!==undefined&&this.stockSampleTuning()?c.createGain():null;
+    if(release)g.connect(release);
+    (release??g).connect(choke??output);
+    choke?.connect(output);
+    this.scheduled.add(src);
+    src.onended=()=>{
+      this.scheduled.delete(src);this.chokeVoices.delete(src);
+      for(const node of [src,shaper,hp,lp,g,release,choke])node?.disconnect();
+    };
     if(loop&&stops){
       src.loop=true;src.loopStart=offset;src.loopEnd=offset+duration;
       src.start(at,offset);
     }else src.start(at,offset,duration);
     if(stops)src.stop(at+gate);
+    if(choke){
+      const now=c.currentTime;
+      this.chokeVoices.set(src,{lane,at:Math.max(at,now),output:choke,cut:Infinity});
+      this.updateChoke(now);
+    }
     return src;
   }
   note(id,note,velocity=127){
@@ -190,5 +229,5 @@ export class AudioRig {
   release(id){
     const release=this.voices.get(id);if(!release)return;this.voices.delete(id);release();
   }
-  stopDrums(){for(const source of this.scheduled)source.stop();}
+  stopDrums(){this.chokeVoices.clear();for(const source of this.scheduled)source.stop();}
 }
