@@ -154,6 +154,11 @@ static void direct_show(unsigned row,const uint8_t *peaks,const char *name,unsig
     cb_drum_revision++;panel_last_marker=0;panel_remember_sample(0);
     cb_enter(CB_DRUM);cb_dirty=1;
 }
+/* The FM-1 image has no C library, so strlen and strncmp would not link. */
+static unsigned direct_same(const char *a,const char *b,unsigned n){
+    while(n && *a && *a==*b){a++;b++;n--;}
+    return !n || *a==*b;
+}
 /* A finished, checked read: keep its peaks for this row, then show them
    unless a newer tap or local navigation superseded it. */
 static void direct_publish(int show){
@@ -174,7 +179,7 @@ static void direct_publish(int show){
     if(!show)return;
     unsigned same=cb_drum_cached && cb_page==CB_DRUM && cb_drum_track==direct.row &&
         cb_drum_slot==direct.slot[direct.row] && !memcmp(cb_drum_peaks,peaks,sizeof peaks) &&
-        !strncmp(cb_drum_title,direct.filename,sizeof cb_drum_title-1);
+        direct_same(cb_drum_title,direct.filename,sizeof cb_drum_title-1);
     if(same){cb_drum_cached=0;cb_dirty=1;direct_status("Rhythm waveform checked");return;}
     unsigned replaced=cb_drum_cached && cb_page==CB_DRUM && cb_drum_track==direct.row;
     direct_show(direct.row,peaks,direct.filename,0);
@@ -206,7 +211,7 @@ static void direct_directory(unsigned n){
             unsigned end=n;while(end>i && !h[end-1])end--;
             for(unsigned k=0;k<BP_NAMES;k++){
                 const char *name=bp_names[k];
-                unsigned len=(unsigned)strlen(name),j=0;
+                unsigned len=0,j=0;while(name[len])len++;
                 if(end-i!=len+4)continue;
                 while(j<len && (h[i+j]|32)==(unsigned)(name[j]|32))j++;
                 if(j<len)continue;
@@ -251,7 +256,7 @@ static void direct_directory(unsigned n){
     }else if(direct.listed!=direct.slot[direct.row] || !direct.filename[0])direct_fail("Sample slot empty");
     else{
         if(direct_cache[direct.row].valid &&
-           strncmp(direct_cache[direct.row].name,direct.filename,sizeof direct_cache[direct.row].name-1))
+           !direct_same(direct_cache[direct.row].name,direct.filename,sizeof direct_cache[direct.row].name-1))
             direct_cache_drop(direct.row);   /* renamed or replaced: never show the old peaks again */
         direct_reading.pack=direct.pack;direct_reading.project=direct.project;
         direct_reading.slot=direct.slot[direct.row];direct_reading.row=direct.row;
