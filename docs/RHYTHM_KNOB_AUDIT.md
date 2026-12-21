@@ -24,7 +24,7 @@ The bridge's existing Organ test covers the relative Rotor change; the native te
 The bridge now does this; [`tests/engines/wts-start.mjs`](../tests/engines/wts-start.mjs) checks the WTS Scan side and that held-hit Scan and Organ Rotor are untouched.
 
 1. Select assigned WTS in Sample with no pad held. Start +4 should change that slot's Scan by +4, clamp at the ends, and update the FM-1 from the same value. Another slot must stay unchanged.
-2. Repeat in Note. Without a held pad, edit the base value. With a held pad, preserve the existing hit gesture and do not change base Scan; the existing FM-1 K2 per-hit Scan path must still work.
+2. Repeat in Note. Without a held pad, edit the base value. With a held pad, preserve the existing hit gesture and do not change base Scan; the existing FM-1 K3 per-hit Scan path must still work.
 3. Compare with Organ and native drums, and with Start turned while holding a track number. Done means no regression in Rotor, engine selection, or drum hit velocity. Run both the bridge and WTS archive suites together.
 
 The wider sound and effect plan is in [Parameter locks](PARAMETER_LOCKS.md). The table above is evidence, not a proposal to keep currently inactive controls or to change native labels.

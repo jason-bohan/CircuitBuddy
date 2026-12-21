@@ -389,7 +389,7 @@ Each bright leading edge on the FM-1 is a separate attack. A half note has one l
 
 
 
-Hold a note's starting pad to see its pitch, step and gate on the FM-1. Turn Rhythm macro **1** for pitch, **2** for velocity or **3** for gate. To tie through a later step, hold the onset for about a third of a second and tap that last step on the same row. On a WTS hit, turn FM-1 **K2** while holding its pad to lock Scan for just that pitch and step. **SEL** clears the lock. Release the pad to return to the bar overview. **Patterns / View Lock** pins the current page and bar. Press it again to follow playback. [Sequencer gestures](SEQUENCER_GESTURES.md)
+Hold a note's starting pad to see its pitch, step and gate on the FM-1. Turn Rhythm macro **1** for pitch, **2** for velocity or **3** for gate. To tie through a later step, hold the onset for about a third of a second and tap that last step on the same row. On a WTS hit, turn FM-1 **K3** while holding its pad to lock Scan for just that pitch and step. **SEL** clears the lock. Release the pad to return to the bar overview. **Patterns / View Lock** pins the current page and bar. Press it again to follow playback. [Sequencer gestures](SEQUENCER_GESTURES.md)
 
 
 
