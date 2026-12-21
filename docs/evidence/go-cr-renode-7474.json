@@ -1,0 +1,148 @@
+{
+  "module_sha256": "ccc51315a4213d248092aef3f111d785b9a92d4e87864346e38d58f60cb809cf",
+  "view": {
+    "slot": 2,
+    "base": 63,
+    "page": 1,
+    "notes": [
+      null,
+      null,
+      {
+        "pitch": 64,
+        "velocity": 96,
+        "gate": 18
+      }
+    ]
+  },
+  "enum": {
+    "in_ep": 129,
+    "out_ep": 1,
+    "vid": "1235",
+    "configuration": 1,
+    "pid": "0138"
+  },
+  "before": {
+    "status7f": {
+      "mode": 0,
+      "owned": 0,
+      "mod_check": 0,
+      "frames": [
+        0,
+        0,
+        0,
+        1
+      ]
+    }
+  },
+  "picker": {
+    "pad": 1,
+    "tries": [
+      {
+        "pad": 1,
+        "status7f": {
+          "mode": 3,
+          "owned": 1,
+          "mod_check": 1,
+          "frames": [
+            0,
+            0,
+            0,
+            24
+          ]
+        },
+        "grid": {
+          "tag": "0x3153514a",
+          "gen": 1,
+          "pattern": 0,
+          "armed": 0,
+          "result": 0,
+          "base": 60,
+          "page": 0,
+          "safe": 0,
+          "running": 0,
+          "pulse": 255
+        }
+      }
+    ]
+  },
+  "transport": {
+    "start_sent": true,
+    "grid_before": {
+      "tag": "0x3153514a",
+      "gen": 1,
+      "pattern": 0,
+      "armed": 0,
+      "result": 0,
+      "base": 60,
+      "page": 0,
+      "safe": 0,
+      "running": 1,
+      "pulse": 7
+    },
+    "clocks": 10,
+    "max_gap_ms": 180
+  },
+  "go_cr": {
+    "outcome": {
+      "done": true
+    },
+    "safe_assumed": true,
+    "sdk_commands_sent": [
+      4,
+      5,
+      125,
+      127
+    ],
+    "accepted_while_running": true,
+    "ack": {
+      "mode": 3,
+      "owned": 1,
+      "mod_check": 1
+    },
+    "loader_crc_ok": true,
+    "out_of_front_ms": {
+      "to_ack": 300,
+      "to_first_module_word": null,
+      "to_status_running": 440
+    },
+    "start_resent": false,
+    "clock_across_restart": {
+      "clocks": 12,
+      "max_gap_ms": 180
+    },
+    "grid_after": {
+      "tag": "0x3153514a",
+      "gen": 0,
+      "pattern": 0,
+      "armed": 0,
+      "result": 0,
+      "base": 63,
+      "page": 1,
+      "safe": 3,
+      "running": 1,
+      "pulse": 255
+    },
+    "view_applied": true
+  },
+  "bad_crc": {
+    "ack": {
+      "mode": 0,
+      "owned": 0,
+      "mod_check": 2
+    },
+    "status7f_after": {
+      "mode": 0,
+      "owned": 0,
+      "mod_check": 2,
+      "frames": [
+        0,
+        0,
+        0,
+        73
+      ]
+    },
+    "reopened_pad": 1
+  },
+  "result": "done",
+  "recorded": "2026-12-21"
+}

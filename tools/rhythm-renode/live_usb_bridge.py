@@ -186,6 +186,7 @@ class LiveRhythmBridge:
         boot_ms: int = 1000,
         startup_timeout: float = 90.0,
         sd_image: Path | str | None = None,
+        itcm: bool = False,
     ):
         self.renode_bin = renode_bin
         self.stage_dir = Path(stage_dir)
@@ -193,6 +194,9 @@ class LiveRhythmBridge:
         self.boot_ms = boot_ms
         self.startup_timeout = startup_timeout
         self.sd_image = Path(sd_image) if sd_image else None
+        # The stock F746 board has no ITCM RAM at 0x0 and reads ITCMCR (0xE000EF90) as 0,
+        # so the 7474 host reports mod_check 3 and refuses module SDK traffic (#542).
+        self.itcm = itcm
 
         self._tmpdir: tempfile.TemporaryDirectory[str] | None = None
         self._proc: subprocess.Popen[str] | None = None
@@ -260,6 +264,11 @@ class LiveRhythmBridge:
             )
             sd_repl_wsl = to_wsl_path(sd_repl)
             sd_lines = f"machine LoadPlatformDescription @{sd_repl_wsl}\n"
+        if self.itcm:
+            itcm_repl = tmp_path / "itcm.repl"
+            itcm_repl.write_text("itcm: Memory.MappedMemory @ sysbus 0x0\n    size: 0x4000\n", encoding="utf-8")
+            sd_lines += (f"machine LoadPlatformDescription @{to_wsl_path(itcm_repl)}\n"
+                         'sysbus SetHookAfterPeripheralRead nvic "if offset == 0xF90: value = 0x2F"\n')
 
         resc_content = f"""mach create "Rhythm live bridge"
 include @{stage_wsl}/RhythmPanelADC.cs
