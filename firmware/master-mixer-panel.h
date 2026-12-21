@@ -11,15 +11,18 @@ static void panel_fm1_settings(void){
         panel_title("FM-1 settings","");
         panel_keys(PK("SEL","Change",P_SKY),PK("TURN","Select",P_SKY),PK("HOME","Back",0));
     }
-    const char *const names[]={"Wireless Display","USB Mode"};
-    const char *values[]={phone_enabled?"ON":"OFF",plat_usb_host_state()==USBH_OFF?"DEVICE":"HOST"};
-    for(unsigned i=0;i<2;i++){
+    static const char *const boosts[MIXER_BOOST_STEPS]={"0 dB","+3 dB","+6 dB","+9 dB","+12 dB"};
+    const char *const names[]={"Wireless Display","USB Mode","Output Boost"};
+    const char *values[]={phone_enabled?"ON":"OFF",plat_usb_host_state()==USBH_OFF?"DEVICE":"HOST",
+        boosts[mixer_boost<MIXER_BOOST_STEPS?mixer_boost:0]};
+    for(unsigned i=0;i<3;i++){
         unsigned active=i==settings_selected;
         cv_begin(224,41,active?panel_mix(P_STAGE,P_SKY,14):P_STAGE);
         panel_frame(0,0,224,41,active?P_SKY:P_RULE);
         cv_text(8,8,&FONT_XS,names[i],active?P_SKY:P_TEXT);
         cv_text(215-text_w(&FONT_XS,values[i]),8,&FONT_XS,values[i],P_TEXT);
-        if(i)cv_text(8,24,&FONT_T,direct_label(),direct.connected?P_MINT:P_GRAY);
+        if(i==2)cv_text(8,24,&FONT_T,"Whole FM-1 output, soft clip",mixer_boost?P_MINT:P_GRAY);
+        else if(i)cv_text(8,24,&FONT_T,direct_label(),direct.connected?P_MINT:P_GRAY);
         else cv_text(8,24,&FONT_T,"Bluetooth display link",P_GRAY);
         cv_blit(8,55+49*i);
     }

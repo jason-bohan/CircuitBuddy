@@ -221,6 +221,47 @@ class MasterMixer(unittest.TestCase):
         self.assertLess(peak("muted"), 4)
         self.assertLess(peak("bus"), 4)
 
+    def test_output_boost_setting_raises_the_whole_output(self):
+        # The simulator is deterministic, so each run keeps the same timeline: a press is
+        # 80 ms, and the 0 dB run waits that long instead. Only the setting differs.
+        def take(presses, waits):
+            script = ["wait 100", "key 0 down", "expect mixer_boost 0",
+                      "press GLO", "wait 800", "release GLO", "expect mixer_open 2", "spin SELECT 5"]
+            script += ["tap SEL"] * presses + ["wait 80"] * waits
+            script += [f"expect mixer_boost {presses % 5}", "expect usbh 0", "tap HOME", "expect mixer_open 0",
+                       "wait 300", "wav out.wav", "wait 300", "wavstop", "key 0 up"]
+            result, wavs, _ = run(script)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            pcm = wavs["out"][0]
+            return (sum(s * s for s in pcm) / len(pcm)) ** .5
+        flat = take(0, 5)
+        self.assertGreater(flat, 100)
+        # +6 dB and +12 dB on a single part, which stays under the soft clip's knee.
+        self.assertAlmostEqual(take(2, 3) / flat, 10 ** (6 / 20), delta=.02)
+        self.assertAlmostEqual(take(4, 1) / flat, 10 ** (12 / 20), delta=.04)
+        # A fifth press comes back round to 0 dB.
+        self.assertAlmostEqual(take(5, 0) / flat, 1, delta=.002)
+
+    def test_settings_shows_output_boost(self):
+        # Third Settings row; its value changes in place and the other two rows stay put.
+        script = ["wait 100", "press GLO", "wait 800", "release GLO", "expect mixer_open 2",
+                  "spin SELECT 5", "wait 100", "shot flat.png", "tap SEL", "tap SEL", "tap SEL",
+                  "expect mixer_boost 3", "wait 100", "shot boost.png"]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "scene.txt"
+            path.write_text("\n".join(script))
+            result = subprocess.run([str(HOST), str(path), folder], cwd=folder,
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            def image(name):
+                with Image.open(Path(folder) / (name + ".png")) as shot:
+                    return shot.convert("RGB")
+            flat, boost = image("flat"), image("boost")
+            self.assertEqual(flat.crop((0, 49, 240, 150)).tobytes(), boost.crop((0, 49, 240, 150)).tobytes())
+            self.assertNotEqual(flat.crop((0, 153, 240, 195)).tobytes(), boost.crop((0, 153, 240, 195)).tobytes())
+            # The selected row is framed in sky blue, like the others when chosen.
+            self.assertLessEqual(max(abs(x - y) for x, y in zip(boost.getpixel((8, 153)), (104, 195, 216))), 40)
+
 
 class MixerTrimReport(unittest.TestCase):
     """107/9: one frame with all eight slot trims and FM-1 Out, so a view need not wait for SELECT."""
