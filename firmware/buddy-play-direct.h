@@ -62,6 +62,8 @@ static void bp_stream(void){
     uint32_t now=plat_ms();
     if(now-bp_tick_ms<5u)return;
     bp_tick_ms=now;
+    static uint32_t drawn;   /* the LED field drifts while a voice sounds */
+    if(cb_page==CB_BUDDY_PLAY && bp_sounding() && now-drawn>=80u){drawn=now;cb_dirty=1;}
     for(unsigned i=0,voice=0;i<8;i++){
         if(!(bp_mask&(1u<<i)))continue;
         uint8_t v[8];unsigned level;

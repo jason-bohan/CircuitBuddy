@@ -108,8 +108,10 @@ static int bp_env_tail(unsigned i,uint32_t now){
     bp_env[i].phase=BPV_TAIL;bp_env[i].at=now;
     return 1;
 }
+static uint8_t bp_focus=BPK_CUTOFF;   /* the control last turned: the screen names it */
 static void bp_knob_turn(unsigned k,int delta){
     if(k>=BPK_COUNT || !delta)return;
+    bp_focus=(uint8_t)k;
     if(BP_PAD(k))bp_knob[k]=delta>0?127:0;
     else{int v=(int)bp_knob[k]+delta;bp_knob[k]=(uint8_t)(v<0?0:v>127?127:v);}
 }
