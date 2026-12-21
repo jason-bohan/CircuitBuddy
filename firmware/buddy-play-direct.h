@@ -8,7 +8,6 @@
 static struct { uint8_t key,pitch,note,channel; } bp_voice[8]; /* key is one-based; note is what the track was sent */
 static uint8_t bp_track_slot[8];   /* the sample each chosen track was last sent (CC 8) */
 static unsigned bp_mask;
-static uint8_t bp_batch_used;
 static uint8_t bp_voice_age[8]={0,1,2,3,4,5,6,7};   /* oldest first; no timestamp wrap */
 /* Keys as one keyboard: bit u < 25 is the Rhythm pad keyboard's semitone u, two octaves
    below the FM-1; bit 24 + k is FM-1 key k (the pads' top C is the FM-1's lowest). */
@@ -264,9 +263,18 @@ static void bp_input(int preset,uint32_t fm1_keys,int visible){
         direct.bp_ready=2;direct_status("Play FM-1 keys");cb_dirty=1;
     }
     if(direct.bp_ready!=2)return;
-    bp_pending&=keys;
-    if(!bp_pending)bp_batch_used=0;
-    bp_pending|=fresh;
+    uint64_t queued=bp_pending&keys;
+    bp_pending=queued;
+    if(poly){
+        /* Only admit as many attacks from this scan as there are voices.
+           Deferred attacks from an older scan do not use the new scan's limit. */
+        uint64_t incoming=fresh;
+        for(unsigned n=bp_count(voices);incoming && n;n--){
+            uint64_t key=incoming & -incoming;
+            bp_pending|=key;
+            incoming^=key;
+        }
+    }else bp_pending|=fresh;
     uint64_t keep=keys;
     if(bp_knob[BPK_FREEZE]){
         /* Freeze: released keys keep sounding until a new chord starts on empty keys. */
@@ -276,12 +284,13 @@ static void bp_input(int preset,uint32_t fm1_keys,int visible){
     }
     if(!bp_release_mode(!poly && bp_pending?0:keep,!(!poly && bp_pending)))return;
     while(bp_pending){
-        unsigned i=bp_pick_voice(voices&~(unsigned)bp_batch_used);
+        unsigned i=bp_pick_voice(voices);
         if(i==8)break;
         unsigned twin=bp_partner(i);
         if(plat_midi_out_room(TO_USB)<(twin<8?8u:4u))return;
+        uint64_t attacks=poly && queued?queued:bp_pending;
         unsigned k=0;
-        while(!(bp_pending&BP_KEY(k)))k++;
+        while(!(attacks&BP_KEY(k)))k++;
         if(!poly)while((bp_pending>>k)>1)k++; /* existing mono high-key priority */
         unsigned pitch=5+12*cb_octave+k,ch;
         unsigned vel=k<25 && (direct.bp_pads>>k&1)?direct.bp_pad_vel[k]:cb_velocity[k-24];
@@ -301,10 +310,10 @@ static void bp_input(int preset,uint32_t fm1_keys,int visible){
             bp_send(9,ch,note,vel?vel:96);
             bp_voice[t].key=k+1;bp_voice[t].pitch=pitch;bp_voice[t].note=note;bp_voice[t].channel=ch;
         }
-        bp_promote_voice(i);bp_batch_used|=(uint8_t)(1u<<i);
+        bp_promote_voice(i);
+        queued &= ~BP_KEY(k);
         bp_pending &= ~BP_KEY(k);cb_dirty=1;
     }
-    /* One scan may contain more new keys than lanes; don't steal a just-started one. */
     bp_pending=0;
     bp_stream();
 }

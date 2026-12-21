@@ -155,5 +155,30 @@ int main(void){
     room=32;poll_keys(0,next);
     assert(note_count==sizeof sequence/sizeof sequence[0]);
 
+    /* A later G must not be discarded with the deferred E's scan. */
+    capture_notes=0;room=64;poll(1);poll(-1);
+    capture_notes=1;note_count=0;
+    room=8;poll_keys(0,first);
+    assert(note_count==2);
+    room=32;poll_keys(0,first|(1u<<14));
+    const uint16_t later[]={0x3c90,0x3c91,0x4092,0x4093,
+                            0x3c80,0x3c81,0x4390,0x4391};
+    assert(note_count==sizeof later/sizeof later[0]);
+    assert(!memcmp(notes,later,sizeof later));
+    room=32;poll_keys(0,(1u<<11)|(1u<<14));
+    assert(note_count==sizeof later/sizeof later[0]);
+
+    /* Three genuinely simultaneous keys still make at most two pairs;
+       the third isn't played later just because the queue opens. */
+    capture_notes=0;room=64;poll(1);poll(-1);
+    capture_notes=1;note_count=0;
+    room=8;poll_keys(0,first|(1u<<14));
+    assert(note_count==2);
+    room=32;poll_keys(0,first|(1u<<14));
+    assert(note_count==4);
+    assert(!memcmp(notes,later,4*sizeof notes[0]));
+    room=32;poll_keys(0,first|(1u<<14));
+    assert(note_count==4);
+
     return 0;
 }
