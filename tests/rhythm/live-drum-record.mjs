@@ -1,0 +1,21 @@
+import assert from "node:assert/strict";
+import {DrumPadStepClock} from "../../web/rhythm-live-drum-record.js";
+const clock=new DrumPadStepClock();
+
+clock.visit(0,12,1);
+clock.visit(0,11,1.12);
+clock.visit(0,10,1.25);
+clock.visit(1,4,1.03);
+clock.visit(1,5,1.09);
+clock.visit(1,6,1.155);
+assert.equal(clock.columnAt(0,.99),undefined);
+assert.equal(clock.columnAt(0,1.11),12,"ignore future queued attacks");
+assert.equal(clock.columnAt(0,1.2),11,"track a reversed lane");
+assert.equal(clock.columnAt(1,1.2),6,"follow each lane's division");
+assert.equal(clock.columnAt(2,1.2),undefined,"never borrow a neighbor step");
+for(let i=0;i<400;i++)clock.visit(2,i%32,2+i/40);
+assert.equal(clock.lanes[2].length,32,"bound history across long practice sessions");
+assert.equal(clock.columnAt(2,2.02),undefined);
+clock.clear();
+assert.equal(clock.columnAt(0,1.2),undefined,"no stale step after transport stop");
+console.log("Drum Pads lane clocks, lookahead boundary, history cap, and transport reset passed");
