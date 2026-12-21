@@ -63,15 +63,17 @@ export function startRhythmResample(ctx,master,onComplete,onLevel,onProgress,sec
 
 // Keep the original stereo capture for audition; only the exported copy is
 // downmixed. Components accepts mono 48 kHz, signed 16-bit WAV.
-export async function rhythmResampleWav(clip){
+export async function rhythmResampleWav(clip,start=0,end=clip?.length){
   if(!clip?.length||clip.duration>resampleSeconds||
      (clip.numberOfChannels!==1&&clip.numberOfChannels!==2))throw Error("No valid resample to export.");
+  if(!Number.isInteger(start)||!Number.isInteger(end)||start<0||end>clip.length||end<=start)
+    throw Error("No valid trim to export.");
   const rate=48000;
   if(clip.sampleRate===rate)
-    return rhythmPhraseWave(Array.from({length:clip.numberOfChannels},(_,i)=>clip.getChannelData(i)));
-  const offline=new OfflineAudioContext(1,Math.max(1,Math.round(clip.duration*rate)),rate);
+    return rhythmPhraseWave(Array.from({length:clip.numberOfChannels},(_,i)=>clip.getChannelData(i).subarray(start,end)));
+  const offline=new OfflineAudioContext(1,Math.max(1,Math.round((end-start)*rate/clip.sampleRate)),rate);
   const source=offline.createBufferSource();
-  source.buffer=clip;source.connect(offline.destination);source.start();
+  source.buffer=clip;source.connect(offline.destination);source.start(0,start/clip.sampleRate,(end-start)/clip.sampleRate);
   const converted=await offline.startRendering();
   return rhythmPhraseWave([converted.getChannelData(0)]);
 }

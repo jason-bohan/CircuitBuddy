@@ -1736,6 +1736,13 @@ $("padTake").onchange=()=>selectTake(Number($("padTake").value));
 $("padTakeLock").onchange=()=>{bloom.setLocked($("padTakeLock").checked);render();};
 $("padLoopToggle").onclick=()=>{bloom.toggleLoop();dirty();render();};
 function dialTarget(i,shift=false){
+ if(view==="SampleRec"&&(i===1||i===2)){
+   const clip=editableSampleRecClip();
+   if(!clip)return {kind:"unused",min:0,max:100};
+   const {audio}=clip,[start,end]=sampleRecWindow(clip),frames=audio.sampleRate/1000;
+   return {kind:"sampleRecTrim",clip,step:10,min:i===1?0:1,
+     max:i===1?Math.floor(Math.max(0,end-frames)/frames):Math.ceil((audio.length-start)/frames)};
+ }
  if(view==="SliceNote"&&(i===1||i===2)&&stockSliceAvailable()&&!mixer.open&&!packPicker?.active()&&!cuePads?.active()){
    const track=tracks[tr],target={kind:"sliceTrim",lane:tr,sound:track.sound,count:stockSliceCount(track),
      index:Math.min(stockSliceCount(track)-1,Math.max(0,sliceSelected)),step:32};
@@ -1756,10 +1763,14 @@ function dialTarget(i,shift=false){
  return {kind,lane:kind==="macro"?tr:i,min:kind==="pan"?-100:0,max:kind==="pan"?100:127};
 }
 // Preserve saved macro bytes; Shift changes only the stock trim gesture.
-const stockTrimDial=(i,target)=>target.kind==="sliceTrim"||target.kind==="macro"&&(i===1||i===2)&&rig.stockSampleTuning();
+const stockTrimDial=(i,target)=>target.kind==="sampleRecTrim"||target.kind==="sliceTrim"||target.kind==="macro"&&(i===1||i===2)&&rig.stockSampleTuning();
 const STOCK_TRIM_FINE_RATIO=4;
 function dialValue(i,target){
  const {kind,lane}=target;
+ if(kind==="sampleRecTrim"){
+   const [start,end]=sampleRecWindow(target.clip),rate=target.clip.audio.sampleRate;
+   return i===1?Math.round(start*1000/rate):Math.max(1,(end===target.clip.audio.length?Math.ceil:Math.round)((end-start)*1000/rate-1e-9));
+ }
  if(kind==="sliceTrim")return dialSliceTrim(target)[i-1];
  if(kind==="tempo")return bpm();
  if(kind==="clickLevel")return stockClickLevel;
@@ -1779,6 +1790,7 @@ function changeDial(i,target,value){
  const {kind,lane,min,max}=target;
  const v=clamp(Math.round(value),min,max);
  if(kind==="unused")return;
+ if(kind==="sampleRecTrim"){changeSampleRecTrim(i,target.clip,v);return;}
  if(kind==="sliceTrim"){changeSliceTrim(i,target,v);return;}
  if(kind==="tempo"){
    if(v!==bpm()){$("tempo").value=v;$("tempo").onchange();}
@@ -1842,6 +1854,11 @@ for(let i=0;i<8;i++){
      range.setAttribute("aria-valuetext",result);
      title.textContent=(i+1)+" "+(kind==="unused"?"":name);
      read.hidden=kind==="unused";read.textContent=result;
+   }
+   if(kind==="sampleRecTrim"){
+     const name=i===1?"Take Start":"Take Length",value=v+" ms";
+     range.setAttribute("aria-label",name);range.setAttribute("aria-valuetext",value);
+     title.textContent=(i+1)+" "+name;read.textContent=value;
    }
    if(kind==="sliceTrim"){
      const name=i===1?"Slice Start":"Slice Length",percent=(100*v/sliceUnits).toFixed(1)+"%";
@@ -1934,6 +1951,33 @@ sampleRecGrid.hidden=true;
 sampleRecGrid.setAttribute("role","group");
 sampleRecGrid.setAttribute("aria-label","Sample Rec slots");
 const sampleRecSlots=Array(16).fill(null),sampleRecPads=[];
+function editableSampleRecClip(){
+ return view==="SampleRec"&&!sampleRecTake&&!packPicker?.active()&&!cuePads?.active()?
+   sampleRecSlots[sampleRecSlot]:null;
+}
+function sampleRecWindow(clip){return clip.trim??[0,clip.audio.length];}
+function changeSampleRecTrim(i,clip,ms){
+ if(clip!==editableSampleRecClip())return;
+ const [start,end]=sampleRecWindow(clip),framesPerMs=clip.audio.sampleRate/1000;
+ const frames=Math.round(ms*framesPerMs);
+ const trim=i===1?[clamp(frames,0,Math.max(0,end-1)),end]:
+   [start,clamp(start+frames,start+1,clip.audio.length)];
+ if(trim[0]===start&&trim[1]===end)return;
+ clip.trim=trim;
+ sampleRecEpoch++;stopSampleRecPreview();render();
+}
+function paintSampleRecTrim(clip){
+ sampleRecTrimRow.hidden=!clip;
+ if(!clip)return;
+ const [start,end]=sampleRecWindow(clip),{sampleRate,length}=clip.audio;
+ const ms=n=>Math.round(n*1000/sampleRate);
+ sampleRecTrimRow.setAttribute("aria-label","Take trim: "+ms(start)+" ms start, "+ms(end-start)+" ms length");
+ for(const [i,pad] of sampleRecTrimPads.entries()){
+   const low=i*length/8,high=(i+1)*length/8;
+   const fraction=clamp((Math.min(end,high)-Math.max(start,low))/(high-low),0,1);
+   pad.style.setProperty("--trim-fill",String(fraction));
+ }
+}
 const sampleRecSource=$("sampleRecSource"),sampleRecDevice=$("sampleRecDevice");
 function sampleRecExternal(){return sampleRecSource.value==="external";}
 async function refreshSampleRecDevices(){
@@ -2025,6 +2069,7 @@ function paintSampleRec(covered){
  sampleRecInputMeter.hidden=!metering;
  sampleRecProgress.hidden=sampleRecGrid.hidden||!sampleRecTake?.capture||sampleRecTake.finishing;
  if(sampleRecProgress.hidden||sampleRecProgressState==="")paintSampleRecProgress(0);
+ paintSampleRecTrim(sampleRecGrid.hidden?null:editableSampleRecClip());
  sampleRecSource.disabled=sampleRecDevice.disabled=!!sampleRecTake;
  download.hidden=sampleRecGrid.hidden;
  download.disabled=sampleRecGrid.hidden||exportingResample||!!sampleRecTake||!sampleRecSlots[sampleRecSlot];
@@ -2077,8 +2122,11 @@ async function selectSampleRecSlot(i,owner=null){
    await enable();
    if(token!==sampleRecEpoch||sampleRecGrid.hidden)return;
    const source=rig.ctx.createBufferSource();
-   source.buffer=sampleRecSlots[i]?.audio??rig.drums[i];
+   const clip=sampleRecSlots[i];
+   source.buffer=clip?.audio??rig.drums[i];
    source.loop=!!owner;
+   const [start,end]=clip?sampleRecWindow(clip):[0,source.buffer.length],rate=source.buffer.sampleRate;
+   if(owner){source.loopStart=start/rate;source.loopEnd=end/rate;}
    const gain=rig.ctx.createGain();
    gain.gain.value=sampleRecSlots[i]?1:.55;
    source.connect(gain);gain.connect(rig.ctx.destination);
@@ -2086,7 +2134,9 @@ async function selectSampleRecSlot(i,owner=null){
      source.disconnect();gain.disconnect();
      if(sampleRecPreview===source)sampleRecPreview=null;
    };
-   sampleRecPreview=source;source.start();
+   sampleRecPreview=source;
+   if(owner)source.start(0,start/rate);
+   else source.start(0,start/rate,(end-start)/rate);
  }catch(error){if(token===sampleRecEpoch)msg("Could not audition sample · "+error.message);}
 }
 $("sampleRecLoop").onclick=()=>{
@@ -2099,7 +2149,7 @@ $("downloadResample").onclick=async ()=>{
  if(sampleRecGrid.hidden||!clip||sampleRecTake||exportingResample)return;
  exportingResample=true;render();
  try{
-   const wav=await rhythmResampleWav(clip.audio);
+   const wav=await rhythmResampleWav(clip.audio,...sampleRecWindow(clip));
    const url=URL.createObjectURL(new Blob([wav],{type:"audio/wav"}));
    const link=document.createElement("a");
    link.href=url;link.download="CircuitBuddy-"+(clip.external?"External-":"Resample-")+String(slot+1).padStart(2,"0")+".wav";
@@ -2200,6 +2250,12 @@ sampleRecProgress.setAttribute("aria-valuemin","0");
 sampleRecProgress.setAttribute("aria-valuemax","16");
 const sampleRecProgressPads=Array.from({length:16},()=>{
  const pad=el("span",sampleRecProgress,"pad");pad.setAttribute("aria-hidden","true");return pad;
+});
+const sampleRecTrimRow=el("div",sampleRecLower,"grid sample-rec-trim");
+sampleRecTrimRow.hidden=true;
+sampleRecTrimRow.setAttribute("role","img");
+const sampleRecTrimPads=Array.from({length:8},()=>{
+ const pad=el("span",sampleRecTrimRow,"pad");pad.setAttribute("aria-hidden","true");return pad;
 });
 const sampleRecFixedPanel=el("div",sampleRecLower,"grid sample-rec-fixed");
 sampleRecFixedPanel.hidden=true;
