@@ -44,6 +44,26 @@ class NativeGridSdk(unittest.TestCase):
         restarted = self.sdk(0x05)
         self.assertEqual((restarted["module"], restarted["restarts"], restarted["sdk"][0][7]), (True, 1, 3))
 
+    def test_replies_follow_the_firmware(self):
+        # 7F: 20 bytes, byte 8 = 1 | owned << 1 (devkit_abi3.c send_status).
+        status = self.sdk(0x7F)["sdk"][0]
+        self.assertEqual((len(status), status[8], status[-1]), (20, 3, 0xF7))
+        # 7D reads module ITCM only; anything else answers its address and no data.
+        self.assertEqual(self.sdk(0x7D, 0, 0, 0, 0, 0x40)["sdk"][0], [*SDK, 0x7D, 0, 0, 0, 0, 0x40, 0xF7])
+        self.assertEqual(self.sdk(0x7D, 0, 0, 1, 0, 0)["sdk"][0], [*SDK, 0x7D, 0, 0, 1, 0, 0, 0xF7])
+        self.assertEqual(len(self.sdk(0x7D, 0, 0, 0, 0x7F, 0x60)["sdk"][0]), 77)
+        # 06 00 does not stop a running module: it opens the picker only with none running.
+        opened = self.sdk(0x06, 0)
+        self.assertTrue(opened["module"])
+        self.assertEqual(opened["sdk"][0][7:9], [0, 3])
+        # 00 stops it with no reply; then 06 00 opens the picker and pad 1 loads the card's module.
+        stopped = self.sdk(0x00)
+        self.assertEqual((stopped["module"], stopped["sdk"]), (False, []))
+        self.assertEqual(self.sdk(0x06, 0)["sdk"][0][7:9], [2, 4])
+        loaded = self.sdk(0x06, 1, 1)
+        self.assertTrue(loaded["module"])
+        self.assertEqual(loaded["sdk"][0][7:9], [0, 3])
+
     def test_a_bad_crc_leaves_the_module_stopped(self):
         changed = bytearray(self.grid.image[32:64])
         changed[13] ^= 1

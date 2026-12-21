@@ -264,6 +264,12 @@ class NativeGrid(unittest.TestCase):
             ui[0]=0x80010003;call(frame,107);ui[0]=0x80010007;call(frame,108)
             self.assertEqual(velocity_led(),(150,150))
             ui[0]=0x80010002;call(frame,109)                             # native leaves track 8
+            self.assertEqual(velocity_led(),(0,0))
+            ui[0]=0x80010707;call(frame,110)                             # expanded Note view (7): yes
+            self.assertEqual(velocity_led(),(150,150))
+            ui[0]=0x80010002;call(frame,111)
+            ui[0]=0x80010307;call(frame,112)                             # any other view: no
+            self.assertEqual(velocity_led(),(0,0))
             return
         if synth=="303 accent slide release":
             # Mock ABI-3 note_port (word 4) to verify 303 accent, legato slide, and clean release.
