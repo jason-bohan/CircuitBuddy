@@ -12,6 +12,14 @@ static unsigned bp_mask;
    below the FM-1; bit 24 + k is FM-1 key k (the pads' top C is the FM-1's lowest). */
 static uint64_t bp_previous,bp_pending;
 #define BP_KEY(u) ((uint64_t)1<<(u))
+static int bp_live(void){
+    return direct.connected && direct.bp_mask && plat_ms()-direct.bp_last<1500u;
+}
+static int bp_knob_turn(unsigned k,int delta){
+    if(direct.bp_ready==2 && bp_live() && direct.bp_mask==bp_mask)
+        return bp_adjust_knob(direct.bp_choice,k,delta);
+    return 0;
+}
 
 static unsigned bp_count(unsigned bits){
     unsigned count=0;
@@ -153,7 +161,7 @@ static const char *bp_name(void){
     return direct.bp_choice<BP_NAMES?bp_names[direct.bp_choice]:"Preset";
 }
 static void bp_input(int preset,uint32_t fm1_keys,int visible){
-    unsigned live=direct.connected && direct.bp_mask && plat_ms()-direct.bp_last<1500u;
+    unsigned live=bp_live();
     if(!live){direct.bp_pads=0;direct.bp_pad_octave=0;}
     if(direct.bp_pad_octave){
         cb_keyboard_octave((int)cb_octave+(direct.bp_pad_octave>0?1:-1));
@@ -195,6 +203,7 @@ static void bp_input(int preset,uint32_t fm1_keys,int visible){
     unsigned voices=bp_voices(),poly=voices&(voices-1);
     if(direct.bp_ready==1){
         if(!bp_prepare(poly || bp_wide_right))return;   /* a pair must not choke itself */
+        bp_load_knobs(direct.bp_choice);
         direct.bp_ready=2;direct_status("Play FM-1 keys");cb_dirty=1;
     }
     if(direct.bp_ready!=2)return;

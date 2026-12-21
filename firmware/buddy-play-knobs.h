@@ -33,7 +33,44 @@ static const char *const bp_page_names[BP_PAGES]={"FILTER","ENVELOPE","EFFECTS",
 /* The simulator's defaults (web/buddy-play-voice.js defaultPatch), on 0-127, except
  * Chorus: the simulator plays Play's stereo renders, the Rhythm a mono take per track,
  * so voices start spread left/right (#637). */
-static uint8_t bp_knob[BPK_COUNT]={127,0,0,0, 0,38,127,38, 0,0,0,100, 64,0, 127,0,0,0};
+#define BP_KNOB_DEFAULTS {127,0,0,0, 0,38,127,38, 0,0,0,100, 64,0, 127,0,0,0}
+static const uint8_t bp_defaults[BPK_COUNT]=BP_KNOB_DEFAULTS;
+static uint8_t bp_knob[BPK_COUNT]=BP_KNOB_DEFAULTS;
+#undef BP_KNOB_DEFAULTS
+/* Session-only table: 18 seven-bit controls and one valid bit per preset.
+ * No settings object or nonvolatile write is needed for in-session recall. */
+enum { BP_SESSION_BYTES=16 };
+_Static_assert(BPK_COUNT*7==126,"Update Buddy Play preset packing");
+static uint8_t bp_session_knobs[BP_NAMES][BP_SESSION_BYTES];
+static uint8_t *bp_preset_row(unsigned preset){
+    return preset<BP_NAMES?bp_session_knobs[preset]:0;
+}
+static void bp_load_knobs(unsigned preset){
+    const uint8_t *row=bp_preset_row(preset);
+    if(!row || !(row[15]&128u)){memcpy(bp_knob,bp_defaults,sizeof bp_knob);return;}
+    for(unsigned i=0;i<BPK_COUNT;i++){
+        unsigned bit=i*7, byte=bit/8, shift=bit%8;
+        unsigned v=row[byte]>>shift;
+        if(shift>1)v|=(unsigned)row[byte+1]<<(8-shift);
+        bp_knob[i]=(uint8_t)(v&127u);
+    }
+}
+static void bp_session_init(void){
+    memset(bp_session_knobs,0,sizeof bp_session_knobs);
+    bp_load_knobs(BP_NAMES);
+}
+static int bp_remember_knobs(unsigned preset){
+    uint8_t *row=bp_preset_row(preset);
+    if(!row)return 0;
+    memset(row,0,BP_SESSION_BYTES);
+    for(unsigned i=0;i<BPK_COUNT;i++){
+        unsigned bit=i*7, byte=bit/8, shift=bit%8, v=bp_knob[i];
+        row[byte]|=(uint8_t)(v<<shift);
+        if(shift>1)row[byte+1]|=(uint8_t)(v>>(8-shift));
+    }
+    row[15]|=128u;
+    return 1;
+}
 /* A wide preset's left/right pairs (buddy-play-direct.h bp_voices): those tracks sit hard
  * left and right. bp_spread: more than one voice plays, so Chorus spreads them. */
 static uint8_t bp_wide_left,bp_wide_right,bp_spread;
@@ -123,9 +160,12 @@ static int bp_env_tail(unsigned i,uint32_t now){
     return 1;
 }
 static uint8_t bp_focus=BPK_CUTOFF;   /* the control last turned: the screen names it */
-static void bp_knob_turn(unsigned k,int delta){
-    if(k>=BPK_COUNT || !delta)return;
+static int bp_adjust_knob(unsigned preset,unsigned k,int delta){
+    if(preset>=BP_NAMES || k>=BPK_COUNT || !delta)return 0;
+    unsigned old=bp_knob[k];
     bp_focus=(uint8_t)k;
     if(BP_PAD(k))bp_knob[k]=delta>0?127:0;
     else{int v=(int)bp_knob[k]+delta;bp_knob[k]=(uint8_t)(v<0?0:v>127?127:v);}
+    if(bp_knob[k]==old)return 0;
+    return bp_remember_knobs(preset);
 }
