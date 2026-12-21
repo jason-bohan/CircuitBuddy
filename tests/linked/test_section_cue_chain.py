@@ -5,9 +5,10 @@ bridge built at Start over the assigned synth tracks, and the compiled FM-1
 shows the amber CUE band until the bar line. Tapping the cued pad again cancels
 before the bar line; Stop drops a waiting cue; a plain Patterns tap cues nothing.
 
-The rack here holds Bass on Track 3 with no Fill pattern, so at the bar line the
-launcher skips Fill and Verse stays live, as docs/SEQUENCER_GESTURES.md
-(Limits) describes; the module's pads still show Fill as live."""
+A lane cued into Fill for the first time starts it from a copy of its Verse.
+FM-1 keys recorded while Fill plays change only the Fill, which is saved with
+the project beside Verse and plays again after a restart."""
+import json
 import sys
 import tempfile
 import unittest
@@ -26,7 +27,17 @@ CB = [0xF0, 0x7D, 0x43, 0x42]
 PATTERNS = 13                               # Rhythm button
 VERSE, FILL = 0, 1                          # pads 1 and 2
 BAR = 96                                    # the chain's clock positions per bar
-CUE = "Live: Verse / Next: Fill (waiting: Engine 3)"
+CUE = "Live: Verse / Next: Fill"
+VERSE_NOTE, FILL_NOTE = 40, 45              # Track 3 Bass pitches
+KEY, KEY_PITCH = 5, 58                      # FM-1 key 5 at the default octave
+SLOTS = "CircuitBuddy.Slots.7.5"
+
+
+def track3(chain):
+    """Track 3's saved Verse and Fill pitches in the bridge's storage, by step."""
+    slot = json.loads(chain.bridge_storage()[SLOTS])[2]
+    pitches = lambda p: {int(k): n["pitch"] for k, n in p["notes"].items()} if p else None
+    return pitches(slot["phrase"]), pitches(slot.get("fill"))
 
 
 @unittest.skipIf(unicorn is None, "unicorn is not installed")
@@ -39,9 +50,16 @@ class SectionCueChain(unittest.TestCase):
         cls.host = build_serve_host(cls.folder.name)
 
     def setUp(self):
-        self.c = Chain(self.host, lane_storage({0: {"pitch": 40, "velocity": 100, "gate": 4}}), card=CARD)
+        self.start()
+
+    def start(self, storage=None):
+        if storage is None:
+            storage = lane_storage({0: {"pitch": VERSE_NOTE, "velocity": 100, "gate": 4}})
+        self.c = Chain(self.host, storage, card=CARD)
         self.addCleanup(self.c.close)
         self.c.pump(1500)
+        self.c.rhythm_tap(8)        # Sample
+        self.c.rhythm_tap(2)        # Track 3
         self.c.rhythm_start()
         self.c.pump(200)
         self.cues = []                       # the module's AF 120 values, as the bridge got them
@@ -93,12 +111,66 @@ class SectionCueChain(unittest.TestCase):
         c.pump(100)
         self.assertEqual(self.bands(since), [(0, CUE)], "nothing lands before the bar line")
 
-        # The bar line: Track 3 has no Fill, so the launcher skips it and Verse stays live.
+        # The bar line: Track 3 starts Fill from a copy of its Verse, saved beside it.
         self.to_next_bar()
-        self.assertEqual(self.bands(since)[1:], [(1, "Skipped Fill - Live: Verse")])
-        self.assertEqual(c.fm1_value("cb_band"), 2, "the mint LIVE band shows the result")
+        self.assertEqual(self.bands(since)[1:], [(1, "Live: Fill")])
+        self.assertEqual(c.fm1_value("cb_band"), 2, "the mint LIVE band shows the launch")
+        self.assertEqual(track3(c), ({0: VERSE_NOTE}, {0: VERSE_NOTE}))
         self.assertEqual(c.rhythm.pattern_writes, [])
         self.assertTrue(c.rhythm.status()["running"], "the transport keeps running")
+
+    def record_fm1_key(self):
+        """Rec on the Rhythm, FM-1 key 5, Rec again: an overdub on the selected Track 3."""
+        c = self.c
+        c.rhythm_press(16); c.rhythm_press(16, False)
+        c.pump(300)
+        c.fm1_key(KEY, 100); c.pump(120); c.fm1_key(KEY, 0)
+        c.pump(400)
+        c.rhythm_press(16); c.rhythm_press(16, False)
+        c.pump(400)
+        self.assertEqual(c.reports[-1], "Track 3 (Bass) · IDLE · overdub")
+
+    def test_recording_while_fill_plays_changes_only_the_fill(self):
+        c = self.c
+        self.tap_pad_with_patterns_held(FILL)
+        self.to_next_bar()
+        self.assertEqual(self.bands()[-1], (1, "Live: Fill"))
+        self.record_fm1_key()
+        verse, fill = track3(c)
+        self.assertEqual(verse, {0: VERSE_NOTE}, "Verse is untouched")
+        self.assertIn(KEY_PITCH, fill.values())
+        self.assertEqual(fill[0], VERSE_NOTE, "the Fill kept the copied Verse note")
+
+        # Back to Verse at the next bar line: it plays without the Fill's note.
+        since = len(c.to_fm1)
+        self.tap_pad_with_patterns_held(VERSE)
+        self.to_next_bar()
+        self.assertEqual(self.bands(since)[-1], (1, "Live: Verse"))
+        self.assertEqual(track3(c), (verse, fill))
+        self.to_next_bar()
+        played = {m[1] for m in c.to_fm1[since:] if len(m) == 3 and m[0] & 0xF0 == 0x90 and m[2]}
+        self.assertIn(VERSE_NOTE, played)
+        self.assertNotIn(KEY_PITCH, played)
+
+    def test_a_saved_fill_plays_after_a_restart(self):
+        c = self.c
+        c.close()
+        verse = {"0": {"pitch": VERSE_NOTE, "velocity": 100, "gate": 4}}
+        storage = lane_storage(verse)
+        slots = json.loads(storage[SLOTS])
+        slots[2]["fill"] = {**slots[2]["phrase"], "notes": {"4": {"pitch": FILL_NOTE, "velocity": 100, "gate": 4}}}
+        storage[SLOTS] = json.dumps(slots)
+        self.start(storage)
+        c = self.c
+        self.tap_pad_with_patterns_held(FILL)
+        since = len(c.to_fm1)
+        self.to_next_bar()
+        self.assertEqual(self.bands(since)[0], (1, "Live: Fill"))
+        self.to_next_bar()
+        played = {m[1] for m in c.to_fm1[since:] if len(m) == 3 and m[0] & 0xF0 == 0x90 and m[2]}
+        self.assertIn(FILL_NOTE, played, "the saved Fill plays")
+        self.assertNotIn(VERSE_NOTE, played)
+        self.assertEqual(track3(c), ({0: VERSE_NOTE}, {4: FILL_NOTE}), "nothing was re-seeded")
 
     def test_tapping_the_cued_pad_again_cancels_before_the_bar_line(self):
         c = self.c

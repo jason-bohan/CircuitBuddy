@@ -38,6 +38,13 @@ export class SectionLauncher {
     if(section===this.live)this.#tracks.get(track).player.phrase=phrase;
     return true;
   }
+  // A track's phrase for a section: the player's own phrase while that section
+  // is live (edits land there), otherwise the stored one, or undefined. Given a
+  // player, only if that track is still that player (a reassigned lane is not).
+  phrase(section,track,player){
+    const t=this.#tracks.get(track);if(!t || !this.#sections.has(section) || (player && t.player!==player))return undefined;
+    return section===this.live?t.player.phrase:this.#sections.get(section).get(track);
+  }
   // A player that loses its connection can't prepare a section.
   connect(track,connected=true){
     const t=this.#tracks.get(track);if(!t)return false;
