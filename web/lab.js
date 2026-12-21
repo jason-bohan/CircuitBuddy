@@ -1523,7 +1523,7 @@ function handleStepModifiers(n,track){
      if(step.on){duplicateSource={index:n,track,step:{...step}};render();}
    }else if(track===duplicateSource.track&&n!==duplicateSource.index){
      const source=duplicateSource.step;
-     if(!step.on||step.velocity!==source.velocity||step.repeats!==source.repeats||!!step.muted!==!!source.muted||probabilityLevel(step)!==probabilityLevel(source)||step.microSteps!==source.microSteps||step.gate!==source.gate||step.samplePitch!==source.samplePitch||step.sampleFlip!==source.sampleFlip){
+     if(!step.on||step.velocity!==source.velocity||step.repeats!==source.repeats||!!step.muted!==!!source.muted||probabilityLevel(step)!==probabilityLevel(source)||step.microSteps!==source.microSteps||step.gate!==source.gate||step.samplePitch!==source.samplePitch||step.sampleFlip!==source.sampleFlip||step.sampleSlice?.index!==source.sampleSlice?.index||step.sampleSlice?.count!==source.sampleSlice?.count){
        writeEditorStep(n,{...source});dirty();render();
      }
    }
@@ -1533,7 +1533,7 @@ function handleStepModifiers(n,track){
    clearNext=false;paintClear();
    const step=editorStep(n);
    const clearedLock=fxLocks.clearLock(track,n%stride);
-   if(step.on||step.velocity!==96||step.repeats!==1||probabilityLevel(step)!==8||step.microSteps!==undefined||step.gate!==undefined||step.samplePitch!==undefined||step.sampleFlip!==undefined||clearedLock){
+   if(step.on||step.velocity!==96||step.repeats!==1||probabilityLevel(step)!==8||step.microSteps!==undefined||step.gate!==undefined||step.samplePitch!==undefined||step.sampleFlip!==undefined||step.sampleSlice!==undefined||clearedLock){
      if(clearedLock)rig.applyFxRack();
      writeEditorStep(n,{on:false,velocity:96,repeats:1});dirty();
    }
@@ -2261,14 +2261,29 @@ const sliceGrid=el("div",$("grid").parentElement,"grid stock-slice-note");
 expandedGrid.after(sliceGrid);sliceGrid.hidden=true;
 sliceGrid.setAttribute("role","group");
 sliceGrid.setAttribute("aria-label","Slice Note pads");
-const sliceKeys=[],sliceSteps=[];
+const sliceKeys=[],sliceSteps=[],heldSlices=new Map();
 let sliceEpoch=0,sliceSelected=-1;
-function cancelSliceNote(){sliceEpoch++;sliceSelected=-1;}
+function cancelSliceNote(){sliceEpoch++;sliceSelected=-1;heldSlices.clear();}
+function editSliceStep(i){
+ if(sliceGrid.hidden||cardBusy||sliceSteps[i].disabled)return;
+ const col=Math.floor(page/2)*16+i,n=tr*stride+col;
+ if(handleStepModifiers(n,tr))return;
+ const hit=editorStep(n),held=[...heldSlices.values()].at(-1);
+ const next={...hit,on:!hit.on||held!==undefined};
+ if(next.on){
+   next.sampleSlice={index:held??Math.max(0,sliceSelected),count:stockSliceCount(tracks[tr])};
+   if(!hit.on)delete next.muted;
+   growDemoPattern(n);
+ }else{
+   delete next.sampleSlice;delete next.muted;
+ }
+ writeEditorStep(n,next);selected=n;dirty();render();
+}
 for(let i=0;i<32;i++){
  const key=el("button",sliceGrid,"pad");
  key.type="button";key.dataset.pad=i+1;
  if(i<16){
-   key.disabled=true;key.dataset.sliceStep=i;
+   key.dataset.sliceStep=i;key.onclick=()=>editSliceStep(i);
    sliceSteps.push(key);continue;
  }
  const index=i-16;
@@ -2287,29 +2302,36 @@ for(let i=0;i<32;i++){
      rig.drum(track.sound,velocity,rig.ctx.currentTime,track.macro,lane,playback);
    }).catch(()=>msg("Audio unavailable"));
  }
- bindLiveDrumHold(key,(_owner,pressure)=>play(pressure),()=>{});
+ bindLiveDrumHold(key,(owner,pressure)=>{
+   if(sliceGrid.hidden||key.disabled)return;
+   heldSlices.set(owner,index);play(pressure);
+ },owner=>heldSlices.delete(owner));
  key.onclick=e=>{if(e.detail===0)play(0);};
 }
 function paintSliceNote(covered){
  sliceGrid.hidden=view!=="SliceNote"||Boolean(covered);
- if(sliceGrid.hidden)return;
+ if(sliceGrid.hidden){heldSlices.clear();return;}
  const track=tracks[tr],count=stockSliceCount(track),base=Math.floor(page/2)*16;
+ if(sliceSelected>=count)sliceSelected=-1;
  sliceSteps.forEach((key,i)=>{
-   const step=steps[tr*stride+base+i];
+   const step=steps[tr*stride+base+i],slice=step.on?step.sampleSlice:null;
+   key.disabled=cardBusy||base+i>=(track.stockStepLength??32);
+   key.textContent=slice?String(slice.index+1):"";
+   key.setAttribute("aria-pressed",String(step.on));
    key.style.setProperty("--ink",track.color);
    key.dataset.hit=String(step.on&&!step.muted);
    key.dataset.cursor=String(laneCursor(tr)===base+i);
-   key.setAttribute("aria-label","Step "+(base+i+1)+" · read only");
+   key.setAttribute("aria-label","Step "+(base+i+1)+(slice?" · Slice "+(slice.index+1)+" of "+slice.count:""));
  });
  sliceKeys.forEach((key,i)=>{
    key.disabled=i>=count;
    key.style.setProperty("--ink",track.color);
-   key.setAttribute("aria-pressed",String(i===sliceSelected));
+   key.setAttribute("aria-pressed",String(i===Math.max(0,sliceSelected)));
  });
- $("viewInfo").textContent="Track "+(tr+1)+" · Slice Note · "+count+" slices · Audition only";
+ $("viewInfo").textContent="Track "+(tr+1)+" · Slice Note · "+count+" slices · Tap steps to place a slice";
 }
 const stockStepPageAvailable=()=>stockStepEditAvailable()&&!mixer.open&&!cuePads?.active()&&!packPicker?.active()&&
- (view==="Steps"||view==="StockSample"||view==="KeyboardNote"||inStockStepEditor());
+ (view==="Steps"||view==="StockSample"||view==="KeyboardNote"||view==="SliceNote"||inStockStepEditor());
 const stockStepGrid=document.createElement("div");
 stockStepGrid.className="grid stock-probability";stockStepGrid.hidden=true;
 stockStepGrid.setAttribute("role","group");
@@ -2683,7 +2705,7 @@ $("closeOrganRoll").onclick=()=>{rollOpen=false;render();$("openOrganRoll").focu
 $("organRollPlay").onclick=$("organPlay").onclick=()=>togglePlay();
 $("organAudition").onclick=()=>$("audition").click();
 function openSequencer(){if(packPicker?.active())packPicker.close();cancelStepModifiers();closeMixer();leaveRhythmEffectView();
- if(stockSliceAvailable()){cuePads?.cancel();cancelDials();cancelAll();view="SliceNote";render();return;}
+ if(stockSliceAvailable()){cuePads?.cancel();cancelDials();cancelAll();if(page>=4)page=0;view="SliceNote";render();return;}
  if(stockExpandedAvailable()&&rig.engine!=="Organ"&&rig.engine!=="Rings"){
    cuePads?.cancel();cancelDials();cancelAll();if(page>=4)page=0;
    view="KeyboardNote";openPage("step");return;
@@ -3158,9 +3180,10 @@ function schedule(){
     const {i,offset,units}=event,t=tracks[i],hit=hitFor(event);
     if(!canPlay(event,hit))return;
     const mode=stock?t.sampleMode:undefined,reverse=stock&&t.sampleReverse===true,choke=stock&&t.sampleChoke===true;
-    const semitones=stock&&!stockSliceMode(t)?hit.samplePitch:undefined;
-    const playback=mode||reverse||choke||semitones!==undefined?{mode,reverse,...(choke?{choke}:{}),
-      ...(semitones!==undefined?{semitones}:{}),gateSeconds:timeAt(offset+gateLength(hit)*units)-timeAt(offset)}:undefined;
+    const sliceMode=stock&&stockSliceMode(t),slice=sliceMode?hit.sampleSlice:undefined;
+    const semitones=stock&&!sliceMode?hit.samplePitch:undefined;
+    const playback=mode||reverse||choke||slice||semitones!==undefined?{mode,reverse,...(choke?{choke}:{}),
+      ...(semitones!==undefined?{semitones}:{}),...(slice?{slice}:{}),gateSeconds:timeAt(offset+gateLength(hit)*units)-timeAt(offset)}:undefined;
     const sound=stock?(hit.sampleFlip??t.sound):t.sound;
     const playHit=position=>rig.drum(sound,hit.velocity,timeAt(offset+position),t.macro,i,playback);
     if(stock&&hit.microSteps!==undefined){
@@ -3307,7 +3330,8 @@ async function togglePlay(){
 }
 $("play").onclick=$("backbeatKeysPlay").onclick=togglePlay;
 const int=(v,lo,hi)=>Number.isInteger(v)&&v>=lo&&v<=hi;
-const validStep=s=>s&&typeof s.on==="boolean"&&int(s.velocity,1,127)&&int(s.repeats,1,4)&&(s.muted===undefined||typeof s.muted==="boolean")&&(s.probability===undefined||int(s.probability,1,8))&&(s.microSteps===undefined||int(s.microSteps,1,63))&&(s.gate===undefined||int(s.gate,1,16))&&(s.sampleFlip===undefined||int(s.sampleFlip,0,7))&&(s.samplePitch===undefined||int(s.samplePitch,-36,48));
+const validSlice=s=>s&&typeof s==="object"&&Object.keys(s).length===2&&stockSliceCounts.includes(s.count)&&int(s.index,0,s.count-1);
+const validStep=s=>s&&typeof s.on==="boolean"&&int(s.velocity,1,127)&&int(s.repeats,1,4)&&(s.muted===undefined||typeof s.muted==="boolean")&&(s.probability===undefined||int(s.probability,1,8))&&(s.microSteps===undefined||int(s.microSteps,1,63))&&(s.gate===undefined||int(s.gate,1,16))&&(s.sampleFlip===undefined||int(s.sampleFlip,0,7))&&(s.samplePitch===undefined||int(s.samplePitch,-36,48))&&(s.sampleSlice===undefined||validSlice(s.sampleSlice));
 const validSteps=(a,n)=>Array.isArray(a)&&a.length===n&&a.every(validStep);
 async function cardRequest(method,body){
  const suffix=query.has("pack")||query.has("project")?"?"+new URLSearchParams({pack:packName,project:songName}):"";
