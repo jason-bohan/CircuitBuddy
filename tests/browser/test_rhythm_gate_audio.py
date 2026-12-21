@@ -130,7 +130,7 @@ class TestRhythmGate(unittest.TestCase):
                     play.click()
 
                     page.locator("#seqView").click()
-                    pads = page.locator("#grid button")
+                    pads = page.get_by_role("group", name="Stock Note keyboard").locator("[data-note-step]")
                     duplicate = page.get_by_role("button", name="Duplicate steps", exact=True)
                     duplicate.click()
                     pads.nth(0).click()

@@ -113,7 +113,7 @@ class RhythmProbability(unittest.TestCase):
                     expect(play).to_have_attribute("aria-label", "Play")
 
                     page.locator("#seqView").click()
-                    pads = page.locator("#grid button")
+                    pads = page.get_by_role("group", name="Stock Note keyboard").locator("[data-note-step]")
                     duplicate = page.get_by_role("button", name="Duplicate steps", exact=True)
                     duplicate.click()
                     pads.nth(0).click()

@@ -23,6 +23,8 @@ References: Novation [hardware](https://userguides.novationmusic.com/hc/en-gb/ar
 
 ### Expanded Note (STK-03)
 
+Stock [Keyboard Note](https://userguides.novationmusic.com/hc/en-gb/articles/25494393500562-Using-Circuit-Rhythm-sample-tracks#keyboard-note-view) puts a one-octave sample keyboard below 16 sequencer steps. Tap a key to audition and select it, then tap an empty step to place it. Hold a key and tap a populated step, or hold a step and press a key, to change only the pitch. A long step hold previews its stored note at the stored velocity; a bare tap on an active step turns it off. The arrows move the keyboard without changing saved notes. White marks the selected key; steps retain the track colour. [Chromium PCM](../tests/browser/test_rhythm_note_pitch_audio.py) verifies C4 → G4 → C5 after saving and reopening. Older steps without a pitch play unchanged. Live recording remains out of scope.
+
 Stock [Expanded Note](https://userguides.novationmusic.com/hc/en-gb/articles/25494352325138-Circuit-Rhythm-Learning-the-basics#starting-from-scratch) uses Shift + Note to audition the selected sample with two chromatic octaves. Up/Down shift the range; pressing both resets it. Sample Tune combines with the pad pitch up to the three-octave limit. Lane colour and white selection follow the OXI convention; the white/black key positions follow Rhythm. [Chromium PCM](../tests/browser/test_rhythm_expanded_note_audio.py) checks semitones, octaves, Fixed Velocity, and isolation from the existing Buddy Organ Note route. Expanded Note does not record, add step pitches or apply to Slice mode.
 
 ### Stock Slice Note (STK-03)
