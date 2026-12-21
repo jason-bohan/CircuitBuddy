@@ -5,9 +5,12 @@ the Arrhythmia ABI-4 host would run it. Around it, a thin model of the host
 answers what the bridge asks over MIDI:
 
 - Novation settings query (F0 00 20 29 01 63 49): track channels and the pack
-- Arrhythmia SDK (F0 00 20 29 00 60 ..): 7F status, 7D memory read, 04 image
-  write (stops the module), 05 restart (checks the image CRC, then re-runs the
-  module's init from its own memory), 06 picker stop/start
+- Arrhythmia SDK (F0 00 20 29 00 60 ..): 7F status, 7D memory read (module
+  ITCM 0x100..0x3FFF only), 00 stop, 04 image write (stops the module), 05
+  restart (checks the image CRC, then re-runs the module's init from its own
+  memory), 06 picker (00 open with no module running, 01 p pad, 02 cancel, 7F
+  status; each replies with the picker status). The 00, 06, 7D and 7F replies
+  follow the firmware's patches/src/devkit_abi3.c at SDK 9f4a5e2
 - the pattern mailbox: reads answer with an empty project; writes are recorded
 - card files (F0 00 20 29 01 63 03 ..) are answered by tools/rhythm_card.py's
   synthetic card, which tests/linked/chain.py puts in front of this model
@@ -23,6 +26,7 @@ IMAGE = Path(__file__).resolve().parents[1] / "rhythm-companion/02cbgrid.mod"
 SDK = (0x00, 0x20, 0x29, 0x00, 0x60)
 FILES = (0x00, 0x20, 0x29, 0x01, 0x63)
 REGION = 0x400
+ITCM_END = 0x4000   # module RAM and code: 7D reads only 0x100..ITCM_END
 LEDS = 0x8000
 STATUS = 0x3D0
 HOST = 0x0806A570
@@ -185,10 +189,17 @@ def sdk_answer(model, msg, channels, pack):
     if cmd == 0x10 and rest == [0x0B]:   # card engine status
         engine = getattr(model, "track8_module", None)
         return [engine_status(engine, pack)] if engine else []
-    if cmd == 0x7D and len(rest) >= 5:   # read 32 bytes at a 14-bit address
-        address = rest[3] << 7 | rest[4]
+    if cmd == 0x7D and len(rest) == 5:   # read 32 bytes at a 5x7-bit address
+        address = 0
+        for digit in rest:
+            address = address << 7 | digit
+        if not 0x100 <= address <= ITCM_END - 32:   # the firmware's allow-list: module ITCM only
+            return [sdk_reply(0x7D, rest)]          # refused: the address back, no data
         data = bytes(model.cpu.mem_read(address, 32))
-        return [sdk_reply(0x7D, [*rest[:5], *[n for b in data for n in (b >> 4, b & 15)]])]
+        return [sdk_reply(0x7D, [*rest, *[n for b in data for n in (b >> 4, b & 15)]])]
+    if cmd == 0x00:   # stop the module; the firmware sends no reply
+        model.running = False
+        return []
     if cmd == 0x04 and len(rest) >= 3:   # write into the module image; the uploader stops the module first
         model.running = False
         offset, nibbles = rest[1] << 7 | rest[2], rest[3:]
@@ -205,13 +216,20 @@ def sdk_answer(model, msg, channels, pack):
             model.restarts += 1
             model.start()
         return [sdk_reply(0x7F, active(model))]
-    if cmd == 0x06:   # picker: 06 00 stop, 06 01 01 start the card's module
-        if rest[:1] == [0]:
-            model.running = False
-        else:
+    if cmd == 0x06:   # the module picker, driven like the gesture and its pads
+        if rest not in ([0], [2], [0x7F]) and not (len(rest) == 2 and rest[0] == 1):
+            return []
+        if rest == [0] and not model.running:
+            model.picker = True                     # 06 00 opens it, only with no module running
+        elif rest[0] == 1 and getattr(model, "picker", False):
+            model.picker = False                    # 06 01 p: a pad loads the card's module
             model.cpu.mem_write(REGION, model.image)
             model.start()
-        return []
+        elif rest == [2]:
+            model.picker = False
+        picking = getattr(model, "picker", False)
+        # 06 <phase> <mode> <fresh> <count> <pick> <result> <bad>: phase 2 choosing, mode 4 the picker.
+        return [sdk_reply(0x06, [2 if picking else 0, 4 if picking else active(model)[0], 0, 0, 0, 0, 0])]
     return []
 
 
@@ -238,9 +256,11 @@ def engine_status(name, pack):
 
 
 def active(model):
-    a = [0] * 13
+    """The 7F status data: mode, 1 | owned << 1, cursor (5 digits), frames (4
+    digits), mod_check (send_status in the firmware's devkit_abi3.c)."""
+    a = [0, 1] + [0] * 10
     if model.running:
-        a[0], a[11] = 3, 1   # a module in front, and it is Buddy Grid
+        a[0], a[1], a[11] = 3, 3, 1   # a module in front that owns the controls, and its image checks out
     return a
 
 

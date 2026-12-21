@@ -35,3 +35,16 @@ The [WTS reference](audio-route/wts-dry.wav) and [Bass reference](audio-route/ba
 4. Run `python tools/compare_audio_route.py compare direct.wav rhythm-return.wav` with NumPy installed. It reports marker offset in frames and milliseconds, correlation and the music’s RMS level difference. A noisy or ambiguous marker raises an error. Measure the bypass first when a time-based effect changes the marker.
 
 **Bench evidence to retain:** the dry and return WAVs, engine, input/monitor setting, track assignment, macro/FX settings, sample rate and measured offset. Audible hardware comparisons and physical latency remain owner measurements.
+
+## Arrhythmia engine levels
+
+The only unit measurements of the track-8 engines are in Arrhythmia's [0.3.2 release notes](https://github.com/llcoolkm/arrhythmia/blob/9f4a5e2dc9cecdfb4a3be2c62d5dc48e77632d30/RELEASE-NOTES-0.3.2.md) ("Levels on a unit"). They were taken on an instrumented 0.3.2-line build with the track 8 mixer at 100, MIDI note 60 at velocity 100, RMS over 0.05–0.60 s after the note, and each engine at its defaults:
+
+| Engine and scene | RMS | Peak |
+| --- | --- | --- |
+| FM 2.1.0, one note | −31.4 dBFS | −23.1 dBFS |
+| FM 2.1.0, four-note chord at velocity 127 | −23.3 dBFS | −10.9 dBFS |
+| Formant 1.0.0, one note | −26.6 dBFS | −13.2 dBFS |
+| Rings, at an earlier output ceiling, one note | −30.2 dBFS | −13.1 dBFS |
+
+Nothing has been measured on a unit for the 0.3.3 files: `fm.dse` 3.0.1, the 303, or Rings 1.2.2 (8 dB below its 1.2.0 test file). For comparison, one FM-1 voice measured −19 to −30 dBFS RMS in the host render, so the FM-1 and Arrhythmia's track-8 engines sit in a similar range. Set the balance on the track 8 mixer and the FM-1's Output Boost by ear, not from these numbers. Arrhythmia's offline emulator measures with the same window (`tools/dsp/emulator/runners/measure.py`), if a rehearsal needs comparable figures.

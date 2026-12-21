@@ -8,6 +8,7 @@ The SDK must be a checkout of SDK_COMMIT (see README.md). CI runs this in the
 """
 import hashlib
 import os
+import struct
 import shutil
 import subprocess
 import sys
@@ -19,6 +20,19 @@ SOURCE = ROOT / "rhythm-companion/grid.c"
 IMAGE = ROOT / "rhythm-companion/02cbgrid.mod"
 SDK_COMMIT = "9f4a5e2dc9cecdfb4a3be2c62d5dc48e77632d30"
 TOOLS = ("clang", "llvm-readelf", "llvm-objcopy")
+# A pattern-write module keeps its request block below 0x3E00 (the SDK's PW_TOP);
+# the builder refuses a bigger one. Report what is left so a growing module is seen early.
+PW_TOP = 0x3E00
+CAP_MAGIC = 0x31585243  # 'CRX1'
+
+
+def block_room(image):
+    """Bytes left between the end of the capability trailer's request block and PW_TOP."""
+    magic, w1, w2, _ = struct.unpack_from("<4I", image, len(image) - 16)
+    if magic != CAP_MAGIC:
+        return None
+    block, length = w2 & 0xFFFF, w2 >> 16
+    return PW_TOP - (block + length)
 
 
 def main(argv):
@@ -57,6 +71,11 @@ def main(argv):
               "Rebuild it from grid.c as README.md shows and update tools/native_grid.py's IMAGE_SHA256.")
         return 1
     print(f"02cbgrid.mod matches grid.c: {len(built)} bytes, sha256 {digest(built)}")
+    room = block_room(built)
+    if room is None:
+        print("02cbgrid.mod has no pattern-write capability trailer")
+        return 1
+    print(f"Pattern-write room left: {room} bytes below 0x{PW_TOP:x}")
     return 0
 
 

@@ -38,6 +38,12 @@ The installer asks the running firmware to start the update loader. It writes on
   `cbuddy.mod` or `02cbgrid.mod`. Removing that Buddy Grid file disables the grid;
   don't remove or replace `02rain.mod` (Rain on module pad 2).
 
+## Arrhythmia 0.3.3 files on the card
+
+- **Install engine files from the current release, not the `v0.3.3` git tag.** The tag still holds Rings 1.2.1. The release replaced it with 1.2.2 on 11 December 2026, and CircuitBuddy pins 1.2.2 (`tools/rehearse_rings.py` refuses 1.2.1). A unit still running 1.2.1 shows its track-8 engine as unknown in the bridge.
+- **FM shaped sounds live inside the native project.** Arrhythmia keeps up to seven edited FM sounds per project in the patch slots of tracks 1–7 of the project block ([FM shaped sounds](https://github.com/llcoolkm/arrhythmia/blob/9f4a5e2dc9cecdfb4a3be2c62d5dc48e77632d30/docs/user/engines-dev.md#fm-shaped-sounds)). CircuitBuddy writes no native project files today. Any future tool that writes `.ncs` projects must keep those bytes.
+- **Back up the whole unit before engine or firmware changes** with Arrhythmia's read-only `tools/norbackup.py` ([backup and recovery](https://github.com/llcoolkm/arrhythmia/blob/9f4a5e2dc9cecdfb4a3be2c62d5dc48e77632d30/docs/dev/backup-and-recovery.md)).
+
 ## Pack vs. Project vs. Buddy Archive
 
 Every sound and song state lives in one of four places. Knowing which layer an action touches prevents accidental overwrites and lost takes.

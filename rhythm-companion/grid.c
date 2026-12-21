@@ -510,10 +510,12 @@ uint32_t frame(uint8_t *leds, uint32_t frame_no) {
         else if(GRID->engine_hold<HOLD_FRAMES)GRID->engine_hold++;
         else if(!GRID->engine_browsed && midi(0x6cafu|((slot*4u+3u)<<16)))GRID->engine_browsed=1;
     }
-    /* Follow the native panel: track 8 in front in its Sample or Note view selects
-     * the 303 keyboard, leaving track 8 leaves it. Act only on a change, and only
-     * from Buddy Grid's Sample view with nothing held, so neither side fights. */
-    unsigned t8=(host(6,0,0,0)&0x80fffeffu)==0x80010007u;
+    /* Follow the native panel: track 8 in front in its Sample or Note view (view 0,
+     * 1, or 7 for the expanded Note view) selects the 303 keyboard, leaving track 8
+     * leaves it. Act only on a change, and only from Buddy Grid's Sample view with
+     * nothing held, so neither side fights. */
+    unsigned ui=host(6,0,0,0);
+    unsigned t8=(ui&0x80fffeffu)==0x80010007u || ui==0x80010707u;
     if(t8!=GRID->ui_t8 && !GRID->edit && !busy()){
         GRID->ui_t8=t8;GRID->acid=t8;
         if(t8){GRID->engine_slot=7;GRID->synth_selected=0;GRID->page=0;}
