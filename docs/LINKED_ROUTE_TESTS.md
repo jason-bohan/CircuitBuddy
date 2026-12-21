@@ -60,6 +60,9 @@ The rest of [#550](https://github.com/jason-bohan/CircuitBuddy/issues/550) cover
 [#602](https://github.com/jason-bohan/CircuitBuddy/issues/602):
 - [Double-tap Stop panic](../tests/linked/test_panic_chain.py): with Track 3 Chord focused and an FM-1 chord held, two Rhythm Play/Stop taps 100 ms apart make the module send CC 123. The bridge reports the panic and sends All Notes Off on all 16 channels, and the FM-1's chord voices drop to 0. Two taps 800 ms apart silence nothing. With the 303 keyboard sounding on Track 8, the panic releases the 303 note once, and lifting the pad sends no second release.
 
+[#606](https://github.com/jason-bohan/CircuitBuddy/issues/606):
+- [Undo the last take](../tests/linked/test_undo_chain.py): an FM-1 key is recorded into Track 3 Bass from the Rhythm's Rec while playing. Holding FM-1 REC sends `AF 75 06`. The bridge shows the undo pending, then the result, on the FM-1's cue band (SysEx 108 kinds 0 and 1), removes the take at the bar line and stores the empty phrase. A second hold reports nothing to undo. While a pass is armed, a hold finishes it and keeps the take. Nothing restarts or writes the Rhythm patterns.
+
 What it doesn't cover yet: the synthetic card follows the bridge's reader and Novation's published layout, not a real card or the real 7474 host (step 3).
 
 One Python test drives all three CI-able parts in sequence over pipes, with no hand-written frames between them:
