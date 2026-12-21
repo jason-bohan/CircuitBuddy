@@ -69,6 +69,9 @@ The rest of [#550](https://github.com/jason-bohan/CircuitBuddy/issues/550) cover
 [#612](https://github.com/jason-bohan/CircuitBuddy/issues/612):
 - [Buddy Mixer pan](../tests/linked/test_mixer_pan_chain.py): with WTS on slots 3 and 4 and the FM-1 mixer opened from the Rhythm's Mixer button, holding Mixer and turning Macro 3 sends the module's pan word (`AF 50`). The bridge sends slot 3's pan to the FM-1 (SysEx 107 kind 8), and the FM-1's slot 3 strip shows it with its level unchanged while slot 4 stays centred. A plain turn changes only the level. With the mixer closed, hold-and-turn pans nothing.
 
+[#616](https://github.com/jason-bohan/CircuitBuddy/issues/616):
+- [View Lock](../tests/linked/test_view_lock_chain.py): Track 3 Bass has a two-bar phrase and the Rhythm is playing. Holding a bar-1 note and tapping Patterns sends `AD 6B 01`, and the bridge pins the FM-1 roll (`AD 6B 1`), which keeps showing bar 1 while playback crosses into bar 2. A second tap unpins it, and the roll follows playback into bar 2.
+
 What it doesn't cover yet: the synthetic card follows the bridge's reader and Novation's published layout, not a real card or the real 7474 host (step 3).
 
 One Python test drives all three CI-able parts in sequence over pipes, with no hand-written frames between them:
