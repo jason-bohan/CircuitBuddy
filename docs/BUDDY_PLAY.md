@@ -161,6 +161,20 @@ The analysis uses only the Python standard library. CI runs it on synthetic reco
 
 The Rhythm saves a resampled take in the loaded pack. To use it in another pack, open [rhythm-samples.html](../web/rhythm-samples.html), choose **Browse on laptop**, select the pack and WAV and press **Open waveform**. Under the waveform choose **Copy to pack**, check the WAV name and press **Copy to empty slot**. The bridge reads the whole WAV from the card and writes it to the first free slot of the chosen pack, up to 30 seconds, at 48 kHz. It then reads the file back and compares every byte. Other rates are converted to 48 kHz. Pack 00 can't be a destination. The tool doesn't check the destination's 220 seconds of sample time, so leave room. The FM-1 Resample **SAVE** route still works for takes up to about 1.5 seconds.
 
+
+When a new key arrives in Buddy Play, it uses a free selected track if possible.
+If all voices are busy, a fading voice gives way before the oldest held note.
+Lifting the replaced key does not stop the new note. In Stereo Pairs mode, both
+sides of the old voice stop before either side of the new note starts. This does
+not add voices and it does not change the per-preset Mono setting.
+
+**Voice replacement bench check:** Select two spare tracks on a poly preset,
+hold C then E, and add G. E should continue and G should replace C. Lift C and
+confirm G keeps sounding. With a long Release, let one note fade and play another:
+the fading voice should be replaced first. Repeat for a wide preset with Stereo
+Pairs on and four spare tracks. The host tests verify MIDI ordering, not clicks or
+audible timing on a physical Rhythm.
+
 ## Rhythm module reference
 
 Arrhythmia’s FM engine uses one engine with a sound selector. Its pack selects an engine on Track 8, and its FM sound interface addresses 64 factory records. A native Buddy Play design therefore needs a way to map its 81 source IDs across banks or through a different selector, along with a supported source of sample PCM. The full factory-bank player runs in the laptop emulator. The one-preset Blunt rehearsal above uses the native sample-track path. [Arrhythmia engine contract at the audited revision](https://github.com/llcoolkm/arrhythmia/blob/9f4a5e2dc9cecdfb4a3be2c62d5dc48e77632d30/docs/user/engines-dev.md#fm-shaped-sounds) · [CircuitBuddy PCM interface proposal](ARRHYTHMIA_PCM_EXTENSION.md)

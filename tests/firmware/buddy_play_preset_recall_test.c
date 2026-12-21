@@ -27,10 +27,21 @@ static uint8_t cb_velocity[27];
 static void cb_keyboard_octave(int octave){cb_octave=(unsigned)octave;}
 static uint32_t now=50;
 static unsigned cutoff_cc, sample_cc, resonance_cc, room=32;
+static unsigned capture_notes,note_count;
+static uint16_t notes[24];
 static uint32_t plat_ms(void){return now;}
 static unsigned plat_midi_out_room(unsigned port){assert(port==TO_USB);return room;}
 static void plat_midi_send(uint32_t packet,unsigned port){
     assert(port==TO_USB);
+    if(capture_notes){
+        assert(room);
+        room--;
+        unsigned kind=packet&15u;
+        if(kind==8 || kind==9){
+            assert(note_count<sizeof notes/sizeof notes[0]);
+            notes[note_count++]=(uint16_t)(packet>>8);
+        }
+    }
     if((packet&0xffffu)!=0xb00bu)return;
     if(((packet>>16)&255u)==27)cutoff_cc=packet>>24;
     if(((packet>>16)&255u)==28)resonance_cc=packet>>24;
@@ -42,11 +53,12 @@ static void cb_enter(unsigned page){cb_page=page;}
 #include "../../firmware/buddy-play-direct.h"
 
 
-static void poll(int preset){
+static void poll_keys(int preset,uint32_t keys){
     now+=20;
     direct.bp_last=now;
-    bp_input(preset,0,1);
+    bp_input(preset,keys,1);
 }
+static void poll(int preset){poll_keys(preset,0);}
 int main(void){
     /* Verify all 18 knob positions, including the final packed bits. */
     uint8_t values[BPK_COUNT];
@@ -123,5 +135,25 @@ int main(void){
     poll(1);
     assert(bp_wide_right==2 && bp_wide_left==1 && bp_voice_choice()==BPV_MONO && cutoff_cc==55);
     assert(bp_track_slot[1]==43 && bp_track_slot[3]==42);
+    /* The reserved room must cover a whole pair, and the second attack
+       retries without replacing a pair just started in the same scan. */
+    for(unsigned i=0;i<4;i++)direct.channels[i]=(uint8_t)i;
+    poll(-1);
+    const uint32_t first=(1u<<7)|(1u<<11),next=(1u<<14)|(1u<<16);
+    capture_notes=1;room=64;poll_keys(0,first);
+    assert(note_count==4);
+    room=7;poll_keys(0,first|next);
+    assert(note_count==4);
+    room=8;poll_keys(0,first|next);
+    assert(note_count==8);
+    room=32;poll_keys(0,first|next);
+    const uint16_t sequence[]={0x3c90,0x3c91,0x4092,0x4093,
+                               0x3c80,0x3c81,0x4390,0x4391,
+                               0x4082,0x4083,0x4592,0x4593};
+    assert(note_count==sizeof sequence/sizeof sequence[0]);
+    assert(!memcmp(notes,sequence,sizeof sequence));
+    room=32;poll_keys(0,next);
+    assert(note_count==sizeof sequence/sizeof sequence[0]);
+
     return 0;
 }
