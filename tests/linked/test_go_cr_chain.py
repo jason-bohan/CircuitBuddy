@@ -97,6 +97,22 @@ class GoCrChain(unittest.TestCase):
         # The FM-1 kept receiving the Rhythm's clock across the restart.
         self.assertGreater(sum(m == [0xF8] for m in c.to_fm1) - clocks_before, 60)
 
+    def test_tracks_one_and_two_never_reach_go_cr(self):
+        # Go CR only targets Tracks 3-8: the bridge sends the FM-1 a roll for those
+        # lanes alone. Tapping Track 1 or 2 on the Rhythm leaves the FM-1 on Track 3's
+        # roll, so Go CR still names Track 3 and moves its window.
+        c = self.c
+        for track in (0, 1):
+            c.rhythm_tap(track)
+            c.pump(300)
+        sent = len(c.fm1_out)
+        c.fm1_tap("SEL")
+        c.pump(1500)
+        go_cr = [m for m in c.fm1_out[sent:] if m[:5] == [0xF0, 0x7D, 0x43, 0x42, 0x5B]]
+        self.assertEqual(go_cr, [[0xF0, 0x7D, 0x43, 0x42, 0x5B, 2, 10, 64, 0xF7]])
+        self.assertEqual((c.rhythm.status()["base"], c.rhythm.status()["page"]), (63, 1))
+        self.assertEqual(self.fm1_view(), self.fm1_before)
+
     def test_held_pad_refuses_without_restarting(self):
         c = self.c
         c.rhythm.pad(0)
@@ -108,6 +124,35 @@ class GoCrChain(unittest.TestCase):
         self.assertEqual(c.rhythm.status()["base"], 72)
         self.assertEqual(self.fm1_view(), self.fm1_before)
         c.rhythm.pad(0, 0)
+
+
+@unittest.skipIf(unicorn is None, "unicorn is not installed")
+@unittest.skipUnless(node_ok(), "Node 26 or later is not installed")
+class GoCrTrackTwo(unittest.TestCase):
+    """Track 2 (WTS) has no FM-1 roll from the bridge, so SEL stays Note and
+    sends no Go CR."""
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.folder.cleanup)
+        cls.host = build_serve_host(cls.folder.name)
+
+    def test_track_two_roll_has_no_note_to_jump_to(self):
+        c = Chain(self.host, storage())
+        self.addCleanup(c.close)
+        c.pump(400)
+        c.rhythm_tap(8); c.rhythm_tap(1); c.pump(300)
+        self.assertIn("WTS · play the FM-1 keys. Rhythm button 1 returns to the drum kit.", c.reports)
+        c.rhythm_tap(9)
+        c.fm1_turn("SELECT", 1)
+        c.pump(300)
+        self.assertEqual(c.fm1_value("cb_detail_gate"), 0, "no note to select")
+        sent, received = len(c.fm1_out), len(c.to_rhythm)
+        c.fm1_tap("SEL")
+        c.pump(800)
+        self.assertFalse([m for m in c.fm1_out[sent:] if m[:5] == [0xF0, 0x7D, 0x43, 0x42, 0x5B]], "no Go CR")
+        self.assertFalse([m for m in c.to_rhythm[received:] if m[:7] == SDK + [0x05]], "Buddy Grid not restarted")
+        self.assertEqual(c.rhythm.restarts, 0)
 
 
 if __name__ == "__main__":
