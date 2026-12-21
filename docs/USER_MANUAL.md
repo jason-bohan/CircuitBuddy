@@ -35,6 +35,8 @@ When the trim region spans less than 15% of the file, **ZOOM** appears. The whit
 
 **When too many voices play at once.** Bass, FM and Chord have fixed voice counts: eight, six and twelve. The Organ and the WTS lanes share the FM-1's audio budget. If you hold more notes than it can render, the oldest held Organ or WTS notes fade out early through their own release instead of being cut off, so the FM-1 keeps playing without clicks or glitches. Press a faded note again to sound it. [Audio budget](WORK_SPLIT.md#audio-budget-m3-software)
 
+**FM-1 panel lights.** The button for the screen you're on lights bright: **HOME**, **SEQ** (roll or kit), **EDIT** (Packs, Files and the wave editors), **FX** or **LFO** (Visualizer). **GLO** lights while the mixer or wireless display is on, and **ARP** while the arp is on. **PLAY** lights green only while the Rhythm confirms playback and stays dark when stopped. **REC** lights bright while recording and at a medium level while armed. Every other button, including **SEL**, **ENV**, **SAVE** and **OCT**, glows dim so the panel never goes dark. A key lights while you hold it and while a note on it is playing, including notes the Rhythm sequences for any Buddy track.
+
 ### Per-engine controls and unavailable knobs
 
 Each engine maps **K1**, **K2**, **SELECT** and **SEL** to the parameters it actually supports. Controls that are not wired on a given engine are marked **Unavailable** (or **Target** where planned) rather than silently substituted.
