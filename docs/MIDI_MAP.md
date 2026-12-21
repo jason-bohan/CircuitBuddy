@@ -220,6 +220,7 @@ All commands use header `F0 7D 43 42` (`240, 125, 67, 66`).
   - `176+ch CC 29 <level>`: Native track mixer trim (`Math.round(tracks[i].volume * percent / 100)`).
 - **Buddy Play knobs, FM-1 USB host → chosen Rhythm tracks** (`firmware/buddy-play-knobs.h`, no bridge):
   - `176+ch CC 21` Pitch (64 ± 2 semitones), `CC 25` Distortion (Cassette, Compressor, Bloom), `CC 27` LP Filter (Cutoff, Filter Env, Bloom), `CC 28` Resonance, `CC 29` Level (Output × envelope × Mod tremolo), `CC 30` Pan (Chorus spread, Spinner), `CC 31` Reverb send, `CC 32` Delay send.
+  - Rhythm knobs in `08blunt.mod`: `AF 80+knob, 64 ± detents` to the FM-1, which turns the matching macro (1–4 Attack, Decay, Sustain, Release; 5–8 Cutoff, Resonance, Filter Env, Bloom). With Sample Rec held, the knobs send `AF 88+knob`: 1 Pitch and 2 Mod slow, 3 and 4 fast, 5 Wash, 6 Echo, 7 Fuzz, 8 Swirl.
   - Rhythm pad keyboard (Note in `08blunt.mod`): channel-6 poly pressure `A5 24..48 vel` / `A5 127 63|65` from the module to the FM-1, played as notes two octaves below the FM-1's keys on the same tracks.
   - `176+ch CC 12` Playback Mode per preset: `2` Loop for sustaining presets, `1` Gated otherwise; a mono preset plays only on the lowest chosen track (`firmware/buddy-play-direct.h`, flags in `firmware/buddy-play-names.h`).
 - **Formant (Track 8) & Scan Forwarding**:
