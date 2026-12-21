@@ -2314,6 +2314,31 @@ bindHeldButton($("tempoKey"),{press(event){
  if(!wasOpen)view="Tempo";
  render();$("tempo").focus();
 }});
+function mutateStockPattern(lane){
+ const length=stockLength(lane),start=lane*stride;
+ if(length!==16&&length!==32){msg("Mutate requires a 16- or 32-step pattern.");return;}
+ if(!steps.slice(start,start+length).some(step=>step.on)){
+   msg("No hits to mutate on this track.");return;
+ }
+ cancelAll();
+ // Shuffle whole step records, including rests. Snapshot locks before overwriting destinations.
+ const shuffled=Array.from({length},(_,col)=>({
+   step:steps[start+col],locks:fxLocks.getLocks(lane,col)
+ }));
+ for(let i=length-1;i>0;i--){
+   const j=Math.floor(Math.random()*(i+1));
+   [shuffled[i],shuffled[j]]=[shuffled[j],shuffled[i]];
+ }
+ shuffled.forEach(({step,locks},col)=>{
+   steps[start+col]=step;
+   fxLocks.clearLock(lane,col);
+   for(const [effect,params] of Object.entries(locks))
+     for(const [param,value] of Object.entries(params))
+       fxLocks.setLock(lane,col,effect,param,value);
+ });
+ dirty();render();
+ msg(`Track ${lane+1} mutated · Unsaved changes`);
+}
 function duplicateStockStepPage(lane){
  const start=lane*stride;
  for(let col=0;col<16;col++){
@@ -2467,8 +2492,8 @@ const cancelDuplicate=bindHeldButton(duplicateKey,{
    if((view!=="Steps"&&!stockStepPageAvailable())||mixer.open||cardBusy)return;
    cancelClearState();duplicateArmed=false;
    duplicateHeld=true;duplicateBlocked=shiftHeld()||event.shiftKey;
-   if(duplicateBlocked)msg("Mutate is not implemented in the simulator.");
    discardDuplicateSource();paintDuplicate();
+   if(duplicateBlocked&&stockStepPageAvailable())mutateStockPattern(tr);
  },
  release(){duplicateHeld=false;duplicateBlocked=false;discardDuplicateSource();paintDuplicate();}
 });

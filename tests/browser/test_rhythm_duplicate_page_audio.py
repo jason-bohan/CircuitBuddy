@@ -57,10 +57,11 @@ class RhythmDuplicatePage(unittest.TestCase):
                     locks = page.evaluate("dupProbe.locks()")
 
                     def press_with_duplicate(*, shift=False, cancel=False):
-                        if shift:
-                            page.keyboard.down("Shift")
                         dup.hover()
                         page.mouse.down()
+                        # Shift pressed second cancels a held plain Duplicate; it is not Mutate.
+                        if shift:
+                            page.keyboard.down("Shift")
                         if cancel:
                             page.keyboard.press("Escape")
                         key.press("Enter")
