@@ -6,7 +6,11 @@
  */
 #include "buddy-play-knobs.h"
 static struct { uint8_t key,pitch,channel; } bp_voice[8]; /* key is one-based */
-static unsigned bp_mask,bp_previous,bp_pending;
+static unsigned bp_mask;
+/* Keys as one keyboard: bit u < 25 is the Rhythm pad keyboard's semitone u, two octaves
+   below the FM-1; bit 24 + k is FM-1 key k (the pads' top C is the FM-1's lowest). */
+static uint64_t bp_previous,bp_pending;
+#define BP_KEY(u) ((uint64_t)1<<(u))
 
 static unsigned bp_count(unsigned bits){
     unsigned count=0;
@@ -22,11 +26,11 @@ static void bp_send(unsigned cin,unsigned channel,unsigned key,unsigned value){
     plat_midi_send(cin | ((cin*16u+channel)<<8) | (key<<16) | (value<<24),TO_USB);
 }
 /* soft: a key-up starts the voice's Release tail instead of its note-off. */
-static int bp_release_mode(unsigned keep,int soft){
+static int bp_release_mode(uint64_t keep,int soft){
     uint32_t now=plat_ms();
     for(unsigned i=0;i<8;i++){
         unsigned key=bp_voice[i].key,tail=bp_env[i].phase==BPV_TAIL;
-        if(key ? !!(keep&(1u<<(key-1))) : !tail)continue;
+        if(key ? !!(keep&BP_KEY(key-1)) : !tail)continue;
         if(soft && (!key || bp_env_tail(i,now))){
             if(key){bp_voice[i].key=0;cb_dirty=1;}
             continue;
@@ -39,16 +43,25 @@ static int bp_release_mode(unsigned keep,int soft){
     }
     return 1;
 }
-static int bp_release(unsigned keep){return bp_release_mode(keep,0);}
+static int bp_release(uint64_t keep){return bp_release_mode(keep,0);}
+/* The chosen preset's flags from buddy-play-names.h (loop, mono). */
+static unsigned bp_preset_flags(void){return direct.bp_choice<BP_NAMES?bp_flags[direct.bp_choice]:0;}
+/* The tracks that play: a mono preset plays one voice, on the first chosen track. */
+static unsigned bp_voices(void){return bp_preset_flags()&BP_MONO?bp_mask&-bp_mask:bp_mask;}
+static uint8_t bp_looped;   /* tracks this page set to Loop, to put back on a non-looping preset */
 static int bp_prepare(int poly){
+    unsigned loop=!!(bp_preset_flags()&BP_LOOP);
+    bp_loop_attack=loop;
     for(unsigned i=0;i<8;i++){
         unsigned bit=1u<<i;
         if(!(bp_mask&bit) || (direct.bp_prepared&bit))continue;
-        if(plat_midi_out_room(TO_USB)<(poly?4u:1u))return 0;
+        if(plat_midi_out_room(TO_USB)<4u)return 0;
         unsigned ch=direct.channels[i];
         bp_send(11,ch,8,direct.bp_slot);
+        /* A sustaining preset loops its take until note-off; the rest play it once, gated. */
+        if(poly || loop || (bp_looped&bit))bp_send(11,ch,12,loop?2:1);
+        bp_looped=(uint8_t)(loop?bp_looped|bit:bp_looped&~bit);
         if(poly){
-            bp_send(11,ch,12,1); /* Gated */
             bp_send(11,ch,15,0); /* Independent tails, no choke */
             bp_send(11,ch,16,0); /* Chromatic keyboard */
         }
@@ -95,9 +108,15 @@ static int bp_step(int delta){
 static const char *bp_name(void){
     return direct.bp_choice<BP_NAMES?bp_names[direct.bp_choice]:"Preset";
 }
-static void bp_input(int preset,uint32_t keys,int visible){
+static void bp_input(int preset,uint32_t fm1_keys,int visible){
     unsigned live=direct.connected && direct.bp_mask && plat_ms()-direct.bp_last<1500u;
-    unsigned fresh=keys & ~bp_previous;
+    if(!live){direct.bp_pads=0;direct.bp_pad_octave=0;}
+    if(direct.bp_pad_octave){
+        cb_keyboard_octave((int)cb_octave+(direct.bp_pad_octave>0?1:-1));
+        direct.bp_pad_octave=0;cb_dirty=1;
+    }
+    uint64_t keys=((uint64_t)fm1_keys<<24)|direct.bp_pads;
+    uint64_t fresh=keys & ~bp_previous;
     bp_previous=keys;
     if(!live || direct.bp_mask!=bp_mask || cb_page!=CB_BUDDY_PLAY){
         bp_pending=0;
@@ -129,36 +148,37 @@ static void bp_input(int preset,uint32_t keys,int visible){
         return;
     }
     direct.bp_shown=1;
-    unsigned poly=bp_mask&(bp_mask-1);
+    unsigned voices=bp_voices(),poly=voices&(voices-1);
     if(direct.bp_ready==1){
         if(!bp_prepare(poly))return;
         direct.bp_ready=2;direct_status("Play FM-1 keys");cb_dirty=1;
     }
     if(direct.bp_ready!=2)return;
     bp_pending=(bp_pending & keys) | fresh;
-    unsigned keep=keys;
+    uint64_t keep=keys;
     if(bp_knob[BPK_FREEZE]){
         /* Freeze: released keys keep sounding until a new chord starts on empty keys. */
-        unsigned held=0;
-        for(unsigned i=0;i<8;i++)if(bp_voice[i].key)held|=1u<<(bp_voice[i].key-1);
+        uint64_t held=0;
+        for(unsigned i=0;i<8;i++)if(bp_voice[i].key)held|=BP_KEY(bp_voice[i].key-1);
         if(!(fresh && !(keys&~fresh)))keep|=held;
     }
     if(!bp_release_mode(!poly && bp_pending?0:keep,!(!poly && bp_pending)))return;
     for(unsigned pass=0;pass<2;pass++)for(unsigned i=0;i<8 && bp_pending;i++){
-        if(!(bp_mask&(1u<<i)) || bp_voice[i].key)continue;
+        if(!(voices&(1u<<i)) || bp_voice[i].key)continue;
         if(bp_env[i].phase==BPV_TAIL && !pass)continue;       /* steal a tail only when no track is free */
         if(plat_midi_out_room(TO_USB)<3u)return;
         unsigned k=0;
-        while(!(bp_pending&(1u<<k)))k++;
+        while(!(bp_pending&BP_KEY(k)))k++;
         if(!poly)while((bp_pending>>k)>1)k++; /* existing mono high-key priority */
-        unsigned pitch=29+12*cb_octave+k,ch=direct.channels[i];
+        unsigned pitch=5+12*cb_octave+k,ch=direct.channels[i];
+        unsigned vel=k<25 && (direct.bp_pads>>k&1)?direct.bp_pad_vel[k]:cb_velocity[k-24];
         if(bp_env[i].phase==BPV_TAIL)bp_send(8,bp_voice[i].channel,bp_voice[i].pitch,0);
         uint32_t now=plat_ms();uint8_t v[8];unsigned level;
         bp_env_start(i,now);bp_targets(i,0,now,v,&level);
         if(bp_cc_sent[i][4]!=level){bp_send(11,ch,29,level);bp_cc_sent[i][4]=(uint8_t)level;}
-        bp_send(9,ch,pitch,cb_velocity[k]?cb_velocity[k]:96);
+        bp_send(9,ch,pitch,vel?vel:96);
         bp_voice[i].key=k+1;bp_voice[i].pitch=pitch;bp_voice[i].channel=ch;
-        bp_pending &= ~(1u<<k);cb_dirty=1;
+        bp_pending &= ~BP_KEY(k);cb_dirty=1;
     }
     /* A full chord keeps its voices. Extra keys need a new attack. */
     bp_pending=0;

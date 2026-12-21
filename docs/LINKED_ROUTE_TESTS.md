@@ -75,6 +75,12 @@ The rest of [#550](https://github.com/jason-bohan/CircuitBuddy/issues/550) cover
 [#625](https://github.com/jason-bohan/CircuitBuddy/issues/625):
 - Buddy Play knobs on the FM-1 have no bridge in their path: the FM-1 in USB host mode sends Rhythm track CCs straight to the tracks chosen in `08blunt.mod`. Their chain test is therefore native, [`BuddyPlayKnobs`](../tests/firmware/test_native_blunt.py): the compiled Blunt module's beacon picks Tracks 4 to 6, and the FM-1 host's USB output must carry Cutoff (`CC 27`), Resonance (`CC 28`), Reverb and Delay sends (`CC 31`/`32`), Pitch (`CC 21`), the Chorus spread and Cassette drive (`CC 30`/`25`) on those tracks' channels only, Level (`CC 29`) rising through Attack and falling through Release before the note-off, and Freeze holding a released chord until the next one. No drum channel gets a CC.
 
+[#632](https://github.com/jason-bohan/CircuitBuddy/issues/632), [#633](https://github.com/jason-bohan/CircuitBuddy/issues/633):
+- Per-preset loop and voices, also native ([`BuddyPlayVoicing`](../tests/firmware/test_native_blunt.py)): a looping preset sets Playback Mode `CC 12 = 2` on the chosen tracks before its first note, a decaying one `CC 12 = 1`, a mono preset sounds only on the lowest chosen track, and the header flags match `tools/play_presets.py`. The staged loop itself is checked in [`SustainLoop`](../tests/store/test_stage_buddy_play.py): the tail wraps to the loop start without a jump.
+
+[#641](https://github.com/jason-bohan/CircuitBuddy/issues/641):
+- Rhythm pads and FM-1 keys as one keyboard, native as well ([`SplitKeyboard`](../tests/firmware/test_native_blunt.py)): the compiled `08blunt.mod` with three tracks chosen and **Note** pressed must send Buddy Grid's channel-6 words (`A5 24+k vel`, gaps silent, pads 8 and 31 one pitch, Up/Down `A5 127 65/63`), keep naming the same tracks in its beacon, and release every held pad when **Note** is pressed again. On the FM-1, a pad key and an FM-1 key must sound together on separate chosen tracks, the pad two octaves below, with the pad's velocity; and the Rhythm's Up word must move both by an octave.
+
 What it doesn't cover yet: the synthetic card follows the bridge's reader and Novation's published layout, not a real card or the real 7474 host (step 3).
 
 One Python test drives all three CI-able parts in sequence over pipes, with no hand-written frames between them:

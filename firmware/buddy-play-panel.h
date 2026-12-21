@@ -66,10 +66,11 @@ static void bp_field(uint32_t now,int sounding,const uint8_t *pitches,unsigned h
         lights[m][0]=15+27*(int)m-w/2;lights[m][1]=w;tall[m]=74*(24+76*v/100)/100;
     }
     for(unsigned c=0;c<BPF_COLS;c++){
-        int x=3+4*(int)c,top[3],light_top[8];
+        int x=3+4*(int)c,light_top[8];
+        float top[3];
         for(unsigned l=0;l<3;l++){
             float xx=(float)(x+dx[l]);
-            top[l]=(int)(base[l]+a1[l]*fm_sinf(xx*f1[l]+p1[l])+a2[l]*fm_sinf(xx*f2[l]+p2[l]))+dy[l]-lift[l];
+            top[l]=base[l]+a1[l]*fm_sinf(xx*f1[l]+p1[l])+a2[l]*fm_sinf(xx*f2[l]+p2[l])+(float)(dy[l]-lift[l]);
         }
         for(unsigned m=0;m<8;m++){
             int u=x-lights[m][0];
@@ -78,10 +79,15 @@ static void bp_field(uint32_t now,int sounding,const uint8_t *pitches,unsigned h
         uint16_t ink_rear=bp_gradient(rear,c),ink_front=bp_gradient(front,c);
         for(unsigned r=0;r<BPF_ROWS;r++){
             int y=3+4*(int)r;
+            /* A dot on a surface's edge takes the share of it the edge covers,
+             * so the surfaces glide instead of jumping a whole dot row. */
             uint16_t ink=RGB(50,64,80);
-            if(y>=top[0])ink=ink_rear;
-            if(y>=top[1])ink=RGB(204,137,183);
-            if(y>=top[2])ink=ink_front;
+            const uint16_t face[3]={ink_rear,RGB(204,137,183),ink_front};
+            for(unsigned l=0;l<3;l++){
+                float cover=((float)y+4.f-top[l])*25.f;
+                if(cover>=100.f)ink=face[l];
+                else if(cover>0.f)ink=panel_mix(ink,face[l],(unsigned)cover);
+            }
             for(unsigned m=0;m<8;m++)if(y>=light_top[m] && y<=88)ink=panel_mix(ink,bp_macro_ink[m],80);
             cv_rect(x,y,3,3,ink);
         }
@@ -109,7 +115,7 @@ static void bp_value_text(unsigned k,char *value){
     }else cb_number(v,value);
 }
 /* The stage (field and rings) and the control line under it. */
-static void bp_draw_page(unsigned page,const char *status){
+static void bp_draw_page(unsigned page,const char *status,unsigned full){
     uint8_t pitches[8];unsigned held=0;
     for(unsigned i=0;i<8;i++)if(bp_voice[i].key)pitches[held++]=bp_voice[i].pitch;
     cv_begin(224,112,RGB(9,14,23));
@@ -127,6 +133,12 @@ static void bp_draw_page(unsigned page,const char *status){
     cv_blit(8,50);
     char value[12]="--",head[16];
     bp_value_text(bp_focus,value);
+    /* The control line: only when its text changes. */
+    static uint32_t line;
+    uint32_t sig=bp_focus|(uint32_t)bp_knob[bp_focus]<<5|page<<12|(uint32_t)held<<15|((uintptr_t)status&0xffffu)<<19;
+    for(unsigned i=0;i<held;i++)sig=sig*31u+pitches[i];
+    if(!full && sig==line)return;
+    line=sig;
     cv_begin(240,42,C_BLACK);
     cv_text(8,0,&FONT_B,bp_knob_names[bp_focus],P_TEXT);
     cv_text(232-text_w(&FONT_B,value),0,&FONT_B,value,bp_ink(bp_focus));

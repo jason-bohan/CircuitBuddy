@@ -109,6 +109,106 @@ Rough Vinyl|Needle Dust
 Weird Length|Odd Measure
 Winter Glow|Frostlight""".splitlines())
 
+# How each keys preset holds and plays in Play, read from its own data on the owner's
+# install (2026-12-21): (sustain loop in the zone at MIDI 60, AmpAttack s, AmpDecay s,
+# AmpSustain 0-1, LegatoType). catalog() reads the same fields when Play is installed;
+# this copy lets the FM-1 names header and CI follow them without it. LegatoType 0 is
+# taken as poly and 1 or 2 as mono/legato (inferred: Play stores no labels).
+VOICING = {
+    "Switchyard": (1, 0.0016, 0.1411, 0, 0),
+    "Plastic Meadow": (1, 0.0015, 0.598, 1, 2),
+    "Night Perch": (1, 1.549, 0.598, 1, 0),
+    "Tin Rocket": (1, 0.0015, 1.496, 1, 1),
+    "Red Lamp": (1, 0.0015, 1.496, 1, 1),
+    "Mercury Coil": (1, 0.0015, 1.022, 1, 0),
+    "Snapback": (1, 0.0015, 1.186, 0, 1),
+    "Snowline": (1, 1.549, 0.598, 1, 0),
+    "Stiletto": (1, 0.0015, 0.2578, 0.045, 0),
+    "Gander": (0, 0.0015, 1.022, 1, 0),
+    "Chiselled": (1, 0.0015, 8, 1, 2),
+    "Crumb": (0, 0.0015, 1.208, 0, 0),
+    "Downshaft": (0, 0.0015, 0.598, 0.79, 1),
+    "Grindstone": (1, 0.0015, 0.598, 0.79, 0),
+    "Knuckle": (1, 0.0015, 0.598, 0.79, 0),
+    "Electric Current": (1, 0.0015, 1.496, 0.99, 0),
+    "Ember Bass": (0, 0.0015, 1.496, 1, 0),
+    "Gilt": (1, 0.0015, 1.496, 1, 1),
+    "Night Rider": (1, 0.0016, 0.598, 0.79, 1),
+    "Heavy Weather": (1, 0.0016, 0.598, 0.79, 1),
+    "Heel Tap": (1, 0.0016, 0.598, 1, 1),
+    "Notchline": (1, 0.0015, 0.0466, 0.97, 1),
+    "Cold Cut": (0, 0.0015, 1.186, 0, 0),
+    "Low Ceiling": (1, 0.0015, 8, 0, 2),
+    "Grass Court": (1, 0.0015, 1.208, 0, 0),
+    "True North": (1, 0.2578, 0.598, 1, 0),
+    "Nora": (1, 0.0016, 0.598, 0.79, 0),
+    "Blunt": (1, 0.0015, 0.598, 0.79, 0),
+    "Foam Glass": (1, 0.0015, 0.3282, 0.645, 0),
+    "Oxide Horn": (0, 0.0186, 0.598, 1, 0),
+    "Fluted Tape": (1, 0.0016, 0.598, 0.79, 0),
+    "Ribbon Strings": (1, 0.2578, 0.598, 1, 0),
+    "Copper Coil": (1, 0.045, 0.598, 0.79, 0),
+    "Soft Landing": (1, 0.0016, 0.598, 0.79, 0),
+    "Drift Hold": (1, 0.0016, 0.598, 0.79, 0),
+    "Stance": (1, 0.0016, 0.598, 0.79, 0),
+    "Tube Brass": (1, 0.4519, 0.598, 0.79, 0),
+    "Beacon": (1, 1.549, 0.598, 1, 0),
+    "Crest": (1, 0.0015, 0.598, 1, 0),
+    "Silver Thread": (1, 0.0608, 0.598, 0.79, 0),
+    "Satin": (1, 0.0016, 0.598, 0.79, 0),
+    "Keepsake": (1, 0.0406, 0.598, 0.79, 0),
+    "Shortwave": (1, 0.0016, 0.598, 0.79, 0),
+    "Crosswind": (1, 0.0016, 0.598, 0.79, 0),
+    "Spore": (1, 0.0406, 0.598, 0.79, 0),
+    "Bent Bell": (1, 0.0016, 0.598, 0.79, 0),
+    "Leaf Keys": (1, 0.0016, 0.598, 0.79, 0),
+    "Home Keys": (1, 0.0016, 0.598, 0.79, 0),
+    "Quicksilver": (1, 0.0016, 0.4323, 0, 0),
+    "Ripple Keys": (1, 0.0016, 0.4323, 0, 0),
+    "Double Tap": (1, 0.0016, 0.598, 0.79, 0),
+    "Promenade": (1, 0.0015, 0.7643, 0.235, 0),
+    "Soft Paws": (1, 0.0015, 1.022, 0.3075, 0),
+    "Worn Keys": (1, 0.0015, 0.598, 0.79, 0),
+    "Footprints": (1, 0.0015, 1.631, 0.0025, 0),
+    "Clear Road": (1, 0.0016, 0.598, 0.3075, 0),
+    "Outline": (1, 0.0015, 1.631, 0.0025, 0),
+    "Pinlights": (1, 0.0015, 1.631, 0, 0),
+    "Velvet Keys": (1, 0.0016, 0.598, 0.79, 0),
+    "Greenhouse": (1, 0.0016, 0.598, 0.79, 1),
+    "Fallow": (1, 0.5153, 1.631, 0.0025, 0),
+    "Apparition": (1, 0.0015, 0.598, 0.79, 0),
+    "Canopy": (1, 0.002, 0.598, 1, 0),
+    "Bleepbox": (1, 0.1899, 0.0015, 0.9775, 0),
+    "Windbreaker": (1, 0.002, 0.598, 0.79, 0),
+    "Bottle Pop": (1, 0.0016, 0.0466, 0.97, 1),
+    "Orbital Mouse": (1, 0.0016, 0.598, 0.79, 1),
+    "Slipstream": (1, 0.0016, 0.598, 0.79, 0),
+    "Wide Arc": (1, 0.0015, 0.0015, 0.9775, 0),
+    "Fray": (1, 0.4828, 1.496, 1, 0),
+    "Whistler": (1, 0.0016, 0.598, 0.79, 0),
+}
+
+
+def voicing_flags(loop, attack, decay, sustain, legato):
+    """(loops, mono, settle seconds) for a keys preset on the Rhythm.
+
+    It loops only when Play loops the sample and the amp envelope holds (a sound
+    that fades while held keeps one pass). The loop starts once the attack, and
+    the decay where the level falls to sustain, have passed."""
+    loops = bool(loop) and sustain >= 0.05
+    settle = attack + (decay if sustain < 0.99 else 0.0)
+    return loops, legato != 0, settle
+
+
+def play_voicing(xml, takes):
+    """The VOICING fields from a preset's XML and its instrument takes."""
+    state = xml.find("KEYSSTATE")
+    params = {p.get("id"): p for p in state.iter("PARAM")} if state is not None else {}
+    value = lambda name, default=0.0: float(params[name].get("value")) if name in params else default
+    zone = next((t for t in takes if t["noteStart"] <= 60 <= t["noteEnd"]), takes[0] if takes else {})
+    return (int(bool(zone.get("loop"))), value("AmpAttack"), value("AmpDecay"),
+            value("AmpSustain", 1.0), round(value("LegatoType")))
+
 
 def preset_files():
     return sorted((PLAY / "Factory Presets").glob("*/*.sampreset"))
@@ -202,8 +302,11 @@ def catalog():
         knobs = [f"Knob{i+1}" for i in range(8)] + ["ReverbAmount", "DelayAmount", "CompressorAmount"]
         patch = [min(100, max(0, round(100 * controls[k]))) for k in knobs] + [50, 0, 0, 0, 0, 0]
         takes = [dict(t, file=f"/api/play/{identity}/{i}.wav") for i, t in enumerate(records)]
-        result.append(dict(id=identity, name=ALIASES.get(source, source), source=source, category=category,
-                           kit=is_kit, macros=macros, patch=patch, takes=takes))
+        entry = dict(id=identity, name=ALIASES.get(source, source), source=source, category=category,
+                     kit=is_kit, macros=macros, patch=patch, takes=takes)
+        if not is_kit:
+            entry["loop"], entry["mono"], entry["settle"] = voicing_flags(*play_voicing(xml, records))
+        result.append(entry)
     return result
 
 

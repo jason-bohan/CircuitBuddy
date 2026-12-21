@@ -43,7 +43,12 @@ static uint32_t bp_tick_ms;
 
 static void bp_cc_resend(void){memset(bp_cc_sent,255,sizeof bp_cc_sent);}
 static unsigned bp_ms_curve(unsigned v,unsigned lo,unsigned span){return lo+span*v*v/(127u*127u);}
-static unsigned bp_attack_ms(void){return bp_knob[BPK_ATTACK]?bp_ms_curve(bp_knob[BPK_ATTACK],2,1800):0;}
+/* A looped take starts mid-sustain, so it always fades in over at least 10 ms. */
+static unsigned bp_loop_attack;
+static unsigned bp_attack_ms(void){
+    unsigned ms=bp_knob[BPK_ATTACK]?bp_ms_curve(bp_knob[BPK_ATTACK],2,1800):0;
+    return bp_loop_attack && ms<10u?10u:ms;
+}
 static unsigned bp_decay_ms(void){return bp_ms_curve(bp_knob[BPK_DECAY],10,1400);}
 static unsigned bp_release_ms(void){return bp_knob[BPK_RELEASE]?bp_ms_curve(bp_knob[BPK_RELEASE],10,1500):0;}
 static unsigned bp_sustain(void){return bp_knob[BPK_SUSTAIN]*4096u/127u;}

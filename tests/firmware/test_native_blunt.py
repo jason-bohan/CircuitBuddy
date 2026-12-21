@@ -10,7 +10,8 @@ from test_direct_rhythm import HOST, PREFIX, frame, listing
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def announcement(lanes=(6,)):
+def blunt_module():
+    """Load the compiled 08blunt.mod in an ARM emulator: (call, entries, messages)."""
     try:
         from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_HOOK_CODE
     except ModuleNotFoundError as exc:
@@ -43,6 +44,11 @@ def announcement(lanes=(6,)):
         cpu.emu_start(0x400+entry, 0x9000, count=50000)
         return cpu.reg_read(UC_ARM_REG_R0)
 
+    return call, (init, tick, event), messages
+
+
+def announcement(lanes=(6,)):
+    call, (init, tick, event), messages = blunt_module()
     call(init)
     call(tick, 0)
     assert not messages
@@ -122,10 +128,11 @@ class NativeBlunt(unittest.TestCase):
         events = [(int(t), int(s,16), int(k,16), int(v,16)) for t,s,k,v in
                   re.findall(r"(\d+) ms: ([89B][0-9A-F]) ([0-9A-F]{2}) ([0-9A-F]{2}) -> USBH",midi,re.I)]
         for ch in (3,4,10):
-            # Sample setup, then the Buddy Play knob defaults (buddy-play-knobs.h), then Level at the attack.
+            # Sample setup (Blunt sustains, so Loop), the knob defaults (buddy-play-knobs.h),
+            # then Level fading in from silence: a looped take starts mid-sustain.
             self.assertEqual([(k,v) for _,s,k,v in events if s==0xb0+ch][:12],
-                             [(8,80),(12,1),(15,0),(16,0),(21,64),(25,0),(27,127),(28,0),
-                              (30,64),(31,0),(32,0),(29,100)])
+                             [(8,80),(12,2),(15,0),(16,0),(21,64),(25,0),(27,127),(28,0),
+                              (30,64),(31,0),(32,0),(29,0)])
         notes = [(s,k) for _,s,k,_ in events if s>>4 in (8,9)]
         self.assertEqual(notes, [(0x93,60),(0x94,64),(0x9a,67),(0x84,64),
                                  (0x94,65),(0x83,60),(0x84,65),(0x8a,67)])
@@ -252,9 +259,10 @@ class BuddyPlayKnobs(unittest.TestCase):
         up = [t for t, s, _ in notes if s == 0x83][0] - [t for t, s, _ in notes if s == 0x93][0]
         self.assertGreater(up, 200 + 1000)
         levels = [v for t, s, k, v in cc_events(midi) if s == 0xb3 and k == 29]
-        self.assertEqual(levels[0], 100)
+        peak = levels.index(100)   # Blunt loops, so it fades in over 10 ms first
+        self.assertEqual(levels[:peak + 1], sorted(levels[:peak + 1]))
         self.assertLess(levels[-1], 10)
-        self.assertEqual(levels, sorted(levels, reverse=True))
+        self.assertEqual(levels[peak:], sorted(levels[peak:], reverse=True))
 
     def test_attack_starts_silent_and_rises(self):
         midi = self.play(["turn SELECT 1", "turn K1 90 2", "key 7 down", "wait 1500"], lanes=(4,))
@@ -280,3 +288,145 @@ class BuddyPlayKnobs(unittest.TestCase):
     def test_pitch_moves_in_semitone_steps(self):
         midi = self.play(["turn SELECT 3", "turn K1 63 2", "wait 60"])
         self.assertEqual([v for _, s, k, v in cc_events(midi) if s == 0xb3 and k == 21][-1], 66)
+
+
+class BuddyPlayScreen(unittest.TestCase):
+    """The LED field animates without repainting the bands around it (owner: redraw glitches)."""
+
+    def test_animation_repaints_only_the_field(self):
+        beacon, heartbeat, _ = announcement((4, 5, 6))
+        steps = ["wait 200", heartbeat, "key 7 down", "key 11 down", "wait 300", heartbeat,
+                 "expect panel_key_paints >-1"]
+        for _ in range(4):
+            steps += ["wait 300", heartbeat]
+        steps += ["expect panel_key_paints >-1"]
+        out, _, _ = run(open_blunt(beacon, "80_Blunt.wav") + steps)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        before, after = [int(v) for v in re.findall(r"^  ok panel_key_paints == (-?\d+)", out.stdout, re.M)]
+        # 1.2 s of drift is about 15 field frames; the key row repaints only when the cue band changes.
+        self.assertLessEqual(after - before, 2)
+
+
+class BuddyPlayVoicing(unittest.TestCase):
+    """Loop and mono per preset, from Play's own data (tools/play_presets.py VOICING)."""
+
+    def play(self, name, keys, lanes=(4, 5, 6)):
+        beacon, heartbeat, _ = announcement(lanes)
+        script = open_blunt(beacon, name) + ["wait 60", heartbeat]
+        script += [f"key {k} down" for k in keys] + ["wait 200", heartbeat]
+        out, _, midi = run(script)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        return midi
+
+    def test_mono_preset_plays_one_voice_on_the_first_track(self):
+        midi = self.play("80_Gilt.wav", (7, 11, 14))
+        ons = [(s, k) for _, s, k in note_events(midi) if s >> 4 == 9]
+        # Each new key retriggers the one voice on track 4; the other tracks stay silent.
+        self.assertEqual({s for s, _ in ons}, {0x93})
+        self.assertEqual(ons[-1], (0x93, 67))
+
+    def test_non_sustaining_preset_stays_gated_and_poly(self):
+        midi = self.play("80_Ember Bass.wav", (7, 11))
+        ccs = cc_events(midi)
+        self.assertEqual({v for _, s, k, v in ccs if k == 12 and s in (0xb3, 0xb4, 0xba)}, {1})
+        self.assertEqual(len([1 for _, s, _ in note_events(midi) if s >> 4 == 9]), 2)
+
+    def test_header_flags_follow_play_voicing(self):
+        import sys
+        sys.path.insert(0, str(ROOT / "tools"))
+        from play_presets import ALIASES, VOICING, voicing_flags
+        header = (ROOT / "firmware/buddy-play-names.h").read_text()
+        flags = [int(v) for v in re.search(r"bp_flags\[BP_NAMES\]=\{([^}]*)\}", header)[1].replace("\n", "").split(",") if v.strip()]
+        expected = []
+        for name in ALIASES.values():
+            loops, mono, _ = voicing_flags(*VOICING[name]) if name in VOICING else (False, False, 0)
+            expected.append(int(loops) | int(mono) << 1)
+        self.assertEqual(flags, expected)
+
+
+def pad_word(key, value):
+    """A Blunt keyboard word (channel-6 poly pressure) as the FM-1's USB host receives it."""
+    msg = 0xa5 | (key << 8) | (value << 16)
+    return "usbh pkt " + (msg*256 + 10).to_bytes(4, "little").hex()
+
+
+class SplitKeyboard(unittest.TestCase):
+    """Rhythm pads and FM-1 keys as one keyboard for Buddy Play (#641)."""
+
+    def keyboard(self, lanes=(4, 5, 6)):
+        call, (init, tick, event), messages = blunt_module()
+        call(init)
+        call(event, 1, lanes[0]-1, 256|100)
+        call(event, 1, lanes[0]-1, 0)
+        call(event, 2, 27, 1)
+        for lane in lanes[1:]:
+            call(event, 1, lane-1, 256|100)
+            call(event, 1, lane-1, 0)
+        call(event, 2, 27, 0)
+        call(tick, 1)
+        messages.clear()
+        call(event, 2, 9, 1)  # Note: the pads become the keyboard
+        call(event, 2, 9, 0)
+        return call, tick, event, messages
+
+    def test_module_sends_buddy_grid_keyboard_words(self):
+        call, tick, event, messages = self.keyboard()
+        call(event, 1, 24, 256|200)   # lower white C: semitone 0, velocity 100
+        call(event, 1, 17, 256|120)   # black key above it: semitone 1
+        call(event, 1, 16, 256|120)   # a gap between black keys sends nothing
+        call(event, 1, 24, 0)
+        call(event, 1, 1, 256|80)     # top row plays the upper octave, not a track choice
+        call(event, 2, 20, 1)         # Up: the FM-1 owns the octave
+        call(event, 2, 19, 1)
+        self.assertEqual(messages, [0xa5 | 24 << 8 | 100 << 16, 0xa5 | 25 << 8 | 60 << 16,
+                                    0xa5 | 24 << 8, 0xa5 | 37 << 8 | 40 << 16,
+                                    0xa5 | 127 << 8 | 65 << 16, 0xa5 | 127 << 8 | 63 << 16])
+        messages.clear()
+        call(tick, 8)  # the beacon still names the same three tracks
+        self.assertEqual(messages, [0xab | 124 << 8 | 0x38 << 16])
+
+    def test_shared_upper_c_and_leaving_the_keyboard_release_every_key(self):
+        call, tick, event, messages = self.keyboard()
+        call(event, 1, 8, 256|100)    # pads 8 and 31 are both the middle C
+        call(event, 1, 31, 256|100)
+        call(event, 1, 8, 0)
+        self.assertEqual(messages, [0xa5 | 36 << 8 | 50 << 16])
+        call(event, 1, 15, 256|100)   # top C, semitone 24
+        call(event, 2, 9, 1)          # Note again: back to the track picker
+        self.assertEqual(messages[1:], [0xa5 | 48 << 8 | 50 << 16, 0xa5 | 48 << 8, 0xa5 | 36 << 8])
+        messages.clear()
+        call(event, 1, 0, 256|100)    # the top row picks tracks again
+        call(tick, 1)
+        self.assertEqual(messages, [0x517eab])
+
+    def test_note_does_nothing_before_tracks_are_chosen(self):
+        call, (init, tick, event), messages = blunt_module()
+        call(init)
+        call(event, 2, 9, 1)
+        call(event, 1, 24, 256|100)
+        call(tick, 1)
+        self.assertEqual(messages, [])
+
+    def play(self, steps, lanes=(4, 5, 6)):
+        beacon, heartbeat, _ = announcement(lanes)
+        script = open_blunt(beacon, "80_Blunt.wav") + ["wait 60", heartbeat]
+        for step in steps:
+            script += [step, heartbeat]
+        out, _, midi = run(script + ["wait 60"])
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        return midi
+
+    def test_pad_and_fm1_keys_share_the_chosen_tracks(self):
+        # Pad semitone 0 is two octaves below FM-1 key 0 (pitch 53 at the default octave).
+        midi = self.play([pad_word(24, 90), "wait 50", "key 7 down", "wait 50",
+                          pad_word(48, 70), "wait 50", pad_word(24, 0), "wait 300"])
+        ons = [(s, k) for _, s, k in note_events(midi) if s >> 4 == 9]
+        self.assertEqual(ons, [(0x93, 29), (0x94, 60), (0x9a, 53)])
+        self.assertIn("9A 35 46 -> USBH", midi.upper())
+        offs = [(s, k) for _, s, k in note_events(midi) if s >> 4 == 8]
+        self.assertEqual(offs, [(0x83, 29)])
+
+    def test_rhythm_up_and_down_move_the_fm1_octave(self):
+        midi = self.play([pad_word(127, 65), "wait 50", pad_word(24, 90), "wait 50", "key 0 down", "wait 50"])
+        ons = [k for _, s, k in note_events(midi) if s >> 4 == 9]
+        self.assertEqual(ons, [41, 65])
