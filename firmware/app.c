@@ -1380,6 +1380,14 @@ static void cb_input(void){
     if(cb_page==CB_ROLL && k2 && cb_roll_detail_active(0,0,0)){
         cb_roll_edit(2,k2);k2=0;
     }
+    /* A held WTS hit: K3 locks its Scan (K1 gate and K2 velocity edit the note itself). SEL clears the lock. */
+    if(cb_page==CB_ROLL && !cb_bass_view(cb_page) && !cb_chord_view(cb_page) && !cb_organ_view(cb_page)){
+        int k3=plat_enc(EN_K3);
+        if(k3 && cb_live_state && cb_detail_step<16){
+            unsigned next=cb_bound((int)(cb_detail_scan?cb_detail_scan-1:cb_scan)+k3,127);
+            cb_hit_scan(next+1);
+        }
+    }
     if((cb_page==CB_SYNTH || cb_page==CB_ROLL) && !cb_bass_view(cb_page) && !cb_chord_view(cb_page) && !cb_organ_view(cb_page) && k2){
         if(cb_page==CB_ROLL && cb_live_state && cb_detail_step<16){
             unsigned next=cb_bound((int)(cb_detail_scan?cb_detail_scan-1:cb_scan)+k2,127);

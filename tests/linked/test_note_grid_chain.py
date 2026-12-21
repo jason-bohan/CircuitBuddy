@@ -5,7 +5,11 @@ Buddy Grid module. Two pads in one column draw two pitches on the same step
 change (A8). The real bridge stores both pitches on that step, changes only the
 held one's gate, and the compiled FM-1 shows the roll and the held note's gate.
 Going back to the drum kit leaves the Bass patch as it was. Nothing is written
-to the Rhythm patterns."""
+to the Rhythm patterns.
+
+On an assigned WTS lane (contract row BDY-04, WTS half), a held hit's Scan is
+locked from FM-1 K3 (SysEx 85) and SEL clears it; K2 keeps editing the held
+note's velocity (#581)."""
 import json
 import sys
 import tempfile
@@ -111,6 +115,82 @@ class NoteGridChain(unittest.TestCase):
         self.assertEqual(track["patch"], self.patch, "the Bass patch is unchanged")
         self.assertEqual(self.step1(), {C4: 5})
         self.assertEqual(c.rhythm.pattern_writes, [])
+
+
+
+@unittest.skipIf(unicorn is None, "unicorn is not installed")
+@unittest.skipUnless(node_ok(), "Node 26 or later is not installed")
+class WtsScanLockChain(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.folder.cleanup)
+        cls.host = build_serve_host(cls.folder.name)
+
+    def setUp(self):
+        storage = lane_storage()
+        slots = json.loads(storage[SLOTS])
+        slots[2] = {"type": 2, "patch": [40, 0, 90], "phrase": slots[2]["phrase"]}   # Track 3 WTS, Scan 40
+        storage[SLOTS] = json.dumps(slots)
+        self.c = Chain(self.host, storage)
+        self.addCleanup(self.c.close)
+        self.c.pump(1500)
+        self.c.rhythm_press(SAMPLE)
+        self.c.pump(30)
+        self.c.rhythm_tap(2)
+        self.c.rhythm_press(SAMPLE, False)
+        self.c.pump(300)
+        self.c.rhythm_pad(C4_PAD)
+        self.c.pump(60)
+        self.c.rhythm_pad(C4_PAD, 0)
+        self.c.pump(100)
+
+    def hit(self):
+        return json.loads(self.c.bridge_storage()[SLOTS])[2]["phrase"]["notes"]["0"]
+
+    def sent(self, cmd, since):
+        return [f for f in self.c.fm1_out[since:] if f[:5] == CB + [cmd]]
+
+    def test_k3_locks_the_held_hits_scan_and_sel_clears_it(self):
+        c = self.c
+        self.assertEqual(c.fm1_value("cb_page"), CB_ROLL)
+        c.rhythm_pad(C4_PAD)
+        c.pump(100)
+        since = len(c.fm1_out)
+        c.fm1_turn("K3", 5)
+        c.pump(200)
+        self.assertEqual(self.sent(85, since), [CB + [85, 2, 0, C4, 45, 0xF7]], "Scan 40 + 5 for C4 on step 1")
+        self.assertEqual(self.hit()["scan"], 45)
+        self.assertEqual(self.track_patch(), [40, 0, 90], "the lane's base Scan is untouched")
+
+        # SEL clears the lock (no Go CR while a lock is shown), the note stays.
+        since = len(c.fm1_out)
+        c.fm1_tap("SEL")
+        c.pump(200)
+        self.assertEqual(self.sent(85, since), [CB + [85, 2, 0, C4, 0xF7]])
+        self.assertEqual(self.sent(91, since), [])
+        self.assertNotIn("scan", self.hit())
+        self.assertEqual(self.hit()["pitch"], C4)
+
+        # K2 still edits the held note's velocity, not its Scan.
+        since = len(c.fm1_out)
+        c.fm1_turn("K2", 5)
+        c.pump(200)
+        self.assertEqual(self.sent(85, since), [])
+        self.assertEqual(self.hit()["velocity"], 101)
+        self.assertNotIn("scan", self.hit())
+        c.rhythm_pad(C4_PAD, 0)
+        c.pump(200)
+
+        # With nothing held, K3 locks nothing.
+        since = len(c.fm1_out)
+        c.fm1_turn("K3", 5)
+        c.pump(200)
+        self.assertEqual(self.sent(85, since), [])
+        self.assertEqual(c.rhythm.pattern_writes, [])
+
+    def track_patch(self):
+        return json.loads(self.c.bridge_storage()[SLOTS])[2]["patch"]
 
 
 if __name__ == "__main__":

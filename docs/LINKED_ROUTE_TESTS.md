@@ -44,6 +44,7 @@ The rest of [#550](https://github.com/jason-bohan/CircuitBuddy/issues/550) cover
 
 [#581](https://github.com/jason-bohan/CircuitBuddy/issues/581):
 - [Synth Note grid](../tests/linked/test_note_grid_chain.py) (BDY-03): Sample + number 3 opens Track 3 Bass's Note grid, and the FM-1 opens its roll. Two pads in one column draw C4 and D4 on step 1 (`AB`), and the bridge stores both. Holding D4 and turning Length (`AA` then `A8`) changes only D4's gate (5 to 21); the FM-1 reads gate 21 while it is held, and a turn with nothing held changes nothing. Going back to the drum kit leaves the Bass patch unchanged. Nothing is written to the Rhythm patterns.
+- [WTS Scan lock](../tests/linked/test_note_grid_chain.py) (BDY-04, WTS half): on Track 3 WTS, holding C4 and turning FM-1 K3 by 5 sends the Scan lock (SysEx 85) and the bridge stores scan 45 on that hit. **SEL** clears it without starting Go CR, K2 still edits velocity, and K3 with nothing held changes nothing.
 
 What it doesn't cover yet: card reads come from a fixture, not a card image, and the stand-in models the SDK service rather than the real 7474 host (step 3).
 
