@@ -1,4 +1,4 @@
-"""Stock Slice Note auditions exact regions without rewriting pattern steps."""
+"""Stock Slice Note auditions and sequences exact sample regions."""
 import os
 import tempfile
 import threading
@@ -34,7 +34,7 @@ class RhythmSliceNote(unittest.TestCase):
                             tracks[2].macro[1]=64;tracks[2].macro[2]=7;render();
                             const hits=[],play=rig.drum.bind(rig);
                             rig.drum=(...a)=>{hits.push(a);return play(...a);};
-                            window.sliceProbe={hits,steps:()=>steps,tracks:()=>tracks,async pcm(args,stock=true){
+                            window.sliceProbe={hits,seed:()=>{steps[129]={on:true,velocity:75,repeats:1,gate:2};},steps:()=>steps,tracks:()=>tracks,async pcm(args,stock=true){
                               const rate=48000,frames=30723,c=new OfflineAudioContext(1,rate*.72,rate);
                               const probe=new rig.constructor({stockSampleTuning:()=>stock});
                               probe.ctx=c;probe.filter=c.createGain();probe.filter.connect(c.destination);
@@ -95,7 +95,7 @@ class RhythmSliceNote(unittest.TestCase):
                         mode(f"{count} slices").click()
                         note.click()
                         expect(slice_keys()).to_have_count(count)
-                    expect(grid.locator("[data-slice-step]:disabled")).to_have_count(16)
+                    expect(grid.locator("[data-slice-step]:not([disabled])")).to_have_count(16)
                     first,last=hit(1),hit(4)
                     self.assertEqual([first[4],last[4]],[2,2])
                     pcm=lambda a:page.evaluate("a=>sliceProbe.pcm(a)",a)
@@ -105,6 +105,42 @@ class RhythmSliceNote(unittest.TestCase):
                     self.assertGreater(high["rms"][0],low["rms"][0]*4)
                     self.assertLess(high["rms"][5],.0001)
 
+                    step=lambda i:grid.locator(f"[data-slice-step='{i-1}']")
+                    page.evaluate("sliceProbe.seed()")
+                    for column,choice in [(1,3),(2,1),(3,4)]:
+                        key=grid.get_by_role("button",name=f"Slice {choice}",exact=True)
+                        key.dispatch_event("pointerdown",{"pointerId":83,"button":0,"pointerType":"touch","pressure":.5})
+                        step(column).click()
+                        key.dispatch_event("pointerup",{"pointerId":83,"button":0,"pointerType":"touch"})
+                    saved=page.evaluate("sliceProbe.steps()")
+                    self.assertEqual((saved[129]["velocity"],saved[129]["gate"]),(75,2))
+                    self.assertEqual(saved[64:128],original[64:128])
+                    self.assertFalse(page.evaluate("Boolean(localStorage.getItem('circuitbuddy.pattern.v3'))"))
+                    step(3).click()
+                    expect(step(3)).to_have_attribute("aria-pressed","false")
+                    step(3).click()
+                    expect(step(3)).to_have_attribute("aria-pressed","true")
+
+                    def check_order(reverse=False):
+                        n=page.evaluate("sliceProbe.hits.length")
+                        page.locator("#play").click()
+                        page.wait_for_function("n=>sliceProbe.hits.slice(n).filter(a=>a[4]===2&&a[5]?.slice).length>=3",arg=n)
+                        page.locator("#play").click()
+                        hits=page.evaluate("n=>sliceProbe.hits.slice(n).filter(a=>a[4]===2&&a[5]?.slice).slice(0,3)",n)
+                        self.assertEqual([a[5]["slice"]["index"] for a in hits],[2,0,3])
+                        self.assertEqual([pcm(a)["span"] for a in hits],
+                                         [[7681,7681],[23043,7680],[0,7681]] if reverse else
+                                         [[15361,7681],[0,7680],[23042,7681]])
+
+                    check_order()
+                    open_modes()
+                    mode("8 slices").click()
+                    note.click()
+                    check_order()
+                    open_modes()
+                    mode("4 slices").click()
+                    note.click()
+                    programmed=page.evaluate("sliceProbe.steps()")
                     open_modes()
                     mode("Reverse").click()
                     note.click()
@@ -114,12 +150,8 @@ class RhythmSliceNote(unittest.TestCase):
                     self.assertLess(reversed_last["rms"][5],.0001)
                     bypass=page.evaluate("a=>sliceProbe.pcm(a,false)",last)
                     self.assertNotEqual(bypass["span"],high["span"])
-                    n=page.evaluate("sliceProbe.hits.length")
-                    page.locator("#play").click()
-                    page.wait_for_function("n=>sliceProbe.hits.slice(n).some(a=>a[4]===2)",arg=n)
-                    page.locator("#play").click()
-                    self.assertTrue(page.evaluate("n=>sliceProbe.hits.slice(n).every(a=>!a[5]?.slice)",n))
-                    self.assertEqual(page.evaluate("sliceProbe.steps()"),original)
+                    check_order(reverse=True)
+                    self.assertEqual(page.evaluate("sliceProbe.steps()"),programmed)
 
                     sample.click()
                     n=page.evaluate("sliceProbe.hits.length")
@@ -137,6 +169,7 @@ class RhythmSliceNote(unittest.TestCase):
                     page.get_by_role("button",name="Track 3",exact=True).click()
                     note.click()
                     expect(slice_keys()).to_have_count(4)
+                    check_order(reverse=True)
                     note.click(modifiers=["Shift"])
                     expect(grid).to_be_visible()
                     expect(page.get_by_role("group",name="Expanded Note keyboard")).to_be_hidden()
@@ -145,7 +178,12 @@ class RhythmSliceNote(unittest.TestCase):
                     expect(mode("4 slices")).to_be_hidden()
                     note.click(modifiers=["Shift"])
                     expect(page.get_by_role("group",name="Expanded Note keyboard")).to_be_visible()
-                    self.assertEqual(page.evaluate("sliceProbe.steps()"),original)
+                    n=page.evaluate("sliceProbe.hits.length")
+                    page.locator("#play").click()
+                    page.wait_for_function("n=>sliceProbe.hits.slice(n).filter(a=>a[4]===2).length>=3",arg=n)
+                    page.locator("#play").click()
+                    self.assertTrue(page.evaluate("n=>sliceProbe.hits.slice(n).every(a=>!a[5]?.slice)",n))
+                    self.assertEqual(page.evaluate("sliceProbe.steps()"),programmed)
             finally:
                 server.shutdown()
                 thread.join(timeout=2)
@@ -156,11 +194,21 @@ class SliceSnapshot(unittest.TestCase):
         with tempfile.TemporaryDirectory() as card, running(card) as url:
             pattern=backbeat()
             pattern["tracks"][2].update(sampleNoteMode="slice",sampleSliceCount=8)
+            pattern["steps"][128]["sampleSlice"]={"index":3,"count":8}
             call(url,pattern)
             self.assertEqual(call(url)["pattern"],pattern)
             for field,value in [("sampleNoteMode","random"),("sampleSliceCount",12),("sampleSliceCount",True)]:
                 broken=backbeat()
                 broken["tracks"][2][field]=value
+                with self.assertRaises(HTTPError) as invalid:
+                    call(url,broken)
+                self.assertEqual(invalid.exception.code,400)
+            self.assertEqual(call(url)["pattern"],pattern)
+
+            for bad in [None, True, {"index":4,"count":4}, {"index":True,"count":8},
+                        {"index":1,"count":12}, {"index":1,"count":4,"extra":0}]:
+                broken=backbeat()
+                broken["steps"][128]["sampleSlice"]=bad
                 with self.assertRaises(HTTPError) as invalid:
                     call(url,broken)
                 self.assertEqual(invalid.exception.code,400)
