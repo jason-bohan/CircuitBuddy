@@ -7,7 +7,8 @@ static enum cb_page cb_page;
 enum { CB_NAME_WINDOW=16, CB_DIRECTORY_MAX=128 };
 static unsigned cb_list_base,cb_list_total,cb_bridge_pages;
 static uint8_t cb_ids[CB_NAME_WINDOW], cb_peaks[200], cb_pack, cb_slot;
-static char cb_names[CB_NAME_WINDOW][96] PLAT_POOL, cb_title[96], cb_message[80];
+/* Names stay in ordinary RAM: the build keeps 8 KB of the pool free. */
+static char cb_names[CB_NAME_WINDOW][96], cb_title[96], cb_message[80];
 static unsigned cb_rows, cb_sel, cb_loading, cb_token, cb_seq, cb_dirty, cb_choice;
 static unsigned cb_focus_reports,cb_sent_local_focus=2;
 static unsigned cb_received, cb_expected, cb_pending_rate, cb_got_peaks, cb_timeout;
