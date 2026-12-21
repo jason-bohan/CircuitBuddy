@@ -1,6 +1,12 @@
 import {rhythmPhraseWave} from "./take-save.js";
 
 export const resampleSeconds=8;
+export const fixedResampleSteps=Object.freeze([8,16,32,64]);
+export function fixedResampleSeconds(steps,bpm){
+  if(!fixedResampleSteps.includes(steps)||!Number.isFinite(bpm)||bpm<=0)return null;
+  const seconds=15*steps/bpm; // Four sixteenth-note steps per quarter-note beat.
+  return seconds<=resampleSeconds?seconds:null;
+}
 const modules=new WeakMap();
 
 export async function prepareRhythmResample(ctx){
@@ -14,10 +20,13 @@ export async function prepareRhythmResample(ctx){
   await ready;
 }
 
-export function startRhythmResample(ctx,master,onComplete,onLevel){
+export function startRhythmResample(ctx,master,onComplete,onLevel,onProgress,seconds=resampleSeconds){
+  if(!Number.isFinite(seconds)||seconds<=0||seconds>resampleSeconds)
+    throw new RangeError("Invalid sample recording duration");
+  const maxFrames=Math.max(1,Math.round(seconds*ctx.sampleRate));
   const node=new AudioWorkletNode(ctx,"rhythm-resample",{
     channelCount:2,channelCountMode:"explicit",
-    outputChannelCount:[1],processorOptions:{maxFrames:Math.floor(resampleSeconds*ctx.sampleRate),meter:!!onLevel},
+    outputChannelCount:[1],processorOptions:{maxFrames,meter:!!onLevel,progress:!!onProgress},
   });
   let open=true,timeout;
   function dispose(){
@@ -31,8 +40,11 @@ export function startRhythmResample(ctx,master,onComplete,onLevel){
     if(dispose())onComplete(null,"Resample interrupted · slot unchanged");
   }
   node.port.onmessage=({data})=>{
-    if(data.type==="level"){
-      if(open)onLevel?.(data.peak);
+    if(data.type==="level"||data.type==="progress"){
+      if(open){
+        if(data.type==="level")onLevel?.(data.peak);
+        if(data.frames!==undefined)onProgress?.(data.frames,maxFrames);
+      }
       return;
     }
     const {frames,channels,peak}=data;
@@ -45,7 +57,7 @@ export function startRhythmResample(ctx,master,onComplete,onLevel){
   node.onprocessorerror=failed;
   master.connect(node);
   node.connect(ctx.destination); // Keeps the tap pulling; its output is silent.
-  timeout=setTimeout(failed,(resampleSeconds+4)*1000);
+  timeout=setTimeout(failed,(seconds+4)*1000);
   return {stop:()=>{if(open)node.port.postMessage("stop");},cancel:dispose};
 }
 

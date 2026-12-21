@@ -188,4 +188,12 @@
 .rhythm-case .stock-sample-rec [data-slot-state="occupied"] {--ink:#a8ada9}
 .rhythm-case .stock-sample-rec [data-slot-state="empty"] {--ink:#985b5d}
 .rhythm-case .stock-sample-rec [aria-pressed="true"] {background:#f8f6eb;color:#242624}
-.rhythm-case .stock-sample-rec .sample-rec-unused {visibility:hidden}
+.rhythm-case .sample-rec-lower {grid-column:1/-1;display:grid;min-width:0}
+.rhythm-case .sample-rec-progress,.rhythm-case .sample-rec-fixed {grid-area:1/1;align-self:start}
+.rhythm-case .sample-rec-progress {pointer-events:none}
+.rhythm-case .sample-rec-fixed[hidden],.rhythm-case .sample-rec-fixed .pad[hidden] {display:none}
+.rhythm-case .sample-rec-fixed .pad {--ink:#bbae91;font-size:clamp(6px,1.4cqw,11px)}
+.rhythm-case .sample-rec-fixed .pad:disabled {opacity:.38}
+.rhythm-case .sample-rec-progress[hidden] {display:grid;visibility:hidden}
+.rhythm-case .sample-rec-progress .pad {--ink:#858680}
+.rhythm-case .sample-rec-progress [data-filled] {--ink:#ed9a4c;background:#bd671e}
