@@ -72,6 +72,7 @@ class RhythmStandin:
         self.restarts = 0
         self.pattern_writes = []
         self.rows = {}               # native pattern rows by track, as last written
+        self.ends = {}               # native pattern end step by track (31: two bars); 15 if unset
         self.received = []          # channel messages the bridge sent the Rhythm
         self.start()
 
@@ -140,7 +141,8 @@ class RhythmStandin:
             if op == 1:   # read: the track's native pattern, steps 1-16; empty until written
                 row = self.rows.get(track, bytes(160))
                 self.cpu.mem_write(self.queue + 8, struct.pack("<I", 19))
-                self.cpu.mem_write(entry + 4, struct.pack("<HH", 15, 15))
+                end = self.ends.get(track, 15)                # start step 0 in the high byte
+                self.cpu.mem_write(entry + 4, struct.pack("<HH", end, end))
                 self.cpu.mem_write(entry + 8, row + row)      # old and new steps, as the host fills both
             elif op == 2:
                 row = bytes(self.cpu.mem_read(entry + 168, 160))
