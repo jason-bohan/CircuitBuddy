@@ -9,6 +9,8 @@ answers what the bridge asks over MIDI:
   write (stops the module), 05 restart (checks the image CRC, then re-runs the
   module's init from its own memory), 06 picker stop/start
 - the pattern mailbox: reads answer with an empty project; writes are recorded
+- card files (F0 00 20 29 01 63 03 ..) are answered by tools/rhythm_card.py's
+  synthetic card, which tests/linked/chain.py puts in front of this model
 
 The SDK model follows web/jacquard-record.js and the pinned SDK's loader, not
 the real 7474 host: only the Renode bench (#542) checks that.

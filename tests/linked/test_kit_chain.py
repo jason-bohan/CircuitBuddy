@@ -1,7 +1,8 @@
 """The followed project's kit through the whole route (#550, slice 1): the card's
 samples, read by the real bridge, reach the compiled FM-1 host as its kit; a
 Rhythm track choice in Buddy Grid's Sample view shows that track's sample on the
-FM-1. The card is a fixture served by tests/linked/bridge-harness.mjs."""
+FM-1. The card is a fixture on a synthetic card (tools/rhythm_card.py) that
+the bridge reads over the Rhythm's file SysEx."""
 import json
 import math
 import sys
@@ -75,7 +76,12 @@ class KitChain(unittest.TestCase):
         self.assertEqual(c.fm1_value("kit_pack"), 7)
         self.assertEqual(c.fm1_value("kit_pool_used"), len(KICK) + len(SNARE))
         self.assertEqual(c.fm1_value("kit_active"), 0)
+        # It read the project and its two samples from the card over the Rhythm's file SysEx (#592).
+        self.assertIn((3, 7, 5), c.card.reads)
+        self.assertLessEqual({(5, 7, 0), (5, 7, 1)}, set(c.card.reads))
+        self.assertNotIn((5, 7, 2), c.card.reads, "the unused sample stays on the card")
         # Following is read-only for the Rhythm.
+        self.assertEqual(c.card.writes, [])
         self.assertEqual(c.rhythm.pattern_writes, [])
         self.assertFalse([m for m in c.to_rhythm if m[0] != 0xF0 and m[0] & 0xF0 in (0x80, 0x90)])
 
@@ -105,3 +111,27 @@ class KitChain(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipIf(unicorn is None, "unicorn is not installed")
+@unittest.skipUnless(node_ok(), "Node 26 or later is not installed")
+class DamagedCardRead(unittest.TestCase):
+    """A sample whose read ends with a wrong CRC never reaches the FM-1 (#592)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.folder.cleanup)
+        cls.host = build_serve_host(cls.folder.name)
+
+    def test_a_checksum_mismatch_sends_no_pcm_for_that_sample(self):
+        c = Chain(self.host, {"circuitbuddy.rhythm.followProject": json.dumps({"pack": 7, "project": 5})},
+                  card=CARD)
+        self.addCleanup(c.close)
+        c.card.bad_crc.add((5, 7, 1))       # the snare
+        c.pump(1500)
+        self.assertIn((5, 7, 1), c.card.reads)
+        sent = {m[6] for m in c.to_fm1 if m[:5] == CB + [58] and m[5] == 7}
+        self.assertIn(0, sent, "the kick still arrives")
+        self.assertNotIn(1, sent, "no PCM from a read that failed its checksum")
+        self.assertEqual(c.card.writes, [])

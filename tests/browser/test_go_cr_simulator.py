@@ -73,8 +73,8 @@ SHIM = r"""(() => {
   });
 })();"""
 
-# Card file reads, stubbed with an empty native project as tests/linked/bridge-harness.mjs
-# does: the file protocol is not part of this route. The MIDI routes are the bridge's own.
+# Card file reads, stubbed with an empty native project: the file protocol (covered by
+# the linked tests' synthetic card, tools/rhythm_card.py) is not part of this route. The MIDI routes are the bridge's own.
 CARD_FILES = """export * from "./rhythm-sample.js?real";
 const project = new Uint8Array(0x29484); project.set(new TextEncoder().encode("RUSE"));
 export const rhythmDirectory = async () => [];

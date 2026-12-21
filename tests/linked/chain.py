@@ -14,6 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
+from rhythm_card import SyntheticCard  # noqa: E402
 from rhythm_standin import RhythmStandin  # noqa: E402
 
 BUILD = ROOT / "platform/fm1-base/tools/build.py"
@@ -68,7 +69,11 @@ class Chain:
                                     stdout=subprocess.PIPE, text=True, bufsize=1, env=env)
         self.midi_log, self.midi_at = Path(self.out_dir.name) / "midi_out.txt", 0
         self.fm1_midi = []          # the FM-1's non-SysEx MIDI to the computer, as messages
-        self.bridge = subprocess.Popen(["node", str(ROOT / "tests/linked/bridge-harness.mjs"), json.dumps(storage), json.dumps(card or {}),
+        # The card: a fixture {name, slots, volumes, samples} becomes the followed project on a
+        # synthetic card, which the bridge reads over the Rhythm's file SysEx (#592).
+        followed = json.loads(storage.get("circuitbuddy.rhythm.followProject") or "{}")
+        self.card = SyntheticCard(card, pack=pack, project_slot=followed.get("project", 5))
+        self.bridge = subprocess.Popen(["node", str(ROOT / "tests/linked/bridge-harness.mjs"), json.dumps(storage),
                                         json.dumps(bridge_options or {})],
                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
         self.lines = queue.Queue()
@@ -187,7 +192,8 @@ class Chain:
                 self.fm1_cmd(f"midi {packet:08x}", lambda t: t.startswith("ok"))
         elif line.get("port") == "rhythm":
             self.to_rhythm.append(line["data"])
-            for reply in self.rhythm.receive(line["data"]):
+            replies = self.card.answer(line["data"])
+            for reply in self.rhythm.receive(line["data"]) if replies is None else replies:
                 self.to_bridge("rhythm", reply)
 
     def _fm1_sysex(self, data):
