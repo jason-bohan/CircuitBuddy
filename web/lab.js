@@ -234,7 +234,11 @@ function fillStep(lane,tick,verse){
 const probabilityLevel=hit=>hit.probability??8;
 const gateLength=hit=>hit.gate??1;
 const stockSampleModes=["one-shot","gated","loop"];
-const reversePreview=track=>rig.stockSampleTuning()&&track.sampleReverse?{reverse:true}:undefined;
+function stockAudition(track){
+ if(!rig.stockSampleTuning())return;
+ const reverse=track.sampleReverse===true,choke=track.sampleChoke===true;
+ if(reverse||choke)return {...(reverse?{reverse}:{}),...(choke?{choke}:{})};
+}
 const microStepMask=hit=>hit.on?(hit.microSteps??1):0;
 function editorStep(n){
  if(!editingFill)return steps[n];
@@ -505,7 +509,7 @@ async function keyDown(id,note,velocity=127){
    if(keySound.value==="drums"){
      const lane=tr;
      await audio;
-     if(pendingNotes.get(id)===token)rig.drum(tracks[lane].sound,velocity,rig.ctx.currentTime,tracks[lane].macro,lane,reversePreview(tracks[lane]));
+     if(pendingNotes.get(id)===token)rig.drum(tracks[lane].sound,velocity,rig.ctx.currentTime,tracks[lane].macro,lane,stockAudition(tracks[lane]));
      return;
    }
    if(keySound.value===pressureBloom.slot){
@@ -1185,7 +1189,7 @@ function sendState(force=false){
 $("drumSound").replaceChildren(...names.map((name,i)=>new Option(name,String(i))));
 $("drumSound").onchange=async e=>{
  const lane=tr,track=tracks[lane];track.sound=Number(e.target.value);dirty();render();
- await enable();rig.drum(track.sound,96,rig.ctx.currentTime,track.macro,lane,reversePreview(track));render();
+ await enable();rig.drum(track.sound,96,rig.ctx.currentTime,track.macro,lane,stockAudition(track));render();
 };
 function paintTransport(){
  $("ringsUndo").disabled=starting||clock!==null||!rings.canUndo;
@@ -1476,7 +1480,7 @@ function press(i,owner){
    if(!buddyPlayRack||keySound.value==="drums")editPage="sample";
  }
  const velocity=editorStep(n).velocity;
- enable().then(()=>{rig.drum(tracks[track].sound,velocity,rig.ctx.currentTime,tracks[track].macro,track,reversePreview(tracks[track]));render();}).catch(()=>msg("Audio unavailable"));
+ enable().then(()=>{rig.drum(tracks[track].sound,velocity,rig.ctx.currentTime,tracks[track].macro,track,stockAudition(tracks[track]));render();}).catch(()=>msg("Audio unavailable"));
  if(buddyPlayRack&&!kitPages){render();return;}
  const g={n,held:false,since:performance.now()};gesture.set(i,g);
  g.timer=setTimeout(()=>{g.held=true;tr=Math.floor(n/stride);fxLockSession.holdStep(tr,n%stride);if(midi){selected=n;if(editPage!=="fxrack")editPage="step";}render();},350);pad[i].classList.add("held");
@@ -1809,7 +1813,7 @@ for(let i=0;i<32;i++){
      if(view!=="DrumPads"||liveDrumGrid.hidden||heldLiveDrums.has(owner))return;
      const velocity=stockFixedVelocity?96:pressure>0?clamp(Math.round(pressure*127),1,127):127;
      const track=tracks[lane],{sound,macro}=track,patch=[...macro],token={lane},epoch=liveDrumEpoch;
-     const playback=reversePreview(track);
+     const playback=stockAudition(track);
      if(owner!==null)heldLiveDrums.set(owner,token);
      selectTrack(lane);
      enable().then(()=>{
@@ -1818,7 +1822,7 @@ for(let i=0;i<32;i++){
        rig.drum(sound,velocity,at,patch,lane,playback);
        if(heldLiveDrums.get(owner)===token)liveRepeat.start(owner,when=>{
          const source=rig.drum(sound,velocity,when,patch,lane,playback);
-         return ()=>source?.stop();
+         return ()=>rig.cancelDrum(source);
        },at);
      }).catch(()=>msg("Audio unavailable"));
    };
@@ -1922,10 +1926,10 @@ stockStepGrid.after(sampleModeGrid);sampleModeGrid.hidden=true;
 sampleModeGrid.setAttribute("role","group");
 sampleModeGrid.setAttribute("aria-label","Sample Playback Mode");
 const sampleModePads=[];
-let sampleReversePad;
+let sampleReversePad,sampleChokePad;
 for(let i=0;i<32;i++){
  const mode=stockSampleModes[i-24],p=el("button",sampleModeGrid,"pad");
- p.type="button";p.disabled=!mode&&i!==27;
+ p.type="button";p.disabled=!mode&&i!==27&&i!==28;
  if(i===27){
    sampleReversePad=p;
    p.textContent="Reverse";p.dataset.pad=28;p.dataset.sampleReverse="";
@@ -1933,6 +1937,17 @@ for(let i=0;i<32;i++){
      if(sampleModeGrid.hidden)return;
      if(tracks[tr].sampleReverse)delete tracks[tr].sampleReverse;
      else tracks[tr].sampleReverse=true;
+     dirty();render();
+   };
+   continue;
+ }
+ if(i===28){
+   sampleChokePad=p;
+   p.textContent="Choke";p.dataset.pad=29;p.dataset.sampleChoke="";
+   p.onclick=()=>{
+     if(sampleModeGrid.hidden||cardBusy)return;
+     if(tracks[tr].sampleChoke)delete tracks[tr].sampleChoke;
+     else tracks[tr].sampleChoke=true;
      dirty();render();
    };
    continue;
@@ -1958,7 +1973,8 @@ function paintStockSampleMode(covered){
    p.setAttribute("aria-pressed",String((lane.sampleMode??"one-shot")===stockSampleModes[i]));
  });
  sampleReversePad.setAttribute("aria-pressed",String(lane.sampleReverse===true));
- $("viewInfo").textContent="Track "+(tr+1)+" · Sample Playback Mode"+(lane.sampleReverse?" · Reverse":"");
+ sampleChokePad.setAttribute("aria-pressed",String(lane.sampleChoke===true));
+ $("viewInfo").textContent="Track "+(tr+1)+" · Sample Playback Mode"+(lane.sampleReverse?" · Reverse":"")+(lane.sampleChoke?" · Choke":"");
 }
 const stockVelocityLevel=i=>Math.min((i+1)*8,127);
 function editStepVelocity(value){
@@ -2030,7 +2046,7 @@ function selectStockStep(i,owner,shift=false){
    enable().then(()=>{
      if(view==="Velocity"&&selected===n&&clock===null){
        const t=tracks[lane];
-       rig.drum(t.sound,velocity,rig.ctx.currentTime,t.macro,lane,reversePreview(t));
+       rig.drum(t.sound,velocity,rig.ctx.currentTime,t.macro,lane,stockAudition(t));
      }
    }).catch(()=>msg("Audio unavailable"));
  }
@@ -2660,8 +2676,9 @@ function schedule(){
   function playLane(event){
     const {i,offset,units}=event,t=tracks[i],hit=hitFor(event);
     if(!canPlay(event,hit))return;
-    const mode=stock?t.sampleMode:undefined,reverse=stock&&t.sampleReverse===true;
-    const playback=mode||reverse?{mode,reverse,gateSeconds:timeAt(offset+gateLength(hit)*units)-timeAt(offset)}:undefined;
+    const mode=stock?t.sampleMode:undefined,reverse=stock&&t.sampleReverse===true,choke=stock&&t.sampleChoke===true;
+    const playback=mode||reverse||choke?{mode,reverse,...(choke?{choke}:{}),
+      gateSeconds:timeAt(offset+gateLength(hit)*units)-timeAt(offset)}:undefined;
     const playHit=position=>rig.drum(t.sound,hit.velocity,timeAt(offset+position),t.macro,i,playback);
     if(stock&&hit.microSteps!==undefined){
       for(let slot=0;slot<6;slot++)if(hit.microSteps&(1<<slot))playHit(slot*units/6);
@@ -2855,7 +2872,8 @@ async function loadProject(initial=false){if(cardBusy)return;modulePanel?.startT
    p.tracks=p.tracks.map((track,i)=>({...track,color:colours[i],sound:i}));p.patternLength=16;p.version=3;
  }
  if(p.version!==3||!int(p.patternLength,8,64)||p.patternLength%8||!validSteps(p.steps,8*stride)||!Array.isArray(p.tracks)||p.tracks.length!==8||!p.tracks.every(t=>t&&typeof t.mute==="boolean"&&/^#[0-9a-f]{6}$/i.test(t.color)&&Array.isArray(t.macro)&&t.macro.length===8&&t.macro.every(v=>int(v,0,127))))throw Error();
- p.tracks.forEach((t,i)=>{if(t.sound===undefined)t.sound=i;if(!int(t.sound,0,7)||(t.sampleMode!==undefined&&!stockSampleModes.includes(t.sampleMode))||(t.sampleReverse!==undefined&&typeof t.sampleReverse!=="boolean")||(t.stockStepLength!==undefined&&![16,32].includes(t.stockStepLength))
+ p.tracks.forEach((t,i)=>{if(t.sound===undefined)t.sound=i;if(!int(t.sound,0,7)||(t.sampleMode!==undefined&&!stockSampleModes.includes(t.sampleMode))||(t.sampleReverse!==undefined&&typeof t.sampleReverse!=="boolean")
+  ||(t.sampleChoke!==undefined&&typeof t.sampleChoke!=="boolean")||(t.stockStepLength!==undefined&&![16,32].includes(t.stockStepLength))
   ||(t.stockStart!==undefined&&!int(t.stockStart,0,31))||(t.stockEnd!==undefined&&!int(t.stockEnd,0,31))
   ||(t.stockStart??0)>(t.stockEnd??31)
   ||(t.stockPlayOrder!==undefined&&!rhythmPlayOrderKeys.includes(t.stockPlayOrder))
