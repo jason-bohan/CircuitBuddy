@@ -1,0 +1,30 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {drumRecordPosition,writeDrumRecordTap} from "../../web/rhythm-record-quantise.js";
+
+const visit=(column,at,micro,end)=>({column,at,micro,end});
+const a=visit(8,1,[1,1.07,1.14,1.21,1.28,1.35],1.42);
+const b=visit(2,1.42,[1.42,1.45,1.48,1.51,1.54,1.57],1.60);
+
+test("nearest step follows actual next visit, not numeric track order",()=>{
+  assert.deepEqual(drumRecordPosition([a,b],1.10,true),{column:8,slot:0});
+  assert.deepEqual(drumRecordPosition([a,b],1.32,true),{column:2,slot:0});
+  assert.deepEqual(drumRecordPosition([a],1.32,true),{column:8,slot:0,awaitAfter:1});
+  assert.deepEqual(drumRecordPosition([a,b],.95,true),{column:8,slot:0});
+  assert.equal(drumRecordPosition([a,b],.74,true),undefined);
+});
+
+test("unquantised recording respects swung slot times and never spills into the next step",()=>{
+  assert.deepEqual(drumRecordPosition([a,b],1.198,false),{column:8,slot:3});
+  assert.deepEqual(drumRecordPosition([a,b],1.417,false),{column:8,slot:5});
+  assert.deepEqual(drumRecordPosition([a,b],1.49,false),{column:2,slot:2});
+});
+
+test("overdub adds the slot without erasing earlier taps or changing neighboring parameters",()=>{
+  const old={on:true,velocity:91,repeats:1,microSteps:4,gate:3,probability:6};
+  assert.deepEqual(writeDrumRecordTap(old,77,4),{...old,velocity:77,microSteps:20});
+  assert.deepEqual(writeDrumRecordTap(old,91,0),{...old,microSteps:5});
+  assert.equal(writeDrumRecordTap(old,91,2),old);
+  assert.deepEqual(writeDrumRecordTap({on:false,velocity:91,repeats:1},96,0),{on:true,velocity:96,repeats:1});
+  assert.deepEqual(writeDrumRecordTap({on:false,velocity:91,repeats:1},109,4),{on:true,velocity:109,repeats:1,microSteps:16});
+});

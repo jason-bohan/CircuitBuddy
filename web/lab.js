@@ -1,6 +1,7 @@
 import {beatMatchOptions,validBeatMatch} from "./rhythm-beat-match.js";
 import {sliceUnits,sliceCounts as stockSliceCounts,sliceTrimKey,defaultSliceTrim,validSliceTrims,liveSliceOffset,recordLiveSliceMark,liveSliceTrims} from "./rhythm-slices.js";
 import {DrumPadStepClock,repeatWindowEdits} from "./rhythm-live-drum-record.js";
+import {drumRecordPosition,writeDrumRecordTap} from "./rhythm-record-quantise.js";
 import {RhythmNoteRepeat,rhythmRepeatRates} from "./rhythm-note-repeat.js";
 import {stockTuneByte,stockTuneStep} from "./rhythm-macros.js";
 import {simulatorPacks} from "./simulator-packs.js";
@@ -1497,7 +1498,7 @@ function render(){
  $("grid").style.display=$("grid").hidden?"none":"grid";
  $("fxpad").hidden=view!=="FX"||cueOverlay;trackFxPads.hidden=view!=="TrackFX"||cueOverlay;
  liveDrumGrid.hidden=view!=="DrumPads"||Boolean(cueOverlay)||Boolean(packPicker?.active());
- if(liveDrumGrid.hidden){stockDrumRecordArmed=false;cancelLiveDrumRepeat();}
+ if(liveDrumGrid.hidden){delete $("recordOrgan").dataset.recordQuantise;stockDrumRecordArmed=false;cancelLiveDrumRepeat();}
  else{paintLiveDrumRepeat();paintDrumPadRecord();}
  $("seqView").classList.toggle("active",view==="Steps"||view==="ExpandedNote"||view==="SliceNote"||view==="LiveSlicePoints"||view==="KeyboardNote");$("mixerKey").classList.toggle("active",view==="FX"||mixer.open);
  const stockFxView=view==="TrackFX"||view==="SideChain";
@@ -2133,14 +2134,45 @@ const liveRepeat=new RhythmNoteRepeat({now:()=>rig.ctx?.currentTime??0,bpm:()=>b
 const liveDrumPads=[],liveRatePads=[],heldLiveDrums=new Map();
 let liveLatchPad,liveDrumEpoch=0,leftHandedDrums=false,stockDrumRecordArmed=false;
 const drumPadStepClock=new DrumPadStepClock();
+let stockRecordQuantised=true;
+const pendingDrumRecord=new Map();
+function commitDrumPadTap(lane,column,slot,velocity){
+ const {start,end}=stockRange(lane);
+ if(column<start||column>end)return;
+ const n=lane*stride+column,hit=steps[n];
+ const next=writeDrumRecordTap(hit,velocity,slot);
+ if(next!==hit){writeEditorStep(n,next);dirty();}
+}
+function settleDrumPadTap(lane,column,at){
+ const pending=pendingDrumRecord.get(lane);
+ if(!pending||at<=pending.awaitAfter)return;
+ pendingDrumRecord.delete(lane);
+ if(tracks[lane]===pending.track)
+   commitDrumPadTap(lane,column,0,pending.velocity);
+}
+function finishPendingDrumTaps(){
+ for(const [lane,pending] of pendingDrumRecord)
+   if(tracks[lane]===pending.track)commitDrumPadTap(lane,pending.column,0,pending.velocity);
+ pendingDrumRecord.clear();
+}
 function paintDrumPadRecord(){
  const record=$("recordOrgan");
  record.disabled=!stockStepEditAvailable()||cardBusy;
- record.setAttribute("aria-pressed",String(stockDrumRecordArmed));
- record.setAttribute("aria-label",stockDrumRecordArmed?"Disarm Drum Pads recording":"Arm Drum Pads recording");
+ const shift=shiftHeld();
+ record.setAttribute("aria-pressed",String(shift?stockRecordQuantised:stockDrumRecordArmed));
+ const change=stockRecordQuantised?"Disable":"Enable";
+ record.setAttribute("aria-label",shift?change+" Record Quantise":
+   stockDrumRecordArmed?"Disarm Drum Pads recording":"Arm Drum Pads recording");
+ if(shift)record.dataset.recordQuantise=stockRecordQuantised?"on":"off";
+ else delete record.dataset.recordQuantise;
 }
-function toggleDrumPadRecord(){
+function toggleDrumPadRecord(shift=false){
  if(liveDrumGrid.hidden||!stockStepEditAvailable()||cardBusy)return;
+ if(shift){
+   stockRecordQuantised=!stockRecordQuantised;
+   render();msg(stockRecordQuantised?"Record Quantise on · nearest step":"Record Quantise off · micro timing");
+   return;
+ }
  stockDrumRecordArmed=!stockDrumRecordArmed;
  render();
 }
@@ -2149,16 +2181,11 @@ function recordDrumPadHit(lane,velocity){
     liveRepeat.rate!==null||sections?.live==="Fill"||(rhythmFixture&&rhythmAssigned===lane+1)||!rig.ctx)return;
  const ctx=rig.ctx,renderTime=ctx.currentTime,audible=ctx.getOutputTimestamp?.().contextTime;
  const heard=Number.isFinite(audible)&&audible>0&&audible<=renderTime?audible:renderTime;
- const col=drumPadStepClock.columnAt(lane,heard);
- if(col===undefined)return;
- const {start,end}=stockRange(lane);
- if(col<start||col>end)return;
- const n=lane*stride+col,hit=steps[n];
- if(hit.on&&hit.velocity===velocity)return;
- // Keep routing, locks and timing edits on an existing hit. A new hit is a
- // single attack; the live audition is already sounded by the pad handler.
- writeEditorStep(n,hit.on?{...hit,velocity}:{on:true,velocity,repeats:1});
- dirty();
+ const position=drumRecordPosition(drumPadStepClock.lanes[lane],heard,stockRecordQuantised);
+ if(!position)return;
+ if(position.awaitAfter!==undefined)
+   pendingDrumRecord.set(lane,{...position,track:tracks[lane],velocity});
+ else commitDrumPadTap(lane,position.column,position.slot,velocity);
 }
 const repeatTakes=new Map();
 function finishRepeatTake(lane,at){
@@ -3206,7 +3233,7 @@ $("scan").oninput=()=>{updateScan(Number($("scan").value));};
 $("organStops").replaceChildren(...registrations.map((name,i)=>new Option(name,String(i))));
 $("organStops").onchange=e=>updateOrgan({stops:Number(e.target.value)});
 $("padRec").onclick=toggleRecord;
-$("recordOrgan").onclick=()=>view==="DrumPads"?toggleDrumPadRecord():toggleRecord();
+$("recordOrgan").onclick=e=>view==="DrumPads"?toggleDrumPadRecord(shiftHeld()||e.shiftKey):toggleRecord();
 $("organRec").onclick=toggleOrganRec;
 $("organUndo").onclick=()=>{
  if(organArmed||clock!==null||!organLoop.undoLastPass())return;
@@ -3758,6 +3785,7 @@ function schedule(){
         const take=repeatTakes.get(event.i);
         const micro=Array.from({length:6},(_,slot)=>timeAt(offset+slot*event.units/6));
         const visit=drumPadStepClock.visit(event.i,event.column,timeAt(offset),micro,timeAt(offset+event.units));
+        settleDrumPadTap(event.i,event.column,visit.at);
         if(take)take.visits.push(visit);
       }
       // The first tick of a cued bar resolves after sections.advance().
@@ -3830,6 +3858,7 @@ function schedule(){
  }
 }
 function stop(){
+ finishPendingDrumTaps();
  finishRepeatTakes();
  cancelLiveSliceTake();
  if(view==="LiveSlicePoints")view="SliceNote";
@@ -3925,7 +3954,7 @@ async function save(){if(cardBusy)return;
  }catch(e){msg(cardMode?"Could not save "+songName+" · "+e.message:"Browser storage unavailable");}
  finally{if(cardMode)setCardBusy(false);}}
 $("save").onclick=save;
-async function loadProject(initial=false){if(cardBusy)return;if(stockDrumRecordArmed||sliceRecordArmed){stockDrumRecordArmed=false;disarmSliceRecord();render();}if(view==="LiveSlicePoints")openSequencer();modulePanel?.startTarget(null);modulePanel?.cancelTrackTwoHold();closeTrackTwoPicker();releaseTrackTwoSession();cancelStepModifiers();try{
+async function loadProject(initial=false){if(cardBusy)return;pendingDrumRecord.clear();if(stockDrumRecordArmed||sliceRecordArmed){stockDrumRecordArmed=false;disarmSliceRecord();render();}if(view==="LiveSlicePoints")openSequencer();modulePanel?.startTarget(null);modulePanel?.cancelTrackTwoHold();closeTrackTwoPicker();releaseTrackTwoSession();cancelStepModifiers();try{
  cancelSampleRec();
  let p,card;
  if(cardMode){

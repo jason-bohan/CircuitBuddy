@@ -55,6 +55,8 @@
 .rhythm-case #fxpad .pad:focus-visible {outline:2px solid white;outline-offset:1px}
 .rhythm-case #play {font-size:2.6cqw;color:#82e5a8}
 .rec-dot {color:#fb8299;font-size:2.6cqw}
+.rhythm-case #recordOrgan[data-record-quantise="on"] .rec-dot {color:#87efaa}
+.rhythm-case #recordOrgan[data-record-quantise="off"] .rec-dot {color:#ac5362}
 .pad-legends {margin:.55cqw 10% 0;display:grid;grid-template-columns:repeat(8,1fr);text-align:center;font:600 clamp(5px,1.22cqw,10px) Arial,sans-serif}
 @media(max-width:850px){main{grid-template-columns:1fr}.device{max-height:55vh}}
 
