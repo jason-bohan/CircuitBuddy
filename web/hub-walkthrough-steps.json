@@ -162,6 +162,16 @@
    "do": "Rhythm: tap Sample, hold 2 (the Track 2 engine switch)."
   },
   {
+   "id": "grid-track2-bass",
+   "group": "Buddy Grid",
+   "do": "FM-1: turn SELECT to Bass, tap SEL (Track 2 is the Bass)."
+  },
+  {
+   "id": "grid-track2-wts",
+   "group": "Buddy Grid",
+   "do": "Rhythm: hold 2; FM-1: turn SELECT back, tap SEL (Track 2 is WTS again)."
+  },
+  {
    "id": "grid-mixer",
    "group": "Buddy Grid",
    "do": "Rhythm: tap Mixer (Buddy Grid's Mixer)."
@@ -339,7 +349,7 @@
   {
    "id": "fm1-save",
    "group": "FM-1",
-   "do": "FM-1: tap SAVE, then HOME."
+   "do": "FM-1: tap SAVE (Track 2's WTS: every part to the card), then HOME."
   },
   {
    "id": "fm1-play",

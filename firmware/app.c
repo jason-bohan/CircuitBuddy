@@ -281,6 +281,17 @@ static void t2_pick_input(unsigned push,int sel){
     if(push&((1u<<B_HOME)|(1u<<B_SEQ))){t2_pick_close();return;}
     if(t2_pick_phase!=T2_PICK_READY)return;
     if(sel){t2_pick_choice=sel>0;cb_dirty=1;}
+    if((push&(1u<<B_SEL)) && !(t2_pick_token[0]|t2_pick_token[1]|t2_pick_token[2]|t2_pick_token[3])){
+        /* Opened on the hub (hub-engines.h: no bridge, so no token): switch here. The lane
+           keeps its patch after a clear, so Bass comes back with its edits. */
+        const unsigned before=track_two_bass_armed;
+        if(t2_pick_choice && !before){
+            track_two_blocked_keys|=cb_held;cb_park_primary_wts();
+            track_two_bass_session=plat_usb_session();track_two_bass_armed=1;
+        }else if(!t2_pick_choice)track_two_bass_clear();
+        if(before!=track_two_bass_armed)cb_knob_page=0;
+        t2_pick_close();return;
+    }
     if(push&(1u<<B_SEL)){
         const uint8_t q[]={240,125,67,66,111,6,1,4,
             t2_pick_token[0],t2_pick_token[1],t2_pick_token[2],t2_pick_token[3],t2_pick_choice,247};
@@ -825,7 +836,7 @@ static void cb_roll_jump_cr(void){
     plat_sysex_send(msg,sizeof msg);
     cb_say("CR grid -> note");
 }
-static int hp_gesture(unsigned v);   /* hub-parts.h: REC on Tracks 3-8 without the bridge */
+static int hp_gesture(unsigned v);   /* hub-parts.h: REC on Tracks 2-8 without the bridge */
 static void hp_key(unsigned pitch,unsigned velocity);
 static void cb_gesture(unsigned v){
     if(cb_page==CB_KIT && cb_direct_kit)return; /* read-only dock view */
@@ -1569,7 +1580,7 @@ static void cb_input(void){
     }
     if(cb_page==CB_RESAMPLE && !assigned_sample && (push&play) && !cb_record && cb_take_count)cb_trigger_take(60);
     if((cb_page==CB_RESAMPLE||cb_page==CB_WAVE) && (push&(1u<<B_SAVE)))rs_save_pressed();
-    else if(push&(1u<<B_SAVE))hpf_save_pressed();   /* hub-parts-file.h: Tracks 3-8 parts to the Rhythm card */
+    else if(push&(1u<<B_SAVE))hpf_save_pressed();   /* hub-parts-file.h: Tracks 2-8 parts to the Rhythm card */
     if(push & ((1u<<B_OCTUP)|(1u<<B_OCTDN)))cb_keyboard_octave((int)cb_octave+((push&(1u<<B_OCTUP))?1:-1));
 }
 static void cb_line(unsigned y,const char *s,uint16_t c){draw_text_box(8,y,224,&FONT_B,s,c,0);}
@@ -2648,6 +2659,8 @@ int app_expect(const char *what,int *got){
     else if(!strcmp(what,"cb_roll_page"))*got=(int)cb_roll_page;
     else if(!strcmp(what,"track_two_picker"))*got=t2_pick_phase;
     else if(!strcmp(what,"track_two_picked"))*got=t2_pick_choice;
+    else if(!strcmp(what,"track_two_bass"))*got=track_two_bass_armed;
+    else if(!strcmp(what,"track_two_bass_keys"))*got=bass_lane[BASS_TRACK_TWO_SLOT].count;
     else if(!strcmp(what,"track_two_cutoff"))*got=bass_lane[BASS_TRACK_TWO_SLOT].patch.cutoff;
     else if(!strcmp(what,"track_two_resonance"))*got=bass_lane[BASS_TRACK_TWO_SLOT].patch.resonance;
     else if(!strcmp(what,"track_two_decay"))*got=bass_lane[BASS_TRACK_TWO_SLOT].patch.decay;

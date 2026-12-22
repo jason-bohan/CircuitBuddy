@@ -1,13 +1,14 @@
 /* SPDX-License-Identifier: MPL-2.0
- * Tracks 3-8 parts on the hub (hub-parts.h), kept with the Rhythm project on its SD card.
+ * Tracks 2-8 parts on the hub (hub-parts.h), kept with the Rhythm project on its SD card.
  *
  * Over the bridge, web/engine-slots.js keeps each project's parts in the browser and its SD
  * archive. On the hub the FM-1 writes them to the loaded pack, as it writes Buddy Play's
  * knobs (buddy-play-knob-file.h): a 48 kHz mono WAV of 50 ms silence (so it is still a
  * playable sample) carrying a `cbpt` chunk:
- *   "CBP1", version 1, flags (bit 0: the Fill section exists), generation (16 bits),
- *   then 12 records, the Verse's Tracks 3-8 and then the Fill's: bars, note count (16 bits)
+ *   "CBP1", version 2, flags (bit 0: the Fill section exists), generation (16 bits),
+ *   then 14 records, the Verse's Tracks 2-8 and then the Fill's: bars, note count (16 bits)
  *   and that many notes of 4 bytes (step, pitch, velocity, gate), as hub-parts.h holds them.
+ *   Version 1 (before Track 2 had a part) has 12 records, Tracks 3-8; it still loads.
  * A full rack can pass 8 KB, so the write is the file service's multi-block order, as
  * resample-card-save.h writes a take: header with the size, 8 KB blocks each acknowledged,
  * the CRC, then the name.
@@ -17,9 +18,9 @@
  * shows empty), so the newest copy survives a failed write. Loading reads the newest, and
  * the other if that read fails.
  *
- * SAVE on the FM-1 (a Tracks 3-8 engine page or its roll) writes; nothing writes on its own.
+ * SAVE on the FM-1 (a Tracks 2-8 engine page or its roll) writes; nothing writes on its own.
  * When the Rhythm loads a project (its Program Change), the parts in RAM are cleared, since
- * they belonged to the old project, and the new project's file is read when a Tracks 3-8
+ * they belonged to the old project, and the new project's file is read when a Tracks 2-8
  * slot is first brought to the front in Buddy Grid with the transport stopped (opening a file
  * session can stop the Rhythm's transport). With no confirmed
  * project nothing is saved or loaded.
@@ -37,7 +38,7 @@ enum { HPF_IDLE, HPF_LOAD_SETTINGS, HPF_LOAD_LIST, HPF_READING, HPF_SAVE_SETTING
 struct hpf_state {
     uint8_t phase, slot[2], tried, target, block, glen, gi, grp[7];
     uint8_t load_pending, flags, pack, project;
-    uint8_t rd_rec, rd_hdr, rd_bad, rd_nb, rd_note[4], rd_flags;
+    uint8_t rd_rec, rd_hdr, rd_bad, rd_nb, rd_note[4], rd_flags, rd_parts;   /* rd_parts: the file's parts a section */
     uint16_t gen[2], newgen, readgen, size, pos, block_len, wire, wire_len, crc_lo, crc_hi;
     uint16_t rd_size, rd_left, rd_count;
     uint16_t cur_rec, cur_note, cur_sub, notes;   /* the write's cursor through the records */
@@ -68,7 +69,7 @@ static int hpf_same_project(struct hpf_state *f){
 static void hpf_digits(uint8_t *o,uint32_t v){for(unsigned i=0;i<8;i++)o[i]=(uint8_t)((v>>(28-4*i))&15u);}
 static int hpf_newer(unsigned a,unsigned b){unsigned d=(a+9999u-b)%9999u;return d && d<5000u;}
 
-/* The record r's part: r 0..5 the Verse's Tracks 3-8, 6..11 the Fill's; 0 when there is none. */
+/* The record r's part: r 0..6 the Verse's Tracks 2-8, 7..13 the Fill's; 0 when there is none. */
 static struct hp_part *hpf_part(struct hp_dir *d,unsigned r){
     unsigned fill=r>=HP_PARTS,i=r%HP_PARTS;
     if(fill==d->live)return &d->parts[i];
@@ -119,7 +120,7 @@ static void hpf_project(void){
     f->load_pending=1;
 }
 static void hpf_start_read(struct hpf_state *f,unsigned which){
-    f->tried=(uint8_t)which;f->rd_rec=0;f->rd_hdr=0;f->rd_bad=0;f->rd_nb=0;f->rd_size=0;f->rd_left=0;f->rd_flags=0;
+    f->tried=(uint8_t)which;f->rd_rec=0;f->rd_hdr=0;f->rd_bad=0;f->rd_nb=0;f->rd_size=0;f->rd_left=0;f->rd_flags=0;f->rd_parts=0;
     hp_clear();
     f->phase=HPF_READING;
     direct_begin(DR_PART_READ);
@@ -136,15 +137,16 @@ static void hpf_read_byte(unsigned pos,uint8_t b){
     if(pos<44 || pos>=44u+f->rd_size)return;
     unsigned p=pos-44;
     if(p<4){if(b!=(uint8_t)"CBP1"[p])f->rd_bad=1;return;}
-    if(p==4){if(b!=1)f->rd_bad=1;return;}
+    if(p==4){if(b!=1 && b!=2)f->rd_bad=1;f->rd_parts=(uint8_t)(b==1?HP_PARTS-1:HP_PARTS);return;}
     if(p==5){f->rd_flags=b;return;}
     if(p==6){f->readgen=b;return;}
     if(p==7){f->readgen|=(uint16_t)(b<<8);return;}
-    if(f->rd_rec>=HPF_RECORDS){f->rd_bad=1;return;}
+    if(f->rd_rec>=2u*f->rd_parts){f->rd_bad=1;return;}
     struct hp_dir *d=hp_table(1);
     if(!d){f->rd_bad=1;return;}
-    unsigned r=f->rd_rec;
-    if(r==HP_PARTS && (f->rd_flags&1u) && d->other_page==HP_NONE){
+    /* the record as this build numbers them: a version 1 file has no Track 2 part */
+    unsigned r=f->rd_parts==HP_PARTS?f->rd_rec:f->rd_rec/f->rd_parts*HP_PARTS+f->rd_rec%f->rd_parts+1u;
+    if(r>=HP_PARTS && (f->rd_flags&1u) && d->other_page==HP_NONE){
         /* the Fill exists: an empty table, filled by the records that follow */
         uint16_t page=hp_lease();
         if(page==HP_NONE){f->rd_bad=1;return;}
@@ -179,7 +181,7 @@ static unsigned hpf_payload_of(unsigned notes){return 8u+3u*HPF_RECORDS+4u*notes
 static int hpf_read_done(void){
     struct hpf_state *f=hpf(0);
     struct hp_dir *d=hp_table(0);
-    if(!f || !d || f->rd_bad || f->rd_rec!=HPF_RECORDS || f->readgen!=f->gen[f->tried] ||
+    if(!f || !d || f->rd_bad || !f->rd_parts || f->rd_rec!=2u*f->rd_parts || f->readgen!=f->gen[f->tried] ||
        44u+f->rd_size>direct.declared)return 0;
     f->phase=HPF_IDLE;
     direct_end();direct.quiet=plat_ms()+250;
@@ -227,7 +229,7 @@ static uint8_t hpf_file_byte(struct hpf_state *f,unsigned pos){
     if(pos<44+p){
         unsigned q=pos-44;
         if(q<4)return (uint8_t)"CBP1"[q];
-        if(q==4)return 1;
+        if(q==4)return 2;
         if(q==5)return f->flags;
         if(q<8)return hpf_le(f->newgen,q-6);
         return d?hpf_record_byte(f,d):0;
@@ -405,10 +407,10 @@ static void hpf_poll(void){
         if(f->wire>=f->wire_len)f->phase=HPF_BLOCK_ACK;
         return;
     }
-    /* A load waits for a Tracks 3-8 slot in front (parts matter only there, and other card
+    /* A load waits for a Tracks 2-8 slot in front (parts matter only there, and other card
        jobs go first) and a stopped transport. */
     if(!f->load_pending || direct.job!=DR_IDLE || direct.quiet || cb_led_transport || !direct.known_project ||
-       hub_focus<2 || hub_focus>7)return;
+       hub_focus<1 || hub_focus>7)return;
     if(f->load_pending==2){f->load_pending=0;hpf_start_read(f,f->tried);return;}
     f->load_pending=0;
     f->phase=HPF_LOAD_SETTINGS;f->pack=direct.pack;f->project=(uint8_t)direct.project;
@@ -426,10 +428,10 @@ static void hpf_failed(void){
 }
 /* Unplugged: forget the listing; the parts in RAM stay until the next project loads. */
 static void hpf_reset(void){if(hpf_page!=HP_NONE){hp_give(hpf_page);hpf_page=HP_NONE;}}
-/* SAVE on the FM-1 with a Tracks 3-8 engine in front, on the hub. 1 when handled here. */
+/* SAVE on the FM-1 with a Tracks 2-8 engine in front, on the hub. 1 when handled here. */
 static int hpf_save_pressed(void){
     unsigned slot=cb_slot_number;
-    if(!direct.connected || slot<2 || slot>7 || !hp_plays(slot))return 0;
+    if(!direct.connected || slot<1 || slot>7 || !hp_plays(slot))return 0;
     if(cb_page!=CB_ROLL && cb_page!=CB_BASS && cb_page!=CB_SYNTH && cb_page!=CB_CHORD && cb_page!=CB_FM && cb_page!=CB_ORGAN)return 0;
     struct hp_dir *d=hp_table(0);
     if(!direct.have_pack || !direct.known_project){direct_status("Reload the Rhythm project to save");return 1;}
