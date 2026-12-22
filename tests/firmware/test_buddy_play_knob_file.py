@@ -212,6 +212,39 @@ class KnobFile(unittest.TestCase):
         script += ["wait 60", "expect direct_job 0", f"expect knob_slot0 {target}", BEACON]
         return self.play(script)
 
+    def save_during_change(self, change, before_header_ack=False):
+        rows = [(0, "00_Kick.wav"), (1, "01_Snare.wav"), (3, "03_Ember Bass.wav")]
+        handle = [5, 1, 2]
+        script = open_pack(rows) + ["wait 80", BEACON, "wait 40", "expect bp_ready 2", "turn K1 -72 5", "wait 40",
+                                    "tap SAVE", "wait 40"]
+        script += pack_listing(rows) + ["wait 40", "expect direct_job 11"]
+        script += ack() + ["wait 40"]
+        if before_header_ack:
+            script += change + ["wait 40"]
+            script += ack(*nib(0), 5, 2, 2) + ["wait 40"]
+        script += ack(*nib(0), *handle) + ["wait 900", BEACON, "wait 500"]
+        script += ack(*nib(1), *handle) + ["wait 60"]
+        if not before_header_ack:
+            script += change + ["wait 40"]
+        script += ack(*nib(2), *handle) + ["wait 60"] + ack(*handle) + ["wait 60"]
+        return self.play(script)
+
+    def test_project_switch_before_rename_cannot_save_under_the_new_project(self):
+        _, _, data, crc, _, rename = self.written(self.save_during_change(["usbh midi CF 05 00"]))
+        self.assertEqual(bytes(rename[4:]), b"02_CB Knobs 05-0001.wav")
+        self.assertEqual(int("".join(f"{d:x}" for d in crc[12:20]), 16), zlib.crc32(data))
+        expected = DEFAULTS.copy()
+        expected[CUTOFF] = 55
+        self.assertEqual(data[54:71], session_row(expected))
+
+    def test_pack_switch_cannot_retarget_any_part_of_the_write(self):
+        change = frame(PREFIX[:6] + [9, 0, 1, 2, 3, 4, 10, 6, 7, *([0] * 10), 2])
+        sent, block, _, crc, header, rename = self.written(self.save_during_change(change, True))
+        self.assertEqual(header[9:12], [5, 1, 2])
+        self.assertEqual(block[9:12], [5, 1, 2])
+        self.assertEqual(crc[9:12], [5, 1, 2])
+        self.assertEqual(rename[1:4], [5, 1, 2])
+
     def written(self, midi):
         sent = sent_messages(midi)
         block = next(m for m in sent if m[:1] == [2])

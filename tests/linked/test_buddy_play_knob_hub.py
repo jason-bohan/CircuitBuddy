@@ -1,0 +1,164 @@
+"""Test Buddy Play knob saves directly on a writable synthetic test hub."""
+import io
+import sys
+import tempfile
+import unittest
+import wave
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from chain import Chain, build_serve_host
+from hub_walkthrough import BLUNT, BP_CARD
+from rhythm_standin import RhythmStandin
+
+try:
+    import unicorn
+except ImportError:
+    unicorn = None
+
+FILES = [0xF0, 0, 32, 41, 1, 99, 3]
+
+
+@unittest.skipIf(unicorn is None, "unicorn is not installed")
+class BuddyPlayKnobHub(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.folder.cleanup)
+        cls.host = build_serve_host(cls.folder.name, hub=True)
+
+    def rig(self, saved=None, edit=True):
+        c = Chain(self.host, {}, card=BP_CARD, hub=True)
+        self.addCleanup(c.close)
+        c.rhythm = RhythmStandin(image=BLUNT.read_bytes(), pack=7)
+        c.card.accept_writes = True
+        if saved is not None:
+            c.card.samples[2] = saved
+        c.to_bridge("rhythm", [0xCF, 5])
+        for i in (3, 4, 5):
+            c.rhythm_tap(i)
+        c.pump(3000)
+        self.assertEqual(c.fm1_value("bp_ready"), 2, c.hub_log_text(100))
+        if edit:
+            c.fm1_turn("K1", -12)
+            c.pump(300)
+        return c
+
+    def verify(self, c, original):
+        self.assertEqual(c.card.written, [(2, "02_CB Knobs 06-0001.wav", True)])
+        self.assertTrue({k: v for k, v in c.card.samples.items() if k != 2} == original)
+        _, data = c.card.samples[2]
+        self.assertEqual(data[36:40], b"cbks")
+        with wave.open(io.BytesIO(data), "rb") as f:
+            self.assertEqual((f.getframerate(), f.getsampwidth(), f.getnchannels(), f.getnframes()),
+                             (48000, 2, 1, 2400))
+            self.assertEqual(f.readframes(2400), bytes(4800))
+        self.assertEqual(c.fm1_value("direct_job"), 0)
+        return data[54] & 127
+
+    def test_knobs_save_and_fresh_host_restores(self):
+        c = self.rig()
+        original = dict(c.card.samples)
+        c.fm1_tap("SAVE")
+        c.pump(4000)
+        cutoff = self.verify(c, original)
+        self.assertLess(cutoff, 127)
+        restored = self.rig(saved=c.card.samples[2], edit=False)
+        self.assertIn((5, 7, 2), restored.card.reads)
+        cutoffs = [m[2] for _, way, m in restored.hub_log
+                   if way == "F->R" and len(m) == 3 and m[0] & 0xF0 == 0xB0 and m[1] == 27]
+        self.assertEqual(cutoffs[-1], cutoff)
+        self.assertEqual(restored.card.writes, [])
+
+    def test_late_project_change_cannot_retarget_name(self):
+        c = self.rig()
+        original = dict(c.card.samples)
+        answer = c.card.answer
+        switched = []
+
+        def during_crc(msg):
+            replies = answer(msg)
+            if msg[:8] == FILES + [3] and not switched:
+                switched.append(True)
+                return [[0xCF, 6], *replies]
+            return replies
+
+        c.card.answer = during_crc
+        c.fm1_tap("SAVE")
+        c.pump(4000)
+        self.assertTrue(switched)
+        self.verify(c, original)
+
+    @staticmethod
+    def room(c, budget):
+        result = c.fm1_cmd(f"usbh room {budget}", lambda t: t.startswith(("ok", "fail")))
+        if result[-1] != "ok":
+            raise AssertionError(result)
+
+    def stall_header(self, c, budget):
+        answer = c.card.answer
+
+        def stall(msg):
+            replies = answer(msg)
+            if msg[:8] == FILES + [1] and msg[19] == 1:
+                c.card.answer = answer
+                self.room(c, budget)
+            return replies
+
+        c.card.answer = stall
+
+    def test_short_stall_resumes(self):
+        c = self.rig()
+        original = dict(c.card.samples)
+        self.stall_header(c, 0)
+        c.fm1_tap("SAVE")
+        c.pump(1800)
+        self.assertEqual(c.fm1_value("direct_job"), 11)
+        self.room(c, -1)
+        c.pump(4000)
+        self.assertLess(self.verify(c, original), 127)
+
+    def test_stall_times_out_then_saves_same_edits(self):
+        for budget in (0, 24):
+            with self.subTest(budget=budget):
+                self.check_stall(budget)
+
+    def check_stall(self, budget):
+        c = self.rig()
+        original = dict(c.card.samples)
+        cutoff = [m[2] for _, way, m in c.hub_log
+                  if way == "F->R" and len(m) == 3 and m[0] & 0xF0 == 0xB0 and m[1] == 27][-1]
+        deliver = c._hub_out
+        aborted = []
+
+        def resync(data):
+            if c._hub_sysex and data[0] == 0xF0:
+                aborted.append(bytes(c._hub_sysex))
+                c._hub_sysex = []
+            deliver(data)
+
+        c._hub_out = resync
+        self.stall_header(c, budget)
+        start = len(c.hub_log)
+        c.fm1_tap("SAVE")
+        c.pump(700)
+        self.assertEqual(c.fm1_value("direct_job"), 11)
+        self.assertEqual(bool(c._hub_sysex), budget > 0)
+        c.pump(2500)
+        c._hub_in(FILES + [4] + [0]*8 + [5, 7, 2, 0xF7])
+        c.pump(2500)
+        self.assertEqual(c.fm1_value("direct_connected"), 1)
+        self.assertEqual(c.fm1_value("direct_job"), 0)
+        self.assertEqual(c.card.written, [])
+        self.assertFalse(any(m[:8] == FILES + [7] for _, way, m in c.hub_log[start:] if way == "F->R"))
+        self.room(c, -1)
+        c.pump(700)
+        self.assertFalse(c.card.session)
+        self.assertEqual(bool(aborted), budget > 0)
+        c.fm1_tap("SAVE")
+        c.pump(4000)
+        self.assertEqual(self.verify(c, original), cutoff)
+
+
+if __name__ == "__main__":
+    unittest.main()
