@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "linked"))
 from hub_rig import NOTE, SAMPLE, HubRig  # noqa: E402
 
 CB_ROLL, CB_BASS = 10, 13
+PITCH, VELOCITY, LENGTH = 0, 1, 3           # Buddy Grid macro knobs on the Note grid, zero-based
 
 
 def bass_on_track_3(rig):
@@ -81,6 +82,43 @@ class HubParts(unittest.TestCase):
         rig.expect("hub_part_notes", 0)
         rig.expect("hub_part_rec", 4)
         result = rig.run()
+        self.assertFalse(result.failures, "\n".join(result.failures))
+
+    def test_a_held_step_edits_its_note(self):
+        rig = HubRig()
+        bass_on_track_3(rig)
+        rig.rhythm_tap(NOTE)
+        tap(rig, 0)                          # step 1
+        rig.expect("hub_part_gate", 5)
+        rig.expect("hub_part_velocity", 96)
+        rig.rhythm_pad(0)                    # hold step 1
+        rig.wait(60)
+        rig.rhythm_knob(LENGTH, 16)          # Length: the held note's gate grows by 16 ticks
+        rig.wait(100)
+        rig.rhythm_pad(0, 0)
+        rig.wait(100)
+        rig.expect("hub_part_gate", 21)
+        rig.expect("hub_part_notes", 1)      # holding the pad did not toggle it again
+        rig.rhythm_pad(0)
+        rig.wait(60)
+        rig.rhythm_knob(VELOCITY, -10)       # macro 2: velocity
+        rig.wait(100)
+        rig.rhythm_pad(0, 0)
+        rig.wait(100)
+        rig.expect("hub_part_velocity", 86)
+        rig.expect("hub_part_pitch", 63)     # the top row of the Note grid
+        rig.rhythm_pad(0)
+        rig.wait(60)
+        rig.rhythm_knob(PITCH, 2)            # macro 1: up two semitones
+        rig.wait(100)
+        rig.rhythm_pad(0, 0)
+        rig.wait(100)
+        rig.expect("hub_part_pitch", 65)
+        rig.rhythm_knob(LENGTH, 16)          # nothing held: nothing changes
+        rig.wait(100)
+        rig.expect("hub_part_gate", 21)
+        result = rig.run()
+        self.assertIn(0xAA, [s for s, _, _ in rig.sent], "Buddy Grid sent its held-step select")
         self.assertFalse(result.failures, "\n".join(result.failures))
 
     def test_a_resample_track_keeps_no_part(self):

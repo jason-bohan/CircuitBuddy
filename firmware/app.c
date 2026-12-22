@@ -2591,9 +2591,7 @@ int app_expect(const char *what,int *got){
     if(!strcmp(what,"direct_connected"))*got=direct.connected;
     else if(!strcmp(what,"direct_job"))*got=direct.job;
     else if(!strcmp(what,"bp_ready"))*got=direct.bp_ready;
-    else if(!strcmp(what,"hub_part_notes"))*got=(int)hp_total();
-    else if(!strcmp(what,"hub_part_plays"))*got=(int)hp_plays_count();
-    else if(!strcmp(what,"hub_part_rec")){struct hp_dir *d=hp_table(0);*got=d?d->rec_state:0;}
+    else if(!strncmp(what,"hub_part_",9))*got=hp_probe(what+9);
     else if(!strcmp(what,"knob_slot0"))*got=bp_ks.slot[0];
     else if(!strcmp(what,"knob_gen0"))*got=bp_ks.gen[0];
     else if(!strcmp(what,"knob_slot1"))*got=bp_ks.slot[1];
