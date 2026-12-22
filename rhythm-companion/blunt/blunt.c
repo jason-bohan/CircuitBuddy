@@ -10,9 +10,9 @@
 MC_CAPABILITY(MC_CAP_PW, 0x3f4);
 #define MAILBOX ((volatile uint32_t *)0x3f4u)
 
-enum { BUTTON_NOTE = 9, BUTTON_SAMPLE_REC = 18, BUTTON_DOWN = 19, BUTTON_UP = 20, BUTTON_PROJECTS = 26, BUTTON_SHIFT = 27 };
+enum { BUTTON_NOTE = 9, BUTTON_MIXER = 14, BUTTON_SAMPLE_REC = 18, BUTTON_DOWN = 19, BUTTON_UP = 20, BUTTON_PROJECTS = 26, BUTTON_SHIFT = 27 };
 struct picker {
-    uint8_t leds[96], mask, shift, closing, send, keyboard, bend;
+    uint8_t leds[96], mask, shift, closing, send, keyboard, bend, mixer;
     uint8_t used, known, op, seq, bank, wait;   /* tracks with notes, tracks read, the read in flight */
     uint8_t running;                            /* the transport runs (clock START/PULSE until STOP) */
     uint32_t held;
@@ -101,7 +101,7 @@ static unsigned announce(void) {
 void init(uint8_t *leds) {
     mc_clear(leds);
     mc_led_table(PICK->leds);
-    PICK->mask = PICK->shift = PICK->closing = PICK->send = PICK->keyboard = PICK->bend = 0;
+    PICK->mask = PICK->shift = PICK->closing = PICK->send = PICK->keyboard = PICK->bend = PICK->mixer = 0;
     PICK->held = 0;
     PICK->used = PICK->known = PICK->op = PICK->seq = PICK->bank = PICK->wait = 0;
     PICK->running = 0;
@@ -123,9 +123,13 @@ void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
     /* Held Sample Rec: the slides and shoegaze moves on the FM-1, AF 88+knob: 1 Pitch and
      * 2 Mod slow, 3 and 4 fast, 5 Wash, 6 Echo, 7 Fuzz, 8 Swirl. */
     if (kind == 2 && index == BUTTON_SAMPLE_REC) { PICK->bend = !!value; return; }
+    /* Held Mixer: knob k is track k's level, AF 48+k (as Buddy Grid's held-Mixer word). The
+     * FM-1 sends a drum track its Level and turns Output for the Buddy Play tracks. */
+    if (kind == 2 && index == BUTTON_MIXER) { PICK->mixer = !!value; return; }
     if (kind == 5 && index < 8 && value && PICK->mask) {
         int d = 64 + (int16_t)value;
-        midi(0xafu | (((PICK->bend ? 88u : 80u) + index) << 8) | ((unsigned)(d < 1 ? 1 : d > 127 ? 127 : d) << 16));
+        unsigned base = PICK->mixer ? 48u : PICK->bend ? 88u : 80u;
+        midi(0xafu | ((base + index) << 8) | ((unsigned)(d < 1 ? 1 : d > 127 ? 127 : d) << 16));
         return;
     }
     /* Note with no track chosen (or Shift + Note in the simulator): one tap chooses every

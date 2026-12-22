@@ -21,6 +21,7 @@ static struct {
     uint32_t bp_pads;               /* 08blunt.mod keyboard keys held, bit = semitone 0..24 */
     uint8_t bp_pad_vel[25];
     int8_t bp_pad_octave;           /* pending octave steps from the Rhythm's Up/Down */
+    int8_t bp_out_turn;             /* Mixer held in 08blunt.mod: pending Output detents for the Buddy Play tracks */
     int8_t bp_turn[16];             /* pending Rhythm knob detents from 08blunt.mod: macros, then with Sample Rec held */
     uint8_t pack,project,known_project,row,wanted,slot[8],start[8],length[8],channels[8],live_slot[8],live_mask;
     uint8_t header[112],seen[16],project_header[8],mask,group,streaming,bad;
@@ -345,13 +346,26 @@ static void direct_play_picked(void){
     direct.bp_prepared=0;direct_end();
     if(!bp_store_names_done())direct.bp_ready=1;   /* else after this project's knob file is read */
 }
+/* A track's mixer trim on the hub (no bridge): percent in the shared mixer_level, as the
+   Buddy Mixer shows it, sent as the track's Level (CC 29). The bridge sends the project's
+   Level times the trim; the FM-1 can't read the saved Level, so it takes 100, the
+   Rhythm's default, and a trim never raises a track past it. 0 if the link was busy. */
+static int direct_track_level(unsigned k,unsigned percent){
+    unsigned ch=k<8?direct.channels[k]:15;
+    if(!direct.connected || ch>=15 || !plat_midi_out_room(TO_USB))return 0;
+    if(percent>100)percent=100;
+    mixer_level[k]=(unsigned char)percent;mixer_dirty=1;
+    plat_midi_send(11u|((0xb0u+ch)<<8)|(29u<<16)|(percent<<24),TO_USB);
+    direct_status("Track level");cb_dirty=1;
+    return 1;
+}
 static void direct_finish_frame(unsigned n){
     const uint8_t *h=direct.header;
     if(cb_module_view && n<=sizeof direct.header)modules_reply(h,n);
     if(n>=26 && !memcmp(h,direct_prefix,6) && h[6]==9 && h[25]<32){
         unsigned changed=direct.have_pack && h[25]!=direct.pack;
         unsigned kit_was_loading=direct.kit_loading;
-        if(changed)direct.bp_listed=0;
+        if(changed){direct.bp_listed=0;for(unsigned i=0;i<8;i++)mixer_level[i]=100;mixer_dirty=1;}   /* the pack brings its own levels */
         if(changed){rs_cancel();direct_retire_wave();direct_kit_clear();direct_cache_clear();direct.have_map=direct.known_project=direct.live_mask=0;direct.wanted=0;}
         unsigned remapped=memcmp(direct.channels,h+7,8)!=0;
         if(changed || remapped)direct.bp_ready=0;
@@ -541,6 +555,20 @@ static int direct_event(uint32_t pkt){
        key 24 + semitone with the velocity (0 releases), key 127 = 63 / 65 octave down / up. */
     /* 08blunt.mod's Rhythm knobs: AF 80+knob, 64 + detents (Buddy Grid's relative words);
        with Sample Rec held, knobs 1-4 are Pitch and 5-8 Mod at four ranges and speeds, AF 88-95. */
+    /* Mixer held in 08blunt.mod, knob k (AF 48+k): a Buddy Play track's knob turns Output,
+       since the FM-1 streams those tracks' Level; any other track's trim is set directly. */
+    if(cin==10 && status==0xaf && key>=48 && key<=55 && direct.bp_mask && v>=1 && v<=127){
+        unsigned k=key-48;
+        int d=(int)v-64;
+        if(direct.bp_mask&(1u<<k)){
+            int t=direct.bp_out_turn+d;
+            direct.bp_out_turn=(int8_t)(t<-100?-100:t>100?100:t);
+        }else{
+            int level=(int)mixer_level[k]+d;
+            direct_track_level(k,(unsigned)(level<0?0:level>100?100:level));
+        }
+        return 1;
+    }
     if(cin==10 && status==0xaf && key>=80 && key<=95 && direct.bp_mask && v>=1 && v<=127){
         int t=direct.bp_turn[key-80]+(int)v-64;
         direct.bp_turn[key-80]=(int8_t)(t<-100?-100:t>100?100:t);
@@ -597,6 +625,8 @@ static int direct_event(uint32_t pkt){
     if(status==0xcf && key<64){
         direct_retire_wave();direct_kit_clear();direct_cache_clear();
         direct.bp_ready=0;
+        for(unsigned i=0;i<8;i++)mixer_level[i]=100;   /* the new project brings its own levels */
+        mixer_dirty=1;
         direct.project=key;direct.known_project=1;direct.have_map=direct.live_mask=direct.wanted=0;
         if(direct.job!=DR_IDLE && !direct_writing())direct_fail("Project changed - tap again");
     }
