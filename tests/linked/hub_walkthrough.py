@@ -60,7 +60,7 @@ CB_DRUM, CB_ROLL, CB_KIT, CB_SLOT, CB_BASS = 8, 10, 11, 12, 13
 CB_ENGINES, CB_CHORD, CB_FM, CB_ORGAN, CB_FORMANT, CB_BUDDY_PLAY = 9, 14, 15, 16, 17, 18
 # FM-1 state kept for every step: what changed is logged
 STATE = ["cb_page", "slot_number", "slot_kind", "hub_focus", "direct_slot", "direct_view", "mixer_open",
-         "mixer_selected", "cb_arp_open", "cb_arp_mode", "vz_open", "packs_overlay", "module_overlay",
+         "mixer_selected", "mixer_ink2", "cb_arp_open", "cb_arp_mode", "vz_open", "packs_overlay", "module_overlay",
          "take_phase", "cb_track_fx", "cb_record_lamp", "cb_knob_page", "cb_roll_page", "cb_roll_base", "dock_kit_held",
          "kit_active", "track_two_picker", "cb_take_count", "card_writes", "formant_morph", "bp_ready"]
 SILENT_DB = -70      # quieter than this, the FM-1 played nothing (its WAV is not kept)
@@ -174,8 +174,8 @@ STEPS = [
          act=rhythm_tap(SAMPLE) + rhythm_hold(1), expect={"track_two_picker": 1}, gap=2),
     dict(id="grid-mixer", group="Buddy Grid", do="Rhythm: tap Mixer (Buddy Grid's Mixer).",
          act=rhythm_tap(MIXER), expect={"mixer_open": 1}),
-    dict(id="grid-mixer-number", group="Buddy Grid", do="Rhythm: hold Mixer, tap 3, let go.",
-         act=rhythm_hold(MIXER, 2), expect={"mixer_selected": 3}, gap=4),
+    dict(id="grid-mixer-number", group="Buddy Grid", do="Rhythm: hold Mixer, tap 3, let go (Track 3's colour).",
+         act=rhythm_hold(MIXER, 2), expect={"mixer_ink2": 3}),
     dict(id="grid-mixer-close", group="Buddy Grid", do="Rhythm: tap Mixer again (close it).",
          act=rhythm_tap(MIXER), expect={"mixer_open": 0}),
     dict(id="grid-mixer-arp", group="Buddy Grid", do="Rhythm: tap Sample, 3; hold Mixer and tap Note (ARP).",
@@ -183,7 +183,7 @@ STEPS = [
     dict(id="grid-arp-close", group="Buddy Grid", do="FM-1: tap ARP (close the arpeggiator).",
          act=fm1_tap("ARP"), expect={"cb_arp_open": 0}),
     dict(id="grid-layout", group="Buddy Grid", do="Rhythm: tap Sample, 1, then Pattern Settings (kit layout).",
-         act=rhythm_tap(SAMPLE, 0, PATTERN_SETTINGS), expect={"cb_page": CB_KIT}, gap=5),
+         act=rhythm_tap(SAMPLE, 0, PATTERN_SETTINGS), expect={"cb_page": CB_KIT}),
     dict(id="grid-layout-leave", group="Buddy Grid", do="Rhythm: tap Pattern Settings again (leave the layout).",
          act=rhythm_tap(PATTERN_SETTINGS)),
     dict(id="grid-rec-replace", group="Buddy Grid", do="Rhythm: hold Record, tap 8 (Replace), let go.",
