@@ -9,7 +9,7 @@
    - A5 24..48 vel (the slot keyboard) and A5 127 63/65 (Up/Down): the slot's engine
      plays live, two octaves below the FM-1's keys, as the bridge plays it.
    Track 2's keyboard plays its WTS (slot 1) the same way, unless Track 2 is the Bass.
-   Not here: recorded phrases (the bridge's sequencer), Track 2's WTS/Bass switch (needs
+   Recorded parts for Tracks 3-8 are in hub-parts.h. Not here: Track 2's WTS/Bass switch (needs
    the Rhythm's agreement over the bridge) and saving the rack with the project. */
 static uint8_t hub_focus;     /* rack slot in front in Buddy Grid: 1 Track 2's WTS, 2..7, 0 none */
 static uint32_t hub_pads;     /* slot keyboard keys held, bit = key 0..24 */
@@ -49,8 +49,10 @@ static void hub_open(unsigned slot){
     cb_dirty=1;
 }
 static int hub_formant_event(unsigned status,unsigned key,unsigned v);
+static int hp_event(unsigned status,unsigned key,unsigned v);   /* hub-parts.h: the Note grid on Tracks 3-8 */
 /* A Buddy Grid word that the bridge would answer; 1 when it is handled here. */
 static int hub_event(unsigned status,unsigned key,unsigned v){
+    if(hp_event(status,key,v))return 1;
     if(hub_formant_event(status,key,v))return status==0xaf && key==119?0:1;   /* Formant on Track 8 */
     if(status==0xaf && key==119 && v>=9 && v<=15){
         unsigned slot=v==9?1:v-8;
