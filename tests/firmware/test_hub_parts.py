@@ -1,0 +1,73 @@
+"""Recorded parts for Tracks 3-8 on the hub, without the laptop bridge (firmware/hub-parts.h).
+
+Buddy Grid's Note grid on an FM-1 engine track edits a part the FM-1 keeps in pages leased
+from the Resample pool, the FM-1 shows its roll page, and the Rhythm's clock plays it. The
+real Buddy Grid module drives the FM-1 host through tests/linked/hub_rig.py."""
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "linked"))
+from hub_rig import NOTE, SAMPLE, HubRig  # noqa: E402
+
+CB_ROLL, CB_BASS = 10, 13
+
+
+def bass_on_track_3(rig):
+    rig.rhythm_tap(SAMPLE)
+    rig.rhythm_tap(2)                    # number 3: Track 3, Choose engine
+    rig.fm1("spin SELECT 2", "tap SEL")  # WTS -> Resample -> Bass
+    rig.expect("track_kind3", 4)
+    rig.expect("cb_page", CB_BASS)
+
+
+def tap(rig, pad):
+    rig.rhythm_pad(pad)
+    rig.wait(60)
+    rig.rhythm_pad(pad, 0)
+
+
+def clocks(rig, n, start=False):
+    if start:
+        rig._send([[0xFA, 0, 0]])
+    for _ in range(n):
+        rig._send([[0xF8, 0, 0]])
+        rig.script.append("wait 20")
+
+
+class HubParts(unittest.TestCase):
+    def test_note_grid_draws_shows_and_plays_a_part(self):
+        rig = HubRig()
+        bass_on_track_3(rig)
+        rig.rhythm_tap(NOTE)                 # Track 3's Note grid
+        rig.expect("cb_page", CB_ROLL)
+        tap(rig, 0)                          # step 1, the top row's pitch
+        tap(rig, 4)                          # step 5
+        rig.expect("hub_part_notes", 2)
+        rig.expect("cb_page", CB_ROLL)
+        clocks(rig, 30, start=True)          # Start, then 30 pulses: steps 1 and 5 play (pulses 0 and 24)
+        rig.expect("hub_part_plays", 2)
+        rig._send([[0xFC, 0, 0]])
+        tap(rig, 0)                          # tap a drawn step again: the note goes
+        rig.expect("hub_part_notes", 1)
+        tap(rig, 4)
+        rig.expect("hub_part_notes", 0)      # an empty part gives its note page back
+        result = rig.run()
+        self.assertIn(0xAB, [s for s, _, _ in rig.sent], "Buddy Grid sent its step taps")
+        self.assertFalse(result.failures, "\n".join(result.failures))
+
+    def test_a_resample_track_keeps_no_part(self):
+        rig = HubRig()
+        rig.rhythm_tap(SAMPLE)
+        rig.rhythm_tap(2)
+        rig.fm1("spin SELECT 1", "tap SEL")  # WTS -> Resample
+        rig.expect("track_kind3", 3)
+        rig.rhythm_tap(NOTE)
+        tap(rig, 0)
+        rig.expect("hub_part_notes", 0)
+        result = rig.run()
+        self.assertFalse(result.failures, "\n".join(result.failures))
+
+
+if __name__ == "__main__":
+    unittest.main()
