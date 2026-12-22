@@ -1,0 +1,280 @@
+"""Record and decode the Rhythm's SPI2 traffic to its DSP56724 sound chip in Renode.
+
+    python3 tools/rhythm-renode/dsp_trace.py run --stage STAGE --out build/rhythm-renode/dsp-trace-1
+    python3 tools/rhythm-renode/dsp_trace.py decode build/rhythm-renode/dsp-trace-1/trace.txt
+
+`run` boots the stage's 7474 image with RhythmDspRecorder on SPI2, attaches USB, plays a fixed
+scenario (notes on every track, velocities, mixer and FX CCs, Start/Stop) and writes trace.txt and
+summary.json. `decode` splits the trace at the scenario markers and turns bytes into 24-bit frames,
+bootstrap blocks and GPIO edges. See docs/RHYTHM_DSP_LINK.md.
+
+The trace and the decoded output contain words of Novation's DSP program. Keep both in build/.
+"""
+from __future__ import annotations
+
+import argparse
+import collections
+import json
+import os
+import re
+from pathlib import Path
+import subprocess
+import sys
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from live_usb_bridge import DEFAULT_RENODE_BIN, DEFAULT_STAGE_DIR, _is_windows, to_wsl_path  # noqa: E402
+
+STOCK_SPI2 = "spi2Idle: SPI.RhythmDspBusObserver @ spi2"
+RECORDER_SPI2 = "spi2Idle: SPI.RhythmDspRecorder @ spi2"
+STAGE_FILES = ("panel-board.repl", "flash-board.repl", "rhythm-usb.repl", "rhythm-panel.repl",
+               "RhythmPanelADC.cs", "RhythmNor.cs", "STM32F7_QuadSPI.cs", "nor.bin", "rhythm.bin")
+
+
+# ---- run --------------------------------------------------------------------------------------------------------
+
+def recorder_panel_repl(stock: str) -> str:
+    """The stage's panel description with the recorder in place of the one-word SPI2 stand-in."""
+    if stock.count(STOCK_SPI2) != 1:
+        raise ValueError("rhythm-panel.repl has no single RhythmDspBusObserver on spi2")
+    return stock.replace(STOCK_SPI2, RECORDER_SPI2, 1)
+
+
+def gpio_ports(board: str) -> str:
+    """GPIO port letters the stage's board declares (directly or through the stock F746 description)."""
+    found = sorted(set(re.findall(r"^gpioPort([A-K])\s*:", board, re.M)))
+    if found:
+        return "".join(found)
+    return "ABCDEFGHIJK" if "stm32f746.repl" in board else ""
+
+
+def build_resc(stage: Path, out: Path, boot_ms: int, ports: str, wsl: bool) -> str:
+    p = to_wsl_path if wsl else str
+    s, o, h = p(stage), p(out), p(HERE)
+    hooks = ""
+    for port in ports:
+        hooks += (f'sysbus SetHookBeforePeripheralWrite gpioPort{port} '
+                  f'"if offset in (0x14, 0x18): machine[\'sysbus.spi2.spi2Idle\'].Gpio(\'{port}\', offset, value)"\n')
+    return f"""mach create "Rhythm DSP trace"
+include @{s}/RhythmPanelADC.cs
+include @{h}/RhythmDspRecorder.cs
+machine LoadPlatformDescription @{s}/panel-board.repl
+include @{s}/RhythmNor.cs
+include @{s}/STM32F7_QuadSPI.cs
+machine LoadPlatformDescription @{s}/flash-board.repl
+machine LoadPlatformDescription @{s}/rhythm-usb.repl
+machine LoadPlatformDescription @{o}/rhythm-panel-recorder.repl
+sysbus LoadBinary @{s}/nor.bin 0x90000000
+sysbus LoadBinary @{s}/rhythm.bin 0x08010000
+sysbus.cpu VectorTableOffset 0x08010000
+sysbus.cpu SP 0x20050000
+sysbus.cpu PC 0x8069589
+{hooks}python "import sys; sys.path.insert(0, '{s}'); sys.path.insert(0, '{h}')"
+python "execfile('{h}/dsp_trace_session.py')"
+python "run_dsp_capture(self.Machine, '{o}/trace.txt', '{o}/summary.json', boot_ms={boot_ms})"
+quit
+"""
+
+
+def run(args) -> int:
+    stage, out = Path(args.stage).resolve(), Path(args.out).resolve()
+    missing = [f for f in STAGE_FILES if not (stage / f).is_file()]
+    if missing:
+        sys.exit(f"{stage}: missing {', '.join(missing)} (make a --midi stage with flash_probe.py first)")
+    if out.exists():
+        sys.exit(f"{out} exists: use a new output folder")
+    out.mkdir(parents=True)
+    (out / "rhythm-panel-recorder.repl").write_text(
+        recorder_panel_repl((stage / "rhythm-panel.repl").read_text(encoding="utf-8")), encoding="utf-8")
+    wsl = _is_windows()
+    resc = out / "dsp_trace.resc"
+    ports = "" if args.no_gpio else gpio_ports((stage / "panel-board.repl").read_text(encoding="utf-8", errors="replace"))
+    resc.write_text(build_resc(stage, out, args.boot_ms, ports, wsl), encoding="utf-8")
+    if wsl:
+        cmd = ["wsl", "bash", "-c", f"cd {to_wsl_path(stage)} && {args.renode} --disable-xwt --plain --console {to_wsl_path(resc)}"]
+    else:
+        cmd = [args.renode, "--disable-xwt", "--plain", "--console", str(resc)]
+    with open(out / "renode.log", "w", encoding="utf-8") as log:
+        rc = subprocess.run(cmd, cwd=None if wsl else stage, stdout=log, stderr=subprocess.STDOUT,
+                            timeout=args.timeout).returncode
+    summary = out / "summary.json"
+    if not summary.is_file():
+        print((out / "renode.log").read_text(encoding="utf-8", errors="replace")[-3000:])
+        sys.exit(f"Renode exited {rc} without summary.json")
+    s = json.loads(summary.read_text(encoding="utf-8"))
+    print(json.dumps({k: s.get(k) for k in ("ms", "spi2_bytes", "spi2_recorded", "status_query_matches",
+                                            "transmissions", "error")}, indent=1))
+    if (out / "trace.txt").is_file():
+        report = decode_file(out / "trace.txt")
+        (out / "decoded.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
+        print(render(report))
+    return 0 if not s.get("error") else 1
+
+
+# ---- decode -----------------------------------------------------------------------------------------------------
+
+def parse(lines):
+    """Trace lines -> events: ('B', us, mosi, miso) | ('F', us) | ('G', us, port, offset, value) | ('M', us, text)."""
+    for line in lines:
+        if not line or line[0] == "#":
+            continue
+        kind, rest = line[0], line[2:].rstrip("\n")
+        if kind == "B":
+            us, mosi, miso = rest.split(" ")
+            yield ("B", int(us), int(mosi, 16), int(miso, 16))
+        elif kind == "F":
+            yield ("F", int(rest))
+        elif kind == "G":
+            us, port, offset, value = rest.split(" ")
+            yield ("G", int(us), port, int(offset, 16), int(value, 16))
+        elif kind == "M":
+            us, _, text = rest.partition(" ")
+            yield ("M", int(us), text)
+        else:
+            raise ValueError(f"unknown trace line: {line!r}")
+
+
+def segments(events):
+    """Split the events at the markers: [(marker, start_us, [events])]."""
+    out = [("(before first marker)", 0, [])]
+    for e in events:
+        if e[0] == "M":
+            out.append((e[2], e[1], []))
+        else:
+            out[-1][2].append(e)
+    return [s for s in out if s[2] or s[0] != "(before first marker)"]
+
+
+def bursts(events, gap_us: int = 20):
+    """Group bytes into bursts: a new burst at an F line, a GPIO write or a time gap above gap_us."""
+    out, cur, last = [], [], None
+    for e in events:
+        if e[0] == "B":
+            if cur and last is not None and e[1] - last > gap_us:
+                out.append(cur)
+                cur = []
+            cur.append(e)
+            last = e[1]
+        elif cur:
+            out.append(cur)
+            cur, last = [], None
+    if cur:
+        out.append(cur)
+    return out
+
+
+def frames(burst):
+    """A burst's MOSI and MISO bytes as 24-bit frames (a trailing partial frame is kept with its byte count)."""
+    mosi = [b[2] for b in burst]
+    miso = [b[3] for b in burst]
+    f = []
+    for i in range(0, len(mosi), 3):
+        m, r = mosi[i:i + 3], miso[i:i + 3]
+        f.append({"mosi": int.from_bytes(bytes(m), "big"), "miso": int.from_bytes(bytes(r), "big"), "n": len(m)})
+    return f
+
+
+def bootstrap_blocks(words, min_count: int = 256):
+    """Spans that look like DSP56300 bootstrap loads: count, address, then count words. Returns (index, count, address).
+
+    Every position is a candidate; the longest blocks win and blocks never overlap."""
+    cands = [(words[i], i) for i in range(len(words) - 1)
+             if min_count <= words[i] <= 0x10000 and words[i + 1] < 0x10000 and i + 2 + words[i] <= len(words)]
+    taken, found = [], []
+    for count, i in sorted(cands, key=lambda c: (-c[0], c[1])):
+        end = i + 2 + count
+        if all(end <= a or i >= b for a, b in taken):
+            taken.append((i, end))
+            found.append((i, count, words[i + 1]))
+    return sorted(found)
+
+
+def gpio_edges(events):
+    """BSRR writes as set/reset bit lists, ODR writes as values, per port."""
+    edges = collections.Counter()
+    for e in events:
+        if e[0] != "G":
+            continue
+        _, _, port, offset, value = e
+        if offset == 0x18:
+            for bit in range(16):
+                if value >> bit & 1:
+                    edges[f"P{port}{bit} set"] += 1
+                if value >> (bit + 16) & 1:
+                    edges[f"P{port}{bit} reset"] += 1
+        else:
+            edges[f"P{port} ODR write"] += 1
+    return edges
+
+
+def decode_events(events, show: int = 12):
+    report = []
+    for marker, start, evs in segments(events):
+        bs = bursts(evs)
+        nbytes = sum(len(b) for b in bs)
+        sizes = collections.Counter(len(b) for b in bs)
+        first = collections.Counter()
+        sample = []
+        words = []
+        for b in bs:
+            fr = frames(b)
+            words.extend(x["mosi"] for x in fr if x["n"] == 3)
+            if fr:
+                first[f"{fr[0]['mosi'] >> 16:02x}"] += 1
+            if len(sample) < show:
+                sample.append(" ".join(f"{x['mosi']:06x}/{x['miso']:06x}" for x in fr[:6]) + (" ..." if len(fr) > 6 else ""))
+        boots = bootstrap_blocks(words) if nbytes > 3000 else []
+        report.append({"marker": marker, "start_us": start, "bytes": nbytes, "bursts": len(bs),
+                       "burst_sizes": dict(sizes.most_common(8)), "first_byte_of_burst": dict(first.most_common(8)),
+                       "bootstrap_blocks": [{"count": c, "address": f"{a:04x}"} for _, c, a in boots],
+                       "gpio": dict(gpio_edges(evs).most_common(12)), "sample_bursts": sample})
+    return report
+
+
+def decode_file(path: Path, show: int = 12):
+    with open(path, encoding="utf-8") as handle:
+        return decode_events(list(parse(handle)), show)
+
+
+def render(report) -> str:
+    out = []
+    for r in report:
+        if not r["bytes"] and not r["gpio"]:
+            continue
+        out.append(f"== {r['marker']} @ {r['start_us'] / 1000:.1f} ms: {r['bytes']} bytes in {r['bursts']} bursts")
+        out.append(f"   burst sizes {r['burst_sizes']}  first bytes {r['first_byte_of_burst']}")
+        for b in r["bootstrap_blocks"]:
+            out.append(f"   bootstrap-like block: {b['count']} words at {b['address']}")
+        if r["gpio"]:
+            out.append(f"   gpio {r['gpio']}")
+        for s in r["sample_bursts"]:
+            out.append(f"   {s}")
+    return "\n".join(out)
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("run", help="boot the stage with the recorder and play the scenario")
+    r.add_argument("--stage", default=str(DEFAULT_STAGE_DIR))
+    r.add_argument("--out", required=True, help="new folder, keep it under build/")
+    r.add_argument("--renode", default=DEFAULT_RENODE_BIN)
+    r.add_argument("--boot-ms", type=int, default=6000)
+    r.add_argument("--no-gpio", action="store_true", help="skip the GPIO write hooks (faster)")
+    r.add_argument("--timeout", type=float, default=3600)
+    d = sub.add_parser("decode", help="decode a trace.txt")
+    d.add_argument("trace")
+    d.add_argument("--show", type=int, default=12, help="sample bursts per segment")
+    d.add_argument("--json", help="also write the report here")
+    a = ap.parse_args(argv)
+    if a.cmd == "run":
+        return run(a)
+    report = decode_file(Path(a.trace), a.show)
+    if a.json:
+        Path(a.json).write_text(json.dumps(report, indent=1), encoding="utf-8")
+    print(render(report))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
