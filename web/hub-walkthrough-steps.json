@@ -427,6 +427,11 @@
    "do": "FM-1: turn K1 three steps."
   },
   {
+   "id": "bp-knob-save",
+   "group": "Buddy Play",
+   "do": "FM-1: press SAVE (the preset's knobs go to a file on the card)."
+  },
+  {
    "id": "bp-rhythm-keys",
    "group": "Buddy Play",
    "do": "Rhythm: tap Note (the pads become a keyboard), play pad 25."
@@ -435,6 +440,11 @@
    "id": "bp-release",
    "group": "Buddy Play",
    "do": "Rhythm: tap Note, then 4, 5 and 6 (no tracks)."
+  },
+  {
+   "id": "bp-saved-pick",
+   "group": "Buddy Play",
+   "do": "Power both units off and on, then Rhythm: tap 4, 5 and 6 (Buddy Play reads the saved knobs)."
   }
  ]
 }
