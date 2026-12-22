@@ -42,7 +42,7 @@ ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 from chain import BUTTONS, Chain, build_serve_host, hub_label  # noqa: E402
 from rhythm_standin import RhythmStandin  # noqa: E402
-from rhythm_voice import RATE, RhythmVoices, read_wav, wav_bytes
+from rhythm_voice import RATE, NativeSequencer, RhythmVoices, read_wav, wav_bytes
 from rhythm_voice import peak_db as pcm_peak_db  # noqa: E402
 
 # Rhythm buttons as Buddy Grid numbers them (rhythm-companion/grid.c; 0-7 are the numbers)
@@ -69,6 +69,11 @@ CARD = {"name": "Walk Kit", "slots": [0, 1, 0, 0, 0, 0, 0, 0],
         "samples": [{"id": 0, "name": "Kick.wav", "pcm": [int(20000 * (1 - i / 600)) * (1 if i % 18 < 9 else -1)
                                                           for i in range(600)]},
                     {"id": 1, "name": "Snare.wav", "pcm": [(i * 7919) % 4000 - 2000 for i in range(300)]}]}
+# The project's native pattern, as the Rhythm loads it: Kick (Track 1) on the beats, Snare (Track 2)
+# on 2 and 4. The Rhythm's own sequencer plays it on Play; Buddy Grid reads and lights it.
+HIT = bytes([72, 1, 100, 7, 0])      # rhythm-companion/grid.c write_step: a drum hit
+NATIVE = {0: b"".join(HIT if s % 4 == 0 else bytes(5) for s in range(32)),
+          1: b"".join(HIT if s % 8 == 4 else bytes(5) for s in range(32))}
 
 
 # --- the steps -------------------------------------------------------------------------------
@@ -297,7 +302,7 @@ BLUNT = ROOT / "rhythm-companion/blunt/08blunt.mod"
 BP_CARD = {**CARD, "samples": CARD["samples"] + [
     {"id": 80, "name": "80_Blunt.wav", "rate": 48000,
      "pcm": [int(9000 * ((i * 3) % 200 - 100) / 100) for i in range(4800)]}]}
-SCENES = {"hub": {}, "formant": {"track8_module": "formant"}, "buddy-play": {"image": BLUNT, "card": BP_CARD}}
+SCENES = {"hub": {"native": NATIVE}, "formant": {"track8_module": "formant"}, "buddy-play": {"image": BLUNT, "card": BP_CARD}}
 
 GAPS = {2: "Track 2 engine switch (rides on the engine picker)",
         4: "Buddy Grid Mixer on the hub", 5: "Mixer + Note ARP, panic, record modes (small fixes)",
@@ -331,7 +336,7 @@ class Stamped(list):
 
 
 class Walk:
-    def __init__(self, out, host, image=None, card=CARD, **chain):
+    def __init__(self, out, host, image=None, card=CARD, native=None, **chain):
         self.out = Path(out)
         (self.out / "shots").mkdir(parents=True, exist_ok=True)
         self.c = Chain(host, {}, card=card, hub=True, **chain)
@@ -343,6 +348,10 @@ class Walk:
         self.c.rhythm.notes = Stamped(lambda: self.c.fm1_ms)
         self.voices = RhythmVoices.from_card(self.c.card)
         self.rhythm_ms = None
+        # The Rhythm's own sequencer plays the native pattern rows Buddy Grid wrote, on the clock
+        self.sequencer, self.sequenced = NativeSequencer(), Stamped(lambda: self.c.fm1_ms)
+        self.c.rhythm.rows.update(native or {})
+        self.c.rhythm.clock = self.clocked(self.c.rhythm.clock)
         self.held = set()
         self.state = {}
 
@@ -403,7 +412,18 @@ class Walk:
         match = re.search(r"peak (-?[\d.]+) dBFS", lines[-1])
         return float(match.group(1)) if match else -180.0
 
-    def rhythm_sound(self, log_at, notes_at, start, end):
+    def clocked(self, clock):
+        """The stand-in's clock, also stepping the native sequencer."""
+        def tick(event, pos=0, bpm=120):
+            if event == 1:
+                self.sequencer.start()
+            elif event == 2:
+                for note in self.sequencer.pulse(self.c.rhythm.rows, self.c.rhythm.ends):
+                    self.sequenced.append(note)
+            return clock(event, pos, bpm)
+        return tick
+
+    def rhythm_sound(self, log_at, notes_at, start, end, seq_at=0):
         """Render the Rhythm from start to end ms: the notes and messages that reached it in order."""
         c, voices = self.c, self.voices
         for slot, (_, data) in c.card.samples.items():   # a take written this run joins the pack
@@ -413,6 +433,8 @@ class Walk:
         events = [(ms, 0, i, ("midi", m)) for i, (ms, way, m) in enumerate(c.hub_log[log_at:])
                   if way == "F->R" and 0x80 <= m[0] < 0xF0]
         events += [(notes.times[i], 1, i, ("note", notes[i])) for i in range(notes_at, len(notes))]
+        seq = self.sequenced
+        events += [(seq.times[i], 2, i, ("note", seq[i])) for i in range(seq_at, len(seq))]
         at, pcm = (start if self.rhythm_ms is None else self.rhythm_ms), []
         for ms, _, _, (kind, what) in sorted(events, key=lambda e: e[:3]):
             pcm.append(voices.render(max(0, int((ms - at) * RATE / 1000))))
@@ -435,6 +457,7 @@ class Walk:
     def step(self, n, s):
         c = self.c
         log_at, notes_at, recv_at = len(c.hub_log), len(c.rhythm.notes), len(c.rhythm.received)
+        seq_at = len(self.sequenced)
         started = c.fm1_ms
         sound = f"shots/{n:02d}-{s['id']}.wav"
         c.fm1_cmd("peakreset", lambda t: t.startswith("ok"))
@@ -448,7 +471,7 @@ class Walk:
             (self.out / sound).unlink()
             sound = None
         played_at = len(self.voices.played)
-        rpcm = self.rhythm_sound(log_at, notes_at, started, c.fm1_ms)
+        rpcm = self.rhythm_sound(log_at, notes_at, started, c.fm1_ms, seq_at)
         rpeak = pcm_peak_db(rpcm)
         rsound = f"shots/{n:02d}-{s['id']}-rhythm.wav" if rpeak >= SILENT_DB else None
         if rsound:
@@ -484,7 +507,8 @@ class Walk:
                                                                                      "capture", "safe")},
                     fm1_shot=shot, rhythm_shot=grid, sound=sound, peak_db=round(peak, 1),
                     rhythm_sound=rsound, rhythm_peak_db=round(rpeak, 1),
-                    rhythm_voices=[list(v) for v in self.voices.played[played_at:]])
+                    rhythm_voices=[list(v) for v in self.voices.played[played_at:]],
+                    sequenced=len(self.sequenced) - seq_at)
 
     def run(self, steps=STEPS, first=1):
         c = self.c

@@ -23,8 +23,8 @@ INF our guess, see the CC table in docs/RHYTHM_DSP_LINK.md):
   INF equal-power law), CC 27 filter and CC 28 resonance (OBS): below 64 a low-pass,
   above 64 a high-pass, 64 open (INF, as the Rhythm's filter knob behaves)
 - start, length, distortion, reverb and delay are not modelled; neither are the Track 8
-  engines (303, Rings and the others), which wait for the sound-chip work, nor the
-  Rhythm's own sequencer
+  engines (303, Rings and the others), which wait for the sound-chip work
+- NativeSequencer plays the native pattern rows (the ones Buddy Grid writes) on the clock
 
 Stdlib only: CI has no numpy.
 """
@@ -142,6 +142,8 @@ class RhythmVoices:
 
     def render(self, frames):
         """The next frames of output, 16-bit little-endian stereo."""
+        if not self.sounding():
+            return bytes(4 * frames)
         left, right = [0.0] * frames, [0.0] * frames
         for t in self.tracks:
             if t.voice:
@@ -199,3 +201,33 @@ def peak_db(pcm):
     samples = array.array("h", pcm)
     top = max((abs(s) for s in samples), default=0)
     return 20 * math.log10(top / 32768) if top else -180.0
+
+
+class NativeSequencer:
+    """The Rhythm's own sequencer, as far as the test hub needs it: on each sixteenth of the
+    clock it plays the native pattern step of every track. rows: {track: 160 bytes}, 32 steps
+    of 5 bytes (pitch, on, velocity, gate, flags), the layout Buddy Grid writes (rhythm-companion/
+    grid.c write_step: a drum hit is pitch 72, which plays the sample as recorded, note 60);
+    ends: {track: last step}, 15 when unset. Swing, probabilities, micro-steps and per-step
+    parameter locks are not modelled."""
+
+    PULSES_PER_STEP = 6           # 24 MIDI clocks a quarter note
+
+    def __init__(self):
+        self.pulses = 0
+
+    def start(self):
+        self.pulses = 0
+
+    def pulse(self, rows, ends):
+        """One MIDI clock; returns the (track, note, velocity) the step starts, if any."""
+        at, self.pulses = self.pulses, self.pulses + 1
+        if at % self.PULSES_PER_STEP:
+            return []
+        played = []
+        for track, row in sorted(rows.items()):
+            step = (at // self.PULSES_PER_STEP) % (ends.get(track, 15) + 1)
+            pitch, on, velocity = row[5 * step:5 * step + 3]
+            if on and velocity:
+                played.append((track, max(0, min(127, pitch - 12)), velocity))
+        return played

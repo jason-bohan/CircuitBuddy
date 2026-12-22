@@ -8,7 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 from rhythm_card import SyntheticCard, wav  # noqa: E402
-from rhythm_voice import RATE, RhythmVoices, peak_db, read_wav, wav_bytes  # noqa: E402
+from rhythm_voice import RATE, NativeSequencer, RhythmVoices, peak_db, read_wav, wav_bytes  # noqa: E402
 
 TONE = [int(16000 * math.sin(2 * math.pi * 1000 * i / 48000)) for i in range(4800)]   # 1 kHz, 0.1 s
 NOISE = [(i * 7919) % 4000 - 2000 for i in range(4800)]
@@ -93,6 +93,20 @@ class RhythmVoice(unittest.TestCase):
         out = wav_bytes(v.render(int(RATE / 10)))
         self.assertEqual(out[:4], b"RIFF")
         self.assertEqual(int.from_bytes(out[24:28], "little"), 48047)
+
+
+class Sequencer(unittest.TestCase):
+    def test_steps_on_every_sixth_clock_and_loops_at_the_pattern_end(self):
+        hit = bytes([72, 1, 90, 7, 0])
+        rows = {0: hit + bytes(5) * 31, 2: bytes(5) + bytes([74, 1, 60, 7, 0]) + bytes(5) * 30}
+        seq = NativeSequencer()
+        heard = [(n, note) for n in range(6 * 20) for note in seq.pulse(rows, {2: 1})]
+        # Track 1: step 1 of a 16-step pattern, so clocks 0 and 96; Track 3: step 2 of a 2-step one
+        self.assertEqual(heard, [(0, (0, 60, 90)), (6, (2, 62, 60)), (18, (2, 62, 60)), (30, (2, 62, 60)),
+                                 (42, (2, 62, 60)), (54, (2, 62, 60)), (66, (2, 62, 60)), (78, (2, 62, 60)),
+                                 (90, (2, 62, 60)), (96, (0, 60, 90)), (102, (2, 62, 60)), (114, (2, 62, 60))])
+        seq.start()
+        self.assertEqual(seq.pulse(rows, {}), [(0, 60, 90)], "Start goes back to step 1")
 
 
 if __name__ == "__main__":

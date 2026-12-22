@@ -78,6 +78,14 @@ class Walkthrough(unittest.TestCase):
             self.assertEqual(wav[:4], b"RIFF", sid)
         self.assertIsNone(by_id["fm1-keys"]["rhythm_sound"], "FM-1 keys on its own channel stay off the Rhythm")
 
+    def test_the_rhythms_sequencer_plays_the_project_pattern(self):
+        play = [s for s in self.steps if s["id"] == "grid-play"][0]
+        self.assertGreater(play["sequenced"], 4)
+        played = [tuple(v[:3]) for v in play["rhythm_voices"]]
+        self.assertEqual(played[0], (0, 0, 60), "the Kick on the first step")
+        self.assertIn((1, 1, 60), played, "the Snare on beat 2")
+        self.assertIsNotNone(play["rhythm_sound"])
+
     def test_a_resample_take_reaches_the_card_whole(self):
         written = [s for s in self.steps if s["id"] == "fm1-resample-write"][0]
         self.assertEqual(written["state"]["card_writes"], 1)
