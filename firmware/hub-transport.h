@@ -16,9 +16,12 @@
    - Play again sends Stop and stops the clock, and the FM-1's own users get Stop even if the
      Rhythm sends none: held part notes end, REC and a queued Fill stop.
    - Play while the Rhythm runs on its own clock changes nothing and says to stop it there.
-   - Unplugging ends the lead; nothing is sent on the next connection.
+   - A Stop the USB queue can't take yet is kept: no more clocks, the FM-1's own users stop at
+     once, and Stop goes out as soon as there is room; PLAY waits for it.
+   - Unplugging ends the lead (and drops a pending Stop); nothing is sent on the next connection.
    Static RAM: 7 bytes. */
-static uint8_t ht_lead;
+enum { HT_IDLE, HT_LEAD, HT_STOPPING };
+static uint8_t ht_lead;      /* HT_*: HT_STOPPING is a Stop still waiting for USB room */
 static uint16_t ht_period;   /* the clock's period while leading, microseconds */
 static uint32_t ht_due;      /* when the next clock is due, plat_ms()*1000 (wraps; compared by difference) */
 
@@ -31,14 +34,14 @@ static int ht_send(unsigned status){
     return 1;
 }
 static void ht_end(int send){
-    if(!ht_lead)return;
-    ht_lead=0;
-    if(send)ht_send(252);
+    if(ht_lead!=HT_LEAD)return;
+    ht_lead=send && !ht_send(252)?HT_STOPPING:HT_IDLE;
     ht_local(252);
 }
 /* FM-1 Play on the hub; 0 when there is no direct link (the bridge's AF 117 2 then). */
 static int hub_transport_play(void){
     if(!direct.connected)return 0;
+    if(ht_lead==HT_STOPPING){direct_status("Stopping - try again");return 1;}
     if(ht_lead){ht_end(1);return 1;}
     if(cb_led_transport){direct_status("Stop on the Rhythm");return 1;}
     float us=bass_period*(1000.0f/264.6f);              /* bass_period: a sixteenth, in audio frames */
@@ -46,13 +49,14 @@ static int hub_transport_play(void){
     if(us>62500.0f)us=62500.0f;
     if(!ht_send(250)){direct_status("USB busy - try again");return 1;}
     ht_period=(uint16_t)(us+0.5f);
-    ht_lead=1;ht_due=plat_ms()*1000u;                   /* the first clock goes out this frame */
+    ht_lead=HT_LEAD;ht_due=plat_ms()*1000u;                   /* the first clock goes out this frame */
     ht_local(250);
     return 1;
 }
 static void hub_transport_poll(void){
     if(!ht_lead)return;
-    if(!direct.connected){ht_end(0);return;}
+    if(!direct.connected){if(ht_lead==HT_STOPPING)ht_lead=HT_IDLE;else ht_end(0);return;}
+    if(ht_lead==HT_STOPPING){if(ht_send(252))ht_lead=HT_IDLE;return;}
     const uint32_t now=plat_ms()*1000u;
     for(unsigned n=0;n<8 && (int32_t)(now-ht_due)>=0;n++){
         if(!ht_send(248))return;
@@ -64,7 +68,7 @@ static void hub_transport_poll(void){
 /* A realtime byte from the Rhythm; 1 when the FM-1 leads and it is not passed on. */
 static int hub_transport_in(unsigned status){
     if(!ht_lead)return 0;
-    if(status==252)ht_end(0);   /* the Rhythm's own Stop */
+    if(status==252){if(ht_lead==HT_STOPPING)ht_lead=HT_IDLE;else ht_end(0);}   /* the Rhythm's own Stop */
     return 1;
 }
 /* Test probe "hub_transport_lead". */
