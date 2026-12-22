@@ -358,7 +358,7 @@ const inPadMotion=()=>padSelected()&&editPage==="padMotion"&&!mixer.open;
 const mixerPads=()=>mixer.open&&!buddyPlayRack&&view==="Steps";
 const stockMixerArrows=()=>mixerPads()&&!modulePanel;
 const mixerHint=()=>"Knobs 1–8: "+(stockMixerArrows()?
- (mixerMacroPage==="pan"?"Pan · Up returns to Level.":"Level · Down opens Pan."):
+ (mixerMacroPage==="pan"?"Pan · Hold Clear and turn clockwise to center · Up returns to Level.":"Level · Down opens Pan."):
  "Rhythm sample levels. Hold Shift for pan.")+" Session only; these trims are not saved.";
 const pendingMixerMutes=new Map();
 function cancelMixerMutes(){
@@ -1339,7 +1339,7 @@ function render(){
    pageKey.removeAttribute("aria-label");
  }
  const clear=$("clearKey");
- clear.title=motion?"Clear this motion point":stock?"Hold Clear and press a step pad · Shift + Clear: metronome":"Hold Clear and press a step pad";
+ clear.title=motion?"Clear this motion point":stockMixerArrows()&&mixerMacroPage==="pan"?"Hold Clear and turn a Pan knob clockwise to center":stock?"Hold Clear and press a step pad · Shift + Clear: metronome":"Hold Clear and press a step pad";
  if(stock&&shiftHeld())clear.dataset.clickState=stockClickEnabled?"on":"off";
  else delete clear.dataset.clickState;
  $("duplicateKey").title=motion?"Copy this point to the selected empty destination":"Hold Duplicate, then press a source and destination steps on the same lane";
@@ -1826,6 +1826,15 @@ function changeDial(i,target,value){
  }
  render();
 }
+// Stock Mixer Clear + clockwise centers one track. Counterclockwise is the
+// real Rhythm's automation-delete gesture; don't turn the pan or pretend to
+// delete automation in this preview. A completed center gesture is immediate.
+const stockClearPan=target=>clearHeld&&stockMixerArrows()&&mixerMacroPage==="pan"&&target.kind==="pan";
+function clearPanTurn(i,target,direction){
+ if(direction>0){
+   if(dialValue(i,target)!==0){changeDial(i,target,0);msg("Track "+(i+1)+" pan centered");}
+ }else if(direction<0)msg("Pan automation deletion is not implemented in this simulator.");
+}
 function cancelDials(){for(const dial of dials)dial.cancel();}
 for(let i=0;i<8;i++){
  const label=el("label",$("macros"),"dial"),pointer=el("i",label),range=el("input",label);range.type="range";
@@ -1888,9 +1897,21 @@ for(let i=0;i<8;i++){
    }
    pointer.style.transform="rotate("+(-125+250*(v-min)/Math.max(1,max-min))+"deg)";
  };
- range.oninput=()=>changeDial(i,drag?.target??dialTarget(i),Number(range.value));
+ range.oninput=()=>{
+   const target=drag?.target??dialTarget(i),value=Number(range.value);
+   if(stockClearPan(target)){
+     clearPanTurn(i,target,Math.sign(value-dialValue(i,target)));paint();return;
+   }
+   changeDial(i,target,value);
+ };
  range.onkeydown=e=>{
    const target=dialTarget(i,e.shiftKey);
+   if(stockClearPan(target)){
+     const direction=["ArrowUp","ArrowRight","PageUp","End"].includes(e.key)?1:
+       ["ArrowDown","ArrowLeft","PageDown","Home"].includes(e.key)?-1:0;
+     if(direction){e.preventDefault();e.stopPropagation();clearPanTurn(i,target,direction);}
+     return;
+   }
    const trim=stockTrimDial(i,target);
    if(target.kind!=="stockTune"&&!trim)return;
    const direction=["ArrowUp","ArrowRight"].includes(e.key)?1:["ArrowDown","ArrowLeft"].includes(e.key)?-1:0;
@@ -1912,10 +1933,17 @@ for(let i=0;i<8;i++){
    if(target.kind==="unused")return;
    e.preventDefault();pointer.setPointerCapture(e.pointerId);
    const fine=stockTrimDial(i,target)&&(shiftHeld()||e.shiftKey);
-   drag={id:e.pointerId,target,y:e.clientY,v:dialValue(i,target),fine};paint();
+   drag={id:e.pointerId,target,y:e.clientY,lastY:e.clientY,v:dialValue(i,target),fine,clearPan:stockClearPan(target)};paint();
  };
  pointer.onpointermove=e=>{
    if(drag?.id!==e.pointerId)return;
+   const direction=Math.sign(drag.lastY-e.clientY);
+   drag.lastY=e.clientY;
+   if(stockClearPan(drag.target))drag.clearPan=true;
+   if(drag.clearPan){
+     if(stockClearPan(drag.target))clearPanTurn(i,drag.target,direction);
+     return; // Do not resume the original absolute drag after releasing Clear.
+   }
    const dy=drag.y-e.clientY;
    const delta=drag.fine?Math.trunc(dy/STOCK_TRIM_FINE_RATIO):dy*(drag.target.step??1);
    const next=drag.v+delta;
@@ -3462,6 +3490,7 @@ mixer.addEventListener("close",()=>{if(!mixer.open){cancelMixerMutes();cancelDia
 window.addEventListener("keydown",e=>{if(e.key==="Escape"&&cancelMixerMutes())render();});
 function closeMixer(){
  if(!mixer.open)return;
+ if(clearHeld)cancelClearState();
  cancelMixerMutes();mixer.close();cancelDials();
 }
 function openMixer(){
@@ -3686,7 +3715,7 @@ const cancelClear=bindHeldButton(clearKey,{
      msg(stockClickEnabled?"Metronome on":"Metronome off");render();
      return;
    }
-   if((view==="Steps"&&!mixer.open)||stockStepPageAvailable()){cancelDuplicateState();clearHeld=true;paintClear();}
+   if((view==="Steps"&&!mixer.open)||stockStepPageAvailable()||stockMixerArrows()&&mixerMacroPage==="pan"){cancelDuplicateState();clearHeld=true;paintClear();}
  },
  release(){clearHeld=false;paintClear();}
 });
@@ -3767,7 +3796,7 @@ function rhythmArrow(delta){
  if(packPicker?.bank(delta))return;
  if(stockMixerArrows()){
    const next=delta>0?"pan":"volume";
-   if(mixerMacroPage!==next){cancelDials();mixerMacroPage=next;render();}
+   if(mixerMacroPage!==next){if(clearHeld)cancelClearState();cancelDials();mixerMacroPage=next;render();}
    return;
  }
  if(view==="SideChain"){
