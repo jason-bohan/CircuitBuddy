@@ -9,9 +9,9 @@
  * moves to another slot.
  *
  * Each project keeps at most two such files, named "CB Knobs PP-GGGG.wav" (project
- * PP from 01, generation GGGG). A save rewrites the older one in place, which the
- * Rhythm allows (bench result on #662), so the newer stays intact if the save fails
- * or the cable comes out. The rename that carries the new generation is the last
+ * PP from 01, generation GGGG). Before rewriting either copy, a save verifies
+ * the other one is readable. It prefers keeping the newest, but keeps the older
+ * one instead if that's the only readable copy. The rename is the last
  * step, after the Rhythm has acknowledged the whole file and its CRC. Loading reads
  * the newest; if that read fails it reads the other.
  *
@@ -71,9 +71,13 @@ static void bp_store_name(unsigned id,const uint8_t *s,unsigned len){
 }
 
 /* ---- load ---- */
+static int ks_same_project(void){
+    return direct.known_project && bp_ks.loaded && bp_ks.project==direct.project && bp_ks.pack==direct.pack;
+}
+static void ks_start_write(unsigned target);
 static void ks_start_read(unsigned which){
-    bp_ks.tried=(uint8_t)which;bp_ks.bad=0;bp_ks.rowpos=0;bp_ks.rows=0;
-    memset(bp_session_knobs,0,sizeof bp_session_knobs);
+    bp_ks.tried=(uint8_t)which;bp_ks.bad=0;bp_ks.rowpos=0;bp_ks.rows=0;bp_ks.size=0;bp_ks.readgen=0;
+    if(!bp_ks.verify)memset(bp_session_knobs,0,sizeof bp_session_knobs);
     direct_begin(DR_KNOB_READ);
 }
 /* PRESETS found the pack's presets. Load this project's knobs if they aren't loaded
@@ -81,7 +85,7 @@ static void ks_start_read(unsigned which){
 static int bp_store_names_done(void){
     if(!direct.known_project)return 0;
     if(bp_ks.loaded && bp_ks.pack==direct.pack && bp_ks.project==direct.project)return 0;
-    bp_ks.pack=direct.pack;bp_ks.project=direct.project;bp_ks.loaded=1;
+    bp_ks.pack=direct.pack;bp_ks.project=direct.project;bp_ks.loaded=1;bp_ks.verify=bp_ks.retry=0;
     if(bp_ks.slot[0]==KS_NONE){
         memset(bp_session_knobs,0,sizeof bp_session_knobs);   /* a project without a file: defaults */
         return 0;
@@ -99,8 +103,9 @@ static void bp_store_read_byte(unsigned pos,uint8_t b){
     if(p<4){if(b!=(uint8_t)"CBK1"[p])bp_ks.bad=1;return;}
     if(p==4){if(b!=1)bp_ks.bad=1;return;}
     if(p==5){bp_ks.rows=b;if(8u+KS_ROW*b>bp_ks.size)bp_ks.bad=1;return;}
-    if(p<8)return;
-    if(p>=8u+KS_ROW*bp_ks.rows)return;
+    if(p==6){bp_ks.readgen=b;return;}
+    if(p==7){bp_ks.readgen|=(uint16_t)b<<8;return;}
+    if(bp_ks.verify || p>=8u+KS_ROW*bp_ks.rows)return;
     bp_ks.row[bp_ks.rowpos++]=b;
     if(bp_ks.rowpos<KS_ROW)return;
     bp_ks.rowpos=0;
@@ -112,7 +117,15 @@ static void bp_store_read_byte(unsigned pos,uint8_t b){
     }
 }
 static int bp_store_read_done(void){
-    if(bp_ks.bad || bp_ks.size<8u+KS_ROW*bp_ks.rows)return 0;
+    if(bp_ks.bad || bp_ks.size!=8u+KS_ROW*bp_ks.rows || 44u+bp_ks.size>direct.declared ||
+       bp_ks.readgen!=bp_ks.gen[bp_ks.tried])return 0;
+    if(bp_ks.verify){
+        /* The footer was checked by direct-rhythm: preserve this copy, write the other. */
+        bp_ks.verify=0;
+        if(ks_same_project())ks_start_write(bp_ks.slot[1u-bp_ks.tried]);
+        else {direct_end();direct_status("Project changed - knobs not saved");}
+        return 1;
+    }
     direct_end();
     direct.bp_ready=1;
     direct_status("Saved knobs loaded");
@@ -220,20 +233,25 @@ static int ks_rename(void){
     return ks_send(m,o);
 }
 enum { KS_BEGIN, KS_HEADER, KS_STREAM, KS_BLOCK, KS_CRC, KS_NAME };
-/* The fresh listing came back: pick the slot, then write. */
-static void bp_store_list_done(void){
-    direct_end();
-    unsigned target=KS_NONE;
-    if(bp_ks.slot[1]!=KS_NONE)target=bp_ks.slot[1];          /* the older of two */
-    else for(unsigned id=0;id<128 && target==KS_NONE;id++)
-        if(!(direct.seen[id/8]&(1u<<(id%8))))target=id;             /* an empty slot */
-    if(target==KS_NONE){direct_status("No free slot: knobs not saved");direct.quiet=plat_ms()+250;return;}
+static void ks_start_write(unsigned target){
     bp_ks.target=(uint8_t)target;
     bp_ks.newgen=(uint16_t)(bp_ks.slot[0]==KS_NONE?1u:bp_ks.gen[0]%9999u+1u);
     bp_ks.rows=0;
     for(unsigned k=0;k<BP_NAMES;k++)bp_ks.rows+=ks_row_set(k);
     bp_ks.phase=KS_BEGIN;bp_ks.cache_r=bp_ks.cache_k=0;
     direct_begin(DR_KNOB_WRITE);
+}
+/* With two files, filename order is not proof that either copy is usable. */
+static void bp_store_list_done(void){
+    direct_end();
+    if(!ks_same_project()){direct_status("Project changed - knobs not saved");return;}
+    if(bp_ks.slot[1]!=KS_NONE){
+        bp_ks.verify=1;bp_ks.tried=0;bp_ks.retry=1;
+        return;
+    }
+    for(unsigned id=0;id<128;id++)
+        if(!(direct.seen[id/8]&(1u<<(id%8)))){ks_start_write(id);return;}
+    direct_status("No free slot: knobs not saved");direct.quiet=plat_ms()+250;
 }
 static void bp_store_reply(const uint8_t *h,unsigned n){
     if(h[7]==5){direct_fail("Rhythm refused save");return;}
@@ -287,11 +305,20 @@ static void bp_store_poll(void){
     }
     if(direct.job==DR_IDLE && bp_ks.retry && !direct.quiet){
         bp_ks.retry=0;
+        if(!ks_same_project()){
+            bp_ks.verify=0;return;
+        }
         ks_start_read(bp_ks.tried);
     }
 }
 static void bp_store_failed(enum direct_job job){
     if(job==DR_KNOB_READ){
+        if(bp_ks.verify){
+            if(ks_same_project() && !bp_ks.tried){bp_ks.tried=1;bp_ks.retry=1;return;}
+            bp_ks.verify=0;
+            direct_status(ks_same_project()?"No readable backup: knobs not saved":"Project changed - knobs not saved");
+            return;
+        }
         /* The newest didn't read: try the other once, else start from the defaults. */
         memset(bp_session_knobs,0,sizeof bp_session_knobs);
         if(!bp_ks.tried && bp_ks.slot[1]!=KS_NONE){bp_ks.tried=1;bp_ks.retry=1;return;}
@@ -302,10 +329,11 @@ static void bp_store_failed(enum direct_job job){
 /* SAVE on the Buddy Play page. */
 static void bp_store_save(void){
     if(!direct.connected || direct.bp_ready!=2){direct_status("Turn PRESETS first");return;}
-    if(!direct.known_project || !bp_ks.loaded || bp_ks.project!=direct.project || bp_ks.pack!=direct.pack){
+    if(!ks_same_project()){
         direct_status("Reload the Rhythm project to save");return;
     }
-    if(direct.job!=DR_IDLE || direct.quiet){direct_status("Rhythm busy - try again");return;}
+    if(direct.job!=DR_IDLE || direct.quiet || bp_ks.retry){direct_status("Rhythm busy - try again");return;}
+    bp_ks.verify=0;
     direct_status("Saving knobs");
     direct_begin(DR_KNOB_LIST);
 }
