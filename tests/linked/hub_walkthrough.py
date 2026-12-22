@@ -176,7 +176,7 @@ STEPS = [
     dict(id="grid-arp-close", group="Buddy Grid", do="FM-1: tap ARP (close the arpeggiator).",
          act=fm1_tap("ARP"), expect={"cb_arp_open": 0}),
     dict(id="grid-layout", group="Buddy Grid", do="Rhythm: tap Sample, 1, then Pattern Settings (kit layout).",
-         act=rhythm_tap(SAMPLE, 0, PATTERN_SETTINGS), expect={"cb_page": CB_KIT}, gap=5),
+         act=rhythm_tap(SAMPLE, 0, PATTERN_SETTINGS), expect={"cb_page": CB_KIT}),
     dict(id="grid-layout-leave", group="Buddy Grid", do="Rhythm: tap Pattern Settings again (leave the layout).",
          act=rhythm_tap(PATTERN_SETTINGS)),
     dict(id="grid-rec-replace", group="Buddy Grid", do="Rhythm: hold Record, tap 8 (Replace), let go.",
