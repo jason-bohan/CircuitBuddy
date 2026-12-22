@@ -47,6 +47,39 @@ class RhythmVoice(unittest.TestCase):
         soft.note_on(0, 60, 127)
         self.assertGreater(rms(channels(loud.render(2400))[0]), 3 * rms(channels(soft.render(2400))[0]))
 
+    def test_explicit_saved_zero_level_is_silent_until_raised(self):
+        card = SyntheticCard({"slots": [0, 0], "volumes": [0, 100],
+                              "samples": [{"id": 0, "name": "Tone.wav", "rate": 48000, "pcm": TONE}]})
+        muted = RhythmVoices.from_card(card)
+        audible = RhythmVoices.from_card(card)
+        self.assertEqual(muted.tracks[0].level, 0)
+        self.assertEqual(audible.tracks[1].level, 100)
+        muted.note_on(0, 60, 127)
+        audible.note_on(1, 60, 127)
+        self.assertEqual(peak_db(muted.render(4900)), -180.0)
+        self.assertGreater(peak_db(audible.render(4900)), -30.0)
+        muted.cc(0, 29, 100)
+        muted.note_on(0, 60, 127)
+        self.assertGreater(peak_db(muted.render(2400)), -30.0)
+
+    def test_omitted_constructor_levels_keep_default_but_explicit_zero_does_not(self):
+        v = RhythmVoices({3: wav(TONE, 48000)}, slots=[3] * 8, levels=[0])
+        self.assertEqual([v.tracks[0].level, v.tracks[1].level], [0, 100])
+        v.note_on(0, 60, 127)
+        self.assertEqual(peak_db(v.render(4900)), -180.0)
+        v.note_on(1, 60, 127)
+        self.assertGreater(peak_db(v.render(2400)), -30.0)
+
+    def test_synthetic_project_uses_default_for_omitted_levels(self):
+        card = SyntheticCard({"slots": [0, 0], "volumes": [0],
+                              "samples": [{"id": 0, "name": "Tone.wav", "rate": 48000, "pcm": TONE}]})
+        v = RhythmVoices.from_card(card)
+        self.assertEqual([v.tracks[0].level, v.tracks[1].level], [0, 100])
+        v.note_on(0, 60, 127)
+        self.assertEqual(peak_db(v.render(4900)), -180.0)
+        v.note_on(1, 60, 127)
+        self.assertGreater(peak_db(v.render(2400)), -30.0)
+
     def test_pan(self):
         v = self.voices()
         v.cc(0, 30, 0)
