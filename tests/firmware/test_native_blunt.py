@@ -47,8 +47,8 @@ def blunt_module(abi=3, patterns=None):
         cpu.emu_start(0x400+entry, 0x9000, count=50000)
         return cpu.reg_read(UC_ARM_REG_R0)
 
-    def service():
-        """Answer a posted read; returns the tracks it asked for."""
+    def service(ok=True):
+        """Answer or refuse a posted read; returns the tracks it asked for."""
         word, = struct.unpack("<I", cpu.mem_read(0x3f4, 4))
         if word >> 24 != 0x50:
             return []
@@ -61,9 +61,10 @@ def blunt_module(abi=3, patterns=None):
             track = cpu.mem_read(e, 1)[0]
             tracks.append(track)
             row = b"".join(bytes([72, 1, 100, 7, 0]) if on else bytes(5) for on in patterns[track])
-            cpu.mem_write(e+4, struct.pack("<HH", 31, 31))
-            cpu.mem_write(e+8, row*2)
-        cpu.mem_write(0x3f4, struct.pack("<I", 0x44000000 | seq << 16 | 1))
+            if ok:
+                cpu.mem_write(e+4, struct.pack("<HH", 31, 31))
+                cpu.mem_write(e+8, row*2)
+        cpu.mem_write(0x3f4, struct.pack("<I", 0x44000000 | seq << 16 | (1 if ok else 2)))
         return tracks
 
     call.service = service
@@ -640,6 +641,82 @@ class SplitKeyboard(unittest.TestCase):
         call(event, 2, 9, 1)
         call(tick, frame+2)
         self.assertEqual(messages[-1], 0xab | 125 << 8 | 0x6c << 16)
+
+
+    def test_note_does_not_choose_occupied_tracks_when_all_are_busy(self):
+        call, (init, tick, event), messages = blunt_module(4, [[True]*32 for _ in range(8)])
+        call(init)
+        for tick_no in range(20):
+            call(tick, tick_no)
+            call.service()
+        call(event, 2, 9, 1)
+        call(tick, 21)
+        self.assertEqual(messages, [0xab | 126 << 8 | 80 << 16])
+        call(event, 2, 3, 1)  # deliberately choose Track 4 instead
+        call(tick, 22)
+        self.assertEqual(messages[-1], 0xab | 126 << 8 | 84 << 16)
+
+    def test_note_waits_for_both_pattern_banks_then_picks_only_free_tracks(self):
+        patterns = [[t not in (2, 6)]*32 for t in range(8)]
+        call, (init, tick, event), messages = blunt_module(4, patterns)
+        call(init)
+        call(event, 2, 9, 1)
+        call(tick, 0)
+        self.assertEqual(messages, [], "no selection before any bank is read")
+        self.assertEqual(call.service(), list(range(4)))
+        call(tick, 1)
+        self.assertEqual(messages, [], "no selection after only one bank is read")
+        for tick_no in range(2, 20):
+            call(tick, tick_no)
+            call.service()
+        self.assertTrue(messages)
+        self.assertTrue(all(m == (0xab | 124 << 8 | 0x44 << 16) for m in messages))
+
+
+    def test_refused_scan_never_guesses_then_retries(self):
+        patterns = [[t != 5]*32 for t in range(8)]
+        call, (init, tick, event), messages = blunt_module(4, patterns)
+        call(init)
+        call(event, 2, 9, 1)
+        call(tick, 0)
+        self.assertEqual(call.service(ok=False), list(range(4)))
+        for tick_no in range(1, 20):
+            call(tick, tick_no)
+        self.assertEqual(messages, [], "refusing a read does not verify free tracks")
+        for tick_no in range(20, 80):
+            call(tick, tick_no)
+            call.service()
+        self.assertTrue(messages)
+        self.assertTrue(all(m == (0xab | 126 << 8 | 86 << 16) for m in messages))
+
+    def test_manual_selection_cancels_impatient_auto_pick(self):
+        call, (init, tick, event), messages = blunt_module(4, [[False]*32 for _ in range(8)])
+        call(init)
+        call(event, 2, 9, 1)
+        call(tick, 0)
+        self.assertEqual(messages, [])
+        # Explicitly select Track 5 before the result comes back.
+        call(event, 2, 4, 1)
+        for tick_no in range(1, 20):
+            call.service()
+            call(tick, tick_no)
+        self.assertTrue(messages)
+        self.assertTrue(all(m == (0xab | 126 << 8 | 85 << 16) for m in messages))
+
+    def test_exiting_or_second_note_cancels_pending_auto_pick(self):
+        for cancel in (9, 26):
+            with self.subTest(cancel=cancel):
+                call, (init, tick, event), messages = blunt_module(4, [[False]*32 for _ in range(8)])
+                call(init)
+                call(event, 2, 9, 1)
+                call(tick, 0)
+                self.assertEqual(messages, [])
+                call(event, 2, cancel, 1)
+                for tick_no in range(1, 20):
+                    if not call(tick, tick_no):
+                        break
+                    call.service()
+                self.assertTrue(all(m == (0xab | 126 << 8 | 80 << 16) for m in messages))
 
     def test_play_stays_green_while_the_beat_runs(self):
         # The module owns every light: without a clock entry Play went dark in Blunt.
