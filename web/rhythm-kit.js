@@ -185,11 +185,11 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
   }
   function stop(restorePreview=true){retireFmKit();fmKitRefs=null;confirmedReload=reloadInFlight=null;kitEntry=null;projectName="";mappedSlots=[];miniatures.clear();extraKit=null;sampleCache.clear();mapActive=false;heldMask=0;endPreview(restorePreview);epoch++;selected=-1;selectedSlot=-1;loadingRow=false;tracks=[];peaks.clear();binding=null;onBinding();pendingRow=undefined;bindingInProgress=false;synthSelected=false;}
   function forget(restorePreview=true){stop(restorePreview);localStorage.removeItem(bindingKey);}
-  const follow=(id,project,firstRow)=>followProject(id,project,firstRow,true);
-  async function followProject(id,project,firstRow,explicit){
+  const follow=(id,project,firstRow)=>followProject(id,project,firstRow);
+  async function followProject(id,project,firstRow){
     // Only an explicit Follow can consume this observation. Stop, a newer
     // project message, another Follow, or a port loss invalidates the attempt.
-    const reset=explicit && confirmedReload?.pack===id && confirmedReload?.project===project?confirmedReload:null;
+    const reset=confirmedReload?.pack===id && confirmedReload?.project===project?confirmedReload:null;
     stop();reloadInFlight=reset;const current=epoch;bindingInProgress=true;pendingRow=firstRow;
     try{
       let device=await settings(!!reset);
@@ -233,12 +233,11 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
       report("Rhythm reconnected. Follow its current project under Rhythm kit.");
       return;
     }
-    const saved=JSON.parse(localStorage.getItem(bindingKey)||"null");
-    if(saved && Number.isInteger(saved.pack) && Number.isInteger(saved.project)){
-      await followProject(saved.pack,saved.project,firstRow,false);
-    }else if(firstRow!==undefined){
+    // A cold browser open knows even less than a reconnect: the persisted
+    // binding is only the last manual choice, not a live project identity.
+    // Preserve the draft and binding hint without opening any saved file.
+    if(!binding && !bindingInProgress && (localStorage.getItem(bindingKey) || firstRow!==undefined))
       report("Choose the current Rhythm project under Rhythm kit to follow its drums.");
-    }
   }
   async function assign(id){
     forget();const current=epoch,list=await rhythmDirectory(access,id),device=await settings();

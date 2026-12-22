@@ -50,7 +50,12 @@ globalThis.localStorage={getItem:()=>saved,setItem:(_,value)=>assert.equal(value
 const frames=[],reports=[];
 const kit=rhythmKit({inputs:[input],outputs:[output]},{send:d=>frames.push(d)},text=>reports.push(text));
 kit.receive([175,119,1]);
+await new Promise(resolve=>setImmediate(resolve));
+assert.equal(projectReads,0,"A cold drum tap cannot restore a saved binding");
+assert.deepEqual(frames,[]);
+const following=kit.follow(7,5,0); // Explicit confirmation from the player.
 kit.receive([175,119,2]); // Change focus while the project is being read.
+await following;
 await new Promise(resolve=>setImmediate(resolve));
 assert.equal(projectReads,1);
 assert.equal(frames.length,1);

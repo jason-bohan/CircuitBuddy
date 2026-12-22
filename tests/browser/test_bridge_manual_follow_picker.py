@@ -14,6 +14,8 @@ MIDI = """
  const fi=port("CircuitBuddy FM-1"),fo=port(fi.name),ri=port("Circuit Rhythm"),ro=port(ri.name);
  const access=Object.assign(new EventTarget(),{inputs:[fi,ri],outputs:[fo,ro],sysexEnabled:true});
  const rig=window.followFixture={pack:4,reads:[],requests:[],held:false,
+   project(slot){ri.dispatchEvent(new MessageEvent("midimessage",{data:Uint8Array.from([207,slot])}));},
+   transport(status){ri.dispatchEvent(new MessageEvent("midimessage",{data:Uint8Array.from([status])}));},
    connect(online){ro.state=online?"connected":"disconnected";access.dispatchEvent(new Event("statechange"));}
  };
  fo.send=()=>{};
@@ -93,9 +95,35 @@ class BridgeManualFollow(unittest.TestCase):
                     expect(follow).to_be_disabled()
                     self.assertEqual(page.evaluate("followFixture.reads"), [])
                     project.select_option("2")
+                    expect(follow).to_be_enabled()
+                    requests_before = page.evaluate("followFixture.requests.length")
+                    page.evaluate("followFixture.transport(250); followFixture.project(64+2)")
+                    expect(follow).to_be_disabled()
+                    self.assertEqual(page.evaluate("followFixture.reads"), [])
+                    self.assertEqual(page.evaluate("followFixture.requests.length"), requests_before)
+                    page.evaluate("followFixture.transport(252); followFixture.project(2)")
+                    expect(project.locator("option")).to_contain_text(["Choose current project", "Saved C"])
+                    expect(project).to_have_value("")
+                    expect(follow).to_be_disabled()
+                    self.assertEqual(page.evaluate("followFixture.reads"), [])
+
+                    # An applied event must also invalidate an in-flight directory result.
+                    panel.click()
+                    page.evaluate("followFixture.held=true; followFixture.lateReturned=false")
+                    panel.click()
+                    page.wait_for_function("followFixture.held===false")
+                    page.evaluate("followFixture.pack=4; followFixture.project(1)")
+                    expect(project.locator("option")).to_contain_text(["Choose current project", "Saved A", "Saved B"])
+                    page.evaluate("followFixture.release()")
+                    page.wait_for_function("followFixture.lateReturned")
+                    expect(project.locator("option")).to_contain_text(["Choose current project", "Saved A", "Saved B"])
+                    expect(project).to_have_value("")
+                    expect(follow).to_be_disabled()
+                    self.assertEqual(page.evaluate("followFixture.reads"), [])
+                    project.select_option("1")
                     follow.click()
-                    expect(page.locator("#followBadge")).to_have_text("Following Pack 6 · Project 3")
-                    self.assertEqual(page.evaluate("followFixture.reads"), [[5, 2]])
+                    expect(page.locator("#followBadge")).to_have_text("Following Pack 5 · Project 2")
+                    self.assertEqual(page.evaluate("followFixture.reads"), [[4, 1]])
                     self.assertEqual(errors, [])
             finally:
                 server.shutdown()

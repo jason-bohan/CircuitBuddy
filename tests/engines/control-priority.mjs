@@ -110,8 +110,10 @@ function setupRig(extraStorage = []) {
     input, rhythmIn, sent, rhythmSent, channels,
     setOnSend(fn) { onSend = fn; },
     async connect() {
-      const close = await connectBridge(() => {});
+      let kit;
+      const close = await connectBridge(() => {},undefined,undefined,k=>{kit=k;});
       await settle();
+      await kit.follow(7,5);
       return close;
     },
   };

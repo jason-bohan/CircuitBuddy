@@ -74,7 +74,7 @@ export async function* samplePackets(wav, preview=false, region=null, overviewOn
   for(let i=0;i<pcm.length;i++)samples[i]=Math.round(Math.max(-1,Math.min(32767/32768,pcm[i]))*32768);
   for(const chunk of packPcm16Chunks(samples))yield [34,chunk];
 }
-export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKit=()=>{}, onRecorder=()=>{}, {lengthMode,onMode,onTrackTwoBass,onTrackTwoPlayback,onHostedArpReturn,onHostedArpRoute,onTransport,onLink,trackTwoPicker=false}={}) {
+export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKit=()=>{}, onRecorder=()=>{}, {lengthMode,onMode,onTrackTwoBass,onTrackTwoPlayback,onHostedArpReturn,onHostedArpRoute,onTransport,onLink,onProjectChange,trackTwoPicker=false}={}) {
   const access=await navigator.requestMIDIAccess({sysex:true});
   const fm=ports=>[...ports.values()].find(p=>/CircuitBuddy FM-1/i.test(p.name)&&p.state==="connected");
   const input=fm(access.inputs),output=fm(access.outputs);
@@ -560,6 +560,8 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
       const track=d.length===3 && d[0]===175 && d[1]===119;
       if(trackTwoPicker && (track || d[0]===207))retirePicker();
       start(event);
+      // A saved-project choice is not evidence of the currently applied project.
+      if(d.length===2 && d[0]===0xcf && d[1]<128)onProjectChange?.({queued:d[1]>=64});
       // Decode the physical Track 2 hold gesture after the normal rack/recorder
       // routes have settled. A Track 2 tap (AF 77 09) only focuses Track 2.
       const t2Hold=d.length===3 && d[0]===175 && d[1]===108 && d[2]===7;
