@@ -469,7 +469,7 @@
   {
    "id": "bp-knob",
    "group": "Buddy Play",
-   "do": "FM-1: turn K1 three steps."
+   "do": "FM-1: turn K1 three steps left."
   },
   {
    "id": "bp-knob-save",

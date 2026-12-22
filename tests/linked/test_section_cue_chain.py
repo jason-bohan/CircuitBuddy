@@ -7,7 +7,11 @@ before the bar line; Stop drops a waiting cue; a plain Patterns tap cues nothing
 
 A lane cued into Fill for the first time starts it from a copy of its Verse.
 FM-1 keys recorded while Fill plays change only the Fill, which is saved with
-the project beside Verse and plays again after a restart."""
+the project beside Verse and plays again after a restart.
+
+SectionCueHubChain runs the cue, cancel and Stop checks on the test hub with no bridge
+(#744): Track 3 Bass is picked on the FM-1, its Verse note is drawn on Buddy Grid's Note grid,
+and the FM-1 keeps both sections (firmware/hub-parts.h) and shows the CUE and LIVE bands."""
 import json
 import sys
 import tempfile
@@ -15,7 +19,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from chain import Chain, build_serve_host, lane_storage, node_ok, hub_gap  # noqa: E402
+from chain import HUB, Chain, build_serve_host, lane_storage, node_ok, hub_covered  # noqa: E402
 from test_kit_chain import CARD  # noqa: E402
 
 try:
@@ -94,7 +98,7 @@ class SectionCueChain(unittest.TestCase):
             c.pump(20)
         c.pump(100)
 
-    @hub_gap(8)
+    @hub_covered("SectionCueHubChain")
     def test_a_fill_cue_waits_for_the_bar_line(self):
         c = self.c
         self.assertLess(c.pos, BAR // 2, "cue early in the bar")
@@ -131,7 +135,7 @@ class SectionCueChain(unittest.TestCase):
         c.pump(400)
         self.assertEqual(c.reports[-1], "Track 3 (Bass) · IDLE · overdub")
 
-    @hub_gap(8)
+    @hub_covered("tests/firmware/test_hub_parts.py section cue test")
     def test_recording_while_fill_plays_changes_only_the_fill(self):
         c = self.c
         self.tap_pad_with_patterns_held(FILL)
@@ -154,7 +158,7 @@ class SectionCueChain(unittest.TestCase):
         self.assertIn(VERSE_NOTE, played)
         self.assertNotIn(KEY_PITCH, played)
 
-    @hub_gap(8)
+    @hub_covered("the walk-through's parts-saved-load step")
     def test_a_saved_fill_plays_after_a_restart(self):
         c = self.c
         c.close()
@@ -175,7 +179,7 @@ class SectionCueChain(unittest.TestCase):
         self.assertNotIn(VERSE_NOTE, played)
         self.assertEqual(track3(c), ({0: VERSE_NOTE}, {4: FILL_NOTE}), "nothing was re-seeded")
 
-    @hub_gap(8)
+    @hub_covered("SectionCueHubChain")
     def test_tapping_the_cued_pad_again_cancels_before_the_bar_line(self):
         c = self.c
         since = len(c.to_fm1)
@@ -186,7 +190,7 @@ class SectionCueChain(unittest.TestCase):
         self.to_next_bar()
         self.assertEqual(len(self.bands(since)), 2, "nothing lands at the bar line")
 
-    @hub_gap(8)
+    @hub_covered("SectionCueHubChain")
     def test_stop_drops_a_waiting_cue_and_a_plain_patterns_tap_cues_nothing(self):
         c = self.c
         c.rhythm_tap(PATTERNS)
@@ -204,6 +208,100 @@ class SectionCueChain(unittest.TestCase):
         c.pump(200)
         self.tap_pad_with_patterns_held(FILL)
         self.assertEqual(self.cues, [2, 2])
+
+
+@unittest.skipIf(unicorn is None, "unicorn is not installed")
+@unittest.skipUnless(node_ok(), "Node 26 or later is not installed")
+class SectionCueHubChain(SectionCueChain):
+    """The same cue on the test hub: no bridge, so the checks read the FM-1."""
+    CUE_BAND, LIVE_BAND = 1, 2          # cb_band: the amber CUE band, the mint LIVE band
+
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.folder.cleanup)
+        cls.host = build_serve_host(cls.folder.name, hub=True)
+
+    def start(self, storage=None):
+        c = self.c = Chain(self.host, {}, card=CARD, hub=True)
+        self.addCleanup(c.close)
+        c.pump(1500)
+        c.rhythm_tap(8)             # Sample, Track 3, then Bass on the FM-1's picker
+        c.rhythm_tap(2)
+        c.pump(200)
+        c.fm1_turn("SELECT", 2)
+        c.pump(100)
+        c.fm1_tap("SEL")
+        c.pump(200)
+        c.rhythm_tap(9)             # Note: Track 3's Note grid; pad 25 draws C4 on step 1
+        c.pump(300)
+        c.rhythm_pad(24)
+        c.pump(60)
+        c.rhythm_pad(24, 0)
+        c.pump(200)
+        self.assertEqual(c.fm1_value("hub_part_notes"), 1, c.hub_log_text())
+        c.rhythm_start()
+        c.pump(200)
+        self.cues = []
+        hub_in = c._hub_in
+
+        def watch(msg):
+            if list(msg[:2]) == [0xAF, 120]:
+                self.cues.append(msg[2])
+            hub_in(msg)
+        c._hub_in = watch
+
+    def band(self):
+        return self.c.fm1_value("cb_band")
+
+    def test_a_fill_cue_waits_for_the_bar_line(self):
+        c = self.c
+        self.assertLess(c.pos, BAR // 2, "cue early in the bar")
+        self.tap_pad_with_patterns_held(FILL)
+        self.assertEqual(self.cues, [2])
+        self.assertEqual(self.band(), self.CUE_BAND, "the amber CUE band is up")
+        self.assertEqual(c.fm1_value("hub_part_cue"), 2)
+        self.assertEqual(c.fm1_value("hub_part_section"), 1, "nothing lands before the bar line")
+        self.to_next_bar()
+        self.assertEqual(c.fm1_value("hub_part_section"), 2, "Fill plays from the bar line")
+        self.assertEqual(self.band(), self.LIVE_BAND, "the mint LIVE band shows the launch")
+        self.assertEqual(c.fm1_value("hub_part_pitch"), 60, "the Fill starts as a copy of the Verse")
+        self.assertEqual(c.rhythm.pattern_writes, [])
+
+    def test_tapping_the_cued_pad_again_cancels_before_the_bar_line(self):
+        c = self.c
+        self.tap_pad_with_patterns_held(FILL)
+        self.tap_pad_with_patterns_held(FILL)
+        self.assertEqual(self.cues, [2, 0])
+        self.assertEqual(c.fm1_value("hub_part_cue"), 0)
+        self.assertEqual(self.band(), self.LIVE_BAND, "Cancelled - Live: Verse")
+        self.to_next_bar()
+        self.assertEqual(c.fm1_value("hub_part_section"), 1, "nothing lands at the bar line")
+
+    def test_stop_drops_a_waiting_cue_and_a_plain_patterns_tap_cues_nothing(self):
+        c = self.c
+        c.rhythm_tap(PATTERNS)
+        c.pump(100)
+        self.assertEqual(self.cues, [], "a plain tap toggles View Lock, not a cue")
+        self.tap_pad_with_patterns_held(FILL)
+        self.assertEqual(self.band(), self.CUE_BAND)
+        c.rhythm_stop()
+        c.pump(200)
+        self.assertEqual(c.fm1_value("hub_part_cue"), 0, "Stop drops the cue")
+        self.assertEqual(self.band(), self.LIVE_BAND, "Cancelled - Live: Verse")
+        c.rhythm_start()
+        c.pump(200)
+        self.tap_pad_with_patterns_held(FILL)
+        self.assertEqual(self.cues, [2, 2])
+        self.assertEqual(c.fm1_value("hub_part_cue"), 2, "a new cue works")
+
+    @unittest.skip("on the hub: tests/firmware/test_hub_parts.py edits only the Fill (the section cue test)")
+    def test_recording_while_fill_plays_changes_only_the_fill(self):
+        pass
+
+    @unittest.skip("on the hub: the walk-through's parts-saved-load step reads saved parts back")
+    def test_a_saved_fill_plays_after_a_restart(self):
+        pass
 
 
 if __name__ == "__main__":

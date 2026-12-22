@@ -2,7 +2,15 @@
 import unittest
 
 from test_chord_engine import run
-from test_direct_rhythm import HOST, file_frames, file_read, kick_wave, listing, native_project, settings
+from test_direct_rhythm import (
+    HOST,
+    file_frames,
+    file_read,
+    kick_wave,
+    listing,
+    native_project,
+    settings,
+)
 from test_phone_display import DISPLAY_TOGGLE
 from test_phone_logical import LOGICAL, ble_bytes
 

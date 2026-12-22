@@ -33,13 +33,15 @@
    job's state lives in a page leased from the Resample pool while it runs (hub-parts.h). */
 enum { HL_IDLE, HL_STATUS, HL_HEADER, HL_OLD1, HL_OLD2, HL_WRITE, HL_CHECK1, HL_CHECK2,
        HL_CHECK3, HL_RESTART, HL_UNDO };
+enum { HL_GO_CR = 7 };   /* the job's want for Go CR */
 enum { HL_HAVE=1, HL_TRIED=2, HL_PLACED=4, HL_KIT=8, HL_WROTE=16 };   /* WROTE: this link's try reached a write */
 static uint8_t hl_saved[9];          /* the 8 pad positions, then the shape */
 static uint8_t hl_flags;
 static uint16_t hl_page = HP_NONE;
 static uint8_t hl_last_pad;         /* AF 116: the kit sound last played (the table's page byte) */
 struct hl_job {
-    uint8_t step, sent, pattern, pads[9], want, flags, running, nopads;   /* want: 0 the layout, else a kit gesture */
+    uint8_t step, sent, pattern, pads[9], want, flags, running, nopads;   /* want: 0 the layout, 1-6 a kit gesture, 7 Go CR */
+    uint8_t cr_base, cr_page, cr_notes[48];   /* Go CR: the pitch window, page | slot << 1, a note per step */
     uint16_t at, size, gen[2], old[2], reg[2], crc[2];   /* pool pages are 2-byte aligned */
 };
 _Static_assert(sizeof(struct hl_job) <= TRACK_BLOCK * 2, "the layout job fits one pool page");
@@ -74,6 +76,12 @@ static unsigned hl_table(const struct hl_job *j,unsigned i){
     if(i<8)return (uint8_t)hl_magic[i];
     if(i<12)return (hl_get(j->gen)>>(8*(i-8)))&255;
     if(i==12)return j->pattern;
+    if(j->want==HL_GO_CR){   /* web/jacquard-record.js view(): mode 6, the window, then the notes */
+        if(i==13)return 6;
+        if(i==14)return j->cr_base;
+        if(i==15)return j->cr_page|(j->running?16u:0u);
+        return i-16<48?j->cr_notes[i-16]:0;
+    }
     if(i==13)return 3;
     if(i==14)return j->flags&7;
     if(i==15)return hl_last_pad&7;
@@ -140,6 +148,30 @@ static int hub_layout_gesture(unsigned v){
     else j->nopads=1;
     return 1;
 }
+/* Go CR on the hub (app.c cb_roll_jump_cr): restarts Buddy Grid in the Note view of the track in
+   front at the note's page and pitch window, Follow off, with that bar's notes in the window lit,
+   as web/engine-slots.js jumpCRToNote and jacquard-record.js view() do over the bridge. Only the
+   Rhythm's pad window moves. 1 when taken. */
+static int hub_go_cr(unsigned step,unsigned pitch){
+    const unsigned slot=hub_focus;
+    if(!direct.connected || slot<2 || slot>7 || !hp_plays(slot) || step>=16)return 0;
+    struct hp_dir *d=hp_table(0);
+    if(!d)return 0;
+    struct hl_job *j=hl_begin(HL_GO_CR);
+    if(!j){direct_status("Rhythm busy - try again");return 1;}
+    struct hp_part *p=&d->parts[slot-1];
+    const unsigned bar=hp_bar(d,p),base=pitch<30?29:pitch>101?100:pitch-1;
+    j->cr_base=(uint8_t)base;j->cr_page=(uint8_t)(((step/8)&1)|slot<<1);
+    for(unsigned i=0;i<p->count;i++){   /* one note per step in the window, the chosen note first */
+        const struct hp_note n=*hp_at(p,i);
+        const unsigned s=n.step-bar*16u;
+        if(n.step<bar*16u || s>=16 || n.pitch<base || n.pitch>base+3)continue;
+        uint8_t *at=&j->cr_notes[3*s];
+        if(at[0] && !(s==step && n.pitch==pitch))continue;
+        at[0]=n.pitch;at[1]=n.velocity<1?1:n.velocity>127?127:n.velocity;at[2]=!n.gate?6:n.gate>96?96:n.gate;
+    }
+    return 1;
+}
 static void hub_layout_last_pad(unsigned v){if(v>=1 && v<=8)hl_last_pad=(uint8_t)(v-1);}
 /* AF 112, the kit's state: 16 is the kit in front with nothing held, armed or playing. */
 static void hub_layout_kit_state(unsigned v){
@@ -204,7 +236,8 @@ static int hub_layout_frame(unsigned n){
             hl_end();
             if(placed)hl_flags|=HL_PLACED;
             if(play){static const uint8_t start=0xfa;direct_usb_frame(&start,1);}
-            direct_status(!want?"Kit layout restored":want==5?"Kit: Replace":want==4?"Kit: Overdub":"Kit ready");
+            direct_status(!want?"Kit layout restored":want==HL_GO_CR?"Rhythm grid at the note":
+                          want==5?"Kit: Replace":want==4?"Kit: Overdub":"Kit ready");
         }
         else hl_fail(j);
         return 1;
@@ -221,7 +254,8 @@ static int hub_layout_frame(unsigned n){
             const uint8_t m=running?0xfc:0xfa;
             hl_end();direct_usb_frame(&m,1);break;
         }
-        if(j->want && safe!=2){hl_end();direct_status("Release the pads in drum Sample view first");break;}
+        if(j->want==HL_GO_CR && !safe){hl_end();direct_status("Release the Rhythm pads before Go CR.");break;}
+        if(j->want && j->want!=HL_GO_CR && safe!=2){hl_end();direct_status("Release the pads in drum Sample view first");break;}
         unsigned f=armed&7;
         if(j->want==1)f=(f&4)|((f&1)?0:1);
         if(j->want==3)f=(f&4)|3;
