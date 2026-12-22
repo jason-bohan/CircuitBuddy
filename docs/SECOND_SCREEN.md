@@ -6,7 +6,7 @@ CircuitBuddy Display requests instrument state over Bluetooth MIDI. After HELLO 
 
 Designs: [design/second-screen/](../design/second-screen/) ([sheet](../design/second-screen/second-screen-sheet.png)), drawn by `render_second_screen.py` at 844 × 390 pt × 2. Same palette, font and zones as the FM-1 panel system: a header band in the domain colour, a stage, and a K1 | K2 strip that matches the FM-1's.
 
-## The four views
+## The five views
 
 | View | Shown when the FM-1 is on | What the phone adds over the FM-1 |
 | --- | --- | --- |
@@ -14,6 +14,7 @@ Designs: [design/second-screen/](../design/second-screen/) ([sheet](../design/se
 | **Phrase** | Phrase grid, Bass, WTS | Eight bars at once with a keyboard; bars already recorded vs the one being recorded; the drum loop as a lane underneath, faded after its first pass; off-screen note hints |
 | **Song** | Kit page with nothing held, or the phone's own Song tab | All eight tracks against bars: engine icon, name, loop length repeating faded, OXI track states (selected solid white, active soft colour, muted unlit), the playhead |
 | **Kit** | Kit page | Eight big pads with each sound's waveform; hits flash; the selected pad has a white frame |
+| **Buddy Play** | Buddy Play page | Wider pitch-reactive LED field, all 20 controls in five groups, live selected/held/tail/free native tracks and the selected preset/pack. No local audio or writes. |
 
 The FM-1 stays complete on its own. The phone only shows more; it never holds the only copy of anything.
 
@@ -53,6 +54,7 @@ All messages are `F0 7D 46 53 <cmd> <payload, 7-bit> F7` and fit in one 58-byte 
 | 0x32 | KIT | held mask (bits 0–6, then bit 0 of the next byte for pad 8; bits 1–3 of that byte: last hit), selected pad 0–7, 8 colour indices | on pad change |
 | 0x33 | PADPEAKS | pad 0–7 and exactly 16 ordered min/max pairs (32 bytes, 0–127) | once per available pad in the Kit snapshot |
 | 0x34 | PADNAME | pad 0–7 and up to 48 printable ASCII filename bytes | once per pad in the Kit snapshot |
+| 0x35 | BUDDY | exactly 48 bytes: PAGE revision u14; preset 0–80 (127 unknown); knob page 0–4; focused knob 0–19; flags bits 0 ready, 1 loop, 2 effective mono; Rhythm pack slot (127 unknown); bend range 2 or 12; Mod period ms u14; selected track mask u14; 20 raw knob bytes in firmware BPK order; 8 voice phases (0 unavailable, 1 free, 2 held, 3 fading); 8 pitches (29–103 if held/fading, otherwise zero) | on Buddy Play state changes, after PAGE (page 18, engine 9). A changed preset or ready state starts a new PAGE revision and TITLE is the preset alias. |
 
 **Browser load rehearsal.** Connect FM‑1 and wait for live STATUS. Select **Reset load stats** before each pass. The readout compares current load, the highest reported one-second sample, and new dropouts since reset. It is not a true audio-block peak and says nothing about Circuit Rhythm DSP load. Disconnecting hides the readout; a lower firmware count starts a fresh measurement after reboot. A saturated counter is explicitly marked. File replay never updates this live readout.
 
@@ -108,3 +110,7 @@ On Bass, the title is the preset's name (**Custom** once a knob moves off it), w
 On FM, the browser draws the modulator feeding the carrier (a loop when feedback is up), two carrier cycles bent by the current ratio, depth and feedback, and the modulator's decay curve in mint. K1 ratio, K2 depth and ENV decay sit along the bottom.
 
 **Owner bench in Xcode.** Open the iOS project from the full checkout so the native renderer can include `firmware/shapes.h`. On the phone, sweep Scan end to end, change chorus, then switch to Bass and vary cutoff and resonance. Select Poly, try each arp direction, and compare the highlighted step with the Rhythm during playback. Check both landscape orientations and tap Song, then Live, to return to the selected engine.
+
+### Buddy Play on the logical display
+
+The BUDDY snapshot is additive to protocol v1. Receivers accept it only on page 18 at its current revision; old captures and firmware wait for Buddy Play state rather than showing guessed knob defaults. The five groups follow the physical SELECT pages, with raw knob positions and the native Pitch range, Mod period, Stereo Pairs and Voices modes. Live voice phases describe the Rhythm lanes, not an audio render. The pack slot is the confirmed Rhythm pack; no category name is invented when firmware has not published one. The browser and native scene draw the LED field from held/fading pitches. Pin and replay remain frozen snapshots. The display does not select a preset, send a note, or write a card. Actual BLE pairing while the FM-1 hosts Rhythm remains owner bench work.

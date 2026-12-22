@@ -226,7 +226,7 @@ static void phone_playhead_step(void){
    Each message is F0 7D 46 53 cmd payload F7 and fits one 58-byte fragment. Nothing is
    queued: every message is the current value, resent until the BLE queue takes it. */
 enum { PL_HELLO=0x10, PL_PAGE, PL_TITLE, PL_KNOBS, PL_TRANSPORT, PL_STATUS, PL_ENGINE,
-       PL_MARKERS=0x20, PL_PEAKS, PL_CURSOR, PL_DESTINATION, PL_VIEW, PL_PHRASE=0x30, PL_RACK, PL_KIT, PL_PADPEAKS, PL_PADNAME };
+       PL_MARKERS=0x20, PL_PEAKS, PL_CURSOR, PL_DESTINATION, PL_VIEW, PL_PHRASE=0x30, PL_RACK, PL_KIT, PL_PADPEAKS, PL_PADNAME, PL_BUDDY };
 enum { PL_K_LOOP_IN=1, PL_K_LOOP_OUT, PL_K_CUTOFF, PL_K_RESONANCE, PL_K_START, PL_K_LENGTH, PL_K_IN, PL_K_OUT, PL_K_SCAN };
 static struct logical_view {
     unsigned hello, drum_revision, view_revision, bank;
@@ -272,7 +272,21 @@ static unsigned pl_ms(unsigned mark){
 }
 /* Controls: the small messages a hand or the playhead just changed, each the current
    value. They go ahead of bulk transfers (docs/DISPLAY_FEEDBACK.md). 0: the link is full. */
+/* Buddy Play lives below this header in app.c. No persistent per-port storage
+   added: the existing engine signature is exclusive to the selected page. */
+static unsigned pl_buddy_key(void);
+static const char *pl_buddy_title(void);
+static void pl_buddy_payload(uint8_t *p,unsigned rev);
 static int pl_controls(struct logical_view *pl,unsigned port,unsigned editor,unsigned synth,unsigned engine,unsigned bank,unsigned bass_index){
+    if(cb_page==CB_BUDDY_PLAY){
+        uint8_t p[48];pl_buddy_payload(p,pl->revision&0x3fff);
+        unsigned h=2166136261u;
+        for(unsigned i=0;i<sizeof p;i++)h=pl_mix(h,p[i]);
+        if(h!=pl->engine){
+            if(!pl_send(port,PL_BUDDY,p,sizeof p))return 0;
+            pl->engine=h;
+        }
+    }
     unsigned bar=cb_live_bar%64+1u,step=cb_roll_cursor<16?cb_roll_cursor:0,playing=cb_live_state>=3;
     unsigned mode=cb_live_state==3?(cb_live_mode?2u:1u):0;
     unsigned transport=pl_mix(pl_mix(pl_mix(2166136261u,bar),step),playing|mode<<1);
@@ -394,7 +408,7 @@ static int pl_bulk(struct logical_view *pl,unsigned port,unsigned track,unsigned
         pl->rack=cb_rack_revision;
     }
     /* Title, 40 bytes per fragment. */
-    const char *title=page==CB_DRUM?cb_drum_title:page==CB_KIT?cb_kit_project:cb_title;
+    const char *title=page==CB_BUDDY_PLAY?pl_buddy_title():page==CB_DRUM?cb_drum_title:page==CB_KIT?cb_kit_project:cb_title;
     unsigned len=0;while(title[len] && len<80)len++;
     while(pl->title_at<len){
         unsigned chunk=len-pl->title_at>40?40:len-pl->title_at;
@@ -474,10 +488,11 @@ static void phone_logical_step(struct logical_view *pl,unsigned port){
         memset(pl,0,sizeof *pl);pl->revision=revision;pl->hello=1;pl->key=~0u;
     }
     unsigned synth=page==CB_SYNTH || page==CB_ROLL || page==CB_BASS || page==CB_CHORD || page==CB_FM || page==CB_ORGAN;
-    unsigned engine=cb_bass_view(page)?4:cb_chord_view(page)?5:cb_fm_view(page)?6:cb_organ_view(page)?7:synth?2:page==CB_RESAMPLE?3:1;
+    unsigned engine=cb_bass_view(page)?4:cb_chord_view(page)?5:cb_fm_view(page)?6:cb_organ_view(page)?7:synth?2:page==CB_BUDDY_PLAY?9:page==CB_RESAMPLE?3:1;
     unsigned track=track_two_bass?2u:page==CB_DRUM?cb_drum_track+1u:synth?(engine==7?(organ_slot<6?organ_slot+3u:0u):engine==4?(bass_slot<6?bass_slot+3u:0u):engine==5?(chord_slot<6?chord_slot+3u:0u):engine==6?(fm_slot<6?fm_slot+3u:0u):wts_focus+2u):
                    page==CB_KIT?(cb_slot_kind==1?cb_slot_number+1u:1u):0;
     unsigned key=page|track<<8|editor<<16|engine<<17;
+    if(page==CB_BUDDY_PLAY)key|=pl_buddy_key()<<21;
     unsigned bank=cb_live_bar/64;
     if(key!=pl->key || bank!=pl->bank || (page==CB_KIT && pl->kit_generation!=cb_kit_generation) || (page==CB_DRUM && pl->drum_revision!=cb_drum_revision)){
         uint8_t p[5]={(uint8_t)page,(uint8_t)track,(uint8_t)engine};

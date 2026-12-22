@@ -3,10 +3,13 @@
 (web/pressure-bloom.js, web/buddy-play-voice.js) renders a held chord offline in Chromium.
 A synthetic take stands in for Play's renders, which never leave the owner's computer."""
 import array
+import functools
+import http.server
 import math
 import os
 import sys
 import tempfile
+import threading
 import unittest
 import wave
 from pathlib import Path
@@ -62,6 +65,60 @@ class SimulatorRender(unittest.TestCase):
         rows = {what: ok for what, _, _, _, ok in bc.compare(wide, narrow)}
         self.assertFalse(rows["L/R correlation"])
         self.assertTrue(rows["Level (RMS dB)"])
+
+
+    def test_extended_display_replays_all_buddy_play_controls_in_chromium(self):
+        from playwright.sync_api import sync_playwright
+
+        def frame(command, *payload):
+            return bytes([240, 125, 70, 83, command, *payload, 247])
+
+        handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=ROOT / "web")
+        with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+            worker = threading.Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            try:
+                with sync_playwright() as pw:
+                    browser = pw.chromium.launch(executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None)
+                    page = browser.new_page(viewport={"width": 844, "height": 440})
+                    errors = []
+                    page.on("pageerror", lambda error: errors.append(str(error)))
+                    page.add_init_script("""
+                        window.labels = [];
+                        const original = CanvasRenderingContext2D.prototype.fillText;
+                        CanvasRenderingContext2D.prototype.fillText = function(text, ...args) {
+                            window.labels.push(text);
+                            return original.call(this, text, ...args);
+                        };
+                    """)
+                    page.goto(f"http://127.0.0.1:{server.server_port}/second-screen.html")
+                    hello = frame(16, 1, 0)
+                    buddy_page = frame(17, 18, 0, 9, 1, 0)
+                    title = frame(18, 0, *b"Blunt")
+                    knobs = [81, 12, 1, 4, 0, 38, 127, 38, 15, 20, 1, 100, 95, 89, 127, 0, 127, 0, 127, 63]
+                    payload = [1, 0, 27, 3, 12, 3, 4, 12, 61, 5, 56, 0, *knobs,
+                               0, 0, 0, 2, 3, 1, 0, 0, 0, 0, 0, 60, 64, 0, 0, 0]
+
+                    def replay(data, marker):
+                        page.evaluate("window.labels = []")
+                        page.locator("#file").set_input_files({
+                            "name": "buddy.syx", "mimeType": "application/octet-stream", "buffer": data
+                        })
+                        page.wait_for_function("marker => window.labels.includes(marker)", arg=marker)
+                        return page.evaluate("window.labels")
+
+                    labels = replay(hello + buddy_page + title + frame(0x35, *payload), "Stereo Pairs")
+                    for name in ("Cutoff", "Resonance", "Filter Env", "Bloom", "Attack", "Decay", "Sustain",
+                                 "Release", "Reverb", "Delay", "Compressor", "Output", "Pitch", "Mod",
+                                 "Stereo Pairs", "Voices", "Chorus", "Cassette", "Spinner", "Freeze", "C4"):
+                        self.assertTrue(any(name in label for label in labels), name)
+                    labels = replay(hello + buddy_page, "Waiting for Buddy Play state")
+                    self.assertNotIn("Stereo Pairs", labels)
+                    self.assertEqual(errors, [])
+                    browser.close()
+            finally:
+                server.shutdown()
+                worker.join(timeout=5)
 
 
 if __name__ == "__main__":
