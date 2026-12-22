@@ -106,9 +106,9 @@ Slot uploads during a pack load, SysEx sample transfers and sample read-back swi
 | A CC on track 1 writes one word into a block at `0b 07c8..07db`, listed below. The value is the CC value, 0 to 127, except where noted. A CC that does not change the value sends nothing | OBS |
 | CC 8 (sample slot) and CC 16 first queue a stop entry (`80 00 00`, `00 00 03`) for the track | OBS (catalogue run) |
 | Program change, CC 123 and every other CC from 1 to 119 send nothing to the DSP | OBS (catalogue run) |
-| Where the other tracks' blocks sit | unknown: the level we sent the other tracks was already their default, so nothing was written. 20 words per track would put track 2 at `07dc` |
+| Each track has a 32-word block: track *T* starts at `07c8 + 0x20 × (T − 1)`, so track 8's block is `08a8..08c7`. Level, pitch and filter sit at the same offsets on all 8 tracks | OBS (tracks run) |
 
-Track 1's block, from the catalogue run:
+Track 1's block, from the catalogue run. Add `0x20` per track:
 
 | Address | CC | Notes |
 | --- | --- | --- |
@@ -138,7 +138,7 @@ Even when nothing happens the main chip reads Y:`0x002F` of the selected core ab
 
 ## What the emulator does today
 
-The first capture (2026-12-22) used `tools/rhythm-renode/dsp_trace.py run`. It recorded 17 simulated seconds: boot, USB, a note on every track, three velocities, nine CCs on track 1 at three values each, then Start and Stop. The tables above marked "first capture" come from it.
+The first capture (2026-12-22) used `tools/rhythm-renode/dsp_trace.py run`. It recorded 17 simulated seconds: boot, USB, a note on every track, three velocities, nine CCs on track 1 at three values each, then Start and Stop. The tables above marked "first capture" come from it. Later runs used `--stand-in` with `--scenario catalogue` (every CC on track 1, note numbers, program change) and `--scenario tracks` (level, pitch and filter on each track).
 
 A second run with the memory-backed stand-in booted to USB just the same and produced the same notes, stop entries and knob writes, with the ring indices now consistent. The firmware also sends 8 ring entries during boot. The stand-in treats Y:`0x002B` (boot status), Y:`0x002F` (the constant poll) and the sample-memory mailboxes as words the DSP owns: it logs the main chip's writes there but answers 0, as a finished request would read. Some reads arrive with their `40 00 00` frame in a separate transfer; both the decoder and the stand-in handle that.
 
@@ -153,7 +153,7 @@ Each step ends with something we can run. The steps are in order. Estimates are 
 | 1 ✓ | **Bus recorder.** Replace the one-word stand-in with a recorder. It logs every frame with its time, core select and ready pins, and keeps the handshake answer | a raw trace of every exchange: boot, pack load, notes, knob turns | 1 |
 | 2 ✓ | **Frame decoder.** An offline tool that turns the trace into reads, writes, bootstrap blocks and bulk transfers, with addresses and values. Check it against the known addresses above: ring writes at `0x30410`, producer at `0x307B5`, the mailboxes | the frame format confirmed or corrected, and a readable log | 1 |
 | 3 ✓ | **Memory-backed stand-in.** Keep a word store per core and for shared RAM. Writes land, reads return what was written. It consumes the note ring and clears mailboxes the way the DSP would. Pack loads and sample uploads then finish instead of stalling | a booted Rhythm that loads packs, and a log of every note and setting it sends | 2 |
-| 4 ✱ | **Protocol catalogue.** Play pads, the sequencer, each knob, mixer, FX and a pack load in the emulator. Tabulate which addresses and words each one produces | the command list for notes, samples, levels and effects, each marked observed | 2 to 3 |
+| 4 ✓ | **Protocol catalogue.** Play pads, the sequencer, each knob, mixer, FX and a pack load in the emulator. Tabulate which addresses and words each one produces | the command list for notes, samples, levels and effects, each marked observed | 2 to 3 |
 | 5 | **Real sound program on a DSP emulator.** Run the boot stream that the main chip sends on the [dsp56300](https://github.com/dsp56300/dsp56300) interpreter that Arrhythmia's engine harness already uses. That needs two core instances with the shared RAM between them, an SHI slave model that does the bootstrap and word reads and writes, external memory for samples, and the block interrupt and audio output | the Rhythm's own audio, rendered to WAV from the emulator | 5 to 10 |
 | 6 | **Join it to Renode.** Connect step 5 to SPI2 in Renode, keep the two clocks in step, and send the audio to the test hub | the emulated Rhythm plays its own sound in the test hub | 3 to 5 |
 
