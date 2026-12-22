@@ -512,8 +512,76 @@ static void song_view(const CBCanvas *c,const CBLogicalState *s){
     if(s->bar)box(c,236+(bar-first+s->step/16.0f)*69,64,2,250,0,WHITE);
     footer(c,s,WHITE,"Loops repeat faded after their first pass",false);
 }
+static const char *const buddy_labels[20]={
+    "Cutoff","Resonance","Filter Env","Bloom","Attack","Decay","Sustain","Release","Reverb","Delay",
+    "Compressor","Output","Pitch","Mod","Chorus","Cassette","Spinner","Freeze","Stereo Pairs","Voices"};
+static const unsigned buddy_inks[20]={
+    0x58d1c3,0xe1aa61,0xac97f5,0xfa819f,0x63c3ef,0xda86dc,0x6bd6a6,0xf38e7f,0xc9b2e1,0x8bd0dc,
+    0xeea6ad,0x9fdac9,0xc9b2e1,0x8bd0dc,0xedadad,0xe5dd9b,0x9edcd7,0xa7bceb,0x8bd0dc,0xe5dd9b};
+static const uint8_t buddy_groups[5][4]={{0,1,2,3},{4,5,6,7},{8,9,10,11},{12,13,18,19},{14,15,16,17}};
+static const char *const buddy_names[5]={"FILTER","ENVELOPE","EFFECTS","BEND","PADS"};
+static void buddy_value(const CBLogicalState *s,unsigned k,char *v,size_t n){
+    unsigned raw=s->buddy_knobs[k];
+    if(k==19)snprintf(v,n,"%s",raw==127?"Mono":raw?"Poly":s->buddy_flags&4?"Auto Mono":"Auto Poly");
+    else if(k==12)snprintf(v,n,"%d st / ±%u",((int)raw-64)*(int)s->buddy_pitch_range/63,s->buddy_pitch_range);
+    else if(k==13)snprintf(v,n,"%u · %ums",raw,s->buddy_mod_ms);
+    else if(k>=14)snprintf(v,n,"%s",raw?"On":"Off");
+    else snprintf(v,n,"%u",raw);
+}
+static void buddy(const CBCanvas *c,const CBLogicalState *s){
+    char detail[48]="";
+    if(s->has_buddy && (s->buddy_flags&1)){if(s->buddy_pack==127)snprintf(detail,sizeof detail,"%s · %s",s->buddy_flags&2?"Loop":"One-shot",s->buddy_flags&4?"Mono":"Poly");
+        else snprintf(detail,sizeof detail,"%s · %s · Pack %u",s->buddy_flags&2?"Loop":"One-shot",s->buddy_flags&4?"Mono":"Poly",s->buddy_pack+1u);}
+    header(c,"BUDDY PLAY",s->title[0]?s->title:"Preset",LOOP,detail);
+    if(!s->has_buddy || !(s->buddy_flags&1)){label(c,260,160,330,18,GRAY,s->has_buddy?"Finding preset on Rhythm…":"Waiting for Buddy Play state");return;}
+    box(c,42,50,760,103,4,PANEL);
+    float lift[3]={0};
+    for(unsigned i=0;i<8;i++)if(s->buddy_phases[i]>=2 && s->buddy_pitches[i]){
+        for(unsigned l=0;l<3;l++){float d=fabsf((float)s->buddy_pitches[i]-(48.0f+12*l));lift[l]+=10/(1+d/8);}
+    }
+    static const unsigned wave[3]={0xbf87f8,0xcc89b7,0x8affd9};
+    for(unsigned x=46;x<798;x+=6){
+        float u=(x-46)/752.0f,top[3];
+        static const float base[3]={88,115,127},a[3]={8,7,4};
+        for(unsigned l=0;l<3;l++)top[l]=base[l]+sinf(u*20+2*l)*a[l]-(lift[l]>22?22:lift[l]);
+        unsigned m=(unsigned)(u*8),index=m<4?m+4:m-4;
+        for(unsigned y=55;y<147;y+=6){
+            unsigned ink=0x324050;
+            for(unsigned l=0;l<3;l++)if(y>=top[l])ink=wave[l];
+            if(y>=136-s->buddy_knobs[index]*.4f && y<136)ink=blend(ink,buddy_inks[index],66);
+            box(c,x,y,3.5f,3.5f,0,ink);
+        }
+    }
+    for(unsigned group=0;group<5;group++){
+        float x=42+153*group;
+        box(c,x,162,148,143,5,group==s->buddy_page?0x18232d:PANEL);
+        label(c,x+9,170,132,14,group==s->buddy_page?LOOP:GRAY,buddy_names[group]);
+        for(unsigned row=0;row<4;row++){
+            unsigned i=buddy_groups[group][row],selected=i==s->buddy_focus;
+            float y=190+27*row;char val[20];buddy_value(s,i,val,sizeof val);
+            if(selected)box(c,x+4,y-1,140,25,3,RULE);
+            c->arc(c->ctx,x+15,y+11,11,0,6.2831853f,RULE);
+            if(s->buddy_knobs[i])c->arc(c->ctx,x+15,y+11,11,2.3561945f,2.3561945f+4.712389f*s->buddy_knobs[i]/127,buddy_inks[i]);
+            label(c,x+30,y+1,110,11,selected?WHITE:GRAY,buddy_labels[i]);
+            label(c,x+78,y+13,65,11,selected?WHITE:buddy_inks[i],val);
+        }
+    }
+    box(c,0,316,844,1,0,RULE);
+    static const char *const notes[]={"C","C#","D","Eb","E","F","F#","G","Ab","A","Bb","B"};
+    for(unsigned i=0;i<8;i++){
+        unsigned phase=s->buddy_phases[i],pitch=s->buddy_pitches[i],
+                 color=phase==2?MINT:phase==3?LOOP:phase==1?SKY:DIM;
+        float x=42+95*i;char line[24];
+        box(c,x,326,90,46,4,phase?PANEL:INK);
+        snprintf(line,sizeof line,"Track %u",i+1);label(c,x+8,332,78,12,color,line);
+        if(phase>=2)snprintf(line,sizeof line,"%s%d%s",notes[pitch%12],(int)pitch/12-1,phase==3?" · Tail":"");
+        else snprintf(line,sizeof line,"%s",phase==1?"Free":"—");
+        label(c,x+8,348,78,13,phase?WHITE:DIM,line);
+    }
+}
 void cb_draw_scene(const CBCanvas *c,const CBLogicalState *s,bool song){
     if(song)song_view(c,s);
+    else if(s->page==18)buddy(c,s);
     else if(s->page==8)sample(c,s);
     else if(s->page==0 && s->has_engine)wavetable(c,s);
     else if(s->page==13 && s->has_engine)bass(c,s);

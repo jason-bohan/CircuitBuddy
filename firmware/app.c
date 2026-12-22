@@ -1070,6 +1070,32 @@ static void modules_reply(const uint8_t *p,unsigned n);
 #include "resample-card-save.h"
 #include "hub-parts-file.h"
 #include "hub-layout.h"
+
+/* Additive logical Buddy Play snapshot, same values as the FM-1 rings and
+   native voice allocator. Every payload fits one logical display fragment. */
+static unsigned pl_buddy_key(void){
+    return (direct.bp_choice<BP_NAMES?direct.bp_choice:127u)|((direct.bp_ready==2?1u:0u)<<7);
+}
+static const char *pl_buddy_title(void){return direct.bp_ready==2?bp_name():"Buddy Play";}
+static void pl_buddy_payload(uint8_t *p,unsigned rev){
+    pl_u14(p,rev);
+    p[2]=(uint8_t)(direct.bp_choice<BP_NAMES?direct.bp_choice:127u);
+    p[3]=(uint8_t)(cb_knob_page<BP_PAGES?cb_knob_page:0);
+    p[4]=bp_focus;
+    unsigned flags=bp_preset_flags();
+    p[5]=(uint8_t)((direct.bp_ready==2?1u:0u)|((flags&BP_LOOP)?2u:0u)|((flags&BP_MONO)?4u:0u));
+    p[6]=(uint8_t)(direct.have_pack?direct.pack:127u);
+    p[7]=bp_pitch_range;pl_u14(p+8,bp_mod_ms);pl_u14(p+10,direct.bp_mask);
+    memcpy(p+12,bp_knob,BPK_COUNT);
+    for(unsigned i=0;i<8;i++){
+        unsigned selected=direct.bp_mask&(1u<<i),pitch=bp_voice[i].pitch;
+        unsigned phase=selected?(bp_voice[i].key?2u:bp_env[i].phase==BPV_TAIL?3u:1u):0u;
+        if(phase>=2 && (pitch<29 || pitch>103))phase=1;
+        p[32+i]=(uint8_t)phase;
+        p[40+i]=(uint8_t)(phase>=2?pitch:0);
+    }
+}
+
 static void cb_silence_voices(void){
     memset(cb_led_notes,0,sizeof cb_led_notes);
     kit_panic();

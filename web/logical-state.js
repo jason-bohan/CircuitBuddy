@@ -3,13 +3,13 @@
 // (docs/SECOND_SCREEN.md). tests/logical-state.mjs checks both decode the same streams identically.
 export const LOGICAL_REQUEST = Uint8Array.of(0xF0, 0x7D, 0x46, 0x53, 0x02, 0xF7);
 export const MSG = {HELLO: 0x10, PAGE: 0x11, TITLE: 0x12, KNOBS: 0x13, TRANSPORT: 0x14, STATUS: 0x15, ENGINE: 0x16,
-  MARKERS: 0x20, PEAKS: 0x21, CURSOR: 0x22, DESTINATION: 0x23, VIEW: 0x24, PHRASE: 0x30, RACK: 0x31, KIT: 0x32, PADPEAKS: 0x33, PADNAME: 0x34};
+  MARKERS: 0x20, PEAKS: 0x21, CURSOR: 0x22, DESTINATION: 0x23, VIEW: 0x24, PHRASE: 0x30, RACK: 0x31, KIT: 0x32, PADPEAKS: 0x33, PADNAME: 0x34, BUDDY: 0x35};
 export const CURSOR_NONE = 0x3FFF;
 const PHRASE_NOTES = 512;
 
 export function createState() {
   return {logical: false, version: 0, features: 0, page: 0, track: 0, engine: 0, revision: 0, title: "",
-    k1: [0, 0, 0], k2: [0, 0, 0], synth: null, has_status: false, cpu_pct: 0, xruns: 0, playing: false, record_mode: 0, bar_origin: 0, bar: 0, step: 0, tick: 0, bpm_x10: 0,
+    k1: [0, 0, 0], k2: [0, 0, 0], synth: null, buddy: null, has_status: false, cpu_pct: 0, xruns: 0, playing: false, record_mode: 0, bar_origin: 0, bar: 0, step: 0, tick: 0, bpm_x10: 0,
     trim: [0, 0], loop: [0, 0], active_pair: 0, fine: false, duration_ms: 0, peaks: [], cursor: CURSOR_NONE,
     view: [0,16383], dest: {pad: 0, name: 0, state: 0}, phrase_track: 0, phrase_bars: 0, notes: [],
     rack: Array.from({length: 8}, () => [0, 0, 0]), kit_held: 0, kit_hit: 0, kit_selected: 0, kit_colour: [0, 1, 2, 3, 4, 5, 6, 7],
@@ -32,7 +32,7 @@ function apply(s, cmd, p) {
         s.kit_name.fill(""); s.kit_wave.fill(null);
         s.trim=[0,0]; s.loop=[0,0]; s.active_pair=s.duration_ms=s.phrase_track=s.phrase_bars=s.kit_held=0; s.fine=false;
         s.k1=[0,0,0]; s.k2=[0,0,0]; s.dest={pad:0,name:0,state:0};
-        s.synth = null;
+        s.synth = null; s.buddy = null;
       }
       s.page = p[0]; s.track = p[1]; s.engine = p[2]; s.revision = rev; return true;
     }
@@ -97,6 +97,20 @@ function apply(s, cmd, p) {
       if (n < 24) return false;
       for (let t = 0; t < 8; t++) s.rack[t] = [p[3 * t], p[3 * t + 1], p[3 * t + 2] & 3];
       return true;
+    case MSG.BUDDY: {
+      if (n !== 48 || s.page !== 18 || u14(p,0) !== s.revision ||
+          (p[2] > 80 && p[2] !== 127) || p[3] >= 5 || p[4] >= 20 || p[5] > 7 ||
+          (p[6] > 31 && p[6] !== 127) || ![2,12].includes(p[7]) || !u14(p,8) || p[11] > 1) return false;
+      const mask=u14(p,10), knobs=p.slice(12,32), phases=p.slice(32,40), pitches=p.slice(40,48);
+      if (knobs.slice(14,19).some(v=>v!==0 && v!==127) || ![0,63,127].includes(knobs[19])) return false;
+      for (let i=0;i<8;i++) {
+        if (phases[i]>3 || (!!(mask&(1<<i)) !== (phases[i]!==0)) ||
+            (phases[i]>=2 ? pitches[i]<29 || pitches[i]>103 : pitches[i]!==0)) return false;
+      }
+      s.buddy={preset:p[2],page:p[3],focus:p[4],flags:p[5],pack:p[6],pitchRange:p[7],modMs:u14(p,8),
+        mask,knobs,phases,pitches};
+      return true;
+    }
     case MSG.PADNAME:
       if (s.page!==11 || n<1 || n>49 || p[0]>=8 || p.slice(1).some(v=>v<32 || v>126)) return false;
       s.kit_name[p[0]]=String.fromCharCode(...p.slice(1)); return true;
