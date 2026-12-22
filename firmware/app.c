@@ -828,9 +828,11 @@ static void cb_roll_select_step(int dir){
         }
     }
 }
+static int hub_go_cr(unsigned step,unsigned pitch);   /* hub-layout.h: Go CR without the bridge */
 static void cb_roll_jump_cr(void){
     unsigned step=0,pitch=0,gate=0;
     if(!cb_roll_detail_active(&step,&pitch,&gate))return;
+    if(hub_go_cr(step,pitch)){cb_say("CR grid -> note");return;}
     /* Only the Circuit Rhythm's pad window moves (#504): the FM-1 keeps its
      * own page, base, zoom and selected note. The bridge restarts Buddy Grid
      * at the note's page and pitch. */

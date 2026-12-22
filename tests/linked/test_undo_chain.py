@@ -16,7 +16,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from chain import Chain, build_serve_host, lane_storage, node_ok, hub_gap  # noqa: E402
+from chain import Chain, build_serve_host, lane_storage, node_ok, hub_covered  # noqa: E402
 
 try:
     import unicorn  # noqa: F401
@@ -75,7 +75,7 @@ class UndoChain(unittest.TestCase):
     def bands(self, since):
         return [m[5] for m in self.c.to_fm1[since:] if m[:5] == CB + [BAND]]
 
-    @hub_gap(8)
+    @hub_covered("UndoHubChain")
     def test_holding_fm1_rec_undoes_the_take_at_the_next_bar(self):
         c = self.c
         reports, since = len(c.reports), len(c.to_fm1)
@@ -94,7 +94,7 @@ class UndoChain(unittest.TestCase):
         self.assertEqual(c.rhythm.restarts, 0)
         self.assertEqual(c.rhythm.pattern_writes, [])
 
-    @hub_gap(8)
+    @hub_covered("UndoHubChain")
     def test_a_hold_while_armed_finishes_the_pass_and_keeps_the_take(self):
         c = self.c
         c.rhythm_press(REC)
