@@ -9,7 +9,8 @@ enum direct_job { DR_IDLE,DR_SETTINGS,DR_PROJECTS,DR_PROJECT,DR_NAMES,DR_WAVE,DR
                   DR_KNOB_READ,DR_KNOB_LIST,DR_KNOB_WRITE,     /* buddy-play-knob-file.h */
                   DR_TAKE_SETTINGS,DR_TAKE_LIST,DR_TAKE_WRITE,  /* resample-card-save.h */
                   DR_PART_SETTINGS,DR_PART_LIST,DR_PART_READ,DR_PART_WRITE, /* hub-parts-file.h */
-                  DR_LIB_PACKS,DR_LIB_FILES,DR_LIB_READ };        /* hub-library.h */
+                  DR_LIB_PACKS,DR_LIB_FILES,DR_LIB_READ,          /* hub-library.h */
+                  DR_KIT_READ };                                   /* hub-kit.h */
 static struct {
     unsigned host,connected,raw,file_open,close_pending,ack,started,have_map,have_pack;
     enum direct_job job;
@@ -100,6 +101,10 @@ static void hub_formant_forget(void);
 static int hub_layout_frame(unsigned n);    /* hub-layout.h: the saved kit layout */
 static void hub_layout_poll(void);
 static void hub_layout_forget(void);
+static unsigned hk_slot(void);              /* hub-kit.h: the Buddy kit's sounds on the hub */
+static void hk_read_done(void);
+static void hub_kit_poll(void);
+static void hub_kit_forget(void);
 /* A file is being written: navigation and taps must not cut it off half way. */
 static int direct_writing(void){return direct.job==DR_KNOB_WRITE || direct.job==DR_TAKE_WRITE || direct.job==DR_PART_WRITE;}
 /* Each Buddy name's takes in the loaded pack, by zone (low, middle, high C) and side
@@ -223,7 +228,7 @@ static void direct_begin(enum direct_job job){
 static unsigned direct_type(void){return direct.job==DR_PROJECTS || direct.job==DR_PROJECT?3:direct.job==DR_LIB_PACKS?2:5;}
 /* The pack a job reads: the Rhythm's loaded pack, or the one the FM-1's Packs browser opened. */
 static unsigned direct_file_pack(void){return lib_job()?lib_pack():direct.pack;}
-static unsigned direct_slot(void){return direct.job==DR_PROJECT?direct.project:direct.job==DR_KNOB_READ?bp_ks.slot[bp_ks.tried]:direct.job==DR_PART_READ?hpf_read_slot():direct.job==DR_LIB_READ?lib_slot():direct.slot[direct.row];}
+static unsigned direct_slot(void){return direct.job==DR_PROJECT?direct.project:direct.job==DR_KNOB_READ?bp_ks.slot[bp_ks.tried]:direct.job==DR_PART_READ?hpf_read_slot():direct.job==DR_LIB_READ?lib_slot():direct.job==DR_KIT_READ?hk_slot():direct.slot[direct.row];}
 static int direct_nibbles(const uint8_t *p,uint32_t *value){
     uint32_t n=0;
     for(unsigned i=0;i<8;i++){if(p[i]>15)return 0;n=(n<<4)|p[i];}
@@ -485,6 +490,7 @@ static void direct_finish_frame(unsigned n){
             direct_fail("Invalid SD file size");return;
         }
         direct.started=1;direct.declared=size;direct.received=0;direct.counter=1;direct.crc=~0u;
+        if(direct.job==DR_KIT_READ){memset(&direct.wave,0,sizeof direct.wave);direct.wave.size=size;}
         if(direct.job==DR_WAVE || direct.job==DR_LIB_READ){
             memset(&direct.wave,0,sizeof direct.wave);direct.wave.size=size;
             if(direct_cache[direct.row].valid && direct_cache[direct.row].size!=size)direct_cache_drop(direct.row);
@@ -516,6 +522,7 @@ static void direct_finish_frame(unsigned n){
                     direct_fail("Unsupported Rhythm WAV");return;
                 }
                 if(direct.job==DR_LIB_READ){lib_read_done();direct.deadline=plat_ms()+4000;return;}
+                if(direct.job==DR_KIT_READ){hk_read_done();direct_end();return;}
                 int show=!direct.wanted || direct.wanted==direct.row+1;
                 if(show)direct.wanted=0;
                 direct_publish(show);
@@ -566,7 +573,7 @@ static void direct_poll_link(unsigned lost){
         unsigned was=direct.host;
         if(was_rhythm)direct_retire_wave();
         direct_kit_clear();direct_cache_clear();
-        hub_reset();hub_formant_forget();hub_layout_forget();
+        hub_reset();hub_formant_forget();hub_layout_forget();hub_kit_forget();
         unsigned stored_rows=bp_ks.loaded!=0;
         memset(&direct,0,sizeof direct);memset(&bp_ks,0,sizeof bp_ks);rs_reset();hpf_reset();lib_reset();
         if(stored_rows)bp_ks.loaded=2;  /* the next link has no confirmed project */
@@ -586,6 +593,7 @@ static void direct_poll_link(unsigned lost){
     lib_poll();   /* abandon cancelled library requests before processing further USB data */
     hub_formant_poll();
     hub_layout_poll();
+    hub_kit_poll();
     if(direct.close_pending){
         if(direct_command(65))direct.close_pending=0;
         else return;
