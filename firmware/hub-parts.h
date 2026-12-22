@@ -328,17 +328,29 @@ static struct hp_part *hp_other(struct hp_dir *d){
     }
     return (struct hp_part *)track_pcm[d->other_page];
 }
+/* The FM-1's section band, as the bridge's SysEx 108 sets it: the amber CUE band while a cue
+   waits, the mint LIVE band for a moment after a launch or a cancel. */
+static void hp_band(int live,const char *a,const char *b,const char *c){
+    unsigned n=0;
+    for(const char *t=a;t && *t && n<sizeof cb_band-1;t++)cb_band[n++]=*t;
+    for(const char *t=b;t && *t && n<sizeof cb_band-1;t++)cb_band[n++]=*t;
+    for(const char *t=c;t && *t && n<sizeof cb_band-1;t++)cb_band[n++]=*t;
+    cb_band[n]=0;
+    cb_band_until=live?(plat_ms()+1500u)|1u:0;cb_band_rev++;
+}
+static void hp_cancel_band(struct hp_dir *d){hp_band(1,"Cancelled - Live: ",hp_section_names[d->live],0);}
 /* Buddy Grid's section cue (AF 120), as web/section-launch.js does it over the bridge. */
 static void hp_section_cue(unsigned v){
     struct hp_dir *d=hp_table(0);
     if(!d){direct_status("No synth parts to cue");return;}
     if(!d->running){direct_status("Press Play to cue a section.");return;}
-    if(!v){direct_status(d->cue?"Cue cancelled":"No section cued");d->cue=0;return;}
+    if(!v){direct_status(d->cue?"Cue cancelled":"No section cued");if(d->cue)hp_cancel_band(d);d->cue=0;return;}
     if(v>2)return;
-    if(v-1u==d->live){d->cue=0;direct_status(hp_section_names[d->live]);return;}
+    if(v-1u==d->live){if(d->cue)hp_cancel_band(d);d->cue=0;direct_status(hp_section_names[d->live]);return;}
     if(!hp_other(d))return;
     d->cue=(uint8_t)v;
     direct_status(v==2?"Fill at next bar":"Verse at next bar");
+    hp_band(0,"Live: ",hp_section_names[d->live],v==2?" / Next: Fill":" / Next: Verse");
 }
 /* The bar line a cue waits for: every part swaps to the other section and starts at step 1. */
 static void hp_launch(struct hp_dir *d){
@@ -351,6 +363,7 @@ static void hp_launch(struct hp_dir *d){
     d->live=(uint8_t)(d->cue-1);d->cue=0;
     d->undo_count=HP_NONE;d->focus_pitch=0;
     direct_status(hp_section_names[d->live]);
+    hp_band(1,"Live: ",hp_section_names[d->live],0);
     if(hp_plays(hub_focus) && cb_page==CB_ROLL)hp_show(hub_focus,0);
 }
 /* The Rhythm's clock (from app.c's input loop): Start, each pulse, Stop. */
@@ -361,6 +374,7 @@ static void hp_clock(unsigned status){
     if(status==251)d->running=1;
     if((status==250 || status==251) && d->rec_state==HP_ARMED && d->rec_slot>=1)hp_rec_state(d,d->rec_slot,HP_RECORDING);
     if(status==252){
+        if(d->cue)hp_cancel_band(d);
         d->running=0;d->cue=0;              /* a cue never survives Stop */
         for(unsigned s=1;s<8;s++)hp_off(s,&d->parts[s-1],1);
         if(d->rec_state==HP_RECORDING)hp_rec_state(d,d->rec_slot,HP_IDLE);   /* Stop ends the pass, as the bridge does */
