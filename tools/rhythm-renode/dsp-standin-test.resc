@@ -1,0 +1,64 @@
+# Self-test of RhythmDspStandIn on the stock F746 description; needs no firmware.
+# From this folder: renode --disable-xwt --plain --console dsp-standin-test.resc
+# Prints DSP_STANDIN_TEST PASS or DSP_STANDIN_TEST FAIL with the details.
+include @RhythmDspStandIn.cs
+mach create "stand-in test"
+machine LoadPlatformDescription @platforms/cpus/stm32f746.repl
+machine LoadPlatformDescriptionFromString "spi2Idle: SPI.RhythmDspStandIn @ spi2"
+machine LoadPlatformDescriptionFromString "gpioPortD: { 0 -> spi2Idle@0; 9 -> spi2Idle@1 }"
+python """
+d = self.Machine['sysbus.spi2.spi2Idle']
+bus = self.Machine.SystemBus
+GPIOD = 0x40020C00
+bus.WriteDoubleWord(GPIOD, 1 | (1 << 18))       # PD0 and PD9 outputs
+bus.WriteDoubleWord(GPIOD + 0x18, 1 << 9)       # select idle high
+
+def xfer(words, command, strobe_first=True):
+    if command and strobe_first:
+        bus.WriteDoubleWord(GPIOD + 0x18, 1)
+        bus.WriteDoubleWord(GPIOD + 0x18, 1 << 16)
+    bus.WriteDoubleWord(GPIOD + 0x18, 1 << 25)
+    if command and not strobe_first:
+        bus.WriteDoubleWord(GPIOD + 0x18, 1)
+        bus.WriteDoubleWord(GPIOD + 0x18, 1 << 16)
+    out = []
+    for w in words:
+        for shift in (16, 8, 0):
+            out.append(d.Transmit((w >> shift) & 255))
+    bus.WriteDoubleWord(GPIOD + 0x18, 1 << 9)
+    return out[3:]
+
+def xfer2(words):
+    bus.WriteDoubleWord(GPIOD + 0x18, 1 << 25)
+    out = []
+    for w in words:
+        for shift in (16, 8, 0):
+            out.append(d.Transmit((w >> shift) & 255))
+    bus.WriteDoubleWord(GPIOD + 0x18, 1 << 9)
+    return out
+
+failures = []
+def check(name, got, want):
+    if got != want:
+        failures.append('%s: got %r, want %r' % (name, got, want))
+
+check('boot status', xfer([0x80802b, 0x400000], True), [0, 0, 1])
+for p in range(16):                               # a full lap of the ring: never full
+    xfer([0x0b0410 + 2 * p], True); xfer([0x900000 | p], False); xfer([0x000000], False)
+    xfer([0x0b07b5], True, strobe_first=False); xfer([(p + 1) % 16], False)
+check('consumer follows producer', xfer([0x8b07b6, 0x400000], True), [0, 0, 0])
+check('ring entries consumed', int(d.RingEntries), 16)
+xfer([0x008113], True); xfer([0x004189], False); xfer([0x00418a], False)
+check('write then read back', xfer([0x808114, 0x400000], True), [0, 0x41, 0x8a])
+check('unwritten word reads 0', xfer([0x80802f, 0x400000], True), [0, 0, 0])
+check('data word without a command is ignored', int(d.Peek(0x000000)), 0)
+xfer([0x808114], True)                            # a read split over two transfers
+check('split read answers in its second transfer', xfer2([0x400000]), [0, 0x41, 0x8a])
+check('split read is not a write', int(d.Writes), 16 * 3 + 2)
+xfer([0x0b72fb], True); xfer([0x000001], False)   # a mailbox request: the DSP clears it
+check('mailbox reads back 0', xfer([0x8b72fb, 0x400000], True), [0, 0, 0])
+check('boot status answers 1 only once', xfer([0x80802b, 0x400000], True), [0, 0, 0])
+check('writes counted', int(d.Writes), 16 * 3 + 3)
+print('DSP_STANDIN_TEST ' + ('PASS' if not failures else 'FAIL ' + '; '.join(failures)))
+"""
+quit

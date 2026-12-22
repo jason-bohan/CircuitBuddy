@@ -1,0 +1,200 @@
+# How the Rhythm's main chip talks to its sound chip
+
+The Circuit Rhythm has two processors. The STM32F746 main chip runs the sequencer, panel, card and USB. A Freescale DSP56724 makes every sound. The DSP56724 holds two DSP56300 cores. The main chip reaches both cores over one SPI bus, SPI2, with a separate select line for each core. This page describes that link well enough to build a stand-in for the sound chip in the [Renode Rhythm](RHYTHM_RENODE.md), and later to run the real sound program there. The goal is interoperability with the owner's own unit.
+
+Novation does not document the link. Everything below comes from three sources, and each statement is marked with one of them:
+
+| Mark | Source |
+| --- | --- |
+| **OBS** | observed on our Renode run of the unmodified 7474 application |
+| **ARR** | stated in the public [Arrhythmia](https://github.com/llcoolkm/arrhythmia/tree/9f4a5e2dc9cecdfb4a3be2c62d5dc48e77632d30) sources at the commit CircuitBuddy pins. Arrhythmia patches the same 7474 build and drives the same functions, so its names and addresses apply directly |
+| **INF** | our inference from the two above, not yet checked |
+
+Novation's firmware, the sound program inside it and any disassembly stay on the owner's computer. This page and the tools that go with it contain only our own observations and code.
+
+## The bus
+
+| Fact | Mark |
+| --- | --- |
+| SPI2 at `0x40003800`, DMA1 stream 3 receives and stream 4 sends | OBS |
+| Traffic is 3-byte frames, one 24-bit DSP word each, most significant byte first. The main chip's word functions keep a DSP word in bits 31..8 of a 32-bit value | OBS, ARR (`Q0_READ` "the word in bits 8..31") |
+| One select line per core, and one ready pin per core that the main chip polls until it reads low before some transfers | ARR (`o1wait.c`: `O1_PIN`, "ready pin read"; `enginepack.c`: `ep_ldready_c` waits for both pins) |
+| Each frame is its own transfer. PD9 goes low before the frame and high after it, so PD9 is the select line for everything after boot. A read is one 6-byte transfer | OBS (first capture) |
+| PD0 pulses before every command frame (every read and every write address) and never before a data word. Our decoder tells commands from data by this pulse | OBS (first capture) |
+| The DSP side is the DSP56300 serial host interface (SHI) in slave mode. Sample uploads switch it to a 16-bit bulk mode | ARR (`o1wait.c`: "a full SHI read"; `core0feed.c`: "the PCM upload runs the SHI in 16-bit bulk mode") |
+| One semaphore guards the bus. A RAM cell holds the next address the bus will write to, so consecutive writes can skip the address frame. Writing `0xFFFFFFFF` to that cell forces a fresh address frame | ARR (`notetap.c`: `BUS_SEM`, `BUS_CACHE`) |
+
+## Boot: loading the sound program
+
+| Step | Mark |
+| --- | --- |
+| The main chip resets the DSP, then streams a program to each core in the DSP56300 bootstrap format: a word count, a load address, then that many 24-bit program words. Each send is `(count + 2) * 3` bytes | ARR (`carddsp.c`: `CD_RESET`, `CD_SEND` "bootstrap send (ptr, core): (count + 2) * 3 bytes") |
+| PD6 pulses low twice for about 55 ms each, ending 1.05 s after power-on: most likely the DSP reset | OBS (boot structure) |
+| PD9 selects core 0 and PD8 selects core 1. During a bootstrap load the select stays low for the whole block. Each core first gets a small loader at P:0, then its main program, all as count, address, words | OBS (boot structure) |
+| Core 0: 8 words, then 8,173 words (`0x1FED`). Core 1: 64 words, then 14,187 words (`0x376B`). The order is core 0 loader, core 1 loader, core 0 program, core 1 program. Core 1's count word goes 93 µs before the rest of its block | OBS, ARR (`crbc3.h`: `CRBC3_C0_W`, `CRBC3_C1_W`) |
+| After the loads, every frame gets its own select pulse on PD9, and PD8 is never selected again. Everything after boot goes to core 0, and core 0 reaches core 1 through the shared RAM | OBS (boot structure), INF |
+| The bootstrap fills program memory only. The stock startup on the DSP then clears X, Y and the shared RAM | ARR (`engines-dev.md`, Memory and entry) |
+| The wire time is about 25.6 µs per word | ARR (`engines-dev.md`) |
+
+### The boot handshake
+
+After the download the main chip waits for the DSP to say it is running. It reads one DSP word over and over until the word is not zero. There is no timeout in the stock code.
+
+| Fact | Mark |
+| --- | --- |
+| The wait loop's stack holds return addresses `0x08031297` and `0x080312BD`. These fall inside the stock word read (`0x08031269`) and the stock handshake wait (`0x080312AD`, "wait for the requested zero/nonzero word state") | OBS, ARR (`enginepack.c`: `EP_XY_READ`, `EP_HS_STOCK`) |
+| Each poll is the frame `80 80 2B` followed by `40 00 00`. The main chip reads the answer on MISO during the second frame | OBS |
+| After the loads the main chip writes tables to core 0 (X:`0x0c00`, `0x2000`, `0x1600` and shared `0x30200`, a few hundred words each), then polls the boot status. Answering `00 00 01` on the last byte of that pair ends the wait. The boot then carries on to USB, panel and card | OBS (`RhythmDspBusObserver` in `tools/rhythm-renode/RhythmPanelADC.cs`, used by the live USB bridge) |
+| `80` in the first byte marks a read, and the remaining 16 bits are the address. Bit 15 picks Y memory over X, so the handshake word is Y:`0x002B` of core 0 | OBS (frame format below), ARR (`devkit_abi3.c` `dsp_read` takes `(core, address | Y << 15)`) |
+| About 160 ms later the main chip resets sample memory (mailboxes `0b 7300`, `0b 72fb`), writes 512 words at shared `0x30000`, sends 8 stop entries through the note ring and writes 25 of the 32 words of each track's block. Background polling of Y:`0x002F` starts 1.39 s after power-on | OBS (boot structure) |
+
+## Frame format
+
+| Frame | Meaning | Mark |
+| --- | --- | --- |
+| `8b aaaa`, then `40 00 00` | read one word. Bit 7 of the first byte means read. The DSP answers on MISO during the `40 00 00` frame | OBS |
+| `0b aaaa`, then data words | write. Each data word goes to the next address. When the next write follows on, the main chip sends only the data word and skips the address frame | OBS, ARR (the address cache) |
+| low nibble `b` of the first byte | address bits 17..16 plus one more bit: `0b 0410` is the note ring that Arrhythmia calls `0x30410` in shared RAM | OBS, ARR |
+| low nibble `0` of the first byte | core-local memory. Bit 15 of the address picks Y over X: `80 802f` reads Y:`0x002F` | OBS, INF |
+
+## Running: words, mailboxes and rings
+
+Once both cores run, almost everything goes through three stock functions:
+
+| Function | Address | What it does | Mark |
+| --- | --- | --- | --- |
+| word read | `0x08031269` | `(core, address)`: returns the DSP word in bits 31..8 | ARR |
+| word write | `0x080311DB` | `(core, word << 8, address)`: writes one word, no lock | ARR |
+| shared write and read | `0x08031229`, `0x080314D7` | the same for the shared RAM both cores see | ARR |
+
+Data addresses can be 17 bits or wider, for example `0x30410`. The DSP56724's shared RAM is `0x030000..0x037FFF`, one physical RAM seen by both cores in P, X and Y (ARR, `engines-dev.md`). The stock program keeps its note ring and its sample-memory mailboxes there.
+
+### Notes
+
+| Fact | Mark |
+| --- | --- |
+| Notes reach the DSP through a 16-entry ring in shared RAM at `0x30410`. Each entry is two words, so entry *p* is at `0x30410 + 2p` | ARR (`notetap.c`: `RING`, `ring_put`) |
+| The main chip writes word 0 and word 1 of the entry, then the new producer index to `0x307B5`. The DSP advances the consumer index at `0x307B6`. The ring is full when `(cons - prod - 1) & 15` is 0 | ARR (`notetap.c`) |
+| A note-on word 0 has `0x9` in bits 23..20. A note-off has `0x8`. The DSP channel, which is the track number minus one, is in bits 2..0. Other stock words use other classes. Arrhythmia's own engine words use `0xA` | ARR (`a1_cmd.c`: `vc_kind`, `vc_stock_ch`) |
+| A note-on entry is word 0 = `9t vv 0t`, word 1 = `00 00 00`: `t` is the track minus one and `vv` the velocity. Track 1 at velocity 100 is `90 64 00`, track 2 is `91 64 01` | OBS |
+| Before each note-on entry the main chip writes `0000ff` to local X:`0x0095 + t` | OBS (meaning unknown) |
+| After the entry it writes the new producer index to `0b 07b5`. When its copy says the ring is full it first reads `0b 07b6` (consumer) and `0b 07b5` | OBS |
+| The ring is exactly 16 entries, `0b 0410..042f`. With the consumer index reading 0, the firmware treated the ring as reset, wrote the 16th note at `0410` and set the producer to 1. When the stand-in answered 15 for both indices, it wrote entry 15 at `042e` and wrapped the producer to 0 | OBS (recorder and stand-in runs) |
+| Stop sends one entry per track: word 0 = `8t 00 0t`, word 1 = `00 00 03`, then one more for track 1 | OBS |
+| A MIDI note-off on a one-shot drum track sends nothing | OBS |
+| Word 1 of a note-on carries the pitch in its top byte, as signed semitones from note 60: note 48 gives `f4 00 00`, note 60 `00 00 00`, note 72 `0c 00 00` | OBS (catalogue run) |
+| The note path inside the main chip runs router → note mode → engine. The engine note-on (`0x08031A19`) and note-off (`0x08031A23`) produce the ring words. Five sites write the ring: slot, retrigger, on, forced off, release | ARR (`notetap.c`: `ENG_ON`, `ENG_OFF`, the five `hook_ring_*`) |
+| A DSP reload clears the ring and both indices, but the main chip's copy of the producer index (`0x20006F38`) is not reset | ARR (`notetap.c`, `ring_free`) |
+
+### Sample memory
+
+Samples live in the DSP's external memory. The main chip manages them through mailboxes: it writes a request word, then polls until the DSP clears it.
+
+| Mailbox | Address | Mark |
+| --- | --- | --- |
+| sample memory reset, request | `0x372FB` | ARR (`o1wait.c`: `MB_RESET_REQ`) |
+| sample memory reset, busy | `0x37300` | ARR (`MB_RESET_BUSY`) |
+| trim commit | `0x372FE` | ARR (`MB_TRIM`) |
+| capture start and stop | addresses not named | ARR (sites 2 and 3) |
+
+Slot uploads during a pack load, SysEx sample transfers and sample read-back switch the bus into 16-bit bulk mode. The main chip waits on the ready pin as it enters and leaves bulk mode, per core (ARR, `o1wait.c`, sites 6 to 10). The bulk frame format is unknown.
+
+### Levels, effects and other settings
+
+| Fact | Mark |
+| --- | --- |
+| The firmware keeps parameters in groups. Group `0x10 + t` holds track *t*'s channel parameters, group `0x17` is track 8's engine, and group `0x21` holds the global DSP settings | ARR (`plockfix.c`, `notetap.c`, `enginepack.c`) |
+| One stock function pushes the global settings group to the DSP (`0x08030E2D`) | ARR (`enginepack.c`: `EP_SETTINGS`) |
+| A CC on track 1 writes one word into a block at `0b 07c8..07db`, listed below. The value is the CC value, 0 to 127, except where noted. A CC that does not change the value sends nothing | OBS |
+| CC 8 (sample slot) and CC 16 first queue a stop entry (`80 00 00`, `00 00 03`) for the track | OBS (catalogue run) |
+| Program change, CC 123 and every other CC from 1 to 119 send nothing to the DSP | OBS (catalogue run) |
+| Each track has a 32-word block: track *T* starts at `07c8 + 0x20 × (T − 1)`, so track 8's block is `08a8..08c7`. Level, pitch and filter sit at the same offsets on all 8 tracks | OBS (tracks run) |
+
+Track 1's block, from the catalogue run. Add `0x20` per track:
+
+| Address | CC | Notes |
+| --- | --- | --- |
+| `07c8` | 8 | sample slot |
+| `07c9` | 12 | stepped: 100 sends 2 |
+| `07ca`..`07cd` | 14, 15, 16, 17 | switches: 100 sends 1 |
+| `07ce` | 21 | pitch, clamped to 4..124 |
+| `07cf`, `07d0` | 22, 23 | sample start and length, coarse |
+| `07d1` | 24 | |
+| `07d2` | 25 | distortion |
+| `07d3` | 26 | |
+| `07d4`, `07d5` | 27, 28 | filter, resonance |
+| `07d6`, `07d7` | 86, 87 | sample start and length, fine |
+| `07d8` | 29 | level |
+| `07d9` | 30 | pan |
+| `07da`, `07db` | 31, 32 | reverb and delay sends |
+
+### Timing
+
+The DSP works in blocks of 32 frames at 48,046.875 Hz, about 0.666 ms per block. Core 0 waits for core 1 every block, and the budget is 163,840 DSP cycles per block (ARR, `engines-dev.md`, `dspload.py`). The track mixer runs on the DSP after the engines (ARR, "the stock track mixer after the return").
+
+### Background polling
+
+About every 3.9 s the main chip writes `004189` to Y:`0x0113..0x0115` of the selected core, whatever the input (OBS).
+
+Even when nothing happens the main chip reads Y:`0x002F` of the selected core about 6,600 times a second, and reads shared `0x371D5` and `0x30001` every 9 to 18 ms. The stand-in answers 0 to all of them, and the firmware carries on. During the boot download the main chip also writes PB10, PB11 and PB12 low and PE1, PE7, PE8 and PE9 high (OBS). Which of those reset the DSP or pick the boot mode is not yet known.
+
+## What the emulator does today
+
+The first capture (2026-12-22) used `tools/rhythm-renode/dsp_trace.py run`. It recorded 17 simulated seconds: boot, USB, a note on every track, three velocities, nine CCs on track 1 at three values each, then Start and Stop. The tables above marked "first capture" come from it. Later runs used `--stand-in` with `--scenario catalogue` (every CC on track 1, note numbers, program change) and `--scenario tracks` (level, pitch and filter on each track).
+
+A second run with the memory-backed stand-in booted to USB just the same and produced the same notes, stop entries and knob writes, with the ring indices now consistent. The firmware also sends 8 ring entries during boot. The stand-in treats Y:`0x002B` (boot status), Y:`0x002F` (the constant poll) and the sample-memory mailboxes as words the DSP owns: it logs the main chip's writes there but answers 0, as a finished request would read. Some reads arrive with their `40 00 00` frame in a separate transfer; both the decoder and the stand-in handle that.
+
+The Renode Rhythm clocks the whole boot download out on SPI2 and gets past the handshake with a one-word stand-in. It then boots to USB, and the live USB bridge and the Go CR tests run on it. The stand-in answers nothing else. Every later DSP read returns zero and every write is dropped. So the emulated Rhythm makes no sound, and sample loads may stall or fail. The recorder (`RhythmDspRecorder`) answers the same way and also logs every frame.
+
+## Roadmap
+
+Each step ends with something we can run. The steps are in order. Estimates are working sessions of a few hours each, and get less certain further down.
+
+| # | Step | Gives us | Estimate |
+| --- | --- | --- | --- |
+| 1 ✓ | **Bus recorder.** Replace the one-word stand-in with a recorder. It logs every frame with its time, core select and ready pins, and keeps the handshake answer | a raw trace of every exchange: boot, pack load, notes, knob turns | 1 |
+| 2 ✓ | **Frame decoder.** An offline tool that turns the trace into reads, writes, bootstrap blocks and bulk transfers, with addresses and values. Check it against the known addresses above: ring writes at `0x30410`, producer at `0x307B5`, the mailboxes | the frame format confirmed or corrected, and a readable log | 1 |
+| 3 ✓ | **Memory-backed stand-in.** Keep a word store per core and for shared RAM. Writes land, reads return what was written. It consumes the note ring and clears mailboxes the way the DSP would. Pack loads and sample uploads then finish instead of stalling | a booted Rhythm that loads packs, and a log of every note and setting it sends | 2 |
+| 4 ✓ | **Protocol catalogue.** Play pads, the sequencer, each knob, mixer, FX and a pack load in the emulator. Tabulate which addresses and words each one produces | the command list for notes, samples, levels and effects, each marked observed | 2 to 3 |
+| 5 | **Real sound program on a DSP emulator.** Run the boot stream that the main chip sends on the [dsp56300](https://github.com/dsp56300/dsp56300) interpreter that Arrhythmia's engine harness already uses. That needs two core instances with the shared RAM between them, an SHI slave model that does the bootstrap and word reads and writes, external memory for samples, and the block interrupt and audio output | the Rhythm's own audio, rendered to WAV from the emulator | 5 to 10 |
+| 6 | **Join it to Renode.** Connect step 5 to SPI2 in Renode, keep the two clocks in step, and send the audio to the test hub | the emulated Rhythm plays its own sound in the test hub | 3 to 5 |
+
+### Step 5 in detail
+
+What the [dsp56300](https://github.com/dsp56300/dsp56300) emulator already offers, checked at its 2026-12-09 head:
+
+| Need | State upstream |
+| --- | --- |
+| DSP56300 core, interpreter and JIT | yes |
+| SPI slave side of the SHI, the port the main chip talks to | yes, in the DSP56362 peripherals (added 2026-09) |
+| Bootstrap loader (count, address, words) | yes, fed from the host port today; needs feeding from the SHI |
+| P, X and Y sharing the same words above an address | yes (bridged external memory, through the host MMU) |
+| Two cores sharing RAM `0x030000..0x037FFF` | no. The host-MMU buffer could map one shared block into both cores' memory |
+| DSP56724 memory sizes and its peripheral addresses | no; start from the DSP56362 layout and adjust from what the boot program touches |
+| ESAI audio out and the block clock | ESAI exists; its wiring on the Rhythm is unknown |
+
+Order of work:
+
+1. Build a small harness, in its own GPL-3.0 folder because the emulator is GPL, that runs one core and feeds it the boot download from a trace on the owner's computer.
+2. Add the second core and the shared RAM, then replay a whole trace: boot, notes, knobs.
+3. Answer the main chip's reads from the emulated cores in place of the stand-in, first offline against a trace, then live over a socket from Renode.
+4. Find where the cores write audio and render it to WAV.
+
+Steps 1 to 4 need no DSP code at all and carry little risk. Step 5 is the large, uncertain one. The dsp56300 project models the DSP56362 and DSP56303, not the 56724. The 56724's two cores, shared memory and SHI have to be added, and the stock program may use peripherals we have not seen yet. Step 5 also needs the boot stream as input, so it runs only on the owner's computer.
+
+## Repeat
+
+Make a `--midi` stage as in [RHYTHM_RENODE.md](RHYTHM_RENODE.md), then record and decode:
+
+```sh
+python3 tools/rhythm-renode/dsp_trace.py run --stage "$stage" --out build/rhythm-renode/dsp-trace-1
+python3 tools/rhythm-renode/dsp_trace.py decode build/rhythm-renode/dsp-trace-1/trace.txt
+```
+
+To run the memory-backed stand-in (`RhythmDspStandIn`, wired to PD0 and PD9) instead of the recorder, add `--stand-in`. It writes `stand-in.txt`, one line per read, write and consumed ring entry, and prints them per scenario step. Its self-test needs no firmware:
+
+```sh
+(cd tools/rhythm-renode && renode --disable-xwt --plain --console dsp-standin-test.resc)
+```
+
+`run` writes `trace.txt`, `summary.json`, `decoded.json` and `renode.log`. The decoder prints reads by address and every write for each scenario step, and hides the values in the boot segment. On Windows it starts Renode in WSL, like the live USB bridge. Raw traces contain words from Novation's sound program, so keep them in the local `build/` folder and out of Git, as with the other Renode traces.

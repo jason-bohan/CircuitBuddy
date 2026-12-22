@@ -1,0 +1,218 @@
+"""Unit tests for dsp_trace.py on synthetic traces (no Renode, no firmware)."""
+from pathlib import Path, PurePosixPath
+import sys
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import dsp_trace  # noqa: E402
+
+
+def byte_lines(us, data, miso=None):
+    miso = miso or [0] * len(data)
+    return [f"B {us} {m:02x} {r:02x}" for m, r in zip(data, miso)]
+
+
+def words(*ws):
+    out = []
+    for w in ws:
+        out += [w >> 16 & 255, w >> 8 & 255, w & 255]
+    return out
+
+
+class DecodeTest(unittest.TestCase):
+    def test_markers_bursts_and_frames(self):
+        lines = ["# header", "M 0 start"]
+        lines += byte_lines(10, words(0x80802B, 0x400000), [0, 0, 0, 0, 0, 1])
+        lines += ["F 12"]
+        lines += byte_lines(100, words(0x123456))
+        lines += ["M 200 note on track 1", "G 201 B 18 10000"]
+        lines += byte_lines(210, words(0xABCDEF, 0x000001))
+        report = dsp_trace.decode_events(list(dsp_trace.parse(lines)))
+        self.assertEqual([r["marker"] for r in report], ["start", "note on track 1"])
+        boot, note = report
+        self.assertEqual(boot["bytes"], 9)
+        self.assertEqual(boot["bursts"], 2)
+        self.assertEqual(boot["sample_bursts"][0], "80802b/000000 400000/000001")
+        self.assertEqual(boot["first_byte_of_burst"], {"80": 1, "12": 1})
+        self.assertEqual(note["gpio"], {"PB0 reset": 1})
+        self.assertEqual(note["sample_bursts"], ["abcdef/000000 000001/000000"])
+
+    def test_time_gap_splits_bursts(self):
+        lines = ["M 0 x"] + byte_lines(0, [1, 2, 3]) + byte_lines(100, [4, 5, 6])
+        report = dsp_trace.decode_events(list(dsp_trace.parse(lines)))
+        self.assertEqual(report[0]["bursts"], 2)
+
+    def test_bootstrap_block_found(self):
+        body = list(range(1, 1101))
+        ws = [0x40, 1100, 0x0000] + body + [0x55]
+        lines = ["M 0 boot"] + byte_lines(5, words(*ws))
+        report = dsp_trace.decode_events(list(dsp_trace.parse(lines)))
+        self.assertEqual(report[0]["bootstrap_blocks"], [{"count": 1100, "address": "0000", "select": None}])
+
+    def test_bootstrap_load_on_a_select_line(self):
+        body = list(range(1, 65))
+        lines = ["M 0 boot", "G 1 D 18 1000000"]                   # PD8 low: the second core
+        data = byte_lines(5, words(64, 0x0000, *body))
+        data.insert(40, "G 5 E 18 2")                               # a panel-scan write in the middle
+        lines += data + ["G 9 D 18 100"]
+        report = dsp_trace.decode_events(list(dsp_trace.parse(lines)))
+        self.assertEqual(report[0]["bursts"], 1)
+        self.assertEqual(report[0]["bootstrap_blocks"], [{"count": 64, "address": "0000", "select": "PD8"}])
+
+    def test_bsrr_and_odr(self):
+        events = list(dsp_trace.parse(["G 0 C 18 00000004", "G 1 C 18 00040000", "G 2 A 14 ff"]))
+        self.assertEqual(dict(dsp_trace.gpio_edges(events)), {"PC2 set": 1, "PC2 reset": 1, "PA ODR write": 1})
+
+    def test_unknown_line_rejected(self):
+        with self.assertRaises(ValueError):
+            list(dsp_trace.parse(["X 1 2"]))
+
+
+def frame(us, word, strobe, miso=0):
+    """One CS-framed transfer as the 7474 makes it: PD9 low, PD0 pulse for a command frame, bytes, PD9 high."""
+    out = [f"G {us} D 18 {1 << 25:x}"]
+    if strobe:
+        out += [f"G {us} D 18 1", f"G {us} D 18 {1 << 16:x}"]
+    out += byte_lines(us, words(*word), miso)
+    out += [f"G {us + 1} D 18 {1 << 9:x}"]
+    return out
+
+
+class OperationsTest(unittest.TestCase):
+    def trace(self):
+        lines = ["M 0 note on"]
+        us = 0
+        for _ in range(10):                                   # the background poll: a read of 80802f
+            lines += frame(us, (0x80802F, 0x400000), True)
+            us += 10
+        lines += frame(us, (0x000095,), True) + frame(us + 10, (0x0000FF,), False)
+        lines += frame(us + 20, (0x0B0420,), True) + frame(us + 30, (0x906400,), False)
+        lines += frame(us + 40, (0x000000,), False)
+        lines += frame(us + 50, (0x0B07B5,), True) + frame(us + 60, (0x000009,), False)
+        lines += frame(us + 70, (0x8B07B6, 0x400000), True, [0, 0, 0, 0, 0, 5])
+        lines += frame(us + 80, (0x80802F,), True) + frame(us + 90, (0x400000,), False, [0, 0, 7])
+        return lines
+
+    def test_strobe_found_and_ops(self):
+        events = list(dsp_trace.parse(self.trace()))
+        fb = dsp_trace.framed_bursts(events)
+        strobe = dsp_trace.find_strobe(fb)
+        self.assertEqual(strobe, "D0+")
+        ops = dsp_trace.operations(fb, strobe)
+        self.assertEqual(ops[10:], [("W", 0x000095, [0xFF]), ("W", 0x0B0420, [0x906400, 0]),
+                                     ("W", 0x0B07B5, [9]), ("R", 0x8B07B6, 5), ("R", 0x80802F, 7)])
+        summary = dsp_trace.summarize_ops(ops)
+        self.assertEqual(summary["reads"], {"00:802f": 11, "0b:07b6": 1})
+        self.assertEqual(summary["reads_nonzero"], {"0b:07b6": 1, "00:802f": 1})
+        self.assertEqual(summary["writes"], ["00:0095 = 0000ff", "0b:0420 = 906400 000000", "0b:07b5 = 000009"])
+        self.assertEqual(dsp_trace.summarize_ops(ops, values=False)["writes"][1], "0b:0420 x2")
+
+    def test_boot_values_hidden(self):
+        lines = [l.replace("M 0 note on", "M 0 boot") for l in self.trace()]
+        report = dsp_trace.decode_events(list(dsp_trace.parse(lines)))
+        self.assertEqual(report[0]["sample_bursts"], [])
+        self.assertTrue(all("=" not in w for w in report[0]["ops"]["writes"]))
+
+    def test_no_gpio_leaves_frames_unclassified(self):
+        lines = ["M 0 x"] + byte_lines(0, words(0x0B0420)) + byte_lines(100, words(0x906400))
+        ops = dsp_trace.operations(dsp_trace.framed_bursts(list(dsp_trace.parse(lines))), None)
+        self.assertEqual(ops, [("?", [0x0B0420]), ("?", [0x906400])])
+
+
+class StageTest(unittest.TestCase):
+    def test_recorder_swap(self):
+        stock = (Path(__file__).resolve().parent / "rhythm-panel.repl").read_text(encoding="utf-8")
+        swapped = dsp_trace.recorder_panel_repl(stock)
+        self.assertIn(dsp_trace.RECORDER_SPI2, swapped)
+        self.assertNotIn(dsp_trace.STOCK_SPI2, swapped)
+        with self.assertRaises(ValueError):
+            dsp_trace.recorder_panel_repl(swapped)
+
+    def test_stand_in_swap_and_wiring(self):
+        stock = (Path(__file__).resolve().parent / "rhythm-panel.repl").read_text(encoding="utf-8")
+        swapped = dsp_trace.recorder_panel_repl(stock, stand_in=True)
+        self.assertIn(dsp_trace.STAND_IN_SPI2, swapped)
+        self.assertTrue(swapped.endswith("gpioPortD:\n    0 -> spi2Idle@0\n    9 -> spi2Idle@1\n"))
+        resc = dsp_trace.build_resc(PurePosixPath("/stage"), PurePosixPath("/out"), 10, "", False, stand_in=True)
+        self.assertIn("RhythmDspStandIn.cs", resc)
+        self.assertIn("/out/stand-in.txt", resc)
+        self.assertIn("scenario='default'", resc)
+        self.assertIn("scenario='catalogue'", dsp_trace.build_resc(PurePosixPath("/s"), PurePosixPath("/o"), 1, "", False,
+                                                                 True, "catalogue"))
+
+    def test_stand_in_report(self):
+        import tempfile
+        log = "\n".join(["# v1", "0 M boot", "1 W 0b:0410 123456", "2 R 00:802b 000001", "3 M note on track 1",
+                         "4 R 00:802f 000000", "5 R 00:802f 000000", "6 W 0b:0420 906400", "7 RING 8 906400 000000"])
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "stand-in.txt"
+            path.write_text(log + "\n", encoding="utf-8")
+            report = dsp_trace.stand_in_report(path)
+        boot, note = report
+        self.assertEqual(boot["writes"], ["0b:0410"])
+        self.assertEqual(boot["reads"], {"00:802b=000001": 1})
+        self.assertEqual(note["reads"], {"00:802f": 2})
+        self.assertEqual(note["writes"], ["0b:0420=906400"])
+        self.assertEqual(note["ring"], ["8 906400 000000"])
+        self.assertIn("RING 8 906400 000000", dsp_trace.render_stand_in(report))
+
+    def test_card_wiring(self):
+        board = ("sdmmc: SD.STM32FSDMMC @ sysbus 0x40012C00\n    DMAReceive -> dma2@3\n")
+        swapped = dsp_trace.card_board(board)
+        self.assertIn("sdmmc: SD.RhythmSDMMC @", swapped)
+        self.assertIn("sdDmaRequest: SD.RhythmSdDmaRequest @ none", swapped)
+        with self.assertRaises(ValueError):
+            dsp_trace.card_board(swapped)
+        self.assertIn("persistent: false", dsp_trace.card_repl("/c/card.img", 0x4000000))
+        resc = dsp_trace.build_resc(PurePosixPath("/s"), PurePosixPath("/o"), 1, "", False, True, "files", card=True)
+        self.assertIn("@/o/sd-panel-board.repl", resc)
+        self.assertIn("@/o/sd.repl", resc)
+        self.assertNotIn("@/s/panel-board.repl", resc)
+
+    def test_gpio_ports(self):
+        self.assertEqual(dsp_trace.gpio_ports("gpioPortB: GPIOPort.STM32_GPIOPort @ sysbus <0x40020400, +0x400>\n"
+                                              "gpioPortA: GPIOPort.STM32_GPIOPort @ sysbus 0x40020000\n"), "AB")
+        self.assertEqual(dsp_trace.gpio_ports('using "platforms/cpus/stm32f746.repl"'), "ABCDEFGHIJK")
+        self.assertEqual(dsp_trace.gpio_ports("cpu: CPU.CortexM @ sysbus"), "")
+
+    def test_resc_uses_recorder_and_hooks(self):
+        resc = dsp_trace.build_resc(PurePosixPath("/stage"), PurePosixPath("/out"), 1234, "AC", False)
+        self.assertIn("RhythmDspRecorder.cs", resc)
+        self.assertIn("@/out/rhythm-panel-recorder.repl", resc)
+        self.assertIn("boot_ms=1234", resc)
+        self.assertIn("SetHookBeforePeripheralWrite gpioPortC", resc)
+        self.assertNotIn("gpioPortB", resc)
+
+
+class SessionTest(unittest.TestCase):
+    def test_sysex_packets_and_scenarios(self):
+        import types
+        sys.modules.setdefault("renode_usb_server", types.SimpleNamespace(LiveRhythmUsbServer=object))
+        import dsp_trace_session as s
+        self.assertEqual(s.sysex_packets([0xF0, 0, 0x20, 0x29, 0, 0x70, 0xF7]), ["04f00020", "04290070", "05f70000"])
+        self.assertEqual(s.sysex_packets(s.FILE_PREFIX + [0x40, 0xF7]), ["04f00020", "04290163", "070340f7"])
+        self.assertEqual(s.sysex_packets([0xF0, 0x7E, 0xF7]), ["07f07ef7"])
+        for name, make in s.SCENARIOS.items():
+            steps = make()
+            self.assertTrue(steps, name)
+            self.assertTrue(all(kind in ("tick", "midi") for _, kind, _ in steps), name)
+
+
+class StandInRenodeTest(unittest.TestCase):
+    """Runs dsp-standin-test.resc when Renode is available (CB_RENODE or renode on PATH); needs no firmware."""
+
+    def test_stand_in_in_renode(self):
+        import os
+        import shutil
+        import subprocess
+        renode = os.environ.get("CB_RENODE") or shutil.which("renode")
+        if not renode:
+            self.skipTest("Renode not available (set CB_RENODE)")
+        here = Path(__file__).resolve().parent
+        out = subprocess.run([renode, "--disable-xwt", "--plain", "--console", "dsp-standin-test.resc"], cwd=here,
+                             capture_output=True, text=True, timeout=300).stdout
+        self.assertIn("DSP_STANDIN_TEST PASS", out, out[-2000:])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,142 @@
+"""Renode 1.17.1 IronPython: record the Rhythm's SPI2 sound-chip traffic over a fixed scenario.
+
+Loaded by dsp_trace.py run; not meant to be started by hand. The machine must use
+RhythmDspRecorder as sysbus.spi2.spi2Idle. Every scenario step writes an M marker into
+the trace first, so the decoder can say which exchange belongs to which action.
+"""
+import json
+
+from renode_usb_server import LiveRhythmUsbServer
+
+def default_scenario():
+    """(marker, kind, argument) steps. Track t uses MIDI channel t (factory default)."""
+    steps = [("idle", "tick", 500)]
+    for t in range(8):
+        steps.append(("note on track %d note 60 vel 100" % (t + 1), "midi", ["%02x%02x%02x%02x" % (0x09, 0x90 + t, 60, 100)]))
+        steps.append(("hold", "tick", 200))
+        steps.append(("note off track %d" % (t + 1), "midi", ["%02x%02x%02x%02x" % (0x08, 0x80 + t, 60, 0)]))
+        steps.append(("gap", "tick", 200))
+    for vel in (1, 64, 127):
+        steps.append(("note on track 1 vel %d" % vel, "midi", ["%02x%02x%02x%02x" % (0x09, 0x90, 60, vel)]))
+        steps.append(("hold", "tick", 150))
+        steps.append(("note off track 1", "midi", ["%02x%02x%02x%02x" % (0x08, 0x80, 60, 0)]))
+        steps.append(("gap", "tick", 150))
+    for cc, name in ((29, "level"), (30, "pan"), (21, "pitch"), (27, "filter"), (28, "resonance"),
+                     (25, "distortion"), (31, "reverb send"), (32, "delay send"), (8, "sample slot")):
+        for value in (0, 64, 127):
+            steps.append(("cc %d %s track 1 = %d" % (cc, name, value), "midi",
+                          ["%02x%02x%02x%02x" % (0x0B, 0xB0, cc, value)]))
+            steps.append(("settle", "tick", 150))
+    steps.append(("start", "midi", ["0ffa0000"]))
+    steps.append(("running", "tick", 1000))
+    steps.append(("stop", "midi", ["0ffc0000"]))
+    steps.append(("after stop", "tick", 300))
+    return steps
+
+
+def catalogue_scenario():
+    """Roadmap step 4: every CC on track 1, a level on every track, three note numbers, CC 123."""
+    def cc(ch, num, value):
+        return ["%02x%02x%02x%02x" % (0x0B, 0xB0 + ch, num, value)]
+    steps = [("idle", "tick", 300)]
+    for num in [n for n in range(120) if n not in (0, 32)] + [123]:   # 0 and 32 are bank select
+        steps.append(("cc %d track 1 = 100" % num, "midi", cc(0, num, 100)))
+        steps.append(("settle", "tick", 60))
+        steps.append(("cc %d track 1 = 0" % num, "midi", cc(0, num, 0)))
+        steps.append(("settle", "tick", 60))
+    for t in range(8):                       # 50, not 100: the default level writes nothing
+        steps.append(("cc 29 level track %d = 50" % (t + 1), "midi", cc(t, 29, 50)))
+        steps.append(("settle", "tick", 60))
+    for note in (48, 60, 72):
+        steps.append(("note on track 1 note %d vel 100" % note, "midi", ["%02x%02x%02x%02x" % (0x09, 0x90, note, 100)]))
+        steps.append(("hold", "tick", 100))
+        steps.append(("note off track 1 note %d" % note, "midi", ["%02x%02x%02x%02x" % (0x08, 0x80, note, 0)]))
+        steps.append(("gap", "tick", 100))
+    for program in (1, 0):
+        steps.append(("program change track 1 = %d" % program, "midi", ["%02x%02x%02x00" % (0x0C, 0xC0, program)]))
+        steps.append(("settle", "tick", 300))
+    return steps
+
+
+def tracks_scenario():
+    """Where each track's parameter block sits: level, pitch and filter on tracks 1 to 8, all away from defaults."""
+    steps = [("idle", "tick", 300)]
+    for t in range(8):
+        for num, value, name in ((29, 50, "level"), (21, 70, "pitch"), (27, 50, "filter")):
+            steps.append(("cc %d %s track %d = %d" % (num, name, t + 1, value), "midi",
+                          ["%02x%02x%02x%02x" % (0x0B, 0xB0 + t, num, value)]))
+            steps.append(("settle", "tick", 60))
+    return steps
+
+
+def sysex_packets(data):
+    """A SysEx message as USB-MIDI cable-0 packets in hex (CIN 4 for each full 3-byte chunk, 5/6/7 at the end)."""
+    out, i = [], 0
+    while len(data) - i > 3:
+        out.append("04" + "".join("%02x" % b for b in data[i:i + 3]))
+        i += 3
+    tail = data[i:]
+    out.append("%02x" % (4 + len(tail)) + "".join("%02x" % b for b in tail) + "00" * (3 - len(tail)))
+    return out
+
+
+FILE_PREFIX = [0xF0, 0x00, 0x20, 0x29, 0x01, 0x63, 0x03]
+
+
+def files_scenario():
+    """The stock file session the Packs view uses (web/rhythm-sample.js): version query, open, list packs, close.
+
+    On the Packs test the open was refused with code 03; this shows whether the sound-chip stand-in changes that."""
+    return [
+        ("idle", "tick", 300),
+        ("version query", "midi", sysex_packets([0xF0, 0x00, 0x20, 0x29, 0x00, 0x70, 0xF7])),
+        ("settle", "tick", 200),
+        ("file session open", "midi", sysex_packets(FILE_PREFIX + [0x40, 0xF7])),
+        ("settle", "tick", 1000),
+        ("list packs", "midi", sysex_packets(FILE_PREFIX + [0x0B, 0x02, 0xF7])),
+        ("settle", "tick", 2000),
+        ("list samples pack 0", "midi", sysex_packets(FILE_PREFIX + [0x0B, 0x05, 0x00, 0x02, 0xF7])),
+        ("settle", "tick", 2000),
+        ("file session close", "midi", sysex_packets(FILE_PREFIX + [0x41, 0xF7])),
+        ("settle", "tick", 300),
+    ]
+
+
+SCENARIOS = {"default": default_scenario, "catalogue": catalogue_scenario, "tracks": tracks_scenario,
+             "files": files_scenario}
+
+
+def run_dsp_capture(machine, trace_path, summary_path, boot_ms=6000, scenario=None):
+    if isinstance(scenario, str):
+        scenario = SCENARIOS[scenario]()
+    recorder = machine["sysbus.spi2.spi2Idle"]
+    recorder.StartTrace(trace_path)
+    summary = {"boot_ms": boot_ms, "steps": [], "error": None}
+    server = LiveRhythmUsbServer(machine)
+    try:
+        recorder.Mark("boot")
+        server.tick(boot_ms)
+        recorder.Mark("usb enumerate")
+        summary["enum"] = server.enumerate_midi()
+        server.pump(50, 5)
+        for marker, kind, arg in (scenario or default_scenario()):
+            recorder.Mark(marker)
+            before = recorder.BytesTransferred
+            if kind == "tick":
+                packets = server.pump(int(arg), 5)
+            else:
+                packets = server.send_midi_packets(arg, 20, 5)
+            summary["steps"].append({"marker": marker, "spi2_bytes": int(recorder.BytesTransferred - before),
+                                     "usb_in": packets})
+    except Exception as exc:
+        summary["error"] = str(exc)
+    finally:
+        recorder.Mark("end")
+        summary.update({"ms": server.ms, "spi2_bytes": int(recorder.BytesTransferred),
+                        "spi2_recorded": int(recorder.Recorded), "status_query_matches": int(recorder.StatusQueryMatches),
+                        "transmissions": int(recorder.Transmissions)})
+        recorder.StopTrace()
+        with open(summary_path, "w") as handle:
+            handle.write(json.dumps(summary, indent=1, sort_keys=True))
+        print("DSP_TRACE_DONE " + json.dumps({k: summary[k] for k in ("ms", "spi2_bytes", "error")}))
+    return summary
