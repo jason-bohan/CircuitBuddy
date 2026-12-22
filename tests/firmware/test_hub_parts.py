@@ -1,8 +1,9 @@
 """Recorded parts for Tracks 3-8 on the hub, without the laptop bridge (firmware/hub-parts.h).
 
 Buddy Grid's Note grid on an FM-1 engine track edits a part the FM-1 keeps in pages leased
-from the Resample pool, the FM-1 shows its roll page, and the Rhythm's clock plays it. The
-real Buddy Grid module drives the FM-1 host through tests/linked/hub_rig.py."""
+from the Resample pool, the FM-1 shows its roll page, and the Rhythm's clock plays it. REC on
+the FM-1 records its keys into the part, and holding REC undoes the pass. The real Buddy
+Grid module drives the FM-1 host through tests/linked/hub_rig.py."""
 import sys
 import unittest
 from pathlib import Path
@@ -54,6 +55,32 @@ class HubParts(unittest.TestCase):
         rig.expect("hub_part_notes", 0)      # an empty part gives its note page back
         result = rig.run()
         self.assertIn(0xAB, [s for s, _, _ in rig.sent], "Buddy Grid sent its step taps")
+        self.assertFalse(result.failures, "\n".join(result.failures))
+
+    def test_rec_records_the_keys_and_a_hold_undoes_the_pass(self):
+        rig = HubRig()
+        bass_on_track_3(rig)
+        rig.fm1("press REC", "wait 100", "release REC")   # a tap, stopped: armed
+        rig.expect("hub_part_rec", 1)
+        clocks(rig, 4, start=True)           # Start begins the pass
+        rig.expect("hub_part_rec", 3)
+        rig.fm1("key 0 down")
+        clocks(rig, 10)
+        rig.fm1("key 0 up")                  # held about 10 pulses: that is its gate
+        clocks(rig, 8)
+        rig.fm1("key 7 down")
+        clocks(rig, 3)
+        rig.fm1("key 7 up")
+        rig.expect("hub_part_notes", 2)
+        rig._send([[0xFC, 0, 0]])            # Stop ends the pass
+        rig.expect("hub_part_rec", 4)
+        clocks(rig, 30, start=True)          # the recorded notes play back (steps 2 and 5)
+        rig.expect("hub_part_plays", 4)       # both notes, in the pass that recorded them and again now
+        rig._send([[0xFC, 0, 0]])
+        rig.fm1("press REC", "wait 800", "release REC")   # hold: undo the last pass
+        rig.expect("hub_part_notes", 0)
+        rig.expect("hub_part_rec", 4)
+        result = rig.run()
         self.assertFalse(result.failures, "\n".join(result.failures))
 
     def test_a_resample_track_keeps_no_part(self):

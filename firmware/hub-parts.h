@@ -14,7 +14,11 @@
    - Buddy Grid's Note grid on Tracks 3-8 (AD roll words, AB tap toggle) edits the part in
      front and the FM-1 shows its roll page (SysEx 57's layout, built here)
    - on the Rhythm's clock every part plays into its track's engine, notes off after their gates
-   Not yet: record from the keys, held-step edits (AA, AC, A6-A9), more than one bar, chords
+   - REC on the FM-1 (Tracks 3-8 in front): a tap arms, recording starts with the clock, and
+     the FM-1 keys overdub notes onto the nearest step with the gate they were held for; a
+     tap ends the pass. Holding REC undoes the last pass at once (the bridge waits for the
+     bar line), unless the part was edited since.
+   Not yet: held-step edits (AA, AC, A6-A9), more than one bar, chords
    beyond four notes a step, the section cue and saving parts to the card. */
 enum { HP_PARTS = 6, HP_PAGES = 4, HP_NOTES_PAGE = TRACK_BLOCK * 2 / 4, HP_VOICES = 8,
        HP_LEASED = 2, HP_NONE = 0xffff, HP_GATE = 5, HP_VELOCITY = 96, HP_STEP_NOTES = 4 };
@@ -25,9 +29,14 @@ struct hp_part {
     uint8_t bars, shown;
     struct hp_voice voices[HP_VOICES];
 };
+struct hp_held { uint8_t pitch, spare; uint16_t index, at; };
+enum { HP_HELD = 6, HP_IDLE = 4, HP_ARMED = 1, HP_RECORDING = 3 };
 struct hp_dir {                       /* the directory page: must fit 256 bytes */
     uint16_t pulse;
-    uint8_t running, base, plays_lo, plays_hi, spare[2];
+    uint8_t running, base, plays_lo, plays_hi, rec_slot, rec_state;
+    uint16_t undo_count;              /* the part's note count before its last pass, HP_NONE: none */
+    uint8_t undo_slot, spare;
+    struct hp_held held[HP_HELD];     /* keys down while recording: their note, the pulse they began */
     struct hp_part parts[HP_PARTS];
 };
 _Static_assert(sizeof(struct hp_dir) <= TRACK_BLOCK * 2, "the part table fits one pool page");
@@ -44,7 +53,7 @@ static struct hp_dir *hp_table(int make){
         memset(track_pcm[hp_dir_page],0,sizeof track_pcm[0]);
         struct hp_dir *d=(struct hp_dir *)track_pcm[hp_dir_page];
         for(unsigned p=0;p<HP_PARTS;p++){for(unsigned k=0;k<HP_PAGES;k++)d->parts[p].pages[k]=HP_NONE;d->parts[p].bars=1;}
-        d->base=60;
+        d->base=60;d->rec_state=HP_IDLE;d->undo_count=HP_NONE;
     }
     return (struct hp_dir *)track_pcm[hp_dir_page];
 }
@@ -76,7 +85,8 @@ static unsigned hp_total(void){
 /* The FM-1's roll page for the part in front: one note per step, as SysEx 57 carries it. */
 static void hp_show(unsigned slot,unsigned cursor){
     struct hp_dir *d=hp_table(0);
-    uint8_t m[45]={0x7d,0x43,0x42,57,4,0,0,0,0,(uint8_t)cursor,0,0,1};
+    uint8_t m[45]={0x7d,0x43,0x42,57,HP_IDLE,0,0,0,0,(uint8_t)cursor,0,0,1};
+    if(d && d->rec_slot==slot)m[4]=d->rec_state;
     if(d){
         struct hp_part *p=&d->parts[slot-2];
         for(unsigned i=0;i<p->count;i++){
@@ -92,6 +102,7 @@ static void hp_toggle(unsigned slot,unsigned pitch,unsigned step){
     if(!d){direct_status("Track RAM full");return;}
     struct hp_part *p=&d->parts[slot-2];
     unsigned at_step=0;
+    if(d->undo_slot==slot)d->undo_count=HP_NONE;    /* an edit since the pass: nothing to undo */
     for(unsigned i=0;i<p->count;i++){
         struct hp_note n=*hp_at(p,i);
         if(n.step!=step)continue;
@@ -101,6 +112,70 @@ static void hp_toggle(unsigned slot,unsigned pitch,unsigned step){
     if(at_step>=HP_STEP_NOTES)return;
     if(!hp_add(p,(struct hp_note){(uint8_t)step,(uint8_t)pitch,HP_VELOCITY,HP_GATE}))direct_status("Track RAM full");
     hp_show(slot,127);
+}
+static void hp_off(unsigned slot,struct hp_part *p,int all){
+    for(unsigned v=0;v<HP_VOICES;v++){
+        struct hp_voice *s=&p->voices[v];
+        if(s->pitch && (all || !s->left || !--s->left)){hub_note(slot,s->pitch,0);s->pitch=0;}
+    }
+}
+/* The FM-1's REC lamp follows the part's record state, as the bridge reports it. */
+static void hp_rec_state(struct hp_dir *d,unsigned slot,unsigned state){
+    if(d->rec_slot>=2 && d->rec_slot<8 && d->rec_slot!=slot){
+        cb_record_tracks[d->rec_slot-2].state=0;cb_record_tracks[d->rec_slot-2].reported=0;
+    }
+    if(state==HP_RECORDING && !(d->rec_slot==slot && d->rec_state==HP_RECORDING)){
+        d->undo_slot=(uint8_t)slot;d->undo_count=d->parts[slot-2].count;
+    }
+    if(state!=HP_RECORDING)memset(d->held,0,sizeof d->held);
+    d->rec_slot=(uint8_t)slot;d->rec_state=(uint8_t)state;
+    cb_record_tracks[slot-2].state=(uint8_t)(state==HP_IDLE?0:state);
+    cb_record_tracks[slot-2].reported=1;
+    if(cb_page==CB_ROLL && hub_focus==slot)hp_show(slot,127);
+    cb_dirty=1;
+}
+static void hp_undo(struct hp_dir *d,unsigned slot){
+    struct hp_part *p=&d->parts[slot-2];
+    if(d->undo_slot!=slot || d->undo_count==HP_NONE || d->undo_count>p->count){direct_status("Nothing to undo");return;}
+    hp_off(slot,p,1);
+    while(p->count>d->undo_count)hp_remove(p,p->count-1);
+    d->undo_count=HP_NONE;
+    direct_status("Undid last take");
+    if(cb_page==CB_ROLL && hub_focus==slot)hp_show(slot,127);
+}
+/* An FM-1 REC gesture (AF 117: 1 tap, 3 REC+PLAY, 6 hold) on the hub; 1 when handled here. */
+static int hp_gesture(unsigned v){
+    unsigned slot=cb_slot_number;
+    if(!direct.connected || slot<2 || slot>7 || !hp_plays(slot) || (v!=1 && v!=3 && v!=6))return 0;
+    struct hp_dir *d=hp_table(1);
+    if(!d){direct_status("Track RAM full");return 1;}
+    unsigned state=d->rec_slot==slot?d->rec_state:HP_IDLE;
+    if(state!=HP_IDLE)hp_rec_state(d,slot,HP_IDLE);           /* a tap or a hold ends the pass */
+    else if(v==6)hp_undo(d,slot);
+    else hp_rec_state(d,slot,d->running?HP_RECORDING:HP_ARMED);
+    return 1;
+}
+/* An FM-1 key (the pitch it sent on channel 15) while the part in front records. */
+static void hp_key(unsigned pitch,unsigned velocity){
+    struct hp_dir *d=hp_table(0);
+    if(!d || d->rec_state!=HP_RECORDING || d->rec_slot!=cb_slot_number || !d->running)return;
+    struct hp_part *p=&d->parts[d->rec_slot-2];
+    uint16_t now=d->pulse;
+    if(velocity){
+        unsigned len=p->bars*96u,t=(now+3u)%len/6u%(p->bars*16u);
+        for(unsigned h=0;h<HP_HELD;h++)if(!d->held[h].pitch){
+            if(!hp_add(p,(struct hp_note){(uint8_t)t,(uint8_t)pitch,(uint8_t)(velocity>127?127:velocity),HP_GATE})){direct_status("Track RAM full");return;}
+            d->held[h]=(struct hp_held){(uint8_t)pitch,0,(uint16_t)(p->count-1),now};
+            return;
+        }
+        return;
+    }
+    for(unsigned h=0;h<HP_HELD;h++)if(d->held[h].pitch==pitch){
+        unsigned gate=(uint16_t)(now-d->held[h].at);
+        if(d->held[h].index<p->count)hp_at(p,d->held[h].index)->gate=(uint8_t)(gate<1?1:gate>255?255:gate);
+        d->held[h].pitch=0;
+        if(cb_page==CB_ROLL && hub_focus==d->rec_slot)hp_show(d->rec_slot,127);
+    }
 }
 /* A Buddy Grid word for the Note grid of the track in front; 1 when handled here. */
 static int hp_event(unsigned status,unsigned key,unsigned v){
@@ -114,21 +189,17 @@ static int hp_event(unsigned status,unsigned key,unsigned v){
     if(status>=0xa6 && status<=0xac && key>=29 && key<=103)return 1;   /* held-step edits: not yet */
     return 0;
 }
-static void hp_off(unsigned slot,struct hp_part *p,int all){
-    for(unsigned v=0;v<HP_VOICES;v++){
-        struct hp_voice *s=&p->voices[v];
-        if(s->pitch && (all || !s->left || !--s->left)){hub_note(slot,s->pitch,0);s->pitch=0;}
-    }
-}
 /* The Rhythm's clock (from app.c's input loop): Start, each pulse, Stop. */
 static void hp_clock(unsigned status){
     struct hp_dir *d=hp_table(0);
     if(!d || !direct.connected)return;
     if(status==250){d->pulse=0;d->running=1;}
     if(status==251)d->running=1;
+    if((status==250 || status==251) && d->rec_state==HP_ARMED && d->rec_slot>=2)hp_rec_state(d,d->rec_slot,HP_RECORDING);
     if(status==252){
         d->running=0;
         for(unsigned s=2;s<8;s++)hp_off(s,&d->parts[s-2],1);
+        if(d->rec_state==HP_RECORDING)hp_rec_state(d,d->rec_slot,HP_IDLE);   /* Stop ends the pass, as the bridge does */
         return;
     }
     if(status!=248 || !d->running)return;

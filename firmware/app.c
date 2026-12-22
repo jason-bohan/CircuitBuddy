@@ -825,8 +825,11 @@ static void cb_roll_jump_cr(void){
     plat_sysex_send(msg,sizeof msg);
     cb_say("CR grid -> note");
 }
+static int hp_gesture(unsigned v);   /* hub-parts.h: REC on Tracks 3-8 without the bridge */
+static void hp_key(unsigned pitch,unsigned velocity);
 static void cb_gesture(unsigned v){
     if(cb_page==CB_KIT && cb_direct_kit)return; /* read-only dock view */
+    if(cb_page!=CB_KIT && cb_page!=CB_DRUM && hp_gesture(v))return;
     if(cb_page==CB_KIT || cb_page==CB_DRUM)v+=10;
     plat_midi_send(10u|(0xafu<<8)|(117u<<16)|(v<<24),TO_USB);
 }
@@ -1243,8 +1246,10 @@ static void cb_input(void){
             sent[k]=(uint8_t)(29+cb_octave*12+k);
             unsigned vel=cb_velocity[k]?cb_velocity[k]:1;
             plat_midi_send(9u|(0x9eu<<8)|((unsigned)sent[k]<<16)|(vel<<24),TO_USB);
+            hp_key(sent[k],vel);
         }else if(!down && sent[k]){
             plat_midi_send(8u|(0x8eu<<8)|((unsigned)sent[k]<<16),TO_USB);
+            hp_key(sent[k],0);
             sent[k]=0;
         }
     }
@@ -2588,6 +2593,7 @@ int app_expect(const char *what,int *got){
     else if(!strcmp(what,"bp_ready"))*got=direct.bp_ready;
     else if(!strcmp(what,"hub_part_notes"))*got=(int)hp_total();
     else if(!strcmp(what,"hub_part_plays"))*got=(int)hp_plays_count();
+    else if(!strcmp(what,"hub_part_rec")){struct hp_dir *d=hp_table(0);*got=d?d->rec_state:0;}
     else if(!strcmp(what,"knob_slot0"))*got=bp_ks.slot[0];
     else if(!strcmp(what,"knob_gen0"))*got=bp_ks.gen[0];
     else if(!strcmp(what,"knob_slot1"))*got=bp_ks.slot[1];
