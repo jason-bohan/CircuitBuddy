@@ -56,6 +56,26 @@ class IPhoneScene(unittest.TestCase):
                     self.assertIn("REC OVERDUB", scene)
                     self.assertIn("BAR 3 / 8", scene)
 
+    def test_optional_rhythm_wave_timing_in_native_footer(self):
+        base = msg(16, 1, 0) + msg(17, 8, 1, 1, 1, 0)
+        legacy = msg(21, 46, 5, 0, 0, 0)
+        pending = msg(21, 46, 5, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0)
+        complete = msg(21, 46, 5, 0, 0, 0, 2, 39, 7, 0, 0, 3, 0)
+        incomplete = msg(21, 46, 5, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0)
+        scene = self.draw(base + pending)
+        self.assertIn("Rhythm WAV read in progress", scene)
+        scene = self.draw(base + complete)
+        self.assertIn("Rhythm WAV 935 ms · FM-1 misses +3", scene)
+        self.assertIn("Hold a key: plays In to Out", scene)
+        self.assertIn("FM-1  46%   ·   5 dropouts", scene)
+        saturated = msg(21, 46, 5, 0, 0, 0, 2, 127, 127, 127, 127, 127, 127)
+        self.assertIn("Rhythm WAV ≥268435455 ms · FM-1 misses ≥16383", self.draw(base + saturated))
+        scene = self.draw(base + complete + incomplete)
+        self.assertIn("Rhythm WAV read incomplete", scene)
+        self.assertNotIn("935 ms", scene)
+        for tail in (legacy, msg(21, 46, 5, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0)):
+            self.assertNotIn("Rhythm WAV", self.draw(base + complete + tail))
+
     def test_song_rack_formant_follows_buddy_slot(self):
         rack = [1, 2, 1, 2, 2, 1, 0, 0, 0, 8, 4, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7, 1, 1]
         stream = msg(0x10, 1, 0) + msg(0x31, *rack)
