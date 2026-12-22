@@ -18,6 +18,9 @@ from rhythm_card import SyntheticCard  # noqa: E402
 from rhythm_standin import RhythmStandin  # noqa: E402
 
 BUILD = ROOT / "platform/fm1-base/tools/build.py"
+# The test hub: CB_LINKED_HUB=1 runs every Chain with the FM-1 hosting the Rhythm, as on the
+# powered hub, and no bridge between them (docs/LINKED_ROUTE_TESTS.md, "The test hub").
+HUB = os.environ.get("CB_LINKED_HUB") == "1"
 BUTTONS = ["FX", "SEL", "ENV", "LFO", "EDIT", "GLO", "HOME", "SAVE", "ARP", "SEQ", "PLAY", "REC", "OCT-", "OCT+"]
 ENCODERS = ["SELECT", "ALGO", "PRESET", "K1", "K2", "K3", "K4"]
 
@@ -30,15 +33,19 @@ def node_ok():
     return int(version.lstrip("v").split(".")[0] or 0) >= 26
 
 
-def build_serve_host(folder):
+def build_serve_host(folder, hub=None):
     """An isolated FM-1 host build with the simulator-only --serve SysEx path
     (FM1B_COMPANION), as tests/store/test_track_two_capture_order.py builds it."""
     app = Path(folder) / "firmware"
     shutil.copytree(ROOT / "firmware", app, ignore=shutil.ignore_patterns("build"))
+    build = BUILD
+    if HUB if hub is None else hub:   # the hub needs platform/patches/serve-usb-host.patch: "usbh" while --serve runs
+        from build_fm1 import patched_base
+        build = patched_base(Path(folder) / "fm1-base") / "tools/build.py"
     companion = Path(folder) / "rhythm-companion"
     companion.mkdir()
     shutil.copy2(ROOT / "rhythm-companion/drum-engine.c", companion / "drum-engine.c")
-    result = subprocess.run([sys.executable, str(BUILD), str(app), "--host"], cwd=ROOT,
+    result = subprocess.run([sys.executable, str(build), str(app), "--host"], cwd=ROOT,
                             env={**os.environ, "FM1B_COMPANION": "1"}, capture_output=True, text=True, timeout=180)
     if result.returncode:
         raise AssertionError(result.stdout + result.stderr)
@@ -60,8 +67,36 @@ def lane_storage(notes=None, pack=7, project=5):
             f"CircuitBuddy.Slots.{pack}.{project}": json.dumps(slots)}
 
 
+HUB_CC = {48: "Mixer pan 1", 56: "kit layout", 75: "Save", 80: "knob 1", 92: "Mixer+Note ARP", 93: "number button",
+          94: "slot colour", 95: "Mixer tap", 96: "Tune", 108: "engine button", 109: "slot transport",
+          110: "kit bars", 111: "Start", 112: "kit state", 113: "held pad 8", 114: "held pads 1-7",
+          115: "drum replace", 116: "kit pad", 118: "record notice", 119: "focus", 120: "section cue"}
+
+
+def hub_label(m):
+    """A short name for a message that crosses the hub."""
+    s = m[0]
+    if s == 0xF0:
+        if m[1:6] == [0, 32, 41, 1, 99]:
+            return "Novation file/settings SysEx"
+        if m[1:5] == [125, 67, 66, m[4]] and len(m) > 4:
+            return f"CircuitBuddy SysEx {m[4]}"
+        return "SysEx"
+    if s >= 0xF8:
+        return {0xF8: "clock", 0xFA: "start", 0xFB: "continue", 0xFC: "stop"}.get(s, "realtime")
+    kind, ch = s & 0xF0, (s & 15) + 1
+    if s == 0xAF and len(m) > 1:
+        base = max((k for k in HUB_CC if k <= m[1]), default=None)
+        name = HUB_CC.get(m[1]) or (f"{HUB_CC[base]} +{m[1] - base}" if base in (48, 56, 80) and m[1] - base < 11 else "")
+        return f"Buddy Grid AF {m[1]} {name}".rstrip()
+    if s == 0xAD:
+        return "roll snapshot"
+    return {0x80: "note off", 0x90: "note on", 0xA0: "poly pressure", 0xB0: "CC", 0xC0: "program",
+            0xD0: "pressure", 0xE0: "pitch bend"}.get(kind, "") + f" ch {ch}"
+
+
 class Chain:
-    def __init__(self, host, storage, pack=7, card=None, track8_module=None, bridge_options=None):
+    def __init__(self, host, storage, pack=7, card=None, track8_module=None, bridge_options=None, hub=None):
         host, shim = host if isinstance(host, tuple) else (host, None)
         self.out_dir = tempfile.TemporaryDirectory()
         env = {**os.environ, **({"LD_PRELOAD": str(shim)} if shim else {})}
@@ -73,17 +108,27 @@ class Chain:
         # synthetic card, which the bridge reads over the Rhythm's file SysEx (#592).
         followed = json.loads(storage.get("circuitbuddy.rhythm.followProject") or "{}")
         self.card = SyntheticCard(card, pack=pack, project_slot=followed.get("project", 5))
-        self.bridge = subprocess.Popen(["node", str(ROOT / "tests/linked/bridge-harness.mjs"), json.dumps(storage),
-                                        json.dumps(bridge_options or {})],
-                                       stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
+        self.hub = HUB if hub is None else hub
+        self.hub_log = []           # (FM-1 ms, "R->F" or "F->R", message): everything that crossed the hub
+        self._hub_sysex = []
         self.lines = queue.Queue()
-        threading.Thread(target=self._read_bridge, daemon=True).start()
+        if self.hub:
+            self.bridge = None
+        else:
+            self.bridge = subprocess.Popen(["node", str(ROOT / "tests/linked/bridge-harness.mjs"), json.dumps(storage),
+                                            json.dumps(bridge_options or {})],
+                                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
+            threading.Thread(target=self._read_bridge, daemon=True).start()
         self.rhythm = RhythmStandin(pack=pack, track8_module=track8_module)
         self.reports, self.to_fm1, self.to_rhythm = [], [], []
         self.fm1_out = []
         self.now = 0
+        self.fm1_ms = 0
         self.playing, self.pos = False, 0
-        self._wait_bridge_ready()
+        if self.hub:
+            self._hub_connect()
+        else:
+            self._wait_bridge_ready()
 
     def _read_bridge(self):
         for line in self.bridge.stdout:
@@ -111,6 +156,8 @@ class Chain:
 
     def fm1_run(self, ms):
         for text in self.fm1_cmd(f"run {ms}", lambda t: t.startswith("ok ")):
+            if text.startswith("ok "):
+                self.fm1_ms = int(text.split()[1])
             if text.startswith("sx "):
                 frame = list(bytes.fromhex(text[3:]))
                 self.fm1_out.append(frame)
@@ -129,6 +176,9 @@ class Chain:
         self.midi_at += len(complete.encode())
         for line in complete.splitlines():
             match = re.match(r"\d+ ms: ([0-9A-F]{2}) ([0-9A-F]{2}) ([0-9A-F]{2}) ->(.*)", line)
+            if match and self.hub and "USBH" in match.group(4).split():
+                self._hub_out([int(match.group(i), 16) for i in (1, 2, 3)])
+                continue
             if not match or "USB" not in match.group(4).split():
                 continue
             status, d1, d2 = (int(match.group(i), 16) for i in (1, 2, 3))
@@ -164,11 +214,17 @@ class Chain:
 
     # --- the bridge ------------------------------------------------------------
     def to_bridge(self, port, data):
+        if self.hub:
+            if port == "rhythm":
+                self._hub_in(list(data))
+            return
         self.bridge.stdin.write(json.dumps({"port": port, "data": list(data)}) + "\n")
         self.bridge.stdin.flush()
 
     def bridge_storage(self):
         """The bridge's localStorage now, as a dict."""
+        if self.hub:
+            raise AssertionError("test hub: there is no bridge, so no bridge storage")
         self.drain()
         self.bridge.stdin.write(json.dumps({"storage": True}) + "\n")
         self.bridge.stdin.flush()
@@ -202,11 +258,68 @@ class Chain:
         self.fm1.stdin.flush()
 
     def drain(self, wait=0.004):
+        if self.hub:
+            return
         while True:
             try:
                 self._route(self.lines.get(timeout=wait))
             except queue.Empty:
                 return
+
+    # --- the test hub ------------------------------------------------------------
+    def _hub_connect(self):
+        """Hold ENV to make the FM-1 a USB host, then plug in the Rhythm, as on the powered hub."""
+        self.fm1_buttons("ENV")
+        self.fm1_run(1300)
+        self.fm1_buttons()
+        self.fm1_run(50)
+        self.fm1_cmd("usbh plug Circuit_Rhythm", lambda t: t.startswith(("ok", "fail")))
+        self.fm1_run(400)
+        if self.fm1_value("direct_connected") != 1:
+            raise AssertionError("test hub: the FM-1 did not connect to the Rhythm")
+
+    def _hub_in(self, msg):
+        """A message from the Rhythm into the FM-1's USB host, as USB-MIDI packets."""
+        self.hub_log.append((self.fm1_ms, "R->F", msg))
+        if msg[0] == 0xF0:
+            packets = []
+            for i in range(0, len(msg), 3):
+                chunk = msg[i:i + 3]
+                cin = 4 if i + 3 < len(msg) else 4 + len(chunk)
+                packets.append(bytes([cin]) + bytes(chunk).ljust(3, b"\0"))
+        else:
+            cin = 0xF if msg[0] >= 0xF8 else msg[0] >> 4
+            packets = [bytes([cin]) + bytes(msg).ljust(3, b"\0")]
+        for n, packet in enumerate(packets):
+            if n and n % 48 == 0:   # the host's raw ring holds 64 packets: let the FM-1 drain it
+                self.fm1_cmd("run 2", lambda t: t.startswith("ok "))
+            self.fm1_cmd("usbh pkt " + packet.hex(), lambda t: t.startswith(("ok", "fail")))
+
+    def _hub_out(self, data):
+        """Bytes the FM-1 sent its USB device (midi_out.txt, USBH): whole messages to the card and the module."""
+        if self._hub_sysex or data[0] == 0xF0:
+            for b in data:
+                self._hub_sysex.append(b)
+                if b == 0xF7:
+                    msg, self._hub_sysex = self._hub_sysex, []
+                    self._hub_deliver(msg)
+                    break
+            return
+        status = data[0]
+        size = 2 if status & 0xF0 in (0xC0, 0xD0) else 1 if status >= 0xF8 else 3
+        self._hub_deliver(data[:size])
+
+    def _hub_deliver(self, msg):
+        self.hub_log.append((self.fm1_ms, "F->R", msg))
+        self.to_rhythm.append(msg)
+        replies = self.card.answer(msg)
+        for reply in self.rhythm.receive(msg) if replies is None else replies:
+            self._hub_in(reply)
+
+    def hub_log_text(self, last=40):
+        """The last messages across the hub, one a line: time, direction, bytes, what they are."""
+        return "\n".join(f"{ms:7d} ms {way} {bytes(m[:24]).hex(' ')}{' ...' if len(m) > 24 else ''}  {hub_label(m)}"
+                         for ms, way, m in self.hub_log[-last:])
 
     # --- time ------------------------------------------------------------------
     def pump(self, ms, step=10):
@@ -254,7 +367,7 @@ class Chain:
         self.to_bridge("rhythm", [0xFC])
 
     def close(self):
-        for proc in (self.fm1, self.bridge):
+        for proc in (p for p in (self.fm1, self.bridge) if p):
             try:
                 proc.stdin.write("quit\n" if proc is self.fm1 else "")
                 proc.stdin.close()

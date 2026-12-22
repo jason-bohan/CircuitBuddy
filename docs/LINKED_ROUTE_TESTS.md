@@ -96,6 +96,18 @@ The stand-in's SDK service is still a model, but now it sits under the module in
 
 Cost: a Node harness for `connectBridge` (the rig in `tests/engines/control-priority.mjs` is most of it) and about 100 lines of Python. It runs in `check_all` like the other suites.
 
+## The test hub: the PC standing in for the powered hub
+
+On the powered hub the FM-1 is the USB host and talks to the Rhythm directly; nothing translates between them. Every chain above runs through the bridge, so none of them shows what happens on the hub. `CB_LINKED_HUB=1` (or `Chain(..., hub=True)` with `build_serve_host(folder, hub=True)`) runs the same rig as the hub: the FM-1 host holds **ENV**, a simulated Circuit Rhythm is plugged into its USB host, and no bridge runs.
+
+- Buddy Grid's words reach the FM-1 as USB-MIDI packets on the host port. What the FM-1 sends back (its MIDI log, tagged `USBH`) goes to the synthetic card and the module. `platform/patches/serve-usb-host.patch` gives the simulator's `--serve` mode the `usbh` commands that its script mode already had; `tools/build_fm1.py` applies it, so the `platform/fm1-base` submodule is untouched.
+- `Chain.hub_log` keeps everything that crossed the hub, both ways, with the FM-1's time, and `Chain.hub_log_text()` prints it with a short name for each message ("Buddy Grid AF 95 Mixer tap", "Novation file/settings SysEx"). A failing hub test can print it to show which side dropped the message.
+- [`test_hub_link.py`](../tests/linked/test_hub_link.py) checks the link itself: a drum row tapped in Buddy Grid makes the FM-1 ask the Rhythm for its settings, read the project and that row's sample from the card, and show the right sample, with no bridge.
+- The synthetic card's project now carries its own length after `RUSE`, which the FM-1's direct read checks.
+- The engine picker's own hub rig ([`hub_rig.py`](../tests/linked/hub_rig.py), #677) runs the FM-1 in script mode and is one-way; it can move onto this two-way path.
+
+**First run with no bridge (2026-12-22):** 63 of the 76 linked tests failed with `CB_LINKED_HUB=1`. Most assert on the bridge's reports or storage, so they fail by design, but each one names a job that only the bridge does today: the engine picker and Track 2 picker, Mixer (open, knobs, pan, native trims), Mixer + Note ARP, kit follow and kit locks, the kit layout and bar count, Finger Drums, Formant macros and roll, Organ Rotor, double-tap Stop panic, every recorded synth part (FM-1 record, undo, Note grid, Scan lock, section cue, Go CR, WTS commit, View Lock), and drum Replace chosen on the FM-1. The two real passes are drum overdub recording (Buddy Grid writes its own pattern) and a held-Mixer turn with the Mixer closed (nothing should happen either way). As each job moves into the FM-1, its test gains hub assertions and passes in both modes. The plan and order are in the hub roadmap.
+
 ## Step 2 · The simulator uses the same stand-in
 
 The song simulator's Buddy Grid (`tools/song_simulator.py --native-grid`, `tools/native_grid.py`) already runs the shipped module behind the browser lab. Give `NativeGrid.apply` the same SDK service as step 1 (`upload`, `restart`), so the browser bridge path restarts the rehearsal module the way it would restart the real one.

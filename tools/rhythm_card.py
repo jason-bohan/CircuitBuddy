@@ -37,6 +37,7 @@ def project(name="", slots=(), volumes=()):
     slots and each track's saved level."""
     image = bytearray(PROJECT_SIZE)
     image[0:4] = b"RUSE"
+    image[4:8] = struct.pack("<I", PROJECT_SIZE)   # the file's own length, which the FM-1's direct read checks
     raw = name.encode()[:31]
     image[16:16 + len(raw)] = raw
     for i, slot in enumerate(slots):
