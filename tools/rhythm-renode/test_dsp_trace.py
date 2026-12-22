@@ -156,6 +156,19 @@ class StageTest(unittest.TestCase):
         self.assertEqual(note["ring"], ["8 906400 000000"])
         self.assertIn("RING 8 906400 000000", dsp_trace.render_stand_in(report))
 
+    def test_card_wiring(self):
+        board = ("sdmmc: SD.STM32FSDMMC @ sysbus 0x40012C00\n    DMAReceive -> dma2@3\n")
+        swapped = dsp_trace.card_board(board)
+        self.assertIn("sdmmc: SD.RhythmSDMMC @", swapped)
+        self.assertIn("sdDmaRequest: SD.RhythmSdDmaRequest @ none", swapped)
+        with self.assertRaises(ValueError):
+            dsp_trace.card_board(swapped)
+        self.assertIn("persistent: false", dsp_trace.card_repl("/c/card.img", 0x4000000))
+        resc = dsp_trace.build_resc(PurePosixPath("/s"), PurePosixPath("/o"), 1, "", False, True, "files", card=True)
+        self.assertIn("@/o/sd-panel-board.repl", resc)
+        self.assertIn("@/o/sd.repl", resc)
+        self.assertNotIn("@/s/panel-board.repl", resc)
+
     def test_gpio_ports(self):
         self.assertEqual(dsp_trace.gpio_ports("gpioPortB: GPIOPort.STM32_GPIOPort @ sysbus <0x40020400, +0x400>\n"
                                               "gpioPortA: GPIOPort.STM32_GPIOPort @ sysbus 0x40020000\n"), "AB")

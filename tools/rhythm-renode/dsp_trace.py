@@ -54,11 +54,37 @@ def gpio_ports(board: str) -> str:
     return "ABCDEFGHIJK" if "stm32f746.repl" in board else ""
 
 
+SD_STOCK = "sdmmc: SD.STM32FSDMMC @"
+SD_ROUTE = "    DMAReceive -> dma2@3"
+
+
+def card_board(board: str) -> str:
+    """The stage's board with the Rhythm SD controller, as live_usb_bridge.py attaches a card."""
+    if board.count(SD_STOCK) != 1 or board.count(SD_ROUTE) != 1:
+        raise ValueError("panel-board.repl has no single stock SD controller to replace")
+    return board.replace(SD_STOCK, "sdmmc: SD.RhythmSDMMC @", 1).replace(
+        SD_ROUTE, "    DMAReceive -> sdDmaRequest@0\n\nsdDmaRequest: SD.RhythmSdDmaRequest @ none"
+        "\n    dma: dma2\n    sd: sdmmc", 1)
+
+
+def card_repl(image: str, size: int) -> str:
+    """A card that reads the image and keeps every write in memory: the image file is never changed."""
+    return f'sdCard: SD.SDCard @ sdmmc\n    imageFile: "{image}"\n    capacity: 0x{size:x}\n    persistent: false\n'
+
+
 def build_resc(stage: Path, out: Path, boot_ms: int, ports: str, wsl: bool, stand_in: bool = False,
-               scenario: str = "default") -> str:
+               scenario: str = "default", card: bool = False) -> str:
     p = to_wsl_path if wsl else str
     s, o, h = p(stage), p(out), p(HERE)
     model, log = ("RhythmDspStandIn.cs", "stand-in.txt") if stand_in else ("RhythmDspRecorder.cs", "trace.txt")
+    if card:
+        # As live_usb_bridge.py: the QSPI model goes in before the SD controller model, once.
+        board = (f"include @{s}/STM32F7_QuadSPI.cs\ninclude @{h}/RhythmSDMMC.cs\n"
+                 f"machine LoadPlatformDescription @{o}/sd-panel-board.repl\n")
+        sd, qspi = f"machine LoadPlatformDescription @{o}/sd.repl\n", ""
+    else:
+        board, sd = f"machine LoadPlatformDescription @{s}/panel-board.repl\n", ""
+        qspi = f"include @{s}/STM32F7_QuadSPI.cs\n"
     hooks = ""
     for port in ports:
         hooks += (f'sysbus SetHookBeforePeripheralWrite gpioPort{port} '
@@ -66,13 +92,11 @@ def build_resc(stage: Path, out: Path, boot_ms: int, ports: str, wsl: bool, stan
     return f"""mach create "Rhythm DSP trace"
 include @{s}/RhythmPanelADC.cs
 include @{h}/{model}
-machine LoadPlatformDescription @{s}/panel-board.repl
-include @{s}/RhythmNor.cs
-include @{s}/STM32F7_QuadSPI.cs
-machine LoadPlatformDescription @{s}/flash-board.repl
+{board}include @{s}/RhythmNor.cs
+{qspi}machine LoadPlatformDescription @{s}/flash-board.repl
 machine LoadPlatformDescription @{s}/rhythm-usb.repl
 machine LoadPlatformDescription @{o}/rhythm-panel-recorder.repl
-sysbus LoadBinary @{s}/nor.bin 0x90000000
+{sd}sysbus LoadBinary @{s}/nor.bin 0x90000000
 sysbus LoadBinary @{s}/rhythm.bin 0x08010000
 sysbus.cpu VectorTableOffset 0x08010000
 sysbus.cpu SP 0x20050000
@@ -95,9 +119,16 @@ def run(args) -> int:
     (out / "rhythm-panel-recorder.repl").write_text(
         recorder_panel_repl((stage / "rhythm-panel.repl").read_text(encoding="utf-8"), args.stand_in), encoding="utf-8")
     wsl = _is_windows()
+    if args.card:
+        image = Path(args.card).resolve()
+        (out / "sd-panel-board.repl").write_text(
+            card_board((stage / "panel-board.repl").read_text(encoding="utf-8")), encoding="utf-8")
+        (out / "sd.repl").write_text(card_repl(to_wsl_path(image) if wsl else str(image), image.stat().st_size),
+                                     encoding="utf-8")
     resc = out / "dsp_trace.resc"
     ports = "" if args.no_gpio or args.stand_in else gpio_ports((stage / "panel-board.repl").read_text(encoding="utf-8", errors="replace"))
-    resc.write_text(build_resc(stage, out, args.boot_ms, ports, wsl, args.stand_in, args.scenario), encoding="utf-8")
+    resc.write_text(build_resc(stage, out, args.boot_ms, ports, wsl, args.stand_in, args.scenario,
+                                bool(args.card)), encoding="utf-8")
     if wsl:
         cmd = ["wsl", "bash", "-c", f"cd {to_wsl_path(stage)} && {args.renode} --disable-xwt --plain --console {to_wsl_path(resc)}"]
     else:
@@ -456,6 +487,7 @@ def main(argv=None) -> int:
     r.add_argument("--scenario", choices=("default", "catalogue", "tracks", "files"), default="default",
                    help="catalogue: every CC on track 1, a level on every track, note numbers, program change; "
                         "tracks: level, pitch and filter on each track; files: version query and the stock file session")
+    r.add_argument("--card", help="SD card image to attach, read-only (writes stay in memory)")
     r.add_argument("--stand-in", action="store_true",
                    help="use the memory-backed stand-in (RhythmDspStandIn) instead of the recorder")
     d = sub.add_parser("decode", help="decode a trace.txt")
