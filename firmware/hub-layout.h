@@ -13,7 +13,8 @@
      module's status, its header and its configuration table over the Arrhythmia SDK
      (7D reads), writes the new table with the saved positions and shape (04 writes), fixes
      the image CRC, reads it all back, and restarts the module (05);
-   - it tries once a link; a restart that took puts the layout in place.
+   - once it has written, it tries no more this link (a try that only read is tried again the next
+     time the kit comes to the front); a restart that took puts the layout in place.
    If anything fails after the first write, it reloads the card's module (06 00, 06 01 1),
    as the bridge does.
 
@@ -23,12 +24,16 @@
    from offset 32 (32 zero bytes leave a zero register alone) and then followed by the
    image's remaining zero bytes. So no copy of the image or of the old table is kept.
 
+   On the card: the layout rides in the project's parts file (hub-parts-file.h, flags bit 1),
+   written on SAVE (also on the Finger Drums page) and read with the project's parts, when a
+   Tracks 2-8 slot first comes to the front. A layout read from the card is put back the same
+   way, the next time the idle kit is in front.
+
    Memory: the saved layout and the job page index are the only static RAM (12 bytes); the
-   job's state lives in a page leased from the Resample pool while it runs (hub-parts.h).
-   Keeping the layout across power-off needs the card (roadmap item 9, still to come). */
+   job's state lives in a page leased from the Resample pool while it runs (hub-parts.h). */
 enum { HL_IDLE, HL_STATUS, HL_HEADER, HL_OLD1, HL_OLD2, HL_WRITE, HL_CHECK1, HL_CHECK2,
        HL_CHECK3, HL_RESTART, HL_UNDO };
-enum { HL_HAVE=1, HL_TRIED=2, HL_PLACED=4 };
+enum { HL_HAVE=1, HL_TRIED=2, HL_PLACED=4, HL_KIT=8, HL_WROTE=16 };   /* WROTE: this link's try reached a write */
 static uint8_t hl_saved[9];          /* the 8 pad positions, then the shape */
 static uint8_t hl_flags;
 static uint16_t hl_page = HP_NONE;
@@ -44,8 +49,21 @@ static struct hl_job *hl_job(void){return hl_page==HP_NONE?0:(struct hl_job *)tr
 static uint32_t hl_get(const uint16_t *w){return w[0]|(uint32_t)w[1]<<16;}
 static void hl_put(uint16_t *w,uint32_t v){w[0]=(uint16_t)v;w[1]=(uint16_t)(v>>16);}
 static void hl_end(void){hp_give(hl_page);hl_page=HP_NONE;}
-static void hub_layout_forget(void){hl_end();hl_flags&=(uint8_t)~(HL_TRIED|HL_PLACED);}
+static void hub_layout_forget(void){hl_end();hl_flags&=HL_HAVE;}
 
+static int hub_layout_have(void){return hl_flags&HL_HAVE;}
+static unsigned hub_layout_byte(unsigned i){return i<9?hl_saved[i]:0;}
+static int hl_valid(const uint8_t *l){
+    uint32_t mask=0;
+    for(unsigned k=0;k<8;k++){if(l[k]>=32 || (mask&(1u<<l[k])))return 0;mask|=1u<<l[k];}
+    return l[8]<5;
+}
+/* A layout read from the project's parts file. */
+static void hub_layout_loaded(const uint8_t *l){
+    if(!hl_valid(l) || ((hl_flags&HL_HAVE) && !memcmp(l,hl_saved,9)))return;
+    memcpy(hl_saved,l,9);
+    hl_flags=(uint8_t)((hl_flags|HL_HAVE)&~(HL_TRIED|HL_PLACED));
+}
 /* A layout Buddy Grid announced (hub-controls.h hub_kit_layout): 8 positions, shape, edit, saved. */
 static void hub_layout_seen(const uint8_t *l){
     if(l[10]==1){memcpy(hl_saved,l,9);hl_flags|=HL_HAVE|HL_PLACED;}
@@ -105,11 +123,19 @@ static void hl_start(void){
 }
 /* AF 112, the kit's state: 16 is the kit in front with nothing held, armed or playing. */
 static void hub_layout_kit_state(unsigned v){
-    if(v==16 && (hl_flags&HL_HAVE) && !(hl_flags&(HL_TRIED|HL_PLACED)) && hl_page==HP_NONE)hl_start();
+    if(v==16){
+        if(!(hl_flags&(HL_KIT|HL_WROTE)) && hl_page==HP_NONE)hl_flags&=(uint8_t)~HL_TRIED;   /* a try that only read: again */
+        hl_flags|=HL_KIT;
+    }else if(!(v&16))hl_flags&=(uint8_t)~HL_KIT;
 }
 static void hub_layout_poll(void){
     struct hl_job *j=hl_job();
-    if(!j)return;
+    if(!j){
+        if((hl_flags&(HL_KIT|HL_HAVE))==(HL_KIT|HL_HAVE) && !(hl_flags&(HL_TRIED|HL_PLACED)) &&
+           direct.job==DR_IDLE && !direct.quiet && !direct.kit_pending && !hpf_busy() &&
+           !(hpf(0) && hpf(0)->load_pending && direct.known_project))hl_start();   /* the project's file first: it may hold one */
+        return;
+    }
     const uint16_t waited=(uint16_t)((uint16_t)plat_ms()-j->at);
     if(j->step==HL_UNDO){
         if(waited<350)return;
@@ -134,7 +160,7 @@ static void hub_layout_poll(void){
         const uint32_t c=hl_get(j->crc);
         const uint8_t w[4]={(uint8_t)c,(uint8_t)(c>>8),(uint8_t)(c>>16),(uint8_t)(c>>24)};
         if(!hl_write(8,w,4)){hl_fail(j);return;}
-        j->step=HL_CHECK1;j->at=(uint16_t)plat_ms();
+        j->step=HL_CHECK1;j->at=(uint16_t)plat_ms();hl_flags|=HL_WROTE;
         break;
     }
     case HL_RESTART:{

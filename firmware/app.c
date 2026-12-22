@@ -2713,6 +2713,7 @@ int app_expect(const char *what,int *got){
     else if(!strcmp(what,"layout_edit"))*got=cb_layout_edit;
     else if(!strncmp(what,"kit_pos",7) && what[7]>='0' && what[7]<='7' && !what[8])*got=cb_kit_positions[what[7]-'0'];
     else if(!strcmp(what,"kit_flags"))*got=cb_kit_flags;
+    else if(!strcmp(what,"layout_saved"))*got=hl_flags;
     else if(!strcmp(what,"rack_kit_bars"))*got=cb_rack[1];
     else if(!strcmp(what,"kit_active"))*got=(int)kit_active();
     else if(!strcmp(what,"kit_pack"))*got=(int)kit_pack;
