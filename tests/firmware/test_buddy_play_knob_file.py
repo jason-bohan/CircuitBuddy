@@ -49,7 +49,7 @@ def knob_file(rows, gen=1):
 
 def open_pack(rows):
     """Connect, confirm project PROJECT, choose tracks with 08blunt.mod and turn PRESETS."""
-    return (HOST + ["usbh midi CF %02X 00" % PROJECT, "wait 30", BEACON, "wait 35", "turn PRESET 1",
+    return (HOST + [f"usbh midi CF {PROJECT:02X} 00", "wait 30", BEACON, "wait 35", "turn PRESET 1",
                     "wait 50", "expect cb_page 18"]
             + frame(PREFIX[:6] + [9, 0, 1, 2, 3, 4, 10, 6, 7, *([0] * 10), 1]) + pack_listing(rows))
 
@@ -158,10 +158,10 @@ class KnobFile(unittest.TestCase):
     def test_save_writes_a_checked_file_into_an_empty_slot_and_names_it_last(self):
         rows = [(0, "00_Kick.wav"), (1, "01_Snare.wav"), (3, "03_Ember Bass.wav")]
         midi = self.save(rows, target=2)
-        sent, block, data, crc, header, rename = self.written(midi)
+        sent, _, data, crc, header, rename = self.written(midi)
         self.assertEqual(header[9:12], [5, 1, 2])            # slot 2: the first the listing shows empty
-        self.assertEqual(int("".join("%x" % d for d in header[13:21]), 16), len(data))
-        self.assertEqual(int("".join("%x" % d for d in crc[12:20]), 16), zlib.crc32(data))
+        self.assertEqual(int("".join(f"{d:x}" for d in header[13:21]), 16), len(data))
+        self.assertEqual(int("".join(f"{d:x}" for d in crc[12:20]), 16), zlib.crc32(data))
         self.assertEqual(bytes(rename[4:]).decode(), "02_CB Knobs 05-0001.wav")
         order = [m[0] for m in sent if m[0] in (1, 2, 3, 7)]
         self.assertEqual(order[-4:], [1, 2, 3, 7])           # the name goes on after the CRC
@@ -179,8 +179,7 @@ class KnobFile(unittest.TestCase):
 
     def test_save_rewrites_the_older_of_two_files_and_counts_on(self):
         rows = [(3, "03_Ember Bass.wav"), (9, "09_CB Knobs 05-0007.wav"), (11, "11_CB Knobs 05-0008.wav")]
-        script_rows = rows
-        out_midi = self.save_with_load(script_rows)
+        out_midi = self.save_with_load(rows)
         _, _, _, _, header, rename = self.written(out_midi)
         self.assertEqual(header[9:12], [5, 1, 9])
         self.assertEqual(bytes(rename[4:]).decode(), "09_CB Knobs 05-0009.wav")
