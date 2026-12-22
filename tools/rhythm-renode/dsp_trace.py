@@ -121,15 +121,15 @@ def parse(lines):
         kind, rest = line[0], line[2:].rstrip("\n")
         if kind == "B":
             us, mosi, miso = rest.split(" ")
-            yield ("B", int(us), int(mosi, 16), int(miso, 16))
+            yield ("B", float(us), int(mosi, 16), int(miso, 16))
         elif kind == "F":
-            yield ("F", int(rest))
+            yield ("F", float(rest))
         elif kind == "G":
             us, port, offset, value = rest.split(" ")
-            yield ("G", int(us), port, int(offset, 16), int(value, 16))
+            yield ("G", float(us), port, int(offset, 16), int(value, 16))
         elif kind == "M":
             us, _, text = rest.partition(" ")
-            yield ("M", int(us), text)
+            yield ("M", float(us), text)
         else:
             raise ValueError(f"unknown trace line: {line!r}")
 
@@ -143,24 +143,6 @@ def segments(events):
         else:
             out[-1][2].append(e)
     return [s for s in out if s[2] or s[0] != "(before first marker)"]
-
-
-def bursts(events, gap_us: int = 20):
-    """Group bytes into bursts: a new burst at an F line, a GPIO write or a time gap above gap_us."""
-    out, cur, last = [], [], None
-    for e in events:
-        if e[0] == "B":
-            if cur and last is not None and e[1] - last > gap_us:
-                out.append(cur)
-                cur = []
-            cur.append(e)
-            last = e[1]
-        elif cur:
-            out.append(cur)
-            cur, last = [], None
-    if cur:
-        out.append(cur)
-    return out
 
 
 def frames(burst):
@@ -207,10 +189,127 @@ def gpio_edges(events):
     return edges
 
 
-def decode_events(events, show: int = 12):
+def edge_tokens(e):
+    """A GPIO event as edge tokens: BSRR bits as 'D0+' / 'D0-'; an ODR write as 'D=' (value unknown as edges)."""
+    _, _, port, offset, value = e
+    if offset != 0x18:
+        return {port + "="}
+    out = set()
+    for bit in range(16):
+        if value >> bit & 1:
+            out.add(f"{port}{bit}+")
+        if value >> (bit + 16) & 1:
+            out.add(f"{port}{bit}-")
+    return out
+
+
+def framed_bursts(events, gap_us: int = 20):
+    """Bursts with the GPIO edge tokens seen since the previous burst: [(tokens, burst)]."""
+    out, cur, last, pre = [], [], None, set()
+    for e in events:
+        if e[0] == "B":
+            if cur and last is not None and e[1] - last > gap_us:
+                out.append((pre, cur))
+                cur, pre = [], set()
+            cur.append(e)
+            last = e[1]
+        else:
+            if cur:
+                out.append((pre, cur))
+                cur, last, pre = [], None, set()
+            if e[0] == "G":
+                pre |= edge_tokens(e)
+    if cur:
+        out.append((pre, cur))
+    return out
+
+
+def is_read(burst):
+    """A read: a command frame with bit 23 set, then the dummy frame 40 00 00 that clocks the answer out."""
+    return len(burst) == 6 and burst[0][2] & 0x80 and [b[2] for b in burst[3:]] == [0x40, 0, 0]
+
+
+def find_strobe(fb):
+    """The edge token that marks a command frame: present before (nearly) every read, absent before some 3-byte frames.
+
+    Observed on 7474 (2026-12-22): PD0 pulses before every read and every write command, never before a data word."""
+    reads = [pre for pre, b in fb if is_read(b)]
+    singles = [pre for pre, b in fb if len(b) == 3]
+    if len(reads) < 8 or not singles:
+        return None
+    best = None
+    for tok in set().union(*reads):
+        r = sum(tok in p for p in reads) / len(reads)
+        s1 = sum(tok in p for p in singles) / len(singles)
+        if r >= 0.95 and s1 < 0.95 and (best is None or s1 < best[1]):
+            best = (tok, s1)
+    return best[0] if best else None
+
+
+def operations(fb, strobe):
+    """Bursts -> bus operations.
+
+    ('R', cmd, value): a read; cmd is the 24-bit command frame, value the word on MISO in the dummy frame.
+    ('W', cmd, [values]): a write command frame and the data words after it. Later data words without a command
+    frame continue at the next address (the main chip skips the address frame when the address follows on).
+    ('?', [frames]): frames that fit neither (no strobe information)."""
+    ops, cur = [], None
+    for pre, b in fb:
+        fr = frames(b)
+        if is_read(b):
+            ops.append(("R", fr[0]["mosi"], fr[1]["miso"]))
+            cur = None
+            continue
+        if len(b) != 3:
+            ops.append(("?", [x["mosi"] for x in fr]))
+            cur = None
+            continue
+        w = fr[0]["mosi"]
+        command = strobe in pre if strobe else None
+        if command:
+            cur = ["W", w, []]
+            ops.append(cur)
+        elif command is False and cur is not None:
+            cur[2].append(w)
+        else:
+            ops.append(("?", [w]))
+    return [tuple(o) if isinstance(o, list) else o for o in ops]
+
+
+def address(cmd):
+    """Command frame -> 'bb:aaaa' (bb the command byte without the read bit, aaaa the low 16 address bits).
+
+    Observed: 0b:0410.. is the note ring that Arrhythmia names X:0x30410 (shared RAM); 80:802f has bit 15 set (Y)."""
+    return f"{(cmd >> 16) & 0x7F:02x}:{cmd & 0xFFFF:04x}"
+
+
+def summarize_ops(ops, values=True):
+    """Read counts by address, writes in order (values hidden when values=False)."""
+    reads = collections.Counter()
+    nonzero = collections.Counter()
+    writes, unknown = [], 0
+    for o in ops:
+        if o[0] == "R":
+            reads[address(o[1])] += 1
+            if o[2]:
+                nonzero[address(o[1])] += 1
+        elif o[0] == "W":
+            if values:
+                writes.append(f"{address(o[1])} = " + " ".join(f"{v:06x}" for v in o[2]))
+            else:
+                writes.append(f"{address(o[1])} x{len(o[2])}")
+        else:
+            unknown += 1
+    return {"reads": dict(reads.most_common()), "reads_nonzero": dict(nonzero), "writes": writes, "unknown": unknown}
+
+
+def decode_events(events, show: int = 12, hide_values=("boot",)):
+    fb_all = framed_bursts(events)
+    strobe = find_strobe(fb_all)
     report = []
     for marker, start, evs in segments(events):
-        bs = bursts(evs)
+        fb = framed_bursts(evs)
+        bs = [b for _, b in fb]
         nbytes = sum(len(b) for b in bs)
         sizes = collections.Counter(len(b) for b in bs)
         first = collections.Counter()
@@ -221,13 +320,14 @@ def decode_events(events, show: int = 12):
             words.extend(x["mosi"] for x in fr if x["n"] == 3)
             if fr:
                 first[f"{fr[0]['mosi'] >> 16:02x}"] += 1
-            if len(sample) < show:
+            if len(sample) < show and marker not in hide_values:
                 sample.append(" ".join(f"{x['mosi']:06x}/{x['miso']:06x}" for x in fr[:6]) + (" ..." if len(fr) > 6 else ""))
         boots = bootstrap_blocks(words) if nbytes > 3000 else []
         report.append({"marker": marker, "start_us": start, "bytes": nbytes, "bursts": len(bs),
                        "burst_sizes": dict(sizes.most_common(8)), "first_byte_of_burst": dict(first.most_common(8)),
                        "bootstrap_blocks": [{"count": c, "address": f"{a:04x}"} for _, c, a in boots],
-                       "gpio": dict(gpio_edges(evs).most_common(12)), "sample_bursts": sample})
+                       "gpio": dict(gpio_edges(evs).most_common(12)), "sample_bursts": sample, "strobe": strobe,
+                       "ops": summarize_ops(operations(fb, strobe), values=marker not in hide_values)})
     return report
 
 
@@ -236,8 +336,8 @@ def decode_file(path: Path, show: int = 12):
         return decode_events(list(parse(handle)), show)
 
 
-def render(report) -> str:
-    out = []
+def render(report, show_writes: int = 40) -> str:
+    out = [f"command strobe: {report[0]['strobe'] if report else None}"]
     for r in report:
         if not r["bytes"] and not r["gpio"]:
             continue
@@ -247,8 +347,15 @@ def render(report) -> str:
             out.append(f"   bootstrap-like block: {b['count']} words at {b['address']}")
         if r["gpio"]:
             out.append(f"   gpio {r['gpio']}")
-        for s in r["sample_bursts"]:
-            out.append(f"   {s}")
+        ops = r.get("ops")
+        if ops:
+            out.append(f"   reads {ops['reads']}" + (f"  nonzero {ops['reads_nonzero']}" if ops['reads_nonzero'] else ""))
+            for w in ops["writes"][:show_writes]:
+                out.append(f"   W {w}")
+            if len(ops["writes"]) > show_writes:
+                out.append(f"   ... {len(ops['writes']) - show_writes} more writes")
+            if ops["unknown"]:
+                out.append(f"   unclassified frames {ops['unknown']}")
     return "\n".join(out)
 
 

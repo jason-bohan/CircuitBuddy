@@ -1,5 +1,5 @@
 """Unit tests for dsp_trace.py on synthetic traces (no Renode, no firmware)."""
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import sys
 import unittest
 
@@ -21,14 +21,14 @@ def words(*ws):
 
 class DecodeTest(unittest.TestCase):
     def test_markers_bursts_and_frames(self):
-        lines = ["# header", "M 0 boot"]
+        lines = ["# header", "M 0 start"]
         lines += byte_lines(10, words(0x80802B, 0x400000), [0, 0, 0, 0, 0, 1])
         lines += ["F 12"]
         lines += byte_lines(100, words(0x123456))
         lines += ["M 200 note on track 1", "G 201 B 18 10000"]
         lines += byte_lines(210, words(0xABCDEF, 0x000001))
         report = dsp_trace.decode_events(list(dsp_trace.parse(lines)))
-        self.assertEqual([r["marker"] for r in report], ["boot", "note on track 1"])
+        self.assertEqual([r["marker"] for r in report], ["start", "note on track 1"])
         boot, note = report
         self.assertEqual(boot["bytes"], 9)
         self.assertEqual(boot["bursts"], 2)
@@ -58,6 +58,56 @@ class DecodeTest(unittest.TestCase):
             list(dsp_trace.parse(["X 1 2"]))
 
 
+def frame(us, word, strobe, miso=0):
+    """One CS-framed transfer as the 7474 makes it: PD9 low, PD0 pulse for a command frame, bytes, PD9 high."""
+    out = [f"G {us} D 18 {1 << 25:x}"]
+    if strobe:
+        out += [f"G {us} D 18 1", f"G {us} D 18 {1 << 16:x}"]
+    out += byte_lines(us, words(*word), miso)
+    out += [f"G {us + 1} D 18 {1 << 9:x}"]
+    return out
+
+
+class OperationsTest(unittest.TestCase):
+    def trace(self):
+        lines = ["M 0 note on"]
+        us = 0
+        for _ in range(10):                                   # the background poll: a read of 80802f
+            lines += frame(us, (0x80802F, 0x400000), True)
+            us += 10
+        lines += frame(us, (0x000095,), True) + frame(us + 10, (0x0000FF,), False)
+        lines += frame(us + 20, (0x0B0420,), True) + frame(us + 30, (0x906400,), False)
+        lines += frame(us + 40, (0x000000,), False)
+        lines += frame(us + 50, (0x0B07B5,), True) + frame(us + 60, (0x000009,), False)
+        lines += frame(us + 70, (0x8B07B6, 0x400000), True, [0, 0, 0, 0, 0, 5])
+        return lines
+
+    def test_strobe_found_and_ops(self):
+        events = list(dsp_trace.parse(self.trace()))
+        fb = dsp_trace.framed_bursts(events)
+        strobe = dsp_trace.find_strobe(fb)
+        self.assertEqual(strobe, "D0+")
+        ops = dsp_trace.operations(fb, strobe)
+        self.assertEqual(ops[10:], [("W", 0x000095, [0xFF]), ("W", 0x0B0420, [0x906400, 0]),
+                                     ("W", 0x0B07B5, [9]), ("R", 0x8B07B6, 5)])
+        summary = dsp_trace.summarize_ops(ops)
+        self.assertEqual(summary["reads"], {"00:802f": 10, "0b:07b6": 1})
+        self.assertEqual(summary["reads_nonzero"], {"0b:07b6": 1})
+        self.assertEqual(summary["writes"], ["00:0095 = 0000ff", "0b:0420 = 906400 000000", "0b:07b5 = 000009"])
+        self.assertEqual(dsp_trace.summarize_ops(ops, values=False)["writes"][1], "0b:0420 x2")
+
+    def test_boot_values_hidden(self):
+        lines = [l.replace("M 0 note on", "M 0 boot") for l in self.trace()]
+        report = dsp_trace.decode_events(list(dsp_trace.parse(lines)))
+        self.assertEqual(report[0]["sample_bursts"], [])
+        self.assertTrue(all("=" not in w for w in report[0]["ops"]["writes"]))
+
+    def test_no_gpio_leaves_frames_unclassified(self):
+        lines = ["M 0 x"] + byte_lines(0, words(0x0B0420)) + byte_lines(100, words(0x906400))
+        ops = dsp_trace.operations(dsp_trace.framed_bursts(list(dsp_trace.parse(lines))), None)
+        self.assertEqual(ops, [("?", [0x0B0420]), ("?", [0x906400])])
+
+
 class StageTest(unittest.TestCase):
     def test_recorder_swap(self):
         stock = (Path(__file__).resolve().parent / "rhythm-panel.repl").read_text(encoding="utf-8")
@@ -74,7 +124,7 @@ class StageTest(unittest.TestCase):
         self.assertEqual(dsp_trace.gpio_ports("cpu: CPU.CortexM @ sysbus"), "")
 
     def test_resc_uses_recorder_and_hooks(self):
-        resc = dsp_trace.build_resc(Path("/stage"), Path("/out"), 1234, "AC", False)
+        resc = dsp_trace.build_resc(PurePosixPath("/stage"), PurePosixPath("/out"), 1234, "AC", False)
         self.assertIn("RhythmDspRecorder.cs", resc)
         self.assertIn("@/out/rhythm-panel-recorder.repl", resc)
         self.assertIn("boot_ms=1234", resc)
