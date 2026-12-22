@@ -69,7 +69,41 @@ def tracks_scenario():
     return steps
 
 
-SCENARIOS = {"default": default_scenario, "catalogue": catalogue_scenario, "tracks": tracks_scenario}
+def sysex_packets(data):
+    """A SysEx message as USB-MIDI cable-0 packets in hex (CIN 4 for each full 3-byte chunk, 5/6/7 at the end)."""
+    out, i = [], 0
+    while len(data) - i > 3:
+        out.append("04" + "".join("%02x" % b for b in data[i:i + 3]))
+        i += 3
+    tail = data[i:]
+    out.append("%02x" % (4 + len(tail)) + "".join("%02x" % b for b in tail) + "00" * (3 - len(tail)))
+    return out
+
+
+FILE_PREFIX = [0xF0, 0x00, 0x20, 0x29, 0x01, 0x63, 0x03]
+
+
+def files_scenario():
+    """The stock file session the Packs view uses (web/rhythm-sample.js): version query, open, list packs, close.
+
+    On the Packs test the open was refused with code 03; this shows whether the sound-chip stand-in changes that."""
+    return [
+        ("idle", "tick", 300),
+        ("version query", "midi", sysex_packets([0xF0, 0x00, 0x20, 0x29, 0x00, 0x70, 0xF7])),
+        ("settle", "tick", 200),
+        ("file session open", "midi", sysex_packets(FILE_PREFIX + [0x40, 0xF7])),
+        ("settle", "tick", 1000),
+        ("list packs", "midi", sysex_packets(FILE_PREFIX + [0x0B, 0x02, 0xF7])),
+        ("settle", "tick", 2000),
+        ("list samples pack 0", "midi", sysex_packets(FILE_PREFIX + [0x0B, 0x05, 0x00, 0x02, 0xF7])),
+        ("settle", "tick", 2000),
+        ("file session close", "midi", sysex_packets(FILE_PREFIX + [0x41, 0xF7])),
+        ("settle", "tick", 300),
+    ]
+
+
+SCENARIOS = {"default": default_scenario, "catalogue": catalogue_scenario, "tracks": tracks_scenario,
+             "files": files_scenario}
 
 
 def run_dsp_capture(machine, trace_path, summary_path, boot_ms=6000, scenario=None):

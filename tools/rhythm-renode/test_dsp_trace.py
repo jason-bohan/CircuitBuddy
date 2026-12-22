@@ -171,6 +171,20 @@ class StageTest(unittest.TestCase):
         self.assertNotIn("gpioPortB", resc)
 
 
+class SessionTest(unittest.TestCase):
+    def test_sysex_packets_and_scenarios(self):
+        import types
+        sys.modules.setdefault("renode_usb_server", types.SimpleNamespace(LiveRhythmUsbServer=object))
+        import dsp_trace_session as s
+        self.assertEqual(s.sysex_packets([0xF0, 0, 0x20, 0x29, 0, 0x70, 0xF7]), ["04f00020", "04290070", "05f70000"])
+        self.assertEqual(s.sysex_packets(s.FILE_PREFIX + [0x40, 0xF7]), ["04f00020", "04290163", "070340f7"])
+        self.assertEqual(s.sysex_packets([0xF0, 0x7E, 0xF7]), ["07f07ef7"])
+        for name, make in s.SCENARIOS.items():
+            steps = make()
+            self.assertTrue(steps, name)
+            self.assertTrue(all(kind in ("tick", "midi") for _, kind, _ in steps), name)
+
+
 class StandInRenodeTest(unittest.TestCase):
     """Runs dsp-standin-test.resc when Renode is available (CB_RENODE or renode on PATH); needs no firmware."""
 
