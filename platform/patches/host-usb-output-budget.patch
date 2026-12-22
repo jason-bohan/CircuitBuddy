@@ -1,0 +1,53 @@
+--- a/host/plat_host.c
++++ b/host/plat_host.c
+@@ -430,9 +430,13 @@
+ static uint32_t usbh_to_usb(void);             /* TO_USB while someone listens there: a computer, or the host's device */
+ static int usbh_port(void);
+ static void usbh_sent(uint32_t pkt);
++/* Host-only usbh room N: N more packets, -1 unlimited; link stays up. */
++static int usbh_out_budget = -1;
+ /* the host's MIDI out is logged at once and never fills: the device's whole ring free, for whoever listens */
+ uint32_t plat_midi_out_room(uint32_t to)
+ {
++    if ((to & TO_USB & usbh_to_usb()) && usbh_port() && usbh_out_budget >= 0)
++        return (uint32_t)(usbh_out_budget < 64 ? usbh_out_budget : 64);
+     return to & (usbh_to_usb() | ble_listening()) ? 64u : 0u;
+ }
+ static uint32_t usb_links;                      /* plat_midi_out_link: one USB connection, all run long */
+@@ -549,11 +553,16 @@
+ static int usbh_cmd(const char *a, const char *b, const char *c, const char *d)
+ {
+     usbh_step();
++    if (!strcmp(a, "room") && b[0]) {
++        usbh_out_budget = atoi(b);
++        return 0;
++    }
+     if (!strcmp(a, "plug") && b[0]) {
+         snprintf(uhs.name, sizeof uhs.name, "%s", b);
+         for (char *p = uhs.name; *p; p++)
+             if (*p == '_')
+                 *p = ' ';                       /* (the script's words: "Launchkey_Mini" is "Launchkey Mini") */
++        usbh_out_budget = -1;
+         uhs.plugged = 1;
+         uhs.midi_in = (uint8_t)(strcmp(c, "out") && strcmp(c, "nomidi"));
+         uhs.midi_out = (uint8_t)(strcmp(c, "in") && strcmp(c, "nomidi"));
+@@ -562,6 +571,7 @@
+         return 0;
+     }
+     if (!strcmp(a, "unplug")) {
++        usbh_out_budget = -1;
+         if (uhs.conn) {
+             uhs.lost = 1;
+             uhs.msg = USBH_MSG_LOST;
+@@ -649,6 +659,11 @@
+     to &= usbh_to_usb() | ble_listening();        /* as the device: nothing queues for a link not there */
+     if (!to)
+         return;
++    if ((to & TO_USB) && usbh_port() && usbh_out_budget >= 0) {
++        if (usbh_out_budget == 0) to &= ~TO_USB;
++        else usbh_out_budget--;
++    }
++    if (!to) return;
+     if ((to & TO_USB) && usbh_port()) {         /* (the host's device, no computer: tagged in the out log) */
+         usbh_sent(pkt);
+         to = (to & ~TO_USB) | TO_USBH_SIM;
