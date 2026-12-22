@@ -74,6 +74,8 @@ From [LAPTOP_FREE.md](LAPTOP_FREE.md), "Bench session before any code". **B1 dec
 | 2.4 | B2, B15 | Listen for clicks during enumeration and transfers; resampling 48 k ↔ 22.05 k while drums and WTS play (watch the second screen's load and dropouts) | 10 |
 | 2.5 | B9 | Save to pad end to end, timed | 5 |
 
+**Standalone WAV timing (2.4):** When receiving live logical STATUS, the browser display's load line also reports the last successful **Rhythm WAV** interval (file OPEN request to verified footer, excluding directory/project lookup) and the change in the **FM-1** render-miss counter over that interval. In-progress and aborted reads are labeled separately; old clients ignore the optional STATUS extension. The native iPhone scene does not render this new field yet; test the actual host-mode display connection separately. A zero miss delta is not proof of clean Rhythm audio. Record matching H2 output with and without a read, and keep first-load, cached paint, and revalidation distinct. This timing is not a physical measurement until captured on the owner's powered dock.
+
 ## Phase 3 · Arrhythmia devkit (about 60 min, optional today)
 
 Needs the devkit installed on the Rhythm (your own copy of Novation 2.0.1, build 5706, bootloader 4799). **Back up the card again first.** Source: [RHYTHM_FIRMWARE_DECISION.md](RHYTHM_FIRMWARE_DECISION.md) items 1–8, with the SDK's `tools/dspmeter.py`.

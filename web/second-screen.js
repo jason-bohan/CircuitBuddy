@@ -29,7 +29,10 @@ function paintLoadStats(connected = true) {
   if (!loadStats) { output.textContent = connected ? "Waiting for FM-1 load" : ""; return; }
   const {current, peak, last, baseline} = loadStats;
   const dropouts = last === MAX ? "Dropout counter at limit" : `Dropouts +${last - baseline}`;
-  output.textContent = `FM-1 load ${current}% · Max reported ${peak === null ? "—" : peak+"%"} · ${dropouts}`;
+  const read = live.wave_read;
+  const timing = read?.phase === 1 ? " · Rhythm WAV read in progress" : read?.phase === 3 ? " · Rhythm WAV read incomplete" : read?.phase === 2
+    ? ` · Rhythm WAV ${read.ms === 0xfffffff ? "≥" : ""}${read.ms} ms · FM-1 render misses ${read.misses === MAX ? "≥" : "+"}${read.misses}` : "";
+  output.textContent = `FM-1 load ${current}% · Max reported ${peak === null ? "—" : peak+"%"} · ${dropouts}${timing}`;
 }
 
 function sampleLoad(current, count) {

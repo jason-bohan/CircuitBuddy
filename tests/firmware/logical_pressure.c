@@ -33,6 +33,8 @@ static void send_frame(unsigned link,unsigned room){
 }
 int main(void){
     cb_logical_reset(&sinks[0]); cb_logical_reset(&sinks[1]);
+    /* Optional diagnostic timing may not steal the first seven-note fragment. */
+    direct_timing.phase=2;direct_timing.ms=935;direct_timing.misses=3;
     cb_page=CB_ROLL;cb_live_state=4;cb_poly_ready=1;cb_segment_count=14;
     cb_slot_kind=4;cb_slot_number=4;bass_slot=2;
     for(unsigned i=0;i<14;i++)cb_segments[i]=(struct roll_segment){60,i,1,1};
