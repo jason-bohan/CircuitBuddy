@@ -66,6 +66,16 @@ word one core writes there is copied into the other's memory after the instructi
 cores' Y:FFFFD0-FFFFDB is the inter-core communication block (ICC) as the DSP56720/56721 reference manual describes it
 (chapter 14; the 56724 is taken to match): ICDR1/ICDR3 written by one core are read by the other as ICDR2/ICDR4, which
 clears the flag, and ICPR2 is a poll word the other core reads as ICPR1. Every run reports ICC accesses per register.
+Once a simulated millisecond the harness also compares the whole shared window in both cores and copies any word one
+core changed that the per-instruction mirror missed, such as a DMA write (`window_words_copied` on the CORE1 line).
+
+`--wav out.wav` writes what core 0 sends on its ESAI transmitters as 24-bit PCM at 48,046.875 Hz (the header says
+48047): one channel per enabled transmitter (TE bits of TCR) and per slot of the frame (TDC + 1 in TCCR). Core 0 enables
+TX4 only, in network mode with 2 slots, so the file has 2 channels. `out.wav.times.txt` gives the trace time of every
+4800th frame, to line the audio up with the trace's markers. Core 1 enables no transmitter. The WAV line reports frame
+and channel counts, how many frames held a non-zero word, and the ESAI setup it used. `ZERO_READS` lists, for each core,
+the private X/Y ranges the program read that never held a non-zero word when read, busiest first: on a run without the
+card's samples, the empty sample memory shows up there.
 
 `--mips` sets the instruction rate (default 245.76, Arrhythmia's 163,840 cycles per 32-frame block) and `--run-us`
 how long to run when there are no frames.

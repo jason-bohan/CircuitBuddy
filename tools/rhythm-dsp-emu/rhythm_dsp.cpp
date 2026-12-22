@@ -15,6 +15,9 @@
 //                  in core 0's setup) high for each command frame and low for data frames; pc8low the other way.
 //   --core1 FILE   also run core 1 from its own bootstrap stream (ROM-style boot, with FILE's -times.txt), in step
 //                  with core 0, sharing the shared RAM (030000-037FFF) and the inter-core block (ICC, Y:FFFFD0-DB)
+//   --wav FILE     write what core 0 sends on its ESAI transmitters as a 24-bit WAV at 48,046.875 Hz, one channel per
+//                  enabled transmitter and slot, and FILE.times.txt: the trace time of every 4800th frame. With --core1,
+//                  core 1's ESAI goes to FILE with -core1 before .wav, if it sends any frames.
 //   --no-trace     skip the per-instruction trace while frames arrive (interrupt, peripheral and shared-RAM counts)
 // The program words are Novation's: keep inputs and the report's PC lists on that computer.
 #include <algorithm>
@@ -24,7 +27,9 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <functional>
 #include <map>
+#include <unordered_map>
 #include <memory>
 #include <new>
 #include <cstddef>
@@ -269,12 +274,84 @@ namespace
 		alignas(std::max_align_t) unsigned char m_storage[std::max(sizeof(PeripheralsNop), sizeof(IccPeripherals))];
 	};
 
+	std::string hex6(TWord v);
+	// Private X/Y addresses that were read but never held a non-zero word when read, as contiguous ranges, busiest first
+	template<typename M> std::string zeroReads(const M& _reads, size_t _nonZeroIndex)
+	{
+		std::map<uint32_t, uint64_t> zero;   // area:address -> reads
+		uint64_t distinct = 0;
+		for(const auto& r : _reads)
+		{
+			const char area = static_cast<char>(r.first >> 24);
+			if(!r.second[0] || (area != 'x' && area != 'y')) continue;
+			++distinct;
+			if(!r.second[_nonZeroIndex]) zero[r.first] = r.second[0];
+		}
+		struct Run { uint32_t first, last; uint64_t reads; };
+		std::vector<Run> runs;
+		for(const auto& z : zero)
+		{
+			if(!runs.empty() && runs.back().last + 1 == z.first) { runs.back().last = z.first; runs.back().reads += z.second; }
+			else runs.push_back({z.first, z.first, z.second});
+		}
+		std::sort(runs.begin(), runs.end(), [](const Run& a, const Run& b) { return a.reads > b.reads; });
+		std::ostringstream ss;
+		ss << "distinct_read " << distinct << " always_zero " << zero.size() << " ranges " << runs.size();
+		for(size_t i = 0; i < runs.size() && i < 16; ++i)
+			ss << " " << static_cast<char>(runs[i].first >> 24) << ":" << hex6(runs[i].first & 0xffffff) << "-" << hex6(runs[i].last & 0xffffff)
+			   << "=" << runs[i].reads;
+		return ss.str();
+	}
+
+	// A 24-bit PCM WAV whose channel count is fixed by its first frame; the header is completed on close
+	class WavWriter
+	{
+	public:
+		~WavWriter() { close(); }
+		bool open(const std::string& _path) { m_path = _path; m_file.open(_path, std::ios::binary); return static_cast<bool>(m_file); }
+		bool isOpen() const { return m_file.is_open(); }
+		void frame(const std::vector<TWord>& _channels)
+		{
+			if(!m_file) return;
+			if(!m_channels) { m_channels = static_cast<uint32_t>(_channels.size()); header(0); }
+			for(uint32_t c = 0; c < m_channels; ++c)
+			{
+				const TWord v = c < _channels.size() ? _channels[c] : 0;
+				const char b[3] = {static_cast<char>(v & 0xff), static_cast<char>((v >> 8) & 0xff), static_cast<char>((v >> 16) & 0xff)};
+				m_file.write(b, 3);
+			}
+			++m_frames;
+		}
+		void close()
+		{
+			if(!m_file.is_open()) return;
+			if(m_channels) { m_file.seekp(0); header(m_frames); }
+			m_file.close();
+		}
+		uint32_t channels() const { return m_channels; }
+		uint64_t frames() const { return m_frames; }
+	private:
+		void header(uint64_t _frames)
+		{
+			auto u32 = [&](uint32_t v) { const char b[4] = {char(v), char(v >> 8), char(v >> 16), char(v >> 24)}; m_file.write(b, 4); };
+			auto u16 = [&](uint16_t v) { const char b[2] = {char(v), char(v >> 8)}; m_file.write(b, 2); };
+			const uint32_t data = static_cast<uint32_t>(_frames * m_channels * 3);
+			m_file.write("RIFF", 4); u32(36 + data); m_file.write("WAVEfmt ", 8); u32(16); u16(1); u16(static_cast<uint16_t>(m_channels));
+			u32(48047); u32(48047 * m_channels * 3); u16(static_cast<uint16_t>(m_channels * 3)); u16(24);   // 48,046.875 Hz, rounded
+			m_file.write("data", 4); u32(data);
+		}
+		std::string m_path;
+		std::ofstream m_file;
+		uint32_t m_channels = 0;
+		uint64_t m_frames = 0;
+	};
+
 	std::string hex6(TWord v) { std::ostringstream s; s << std::hex; s.width(6); s.fill('0'); s << (v & 0xffffff); return s.str(); }
 }
 
 int main(int argc, char** argv)
 {
-	std::string bootPath, framesPath, outPath, timesPath, core1Path;
+	std::string bootPath, framesPath, outPath, timesPath, core1Path, wavPath;
 	bool romBoot = false, useJit = false, trace = true;
 	std::string strobe = "none";
 	double mips = 245.76;           // 163,840 cycles per 32-frame block at 48,046.875 Hz (Arrhythmia's budget)
@@ -294,7 +371,8 @@ int main(int argc, char** argv)
 		else if(a == "--strobe") strobe = next();
 		else if(a == "--no-trace") trace = false;
 		else if(a == "--core1") core1Path = next();
-		else { std::cerr << "usage: rhythm_dsp --boot FILE [--boot-times FILE] [--rom-boot] [--jit] [--frames FILE] [--strobe none|irqa|irqb|irqd|pc8|pc8low] [--no-trace] [--core1 FILE] [--mips N] [--run-us N] [--out FILE]\n"; return 2; }
+		else if(a == "--wav") wavPath = next();
+		else { std::cerr << "usage: rhythm_dsp --boot FILE [--boot-times FILE] [--rom-boot] [--jit] [--frames FILE] [--strobe none|irqa|irqb|irqd|pc8|pc8low] [--no-trace] [--core1 FILE] [--wav FILE] [--mips N] [--run-us N] [--out FILE]\n"; return 2; }
 	}
 	const std::map<std::string, int> strobeVectors{{"none", -1}, {"irqa", 0x10}, {"irqb", 0x12}, {"irqd", 0x16}, {"pc8", -2}, {"pc8low", -3}};
 	if(strobe == "ss") { std::cerr << "--strobe ss: dsp56300's SHI has no slave-select input to drive, so it cannot be modelled\n"; return 2; }
@@ -326,7 +404,38 @@ int main(int argc, char** argv)
 		// (nobody feeds input) or once 'full' of TX output. Feed silence and count what the core sends instead.
 		uint64_t esaiRx = 0, esaiTx = 0;
 		periphX.getEsai().setReadRxCallback([&](uint64_t& i, Audio::RxFrame& v) { v = {}; ++i; ++esaiRx; });
-		periphX.getEsai().setWriteTxCallback([&](uint64_t& i, const Audio::TxFrame&) { ++i; ++esaiTx; });
+		// --wav: one channel per enabled transmitter (TE0-5 in TCR, X:FFFFB5) and per slot of the frame (TDC+1 in TCCR)
+		WavWriter wav0, wav1;
+		std::ofstream wavTimes;
+		uint64_t txNonZero = 0, txSourceNonZero = 0;
+		std::function<double()> traceNow = [] { return 0.0; };   // set once the start time is known
+		std::vector<TWord> wavFrame;
+		auto txToChannels = [&](Peripherals56362& px, const Audio::TxFrame& f)
+		{
+			const TWord te = px.read(0xffffb5, Nop) & 0x3f;
+			wavFrame.clear();
+			for(uint32_t slot = 0; slot < f.size(); ++slot)
+				for(int t = 0; t < 6; ++t)
+					if(te & (1u << t)) wavFrame.push_back(f[slot][t] & 0xffffff);
+			return te;
+		};
+		periphX.getEsai().setWriteTxCallback([&](uint64_t& i, const Audio::TxFrame& f)
+		{
+			++i; ++esaiTx;
+			if(!wav0.isOpen()) return;
+			txToChannels(periphX, f);
+			for(const TWord v : wavFrame) if(v) { ++txNonZero; break; }
+			for(TWord a = 0x20; a < 0x28; ++a) if(memory.get(MemArea_X, a)) { ++txSourceNonZero; break; }
+			if(wav0.frames() % 4800 == 0) wavTimes << wav0.frames() << " " << traceNow() << "\n";
+			wav0.frame(wavFrame);
+		});
+		if(!wavPath.empty())
+		{
+			if(!wav0.open(wavPath)) throw std::runtime_error("cannot write " + wavPath);
+			wavTimes.open(wavPath + ".times.txt");
+			wavTimes.setf(std::ios::fixed); wavTimes.precision(1);
+			wavTimes << "# wav frame, trace us\n";
+		}
 
 		// --rom-boot: the ROM has stored the loader (the first block) and jumps to it after its last word.
 		// Otherwise every block goes straight to its address and the core starts at the last one.
@@ -392,6 +501,7 @@ int main(int argc, char** argv)
 			for(const auto& f : frames) feed.push_back({f.us, f.word, f.command, true});
 		}
 		if(tStart < 0) tStart = frames.empty() ? 0 : frames.front().us;   // no boot times: frames start at once
+		traceNow = [&] { return tStart + static_cast<double>(dsp.getInstructionCounter()) / mips; };
 
 		bool inRom = false;   // --rom-boot: the program jumped into the boot ROM ($FFxxxx), which the harness stands in for
 		size_t next = 0;
@@ -454,7 +564,7 @@ int main(int argc, char** argv)
 		std::vector<std::array<uint64_t, 4>> periph(2 * 0x1000);    // x/y FFF000-FFFFFF: main r, main w, handler r, handler w
 		std::vector<std::array<uint64_t, 4>> shared(0x8000);       // 030000-037FFF, the same
 		std::vector<uint8_t> sharedWritten(0x8000), sharedReadUnwritten(0x8000);   // bit 0 main, bit 1 handler
-		std::map<uint32_t, std::array<uint64_t, 2>> otherAccess;   // area:address -> reads, writes (private memory)
+		std::map<uint32_t, std::array<uint64_t, 3>> otherAccess;   // area:address -> reads, writes, reads that found non-zero
 		auto startTrace = [&]()
 		{
 			const TWord vba = regs.vba.var & 0xffff00;
@@ -525,7 +635,8 @@ int main(int argc, char** argv)
 				else
 				{
 					auto& c = otherAccess[(static_cast<uint32_t>(op.area) << 24) | a];
-					if(op.rd) ++c[0]; if(op.wr) ++c[1];
+					if(op.rd) { ++c[0]; if(op.area != 'p' && a < 0x400000 && memory.get(op.area == 'x' ? MemArea_X : MemArea_Y, a)) ++c[2]; }
+					if(op.wr) ++c[1];
 				}
 			}
 		};
@@ -546,6 +657,8 @@ int main(int argc, char** argv)
 			explicit Second(IccState& _icc) { ySlot.install(_icc, 1, dsp); }
 		};
 		std::unique_ptr<Second> c1;
+		uint64_t esaiTx1 = 0, windowSyncs = 0, windowWords = 0;
+		std::vector<TWord> sharedRef(0x8000, 0);   // the shared RAM as both cores last agreed on it
 		std::vector<std::pair<double, TWord>> feed1;
 		size_t next1 = 0;
 		double tStart1 = 0;
@@ -560,7 +673,14 @@ int main(int argc, char** argv)
 			c1 = std::make_unique<Second>(icc);
 			icc.dsp[1] = &c1->dsp;
 			c1->periphX.getEsai().setReadRxCallback([](uint64_t& i, Audio::RxFrame& v) { v = {}; ++i; });
-			c1->periphX.getEsai().setWriteTxCallback([](uint64_t& i, const Audio::TxFrame&) { ++i; });
+			c1->periphX.getEsai().setWriteTxCallback([&](uint64_t& i, const Audio::TxFrame& f)
+			{
+				++i; ++esaiTx1;
+				if(wavPath.empty()) return;
+				if(!wav1.isOpen()) wav1.open(wavPath.substr(0, wavPath.size() - 4) + "-core1.wav");
+				txToChannels(c1->periphX, f);
+				wav1.frame(wavFrame);
+			});
 			for(TWord k = 0; k < blocks1.front().count; ++k) c1->dsp.memWriteP(blocks1.front().address + k, blocks1.front().words[k]);
 			c1->dsp.setPC(blocks1.front().address);
 			c1->periphX.getSHI().write(SHI::HCSR, (1 << SHI::HCSR_HEN) | (1 << SHI::HCSR_HM1));
@@ -571,13 +691,24 @@ int main(int argc, char** argv)
 		struct Mirror { std::vector<TWord> pending; uint64_t last = ~0ull, words = 0; };
 		Mirror mirror0, mirror1;
 		// Note the shared words the instruction at PC will write (before it runs), once per instruction
-		auto noteShared = [](DSP& self, OperandDecoder& dec, Mirror& m)
+		std::unordered_map<uint32_t, std::array<uint64_t, 2>> reads1;   // core 1: area:address -> reads, reads that found non-zero
+		auto noteShared = [&reads1](DSP& self, OperandDecoder& dec, Mirror& m, bool trackReads = false)
 		{
 			if(self.getInstructionCounter() == m.last) return;
 			m.last = self.getInstructionCounter();
 			const TWord pc = self.getPC().toWord();
 			if(pc >= OperandDecoder::Limit) return;
 			const auto& d = dec.get(pc);
+			if(trackReads)
+				for(const auto& op : d.ops)
+				{
+					if(!op.rd || op.area == 'p') continue;
+					const TWord a = OperandDecoder::address(op, self.readRegs());
+					if(a >= 0x30000 && (a < 0x38000 || a >= 0xfff000)) continue;
+					auto& c = reads1[(static_cast<uint32_t>(op.area) << 24) | a];
+					++c[0];
+					if(a < 0x400000 && self.memory().get(op.area == 'x' ? MemArea_X : MemArea_Y, a)) ++c[1];
+				}
 			if(!d.writesShared) return;
 			for(const auto& op : d.ops)
 			{
@@ -587,9 +718,9 @@ int main(int argc, char** argv)
 			}
 		};
 		// ... and copy them to the other core once it has run
-		auto flushShared = [](Memory& from, Mirror& m, DSP& to, OperandDecoder& toDec)
+		auto flushShared = [&sharedRef](Memory& from, Mirror& m, DSP& to, OperandDecoder& toDec)
 		{
-			for(const TWord a : m.pending) { to.memWriteP(a, from.get(MemArea_P, a)); toDec.forget(a); ++m.words; }
+			for(const TWord a : m.pending) { const TWord v = from.get(MemArea_P, a); to.memWriteP(a, v); sharedRef[a - 0x30000] = v; toDec.forget(a); ++m.words; }
 			m.pending.clear();
 		};
 		if(c1)
@@ -597,20 +728,35 @@ int main(int argc, char** argv)
 			c1->periphX.setExecCallback([&]() -> uint32_t
 			{
 				flushShared(c1->memory, mirror1, dsp, decoder0);
-				noteShared(c1->dsp, c1->decoder, mirror1);
+				noteShared(c1->dsp, c1->decoder, mirror1, true);
 				const double now = static_cast<double>(c1->dsp.getInstructionCounter());
 				while(next1 < feed1.size() && (feed1[next1].first - tStart1) * mips <= now)
 					c1->periphX.getSHI().exchange(feed1[next1++].second);
 				return 1;
 			});
 		}
+		// Every simulated millisecond, compare the whole shared window in both cores with what they last agreed on, and
+		// copy any word one of them changed that the instruction mirror did not see (DMA, or an operand it missed)
+		auto syncWindow = [&]()
+		{
+			++windowSyncs;
+			for(TWord i = 0; i < 0x8000; ++i)
+			{
+				const TWord a = 0x30000 + i, v0 = memory.get(MemArea_P, a), v1 = c1->memory.get(MemArea_P, a);
+				if(v0 == v1) { sharedRef[i] = v0; continue; }
+				if(v0 != sharedRef[i]) { c1->dsp.memWriteP(a, v0); c1->decoder.forget(a); sharedRef[i] = v0; }
+				else { dsp.memWriteP(a, v1); decoder0.forget(a); sharedRef[i] = v1; }
+				++windowWords;
+			}
+		};
+		uint64_t nextSync = 0;
 		auto advanceCore1 = [&]()
 		{
 			const double t = tStart + dsp.getInstructionCounter() / mips;   // core 0's trace time now
 			const double target = (t - tStart1) * mips;
 			while(static_cast<double>(c1->dsp.getInstructionCounter()) < target)
 			{
-				noteShared(c1->dsp, c1->decoder, mirror1);
+				noteShared(c1->dsp, c1->decoder, mirror1, true);
 				c1->dsp.execInterpreter();
 				flushShared(c1->memory, mirror1, dsp, decoder0);
 				if((++steps1 & 0x3f) == 0) ++pcHist1[c1->dsp.getPC().toWord()];
@@ -654,7 +800,12 @@ int main(int argc, char** argv)
 				if(c1) noteShared(dsp, decoder0, mirror0);
 				if(useJit) dsp.exec(); else dsp.execInterpreter();
 				++steps;
-				if(c1) { flushShared(memory, mirror0, c1->dsp, c1->decoder); advanceCore1(); }
+				if(c1)
+				{
+					flushShared(memory, mirror0, c1->dsp, c1->decoder);
+					advanceCore1();
+					if(dsp.getInstructionCounter() >= nextSync) { syncWindow(); nextSync = dsp.getInstructionCounter() + static_cast<uint64_t>(1000 * mips); }
+				}
 				const TWord pc = dsp.getPC().toWord();
 				if(romBoot && pc >= 0xff0000)
 				{
@@ -823,16 +974,30 @@ int main(int argc, char** argv)
 					o << " " << static_cast<char>(top[i].second >> 24) << ":" << hex6(top[i].second & 0xffffff) << "=" << top[i].first;
 				o << "\n";
 			}
+			o << "ZERO_READS core0 " << zeroReads(otherAccess, 2) << "\n";
 			o << "SHARED_ACCESS main_reads " << rd[0] << " main_writes " << wr[0] << " handler_reads " << rd[1]
 			  << " handler_writes " << wr[1] << " distinct_read " << distinctRead << " distinct_written " << distinctWritten
 			  << " read_before_core0_wrote main " << unwrittenMain << " handler " << unwrittenHandler << " ranges " << runs.size();
 			for(size_t r = 0; r < runs.size() && r < 12; ++r) o << " " << hex6(runs[r].first) << "-" << hex6(runs[r].second);
 			o << "\n";
 		}
+		if(c1) o << "ZERO_READS core1 " << zeroReads(reads1, 1) << "\n";
 		std::vector<std::pair<uint64_t, TWord>> hot;
 		for(const auto& h : pcHist) hot.emplace_back(h.second, h.first);
 		std::sort(hot.rbegin(), hot.rend());
 		if(stalled) o << "STALL instruction_count_stopped_at_pc " << hex6(stallPc) << "\n";
+		if(wav0.isOpen())
+		{
+			const TWord tcr = periphX.read(0xffffb5, Nop), tccr = periphX.read(0xffffb6, Nop);
+			o << "WAV core0 frames " << wav0.frames() << " channels " << wav0.channels() << " frames_with_nonzero_sample " << txNonZero
+			  << " tcr_te " << hex6(tcr & 0x3f) << " tcr_tmod " << ((tcr >> 8) & 3) << " tcr_tsws " << hex6((tcr >> 12) & 0x1f)
+			  << " tccr_tdc " << ((tccr >> 9) & 0x1f) << " frames_per_trace_second " << (wav0.frames() / std::max(1e-9, (traceNow() - tStart) / 1e6))
+			  << " core1_wav_frames " << wav1.frames() << " core1_channels " << wav1.channels()
+			  << " frames_with_nonzero_x0020_0027 " << txSourceNonZero;
+			if(c1) o << " core1_tcr " << hex6(c1->periphX.read(0xffffb5, Nop)) << " core1_tccr " << hex6(c1->periphX.read(0xffffb6, Nop));
+			o << "\n";
+			wav0.close(); wav1.close();
+		}
 		{
 			static const char* const iccNames[12] = {"ICPR2", "ICPR1", "ICAR4", "ICCR4", "ICDR4", "ICAR3", "ICCR3", "ICDR3", "ICCR2", "ICDR2", "ICCR1", "ICDR1"};
 			for(int c = 0; c < (c1 ? 2 : 1); ++c)
@@ -848,7 +1013,8 @@ int main(int argc, char** argv)
 		{
 			o << "CORE1 instructions " << c1->dsp.getInstructionCounter() << " pc " << hex6(c1->dsp.getPC().toWord())
 			  << " boot_words_fed " << next1 << "/" << feed1.size() << " shared_words_mirrored core0_to_core1 " << mirror0.words
-			  << " core1_to_core0 " << mirror1.words << " htx_written " << (c1->periphX.getSHI().hasTxData() ? 1 : 0) << "\n";
+			  << " core1_to_core0 " << mirror1.words << " htx_written " << (c1->periphX.getSHI().hasTxData() ? 1 : 0)
+			  << " window_syncs " << windowSyncs << " window_words_copied " << windowWords << " esai_tx_frames " << esaiTx1 << "\n";
 			if(!pcHist1.empty())
 			{
 				std::vector<std::pair<uint64_t, TWord>> h1;
