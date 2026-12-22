@@ -4,9 +4,9 @@
 // Buddy Play's knob settings are to live in one small file in the loaded pack.
 // saveRhythmFile (rhythm-sample.js) only writes into an empty slot, and no
 // overwrite or delete command is known. This check writes one tiny test WAV into
-// the first empty slot of a pack the owner marks as a spare, then sends a second
+// the first slot of a pack that holds no samples, then sends a second
 // and a third write to that same, now occupied, slot and records what the Rhythm
-// answers and what reads back. It never touches an occupied slot it didn't write.
+// answers and what reads back. A pack that already holds samples is refused.
 import {rhythmDirectory, fetchRhythmSample} from "./rhythm-sample.js";
 
 const prefix=[0xf0,0,0x20,0x29,1,0x63,3];
@@ -91,6 +91,8 @@ export async function runReplaceCheck(access, pack, {log=()=>{},
   const before=await directory(access,pack);
   result.samples_before=before.length;
   const existing=before.find(r=>r.name.replace(/^\d+_/,"").replace(/\.wav$/i,"")===TEST_STEM);
+  // Only an empty pack (or one holding nothing but this check's own file) is used.
+  if(before.some(r=>r!==existing))throw Error("This pack already holds samples. Choose an empty pack, such as a default NN_PACK.");
   let slot=existing?.id ?? 0;
   if(!existing){while(before.some(r=>r.id===slot))slot++;}
   if(slot>=128)throw Error("This pack has no empty sample slot.");

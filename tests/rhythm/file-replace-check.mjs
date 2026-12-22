@@ -10,7 +10,7 @@ const decode=e=>{const o=[];for(let i=0;i<e.length;i+=8)e.slice(i+1,i+8).forEach
 function crc32(bytes){let c=~0;for(const b of bytes){c^=b;for(let k=0;k<8;k++)c=(c>>>1)^(c&1?0xedb88320:0);}return ~c>>>0;}
 
 function fakeRhythm({replace, silentAfter=null}){
-  const slots=new Map([[0,{name:"00_Kick.wav",data:Uint8Array.of(1,2,3)}]]);
+  const slots=new Map();
   const listeners=new Set(); let pending=null, sent=0;
   const reply=body=>queueMicrotask(()=>listeners.forEach(f=>f({data:Uint8Array.from([...prefix,...body,0xf7])})));
   const input={name:"Circuit Rhythm",state:"connected",open:async()=>{},
@@ -52,15 +52,22 @@ test("the test WAV is a 48 kHz mono file carrying a cbks chunk", ()=>{
 test("a Rhythm that replaces in place reports yes and leaves the other slot alone", async()=>{
   const r=fakeRhythm({replace:true});
   const out=await runReplaceCheck(r.access,3,{directory:r.directory,read:r.read});
-  assert.equal(out.slot,1);
+  assert.equal(out.slot,0);
   assert.equal(out.new_file.name,"ack");
   assert.equal(out.new_reads_back,"first");
-  assert.equal(out.new_listed_as,"01_"+TEST_STEM+".wav");
+  assert.equal(out.new_listed_as,"00_"+TEST_STEM+".wav");
   assert.equal(out.after_same_length,"new");
   assert.equal(out.after_longer,"longer");
   assert.equal(out.replace_in_place,"yes");
   assert.equal(out.others_unchanged,true);
-  assert.deepEqual([...r.slots.get(0).data],[1,2,3]);
+});
+
+test("a pack that already holds samples is refused before any write", async()=>{
+  const r=fakeRhythm({replace:true});
+  r.slots.set(0,{name:"00_Kick.wav",data:Uint8Array.of(1,2,3)});
+  let writes=0;
+  await assert.rejects(runReplaceCheck(r.access,3,{directory:r.directory,read:r.read,write:async()=>{writes++;}}),/already holds samples/);
+  assert.equal(writes,0);
 });
 
 test("a Rhythm that refuses an occupied slot reports the code and the old bytes", async()=>{
@@ -69,7 +76,7 @@ test("a Rhythm that refuses an occupied slot reports the code and the old bytes"
   assert.equal(out.same_length.header,"refused 09");
   assert.equal(out.after_same_length,"old");
   assert.equal(out.replace_in_place,"no");
-  assert.equal(out.samples_after,2);
+  assert.equal(out.samples_after,1);
 });
 
 test("a second run reuses its own test file instead of taking another slot", async()=>{
@@ -77,8 +84,8 @@ test("a second run reuses its own test file instead of taking another slot", asy
   await runReplaceCheck(r.access,3,{directory:r.directory,read:r.read});
   const again=await runReplaceCheck(r.access,3,{directory:r.directory,read:r.read});
   assert.equal(again.new_file,"reused");
-  assert.equal(again.slot,1);
-  assert.equal(again.samples_after,2);
+  assert.equal(again.slot,0);
+  assert.equal(again.samples_after,1);
 });
 
 test("silence ends the session as silent, without a retry", async()=>{

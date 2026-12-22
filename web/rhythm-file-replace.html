@@ -12,11 +12,11 @@
 </style>
 <main>
   <h1>Rhythm file replace check</h1>
-  <p class="warn">Bench check for <a href="https://github.com/jason-bohan/CircuitBuddy/issues/662">#662</a>. It writes one 0.1 s test WAV, <b>CB Replace Test</b>, into the first empty sample slot of the pack you choose, then writes to that same slot twice more. Use a spare test pack only. No other slot is touched.</p>
+  <p class="warn">Bench check for <a href="https://github.com/jason-bohan/CircuitBuddy/issues/662">#662</a>. It writes one 0.1 s test WAV, <b>CB Replace Test</b>, into the pack you choose, then writes to that same slot twice more. Choose an empty pack, such as a default NN_PACK: a pack that already holds samples is refused.</p>
   <p>Connect the Rhythm by USB, stop its transport, and close Novation Components.</p>
   <button id="connect">Connect the Rhythm</button>
   <label>Pack <select id="pack" disabled></select></label>
-  <label><input type="checkbox" id="spare" disabled> This is a spare test pack</label>
+  <label><input type="checkbox" id="spare" disabled> This pack is empty and holds none of my music</label>
   <button id="run" disabled>Run the check</button>
   <pre id="log" aria-live="polite"></pre>
   <button id="copy" hidden>Copy the result</button>
@@ -35,6 +35,7 @@ $("connect").addEventListener("click",async()=>{
     $("pack").replaceChildren(...packs.map(p=>Object.assign(document.createElement("option"),{value:p.id,textContent:`${p.id}: ${p.name}`})));
     $("pack").disabled=$("spare").disabled=false;
     say(`Connected. ${packs.length} packs listed.`);
+    if(packs.length<2)say("Only one pack: is the SD card in the Rhythm? Power-cycle it with the card in, then connect again.");
   }catch(e){say("Error: "+e.message);}
   ready();
 });
