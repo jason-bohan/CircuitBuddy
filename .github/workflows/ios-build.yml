@@ -19,7 +19,12 @@ concurrency:
 jobs:
   iphoneos:
     name: Unsigned iPhone device build
-    runs-on: macos-26
+    # macOS 26 jobs repeatedly cancelled before allocation. Use the standard
+    # macOS 15 arm64 image with its installed Xcode 26.3/iPhoneOS 26.2 SDK.
+    # Keep the explicit version gate below; never fall back to Xcode 16.4.
+    runs-on: macos-15
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
