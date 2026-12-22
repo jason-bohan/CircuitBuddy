@@ -53,7 +53,7 @@ All messages emitted by `rhythm-companion/grid.c` via `midi(msg)` (`host(7, msg,
 | `0x5E` | `94` | `(slot * 8) + ink` (`0..63`) | Slot colour (`slot 0..7`, `ink 0..7`), cycled on Mixer+slot or refreshed 1/frame | `grid.c:459-461,699`, `fm1-bridge.js:411-415` |
 | `0x5F` | `95` | `1` (`0x015FAF`) | Plain **Mixer** button tap (on release) -> toggle FM-1 Buddy Mixer | `grid.c:682`, `fm1-bridge.js:408-410` |
 | `0x60` | `96` | `64 + delta` (`1..127`) | **Tune** (`knob 0`) turn on assigned synth (`slot >= 2`) in Sample view | `grid.c:747,751`, `fm1-bridge.js:424` |
-| `0x6C` | `108` | `(slot * 4) + action` | Held engine button `2..8` (`slot 1..7`): `action 0`=down, `1`=up, `2`=confirm, `3`=open picker | `grid.c:484,718,728`, `engine-slots.js:673-691` |
+| `0x6C` | `108` | `(slot * 4) + action` | Held engine button `2..8` (`slot 1..7`): `action 0`=down, `1`=up, `2`=confirm, `3`=open picker. On the hub (FM-1 hosting, no bridge) the FM-1 answers it for slots `2..7` (`firmware/hub-engines.h`) | `grid.c:484,718,728`, `engine-slots.js:673-691` |
 | `0x6D` | `109` | `1`, `3`, `4`, `5` | Assigned slot `3..8` transport/mode: `1`=REC tap, `3`=REC+PLAY, `4`=overdub, `5`=replace | `grid.c:709,827`, `engine-slots.js:769` |
 | `0x6E` | `110` | `1` or `2` | Native Rhythm kit bar count (`1` or `2` bars) | `grid.c:477`, `engine-slots.js:671` |
 | `0x6F` | `111` | `64 + delta` (`1..127`) | **Start** (`knob 1`) turn in Sample view (or with held kit pad) | `grid.c:749,751`, `engine-slots.js:645-709` |
@@ -63,7 +63,7 @@ All messages emitted by `rhythm-companion/grid.c` via `midi(msg)` (`host(7, msg,
 | `0x73` | `115` | `1` (overdub) / `2` (replace) | Drum replace mode (`REC + 7/8` or `7/8` in kit Sample view) | `grid.c:711,883` |
 | `0x74` | `116` | `1..8` (`t + 1`) | Kit pad strike notice (displays pad `1..8` on FM-1 Kit page) | `grid.c:498,1019`, `rhythm-kit.js:375` |
 | `0x76` | `118` | `1..5`, `7` | Record notice: `1`=arm, `2`=stop/disarm, `3`=wait (`REC+PLAY`), `4`=synth overdub, `5`=synth replace, `7`=pending kit hit (`0x0776AF`) | `grid.c:499,710,898,1021` |
-| `0x77` | `119` | `1..15` | Row/slot focus: `1..8`=drum track, `9`=FM-1 WTS, `10..15`=assigned slots `3..8` (bridge maps `CC 93` Note `8..15` here) | `grid.c:403,769,938`, `fm1-bridge.js:397-407` |
+| `0x77` | `119` | `1..15` | Row/slot focus: `1..8`=drum track, `9`=FM-1 WTS, `10..15`=assigned slots `3..8` (bridge maps `CC 93` Note `8..15` here). On the hub the FM-1 opens that slot's engine page or **Choose engine**, and `9` opens WTS (`firmware/hub-engines.h`) | `grid.c:403,769,938`, `fm1-bridge.js:397-407` |
 | `0x78` | `120` | `0..2` | **Patterns** hold + pad `1`/`2`: `1`=cue Verse, `2`=cue Fill, `0`=cancel | `grid.c:675`, `engine-slots.js:664-670` |
 
 ### 2.2 Polyphonic Aftertouch (`0xAD`, Ch 14) — Jacquard Roll Display Snapshot

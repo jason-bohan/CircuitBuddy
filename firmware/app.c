@@ -301,6 +301,37 @@ static void cb_park_primary_wts(void){
     }
     wts_next_pitch[0]=0;
 }
+/* Rack slot 2..7 in front: its engine page, or Choose engine while it has none.
+   The bridge asks with SysEx 65; on the hub (USB host, no bridge) hub-engines.h does. */
+static void cb_focus_slot(unsigned slot,unsigned kind){
+    t2_pick_close();
+    if(cb_slot_number!=slot || cb_slot_kind!=kind)cb_live_state=0;
+    if(cb_track_fx && cb_slot_number==slot && cb_slot_kind==kind)return;
+    if(cb_track_fx){cb_track_fx=0;cb_dirty=1;}
+    wts_focus=kind==2?slot-1u:0;
+    cb_select_take(kind==3?slot-2u:TRACK_LOCAL);
+    cb_slot_number=slot;cb_slot_kind=kind?kind:(slot==2?3:1);
+    if(!kind || (kind==8 && !formant_available))cb_enter(CB_SLOT);
+    else if(kind==2)cb_enter(CB_SYNTH);
+    else if(kind==3)cb_enter(CB_RESAMPLE);
+    else if(kind==4){bass_slot=slot-2;cb_enter(CB_BASS);}
+    else if(kind==6){fm_slot=slot-2;cb_enter(CB_FM);}
+    else if(kind==7){organ_slot=slot-2;cb_enter(CB_ORGAN);}
+    else if(kind==5){chord_slot=slot-2;cb_enter(CB_CHORD);}
+}
+/* Give rack slot 2..7 an engine (SysEx 74 from the bridge, or hub-engines.h). */
+static void cb_assign_track(unsigned number,unsigned kind){
+    unsigned slot=number-2;
+    /* Formant has no FM-1 allocation. RACK supplies its actual kind. */
+    if(kind || cb_record_tracks[slot].kind!=8)cb_record_track_kind(number,kind);
+    if(track_kind[slot]==kind)return;
+    if(cb_track_fx==number){cb_track_fx=0;cb_dirty=1;}
+    synth_arp_reset(&synth_arps[number-1]);
+    mixer_pan[slot]=100;mixer_dirty=1;
+    if(track_focus==slot)cb_select_take(TRACK_LOCAL);
+    if(track_kind[slot]==7)organ_reset(slot);
+    track_begin(slot,0);track_kind[slot]=(uint8_t)kind;
+}
 static int cb_live_packs_reply(const uint8_t *p,uint32_t n);
 int app_sysex(const uint8_t *p,uint32_t n){
     /* The device SDK assembles computer USB SysEx before it calls the app. */
@@ -395,9 +426,8 @@ int app_sysex(const uint8_t *p,uint32_t n){
     }
     if(p[3]==74 && n==6 && p[4]>=2 && p[4]<8 && p[5]<=7){
         unsigned slot=p[4]-2;
-        /* Formant has no FM-1 allocation. RACK supplies its actual kind. */
-        if(p[5] || cb_record_tracks[slot].kind!=8)cb_record_track_kind(p[4],p[5]);
         if(track_kind[slot]==p[5]){
+            cb_assign_track(p[4],p[5]);
             struct track_clip *c=&track_clips[slot];
             if(p[5]==3 && c->frames && !(track_capture && track_focus==slot)){
                 unsigned f=c->frames,r=c->revision;
@@ -406,12 +436,7 @@ int app_sysex(const uint8_t *p,uint32_t n){
             }
             return 1;
         }
-        if(cb_track_fx==p[4]){cb_track_fx=0;cb_dirty=1;}
-        synth_arp_reset(&synth_arps[p[4]-1]);
-        mixer_pan[slot]=100;mixer_dirty=1;
-        if(track_focus==slot)cb_select_take(TRACK_LOCAL);
-        if(track_kind[slot]==7)organ_reset(slot);
-        track_begin(slot,0);track_kind[slot]=p[5];return 1;
+        cb_assign_track(p[4],p[5]);return 1;
     }
     if(p[3]==76 && n==9 && p[8]>=2 && p[8]<8){cb_read_take(p,p[8]-2,1);return 1;}
     /* Hydrate a saved clip while its lane is empty. Publish only at the last block.
@@ -468,23 +493,7 @@ int app_sysex(const uint8_t *p,uint32_t n){
         if(p[4]==1 && p[5]==2 && (cb_page!=CB_SYNTH || cb_sample_mode!=CB_VOICE_SYNTH))cb_enter(CB_SYNTH);
         return 1;
     }
-    if(p[3]==65 && n==6 && p[4]>=2 && p[4]<8 && p[5]<=8){
-        t2_pick_close();
-        if(cb_slot_number!=p[4] || cb_slot_kind!=p[5])cb_live_state=0;
-        if(cb_track_fx && cb_slot_number==p[4] && cb_slot_kind==p[5])return 1;
-        if(cb_track_fx){cb_track_fx=0;cb_dirty=1;}
-        wts_focus=p[5]==2?p[4]-1u:0;
-        cb_select_take(p[5]==3?p[4]-2u:TRACK_LOCAL);
-        cb_slot_number=p[4];cb_slot_kind=p[5]?p[5]:(p[4]==2?3:1);
-        if(!p[5] || (p[5]==8 && !formant_available))cb_enter(CB_SLOT);
-        else if(p[5]==2)cb_enter(CB_SYNTH);
-        else if(p[5]==3)cb_enter(CB_RESAMPLE);
-        else if(p[5]==4){bass_slot=p[4]-2;cb_enter(CB_BASS);}
-        else if(p[5]==6){fm_slot=p[4]-2;cb_enter(CB_FM);}
-        else if(p[5]==7){organ_slot=p[4]-2;cb_enter(CB_ORGAN);}
-        else if(p[5]==5){chord_slot=p[4]-2;cb_enter(CB_CHORD);}
-        return 1;
-    }
+    if(p[3]==65 && n==6 && p[4]>=2 && p[4]<8 && p[5]<=8){cb_focus_slot(p[4],p[5]);return 1;}
     if(p[3]==59 && n>=13 && p[4]<8){
         unsigned pos=5;for(unsigned i=0;i<8;i++){if(pos>=n || p[pos]>48 || pos+1+p[pos]>n)return 1;pos+=1+p[pos];}
         if(pos!=n)return 1;pos=5;
@@ -1037,6 +1046,7 @@ static void cb_update_panel_leds(void){
 static uint8_t cb_module_view;
 static void modules_reply(const uint8_t *p,unsigned n);
 #include "direct-rhythm.h"
+#include "hub-engines.h"
 #include "rhythm-modules.h"
 #include "buddy-play-direct.h"
 #include "buddy-play-knob-file.h"
@@ -1360,7 +1370,8 @@ static void cb_input(void){
         }else if(cb_page==CB_ROLL && cb_detail_step<16 && cb_detail_scan && !cb_organ_view(cb_page))cb_hit_scan(0);
         else if(cb_page==CB_ROLL && cb_roll_detail_active(0,0,0))cb_roll_jump_cr();
         else if(cb_page==CB_SLOT){
-            uint8_t reply[]={240,125,67,66,66,cb_slot_number,cb_slot_kind,247};plat_sysex_send(reply,sizeof reply);
+            if(direct.connected)hub_choose();   /* the hub: no bridge to answer SysEx 66 */
+            else{uint8_t reply[]={240,125,67,66,66,cb_slot_number,cb_slot_kind,247};plat_sysex_send(reply,sizeof reply);}
         }else if(cb_page==CB_KIT){if(!cb_direct_kit){uint8_t q[]={240,125,67,66,60,cb_kit_hit,247};plat_sysex_send(q,sizeof q);}}
         else if(cb_page==CB_BASS){bass_lane[bass_slot].patch.poly^=1;cb_bass_patch();}
         else if(cb_page==CB_FM){struct fm_patch *f=&fm_lane[fm_slot].patch;static const uint8_t steps[5]={0,32,64,95,127};
@@ -1475,7 +1486,11 @@ static void cb_input(void){
         }
         cb_chord_patch();
     }
-    if(sel && cb_page==CB_SLOT){cb_slot_kind=1+cb_bound((int)cb_slot_kind-1+sel,formant_available?7:6);cb_dirty=1;}
+    if(sel && cb_page==CB_SLOT){
+        if(direct.connected)hub_step(sel);
+        else cb_slot_kind=1+cb_bound((int)cb_slot_kind-1+sel,formant_available?7:6);
+        cb_dirty=1;
+    }
     if(sel && (cb_page==CB_SYNTH||cb_page==CB_ENGINES)){
         if(cb_page==CB_SYNTH){cb_engine_pick=0;cb_enter(CB_ENGINES);}
         cb_engine_pick=cb_bound((int)cb_engine_pick+sel,6);cb_dirty=1;
@@ -2593,6 +2608,11 @@ int app_expect(const char *what,int *got){
         *got=hash&0x7fffffff;
     }
     else if(!strcmp(what,"cb_page"))*got=cb_page;
+    else if(!strcmp(what,"slot_number"))*got=(int)cb_slot_number;
+    else if(!strcmp(what,"slot_kind"))*got=(int)cb_slot_kind;
+    else if(!strcmp(what,"hub_focus"))*got=hub_focus;
+    else if(!strncmp(what,"track_kind",10) && what[10]>='3' && what[10]<='8' && !what[11])*got=(int)track_kind[what[10]-'3'];
+    else if(!strncmp(what,"keys_held",9) && what[9]>='3' && what[9]<='8' && !what[10])*got=synth_arps[what[9]-'2'].count;
     else if(!strcmp(what,"panel_full_clears"))*got=panel_full_clears;
     else if(!strcmp(what,"panel_key_paints"))*got=panel_key_paints;
     else if(!strcmp(what,"cb_rows"))*got=cb_rows;
