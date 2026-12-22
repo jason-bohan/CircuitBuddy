@@ -47,7 +47,17 @@ class DecodeTest(unittest.TestCase):
         ws = [0x40, 1100, 0x0000] + body + [0x55]
         lines = ["M 0 boot"] + byte_lines(5, words(*ws))
         report = dsp_trace.decode_events(list(dsp_trace.parse(lines)))
-        self.assertEqual(report[0]["bootstrap_blocks"], [{"count": 1100, "address": "0000"}])
+        self.assertEqual(report[0]["bootstrap_blocks"], [{"count": 1100, "address": "0000", "select": None}])
+
+    def test_bootstrap_load_on_a_select_line(self):
+        body = list(range(1, 65))
+        lines = ["M 0 boot", "G 1 D 18 1000000"]                   # PD8 low: the second core
+        data = byte_lines(5, words(64, 0x0000, *body))
+        data.insert(40, "G 5 E 18 2")                               # a panel-scan write in the middle
+        lines += data + ["G 9 D 18 100"]
+        report = dsp_trace.decode_events(list(dsp_trace.parse(lines)))
+        self.assertEqual(report[0]["bursts"], 1)
+        self.assertEqual(report[0]["bootstrap_blocks"], [{"count": 64, "address": "0000", "select": "PD8"}])
 
     def test_bsrr_and_odr(self):
         events = list(dsp_trace.parse(["G 0 C 18 00000004", "G 1 C 18 00040000", "G 2 A 14 ff"]))

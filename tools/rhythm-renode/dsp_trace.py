@@ -215,8 +215,12 @@ def edge_tokens(e):
     return out
 
 
+SELECT_PORT = "D"
+
+
 def framed_bursts(events, gap_us: int = 20):
-    """Bursts with the GPIO edge tokens seen since the previous burst: [(tokens, burst)]."""
+    """Transfers with the GPIO edge tokens seen since the previous one: [(tokens, burst)]. A transfer ends at a gap
+    above gap_us, a marker or a port D write."""
     out, cur, last, pre = [], [], None, set()
     for e in events:
         if e[0] == "B":
@@ -226,7 +230,9 @@ def framed_bursts(events, gap_us: int = 20):
             cur.append(e)
             last = e[1]
         else:
-            if cur:
+            # Only the DSP lines end a transfer: port D (PD9 and PD8 select, PD0 strobe). The panel scan writes
+            # ports B and E all the time, also in the middle of a bulk load.
+            if cur and (e[0] != "G" or e[2] == SELECT_PORT):
                 out.append((pre, cur))
                 cur, last, pre = [], None, set()
             if e[0] == "G":
@@ -234,6 +240,15 @@ def framed_bursts(events, gap_us: int = 20):
     if cur:
         out.append((pre, cur))
     return out
+
+
+def select_of(tokens):
+    """The select line that went low before a transfer: 'PD9' (the core every later command goes to), 'PD8' (the
+    second core, only during boot) or None."""
+    for pin in ("D9", "D8"):
+        if pin + "-" in tokens:
+            return "P" + pin
+    return None
 
 
 def is_read(burst):
@@ -341,10 +356,17 @@ def decode_events(events, show: int = 12, hide_values=("boot",)):
                 first[f"{fr[0]['mosi'] >> 16:02x}"] += 1
             if len(sample) < show and marker not in hide_values:
                 sample.append(" ".join(f"{x['mosi']:06x}/{x['miso']:06x}" for x in fr[:6]) + (" ..." if len(fr) > 6 else ""))
-        boots = bootstrap_blocks(words) if nbytes > 3000 else []
+        boots = []
+        for pre, b in fb:                   # a bootstrap load is one long transfer: count, address, count words
+            if len(b) >= 30 and len(b) % 3 == 0:
+                w = [x["mosi"] for x in frames(b)]
+                if w[0] + 2 == len(w) and w[1] < 0x10000:
+                    boots.append((0, w[0], w[1], select_of(pre)))
+        if not boots and nbytes > 3000:
+            boots = [(i, c, a, None) for i, c, a in bootstrap_blocks(words)]
         report.append({"marker": marker, "start_us": start, "bytes": nbytes, "bursts": len(bs),
                        "burst_sizes": dict(sizes.most_common(8)), "first_byte_of_burst": dict(first.most_common(8)),
-                       "bootstrap_blocks": [{"count": c, "address": f"{a:04x}"} for _, c, a in boots],
+                       "bootstrap_blocks": [{"count": c, "address": f"{a:04x}", "select": sel} for _, c, a, sel in boots],
                        "gpio": dict(gpio_edges(evs).most_common(12)), "sample_bursts": sample, "strobe": strobe,
                        "ops": summarize_ops(operations(fb, strobe), values=marker not in hide_values)})
     return report
@@ -363,7 +385,7 @@ def render(report, show_writes: int = 40) -> str:
         out.append(f"== {r['marker']} @ {r['start_us'] / 1000:.1f} ms: {r['bytes']} bytes in {r['bursts']} bursts")
         out.append(f"   burst sizes {r['burst_sizes']}  first bytes {r['first_byte_of_burst']}")
         for b in r["bootstrap_blocks"]:
-            out.append(f"   bootstrap-like block: {b['count']} words at {b['address']}")
+            out.append(f"   bootstrap block: {b['count']} words at {b['address']}" + (f" ({b['select']} low)" if b.get("select") else ""))
         if r["gpio"]:
             out.append(f"   gpio {r['gpio']}")
         ops = r.get("ops")

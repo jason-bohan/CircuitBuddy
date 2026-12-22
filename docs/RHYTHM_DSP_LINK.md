@@ -29,8 +29,10 @@ Novation's firmware, the sound program inside it and any disassembly stay on the
 | Step | Mark |
 | --- | --- |
 | The main chip resets the DSP, then streams a program to each core in the DSP56300 bootstrap format: a word count, a load address, then that many 24-bit program words. Each send is `(count + 2) * 3` bytes | ARR (`carddsp.c`: `CD_RESET`, `CD_SEND` "bootstrap send (ptr, core): (count + 2) * 3 bytes") |
-| Core 0 gets 8,173 words (`0x1FED`). Our run saw exactly this count as the first word on the bus | OBS, ARR (`crbc3.h`: `CRBC3_C0_W 0x1FED`) |
-| Core 1 gets 14,187 words | ARR (`crbc3.h`: `CRBC3_C1_W`) |
+| PD6 pulses low twice for about 55 ms each, ending 1.05 s after power-on: most likely the DSP reset | OBS (boot structure) |
+| PD9 selects core 0 and PD8 selects core 1. During a bootstrap load the select stays low for the whole block. Each core first gets a small loader at P:0, then its main program, all as count, address, words | OBS (boot structure) |
+| Core 0: 8 words, then 8,173 words (`0x1FED`). Core 1: 64 words, then 14,187 words (`0x376B`). The order is core 0 loader, core 1 loader, core 0 program, core 1 program. Core 1's count word goes 93 µs before the rest of its block | OBS, ARR (`crbc3.h`: `CRBC3_C0_W`, `CRBC3_C1_W`) |
+| After the loads, every frame gets its own select pulse on PD9, and PD8 is never selected again. Everything after boot goes to core 0, and core 0 reaches core 1 through the shared RAM | OBS (boot structure), INF |
 | The bootstrap fills program memory only. The stock startup on the DSP then clears X, Y and the shared RAM | ARR (`engines-dev.md`, Memory and entry) |
 | The wire time is about 25.6 µs per word | ARR (`engines-dev.md`) |
 
@@ -42,9 +44,9 @@ After the download the main chip waits for the DSP to say it is running. It read
 | --- | --- |
 | The wait loop's stack holds return addresses `0x08031297` and `0x080312BD`. These fall inside the stock word read (`0x08031269`) and the stock handshake wait (`0x080312AD`, "wait for the requested zero/nonzero word state") | OBS, ARR (`enginepack.c`: `EP_XY_READ`, `EP_HS_STOCK`) |
 | Each poll is the frame `80 80 2B` followed by `40 00 00`. The main chip reads the answer on MISO during the second frame | OBS |
-| Answering `00 00 01` on the last byte of that pair ends the wait. The boot then carries on to USB, panel and card | OBS (`RhythmDspBusObserver` in `tools/rhythm-renode/RhythmPanelADC.cs`, used by the live USB bridge) |
-| `80` in the first byte marks a read, and the remaining 16 bits are the address. Bit 15 picks Y memory over X, so the handshake word is Y:`0x002B` of the selected core | INF: the stock read takes `(core, address | Y << 15)` (ARR, `devkit_abi3.c` `dsp_read`), but the frame encoding itself is unverified |
-| `40 00 00` is a dummy frame that clocks the answer out | INF |
+| After the loads the main chip writes tables to core 0 (X:`0x0c00`, `0x2000`, `0x1600` and shared `0x30200`, a few hundred words each), then polls the boot status. Answering `00 00 01` on the last byte of that pair ends the wait. The boot then carries on to USB, panel and card | OBS (`RhythmDspBusObserver` in `tools/rhythm-renode/RhythmPanelADC.cs`, used by the live USB bridge) |
+| `80` in the first byte marks a read, and the remaining 16 bits are the address. Bit 15 picks Y memory over X, so the handshake word is Y:`0x002B` of core 0 | OBS (frame format below), ARR (`devkit_abi3.c` `dsp_read` takes `(core, address | Y << 15)`) |
+| About 160 ms later the main chip resets sample memory (mailboxes `0b 7300`, `0b 72fb`), writes 512 words at shared `0x30000`, sends 8 stop entries through the note ring and writes 25 of the 32 words of each track's block. Background polling of Y:`0x002F` starts 1.39 s after power-on | OBS (boot structure) |
 
 ## Frame format
 
