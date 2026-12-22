@@ -1,0 +1,131 @@
+{
+  "evidence_kind": "Renode 7474 guest, synthetic module-only card",
+  "enum": {
+    "in_ep": 129,
+    "vid": "1235",
+    "configuration": 1,
+    "pid": "0138",
+    "out_ep": 1
+  },
+  "picker": {
+    "pad": 1,
+    "tried": [
+      {
+        "pad": 1,
+        "status7f": {
+          "mode": 3,
+          "owned": 1,
+          "mod_check": 1,
+          "frames": [
+            0,
+            0,
+            0,
+            24
+          ]
+        },
+        "grid": {
+          "tag": "0x3153514a",
+          "gen": 1,
+          "pattern": 0,
+          "armed": 0,
+          "result": 0,
+          "base": 60,
+          "page": 0,
+          "safe": 0,
+          "running": 0,
+          "pulse": 255
+        }
+      }
+    ]
+  },
+  "cold_idle": {
+    "raw": null,
+    "decoded": null,
+    "grid": {
+      "tag": "0x3153514a",
+      "gen": 1,
+      "pattern": 0,
+      "armed": 0,
+      "result": 0,
+      "base": 60,
+      "page": 0,
+      "safe": 0,
+      "running": 0,
+      "pulse": 255
+    }
+  },
+  "panel_running": {
+    "raw": null,
+    "decoded": null,
+    "grid": {
+      "tag": "0x3153514a",
+      "gen": 1,
+      "pattern": 0,
+      "armed": 0,
+      "result": 0,
+      "base": 60,
+      "page": 0,
+      "safe": 0,
+      "running": 1,
+      "pulse": 10
+    }
+  },
+  "panel_stopped": {
+    "raw": null,
+    "decoded": null,
+    "grid": {
+      "tag": "0x3153514a",
+      "gen": 1,
+      "pattern": 0,
+      "armed": 0,
+      "result": 0,
+      "base": 60,
+      "page": 0,
+      "safe": 0,
+      "running": 0,
+      "pulse": 255
+    }
+  },
+  "external_requested": {
+    "bpm": 90,
+    "interval_ms": 28,
+    "clocks": 96
+  },
+  "external_running": {
+    "raw": null,
+    "decoded": null,
+    "grid": {
+      "tag": "0x3153514a",
+      "gen": 1,
+      "pattern": 0,
+      "armed": 0,
+      "result": 0,
+      "base": 60,
+      "page": 1,
+      "safe": 0,
+      "running": 1,
+      "pulse": 95
+    }
+  },
+  "external_stopped": {
+    "raw": null,
+    "decoded": null,
+    "grid": {
+      "tag": "0x3153514a",
+      "gen": 1,
+      "pattern": 0,
+      "armed": 0,
+      "result": 0,
+      "base": 60,
+      "page": 1,
+      "safe": 0,
+      "running": 0,
+      "pulse": 255
+    }
+  },
+  "result": "measured",
+  "recorded": "2026-12-22",
+  "firmware_sha256": "726cec727bbb2c7e10b24886b8d6661d01ad82f8f55639e5d378dd6d7d2fad43",
+  "circuitbuddy_main": "9ca909d52e397050d3e275910d8e25adc21e8414",
+  "limitations": "0B has no reply in these states. External 28 ms spacing is nominal 90 BPM, not verified tempo timing or saved pattern playback."
+}
