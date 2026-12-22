@@ -840,7 +840,9 @@ static void cb_roll_jump_cr(void){
 }
 static int hp_gesture(unsigned v);   /* hub-parts.h: REC on Tracks 2-8 without the bridge */
 static void hp_key(unsigned pitch,unsigned velocity);
+static int hub_layout_gesture(unsigned v);   /* hub-layout.h: the kit's record modes without the bridge */
 static void cb_gesture(unsigned v){
+    if((cb_page==CB_KIT || cb_page==CB_DRUM) && hub_layout_gesture(v))return;   /* on the hub, the dock view too */
     if(cb_page==CB_KIT && cb_direct_kit)return; /* read-only dock view */
     if(cb_page!=CB_KIT && cb_page!=CB_DRUM && hp_gesture(v))return;
     if(cb_page==CB_KIT || cb_page==CB_DRUM)v+=10;
@@ -1073,6 +1075,32 @@ static void modules_reply(const uint8_t *p,unsigned n);
 #include "hub-parts-file.h"
 #include "hub-library.h"
 #include "hub-layout.h"
+
+/* Additive logical Buddy Play snapshot, same values as the FM-1 rings and
+   native voice allocator. Every payload fits one logical display fragment. */
+static unsigned pl_buddy_key(void){
+    return (direct.bp_choice<BP_NAMES?direct.bp_choice:127u)|((direct.bp_ready==2?1u:0u)<<7);
+}
+static const char *pl_buddy_title(void){return direct.bp_ready==2?bp_name():"Buddy Play";}
+static void pl_buddy_payload(uint8_t *p,unsigned rev){
+    pl_u14(p,rev);
+    p[2]=(uint8_t)(direct.bp_choice<BP_NAMES?direct.bp_choice:127u);
+    p[3]=(uint8_t)(cb_knob_page<BP_PAGES?cb_knob_page:0);
+    p[4]=bp_focus;
+    unsigned flags=bp_preset_flags();
+    p[5]=(uint8_t)((direct.bp_ready==2?1u:0u)|((flags&BP_LOOP)?2u:0u)|((flags&BP_MONO)?4u:0u));
+    p[6]=(uint8_t)(direct.have_pack?direct.pack:127u);
+    p[7]=bp_pitch_range;pl_u14(p+8,bp_mod_ms);pl_u14(p+10,direct.bp_mask);
+    memcpy(p+12,bp_knob,BPK_COUNT);
+    for(unsigned i=0;i<8;i++){
+        unsigned selected=direct.bp_mask&(1u<<i),pitch=bp_voice[i].pitch;
+        unsigned phase=selected?(bp_voice[i].key?2u:bp_env[i].phase==BPV_TAIL?3u:1u):0u;
+        if(phase>=2 && (pitch<29 || pitch>103))phase=1;
+        p[32+i]=(uint8_t)phase;
+        p[40+i]=(uint8_t)(phase>=2?pitch:0);
+    }
+}
+
 static void cb_silence_voices(void){
     memset(cb_led_notes,0,sizeof cb_led_notes);
     kit_panic();
@@ -1438,7 +1466,8 @@ static void cb_input(void){
         else if(cb_page==CB_RESAMPLE)cb_use_take();
         else if(!cb_loading && cb_message[0] && cb_page<=CB_FILES)cb_request(cb_kind);
     }
-    if(cb_page==CB_SYNTH && !cb_track_two_bass_panel() && cb_count && (push&(1u<<B_PLAY)) && !cb_bridge_v)cb_enter(CB_WAVE);
+    /* Without the bridge or the Rhythm, PLAY on HOME opens the loaded sample; linked, PLAY is the transport. */
+    if(cb_page==CB_SYNTH && !cb_track_two_bass_panel() && cb_count && (push&(1u<<B_PLAY)) && !cb_bridge_v && !direct.connected)cb_enter(CB_WAVE);
     if(cb_page==CB_FILES && !cb_replacing && !cb_loading && cb_rows && (push&(1u<<B_PLAY))){
         if(cb_preview_frames){panel_preview_since=plat_ms();cb_preview_event++;}
         else{cb_slot=cb_ids[cb_sel-cb_list_base];cb_request(CB_PREVIEW);}
@@ -2701,6 +2730,10 @@ int app_expect(const char *what,int *got){
     else if(!strcmp(what,"fm_decay"))*got=fm_lane[fm_slot].patch.decay;
     else if(!strcmp(what,"chord_tone"))*got=chord_lane[chord_slot].patch.tone;
     else if(!strcmp(what,"cb_knob_page"))*got=(int)cb_knob_page;
+    else if(!strcmp(what,"bass_accent"))*got=bass_lane[bass_slot].patch.accent;
+    else if(!strcmp(what,"bass_drive"))*got=bass_lane[bass_slot].patch.drive;
+    else if(!strcmp(what,"cb_octave"))*got=(int)cb_octave;
+    else if(!strcmp(what,"bp_focus_value"))*got=bp_knob[bp_focus];
     else if(!strcmp(what,"fm_voices"))*got=(int)fm_active_count;
     else if(!strcmp(what,"cb_take_count"))*got=cb_take_count;
     else if(!strcmp(what,"cb_trim_in"))*got=(int)cb_trim_in;
@@ -2716,6 +2749,7 @@ int app_expect(const char *what,int *got){
     else if(!strcmp(what,"layout_edit"))*got=cb_layout_edit;
     else if(!strncmp(what,"kit_pos",7) && what[7]>='0' && what[7]<='7' && !what[8])*got=cb_kit_positions[what[7]-'0'];
     else if(!strcmp(what,"kit_flags"))*got=cb_kit_flags;
+    else if(!strcmp(what,"layout_saved"))*got=hl_flags;
     else if(!strcmp(what,"rack_kit_bars"))*got=cb_rack[1];
     else if(!strcmp(what,"kit_active"))*got=(int)kit_active();
     else if(!strcmp(what,"kit_pack"))*got=(int)kit_pack;

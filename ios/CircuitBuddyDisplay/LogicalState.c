@@ -27,7 +27,7 @@ static bool apply(CBLogicalState *s, uint8_t cmd, const uint8_t *p, size_t n) {
         uint16_t rev = u14(p + 3);
         if (rev != s->revision || s->page != p[0] || s->track != p[1]) {
             /* A new page: what belonged to the old one is gone. */
-            s->has_engine = s->has_organ = s->has_bass = s->has_fm = s->has_chord = false;
+            s->has_engine = s->has_organ = s->has_bass = s->has_fm = s->has_chord = s->has_buddy = false;
             s->peaks_known = 0; s->note_count = 0; s->title[0] = 0; s->cursor = CB_CURSOR_NONE;
             s->view_in = 0; s->view_out = 16383;
             s->trim_in = s->trim_out = s->loop_in = s->loop_out = s->duration_ms = 0;
@@ -133,6 +133,25 @@ static bool apply(CBLogicalState *s, uint8_t cmd, const uint8_t *p, size_t n) {
             s->rack[t].engine = p[3 * t]; s->rack[t].bars = p[3 * t + 1]; s->rack[t].state = p[3 * t + 2] & 3;
         }
         return true;
+    case CB_MSG_BUDDY: {
+        if (n != 48 || s->page != 18 || u14(p) != s->revision ||
+            (p[2] > 80 && p[2] != 127) || p[3] >= 5 || p[4] >= 20 || p[5] > 7 ||
+            (p[6] > 31 && p[6] != 127) || (p[7] != 2 && p[7] != 12) ||
+            !u14(p+8) || p[11] > 1) return false;
+        unsigned mask=u14(p+10);
+        const uint8_t *knobs=p+12,*phases=p+32,*pitches=p+40;
+        for (unsigned i=14;i<19;i++) if(knobs[i]!=0 && knobs[i]!=127) return false;
+        if(knobs[19]!=0 && knobs[19]!=63 && knobs[19]!=127) return false;
+        for(unsigned i=0;i<8;i++){
+            if(phases[i]>3 || (!!(mask&(1u<<i)) != (phases[i]!=0)) ||
+               (phases[i]>=2 ? pitches[i]<29 || pitches[i]>103 : pitches[i]!=0)) return false;
+        }
+        s->has_buddy=true; s->buddy_preset=p[2]; s->buddy_page=p[3]; s->buddy_focus=p[4];
+        s->buddy_flags=p[5]; s->buddy_pack=p[6]; s->buddy_pitch_range=p[7];
+        s->buddy_mod_ms=u14(p+8); s->buddy_mask=(uint16_t)mask;
+        memcpy(s->buddy_knobs,knobs,20);memcpy(s->buddy_phases,phases,8);memcpy(s->buddy_pitches,pitches,8);
+        return true;
+    }
     case CB_MSG_PADNAME:
         if (s->page != 11 || n < 1 || n > 49 || p[0] >= CB_TRACKS) return false;
         for (size_t i=1;i<n;i++) if (p[i]<32 || p[i]>126) return false;

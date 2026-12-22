@@ -11,7 +11,7 @@ enum {
     CB_LOGICAL_REQUEST = 0x02, /* phone -> FM-1: F0 7D 46 53 02 F7 */
     CB_MSG_HELLO = 0x10, CB_MSG_PAGE, CB_MSG_TITLE, CB_MSG_KNOBS, CB_MSG_TRANSPORT, CB_MSG_STATUS, CB_MSG_ENGINE,
     CB_MSG_MARKERS = 0x20, CB_MSG_PEAKS, CB_MSG_CURSOR, CB_MSG_DESTINATION, CB_MSG_VIEW,
-    CB_MSG_PHRASE = 0x30, CB_MSG_RACK, CB_MSG_KIT, CB_MSG_PADPEAKS, CB_MSG_PADNAME,
+    CB_MSG_PHRASE = 0x30, CB_MSG_RACK, CB_MSG_KIT, CB_MSG_PADPEAKS, CB_MSG_PADNAME, CB_MSG_BUDDY,
 };
 enum { CB_PEAK_BINS = 100, CB_TITLE_MAX = 80, CB_PHRASE_NOTES = 512, CB_TRACKS = 8 };
 enum { CB_CURSOR_NONE = 0x3FFF };
@@ -34,6 +34,10 @@ typedef struct {
     bool has_organ; uint8_t organ_stops, organ_speed;  /* ENGINE bytes 15–16 when engine == Organ */
     bool has_fm; uint8_t fm_ratio, fm_depth, fm_feedback, fm_decay;               /* ENGINE bytes 11-14; ratio is an index 0-7 */
     bool has_bass; uint8_t bass_envmod, bass_decay, bass_accent, bass_drive, bass_wave, bass_slide, bass_preset; /* ENGINE bytes 17-23 when engine == Bass; preset 0-15, 16 = Custom */
+    bool has_buddy;
+    uint8_t buddy_preset, buddy_page, buddy_focus, buddy_flags, buddy_pack, buddy_pitch_range;
+    uint16_t buddy_mod_ms, buddy_mask;
+    uint8_t buddy_knobs[20], buddy_phases[8], buddy_pitches[8];
     bool has_status; uint8_t cpu_pct; uint16_t xruns;   /* FM-1 audio load, % of render budget; dropouts since boot */
     uint16_t trim_in, trim_out, loop_in, loop_out; uint32_t duration_ms; uint8_t active_pair; bool fine;
     uint8_t peaks[CB_PEAK_BINS][2]; uint8_t peaks_known; /* bins received, in order */
