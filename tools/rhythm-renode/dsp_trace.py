@@ -54,7 +54,8 @@ def gpio_ports(board: str) -> str:
     return "ABCDEFGHIJK" if "stm32f746.repl" in board else ""
 
 
-def build_resc(stage: Path, out: Path, boot_ms: int, ports: str, wsl: bool, stand_in: bool = False) -> str:
+def build_resc(stage: Path, out: Path, boot_ms: int, ports: str, wsl: bool, stand_in: bool = False,
+               scenario: str = "default") -> str:
     p = to_wsl_path if wsl else str
     s, o, h = p(stage), p(out), p(HERE)
     model, log = ("RhythmDspStandIn.cs", "stand-in.txt") if stand_in else ("RhythmDspRecorder.cs", "trace.txt")
@@ -78,7 +79,7 @@ sysbus.cpu SP 0x20050000
 sysbus.cpu PC 0x8069589
 {hooks}python "import sys; sys.path.insert(0, '{s}'); sys.path.insert(0, '{h}')"
 python "execfile('{h}/dsp_trace_session.py')"
-python "run_dsp_capture(self.Machine, '{o}/{log}', '{o}/summary.json', boot_ms={boot_ms})"
+python "run_dsp_capture(self.Machine, '{o}/{log}', '{o}/summary.json', boot_ms={boot_ms}, scenario='{scenario}')"
 quit
 """
 
@@ -96,7 +97,7 @@ def run(args) -> int:
     wsl = _is_windows()
     resc = out / "dsp_trace.resc"
     ports = "" if args.no_gpio or args.stand_in else gpio_ports((stage / "panel-board.repl").read_text(encoding="utf-8", errors="replace"))
-    resc.write_text(build_resc(stage, out, args.boot_ms, ports, wsl, args.stand_in), encoding="utf-8")
+    resc.write_text(build_resc(stage, out, args.boot_ms, ports, wsl, args.stand_in, args.scenario), encoding="utf-8")
     if wsl:
         cmd = ["wsl", "bash", "-c", f"cd {to_wsl_path(stage)} && {args.renode} --disable-xwt --plain --console {to_wsl_path(resc)}"]
     else:
@@ -430,6 +431,8 @@ def main(argv=None) -> int:
     r.add_argument("--boot-ms", type=int, default=6000)
     r.add_argument("--no-gpio", action="store_true", help="skip the GPIO write hooks (faster)")
     r.add_argument("--timeout", type=float, default=3600)
+    r.add_argument("--scenario", choices=("default", "catalogue"), default="default",
+                   help="catalogue: every CC on track 1, a level on every track, note numbers, program change")
     r.add_argument("--stand-in", action="store_true",
                    help="use the memory-backed stand-in (RhythmDspStandIn) instead of the recorder")
     d = sub.add_parser("decode", help="decode a trace.txt")

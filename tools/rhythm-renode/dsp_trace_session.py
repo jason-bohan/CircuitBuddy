@@ -34,7 +34,36 @@ def default_scenario():
     return steps
 
 
+def catalogue_scenario():
+    """Roadmap step 4: every CC on track 1, a level on every track, three note numbers, CC 123."""
+    def cc(ch, num, value):
+        return ["%02x%02x%02x%02x" % (0x0B, 0xB0 + ch, num, value)]
+    steps = [("idle", "tick", 300)]
+    for num in [n for n in range(120) if n not in (0, 32)] + [123]:   # 0 and 32 are bank select
+        steps.append(("cc %d track 1 = 100" % num, "midi", cc(0, num, 100)))
+        steps.append(("settle", "tick", 60))
+        steps.append(("cc %d track 1 = 0" % num, "midi", cc(0, num, 0)))
+        steps.append(("settle", "tick", 60))
+    for t in range(8):
+        steps.append(("cc 29 level track %d = 100" % (t + 1), "midi", cc(t, 29, 100)))
+        steps.append(("settle", "tick", 60))
+    for note in (48, 60, 72):
+        steps.append(("note on track 1 note %d vel 100" % note, "midi", ["%02x%02x%02x%02x" % (0x09, 0x90, note, 100)]))
+        steps.append(("hold", "tick", 100))
+        steps.append(("note off track 1 note %d" % note, "midi", ["%02x%02x%02x%02x" % (0x08, 0x80, note, 0)]))
+        steps.append(("gap", "tick", 100))
+    for program in (1, 0):
+        steps.append(("program change track 1 = %d" % program, "midi", ["%02x%02x%02x00" % (0x0C, 0xC0, program)]))
+        steps.append(("settle", "tick", 300))
+    return steps
+
+
+SCENARIOS = {"default": default_scenario, "catalogue": catalogue_scenario}
+
+
 def run_dsp_capture(machine, trace_path, summary_path, boot_ms=6000, scenario=None):
+    if isinstance(scenario, str):
+        scenario = SCENARIOS[scenario]()
     recorder = machine["sysbus.spi2.spi2Idle"]
     recorder.StartTrace(trace_path)
     summary = {"boot_ms": boot_ms, "steps": [], "error": None}

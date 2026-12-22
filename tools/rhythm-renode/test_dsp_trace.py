@@ -126,6 +126,9 @@ class StageTest(unittest.TestCase):
         resc = dsp_trace.build_resc(PurePosixPath("/stage"), PurePosixPath("/out"), 10, "", False, stand_in=True)
         self.assertIn("RhythmDspStandIn.cs", resc)
         self.assertIn("/out/stand-in.txt", resc)
+        self.assertIn("scenario='default'", resc)
+        self.assertIn("scenario='catalogue'", dsp_trace.build_resc(PurePosixPath("/s"), PurePosixPath("/o"), 1, "", False,
+                                                                 True, "catalogue"))
 
     def test_stand_in_report(self):
         import tempfile
