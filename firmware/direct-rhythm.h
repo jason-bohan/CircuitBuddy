@@ -12,7 +12,8 @@ enum direct_job { DR_IDLE,DR_SETTINGS,DR_PROJECTS,DR_PROJECT,DR_NAMES,DR_WAVE,DR
                   DR_LIB_PACKS,DR_LIB_FILES,DR_LIB_READ,          /* hub-library.h */
                   DR_KIT_READ };                                   /* hub-kit.h */
 static struct {
-    unsigned host,connected,raw,file_open,close_pending,ack,started,have_map,have_pack;
+    /* USB host enum and boolean flags fit bytes; keep the guaranteed audio pool spare. */
+    uint8_t host,connected,raw,file_open,close_pending,ack,started,have_map,have_pack;
     enum direct_job job;
     uint8_t bp_mask,bp_slot,bp_ready,bp_shown,bp_prepared;
     uint8_t bp_listed;              /* pack + 1 whose Buddy WAVs bp_found holds, 0 none: opening a file session
@@ -37,6 +38,18 @@ static struct {
     const char *status;
     struct direct_wave wave;
 } direct;
+/* Bench evidence only: the last standalone waveform's file session, not project
+   or sample-directory lookup. The byte-sized flags above recover more static
+   RAM than this state needs; the audio pool reserve is unchanged. */
+static struct {uint32_t ms,misses;uint8_t phase;} direct_timing;
+static unsigned direct_wave_timing(uint32_t *ms,uint32_t *misses){
+    *ms=direct_timing.phase==2?direct_timing.ms:0;
+    *misses=direct_timing.phase==2?direct_timing.misses:0;
+    return direct_timing.phase;
+}
+static void direct_wave_incomplete(void){
+    direct_timing.ms=direct_timing.misses=0;direct_timing.phase=3;
+}
 /* Buddy Play's knob file for the loaded project (buddy-play-knob-file.h), in the pool
    (zeroed at boot), not ordinary RAM. Cleared on unplug, so the next PRESETS listing
    loads it again. */
@@ -180,6 +193,7 @@ static int direct_send(const uint8_t *body,unsigned len,int settings){
 }
 static int direct_command(uint8_t op){return direct_send(&op,1,0);}
 static void direct_end(void){
+    if(direct.job==DR_WAVE && direct_timing.phase==1)direct_wave_incomplete();
     if(direct.file_open && direct.connected && !direct_command(65))direct.close_pending=1;
     direct.file_open=direct.ack=direct.started=0;direct.job=DR_IDLE;
 }
@@ -212,6 +226,7 @@ static void direct_begin(enum direct_job job){
     direct_end();
     if(direct.close_pending){direct_fail("USB busy - tap again");return;}
     direct.job=job;direct.deadline=plat_ms()+4000;
+    if(job==DR_WAVE){direct_timing.ms=plat_ms();direct_timing.misses=plat_xruns();direct_timing.phase=1;}
     direct.row_count=0;direct.expected=~0u;direct.listed=255;
     if(job==DR_PLAY_NAMES){memset(direct.bp_found,255,sizeof direct.bp_found);memset(bp_takes,255,sizeof bp_takes);}
     if(job==DR_PLAY_NAMES || job==DR_KNOB_LIST){bp_ks.slot[0]=bp_ks.slot[1]=255;bp_ks.gen[0]=bp_ks.gen[1]=0;}
@@ -523,6 +538,11 @@ static void direct_finish_frame(unsigned n){
                 }
                 if(direct.job==DR_LIB_READ){lib_read_done();direct.deadline=plat_ms()+4000;return;}
                 if(direct.job==DR_KIT_READ){hk_read_done();direct_end();return;}
+                if(direct.job==DR_WAVE && direct_timing.phase==1){
+                    direct_timing.ms=plat_ms()-direct_timing.ms;
+                    direct_timing.misses=plat_xruns()-direct_timing.misses;
+                    direct_timing.phase=2;
+                }
                 int show=!direct.wanted || direct.wanted==direct.row+1;
                 if(show)direct.wanted=0;
                 direct_publish(show);
@@ -568,6 +588,8 @@ static void direct_poll_link(unsigned lost){
     unsigned host=plat_usb_host_state();
     int event=plat_usb_host_msg();
     if(host!=direct.host || lost){
+        if(direct_timing.phase==1)direct_wave_incomplete();
+        else if(direct_timing.phase==2)direct_timing.phase=0;
         unsigned was_rhythm=direct.connected;
         if(direct.raw)plat_usb_host_raw(0);
         unsigned was=direct.host;

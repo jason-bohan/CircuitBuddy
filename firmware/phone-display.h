@@ -395,12 +395,20 @@ static int pl_controls(struct logical_view *pl,unsigned port,unsigned editor,uns
 
 /* Bulk: load, rack, title and the snapshot transfers (waveform peaks, pad names and
    thumbnails, the bar's notes). Each resumes where the link last filled. 0: the link is full. */
+static unsigned direct_wave_timing(uint32_t *ms,uint32_t *misses);   /* direct-rhythm.h */
 static int pl_bulk(struct logical_view *pl,unsigned port,unsigned track,unsigned bank,enum cb_page page){
     /* Once a second: audio load in % of the render budget and xruns since boot, for the bench. */
     if(plat_ms()-pl->status_ms>=1000u){
         unsigned pct=plat_cpu_pct(),xr=plat_xruns();
-        uint8_t p[5]={(uint8_t)(pct>127?127:pct)};pl_u14(p+1,xr>0x3fff?0x3fff:xr);pl_u14(p+3,0);
-        if(!pl_send(port,PL_STATUS,p,5))return 0;
+        uint8_t p[12]={(uint8_t)(pct>127?127:pct)};pl_u14(p+1,xr>0x3fff?0x3fff:xr);pl_u14(p+3,0);
+        uint32_t ms,misses;p[5]=(uint8_t)direct_wave_timing(&ms,&misses);
+        if(ms>0xfffffffu)ms=0xfffffffu;
+        pl_u14(p+6,ms&0x3fff);pl_u14(p+8,ms>>14);
+        pl_u14(p+10,misses>0x3fff?0x3fff:misses);
+        /* A seven-note PHRASE fragment needs 20 packets. Never take its room
+           for optional telemetry: legacy STATUS needs four, extended six. */
+        unsigned n=p[5] && plat_midi_out_room(port)>=26?sizeof p:5;
+        if(!pl_send(port,PL_STATUS,p,n))return 0;
         pl->status_ms=plat_ms();
     }
     if(pl->rack!=cb_rack_revision){
