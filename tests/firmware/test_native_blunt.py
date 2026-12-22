@@ -23,7 +23,8 @@ def blunt_module(abi=3, patterns=None):
     from unicorn.arm_const import UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3, UC_ARM_REG_SP, UC_ARM_REG_LR
     image = (ROOT / "rhythm-companion/blunt/08blunt.mod").read_bytes()
     magic, size, _, init, tick, event = struct.unpack_from("<4s5I", image)
-    assert magic == b"CRM1" and size == len(image)
+    assert magic in (b"CRM1", b"CRM2") and size == len(image)
+    clock = struct.unpack_from("<I", image, 24)[0] if magic == b"CRM2" else 0
     cpu = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
     cpu.mem_map(0, 0x10000)
     cpu.mem_map(0x0806a000, 0x2000)
@@ -67,6 +68,8 @@ def blunt_module(abi=3, patterns=None):
 
     call.service = service
     call.mailbox = lambda: struct.unpack("<I", cpu.mem_read(0x3f4, 4))[0]
+    call.clock = clock
+    call.led = lambda i: cpu.mem_read(0x8000+i, 1)[0]
     return call, (init, tick, event), messages
 
 
@@ -117,6 +120,22 @@ class NativeBlunt(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
         self.assertRegex(midi.upper(), r"BA 08 50")
         self.assertRegex(midi.upper(), r"9A 3C [0-7][0-9A-F]")
+
+    def test_new_tracks_in_the_same_pack_reuse_the_listing(self):
+        # A file session can stop the Rhythm's transport (Jason's bench, 2026-12-22), so the
+        # pack is listed once: choosing other tracks only checks channels (SysEx 49).
+        settings = frame(PREFIX[:6] + [9, 0, 1, 2, 3, 4, 10, 6, 7, *([0]*10), 1])
+        first, second = "usbh pkt 0aab7e56", "usbh pkt 0aab7e57"
+        script = (HOST + [first, "wait 85"] + settings + listing(5, 80, "80_Blunt.WAV") +
+                  ["wait 60", "mark", second, "wait 60"] + settings + ["wait 60", second, "key 7 down", "wait 60"])
+        out, _, midi = run([x for x in script if x != "mark"])
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        lines = midi.upper().splitlines()
+        opens = [i for i, x in enumerate(lines) if "03 40 F7" in x]
+        self.assertEqual(len(opens), 1)                      # one file session in all
+        after = "\n".join(lines[opens[0]:])
+        self.assertRegex(after, r"B6 08 50")                 # track 7 gets the sample
+        self.assertRegex(after, r"96 3C [0-7][0-9A-F]")
 
     def test_closing_the_picker_does_not_start_a_find(self):
         out, _, midi = run(HOST + ["usbh pkt 0aab7e50", "wait 60", "key 7 down", "wait 60"])
@@ -621,6 +640,20 @@ class SplitKeyboard(unittest.TestCase):
         call(event, 2, 9, 1)
         call(tick, frame+2)
         self.assertEqual(messages[-1], 0xab | 125 << 8 | 0x6c << 16)
+
+    def test_play_stays_green_while_the_beat_runs(self):
+        # The module owns every light: without a clock entry Play went dark in Blunt.
+        call, (init, tick, event), messages = blunt_module()
+        self.assertTrue(call.clock)
+        call(init)
+        call(tick, 1)
+        self.assertEqual(call.led(179), 16)
+        call(call.clock, 1, 0, 120)   # START
+        call(tick, 2)
+        self.assertEqual(call.led(179), 185)
+        call(call.clock, 3, 0, 120)   # STOP
+        call(tick, 3)
+        self.assertEqual(call.led(179), 16)
 
     def test_picker_closes_without_leaving_a_read_posted(self):
         call, (init, tick, event), messages = blunt_module(4, [[False]*32]*8)

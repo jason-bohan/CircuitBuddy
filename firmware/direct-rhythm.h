@@ -10,6 +10,8 @@ static struct {
     unsigned host,connected,raw,file_open,close_pending,ack,started,have_map,have_pack;
     enum direct_job job;
     uint8_t bp_mask,bp_slot,bp_ready,bp_shown,bp_prepared;
+    uint8_t bp_listed;              /* pack + 1 whose Buddy WAVs bp_found holds, 0 none: opening a file session
+                                       can stop the Rhythm's transport, so a pack is listed once */
     uint8_t bp_auto;                /* tracks just chosen in 08blunt.mod: find the presets without a PRESETS turn */
     uint8_t bp_choice;              /* index into bp_names, kept across finds */
     uint8_t bp_found[BP_NAMES];     /* sample slot per name; 255 absent, 254 duplicated */
@@ -45,6 +47,7 @@ static int bp_store_read_done(void);
 static void bp_store_failed(enum direct_job job);
 static void bp_store_reply(const uint8_t *h,unsigned n);
 static void bp_store_poll(void);
+static void direct_play_picked(void);
 /* Each Buddy name's takes in the loaded pack, by zone (low, middle, high C) and side
    (left, or a wide preset's right): a sample slot, 255 absent, 254 duplicated. In the
    pool (zeroed at boot, filled at each listing), not ordinary RAM. */
@@ -291,21 +294,7 @@ static void direct_directory(unsigned n){
         if(cb_direct_kit && cb_page==CB_KIT)cb_dirty=1;
         return;
     }
-    if(direct.job==DR_PLAY_NAMES){
-        unsigned pick=255,dup=0;
-        for(unsigned k=0;k<BP_NAMES;k++){
-            const uint8_t *takes=&bp_takes[k][0][0];
-            unsigned twice=0;
-            for(unsigned t=0;t<BP_ZONES*2u;t++)twice|=takes[t]==254;
-            if(twice)dup=1;
-            else if(direct.bp_found[k]<128 && (pick==255 || k==direct.bp_choice))pick=k;
-        }
-        if(pick==255){direct_fail(dup?"Duplicate preset WAVs":"No Buddy Play WAVs in pack");return;}
-        direct.bp_choice=pick;direct.bp_slot=direct.bp_found[pick];
-        direct.bp_prepared=0;direct_end();
-        if(!bp_store_names_done())direct.bp_ready=1;   /* else after this project's knob file is read */
-        return;
-    }
+    if(direct.job==DR_PLAY_NAMES){direct_play_picked();return;}
     if(direct.job==DR_PROJECTS){
         if(!direct.known_project || !(direct.seen[direct.project/8]&(1u<<(direct.project%8)))){
             if(direct.row_count!=1){direct_fail("Reload the Rhythm project");return;}
@@ -322,12 +311,30 @@ static void direct_directory(unsigned n){
         direct_begin(DR_WAVE);
     }
 }
+/* The pack's Buddy WAVs are known (listed now, or earlier for this pack): choose the
+   preset last played, or the first, and prepare the tracks. */
+static void direct_play_picked(void){
+    unsigned pick=255,dup=0;
+    for(unsigned k=0;k<BP_NAMES;k++){
+        const uint8_t *takes=&bp_takes[k][0][0];
+        unsigned twice=0;
+        for(unsigned t=0;t<BP_ZONES*2u;t++)twice|=takes[t]==254;
+        if(twice)dup=1;
+        else if(direct.bp_found[k]<128 && (pick==255 || k==direct.bp_choice))pick=k;
+    }
+    if(pick==255){direct.bp_listed=0;direct_fail(dup?"Duplicate preset WAVs":"No Buddy Play WAVs in pack");return;}
+    direct.bp_listed=(uint8_t)(direct.pack+1u);
+    direct.bp_choice=pick;direct.bp_slot=direct.bp_found[pick];
+    direct.bp_prepared=0;direct_end();
+    if(!bp_store_names_done())direct.bp_ready=1;   /* else after this project's knob file is read */
+}
 static void direct_finish_frame(unsigned n){
     const uint8_t *h=direct.header;
     if(cb_module_view && n<=sizeof direct.header)modules_reply(h,n);
     if(n>=26 && !memcmp(h,direct_prefix,6) && h[6]==9 && h[25]<32){
         unsigned changed=direct.have_pack && h[25]!=direct.pack;
         unsigned kit_was_loading=direct.kit_loading;
+        if(changed)direct.bp_listed=0;
         if(changed){direct_retire_wave();direct_kit_clear();direct_cache_clear();direct.have_map=direct.known_project=direct.live_mask=0;direct.wanted=0;}
         unsigned remapped=memcmp(direct.channels,h+7,8)!=0;
         if(changed || remapped)direct.bp_ready=0;
@@ -346,7 +353,9 @@ static void direct_finish_frame(unsigned n){
                     direct_fail("Channel shared by tracks");return;
                 }
             }
-            direct_begin(DR_PLAY_NAMES);
+            /* Listed already: no file session, so a running beat keeps going. */
+            if(direct.bp_listed==direct.pack+1u)direct_play_picked();
+            else direct_begin(DR_PLAY_NAMES);
         }else if(direct.job==DR_SETTINGS){
             if(direct.kit_loading && !direct.known_project){direct_fail("Reload the Rhythm project");return;}
             direct_begin(direct.have_map?(direct.kit_loading?DR_KIT_NAMES:DR_NAMES):DR_PROJECTS);

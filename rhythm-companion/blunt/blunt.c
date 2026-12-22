@@ -14,6 +14,7 @@ enum { BUTTON_NOTE = 9, BUTTON_SAMPLE_REC = 18, BUTTON_DOWN = 19, BUTTON_UP = 20
 struct picker {
     uint8_t leds[96], mask, shift, closing, send, keyboard, bend;
     uint8_t used, known, op, seq, bank, wait;   /* tracks with notes, tracks read, the read in flight */
+    uint8_t running;                            /* the transport runs (clock START/PULSE until STOP) */
     uint32_t held;
 };
 #define PICK ((struct picker *)MC_RAM)
@@ -103,6 +104,14 @@ void init(uint8_t *leds) {
     PICK->mask = PICK->shift = PICK->closing = PICK->send = PICK->keyboard = PICK->bend = 0;
     PICK->held = 0;
     PICK->used = PICK->known = PICK->op = PICK->seq = PICK->bank = PICK->wait = 0;
+    PICK->running = 0;
+}
+
+/* The module owns every light, Play's too: follow the transport so Play stays lit green
+ * while the beat runs (as Buddy Grid does). START comes at the next pulse if it already runs. */
+void clock(uint8_t *leds, uint32_t event, uint32_t pos, uint32_t bpm) {
+    (void)leds; (void)pos; (void)bpm;
+    PICK->running = event != 3;
 }
 
 void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
@@ -166,6 +175,7 @@ uint32_t frame(uint8_t *leds, uint32_t frame_no) {
         else { read_patterns(); if (PICK->op) return 1; }
     } else if (!PICK->closing) read_patterns();
     if (PICK->send || (PICK->mask && !(frame_no % 8))) PICK->send = !announce();
+    leds[179] = PICK->running ? 185 : 16;   /* Play's green: bright while the beat runs */
     if (PICK->keyboard) {
         /* White keys dim, black keys dimmer, every C bright (the OXI's root); held keys white. */
         for (unsigned p = 0; p < 32; ++p) {
