@@ -96,6 +96,29 @@ class NativePacksFlow(unittest.TestCase):
                 finally:
                     session.close()
 
+    def test_first_tap_waits_until_the_guest_answers(self):
+        guest = DirectoryGuest()
+        guest.initial_packets = []
+        dispatch, silent = guest.send_usb_midi, [3]
+        def booting(packets, tick_ms):
+            if silent[0]:
+                silent[0] -= 1
+                return []
+            return dispatch(packets, tick_ms)
+        guest.send_usb_midi = booting
+        pressed = []
+        def press(guest, action):
+            pressed.append(silent[0])
+            return ["0ffc0000"]
+        session = pair.PairedPacksSession(guest_factory=lambda **_: guest, transport_driver=press)
+        try:
+            session.open()
+            silent[0] = 3
+            self.assertEqual(session.transport("stop")["transport_state"], "Stopped")
+            self.assertEqual(pressed, [0])
+        finally:
+            session.close()
+
     def test_only_current_valid_begin_refusal_is_named(self):
         guest = DirectoryGuest()
         refused = bytes.fromhex("f000202901630305000000000000000000000003f7")

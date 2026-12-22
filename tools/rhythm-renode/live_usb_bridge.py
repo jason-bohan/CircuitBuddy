@@ -22,6 +22,10 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_RENODE_BIN = "/tmp/cb-renode-7474/renode"
 DEFAULT_STAGE_DIR = REPO_ROOT / "build" / "rhythm-renode" / "midi-verified-4"
 DEFAULT_HOST_BIN = REPO_ROOT / "firmware" / "build" / "host" / "circuitbuddy_host"
+DEFAULT_BOOT_MS = 1000
+# With a card and the sound-chip stand-in, the 7474 first answers USB MIDI about 7 s of guest time
+# after reset (it reads the card and loads the sound chip first). Boot past that with a margin.
+CARD_BOOT_MS = 8000
 DEFAULT_SERVER_SCRIPT = Path(__file__).resolve().parent / "renode_usb_server.py"
 
 
@@ -175,6 +179,11 @@ def decode_usb_midi_sysex(hex_packets: list[str]) -> list[list[int]]:
     return messages
 
 
+# Same swap as dsp_trace.py --stand-in: the stand-in on SPI2, PD0 (command strobe) and PD9 (core 0 select) wired to it.
+STOCK_DSP_SPI2 = "spi2Idle: SPI.RhythmDspBusObserver @ spi2"
+DSP_STAND_IN_WIRING = "\ngpioPortD:\n    0 -> spi2Idle@0\n    9 -> spi2Idle@1\n"
+
+
 class LiveRhythmBridge:
     """Manages a live Renode 7474.bin instance with a TCP JSON-lines USB-MIDI bridge."""
 
@@ -183,20 +192,25 @@ class LiveRhythmBridge:
         renode_bin: str = DEFAULT_RENODE_BIN,
         stage_dir: Path | str = DEFAULT_STAGE_DIR,
         server_script: Path | str = DEFAULT_SERVER_SCRIPT,
-        boot_ms: int = 1000,
+        boot_ms: int | None = None,
         startup_timeout: float = 90.0,
         sd_image: Path | str | None = None,
         itcm: bool = False,
+        dsp_stand_in: bool | None = None,
     ):
         self.renode_bin = renode_bin
         self.stage_dir = Path(stage_dir)
         self.server_script = Path(server_script)
-        self.boot_ms = boot_ms
+        self.boot_ms = boot_ms if boot_ms is not None else (CARD_BOOT_MS if sd_image else DEFAULT_BOOT_MS)
         self.startup_timeout = startup_timeout
         self.sd_image = Path(sd_image) if sd_image else None
         # The stock F746 board has no ITCM RAM at 0x0 and reads ITCMCR (0xE000EF90) as 0,
         # so the 7474 host reports mod_check 3 and refuses module SDK traffic (#542).
         self.itcm = itcm
+        # The stage's one-word SPI2 stub only passes the boot handshake. With a card attached the 7474 then
+        # keeps resetting its sound chip and refuses file sessions (code 03), so a card run swaps in the
+        # memory-backed stand-in (RhythmDspStandIn.cs, docs/RHYTHM_DSP_LINK.md) unless told otherwise.
+        self.dsp_stand_in = (sd_image is not None) if dsp_stand_in is None else dsp_stand_in
 
         self._tmpdir: tempfile.TemporaryDirectory[str] | None = None
         self._proc: subprocess.Popen[str] | None = None
@@ -270,13 +284,25 @@ class LiveRhythmBridge:
             sd_lines += (f"machine LoadPlatformDescription @{to_wsl_path(itcm_repl)}\n"
                          'sysbus SetHookAfterPeripheralRead nvic "if offset == 0xF90: value = 0x2F"\n')
 
+        panel_line = f"machine LoadPlatformDescription @{stage_wsl}/rhythm-panel.repl\n"
+        stand_in_line = ""
+        if self.dsp_stand_in:
+            panel = (self.stage_dir / "rhythm-panel.repl").read_text(encoding="utf-8")
+            if panel.count(STOCK_DSP_SPI2) != 1:
+                raise RuntimeError("rhythm-panel.repl has no single RhythmDspBusObserver on spi2 for the sound-chip stand-in")
+            stand_in_panel = tmp_path / "dsp-panel.repl"
+            stand_in_panel.write_text(
+                panel.replace(STOCK_DSP_SPI2, "spi2Idle: SPI.RhythmDspStandIn @ spi2", 1).rstrip("\n")
+                + "\n" + DSP_STAND_IN_WIRING, encoding="utf-8")
+            panel_line = f"machine LoadPlatformDescription @{to_wsl_path(stand_in_panel)}\n"
+            stand_in_line = f"include @{to_wsl_path(Path(__file__).resolve().with_name('RhythmDspStandIn.cs'))}\n"
+
         resc_content = f"""mach create "Rhythm live bridge"
 include @{stage_wsl}/RhythmPanelADC.cs
-{board_lines}include @{stage_wsl}/RhythmNor.cs
+{stand_in_line}{board_lines}include @{stage_wsl}/RhythmNor.cs
 {qspi_line}machine LoadPlatformDescription @{stage_wsl}/flash-board.repl
 machine LoadPlatformDescription @{stage_wsl}/rhythm-usb.repl
-machine LoadPlatformDescription @{stage_wsl}/rhythm-panel.repl
-{sd_lines}sysbus LoadBinary @{stage_wsl}/nor.bin 0x90000000
+{panel_line}{sd_lines}sysbus LoadBinary @{stage_wsl}/nor.bin 0x90000000
 sysbus LoadBinary @{stage_wsl}/rhythm.bin 0x08010000
 sysbus.cpu VectorTableOffset 0x08010000
 sysbus.cpu SP 0x20050000
