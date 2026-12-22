@@ -55,7 +55,7 @@ RHYTHM_BUTTONS = {SAMPLE: "Sample", NOTE: "Note", VELOCITY: "Velocity", PATTERN_
 PAGES = {0: "Synth (HOME)", 1: "Chorus (FX)", 2: "Packs", 3: "Files", 4: "Wave", 5: "Slice", 6: "Resample",
          7: "Overview", 8: "Drum", 9: "Engines", 10: "Roll", 11: "Finger Drums", 12: "Choose engine",
          13: "Bass", 14: "Chord", 15: "FM", 16: "Organ", 17: "Formant", 18: "Buddy Play"}
-CB_SYNTH, CB_FX, CB_PACKS, CB_WAVE, CB_SLICE, CB_RESAMPLE = 0, 1, 2, 4, 5, 6
+CB_SYNTH, CB_FX, CB_PACKS, CB_FILES, CB_WAVE, CB_SLICE, CB_RESAMPLE = 0, 1, 2, 3, 4, 5, 6
 CB_DRUM, CB_ROLL, CB_KIT, CB_SLOT, CB_BASS = 8, 10, 11, 12, 13
 CB_ENGINES, CB_CHORD, CB_FM, CB_ORGAN, CB_FORMANT, CB_BUDDY_PLAY = 9, 14, 15, 16, 17, 18
 # FM-1 state kept for every step: what changed is logged
@@ -242,7 +242,11 @@ STEPS = [
     dict(id="fm1-arp-off", group="FM-1", do="FM-1: turn SELECT one step left (Off), tap ARP.",
          act=[("turn", "SELECT", -1), ("wait", 100)] + fm1_tap("ARP"), expect={"cb_arp_open": 0}),
     dict(id="fm1-edit", group="FM-1", do="FM-1: tap EDIT (Packs).", act=fm1_tap("EDIT") + [("wait", 600)],
-         gap=11),
+         expect={"cb_page": CB_PACKS, "cb_rows": 1}),
+    dict(id="fm1-pack-open", group="FM-1", do="FM-1: press SEL (open the pack: its samples).",
+         act=fm1_tap("SEL") + [("wait", 800)], expect={"cb_page": CB_FILES, "cb_rows": ["gt", 0]}),
+    dict(id="fm1-sample-load", group="FM-1", do="FM-1: press SEL (load the sample into the sampler).",
+         act=fm1_tap("SEL") + [("wait", 1500)], expect={"cb_page": CB_WAVE, "cb_count": 327}),   # 600 frames at 44.1 kHz, at 24 kHz
     dict(id="fm1-edit-back", group="FM-1", do="FM-1: tap SEQ (back), then HOME.", act=fm1_tap("SEQ", "HOME"),
          expect={"cb_page": CB_SYNTH}),
     dict(id="fm1-seq", group="FM-1", do="FM-1: tap SEQ.", act=fm1_tap("SEQ")),
