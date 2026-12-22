@@ -1,9 +1,9 @@
 """The owner's downloadable Xcode copy must contain the current iPhone source."""
-from pathlib import Path
 import re
 import subprocess
 import unittest
 import zipfile
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 ARCHIVE = ROOT / "downloads/CircuitBuddyDisplay-Xcode.zip"
@@ -27,6 +27,7 @@ class IPhoneSourcePackage(unittest.TestCase):
 
     def test_verified_copy_builds_the_buddy_scene_outside_checkout(self):
         import tempfile
+
         from tools.package_iphone_source import verify
 
         with tempfile.TemporaryDirectory() as folder:
@@ -51,10 +52,15 @@ class IPhoneSourcePackage(unittest.TestCase):
             for label in ("BUDDY PLAY", "Blunt", "Cutoff", "Stereo Pairs", "Voices", "E4 · Tail"):
                 self.assertIn(" " + label + "\n", output)
 
+            sample = frame(16, 1, 0) + frame(17, 8, 1, 1, 1, 0) + frame(21, 46, 5, 0, 0, 0, 2, 39, 7, 0, 0, 3, 0)
+            output = subprocess.check_output([binary], cwd=target, input=sample).decode()
+            self.assertIn("Rhythm WAV 935 ms · FM-1 misses +3", output)
+
     @unittest.skipUnless((ROOT / ".git").exists(), "Git metadata required for pinned-source generation")
     def test_deterministic_pack_and_refusal_of_stale_or_unsafe_zip(self):
         import hashlib
         import tempfile
+
         from tools.package_iphone_source import pack, verify
 
         with tempfile.TemporaryDirectory() as folder:

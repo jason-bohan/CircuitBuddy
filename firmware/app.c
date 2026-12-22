@@ -828,9 +828,11 @@ static void cb_roll_select_step(int dir){
         }
     }
 }
+static int hub_go_cr(unsigned step,unsigned pitch);   /* hub-layout.h: Go CR without the bridge */
 static void cb_roll_jump_cr(void){
     unsigned step=0,pitch=0,gate=0;
     if(!cb_roll_detail_active(&step,&pitch,&gate))return;
+    if(hub_go_cr(step,pitch)){cb_say("CR grid -> note");return;}
     /* Only the Circuit Rhythm's pad window moves (#504): the FM-1 keeps its
      * own page, base, zoom and selected note. The bridge restarts Buddy Grid
      * at the note's page and pitch. */
@@ -1145,7 +1147,7 @@ static void cb_poll_inputs(void){
             else if(status<240 && kd==176 && (note==120 || note==123))
                 for(unsigned p=0;p<75;p++)cb_led_notes[p]&=(uint16_t)~(1u<<ch);
         }
-        if(status>=248){cb_led_realtime(status);bass_clock(status);vz_clock(status);hp_clock(status);continue;}
+        if(status>=248){cb_led_realtime(status);bass_clock(status);vz_clock(status);hp_clock(status);hub_layout_clock(status);continue;}
         /* Legacy channel 15 carries the primary WTS stream, not Track 8. */
         if(track_two_bass_armed && status<240 && (status&15)==14)continue;
         if(((status&15)>=8 && (status&15)<=12) || (status&15)==15){
@@ -1466,7 +1468,8 @@ static void cb_input(void){
         else if(cb_page==CB_RESAMPLE)cb_use_take();
         else if(!cb_loading && cb_message[0] && cb_page<=CB_FILES)cb_request(cb_kind);
     }
-    if(cb_page==CB_SYNTH && !cb_track_two_bass_panel() && cb_count && (push&(1u<<B_PLAY)) && !cb_bridge_v)cb_enter(CB_WAVE);
+    /* Without the bridge or the Rhythm, PLAY on HOME opens the loaded sample; linked, PLAY is the transport. */
+    if(cb_page==CB_SYNTH && !cb_track_two_bass_panel() && cb_count && (push&(1u<<B_PLAY)) && !cb_bridge_v && !direct.connected)cb_enter(CB_WAVE);
     if(cb_page==CB_FILES && !cb_replacing && !cb_loading && cb_rows && (push&(1u<<B_PLAY))){
         if(cb_preview_frames){panel_preview_since=plat_ms();cb_preview_event++;}
         else{cb_slot=cb_ids[cb_sel-cb_list_base];cb_request(CB_PREVIEW);}
@@ -2729,6 +2732,10 @@ int app_expect(const char *what,int *got){
     else if(!strcmp(what,"fm_decay"))*got=fm_lane[fm_slot].patch.decay;
     else if(!strcmp(what,"chord_tone"))*got=chord_lane[chord_slot].patch.tone;
     else if(!strcmp(what,"cb_knob_page"))*got=(int)cb_knob_page;
+    else if(!strcmp(what,"bass_accent"))*got=bass_lane[bass_slot].patch.accent;
+    else if(!strcmp(what,"bass_drive"))*got=bass_lane[bass_slot].patch.drive;
+    else if(!strcmp(what,"cb_octave"))*got=(int)cb_octave;
+    else if(!strcmp(what,"bp_focus_value"))*got=bp_knob[bp_focus];
     else if(!strcmp(what,"fm_voices"))*got=(int)fm_active_count;
     else if(!strcmp(what,"cb_take_count"))*got=cb_take_count;
     else if(!strcmp(what,"cb_trim_in"))*got=(int)cb_trim_in;

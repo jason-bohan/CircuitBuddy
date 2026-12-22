@@ -64,6 +64,16 @@ public final class LiveDisplaySmoke {
             check(display.receiveLive(packet(0x15, 1, 2, 3, 4, 5))
                     == (NativeDisplay.READY | NativeDisplay.UPDATED), "valid STATUS renews after malformed feed");
 
+            check(display.receiveLive(packet(0x15, 46, 5, 0, 0, 0, 2, 39, 7, 0, 0, 3, 0))
+                    == (NativeDisplay.READY | NativeDisplay.UPDATED), "extended STATUS arrives live");
+            image = new DisplayView();
+            display.draw(image, false);
+            check(image.labels.contains("Rhythm WAV 935 ms · FM-1 misses +3"), "native footer renders actual timing");
+            display.receiveLive(packet(0x15, 46, 5, 0, 0, 0));
+            image = new DisplayView();
+            display.draw(image, false);
+            check(!image.labels.contains("Rhythm WAV 935 ms · FM-1 misses +3"), "legacy STATUS retires timing instead of showing stale evidence");
+
             check(display.receiveLive(hello) == 0, "a fresh handshake clears the old page");
             image = new DisplayView();
             display.draw(image, true);

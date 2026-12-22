@@ -95,7 +95,7 @@ static uint8_t bp_pitch_range=2;
 static uint16_t bp_mod_ms=189;
 
 /* One FM-1 envelope per selected track. gain is 0..4096. */
-enum { BPV_IDLE,BPV_HELD,BPV_TAIL };
+enum { BPV_IDLE,BPV_HELD,BPV_TAIL,BPV_RESTORE };
 static struct { uint8_t phase; uint16_t gain,from; uint32_t at; } bp_env[8];
 static const uint8_t bp_ccs[8]={21,25,27,28,29,30,31,32};
 static uint8_t bp_cc_sent[8][8];       /* per track, per bp_ccs entry; 255 = resend */

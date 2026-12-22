@@ -38,12 +38,20 @@ class Verdicts(unittest.TestCase):
             ({"gap": 8, "rsound": True}, {}, -180, -180, [], "known gap"),
             ({"expect": {"kit_flags": ["mask", 4, 4]}}, {"kit_flags": 5}, -180, -180, [], "ok"),
             ({"expect": {"kit_flags": ["mask", 4, 0]}}, {"kit_flags": 5}, -180, -180, [], "finding"),
+            ({"expect_sent": ["af 75 02"]}, {}, -180, -180, [(0, "F->R", [0xAF, 0x75, 0x02])], "ok"),
+            ({"expect_sent": ["af 75 02"]}, {}, -180, -180, [(0, "F->R", [0xAF, 0x75, 0x01])], "finding"),
         ]
         for step, state, peak, rpeak, messages, want in cases:
             with self.subTest(step=step):
                 verdict, missed = hw.evaluate(step, state, peak, rpeak, messages)
                 self.assertEqual(verdict, want)
                 self.assertEqual(bool(missed), want in ("known gap", "finding"))
+
+    def test_every_step_asserts_an_outcome(self):
+        """A step with screenshots only reports "not checked"; none is left that way."""
+        bare = [s["id"] for s in hw.STEPS
+                if not s.get("expect") and not any(k in s for k in ("sound", "rsound", "expect_cc123", "expect_sent"))]
+        self.assertEqual(bare, [])
 
     def test_log_outcome_counts_only_outbound_panic_on_all_channels(self):
         step = {"gap": 5, "expect_cc123": True}

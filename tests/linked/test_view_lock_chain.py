@@ -4,7 +4,10 @@ shipped Buddy Grid module's Note grid and tapping Patterns sends View Lock
 (AD 6B 01). The real bridge pins the compiled FM-1's roll (AD 6B 1) and keeps
 showing bar 1 while playback crosses into bar 2. A second Patterns tap unpins
 it, and the roll follows playback into bar 2 again. Nothing is written to the
-Rhythm patterns."""
+Rhythm patterns.
+
+ViewLockHubChain runs the same check on the test hub with no bridge: the FM-1 keeps Track 3's
+part (firmware/hub-parts.h), grown to two bars by a recorded pass, and pins its own roll."""
 import json
 import sys
 import tempfile
@@ -12,7 +15,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from chain import Chain, build_serve_host, lane_storage, node_ok, hub_gap  # noqa: E402
+from chain import Chain, build_serve_host, lane_storage, node_ok, hub_covered  # noqa: E402
 
 try:
     import unicorn  # noqa: F401
@@ -62,7 +65,7 @@ class ViewLockChain(unittest.TestCase):
         flags = [m[2] for m in self.c.to_fm1 if m[:2] == [0xAD, 107]]
         return flags[-1] if flags else None
 
-    @hub_gap(8)
+    @hub_covered("ViewLockHubChain")
     def test_patterns_while_holding_a_note_pins_the_bar_until_tapped_again(self):
         c = self.c
         sent, forward = [], c.to_bridge
@@ -94,6 +97,79 @@ class ViewLockChain(unittest.TestCase):
         self.assertEqual(sent[-1], [0xAD, 107, 0])
         self.assertEqual(self.pinned(), 0)
         self.assertIn(1, self.shown(since), "the roll follows playback into bar 2")
+        c.rhythm_stop()
+        c.pump(100)
+        self.assertEqual(c.rhythm.pattern_writes, [])
+
+
+@unittest.skipIf(unicorn is None, "unicorn is not installed")
+@unittest.skipUnless(node_ok(), "Node 26 or later is not installed")
+class ViewLockHubChain(unittest.TestCase):
+    """The same on the test hub: the FM-1 pins its own roll (hub_part_view_bar)."""
+    REC, NOTE = 16, 9
+
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.folder.cleanup)
+        cls.host = build_serve_host(cls.folder.name, hub=True)
+
+    def setUp(self):
+        self.c = c = Chain(self.host, {}, hub=True)
+        self.addCleanup(c.close)
+        c.pump(1500)
+        c.rhythm_tap(SAMPLE)
+        c.rhythm_tap(2)
+        c.pump(200)
+        c.fm1_turn("SELECT", 2)            # Bass on the FM-1's engine picker
+        c.pump(100)
+        c.fm1_tap("SEL")
+        c.pump(200)
+        c.rhythm_tap(self.NOTE)            # Track 3's Note grid: C4 on step 1
+        c.pump(200)
+        c.rhythm_pad(C4_PAD)
+        c.pump(60)
+        c.rhythm_pad(C4_PAD, 0)
+        c.pump(200)
+        # A recorded pass with a key in it grows the part to two bars at the loop's end.
+        c.rhythm_start()
+        c.pump(200)
+        self.rhythm_rec()
+        c.fm1_key(5, 100)
+        c.pump(120)
+        c.fm1_key(5, 0)
+        c.pump(BAR_MS)
+        self.rhythm_rec()
+        c.rhythm_stop()
+        c.pump(200)
+        self.assertEqual(c.fm1_value("hub_part_bars"), 2, c.hub_log_text())
+
+    def rhythm_rec(self):
+        c = self.c
+        c.rhythm_press(self.REC)
+        c.rhythm_press(self.REC, False)
+        c.pump(100)
+
+    def bars_shown(self, ms):
+        """The bars the FM-1's roll showed while ms of playback passed."""
+        seen = set()
+        for _ in range(ms // 200):
+            self.c.pump(200)
+            seen.add(self.c.fm1_value("hub_part_view_bar"))
+        return seen
+
+    def test_patterns_while_holding_a_note_pins_the_bar_until_tapped_again(self):
+        c = self.c
+        c.rhythm_start()
+        c.pump(300)
+        c.rhythm_pad(C4_PAD)
+        c.pump(100)
+        c.rhythm_tap(PATTERNS)
+        c.pump(100)
+        c.rhythm_pad(C4_PAD, 0)
+        self.assertEqual(self.bars_shown(BAR_MS + 600), {0}, "the FM-1 keeps showing bar 1")
+        c.rhythm_tap(PATTERNS)             # View Lock off: follow playback again
+        self.assertIn(1, self.bars_shown(2 * BAR_MS), "the roll follows playback into bar 2")
         c.rhythm_stop()
         c.pump(100)
         self.assertEqual(c.rhythm.pattern_writes, [])

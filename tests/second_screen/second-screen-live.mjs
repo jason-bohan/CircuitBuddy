@@ -57,6 +57,20 @@ assert.equal(stats.textContent,"FM-1 load 0% · Max reported 0% · Dropouts +0")
 send(21,82,2,0,0,0);
 send(21,46,5,0,0,0);
 assert.equal(stats.textContent,"FM-1 load 46% · Max reported 82% · Dropouts +3");
+send(21,46,5,0,0,0,1,0,0,0,0,0,0);
+assert.match(stats.textContent,/Rhythm WAV read in progress/);
+send(21,46,5,0,0,0,2,39,7,0,0,3,0);
+assert.match(stats.textContent,/Rhythm WAV 935 ms · FM-1 render misses \+3/);
+send(21,46,5,0,0,0,2,127,127,127,127,127,127);
+assert.match(stats.textContent,/Rhythm WAV ≥268435455 ms · FM-1 render misses ≥16383/);
+send(21,46,5,0,0,0,7,0,0,0,0,0,0); // invalid optional timing cannot retain old evidence
+assert.equal(stats.textContent,"FM-1 load 46% · Max reported 82% · Dropouts +3");
+send(21,46,5,0,0,0,3,0,0,0,0,0,0);
+assert.match(stats.textContent,/Rhythm WAV read incomplete/);
+assert.doesNotMatch(stats.textContent,/935 ms/);
+send(21,46,5,0,0,0,2,39,7,0,0,3,0);
+send(21,46,5,0,0,0); // older firmware/session doesn't falsely retain timing
+assert.equal(stats.textContent,"FM-1 load 46% · Max reported 82% · Dropouts +3");
 reset.click();
 assert.equal(stats.textContent,"FM-1 load 46% · Max reported — · Dropouts +0");
 send(18,0,...Buffer.from("No new status"));

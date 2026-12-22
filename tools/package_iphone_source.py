@@ -2,10 +2,10 @@
 """Build or verify the portable, unsigned Xcode source download (no signing)."""
 import argparse
 import hashlib
-from pathlib import Path
 import re
 import subprocess
 import zipfile
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 ARCHIVE = ROOT / "downloads/CircuitBuddyDisplay-Xcode.zip"
@@ -99,8 +99,8 @@ def verify(root, archive, readme, extract_root=None):
     source commit in the ZIP and README; checkout content equality is the gate.
     """
     metadata = readme.read_text(encoding="utf-8")
-    source = re.search(r"^Source commit: `([0-9a-f]{40})`$", metadata, re.M)
-    sha = re.search(r"^SHA-256: `([0-9a-f]{64})`$", metadata, re.M)
+    source = re.search(r"^Source commit: `([0-9a-f]{40})`$", metadata, re.MULTILINE)
+    sha = re.search(r"^SHA-256: `([0-9a-f]{64})`$", metadata, re.MULTILINE)
     if source is None or sha is None or hashlib.sha256(archive.read_bytes()).hexdigest() != sha[1]:
         raise ValueError("Download README source or SHA-256 does not match archive")
     paths = checkout_paths(root) + [f"{SDK}/{p}" for p in FONT_PATHS]
@@ -110,7 +110,7 @@ def verify(root, archive, readme, extract_root=None):
     # If the pinned commit is available, also prove that provenance. A shallow
     # merge checkout and the WSL export still have the byte-for-byte input gate.
     if git_checkout(root) and subprocess.run(["git", "-C", str(root), "cat-file", "-e", f"{source[1]}^{{commit}}"],
-                                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+                                              check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
         _, pinned = pinned_files(root, source[1])
         if pinned != expected:
             raise ValueError("Pinned source commit does not match the current Xcode inputs")
@@ -143,8 +143,8 @@ def main():
     if args.action == "pack":
         source, sha = pack(ROOT, args.source, args.archive)
         text = args.readme.read_text(encoding="utf-8")
-        text, n1 = re.subn(r"^Source commit: `[0-9a-f]{40}`$", f"Source commit: `{source}`", text, flags=re.M)
-        text, n2 = re.subn(r"^SHA-256: `[0-9a-f]{64}`$", f"SHA-256: `{sha}`", text, flags=re.M)
+        text, n1 = re.subn(r"^Source commit: `[0-9a-f]{40}`$", f"Source commit: `{source}`", text, flags=re.MULTILINE)
+        text, n2 = re.subn(r"^SHA-256: `[0-9a-f]{64}`$", f"SHA-256: `{sha}`", text, flags=re.MULTILINE)
         if (n1, n2) != (1, 1):
             raise ValueError("Expected one source and hash line in download README")
         args.readme.write_text(text, encoding="utf-8")

@@ -157,6 +157,16 @@
    "do": "Rhythm: tap Sample, hold 4, tap Up once, let go (Resample on Track 4)."
   },
   {
+   "id": "grid-kit-pick",
+   "group": "Buddy Grid",
+   "do": "Rhythm: tap Sample, hold 8, tap Down once, let go (Drum Kit on Track 8)."
+  },
+  {
+   "id": "grid-kit-keys",
+   "group": "Buddy Grid",
+   "do": "Rhythm: play pads 25 and 26 (Track 8's Drum Kit plays the Rhythm's Tracks 1 and 3)."
+  },
+  {
    "id": "grid-track2-hold",
    "group": "Buddy Grid",
    "do": "Rhythm: tap Sample, hold 2 (the Track 2 engine switch)."
@@ -469,7 +479,7 @@
   {
    "id": "bp-knob",
    "group": "Buddy Play",
-   "do": "FM-1: turn K1 three steps."
+   "do": "FM-1: turn K1 three steps left."
   },
   {
    "id": "bp-knob-save",

@@ -54,6 +54,13 @@ static void footer(const CBCanvas *c,const CBLogicalState *s,unsigned color,cons
     if(s->has_status){
         char status[56]; snprintf(status,sizeof status,"FM-1  %d%%   ·   %d dropout%s",s->cpu_pct,s->xruns,s->xruns==1?"":"s");
         label(c,500,325,300,14,s->xruns?AMBER:GRAY,status);
+        if(s->wave_read_phase){
+            char timing[80];
+            if(s->wave_read_phase==2)snprintf(timing,sizeof timing,"Rhythm WAV %s%u ms · FM-1 misses %s%u",
+                s->wave_read_ms==0xfffffffu?"≥":"",s->wave_read_ms,s->wave_read_misses==FULL?"≥":"+",s->wave_read_misses);
+            else snprintf(timing,sizeof timing,"Rhythm WAV read %s",s->wave_read_phase==1?"in progress":"incomplete");
+            label(c,500,365,300,12,s->wave_read_phase==3 || s->wave_read_misses?AMBER:GRAY,timing);
+        }
     }
 }
 static float sample_x(unsigned mark,unsigned start,unsigned end){
