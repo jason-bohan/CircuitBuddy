@@ -119,10 +119,12 @@ void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
         midi(0xafu | (((PICK->bend ? 88u : 80u) + index) << 8) | ((unsigned)(d < 1 ? 1 : d > 127 ? 127 : d) << 16));
         return;
     }
-    /* Shift + Note: one tap chooses every track with no notes in its current pattern,
-     * or, before all eight are read (or on an older host), tracks 3-8 beside Buddy
-     * Backbeat's drums. */
-    if (kind == 2 && value && index == BUTTON_NOTE && PICK->shift && !PICK->keyboard) {
+    /* Note with no track chosen (or Shift + Note in the simulator): one tap chooses every
+     * track with no notes in its current pattern, or, before all eight are read (or on an
+     * older host), tracks 3-8 beside Buddy Backbeat's drums. The Arrhythmia host keeps
+     * Shift for its own UI and never passes it to a module, so on the Rhythm the plain
+     * Note press is the gesture. */
+    if (kind == 2 && value && index == BUTTON_NOTE && !PICK->keyboard && (PICK->shift || !PICK->mask)) {
         unsigned free = PICK->known == 0xffu ? (uint8_t)~PICK->used : 0;
         PICK->mask = free ? free : 0xfcu; PICK->send = 1;
         return;
@@ -146,7 +148,8 @@ void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
     }
     if (index < 8 && ((kind == 1 && (value & 256)) || (kind == 2 && value))) {
         unsigned bit = 1u << index;
-        PICK->mask = PICK->shift ? PICK->mask ^ bit : bit;
+        /* A tap adds or removes one track: Shift never reaches a module on the Rhythm. */
+        PICK->mask ^= bit;
         PICK->send = 1;
     }
     if (kind == 2 && value && index == BUTTON_PROJECTS) {
