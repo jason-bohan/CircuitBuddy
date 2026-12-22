@@ -157,6 +157,27 @@ Each step ends with something we can run. The steps are in order. Estimates are 
 | 5 | **Real sound program on a DSP emulator.** Run the boot stream that the main chip sends on the [dsp56300](https://github.com/dsp56300/dsp56300) interpreter that Arrhythmia's engine harness already uses. That needs two core instances with the shared RAM between them, an SHI slave model that does the bootstrap and word reads and writes, external memory for samples, and the block interrupt and audio output | the Rhythm's own audio, rendered to WAV from the emulator | 5 to 10 |
 | 6 | **Join it to Renode.** Connect step 5 to SPI2 in Renode, keep the two clocks in step, and send the audio to the test hub | the emulated Rhythm plays its own sound in the test hub | 3 to 5 |
 
+### Step 5 in detail
+
+What the [dsp56300](https://github.com/dsp56300/dsp56300) emulator already offers, checked at its 2026-12-09 head:
+
+| Need | State upstream |
+| --- | --- |
+| DSP56300 core, interpreter and JIT | yes |
+| SPI slave side of the SHI, the port the main chip talks to | yes, in the DSP56362 peripherals (added 2026-09) |
+| Bootstrap loader (count, address, words) | yes, fed from the host port today; needs feeding from the SHI |
+| P, X and Y sharing the same words above an address | yes (bridged external memory, through the host MMU) |
+| Two cores sharing RAM `0x030000..0x037FFF` | no. The host-MMU buffer could map one shared block into both cores' memory |
+| DSP56724 memory sizes and its peripheral addresses | no; start from the DSP56362 layout and adjust from what the boot program touches |
+| ESAI audio out and the block clock | ESAI exists; its wiring on the Rhythm is unknown |
+
+Order of work:
+
+1. Build a small harness, in its own GPL-3.0 folder because the emulator is GPL, that runs one core and feeds it the boot download from a trace on the owner's computer.
+2. Add the second core and the shared RAM, then replay a whole trace: boot, notes, knobs.
+3. Answer the main chip's reads from the emulated cores in place of the stand-in, first offline against a trace, then live over a socket from Renode.
+4. Find where the cores write audio and render it to WAV.
+
 Steps 1 to 4 need no DSP code at all and carry little risk. Step 5 is the large, uncertain one. The dsp56300 project models the DSP56362 and DSP56303, not the 56724. The 56724's two cores, shared memory and SHI have to be added, and the stock program may use peripherals we have not seen yet. Step 5 also needs the boot stream as input, so it runs only on the owner's computer.
 
 ## Repeat
