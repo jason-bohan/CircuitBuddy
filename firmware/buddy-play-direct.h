@@ -241,9 +241,14 @@ static void bp_input(int preset,uint32_t fm1_keys,int visible){
         bp_pending=0;
         if(!bp_release(0))return;
     }
-    if(preset && live && visible && direct.job==DR_IDLE && !direct.quiet){
+    /* Tracks just chosen in 08blunt.mod open the page and find the presets at once, as
+       the first PRESETS turn does, so choosing tracks is enough to play. */
+    unsigned find=!preset && direct.bp_auto;
+    if(!live)direct.bp_auto=0;
+    if((preset || find) && live && visible && direct.job==DR_IDLE && !direct.quiet){
+        direct.bp_auto=0;
         if(!bp_release(0))return;
-        if(direct.bp_ready==2 && cb_page==CB_BUDDY_PLAY && bp_step(preset)){
+        if(!find && direct.bp_ready==2 && cb_page==CB_BUDDY_PLAY && bp_step(preset)){
             /* Same pack and tracks: re-select the sample on each track. */
             direct.bp_prepared=0;direct.bp_ready=1;
             direct_status(bp_name());cb_dirty=1;

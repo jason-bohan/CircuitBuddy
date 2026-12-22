@@ -16,7 +16,7 @@ static const uint8_t bp_takes[BP_NAMES][BP_ZONES][2]={{{255,255},{255,21},{255,2
 static const uint8_t bp_roots[BP_ZONES]={48,60,72};
 static struct {
     unsigned connected,quiet,job;
-    uint8_t bp_choice,bp_slot,bp_ready,bp_shown,bp_mask,bp_prepared,bp_found[BP_NAMES],channels[8];
+    uint8_t bp_choice,bp_slot,bp_ready,bp_shown,bp_mask,bp_prepared,bp_auto,bp_found[BP_NAMES],channels[8];
     uint32_t bp_last,bp_pads;
     int8_t bp_pad_octave,bp_turn[16];
     uint8_t bp_pad_vel[25];

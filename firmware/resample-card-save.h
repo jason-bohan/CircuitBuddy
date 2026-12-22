@@ -234,7 +234,8 @@ static void rs_reply(const uint8_t *h,unsigned n){
 static void rs_poll(void){
     if(rs.pending){
         if(direct.job!=DR_IDLE || direct.quiet)return;
-        rs.pending=0;direct_begin(DR_TAKE_WRITE);
+        rs.pending=0;direct.bp_listed=0;   /* the write may replace a Buddy WAV: list the pack again */
+        direct_begin(DR_TAKE_WRITE);
         if(direct.job!=DR_TAKE_WRITE)rs_failed();
         return;
     }

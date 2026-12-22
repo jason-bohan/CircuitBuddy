@@ -23,7 +23,8 @@ def blunt_module(abi=3, patterns=None):
     from unicorn.arm_const import UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3, UC_ARM_REG_SP, UC_ARM_REG_LR
     image = (ROOT / "rhythm-companion/blunt/08blunt.mod").read_bytes()
     magic, size, _, init, tick, event = struct.unpack_from("<4s5I", image)
-    assert magic == b"CRM1" and size == len(image)
+    assert magic in (b"CRM1", b"CRM2") and size == len(image)
+    clock = struct.unpack_from("<I", image, 24)[0] if magic == b"CRM2" else 0
     cpu = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
     cpu.mem_map(0, 0x10000)
     cpu.mem_map(0x0806a000, 0x2000)
@@ -67,6 +68,8 @@ def blunt_module(abi=3, patterns=None):
 
     call.service = service
     call.mailbox = lambda: struct.unpack("<I", cpu.mem_read(0x3f4, 4))[0]
+    call.clock = clock
+    call.led = lambda i: cpu.mem_read(0x8000+i, 1)[0]
     return call, (init, tick, event), messages
 
 
@@ -76,11 +79,9 @@ def announcement(lanes=(6,)):
     call(tick, 0)
     assert not messages
     call(event, 2, lanes[0]-1, 1)
-    call(event, 2, 27, 1)  # Shift-add via the top row
-    for lane in lanes[1:]:
+    for lane in lanes[1:]:  # each top-row tap adds a track: the Rhythm never passes Shift
         call(event, 1, lane-1, 256|100)
         call(event, 1, lane-1, 0)
-    call(event, 2, 27, 0)
     call(tick, 1)
     call(tick, 8)
     call(event, 2, 26, 1)
@@ -108,6 +109,38 @@ class NativeBlunt(unittest.TestCase):
         self.assertRegex(midi.upper(), r"9A 3C [0-7][0-9A-F]")
         self.assertRegex(midi.upper(), r"8A 3C 00")
         self.assertNotRegex(midi.upper(), r"9E 3C")
+
+    def test_choosing_tracks_finds_the_presets_without_a_presets_turn(self):
+        # Jason's bench, 2026-12-22: open Blunt, press Note and play over the beat.
+        beacon = "usbh pkt 0aab7e56"
+        script = (HOST + [beacon, "wait 35", "expect cb_page 18", "wait 50"] +
+                  frame(PREFIX[:6] + [9, 0, 1, 2, 3, 4, 10, 6, 7, *([0]*10), 1]) +
+                  listing(5, 80, "80_Blunt.WAV") + ["wait 60", beacon, "key 7 down", "wait 120", "key 7 up", "wait 60"])
+        out, _, midi = run(script)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertRegex(midi.upper(), r"BA 08 50")
+        self.assertRegex(midi.upper(), r"9A 3C [0-7][0-9A-F]")
+
+    def test_new_tracks_in_the_same_pack_reuse_the_listing(self):
+        # A file session can stop the Rhythm's transport (Jason's bench, 2026-12-22), so the
+        # pack is listed once: choosing other tracks only checks channels (SysEx 49).
+        settings = frame(PREFIX[:6] + [9, 0, 1, 2, 3, 4, 10, 6, 7, *([0]*10), 1])
+        first, second = "usbh pkt 0aab7e56", "usbh pkt 0aab7e57"
+        script = (HOST + [first, "wait 85"] + settings + listing(5, 80, "80_Blunt.WAV") +
+                  ["wait 60", "mark", second, "wait 60"] + settings + ["wait 60", second, "key 7 down", "wait 60"])
+        out, _, midi = run([x for x in script if x != "mark"])
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        lines = midi.upper().splitlines()
+        opens = [i for i, x in enumerate(lines) if "03 40 F7" in x]
+        self.assertEqual(len(opens), 1)                      # one file session in all
+        after = "\n".join(lines[opens[0]:])
+        self.assertRegex(after, r"B6 08 50")                 # track 7 gets the sample
+        self.assertRegex(after, r"96 3C [0-7][0-9A-F]")
+
+    def test_closing_the_picker_does_not_start_a_find(self):
+        out, _, midi = run(HOST + ["usbh pkt 0aab7e50", "wait 60", "key 7 down", "wait 60"])
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertNotRegex(midi.upper(), r"(BA 08|9A 3C)")
 
     def test_other_pack_cannot_select_or_play_an_unrelated_sample(self):
         out, _, midi = run(open_blunt("usbh pkt 0aab7e56", "80_Organ.wav") +
@@ -522,11 +555,9 @@ class SplitKeyboard(unittest.TestCase):
         call(init)
         call(event, 1, lanes[0]-1, 256|100)
         call(event, 1, lanes[0]-1, 0)
-        call(event, 2, 27, 1)
         for lane in lanes[1:]:
             call(event, 1, lane-1, 256|100)
             call(event, 1, lane-1, 0)
-        call(event, 2, 27, 0)
         call(tick, 1)
         messages.clear()
         call(event, 2, 9, 1)  # Note: the pads become the keyboard
@@ -559,16 +590,14 @@ class SplitKeyboard(unittest.TestCase):
         call(event, 2, 9, 1)          # Note again: back to the track picker
         self.assertEqual(messages[1:], [0xa5 | 48 << 8 | 50 << 16, 0xa5 | 48 << 8, 0xa5 | 36 << 8])
         messages.clear()
-        call(event, 1, 0, 256|100)    # the top row picks tracks again
+        call(event, 1, 0, 256|100)    # the top row picks tracks again: track 1 joins 4-6
         call(tick, 1)
-        self.assertEqual(messages, [0x517eab])
+        self.assertEqual(messages, [0xab | 124 << 8 | 0x39 << 16])
 
-    def test_shift_note_chooses_tracks_three_to_eight_in_one_tap(self):
+    def test_note_chooses_tracks_three_to_eight_in_one_tap(self):
         call, (init, tick, event), messages = blunt_module()
         call(init)
-        call(event, 2, 27, 1)
-        call(event, 2, 9, 1)          # Shift + Note: six voices, drums on 1-2 untouched
-        call(event, 2, 27, 0)
+        call(event, 2, 9, 1)          # Note, nothing chosen: six voices, drums on 1-2 untouched
         call(tick, 1)
         self.assertEqual(messages, [0xab | 125 << 8 | 0x7c << 16])
         messages.clear()
@@ -579,7 +608,6 @@ class SplitKeyboard(unittest.TestCase):
     def test_six_tracks_from_the_shortcut_play_a_six_note_chord(self):
         call, (init, tick, event), messages = blunt_module()
         call(init)
-        call(event, 2, 27, 1)
         call(event, 2, 9, 1)
         call(tick, 1)
         beacon = "usbh pkt " + (messages[0]*256 + 10).to_bytes(4, "little").hex()
@@ -592,7 +620,7 @@ class SplitKeyboard(unittest.TestCase):
         # Tracks 3-8 on their channels (track 6 is remapped to channel 11 in open_blunt).
         self.assertEqual(sorted(ons), [0x92, 0x93, 0x94, 0x96, 0x97, 0x9a])
 
-    def test_shift_note_picks_the_tracks_with_empty_patterns_on_host_7474(self):
+    def test_note_picks_the_tracks_with_empty_patterns_on_host_7474(self):
         # Tracks 1, 2 and 5 carry notes; 3, 4, 6, 7 and 8 are empty.
         patterns = [[s % 4 == 0 for s in range(32)] if t in (0, 1, 4) else [False]*32 for t in range(8)]
         call, (init, tick, event), messages = blunt_module(4, patterns)
@@ -604,10 +632,28 @@ class SplitKeyboard(unittest.TestCase):
             frame += 1
         self.assertEqual(sorted(set(asked)), list(range(8)))
         call(tick, frame)
-        call(event, 2, 27, 1)
         call(event, 2, 9, 1)
         call(tick, frame+1)
         self.assertEqual(messages[-1], 0xab | 125 << 8 | 0x6c << 16)
+        call(event, 2, 27, 1)         # the simulator still passes Shift: Shift + Note re-picks
+        call(event, 2, 2, 1)          # track 3 out
+        call(event, 2, 9, 1)
+        call(tick, frame+2)
+        self.assertEqual(messages[-1], 0xab | 125 << 8 | 0x6c << 16)
+
+    def test_play_stays_green_while_the_beat_runs(self):
+        # The module owns every light: without a clock entry Play went dark in Blunt.
+        call, (init, tick, event), messages = blunt_module()
+        self.assertTrue(call.clock)
+        call(init)
+        call(tick, 1)
+        self.assertEqual(call.led(179), 16)
+        call(call.clock, 1, 0, 120)   # START
+        call(tick, 2)
+        self.assertEqual(call.led(179), 185)
+        call(call.clock, 3, 0, 120)   # STOP
+        call(tick, 3)
+        self.assertEqual(call.led(179), 16)
 
     def test_picker_closes_without_leaving_a_read_posted(self):
         call, (init, tick, event), messages = blunt_module(4, [[False]*32]*8)
@@ -618,13 +664,30 @@ class SplitKeyboard(unittest.TestCase):
         self.assertEqual(call(tick, 1), 0)
         self.assertEqual(call.mailbox(), 0)            # withdrawn on exit
 
-    def test_note_does_nothing_before_tracks_are_chosen(self):
+    def test_note_with_no_tracks_chosen_picks_them_and_stays_in_the_picker(self):
+        # The Arrhythmia host keeps Shift for its own UI (devkit_abi3.c route()), so the
+        # plain Note press must pick the tracks; it doesn't open the keyboard yet.
         call, (init, tick, event), messages = blunt_module()
         call(init)
         call(event, 2, 9, 1)
+        call(event, 2, 9, 0)
         call(event, 1, 24, 256|100)
         call(tick, 1)
-        self.assertEqual(messages, [])
+        self.assertEqual(messages, [0xab | 125 << 8 | 0x7c << 16])
+
+    def test_a_tap_adds_or_removes_one_track(self):
+        call, (init, tick, event), messages = blunt_module()
+        call(init)
+        call(event, 2, 9, 1)          # tracks 3-8
+        call(event, 2, 3, 1)          # track 4 out
+        call(event, 1, 5, 256|100)    # track 6 out
+        call(event, 1, 0, 256|100)    # track 1 in
+        call(tick, 1)
+        self.assertEqual(messages, [0xab | 125 << 8 | 0x55 << 16])
+        messages.clear()
+        call(event, 2, 9, 1)          # tracks chosen: Note opens the keyboard
+        call(event, 1, 24, 256|100)
+        self.assertEqual(messages, [0xa5 | 24 << 8 | 50 << 16])
 
     def play(self, steps, lanes=(4, 5, 6)):
         beacon, heartbeat, _ = announcement(lanes)
