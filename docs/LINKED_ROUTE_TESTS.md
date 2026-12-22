@@ -137,8 +137,10 @@ For each step it keeps:
 
 **Known gaps on 2026-12-22, after PRs 682 and 696 and issue [#703](https://github.com/jason-bohan/CircuitBuddy/issues/703) (which closed Buddy Grid Mixer, Mixer + number, which sets a slot's colour with AF 94, Mixer + Note ARP, the kit layout, Formant from Buddy Grid and Track 2's keyboard, [#687](https://github.com/jason-bohan/CircuitBuddy/issues/687)):**
 
-- the record modes and the double-tap panic step (item 5)
+- the record modes (item 5: Rec + 8, Replace, sends AF 115, which only the bridge acts on)
 - the FM-1 Packs browser (item 11)
+
+The double-tap panic step now taps the Rhythm's Play button twice, as a player does. Buddy Grid hears the button, not the clock's Stop, and the FM-1 then sends All Notes Off (CC 123) on all 16 channels, which `test_hub_walkthrough.py` checks. It was never a hub gap: the old step sent two clock Stops, which Buddy Grid doesn't see.
 
 **Not walked yet:** the Track 8 engine sounds (they wait for the sound-chip work).
 

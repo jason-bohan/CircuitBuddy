@@ -207,8 +207,10 @@ STEPS = [
          act=[("rdown", PATTERNS), ("wait", 100)] + pad(1) + [("rup", PATTERNS), ("wait", 2100)],
          expect={"hub_part_section": 2}),
     dict(id="grid-stop", group="Buddy Grid", do="Rhythm: press Stop.", act=[("stop",), ("wait", 200)]),
+    # Buddy Grid hears the Rhythm's Play/Stop button, not the clock's Stop, so the double tap goes
+    # through the panel (as test_hub_controls_chain does); the FM-1 then sends CC 123 on all 16.
     dict(id="grid-panic", group="Buddy Grid", do="Rhythm: press Stop twice quickly (panic).",
-         act=[("stop",), ("wait", 150), ("stop",), ("wait", 200)], gap=5),
+         act=[("rtap", PLAY), ("wait", 100), ("rtap", PLAY), ("wait", 300)]),
     # --- FM-1 pages, driven from the FM-1 panel
     dict(id="fm1-home", group="FM-1", do="FM-1: tap HOME.", act=fm1_tap("HOME"), expect={"cb_page": CB_SYNTH}),
     dict(id="fm1-engines", group="FM-1", do="FM-1: turn SELECT one step right (Choose an engine).",
