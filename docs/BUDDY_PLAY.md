@@ -186,6 +186,44 @@ the fading voice should be replaced first. Repeat for a wide preset with Stereo
 Pairs on and four spare tracks. The host tests verify MIDI ordering, not clicks or
 audible timing on a physical Rhythm.
 
+## Check what the Rhythm records from Buddy Play
+
+Use a disposable sample-only pack. In a fresh project copy, choose two empty
+Rhythm tracks by tapping them individually (do not use Note to auto-pick)
+and a poly preset with Stereo Pairs off. Set a clearly audible
+Attack and Release before saving the baseline. Keep the BPM, pattern and
+preset the same; restore that baseline before each pass:
+
+1. Notes only: arm Rhythm Record, start transport, play C and E together and
+   release together without turning any knobs. Stop and save this test copy.
+2. Cutoff: repeat the notes and sweep FM-1 K1 on the Filter page. Stop and save
+   a different copy. Do not move Output or Pan during either pass.
+3. On the disposable copies, reopen each take and listen. A notes-only pass
+   should replay two tracks. Compare both saves to the original using copied
+   files on the laptop, not paths on the card:
+
+   ```sh
+   python tools/audit_buddy_play_recording.py baseline.ncs notes.ncs --tracks 5 6 --summary
+   python tools/audit_buddy_play_recording.py baseline.ncs cutoff.ncs --tracks 5 6 --summary
+   ```
+
+Use your actual physical tracks in place of 5 and 6. Omit `--summary` for JSON
+with exact locations. The report separates changed note steps, per-microstep
+locks (Cutoff CC 27, Level CC 29, Pan CC 30), and
+changes to a track's steady settings. A base Level or Pan change is not
+recorded automation. A new Level or Pan lock when neither was moved is the
+signal to investigate a recording-safe mode. A removed lock, or zero new notes,
+is not evidence of envelope recording. If either note is missing or another track
+changed unexpectedly, rerun the disposable take before interpreting the locks.
+If the copies are byte-identical, check that the take was saved and copied.
+Before treating zero Level or Pan locks as meaningful, record a separate test
+on the same Rhythm sample tracks with deliberate native Level and Pan moves.
+The comparison should find those moves as locks; if it does not, leave the
+recording-safe mode decision open.
+
+This only compares saved bytes. It does not verify playback or tell you which
+control generated a lock. No firmware mode is changed by this check.
+
 ## Rhythm module reference
 
 Arrhythmia’s FM engine uses one engine with a sound selector. Its pack selects an engine on Track 8, and its FM sound interface addresses 64 factory records. A native Buddy Play design therefore needs a way to map its 81 source IDs across banks or through a different selector, along with a supported source of sample PCM. The full factory-bank player runs in the laptop emulator. The one-preset Blunt rehearsal above uses the native sample-track path. [Arrhythmia engine contract at the audited revision](https://github.com/llcoolkm/arrhythmia/blob/9f4a5e2dc9cecdfb4a3be2c62d5dc48e77632d30/docs/user/engines-dev.md#fm-shaped-sounds) · [CircuitBuddy PCM interface proposal](ARRHYTHMIA_PCM_EXTENSION.md)
