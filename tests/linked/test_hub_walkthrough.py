@@ -86,6 +86,16 @@ class Walkthrough(unittest.TestCase):
         self.assertIn((1, 1, 60), played, "the Snare on beat 2")
         self.assertIsNotNone(play["rhythm_sound"])
 
+    def test_buddy_play_knobs_survive_a_power_cycle(self):
+        by_id = {s["id"]: s for s in self.steps}
+        saved = by_id["bp-knob-save"]["card_files"]
+        self.assertEqual(len(saved), 1)
+        slot, name, ok = saved[0]
+        self.assertTrue(ok, "the knob file reached the card whole")
+        self.assertRegex(name, r"^\d\d_CB Knobs 06-\d{4}\.wav$")   # project 6: Program Change 5
+        again = by_id["bp-saved-pick"]["state"]
+        self.assertEqual((again["knob_slot0"], again["knob_gen0"]), (slot, 1), "a fresh rig read it back")
+
     def test_a_resample_take_reaches_the_card_whole(self):
         written = [s for s in self.steps if s["id"] == "fm1-resample-write"][0]
         self.assertEqual(written["state"]["card_writes"], 1)

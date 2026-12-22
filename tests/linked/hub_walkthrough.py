@@ -289,11 +289,17 @@ STEPS = [
          act=[("turn", "PRESET", 1), ("wait", 1500)]),
     dict(id="bp-knob", group="Buddy Play", scene="buddy-play", do="FM-1: turn K1 three steps.",
          act=[("turn", "K1", 3), ("wait", 300)]),
+    dict(id="bp-knob-save", group="Buddy Play", scene="buddy-play",
+         do="FM-1: press SAVE (the preset's knobs go to a file on the card).",
+         act=fm1_tap("SAVE") + [("wait", 2500)], expect={"card_writes": 1, "knob_slot0": 2, "knob_gen0": 1}),
     dict(id="bp-rhythm-keys", group="Buddy Play", scene="buddy-play",
          do="Rhythm: tap Note (the pads become a keyboard), play pad 25.",
          act=rhythm_tap(NOTE) + pad(24, 300), rsound=True),
     dict(id="bp-release", group="Buddy Play", scene="buddy-play", do="Rhythm: tap Note, then 4, 5 and 6 (no tracks).",
          act=rhythm_tap(NOTE, 3, 4, 5) + [("wait", 300)]),
+    dict(id="bp-saved-pick", group="Buddy Play", scene="buddy-play-saved",
+         do="Power both units off and on, then Rhythm: tap 4, 5 and 6 (Buddy Play reads the saved knobs).",
+         act=rhythm_tap(3, 4, 5) + [("wait", 3000)], expect={"bp_ready": 2, "knob_slot0": 2, "knob_gen0": 1}),
 ]
 
 # Rigs a run of steps can start from: the hub with Buddy Grid, or with Formant on the Rhythm's Track 8
@@ -302,7 +308,9 @@ BLUNT = ROOT / "rhythm-companion/blunt/08blunt.mod"
 BP_CARD = {**CARD, "samples": CARD["samples"] + [
     {"id": 80, "name": "80_Blunt.wav", "rate": 48000,
      "pcm": [int(9000 * ((i * 3) % 200 - 100) / 100) for i in range(4800)]}]}
-SCENES = {"hub": {"native": NATIVE}, "formant": {"track8_module": "formant"}, "buddy-play": {"image": BLUNT, "card": BP_CARD}}
+SCENES = {"hub": {"native": NATIVE}, "formant": {"track8_module": "formant"}, "buddy-play": {"image": BLUNT, "card": BP_CARD},
+          # a fresh rig whose card holds what the last rig saved to its card (the knob file)
+          "buddy-play-saved": {"image": BLUNT, "card": BP_CARD, "carry": True}}
 
 GAPS = {2: "Track 2 engine switch (rides on the engine picker)",
         4: "Buddy Grid Mixer on the hub", 5: "Mixer + Note ARP, panic, record modes (small fixes)",
@@ -336,13 +344,14 @@ class Stamped(list):
 
 
 class Walk:
-    def __init__(self, out, host, image=None, card=CARD, native=None, **chain):
+    def __init__(self, out, host, image=None, card=CARD, native=None, saved=None, **chain):
         self.out = Path(out)
         (self.out / "shots").mkdir(parents=True, exist_ok=True)
         self.c = Chain(host, {}, card=card, hub=True, **chain)
         if image:                           # another Rhythm module in place of Buddy Grid
             self.c.rhythm = RhythmStandin(image=image.read_bytes(), pack=7)
         self.c.card.accept_writes = True     # a Resample SAVE writes to this synthetic card, never a real one
+        self.c.card.samples.update(saved or {})   # files an earlier rig wrote, still on "the same card"
         # The Rhythm's sound: notes the module plays (note_port) and channel messages from the FM-1,
         # each at the FM-1 time it happened, into a sample player of the card's pack
         self.c.rhythm.notes = Stamped(lambda: self.c.fm1_ms)
@@ -458,6 +467,7 @@ class Walk:
         c = self.c
         log_at, notes_at, recv_at = len(c.hub_log), len(c.rhythm.notes), len(c.rhythm.received)
         seq_at = len(self.sequenced)
+        written_at = len(c.card.written)
         started = c.fm1_ms
         sound = f"shots/{n:02d}-{s['id']}.wav"
         c.fm1_cmd("peakreset", lambda t: t.startswith("ok"))
@@ -508,7 +518,8 @@ class Walk:
                     fm1_shot=shot, rhythm_shot=grid, sound=sound, peak_db=round(peak, 1),
                     rhythm_sound=rsound, rhythm_peak_db=round(rpeak, 1),
                     rhythm_voices=[list(v) for v in self.voices.played[played_at:]],
-                    sequenced=len(self.sequenced) - seq_at)
+                    sequenced=len(self.sequenced) - seq_at,
+                    card_files=[[slot, name, ok] for slot, name, ok in c.card.written[written_at:]])
 
     def run(self, steps=STEPS, first=1):
         c = self.c
@@ -554,6 +565,8 @@ def log_text(steps):
                    + "; Rhythm " + (f"peak {s['rhythm_peak_db']:.0f} dBFS" if s["rhythm_sound"] else "silent")
                    + (f"; missed {json.dumps(s['missed'])}" if s["missed"] else "")
                    + (f"; {gap_text(s['gap'])}" if s["gap"] else ""))
+        for slot, name, ok in s.get("card_files", ()):
+            out.append(f"#  card took slot {slot} \"{name}\"" + ("" if ok else " (size or CRC wrong)"))
         if s["changed"]:
             out.append("#  FM-1 state " + ", ".join(f"{k} {a}->{b}" for k, (a, b) in s["changed"].items()))
         if s["rhythm_notes"]:
@@ -647,11 +660,17 @@ def walk(out, host=None, steps=STEPS):
     results = []
     with tempfile.TemporaryDirectory() as folder:
         host = host or build_serve_host(folder, hub=True)
+        saved = {}
         for scene, group in itertools.groupby(steps, key=lambda s: s.get("scene", "hub")):
-            w = Walk(out, host, **SCENES[scene])
+            options = dict(SCENES[scene])
+            if options.pop("carry", False):
+                options["saved"] = dict(saved)
+            w = Walk(out, host, **options)
             try:
                 results += w.run(list(group), first=len(results) + 1)
             finally:
+                card = w.c.card
+                saved.update({slot: card.samples[slot] for slot, _, ok in card.written if ok and slot in card.samples})
                 w.close()
     return results
 
