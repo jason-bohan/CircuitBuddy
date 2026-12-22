@@ -9,7 +9,7 @@ const PHRASE_NOTES = 512;
 
 export function createState() {
   return {logical: false, version: 0, features: 0, page: 0, track: 0, engine: 0, revision: 0, title: "",
-    k1: [0, 0, 0], k2: [0, 0, 0], synth: null, buddy: null, has_status: false, cpu_pct: 0, xruns: 0, playing: false, record_mode: 0, bar_origin: 0, bar: 0, step: 0, tick: 0, bpm_x10: 0,
+    k1: [0, 0, 0], k2: [0, 0, 0], synth: null, buddy: null, has_status: false, cpu_pct: 0, xruns: 0, wave_read: null, playing: false, record_mode: 0, bar_origin: 0, bar: 0, step: 0, tick: 0, bpm_x10: 0,
     trim: [0, 0], loop: [0, 0], active_pair: 0, fine: false, duration_ms: 0, peaks: [], cursor: CURSOR_NONE,
     view: [0,16383], dest: {pad: 0, name: 0, state: 0}, phrase_track: 0, phrase_bars: 0, notes: [],
     rack: Array.from({length: 8}, () => [0, 0, 0]), kit_held: 0, kit_hit: 0, kit_selected: 0, kit_colour: [0, 1, 2, 3, 4, 5, 6, 7],
@@ -61,7 +61,13 @@ function apply(s, cmd, p) {
       if (s.engine === 4) s.synth.bass = n >= 24 && p.slice(17, 23).every(v => v < 128) && p[23] <= 16
         ? {envmod: p[17], decay: p[18], accent: p[19], drive: p[20], wave: p[21], slide: p[22], preset: p[23]} : null;
       return true;
-    case MSG.STATUS: if (n < 5) return false; s.has_status = true; s.cpu_pct = p[0]; s.xruns = u14(p, 1); return true;
+    case MSG.STATUS:
+      if (n < 5) return false;
+      s.has_status = true; s.cpu_pct = p[0]; s.xruns = u14(p, 1);
+      // Optional timing extension is independent of the page and absent on older firmware.
+      s.wave_read = n === 12 && p[5] >= 1 && p[5] <= 3
+        ? {phase:p[5], ms:p[5] === 2 ? u28(p,6) : 0, misses:p[5] === 2 ? u14(p,10) : 0} : null;
+      return true;
     case MSG.MARKERS:
       if (n < 11 || u14(p,0) >= u14(p,2) || u14(p,4) >= u14(p,6)) return false;
       s.trim = [u14(p, 0), u14(p, 2)]; s.loop = [u14(p, 4), u14(p, 6)];
