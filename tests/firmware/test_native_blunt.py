@@ -750,6 +750,32 @@ class RhythmKnobsAndVoices(unittest.TestCase):
         for ch in (3, 4, 10):
             self.assertEqual([v for _, s, k, v in ccs if s == 0xb0 + ch and k == 27][-1], 100)
 
+    def test_held_mixer_turns_the_knobs_into_track_levels(self):
+        call, (init, tick, event), messages = blunt_module()
+        call(init)
+        call(event, 1, 3, 256 | 100)
+        call(event, 1, 3, 0)
+        call(event, 2, 14, 1)              # hold Mixer
+        call(event, 5, 0, 0xffff & -5)     # knob 1: the drum track down five
+        call(event, 5, 3, 2)               # knob 4: a Buddy Play track
+        call(event, 2, 14, 0)
+        call(event, 5, 0, 1)               # Mixer released: the macro again
+        self.assertEqual(messages, [0xaf | 48 << 8 | 59 << 16, 0xaf | 51 << 8 | 66 << 16,
+                                    0xaf | 80 << 8 | 65 << 16])
+
+    def test_mixer_sets_a_drum_level_and_buddy_play_output(self):
+        def mix(knob, detents):
+            msg = 0xaf | ((48 + knob) << 8) | ((64 + detents) << 16)
+            return "usbh pkt " + (msg*256 + 10).to_bytes(4, "little").hex()
+        midi = self.play("80_Blunt.wav", [mix(0, -30), mix(0, -10)])
+        ccs = cc_events(midi)
+        self.assertEqual([v for _, s, k, v in ccs if s == 0xb0 and k == 29], [70, 60])   # track 1 from 100
+        quiet = self.play("80_Blunt.wav", [mix(3, -60)], keys=(7,))
+        loud = self.play("80_Blunt.wav", [], keys=(7,))
+        level = lambda m: max(v for _, s, k, v in cc_events(m) if s == 0xb3 and k == 29)
+        self.assertLess(level(quiet), level(loud))                                     # Output on track 4
+        self.assertFalse([1 for _, s, k, v in cc_events(quiet) if s == 0xb0])        # the drums untouched
+
     def test_held_sample_rec_turns_knobs_one_and_two_into_pitch_and_mod(self):
         call, (init, tick, event), messages = blunt_module()
         call(init)

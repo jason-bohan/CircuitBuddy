@@ -224,6 +224,10 @@ static void bp_input(int preset,uint32_t fm1_keys,int visible){
         }
         direct.bp_turn[m]=0;
     }
+    if(direct.bp_out_turn){   /* Mixer held in 08blunt.mod on a Buddy Play track */
+        if(live && bp_knob_turn(BPK_OUTPUT,direct.bp_out_turn))cb_dirty=1;
+        direct.bp_out_turn=0;
+    }
     if(direct.bp_pad_octave){
         cb_keyboard_octave((int)cb_octave+(direct.bp_pad_octave>0?1:-1));
         direct.bp_pad_octave=0;cb_dirty=1;
