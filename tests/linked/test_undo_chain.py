@@ -4,7 +4,11 @@ Rhythm's Rec while the Rhythm plays. Holding FM-1 REC sends the undo request
 (AF 75 06). The real bridge shows it pending on the FM-1's cue band, removes the
 take at the next bar, shows the result and stores the empty phrase. A second
 hold has nothing to undo. While a pass is armed, a hold finishes it instead and
-keeps the take. Nothing restarts or writes the Rhythm patterns."""
+keeps the take. Nothing restarts or writes the Rhythm patterns.
+
+UndoHubChain runs both checks on the test hub with no bridge (#744): Bass is picked on the
+FM-1, the Rhythm's REC (AF 109) arms Track 3's part in the FM-1 (firmware/hub-parts.h), and a
+held FM-1 REC undoes the take at once, since nothing waits on a bridge's bar line."""
 import json
 import sys
 import tempfile
@@ -103,6 +107,78 @@ class UndoChain(unittest.TestCase):
         self.assertEqual(c.reports[reports:], ["Track 3 (Bass) · IDLE · overdub"], "finished, not undone")
         self.assertEqual([n["pitch"] for n in self.notes().values()], [PITCH])
         self.assertEqual(c.rhythm.pattern_writes, [])
+
+@unittest.skipIf(unicorn is None, "unicorn is not installed")
+@unittest.skipUnless(node_ok(), "Node 26 or later is not installed")
+class UndoHubChain(unittest.TestCase):
+    """The same on the test hub: the FM-1 keeps the part, so the checks read the FM-1."""
+    IDLE, ARMED, RECORDING = 4, 1, 3      # hub_part_rec
+
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.folder.cleanup)
+        cls.host = build_serve_host(cls.folder.name, hub=True)
+
+    def setUp(self):
+        self.c = c = Chain(self.host, {}, hub=True)
+        self.addCleanup(c.close)
+        c.pump(1500)
+        c.rhythm_tap(SAMPLE)
+        c.rhythm_tap(2)
+        c.pump(200)
+        c.fm1_turn("SELECT", 2)             # Bass on the FM-1's engine picker
+        c.pump(100)
+        c.fm1_tap("SEL")
+        c.pump(200)
+        c.rhythm_tap(NOTE)
+        c.pump(200)
+        c.rhythm_start()
+        c.pump(200)
+        self.rhythm_rec()
+        self.assertEqual(c.fm1_value("hub_part_rec"), self.RECORDING, c.hub_log_text())
+        c.fm1_key(KEY, 100)
+        c.pump(120)
+        c.fm1_key(KEY, 0)
+        c.pump(400)
+        self.rhythm_rec()                   # finish the take
+        self.assertEqual(c.fm1_value("hub_part_rec"), self.IDLE)
+        self.assertEqual(c.fm1_value("hub_part_notes"), 1)
+        self.assertEqual(c.fm1_value("hub_part_pitch"), PITCH)
+
+    def rhythm_rec(self):
+        c = self.c
+        c.rhythm_press(REC)
+        c.rhythm_press(REC, False)
+        c.pump(300)
+
+    def hold_rec(self, ms):
+        c = self.c
+        c.fm1_buttons("REC")
+        c.pump(ms)
+        c.fm1_buttons()
+        c.pump(300)
+
+    def test_holding_fm1_rec_undoes_the_take_at_once(self):
+        c = self.c
+        self.hold_rec(800)
+        self.assertEqual(c.fm1_value("hub_part_notes"), 0, "the take is gone")
+        self.hold_rec(800)                  # one level only: nothing more to undo
+        c.pump(500)
+        self.assertEqual(c.fm1_value("hub_part_notes"), 0)
+        self.assertEqual(c.rhythm.restarts, 0)
+        self.assertEqual(c.rhythm.pattern_writes, [])
+
+    def test_a_hold_while_armed_finishes_the_pass_and_keeps_the_take(self):
+        c = self.c
+        self.rhythm_rec()                   # a new pass
+        self.assertEqual(c.fm1_value("hub_part_rec"), self.RECORDING)
+        self.hold_rec(800)
+        c.pump(500)
+        self.assertEqual(c.fm1_value("hub_part_rec"), self.IDLE, "finished, not undone")
+        self.assertEqual(c.fm1_value("hub_part_notes"), 1)
+        self.assertEqual(c.rhythm.pattern_writes, [])
+
 
 if __name__ == "__main__":
     unittest.main()
