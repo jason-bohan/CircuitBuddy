@@ -77,6 +77,7 @@ Data addresses can be 17 bits or wider, for example `0x30410`. The DSP56724's sh
 | A note-on entry is word 0 = `9t vv 0t`, word 1 = `00 00 00`: `t` is the track minus one and `vv` the velocity. Track 1 at velocity 100 is `90 64 00`, track 2 is `91 64 01` | OBS |
 | Before each note-on entry the main chip writes `0000ff` to local X:`0x0095 + t` | OBS (meaning unknown) |
 | After the entry it writes the new producer index to `0b 07b5`. When its copy says the ring is full it first reads `0b 07b6` (consumer) and `0b 07b5` | OBS |
+| The ring is exactly 16 entries, `0b 0410..042f`. With the consumer index reading 0, the firmware treated the ring as reset, wrote the 16th note at `0410` and set the producer to 1. When the stand-in answered 15 for both indices, it wrote entry 15 at `042e` and wrapped the producer to 0 | OBS (recorder and stand-in runs) |
 | Stop sends one entry per track: word 0 = `8t 00 0t`, word 1 = `00 00 03`, then one more for track 1 | OBS |
 | A MIDI note-off on a one-shot drum track sends nothing | OBS |
 | Word 1 of a note-on, which may carry the sample slot or pitch, was 0 in every note we sent. The empty synthetic card may explain that | unknown |
@@ -118,6 +119,8 @@ Even when nothing happens the main chip reads Y:`0x002F` of the selected core ab
 
 The first capture (2026-12-22) used `tools/rhythm-renode/dsp_trace.py run`. It recorded 17 simulated seconds: boot, USB, a note on every track, three velocities, nine CCs on track 1 at three values each, then Start and Stop. The tables above marked "first capture" come from it.
 
+A second run with the memory-backed stand-in booted to USB just the same and produced the same notes, stop entries and knob writes, with the ring indices now consistent. The firmware also sends 8 ring entries during boot. The stand-in treats Y:`0x002B` (boot status), Y:`0x002F` (the constant poll) and the sample-memory mailboxes as words the DSP owns: it logs the main chip's writes there but answers 0, as a finished request would read. Some reads arrive with their `40 00 00` frame in a separate transfer; both the decoder and the stand-in handle that.
+
 The Renode Rhythm clocks the whole boot download out on SPI2 and gets past the handshake with a one-word stand-in. It then boots to USB, and the live USB bridge and the Go CR tests run on it. The stand-in answers nothing else. Every later DSP read returns zero and every write is dropped. So the emulated Rhythm makes no sound, and sample loads may stall or fail. The recorder (`RhythmDspRecorder`) answers the same way and also logs every frame.
 
 ## Roadmap
@@ -128,7 +131,7 @@ Each step ends with something we can run. The steps are in order. Estimates are 
 | --- | --- | --- | --- |
 | 1 ✓ | **Bus recorder.** Replace the one-word stand-in with a recorder. It logs every frame with its time, core select and ready pins, and keeps the handshake answer | a raw trace of every exchange: boot, pack load, notes, knob turns | 1 |
 | 2 ✓ | **Frame decoder.** An offline tool that turns the trace into reads, writes, bootstrap blocks and bulk transfers, with addresses and values. Check it against the known addresses above: ring writes at `0x30410`, producer at `0x307B5`, the mailboxes | the frame format confirmed or corrected, and a readable log | 1 |
-| 3 ✱ | **Memory-backed stand-in.** Keep a word store per core and for shared RAM. Writes land, reads return what was written. It consumes the note ring and clears mailboxes the way the DSP would. Pack loads and sample uploads then finish instead of stalling | a booted Rhythm that loads packs, and a log of every note and setting it sends | 2 |
+| 3 ✓ | **Memory-backed stand-in.** Keep a word store per core and for shared RAM. Writes land, reads return what was written. It consumes the note ring and clears mailboxes the way the DSP would. Pack loads and sample uploads then finish instead of stalling | a booted Rhythm that loads packs, and a log of every note and setting it sends | 2 |
 | 4 | **Protocol catalogue.** Play pads, the sequencer, each knob, mixer, FX and a pack load in the emulator. Tabulate which addresses and words each one produces | the command list for notes, samples, levels and effects, each marked observed | 2 to 3 |
 | 5 | **Real sound program on a DSP emulator.** Run the boot stream that the main chip sends on the [dsp56300](https://github.com/dsp56300/dsp56300) interpreter that Arrhythmia's engine harness already uses. That needs two core instances with the shared RAM between them, an SHI slave model that does the bootstrap and word reads and writes, external memory for samples, and the block interrupt and audio output | the Rhythm's own audio, rendered to WAV from the emulator | 5 to 10 |
 | 6 | **Join it to Renode.** Connect step 5 to SPI2 in Renode, keep the two clocks in step, and send the audio to the test hub | the emulated Rhythm plays its own sound in the test hub | 3 to 5 |

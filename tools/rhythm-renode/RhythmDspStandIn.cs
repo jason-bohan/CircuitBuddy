@@ -73,6 +73,17 @@ namespace Antmicro.Renode.Peripherals.SPI
                 // The strobe may come just before or just after the select line falls: take any pulse since the last frame.
                 command = strobeSeen;
                 strobeSeen = false;
+                if(!command && splitRead)
+                {
+                    // A read whose 40 00 00 frame came in its own transfer: answer in this one.
+                    replyBase = 0;
+                }
+                else
+                {
+                    readCommand = -1;
+                    replyBase = 3;
+                }
+                splitRead = false;
             }
             if(index < 3)
             {
@@ -80,22 +91,36 @@ namespace Antmicro.Renode.Peripherals.SPI
                 if(index == 2 && command && (frame & 0x800000) != 0)
                 {
                     pendingRead = Read(frame & 0x7fffff);
+                    if((frame & 0x7fffff) == BootStatus && !booted)
+                    {
+                        StatusQueryMatches++;
+                        booted = true;
+                    }
                     readCommand = frame;
+                }
+                if(replyBase == 0 && readCommand >= 0)
+                {
+                    return Reply(index);
                 }
                 return 0;
             }
-            if(index < 6 && readCommand >= 0)
+            if(index < 6 && readCommand >= 0 && replyBase == 3)
             {
-                var reply = (byte)(pendingRead >> (8 * (5 - index)));
-                if(index == 5)
-                {
-                    Reads++;
-                    Log("R {0:x2}:{1:x4} {2:x6}", (readCommand >> 16) & 0x7f, readCommand & 0xffff, pendingRead);
-                }
-                return reply;
+                return Reply(index - 3);
             }
             BulkBytes++;
             return 0;
+        }
+
+        private byte Reply(int index)
+        {
+            var reply = (byte)(pendingRead >> (8 * (2 - index)));
+            if(index == 2)
+            {
+                Reads++;
+                Log("R {0:x2}:{1:x4} {2:x6}", (readCommand >> 16) & 0x7f, readCommand & 0xffff, pendingRead);
+            }
+            return reply;
         }
 
         public void FinishTransmission() { }
@@ -111,6 +136,8 @@ namespace Antmicro.Renode.Peripherals.SPI
             selectLevel = true;
             transferBytes = 0;
             readCommand = -1;
+            replyBase = 3;
+            splitRead = booted = false;
         }
 
         public void StartLog(string path)
@@ -165,7 +192,6 @@ namespace Antmicro.Renode.Peripherals.SPI
         {
             transferBytes = 0;
             frame = 0;
-            readCommand = -1;
         }
 
         private void EndTransfer()
@@ -181,7 +207,12 @@ namespace Antmicro.Renode.Peripherals.SPI
             if(command)
             {
                 writeAddress = (frame & 0x800000) != 0 ? -1 : frame;
+                splitRead = (frame & 0x800000) != 0;
                 return;
+            }
+            if(replyBase == 0)
+            {
+                return;                                 // the second half of a split read, not data
             }
             if(writeAddress < 0)
             {
@@ -194,14 +225,13 @@ namespace Antmicro.Renode.Peripherals.SPI
         private long Read(long key)
         {
             long value;
+            if(DspOwned.Contains(key))
+            {
+                return key == BootStatus && !booted ? 1 : 0;
+            }
             if(memory.TryGetValue(key, out value))
             {
                 return value;
-            }
-            if(key == BootStatus)
-            {
-                StatusQueryMatches++;
-                return 1;
             }
             return 0;
         }
@@ -238,6 +268,10 @@ namespace Antmicro.Renode.Peripherals.SPI
 
         // Command-frame keys (first byte without the read bit, then 16 address bits), build 7474.
         private const long BootStatus = 0x00802b;     // Y:0x002B, polled until nonzero after the download
+        // Words the DSP answers itself: the main chip writes requests there and waits for the DSP to clear them,
+        // so the stand-in logs the write but always reads 0 (the boot status reads 1 once). Y:0x002F is polled
+        // about 6,600 times a second; it read 0 on the first capture and the firmware ran normally.
+        private static readonly HashSet<long> DspOwned = new HashSet<long> { BootStatus, 0x00802f, 0x0b72fb, 0x0b7300, 0x0b72fe };
         private const long RingBase = 0x0b0410;       // shared 0x30410, 16 entries of two words
         private const long RingProducer = 0x0b07b5;
         private const long RingConsumer = 0x0b07b6;
@@ -248,8 +282,8 @@ namespace Antmicro.Renode.Peripherals.SPI
         private readonly Dictionary<long, long> memory = new Dictionary<long, long>();
         private StreamWriter log;
         private ulong shiftRegister;
-        private bool wired, strobeSeen, strobeLevel, selectLevel, command;
-        private int transferBytes;
+        private bool wired, strobeSeen, strobeLevel, selectLevel, command, splitRead, booted;
+        private int transferBytes, replyBase;
         private long frame, readCommand, pendingRead, writeAddress, consumer;
     }
 }

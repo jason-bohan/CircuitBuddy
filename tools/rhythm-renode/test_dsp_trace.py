@@ -80,6 +80,7 @@ class OperationsTest(unittest.TestCase):
         lines += frame(us + 40, (0x000000,), False)
         lines += frame(us + 50, (0x0B07B5,), True) + frame(us + 60, (0x000009,), False)
         lines += frame(us + 70, (0x8B07B6, 0x400000), True, [0, 0, 0, 0, 0, 5])
+        lines += frame(us + 80, (0x80802F,), True) + frame(us + 90, (0x400000,), False, [0, 0, 7])
         return lines
 
     def test_strobe_found_and_ops(self):
@@ -89,10 +90,10 @@ class OperationsTest(unittest.TestCase):
         self.assertEqual(strobe, "D0+")
         ops = dsp_trace.operations(fb, strobe)
         self.assertEqual(ops[10:], [("W", 0x000095, [0xFF]), ("W", 0x0B0420, [0x906400, 0]),
-                                     ("W", 0x0B07B5, [9]), ("R", 0x8B07B6, 5)])
+                                     ("W", 0x0B07B5, [9]), ("R", 0x8B07B6, 5), ("R", 0x80802F, 7)])
         summary = dsp_trace.summarize_ops(ops)
-        self.assertEqual(summary["reads"], {"00:802f": 10, "0b:07b6": 1})
-        self.assertEqual(summary["reads_nonzero"], {"0b:07b6": 1})
+        self.assertEqual(summary["reads"], {"00:802f": 11, "0b:07b6": 1})
+        self.assertEqual(summary["reads_nonzero"], {"0b:07b6": 1, "00:802f": 1})
         self.assertEqual(summary["writes"], ["00:0095 = 0000ff", "0b:0420 = 906400 000000", "0b:07b5 = 000009"])
         self.assertEqual(dsp_trace.summarize_ops(ops, values=False)["writes"][1], "0b:0420 x2")
 

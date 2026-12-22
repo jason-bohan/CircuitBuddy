@@ -249,7 +249,7 @@ def find_strobe(fb):
     if len(reads) < 8 or not singles:
         return None
     best = None
-    for tok in set().union(*reads):
+    for tok in sorted(set().union(*reads)):
         r = sum(tok in p for p in reads) / len(reads)
         s1 = sum(tok in p for p in singles) / len(singles)
         if r >= 0.95 and s1 < 0.95 and (best is None or s1 < best[1]):
@@ -277,6 +277,13 @@ def operations(fb, strobe):
             continue
         w = fr[0]["mosi"]
         command = strobe in pre if strobe else None
+        if command is False and w == 0x400000 and ops and ops[-1][0] == "r":
+            ops[-1] = ("R", ops[-1][1], fr[0]["miso"])     # a read split over two transfers
+            continue
+        if command and w & 0x800000:
+            ops.append(("r", w))                              # a read command alone; its 40 00 00 should follow
+            cur = None
+            continue
         if command:
             cur = ["W", w, []]
             ops.append(cur)
@@ -284,7 +291,7 @@ def operations(fb, strobe):
             cur[2].append(w)
         else:
             ops.append(("?", [w]))
-    return [tuple(o) if isinstance(o, list) else o for o in ops]
+    return [tuple(o) if isinstance(o, list) else ("?", [o[1]]) if o[0] == "r" else o for o in ops]
 
 
 def address(cmd):
