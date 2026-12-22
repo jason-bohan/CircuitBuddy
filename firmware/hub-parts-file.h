@@ -17,9 +17,9 @@
  * the CRC, then the name.
  *
  * Each project keeps at most two such files, "CB Parts PP-GGGG.wav" (project PP from 01,
- * generation GGGG). A save always writes over the older of the two (or a slot the listing
- * shows empty), so the newest copy survives a failed write. Loading reads the newest, and
- * the other if that read fails.
+ * generation GGGG). Before overwriting either file, SAVE reads and verifies the other
+ * without touching the edited parts: prefer keeping the newest, fall back to the older
+ * if that is the only readable copy. Loading reads the newest, and the other if it fails.
  *
  * SAVE on the FM-1 (a Tracks 2-8 engine page or its roll) writes; nothing writes on its own.
  * When the Rhythm loads a project (its Program Change), the parts in RAM are cleared, since
@@ -37,11 +37,11 @@
 #define HPF_NONE 255u
 #define HPF_RECORDS (2u*HP_PARTS)
 enum { HPF_IDLE, HPF_LOAD_SETTINGS, HPF_LOAD_LIST, HPF_READING, HPF_SAVE_SETTINGS, HPF_SAVE_LIST,
-       HPF_BEGIN, HPF_HEADER, HPF_STREAM, HPF_BLOCK_ACK, HPF_CRC, HPF_NAME };
+       HPF_VERIFY, HPF_BEGIN, HPF_HEADER, HPF_STREAM, HPF_BLOCK_ACK, HPF_CRC, HPF_NAME };
 struct hpf_state {
     uint8_t phase, slot[2], tried, target, block, glen, gi, grp[7];
     uint8_t load_pending, flags, pack, project;
-    uint8_t rd_rec, rd_hdr, rd_bad, rd_nb, rd_note[4], rd_flags, rd_parts, rd_layout[9];   /* rd_parts: the file's parts a section */
+    uint8_t rd_rec, rd_hdr, rd_bad, rd_nb, rd_note[4], rd_flags, rd_parts, rd_bars, rd_layout[9]; /* rd_parts: records per section */
     uint16_t gen[2], newgen, readgen, size, pos, block_len, wire, wire_len, crc_lo, crc_hi;
     uint16_t rd_size, rd_left, rd_count;
     uint16_t cur_rec, cur_note, cur_sub, notes;   /* the write's cursor through the records */
@@ -69,6 +69,9 @@ static void hpf_release(void){
 }
 static int hpf_phase(void){struct hpf_state *f=hpf(0);return f?f->phase:-1;}
 static int hpf_busy(void){struct hpf_state *f=hpf(0);return f && f->phase>=HPF_SAVE_SETTINGS;}
+static int hpf_same_project(struct hpf_state *f){
+    return direct.have_pack && direct.known_project && f->pack==direct.pack && f->project==direct.project;
+}
 static void hpf_digits(uint8_t *o,uint32_t v){for(unsigned i=0;i<8;i++)o[i]=(uint8_t)((v>>(28-4*i))&15u);}
 static int hpf_newer(unsigned a,unsigned b){unsigned d=(a+9999u-b)%9999u;return d && d<5000u;}
 
@@ -119,13 +122,12 @@ static void hpf_project(void){
     hp_clear();
     struct hpf_state *f=hpf(1);
     if(!f)return;
-    if(f->phase<HPF_SAVE_SETTINGS)f->phase=HPF_IDLE;
+    if(f->phase<HPF_SAVE_SETTINGS || f->phase==HPF_VERIFY)f->phase=HPF_IDLE;
     f->load_pending=1;
 }
 static void hpf_start_read(struct hpf_state *f,unsigned which){
     f->tried=(uint8_t)which;f->rd_rec=0;f->rd_hdr=0;f->rd_bad=0;f->rd_nb=0;f->rd_size=0;f->rd_left=0;f->rd_flags=0;f->rd_parts=0;
-    hp_clear();
-    f->phase=HPF_READING;
+    if(f->phase!=HPF_VERIFY){hp_clear();f->phase=HPF_READING;}
     direct_begin(DR_PART_READ);
 }
 static void hpf_read_byte(unsigned pos,uint8_t b){
@@ -141,16 +143,17 @@ static void hpf_read_byte(unsigned pos,uint8_t b){
     unsigned p=pos-44;
     if(p<4){if(b!=(uint8_t)"CBP1"[p])f->rd_bad=1;return;}
     if(p==4){if(b!=1 && b!=2)f->rd_bad=1;f->rd_parts=(uint8_t)(b==1?HP_PARTS-1:HP_PARTS);return;}
-    if(p==5){f->rd_flags=b;return;}
+    if(p==5){f->rd_flags=b;if(b&~3u)f->rd_bad=1;return;}   /* bit 1: the kit layout follows */
     if(p==6){f->readgen=b;return;}
     if(p==7){f->readgen|=(uint16_t)(b<<8);return;}
     if(f->rd_rec>=2u*f->rd_parts && (f->rd_flags&2u) && f->rd_hdr<9){f->rd_layout[f->rd_hdr++]=b;return;}
     if(f->rd_rec>=2u*f->rd_parts){f->rd_bad=1;return;}
-    struct hp_dir *d=hp_table(1);
-    if(!d){f->rd_bad=1;return;}
-    /* the record as this build numbers them: a version 1 file has no Track 2 part */
+    int verify=f->phase==HPF_VERIFY;
+    struct hp_dir *d=verify?0:hp_table(1);
+    if(!verify && !d){f->rd_bad=1;return;}
+    /* The record as this build numbers it: v1 omits Track 2 in both sections. */
     unsigned r=f->rd_parts==HP_PARTS?f->rd_rec:f->rd_rec/f->rd_parts*HP_PARTS+f->rd_rec%f->rd_parts+1u;
-    if(r>=HP_PARTS && (f->rd_flags&1u) && d->other_page==HP_NONE){
+    if(!verify && r>=HP_PARTS && (f->rd_flags&1u) && d->other_page==HP_NONE){
         /* the Fill exists: an empty table, filled by the records that follow */
         uint16_t page=hp_lease();
         if(page==HP_NONE){f->rd_bad=1;return;}
@@ -159,16 +162,17 @@ static void hpf_read_byte(unsigned pos,uint8_t b){
         memset(o,0,sizeof(struct hp_part)*HP_PARTS);
         for(unsigned i=0;i<HP_PARTS;i++){for(unsigned k=0;k<HP_PAGES;k++)o[i].pages[k]=HP_NONE;o[i].bars=1;}
     }
-    struct hp_part *part=r<HP_PARTS?&d->parts[r]:(f->rd_flags&1u) && d->other_page!=HP_NONE?(struct hp_part *)track_pcm[d->other_page]+(r-HP_PARTS):0;
+    struct hp_part *part=verify?0:r<HP_PARTS?&d->parts[r]:(f->rd_flags&1u) && d->other_page!=HP_NONE?(struct hp_part *)track_pcm[d->other_page]+(r-HP_PARTS):0;
     if(f->rd_hdr<3){
         if(f->rd_hdr==0){
             if(b<1 || b>HP_MAX_BARS){f->rd_bad=1;return;}
+            f->rd_bars=b;
             if(part)part->bars=b;
         }else if(f->rd_hdr==1)f->rd_count=b;
         else f->rd_count|=(uint16_t)(b<<8);
         f->rd_hdr++;
         if(f->rd_hdr==3){
-            if(f->rd_count>HP_PAGES*HP_NOTES_PAGE){f->rd_bad=1;return;}
+            if(f->rd_count>HP_PAGES*HP_NOTES_PAGE || (r>=HP_PARTS && !(f->rd_flags&1u) && f->rd_count)){f->rd_bad=1;return;}
             f->rd_left=f->rd_count;f->rd_nb=0;
             if(!f->rd_left){f->rd_rec++;f->rd_hdr=0;}
         }
@@ -178,16 +182,24 @@ static void hpf_read_byte(unsigned pos,uint8_t b){
     if(f->rd_nb<4)return;
     f->rd_nb=0;
     struct hp_note n={f->rd_note[0],f->rd_note[1],f->rd_note[2],f->rd_note[3]};
-    if(part && (n.step>=part->bars*16u || n.pitch<29 || n.pitch>103 || !n.velocity || !hp_add(part,n)))f->rd_bad=1;
+    if(n.step>=f->rd_bars*16u || n.pitch<29 || n.pitch>103 || !n.velocity || (part && !hp_add(part,n)))f->rd_bad=1;
     if(!--f->rd_left){f->rd_rec++;f->rd_hdr=0;}
 }
 static unsigned hpf_payload_of(unsigned notes){return 8u+3u*HPF_RECORDS+4u*notes;}
+static void hpf_start_write(struct hpf_state *f,unsigned target);
 static int hpf_read_done(void){
     struct hpf_state *f=hpf(0);
     struct hp_dir *d=hp_table(0);
-    if(!f || !d || f->rd_bad || !f->rd_parts || f->rd_rec!=2u*f->rd_parts || f->readgen!=f->gen[f->tried] ||
+    if(!f || f->rd_bad || !f->rd_parts || f->rd_rec!=2u*f->rd_parts || f->readgen!=f->gen[f->tried] ||
        ((f->rd_flags&2u) && f->rd_hdr!=9) ||
        44u+f->rd_size>direct.declared)return 0;
+    if(f->phase==HPF_VERIFY){
+        /* The direct reader verified the CRC. Keep this readable generation;
+           verification never leases part pages or replaces the edited notes. */
+        if(!hpf_same_project(f))return 0;
+        hpf_start_write(f,f->slot[1u-f->tried]);return 1;
+    }
+    if(!d)return 0;
     f->phase=HPF_IDLE;
     direct_end();direct.quiet=plat_ms()+250;
     if(f->rd_flags&2u)hub_layout_loaded(f->rd_layout);
@@ -255,7 +267,7 @@ static int hpf_send(const uint8_t *body,unsigned len){
 }
 static int hpf_header(struct hpf_state *f){
     uint8_t b[1+8+3+1+8];
-    b[0]=1;hpf_digits(b+1,0);b[9]=5;b[10]=direct.pack;b[11]=f->target;b[12]=1;
+    b[0]=1;hpf_digits(b+1,0);b[9]=5;b[10]=f->pack;b[11]=f->target;b[12]=1;
     hpf_digits(b+13,f->size);
     return hpf_send(b,sizeof b);
 }
@@ -274,7 +286,7 @@ static uint8_t hpf_wire_byte(struct hpf_state *f){
     if(i==7)return 2;
     if(i<16){uint8_t dg[8];hpf_digits(dg,f->block);return dg[i-8];}
     if(i==16)return 5;
-    if(i==17)return direct.pack;
+    if(i==17)return f->pack;
     if(i==18)return f->target;
     if(i+1u>=f->wire_len)return 247;
     if(f->gi>f->glen || !f->glen){
@@ -293,7 +305,7 @@ static uint8_t hpf_wire_byte(struct hpf_state *f){
 }
 static int hpf_crc_msg(struct hpf_state *f){
     uint8_t m[1+8+3+8];
-    m[0]=3;hpf_digits(m+1,f->block+1u);m[9]=5;m[10]=direct.pack;m[11]=f->target;
+    m[0]=3;hpf_digits(m+1,f->block+1u);m[9]=5;m[10]=f->pack;m[11]=f->target;
     hpf_digits(m+12,~(f->crc_lo|(uint32_t)f->crc_hi<<16));
     return hpf_send(m,sizeof m);
 }
@@ -301,8 +313,8 @@ static int hpf_rename(struct hpf_state *f){
     /* "TT_CB Parts PP-GGGG.wav" */
     uint8_t m[4+24];
     static const char stem[]="_CB Parts ";
-    unsigned t=f->target,p=direct.project+1u,g=f->newgen,o=4;
-    m[0]=7;m[1]=5;m[2]=direct.pack;m[3]=(uint8_t)t;
+    unsigned t=f->target,p=f->project+1u,g=f->newgen,o=4;
+    m[0]=7;m[1]=5;m[2]=f->pack;m[3]=(uint8_t)t;
     if(t>=100)m[o++]=(uint8_t)('0'+t/100u);
     m[o++]=(uint8_t)('0'+t/10u%10u);m[o++]=(uint8_t)('0'+t%10u);
     for(unsigned i=0;stem[i];i++)m[o++]=(uint8_t)stem[i];
@@ -335,7 +347,14 @@ static void hpf_list_done(void){
         return;
     }
     if(f->phase!=HPF_SAVE_LIST)return;
-    if(f->slot[1]!=HPF_NONE){hpf_start_write(f,f->slot[1]);return;}
+    if(!hpf_same_project(f)){
+        f->phase=HPF_IDLE;hpf_release();direct.quiet=plat_ms()+250;
+        direct_status("Project changed - parts not saved");return;
+    }
+    if(f->slot[1]!=HPF_NONE){
+        f->phase=HPF_VERIFY;f->tried=0;f->load_pending=2;
+        direct.quiet=plat_ms()+250;return;
+    }
     for(unsigned id=0;id<128;id++)
         if(!(direct.seen[id/8]&(1u<<(id%8)))){hpf_start_write(f,id);return;}
     f->phase=HPF_IDLE;hpf_release();direct.quiet=plat_ms()+250;
@@ -344,6 +363,9 @@ static void hpf_list_done(void){
 static void hpf_settings_done(void){
     struct hpf_state *f=hpf(0);
     if(!f || (f->phase!=HPF_LOAD_SETTINGS && f->phase!=HPF_SAVE_SETTINGS)){direct_end();return;}
+    if(f->phase==HPF_SAVE_SETTINGS && !hpf_same_project(f)){
+        direct_fail("Project changed - parts not saved");return;
+    }
     if(!direct.pack){
         f->phase=HPF_IDLE;direct_end();hpf_release();
         direct_status("Load an SD pack on the Rhythm");return;
@@ -356,12 +378,19 @@ static void hpf_reply(const uint8_t *h,unsigned n){
     if(!f)return;
     if(h[7]==5){direct_fail("Rhythm refused save");return;}
     if(h[7]!=4)return;
-    const uint8_t file[3]={5,direct.pack,f->target};
+    const uint8_t file[3]={5,f->pack,f->target};
     uint8_t want[8];
     unsigned phase=f->phase;
+    /* An ACK while the block is still streaming is not forward progress. */
+    if(phase==HPF_STREAM)return;
     if(phase==HPF_HEADER || phase==HPF_BLOCK_ACK || phase==HPF_CRC){
         hpf_digits(want,phase==HPF_HEADER?0u:phase==HPF_BLOCK_ACK?f->block:f->block+1u);
         if(n<19 || memcmp(h+8,want,8) || memcmp(h+16,file,3))return;
+    }
+    /* Complete a packet already streaming to its original destination, but
+       never begin another block, CRC or rename after project identity is lost. */
+    if(phase!=HPF_NAME && !hpf_same_project(f)){
+        direct_fail("Project changed - parts not saved");return;
     }
     direct.deadline=plat_ms()+4000;
     switch(phase){
@@ -391,6 +420,7 @@ static void hpf_poll(void){
     struct hpf_state *f=hpf(0);
     if(!f)return;
     if(direct.job==DR_PART_WRITE && f->phase==HPF_STREAM){
+        unsigned before=f->wire;
         while(f->wire<f->wire_len && plat_midi_out_room(TO_USB)){
             unsigned left=f->wire_len-f->wire,cin=left>3?4:4+left;
             uint32_t pkt=cin|((uint32_t)hpf_wire_byte(f)<<8);
@@ -398,9 +428,16 @@ static void hpf_poll(void){
             if(left>2)pkt|=(uint32_t)hpf_wire_byte(f)<<24;
             plat_midi_send(pkt,TO_USB);
         }
-        direct.deadline=plat_ms()+4000;
+        if(f->wire!=before)direct.deadline=plat_ms()+4000;
         if(f->wire>=f->wire_len)f->phase=HPF_BLOCK_ACK;
         return;
+    }
+    if(f->phase==HPF_VERIFY && f->load_pending==2 && direct.job==DR_IDLE && !direct.quiet){
+        f->load_pending=0;
+        if(!hpf_same_project(f)){
+            f->phase=HPF_IDLE;hpf_release();direct_status("Project changed - parts not saved");return;
+        }
+        hpf_start_read(f,f->tried);return;
     }
     /* A load waits for a Tracks 2-8 slot in front (parts matter only there, and other card
        jobs go first) and a stopped transport. */
@@ -414,6 +451,11 @@ static void hpf_poll(void){
 static void hpf_failed(void){
     struct hpf_state *f=hpf(0);
     if(!f)return;
+    if(f->phase==HPF_VERIFY){
+        if(hpf_same_project(f) && !f->tried && f->slot[1]!=HPF_NONE){f->tried=1;f->load_pending=2;return;}
+        direct_status(hpf_same_project(f)?"No readable backup: parts not saved":"Project changed - parts not saved");
+        f->load_pending=0;
+    }
     if(f->phase==HPF_READING){
         hp_clear();
         if(!f->tried && f->slot[1]!=HPF_NONE && direct.known_project){f->tried=1;f->load_pending=2;return;}
@@ -431,12 +473,12 @@ static int hpf_save_pressed(void){
     if(!kit && (slot<1 || slot>7 || !hp_plays(slot)))return 0;
     if(!kit && cb_page!=CB_ROLL && cb_page!=CB_BASS && cb_page!=CB_SYNTH && cb_page!=CB_CHORD && cb_page!=CB_FM && cb_page!=CB_ORGAN)return 0;
     struct hp_dir *d=hp_table(0);
-    if(!direct.known_project){direct_status("Reload the Rhythm project to save");return 1;}
+    if(!direct.have_pack || !direct.known_project){direct_status("Reload the Rhythm project to save");return 1;}
     if(d && d->rec_state==HP_RECORDING){direct_status("Finish recording first");return 1;}
     if(direct.job!=DR_IDLE || direct.quiet || hpf_busy()){direct_status("Rhythm busy - try again");return 1;}
     struct hpf_state *f=hpf(1);
     if(!f){direct_status("Track RAM full");return 1;}
-    f->phase=HPF_SAVE_SETTINGS;
+    f->phase=HPF_SAVE_SETTINGS;f->pack=direct.pack;f->project=(uint8_t)direct.project;
     direct_status("Saving parts");
     direct_begin(DR_PART_SETTINGS);
     return 1;

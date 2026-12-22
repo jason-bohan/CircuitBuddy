@@ -12,8 +12,8 @@ presses what a player would press, then keeps:
 - what each unit played: the FM-1's own output (the host's WAV) and the Rhythm's, from a sample
   player that plays each track's pack sample for the notes and CCs that reached the Rhythm
   (tools/rhythm_voice.py, a stand-in for its sound chip)
-- a verdict: "ok" when every expected value held, "known gap" when the step needs a job only the
-  laptop bridge does today (with the roadmap item), "finding" when something else did not hold
+- a verdict: "ok" for checked steps that passed; "known gap" for an asserted failure with a roadmap
+  item; "finding" for a new failure; "not checked" when a step has no outcome assertion
 
     python tests/linked/hub_walkthrough.py --out build/hub-walkthrough        # index.html, walkthrough.log
     python tests/linked/hub_walkthrough.py --steps-json web/hub-walkthrough-steps.json
@@ -42,7 +42,7 @@ ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 from chain import BUTTONS, Chain, build_serve_host, hub_label  # noqa: E402
 from rhythm_standin import RhythmStandin  # noqa: E402
-from rhythm_voice import RATE, NativeSequencer, RhythmVoices, read_wav, wav_bytes
+from rhythm_voice import RATE, NativeSequencer, RhythmVoices, read_wav, wav_bytes  # noqa: E402
 from rhythm_voice import peak_db as pcm_peak_db  # noqa: E402
 
 # Rhythm buttons as Buddy Grid numbers them (rhythm-companion/grid.c; 0-7 are the numbers)
@@ -197,9 +197,9 @@ STEPS = [
     dict(id="grid-layout-leave", group="Buddy Grid", do="Rhythm: tap Pattern Settings again (leave the layout).",
          act=rhythm_tap(PATTERN_SETTINGS)),
     dict(id="grid-rec-replace", group="Buddy Grid", do="Rhythm: hold Record, tap 8 (Replace), let go.",
-         act=rhythm_hold(REC, 7), gap=5),
+         act=rhythm_hold(REC, 7), expect={"kit_flags": ["mask", 4, 4]}),
     dict(id="grid-rec-overdub", group="Buddy Grid", do="Rhythm: hold Record, tap 7 (Overdub), let go.",
-         act=rhythm_hold(REC, 6)),
+         act=rhythm_hold(REC, 6), expect={"kit_flags": ["mask", 4, 0]}),
     dict(id="grid-play", group="Buddy Grid",
          do="Rhythm: press Play; let one bar run (Track 2's note and Track 3's part play).",
          act=[("start",), ("wait", 2100)], sound=True, expect={"hub_part_plays": ["gt", 2]}),
@@ -207,8 +207,10 @@ STEPS = [
          act=[("rdown", PATTERNS), ("wait", 100)] + pad(1) + [("rup", PATTERNS), ("wait", 2100)],
          expect={"hub_part_section": 2}),
     dict(id="grid-stop", group="Buddy Grid", do="Rhythm: press Stop.", act=[("stop",), ("wait", 200)]),
+    # Buddy Grid hears the Rhythm's Play/Stop button, not the clock's Stop, so the double tap goes
+    # through the panel (as test_hub_controls_chain does); the FM-1 then sends CC 123 on all 16.
     dict(id="grid-panic", group="Buddy Grid", do="Rhythm: press Stop twice quickly (panic).",
-         act=[("stop",), ("wait", 150), ("stop",), ("wait", 200)], gap=5),
+         act=[("rtap", PLAY), ("wait", 100), ("rtap", PLAY), ("wait", 300)], expect_cc123=True),
     # --- FM-1 pages, driven from the FM-1 panel
     dict(id="fm1-home", group="FM-1", do="FM-1: tap HOME.", act=fm1_tap("HOME"), expect={"cb_page": CB_SYNTH}),
     dict(id="fm1-engines", group="FM-1", do="FM-1: turn SELECT one step right (Choose an engine).",
@@ -343,10 +345,37 @@ def gap_text(gap):
 
 
 def holds(want, got):
-    """An expected value: a number, or ["ne", n] / ["gt", n]."""
+    """An expected value: a number, ["ne", n], ["gt", n], or ["mask", bits, n]."""
     if isinstance(want, (list, tuple)):
-        return got != want[1] if want[0] == "ne" else got > want[1]
+        if want[0] == "mask":
+            return got & want[1] == want[2]
+        if want[0] == "ne":
+            return got != want[1]
+        if want[0] == "gt":
+            return got > want[1]
+        raise ValueError(f"unknown assertion {want}")
     return got == want
+
+
+def evaluate(step, state, peak, rpeak, crossed):
+    """Return the verdict and actual mismatches, even for audio- or MIDI-only steps."""
+    missed = {k: (want, state[k]) for k, want in step.get("expect", {}).items()
+              if not holds(want, state[k])}
+    for key, level in (("sound", peak), ("rsound", rpeak)):
+        if key in step and (level >= SILENT_DB) != step[key]:
+            missed[key] = ("sound" if step[key] else "silence", f"{level:.0f} dBFS")
+    if "expect_cc123" in step:
+        channels = sorted({m[0] & 15 for _, way, m in crossed
+                           if way == "F->R" and len(m) == 3 and m[0] & 0xf0 == 0xb0 and m[1:] == [123, 0]})
+        want = list(range(16)) if step["expect_cc123"] else []
+        if channels != want:
+            missed["CC123 channels"] = (want, channels)
+    checked = bool(step.get("expect")) or any(k in step for k in ("sound", "rsound", "expect_cc123"))
+    if not checked:
+        return "not checked", missed
+    if step.get("gap"):
+        return ("known gap" if missed else "ok (gap closed?)"), missed
+    return ("finding" if missed else "ok"), missed
 
 
 # --- running -------------------------------------------------------------------------------------
@@ -364,7 +393,7 @@ class Stamped(list):
 
 class Walk:
     def __init__(self, out, host, image=None, card=CARD, native=None, saved=None, **chain):
-        self.out = Path(out)
+        self.out = Path(out).resolve()
         (self.out / "shots").mkdir(parents=True, exist_ok=True)
         self.c = Chain(host, {}, card=card, hub=True, **chain)
         if image:                           # another Rhythm module in place of Buddy Grid
@@ -509,20 +538,12 @@ class Walk:
         state["peak_db"] = round(peak)
         changed = {k: (self.state.get(k), v) for k, v in state.items() if self.state.get(k) != v and k != "peak_db"}
         self.state = state
-        missed = {k: (want, state[k]) for k, want in s.get("expect", {}).items() if not holds(want, state[k])}
-        if "sound" in s and (peak >= SILENT_DB) != s["sound"]:
-            missed["sound"] = ("sound" if s["sound"] else "silence", f"{peak:.0f} dBFS")
-        if "rsound" in s and (rpeak >= SILENT_DB) != s["rsound"]:
-            missed["rsound"] = ("sound" if s["rsound"] else "silence", f"{rpeak:.0f} dBFS")
-        if s.get("gap"):
-            verdict = "known gap" if missed or not s.get("expect") else "ok (gap closed?)"
-        else:
-            verdict = "finding" if missed else "ok"
+        crossed = [(ms, way, m) for ms, way, m in c.hub_log[log_at:] if m != [0xF8]]
+        verdict, missed = evaluate(s, state, peak, rpeak, crossed)
         shot = f"shots/{n:02d}-{s['id']}-fm1.png"
         c.fm1_cmd(f"shot {self.out / shot}", lambda t: t.startswith(("ok", "fail")))
         grid = f"shots/{n:02d}-{s['id']}-rhythm.png"
         (self.out / grid).write_bytes(grid_png([c.rhythm.led(p) for p in range(32)]))
-        crossed = [(ms, way, m) for ms, way, m in c.hub_log[log_at:] if m != [0xF8]]
         return dict(n=n, id=s["id"], group=s["group"], do=s["do"], gap=s.get("gap"), verdict=verdict,
                     missed={k: list(v) for k, v in missed.items()}, fm1_ms=[started, c.fm1_ms],
                     page=PAGES.get(state["cb_page"], state["cb_page"]), state=state,
@@ -606,7 +627,7 @@ def write_page(out, steps, compare=None):
            ".row{display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap}img{border:1px solid #333}"
            "pre{font:12px ui-monospace,monospace;background:#1a1a1d;padding:8px;max-height:260px;overflow:auto;"
            "white-space:pre-wrap;flex:1;min-width:min(380px,100%);margin:0}"
-           ".ok{color:#7ddc9a}.finding{color:#ff8a7a}.gap{color:#f0c060}.tag{font-weight:600}")
+           ".ok{color:#7ddc9a}.finding{color:#ff8a7a}.gap{color:#f0c060}.unchecked{color:#aeb8c5}.tag{font-weight:600}")
     parts = [f"<!DOCTYPE html><html><head><meta charset='utf-8'><title>Test hub walk-through</title>"
              "<meta name='claude:search' content='A step-by-step walk-through of a simulated FM-1 and Circuit "
              "Rhythm on a test hub. Each step shows the FM-1 screen, the Rhythm pad grid, a MIDI log and a "
@@ -617,7 +638,8 @@ def write_page(out, steps, compare=None):
              "<a href='walkthrough.log'>walkthrough.log</a>; the data is <a href='walkthrough.json'>"
              "walkthrough.json</a>.</p>"]
     for s in steps:
-        cls = "ok" if s["verdict"].startswith("ok") else "gap" if s["verdict"] == "known gap" else "finding"
+        cls = {"ok": "ok", "ok (gap closed?)": "gap", "known gap": "gap",
+               "finding": "finding", "not checked": "unchecked"}[s["verdict"]]
         lines = log_text([s]).splitlines()
         extra = ""
         if compare and s["id"] in compare:
@@ -704,7 +726,7 @@ def main(argv=None):
     if args.steps_json:
         Path(args.steps_json).write_text(json.dumps(steps_json(), indent=1) + "\n")
         return 0
-    out = Path(args.out)
+    out = Path(args.out).resolve()
     steps = [s for s in STEPS if not args.only or s["id"] in args.only.split(",")]
     began = time.time()
     result = walk(out, steps=steps)

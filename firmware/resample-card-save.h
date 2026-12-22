@@ -23,7 +23,7 @@
 #define RS_BLOCK 8192u
 enum { RS_IDLE, RS_READING, RS_PICK, RS_BEGIN, RS_HEADER, RS_STREAM, RS_BLOCK_ACK, RS_CRC, RS_NAME };
 static struct {
-    uint8_t phase,count,pick,empty,newnum,target,targetnum,track;
+    uint8_t phase,count,pick,empty,newnum,target,targetnum,track,pack;
     uint8_t slot[RS_MAX],num[RS_MAX];
     uint8_t last_pack,last_slot,have_last;
     uint8_t grp[7],glen,gi,maxnum,pending;
@@ -128,7 +128,7 @@ static int rs_send(const uint8_t *body,unsigned len){
 static void rs_digits(uint8_t *o,uint32_t v){for(unsigned i=0;i<8;i++)o[i]=(uint8_t)((v>>(28-4*i))&15u);}
 static int rs_header(void){
     uint8_t b[1+8+3+1+8];
-    b[0]=1;rs_digits(b+1,0);b[9]=5;b[10]=direct.pack;b[11]=rs.target;b[12]=1;
+    b[0]=1;rs_digits(b+1,0);b[9]=5;b[10]=rs.pack;b[11]=rs.target;b[12]=1;
     rs_digits(b+13,rs.size);
     return rs_send(b,sizeof b);
 }
@@ -146,7 +146,7 @@ static uint8_t rs_wire_byte(void){
     if(i==7)return 2;
     if(i<16){uint8_t d[8];rs_digits(d,rs.block);return d[i-8];}
     if(i==16)return 5;
-    if(i==17)return direct.pack;
+    if(i==17)return rs.pack;
     if(i==18)return rs.target;
     if(i+1u>=rs.wire_len)return 247;
     if(rs.gi>rs.glen || !rs.glen){
@@ -165,14 +165,14 @@ static uint8_t rs_wire_byte(void){
 }
 static int rs_crc_msg(void){
     uint8_t m[1+8+3+8];
-    m[0]=3;rs_digits(m+1,rs.block+1u);m[9]=5;m[10]=direct.pack;m[11]=rs.target;rs_digits(m+12,~rs.crc);
+    m[0]=3;rs_digits(m+1,rs.block+1u);m[9]=5;m[10]=rs.pack;m[11]=rs.target;rs_digits(m+12,~rs.crc);
     return rs_send(m,sizeof m);
 }
 static int rs_rename(void){
     /* "TT_CB Take NN.wav" */
     uint8_t m[4+18];
     unsigned t=rs.target,o=4;
-    m[0]=7;m[1]=5;m[2]=direct.pack;m[3]=(uint8_t)t;
+    m[0]=7;m[1]=5;m[2]=rs.pack;m[3]=(uint8_t)t;
     if(t>=100)m[o++]=(uint8_t)('0'+t/100u);
     m[o++]=(uint8_t)('0'+t/10u%10u);m[o++]=(uint8_t)('0'+t%10u);
     for(const char *c="_CB Take ";*c;c++)m[o++]=(uint8_t)*c;
@@ -194,9 +194,10 @@ static void rs_stop(const char *why){
 static void rs_reply(const uint8_t *h,unsigned n){
     if(h[7]==5){direct_fail("Rhythm refused the take");return;}
     if(h[7]!=4)return;
-    const uint8_t file[3]={5,direct.pack,rs.target};
+    const uint8_t file[3]={5,rs.pack,rs.target};
     uint8_t want[8];
     unsigned phase=rs.phase;
+    if(phase==RS_STREAM)return;  /* an unfinished block cannot be acknowledged */
     if(phase==RS_HEADER || phase==RS_BLOCK_ACK || phase==RS_CRC){
         rs_digits(want,phase==RS_HEADER?0u:phase==RS_BLOCK_ACK?rs.block:rs.block+1u);
         if(n<19 || memcmp(h+8,want,8) || memcmp(h+16,file,3))return;
@@ -216,7 +217,7 @@ static void rs_reply(const uint8_t *h,unsigned n){
         if(!rs_rename()){direct_fail("USB busy - take not named");return;}
         rs.phase=RS_NAME;break;
     case RS_NAME:{
-        rs.last_pack=direct.pack;rs.last_slot=rs.target;rs.have_last=1;
+        rs.last_pack=rs.pack;rs.last_slot=rs.target;rs.have_last=1;
         direct_end();direct.quiet=plat_ms()+250;
         rs.phase=RS_IDLE;
         char *o=cb_save_status;unsigned k=0,t=rs.target;
@@ -234,14 +235,16 @@ static void rs_reply(const uint8_t *h,unsigned n){
 static void rs_poll(void){
     if(rs.pending){
         if(direct.job!=DR_IDLE || direct.quiet)return;
-        rs.pending=0;direct.bp_listed=0;   /* the write may replace a Buddy WAV: list the pack again */
-        direct_begin(DR_TAKE_WRITE);
-        if(direct.job!=DR_TAKE_WRITE)rs_failed();
+        /* The picker can be open long enough to miss a pack change. Verify
+           its listing's pack again before opening a write session. */
+        direct_begin(DR_TAKE_SETTINGS);
+        if(direct.job!=DR_TAKE_SETTINGS)rs_failed();
         return;
     }
     if(direct.job!=DR_TAKE_WRITE || rs.phase!=RS_STREAM)return;
     struct track_clip *c=&track_clips[rs.track];
     if(c->revision!=rs.revision || c->frames!=rs.frames){direct_fail("Take changed - slot may be partial");return;}
+    unsigned before=rs.wire;
     while(rs.wire<rs.wire_len && plat_midi_out_room(TO_USB)){
         unsigned left=rs.wire_len-rs.wire,cin=left>3?4:4+left;
         uint32_t pkt=cin|((uint32_t)rs_wire_byte()<<8);
@@ -249,11 +252,11 @@ static void rs_poll(void){
         if(left>2)pkt|=(uint32_t)rs_wire_byte()<<24;
         plat_midi_send(pkt,TO_USB);
     }
-    direct.deadline=plat_ms()+4000;
+    if(rs.wire!=before)direct.deadline=plat_ms()+4000;
     if(rs.wire>=rs.wire_len)rs.phase=RS_BLOCK_ACK;
 }
 static void rs_failed(void){
-    rs.phase=RS_IDLE;
+    rs.pending=0;rs.phase=RS_IDLE;
     cb_copy(cb_save_status,sizeof cb_save_status,(const uint8_t *)direct.status,sizeof cb_save_status-1);cb_dirty=1;
 }
 /* Unplugged: forget everything, the next Rhythm may hold another card. */
@@ -289,8 +292,17 @@ static void rs_save_pressed(void){
 }
 /* The Rhythm told us its pack: list it, unless it is the factory pack (no SD). */
 static void rs_settings_done(void){
+    if(rs.pending){
+        rs.pending=0;
+        if(direct.pack!=rs.pack){direct_fail("Rhythm changed - press SAVE again");return;}
+        direct.bp_listed=0;   /* the write may replace a Buddy WAV: list the pack again */
+        direct_begin(DR_TAKE_WRITE);
+        if(direct.job!=DR_TAKE_WRITE)rs_failed();
+        return;
+    }
     if(rs.phase!=RS_READING){direct_end();return;}
     if(!direct.pack){direct_fail("Load an SD pack on the Rhythm");return;}
+    rs.pack=direct.pack;
     direct_begin(DR_TAKE_LIST);
 }
 /* Resample page input while picking or writing: 1 when it was consumed. */

@@ -43,6 +43,14 @@ static struct {
     uint16_t gen[2],newgen,readgen,cache_r,cache_k;
     uint32_t out,out_len,crc,size;
 } bp_ks PLAT_POOL;
+/* The directory's knob-file candidates are filtered by project, not just pack.
+   Retire on a project boundary, but leave the rows/target intact for a write
+   already streaming. The next preset lookup clears or restores the rows. */
+static void direct_retire_bp_project(void){
+    direct.bp_ready=direct.bp_listed=0;
+    if(bp_ks.loaded)bp_ks.loaded=2;  /* previous project's rows, not current */
+    bp_ks.retry=bp_ks.verify=0;
+}
 static void bp_store_name(unsigned id,const uint8_t *s,unsigned len);
 static int bp_store_names_done(void);
 static void bp_store_list_done(void);
@@ -409,7 +417,7 @@ static void direct_finish_frame(unsigned n){
     if(n>=26 && !memcmp(h,direct_prefix,6) && h[6]==9 && h[25]<32){
         unsigned changed=direct.have_pack && h[25]!=direct.pack;
         unsigned kit_was_loading=direct.kit_loading;
-        if(changed){direct.bp_listed=0;for(unsigned i=0;i<8;i++)mixer_level[i]=100;mixer_dirty=1;}   /* the pack brings its own levels */
+        if(changed){direct_retire_bp_project();for(unsigned i=0;i<8;i++)mixer_level[i]=100;mixer_dirty=1;}   /* the pack brings its own levels */
         if(changed){rs_cancel();direct_retire_wave();direct_kit_clear();direct_cache_clear();direct.have_map=direct.known_project=direct.live_mask=0;direct.wanted=0;}
         unsigned remapped=memcmp(direct.channels,h+7,8)!=0;
         if(changed || remapped)direct.bp_ready=0;
@@ -545,7 +553,9 @@ static void direct_poll_link(unsigned lost){
         if(was_rhythm)direct_retire_wave();
         direct_kit_clear();direct_cache_clear();
         hub_reset();hub_formant_forget();hub_layout_forget();
+        unsigned stored_rows=bp_ks.loaded!=0;
         memset(&direct,0,sizeof direct);memset(&bp_ks,0,sizeof bp_ks);rs_reset();hpf_reset();
+        if(stored_rows)bp_ks.loaded=2;  /* the next link has no confirmed project */
         direct.host=host;
         if(host==USBH_CONNECTED){
             const char *name=plat_usb_host_name();
@@ -677,12 +687,13 @@ static int direct_event(uint32_t pkt){
             direct_end();direct.quiet=plat_ms()+250;
         }
         rs_cancel();
+        direct_retire_bp_project();
         direct_retire_wave();direct_kit_clear();direct_cache_clear();direct.known_project=direct.have_map=direct.live_mask=direct.wanted=0;
         if(direct.job>=DR_KNOB_READ)direct_fail("Project changed - tap again");
     }
     if(status==0xcf && key<64){
         direct_retire_wave();direct_kit_clear();direct_cache_clear();
-        direct.bp_ready=0;
+        direct_retire_bp_project();
         for(unsigned i=0;i<8;i++)mixer_level[i]=100;   /* the new project brings its own levels */
         mixer_dirty=1;
         direct.project=key;direct.known_project=1;direct.have_map=direct.live_mask=direct.wanted=0;
