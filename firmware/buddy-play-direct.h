@@ -16,7 +16,7 @@ static int bp_live(void){
     return direct.connected && direct.bp_mask && plat_ms()-direct.bp_last<1500u;
 }
 static int bp_knob_turn(unsigned k,int delta){
-    if(direct.bp_ready!=2 || !bp_live() || direct.bp_mask!=bp_mask ||
+    if(direct.bp_ready!=2 || !bp_live() || direct.bp_mask!=bp_mask || direct.job>=DR_KNOB_READ ||
        !bp_adjust_knob(direct.bp_choice,k,delta))return 0;
     if(k==BPK_VOICES){direct.bp_prepared=0;direct.bp_ready=1;}
     return 1;
@@ -26,6 +26,11 @@ static unsigned bp_count(unsigned bits){
     unsigned count=0;
     while(bits){bits&=bits-1;count++;}
     return count;
+}
+static unsigned bp_tails(void){
+    unsigned n=0;
+    for(unsigned i=0;i<8;i++)n+=bp_env[i].phase==BPV_TAIL;
+    return n;
 }
 /* Keys sounding: a wide preset's right track doubles its left track's key. */
 static unsigned bp_sounding(void){
@@ -229,6 +234,8 @@ static void bp_input(int preset,uint32_t fm1_keys,int visible){
         }
         fresh=0;
     }
+    /* A knob file save or load holds the link: no notes or CCs between its SysEx. */
+    if(direct.job>=DR_KNOB_READ){bp_pending=0;return;}
     if(cb_page!=CB_BUDDY_PLAY || !visible)return;
     if(!live){
         if(direct.bp_shown){direct_status("Choose Rhythm tracks");direct.bp_shown=0;}
