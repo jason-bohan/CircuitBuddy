@@ -32,8 +32,8 @@ static struct {
    (zeroed at boot), not ordinary RAM. Cleared on unplug, so the next PRESETS listing
    loads it again. */
 static struct {
-    uint8_t loaded,pack,project,slot[2],tried,retry,phase,target,bad,row[19],rowpos,rows;
-    uint16_t gen[2],newgen,cache_r,cache_k;
+    uint8_t loaded,pack,project,slot[2],tried,retry,verify,phase,target,bad,row[19],rowpos,rows;
+    uint16_t gen[2],newgen,readgen,cache_r,cache_k;
     uint32_t out,out_len,crc,size;
 } bp_ks PLAT_POOL;
 static void bp_store_name(unsigned id,const uint8_t *s,unsigned len);
@@ -553,6 +553,7 @@ static int direct_event(uint32_t pkt){
             direct_end();direct.quiet=plat_ms()+250;
         }
         direct_retire_wave();direct_kit_clear();direct_cache_clear();direct.known_project=direct.have_map=direct.live_mask=direct.wanted=0;
+        if(direct.job>=DR_KNOB_READ)direct_fail("Project changed - tap again");
     }
     if(status==0xcf && key<64){
         direct_retire_wave();direct_kit_clear();direct_cache_clear();
