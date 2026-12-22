@@ -35,6 +35,7 @@ int plat_sysex_send(const uint8_t *data,uint32_t n){
     return 0;
 }
 uint32_t plat_ms(void){return 1000;}
+uint32_t plat_xruns(void){return 0;} /* This isolated panel harness renders no audio. */
 static uint32_t test_usb_session=1;
 uint32_t plat_usb_session(void){return test_usb_session;}
 void plat_midi_send(uint32_t pkt,uint32_t to){(void)pkt;(void)to;}
