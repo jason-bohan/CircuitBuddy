@@ -20,6 +20,9 @@ OPEN = ["wait 100", "press HOME", "tap EDIT", "release HOME", "wait 50", "expect
 REFRESH = ["tap SEL", "wait 30"]
 MAX_GUEST_EXCHANGES = 600
 SCAN_DEADLINE_SECONDS = 60
+SETTINGS_QUERY = bytes([240, 0, 32, 41, 1, 99, 73, 247])
+READY_POLL_MS = 250
+READY_BUDGET_MS = 15000
 
 
 class GuestMidi:
@@ -286,6 +289,17 @@ class PairedPacksSession:
         except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as exc:
             return self._failure(exc)
 
+    def _await_guest(self):
+        # A card guest reads the card and loads its sound chip before it answers USB MIDI.
+        # A panel tap before then is lost, so wait for a reply to the settings query first.
+        for _ in range(READY_BUDGET_MS // READY_POLL_MS):
+            packets = self.guest.send_usb_midi(encode_midi_bytes_to_usb_packets(SETTINGS_QUERY), tick_ms=READY_POLL_MS)
+            answered = any(packet[1] in "4567" for packet in packets)  # a SysEx CIN, not only a clock byte
+            self._incoming(packets)
+            if answered:
+                return
+        raise RuntimeError("The Rhythm guest did not answer USB MIDI before the transport tap")
+
     def _gesture(self, action):
         self.adapter.send(json.dumps({"port": "transport-request"}))
         self.transport_uncertain = True
@@ -310,6 +324,8 @@ class PairedPacksSession:
                     self.state.update(status="Passed", detail=f"The Rhythm already reported {target_state.lower()}.")
                     return self.snapshot()
             initial_stop = self.transport_driver and self.transport_uncertain and action == "stop"
+            if self.transport_uncertain:
+                self._await_guest()
             event = self._gesture(action)
             corrective_tap = initial_stop and event in (250, 251)
             if corrective_tap:

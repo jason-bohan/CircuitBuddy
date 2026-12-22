@@ -75,3 +75,8 @@ class SdBoardAttachmentTest(unittest.TestCase):
 
     def test_sound_chip_stand_in_without_card_when_asked(self):
         self.launch_lines(False, dsp_stand_in=True)
+
+    def test_card_guest_boots_past_the_card_load_unless_told(self):
+        self.assertEqual(live.LiveRhythmBridge().boot_ms, live.DEFAULT_BOOT_MS)
+        self.assertEqual(live.LiveRhythmBridge(sd_image="card.img").boot_ms, live.CARD_BOOT_MS)
+        self.assertEqual(live.LiveRhythmBridge(sd_image="card.img", boot_ms=500).boot_ms, 500)

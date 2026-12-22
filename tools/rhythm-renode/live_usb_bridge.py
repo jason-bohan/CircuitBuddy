@@ -22,6 +22,10 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_RENODE_BIN = "/tmp/cb-renode-7474/renode"
 DEFAULT_STAGE_DIR = REPO_ROOT / "build" / "rhythm-renode" / "midi-verified-4"
 DEFAULT_HOST_BIN = REPO_ROOT / "firmware" / "build" / "host" / "circuitbuddy_host"
+DEFAULT_BOOT_MS = 1000
+# With a card and the sound-chip stand-in, the 7474 first answers USB MIDI about 7 s of guest time
+# after reset (it reads the card and loads the sound chip first). Boot past that with a margin.
+CARD_BOOT_MS = 8000
 DEFAULT_SERVER_SCRIPT = Path(__file__).resolve().parent / "renode_usb_server.py"
 
 
@@ -188,7 +192,7 @@ class LiveRhythmBridge:
         renode_bin: str = DEFAULT_RENODE_BIN,
         stage_dir: Path | str = DEFAULT_STAGE_DIR,
         server_script: Path | str = DEFAULT_SERVER_SCRIPT,
-        boot_ms: int = 1000,
+        boot_ms: int | None = None,
         startup_timeout: float = 90.0,
         sd_image: Path | str | None = None,
         itcm: bool = False,
@@ -197,7 +201,7 @@ class LiveRhythmBridge:
         self.renode_bin = renode_bin
         self.stage_dir = Path(stage_dir)
         self.server_script = Path(server_script)
-        self.boot_ms = boot_ms
+        self.boot_ms = boot_ms if boot_ms is not None else (CARD_BOOT_MS if sd_image else DEFAULT_BOOT_MS)
         self.startup_timeout = startup_timeout
         self.sd_image = Path(sd_image) if sd_image else None
         # The stock F746 board has no ITCM RAM at 0x0 and reads ITCMCR (0xE000EF90) as 0,
