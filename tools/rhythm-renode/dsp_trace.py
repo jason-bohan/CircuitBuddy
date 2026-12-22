@@ -73,7 +73,7 @@ def card_repl(image: str, size: int) -> str:
 
 
 def build_resc(stage: Path, out: Path, boot_ms: int, ports: str, wsl: bool, stand_in: bool = False,
-               scenario: str = "default", card: bool = False) -> str:
+               scenario: str = "default", card: bool = False, raw: bool = False) -> str:
     p = to_wsl_path if wsl else str
     s, o, h = p(stage), p(out), p(HERE)
     model, log = ("RhythmDspStandIn.cs", "stand-in.txt") if stand_in else ("RhythmDspRecorder.cs", "trace.txt")
@@ -85,6 +85,7 @@ def build_resc(stage: Path, out: Path, boot_ms: int, ports: str, wsl: bool, stan
     else:
         board, sd = f"machine LoadPlatformDescription @{s}/panel-board.repl\n", ""
         qspi = f"include @{s}/STM32F7_QuadSPI.cs\n"
+    raw_arg = f", raw_path='{o}/trace.txt'" if stand_in and raw else ""
     hooks = ""
     for port in ports:
         hooks += (f'sysbus SetHookBeforePeripheralWrite gpioPort{port} '
@@ -103,7 +104,7 @@ sysbus.cpu SP 0x20050000
 sysbus.cpu PC 0x8069589
 {hooks}python "import sys; sys.path.insert(0, '{s}'); sys.path.insert(0, '{h}')"
 python "execfile('{h}/dsp_trace_session.py')"
-python "run_dsp_capture(self.Machine, '{o}/{log}', '{o}/summary.json', boot_ms={boot_ms}, scenario='{scenario}')"
+python "run_dsp_capture(self.Machine, '{o}/{log}', '{o}/summary.json', boot_ms={boot_ms}, scenario='{scenario}'{raw_arg})"
 quit
 """
 
@@ -126,9 +127,11 @@ def run(args) -> int:
         (out / "sd.repl").write_text(card_repl(to_wsl_path(image) if wsl else str(image), image.stat().st_size),
                                      encoding="utf-8")
     resc = out / "dsp_trace.resc"
-    ports = "" if args.no_gpio or args.stand_in else gpio_ports((stage / "panel-board.repl").read_text(encoding="utf-8", errors="replace"))
+    if args.raw and not args.stand_in:
+        sys.exit("--raw goes with --stand-in (the recorder always writes trace.txt)")
+    ports = "" if args.no_gpio or (args.stand_in and not args.raw) else gpio_ports((stage / "panel-board.repl").read_text(encoding="utf-8", errors="replace"))
     resc.write_text(build_resc(stage, out, args.boot_ms, ports, wsl, args.stand_in, args.scenario,
-                                bool(args.card)), encoding="utf-8")
+                                bool(args.card), args.raw), encoding="utf-8")
     if wsl:
         cmd = ["wsl", "bash", "-c", f"cd {to_wsl_path(stage)} && {args.renode} --disable-xwt --plain --console {to_wsl_path(resc)}"]
     else:
@@ -547,6 +550,9 @@ def main(argv=None) -> int:
     r.add_argument("--card", help="SD card image to attach, read-only (writes stay in memory)")
     r.add_argument("--stand-in", action="store_true",
                    help="use the memory-backed stand-in (RhythmDspStandIn) instead of the recorder")
+    r.add_argument("--raw", action="store_true",
+                   help="with --stand-in: also write trace.txt in the recorder's format, for decode and extract "
+                        "(a card run needs the stand-in to keep the DSP booted)")
     d = sub.add_parser("decode", help="decode a trace.txt")
     d.add_argument("trace")
     d.add_argument("--show", type=int, default=12, help="sample bursts per segment")

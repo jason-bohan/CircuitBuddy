@@ -204,6 +204,15 @@ class StageTest(unittest.TestCase):
         self.assertIn("SetHookBeforePeripheralWrite gpioPortC", resc)
         self.assertNotIn("gpioPortB", resc)
 
+    def test_stand_in_raw_trace(self):
+        resc = dsp_trace.build_resc(PurePosixPath("/stage"), PurePosixPath("/out"), 1, "D", False, stand_in=True, raw=True)
+        self.assertIn("RhythmDspStandIn.cs", resc)
+        self.assertIn("'/out/stand-in.txt'", resc)
+        self.assertIn("raw_path='/out/trace.txt'", resc)
+        self.assertIn("SetHookBeforePeripheralWrite gpioPortD", resc)
+        plain = dsp_trace.build_resc(PurePosixPath("/stage"), PurePosixPath("/out"), 1, "", False, stand_in=True)
+        self.assertNotIn("raw_path", plain)
+
 
 class SessionTest(unittest.TestCase):
     def test_sysex_packets_and_scenarios(self):

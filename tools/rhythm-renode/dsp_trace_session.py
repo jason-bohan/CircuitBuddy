@@ -106,11 +106,13 @@ SCENARIOS = {"default": default_scenario, "catalogue": catalogue_scenario, "trac
              "files": files_scenario}
 
 
-def run_dsp_capture(machine, trace_path, summary_path, boot_ms=6000, scenario=None):
+def run_dsp_capture(machine, trace_path, summary_path, boot_ms=6000, scenario=None, raw_path=None):
     if isinstance(scenario, str):
         scenario = SCENARIOS[scenario]()
     recorder = machine["sysbus.spi2.spi2Idle"]
     recorder.StartTrace(trace_path)
+    if raw_path:
+        recorder.StartRawTrace(raw_path)   # the stand-in's byte trace, in the recorder's format
     summary = {"boot_ms": boot_ms, "steps": [], "error": None}
     server = LiveRhythmUsbServer(machine)
     try:
