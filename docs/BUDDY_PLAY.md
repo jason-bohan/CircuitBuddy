@@ -138,6 +138,12 @@ Packs staged before this change hold one-shot takes: re-run the stager and copy 
 
 The knob values start at the simulator's defaults at power-on and are sent again after every **PRESETS** step and track change. Saving the Rhythm project keeps the values the FM-1 last sent to those tracks. The sound differs from the simulator, which applies Web Audio effects to the render; the Rhythm uses its own filter, reverb and delay.
 
+### Saving knobs across power-off (#662, in progress)
+
+The owner chose to keep each preset's knob settings in one small CircuitBuddy file in the loaded Rhythm pack, so they travel with the card and its backups. Before any FM-1 code writes that file, one question needs the real Rhythm: can a file be replaced in place? The laptop bridge only ever writes into an empty slot, so without a replace every save would take another slot. The emulated 7474 Rhythm boots and reads its card but never answers the file service (`tools/emulation_dashboard/rhythm_file_replace_probe.py`, self-checked by `tests/linked/test_rhythm_file_replace_probe.py`).
+
+**Bench check (owner, spare pack only).** Serve `web/` as for the USB Bridge, open `rhythm-file-replace.html` in Chrome, connect the Rhythm by USB with its transport stopped and Components closed, choose a spare test pack, tick **This is a spare test pack** and press **Run the check**. It writes one 0.1 s WAV named `CB Replace Test` into the pack's first empty sample slot, then writes to that same slot twice more (same length, then longer) and reads each back. Expected: a JSON result whose `replace_in_place` is `yes`, `same length only` or `no`, with `others_unchanged: true`. A second run reuses its own slot. Delete the test sample on the Rhythm afterwards if you like. Logic tests: `tests/rhythm/file-replace-check.mjs`.
+
 ## Compare the hardware with the simulator
 
 `tools/buddy_compare.py` makes "as big as the simulator" something you can measure (#640). It records the same held chord, C-E-G-B around middle C for 8 seconds and then released, from both sides and reports how far apart they are. Run it on the laptop that has Play installed. Rendering needs Playwright (`pip install playwright`, then `python -m playwright install chromium`), and recording needs `pip install sounddevice`.

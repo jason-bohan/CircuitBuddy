@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CircuitBuddy · Rhythm file replace check</title>
+<style>
+  :root {color-scheme:dark;font:16px system-ui;background:#10171d;color:#edf3f8}
+  main {max-width:36rem;margin:6vh auto;padding:1rem}
+  label {display:flex;gap:.5rem;align-items:center;margin:.75rem 0}
+  select,button {font:inherit;padding:.45rem}
+  pre {background:#0b1016;padding:.75rem;white-space:pre-wrap;overflow-wrap:anywhere}
+  .warn {border:1px solid #f3c669;border-radius:.5rem;background:#2f2511;color:#ffe09c;padding:.65rem .85rem}
+  a {color:#82d0ff}
+</style>
+<main>
+  <h1>Rhythm file replace check</h1>
+  <p class="warn">Bench check for <a href="https://github.com/jason-bohan/CircuitBuddy/issues/662">#662</a>. It writes one 0.1 s test WAV, <b>CB Replace Test</b>, into the first empty sample slot of the pack you choose, then writes to that same slot twice more. Use a spare test pack only. No other slot is touched.</p>
+  <p>Connect the Rhythm by USB, stop its transport, and close Novation Components.</p>
+  <button id="connect">Connect the Rhythm</button>
+  <label>Pack <select id="pack" disabled></select></label>
+  <label><input type="checkbox" id="spare" disabled> This is a spare test pack</label>
+  <button id="run" disabled>Run the check</button>
+  <pre id="log" aria-live="polite"></pre>
+  <button id="copy" hidden>Copy the result</button>
+</main>
+<script type="module">
+import {rhythmDirectory} from "./rhythm-sample.js";
+import {runReplaceCheck} from "./rhythm-file-replace.js";
+const $=id=>document.getElementById(id), log=$("log");
+let access, result;
+const say=line=>{log.textContent+=line+"\n";};
+const ready=()=>{$("run").disabled=!(access&&$("pack").value&&$("spare").checked);};
+$("connect").addEventListener("click",async()=>{
+  try{
+    access=await navigator.requestMIDIAccess({sysex:true});
+    const packs=await rhythmDirectory(access);
+    $("pack").replaceChildren(...packs.map(p=>Object.assign(document.createElement("option"),{value:p.id,textContent:`${p.id}: ${p.name}`})));
+    $("pack").disabled=$("spare").disabled=false;
+    say(`Connected. ${packs.length} packs listed.`);
+  }catch(e){say("Error: "+e.message);}
+  ready();
+});
+$("pack").addEventListener("change",()=>{$("spare").checked=false;ready();});
+$("spare").addEventListener("change",ready);
+$("run").addEventListener("click",async()=>{
+  $("run").disabled=true;
+  try{
+    result=await runReplaceCheck(access,Number($("pack").value),{log:say});
+    say(JSON.stringify(result,null,2));
+    $("copy").hidden=false;
+  }catch(e){say("Error: "+e.message);}
+  ready();
+});
+$("copy").addEventListener("click",()=>navigator.clipboard.writeText(JSON.stringify(result,null,2)));
+</script>
