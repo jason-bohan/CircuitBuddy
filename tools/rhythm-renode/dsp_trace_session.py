@@ -44,8 +44,8 @@ def catalogue_scenario():
         steps.append(("settle", "tick", 60))
         steps.append(("cc %d track 1 = 0" % num, "midi", cc(0, num, 0)))
         steps.append(("settle", "tick", 60))
-    for t in range(8):
-        steps.append(("cc 29 level track %d = 100" % (t + 1), "midi", cc(t, 29, 100)))
+    for t in range(8):                       # 50, not 100: the default level writes nothing
+        steps.append(("cc 29 level track %d = 50" % (t + 1), "midi", cc(t, 29, 50)))
         steps.append(("settle", "tick", 60))
     for note in (48, 60, 72):
         steps.append(("note on track 1 note %d vel 100" % note, "midi", ["%02x%02x%02x%02x" % (0x09, 0x90, note, 100)]))
