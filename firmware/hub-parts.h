@@ -26,7 +26,8 @@
    - the section cue: Buddy Grid's Patterns + pad (AF 120: 1 Verse, 2 Fill, 0 cancel) swaps
      every part to its other section at the next bar line. The first Fill cue starts each
      track's Fill as a copy of its Verse. The Fill table is a second leased page.
-   Not yet: chords beyond four notes a step and saving parts to the card. */
+   - saving to the Rhythm card and loading with the project: hub-parts-file.h
+   Not yet: chords beyond four notes a step. */
 enum { HP_PARTS = 6, HP_PAGES = 6, HP_NOTES_PAGE = TRACK_BLOCK * 2 / 4, HP_VOICES = 6,
        HP_LEASED = 2, HP_NONE = 0xffff, HP_GATE = 5, HP_VELOCITY = 96, HP_STEP_NOTES = 4,
        HP_MAX_BARS = 16 };
@@ -98,6 +99,27 @@ static unsigned hp_total(void){
     if(d)for(unsigned p=0;p<HP_PARTS;p++)n+=d->parts[p].count;
     return n;
 }
+/* Forget every part (both sections) and give their pages back: a new project, or a load. */
+static void hp_off(unsigned slot,struct hp_part *p,int all);
+static void hp_clear(void){
+    struct hp_dir *d=hp_table(0);
+    if(!d)return;
+    for(unsigned i=0;i<HP_PARTS;i++){
+        hp_off(i+2,&d->parts[i],1);
+        for(unsigned k=0;k<HP_PAGES;k++)hp_give(d->parts[i].pages[k]);
+    }
+    if(d->other_page!=HP_NONE){
+        struct hp_part *o=(struct hp_part *)track_pcm[d->other_page];
+        for(unsigned i=0;i<HP_PARTS;i++)for(unsigned k=0;k<HP_PAGES;k++)hp_give(o[i].pages[k]);
+        hp_give(d->other_page);
+    }
+    if(d->rec_slot>=2 && d->rec_slot<8){cb_record_tracks[d->rec_slot-2].state=0;cb_record_tracks[d->rec_slot-2].reported=0;}
+    uint8_t running=d->running;uint16_t pulse=d->pulse;
+    hp_give(hp_dir_page);hp_dir_page=HP_NONE;
+    if(running){d=hp_table(1);if(d){d->running=running;d->pulse=pulse;}}
+}
+static int hpf_busy(void);   /* hub-parts-file.h: a save streams the parts; they hold still */
+static int hpf_phase(void);
 /* The bar the Note grid edits and the roll shows: the pinned bar, else the bar playing. */
 static unsigned hp_bar(struct hp_dir *d,struct hp_part *p){
     if(!d->pinned)d->view_bar=(uint8_t)(p->pos/96u);
@@ -124,6 +146,7 @@ static void hp_show(unsigned slot,unsigned cursor){
     cb_live_roll(m,sizeof m);
 }
 static void hp_toggle(unsigned slot,unsigned pitch,unsigned step){
+    if(hpf_busy()){direct_status("Saving parts");return;}
     struct hp_dir *d=hp_table(1);
     if(!d){direct_status("Track RAM full");return;}
     struct hp_part *p=&d->parts[slot-2];
@@ -176,6 +199,7 @@ static void hp_undo(struct hp_dir *d,unsigned slot){
 static int hp_gesture(unsigned v){
     unsigned slot=cb_slot_number;
     if(!direct.connected || slot<2 || slot>7 || !hp_plays(slot) || (v!=1 && v!=3 && v!=6))return 0;
+    if(hpf_busy()){direct_status("Saving parts");return 1;}
     struct hp_dir *d=hp_table(1);
     if(!d){direct_status("Track RAM full");return 1;}
     unsigned state=d->rec_slot==slot?d->rec_state:HP_IDLE;
@@ -221,6 +245,7 @@ static struct hp_note *hp_focused(struct hp_dir *d,struct hp_part *p,unsigned ke
     return 0;
 }
 static void hp_hold(unsigned status,unsigned key,unsigned v){
+    if(hpf_busy())return;
     struct hp_dir *d=hp_table(1);
     if(!d)return;
     struct hp_part *p=&d->parts[hub_focus-2];
@@ -322,7 +347,7 @@ static void hp_clock(unsigned status){
         return;
     }
     if(status!=248 || !d->running)return;
-    if(d->cue && d->other_page!=HP_NONE && d->pulse%96u==0)hp_launch(d);
+    if(d->cue && d->other_page!=HP_NONE && d->pulse%96u==0 && !hpf_busy())hp_launch(d);
     d->pulse++;
     for(unsigned s=2;s<8;s++){
         struct hp_part *p=&d->parts[s-2];
@@ -354,6 +379,7 @@ static int hp_is(const char *a,const char *b){while(*a && *a==*b){a++;b++;}retur
 static int hp_probe(const char *what){
     struct hp_dir *d=hp_table(0);
     if(hp_is(what,"notes"))return (int)hp_total();
+    if(hp_is(what,"file"))return hpf_phase();
     if(!d)return hp_is(what,"plays") || hp_is(what,"rec")?0:-1;
     if(hp_is(what,"plays"))return d->plays_lo+256*d->plays_hi;
     if(hp_is(what,"rec"))return d->rec_state;
