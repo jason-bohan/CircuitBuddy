@@ -398,9 +398,12 @@ def write_page(out, steps, compare=None):
            "h1{font-size:20px}section{border-top:1px solid #333;padding:12px 0}"
            ".row{display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap}img{border:1px solid #333}"
            "pre{font:12px ui-monospace,monospace;background:#1a1a1d;padding:8px;max-height:260px;overflow:auto;"
-           "white-space:pre-wrap;flex:1;min-width:380px;margin:0}"
+           "white-space:pre-wrap;flex:1;min-width:min(380px,100%);margin:0}"
            ".ok{color:#7ddc9a}.finding{color:#ff8a7a}.gap{color:#f0c060}.tag{font-weight:600}")
     parts = [f"<!DOCTYPE html><html><head><meta charset='utf-8'><title>Test hub walk-through</title>"
+             "<meta name='claude:search' content='A step-by-step walk-through of a simulated FM-1 and Circuit "
+             "Rhythm on a test hub. Each step shows the FM-1 screen, the Rhythm pad grid, a MIDI log and a "
+             "pass or gap verdict.'><meta name='viewport' content='width=device-width,initial-scale=1'>"
              f"<style>{css}</style></head><body><h1>Test hub walk-through</h1>"
              f"<p>{len(steps)} steps on the test hub (FM-1 hosting the Rhythm, no bridge). "
              + ", ".join(f"{v}: {n}" for v, n in sorted(counts.items())) + ". The log is "
