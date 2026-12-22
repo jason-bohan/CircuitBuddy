@@ -397,6 +397,30 @@ class HubKitChain(unittest.TestCase):
         c.pump(1500)
         self.assertEqual(c.rhythm.restarts, 0)
 
+    def test_k1_on_the_fm1_kit_page_picks_replace_and_overdub(self):
+        # Roadmap item 5: over the bridge, K1 on the FM-1's kit page reaches the module through
+        # web/jacquard-live.js kitGesture (AF 117 14/15). On the hub the FM-1 stages the capture
+        # flags itself (hub-layout.h) and restarts Buddy Grid once per change.
+        c = self.start()
+        c.rhythm_pad(20)                # a kit pad: the FM-1 opens its kit page
+        c.pump(60)
+        c.rhythm_pad(20, 0)
+        c.pump(600)
+        self.assertEqual(self.value("cb_page"), CB_KIT, c.hub_log_text()[-2000:])
+        c.fm1_turn("K1", 1)
+        c.pump(1500)
+        self.assertEqual(c.rhythm.restarts, 1, c.hub_log_text()[-3000:])
+        self.assertTrue(c.rhythm.status()["capture"] & REPLACE, "the module records in Replace")
+        self.assertTrue(self.value("kit_flags") & REPLACE, "the FM-1 shows Replace")
+        c.fm1_turn("K1", 1)             # Replace again: nothing to change
+        c.pump(1500)
+        self.assertEqual(c.rhythm.restarts, 1)
+        c.fm1_turn("K1", -1)
+        c.pump(1500)
+        self.assertEqual(c.rhythm.restarts, 2)
+        self.assertFalse(c.rhythm.status()["capture"] & REPLACE, "back to Overdub")
+        self.assertEqual(c.card.writes, [])
+
     def test_rec_and_8_shows_replace_on_the_fm1(self):
         c = self.start()
         self.assertFalse(self.value("kit_flags") & REPLACE)

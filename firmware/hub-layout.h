@@ -37,8 +37,9 @@ enum { HL_HAVE=1, HL_TRIED=2, HL_PLACED=4, HL_KIT=8, HL_WROTE=16 };   /* WROTE: 
 static uint8_t hl_saved[9];          /* the 8 pad positions, then the shape */
 static uint8_t hl_flags;
 static uint16_t hl_page = HP_NONE;
+static uint8_t hl_last_pad;         /* AF 116: the kit sound last played (the table's page byte) */
 struct hl_job {
-    uint8_t step, sent, pattern, pads[9];
+    uint8_t step, sent, pattern, pads[9], want, flags, running, nopads;   /* want: 0 the layout, else a kit gesture */
     uint16_t at, size, gen[2], old[2], reg[2], crc[2];   /* pool pages are 2-byte aligned */
 };
 _Static_assert(sizeof(struct hl_job) <= TRACK_BLOCK * 2, "the layout job fits one pool page");
@@ -74,10 +75,10 @@ static unsigned hl_table(const struct hl_job *j,unsigned i){
     if(i<12)return (hl_get(j->gen)>>(8*(i-8)))&255;
     if(i==12)return j->pattern;
     if(i==13)return 3;
-    if(i==14)return cb_kit_flags&7;
-    if(i==15)return 0;
+    if(i==14)return j->flags&7;
+    if(i==15)return hl_last_pad&7;
     i-=16;
-    if(i>=24)return 0;
+    if(i>=24 || j->nopads)return 0;
     unsigned k=i/3,f=i%3;
     return f==0?j->pads[k]:k?0:f==1?77:j->pads[8];
 }
@@ -113,14 +114,33 @@ static void hl_fail(struct hl_job *j){
     }
     hl_end();
 }
-static void hl_start(void){
-    if(hl_page!=HP_NONE || (hl_page=hp_lease())==HP_NONE)return;
+static struct hl_job *hl_begin(unsigned want){
+    if(hl_page!=HP_NONE || (hl_page=hp_lease())==HP_NONE)return 0;
     struct hl_job *j=hl_job();
     memset(j,0,sizeof *j);
+    j->want=(uint8_t)want;j->step=HL_STATUS;
+    return j;
+}
+static void hl_start(void){
+    struct hl_job *j=hl_begin(0);
+    if(!j)return;
     memcpy(j->pads,hl_saved,9);
-    j->step=HL_STATUS;
     hl_flags|=HL_TRIED;
 }
+/* A kit-page gesture on the FM-1 (app.c cb_gesture, v 1..6), as web/jacquard-live.js kitGesture
+   answers AF 117 v+10 over the bridge: 1 REC arms or disarms, 2 PLAY starts or stops the Rhythm,
+   3 REC + PLAY arms and plays, 4/5 K1 picks Overdub/Replace, 6 REC held. Each but PLAY writes the
+   module's table with the new capture flags and restarts it, carrying the layout. 1 when taken. */
+static int hub_layout_gesture(unsigned v){
+    if(!direct.connected || v<1 || v>6)return 0;
+    struct hl_job *j=hl_begin(v);
+    if(!j){direct_status("Rhythm busy - try again");return 1;}
+    if(hl_flags&HL_HAVE)memcpy(j->pads,hl_saved,9);
+    else if(cb_layout_shape<5 && (memcpy(j->pads,cb_kit_positions,8),j->pads[8]=cb_layout_shape,hl_valid(j->pads)));
+    else j->nopads=1;
+    return 1;
+}
+static void hub_layout_last_pad(unsigned v){if(v>=1 && v<=8)hl_last_pad=(uint8_t)(v-1);}
 /* AF 112, the kit's state: 16 is the kit in front with nothing held, armed or playing. */
 static void hub_layout_kit_state(unsigned v){
     if(v==16){
@@ -178,7 +198,14 @@ static int hub_layout_frame(unsigned n){
     if(j->step==HL_RESTART){
         if(h[6]!=127)return 0;
         j->sent=0;
-        if(n>18 && h[7]==3 && h[18]==1){hl_end();hl_flags|=HL_PLACED;direct_status("Kit layout restored");}
+        if(n>18 && h[7]==3 && h[18]==1){
+            const unsigned want=j->want,placed=!j->nopads && (hl_flags&HL_HAVE) && !memcmp(j->pads,hl_saved,9);
+            const unsigned play=want==3 || (want==6 && !j->running);
+            hl_end();
+            if(placed)hl_flags|=HL_PLACED;
+            if(play){static const uint8_t start=0xfa;direct_usb_frame(&start,1);}
+            direct_status(!want?"Kit layout restored":want==5?"Kit: Replace":want==4?"Kit: Overdub":"Kit ready");
+        }
         else hl_fail(j);
         return 1;
     }
@@ -187,7 +214,23 @@ static int hub_layout_frame(unsigned n){
     if(n!=76){hl_fail(j);return 1;}
     switch(j->step){
     case HL_STATUS:{
-        if(hl_read_word(16)!=0x3153514au || hl_read_byte(30) || hl_read_byte(25) || hl_read_byte(29)!=2){hl_end();break;}
+        const unsigned armed=hl_read_byte(25),safe=hl_read_byte(29),running=hl_read_byte(30);
+        if(hl_read_word(16)!=0x3153514au){hl_end();break;}
+        if(!j->want && (running || armed || safe!=2)){hl_end();break;}   /* the layout waits for an idle kit */
+        if(j->want==2){   /* PLAY: the Rhythm's transport, no restart */
+            const uint8_t m=running?0xfc:0xfa;
+            hl_end();direct_usb_frame(&m,1);break;
+        }
+        if(j->want && safe!=2){hl_end();direct_status("Release the pads in drum Sample view first");break;}
+        unsigned f=armed&7;
+        if(j->want==1)f=(f&4)|((f&1)?0:1);
+        if(j->want==3)f=(f&4)|3;
+        if(j->want==4 || j->want==5){
+            f=(f&3)|(j->want==5?4:0);
+            if(f==(armed&7)){hl_end();break;}   /* already in that mode */
+        }
+        if(j->want==6)f&=~2u;
+        j->flags=(uint8_t)f;j->running=(uint8_t)!!running;
         hl_put(j->gen,hl_read_word(20));j->pattern=(uint8_t)hl_read_byte(24);
         j->step=HL_HEADER;break;
     }
