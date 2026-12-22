@@ -99,12 +99,23 @@ jobs:
       - name: Python packages
         run: python -m pip install Pillow
       # Downloads are checked against fm1-base's tools/toolchain.lock on every run, cached or not.
+      # The AC79 SDK is a sparse git checkout from gitee.com, which often resets the connection:
+      # it is cached too (setup_toolchain.sh keeps a checkout only at the pinned commit, and
+      # tools/build.py checks the three SDK files' hashes), and a failed fetch is tried again.
       - uses: actions/cache@v6
         with:
-          path: platform/fm1-base/.toolchain/downloads
-          key: fm1-toolchain-${{ hashFiles('platform/fm1-base/tools/toolchain.lock') }}
+          path: |
+            platform/fm1-base/.toolchain/downloads
+            platform/fm1-base/.toolchain/ac79-sdk
+          key: fm1-toolchain-v2-${{ hashFiles('platform/fm1-base/tools/toolchain.lock') }}
       - name: Fetch the pinned FM-1 toolchain
-        run: sh platform/fm1-base/tools/setup_toolchain.sh --only jieli,ac79-sdk
+        run: |
+          for try in 1 2 3; do
+            sh platform/fm1-base/tools/setup_toolchain.sh --only jieli,ac79-sdk && exit 0
+            echo "Toolchain fetch failed (try $try of 3); retrying in $((try * 20)) s"
+            sleep $((try * 20))
+          done
+          exit 1
       - name: Build the firmware for the device
         run: python tools/build_fm1.py firmware
 
