@@ -840,7 +840,9 @@ static void cb_roll_jump_cr(void){
 }
 static int hp_gesture(unsigned v);   /* hub-parts.h: REC on Tracks 2-8 without the bridge */
 static void hp_key(unsigned pitch,unsigned velocity);
+static int hub_layout_gesture(unsigned v);   /* hub-layout.h: the kit's record modes without the bridge */
 static void cb_gesture(unsigned v){
+    if((cb_page==CB_KIT || cb_page==CB_DRUM) && hub_layout_gesture(v))return;   /* on the hub, the dock view too */
     if(cb_page==CB_KIT && cb_direct_kit)return; /* read-only dock view */
     if(cb_page!=CB_KIT && cb_page!=CB_DRUM && hp_gesture(v))return;
     if(cb_page==CB_KIT || cb_page==CB_DRUM)v+=10;
