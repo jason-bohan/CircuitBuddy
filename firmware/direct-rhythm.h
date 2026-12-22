@@ -10,6 +10,7 @@ static struct {
     unsigned host,connected,raw,file_open,close_pending,ack,started,have_map,have_pack;
     enum direct_job job;
     uint8_t bp_mask,bp_slot,bp_ready,bp_shown,bp_prepared;
+    uint8_t bp_auto;                /* tracks just chosen in 08blunt.mod: find the presets without a PRESETS turn */
     uint8_t bp_choice;              /* index into bp_names, kept across finds */
     uint8_t bp_found[BP_NAMES];     /* sample slot per name; 255 absent, 254 duplicated */
     uint32_t bp_last;
@@ -494,7 +495,8 @@ static int direct_event(uint32_t pkt){
         if(mask!=direct.bp_mask){
             direct.bp_ready=0;
             if(direct.job==DR_PLAY_SETTINGS || direct.job==DR_PLAY_NAMES)direct_fail("Rhythm track changed");
-            if(mask)direct_status("Buddy Play: turn PRESETS");
+            direct.bp_auto=mask!=0;
+            if(mask)direct_status("Finding presets in pack");
             cb_dirty=1;
         }
         direct.bp_mask=mask;direct.bp_last=plat_ms();return 1;

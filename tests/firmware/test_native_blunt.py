@@ -107,6 +107,22 @@ class NativeBlunt(unittest.TestCase):
         self.assertRegex(midi.upper(), r"8A 3C 00")
         self.assertNotRegex(midi.upper(), r"9E 3C")
 
+    def test_choosing_tracks_finds_the_presets_without_a_presets_turn(self):
+        # Jason's bench, 2026-12-22: open Blunt, press Note and play over the beat.
+        beacon = "usbh pkt 0aab7e56"
+        script = (HOST + [beacon, "wait 35", "expect cb_page 18", "wait 50"] +
+                  frame(PREFIX[:6] + [9, 0, 1, 2, 3, 4, 10, 6, 7, *([0]*10), 1]) +
+                  listing(5, 80, "80_Blunt.WAV") + ["wait 60", beacon, "key 7 down", "wait 120", "key 7 up", "wait 60"])
+        out, _, midi = run(script)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertRegex(midi.upper(), r"BA 08 50")
+        self.assertRegex(midi.upper(), r"9A 3C [0-7][0-9A-F]")
+
+    def test_closing_the_picker_does_not_start_a_find(self):
+        out, _, midi = run(HOST + ["usbh pkt 0aab7e50", "wait 60", "key 7 down", "wait 60"])
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertNotRegex(midi.upper(), r"(BA 08|9A 3C)")
+
     def test_other_pack_cannot_select_or_play_an_unrelated_sample(self):
         out, _, midi = run(open_blunt("usbh pkt 0aab7e56", "80_Organ.wav") +
                           ["key 7 down", "wait 90", "key 7 up"])
