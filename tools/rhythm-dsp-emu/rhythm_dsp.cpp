@@ -33,6 +33,7 @@
 #include <memory>
 #include <new>
 #include <cstddef>
+#include <cmath>
 #include <regex>
 #include <sstream>
 #include <stdexcept>
@@ -399,6 +400,10 @@ int main(int argc, char** argv)
 		YSlot ySlot0;
 		DSP dsp(memory, &periphX, ySlot0.nop());
 		ySlot0.install(icc, 0, dsp);
+		// dsp56300 paces the ESAI by instructions here, two "samples" per frame. Without this it falls back to its
+		// estimate of 2133 per sample, 57,609 frames per trace second at the default --mips; the chip runs 48,046.875 Hz
+		const uint32_t esaiPerSample = static_cast<uint32_t>(std::lround(mips * 1e6 / 48046.875 / 2));
+		periphX.getEsaiClock().setCyclesPerSample(esaiPerSample);
 		icc.dsp[0] = &dsp;
 		// No host audio thread here: the ESAI's default ring buffers would block the core on its first RX read
 		// (nobody feeds input) or once 'full' of TX output. Feed silence and count what the core sends instead.
@@ -654,7 +659,7 @@ int main(int argc, char** argv)
 			YSlot ySlot;
 			DSP dsp{memory, &periphX, ySlot.nop()};
 			OperandDecoder decoder{memory};
-			explicit Second(IccState& _icc) { ySlot.install(_icc, 1, dsp); }
+			Second(IccState& _icc, uint32_t _esaiPerSample) { ySlot.install(_icc, 1, dsp); periphX.getEsaiClock().setCyclesPerSample(_esaiPerSample); }
 		};
 		std::unique_ptr<Second> c1;
 		uint64_t esaiTx1 = 0, windowSyncs = 0, windowWords = 0;
@@ -670,7 +675,7 @@ int main(int argc, char** argv)
 			const auto blocks1 = parseBoot(stream1);
 			const auto times1 = readTimes(core1Path.substr(0, core1Path.size() - 4) + "-times.txt");
 			if(times1.size() != stream1.size()) throw std::runtime_error(core1Path + ": needs one time per boot word in its -times.txt");
-			c1 = std::make_unique<Second>(icc);
+			c1 = std::make_unique<Second>(icc, esaiPerSample);
 			icc.dsp[1] = &c1->dsp;
 			c1->periphX.getEsai().setReadRxCallback([](uint64_t& i, Audio::RxFrame& v) { v = {}; ++i; });
 			c1->periphX.getEsai().setWriteTxCallback([&](uint64_t& i, const Audio::TxFrame& f)
@@ -990,7 +995,7 @@ int main(int argc, char** argv)
 		{
 			const TWord tcr = periphX.read(0xffffb5, Nop), tccr = periphX.read(0xffffb6, Nop);
 			o << "WAV core0 frames " << wav0.frames() << " channels " << wav0.channels() << " frames_with_nonzero_sample " << txNonZero
-			  << " tcr_te " << hex6(tcr & 0x3f) << " tcr_tmod " << ((tcr >> 8) & 3) << " tcr_tsws " << hex6((tcr >> 12) & 0x1f)
+			  << " tcr_te " << hex6(tcr & 0x3f) << " tcr_tmod " << ((tcr >> 8) & 3) << " tcr " << hex6(tcr) << " tcr_tsws " << hex6((tcr >> 10) & 0x1f)
 			  << " tccr_tdc " << ((tccr >> 9) & 0x1f) << " frames_per_trace_second " << (wav0.frames() / std::max(1e-9, (traceNow() - tStart) / 1e6))
 			  << " core1_wav_frames " << wav1.frames() << " core1_channels " << wav1.channels()
 			  << " frames_with_nonzero_x0020_0027 " << txSourceNonZero;

@@ -71,7 +71,9 @@ core changed that the per-instruction mirror missed, such as a DMA write (`windo
 
 `--wav out.wav` writes what core 0 sends on its ESAI transmitters as 24-bit PCM at 48,046.875 Hz (the header says
 48047): one channel per enabled transmitter (TE bits of TCR) and per slot of the frame (TDC + 1 in TCCR). Core 0 enables
-TX4 only, in network mode with 2 slots, so the file has 2 channels. `out.wav.times.txt` gives the trace time of every
+TX4 only, in network mode with 2 slots of 32 bits carrying 24-bit words (TSWS 0x1F), so the file has 2 channels. The
+harness paces each core's ESAI at 48,046.875 frames per trace second (48,037.5 at the default `--mips`, from whole
+instructions per frame); dsp56300's own estimate ran it at 57,609. `out.wav.times.txt` gives the trace time of every
 4800th frame, to line the audio up with the trace's markers. Core 1 enables no transmitter. The WAV line reports frame
 and channel counts, how many frames held a non-zero word, and the ESAI setup it used. `ZERO_READS` lists, for each core,
 the private X/Y ranges the program read that never held a non-zero word when read, busiest first: on a run without the
