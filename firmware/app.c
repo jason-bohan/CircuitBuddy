@@ -156,6 +156,7 @@ static void cb_finish_capture(void){
 static void cb_select_take(unsigned slot){
     if(track_focus!=slot){cb_finish_capture();track_focus=slot;cb_take_play=0;cb_save_status[0]=0;}
 }
+static int lib_fetch(unsigned kind);
 static void cb_fetch(unsigned kind,unsigned continuing){
     cb_finish_capture();cb_editor_frames=0;
     cb_kind=kind;cb_token=cb_token%16383u+1;cb_seq=0;cb_loading=1;cb_received=0;cb_expected=0;cb_got_peaks=0;
@@ -175,6 +176,7 @@ static void cb_fetch(unsigned kind,unsigned continuing){
     q[size-1]=0xf7;
     cb_say(kind==CB_PREVIEW?"Fetching preview...":kind==CB_LOAD?"Loading sample...":"Reading Rhythm...");
     cb_timeout=plat_ms();
+    if(lib_fetch(kind))return;   /* hub-library.h: on the hub the FM-1 reads the Rhythm's card itself */
     if(plat_sysex_send(q,size)<0){cb_loading=0;cb_say("Open laptop bridge");}
 }
 static void cb_request(unsigned kind){cb_fetch(kind,0);}
@@ -1069,6 +1071,7 @@ static void modules_reply(const uint8_t *p,unsigned n);
 #include "buddy-play-knob-file.h"
 #include "resample-card-save.h"
 #include "hub-parts-file.h"
+#include "hub-library.h"
 #include "hub-layout.h"
 static void cb_silence_voices(void){
     memset(cb_led_notes,0,sizeof cb_led_notes);
