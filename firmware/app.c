@@ -1147,7 +1147,7 @@ static void cb_poll_inputs(void){
             else if(status<240 && kd==176 && (note==120 || note==123))
                 for(unsigned p=0;p<75;p++)cb_led_notes[p]&=(uint16_t)~(1u<<ch);
         }
-        if(status>=248){cb_led_realtime(status);bass_clock(status);vz_clock(status);hp_clock(status);continue;}
+        if(status>=248){cb_led_realtime(status);bass_clock(status);vz_clock(status);hp_clock(status);hub_layout_clock(status);continue;}
         /* Legacy channel 15 carries the primary WTS stream, not Track 8. */
         if(track_two_bass_armed && status<240 && (status&15)==14)continue;
         if(((status&15)>=8 && (status&15)<=12) || (status&15)==15){
