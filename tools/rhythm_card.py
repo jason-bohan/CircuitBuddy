@@ -17,8 +17,9 @@ answered, so a test can assert that nothing tried to write. With
 `accept_writes` set, a sample write is acknowledged step by step as the real
 file service does (firmware/resample-card-save.h): 01 header (flag 1, the size),
 02 data packets, 03 the CRC, 07 the name; each answered 04 with its counter and
-file. The file then joins the pack, checked against its size and CRC
-(`written` keeps (slot, name, ok)).
+file. A bad size or CRC refuses the transfer rather than committing it.
+The fixture commits only verified bytes at rename (`written` keeps
+(slot, name, ok)); physical in-place interruption behavior is unverified.
 """
 import struct
 import zlib
@@ -82,6 +83,10 @@ class SyntheticCard:
         self.written = []        # (slot, name, size and CRC matched) for each write this card took
         self._upload = None
 
+    @staticmethod
+    def _valid_upload(up):
+        return len(up["data"]) == up["size"] and up["crc"] == zlib.crc32(up["data"])
+
     def _write(self, cmd, body):
         """A write step, when writes are accepted: its 04 answer, or None if it isn't one."""
         if cmd == 0x01 and len(body) >= 20 and body[11] == 1:
@@ -95,16 +100,18 @@ class SyntheticCard:
             return [reply(0x04, body[:8] + up["ident"])]
         if up and cmd == 0x03 and body[8:11] == up["ident"]:
             up["crc"] = sum(d << (28 - 4 * i) for i, d in enumerate(body[11:19]))
+            if not self._valid_upload(up):
+                self._upload = None
+                return [reply(0x05, body[:8] + up["ident"] + [9])]
             return [reply(0x04, body[:8] + up["ident"])]
         if up and cmd == 0x07 and body[:3] == up["ident"]:
             kind, pack, slot = up["ident"]
             name = bytes(body[3:]).decode(errors="replace")
-            data = bytes(up["data"][:up["size"]])
-            ok = len(up["data"]) >= up["size"] and up["crc"] == zlib.crc32(data)
-            if kind == 5 and pack == self.pack:
-                self.samples[slot] = (name, data)
-            self.written.append((slot, name, ok))
             self._upload = None
+            if kind != 5 or pack != self.pack or not self._valid_upload(up):
+                return [reply(0x05, digits(0) + up["ident"] + [9])]
+            self.samples[slot] = (name, bytes(up["data"]))
+            self.written.append((slot, name, True))
             return [reply(0x04, [])]
         return None
 
@@ -132,9 +139,11 @@ class SyntheticCard:
             return None
         cmd, body = msg[7], msg[8:-1]
         if cmd == 0x40:
+            self._upload = None
             self.session = True
             return [reply(0x04, [0] * 12)]
         if cmd == 0x41:
+            self._upload = None
             self.session = False
             return []
         if not self.session:

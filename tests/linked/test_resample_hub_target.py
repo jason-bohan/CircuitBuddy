@@ -1,0 +1,210 @@
+"""Direct Resample SAVE target and interruption regressions in a synthetic card.
+No assertion here proves physical SD overwrite atomicity.
+"""
+import io
+import struct
+import sys
+import tempfile
+import unittest
+import wave
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from chain import Chain, build_serve_host
+from test_kit_chain import CARD
+
+try:
+    import unicorn
+except ImportError:
+    unicorn = None
+
+FILES = [0xF0, 0, 32, 41, 1, 99, 3]
+SETTINGS = [0xF0, 0, 32, 41, 1, 99, 0x49, 0xF7]
+
+
+@unittest.skipIf(unicorn is None, "unicorn is not installed")
+class ResampleHubTarget(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.folder.cleanup)
+        cls.host = build_serve_host(cls.folder.name, hub=True)
+
+    def picker(self):
+        c = Chain(self.host, {}, card=CARD, hub=True)
+        self.addCleanup(c.close)
+        c.card.accept_writes = True
+        c.pump(1500)
+        c.fm1_tap("HOME")
+        c.fm1_tap("SEL")
+        c.fm1_turn("SELECT", 2)
+        c.pump(40)
+        c.fm1_tap("SEL")
+        c.pump(450)
+        self.assertEqual(c.fm1_value("cb_page"), 6)
+        self.make_take(c)
+        return c
+
+    def make_take(self, c, key=7):
+        c.fm1_tap("REC")
+        c.fm1_key(key, 100)
+        c.pump(300)
+        c.fm1_key(key, 0)
+        c.fm1_tap("REC")
+        c.pump(50)
+        self.assertGreater(c.fm1_value("take_frames"), 0)
+        c.fm1_tap("SAVE")
+        c.pump(700)
+        self.assertEqual(c.fm1_value("take_phase"), 2)
+
+    def save(self, c, neighbors):
+        start = len(c.hub_log)
+        count = len(c.card.written)
+        c.fm1_tap("SAVE")
+        c.pump(5000)
+        messages = [m for _, way, m in c.hub_log[start:] if way == "F->R"]
+        header = next(m for m in messages if m[:8] == FILES + [1])
+        self.assertLess(messages.index(SETTINGS), messages.index(header))
+        self.assertEqual(header[16:19], [5, 7, 3])
+        transfer = [m for m in messages if m[:7] == FILES and m[7] in (1, 2, 3, 7)]
+        self.assertEqual([m[7] for m in transfer][-2:], [3, 7])
+        self.assertGreater(sum(m[7] == 2 for m in transfer), 1)
+        self.assertTrue(all(m[16:19] == [5, 7, 3] for m in transfer if m[7] != 7))
+        self.assertEqual(transfer[-1][8:11], [5, 7, 3])
+        self.assertEqual(c.card.written[count:], [(3, "03_CB Take 01.wav", True)])
+        self.assertEqual(c.fm1_value("take_phase"), 0)
+        self.assertTrue({k: v for k, v in c.card.samples.items() if k != 3} == neighbors)
+        name, data = c.card.samples[3]
+        self.assertEqual(name, "03_CB Take 01.wav")
+        with wave.open(io.BytesIO(data), "rb") as w:
+            self.assertEqual((w.getframerate(), w.getsampwidth(), w.getnchannels()), (48000, 2, 1))
+            pcm = struct.unpack(f"<{w.getnframes()}h", w.readframes(w.getnframes()))
+            self.assertGreater(max(map(abs, pcm)), 1000)
+        return data
+
+    def test_changed_pack_refuses_write(self):
+        c = self.picker()
+        c.rhythm.pack = c.card.pack = 8
+        c.fm1_tap("SAVE")
+        c.pump(1000)
+        self.assertEqual(c.card.writes, [])
+        self.assertEqual(c.fm1_value("take_phase"), 0)
+        self.assertGreater(c.fm1_value("take_frames"), 0)
+
+    def replacement(self):
+        c = self.picker()
+        neighbors = dict(c.card.samples)
+        old = self.save(c, neighbors)
+        c.pump(300)
+        self.make_take(c, 11)
+        self.assertEqual(c.fm1_value("take_pick"), 1)
+        return c, neighbors, old
+
+    def test_same_slot_replacement(self):
+        c, neighbors, old = self.replacement()
+        self.assertNotEqual(self.save(c, neighbors), old)
+
+    def test_crc_and_short_upload_refuse_without_rename(self):
+        for bad_crc in (False, True):
+            with self.subTest(bad_crc=bad_crc):
+                c, neighbors, old = self.replacement()
+                answer = c.card.answer
+                faults = []
+
+                def corrupt(message, faults=faults, answer=answer, bad_crc=bad_crc):
+                    msg = list(message)
+                    if not faults and msg[:7] == FILES:
+                        if bad_crc and msg[7] == 3:
+                            msg[-2] ^= 1
+                            faults.append(True)
+                        elif not bad_crc and msg[7] == 2:
+                            del msg[-9:-1]
+                            faults.append(True)
+                    return answer(msg)
+
+                c.card.answer = corrupt
+                c.fm1_tap("SAVE")
+                c.pump(5000)
+                c.card.answer = answer
+                self.assertTrue(faults)
+                self.assertEqual(len(c.card.written), 1)
+                self.assertEqual(c.card.samples[3][1], old)
+                self.assertEqual(c.fm1_value("take_phase"), 0)
+                self.assertGreater(c.fm1_value("take_frames"), 0)
+                c.pump(300)
+                c.fm1_tap("SAVE")
+                c.pump(700)
+                self.assertNotEqual(self.save(c, neighbors), old)
+
+    @staticmethod
+    def room(c, budget):
+        result = c.fm1_cmd(f"usbh room {budget}", lambda t: t.startswith(("ok", "fail")))
+        if result[-1] != "ok":
+            raise AssertionError(result)
+
+    def stall_header(self, c, budget):
+        answer = c.card.answer
+
+        def stall(msg):
+            replies = answer(msg)
+            if msg[:8] == FILES + [1] and msg[19] == 1:
+                c.card.answer = answer
+                self.room(c, budget)
+            return replies
+
+        c.card.answer = stall
+
+    def test_short_stall_resumes(self):
+        c = self.picker()
+        self.stall_header(c, 0)
+        c.fm1_tap("SAVE")
+        c.pump(1800)
+        self.assertEqual(c.fm1_value("direct_job"), 14)
+        self.room(c, -1)
+        c.pump(5000)
+        self.assertEqual(c.card.written, [(3, "03_CB Take 01.wav", True)])
+
+    def test_stall_times_out_keeps_take_and_retries(self):
+        for budget in (0, 24):
+            with self.subTest(budget=budget):
+                self.check_stall(budget)
+
+    def check_stall(self, budget):
+        c, neighbors, old = self.replacement()
+        deliver = c._hub_out
+        aborted = []
+
+        def resync(data):
+            if c._hub_sysex and data[0] == 0xF0:
+                aborted.append(bytes(c._hub_sysex))
+                c._hub_sysex = []
+            deliver(data)
+
+        c._hub_out = resync
+        frames = c.fm1_value("take_frames")
+        start = len(c.hub_log)
+        self.stall_header(c, budget)
+        c.fm1_tap("SAVE")
+        c.pump(700)
+        self.assertEqual(c.fm1_value("direct_job"), 14)
+        self.assertEqual(bool(c._hub_sysex), budget > 0)
+        c.pump(2500)
+        c._hub_in(FILES + [4] + [0]*8 + [5, 7, 3, 0xF7])
+        c.pump(2500)
+        self.assertEqual(c.fm1_value("direct_connected"), 1)
+        self.assertEqual(c.fm1_value("direct_job"), 0)
+        self.assertEqual(c.fm1_value("take_frames"), frames)
+        self.assertEqual(len(c.card.written), 1)
+        self.assertEqual(c.card.samples[3][1], old)
+        self.assertFalse(any(m[:8] == FILES + [7] for _, way, m in c.hub_log[start:] if way == "F->R"))
+        self.room(c, -1)
+        c.pump(700)
+        self.assertFalse(c.card.session)
+        self.assertEqual(bool(aborted), budget > 0)
+        c.fm1_tap("SAVE")
+        c.pump(700)
+        self.assertNotEqual(self.save(c, neighbors), old)
+
+
+if __name__ == "__main__":
+    unittest.main()
