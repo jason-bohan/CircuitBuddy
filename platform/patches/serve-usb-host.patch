@@ -1,0 +1,18 @@
+diff --git a/host/plat_host.c b/host/plat_host.c
+index decf980..0a71368 100644
+--- a/host/plat_host.c
++++ b/host/plat_host.c
+@@ -3389,6 +3389,13 @@ static int serve(const char *dir)
+             if (e >= 0 && e < NE)
+                 enc_acc[e] += atoi(b);
+             printf("ok\n");
++#if FM1B_USB_HOST
++        } else if (!strcmp(cmd, "usbh")) {           /* CircuitBuddy: the script's usbh (plug NAME, unplug, pkt HHHHHHHH),
++                                                      * so a tool can stand in for a hub's device; what the FM-1 sends it
++                                                      * is in midi_out.txt, tagged USBH */
++            int bad = usbh_cmd(a, b, "", "");
++            printf(bad ? "fail usbh\n" : "ok\n");
++#endif
+         } else if (!strcmp(cmd, "midi")) {           /* midi PKT: a USB-MIDI packet (hex, cable 0) from the computer */
+             min_q[mi_w % MQ] = (uint32_t)strtoul(a, 0, 16) & ~0xF0u;
+             min_port[mi_w++ % MQ] = PORT_USB;
