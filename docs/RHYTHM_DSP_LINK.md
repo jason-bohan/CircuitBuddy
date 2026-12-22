@@ -146,6 +146,8 @@ A second run with the memory-backed stand-in booted to USB just the same and pro
 
 The Renode Rhythm clocks the whole boot download out on SPI2 and gets past the handshake with a one-word stand-in. It then boots to USB, and the live USB bridge and the Go CR tests run on it. The stand-in answers nothing else. Every later DSP read returns zero and every write is dropped. So the emulated Rhythm makes no sound, and sample loads may stall or fail. The recorder (`RhythmDspRecorder`) answers the same way and also logs every frame.
 
+With a card attached, the one-word stand-in is not enough. A run with a read-only copy of the Buddy card (`--scenario files --card`) showed the firmware resetting and re-downloading the sound chip three times, and the file session open was refused with code 03. The same run with the memory-backed stand-in booted once, the open was accepted, and listing packs returned `00_Buddy`. So `LiveRhythmBridge` (`tools/rhythm-renode/live_usb_bridge.py`) now loads the memory-backed stand-in whenever it attaches a card. Pass `dsp_stand_in=True` or `False` to choose either way.
+
 ## Roadmap
 
 Each step ends with something we can run. The steps are in order. Estimates are working sessions of a few hours each, and get less certain further down.

@@ -12,15 +12,18 @@ class StopBeforeLaunch(Exception):
 
 
 class SdBoardAttachmentTest(unittest.TestCase):
-    def launch_lines(self, card_enabled):
+    def launch_lines(self, card_enabled, dsp_stand_in=None):
         with tempfile.TemporaryDirectory() as workspace:
             root = Path(workspace)
             original = "sdmmc: SD.STM32FSDMMC @ sysbus 0x40012c00\n    IRQ -> nvic@49\n    DMAReceive -> dma2@3\n"
             (root / "panel-board.repl").write_text(original)
+            panel = "spi2Idle: SPI.RhythmDspBusObserver @ spi2\n"
+            (root / "rhythm-panel.repl").write_text(panel)
             image = root / "private.img"
             with image.open("wb") as output:
                 output.truncate(64 << 20)
-            bridge = live.LiveRhythmBridge(stage_dir=root, sd_image=image if card_enabled else None)
+            bridge = live.LiveRhythmBridge(stage_dir=root, sd_image=image if card_enabled else None,
+                                           dsp_stand_in=dsp_stand_in)
             try:
                 with patch.object(live, "_is_windows", return_value=False), patch.object(
                     live.subprocess, "Popen", side_effect=StopBeforeLaunch
@@ -29,6 +32,19 @@ class SdBoardAttachmentTest(unittest.TestCase):
                 temporary = Path(bridge._tmpdir.name)
                 script = (temporary / "live_bridge.resc").read_text()
                 self.assertEqual((root / "panel-board.repl").read_text(), original)
+                self.assertEqual((root / "rhythm-panel.repl").read_text(), panel)
+                stand_in = card_enabled if dsp_stand_in is None else dsp_stand_in
+                if stand_in:
+                    private_panel = (temporary / "dsp-panel.repl").read_text()
+                    self.assertIn("spi2Idle: SPI.RhythmDspStandIn @ spi2", private_panel)
+                    self.assertNotIn("RhythmDspBusObserver", private_panel)
+                    self.assertIn("gpioPortD:\n    0 -> spi2Idle@0\n    9 -> spi2Idle@1", private_panel)
+                    self.assertLess(script.index("RhythmDspStandIn.cs"), script.index("dsp-panel.repl"))
+                    self.assertNotIn("/rhythm-panel.repl", script)
+                else:
+                    self.assertIn("/rhythm-panel.repl", script)
+                    self.assertNotIn("RhythmDspStandIn.cs", script)
+                    self.assertFalse((temporary / "dsp-panel.repl").exists())
                 if card_enabled:
                     private_board = (temporary / "sd-panel-board.repl").read_text()
                     self.assertIn("SD.RhythmSDMMC", private_board)
@@ -53,3 +69,9 @@ class SdBoardAttachmentTest(unittest.TestCase):
 
     def test_no_card_keeps_original_controller(self):
         self.launch_lines(False)
+
+    def test_card_without_sound_chip_stand_in_when_asked(self):
+        self.launch_lines(True, dsp_stand_in=False)
+
+    def test_sound_chip_stand_in_without_card_when_asked(self):
+        self.launch_lines(False, dsp_stand_in=True)
