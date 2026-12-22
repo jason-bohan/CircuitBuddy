@@ -322,6 +322,16 @@
    "do": "FM-1: tap EDIT (Packs)."
   },
   {
+   "id": "fm1-pack-open",
+   "group": "FM-1",
+   "do": "FM-1: press SEL (open the pack: its samples)."
+  },
+  {
+   "id": "fm1-sample-load",
+   "group": "FM-1",
+   "do": "FM-1: press SEL (load the sample into the sampler)."
+  },
+  {
    "id": "fm1-edit-back",
    "group": "FM-1",
    "do": "FM-1: tap SEQ (back), then HOME."
