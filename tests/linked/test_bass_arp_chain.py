@@ -15,7 +15,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from chain import Chain, build_serve_host, lane_storage, node_ok  # noqa: E402
+from chain import Chain, build_serve_host, lane_storage, node_ok, hub_covered  # noqa: E402
 
 try:
     import unicorn  # noqa: F401
@@ -79,6 +79,7 @@ class BassArpChain(unittest.TestCase):
     def arp(self):
         return self.c.fm1_value("cb_arp_open"), self.c.fm1_value("cb_arp_mode")
 
+    @hub_covered('test_hub_controls_chain.HubArpChain')
     def test_mixer_note_opens_arp_on_the_focused_bass_lane_once(self):
         c = self.c
         self.focus(BASS)
@@ -111,6 +112,7 @@ class BassArpChain(unittest.TestCase):
         self.assertEqual(c.rhythm.restarts, 0)
         self.assertEqual(c.rhythm.pattern_writes, [])
 
+    @hub_covered('test_hub_controls_chain.HubArpChain')
     def test_resample_and_a_stale_request_open_nothing(self):
         c = self.c
         self.focus(RESAMPLE)

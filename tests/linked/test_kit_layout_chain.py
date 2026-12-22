@@ -13,7 +13,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from chain import Chain, build_serve_host, node_ok  # noqa: E402
+from chain import Chain, build_serve_host, node_ok, hub_covered, hub_gap  # noqa: E402
 from test_kit_chain import CARD  # noqa: E402
 
 try:
@@ -82,6 +82,7 @@ class KitLayoutChain(unittest.TestCase):
         stray = [m for m in self.c.to_fm1[since:] if m[:4] == CB and (m[4], m[5]) in ((108, 2), (107, 3))]
         self.assertEqual(stray, [], "the layout edited a kit sound or trimmed the Mixer")
 
+    @hub_covered('test_hub_controls_chain.HubKitChain (saving: roadmap item 9)')
     def test_a_shape_edit_shows_on_the_fm1_and_saves_when_editing_ends(self):
         c = self.start(FOLLOW)
         first = len(c.to_fm1)
@@ -118,6 +119,7 @@ class KitLayoutChain(unittest.TestCase):
         self.assertIsNone(self.held_track(DEFAULT[3]))
         self.assertEqual(c.rhythm.pattern_writes, [])
 
+    @hub_covered('test_hub_controls_chain.HubKitChain')
     def test_custom_placement_moves_one_sound(self):
         c = self.start(FOLLOW)
         first = len(c.to_fm1)
@@ -144,6 +146,7 @@ class KitLayoutChain(unittest.TestCase):
         self.assertEqual(self.held_track(5), 2)
         self.assertIsNone(self.held_track(DEFAULT[2]))
 
+    @hub_gap(9)
     def test_a_saved_layout_returns_to_the_module_after_a_restart(self):
         # The bridge remembers a layout from an earlier session; the module boots
         # with the default. Focusing the idle kit makes the bridge stage the saved

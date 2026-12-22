@@ -13,7 +13,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from chain import Chain, build_serve_host, lane_storage, node_ok  # noqa: E402
+from chain import Chain, build_serve_host, lane_storage, node_ok, hub_gap  # noqa: E402
 
 try:
     import unicorn  # noqa: F401
@@ -65,6 +65,7 @@ class FormantRollChain(unittest.TestCase):
     def to_track8(self, c, since):
         return [m for m in c.to_rhythm[since:] if m[0] in (TRACK8_ON, TRACK8_OFF)]
 
+    @hub_gap(8)
     def test_formant_note_grid_opens_its_roll_and_returns_to_formant(self):
         c = self.open_track8(FORMANT)
         self.assertEqual(c.reports[-1], "Track 8 · Formant")
@@ -108,6 +109,7 @@ class FormantRollChain(unittest.TestCase):
         self.assertEqual(played[-1][0], TRACK8_OFF, "no note left hanging")
         self.assertEqual(c.rhythm.pattern_writes, [])
 
+    @hub_gap(8)
     def test_organ_in_the_same_slot_opens_its_roll_too(self):
         c = self.open_track8(ORGAN)
         self.assertEqual(c.reports[-1], "Track 8 · Organ")

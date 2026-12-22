@@ -33,8 +33,8 @@ static int hub_mixer_trim(unsigned ch,unsigned percent){
     return cb_rack[3*ch]==8?direct_native_trim(7,8,percent):direct_native_trim(0,hf_state==2?7:8,percent);
 }
 /* The kit layout: Buddy Grid sends AF 56..66 in order (8 pad positions, shape, edit, save) at
-   start-up and on every change; the FM-1 shows it as the bridge's SysEx 63 does. Buddy Grid
-   keeps the layout itself, so the save byte needs nothing here. */
+   start-up and on every change; the FM-1 shows it as the bridge's SysEx 63 does. Keeping a saved
+   layout across a Buddy Grid restart is the bridge's job still (it stores and resends it). */
 static uint8_t hub_layout[11],hub_layout_n;
 static void hub_kit_layout(unsigned i,unsigned v){
     if(!i)hub_layout_n=0;

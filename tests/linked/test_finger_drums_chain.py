@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from chain import Chain, build_serve_host, node_ok  # noqa: E402
+from chain import Chain, build_serve_host, node_ok, hub_covered  # noqa: E402
 from test_kit_chain import CARD  # noqa: E402
 
 try:
@@ -57,6 +57,7 @@ class FingerDrumsChain(unittest.TestCase):
     def sent(self, cmd, since=0):
         return [m for m in self.c.to_fm1[since:] if m[:4] == CB and m[4] == cmd]
 
+    @hub_covered('tests/bench/test_direct_rhythm.py (dock_kit_held)')
     def test_a_held_kit_pad_opens_finger_drums_on_the_fm1(self):
         c = self.c
         since = len(c.to_fm1)
@@ -91,6 +92,7 @@ class FingerDrumsChain(unittest.TestCase):
         self.assertFalse([m for m in c.to_rhythm if m[0] != 0xF0 and m[0] & 0xF0 in (0x80, 0x90)])
         self.assertEqual(c.rhythm.pattern_writes, [])
 
+    @hub_covered('tests/bench/test_direct_rhythm.py (dock_kit_held)')
     def test_the_highest_tracks_set_the_masks_second_byte(self):
         # Track 8's bit travels in the module's second mask message (AF 71) and
         # the bridge's second mask byte.

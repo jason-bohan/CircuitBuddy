@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from chain import Chain, build_serve_host, node_ok  # noqa: E402
+from chain import Chain, build_serve_host, node_ok, hub_covered  # noqa: E402
 
 try:
     import unicorn  # noqa: F401
@@ -64,6 +64,7 @@ class MixerChain(unittest.TestCase):
         c.pump(300)
         return c.rhythm.received[sent:]
 
+    @hub_covered('test_hub_controls_chain.HubMixerChain')
     def test_rhythm_mixer_opens_and_closes_the_fm1_mixer(self):
         c = self.c
         self.assertEqual(self.mixer()["mixer_open"], 0)
@@ -74,6 +75,7 @@ class MixerChain(unittest.TestCase):
         self.assertEqual(self.mixer()["mixer_open"], 0)
         self.assertIn(CB + [107, 4, 0, 0xF7], c.fm1_out)
 
+    @hub_covered('test_hub_controls_chain.HubMixerChain')
     def test_kit_fader_trims_every_native_track_from_its_own_level(self):
         self.open_kit_channel()
         self.assertEqual(self.turn("K1", -10), kit_trim(90, range(8)))
@@ -81,6 +83,7 @@ class MixerChain(unittest.TestCase):
         self.assertEqual(self.turn("K1", -40), kit_trim(50, range(8)))
         self.assertEqual(self.turn("K1", 50), kit_trim(100, range(8)), "back to each track's saved level")
 
+    @hub_covered('test_hub_controls_chain.HubMixerChain')
     def test_return_level_stays_on_the_fm1(self):
         self.open_kit_channel()
         self.assertEqual(self.turn("K2", -6), [])
@@ -92,6 +95,7 @@ class MixerTrack8FormantChain(MixerChain):
     """With the pack's Formant on Track 8, the kit fader leaves Track 8 to it."""
     track8_module = "formant"
 
+    @hub_covered('test_hub_controls_chain.HubMixerChain')
     def test_kit_fader_trims_every_native_track_from_its_own_level(self):
         self.open_kit_channel()
         self.assertEqual(self.turn("K1", -10), kit_trim(90, range(7)))

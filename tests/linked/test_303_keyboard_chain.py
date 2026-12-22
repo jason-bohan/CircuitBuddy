@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from chain import Chain, build_serve_host, lane_storage, node_ok  # noqa: E402
+from chain import Chain, build_serve_host, lane_storage, node_ok, hub_covered  # noqa: E402
 
 try:
     import unicorn  # noqa: F401
@@ -55,6 +55,7 @@ class Track8KeyboardChain(unittest.TestCase):
         """Bridge → FM-1 frames other than its transport and position readouts (cmd 107)."""
         return [m for m in frames if not (m[:4] == CB and m[4] == 107)]
 
+    @hub_covered("Buddy Grid plays Track 8's 303 itself, nothing for the FM-1 (tests/linked/hub_walkthrough.py)")
     def test_the_303_keyboard_plays_track_8_and_leaves_the_fm1_alone(self):
         c = self.c
         c.rhythm_tap(SAMPLE)

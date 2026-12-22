@@ -20,7 +20,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from chain import Chain, build_serve_host, lane_storage, node_ok  # noqa: E402
+from chain import Chain, build_serve_host, lane_storage, node_ok, hub_gap  # noqa: E402
 
 try:
     import unicorn  # noqa: F401
@@ -79,6 +79,7 @@ class NoteGridChain(unittest.TestCase):
         self.assertTrue(frames, "the bridge sent the FM-1 its roll")
         return frames[-1]
 
+    @hub_gap(8)
     def test_two_pitches_in_one_column_and_length_on_the_held_one(self):
         c = self.c
         self.assertEqual(c.fm1_value("cb_page"), CB_ROLL, "the FM-1 opens Track 3's roll")
@@ -109,6 +110,7 @@ class NoteGridChain(unittest.TestCase):
         c.pump(200)
         self.assertEqual(self.step1(), {C4: 5, D4: 21})
 
+    @hub_gap(8)
     def test_hold_an_onset_and_tap_a_later_step_ties_through_it(self):
         """#614: hold C4's onset about a third of a second, then tap step 4 on the same row."""
         c = self.c
@@ -147,6 +149,7 @@ class NoteGridChain(unittest.TestCase):
         c.pump(200)
         return since
 
+    @hub_gap(8)
     def test_macro_1_moves_the_held_pitch_and_macro_2_its_velocity(self):
         """#619: Note grid pitch and velocity on a held pad, with a sibling on the same step."""
         c = self.c
@@ -171,6 +174,7 @@ class NoteGridChain(unittest.TestCase):
         self.assertEqual(self.notes1(), {C4: 106, D4 + 2: 96}, "no two notes share a pitch on one step")
         self.assertEqual(c.rhythm.pattern_writes, [])
 
+    @hub_gap(8)
     def test_back_to_the_drum_kit_keeps_the_bass_patch(self):
         c = self.c
         self.tap(C4_PAD)
@@ -218,6 +222,7 @@ class WtsScanLockChain(unittest.TestCase):
     def sent(self, cmd, since):
         return [f for f in self.c.fm1_out[since:] if f[:5] == CB + [cmd]]
 
+    @hub_gap(8)
     def test_k3_locks_the_held_hits_scan_and_sel_clears_it(self):
         c = self.c
         self.assertEqual(c.fm1_value("cb_page"), CB_ROLL)
