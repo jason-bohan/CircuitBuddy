@@ -112,13 +112,34 @@ On the powered hub the FM-1 is the USB host and talks to the Rhythm directly; no
 
 ## Walk-through on the test hub
 
-[`tests/linked/hub_walkthrough.py`](../tests/linked/hub_walkthrough.py) ([#685](https://github.com/jason-bohan/CircuitBuddy/issues/685)) walks every Buddy Grid view and FM-1 page on the test hub, in 67 steps, the way a player would: the drum kit and a drum row, Finger Drums, Track 2's keyboard and Note grid (pages, Up/Down, View Lock, Velocity), Choose engine on Tracks 3 to 8 with Bass, Resample, Chord, FM and Organ played from the slot keyboard, the Track 2 switch, Mixer, Mixer + number, Mixer + Note ARP, the kit layout, the record modes, Play, a Fill cue, Stop and the double-tap panic; then on the FM-1 HOME, Choose an engine, Track FX, ENV, the Visualizer, GLO Mixer and Settings, ARP, EDIT, SEQ, the keys, octave, REC, SAVE, PLAY and the Bass knob pages. It takes about 11 seconds.
+[`tests/linked/hub_walkthrough.py`](../tests/linked/hub_walkthrough.py) ([#685](https://github.com/jason-bohan/CircuitBuddy/issues/685)) walks every Buddy Grid view and FM-1 page on the test hub, in 87 steps, the way a player would. On the Rhythm: the drum kit and a drum row, Finger Drums, Track 2's keyboard and Note grid (pages, Up/Down, View Lock, Velocity), Choose engine on Tracks 3 to 8 with Bass, Resample, Chord, FM and Organ played from the slot keyboard, the Track 2 switch, Mixer, Mixer + number, Mixer + Note ARP, the kit layout, the record modes, Play, a Fill cue, Stop and the double-tap panic. On the FM-1: HOME, Choose an engine, Track FX, ENV, the Visualizer, GLO Mixer and Settings, ARP, EDIT, SEQ, the keys, octave, REC, SAVE, PLAY, the sampler (Resample: record a take, hear it, save it to the card, then the Sample page whole and in 16 slices) and the Bass knob pages. Then two more rigs start fresh: Formant from Buddy Grid on a pack whose Track 8 runs the Formant engine, and Buddy Play with `08blunt.mod` in place of Buddy Grid and a Buddy-named take (`80_Blunt.wav`) on the card. In Buddy Play, choosing tracks 4 to 6 opens the page, the FM-1 reads the pack and prepares the tracks, and then the FM-1's keys and the Rhythm's pads play notes on those tracks. The sound is the Rhythm's, so the log shows the notes rather than a WAV. It takes about 12 seconds.
 
     python tests/linked/hub_walkthrough.py --out build/hub-walkthrough     # then open build/hub-walkthrough/index.html
 
-For each step it keeps the FM-1 screen (the host's own PNG), the Rhythm's 32 pads (drawn from the module's LEDs), every message that crossed the hub in both directions with the names `hub_log_text()` uses, the FM-1 values that changed (`cb_page`, overlays, focus, ARP, Mixer...), how many notes Buddy Grid played on the Rhythm, and a verdict. **ok**: every expected value held. **known gap**: the step needs a job only the bridge does today, and the log names the hub roadmap item. **finding**: something else didn't hold. `walkthrough.log` is the whole log as text and `walkthrough.json` the same as data.
+For each step it keeps:
 
-[`test_hub_walkthrough.py`](../tests/linked/test_hub_walkthrough.py) runs it in `check_all`. It fails on a new finding, and also when a known gap starts passing ("gap closed?"): then drop that step's `gap=` and update this list. Known gaps on 2026-12-22, before PR 682: the Note grid on an FM-1 engine track (item 8), the Track 2 engine switch (2), Buddy Grid Mixer and Mixer + number (4), Mixer + Note ARP, the kit layout display, the record modes and the double-tap panic (5), the Fill cue and FM-1 REC (8), and the FM-1 Packs browser (11). The first run found nothing outside the roadmap. Not walked yet: Formant and Buddy Play (the test card has no Arrhythmia pack or Buddy Play packs), the sampler's Wave, Slice and Overview pages, and sound (roadmap item 13).
+- the FM-1 screen (the host's own PNG) and the Rhythm's 32 pads (drawn from the module's LEDs)
+- **what the FM-1 played:** a WAV of the step and its peak level, from `platform/patches/serve-audio.patch`, which gives `--serve` the script's `wav`, `wavstop` and `peakreset`. The WAV is kept only when the FM-1 made a sound, and the page has a player for it. A step can expect sound (`sound=True`). The Rhythm's own audio isn't there, because its sound chip isn't emulated.
+- every message that crossed the hub in both directions, with the names `hub_log_text()` uses
+- the FM-1 values that changed (`cb_page`, overlays, focus, ARP, Mixer, the take, ...), how many notes Buddy Grid played on the Rhythm, and how many files the synthetic card took whole. With `accept_writes`, [`tools/rhythm_card.py`](../tools/rhythm_card.py) answers a sample write step by step as the real file service does, and checks its size and CRC.
+- a verdict. **ok**: every expected value held. **known gap**: the step needs a job only the bridge does today, and the log names the hub roadmap item or the issue. **finding**: something else didn't hold.
+
+`walkthrough.log` holds the whole log as text, and `walkthrough.json` holds the same data.
+
+[`test_hub_walkthrough.py`](../tests/linked/test_hub_walkthrough.py) runs it in `check_all`. It fails on a new finding, and also when a known gap starts passing ("gap closed?"). When that happens, drop the step's `gap=` and update this list.
+
+**Known gaps on 2026-12-22, before PR 682:**
+
+- the Note grid on an FM-1 engine track (roadmap item 8)
+- the Track 2 engine switch (item 2)
+- Buddy Grid Mixer and Mixer + number (item 4)
+- Mixer + Note ARP, the kit layout display, the record modes and the double-tap panic (item 5)
+- Formant from Buddy Grid (item 5): on the hub, Sample + 8 opens Choose engine, and the FM-1's knobs don't reach Formant
+- the Fill cue and FM-1 REC (item 8)
+- the FM-1 Packs browser (item 11)
+- Track 2's Buddy Grid keyboard, which plays nothing on the hub ([#687](https://github.com/jason-bohan/CircuitBuddy/issues/687), found when sound was added)
+
+**Not walked yet:** the Rhythm's own sound (its sound chip isn't emulated), and Buddy Play's knob save to the card.
 
 **Listen-only page.** [`web/hub-listen.html`](../web/hub-listen.html) (serve `web/` as for the bridge, then open `/hub-listen.html` in Chrome or Edge) opens the Rhythm's and the FM-1's MIDI inputs, sends nothing, and writes each message as the walk-through does, with the same names ([`web/hub-log.js`](../web/hub-log.js); the test checks the names match). It follows the walk-through's steps ([`web/hub-walkthrough-steps.json`](../web/hub-walkthrough-steps.json), written by `--steps-json`): do each step on the units, press **Next step**, then **Download the log**. With both units plugged into the computer the Rhythm's words reach only the page, so the FM-1 doesn't react to them: what compares is what Buddy Grid sends for each press (`R->F`); what the FM-1 sends from its own panel is listed as `F->PC`. To set the real log beside the simulation:
 

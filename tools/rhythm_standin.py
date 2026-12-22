@@ -34,6 +34,14 @@ STUBS = 0x08070000
 LIT = (55, 150, 215)  # a drawn note in a synth slot's Note view
 
 
+def pad_map(image):
+    """Where each pad's R, G and B sit in the host's LED buffer: the table a module carries.
+    It is the panel's layout, the same for every module, so one without it in its image
+    (08blunt.mod builds its own in RAM) uses Buddy Grid's."""
+    at = image.find(bytes.fromhex("25262718"))
+    return image[at:at + 96] if at >= 0 else pad_map(IMAGE.read_bytes())
+
+
 class RhythmStandin:
     def __init__(self, image=None, pack=7, channels=tuple(range(8)), track8_module=None):
         from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_HOOK_CODE
@@ -65,7 +73,7 @@ class RhythmStandin:
                      begin=STUBS + 0x200, end=STUBS + 0x200)
         cpu.mem_write(REGION, self.image)
         self.header = struct.unpack_from("<7I", self.image)
-        self.pad_map = self.image[self.image.index(bytes.fromhex("25262718")):][:96]
+        self.pad_map = pad_map(self.image)
         self.queue = REGION + len(self.image)
         self.frame_no = 0
         self.running = False
