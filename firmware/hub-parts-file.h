@@ -5,10 +5,13 @@
  * archive. On the hub the FM-1 writes them to the loaded pack, as it writes Buddy Play's
  * knobs (buddy-play-knob-file.h): a 48 kHz mono WAV of 50 ms silence (so it is still a
  * playable sample) carrying a `cbpt` chunk:
- *   "CBP1", version 2, flags (bit 0: the Fill section exists), generation (16 bits),
+ *   "CBP1", version 2, flags (bit 0: the Fill section exists; bit 1: the kit layout follows the
+ *   records), generation (16 bits),
  *   then 14 records, the Verse's Tracks 2-8 and then the Fill's: bars, note count (16 bits)
  *   and that many notes of 4 bytes (step, pitch, velocity, gate), as hub-parts.h holds them.
  *   Version 1 (before Track 2 had a part) has 12 records, Tracks 3-8; it still loads.
+ *   With flags bit 1, Buddy Grid's saved kit layout follows: 8 pad positions and the shape
+ *   (hub-layout.h). SAVE on the Finger Drums page writes the file too, to keep the layout.
  * A full rack can pass 8 KB, so the write is the file service's multi-block order, as
  * resample-card-save.h writes a take: header with the size, 8 KB blocks each acknowledged,
  * the CRC, then the name.
@@ -38,13 +41,16 @@ enum { HPF_IDLE, HPF_LOAD_SETTINGS, HPF_LOAD_LIST, HPF_READING, HPF_SAVE_SETTING
 struct hpf_state {
     uint8_t phase, slot[2], tried, target, block, glen, gi, grp[7];
     uint8_t load_pending, flags, pack, project;
-    uint8_t rd_rec, rd_hdr, rd_bad, rd_nb, rd_note[4], rd_flags, rd_parts, rd_bars; /* rd_parts: records per section */
+    uint8_t rd_rec, rd_hdr, rd_bad, rd_nb, rd_note[4], rd_flags, rd_parts, rd_bars, rd_layout[9]; /* rd_parts: records per section */
     uint16_t gen[2], newgen, readgen, size, pos, block_len, wire, wire_len, crc_lo, crc_hi;
     uint16_t rd_size, rd_left, rd_count;
     uint16_t cur_rec, cur_note, cur_sub, notes;   /* the write's cursor through the records */
 };
 _Static_assert(sizeof(struct hpf_state) <= TRACK_BLOCK * 2, "the parts file state fits one pool page");
 static uint16_t hpf_page = HP_NONE;
+static int hub_layout_have(void);                    /* hub-layout.h: the saved kit layout */
+static unsigned hub_layout_byte(unsigned i);
+static void hub_layout_loaded(const uint8_t *l);
 
 static struct hpf_state *hpf(int make){
     if(hpf_page==HP_NONE){
@@ -137,9 +143,10 @@ static void hpf_read_byte(unsigned pos,uint8_t b){
     unsigned p=pos-44;
     if(p<4){if(b!=(uint8_t)"CBP1"[p])f->rd_bad=1;return;}
     if(p==4){if(b!=1 && b!=2)f->rd_bad=1;f->rd_parts=(uint8_t)(b==1?HP_PARTS-1:HP_PARTS);return;}
-    if(p==5){f->rd_flags=b;if(b&~1u)f->rd_bad=1;return;}
+    if(p==5){f->rd_flags=b;if(b&~3u)f->rd_bad=1;return;}   /* bit 1: the kit layout follows */
     if(p==6){f->readgen=b;return;}
     if(p==7){f->readgen|=(uint16_t)(b<<8);return;}
+    if(f->rd_rec>=2u*f->rd_parts && (f->rd_flags&2u) && f->rd_hdr<9){f->rd_layout[f->rd_hdr++]=b;return;}
     if(f->rd_rec>=2u*f->rd_parts){f->rd_bad=1;return;}
     int verify=f->phase==HPF_VERIFY;
     struct hp_dir *d=verify?0:hp_table(1);
@@ -184,6 +191,7 @@ static int hpf_read_done(void){
     struct hpf_state *f=hpf(0);
     struct hp_dir *d=hp_table(0);
     if(!f || f->rd_bad || !f->rd_parts || f->rd_rec!=2u*f->rd_parts || f->readgen!=f->gen[f->tried] ||
+       ((f->rd_flags&2u) && f->rd_hdr!=9) ||
        44u+f->rd_size>direct.declared)return 0;
     if(f->phase==HPF_VERIFY){
         /* The direct reader verified the CRC. Keep this readable generation;
@@ -194,6 +202,7 @@ static int hpf_read_done(void){
     if(!d)return 0;
     f->phase=HPF_IDLE;
     direct_end();direct.quiet=plat_ms()+250;
+    if(f->rd_flags&2u)hub_layout_loaded(f->rd_layout);
     direct_status(hp_total()?"Parts loaded":"No parts in this project");
     hpf_release();
     if(hp_plays(hub_focus) && cb_page==CB_ROLL)hp_show(hub_focus,127);
@@ -202,12 +211,12 @@ static int hpf_read_done(void){
 
 /* ---- save ---- */
 static const uint8_t hpf_fmt[16]={1,0,1,0,0x80,0xbb,0,0,0,0x77,1,0,2,0,16,0};
-static unsigned hpf_payload(struct hpf_state *f){return hpf_payload_of(f->notes);}
+static unsigned hpf_payload(struct hpf_state *f){return hpf_payload_of(f->notes)+((f->flags&2u)?9u:0u);}
 static unsigned hpf_file_size(struct hpf_state *f){unsigned p=hpf_payload(f);return 44u+p+(p&1u)+8u+2u*HPF_FRAMES;}
 static uint8_t hpf_le(uint32_t v,unsigned i){return (uint8_t)(v>>(8*i));}
 /* The next payload byte past the 8-byte head, walking the records in order. */
 static uint8_t hpf_record_byte(struct hpf_state *f,struct hp_dir *d){
-    struct hp_part *part=f->cur_rec<HPF_RECORDS?hpf_part(d,f->cur_rec):0;
+    struct hp_part *part=d && f->cur_rec<HPF_RECORDS?hpf_part(d,f->cur_rec):0;
     unsigned count=part?part->count:0,bars=part?part->bars:1;
     uint8_t v;
     if(f->cur_sub<3){
@@ -241,7 +250,8 @@ static uint8_t hpf_file_byte(struct hpf_state *f,unsigned pos){
         if(q==4)return 2;
         if(q==5)return f->flags;
         if(q<8)return hpf_le(f->newgen,q-6);
-        return d?hpf_record_byte(f,d):0;
+        if((f->flags&2u) && q>=p-9u)return (uint8_t)hub_layout_byte(q-(p-9u));
+        return hpf_record_byte(f,d);   /* with no part table (a kit-layout save), empty records */
     }
     pos-=44+p;
     if(p&1u){if(!pos)return 0;pos--;}
@@ -317,7 +327,7 @@ static void hpf_start_write(struct hpf_state *f,unsigned target){
     struct hp_dir *d=hp_table(0);
     f->target=(uint8_t)target;
     f->newgen=(uint16_t)(f->slot[0]==HPF_NONE?1u:f->gen[0]%9999u+1u);
-    f->flags=d && d->other_page!=HP_NONE?1:0;
+    f->flags=(uint8_t)((d && d->other_page!=HP_NONE?1:0)|(hub_layout_have()?2:0));
     f->notes=0;
     if(d)for(unsigned r=0;r<HPF_RECORDS;r++){struct hp_part *p=hpf_part(d,r);if(p)f->notes=(uint16_t)(f->notes+p->count);}
     f->size=(uint16_t)hpf_file_size(f);
@@ -458,8 +468,10 @@ static void hpf_reset(void){if(hpf_page!=HP_NONE){hp_give(hpf_page);hpf_page=HP_
 /* SAVE on the FM-1 with a Tracks 2-8 engine in front, on the hub. 1 when handled here. */
 static int hpf_save_pressed(void){
     unsigned slot=cb_slot_number;
-    if(!direct.connected || slot<1 || slot>7 || !hp_plays(slot))return 0;
-    if(cb_page!=CB_ROLL && cb_page!=CB_BASS && cb_page!=CB_SYNTH && cb_page!=CB_CHORD && cb_page!=CB_FM && cb_page!=CB_ORGAN)return 0;
+    const int kit=cb_page==CB_KIT && hub_layout_have();   /* the kit layout rides in the same file */
+    if(!direct.connected)return 0;
+    if(!kit && (slot<1 || slot>7 || !hp_plays(slot)))return 0;
+    if(!kit && cb_page!=CB_ROLL && cb_page!=CB_BASS && cb_page!=CB_SYNTH && cb_page!=CB_CHORD && cb_page!=CB_FM && cb_page!=CB_ORGAN)return 0;
     struct hp_dir *d=hp_table(0);
     if(!direct.have_pack || !direct.known_project){direct_status("Reload the Rhythm project to save");return 1;}
     if(d && d->rec_state==HP_RECORDING){direct_status("Finish recording first");return 1;}

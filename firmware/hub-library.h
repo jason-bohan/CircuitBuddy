@@ -16,14 +16,18 @@
  *     the bridge's rate (at most 24 kHz, 12 kHz for a one-second preview, and never more than
  *     32,768 frames), straight into the sampler's pending buffer (reply 33, then 35).
  *   - region select and copy (the Overview page) still need the bridge.
- * A file session can stop the Rhythm's transport, so nothing is read while it plays.
+ * A file session can stop the Rhythm's transport. Refuse received realtime Play
+ * and the compiled kit's known playing state, including when no realtime leaves
+ * the Rhythm. An unknown transport outside the kit is not physical proof of Stop.
+ * A cancelled UI token returns the lease and closes/drains the old file stream
+ * before an explicit replacement starts.
  *
  * Memory: the job's state lives in a page leased from the Resample pool (as hub-parts.h does)
  * and is given back when the job ends. Pool pages are 2-byte aligned: no 32-bit fields.
  */
 enum { LIB_WINDOW = 16 };
 struct lib_state {
-    uint8_t kind, pack, slot, page, last, unordered;
+    uint8_t kind, pack, slot, page, last, unordered, waiting;
     uint16_t token, seq, total, rows, rate, target, frames, out, n;
     uint16_t limit[2], src[2], acc[2], sum[2];   /* 32-bit values as two halves */
     uint8_t seen[16];
@@ -59,23 +63,59 @@ static void lib_failed(const char *s){
     lib_release();
 }
 static void lib_reset(void){lib_release();}
+static int lib_playing(void){
+    /* A live Buddy Grid kit also publishes its playing bit in AF 112.
+       Without realtime MIDI (e.g. Clock Tx off), the LED may be stopped. */
+    return cb_led_transport || (!direct.bp_mask && (cb_kit_flags&8u));
+}
+static void lib_cancel(void){
+    /* Retire before accepting any queued reply. Drain the old file stream
+       using the same quiet window as a cancelled direct waveform read. */
+    if(lib_job()){direct_end();direct.quiet=plat_ms()+250;}
+    lib_release();
+}
+static void lib_start(struct lib_state *f){
+    unsigned job=f->kind==CB_PACK_LIST?DR_LIB_PACKS:f->kind==CB_FILE_LIST?DR_LIB_FILES:DR_LIB_READ;
+    f->waiting=0;
+    direct_begin(job);
+}
+static void lib_poll(void){
+    struct lib_state *f=hl();
+    if(!f)return;
+    if(!cb_loading || cb_token!=f->token){lib_cancel();return;}
+    if(lib_playing()){
+        unsigned token=f->token;
+        lib_cancel();lib_say(token,"Stop the Rhythm to browse packs");return;
+    }
+    if(lib_job())return;
+    /* Another direct route can end our file session without going through
+       lib_fetch (e.g. kit focus). Return the lease even in that case. */
+    if(!f->waiting){unsigned token=f->token;lib_release();lib_say(token,"Rhythm view changed");return;}
+    if(direct.job!=DR_IDLE || hpf_busy() || direct.kit_pending){
+        unsigned token=f->token;lib_release();lib_say(token,"Rhythm busy - try again");return;
+    }
+    if(!direct.quiet && !direct.close_pending)lib_start(f);
+}
 
 /* SysEx 16 on the hub; 1 when answered here. */
 static int lib_fetch(unsigned kind){
     if(!direct.connected)return 0;
     cb_bridge_pages=1;                                 /* answered in pages, as the bridge does */
+    if(hl() || lib_job())lib_cancel();                  /* a newer request replaces the last one */
     if(kind!=CB_PACK_LIST && kind!=CB_FILE_LIST && kind!=CB_LOAD && kind!=CB_PREVIEW){
         lib_say(cb_token,"Region copy needs the laptop bridge");return 1;
     }
-    if(cb_led_transport){lib_say(cb_token,"Stop the Rhythm to browse packs");return 1;}
-    if(lib_job())direct_end();                          /* a newer request replaces the last one */
-    if(direct.job!=DR_IDLE || direct.quiet || hpf_busy()){lib_say(cb_token,"Rhythm busy - try again");return 1;}
-    if(lib_page==HP_NONE && (lib_page=hp_lease())==HP_NONE){lib_say(cb_token,"Track RAM full");return 1;}
+    if(lib_playing()){lib_say(cb_token,"Stop the Rhythm to browse packs");return 1;}
+    if(direct.job!=DR_IDLE || hpf_busy() || direct.kit_pending){lib_say(cb_token,"Rhythm busy - try again");return 1;}
+    if((lib_page=hp_lease())==HP_NONE){lib_say(cb_token,"Track RAM full");return 1;}
     struct lib_state *f=hl();
     memset(f,0,sizeof *f);
     f->kind=(uint8_t)kind;f->pack=cb_pack;f->slot=cb_slot;f->token=(uint16_t)cb_token;
     f->page=(uint8_t)(cb_list_base/LIB_WINDOW);f->total=0xffff;
-    direct_begin(kind==CB_PACK_LIST?DR_LIB_PACKS:kind==CB_FILE_LIST?DR_LIB_FILES:DR_LIB_READ);
+    /* An explicit replacement waits for CLOSE and the quiet drain instead
+       of returning a misleading busy error or accepting old same-slot data. */
+    f->waiting=1;
+    if(!direct.quiet && !direct.close_pending)lib_start(f);
     return 1;
 }
 

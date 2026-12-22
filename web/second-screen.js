@@ -6,12 +6,12 @@ import {shapes} from "./vendor/loom-shapes.js";
 
 const W = 844, H = 390, MAX = 16383;
 const HELLO_MS = 8000, SILENT_MS = 7000;
-// v1 pages 0..17 and tracks 0 (local)..8, as in firmware/app.c.
-const LAST_V1_PAGE = 17, TRACKS = 8;
+// v1 pages 0..18 and tracks 0 (local)..8, as in firmware/app.c.
+const LAST_V1_PAGE = 18, TRACKS = 8;
 const C = {ink: "#000", panel: "#0a1117", rule: "#27363d", grid: "#162128", white: "#f0f4f6", gray: "#808c94", dim: "#465862",
   sky: "#87d5fb", mint: "#86e3c1", trim: "#86c8f9", loop: "#c4a1f4", wave: "#86dcd3", rec: "#ff5c5c", amber: "#f0c878"};
 const KIT = ["#20c8a0", "#e04868", "#4070e8", "#a45ce0", "#68d884", "#e06cb6", "#3cb6e8", "#b4a0dc"];
-const PAGES = {DRUM: 8, ROLL: 10, KIT: 11, BASS: 13, SYNTH: 0, CHORD: 14, FM: 15, ORGAN: 16};
+const PAGES = {DRUM: 8, ROLL: 10, KIT: 11, BASS: 13, SYNTH: 0, CHORD: 14, FM: 15, ORGAN: 16, BUDDY: 18};
 const KNOB = {1: "Loop in", 2: "Loop out", 3: "Cutoff", 4: "Resonance", 5: "Start", 6: "Length", 7: "In", 8: "Out", 9: "Scan"};
 const MS = new Set([1, 2, 7, 8]);
 const ENGINE = {1: ["Drum kit", C.mint], 2: ["WTS", C.sky], 3: ["Resample", C.rec], 4: ["Bass", C.sky], 5: ["Chord", C.sky], 6: ["FM", C.amber], 7: ["Organ", C.sky], 8: ["Formant", C.mint]};
@@ -609,6 +609,61 @@ function drawOrgan() {
   });
 }
 
+const BP_LABELS=["Cutoff","Resonance","Filter Env","Bloom","Attack","Decay","Sustain","Release",
+  "Reverb","Delay","Compressor","Output","Pitch","Mod","Chorus","Cassette","Spinner","Freeze","Stereo Pairs","Voices"];
+const BP_GROUPS=[["FILTER",0,1,2,3],["ENVELOPE",4,5,6,7],["EFFECTS",8,9,10,11],
+  ["BEND",12,13,18,19],["PADS",14,15,16,17]];
+const BP_COLORS=["#58d1c3","#e1aa61","#ac97f5","#fa819f","#63c3ef","#da86dc","#6bd6a6","#f38e7f",
+  "#c9b2e1","#8bd0dc","#eea6ad","#9fdac9","#c9b2e1","#8bd0dc","#edadad","#e5dd9b","#9edcd7","#a7bceb","#8bd0dc","#e5dd9b"];
+const bpPitch=p=>["C","C♯","D","E♭","E","F","F♯","G","A♭","A","B♭","B"][p%12]+(Math.floor(p/12)-1);
+function bpValue(b,i) {
+  const v=b.knobs[i];
+  if (i===19) return v===127?"Mono":v?"Poly":(b.flags&4?"Auto Mono":"Auto Poly");
+  if (i===12) return (Math.trunc((v-64)*b.pitchRange/63)||0)+" st / ±"+b.pitchRange;
+  if (i===13) return v+" · "+b.modMs+"ms";
+  if (i>=14) return v?"On":"Off";
+  return String(v);
+}
+function drawBuddyPlay() {
+  const b=state.buddy;
+  header("BUDDY PLAY",state.title || "Preset",C.loop,b&&(b.flags&1)?[[b.flags&2?"Loop":"One-shot",C.mint],
+    [b.flags&4?"Mono":"Poly",C.sky],[b.pack===127?"":"Pack "+(b.pack+1),C.gray]]:[]);
+  if (!b || !(b.flags&1)) { text(W/2,160,b?"Finding preset on Rhythm…":"Waiting for Buddy Play state",18,C.gray,"center"); return; }
+  // A wider dot field derived from the FM-1's three surfaces and eight macro
+  // colours. Only pitches actually sounding lift the field, never local UI input.
+  const pitches=b.pitches.filter((p,i)=>b.phases[i]>=2 && p);
+  rect(42,50,760,103,C.panel,4);
+  const lift=[0,1,2].map(l=>Math.min(22,pitches.reduce((a,p)=>a+10/(1+Math.abs(p-(48+12*l))/8),0)));
+  const wave=["#bf87f8","#cc89b7","#8affd9"];
+  for(let x=46;x<798;x+=6) for(let y=55;y<147;y+=6) {
+    let ink="#324050";
+    const u=(x-46)/752;
+    const top=[88,115,127].map((v,i)=>v+Math.sin(u*20+i*2)*[8,7,4][i]-lift[i]);
+    for(let i=0;i<3;i++) if(y>=top[i]) ink=wave[i];
+    const m=Math.min(7,Math.floor(u*8)), index=m<4?m+4:m-4;
+    if(y>=136-b.knobs[index]*.4 && y<136) ink=mix(ink,BP_COLORS[index],.66);
+    g.fillStyle=ink;g.fillRect(x,y,3.5,3.5);
+  }
+  for(let group=0;group<5;group++){
+    const [name,...indices]=BP_GROUPS[group],x=42+group*153;
+    rect(x,162,148,143,group===b.page?"#18232d":C.panel,5);
+    text(x+9,170,name,14,group===b.page?C.loop:C.gray);
+    indices.forEach((i,row)=>{
+      const y=190+row*27,selected=i===b.focus;
+      if(selected)rect(x+4,y-1,140,25,C.rule,3);
+      const colour=BP_COLORS[i];knob(x+15,y+11,b.knobs[i],colour);
+      text(x+31,y+2,BP_LABELS[i],11,selected?C.white:C.gray);
+      text(x+140,y+12,bpValue(b,i),11,selected?C.white:colour,"right");
+    });
+  }
+  rect(0,316,W,1,C.rule);
+  for(let i=0;i<8;i++){
+    const phase=b.phases[i],x=42+i*95,colour=phase===2?C.mint:phase===3?C.loop:phase===1?C.sky:C.dim;
+    rect(x,326,90,46,phase?C.panel:C.ink,4);
+    text(x+8,332,"Track "+(i+1),12,colour);
+    text(x+8,348,phase===2?bpPitch(b.pitches[i]):phase===3?bpPitch(b.pitches[i])+" · Tail":phase===1?"Free":"—",13,phase?C.white:C.dim);
+  }
+}
 function draw() { timed("draw", paintFrame); }
 function paintFrame() {
   if (mixerView) { pendingDrawSince = null; return; }
@@ -627,6 +682,7 @@ function paintFrame() {
       18, C.gray, "center"); return;
   }
   if (songView) drawSong();
+  else if (state.page === PAGES.BUDDY) drawBuddyPlay();
   else if (state.page === PAGES.DRUM) drawSample();
   else if (state.page === PAGES.CHORD && state.synth?.chord) drawChord();
   else if (state.page === PAGES.FM && state.synth?.fm) drawFM();
