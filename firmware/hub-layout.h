@@ -6,15 +6,15 @@
    time the idle kit comes to the front (AF 112 16), stages it into the module and restarts
    it once (web/jacquard-record.js kitControl). On the hub the FM-1 does the same:
    - every layout Buddy Grid announces with the saved flag is kept here (hl_saved);
-   - Buddy Grid doesn't announce its layout when it boots, so the FM-1 counts the layout as in
-     place only from that saved announcement until the Rhythm's link drops (the Rhythm or the
-     hub powered off, the cable out, a module loaded again with it);
-   - the first time the idle kit comes to the front with it not in place, the FM-1 reads the
-     module's status, its header and its configuration table over the Arrhythmia SDK
-     (7D reads), writes the new table with the saved positions and shape (04 writes), fixes
-     the image CRC, reads it all back, and restarts the module (05);
-   - once it has written, it tries no more this link (a try that only read is tried again the next
-     time the kit comes to the front); a restart that took puts the layout in place.
+   - each time the idle kit comes to the front (AF 112 16), the FM-1 reads the module's status
+     and the live pad positions from its RAM (7D reads; see HL_META), so a module that kept its
+     layout over a cable reconnect is left alone, and one loaded again on the same link is
+     restored (#725);
+   - when the live pads differ, it reads the module's header and configuration table, writes the
+     new table with the saved positions and shape (04 writes), fixes the image CRC, reads it all
+     back, and restarts the module (05);
+   - a Start, or the kit leaving the front or arming, before the first write stops the try until
+     the idle kit comes back; a try that has written always finishes.
    If anything fails after the first write, it reloads the card's module (06 00, 06 01 1),
    as the bridge does.
 
@@ -31,7 +31,7 @@
 
    Memory: the saved layout and the job page index are the only static RAM (12 bytes); the
    job's state lives in a page leased from the Resample pool while it runs (hub-parts.h). */
-enum { HL_IDLE, HL_STATUS, HL_HEADER, HL_OLD1, HL_OLD2, HL_WRITE, HL_CHECK1, HL_CHECK2,
+enum { HL_IDLE, HL_STATUS, HL_META, HL_LIVE1, HL_LIVE2, HL_HEADER, HL_OLD1, HL_OLD2, HL_WRITE, HL_CHECK1, HL_CHECK2,
        HL_CHECK3, HL_RESTART, HL_UNDO };
 enum { HL_GO_CR = 7 };   /* the job's want for Go CR */
 enum { HL_HAVE=1, HL_TRIED=2, HL_PLACED=4, HL_KIT=8, HL_WROTE=16 };   /* WROTE: this link's try reached a write */
@@ -42,6 +42,8 @@ static uint8_t hl_last_pad;         /* AF 116: the kit sound last played (the ta
 struct hl_job {
     uint8_t step, sent, pattern, pads[9], want, flags, running, nopads;   /* want: 0 the layout, 1-6 a kit gesture, 7 Go CR */
     uint8_t cr_base, cr_page, cr_notes[48];   /* Go CR: the pitch window, page | slot << 1, a note per step */
+    uint8_t same;                             /* the live pads read so far match the saved ones */
+    uint16_t live;                            /* the module's kit_pos[0] address in its RAM */
     uint16_t at, size, gen[2], old[2], reg[2], crc[2];   /* pool pages are 2-byte aligned */
 };
 _Static_assert(sizeof(struct hl_job) <= TRACK_BLOCK * 2, "the layout job fits one pool page");
@@ -173,17 +175,24 @@ static int hub_go_cr(unsigned step,unsigned pitch){
     return 1;
 }
 static void hub_layout_last_pad(unsigned v){if(v>=1 && v<=8)hl_last_pad=(uint8_t)(v-1);}
-/* AF 112, the kit's state: 16 is the kit in front with nothing held, armed or playing. */
+/* AF 112, the kit's state: 16 is the kit in front with nothing held, armed or playing. Each time
+   the idle kit comes (back) to the front, the saved layout is checked again (#725). */
 static void hub_layout_kit_state(unsigned v){
-    if(v==16){
-        if(!(hl_flags&(HL_KIT|HL_WROTE)) && hl_page==HP_NONE)hl_flags&=(uint8_t)~HL_TRIED;   /* a try that only read: again */
+    if(v==16){   /* Buddy Grid sends AF 112 only on a change, so each 16 is a new idle kit */
+        if(hl_page==HP_NONE)hl_flags&=(uint8_t)~(HL_TRIED|HL_WROTE);
         hl_flags|=HL_KIT;
-    }else if(!(v&16))hl_flags&=(uint8_t)~HL_KIT;
+    }else hl_flags&=(uint8_t)~HL_KIT;
+}
+/* The Rhythm's Start or Continue (app.c's realtime input): a layout restore that has not written
+   yet stops and waits for the idle kit again; one that has written finishes (#725). */
+static void hub_layout_clock(unsigned status){
+    struct hl_job *j=hl_job();
+    if(j && !j->want && (status==250 || status==251) && j->step<HL_WRITE){hl_end();hl_flags&=(uint8_t)~(HL_TRIED|HL_KIT);}
 }
 static void hub_layout_poll(void){
     struct hl_job *j=hl_job();
     if(!j){
-        if((hl_flags&(HL_KIT|HL_HAVE))==(HL_KIT|HL_HAVE) && !(hl_flags&(HL_TRIED|HL_PLACED)) &&
+        if((hl_flags&(HL_KIT|HL_HAVE))==(HL_KIT|HL_HAVE) && !(hl_flags&HL_TRIED) &&
            direct.job==DR_IDLE && !direct.quiet && !direct.kit_pending && !hpf_busy() &&
            !(hpf(0) && hpf(0)->load_pending && direct.known_project))hl_start();   /* the project's file first: it may hold one */
         return;
@@ -199,11 +208,15 @@ static void hub_layout_poll(void){
     if(direct.job!=DR_IDLE || direct.quiet || direct.kit_pending)return;
     switch(j->step){
     case HL_STATUS: hl_read(j,0x3c0);break;
+    case HL_META: hl_read(j,0x3e0);break;
+    case HL_LIVE1: hl_read(j,j->live&~31u);break;
+    case HL_LIVE2: hl_read(j,(j->live&~31u)+32);break;
     case HL_HEADER: hl_read(j,0x400);break;
     case HL_OLD1: case HL_CHECK1: hl_read(j,0x420);break;
     case HL_OLD2: case HL_CHECK2: hl_read(j,0x440);break;
     case HL_CHECK3: hl_read(j,0x400);break;
     case HL_WRITE:{
+        if(!j->want && !(hl_flags&HL_KIT)){hl_end();return;}   /* the kit left the front, or was armed: not now */
         uint8_t b[32];
         for(unsigned half=0;half<2;half++){
             for(unsigned i=0;i<32;i++)b[i]=(uint8_t)hl_table(j,32*half+i);
@@ -266,6 +279,25 @@ static int hub_layout_frame(unsigned n){
         if(j->want==6)f&=~2u;
         j->flags=(uint8_t)f;j->running=(uint8_t)!!running;
         hl_put(j->gen,hl_read_word(20));j->pattern=(uint8_t)hl_read_byte(24);
+        j->step=j->want?HL_HEADER:HL_META;break;
+    }
+    /* The live pads: Buddy Grid publishes its note table's address at 0x3e0 (web/jacquard-record.js
+       nativeNotes reads it too), and kit_pos[8] follows it by 67 bytes in its RAM (rhythm-companion/
+       grid.c struct grid: note[16], then 22 bytes). So a module that kept its layout over a cable
+       reconnect is left alone, and one reloaded on the same link is restored. */
+    case HL_META:{
+        const unsigned note=hl_read_byte(0)|hl_read_byte(1)<<8;
+        if(note<0x100 || note+67+8>0x3d0){j->step=HL_HEADER;break;}   /* an older module: restore as before */
+        j->live=(uint16_t)(note+67);j->same=1;j->step=HL_LIVE1;break;
+    }
+    case HL_LIVE1: case HL_LIVE2:{
+        const unsigned block=(j->live&~31u)+(j->step==HL_LIVE2?32u:0u);
+        for(unsigned k=0;k<8;k++){
+            const unsigned a=j->live+k;
+            if(a>=block && a<block+32 && hl_read_byte(a-block)!=j->pads[k])j->same=0;
+        }
+        if(j->step==HL_LIVE1 && (j->live&31u)+8>32){j->step=HL_LIVE2;break;}
+        if(j->same){hl_end();hl_flags|=HL_PLACED;break;}   /* already in place: no write, no restart */
         j->step=HL_HEADER;break;
     }
     case HL_HEADER:{
