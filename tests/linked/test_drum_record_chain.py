@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from chain import Chain, build_serve_host, node_ok  # noqa: E402
+from chain import Chain, build_serve_host, node_ok, hub_gap  # noqa: E402
 from test_kit_chain import CARD  # noqa: E402
 
 try:
@@ -84,6 +84,7 @@ class DrumRecordChain(unittest.TestCase):
         self.assertFalse(c.rhythm.status()["capture"] & 1, "Rec again disarmed")
         self.assertEqual(c.rhythm.restarts, 0, "recording needs no restart")
 
+    @hub_gap(5)
     def test_replace_from_the_fm1_clears_only_the_tracks_played(self):
         c = self.c
         c.rhythm_start()

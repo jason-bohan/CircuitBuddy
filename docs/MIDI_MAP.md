@@ -262,7 +262,7 @@ With the FM-1 hosting the Rhythm, nothing translates Buddy Grid's words, so the 
 | `AF 119 15` (Sample + 8) with Formant on Track 8 | Reads the project if needed, then opens the FM-1's Formant page on Track 8's slot (preset), Tune (Vowel) and Start (Attack) | `firmware/hub-formant.h` |
 | `AF 96`/`80`, `AF 111`/`81`, `AF 82..87`, `A5`, Formant open, Mixer closed | Track 8's CC 21, 22 and 23..28, and its notes, on Track 8's channel; the FM-1's knobs and SEL send the same (CC 8 for the preset). A macro past Attack waits until the Rhythm has sent its value | `firmware/hub-formant.h` |
 | `A5 24..48 vel`, `A5 127 63/65`, Track 2 in front | Track 2's keyboard plays its WTS (not while Track 2 is the Bass) | `firmware/hub-engines.h` |
-| `AF 56..66` | The kit layout (pad positions, shape, edit), shown on the Finger Drums page; Buddy Grid keeps it itself | `firmware/hub-controls.h` |
+| `AF 56..66` | The kit layout (pad positions, shape, edit), shown on the Finger Drums page. Keeping a saved layout across a Buddy Grid restart still needs the bridge | `firmware/hub-controls.h` |
 | `AF 112` | The kit state flags (Replace, play, capture) on the Finger Drums page | `firmware/hub-controls.h` |
 | `AF 110 1..2` | The kit's bar count on the mixer's rack | `firmware/hub-controls.h` |
 | `AF 113/114/116/119 1..8`, `CF` | Drum waveform and Finger Drums names (read-only) | `firmware/direct-rhythm.h` |

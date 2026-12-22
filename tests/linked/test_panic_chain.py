@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from chain import Chain, build_serve_host, lane_storage, node_ok  # noqa: E402
+from chain import Chain, build_serve_host, lane_storage, node_ok, hub_covered  # noqa: E402
 
 try:
     import unicorn  # noqa: F401
@@ -58,6 +58,7 @@ class PanicChain(unittest.TestCase):
     def all_notes_off(self, since):
         return {m[0] & 15 for m in self.c.to_fm1[since:] if len(m) == 3 and m[0] & 0xF0 == 0xB0 and m[1] == 123}
 
+    @hub_covered('test_hub_controls_chain.HubPanicChain')
     def test_double_tap_stop_silences_a_held_fm1_chord(self):
         c = self.c
         c.rhythm_press(SAMPLE)
@@ -87,6 +88,7 @@ class PanicChain(unittest.TestCase):
         c.pump(100)
         self.assertEqual(c.rhythm.pattern_writes, [])
 
+    @hub_covered('test_hub_controls_chain.HubPanicChain')
     def test_the_panic_also_releases_the_303(self):
         c = self.c
         c.rhythm_tap(SAMPLE)

@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from chain import Chain, build_serve_host, node_ok  # noqa: E402
+from chain import Chain, build_serve_host, node_ok, hub_gap  # noqa: E402
 from test_kit_chain import CARD  # noqa: E402
 
 try:
@@ -74,6 +74,7 @@ class KitLockChain(unittest.TestCase):
         """(parameter, value, text) of a Kit readout: 0 Start, 1 Cutoff, 2 Drive."""
         return msg[6], msg[7], bytes(msg[8:-1]).decode()
 
+    @hub_gap(10)
     def test_a_held_kit_pad_locks_start_on_its_nearest_hit_only(self):
         # Held at the top of the bar: Kick's nearest hit is step 1.
         self.hold(0)
@@ -98,6 +99,7 @@ class KitLockChain(unittest.TestCase):
         self.assertNotIn("start", notes["8"])
         self.assertEqual(self.c.rhythm.pattern_writes, [], "locks live in the bridge, not the Rhythm pattern")
 
+    @hub_gap(10)
     def test_a_second_held_pad_takes_the_turn_and_releasing_it_returns_to_the_first(self):
         self.hold(0)                # Kick, step 1
         self.hold(1)                # Snare, step 5: the newest held pad is the target
@@ -113,6 +115,7 @@ class KitLockChain(unittest.TestCase):
         self.assertNotIn("start", notes["8"])
         self.assertNotIn("start", kit)
 
+    @hub_gap(10)
     def test_a_held_kit_pad_locks_cutoff_and_drive_on_its_hit_only(self):
         self.hold(1)                # Snare, step 5
         out = self.turn(LP_FILTER, -30)
@@ -127,6 +130,7 @@ class KitLockChain(unittest.TestCase):
         self.assertFalse({"cutoff", "drive"} & set(kit), "the sounds' bases are untouched")
         self.assertEqual(self.c.rhythm.pattern_writes, [])
 
+    @hub_gap(10)
     def test_with_nothing_held_cutoff_and_drive_edit_the_base_sound(self):
         # The last sound struck is the base target: strike the Snare, then release it.
         self.hold(1)

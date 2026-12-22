@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from chain import Chain, build_serve_host, lane_storage, node_ok  # noqa: E402
+from chain import Chain, build_serve_host, lane_storage, node_ok, hub_gap  # noqa: E402
 
 try:
     import unicorn  # noqa: F401
@@ -29,6 +29,7 @@ class Fm1RecordChain(unittest.TestCase):
         cls.addClassCleanup(cls.folder.cleanup)
         cls.host = build_serve_host(cls.folder.name)
 
+    @hub_gap(8)
     def test_fm1_key_records_into_track3_and_go_cr_shows_it(self):
         c = Chain(self.host, lane_storage())   # Track 3 Bass, an empty phrase
         self.addCleanup(c.close)

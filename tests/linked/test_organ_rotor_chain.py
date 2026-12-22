@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from chain import Chain, build_serve_host, lane_storage, node_ok  # noqa: E402
+from chain import Chain, build_serve_host, lane_storage, node_ok, hub_covered  # noqa: E402
 
 try:
     import unicorn  # noqa: F401
@@ -66,6 +66,7 @@ class OrganRotorChain(unittest.TestCase):
     def organ_patch(self):
         return json.loads(self.c.bridge_storage()[SLOTS])[2]["patch"]
 
+    @hub_covered('test_hub_controls_chain.HubMixerChain.test_start_on_the_fm1_organ_page_sets_its_rotor')
     def test_start_sets_the_rotor_on_the_focused_organ(self):
         c = self.c
         self.focus(2)                       # number 3
@@ -80,6 +81,7 @@ class OrganRotorChain(unittest.TestCase):
         self.assertEqual(self.organ_patch(), [STOPS, SPEED + 10], "saved")
         self.assertEqual(c.rhythm.pattern_writes, [])
 
+    @hub_covered('test_hub_controls_chain.HubMixerChain.test_start_on_the_fm1_organ_page_sets_its_rotor')
     def test_start_on_another_lane_leaves_the_organ_alone(self):
         c = self.c
         self.focus(1)                       # number 2: Track 2 WTS

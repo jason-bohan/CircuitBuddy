@@ -13,7 +13,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from chain import Chain, build_serve_host, node_ok  # noqa: E402
+from chain import Chain, build_serve_host, node_ok, hub_covered  # noqa: E402
 from test_formant_roll_chain import FORMANT, storage  # noqa: E402
 
 try:
@@ -77,6 +77,7 @@ class FormantMacroChain(unittest.TestCase):
         self.assertEqual(c.fm1_value("cb_page"), CB_FORMANT)
         self.assertEqual(c.rhythm.pattern_writes, [])
 
+    @hub_covered('test_hub_formant_chain.test_unknown_macros_wait_for_the_rhythm')
     def test_decay_waits_for_track_8_to_report_it(self):
         c = self.c
         self.assertEqual(c.fm1_value("formant_known"), 0)

@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from chain import Chain, build_serve_host, node_ok  # noqa: E402
+from chain import Chain, build_serve_host, node_ok, hub_covered, hub_gap  # noqa: E402
 
 try:
     import unicorn  # noqa: F401
@@ -62,6 +62,7 @@ class KitChain(unittest.TestCase):
     def kit_sysex(self, cmd):
         return [m for m in self.c.to_fm1 if m[:4] == CB and m[4] == cmd]
 
+    @hub_gap(10)
     def test_follow_uploads_the_projects_kit_to_the_fm1(self):
         c = self.c
         self.assertIn("Following Linked Kit. Tap a drum row.", c.reports)
@@ -85,6 +86,7 @@ class KitChain(unittest.TestCase):
         self.assertEqual(c.rhythm.pattern_writes, [])
         self.assertFalse([m for m in c.to_rhythm if m[0] != 0xF0 and m[0] & 0xF0 in (0x80, 0x90)])
 
+    @hub_covered("test_hub_link (the FM-1 reads the row's sample itself)")
     def test_rhythm_track_choice_shows_its_sample_on_the_fm1(self):
         c = self.c
         c.rhythm_tap(8)                # Sample
@@ -124,6 +126,7 @@ class DamagedCardRead(unittest.TestCase):
         cls.addClassCleanup(cls.folder.cleanup)
         cls.host = build_serve_host(cls.folder.name)
 
+    @hub_covered('tests/bench/test_direct_rhythm.py (a read with a bad CRC)')
     def test_a_checksum_mismatch_sends_no_pcm_for_that_sample(self):
         c = Chain(self.host, {"circuitbuddy.rhythm.followProject": json.dumps({"pack": 7, "project": 5})},
                   card=CARD)
