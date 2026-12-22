@@ -281,6 +281,17 @@ static void t2_pick_input(unsigned push,int sel){
     if(push&((1u<<B_HOME)|(1u<<B_SEQ))){t2_pick_close();return;}
     if(t2_pick_phase!=T2_PICK_READY)return;
     if(sel){t2_pick_choice=sel>0;cb_dirty=1;}
+    if((push&(1u<<B_SEL)) && !(t2_pick_token[0]|t2_pick_token[1]|t2_pick_token[2]|t2_pick_token[3])){
+        /* Opened on the hub (hub-engines.h: no bridge, so no token): switch here. The lane
+           keeps its patch after a clear, so Bass comes back with its edits. */
+        const unsigned before=track_two_bass_armed;
+        if(t2_pick_choice && !before){
+            track_two_blocked_keys|=cb_held;cb_park_primary_wts();
+            track_two_bass_session=plat_usb_session();track_two_bass_armed=1;
+        }else if(!t2_pick_choice)track_two_bass_clear();
+        if(before!=track_two_bass_armed)cb_knob_page=0;
+        t2_pick_close();return;
+    }
     if(push&(1u<<B_SEL)){
         const uint8_t q[]={240,125,67,66,111,6,1,4,
             t2_pick_token[0],t2_pick_token[1],t2_pick_token[2],t2_pick_token[3],t2_pick_choice,247};
@@ -2648,6 +2659,8 @@ int app_expect(const char *what,int *got){
     else if(!strcmp(what,"cb_roll_page"))*got=(int)cb_roll_page;
     else if(!strcmp(what,"track_two_picker"))*got=t2_pick_phase;
     else if(!strcmp(what,"track_two_picked"))*got=t2_pick_choice;
+    else if(!strcmp(what,"track_two_bass"))*got=track_two_bass_armed;
+    else if(!strcmp(what,"track_two_bass_keys"))*got=bass_lane[BASS_TRACK_TWO_SLOT].count;
     else if(!strcmp(what,"track_two_cutoff"))*got=bass_lane[BASS_TRACK_TWO_SLOT].patch.cutoff;
     else if(!strcmp(what,"track_two_resonance"))*got=bass_lane[BASS_TRACK_TWO_SLOT].patch.resonance;
     else if(!strcmp(what,"track_two_decay"))*got=bass_lane[BASS_TRACK_TWO_SLOT].patch.decay;

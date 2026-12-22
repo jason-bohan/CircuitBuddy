@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from chain import Chain, build_serve_host, node_ok, hub_gap  # noqa: E402
+from chain import Chain, build_serve_host, node_ok, hub_covered  # noqa: E402
 from test_kit_chain import CARD  # noqa: E402
 
 try:
@@ -54,7 +54,7 @@ class TrackTwoPickChain(unittest.TestCase):
         c.rhythm_press(1, False)
         c.pump(1500)
 
-    @hub_gap(2)
+    @hub_covered("tests/firmware/test_hub_engines.py, the Track 2 hold")
     def test_a_tap_only_focuses_the_assigned_sound(self):
         c = self.c
         since = len(c.to_fm1)
@@ -64,7 +64,7 @@ class TrackTwoPickChain(unittest.TestCase):
         self.assertEqual(self.picks(5, since), [], "a tap offers no picker")
         self.assertEqual(c.fm1_value("track_two_picker"), 0)
 
-    @hub_gap(2)
+    @hub_covered("tests/firmware/test_hub_engines.py, the Track 2 hold")
     def test_a_hold_offers_once_and_cancel_changes_nothing(self):
         c = self.c
         since, out = len(c.to_fm1), len(c.fm1_out)
@@ -82,7 +82,7 @@ class TrackTwoPickChain(unittest.TestCase):
         self.assertEqual(c.rhythm.pattern_writes, [])
         self.assertEqual(c.rhythm.restarts, 0)
 
-    @hub_gap(2)
+    @hub_covered("tests/firmware/test_hub_engines.py, the Track 2 hold")
     def test_sel_applies_the_choice_and_the_bridge_confirms_it(self):
         c = self.c
         since, out = len(c.to_fm1), len(c.fm1_out)
