@@ -131,7 +131,7 @@ For each step it keeps:
 
 [`test_hub_walkthrough.py`](../tests/linked/test_hub_walkthrough.py) runs it in `check_all`. It fails on a new finding, and also when a known gap starts passing ("gap closed?"). When that happens, drop the step's `gap=` and update this list.
 
-**Known gaps on 2026-12-22, after PRs 682, 696 and the Formant PR (which closed Buddy Grid Mixer, Mixer + number, which sets a slot's colour with AF 94, Mixer + Note ARP, the kit layout, Formant from Buddy Grid and Track 2's keyboard, [#687](https://github.com/jason-bohan/CircuitBuddy/issues/687)):**
+**Known gaps on 2026-12-22, after PRs 682 and 696 and issue [#703](https://github.com/jason-bohan/CircuitBuddy/issues/703) (which closed Buddy Grid Mixer, Mixer + number, which sets a slot's colour with AF 94, Mixer + Note ARP, the kit layout, Formant from Buddy Grid and Track 2's keyboard, [#687](https://github.com/jason-bohan/CircuitBuddy/issues/687)):**
 
 - the Note grid on an FM-1 engine track (roadmap item 8)
 - the Track 2 engine switch (item 2)
