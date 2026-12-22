@@ -42,6 +42,9 @@ const links=[],reports=[];
 const close=await connectBridge(s=>reports.push(s),undefined,value=>{take=value;},value=>{kit=value;},undefined,{onLink:s=>links.push(s)});
 try{
   await settle();
+  assert.equal(kit.binding(),null,"Cold open has no verified project");
+  assert.equal(projectReads,0);
+  await kit.follow(7,5);
   assert.deepEqual(kit.binding(),{pack:7,project:5});
   assert.equal(sends().active,true);
   assert.deepEqual(links,["rhythm-connecting","connected"]);

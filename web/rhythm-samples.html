@@ -160,7 +160,7 @@ function updateBridgeLink(state){
   if(state!==kitLinkState){
     kitLinkState=state;
     if(state==="connected"){if(kitPanel.open)void loadKitPacks();}
-    else resetKitChoices();
+    else {kitChoiceNeedsRefresh=false;resetKitChoices();}
   }
 }
 const CONNECTION_LABELS={disconnected:"Disconnected",waiting:"Waiting",connected:"Connected","wrong-device":"Wrong device"};
@@ -318,7 +318,7 @@ let kit;
 mountDrumKit(()=>kit);
 const kitPanel=document.querySelector("#kitPanel"),kitPack=document.querySelector("#kitPack"),
       kitProject=document.querySelector("#kitProject"),followProjectBtn=document.querySelector("#followProject");
-let kitLinkState=null,kitListTicket=0;
+let kitLinkState=null,kitListTicket=0,kitChoiceNeedsRefresh=false;
 function resetKitChoices(){
   kitListTicket++;
   kitPack.replaceChildren();
@@ -330,7 +330,9 @@ function chooseKitProject(){
 kitProject.onchange=chooseKitProject;
 async function loadKitPacks(){
   resetKitChoices();
-  if(!kit||!kitPanel.open||kitLinkState!=="connected")return;
+  if(!kit||!kitPanel.open||kitLinkState!=="connected" ||
+     (kitChoiceNeedsRefresh && kit.transportState().playing))return;
+  kitChoiceNeedsRefresh=false;
   const owner=kit,ticket=kitListTicket;
   const current=()=>kit===owner && ticket===kitListTicket && kitPanel.open && kitLinkState==="connected";
   try{
@@ -352,6 +354,17 @@ async function loadKitPacks(){
     if(info.stopRequired)setConnectionState(info.state,info.message,{retryAction:"kitPacks"});
     else status.textContent=e.message;
   }
+}
+function invalidateProjectChoice(){
+  // Revoke both an explicit-but-not-yet-followed choice and any late listing.
+  // A program change is an observation, never a confirmed project identity.
+  kitChoiceNeedsRefresh=true;
+  resetKitChoices();
+  if(!kit?.transportState().playing && kitPanel.open)void loadKitPacks();
+}
+function updateKitTransport(){
+  if(kitChoiceNeedsRefresh && kitPanel.open && !kit?.transportState().playing)void loadKitPacks();
+  syncStatusBar();
 }
 kitPanel.ontoggle=loadKitPacks;
 followProjectBtn.onclick=async()=>{
@@ -450,7 +463,8 @@ bridge.onclick=async()=>{
     {trackTwoPicker:new URLSearchParams(location.search).get("track-two")!=="off",
       onHostedArpReturn:api=>{arpReturn=api;arpReturnPanel.hidden=false;showArpRoute(null);},
       onHostedArpRoute:showArpRoute,
-      onTransport:()=>syncStatusBar(),
+      onTransport:updateKitTransport,
+      onProjectChange:invalidateProjectChoice,
       onLink:state=>{updateBridgeLink(state);syncStatusBar();},
       lengthMode:()=>document.querySelector("#takeLength").value,onMode:value=>{document.querySelector("#recordMode").value=value;syncStatusBar();}});bridge.textContent="Disconnect bridge";setConnectionState("connected",status.textContent);syncStatusBar();}
   catch(e){updateBridgeLink(null);const info=classifyConnectionError(e,{target:"bridge",portNames:await connectedPortNames()});setConnectionState(info.state,info.message,{retryAction:info.retryable?"bridge":null});browse.disabled=false;}finally{bridge.disabled=false;}

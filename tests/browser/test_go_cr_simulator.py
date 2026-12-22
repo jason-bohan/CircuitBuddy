@@ -77,7 +77,8 @@ SHIM = r"""(() => {
 # the linked tests' synthetic card, tools/rhythm_card.py) is not part of this route. The MIDI routes are the bridge's own.
 CARD_FILES = """export * from "./rhythm-sample.js?real";
 const project = new Uint8Array(0x29484); project.set(new TextEncoder().encode("RUSE"));
-export const rhythmDirectory = async () => [];
+export const rhythmDirectory = async (_,pack) => pack===undefined?[{id:7,name:"Pack 8"}]:[];
+export const rhythmProjects = async () => [{id:5,name:"Buddy Backbeat"}];
 export const fetchRhythmProject = async () => project;
 export const fetchRhythmSample = async () => new Uint8Array(44);
 """
@@ -195,6 +196,11 @@ class GoCrSimulator(unittest.TestCase):
         page.evaluate("s => { window.__rig.session = s; }", self.session)
         page.get_by_role("button", name="Connect FM-1 bridge").click()
         page.wait_for_function("document.querySelector('#bridge').textContent === 'Disconnect bridge'")
+        page.locator("#kitPanel > summary").click()
+        page.locator("#kitProject").select_option("5")
+        page.get_by_role("button", name="Follow drum waveforms").click()
+        from playwright.sync_api import expect
+        expect(page.locator("#followBadge")).to_have_text("Following Pack 8 · Project 6")
         self.pump(400)
 
     def grid(self, cmd):

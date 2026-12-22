@@ -32,7 +32,12 @@ Object.defineProperty(globalThis,"navigator",{configurable:true,value:{requestMI
 const {connectBridge}=await import("../../web/fm1-bridge.js");
 // argv[3]: connectBridge options, as a page passes them (e.g. {"trackTwoPicker":true},
 // which web/rhythm-samples.html sets unless ?track-two=off).
-await connectBridge(message=>say({report:String(message)}),undefined,undefined,undefined,undefined,JSON.parse(process.argv[3]||"{}"));
+let kit;
+await connectBridge(message=>say({report:String(message)}),undefined,undefined,k=>{kit=k;},undefined,JSON.parse(process.argv[3]||"{}"));
+// The fixture's seed represents an owner who explicitly selected this saved
+// project after checking the Rhythm. It is not proof supplied by localStorage.
+const selected=JSON.parse(seed["circuitbuddy.rhythm.followProject"]||"null");
+if(selected)void kit.follow(selected.pack,selected.project).catch(e=>say({report:String(e.message)}));
 say({ready:true});
 for await(const line of createInterface({input:process.stdin})){
   if(!line.trim())continue;
