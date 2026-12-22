@@ -1039,6 +1039,7 @@ static void modules_reply(const uint8_t *p,unsigned n);
 #include "direct-rhythm.h"
 #include "rhythm-modules.h"
 #include "buddy-play-direct.h"
+#include "buddy-play-knob-file.h"
 static void cb_silence_voices(void){
     memset(cb_led_notes,0,sizeof cb_led_notes);
     kit_panic();
@@ -1199,6 +1200,12 @@ static void cb_input(void){
         unsigned page=cb_knob_page<BP_PAGES?cb_knob_page:0;
         if(sel){page=cb_knob_page=(unsigned)cb_bound((int)page+sel,BP_PAGES-1);bp_focus=bp_page_knobs[page][0];cb_dirty=1;}
         for(unsigned i=0;i<4;i++)if(turn[i]){bp_knob_turn(bp_page_knobs[page][i],turn[i]);cb_dirty=1;}
+        /* SAVE keeps this project's knobs on the Rhythm card (firmware/buddy-play-knob-file.h). */
+        if(push&(1u<<B_SAVE)){
+            if(bp_sounding() || bp_tails())direct_status("Release keys to save");
+            else bp_store_save();
+            cb_dirty=1;
+        }
         sel=k1=k2=0;
     }
     touch_poll();uint32_t keys=touch_keys();
@@ -2385,7 +2392,7 @@ static void cb_draw(void){
         bp_draw_page(cb_knob_page<BP_PAGES?cb_knob_page:0,direct.status?direct.status:"Choose Rhythm track",full);
         static unsigned keys_rev;   /* the cue band hands the key row back when it clears */
         if(full || keys_rev!=cb_band_rev){
-            panel_keys(PK("KEYS","Play",P_SKY),PK("SELECT","Pages",P_MINT),PK("HOME","Back",0));
+            panel_keys(PK("SAVE","Knobs",P_SKY),PK("SELECT","Pages",P_MINT),PK("HOME","Back",0));
             keys_rev=cb_band_rev;
         }
         break;
@@ -2558,6 +2565,10 @@ int app_expect(const char *what,int *got){
     if(!strcmp(what,"packs_highlight")){*got=live_packs.count?live_packs.ids[live_packs.cursor]:-1;return 1;}
     if(!strcmp(what,"direct_connected"))*got=direct.connected;
     else if(!strcmp(what,"direct_job"))*got=direct.job;
+    else if(!strcmp(what,"bp_ready"))*got=direct.bp_ready;
+    else if(!strcmp(what,"knob_slot0"))*got=bp_ks.slot[0];
+    else if(!strcmp(what,"knob_gen0"))*got=bp_ks.gen[0];
+    else if(!strcmp(what,"knob_slot1"))*got=bp_ks.slot[1];
     else if(!strcmp(what,"dock_kit_ready"))*got=direct.kit_ready;
     else if(!strcmp(what,"dock_kit_held"))*got=direct.kit_held;
     else if(!strcmp(what,"dock_kit_hit"))*got=direct.kit_hit;

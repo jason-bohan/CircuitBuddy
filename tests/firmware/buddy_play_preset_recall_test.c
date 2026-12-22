@@ -9,7 +9,7 @@
 #define BP_MONO 2u
 #define BP_LOOP 1u
 #define TO_USB 1u
-enum { CB_BUDDY_PLAY=18, DR_IDLE=0, DR_PLAY_SETTINGS };
+enum { CB_BUDDY_PLAY=18, DR_IDLE=0, DR_PLAY_SETTINGS, DR_KNOB_READ=9 };
 static const char *const bp_names[BP_NAMES]={"First","Second","Third"};
 static const uint8_t bp_flags[BP_NAMES]={0,0,0};
 static const uint8_t bp_takes[BP_NAMES][BP_ZONES][2]={{{255,255},{255,21},{255,255}},{{255,255},{255,43},{255,255}},{{255,255},{255,255},{255,255}}};

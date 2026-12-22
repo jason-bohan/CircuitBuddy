@@ -1,0 +1,311 @@
+/* SPDX-License-Identifier: MPL-2.0
+ * Buddy Play's knob settings, kept with the Rhythm project on its SD card (#662).
+ *
+ * The owner chose one small CircuitBuddy file in the loaded pack per project. The
+ * file is a 48 kHz mono WAV of 50 ms silence carrying a `cbks` chunk: "CBK1",
+ * version 1, the number of rows, a generation, then one row per preset whose knobs
+ * were turned: a 16-bit hash of the preset's name and its 17-byte session row
+ * (buddy-play-knobs.h). Matching by name keeps a preset's knobs when its sample
+ * moves to another slot.
+ *
+ * Each project keeps at most two such files, named "CB Knobs PP-GGGG.wav" (project
+ * PP from 01, generation GGGG). A save rewrites the older one in place, which the
+ * Rhythm allows (bench result on #662), so the newer stays intact if the save fails
+ * or the cable comes out. The rename that carries the new generation is the last
+ * step, after the Rhythm has acknowledged the whole file and its CRC. Loading reads
+ * the newest; if that read fails it reads the other.
+ *
+ * SAVE on the Buddy Play page writes; nothing writes on its own. Before writing, a
+ * fresh listing of the pack picks the slot: one of this project's two files, or a
+ * slot the listing shows empty. With no confirmed project (no Program Change from
+ * the Rhythm since connecting) nothing is saved or loaded and the session's values
+ * stay as they are.
+ */
+#define KS_FRAMES 2400u            /* 50 ms of silence: the file is still a playable WAV */
+#define KS_ROW 19u                 /* hash (2) + session row (BP_SESSION_BYTES) */
+#define KS_NONE 255u
+_Static_assert(KS_ROW==2u+BP_SESSION_BYTES,"Update the knob file row");
+
+static unsigned ks_hash(unsigned k){
+    uint32_t h=2166136261u;
+    for(const char *c=bp_names[k];*c;c++){
+        unsigned ch=(uint8_t)*c;
+        if(ch>='A' && ch<='Z')ch+='a'-'A';
+        h=(h^ch)*16777619u;
+    }
+    return (h>>16)^(h&0xffffu);
+}
+static int ks_newer(unsigned a,unsigned b){
+    unsigned d=(a+9999u-b)%9999u;
+    return d && d<5000u;
+}
+static int ks_busy(void){return direct.job>=DR_KNOB_READ;}
+static int ks_row_set(unsigned k){return (bp_session_knobs[k][BP_SESSION_CORE_BYTES-1]&128u)!=0;}
+
+/* ---- listing: "NN_CB Knobs PP-GGGG.wav" for the loaded project ---- */
+static void bp_store_name(unsigned id,const uint8_t *s,unsigned len){
+    if(!direct.known_project || id>=128)return;
+    unsigned i=0;
+    while(i<len && s[i]>='0' && s[i]<='9')i++;
+    if(i && i<len && s[i]=='_')i++;else i=0;
+    while(len>i && !s[len-1])len--;
+    static const char want[]="cb knobs ";
+    if(len-i!=20)return;
+    for(unsigned j=0;j<9;j++)if((s[i+j]|32)!=(unsigned)want[j] && !(want[j]==' ' && s[i+j]==' '))return;
+    const uint8_t *p=s+i+9;
+    unsigned num[2]={0,0};
+    for(unsigned j=0;j<7;j++){
+        if(j==2){if(p[j]!='-')return;continue;}
+        if(p[j]<'0' || p[j]>'9')return;
+        num[j>2]=num[j>2]*10u+(p[j]-'0');
+    }
+    if((p[7]|0)!='.' || (p[8]|32)!='w' || (p[9]|32)!='a' || (p[10]|32)!='v')return;
+    if(num[0]!=direct.project+1u || !num[1])return;
+    /* Keep the two newest: slot[0] newest, slot[1] the other. */
+    if(bp_ks.slot[0]==KS_NONE || ks_newer(num[1],bp_ks.gen[0])){
+        bp_ks.slot[1]=bp_ks.slot[0];bp_ks.gen[1]=bp_ks.gen[0];
+        bp_ks.slot[0]=(uint8_t)id;bp_ks.gen[0]=(uint16_t)num[1];
+    }else if(bp_ks.slot[1]==KS_NONE || ks_newer(num[1],bp_ks.gen[1])){
+        bp_ks.slot[1]=(uint8_t)id;bp_ks.gen[1]=(uint16_t)num[1];
+    }
+}
+
+/* ---- load ---- */
+static void ks_start_read(unsigned which){
+    bp_ks.tried=(uint8_t)which;bp_ks.bad=0;bp_ks.rowpos=0;bp_ks.rows=0;
+    memset(bp_session_knobs,0,sizeof bp_session_knobs);
+    direct_begin(DR_KNOB_READ);
+}
+/* PRESETS found the pack's presets. Load this project's knobs if they aren't loaded
+ * yet: 1 if a read started (bp_ready follows it), 0 to go on as before. */
+static int bp_store_names_done(void){
+    if(!direct.known_project)return 0;
+    if(bp_ks.loaded && bp_ks.pack==direct.pack && bp_ks.project==direct.project)return 0;
+    bp_ks.pack=direct.pack;bp_ks.project=direct.project;bp_ks.loaded=1;
+    if(bp_ks.slot[0]==KS_NONE){
+        memset(bp_session_knobs,0,sizeof bp_session_knobs);   /* a project without a file: defaults */
+        return 0;
+    }
+    bp_ks.retry=1;bp_ks.tried=0;   /* started from bp_store_poll, once the link is quiet */
+    return 1;
+}
+static void bp_store_read_byte(unsigned pos,uint8_t b){
+    static const char head[]="cbks";
+    if(bp_ks.bad)return;
+    if(pos>=36 && pos<40){if(b!=(uint8_t)head[pos-36])bp_ks.bad=1;return;}
+    if(pos>=40 && pos<44){if(pos==40)bp_ks.size=0;bp_ks.size|=(uint32_t)b<<(8*(pos-40));return;}
+    if(pos<44 || pos>=44+bp_ks.size)return;
+    unsigned p=pos-44;
+    if(p<4){if(b!=(uint8_t)"CBK1"[p])bp_ks.bad=1;return;}
+    if(p==4){if(b!=1)bp_ks.bad=1;return;}
+    if(p==5){bp_ks.rows=b;if(8u+KS_ROW*b>bp_ks.size)bp_ks.bad=1;return;}
+    if(p<8)return;
+    if(p>=8u+KS_ROW*bp_ks.rows)return;
+    bp_ks.row[bp_ks.rowpos++]=b;
+    if(bp_ks.rowpos<KS_ROW)return;
+    bp_ks.rowpos=0;
+    unsigned hash=bp_ks.row[0]|(unsigned)bp_ks.row[1]<<8;
+    for(unsigned k=0;k<BP_NAMES;k++)if(ks_hash(k)==hash){
+        memcpy(bp_session_knobs[k],bp_ks.row+2,BP_SESSION_BYTES);
+        bp_session_knobs[k][BP_SESSION_CORE_BYTES-1]|=128u;
+        break;
+    }
+}
+static int bp_store_read_done(void){
+    if(bp_ks.bad || bp_ks.size<8u+KS_ROW*bp_ks.rows)return 0;
+    direct_end();
+    direct.bp_ready=1;
+    direct_status("Saved knobs loaded");
+    return 1;
+}
+
+/* ---- save ---- */
+static const uint8_t ks_fmt[16]={1,0,1,0,0x80,0xbb,0,0,0,0x77,1,0,2,0,16,0};
+static unsigned ks_payload(void){return 8u+KS_ROW*bp_ks.rows;}
+static unsigned ks_file_size(void){unsigned p=ks_payload();return 44u+p+(p&1u)+8u+2u*KS_FRAMES;}
+static uint8_t ks_le(uint32_t v,unsigned i){return (uint8_t)(v>>(8*i));}
+/* The r-th turned preset, walked in order; the last answer is kept, so a sequential
+   pass costs one step a byte. */
+static unsigned ks_nth_row(unsigned r){
+    if(r<bp_ks.cache_r){bp_ks.cache_r=0;bp_ks.cache_k=0;}
+    unsigned k=bp_ks.cache_k,n=bp_ks.cache_r;
+    for(;;k++){
+        while(k<BP_NAMES && !ks_row_set(k))k++;
+        if(n==r || k>=BP_NAMES)break;
+        n++;
+    }
+    bp_ks.cache_r=(uint16_t)n;bp_ks.cache_k=(uint16_t)k;
+    return k;
+}
+static uint8_t ks_file_byte(unsigned pos){
+    unsigned p=ks_payload(),total=ks_file_size();
+    if(pos<4)return (uint8_t)"RIFF"[pos];
+    if(pos<8)return ks_le(total-8u,pos-4);
+    if(pos<16)return (uint8_t)"WAVEfmt "[pos-8];
+    if(pos<20)return ks_le(16,pos-16);
+    if(pos<36)return ks_fmt[pos-20];
+    if(pos<40)return (uint8_t)"cbks"[pos-36];
+    if(pos<44)return ks_le(p,pos-40);
+    if(pos<44+p){
+        unsigned q=pos-44;
+        if(q<4)return (uint8_t)"CBK1"[q];
+        if(q==4)return 1;
+        if(q==5)return bp_ks.rows;
+        if(q<8)return ks_le(bp_ks.newgen,q-6);
+        unsigned r=(q-8)/KS_ROW,o=(q-8)%KS_ROW,k=ks_nth_row(r);
+        if(k>=BP_NAMES)return 0;
+        if(o<2)return ks_le(ks_hash(k),o);
+        return bp_session_knobs[k][o-2];
+    }
+    pos-=44+p+(p&1u);
+    if(pos<4)return (uint8_t)"data"[pos];
+    if(pos<8)return ks_le(2u*KS_FRAMES,pos-4);
+    return 0;
+}
+static void ks_digits(uint8_t *o,uint32_t v){for(unsigned i=0;i<8;i++)o[i]=(uint8_t)((v>>(28-4*i))&15u);}
+/* The write session's one data block (the whole file fits in 8 KB), as the bytes of
+   its SysEx message: prefix, 02, counter 1, file, 7-in-8 data, F7. */
+static unsigned ks_block_len(void){unsigned n=ks_file_size();return 7u+1u+8u+3u+n+(n+6u)/7u+1u;}
+static uint8_t ks_block_byte(unsigned i){
+    if(i<7)return direct_prefix[i];
+    if(i==7)return 2;
+    if(i<16){uint8_t d[8];ks_digits(d,1);return d[i-8];}
+    if(i==16)return 5;
+    if(i==17)return direct.pack;
+    if(i==18)return bp_ks.target;
+    unsigned e=i-19,n=ks_file_size(),enc=n+(n+6u)/7u;
+    if(e>=enc)return 247;
+    unsigned g=e/8u,j=e%8u,first=g*7u;
+    if(j)return ks_file_byte(first+j-1u)&127u;
+    uint8_t mask=0;
+    for(unsigned b=0;b<7 && first+b<n;b++)mask|=(uint8_t)((ks_file_byte(first+b)>>7)<<b);
+    return mask;
+}
+static int ks_send(const uint8_t *body,unsigned len){
+    uint8_t msg[48];
+    if(len+8u>sizeof msg)return 0;
+    memcpy(msg,direct_prefix,7);memcpy(msg+7,body,len);msg[7+len]=247;
+    return direct_usb_frame(msg,len+8u);
+}
+static int ks_header(void){
+    uint8_t b[1+8+3+1+8];
+    b[0]=1;ks_digits(b+1,0);b[9]=5;b[10]=direct.pack;b[11]=bp_ks.target;b[12]=1;
+    ks_digits(b+13,ks_file_size());
+    return ks_send(b,sizeof b);
+}
+static int ks_crc_msg(void){
+    uint32_t crc=~0u;
+    unsigned n=ks_file_size();
+    bp_ks.cache_r=bp_ks.cache_k=0;
+    for(unsigned i=0;i<n;i++){
+        crc^=ks_file_byte(i);
+        for(unsigned b=0;b<8;b++)crc=(crc>>1)^((0u-(crc&1))&0xedb88320u);
+    }
+    uint8_t m[1+8+3+8];
+    m[0]=3;ks_digits(m+1,2);m[9]=5;m[10]=direct.pack;m[11]=bp_ks.target;ks_digits(m+12,~crc);
+    return ks_send(m,sizeof m);
+}
+static int ks_rename(void){
+    /* "TT_CB Knobs PP-GGGG.wav" */
+    uint8_t m[4+23];
+    static const char stem[]="_CB Knobs ";
+    unsigned t=bp_ks.target,p=direct.project+1u,g=bp_ks.newgen,o=4;
+    m[0]=7;m[1]=5;m[2]=direct.pack;m[3]=(uint8_t)t;
+    m[o++]=(uint8_t)('0'+t/10u%10u);m[o++]=(uint8_t)('0'+t%10u);
+    if(t>=100){m[4]=(uint8_t)('0'+t/100u);m[5]=(uint8_t)('0'+t/10u%10u);m[o++]=(uint8_t)('0'+t%10u);}
+    for(unsigned i=0;stem[i];i++)m[o++]=(uint8_t)stem[i];
+    m[o++]=(uint8_t)('0'+p/10u);m[o++]=(uint8_t)('0'+p%10u);m[o++]='-';
+    m[o++]=(uint8_t)('0'+g/1000u);m[o++]=(uint8_t)('0'+g/100u%10u);m[o++]=(uint8_t)('0'+g/10u%10u);m[o++]=(uint8_t)('0'+g%10u);
+    m[o++]='.';m[o++]='w';m[o++]='a';m[o++]='v';
+    return ks_send(m,o);
+}
+enum { KS_BEGIN, KS_HEADER, KS_STREAM, KS_BLOCK, KS_CRC, KS_NAME };
+/* The fresh listing came back: pick the slot, then write. */
+static void bp_store_list_done(void){
+    direct_end();
+    unsigned target=KS_NONE;
+    if(bp_ks.slot[1]!=KS_NONE)target=bp_ks.slot[1];          /* the older of two */
+    else for(unsigned id=0;id<128 && target==KS_NONE;id++)
+        if(!(direct.seen[id/8]&(1u<<(id%8))))target=id;             /* an empty slot */
+    if(target==KS_NONE){direct_status("No free slot: knobs not saved");direct.quiet=plat_ms()+250;return;}
+    bp_ks.target=(uint8_t)target;
+    bp_ks.newgen=(uint16_t)(bp_ks.slot[0]==KS_NONE?1u:bp_ks.gen[0]%9999u+1u);
+    bp_ks.rows=0;
+    for(unsigned k=0;k<BP_NAMES;k++)bp_ks.rows+=ks_row_set(k);
+    bp_ks.phase=KS_BEGIN;bp_ks.cache_r=bp_ks.cache_k=0;
+    direct_begin(DR_KNOB_WRITE);
+}
+static void bp_store_reply(const uint8_t *h,unsigned n){
+    if(h[7]==5){direct_fail("Rhythm refused save");return;}
+    if(h[7]!=4)return;
+    const uint8_t file[3]={5,direct.pack,bp_ks.target};
+    uint8_t want[8];
+    unsigned phase=bp_ks.phase;
+    if(phase==KS_HEADER || phase==KS_BLOCK || phase==KS_CRC){
+        ks_digits(want,phase==KS_HEADER?0u:phase==KS_BLOCK?1u:2u);
+        if(n<19 || memcmp(h+8,want,8) || memcmp(h+16,file,3))return;
+    }
+    direct.deadline=plat_ms()+4000;
+    switch(phase){
+    case KS_BEGIN:
+        if(!ks_header()){direct_fail("USB busy - knobs not saved");return;}
+        bp_ks.phase=KS_HEADER;break;
+    case KS_HEADER:
+        bp_ks.out=0;bp_ks.out_len=ks_block_len();bp_ks.cache_r=bp_ks.cache_k=0;
+        bp_ks.phase=KS_STREAM;break;
+    case KS_BLOCK:
+        if(!ks_crc_msg()){direct_fail("USB busy - knobs not saved");return;}
+        bp_ks.phase=KS_CRC;break;
+    case KS_CRC:
+        if(!ks_rename()){direct_fail("USB busy - knobs not saved");return;}
+        bp_ks.phase=KS_NAME;break;
+    case KS_NAME:{
+        /* The new file is complete and named: it is now the newest. */
+        bp_ks.slot[1]=bp_ks.slot[0]==bp_ks.target?KS_NONE:bp_ks.slot[0];
+        bp_ks.gen[1]=bp_ks.gen[0];
+        bp_ks.slot[0]=bp_ks.target;bp_ks.gen[0]=bp_ks.newgen;
+        direct_end();direct.quiet=plat_ms()+250;
+        direct_status("Knobs saved to Rhythm");cb_dirty=1;
+        break;}
+    default: break;
+    }
+}
+/* Each frame: stream the data block as room allows, or start a pending read. */
+static void bp_store_poll(void){
+    if(direct.job==DR_KNOB_WRITE && bp_ks.phase==KS_STREAM){
+        while(bp_ks.out<bp_ks.out_len && plat_midi_out_room(TO_USB)){
+            unsigned left=bp_ks.out_len-bp_ks.out,cin=left>3?4:4+left;
+            uint32_t pkt=cin|((uint32_t)ks_block_byte(bp_ks.out)<<8);
+            if(left>1)pkt|=(uint32_t)ks_block_byte(bp_ks.out+1)<<16;
+            if(left>2)pkt|=(uint32_t)ks_block_byte(bp_ks.out+2)<<24;
+            plat_midi_send(pkt,TO_USB);
+            bp_ks.out+=left>3?3:left;
+        }
+        direct.deadline=plat_ms()+4000;
+        if(bp_ks.out>=bp_ks.out_len)bp_ks.phase=KS_BLOCK;
+        return;
+    }
+    if(direct.job==DR_IDLE && bp_ks.retry && !direct.quiet){
+        bp_ks.retry=0;
+        ks_start_read(bp_ks.tried);
+    }
+}
+static void bp_store_failed(enum direct_job job){
+    if(job==DR_KNOB_READ){
+        /* The newest didn't read: try the other once, else start from the defaults. */
+        memset(bp_session_knobs,0,sizeof bp_session_knobs);
+        if(!bp_ks.tried && bp_ks.slot[1]!=KS_NONE){bp_ks.tried=1;bp_ks.retry=1;return;}
+        direct.bp_ready=1;
+        direct_status("Knob file unreadable: defaults");
+    }
+}
+/* SAVE on the Buddy Play page. */
+static void bp_store_save(void){
+    if(!direct.connected || direct.bp_ready!=2){direct_status("Turn PRESETS first");return;}
+    if(!direct.known_project || !bp_ks.loaded || bp_ks.project!=direct.project || bp_ks.pack!=direct.pack){
+        direct_status("Reload the Rhythm project to save");return;
+    }
+    if(direct.job!=DR_IDLE || direct.quiet){direct_status("Rhythm busy - try again");return;}
+    direct_status("Saving knobs");
+    direct_begin(DR_KNOB_LIST);
+}

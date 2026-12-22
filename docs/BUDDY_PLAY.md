@@ -99,7 +99,7 @@ The FM-1 matches names from `firmware/buddy-play-names.h`, generated from the al
 
 ## Knobs on the FM-1
 
-The FM-1's Buddy Play page carries the simulator panel's controls on the emulator's LED screen: the perforated field's colored surfaces rise with the held pitches and drift while notes sound, and the eight macro lights grow with their knobs. Turn **SELECT** for the page and **K1–K4** for its four controls. Each ready preset remembers its own settings until the FM-1 reboots. Untouched presets use their defaults. Session recall does not save to FM-1 flash or the Rhythm SD card. On the Filter and Envelope pages the ring row is the eight macros, with the four that K1–K4 edit lit; the other pages show their own four rings. Under the field are the last control turned with its value, the page name and number, and the held notes.
+The FM-1's Buddy Play page carries the simulator panel's controls on the emulator's LED screen: the perforated field's colored surfaces rise with the held pitches and drift while notes sound, and the eight macro lights grow with their knobs. Turn **SELECT** for the page and **K1–K4** for its four controls. Each ready preset remembers its own settings until the FM-1 reboots, and **SAVE** keeps them with the Rhythm project ([below](#saving-knobs-with-the-project)). Untouched presets use their defaults. Nothing is written to FM-1 flash. On the Filter and Envelope pages the ring row is the eight macros, with the four that K1–K4 edit lit; the other pages show their own four rings. Under the field are the last control turned with its value, the page name and number, and the held notes.
 
 | Page | K1 | K2 | K3 | K4 |
 | --- | --- | --- | --- | --- |
@@ -137,6 +137,17 @@ When the pack holds a preset's `lo` and `hi` takes, each key plays the take whos
 Packs staged before this change hold one-shot takes: re-run the stager and copy the packs again for the loops to work. The mono flag is read from Play's legato setting, which is a best guess for presets that only glide.
 
 The knob values start at the simulator's defaults at power-on and are sent again after every **PRESETS** step and track change. Saving the Rhythm project keeps the values the FM-1 last sent to those tracks. The sound differs from the simulator, which applies Web Audio effects to the render; the Rhythm uses its own filter, reverb and delay.
+
+### Saving knobs with the project
+
+**SAVE** on the Buddy Play page keeps every preset you've turned, for the project the Rhythm has loaded, in a small file in that pack (#662). Untouched presets keep their defaults and aren't stored. The next time **PRESETS** finds that pack and project, even after both units have been powered off without the laptop, the FM-1 reads the file back and shows "Saved knobs loaded". A project without a file starts from the defaults. Turning to another project forgets unsaved changes and loads that project's own file.
+
+- The file is a 50 ms silent WAV named `CB Knobs PP-GGGG.wav`, where `PP` is the project number from 01 and `GGGG` counts saves. It carries the knobs in its own `cbks` chunk, keyed by preset name, so a preset keeps its knobs when its sample moves to another slot. Card backups copy it with the pack.
+- A project keeps at most two of these files. Each save rewrites the older one in place and names it last, after the Rhythm has acknowledged the whole file and its checksum, so a failed save or a pulled cable leaves the previous save to load. If the newest can't be read, the FM-1 reads the other one.
+- Before writing, the FM-1 lists the pack again and writes only to one of that project's two files or to a slot the listing shows empty. It never deletes. "No free slot: knobs not saved" means the pack's 128 sample slots are full.
+- The FM-1 knows the project from the Program Change the Rhythm sends when a project loads. Without one since connecting, SAVE says "Reload the Rhythm project to save" and nothing is written. Release all keys first: notes and knob CCs pause while the file is written or read.
+
+The Rhythm's file service allows rewriting an occupied slot: [the bench check on #662](https://github.com/jason-bohan/CircuitBuddy/issues/662) wrote, rewrote and lengthened one file in an empty pack (`web/rhythm-file-replace.html`, tests in `tests/rhythm/file-replace-check.mjs`). The emulated 7474 Rhythm doesn't answer the file service (`tools/emulation_dashboard/rhythm_file_replace_probe.py`). The FM-1 side is tested on the host in `tests/firmware/test_buddy_play_knob_file.py`; bench row 1.32 in [BENCH_SESSION.md](BENCH_SESSION.md) checks it on hardware.
 
 ## Compare the hardware with the simulator
 
