@@ -1,0 +1,311 @@
+/* SPDX-License-Identifier: MPL-2.0
+ * Resample takes saved straight to the Rhythm card, over a take saved before (#669).
+ *
+ * With the Rhythm plugged into the FM-1's USB host port, SAVE on the Resample page
+ * writes the current take into the Rhythm's loaded SD pack without the laptop. The
+ * take is 22.05 kHz in RAM; the pack holds 48 kHz mono 16-bit WAVs, so each output
+ * sample is a 4-point cubic between the take's samples, made as the file streams.
+ *
+ * The owner chose that only CircuitBuddy's own takes can be replaced: files named
+ * "CB Take NN.wav". Every other sample in the pack is left alone. SAVE reads the pack
+ * listing and offers "New slot" (the first empty slot, the next CB Take number) and
+ * each CB Take in the pack. It starts on the take this FM-1 saved last in this pack,
+ * so redoing a take is REC, SAVE, SAVE. Turn SEL to pick; SAVE again writes; any
+ * other button cancels. Replacing keeps the slot and name, so every Rhythm pad that
+ * uses the slot plays the new take (in-place rewrite: bench result on #662).
+ *
+ * The write is the file service's usual order: header with the size, 8 KB blocks
+ * each acknowledged, the CRC, then the name. The CRC is kept as the bytes stream, so
+ * nothing is buffered beyond one 7-byte group. REC is ignored while it writes; if the
+ * take changes anyway the write stops (the slot may then hold a partial file).
+ */
+#define RS_MAX 16u                 /* CB Takes offered per pack */
+#define RS_BLOCK 8192u
+enum { RS_IDLE, RS_READING, RS_PICK, RS_BEGIN, RS_HEADER, RS_STREAM, RS_BLOCK_ACK, RS_CRC, RS_NAME };
+static struct {
+    uint8_t phase,count,pick,empty,newnum,target,targetnum,track;
+    uint8_t slot[RS_MAX],num[RS_MAX];
+    uint8_t last_pack,last_slot,have_last;
+    uint8_t grp[7],glen,gi,maxnum,pending;
+    uint8_t block;
+    uint16_t revision,block_len,wire,wire_len;
+    int16_t cached;
+    uint32_t frames,size,pos,crc,cached_at;
+} rs PLAT_POOL;
+
+static int rs_busy(void){return rs.phase>=RS_BEGIN;}
+static int rs_picking(void){return rs.phase==RS_PICK;}
+
+/* ---- listing: "NN_CB Take MM.wav" ---- */
+static void rs_name(unsigned id,const uint8_t *s,unsigned len){
+    if(id>=128 || rs.count>=RS_MAX)return;
+    unsigned i=0;
+    while(i<len && s[i]>='0' && s[i]<='9')i++;
+    if(i && i<len && s[i]=='_')i++;else i=0;
+    while(len>i && !s[len-1])len--;
+    static const char want[]="cb take ";
+    if(len-i!=14)return;
+    const uint8_t *p=s+i;
+    for(unsigned j=0;j<8;j++)if((p[j]|32)!=(unsigned)want[j] && !(want[j]==' ' && p[j]==' '))return;
+    if(p[8]<'0' || p[8]>'9' || p[9]<'0' || p[9]>'9')return;
+    if(p[10]!='.' || (p[11]|32)!='w' || (p[12]|32)!='a' || (p[13]|32)!='v')return;
+    unsigned num=(p[8]-'0')*10u+(p[9]-'0');
+    rs.slot[rs.count]=(uint8_t)id;rs.num[rs.count]=(uint8_t)num;rs.count++;
+    if(num>rs.maxnum)rs.maxnum=(uint8_t)num;
+}
+/* What SAVE would do with the current pick, for the Resample page. */
+static void rs_describe(void){
+    char *o=cb_save_status;unsigned n=0;
+    const char *verb;unsigned slot,num;
+    if(rs.pick==0 && rs.empty<128){verb="New slot ";slot=rs.empty;num=rs.newnum;}
+    else{unsigned k=rs.pick-(rs.empty<128);verb="Replace ";slot=rs.slot[k];num=rs.num[k];}
+    for(const char *c=verb;*c;c++)o[n++]=*c;
+    if(slot>=100)o[n++]=(char)('0'+slot/100);
+    o[n++]=(char)('0'+slot/10%10);o[n++]=(char)('0'+slot%10);
+    for(const char *c="_CB Take ";*c;c++)o[n++]=*c;
+    o[n++]=(char)('0'+num/10);o[n++]=(char)('0'+num%10);
+    for(const char *c=" - SEL turn picks, SAVE writes";*c;c++)o[n++]=*c;
+    o[n]=0;cb_dirty=1;
+}
+static unsigned rs_choices(void){return rs.count+(rs.empty<128);}
+static void rs_list_done(void){
+    direct_end();direct.quiet=plat_ms()+250;
+    if(rs.phase!=RS_READING)return;   /* cancelled while the listing came in */
+    rs.empty=255;
+    for(unsigned id=0;id<128 && rs.empty==255;id++)
+        if(!(direct.seen[id/8]&(1u<<(id%8))))rs.empty=(uint8_t)id;
+    if(!rs_choices()){
+        rs.phase=RS_IDLE;
+        cb_copy(cb_save_status,sizeof cb_save_status,(const uint8_t *)"Pack full: no empty slot or CB Take",35);cb_dirty=1;
+        return;
+    }
+    /* The next number not in use, counting on from the highest. */
+    unsigned num=rs.maxnum;
+    for(unsigned tries=0;tries<100;tries++){
+        num=num%99u+1u;
+        unsigned used=0;for(unsigned k=0;k<rs.count;k++)used|=rs.num[k]==num;
+        if(!used)break;
+    }
+    rs.newnum=(uint8_t)num;
+    rs.pick=0;
+    if(rs.have_last && rs.last_pack==direct.pack)
+        for(unsigned k=0;k<rs.count;k++)if(rs.slot[k]==rs.last_slot)rs.pick=(uint8_t)(k+(rs.empty<128));
+    rs.phase=RS_PICK;rs_describe();
+}
+
+/* ---- the file: 44-byte header, then the take at 48 kHz ---- */
+static int16_t rs_take(int i){
+    if(i<0)i=0;
+    if((uint32_t)i>=rs.frames)i=(int)rs.frames-1;
+    return *track_at(rs.track,(unsigned)i);
+}
+static int16_t rs_sample(uint32_t j){
+    uint32_t p=j*147u;int i=(int)(p/320u);float t=(float)(p%320u)*(1.0f/320.0f);
+    float a=rs_take(i-1),b=rs_take(i),c=rs_take(i+1),d=rs_take(i+2);
+    float v=b+.5f*t*(c-a+t*(2.f*a-5.f*b+4.f*c-d+t*(3.f*(b-c)+d-a)));
+    return (int16_t)(v>32767.f?32767:v<-32768.f?-32768:(int)v);
+}
+static uint8_t rs_file_byte(uint32_t pos){
+    static const uint8_t fmt[16]={1,0,1,0,0x80,0xbb,0,0,0,0x77,1,0,2,0,16,0};
+    if(pos<4)return (uint8_t)"RIFF"[pos];
+    if(pos<8)return (uint8_t)((rs.size-8u)>>(8*(pos-4)));
+    if(pos<16)return (uint8_t)"WAVEfmt "[pos-8];
+    if(pos<20)return pos==16?16:0;
+    if(pos<36)return fmt[pos-20];
+    if(pos<40)return (uint8_t)"data"[pos-36];
+    if(pos<44)return (uint8_t)((rs.size-44u)>>(8*(pos-40)));
+    uint32_t j=(pos-44u)/2u;
+    if(rs.cached_at!=j+1u){rs.cached=rs_sample(j);rs.cached_at=j+1u;}
+    return (uint8_t)((uint16_t)rs.cached>>(8*((pos-44u)&1u)));
+}
+/* ---- wire ---- */
+static int rs_send(const uint8_t *body,unsigned len){
+    uint8_t msg[48];
+    if(len+8u>sizeof msg)return 0;
+    memcpy(msg,direct_prefix,7);memcpy(msg+7,body,len);msg[7+len]=247;
+    return direct_usb_frame(msg,len+8u);
+}
+static void rs_digits(uint8_t *o,uint32_t v){for(unsigned i=0;i<8;i++)o[i]=(uint8_t)((v>>(28-4*i))&15u);}
+static int rs_header(void){
+    uint8_t b[1+8+3+1+8];
+    b[0]=1;rs_digits(b+1,0);b[9]=5;b[10]=direct.pack;b[11]=rs.target;b[12]=1;
+    rs_digits(b+13,rs.size);
+    return rs_send(b,sizeof b);
+}
+static void rs_start_block(void){
+    rs.block++;
+    rs.block_len=(uint16_t)(rs.size-rs.pos<RS_BLOCK?rs.size-rs.pos:RS_BLOCK);
+    rs.wire=0;rs.wire_len=(uint16_t)(19u+rs.block_len+(rs.block_len+6u)/7u+1u);
+    rs.glen=rs.gi=0;
+    rs.phase=RS_STREAM;
+}
+/* The next byte of the current block's message: prefix, 02, counter, file, 7-in-8 data, F7. */
+static uint8_t rs_wire_byte(void){
+    unsigned i=rs.wire++;
+    if(i<7)return direct_prefix[i];
+    if(i==7)return 2;
+    if(i<16){uint8_t d[8];rs_digits(d,rs.block);return d[i-8];}
+    if(i==16)return 5;
+    if(i==17)return direct.pack;
+    if(i==18)return rs.target;
+    if(i+1u>=rs.wire_len)return 247;
+    if(rs.gi>rs.glen || !rs.glen){
+        uint32_t left=(rs.block-1u)*RS_BLOCK+rs.block_len-rs.pos;
+        rs.glen=(uint8_t)(left<7?left:7);rs.gi=0;
+        uint8_t mask=0;uint32_t crc=rs.crc;
+        for(unsigned b=0;b<rs.glen;b++){
+            uint8_t v=rs_file_byte(rs.pos++);
+            rs.grp[b]=v;mask|=(uint8_t)((v>>7)<<b);
+            crc^=v;for(unsigned k=0;k<8;k++)crc=(crc>>1)^((0u-(crc&1))&0xedb88320u);
+        }
+        rs.crc=crc;rs.gi=1;
+        return mask;
+    }
+    return rs.grp[rs.gi++ -1u]&127u;
+}
+static int rs_crc_msg(void){
+    uint8_t m[1+8+3+8];
+    m[0]=3;rs_digits(m+1,rs.block+1u);m[9]=5;m[10]=direct.pack;m[11]=rs.target;rs_digits(m+12,~rs.crc);
+    return rs_send(m,sizeof m);
+}
+static int rs_rename(void){
+    /* "TT_CB Take NN.wav" */
+    uint8_t m[4+18];
+    unsigned t=rs.target,o=4;
+    m[0]=7;m[1]=5;m[2]=direct.pack;m[3]=(uint8_t)t;
+    if(t>=100)m[o++]=(uint8_t)('0'+t/100u);
+    m[o++]=(uint8_t)('0'+t/10u%10u);m[o++]=(uint8_t)('0'+t%10u);
+    for(const char *c="_CB Take ";*c;c++)m[o++]=(uint8_t)*c;
+    m[o++]=(uint8_t)('0'+rs.targetnum/10u);m[o++]=(uint8_t)('0'+rs.targetnum%10u);
+    for(const char *c=".wav";*c;c++)m[o++]=(uint8_t)*c;
+    return rs_send(m,o);
+}
+static void rs_progress(void){
+    char *o=cb_save_status;unsigned n=0,pct=(unsigned)(rs.pos/(rs.size/100u+1u));
+    for(const char *c="Writing take to Rhythm ";*c;c++)o[n++]=*c;
+    if(pct>=100)o[n++]='1';
+    if(pct>=10)o[n++]=(char)('0'+pct/10%10);
+    o[n++]=(char)('0'+pct%10);o[n++]='%';o[n]=0;cb_dirty=1;
+}
+static void rs_stop(const char *why){
+    rs.phase=RS_IDLE;
+    cb_copy(cb_save_status,sizeof cb_save_status,(const uint8_t *)why,sizeof cb_save_status-1);cb_dirty=1;
+}
+static void rs_reply(const uint8_t *h,unsigned n){
+    if(h[7]==5){direct_fail("Rhythm refused the take");return;}
+    if(h[7]!=4)return;
+    const uint8_t file[3]={5,direct.pack,rs.target};
+    uint8_t want[8];
+    unsigned phase=rs.phase;
+    if(phase==RS_HEADER || phase==RS_BLOCK_ACK || phase==RS_CRC){
+        rs_digits(want,phase==RS_HEADER?0u:phase==RS_BLOCK_ACK?rs.block:rs.block+1u);
+        if(n<19 || memcmp(h+8,want,8) || memcmp(h+16,file,3))return;
+    }
+    direct.deadline=plat_ms()+4000;
+    switch(phase){
+    case RS_BEGIN:
+        if(!rs_header()){direct_fail("USB busy - take not saved");return;}
+        rs.phase=RS_HEADER;break;
+    case RS_HEADER:
+        rs.pos=0;rs.block=0;rs.crc=~0u;rs.cached_at=0;rs_start_block();break;
+    case RS_BLOCK_ACK:
+        if(rs.pos<rs.size){rs_start_block();rs_progress();break;}
+        if(!rs_crc_msg()){direct_fail("USB busy - take not finished");return;}
+        rs.phase=RS_CRC;break;
+    case RS_CRC:
+        if(!rs_rename()){direct_fail("USB busy - take not named");return;}
+        rs.phase=RS_NAME;break;
+    case RS_NAME:{
+        rs.last_pack=direct.pack;rs.last_slot=rs.target;rs.have_last=1;
+        direct_end();direct.quiet=plat_ms()+250;
+        rs.phase=RS_IDLE;
+        char *o=cb_save_status;unsigned k=0,t=rs.target;
+        for(const char *c="Saved ";*c;c++)o[k++]=*c;
+        if(t>=100)o[k++]=(char)('0'+t/100);
+        o[k++]=(char)('0'+t/10%10);o[k++]=(char)('0'+t%10);
+        for(const char *c="_CB Take ";*c;c++)o[k++]=*c;
+        o[k++]=(char)('0'+rs.targetnum/10);o[k++]=(char)('0'+rs.targetnum%10);o[k]=0;
+        direct_status("Take saved to Rhythm");cb_dirty=1;
+        break;}
+    default: break;
+    }
+}
+/* Each frame: stream the current block as room allows. */
+static void rs_poll(void){
+    if(rs.pending){
+        if(direct.job!=DR_IDLE || direct.quiet)return;
+        rs.pending=0;direct.bp_listed=0;   /* the write may replace a Buddy WAV: list the pack again */
+        direct_begin(DR_TAKE_WRITE);
+        if(direct.job!=DR_TAKE_WRITE)rs_failed();
+        return;
+    }
+    if(direct.job!=DR_TAKE_WRITE || rs.phase!=RS_STREAM)return;
+    struct track_clip *c=&track_clips[rs.track];
+    if(c->revision!=rs.revision || c->frames!=rs.frames){direct_fail("Take changed - slot may be partial");return;}
+    while(rs.wire<rs.wire_len && plat_midi_out_room(TO_USB)){
+        unsigned left=rs.wire_len-rs.wire,cin=left>3?4:4+left;
+        uint32_t pkt=cin|((uint32_t)rs_wire_byte()<<8);
+        if(left>1)pkt|=(uint32_t)rs_wire_byte()<<16;
+        if(left>2)pkt|=(uint32_t)rs_wire_byte()<<24;
+        plat_midi_send(pkt,TO_USB);
+    }
+    direct.deadline=plat_ms()+4000;
+    if(rs.wire>=rs.wire_len)rs.phase=RS_BLOCK_ACK;
+}
+static void rs_failed(void){
+    rs.phase=RS_IDLE;
+    cb_copy(cb_save_status,sizeof cb_save_status,(const uint8_t *)direct.status,sizeof cb_save_status-1);cb_dirty=1;
+}
+/* Unplugged: forget everything, the next Rhythm may hold another card. */
+static void rs_reset(void){memset(&rs,0,sizeof rs);}
+/* The pack or the link changed under a pick: start again from SAVE. */
+static void rs_cancel(void){
+    if(rs.phase==RS_PICK || rs.phase==RS_READING){rs.phase=RS_IDLE;cb_save_status[0]=0;cb_dirty=1;}
+    if(rs.pending){rs.pending=0;rs_stop("Rhythm changed - press SAVE again");}
+}
+
+/* SAVE on the Resample (or Wave) page. Without the Rhythm on the FM-1's USB host
+   port, the laptop bridge names and saves the take as before. */
+static void rs_save_pressed(void){
+    if(!direct.connected){cb_offer_take();return;}
+    if(cb_record || !cb_take_count)return;
+    if(rs.phase==RS_PICK){
+        unsigned k=rs.pick;
+        if(k==0 && rs.empty<128){rs.target=rs.empty;rs.targetnum=rs.newnum;}
+        else{k-=rs.empty<128;rs.target=rs.slot[k];rs.targetnum=rs.num[k];}
+        struct track_clip *c=&track_clips[track_focus];
+        rs.track=(uint8_t)track_focus;rs.revision=c->revision;rs.frames=c->frames;
+        uint32_t out=rs.frames*320u/147u;   /* the take at 48 kHz */
+        rs.size=44u+2u*(out?out:1u);
+        /* Starts from rs_poll once the link is quiet after the listing. */
+        rs.phase=RS_BEGIN;rs.pending=1;rs.pos=0;rs_progress();
+        return;
+    }
+    if(rs.phase!=RS_IDLE)return;
+    if(direct.job!=DR_IDLE || direct.quiet){rs_stop("Rhythm busy - press SAVE again");return;}
+    rs_stop("Reading the Rhythm pack");
+    rs.count=0;rs.maxnum=0;rs.phase=RS_READING;
+    direct_begin(DR_TAKE_SETTINGS);
+}
+/* The Rhythm told us its pack: list it, unless it is the factory pack (no SD). */
+static void rs_settings_done(void){
+    if(rs.phase!=RS_READING){direct_end();return;}
+    if(!direct.pack){direct_fail("Load an SD pack on the Rhythm");return;}
+    direct_begin(DR_TAKE_LIST);
+}
+/* Resample page input while picking or writing: 1 when it was consumed. */
+static int rs_input(unsigned push,int sel){
+    if(rs_busy()){
+        /* No new take while this one streams; navigation is fine. */
+        return (push&((1u<<B_REC)|(1u<<B_SAVE)))!=0;
+    }
+    if(rs.phase!=RS_PICK)return 0;
+    if(cb_page!=CB_RESAMPLE && cb_page!=CB_WAVE){rs_cancel();return 0;}
+    if(sel){
+        int n=(int)rs_choices(),p=((int)rs.pick+sel)%n;
+        rs.pick=(uint8_t)(p<0?p+n:p);rs_describe();return 1;
+    }
+    if(push&(1u<<B_SAVE))return 0;   /* the SAVE handler confirms */
+    if(push){rs_cancel();return 1;}
+    return 0;
+}

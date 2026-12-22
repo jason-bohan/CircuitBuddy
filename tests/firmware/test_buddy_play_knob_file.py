@@ -126,6 +126,72 @@ class KnobFile(unittest.TestCase):
         self.assertEqual(reads, [[5, 1, 11], [5, 1, 9]])
         self.assertIn("28", cutoffs(midi))
 
+    def recovery_save(self, older_readable=True, finish=False):
+        """Open after a corrupt newest save, then try another SAVE on a fresh listing."""
+        rows = [(3, "03_Ember Bass.wav"), (9, "09_CB Knobs 05-0002.wav"), (11, "11_CB Knobs 05-0003.wav")]
+        saved = DEFAULTS.copy()
+        saved[CUTOFF] = 40
+        older = knob_file([("Ember Bass", session_row(saved))], gen=2)
+        corrupt = knob_file([("Ember Bass", session_row(DEFAULTS))], gen=3)
+        corrupt = corrupt[:44] + b"BAD!" + corrupt[48:]  # Transfer CRC still matches.
+        script = open_pack(rows) + ["wait 60"] + read_reply(11, corrupt)
+        script += ["wait 300"] + read_reply(9, older, bad_crc=not older_readable)
+        script += ["wait 60", BEACON, "wait 60", "expect bp_ready 2",
+                   "turn K1 15 5", "wait 40", "tap SAVE", "wait 40"]
+        script += pack_listing(rows) + ["wait 60"]
+        script += read_reply(11, corrupt) + ["wait 300"]
+        script += read_reply(9, older, bad_crc=not older_readable) + ["wait 300"]
+        if older_readable:
+            script += ack() + ["wait 40"] + ack(*nib(0), 5, 1, 11)
+            script += ["wait 1000", BEACON, "wait 500"]
+            if finish:
+                script += ack(*nib(1), 5, 1, 11) + ["wait 100"]
+                script += ack(*nib(2), 5, 1, 11) + ["wait 100"] + ack(5, 1, 11)
+            else:
+                script += ["usbh unplug", "wait 60"]
+        return self.play(script), rows, corrupt, older
+
+    def test_interrupted_save_after_fallback_preserves_the_only_readable_copy(self):
+        midi, rows, corrupt, older = self.recovery_save()
+        sent = sent_messages(midi)
+        targets = [m[11] for m in sent if m[:1] == [1] and m[12:13] == [1]]
+        self.assertEqual(targets, [11])
+        blocks = [m for m in sent if m[:1] == [2]]
+        self.assertEqual([m[11] for m in blocks], targets)
+        self.assertFalse([m for m in sent if m[:1] == [7]])
+        # Simulate a torn file or a delivered block whose generation was never renamed.
+        for damaged in (corrupt[:50], unpack7(blocks[0][12:])):
+            with self.subTest(size=len(damaged)):
+                files = {9: older, 11: corrupt}
+                files[targets[0]] = damaged
+                boot = self.play(open_pack(rows) + ["wait 60"] + read_reply(11, files[11])
+                                 + ["wait 300"] + read_reply(9, files[9])
+                                 + ["wait 60", BEACON, "wait 60", "expect bp_ready 2"])
+                self.assertIn("28", cutoffs(boot))  # Recover the original Cutoff 40.
+
+    def test_save_after_fallback_repairs_the_bad_copy_with_the_edited_knobs(self):
+        midi, _, _, _ = self.recovery_save(finish=True)
+        _, _, data, _, header, rename = self.written(midi)
+        self.assertEqual(header[9:12], [5, 1, 11])
+        self.assertEqual(bytes(rename[4:]).decode(), "11_CB Knobs 05-0004.wav")
+        expected = DEFAULTS.copy()
+        expected[CUTOFF] = 55
+        self.assertEqual(data[54:71], session_row(expected))
+
+    def test_save_does_not_overwrite_either_copy_if_both_are_unreadable(self):
+        midi, _, _, _ = self.recovery_save(older_readable=False)
+        self.assertFalse([m for m in sent_messages(midi) if m[:1] == [1] and m[12:13] == [1]])
+
+    def test_project_queue_during_save_verification_cancels_before_writing(self):
+        rows = [(3, "03_Ember Bass.wav"), (9, "09_CB Knobs 05-0002.wav"), (11, "11_CB Knobs 05-0003.wav")]
+        newest = knob_file([("Ember Bass", session_row(DEFAULTS))], gen=3)
+        script = open_pack(rows) + ["wait 60"] + read_reply(11, newest)
+        script += ["wait 60", BEACON, "wait 60", "expect bp_ready 2", "tap SAVE", "wait 40"]
+        script += pack_listing(rows) + ["wait 60", "expect direct_job 9", "usbh midi CF 45 00"]
+        script += read_reply(11, newest) + ["wait 300", "expect direct_job 0"]
+        messages = sent_messages(self.play(script))
+        self.assertFalse([m for m in messages if m[:1] == [1] and m[12:13] == [1]])
+
     def test_a_project_without_a_file_starts_from_the_defaults(self):
         midi = self.play(open_pack([(3, "03_Ember Bass.wav")]) + ["wait 60", BEACON, "wait 60", "expect bp_ready 2"])
         self.assertFalse([m for m in sent_messages(midi) if m[:1] == [1]])
@@ -188,7 +254,8 @@ class KnobFile(unittest.TestCase):
         newest = knob_file([("Ember Bass", session_row(DEFAULTS))], gen=8)
         script = open_pack(rows) + ["wait 60"] + read_reply(11, newest) + ["wait 80", BEACON, "wait 40", "expect bp_ready 2",
                                                                 "turn K1 -72 5", "wait 40", "tap SAVE", "wait 40"]
-        script += ack() + pack_listing(rows)[len(ack()):] + ["wait 40"] + ack() + ["wait 40"]
+        script += pack_listing(rows) + ["wait 60"]
+        script += read_reply(11, newest) + ["wait 60"] + ack() + ["wait 40"]
         handle = [5, 1, 9]
         script += ack(*nib(0), *handle) + ["wait 1500", BEACON, "wait 1500", BEACON]
         script += ack(*nib(1), *handle) + ["wait 300"] + ack(*nib(2), *handle) + ["wait 60"] + ack(*handle)

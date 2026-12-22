@@ -1,0 +1,150 @@
+"""FM-1 Resample takes saved straight to the Rhythm card, over an earlier take (#669,
+firmware/resample-card-save.h).
+
+The hosted FM-1 records a short local take, then talks to a scripted Rhythm: settings
+(pack 1), the pack listing, then an acknowledgement for every step of the write, in the
+order the real file service sends them (in-place rewrite: bench result on #662)."""
+import struct
+import unittest
+import zlib
+
+from test_chord_engine import run
+from test_direct_rhythm import HOST, PREFIX, frame, nib, settings
+from test_buddy_play_knob_file import sent_messages, unpack7, ack
+
+# HOME, SEL opens the engine list; the third local pick is Resample (cb_page 6).
+RESAMPLE = ["tap HOME", "tap SEL", "spin SELECT 2", "tap SEL", "expect cb_page 6", "wait 450"]
+TAKE = ["tap REC", "key 7 down", "wait 300", "key 7 up", "tap REC", "wait 50"]
+FRAMES = 8448                                   # what TAKE records on the host
+OUT = FRAMES * 320 // 147                       # the same take at 48 kHz
+SIZE = 44 + 2 * OUT
+BLOCKS = (SIZE + 8191) // 8192
+RS_IDLE, RS_READING, RS_PICK = 0, 1, 2
+DR_TAKE_WRITE = 14
+
+
+def pack_listing(rows):
+    script = frame(PREFIX + [4]) + frame(PREFIX + [11, 5, 1, len(rows) % 128, len(rows) // 128])
+    for slot, name in rows:
+        script += frame(PREFIX + [12, 5, 1, slot, *name.encode()])
+    return script
+
+
+def open_list(rows, pack=1):
+    """SAVE, then answer the settings query and the listing of the loaded pack."""
+    reply = frame(PREFIX[:6] + [9, *range(8), *([0] * 9), pack, 1]) if pack != 1 else settings()
+    return ["tap SAVE", "wait 40", "expect take_phase 1"] + reply + ["wait 40"] + pack_listing(rows) + ["wait 40"]
+
+
+def write_acks(target):
+    handle = [5, 1, target]
+    script = ack() + ["wait 40"] + ack(*nib(0), *handle)
+    for block in range(1, BLOCKS + 1):
+        script += ["wait 400"] + ack(*nib(block), *handle)
+    script += ["wait 60"] + ack(*nib(BLOCKS + 1), *handle) + ["wait 60"] + ack(*handle) + ["wait 60"]
+    return script
+
+
+class ResampleCardSave(unittest.TestCase):
+    def play(self, script, ok=True):
+        out, _, midi = run(["wait 60", *HOST, "wait 40", *RESAMPLE, *TAKE, f"expect take_frames {FRAMES}", *script])
+        if ok:
+            self.assertEqual(out.returncode, 0, (out.stdout + out.stderr)[-3000:])
+        return out, midi
+
+    def written(self, midi):
+        sent = sent_messages(midi)
+        header = next(m for m in sent if m[:1] == [1] and m[12:13] == [1])
+        blocks = [m for m in sent if m[:1] == [2]]
+        data = b"".join(unpack7(m[12:]) for m in blocks)
+        crc = next(m for m in sent if m[:1] == [3])
+        rename = next(m for m in sent if m[:1] == [7])
+        return sent, header, blocks, data, crc, rename
+
+    def check_file(self, midi, target, name):
+        sent, header, blocks, data, crc, rename = self.written(midi)
+        self.assertEqual(header[9:12], [5, 1, target])
+        self.assertEqual(int("".join(f"{d:x}" for d in header[13:21]), 16), SIZE)
+        self.assertEqual(len(data), SIZE)
+        self.assertEqual([int("".join(f"{d:x}" for d in m[1:9]), 16) for m in blocks], list(range(1, BLOCKS + 1)))
+        self.assertTrue(all(m[9:12] == [5, 1, target] for m in blocks))
+        self.assertEqual(int("".join(f"{d:x}" for d in crc[1:9]), 16), BLOCKS + 1)
+        self.assertEqual(int("".join(f"{d:x}" for d in crc[12:20]), 16), zlib.crc32(data))
+        self.assertEqual(rename[1:4], [5, 1, target])
+        self.assertEqual(bytes(rename[4:]).decode(), name)
+        order = [m[0] for m in sent if m[0] in (1, 2, 3, 7)]
+        self.assertEqual(order[-(BLOCKS + 3):], [1] + [2] * BLOCKS + [3, 7])   # named last, after the CRC
+        self.assertNotIn([4, 1], [m[:2] for m in sent])                       # never a delete
+        # A 48 kHz mono 16-bit WAV with the take in it.
+        self.assertEqual(data[:4], b"RIFF")
+        self.assertEqual(struct.unpack_from("<I", data, 4)[0], SIZE - 8)
+        self.assertEqual(data[8:16], b"WAVEfmt ")
+        self.assertEqual(struct.unpack_from("<IHHIIHH", data, 16), (16, 1, 1, 48000, 96000, 2, 16))
+        self.assertEqual(data[36:40], b"data")
+        self.assertEqual(struct.unpack_from("<I", data, 40)[0], 2 * OUT)
+        pcm = struct.unpack_from(f"<{OUT}h", data, 44)
+        self.assertGreater(max(abs(v) for v in pcm), 1000)
+        # Upsampled, not stepped: neighbouring samples move by far less than the take's swing.
+        self.assertLess(max(abs(a - b) for a, b in zip(pcm, pcm[1:])), max(abs(v) for v in pcm))
+        return sent
+
+    def test_first_save_writes_a_new_take_into_the_first_empty_slot(self):
+        rows = [(0, "00_Kick.wav"), (1, "01_Snare.wav"), (3, "03_Ember Bass.wav")]
+        _, midi = self.play(open_list(rows) + ["expect take_phase 2", "expect take_choices 1", "expect take_pick 0",
+                                               "tap SAVE", "wait 300", f"expect direct_job {DR_TAKE_WRITE}"]
+                            + write_acks(2) + ["expect direct_job 0", "expect take_phase 0"])
+        self.check_file(midi, 2, "02_CB Take 01.wav")
+
+    def test_sel_picks_an_earlier_cb_take_and_save_rewrites_it_in_place(self):
+        rows = [(0, "00_CB Take 03.wav"), (1, "01_Snare.wav"), (4, "04_cb take 07.WAV")]
+        _, midi = self.play(open_list(rows) + ["expect take_choices 3", "expect take_pick 0",
+                                               "spin SELECT 2", "wait 20", "expect take_pick 2",
+                                               "tap SAVE", "wait 300"] + write_acks(4) + ["expect take_phase 0"])
+        self.check_file(midi, 4, "04_CB Take 07.wav")
+
+    def test_the_next_save_starts_on_the_take_saved_last(self):
+        rows = [(0, "00_Kick.wav"), (1, "01_CB Take 01.wav")]
+        after = rows + [(2, "02_CB Take 02.wav")]
+        _, midi = self.play(open_list(rows) + ["expect take_choices 2", "tap SAVE", "wait 300"] + write_acks(2)
+                            + ["wait 300"] + TAKE + open_list(after)
+                            + ["expect take_choices 3", "expect take_pick 2", "tap SAVE", "wait 300"] + write_acks(2))
+        names = [bytes(m[4:]).decode() for m in sent_messages(midi) if m[:1] == [7]]
+        self.assertEqual(names, ["02_CB Take 02.wav", "02_CB Take 02.wav"])
+
+    def test_other_samples_are_never_offered(self):
+        rows = [(0, "00_My Take 03.wav"), (1, "01_CB Take 3.wav"), (2, "02_CB Takes 04.wav"), (3, "03_Kick CB Take 05.wav")]
+        self.play(open_list(rows) + ["expect take_choices 1"])
+
+    def test_a_full_pack_without_cb_takes_writes_nothing(self):
+        rows = [(i, f"{i:02d}_Hit {i}.wav") for i in range(128)]
+        _, midi = self.play(open_list(rows) + ["expect take_phase 0", "wait 300", "tap SAVE", "wait 40", "expect take_phase 1"])
+        self.assertFalse([m for m in sent_messages(midi) if m[:1] in ([1], [2], [7])])
+
+    def test_any_other_button_cancels_the_pick(self):
+        rows = [(0, "00_CB Take 01.wav")]
+        _, midi = self.play(open_list(rows) + ["expect take_phase 2", "tap PLAY", "wait 20", "expect take_phase 0",
+                                               "expect cb_page 6"])
+        self.assertFalse([m for m in sent_messages(midi) if m[:1] in ([1], [2], [7])])
+
+    def test_rec_is_ignored_while_the_take_streams(self):
+        acks = write_acks(1)
+        mid = acks.index("wait 400")
+        script = open_list([(0, "00_Kick.wav")]) + ["tap SAVE", "wait 300"] + acks[:mid]
+        script += ["wait 100", "tap REC", "wait 100", f"expect take_frames {FRAMES}", "expect take_phase 6"] + acks[mid:]
+        _, midi = self.play(script + ["expect take_phase 0"])
+        self.check_file(midi, 1, "01_CB Take 01.wav")
+
+    def test_the_factory_pack_is_refused(self):
+        _, midi = self.play(["tap SAVE", "wait 40"] + frame(PREFIX[:6] + [9, *range(8), *([0] * 10), 0]) + ["wait 40",
+                            "expect take_phase 0", "expect direct_job 0"])
+        self.assertFalse([m for m in sent_messages(midi) if m[:1] == [64] or m[:1] == [1]])
+
+    def test_a_refused_header_stops_and_never_names(self):
+        rows = [(0, "00_Kick.wav")]
+        _, midi = self.play(open_list(rows) + ["tap SAVE", "wait 300"] + ack() + ["wait 40"]
+                            + frame(PREFIX + [5, *([0] * 11), 9]) + ["wait 40", "expect direct_job 0", "expect take_phase 0"])
+        self.assertFalse([m for m in sent_messages(midi) if m[:1] in ([2], [7])])
+
+
+if __name__ == "__main__":
+    unittest.main()
