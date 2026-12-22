@@ -80,6 +80,9 @@ static int hub_formant_frame(unsigned n);
 static int hub_formant_mapped(void);
 static void hub_formant_poll(void);
 static void hub_formant_forget(void);
+static int hub_layout_frame(unsigned n);    /* hub-layout.h: the saved kit layout */
+static void hub_layout_poll(void);
+static void hub_layout_forget(void);
 /* A file is being written: navigation and taps must not cut it off half way. */
 static int direct_writing(void){return direct.job==DR_KNOB_WRITE || direct.job==DR_TAKE_WRITE || direct.job==DR_PART_WRITE;}
 /* Each Buddy name's takes in the loaded pack, by zone (low, middle, high C) and side
@@ -402,6 +405,7 @@ static void direct_finish_frame(unsigned n){
     const uint8_t *h=direct.header;
     if(cb_module_view && n<=sizeof direct.header)modules_reply(h,n);
     if(hub_formant_frame(n))return;
+    if(hub_layout_frame(n))return;
     if(n>=26 && !memcmp(h,direct_prefix,6) && h[6]==9 && h[25]<32){
         unsigned changed=direct.have_pack && h[25]!=direct.pack;
         unsigned kit_was_loading=direct.kit_loading;
@@ -540,7 +544,7 @@ static void direct_poll_link(unsigned lost){
         unsigned was=direct.host;
         if(was_rhythm)direct_retire_wave();
         direct_kit_clear();direct_cache_clear();
-        hub_reset();hub_formant_forget();
+        hub_reset();hub_formant_forget();hub_layout_forget();
         memset(&direct,0,sizeof direct);memset(&bp_ks,0,sizeof bp_ks);rs_reset();hpf_reset();
         direct.host=host;
         if(host==USBH_CONNECTED){
@@ -556,6 +560,7 @@ static void direct_poll_link(unsigned lost){
         direct_status(event==USBH_MSG_LOW?"USB low speed":"No USB MIDI interface");
     if(!direct.connected)return;
     hub_formant_poll();
+    hub_layout_poll();
     if(direct.close_pending){
         if(direct_command(65))direct.close_pending=0;
         else return;

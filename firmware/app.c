@@ -1069,6 +1069,7 @@ static void modules_reply(const uint8_t *p,unsigned n);
 #include "buddy-play-knob-file.h"
 #include "resample-card-save.h"
 #include "hub-parts-file.h"
+#include "hub-layout.h"
 static void cb_silence_voices(void){
     memset(cb_led_notes,0,sizeof cb_led_notes);
     kit_panic();

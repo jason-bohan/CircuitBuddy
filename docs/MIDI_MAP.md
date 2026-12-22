@@ -263,7 +263,8 @@ With the FM-1 hosting the Rhythm, nothing translates Buddy Grid's words, so the 
 | `AF 96`/`80`, `AF 111`/`81`, `AF 82..87`, `A5`, Formant open, Mixer closed | Track 8's CC 21, 22 and 23..28, and its notes, on Track 8's channel; the FM-1's knobs and SEL send the same (CC 8 for the preset). A macro past Attack waits until the Rhythm has sent its value | `firmware/hub-formant.h` |
 | `A5 24..48 vel`, `A5 127 63/65`, Track 2 in front | Track 2's keyboard plays its WTS, or its Bass once Track 2 is the Bass | `firmware/hub-engines.h` |
 | `AF 108 7` (Track 2 held), Track 2 in front | The FM-1's Track 2 picker (Wavetable or Bass). SELECT browses, SEL switches on the FM-1 at once, HOME or SEQ leaves it unchanged. The Bass keeps its edits for the next switch. A recorded Track 2 Bass phrase still needs the bridge | `firmware/hub-engines.h`, `t2_pick_input` |
-| `AF 56..66` | The kit layout (pad positions, shape, edit), shown on the Finger Drums page. Keeping a saved layout across a Buddy Grid restart still needs the bridge | `firmware/hub-controls.h` |
+| `AF 56..66` | The kit layout (pad positions, shape, edit), shown on the Finger Drums page. The FM-1 keeps the last layout Buddy Grid saved | `firmware/hub-controls.h` |
+| `AF 112 16` (idle kit in front) after the Rhythm's link came back | The FM-1 puts the saved layout back into Buddy Grid: SDK reads (`7D`) of its status, header and table, then writes (`04`) of the table and the image CRC, read back, then a restart (`05`), once a link, as the bridge's kitControl does. Kept only until the FM-1 restarts (the card copy is to come) | `firmware/hub-layout.h` |
 | `AF 112` | The kit state flags (Replace, play, capture) on the Finger Drums page | `firmware/hub-controls.h` |
 | `AF 110 1..2` | The kit's bar count on the mixer's rack | `firmware/hub-controls.h` |
 | `AF 113/114/116/119 1..8`, `CF` | Drum waveform and Finger Drums names (read-only) | `firmware/direct-rhythm.h` |

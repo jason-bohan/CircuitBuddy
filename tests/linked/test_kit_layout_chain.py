@@ -13,7 +13,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from chain import Chain, build_serve_host, node_ok, hub_covered, hub_gap  # noqa: E402
+from chain import Chain, build_serve_host, node_ok, hub_covered  # noqa: E402
 from test_kit_chain import CARD  # noqa: E402
 
 try:
@@ -146,7 +146,7 @@ class KitLayoutChain(unittest.TestCase):
         self.assertEqual(self.held_track(5), 2)
         self.assertIsNone(self.held_track(DEFAULT[2]))
 
-    @hub_gap(9)
+    @hub_covered("test_hub_controls_chain.HubKitChain, a saved layout after a restart")
     def test_a_saved_layout_returns_to_the_module_after_a_restart(self):
         # The bridge remembers a layout from an earlier session; the module boots
         # with the default. Focusing the idle kit makes the bridge stage the saved

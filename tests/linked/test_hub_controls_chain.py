@@ -316,6 +316,49 @@ class HubKitChain(unittest.TestCase):
         self.assertEqual(self.positions(), THREE_THREE_TWO)
         self.assertEqual(c.rhythm.pattern_writes, [])
 
+    def test_a_saved_layout_goes_back_into_buddy_grid_after_a_restart(self):
+        # Roadmap item 9: over the bridge, web/jacquard-record.js kitControl stages the saved
+        # layout and restarts the module. On the hub the FM-1 does it (firmware/hub-layout.h).
+        c = self.start()
+        c.rhythm_tap(PATTERN_SETTINGS)
+        c.rhythm_tap(1)                 # 3-3-2
+        c.rhythm_tap(PATTERN_SETTINGS)  # editing ends: Buddy Grid says the layout is saved
+        c.pump(300)
+        self.assertEqual(self.positions(), THREE_THREE_TWO)
+        # The Rhythm powers off and on (here: its USB link drops, and its module loads again from
+        # the card): Buddy Grid boots with the default layout and doesn't announce it.
+        c.fm1_cmd("usbh unplug", lambda t: t.startswith(("ok", "fail")))
+        c.fm1_run(300)
+        c.rhythm.cpu.mem_write(0x400, bytes(c.rhythm.image))
+        c.rhythm.start()
+        c.fm1_cmd("usbh plug Circuit_Rhythm", lambda t: t.startswith(("ok", "fail")))
+        c.pump(1500)
+        self.assertEqual(c.rhythm.restarts, 0)
+        c.rhythm_tap(SAMPLE)
+        c.rhythm_tap(0)                 # the idle kit comes to the front
+        c.pump(3000)
+        self.assertEqual(c.rhythm.restarts, 1, c.hub_log_text()[-4000:])
+        self.assertEqual(self.positions(), THREE_THREE_TWO, "Buddy Grid announced the saved layout")
+        self.assertEqual(self.value("layout_shape"), 1)
+        # Only once: the kit in front again restarts nothing.
+        c.rhythm_tap(SAMPLE)
+        c.rhythm_tap(0)
+        c.pump(1500)
+        self.assertEqual(c.rhythm.restarts, 1)
+        self.assertEqual(c.rhythm.pattern_writes, [])
+        self.assertEqual(c.card.writes, [])
+
+    def test_a_layout_saved_this_session_restarts_nothing(self):
+        c = self.start()
+        c.rhythm_tap(PATTERN_SETTINGS)
+        c.rhythm_tap(1)
+        c.rhythm_tap(PATTERN_SETTINGS)  # saved, and already in Buddy Grid
+        c.pump(300)
+        c.rhythm_tap(SAMPLE)
+        c.rhythm_tap(0)
+        c.pump(1500)
+        self.assertEqual(c.rhythm.restarts, 0)
+
     def test_rec_and_8_shows_replace_on_the_fm1(self):
         c = self.start()
         self.assertFalse(self.value("kit_flags") & REPLACE)
