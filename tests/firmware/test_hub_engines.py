@@ -125,17 +125,39 @@ class HubEngines(unittest.TestCase):
         self.assertTrue([m for m in rig.sent if m[0] == 0xA5], "the keyboard sent its A5 words")
         self.assertFalse(result.failures, "\n".join(result.failures))
 
-    def test_track_two_engine_switch_still_needs_the_bridge(self):
+    def test_hold_track_two_switches_it_to_the_bass_and_back(self):
+        # Before: a Track 2 hold on the hub only said "use the bridge". Now the FM-1 shows its
+        # own Track 2 picker, and SEL switches there, with no bridge to confirm it.
         rig = HubRig()
         rig.rhythm_tap(SAMPLE)
         rig.rhythm_tap(track(2))
         rig.expect("cb_page", CB_SYNTH)
-        rig.expect("slot_number", 1)
         rig.rhythm_hold(track(2))
-        rig.expect("cb_page", CB_SYNTH)
-        rig.expect("cb_band", 2)
+        rig.expect("track_two_picker", 1)
+        rig.expect("track_two_picked", 0)          # it opens on what Track 2 is: WTS
+        rig.fm1("spin SELECT 1", "tap SEL")
+        rig.expect("track_two_picker", 0)
+        rig.expect("track_two_bass", 1)
+        rig.rhythm_pad(24)                         # Track 2's keyboard now plays the Bass
+        rig.expect("track_two_bass_keys", 1)
+        rig.expect("keys_held2", 0)
+        rig.rhythm_pad(24, 0)
+        rig.expect("track_two_bass_keys", 0)
+        rig.rhythm_hold(track(2))
+        rig.expect("track_two_picked", 1)
+        rig.fm1("spin SELECT -1", "tap SEL")       # back to WTS
+        rig.expect("track_two_bass", 0)
+        rig.rhythm_pad(24)
+        rig.expect("keys_held2", 1)
+        rig.rhythm_pad(24, 0)
+        rig.rhythm_hold(track(2))
+        rig.fm1("tap HOME")                        # leaving without SEL changes nothing
+        rig.expect("track_two_picker", 0)
+        rig.expect("track_two_bass", 0)
         result = rig.run()
         self.assertFalse(result.failures, "\n".join(result.failures))
+        self.assertFalse([m for m in rig.sent if m[:5] == [0xF0, 0x7D, 0x43, 0x42, 111]],
+                         "no bridge picker message on the hub")
 
 
 if __name__ == "__main__":

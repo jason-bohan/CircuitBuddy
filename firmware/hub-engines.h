@@ -8,9 +8,11 @@
      On the FM-1, SELECT steps and SEL picks. Drum Kit and Formant need the bridge.
    - A5 24..48 vel (the slot keyboard) and A5 127 63/65 (Up/Down): the slot's engine
      plays live, two octaves below the FM-1's keys, as the bridge plays it.
-   Track 2's keyboard plays its WTS (slot 1) the same way, unless Track 2 is the Bass.
-   Recorded parts for Tracks 3-8 are in hub-parts.h. Not here: Track 2's WTS/Bass switch (needs
-   the Rhythm's agreement over the bridge) and saving the rack with the project. */
+   Track 2's keyboard plays its WTS (slot 1) the same way, or its Bass once that is chosen.
+   - AF 108 7, Track 2 held: the FM-1's Track 2 picker (WTS or Bass). SEL switches on the FM-1
+     at once (app.c t2_pick_input); over the bridge it waits for the bridge's result.
+   Recorded parts for Tracks 3-8 are in hub-parts.h. Not here: a recorded Track 2 Bass phrase
+   and saving the rack with the project. */
 static uint8_t hub_focus;     /* rack slot in front in Buddy Grid: 1 Track 2's WTS, 2..7, 0 none */
 static uint32_t hub_pads;     /* slot keyboard keys held, bit = key 0..24 */
 static uint8_t hub_pads_at;   /* the FM-1 octave they sounded at */
@@ -19,7 +21,8 @@ static const char *const hub_ready[8]={"","","Engine: WTS","Engine: Resample","E
 
 static void hub_note(unsigned slot,unsigned pitch,unsigned velocity){
     unsigned kind=slot==1?2u:track_kind[slot-2];
-    if(kind==4)bass_note(slot-2,pitch,velocity,2);
+    if(slot==1 && track_two_bass_armed)bass_note(BASS_TRACK_TWO_SLOT,pitch,velocity,TRACK_TWO_BASS_OWNER);
+    else if(kind==4)bass_note(slot-2,pitch,velocity,2);
     else if(kind==3){if(velocity)track_trigger(slot-2,pitch,velocity);}
     else if(kind)synth_arp_key(slot,kind,pitch,velocity,1);
 }
@@ -41,6 +44,14 @@ static void hub_choose(void){
     hub_focus=(uint8_t)slot;
     cb_focus_slot(slot,kind);
     direct_status(hub_ready[kind]);
+}
+/* Track 2 held: the FM-1's picker, with no bridge token (SEL then switches on the FM-1). */
+static void hub_t2_open(void){
+    if(t2_pick_phase || !t2_pick_focus() || cb_track_fx || mixer_open || cb_arp_is_open() || vz_is_open())return;
+    hub_release();track_two_capture_cancel();
+    t2_pick_session=plat_usb_session();
+    memset(t2_pick_token,0,sizeof t2_pick_token);
+    t2_pick_choice=track_two_bass_armed;t2_pick_phase=T2_PICK_READY;cb_dirty=1;
 }
 static void hub_open(unsigned slot){
     unsigned kind=track_kind[slot-2];
@@ -69,7 +80,7 @@ static int hub_event(unsigned status,unsigned key,unsigned v){
     }
     if(status==0xaf && key==108){
         unsigned slot=v>>2,action=v&3;
-        if(slot==1){if(action==3)direct_status("Track 2 engine: use the bridge");return 1;}
+        if(slot==1){if(action==3 && hub_focus==1)hub_t2_open();return 1;}
         if(slot<2 || slot>7 || slot!=hub_focus)return 1;
         if(action==3)hub_open(slot);
         else if(cb_page==CB_SLOT && cb_slot_number==slot){
@@ -78,7 +89,7 @@ static int hub_event(unsigned status,unsigned key,unsigned v){
         }
         return 1;
     }
-    if(status==0xa5 && (hub_focus==1?!track_two_bass_armed:hub_focus>=2 && track_kind[hub_focus-2]>=2 && track_kind[hub_focus-2]<=7)){
+    if(status==0xa5 && (hub_focus==1 || (hub_focus>=2 && track_kind[hub_focus-2]>=2 && track_kind[hub_focus-2]<=7))){
         if(key==127){
             if(v==63 || v==65){hub_release();cb_keyboard_octave((int)cb_octave+(v==65?1:-1));}
         }else if(key>=24 && key<=48){
