@@ -145,7 +145,7 @@ namespace Antmicro.Renode.Peripherals.SPI
         public void Reset()
         {
             memory.Clear();
-            BytesTransferred = Reads = Writes = BulkBytes = RingEntries = StatusQueryMatches = 0;
+            BytesTransferred = Reads = Writes = BulkBytes = RingEntries = StatusQueryMatches = Downloads = 0;
             shiftRegister = 0;
             writeAddress = -1;
             consumer = 0;
@@ -241,6 +241,7 @@ namespace Antmicro.Renode.Peripherals.SPI
         public ulong Writes { get; private set; }
         public ulong BulkBytes { get; private set; }
         public ulong RingEntries { get; private set; }
+        public ulong Downloads { get; private set; }
         public bool Wired => wired;
 
         private void BeginTransfer()
@@ -251,6 +252,13 @@ namespace Antmicro.Renode.Peripherals.SPI
 
         private void EndTransfer()
         {
+            if(transferBytes >= 24 && !command)
+            {
+                // A bootstrap download (one long transfer with no command strobe): the DSP was reset and will report
+                // booted again once it runs, so answer the boot status query with 1 once more.
+                booted = false;
+                Downloads++;
+            }
             if(transferBytes != 3)
             {
                 if(transferBytes > 6 || (transferBytes > 3 && readCommand < 0))
