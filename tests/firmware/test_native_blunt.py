@@ -318,7 +318,11 @@ class BuddyPlayKnobs(unittest.TestCase):
         self.assertEqual([(s, k) for _, s, k in notes], [(0x93, 60), (0x83, 60)])
         up = [t for t, s, _ in notes if s == 0x83][0] - [t for t, s, _ in notes if s == 0x93][0]
         self.assertGreater(up, 200 + 1000)
-        levels = [v for t, s, k, v in cc_events(midi) if s == 0xb3 and k == 29]
+        wire = midi.splitlines()
+        off_line = next(i for i, line in enumerate(wire) if "83 3C 00 -> USBH" in line)
+        levels = [v for _, s, k, v in cc_events("\n".join(wire[:off_line])) if s == 0xb3 and k == 29]
+        restored = [v for _, s, k, v in cc_events("\n".join(wire[off_line+1:])) if s == 0xb3 and k == 29]
+        self.assertEqual(restored, [100])
         peak = levels.index(100)   # Blunt loops, so it fades in over 10 ms first
         self.assertEqual(levels[:peak + 1], sorted(levels[:peak + 1]))
         self.assertLess(levels[-1], 10)
