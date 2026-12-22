@@ -110,7 +110,9 @@ class OperationsTest(unittest.TestCase):
     def test_extract_boot_streams_and_frames(self):
         boot0, boot1 = list(range(1, 33)), list(range(100, 140))
         lines = ["M 0 boot", f"G 1 D 18 {1 << 25:x}"] + byte_lines(2, words(32, 0, *boot0)) + [f"G 3 D 18 {1 << 9:x}"]
-        lines += [f"G 4 D 18 {1 << 24:x}"] + byte_lines(5, words(40, 0, *boot1)) + [f"G 6 D 18 {1 << 8:x}"]
+        # core 1's load as two transfers under one PD8 select: the count alone, then the address and the words
+        lines += [f"G 4 D 18 {1 << 24:x}"] + byte_lines(5, words(40)) + byte_lines(50, words(0, *boot1))
+        lines += [f"G 60 D 18 {1 << 8:x}"]
         lines += self.trace()
         boots, after = dsp_trace.extract(list(dsp_trace.parse(lines)))
         self.assertEqual(boots, {0: [32, 0, *boot0], 1: [40, 0, *boot1]})

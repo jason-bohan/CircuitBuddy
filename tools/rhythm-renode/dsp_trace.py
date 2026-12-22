@@ -488,12 +488,18 @@ def extract(events):
     strobe = find_strobe(fb)
     boots, last = {0: [], 1: []}, -1
     for i, (pre, b) in enumerate(fb):
-        if len(b) >= 30 and len(b) % 3 == 0:
-            w = [x["mosi"] for x in frames(b)]
-            core = CORE_OF_SELECT.get(select_of(pre))
-            if core is not None and w[0] + 2 == len(w) and w[1] < 0x10000:
-                boots[core].extend(w)
-                last = i
+        core = CORE_OF_SELECT.get(select_of(pre))
+        if core is None or len(b) % 3:
+            continue
+        w = [x["mosi"] for x in frames(b)]
+        if len(w) == 1 and i + 1 < len(fb) and select_of(fb[i + 1][0]) is None and not len(fb[i + 1][1]) % 3:
+            # Core 1's long load can come as two transfers under one select: the count alone, then the
+            # address and the words (7474, 2026-12-22: 1 frame, then 14188 with PD8 still low).
+            w += [x["mosi"] for x in frames(fb[i + 1][1])]
+            i += 1
+        if len(w) >= 10 and w[0] + 2 == len(w) and w[1] < 0x10000:
+            boots[core].extend(w)
+            last = i
     after = []
     for pre, b in fb[last + 1:]:
         for k, x in enumerate(frames(b)):

@@ -106,6 +106,11 @@ int main(int argc, char** argv)
 		Peripherals56362 periphX;
 		PeripheralsNop periphY;
 		DSP dsp(memory, &periphX, &periphY);
+		// No host audio thread here: the ESAI's default ring buffers would block the core on its first RX read
+		// (nobody feeds input) or once 'full' of TX output. Feed silence and count what the core sends instead.
+		uint64_t esaiRx = 0, esaiTx = 0;
+		periphX.getEsai().setReadRxCallback([&](uint64_t& i, Audio::RxFrame& v) { v = {}; ++i; ++esaiRx; });
+		periphX.getEsai().setWriteTxCallback([&](uint64_t& i, const Audio::TxFrame&) { ++i; ++esaiTx; });
 
 		for(const auto& b : blocks)
 			for(TWord k = 0; k < b.count; ++k)
@@ -140,6 +145,7 @@ int main(int argc, char** argv)
 			for(const auto& r : refs) o << " " << r.first << "=" << r.second;
 			o << "\n";
 		}
+		o.flush();
 
 		std::map<TWord, uint64_t> pcHist;
 		uint64_t instructions = 0;
@@ -191,7 +197,15 @@ int main(int argc, char** argv)
 		std::vector<std::pair<uint64_t, TWord>> hot;
 		for(const auto& h : pcHist) hot.emplace_back(h.second, h.first);
 		std::sort(hot.rbegin(), hot.rend());
-		o << "RUN instructions " << instructions << " pc " << hex6(dsp.getPC().toWord()) << " shi_enabled " << shi.isEnabled() << "\n";
+		o << "RUN instructions " << instructions << " pc " << hex6(dsp.getPC().toWord()) << " shi_enabled " << shi.isEnabled()
+		  << " esai_rx " << esaiRx << " esai_tx " << esaiTx << "\n";
+		if(!hot.empty())
+		{
+			uint64_t top8 = 0, all = 0;
+			for(size_t i = 0; i < hot.size(); ++i) { all += hot[i].first; if(i < 8) top8 += hot[i].first; }
+			o << "HOT_SPREAD distinct " << hot.size() << " low " << hex6(pcHist.begin()->first) << " high "
+			  << hex6(pcHist.rbegin()->first) << " top8_share " << (100.0 * top8 / all) << "%\n";
+		}
 		o << "HOT_PCS";
 		for(size_t i = 0; i < hot.size() && i < 16; ++i) o << " " << hex6(hot[i].second) << "=" << hot[i].first;
 		o << "\n";
