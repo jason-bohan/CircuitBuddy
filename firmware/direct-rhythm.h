@@ -69,6 +69,7 @@ static void lib_directory(const uint8_t *h,unsigned n);
 static void lib_read_done(void);
 static void lib_failed(const char *s);
 static void lib_reset(void);
+static void lib_poll(void);
 static void rs_list_done(void);
 static void rs_settings_done(void);
 static void rs_reply(const uint8_t *h,unsigned n);
@@ -582,6 +583,7 @@ static void direct_poll_link(unsigned lost){
     if(host==USBH_LOOKING && (event==USBH_MSG_NOMIDI || event==USBH_MSG_LOW))
         direct_status(event==USBH_MSG_LOW?"USB low speed":"No USB MIDI interface");
     if(!direct.connected)return;
+    lib_poll();   /* abandon cancelled library requests before processing further USB data */
     hub_formant_poll();
     hub_layout_poll();
     if(direct.close_pending){
