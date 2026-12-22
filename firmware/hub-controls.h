@@ -1,0 +1,84 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Buddy Grid's controls on the hub. The Mixer: the FM-1 hosts the Rhythm (a powered hub or a direct cable)
+   and no laptop bridge runs, so the FM-1 answers what web/fm1-bridge.js answers over the
+   bridge (docs/LAPTOP_FREE.md, tests/linked/test_hub_mixer_chain.py):
+   - AF 95 1, the Mixer button tapped: open or close the Buddy Mixer.
+   - AF 94 slot*8+ink: that slot's colour on the mixer.
+   - Mixer open, AF 80+k (AF 96 for knob 1 and AF 111 for knob 2 on assigned synths): slot k's
+     level. The kit's fader trims every native track from its saved Level (CC 29), like the
+     bridge; FM-1 slots change the FM-1's own level.
+   - Mixer open, AF 48+k (Mixer held while turning): slot k's pan, on a WTS slot only. Never
+     falls through to a level or an editor.
+   - Mixer open, AF 93 (a number button): closes the mixer, as the bridge's dashboard does.
+   Mixer closed, AF 111 (Start) on an FM-1 Organ page: that organ's Rotor speed.
+   AF 92 slot (Mixer held, Note tapped): the ARP of the slot in front, Track 2's WTS or a
+   hub engine (hub-engines.h), never Resample.
+   Not here: a Formant on Track 8 (its check needs the bridge), so the kit trims all 8 tracks.
+   While 08blunt.mod's beacon is live these words belong to Buddy Play, which reads them first. */
+static int hub_mixer_live(void){return direct.connected;}
+/* The rack the mixer draws from: the bridge sends it (SysEx 87); on the hub it comes from
+   what the FM-1 holds itself. Slot 1 is the kit, 2 Track 2's WTS, 3-8 their engines. */
+static void hub_mixer_rack(void){
+    if(cb_rack_revision)return;          /* a bridge's rack, from before host mode: leave it */
+    unsigned changed=0;
+    for(unsigned i=0;i<8;i++){
+        unsigned type=i==0?1u:i==1?2u:track_kind[i-2];
+        if(cb_rack[3*i]!=type){cb_rack[3*i]=(uint8_t)type;changed=1;}
+    }
+    if(!(mixer_remote_mask&1u)){mixer_remote_mask|=1u;changed=1;}   /* the kit's fader trims native tracks */
+    if(changed)mixer_dirty=1;
+}
+static int hub_mixer_trim(unsigned ch,unsigned percent){
+    return cb_rack[3*ch]==8?direct_native_trim(7,8,percent):direct_native_trim(0,8,percent);
+}
+/* 1 when a Buddy Grid word was the Mixer's. */
+static int hub_mixer_event(unsigned status,unsigned key,unsigned v){
+    if(status!=0xaf || !hub_mixer_live() || direct.bp_mask)return 0;
+    if(key==95){if(v==1){hub_mixer_rack();mixer_toggle();}return 1;}
+    if(key==94){
+        if(v<64 && mixer_ink[v>>3]!=(v&7)){mixer_ink[v>>3]=(uint8_t)(v&7);mixer_dirty=1;}
+        return 1;
+    }
+    if(key==92){   /* Mixer held + Note: the focused synth's ARP (SysEx 109 over the bridge) */
+        unsigned kind=v==1?2u:v>=2 && v<=7 && v==hub_focus?track_kind[v-2]:0u;
+        if(kind && kind!=3)cb_arp_remote(v,kind);   /* cb_arp_remote checks the FM-1's own focus too */
+        return 1;
+    }
+    if(mixer_open!=CB_OVERLAY_MIXER){
+        /* Start on an FM-1 Organ page sets that organ's Rotor speed, as the bridge does (SysEx 101, or
+           the slot's patch). Saving it with the project needs the bridge. */
+        if(key==111 && v>0 && v<128 && cb_page==CB_ORGAN){
+            unsigned o=organ_slot,speed=cb_bound((int)organ_speed[o]+(int)v-64,127);
+            if(speed!=organ_speed[o]){organ_settings(o,organ_registration[o],speed);cb_dirty=1;}
+            return 1;
+        }
+        return 0;
+    }
+    hub_mixer_rack();
+    if(key>=48 && key<=55){
+        if(v>0 && v<128)mixer_pan_turn(key-48,(int)v-64);
+        return 1;
+    }
+    if((key>=80 && key<=87) || key==96 || key==111){
+        unsigned slot=key==96?0:key==111?1:key-80;
+        if(v>0 && v<128)mixer_turn(slot,(int)v-64);
+        return 1;
+    }
+    if(key==93 && v<16){mixer_overlay(CB_OVERLAY_CLOSED);return 0;}
+    return 0;
+}
+
+/* Double-tap Stop in Buddy Grid is the panic: the module sends All Notes Off (CC 123), which
+   silences the FM-1 as it arrives. The bridge then sends it on every Rhythm channel too, which
+   releases a held 303 or engine note on the Rhythm; on the hub the FM-1 does that. The module
+   sends its word twice, so a second one within 100 ms sends nothing more. */
+static uint16_t hub_panic_at;   /* plat_ms() of the last panic, low 16 bits, never 0 */
+static void hub_panic(void){
+    if(!hub_mixer_live())return;
+    uint16_t now=(uint16_t)(plat_ms()|1u);
+    if(hub_panic_at && (uint16_t)(now-hub_panic_at)<100u)return;
+    if(plat_midi_out_room(TO_USB)<16)return;
+    hub_panic_at=now;
+    for(unsigned ch=0;ch<16;ch++)plat_midi_send(11u|((0xb0u+ch)<<8)|(123u<<16),TO_USB);
+    direct_status("MIDI Panic: all notes off");
+}

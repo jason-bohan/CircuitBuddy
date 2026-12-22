@@ -23,7 +23,7 @@ static struct {
     int8_t bp_pad_octave;           /* pending octave steps from the Rhythm's Up/Down */
     int8_t bp_out_turn;             /* Mixer held in 08blunt.mod: pending Output detents for the Buddy Play tracks */
     int8_t bp_turn[16];             /* pending Rhythm knob detents from 08blunt.mod: macros, then with Sample Rec held */
-    uint8_t pack,project,known_project,row,wanted,slot[8],start[8],length[8],channels[8],live_slot[8],live_mask;
+    uint8_t pack,project,known_project,row,wanted,slot[8],start[8],length[8],volume[8],channels[8],live_slot[8],live_mask;
     uint8_t header[112],seen[16],project_header[8],mask,group,streaming,bad;
     unsigned rx_len,row_count,expected,listed,counter,declared,received;
     uint32_t crc,deadline,quiet;
@@ -198,6 +198,7 @@ static void direct_data(uint8_t b){
             unsigned rel=pos-0x28d21;
             if(rel%41==0)direct.start[rel/41]=b&127;
             if(rel%41==1)direct.length[rel/41]=b&127;
+            if(rel%41==15)direct.volume[rel/41]=b&127;   /* the track's saved Level (0x28d30 + 41 * track) */
         }
     }else if(direct.job==DR_KNOB_READ)bp_store_read_byte(pos,b);
     else direct_wave_byte(&direct.wave,b);
@@ -357,6 +358,19 @@ static int direct_track_level(unsigned k,unsigned percent){
     mixer_level[k]=(unsigned char)percent;mixer_dirty=1;
     plat_midi_send(11u|((0xb0u+ch)<<8)|(29u<<16)|(percent<<24),TO_USB);
     direct_status("Track level");cb_dirty=1;
+    return 1;
+}
+/* The Buddy Mixer's kit fader on the hub: CC 29 on native tracks first..end-1, each its saved
+   Level times percent, as the bridge's trimNative does. The saved Levels come from the project
+   read that a drum-row tap makes, so until then nothing is sent: a guess would overwrite the
+   project's mix. 0 if nothing could be sent. */
+static int direct_native_trim(unsigned first,unsigned end,unsigned percent){
+    if(!direct.connected || !direct.have_map){direct_status("Tap a drum row first");return 0;}
+    if(plat_midi_out_room(TO_USB)<end-first)return 0;
+    for(unsigned i=first;i<end;i++){
+        unsigned ch=direct.channels[i];
+        if(ch<16)plat_midi_send(11u|((0xb0u+ch)<<8)|(29u<<16)|(((direct.volume[i]*percent+50u)/100u)<<24),TO_USB);
+    }
     return 1;
 }
 static void direct_finish_frame(unsigned n){
@@ -526,6 +540,7 @@ static void direct_poll_link(unsigned lost){
         direct_begin(DR_SETTINGS);
     }
 }
+static int hub_mixer_event(unsigned status,unsigned key,unsigned v);
 static int direct_event(uint32_t pkt){
     unsigned cin=pkt&15,status=(pkt>>8)&255,key=(pkt>>16)&127,v=pkt>>24;
     if((pkt&0xf0)!=0)return 1; /* the Rhythm's USB MIDI port is cable zero */
@@ -569,6 +584,7 @@ static int direct_event(uint32_t pkt){
         }
         return 1;
     }
+    if(cin==10 && hub_mixer_event(status,key,v))return 1;
     if(cin==10 && status==0xaf && key>=80 && key<=95 && direct.bp_mask && v>=1 && v<=127){
         int t=direct.bp_turn[key-80]+(int)v-64;
         direct.bp_turn[key-80]=(int8_t)(t<-100?-100:t>100?100:t);

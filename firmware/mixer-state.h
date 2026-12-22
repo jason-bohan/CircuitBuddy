@@ -36,13 +36,18 @@ static void mixer_toggle(void){
 static uint8_t mixer_ink[8]={0,1,2,3,4,5,6,7};
 static unsigned mixer_fader(unsigned ch);
 static uint8_t mixer_remote_mask;
+static int hub_mixer_live(void);
+static int hub_mixer_trim(unsigned ch,unsigned percent);
 static void mixer_turn(unsigned ch,int delta){
     if(!mixer_fader(ch))return;
     unsigned next=cb_bound((int)mixer_level[ch]+delta,100);
     if(next==mixer_level[ch])return;
     if(cb_rack[3*ch]==1 || cb_rack[3*ch]==8){
-        uint8_t msg[]={240,125,67,66,107,6,ch,next,247};
-        if(plat_sysex_send(msg,sizeof msg)<0)return;
+        if(hub_mixer_live()){if(!hub_mixer_trim(ch,next))return;}   /* the hub: no bridge to trim them */
+        else{
+            uint8_t msg[]={240,125,67,66,107,6,ch,next,247};
+            if(plat_sysex_send(msg,sizeof msg)<0)return;
+        }
     }
     mixer_level[ch]=next;mixer_dirty=1;
 }

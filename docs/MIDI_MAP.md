@@ -242,3 +242,21 @@ All commands use header `F0 7D 43 42` (`240, 125, 67, 66`).
    - Native Rhythm drum tracks only expose base Start/Length (`CC 22`/`23`) and velocity (`DRUM_VELOCITY`); per-hit Start, Cutoff, and Drive locks live in the Bridge's 16-sound kit and FM-1 kit renderer (`SysEx 88`), not in `02cbgrid.mod` (`docs/PARAMETER_LOCKS.md:27,32,58`).
 5. **FM-1 remote SysEx `F0 7D 4C 43`**:
    - Sent by the bridge (`web/rhythm-kit.js:387-388`) to pulse FM-1's HOME button; handled in the FM-1 platform/SDK layer rather than `firmware/app.c`.
+
+---
+
+## 6. On the powered hub (no bridge)
+
+With the FM-1 hosting the Rhythm, nothing translates Buddy Grid's words, so the FM-1 answers the ones it can itself. Everything else in section 2 needs the bridge today; the hub roadmap tracks them.
+
+| Word | What the FM-1 does on the hub | Source |
+| --- | --- | --- |
+| `AF 95 1` | Opens or closes the Buddy Mixer | `firmware/hub-controls.h` |
+| `AF 94 slot*8+ink` | That slot's colour on the mixer | `firmware/hub-controls.h` |
+| `AF 80..87`, `AF 96`, `AF 111`, Mixer open | Slot level. The kit's fader sends `CC 29` to every native track, its saved Level (read from the project at a drum-row tap) times the fader; nothing is sent before that read | `firmware/hub-controls.h`, `direct_native_trim` |
+| `AF 48..55`, Mixer open | Pan of a WTS slot | `firmware/hub-controls.h` |
+| `AF 93`, Mixer open | Closes the mixer | `firmware/hub-controls.h` |
+| `AF 111`, Mixer closed, FM-1 Organ page | That organ's Rotor speed (not saved with the project) | `firmware/hub-controls.h` |
+| `CC 123` from Buddy Grid (double-tap Stop) | Silences the FM-1, then sends `CC 123` on all 16 Rhythm channels once | `firmware/hub-controls.h` |
+| `AF 113/114/116/119 1..8`, `CF` | Drum waveform and Finger Drums names (read-only) | `firmware/direct-rhythm.h` |
+| `AB 124..126`, `AF 80..95`, `A5`, `AF 48..55` while 08blunt.mod's beacon is live | Buddy Play | `firmware/buddy-play-direct.h`, `firmware/direct-rhythm.h` |

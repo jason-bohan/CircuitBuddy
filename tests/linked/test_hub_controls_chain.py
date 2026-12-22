@@ -1,0 +1,240 @@
+"""Buddy Grid's controls on the test hub (no bridge), firmware/hub-controls.h. The Mixer: Buddy Grid's Mixer button opens the FM-1 mixer,
+its knobs set the levels, and the kit's fader trims every native Rhythm track from its own
+saved Level, which the FM-1 read from the project itself. Double-tap Stop is the panic."""
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from chain import Chain, build_serve_host  # noqa: E402
+from test_mixer_chain import CARD, VOLUMES, kit_trim  # noqa: E402
+
+try:
+    import unicorn  # noqa: F401
+except ImportError:
+    unicorn = None
+
+
+@unittest.skipIf(unicorn is None, "unicorn is not installed")
+class HubMixerChain(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.folder.cleanup)
+        cls.host = build_serve_host(cls.folder.name, hub=True)
+
+    def setUp(self):
+        self.c = Chain(self.host, {}, card=CARD, hub=True)
+        self.addCleanup(self.c.close)
+        self.c.pump(1500)
+        self.c._hub_in([0xCF, 5])       # the Rhythm announces its project
+        self.c.pump(50)
+
+    def value(self, key):
+        return self.c.fm1_value(key)
+
+    def tap_drum_row(self):
+        """A drum row tapped in Sample view: the FM-1 reads the project, and with it the saved Levels."""
+        c = self.c
+        c.rhythm_tap(8)
+        c.rhythm_tap(0)
+        c.rhythm.pad(0)
+        c.pump(60)
+        c.rhythm.pad(0, 0)
+        c.pump(1500)
+        self.assertIn((3, 7, 5), c.card.reads)
+
+    def open_mixer(self):
+        c = self.c
+        c.rhythm_tap(14)                # Rhythm Mixer: opens on release
+        c.pump(300)
+        self.assertEqual(self.value("mixer_open"), 1, c.hub_log_text())
+
+    def trims(self, since):
+        return [m for m in self.c.to_rhythm[since:] if m[0] & 0xF0 == 0xB0 and m[1] == 29]
+
+    def test_the_rhythm_mixer_button_opens_and_closes_the_fm1_mixer(self):
+        c = self.c
+        self.assertEqual(self.value("mixer_open"), 0)
+        self.open_mixer()
+        c.rhythm_tap(14)
+        c.pump(300)
+        self.assertEqual(self.value("mixer_open"), 0)
+
+    def test_kit_fader_trims_every_native_track_from_its_saved_level(self):
+        self.tap_drum_row()
+        self.open_mixer()
+        c = self.c
+        c.fm1_turn("SELECT", -7)        # the kit's channel
+        c.pump(100)
+        self.assertEqual(self.value("mixer_selected"), 0)
+        sent = len(c.to_rhythm)
+        c.fm1_turn("K1", -10)
+        c.pump(300)
+        self.assertEqual(self.trims(sent), kit_trim(90, range(8)))
+        self.assertEqual(self.value("mixer_level"), 90)
+        sent = len(c.to_rhythm)
+        c.fm1_turn("K1", 10)
+        c.pump(300)
+        self.assertEqual(self.trims(sent), kit_trim(100, range(8)), "back to each track's saved level")
+
+    def test_a_rhythm_knob_turns_the_kit_fader_too(self):
+        self.tap_drum_row()
+        self.open_mixer()
+        c = self.c
+        sent = len(c.to_rhythm)
+        for msg in [[0xAF, 80, 64 - 20]]:  # knob 1, 20 detents down: what Buddy Grid sends
+            c._hub_in(msg)
+        c.pump(300)
+        self.assertEqual(self.trims(sent), kit_trim(80, range(8)))
+
+    def test_no_trim_before_the_saved_levels_are_known(self):
+        self.open_mixer()
+        c = self.c
+        c.fm1_turn("SELECT", -7)
+        c.pump(100)
+        sent = len(c.to_rhythm)
+        c.fm1_turn("K1", -10)
+        c.pump(300)
+        self.assertEqual(self.trims(sent), [], "a guess would overwrite the project's mix")
+        self.assertEqual(self.value("mixer_level"), 100)
+
+    def test_return_level_stays_on_the_fm1(self):
+        self.tap_drum_row()
+        self.open_mixer()
+        c = self.c
+        c.fm1_turn("SELECT", -7)
+        c.pump(100)
+        sent = len(c.to_rhythm)
+        c.fm1_turn("K2", -6)
+        c.pump(300)
+        self.assertEqual(self.trims(sent), [])
+        self.assertEqual(self.value("mixer_return"), 94)
+
+    def test_start_on_the_fm1_organ_page_sets_its_rotor(self):
+        c = self.c
+        c.fm1_tap("SEL")                  # the FM-1's own engines
+        c.pump(100)
+        c.fm1_turn("SELECT", 5)           # Organ
+        c.pump(100)
+        c.fm1_tap("SEL")
+        c.pump(100)
+        self.assertEqual(self.value("cb_page"), CB_ORGAN)
+        speed = self.value("organ_speed")
+        c._hub_in([0xAF, 111, 64 + 10])  # Rhythm Start, 10 detents up
+        c.pump(100)
+        self.assertEqual(self.value("organ_speed"), min(127, speed + 10))
+        c._hub_in([0xAF, 111, 64 - 3])
+        c.pump(100)
+        self.assertEqual(self.value("organ_speed"), min(127, speed + 10) - 3)
+
+
+NOTE, MIXER = 9, 14
+
+
+@unittest.skipIf(unicorn is None, "unicorn is not installed")
+class HubArpChain(unittest.TestCase):
+    """Mixer held + Note opens the ARP of the synth in front, Track 3's hub Bass or Track 2's WTS."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.folder.cleanup)
+        cls.host = build_serve_host(cls.folder.name, hub=True)
+
+    def setUp(self):
+        self.c = Chain(self.host, {}, hub=True)
+        self.addCleanup(self.c.close)
+        self.c.pump(1500)
+
+    def arp(self):
+        return self.c.fm1_value("cb_arp_open"), self.c.fm1_value("cb_arp_mode")
+
+    def mixer_note(self):
+        c = self.c
+        for button, down in ((MIXER, True), (NOTE, True), (NOTE, False), (MIXER, False)):
+            c.rhythm_press(button, down)
+            c.pump(30)
+        c.pump(300)
+        return [m for ms, way, m in c.hub_log if way == "R->F" and m[:2] == [0xAF, 92]]
+
+    def test_mixer_note_opens_the_hub_bass_arp_and_wts_keeps_its_own(self):
+        c = self.c
+        c.rhythm_tap(8)                  # Sample
+        c.rhythm_tap(2)                  # number 3: Choose engine on the FM-1
+        c.pump(200)
+        c.fm1_turn("SELECT", 2)          # WTS -> Resample -> Bass
+        c.pump(100)
+        c.fm1_tap("SEL")
+        c.pump(200)
+        self.assertEqual(c.fm1_value("track_kind3"), 4, "Track 3 is Bass on the hub")
+        self.assertEqual(self.arp(), (0, 0))
+        self.assertEqual(self.mixer_note()[-1], [0xAF, 92, 2])
+        self.assertEqual(self.arp(), (1, 0), "Bass ARP open, mode unchanged")
+        self.assertEqual(c.fm1_value("mixer_open"), 0, "not a plain Mixer tap")
+        c.fm1_turn("SELECT", 1)
+        c.pump(100)
+        self.assertEqual(self.arp(), (1, 1), "SELECT sets Up")
+        c.fm1_tap("HOME")
+        c.pump(100)
+        self.assertEqual(self.arp()[0], 0)
+        c.rhythm_tap(1)                  # number 2: Track 2 WTS
+        c.pump(200)
+        self.assertEqual(self.mixer_note()[-1], [0xAF, 92, 1])
+        self.assertEqual(self.arp(), (1, 0), "WTS opens its own ARP, still Off")
+
+
+CB_ORGAN = 16
+PLAY, SAMPLE, VELOCITY = 17, 8, 10      # Rhythm buttons
+LOW_C, C1 = 24, 36                       # the 303 keyboard's lower C
+
+
+@unittest.skipIf(unicorn is None, "unicorn is not installed")
+class HubPanicChain(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.folder.cleanup)
+        cls.host = build_serve_host(cls.folder.name, hub=True)
+
+    def setUp(self):
+        self.c = Chain(self.host, {}, track8_module="303", hub=True)
+        self.addCleanup(self.c.close)
+        self.c.pump(1500)
+
+    def taps(self, gap_ms):
+        c = self.c
+        c.rhythm_tap(PLAY)
+        c.pump(gap_ms)
+        c.rhythm_tap(PLAY)
+        c.pump(300)
+
+    def all_notes_off(self, since):
+        return {m[0] & 15 for m in self.c.to_rhythm[since:] if len(m) == 3 and m[0] & 0xF0 == 0xB0 and m[1] == 123}
+
+    def test_double_tap_stop_sends_all_notes_off_to_every_rhythm_channel(self):
+        c = self.c
+        since = len(c.to_rhythm)
+        self.taps(800)
+        self.assertEqual(self.all_notes_off(since), set(), "two taps far apart are only transport")
+        since = len(c.to_rhythm)
+        self.taps(100)
+        self.assertEqual(self.all_notes_off(since), set(range(16)), c.hub_log_text())
+
+    def test_the_panic_releases_the_303(self):
+        c = self.c
+        c.rhythm_tap(SAMPLE)
+        c.pump(100)
+        c.rhythm_tap(VELOCITY)            # the 303 keyboard
+        c.pump(200)
+        notes = len(c.rhythm.notes)
+        c.rhythm_pad(LOW_C, 100)
+        c.pump(100)
+        self.assertEqual(c.rhythm.notes[notes:], [(7, C1, 100)])
+        self.taps(100)
+        self.assertEqual(c.rhythm.notes[-1], (7, C1, 0), "the 303 note released")
+
+
+if __name__ == "__main__":
+    unittest.main()
