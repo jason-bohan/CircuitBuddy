@@ -56,6 +56,7 @@ After the download the main chip waits for the DSP to say it is running. It read
 | `0b aaaa`, then data words | write. Each data word goes to the next address. When the next write follows on, the main chip sends only the data word and skips the address frame | OBS, ARR (the address cache) |
 | low nibble `b` of the first byte | address bits 17..16 plus one more bit: `0b 0410` is the note ring that Arrhythmia calls `0x30410` in shared RAM | OBS, ARR |
 | low nibble `0` of the first byte | core-local memory. Bit 15 of the address picks Y over X: `80 802f` reads Y:`0x002F` | OBS, INF |
+| the PD0 strobe | core 0 tells a command word from a data word by ESAI port C pin 8, a GPIO input it reads in its SHI receive handler. Held high from each command frame to the next data frame, the tables land, the boot status read answers `000001` and replies go out on HTX; without it the core treats every word as data. Core 0 drives pin 9 as an output | INF (`tools/rhythm-dsp-emu`, `--strobe pc8`) |
 
 ## Running: words, mailboxes and rings
 

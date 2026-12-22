@@ -50,5 +50,22 @@ whole DO loop in one step.
 The core runs on dsp56300's interpreter, one instruction at a time; `--jit` uses the JIT instead. A lone JIT `exec()`
 leaves PC at a block's start when the block ends without a branch, so a boot loader repeats its first instruction.
 
+While frames arrive (or, without frames, after boot) the harness traces every instruction the core executes and
+reports counts and addresses only: entries into each vector slot's handler, accesses to the X and Y peripherals and to
+the shared RAM (030000-037FFF), split between handlers and the main program, the most used private addresses, the DMA
+channels' registers, and how often the instructions that write HTX ran. `--no-trace` turns it off.
+
+`--strobe` says how the main chip's PD0 strobe reaches the DSP. `pc8` (the one that works) holds ESAI port C pin 8
+high from each command frame to the next data frame: core 0's SHI receive handler reads that pin to tell a command
+word from a data word. `pc8low` is the inverse, and `irqa`, `irqb` and `irqd` raise that external interrupt before each
+command frame instead. dsp56300's SHI has no slave-select input, so a slave-select strobe cannot be tried.
+
+`--core1 core1-boot.u24` runs core 1 in the same process, booted ROM-style from its own stream and times, stepped
+after each core 0 instruction until it reaches the same trace time. The two share the shared RAM (030000-037FFF): a
+word one core writes there is copied into the other's memory after the instruction (DMA writes are not mirrored). Both
+cores' Y:FFFFD0-FFFFDB is the inter-core communication block (ICC) as the DSP56720/56721 reference manual describes it
+(chapter 14; the 56724 is taken to match): ICDR1/ICDR3 written by one core are read by the other as ICDR2/ICDR4, which
+clears the flag, and ICPR2 is a poll word the other core reads as ICPR1. Every run reports ICC accesses per register.
+
 `--mips` sets the instruction rate (default 245.76, Arrhythmia's 163,840 cycles per 32-frame block) and `--run-us`
 how long to run when there are no frames.
