@@ -1040,6 +1040,7 @@ static void modules_reply(const uint8_t *p,unsigned n);
 #include "rhythm-modules.h"
 #include "buddy-play-direct.h"
 #include "buddy-play-knob-file.h"
+#include "resample-card-save.h"
 static void cb_silence_voices(void){
     memset(cb_led_notes,0,sizeof cb_led_notes);
     kit_panic();
@@ -1291,6 +1292,7 @@ static void cb_input(void){
         }
         host_press=host_switched=0;
     }
+    if((rs_picking() || rs_busy()) && rs_input(push,sel)){cb_poll_inputs();return;}
 
     static uint32_t last_back_ms,hold_reset_btn,hold_reset_since;
     static uint8_t back_armed,hold_reset_done;
@@ -1542,7 +1544,7 @@ static void cb_input(void){
         cb_dirty=1;
     }
     if(cb_page==CB_RESAMPLE && !assigned_sample && (push&play) && !cb_record && cb_take_count)cb_trigger_take(60);
-    if((cb_page==CB_RESAMPLE||cb_page==CB_WAVE) && (push&(1u<<B_SAVE)))cb_offer_take();
+    if((cb_page==CB_RESAMPLE||cb_page==CB_WAVE) && (push&(1u<<B_SAVE)))rs_save_pressed();
     if(push & ((1u<<B_OCTUP)|(1u<<B_OCTDN)))cb_keyboard_octave((int)cb_octave+((push&(1u<<B_OCTUP))?1:-1));
 }
 static void cb_line(unsigned y,const char *s,uint16_t c){draw_text_box(8,y,224,&FONT_B,s,c,0);}
@@ -2109,7 +2111,8 @@ static void panel_resample(void){
     panel_control(0,"Source","Internal mix",-1,P_REC);
     if(!cb_record && cb_take_count)panel_control(1,"SEL","Use take",-1,P_MINT);
     if(cb_save_status[0])draw_text_box(8,192,224,&FONT_XS,cb_save_status,P_TEXT,0);
-    if(cb_assigned_resample())
+    if(rs_picking())panel_keys(PK("SEL","Turn: pick",0),PK("SAVE","Write",P_REC),PK("SEQ","Cancel",0));
+    else if(cb_assigned_resample())
         panel_keys(PK("ENV",cb_record?"Stop":"Capture",P_REC),PK("REC","Phrase",P_REC),PK("SAVE","To SD",P_MINT));
     else panel_keys(PK("REC",cb_record?"Stop":"Capture",P_REC),PK("PLAY","Hear",0),PK("SAVE","To SD",P_MINT));
 }
@@ -2342,7 +2345,7 @@ static void cb_draw(void){
     const unsigned track_two=cb_track_two_bass_panel();
     unsigned layout=cb_page|(track_two<<8);
     if(cb_page==CB_DRUM)layout|=(!!cb_editor_cap<<8)|(!!cb_dest_mode<<9)|(!!cb_crop_status[0]<<10)|((cb_direct_view==2)<<11);
-    if(cb_page==CB_RESAMPLE)layout|=(!!cb_record<<8)|(!!cb_take_count<<9)|(!!cb_save_status[0]<<10);
+    if(cb_page==CB_RESAMPLE)layout|=(!!cb_record<<8)|(!!cb_take_count<<9)|(!!cb_save_status[0]<<10)|((unsigned)rs_picking()<<11);
     if(cb_page==CB_OVERVIEW)layout|=!!cb_message[0]<<8;
     unsigned full=layout!=panel_last_layout;
     if(full){
@@ -2569,6 +2572,11 @@ int app_expect(const char *what,int *got){
     else if(!strcmp(what,"knob_slot0"))*got=bp_ks.slot[0];
     else if(!strcmp(what,"knob_gen0"))*got=bp_ks.gen[0];
     else if(!strcmp(what,"knob_slot1"))*got=bp_ks.slot[1];
+    else if(!strcmp(what,"take_phase"))*got=rs.phase;
+    else if(!strcmp(what,"take_pick"))*got=rs.pick;
+    else if(!strcmp(what,"take_choices"))*got=rs_choices();
+    else if(!strcmp(what,"take_target"))*got=rs.target;
+    else if(!strcmp(what,"take_frames"))*got=(int)cb_take_count;
     else if(!strcmp(what,"dock_kit_ready"))*got=direct.kit_ready;
     else if(!strcmp(what,"dock_kit_held"))*got=direct.kit_held;
     else if(!strcmp(what,"dock_kit_hit"))*got=direct.kit_hit;
