@@ -16,14 +16,14 @@
 static uint8_t hf_state;   /* engine status for hf_pack: 0 unknown, 1 asked, 2 Formant, 3 not Formant */
 static uint8_t hf_pack,hf_flags;
 static uint16_t hf_asked;  /* plat_ms() of the question, low 16 bits */
-enum { HF_TAIL_BAD=1, HF_PHASE_BIT=2, HF_WANT=4, HF_OPEN=8, HF_MAP=16, HF_MAP_WAIT=32 };
+enum { HF_TAIL_BAD=1, HF_PHASE_BIT=2, HF_WANT=4, HF_OPEN=8, HF_MAP=16, HF_MAP_WAIT=32, HF_GRID=64 };
 static const uint8_t hf_query[]={240,0,32,41,0,96,16,11,247};
 #define HF_FORMANT_CRC 0xE5973C87u
 
 static void hf_ask(void){
     if(direct_usb_frame(hf_query,sizeof hf_query)){hf_state=1;hf_asked=(uint16_t)plat_ms();}
 }
-static void hub_formant_forget(void){hf_state=0;hf_flags&=(uint8_t)~(HF_WANT|HF_MAP|HF_MAP_WAIT);}
+static void hub_formant_forget(void){hf_state=0;hf_flags&=(uint8_t)~(HF_WANT|HF_MAP|HF_MAP_WAIT|HF_GRID);}
 /* The reply's bytes past direct.header, as they arrive: 253 bytes in all. */
 static void hub_formant_tail(unsigned pos,uint8_t b){
     if(hf_state!=1)return;
@@ -75,14 +75,14 @@ static int hub_formant_frame(unsigned n){
     hf_decided();
     return 1;
 }
-/* Asked once the Rhythm is connected, and again after a pack change, so the answer is in
-   before Track 8 is tapped. A Rhythm without Arrhythmia never answers: not Formant. */
+/* Asked once Buddy Grid speaks (its first AF word), and again after a pack change, so the
+   answer is in before Track 8 is tapped. A Rhythm without Arrhythmia never answers: not Formant. */
 static void hub_formant_poll(void){
     if(hf_state==1 && (uint16_t)((uint16_t)plat_ms()-hf_asked)>400u){
         hf_state=3;hf_pack=direct.pack;formant_available=0;hf_decided();
     }
     if(hf_state>=2 && direct.have_pack && direct.pack!=hf_pack)hub_formant_forget();
-    if(!hf_state && direct.job==DR_IDLE && !direct.quiet)hf_ask();
+    if(!hf_state && (hf_flags&HF_GRID) && direct.job==DR_IDLE && !direct.quiet && !direct.wanted && !direct.kit_pending)hf_ask();
     if((hf_flags&HF_MAP_WAIT) && direct.job==DR_IDLE && !direct.quiet){
         hf_flags=(uint8_t)((hf_flags&~HF_MAP_WAIT)|HF_MAP);
         if(direct.have_map)hub_formant_mapped();else direct_begin(DR_SETTINGS);
@@ -165,6 +165,7 @@ static void hub_formant_cc(unsigned status,unsigned cc,unsigned v){
 /* A Buddy Grid word for Track 8's Formant; 1 when handled here. */
 static int hub_formant_event(unsigned status,unsigned key,unsigned v){
     if(status!=0xaf && status!=0xa5)return 0;
+    if(status==0xaf)hf_flags|=HF_GRID;
     if(status==0xaf && key==119 && v>=1 && v<=15){
         if(v!=15){
             if(hf_flags&HF_OPEN){hf_leave();if(cb_page==CB_FORMANT){formant_remote_close=1;cb_enter(CB_SYNTH);formant_remote_close=0;}}
