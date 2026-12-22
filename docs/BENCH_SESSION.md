@@ -73,6 +73,37 @@ From [LAPTOP_FREE.md](LAPTOP_FREE.md), "Bench session before any code". **B1 dec
 | 2.4 | B2, B15 | Listen for clicks during enumeration and transfers; resampling 48 k ↔ 22.05 k while drums and WTS play (watch the second screen's load and dropouts) | 10 |
 | 2.5 | B9 | Save to pad end to end, timed | 5 |
 
+### Optional H2 comparison for row 2.4 (#519)
+
+Record **the Rhythm's analog output** into the H2 with the same cabling, input gain,
+sample rate and channel count for every take. Leave automatic gain off and use a
+steady sustained tone (for example 400 Hz) with enough headroom on both recorded
+channels. Do not use a drum loop or change its mixer settings. Capture a baseline
+with no transfer, then a matched take with a single sample read during the sustained
+part. Note the read start/end and the FM-1 render-miss counter separately. Repeat
+the pair with the second-screen viewer off/on if needed; don't change wiring or
+gain between takes. No saving or card writes are required for this check.
+
+Copy the unchanged PCM WAV recordings to the computer. Exclude the tone's attack
+and release with equal-duration regions, then run:
+
+```sh
+python tools/audit_h2_dropouts.py baseline.wav sample-read.wav --baseline-start 1 --read-start 1 --duration 8 --summary
+```
+
+The default comparison uses 5 ms RMS windows, at least 10 ms of consecutive
+low-level windows, and a threshold of 18 dB below each channel's baseline median.
+Times refer to the original sample-read WAV (baseline spans refer to its own WAV).
+Omit `--summary` for machine-readable JSON. Exit 0 means no candidate in the
+chosen span, 1 means at least one candidate, 2 means an unsuitable capture or input
+error. A quiet/variable baseline, baseline gaps, full-scale samples, or a large
+median gain difference make the affected channel inconclusive. Exact full-scale
+samples are a warning, not proof that analog clipping is absent. The windowed
+analysis can miss short clicks or gaps; listen to the raw recordings too. It
+neither attributes a gap to USB nor measures the FM-1's render misses. Keep
+Rhythm H2 audio candidates, recorded transfer timestamps, and FM-1 render misses
+as three separate observations.
+
 ## Phase 3 · Arrhythmia devkit (about 60 min, optional today)
 
 Needs the devkit installed on the Rhythm (your own copy of Novation 2.0.1, build 5706, bootloader 4799). **Back up the card again first.** Source: [RHYTHM_FIRMWARE_DECISION.md](RHYTHM_FIRMWARE_DECISION.md) items 1–8, with the SDK's `tools/dspmeter.py`.
