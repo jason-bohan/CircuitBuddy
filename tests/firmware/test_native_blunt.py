@@ -634,12 +634,16 @@ class SplitKeyboard(unittest.TestCase):
         self.assertEqual(sorted(set(asked)), list(range(8)))
         call(tick, frame)
         call(event, 2, 9, 1)
-        call(tick, frame+1)
+        for n in range(frame+1, frame+20):
+            call(tick, n)
+            call.service()
         self.assertEqual(messages[-1], 0xab | 125 << 8 | 0x6c << 16)
         call(event, 2, 27, 1)         # the simulator still passes Shift: Shift + Note re-picks
         call(event, 2, 2, 1)          # track 3 out
         call(event, 2, 9, 1)
-        call(tick, frame+2)
+        for n in range(frame+20, frame+40):
+            call(tick, n)
+            call.service()
         self.assertEqual(messages[-1], 0xab | 125 << 8 | 0x6c << 16)
 
 
@@ -651,9 +655,14 @@ class SplitKeyboard(unittest.TestCase):
             call.service()
         call(event, 2, 9, 1)
         call(tick, 21)
+        self.assertEqual(messages, [], "warm cached result cannot authorize a selection")
+        call.service()
+        for n in range(22, 40):
+            call(tick, n)
+            call.service()
         self.assertEqual(messages, [0xab | 126 << 8 | 80 << 16])
         call(event, 2, 3, 1)  # deliberately choose Track 4 instead
-        call(tick, 22)
+        call(tick, 40)
         self.assertEqual(messages[-1], 0xab | 126 << 8 | 84 << 16)
 
     def test_note_waits_for_both_pattern_banks_then_picks_only_free_tracks(self):
@@ -672,6 +681,48 @@ class SplitKeyboard(unittest.TestCase):
         self.assertTrue(messages)
         self.assertTrue(all(m == (0xab | 124 << 8 | 0x44 << 16) for m in messages))
 
+
+    def test_warm_note_picks_newly_free_lane_not_cached_empty_lane(self):
+        patterns = [[t != 2]*32 for t in range(8)]
+        call, (init, tick, event), messages = blunt_module(4, patterns)
+        call(init)
+        for n in range(20):
+            call(tick, n)
+            call.service()
+        patterns[2][0] = True
+        patterns[6] = [False]*32
+        call(event, 2, 9, 1)
+        call(tick, 20)
+        self.assertEqual(messages, [])
+        for n in range(21, 40):
+            call.service()
+            call(tick, n)
+        self.assertTrue(messages)
+        self.assertTrue(all(m == (0xab | 126 << 8 | 87 << 16) for m in messages))
+
+    def test_warm_note_discards_a_read_started_before_the_gesture(self):
+        patterns = [[t != 2]*32 for t in range(8)]
+        call, (init, tick, event), messages = blunt_module(4, patterns)
+        call(init)
+        frame_no = 0
+        for frame_no in range(20):
+            call(tick, frame_no)
+            call.service()
+        # The next periodic bank sees Track 3 as empty. Its reply is waiting
+        # in the mailbox when an edit fills Track 3 and Note is pressed.
+        for frame_no in range(20, 100):
+            call(tick, frame_no)
+            if call.service():
+                break
+        self.assertEqual(call.mailbox() >> 24, 0x44)
+        patterns[2][0] = True
+        call(event, 2, 9, 1)
+        call(tick, frame_no+1)
+        self.assertEqual(messages, [], "a reply started before Note cannot verify the selection")
+        for n in range(frame_no+2, frame_no+100):
+            call.service()
+            call(tick, n)
+        self.assertEqual(messages, [0xab | 126 << 8 | 80 << 16])
 
     def test_refused_scan_never_guesses_then_retries(self):
         patterns = [[t != 5]*32 for t in range(8)]

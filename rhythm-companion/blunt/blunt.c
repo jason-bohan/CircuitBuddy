@@ -15,7 +15,7 @@ struct picker {
     uint8_t leds[96], mask, shift, closing, send, keyboard, bend, mixer;
     uint8_t used, known, op, seq, bank, wait;   /* tracks with notes, tracks read, the read in flight */
     uint8_t running;                            /* the transport runs (clock START/PULSE until STOP) */
-    uint8_t auto_pick;                          /* Note requested free tracks while the read is pending */
+    uint8_t auto_pick;                          /* 1: fresh scan requested; 2: drain pre-Note read first */
     uint32_t held;
 };
 #define PICK ((struct picker *)MC_RAM)
@@ -70,6 +70,14 @@ static void read_patterns(void) {
         }
         MAILBOX[0] = 0;
         PICK->op = 0;
+        if (PICK->auto_pick == 2) {
+            /* The host may have captured this reply before Note. Do not use it
+             * to authorize a new lane, even if the reply itself is valid. */
+            PICK->auto_pick = 1;
+            PICK->known = PICK->bank = PICK->wait = 0;
+            return;
+        }
+        if (!ok && PICK->auto_pick) PICK->known = PICK->bank = 0;
         if (ok) PICK->bank ^= 1;
         PICK->wait = !ok ? 24 : PICK->bank ? 1 : 48;
         return;
@@ -148,8 +156,13 @@ void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
     if (kind == 2 && value && index == BUTTON_NOTE && !PICK->keyboard && (PICK->shift || !PICK->mask)) {
         if (mc_abi() < 4) { PICK->mask = 0xfcu; PICK->send = 1; }
         else if (PICK->auto_pick) PICK->auto_pick = 0;
-        else if (PICK->known == 0xffu) choose_free();
-        else PICK->auto_pick = 1;
+        else {
+            /* LED cache is informational only. Both authorization reads must
+             * be posted after this gesture; an older in-flight read must drain. */
+            PICK->auto_pick = PICK->op ? 2 : 1;
+            PICK->known = 0;
+            if (!PICK->op) PICK->bank = PICK->wait = 0;
+        }
         return;
     }
     if (kind == 2 && value && index == BUTTON_NOTE && (PICK->mask || PICK->keyboard)) {
@@ -190,7 +203,7 @@ uint32_t frame(uint8_t *leds, uint32_t frame_no) {
         if (tag == MC_PW_P) { MAILBOX[0] = 0; PICK->op = 0; }
         else { read_patterns(); if (PICK->op) return 1; }
     } else if (!PICK->closing) read_patterns();
-    if (!PICK->closing && PICK->auto_pick && PICK->known == 0xffu) choose_free();
+    if (!PICK->closing && PICK->auto_pick == 1 && PICK->known == 0xffu) choose_free();
     if (PICK->send || (PICK->mask && !(frame_no % 8))) PICK->send = !announce();
     leds[179] = PICK->running ? 185 : 16;   /* Play's green: bright while the beat runs */
     if (PICK->keyboard) {

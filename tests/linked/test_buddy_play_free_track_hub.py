@@ -61,5 +61,28 @@ class FreeTracksHub(unittest.TestCase):
         self.assertEqual({m[0] & 15 for m in changes if m[1:] == [8, 80]}, {2, 6})
 
 
+    def test_warm_picker_does_not_retarget_newly_occupied_lane(self):
+        c = Chain(self.host, {}, card=BP_CARD, hub=True)
+        self.addCleanup(c.close)
+        c.rhythm = RhythmStandin(image=BLUNT.read_bytes(), pack=7)
+        for t in range(8):
+            if t != 5:
+                c.rhythm.rows[t] = HIT + bytes(5) * 31
+        c.to_bridge("rhythm", [0xCF, 5])
+        c.pump(100)  # both initial read banks finish, before the periodic refresh
+        c.rhythm.rows[5] = HIT + bytes(5) * 31
+        rows = dict(c.rhythm.rows)
+        start = len(c.hub_log)
+        c.rhythm_tap(9)
+        c.pump(3000)
+        outbound = [m for _, way, m in c.hub_log[start:] if way == "F->R"]
+        changes = [m for m in outbound if len(m) == 3 and m[0] & 0xF0 == 0xB0]
+        self.assertEqual(changes, [], c.hub_log_text(100))
+        self.assertEqual(c.fm1_value("bp_ready"), 0)
+        self.assertEqual(c.rhythm.rows, rows)
+        self.assertEqual(c.rhythm.pattern_writes, [])
+        self.assertEqual(c.card.writes, [])
+
+
 if __name__ == "__main__":
     unittest.main()
