@@ -15,6 +15,7 @@ struct picker {
     uint8_t leds[96], mask, shift, closing, send, keyboard, bend, mixer;
     uint8_t used, known, op, seq, bank, wait;   /* tracks with notes, tracks read, the read in flight */
     uint8_t running;                            /* the transport runs (clock START/PULSE until STOP) */
+    uint8_t auto_pick;                          /* Note requested free tracks while the read is pending */
     uint32_t held;
 };
 #define PICK ((struct picker *)MC_RAM)
@@ -59,6 +60,7 @@ static void read_patterns(void) {
         if (tag != MC_PW_D || ((word >> 16) & 255) != PICK->seq) return;
         mc_dmb();
         unsigned ok = (word & 65535) == MC_PW_OK;
+        PICK->known &= (uint8_t)~(15u << (4u * PICK->bank)); /* failed/missing rows are not verified */
         if (ok) for (unsigned i = 0; i < q->n && i < 4; ++i) {
             unsigned t = q->e[i].track, notes = 0;
             if (t >= 8) continue;
@@ -84,6 +86,12 @@ static void read_patterns(void) {
     MAILBOX[0] = (MC_PW_P << 24) | ((unsigned)PICK->seq << 16);
 }
 
+static void choose_free(void) {
+    PICK->mask = (uint8_t)~PICK->used;  /* all eight read; zero is a valid result */
+    PICK->auto_pick = 0;
+    PICK->send = 1;
+}
+
 static unsigned announce(void) {
     unsigned mask=PICK->mask, lane=0;
     // Single-lane and close beacons also work with the first Blunt build.
@@ -104,7 +112,7 @@ void init(uint8_t *leds) {
     PICK->mask = PICK->shift = PICK->closing = PICK->send = PICK->keyboard = PICK->bend = PICK->mixer = 0;
     PICK->held = 0;
     PICK->used = PICK->known = PICK->op = PICK->seq = PICK->bank = PICK->wait = 0;
-    PICK->running = 0;
+    PICK->running = PICK->auto_pick = 0;
 }
 
 /* The module owns every light, Play's too: follow the transport so Play stays lit green
@@ -132,14 +140,16 @@ void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
         midi(0xafu | ((base + index) << 8) | ((unsigned)(d < 1 ? 1 : d > 127 ? 127 : d) << 16));
         return;
     }
-    /* Note with no track chosen (or Shift + Note in the simulator): one tap chooses every
-     * track with no notes in its current pattern, or, before all eight are read (or on an
-     * older host), tracks 3-8 beside Buddy Backbeat's drums. The Arrhythmia host keeps
-     * Shift for its own UI and never passes it to a module, so on the Rhythm the plain
-     * Note press is the gesture. */
+    /* Note with no track chosen (or Shift + Note in the simulator): one tap chooses
+     * every track with no notes in its current pattern. On ABI 4, defer until both
+     * banks are read and never guess if all are busy. The documented older-host
+     * fallback (no pattern read) is tracks 3-8 beside Buddy Backbeat's drums.
+     * The Arrhythmia host keeps Shift for its own UI, so plain Note is the gesture. */
     if (kind == 2 && value && index == BUTTON_NOTE && !PICK->keyboard && (PICK->shift || !PICK->mask)) {
-        unsigned free = PICK->known == 0xffu ? (uint8_t)~PICK->used : 0;
-        PICK->mask = free ? free : 0xfcu; PICK->send = 1;
+        if (mc_abi() < 4) { PICK->mask = 0xfcu; PICK->send = 1; }
+        else if (PICK->auto_pick) PICK->auto_pick = 0;
+        else if (PICK->known == 0xffu) choose_free();
+        else PICK->auto_pick = 1;
         return;
     }
     if (kind == 2 && value && index == BUTTON_NOTE && (PICK->mask || PICK->keyboard)) {
@@ -162,11 +172,13 @@ void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
     if (index < 8 && ((kind == 1 && (value & 256)) || (kind == 2 && value))) {
         unsigned bit = 1u << index;
         /* A tap adds or removes one track: Shift never reaches a module on the Rhythm. */
+        PICK->auto_pick = 0;
         PICK->mask ^= bit;
         PICK->send = 1;
     }
     if (kind == 2 && value && index == BUTTON_PROJECTS) {
         release_keys();
+        PICK->auto_pick = 0;
         PICK->mask = 0; PICK->send = PICK->closing = 1;
     }
 }
@@ -178,6 +190,7 @@ uint32_t frame(uint8_t *leds, uint32_t frame_no) {
         if (tag == MC_PW_P) { MAILBOX[0] = 0; PICK->op = 0; }
         else { read_patterns(); if (PICK->op) return 1; }
     } else if (!PICK->closing) read_patterns();
+    if (!PICK->closing && PICK->auto_pick && PICK->known == 0xffu) choose_free();
     if (PICK->send || (PICK->mask && !(frame_no % 8))) PICK->send = !announce();
     leds[179] = PICK->running ? 185 : 16;   /* Play's green: bright while the beat runs */
     if (PICK->keyboard) {
