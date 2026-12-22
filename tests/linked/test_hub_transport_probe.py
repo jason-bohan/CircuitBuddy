@@ -25,6 +25,8 @@ class HubTransportProbe(unittest.TestCase):
         self.assertFalse(report["gesture_toggles"])
         self.assertFalse(report["realtime_toggles"])
         self.assertFalse(report["external_clock_toggles"])
+        self.assertFalse(report["internal_stop_alone"])
+        self.assertFalse(report["internal_stop_after_clock"])
         self.assertEqual(report["cases"][0]["after"]["running"], 1)
         self.assertEqual(report["cases"][1]["after"]["running"], 0)
         self.assertEqual(report["cases"][2]["after"]["running"], 0)

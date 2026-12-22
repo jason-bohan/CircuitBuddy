@@ -92,6 +92,25 @@ def probe(guest, press_panel, *, evidence_kind):
         estop = case("MIDI Stop after external clock", lambda: r.send([0xFC]))
         report["external_clock_toggles"] = transition(estart, 1) and transition(estop, 0)
         stop_if_running()
+
+        # The bridge sends a brief clock burst before trying to stop a Rhythm
+        # started by its own panel. Measure whether the real guest needs that.
+        istart = case("panel Play before external Stop", r.play)
+        if not transition(istart, 1):
+            report["result"] = "inconclusive: second panel control failed"
+            return report
+        alone = case("MIDI Stop of internally clocked Rhythm", lambda: r.send([0xFC]))
+        report["internal_stop_alone"] = transition(alone, 0)
+        if state(r)["running"]:
+            def clock_stop():
+                for _ in range(16):
+                    r.send([0xF8], ms=21)
+                r.send([0xFC])
+            burst = case("16 external clocks then MIDI Stop", clock_stop)
+            report["internal_stop_after_clock"] = transition(burst, 0)
+        else:
+            report["internal_stop_after_clock"] = None
+        stop_if_running()
         report["result"] = "measured"
     except RuntimeError as error:
         report["result"] = f"inconclusive: {error}"

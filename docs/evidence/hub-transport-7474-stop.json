@@ -1,0 +1,557 @@
+{
+  "evidence_kind": "Renode 7474 guest, synthetic card",
+  "enum": {
+    "configuration": 1,
+    "pid": "0138",
+    "in_ep": 129,
+    "vid": "1235",
+    "out_ep": 1
+  },
+  "cases": [
+    {
+      "name": "panel Play positive control",
+      "before": {
+        "tag": "0x3153514a",
+        "gen": 1,
+        "pattern": 0,
+        "armed": 0,
+        "result": 0,
+        "base": 60,
+        "page": 0,
+        "safe": 0,
+        "running": 0,
+        "pulse": 255
+      },
+      "during": {
+        "tag": "0x3153514a",
+        "gen": 1,
+        "pattern": 0,
+        "armed": 0,
+        "result": 0,
+        "base": 60,
+        "page": 0,
+        "safe": 0,
+        "running": 1,
+        "pulse": 6
+      },
+      "after": {
+        "tag": "0x3153514a",
+        "gen": 1,
+        "pattern": 0,
+        "armed": 0,
+        "result": 0,
+        "base": 60,
+        "page": 0,
+        "safe": 0,
+        "running": 1,
+        "pulse": 8
+      },
+      "start": 1,
+      "stop": 0,
+      "clock": 10
+    },
+    {
+      "name": "panel Stop positive control",
+      "before": {
+        "tag": "0x3153514a",
+        "gen": 1,
+        "pattern": 0,
+        "armed": 0,
+        "result": 0,
+        "base": 60,
+        "page": 0,
+        "safe": 0,
+        "running": 1,
+        "pulse": 8
+      },
+      "during": {
+        "tag": "0x3153514a",
+        "gen": 1,
+        "pattern": 0,
+        "armed": 0,
+        "result": 0,
+        "base": 60,
+        "page": 0,
+        "safe": 0,
+        "running": 0,
+        "pulse": 255
+      },
+      "after": {
+        "tag": "0x3153514a",
+        "gen": 1,
+        "pattern": 0,
+        "armed": 0,
+        "result": 0,
+        "base": 60,
+        "page": 0,
+        "safe": 0,
+        "running": 0,
+        "pulse": 255
+      },
+      "start": 0,
+      "stop": 1,
+      "clock": 9
+    },
+    {
+      "name": "FM-1 AF117 tap 1",
+      "before": {
+        "tag": "0x3153514a",
+        "gen": 1,
+        "pattern": 0,
+        "armed": 0,
+        "result": 0,
+        "base": 60,
+        "page": 0,
+        "safe": 0,
+        "running": 0,
+        "pulse": 255
+      },
+      "during": {
+        "tag": "0x3153514a",
+        "gen": 1,
+        "pattern": 0,
+        "armed": 0,
+        "result": 0,
+        "base": 60,
+        "page": 0,
+        "safe": 0,
+        "running": 0,
+        "pulse": 255
+      },
+      "after": {
+        "tag": "0x3153514a",
+        "gen": 1,
+        "pattern": 0,
+        "armed": 0,
+        "result": 0,
+        "base": 60,
+        "page": 0,
+        "safe": 0,
+        "running": 0,
+        "pulse": 255
+      },
+      "start": 0,
+      "stop": 0,
+      "clock": 7
+    },
+    {
+      "name": "FM-1 AF117 tap 2",
+      "before": {
+        "tag": "0x3153514a",
+        "gen": 1,
+        "pattern": 0,
+        "armed": 0,
+        "result": 0,
+        "base": 60,
+        "page": 0,
+        "safe": 0,
+        "running": 0,
+        "pulse": 255
+      },
+      "during": {
+        "tag": "0x3153514a",
+        "gen": 1,
+        "pattern": 0,
+        "armed": 0,
+        "result": 0,
+        "base": 60,
+        "page": 0,
+        "safe": 0,
+        "running": 0,
+        "pulse": 255
+      },
+      "after": {
+        "tag": "0x3153514a",
+        "gen": 1,
+        "pattern": 0,
+        "armed": 0,
+        "result": 0,
+        "base": 60,
+        "page": 0,
+        "safe": 0,
+        "running": 0,
+        "pulse": 255
+      },
+      "start": 0,
+      "stop": 0,
+      "clock": 7
+    },
+    {
+      "name": "MIDI Start without external clocks",
+      "before": {
+        "tag": "0x3153514a",
+        "gen": 1,
+        "pattern": 0,
+        "armed": 0,
+        "result": 0,
+        "base": 60,
+        "page": 0,
+        "safe": 0,
+        "running": 0,
+        "pulse": 255
+      },
+      "during": {
+        "tag": "0x3153514a",
+        "gen": 1,
+        "pattern": 0,
+        "armed": 0,
+        "result": 0,
+        "base": 60,
+        "page": 0,
+        "safe": 0,
+        "running": 0,
+        "pulse": 255
+      },
+      "after": {
+        "tag": "0x3153514a",
+        "gen": 1,
+        "pattern": 0,
+        "armed": 0,
+        "result": 0,
+        "base": 60,
+        "page": 0,
+        "safe": 0,
+        "running": 0,
+        "pulse": 255
+      },
+      "start": 1,
+      "stop": 0,
+      "clock": 0
+    },
+    {
+      "name": "MIDI Stop without external clocks",
+      "before": {
+        "tag": "0x3153514a",
+        "gen": 1,
+        "pattern": 0,
+        "armed": 0,
+        "result": 0,
+        "base": 60,
+        "page": 0,
+        "safe": 0,
+        "running": 0,
+        "pulse": 255
+      },
+      "during": {
+        "tag": "0x3153514a",
+        "gen": 1,
+        "pattern": 0,
+        "armed": 0,
+        "result": 0,
+        "base": 60,
+        "page": 0,
+        "safe": 0,
+        "running": 0,
+        "pulse": 255
+      },
+      "after": {
+        "tag": "0x3153514a",
+        "gen": 1,
+        "pattern": 0,
+        "armed": 0,
+        "result": 0,
+        "base": 60,
+        "page": 0,
+        "safe": 0,
+        "running": 0,
+        "pulse": 255
+      },
+      "start": 0,
+      "stop": 0,
+      "clock": 7
+    },
+    {
+      "name": "MIDI Start with 48 external clocks",
+      "before": {
+        "tag": "0x3153514a",
+        "gen": 1,
+        "pattern": 0,
+        "armed": 0,
+        "result": 0,
+        "base": 60,
+        "page": 0,
+        "safe": 0,
+        "running": 0,
+        "pulse": 255
+      },
+      "during": {
+        "tag": "0x3153514a",
+        "gen": 1,
+        "pattern": 0,
+        "armed": 0,
+        "result": 0,
+        "base": 60,
+        "page": 0,
+        "safe": 0,
+        "running": 1,
+        "pulse": 47
+      },
+      "after": {
+        "tag": "0x3153514a",
+        "gen": 1,
+        "pattern": 0,
+        "armed": 0,
+        "result": 0,
+        "base": 60,
+        "page": 0,
+        "safe": 0,
+        "running": 1,
+        "pulse": 47
+      },
+      "start": 1,
+      "stop": 0,
+      "clock": 48
+    },
+    {
+      "name": "MIDI Stop after external clock",
+      "before": {
+        "tag": "0x3153514a",
+        "gen": 1,
+        "pattern": 0,
+        "armed": 0,
+        "result": 0,
+        "base": 60,
+        "page": 0,
+        "safe": 0,
+        "running": 1,
+        "pulse": 47
+      },
+      "during": {
+        "tag": "0x3153514a",
+        "gen": 1,
+        "pattern": 0,
+        "armed": 0,
+        "result": 0,
+        "base": 60,
+        "page": 0,
+        "safe": 0,
+        "running": 0,
+        "pulse": 255
+      },
+      "after": {
+        "tag": "0x3153514a",
+        "gen": 1,
+        "pattern": 0,
+        "armed": 0,
+        "result": 0,
+        "base": 60,
+        "page": 0,
+        "safe": 0,
+        "running": 0,
+        "pulse": 255
+      },
+      "start": 0,
+      "stop": 0,
+      "clock": 7
+    },
+    {
+      "name": "panel Play before external Stop",
+      "before": {
+        "tag": "0x3153514a",
+        "gen": 1,
+        "pattern": 0,
+        "armed": 0,
+        "result": 0,
+        "base": 60,
+        "page": 0,
+        "safe": 0,
+        "running": 0,
+        "pulse": 255
+      },
+      "during": {
+        "tag": "0x3153514a",
+        "gen": 1,
+        "pattern": 0,
+        "armed": 0,
+        "result": 0,
+        "base": 60,
+        "page": 0,
+        "safe": 0,
+        "running": 1,
+        "pulse": 6
+      },
+      "after": {
+        "tag": "0x3153514a",
+        "gen": 1,
+        "pattern": 0,
+        "armed": 0,
+        "result": 0,
+        "base": 60,
+        "page": 0,
+        "safe": 0,
+        "running": 1,
+        "pulse": 7
+      },
+      "start": 1,
+      "stop": 0,
+      "clock": 10
+    },
+    {
+      "name": "MIDI Stop of internally clocked Rhythm",
+      "before": {
+        "tag": "0x3153514a",
+        "gen": 1,
+        "pattern": 0,
+        "armed": 0,
+        "result": 0,
+        "base": 60,
+        "page": 0,
+        "safe": 0,
+        "running": 1,
+        "pulse": 7
+      },
+      "during": {
+        "tag": "0x3153514a",
+        "gen": 1,
+        "pattern": 0,
+        "armed": 0,
+        "result": 0,
+        "base": 60,
+        "page": 0,
+        "safe": 0,
+        "running": 1,
+        "pulse": 13
+      },
+      "after": {
+        "tag": "0x3153514a",
+        "gen": 1,
+        "pattern": 0,
+        "armed": 0,
+        "result": 0,
+        "base": 60,
+        "page": 0,
+        "safe": 0,
+        "running": 1,
+        "pulse": 14
+      },
+      "start": 0,
+      "stop": 0,
+      "clock": 7
+    },
+    {
+      "name": "16 external clocks then MIDI Stop",
+      "before": {
+        "tag": "0x3153514a",
+        "gen": 1,
+        "pattern": 0,
+        "armed": 0,
+        "result": 0,
+        "base": 60,
+        "page": 0,
+        "safe": 0,
+        "running": 1,
+        "pulse": 15
+      },
+      "during": {
+        "tag": "0x3153514a",
+        "gen": 1,
+        "pattern": 0,
+        "armed": 0,
+        "result": 0,
+        "base": 60,
+        "page": 0,
+        "safe": 0,
+        "running": 1,
+        "pulse": 22
+      },
+      "after": {
+        "tag": "0x3153514a",
+        "gen": 1,
+        "pattern": 0,
+        "armed": 0,
+        "result": 0,
+        "base": 60,
+        "page": 0,
+        "safe": 0,
+        "running": 1,
+        "pulse": 23
+      },
+      "start": 0,
+      "stop": 0,
+      "clock": 8
+    },
+    {
+      "name": "panel reset to stopped",
+      "before": {
+        "tag": "0x3153514a",
+        "gen": 1,
+        "pattern": 0,
+        "armed": 0,
+        "result": 0,
+        "base": 60,
+        "page": 0,
+        "safe": 0,
+        "running": 1,
+        "pulse": 23
+      },
+      "during": {
+        "tag": "0x3153514a",
+        "gen": 1,
+        "pattern": 0,
+        "armed": 0,
+        "result": 0,
+        "base": 60,
+        "page": 0,
+        "safe": 0,
+        "running": 0,
+        "pulse": 255
+      },
+      "after": {
+        "tag": "0x3153514a",
+        "gen": 1,
+        "pattern": 0,
+        "armed": 0,
+        "result": 0,
+        "base": 60,
+        "page": 0,
+        "safe": 0,
+        "running": 0,
+        "pulse": 255
+      },
+      "start": 0,
+      "stop": 1,
+      "clock": 9
+    }
+  ],
+  "picker": {
+    "pad": 1,
+    "tried": [
+      {
+        "pad": 1,
+        "status7f": {
+          "mode": 3,
+          "owned": 1,
+          "mod_check": 1,
+          "frames": [
+            0,
+            0,
+            0,
+            24
+          ]
+        },
+        "grid": {
+          "tag": "0x3153514a",
+          "gen": 1,
+          "pattern": 0,
+          "armed": 0,
+          "result": 0,
+          "base": 60,
+          "page": 0,
+          "safe": 0,
+          "running": 0,
+          "pulse": 255
+        }
+      }
+    ]
+  },
+  "gesture_toggles": false,
+  "realtime_toggles": false,
+  "external_clock_toggles": true,
+  "internal_stop_alone": false,
+  "internal_stop_after_clock": false,
+  "result": "measured",
+  "recorded": "2026-12-22",
+  "firmware_sha256": "726cec727bbb2c7e10b24886b8d6661d01ad82f8f55639e5d378dd6d7d2fad43",
+  "circuitbuddy_main": "9ca909d52e397050d3e275910d8e25adc21e8414",
+  "limitations": "Disposable module-only virtual card; no saved pattern/audio assertion, no firmware transport implementation, no physical hardware evidence."
+}
