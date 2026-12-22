@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-3.0-only
+cmake_minimum_required(VERSION 3.15)
+project(rhythm_dsp LANGUAGES C CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(DSP56300_SOURCE "" CACHE PATH "Your dsp56300 checkout (one with source/dsp56kEmu/shi.h)")
+if(NOT EXISTS "${DSP56300_SOURCE}/source/dsp56kEmu/shi.h")
+  message(FATAL_ERROR "Set DSP56300_SOURCE to a dsp56300 checkout that has the SHI (2026-09 or later)")
+endif()
+set(DSP56300_DEBUGGER OFF CACHE BOOL "" FORCE)
+add_subdirectory("${DSP56300_SOURCE}" upstream EXCLUDE_FROM_ALL)
+add_executable(rhythm-dsp rhythm_dsp.cpp)
+target_link_libraries(rhythm-dsp PRIVATE dsp56kEmu)
