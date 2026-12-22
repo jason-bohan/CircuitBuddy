@@ -20,8 +20,9 @@ INF our guess, see the CC table in docs/RHYTHM_DSP_LINK.md):
 - the note shifts the pitch in semitones from 60 (OBS); CC 21 shifts it by (value - 64)
   semitones, clamped to 4..124 as the firmware does (OBS clamp, INF scale)
 - CC 8 picks the track's sample slot (OBS), CC 29 level (OBS, INF curve), CC 30 pan (OBS,
-  INF equal-power law), CC 27 filter and CC 28 resonance (OBS): below 64 a low-pass,
-  above 64 a high-pass, 64 open (INF, as the Rhythm's filter knob behaves)
+  INF equal-power law), CC 26 high-pass and CC 27 low-pass filters with CC 28 resonance:
+  separate filters, as the Circuit Rhythm programmer's reference v5.2 lists them, with
+  CC 26 at 0 and CC 27 at 127 open (the CCs from the reference, INF cutoff curves)
 - start, length, distortion, reverb and delay are not modelled; neither are the Track 8
   engines (303, Rings and the others), which wait for the sound-chip work
 - NativeSequencer plays the native pattern rows (the ones Buddy Grid writes) on the clock
@@ -33,7 +34,8 @@ import math
 import struct
 
 RATE = 48046.875          # the DSP's frame rate: 32-frame blocks of about 0.666 ms
-FILTER_CC, RESONANCE_CC, PITCH_CC, SLOT_CC, LEVEL_CC, PAN_CC = 27, 28, 21, 8, 29, 30
+HPF_CC, LPF_CC, RESONANCE_CC, PITCH_CC, SLOT_CC, LEVEL_CC, PAN_CC = 26, 27, 28, 21, 8, 29, 30
+FILTER_CC = LPF_CC          # the name before the two filters were split
 
 
 def read_wav(data):
@@ -58,9 +60,10 @@ def read_wav(data):
 class Track:
     def __init__(self):
         self.slot, self.level, self.pan, self.pitch = 0, 100, 64, 64
-        self.cutoff, self.resonance = 64, 0
+        self.cutoff, self.highpass, self.resonance = 127, 0, 0
         self.voice = None          # [sample, position, step, gain]
-        self.low = self.band = 0.0
+        self.low = self.band = 0.0          # the low-pass filter's state
+        self.hlow = self.hband = 0.0        # the high-pass filter's state
 
 
 class RhythmVoices:
@@ -119,8 +122,10 @@ class RhythmVoices:
             t.pan = value
         elif number == PITCH_CC:
             t.pitch = min(124, max(4, value))
-        elif number == FILTER_CC:
+        elif number == LPF_CC:
             t.cutoff = value
+        elif number == HPF_CC:
+            t.highpass = value
         elif number == RESONANCE_CC:
             t.resonance = value
 
@@ -159,15 +164,12 @@ class RhythmVoices:
         gain = velocity * (t.level / 127) ** 2
         angle = t.pan / 127 * math.pi / 2
         gl, gr = gain * math.cos(angle), gain * math.sin(angle)
-        # A state-variable filter: low-pass below 64, high-pass above, open at 64.
-        mode = 0 if t.cutoff == 64 else -1 if t.cutoff < 64 else 1
-        if mode < 0:
-            hz = 80 * 2 ** (t.cutoff / 63 * 8)                 # 80 Hz .. about 20 kHz
-        else:
-            hz = 20 * 2 ** ((t.cutoff - 64) / 63 * 9)          # 20 Hz .. about 10 kHz
-        f = 2 * math.sin(math.pi * min(hz, RATE / 6) / RATE)
+        # Two state-variable filters in a row: a low-pass (open at 127) and a high-pass (open at 0).
+        lp, hp = t.cutoff < 127, t.highpass > 0
+        f = 2 * math.sin(math.pi * min(80 * 2 ** (t.cutoff / 127 * 8), RATE / 6) / RATE)    # 80 Hz .. 20 kHz
+        fh = 2 * math.sin(math.pi * min(20 * 2 ** (t.highpass / 127 * 9), RATE / 6) / RATE)  # 20 Hz .. 10 kHz
         q = 1.0 - t.resonance / 127 * 0.9
-        low, band, end = t.low, t.band, len(data) - 1
+        low, band, hlow, hband, end = t.low, t.band, t.hlow, t.hband, len(data) - 1
         for i in range(frames):
             at = int(pos)
             if at >= end:
@@ -176,16 +178,20 @@ class RhythmVoices:
             frac = pos - at
             x = data[at] + (data[at + 1] - data[at]) * frac
             pos += step
-            if mode:
+            if lp:
                 low += f * band
-                high = x - low - q * band
-                band += f * high
-                x = low if mode < 0 else high
+                band += f * (x - low - q * band)
+                x = low
+            if hp:
+                hlow += fh * hband
+                high = x - hlow - q * hband
+                hband += fh * high
+                x = high
             left[i] += x * gl
             right[i] += x * gr
         else:
             t.voice[1] = pos
-        t.low, t.band = low, band
+        t.low, t.band, t.hlow, t.hband = low, band, hlow, hband
 
 
 def wav_bytes(pcm, rate=RATE):
