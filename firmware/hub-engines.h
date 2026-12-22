@@ -5,7 +5,11 @@
    - AF 119 10..15, a number 3-8 tapped in Sample: that rack slot in front, its engine
      page, or Choose engine while it has none. AF 119 9 (number 2): the WTS page.
    - AF 108 slot*4+action, a number held: 3 opens Choose engine, 0/1 step it, 2 picks.
-     On the FM-1, SELECT steps and SEL picks. Drum Kit and Formant need the bridge.
+     On the FM-1, SELECT steps and SEL picks. Formant needs the bridge.
+   - Drum Kit (kind 1, one step below WTS) plays the Rhythm's own eight drum tracks, as the
+     bridge's drum slot does without a Buddy kit: key k plays track (k-29)%8, note 60 on that
+     track's channel. The FM-1 shows the pack's kit page. A Buddy kit (16 sounds rendered on
+     the FM-1, kit locks) still needs the bridge.
    - A5 24..48 vel (the slot keyboard) and A5 127 63/65 (Up/Down): the slot's engine
      plays live, two octaves below the FM-1's keys, as the bridge plays it.
    Track 2's keyboard plays its WTS (slot 1) the same way, or its Bass once that is chosen.
@@ -16,12 +20,29 @@
 static uint8_t hub_focus;     /* rack slot in front in Buddy Grid: 1 Track 2's WTS, 2..7, 0 none */
 static uint32_t hub_pads;     /* slot keyboard keys held, bit = key 0..24 */
 static uint8_t hub_pads_at;   /* the FM-1 octave they sounded at */
-static const char *const hub_ready[8]={"","","Engine: WTS","Engine: Resample","Engine: Bass",
+static const char *const hub_ready[8]={"","Engine: Drum Kit","Engine: WTS","Engine: Resample","Engine: Bass",
                                        "Engine: Chord","Engine: FM","Engine: Organ"};
 
+/* The bridge's drum slot (engine-slots.js kit.drumNote): the Rhythm plays its own track. */
+static void hub_drum(unsigned pitch,unsigned velocity){
+    unsigned ch=direct.channels[(pitch-29u)%8u];
+    if(!direct.connected || ch>=15 || !plat_midi_out_room(TO_USB))return;
+    plat_midi_send((velocity?9u:8u)|((velocity?0x90u:0x80u)+ch)<<8|(60u<<16)|(velocity<<24),TO_USB);
+}
+/* The hub's kit page for a Drum Kit slot: the dock's read-only view of the pack's kit. */
+static void hub_kit_view(void){
+    if(!cb_direct_kit || cb_page!=CB_KIT){direct.kit_ready=0;cb_direct_kit=1;cb_enter(CB_KIT);}
+    if(direct.known_project && !direct.kit_ready && !direct.kit_loading && !direct.kit_pending && !direct_writing()){
+        if(direct.job!=DR_IDLE){direct_end();direct.quiet=plat_ms()+250;}
+        direct.kit_pending=1;
+    }
+    cb_kit_dirty=1;cb_dirty=1;
+}
+static int hub_kind(unsigned slot){return slot>=2 && slot<=7 && track_kind[slot-2]>=1 && track_kind[slot-2]<=7;}
 static void hub_note(unsigned slot,unsigned pitch,unsigned velocity){
     unsigned kind=slot==1?2u:track_kind[slot-2];
-    if(slot==1 && track_two_bass_armed)bass_note(BASS_TRACK_TWO_SLOT,pitch,velocity,TRACK_TWO_BASS_OWNER);
+    if(slot!=1 && kind==1)hub_drum(pitch,velocity);
+    else if(slot==1 && track_two_bass_armed)bass_note(BASS_TRACK_TWO_SLOT,pitch,velocity,TRACK_TWO_BASS_OWNER);
     else if(kind==4)bass_note(slot-2,pitch,velocity,2);
     else if(kind==3){if(velocity)track_trigger(slot-2,pitch,velocity);}
     else if(kind)synth_arp_key(slot,kind,pitch,velocity,1);
@@ -34,15 +55,16 @@ static void hub_release(void){
     hub_pads=0;
 }
 static void hub_reset(void){hub_release();hub_focus=0;}
-/* Choose engine on the hub offers what the FM-1 plays alone: WTS to Organ. */
-static void hub_step(int sel){cb_slot_kind=2+cb_bound((int)cb_slot_kind-2+sel,5);}
+/* Choose engine on the hub offers what the FM-1 plays alone: Drum Kit, then WTS to Organ. */
+static void hub_step(int sel){cb_slot_kind=1+cb_bound((int)cb_slot_kind-1+sel,6);}
 static void hub_choose(void){
     unsigned slot=cb_slot_number,kind=cb_slot_kind;
-    if(slot<2 || slot>7 || kind<2 || kind>7)return;
+    if(slot<2 || slot>7 || kind<1 || kind>7)return;
     hub_release();
     cb_assign_track(slot,kind);
     hub_focus=(uint8_t)slot;
     cb_focus_slot(slot,kind);
+    if(kind==1)hub_kit_view();
     direct_status(hub_ready[kind]);
 }
 /* Track 2 held: the FM-1's picker, with no bridge token (SEL then switches on the FM-1). */
@@ -56,7 +78,7 @@ static void hub_t2_open(void){
 static void hub_open(unsigned slot){
     unsigned kind=track_kind[slot-2];
     cb_focus_slot(slot,0);       /* Choose engine, on the slot's engine while it has one */
-    cb_slot_kind=kind>=2 && kind<=7?kind:2;
+    cb_slot_kind=kind>=1 && kind<=7?kind:2;
     cb_dirty=1;
 }
 static int hub_formant_event(unsigned status,unsigned key,unsigned v);
@@ -74,7 +96,10 @@ static int hub_event(unsigned status,unsigned key,unsigned v){
                 t2_pick_close();cb_track_fx=0;wts_focus=0;cb_select_take(TRACK_LOCAL);
                 cb_slot_number=1;cb_slot_kind=2;cb_enter(CB_SYNTH);
             }
-        }else if(track_kind[slot-2]>=2 && track_kind[slot-2]<=7)cb_focus_slot(slot,track_kind[slot-2]);
+        }else if(hub_kind(slot)){
+            cb_focus_slot(slot,track_kind[slot-2]);
+            if(track_kind[slot-2]==1)hub_kit_view();
+        }
         else hub_open(slot);
         return 0;                /* the dock's own row handling still sees it */
     }
@@ -89,7 +114,7 @@ static int hub_event(unsigned status,unsigned key,unsigned v){
         }
         return 1;
     }
-    if(status==0xa5 && (hub_focus==1 || (hub_focus>=2 && track_kind[hub_focus-2]>=2 && track_kind[hub_focus-2]<=7))){
+    if(status==0xa5 && (hub_focus==1 || hub_kind(hub_focus))){
         if(key==127){
             if(v==63 || v==65){hub_release();cb_keyboard_octave((int)cb_octave+(v==65?1:-1));}
         }else if(key>=24 && key<=48){
