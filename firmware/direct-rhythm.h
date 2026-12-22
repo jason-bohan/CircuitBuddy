@@ -58,6 +58,8 @@ static void rs_poll(void);
 static void rs_failed(void);
 static void rs_cancel(void);
 static void rs_reset(void);
+static int hub_event(unsigned status,unsigned key,unsigned v);   /* hub-engines.h */
+static void hub_reset(void);
 /* A file is being written: navigation and taps must not cut it off half way. */
 static int direct_writing(void){return direct.job==DR_KNOB_WRITE || direct.job==DR_TAKE_WRITE;}
 /* Each Buddy name's takes in the loaded pack, by zone (low, middle, high C) and side
@@ -477,6 +479,7 @@ static void direct_poll_link(unsigned lost){
         unsigned was=direct.host;
         if(was_rhythm)direct_retire_wave();
         direct_kit_clear();direct_cache_clear();
+        hub_reset();
         memset(&direct,0,sizeof direct);memset(&bp_ks,0,sizeof bp_ks);rs_reset();
         direct.host=host;
         if(host==USBH_CONNECTED){
@@ -527,8 +530,13 @@ static int direct_event(uint32_t pkt){
             if(mask)direct_status("Finding presets in pack");
             cb_dirty=1;
         }
+        if(mask)hub_reset();   /* 08blunt.mod owns the pads now, not Buddy Grid */
         direct.bp_mask=mask;direct.bp_last=plat_ms();return 1;
     }
+    /* Buddy Grid's engines without the bridge (hub-engines.h). Only Buddy Grid sends AF 119,
+       so it also ends a Buddy Play session that 08blunt.mod left behind. */
+    if(cin==10 && status==0xaf && key==119 && v>=9 && v<=15 && direct.bp_mask && !cb_module_view){direct.bp_mask=0;direct.bp_ready=0;cb_dirty=1;}
+    if(cin==10 && !cb_module_view && hub_event(status,key,v))return 1;
     /* 08blunt.mod's keyboard (Note on the Rhythm): Buddy Grid's channel-6 poly pressure,
        key 24 + semitone with the velocity (0 releases), key 127 = 63 / 65 octave down / up. */
     /* 08blunt.mod's Rhythm knobs: AF 80+knob, 64 + detents (Buddy Grid's relative words);
