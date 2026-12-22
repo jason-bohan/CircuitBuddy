@@ -1,0 +1,201 @@
+"""The Circuit Rhythm's sound for the test hub: a simple sample player.
+
+The real Rhythm plays every track on its DSP56724 sound chip (docs/RHYTHM_DSP_LINK.md).
+Until that program runs in an emulator, this player stands in for it in the linked tests
+and the hub walk-through (tests/linked/hub_walkthrough.py): each track plays the pack
+sample in its slot, one voice a track, with the track's level, pan, pitch and filter.
+
+The interface is what the sound-chip work will feed later, so the walk-through does not
+change when the real program replaces this player:
+
+    voices.note_on(track, note, velocity)   # track 0-7; note 60 plays the sample as recorded
+    voices.note_off(track, note)
+    voices.cc(track, number, value)          # as the Rhythm receives it on the track's channel
+    voices.render(frames) -> bytes           # 16-bit stereo at RATE, in any number of frames
+
+What this player models, and how sure each part is (OBS observed on the Renode Rhythm,
+INF our guess, see the CC table in docs/RHYTHM_DSP_LINK.md):
+
+- a note-on restarts the track's one voice; a note-off on a one-shot sample does nothing (OBS)
+- the note shifts the pitch in semitones from 60 (OBS); CC 21 shifts it by (value - 64)
+  semitones, clamped to 4..124 as the firmware does (OBS clamp, INF scale)
+- CC 8 picks the track's sample slot (OBS), CC 29 level (OBS, INF curve), CC 30 pan (OBS,
+  INF equal-power law), CC 27 filter and CC 28 resonance (OBS): below 64 a low-pass,
+  above 64 a high-pass, 64 open (INF, as the Rhythm's filter knob behaves)
+- start, length, distortion, reverb and delay are not modelled; neither are the Track 8
+  engines (303, Rings and the others), which wait for the sound-chip work, nor the
+  Rhythm's own sequencer
+
+Stdlib only: CI has no numpy.
+"""
+import array
+import math
+import struct
+
+RATE = 48046.875          # the DSP's frame rate: 32-frame blocks of about 0.666 ms
+FILTER_CC, RESONANCE_CC, PITCH_CC, SLOT_CC, LEVEL_CC, PAN_CC = 27, 28, 21, 8, 29, 30
+
+
+def read_wav(data):
+    """(rate, mono samples as floats -1..1) from a 16-bit PCM WAV; stereo is mixed to mono."""
+    if data[:4] != b"RIFF" or data[8:12] != b"WAVE":
+        raise ValueError("not a WAV")
+    at, rate, channels, pcm = 12, 44100, 1, b""
+    while at + 8 <= len(data):
+        kind, size = data[at:at + 4], struct.unpack_from("<I", data, at + 4)[0]
+        body = data[at + 8:at + 8 + size]
+        if kind == b"fmt ":
+            _, channels, rate = struct.unpack_from("<HHI", body)
+        elif kind == b"data":
+            pcm = body
+        at += 8 + size + (size & 1)
+    samples = array.array("h", pcm[:len(pcm) // 2 * 2])
+    if channels == 2:
+        samples = array.array("h", ((samples[i] + samples[i + 1]) // 2 for i in range(0, len(samples) - 1, 2)))
+    return rate, [s / 32768.0 for s in samples]
+
+
+class Track:
+    def __init__(self):
+        self.slot, self.level, self.pan, self.pitch = 0, 100, 64, 64
+        self.cutoff, self.resonance = 64, 0
+        self.voice = None          # [sample, position, step, gain]
+        self.low = self.band = 0.0
+
+
+class RhythmVoices:
+    """Eight tracks of sample playback. samples: {slot: WAV bytes} for the loaded pack;
+    slots and levels: the project's sample slot and saved level for each track."""
+
+    def __init__(self, samples, slots=(), levels=()):
+        self.samples = {}
+        for slot, data in samples.items():
+            try:
+                self.samples[slot] = read_wav(data)
+            except (ValueError, struct.error):
+                pass
+        self.tracks = [Track() for _ in range(8)]
+        for t, slot in enumerate(slots):
+            self.tracks[t].slot = slot
+        for t, level in enumerate(levels):
+            if level:
+                self.tracks[t].level = level
+        self.played = []           # (track, slot, note, velocity) for each voice started
+
+    @classmethod
+    def from_card(cls, card):
+        """From tools/rhythm_card.py's SyntheticCard: its pack's samples and its project's
+        slots and levels."""
+        from rhythm_card import SLOTS_AT, VOLUME_AT, TRACK_STRIDE
+        image = next(iter(card.projects.values()))[1] if card.projects else b""
+        slots = [image[SLOTS_AT + t] for t in range(8)] if image else ()
+        levels = [image[VOLUME_AT + TRACK_STRIDE * t] for t in range(8)] if image else ()
+        return cls({slot: data for slot, (_, data) in card.samples.items()}, slots, levels)
+
+    # --- what the Rhythm receives ------------------------------------------------
+    def note_on(self, track, note, velocity):
+        if not velocity:
+            return self.note_off(track, note)
+        t = self.tracks[track]
+        sample = self.samples.get(t.slot)
+        if sample is None:
+            return
+        rate, data = sample
+        semis = (note - 60) + (t.pitch - 64)
+        t.voice = [data, 0.0, rate / RATE * 2 ** (semis / 12), velocity / 127]
+        t.low = t.band = 0.0
+        self.played.append((track, t.slot, note, velocity))
+
+    def note_off(self, track, note):
+        """One-shot samples play to their end."""
+
+    def cc(self, track, number, value):
+        t = self.tracks[track]
+        if number == SLOT_CC:
+            t.slot, t.voice = value, None      # the firmware stops the track first
+        elif number == LEVEL_CC:
+            t.level = value
+        elif number == PAN_CC:
+            t.pan = value
+        elif number == PITCH_CC:
+            t.pitch = min(124, max(4, value))
+        elif number == FILTER_CC:
+            t.cutoff = value
+        elif number == RESONANCE_CC:
+            t.resonance = value
+
+    def midi(self, msg, channels=tuple(range(8))):
+        """A channel message on the Rhythm's MIDI input; channels: each track's channel (0-15)."""
+        if not msg or msg[0] < 0x80 or msg[0] >= 0xF0 or (msg[0] & 15) not in channels:
+            return
+        track, kind = channels.index(msg[0] & 15), msg[0] & 0xF0
+        if kind == 0x90 and len(msg) > 2:
+            self.note_on(track, msg[1], msg[2])
+        elif kind == 0x80 and len(msg) > 1:
+            self.note_off(track, msg[1])
+        elif kind == 0xB0 and len(msg) > 2:
+            self.cc(track, msg[1], msg[2])
+
+    # --- audio -------------------------------------------------------------------
+    def sounding(self):
+        return any(t.voice for t in self.tracks)
+
+    def render(self, frames):
+        """The next frames of output, 16-bit little-endian stereo."""
+        left, right = [0.0] * frames, [0.0] * frames
+        for t in self.tracks:
+            if t.voice:
+                self._play(t, left, right, frames)
+        out = array.array("h", bytes(4 * frames))
+        for i in range(frames):
+            out[2 * i] = max(-32768, min(32767, int(left[i] * 32767)))
+            out[2 * i + 1] = max(-32768, min(32767, int(right[i] * 32767)))
+        return out.tobytes()
+
+    def _play(self, t, left, right, frames):
+        data, pos, step, velocity = t.voice
+        gain = velocity * (t.level / 127) ** 2
+        angle = t.pan / 127 * math.pi / 2
+        gl, gr = gain * math.cos(angle), gain * math.sin(angle)
+        # A state-variable filter: low-pass below 64, high-pass above, open at 64.
+        mode = 0 if t.cutoff == 64 else -1 if t.cutoff < 64 else 1
+        if mode < 0:
+            hz = 80 * 2 ** (t.cutoff / 63 * 8)                 # 80 Hz .. about 20 kHz
+        else:
+            hz = 20 * 2 ** ((t.cutoff - 64) / 63 * 9)          # 20 Hz .. about 10 kHz
+        f = 2 * math.sin(math.pi * min(hz, RATE / 6) / RATE)
+        q = 1.0 - t.resonance / 127 * 0.9
+        low, band, end = t.low, t.band, len(data) - 1
+        for i in range(frames):
+            at = int(pos)
+            if at >= end:
+                t.voice = None
+                break
+            frac = pos - at
+            x = data[at] + (data[at + 1] - data[at]) * frac
+            pos += step
+            if mode:
+                low += f * band
+                high = x - low - q * band
+                band += f * high
+                x = low if mode < 0 else high
+            left[i] += x * gl
+            right[i] += x * gr
+        else:
+            t.voice[1] = pos
+        t.low, t.band = low, band
+
+
+def wav_bytes(pcm, rate=RATE):
+    """A 16-bit stereo WAV around rendered frames. The header holds the rate rounded to whole Hz."""
+    rate = round(rate)
+    return (b"RIFF" + struct.pack("<I", 36 + len(pcm)) + b"WAVEfmt "
+            + struct.pack("<IHHIIHH", 16, 1, 2, rate, rate * 4, 4, 16)
+            + b"data" + struct.pack("<I", len(pcm)) + pcm)
+
+
+def peak_db(pcm):
+    """The loudest sample in rendered frames, dBFS."""
+    samples = array.array("h", pcm)
+    top = max((abs(s) for s in samples), default=0)
+    return 20 * math.log10(top / 32768) if top else -180.0

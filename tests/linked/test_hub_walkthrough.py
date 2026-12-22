@@ -67,6 +67,17 @@ class Walkthrough(unittest.TestCase):
             self.assertGreater(len(wav), 44 + 4 * 4410, f"{sid}: a tenth of a second at least")
         self.assertIsNone(by_id["fm1-home"]["sound"], "a silent step keeps no WAV")
 
+    def test_the_rhythm_is_heard(self):
+        by_id = {s["id"]: s for s in self.steps}
+        # a kit pad plays its row's sample: the Snare (slot 1) on Track 2
+        self.assertEqual(by_id["grid-kit-pad"]["rhythm_voices"], [[1, 1, 60, 96]])
+        # Buddy Play: the FM-1 picks the Buddy take (CC 8 to slot 80) on tracks 4-6 and plays C, E and G
+        self.assertEqual(by_id["bp-keys"]["rhythm_voices"], [[3, 80, 60, 100], [4, 80, 64, 100], [5, 80, 67, 100]])
+        for sid in ("grid-kit-pad", "grid-finger-drums", "bp-keys", "bp-rhythm-keys"):
+            wav = (Path(self.out.name) / by_id[sid]["rhythm_sound"]).read_bytes()
+            self.assertEqual(wav[:4], b"RIFF", sid)
+        self.assertIsNone(by_id["fm1-keys"]["rhythm_sound"], "FM-1 keys on its own channel stay off the Rhythm")
+
     def test_a_resample_take_reaches_the_card_whole(self):
         written = [s for s in self.steps if s["id"] == "fm1-resample-write"][0]
         self.assertEqual(written["state"]["card_writes"], 1)

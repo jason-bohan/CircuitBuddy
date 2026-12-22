@@ -9,6 +9,9 @@ presses what a player would press, then keeps:
 - every message that crossed the hub during the step, both ways, named as Chain.hub_log_text names them
 - the FM-1 state that changed (cb_page, overlays, focus, ...), the notes the module played on the Rhythm,
   and Buddy Grid's status words
+- what each unit played: the FM-1's own output (the host's WAV) and the Rhythm's, from a sample
+  player that plays each track's pack sample for the notes and CCs that reached the Rhythm
+  (tools/rhythm_voice.py, a stand-in for its sound chip)
 - a verdict: "ok" when every expected value held, "known gap" when the step needs a job only the
   laptop bridge does today (with the roadmap item), "finding" when something else did not hold
 
@@ -39,6 +42,8 @@ ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 from chain import BUTTONS, Chain, build_serve_host, hub_label  # noqa: E402
 from rhythm_standin import RhythmStandin  # noqa: E402
+from rhythm_voice import RATE, RhythmVoices, read_wav, wav_bytes
+from rhythm_voice import peak_db as pcm_peak_db  # noqa: E402
 
 # Rhythm buttons as Buddy Grid numbers them (rhythm-companion/grid.c; 0-7 are the numbers)
 SAMPLE, NOTE, VELOCITY, PATTERN_SETTINGS, PATTERNS, MIXER = 8, 9, 10, 12, 13, 14
@@ -70,6 +75,7 @@ CARD = {"name": "Walk Kit", "slots": [0, 1, 0, 0, 0, 0, 0, 0],
 # Each step: id, the group it belongs to, what a player does (words for the listen-only page), the
 # actions, the FM-1 values it should leave, and, where the hub can't do it yet, the bridge-only job
 # it waits on (the hub roadmap's item number). Steps run in order on one rig, as a player would.
+# sound=True/False: the FM-1's output is heard or silent; rsound the same for the Rhythm's player.
 def rhythm_tap(*buttons):
     return [("rtap", b) for b in buttons]
 
@@ -97,11 +103,11 @@ STEPS = [
     dict(id="grid-sample-kit", group="Buddy Grid", do="Rhythm: tap Sample, then 1 (the drum kit).",
          act=rhythm_tap(SAMPLE, 0), expect={"cb_page": CB_DRUM}),
     dict(id="grid-kit-pad", group="Buddy Grid", do="Rhythm: tap the Snare row's first pad (pad 9).",
-         act=pad(8) + [("wait", 1200)], expect={"cb_page": CB_DRUM, "direct_slot": 1}),
+         act=pad(8) + [("wait", 1200)], expect={"cb_page": CB_DRUM, "direct_slot": 1}, rsound=True),
     dict(id="grid-finger-drums", group="Buddy Grid",
          do="Rhythm: hold kit pad 21 (Track 1's finger drum), then pad 22 with it; let go.",
          act=[("pad", 20), ("wait", 120), ("pad", 21), ("wait", 120), ("padup", 20), ("padup", 21), ("wait", 200)],
-         expect={"cb_page": CB_KIT}),
+         expect={"cb_page": CB_KIT}, rsound=True),
     dict(id="grid-sample-wts", group="Buddy Grid", do="Rhythm: tap Sample, then 2 (Track 2, WTS).",
          act=rhythm_tap(SAMPLE, 1), expect={"cb_page": CB_SYNTH}),
     dict(id="grid-wts-keys", group="Buddy Grid", do="Rhythm: play pads 25 and 29 (C and E) on the Track 2 keyboard.",
@@ -273,14 +279,14 @@ STEPS = [
          act=rhythm_tap(3, 4, 5) + [("wait", 3000)], expect={"cb_page": CB_BUDDY_PLAY, "bp_ready": 2}),
     dict(id="bp-keys", group="Buddy Play", scene="buddy-play", do="FM-1: hold C, E and G, then let go.",
          act=[("key", 7, 100), ("key", 11, 100), ("key", 14, 100), ("wait", 400), ("key", 7, 0), ("key", 11, 0),
-              ("key", 14, 0), ("wait", 200)]),
+              ("key", 14, 0), ("wait", 200)], rsound=True),
     dict(id="bp-preset", group="Buddy Play", scene="buddy-play", do="FM-1: turn PRESET one step.",
          act=[("turn", "PRESET", 1), ("wait", 1500)]),
     dict(id="bp-knob", group="Buddy Play", scene="buddy-play", do="FM-1: turn K1 three steps.",
          act=[("turn", "K1", 3), ("wait", 300)]),
     dict(id="bp-rhythm-keys", group="Buddy Play", scene="buddy-play",
          do="Rhythm: tap Note (the pads become a keyboard), play pad 25.",
-         act=rhythm_tap(NOTE) + pad(24, 300)),
+         act=rhythm_tap(NOTE) + pad(24, 300), rsound=True),
     dict(id="bp-release", group="Buddy Play", scene="buddy-play", do="Rhythm: tap Note, then 4, 5 and 6 (no tracks).",
          act=rhythm_tap(NOTE, 3, 4, 5) + [("wait", 300)]),
 ]
@@ -312,6 +318,18 @@ def holds(want, got):
 
 
 # --- running -------------------------------------------------------------------------------------
+class Stamped(list):
+    """A list that keeps the time of each append (the stand-in's note_port calls)."""
+
+    def __init__(self, clock):
+        super().__init__()
+        self.clock, self.times = clock, []
+
+    def append(self, item):
+        self.times.append(self.clock())
+        super().append(item)
+
+
 class Walk:
     def __init__(self, out, host, image=None, card=CARD, **chain):
         self.out = Path(out)
@@ -320,6 +338,11 @@ class Walk:
         if image:                           # another Rhythm module in place of Buddy Grid
             self.c.rhythm = RhythmStandin(image=image.read_bytes(), pack=7)
         self.c.card.accept_writes = True     # a Resample SAVE writes to this synthetic card, never a real one
+        # The Rhythm's sound: notes the module plays (note_port) and channel messages from the FM-1,
+        # each at the FM-1 time it happened, into a sample player of the card's pack
+        self.c.rhythm.notes = Stamped(lambda: self.c.fm1_ms)
+        self.voices = RhythmVoices.from_card(self.c.card)
+        self.rhythm_ms = None
         self.held = set()
         self.state = {}
 
@@ -380,6 +403,29 @@ class Walk:
         match = re.search(r"peak (-?[\d.]+) dBFS", lines[-1])
         return float(match.group(1)) if match else -180.0
 
+    def rhythm_sound(self, log_at, notes_at, start, end):
+        """Render the Rhythm from start to end ms: the notes and messages that reached it in order."""
+        c, voices = self.c, self.voices
+        for slot, (_, data) in c.card.samples.items():   # a take written this run joins the pack
+            if slot not in voices.samples:
+                voices.samples[slot] = read_wav(data)
+        notes = c.rhythm.notes
+        events = [(ms, 0, i, ("midi", m)) for i, (ms, way, m) in enumerate(c.hub_log[log_at:])
+                  if way == "F->R" and 0x80 <= m[0] < 0xF0]
+        events += [(notes.times[i], 1, i, ("note", notes[i])) for i in range(notes_at, len(notes))]
+        at, pcm = (start if self.rhythm_ms is None else self.rhythm_ms), []
+        for ms, _, _, (kind, what) in sorted(events, key=lambda e: e[:3]):
+            pcm.append(voices.render(max(0, int((ms - at) * RATE / 1000))))
+            at = max(at, ms)
+            if kind == "midi":
+                voices.midi(what, c.rhythm.channels)
+            else:
+                track, note, velocity = what
+                voices.note_on(track & 7, note & 0x7F, velocity & 0x7F)
+        pcm.append(voices.render(max(0, int((end - at) * RATE / 1000))))
+        self.rhythm_ms = end
+        return b"".join(pcm)
+
     def read_state(self, keys):
         """FM-1 values, and card_writes: the files the synthetic card took whole (size and CRC right)."""
         state = {k: self.c.fm1_value(k) for k in keys if k != "card_writes"}
@@ -401,6 +447,12 @@ class Walk:
         if peak < SILENT_DB:
             (self.out / sound).unlink()
             sound = None
+        played_at = len(self.voices.played)
+        rpcm = self.rhythm_sound(log_at, notes_at, started, c.fm1_ms)
+        rpeak = pcm_peak_db(rpcm)
+        rsound = f"shots/{n:02d}-{s['id']}-rhythm.wav" if rpeak >= SILENT_DB else None
+        if rsound:
+            (self.out / rsound).write_bytes(wav_bytes(rpcm))
         state = self.read_state(sorted(set(STATE) | set(s.get("expect", {}))))
         state["peak_db"] = round(peak)
         changed = {k: (self.state.get(k), v) for k, v in state.items() if self.state.get(k) != v and k != "peak_db"}
@@ -408,6 +460,8 @@ class Walk:
         missed = {k: (want, state[k]) for k, want in s.get("expect", {}).items() if not holds(want, state[k])}
         if "sound" in s and (peak >= SILENT_DB) != s["sound"]:
             missed["sound"] = ("sound" if s["sound"] else "silence", f"{peak:.0f} dBFS")
+        if "rsound" in s and (rpeak >= SILENT_DB) != s["rsound"]:
+            missed["rsound"] = ("sound" if s["rsound"] else "silence", f"{rpeak:.0f} dBFS")
         if s.get("gap"):
             verdict = "known gap" if missed or not s.get("expect") else "ok (gap closed?)"
         else:
@@ -428,7 +482,9 @@ class Walk:
                     rhythm_heard=[bytes(m).hex(" ") for m in c.rhythm.received[recv_at:]],
                     grid_status={k: v for k, v in c.rhythm.status().items() if k in ("base", "page", "running",
                                                                                      "capture", "safe")},
-                    fm1_shot=shot, rhythm_shot=grid, sound=sound, peak_db=round(peak, 1))
+                    fm1_shot=shot, rhythm_shot=grid, sound=sound, peak_db=round(peak, 1),
+                    rhythm_sound=rsound, rhythm_peak_db=round(rpeak, 1),
+                    rhythm_voices=[list(v) for v in self.voices.played[played_at:]])
 
     def run(self, steps=STEPS, first=1):
         c = self.c
@@ -471,6 +527,7 @@ def log_text(steps):
         out.append(f"## step {s['n']} {s['id']}: {s['do']}")
         out.append(f"#  verdict {s['verdict']}; FM-1 page {s['page']}; FM-1 output "
                    + (f"peak {s['peak_db']:.0f} dBFS" if s["sound"] else "silent")
+                   + "; Rhythm " + (f"peak {s['rhythm_peak_db']:.0f} dBFS" if s["rhythm_sound"] else "silent")
                    + (f"; missed {json.dumps(s['missed'])}" if s["missed"] else "")
                    + (f"; {gap_text(s['gap'])}" if s["gap"] else ""))
         if s["changed"]:
@@ -515,7 +572,9 @@ def write_page(out, steps, compare=None):
             f"<b>{html.escape(str(s['page']))}</b></div><div class='row'>"
             f"<img src='{s['fm1_shot']}' width='240' height='240' alt='FM-1 screen'>"
             f"<div><img src='{s['rhythm_shot']}' alt='Rhythm pads'>"
-            + (f"<br><audio controls preload='none' src='{s['sound']}'></audio>" if s["sound"] else "") + "</div>"
+            + (f"<br>FM-1 <audio controls preload='none' src='{s['sound']}'></audio>" if s["sound"] else "")
+            + (f"<br>Rhythm <audio controls preload='none' src='{s['rhythm_sound']}'></audio>"
+               if s["rhythm_sound"] else "") + "</div>"
             f"<pre>{html.escape(chr(10).join(lines))}</pre>{extra}</div></section>")
     parts.append("</body></html>")
     (Path(out) / "index.html").write_text("".join(parts))
