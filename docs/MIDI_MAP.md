@@ -258,6 +258,9 @@ With the FM-1 hosting the Rhythm, nothing translates Buddy Grid's words, so the 
 | `AF 93`, Mixer open | Closes the mixer | `firmware/hub-controls.h` |
 | `AF 111`, Mixer closed, FM-1 Organ page | That organ's Rotor speed (not saved with the project) | `firmware/hub-controls.h` |
 | `CC 123` from Buddy Grid (double-tap Stop) | Silences the FM-1, then sends `CC 123` on all 16 Rhythm channels once | `firmware/hub-controls.h` |
+| `F0 00 20 29 00 60 10 0B F7` to the Rhythm, at connect and after a pack change | The Arrhythmia engine status: Track 8 is Formant only when the stock Formant engine is loaded, stable and published for the pack (the bridge's checks) | `firmware/hub-formant.h` |
+| `AF 119 15` (Sample + 8) with Formant on Track 8 | Reads the project if needed, then opens the FM-1's Formant page on Track 8's slot (preset), Tune (Vowel) and Start (Attack) | `firmware/hub-formant.h` |
+| `AF 96`/`80`, `AF 111`/`81`, `AF 82..87`, `A5`, Formant open, Mixer closed | Track 8's CC 21, 22 and 23..28, and its notes, on Track 8's channel; the FM-1's knobs and SEL send the same (CC 8 for the preset). A macro past Attack waits until the Rhythm has sent its value | `firmware/hub-formant.h` |
 | `A5 24..48 vel`, `A5 127 63/65`, Track 2 in front | Track 2's keyboard plays its WTS (not while Track 2 is the Bass) | `firmware/hub-engines.h` |
 | `AF 56..66` | The kit layout (pad positions, shape, edit), shown on the Finger Drums page; Buddy Grid keeps it itself | `firmware/hub-controls.h` |
 | `AF 112` | The kit state flags (Replace, play, capture) on the Finger Drums page | `firmware/hub-controls.h` |

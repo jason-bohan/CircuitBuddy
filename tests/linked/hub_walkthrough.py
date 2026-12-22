@@ -273,11 +273,11 @@ STEPS = [
     # --- Formant, on a pack whose Track 8 runs the Arrhythmia Formant engine (a fresh rig)
     dict(id="formant-open", group="Formant", scene="formant",
          do="With a Formant pack loaded: Rhythm: tap Sample, then 8 (Track 8 runs Formant).",
-         act=rhythm_tap(SAMPLE, 7) + [("wait", 300)], expect={"cb_page": CB_FORMANT}, gap=5),
+         act=rhythm_tap(SAMPLE, 7) + [("wait", 300)], expect={"cb_page": CB_FORMANT}),
     dict(id="formant-keys", group="Formant", scene="formant", do="Rhythm: play pads 25 and 29 on Track 8.",
          act=pad(24, 150) + pad(28, 150)),
     dict(id="formant-k1", group="Formant", scene="formant", do="FM-1: turn K1 four steps (Vowel).",
-         act=[("turn", "K1", 4), ("wait", 200)], expect={"formant_morph": ["ne", 0]}, gap=5),
+         act=[("turn", "K1", 4), ("wait", 200)], expect={"formant_morph": ["ne", 0]}),
     # --- Buddy Play: 08blunt.mod in place of Buddy Grid, a Buddy-named take on the card (a fresh rig)
     dict(id="bp-pick", group="Buddy Play", scene="buddy-play",
          do="With 08blunt.mod running: Rhythm: tap 4, 5 and 6 (Blunt's tracks).",

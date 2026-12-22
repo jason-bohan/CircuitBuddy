@@ -26,6 +26,7 @@ import zlib
 FILE = (0x00, 0x20, 0x29, 0x01, 0x63, 0x03)
 PROJECT_SIZE = 0x29484
 SLOTS_AT, VOLUME_AT, TRACK_STRIDE = 0x28CEC, 0x28D30, 41
+TUNE_AT = 0x28D20                  # each track's Tune, then Start (web/rhythm-kit.js)
 CHUNK = 7 * 16      # file bytes per data packet
 
 
@@ -37,9 +38,9 @@ def wav(pcm, rate=44100):
             + b"data" + struct.pack("<I", len(data)) + data)
 
 
-def project(name="", slots=(), volumes=()):
+def project(name="", slots=(), volumes=(), tunes=(), starts=()):
     """A native user project file: the RUSE header, its name, eight sample
-    slots and each track's saved level."""
+    slots and each track's saved level, Tune and Start."""
     image = bytearray(PROJECT_SIZE)
     image[0:4] = b"RUSE"
     image[4:8] = struct.pack("<I", PROJECT_SIZE)   # the file's own length, which the FM-1's direct read checks
@@ -49,6 +50,10 @@ def project(name="", slots=(), volumes=()):
         image[SLOTS_AT + i] = slot
     for i, level in enumerate(volumes):
         image[VOLUME_AT + TRACK_STRIDE * i] = level
+    for i, tune in enumerate(tunes):
+        image[TUNE_AT + TRACK_STRIDE * i] = tune
+    for i, start in enumerate(starts):
+        image[TUNE_AT + 1 + TRACK_STRIDE * i] = start
     return bytes(image)
 
 
@@ -63,7 +68,8 @@ class SyntheticCard:
         self.packs = {pack: pack_name}
         self.projects = {project_slot: (fixture.get("name") or "Project",
                                         project(fixture.get("name", ""), fixture.get("slots", ()),
-                                                fixture.get("volumes", ())))}
+                                                fixture.get("volumes", ()), fixture.get("tunes", ()),
+                                                fixture.get("starts", ())))}
         self.samples = {s["id"]: (s["name"], wav(s["pcm"], s.get("rate", 44100)))
                         for s in fixture.get("samples", ())}
         self.reads, self.writes = [], []

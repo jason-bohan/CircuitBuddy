@@ -1047,6 +1047,7 @@ static uint8_t cb_module_view;
 static void modules_reply(const uint8_t *p,unsigned n);
 #include "direct-rhythm.h"
 #include "hub-engines.h"
+#include "hub-formant.h"
 #include "hub-controls.h"
 #include "rhythm-modules.h"
 #include "buddy-play-direct.h"
@@ -2601,6 +2602,9 @@ int app_expect(const char *what,int *got){
         *got=sum&0x7fffffffu;
     }
     else if(!strcmp(what,"direct_slot"))*got=cb_drum_slot;
+    else if(!strcmp(what,"hf_state"))*got=hf_state;
+    else if(!strcmp(what,"have_map"))*got=direct.have_map;
+    else if(!strcmp(what,"track8_channel"))*got=direct.channels[7];
     else if(!strcmp(what,"direct_view"))*got=cb_direct_view;
     else if(!strcmp(what,"direct_cached"))*got=cb_drum_cached;
     else if(!strcmp(what,"direct_peak"))*got=cb_drum_peaks[0]*128+cb_drum_peaks[1];
@@ -2653,6 +2657,7 @@ int app_expect(const char *what,int *got){
     else if(!strcmp(what,"mixer_return"))*got=mixer_return;
     else if(!strcmp(what,"mixer_boost"))*got=mixer_boost;
     else if(!strcmp(what,"formant_morph"))*got=formant_morph;
+    else if(!strcmp(what,"formant_attack"))*got=formant_attack;
     else if(!strcmp(what,"formant_preset"))*got=formant_preset;
     else if(!strcmp(what,"formant_shift"))*got=formant_extra[FORMANT_SHIFT];
     else if(!strcmp(what,"formant_known"))*got=formant_known;

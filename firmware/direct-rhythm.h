@@ -23,7 +23,7 @@ static struct {
     int8_t bp_pad_octave;           /* pending octave steps from the Rhythm's Up/Down */
     int8_t bp_out_turn;             /* Mixer held in 08blunt.mod: pending Output detents for the Buddy Play tracks */
     int8_t bp_turn[16];             /* pending Rhythm knob detents from 08blunt.mod: macros, then with Sample Rec held */
-    uint8_t pack,project,known_project,row,wanted,slot[8],start[8],length[8],volume[8],channels[8],live_slot[8],live_mask;
+    uint8_t pack,project,known_project,row,wanted,slot[8],start[8],length[8],volume[8],channels[8],live_slot[8],live_mask,tune8;
     uint8_t header[112],seen[16],project_header[8],mask,group,streaming,bad;
     unsigned rx_len,row_count,expected,listed,counter,declared,received;
     uint32_t crc,deadline,quiet;
@@ -61,6 +61,12 @@ static void rs_cancel(void);
 static void rs_reset(void);
 static int hub_event(unsigned status,unsigned key,unsigned v);   /* hub-engines.h */
 static void hub_reset(void);
+/* Formant on Track 8 without the bridge (hub-formant.h). */
+static void hub_formant_tail(unsigned pos,uint8_t b);
+static int hub_formant_frame(unsigned n);
+static int hub_formant_mapped(void);
+static void hub_formant_poll(void);
+static void hub_formant_forget(void);
 /* A file is being written: navigation and taps must not cut it off half way. */
 static int direct_writing(void){return direct.job==DR_KNOB_WRITE || direct.job==DR_TAKE_WRITE;}
 /* Each Buddy name's takes in the loaded pack, by zone (low, middle, high C) and side
@@ -199,6 +205,7 @@ static void direct_data(uint8_t b){
             if(rel%41==0)direct.start[rel/41]=b&127;
             if(rel%41==1)direct.length[rel/41]=b&127;
             if(rel%41==15)direct.volume[rel/41]=b&127;   /* the track's saved Level (0x28d30 + 41 * track) */
+            if(rel==6*41+40)direct.tune8=b&127;            /* Track 8's Tune (0x28d20 + 41 * 7): Formant's Vowel */
         }
     }else if(direct.job==DR_KNOB_READ)bp_store_read_byte(pos,b);
     else direct_wave_byte(&direct.wave,b);
@@ -376,6 +383,7 @@ static int direct_native_trim(unsigned first,unsigned end,unsigned percent){
 static void direct_finish_frame(unsigned n){
     const uint8_t *h=direct.header;
     if(cb_module_view && n<=sizeof direct.header)modules_reply(h,n);
+    if(hub_formant_frame(n))return;
     if(n>=26 && !memcmp(h,direct_prefix,6) && h[6]==9 && h[25]<32){
         unsigned changed=direct.have_pack && h[25]!=direct.pack;
         unsigned kit_was_loading=direct.kit_loading;
@@ -451,7 +459,8 @@ static void direct_finish_frame(unsigned n){
                     direct_fail("Invalid Rhythm project");return;
                 }
                 for(unsigned i=0;i<8;i++)if(direct.live_mask&(1u<<i))direct.slot[i]=direct.live_slot[i];
-                direct.have_map=1;direct_begin(direct.kit_loading?DR_KIT_NAMES:DR_NAMES);
+                direct.have_map=1;
+                if(!hub_formant_mapped())direct_begin(direct.kit_loading?DR_KIT_NAMES:DR_NAMES);
             }else if(direct.job==DR_KNOB_READ){
                 if(!bp_store_read_done()){direct_fail("Knob file unreadable");return;}
             }else{
@@ -476,6 +485,7 @@ static void direct_byte(uint8_t b){
     if(!direct.rx_len)direct.header[direct.rx_len++]=240;
     unsigned pos=direct.rx_len++;
     if(pos<sizeof direct.header)direct.header[pos]=b;
+    else hub_formant_tail(pos,b);
     if(pos==18 && direct.started && direct.header[7]==2 && !memcmp(direct.header,direct_prefix,7) &&
        direct.header[16]==direct_type() && direct.header[17]==direct.pack && b==direct_slot()){
         uint32_t count;
@@ -507,7 +517,7 @@ static void direct_poll_link(unsigned lost){
         unsigned was=direct.host;
         if(was_rhythm)direct_retire_wave();
         direct_kit_clear();direct_cache_clear();
-        hub_reset();
+        hub_reset();hub_formant_forget();
         memset(&direct,0,sizeof direct);memset(&bp_ks,0,sizeof bp_ks);rs_reset();
         direct.host=host;
         if(host==USBH_CONNECTED){
@@ -522,6 +532,7 @@ static void direct_poll_link(unsigned lost){
     if(host==USBH_LOOKING && (event==USBH_MSG_NOMIDI || event==USBH_MSG_LOW))
         direct_status(event==USBH_MSG_LOW?"USB low speed":"No USB MIDI interface");
     if(!direct.connected)return;
+    hub_formant_poll();
     if(direct.close_pending){
         if(direct_command(65))direct.close_pending=0;
         else return;
@@ -541,9 +552,11 @@ static void direct_poll_link(unsigned lost){
     }
 }
 static int hub_mixer_event(unsigned status,unsigned key,unsigned v);
+static void hub_formant_cc(unsigned status,unsigned cc,unsigned v);
 static int direct_event(uint32_t pkt){
     unsigned cin=pkt&15,status=(pkt>>8)&255,key=(pkt>>16)&127,v=pkt>>24;
     if((pkt&0xf0)!=0)return 1; /* the Rhythm's USB MIDI port is cable zero */
+    if(cin==11)hub_formant_cc(status,key,v);   /* Track 8's knobs, for its Formant page */
     if(cin>=4 && cin<=7){
         unsigned count=cin==4?3:cin-4;
         if(!direct.quiet)for(unsigned i=0;i<count;i++)direct_byte((uint8_t)(pkt>>(8+i*8)));

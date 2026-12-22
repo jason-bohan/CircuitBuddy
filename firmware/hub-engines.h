@@ -48,8 +48,10 @@ static void hub_open(unsigned slot){
     cb_slot_kind=kind>=2 && kind<=7?kind:2;
     cb_dirty=1;
 }
+static int hub_formant_event(unsigned status,unsigned key,unsigned v);
 /* A Buddy Grid word that the bridge would answer; 1 when it is handled here. */
 static int hub_event(unsigned status,unsigned key,unsigned v){
+    if(hub_formant_event(status,key,v))return status==0xaf && key==119?0:1;   /* Formant on Track 8 */
     if(status==0xaf && key==119 && v>=9 && v<=15){
         unsigned slot=v==9?1:v-8;
         if(slot!=hub_focus)hub_release();
