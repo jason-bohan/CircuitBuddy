@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CircuitBuddy · Listen to the units</title>
+<style>
+  :root {color-scheme:dark;font:15px system-ui;background:#10171d;color:#edf3f8}
+  main {max-width:60rem;margin:4vh auto;padding:1rem}
+  button,select {font:inherit;padding:.4rem .7rem}
+  .row {display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;margin:.6rem 0}
+  .step {border:1px solid #2c3d4b;border-radius:.5rem;padding:.7rem .9rem;background:#15212b;min-height:2.6rem}
+  .ports span {padding:.15rem .5rem;border-radius:.3rem;background:#2a2a2a}
+  .ports .on {background:#1d4a33}
+  pre {background:#0b1016;padding:.75rem;font:12px ui-monospace,monospace;height:50vh;overflow:auto;white-space:pre-wrap}
+  a {color:#82d0ff}
+</style>
+<main>
+  <h1>Listen to the units</h1>
+  <p>This page only listens: it opens the Circuit Rhythm's and the FM-1's MIDI inputs and sends nothing to either.
+    Each message is written as the <a href="https://github.com/jason-bohan/CircuitBuddy/blob/main/docs/LINKED_ROUTE_TESTS.md#walk-through-on-the-test-hub">test hub walk-through</a> writes it, with the
+    same names, so you can set a real log beside the simulated one:
+    <code>python tests/linked/hub_walkthrough.py --compare hub-listen.log</code>.</p>
+  <p>Plug both units into this computer and close the laptop bridge and any other MIDI app first. Here the Rhythm's
+    words reach only this page, so the FM-1 doesn't react to them: the useful part is what Buddy Grid sends for each
+    press (<b>R->F</b>), and what the FM-1 sends from its own panel (<b>F->PC</b>).</p>
+  <div class="row"><button id="connect">Start listening</button>
+    <span class="ports">Rhythm <span id="rhythm">not found</span> · FM-1 <span id="fm1">not found</span></span></div>
+  <div class="row"><label><input type="checkbox" id="follow" checked> Follow the walk-through's steps</label>
+    <button id="prev" disabled>Back</button><button id="next" disabled>Next step</button>
+    <button id="mark">Mark</button></div>
+  <div class="step" id="step">Start listening, then do each step on the units and press Next step.</div>
+  <div class="row"><button id="save">Download the log</button><button id="copy">Copy</button>
+    <button id="clear">Clear</button><span id="count"></span></div>
+  <pre id="log" aria-live="off"></pre>
+</main>
+<script type="module">
+import {HubLog, stepHeader} from "./hub-log.js";
+const $ = id => document.getElementById(id);
+let log = new HubLog(), steps = [], at = -1, access = null, marks = 0, shown = 0;
+const draw = () => {
+  const text = log.lines.join("\n");
+  $("log").textContent = text; $("log").scrollTop = $("log").scrollHeight;
+  $("count").textContent = `${log.lines.length} lines`;
+};
+let queued = false;
+const later = () => { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; draw(); }); } };
+const showStep = () => {
+  const s = steps[at];
+  $("step").textContent = s ? `Step ${at + 1} of ${steps.length} · ${s.group}: ${s.do}` :
+    at >= steps.length ? "That was the last step. Download the log." : "Press Next step to begin.";
+  $("prev").disabled = at <= 0; $("next").disabled = !access || at >= steps.length;
+};
+fetch("./hub-walkthrough-steps.json").then(r => r.json()).then(j => { steps = j.steps; showStep(); })
+  .catch(() => { $("follow").checked = false; $("step").textContent = "No step list: the log has no step headers."; });
+
+function attach(midi) {
+  let rhythm = null, fm1 = null;
+  for (const input of midi.inputs.values()) {
+    if (input.state !== "connected") continue;
+    if (/Circuit Rhythm/i.test(input.name)) rhythm = input;
+    else if (/FM-1|CircuitBuddy/i.test(input.name)) fm1 = input;
+  }
+  for (const [port, way, el] of [[rhythm, "R->F", "rhythm"], [fm1, "F->PC", "fm1"]]) {
+    $(el).textContent = port ? port.name : "not found"; $(el).className = port ? "on" : "";
+    if (port) port.onmidimessage = e => { if (log.add(way, e.data)) later(); };
+  }
+}
+$("connect").onclick = async () => {
+  try {
+    access = await navigator.requestMIDIAccess({sysex: true});   // SysEx in: the card and CircuitBuddy words
+    attach(access);
+    access.onstatechange = () => attach(access);
+    log.note(`# listen-only log, ${new Date().toISOString()}`);
+    $("connect").disabled = true; showStep(); draw();
+  } catch (e) { $("step").textContent = "Could not open MIDI: " + e.message + " (use Chrome or Edge)."; }
+};
+$("next").onclick = () => {
+  at++;
+  if ($("follow").checked && steps[at]) log.note(stepHeader(at + 1, steps[at]));
+  showStep(); draw();
+};
+$("prev").onclick = () => {
+  at = Math.max(0, at - 1);
+  if ($("follow").checked && steps[at]) log.note(stepHeader(at + 1, steps[at]) + " (again)");
+  showStep(); draw();
+};
+$("mark").onclick = () => { log.note(`#  mark ${++marks}`); draw(); };
+$("clear").onclick = () => { log = new HubLog(); at = -1; marks = 0; showStep(); draw(); };
+$("copy").onclick = () => navigator.clipboard.writeText(log.text());
+$("save").onclick = () => {
+  const a = Object.assign(document.createElement("a"), {download: "hub-listen.log",
+    href: URL.createObjectURL(new Blob([log.text()], {type: "text/plain"}))});
+  a.click(); URL.revokeObjectURL(a.href);
+};
+</script>

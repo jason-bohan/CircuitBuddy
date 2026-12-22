@@ -1,0 +1,504 @@
+"""Walk every FM-1 page and Buddy Grid view on the test hub, with a screenshot and a log for each
+(docs/LINKED_ROUTE_TESTS.md, "Walk-through on the test hub").
+
+The rig is the test hub (tests/linked/chain.py with hub=True): the FM-1 host simulator holds ENV and
+hosts the Rhythm stand-in, which runs the shipped Buddy Grid module, and no bridge runs. Each step
+presses what a player would press, then keeps:
+
+- the FM-1 screen (the host's own PNG) and the Rhythm's 32 pads (drawn from the module's LEDs)
+- every message that crossed the hub during the step, both ways, named as Chain.hub_log_text names them
+- the FM-1 state that changed (cb_page, overlays, focus, ...), the notes the module played on the Rhythm,
+  and Buddy Grid's status words
+- a verdict: "ok" when every expected value held, "known gap" when the step needs a job only the
+  laptop bridge does today (with the roadmap item), "finding" when something else did not hold
+
+    python tests/linked/hub_walkthrough.py --out build/hub-walkthrough        # index.html, walkthrough.log
+    python tests/linked/hub_walkthrough.py --steps-json web/hub-walkthrough-steps.json
+    python tests/linked/hub_walkthrough.py --compare real.log --out build/hub-walkthrough
+
+--steps-json writes the step list the listen-only page (web/hub-listen.html) follows, so a log taken
+from the real units has the same step names. --compare reads such a log and shows, per step, which
+messages the real units sent that the simulation did not, and the other way round.
+
+Needs unicorn (pip) and a C compiler; it builds its own FM-1 host with the hub patch.
+"""
+import argparse
+import html
+import json
+import re
+import struct
+import sys
+import tempfile
+import time
+import zlib
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+sys.path.insert(0, str(HERE))
+from chain import BUTTONS, Chain, build_serve_host, hub_label  # noqa: E402
+
+# Rhythm buttons as Buddy Grid numbers them (rhythm-companion/grid.c; 0-7 are the numbers)
+SAMPLE, NOTE, VELOCITY, PATTERN_SETTINGS, PATTERNS, MIXER = 8, 9, 10, 12, 13, 14
+REC, PLAY, DOWN, UP = 16, 17, 19, 20
+RHYTHM_BUTTONS = {SAMPLE: "Sample", NOTE: "Note", VELOCITY: "Velocity", PATTERN_SETTINGS: "Pattern Settings",
+                  PATTERNS: "Patterns", MIXER: "Mixer", REC: "Record", PLAY: "Play", DOWN: "Down", UP: "Up",
+                  **{n: str(n + 1) for n in range(8)}}
+# FM-1 pages (firmware/app.c enum cb_page)
+PAGES = {0: "Synth (HOME)", 1: "Chorus (FX)", 2: "Packs", 3: "Files", 4: "Wave", 5: "Slice", 6: "Resample",
+         7: "Overview", 8: "Drum", 9: "Engines", 10: "Roll", 11: "Finger Drums", 12: "Choose engine",
+         13: "Bass", 14: "Chord", 15: "FM", 16: "Organ", 17: "Formant", 18: "Buddy Play"}
+CB_SYNTH, CB_FX, CB_PACKS, CB_DRUM, CB_ROLL, CB_KIT, CB_SLOT, CB_BASS = 0, 1, 2, 8, 10, 11, 12, 13
+CB_ENGINES, CB_CHORD, CB_FM, CB_ORGAN = 9, 14, 15, 16
+# FM-1 state kept for every step: what changed is logged
+STATE = ["cb_page", "slot_number", "slot_kind", "hub_focus", "direct_slot", "direct_view", "mixer_open",
+         "mixer_selected", "cb_arp_open", "cb_arp_mode", "vz_open", "packs_overlay", "module_overlay",
+         "take_phase", "cb_track_fx", "cb_record_lamp", "cb_knob_page", "cb_roll_page", "cb_roll_base", "dock_kit_held",
+         "kit_active", "track_two_picker"]
+# A tiny card: project 5 in pack 7 with a Kick and a Snare (tests/linked/test_kit_chain.py's fixture)
+CARD = {"name": "Walk Kit", "slots": [0, 1, 0, 0, 0, 0, 0, 0],
+        "samples": [{"id": 0, "name": "Kick.wav", "pcm": [int(20000 * (1 - i / 600)) * (1 if i % 18 < 9 else -1)
+                                                          for i in range(600)]},
+                    {"id": 1, "name": "Snare.wav", "pcm": [(i * 7919) % 4000 - 2000 for i in range(300)]}]}
+
+
+# --- the steps -------------------------------------------------------------------------------
+# Each step: id, the group it belongs to, what a player does (words for the listen-only page), the
+# actions, the FM-1 values it should leave, and, where the hub can't do it yet, the bridge-only job
+# it waits on (the hub roadmap's item number). Steps run in order on one rig, as a player would.
+def rhythm_tap(*buttons):
+    return [("rtap", b) for b in buttons]
+
+
+def rhythm_hold(button, *taps):
+    return [("rdown", button), ("wait", 450), *[("rtap", t) for t in taps], ("rup", button)]
+
+
+def pad(index, ms=80):
+    return [("pad", index), ("wait", ms), ("padup", index)]
+
+
+def fm1_tap(*names):
+    return [("ftap", n) for n in names]
+
+
+def fm1_hold(name, ms=900):
+    return [("fdown", name), ("wait", ms), ("fup", name)]
+
+
+STEPS = [
+    # --- Buddy Grid views, driven from the Rhythm
+    dict(id="grid-boot", group="Buddy Grid", do="Load the project with Buddy Grid running; touch nothing.",
+         act=[("wait", 300)], expect={"direct_connected": 1}),
+    dict(id="grid-sample-kit", group="Buddy Grid", do="Rhythm: tap Sample, then 1 (the drum kit).",
+         act=rhythm_tap(SAMPLE, 0), expect={"cb_page": CB_DRUM}),
+    dict(id="grid-kit-pad", group="Buddy Grid", do="Rhythm: tap the Snare row's first pad (pad 9).",
+         act=pad(8) + [("wait", 1200)], expect={"cb_page": CB_DRUM, "direct_slot": 1}),
+    dict(id="grid-finger-drums", group="Buddy Grid",
+         do="Rhythm: hold kit pad 21 (Track 1's finger drum), then pad 22 with it; let go.",
+         act=[("pad", 20), ("wait", 120), ("pad", 21), ("wait", 120), ("padup", 20), ("padup", 21), ("wait", 200)],
+         expect={"cb_page": CB_KIT}),
+    dict(id="grid-sample-wts", group="Buddy Grid", do="Rhythm: tap Sample, then 2 (Track 2, WTS).",
+         act=rhythm_tap(SAMPLE, 1), expect={"cb_page": CB_SYNTH}),
+    dict(id="grid-wts-keys", group="Buddy Grid", do="Rhythm: play pads 17 and 20 on the Track 2 keyboard.",
+         act=pad(16, 150) + pad(19, 150)),
+    dict(id="grid-wts-note", group="Buddy Grid", do="Rhythm: tap Note (the Note grid).",
+         act=rhythm_tap(NOTE), expect={"cb_page": CB_ROLL}),
+    dict(id="grid-wts-draw", group="Buddy Grid", do="Rhythm: tap pad 1 (step 1, top pitch).",
+         act=pad(0)),
+    dict(id="grid-wts-page2", group="Buddy Grid", do="Rhythm: tap 2 (steps 9-16).",
+         act=rhythm_tap(1), expect={"cb_roll_page": 1}),
+    dict(id="grid-wts-up", group="Buddy Grid", do="Rhythm: tap Up (the pitch window up four).",
+         act=rhythm_tap(UP)),
+    dict(id="grid-wts-down", group="Buddy Grid", do="Rhythm: tap Down, then 1 (back to steps 1-8).",
+         act=rhythm_tap(DOWN, 0), expect={"cb_roll_page": 0}),
+    dict(id="grid-view-lock", group="Buddy Grid", do="Rhythm: tap Patterns (View Lock on), then again (off).",
+         act=rhythm_tap(PATTERNS) + [("wait", 100)] + rhythm_tap(PATTERNS)),
+    dict(id="grid-velocity", group="Buddy Grid", do="Rhythm: tap Velocity, then tap Note to go back.",
+         act=rhythm_tap(VELOCITY) + [("wait", 100)] + rhythm_tap(NOTE)),
+    dict(id="grid-engine-3", group="Buddy Grid", do="Rhythm: tap Sample, then 3 (an empty engine slot).",
+         act=rhythm_tap(SAMPLE, 2), expect={"cb_page": CB_SLOT, "slot_number": 2}),
+    dict(id="grid-engine-pick", group="Buddy Grid", do="FM-1: turn SELECT two steps right, press SEL (Bass).",
+         act=[("turn", "SELECT", 2), ("wait", 100)] + fm1_tap("SEL"), expect={"cb_page": CB_BASS}),
+    dict(id="grid-engine-3-keys", group="Buddy Grid", do="Rhythm: play pads 17 and 24 on Track 3's keyboard.",
+         act=pad(16, 150) + pad(23, 150)),
+    dict(id="grid-engine-3-note", group="Buddy Grid", do="Rhythm: tap Note (Track 3's Note grid).",
+         act=rhythm_tap(NOTE), expect={"cb_page": CB_ROLL}, gap=8),
+    dict(id="grid-engine-5-chord", group="Buddy Grid",
+         do="Rhythm: tap Sample, 5; FM-1: turn SELECT three steps right, press SEL (Chord).",
+         act=rhythm_tap(SAMPLE, 4) + [("turn", "SELECT", 3), ("wait", 100)] + fm1_tap("SEL"),
+         expect={"cb_page": CB_CHORD, "slot_number": 4}),
+    dict(id="grid-chord-keys", group="Buddy Grid", do="Rhythm: play pad 17 (one key, one chord).",
+         act=pad(16, 200)),
+    dict(id="grid-chord-page2", group="Buddy Grid", do="FM-1: turn SELECT one step right (knob page 2).",
+         act=[("turn", "SELECT", 1), ("wait", 100)], expect={"cb_page": CB_CHORD}),
+    dict(id="grid-engine-6-fm", group="Buddy Grid",
+         do="Rhythm: tap Sample, 6; FM-1: turn SELECT four steps right, press SEL (FM).",
+         act=rhythm_tap(SAMPLE, 5) + [("turn", "SELECT", 4), ("wait", 100)] + fm1_tap("SEL"),
+         expect={"cb_page": CB_FM, "slot_number": 5}),
+    dict(id="grid-fm-keys", group="Buddy Grid", do="Rhythm: play pads 17 and 21.", act=pad(16, 150) + pad(20, 150)),
+    dict(id="grid-engine-7-organ", group="Buddy Grid",
+         do="Rhythm: tap Sample, 7; FM-1: turn SELECT five steps right, press SEL (Organ).",
+         act=rhythm_tap(SAMPLE, 6) + [("turn", "SELECT", 5), ("wait", 100)] + fm1_tap("SEL"),
+         expect={"cb_page": CB_ORGAN, "slot_number": 6}),
+    dict(id="grid-organ-keys", group="Buddy Grid", do="Rhythm: hold pads 17 and 21 together.",
+         act=[("pad", 16), ("pad", 20), ("wait", 300), ("padup", 16), ("padup", 20)]),
+    dict(id="grid-engine-8", group="Buddy Grid", do="Rhythm: tap Sample, 8 (Track 8, no engine yet).",
+         act=rhythm_tap(SAMPLE, 7), expect={"cb_page": CB_SLOT, "slot_number": 7}),
+    dict(id="grid-engine-8-back", group="Buddy Grid", do="FM-1: tap SEQ (leave Choose engine).",
+         act=fm1_tap("SEQ")),
+    dict(id="grid-engine-hold-4", group="Buddy Grid",
+         do="Rhythm: tap Sample, hold 4, tap Up once, let go (Resample on Track 4).",
+         act=rhythm_tap(SAMPLE) + [("rdown", 3), ("wait", 450), ("rtap", UP), ("wait", 80), ("rup", 3),
+                                   ("wait", 200)],
+         expect={"slot_number": 3, "slot_kind": 3}),
+    dict(id="grid-track2-hold", group="Buddy Grid", do="Rhythm: tap Sample, hold 2 (the Track 2 engine switch).",
+         act=rhythm_tap(SAMPLE) + rhythm_hold(1), expect={"track_two_picker": 1}, gap=2),
+    dict(id="grid-mixer", group="Buddy Grid", do="Rhythm: tap Mixer (Buddy Grid's Mixer).",
+         act=rhythm_tap(MIXER), expect={"mixer_open": 1}, gap=4),
+    dict(id="grid-mixer-number", group="Buddy Grid", do="Rhythm: hold Mixer, tap 3, let go.",
+         act=rhythm_hold(MIXER, 2), expect={"mixer_selected": 3}, gap=4),
+    dict(id="grid-mixer-close", group="Buddy Grid", do="Rhythm: tap Mixer again (close it).",
+         act=rhythm_tap(MIXER), expect={"mixer_open": 0}),
+    dict(id="grid-mixer-arp", group="Buddy Grid", do="Rhythm: tap Sample, 3; hold Mixer and tap Note (ARP).",
+         act=rhythm_tap(SAMPLE, 2) + rhythm_hold(MIXER, NOTE), expect={"cb_arp_open": 1}, gap=5),
+    dict(id="grid-arp-close", group="Buddy Grid", do="FM-1: tap ARP (close the arpeggiator).",
+         act=fm1_tap("ARP"), expect={"cb_arp_open": 0}, gap=5),
+    dict(id="grid-layout", group="Buddy Grid", do="Rhythm: tap Sample, 1, then Pattern Settings (kit layout).",
+         act=rhythm_tap(SAMPLE, 0, PATTERN_SETTINGS), expect={"cb_page": CB_KIT}, gap=5),
+    dict(id="grid-layout-leave", group="Buddy Grid", do="Rhythm: tap Pattern Settings again (leave the layout).",
+         act=rhythm_tap(PATTERN_SETTINGS)),
+    dict(id="grid-rec-replace", group="Buddy Grid", do="Rhythm: hold Record, tap 8 (Replace), let go.",
+         act=rhythm_hold(REC, 7), gap=5),
+    dict(id="grid-rec-overdub", group="Buddy Grid", do="Rhythm: hold Record, tap 7 (Overdub), let go.",
+         act=rhythm_hold(REC, 6)),
+    dict(id="grid-play", group="Buddy Grid", do="Rhythm: press Play; let one bar run.",
+         act=[("start",), ("wait", 2100)]),
+    dict(id="grid-cue-fill", group="Buddy Grid", do="Rhythm: hold Patterns, tap pad 2 (cue Fill), let go.",
+         act=[("rdown", PATTERNS), ("wait", 100)] + pad(1) + [("rup", PATTERNS), ("wait", 2100)], gap=8),
+    dict(id="grid-stop", group="Buddy Grid", do="Rhythm: press Stop.", act=[("stop",), ("wait", 200)]),
+    dict(id="grid-panic", group="Buddy Grid", do="Rhythm: press Stop twice quickly (panic).",
+         act=[("stop",), ("wait", 150), ("stop",), ("wait", 200)], gap=5),
+    # --- FM-1 pages, driven from the FM-1 panel
+    dict(id="fm1-home", group="FM-1", do="FM-1: tap HOME.", act=fm1_tap("HOME"), expect={"cb_page": CB_SYNTH}),
+    dict(id="fm1-engines", group="FM-1", do="FM-1: turn SELECT one step right (Choose an engine).",
+         act=[("turn", "SELECT", 1), ("wait", 100)], expect={"cb_page": CB_ENGINES}),
+    dict(id="fm1-engines-back", group="FM-1", do="FM-1: tap SEQ (back).", act=fm1_tap("SEQ"),
+         expect={"cb_page": CB_SYNTH}),
+    dict(id="fm1-fx", group="FM-1", do="FM-1: tap FX (Track FX).", act=fm1_tap("FX"),
+         expect={"cb_track_fx": ["ne", 0]}),
+    dict(id="fm1-fx-close", group="FM-1", do="FM-1: tap FX again (close it).", act=fm1_tap("FX"),
+         expect={"cb_track_fx": 0, "cb_page": CB_SYNTH}),
+    dict(id="fm1-env", group="FM-1", do="FM-1: tap ENV.", act=fm1_tap("ENV")),
+    dict(id="fm1-visualizer", group="FM-1", do="FM-1: hold LFO (the Visualizer).", act=fm1_hold("LFO"),
+         expect={"vz_open": 1}),
+    dict(id="fm1-visualizer-close", group="FM-1", do="FM-1: tap LFO (close it).", act=fm1_tap("LFO"),
+         expect={"vz_open": 0}),
+    dict(id="fm1-mixer", group="FM-1", do="FM-1: tap GLO (the Mixer).", act=fm1_tap("GLO"),
+         expect={"mixer_open": 1}),
+    dict(id="fm1-mixer-turn", group="FM-1", do="FM-1: turn SELECT two steps right (next track).",
+         act=[("turn", "SELECT", 2), ("wait", 100)]),
+    dict(id="fm1-mixer-close", group="FM-1", do="FM-1: tap GLO (close it).", act=fm1_tap("GLO"),
+         expect={"mixer_open": 0}),
+    dict(id="fm1-settings", group="FM-1", do="FM-1: hold GLO (Settings).", act=fm1_hold("GLO")),
+    dict(id="fm1-settings-home", group="FM-1", do="FM-1: tap HOME.", act=fm1_tap("HOME"),
+         expect={"cb_page": CB_SYNTH}),
+    dict(id="fm1-arp", group="FM-1", do="Rhythm: tap Sample, 2 (Track 2 in focus); FM-1: tap ARP.",
+         act=rhythm_tap(SAMPLE, 1) + fm1_tap("ARP"), expect={"cb_arp_open": 1}),
+    dict(id="fm1-arp-up", group="FM-1", do="FM-1: turn SELECT one step right (Up).",
+         act=[("turn", "SELECT", 1), ("wait", 100)], expect={"cb_arp_mode": 1}),
+    dict(id="fm1-arp-off", group="FM-1", do="FM-1: turn SELECT one step left (Off), tap ARP.",
+         act=[("turn", "SELECT", -1), ("wait", 100)] + fm1_tap("ARP"), expect={"cb_arp_open": 0}),
+    dict(id="fm1-edit", group="FM-1", do="FM-1: tap EDIT (Packs).", act=fm1_tap("EDIT") + [("wait", 600)],
+         gap=11),
+    dict(id="fm1-edit-back", group="FM-1", do="FM-1: tap SEQ (back), then HOME.", act=fm1_tap("SEQ", "HOME"),
+         expect={"cb_page": CB_SYNTH}),
+    dict(id="fm1-seq", group="FM-1", do="FM-1: tap SEQ.", act=fm1_tap("SEQ")),
+    dict(id="fm1-keys", group="FM-1", do="FM-1: play keys C and G (WTS on Track 2).",
+         act=[("key", 7, 100), ("wait", 200), ("key", 7, 0), ("key", 14, 100), ("wait", 200), ("key", 14, 0)]),
+    dict(id="fm1-octave", group="FM-1", do="FM-1: tap OCT+, then OCT-.", act=fm1_tap("OCT+", "OCT-")),
+    dict(id="fm1-rec", group="FM-1", do="FM-1: tap REC, then REC again.", act=fm1_tap("REC") + fm1_tap("REC"),
+         gap=8),
+    dict(id="fm1-save", group="FM-1", do="FM-1: tap SAVE, then HOME.", act=fm1_tap("SAVE") + [("wait", 200)]
+         + fm1_tap("HOME")),
+    dict(id="fm1-play", group="FM-1", do="FM-1: tap PLAY, wait a bar, tap PLAY.",
+         act=fm1_tap("PLAY") + [("wait", 2000)] + fm1_tap("PLAY")),
+    dict(id="fm1-bass", group="FM-1", do="Rhythm: tap Sample, 3 (Bass); FM-1: turn SELECT right twice.",
+         act=rhythm_tap(SAMPLE, 2) + [("turn", "SELECT", 2), ("wait", 100)], expect={"cb_page": CB_BASS}),
+    dict(id="fm1-bass-knobs", group="FM-1", do="FM-1: turn K1 and K2 three steps each.",
+         act=[("turn", "K1", 3), ("turn", "K2", 3), ("wait", 150)]),
+]
+
+GAPS = {2: "Track 2 engine switch (rides on the engine picker)",
+        4: "Buddy Grid Mixer on the hub", 5: "Mixer + Note ARP, panic, record modes (small fixes)",
+        8: "recorded synth parts (Note grid, record, section cue)", 11: "FM-1 Packs browser"}
+
+
+def holds(want, got):
+    """An expected value: a number, or ["ne", n] / ["gt", n]."""
+    if isinstance(want, (list, tuple)):
+        return got != want[1] if want[0] == "ne" else got > want[1]
+    return got == want
+
+
+# --- running -------------------------------------------------------------------------------------
+class Walk:
+    def __init__(self, out, host):
+        self.out = Path(out)
+        (self.out / "shots").mkdir(parents=True, exist_ok=True)
+        self.c = Chain(host, {}, card=CARD, hub=True)
+        self.held = set()
+        self.state = {}
+
+    def close(self):
+        self.c.close()
+
+    def fm1_mask(self):
+        self.c.fm1_buttons(*sorted(self.held, key=BUTTONS.index))
+
+    def do(self, action):
+        c, kind, args = self.c, action[0], action[1:]
+        if kind == "wait":
+            c.pump(args[0])
+        elif kind == "rtap":
+            c.rhythm_tap(args[0])
+        elif kind == "rdown":
+            c.rhythm_press(args[0])
+            c.pump(30)
+        elif kind == "rup":
+            c.rhythm_press(args[0], False)
+            c.pump(30)
+        elif kind == "pad":
+            c.rhythm_pad(args[0])
+            c.pump(30)
+        elif kind == "padup":
+            c.rhythm_pad(args[0], 0)
+            c.pump(30)
+        elif kind == "ftap":
+            self.held.add(args[0])
+            self.fm1_mask()
+            c.pump(40)
+            self.held.discard(args[0])
+            self.fm1_mask()
+            c.pump(60)
+        elif kind == "fdown":
+            self.held.add(args[0])
+            self.fm1_mask()
+        elif kind == "fup":
+            self.held.discard(args[0])
+            self.fm1_mask()
+            c.pump(60)
+        elif kind == "turn":
+            c.fm1_turn(args[0], args[1])
+        elif kind == "key":
+            c.fm1_key(args[0], args[1])
+        elif kind == "start":
+            c.rhythm_start()
+            c.pump(30)
+        elif kind == "stop":
+            c.rhythm_stop()
+            c.pump(30)
+        else:
+            raise ValueError(kind)
+
+    def read_state(self, keys):
+        return {k: self.c.fm1_value(k) for k in keys}
+
+    def step(self, n, s):
+        c = self.c
+        log_at, notes_at, recv_at = len(c.hub_log), len(c.rhythm.notes), len(c.rhythm.received)
+        started = c.fm1_ms
+        for action in s["act"]:
+            self.do(action)
+        c.pump(120)                      # let the screen settle
+        state = self.read_state(sorted(set(STATE) | set(s.get("expect", {}))))
+        changed = {k: (self.state.get(k), v) for k, v in state.items() if self.state.get(k) != v}
+        self.state = state
+        missed = {k: (want, state[k]) for k, want in s.get("expect", {}).items() if not holds(want, state[k])}
+        if s.get("gap"):
+            verdict = "known gap" if missed or not s.get("expect") else "ok (gap closed?)"
+        else:
+            verdict = "finding" if missed else "ok"
+        shot = f"shots/{n:02d}-{s['id']}-fm1.png"
+        c.fm1_cmd(f"shot {self.out / shot}", lambda t: t.startswith(("ok", "fail")))
+        grid = f"shots/{n:02d}-{s['id']}-rhythm.png"
+        (self.out / grid).write_bytes(grid_png([c.rhythm.led(p) for p in range(32)]))
+        crossed = [(ms, way, m) for ms, way, m in c.hub_log[log_at:] if m != [0xF8]]
+        return dict(n=n, id=s["id"], group=s["group"], do=s["do"], gap=s.get("gap"), verdict=verdict,
+                    missed={k: list(v) for k, v in missed.items()}, fm1_ms=[started, c.fm1_ms],
+                    page=PAGES.get(state["cb_page"], state["cb_page"]), state=state,
+                    changed={k: list(v) for k, v in changed.items()},
+                    crossed=[[ms, way, bytes(m[:24]).hex(" ") + (" ..." if len(m) > 24 else ""), hub_label(m)]
+                             for ms, way, m in crossed],
+                    clocks=sum(1 for _, _, m in c.hub_log[log_at:] if m == [0xF8]),
+                    rhythm_notes=[list(x) for x in c.rhythm.notes[notes_at:]],
+                    rhythm_heard=[bytes(m).hex(" ") for m in c.rhythm.received[recv_at:]],
+                    grid_status={k: v for k, v in c.rhythm.status().items() if k in ("base", "page", "running",
+                                                                                     "capture", "safe")},
+                    fm1_shot=shot, rhythm_shot=grid)
+
+    def run(self, steps=STEPS):
+        c = self.c
+        c.pump(1500)
+        c._hub_in([0xCF, 5])        # the Rhythm announces its project, as it does on load
+        c.pump(100)
+        self.state = self.read_state(STATE)
+        return [self.step(n, s) for n, s in enumerate(steps, 1)]
+
+
+# --- the Rhythm's pads as a picture (stdlib PNG) -------------------------------------------------
+def grid_png(leds, cell=34, gap=6):
+    width, height = 8 * cell + 9 * gap, 4 * cell + 5 * gap
+    rows = []
+    for y in range(height):
+        row = bytearray([0])
+        for x in range(width):
+            col, cx = divmod(x - gap, cell + gap) if x >= gap else (-1, 0)
+            line, cy = divmod(y - gap, cell + gap) if y >= gap else (-1, 0)
+            if 0 <= col < 8 and 0 <= line < 4 and cx < cell and cy < cell:
+                r, g, b = leds[line * 8 + col]
+                lit = (r, g, b) != (0, 0, 0)
+                rgb = tuple(min(255, 40 + v * 2) for v in (r, g, b)) if lit else (38, 38, 42)
+            else:
+                rgb = (14, 14, 16)
+            row += bytes(rgb)
+        rows.append(bytes(row))
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(b"".join(rows), 6)) + chunk(b"IEND", b""))
+
+
+# --- the log, the page ---------------------------------------------------------------------------
+def log_text(steps):
+    """The same shape the listen-only page writes: a header line a step, then one line a message."""
+    out = []
+    for s in steps:
+        out.append(f"## step {s['n']} {s['id']}: {s['do']}")
+        out.append(f"#  verdict {s['verdict']}; FM-1 page {s['page']}"
+                   + (f"; missed {json.dumps(s['missed'])}" if s["missed"] else "")
+                   + (f"; roadmap item {s['gap']}: {GAPS.get(s['gap'], '')}" if s["gap"] else ""))
+        if s["changed"]:
+            out.append("#  FM-1 state " + ", ".join(f"{k} {a}->{b}" for k, (a, b) in s["changed"].items()))
+        if s["rhythm_notes"]:
+            out.append(f"#  Rhythm played {len(s['rhythm_notes'])} notes/params through Buddy Grid")
+        if s["clocks"]:
+            out.append(f"#  {s['clocks']} clocks (not listed)")
+        for ms, way, hexed, label in s["crossed"]:
+            out.append(f"{ms:7d} ms {way} {hexed}  {label}")
+    return "\n".join(out) + "\n"
+
+
+def write_page(out, steps, compare=None):
+    counts = {}
+    for s in steps:
+        counts[s["verdict"]] = counts.get(s["verdict"], 0) + 1
+    css = ("body{font:14px system-ui,sans-serif;background:#111;color:#ddd;margin:24px}"
+           "h1{font-size:20px}section{border-top:1px solid #333;padding:12px 0}"
+           ".row{display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap}img{border:1px solid #333}"
+           "pre{font:12px ui-monospace,monospace;background:#1a1a1d;padding:8px;max-height:260px;overflow:auto;"
+           "white-space:pre-wrap;flex:1;min-width:min(380px,100%);margin:0}"
+           ".ok{color:#7ddc9a}.finding{color:#ff8a7a}.gap{color:#f0c060}.tag{font-weight:600}")
+    parts = [f"<!DOCTYPE html><html><head><meta charset='utf-8'><title>Test hub walk-through</title>"
+             "<meta name='claude:search' content='A step-by-step walk-through of a simulated FM-1 and Circuit "
+             "Rhythm on a test hub. Each step shows the FM-1 screen, the Rhythm pad grid, a MIDI log and a "
+             "pass or gap verdict.'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+             f"<style>{css}</style></head><body><h1>Test hub walk-through</h1>"
+             f"<p>{len(steps)} steps on the test hub (FM-1 hosting the Rhythm, no bridge). "
+             + ", ".join(f"{v}: {n}" for v, n in sorted(counts.items())) + ". The log is "
+             "<a href='walkthrough.log'>walkthrough.log</a>; the data is <a href='walkthrough.json'>"
+             "walkthrough.json</a>.</p>"]
+    for s in steps:
+        cls = "ok" if s["verdict"].startswith("ok") else "gap" if s["verdict"] == "known gap" else "finding"
+        lines = log_text([s]).splitlines()
+        extra = ""
+        if compare and s["id"] in compare:
+            extra = "<pre>" + html.escape(compare[s["id"]]) + "</pre>"
+        parts.append(
+            f"<section id='{s['id']}'><div><span class='tag {cls}'>{html.escape(s['verdict'])}</span> "
+            f"<b>{s['n']}. {html.escape(s['id'])}</b> · {html.escape(s['do'])} · FM-1 page "
+            f"<b>{html.escape(str(s['page']))}</b></div><div class='row'>"
+            f"<img src='{s['fm1_shot']}' width='240' height='240' alt='FM-1 screen'>"
+            f"<img src='{s['rhythm_shot']}' alt='Rhythm pads'>"
+            f"<pre>{html.escape(chr(10).join(lines))}</pre>{extra}</div></section>")
+    parts.append("</body></html>")
+    (Path(out) / "index.html").write_text("".join(parts))
+
+
+# --- a real log against the simulation ----------------------------------------------------------
+def parse_log(text):
+    """{step id: [(direction, label)]} from a walk-through or listen-only log (clocks left out)."""
+    steps, current = {}, None
+    for line in text.splitlines():
+        head = re.match(r"## step \d+ ([\w-]+)", line)
+        if head:
+            current = steps.setdefault(head.group(1), [])
+            continue
+        msg = re.match(r"\s*\d+ ms (R->F|F->R|F->PC) ([0-9a-f .]+?)  (.*)$", line)
+        if msg and current is not None and msg.group(3) != "clock":
+            current.append((msg.group(1), msg.group(3)))
+    return steps
+
+
+def compare_logs(simulated, real):
+    """Per step, the kinds of message Buddy Grid sent (R->F) on one side and not the other. What the FM-1
+    sent is listed, not compared: on the listen-only page it goes to the computer (F->PC), not the Rhythm."""
+    sim, got = parse_log(simulated), parse_log(real)
+    notes = {}
+    for sid in sim:
+        a = {label for way, label in sim[sid] if way == "R->F"}
+        b = {label for way, label in got.get(sid, []) if way == "R->F"}
+        fm1 = sorted({label for way, label in got.get(sid, []) if way == "F->PC"})
+        if sid not in got:
+            notes[sid] = "not in the real log"
+            continue
+        lines = [f"real only: {n}" for n in sorted(b - a)] + [f"simulated only: {n}" for n in sorted(a - b)]
+        notes[sid] = "\n".join((lines or ["Buddy Grid sent the same kinds of message on both"])
+                               + ([f"FM-1 to the computer: {', '.join(fm1)}"] if fm1 else []))
+    return notes
+
+
+def steps_json():
+    return {"note": "Written by tests/linked/hub_walkthrough.py --steps-json; the listen-only page follows it.",
+            "steps": [{"id": s["id"], "group": s["group"], "do": s["do"]} for s in STEPS]}
+
+
+def walk(out, host=None, steps=STEPS):
+    with tempfile.TemporaryDirectory() as folder:
+        host = host or build_serve_host(folder, hub=True)
+        w = Walk(out, host)
+        try:
+            return w.run(steps)
+        finally:
+            w.close()
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--out", default=str(ROOT / "build/hub-walkthrough"))
+    ap.add_argument("--steps-json", help="write the step list for web/hub-listen.html and stop")
+    ap.add_argument("--compare", help="a log from web/hub-listen.html to set beside the simulation")
+    ap.add_argument("--only", help="comma-separated step ids (the rest are skipped)")
+    args = ap.parse_args(argv)
+    if args.steps_json:
+        Path(args.steps_json).write_text(json.dumps(steps_json(), indent=1) + "\n")
+        return 0
+    out = Path(args.out)
+    steps = [s for s in STEPS if not args.only or s["id"] in args.only.split(",")]
+    began = time.time()
+    result = walk(out, steps=steps)
+    text = log_text(result)
+    (out / "walkthrough.log").write_text(text)
+    (out / "walkthrough.json").write_text(json.dumps(result, indent=1))
+    compare = compare_logs(text, Path(args.compare).read_text()) if args.compare else None
+    write_page(out, result, compare)
+    for s in result:
+        print(f"{s['n']:2d} {s['verdict']:16s} {s['id']:22s} {s['page']}"
+              + (f"  missed {s['missed']}" if s["missed"] else ""))
+    print(f"{len(result)} steps in {time.time() - began:.0f} s: {out / 'index.html'}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
