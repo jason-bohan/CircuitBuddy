@@ -7,10 +7,11 @@ order the real file service sends them (in-place rewrite: bench result on #662).
 import struct
 import unittest
 import zlib
+from itertools import pairwise
 
 from test_chord_engine import run
-from test_direct_rhythm import HOST, PREFIX, frame, nib, settings
-from test_buddy_play_knob_file import sent_messages, unpack7, ack
+from test_buddy_play_knob_file import ack, sent_messages, unpack7
+from test_direct_rhythm import HOST, PREFIX, frame, nib
 
 # HOME, SEL opens the engine list; the third local pick is Resample (cb_page 6).
 RESAMPLE = ["tap HOME", "tap SEL", "spin SELECT 2", "tap SEL", "expect cb_page 6", "wait 450"]
@@ -30,10 +31,19 @@ def pack_listing(rows):
     return script
 
 
+def pack_settings(pack):
+    return frame(PREFIX[:6] + [9, *range(8), *([0] * 10), pack])
+
+
 def open_list(rows, pack=1):
     """SAVE, then answer the settings query and the listing of the loaded pack."""
-    reply = frame(PREFIX[:6] + [9, *range(8), *([0] * 9), pack, 1]) if pack != 1 else settings()
+    reply = pack_settings(pack)
     return ["tap SAVE", "wait 40", "expect take_phase 1"] + reply + ["wait 40"] + pack_listing(rows) + ["wait 40"]
+
+
+def confirm(pack=1):
+    """The second SAVE verifies the listed pack before any writes."""
+    return ["tap SAVE", "wait 300"] + pack_settings(pack) + ["wait 40"]
 
 
 def write_acks(target):
@@ -85,13 +95,13 @@ class ResampleCardSave(unittest.TestCase):
         pcm = struct.unpack_from(f"<{OUT}h", data, 44)
         self.assertGreater(max(abs(v) for v in pcm), 1000)
         # Upsampled, not stepped: neighbouring samples move by far less than the take's swing.
-        self.assertLess(max(abs(a - b) for a, b in zip(pcm, pcm[1:])), max(abs(v) for v in pcm))
+        self.assertLess(max(abs(a - b) for a, b in pairwise(pcm)), max(abs(v) for v in pcm))
         return sent
 
     def test_first_save_writes_a_new_take_into_the_first_empty_slot(self):
         rows = [(0, "00_Kick.wav"), (1, "01_Snare.wav"), (3, "03_Ember Bass.wav")]
         _, midi = self.play(open_list(rows) + ["expect take_phase 2", "expect take_choices 1", "expect take_pick 0",
-                                               "tap SAVE", "wait 300", f"expect direct_job {DR_TAKE_WRITE}"]
+                                               *confirm(), f"expect direct_job {DR_TAKE_WRITE}"]
                             + write_acks(2) + ["expect direct_job 0", "expect take_phase 0"])
         self.check_file(midi, 2, "02_CB Take 01.wav")
 
@@ -99,15 +109,15 @@ class ResampleCardSave(unittest.TestCase):
         rows = [(0, "00_CB Take 03.wav"), (1, "01_Snare.wav"), (4, "04_cb take 07.WAV")]
         _, midi = self.play(open_list(rows) + ["expect take_choices 3", "expect take_pick 0",
                                                "spin SELECT 2", "wait 20", "expect take_pick 2",
-                                               "tap SAVE", "wait 300"] + write_acks(4) + ["expect take_phase 0"])
+                                               *confirm()] + write_acks(4) + ["expect take_phase 0"])
         self.check_file(midi, 4, "04_CB Take 07.wav")
 
     def test_the_next_save_starts_on_the_take_saved_last(self):
         rows = [(0, "00_Kick.wav"), (1, "01_CB Take 01.wav")]
         after = rows + [(2, "02_CB Take 02.wav")]
-        _, midi = self.play(open_list(rows) + ["expect take_choices 2", "tap SAVE", "wait 300"] + write_acks(2)
+        _, midi = self.play(open_list(rows) + ["expect take_choices 2", *confirm()] + write_acks(2)
                             + ["wait 300"] + TAKE + open_list(after)
-                            + ["expect take_choices 3", "expect take_pick 2", "tap SAVE", "wait 300"] + write_acks(2))
+                            + ["expect take_choices 3", "expect take_pick 2", *confirm()] + write_acks(2))
         names = [bytes(m[4:]).decode() for m in sent_messages(midi) if m[:1] == [7]]
         self.assertEqual(names, ["02_CB Take 02.wav", "02_CB Take 02.wav"])
 
@@ -129,7 +139,7 @@ class ResampleCardSave(unittest.TestCase):
     def test_rec_is_ignored_while_the_take_streams(self):
         acks = write_acks(1)
         mid = acks.index("wait 400")
-        script = open_list([(0, "00_Kick.wav")]) + ["tap SAVE", "wait 300"] + acks[:mid]
+        script = open_list([(0, "00_Kick.wav")]) + confirm() + acks[:mid]
         script += ["wait 100", "tap REC", "wait 100", f"expect take_frames {FRAMES}", "expect take_phase 6"] + acks[mid:]
         _, midi = self.play(script + ["expect take_phase 0"])
         self.check_file(midi, 1, "01_CB Take 01.wav")
@@ -139,9 +149,26 @@ class ResampleCardSave(unittest.TestCase):
                             "expect take_phase 0", "expect direct_job 0"])
         self.assertFalse([m for m in sent_messages(midi) if m[:1] == [64] or m[:1] == [1]])
 
+    def test_a_pack_switch_before_confirm_refuses_any_writes(self):
+        _, midi = self.play(open_list([(0, "00_Kick.wav")]) + confirm(2)
+                            + ["expect direct_job 0", "expect take_phase 0", f"expect take_frames {FRAMES}"])
+        self.assertFalse([m for m in sent_messages(midi) if m[:1] in ([1], [2], [3], [7])])
+
+    def test_a_pack_switch_during_save_cannot_retarget_a_block(self):
+        old = [5, 1, 1]
+        new = [5, 2, 1]
+        script = open_list([(0, "00_Kick.wav")]) + confirm()
+        script += ack() + ["wait 40"] + pack_settings(2) + ["wait 40"] + ack(*nib(0), *new)
+        script += ["wait 40"] + ack(*nib(0), *old)
+        for block in range(1, BLOCKS + 1):
+            script += ["wait 400"] + ack(*nib(block), *old)
+        script += ["wait 60"] + ack(*nib(BLOCKS + 1), *old) + ["wait 60"] + ack(*old) + ["wait 60"]
+        _, midi = self.play(script + ["expect direct_job 0", "expect take_phase 0"])
+        self.check_file(midi, 1, "01_CB Take 01.wav")
+
     def test_a_refused_header_stops_and_never_names(self):
         rows = [(0, "00_Kick.wav")]
-        _, midi = self.play(open_list(rows) + ["tap SAVE", "wait 300"] + ack() + ["wait 40"]
+        _, midi = self.play(open_list(rows) + confirm() + ack() + ["wait 40"]
                             + frame(PREFIX + [5, *([0] * 11), 9]) + ["wait 40", "expect direct_job 0", "expect take_phase 0"])
         self.assertFalse([m for m in sent_messages(midi) if m[:1] in ([2], [7])])
 
