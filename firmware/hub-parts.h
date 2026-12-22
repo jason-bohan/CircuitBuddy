@@ -350,18 +350,19 @@ static void hp_clock(unsigned status){
 }
 /* Host test values (app_expect "hub_part_..."): notes, plays, rec, the part in front's bars and
    the bar it shows, and its first note's pitch, velocity and gate (-1 without one). */
+static int hp_is(const char *a,const char *b){while(*a && *a==*b){a++;b++;}return *a==*b;}   /* no C library on the FM-1 */
 static int hp_probe(const char *what){
     struct hp_dir *d=hp_table(0);
-    if(!strcmp(what,"notes"))return (int)hp_total();
-    if(!d)return !strcmp(what,"plays") || !strcmp(what,"rec")?0:-1;
-    if(!strcmp(what,"plays"))return d->plays_lo+256*d->plays_hi;
-    if(!strcmp(what,"rec"))return d->rec_state;
-    if(!strcmp(what,"section"))return d->live+1;
-    if(!strcmp(what,"cue"))return d->cue;
+    if(hp_is(what,"notes"))return (int)hp_total();
+    if(!d)return hp_is(what,"plays") || hp_is(what,"rec")?0:-1;
+    if(hp_is(what,"plays"))return d->plays_lo+256*d->plays_hi;
+    if(hp_is(what,"rec"))return d->rec_state;
+    if(hp_is(what,"section"))return d->live+1;
+    if(hp_is(what,"cue"))return d->cue;
     struct hp_part *p=hub_focus>=2 && hub_focus<8?&d->parts[hub_focus-2]:0;
-    if(p && !strcmp(what,"bars"))return p->bars;
-    if(p && !strcmp(what,"view_bar"))return hp_bar(d,p);
+    if(p && hp_is(what,"bars"))return p->bars;
+    if(p && hp_is(what,"view_bar"))return hp_bar(d,p);
     if(!p || !p->count)return -1;
     struct hp_note n=*hp_at(p,0);
-    return !strcmp(what,"pitch")?n.pitch:!strcmp(what,"velocity")?n.velocity:!strcmp(what,"gate")?n.gate:-1;
+    return hp_is(what,"pitch")?n.pitch:hp_is(what,"velocity")?n.velocity:hp_is(what,"gate")?n.gate:-1;
 }
