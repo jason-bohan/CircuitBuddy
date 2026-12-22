@@ -24,6 +24,36 @@ except ImportError:
     unicorn = None
 
 
+class Verdicts(unittest.TestCase):
+    def test_verdicts_distinguish_missing_checks_from_failures(self):
+        cases = [
+            ({}, {}, -180, -180, [], "not checked"),
+            ({"gap": 8}, {}, -180, -180, [], "not checked"),
+            ({"expect": {"slot": 1}}, {"slot": 1}, -180, -180, [], "ok"),
+            ({"expect": {"slot": 1}}, {"slot": 2}, -180, -180, [], "finding"),
+            ({"gap": 8, "expect": {"slot": 1}}, {"slot": 2}, -180, -180, [], "known gap"),
+            ({"gap": 8, "expect": {"slot": 1}}, {"slot": 1}, -180, -180, [], "ok (gap closed?)"),
+            ({"gap": 8, "sound": True}, {}, -10, -180, [], "ok (gap closed?)"),
+            ({"gap": 8, "rsound": False}, {}, -180, -180, [], "ok (gap closed?)"),
+            ({"gap": 8, "rsound": True}, {}, -180, -180, [], "known gap"),
+            ({"expect": {"kit_flags": ["mask", 4, 4]}}, {"kit_flags": 5}, -180, -180, [], "ok"),
+            ({"expect": {"kit_flags": ["mask", 4, 0]}}, {"kit_flags": 5}, -180, -180, [], "finding"),
+        ]
+        for step, state, peak, rpeak, messages, want in cases:
+            with self.subTest(step=step):
+                verdict, missed = hw.evaluate(step, state, peak, rpeak, messages)
+                self.assertEqual(verdict, want)
+                self.assertEqual(bool(missed), want in ("known gap", "finding"))
+
+    def test_log_outcome_counts_only_outbound_panic_on_all_channels(self):
+        step = {"gap": 5, "expect_cc123": True}
+        messages = [(100, "F->R", [0xb0 + ch, 123, 0]) for ch in range(16)]
+        self.assertEqual(hw.evaluate(step, {}, -180, -180, messages)[0], "ok (gap closed?)")
+        wrong_way = messages[:-1] + [(100, "R->F", [0xbf, 123, 0])]
+        self.assertEqual(hw.evaluate(step, {}, -180, -180, wrong_way)[0], "known gap")
+        self.assertEqual(hw.evaluate({"expect_cc123": False}, {}, -180, -180, messages)[0], "finding")
+
+
 @unittest.skipIf(unicorn is None, "unicorn is not installed")
 class Walkthrough(unittest.TestCase):
     @classmethod
@@ -52,6 +82,20 @@ class Walkthrough(unittest.TestCase):
         closed = [s["id"] for s in self.steps if s["verdict"] == "ok (gap closed?)"]
         self.assertEqual(closed, [], "these steps now work on the hub: drop their gap= in hub_walkthrough.py "
                          "and update the walk-through's list in docs/LINKED_ROUTE_TESTS.md")
+
+    def test_record_modes_and_panic_are_checked_not_placeholders(self):
+        by_id = {s["id"]: s for s in self.steps}
+        for sid in ("grid-rec-replace", "grid-rec-overdub", "grid-panic"):
+            self.assertEqual(by_id[sid]["verdict"], "ok")
+            self.assertIsNone(by_id[sid]["gap"])
+        self.assertEqual(by_id["grid-rec-replace"]["state"]["kit_flags"] & 4, 4)
+        self.assertEqual(by_id["grid-rec-overdub"]["state"]["kit_flags"] & 4, 0)
+        self.assertEqual(by_id["grid-cue-fill"]["verdict"], "ok")
+        self.assertEqual(by_id["grid-cue-fill"]["state"]["hub_part_section"], 2)
+        self.assertEqual(by_id["fm1-rec"]["verdict"], "ok")
+        self.assertIsNone(by_id["fm1-rec"]["gap"])
+        self.assertEqual(by_id["fm1-edit"]["verdict"], "not checked")
+        self.assertIsNotNone(by_id["fm1-edit"]["gap"])
 
     def test_the_hub_carries_buddy_grid_words(self):
         by_id = {s["id"]: s for s in self.steps}
