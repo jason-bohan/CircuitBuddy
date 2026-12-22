@@ -1,0 +1,340 @@
+{
+ "note": "Written by tests/linked/hub_walkthrough.py --steps-json; the listen-only page follows it.",
+ "steps": [
+  {
+   "id": "grid-boot",
+   "group": "Buddy Grid",
+   "do": "Load the project with Buddy Grid running; touch nothing."
+  },
+  {
+   "id": "grid-sample-kit",
+   "group": "Buddy Grid",
+   "do": "Rhythm: tap Sample, then 1 (the drum kit)."
+  },
+  {
+   "id": "grid-kit-pad",
+   "group": "Buddy Grid",
+   "do": "Rhythm: tap the Snare row's first pad (pad 9)."
+  },
+  {
+   "id": "grid-finger-drums",
+   "group": "Buddy Grid",
+   "do": "Rhythm: hold kit pad 21 (Track 1's finger drum), then pad 22 with it; let go."
+  },
+  {
+   "id": "grid-sample-wts",
+   "group": "Buddy Grid",
+   "do": "Rhythm: tap Sample, then 2 (Track 2, WTS)."
+  },
+  {
+   "id": "grid-wts-keys",
+   "group": "Buddy Grid",
+   "do": "Rhythm: play pads 17 and 20 on the Track 2 keyboard."
+  },
+  {
+   "id": "grid-wts-note",
+   "group": "Buddy Grid",
+   "do": "Rhythm: tap Note (the Note grid)."
+  },
+  {
+   "id": "grid-wts-draw",
+   "group": "Buddy Grid",
+   "do": "Rhythm: tap pad 1 (step 1, top pitch)."
+  },
+  {
+   "id": "grid-wts-page2",
+   "group": "Buddy Grid",
+   "do": "Rhythm: tap 2 (steps 9-16)."
+  },
+  {
+   "id": "grid-wts-up",
+   "group": "Buddy Grid",
+   "do": "Rhythm: tap Up (the pitch window up four)."
+  },
+  {
+   "id": "grid-wts-down",
+   "group": "Buddy Grid",
+   "do": "Rhythm: tap Down, then 1 (back to steps 1-8)."
+  },
+  {
+   "id": "grid-view-lock",
+   "group": "Buddy Grid",
+   "do": "Rhythm: tap Patterns (View Lock on), then again (off)."
+  },
+  {
+   "id": "grid-velocity",
+   "group": "Buddy Grid",
+   "do": "Rhythm: tap Velocity, then tap Note to go back."
+  },
+  {
+   "id": "grid-engine-3",
+   "group": "Buddy Grid",
+   "do": "Rhythm: tap Sample, then 3 (an empty engine slot)."
+  },
+  {
+   "id": "grid-engine-pick",
+   "group": "Buddy Grid",
+   "do": "FM-1: turn SELECT two steps right, press SEL (Bass)."
+  },
+  {
+   "id": "grid-engine-3-keys",
+   "group": "Buddy Grid",
+   "do": "Rhythm: play pads 17 and 24 on Track 3's keyboard."
+  },
+  {
+   "id": "grid-engine-3-note",
+   "group": "Buddy Grid",
+   "do": "Rhythm: tap Note (Track 3's Note grid)."
+  },
+  {
+   "id": "grid-engine-5-chord",
+   "group": "Buddy Grid",
+   "do": "Rhythm: tap Sample, 5; FM-1: turn SELECT three steps right, press SEL (Chord)."
+  },
+  {
+   "id": "grid-chord-keys",
+   "group": "Buddy Grid",
+   "do": "Rhythm: play pad 17 (one key, one chord)."
+  },
+  {
+   "id": "grid-chord-page2",
+   "group": "Buddy Grid",
+   "do": "FM-1: turn SELECT one step right (knob page 2)."
+  },
+  {
+   "id": "grid-engine-6-fm",
+   "group": "Buddy Grid",
+   "do": "Rhythm: tap Sample, 6; FM-1: turn SELECT four steps right, press SEL (FM)."
+  },
+  {
+   "id": "grid-fm-keys",
+   "group": "Buddy Grid",
+   "do": "Rhythm: play pads 17 and 21."
+  },
+  {
+   "id": "grid-engine-7-organ",
+   "group": "Buddy Grid",
+   "do": "Rhythm: tap Sample, 7; FM-1: turn SELECT five steps right, press SEL (Organ)."
+  },
+  {
+   "id": "grid-organ-keys",
+   "group": "Buddy Grid",
+   "do": "Rhythm: hold pads 17 and 21 together."
+  },
+  {
+   "id": "grid-engine-8",
+   "group": "Buddy Grid",
+   "do": "Rhythm: tap Sample, 8 (Track 8, no engine yet)."
+  },
+  {
+   "id": "grid-engine-8-back",
+   "group": "Buddy Grid",
+   "do": "FM-1: tap SEQ (leave Choose engine)."
+  },
+  {
+   "id": "grid-engine-hold-4",
+   "group": "Buddy Grid",
+   "do": "Rhythm: tap Sample, hold 4, tap Up once, let go (Resample on Track 4)."
+  },
+  {
+   "id": "grid-track2-hold",
+   "group": "Buddy Grid",
+   "do": "Rhythm: tap Sample, hold 2 (the Track 2 engine switch)."
+  },
+  {
+   "id": "grid-mixer",
+   "group": "Buddy Grid",
+   "do": "Rhythm: tap Mixer (Buddy Grid's Mixer)."
+  },
+  {
+   "id": "grid-mixer-number",
+   "group": "Buddy Grid",
+   "do": "Rhythm: hold Mixer, tap 3, let go."
+  },
+  {
+   "id": "grid-mixer-close",
+   "group": "Buddy Grid",
+   "do": "Rhythm: tap Mixer again (close it)."
+  },
+  {
+   "id": "grid-mixer-arp",
+   "group": "Buddy Grid",
+   "do": "Rhythm: tap Sample, 3; hold Mixer and tap Note (ARP)."
+  },
+  {
+   "id": "grid-arp-close",
+   "group": "Buddy Grid",
+   "do": "FM-1: tap ARP (close the arpeggiator)."
+  },
+  {
+   "id": "grid-layout",
+   "group": "Buddy Grid",
+   "do": "Rhythm: tap Sample, 1, then Pattern Settings (kit layout)."
+  },
+  {
+   "id": "grid-layout-leave",
+   "group": "Buddy Grid",
+   "do": "Rhythm: tap Pattern Settings again (leave the layout)."
+  },
+  {
+   "id": "grid-rec-replace",
+   "group": "Buddy Grid",
+   "do": "Rhythm: hold Record, tap 8 (Replace), let go."
+  },
+  {
+   "id": "grid-rec-overdub",
+   "group": "Buddy Grid",
+   "do": "Rhythm: hold Record, tap 7 (Overdub), let go."
+  },
+  {
+   "id": "grid-play",
+   "group": "Buddy Grid",
+   "do": "Rhythm: press Play; let one bar run."
+  },
+  {
+   "id": "grid-cue-fill",
+   "group": "Buddy Grid",
+   "do": "Rhythm: hold Patterns, tap pad 2 (cue Fill), let go."
+  },
+  {
+   "id": "grid-stop",
+   "group": "Buddy Grid",
+   "do": "Rhythm: press Stop."
+  },
+  {
+   "id": "grid-panic",
+   "group": "Buddy Grid",
+   "do": "Rhythm: press Stop twice quickly (panic)."
+  },
+  {
+   "id": "fm1-home",
+   "group": "FM-1",
+   "do": "FM-1: tap HOME."
+  },
+  {
+   "id": "fm1-engines",
+   "group": "FM-1",
+   "do": "FM-1: turn SELECT one step right (Choose an engine)."
+  },
+  {
+   "id": "fm1-engines-back",
+   "group": "FM-1",
+   "do": "FM-1: tap SEQ (back)."
+  },
+  {
+   "id": "fm1-fx",
+   "group": "FM-1",
+   "do": "FM-1: tap FX (Track FX)."
+  },
+  {
+   "id": "fm1-fx-close",
+   "group": "FM-1",
+   "do": "FM-1: tap FX again (close it)."
+  },
+  {
+   "id": "fm1-env",
+   "group": "FM-1",
+   "do": "FM-1: tap ENV."
+  },
+  {
+   "id": "fm1-visualizer",
+   "group": "FM-1",
+   "do": "FM-1: hold LFO (the Visualizer)."
+  },
+  {
+   "id": "fm1-visualizer-close",
+   "group": "FM-1",
+   "do": "FM-1: tap LFO (close it)."
+  },
+  {
+   "id": "fm1-mixer",
+   "group": "FM-1",
+   "do": "FM-1: tap GLO (the Mixer)."
+  },
+  {
+   "id": "fm1-mixer-turn",
+   "group": "FM-1",
+   "do": "FM-1: turn SELECT two steps right (next track)."
+  },
+  {
+   "id": "fm1-mixer-close",
+   "group": "FM-1",
+   "do": "FM-1: tap GLO (close it)."
+  },
+  {
+   "id": "fm1-settings",
+   "group": "FM-1",
+   "do": "FM-1: hold GLO (Settings)."
+  },
+  {
+   "id": "fm1-settings-home",
+   "group": "FM-1",
+   "do": "FM-1: tap HOME."
+  },
+  {
+   "id": "fm1-arp",
+   "group": "FM-1",
+   "do": "Rhythm: tap Sample, 2 (Track 2 in focus); FM-1: tap ARP."
+  },
+  {
+   "id": "fm1-arp-up",
+   "group": "FM-1",
+   "do": "FM-1: turn SELECT one step right (Up)."
+  },
+  {
+   "id": "fm1-arp-off",
+   "group": "FM-1",
+   "do": "FM-1: turn SELECT one step left (Off), tap ARP."
+  },
+  {
+   "id": "fm1-edit",
+   "group": "FM-1",
+   "do": "FM-1: tap EDIT (Packs)."
+  },
+  {
+   "id": "fm1-edit-back",
+   "group": "FM-1",
+   "do": "FM-1: tap SEQ (back), then HOME."
+  },
+  {
+   "id": "fm1-seq",
+   "group": "FM-1",
+   "do": "FM-1: tap SEQ."
+  },
+  {
+   "id": "fm1-keys",
+   "group": "FM-1",
+   "do": "FM-1: play keys C and G (WTS on Track 2)."
+  },
+  {
+   "id": "fm1-octave",
+   "group": "FM-1",
+   "do": "FM-1: tap OCT+, then OCT-."
+  },
+  {
+   "id": "fm1-rec",
+   "group": "FM-1",
+   "do": "FM-1: tap REC, then REC again."
+  },
+  {
+   "id": "fm1-save",
+   "group": "FM-1",
+   "do": "FM-1: tap SAVE, then HOME."
+  },
+  {
+   "id": "fm1-play",
+   "group": "FM-1",
+   "do": "FM-1: tap PLAY, wait a bar, tap PLAY."
+  },
+  {
+   "id": "fm1-bass",
+   "group": "FM-1",
+   "do": "Rhythm: tap Sample, 3 (Bass); FM-1: turn SELECT right twice."
+  },
+  {
+   "id": "fm1-bass-knobs",
+   "group": "FM-1",
+   "do": "FM-1: turn K1 and K2 three steps each."
+  }
+ ]
+}
