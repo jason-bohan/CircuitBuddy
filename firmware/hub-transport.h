@@ -37,13 +37,18 @@ static void ht_end(int send){
     if(ht_lead!=HT_LEAD)return;
     ht_lead=send && !ht_send(252)?HT_STOPPING:HT_IDLE;
     ht_local(252);
+    cb_led_last_transport=0;   /* its own clocks: not a Rhythm still running */
 }
 /* FM-1 Play on the hub; 0 when there is no direct link (the bridge's AF 117 2 then). */
 static int hub_transport_play(void){
     if(!direct.connected)return 0;
     if(ht_lead==HT_STOPPING){direct_status("Stopping - try again");return 1;}
     if(ht_lead){ht_end(1);return 1;}
-    if(cb_led_transport){direct_status("Stop on the Rhythm");return 1;}
+    /* Running on its own clock: a Start seen, or clocks still coming without one (a link that came
+       up mid-song) - a clock alone doesn't prove it stopped. */
+    if(cb_led_transport || (cb_led_last_transport && plat_ms()-cb_led_last_transport<500u)){
+        direct_status("Stop on the Rhythm");return 1;
+    }
     float us=bass_period*(1000.0f/264.6f);              /* bass_period: a sixteenth, in audio frames */
     if(!(us>=10000.0f))us=10000.0f;                     /* 250 BPM .. 40 BPM */
     if(us>62500.0f)us=62500.0f;
@@ -64,6 +69,12 @@ static void hub_transport_poll(void){
         ht_due+=ht_period;
     }
     if((int32_t)(now-ht_due)>=0)ht_due=now+ht_period;   /* far behind: don't burst */
+}
+/* The link was reset (direct-rhythm.h direct_poll_link), even if it is up again at once: the lead
+   and a pending Stop belong to the old connection, so nothing more goes out on the new one. */
+static void hub_transport_forget(void){
+    if(ht_lead==HT_LEAD){ht_local(252);cb_led_last_transport=0;}
+    ht_lead=HT_IDLE;
 }
 /* A realtime byte from the Rhythm; 1 when the FM-1 leads and it is not passed on. */
 static int hub_transport_in(unsigned status){

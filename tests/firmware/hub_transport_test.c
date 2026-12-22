@@ -10,10 +10,11 @@ static void plat_midi_send(uint32_t pkt, uint32_t to) { (void)to; if (room) { ro
 static uint32_t plat_ms(void) { return now_ms; }
 static struct { int connected; } direct = {1};
 static unsigned cb_led_transport;
+static uint32_t cb_led_last_transport;
 static float bass_period = 5512.5f;
 static const char *said;
 static void direct_status(const char *s) { said = s; }
-static void cb_led_realtime(unsigned s) { local[locals++ & 255] = s; if (s == 250) cb_led_transport = 1; if (s == 252) cb_led_transport = 0; }
+static void cb_led_realtime(unsigned s) { local[locals++ & 255] = s; if (s >= 248 && s != 252) cb_led_last_transport = now_ms; if (s == 250) cb_led_transport = 1; if (s == 252) cb_led_transport = 0; }
 static void bass_clock(unsigned s) { (void)s; }
 static void vz_clock(unsigned s) { (void)s; }
 static void hp_clock(unsigned s) { (void)s; }
@@ -64,6 +65,25 @@ int main(void) {
     CHECK(hub_transport_in(248) == 1 && hub_transport_lead() == HT_STOPPING);
     CHECK(hub_transport_in(252) == 1 && hub_transport_lead() == HT_IDLE);
     CHECK(hub_transport_in(248) == 0);
+    room = 64;
+    /* A link reset that is up again before the next poll: the lead ends there, no clock goes out. */
+    run(1000);
+    CHECK(hub_transport_play() == 1 && hub_transport_lead() == HT_LEAD);
+    run(20);
+    hub_transport_forget();
+    CHECK(hub_transport_lead() == HT_IDLE && !cb_led_transport);
+    sent = wired;
+    run(100);
+    CHECK(wired == sent);
+
+    /* Clocks coming in with no Start seen (a link that came up mid-song): PLAY sends nothing. */
+    run(1000);
+    cb_led_realtime(248);
+    run(100);
+    sent = wired; said = 0;
+    CHECK(hub_transport_play() == 1 && said && wired == sent && hub_transport_lead() == HT_IDLE);
+    run(1000);
+    CHECK(hub_transport_play() == 1 && hub_transport_lead() == HT_LEAD);   /* clocks stopped long ago: it may lead */
     puts("hub transport: ok");
     return 0;
 }
