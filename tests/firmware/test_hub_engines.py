@@ -11,8 +11,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "linked"))
 from hub_rig import DOWN, HOLD_MS, SAMPLE, UP, HubRig  # noqa: E402
 
-CB_SYNTH, CB_SLOT, CB_BASS, CB_CHORD, CB_FM, CB_ORGAN = 0, 12, 13, 14, 15, 16
-WTS, BASS, CHORD, FM, ORGAN = 2, 4, 5, 6, 7
+CB_SYNTH, CB_KIT, CB_SLOT, CB_BASS, CB_CHORD, CB_FM, CB_ORGAN = 0, 11, 12, 13, 14, 15, 16
+DRUM_KIT, WTS, BASS, CHORD, FM, ORGAN = 1, 2, 4, 5, 6, 7
 
 
 def track(n):
@@ -74,6 +74,26 @@ class HubEngines(unittest.TestCase):
         result = rig.run()
         self.assertIn(4 * 4 + 3, rig.sent_cc(108), "Buddy Grid sent the hold for Track 5 (slot 4)")
         self.assertIn(4 * 4 + 2, rig.sent_cc(108), "and the release")
+        self.assertFalse(result.failures, "\n".join(result.failures))
+
+    def test_drum_kit_is_one_step_below_wts(self):
+        # Drum Kit plays the Rhythm's own drum tracks, so the hub offers it too (the walk-through's
+        # grid-kit-keys step hears the notes); the FM-1 shows the pack's kit page.
+        rig = HubRig()
+        rig.rhythm_tap(SAMPLE)
+        rig.rhythm_tap(track(7))
+        rig.expect("slot_kind", WTS)
+        rig.fm1("spin SELECT -1")
+        rig.expect("slot_kind", DRUM_KIT)
+        rig.fm1("spin SELECT -1")        # nothing below it
+        rig.expect("slot_kind", DRUM_KIT)
+        rig.fm1("tap SEL")
+        rig.expect("track_kind7", DRUM_KIT)
+        rig.expect("cb_page", CB_KIT)
+        rig.rhythm_tap(track(3))
+        rig.rhythm_tap(track(7))          # back to it: the kit page again, not Choose engine
+        rig.expect("cb_page", CB_KIT)
+        result = rig.run()
         self.assertFalse(result.failures, "\n".join(result.failures))
 
     def test_every_track_three_to_eight_takes_each_fm1_engine(self):
