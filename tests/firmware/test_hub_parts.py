@@ -94,6 +94,32 @@ class HubParts(unittest.TestCase):
         result = rig.run()
         self.assertFalse(result.failures, "\n".join(result.failures))
 
+    def test_track_2_wts_records_and_plays_its_part(self):
+        """FM-1 REC on Track 2 (the FM-1's own WTS) keeps a part too, as the bridge's WTS take does."""
+        rig = HubRig()
+        rig.rhythm_tap(SAMPLE)
+        rig.rhythm_tap(1)                    # number 2: Track 2 in front
+        rig.fm1("wait 200")
+        rig.expect("slot_number", 1)
+        rig.fm1("press REC", "wait 100", "release REC")
+        rig.expect("hub_part_rec", 1)
+        clocks(rig, 4, start=True)
+        rig.expect("hub_part_rec", 3)
+        rig.fm1("key 0 down")
+        clocks(rig, 10)
+        rig.fm1("key 0 up")
+        rig.expect("hub_part_notes", 1)
+        rig.expect("hub_part_gate", 10)      # the gate it was held for, found by its step and pitch
+        stop(rig)
+        rig.expect("hub_part_rec", 4)
+        clocks(rig, 30, start=True)
+        rig.expect("hub_part_plays", 2)       # in the pass that recorded it and again now
+        stop(rig)
+        rig.fm1("press REC", "wait 800", "release REC")
+        rig.expect("hub_part_notes", 0)
+        result = rig.run()
+        self.assertFalse(result.failures, "\n".join(result.failures))
+
     def test_a_pass_past_the_end_grows_the_part(self):
         rig = HubRig()
         bass_on_track_3(rig)

@@ -339,7 +339,7 @@
   {
    "id": "fm1-save",
    "group": "FM-1",
-   "do": "FM-1: tap SAVE, then HOME."
+   "do": "FM-1: tap SAVE (Track 2's WTS: every part to the card), then HOME."
   },
   {
    "id": "fm1-play",

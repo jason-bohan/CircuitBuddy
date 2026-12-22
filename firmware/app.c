@@ -825,7 +825,7 @@ static void cb_roll_jump_cr(void){
     plat_sysex_send(msg,sizeof msg);
     cb_say("CR grid -> note");
 }
-static int hp_gesture(unsigned v);   /* hub-parts.h: REC on Tracks 3-8 without the bridge */
+static int hp_gesture(unsigned v);   /* hub-parts.h: REC on Tracks 2-8 without the bridge */
 static void hp_key(unsigned pitch,unsigned velocity);
 static void cb_gesture(unsigned v){
     if(cb_page==CB_KIT && cb_direct_kit)return; /* read-only dock view */
@@ -1569,7 +1569,7 @@ static void cb_input(void){
     }
     if(cb_page==CB_RESAMPLE && !assigned_sample && (push&play) && !cb_record && cb_take_count)cb_trigger_take(60);
     if((cb_page==CB_RESAMPLE||cb_page==CB_WAVE) && (push&(1u<<B_SAVE)))rs_save_pressed();
-    else if(push&(1u<<B_SAVE))hpf_save_pressed();   /* hub-parts-file.h: Tracks 3-8 parts to the Rhythm card */
+    else if(push&(1u<<B_SAVE))hpf_save_pressed();   /* hub-parts-file.h: Tracks 2-8 parts to the Rhythm card */
     if(push & ((1u<<B_OCTUP)|(1u<<B_OCTDN)))cb_keyboard_octave((int)cb_octave+((push&(1u<<B_OCTUP))?1:-1));
 }
 static void cb_line(unsigned y,const char *s,uint16_t c){draw_text_box(8,y,224,&FONT_B,s,c,0);}
