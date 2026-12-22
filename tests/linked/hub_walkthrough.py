@@ -81,6 +81,7 @@ NATIVE = {0: b"".join(HIT if s % 4 == 0 else bytes(5) for s in range(32)),
 # actions, the FM-1 values it should leave, and, where the hub can't do it yet, the bridge-only job
 # it waits on (the hub roadmap's item number). Steps run in order on one rig, as a player would.
 # sound=True/False: the FM-1's output is heard or silent; rsound the same for the Rhythm's player.
+# expect_sent: hex prefixes of MIDI words that must cross the hub during the step (either way).
 def rhythm_tap(*buttons):
     return [("rtap", b) for b in buttons]
 
@@ -124,13 +125,15 @@ STEPS = [
     dict(id="grid-wts-page2", group="Buddy Grid", do="Rhythm: tap 2 (steps 9-16).",
          act=rhythm_tap(1), expect={"cb_roll_page": 1}),
     dict(id="grid-wts-up", group="Buddy Grid", do="Rhythm: tap Up (the pitch window up four).",
-         act=rhythm_tap(UP)),
+         act=rhythm_tap(UP), expect={"cb_roll_base": 64}),
     dict(id="grid-wts-down", group="Buddy Grid", do="Rhythm: tap Down, then 1 (back to steps 1-8).",
          act=rhythm_tap(DOWN, 0), expect={"cb_roll_page": 0}),
     dict(id="grid-view-lock", group="Buddy Grid", do="Rhythm: tap Patterns (View Lock on), then again (off).",
-         act=rhythm_tap(PATTERNS) + [("wait", 100)] + rhythm_tap(PATTERNS)),
+         act=rhythm_tap(PATTERNS) + [("wait", 100)] + rhythm_tap(PATTERNS),
+         expect={"cb_page": CB_ROLL}, expect_sent=["ad 6b 01", "ad 6b 00"]),
     dict(id="grid-velocity", group="Buddy Grid", do="Rhythm: tap Velocity, then tap Note to go back.",
-         act=rhythm_tap(VELOCITY) + [("wait", 100)] + rhythm_tap(NOTE)),
+         act=rhythm_tap(VELOCITY) + [("wait", 100)] + rhythm_tap(NOTE),
+         expect={"cb_page": CB_ROLL, "cb_roll_base": 62}),   # Buddy Grid re-centres the window on Note
     dict(id="grid-engine-3", group="Buddy Grid", do="Rhythm: tap Sample, then 3 (an empty engine slot).",
          act=rhythm_tap(SAMPLE, 2), expect={"cb_page": CB_SLOT, "slot_number": 2}),
     dict(id="grid-engine-pick", group="Buddy Grid", do="FM-1: turn SELECT two steps right, press SEL (Bass).",
@@ -170,7 +173,7 @@ STEPS = [
     dict(id="grid-engine-8", group="Buddy Grid", do="Rhythm: tap Sample, 8 (Track 8, no engine yet).",
          act=rhythm_tap(SAMPLE, 7), expect={"cb_page": CB_SLOT, "slot_number": 7}),
     dict(id="grid-engine-8-back", group="Buddy Grid", do="FM-1: tap SEQ (leave Choose engine).",
-         act=fm1_tap("SEQ")),
+         act=fm1_tap("SEQ"), expect={"cb_page": CB_SYNTH}),
     dict(id="grid-engine-hold-4", group="Buddy Grid",
          do="Rhythm: tap Sample, hold 4, tap Up once, let go (Resample on Track 4).",
          act=rhythm_tap(SAMPLE) + [("rdown", 3), ("wait", 450), ("rtap", UP), ("wait", 80), ("rup", 3),
@@ -195,7 +198,7 @@ STEPS = [
     dict(id="grid-layout", group="Buddy Grid", do="Rhythm: tap Sample, 1, then Pattern Settings (kit layout).",
          act=rhythm_tap(SAMPLE, 0, PATTERN_SETTINGS), expect={"cb_page": CB_KIT}),
     dict(id="grid-layout-leave", group="Buddy Grid", do="Rhythm: tap Pattern Settings again (leave the layout).",
-         act=rhythm_tap(PATTERN_SETTINGS)),
+         act=rhythm_tap(PATTERN_SETTINGS), expect={"cb_page": CB_KIT}, expect_sent=["af 38"]),
     dict(id="grid-rec-replace", group="Buddy Grid", do="Rhythm: hold Record, tap 8 (Replace), let go.",
          act=rhythm_hold(REC, 7), expect={"kit_flags": ["mask", 4, 4]}),
     dict(id="grid-rec-overdub", group="Buddy Grid", do="Rhythm: hold Record, tap 7 (Overdub), let go.",
@@ -206,7 +209,8 @@ STEPS = [
     dict(id="grid-cue-fill", group="Buddy Grid", do="Rhythm: hold Patterns, tap pad 2 (cue Fill), let go.",
          act=[("rdown", PATTERNS), ("wait", 100)] + pad(1) + [("rup", PATTERNS), ("wait", 2100)],
          expect={"hub_part_section": 2}),
-    dict(id="grid-stop", group="Buddy Grid", do="Rhythm: press Stop.", act=[("stop",), ("wait", 200)]),
+    dict(id="grid-stop", group="Buddy Grid", do="Rhythm: press Stop.", act=[("stop",), ("wait", 200)],
+         expect={"kit_flags": 0, "vz_status": 0}),
     # Buddy Grid hears the Rhythm's Play/Stop button, not the clock's Stop, so the double tap goes
     # through the panel (as test_hub_controls_chain does); the FM-1 then sends CC 123 on all 16.
     dict(id="grid-panic", group="Buddy Grid", do="Rhythm: press Stop twice quickly (panic).",
@@ -221,7 +225,8 @@ STEPS = [
          expect={"cb_track_fx": ["ne", 0]}),
     dict(id="fm1-fx-close", group="FM-1", do="FM-1: tap FX again (close it).", act=fm1_tap("FX"),
          expect={"cb_track_fx": 0, "cb_page": CB_SYNTH}),
-    dict(id="fm1-env", group="FM-1", do="FM-1: tap ENV.", act=fm1_tap("ENV")),
+    dict(id="fm1-env", group="FM-1", do="FM-1: tap ENV.", act=fm1_tap("ENV"),
+         expect={"cb_page": CB_SYNTH}),   # a short tap; holding 1.2 s switches USB host mode
     dict(id="fm1-visualizer", group="FM-1", do="FM-1: hold LFO (the Visualizer).", act=fm1_hold("LFO"),
          expect={"vz_open": 1}),
     dict(id="fm1-visualizer-close", group="FM-1", do="FM-1: tap LFO (close it).", act=fm1_tap("LFO"),
@@ -229,10 +234,11 @@ STEPS = [
     dict(id="fm1-mixer", group="FM-1", do="FM-1: tap GLO (the Mixer).", act=fm1_tap("GLO"),
          expect={"mixer_open": 1}),
     dict(id="fm1-mixer-turn", group="FM-1", do="FM-1: turn SELECT two steps right (next track).",
-         act=[("turn", "SELECT", 2), ("wait", 100)]),
+         act=[("turn", "SELECT", 2), ("wait", 100)], expect={"mixer_selected": 3}),
     dict(id="fm1-mixer-close", group="FM-1", do="FM-1: tap GLO (close it).", act=fm1_tap("GLO"),
          expect={"mixer_open": 0}),
-    dict(id="fm1-settings", group="FM-1", do="FM-1: hold GLO (Settings).", act=fm1_hold("GLO")),
+    dict(id="fm1-settings", group="FM-1", do="FM-1: hold GLO (Settings).", act=fm1_hold("GLO"),
+         expect={"mixer_open": 2}),
     dict(id="fm1-settings-home", group="FM-1", do="FM-1: tap HOME.", act=fm1_tap("HOME"),
          expect={"cb_page": CB_SYNTH}),
     dict(id="fm1-arp", group="FM-1", do="Rhythm: tap Sample, 2 (Track 2 in focus); FM-1: tap ARP.",
@@ -249,17 +255,20 @@ STEPS = [
          act=fm1_tap("SEL") + [("wait", 1500)], expect={"cb_page": CB_WAVE, "cb_count": 327}),   # 600 frames at 44.1 kHz, at 24 kHz
     dict(id="fm1-edit-back", group="FM-1", do="FM-1: tap SEQ (back), then HOME.", act=fm1_tap("SEQ", "HOME"),
          expect={"cb_page": CB_SYNTH}),
-    dict(id="fm1-seq", group="FM-1", do="FM-1: tap SEQ.", act=fm1_tap("SEQ")),
+    dict(id="fm1-seq", group="FM-1", do="FM-1: tap SEQ.", act=fm1_tap("SEQ"),
+         expect={"cb_page": CB_SYNTH}, expect_sent=["af 6e 01"]),
     dict(id="fm1-keys", group="FM-1", do="FM-1: play keys C and G (WTS on Track 2).",
          act=[("key", 7, 100), ("wait", 200), ("key", 7, 0), ("key", 14, 100), ("wait", 200), ("key", 14, 0)],
          sound=True),
-    dict(id="fm1-octave", group="FM-1", do="FM-1: tap OCT+, then OCT-.", act=fm1_tap("OCT+", "OCT-")),
+    dict(id="fm1-octave", group="FM-1", do="FM-1: tap OCT+, then OCT-.", act=fm1_tap("OCT+", "OCT-"),
+         expect={"cb_octave": 2}),
     dict(id="fm1-rec", group="FM-1", do="FM-1: tap REC, then REC again.", act=fm1_tap("REC") + fm1_tap("REC"),
          expect={"hub_part_rec": 4}),
     dict(id="fm1-save", group="FM-1", do="FM-1: tap SAVE (Track 2's WTS: every part to the card), then HOME.",
          act=fm1_tap("SAVE") + [("wait", 2500)] + fm1_tap("HOME"), expect={"card_writes": 2}),
     dict(id="fm1-play", group="FM-1", do="FM-1: tap PLAY, wait a bar, tap PLAY.",
-         act=fm1_tap("PLAY") + [("wait", 2000)] + fm1_tap("PLAY")),
+         act=fm1_tap("PLAY") + [("wait", 2000)] + fm1_tap("PLAY"),
+         expect={"cb_page": CB_SYNTH}, expect_sent=["af 75 02"]),
     dict(id="fm1-resample", group="FM-1", do="FM-1: tap HOME, turn SELECT two steps right, press SEL (Resample).",
          act=fm1_tap("HOME") + [("turn", "SELECT", 2), ("wait", 100)] + fm1_tap("SEL"),
          expect={"cb_page": CB_RESAMPLE}),
@@ -285,9 +294,10 @@ STEPS = [
     dict(id="fm1-slice-back", group="FM-1", do="FM-1: tap SEQ (back to the whole take).", act=fm1_tap("SEQ"),
          expect={"cb_page": CB_WAVE}),
     dict(id="fm1-bass", group="FM-1", do="Rhythm: tap Sample, 3 (Bass); FM-1: turn SELECT right twice.",
-         act=rhythm_tap(SAMPLE, 2) + [("turn", "SELECT", 2), ("wait", 100)], expect={"cb_page": CB_BASS}),
+         act=rhythm_tap(SAMPLE, 2) + [("turn", "SELECT", 2), ("wait", 100)], expect={"cb_page": CB_BASS, "bass_accent": 96, "bass_drive": 24}),
     dict(id="fm1-bass-knobs", group="FM-1", do="FM-1: turn K1 and K2 three steps each.",
-         act=[("turn", "K1", 3), ("turn", "K2", 3), ("wait", 150)]),
+         act=[("turn", "K1", 3), ("turn", "K2", 3), ("wait", 150)],
+         expect={"bass_accent": 99, "bass_drive": 27}),
     dict(id="fm1-bass-keys", group="FM-1", do="FM-1: play key C on Bass (Track 3).",
          act=[("key", 7, 100), ("wait", 250), ("key", 7, 0)], sound=True),
     # --- Formant, on a pack whose Track 8 runs the Arrhythmia Formant engine (a fresh rig)
@@ -298,7 +308,7 @@ STEPS = [
          do="With a Formant pack loaded: Rhythm: tap Sample, then 8 (Track 8 runs Formant).",
          act=rhythm_tap(SAMPLE, 7) + [("wait", 300)], expect={"cb_page": CB_FORMANT}),
     dict(id="formant-keys", group="Formant", scene="formant", do="Rhythm: play pads 25 and 29 on Track 8.",
-         act=pad(24, 150) + pad(28, 150)),
+         act=pad(24, 150) + pad(28, 150), rsound=True),
     dict(id="formant-k1", group="Formant", scene="formant", do="FM-1: turn K1 four steps (Vowel).",
          act=[("turn", "K1", 4), ("wait", 200)], expect={"formant_morph": ["ne", 0]}),
     # --- Buddy Play: 08blunt.mod in place of Buddy Grid, a Buddy-named take on the card (a fresh rig)
@@ -309,9 +319,11 @@ STEPS = [
          act=[("key", 7, 100), ("key", 11, 100), ("key", 14, 100), ("wait", 400), ("key", 7, 0), ("key", 11, 0),
               ("key", 14, 0), ("wait", 200)], rsound=True),
     dict(id="bp-preset", group="Buddy Play", scene="buddy-play", do="FM-1: turn PRESET one step.",
-         act=[("turn", "PRESET", 1), ("wait", 1500)]),
-    dict(id="bp-knob", group="Buddy Play", scene="buddy-play", do="FM-1: turn K1 three steps.",
-         act=[("turn", "K1", 3), ("wait", 300)]),
+         act=[("turn", "PRESET", 1), ("wait", 1500)],
+         expect={"cb_band": 2, "bp_focus_value": 127}),
+    dict(id="bp-knob", group="Buddy Play", scene="buddy-play", do="FM-1: turn K1 three steps left.",
+         act=[("turn", "K1", -3), ("wait", 300)],
+         expect={"bp_focus_value": 124}),
     dict(id="bp-knob-save", group="Buddy Play", scene="buddy-play",
          do="FM-1: press SAVE (the preset's knobs go to a file on the card).",
          act=fm1_tap("SAVE") + [("wait", 2500)], expect={"card_writes": 1, "knob_slot0": 2, "knob_gen0": 1}),
@@ -319,7 +331,8 @@ STEPS = [
          do="Rhythm: tap Note (the pads become a keyboard), play pad 25.",
          act=rhythm_tap(NOTE) + pad(24, 300), rsound=True),
     dict(id="bp-release", group="Buddy Play", scene="buddy-play", do="Rhythm: tap Note, then 4, 5 and 6 (no tracks).",
-         act=rhythm_tap(NOTE, 3, 4, 5) + [("wait", 300)]),
+         act=rhythm_tap(NOTE, 3, 4, 5) + [("wait", 300)],
+         expect={"bp_ready": 0}),
     dict(id="bp-saved-pick", group="Buddy Play", scene="buddy-play-saved",
          do="Power both units off and on, then Rhythm: tap 4, 5 and 6 (Buddy Play reads the saved knobs).",
          act=rhythm_tap(3, 4, 5) + [("wait", 3000)], expect={"bp_ready": 2, "knob_slot0": 2, "knob_gen0": 1}),
@@ -374,7 +387,11 @@ def evaluate(step, state, peak, rpeak, crossed):
         want = list(range(16)) if step["expect_cc123"] else []
         if channels != want:
             missed["CC123 channels"] = (want, channels)
-    checked = bool(step.get("expect")) or any(k in step for k in ("sound", "rsound", "expect_cc123"))
+    sent = [bytes(m).hex(" ") for _, _, m in crossed]
+    absent = [w for w in step.get("expect_sent", []) if not any(x.startswith(w) for x in sent)]
+    if absent:
+        missed["sent"] = (absent, "not on the wire")
+    checked = bool(step.get("expect")) or any(k in step for k in ("sound", "rsound", "expect_cc123", "expect_sent"))
     if not checked:
         return "not checked", missed
     if step.get("gap"):
