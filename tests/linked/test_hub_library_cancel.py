@@ -163,3 +163,44 @@ class HubLibraryCancel(unittest.TestCase):
         match = re.search(r"peak (-?[\d.]+) dBFS", peak[-1])
         self.assertIsNotNone(match)
         self.assertLess(float(match.group(1)), -70, "late packets must not replay the abandoned preview")
+
+    def check_kit_running(self, realtime):
+        c = Chain(self.host, {}, card=CARD, hub=True)
+        self.addCleanup(c.close)
+        c.to_bridge("rhythm", [0xcf, 5])
+        c.pump(100)
+        c.rhythm_tap(8)
+        c.rhythm_tap(0)
+        c.pump(1200)
+        self.assertEqual(c.fm1_value("direct_job"), 0, c.hub_log_text(40))
+        # Internal native host clock callback in the compiled Buddy Grid
+        # module. Only its own emitted MIDI is forwarded; in the first
+        # case no FA/F8 leaves the Rhythm. This models a possible Clock Tx
+        # off route, not evidence of the physical Rhythm's settings.
+        start = len(c.hub_log)
+        for m in c.rhythm.clock(1):
+            c.to_bridge("rhythm", m)
+        for pulse in range(4):
+            for m in c.rhythm.clock(2, pulse):
+                c.to_bridge("rhythm", m)
+            c.pump(20)
+        if realtime:
+            c.to_bridge("rhythm", [0xfa])
+        c.pump(50)
+        self.assertTrue(any(way == "R->F" and len(msg) == 3 and msg[:2] == [0xaf, 112]
+                            and msg[2] & 8 for _, way, msg in c.hub_log[start:]), c.hub_log_text(40))
+        self.assertEqual(c.fm1_value("kit_flags") & 8, 8)
+        c.fm1_tap("HOME")
+        c.pump(100)
+        at = len(c.hub_log)
+        c.fm1_tap("EDIT")
+        c.pump(500)
+        opens = [msg for _, way, msg in c.hub_log[at:] if way == "F->R" and msg == PREFIX + [0x40, 0xf7]]
+        self.assertEqual(opens, [], c.hub_log_text(40))
+        self.assertEqual(c.card.writes, [])
+
+    def test_known_running_kit_without_realtime_refuses_new_file_session(self):
+        self.check_kit_running(realtime=False)
+
+    def test_received_midi_start_refuses_new_file_session(self):
+        self.check_kit_running(realtime=True)
