@@ -24,6 +24,7 @@ Needs unicorn (pip) and a C compiler; it builds its own FM-1 host with the hub p
 """
 import argparse
 import html
+import itertools
 import json
 import re
 import struct
@@ -37,6 +38,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 from chain import BUTTONS, Chain, build_serve_host, hub_label  # noqa: E402
+from rhythm_standin import RhythmStandin  # noqa: E402
 
 # Rhythm buttons as Buddy Grid numbers them (rhythm-companion/grid.c; 0-7 are the numbers)
 SAMPLE, NOTE, VELOCITY, PATTERN_SETTINGS, PATTERNS, MIXER = 8, 9, 10, 12, 13, 14
@@ -48,13 +50,15 @@ RHYTHM_BUTTONS = {SAMPLE: "Sample", NOTE: "Note", VELOCITY: "Velocity", PATTERN_
 PAGES = {0: "Synth (HOME)", 1: "Chorus (FX)", 2: "Packs", 3: "Files", 4: "Wave", 5: "Slice", 6: "Resample",
          7: "Overview", 8: "Drum", 9: "Engines", 10: "Roll", 11: "Finger Drums", 12: "Choose engine",
          13: "Bass", 14: "Chord", 15: "FM", 16: "Organ", 17: "Formant", 18: "Buddy Play"}
-CB_SYNTH, CB_FX, CB_PACKS, CB_DRUM, CB_ROLL, CB_KIT, CB_SLOT, CB_BASS = 0, 1, 2, 8, 10, 11, 12, 13
-CB_ENGINES, CB_CHORD, CB_FM, CB_ORGAN = 9, 14, 15, 16
+CB_SYNTH, CB_FX, CB_PACKS, CB_WAVE, CB_SLICE, CB_RESAMPLE = 0, 1, 2, 4, 5, 6
+CB_DRUM, CB_ROLL, CB_KIT, CB_SLOT, CB_BASS = 8, 10, 11, 12, 13
+CB_ENGINES, CB_CHORD, CB_FM, CB_ORGAN, CB_FORMANT, CB_BUDDY_PLAY = 9, 14, 15, 16, 17, 18
 # FM-1 state kept for every step: what changed is logged
 STATE = ["cb_page", "slot_number", "slot_kind", "hub_focus", "direct_slot", "direct_view", "mixer_open",
          "mixer_selected", "cb_arp_open", "cb_arp_mode", "vz_open", "packs_overlay", "module_overlay",
          "take_phase", "cb_track_fx", "cb_record_lamp", "cb_knob_page", "cb_roll_page", "cb_roll_base", "dock_kit_held",
-         "kit_active", "track_two_picker"]
+         "kit_active", "track_two_picker", "cb_take_count", "card_writes", "formant_morph", "bp_ready"]
+SILENT_DB = -70      # quieter than this, the FM-1 played nothing (its WAV is not kept)
 # A tiny card: project 5 in pack 7 with a Kick and a Snare (tests/linked/test_kit_chain.py's fixture)
 CARD = {"name": "Walk Kit", "slots": [0, 1, 0, 0, 0, 0, 0, 0],
         "samples": [{"id": 0, "name": "Kick.wav", "pcm": [int(20000 * (1 - i / 600)) * (1 if i % 18 < 9 else -1)
@@ -100,8 +104,8 @@ STEPS = [
          expect={"cb_page": CB_KIT}),
     dict(id="grid-sample-wts", group="Buddy Grid", do="Rhythm: tap Sample, then 2 (Track 2, WTS).",
          act=rhythm_tap(SAMPLE, 1), expect={"cb_page": CB_SYNTH}),
-    dict(id="grid-wts-keys", group="Buddy Grid", do="Rhythm: play pads 17 and 20 on the Track 2 keyboard.",
-         act=pad(16, 150) + pad(19, 150)),
+    dict(id="grid-wts-keys", group="Buddy Grid", do="Rhythm: play pads 25 and 29 (C and E) on the Track 2 keyboard.",
+         act=pad(24, 150) + pad(28, 150), sound=True, gap=687),
     dict(id="grid-wts-note", group="Buddy Grid", do="Rhythm: tap Note (the Note grid).",
          act=rhythm_tap(NOTE), expect={"cb_page": CB_ROLL}),
     dict(id="grid-wts-draw", group="Buddy Grid", do="Rhythm: tap pad 1 (step 1, top pitch).",
@@ -120,29 +124,30 @@ STEPS = [
          act=rhythm_tap(SAMPLE, 2), expect={"cb_page": CB_SLOT, "slot_number": 2}),
     dict(id="grid-engine-pick", group="Buddy Grid", do="FM-1: turn SELECT two steps right, press SEL (Bass).",
          act=[("turn", "SELECT", 2), ("wait", 100)] + fm1_tap("SEL"), expect={"cb_page": CB_BASS}),
-    dict(id="grid-engine-3-keys", group="Buddy Grid", do="Rhythm: play pads 17 and 24 on Track 3's keyboard.",
-         act=pad(16, 150) + pad(23, 150)),
+    dict(id="grid-engine-3-keys", group="Buddy Grid", do="Rhythm: play pads 25 and 32 on Track 3's keyboard.",
+         act=pad(24, 150) + pad(31, 150), sound=True),
     dict(id="grid-engine-3-note", group="Buddy Grid", do="Rhythm: tap Note (Track 3's Note grid).",
          act=rhythm_tap(NOTE), expect={"cb_page": CB_ROLL}, gap=8),
     dict(id="grid-engine-5-chord", group="Buddy Grid",
          do="Rhythm: tap Sample, 5; FM-1: turn SELECT three steps right, press SEL (Chord).",
          act=rhythm_tap(SAMPLE, 4) + [("turn", "SELECT", 3), ("wait", 100)] + fm1_tap("SEL"),
          expect={"cb_page": CB_CHORD, "slot_number": 4}),
-    dict(id="grid-chord-keys", group="Buddy Grid", do="Rhythm: play pad 17 (one key, one chord).",
-         act=pad(16, 200)),
+    dict(id="grid-chord-keys", group="Buddy Grid", do="Rhythm: play pad 25 (one key, one chord).",
+         act=pad(24, 200), sound=True),
     dict(id="grid-chord-page2", group="Buddy Grid", do="FM-1: turn SELECT one step right (knob page 2).",
          act=[("turn", "SELECT", 1), ("wait", 100)], expect={"cb_page": CB_CHORD}),
     dict(id="grid-engine-6-fm", group="Buddy Grid",
          do="Rhythm: tap Sample, 6; FM-1: turn SELECT four steps right, press SEL (FM).",
          act=rhythm_tap(SAMPLE, 5) + [("turn", "SELECT", 4), ("wait", 100)] + fm1_tap("SEL"),
          expect={"cb_page": CB_FM, "slot_number": 5}),
-    dict(id="grid-fm-keys", group="Buddy Grid", do="Rhythm: play pads 17 and 21.", act=pad(16, 150) + pad(20, 150)),
+    dict(id="grid-fm-keys", group="Buddy Grid", do="Rhythm: play pads 25 and 29.", act=pad(24, 150) + pad(28, 150),
+         sound=True),
     dict(id="grid-engine-7-organ", group="Buddy Grid",
          do="Rhythm: tap Sample, 7; FM-1: turn SELECT five steps right, press SEL (Organ).",
          act=rhythm_tap(SAMPLE, 6) + [("turn", "SELECT", 5), ("wait", 100)] + fm1_tap("SEL"),
          expect={"cb_page": CB_ORGAN, "slot_number": 6}),
-    dict(id="grid-organ-keys", group="Buddy Grid", do="Rhythm: hold pads 17 and 21 together.",
-         act=[("pad", 16), ("pad", 20), ("wait", 300), ("padup", 16), ("padup", 20)]),
+    dict(id="grid-organ-keys", group="Buddy Grid", do="Rhythm: hold pads 25 and 29 together.",
+         act=[("pad", 24), ("pad", 28), ("wait", 300), ("padup", 24), ("padup", 28)], sound=True),
     dict(id="grid-engine-8", group="Buddy Grid", do="Rhythm: tap Sample, 8 (Track 8, no engine yet).",
          act=rhythm_tap(SAMPLE, 7), expect={"cb_page": CB_SLOT, "slot_number": 7}),
     dict(id="grid-engine-8-back", group="Buddy Grid", do="FM-1: tap SEQ (leave Choose engine).",
@@ -172,8 +177,8 @@ STEPS = [
          act=rhythm_hold(REC, 7), gap=5),
     dict(id="grid-rec-overdub", group="Buddy Grid", do="Rhythm: hold Record, tap 7 (Overdub), let go.",
          act=rhythm_hold(REC, 6)),
-    dict(id="grid-play", group="Buddy Grid", do="Rhythm: press Play; let one bar run.",
-         act=[("start",), ("wait", 2100)]),
+    dict(id="grid-play", group="Buddy Grid", do="Rhythm: press Play; let one bar run (step 1's Track 2 note plays).",
+         act=[("start",), ("wait", 2100)], sound=True),
     dict(id="grid-cue-fill", group="Buddy Grid", do="Rhythm: hold Patterns, tap pad 2 (cue Fill), let go.",
          act=[("rdown", PATTERNS), ("wait", 100)] + pad(1) + [("rup", PATTERNS), ("wait", 2100)], gap=8),
     dict(id="grid-stop", group="Buddy Grid", do="Rhythm: press Stop.", act=[("stop",), ("wait", 200)]),
@@ -215,7 +220,8 @@ STEPS = [
          expect={"cb_page": CB_SYNTH}),
     dict(id="fm1-seq", group="FM-1", do="FM-1: tap SEQ.", act=fm1_tap("SEQ")),
     dict(id="fm1-keys", group="FM-1", do="FM-1: play keys C and G (WTS on Track 2).",
-         act=[("key", 7, 100), ("wait", 200), ("key", 7, 0), ("key", 14, 100), ("wait", 200), ("key", 14, 0)]),
+         act=[("key", 7, 100), ("wait", 200), ("key", 7, 0), ("key", 14, 100), ("wait", 200), ("key", 14, 0)],
+         sound=True),
     dict(id="fm1-octave", group="FM-1", do="FM-1: tap OCT+, then OCT-.", act=fm1_tap("OCT+", "OCT-")),
     dict(id="fm1-rec", group="FM-1", do="FM-1: tap REC, then REC again.", act=fm1_tap("REC") + fm1_tap("REC"),
          gap=8),
@@ -223,15 +229,79 @@ STEPS = [
          + fm1_tap("HOME")),
     dict(id="fm1-play", group="FM-1", do="FM-1: tap PLAY, wait a bar, tap PLAY.",
          act=fm1_tap("PLAY") + [("wait", 2000)] + fm1_tap("PLAY")),
+    dict(id="fm1-resample", group="FM-1", do="FM-1: tap HOME, turn SELECT two steps right, press SEL (Resample).",
+         act=fm1_tap("HOME") + [("turn", "SELECT", 2), ("wait", 100)] + fm1_tap("SEL"),
+         expect={"cb_page": CB_RESAMPLE}),
+    dict(id="fm1-resample-rec", group="FM-1", do="FM-1: tap REC, play C then E, tap REC (a take of the mix).",
+         act=fm1_tap("REC") + [("key", 7, 100), ("wait", 300), ("key", 7, 0), ("key", 11, 100), ("wait", 300),
+                               ("key", 11, 0)] + fm1_tap("REC"),
+         expect={"cb_take_count": ["gt", 0]}, sound=True),
+    dict(id="fm1-resample-hear", group="FM-1", do="FM-1: tap PLAY (hear the take).",
+         act=fm1_tap("PLAY") + [("wait", 600)], sound=True),
+    dict(id="fm1-resample-save", group="FM-1", do="FM-1: tap SAVE (choose where on the Rhythm card).",
+         act=fm1_tap("SAVE") + [("wait", 600)], expect={"take_phase": 2}),
+    dict(id="fm1-resample-write", group="FM-1", do="FM-1: tap SAVE again (write the take to the card).",
+         act=fm1_tap("SAVE") + [("wait", 6000)], expect={"take_phase": 0, "card_writes": 1}),
+    dict(id="fm1-wave", group="FM-1", do="FM-1: press SEL (use the take: the Sample page).",
+         act=fm1_tap("SEL"), expect={"cb_page": CB_WAVE}),
+    dict(id="fm1-wave-keys", group="FM-1", do="FM-1: play key C (the whole take).",
+         act=[("key", 7, 100), ("wait", 250), ("key", 7, 0)], sound=True),
+    dict(id="fm1-slice", group="FM-1", do="FM-1: press SEL (16 slices).", act=fm1_tap("SEL"),
+         expect={"cb_page": CB_SLICE}),
+    dict(id="fm1-slice-keys", group="FM-1", do="FM-1: play keys C and D (two slices).",
+         act=[("key", 7, 100), ("wait", 200), ("key", 7, 0), ("key", 9, 100), ("wait", 200), ("key", 9, 0)],
+         sound=True),
+    dict(id="fm1-slice-back", group="FM-1", do="FM-1: tap SEQ (back to the whole take).", act=fm1_tap("SEQ"),
+         expect={"cb_page": CB_WAVE}),
     dict(id="fm1-bass", group="FM-1", do="Rhythm: tap Sample, 3 (Bass); FM-1: turn SELECT right twice.",
          act=rhythm_tap(SAMPLE, 2) + [("turn", "SELECT", 2), ("wait", 100)], expect={"cb_page": CB_BASS}),
     dict(id="fm1-bass-knobs", group="FM-1", do="FM-1: turn K1 and K2 three steps each.",
          act=[("turn", "K1", 3), ("turn", "K2", 3), ("wait", 150)]),
+    dict(id="fm1-bass-keys", group="FM-1", do="FM-1: play key C on Bass (Track 3).",
+         act=[("key", 7, 100), ("wait", 250), ("key", 7, 0)], sound=True),
+    # --- Formant, on a pack whose Track 8 runs the Arrhythmia Formant engine (a fresh rig)
+    dict(id="formant-open", group="Formant", scene="formant",
+         do="With a Formant pack loaded: Rhythm: tap Sample, then 8 (Track 8 runs Formant).",
+         act=rhythm_tap(SAMPLE, 7) + [("wait", 300)], expect={"cb_page": CB_FORMANT}, gap=5),
+    dict(id="formant-keys", group="Formant", scene="formant", do="Rhythm: play pads 25 and 29 on Track 8.",
+         act=pad(24, 150) + pad(28, 150)),
+    dict(id="formant-k1", group="Formant", scene="formant", do="FM-1: turn K1 four steps (Vowel).",
+         act=[("turn", "K1", 4), ("wait", 200)], expect={"formant_morph": ["ne", 0]}, gap=5),
+    # --- Buddy Play: 08blunt.mod in place of Buddy Grid, a Buddy-named take on the card (a fresh rig)
+    dict(id="bp-pick", group="Buddy Play", scene="buddy-play",
+         do="With 08blunt.mod running: Rhythm: tap 4, 5 and 6 (Blunt's tracks).",
+         act=rhythm_tap(3, 4, 5) + [("wait", 3000)], expect={"cb_page": CB_BUDDY_PLAY, "bp_ready": 2}),
+    dict(id="bp-keys", group="Buddy Play", scene="buddy-play", do="FM-1: hold C, E and G, then let go.",
+         act=[("key", 7, 100), ("key", 11, 100), ("key", 14, 100), ("wait", 400), ("key", 7, 0), ("key", 11, 0),
+              ("key", 14, 0), ("wait", 200)]),
+    dict(id="bp-preset", group="Buddy Play", scene="buddy-play", do="FM-1: turn PRESET one step.",
+         act=[("turn", "PRESET", 1), ("wait", 1500)]),
+    dict(id="bp-knob", group="Buddy Play", scene="buddy-play", do="FM-1: turn K1 three steps.",
+         act=[("turn", "K1", 3), ("wait", 300)]),
+    dict(id="bp-rhythm-keys", group="Buddy Play", scene="buddy-play",
+         do="Rhythm: tap Note (the pads become a keyboard), play pad 25.",
+         act=rhythm_tap(NOTE) + pad(24, 300)),
+    dict(id="bp-release", group="Buddy Play", scene="buddy-play", do="Rhythm: tap Note, then 4, 5 and 6 (no tracks).",
+         act=rhythm_tap(NOTE, 3, 4, 5) + [("wait", 300)]),
 ]
+
+# Rigs a run of steps can start from: the hub with Buddy Grid, or with Formant on the Rhythm's Track 8
+# Buddy Play: 08blunt.mod on the Rhythm, and a Buddy-named take (80_Blunt.wav) in the loaded pack
+BLUNT = ROOT / "rhythm-companion/blunt/08blunt.mod"
+BP_CARD = {**CARD, "samples": CARD["samples"] + [
+    {"id": 80, "name": "80_Blunt.wav", "rate": 48000,
+     "pcm": [int(9000 * ((i * 3) % 200 - 100) / 100) for i in range(4800)]}]}
+SCENES = {"hub": {}, "formant": {"track8_module": "formant"}, "buddy-play": {"image": BLUNT, "card": BP_CARD}}
 
 GAPS = {2: "Track 2 engine switch (rides on the engine picker)",
         4: "Buddy Grid Mixer on the hub", 5: "Mixer + Note ARP, panic, record modes (small fixes)",
-        8: "recorded synth parts (Note grid, record, section cue)", 11: "FM-1 Packs browser"}
+        8: "recorded synth parts (Note grid, record, section cue)", 11: "FM-1 Packs browser",
+        687: "Track 2's Buddy Grid keyboard on the hub"}
+
+
+def gap_text(gap):
+    """A gap is a hub roadmap item, or an issue number (over 100)."""
+    return f"{'issue #' if gap > 100 else 'roadmap item '}{gap}: {GAPS.get(gap, '')}"
 
 
 def holds(want, got):
@@ -243,10 +313,13 @@ def holds(want, got):
 
 # --- running -------------------------------------------------------------------------------------
 class Walk:
-    def __init__(self, out, host):
+    def __init__(self, out, host, image=None, card=CARD, **chain):
         self.out = Path(out)
         (self.out / "shots").mkdir(parents=True, exist_ok=True)
-        self.c = Chain(host, {}, card=CARD, hub=True)
+        self.c = Chain(host, {}, card=card, hub=True, **chain)
+        if image:                           # another Rhythm module in place of Buddy Grid
+            self.c.rhythm = RhythmStandin(image=image.read_bytes(), pack=7)
+        self.c.card.accept_writes = True     # a Resample SAVE writes to this synthetic card, never a real one
         self.held = set()
         self.state = {}
 
@@ -301,20 +374,40 @@ class Walk:
         else:
             raise ValueError(kind)
 
+    def peak_db(self):
+        """The FM-1 output's loudest sample since the last peakreset, dBFS (the host's expect peak_db_max)."""
+        lines = self.c.fm1_cmd("expect peak_db_max 100", lambda t: "peak" in t or t.startswith("FAIL"))
+        match = re.search(r"peak (-?[\d.]+) dBFS", lines[-1])
+        return float(match.group(1)) if match else -180.0
+
     def read_state(self, keys):
-        return {k: self.c.fm1_value(k) for k in keys}
+        """FM-1 values, and card_writes: the files the synthetic card took whole (size and CRC right)."""
+        state = {k: self.c.fm1_value(k) for k in keys if k != "card_writes"}
+        state["card_writes"] = sum(1 for _, _, ok in self.c.card.written if ok)
+        return state
 
     def step(self, n, s):
         c = self.c
         log_at, notes_at, recv_at = len(c.hub_log), len(c.rhythm.notes), len(c.rhythm.received)
         started = c.fm1_ms
+        sound = f"shots/{n:02d}-{s['id']}.wav"
+        c.fm1_cmd("peakreset", lambda t: t.startswith("ok"))
+        c.fm1_cmd(f"wav {self.out / sound}", lambda t: t.startswith("ok"))
         for action in s["act"]:
             self.do(action)
         c.pump(120)                      # let the screen settle
+        c.fm1_cmd("wavstop", lambda t: t.startswith("ok"))
+        peak = self.peak_db()
+        if peak < SILENT_DB:
+            (self.out / sound).unlink()
+            sound = None
         state = self.read_state(sorted(set(STATE) | set(s.get("expect", {}))))
-        changed = {k: (self.state.get(k), v) for k, v in state.items() if self.state.get(k) != v}
+        state["peak_db"] = round(peak)
+        changed = {k: (self.state.get(k), v) for k, v in state.items() if self.state.get(k) != v and k != "peak_db"}
         self.state = state
         missed = {k: (want, state[k]) for k, want in s.get("expect", {}).items() if not holds(want, state[k])}
+        if "sound" in s and (peak >= SILENT_DB) != s["sound"]:
+            missed["sound"] = ("sound" if s["sound"] else "silence", f"{peak:.0f} dBFS")
         if s.get("gap"):
             verdict = "known gap" if missed or not s.get("expect") else "ok (gap closed?)"
         else:
@@ -335,15 +428,15 @@ class Walk:
                     rhythm_heard=[bytes(m).hex(" ") for m in c.rhythm.received[recv_at:]],
                     grid_status={k: v for k, v in c.rhythm.status().items() if k in ("base", "page", "running",
                                                                                      "capture", "safe")},
-                    fm1_shot=shot, rhythm_shot=grid)
+                    fm1_shot=shot, rhythm_shot=grid, sound=sound, peak_db=round(peak, 1))
 
-    def run(self, steps=STEPS):
+    def run(self, steps=STEPS, first=1):
         c = self.c
         c.pump(1500)
         c._hub_in([0xCF, 5])        # the Rhythm announces its project, as it does on load
         c.pump(100)
         self.state = self.read_state(STATE)
-        return [self.step(n, s) for n, s in enumerate(steps, 1)]
+        return [self.step(n, s) for n, s in enumerate(steps, first)]
 
 
 # --- the Rhythm's pads as a picture (stdlib PNG) -------------------------------------------------
@@ -376,9 +469,10 @@ def log_text(steps):
     out = []
     for s in steps:
         out.append(f"## step {s['n']} {s['id']}: {s['do']}")
-        out.append(f"#  verdict {s['verdict']}; FM-1 page {s['page']}"
+        out.append(f"#  verdict {s['verdict']}; FM-1 page {s['page']}; FM-1 output "
+                   + (f"peak {s['peak_db']:.0f} dBFS" if s["sound"] else "silent")
                    + (f"; missed {json.dumps(s['missed'])}" if s["missed"] else "")
-                   + (f"; roadmap item {s['gap']}: {GAPS.get(s['gap'], '')}" if s["gap"] else ""))
+                   + (f"; {gap_text(s['gap'])}" if s["gap"] else ""))
         if s["changed"]:
             out.append("#  FM-1 state " + ", ".join(f"{k} {a}->{b}" for k, (a, b) in s["changed"].items()))
         if s["rhythm_notes"]:
@@ -420,7 +514,8 @@ def write_page(out, steps, compare=None):
             f"<b>{s['n']}. {html.escape(s['id'])}</b> · {html.escape(s['do'])} · FM-1 page "
             f"<b>{html.escape(str(s['page']))}</b></div><div class='row'>"
             f"<img src='{s['fm1_shot']}' width='240' height='240' alt='FM-1 screen'>"
-            f"<img src='{s['rhythm_shot']}' alt='Rhythm pads'>"
+            f"<div><img src='{s['rhythm_shot']}' alt='Rhythm pads'>"
+            + (f"<br><audio controls preload='none' src='{s['sound']}'></audio>" if s["sound"] else "") + "</div>"
             f"<pre>{html.escape(chr(10).join(lines))}</pre>{extra}</div></section>")
     parts.append("</body></html>")
     (Path(out) / "index.html").write_text("".join(parts))
@@ -465,13 +560,17 @@ def steps_json():
 
 
 def walk(out, host=None, steps=STEPS):
+    """Run the steps; each scene (a run of steps with the same scene) starts a fresh rig."""
+    results = []
     with tempfile.TemporaryDirectory() as folder:
         host = host or build_serve_host(folder, hub=True)
-        w = Walk(out, host)
-        try:
-            return w.run(steps)
-        finally:
-            w.close()
+        for scene, group in itertools.groupby(steps, key=lambda s: s.get("scene", "hub")):
+            w = Walk(out, host, **SCENES[scene])
+            try:
+                results += w.run(list(group), first=len(results) + 1)
+            finally:
+                w.close()
+    return results
 
 
 def main(argv=None):

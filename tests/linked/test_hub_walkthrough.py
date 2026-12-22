@@ -58,6 +58,29 @@ class Walkthrough(unittest.TestCase):
         self.assertEqual(by_id["grid-engine-pick"]["page"], "Bass")
         self.assertTrue(any(c[1] == "F->R" for s in self.steps for c in s["crossed"]), "the FM-1 answered")
 
+    def test_the_fm1_is_heard(self):
+        by_id = {s["id"]: s for s in self.steps}
+        for sid in ("grid-engine-3-keys", "grid-organ-keys", "grid-play", "fm1-keys", "fm1-slice-keys"):
+            self.assertGreater(by_id[sid]["peak_db"], hw.SILENT_DB, sid)
+            wav = (Path(self.out.name) / by_id[sid]["sound"]).read_bytes()
+            self.assertEqual(wav[:4], b"RIFF", sid)
+            self.assertGreater(len(wav), 44 + 4 * 4410, f"{sid}: a tenth of a second at least")
+        self.assertIsNone(by_id["fm1-home"]["sound"], "a silent step keeps no WAV")
+
+    def test_a_resample_take_reaches_the_card_whole(self):
+        written = [s for s in self.steps if s["id"] == "fm1-resample-write"][0]
+        self.assertEqual(written["state"]["card_writes"], 1)
+        self.assertIn("Novation file/settings SysEx", [c[3] for c in written["crossed"] if c[1] == "F->R"])
+
+    def test_buddy_play_plays_the_chosen_rhythm_tracks(self):
+        by_id = {s["id"]: s for s in self.steps}
+        self.assertEqual(by_id["bp-pick"]["page"], "Buddy Play")
+        sent = [c[3] for c in by_id["bp-keys"]["crossed"] if c[1] == "F->R"]
+        for channel in (4, 5, 6):                 # tracks 4-6, one voice each
+            self.assertIn(f"note on ch {channel}", sent)
+        self.assertNotIn("note on ch 3", sent)
+        self.assertIn("note on ch 4", [c[3] for c in by_id["bp-rhythm-keys"]["crossed"] if c[1] == "F->R"])
+
     def test_a_real_log_sets_beside_the_simulation(self):
         real = ("# listen-only log\n## step 2 grid-sample-kit: x\n"
                 "    100 ms R->F af 70 10  Buddy Grid AF 112 kit state\n"

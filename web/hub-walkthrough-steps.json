@@ -29,7 +29,7 @@
   {
    "id": "grid-wts-keys",
    "group": "Buddy Grid",
-   "do": "Rhythm: play pads 17 and 20 on the Track 2 keyboard."
+   "do": "Rhythm: play pads 25 and 29 (C and E) on the Track 2 keyboard."
   },
   {
    "id": "grid-wts-note",
@@ -79,7 +79,7 @@
   {
    "id": "grid-engine-3-keys",
    "group": "Buddy Grid",
-   "do": "Rhythm: play pads 17 and 24 on Track 3's keyboard."
+   "do": "Rhythm: play pads 25 and 32 on Track 3's keyboard."
   },
   {
    "id": "grid-engine-3-note",
@@ -94,7 +94,7 @@
   {
    "id": "grid-chord-keys",
    "group": "Buddy Grid",
-   "do": "Rhythm: play pad 17 (one key, one chord)."
+   "do": "Rhythm: play pad 25 (one key, one chord)."
   },
   {
    "id": "grid-chord-page2",
@@ -109,7 +109,7 @@
   {
    "id": "grid-fm-keys",
    "group": "Buddy Grid",
-   "do": "Rhythm: play pads 17 and 21."
+   "do": "Rhythm: play pads 25 and 29."
   },
   {
    "id": "grid-engine-7-organ",
@@ -119,7 +119,7 @@
   {
    "id": "grid-organ-keys",
    "group": "Buddy Grid",
-   "do": "Rhythm: hold pads 17 and 21 together."
+   "do": "Rhythm: hold pads 25 and 29 together."
   },
   {
    "id": "grid-engine-8",
@@ -189,7 +189,7 @@
   {
    "id": "grid-play",
    "group": "Buddy Grid",
-   "do": "Rhythm: press Play; let one bar run."
+   "do": "Rhythm: press Play; let one bar run (step 1's Track 2 note plays)."
   },
   {
    "id": "grid-cue-fill",
@@ -327,6 +327,56 @@
    "do": "FM-1: tap PLAY, wait a bar, tap PLAY."
   },
   {
+   "id": "fm1-resample",
+   "group": "FM-1",
+   "do": "FM-1: tap HOME, turn SELECT two steps right, press SEL (Resample)."
+  },
+  {
+   "id": "fm1-resample-rec",
+   "group": "FM-1",
+   "do": "FM-1: tap REC, play C then E, tap REC (a take of the mix)."
+  },
+  {
+   "id": "fm1-resample-hear",
+   "group": "FM-1",
+   "do": "FM-1: tap PLAY (hear the take)."
+  },
+  {
+   "id": "fm1-resample-save",
+   "group": "FM-1",
+   "do": "FM-1: tap SAVE (choose where on the Rhythm card)."
+  },
+  {
+   "id": "fm1-resample-write",
+   "group": "FM-1",
+   "do": "FM-1: tap SAVE again (write the take to the card)."
+  },
+  {
+   "id": "fm1-wave",
+   "group": "FM-1",
+   "do": "FM-1: press SEL (use the take: the Sample page)."
+  },
+  {
+   "id": "fm1-wave-keys",
+   "group": "FM-1",
+   "do": "FM-1: play key C (the whole take)."
+  },
+  {
+   "id": "fm1-slice",
+   "group": "FM-1",
+   "do": "FM-1: press SEL (16 slices)."
+  },
+  {
+   "id": "fm1-slice-keys",
+   "group": "FM-1",
+   "do": "FM-1: play keys C and D (two slices)."
+  },
+  {
+   "id": "fm1-slice-back",
+   "group": "FM-1",
+   "do": "FM-1: tap SEQ (back to the whole take)."
+  },
+  {
    "id": "fm1-bass",
    "group": "FM-1",
    "do": "Rhythm: tap Sample, 3 (Bass); FM-1: turn SELECT right twice."
@@ -335,6 +385,56 @@
    "id": "fm1-bass-knobs",
    "group": "FM-1",
    "do": "FM-1: turn K1 and K2 three steps each."
+  },
+  {
+   "id": "fm1-bass-keys",
+   "group": "FM-1",
+   "do": "FM-1: play key C on Bass (Track 3)."
+  },
+  {
+   "id": "formant-open",
+   "group": "Formant",
+   "do": "With a Formant pack loaded: Rhythm: tap Sample, then 8 (Track 8 runs Formant)."
+  },
+  {
+   "id": "formant-keys",
+   "group": "Formant",
+   "do": "Rhythm: play pads 25 and 29 on Track 8."
+  },
+  {
+   "id": "formant-k1",
+   "group": "Formant",
+   "do": "FM-1: turn K1 four steps (Vowel)."
+  },
+  {
+   "id": "bp-pick",
+   "group": "Buddy Play",
+   "do": "With 08blunt.mod running: Rhythm: tap 4, 5 and 6 (Blunt's tracks)."
+  },
+  {
+   "id": "bp-keys",
+   "group": "Buddy Play",
+   "do": "FM-1: hold C, E and G, then let go."
+  },
+  {
+   "id": "bp-preset",
+   "group": "Buddy Play",
+   "do": "FM-1: turn PRESET one step."
+  },
+  {
+   "id": "bp-knob",
+   "group": "Buddy Play",
+   "do": "FM-1: turn K1 three steps."
+  },
+  {
+   "id": "bp-rhythm-keys",
+   "group": "Buddy Play",
+   "do": "Rhythm: tap Note (the pads become a keyboard), play pad 25."
+  },
+  {
+   "id": "bp-release",
+   "group": "Buddy Play",
+   "do": "Rhythm: tap Note, then 4, 5 and 6 (no tracks)."
   }
  ]
 }

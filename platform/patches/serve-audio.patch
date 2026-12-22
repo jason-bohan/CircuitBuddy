@@ -1,0 +1,24 @@
+diff --git a/host/plat_host.c b/host/plat_host.c
+--- a/host/plat_host.c
++++ b/host/plat_host.c
+@@ -3370,6 +3370,20 @@
+                 }
+             }
+             printf("ok\n");
++        } else if (!strcmp(cmd, "wav") || !strcmp(cmd, "wavstop") || !strcmp(cmd, "peakreset")) {
++            /* CircuitBuddy: the script's wav FILE, wavstop and peakreset, so a tool driving --serve can
++             * record what the FM-1 plays and read its peak (expect peak_db_max) step by step */
++            char out[4200];
++            if (cmd[0] == 'p')
++                peak_out = 0.0f;
++            else if (!strcmp(cmd, "wavstop"))
++                wav_close();
++            else {
++                snprintf(out, sizeof out, "%s%s%s", a[0] == '/' ? "" : dir, a[0] == '/' ? "" : "/", a);
++                wav_close();
++                wav_open(out);
++            }
++            printf("ok\n");
+         } else if (!strcmp(cmd, "expect")) {
+             expect(a, b);                            /* (its line: "  ok ..." or "FAIL ...", notes before it) */
+         } else if (!strcmp(cmd, "buttons")) {        /* the player's hands on the panel (tests of the events mirror) */
