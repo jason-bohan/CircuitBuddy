@@ -117,6 +117,31 @@ class StageTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             dsp_trace.recorder_panel_repl(swapped)
 
+    def test_stand_in_swap_and_wiring(self):
+        stock = (Path(__file__).resolve().parent / "rhythm-panel.repl").read_text(encoding="utf-8")
+        swapped = dsp_trace.recorder_panel_repl(stock, stand_in=True)
+        self.assertIn(dsp_trace.STAND_IN_SPI2, swapped)
+        self.assertTrue(swapped.endswith("gpioPortD:\n    0 -> spi2Idle@0\n    9 -> spi2Idle@1\n"))
+        resc = dsp_trace.build_resc(PurePosixPath("/stage"), PurePosixPath("/out"), 10, "", False, stand_in=True)
+        self.assertIn("RhythmDspStandIn.cs", resc)
+        self.assertIn("/out/stand-in.txt", resc)
+
+    def test_stand_in_report(self):
+        import tempfile
+        log = "\n".join(["# v1", "0 M boot", "1 W 0b:0410 123456", "2 R 00:802b 000001", "3 M note on track 1",
+                         "4 R 00:802f 000000", "5 R 00:802f 000000", "6 W 0b:0420 906400", "7 RING 8 906400 000000"])
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "stand-in.txt"
+            path.write_text(log + "\n", encoding="utf-8")
+            report = dsp_trace.stand_in_report(path)
+        boot, note = report
+        self.assertEqual(boot["writes"], ["0b:0410"])
+        self.assertEqual(boot["reads"], {"00:802b=000001": 1})
+        self.assertEqual(note["reads"], {"00:802f": 2})
+        self.assertEqual(note["writes"], ["0b:0420=906400"])
+        self.assertEqual(note["ring"], ["8 906400 000000"])
+        self.assertIn("RING 8 906400 000000", dsp_trace.render_stand_in(report))
+
     def test_gpio_ports(self):
         self.assertEqual(dsp_trace.gpio_ports("gpioPortB: GPIOPort.STM32_GPIOPort @ sysbus <0x40020400, +0x400>\n"
                                               "gpioPortA: GPIOPort.STM32_GPIOPort @ sysbus 0x40020000\n"), "AB")
@@ -130,6 +155,22 @@ class StageTest(unittest.TestCase):
         self.assertIn("boot_ms=1234", resc)
         self.assertIn("SetHookBeforePeripheralWrite gpioPortC", resc)
         self.assertNotIn("gpioPortB", resc)
+
+
+class StandInRenodeTest(unittest.TestCase):
+    """Runs dsp-standin-test.resc when Renode is available (CB_RENODE or renode on PATH); needs no firmware."""
+
+    def test_stand_in_in_renode(self):
+        import os
+        import shutil
+        import subprocess
+        renode = os.environ.get("CB_RENODE") or shutil.which("renode")
+        if not renode:
+            self.skipTest("Renode not available (set CB_RENODE)")
+        here = Path(__file__).resolve().parent
+        out = subprocess.run([renode, "--disable-xwt", "--plain", "--console", "dsp-standin-test.resc"], cwd=here,
+                             capture_output=True, text=True, timeout=300).stdout
+        self.assertIn("DSP_STANDIN_TEST PASS", out, out[-2000:])
 
 
 if __name__ == "__main__":

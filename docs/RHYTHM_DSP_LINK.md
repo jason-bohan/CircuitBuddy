@@ -128,7 +128,7 @@ Each step ends with something we can run. The steps are in order. Estimates are 
 | --- | --- | --- | --- |
 | 1 ✓ | **Bus recorder.** Replace the one-word stand-in with a recorder. It logs every frame with its time, core select and ready pins, and keeps the handshake answer | a raw trace of every exchange: boot, pack load, notes, knob turns | 1 |
 | 2 ✓ | **Frame decoder.** An offline tool that turns the trace into reads, writes, bootstrap blocks and bulk transfers, with addresses and values. Check it against the known addresses above: ring writes at `0x30410`, producer at `0x307B5`, the mailboxes | the frame format confirmed or corrected, and a readable log | 1 |
-| 3 | **Memory-backed stand-in.** Keep a word store per core and for shared RAM. Writes land, reads return what was written. It consumes the note ring and clears mailboxes the way the DSP would. Pack loads and sample uploads then finish instead of stalling | a booted Rhythm that loads packs, and a log of every note and setting it sends | 2 |
+| 3 ✱ | **Memory-backed stand-in.** Keep a word store per core and for shared RAM. Writes land, reads return what was written. It consumes the note ring and clears mailboxes the way the DSP would. Pack loads and sample uploads then finish instead of stalling | a booted Rhythm that loads packs, and a log of every note and setting it sends | 2 |
 | 4 | **Protocol catalogue.** Play pads, the sequencer, each knob, mixer, FX and a pack load in the emulator. Tabulate which addresses and words each one produces | the command list for notes, samples, levels and effects, each marked observed | 2 to 3 |
 | 5 | **Real sound program on a DSP emulator.** Run the boot stream that the main chip sends on the [dsp56300](https://github.com/dsp56300/dsp56300) interpreter that Arrhythmia's engine harness already uses. That needs two core instances with the shared RAM between them, an SHI slave model that does the bootstrap and word reads and writes, external memory for samples, and the block interrupt and audio output | the Rhythm's own audio, rendered to WAV from the emulator | 5 to 10 |
 | 6 | **Join it to Renode.** Connect step 5 to SPI2 in Renode, keep the two clocks in step, and send the audio to the test hub | the emulated Rhythm plays its own sound in the test hub | 3 to 5 |
@@ -142,6 +142,12 @@ Make a `--midi` stage as in [RHYTHM_RENODE.md](RHYTHM_RENODE.md), then record an
 ```sh
 python3 tools/rhythm-renode/dsp_trace.py run --stage "$stage" --out build/rhythm-renode/dsp-trace-1
 python3 tools/rhythm-renode/dsp_trace.py decode build/rhythm-renode/dsp-trace-1/trace.txt
+```
+
+To run the memory-backed stand-in (`RhythmDspStandIn`, wired to PD0 and PD9) instead of the recorder, add `--stand-in`. It writes `stand-in.txt`, one line per read, write and consumed ring entry, and prints them per scenario step. Its self-test needs no firmware:
+
+```sh
+(cd tools/rhythm-renode && renode --disable-xwt --plain --console dsp-standin-test.resc)
 ```
 
 `run` writes `trace.txt`, `summary.json`, `decoded.json` and `renode.log`. The decoder prints reads by address and every write for each scenario step, and hides the values in the boot segment. On Windows it starts Renode in WSL, like the live USB bridge. Raw traces contain words from Novation's sound program, so keep them in the local `build/` folder and out of Git, as with the other Renode traces.

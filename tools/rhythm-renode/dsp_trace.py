@@ -27,16 +27,22 @@ from live_usb_bridge import DEFAULT_RENODE_BIN, DEFAULT_STAGE_DIR, _is_windows, 
 
 STOCK_SPI2 = "spi2Idle: SPI.RhythmDspBusObserver @ spi2"
 RECORDER_SPI2 = "spi2Idle: SPI.RhythmDspRecorder @ spi2"
+STAND_IN_SPI2 = "spi2Idle: SPI.RhythmDspStandIn @ spi2"
+# PD0 pulses before each command frame, PD9 selects (docs/RHYTHM_DSP_LINK.md, first capture).
+STAND_IN_WIRING = "\ngpioPortD:\n    0 -> spi2Idle@0\n    9 -> spi2Idle@1\n"
 STAGE_FILES = ("panel-board.repl", "flash-board.repl", "rhythm-usb.repl", "rhythm-panel.repl",
                "RhythmPanelADC.cs", "RhythmNor.cs", "STM32F7_QuadSPI.cs", "nor.bin", "rhythm.bin")
 
 
 # ---- run --------------------------------------------------------------------------------------------------------
 
-def recorder_panel_repl(stock: str) -> str:
-    """The stage's panel description with the recorder in place of the one-word SPI2 stand-in."""
+def recorder_panel_repl(stock: str, stand_in: bool = False) -> str:
+    """The stage's panel description with the recorder (or the memory-backed stand-in, wired to PD0 and PD9) in place
+    of the one-word SPI2 stand-in."""
     if stock.count(STOCK_SPI2) != 1:
         raise ValueError("rhythm-panel.repl has no single RhythmDspBusObserver on spi2")
+    if stand_in:
+        return stock.replace(STOCK_SPI2, STAND_IN_SPI2, 1).rstrip("\n") + "\n" + STAND_IN_WIRING
     return stock.replace(STOCK_SPI2, RECORDER_SPI2, 1)
 
 
@@ -48,16 +54,17 @@ def gpio_ports(board: str) -> str:
     return "ABCDEFGHIJK" if "stm32f746.repl" in board else ""
 
 
-def build_resc(stage: Path, out: Path, boot_ms: int, ports: str, wsl: bool) -> str:
+def build_resc(stage: Path, out: Path, boot_ms: int, ports: str, wsl: bool, stand_in: bool = False) -> str:
     p = to_wsl_path if wsl else str
     s, o, h = p(stage), p(out), p(HERE)
+    model, log = ("RhythmDspStandIn.cs", "stand-in.txt") if stand_in else ("RhythmDspRecorder.cs", "trace.txt")
     hooks = ""
     for port in ports:
         hooks += (f'sysbus SetHookBeforePeripheralWrite gpioPort{port} '
                   f'"if offset in (0x14, 0x18): machine[\'sysbus.spi2.spi2Idle\'].Gpio(\'{port}\', offset, value)"\n')
     return f"""mach create "Rhythm DSP trace"
 include @{s}/RhythmPanelADC.cs
-include @{h}/RhythmDspRecorder.cs
+include @{h}/{model}
 machine LoadPlatformDescription @{s}/panel-board.repl
 include @{s}/RhythmNor.cs
 include @{s}/STM32F7_QuadSPI.cs
@@ -71,7 +78,7 @@ sysbus.cpu SP 0x20050000
 sysbus.cpu PC 0x8069589
 {hooks}python "import sys; sys.path.insert(0, '{s}'); sys.path.insert(0, '{h}')"
 python "execfile('{h}/dsp_trace_session.py')"
-python "run_dsp_capture(self.Machine, '{o}/trace.txt', '{o}/summary.json', boot_ms={boot_ms})"
+python "run_dsp_capture(self.Machine, '{o}/{log}', '{o}/summary.json', boot_ms={boot_ms})"
 quit
 """
 
@@ -85,11 +92,11 @@ def run(args) -> int:
         sys.exit(f"{out} exists: use a new output folder")
     out.mkdir(parents=True)
     (out / "rhythm-panel-recorder.repl").write_text(
-        recorder_panel_repl((stage / "rhythm-panel.repl").read_text(encoding="utf-8")), encoding="utf-8")
+        recorder_panel_repl((stage / "rhythm-panel.repl").read_text(encoding="utf-8"), args.stand_in), encoding="utf-8")
     wsl = _is_windows()
     resc = out / "dsp_trace.resc"
-    ports = "" if args.no_gpio else gpio_ports((stage / "panel-board.repl").read_text(encoding="utf-8", errors="replace"))
-    resc.write_text(build_resc(stage, out, args.boot_ms, ports, wsl), encoding="utf-8")
+    ports = "" if args.no_gpio or args.stand_in else gpio_ports((stage / "panel-board.repl").read_text(encoding="utf-8", errors="replace"))
+    resc.write_text(build_resc(stage, out, args.boot_ms, ports, wsl, args.stand_in), encoding="utf-8")
     if wsl:
         cmd = ["wsl", "bash", "-c", f"cd {to_wsl_path(stage)} && {args.renode} --disable-xwt --plain --console {to_wsl_path(resc)}"]
     else:
@@ -104,6 +111,10 @@ def run(args) -> int:
     s = json.loads(summary.read_text(encoding="utf-8"))
     print(json.dumps({k: s.get(k) for k in ("ms", "spi2_bytes", "spi2_recorded", "status_query_matches",
                                             "transmissions", "error")}, indent=1))
+    if (out / "stand-in.txt").is_file():
+        report = stand_in_report(out / "stand-in.txt")
+        (out / "stand-in-report.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
+        print(render_stand_in(report))
     if (out / "trace.txt").is_file():
         report = decode_file(out / "trace.txt")
         (out / "decoded.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
@@ -359,6 +370,49 @@ def render(report, show_writes: int = 40) -> str:
     return "\n".join(out)
 
 
+# ---- stand-in log ------------------------------------------------------------------------------------------------
+
+def stand_in_report(path: Path, hide_values=("boot",)):
+    """Per marker: read counts by address (and nonzero answers), writes and note ring entries in order."""
+    out, cur = [], {"marker": "(before first marker)", "reads": collections.Counter(), "writes": [], "ring": []}
+    with open(path, encoding="utf-8") as handle:
+        for line in handle:
+            if line.startswith("#") or not line.strip():
+                continue
+            _, kind, rest = line.rstrip("\n").split(" ", 2)
+            if kind == "M":
+                out.append(cur)
+                cur = {"marker": rest, "reads": collections.Counter(), "writes": [], "ring": []}
+            elif kind == "R":
+                addr, value = rest.split(" ")
+                cur["reads"][addr if value == "000000" else f"{addr}={value}"] += 1
+            elif kind == "W":
+                addr, value = rest.split(" ")
+                cur["writes"].append(addr if cur["marker"] in hide_values else f"{addr}={value}")
+            elif kind == "RING":
+                cur["ring"].append(rest if cur["marker"] not in hide_values else rest.split(" ")[0])
+            else:
+                raise ValueError(f"unknown stand-in line: {line!r}")
+    out.append(cur)
+    return [dict(r, reads=dict(r["reads"].most_common())) for r in out if r["reads"] or r["writes"] or r["ring"]
+            or r["marker"] != "(before first marker)"]
+
+
+def render_stand_in(report, show_writes: int = 40) -> str:
+    out = []
+    for r in report:
+        out.append(f"== {r['marker']}: {sum(r['reads'].values())} reads, {len(r['writes'])} writes, {len(r['ring'])} ring")
+        if r["reads"]:
+            out.append(f"   reads {r['reads']}")
+        for e in r["ring"]:
+            out.append(f"   RING {e}")
+        for w in r["writes"][:show_writes]:
+            out.append(f"   W {w}")
+        if len(r["writes"]) > show_writes:
+            out.append(f"   ... {len(r['writes']) - show_writes} more writes")
+    return "\n".join(out)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -369,13 +423,20 @@ def main(argv=None) -> int:
     r.add_argument("--boot-ms", type=int, default=6000)
     r.add_argument("--no-gpio", action="store_true", help="skip the GPIO write hooks (faster)")
     r.add_argument("--timeout", type=float, default=3600)
+    r.add_argument("--stand-in", action="store_true",
+                   help="use the memory-backed stand-in (RhythmDspStandIn) instead of the recorder")
     d = sub.add_parser("decode", help="decode a trace.txt")
     d.add_argument("trace")
     d.add_argument("--show", type=int, default=12, help="sample bursts per segment")
     d.add_argument("--json", help="also write the report here")
+    si = sub.add_parser("stand-in", help="summarize a stand-in.txt log")
+    si.add_argument("log")
     a = ap.parse_args(argv)
     if a.cmd == "run":
         return run(a)
+    if a.cmd == "stand-in":
+        print(render_stand_in(stand_in_report(Path(a.log))))
+        return 0
     report = decode_file(Path(a.trace), a.show)
     if a.json:
         Path(a.json).write_text(json.dumps(report, indent=1), encoding="utf-8")
