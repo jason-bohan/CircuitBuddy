@@ -36,5 +36,19 @@ build/rhythm-dsp/rhythm-dsp --boot build/rhythm-renode/dsp-core0/core0-boot.u24 
     --frames build/rhythm-renode/dsp-core0/core0-frames.txt --out build/rhythm-renode/dsp-core0/report.txt
 ```
 
+`extract` also writes `core0-boot-times.txt` and `core1-boot-times.txt`, the trace time of every boot word. The
+harness finds them next to the `.u24` file (or takes `--boot-times`), and then keeps every time the trace's own: the
+core starts after its last load word, and frames arrive as long after that as they did on the Rhythm.
+
+`--rom-boot` boots as the 56300 bootstrap ROM leaves things for an SPI slave boot: only the first block goes into P
+memory, the SHI is enabled as a 24-bit SPI slave, and the rest of the stream is clocked in through the SHI at its
+recorded times, so each core's own loader places its payload. Core 0's first block re-enters the ROM, which the
+harness stands in for by loading the next block itself. Core 1's first block is a loader that reads typed records.
+SHI words go in from the peripherals' exec callback, inside the core's execution, because the interpreter runs a
+whole DO loop in one step.
+
+The core runs on dsp56300's interpreter, one instruction at a time; `--jit` uses the JIT instead. A lone JIT `exec()`
+leaves PC at a block's start when the block ends without a branch, so a boot loader repeats its first instruction.
+
 `--mips` sets the instruction rate (default 245.76, Arrhythmia's 163,840 cycles per 32-frame block) and `--run-us`
 how long to run when there are no frames.

@@ -184,6 +184,11 @@ Order of work:
 
 Steps 1 to 4 need no DSP code at all and carry little risk. Step 5 is the large, uncertain one. The dsp56300 project models the DSP56362 and DSP56303, not the 56724. The 56724's two cores, shared memory and SHI have to be added, and the stock program may use peripherals we have not seen yet. Step 5 also needs the boot stream as input, so it runs only on the owner's computer.
 
+Where step 5 stands (2026-12-22, paused behind the hub work). The harness is in [tools/rhythm-dsp-emu](../tools/rhythm-dsp-emu/README.md), and `dsp_trace.py extract` splits a recorder trace into its inputs.
+- **Booting.** Both cores now boot through their own loaders with `--rom-boot`, with every word arriving at its recorded time. Core 0's first 8-word block re-enters the boot ROM, which then loads the 8,173-word program at P:0. Core 1's 64-word block is a loader that reads typed records and jumps to P:0x100.
+- **Core 0 with a recorded session.** It takes in all 204,917 frames through its SHI receive interrupt (vector slot 0x44, numbered the same as on the DSP56362), and the main chip's writes seem to land in its memory. But it never writes the SHI transmit register, so every read gets 0, including the boot status at Y:0x2B.
+- **Next.** Wire PD0 to a DSP input (IRQA, IRQB or the SHI's slave select) to see whether that starts the replies. Count which interrupt slots fire during frames; core 0 also uses slot 0x3E. Then run both cores together over the shared RAM.
+
 ## Repeat
 
 Make a `--midi` stage as in [RHYTHM_RENODE.md](RHYTHM_RENODE.md), then record and decode:
