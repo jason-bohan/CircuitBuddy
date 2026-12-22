@@ -77,6 +77,10 @@ jobs:
         env:
           CB_BROWSER_GO_CR_TEST: "1"
         run: PYTHONPATH=tests:tests/bench:tests/browser:tests/firmware:tests/rhythm:tests/store python -m unittest discover -s tests/browser -p test_go_cr_simulator.py -v
+      - name: Verify the laptop Rhythm Module Map in Chromium
+        env:
+          CB_BROWSER_RHYTHM_MODULE_MAP_TEST: "1"
+        run: PYTHONPATH=tests:tests/bench:tests/browser:tests/firmware:tests/rhythm:tests/store python -m unittest discover -s tests/browser -p test_rhythm_module_map_browser.py -v
       - name: Render the simulator's Buddy Play voice for the hardware comparison
         env:
           CB_BROWSER_BUDDY_COMPARE_TEST: "1"
