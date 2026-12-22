@@ -58,7 +58,18 @@ def catalogue_scenario():
     return steps
 
 
-SCENARIOS = {"default": default_scenario, "catalogue": catalogue_scenario}
+def tracks_scenario():
+    """Where each track's parameter block sits: level, pitch and filter on tracks 1 to 8, all away from defaults."""
+    steps = [("idle", "tick", 300)]
+    for t in range(8):
+        for num, value, name in ((29, 50, "level"), (21, 70, "pitch"), (27, 50, "filter")):
+            steps.append(("cc %d %s track %d = %d" % (num, name, t + 1, value), "midi",
+                          ["%02x%02x%02x%02x" % (0x0B, 0xB0 + t, num, value)]))
+            steps.append(("settle", "tick", 60))
+    return steps
+
+
+SCENARIOS = {"default": default_scenario, "catalogue": catalogue_scenario, "tracks": tracks_scenario}
 
 
 def run_dsp_capture(machine, trace_path, summary_path, boot_ms=6000, scenario=None):
