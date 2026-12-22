@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from chain import Chain, build_serve_host, lane_storage, node_ok  # noqa: E402
+from chain import Chain, build_serve_host, lane_storage, node_ok, hub_gap  # noqa: E402
 
 try:
     import unicorn  # noqa: F401
@@ -34,6 +34,7 @@ class WtsCommitChain(unittest.TestCase):
         cls.addClassCleanup(cls.folder.cleanup)
         cls.host = build_serve_host(cls.folder.name)
 
+    @hub_gap(8)
     def test_a_wts_take_lands_on_native_track_7_only(self):
         c = Chain(self.host, lane_storage())
         self.addCleanup(c.close)

@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from chain import Chain, build_serve_host, lane_storage, node_ok  # noqa: E402
+from chain import Chain, build_serve_host, lane_storage, node_ok, hub_gap  # noqa: E402
 
 try:
     import unicorn  # noqa: F401
@@ -62,6 +62,7 @@ class ViewLockChain(unittest.TestCase):
         flags = [m[2] for m in self.c.to_fm1 if m[:2] == [0xAD, 107]]
         return flags[-1] if flags else None
 
+    @hub_gap(8)
     def test_patterns_while_holding_a_note_pins_the_bar_until_tapped_again(self):
         c = self.c
         sent, forward = [], c.to_bridge

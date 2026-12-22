@@ -18,7 +18,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from chain import Chain, build_serve_host, node_ok  # noqa: E402
+from chain import Chain, build_serve_host, node_ok, hub_covered  # noqa: E402
 from test_kit_chain import CARD  # noqa: E402
 
 try:
@@ -80,11 +80,13 @@ class KitBarCountChain(KitChain):
         self.assertEqual(c.rhythm.pattern_writes, [])
         return self.kit_words(110), rack[-1][5:8]
 
+    @hub_covered('test_hub_controls_chain.HubKitChain')
     def test_one_bar_patterns(self):
         sent, drum_lane = self.bars_after_start({})
         self.assertEqual(sent[-1:], [1])
         self.assertEqual(drum_lane, [1, 1, 2], "drum lane: one bar, focused")
 
+    @hub_covered('test_hub_controls_chain.HubKitChain')
     def test_a_native_track_past_step_16_makes_two_bars(self):
         sent, drum_lane = self.bars_after_start({2: 31})     # Track 3 runs steps 1-32
         self.assertEqual(sent[-1:], [2])
@@ -112,6 +114,7 @@ class DrumReplaceModeChain(KitChain):
         c.pump(300)
         return [f[5] for f in self.frames(c, 62, since)]
 
+    @hub_covered('test_hub_controls_chain.HubKitChain')
     def test_rec_and_8_chooses_replace_and_rec_and_7_overdub(self):
         c = self.c
         restarts = c.rhythm.restarts

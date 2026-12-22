@@ -21,6 +21,21 @@ BUILD = ROOT / "platform/fm1-base/tools/build.py"
 # The test hub: CB_LINKED_HUB=1 runs every Chain with the FM-1 hosting the Rhythm, as on the
 # powered hub, and no bridge between them (docs/LINKED_ROUTE_TESTS.md, "The test hub").
 HUB = os.environ.get("CB_LINKED_HUB") == "1"
+
+
+def hub_covered(by):
+    """A test whose checks are the bridge's own messages, reports or storage, for a job the FM-1
+    does itself on the hub: skipped on the test hub, where `by` checks that job."""
+    import unittest
+    return unittest.skipIf(HUB, f"bridge-only checks; on the hub: {by}")
+
+
+def hub_gap(item):
+    """A job only the bridge does today (hub roadmap item `item`): skipped on the test hub, with
+    the item in the reason. CB_LINKED_HUB_GAPS=1 runs these too, to see which have started to pass."""
+    import unittest
+    gaps = os.environ.get("CB_LINKED_HUB_GAPS") == "1"
+    return unittest.skipIf(HUB and not gaps, f"bridge-only job on the hub: roadmap item {item}")
 BUTTONS = ["FX", "SEL", "ENV", "LFO", "EDIT", "GLO", "HOME", "SAVE", "ARP", "SEQ", "PLAY", "REC", "OCT-", "OCT+"]
 ENCODERS = ["SELECT", "ALGO", "PRESET", "K1", "K2", "K3", "K4"]
 

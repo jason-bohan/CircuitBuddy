@@ -114,6 +114,29 @@ class HubMixerChain(unittest.TestCase):
         self.assertEqual(self.trims(sent), [])
         self.assertEqual(self.value("mixer_return"), 94)
 
+    def test_held_mixer_turn_pans_a_wts_slot(self):
+        c = self.c
+        c.rhythm_tap(8)                 # Sample, then 3: Choose engine on Track 3
+        c.rhythm_tap(2)
+        c.pump(200)
+        c.fm1_tap("SEL")                # WTS, the first engine offered
+        c.pump(200)
+        self.assertEqual(self.value("track_kind3"), 2, c.hub_log_text())
+        self.open_mixer()
+        c.rhythm_press(14)              # hold Mixer and turn knob 3 (AF 50)
+        c.pump(30)
+        for msg in c.rhythm.knob(2, 5):
+            c._hub_in(msg)
+        c.pump(200)
+        c.rhythm_press(14, False)
+        c.pump(300)
+        self.assertEqual(self.value("mixer_open"), 1, "the mixer stays open")
+        c.fm1_turn("SELECT", 2 - self.value("mixer_selected"))
+        c.pump(100)
+        self.assertEqual(self.value("mixer_selected"), 2)
+        self.assertEqual(self.value("mixer_pan"), 5, "Track 3's WTS panned right")
+        self.assertEqual(self.value("mixer_level"), 100, "its level unchanged")
+
     def test_start_on_the_fm1_organ_page_sets_its_rotor(self):
         c = self.c
         c.fm1_tap("SEL")                  # the FM-1's own engines
@@ -287,7 +310,7 @@ class HubKitChain(unittest.TestCase):
         c.pump(200)
         self.assertEqual(self.value("layout_shape"), 1)
         self.assertEqual(self.positions(), THREE_THREE_TWO)
-        c.rhythm_tap(PATTERN_SETTINGS)  # editing ends; Buddy Grid keeps the layout itself
+        c.rhythm_tap(PATTERN_SETTINGS)  # editing ends
         c.pump(200)
         self.assertEqual(self.value("layout_edit"), 0)
         self.assertEqual(self.positions(), THREE_THREE_TWO)

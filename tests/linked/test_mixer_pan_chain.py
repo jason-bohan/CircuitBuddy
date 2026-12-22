@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from chain import Chain, build_serve_host, lane_storage, node_ok  # noqa: E402
+from chain import Chain, build_serve_host, lane_storage, node_ok, hub_covered  # noqa: E402
 
 try:
     import unicorn  # noqa: F401
@@ -74,6 +74,7 @@ class MixerPanChain(unittest.TestCase):
         self.assertEqual(c.fm1_value("mixer_selected"), index)
         return c.fm1_value("mixer_level"), c.fm1_value("mixer_pan")
 
+    @hub_covered('test_hub_controls_chain.HubMixerChain.test_held_mixer_turn_pans_a_wts_slot')
     def test_hold_mixer_and_turn_pans_only_that_wts_lane(self):
         c = self.c
         c.rhythm_tap(MIXER)
