@@ -1077,7 +1077,6 @@ static void modules_reply(const uint8_t *p,unsigned n);
 #include "hub-parts-file.h"
 #include "hub-library.h"
 #include "hub-layout.h"
-#include "hub-kit.h"
 
 /* Additive logical Buddy Play snapshot, same values as the FM-1 rings and
    native voice allocator. Every payload fits one logical display fragment. */
@@ -2642,7 +2641,6 @@ int app_expect(const char *what,int *got){
     else if(!strcmp(what,"direct_job"))*got=direct.job;
     else if(!strcmp(what,"bp_ready"))*got=direct.bp_ready;
     else if(!strncmp(what,"hub_part_",9))*got=hp_probe(what+9);
-    else if(!strncmp(what,"hub_kit_",8))*got=hk_probe(what+8);
     else if(!strcmp(what,"knob_slot0"))*got=bp_ks.slot[0];
     else if(!strcmp(what,"knob_gen0"))*got=bp_ks.gen[0];
     else if(!strcmp(what,"knob_slot1"))*got=bp_ks.slot[1];

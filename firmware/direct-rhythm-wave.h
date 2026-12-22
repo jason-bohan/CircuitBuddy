@@ -9,8 +9,6 @@ struct direct_wave {
 };
 static void lib_wave_format(struct direct_wave *w,uint32_t rate);   /* hub-library.h: the Packs browser's load */
 static void lib_wave_sample(struct direct_wave *w,int value);
-static void hk_wave_format(struct direct_wave *w,uint32_t rate);   /* hub-kit.h: the Buddy kit's sounds */
-static void hk_wave_sample(struct direct_wave *w,int value);
 static uint32_t direct_le32(const uint8_t *p){
     return p[0]|((uint32_t)p[1]<<8)|((uint32_t)p[2]<<16)|((uint32_t)p[3]<<24);
 }
@@ -47,13 +45,13 @@ static void direct_wave_byte(struct direct_wave *w,uint8_t b){
                 w->fmt_ok=w->header[0]==1 && !w->header[1] && w->header[2]==1 && !w->header[3] &&
                     direct_le32(w->header+4) && w->header[12]==2 && !w->header[13] && w->header[14]==16 && !w->header[15];
                 if(!w->fmt_ok)w->invalid=1;
-                else{lib_wave_format(w,direct_le32(w->header+4));hk_wave_format(w,direct_le32(w->header+4));}
+                else lib_wave_format(w,direct_le32(w->header+4));
             }
         }else if(w->chunk==0x61746164u){
             if(!(i&1))w->lo=b;
             else{
                 int value=(int16_t)((unsigned)b*256+w->lo);
-                lib_wave_sample(w,value);hk_wave_sample(w,value);
+                lib_wave_sample(w,value);
                 unsigned frame=i/2,k=w->bin;
                 if(!frame || frame==w->next){
                     if(frame){k=++w->bin;w->next=(k+1)*w->frames/w->columns;}

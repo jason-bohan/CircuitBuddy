@@ -269,7 +269,6 @@ With the FM-1 hosting the Rhythm, nothing translates Buddy Grid's words, so the 
 | `AF 109 1` (the Rhythm's REC) and `AF 109 3`, Tracks 2-8 synth in front | Arms or ends a pass of that track's part, as FM-1 REC does: recording at once while playing, otherwise at Start (`web/engine-slots.js` record() over the bridge) | `firmware/hub-parts.h` |
 | FM-1 roll SEL on a selected note (Go CR, SysEx 91 over the bridge), Tracks 3-8 | Restarts Buddy Grid in that track's Note view at the note's page and pitch window, with the bar's notes in the window lit (mode 6 in the module's table, as `web/jacquard-record.js` view() writes it); refused while Rhythm pads are held | `firmware/hub-layout.h` |
 | `AF 112` | The kit state flags (Replace, play, capture) on the Finger Drums page | `firmware/hub-controls.h` |
-| `AF 112 16` (the idle kit in front), Rhythm stopped | Loads the 16-sound kit's sounds into the FM-1's kit renderer from the card: the project's eight drum-track samples, one file read at a time (48 kHz takes converted to 44.1 kHz), as `web/rhythm-kit.js` syncFmKit does over the bridge (#753, step 1) | `firmware/hub-kit.h` |
 | `AF 110 1..2` | The kit's bar count on the mixer's rack | `firmware/hub-controls.h` |
 | `AF 113/114/116/119 1..8`, `CF` | Drum waveform and Finger Drums names (read-only) | `firmware/direct-rhythm.h` |
 | `AB 124..126`, `AF 80..95`, `A5`, `AF 48..55` while 08blunt.mod's beacon is live | Buddy Play | `firmware/buddy-play-direct.h`, `firmware/direct-rhythm.h` |
