@@ -121,5 +121,43 @@ class SimulatorRender(unittest.TestCase):
                 worker.join(timeout=5)
 
 
+    def test_live_read_timing_status_is_visible_in_chromium(self):
+        from playwright.sync_api import sync_playwright
+
+        handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=ROOT / "web")
+        with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+            worker = threading.Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            try:
+                with sync_playwright() as pw:
+                    browser = pw.chromium.launch(executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None)
+                    page = browser.new_page(viewport={"width": 844, "height": 440})
+                    errors = []
+                    page.on("pageerror", lambda error: errors.append(str(error)))
+                    page.add_init_script("""
+                        const input={name:"FM-1",state:"connected"},output={name:"FM-1",state:"connected",send(){}};
+                        Object.defineProperty(navigator,"requestMIDIAccess",{value:async()=>({inputs:new Map([[1,input]]),outputs:new Map([[1,output]])})});
+                        window.feed = payload => input.onmidimessage({data:Uint8Array.of(240,125,70,83,...payload,247)});
+                    """)
+                    page.goto(f"http://127.0.0.1:{server.server_port}/second-screen.html")
+                    page.locator("#connect").click()
+                    page.wait_for_function("document.getElementById('loadStats').textContent.includes('Waiting')")
+                    page.evaluate("window.feed([16,1,0]);window.feed([17,8,1,1,1,0]);")
+                    for phase, tail, expected in ((1, [0]*6, "Rhythm WAV read in progress"),
+                                                  (2, [39,7,0,0,3,0], "Rhythm WAV 935 ms · FM-1 render misses +3"),
+                                                  (3, [0]*6, "Rhythm WAV read incomplete")):
+                        page.evaluate("p=>window.feed(p)", [21,46,5,0,0,0,phase,*tail])
+                        stats = page.locator("#loadStats")
+                        self.assertTrue(stats.is_visible())
+                        self.assertIn(expected, stats.inner_text())
+                    page.evaluate("window.feed([21,46,5,0,0,0])")
+                    self.assertNotIn("Rhythm WAV", page.locator("#loadStats").inner_text())
+                    self.assertEqual(errors, [])
+                    browser.close()
+            finally:
+                server.shutdown()
+                worker.join(timeout=5)
+
+
 if __name__ == "__main__":
     unittest.main()

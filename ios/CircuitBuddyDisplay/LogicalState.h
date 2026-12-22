@@ -39,6 +39,7 @@ typedef struct {
     uint16_t buddy_mod_ms, buddy_mask;
     uint8_t buddy_knobs[20], buddy_phases[8], buddy_pitches[8];
     bool has_status; uint8_t cpu_pct; uint16_t xruns;   /* FM-1 audio load, % of render budget; dropouts since boot */
+    uint8_t wave_read_phase; uint32_t wave_read_ms; uint16_t wave_read_misses; /* optional STATUS tail, 0 absent */
     uint16_t trim_in, trim_out, loop_in, loop_out; uint32_t duration_ms; uint8_t active_pair; bool fine;
     uint8_t peaks[CB_PEAK_BINS][2]; uint8_t peaks_known; /* bins received, in order */
     uint16_t cursor;

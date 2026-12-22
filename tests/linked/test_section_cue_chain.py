@@ -19,7 +19,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from chain import HUB, Chain, build_serve_host, lane_storage, node_ok, hub_gap  # noqa: E402
+from chain import HUB, Chain, build_serve_host, lane_storage, node_ok, hub_covered  # noqa: E402
 from test_kit_chain import CARD  # noqa: E402
 
 try:
@@ -98,7 +98,7 @@ class SectionCueChain(unittest.TestCase):
             c.pump(20)
         c.pump(100)
 
-    @hub_gap(8)
+    @hub_covered("SectionCueHubChain")
     def test_a_fill_cue_waits_for_the_bar_line(self):
         c = self.c
         self.assertLess(c.pos, BAR // 2, "cue early in the bar")
@@ -135,7 +135,7 @@ class SectionCueChain(unittest.TestCase):
         c.pump(400)
         self.assertEqual(c.reports[-1], "Track 3 (Bass) · IDLE · overdub")
 
-    @hub_gap(8)
+    @hub_covered("tests/firmware/test_hub_parts.py section cue test")
     def test_recording_while_fill_plays_changes_only_the_fill(self):
         c = self.c
         self.tap_pad_with_patterns_held(FILL)
@@ -158,7 +158,7 @@ class SectionCueChain(unittest.TestCase):
         self.assertIn(VERSE_NOTE, played)
         self.assertNotIn(KEY_PITCH, played)
 
-    @hub_gap(8)
+    @hub_covered("the walk-through's parts-saved-load step")
     def test_a_saved_fill_plays_after_a_restart(self):
         c = self.c
         c.close()
@@ -179,7 +179,7 @@ class SectionCueChain(unittest.TestCase):
         self.assertNotIn(VERSE_NOTE, played)
         self.assertEqual(track3(c), ({0: VERSE_NOTE}, {4: FILL_NOTE}), "nothing was re-seeded")
 
-    @hub_gap(8)
+    @hub_covered("SectionCueHubChain")
     def test_tapping_the_cued_pad_again_cancels_before_the_bar_line(self):
         c = self.c
         since = len(c.to_fm1)
@@ -190,7 +190,7 @@ class SectionCueChain(unittest.TestCase):
         self.to_next_bar()
         self.assertEqual(len(self.bands(since)), 2, "nothing lands at the bar line")
 
-    @hub_gap(8)
+    @hub_covered("SectionCueHubChain")
     def test_stop_drops_a_waiting_cue_and_a_plain_patterns_tap_cues_nothing(self):
         c = self.c
         c.rhythm_tap(PATTERNS)

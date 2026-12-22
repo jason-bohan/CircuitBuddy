@@ -91,7 +91,7 @@ static int hp_plays(unsigned slot){
     if(slot==1)return !track_two_bass_armed;
     if(slot<2 || slot>7)return 0;
     unsigned kind=track_kind[slot-2];
-    return kind==2 || (kind>=4 && kind<=7);
+    return kind==1 || kind==2 || (kind>=4 && kind<=7);   /* 1: Drum Kit, the Rhythm's tracks */
 }
 static int hp_add(struct hp_part *p,struct hp_note n){
     unsigned page=p->count/HP_NOTES_PAGE;
@@ -203,8 +203,11 @@ static void hp_undo(struct hp_dir *d,unsigned slot){
     if(cb_page==CB_ROLL && hub_focus==slot)hp_show(slot,127);
 }
 /* An FM-1 REC gesture (AF 117: 1 tap, 3 REC+PLAY, 6 hold) on the hub; 1 when handled here. */
-static int hp_gesture(unsigned v){
-    unsigned slot=cb_slot_number;
+static int hp_rec(unsigned slot,unsigned v);
+static int hp_gesture(unsigned v){return hp_rec(cb_slot_number,v);}
+/* The same for the slot in front: FM-1 REC (AF 117) or the Rhythm's REC on a synth slot (AF 109,
+   1 tap, 3 arm), as web/engine-slots.js record() does over the bridge. */
+static int hp_rec(unsigned slot,unsigned v){
     if(!direct.connected || slot<1 || slot>7 || !hp_plays(slot) || (v!=1 && v!=3 && v!=6))return 0;
     if(hpf_busy()){direct_status("Saving parts");return 1;}
     struct hp_dir *d=hp_table(1);
@@ -296,6 +299,7 @@ static void hp_hold(unsigned status,unsigned key,unsigned v){
 static void hp_section_cue(unsigned v);
 static int hp_event(unsigned status,unsigned key,unsigned v){
     if(status==0xaf && key==120 && direct.connected){hp_section_cue(v);return 1;}
+    if(status==0xaf && key==109 && (v==1 || v==3))return hp_rec(hub_focus,v);
     if(!hp_plays(hub_focus))return 0;
     if(status==0xad){
         if(key==103)return 0;                         /* leaving the Note grid: app.c closes the roll */
