@@ -1,0 +1,95 @@
+"""The walk-through on the test hub (tests/linked/hub_walkthrough.py): every step leaves an FM-1
+screenshot, the Rhythm's pads and a log; no step finds something the roadmap doesn't list; a step
+marked as a known gap that now passes fails here, so the gap list and the docs are kept current.
+Also: the listen-only page's names match the simulation's, and its step list is up to date."""
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from chain import hub_label  # noqa: E402
+import hub_walkthrough as hw  # noqa: E402
+
+ROOT = HERE.parents[1]
+
+try:
+    import unicorn  # noqa: F401
+except ImportError:
+    unicorn = None
+
+
+@unittest.skipIf(unicorn is None, "unicorn is not installed")
+class Walkthrough(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.out = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.out.cleanup)
+        cls.steps = hw.walk(cls.out.name)
+        cls.text = hw.log_text(cls.steps)
+        hw.write_page(cls.out.name, cls.steps)
+
+    def test_every_step_has_both_pictures_and_a_log(self):
+        self.assertEqual([s["id"] for s in self.steps], [s["id"] for s in hw.STEPS])
+        for s in self.steps:
+            for shot in (s["fm1_shot"], s["rhythm_shot"]):
+                data = (Path(self.out.name) / shot).read_bytes()
+                self.assertTrue(data.startswith(b"\x89PNG"), shot)
+            self.assertIn(f"## step {s['n']} {s['id']}:", self.text)
+        self.assertIn("<img src='shots/01-grid-boot-fm1.png'", (Path(self.out.name) / "index.html").read_text())
+
+    def test_nothing_new_is_broken(self):
+        findings = {s["id"]: s["missed"] for s in self.steps if s["verdict"] == "finding"}
+        self.assertEqual(findings, {}, "a step no longer does what it did: see its log\n"
+                         + "\n".join(hw.log_text([s]) for s in self.steps if s["verdict"] == "finding"))
+
+    def test_a_closed_gap_is_noticed(self):
+        closed = [s["id"] for s in self.steps if s["verdict"] == "ok (gap closed?)"]
+        self.assertEqual(closed, [], "these steps now work on the hub: drop their gap= in hub_walkthrough.py "
+                         "and update the walk-through's list in docs/LINKED_ROUTE_TESTS.md")
+
+    def test_the_hub_carries_buddy_grid_words(self):
+        by_id = {s["id"]: s for s in self.steps}
+        self.assertIn("Buddy Grid AF 116 kit pad", [c[3] for c in by_id["grid-finger-drums"]["crossed"]])
+        self.assertEqual(by_id["grid-engine-pick"]["page"], "Bass")
+        self.assertTrue(any(c[1] == "F->R" for s in self.steps for c in s["crossed"]), "the FM-1 answered")
+
+    def test_a_real_log_sets_beside_the_simulation(self):
+        real = ("# listen-only log\n## step 2 grid-sample-kit: x\n"
+                "    100 ms R->F af 70 10  Buddy Grid AF 112 kit state\n"
+                "    120 ms R->F af 5f 01  Buddy Grid AF 95 Mixer tap\n"
+                "    130 ms F->PC b0 07 64  CC ch 1\n")
+        notes = hw.compare_logs(self.text, real)
+        self.assertIn("real only: Buddy Grid AF 95 Mixer tap", notes["grid-sample-kit"])
+        self.assertIn("FM-1 to the computer: CC ch 1", notes["grid-sample-kit"])
+        self.assertEqual(notes["grid-boot"], "not in the real log")
+
+
+class ListenPage(unittest.TestCase):
+    def test_the_step_list_is_current(self):
+        written = json.loads((ROOT / "web/hub-walkthrough-steps.json").read_text())
+        self.assertEqual(written, hw.steps_json(),
+                         "run: python tests/linked/hub_walkthrough.py --steps-json web/hub-walkthrough-steps.json")
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_the_page_names_messages_as_the_simulation_does(self):
+        corpus = [[0xAF, k, 1] for k in range(40, 128)] + [
+            [0xF0, 0, 32, 41, 1, 99, 73, 0xF7], [0xF0, 125, 67, 66, 107, 1, 0xF7], [0xF0, 1, 2, 3, 0xF7],
+            [0xF8], [0xFA], [0xFB], [0xFC], [0xFE], [0xAD, 1, 2], [0x90, 60, 100], [0x8E, 60, 0], [0xB3, 7, 1],
+            [0xC0, 5], [0xCF, 5], [0xD2, 9], [0xE0, 0, 64], [0xA5, 24, 100]]
+        script = ("import {hubLabel, logLine} from %s;\n"
+                  "const c = %s; console.log(JSON.stringify({labels: c.map(hubLabel), line: logLine(1234.4, 'R->F', c[55])}));"
+                  % (json.dumps((ROOT / "web/hub-log.js").as_uri()), json.dumps(corpus)))
+        out = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True, timeout=60)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        got = json.loads(out.stdout)
+        self.assertEqual(got["labels"], [hub_label(m) for m in corpus])
+        self.assertEqual(got["line"], "   1234 ms R->F af 5f 01  Buddy Grid AF 95 Mixer tap")
+
+
+if __name__ == "__main__":
+    unittest.main()
