@@ -84,5 +84,43 @@ class HubKitSounds(unittest.TestCase):
         self.assertLessEqual(again - reads, 1, "the loaded sounds are not read again")
 
 
+@unittest.skipIf(unicorn is None, "unicorn is not installed")
+class HubKitLoadIntegrity(unittest.TestCase):
+    """A read whose CRC fails never makes its sound playable, and gives its pool room back
+    (Pacdot's review of PR 754)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.folder.cleanup)
+        cls.host = build_serve_host(cls.folder.name, hub=True)
+
+    def load(self, card, bad):
+        c = Chain(self.host, {}, card=card, hub=True)
+        self.addCleanup(c.close)
+        c.card.bad_crc.update((5, 7, i) for i in bad)
+        c.pump(1500)
+        c.rhythm_tap(SAMPLE)
+        c.rhythm_tap(0)
+        c.pump(6000)
+        return c
+
+    def test_a_bad_crc_leaves_the_sound_unloaded(self):
+        c = self.load(CARD, [0])
+        self.assertEqual(c.fm1_value("hub_kit_fr1"), 0, "the Kick never became playable")
+        self.assertEqual(c.fm1_value("hub_kit_sounds"), 1, "the Snare still loads")
+        self.assertEqual(c.card.writes, [])
+
+    def test_a_failed_read_gives_its_room_back(self):
+        big = {"name": "Hub Kit", "slots": [0, 1, 0, 0, 0, 0, 0, 0],
+               "samples": [{"id": 0, "name": "Long.wav", "pcm": [500] * 10000},
+                           {"id": 1, "name": "Mid.wav", "pcm": [700] * 8000}]}
+        c = self.load(big, [0])
+        self.assertEqual(c.fm1_value("hub_kit_fr1"), 0)
+        self.assertEqual(c.fm1_value("hub_kit_fr2"), 8000, "8,000 frames fit once the failed 10,000 are freed")
+        self.assertEqual(c.fm1_value("hub_kit_sa2_7999"), 700)
+        self.assertEqual(c.card.writes, [])
+
+
 if __name__ == "__main__":
     unittest.main()

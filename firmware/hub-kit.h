@@ -34,18 +34,24 @@ static uint32_t hk_in(const struct hk_job *j){return j->in[0]|(uint32_t)j->in[1]
 static unsigned hk_slot(void){const struct hk_job *j=hk_job();return j?j->slot:0;}
 /* The track a sound belongs to was already read: the same sample on two tracks loads once. */
 static int hk_loaded(unsigned slot){return slot<128 && kit_bank[slot].pcm;}
+static void hk_drop(void);
 static void hub_kit_forget(void){
     if(direct.job==DR_KIT_READ){direct_end();direct.quiet=plat_ms()+250;}
+    if(hk_page!=HP_NONE)hk_drop();
     hk_end();hk_project=255;hk_tried=0;
 }
-/* One converted sample into the slot being loaded, as kit_append_pcm does for SysEx 58. */
+/* One converted sample into the slot being loaded. Unlike kit_append_pcm (SysEx 58), the
+   sound stays private until the file's CRC has checked out (hk_read_done). */
 static void hk_put(int value){
     if(!kit_load_expected || kit_load_received>=kit_load_expected)return;
     kit_pool[kit_load_offset+kit_load_received++]=(int16_t)value;
-    if(kit_load_received==kit_load_expected){
-        kit_bank[kit_load_slot]=(struct kit_sample){&kit_pool[kit_load_offset],kit_load_expected};
-        kit_load_pack=KIT_PACK_NONE;kit_load_expected=0;kit_load_received=0;
-    }
+}
+/* A read that failed or was cut short: give back its reservation, which is still the pool's
+   last one, so the next sound can use the room. Loaded sounds keep theirs. */
+static void hk_drop(void){
+    if(kit_load_pack==KIT_PACK_NONE || !kit_load_expected)return;
+    if(kit_load_offset+kit_load_expected==kit_pool_cursor)kit_pool_cursor=kit_load_offset;
+    kit_load_pack=KIT_PACK_NONE;kit_load_expected=0;kit_load_received=0;
 }
 /* direct-rhythm-wave.h: the WAV's rate, then each 16-bit sample as it streams in. */
 static void hk_wave_format(struct direct_wave *w,uint32_t rate){
@@ -81,6 +87,10 @@ static void hk_read_done(void){
     struct hk_job *j=hk_job();
     if(!j)return;
     if(!j->skip)while(j->out<j->frames){hk_put((int16_t)j->prev);j->out++;}   /* the last sample's tail */
+    if(!j->skip && kit_load_expected && kit_load_received==kit_load_expected && kit_load_slot==j->slot){
+        kit_bank[kit_load_slot]=(struct kit_sample){&kit_pool[kit_load_offset],kit_load_expected};
+        kit_load_pack=KIT_PACK_NONE;kit_load_expected=0;kit_load_received=0;
+    }else hk_drop();
     j->waiting=0;
 }
 static void hk_next(struct hk_job *j);
@@ -88,7 +98,7 @@ static void hub_kit_poll(void){
     struct hk_job *j=hk_job();
     if(j){
         if(direct.job==DR_KIT_READ)return;
-        if(j->waiting){j->waiting=0;if(kit_load_pack!=KIT_PACK_NONE)kit_load_expected=0;}   /* the read failed: skip the sound */
+        if(j->waiting){j->waiting=0;hk_drop();}   /* the read failed: skip the sound, free its room */
         hk_tried|=(uint8_t)(1u<<j->sound);
         hk_end();
         if(!direct.wanted && cb_direct_kit && cb_page==CB_KIT)cb_dirty=1;
