@@ -1048,6 +1048,7 @@ static void modules_reply(const uint8_t *p,unsigned n);
 #include "direct-rhythm.h"
 #include "hub-engines.h"
 #include "hub-controls.h"
+#include "hub-parts.h"
 #include "rhythm-modules.h"
 #include "buddy-play-direct.h"
 #include "buddy-play-knob-file.h"
@@ -1096,7 +1097,7 @@ static void cb_poll_inputs(void){
             else if(status<240 && kd==176 && (note==120 || note==123))
                 for(unsigned p=0;p<75;p++)cb_led_notes[p]&=(uint16_t)~(1u<<ch);
         }
-        if(status>=248){cb_led_realtime(status);bass_clock(status);vz_clock(status);continue;}
+        if(status>=248){cb_led_realtime(status);bass_clock(status);vz_clock(status);hp_clock(status);continue;}
         /* Legacy channel 15 carries the primary WTS stream, not Track 8. */
         if(track_two_bass_armed && status<240 && (status&15)==14)continue;
         if(((status&15)>=8 && (status&15)<=12) || (status&15)==15){
@@ -2585,6 +2586,8 @@ int app_expect(const char *what,int *got){
     if(!strcmp(what,"direct_connected"))*got=direct.connected;
     else if(!strcmp(what,"direct_job"))*got=direct.job;
     else if(!strcmp(what,"bp_ready"))*got=direct.bp_ready;
+    else if(!strcmp(what,"hub_part_notes"))*got=(int)hp_total();
+    else if(!strcmp(what,"hub_part_plays"))*got=(int)hp_plays_count();
     else if(!strcmp(what,"knob_slot0"))*got=bp_ks.slot[0];
     else if(!strcmp(what,"knob_gen0"))*got=bp_ks.gen[0];
     else if(!strcmp(what,"knob_slot1"))*got=bp_ks.slot[1];

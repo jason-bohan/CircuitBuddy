@@ -87,6 +87,11 @@
    "do": "Rhythm: tap Note (Track 3's Note grid)."
   },
   {
+   "id": "grid-engine-3-draw",
+   "group": "Buddy Grid",
+   "do": "Rhythm: tap pads 1 and 5 (steps 1 and 5, top pitch)."
+  },
+  {
    "id": "grid-engine-5-chord",
    "group": "Buddy Grid",
    "do": "Rhythm: tap Sample, 5; FM-1: turn SELECT three steps right, press SEL (Chord)."
@@ -189,7 +194,7 @@
   {
    "id": "grid-play",
    "group": "Buddy Grid",
-   "do": "Rhythm: press Play; let one bar run (step 1's Track 2 note plays)."
+   "do": "Rhythm: press Play; let one bar run (Track 2's note and Track 3's part play)."
   },
   {
    "id": "grid-cue-fill",
