@@ -84,6 +84,34 @@ class HubParts(unittest.TestCase):
         result = rig.run()
         self.assertFalse(result.failures, "\n".join(result.failures))
 
+    def test_a_pass_past_the_end_grows_the_part(self):
+        rig = HubRig()
+        bass_on_track_3(rig)
+        rig.fm1("press REC", "wait 100", "release REC")
+        clocks(rig, 4, start=True)
+        rig.fm1("key 0 down")
+        clocks(rig, 4)
+        rig.fm1("key 0 up")                  # a note in bar 1
+        clocks(rig, 100)                     # on into bar 2: the pass grows the part
+        rig.expect("hub_part_bars", 2)
+        rig.fm1("key 4 down")
+        clocks(rig, 4)
+        rig.fm1("key 4 up")                  # a note in bar 2
+        rig._send([[0xFC, 0, 0]])
+        rig.expect("hub_part_bars", 2)
+        rig.expect("hub_part_notes", 2)
+        rig.expect("hub_part_rec", 4)
+        rig.rhythm_tap(NOTE)                 # the Note grid edits the bar playing: bar 2, where Stop left it
+        rig.expect("hub_part_view_bar", 1)
+        clocks(rig, 200, start=True)         # two laps of two bars play both notes twice
+        rig.expect("hub_part_plays", 5)      # and bar 1's once in the pass (bar 2's came in after its step)
+        rig._send([[0xFC, 0, 0]])
+        rig.fm1("press REC", "wait 800", "release REC")   # undo takes the bar back too
+        rig.expect("hub_part_notes", 0)
+        rig.expect("hub_part_bars", 1)
+        result = rig.run()
+        self.assertFalse(result.failures, "\n".join(result.failures))
+
     def test_a_held_step_edits_its_note(self):
         rig = HubRig()
         bass_on_track_3(rig)
