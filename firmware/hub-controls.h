@@ -32,10 +32,12 @@ static void hub_mixer_rack(void){
 static int hub_mixer_trim(unsigned ch,unsigned percent){
     return cb_rack[3*ch]==8?direct_native_trim(7,8,percent):direct_native_trim(0,hf_state==2?7:8,percent);
 }
-/* The kit layout: Buddy Grid sends AF 56..66 in order (8 pad positions, shape, edit, save) at
-   start-up and on every change; the FM-1 shows it as the bridge's SysEx 63 does. Keeping a saved
-   layout across a Buddy Grid restart is the bridge's job still (it stores and resends it). */
+/* The kit layout: Buddy Grid sends AF 56..66 in order (8 pad positions, shape, edit, save) on
+   every change; the FM-1 shows it as the bridge's SysEx 63 does. hub-layout.h keeps the saved one
+   and puts it back after Buddy Grid restarts. */
 static uint8_t hub_layout[11],hub_layout_n;
+static void hub_layout_seen(const uint8_t *l);   /* hub-layout.h */
+static void hub_layout_kit_state(unsigned v);
 static void hub_kit_layout(unsigned i,unsigned v){
     if(!i)hub_layout_n=0;
     if(i!=hub_layout_n)return;
@@ -45,6 +47,7 @@ static void hub_kit_layout(unsigned i,unsigned v){
     for(unsigned k=0;k<8;k++){if(hub_layout[k]>=32 || (mask&(1u<<hub_layout[k])))return;mask|=1u<<hub_layout[k];}
     if(hub_layout[8]>=5 || hub_layout[9]>8)return;
     cb_layout_shape=hub_layout[8];cb_layout_edit=hub_layout[9];memcpy(cb_kit_positions,hub_layout,8);cb_kit_dirty=1;
+    hub_layout_seen(hub_layout);
     if(cb_layout_edit && cb_page!=CB_KIT)cb_enter(CB_KIT);
 }
 /* 1 when a Buddy Grid word was the Mixer's or the kit's. */
@@ -61,7 +64,7 @@ static int hub_mixer_event(unsigned status,unsigned key,unsigned v){
         return 1;
     }
     if(key>=56 && key<=66){hub_kit_layout(key-56,v);return 1;}
-    if(key==112){cb_kit_flags=(uint8_t)(v&15);cb_kit_dirty=1;return 0;}   /* SysEx 62 over the bridge */
+    if(key==112){cb_kit_flags=(uint8_t)(v&15);cb_kit_dirty=1;hub_layout_kit_state(v);return 0;}   /* SysEx 62 over the bridge */
     if(key==110 && (v==1 || v==2)){  /* the kit's bar count, for the mixer's rack */
         if(!cb_rack_revision && cb_rack[1]!=v){cb_rack[1]=(uint8_t)v;mixer_dirty=1;}
         return 1;

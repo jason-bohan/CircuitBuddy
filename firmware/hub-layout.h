@@ -1,0 +1,195 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Buddy Grid's saved kit layout on the hub (no laptop bridge).
+
+   Buddy Grid boots with its default pad layout. Over the bridge, web/jacquard-live.js keeps
+   the layout the player saved (AF 66 = 1 when Pattern Settings ends an edit) and, the first
+   time the idle kit comes to the front (AF 112 16), stages it into the module and restarts
+   it once (web/jacquard-record.js kitControl). On the hub the FM-1 does the same:
+   - every layout Buddy Grid announces with the saved flag is kept here (hl_saved);
+   - Buddy Grid doesn't announce its layout when it boots, so the FM-1 counts the layout as in
+     place only from that saved announcement until the Rhythm's link drops (the Rhythm or the
+     hub powered off, the cable out, a module loaded again with it);
+   - the first time the idle kit comes to the front with it not in place, the FM-1 reads the
+     module's status, its header and its configuration table over the Arrhythmia SDK
+     (7D reads), writes the new table with the saved positions and shape (04 writes), fixes
+     the image CRC, reads it all back, and restarts the module (05);
+   - it tries once a link; a restart that took puts the layout in place.
+   If anything fails after the first write, it reloads the card's module (06 00, 06 01 1),
+   as the bridge does.
+
+   The CRC: the loader checks the CRC-32 of the whole image (with its CRC word zeroed).
+   Only the 64-byte table at offset 32 changes, so the new CRC is the old one XOR the raw
+   (zero-start, no final XOR) CRC register of the change: the old table XOR the new, fed
+   from offset 32 (32 zero bytes leave a zero register alone) and then followed by the
+   image's remaining zero bytes. So no copy of the image or of the old table is kept.
+
+   Memory: the saved layout and the job page index are the only static RAM (12 bytes); the
+   job's state lives in a page leased from the Resample pool while it runs (hub-parts.h).
+   Keeping the layout across power-off needs the card (roadmap item 9, still to come). */
+enum { HL_IDLE, HL_STATUS, HL_HEADER, HL_OLD1, HL_OLD2, HL_WRITE, HL_CHECK1, HL_CHECK2,
+       HL_CHECK3, HL_RESTART, HL_UNDO };
+enum { HL_HAVE=1, HL_TRIED=2, HL_PLACED=4 };
+static uint8_t hl_saved[9];          /* the 8 pad positions, then the shape */
+static uint8_t hl_flags;
+static uint16_t hl_page = HP_NONE;
+struct hl_job {
+    uint8_t step, sent, pattern, pads[9];
+    uint16_t at, size, gen[2], old[2], reg[2], crc[2];   /* pool pages are 2-byte aligned */
+};
+_Static_assert(sizeof(struct hl_job) <= TRACK_BLOCK * 2, "the layout job fits one pool page");
+static const uint8_t hl_sdk[]={240,0,32,41,0,96};
+static const char hl_magic[8]={'C','B','J','Q','0','0','0','1'};
+
+static struct hl_job *hl_job(void){return hl_page==HP_NONE?0:(struct hl_job *)track_pcm[hl_page];}
+static uint32_t hl_get(const uint16_t *w){return w[0]|(uint32_t)w[1]<<16;}
+static void hl_put(uint16_t *w,uint32_t v){w[0]=(uint16_t)v;w[1]=(uint16_t)(v>>16);}
+static void hl_end(void){hp_give(hl_page);hl_page=HP_NONE;}
+static void hub_layout_forget(void){hl_end();hl_flags&=(uint8_t)~(HL_TRIED|HL_PLACED);}
+
+/* A layout Buddy Grid announced (hub-controls.h hub_kit_layout): 8 positions, shape, edit, saved. */
+static void hub_layout_seen(const uint8_t *l){
+    if(l[10]==1){memcpy(hl_saved,l,9);hl_flags|=HL_HAVE|HL_PLACED;}
+}
+/* The new table's byte i (web/jacquard-record.js configure, mode 3). */
+static unsigned hl_table(const struct hl_job *j,unsigned i){
+    if(i<8)return (uint8_t)hl_magic[i];
+    if(i<12)return (hl_get(j->gen)>>(8*(i-8)))&255;
+    if(i==12)return j->pattern;
+    if(i==13)return 3;
+    if(i==14)return cb_kit_flags&7;
+    if(i==15)return 0;
+    i-=16;
+    if(i>=24)return 0;
+    unsigned k=i/3,f=i%3;
+    return f==0?j->pads[k]:k?0:f==1?77:j->pads[8];
+}
+static uint32_t hl_crc_byte(uint32_t r,unsigned b){
+    r^=b;
+    for(unsigned bit=0;bit<8;bit++)r=(r>>1)^((r&1)?0xEDB88320u:0);
+    return r;
+}
+static unsigned hl_read_byte(unsigned i){return direct.header[12+2*i]*16u+direct.header[13+2*i];}
+static uint32_t hl_read_word(unsigned at){
+    return hl_read_byte(at)|hl_read_byte(at+1)<<8|hl_read_byte(at+2)<<16|(uint32_t)hl_read_byte(at+3)<<24;
+}
+static int hl_read(struct hl_job *j,unsigned address){
+    const uint8_t q[]={240,0,32,41,0,96,125,0,0,0,(uint8_t)(address>>7),(uint8_t)(address&127),247};
+    if(!direct_usb_frame(q,sizeof q))return 0;
+    j->sent=1;j->at=(uint16_t)plat_ms();
+    return 1;
+}
+/* An 04 write of 32 or 4 bytes at an image offset. */
+static int hl_write(unsigned offset,const uint8_t *b,unsigned n){
+    uint8_t m[11+64];
+    memcpy(m,hl_sdk,6);m[6]=4;m[7]=0;m[8]=(uint8_t)(offset>>7);m[9]=(uint8_t)(offset&127);
+    for(unsigned i=0;i<n;i++){m[10+2*i]=b[i]>>4;m[11+2*i]=b[i]&15;}
+    m[10+2*n]=247;
+    return direct_usb_frame(m,11+2*n);
+}
+static void hl_fail(struct hl_job *j){
+    if(j->step>=HL_WRITE && j->step!=HL_UNDO){   /* the module is stopped: reload the card's own */
+        static const uint8_t stop[]={240,0,32,41,0,96,6,0,247};
+        direct_usb_frame(stop,sizeof stop);
+        j->step=HL_UNDO;j->at=(uint16_t)plat_ms();
+        return;
+    }
+    hl_end();
+}
+static void hl_start(void){
+    if(hl_page!=HP_NONE || (hl_page=hp_lease())==HP_NONE)return;
+    struct hl_job *j=hl_job();
+    memset(j,0,sizeof *j);
+    memcpy(j->pads,hl_saved,9);
+    j->step=HL_STATUS;
+    hl_flags|=HL_TRIED;
+}
+/* AF 112, the kit's state: 16 is the kit in front with nothing held, armed or playing. */
+static void hub_layout_kit_state(unsigned v){
+    if(v==16 && (hl_flags&HL_HAVE) && !(hl_flags&(HL_TRIED|HL_PLACED)) && hl_page==HP_NONE)hl_start();
+}
+static void hub_layout_poll(void){
+    struct hl_job *j=hl_job();
+    if(!j)return;
+    const uint16_t waited=(uint16_t)((uint16_t)plat_ms()-j->at);
+    if(j->step==HL_UNDO){
+        if(waited<350)return;
+        static const uint8_t reload[]={240,0,32,41,0,96,6,1,1,247};
+        if(direct_usb_frame(reload,sizeof reload))hl_end();
+        return;
+    }
+    if(j->sent){if(waited>1200)hl_fail(j);return;}
+    if(direct.job!=DR_IDLE || direct.quiet || direct.kit_pending)return;
+    switch(j->step){
+    case HL_STATUS: hl_read(j,0x3c0);break;
+    case HL_HEADER: hl_read(j,0x400);break;
+    case HL_OLD1: case HL_CHECK1: hl_read(j,0x420);break;
+    case HL_OLD2: case HL_CHECK2: hl_read(j,0x440);break;
+    case HL_CHECK3: hl_read(j,0x400);break;
+    case HL_WRITE:{
+        uint8_t b[32];
+        for(unsigned half=0;half<2;half++){
+            for(unsigned i=0;i<32;i++)b[i]=(uint8_t)hl_table(j,32*half+i);
+            if(!hl_write(32+32*half,b,32)){hl_fail(j);return;}
+        }
+        const uint32_t c=hl_get(j->crc);
+        const uint8_t w[4]={(uint8_t)c,(uint8_t)(c>>8),(uint8_t)(c>>16),(uint8_t)(c>>24)};
+        if(!hl_write(8,w,4)){hl_fail(j);return;}
+        j->step=HL_CHECK1;j->at=(uint16_t)plat_ms();
+        break;
+    }
+    case HL_RESTART:{
+        static const uint8_t restart[]={240,0,32,41,0,96,5,247};
+        if(direct_usb_frame(restart,sizeof restart)){j->sent=1;j->at=(uint16_t)plat_ms();}
+        break;
+    }
+    }
+}
+/* 1 when the frame was this job's SDK reply. */
+static int hub_layout_frame(unsigned n){
+    struct hl_job *j=hl_job();
+    const uint8_t *h=direct.header;
+    if(!j || !j->sent || n<8 || memcmp(h,hl_sdk,6))return 0;
+    if(j->step==HL_RESTART){
+        if(h[6]!=127)return 0;
+        j->sent=0;
+        if(n>18 && h[7]==3 && h[18]==1){hl_end();hl_flags|=HL_PLACED;direct_status("Kit layout restored");}
+        else hl_fail(j);
+        return 1;
+    }
+    if(h[6]!=125)return 0;
+    j->sent=0;
+    if(n!=76){hl_fail(j);return 1;}
+    switch(j->step){
+    case HL_STATUS:{
+        if(hl_read_word(16)!=0x3153514au || hl_read_byte(30) || hl_read_byte(25) || hl_read_byte(29)!=2){hl_end();break;}
+        hl_put(j->gen,hl_read_word(20));j->pattern=(uint8_t)hl_read_byte(24);
+        j->step=HL_HEADER;break;
+    }
+    case HL_HEADER:{
+        const uint32_t size=hl_read_word(4);
+        if(hl_read_word(0)!=0x324d5243u || size<96 || size>13520){hl_end();break;}
+        j->size=(uint16_t)size;hl_put(j->old,hl_read_word(8));
+        j->step=HL_OLD1;break;
+    }
+    case HL_OLD1: case HL_OLD2:{
+        const unsigned base=j->step==HL_OLD1?0:32;
+        if(!base){for(unsigned i=0;i<8;i++)if(hl_read_byte(i)!=(uint8_t)hl_magic[i]){hl_end();return 1;}}
+        uint32_t r=hl_get(j->reg);
+        for(unsigned i=0;i<32;i++)r=hl_crc_byte(r,hl_read_byte(i)^hl_table(j,base+i));
+        if(base)for(unsigned i=96;i<j->size;i++)r=hl_crc_byte(r,0);
+        hl_put(j->reg,r);
+        if(base){hl_put(j->crc,hl_get(j->old)^r);j->step=HL_WRITE;j->at=(uint16_t)plat_ms();}
+        else j->step=HL_OLD2;
+        break;
+    }
+    case HL_CHECK1: case HL_CHECK2:{
+        const unsigned base=j->step==HL_CHECK1?0:32;
+        for(unsigned i=0;i<32;i++)if(hl_read_byte(i)!=hl_table(j,base+i)){hl_fail(j);return 1;}
+        j->step++;break;
+    }
+    case HL_CHECK3:
+        if(hl_read_word(8)!=hl_get(j->crc)){hl_fail(j);break;}
+        j->step=HL_RESTART;break;
+    }
+    return 1;
+}
