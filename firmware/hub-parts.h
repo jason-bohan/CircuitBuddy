@@ -203,8 +203,11 @@ static void hp_undo(struct hp_dir *d,unsigned slot){
     if(cb_page==CB_ROLL && hub_focus==slot)hp_show(slot,127);
 }
 /* An FM-1 REC gesture (AF 117: 1 tap, 3 REC+PLAY, 6 hold) on the hub; 1 when handled here. */
-static int hp_gesture(unsigned v){
-    unsigned slot=cb_slot_number;
+static int hp_rec(unsigned slot,unsigned v);
+static int hp_gesture(unsigned v){return hp_rec(cb_slot_number,v);}
+/* The same for the slot in front: FM-1 REC (AF 117) or the Rhythm's REC on a synth slot (AF 109,
+   1 tap, 3 arm), as web/engine-slots.js record() does over the bridge. */
+static int hp_rec(unsigned slot,unsigned v){
     if(!direct.connected || slot<1 || slot>7 || !hp_plays(slot) || (v!=1 && v!=3 && v!=6))return 0;
     if(hpf_busy()){direct_status("Saving parts");return 1;}
     struct hp_dir *d=hp_table(1);
@@ -296,6 +299,7 @@ static void hp_hold(unsigned status,unsigned key,unsigned v){
 static void hp_section_cue(unsigned v);
 static int hp_event(unsigned status,unsigned key,unsigned v){
     if(status==0xaf && key==120 && direct.connected){hp_section_cue(v);return 1;}
+    if(status==0xaf && key==109 && (v==1 || v==3))return hp_rec(hub_focus,v);
     if(!hp_plays(hub_focus))return 0;
     if(status==0xad){
         if(key==103)return 0;                         /* leaving the Note grid: app.c closes the roll */
