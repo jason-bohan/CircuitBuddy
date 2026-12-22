@@ -38,6 +38,7 @@ uint32_t plat_ms(void){return 1000;}
 static uint32_t test_usb_session=1;
 uint32_t plat_usb_session(void){return test_usb_session;}
 void plat_midi_send(uint32_t pkt,uint32_t to){(void)pkt;(void)to;}
+uint32_t plat_midi_out_room(uint32_t to){(void)to;return 0;}
 
 static unsigned target_count(unsigned slot,unsigned pitch){
     unsigned total=0;
