@@ -9,6 +9,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from chain import Chain, build_serve_host  # noqa: E402
 from test_mixer_chain import CARD, VOLUMES, kit_trim  # noqa: E402
+from test_kit_layout_chain import CB_KIT, DEFAULT, PATTERN_SETTINGS, THREE_THREE_TWO  # noqa: E402
+from test_kit_modes_chain import OVERDUB_KEY, REC, REPLACE, REPLACE_KEY, SAMPLE  # noqa: E402
 
 try:
     import unicorn  # noqa: F401
@@ -238,3 +240,74 @@ class HubPanicChain(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipIf(unicorn is None, "unicorn is not installed")
+class HubKitChain(unittest.TestCase):
+    """The kit's layout, state and bar count on the hub: Buddy Grid's AF 56..66, AF 112 and
+    AF 110 reach the FM-1 without the bridge's SysEx 63, 62 and rack."""
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.folder.cleanup)
+        cls.host = build_serve_host(cls.folder.name, hub=True)
+
+    def start(self, ends=None):
+        c = self.c = Chain(self.host, {}, card=CARD, hub=True)
+        self.addCleanup(c.close)
+        c.rhythm.ends = ends or {}
+        c.pump(1500)
+        c.rhythm_tap(SAMPLE)
+        c.rhythm_tap(0)                 # number 1: the drum kit
+        c.pump(300)
+        return c
+
+    def value(self, key):
+        return self.c.fm1_value(key)
+
+    def rec_and(self, key):
+        c = self.c
+        c.rhythm_press(REC)
+        c.pump(30)
+        c.rhythm_tap(key)
+        c.rhythm_press(REC, False)
+        c.pump(300)
+
+    def positions(self):
+        return [self.value(f"kit_pos{k}") for k in range(8)]
+
+    def test_the_layout_editor_shows_on_the_fm1(self):
+        c = self.start()
+        c.rhythm_tap(PATTERN_SETTINGS)
+        c.pump(200)
+        self.assertEqual(self.value("cb_page"), CB_KIT, c.hub_log_text())
+        self.assertEqual(self.value("layout_edit"), 1)
+        self.assertEqual(self.positions(), DEFAULT)
+        c.rhythm_tap(1)                 # number 2: 3-3-2
+        c.pump(200)
+        self.assertEqual(self.value("layout_shape"), 1)
+        self.assertEqual(self.positions(), THREE_THREE_TWO)
+        c.rhythm_tap(PATTERN_SETTINGS)  # editing ends; Buddy Grid keeps the layout itself
+        c.pump(200)
+        self.assertEqual(self.value("layout_edit"), 0)
+        self.assertEqual(self.positions(), THREE_THREE_TWO)
+        self.assertEqual(c.rhythm.pattern_writes, [])
+
+    def test_rec_and_8_shows_replace_on_the_fm1(self):
+        c = self.start()
+        self.assertFalse(self.value("kit_flags") & REPLACE)
+        self.rec_and(REPLACE_KEY)
+        self.assertTrue(self.value("kit_flags") & REPLACE, c.hub_log_text())
+        self.rec_and(OVERDUB_KEY)
+        self.assertFalse(self.value("kit_flags") & REPLACE)
+
+    def test_the_kit_bar_count_reaches_the_mixer_rack(self):
+        for ends, bars in (({}, 1), ({2: 31}, 2)):     # Track 3 running steps 1-32 makes two bars
+            with self.subTest(bars=bars):
+                c = self.start(ends)
+                for _ in range(60):
+                    c.pump(100)
+                    if self.value("rack_kit_bars"):
+                        break
+                self.assertEqual(self.value("rack_kit_bars"), bars, c.hub_log_text())
+                c.close()
