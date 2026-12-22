@@ -23,7 +23,10 @@
    - parts up to 16 bars (over the bridge a part has no limit): a pass that records notes past
      the part's end grows it a bar at a time; the Note grid edits the bar playing, or the bar
      pinned with AD 107, and the FM-1 roll shows that bar. A part holds up to 384 notes.
-   Not yet: chords beyond four notes a step, the section cue and saving parts to the card. */
+   - the section cue: Buddy Grid's Patterns + pad (AF 120: 1 Verse, 2 Fill, 0 cancel) swaps
+     every part to its other section at the next bar line. The first Fill cue starts each
+     track's Fill as a copy of its Verse. The Fill table is a second leased page.
+   Not yet: chords beyond four notes a step and saving parts to the card. */
 enum { HP_PARTS = 6, HP_PAGES = 6, HP_NOTES_PAGE = TRACK_BLOCK * 2 / 4, HP_VOICES = 6,
        HP_LEASED = 2, HP_NONE = 0xffff, HP_GATE = 5, HP_VELOCITY = 96, HP_STEP_NOTES = 4,
        HP_MAX_BARS = 16 };
@@ -45,10 +48,13 @@ struct hp_dir {                       /* the directory page: must fit 256 bytes 
     uint8_t focus_pitch, focus_key;   /* its note's pitch now (0: none held), the pitch it was held by */
     uint8_t view_bar, pinned;         /* the bar the Note grid and roll show; pinned: it stays */
     uint8_t rec_notes, undo_bars;     /* the pass has recorded a note, so the part may grow; bars before it */
+    uint16_t other_page;              /* the page holding the other section's parts, HP_NONE: none yet */
+    uint8_t live, cue;                /* the section playing (0 Verse, 1 Fill); the one cued at the next bar (1, 2), 0: none */
     struct hp_held held[HP_HELD];     /* keys down while recording: their note, the pulse they began */
     struct hp_part parts[HP_PARTS];
 };
 _Static_assert(sizeof(struct hp_dir) <= TRACK_BLOCK * 2, "the part table fits one pool page");
+_Static_assert(sizeof(struct hp_part) * HP_PARTS <= TRACK_BLOCK * 2, "the other section's parts fit one pool page");
 static uint16_t hp_dir_page = HP_NONE;   /* the only static RAM parts use */
 
 static uint16_t hp_lease(void){
@@ -62,7 +68,8 @@ static struct hp_dir *hp_table(int make){
         memset(track_pcm[hp_dir_page],0,sizeof track_pcm[0]);
         struct hp_dir *d=(struct hp_dir *)track_pcm[hp_dir_page];
         for(unsigned p=0;p<HP_PARTS;p++){for(unsigned k=0;k<HP_PAGES;k++)d->parts[p].pages[k]=HP_NONE;d->parts[p].bars=1;}
-        d->base=60;d->rec_state=HP_IDLE;d->undo_count=HP_NONE;
+        d->base=60;d->rec_state=HP_IDLE;d->undo_count=HP_NONE;d->other_page=HP_NONE;
+        d->running=(uint8_t)!!cb_led_transport;   /* made while the Rhythm plays: play along from now */
     }
     return (struct hp_dir *)track_pcm[hp_dir_page];
 }
@@ -241,7 +248,9 @@ static void hp_hold(unsigned status,unsigned key,unsigned v){
     hp_show(hub_focus,127);
 }
 /* A Buddy Grid word for the Note grid of the track in front; 1 when handled here. */
+static void hp_section_cue(unsigned v);
 static int hp_event(unsigned status,unsigned key,unsigned v){
+    if(status==0xaf && key==120 && direct.connected){hp_section_cue(v);return 1;}
     if(!hp_plays(hub_focus))return 0;
     if(status==0xad){
         if(key==103)return 0;                         /* leaving the Note grid: app.c closes the roll */
@@ -256,20 +265,64 @@ static int hp_event(unsigned status,unsigned key,unsigned v){
     if(status>=0xa6 && status<=0xac && key>=29 && key<=103){hp_hold(status,key,v);return 1;}
     return 0;
 }
+static const char *const hp_section_names[2]={"Verse","Fill"};
+/* The other section's parts (a leased page); the first time, each is a copy of the part playing. */
+static struct hp_part *hp_other(struct hp_dir *d){
+    if(d->other_page==HP_NONE){
+        uint16_t page=hp_lease();
+        if(page==HP_NONE)return 0;
+        d->other_page=page;
+        struct hp_part *o=(struct hp_part *)track_pcm[page];
+        memset(o,0,sizeof(struct hp_part)*HP_PARTS);
+        for(unsigned i=0;i<HP_PARTS;i++){
+            struct hp_part *from=&d->parts[i];
+            for(unsigned k=0;k<HP_PAGES;k++)o[i].pages[k]=HP_NONE;
+            o[i].bars=from->bars;
+            for(unsigned n=0;n<from->count;n++)if(!hp_add(&o[i],*hp_at(from,n))){direct_status("Track RAM full");break;}
+        }
+    }
+    return (struct hp_part *)track_pcm[d->other_page];
+}
+/* Buddy Grid's section cue (AF 120), as web/section-launch.js does it over the bridge. */
+static void hp_section_cue(unsigned v){
+    struct hp_dir *d=hp_table(0);
+    if(!d){direct_status("No synth parts to cue");return;}
+    if(!d->running){direct_status("Press Play to cue a section.");return;}
+    if(!v){direct_status(d->cue?"Cue cancelled":"No section cued");d->cue=0;return;}
+    if(v>2)return;
+    if(v-1u==d->live){d->cue=0;direct_status(hp_section_names[d->live]);return;}
+    if(!hp_other(d))return;
+    d->cue=(uint8_t)v;
+    direct_status(v==2?"Fill at next bar":"Verse at next bar");
+}
+/* The bar line a cue waits for: every part swaps to the other section and starts at step 1. */
+static void hp_launch(struct hp_dir *d){
+    struct hp_part *o=(struct hp_part *)track_pcm[d->other_page];
+    for(unsigned i=0;i<HP_PARTS;i++){
+        hp_off(i+2,&d->parts[i],1);
+        struct hp_part t=d->parts[i];d->parts[i]=o[i];o[i]=t;
+        d->parts[i].pos=0;memset(d->parts[i].voices,0,sizeof d->parts[i].voices);
+    }
+    d->live=(uint8_t)(d->cue-1);d->cue=0;
+    d->undo_count=HP_NONE;d->focus_pitch=0;
+    direct_status(hp_section_names[d->live]);
+    if(hp_plays(hub_focus) && cb_page==CB_ROLL)hp_show(hub_focus,0);
+}
 /* The Rhythm's clock (from app.c's input loop): Start, each pulse, Stop. */
 static void hp_clock(unsigned status){
     struct hp_dir *d=hp_table(0);
     if(!d || !direct.connected)return;
-    if(status==250){d->pulse=0;d->running=1;for(unsigned s=0;s<HP_PARTS;s++)d->parts[s].pos=0;}
+    if(status==250){d->cue=0;d->pulse=0;d->running=1;for(unsigned s=0;s<HP_PARTS;s++)d->parts[s].pos=0;}
     if(status==251)d->running=1;
     if((status==250 || status==251) && d->rec_state==HP_ARMED && d->rec_slot>=2)hp_rec_state(d,d->rec_slot,HP_RECORDING);
     if(status==252){
-        d->running=0;
+        d->running=0;d->cue=0;              /* a cue never survives Stop */
         for(unsigned s=2;s<8;s++)hp_off(s,&d->parts[s-2],1);
         if(d->rec_state==HP_RECORDING)hp_rec_state(d,d->rec_slot,HP_IDLE);   /* Stop ends the pass, as the bridge does */
         return;
     }
     if(status!=248 || !d->running)return;
+    if(d->cue && d->other_page!=HP_NONE && d->pulse%96u==0)hp_launch(d);
     d->pulse++;
     for(unsigned s=2;s<8;s++){
         struct hp_part *p=&d->parts[s-2];
@@ -303,6 +356,8 @@ static int hp_probe(const char *what){
     if(!d)return !strcmp(what,"plays") || !strcmp(what,"rec")?0:-1;
     if(!strcmp(what,"plays"))return d->plays_lo+256*d->plays_hi;
     if(!strcmp(what,"rec"))return d->rec_state;
+    if(!strcmp(what,"section"))return d->live+1;
+    if(!strcmp(what,"cue"))return d->cue;
     struct hp_part *p=hub_focus>=2 && hub_focus<8?&d->parts[hub_focus-2]:0;
     if(p && !strcmp(what,"bars"))return p->bars;
     if(p && !strcmp(what,"view_bar"))return hp_bar(d,p);
