@@ -256,7 +256,7 @@ STEPS = [
     dict(id="fm1-edit-back", group="FM-1", do="FM-1: tap SEQ (back), then HOME.", act=fm1_tap("SEQ", "HOME"),
          expect={"cb_page": CB_SYNTH}),
     dict(id="fm1-seq", group="FM-1", do="FM-1: tap SEQ.", act=fm1_tap("SEQ"),
-         expect={"cb_page": CB_SYNTH}, expect_sent=["af 6e 01"]),
+         expect={"cb_page": CB_SYNTH}),   # AF 110 nearby is Buddy Grid's own kit-bar report, not SEQ
     dict(id="fm1-keys", group="FM-1", do="FM-1: play keys C and G (WTS on Track 2).",
          act=[("key", 7, 100), ("wait", 200), ("key", 7, 0), ("key", 14, 100), ("wait", 200), ("key", 14, 0)],
          sound=True),
