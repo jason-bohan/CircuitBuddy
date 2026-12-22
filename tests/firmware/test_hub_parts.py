@@ -1,16 +1,18 @@
 """Recorded parts for Tracks 3-8 on the hub, without the laptop bridge (firmware/hub-parts.h).
 
 Buddy Grid's Note grid on an FM-1 engine track edits a part the FM-1 keeps in pages leased
-from the Resample pool, the FM-1 shows its roll page, and the Rhythm's clock plays it. The
-real Buddy Grid module drives the FM-1 host through tests/linked/hub_rig.py."""
+from the Resample pool, the FM-1 shows its roll page, and the Rhythm's clock plays it. REC on
+the FM-1 records its keys into the part, and holding REC undoes the pass. The real Buddy
+Grid module drives the FM-1 host through tests/linked/hub_rig.py."""
 import sys
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "linked"))
-from hub_rig import NOTE, SAMPLE, HubRig  # noqa: E402
+from hub_rig import NOTE, PATTERNS, SAMPLE, HubRig  # noqa: E402
 
 CB_ROLL, CB_BASS = 10, 13
+PITCH, VELOCITY, LENGTH = 0, 1, 3           # Buddy Grid macro knobs on the Note grid, zero-based
 
 
 def bass_on_track_3(rig):
@@ -28,11 +30,21 @@ def tap(rig, pad):
 
 
 def clocks(rig, n, start=False):
+    """The Rhythm's clock: Buddy Grid hears it too (its section cue needs it playing)."""
     if start:
+        rig.pos = 0
+        rig._send([tuple(m) + (0,) * (3 - len(m)) for m in rig.rhythm.clock(1) + rig.rhythm.clock(2, 0)])
         rig._send([[0xFA, 0, 0]])
     for _ in range(n):
+        rig.pos = (getattr(rig, "pos", 0) + 1) % 96
+        rig._send([tuple(m) + (0,) * (3 - len(m)) for m in rig.rhythm.clock(2, rig.pos)])
         rig._send([[0xF8, 0, 0]])
         rig.script.append("wait 20")
+
+
+def stop(rig):
+    rig._send([tuple(m) + (0,) * (3 - len(m)) for m in rig.rhythm.clock(3)])
+    rig._send([[0xFC, 0, 0]])
 
 
 class HubParts(unittest.TestCase):
@@ -47,13 +59,134 @@ class HubParts(unittest.TestCase):
         rig.expect("cb_page", CB_ROLL)
         clocks(rig, 30, start=True)          # Start, then 30 pulses: steps 1 and 5 play (pulses 0 and 24)
         rig.expect("hub_part_plays", 2)
-        rig._send([[0xFC, 0, 0]])
+        stop(rig)
         tap(rig, 0)                          # tap a drawn step again: the note goes
         rig.expect("hub_part_notes", 1)
         tap(rig, 4)
         rig.expect("hub_part_notes", 0)      # an empty part gives its note page back
         result = rig.run()
         self.assertIn(0xAB, [s for s, _, _ in rig.sent], "Buddy Grid sent its step taps")
+        self.assertFalse(result.failures, "\n".join(result.failures))
+
+    def test_rec_records_the_keys_and_a_hold_undoes_the_pass(self):
+        rig = HubRig()
+        bass_on_track_3(rig)
+        rig.fm1("press REC", "wait 100", "release REC")   # a tap, stopped: armed
+        rig.expect("hub_part_rec", 1)
+        clocks(rig, 4, start=True)           # Start begins the pass
+        rig.expect("hub_part_rec", 3)
+        rig.fm1("key 0 down")
+        clocks(rig, 10)
+        rig.fm1("key 0 up")                  # held about 10 pulses: that is its gate
+        clocks(rig, 8)
+        rig.fm1("key 7 down")
+        clocks(rig, 3)
+        rig.fm1("key 7 up")
+        rig.expect("hub_part_notes", 2)
+        stop(rig)            # Stop ends the pass
+        rig.expect("hub_part_rec", 4)
+        clocks(rig, 30, start=True)          # the recorded notes play back (steps 2 and 5)
+        rig.expect("hub_part_plays", 4)       # both notes, in the pass that recorded them and again now
+        stop(rig)
+        rig.fm1("press REC", "wait 800", "release REC")   # hold: undo the last pass
+        rig.expect("hub_part_notes", 0)
+        rig.expect("hub_part_rec", 4)
+        result = rig.run()
+        self.assertFalse(result.failures, "\n".join(result.failures))
+
+    def test_a_pass_past_the_end_grows_the_part(self):
+        rig = HubRig()
+        bass_on_track_3(rig)
+        rig.fm1("press REC", "wait 100", "release REC")
+        clocks(rig, 4, start=True)
+        rig.fm1("key 0 down")
+        clocks(rig, 4)
+        rig.fm1("key 0 up")                  # a note in bar 1
+        clocks(rig, 100)                     # on into bar 2: the pass grows the part
+        rig.expect("hub_part_bars", 2)
+        rig.fm1("key 4 down")
+        clocks(rig, 4)
+        rig.fm1("key 4 up")                  # a note in bar 2
+        stop(rig)
+        rig.expect("hub_part_bars", 2)
+        rig.expect("hub_part_notes", 2)
+        rig.expect("hub_part_rec", 4)
+        rig.rhythm_tap(NOTE)                 # the Note grid edits the bar playing: bar 2, where Stop left it
+        rig.expect("hub_part_view_bar", 1)
+        clocks(rig, 200, start=True)         # two laps of two bars play both notes twice
+        rig.expect("hub_part_plays", 5)      # and bar 1's once in the pass (bar 2's came in after its step)
+        stop(rig)
+        rig.fm1("press REC", "wait 800", "release REC")   # undo takes the bar back too
+        rig.expect("hub_part_notes", 0)
+        rig.expect("hub_part_bars", 1)
+        result = rig.run()
+        self.assertFalse(result.failures, "\n".join(result.failures))
+
+    def test_the_section_cue_swaps_parts_at_the_bar_line(self):
+        rig = HubRig()
+        bass_on_track_3(rig)
+        rig.rhythm_tap(NOTE)
+        tap(rig, 0)                          # Verse: one note on step 1
+        clocks(rig, 20, start=True)
+        rig.rhythm_press(PATTERNS)           # hold Patterns, tap pad 2: cue Fill
+        rig.wait(100)
+        tap(rig, 1)
+        rig.rhythm_press(PATTERNS, False)
+        rig.expect("hub_part_cue", 2)
+        rig.expect("hub_part_section", 1)    # Verse plays until the bar line
+        clocks(rig, 80)
+        rig.expect("hub_part_section", 2)    # Fill, a copy of the Verse to start with
+        rig.expect("hub_part_cue", 0)
+        rig.expect("hub_part_notes", 1)
+        tap(rig, 0)                          # clear the Fill's note: the Verse keeps its own
+        rig.expect("hub_part_notes", 0)
+        rig.rhythm_press(PATTERNS)           # cue the Verse back
+        rig.wait(100)
+        tap(rig, 0)
+        rig.rhythm_press(PATTERNS, False)
+        clocks(rig, 100)
+        rig.expect("hub_part_section", 1)
+        rig.expect("hub_part_notes", 1)
+        stop(rig)
+        result = rig.run()
+        self.assertIn(120, [c for s, c, _ in rig.sent if s == 0xAF], "Buddy Grid sent its section cue")
+        self.assertFalse(result.failures, "\n".join(result.failures))
+
+    def test_a_held_step_edits_its_note(self):
+        rig = HubRig()
+        bass_on_track_3(rig)
+        rig.rhythm_tap(NOTE)
+        tap(rig, 0)                          # step 1
+        rig.expect("hub_part_gate", 5)
+        rig.expect("hub_part_velocity", 96)
+        rig.rhythm_pad(0)                    # hold step 1
+        rig.wait(60)
+        rig.rhythm_knob(LENGTH, 16)          # Length: the held note's gate grows by 16 ticks
+        rig.wait(100)
+        rig.rhythm_pad(0, 0)
+        rig.wait(100)
+        rig.expect("hub_part_gate", 21)
+        rig.expect("hub_part_notes", 1)      # holding the pad did not toggle it again
+        rig.rhythm_pad(0)
+        rig.wait(60)
+        rig.rhythm_knob(VELOCITY, -10)       # macro 2: velocity
+        rig.wait(100)
+        rig.rhythm_pad(0, 0)
+        rig.wait(100)
+        rig.expect("hub_part_velocity", 86)
+        rig.expect("hub_part_pitch", 63)     # the top row of the Note grid
+        rig.rhythm_pad(0)
+        rig.wait(60)
+        rig.rhythm_knob(PITCH, 2)            # macro 1: up two semitones
+        rig.wait(100)
+        rig.rhythm_pad(0, 0)
+        rig.wait(100)
+        rig.expect("hub_part_pitch", 65)
+        rig.rhythm_knob(LENGTH, 16)          # nothing held: nothing changes
+        rig.wait(100)
+        rig.expect("hub_part_gate", 21)
+        result = rig.run()
+        self.assertIn(0xAA, [s for s, _, _ in rig.sent], "Buddy Grid sent its held-step select")
         self.assertFalse(result.failures, "\n".join(result.failures))
 
     def test_a_resample_track_keeps_no_part(self):

@@ -64,15 +64,20 @@ class RhythmVoice(unittest.TestCase):
         self.assertAlmostEqual(crossings(channels(octave.render(2000))[0]) / n, 2, delta=0.1)
         self.assertAlmostEqual(crossings(channels(knob.render(2000))[0]) / n, 2, delta=0.1)
 
-    def test_the_filter_takes_highs_or_lows_away(self):
-        def level(cutoff):
+    def test_the_filters_take_highs_or_lows_away(self):
+        """CC 27 is the low-pass (127 open) and CC 26 the high-pass (0 open), as in the
+        programmer's reference v5.2: two filters, not one bipolar knob."""
+        def level(lpf=127, hpf=0):
             v = self.voices(NOISE)
-            v.cc(0, 27, cutoff)
+            v.cc(0, 27, lpf)
+            v.cc(0, 26, hpf)
             v.note_on(0, 60, 127)
             return rms(channels(v.render(4000))[0])
-        full = level(64)
-        self.assertLess(level(10), full / 3, "low-pass")
-        self.assertLess(level(120), full / 2, "high-pass")
+        full = level()
+        self.assertAlmostEqual(level(127, 0), full, delta=full * 0.01, msg="both open by default")
+        self.assertLess(level(lpf=20), full / 3, "low-pass")
+        self.assertLess(level(hpf=120), full * 0.6, "high-pass")
+        self.assertGreater(level(lpf=64), full / 4, "half way down the low-pass still passes the lows")
 
     def test_midi_reaches_the_track_on_its_channel(self):
         v = RhythmVoices({3: wav(TONE, 48000), 80: wav(NOISE, 48000)}, slots=[3] * 8)

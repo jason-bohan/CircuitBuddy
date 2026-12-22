@@ -92,6 +92,16 @@
    "do": "Rhythm: tap pads 1 and 5 (steps 1 and 5, top pitch)."
   },
   {
+   "id": "grid-engine-3-rec",
+   "group": "Buddy Grid",
+   "do": "FM-1: tap REC (Track 3's part arms)."
+  },
+  {
+   "id": "grid-engine-3-rec-off",
+   "group": "Buddy Grid",
+   "do": "FM-1: tap REC again (the part stops waiting to record)."
+  },
+  {
    "id": "grid-engine-5-chord",
    "group": "Buddy Grid",
    "do": "Rhythm: tap Sample, 5; FM-1: turn SELECT three steps right, press SEL (Chord)."

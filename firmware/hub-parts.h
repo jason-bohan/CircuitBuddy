@@ -14,23 +14,47 @@
    - Buddy Grid's Note grid on Tracks 3-8 (AD roll words, AB tap toggle) edits the part in
      front and the FM-1 shows its roll page (SysEx 57's layout, built here)
    - on the Rhythm's clock every part plays into its track's engine, notes off after their gates
-   Not yet: record from the keys, held-step edits (AA, AC, A6-A9), more than one bar, chords
-   beyond four notes a step, the section cue and saving parts to the card. */
-enum { HP_PARTS = 6, HP_PAGES = 4, HP_NOTES_PAGE = TRACK_BLOCK * 2 / 4, HP_VOICES = 8,
-       HP_LEASED = 2, HP_NONE = 0xffff, HP_GATE = 5, HP_VELOCITY = 96, HP_STEP_NOTES = 4 };
+   - REC on the FM-1 (Tracks 3-8 in front): a tap arms, recording starts with the clock, and
+     the FM-1 keys overdub notes onto the nearest step with the gate they were held for; a
+     tap ends the pass. Holding REC undoes the last pass at once (the bridge waits for the
+     bar line), unless the part was edited since.
+   - held-step edits from the Note grid: AA holds a step's note, AC lets it go, and while it
+     is held A6 moves its pitch, A7 its velocity, A8 its gate and A9 sets a tied gate
+   - parts up to 16 bars (over the bridge a part has no limit): a pass that records notes past
+     the part's end grows it a bar at a time; the Note grid edits the bar playing, or the bar
+     pinned with AD 107, and the FM-1 roll shows that bar. A part holds up to 384 notes.
+   - the section cue: Buddy Grid's Patterns + pad (AF 120: 1 Verse, 2 Fill, 0 cancel) swaps
+     every part to its other section at the next bar line. The first Fill cue starts each
+     track's Fill as a copy of its Verse. The Fill table is a second leased page.
+   Not yet: chords beyond four notes a step and saving parts to the card. */
+enum { HP_PARTS = 6, HP_PAGES = 6, HP_NOTES_PAGE = TRACK_BLOCK * 2 / 4, HP_VOICES = 6,
+       HP_LEASED = 2, HP_NONE = 0xffff, HP_GATE = 5, HP_VELOCITY = 96, HP_STEP_NOTES = 4,
+       HP_MAX_BARS = 16 };
 struct hp_note { uint8_t step, pitch, velocity, gate; };
 struct hp_voice { uint8_t pitch, left; };
 struct hp_part {
     uint16_t pages[HP_PAGES], count;
+    uint16_t pos;                     /* clock ticks into the part's loop of bars*96 */
     uint8_t bars, shown;
     struct hp_voice voices[HP_VOICES];
 };
+struct hp_held { uint8_t pitch, spare; uint16_t index, at; };
+enum { HP_HELD = 6, HP_IDLE = 4, HP_ARMED = 1, HP_RECORDING = 3 };
 struct hp_dir {                       /* the directory page: must fit 256 bytes */
     uint16_t pulse;
-    uint8_t running, base, plays_lo, plays_hi, spare[2];
+    uint8_t running, base, plays_lo, plays_hi, rec_slot, rec_state;
+    uint16_t undo_count;              /* the part's note count before its last pass, HP_NONE: none */
+    uint8_t undo_slot, focus_step;    /* the held step being edited (with focus_pitch) */
+    uint8_t focus_pitch, focus_key;   /* its note's pitch now (0: none held), the pitch it was held by */
+    uint8_t view_bar, pinned;         /* the bar the Note grid and roll show; pinned: it stays */
+    uint8_t rec_notes, undo_bars;     /* the pass has recorded a note, so the part may grow; bars before it */
+    uint16_t other_page;              /* the page holding the other section's parts, HP_NONE: none yet */
+    uint8_t live, cue;                /* the section playing (0 Verse, 1 Fill); the one cued at the next bar (1, 2), 0: none */
+    struct hp_held held[HP_HELD];     /* keys down while recording: their note, the pulse they began */
     struct hp_part parts[HP_PARTS];
 };
 _Static_assert(sizeof(struct hp_dir) <= TRACK_BLOCK * 2, "the part table fits one pool page");
+_Static_assert(sizeof(struct hp_part) * HP_PARTS <= TRACK_BLOCK * 2, "the other section's parts fit one pool page");
 static uint16_t hp_dir_page = HP_NONE;   /* the only static RAM parts use */
 
 static uint16_t hp_lease(void){
@@ -44,7 +68,8 @@ static struct hp_dir *hp_table(int make){
         memset(track_pcm[hp_dir_page],0,sizeof track_pcm[0]);
         struct hp_dir *d=(struct hp_dir *)track_pcm[hp_dir_page];
         for(unsigned p=0;p<HP_PARTS;p++){for(unsigned k=0;k<HP_PAGES;k++)d->parts[p].pages[k]=HP_NONE;d->parts[p].bars=1;}
-        d->base=60;
+        d->base=60;d->rec_state=HP_IDLE;d->undo_count=HP_NONE;d->other_page=HP_NONE;
+        d->running=(uint8_t)!!cb_led_transport;   /* made while the Rhythm plays: play along from now */
     }
     return (struct hp_dir *)track_pcm[hp_dir_page];
 }
@@ -73,15 +98,26 @@ static unsigned hp_total(void){
     if(d)for(unsigned p=0;p<HP_PARTS;p++)n+=d->parts[p].count;
     return n;
 }
-/* The FM-1's roll page for the part in front: one note per step, as SysEx 57 carries it. */
+/* The bar the Note grid edits and the roll shows: the pinned bar, else the bar playing. */
+static unsigned hp_bar(struct hp_dir *d,struct hp_part *p){
+    if(!d->pinned)d->view_bar=(uint8_t)(p->pos/96u);
+    if(d->view_bar>=p->bars)d->view_bar=(uint8_t)(p->bars-1);
+    return d->view_bar;
+}
+/* The FM-1's roll page for the part in front: one note per step of the bar shown, as SysEx 57
+   carries it. */
 static void hp_show(unsigned slot,unsigned cursor){
     struct hp_dir *d=hp_table(0);
-    uint8_t m[45]={0x7d,0x43,0x42,57,4,0,0,0,0,(uint8_t)cursor,0,0,1};
+    uint8_t m[45]={0x7d,0x43,0x42,57,HP_IDLE,0,0,0,0,(uint8_t)cursor,0,0,1};
     if(d){
         struct hp_part *p=&d->parts[slot-2];
+        unsigned bar=hp_bar(d,p);
+        if(d->rec_slot==slot)m[4]=d->rec_state;
+        m[6]=(uint8_t)bar;
         for(unsigned i=0;i<p->count;i++){
             struct hp_note n=*hp_at(p,i);
-            if(n.step<16 && !m[13+2*n.step]){m[13+2*n.step]=n.pitch;m[14+2*n.step]=n.gate>96?96:n.gate;}
+            unsigned st=n.step-bar*16u;
+            if(st<16 && !m[13+2*st]){m[13+2*st]=n.pitch;m[14+2*st]=n.gate>96?96:n.gate;}
         }
         p->shown=1;
     }
@@ -91,7 +127,9 @@ static void hp_toggle(unsigned slot,unsigned pitch,unsigned step){
     struct hp_dir *d=hp_table(1);
     if(!d){direct_status("Track RAM full");return;}
     struct hp_part *p=&d->parts[slot-2];
+    step+=hp_bar(d,p)*16u;
     unsigned at_step=0;
+    if(d->undo_slot==slot)d->undo_count=HP_NONE;    /* an edit since the pass: nothing to undo */
     for(unsigned i=0;i<p->count;i++){
         struct hp_note n=*hp_at(p,i);
         if(n.step!=step)continue;
@@ -102,43 +140,199 @@ static void hp_toggle(unsigned slot,unsigned pitch,unsigned step){
     if(!hp_add(p,(struct hp_note){(uint8_t)step,(uint8_t)pitch,HP_VELOCITY,HP_GATE}))direct_status("Track RAM full");
     hp_show(slot,127);
 }
-/* A Buddy Grid word for the Note grid of the track in front; 1 when handled here. */
-static int hp_event(unsigned status,unsigned key,unsigned v){
-    if(!hp_plays(hub_focus))return 0;
-    if(status==0xad){
-        if(key==103)return 0;                         /* leaving the Note grid: app.c closes the roll */
-        if(key==104 || key==107){hp_show(hub_focus,127);return 1;}
-        return 1;
-    }
-    if(status==0xab && key>=29 && key<=103 && v>=1 && v<=16){hp_toggle(hub_focus,key,v-1);return 1;}
-    if(status>=0xa6 && status<=0xac && key>=29 && key<=103)return 1;   /* held-step edits: not yet */
-    return 0;
-}
 static void hp_off(unsigned slot,struct hp_part *p,int all){
     for(unsigned v=0;v<HP_VOICES;v++){
         struct hp_voice *s=&p->voices[v];
         if(s->pitch && (all || !s->left || !--s->left)){hub_note(slot,s->pitch,0);s->pitch=0;}
     }
 }
+/* The FM-1's REC lamp follows the part's record state, as the bridge reports it. */
+static void hp_rec_state(struct hp_dir *d,unsigned slot,unsigned state){
+    if(d->rec_slot>=2 && d->rec_slot<8 && d->rec_slot!=slot){
+        cb_record_tracks[d->rec_slot-2].state=0;cb_record_tracks[d->rec_slot-2].reported=0;
+    }
+    if(state==HP_RECORDING && !(d->rec_slot==slot && d->rec_state==HP_RECORDING)){
+        d->undo_slot=(uint8_t)slot;d->undo_count=d->parts[slot-2].count;
+        d->undo_bars=d->parts[slot-2].bars;d->rec_notes=0;
+    }
+    if(state!=HP_RECORDING)memset(d->held,0,sizeof d->held);
+    d->rec_slot=(uint8_t)slot;d->rec_state=(uint8_t)state;
+    cb_record_tracks[slot-2].state=(uint8_t)(state==HP_IDLE?0:state);
+    cb_record_tracks[slot-2].reported=1;
+    if(cb_page==CB_ROLL && hub_focus==slot)hp_show(slot,127);
+    cb_dirty=1;
+}
+static void hp_undo(struct hp_dir *d,unsigned slot){
+    struct hp_part *p=&d->parts[slot-2];
+    if(d->undo_slot!=slot || d->undo_count==HP_NONE || d->undo_count>p->count){direct_status("Nothing to undo");return;}
+    hp_off(slot,p,1);
+    while(p->count>d->undo_count)hp_remove(p,p->count-1);
+    if(d->undo_bars>=1 && d->undo_bars<p->bars){p->bars=d->undo_bars;p->pos%=(uint16_t)(p->bars*96u);}
+    d->undo_count=HP_NONE;
+    direct_status("Undid last take");
+    if(cb_page==CB_ROLL && hub_focus==slot)hp_show(slot,127);
+}
+/* An FM-1 REC gesture (AF 117: 1 tap, 3 REC+PLAY, 6 hold) on the hub; 1 when handled here. */
+static int hp_gesture(unsigned v){
+    unsigned slot=cb_slot_number;
+    if(!direct.connected || slot<2 || slot>7 || !hp_plays(slot) || (v!=1 && v!=3 && v!=6))return 0;
+    struct hp_dir *d=hp_table(1);
+    if(!d){direct_status("Track RAM full");return 1;}
+    unsigned state=d->rec_slot==slot?d->rec_state:HP_IDLE;
+    if(state!=HP_IDLE)hp_rec_state(d,slot,HP_IDLE);           /* a tap or a hold ends the pass */
+    else if(v==6)hp_undo(d,slot);
+    else hp_rec_state(d,slot,d->running?HP_RECORDING:HP_ARMED);
+    return 1;
+}
+/* An FM-1 key (the pitch it sent on channel 15) while the part in front records. */
+static void hp_key(unsigned pitch,unsigned velocity){
+    struct hp_dir *d=hp_table(0);
+    if(!d || d->rec_state!=HP_RECORDING || d->rec_slot!=cb_slot_number || !d->running)return;
+    struct hp_part *p=&d->parts[d->rec_slot-2];
+    uint16_t now=d->pulse;
+    if(velocity){
+        unsigned t=(p->pos+3u)/6u;
+        if(t>=p->bars*16u){
+            if(t<HP_MAX_BARS*16u)p->bars=(uint8_t)(t/16u+1);  /* a growing pass: the part takes a bar more */
+            else t%=p->bars*16u;
+        }
+        d->rec_notes=1;
+        for(unsigned h=0;h<HP_HELD;h++)if(!d->held[h].pitch){
+            if(!hp_add(p,(struct hp_note){(uint8_t)t,(uint8_t)pitch,(uint8_t)(velocity>127?127:velocity),HP_GATE})){direct_status("Track RAM full");return;}
+            d->held[h]=(struct hp_held){(uint8_t)pitch,0,(uint16_t)(p->count-1),now};
+            return;
+        }
+        return;
+    }
+    for(unsigned h=0;h<HP_HELD;h++)if(d->held[h].pitch==pitch){
+        unsigned gate=(uint16_t)(now-d->held[h].at);
+        if(d->held[h].index<p->count)hp_at(p,d->held[h].index)->gate=(uint8_t)(gate<1?1:gate>255?255:gate);
+        d->held[h].pitch=0;
+        if(cb_page==CB_ROLL && hub_focus==d->rec_slot)hp_show(d->rec_slot,127);
+    }
+}
+/* The note a held step edits: the focused step's note at the focused pitch. */
+static struct hp_note *hp_focused(struct hp_dir *d,struct hp_part *p,unsigned key){
+    if(!d->focus_pitch || (key!=d->focus_pitch && key!=d->focus_key))return 0;
+    for(unsigned i=0;i<p->count;i++){
+        struct hp_note *n=hp_at(p,i);
+        if(n->step==d->focus_step && n->pitch==d->focus_pitch)return n;
+    }
+    return 0;
+}
+static void hp_hold(unsigned status,unsigned key,unsigned v){
+    struct hp_dir *d=hp_table(1);
+    if(!d)return;
+    struct hp_part *p=&d->parts[hub_focus-2];
+    if(status==0xaa || status==0xab){
+        if(v){d->focus_step=(uint8_t)(hp_bar(d,p)*16u+v-1);d->focus_pitch=d->focus_key=(uint8_t)key;}
+        else if(key==d->focus_pitch || key==d->focus_key)d->focus_pitch=0;
+        return;
+    }
+    if(status==0xac){
+        if((key==d->focus_pitch || key==d->focus_key) && v-1u==d->focus_step%16u)d->focus_pitch=0;
+        return;
+    }
+    struct hp_note *n=hp_focused(d,p,key);
+    if(!n)return;
+    int delta=(int)v-64;
+    if(status==0xa9)n->gate=(uint8_t)(v<1?1:v);
+    else if(status==0xa8)n->gate=(uint8_t)cb_bound((int)n->gate+delta-1,254)+1;
+    else if(status==0xa7)n->velocity=(uint8_t)cb_bound((int)n->velocity+delta-1,126)+1;
+    else if(status==0xa6){
+        unsigned next=29u+(unsigned)cb_bound((int)n->pitch+delta-29,103-29);
+        for(unsigned i=0;i<p->count;i++){struct hp_note *o=hp_at(p,i);if(o!=n && o->step==n->step && o->pitch==next)return;}
+        d->focus_pitch=n->pitch=(uint8_t)next;
+    }
+    if(d->undo_slot==hub_focus)d->undo_count=HP_NONE;   /* an edit since the pass: nothing to undo */
+    hp_show(hub_focus,127);
+}
+/* A Buddy Grid word for the Note grid of the track in front; 1 when handled here. */
+static void hp_section_cue(unsigned v);
+static int hp_event(unsigned status,unsigned key,unsigned v){
+    if(status==0xaf && key==120 && direct.connected){hp_section_cue(v);return 1;}
+    if(!hp_plays(hub_focus))return 0;
+    if(status==0xad){
+        if(key==103)return 0;                         /* leaving the Note grid: app.c closes the roll */
+        if(key==107){
+            struct hp_dir *d=hp_table(1);
+            if(d){hp_bar(d,&d->parts[hub_focus-2]);d->pinned=!!v;}
+        }
+        if(key==104 || key==107){hp_show(hub_focus,127);return 1;}
+        return 1;
+    }
+    if(status==0xab && key>=29 && key<=103 && v>=1 && v<=16){hp_hold(status,key,v);hp_toggle(hub_focus,key,v-1);return 1;}
+    if(status>=0xa6 && status<=0xac && key>=29 && key<=103){hp_hold(status,key,v);return 1;}
+    return 0;
+}
+static const char *const hp_section_names[2]={"Verse","Fill"};
+/* The other section's parts (a leased page); the first time, each is a copy of the part playing. */
+static struct hp_part *hp_other(struct hp_dir *d){
+    if(d->other_page==HP_NONE){
+        uint16_t page=hp_lease();
+        if(page==HP_NONE)return 0;
+        d->other_page=page;
+        struct hp_part *o=(struct hp_part *)track_pcm[page];
+        memset(o,0,sizeof(struct hp_part)*HP_PARTS);
+        for(unsigned i=0;i<HP_PARTS;i++){
+            struct hp_part *from=&d->parts[i];
+            for(unsigned k=0;k<HP_PAGES;k++)o[i].pages[k]=HP_NONE;
+            o[i].bars=from->bars;
+            for(unsigned n=0;n<from->count;n++)if(!hp_add(&o[i],*hp_at(from,n))){direct_status("Track RAM full");break;}
+        }
+    }
+    return (struct hp_part *)track_pcm[d->other_page];
+}
+/* Buddy Grid's section cue (AF 120), as web/section-launch.js does it over the bridge. */
+static void hp_section_cue(unsigned v){
+    struct hp_dir *d=hp_table(0);
+    if(!d){direct_status("No synth parts to cue");return;}
+    if(!d->running){direct_status("Press Play to cue a section.");return;}
+    if(!v){direct_status(d->cue?"Cue cancelled":"No section cued");d->cue=0;return;}
+    if(v>2)return;
+    if(v-1u==d->live){d->cue=0;direct_status(hp_section_names[d->live]);return;}
+    if(!hp_other(d))return;
+    d->cue=(uint8_t)v;
+    direct_status(v==2?"Fill at next bar":"Verse at next bar");
+}
+/* The bar line a cue waits for: every part swaps to the other section and starts at step 1. */
+static void hp_launch(struct hp_dir *d){
+    struct hp_part *o=(struct hp_part *)track_pcm[d->other_page];
+    for(unsigned i=0;i<HP_PARTS;i++){
+        hp_off(i+2,&d->parts[i],1);
+        struct hp_part t=d->parts[i];d->parts[i]=o[i];o[i]=t;
+        d->parts[i].pos=0;memset(d->parts[i].voices,0,sizeof d->parts[i].voices);
+    }
+    d->live=(uint8_t)(d->cue-1);d->cue=0;
+    d->undo_count=HP_NONE;d->focus_pitch=0;
+    direct_status(hp_section_names[d->live]);
+    if(hp_plays(hub_focus) && cb_page==CB_ROLL)hp_show(hub_focus,0);
+}
 /* The Rhythm's clock (from app.c's input loop): Start, each pulse, Stop. */
 static void hp_clock(unsigned status){
     struct hp_dir *d=hp_table(0);
     if(!d || !direct.connected)return;
-    if(status==250){d->pulse=0;d->running=1;}
+    if(status==250){d->cue=0;d->pulse=0;d->running=1;for(unsigned s=0;s<HP_PARTS;s++)d->parts[s].pos=0;}
     if(status==251)d->running=1;
+    if((status==250 || status==251) && d->rec_state==HP_ARMED && d->rec_slot>=2)hp_rec_state(d,d->rec_slot,HP_RECORDING);
     if(status==252){
-        d->running=0;
+        d->running=0;d->cue=0;              /* a cue never survives Stop */
         for(unsigned s=2;s<8;s++)hp_off(s,&d->parts[s-2],1);
+        if(d->rec_state==HP_RECORDING)hp_rec_state(d,d->rec_slot,HP_IDLE);   /* Stop ends the pass, as the bridge does */
         return;
     }
     if(status!=248 || !d->running)return;
-    unsigned pulse=d->pulse++;
+    if(d->cue && d->other_page!=HP_NONE && d->pulse%96u==0)hp_launch(d);
+    d->pulse++;
     for(unsigned s=2;s<8;s++){
         struct hp_part *p=&d->parts[s-2];
+        unsigned t=p->pos;
+        if(++p->pos>=p->bars*96u){          /* the loop's end: a growing pass takes a bar more */
+            if(d->rec_state==HP_RECORDING && d->rec_slot==s && d->rec_notes && p->bars<HP_MAX_BARS)p->bars++;
+            else p->pos=0;
+        }
         hp_off(s,p,0);
-        if(!p->count || !hp_plays(s))continue;
-        unsigned t=pulse%(p->bars*96u);
-        if(t%6)continue;
+        if(!p->count || !hp_plays(s) || t%6)continue;
         for(unsigned i=0;i<p->count;i++){
             struct hp_note n=*hp_at(p,i);
             if(n.step*6u!=t)continue;
@@ -149,10 +343,26 @@ static void hp_clock(unsigned status){
                 break;
             }
         }
-        if(s==hub_focus && cb_page==CB_ROLL && p->shown)hp_show(s,(t/6)%16);
+        if(s==hub_focus && cb_page==CB_ROLL && p->shown){
+            uint16_t now=p->pos;p->pos=(uint16_t)t;hp_show(s,(t/6)%16);p->pos=now;
+        }
     }
 }
-static unsigned hp_plays_count(void){
+/* Host test values (app_expect "hub_part_..."): notes, plays, rec, the part in front's bars and
+   the bar it shows, and its first note's pitch, velocity and gate (-1 without one). */
+static int hp_is(const char *a,const char *b){while(*a && *a==*b){a++;b++;}return *a==*b;}   /* no C library on the FM-1 */
+static int hp_probe(const char *what){
     struct hp_dir *d=hp_table(0);
-    return d?d->plays_lo+256u*d->plays_hi:0;
+    if(hp_is(what,"notes"))return (int)hp_total();
+    if(!d)return hp_is(what,"plays") || hp_is(what,"rec")?0:-1;
+    if(hp_is(what,"plays"))return d->plays_lo+256*d->plays_hi;
+    if(hp_is(what,"rec"))return d->rec_state;
+    if(hp_is(what,"section"))return d->live+1;
+    if(hp_is(what,"cue"))return d->cue;
+    struct hp_part *p=hub_focus>=2 && hub_focus<8?&d->parts[hub_focus-2]:0;
+    if(p && hp_is(what,"bars"))return p->bars;
+    if(p && hp_is(what,"view_bar"))return hp_bar(d,p);
+    if(!p || !p->count)return -1;
+    struct hp_note n=*hp_at(p,0);
+    return hp_is(what,"pitch")?n.pitch:hp_is(what,"velocity")?n.velocity:hp_is(what,"gate")?n.gate:-1;
 }
