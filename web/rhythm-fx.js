@@ -2,7 +2,7 @@
 class RhythmGridFX extends AudioWorkletProcessor {
   constructor(){
     super();
-    this.cc=0;this.gaterStart=null;
+    this.cc=0;this.gaterStart=null;this.gaterDivision=4;
     this.beat=Math.round(sampleRate*60/112);
     this.size=Math.ceil(sampleRate*2);
     this.history=[new Float32Array(this.size),new Float32Array(this.size)];
@@ -13,7 +13,11 @@ class RhythmGridFX extends AudioWorkletProcessor {
       if(data.bpm){this.beat=Math.round(sampleRate*60/data.bpm);return;}
       if(typeof data.performanceGater==="boolean"){
         if(!data.performanceGater)this.gaterStart=null;
-        else if(this.gaterStart===null)this.gaterStart=this.frame;
+        else {
+          const division=[1,2,4,8].includes(data.gaterDivision)?data.gaterDivision:4;
+          if(this.gaterStart===null||this.gaterDivision!==division)this.gaterStart=this.frame;
+          this.gaterDivision=division;
+        }
         return;
       }
       if(data.value===1)this.cc=data.cc;
@@ -22,8 +26,8 @@ class RhythmGridFX extends AudioWorkletProcessor {
   }
   process(inputs,outputs){
     const input=inputs[0],out=outputs[0];
-    const slice=Math.max(1,Math.round(this.beat/4));
     const performing=this.gaterStart!==null,cc=performing?44:this.cc;
+    const slice=Math.max(1,Math.round(this.beat/(performing?this.gaterDivision:4)));
     for(let i=0;i<out[0].length;i++,this.frame++){
       const pos=this.frame%this.size,within=(performing?this.frame-this.gaterStart:this.frame)%slice;
       const lfo=cc===46||cc===56||cc===60?Math.sin(this.phase):0;
