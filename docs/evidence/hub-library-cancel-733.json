@@ -1,0 +1,26 @@
+{
+  "main": "9dbf3f3218c7c8f8eb3f975391796770811af5a0",
+  "issue": 736,
+  "test": "tests/linked/test_hub_library_cancel.py",
+  "run": "PYTHONPATH=tools:tests:tests/linked:tests/bench:tests/firmware:tests/store:tests/rhythm python3 -m unittest test_hub_library_cancel -v",
+  "environment": "Compiled FM-1 host and shipped Buddy Grid module in Unicorn, bridge-free synthetic card; not a physical Rhythm or saved-card capture.",
+  "fixture": "A disposable 2-second 48 kHz Long.wav in sample slot 0 and a 600-frame Kick.wav in slot 1. The synthetic card sends the valid transfer header and first data chunk, then withholds the remaining chunks.",
+  "expected_after_cancel": {"direct_job": 0, "close_count": 1, "card_session_open": false, "loaded_frames": 0},
+  "observed_150ms_after_cancel": {
+    "HOME": {"direct_job": 21, "close_count": 0, "card_session_open": true, "loaded_frames": 0},
+    "SEQ": {"direct_job": 21, "close_count": 0, "card_session_open": true, "loaded_frames": 0},
+    "SELECT": {"direct_job": 21, "close_count": 0, "card_session_open": true, "loaded_frames": 0}
+  },
+  "next_drum_row": {
+    "preview_file_read_ms": 7310,
+    "compiled_buddy_grid_focus_ms": 7712,
+    "focus": "AF 77 02",
+    "expected_sample_read": [5, 7, 1],
+    "observed_new_reads_after_1100ms": [],
+    "result": "The abandoned library file job prevents the next real Buddy Grid row from being read in the allowed window."
+  },
+  "positive_control": "After moving SELECT, explicit PLAY replaces the previous preview, sends CLOSE for each session once, reads Kick.wav, and produces audible FM-1 host output. Injecting trailing packets from the obsolete read does not replay it or change the loaded sampler. This control passes.",
+  "result": {"tests": 5, "failed": 4, "passed": 1},
+  "untested": ["Physical Rhythm cancellation/file service timing", "Leased pool page reclamation (no exposed host probe)", "Full file late delivery", "Rhythm running with Clock Tx disabled; the source guard uses received transport state"],
+  "scope": "Intentionally failing test-only checkpoint. No production changes; do not merge without the fix and passing regressions. No card writes, firmware installation, or live hardware."
+}
