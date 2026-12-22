@@ -13,7 +13,12 @@ answers them from memory, never from a real card:
 
 A read of a missing file answers with size 0, which the bridge refuses.
 Every request that would change the card is recorded in `writes` and not
-answered, so a test can assert that nothing tried to write.
+answered, so a test can assert that nothing tried to write. With
+`accept_writes` set, a sample write is acknowledged step by step as the real
+file service does (firmware/resample-card-save.h): 01 header (flag 1, the size),
+02 data packets, 03 the CRC, 07 the name; each answered 04 with its counter and
+file. The file then joins the pack, checked against its size and CRC
+(`written` keeps (slot, name, ok)).
 """
 import struct
 import zlib
@@ -64,6 +69,35 @@ class SyntheticCard:
         self.reads, self.writes = [], []
         self.bad_crc = set()     # (kind, pack, slot) whose read ends with a wrong CRC
         self.session = False
+        self.accept_writes = False
+        self.written = []        # (slot, name, size and CRC matched) for each write this card took
+        self._upload = None
+
+    def _write(self, cmd, body):
+        """A write step, when writes are accepted: its 04 answer, or None if it isn't one."""
+        if cmd == 0x01 and len(body) >= 20 and body[11] == 1:
+            ident = body[8:11]
+            size = sum(d << (28 - 4 * i) for i, d in enumerate(body[12:20]))
+            self._upload = {"ident": ident, "size": size, "data": bytearray(), "crc": None}
+            return [reply(0x04, digits(0) + ident)]
+        up = self._upload
+        if up and cmd == 0x02 and body[8:11] == up["ident"]:
+            up["data"] += unpack7(body[11:])
+            return [reply(0x04, body[:8] + up["ident"])]
+        if up and cmd == 0x03 and body[8:11] == up["ident"]:
+            up["crc"] = sum(d << (28 - 4 * i) for i, d in enumerate(body[11:19]))
+            return [reply(0x04, body[:8] + up["ident"])]
+        if up and cmd == 0x07 and body[:3] == up["ident"]:
+            kind, pack, slot = up["ident"]
+            name = bytes(body[3:]).decode(errors="replace")
+            data = bytes(up["data"][:up["size"]])
+            ok = len(up["data"]) >= up["size"] and up["crc"] == zlib.crc32(data)
+            if kind == 5 and pack == self.pack:
+                self.samples[slot] = (name, data)
+            self.written.append((slot, name, ok))
+            self._upload = None
+            return [reply(0x04, [])]
+        return None
 
     def entries(self, kind, pack):
         if kind == 2:
@@ -107,7 +141,7 @@ class SyntheticCard:
                 out = [reply(0x0B, [kind, pack, len(rows) & 127, len(rows) >> 7])]
                 out += [reply(0x0C, [kind, pack, slot, *name.encode()]) for slot, name in rows]
             return out
-        if cmd == 0x01 and len(body) >= 12:
+        if cmd == 0x01 and len(body) >= 12 and not (len(body) >= 20 and body[11] == 1):   # (flag 1: a write)
             kind, pack, slot = body[8:11]
             self.reads.append((kind, pack, slot))
             data = self.file(kind, pack, slot) or b""
@@ -123,6 +157,8 @@ class SyntheticCard:
             out.append(reply(0x03, digits(count + 1) + ident + digits(crc)))
             return out
         self.writes.append(msg)
+        if self.accept_writes:
+            return self._write(cmd, body) or []
         return []
 
 
@@ -133,6 +169,15 @@ def reply(cmd, data):
 def digits(n):
     """Eight big-endian nibbles."""
     return [(n >> (28 - 4 * i)) & 15 for i in range(8)]
+
+
+def unpack7(data):
+    """pack7 undone: each group's top-bits byte, then up to seven low-7-bit bytes."""
+    out = bytearray()
+    for at in range(0, len(data), 8):
+        group = data[at:at + 8]
+        out.extend(b | (((group[0] >> j) & 1) << 7) for j, b in enumerate(group[1:]))
+    return bytes(out)
 
 
 def pack7(data):
