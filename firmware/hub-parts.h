@@ -254,6 +254,13 @@ static struct hp_note *hp_focused(struct hp_dir *d,struct hp_part *p,unsigned ke
     }
     return 0;
 }
+/* The FM-1 roll's detail line follows the held note, as the bridge's SysEx 64 sets it. */
+static void hp_detail(struct hp_dir *d,struct hp_part *p){
+    struct hp_note *n=d->focus_pitch?hp_focused(d,p,d->focus_pitch):0;
+    if(n){cb_detail_step=n->step%16u;cb_detail_pitch=n->pitch;cb_detail_gate=n->gate;cb_detail_vel=n->velocity;}
+    else {cb_detail_step=127;cb_detail_vel=96;}
+    cb_detail_scan=0;cb_roll_dirty=1;
+}
 static void hp_hold(unsigned status,unsigned key,unsigned v){
     if(hpf_busy())return;
     struct hp_dir *d=hp_table(1);
@@ -262,10 +269,12 @@ static void hp_hold(unsigned status,unsigned key,unsigned v){
     if(status==0xaa || status==0xab){
         if(v){d->focus_step=(uint8_t)(hp_bar(d,p)*16u+v-1);d->focus_pitch=d->focus_key=(uint8_t)key;}
         else if(key==d->focus_pitch || key==d->focus_key)d->focus_pitch=0;
+        hp_detail(d,p);
         return;
     }
     if(status==0xac){
         if((key==d->focus_pitch || key==d->focus_key) && v-1u==d->focus_step%16u)d->focus_pitch=0;
+        hp_detail(d,p);
         return;
     }
     struct hp_note *n=hp_focused(d,p,key);
@@ -280,6 +289,7 @@ static void hp_hold(unsigned status,unsigned key,unsigned v){
         d->focus_pitch=n->pitch=(uint8_t)next;
     }
     if(d->undo_slot==hub_focus)d->undo_count=HP_NONE;   /* an edit since the pass: nothing to undo */
+    hp_detail(d,p);
     hp_show(hub_focus,127);
 }
 /* A Buddy Grid word for the Note grid of the track in front; 1 when handled here. */
@@ -318,17 +328,29 @@ static struct hp_part *hp_other(struct hp_dir *d){
     }
     return (struct hp_part *)track_pcm[d->other_page];
 }
+/* The FM-1's section band, as the bridge's SysEx 108 sets it: the amber CUE band while a cue
+   waits, the mint LIVE band for a moment after a launch or a cancel. */
+static void hp_band(int live,const char *a,const char *b,const char *c){
+    unsigned n=0;
+    for(const char *t=a;t && *t && n<sizeof cb_band-1;t++)cb_band[n++]=*t;
+    for(const char *t=b;t && *t && n<sizeof cb_band-1;t++)cb_band[n++]=*t;
+    for(const char *t=c;t && *t && n<sizeof cb_band-1;t++)cb_band[n++]=*t;
+    cb_band[n]=0;
+    cb_band_until=live?(plat_ms()+1500u)|1u:0;cb_band_rev++;
+}
+static void hp_cancel_band(struct hp_dir *d){hp_band(1,"Cancelled - Live: ",hp_section_names[d->live],0);}
 /* Buddy Grid's section cue (AF 120), as web/section-launch.js does it over the bridge. */
 static void hp_section_cue(unsigned v){
     struct hp_dir *d=hp_table(0);
     if(!d){direct_status("No synth parts to cue");return;}
     if(!d->running){direct_status("Press Play to cue a section.");return;}
-    if(!v){direct_status(d->cue?"Cue cancelled":"No section cued");d->cue=0;return;}
+    if(!v){direct_status(d->cue?"Cue cancelled":"No section cued");if(d->cue)hp_cancel_band(d);d->cue=0;return;}
     if(v>2)return;
-    if(v-1u==d->live){d->cue=0;direct_status(hp_section_names[d->live]);return;}
+    if(v-1u==d->live){if(d->cue)hp_cancel_band(d);d->cue=0;direct_status(hp_section_names[d->live]);return;}
     if(!hp_other(d))return;
     d->cue=(uint8_t)v;
     direct_status(v==2?"Fill at next bar":"Verse at next bar");
+    hp_band(0,"Live: ",hp_section_names[d->live],v==2?" / Next: Fill":" / Next: Verse");
 }
 /* The bar line a cue waits for: every part swaps to the other section and starts at step 1. */
 static void hp_launch(struct hp_dir *d){
@@ -341,6 +363,7 @@ static void hp_launch(struct hp_dir *d){
     d->live=(uint8_t)(d->cue-1);d->cue=0;
     d->undo_count=HP_NONE;d->focus_pitch=0;
     direct_status(hp_section_names[d->live]);
+    hp_band(1,"Live: ",hp_section_names[d->live],0);
     if(hp_plays(hub_focus) && cb_page==CB_ROLL)hp_show(hub_focus,0);
 }
 /* The Rhythm's clock (from app.c's input loop): Start, each pulse, Stop. */
@@ -351,6 +374,7 @@ static void hp_clock(unsigned status){
     if(status==251)d->running=1;
     if((status==250 || status==251) && d->rec_state==HP_ARMED && d->rec_slot>=1)hp_rec_state(d,d->rec_slot,HP_RECORDING);
     if(status==252){
+        if(d->cue)hp_cancel_band(d);
         d->running=0;d->cue=0;              /* a cue never survives Stop */
         for(unsigned s=1;s<8;s++)hp_off(s,&d->parts[s-1],1);
         if(d->rec_state==HP_RECORDING)hp_rec_state(d,d->rec_slot,HP_IDLE);   /* Stop ends the pass, as the bridge does */
@@ -384,7 +408,8 @@ static void hp_clock(unsigned status){
     }
 }
 /* Host test values (app_expect "hub_part_..."): notes, plays, rec, the part in front's bars and
-   the bar it shows, and its first note's pitch, velocity and gate (-1 without one). */
+   the bar it shows, and its first note's pitch, velocity and gate (-1 without one); gate_P and
+   vel_P for pitch P on step 1 of the bar shown, and step1 for how many notes that step holds. */
 static int hp_is(const char *a,const char *b){while(*a && *a==*b){a++;b++;}return *a==*b;}   /* no C library on the FM-1 */
 static int hp_probe(const char *what){
     struct hp_dir *d=hp_table(0);
@@ -399,6 +424,22 @@ static int hp_probe(const char *what){
     if(p && hp_is(what,"bars"))return p->bars;
     if(p && hp_is(what,"view_bar"))return hp_bar(d,p);
     if(!p || !p->count)return -1;
+    /* "gate_60" / "velocity_60": that pitch's note on step 1 of the bar shown; "step1": how many */
+    unsigned want=0,field=hp_is(what,"step1")?3:0;
+    if(!field && what[0]=='g' && what[1]=='a' && what[2]=='t' && what[3]=='e' && what[4]=='_'){field=1;what+=5;}
+    else if(!field && what[0]=='v' && what[1]=='e' && what[2]=='l' && what[3]=='_'){field=2;what+=4;}
+    if(field){
+        if(field<3)while(*what>='0' && *what<='9')want=want*10u+(unsigned)(*what++-'0');
+        unsigned step=hp_bar(d,p)*16u;
+        int count=0;
+        for(unsigned i=0;i<p->count;i++){
+            struct hp_note *o=hp_at(p,i);
+            if(o->step!=step)continue;
+            count++;
+            if(field<3 && o->pitch==want)return field==1?o->gate:o->velocity;
+        }
+        return field==3?count:-1;
+    }
     struct hp_note n=*hp_at(p,0);
     return hp_is(what,"pitch")?n.pitch:hp_is(what,"velocity")?n.velocity:hp_is(what,"gate")?n.gate:-1;
 }
