@@ -38,6 +38,7 @@ static int hub_mixer_trim(unsigned ch,unsigned percent){
 static uint8_t hub_layout[11],hub_layout_n;
 static void hub_layout_seen(const uint8_t *l);   /* hub-layout.h */
 static void hub_layout_kit_state(unsigned v);
+static void hub_layout_last_pad(unsigned v);
 static void hub_kit_layout(unsigned i,unsigned v){
     if(!i)hub_layout_n=0;
     if(i!=hub_layout_n)return;
@@ -64,7 +65,8 @@ static int hub_mixer_event(unsigned status,unsigned key,unsigned v){
         return 1;
     }
     if(key>=56 && key<=66){hub_kit_layout(key-56,v);return 1;}
-    if(key==112){cb_kit_flags=(uint8_t)(v&15);cb_kit_dirty=1;hub_layout_kit_state(v);return 0;}   /* SysEx 62 over the bridge */
+    if(key==112){cb_kit_flags=(uint8_t)(v&15);cb_kit_dirty=1;hub_layout_kit_state(v);return 0;}
+    if(key==116)hub_layout_last_pad(v);   /* the kit sound last played; the dock still reads it */   /* SysEx 62 over the bridge */
     if(key==110 && (v==1 || v==2)){  /* the kit's bar count, for the mixer's rack */
         if(!cb_rack_revision && cb_rack[1]!=v){cb_rack[1]=(uint8_t)v;mixer_dirty=1;}
         return 1;

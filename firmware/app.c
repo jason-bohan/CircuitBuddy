@@ -156,6 +156,7 @@ static void cb_finish_capture(void){
 static void cb_select_take(unsigned slot){
     if(track_focus!=slot){cb_finish_capture();track_focus=slot;cb_take_play=0;cb_save_status[0]=0;}
 }
+static int lib_fetch(unsigned kind);
 static void cb_fetch(unsigned kind,unsigned continuing){
     cb_finish_capture();cb_editor_frames=0;
     cb_kind=kind;cb_token=cb_token%16383u+1;cb_seq=0;cb_loading=1;cb_received=0;cb_expected=0;cb_got_peaks=0;
@@ -175,6 +176,7 @@ static void cb_fetch(unsigned kind,unsigned continuing){
     q[size-1]=0xf7;
     cb_say(kind==CB_PREVIEW?"Fetching preview...":kind==CB_LOAD?"Loading sample...":"Reading Rhythm...");
     cb_timeout=plat_ms();
+    if(lib_fetch(kind))return;   /* hub-library.h: on the hub the FM-1 reads the Rhythm's card itself */
     if(plat_sysex_send(q,size)<0){cb_loading=0;cb_say("Open laptop bridge");}
 }
 static void cb_request(unsigned kind){cb_fetch(kind,0);}
@@ -838,7 +840,9 @@ static void cb_roll_jump_cr(void){
 }
 static int hp_gesture(unsigned v);   /* hub-parts.h: REC on Tracks 2-8 without the bridge */
 static void hp_key(unsigned pitch,unsigned velocity);
+static int hub_layout_gesture(unsigned v);   /* hub-layout.h: the kit's record modes without the bridge */
 static void cb_gesture(unsigned v){
+    if((cb_page==CB_KIT || cb_page==CB_DRUM) && hub_layout_gesture(v))return;   /* on the hub, the dock view too */
     if(cb_page==CB_KIT && cb_direct_kit)return; /* read-only dock view */
     if(cb_page!=CB_KIT && cb_page!=CB_DRUM && hp_gesture(v))return;
     if(cb_page==CB_KIT || cb_page==CB_DRUM)v+=10;
@@ -1069,7 +1073,34 @@ static void modules_reply(const uint8_t *p,unsigned n);
 #include "buddy-play-knob-file.h"
 #include "resample-card-save.h"
 #include "hub-parts-file.h"
+#include "hub-library.h"
 #include "hub-layout.h"
+
+/* Additive logical Buddy Play snapshot, same values as the FM-1 rings and
+   native voice allocator. Every payload fits one logical display fragment. */
+static unsigned pl_buddy_key(void){
+    return (direct.bp_choice<BP_NAMES?direct.bp_choice:127u)|((direct.bp_ready==2?1u:0u)<<7);
+}
+static const char *pl_buddy_title(void){return direct.bp_ready==2?bp_name():"Buddy Play";}
+static void pl_buddy_payload(uint8_t *p,unsigned rev){
+    pl_u14(p,rev);
+    p[2]=(uint8_t)(direct.bp_choice<BP_NAMES?direct.bp_choice:127u);
+    p[3]=(uint8_t)(cb_knob_page<BP_PAGES?cb_knob_page:0);
+    p[4]=bp_focus;
+    unsigned flags=bp_preset_flags();
+    p[5]=(uint8_t)((direct.bp_ready==2?1u:0u)|((flags&BP_LOOP)?2u:0u)|((flags&BP_MONO)?4u:0u));
+    p[6]=(uint8_t)(direct.have_pack?direct.pack:127u);
+    p[7]=bp_pitch_range;pl_u14(p+8,bp_mod_ms);pl_u14(p+10,direct.bp_mask);
+    memcpy(p+12,bp_knob,BPK_COUNT);
+    for(unsigned i=0;i<8;i++){
+        unsigned selected=direct.bp_mask&(1u<<i),pitch=bp_voice[i].pitch;
+        unsigned phase=selected?(bp_voice[i].key?2u:bp_env[i].phase==BPV_TAIL?3u:1u):0u;
+        if(phase>=2 && (pitch<29 || pitch>103))phase=1;
+        p[32+i]=(uint8_t)phase;
+        p[40+i]=(uint8_t)(phase>=2?pitch:0);
+    }
+}
+
 static void cb_silence_voices(void){
     memset(cb_led_notes,0,sizeof cb_led_notes);
     kit_panic();
@@ -2713,6 +2744,7 @@ int app_expect(const char *what,int *got){
     else if(!strcmp(what,"layout_edit"))*got=cb_layout_edit;
     else if(!strncmp(what,"kit_pos",7) && what[7]>='0' && what[7]<='7' && !what[8])*got=cb_kit_positions[what[7]-'0'];
     else if(!strcmp(what,"kit_flags"))*got=cb_kit_flags;
+    else if(!strcmp(what,"layout_saved"))*got=hl_flags;
     else if(!strcmp(what,"rack_kit_bars"))*got=cb_rack[1];
     else if(!strcmp(what,"kit_active"))*got=(int)kit_active();
     else if(!strcmp(what,"kit_pack"))*got=(int)kit_pack;

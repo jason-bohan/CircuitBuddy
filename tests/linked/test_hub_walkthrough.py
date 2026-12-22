@@ -94,8 +94,8 @@ class Walkthrough(unittest.TestCase):
         self.assertEqual(by_id["grid-cue-fill"]["state"]["hub_part_section"], 2)
         self.assertEqual(by_id["fm1-rec"]["verdict"], "ok")
         self.assertIsNone(by_id["fm1-rec"]["gap"])
-        self.assertEqual(by_id["fm1-edit"]["verdict"], "not checked")
-        self.assertIsNotNone(by_id["fm1-edit"]["gap"])
+        self.assertEqual(by_id["fm1-edit"]["verdict"], "ok")      # the Packs browser reads the card on the hub
+        self.assertIsNone(by_id["fm1-edit"]["gap"])
 
     def test_the_hub_carries_buddy_grid_words(self):
         by_id = {s["id"]: s for s in self.steps}
@@ -152,6 +152,15 @@ class Walkthrough(unittest.TestCase):
         step = [s for s in self.steps if s["id"] == "grid-panic"][0]
         offs = {c[2] for c in step["crossed"] if c[1] == "F->R" and re.match(r"b[0-9a-f] 7b", c[2])}
         self.assertEqual(len(offs), 16, "All Notes Off on every Rhythm channel")
+
+    def test_the_packs_browser_reads_the_card_and_writes_nothing(self):
+        by_id = {s["id"]: s for s in self.steps}
+        sent = lambda step: [c[2] for c in by_id[step]["crossed"] if c[1] == "F->R"]
+        self.assertIn("f0 00 20 29 01 63 03 0b 02 f7", sent("fm1-edit"), "EDIT lists the packs (directory type 2)")
+        self.assertIn("f0 00 20 29 01 63 03 0b 05 07 02 f7", sent("fm1-pack-open"), "SEL lists pack 8's samples")
+        load = by_id["fm1-sample-load"]
+        self.assertEqual(load["verdict"], "ok", "Kick.wav loads into the sampler, averaged down to 24 kHz")
+        self.assertEqual(load["state"]["card_writes"], by_id["fm1-edit"]["state"]["card_writes"], "browsing writes nothing")
 
     def test_parts_survive_a_power_cycle(self):
         by_id = {s["id"]: s for s in self.steps}
