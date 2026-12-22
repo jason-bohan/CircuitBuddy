@@ -141,6 +141,8 @@ STEPS = [
          act=rhythm_tap(NOTE), expect={"cb_page": CB_ROLL}),
     dict(id="grid-engine-3-draw", group="Buddy Grid", do="Rhythm: tap pads 1 and 5 (steps 1 and 5, top pitch).",
          act=pad(0, 80) + pad(4, 80), expect={"cb_page": CB_ROLL, "hub_part_notes": 2}),
+    dict(id="grid-engine-3-save", group="Buddy Grid", do="FM-1: press SAVE (Track 3's part goes to a file on the card).",
+         act=fm1_tap("SAVE") + [("wait", 2500)], expect={"card_writes": 1}),
     dict(id="grid-engine-3-rec", group="Buddy Grid", do="FM-1: tap REC (Track 3's part arms).",
          act=fm1_tap("REC"), expect={"hub_part_rec": 1, "cb_record_lamp": 1}),
     dict(id="grid-engine-3-rec-off", group="Buddy Grid", do="FM-1: tap REC again (the part stops waiting to record).",
@@ -260,7 +262,7 @@ STEPS = [
     dict(id="fm1-resample-save", group="FM-1", do="FM-1: tap SAVE (choose where on the Rhythm card).",
          act=fm1_tap("SAVE") + [("wait", 600)], expect={"take_phase": 2}),
     dict(id="fm1-resample-write", group="FM-1", do="FM-1: tap SAVE again (write the take to the card).",
-         act=fm1_tap("SAVE") + [("wait", 6000)], expect={"take_phase": 0, "card_writes": 1}),
+         act=fm1_tap("SAVE") + [("wait", 6000)], expect={"take_phase": 0, "card_writes": 2}),
     dict(id="fm1-wave", group="FM-1", do="FM-1: press SEL (use the take: the Sample page).",
          act=fm1_tap("SEL"), expect={"cb_page": CB_WAVE}),
     dict(id="fm1-wave-keys", group="FM-1", do="FM-1: play key C (the whole take).",
@@ -279,6 +281,9 @@ STEPS = [
     dict(id="fm1-bass-keys", group="FM-1", do="FM-1: play key C on Bass (Track 3).",
          act=[("key", 7, 100), ("wait", 250), ("key", 7, 0)], sound=True),
     # --- Formant, on a pack whose Track 8 runs the Arrhythmia Formant engine (a fresh rig)
+    dict(id="parts-saved-load", group="Buddy Grid", scene="hub-parts-saved",
+         do="Power both units off and on, then Rhythm: tap Sample, then 3 (the FM-1 reads the project's saved parts).",
+         act=rhythm_tap(SAMPLE, 2) + [("wait", 2500)], expect={"hub_part_notes": 2}),
     dict(id="formant-open", group="Formant", scene="formant",
          do="With a Formant pack loaded: Rhythm: tap Sample, then 8 (Track 8 runs Formant).",
          act=rhythm_tap(SAMPLE, 7) + [("wait", 300)], expect={"cb_page": CB_FORMANT}),
@@ -318,7 +323,9 @@ BP_CARD = {**CARD, "samples": CARD["samples"] + [
      "pcm": [int(9000 * ((i * 3) % 200 - 100) / 100) for i in range(4800)]}]}
 SCENES = {"hub": {"native": NATIVE}, "formant": {"track8_module": "formant"}, "buddy-play": {"image": BLUNT, "card": BP_CARD},
           # a fresh rig whose card holds what the last rig saved to its card (the knob file)
-          "buddy-play-saved": {"image": BLUNT, "card": BP_CARD, "carry": True}}
+          "buddy-play-saved": {"image": BLUNT, "card": BP_CARD, "carry": True},
+          # a fresh hub rig whose card holds the parts file the first rig saved
+          "hub-parts-saved": {"carry": True}}
 
 GAPS = {2: "Track 2 engine switch (rides on the engine picker)",
         4: "Buddy Grid Mixer on the hub", 5: "Mixer + Note ARP, panic, record modes (small fixes)",

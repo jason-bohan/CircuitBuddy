@@ -98,8 +98,19 @@ class Walkthrough(unittest.TestCase):
 
     def test_a_resample_take_reaches_the_card_whole(self):
         written = [s for s in self.steps if s["id"] == "fm1-resample-write"][0]
-        self.assertEqual(written["state"]["card_writes"], 1)
+        self.assertEqual(written["state"]["card_writes"], 2)      # Track 3's parts file was the first
+        self.assertEqual(len(written["card_files"]), 1)
+        self.assertRegex(written["card_files"][0][1], r"^\d\d_CB Take \d\d\.wav$")
         self.assertIn("Novation file/settings SysEx", [c[3] for c in written["crossed"] if c[1] == "F->R"])
+
+    def test_track_3_parts_survive_a_power_cycle(self):
+        by_id = {s["id"]: s for s in self.steps}
+        saved = by_id["grid-engine-3-save"]["card_files"]
+        self.assertEqual(len(saved), 1)
+        self.assertTrue(saved[0][2], "the parts file reached the card whole")
+        self.assertRegex(saved[0][1], r"^\d\d_CB Parts 06-0001\.wav$")   # project 6, generation 1
+        self.assertEqual(by_id["parts-saved-load"]["state"].get("hub_part_notes", 2), 2)
+        self.assertEqual(by_id["parts-saved-load"]["verdict"], "ok", "a fresh rig read both notes back")
 
     def test_buddy_play_plays_the_chosen_rhythm_tracks(self):
         by_id = {s["id"]: s for s in self.steps}

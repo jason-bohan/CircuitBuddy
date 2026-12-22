@@ -1,0 +1,429 @@
+/* SPDX-License-Identifier: MPL-2.0
+ * Tracks 3-8 parts on the hub (hub-parts.h), kept with the Rhythm project on its SD card.
+ *
+ * Over the bridge, web/engine-slots.js keeps each project's parts in the browser and its SD
+ * archive. On the hub the FM-1 writes them to the loaded pack, as it writes Buddy Play's
+ * knobs (buddy-play-knob-file.h): a 48 kHz mono WAV of 50 ms silence (so it is still a
+ * playable sample) carrying a `cbpt` chunk:
+ *   "CBP1", version 1, flags (bit 0: the Fill section exists), generation (16 bits),
+ *   then 12 records, the Verse's Tracks 3-8 and then the Fill's: bars, note count (16 bits)
+ *   and that many notes of 4 bytes (step, pitch, velocity, gate), as hub-parts.h holds them.
+ * A full rack can pass 8 KB, so the write is the file service's multi-block order, as
+ * resample-card-save.h writes a take: header with the size, 8 KB blocks each acknowledged,
+ * the CRC, then the name.
+ *
+ * Each project keeps at most two such files, "CB Parts PP-GGGG.wav" (project PP from 01,
+ * generation GGGG). A save always writes over the older of the two (or a slot the listing
+ * shows empty), so the newest copy survives a failed write. Loading reads the newest, and
+ * the other if that read fails.
+ *
+ * SAVE on the FM-1 (a Tracks 3-8 engine page or its roll) writes; nothing writes on its own.
+ * When the Rhythm loads a project (its Program Change), the parts in RAM are cleared, since
+ * they belonged to the old project, and the new project's file is read when a Tracks 3-8
+ * slot is first brought to the front in Buddy Grid with the transport stopped (opening a file
+ * session can stop the Rhythm's transport). With no confirmed
+ * project nothing is saved or loaded.
+ *
+ * Memory: the save and load state lives in a page leased from the Resample pool while a job
+ * runs, like the parts; the only static RAM is the page index. Pool pages are 2-byte
+ * aligned, so the state holds no 32-bit fields.
+ */
+#define HPF_FRAMES 2400u
+#define HPF_BLOCK 8192u
+#define HPF_NONE 255u
+#define HPF_RECORDS (2u*HP_PARTS)
+enum { HPF_IDLE, HPF_LOAD_SETTINGS, HPF_LOAD_LIST, HPF_READING, HPF_SAVE_SETTINGS, HPF_SAVE_LIST,
+       HPF_BEGIN, HPF_HEADER, HPF_STREAM, HPF_BLOCK_ACK, HPF_CRC, HPF_NAME };
+struct hpf_state {
+    uint8_t phase, slot[2], tried, target, block, glen, gi, grp[7];
+    uint8_t load_pending, flags, pack, project;
+    uint8_t rd_rec, rd_hdr, rd_bad, rd_nb, rd_note[4], rd_flags;
+    uint16_t gen[2], newgen, readgen, size, pos, block_len, wire, wire_len, crc_lo, crc_hi;
+    uint16_t rd_size, rd_left, rd_count;
+    uint16_t cur_rec, cur_note, cur_sub, notes;   /* the write's cursor through the records */
+};
+_Static_assert(sizeof(struct hpf_state) <= TRACK_BLOCK * 2, "the parts file state fits one pool page");
+static uint16_t hpf_page = HP_NONE;
+
+static struct hpf_state *hpf(int make){
+    if(hpf_page==HP_NONE){
+        if(!make || (hpf_page=hp_lease())==HP_NONE)return 0;
+        memset(track_pcm[hpf_page],0,sizeof track_pcm[0]);
+        struct hpf_state *f=(struct hpf_state *)track_pcm[hpf_page];
+        f->slot[0]=f->slot[1]=HPF_NONE;
+    }
+    return (struct hpf_state *)track_pcm[hpf_page];
+}
+/* Done with the job: give the state page back, unless a load still waits. */
+static void hpf_release(void){
+    struct hpf_state *f=hpf(0);
+    if(!f || f->load_pending)return;
+    hp_give(hpf_page);hpf_page=HP_NONE;
+}
+static int hpf_phase(void){struct hpf_state *f=hpf(0);return f?f->phase:-1;}
+static int hpf_busy(void){struct hpf_state *f=hpf(0);return f && f->phase>=HPF_SAVE_SETTINGS;}
+static void hpf_digits(uint8_t *o,uint32_t v){for(unsigned i=0;i<8;i++)o[i]=(uint8_t)((v>>(28-4*i))&15u);}
+static int hpf_newer(unsigned a,unsigned b){unsigned d=(a+9999u-b)%9999u;return d && d<5000u;}
+
+/* The record r's part: r 0..5 the Verse's Tracks 3-8, 6..11 the Fill's; 0 when there is none. */
+static struct hp_part *hpf_part(struct hp_dir *d,unsigned r){
+    unsigned fill=r>=HP_PARTS,i=r%HP_PARTS;
+    if(fill==d->live)return &d->parts[i];
+    return d->other_page==HP_NONE?0:(struct hp_part *)track_pcm[d->other_page]+i;
+}
+
+/* ---- listing: "NN_CB Parts PP-GGGG.wav" for the loaded project ---- */
+static void hpf_name(unsigned id,const uint8_t *s,unsigned len){
+    struct hpf_state *f=hpf(0);
+    if(!f || !direct.known_project || id>=128)return;
+    unsigned i=0;
+    while(i<len && s[i]>='0' && s[i]<='9')i++;
+    if(i && i<len && s[i]=='_')i++;else i=0;
+    while(len>i && !s[len-1])len--;
+    static const char want[]="cb parts ";
+    if(len-i!=20)return;
+    for(unsigned j=0;j<9;j++)if((s[i+j]|32)!=(unsigned)want[j])return;
+    const uint8_t *p=s+i+9;
+    unsigned num[2]={0,0};
+    for(unsigned j=0;j<7;j++){
+        if(j==2){if(p[j]!='-')return;continue;}
+        if(p[j]<'0' || p[j]>'9')return;
+        num[j>2]=num[j>2]*10u+(p[j]-'0');
+    }
+    if(p[7]!='.' || (p[8]|32)!='w' || (p[9]|32)!='a' || (p[10]|32)!='v')return;
+    if(num[0]!=direct.project+1u || !num[1])return;
+    if(f->slot[0]==HPF_NONE || hpf_newer(num[1],f->gen[0])){
+        f->slot[1]=f->slot[0];f->gen[1]=f->gen[0];
+        f->slot[0]=(uint8_t)id;f->gen[0]=(uint16_t)num[1];
+    }else if(f->slot[1]==HPF_NONE || hpf_newer(num[1],f->gen[1])){
+        f->slot[1]=(uint8_t)id;f->gen[1]=(uint16_t)num[1];
+    }
+}
+static void hpf_list_reset(void){
+    struct hpf_state *f=hpf(0);
+    if(f){f->slot[0]=f->slot[1]=HPF_NONE;f->gen[0]=f->gen[1]=0;}
+}
+static unsigned hpf_read_slot(void){struct hpf_state *f=hpf(0);return f?f->slot[f->tried]:0;}
+
+/* ---- load ---- */
+/* The Rhythm loaded a project: the parts in RAM were the old project's. */
+static void hpf_project(void){
+    if(direct.job==DR_PART_WRITE)direct_fail("Project changed - parts not saved");
+    hp_clear();
+    struct hpf_state *f=hpf(1);
+    if(!f)return;
+    if(f->phase<HPF_SAVE_SETTINGS)f->phase=HPF_IDLE;
+    f->load_pending=1;
+}
+static void hpf_start_read(struct hpf_state *f,unsigned which){
+    f->tried=(uint8_t)which;f->rd_rec=0;f->rd_hdr=0;f->rd_bad=0;f->rd_nb=0;f->rd_size=0;f->rd_left=0;f->rd_flags=0;
+    hp_clear();
+    f->phase=HPF_READING;
+    direct_begin(DR_PART_READ);
+}
+static void hpf_read_byte(unsigned pos,uint8_t b){
+    struct hpf_state *f=hpf(0);
+    if(!f || f->rd_bad)return;
+    if(pos>=36 && pos<40){if(b!=(uint8_t)"cbpt"[pos-36])f->rd_bad=1;return;}
+    if(pos>=40 && pos<44){
+        if(pos==40)f->rd_size=0;
+        if(pos>=42){if(b)f->rd_bad=1;return;}            /* well under 64 KB */
+        f->rd_size|=(uint16_t)(b<<(8*(pos-40)));return;
+    }
+    if(pos<44 || pos>=44u+f->rd_size)return;
+    unsigned p=pos-44;
+    if(p<4){if(b!=(uint8_t)"CBP1"[p])f->rd_bad=1;return;}
+    if(p==4){if(b!=1)f->rd_bad=1;return;}
+    if(p==5){f->rd_flags=b;return;}
+    if(p==6){f->readgen=b;return;}
+    if(p==7){f->readgen|=(uint16_t)(b<<8);return;}
+    if(f->rd_rec>=HPF_RECORDS){f->rd_bad=1;return;}
+    struct hp_dir *d=hp_table(1);
+    if(!d){f->rd_bad=1;return;}
+    unsigned r=f->rd_rec;
+    if(r==HP_PARTS && (f->rd_flags&1u) && d->other_page==HP_NONE){
+        /* the Fill exists: an empty table, filled by the records that follow */
+        uint16_t page=hp_lease();
+        if(page==HP_NONE){f->rd_bad=1;return;}
+        d->other_page=page;
+        struct hp_part *o=(struct hp_part *)track_pcm[page];
+        memset(o,0,sizeof(struct hp_part)*HP_PARTS);
+        for(unsigned i=0;i<HP_PARTS;i++){for(unsigned k=0;k<HP_PAGES;k++)o[i].pages[k]=HP_NONE;o[i].bars=1;}
+    }
+    struct hp_part *part=r<HP_PARTS?&d->parts[r]:(f->rd_flags&1u) && d->other_page!=HP_NONE?(struct hp_part *)track_pcm[d->other_page]+(r-HP_PARTS):0;
+    if(f->rd_hdr<3){
+        if(f->rd_hdr==0){
+            if(b<1 || b>HP_MAX_BARS){f->rd_bad=1;return;}
+            if(part)part->bars=b;
+        }else if(f->rd_hdr==1)f->rd_count=b;
+        else f->rd_count|=(uint16_t)(b<<8);
+        f->rd_hdr++;
+        if(f->rd_hdr==3){
+            if(f->rd_count>HP_PAGES*HP_NOTES_PAGE){f->rd_bad=1;return;}
+            f->rd_left=f->rd_count;f->rd_nb=0;
+            if(!f->rd_left){f->rd_rec++;f->rd_hdr=0;}
+        }
+        return;
+    }
+    f->rd_note[f->rd_nb++]=b;
+    if(f->rd_nb<4)return;
+    f->rd_nb=0;
+    struct hp_note n={f->rd_note[0],f->rd_note[1],f->rd_note[2],f->rd_note[3]};
+    if(part && (n.step>=part->bars*16u || n.pitch<29 || n.pitch>103 || !n.velocity || !hp_add(part,n)))f->rd_bad=1;
+    if(!--f->rd_left){f->rd_rec++;f->rd_hdr=0;}
+}
+static unsigned hpf_payload_of(unsigned notes){return 8u+3u*HPF_RECORDS+4u*notes;}
+static int hpf_read_done(void){
+    struct hpf_state *f=hpf(0);
+    struct hp_dir *d=hp_table(0);
+    if(!f || !d || f->rd_bad || f->rd_rec!=HPF_RECORDS || f->readgen!=f->gen[f->tried] ||
+       44u+f->rd_size>direct.declared)return 0;
+    f->phase=HPF_IDLE;
+    direct_end();direct.quiet=plat_ms()+250;
+    direct_status(hp_total()?"Parts loaded":"No parts in this project");
+    hpf_release();
+    if(hp_plays(hub_focus) && cb_page==CB_ROLL)hp_show(hub_focus,127);
+    return 1;
+}
+
+/* ---- save ---- */
+static const uint8_t hpf_fmt[16]={1,0,1,0,0x80,0xbb,0,0,0,0x77,1,0,2,0,16,0};
+static unsigned hpf_payload(struct hpf_state *f){return hpf_payload_of(f->notes);}
+static unsigned hpf_file_size(struct hpf_state *f){unsigned p=hpf_payload(f);return 44u+p+(p&1u)+8u+2u*HPF_FRAMES;}
+static uint8_t hpf_le(uint32_t v,unsigned i){return (uint8_t)(v>>(8*i));}
+/* The next payload byte past the 8-byte head, walking the records in order. */
+static uint8_t hpf_record_byte(struct hpf_state *f,struct hp_dir *d){
+    struct hp_part *part=f->cur_rec<HPF_RECORDS?hpf_part(d,f->cur_rec):0;
+    unsigned count=part?part->count:0,bars=part?part->bars:1;
+    uint8_t v;
+    if(f->cur_sub<3){
+        v=f->cur_sub==0?(uint8_t)bars:hpf_le(count,f->cur_sub-1u);
+        f->cur_sub++;
+        if(f->cur_sub==3 && !count){f->cur_rec++;f->cur_sub=0;}
+        return v;
+    }
+    struct hp_note n=*hp_at(part,f->cur_note);
+    unsigned k=f->cur_sub-3u;
+    v=k==0?n.step:k==1?n.pitch:k==2?n.velocity:n.gate;
+    if(++f->cur_sub==7){
+        f->cur_sub=3;
+        if(++f->cur_note>=count){f->cur_note=0;f->cur_sub=0;f->cur_rec++;}
+    }
+    return v;
+}
+static uint8_t hpf_file_byte(struct hpf_state *f,unsigned pos){
+    struct hp_dir *d=hp_table(0);
+    unsigned p=hpf_payload(f),total=hpf_file_size(f);
+    if(pos<4)return (uint8_t)"RIFF"[pos];
+    if(pos<8)return hpf_le(total-8u,pos-4);
+    if(pos<16)return (uint8_t)"WAVEfmt "[pos-8];
+    if(pos<20)return hpf_le(16,pos-16);
+    if(pos<36)return hpf_fmt[pos-20];
+    if(pos<40)return (uint8_t)"cbpt"[pos-36];
+    if(pos<44)return hpf_le(p,pos-40);
+    if(pos<44+p){
+        unsigned q=pos-44;
+        if(q<4)return (uint8_t)"CBP1"[q];
+        if(q==4)return 1;
+        if(q==5)return f->flags;
+        if(q<8)return hpf_le(f->newgen,q-6);
+        return d?hpf_record_byte(f,d):0;
+    }
+    pos-=44+p;
+    if(p&1u){if(!pos)return 0;pos--;}
+    if(pos<4)return (uint8_t)"data"[pos];
+    if(pos<8)return hpf_le(2u*HPF_FRAMES,pos-4);
+    return 0;
+}
+static int hpf_send(const uint8_t *body,unsigned len){
+    uint8_t msg[48];
+    if(len+8u>sizeof msg)return 0;
+    memcpy(msg,direct_prefix,7);memcpy(msg+7,body,len);msg[7+len]=247;
+    return direct_usb_frame(msg,len+8u);
+}
+static int hpf_header(struct hpf_state *f){
+    uint8_t b[1+8+3+1+8];
+    b[0]=1;hpf_digits(b+1,0);b[9]=5;b[10]=direct.pack;b[11]=f->target;b[12]=1;
+    hpf_digits(b+13,f->size);
+    return hpf_send(b,sizeof b);
+}
+static void hpf_start_block(struct hpf_state *f){
+    f->block++;
+    unsigned left=f->size-f->pos;
+    f->block_len=(uint16_t)(left<HPF_BLOCK?left:HPF_BLOCK);
+    f->wire=0;f->wire_len=(uint16_t)(19u+f->block_len+(f->block_len+6u)/7u+1u);
+    f->glen=f->gi=0;
+    f->phase=HPF_STREAM;
+}
+/* The next byte of the current block's message: prefix, 02, counter, file, 7-in-8 data, F7. */
+static uint8_t hpf_wire_byte(struct hpf_state *f){
+    unsigned i=f->wire++;
+    if(i<7)return direct_prefix[i];
+    if(i==7)return 2;
+    if(i<16){uint8_t dg[8];hpf_digits(dg,f->block);return dg[i-8];}
+    if(i==16)return 5;
+    if(i==17)return direct.pack;
+    if(i==18)return f->target;
+    if(i+1u>=f->wire_len)return 247;
+    if(f->gi>f->glen || !f->glen){
+        unsigned left=(f->block-1u)*HPF_BLOCK+f->block_len-f->pos;
+        f->glen=(uint8_t)(left<7?left:7);f->gi=0;
+        uint8_t mask=0;uint32_t crc=f->crc_lo|(uint32_t)f->crc_hi<<16;
+        for(unsigned b=0;b<f->glen;b++){
+            uint8_t v=hpf_file_byte(f,f->pos++);
+            f->grp[b]=v;mask|=(uint8_t)((v>>7)<<b);
+            crc^=v;for(unsigned k=0;k<8;k++)crc=(crc>>1)^((0u-(crc&1))&0xedb88320u);
+        }
+        f->crc_lo=(uint16_t)crc;f->crc_hi=(uint16_t)(crc>>16);f->gi=1;
+        return mask;
+    }
+    return f->grp[f->gi++ -1u]&127u;
+}
+static int hpf_crc_msg(struct hpf_state *f){
+    uint8_t m[1+8+3+8];
+    m[0]=3;hpf_digits(m+1,f->block+1u);m[9]=5;m[10]=direct.pack;m[11]=f->target;
+    hpf_digits(m+12,~(f->crc_lo|(uint32_t)f->crc_hi<<16));
+    return hpf_send(m,sizeof m);
+}
+static int hpf_rename(struct hpf_state *f){
+    /* "TT_CB Parts PP-GGGG.wav" */
+    uint8_t m[4+24];
+    static const char stem[]="_CB Parts ";
+    unsigned t=f->target,p=direct.project+1u,g=f->newgen,o=4;
+    m[0]=7;m[1]=5;m[2]=direct.pack;m[3]=(uint8_t)t;
+    if(t>=100)m[o++]=(uint8_t)('0'+t/100u);
+    m[o++]=(uint8_t)('0'+t/10u%10u);m[o++]=(uint8_t)('0'+t%10u);
+    for(unsigned i=0;stem[i];i++)m[o++]=(uint8_t)stem[i];
+    m[o++]=(uint8_t)('0'+p/10u);m[o++]=(uint8_t)('0'+p%10u);m[o++]='-';
+    m[o++]=(uint8_t)('0'+g/1000u);m[o++]=(uint8_t)('0'+g/100u%10u);m[o++]=(uint8_t)('0'+g/10u%10u);m[o++]=(uint8_t)('0'+g%10u);
+    m[o++]='.';m[o++]='w';m[o++]='a';m[o++]='v';
+    return hpf_send(m,o);
+}
+static void hpf_start_write(struct hpf_state *f,unsigned target){
+    struct hp_dir *d=hp_table(0);
+    f->target=(uint8_t)target;
+    f->newgen=(uint16_t)(f->slot[0]==HPF_NONE?1u:f->gen[0]%9999u+1u);
+    f->flags=d && d->other_page!=HP_NONE?1:0;
+    f->notes=0;
+    if(d)for(unsigned r=0;r<HPF_RECORDS;r++){struct hp_part *p=hpf_part(d,r);if(p)f->notes=(uint16_t)(f->notes+p->count);}
+    f->size=(uint16_t)hpf_file_size(f);
+    f->cur_rec=f->cur_note=f->cur_sub=0;
+    f->phase=HPF_BEGIN;
+    direct_begin(DR_PART_WRITE);
+}
+/* The listing is complete: read the newest (load), or write over the older (save). */
+static void hpf_list_done(void){
+    struct hpf_state *f=hpf(0);
+    direct_end();          /* no quiet time before a write: the Rhythm's replies would be dropped */
+    if(!f)return;
+    if(f->phase==HPF_LOAD_LIST){
+        direct.quiet=plat_ms()+250;
+        if(f->slot[0]==HPF_NONE){f->phase=HPF_IDLE;hpf_release();return;}   /* nothing saved yet */
+        f->phase=HPF_READING;f->tried=0;f->load_pending=2;               /* read from hpf_poll */
+        return;
+    }
+    if(f->phase!=HPF_SAVE_LIST)return;
+    if(f->slot[1]!=HPF_NONE){hpf_start_write(f,f->slot[1]);return;}
+    for(unsigned id=0;id<128;id++)
+        if(!(direct.seen[id/8]&(1u<<(id%8)))){hpf_start_write(f,id);return;}
+    f->phase=HPF_IDLE;hpf_release();direct.quiet=plat_ms()+250;
+    direct_status("No free slot: parts not saved");
+}
+static void hpf_settings_done(void){
+    struct hpf_state *f=hpf(0);
+    if(!f || (f->phase!=HPF_LOAD_SETTINGS && f->phase!=HPF_SAVE_SETTINGS)){direct_end();return;}
+    if(!direct.pack){
+        f->phase=HPF_IDLE;direct_end();hpf_release();
+        direct_status("Load an SD pack on the Rhythm");return;
+    }
+    f->phase=f->phase==HPF_LOAD_SETTINGS?HPF_LOAD_LIST:HPF_SAVE_LIST;
+    direct_begin(DR_PART_LIST);
+}
+static void hpf_reply(const uint8_t *h,unsigned n){
+    struct hpf_state *f=hpf(0);
+    if(!f)return;
+    if(h[7]==5){direct_fail("Rhythm refused save");return;}
+    if(h[7]!=4)return;
+    const uint8_t file[3]={5,direct.pack,f->target};
+    uint8_t want[8];
+    unsigned phase=f->phase;
+    if(phase==HPF_HEADER || phase==HPF_BLOCK_ACK || phase==HPF_CRC){
+        hpf_digits(want,phase==HPF_HEADER?0u:phase==HPF_BLOCK_ACK?f->block:f->block+1u);
+        if(n<19 || memcmp(h+8,want,8) || memcmp(h+16,file,3))return;
+    }
+    direct.deadline=plat_ms()+4000;
+    switch(phase){
+    case HPF_BEGIN:
+        if(!hpf_header(f)){direct_fail("USB busy - parts not saved");return;}
+        f->phase=HPF_HEADER;break;
+    case HPF_HEADER:
+        f->pos=0;f->block=0;f->crc_lo=f->crc_hi=0xffff;hpf_start_block(f);break;
+    case HPF_BLOCK_ACK:
+        if(f->pos<f->size){hpf_start_block(f);break;}
+        if(!hpf_crc_msg(f)){direct_fail("USB busy - parts not saved");return;}
+        f->phase=HPF_CRC;break;
+    case HPF_CRC:
+        if(!hpf_rename(f)){direct_fail("USB busy - parts not saved");return;}
+        f->phase=HPF_NAME;break;
+    case HPF_NAME:
+        direct_end();direct.quiet=plat_ms()+250;
+        f->phase=HPF_IDLE;
+        direct_status("Parts saved to Rhythm");cb_dirty=1;
+        hpf_release();
+        break;
+    default: break;
+    }
+}
+/* Each frame: stream the current block, or start a load the project change left waiting. */
+static void hpf_poll(void){
+    struct hpf_state *f=hpf(0);
+    if(!f)return;
+    if(direct.job==DR_PART_WRITE && f->phase==HPF_STREAM){
+        while(f->wire<f->wire_len && plat_midi_out_room(TO_USB)){
+            unsigned left=f->wire_len-f->wire,cin=left>3?4:4+left;
+            uint32_t pkt=cin|((uint32_t)hpf_wire_byte(f)<<8);
+            if(left>1)pkt|=(uint32_t)hpf_wire_byte(f)<<16;
+            if(left>2)pkt|=(uint32_t)hpf_wire_byte(f)<<24;
+            plat_midi_send(pkt,TO_USB);
+        }
+        direct.deadline=plat_ms()+4000;
+        if(f->wire>=f->wire_len)f->phase=HPF_BLOCK_ACK;
+        return;
+    }
+    /* A load waits for a Tracks 3-8 slot in front (parts matter only there, and other card
+       jobs go first) and a stopped transport. */
+    if(!f->load_pending || direct.job!=DR_IDLE || direct.quiet || cb_led_transport || !direct.known_project ||
+       hub_focus<2 || hub_focus>7)return;
+    if(f->load_pending==2){f->load_pending=0;hpf_start_read(f,f->tried);return;}
+    f->load_pending=0;
+    f->phase=HPF_LOAD_SETTINGS;f->pack=direct.pack;f->project=(uint8_t)direct.project;
+    direct_begin(DR_PART_SETTINGS);
+}
+static void hpf_failed(void){
+    struct hpf_state *f=hpf(0);
+    if(!f)return;
+    if(f->phase==HPF_READING){
+        hp_clear();
+        if(!f->tried && f->slot[1]!=HPF_NONE && direct.known_project){f->tried=1;f->load_pending=2;return;}
+        direct_status("Parts file unreadable");
+    }
+    f->phase=HPF_IDLE;hpf_release();
+}
+/* Unplugged: forget the listing; the parts in RAM stay until the next project loads. */
+static void hpf_reset(void){if(hpf_page!=HP_NONE){hp_give(hpf_page);hpf_page=HP_NONE;}}
+/* SAVE on the FM-1 with a Tracks 3-8 engine in front, on the hub. 1 when handled here. */
+static int hpf_save_pressed(void){
+    unsigned slot=cb_slot_number;
+    if(!direct.connected || slot<2 || slot>7 || !hp_plays(slot))return 0;
+    if(cb_page!=CB_ROLL && cb_page!=CB_BASS && cb_page!=CB_SYNTH && cb_page!=CB_CHORD && cb_page!=CB_FM && cb_page!=CB_ORGAN)return 0;
+    struct hp_dir *d=hp_table(0);
+    if(!direct.known_project){direct_status("Reload the Rhythm project to save");return 1;}
+    if(d && d->rec_state==HP_RECORDING){direct_status("Finish recording first");return 1;}
+    if(direct.job!=DR_IDLE || direct.quiet || hpf_busy()){direct_status("Rhythm busy - try again");return 1;}
+    struct hpf_state *f=hpf(1);
+    if(!f){direct_status("Track RAM full");return 1;}
+    f->phase=HPF_SAVE_SETTINGS;
+    direct_status("Saving parts");
+    direct_begin(DR_PART_SETTINGS);
+    return 1;
+}

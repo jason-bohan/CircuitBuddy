@@ -1057,6 +1057,7 @@ static void modules_reply(const uint8_t *p,unsigned n);
 #include "buddy-play-direct.h"
 #include "buddy-play-knob-file.h"
 #include "resample-card-save.h"
+#include "hub-parts-file.h"
 static void cb_silence_voices(void){
     memset(cb_led_notes,0,sizeof cb_led_notes);
     kit_panic();
@@ -1568,6 +1569,7 @@ static void cb_input(void){
     }
     if(cb_page==CB_RESAMPLE && !assigned_sample && (push&play) && !cb_record && cb_take_count)cb_trigger_take(60);
     if((cb_page==CB_RESAMPLE||cb_page==CB_WAVE) && (push&(1u<<B_SAVE)))rs_save_pressed();
+    else if(push&(1u<<B_SAVE))hpf_save_pressed();   /* hub-parts-file.h: Tracks 3-8 parts to the Rhythm card */
     if(push & ((1u<<B_OCTUP)|(1u<<B_OCTDN)))cb_keyboard_octave((int)cb_octave+((push&(1u<<B_OCTUP))?1:-1));
 }
 static void cb_line(unsigned y,const char *s,uint16_t c){draw_text_box(8,y,224,&FONT_B,s,c,0);}

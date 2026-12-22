@@ -7,7 +7,8 @@
 #include "buddy-play-names.h"
 enum direct_job { DR_IDLE,DR_SETTINGS,DR_PROJECTS,DR_PROJECT,DR_NAMES,DR_WAVE,DR_PLAY_SETTINGS,DR_PLAY_NAMES,DR_KIT_NAMES,
                   DR_KNOB_READ,DR_KNOB_LIST,DR_KNOB_WRITE,     /* buddy-play-knob-file.h */
-                  DR_TAKE_SETTINGS,DR_TAKE_LIST,DR_TAKE_WRITE }; /* resample-card-save.h */
+                  DR_TAKE_SETTINGS,DR_TAKE_LIST,DR_TAKE_WRITE,  /* resample-card-save.h */
+                  DR_PART_SETTINGS,DR_PART_LIST,DR_PART_READ,DR_PART_WRITE }; /* hub-parts-file.h */
 static struct {
     unsigned host,connected,raw,file_open,close_pending,ack,started,have_map,have_pack;
     enum direct_job job;
@@ -59,6 +60,18 @@ static void rs_poll(void);
 static void rs_failed(void);
 static void rs_cancel(void);
 static void rs_reset(void);
+static void hpf_name(unsigned id,const uint8_t *s,unsigned len);   /* hub-parts-file.h */
+static void hpf_list_reset(void);
+static void hpf_list_done(void);
+static void hpf_settings_done(void);
+static void hpf_read_byte(unsigned pos,uint8_t b);
+static int hpf_read_done(void);
+static unsigned hpf_read_slot(void);
+static void hpf_reply(const uint8_t *h,unsigned n);
+static void hpf_poll(void);
+static void hpf_failed(void);
+static void hpf_reset(void);
+static void hpf_project(void);
 static int hub_event(unsigned status,unsigned key,unsigned v);   /* hub-engines.h */
 static void hub_reset(void);
 /* Formant on Track 8 without the bridge (hub-formant.h). */
@@ -68,7 +81,7 @@ static int hub_formant_mapped(void);
 static void hub_formant_poll(void);
 static void hub_formant_forget(void);
 /* A file is being written: navigation and taps must not cut it off half way. */
-static int direct_writing(void){return direct.job==DR_KNOB_WRITE || direct.job==DR_TAKE_WRITE;}
+static int direct_writing(void){return direct.job==DR_KNOB_WRITE || direct.job==DR_TAKE_WRITE || direct.job==DR_PART_WRITE;}
 /* Each Buddy name's takes in the loaded pack, by zone (low, middle, high C) and side
    (left, or a wide preset's right): a sample slot, 255 absent, 254 duplicated. In the
    pool (zeroed at boot, filled at each listing), not ordinary RAM. */
@@ -166,7 +179,8 @@ static void direct_fail(const char *s){
     direct_end();direct_status(s);cb_dirty=1;
     direct.quiet=plat_ms()+250;
     if(job>=DR_KNOB_READ && job<=DR_KNOB_WRITE)bp_store_failed(job);
-    if(job>=DR_TAKE_SETTINGS)rs_failed();
+    if(job>=DR_TAKE_SETTINGS && job<=DR_TAKE_WRITE)rs_failed();
+    if(job>=DR_PART_SETTINGS)hpf_failed();
 }
 static void direct_begin(enum direct_job job){
     direct_end();
@@ -175,8 +189,9 @@ static void direct_begin(enum direct_job job){
     direct.row_count=0;direct.expected=~0u;direct.listed=255;
     if(job==DR_PLAY_NAMES){memset(direct.bp_found,255,sizeof direct.bp_found);memset(bp_takes,255,sizeof bp_takes);}
     if(job==DR_PLAY_NAMES || job==DR_KNOB_LIST){bp_ks.slot[0]=bp_ks.slot[1]=255;bp_ks.gen[0]=bp_ks.gen[1]=0;}
+    if(job==DR_PART_LIST)hpf_list_reset();
     memset(direct.seen,0,sizeof direct.seen);
-    if(job==DR_SETTINGS || job==DR_PLAY_SETTINGS || job==DR_TAKE_SETTINGS){
+    if(job==DR_SETTINGS || job==DR_PLAY_SETTINGS || job==DR_TAKE_SETTINGS || job==DR_PART_SETTINGS){
         uint8_t query=73;
         if(!direct_send(&query,1,1))direct_fail("USB busy - tap again");
     }else{
@@ -185,7 +200,7 @@ static void direct_begin(enum direct_job job){
     }
 }
 static unsigned direct_type(void){return direct.job==DR_PROJECTS || direct.job==DR_PROJECT?3:5;}
-static unsigned direct_slot(void){return direct.job==DR_PROJECT?direct.project:direct.job==DR_KNOB_READ?bp_ks.slot[bp_ks.tried]:direct.slot[direct.row];}
+static unsigned direct_slot(void){return direct.job==DR_PROJECT?direct.project:direct.job==DR_KNOB_READ?bp_ks.slot[bp_ks.tried]:direct.job==DR_PART_READ?hpf_read_slot():direct.slot[direct.row];}
 static int direct_nibbles(const uint8_t *p,uint32_t *value){
     uint32_t n=0;
     for(unsigned i=0;i<8;i++){if(p[i]>15)return 0;n=(n<<4)|p[i];}
@@ -208,6 +223,7 @@ static void direct_data(uint8_t b){
             if(rel==6*41+40)direct.tune8=b&127;            /* Track 8's Tune (0x28d20 + 41 * 7): Formant's Vowel */
         }
     }else if(direct.job==DR_KNOB_READ)bp_store_read_byte(pos,b);
+    else if(direct.job==DR_PART_READ)hpf_read_byte(pos,b);
     else direct_wave_byte(&direct.wave,b);
 }
 static void direct_show(unsigned row,const uint8_t *peaks,const char *name,unsigned cached){
@@ -271,6 +287,7 @@ static void direct_directory(unsigned n){
         if(!(direct.seen[id/8]&bit)){direct.seen[id/8]|=bit;direct.row_count++;}
         if(direct.job==DR_PLAY_NAMES || direct.job==DR_KNOB_LIST)bp_store_name(id,h+11,n-11);
         if(direct.job==DR_TAKE_LIST)rs_name(id,h+11,n-11);
+        if(direct.job==DR_PART_LIST)hpf_name(id,h+11,n-11);
         if(direct.job==DR_PLAY_NAMES){
             /* The file service can include the native slot prefix; compare the
                complete basename and extension, accepting the card's case. */
@@ -315,6 +332,7 @@ static void direct_directory(unsigned n){
     if(direct.expected!=direct.row_count)return;
     if(direct.job==DR_KNOB_LIST){bp_store_list_done();return;}
     if(direct.job==DR_TAKE_LIST){rs_list_done();return;}
+    if(direct.job==DR_PART_LIST){hpf_list_done();return;}
     if(direct.job==DR_KIT_NAMES){
         direct.kit_loading=0;direct.kit_ready=1;direct_end();
         if(cb_direct_kit && cb_page==CB_KIT)cb_dirty=1;
@@ -411,6 +429,8 @@ static void direct_finish_frame(unsigned n){
             else direct_begin(DR_PLAY_NAMES);
         }else if(direct.job==DR_TAKE_SETTINGS){
             rs_settings_done();
+        }else if(direct.job==DR_PART_SETTINGS){
+            hpf_settings_done();
         }else if(direct.job==DR_SETTINGS){
             if(direct.kit_loading && !direct.known_project){direct_fail("Reload the Rhythm project");return;}
             direct_begin(direct.have_map?(direct.kit_loading?DR_KIT_NAMES:DR_NAMES):DR_PROJECTS);
@@ -420,22 +440,23 @@ static void direct_finish_frame(unsigned n){
     if(n<8 || memcmp(h,direct_prefix,7) || !direct.file_open)return;
     if(direct.job==DR_KNOB_WRITE){bp_store_reply(h,n);return;}
     if(direct.job==DR_TAKE_WRITE){rs_reply(h,n);return;}
+    if(direct.job==DR_PART_WRITE){hpf_reply(h,n);return;}
     if(h[7]==5){direct_fail("Rhythm refused SD read");return;}
     if(h[7]==4 && !direct.ack){
         direct.ack=1;
         uint8_t kind=direct_type();
         uint8_t dir[]={11,kind,direct.pack,2};
         uint8_t file[]={1,0,0,0,0,0,0,0,0,kind,direct.pack,(uint8_t)direct_slot(),2};
-        int ok=direct.job==DR_PROJECTS || direct.job==DR_NAMES || direct.job==DR_PLAY_NAMES || direct.job==DR_KIT_NAMES || direct.job==DR_KNOB_LIST || direct.job==DR_TAKE_LIST?direct_send(dir,sizeof dir,0):direct_send(file,sizeof file,0);
+        int ok=direct.job==DR_PROJECTS || direct.job==DR_NAMES || direct.job==DR_PLAY_NAMES || direct.job==DR_KIT_NAMES || direct.job==DR_KNOB_LIST || direct.job==DR_TAKE_LIST || direct.job==DR_PART_LIST?direct_send(dir,sizeof dir,0):direct_send(file,sizeof file,0);
         if(!ok)direct_fail("USB busy - tap again");
         return;
     }
     if(!direct.ack)return;
-    if(direct.job==DR_PROJECTS || direct.job==DR_NAMES || direct.job==DR_PLAY_NAMES || direct.job==DR_KIT_NAMES || direct.job==DR_KNOB_LIST || direct.job==DR_TAKE_LIST){direct_directory(n);return;}
+    if(direct.job==DR_PROJECTS || direct.job==DR_NAMES || direct.job==DR_PLAY_NAMES || direct.job==DR_KIT_NAMES || direct.job==DR_KNOB_LIST || direct.job==DR_TAKE_LIST || direct.job==DR_PART_LIST){direct_directory(n);return;}
     if(n<19 || h[16]!=direct_type() || h[17]!=direct.pack || h[18]!=direct_slot())return;
     if(h[7]==1 && n==28 && !direct.started && h[19]==1){
         uint32_t size;
-        if(!direct_nibbles(h+20,&size) || (direct.job==DR_PROJECT?size!=0x29484u:(size<44 || size>(direct.job==DR_KNOB_READ?8192u:12u*1024*1024)))){
+        if(!direct_nibbles(h+20,&size) || (direct.job==DR_PROJECT?size!=0x29484u:(size<44 || size>(direct.job==DR_KNOB_READ?8192u:direct.job==DR_PART_READ?65535u:12u*1024*1024)))){
             direct_fail("Invalid SD file size");return;
         }
         direct.started=1;direct.declared=size;direct.received=0;direct.counter=1;direct.crc=~0u;
@@ -463,6 +484,8 @@ static void direct_finish_frame(unsigned n){
                 if(!hub_formant_mapped())direct_begin(direct.kit_loading?DR_KIT_NAMES:DR_NAMES);
             }else if(direct.job==DR_KNOB_READ){
                 if(!bp_store_read_done()){direct_fail("Knob file unreadable");return;}
+            }else if(direct.job==DR_PART_READ){
+                if(!hpf_read_done()){direct_fail("Parts file unreadable");return;}
             }else{
                 if(direct.wave.invalid || !direct.wave.data_ok || direct.wave.begin!=direct.wave.size){
                     direct_fail("Unsupported Rhythm WAV");return;
@@ -518,7 +541,7 @@ static void direct_poll_link(unsigned lost){
         if(was_rhythm)direct_retire_wave();
         direct_kit_clear();direct_cache_clear();
         hub_reset();hub_formant_forget();
-        memset(&direct,0,sizeof direct);memset(&bp_ks,0,sizeof bp_ks);rs_reset();
+        memset(&direct,0,sizeof direct);memset(&bp_ks,0,sizeof bp_ks);rs_reset();hpf_reset();
         direct.host=host;
         if(host==USBH_CONNECTED){
             const char *name=plat_usb_host_name();
@@ -541,6 +564,7 @@ static void direct_poll_link(unsigned lost){
     if(direct.quiet && (int32_t)(plat_ms()-direct.quiet)>=0)direct.quiet=0;
     bp_store_poll();
     rs_poll();
+    hpf_poll();
     if(direct.job==DR_IDLE && direct.kit_pending && !direct.quiet){
         direct.kit_pending=0;direct.kit_loading=1;
         memset(direct.kit_names,0,sizeof direct.kit_names);
@@ -658,6 +682,7 @@ static int direct_event(uint32_t pkt){
         mixer_dirty=1;
         direct.project=key;direct.known_project=1;direct.have_map=direct.live_mask=direct.wanted=0;
         if(direct.job!=DR_IDLE && !direct_writing())direct_fail("Project changed - tap again");
+        hpf_project();   /* the parts in RAM were the old project's; load this one's */
     }
     if((status&240)==176 && key==8 && direct.have_pack && v<128){
         for(unsigned i=0;i<8;i++)if(direct.channels[i]==(status&15)){

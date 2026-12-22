@@ -92,6 +92,11 @@
    "do": "Rhythm: tap pads 1 and 5 (steps 1 and 5, top pitch)."
   },
   {
+   "id": "grid-engine-3-save",
+   "group": "Buddy Grid",
+   "do": "FM-1: press SAVE (Track 3's part goes to a file on the card)."
+  },
+  {
    "id": "grid-engine-3-rec",
    "group": "Buddy Grid",
    "do": "FM-1: tap REC (Track 3's part arms)."
@@ -405,6 +410,11 @@
    "id": "fm1-bass-keys",
    "group": "FM-1",
    "do": "FM-1: play key C on Bass (Track 3)."
+  },
+  {
+   "id": "parts-saved-load",
+   "group": "Buddy Grid",
+   "do": "Power both units off and on, then Rhythm: tap Sample, then 3 (the FM-1 reads the project's saved parts)."
   },
   {
    "id": "formant-open",
