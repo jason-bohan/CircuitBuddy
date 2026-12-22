@@ -6,6 +6,7 @@
  */
 #include "buddy-play-knobs.h"
 static struct { uint8_t key,pitch,note,channel; } bp_voice[8]; /* key is one-based; note is what the track was sent */
+static uint8_t bp_mode_owned;  /* selected tracks whose Gated/Loop mode we explicitly set */
 static uint8_t bp_track_slot[8];   /* the sample each chosen track was last sent (CC 8) */
 static unsigned bp_mask;
 static uint8_t bp_voice_age[8]={0,1,2,3,4,5,6,7};   /* oldest first; no timestamp wrap */
@@ -42,6 +43,27 @@ static unsigned bp_sounding(void){
 static void bp_send(unsigned cin,unsigned channel,unsigned key,unsigned value){
     plat_midi_send(cin | ((cin*16u+channel)<<8) | (key<<16) | (value<<24),TO_USB);
 }
+/* Note-off precedes restoring the Rhythm mixer trim. A replacement attack
+   consumes BPV_RESTORE without a full-volume CC between old and new notes.
+   Only explicitly gated/looped tracks can safely restore on note-off: an
+   unknown single-track playback mode might still be sounding a one-shot.
+   If the project/pack or channel context was retired, never write old trim
+   into the new project. Note-off on the old channel remains the panic path. */
+static int bp_finish_level(unsigned i){
+    if(bp_env[i].phase!=BPV_RESTORE)return 1;
+    if((bp_mode_owned&(1u<<i)) && bp_live() && direct.bp_ready==2 && direct.bp_mask==bp_mask &&
+       direct.channels[i]==bp_voice[i].channel){
+        if(direct.job!=DR_IDLE || direct.quiet)return 0;
+        unsigned out=bp_knob[BPK_OUTPUT];
+        if(bp_cc_sent[i][4]!=out){
+            if(!plat_midi_out_room(TO_USB))return 0;
+            bp_send(11,bp_voice[i].channel,29,out);
+            bp_cc_sent[i][4]=(uint8_t)out;
+        }
+    }
+    bp_env[i].phase=BPV_IDLE;
+    return 1;
+}
 /* soft: a key-up starts the voice's Release tail instead of its note-off. */
 static int bp_release_mode(uint64_t keep,int soft){
     uint32_t now=plat_ms();
@@ -56,11 +78,15 @@ static int bp_release_mode(uint64_t keep,int soft){
             if(!plat_midi_out_room(TO_USB))return 0;
             bp_send(8,bp_voice[i].channel,bp_voice[i].note,0);
         }
-        bp_voice[i].key=0;bp_env[i].phase=BPV_IDLE;cb_dirty=1;
+        bp_voice[i].key=0;bp_env[i].phase=BPV_RESTORE;cb_dirty=1;
     }
     return 1;
 }
-static int bp_release(uint64_t keep){return bp_release_mode(keep,0);}
+static int bp_release(uint64_t keep){
+    if(!bp_release_mode(keep,0))return 0;
+    for(unsigned i=0;i<8;i++)if(!bp_finish_level(i))return 0;
+    return 1;
+}
 /* The chosen preset's flags from buddy-play-names.h (loop, mono). */
 static unsigned bp_preset_flags(void){
     if(direct.bp_choice>=BP_NAMES)return 0;
@@ -150,7 +176,11 @@ static int bp_prepare(int poly){
         bp_track_slot[i]=(uint8_t)((bp_wide_right|bp_alt_right)&bit?bp_right_slot():direct.bp_slot);
         bp_send(11,ch,8,bp_track_slot[i]);
         /* A sustaining preset loops its take until note-off; the rest play it once, gated. */
-        if(poly || loop || (bp_looped&bit))bp_send(11,ch,12,loop?2:1);
+        bp_mode_owned&=(uint8_t)~bit;
+        if(poly || loop || (bp_looped&bit)){
+            bp_send(11,ch,12,loop?2:1);
+            bp_mode_owned|=(uint8_t)bit;
+        }
         bp_looped=(uint8_t)(loop?bp_looped|bit:bp_looped&~bit);
         if(poly){
             bp_send(11,ch,15,0); /* Independent tails, no choke */
@@ -170,6 +200,7 @@ static void bp_stream(void){
     if(cb_page==CB_BUDDY_PLAY && bp_sounding() && now-drawn>=80u){drawn=now;cb_dirty=1;}
     for(unsigned i=0,voice=0;i<8;i++){
         if(!(bp_mask&(1u<<i)))continue;
+        if(!bp_finish_level(i))return;
         uint8_t v[8];unsigned level;
         bp_targets(i,voice++,now,v,&level);
         int done;
@@ -177,11 +208,13 @@ static void bp_stream(void){
         if(bp_env[i].phase==BPV_TAIL && done){
             if(!plat_midi_out_room(TO_USB))return;
             bp_send(8,bp_voice[i].channel,bp_voice[i].note,0);
-            bp_env[i].phase=BPV_IDLE;continue;
+            bp_env[i].phase=BPV_RESTORE;
+            if(!bp_finish_level(i))return;
+            continue;
         }
         v[4]=(uint8_t)level;
         for(unsigned c=0;c<8;c++){
-            if(c==4 && bp_env[i].phase==BPV_IDLE)continue;   /* an idle track keeps its last Level */
+            if(c==4 && bp_env[i].phase==BPV_IDLE)continue;   /* unrelated idle tracks retain their own mixer trim */
             if(bp_cc_sent[i][c]==v[c])continue;
             if(!plat_midi_out_room(TO_USB))return;
             bp_send(11,direct.channels[i],bp_ccs[c],v[c]);bp_cc_sent[i][c]=v[c];
