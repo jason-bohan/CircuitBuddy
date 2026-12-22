@@ -105,7 +105,7 @@ STEPS = [
     dict(id="grid-sample-wts", group="Buddy Grid", do="Rhythm: tap Sample, then 2 (Track 2, WTS).",
          act=rhythm_tap(SAMPLE, 1), expect={"cb_page": CB_SYNTH}),
     dict(id="grid-wts-keys", group="Buddy Grid", do="Rhythm: play pads 25 and 29 (C and E) on the Track 2 keyboard.",
-         act=pad(24, 150) + pad(28, 150), sound=True, gap=687),
+         act=pad(24, 150) + pad(28, 150), sound=True),
     dict(id="grid-wts-note", group="Buddy Grid", do="Rhythm: tap Note (the Note grid).",
          act=rhythm_tap(NOTE), expect={"cb_page": CB_ROLL}),
     dict(id="grid-wts-draw", group="Buddy Grid", do="Rhythm: tap pad 1 (step 1, top pitch).",

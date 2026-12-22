@@ -129,7 +129,7 @@ For each step it keeps:
 
 [`test_hub_walkthrough.py`](../tests/linked/test_hub_walkthrough.py) runs it in `check_all`. It fails on a new finding, and also when a known gap starts passing ("gap closed?"). When that happens, drop the step's `gap=` and update this list.
 
-**Known gaps on 2026-12-22, after PR 682 (which closed Buddy Grid Mixer and Mixer + Note ARP):**
+**Known gaps on 2026-12-22, after PR 682 (which closed Buddy Grid Mixer, Mixer + Note ARP and Track 2's keyboard, [#687](https://github.com/jason-bohan/CircuitBuddy/issues/687)):**
 
 - the Note grid on an FM-1 engine track (roadmap item 8)
 - the Track 2 engine switch (item 2)
@@ -138,7 +138,6 @@ For each step it keeps:
 - Formant from Buddy Grid (item 5): on the hub, Sample + 8 opens Choose engine, and the FM-1's knobs don't reach Formant
 - the Fill cue and FM-1 REC (item 8)
 - the FM-1 Packs browser (item 11)
-- Track 2's Buddy Grid keyboard, which plays nothing on the hub ([#687](https://github.com/jason-bohan/CircuitBuddy/issues/687), found when sound was added)
 
 **Not walked yet:** the Rhythm's own sound (its sound chip isn't emulated), and Buddy Play's knob save to the card.
 

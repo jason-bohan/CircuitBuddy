@@ -2613,7 +2613,7 @@ int app_expect(const char *what,int *got){
     else if(!strcmp(what,"slot_kind"))*got=(int)cb_slot_kind;
     else if(!strcmp(what,"hub_focus"))*got=hub_focus;
     else if(!strncmp(what,"track_kind",10) && what[10]>='3' && what[10]<='8' && !what[11])*got=(int)track_kind[what[10]-'3'];
-    else if(!strncmp(what,"keys_held",9) && what[9]>='3' && what[9]<='8' && !what[10])*got=synth_arps[what[9]-'2'].count;
+    else if(!strncmp(what,"keys_held",9) && what[9]>='2' && what[9]<='8' && !what[10])*got=synth_arps[what[9]-'2'].count;
     else if(!strcmp(what,"panel_full_clears"))*got=panel_full_clears;
     else if(!strcmp(what,"panel_key_paints"))*got=panel_key_paints;
     else if(!strcmp(what,"cb_rows"))*got=cb_rows;

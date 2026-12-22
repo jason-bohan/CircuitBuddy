@@ -258,5 +258,6 @@ With the FM-1 hosting the Rhythm, nothing translates Buddy Grid's words, so the 
 | `AF 93`, Mixer open | Closes the mixer | `firmware/hub-controls.h` |
 | `AF 111`, Mixer closed, FM-1 Organ page | That organ's Rotor speed (not saved with the project) | `firmware/hub-controls.h` |
 | `CC 123` from Buddy Grid (double-tap Stop) | Silences the FM-1, then sends `CC 123` on all 16 Rhythm channels once | `firmware/hub-controls.h` |
+| `A5 24..48 vel`, `A5 127 63/65`, Track 2 in front | Track 2's keyboard plays its WTS (not while Track 2 is the Bass) | `firmware/hub-engines.h` |
 | `AF 113/114/116/119 1..8`, `CF` | Drum waveform and Finger Drums names (read-only) | `firmware/direct-rhythm.h` |
 | `AB 124..126`, `AF 80..95`, `A5`, `AF 48..55` while 08blunt.mod's beacon is live | Buddy Play | `firmware/buddy-play-direct.h`, `firmware/direct-rhythm.h` |
