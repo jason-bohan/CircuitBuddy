@@ -2647,6 +2647,7 @@ int app_expect(const char *what,int *got){
     else if(!strcmp(what,"cb_arp_mode"))*got=cb_arp_value(cb_arp_focus());
     else if(!strcmp(what,"mixer_open"))*got=mixer_open;
     else if(!strcmp(what,"mixer_selected"))*got=mixer_selected;
+    else if(!strncmp(what,"mixer_ink",9) && what[9]>='0' && what[9]<='7' && !what[10])*got=mixer_ink[what[9]-'0'];
     else if(!strcmp(what,"mixer_level"))*got=mixer_level[mixer_selected];
     else if(!strcmp(what,"mixer_pan"))*got=mixer_can_pan(mixer_selected)?(int)mixer_pan[mixer_selected-2]-100:0;
     else if(!strcmp(what,"mixer_return"))*got=mixer_return;

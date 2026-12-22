@@ -149,7 +149,7 @@
   {
    "id": "grid-mixer-number",
    "group": "Buddy Grid",
-   "do": "Rhythm: hold Mixer, tap 3, let go."
+   "do": "Rhythm: hold Mixer, tap 3, let go (Track 3's colour)."
   },
   {
    "id": "grid-mixer-close",
