@@ -348,6 +348,44 @@ class HubKitChain(unittest.TestCase):
         self.assertEqual(c.rhythm.pattern_writes, [])
         self.assertEqual(c.card.writes, [])
 
+    def test_save_on_finger_drums_keeps_the_layout_on_the_card(self):
+        # The layout rides in the project's parts file (hub-parts-file.h, flags bit 1). After
+        # both units power off and on (a fresh rig with the same card), the parts load reads it
+        # and the kit in front puts the layout back into Buddy Grid.
+        c = self.start()
+        c.card.accept_writes = True     # this synthetic card, never a real one
+        c._hub_in([0xCF, 5])            # the Rhythm announces its project, as it does on load
+        c.pump(100)
+        c.rhythm_tap(PATTERN_SETTINGS)
+        c.pump(200)
+        c.rhythm_tap(1)                 # 3-3-2
+        c.pump(200)
+        c.rhythm_tap(PATTERN_SETTINGS)  # editing ends; the FM-1 stays on Finger Drums
+        c.pump(300)
+        self.assertEqual(self.value("cb_page"), CB_KIT)
+        c.fm1_tap("SAVE")
+        c.pump(3000)
+        written = {slot: c.card.samples[slot] for slot, _, ok in c.card.written if ok and slot in c.card.samples}
+        self.assertEqual(len(written), 1, c.hub_log_text()[-3000:])
+        c.close()
+        c = self.c = Chain(self.host, {}, card=CARD, hub=True)
+        self.addCleanup(c.close)
+        c.card.samples.update(written)
+        c.pump(1500)
+        c._hub_in([0xCF, 5])
+        c.pump(100)
+        c.rhythm_tap(SAMPLE)
+        c.rhythm_tap(2)                 # Track 3 in front: the FM-1 reads the project's parts file
+        c.pump(3000)
+        self.assertEqual(self.value("layout_saved") & 1, 1, "the layout came back with the parts file")
+        self.assertEqual(c.rhythm.restarts, 0)
+        c.rhythm_tap(SAMPLE)
+        c.rhythm_tap(0)                 # the idle kit in front: the layout goes back
+        c.pump(3000)
+        self.assertEqual(c.rhythm.restarts, 1, c.hub_log_text()[-3000:])
+        self.assertEqual(self.positions(), THREE_THREE_TWO)
+        self.assertEqual(c.card.writes, [])
+
     def test_a_layout_saved_this_session_restarts_nothing(self):
         c = self.start()
         c.rhythm_tap(PATTERN_SETTINGS)
