@@ -3,10 +3,10 @@ name: iOS unsigned build
 on:
   pull_request:
     branches: [main]
-    paths: ['ios/**', 'platform/fm1-base', '.gitmodules', '.github/workflows/ios-build.yml']
+    paths: ['ios/**', 'platform/fm1-base', '.gitmodules', 'firmware/shapes.h', 'LICENSE', 'downloads/**', 'tools/package_iphone_source.py', 'tests/store/test_iphone_source_package.py', '.github/workflows/ios-build.yml']
   push:
     branches: [main]
-    paths: ['ios/**', 'platform/fm1-base', '.gitmodules', '.github/workflows/ios-build.yml']
+    paths: ['ios/**', 'platform/fm1-base', '.gitmodules', 'firmware/shapes.h', 'LICENSE', 'downloads/**', 'tools/package_iphone_source.py', 'tests/store/test_iphone_source_package.py', '.github/workflows/ios-build.yml']
   workflow_dispatch:
 
 permissions:
@@ -37,10 +37,15 @@ jobs:
           test "${xcode%%.*}" -ge 26
           test "${sdk%%.*}" -ge 26
 
-      - name: Build Release for iPhone without signing
+      - name: Verify and extract the owner's source ZIP
         run: |
           set -euo pipefail
-          xcodebuild -project ios/CircuitBuddyDisplay.xcodeproj \
+          python3 tools/package_iphone_source.py verify --extract-root "$RUNNER_TEMP/circuitbuddy-iphone-source"
+
+      - name: Build extracted source Release for iPhone without signing
+        run: |
+          set -euo pipefail
+          xcodebuild -project "$RUNNER_TEMP/circuitbuddy-iphone-source/CircuitBuddyDisplay-Xcode/ios/CircuitBuddyDisplay.xcodeproj" \
             -target CircuitBuddyDisplay -configuration Release -sdk iphoneos \
             CONFIGURATION_BUILD_DIR="$RUNNER_TEMP/circuitbuddy-ios" \
             CODE_SIGNING_ALLOWED=NO build
@@ -54,14 +59,14 @@ jobs:
           xcrun lipo -archs "$app/CircuitBuddyDisplay" | grep -Eq '(^|[[:space:]])arm64([[:space:]]|$)'
           xcrun vtool -show-build "$app/CircuitBuddyDisplay" | grep -E 'platform[[:space:]]+IOS[[:space:]]*$'
           /usr/bin/plutil -lint "$app/Info.plist"
-          python3 - "$app" <<'PY'
+          python3 - "$app" "$RUNNER_TEMP/circuitbuddy-iphone-source/CircuitBuddyDisplay-Xcode" <<'PY'
           import plistlib, sys
           from pathlib import Path
 
           app = Path(sys.argv[1])
           with (app / "Info.plist").open("rb") as file:
               built = plistlib.load(file)
-          with Path("ios/CircuitBuddyDisplay/Info.plist").open("rb") as file:
+          with (Path(sys.argv[2]) / "ios/CircuitBuddyDisplay/Info.plist").open("rb") as file:
               source = plistlib.load(file)
 
           assert built["CFBundleIdentifier"] == "org.circuitbuddy.display"
