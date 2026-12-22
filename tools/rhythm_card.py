@@ -48,6 +48,9 @@ def project(name="", slots=(), volumes=(), tunes=(), starts=()):
     image[16:16 + len(raw)] = raw
     for i, slot in enumerate(slots):
         image[SLOTS_AT + i] = slot
+    # Omitted synthetic levels use the default; explicitly supplied zero stays zero.
+    for i in range(8):
+        image[VOLUME_AT + TRACK_STRIDE * i] = 100
     for i, level in enumerate(volumes):
         image[VOLUME_AT + TRACK_STRIDE * i] = level
     for i, tune in enumerate(tunes):

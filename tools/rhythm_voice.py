@@ -81,8 +81,7 @@ class RhythmVoices:
         for t, slot in enumerate(slots):
             self.tracks[t].slot = slot
         for t, level in enumerate(levels):
-            if level:
-                self.tracks[t].level = level
+            self.tracks[t].level = level  # zero is a saved silent level, not a missing value
         self.played = []           # (track, slot, note, velocity) for each voice started
 
     @classmethod
