@@ -35,8 +35,10 @@ static int formant_message(const uint8_t *p,unsigned n){
     return 1;
 }
 
+static int hub_formant_control(unsigned control,int delta);
 static void formant_control(unsigned control,int delta){
     if(!delta)return;
+    if(hub_formant_control(control,delta))return;   /* on the hub, the FM-1 sends Track 8's CCs itself */
     uint8_t m[]={240,125,67,66,105,control,(uint8_t)cb_bound(64+delta,127),247};
     plat_sysex_send(m,sizeof m);
 }

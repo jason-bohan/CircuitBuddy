@@ -14,7 +14,7 @@
    AF 92 slot (Mixer held, Note tapped): the ARP of the slot in front, Track 2's WTS or a
    hub engine (hub-engines.h), never Resample.
    The kit: AF 56..66 its pad layout, AF 112 its state flags, AF 110 its bar count.
-   Not here: a Formant on Track 8 (its check needs the bridge), so the kit trims all 8 tracks.
+   With Formant on Track 8 (hub-formant.h) the kit trims Tracks 1-7, as the bridge does.
    While 08blunt.mod's beacon is live these words belong to Buddy Play, which reads them first. */
 static int hub_mixer_live(void){return direct.connected;}
 /* The rack the mixer draws from: the bridge sends it (SysEx 87); on the hub it comes from
@@ -30,7 +30,7 @@ static void hub_mixer_rack(void){
     if(changed)mixer_dirty=1;
 }
 static int hub_mixer_trim(unsigned ch,unsigned percent){
-    return cb_rack[3*ch]==8?direct_native_trim(7,8,percent):direct_native_trim(0,8,percent);
+    return cb_rack[3*ch]==8?direct_native_trim(7,8,percent):direct_native_trim(0,hf_state==2?7:8,percent);
 }
 /* The kit layout: Buddy Grid sends AF 56..66 in order (8 pad positions, shape, edit, save) at
    start-up and on every change; the FM-1 shows it as the bridge's SysEx 63 does. Buddy Grid
