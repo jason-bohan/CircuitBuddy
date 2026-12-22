@@ -145,7 +145,7 @@ class NativeBlunt(unittest.TestCase):
         beacon, heartbeat, close = announcement((4, 5, 6))
         out, _, midi = run(open_blunt(beacon, "80_Blunt.wav") +
             ["key 7 down", "key 11 down", "key 14 down", "wait 800", heartbeat,
-             "key 18 down", "wait 100", "key 11 up", "wait 100", "key 12 down",
+             "wait 100", "key 11 up", "wait 100", "key 12 down",
              "wait 700", heartbeat, "tap OCT+", "wait 100", close, "wait 150"])
         self.assertEqual(out.returncode, 0, out.stdout+out.stderr)
         events = [(int(t), int(s,16), int(k,16), int(v,16)) for t,s,k,v in

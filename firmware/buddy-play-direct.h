@@ -8,6 +8,7 @@
 static struct { uint8_t key,pitch,note,channel; } bp_voice[8]; /* key is one-based; note is what the track was sent */
 static uint8_t bp_track_slot[8];   /* the sample each chosen track was last sent (CC 8) */
 static unsigned bp_mask;
+static uint8_t bp_voice_age[8]={0,1,2,3,4,5,6,7};   /* oldest first; no timestamp wrap */
 /* Keys as one keyboard: bit u < 25 is the Rhythm pad keyboard's semitone u, two octaves
    below the FM-1; bit 24 + k is FM-1 key k (the pads' top C is the FM-1's lowest). */
 static uint64_t bp_previous,bp_pending;
@@ -111,6 +112,26 @@ static unsigned bp_voices(void){
 static unsigned bp_partner(unsigned i){
     unsigned above=bp_wide_right&~((2u<<i)-1u);
     return bp_wide_left&(1u<<i) && above?(unsigned)__builtin_ctz(above):8u;
+}
+/* Only the lead track is an allocator lane; its stereo partner follows it. */
+static unsigned bp_pick_voice(unsigned available){
+    unsigned tail=8,held=8;
+    for(unsigned i=0;i<8;i++){
+        unsigned lane=bp_voice_age[i];
+        if(!(available&(1u<<lane)))continue;
+        if(bp_voice[lane].key){if(held==8)held=lane;}
+        else if(bp_env[lane].phase==BPV_TAIL){if(tail==8)tail=lane;}
+    }
+    /* Keep the previous lowest-free-track routing when no note needs stealing. */
+    for(unsigned i=0;i<8;i++)
+        if((available&(1u<<i)) && !bp_voice[i].key && bp_env[i].phase!=BPV_TAIL)return i;
+    return tail<8?tail:held;
+}
+static void bp_promote_voice(unsigned lane){
+    unsigned i=0;
+    while(bp_voice_age[i]!=lane)i++;
+    for(;i<7;i++)bp_voice_age[i]=bp_voice_age[i+1];
+    bp_voice_age[7]=(uint8_t)lane;
 }
 static uint8_t bp_looped;   /* tracks this page set to Loop, to put back on a non-looping preset */
 static int bp_prepare(int poly){
@@ -242,7 +263,18 @@ static void bp_input(int preset,uint32_t fm1_keys,int visible){
         direct.bp_ready=2;direct_status("Play FM-1 keys");cb_dirty=1;
     }
     if(direct.bp_ready!=2)return;
-    bp_pending=(bp_pending & keys) | fresh;
+    uint64_t queued=bp_pending&keys;
+    bp_pending=queued;
+    if(poly){
+        /* Only admit as many attacks from this scan as there are voices.
+           Deferred attacks from an older scan do not use the new scan's limit. */
+        uint64_t incoming=fresh;
+        for(unsigned n=bp_count(voices);incoming && n;n--){
+            uint64_t key=incoming & -incoming;
+            bp_pending|=key;
+            incoming^=key;
+        }
+    }else bp_pending|=fresh;
     uint64_t keep=keys;
     if(bp_knob[BPK_FREEZE]){
         /* Freeze: released keys keep sounding until a new chord starts on empty keys. */
@@ -251,22 +283,25 @@ static void bp_input(int preset,uint32_t fm1_keys,int visible){
         if(!(fresh && !(keys&~fresh)))keep|=held;
     }
     if(!bp_release_mode(!poly && bp_pending?0:keep,!(!poly && bp_pending)))return;
-    for(unsigned pass=0;pass<2;pass++)for(unsigned i=0;i<8 && bp_pending;i++){
-        if(!(voices&(1u<<i)) || bp_voice[i].key)continue;
-        if(bp_env[i].phase==BPV_TAIL && !pass)continue;       /* steal a tail only when no track is free */
+    while(bp_pending){
+        unsigned i=bp_pick_voice(voices);
+        if(i==8)break;
         unsigned twin=bp_partner(i);
         if(plat_midi_out_room(TO_USB)<(twin<8?8u:4u))return;
+        uint64_t attacks=poly && queued?queued:bp_pending;
         unsigned k=0;
-        while(!(bp_pending&BP_KEY(k)))k++;
+        while(!(attacks&BP_KEY(k)))k++;
         if(!poly)while((bp_pending>>k)>1)k++; /* existing mono high-key priority */
-        unsigned pitch=5+12*cb_octave+k,ch=direct.channels[i];
+        unsigned pitch=5+12*cb_octave+k,ch;
         unsigned vel=k<25 && (direct.bp_pads>>k&1)?direct.bp_pad_vel[k]:cb_velocity[k-24];
-        if(bp_env[i].phase==BPV_TAIL)bp_send(8,bp_voice[i].channel,bp_voice[i].note,0);
+        /* Both old sides stop before either replacement side starts. */
+        for(unsigned t=i;t<8;t=t==i?twin:8)
+            if(bp_voice[t].key || bp_env[t].phase==BPV_TAIL)
+                bp_send(8,bp_voice[t].channel,bp_voice[t].note,0);
         uint32_t now=plat_ms();
         /* A wide preset's right track plays the same key with the same envelope. */
         for(unsigned t=i;t<8;t=t==i?twin:8){
             uint8_t v[8];unsigned level;ch=direct.channels[t];
-            if(t!=i && bp_env[t].phase==BPV_TAIL)bp_send(8,bp_voice[t].channel,bp_voice[t].note,0);
             /* The nearest recorded pitch: a new take goes to the track before its note-on. */
             unsigned note,slot=bp_zone_take(pitch,t!=i || (bp_alt_right>>t&1),&note);
             if(slot!=bp_track_slot[t]){bp_send(11,ch,8,slot);bp_track_slot[t]=(uint8_t)slot;}
@@ -275,9 +310,10 @@ static void bp_input(int preset,uint32_t fm1_keys,int visible){
             bp_send(9,ch,note,vel?vel:96);
             bp_voice[t].key=k+1;bp_voice[t].pitch=pitch;bp_voice[t].note=note;bp_voice[t].channel=ch;
         }
+        bp_promote_voice(i);
+        queued &= ~BP_KEY(k);
         bp_pending &= ~BP_KEY(k);cb_dirty=1;
     }
-    /* A full chord keeps its voices. Extra keys need a new attack. */
     bp_pending=0;
     bp_stream();
 }
