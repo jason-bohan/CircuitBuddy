@@ -277,6 +277,8 @@ On the FM-1 drum screen, **K1** adjusts the selected Rhythm track’s start and 
 
 Stop recording, then press **SAVE** on the FM-1 resample or loaded sample screen. In the bridge, choose an SD pack, enter a WAV name, and click **Save to empty slot**. The bridge reads the original mono take from FM-1 RAM, converts it to 48 kHz PCM, and writes it to a free slot. It checks both the filename and the full WAV read back from the Rhythm. A different take needs a different name. From the FM-1, use **EDIT → pack → filename → SEL** to reload it.
 
+**Without the laptop, over an earlier take (#669).** With the Rhythm plugged into the FM-1's USB host port (hold **ENV** for host mode) and an SD pack loaded, **SAVE** writes the take straight into that pack. The FM-1 reads the pack and offers **New slot** (the first empty slot, named `CB Take NN`) and every `CB Take` already in the pack, starting on the one it saved last. Turn **SELECT** to pick, press **SAVE** again to write, or any other button to cancel. Replacing keeps the slot and its name, so every pad that uses that slot plays the new take; the old audio is gone. Only `CB Take` files are offered: your own and factory samples are never replaced from the FM-1. The take goes out at 48 kHz, about 140 KB for a full 1.5 s, and takes a few seconds; **REC** waits until it finishes. The factory pack (no SD card) can't be written.
+
 
 
 ## Browse the web rig's sound menus
