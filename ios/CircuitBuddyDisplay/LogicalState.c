@@ -79,6 +79,9 @@ static bool apply(CBLogicalState *s, uint8_t cmd, const uint8_t *p, size_t n) {
     case CB_MSG_STATUS:
         if (n < 5) return false;
         s->has_status = true; s->cpu_pct = p[0]; s->xruns = u14(p + 1);
+        s->wave_read_phase = n == 12 && p[5]>=1 && p[5]<=3 ? p[5] : 0;
+        s->wave_read_ms = s->wave_read_phase == 2 ? u28(p+6) : 0;
+        s->wave_read_misses = s->wave_read_phase == 2 ? u14(p+10) : 0;
         return true;
     case CB_MSG_MARKERS:
         if (n < 11 || u14(p) >= u14(p + 2) || u14(p + 4) >= u14(p + 6)) return false;

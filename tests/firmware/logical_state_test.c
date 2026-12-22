@@ -112,8 +112,11 @@ static void test_phrase_bars_replace(void) {
 
 static void test_transport_rack_kit(void) {
     assert(feed(CB_MSG_STATUS, (uint8_t[]){37, 2, 1, 0, 0}, 5) && st.cpu_pct == 37 && st.xruns == 130);
-    /* Older native scenes still consume the base STATUS with the optional read timing tail. */
     assert(feed(CB_MSG_STATUS, (uint8_t[]){38, 3, 1, 0, 0, 2, 39, 7, 0, 0, 3, 0}, 12) && st.cpu_pct == 38 && st.xruns == 131);
+    assert(st.wave_read_phase == 2 && st.wave_read_ms == 935 && st.wave_read_misses == 3);
+    assert(feed(CB_MSG_STATUS, (uint8_t[]){38, 3, 1, 0, 0, 3, 39, 7, 0, 0, 3, 0}, 12));
+    assert(st.wave_read_phase == 3 && !st.wave_read_ms && !st.wave_read_misses);
+    assert(feed(CB_MSG_STATUS, (uint8_t[]){38, 3, 1, 0, 0}, 5) && !st.wave_read_phase);
     assert(feed(CB_MSG_TRANSPORT, (uint8_t[]){1 | 2 << 1, 3, 5, 40, 1000 & 127, 1000 >> 7, 0}, 7));
     assert(st.playing && st.record_mode == 2 && st.bar == 3 && st.bpm_x10 == 1000);
     assert(!feed(CB_MSG_TRANSPORT, (uint8_t[]){1, 3, 5, 96, 0, 8, 0}, 7)); /* tick 96 is not in a bar */
