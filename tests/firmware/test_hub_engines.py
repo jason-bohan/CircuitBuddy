@@ -1,0 +1,125 @@
+"""Buddy Grid's FM-1 engines on the hub: no laptop bridge (firmware/hub-engines.h).
+
+The real Buddy Grid module drives the FM-1 host through tests/linked/hub_rig.py. Before
+hub-engines.h the FM-1 ignored Buddy Grid's engine picker words when it hosted the
+Rhythm: only web/engine-slots.js answered them, so tapping or holding a number 3-8 on
+the powered hub did nothing."""
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "linked"))
+from hub_rig import DOWN, HOLD_MS, SAMPLE, UP, HubRig  # noqa: E402
+
+CB_SYNTH, CB_SLOT, CB_BASS, CB_CHORD, CB_FM, CB_ORGAN = 0, 12, 13, 14, 15, 16
+WTS, BASS, CHORD, FM, ORGAN = 2, 4, 5, 6, 7
+
+
+def track(n):
+    """Buddy Grid's number button for Track n (0-7 = numbers 1-8)."""
+    return n - 1
+
+
+class HubEngines(unittest.TestCase):
+    def test_tap_an_empty_track_opens_choose_engine_and_sel_assigns_it(self):
+        rig = HubRig()
+        rig.rhythm_tap(SAMPLE)
+        rig.rhythm_tap(track(3))
+        rig.expect("hub_focus", 2)        # rack slots 2-7 are Tracks 3-8
+        rig.expect("cb_page", CB_SLOT)
+        rig.expect("slot_number", 2)
+        rig.expect("slot_kind", WTS)
+        rig.expect("track_kind3", 0)
+        rig.fm1("spin SELECT 2")         # WTS -> Resample -> Bass
+        rig.expect("slot_kind", BASS)
+        rig.fm1("tap SEL")
+        rig.expect("track_kind3", BASS)
+        rig.expect("cb_page", CB_BASS)
+        result = rig.run()
+        self.assertEqual(rig.sent_cc(119)[-1], 10, "Buddy Grid reports Track 3 in front")
+        self.assertFalse(result.failures, "\n".join(result.failures))
+
+    def test_hold_browse_and_release_on_the_rhythm(self):
+        # Jason's gesture: Sample, then hold a number. Buddy Grid sends AF 108 slot*4+3 after
+        # about a third of a second, Up/Down while held step the choice (actions 1/0), and
+        # the release picks what the FM-1 shows (action 2), as with the bridge.
+        rig = HubRig()
+        rig.rhythm_tap(SAMPLE)
+        rig.rhythm_press(track(5))
+        rig.wait(HOLD_MS)
+        rig.expect("cb_page", CB_SLOT)
+        rig.expect("slot_number", 4)
+        rig.expect("slot_kind", WTS)
+        for _ in range(4):               # WTS -> Resample -> Bass -> Chord -> FM
+            rig.rhythm_tap(UP)
+        rig.expect("slot_kind", FM)
+        rig.expect("track_kind5", 0)     # nothing chosen while the number is held
+        rig.rhythm_press(track(5), False)
+        rig.expect("track_kind5", FM)
+        rig.expect("cb_page", CB_FM)
+        # Tap away and back: an assigned track opens its engine page, not the picker.
+        rig.rhythm_tap(track(6))
+        rig.expect("cb_page", CB_SLOT)
+        rig.rhythm_tap(track(5))
+        rig.expect("cb_page", CB_FM)
+        # Hold it again: Choose engine starts on its current engine; Down goes back one.
+        rig.rhythm_press(track(5))
+        rig.wait(HOLD_MS)
+        rig.expect("cb_page", CB_SLOT)
+        rig.expect("slot_kind", FM)
+        rig.rhythm_tap(DOWN)
+        rig.rhythm_press(track(5), False)
+        rig.expect("track_kind5", CHORD)
+        rig.expect("cb_page", CB_CHORD)
+        result = rig.run()
+        self.assertIn(4 * 4 + 3, rig.sent_cc(108), "Buddy Grid sent the hold for Track 5 (slot 4)")
+        self.assertIn(4 * 4 + 2, rig.sent_cc(108), "and the release")
+        self.assertFalse(result.failures, "\n".join(result.failures))
+
+    def test_every_track_three_to_eight_takes_each_fm1_engine(self):
+        rig = HubRig()
+        rig.rhythm_tap(SAMPLE)
+        pages = {WTS: CB_SYNTH, BASS: CB_BASS, CHORD: CB_CHORD, FM: CB_FM, ORGAN: CB_ORGAN}
+        picks = [(3, WTS), (4, BASS), (5, CHORD), (6, FM), (7, ORGAN), (8, CHORD)]
+        for n, kind in picks:
+            rig.rhythm_tap(track(n))
+            rig.expect("cb_page", CB_SLOT)
+            rig.fm1(f"spin SELECT {kind - WTS}", "tap SEL")
+            rig.expect(f"track_kind{n}", kind)
+            rig.expect("cb_page", pages[kind])
+        result = rig.run()
+        self.assertFalse(result.failures, "\n".join(result.failures))
+
+    def test_rhythm_keyboard_plays_the_chosen_engine(self):
+        rig = HubRig()
+        rig.rhythm_tap(SAMPLE)
+        rig.rhythm_tap(track(4))
+        rig.fm1("spin SELECT 3", "tap SEL")    # Chord
+        rig.expect("track_kind4", CHORD)
+        rig.expect("keys_held4", 0)
+        rig.rhythm_pad(24)                     # bottom row: white keys of the low octave
+        rig.rhythm_pad(26)
+        rig.expect("keys_held4", 2)
+        rig.rhythm_pad(24, 0)
+        rig.rhythm_pad(26, 0)
+        rig.expect("keys_held4", 0)
+        result = rig.run()
+        keys = [m for m in rig.sent if m[0] == 0xA5]
+        self.assertTrue(keys, "the keyboard sent its A5 words")
+        self.assertFalse(result.failures, "\n".join(result.failures))
+
+    def test_track_two_still_needs_the_bridge(self):
+        rig = HubRig()
+        rig.rhythm_tap(SAMPLE)
+        rig.rhythm_tap(track(2))
+        rig.expect("cb_page", CB_SYNTH)
+        rig.expect("slot_number", 1)
+        rig.rhythm_hold(track(2))
+        rig.expect("cb_page", CB_SYNTH)
+        rig.expect("cb_band", 2)
+        result = rig.run()
+        self.assertFalse(result.failures, "\n".join(result.failures))
+
+
+if __name__ == "__main__":
+    unittest.main()
