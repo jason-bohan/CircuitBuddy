@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import re
 import unittest
 from pathlib import Path
 
@@ -102,6 +103,11 @@ class Walkthrough(unittest.TestCase):
         self.assertEqual(len(written["card_files"]), 1)
         self.assertRegex(written["card_files"][0][1], r"^\d\d_CB Take \d\d\.wav$")
         self.assertIn("Novation file/settings SysEx", [c[3] for c in written["crossed"] if c[1] == "F->R"])
+
+    def test_double_tap_stop_is_the_panic_on_the_hub(self):
+        step = [s for s in self.steps if s["id"] == "grid-panic"][0]
+        offs = {c[2] for c in step["crossed"] if c[1] == "F->R" and re.match(r"b[0-9a-f] 7b", c[2])}
+        self.assertEqual(len(offs), 16, "All Notes Off on every Rhythm channel")
 
     def test_parts_survive_a_power_cycle(self):
         by_id = {s["id"]: s for s in self.steps}
