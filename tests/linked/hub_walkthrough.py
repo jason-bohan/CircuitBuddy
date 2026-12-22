@@ -38,6 +38,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 from chain import BUTTONS, Chain, build_serve_host, hub_label  # noqa: E402
+from rhythm_standin import RhythmStandin  # noqa: E402
 
 # Rhythm buttons as Buddy Grid numbers them (rhythm-companion/grid.c; 0-7 are the numbers)
 SAMPLE, NOTE, VELOCITY, PATTERN_SETTINGS, PATTERNS, MIXER = 8, 9, 10, 12, 13, 14
@@ -51,12 +52,12 @@ PAGES = {0: "Synth (HOME)", 1: "Chorus (FX)", 2: "Packs", 3: "Files", 4: "Wave",
          13: "Bass", 14: "Chord", 15: "FM", 16: "Organ", 17: "Formant", 18: "Buddy Play"}
 CB_SYNTH, CB_FX, CB_PACKS, CB_WAVE, CB_SLICE, CB_RESAMPLE = 0, 1, 2, 4, 5, 6
 CB_DRUM, CB_ROLL, CB_KIT, CB_SLOT, CB_BASS = 8, 10, 11, 12, 13
-CB_ENGINES, CB_CHORD, CB_FM, CB_ORGAN, CB_FORMANT = 9, 14, 15, 16, 17
+CB_ENGINES, CB_CHORD, CB_FM, CB_ORGAN, CB_FORMANT, CB_BUDDY_PLAY = 9, 14, 15, 16, 17, 18
 # FM-1 state kept for every step: what changed is logged
 STATE = ["cb_page", "slot_number", "slot_kind", "hub_focus", "direct_slot", "direct_view", "mixer_open",
          "mixer_selected", "cb_arp_open", "cb_arp_mode", "vz_open", "packs_overlay", "module_overlay",
          "take_phase", "cb_track_fx", "cb_record_lamp", "cb_knob_page", "cb_roll_page", "cb_roll_base", "dock_kit_held",
-         "kit_active", "track_two_picker", "cb_take_count", "card_writes", "formant_morph"]
+         "kit_active", "track_two_picker", "cb_take_count", "card_writes", "formant_morph", "bp_ready"]
 SILENT_DB = -70      # quieter than this, the FM-1 played nothing (its WAV is not kept)
 # A tiny card: project 5 in pack 7 with a Kick and a Snare (tests/linked/test_kit_chain.py's fixture)
 CARD = {"name": "Walk Kit", "slots": [0, 1, 0, 0, 0, 0, 0, 0],
@@ -266,10 +267,31 @@ STEPS = [
          act=pad(24, 150) + pad(28, 150)),
     dict(id="formant-k1", group="Formant", scene="formant", do="FM-1: turn K1 four steps (Vowel).",
          act=[("turn", "K1", 4), ("wait", 200)], expect={"formant_morph": ["ne", 0]}, gap=5),
+    # --- Buddy Play: 08blunt.mod in place of Buddy Grid, a Buddy-named take on the card (a fresh rig)
+    dict(id="bp-pick", group="Buddy Play", scene="buddy-play",
+         do="With 08blunt.mod running: Rhythm: tap 4, 5 and 6 (Blunt's tracks).",
+         act=rhythm_tap(3, 4, 5) + [("wait", 3000)], expect={"cb_page": CB_BUDDY_PLAY, "bp_ready": 2}),
+    dict(id="bp-keys", group="Buddy Play", scene="buddy-play", do="FM-1: hold C, E and G, then let go.",
+         act=[("key", 7, 100), ("key", 11, 100), ("key", 14, 100), ("wait", 400), ("key", 7, 0), ("key", 11, 0),
+              ("key", 14, 0), ("wait", 200)]),
+    dict(id="bp-preset", group="Buddy Play", scene="buddy-play", do="FM-1: turn PRESET one step.",
+         act=[("turn", "PRESET", 1), ("wait", 1500)]),
+    dict(id="bp-knob", group="Buddy Play", scene="buddy-play", do="FM-1: turn K1 three steps.",
+         act=[("turn", "K1", 3), ("wait", 300)]),
+    dict(id="bp-rhythm-keys", group="Buddy Play", scene="buddy-play",
+         do="Rhythm: tap Note (the pads become a keyboard), play pad 25.",
+         act=rhythm_tap(NOTE) + pad(24, 300)),
+    dict(id="bp-release", group="Buddy Play", scene="buddy-play", do="Rhythm: tap Note, then 4, 5 and 6 (no tracks).",
+         act=rhythm_tap(NOTE, 3, 4, 5) + [("wait", 300)]),
 ]
 
 # Rigs a run of steps can start from: the hub with Buddy Grid, or with Formant on the Rhythm's Track 8
-SCENES = {"hub": {}, "formant": {"track8_module": "formant"}}
+# Buddy Play: 08blunt.mod on the Rhythm, and a Buddy-named take (80_Blunt.wav) in the loaded pack
+BLUNT = ROOT / "rhythm-companion/blunt/08blunt.mod"
+BP_CARD = {**CARD, "samples": CARD["samples"] + [
+    {"id": 80, "name": "80_Blunt.wav", "rate": 48000,
+     "pcm": [int(9000 * ((i * 3) % 200 - 100) / 100) for i in range(4800)]}]}
+SCENES = {"hub": {}, "formant": {"track8_module": "formant"}, "buddy-play": {"image": BLUNT, "card": BP_CARD}}
 
 GAPS = {2: "Track 2 engine switch (rides on the engine picker)",
         4: "Buddy Grid Mixer on the hub", 5: "Mixer + Note ARP, panic, record modes (small fixes)",
@@ -291,10 +313,12 @@ def holds(want, got):
 
 # --- running -------------------------------------------------------------------------------------
 class Walk:
-    def __init__(self, out, host, **chain):
+    def __init__(self, out, host, image=None, card=CARD, **chain):
         self.out = Path(out)
         (self.out / "shots").mkdir(parents=True, exist_ok=True)
-        self.c = Chain(host, {}, card=CARD, hub=True, **chain)
+        self.c = Chain(host, {}, card=card, hub=True, **chain)
+        if image:                           # another Rhythm module in place of Buddy Grid
+            self.c.rhythm = RhythmStandin(image=image.read_bytes(), pack=7)
         self.c.card.accept_writes = True     # a Resample SAVE writes to this synthetic card, never a real one
         self.held = set()
         self.state = {}

@@ -405,6 +405,36 @@
    "id": "formant-k1",
    "group": "Formant",
    "do": "FM-1: turn K1 four steps (Vowel)."
+  },
+  {
+   "id": "bp-pick",
+   "group": "Buddy Play",
+   "do": "With 08blunt.mod running: Rhythm: tap 4, 5 and 6 (Blunt's tracks)."
+  },
+  {
+   "id": "bp-keys",
+   "group": "Buddy Play",
+   "do": "FM-1: hold C, E and G, then let go."
+  },
+  {
+   "id": "bp-preset",
+   "group": "Buddy Play",
+   "do": "FM-1: turn PRESET one step."
+  },
+  {
+   "id": "bp-knob",
+   "group": "Buddy Play",
+   "do": "FM-1: turn K1 three steps."
+  },
+  {
+   "id": "bp-rhythm-keys",
+   "group": "Buddy Play",
+   "do": "Rhythm: tap Note (the pads become a keyboard), play pad 25."
+  },
+  {
+   "id": "bp-release",
+   "group": "Buddy Play",
+   "do": "Rhythm: tap Note, then 4, 5 and 6 (no tracks)."
   }
  ]
 }

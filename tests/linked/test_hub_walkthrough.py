@@ -72,6 +72,15 @@ class Walkthrough(unittest.TestCase):
         self.assertEqual(written["state"]["card_writes"], 1)
         self.assertIn("Novation file/settings SysEx", [c[3] for c in written["crossed"] if c[1] == "F->R"])
 
+    def test_buddy_play_plays_the_chosen_rhythm_tracks(self):
+        by_id = {s["id"]: s for s in self.steps}
+        self.assertEqual(by_id["bp-pick"]["page"], "Buddy Play")
+        sent = [c[3] for c in by_id["bp-keys"]["crossed"] if c[1] == "F->R"]
+        for channel in (4, 5, 6):                 # tracks 4-6, one voice each
+            self.assertIn(f"note on ch {channel}", sent)
+        self.assertNotIn("note on ch 3", sent)
+        self.assertIn("note on ch 4", [c[3] for c in by_id["bp-rhythm-keys"]["crossed"] if c[1] == "F->R"])
+
     def test_a_real_log_sets_beside_the_simulation(self):
         real = ("# listen-only log\n## step 2 grid-sample-kit: x\n"
                 "    100 ms R->F af 70 10  Buddy Grid AF 112 kit state\n"
