@@ -8,16 +8,17 @@
      On the FM-1, SELECT steps and SEL picks. Drum Kit and Formant need the bridge.
    - A5 24..48 vel (the slot keyboard) and A5 127 63/65 (Up/Down): the slot's engine
      plays live, two octaves below the FM-1's keys, as the bridge plays it.
+   Track 2's keyboard plays its WTS (slot 1) the same way, unless Track 2 is the Bass.
    Not here: recorded phrases (the bridge's sequencer), Track 2's WTS/Bass switch (needs
    the Rhythm's agreement over the bridge) and saving the rack with the project. */
-static uint8_t hub_focus;     /* rack slot 2..7 in front in Buddy Grid, 0 none */
+static uint8_t hub_focus;     /* rack slot in front in Buddy Grid: 1 Track 2's WTS, 2..7, 0 none */
 static uint32_t hub_pads;     /* slot keyboard keys held, bit = key 0..24 */
 static uint8_t hub_pads_at;   /* the FM-1 octave they sounded at */
 static const char *const hub_ready[8]={"","","Engine: WTS","Engine: Resample","Engine: Bass",
                                        "Engine: Chord","Engine: FM","Engine: Organ"};
 
 static void hub_note(unsigned slot,unsigned pitch,unsigned velocity){
-    unsigned kind=track_kind[slot-2];
+    unsigned kind=slot==1?2u:track_kind[slot-2];
     if(kind==4)bass_note(slot-2,pitch,velocity,2);
     else if(kind==3){if(velocity)track_trigger(slot-2,pitch,velocity);}
     else if(kind)synth_arp_key(slot,kind,pitch,velocity,1);
@@ -26,7 +27,7 @@ static unsigned hub_pitch(unsigned key,unsigned octave){
     return 29u+(unsigned)cb_bound(12*((int)octave-2)+(int)key,103-29);
 }
 static void hub_release(void){
-    for(unsigned k=0;k<25;k++)if((hub_pads&(1u<<k)) && hub_focus>=2)hub_note(hub_focus,hub_pitch(k,hub_pads_at),0);
+    for(unsigned k=0;k<25;k++)if((hub_pads&(1u<<k)) && hub_focus)hub_note(hub_focus,hub_pitch(k,hub_pads_at),0);
     hub_pads=0;
 }
 static void hub_reset(void){hub_release();hub_focus=0;}
@@ -52,7 +53,7 @@ static int hub_event(unsigned status,unsigned key,unsigned v){
     if(status==0xaf && key==119 && v>=9 && v<=15){
         unsigned slot=v==9?1:v-8;
         if(slot!=hub_focus)hub_release();
-        hub_focus=slot>=2?(uint8_t)slot:0;
+        hub_focus=(uint8_t)slot;
         if(slot==1){
             if(cb_slot_number!=1 || cb_slot_kind!=2 || cb_page!=CB_SYNTH){
                 t2_pick_close();cb_track_fx=0;wts_focus=0;cb_select_take(TRACK_LOCAL);
@@ -73,7 +74,7 @@ static int hub_event(unsigned status,unsigned key,unsigned v){
         }
         return 1;
     }
-    if(status==0xa5 && hub_focus>=2 && track_kind[hub_focus-2]>=2 && track_kind[hub_focus-2]<=7){
+    if(status==0xa5 && (hub_focus==1?!track_two_bass_armed:hub_focus>=2 && track_kind[hub_focus-2]>=2 && track_kind[hub_focus-2]<=7)){
         if(key==127){
             if(v==63 || v==65){hub_release();cb_keyboard_octave((int)cb_octave+(v==65?1:-1));}
         }else if(key>=24 && key<=48){

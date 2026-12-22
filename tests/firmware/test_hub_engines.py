@@ -108,7 +108,24 @@ class HubEngines(unittest.TestCase):
         self.assertTrue(keys, "the keyboard sent its A5 words")
         self.assertFalse(result.failures, "\n".join(result.failures))
 
-    def test_track_two_still_needs_the_bridge(self):
+    def test_track_two_keyboard_plays_its_wts(self):
+        # Issue 687: the hub dropped A5 while Track 2 was in front, so its keyboard was silent.
+        rig = HubRig()
+        rig.rhythm_tap(SAMPLE)
+        rig.rhythm_tap(track(2))
+        rig.expect("hub_focus", 1)
+        rig.expect("keys_held2", 0)
+        rig.rhythm_pad(24)
+        rig.rhythm_pad(28)
+        rig.expect("keys_held2", 2)
+        rig.rhythm_pad(24, 0)
+        rig.rhythm_pad(28, 0)
+        rig.expect("keys_held2", 0)
+        result = rig.run()
+        self.assertTrue([m for m in rig.sent if m[0] == 0xA5], "the keyboard sent its A5 words")
+        self.assertFalse(result.failures, "\n".join(result.failures))
+
+    def test_track_two_engine_switch_still_needs_the_bridge(self):
         rig = HubRig()
         rig.rhythm_tap(SAMPLE)
         rig.rhythm_tap(track(2))

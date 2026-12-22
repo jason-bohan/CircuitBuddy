@@ -106,6 +106,7 @@ On the powered hub the FM-1 is the USB host and talks to the Rhythm directly; no
 - `Chain.hub_log` keeps everything that crossed the hub, both ways, with the FM-1's time, and `Chain.hub_log_text()` prints it with a short name for each message ("Buddy Grid AF 95 Mixer tap", "Novation file/settings SysEx"). A failing hub test can print it to show which side dropped the message.
 - [`test_hub_link.py`](../tests/linked/test_hub_link.py) checks the link itself: a drum row tapped in Buddy Grid makes the FM-1 ask the Rhythm for its settings, read the project and that row's sample from the card, and show the right sample, with no bridge.
 - The synthetic card's project now carries its own length after `RUSE`, which the FM-1's direct read checks.
+- [`test_hub_controls_chain.py`](../tests/linked/test_hub_controls_chain.py) (`firmware/hub-controls.h`): Buddy Grid's Mixer button opens and closes the FM-1 mixer. After a drum-row tap the kit fader (FM-1 K1 or Rhythm knob 1) trims every native track from its saved Level; before it nothing is sent. The return level stays on the FM-1. Mixer held + Note opens the ARP of a hub Bass on Track 3 and of Track 2's WTS. Start sets the Rotor on the FM-1's Organ page. Double-tap Stop sends All Notes Off on every Rhythm channel and releases the 303.
 - The engine picker's own hub rig ([`hub_rig.py`](../tests/linked/hub_rig.py), #677) runs the FM-1 in script mode and is one-way; it can move onto this two-way path.
 
 **First run with no bridge (2026-12-22):** 63 of the 76 linked tests failed with `CB_LINKED_HUB=1`. Most assert on the bridge's reports or storage, so they fail by design, but each one names a job that only the bridge does today: the engine picker and Track 2 picker, Mixer (open, knobs, pan, native trims), Mixer + Note ARP, kit follow and kit locks, the kit layout and bar count, Finger Drums, Formant macros and roll, Organ Rotor, double-tap Stop panic, every recorded synth part (FM-1 record, undo, Note grid, Scan lock, section cue, Go CR, WTS commit, View Lock), and drum Replace chosen on the FM-1. The two real passes are drum overdub recording (Buddy Grid writes its own pattern) and a held-Mixer turn with the Mixer closed (nothing should happen either way). As each job moves into the FM-1, its test gains hub assertions and passes in both modes. The plan and order are in the hub roadmap.
@@ -129,16 +130,15 @@ For each step it keeps:
 
 [`test_hub_walkthrough.py`](../tests/linked/test_hub_walkthrough.py) runs it in `check_all`. It fails on a new finding, and also when a known gap starts passing ("gap closed?"). When that happens, drop the step's `gap=` and update this list.
 
-**Known gaps on 2026-12-22, before PR 682:**
+**Known gaps on 2026-12-22, after PR 682 (which closed Buddy Grid Mixer, Mixer + Note ARP and Track 2's keyboard, [#687](https://github.com/jason-bohan/CircuitBuddy/issues/687)):**
 
 - the Note grid on an FM-1 engine track (roadmap item 8)
 - the Track 2 engine switch (item 2)
-- Buddy Grid Mixer and Mixer + number (item 4)
-- Mixer + Note ARP, the kit layout display, the record modes and the double-tap panic (item 5)
+- Mixer + number (item 4)
+- the kit layout display, the record modes and the double-tap panic step (item 5)
 - Formant from Buddy Grid (item 5): on the hub, Sample + 8 opens Choose engine, and the FM-1's knobs don't reach Formant
 - the Fill cue and FM-1 REC (item 8)
 - the FM-1 Packs browser (item 11)
-- Track 2's Buddy Grid keyboard, which plays nothing on the hub ([#687](https://github.com/jason-bohan/CircuitBuddy/issues/687), found when sound was added)
 
 **Not walked yet:** the Rhythm's own sequencer and Track 8 engine sounds (they wait for the sound-chip work), and Buddy Play's knob save to the card.
 

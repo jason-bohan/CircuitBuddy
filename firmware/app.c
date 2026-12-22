@@ -1047,6 +1047,7 @@ static uint8_t cb_module_view;
 static void modules_reply(const uint8_t *p,unsigned n);
 #include "direct-rhythm.h"
 #include "hub-engines.h"
+#include "hub-controls.h"
 #include "rhythm-modules.h"
 #include "buddy-play-direct.h"
 #include "buddy-play-knob-file.h"
@@ -1088,7 +1089,7 @@ static void cb_poll_inputs(void){
     for(unsigned i=0;i<32 && direct_next(&packet,&from,&budget);i++){
         if(phone_request(packet,from))continue;
         unsigned status=(packet>>8)&255,note=(packet>>16)&127,velocity=(packet>>24)&127;
-        if((status&0xf0)==0xb0 && note==123){cb_silence_voices();continue;}
+        if((status&0xf0)==0xb0 && note==123){cb_silence_voices();if(from==TO_USB)hub_panic();continue;}
         {   /* the melodic streams (Buddy tracks 2..8, synth slots, primary WTS): light their keys */
             unsigned ch=status&15,kd=status&240;
             if(status<240 && ch>=2 && ch!=13 && (kd==144 || kd==128))cb_led_note(ch,note,kd==144 && velocity);
@@ -2612,7 +2613,7 @@ int app_expect(const char *what,int *got){
     else if(!strcmp(what,"slot_kind"))*got=(int)cb_slot_kind;
     else if(!strcmp(what,"hub_focus"))*got=hub_focus;
     else if(!strncmp(what,"track_kind",10) && what[10]>='3' && what[10]<='8' && !what[11])*got=(int)track_kind[what[10]-'3'];
-    else if(!strncmp(what,"keys_held",9) && what[9]>='3' && what[9]<='8' && !what[10])*got=synth_arps[what[9]-'2'].count;
+    else if(!strncmp(what,"keys_held",9) && what[9]>='2' && what[9]<='8' && !what[10])*got=synth_arps[what[9]-'2'].count;
     else if(!strcmp(what,"panel_full_clears"))*got=panel_full_clears;
     else if(!strcmp(what,"panel_key_paints"))*got=panel_key_paints;
     else if(!strcmp(what,"cb_rows"))*got=cb_rows;

@@ -79,7 +79,7 @@ def hub_label(m):
     if s == 0xF0:
         if m[1:6] == [0, 32, 41, 1, 99]:
             return "Novation file/settings SysEx"
-        if m[1:5] == [125, 67, 66, m[4]] and len(m) > 4:
+        if len(m) > 4 and m[1:4] == [125, 67, 66]:
             return f"CircuitBuddy SysEx {m[4]}"
         return "SysEx"
     if s >= 0xF8:
