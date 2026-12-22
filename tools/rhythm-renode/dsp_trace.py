@@ -474,6 +474,63 @@ def render_stand_in(report, show_writes: int = 40) -> str:
     return "\n".join(out)
 
 
+CORE_OF_SELECT = {"PD9": 0, "PD8": 1}
+
+
+def extract(events):
+    """A recorder trace -> each core's bootstrap stream and core 0's later frames, as the step 5 harness reads them
+    (tools/rhythm-dsp-emu). Returns ({core: [u24 words]}, [(us, is_command, word)], {core: [us of each boot word]}).
+
+    A bootstrap load is one transfer of count, address and count words under PD9 (core 0) or PD8 (core 1). Every
+    3-byte frame after the last load goes to core 0; a frame is a command when the strobe came before its transfer
+    and it is the transfer's first frame."""
+    fb = framed_bursts(events)
+    strobe = find_strobe(fb)
+    boots, times, last = {0: [], 1: []}, {0: [], 1: []}, -1
+    for i, (pre, b) in enumerate(fb):
+        core = CORE_OF_SELECT.get(select_of(pre))
+        if core is None or len(b) % 3:
+            continue
+        w = [x["mosi"] for x in frames(b)]
+        t = [b[3 * k][1] for k in range(len(w))]
+        if len(w) == 1 and i + 1 < len(fb) and select_of(fb[i + 1][0]) is None and not len(fb[i + 1][1]) % 3:
+            # Core 1's long load can come as two transfers under one select: the count alone, then the
+            # address and the words (7474, 2026-12-22: 1 frame, then 14188 with PD8 still low).
+            nb = fb[i + 1][1]
+            w += [x["mosi"] for x in frames(nb)]
+            t += [nb[3 * k][1] for k in range(len(nb) // 3)]
+            i += 1
+        if len(w) >= 10 and w[0] + 2 == len(w) and w[1] < 0x10000:
+            boots[core].extend(w)
+            times[core].extend(t)
+            last = i
+    after = []
+    for pre, b in fb[last + 1:]:
+        for k, x in enumerate(frames(b)):
+            if x["n"] == 3:
+                after.append((b[3 * k][1], k == 0 and bool(strobe) and strobe in pre, x["mosi"]))
+    return boots, after, times
+
+
+def write_extract(trace: Path, out: Path) -> str:
+    with open(trace, encoding="utf-8") as handle:
+        boots, after, times = extract(list(parse(handle)))
+    out.mkdir(parents=True, exist_ok=True)
+    lines = []
+    for core, words in boots.items():
+        (out / f"core{core}-boot.u24").write_bytes(b"".join(w.to_bytes(3, "big") for w in words))
+        lines.append(f"core{core}-boot.u24: {len(words)} words")
+        with open(out / f"core{core}-boot-times.txt", "w", encoding="utf-8") as f:
+            f.write("# us of each boot word, in stream order\n")
+            f.writelines(f"{us:.3f}\n" for us in times[core])
+    with open(out / "core0-frames.txt", "w", encoding="utf-8") as f:
+        f.write("# us c|d word (c: command frame)\n")
+        for us, command, word in after:
+            f.write(f"{us:.3f} {'c' if command else 'd'} {word:06x}\n")
+    lines.append(f"core0-frames.txt: {len(after)} frames")
+    return "\n".join(lines)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -496,7 +553,13 @@ def main(argv=None) -> int:
     d.add_argument("--json", help="also write the report here")
     si = sub.add_parser("stand-in", help="summarize a stand-in.txt log")
     si.add_argument("log")
+    ex = sub.add_parser("extract", help="write each core's boot stream and core 0's frames for tools/rhythm-dsp-emu")
+    ex.add_argument("trace")
+    ex.add_argument("--out", required=True, help="folder under build/: these files hold the sound program")
     a = ap.parse_args(argv)
+    if a.cmd == "extract":
+        print(write_extract(Path(a.trace), Path(a.out)))
+        return 0
     if a.cmd == "run":
         return run(a)
     if a.cmd == "stand-in":

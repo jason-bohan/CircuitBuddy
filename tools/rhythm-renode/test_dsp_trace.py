@@ -107,6 +107,27 @@ class OperationsTest(unittest.TestCase):
         self.assertEqual(summary["writes"], ["00:0095 = 0000ff", "0b:0420 = 906400 000000", "0b:07b5 = 000009"])
         self.assertEqual(dsp_trace.summarize_ops(ops, values=False)["writes"][1], "0b:0420 x2")
 
+    def test_extract_boot_streams_and_frames(self):
+        boot0, boot1 = list(range(1, 33)), list(range(100, 140))
+        lines = ["M 0 boot", f"G 1 D 18 {1 << 25:x}"] + byte_lines(2, words(32, 0, *boot0)) + [f"G 3 D 18 {1 << 9:x}"]
+        lines += [f"G 4 D 18 {1 << 24:x}"] + byte_lines(5, words(40, 0, *boot1)) + [f"G 6 D 18 {1 << 8:x}"]
+        lines += self.trace()
+        boots, after, times = dsp_trace.extract(list(dsp_trace.parse(lines)))
+        self.assertEqual(boots, {0: [32, 0, *boot0], 1: [40, 0, *boot1]})
+        self.assertEqual(times, {0: [2] * 34, 1: [5] * 42})
+        self.assertEqual(after[:2], [(0, True, 0x80802F), (0, False, 0x400000)])
+        self.assertEqual(after[20:24], [(100, True, 0x000095), (110, False, 0x0000FF),
+                                        (120, True, 0x0B0420), (130, False, 0x906400)])
+        self.assertEqual(len(after), 20 + 2 + 2 + 1 + 2 + 2 + 2)
+
+    def test_extract_joins_a_load_split_after_its_count(self):
+        boot1 = list(range(100, 140))
+        lines = ["M 0 boot", f"G 1 D 18 {1 << 24:x}"] + byte_lines(2, words(40))
+        lines += byte_lines(3, words(0, *boot1)) + [f"G 6 D 18 {1 << 8:x}"]
+        boots, _, times = dsp_trace.extract(list(dsp_trace.parse(lines)))
+        self.assertEqual(boots[1], [40, 0, *boot1])
+        self.assertEqual(times[1], [2] + [3] * 41)
+
     def test_boot_values_hidden(self):
         lines = [l.replace("M 0 note on", "M 0 boot") for l in self.trace()]
         report = dsp_trace.decode_events(list(dsp_trace.parse(lines)))
