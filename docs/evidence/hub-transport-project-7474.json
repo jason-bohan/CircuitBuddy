@@ -1,0 +1,88 @@
+{
+  "transport-project-evidence.json": {
+    "evidence_kind": "7474 Renode; disposable 90 BPM RUSE project, synthetic DSP",
+    "expected_project": "Transport Probe",
+    "saved_bpm": 90,
+    "expected_hits": [
+      [
+        0,
+        67,
+        101
+      ],
+      [
+        8,
+        75,
+        97
+      ]
+    ],
+    "packs": {},
+    "directory_status": [
+      "silent",
+      null
+    ],
+    "result": "inconclusive: pack not found"
+  },
+  "transport-project-retry-evidence.json": {
+    "evidence_kind": "7474 Renode; disposable 90 BPM RUSE project, synthetic DSP",
+    "expected_project": "Transport Probe",
+    "saved_bpm": 90,
+    "expected_hits": [
+      [
+        0,
+        67,
+        101
+      ],
+      [
+        8,
+        75,
+        97
+      ]
+    ],
+    "initial_settings": [],
+    "panel_control": {
+      "first_start": false,
+      "first_stop": false,
+      "second_start": false,
+      "second_stop": false
+    },
+    "result": "inconclusive: no confirmed stopped transport before directory"
+  },
+  "transport-project-baseline-evidence.json": {
+    "enum": {
+      "pid": "0138",
+      "configuration": 1,
+      "out_ep": 1,
+      "in_ep": 129,
+      "vid": "1235"
+    },
+    "settings": [],
+    "directory": [
+      [
+        "silent",
+        null
+      ],
+      {}
+    ]
+  },
+  "transport-project-baseline-40s.json": {
+    "enum": {
+      "in_ep": 129,
+      "out_ep": 1,
+      "configuration": 1,
+      "vid": "1235",
+      "pid": "0138"
+    },
+    "settings": [],
+    "directory": [
+      [
+        "silent",
+        null
+      ],
+      {}
+    ]
+  },
+  "recorded": "2026-12-22",
+  "firmware_sha256": "726cec727bbb2c7e10b24886b8d6661d01ad82f8f55639e5d378dd6d7d2fad43",
+  "circuitbuddy_main": "9ca909d52e397050d3e275910d8e25adc21e8414",
+  "result": "inconclusive: both synthetic project and existing baseline card USB file service silent; no note proof"
+}
