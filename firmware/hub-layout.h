@@ -194,11 +194,7 @@ static void hub_layout_poll(void){
     if(!j){
         if((hl_flags&(HL_KIT|HL_HAVE))==(HL_KIT|HL_HAVE) && !(hl_flags&HL_TRIED) &&
            direct.job==DR_IDLE && !direct.quiet && !direct.kit_pending && !hpf_busy() &&
-           !(hpf(0) && hpf(0)->load_pending && direct.known_project && hub_focus>=1 && hub_focus<=7))
-            hl_start();
-        /* The project's parts file goes first only when it is about to load (a Tracks 2-8 slot in
-           front, hub-parts-file.h); with the kit in front it doesn't load, so waiting would stall the
-           restore. A layout the file brings later restages it (hub_layout_loaded). */
+           !(hpf(0) && hpf(0)->load_pending && direct.known_project))hl_start();   /* the project's file first: it may hold one */
         return;
     }
     const uint16_t waited=(uint16_t)((uint16_t)plat_ms()-j->at);
