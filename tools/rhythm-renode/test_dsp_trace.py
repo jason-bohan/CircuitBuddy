@@ -232,6 +232,14 @@ class SessionTest(unittest.TestCase):
         stock = "spi2Idle: SPI.RhythmDspBusObserver @ spi2\nspi4Idle: Mocks.DummySPISlave @ spi4\n"
         self.assertNotIn("panelKeys", t.recorder_panel_repl(stock, True))
         self.assertIn("panelKeys: SPI.RhythmPanelKeys @ spi4", t.recorder_panel_repl(stock, True, True))
+        self.assertEqual(t.parse_dsp_word("0b:71d2=000001"), (0x0B71D2, 1))
+        with self.assertRaises(ValueError):
+            t.parse_dsp_word("0b:71d2")
+        resc = t.build_resc(Path("/s"), Path("/o"), 100, "", False, True, "default", False, False, True,
+                            [(0x0B71D2, 1)])
+        self.assertIn("ReadyAfterEveryDownload true", resc)
+        self.assertIn("Poke 0x0b71d2 0x000001", resc)
+        self.assertNotIn("ReadyAfterEveryDownload", t.build_resc(Path("/s"), Path("/o"), 100, "", False, True))
 
 
 class StandInRenodeTest(unittest.TestCase):

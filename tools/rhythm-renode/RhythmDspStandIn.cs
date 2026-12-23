@@ -145,7 +145,7 @@ namespace Antmicro.Renode.Peripherals.SPI
         public void Reset()
         {
             memory.Clear();
-            BytesTransferred = Reads = Writes = BulkBytes = RingEntries = StatusQueryMatches = 0;
+            BytesTransferred = Reads = Writes = BulkBytes = RingEntries = StatusQueryMatches = Downloads = 0;
             shiftRegister = 0;
             writeAddress = -1;
             consumer = 0;
@@ -161,7 +161,7 @@ namespace Antmicro.Renode.Peripherals.SPI
         {
             StopLog();
             log = new StreamWriter(path, false, new UTF8Encoding(false), 1 << 16);
-            log.Write("# RhythmDspStandIn v1: R addr value | W addr value | RING index word0 word1 | M text\n");
+            log.Write("# RhythmDspStandIn v1: R addr value | W addr value | RING index word0 word1 | D download | M text\n");
         }
 
         public void StopLog()
@@ -242,6 +242,10 @@ namespace Antmicro.Renode.Peripherals.SPI
         public ulong BulkBytes { get; private set; }
         public ulong RingEntries { get; private set; }
         public bool Wired => wired;
+        // Off by default (the live bridge and Paired Packs keep one boot answer): answer the boot status with 1 again
+        // after each later bootstrap download. Downloads counts the preambles seen while it is on.
+        public bool ReadyAfterEveryDownload { get; set; }
+        public ulong Downloads { get; private set; }
 
         private void BeginTransfer()
         {
@@ -251,6 +255,15 @@ namespace Antmicro.Renode.Peripherals.SPI
 
         private void EndTransfer()
         {
+            if(ReadyAfterEveryDownload && !command && transferBytes == BootPreambleBytes)
+            {
+                // Core 0's bootstrap preamble starts every download: one uncommanded transfer of 30 bytes (count, address and
+                // 8 words), then the long program transfer. A card run has three downloads.
+                // the DSP was reset and will report booted again once its program runs.
+                booted = false;
+                Downloads++;
+                Log("D {0}", Downloads);
+            }
             if(transferBytes != 3)
             {
                 if(transferBytes > 6 || (transferBytes > 3 && readCommand < 0))
@@ -334,6 +347,7 @@ namespace Antmicro.Renode.Peripherals.SPI
         private const long RingConsumer = 0x0b07b6;
         private const long RingSize = 16;
         private const ulong StatusQuery = 0x80802b400000UL;
+        private const int BootPreambleBytes = 30;
 
         private readonly IMachine machine;
         private readonly Dictionary<long, long> memory = new Dictionary<long, long>();

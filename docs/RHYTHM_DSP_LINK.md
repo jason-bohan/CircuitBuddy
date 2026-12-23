@@ -139,6 +139,14 @@ About every 3.9 s the main chip writes `004189` to Y:`0x0113..0x0115` of the sel
 
 Even when nothing happens the main chip reads Y:`0x002F` of the selected core about 6,600 times a second, and reads shared `0x371D5` and `0x30001` every 9 to 18 ms. The stand-in answers 0 to all of them, and the firmware carries on. During the boot download the main chip also writes PB10, PB11 and PB12 low and PE1, PE7, PE8 and PE9 high (OBS). Which of those reset the DSP or pick the boot mode is not yet known.
 
+### Later downloads and the sample requests
+
+With a card the main chip downloads the DSP program three times (about 0.50, 1.07 and 1.76 s). Each download starts with one uncommanded transfer of 30 bytes (count, address and 8 words), then the long program transfer. By default the stand-in answers the boot status (Y:0x002B) with 1 only once, as the live bridge has always done. `ReadyAfterEveryDownload` (dsp_trace `--ready-every-boot`) answers it again after each 30-byte preamble. Measured on a card run with it on (2026-12-23):
+- After download 2 the main chip polls X:0x4E90..0x4E97 for 277 ms; they stay 0 and it downloads a third time.
+- After download 3 it reads the card: 1,548 single-block reads (about 775 KB) between 1.82 and 2.19 s. The pack in the test card has 80 WAVs, 12.6 MB in all, so this is not the samples themselves. Nothing crosses SPI2 in bulk, and the main chip's SDRAM at 0xC0000000 stays empty.
+- During those reads it polls 0B:0x71D2 80 times. With the word at 0 it only polls. Preset to 1 (`--dsp-word 0b:71d2=000001`, a word only the DSP writes), it writes one request per poll to 0B:0x72F8, the 16-bit index 0..79 in the high bits and 1 in the low bits: one per sample.
+- Either way it then clears a 192-word table at 0B:0x0140..0x01FF (64 slots of 3 words?) and goes on to the project. No sample data reaches the DSP, and banks 05 and 08..0F are never written.
+
 ### Panel switches
 
 `RhythmPanelKeys` on SPI4 answers the panel scan: 28 bytes per scan, four transfers of 7 bytes, the first of them switch bank 3. A switch is named here by its scan position (0-27) and bit, which is what `Press(position, bit)`, the `panel` scenario step and `renode_usb_server`'s `panel_press` command take. Found by pressing each bit on the emulator (`--scenario panelsweep`, 2026-12-23):

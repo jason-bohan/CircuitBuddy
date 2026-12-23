@@ -80,7 +80,8 @@ def card_repl(image: str, size: int) -> str:
 
 
 def build_resc(stage: Path, out: Path, boot_ms: int, ports: str, wsl: bool, stand_in: bool = False,
-               scenario: str = "default", card: bool = False, raw: bool = False) -> str:
+               scenario: str = "default", card: bool = False, raw: bool = False, ready_every_boot: bool = False,
+               dsp_words=()) -> str:
     p = to_wsl_path if wsl else str
     s, o, h = p(stage), p(out), p(HERE)
     model, log = ("RhythmDspStandIn.cs", "stand-in.txt") if stand_in else ("RhythmDspRecorder.cs", "trace.txt")
@@ -96,6 +97,10 @@ def build_resc(stage: Path, out: Path, boot_ms: int, ports: str, wsl: bool, stan
         board, sd = f"machine LoadPlatformDescription @{s}/panel-board.repl\n", ""
         qspi = f"include @{s}/STM32F7_QuadSPI.cs\n"
     raw_arg = f", raw_path='{o}/trace.txt'" if stand_in and raw else ""
+    ready = "sysbus.spi2.spi2Idle ReadyAfterEveryDownload true\n" if stand_in and ready_every_boot else ""
+    for key, value in dsp_words:
+        # A word only the DSP writes, preset in the stand-in (it answers reads with it until the main chip writes it).
+        ready += f"sysbus.spi2.spi2Idle Poke 0x{key:06x} 0x{value:06x}\n"
     hooks = ""
     for port in ports:
         hooks += (f'sysbus SetHookBeforePeripheralWrite gpioPort{port} '
@@ -107,7 +112,7 @@ include @{h}/{model}
 {qspi}machine LoadPlatformDescription @{s}/flash-board.repl
 machine LoadPlatformDescription @{s}/rhythm-usb.repl
 machine LoadPlatformDescription @{o}/rhythm-panel-recorder.repl
-{sd}sysbus LoadBinary @{s}/nor.bin 0x90000000
+{sd}{ready}sysbus LoadBinary @{s}/nor.bin 0x90000000
 sysbus LoadBinary @{s}/rhythm.bin 0x08010000
 sysbus.cpu VectorTableOffset 0x08010000
 sysbus.cpu SP 0x20050000
@@ -117,6 +122,14 @@ python "execfile('{h}/dsp_trace_session.py')"
 python "run_dsp_capture(self.Machine, '{o}/{log}', '{o}/summary.json', boot_ms={boot_ms}, scenario='{scenario}'{raw_arg})"
 quit
 """
+
+
+def parse_dsp_word(text: str):
+    """'0b:71d2=000001' -> (0x0b71d2, 1): a command-frame key (bank, 16-bit address) and a 24-bit value."""
+    m = re.fullmatch(r"([0-9a-fA-F]{1,2}):([0-9a-fA-F]{1,4})=([0-9a-fA-F]{1,6})", text.strip())
+    if not m or int(m.group(1), 16) > 0x7f:
+        raise ValueError(f"expected BANK:ADDR=VALUE in hex, e.g. 0b:71d2=000001: {text!r}")
+    return (int(m.group(1), 16) << 16) | int(m.group(2), 16), int(m.group(3), 16)
 
 
 def run(args) -> int:
@@ -138,11 +151,16 @@ def run(args) -> int:
         (out / "sd.repl").write_text(card_repl(to_wsl_path(image) if wsl else str(image), image.stat().st_size),
                                      encoding="utf-8")
     resc = out / "dsp_trace.resc"
+    if args.dsp_word and not args.stand_in:
+        sys.exit("--dsp-word goes with --stand-in")
+    if args.ready_every_boot and not args.stand_in:
+        sys.exit("--ready-every-boot goes with --stand-in")
     if args.raw and not args.stand_in:
         sys.exit("--raw goes with --stand-in (the recorder always writes trace.txt)")
     ports = "" if args.no_gpio or (args.stand_in and not args.raw) else gpio_ports((stage / "panel-board.repl").read_text(encoding="utf-8", errors="replace"))
     resc.write_text(build_resc(stage, out, args.boot_ms, ports, wsl, args.stand_in, args.scenario,
-                                bool(args.card), args.raw), encoding="utf-8")
+                                bool(args.card), args.raw, args.ready_every_boot,
+                                [parse_dsp_word(w) for w in args.dsp_word]), encoding="utf-8")
     if wsl:
         cmd = ["wsl", "bash", "-c", f"cd {to_wsl_path(stage)} && {args.renode} --disable-xwt --plain --console {to_wsl_path(resc)}"]
     else:
@@ -466,6 +484,8 @@ def stand_in_report(path: Path, hide_values=("boot",)):
                 cur["writes"].append(addr if cur["marker"] in hide_values else f"{addr}={value}")
             elif kind == "RING":
                 cur["ring"].append(rest if cur["marker"] not in hide_values else rest.split(" ")[0])
+            elif kind == "D":
+                cur["writes"].append(f"(download {rest}: boot status answered again)")
             else:
                 raise ValueError(f"unknown stand-in line: {line!r}")
     out.append(cur)
@@ -564,6 +584,11 @@ def main(argv=None) -> int:
     r.add_argument("--card", help="SD card image to attach, read-only (writes stay in memory)")
     r.add_argument("--stand-in", action="store_true",
                    help="use the memory-backed stand-in (RhythmDspStandIn) instead of the recorder")
+    r.add_argument("--ready-every-boot", action="store_true",
+                   help="with --stand-in: answer the boot status again after every bootstrap download "
+                        "(RhythmDspStandIn.ReadyAfterEveryDownload; off in the live bridge)")
+    r.add_argument("--dsp-word", action="append", default=[], metavar="BANK:ADDR=VALUE",
+                   help="with --stand-in: preset a DSP-owned word, e.g. 0b:71d2=000001 (hex, repeatable)")
     r.add_argument("--raw", action="store_true",
                    help="with --stand-in: also write trace.txt in the recorder's format, for decode and extract "
                         "(a card run needs the stand-in to keep the DSP booted)")
