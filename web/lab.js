@@ -2091,7 +2091,7 @@ function externalSampleError(error){
 let sampleRecSlot=8,sampleRecTake=null,sampleRecPreview=null,sampleRecEpoch=0,exportingResample=false;
 let sampleRecThresholdEnabled=false;
 let sampleRecPadEnabled=false;
-let sampleRecLoopEnabled=false,sampleRecLoopOwner=null;
+let sampleRecGateEnabled=false,sampleRecLoopEnabled=false,sampleRecReverseEnabled=false,sampleRecLoopOwner=null;
 function stopSampleRecPreview(){
  sampleRecLoopOwner=null;
  if(sampleRecPreview){sampleRecPreview.stop();sampleRecPreview=null;}
@@ -2149,9 +2149,11 @@ function paintSampleRec(covered){
  sampleRecSource.disabled=sampleRecDevice.disabled=!!sampleRecTake;
  download.hidden=sampleRecGrid.hidden;
  download.disabled=sampleRecGrid.hidden||exportingResample||!!sampleRecTake||!sampleRecSlots[sampleRecSlot];
- download.title=sampleRecSlots[sampleRecSlot]?"Save the selected take as a mono WAV":"Record and select a take first";
- $("sampleRecLoop").disabled=!!sampleRecTake;
- $("sampleRecLoop").setAttribute("aria-pressed",String(sampleRecLoopEnabled));
+ download.title=sampleRecSlots[sampleRecSlot]?"Save the selected take as a mono WAV in its original direction":"Record and select a take first";
+ for(const [id,enabled] of [["sampleRecGate",sampleRecGateEnabled],["sampleRecLoop",sampleRecLoopEnabled],["sampleRecReverse",sampleRecReverseEnabled]]){
+   $(id).disabled=!!sampleRecTake;
+   $(id).setAttribute("aria-pressed",String(enabled));
+ }
  if(sampleRecGrid.hidden){
    if(sampleRecTake||sampleRecPreview||sampleRecLoopOwner)cancelSampleRec();
    return;
@@ -2160,7 +2162,9 @@ function paintSampleRec(covered){
  const empty=sampleRecSlot>=names.length&&!sampleRecSlots[sampleRecSlot];
  const limit=sampleRecLimit();
  sampleRecFixedPanel.hidden=!empty||!!take;
- sampleRecInputPads.hidden=!external||!empty||!!take;
+ sampleRecInputPads.hidden=!!take;
+ sampleRecThresholdPad.hidden=sampleRecAttenuator.hidden=!external||!empty;
+ sampleRecSourcePad.setAttribute("aria-pressed",String(!external));
  sampleRecThresholdPad.setAttribute("aria-pressed",String(sampleRecThresholdEnabled));
  sampleRecAttenuator.setAttribute("aria-pressed",String(sampleRecPadEnabled));
  sampleRecFixedToggle.setAttribute("aria-pressed",String(sampleRecFixed));
@@ -2186,8 +2190,9 @@ function paintSampleRec(covered){
  const detail=take?.pending?(external?"Allow access to the audio input · press Record to cancel":"Preparing…"):
    take?.armed?"Armed · waiting for input above −54 dBFS · press Record to cancel":
    take?.finishing?"Finishing…":take?"Recording"+(take.attenuate?" · input pad −12 dB":"")+" · press Record to stop":
-   !empty?(sampleRecLoopEnabled&&sampleRecSlots[sampleRecSlot]?
-     "Hold this pad to audition the loop":"Audition · select an empty slot to record"):
+   !empty?((sampleRecLoopEnabled||sampleRecGateEnabled)&&sampleRecSlots[sampleRecSlot]?
+     (sampleRecLoopEnabled?"Hold this pad to audition the loop":"Hold this pad to audition until release"):
+     "Audition · select an empty slot to record"):
    limit===null?"Fixed take exceeds eight seconds · choose fewer steps":
    sampleRecFixed?"Fixed · "+sampleRecLength+" steps · "+showSampleRecSeconds(limit)+" seconds":
    "Empty slot · up to "+resampleSeconds+" seconds";
@@ -2203,10 +2208,13 @@ async function selectSampleRecSlot(i,owner=null){
    if(token!==sampleRecEpoch||sampleRecGrid.hidden)return;
    const source=rig.ctx.createBufferSource();
    const clip=sampleRecSlots[i];
-   source.buffer=clip?.audio??rig.drums[i];
-   source.loop=!!owner;
-   const [start,end]=clip?sampleRecWindow(clip):[0,source.buffer.length],rate=source.buffer.sampleRate;
-   if(owner){source.loopStart=start/rate;source.loopEnd=end/rate;}
+   const original=clip?.audio??rig.drums[i],rate=original.sampleRate;
+   source.buffer=sampleRecReverseEnabled?rig.reverseDrum(original):original;
+   source.loop=!!owner&&sampleRecLoopEnabled;
+   const [start,end]=clip?sampleRecWindow(clip):[0,original.length];
+   // Reverse the same source interval, not a different window of the full take.
+   const from=sampleRecReverseEnabled?original.length-end:start,to=sampleRecReverseEnabled?original.length-start:end;
+   if(source.loop){source.loopStart=from/rate;source.loopEnd=to/rate;}
    const gain=rig.ctx.createGain();
    gain.gain.value=sampleRecSlots[i]?1:.55;
    source.connect(gain);gain.connect(rig.ctx.destination);
@@ -2215,15 +2223,21 @@ async function selectSampleRecSlot(i,owner=null){
      if(sampleRecPreview===source)sampleRecPreview=null;
    };
    sampleRecPreview=source;
-   if(owner)source.start(0,start/rate);
-   else source.start(0,start/rate,(end-start)/rate);
+   if(source.loop)source.start(0,from/rate);
+   else source.start(0,from/rate,(to-from)/rate);
  }catch(error){if(token===sampleRecEpoch)msg("Could not audition sample · "+error.message);}
 }
-$("sampleRecLoop").onclick=()=>{
+function sampleRecAuditionMode(change){
  if(sampleRecGrid.hidden||sampleRecTake)return;
- sampleRecLoopEnabled=!sampleRecLoopEnabled;
- sampleRecEpoch++;stopSampleRecPreview();render();
-};
+ change();sampleRecEpoch++;stopSampleRecPreview();render();
+}
+$("sampleRecGate").onclick=()=>sampleRecAuditionMode(()=>{
+ sampleRecGateEnabled=!sampleRecGateEnabled;if(sampleRecGateEnabled)sampleRecLoopEnabled=false;
+});
+$("sampleRecLoop").onclick=()=>sampleRecAuditionMode(()=>{
+ sampleRecLoopEnabled=!sampleRecLoopEnabled;if(sampleRecLoopEnabled)sampleRecGateEnabled=false;
+});
+$("sampleRecReverse").onclick=()=>sampleRecAuditionMode(()=>{sampleRecReverseEnabled=!sampleRecReverseEnabled;});
 $("downloadResample").onclick=async ()=>{
  const slot=sampleRecSlot,clip=sampleRecSlots[slot];
  if(sampleRecGrid.hidden||!clip||sampleRecTake||exportingResample)return;
@@ -2303,12 +2317,15 @@ async function toggleSampleRec(){
 for(let i=0;i<sampleRecSlots.length;i++){
  const button=el("button",sampleRecGrid,"pad",String(i+1));
  button.type="button";sampleRecPads.push(button);
- const canLoop=()=>sampleRecLoopEnabled&&!sampleRecGrid.hidden&&!sampleRecTake&&!!sampleRecSlots[i];
- let pointer=null,key=null,owner=null;
+ const canHold=()=>(sampleRecLoopEnabled||sampleRecGateEnabled)&&!sampleRecGrid.hidden&&!sampleRecTake&&!!sampleRecSlots[i];
+ let pointer=null,key=null,owner=null,heldPointerClick=false;
  const begin=()=>{owner={};void selectSampleRecSlot(i,owner);};
  const end=()=>{releaseSampleRecLoop(owner);owner=null;};
  button.addEventListener("pointerdown",event=>{
-   if(event.button!==0||!canLoop()||pointer!==null||key!==null)return;
+   if(event.button!==0||pointer!==null||key!==null)return;
+   heldPointerClick=false;
+   if(!canHold())return;
+   heldPointerClick=true;
    event.preventDefault();button.setPointerCapture(event.pointerId);pointer=event.pointerId;begin();
  });
  for(const eventName of ["pointerup","pointercancel","lostpointercapture"])button.addEventListener(eventName,event=>{
@@ -2316,7 +2333,7 @@ for(let i=0;i<sampleRecSlots.length;i++){
    pointer=null;end();
  });
  button.addEventListener("keydown",event=>{
-   if(!canLoop()||!["Enter","Space"].includes(event.code))return;
+   if(!canHold()||!["Enter","Space"].includes(event.code))return;
    event.preventDefault();
    if(!event.repeat&&key===null&&pointer===null){key=event.code;begin();}
  });
@@ -2325,7 +2342,12 @@ for(let i=0;i<sampleRecSlots.length;i++){
    event.preventDefault();key=null;end();
  });
  button.addEventListener("blur",()=>{if(key!==null){key=null;end();}});
- button.onclick=()=>{if(!canLoop())void selectSampleRecSlot(i);};
+ button.onclick=event=>{
+   // The click following a held-pad release is part of that same gesture,
+   // even if another finger changed the audition mode while it was held.
+   if(event.detail>0&&heldPointerClick){heldPointerClick=false;return;}
+   if(!canHold())void selectSampleRecSlot(i);
+ };
 }
 const sampleRecLower=el("div",sampleRecGrid,"sample-rec-lower");
 const sampleRecProgress=el("div",sampleRecLower,"grid sample-rec-progress");
@@ -2350,7 +2372,7 @@ sampleRecThresholdPad.type="button";sampleRecThresholdPad.dataset.sampleRecThres
 sampleRecThresholdPad.setAttribute("aria-label","Recording threshold");
 sampleRecThresholdPad.title="Start when external input reaches −54 dBFS";
 sampleRecThresholdPad.onclick=()=>{
- if(sampleRecGrid.hidden||sampleRecInputPads.hidden)return;
+ if(sampleRecGrid.hidden||sampleRecInputPads.hidden||sampleRecThresholdPad.hidden)return;
  sampleRecThresholdEnabled=!sampleRecThresholdEnabled;render();
 };
 const sampleRecAttenuator=el("button",sampleRecInputPads,"pad","−12");
@@ -2358,8 +2380,16 @@ sampleRecAttenuator.type="button";sampleRecAttenuator.dataset.sampleRecPad="";
 sampleRecAttenuator.setAttribute("aria-label","Input pad −12 dB");
 sampleRecAttenuator.title="Reduce the recorded take by 12 dB; input clipping is unchanged";
 sampleRecAttenuator.onclick=()=>{
- if(sampleRecGrid.hidden||sampleRecInputPads.hidden)return;
+ if(sampleRecGrid.hidden||sampleRecInputPads.hidden||sampleRecAttenuator.hidden)return;
  sampleRecPadEnabled=!sampleRecPadEnabled;render();
+};
+const sampleRecSourcePad=el("button",sampleRecInputPads,"pad","RSP");
+sampleRecSourcePad.type="button";sampleRecSourcePad.dataset.sampleRecSource="";
+sampleRecSourcePad.setAttribute("aria-label","Pad 31 · Resample source");
+sampleRecSourcePad.title="Internal Resample (on) or external input (off); no microphone request until Record";
+sampleRecSourcePad.onclick=()=>{
+ if(sampleRecGrid.hidden||sampleRecTake)return;
+ sampleRecSource.value=sampleRecExternal()?"resample":"external";sampleRecSource.onchange();
 };
 const sampleRecFixedPanel=el("div",sampleRecLower,"grid sample-rec-fixed");
 sampleRecFixedPanel.hidden=true;
