@@ -10,13 +10,13 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-from chain import Chain, build_serve_host  # noqa: E402
-from hub_walkthrough import CB_FILES, CB_DRUM  # noqa: E402
-from rhythm_card import project  # noqa: E402
-from test_kit_chain import CARD, title_hash  # noqa: E402
+from chain import Chain, build_serve_host
+from hub_walkthrough import CB_DRUM, CB_FILES
+from rhythm_card import project
+from test_kit_chain import CARD, title_hash
 
 try:
-    import unicorn  # noqa: F401
+    import unicorn
 except ImportError:
     unicorn=None
 
@@ -47,6 +47,7 @@ class HubDrumSamplePicker(unittest.TestCase):
                 app.write_text(source.replace(needle,needle+'''
     else if(!strcmp(what,"pick_preview_frames"))*got=cb_preview_frames;
     else if(!strcmp(what,"pick_sel"))*got=cb_sel;
+    else if(!strcmp(what,"pick_loading"))*got=cb_loading;
     else if(!strcmp(what,"pick_replacing"))*got=cb_replacing;
     else if(!strcmp(what,"pick_channel"))*got=direct.channels[1];
     else if(!strcmp(what,"pick_room0"))*got=test_swap_room=0;
@@ -179,6 +180,166 @@ class HubDrumSamplePicker(unittest.TestCase):
         self.assertEqual(self.writes(before),[])
         self.assertEqual(c.fm1_value("direct_slot"),1)
         self.assertEqual(c.card.writes,[])
+
+    def retry_retired_choice(self):
+        c=self.c
+        self.assertEqual(c.fm1_value("cb_page"),CB_DRUM)
+        self.assertEqual(c.fm1_value("pick_replacing"),0)
+        self.assertEqual(c.fm1_value("direct_job"),0)
+        self.assertFalse(c.card.session)
+        self.assertEqual(c.fm1_value("pick_preview_frames"),0)
+        self.assertEqual(c.fm1_value("direct_slot"),1)
+        # Retap the verified original row before deliberately reopening the picker.
+        c.rhythm.pad(8);c.pump(60);c.rhythm.pad(8,0);c.pump(1500)
+        self.assertEqual(c.fm1_value("direct_title"),title_hash("Snare.wav"))
+        self.assertEqual(c.fm1_value("direct_view"),1)
+        self.open()
+        before=len(c.hub_log)
+        c.fm1_tap("SEL");c.pump(1500)
+        self.assertEqual(self.writes(before),[[0xb0+self.ch,8,2]])
+        self.assertEqual(c.fm1_value("direct_title"),title_hash("Other.wav"))
+        self.assertEqual(c.fm1_value("direct_slot"),2)
+        self.assertEqual(c.card.writes,[])
+
+    def test_pending_selection_retires_at_unsafe_transport_edge(self):
+        for i,(status,pulse) in enumerate(((0xfa,False),(0xfb,False),(0xf8,False),
+                                           (0xfa,True),(0xfb,True),(0xf8,True))):
+            with self.subTest(status=status,pulse=pulse):
+                if i:self.setUp()
+                self.open();c=self.c
+                original=c.rhythm.receive;held=[]
+                def defer(msg,original=original,held=held):
+                    replies=original(msg)
+                    if msg==SETTINGS and not held:
+                        held.extend(replies)
+                        return []
+                    return replies
+                c.rhythm.receive=defer
+                c.fm1_tap("SEL");c.pump(80)
+                self.assertTrue(held,c.hub_log_text(20))
+                self.assertEqual(c.fm1_value("direct_job"),22)
+                c.rhythm.receive=original
+                before=len(c.hub_log)
+                c._hub_in([status])
+                if pulse:c._hub_in([0xfc])
+                for reply in held:c._hub_in(reply)
+                c.pump(500)
+                self.assertEqual(self.writes(before),[])
+                self.assertEqual(c.fm1_value("direct_slot"),1)
+                c.fm1_tap("SEL");c.pump(500)
+                self.assertEqual(self.writes(before),[])
+                if not pulse:c._hub_in([0xfc]);c.pump(60)
+                c._hub_in([0xf8]);c.pump(60)
+                self.retry_retired_choice()
+                c.close()
+
+    def test_idle_clock_after_confirmed_stop_allows_pending_selection(self):
+        c=self.c
+        c._hub_in([0xfc]);c.pump(50)
+        self.open()
+        original=c.rhythm.receive;held=[]
+        def defer(msg):
+            replies=original(msg)
+            if msg==SETTINGS and not held:
+                held.extend(replies)
+                return []
+            return replies
+        c.rhythm.receive=defer
+        c.fm1_tap("SEL");c.pump(80)
+        self.assertTrue(held,c.hub_log_text(20))
+        c.rhythm.receive=original
+        before=len(c.hub_log)
+        c._hub_in([0xf8])
+        for reply in held:c._hub_in(reply)
+        c.pump(1500)
+        self.assertEqual(self.writes(before),[[0xb0+self.ch,8,2]])
+        self.assertEqual(c.fm1_value("direct_title"),title_hash("Other.wav"))
+        self.assertEqual(c.card.writes,[])
+
+    def test_short_pulse_retires_idle_picker_and_audition(self):
+        for i,preview in enumerate((False,True)):
+            with self.subTest(preview=preview):
+                if i:self.setUp()
+                c=self.c;self.open()
+                if preview:
+                    c.fm1_tap("PLAY");c.pump(400)
+                    self.assertGreater(c.fm1_value("pick_preview_frames"),100)
+                before=len(c.hub_log)
+                self.assertEqual(c.fm1_value("direct_job"),0)
+                c._hub_in([0xfa]);c._hub_in([0xfc]);c.pump(500)
+                self.assertEqual(c.fm1_value("cb_page"),CB_DRUM)
+                self.assertEqual(c.fm1_value("pick_preview_frames"),0)
+                self.assertEqual(self.writes(before),[])
+                c.fm1_tap("SEL");c.pump(400)
+                self.assertEqual(self.writes(before),[])
+                self.retry_retired_choice()
+                c.close()
+
+    def test_short_pulse_retires_queued_preview(self):
+        c=self.c;self.open()
+        original=c.rhythm.receive;held=[]
+        def defer(msg):
+            replies=original(msg)
+            if msg==SETTINGS and not held:
+                held.extend(replies)
+                return []
+            return replies
+        c.rhythm.receive=defer
+        c.fm1_tap("SEL");c.pump(80)
+        self.assertTrue(held,c.hub_log_text(20))
+        c.rhythm.receive=original
+        # Move away from the pending choice; the next preview is queued
+        # behind the quiet window for the old settings reply.
+        c.fm1_turn("SELECT",-1);c.pump(10)
+        self.assertEqual(c.fm1_value("pick_sel"),1)
+        c.fm1_tap("PLAY")
+        self.assertEqual(c.fm1_value("direct_job"),0)
+        self.assertEqual(c.fm1_value("pick_loading"),1)
+        self.assertFalse(c.card.session)
+        before=len(c.hub_log)
+        c._hub_in([0xfa]);c._hub_in([0xfc])
+        for reply in held:c._hub_in(reply)
+        c.pump(1000)
+        sent=[m for _,way,m in c.hub_log[before:] if way=="F->R"]
+        self.assertNotIn([240,0,32,41,1,99,3,64,247],sent)
+        self.assertEqual(self.writes(before),[])
+        self.retry_retired_choice()
+
+    def test_short_pulse_retires_picker_file_read(self):
+        prefix=[240,0,32,41,1,99,3]
+        for i,stage in enumerate(("directory","preview-open","preview-footer")):
+            with self.subTest(stage=stage):
+                if i:self.setUp()
+                c=self.c
+                if stage!="directory":self.open()
+                original=c.card.answer;held=[]
+                def defer(msg,original=original,held=held,stage=stage):
+                    replies=original(msg)
+                    if not held and ((stage=="directory" and msg[:8]==prefix+[11])
+                                     or (stage=="preview-open" and msg[:8]==prefix+[64])):
+                        held.extend(replies or [])
+                        return []
+                    if stage=="preview-footer" and msg[:8]==prefix+[1] and not held:
+                        held.extend(r for r in replies or [] if r[:8]==prefix+[3])
+                        return [r for r in replies or [] if r[:8]!=prefix+[3]]
+                    return replies
+                c.card.answer=defer
+                c.fm1_tap("SEL" if stage=="directory" else "PLAY");c.pump(100)
+                self.assertTrue(held,c.hub_log_text(30))
+                self.assertTrue(c.card.session)
+                c.card.answer=original
+                before=len(c.hub_log)
+                c._hub_in([0xfa]);c._hub_in([0xfc])
+                for reply in held:c._hub_in(reply)
+                c.pump(500)
+                self.assertFalse(c.card.session)
+                sent=[m for _,way,m in c.hub_log[before:] if way=="F->R"]
+                self.assertEqual(sent.count(prefix+[65,247]),1)
+                self.assertFalse(any(m[:8] in (prefix+[64],prefix+[11],prefix+[1]) for m in sent))
+                self.assertEqual(self.writes(before),[])
+                self.assertEqual(c.fm1_value("cb_page"),CB_DRUM)
+                self.retry_retired_choice()
+                c.close()
 
     def test_busy_usb_after_settings_refuses_until_explicit_retry(self):
         self.open();c=self.c;before=len(c.hub_log)

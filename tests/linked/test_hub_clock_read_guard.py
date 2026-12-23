@@ -229,6 +229,54 @@ class HubClockReadGuard(unittest.TestCase):
                     self.assertEqual(c.card.samples, before)
                     c.close()
 
+    def test_queued_pack_browse_retires_at_unsafe_transport_edge(self):
+        for i,(status,stop_first,pulse) in enumerate(((0xfa,False,False),
+                                                     (0xfa,False,True),
+                                                     (0xf8,True,False))):
+            with self.subTest(status=status,stop_first=stop_first,pulse=pulse):
+                if i:self.setUp()
+                c=self.c;self.open_files()
+                if stop_first:self.event(0xfc)
+                original=c.card.answer;held=[]
+                def defer(msg,original=original,held=held):
+                    replies=original(msg)
+                    if msg[:8]==PREFIX+[64] and not held:
+                        held.extend(replies or [])
+                        return []
+                    return replies
+                c.card.answer=defer
+                c.fm1_tap("PLAY");c.pump(80)
+                self.assertTrue(held,c.hub_log_text(20))
+                self.assertEqual(c.fm1_value("direct_job"),21)
+                c.card.answer=original
+                c.fm1_tap("EDIT")  # replacement Packs request waits for quiet
+                self.assertEqual(c.fm1_value("cb_page"),CB_PACKS)
+                self.assertEqual(c.fm1_value("direct_job"),0)
+                self.assertEqual(c.fm1_value("guard_lease"),1)
+                self.assertFalse(c.card.session)
+                start=len(c.hub_log)
+                before=dict(c.card.samples)
+                c._hub_in([status])
+                if pulse:c._hub_in([0xfc])
+                for reply in held:c._hub_in(reply)
+                c.pump(1000)
+                if not stop_first:
+                    self.assertEqual(self.sessions(start,64),0)
+                    self.assertEqual(c.fm1_value("guard_lease"),0)
+                    self.assertEqual(c.fm1_value("cb_rows"),0)
+                    self.assertEqual(c.fm1_value("guard_preview"),0)
+                    self.assertFalse(c.card.session)
+                    if not pulse:self.event(0xfc)
+                    self.event(0xf8)
+                    c.fm1_tap("EDIT");c.pump(500)
+                self.assertEqual(self.sessions(start,64),1)
+                self.assertEqual(c.fm1_value("cb_rows"),1)
+                self.assertEqual(c.fm1_value("guard_lease"),0)
+                self.assertFalse(c.card.session)
+                self.assertEqual(c.card.samples,before)
+                self.assertEqual(c.card.writes,[])
+                c.close()
+
     def test_clock_only_arriving_mid_preview_cancels_lease_and_late_data(self):
         c=self.c;self.open_files()
         answer=c.card.answer;held=[]
