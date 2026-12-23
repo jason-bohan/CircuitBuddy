@@ -771,7 +771,9 @@ static void cb_live_roll(const uint8_t *p,unsigned n){
     memcpy(cb_roll_notes,p+13,32);cb_roll_selected=127;cb_roll_dirty=1;
     if(!cb_track_fx && !cb_track_two_bass_panel() && cb_page!=CB_RESAMPLE && cb_page!=CB_DRUM && (!cb_roll_present || ((cb_page==CB_SYNTH || cb_page==CB_BASS || cb_page==CB_ORGAN || cb_page==CB_FM || cb_page==CB_CHORD || cb_page==CB_FORMANT) && cb_live_state))){cb_roll_present=1;cb_enter(CB_ROLL);}
 }
+static int hp_hit_scan(unsigned encoded);
 static void cb_hit_scan(unsigned encoded){
+    if(hp_hit_scan(encoded))return;
     uint8_t lock[]={240,125,67,66,85,cb_slot_number,cb_detail_step,cb_detail_pitch,0,247};
     if(encoded)lock[8]=encoded-1;else lock[8]=247;
     plat_sysex_send(lock,encoded?sizeof lock:sizeof lock-1);
@@ -780,13 +782,14 @@ static void cb_hit_scan(unsigned encoded){
 static unsigned cb_roll_detail_active(unsigned *step_out,unsigned *pitch_out,unsigned *gate_out){
     unsigned poly=cb_live_state && cb_poly_ready;
     unsigned selected=cb_detail_step<16?cb_detail_step:cb_roll_selected;
-    unsigned pitch=selected<16?(poly && cb_detail_step<16?cb_detail_pitch:cb_roll_notes[2*selected]):0;
+    unsigned held_detail=cb_detail_step<16 && !cb_roll_nav && cb_detail_pitch>=29 && cb_detail_pitch<=103;
+    unsigned pitch=selected<16?((held_detail || (poly && cb_detail_step<16))?cb_detail_pitch:cb_roll_notes[2*selected]):0;
     if(!pitch && poly && selected<16)for(unsigned i=0;i<cb_segment_count;i++)
         if(cb_segments[i].start==selected*6){pitch=cb_segments[i].pitch;break;}
     if(step_out)*step_out=selected;
     if(pitch_out)*pitch_out=pitch;
     if(gate_out){
-        unsigned g=(poly && cb_detail_step<16)?cb_detail_gate:(selected<16?cb_roll_notes[2*selected+1]:0);
+        unsigned g=(held_detail || (poly && cb_detail_step<16))?cb_detail_gate:(selected<16?cb_roll_notes[2*selected+1]:0);
         if(!g && poly && selected<16)for(unsigned i=0;i<cb_segment_count;i++)
             if(cb_segments[i].start==selected*6){g=cb_segments[i].length;break;}
         *gate_out=g;
@@ -1559,7 +1562,7 @@ static void cb_input(void){
         const unsigned held=cb_roll_held();
         if(held){if(k1)cb_roll_edit(1,k1);if(k2)cb_roll_edit(2,k2);}
         else if(k1||k2)cb_roll_move(k1,k2);
-        if(k3 && held && cb_live_state && !cb_bass_view(cb_page) && !cb_chord_view(cb_page) && !cb_organ_view(cb_page)){
+        if(k3 && held && cb_live_state && (cb_slot_kind==2 || (!cb_slot_number && !cb_slot_kind))){
             unsigned next=cb_bound((int)(cb_detail_scan?cb_detail_scan-1:cb_scan)+k3,127);
             cb_hit_scan(next+1);
         }else if(k3)cb_gesture(k3>0?5:4); /* Selecting a take mode must not also move the underlying patch. */
@@ -2758,6 +2761,13 @@ int app_expect(const char *what,int *got){
     else if(!strcmp(what,"wu_doubled"))*got=wu_count;
     else if(!strcmp(what,"cb_roll_zoom"))*got=(int)cb_roll_zoom;
     else if(!strcmp(what,"cb_roll_selected"))*got=(int)cb_roll_selected;
+    else if(!strncmp(what,"wts_voice_scan_",15)){
+        unsigned pitch=0;
+        for(const char *p=what+15;*p;p++){if(*p<'0'||*p>'9'||pitch>103)return 0;pitch=pitch*10+*p-'0';}
+        if(pitch<29||pitch>103)return 0;
+        *got=(int)wts_hit_scan[wts_focus][pitch-29];
+    }
+    else if(!strcmp(what,"cb_detail_scan"))*got=(int)cb_detail_scan;
     else if(!strcmp(what,"cb_detail_gate"))*got=(int)cb_detail_gate;
     else if(!strcmp(what,"cb_detail_vel"))*got=(int)cb_detail_vel;
     else if(!strcmp(what,"cb_roll_base"))*got=(int)cb_roll_base;

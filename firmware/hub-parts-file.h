@@ -10,6 +10,9 @@
  *   then 14 records, the Verse's Tracks 2-8 and then the Fill's: bars, note count (16 bits)
  *   and that many notes of 4 bytes (step, pitch, velocity, gate), as hub-parts.h holds them.
  *   Version 1 (before Track 2 had a part) has 12 records, Tracks 3-8; it still loads.
+ *   Optional flag bit 2 extends every note in v2 with one byte of Scan:
+ *   0 inherits the lane patch, 1..128 locks Scan at 0..127. Unlocked-only
+ *   saves keep the old four-byte records exactly; flag readers reject unknown flags.
  *   With flags bit 1, Buddy Grid's saved kit layout follows: 8 pad positions and the shape
  *   (hub-layout.h). SAVE on the Finger Drums page writes the file too, to keep the layout.
  *   With flags bit 3, the rack follows (after the layout when bit 1 is set too): 8 entries of
@@ -44,13 +47,14 @@
 #define HPF_RECORDS (2u*HP_PARTS)
 #define HPF_RACK_ENTRY 11u
 #define HPF_RACK (8u*HPF_RACK_ENTRY)
-#define HPF_FLAGS 0xbu          /* bit 0 Fill, bit 1 kit layout, bit 3 rack */
+#define HPF_SCAN 4u
+#define HPF_FLAGS 0xfu          /* bit 0 Fill, bit 1 kit layout, bit 2 Scan, bit 3 rack */
 enum { HPF_IDLE, HPF_LOAD_SETTINGS, HPF_LOAD_LIST, HPF_READING, HPF_SAVE_SETTINGS, HPF_SAVE_LIST,
        HPF_VERIFY, HPF_BEGIN, HPF_HEADER, HPF_STREAM, HPF_BLOCK_ACK, HPF_CRC, HPF_NAME };
 struct hpf_state {
     uint8_t phase, slot[2], tried, target, block, glen, gi, grp[7];
     uint8_t load_pending, flags, pack, project;
-    uint8_t rd_rec, rd_hdr, rd_bad, rd_nb, rd_note[4], rd_flags, rd_parts, rd_bars, rd_layout[9], rd_rk, rd_rack[HPF_RACK]; /* rd_parts: records per section */
+    uint8_t rd_rec, rd_hdr, rd_bad, rd_nb, rd_note[5], rd_flags, rd_parts, rd_bars, rd_layout[9], rd_rk, rd_rack[HPF_RACK]; /* rd_parts: records per section */
     uint16_t gen[2], newgen, readgen, size, pos, block_len, wire, wire_len, crc_lo, crc_hi;
     uint16_t rd_size, rd_left, rd_count;
     uint16_t cur_rec, cur_note, cur_sub, notes;   /* the write's cursor through the records */
@@ -232,7 +236,7 @@ static void hpf_read_byte(unsigned pos,uint8_t b){
     unsigned p=pos-44;
     if(p<4){if(b!=(uint8_t)"CBP1"[p])f->rd_bad=1;return;}
     if(p==4){if(b!=1 && b!=2)f->rd_bad=1;f->rd_parts=(uint8_t)(b==1?HP_PARTS-1:HP_PARTS);return;}
-    if(p==5){f->rd_flags=b;if(b&~HPF_FLAGS)f->rd_bad=1;return;}   /* bit 1: kit layout, bit 3: rack */
+    if(p==5){f->rd_flags=b;if(b&~HPF_FLAGS || ((b&HPF_SCAN) && f->rd_parts!=HP_PARTS))f->rd_bad=1;return;}   /* bit 1: kit layout, bit 3: rack */
     if(p==6){f->readgen=b;return;}
     if(p==7){f->readgen|=(uint16_t)(b<<8);return;}
     if(f->rd_rec>=2u*f->rd_parts && (f->rd_flags&2u) && f->rd_hdr<9){f->rd_layout[f->rd_hdr++]=b;return;}
@@ -269,13 +273,15 @@ static void hpf_read_byte(unsigned pos,uint8_t b){
         return;
     }
     f->rd_note[f->rd_nb++]=b;
-    if(f->rd_nb<4)return;
+    if(f->rd_nb<((f->rd_flags&HPF_SCAN)?5u:4u))return;
     f->rd_nb=0;
     struct hp_note n={f->rd_note[0],f->rd_note[1],f->rd_note[2],f->rd_note[3]};
-    if(n.step>=f->rd_bars*16u || n.pitch<29 || n.pitch>103 || !n.velocity || (part && !hp_add(part,n)))f->rd_bad=1;
+    unsigned scan=(f->rd_flags&HPF_SCAN)?f->rd_note[4]:0;
+    if(n.step>=f->rd_bars*16u || n.pitch<29 || n.pitch>103 || !n.velocity || scan>128 ||
+       (part && (!hp_add(part,n) || !hp_scan_put(part,part->count-1,scan))))f->rd_bad=1;
     if(!--f->rd_left){f->rd_rec++;f->rd_hdr=0;}
 }
-static unsigned hpf_payload_of(unsigned notes){return 8u+3u*HPF_RECORDS+4u*notes;}
+static unsigned hpf_payload_of(unsigned notes,unsigned flags){return 8u+3u*HPF_RECORDS+((flags&HPF_SCAN)?5u:4u)*notes;}
 static void hpf_start_write(struct hpf_state *f,unsigned target);
 static int hpf_read_done(void){
     struct hpf_state *f=hpf(0);
@@ -304,7 +310,7 @@ static int hpf_read_done(void){
 /* ---- save ---- */
 static const uint8_t hpf_fmt[16]={1,0,1,0,0x80,0xbb,0,0,0,0x77,1,0,2,0,16,0};
 static unsigned hpf_tail(struct hpf_state *f){return ((f->flags&2u)?9u:0u)+((f->flags&8u)?HPF_RACK:0u);}
-static unsigned hpf_payload(struct hpf_state *f){return hpf_payload_of(f->notes)+hpf_tail(f);}
+static unsigned hpf_payload(struct hpf_state *f){return hpf_payload_of(f->notes,f->flags)+hpf_tail(f);}
 static unsigned hpf_file_size(struct hpf_state *f){unsigned p=hpf_payload(f);return 44u+p+(p&1u)+8u+2u*HPF_FRAMES;}
 static uint8_t hpf_le(uint32_t v,unsigned i){return (uint8_t)(v>>(8*i));}
 /* The next payload byte past the 8-byte head, walking the records in order. */
@@ -320,8 +326,8 @@ static uint8_t hpf_record_byte(struct hpf_state *f,struct hp_dir *d){
     }
     struct hp_note n=*hp_at(part,f->cur_note);
     unsigned k=f->cur_sub-3u;
-    v=k==0?n.step:k==1?n.pitch:k==2?n.velocity:n.gate;
-    if(++f->cur_sub==7){
+    v=k==0?n.step:k==1?n.pitch:k==2?n.velocity:k==3?n.gate:(uint8_t)hp_scan_get(part,f->cur_note);
+    if(++f->cur_sub==((f->flags&HPF_SCAN)?8u:7u)){
         f->cur_sub=3;
         if(++f->cur_note>=count){f->cur_note=0;f->cur_sub=0;f->cur_rec++;}
     }
@@ -425,6 +431,7 @@ static void hpf_start_write(struct hpf_state *f,unsigned target){
     f->target=(uint8_t)target;
     f->newgen=(uint16_t)(f->slot[0]==HPF_NONE?1u:f->gen[0]%9999u+1u);
     f->flags=(uint8_t)((d && d->other_page!=HP_NONE?1:0)|(hub_layout_have()?2:0)|8);
+    if(d && d->scan_root!=HP_NONE)f->flags|=HPF_SCAN;
     f->notes=0;
     if(d)for(unsigned r=0;r<HPF_RECORDS;r++){struct hp_part *p=hpf_part(d,r);if(p)f->notes=(uint16_t)(f->notes+p->count);}
     f->size=(uint16_t)hpf_file_size(f);
