@@ -50,6 +50,7 @@ export class AudioRig {
           if(this.performanceVinyl)this.gridFX.port.postMessage({performanceVinyl:true,vinylVariant:this.vinylVariant??1});
           if(this.performancePhaser)this.gridFX.port.postMessage({performancePhaser:true,phaserVariant:this.phaserVariant??1});
           if(this.performanceDigitise)this.gridFX.port.postMessage({performanceDigitise:true});
+          if(this.performanceAutoFilter)this.gridFX.port.postMessage({performanceAutoFilter:true});
         }),
         c.audioWorklet.addModule("./tape-worklet.js").then(()=>{
           const node=new AudioWorkletNode(c,"buddy-tape",{
@@ -135,8 +136,13 @@ export class AudioRig {
     this.performanceDigitise=active;
     this.gridFX?.port.postMessage({performanceDigitise:active});
   }
+  setGridAutoFilter(active){
+    if(!!this.performanceAutoFilter===active)return;
+    this.performanceAutoFilter=active;
+    this.gridFX?.port.postMessage({performanceAutoFilter:active});
+  }
   resetGridRepeatHistory(){
-    this.performanceBeatRepeat=false;this.performanceReverser=false;this.performanceVinyl=false;this.performanceDigitise=false;
+    this.performanceBeatRepeat=false;this.performanceReverser=false;this.performanceVinyl=false;this.performanceDigitise=false;this.performanceAutoFilter=false;
     this.gridFX?.port.postMessage({repeatHistoryReset:true});
   }
   setChorus(settings){this.chorusSettings=settings;this.chorus?.set(settings);}

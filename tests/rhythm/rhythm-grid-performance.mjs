@@ -209,3 +209,51 @@ digitSend({performanceDigitise:true});
 digitRender([.8],[-.7]);
 digitSend({repeatHistoryReset:true});
 assert.equal(digitRender([.123],[-.234])[0][0],Math.fround(.123),"project reset leaves dry, not a prior sample");
+
+// Auto Filter is a custom-only family. Its triangle sweep is one bar,
+// stereo channels are independent, and activation resets its local phase.
+const filterMap=[...DEFAULT_GRID_SLOTS];
+filterMap[0]="autofilter:1";
+assert(validGridSlots(filterMap),"Auto Filter custom slot must be recognized");
+assert(!DEFAULT_GRID_SLOTS.includes("autofilter:1"));
+const makeFilter=()=>new Processor();
+const filter=makeFilter();
+const filterSend=data=>filter.port.onmessage({data});
+function filterRender(p,left,right){
+  const output=[new Float32Array(left.length),new Float32Array(right.length)];
+  p.process([[Float32Array.from(left),Float32Array.from(right)]],[output]);
+  return output;
+}
+const tone=(n,hz)=>Array.from({length:n},(_,i)=>.35*Math.sin(2*Math.PI*hz*i/48000));
+const rms=(a,start,end)=>Math.sqrt(a.slice(start,end).reduce((sum,x)=>sum+x*x,0)/(end-start));
+filterSend({bpm:120});
+filterSend({performanceAutoFilter:true});
+const filtered=filterRender(filter,tone(192000,4000),tone(192000,100));
+const low=rms(filtered[0],1200,7200),high=rms(filtered[0],45000,51000);
+assert(high>low*3 && high<.25 && low<.05, "low-pass sweeps high frequencies");
+assert(Math.abs(rms(filtered[0],97200,103200)-low)<.003,"triangle repeats in one bar");
+assert(Math.abs(rms(filtered[1],1200,7200)-.35/Math.sqrt(2))<.025,"low band is retained");
+const isolated=makeFilter();
+isolated.port.onmessage({data:{performanceAutoFilter:true}});
+assert(filterRender(isolated,tone(4096,4000),Array(4096).fill(0))[1].every(x=>x===0),"no stereo bleed");
+filterSend({performanceGater:true,gaterDivision:8});
+filterRender(filter,Array(2500).fill(.4),Array(2500).fill(.3));
+assert.deepEqual(filterRender(filter,[.4],[.3]).map(x=>Math.abs(x[0])),[0,0]);
+filterSend({performanceAutoFilter:false});
+assert.deepEqual(filterRender(filter,[.4],[.3]).map(x=>Math.abs(x[0])),[0,0],"filter release leaves Gater gap");
+filterSend({performanceGater:false});
+assert.equal(filterRender(filter,[.123],[-.234])[0][0],Math.fround(.123));
+filterSend({performanceAutoFilter:true});
+const restarted=filterRender(filter,tone(7200,4000),tone(7200,100));
+assert.deepEqual(restarted[0],filtered[0].slice(0,7200),"activation resets phase and filter state");
+filterSend({repeatHistoryReset:true});
+assert.equal(filterRender(filter,[.123],[-.234])[0][0],Math.fround(.123),"project reset is dry");
+const seven=["repeat:1","reverser:1","gater:4","phaser:1","vinyl:2","digitise:1","autofilter:1",...Array(9).fill(null)];
+assert(validStockGridLatch(gridLatchSnapshot(seven,true,[17,18,19,20,21,22,23])));
+assert(!validStockGridLatch(gridLatchSnapshot(seven,true,[17,18,19,20,21,22,23,24])));
+const slower=makeFilter();
+slower.port.onmessage({data:{bpm:90}});
+slower.port.onmessage({data:{performanceAutoFilter:true}});
+const slowOut=filterRender(slower,tone(136000,4000),tone(136000,100))[0];
+assert(rms(slowOut,60000,66000)>rms(slowOut,1200,7200)*3);
+assert(Math.abs(rms(slowOut,129200,135200)-rms(slowOut,1200,7200))<.003,"period tracks 90 BPM");

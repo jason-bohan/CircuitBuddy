@@ -16,6 +16,7 @@ class RhythmGridFX extends AudioWorkletProcessor {
     this.low=[0,0];this.held=[0,0];
     this.phaseState=[new Float32Array(4),new Float32Array(4)];
     this.phaserVariant=0;this.phaserState=[new Float32Array(4),new Float32Array(4)];this.phaserFeedback=[0,0];
+    this.autoFilterActive=false;this.autoFilterPhase=0;this.autoFilterState=[new Float32Array(2),new Float32Array(2)];
     this.digitiseActive=false;this.digitiseAge=0;this.digitiseHeld=[0,0];
     this.vinylVariant=0;this.vinylAge=0;
     this.vinylSize=Math.ceil(sampleRate*.028)+2;
@@ -31,6 +32,7 @@ class RhythmGridFX extends AudioWorkletProcessor {
         // Do not clear legacy FX's separate rolling-history semantics.
         this.repeatArmed=false;this.repeatStart=null;this.repeatHistoryFloor=this.frame;
         this.reverseArmed=false;this.reverseStart=null;
+        this.resetAutoFilter(false);
         this.vinylVariant=0;this.digitiseActive=false;this.digitiseAge=0;this.digitiseHeld.fill(0);
         return;
       }
@@ -75,6 +77,10 @@ class RhythmGridFX extends AudioWorkletProcessor {
         }
         return;
       }
+      if(typeof data.performanceAutoFilter==="boolean"){
+        if(data.performanceAutoFilter!==this.autoFilterActive)this.resetAutoFilter(data.performanceAutoFilter);
+        return;
+      }
       if(typeof data.performanceDigitise==="boolean"){
         if(data.performanceDigitise!==this.digitiseActive){
           this.digitiseActive=data.performanceDigitise;this.digitiseAge=0;this.digitiseHeld.fill(0);
@@ -94,6 +100,10 @@ class RhythmGridFX extends AudioWorkletProcessor {
       else if(this.cc===data.cc)this.cc=0;
     };
   }
+  resetAutoFilter(active){
+    this.autoFilterActive=active;this.autoFilterPhase=0;
+    for(const state of this.autoFilterState)state.fill(0);
+  }
   captureRepeat(){
     const n=this.repeatLength, start=(this.frame+this.size-n)%this.size;
     const first=Math.min(n,this.size-start);
@@ -110,7 +120,7 @@ class RhythmGridFX extends AudioWorkletProcessor {
   }
   process(inputs,outputs){
     const input=inputs[0],out=outputs[0];
-    const performing=this.gaterStart!==null,cc=performing?44:(this.repeatArmed||this.reverseArmed||this.phaserVariant||this.vinylVariant||this.digitiseActive)?0:this.cc;
+    const performing=this.gaterStart!==null,cc=performing?44:(this.repeatArmed||this.reverseArmed||this.phaserVariant||this.vinylVariant||this.digitiseActive||this.autoFilterActive)?0:this.cc;
     const slice=Math.max(1,Math.round(this.beat/(performing?this.gaterDivision:4)));
     for(let i=0;i<out[0].length;i++,this.frame++){
       if(this.repeatArmed&&this.repeatStart===null&&this.frame-this.repeatHistoryFloor>=this.repeatLength)this.captureRepeat();
@@ -134,6 +144,15 @@ class RhythmGridFX extends AudioWorkletProcessor {
         delayInt=Math.floor(delay);frac=delay-delayInt;vinylPos=this.frame%this.vinylSize;
         vinylAt=(vinylPos+this.vinylSize-delayInt)%this.vinylSize;
         this.vinylAge++;
+      }
+      let filterCoeff=0;
+      if(this.autoFilterActive){
+        // One-bar triangle LFO; retain phase through tempo changes. The
+        // two-pole low-pass is a stable listening model, not hardware DSP.
+        const triangle=1-Math.abs(2*this.autoFilterPhase-1);
+        const cutoff=Math.min(sampleRate*.45,350+3250*triangle);
+        filterCoeff=1-Math.exp(-2*Math.PI*cutoff/sampleRate);
+        this.autoFilterPhase=(this.autoFilterPhase+1/(4*this.beat))%1;
       }
       for(let ch=0;ch<out.length;ch++){
         const x=(input[ch]||input[0])?.[i]||0,h=this.history[ch];
@@ -166,6 +185,11 @@ class RhythmGridFX extends AudioWorkletProcessor {
             this.vinylCrackle[ch]+=(this.vinylRandom(ch)<.5?-1:1)*(vinylHeavy?.065:.022);
           this.vinylCrackle[ch]*=vinylHeavy?.93:.88;
           y=(vinylHeavy?.87:.95)*this.vinylTone[ch]+hiss+this.vinylCrackle[ch];
+        }
+        if(this.autoFilterActive){
+          const state=this.autoFilterState[ch];
+          state[0]+=filterCoeff*(y-state[0]);state[1]+=filterCoeff*(state[0]-state[1]);
+          y=state[1];
         }
         // Stock custom Digitise listening model: independently quantise the
         // current stereo mix and hold it for six frames. Its phase is local

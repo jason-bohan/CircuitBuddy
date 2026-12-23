@@ -23,6 +23,7 @@ const FAMILY_PRESETS=[
   ["vinyl","Vinyl","vinyl-pad",VINYL_VARIANTS,VINYL_LABELS],
   // Digitise has no factory slot; this entry defines its custom-map preset only.
   ["digitise","Digitise","digitise-pad",{0:1},{0:"Lo-fi"}],
+  ["autofilter","Auto Filter","autofilter-pad",{0:1},{0:"Low-pass"}],
 ];
 export const DEFAULT_GRID_SLOTS=Object.freeze(Array.from({length:16},(_,i)=>{
   const pad=i+17, [family,,,values]=FAMILY_PRESETS.find(([, , ,values])=>Object.hasOwn(values,pad));

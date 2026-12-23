@@ -213,7 +213,7 @@ def valid_track_two(track):
 DEFAULT_GRID_SLOTS = ["repeat:1", "repeat:2", "repeat:4", "repeat:8", "repeat:3", "repeat:6",
                       "reverser:1", "reverser:4", "gater:1", "gater:2", "gater:4", "gater:8",
                       "phaser:1", "phaser:2", "vinyl:1", "vinyl:2"]
-GRID_PRESETS = frozenset([*DEFAULT_GRID_SLOTS, "digitise:1"])
+GRID_PRESETS = frozenset([*DEFAULT_GRID_SLOTS, "digitise:1", "autofilter:1"])
 
 
 def valid_grid_slots(slots):
@@ -232,7 +232,7 @@ def valid_stock_grid_latch(value):
     if value["version"] == 2:
         keys.add("layout")
     if (set(value) != keys or type(value["enabled"]) is not bool
-            or not isinstance(value["pads"], list) or len(value["pads"]) > 6
+            or not isinstance(value["pads"], list) or len(value["pads"]) > 7
             or (not value["enabled"] and value["pads"])):
         return False
     slots = DEFAULT_GRID_SLOTS
