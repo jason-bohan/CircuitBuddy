@@ -40,6 +40,16 @@ class ModuleMap(unittest.TestCase):
         read = [PICK + [3, i, 247] for i in range(5)]
         self.assertEqual(sent, [VER + [247], poll, *read, poll, *read, poll, poll])
 
+    def test_lost_version_reply_retries_before_reading_picker(self):
+        name = filename(0, "08BLUNT.MOD")
+        poll = PICK + [127, 247]
+        read = PICK + [3, 0, 247]
+        # Miss the first 900 ms deadline, then allow the 500 ms retry delay.
+        sent = self.run_host(OPEN + ["wait 1450", "expect module_count 0"] +
+                             version(7474) + status(1) + name + status(1) +
+                             name + status(1) + ["expect module_pad8 1"])
+        self.assertEqual(sent, [VER + [247], VER + [247], poll, read, poll, read, poll])
+
     def test_old_firmware_is_not_mapped(self):
         sent = self.run_host(OPEN + version(7358) + ["expect module_count 0",
                              "wait 900", "expect module_count 0"])
