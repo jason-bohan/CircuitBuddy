@@ -185,6 +185,39 @@ class NativeGridMacroInput(unittest.TestCase):
             self.assertEqual(command(kind="panel", group=5, index=0, value=-1)[0], 400)
             edge(1, 8, 0)
 
+    def test_section_cue_reports_real_guest_state_without_writing_project(self):
+        with self.panel() as command:
+            def edge(group, index, value):
+                return self.accepted(command, kind="panel", group=group, index=index, value=value)
+
+            def cue(pad):
+                edge(2, 13, 1)
+                state = edge(1, pad, 448)
+                edge(1, pad, 0)
+                edge(2, 13, 0)
+                return state
+
+            start = self.accepted(command, kind="start")
+            self.assertEqual(start["cue"], {"live": "Verse", "pending": None})
+            self.accepted(command, kind="step", step=0)
+            queued = cue(1)
+            self.assertIn(0x0278af, queued["midi"])
+            self.assertEqual(queued["cue"], {"live": "Verse", "pending": "Fill"})
+            self.assertGreater(queued["pads"][1][1], queued["pads"][1][0])
+            self.assertEqual(cue(1)["cue"], {"live": "Verse", "pending": None})
+            queued = cue(1)
+            self.assertEqual(queued["cue"], {"live": "Verse", "pending": "Fill"})
+            end = self.accepted(command, kind="step", step=15)
+            self.assertEqual(end["cue"], queued["cue"])
+            landed = self.accepted(command, kind="step", step=0)
+            self.assertEqual(landed["cue"], {"live": "Fill", "pending": None})
+            # A stopped guest keeps the confirmed live section, but drops its queue.
+            self.assertEqual(cue(0)["cue"], {"live": "Fill", "pending": "Verse"})
+            stopped = self.accepted(command, kind="stop")
+            self.assertEqual(stopped["cue"], {"live": "Fill", "pending": None})
+            self.assertNotIn(0x0178af, cue(0)["midi"])
+            self.assertEqual(self.press(command, 13)["cue"], stopped["cue"])
+
     def test_rejects_invalid_detents_and_unsupported_macros(self):
         with self.panel() as command:
             for group, index, value in (
