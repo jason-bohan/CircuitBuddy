@@ -1,4 +1,4 @@
-import {DEFAULT_REVERB_PRESET,REVERB_PRESETS} from "./rhythm-sends.js";
+import {DEFAULT_REVERB_PRESET,REVERB_PRESETS,DEFAULT_DELAY_PRESET,DELAY_PRESETS} from "./rhythm-sends.js";
 import {beatMatchOptions,validBeatMatch} from "./rhythm-beat-match.js";
 import {sliceUnits,sliceCounts as stockSliceCounts,sliceTrimKey,defaultSliceTrim,validSliceTrims,liveSliceOffset,recordLiveSliceMark,liveSliceTrims} from "./rhythm-slices.js";
 import {DrumPadStepClock,repeatWindowEdits} from "./rhythm-live-drum-record.js";
@@ -304,11 +304,12 @@ function writeEditorStep(n,step){
 const mixer=$("panelMixer"),laneMix=Array.from({length:8},()=>({volume:100,pan:0,delay:0,reverb:0}));
 // Stock Track FX belongs to the project; the Buddy preview remains session-only.
 const stockSendFields={delay:"stockDelaySend",reverb:"stockReverbSend"};
-let stockReverbPreset=DEFAULT_REVERB_PRESET;
-function restoreTrackSends(source,preset=DEFAULT_REVERB_PRESET){
- stockReverbPreset=preset;
+let stockReverbPreset=DEFAULT_REVERB_PRESET,stockDelayPreset=DEFAULT_DELAY_PRESET;
+function restoreTrackSends(source,preset=DEFAULT_REVERB_PRESET,delayPreset=DEFAULT_DELAY_PRESET){
+ stockReverbPreset=preset;stockDelayPreset=delayPreset;
  rig.resetRhythmSends();
  rig.setRhythmReverbPreset(rig.stockSampleTuning()?preset:DEFAULT_REVERB_PRESET);
+ rig.setRhythmDelayPreset(rig.stockSampleTuning()?delayPreset:DEFAULT_DELAY_PRESET);
  laneMix.forEach((mix,lane)=>{
    const delay=rig.stockSampleTuning()?source[lane].stockDelaySend??0:0;
    const reverb=rig.stockSampleTuning()?source[lane].stockReverbSend??0:0;
@@ -3428,17 +3429,20 @@ trackFxPads.setAttribute("role","group");
 trackFxPads.setAttribute("aria-label","Rhythm Track FX pads");
 const sendPads=[];
 for(let number=1;number<=32;number++){
- const reverb=REVERB_PRESETS[number-17],kind=number===11?"delay":reverb?"reverb":null;
- const name=kind==="delay"?"Eighth-note Delay":reverb?.name??"Not implemented";
- const button=el("button",trackFxPads,"pad",kind==="delay"?"1/8":reverb?.label??"");
+ const delay=DELAY_PRESETS[number-1],reverb=REVERB_PRESETS[number-17],kind=delay?"delay":reverb?"reverb":null;
+ const name=delay?.name??reverb?.name??"Not implemented";
+ const button=el("button",trackFxPads,"pad",delay?.label??reverb?.label??"");
  button.type="button";button.dataset.pad=number;button.disabled=!kind;
  button.setAttribute("aria-label","Pad "+number+" · "+name);
  if(kind){
-   button.dataset.send=kind;sendPads.push({button,kind,preset:reverb?number-16:0});
+   button.dataset.send=kind;sendPads.push({button,kind,preset:reverb?number-16:number});
    button.setAttribute("aria-pressed","false");
    button.onclick=()=>{
      if(cardBusy||button.disabled)return;
      cancelDials();sendFamily=kind;
+     if(delay&&rig.stockSampleTuning()&&stockDelayPreset!==number){
+       stockDelayPreset=number;rig.setRhythmDelayPreset(stockDelayPreset);dirty();
+     }
      if(reverb&&rig.stockSampleTuning()&&stockReverbPreset!==number-16){
        stockReverbPreset=number-16;rig.setRhythmReverbPreset(stockReverbPreset);dirty();
      }
@@ -3447,10 +3451,12 @@ for(let number=1;number<=32;number++){
  }
 }
 function paintTrackSendPads(){
- const stock=rig.stockSampleTuning(),selected=stock?stockReverbPreset:DEFAULT_REVERB_PRESET;
+ const stock=rig.stockSampleTuning();
  for(const {button,kind,preset} of sendPads){
-   button.disabled=kind==="reverb"&&!stock&&preset!==DEFAULT_REVERB_PRESET;
-   const current=kind==="delay"||preset===selected;
+   const fallback=kind==="delay"?DEFAULT_DELAY_PRESET:DEFAULT_REVERB_PRESET;
+   const selected=stock?(kind==="delay"?stockDelayPreset:stockReverbPreset):fallback;
+   button.disabled=!stock&&preset!==fallback;
+   const current=preset===selected;
    button.setAttribute("aria-pressed",String(current&&kind===sendFamily));
    button.dataset.currentPreset=String(current);
  }
@@ -5096,7 +5102,7 @@ async function save(){if(cardBusy||view==="Setup")return;
  const pad=OrganLoop.load(padLoop.snapshot());pad.held=new Map(padLoop.held);pad.finish(recordTick());
  const bass=OrganLoop.load(bassLoop.snapshot());bass.held=new Map(bassLoop.held);bass.finish(recordTick());
  const stockGridFxLatch=snapshotStockGridLatch(),savedEditSerial=editSerial;
- const pattern={version:3,...(stockReverbPreset===DEFAULT_REVERB_PRESET?{}:{stockReverbPreset}),...(stockGridFxLatch===undefined?{}:{stockGridFxLatch}),patternLength,bpm:bpm(),...(stockSwing===50?{}:{swing:stockSwing}),steps,tracks,...(backbeat?{fillEdits,padMotion,padPreset:program.id,padRegions:bloom.regions,padPatch:bloom.patch.map((v,i)=>i===11?50:i===16?0:v)}:{}),gridEffect:fx,...serializeFxSong(rig.fxRack,fxLocks),chorus,tape,scan,organ,
+ const pattern={version:3,...(stockDelayPreset===DEFAULT_DELAY_PRESET?{}:{stockDelayPreset}),...(stockReverbPreset===DEFAULT_REVERB_PRESET?{}:{stockReverbPreset}),...(stockGridFxLatch===undefined?{}:{stockGridFxLatch}),patternLength,bpm:bpm(),...(stockSwing===50?{}:{swing:stockSwing}),steps,tracks,...(backbeat?{fillEdits,padMotion,padPreset:program.id,padRegions:bloom.regions,padPatch:bloom.patch.map((v,i)=>i===11?50:i===16?0:v)}:{}),gridEffect:fx,...serializeFxSong(rig.fxRack,fxLocks),chorus,tape,scan,organ,
    ...(trackTwoAssigned?{trackTwo:{engine:trackTwoEngine,cutoff:bassCutoff,resonance:bassResonance}}:{}),
    ...(bass.notes.length?{bassLoop:bass.snapshot()}:{}),
    ...(pad.notes.length||hasPadMotion()?{pressureBloom:{length:pad.length,notes:pad.notes}}:{}),
@@ -5162,6 +5168,7 @@ async function loadProject(initial=false){if(cardBusy)return;disarmStockMixer();
  if(!restoredChorus||typeof restoredChorus.on!=="boolean"||!int(restoredChorus.mode,0,2)||!int(restoredChorus.tone,0,127))throw Error();
  const restoredTape=p.tape===undefined?defaultTape:p.tape;if(!validTape(restoredTape))throw Error("Invalid WTS Tape FX");
  const {fxRack:restoredFxRack,fxLocks:restoredFxLocks}=restoreFxSong(p);
+ const savedDelayPreset=p.stockDelayPreset===undefined?DEFAULT_DELAY_PRESET:p.stockDelayPreset;if(!int(savedDelayPreset,1,DELAY_PRESETS.length))throw Error("Invalid delay preset");
  const savedReverbPreset=p.stockReverbPreset===undefined?DEFAULT_REVERB_PRESET:p.stockReverbPreset;if(!int(savedReverbPreset,1,REVERB_PRESETS.length))throw Error("Invalid reverb preset");
  const savedSwing=p.swing===undefined?50:p.swing;if(!int(savedSwing,20,80))throw Error();
  const savedScan=p.scan===undefined?defaultScan:p.scan;if(!int(savedScan,0,127))throw Error();
@@ -5194,7 +5201,7 @@ async function loadProject(initial=false){if(cardBusy)return;disarmStockMixer();
  for(const name of Object.keys(engineArps))engineArps[name]=p.engineArps?.[name]??p.arpMode??0;
  setLabEngine(focus);organ={...restoredOrgan};rig.setOrgan(organ);
  clearGridPerformance();configureStockGridSlots(restoredGridSlots,restoredGridEdits,restoredGridRevision,restoredGridWritable);cancelDials();
- sendFamily="delay";restoreTrackSends(p.tracks,savedReverbPreset);
+ sendFamily="delay";restoreTrackSends(p.tracks,savedReverbPreset,savedDelayPreset);
  restoreTrackMix(p.tracks);
  if(!initial)stop();
  rig.resetGridRepeatHistory();
@@ -5246,7 +5253,7 @@ if(newClearBtn){
   if(cardBusy)return;
   if(stockMixerPersistence()&&gridDraftTypeChanged()){msg("Save Grid FX Pack or discard the type draft first.");return;}
   clearedLabBackup={
-   patternLength,stockSwing,stockReverbPreset,bpm:bpm(),steps:structuredClone(steps),tracks:structuredClone(tracks),fillEdits:structuredClone(fillEdits),
+   patternLength,stockSwing,stockReverbPreset,stockDelayPreset,bpm:bpm(),steps:structuredClone(steps),tracks:structuredClone(tracks),fillEdits:structuredClone(fillEdits),
    fx,stockGridLatch:snapshotStockGridLatch(),fxRack:rig.fxRack.snapshot(),fxLocks:fxLocks.snapshot(),chorus:structuredClone(chorus),tape:structuredClone(tape),scan,organ:structuredClone(organ),
    organLoop:organLoop.snapshot(),bassLoop:bassLoop.snapshot(),padLoop:padLoop.snapshot(),padMotion:structuredClone(padMotion),
    rings:rings.snapshot(recordTick()),trackTwoAssigned,trackTwoEngine,bassCutoff,bassResonance,engineArps:{...engineArps},
@@ -5279,7 +5286,7 @@ if(undoClearLabBtn){
   const b=clearedLabBackup;clearedLabBackup=null;
   cancelSampleRec();stop();cancelAll();clearGridPerformance();cancelDials();rig.resetGridRepeatHistory();
   patternLength=b.patternLength;stockSwing=b.stockSwing;$("tempo").value=b.bpm;steps=b.steps;tracks=b.tracks;fillEdits=b.fillEdits;
-  if(rig.stockSampleTuning())restoreTrackSends(tracks,b.stockReverbPreset);
+  if(rig.stockSampleTuning())restoreTrackSends(tracks,b.stockReverbPreset,b.stockDelayPreset);
   if(stockMixerPersistence())restoreTrackMix(tracks);
   setEffect(b.fx);rig.setFxRack(r=>Object.assign(r,b.fxRack));fxLocks=FxLockStore.load(b.fxLocks);fxLockSession=new FxLockSession(fxLocks);chorus=b.chorus;rig.setChorus(chorus);setTape(b.tape);scan=b.scan;rig.setScan(scan);
   organ=b.organ;rig.setOrgan(organ);
