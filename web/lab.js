@@ -1664,16 +1664,33 @@ function startSampleChoice(i,owner,pressure=0){
    recordStockTap(lane,velocity,sound);
  playSampleChoice(sound,lane,velocity);render();
 }
+// The stock editor owns whole sparse step records and separate FX locks.
+// Compare canonical snapshots so a copied lock can overwrite a stale one
+// even if the destination's note/velocity already match.
+const duplicateSnapshotKey=value=>JSON.stringify(value,(_,v)=>v&&typeof v==="object"&&!Array.isArray(v)?
+ Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
 function handleStepModifiers(n,track){
  if(!mixer.open&&(duplicateHeld||duplicateArmed)){
    if(duplicateBlocked||cardBusy)return true;
-   const step=editorStep(n);
+   const step=editorStep(n),complete=stockMixerPersistence()&&!editingFill;
    if(!duplicateSource){
-     if(step.on){duplicateSource={index:n,track,step:{...step}};render();}
+     const locks=complete?fxLocks.getLocks(track,n%stride):null;
+     if(step.on||complete&&(step.stockMacroAutomation||step.stockMixerAutomation||Object.keys(locks).length)){
+       duplicateSource={index:n,track,step:complete?structuredClone(step):{...step},locks};render();
+     }
    }else if(track===duplicateSource.track&&n!==duplicateSource.index){
-     const source=duplicateSource.step;
-     if(!step.on||step.velocity!==source.velocity||step.repeats!==source.repeats||!!step.muted!==!!source.muted||probabilityLevel(step)!==probabilityLevel(source)||step.microSteps!==source.microSteps||step.gate!==source.gate||step.samplePitch!==source.samplePitch||step.sampleFlip!==source.sampleFlip||step.sampleSlice?.index!==source.sampleSlice?.index||step.sampleSlice?.count!==source.sampleSlice?.count||JSON.stringify(step.stockMacroAutomation)!==JSON.stringify(source.stockMacroAutomation)||JSON.stringify(step.stockMixerAutomation)!==JSON.stringify(source.stockMixerAutomation)){
-       writeEditorStep(n,{...source});dirty();render();
+     const source=duplicateSource.step,locks=complete?duplicateSource.locks:null;
+     const stepChanged=complete?duplicateSnapshotKey(step)!==duplicateSnapshotKey(source):
+       !step.on||step.velocity!==source.velocity||step.repeats!==source.repeats||!!step.muted!==!!source.muted||probabilityLevel(step)!==probabilityLevel(source)||step.microSteps!==source.microSteps||step.gate!==source.gate||step.samplePitch!==source.samplePitch||step.sampleFlip!==source.sampleFlip||step.sampleSlice?.index!==source.sampleSlice?.index||step.sampleSlice?.count!==source.sampleSlice?.count||JSON.stringify(step.stockMacroAutomation)!==JSON.stringify(source.stockMacroAutomation)||JSON.stringify(step.stockMixerAutomation)!==JSON.stringify(source.stockMixerAutomation);
+     const locksChanged=locks!==null&&duplicateSnapshotKey(fxLocks.getLocks(track,n%stride))!==duplicateSnapshotKey(locks);
+     if(stepChanged||locksChanged){
+       if(stepChanged)writeEditorStep(n,complete?structuredClone(source):{...source});
+       if(locksChanged){
+         fxLocks.clearLock(track,n%stride);
+         for(const [effect,params] of Object.entries(locks))
+           for(const [param,value] of Object.entries(params))fxLocks.setLock(track,n%stride,effect,param,value);
+       }
+       dirty();render();
      }
    }
    return true;
