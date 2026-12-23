@@ -33,7 +33,7 @@ static void hub_drum(unsigned pitch,unsigned velocity){
 static void hub_kit_view(void){
     if(!cb_direct_kit || cb_page!=CB_KIT){direct.kit_ready=0;cb_direct_kit=1;cb_enter(CB_KIT);}
     if(direct.known_project && !direct.kit_ready && !direct.kit_loading && !direct.kit_pending && !direct_writing()){
-        if(direct.job!=DR_IDLE){direct_end();direct.quiet=plat_ms()+250;}
+        if(direct.job!=DR_IDLE && !hpf_busy()){hpf_job_cut();direct_end();direct.quiet=plat_ms()+250;}
         direct.kit_pending=1;
     }
     cb_kit_dirty=1;cb_dirty=1;
