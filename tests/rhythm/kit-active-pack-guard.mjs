@@ -14,6 +14,7 @@ const project=id=>{
   return p;
 };
 mock.module("../../web/rhythm-sample.js",{exports:{...files,
+  saveRhythmTake:async()=>({id:9,name:"Printed.wav"}),
   rhythmDirectory:async(_,pack)=>[{id:0,name:pack===4?"Pack A kick":"Pack B kick"}],
   fetchRhythmProject:async(_,pack,slot)=>{reads.push(["project",pack,slot]);await waitOnProject?.();return project(pack);},
   fetchRhythmSample:async(_,pack,slot)=>{reads.push(["wav",pack,slot]);return waves[pack-4];}
@@ -167,5 +168,27 @@ try{
   assert.deepEqual(kit.binding(),{pack:5,project:2});
   kit.receive([0xcf,3]);
   assert.match(reports.at(-1),/project change detected.*follow the current project/i);
+
+  // A matching prefix can arrive before the complete reply identifies another pack.
+  await kit.follow(5,2);
+  const controls=()=>crPackets.filter(d=>(d[0]&240)===176);
+  auto=false;crPackets.length=0;
+  const printed=kit.printPhrase(5,0,"Printed",async()=>waves[1]);
+  await settle();
+  assert.equal(queryCount(),1);
+  reply(0);await settle();
+  assert.deepEqual(controls(),[],"a partial reply cannot route the saved WAV");
+  pack=4;reply();
+  assert.equal((await printed).assigned,false);
+  assert.deepEqual(controls(),[]);
+
+  crPackets.length=0;
+  const assignment=kit.assign(4);
+  await settle();
+  assert.equal(queryCount(),1);
+  reply(0);await settle();
+  assert.deepEqual(controls(),[],"a partial reply cannot assign the kit");
+  reply();await assignment;
+  assert.deepEqual(controls(),[[176,8,0],[176,22,0],[176,86,0],[176,23,127],[176,87,127]]);
 }finally{close();}
 console.log("Kit pack guard: exact Sample Track 1 event, silent pack switch, one read-only query, no stale display, explicit re-follow, and late reply cancellation.");

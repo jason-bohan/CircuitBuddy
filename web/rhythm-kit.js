@@ -249,7 +249,7 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
       report("Choose the current Rhythm project under Rhythm kit to follow its drums.");
   }
   async function assign(id){
-    forget();const current=epoch,list=await rhythmDirectory(access,id),device=await settings();
+    forget();const current=epoch,list=await rhythmDirectory(access,id),device=await settings(true);
     if(current!==epoch)return;
     if(!list.length)throw Error("This pack has no samples.");
     if(device.id!==id)throw packMismatchError("Choose the pack currently active on the Rhythm.",device);
@@ -500,7 +500,7 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
       if(!stillCurrent())throw Error("Project or pad changed");
       const row=await saveRhythmTake(access,id,stem,wav,stillCurrent);
       let active;
-      try{active=await settings();}catch{
+      try{active=await settings(true);}catch{
         // Keep the filename in the bridge log, but fit the outcome into the panel reply.
         const error=new Error("Saved "+row.name+". Reconnect to assign the track.");
         error.panelMessage="WAV saved; pad not assigned.";
