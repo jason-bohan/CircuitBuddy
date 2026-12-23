@@ -19,7 +19,7 @@ The largest buffers in RAM:
 | Symbol | Bytes | What it is |
 | --- | --- | --- |
 | `cb_samples` | 131,072 | The standalone sampler's audio (65,536 frames) |
-| `track_pcm` | 98,304 | Resample takes: 384 blocks × 128 frames × 16 bit (~2.23 s at 22,050 Hz) |
+| `track_pcm` | 98,048 | Resample takes: 383 blocks × 128 frames × 16 bit (~2.22 s at 22,050 Hz; one block went to Buddy Play layers, #639) |
 | `cv_px` | 69,120 | The screen canvas: one off-screen region for `cv_blit` |
 | `track_wts` | 18,312 | WTS voices on the extra tracks |
 | `cb_names` | 12,288 | 128 file names × 96 bytes for the browser |
