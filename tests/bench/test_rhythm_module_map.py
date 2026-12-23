@@ -59,6 +59,17 @@ class ModuleMap(unittest.TestCase):
                              "wait 900", "expect module_count 0"])
         self.assertEqual(sent, [VER + [247]])
 
+    def test_invalid_short_names_stop_listing_then_retry_with_alias(self):
+        poll = PICK + [127, 247]
+        read = PICK + [3, 0, 247]
+        alias = filename(0, "08BASS~1.MOD")
+        for bad in ("08/A.MOD", "08.A.MOD", "08*.MOD"):
+            with self.subTest(name=bad):
+                sent = self.run_host(OPEN + version(7474) + status(1) + filename(0, bad) +
+                                     ["expect module_count 0", "wait 510"] + status(1) +
+                                     alias + status(1) + alias + status(1) + ["expect module_pad8 1"])
+                self.assertEqual(sent, [VER + [247], poll, read, poll, read, poll, read, poll])
+
     def test_closed_picker_discards_partial_names(self):
         sent = self.run_host(OPEN + version(7474) + status(2) +
                              filename(0, "02RAIN.MOD") + filename(1, "08BLUNT.MOD") +

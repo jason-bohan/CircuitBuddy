@@ -74,8 +74,7 @@ on 0x81 ten simulated milliseconds later. You can inspect it independently:
 python3 tools/rhythm-renode/version_proof.py docs/evidence/rhythm-7474/version-capture.json
 ```
 
-The bench labels this as recorded evidence. Pacdot's paired test needs the
-pack listing and the renamed slot on the FM-1 screen as it runs through the bridge.
+The bench labels this as recorded evidence. The [paired pack refresh proof](EMULATION_ROADMAP.md#paired-pack-refresh-proof) separately verifies the real guest directory replies and renamed slot on the native FM-1 LCD through the production bridge.
 
 ## Rehearse a connection
 

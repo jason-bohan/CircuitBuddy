@@ -1,0 +1,56 @@
+{
+  "rhythm_sha256": "726cec727bbb2c7e10b24886b8d6661d01ad82f8f55639e5d378dd6d7d2fad43",
+  "card_sha256": [
+    "56b1b4768da79b242a3ab7731049837f6129d0602ba5bd02e02c6e85ed8d91cd",
+    "49527f27088a56266d6badb48b22add4a75b0118dbc52611f051aa702c2f2bf3"
+  ],
+  "same_fm1_process": true,
+  "same_bridge_process": true,
+  "slot": 1,
+  "before": "00_Buddy",
+  "after": "00_Renamed",
+  "guest_restarted": true,
+  "physical_hardware": false,
+  "fm1_main_commit": "a8190de3a0fc7f92030bc51cb6705004cc22014d",
+  "host_sha256": "b47eafd53d31e0aa205d895acdd17b563c6bddd863aac53b47eb8062df419612",
+  "observations": {
+    "before": {
+      "rows": [
+        {
+          "slot": 1,
+          "name": "00_Buddy"
+        }
+      ],
+      "frames": [
+        {
+          "source": "Rhythm",
+          "data": "f0 00 20 29 01 63 03 0c 02 01 30 30 5f 42 75 64 64 79 f7"
+        },
+        {
+          "source": "Bridge \u2192 fm1",
+          "data": "f0 7d 43 42 71 02 01 03 00 00 00 00 01 00 01 02 00 00 00 00 01 08 30 30 5f 42 75 64 64 79 f7"
+        }
+      ],
+      "screen_sha256": "b90c6145ccf85cfe21a08740cbfce97f87e3cc6a00d6d552328bb2087d619861"
+    },
+    "after": {
+      "rows": [
+        {
+          "slot": 1,
+          "name": "00_Renamed"
+        }
+      ],
+      "frames": [
+        {
+          "source": "Rhythm",
+          "data": "f0 00 20 29 01 63 03 0c 02 01 30 30 5f 52 65 6e 61 6d 65 64 f7"
+        },
+        {
+          "source": "Bridge \u2192 fm1",
+          "data": "f0 7d 43 42 71 02 01 04 00 00 00 00 01 00 01 02 00 00 00 00 01 0a 30 30 5f 52 65 6e 61 6d 65 64 f7"
+        }
+      ],
+      "screen_sha256": "355ce47d0c61917dd03ed4fb10f391e88f1070c80e246974a00b4fd72d199d24"
+    }
+  }
+}

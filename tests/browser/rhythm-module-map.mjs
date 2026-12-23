@@ -27,7 +27,14 @@ const good=[version(7474),status(5),...batch,status(5),...batch,status(5)];
   assert.equal(r.pads[31],"32LAST.MOD");
   assert.deepEqual(f.sent,[[...VER,247],poll,...names.map((_,i)=>query(i)),poll,...names.map((_,i)=>query(i)),poll]);
 }
+{
+  const alias=filename(0,"08BASS~1.MOD");
+  const f=ports([version(7474),status(1),alias,status(1),alias,status(1)]);
+  assert.equal((await readModuleMap(f.access)).pads[7],"08BASS~1.MOD");
+}
 for(const [answers,state,expect] of [
+  ...["08/A.MOD","08.A.MOD","08*.MOD"].map(name=>
+    [[version(7474),status(1),filename(0,name)],"read-error",3]),
   [[version(7358)],"unsupported",1],
   [[version(7474),status(0,0,3,0)],"open-picker",2],
   [[version(7474),status(0,2,4,2)],"no-card",2],
