@@ -109,7 +109,7 @@ class FormantRollChain(unittest.TestCase):
         self.assertEqual(played[-1][0], TRACK8_OFF, "no note left hanging")
         self.assertEqual(c.rhythm.pattern_writes, [])
 
-    @hub_covered("FormantRollHubChain.test_organ_on_track_8_opens_its_roll_on_the_hub")
+    @hub_covered("FormantRollHubChain.test_organ_opens_its_roll_on_the_hub")
     def test_organ_in_the_same_slot_opens_its_roll_too(self):
         c = self.open_track8(ORGAN)
         self.assertEqual(c.reports[-1], "Track 8 · Organ")
@@ -179,12 +179,14 @@ class FormantRollHubChain(unittest.TestCase):
         self.assertEqual(c.fm1_value("cb_page"), CB_FORMANT)
         self.assertEqual(c.rhythm.pattern_writes, [])
 
-    def test_organ_on_track_8_opens_its_roll_on_the_hub(self):
+    def test_organ_opens_its_roll_on_the_hub(self):
+        # Track 4: on the hub Track 8 takes an FM-1 engine only once the Rhythm's card shows it
+        # free (test_hub_track8_ownership.py), and this stand-in has no Arrhythmia engine status.
         c = Chain(self.host, {}, hub=True)
         self.addCleanup(c.close)
         c.pump(1500)
         c.rhythm_tap(SAMPLE)
-        c.rhythm_tap(7)
+        c.rhythm_tap(3)
         c.pump(300)
         c.fm1_turn("SELECT", 5)          # WTS -> Organ in Choose engine
         c.pump(100)
