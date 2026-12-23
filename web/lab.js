@@ -4186,23 +4186,19 @@ function selectStockStep(i,owner,shift=false){
  }
  selected=n;page=Math.floor(col/8);render();
  if(stockMacroRecordArmed&&stockAutomationEditor()&&owner!==null&&editorStep(n).on){
-   const lane=tr,hit=editorStep(n),track=tracks[lane],sound=stockStepSound(lane,hit),points=stockEditorPoints(n),macro=stockMacroAt(track.macro,points);
-   const playback=stockAutomationPlayback(stockHitPlayback(track,hit,sound,15/bpm()*gateLength(hit)),points);
+   const lane=tr,track=tracks[lane],{sound,velocity,macro,playback}=stockStepPreviewData(n);
    const epoch=stockStepPreviewEpoch;
    enable().then(()=>{
-     if(stockMacroRecordArmed&&stockAutomationEditor()&&stockStepPress?.n===n&&epoch===stockStepPreviewEpoch)
-       rig.drum(sound,hit.velocity,rig.ctx.currentTime,macro,lane,playback);
+     if(stockMacroRecordArmed&&stockAutomationEditor()&&stockStepPress?.n===n&&epoch===stockStepPreviewEpoch&&
+        tr===lane&&tracks[lane]===track)
+       rig.drum(sound,velocity,rig.ctx.currentTime,macro,lane,playback);
    }).catch(()=>msg("Audio unavailable"));
  }else if(!manual&&view==="Velocity"&&clock===null&&editorStep(n).on){
-   const lane=tr,velocity=editorStep(n).velocity;
+   const lane=tr,track=tracks[lane],epoch=stockStepPreviewEpoch;
    enable().then(()=>{
-     if(view==="Velocity"&&selected===n&&clock===null){
-       const t=tracks[lane],hit=editorStep(n),points=stockEditorPoints(n);
-       if(Object.keys(points).length){
-         const sound=stockStepSound(lane,hit),macro=stockMacroAt(t.macro,points);
-         const playback=stockAutomationPlayback(stockHitPlayback(t,hit,sound,15/bpm()*gateLength(hit)),points);
-         rig.drum(sound,velocity,rig.ctx.currentTime,macro,lane,playback);
-       }else rig.drum(t.sound,velocity,rig.ctx.currentTime,t.macro,lane,stockAudition(t));
+     if(view==="Velocity"&&selected===n&&clock===null&&tr===lane&&tracks[lane]===track&&epoch===stockStepPreviewEpoch){
+       const {sound,velocity,macro,playback}=stockStepPreviewData(n);
+       rig.drum(sound,velocity,rig.ctx.currentTime,macro,lane,playback);
      }
    }).catch(()=>msg("Audio unavailable"));
  }
