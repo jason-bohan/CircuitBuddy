@@ -74,6 +74,41 @@ class HubTransport(unittest.TestCase):
         c.pump(300)
         self.assertEqual(c.fm1_value("clocks_out"), stopped)
 
+    def test_unknown_clock_silence_then_known_idle_clock_and_local_stop(self):
+        c = self.c
+        c.to_bridge("rhythm", [0xf8]); c.pump(2300)
+        start = c.fm1_ms
+        c.fm1_tap("PLAY"); c.pump(100)
+        self.assertEqual(self.sent(start, 250), [])
+        self.assertEqual(c.fm1_value("hub_transport_lead"), 0)
+        c.to_bridge("rhythm", [0xfc]); c.pump(20)
+        c.to_bridge("rhythm", [0xf8]); c.pump(20)
+        start = c.fm1_ms
+        c.fm1_tap("PLAY"); c.pump(100)
+        self.assertEqual(len(self.sent(start, 250)), 1)
+        self.assertEqual(c.fm1_value("hub_transport_lead"), 1)
+        # Rhythm echoes our Start/clock, but not our Stop.
+        c.to_bridge("rhythm", [0xfa]); c.to_bridge("rhythm", [0xf8]); c.pump(20)
+        c.fm1_tap("PLAY"); c.pump(100)
+        self.assertEqual(c.fm1_value("hub_transport_lead"), 0)
+        c.to_bridge("rhythm", [0xf8]); c.pump(20)
+        start = c.fm1_ms
+        c.fm1_tap("PLAY"); c.pump(100)
+        self.assertEqual(len(self.sent(start, 250)), 1)
+        self.assertEqual(c.fm1_value("hub_transport_lead"), 1)
+        c.fm1_tap("PLAY"); c.pump(100)
+
+    def test_confirmed_stop_does_not_override_real_start_or_kit_playing(self):
+        c = self.c
+        for msg in ([0xfa], [0xfb], [0xaf, 112, 8]):
+            with self.subTest(msg=msg):
+                c.to_bridge("rhythm", [0xfc]); c.pump(20)
+                c.to_bridge("rhythm", msg); c.pump(20)
+                start = c.fm1_ms
+                c.fm1_tap("PLAY"); c.pump(100)
+                self.assertEqual(self.sent(start, 250), [])
+                self.assertEqual(c.fm1_value("hub_transport_lead"), 0)
+
     def test_play_while_the_rhythm_runs_its_own_clock_sends_nothing(self):
         c = self.c
         c.rhythm_start()

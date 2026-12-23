@@ -31,8 +31,8 @@ static struct {
     uint8_t header[112],seen[16],project_header[8],mask,group,streaming,bad;
     unsigned rx_len,row_count,expected,listed,counter,declared,received;
     uint32_t crc,deadline,quiet;
-    uint8_t in_frame,explicit_stop;   /* FC observed on this link; FA/FB cancels that evidence */
-    uint8_t wave_wait;              /* unknown F8 or FA/FB, latched until FC, not silence */
+    uint8_t in_frame,explicit_stop;   /* FC observed or sent as leader on this link */
+    uint8_t transport_wait;         /* unknown F8 or FA/FB, latched until FC, not silence */
     uint8_t swap_active,swap_pending,swap_row,swap_pack,swap_project,swap_slot,swap_ch,swap_new;
     uint8_t kit_pending,kit_loading,kit_ready,kit_hit,kit_held;
     char kit_names[8][49];
@@ -173,7 +173,7 @@ static void direct_retire_wave(void){
     if(cb_direct_view){cb_direct_view=2;cb_dirty=1;}   /* also redraws the reason */
 }
 static int lib_playing(void);
-static int direct_wave_blocked(void){return direct.wave_wait || hub_transport_lead() || lib_playing();}
+static int direct_wave_blocked(void){return lib_playing();}
 static int direct_wave_job(void){
     return (direct.job>=DR_SETTINGS && direct.job<=DR_WAVE) || direct.job==DR_KIT_NAMES;
 }
@@ -876,11 +876,11 @@ static int direct_event(uint32_t pkt){
     unsigned cin=pkt&15,status=(pkt>>8)&255,key=(pkt>>16)&127,v=pkt>>24;
     if((pkt&0xf0)!=0)return 1; /* the Rhythm's USB MIDI port is cable zero */
     if(cin==15){
-        if(status==252){direct.explicit_stop=1;direct.wave_wait=0;}
-        else if(status==250 || status==251){
-            direct.explicit_stop=0;
-            if(!hub_transport_lead())direct.wave_wait=1;
-        }else if(status==248 && !direct.explicit_stop && !hub_transport_lead())direct.wave_wait=1;
+        if(status==252){direct.explicit_stop=1;direct.transport_wait=0;}
+        else if(!hub_transport_lead()){
+            if(status==250 || status==251){direct.explicit_stop=0;direct.transport_wait=1;}
+            else if(status==248 && !direct.explicit_stop)direct.transport_wait=1;
+        }
         /* While FM-1 leads, echoed clocks aren't independent transport
            evidence. Its own Stop (including pending send) gates the read. */
         /* The realtime packet has not reached the LED transport state yet.

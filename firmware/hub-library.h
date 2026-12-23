@@ -80,13 +80,12 @@ static void lib_reset(void){lib_release();}
 static int lib_playing(void){
     /* A live Buddy Grid kit also publishes its playing bit in AF 112.
        Without realtime MIDI (e.g. Clock Tx off), the LED may be stopped. */
-    /* A connection made mid-song may see F8 without Start. Refuse a
-       fresh unknown clock, like the host's transport guard. Once the
-       Rhythm explicitly sends Stop on this link, idle clock by itself
-       is not a Start; explicit Start/Continue or the kit's playing bit
-       still wins. This does not infer state from silence. */
-    return cb_led_transport || (!direct.bp_mask && (cb_kit_flags&8u)) ||
-        (!direct.explicit_stop && cb_led_last_transport && plat_ms()-cb_led_last_transport<500u);
+    /* Shared with FM-1 Play and every SD client. Unknown F8 and FA/FB
+       remain unsafe until a Stop on this link; LED and clock timeouts
+       cannot prove Stop. After Stop, idle F8 is not Start. Local clock
+       leadership and a still-pending local Stop are unsafe too. */
+    return direct.transport_wait || hub_transport_lead() || cb_led_transport ||
+        (!direct.bp_mask && (cb_kit_flags&8u));
 }
 static void lib_cancel(void){
     /* Retire before accepting any queued reply. Drain the old file stream

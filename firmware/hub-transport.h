@@ -33,9 +33,15 @@ static int ht_send(unsigned status){
     plat_midi_send(15u|(status<<8),TO_USB);   /* CIN F: a single realtime byte */
     return 1;
 }
+/* Only a successfully queued leader Stop, or a received FC, establishes
+   Stop evidence. A refused send must keep the SD and takeover gates closed. */
+static void ht_sent_stop(void){
+    direct.explicit_stop=1;direct.transport_wait=0;
+}
 static void ht_end(int send){
     if(ht_lead!=HT_LEAD)return;
     ht_lead=send && !ht_send(252)?HT_STOPPING:HT_IDLE;
+    if(send && ht_lead==HT_IDLE)ht_sent_stop();
     ht_local(252);
     cb_led_last_transport=0;   /* its own clocks: not a Rhythm still running */
 }
@@ -44,10 +50,9 @@ static int hub_transport_play(void){
     if(!direct.connected)return 0;
     if(ht_lead==HT_STOPPING){direct_status("Stopping - try again");return 1;}
     if(ht_lead){ht_end(1);return 1;}
-    /* Running on its own clock: a Start seen, Buddy Grid's playing bit (AF 112, also with Clock Tx
-       off; hub-library.h), or clocks still coming without a Start (a link that came up mid-song).
-       A Stop from the Rhythm clears the clock evidence (hub_transport_in). */
-    if(lib_playing() || (cb_led_last_transport && plat_ms()-cb_led_last_transport<500u)){
+    /* Use the same current-link evidence as the SD clients. An idle clock
+       after confirmed Stop does not mean running; silence alone is not Stop. */
+    if(lib_playing()){
         direct_status("Stop on the Rhythm");return 1;
     }
     /* A deliberate FM-1 Play must close its ordinary read lease before
@@ -66,7 +71,7 @@ static int hub_transport_play(void){
 static void hub_transport_poll(void){
     if(!ht_lead)return;
     if(!direct.connected){if(ht_lead==HT_STOPPING)ht_lead=HT_IDLE;else ht_end(0);return;}
-    if(ht_lead==HT_STOPPING){if(ht_send(252))ht_lead=HT_IDLE;return;}
+    if(ht_lead==HT_STOPPING){if(ht_send(252)){ht_lead=HT_IDLE;ht_sent_stop();}return;}
     const uint32_t now=plat_ms()*1000u;
     for(unsigned n=0;n<8 && (int32_t)(now-ht_due)>=0;n++){
         if(!ht_send(248))return;
