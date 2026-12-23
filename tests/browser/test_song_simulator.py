@@ -934,34 +934,46 @@ Jacquard.prototype.start=function(pitch,velocity){
                         note = native.get_by_role("button", name=re.compile(r"^Note\b"))
                         cdp = page.context.new_cdp_session(page)
 
-                        def note_request(request):
+                        def note_request(request, index=9):
                             if request.method != "POST" or "/api/simulator/native-grid?" not in request.url:
                                 return False
                             d = request.post_data_json
                             return (d.get("kind"), d.get("group"), d.get("index"), d.get("value")) == (
-                                "panel", 2, 9, 1)
+                                "panel", 2, index, 1)
 
-                        def chord(expected=0x015caf):
+                        def chord(expected=0x015caf, button=note, index=9):
                             mixer.scroll_into_view_if_needed()
                             def point(locator, ident):
                                 box = locator.bounding_box()
                                 return dict(x=box["x"]+box["width"]/2, y=box["y"]+box["height"]/2, id=ident)
-                            mp, np = point(mixer, 1), point(note, 2)
-                            with page.expect_response(lambda response: note_request(response.request)) as response:
+                            mp, np = point(mixer, 1), point(button, 2)
+                            with page.expect_response(lambda response: note_request(response.request, index)) as response:
                                 cdp.send("Input.dispatchTouchEvent", dict(type="touchStart", touchPoints=[mp]))
                                 cdp.send("Input.dispatchTouchEvent", dict(type="touchStart", touchPoints=[mp, np]))
                             self.assertEqual(response.value.status, 200, response.value.text())
-                            self.assertEqual(response.value.json()["midi"].count(expected), 1)
+                            midi = response.value.json()["midi"]
+                            if index == 9:
+                                self.assertEqual([m for m in midi if (m & 0xffff) == 0x5caf], [expected])
+                            else:
+                                self.assertIn(0x5eaf, [m & 0xffff for m in midi])
+                                self.assertFalse(any((m & 0xffff) in (0x5caf, 0x5faf, 0x77af) for m in midi))
                             cdp.send("Input.dispatchTouchEvent", dict(type="touchEnd", touchPoints=[mp]))
                             cdp.send("Input.dispatchTouchEvent", dict(type="touchEnd", touchPoints=[]))
                             page.wait_for_timeout(250)  # let both real release responses and the LCD settle
                             expect(page.get_by_role("dialog", name="Buddy Mixer")).not_to_be_visible()
 
-                        sample.click()
-                        two.click()
-                        expect(native.locator("output").last).to_contain_text("Slot 2 · WTS")
-                        chord()
-                        expect(page.locator("#arpPage")).not_to_have_attribute("aria-pressed", "true")
+                        # Exercise every numbered guest slot before assigning Bass.
+                        # Empty and non-Bass slots consume the chord without opening either overlay.
+                        for slot in range(2, 9):
+                            with self.subTest(slot=slot):
+                                sample.click()
+                                native.get_by_role("button", name=f"Number {slot}", exact=True).click()
+                                label = "Slot 2 · WTS" if slot == 2 else f"Slot {slot} ·"
+                                expect(native.locator("output").last).to_contain_text(label)
+                                if slot == 4:
+                                    chord(button=native.get_by_role("button", name="Number 4", exact=True), index=3)
+                                chord(expected=((slot - 1) << 16) | 0x5caf)
+                                expect(page.locator("#arpPage")).not_to_have_attribute("aria-pressed", "true")
 
                         sample.click()
                         two.click(delay=800)
