@@ -153,11 +153,18 @@ class Chain:
             self.lines.put(json.loads(line))
 
     def _wait_bridge_ready(self):
+        # The seeded project follow reads the card over SysEx after "ready". It runs
+        # on the bridge's own clock, not the FM-1's, so a slow CI runner could let
+        # a test tap the Rhythm before the bridge knew the project. Wait for it.
         while True:
             line = self.lines.get(timeout=20)
             if line.get("ready"):
+                if not line.get("following"):
+                    return
+            elif line.get("followed"):
                 return
-            self._route(line)
+            else:
+                self._route(line)
 
     # --- the FM-1 ------------------------------------------------------------
     def fm1_cmd(self, line, until):

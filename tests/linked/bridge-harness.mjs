@@ -37,8 +37,12 @@ await connectBridge(message=>say({report:String(message)}),undefined,undefined,k
 // The fixture's seed represents an owner who explicitly selected this saved
 // project after checking the Rhythm. It is not proof supplied by localStorage.
 const selected=JSON.parse(seed["circuitbuddy.rhythm.followProject"]||"null");
-if(selected)void kit.follow(selected.pack,selected.project).catch(e=>say({report:String(e.message)}));
-say({ready:true});
+// The follow reads the card over SysEx, so it finishes after "ready": "followed"
+// tells chain.py it has settled, so a test never taps before the bridge
+// knows the project.
+say({ready:true,following:!!selected});
+if(selected)void kit.follow(selected.pack,selected.project).catch(e=>say({report:String(e.message)}))
+  .finally(()=>say({followed:true}));
 for await(const line of createInterface({input:process.stdin})){
   if(!line.trim())continue;
   const msg=JSON.parse(line);
