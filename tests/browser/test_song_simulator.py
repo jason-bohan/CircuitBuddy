@@ -49,6 +49,53 @@ def backbeat():
 
 
 class SongCardTest(unittest.TestCase):
+    def test_native_wts_saved_phrase_validates_and_preserves_legacy_edits(self):
+        field="simNativeWts"
+        notes=[[0,60,96,8],[0,63,112,24],[7,65,88,6]]
+        with tempfile.TemporaryDirectory() as card, running(card,native_grid=True) as url:
+            call(url,sim.new_backbeat())
+            saved=call(url)
+            p=copy.deepcopy(saved["pattern"])
+            p[field]=notes
+            call(url,{"revision":saved["revision"],"pattern":p})
+            saved=call(url)
+            self.assertEqual(saved["pattern"][field],notes)
+            for bad in (None,[[0,60,96,0]],[[True,60,96,8]],[[0,60,96,8]]*2,
+                        [[0,pitch,96,8] for pitch in range(60,65)]):
+                invalid=copy.deepcopy(saved["pattern"])
+                invalid[field]=bad
+                with self.assertRaises(HTTPError) as err:
+                    call(url,{"revision":saved["revision"],"pattern":invalid})
+                self.assertEqual(err.exception.code,400)
+                self.assertEqual(call(url),saved)
+            for muted in (False,True):
+                invalid=copy.deepcopy(saved["pattern"])
+                invalid["steps"][6*64+1].update(on=True,muted=muted)
+                with self.assertRaises(HTTPError) as err:
+                    call(url,{"revision":saved["revision"],"pattern":invalid})
+                self.assertEqual(err.exception.code,400)
+                self.assertEqual(call(url),saved)
+            legacy=copy.deepcopy(saved["pattern"])
+            legacy.pop(field)
+            legacy["bpm"]=116
+            call(url,legacy)
+            saved=call(url)
+            self.assertEqual(saved["pattern"][field],notes)
+            conflict=copy.deepcopy(saved["pattern"])
+            conflict.pop(field)
+            conflict["steps"][6*64]["on"]=True
+            with self.assertRaises(HTTPError) as err:
+                call(url,{"revision":saved["revision"],"pattern":conflict})
+            self.assertEqual(err.exception.code,409)
+            self.assertEqual(call(url),saved)
+            explicit=copy.deepcopy(saved["pattern"])
+            explicit[field]=[]
+            call(url,{"revision":saved["revision"],"pattern":explicit})
+            self.assertEqual(call(url)["pattern"][field],[])
+            with self.assertRaises(HTTPError) as err:
+                call(url,{"revision":saved["revision"],"pattern":saved["pattern"]})
+            self.assertEqual(err.exception.code,409)
+
     @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"),
                          "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
     def test_buddy_grid_mixer_release_keeps_track_controls_live(self):
@@ -377,6 +424,25 @@ AudioRig.prototype.enable=async function(...args){
 };
 """)
                 page.route("**/audio.js",spectrum)
+                def draft_probe(route):
+                    response=route.fetch()
+                    route.fulfill(response=response,body=response.text()+
+                                  "\nwindow.wtsRollDraft=()=>nativeWtsRoll.snapshot();")
+                page.route("**/lab.js",draft_probe)
+                delayed,edges,length_replies=[],[],[]
+                def delay_velocity(route):
+                    data=route.request.post_data_json
+                    if data.get("kind")=="panel":
+                        edges.append((data["group"],data["index"],data["value"]))
+                    if data.get("kind")=="panel" and data.get("group")==5 and data.get("index")==1:
+                        delayed.append((route,route.fetch()))
+                    elif data.get("kind")=="panel" and data.get("group")==5 and data.get("index")==3:
+                        response=route.fetch()
+                        length_replies.extend(response.json()["midi"])
+                        route.fulfill(response=response)
+                    else:
+                        route.continue_()
+                page.route("**/api/simulator/native-grid?*",delay_velocity)
                 page.goto(url+"/")
                 native=page.locator("#nativeGrid")
                 expect(native.locator("output").last).to_contain_text("Drum Kit")
@@ -391,12 +457,36 @@ AudioRig.prototype.enable=async function(...args){
                 d4.click()
                 d4.hover()
                 page.mouse.down()
-                for label,key in (("Pitch","ArrowUp"),("Velocity","End"),("Length","End")):
-                    dial=native.get_by_role("slider",name=label,exact=True)
-                    expect(dial).to_be_enabled()
-                    dial.press(key)
+                pitch=native.get_by_role("slider",name="Pitch",exact=True)
+                expect(pitch).to_be_enabled()
+                pitch.press("ArrowUp")
+                page.wait_for_function("wtsRollDraft().some(n=>n[1]===63)")
+                velocity=native.get_by_role("slider",name="Velocity",exact=True)
+                velocity.press("End")
+                for _ in range(100):
+                    if delayed:
+                        break
+                    page.wait_for_timeout(15)
+                self.assertEqual(len(delayed),1)
+                # A genuine earlier knob turn has an in-flight acknowledgement.
+                # Length is accepted while D#4 is still held, then the player
+                # releases before that network response arrives.
+                length=native.get_by_role("slider",name="Length",exact=True)
+                expect(length).to_be_enabled()
+                start_edge=len(edges)
+                length.press("End")
                 page.mouse.up()
-                expect(page.locator("#nativeWtsStatus")).to_contain_text("2 session-only notes")
+                route,response=delayed.pop()
+                self.assertTrue(any(w&255==167 for w in response.json()["midi"]))
+                route.fulfill(response=response)
+                page.wait_for_function("wtsRollDraft().some(n=>n[1]===63&&n[2]===112&&n[3]===21)",timeout=4000)
+                for _ in range(100):
+                    if (1,8,0) in edges[start_edge:]:
+                        break
+                    page.wait_for_timeout(15)
+                self.assertEqual(edges[start_edge:start_edge+2],[(5,3,16),(1,8,0)])
+                self.assertTrue(any(w&255 in (168,169) for w in length_replies))
+                expect(page.locator("#nativeWtsStatus")).to_contain_text("2 notes (unsaved)")
                 # The lane must keep playing when the player returns to drum controls.
                 sample.click()
                 native.get_by_role("button",name="Number 1",exact=True).click()
@@ -418,11 +508,18 @@ AudioRig.prototype.enable=async function(...args){
                                  "WTS mailbox note storage must not create a Track 7 drum attack")
                 native.get_by_role("button",name="Stop",exact=True).click()
                 expect(native).to_have_attribute("data-running","false")
-                page.locator("#save").click()
-                expect(page.locator("#status")).to_contain_text("Saved Buddy Backbeat")
+                native.get_by_role("button",name="Setup Save",exact=True).click()
+                expect(native.locator("output").last).to_contain_text("Saved Buddy Backbeat")
                 saved=call(url)
                 self.assertEqual(saved["revision"],2)
                 self.assertEqual(saved["pattern"]["steps"][6*64:7*64],song["steps"][6*64:7*64])
+                saved_notes=saved["pattern"]["simNativeWts"]
+                self.assertEqual([(step,pitch,velocity) for step,pitch,velocity,_ in saved_notes],
+                                 [(0,60,96),(0,63,112)])
+                self.assertGreater(saved_notes[1][3],saved_notes[0][3])
+                native.get_by_role("button",name="Reload Buddy Backbeat",exact=True).click()
+                expect(native.locator("output").last).to_contain_text("Drum Kit")
+                expect(page.locator("#nativeWtsStatus")).to_contain_text("2 notes (saved to simulated card)")
                 native.get_by_role("button",name="Play",exact=True).click()
                 page.wait_for_function("wtsRollTrace.length>=4")
                 native.get_by_role("button",name="Stop",exact=True).click()
@@ -446,13 +543,47 @@ AudioRig.prototype.enable=async function(...args){
                                           r.request.method=="POST" and r.request.post_data_json.get("kind")=="open"):
                     page.locator("#load").click()
                 expect(native.locator("output").last).to_contain_text("Drum Kit")
-                expect(page.locator("#nativeWtsStatus")).to_be_hidden()
+                expect(page.locator("#nativeWtsStatus")).to_contain_text("2 notes (saved to simulated card)")
                 before=page.evaluate("wtsRollTrace.length")
                 native.get_by_role("button",name="Play",exact=True).click()
-                page.wait_for_timeout(350)
-                self.assertEqual(page.evaluate("wtsRollTrace.length"),before)
+                page.wait_for_function("n=>wtsRollTrace.length>=n+2",arg=before)
+                page.wait_for_function("n=>wtsRollTrace.slice(n,n+2).every(v=>v.off!==null)",arg=before)
+                restored=sorted(page.evaluate("n=>wtsRollTrace.slice(n,n+2)",before),key=lambda n:n["pitch"])
+                self.assertEqual([(n["pitch"],n["velocity"]) for n in restored],[(60,96),(63,112)])
+                self.assertGreater((restored[1]["off"]-restored[1]["on"])-(restored[0]["off"]-restored[0]["on"]),.25)
                 native.get_by_role("button",name="Stop",exact=True).click()
                 self.assertEqual(call(url)["revision"],2)
+                # A same-pack B must never inherit A's phrase, even on a fresh page.
+                other=sim.new_backbeat()
+                other["simNativeWts"]=[[0,65,84,9]]
+                sim.project_store.save(Path(card,"00_Buddy","Other"),other,dict(sim.IDENTITY,project=2))
+                page.goto(url+"/?card=sim&pattern=buddy-backbeat&module=buddy-grid&pack=00_Buddy&project=Other")
+                expect(native.locator("output").last).to_contain_text("Drum Kit")
+                expect(page.locator("#nativeWtsStatus")).to_contain_text("1 note (saved to simulated card)")
+                native.get_by_role("button",name="Play",exact=True).click()
+                page.wait_for_function("wtsRollTrace.length>=1")
+                self.assertEqual(page.evaluate("wtsRollTrace.slice(0,1).map(n=>[n.pitch,n.velocity])"),[[65,84]])
+                native.get_by_role("button",name="Stop",exact=True).click()
+                # Return A; fresh page hydrates real guest lights, not merely host audio.
+                page.goto(url+"/")
+                expect(native.locator("output").last).to_contain_text("Drum Kit")
+                expect(page.locator("#nativeWtsStatus")).to_contain_text("2 notes (saved to simulated card)")
+                sample.hover()
+                page.mouse.down()
+                native.get_by_role("button",name="Number 2",exact=True).press("Enter")
+                page.mouse.up()
+                expect(native.locator("output").last).to_contain_text("Slot 2 · WTS")
+                root=native.get_by_role("button",name="Row 4 pad 1",exact=True)
+                rest=native.get_by_role("button",name="Row 4 pad 2",exact=True)
+                expect(root).not_to_have_css("background-color",rest.evaluate("e=>getComputedStyle(e).backgroundColor"))
+                page.locator("#newClearProject").click()
+                expect(page.locator("#status")).to_contain_text("New blank project ready")
+                page.locator("#save").click()
+                expect(page.locator("#status")).to_contain_text("revision 3")
+                self.assertEqual(call(url)["pattern"]["simNativeWts"],[])
+                page.reload()
+                expect(native.locator("output").last).to_contain_text("Drum Kit")
+                expect(page.locator("#nativeWtsStatus")).to_be_hidden()
 
     @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"),
                          "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
@@ -492,7 +623,7 @@ Jacquard.prototype.start=function(pitch,velocity){
                 wts()
                 native.get_by_role("button",name="Row 4 pad 1",exact=True).click()
                 native.get_by_role("button",name="Row 2 pad 1",exact=True).click()
-                expect(page.locator("#nativeWtsStatus")).to_contain_text("2 session-only notes")
+                expect(page.locator("#nativeWtsStatus")).to_contain_text("2 notes (unsaved)")
                 page.locator("#newClearProject").click()
                 expect(page.locator("#nativeWtsStatus")).to_be_hidden()
                 expect(page.locator("#status")).to_contain_text("New blank project ready")
@@ -507,7 +638,7 @@ Jacquard.prototype.start=function(pitch,velocity){
                 native.get_by_role("button",name="Stop",exact=True).click()
                 page.locator("#undoClearLab").click()
                 expect(page.locator("#status")).to_contain_text("Restored cleared project")
-                expect(page.locator("#nativeWtsStatus")).to_contain_text("2 session-only notes")
+                expect(page.locator("#nativeWtsStatus")).to_contain_text("2 notes (unsaved)")
                 self.assertNotEqual(kick.evaluate("e=>e.style.background"),empty.evaluate("e=>e.style.background"))
                 wts()
                 expect(root).not_to_have_css("background-color",rest.evaluate("e=>getComputedStyle(e).backgroundColor"))

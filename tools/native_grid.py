@@ -11,6 +11,29 @@ REGION = 0x400
 LEDS = 0x8000
 
 
+def valid_wts_notes(notes, length, track7_has_steps):
+    """Simulator-only phrase, constrained by the pinned guest's roll storage."""
+    def integer(value, lo, hi):
+        return type(value) is int and lo <= value <= hi
+    if not isinstance(notes, list) or len(notes) > 64:
+        return False
+    if notes and (length != 16 or track7_has_steps):
+        return False
+    counts = [0]*16
+    keys = set()
+    for note in notes:
+        if (not isinstance(note, list) or len(note) != 4
+                or not all(integer(v, lo, hi) for v, (lo, hi) in
+                           zip(note, ((0,15),(29,103),(1,127),(1,96))))):
+            return False
+        step, pitch, _, _ = note
+        counts[step] += 1
+        if counts[step] > 4 or (step,pitch) in keys:
+            return False
+        keys.add((step,pitch))
+    return True
+
+
 def draft_song(draft):
     """Validate the disposable browser draft before constructing a fresh guest."""
     if not isinstance(draft, dict) or set(draft) != {"length", "bpm", "rows", "wts"}:
@@ -24,20 +47,8 @@ def draft_song(draft):
                        and all(integer(v, 0, 127) for v in row) for row in rows)
             or not isinstance(wts, list) or len(wts) > 64):
         raise ValueError("Invalid native draft rows")
-    if wts and (length != 16 or any(rows[6])):
-        raise ValueError("WTS requires an empty Track 7 in a 16-step native draft")
-    counts = [0]*16
-    keys = set()
-    for note in wts:
-        if (not isinstance(note, list) or len(note) != 4
-                or not all(integer(v, lo, hi) for v, (lo, hi) in
-                           zip(note, ((0,15),(29,103),(1,127),(1,96))))):
-            raise ValueError("Invalid native draft WTS note")
-        step, pitch, _, _ = note
-        counts[step] += 1
-        if counts[step] > 4 or (step,pitch) in keys:
-            raise ValueError("Duplicate or excessive native draft WTS notes")
-        keys.add((step,pitch))
+    if not valid_wts_notes(wts, length, any(rows[6])):
+        raise ValueError("Invalid native draft WTS notes or conflicting Track 7")
     steps = [{"on":False,"velocity":96} for _ in range(8*64)]
     for track,row in enumerate(rows):
         for step,v in enumerate(row):
@@ -88,8 +99,12 @@ class NativeGrid:
                 hit = song["steps"][64*track+step]
                 if hit["on"] and not hit.get("muted"):
                     row[5*step:5*step+5] = bytes([72, 1, hit["velocity"], 7, 0])
-        if song.get("_draftWts"):
-            self._seed_wts(song["_draftWts"])
+        wts = song.get("_draftWts", song.get("simNativeWts", []))
+        if not valid_wts_notes(wts, self.length,
+                               any(hit["on"] for hit in song["steps"][6*64:7*64])):
+            raise ValueError("Invalid saved native WTS phrase or conflicting Track 7")
+        if wts:
+            self._seed_wts(wts)
         self.frame_no = 0
         self.exited = False
         self._call(self.init)
