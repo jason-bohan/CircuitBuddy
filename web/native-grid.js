@@ -120,7 +120,13 @@ export function nativeGrid({pack, project, openPacks, openEffects, openGridFx, n
     const pad = heldPads.values().next().value;
     const current = () => rollEpoch === epoch && rollReady() && heldPads.has(pad);
     if (!Number.isInteger(delta) || !delta || Math.abs(delta) > 16 || !current()) return;
-    command({kind:"panel", group:5, index, value:delta}, undefined, current);
+    // The gesture was validated against a confirmed held guest pad above.
+    // Panel commands are serialized: this accepted turn belongs BEFORE any
+    // later release or pad-selection edge, even if the previous HTTP reply
+    // is still pending. A new gesture after release is still refused above,
+    // and command() rejects a retired guest generation.
+    command({kind:"panel", group:5, index, value:delta}, undefined,
+      () => trackTwoEngine === "WTS");
   }
   function bindRollMacro(input, pointer, index) {
     let drag = null;

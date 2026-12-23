@@ -424,6 +424,25 @@ AudioRig.prototype.enable=async function(...args){
 };
 """)
                 page.route("**/audio.js",spectrum)
+                def draft_probe(route):
+                    response=route.fetch()
+                    route.fulfill(response=response,body=response.text()+
+                                  "\nwindow.wtsRollDraft=()=>nativeWtsRoll.snapshot();")
+                page.route("**/lab.js",draft_probe)
+                delayed,edges,length_replies=[],[],[]
+                def delay_velocity(route):
+                    data=route.request.post_data_json
+                    if data.get("kind")=="panel":
+                        edges.append((data["group"],data["index"],data["value"]))
+                    if data.get("kind")=="panel" and data.get("group")==5 and data.get("index")==1:
+                        delayed.append((route,route.fetch()))
+                    elif data.get("kind")=="panel" and data.get("group")==5 and data.get("index")==3:
+                        response=route.fetch()
+                        length_replies.extend(response.json()["midi"])
+                        route.fulfill(response=response)
+                    else:
+                        route.continue_()
+                page.route("**/api/simulator/native-grid?*",delay_velocity)
                 page.goto(url+"/")
                 native=page.locator("#nativeGrid")
                 expect(native.locator("output").last).to_contain_text("Drum Kit")
@@ -438,11 +457,35 @@ AudioRig.prototype.enable=async function(...args){
                 d4.click()
                 d4.hover()
                 page.mouse.down()
-                for label,key in (("Pitch","ArrowUp"),("Velocity","End"),("Length","End")):
-                    dial=native.get_by_role("slider",name=label,exact=True)
-                    expect(dial).to_be_enabled()
-                    dial.press(key)
+                pitch=native.get_by_role("slider",name="Pitch",exact=True)
+                expect(pitch).to_be_enabled()
+                pitch.press("ArrowUp")
+                page.wait_for_function("wtsRollDraft().some(n=>n[1]===63)")
+                velocity=native.get_by_role("slider",name="Velocity",exact=True)
+                velocity.press("End")
+                for _ in range(100):
+                    if delayed:
+                        break
+                    page.wait_for_timeout(15)
+                self.assertEqual(len(delayed),1)
+                # A genuine earlier knob turn has an in-flight acknowledgement.
+                # Length is accepted while D#4 is still held, then the player
+                # releases before that network response arrives.
+                length=native.get_by_role("slider",name="Length",exact=True)
+                expect(length).to_be_enabled()
+                start_edge=len(edges)
+                length.press("End")
                 page.mouse.up()
+                route,response=delayed.pop()
+                self.assertTrue(any(w&255==167 for w in response.json()["midi"]))
+                route.fulfill(response=response)
+                page.wait_for_function("wtsRollDraft().some(n=>n[1]===63&&n[2]===112&&n[3]===21)",timeout=4000)
+                for _ in range(100):
+                    if (1,8,0) in edges[start_edge:]:
+                        break
+                    page.wait_for_timeout(15)
+                self.assertEqual(edges[start_edge:start_edge+2],[(5,3,16),(1,8,0)])
+                self.assertTrue(any(w&255 in (168,169) for w in length_replies))
                 expect(page.locator("#nativeWtsStatus")).to_contain_text("2 notes (unsaved)")
                 # The lane must keep playing when the player returns to drum controls.
                 sample.click()
