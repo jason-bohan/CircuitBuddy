@@ -449,6 +449,50 @@ static int direct_native_trim(unsigned first,unsigned end,unsigned percent){
     }
     return 1;
 }
+/* Plain native waveform trim on the hub. Like web/rhythm-kit.js edit(),
+   a coarse Start resets only its own fine CC to 0, Length to 127.
+   Do not edit Track 8 (one pack may own its engine) or a Buddy Play voice,
+   or infer a native track from a shared/reserved MIDI channel. The last
+   displayed waveform must still match the confirmed project and sample;
+   a cached/unchecked drawing is not a verified target. No SD writes. */
+static void direct_drum_trim(int k1,int k2){
+    unsigned row=cb_drum_track;
+    if(!direct.connected || !direct.have_pack || !direct.known_project || !direct.have_map ||
+       cb_direct_view!=1 || cb_kit_pack!=direct.pack || row>=8 ||
+       cb_drum_cached || !direct_cache[row].valid ||
+       cb_drum_slot!=direct.slot[row] || direct_cache[row].slot!=cb_drum_slot){
+        direct_status("Tap a verified drum row");return;
+    }
+    if(row==7 || (direct.bp_mask&(1u<<row))){direct_status("Edit this track on Rhythm");return;}
+    unsigned ch=direct.channels[row];
+    if(ch>=15){direct_status("Check track MIDI channel");return;}
+    for(unsigned i=0;i<8;i++)if(i!=row && direct.channels[i]==ch){
+        direct_status("Channel shared by tracks");return;
+    }
+    if(direct.job!=DR_IDLE || direct.file_open || direct.close_pending || direct.quiet || direct.wanted){
+        direct_status("SD busy - tap again");return;
+    }
+    unsigned start=cb_bound((int)direct.start[row]+k1,127);
+    unsigned length=cb_bound((int)direct.length[row]+k2,127);
+    unsigned change_start=start!=direct.start[row],change_length=length!=direct.length[row];
+    unsigned need=2u*(change_start+change_length);
+    if(!need)return;
+    /* Reserve the entire gesture before publishing markers. A partial
+       coarse/fine pair changes what the Rhythm plays, so refuse instead. */
+    if(plat_midi_out_room(TO_USB)<need){direct_status("USB busy - turn again");return;}
+    uint32_t status=11u|((0xb0u+ch)<<8);
+    if(change_start){
+        plat_midi_send(status|(22u<<16)|(start<<24),TO_USB);
+        plat_midi_send(status|(86u<<16),TO_USB);
+        cb_start=direct.start[row]=(uint8_t)start;
+    }
+    if(change_length){
+        plat_midi_send(status|(23u<<16)|(length<<24),TO_USB);
+        plat_midi_send(status|(87u<<16)|(127u<<24),TO_USB);
+        cb_length=direct.length[row]=(uint8_t)length;
+    }
+    panel_last_marker=change_length?2:1;cb_dirty=1;
+}
 static void direct_finish_frame(unsigned n){
     const uint8_t *h=direct.header;
     if(cb_module_view && n<=sizeof direct.header)modules_reply(h,n);
