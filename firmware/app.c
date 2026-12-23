@@ -2641,6 +2641,7 @@ int app_expect(const char *what,int *got){
     else if(!strcmp(what,"direct_job"))*got=direct.job;
     else if(!strcmp(what,"bp_ready"))*got=direct.bp_ready;
     else if(!strncmp(what,"hub_part_",9))*got=hp_probe(what+9);
+    else if(!strncmp(what,"hub_rack_",9))*got=hpf_rack_probe(what+9);
     else if(!strcmp(what,"knob_slot0"))*got=bp_ks.slot[0];
     else if(!strcmp(what,"knob_gen0"))*got=bp_ks.gen[0];
     else if(!strcmp(what,"knob_slot1"))*got=bp_ks.slot[1];

@@ -135,6 +135,54 @@ class TestRhythmSendsAudio(unittest.TestCase):
         self.assertGreater(results["masterEcho"], 0.02, info)
         self.assertGreater(results["masterRoom"], 0.01, info)
 
+    def test_grid_gater_default_rates_on_real_worklet(self):
+        from playwright.sync_api import sync_playwright
+
+        web = Path(__file__).resolve().parents[2] / "web"
+        with ThreadingHTTPServer(("127.0.0.1", 0), partial(QuietServer, directory=str(web))) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with sync_playwright() as pw, pw.chromium.launch(
+                    executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None, args=["--mute-audio"],
+                ) as browser:
+                    page = browser.new_page()
+                    page.goto(f"http://127.0.0.1:{server.server_port}/audio.js")
+                    results = page.evaluate("""async () => {
+                      const source=await (await fetch('/rhythm-fx.js')).text();
+                      const registered='registerProcessor("rhythm-grid-fx",RhythmGridFX);';
+                      if(!source.includes(registered))throw Error('Grid FX registration moved');
+                      const url=URL.createObjectURL(new Blob([source.replace(registered,`
+                        registerProcessor("rhythm-grid-fx", class extends RhythmGridFX {
+                          constructor({processorOptions}) {
+                            super();
+                            this.port.onmessage({data:{bpm:120}});
+                            this.port.onmessage({data:{performanceGater:true,gaterDivision:processorOptions.division}});
+                          }
+                        });
+                      `)],{type:'application/javascript'}));
+                      const results=[];
+                      for(const division of [1,2,4,8]){
+                        const rate=48000,period=24000/division,frames=2*period+128;
+                        const ctx=new OfflineAudioContext(2,frames,rate);
+                        await ctx.audioWorklet.addModule(url);
+                        const gate=new AudioWorkletNode(ctx,'rhythm-grid-fx',{outputChannelCount:[2],processorOptions:{division}});
+                        const steady=ctx.createBuffer(2,frames,rate);
+                        steady.getChannelData(0).fill(.5);steady.getChannelData(1).fill(-.5);
+                        const input=ctx.createBufferSource();input.buffer=steady;
+                        input.connect(gate).connect(ctx.destination);input.start();
+                        const output=await ctx.startRendering();
+                        const framesToCheck=[0, Math.floor(period*.75),period+64,Math.floor(period*1.75),period*2+64];
+                        results.push([division,...framesToCheck.map(i=>[output.getChannelData(0)[i],output.getChannelData(1)[i]])]);
+                      }
+                      URL.revokeObjectURL(url);return results;
+                    }""")
+                    for division, *values in results:
+                        self.assertEqual(values, [[.5,-.5],[0,0],[.5,-.5],[0,0],[.5,-.5]], f"division {division}")
+            finally:
+                server.shutdown()
+                thread.join(timeout=5)
+
     def test_validated_lab_load_excludes_the_previous_projects_wet_audio(self):
         from playwright.sync_api import sync_playwright
 

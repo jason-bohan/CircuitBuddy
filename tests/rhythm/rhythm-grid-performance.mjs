@@ -53,3 +53,49 @@ pad.toggleLatch();pad.press();pad.release();pad.reset();
 assert(!pad.active&&!pad.latch);
 assert.deepEqual(transitions,[true,false,true,false]);
 console.log("Rhythm Grid FX: full-volume onset, held gate, restore dry or legacy, session latch and cancel");
+
+// Default pack's four tempo-related divisions. A changed choice restarts at
+// full gain, and the actual worklet uses the new period, not just a lit pad.
+send({cc:53,value:0});
+for(const division of [1,2,4,8]){
+  const frames=24000/division;
+  send({performanceGater:true,gaterDivision:division});
+  assert.deepEqual(render(1),[[.5],[-.5]],`division ${division} onset`);
+  render(Math.floor(frames*.75));
+  assert.deepEqual(render(1).flat().map(Math.abs),[0,0],`division ${division} silent interval`);
+  render(Math.ceil(frames*.25)+64);
+  assert.deepEqual(render(1),[[.5],[-.5]],`division ${division} next cycle`);
+  send({performanceGater:false});
+}
+
+const rates=[];
+const variants=new GridPerformance((active,division)=>rates.push(active?division:0));
+variants.press(26); variants.press(28); // eighth, then thirty-second
+assert.equal(variants.activePad,28);
+variants.release(false,28);assert.equal(variants.activePad,26,"earlier held rate resumes");
+variants.release(false,26);assert.equal(variants.active,false);
+assert.deepEqual(rates.splice(0),[2,8,2,0]);
+variants.press(25);variants.press(27);variants.release(false,25);
+assert.equal(variants.activePad,27,"releasing the superseded hold must not cancel the active pad");
+variants.release(false,27);assert.deepEqual(rates.splice(0),[1,4,0]);
+variants.toggleLatch(); variants.press(26);variants.release(false,26);
+assert.equal(variants.activePad,26);
+variants.press(28);variants.release(true,28);assert.equal(variants.activePad,26,"cancellation restores latched rate");
+variants.press(28);variants.release(false,28);assert.equal(variants.activePad,28,"only one Gater variant latches");
+variants.press(28);assert.equal(variants.activePad,28);variants.release(false,28);assert.equal(variants.active,false);
+assert.deepEqual(rates.splice(0),[2,8,2,8,0]);
+variants.reset();assert.equal(variants.latch,false);
+
+variants.toggleLatch();variants.press(26);variants.release(false,26);variants.press(28);
+variants.toggleLatch(true);assert.equal(variants.active,false);
+assert.deepEqual(rates.splice(0),[2,8,0],"latch off cancels all holds without briefly restoring the old rate");
+
+// Exercise the actual controller -> worklet path, not just transition flags.
+const sounding=new GridPerformance((active,division)=>send({performanceGater:active,gaterDivision:division}));
+sounding.press(26);render(9000);
+assert.deepEqual(render(1).flat().map(Math.abs),[0,0],"eighth-note hold has reached its gap");
+sounding.press(28);assert.deepEqual(render(1),[[.5],[-.5]],"new faster hold restarts at full gain");
+render(2250);assert.deepEqual(render(1).flat().map(Math.abs),[0,0],"faster hold has its own gap");
+sounding.release(false,28);assert.deepEqual(render(1),[[.5],[-.5]],"restored slower hold restarts cleanly");
+render(4500);assert.deepEqual(render(1),[[.5],[-.5]],"earlier period really resumed");
+sounding.release(false,26);assert.deepEqual(render(1),[[.5],[-.5]],"last release restores dry");
