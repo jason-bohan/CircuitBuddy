@@ -1736,7 +1736,11 @@ function press(i,owner,pressure=0){
  if(cuePads?.consume(i))return;
  if(view==="Tempo")return;
  const sampleView=view==="StockSample";
- if(sampleView&&i>=16){startSampleChoice(i,owner,pressure);return;}
+ if(sampleView&&i>=16){
+   // Step modifiers address only the upper sequencer pads, never sample choices.
+   if(!(clearHeld||clearNext||duplicateHeld||duplicateArmed))startSampleChoice(i,owner,pressure);
+   return;
+ }
  if(gesture.has(i)||(view!=="Steps"&&!sampleView))return;
  if(mixerPads()){
    if(i<tracks.length){
@@ -4881,7 +4885,7 @@ gridFxShortcut.onclick=openGridFX;
 const clearShortcut=el("button",document.querySelector(".rhythm-side > .controls"),"","Clear next step");
 clearShortcut.type="button";
 clearShortcut.title="Mouse and keyboard aid: arm one step, or press Esc to cancel";
-const stepShortcutAvailable=()=>!mixer.open&&!cardBusy&&(view==="Steps"||view==="KeyboardNote"||stockStepModifierEditor());
+const stepShortcutAvailable=()=>!mixer.open&&!cardBusy&&(view==="Steps"||view==="StockSample"||view==="KeyboardNote"||stockStepModifierEditor());
 clearShortcut.onclick=()=>{if(stepShortcutAvailable()){cancelDuplicateState();clearNext=!clearNext;paintClear();}};
 paintClear();
 const duplicateShortcut=el("button",document.querySelector(".rhythm-side > .controls"),"","Duplicate steps");

@@ -418,6 +418,8 @@ AudioRig.prototype.drum = function(sound, velocity, time, macros, lane) {
                 clear = page.locator("#clearKey")
                 self.assertTrue(clear.is_enabled(), "Clear is disabled")
                 page.locator("#bank button").nth(4).click()
+                # Track now opens Sample; Patterns returns to the legacy multi-lane grid.
+                page.locator("#patternsKey").click()
                 page.get_by_role("combobox", name="Demo step page").select_option("2")
                 target, neighbor = page.locator("#grid .pad").nth(0), page.locator("#grid .pad").nth(1)
                 expect(target).to_have_attribute("aria-pressed", "true")
@@ -502,6 +504,8 @@ AudioRig.prototype.drum = function(sound, velocity, time, macros, lane) {
                 duplicate = page.locator("#duplicateKey")
                 expect(duplicate).to_be_enabled()
                 page.locator("#bank button").nth(4).click()
+                # Track now opens Sample; Patterns returns to the legacy multi-lane grid.
+                page.locator("#patternsKey").click()
                 paging = page.get_by_role("combobox", name="Demo step page")
                 paging.select_option("2")
                 pads = page.locator("#grid .pad")
@@ -602,6 +606,8 @@ AudioRig.prototype.drum = function(sound, velocity, time, macros, lane) {
                     self.assertAlmostEqual(right["time"] - left["time"], 0.05, places=5)
                 self.assertFalse(page.evaluate("drumCalls.some(hit => hit.lane === 4 && hit.velocity === 81)"))
                 page.locator("#bank button").nth(4).click()
+                # Track now opens Sample; Patterns returns to the legacy multi-lane grid.
+                page.locator("#patternsKey").click()
                 paging.select_option("2")
                 shortcut.click()
                 pads.nth(0).click()
