@@ -173,12 +173,14 @@ static int hub_layout_gesture(unsigned v){
 /* Go CR on the hub (app.c cb_roll_jump_cr): restarts Buddy Grid in the Note view of the track in
    front at the note's page and pitch window, Follow off, with that bar's notes in the window lit,
    as web/engine-slots.js jumpCRToNote and jacquard-record.js view() do over the bridge. Only the
-   Rhythm's pad window moves. 1 when taken. */
+   Rhythm's pad window moves. 0 with no hub (the bridge's job), 1 when taken, 2 when the hub says why not:
+   Buddy Grid's Go CR view takes Tracks 3-8 only (rhythm-companion/grid.c). */
 static int hub_go_cr(unsigned step,unsigned pitch){
     const unsigned slot=hub_focus;
-    if(!direct.connected || slot<2 || slot>7 || !hp_plays(slot) || step>=16)return 0;
+    if(!direct.connected)return 0;
+    if(slot<2 || slot>7 || !hp_plays(slot) || step>=16){direct_status("Go CR needs Tracks 3-8");return 2;}
     struct hp_dir *d=hp_table(0);
-    if(!d)return 0;
+    if(!d){direct_status("Go CR: no part on this track");return 2;}
     struct hl_job *j=hl_begin(HL_GO_CR);
     if(!j){direct_status("Rhythm busy - try again");return 1;}
     struct hp_part *p=&d->parts[slot-1];

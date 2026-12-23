@@ -204,6 +204,9 @@ static struct roll_segment cb_segments[144],cb_segments_pending[144];
 static unsigned cb_segment_count,cb_poly_ready,cb_pending_count,cb_chunk,cb_serial;
 static unsigned cb_roll_labels,cb_roll_dirty,cb_phone_notes_dirty;
 static unsigned cb_detail_pitch,cb_detail_step=127,cb_detail_gate,cb_detail_scan,cb_detail_vel=96,cb_roll_zoom;
+/* The roll's note was chosen on the FM-1 (SELECT, K1 left/right, K2 up/down), not held on the Rhythm:
+ * K1 and K2 keep moving. A held note (the bridge's SysEx 64 or the hub's held pad) makes them Gate and Velocity. */
+static uint8_t cb_roll_nav, cb_nav_step=127, cb_nav_pitch;
 static uint8_t wts_next_pitch[7],wts_next_scan[7];
 static uint8_t cb_rack[24];
 static unsigned cb_rack_revision;
@@ -554,6 +557,7 @@ int app_sysex(const uint8_t *p,uint32_t n){
                memcmp(cb_segments,cb_segments_pending,4*cb_pending_count))cb_phone_notes_dirty=1;
             memcpy(cb_segments,cb_segments_pending,4*cb_pending_count);cb_segment_count=cb_pending_count;cb_poly_ready=1;
             if(cb_detail_step!=p[7] || cb_detail_pitch!=p[8]){cb_detail_scan=0;cb_detail_vel=96;}
+            if(p[7]<16)cb_roll_nav=p[7]==cb_nav_step && p[8]==cb_nav_pitch;   /* the bridge echoing the FM-1's pick, or a held pad */
             cb_detail_step=p[7];cb_detail_pitch=p[8];cb_detail_gate=p[9]+128u*p[10];if(cb_detail_step>=16)cb_detail_vel=96;
             cb_roll_dirty=1;
         }
@@ -571,9 +575,10 @@ int app_sysex(const uint8_t *p,uint32_t n){
         }
         return 1;
     }
-    if(p[3]==86 && (n==9 || n==10) && p[4]==cb_slot_number && p[5]==cb_detail_step && p[6]==cb_detail_pitch && p[7]<=1){
+    if(p[3]==86 && (n==9 || n==10 || n==11) && p[4]==cb_slot_number && p[5]==cb_detail_step && p[6]==cb_detail_pitch && p[7]<=1){
         cb_detail_scan=p[7]?1u+p[8]:0;
-        if(n==10 && p[9])cb_detail_vel=p[9];
+        if(n>=10 && p[9])cb_detail_vel=p[9];
+        if(n==11)cb_roll_nav=!p[10];   /* 1: a Rhythm pad holds it (K1 Gate, K2 Velocity); 0: the FM-1's pick */
         cb_roll_dirty=1;return 1;
     }
     if(p[3]==55 && n==5){
@@ -788,9 +793,11 @@ static unsigned cb_roll_detail_active(unsigned *step_out,unsigned *pitch_out,uns
     }
     return selected<16 && pitch!=0;
 }
+static int hp_roll_edit(unsigned step,unsigned pitch,unsigned param,int delta);   /* hub-parts.h: SysEx 89 with no bridge */
 static void cb_roll_edit(unsigned param,int delta){
     unsigned step=0,pitch=0,gate=0;
     if(!cb_roll_detail_active(&step,&pitch,&gate))return;
+    if(hp_roll_edit(step,pitch,param,delta))return;
     int enc=cb_bound(delta+64,127);
     if(enc<1)enc=1;
     uint8_t msg[]={240,125,67,66,89,cb_slot_number,step,pitch,param,(uint8_t)enc,247};
@@ -821,6 +828,7 @@ static void cb_roll_select_step(int dir){
             cb_detail_step=(uint8_t)cur;
             cb_detail_pitch=pitch;
             cb_detail_gate=cb_roll_notes[2*cur+1];
+            cb_roll_nav=1;cb_nav_step=(uint8_t)cur;cb_nav_pitch=(uint8_t)pitch;
             uint8_t msg[]={240,125,67,66,90,cb_slot_number,(uint8_t)cur,247};
             plat_sysex_send(msg,sizeof msg);
             cb_roll_dirty=1;
@@ -828,11 +836,61 @@ static void cb_roll_select_step(int dir){
         }
     }
 }
+/* K1 and K2 act on a note held on the Rhythm, not on one the FM-1 picked. */
+static unsigned cb_roll_held(void){return cb_detail_step<16 && !cb_roll_nav && cb_roll_detail_active(0,0,0);}
+/* One roll note in the bar on screen: the bridge's chords once they are in, else one note per step.
+ * 0 for an entry with no note on a step (a held-over tail or an off-grid start). */
+static unsigned cb_roll_note(unsigned i,unsigned *step,unsigned *pitch,unsigned *gate){
+    if(cb_live_state && cb_poly_ready){
+        if(i>=cb_segment_count)return 0;
+        const struct roll_segment n=cb_segments[i];
+        if(!n.attack || n.start%6)return 0;
+        *step=n.start/6;*pitch=n.pitch;*gate=n.length;return 1;
+    }
+    if(i>=16 || !cb_roll_notes[2*i])return 0;
+    *step=i;*pitch=cb_roll_notes[2*i];*gate=cb_roll_notes[2*i+1];return 1;
+}
+/* K1 left/right: the next step with a note, the nearest pitch on it, round the bar.
+ * K2 up/down: the nearest note above or below, then the nearest step; it stops at the top and bottom.
+ * With nothing picked, the first note (the last for a turn left). Only the FM-1's pick moves:
+ * SysEx 90 with the pitch tells the bridge, as SELECT does; the Rhythm moves on SEL (Go CR). */
+static void cb_roll_move_one(int dx,int dy){
+    unsigned cs=0,cp=0,cg=0;
+    const unsigned have=cb_roll_detail_active(&cs,&cp,&cg);
+    const unsigned count=cb_live_state && cb_poly_ready?cb_segment_count:16;
+    unsigned found=0,bs=0,bp=0,bg=0,best=0;
+    for(unsigned i=0;i<count;i++){
+        unsigned s,p,g,score;
+        if(!cb_roll_note(i,&s,&p,&g))continue;
+        if(!have)score=(dx<0?15-s:s)*128+p;
+        else if(dx){
+            const unsigned far=dx>0?(s+16-cs)%16:(cs+16-s)%16;
+            if(!far)continue;
+            score=far*256+(p>cp?p-cp:cp-p);
+        }else{
+            if(dy>0?p<=cp:p>=cp)continue;
+            score=(dy>0?p-cp:cp-p)*32+(s>cs?s-cs:cs-s);
+        }
+        if(!found || score<best){found=1;best=score;bs=s;bp=p;bg=g;}
+    }
+    if(!found)return;
+    if(cb_detail_step!=bs || cb_detail_pitch!=bp){cb_detail_scan=0;cb_detail_vel=96;}
+    cb_roll_selected=(uint8_t)bs;cb_detail_step=(uint8_t)bs;cb_detail_pitch=bp;cb_detail_gate=bg;
+    cb_roll_nav=1;cb_nav_step=(uint8_t)bs;cb_nav_pitch=(uint8_t)bp;
+    uint8_t msg[]={240,125,67,66,90,cb_slot_number,(uint8_t)bs,(uint8_t)bp,247};
+    plat_sysex_send(msg,sizeof msg);
+    cb_roll_dirty=1;
+}
+static void cb_roll_move(int dx,int dy){
+    for(int i=0;i<(dx<0?-dx:dx) && i<16;i++)cb_roll_move_one(dx,0);
+    for(int i=0;i<(dy<0?-dy:dy) && i<75;i++)cb_roll_move_one(0,dy);
+}
 static int hub_go_cr(unsigned step,unsigned pitch);   /* hub-layout.h: Go CR without the bridge */
 static void cb_roll_jump_cr(void){
     unsigned step=0,pitch=0,gate=0;
     if(!cb_roll_detail_active(&step,&pitch,&gate))return;
-    if(hub_go_cr(step,pitch)){cb_say("CR grid -> note");return;}
+    const int hub=hub_go_cr(step,pitch);
+    if(hub){if(hub==1)cb_say("CR grid -> note");return;}
     /* Only the Circuit Rhythm's pad window moves (#504): the FM-1 keeps its
      * own page, base, zoom and selected note. The bridge restarts Buddy Grid
      * at the note's page and pitch. */
@@ -939,6 +997,7 @@ static void cb_roll_event(unsigned key,unsigned value){
     }
     if(key==103){
         cb_poly_ready=0;cb_detail_step=127;cb_live_state=cb_live_bar=cb_carry_gate=0;cb_roll_present=0;cb_roll_index=255;cb_roll_selected=cb_roll_cursor=127;
+        cb_roll_nav=0;cb_nav_step=127;
         if(cb_page==CB_ROLL)cb_enter(cb_organ_view(cb_page)?CB_ORGAN:cb_bass_view(cb_page)?CB_BASS:cb_chord_view(cb_page)?CB_CHORD:cb_fm_view(cb_page)?CB_FM:cb_formant_view(cb_page)?CB_FORMANT:CB_SYNTH);
         return;
     }
@@ -1490,27 +1549,25 @@ static void cb_input(void){
         cb_dirty=1;
         sel=k1=k2=0; /* Never send primary WTS or legacy slot patch edits. */
     }
-    if(cb_page==CB_ROLL && sel){cb_roll_select_step(sel);sel=0;}
-    if((cb_page==CB_ROLL || cb_page==CB_KIT) && k1){
-        if(cb_page==CB_ROLL && cb_roll_detail_active(0,0,0)){cb_roll_edit(1,k1);k1=0;}
-        else{cb_gesture(k1>0?5:4);k1=0;} /* Selecting a take mode must not also move the underlying patch. */
-    }
-    if(cb_page==CB_ROLL && k2 && cb_roll_detail_active(0,0,0)){
-        cb_roll_edit(2,k2);k2=0;
-    }
-    /* A held WTS hit: K3 locks its Scan (K1 gate and K2 velocity edit the note itself). SEL clears the lock. */
-    if(cb_page==CB_ROLL && !cb_bass_view(cb_page) && !cb_chord_view(cb_page) && !cb_organ_view(cb_page)){
-        int k3=plat_enc(EN_K3);
-        if(k3 && cb_live_state && cb_detail_step<16){
+    if(cb_page==CB_ROLL){
+        /* Browsing: K1 left/right, K2 up/down through the notes (SELECT steps too), SEL Go CR.
+         * A note held on the Rhythm: K1 Gate, K2 Velocity, and on WTS K3 locks its Scan (SEL clears it).
+         * K3 picks Overdub/Replace otherwise, and K4 is the overview knob (Scan, Bass Res, Organ Rotor). */
+        int k3=plat_enc(EN_K3),k4=plat_enc(EN_K4);
+        if(mixer_open || vz_is_open() || cb_track_two_bass_panel())k3=k4=0;
+        if(sel){cb_roll_select_step(sel);sel=0;}
+        const unsigned held=cb_roll_held();
+        if(held){if(k1)cb_roll_edit(1,k1);if(k2)cb_roll_edit(2,k2);}
+        else if(k1||k2)cb_roll_move(k1,k2);
+        if(k3 && held && cb_live_state && !cb_bass_view(cb_page) && !cb_chord_view(cb_page) && !cb_organ_view(cb_page)){
             unsigned next=cb_bound((int)(cb_detail_scan?cb_detail_scan-1:cb_scan)+k3,127);
             cb_hit_scan(next+1);
-        }
+        }else if(k3)cb_gesture(k3>0?5:4); /* Selecting a take mode must not also move the underlying patch. */
+        k1=0;k2=k4;
     }
+    if(cb_page==CB_KIT && k1){cb_gesture(k1>0?5:4);k1=0;}
     if((cb_page==CB_SYNTH || cb_page==CB_ROLL) && !cb_bass_view(cb_page) && !cb_chord_view(cb_page) && !cb_organ_view(cb_page) && k2){
-        if(cb_page==CB_ROLL && cb_live_state && cb_detail_step<16){
-            unsigned next=cb_bound((int)(cb_detail_scan?cb_detail_scan-1:cb_scan)+k2,127);
-            cb_hit_scan(next+1);
-        }else{cb_set_scan((int)cb_scan+k2);cb_physical_control(22,cb_scan);}
+        cb_set_scan((int)cb_scan+k2);cb_physical_control(22,cb_scan);
     }
     if(cb_bass_view(cb_page)){
         struct bass_patch *p=&bass_lane[bass_slot].patch;
@@ -1775,6 +1832,8 @@ static void cb_draw_roll(void){
     if(detail)labels=(labels*16777619u ^ selectedPitch)*16777619u ^ selectedGate ^ (cb_detail_vel<<20);
     labels=labels*16777619u ^ (cb_organ_view(cb_page)?organ_speed[organ_slot]:cb_bass_view(cb_page)?bass_lane[bass_slot].patch.resonance:cb_scan);
     labels=(labels*16777619u ^ cb_roll_pin)*16777619u ^ cb_detail_scan ^ cb_roll_base ^ (cb_roll_page<<7);
+    const unsigned held=detail && cb_roll_held();
+    labels=labels*16777619u ^ held;
     unsigned refresh=labels!=cb_roll_labels;cb_roll_labels=labels;
     char heading[32];panel_value(heading,"BAR ",cb_live_bar+1,cb_live_state==3?"  REC":cb_roll_pin?"  PIN":"");
     if(refresh){
@@ -1845,16 +1904,18 @@ static void cb_draw_roll(void){
     cv_blit(8,50);
     if(!refresh)return;
     char val[24];
-    if(detail){
-        static const char *const names[]={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
+    static const char *const names[]={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
+    if(held){
         char note[24];panel_value(note,names[selectedPitch%12],selectedPitch/12-1," K1 Gate");
         panel_value(val,"",selectedGate," ticks");panel_control(0,note,val,selectedGate>127?127:(int)selectedGate,P_LILAC);
         cb_number(cb_detail_vel,val);panel_control(1,"K2 Vel",val,cb_detail_vel,P_LILAC);
     }else{
+        /* Browsing: K1 left/right and K2 up/down pick a note; K4 keeps the overview knob. */
         const char *state=cb_live_state==1?"Armed":cb_live_state==2?"Wait input":cb_live_state==3?"Recording":cb_live_state==4?"Playback":"Overview";
-        panel_control(0,"Phrase",state,-1,blue);
+        if(detail){panel_value(val,names[selectedPitch%12],selectedPitch/12-1," Step ");char *at=val;while(*at)at++;cb_number(selected+1,at);}
+        panel_control(0,"K1/K2 Move",detail?val:state,-1,detail?P_LILAC:blue);
         unsigned knob=cb_organ_view(cb_page)?organ_speed[organ_slot]:cb_bass_view(cb_page)?bass_lane[bass_slot].patch.resonance:cb_scan;
-        cb_number(knob,val);panel_control(1,cb_organ_view(cb_page)?"K2 Rotor":cb_bass_view(cb_page)?"K2 Res":"K2 Scan",val,knob,blue);
+        cb_number(knob,val);panel_control(1,cb_organ_view(cb_page)?"K4 Rotor":cb_bass_view(cb_page)?"K4 Res":"K4 Scan",val,knob,blue);
     }
     if(detail && cb_detail_scan && !cb_organ_view(cb_page))panel_keys(PK("EDIT","Zoom",0),PK("SEL","Clear lock",P_LILAC),PK("REC","Arm",P_REC));
     else if(detail)panel_keys(PK("EDIT","Zoom",0),PK("SEL","Go CR",P_SKY),PK("REC","Arm",P_REC));
@@ -2700,6 +2761,9 @@ int app_expect(const char *what,int *got){
     else if(!strcmp(what,"cb_detail_gate"))*got=(int)cb_detail_gate;
     else if(!strcmp(what,"cb_detail_vel"))*got=(int)cb_detail_vel;
     else if(!strcmp(what,"cb_roll_base"))*got=(int)cb_roll_base;
+    else if(!strcmp(what,"cb_detail_step"))*got=(int)cb_detail_step;
+    else if(!strcmp(what,"cb_detail_pitch"))*got=(int)cb_detail_pitch;
+    else if(!strcmp(what,"cb_roll_held"))*got=(int)cb_roll_held();
     else if(!strcmp(what,"cb_roll_page"))*got=(int)cb_roll_page;
     else if(!strcmp(what,"track_two_picker"))*got=t2_pick_phase;
     else if(!strcmp(what,"track_two_picked"))*got=t2_pick_choice;

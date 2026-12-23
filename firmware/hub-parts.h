@@ -260,9 +260,30 @@ static struct hp_note *hp_focused(struct hp_dir *d,struct hp_part *p,unsigned ke
 /* The FM-1 roll's detail line follows the held note, as the bridge's SysEx 64 sets it. */
 static void hp_detail(struct hp_dir *d,struct hp_part *p){
     struct hp_note *n=d->focus_pitch?hp_focused(d,p,d->focus_pitch):0;
-    if(n){cb_detail_step=n->step%16u;cb_detail_pitch=n->pitch;cb_detail_gate=n->gate;cb_detail_vel=n->velocity;}
+    if(n){cb_detail_step=n->step%16u;cb_detail_pitch=n->pitch;cb_detail_gate=n->gate;cb_detail_vel=n->velocity;cb_roll_nav=0;}
     else {cb_detail_step=127;cb_detail_vel=96;}
     cb_detail_scan=0;cb_roll_dirty=1;
+}
+/* FM-1 K1 Gate and K2 Velocity on the roll's held note (app.c cb_roll_edit), as the bridge answers
+   SysEx 89 and the Rhythm's own encoders edit it above. 1 when the hub took it. */
+static int hp_roll_edit(unsigned step,unsigned pitch,unsigned param,int delta){
+    if(!direct.connected || !hp_plays(hub_focus) || step>=16)return 0;
+    if(hpf_busy()){direct_status("Saving parts");return 1;}
+    struct hp_dir *d=hp_table(0);
+    if(!d)return 1;
+    struct hp_part *p=&d->parts[hub_focus-1];
+    const unsigned at=hp_bar(d,p)*16u+step;
+    for(unsigned i=0;i<p->count;i++){
+        struct hp_note *n=hp_at(p,i);
+        if(n->step!=at || n->pitch!=pitch)continue;
+        if(param==1)n->gate=(uint8_t)(cb_bound((int)n->gate+delta-1,254)+1);
+        else if(param==2)n->velocity=(uint8_t)(cb_bound((int)n->velocity+delta-1,126)+1);
+        if(d->undo_slot==hub_focus)d->undo_count=HP_NONE;   /* an edit since the pass: nothing to undo */
+        cb_detail_step=step;cb_detail_pitch=pitch;cb_detail_gate=n->gate;cb_detail_vel=n->velocity;cb_roll_dirty=1;
+        hp_show(hub_focus,127);
+        return 1;
+    }
+    return 1;
 }
 static void hp_hold(unsigned status,unsigned key,unsigned v){
     if(hpf_busy())return;
