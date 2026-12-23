@@ -44,6 +44,7 @@ export class AudioRig {
           this.filter.connect(this.gridFX);this.gridFX.connect(this.output);
           if(this.effectCC)this.gridFX.port.postMessage({cc:this.effectCC,value:1});
           if(this.performanceGater)this.gridFX.port.postMessage({performanceGater:true,gaterDivision:this.gaterDivision??4});
+          if(this.performanceBeatRepeat)this.gridFX.port.postMessage({performanceBeatRepeat:true,repeatDivision:this.repeatDivision??4});
         }),
         c.audioWorklet.addModule("./tape-worklet.js").then(()=>{
           const node=new AudioWorkletNode(c,"buddy-tape",{
@@ -103,6 +104,11 @@ export class AudioRig {
     if(!!this.performanceGater===active&&(!active||this.gaterDivision===division))return;
     this.performanceGater=active;this.gaterDivision=division;
     this.gridFX?.port.postMessage({performanceGater:active,gaterDivision:division});
+  }
+  setGridBeatRepeat(active,division=4){
+    if(!!this.performanceBeatRepeat===active&&(!active||this.repeatDivision===division))return;
+    this.performanceBeatRepeat=active;this.repeatDivision=division;
+    this.gridFX?.port.postMessage({performanceBeatRepeat:active,repeatDivision:division});
   }
   setChorus(settings){this.chorusSettings=settings;this.chorus?.set(settings);}
   setWtsTape(patch=defaultTape){this.tapePatch=patch;return this.wtsTape?.set(patch);}
