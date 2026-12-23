@@ -298,6 +298,95 @@ class HubResampleSaveGuard(unittest.TestCase):
         self.assertEqual(c.card.writes, [])
         c.fm1_tap("PLAY"); c.pump(100)
 
+    def hold_first_save_reply(self, c, stage):
+        held = []
+        answer, receive = c.card.answer, c.rhythm.receive
+        prefix = [240, 0, 32, 41, 1, 99, 3]
+        query = [240, 0, 32, 41, 1, 99, 73, 247]
+
+        def delay_settings(msg):
+            replies = receive(msg)
+            if stage == "settings" and msg == query and not held:
+                held.extend(replies)
+                return []
+            return replies
+
+        def delay_file(msg):
+            replies = answer(msg)
+            if not held and ((stage == "open" and msg[:8] == prefix + [64])
+                             or (stage == "directory" and msg[:8] == prefix + [11])):
+                held.extend(replies or [])
+                return []
+            return replies
+
+        c.rhythm.receive = delay_settings
+        c.card.answer = delay_file
+        c.fm1_tap("SAVE")
+        for _ in range(25):
+            c.pump(80)
+            if held:
+                break
+        self.assertTrue(held, c.hub_log_text(30))
+        self.assertEqual(c.fm1_value("take_phase"), 1)
+        self.assertEqual(c.fm1_value("direct_job"), 12 if stage == "settings" else 13)
+        self.assertEqual(c.card.session, stage != "settings")
+        c.rhythm.receive = receive
+        c.card.answer = answer
+        return held
+
+    def test_rhythm_clock_in_reply_drain_retires_first_save_read(self):
+        prefix = [240, 0, 32, 41, 1, 99, 3]
+        for stage in ("settings", "open", "directory"):
+            for status in (0xfa, 0xfb, 0xf8):
+                with self.subTest(stage=stage, status=status):
+                    c, frames = self.take("00_Kick.wav", open_picker=False)
+                    before = dict(c.card.samples)
+                    held = self.hold_first_save_reply(c, stage)
+                    start = len(c.hub_log)
+                    c._hub_in([status])
+                    for packet in held:
+                        c._hub_in(packet)
+                    c.pump(100)
+                    sent = [m for _, way, m in c.hub_log[start:] if way == "F->R"]
+                    self.assertNotIn(prefix + [64, 247], sent, sent)
+                    self.assertFalse(any(m[:8] == prefix + [11] for m in sent), sent)
+                    self.assertEqual(sent.count(prefix + [65, 247]), 0 if stage == "settings" else 1)
+                    self.assertEqual(c.fm1_value("take_phase"), 0)
+                    self.assertEqual(c.fm1_value("direct_job"), 0)
+                    self.assertFalse(c.card.session)
+                    self.assertEqual(c.fm1_value("take_frames"), frames)
+                    self.assertEqual(c.card.samples, before)
+                    self.assertEqual(c.card.writes, [])
+                    c.pump(1000)  # silence is not Stop, and no automatic retry
+                    self.assertEqual(c.fm1_value("take_phase"), 0)
+                    c._hub_in([0xfc]); c.pump(50)
+                    c._hub_in([0xf8]); c.pump(50)
+                    c.fm1_tap("SAVE"); c.pump(600)
+                    self.assertEqual(c.fm1_value("take_phase"), 2)
+                    self.assertEqual(c.card.writes, [])
+                    c.fm1_tap("SAVE"); c.pump(6000)
+                    self.assertEqual(c.fm1_value("take_status_hash"), text_hash("Saved 01_CB Take 01"))
+                    self.assertEqual(c.fm1_value("take_frames"), frames)
+                    self.assertEqual(c.card.written, [(1, "01_CB Take 01.wav", True)])
+                    self.assertEqual({k: c.card.samples[k] for k in before}, before)
+                    c.close()
+
+    def test_idle_clock_after_confirmed_stop_allows_first_save_read(self):
+        for stage in ("settings", "open", "directory"):
+            with self.subTest(stage=stage):
+                c, frames = self.take("00_Kick.wav", open_picker=False)
+                c._hub_in([0xfc]); c.pump(20)
+                held = self.hold_first_save_reply(c, stage)
+                c._hub_in([0xf8])
+                for packet in held:
+                    c._hub_in(packet)
+                c.pump(600)
+                self.assertEqual(c.fm1_value("take_phase"), 2)
+                self.assertFalse(c.card.session)
+                self.assertEqual(c.fm1_value("take_frames"), frames)
+                self.assertEqual(c.card.writes, [])
+                c.close()
+
     def test_unconfirmed_chooser_does_not_block_home_then_play(self):
         c, frames = self.take("00_Kick.wav")
         c.fm1_tap("HOME")  # a chooser may consume Home as its cancel gesture

@@ -99,6 +99,7 @@ static void rs_failed(void);
 static void rs_cancel(void);
 static void rs_reset(void);
 static int rs_verifying(void);
+static int rs_reading(void);
 static unsigned rs_verify_slot(void);
 static unsigned rs_verify_size(void);
 static int rs_verify_done(void);
@@ -707,6 +708,12 @@ static void direct_finish_frame(unsigned n){
     if(lib_playing()){
         if(direct.job==DR_PLAY_NAMES){direct_play_defer();return;}
         if(direct.job==DR_KNOB_READ && !bp_ks.verify){bp_store_defer_read();return;}
+        /* The first SAVE's open ACK or final directory row can follow
+           external Start in this same drain, before rs_poll gets to cancel.
+           Never send another listing command or publish its stale chooser. */
+        if(direct.job==DR_TAKE_LIST && rs_reading()){
+            direct_fail("Stop the Rhythm to save a take");return;
+        }
     }
     if(direct.job==DR_KNOB_WRITE){bp_store_reply(h,n);return;}
     if(direct.job==DR_TAKE_WRITE){rs_reply(h,n);return;}
