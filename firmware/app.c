@@ -1322,7 +1322,7 @@ static int cb_wts_drag_input(uint32_t buttons,uint32_t push){
 static void cb_input(void){
     static uint32_t previous;
     uint32_t buttons=plat_buttons(),push=buttons & ~previous; previous=buttons;
-    if(push&((1u<<B_HOME)|(1u<<B_FX)))direct_leave_preview();
+    if(push&((1u<<B_HOME)|(1u<<B_FX)|(1u<<B_SEQ)))direct_leave_preview();
     const uint32_t drag_lfo=cb_wts_drag_input(buttons,push)?1u<<B_LFO:0u;
     int sel=plat_enc(EN_SELECT), k2=plat_enc(EN_K2),k1=plat_enc(EN_K1);
     t2_pick_tick();

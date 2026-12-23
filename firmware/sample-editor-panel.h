@@ -98,9 +98,11 @@ static void panel_sample_view(void){
 /* The direct waveform's link or project has gone: say so instead of drawing it. */
 static void panel_retired_wave(void){
     panel_header("SAMPLE","RHYTHM",P_SKY,"");
-    panel_title(!direct.connected?"Rhythm disconnected":direct.known_project?"Project changed":"Project unknown","");
+    unsigned waiting=direct.wanted && direct_wave_blocked();
+    unsigned reading=direct_wave_job() && !direct.kit_loading;
+    panel_title(!direct.connected?"Rhythm disconnected":waiting?"Waiting for Stop":reading?"Reading Rhythm sample":direct.known_project?"Project changed":"Project unknown","");
     panel_stage(102);
-    cv_text(8,36,&FONT_T,direct.connected?"Tap a row to read it":"Reconnect the Rhythm",P_TEXT);
+    cv_text(8,36,&FONT_T,!direct.connected?"Reconnect the Rhythm":waiting?"Stop the Rhythm to read":reading?"Checking sample":"Tap a row to read it",P_TEXT);
     cv_blit(8,50);
     panel_keys(PN,PN,PK("HOME","Back",0));
 }

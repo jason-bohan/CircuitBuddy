@@ -50,6 +50,10 @@ static int hub_transport_play(void){
     if(lib_playing() || (cb_led_last_transport && plat_ms()-cb_led_last_transport<500u)){
         direct_status("Stop on the Rhythm");return 1;
     }
+    /* A deliberate FM-1 Play must close its ordinary read lease before
+       sending Start. Never try to start through a queued file-session end. */
+    if(direct_wave_job())direct_wave_defer();
+    if(direct.close_pending){direct_status("USB busy - try again");return 1;}
     float us=bass_period*(1000.0f/264.6f);              /* bass_period: a sixteenth, in audio frames */
     if(!(us>=10000.0f))us=10000.0f;                     /* 250 BPM .. 40 BPM */
     if(us>62500.0f)us=62500.0f;
