@@ -200,9 +200,15 @@ export class GridTypeAudition {
     const source=old?.source??index,sourceFamily=this.families[source],next=this.families[target],preset=gridPreset(GRID_TYPE_CODES[target]);
     if(next.active||Object.hasOwn(next.divisions,pad))return false;
     const held=old?.held??sourceFamily.isHeld(pad);
+    // Releasing a momentary source drops its overrides. Keep them for the
+    // same physical hold across type changes; a latch retains its own edits.
+    const temporary=old ? old.temporary : held&&sourceFamily.latchedPad!==pad ? {
+      division:sourceFamily.overrides.get(pad),
+      params:sourceFamily.parameterOverrides.get(pad)
+    } : null;
     if(old)this.finish(false);else if(held)sourceFamily.release(true,pad);
     next.divisions={...next.divisions,[pad]:preset.value};
-    this.current={source,target,pad,held};
+    this.current={source,target,pad,held,temporary};
     next.press(pad);
     return true;
   }
@@ -228,6 +234,8 @@ export class GridTypeAudition {
     target.release(true,old.pad);
     const divisions={...target.divisions};delete divisions[old.pad];target.divisions=divisions;
     if(restoreSource&&old.held){
+      if(old.temporary?.division!==undefined)source.overrides.set(old.pad,old.temporary.division);
+      if(old.temporary?.params)source.parameterOverrides.set(old.pad,old.temporary.params);
       source.press(old.pad);
       // Changing an already latched patch does not also toggle its latch.
       if(source.latchedPad===old.pad)source.editedHolds.add(old.pad);
