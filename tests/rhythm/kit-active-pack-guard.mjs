@@ -7,7 +7,7 @@ import {rhythmPhraseWave} from "../../web/take-save.js";
 const header=[240,125,67,66];
 const pcm=amplitude=>rhythmPhraseWave([Float32Array.from({length:256},(_,i)=>i%2?amplitude:-amplitude)]);
 const waves=[pcm(.35),pcm(.9)],reads=[];
-let waitOnProject;
+let waitOnProject,waitOnDirectory;
 const project=id=>{
   const p=new Uint8Array(0x29484);
   p.set(Buffer.from("RUSE"));p.set(Buffer.from(`Pack ${id} practice\0`),16);
@@ -15,7 +15,10 @@ const project=id=>{
 };
 mock.module("../../web/rhythm-sample.js",{exports:{...files,
   saveRhythmTake:async()=>({id:9,name:"Printed.wav"}),
-  rhythmDirectory:async(_,pack)=>[{id:0,name:pack===4?"Pack A kick":"Pack B kick"}],
+  rhythmDirectory:async(_,pack)=>{
+    await waitOnDirectory?.();
+    return [{id:0,name:pack===4?"Pack A kick":"Pack B kick"}];
+  },
   fetchRhythmProject:async(_,pack,slot)=>{reads.push(["project",pack,slot]);await waitOnProject?.();return project(pack);},
   fetchRhythmSample:async(_,pack,slot)=>{reads.push(["wav",pack,slot]);return waves[pack-4];}
 }});
@@ -168,6 +171,23 @@ try{
   assert.deepEqual(kit.binding(),{pack:5,project:2});
   kit.receive([0xcf,3]);
   assert.match(reports.at(-1),/project change detected.*follow the current project/i);
+
+  // Cancel while the sample directory is in flight, before the next device request.
+  for(const action of ["follow","assign"]){
+    let release;
+    const listed=new Promise(resolve=>{release=resolve;});
+    const started=new Promise(resolve=>{waitOnDirectory=()=>{resolve();return listed;};});
+    const operation=action==="follow"?kit.follow(5,2):kit.assign(5);
+    await started;
+    if(action==="follow")kit.receive([0xcf,64+3]); // queued project change
+    else kit.forget();
+    const before=[reads.length,crPackets.length];
+    release();
+    await operation;
+    assert.deepEqual([reads.length,crPackets.length],before,`cancelled ${action} must stop after listing`);
+    assert.equal(kit.binding(),null);
+    waitOnDirectory=undefined;
+  }
 
   // A matching prefix can arrive before the complete reply identifies another pack.
   await kit.follow(5,2);
