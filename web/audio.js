@@ -16,6 +16,7 @@ export class AudioRig {
   }
   voices = new Map();
   scheduled = new Set();
+  liveDrumReleases = new WeakMap();
   chokeVoices = new Map();
   sideChainCancellations = new WeakMap();
   reversedDrums = new WeakMap();
@@ -273,6 +274,11 @@ export class AudioRig {
     }
     source.stop();
   }
+  releaseLiveDrum(source){
+    const release=this.liveDrumReleases.get(source);
+    if(!release)return;
+    this.liveDrumReleases.delete(source);release();
+  }
   drum(sound,velocity,at,m,lane,playback){
     const c=this.ctx,stock=this.stockSampleTuning();
     const preview=stock&&lane!==undefined&&playback?.previewMix?this.rhythmMixer.previewInput(c,this.filter,lane,playback.previewMix):null;
@@ -302,10 +308,13 @@ export class AudioRig {
     const naturalSeconds=duration/src.playbackRate.value;
     const gate=playback?.gateSeconds;
     const loop=playback?.mode==="loop";
-    const stops=gate>0&&(loop||(playback?.mode==="gated"&&gate<naturalSeconds));
-    const release=stops?c.createGain():null;
-    setOneShotSlope(g.gain,m[3],level,at,stops?gate:naturalSeconds);
-    if(release){
+    const held=stock&&playback?.liveHold===true&&(loop||playback?.mode==="gated");
+    const stops=!held&&gate>0&&(loop||(playback?.mode==="gated"&&gate<naturalSeconds));
+    const release=stops||held?c.createGain():null;
+    // A live loop sustains until release; its attack is still based on one
+    // audible sample span. The separate gain avoids a click at note-off.
+    setOneShotSlope(g.gain,held&&loop?Math.max(64,m[3]):m[3],level,at,stops?gate:naturalSeconds);
+    if(stops){
       release.gain.setValueAtTime(1,at+Math.max(0,gate-.004));
       release.gain.linearRampToValueAtTime(0,at+gate);
     }
@@ -317,15 +326,21 @@ export class AudioRig {
     choke?.connect(output);
     this.scheduled.add(src);
     src.onended=()=>{
-      this.scheduled.delete(src);this.chokeVoices.delete(src);
+      this.scheduled.delete(src);this.chokeVoices.delete(src);this.liveDrumReleases.delete(src);
       for(const node of [src,shaper,hp,lp,g,release,choke])node?.disconnect();
       preview?.dispose();
     };
-    if(loop&&stops){
+    if(loop&&(stops||held)){
       src.loop=true;src.loopStart=offset;src.loopEnd=offset+duration;
       src.start(at,offset);
     }else src.start(at,offset,duration);
     if(stops)src.stop(at+gate);
+    if(held)this.liveDrumReleases.set(src,()=>{
+      const now=Math.max(at,c.currentTime),end=now+.004;
+      release.gain.setValueAtTime(1,now);
+      release.gain.linearRampToValueAtTime(0,end);
+      src.stop(end);
+    });
     if(lane!==undefined&&this.stockSampleTuning()&&this.sideChainSourceActive(lane)){
       const cancel=this.rhythmMixer.triggerSideChain(c,this.filter,lane,at);
       if(cancel)this.sideChainCancellations.set(src,cancel);
@@ -345,7 +360,7 @@ export class AudioRig {
     const release=this.voices.get(id);if(!release)return;this.voices.delete(id);release();
   }
   stopDrums(){
-    this.chokeVoices.clear();this.sideChainCancellations=new WeakMap();
+    this.chokeVoices.clear();this.sideChainCancellations=new WeakMap();this.liveDrumReleases=new WeakMap();
     this.rhythmMixer.resetSideChains();
     for(const source of this.scheduled)source.stop();
   }
