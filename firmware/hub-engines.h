@@ -30,10 +30,11 @@ static void hub_drum(unsigned pitch,unsigned velocity){
     plat_midi_send((velocity?9u:8u)|((velocity?0x90u:0x80u)+ch)<<8|(60u<<16)|(velocity<<24),TO_USB);
 }
 /* The hub's kit page for a Drum Kit slot: the dock's read-only view of the pack's kit. */
+static void hpf_job_cut(void);       /* hub-parts-file.h: a parts load cut short loads again */
 static void hub_kit_view(void){
     if(!cb_direct_kit || cb_page!=CB_KIT){direct.kit_ready=0;cb_direct_kit=1;cb_enter(CB_KIT);}
     if(direct.known_project && !direct.kit_ready && !direct.kit_loading && !direct.kit_pending && !direct_writing()){
-        if(direct.job!=DR_IDLE){direct_end();direct.quiet=plat_ms()+250;}
+        if(direct.job!=DR_IDLE){hpf_job_cut();direct_end();direct.quiet=plat_ms()+250;}
         direct.kit_pending=1;
     }
     cb_kit_dirty=1;cb_dirty=1;
