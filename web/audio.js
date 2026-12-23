@@ -45,6 +45,7 @@ export class AudioRig {
           if(this.effectCC)this.gridFX.port.postMessage({cc:this.effectCC,value:1});
           if(this.performanceGater)this.gridFX.port.postMessage({performanceGater:true,gaterDivision:this.gaterDivision??4});
           if(this.performanceBeatRepeat)this.gridFX.port.postMessage({performanceBeatRepeat:true,repeatDivision:this.repeatDivision??4});
+          if(this.performanceReverser)this.gridFX.port.postMessage({performanceReverser:true,reverserDivision:this.reverserDivision??1});
           if(this.performancePhaser)this.gridFX.port.postMessage({performancePhaser:true,phaserVariant:this.phaserVariant??1});
         }),
         c.audioWorklet.addModule("./tape-worklet.js").then(()=>{
@@ -111,13 +112,18 @@ export class AudioRig {
     this.performanceBeatRepeat=active;this.repeatDivision=division;
     this.gridFX?.port.postMessage({performanceBeatRepeat:active,repeatDivision:division});
   }
+  setGridReverser(active,division=1){
+    if(!!this.performanceReverser===active&&(!active||this.reverserDivision===division))return;
+    this.performanceReverser=active;this.reverserDivision=division;
+    this.gridFX?.port.postMessage({performanceReverser:active,reverserDivision:division});
+  }
   setGridPhaser(active,variant=1){
     if(!!this.performancePhaser===active&&(!active||this.phaserVariant===variant))return;
     this.performancePhaser=active;this.phaserVariant=variant;
     this.gridFX?.port.postMessage({performancePhaser:active,phaserVariant:variant});
   }
   resetGridRepeatHistory(){
-    this.performanceBeatRepeat=false;
+    this.performanceBeatRepeat=false;this.performanceReverser=false;
     this.gridFX?.port.postMessage({repeatHistoryReset:true});
   }
   setChorus(settings){this.chorusSettings=settings;this.chorus?.set(settings);}

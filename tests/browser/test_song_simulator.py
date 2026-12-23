@@ -1054,7 +1054,7 @@ AudioRig.prototype.setRhythmSends = function(lane, sends) {
                 pads = grid_fx.get_by_role("button")
                 self.assertEqual(pads.count(), 32)
                 self.assertEqual(grid_fx.evaluate("(grid) => getComputedStyle(grid).gridTemplateColumns.split(' ').length"), 8)
-                self.assertEqual(grid_fx.locator("button:enabled").count(), 21)
+                self.assertEqual(grid_fx.locator("button:enabled").count(), 23)
                 latch = grid_fx.get_by_role("button", name="Pad 16 · Latch")
                 gater = grid_fx.get_by_role("button", name="Pad 27 · 1/16 Gater")
                 slow = grid_fx.get_by_role("button", name="Pad 26 · 1/8 Gater")

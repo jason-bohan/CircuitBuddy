@@ -1,10 +1,12 @@
-// Default pack's Beat Repeat, Gater and Phaser slots; other families remain unavailable.
-export const LATCH_PAD=16,GATER_PAD=27,BEAT_REPEAT_PAD=19,PHASER_PAD=29;
+// Default pack's Beat Repeat, Reverser, Gater and Phaser slots; Vinyl remains unavailable.
+export const LATCH_PAD=16,GATER_PAD=27,BEAT_REPEAT_PAD=19,PHASER_PAD=29,REVERSER_PAD=23;
 // Tempo divisions of one quarter-note beat (1/4, 1/8, 1/16, 1/32).
 export const GATER_DIVISIONS=Object.freeze({25:1,26:2,27:4,28:8});
 // Triplets are three/six repeats per quarter beat, rather than 2/4.
 export const BEAT_REPEAT_DIVISIONS=Object.freeze({17:1,18:2,19:4,20:8,21:3,22:6});
 export const BEAT_REPEAT_LABELS=Object.freeze({17:"1/4",18:"1/8",19:"1/16",20:"1/32",21:"1/8T",22:"1/16T"});
+export const REVERSER_DIVISIONS=Object.freeze({23:1,24:4});
+export const REVERSER_LABELS=Object.freeze({23:"1/4",24:"1/16"});
 export const PHASER_VARIANTS=Object.freeze({29:1,30:2});
 export const PHASER_LABELS=Object.freeze({29:"Light",30:"Heavy"});
 

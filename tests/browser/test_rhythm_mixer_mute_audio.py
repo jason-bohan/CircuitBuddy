@@ -150,7 +150,7 @@ class TestRhythmMixerMutePads(unittest.TestCase):
                     expect(fx).to_be_visible()
                     pads = fx.locator("button")
                     self.assertEqual(pads.count(), 32)
-                    self.assertEqual(fx.locator("button:enabled").count(), 21)
+                    self.assertEqual(fx.locator("button:enabled").count(), 23)
                     for i in range(8):
                         expect(pads.nth(i)).to_have_attribute("data-mixer", "playing")
                         expect(page.get_by_label(f"Track {i+1} level", exact=True)).to_have_value("100")
@@ -292,6 +292,67 @@ class TestRhythmMixerMutePads(unittest.TestCase):
                     self.assertEqual(page.evaluate("repeatResets"),2)
                     page.locator("#undoClearLab").click()
                     self.assertEqual(page.evaluate("repeatResets"),3)
+            finally:
+                server.shutdown()
+                thread.join(timeout=2)
+
+    def test_stock_reverser_variants_and_four_family_latch(self):
+        from playwright.sync_api import expect, sync_playwright
+        web = Path(__file__).resolve().parents[2] / "web"
+        with ThreadingHTTPServer(("127.0.0.1", 0), partial(QuietServer, directory=str(web))) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with sync_playwright() as pw, pw.chromium.launch(
+                    executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None,
+                    args=["--mute-audio", "--autoplay-policy=no-user-gesture-required"],
+                ) as browser:
+                    page = browser.new_page(viewport={"width": 1320, "height": 1000})
+                    def instrument(route):
+                        response = route.fetch()
+                        route.fulfill(response=response, body=response.text() + PROBE)
+                    page.route("**/lab.js", instrument)
+                    page.goto(f"http://127.0.0.1:{server.server_port}/?pattern=buddy-backbeat")
+                    page.wait_for_function("!!window.mixProbe")
+                    page.locator("#mixerKey").press("Shift+Enter")
+                    fx=page.get_by_role("group",name="Grid FX demo performance pads")
+                    slow=fx.get_by_role("button",name="Pad 23 · 1/4 Reverser")
+                    fast=fx.get_by_role("button",name="Pad 24 · 1/16 Reverser")
+                    repeat=fx.get_by_role("button",name="Pad 17 · 1/4 Beat Repeat")
+                    gater=fx.get_by_role("button",name="Pad 27 · 1/16 Gater")
+                    phaser=fx.get_by_role("button",name="Pad 29 · Light Phaser")
+                    latch=fx.get_by_role("button",name="Pad 16 · Latch")
+                    expect(slow).to_be_enabled(timeout=1500)
+                    expect(fast).to_be_enabled()
+                    self.assertEqual(slow.evaluate("(p)=>getComputedStyle(p).getPropertyValue('--ink').trim()"),"#e8aa4e")
+                    page.evaluate("""() => {
+                        const rig=mixProbe.rig;
+                        window.fxCalls=[];
+                        for(const name of ["setGridReverser","setGridPhaser","setGridGater","setGridBeatRepeat"]){
+                          const base=rig[name].bind(rig);
+                          rig[name]=(...args)=>{fxCalls.push([name,...args]);return base(...args);};
+                        }
+                    }""")
+                    slow.hover();page.mouse.down();fast.press("Enter")
+                    expect(slow).to_have_attribute("aria-pressed","true")
+                    page.mouse.up()
+                    self.assertEqual(page.evaluate("fxCalls.splice(0)"),[
+                        ["setGridReverser",True,1],["setGridReverser",True,4],
+                        ["setGridReverser",True,1],["setGridReverser",False,4]])
+                    latch.click();repeat.click();phaser.click();gater.click();slow.click()
+                    for pad in (repeat,phaser,gater,slow):
+                        expect(pad).to_have_attribute("aria-pressed","true")
+                    page.evaluate("fxCalls.splice(0)")
+                    fast.click();expect(slow).to_have_attribute("aria-pressed","false")
+                    expect(fast).to_have_attribute("aria-pressed","true")
+                    fast.click();expect(fast).to_have_attribute("aria-pressed","false")
+                    self.assertEqual(page.evaluate("fxCalls.splice(0)"),[
+                        ["setGridReverser",True,4],["setGridReverser",False,4]])
+                    for pad in (repeat,phaser,gater):
+                        expect(pad).to_have_attribute("aria-pressed","true")
+                    slow.click();latch.click()
+                    for pad in (repeat,phaser,gater,slow,fast):
+                        expect(pad).to_have_attribute("aria-pressed","false")
             finally:
                 server.shutdown()
                 thread.join(timeout=2)

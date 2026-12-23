@@ -1,7 +1,7 @@
 import {strict as assert} from "node:assert";
 import {readFileSync} from "node:fs";
 import vm from "node:vm";
-import {GridPerformance,BEAT_REPEAT_DIVISIONS,BEAT_REPEAT_PAD} from "../../web/rhythm-grid-performance.js";
+import {GridPerformance,BEAT_REPEAT_DIVISIONS,BEAT_REPEAT_PAD,REVERSER_DIVISIONS,REVERSER_PAD} from "../../web/rhythm-grid-performance.js";
 
 let Processor;
 vm.runInNewContext(readFileSync(new URL("../../web/rhythm-fx.js",import.meta.url),"utf8"),{
@@ -121,3 +121,15 @@ assert.equal(repeatPads.activePad,21);assert.equal(gatePads.activePad,25);
 repeatPads.toggleLatch(true);gatePads.toggleLatch(true);
 assert(!repeatPads.active&&!gatePads.active);
 assert.deepEqual(repeatTransitions,[3,6,3,0]);assert.deepEqual(gateTransitions,[1,0]);
+
+// Stock reverser: release orders and cancellation do not touch the other family.
+const reverseTransitions=[];
+const reversePads=new GridPerformance((active,division)=>reverseTransitions.push(active?division:0),REVERSER_DIVISIONS,REVERSER_PAD);
+reversePads.press(23);reversePads.press(24);reversePads.release(false,23);
+assert.equal(reversePads.activePad,24);
+reversePads.release(false,24);assert(!reversePads.active);
+assert.deepEqual(reverseTransitions.splice(0),[1,4,0]);
+reversePads.toggleLatch();reversePads.press(23);reversePads.release(false,23);
+reversePads.press(24);reversePads.release(true,24);assert.equal(reversePads.activePad,23);
+reversePads.toggleLatch(true);assert(!reversePads.active);
+assert.deepEqual(reverseTransitions,[1,4,1,0]);
