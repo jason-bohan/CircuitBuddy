@@ -76,9 +76,18 @@ only (keep the file on that computer). WRITE_PAGES counts writes by 4K-word page
 waits on the DSP's ready line; the rest of the trace moves later by the time held (HOLDS line), and the run goes on up
 to `--hold-max-us` (default 2 s) to send what is left. OVERRUNS counts lost words by 100 ms, word size and
 command/data. `--share-ext` gives core 1 the same external memory as core 0 from 0x300000 (the samples), mirrored per
-instruction plus a full compare every 20 window syncs (`ext_syncs`, `ext_words_copied` on the CORE1 line). The watch
+instruction plus a full compare every 200 window syncs; `--share-from HEX` moves its start (core 0's ESAI DMA plays
+from X:0x07A8xx) (`ext_syncs`, `ext_words_copied` on the CORE1 line). The watch
 log also records `shi_rx_ipl`, the SHI receive interrupt's priority (-1: masked), with the PC; AFTER_SHI_MASKED lists where
 core 0 runs for 200 ms after it masks it.
+`--strobe-whole` (with `--bytes`) holds the `--strobe pc8` level for every word of a command transfer, not just its
+first: after the sample upload the main chip sends a write command, the `20 01 00` mode word and the data in one
+burst after one strobe pulse, and the SHI handler picks command or data on that pin. `--probe FROM TO` (trace µs)
+watches core 0 per instruction in that window: PROBE_IPRP logs each IPRP change with the PCs around it and the address
+registers before and after, PROBE_PATH the last addresses run before the SHI receive interrupt was masked, and
+PROBE_READS_AFTER the data addresses read after it. `--flow FROM TO` (hex) lists core 0's control flow there as
+structure only: branch kind, target, tested address and bit, no program words. CORE1_SHARED_READS lists core
+1's reads of the shared window as address runs with counts.
 
 `--watch x:371d0:8` samples the same way but logs every change with its trace time (`WATCH us x:ADDR old -> new`,
 up to 4,000 lines), and with any `--watch` also each change of the SHI's HCSR control bits.

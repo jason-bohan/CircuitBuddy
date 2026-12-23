@@ -146,7 +146,7 @@ namespace
 	public:
 		static constexpr TWord Limit = 0x40000;
 		struct Operand { char area; uint8_t mode; uint8_t r, n; int32_t disp; TWord abs; bool rd, wr; };
-		static constexpr TWord ExtShared = 0x300000;   // --share-ext: external memory both cores see (the samples)
+		static inline TWord ExtShared = 0x300000;   // --share-ext: external memory both cores see (--share-from)
 		struct Decoded { std::vector<Operand> ops; bool writesHtx = false, rti = false, writesShared = false; };
 
 		explicit OperandDecoder(Memory& _mem) : m_mem(_mem), m_disasm(m_opcodes), m_at(Limit, -1) {}
@@ -385,9 +385,11 @@ int main(int argc, char** argv)
 {
 	std::string bootPath, framesPath, outPath, timesPath, core1Path, wavPath, bytesPath;
 	std::vector<std::string> peekSpecs, watchSpecs, dumpSpecs;
-	bool romBoot = false, useJit = false, trace = true, shiLevel = false, holdFull = false, shareExt = false;
+	bool romBoot = false, useJit = false, trace = true, shiLevel = false, holdFull = false, shareExt = false, strobeWhole = false;
 	std::string strobe = "none";
 	TWord memWords = 0x400000;      // --mem-words: X/Y/P words per core. The sample upload addresses words past 0x400000
+	std::vector<std::pair<TWord, TWord>> flowRanges;   // --flow FROM TO (hex): the control flow of core 0's program there
+	double probeFrom = -1, probeTo = -1;   // --probe FROM_US TO_US: per-instruction look at core 0 in that window
 	double holdMaxUs = 2e6;         // --hold-max-us: how long the run may go on to drain a held feed
 	double spiHz = 21e6;            // --bytes: SPI2 clock. The recorder stamps a DMA burst's bytes with one time; the wire does not
 	double mips = 245.76;           // 163,840 cycles per 32-frame block at 48,046.875 Hz (Arrhythmia's budget)
@@ -412,13 +414,17 @@ int main(int argc, char** argv)
 		else if(a == "--shi-level") shiLevel = true;
 		else if(a == "--hold-full") holdFull = true;
 		else if(a == "--share-ext") shareExt = true;
+		else if(a == "--strobe-whole") strobeWhole = true;
+		else if(a == "--share-from") OperandDecoder::ExtShared = static_cast<TWord>(std::stoul(next(), nullptr, 16));
+		else if(a == "--flow") { const TWord f = std::stoul(next(), nullptr, 16); flowRanges.push_back({f, static_cast<TWord>(std::stoul(next(), nullptr, 16))}); }
+		else if(a == "--probe") { probeFrom = std::stod(next()); probeTo = std::stod(next()); }
 		else if(a == "--hold-max-us") holdMaxUs = std::stod(next());
 		else if(a == "--core1") core1Path = next();
 		else if(a == "--wav") wavPath = next();
 		else if(a == "--peek") peekSpecs.push_back(next());
 		else if(a == "--watch") watchSpecs.push_back(next());
 		else if(a == "--dump") dumpSpecs.push_back(next());
-		else { std::cerr << "usage: rhythm_dsp --boot FILE [--boot-times FILE] [--rom-boot] [--jit] [--frames FILE | --bytes FILE] [--strobe none|irqa|irqb|irqd|pc8|pc8low] [--shi-level] [--hold-full] [--share-ext] [--no-trace] [--core1 FILE] [--wav FILE] [--peek A:ADDR:N] [--watch A:ADDR:N] [--dump A:ADDR:N:FILE] [--mips N] [--spi-hz N] [--mem-words N] [--run-us N] [--out FILE]\n"; return 2; }
+		else { std::cerr << "usage: rhythm_dsp --boot FILE [--boot-times FILE] [--rom-boot] [--jit] [--frames FILE | --bytes FILE] [--strobe none|irqa|irqb|irqd|pc8|pc8low] [--shi-level] [--hold-full] [--share-ext [--share-from HEX]] [--strobe-whole] [--probe FROM_US TO_US] [--no-trace] [--core1 FILE] [--wav FILE] [--peek A:ADDR:N] [--watch A:ADDR:N] [--dump A:ADDR:N:FILE] [--mips N] [--spi-hz N] [--mem-words N] [--run-us N] [--out FILE]\n"; return 2; }
 	}
 	const std::map<std::string, int> strobeVectors{{"none", -1}, {"irqa", 0x10}, {"irqb", 0x12}, {"irqd", 0x16}, {"pc8", -2}, {"pc8low", -3}};
 	if(strobe == "ss") { std::cerr << "--strobe ss: dsp56300's SHI has no slave-select input to drive, so it cannot be modelled\n"; return 2; }
@@ -650,7 +656,9 @@ int main(int argc, char** argv)
 			if(strobeVector <= -2)
 			{
 				// The strobe as a level on port C pin 8, held from a command frame until the next data frame
-				const bool high = f.command == (strobeVector == -2);
+				// --strobe-whole: the level stays as the transfer's first word set it for every word of a byte transfer
+				const bool cmd = strobeWhole ? accCommand : f.command;   // (with --bytes)
+				const bool high = cmd == (strobeVector == -2);
 				periphX.getPortC().hostWrite(high ? (1u << 8) : 0u);
 				if(f.command) ++strobeRaised;
 			}
@@ -828,7 +836,8 @@ int main(int argc, char** argv)
 		Mirror mirror0, mirror1;
 		// Note the shared words the instruction at PC will write (before it runs), once per instruction
 		std::unordered_map<uint32_t, std::array<uint64_t, 2>> reads1;   // core 1: area:address -> reads, reads that found non-zero
-		auto noteShared = [&reads1, &shareExt, &memWords](DSP& self, OperandDecoder& dec, Mirror& m, bool trackReads = false)
+		std::map<uint32_t, uint64_t> sharedReads1;   // core 1's reads in the shared window, by area:address
+		auto noteShared = [&reads1, &sharedReads1, &shareExt, &memWords](DSP& self, OperandDecoder& dec, Mirror& m, bool trackReads = false)
 		{
 			if(self.getInstructionCounter() == m.last) return;
 			m.last = self.getInstructionCounter();
@@ -840,7 +849,8 @@ int main(int argc, char** argv)
 				{
 					if(!op.rd || op.area == 'p') continue;
 					const TWord a = OperandDecoder::address(op, self.readRegs());
-					if(a >= 0x30000 && (a < 0x38000 || a >= 0xfff000)) continue;
+					if(a >= 0x30000 && a < 0x38000) { ++sharedReads1[(static_cast<uint32_t>(op.area) << 24) | a]; continue; }
+					if(a >= 0xfff000) continue;
 					auto& c = reads1[(static_cast<uint32_t>(op.area) << 24) | a];
 					++c[0];
 					if(a < 0x400000 && self.memory().get(op.area == 'x' ? MemArea_X : MemArea_Y, a)) ++c[1];
@@ -897,7 +907,7 @@ int main(int argc, char** argv)
 		};
 		auto syncWindow = [&]()
 		{
-			if(shareExt && windowSyncs % 20 == 0) syncExt();
+			if(shareExt && windowSyncs % 200 == 0) syncExt();
 			++windowSyncs;
 			for(TWord i = 0; i < 0x8000; ++i)
 			{
@@ -990,11 +1000,79 @@ int main(int argc, char** argv)
 			}
 		};
 
+		// --probe: in a window of trace time, every instruction of core 0: the path to the moment the SHI receive
+		// interrupt is masked (addresses only), and which data addresses the core reads before and after it
+		std::deque<TWord> probeRing;
+		std::vector<TWord> probePath;
+		double probeMaskUs = -1;
+		std::map<uint32_t, std::array<uint64_t, 2>> probeReads;   // area:address -> reads before, after the mask
+		std::array<uint64_t, 2> probeInstr{};
+		std::map<std::string, uint64_t> probeHigh;
+		std::string probeMaskInfo, probeLastWrites;
+		std::vector<std::string> probeNext; uint64_t probeMaskIc = 0;
+		std::array<TWord, 16> probeRegsBefore{};
+		TWord probeIprp = 0xffffffff; uint64_t probeLastIc = 0; std::vector<std::string> probeIprpLog;   // "phase pc area:address" -> writes to FFF000 and up
+		std::map<TWord, uint64_t> probeAfterPcs;
+		int probeIpl = -100;
+		auto probeStep = [&]()
+		{
+			const double nowUs = tStart + static_cast<double>(dsp.getInstructionCounter()) / mips;
+			if(nowUs < probeFrom || nowUs > probeTo) return;
+			const TWord pc = regs.pc.var & 0xffffff;
+			const int ipl = int(dsp.getInterruptLevel(0x44));
+			const TWord iprp = periphX.read(0xfffffe, Nop);
+			if(probeIprp != 0xffffffff && iprp != probeIprp && probeIprpLog.size() < 20)
+				probeIprpLog.push_back(hex6(probeIprp) + "->" + hex6(iprp) + "@" + std::to_string(static_cast<uint64_t>(nowUs)) + " after_pc " +
+				                       (probeRing.empty() ? std::string("?") : hex6(probeRing.back())) + " now_pc " + hex6(pc) +
+				                       " ic_gap " + std::to_string(dsp.getInstructionCounter() - probeLastIc));
+			if(probeIprp != 0xffffffff && iprp != probeIprp && probeIprpLog.size() < 20)
+			{
+				std::string w = "regs_before";
+				for(int i = 0; i < 8; ++i) w += " r" + std::to_string(i) + "=" + hex6(probeRegsBefore[i]) + "/m" + hex6(probeRegsBefore[8 + i]);
+				w += " regs_after";
+				for(int i = 0; i < 8; ++i) w += " r" + std::to_string(i) + "=" + hex6(regs.r[i].var & 0xffffff) + "/m" + hex6(regs.m[i].var & 0xffffff);
+				probeIprpLog.push_back(w);
+			}
+			for(int i = 0; i < 8; ++i) { probeRegsBefore[i] = regs.r[i].var & 0xffffff; probeRegsBefore[8 + i] = regs.m[i].var & 0xffffff; }
+			probeIprp = iprp; probeLastIc = dsp.getInstructionCounter();
+			if(probeIpl >= 0 && ipl < 0 && probeMaskUs < 0)
+			{
+				probeMaskUs = nowUs; probePath.assign(probeRing.begin(), probeRing.end());
+				// the instruction just run: its operands as decoded (area, mode, register, address), no program words
+				std::ostringstream w;
+				const TWord last = probeRing.empty() ? 0 : probeRing.back();
+				w << "pc " << hex6(last) << " wrote " << probeLastWrites << " unparsed_total " << decoder0.unparsed << " sr " << hex6(regs.sr.var & 0xffffff) << " ops";
+				if(last < OperandDecoder::Limit)
+					for(const auto& op : decode(last).ops)
+						w << " " << op.area << ":m" << int(op.mode) << ":r" << int(op.r) << ":" << hex6(op.abs) << (op.rd ? ":rd" : "") << (op.wr ? ":wr" : "");
+				probeMaskInfo = w.str();
+			}
+			probeIpl = ipl;
+			const int phase = probeMaskUs < 0 ? 0 : 1;
+			++probeInstr[phase];
+			if(phase) ++probeAfterPcs[pc];
+			if(phase && probeNext.size() < 40) probeNext.push_back(hex6(pc) + "/sr" + hex6(regs.sr.var & 0xffff) + "/ic" + std::to_string(dsp.getInstructionCounter() - probeMaskIc));
+			if(!phase) probeMaskIc = dsp.getInstructionCounter();
+			if(probeRing.empty() || probeRing.back() != pc) { probeRing.push_back(pc); if(probeRing.size() > 400) probeRing.pop_front(); }
+			if(pc >= OperandDecoder::Limit) return;
+			probeLastWrites.clear();
+			for(const auto& op : decode(pc).ops)
+			{
+				const TWord a = OperandDecoder::address(op, regs);
+				if(op.wr) probeLastWrites += std::string(1, op.area) + ":" + hex6(a) + " ";
+				if(op.rd && op.area != 'p') ++probeReads[(static_cast<uint32_t>(op.area) << 24) | a][phase];
+				if(op.wr && a >= 0xfff000) ++probeHigh[std::to_string(phase) + " " + hex6(pc) + " " + op.area + ":" + hex6(a) + (op.mode ? " via_r" + std::to_string(op.r) : "")];
+			}
+		};
+
 		periphX.setExecCallback([&]() -> uint32_t
 		{
 			if(inRom) return 64;
 			shiRequests();
 			if(traceOn) traceStep();
+			const double cbUs = tStart + static_cast<double>(dsp.getInstructionCounter()) / mips;
+			const bool probing = probeFrom >= 0 && cbUs >= probeFrom && cbUs <= probeTo;
+			if(probing) probeStep();
 			if(c1) { flushShared(memory, mirror0, c1->dsp, c1->decoder); noteShared(dsp, decoder0, mirror0); }
 			const double now = static_cast<double>(dsp.getInstructionCounter());
 			// while words wait in the FIFO, come back every instruction so the SHI's requests stay levels
@@ -1002,14 +1080,14 @@ int main(int argc, char** argv)
 			while(next < feed.size())
 			{
 				const double due = (feed[next].us - tStart) * mips + holdInstr;
-				if(due > now) return traceOn || waiting ? 1u : static_cast<uint32_t>(std::min(4096.0, std::max(1.0, due - now)));
+				if(due > now) return traceOn || waiting || probing ? 1u : static_cast<uint32_t>(std::min(4096.0, std::max(1.0, due - now)));
 				// --hold-full: the main chip waits on the DSP's HREQ (ready) while the receive FIFO is full, as the
 				// recorder's stand-in never made it do: hold the feed and move everything after it later
 				if(holdFull && feed[next].frame && ((shi.read(SHI::HCSR) >> SHI::HCSR_HRFF) & 1)) { held = true; return 1u; }
 				if(held) { holdInstr += now - due; held = false; ++holds; }
 				deliver(feed[next++]);
 			}
-			return traceOn || waiting ? 1u : 4096u;
+			return traceOn || waiting || probing ? 1u : 4096u;
 		});
 
 		// Run until trace time us. watchLo/Hi: note the first PC outside that range (seen between steps).
@@ -1031,6 +1109,7 @@ int main(int argc, char** argv)
 				// start when the block ends without a branch (a peripheral write, for one), so a boot loader repeats
 				// its first instruction forever; --jit keeps the old, faster path for comparison.
 				if(traceOn) traceStep();
+				if(probeFrom >= 0) probeStep();
 				if(c1) noteShared(dsp, decoder0, mirror0);
 				if(useJit) dsp.exec(); else dsp.execInterpreter();
 				++steps;
@@ -1199,6 +1278,114 @@ int main(int argc, char** argv)
 				for(size_t i = 0; i < v.size() && i < 16; ++i) o << " " << hex6(v[i].second) << "=" << v[i].first;
 				o << "\n";
 			}
+			if(probeFrom >= 0)
+			{
+				o << "PROBE window " << probeFrom << "-" << probeTo << " instructions_before " << probeInstr[0] << " after " << probeInstr[1]
+				  << " masked_at_us " << probeMaskUs << "\n";
+				o << "PROBE_MASK_STEP " << probeMaskInfo << "\n";
+				o << "PROBE_IPRP";
+				for(const auto& l : probeIprpLog) o << " [" << l << "]";
+				o << "\n";
+				o << "PROBE_AFTER_MASK (pc/sr/instructions since the masking step)";
+				for(const auto& n : probeNext) o << " " << n;
+				o << "\n";
+				// the path to the mask as runs of consecutive addresses
+				o << "PROBE_PATH";
+				for(size_t i = 0; i < probePath.size();)
+				{
+					size_t j = i;
+					while(j + 1 < probePath.size() && probePath[j + 1] >= probePath[j] && probePath[j + 1] <= probePath[j] + 2) ++j;
+					o << " " << hex6(probePath[i]) << (j > i ? "-" + hex6(probePath[j]) : std::string());
+					i = j + 1;
+				}
+				o << "\n";
+				std::vector<std::pair<uint64_t, TWord>> v;
+				for(const auto& kv : probeAfterPcs) v.push_back({kv.second, kv.first});
+				std::sort(v.rbegin(), v.rend());
+				o << "PROBE_AFTER_PCS distinct " << v.size() << " top";
+				for(size_t i = 0; i < v.size() && i < 40; ++i) o << " " << hex6(v[i].second) << "=" << v[i].first;
+				o << "\n";
+				// data reads after the mask, most read first, with the count before it (per million instructions)
+				std::vector<std::pair<uint64_t, uint32_t>> rv;
+				for(const auto& kv : probeReads) if(kv.second[1]) rv.push_back({kv.second[1], kv.first});
+				std::sort(rv.rbegin(), rv.rend());
+				o << "PROBE_READS_AFTER (area:address after/before per M instructions)";
+				for(size_t i = 0; i < rv.size() && i < 40; ++i)
+				{
+					const auto& c = probeReads[rv[i].second];
+					o << " " << static_cast<char>(rv[i].second >> 24) << ":" << hex6(rv[i].second & 0xffffff) << "="
+					  << (probeInstr[1] ? c[1] * 1000000 / probeInstr[1] : 0) << "/" << (probeInstr[0] ? c[0] * 1000000 / probeInstr[0] : 0);
+				}
+				o << "\n";
+				// every instruction in core 0's program that names HCSR, IPRP or IPRC, by a linear decode of P
+				o << "PROBE_PERIPH_WRITES (phase 0 before the mask, 1 after; pc area:address [via rN] =count)";
+				for(const auto& kv : probeHigh) o << " [" << kv.first << "]=" << kv.second;
+				o << "\n";
+				o << "PROBE_VECTOR_TARGETS";
+				{
+					std::string t; static const std::regex tgt("(?:\\$|func_)([0-9a-f]+)\\s*$");
+					for(TWord slot = 0; slot < 0x100; slot += 2)
+					{
+						traceDisasm.disassemble(t, memory.get(MemArea_P, slot), memory.get(MemArea_P, slot + 1), 0, 0, slot);
+						std::smatch m;
+						if((t.rfind("jsr", 0) == 0 || t.rfind("jmp", 0) == 0) && std::regex_search(t, m, tgt)) o << " " << hex6(slot) << "->" << m[1].str();
+						else if(memory.get(MemArea_P, slot) || memory.get(MemArea_P, slot + 1)) o << " " << hex6(slot) << "->fast";
+					}
+				}
+				o << "\n";
+				o << "PROBE_SHI_REFS";
+				std::string text;
+				for(TWord pc = 0; pc < 0x4000;)
+				{
+					const uint32_t len = std::max<uint32_t>(1, traceDisasm.disassemble(text, memory.get(MemArea_P, pc), memory.get(MemArea_P, pc + 1), 0, 0, pc));
+					for(const auto& reg : {std::make_pair("$ffff91", "hcsr"), std::make_pair("$fffffe", "iprp"), std::make_pair("$ffffff", "iprc")})
+					{
+						const auto at = text.find(reg.first);
+						if(at == std::string::npos) continue;
+						const std::string mn = text.substr(0, text.find(' '));
+						std::string kind = at > 0 && text[at - 3] == ',' ? "w" : "r";
+						if(mn == "bset" || mn == "bclr" || mn == "bchg") kind = mn.substr(1) ;
+						else if(mn.size() > 3 && (mn.find("set") != std::string::npos || mn.find("clr") != std::string::npos)) kind = "test";
+						std::smatch m; static const std::regex bit("#([0-9]+)");
+						std::string b; if(kind != "w" && kind != "r" && std::regex_search(text, m, bit)) b = m[1].str();
+						o << " " << hex6(pc) << ":" << reg.second << ":" << kind << (b.empty() ? "" : ":" + b);
+					}
+					pc += len;
+				}
+				o << "\n";
+			}
+			for(const auto& fr : flowRanges)
+			{
+				// structure only: address, kind, branch target, tested or written data address and bit
+				o << "FLOW " << hex6(fr.first) << "-" << hex6(fr.second);
+				std::string t;
+				static const std::regex tgt("(?:\\$|func_)([0-9a-f]+)\\s*$");
+				static const std::regex addr("([xyl]):(?:<<|<|>)?\\$([0-9a-f]+)");
+				static const std::regex bit("#([0-9]+)");
+				for(TWord pc = fr.first; pc <= fr.second;)
+				{
+					const uint32_t len = std::max<uint32_t>(1, traceDisasm.disassemble(t, memory.get(MemArea_P, pc), memory.get(MemArea_P, pc + 1), 0, 0, pc));
+					const std::string mn = t.substr(0, t.find(' '));
+					std::string kind;
+					const bool bitBranch = mn == "jset" || mn == "jclr" || mn == "brset" || mn == "brclr" || mn == "jsset" || mn == "jsclr" || mn == "bsset" || mn == "bsclr";
+					if(bitBranch) kind = std::string(mn.find("set") != std::string::npos ? "if_bit_set" : "if_bit_clr") + (mn[0] == 'j' && mn[1] == 's' || mn[0] == 'b' && mn[1] == 's' ? "_call" : "_jump");
+					else if(mn == "rti" || mn == "rts") kind = mn;
+					else if(mn == "jmp" || mn == "bra") kind = "jump";
+					else if(mn == "jsr" || mn == "bsr") kind = "call";
+					else if(mn.size() >= 3 && (mn[0] == 'j' || mn[0] == 'b') && mn != "bset" && mn != "bclr" && mn != "bchg" && mn != "btst") kind = "cond_" + mn.substr(1);
+					else if(mn == "do" || mn == "dor" || mn == "rep") kind = "loop";
+					else if(mn == "bset" || mn == "bclr" || mn == "btst" || mn == "bchg") kind = mn;
+					std::smatch m;
+					std::string extra;
+					if(std::regex_search(t, m, addr)) extra += " " + m[1].str() + ":" + m[2].str();
+					if((bitBranch || mn == "bset" || mn == "bclr" || mn == "btst" || mn == "bchg") && std::regex_search(t, m, bit)) extra += " bit" + m[1].str();
+					if(!kind.empty() && kind != "bset" && kind != "bclr" && kind != "btst" && kind != "bchg" && kind != "rti" && kind != "rts" && kind != "loop" && std::regex_search(t, m, tgt)) extra += " ->" + m[1].str();
+					if(!kind.empty()) o << " [" << hex6(pc) << " " << kind << extra << "]";
+					else if(t.find("fffffe") != std::string::npos || t.find("ffff91") != std::string::npos) o << " [" << hex6(pc) << " touches" << extra << "]";
+					pc += len;
+				}
+				o << "\n";
+			}
 			o << "OVERRUNS";
 			for(const auto& kv : overrunBins) o << " " << kv.first << "=" << kv.second;
 			o << "\n";
@@ -1279,6 +1466,20 @@ int main(int argc, char** argv)
 			o << "\n";
 		}
 		if(c1) o << "ZERO_READS core1 " << zeroReads(reads1, 1) << "\n";
+		if(c1)
+		{
+			// core 1's reads of the shared window as runs of addresses with their total reads
+			o << "CORE1_SHARED_READS";
+			uint32_t runStart = 0, prev = 0; uint64_t total = 0; bool open = false;
+			auto flush = [&]() { if(open) o << " " << static_cast<char>(runStart >> 24) << ":" << hex6(runStart & 0xffffff) << "-" << hex6(prev & 0xffffff) << "=" << total; };
+			for(const auto& kv : sharedReads1)
+			{
+				if(open && kv.first == prev + 1) { prev = kv.first; total += kv.second; continue; }
+				flush(); runStart = prev = kv.first; total = kv.second; open = true;
+			}
+			flush();
+			o << "\n";
+		}
 		std::vector<std::pair<uint64_t, TWord>> hot;
 		for(const auto& h : pcHist) hot.emplace_back(h.second, h.first);
 		std::sort(hot.rbegin(), hot.rend());
