@@ -27,6 +27,43 @@ class TapeRecall(unittest.TestCase):
 
 @unittest.skipUnless(os.getenv("CB_BROWSER_TAPE_TEST"), "Set CB_BROWSER_TAPE_TEST for Chromium")
 class TapeBrowser(unittest.TestCase):
+    def test_two_fingers_hold_tape_gestures_independently(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:
+            call(url, {**backbeat(), "engine": "WTS"})
+            with pw.chromium.launch(channel=os.getenv("CB_BROWSER_CHANNEL") or None,
+                                    executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None) as browser:
+                page = browser.new_page(has_touch=True)
+                page.goto(url + "/?pattern=buddy-backbeat&card=sim")
+                expect(page.locator("#status")).to_contain_text("Loaded Buddy Backbeat")
+                page.locator("#play").click()
+                page.locator("#inserts").click()
+                page.locator("#menuRows").get_by_role("button", name="Tape FX").click()
+                drag, echo = page.locator("#tapeDrag"), page.locator("#echoThrow")
+                page.locator("#tapeControls").scroll_into_view_if_needed()
+                cdp = page.context.new_cdp_session(page)
+
+                def point(button, finger):
+                    box = button.bounding_box()
+                    return {"id": finger, "x": box["x"] + box["width"]/2, "y": box["y"] + box["height"]/2}
+
+                def touch(event, *points):
+                    cdp.send("Input.dispatchTouchEvent", {"type": event, "touchPoints": list(points)})
+
+                for first, second, lift_first in [(drag, echo, False), (echo, drag, False), (drag, echo, True), (echo, drag, True)]:
+                    one, two = point(first, 1), point(second, 2)
+                    touch("touchStart", one)
+                    touch("touchStart", one, two)
+                    expect(first).to_have_attribute("aria-pressed", "true")
+                    expect(second).to_have_attribute("aria-pressed", "true", timeout=1500)
+                    released, held = (first, second) if lift_first else (second, first)
+                    touch("touchEnd", one if lift_first else two)
+                    expect(held).to_have_attribute("aria-pressed", "true")
+                    expect(released).to_have_attribute("aria-pressed", "false")
+                    touch("touchCancel")
+                    expect(held).to_have_attribute("aria-pressed", "false")
+
     def test_missing_optional_tape_keeps_browser_audio_dry(self):
         from playwright.sync_api import sync_playwright
         with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:

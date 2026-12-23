@@ -210,22 +210,34 @@ class RollBrowseHubChain(unittest.TestCase):
         self.assertEqual(c.card.writes, [])
 
     def test_a_held_pad_refuses_go_cr_without_restarting(self):
+        # As over the bridge (test_go_cr_chain.GoCrChain.test_held_pad_refuses_without_restarting):
+        # a pad held past the hold time makes Buddy Grid unsafe, so the hub's Go CR refuses
+        # without restarting it ("Release the Rhythm pads before Go CR.", hub-layout.h).
         self.c = c = Chain(self.host, {}, hub=True)
         self.addCleanup(c.close)
         c.pump(1500)
-        c.rhythm_tap(SAMPLE); c.rhythm_tap(2); c.pump(200)
-        c.fm1_turn("SELECT", 2); c.pump(100); c.fm1_tap("SEL"); c.pump(200)
+        c.rhythm_tap(SAMPLE); c.rhythm_tap(2); c.pump(200)                    # Rhythm: Sample, Track 3
+        c.fm1_turn("SELECT", 2); c.pump(100); c.fm1_tap("SEL"); c.pump(200)   # Bass on the FM-1
         c.rhythm_tap(NOTE); c.pump(300)
         c.rhythm_pad(pad(60, 4, 62)); c.pump(60); c.rhythm_pad(pad(60, 4, 62), 0); c.pump(150)
         c.fm1_turn("K1", 1); c.pump(150)
-        base = c.rhythm.status()["base"]
-        c.rhythm.pad(0)
-        c.pump(400)                                    # past the hold time: releasing won't draw a note
+        self.assertEqual(self.pick(), (4, 62, 0), c.hub_log_text())
+
+        empty = pad(60, 0, 63)
+        c.rhythm_pad(empty)
+        c.pump(400)                       # past the hold time: releasing won't draw a note
         c.fm1_tap("SEL")
         c.pump(1500)
-        # hub-layout.h refuses ("Release the Rhythm pads before Go CR."): no restart, window unmoved.
-        self.assertEqual((c.rhythm.restarts, c.rhythm.status()["base"]), (0, base), c.hub_log_text())
-        c.rhythm.pad(0, 0)
+        self.assertEqual(c.rhythm.restarts, 0, c.hub_log_text())
+        self.assertEqual(c.rhythm.status()["base"], 60, "the Rhythm window stays put")
+        self.assertEqual(c.fm1_value("cb_band"), 2, "the FM-1 says why")
+        c.rhythm_pad(empty, 0)
+        c.pump(300)
+
+        # Released, the same SEL goes to the note.
+        c.fm1_tap("SEL")
+        c.pump(2500)
+        self.assertEqual((c.rhythm.status()["base"], c.rhythm.restarts), (61, 1), c.hub_log_text())
 
     def test_track_2_sel_says_go_cr_needs_tracks_3_to_8(self):
         self.c = c = Chain(self.host, {}, hub=True)

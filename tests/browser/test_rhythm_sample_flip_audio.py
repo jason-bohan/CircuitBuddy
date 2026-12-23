@@ -111,6 +111,16 @@ class RhythmSampleFlip(unittest.TestCase):
                     expect(page.locator("#status")).to_have_text("Reloaded from this browser")
                     self.assertEqual(page.evaluate("flipProbe.steps()[79].sampleFlip"),5)
                     self.assertEqual(page.evaluate("flipProbe.tracks()[1].sound"),4)
+
+                    # Switching windows can swallow keyup while Sample keeps DOM focus.
+                    sample = page.locator("#sampleKey")
+                    sample.focus()
+                    sample.dispatch_event("keydown", {"key": " ", "code": "Space"})
+                    expect(grid).to_be_visible()
+                    page.evaluate("window.dispatchEvent(new Event('blur'))")
+                    page.keyboard.press("Shift+Space")
+                    expect(page.get_by_role("group", name="Sample Playback Mode")).to_be_visible(timeout=1500)
+                    self.assertEqual(page.evaluate("flipProbe.steps()[79].sampleFlip"),5)
             finally:
                 server.shutdown()
                 thread.join(timeout=2)

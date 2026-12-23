@@ -1375,6 +1375,7 @@ static void cb_input(void){
     unsigned rec=cb_track_two_bass_panel()||rec_blocked?0:1u<<B_REC;
     if(!(buttons&(1u<<B_REC)))rec_blocked=0;
     unsigned play=1u<<B_PLAY, pair=rec|play;
+    if(direct.swap_active && cb_page==CB_FILES && (buttons&play))transport_used=1; /* preview release never starts transport */
     unsigned assigned_sample=cb_assigned_resample();
     unsigned scope=mixer_open==CB_OVERLAY_MIXER || cb_page==CB_ORGAN || cb_page==CB_BASS ||
         cb_page==CB_SYNTH || cb_page==CB_ROLL || cb_page==CB_KIT || cb_page==CB_DRUM ||
@@ -1455,7 +1456,7 @@ static void cb_input(void){
     }else{hold_reset_btn=0;hold_reset_done=0;}
 
     if(cb_page==CB_DRUM && (direct.connected || cb_direct_view==2) && (push&((1u<<B_SEL)|(1u<<B_EDIT)))){
-        direct_status("Direct waveform preview");cb_poll_inputs();return;
+        if(direct.connected)direct_swap_open();else direct_status("Direct waveform preview");cb_poll_inputs();return;
     }
     if(push&(1u<<B_HOME))cb_enter(CB_SYNTH);
     else if(push&(1u<<B_FX)){if(cb_page!=CB_FX)cb_unison_insert=0;cb_enter(CB_FX);}
@@ -1477,7 +1478,7 @@ static void cb_input(void){
         }else{
             back_armed=!cancelling;last_back_ms=now;
             if(cb_page==CB_DRUM && cb_editor_cap && cb_dest_mode){if(cb_dest_mode==1)cb_dest_mode=0;cb_dirty=1;}
-            else if(cb_page==CB_FILES && cb_replacing){cb_replacing=0;cb_enter(CB_DRUM);if(cb_editor_cap)cb_request(CB_EDITOR_AUDIO);}
+            else if(cb_page==CB_FILES && cb_replacing){if(direct.connected || direct.swap_active)direct_swap_back();else{cb_replacing=0;cb_enter(CB_DRUM);if(cb_editor_cap)cb_request(CB_EDITOR_AUDIO);}}
             else if(cb_page==CB_FILES && cb_loading && cb_kind>=CB_LOAD)cb_enter(CB_FILES);
             else if(cb_page==CB_FILES)cb_request(CB_PACK_LIST);
             else if(cb_page==CB_WAVE||cb_page==CB_OVERVIEW){
@@ -1528,8 +1529,9 @@ static void cb_input(void){
             if(cb_pack!=cb_ids[cb_sel-cb_list_base])cb_file_index=0;
             memcpy(panel_pack_name,cb_names[cb_sel-cb_list_base],sizeof panel_pack_name);cb_pack_index=cb_sel;cb_pack=cb_ids[cb_sel-cb_list_base];cb_request(CB_FILE_LIST);
         }else if(cb_page==CB_FILES && cb_replacing && !cb_loading && cb_rows){
-            uint8_t change[]={0xf0,125,67,66,56,cb_drum_track,cb_drum_slot,cb_ids[cb_sel-cb_list_base],0xf7};
-            cb_replacing=0;cb_enter(CB_DRUM);plat_sysex_send(change,sizeof change);
+            if(direct.connected || direct.swap_active)direct_swap_choose();
+            else{uint8_t change[]={0xf0,125,67,66,56,cb_drum_track,cb_drum_slot,cb_ids[cb_sel-cb_list_base],0xf7};
+                cb_replacing=0;cb_enter(CB_DRUM);plat_sysex_send(change,sizeof change);}
         }else if(cb_page==CB_FILES && cb_rows && (!cb_loading||cb_kind==CB_PREVIEW)){
             cb_slot=cb_ids[cb_sel-cb_list_base];memcpy(cb_title,cb_names[cb_sel-cb_list_base],sizeof cb_title);cb_request(cb_region_browser?CB_SELECT_REGION:CB_LOAD);
         }else if(cb_page==CB_OVERVIEW){cb_request(CB_COPY_REGION);}
@@ -1544,8 +1546,9 @@ static void cb_input(void){
         else{cb_slot=cb_ids[cb_sel-cb_list_base];cb_request(CB_PREVIEW);}
     }
     if(cb_page==CB_FILES && cb_replacing && !cb_loading && cb_rows && (push&(1u<<B_PLAY))){
-        uint8_t audition[]={0xf0,125,67,66,55,cb_drum_track,cb_drum_slot,cb_ids[cb_sel-cb_list_base],0xf7};
-        plat_sysex_send(audition,sizeof audition);
+        if(direct.connected || direct.swap_active)direct_swap_preview();
+        else{uint8_t audition[]={0xf0,125,67,66,55,cb_drum_track,cb_drum_slot,cb_ids[cb_sel-cb_list_base],0xf7};
+            plat_sysex_send(audition,sizeof audition);}
     }
     cb_poll_inputs();
     if(was_track_two_panel!=cb_track_two_bass_panel())sel=k1=k2=0;
@@ -1659,6 +1662,7 @@ static void cb_input(void){
     if(sel && cb_rows && (cb_page==CB_PACKS||cb_page==CB_FILES) && (!cb_loading||cb_kind==CB_PREVIEW||cb_kind<CB_LOAD)){
         unsigned next=cb_bound((int)cb_sel+sel,cb_rows-1);
         if(next!=cb_sel){
+            if(direct.swap_pending)direct_swap_cancel_choice();
             cb_stop_preview();if(cb_kind==CB_PREVIEW)cb_loading=0;
             cb_sel=next;if(cb_page==CB_FILES)cb_file_index=next;else cb_pack_index=next;
             if(next<cb_list_base || next>=cb_list_base+CB_NAME_WINDOW){
