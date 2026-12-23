@@ -70,3 +70,10 @@ export function writeStockMixerPoints(step,points){
   if(!Object.entries(points).some(([key,value])=>step.stockMixerAutomation?.[key]!==value))return step;
   return {...step,stockMixerAutomation:{...step.stockMixerAutomation,...points}};
 }
+
+export function clearStockMixerPoint(step,kind){
+  if(!Object.hasOwn(step.stockMixerAutomation??{},kind))return step;
+  const {stockMixerAutomation,...rest}=step,points={...stockMixerAutomation};
+  delete points[kind];
+  return Object.keys(points).length?{...rest,stockMixerAutomation:points}:rest;
+}

@@ -1,5 +1,5 @@
 import {strict as assert} from "node:assert";
-import {validStockMacroAutomation,stockMacroAt,applyStockMacroPoint,clearStockMacroPoint,StockMacroClearGesture,StockMacroLiveCapture,writeStockMacroPoints,validStockMixerAutomation,stockMixerAudioPoint,writeStockMixerPoints} from "../../web/rhythm-stock-automation.js";
+import {validStockMacroAutomation,stockMacroAt,applyStockMacroPoint,clearStockMacroPoint,StockMacroClearGesture,StockMacroLiveCapture,writeStockMacroPoints,validStockMixerAutomation,stockMixerAudioPoint,writeStockMixerPoints,clearStockMixerPoint} from "../../web/rhythm-stock-automation.js";
 
 const base=[64,0,127,64,0,0,127,0];
 assert(validStockMacroAutomation({"0":100,"1":30,"7":127}));
@@ -56,3 +56,8 @@ assert.deepEqual(mixed,{...mixRest,stockMixerAutomation:{volume:50,pan:27}});
 assert.equal(writeStockMixerPoints(mixed,{volume:50}),mixed);
 assert.deepEqual(mixRest.stockMixerAutomation,{pan:27});
 console.log("Mixer points validate independently and preserve sample macro automation");
+
+assert.deepEqual(clearStockMixerPoint(mixed,"pan"),{...mixed,stockMixerAutomation:{volume:50}});
+assert.deepEqual(clearStockMixerPoint(mixRest,"pan"),{on:false,velocity:96,repeats:1,stockMacroAutomation:{0:80}});
+assert.equal(clearStockMixerPoint(mixRest,"volume"),mixRest);
+console.log("Clear removes only the named Mixer parameter, without erasing the step");

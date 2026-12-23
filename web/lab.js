@@ -4,7 +4,7 @@ import {DrumPadStepClock,repeatWindowEdits} from "./rhythm-live-drum-record.js";
 import {drumRecordPosition,writeDrumRecordTap,writeSampleFlipRecordTap} from "./rhythm-record-quantise.js";
 import {RhythmNoteRepeat,rhythmRepeatRates} from "./rhythm-note-repeat.js";
 import {stockTuneByte,stockTuneStep} from "./rhythm-macros.js";
-import {validStockMacroAutomation,stockMacroAt,applyStockMacroPoint,clearStockMacroPoint,StockMacroClearGesture,StockMacroLiveCapture,writeStockMacroPoints,validStockMixerAutomation,stockMixerAudioPoint,writeStockMixerPoints} from "./rhythm-stock-automation.js";
+import {validStockMacroAutomation,stockMacroAt,applyStockMacroPoint,clearStockMacroPoint,StockMacroClearGesture,StockMacroLiveCapture,writeStockMacroPoints,validStockMixerAutomation,stockMixerAudioPoint,writeStockMixerPoints,clearStockMixerPoint} from "./rhythm-stock-automation.js";
 import {simulatorPacks} from "./simulator-packs.js";
 import {nativeGrid} from "./native-grid.js";
 import {BuddyPresetCache} from "./buddy-play-preload.js";
@@ -1380,7 +1380,7 @@ function render(){
    pageKey.removeAttribute("aria-label");
  }
  const clear=$("clearKey");
- clear.title=motion?"Clear this motion point":stockMixerArrows()&&mixerMacroPage==="pan"?"Hold Clear and turn a Pan knob clockwise to center":stock?"Hold Clear and press a step pad · Shift + Clear: metronome":"Hold Clear and press a step pad";
+ clear.title=motion?"Clear this motion point":stockMixerArrows()&&mixerMacroPage==="pan"?"Hold Clear · clockwise centers Pan; anticlockwise clears its automation":stockMixerArrows()&&stockMixerPersistence()?"Hold Clear and turn a Level knob to erase that track's automation":stock?"Hold Clear and press a step pad · Shift + Clear: metronome":"Hold Clear and press a step pad";
  if(stock&&shiftHeld())clear.dataset.clickState=stockClickEnabled?"on":"off";
  else delete clear.dataset.clickState;
  $("duplicateKey").title=motion?"Copy this point to the selected empty destination":"Hold Duplicate, then press a source and destination steps on the same lane";
@@ -2090,15 +2090,39 @@ function changeDial(i,target,value){
  }
  render();
 }
-// Stock Mixer Clear + clockwise centers one track. Counterclockwise is the
-// real Rhythm's automation-delete gesture; don't turn the pan or pretend to
-// delete automation in this preview. A completed center gesture is immediate.
-const stockClearPan=target=>clearHeld&&stockMixerArrows()&&mixerMacroPage==="pan"&&target.kind==="pan";
-function clearPanTurn(i,target,direction){
+// Level Clear removes just its lane's automation. In Pan, anticlockwise
+// deletes the pattern points, clockwise centers the base without deleting.
+const stockMixerClearFeedback=new Map();
+const stockClearMixer=target=>clearHeld&&stockMixerArrows()&&
+  (mixerMacroPage==="pan"&&target.kind==="pan"||stockMixerPersistence()&&!editingFill&&mixerMacroPage==="volume"&&target.kind==="volume");
+function clearMixerTurn(i,target,direction){
+ if(!direction)return;
  if(stockMixerRecordArmed){msg("Disarm Mixer automation before Clear");return;}
- if(direction>0){
-   if(dialValue(i,target)!==0){changeDial(i,target,0);msg("Track "+(i+1)+" pan centered");}
- }else if(direction<0)msg("Pan automation deletion is not implemented in this simulator.");
+ if(stockMixerClearFeedback.has(i))return;
+ const {lane,kind}=target;
+ if(kind==="pan"&&direction>0){
+   if(dialValue(i,target)!==0||laneMix[lane].pan!==0){
+     stockMixerClearFeedback.set(i,"center");
+     changeDial(i,target,0);msg("Track "+(lane+1)+" pan centered");
+   }
+   return;
+ }
+ if(!stockMixerPersistence()||editingFill){msg("Mixer automation deletion is only available for stock patterns");return;}
+ let changed=false;
+ for(let column=0;column<stride;column++){
+   const n=lane*stride+column,old=steps[n],next=clearStockMixerPoint(old,kind);
+   if(next!==old){steps[n]=next;changed=true;}
+ }
+ const playing=Object.hasOwn(stockMixPlayback?.[lane]??{},kind);
+ if(changed||playing){
+   stockMixerClearFeedback.set(i,"automation");
+   if(stockMixPlayback)delete stockMixPlayback[lane][kind];
+   // Restores only this field and cancels its already-scheduled lookahead.
+   rig.setRhythmMix(lane,stockMixerAudioPoint({[kind]:laneMix[lane][kind]}));
+   if(changed)dirty();
+   msg("Track "+(lane+1)+" "+(kind==="pan"?"Pan":"Level")+" automation cleared");
+   render();
+ }else msg("No "+(kind==="pan"?"Pan":"Level")+" automation on Track "+(lane+1));
 }
 const stockMacroClearGestures=new Map();
 function stockClearMacro(target){
@@ -2164,6 +2188,8 @@ for(let i=0;i<8;i++){
    if(stockMixerRecordAvailable()&&stockMixerRecordArmed&&["volume","pan"].includes(kind))
      label.dataset.stockMixerRecord=Object.hasOwn(liveStockMixerPoints(target.lane),kind)?"recorded":"armed";
    else delete label.dataset.stockMixerRecord;
+   if(stockClearMixer(target)&&stockMixerClearFeedback.has(i))label.dataset.stockMixerClear=stockMixerClearFeedback.get(i);
+   else delete label.dataset.stockMixerClear;
    const cleared=stockMacroClearGestures.get(i);
    if(stockClearMacro(target)&&cleared?.done)label.dataset.stockMacroClear=cleared.direction<0?"automation":"default";
    else delete label.dataset.stockMacroClear;
@@ -2219,18 +2245,18 @@ for(let i=0;i<8;i++){
  };
  range.oninput=()=>{
    const target=drag?.target??dialTarget(i),value=Number(range.value);
-   if(stockClearPan(target)){
-     clearPanTurn(i,target,Math.sign(value-dialValue(i,target)));paint();return;
+   if(stockClearMixer(target)){
+     clearMixerTurn(i,target,Math.sign(value-dialValue(i,target)));paint();return;
    }
    if(stockClearMacro(target)){clearMacroTurn(i,target,value-dialValue(i,target));paint();return;}
    changeDial(i,target,value);
  };
  range.onkeydown=e=>{
    const target=dialTarget(i,e.shiftKey);
-   if(stockClearPan(target)){
+   if(stockClearMixer(target)){
      const direction=["ArrowUp","ArrowRight","PageUp","End"].includes(e.key)?1:
        ["ArrowDown","ArrowLeft","PageDown","Home"].includes(e.key)?-1:0;
-     if(direction){e.preventDefault();e.stopPropagation();clearPanTurn(i,target,direction);}
+     if(direction){e.preventDefault();e.stopPropagation();clearMixerTurn(i,target,direction);}
      return;
    }
    if(stockClearMacro(target)){
@@ -2260,7 +2286,7 @@ for(let i=0;i<8;i++){
    if(target.kind==="unused"||target.kind==="gridUnused"||target.kind==="stockAutomationIdle")return;
    e.preventDefault();pointer.setPointerCapture(e.pointerId);
    const fine=stockTrimDial(i,target)&&(shiftHeld()||e.shiftKey);
-   drag={id:e.pointerId,target,y:e.clientY,lastY:e.clientY,v:dialValue(i,target),fine,clearPan:stockClearPan(target),clearMacro:stockClearMacro(target)};paint();
+   drag={id:e.pointerId,target,y:e.clientY,lastY:e.clientY,v:dialValue(i,target),fine,clearMixer:stockClearMixer(target),clearMacro:stockClearMacro(target)};paint();
  };
  pointer.onpointermove=e=>{
    if(drag?.id!==e.pointerId)return;
@@ -2271,9 +2297,9 @@ for(let i=0;i<8;i++){
      if(stockClearMacro(drag.target))clearMacroTurn(i,drag.target,travel);
      return;
    }
-   if(stockClearPan(drag.target))drag.clearPan=true;
-   if(drag.clearPan){
-     if(stockClearPan(drag.target))clearPanTurn(i,drag.target,direction);
+   if(stockClearMixer(drag.target))drag.clearMixer=true;
+   if(drag.clearMixer){
+     if(stockClearMixer(drag.target))clearMixerTurn(i,drag.target,direction);
      return; // Do not resume the original absolute drag after releasing Clear.
    }
    const dy=drag.y-e.clientY;
@@ -4580,9 +4606,9 @@ const cancelClear=bindHeldButton(clearKey,{
      msg(stockClickEnabled?"Metronome on":"Metronome off");render();
      return;
    }
-   if((view==="Steps"&&!mixer.open)||stockStepPageAvailable()||stockMixerArrows()&&mixerMacroPage==="pan"){cancelDuplicateState();stockMacroClearGestures.clear();clearHeld=true;paintClear();}
+   if((view==="Steps"&&!mixer.open)||stockStepPageAvailable()||stockMixerArrows()&&(mixerMacroPage==="pan"||stockMixerPersistence()&&!editingFill)){cancelDuplicateState();stockMacroClearGestures.clear();stockMixerClearFeedback.clear();clearHeld=true;paintClear();}
  },
- release(){stockMacroClearGestures.clear();clearHeld=false;paintClear();dials.forEach(dial=>dial.paint());}
+ release(){stockMacroClearGestures.clear();stockMixerClearFeedback.clear();clearHeld=false;paintClear();dials.forEach(dial=>dial.paint());}
 });
 function cancelClearState(){clearNext=false;cancelClear();paintClear();}
 const duplicateKey=$("duplicateKey");
