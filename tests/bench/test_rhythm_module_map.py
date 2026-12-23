@@ -1,5 +1,9 @@
 """Direct USB picker observation on the compiled FM-1 host."""
+import sys
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 import test_direct_rhythm as direct
 from test_direct_rhythm import HOST, frame
@@ -85,12 +89,22 @@ class ModuleMap(unittest.TestCase):
         poll = PICK + [127, 247]
         read = PICK + [3, 0, 247]
         # The link stays up, but two packets cannot fit a three-packet poll.
-        sent = self.run_host(OPEN + version(7474) + status(1) + old + status(1) +
-                             old + status(1) + ["expect module_pad8 1", "usbh room 2",
-                             "wait 600", "expect module_count 0", "expect module_pad8 0",
-                             "usbh room -1", "wait 510"] + status(1) + new + status(1) +
-                             ["expect module_count 0"] + new + status(1) +
-                             ["expect module_pad8 0", "expect module_pad9 1"])
+        steps = (OPEN + version(7474) + status(1) + old + status(1) +
+                 old + status(1) + ["expect module_pad8 1", "usbh room 2",
+                 "wait 600", "expect module_count 0", "expect module_pad8 0",
+                 "usbh room -1", "wait 510"] + status(1) + new + status(1) +
+                 ["expect module_count 0"] + new + status(1) +
+                 ["expect module_pad8 0", "expect module_pad9 1"])
+        # Only the patched hub host supports "usbh room". Keep the standard
+        # host built by check_all untouched for the other replay tests.
+        root = Path(__file__).resolve().parents[2]
+        paths = [str(root / "tests/linked"), str(root / "tools"), *sys.path]
+        with tempfile.TemporaryDirectory() as folder, patch.object(sys, "path", paths):
+            from chain import build_serve_host
+
+            host, _ = build_serve_host(folder, hub=True)
+            with patch("test_chord_engine.HOST", host):
+                sent = self.run_host(steps)
         self.assertEqual(sent, [VER + [247]] + [poll, read, poll, read, poll] * 2)
 
     def test_disconnect_clears_and_rechecks_version(self):
