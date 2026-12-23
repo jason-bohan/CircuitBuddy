@@ -6,7 +6,7 @@ import {DrumPadStepClock,repeatWindowEdits} from "./rhythm-live-drum-record.js";
 import {drumRecordPosition,writeDrumRecordTap,writeSampleFlipRecordTap} from "./rhythm-record-quantise.js";
 import {RhythmNoteRepeat,rhythmRepeatRates} from "./rhythm-note-repeat.js";
 import {stockTuneByte,stockTuneStep} from "./rhythm-macros.js";
-import {validStockMacroAutomation,stockMacroAt,applyStockMacroPoint,stockPreviewMacroPoints,clearStockMacroPoint,StockMacroClearGesture,StockMacroLiveCapture,writeStockMacroPoints,validStockMixerAutomation,stockMixerAudioPoint,writeStockMixerPoints,clearStockMixerPoint} from "./rhythm-stock-automation.js";
+import {validStockMacroAutomation,stockMacroAt,applyStockMacroPoint,stockPreviewMacroPoints,stockPreviewMixerPoints,clearStockMacroPoint,StockMacroClearGesture,StockMacroLiveCapture,writeStockMacroPoints,validStockMixerAutomation,stockMixerAudioPoint,writeStockMixerPoints,clearStockMixerPoint} from "./rhythm-stock-automation.js";
 import {simulatorPacks} from "./simulator-packs.js";
 import {nativeGrid} from "./native-grid.js";
 import {BuddyPresetCache} from "./buddy-play-preload.js";
@@ -4108,7 +4108,10 @@ function auditionMutedStep(n){
  const lane=tr,track=tracks[lane],epoch=stockStepPreviewEpoch,editor=view;
  const sound=hit.sampleFlip??track.sound,velocity=hit.velocity,points=stockEditorPoints(n),macro=stockMacroAt(track.macro,points);
  const duration=15/bpm()*(rhythmSyncUnits[stockPlayingRates?.[lane]??track.stockSyncRate??rhythmDefaultSyncRate]/rhythmUnitsPerStep);
- const playback=stockAutomationPlayback(stockHitPlayback(track,hit,sound,duration*gateLength(hit)),points);
+ const mixerPoints=stockPreviewMixerPoints(c=>editorStep(lane*stride+c),n%stride,stockRange(lane),
+   stockPlayingOrders?.[lane]??track.stockPlayOrder??"forward");
+ const samplePlayback=stockAutomationPlayback(stockHitPlayback(track,hit,sound,duration*gateLength(hit)),points);
+ const playback=Object.keys(mixerPoints).length?{...samplePlayback,previewMix:stockMixerAudioPoint(mixerPoints)}:samplePlayback;
  enable().then(()=>{
    if(epoch===stockStepPreviewEpoch&&view===editor&&tr===lane&&tracks[lane]===track&&mutedStepPerformance()&&!stockStepGrid.hidden)
      rig.drum(sound,velocity,rig.ctx.currentTime,macro,lane,playback);

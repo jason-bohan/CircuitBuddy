@@ -274,11 +274,12 @@ export class AudioRig {
     source.stop();
   }
   drum(sound,velocity,at,m,lane,playback){
-    const c=this.ctx,output=lane===undefined?this.filter:this.rhythmMixer.input(c,this.filter,lane);
+    const c=this.ctx,stock=this.stockSampleTuning();
+    const preview=stock&&lane!==undefined&&playback?.previewMix?this.rhythmMixer.previewInput(c,this.filter,lane,playback.previewMix):null;
+    const output=preview?.input??(lane===undefined?this.filter:this.rhythmMixer.input(c,this.filter,lane));
     const src=c.createBufferSource(),g=c.createGain(),hp=c.createBiquadFilter(),lp=c.createBiquadFilter();
     const buffer=this.drums[sound],reverse=playback?.reverse===true;
     src.buffer=reverse?this.reverseDrum(buffer):buffer;
-    const stock=this.stockSampleTuning();
     const tune=(stock&&!playback?.automatedTune?this.stockBeatMatchRate(lane,sound):undefined)??sampleTuneRate(m[0],stock);
     const pitch=playback?.semitones;
     src.playbackRate.value=stock&&Number.isInteger(pitch)
@@ -318,6 +319,7 @@ export class AudioRig {
     src.onended=()=>{
       this.scheduled.delete(src);this.chokeVoices.delete(src);
       for(const node of [src,shaper,hp,lp,g,release,choke])node?.disconnect();
+      preview?.dispose();
     };
     if(loop&&stops){
       src.loop=true;src.loopStart=offset;src.loopEnd=offset+duration;
