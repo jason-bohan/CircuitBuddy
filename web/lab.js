@@ -3028,9 +3028,11 @@ function paintGridPerformance(){
    pad.disabled=!preset;
    const edit=stock&&family?.packEdits.get(number),division=edit?.division;
    const label=division!==undefined?(gridTripletDivisions.includes(division)?"1/"+(division/1.5*4)+"T":"1/"+(division*4)):preset?.label??"";
-   if(edit)pad.dataset.packEdited="true";else delete pad.dataset.packEdited;
+   const draft=edit&&gridDraftCanonical(edit)!==gridDraftCanonical(gridPackCommittedEdits[number]);
+   if(draft)pad.dataset.packEdited="true";else delete pad.dataset.packEdited;
+   if(edit&&!draft)pad.dataset.packSaved="true";else delete pad.dataset.packSaved;
    pad.textContent=label;
-   pad.setAttribute("aria-label",preset?`Pad ${number} · ${label} ${preset.name}${edit?" · Draft":""}`:
+   pad.setAttribute("aria-label",preset?`Pad ${number} · ${label} ${preset.name}${draft?" · Draft":edit?" · Pack preset":""}`:
      `Pad ${number} · ${stock?(stockGridMapReady?"Empty":"Pack map unavailable"):"Not implemented"}`);
    pad.setAttribute("aria-pressed",String(family?.activePad===number));
    pad.classList.toggle("held",Boolean(family?.isHeld(number)));
