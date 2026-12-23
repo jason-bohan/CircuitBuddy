@@ -18,6 +18,8 @@
 //   --wav FILE     write what core 0 sends on its ESAI transmitters as a 24-bit WAV at 48,046.875 Hz, one channel per
 //                  enabled transmitter and slot, and FILE.times.txt: the trace time of every 4800th frame. With --core1,
 //                  core 1's ESAI goes to FILE with -core1 before .wav, if it sends any frames.
+//   --peek A:ADDR:N  report core 0's words A:ADDR..ADDR+N-1 (A is x, y or p) when the first frame arrives and at the
+//                  end, and how often they changed (sampled once a simulated millisecond). Repeatable.
 //   --no-trace     skip the per-instruction trace while frames arrive (interrupt, peripheral and shared-RAM counts)
 // The program words are Novation's: keep inputs and the report's PC lists on that computer.
 #include <algorithm>
@@ -34,6 +36,7 @@
 #include <new>
 #include <cstddef>
 #include <cmath>
+#include <cctype>
 #include <regex>
 #include <sstream>
 #include <stdexcept>
@@ -353,6 +356,7 @@ namespace
 int main(int argc, char** argv)
 {
 	std::string bootPath, framesPath, outPath, timesPath, core1Path, wavPath;
+	std::vector<std::string> peekSpecs;
 	bool romBoot = false, useJit = false, trace = true;
 	std::string strobe = "none";
 	double mips = 245.76;           // 163,840 cycles per 32-frame block at 48,046.875 Hz (Arrhythmia's budget)
@@ -373,7 +377,8 @@ int main(int argc, char** argv)
 		else if(a == "--no-trace") trace = false;
 		else if(a == "--core1") core1Path = next();
 		else if(a == "--wav") wavPath = next();
-		else { std::cerr << "usage: rhythm_dsp --boot FILE [--boot-times FILE] [--rom-boot] [--jit] [--frames FILE] [--strobe none|irqa|irqb|irqd|pc8|pc8low] [--no-trace] [--core1 FILE] [--wav FILE] [--mips N] [--run-us N] [--out FILE]\n"; return 2; }
+		else if(a == "--peek") peekSpecs.push_back(next());
+		else { std::cerr << "usage: rhythm_dsp --boot FILE [--boot-times FILE] [--rom-boot] [--jit] [--frames FILE] [--strobe none|irqa|irqb|irqd|pc8|pc8low] [--no-trace] [--core1 FILE] [--wav FILE] [--peek A:ADDR:N] [--mips N] [--run-us N] [--out FILE]\n"; return 2; }
 	}
 	const std::map<std::string, int> strobeVectors{{"none", -1}, {"irqa", 0x10}, {"irqb", 0x12}, {"irqd", 0x16}, {"pc8", -2}, {"pc8low", -3}};
 	if(strobe == "ss") { std::cerr << "--strobe ss: dsp56300's SHI has no slave-select input to drive, so it cannot be modelled\n"; return 2; }
@@ -757,6 +762,24 @@ int main(int argc, char** argv)
 			}
 		};
 		uint64_t nextSync = 0;
+		struct Peek { EMemArea area; char name; TWord addr, count; std::vector<TWord> last, atFirst; uint64_t changes = 0; };
+		std::vector<Peek> peeks;
+		for(const auto& spec : peekSpecs)
+		{
+			Peek pk{};
+			pk.name = static_cast<char>(std::tolower(spec.at(0)));
+			pk.area = pk.name == 'x' ? MemArea_X : pk.name == 'y' ? MemArea_Y : MemArea_P;
+			const auto c1p = spec.find(':', 2);
+			pk.addr = static_cast<TWord>(std::stoul(spec.substr(2, c1p - 2), nullptr, 16));
+			pk.count = c1p == std::string::npos ? 1 : static_cast<TWord>(std::stoul(spec.substr(c1p + 1)));
+			peeks.push_back(pk);
+		}
+		auto peekRead = [&](const Peek& pk) { std::vector<TWord> v; for(TWord i = 0; i < pk.count; ++i) v.push_back(memory.get(pk.area, pk.addr + i)); return v; };
+		auto peekSample = [&]()
+		{
+			for(auto& pk : peeks) { auto v = peekRead(pk); if(!pk.last.empty() && v != pk.last) ++pk.changes; pk.last = std::move(v); }
+		};
+		uint64_t nextPeek = 0;
 		auto advanceCore1 = [&]()
 		{
 			const double t = tStart + dsp.getInstructionCounter() / mips;   // core 0's trace time now
@@ -813,6 +836,7 @@ int main(int argc, char** argv)
 					advanceCore1();
 					if(dsp.getInstructionCounter() >= nextSync) { syncWindow(); nextSync = dsp.getInstructionCounter() + static_cast<uint64_t>(1000 * mips); }
 				}
+				if(!peeks.empty() && dsp.getInstructionCounter() >= nextPeek) { peekSample(); nextPeek = dsp.getInstructionCounter() + static_cast<uint64_t>(1000 * mips); }
 				const TWord pc = dsp.getPC().toWord();
 				if(romBoot && pc >= 0xff0000)
 				{
@@ -914,10 +938,20 @@ int main(int argc, char** argv)
 			runUntil(frames.front().us - 1);
 			const auto beforeFrames = snapshot();
 			printDma("DMA_AT_FIRST_FRAME");
+			for(auto& pk : peeks) pk.atFirst = peekRead(pk);
 			if(trace) startTrace();
 			runUntil(frames.back().us + 100);
 			traceOn = false;
 			printDma("DMA_AT_END");
+			for(auto& pk : peeks)
+			{
+				const auto end = peekRead(pk);
+				o << "PEEK " << pk.name << ":" << hex6(pk.addr) << " n " << pk.count << " at_first_frame";
+				for(const TWord w : pk.atFirst) o << " " << hex6(w);
+				o << " at_end";
+				for(const TWord w : end) o << " " << hex6(w);
+				o << " changes_sampled_per_ms " << pk.changes << "\n";
+			}
 			{
 				const auto afterFrames = snapshot();
 				printChanges("FRAMES_CHANGED", beforeFrames, afterFrames);

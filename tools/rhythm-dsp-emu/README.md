@@ -55,6 +55,9 @@ reports counts and addresses only: entries into each vector slot's handler, acce
 the shared RAM (030000-037FFF), split between handlers and the main program, the most used private addresses, the DMA
 channels' registers, and how often the instructions that write HTX ran. `--no-trace` turns it off.
 
+`--peek x:4e90:8` reports core 0's words there when the first frame arrives and at the end, and how many times they
+changed, sampled once a simulated millisecond (repeatable; x, y or p).
+
 READ lines count each read command's replies. A reply shown as `stale(word)` went out while HTDE was still set: the
 core had not written HTX since the previous word, so the SHI sent that word again.
 
