@@ -4,6 +4,7 @@ import {DrumPadStepClock,repeatWindowEdits} from "./rhythm-live-drum-record.js";
 import {drumRecordPosition,writeDrumRecordTap} from "./rhythm-record-quantise.js";
 import {RhythmNoteRepeat,rhythmRepeatRates} from "./rhythm-note-repeat.js";
 import {stockTuneByte,stockTuneStep} from "./rhythm-macros.js";
+import {validStockMacroAutomation,stockMacroAt,applyStockMacroPoint} from "./rhythm-stock-automation.js";
 import {simulatorPacks} from "./simulator-packs.js";
 import {nativeGrid} from "./native-grid.js";
 import {BuddyPresetCache} from "./buddy-play-preload.js";
@@ -345,6 +346,7 @@ let sampleHeld=false;
 let buddyPlayRack=keySound.value!=="project";
 let tr=0,selected=0,page=0,view="Steps",fx="",cursor=-1,midi=true,line=true,pop=null;
 let stockStepPress=null,stockStepPreviewEpoch=0,stockCursors=null,stockPlayingOrders=null,stockPlayingRates=null;
+let stockMacroRecordArmed=false,stockAutomationState=null;
 const stockRateClocks=Array(8).fill(null);
 const stockOrderCycles=Array(8).fill(null);
 const laneCursor=lane=>stockCursors?.[lane]??cursor;
@@ -1610,7 +1612,7 @@ function handleStepModifiers(n,track){
      if(step.on){duplicateSource={index:n,track,step:{...step}};render();}
    }else if(track===duplicateSource.track&&n!==duplicateSource.index){
      const source=duplicateSource.step;
-     if(!step.on||step.velocity!==source.velocity||step.repeats!==source.repeats||!!step.muted!==!!source.muted||probabilityLevel(step)!==probabilityLevel(source)||step.microSteps!==source.microSteps||step.gate!==source.gate||step.samplePitch!==source.samplePitch||step.sampleFlip!==source.sampleFlip||step.sampleSlice?.index!==source.sampleSlice?.index||step.sampleSlice?.count!==source.sampleSlice?.count){
+     if(!step.on||step.velocity!==source.velocity||step.repeats!==source.repeats||!!step.muted!==!!source.muted||probabilityLevel(step)!==probabilityLevel(source)||step.microSteps!==source.microSteps||step.gate!==source.gate||step.samplePitch!==source.samplePitch||step.sampleFlip!==source.sampleFlip||step.sampleSlice?.index!==source.sampleSlice?.index||step.sampleSlice?.count!==source.sampleSlice?.count||JSON.stringify(step.stockMacroAutomation)!==JSON.stringify(source.stockMacroAutomation)){
        writeEditorStep(n,{...source});dirty();render();
      }
    }
@@ -1620,7 +1622,7 @@ function handleStepModifiers(n,track){
    clearNext=false;paintClear();
    const step=editorStep(n);
    const clearedLock=fxLocks.clearLock(track,n%stride);
-   if(step.on||step.velocity!==96||step.repeats!==1||probabilityLevel(step)!==8||step.microSteps!==undefined||step.gate!==undefined||step.samplePitch!==undefined||step.sampleFlip!==undefined||step.sampleSlice!==undefined||clearedLock){
+   if(step.on||step.velocity!==96||step.repeats!==1||probabilityLevel(step)!==8||step.microSteps!==undefined||step.gate!==undefined||step.samplePitch!==undefined||step.sampleFlip!==undefined||step.sampleSlice!==undefined||step.stockMacroAutomation!==undefined||clearedLock){
      if(clearedLock)rig.applyFxRack();
      writeEditorStep(n,{on:false,velocity:96,repeats:1});dirty();
    }
@@ -1764,7 +1766,20 @@ function selectTake(i){bloom.select(i);render();loadSelectedTake();}
 $("padTake").onchange=()=>selectTake(Number($("padTake").value));
 $("padTakeLock").onchange=()=>{bloom.setLocked($("padTakeLock").checked);render();};
 $("padLoopToggle").onclick=()=>{bloom.toggleLoop();dirty();render();};
+function stockAutomationEditor(){return stockSampleNoteAvailable()&&["Velocity","Gate","Probability"].includes(view);}
+function stockEditorMacros(n){
+ const lane=Math.floor(n/stride),column=n%stride;
+ let points={};
+ const start=stockRange(lane).start;
+ for(let c=Math.min(start,column);c<=column;c++)points=applyStockMacroPoint(points,editorStep(lane*stride+c));
+ return stockMacroAt(tracks[lane].macro,points);
+}
 function dialTarget(i,shift=false){
+ if(stockAutomationEditor()&&stockMacroRecordArmed){
+   const n=stockStepPress?.n;
+   if(n===undefined||!editorStep(n).on)return {kind:"stockAutomationIdle",min:0,max:127};
+   return {kind:"stockAutomation",n,lane:tr,min:i===0?-60:0,max:i===0?60:127,step:i===0&&(shiftHeld()||shift)?5:1};
+ }
  if(stockGridFxControls()){
    const page=gridMacroSelection();
    if(typeof page==="number"){
@@ -1825,6 +1840,8 @@ const stockTrimDial=(i,target)=>target.kind==="sampleRecTrim"||target.kind==="sl
 const STOCK_TRIM_FINE_RATIO=4;
 function dialValue(i,target){
  const {kind,lane}=target;
+ if(kind==="stockAutomationIdle")return 0;
+ if(kind==="stockAutomation"){const v=stockEditorMacros(target.n)[i];return i===0?stockTuneStep(v):v;}
  if(kind==="gridType"){return Math.max(0,target.options.indexOf(gridMacroSelection()));}
  if(kind==="gridRate"){
    const division=target.family.activeDivision,triplet=gridTripletDivisions.includes(division);
@@ -1855,7 +1872,13 @@ function dialValue(i,target){
 function changeDial(i,target,value){
  const {kind,lane,min,max}=target;
  const v=clamp(Math.round(value),min,max);
- if(kind==="unused"||kind==="gridUnused")return;
+ if(kind==="unused"||kind==="gridUnused"||kind==="stockAutomationIdle")return;
+ if(kind==="stockAutomation"){
+   if(!stockAutomationEditor()||!stockMacroRecordArmed||cardBusy||stockStepPress?.n!==target.n||target.lane!==tr)return;
+   const hit=editorStep(target.n),value=i===0?stockTuneByte(v):v;
+   if(!hit.on||hit.stockMacroAutomation?.[i]===value)return;
+   writeEditorStep(target.n,{...hit,stockMacroAutomation:{...hit.stockMacroAutomation,[i]:value}});dirty();render();return;
+ }
  if(kind==="gridType"){
    const active=gridMacroSelection(),choice=target.options[v];
    if(!stockGridFxControls()||typeof active!=="number"||gridFamilies[active].activePad!==target.pad)return;
@@ -1911,9 +1934,9 @@ function changeDial(i,target,value){
    const next=stockTuneByte(v);
    if(tracks[lane].macro[0]!==next||tracks[lane].sampleBeatMatch){
      delete tracks[lane].sampleBeatMatch;
-     tracks[lane].macro[0]=next;dirty();
+     tracks[lane].macro[0]=next;if(stockAutomationState)delete stockAutomationState[lane][0];dirty();
    }
- }else if(kind==="macro"){tracks[lane].macro[i]=v;dirty();}
+ }else if(kind==="macro"){tracks[lane].macro[i]=v;if(stockAutomationState)delete stockAutomationState[lane][i];dirty();}
  else{
    laneMix[lane][kind]=v;
    if(kind==="delay"||kind==="reverb"){
@@ -1960,7 +1983,7 @@ for(let i=0;i<8;i++){
    const mix=kind!=="macro"&&kind!=="stockTune",send=kind==="delay"||kind==="reverb";
    const parameter=send?kind+" send":kind==="pan"?"pan":"level";
    const valueText=kind==="pan"?(v===0?"Center":(v<0?"Left ":"Right ")+Math.abs(v)):(send?Math.round(v*100/127):v)+"%";
-   range.disabled=kind==="unused"||kind==="gridUnused"||kind==="gridType"&&max===0||loop&&(!bloom.editor.loop||max===0);
+   range.disabled=kind==="unused"||kind==="gridUnused"||kind==="stockAutomationIdle"||kind==="gridType"&&max===0||loop&&(!bloom.editor.loop||max===0);
    range.min=min;range.max=max;range.value=v;
    range.setAttribute("aria-label",mix?"Track "+(i+1)+" "+parameter:macros[i]);
    if(mix)range.setAttribute("aria-valuetext",valueText);else range.removeAttribute("aria-valuetext");
@@ -1976,6 +1999,12 @@ for(let i=0;i<8;i++){
      title.textContent=(i+1)+" "+(kind==="unused"?"":name);
      read.hidden=kind==="unused";read.textContent=result;
    }
+   if(kind==="stockAutomation"||kind==="stockAutomationIdle"){
+     const assigned=kind==="stockAutomation",name="Automate "+macros[i];
+     range.setAttribute("aria-label",name);range.setAttribute("aria-valuetext",assigned?(i===0?v*20+" cents":String(v)):"Hold a programmed step");
+     title.textContent=(i+1)+" "+macros[i];read.textContent=assigned?(i===0?v*20+"c":String(v)):"Hold step";
+     read.hidden=false;label.dataset.stockMacroRecord=assigned&&Object.hasOwn(editorStep(target.n).stockMacroAutomation??{},i)?"recorded":"armed";
+   }else delete label.dataset.stockMacroRecord;
    if(kind==="gridType"){
      const selected=gridPreset(GRID_TYPE_CODES[target.options[v]])??target.preset;
      range.setAttribute("aria-label","Grid FX Type");range.setAttribute("aria-valuetext",selected.name);
@@ -2059,7 +2088,7 @@ for(let i=0;i<8;i++){
  pointer.onpointerdown=e=>{
    if(e.button!==0||drag)return;
    const target=dialTarget(i,e.shiftKey);
-   if(target.kind==="unused"||target.kind==="gridUnused")return;
+   if(target.kind==="unused"||target.kind==="gridUnused"||target.kind==="stockAutomationIdle")return;
    e.preventDefault();pointer.setPointerCapture(e.pointerId);
    const fine=stockTrimDial(i,target)&&(shiftHeld()||e.shiftKey);
    drag={id:e.pointerId,target,y:e.clientY,lastY:e.clientY,v:dialValue(i,target),fine,clearPan:stockClearPan(target)};paint();
@@ -3232,7 +3261,7 @@ function leaveRhythmEffectView(){
  if(view==="StockSample"){cancelSampleFlip();cancelAll();}
  if(view==="FX")leaveGridPerformance();
  if(view==="TrackFX")cancelDials();
- if(inStockStepEditor()){stockStepPreviewEpoch++;stockStepPress=null;}
+ if(inStockStepEditor()){stockStepPreviewEpoch++;stockStepPress=null;stockMacroRecordArmed=false;}
  view="Steps";
 }
 const stockStepEditAvailable=()=>rig.stockSampleTuning()&&!editingFill;
@@ -3810,14 +3839,22 @@ function selectStockStep(i,owner,shift=false){
  // Trigger independently of the editor hold owner: another held pad does not
  // prevent a second manual hit. Selection/edit ownership remains unchanged.
  const manual=mutedStepPerformance();
- if(manual&&!cardBusy)auditionMutedStep(n);
+ if(manual&&!cardBusy&&!stockMacroRecordArmed)auditionMutedStep(n);
  // Latch the step while stopped, but require a held pad to edit during play.
  if(owner!==null){
    if(stockStepPress&&stockStepPress.owner!==owner)return;
    stockStepPress={n,owner};
  }
  selected=n;page=Math.floor(col/8);render();
- if(!manual&&view==="Velocity"&&clock===null&&editorStep(n).on){
+ if(stockMacroRecordArmed&&stockAutomationEditor()&&owner!==null&&editorStep(n).on){
+   const lane=tr,hit=editorStep(n),track=tracks[lane],sound=stockStepSound(lane,hit),macro=stockEditorMacros(n);
+   const playback=stockHitPlayback(track,hit,sound,15/bpm()*gateLength(hit));
+   const epoch=stockStepPreviewEpoch;
+   enable().then(()=>{
+     if(stockMacroRecordArmed&&stockAutomationEditor()&&stockStepPress?.n===n&&epoch===stockStepPreviewEpoch)
+       rig.drum(sound,hit.velocity,rig.ctx.currentTime,macro,lane,playback);
+   }).catch(()=>msg("Audio unavailable"));
+ }else if(!manual&&view==="Velocity"&&clock===null&&editorStep(n).on){
    const lane=tr,velocity=editorStep(n).velocity;
    enable().then(()=>{
      if(view==="Velocity"&&selected===n&&clock===null){
@@ -3829,7 +3866,7 @@ function selectStockStep(i,owner,shift=false){
 }
 function releaseStockStep(i,owner){
  if(stockStepPress?.owner===owner&&stockStepPress.n%16===i){
-   stockStepPress=null;if(view==="Velocity")render();
+   stockStepPress=null;if(view==="Velocity"||stockMacroRecordArmed)render();
  }
 }
 for(let i=0;i<32;i++){
@@ -3875,6 +3912,9 @@ function editStockPlayOrder(slot){
 function paintStockStepEditor(covered){
  stockStepGrid.hidden=!inStockStepEditor()||Boolean(covered);
  if(stockStepGrid.hidden)return;
+ if(stockAutomationEditor()){
+   const record=$("recordOrgan");record.disabled=cardBusy;record.setAttribute("aria-label",stockMacroRecordArmed?"Disarm Macro automation":"Arm Macro automation");record.setAttribute("aria-pressed",String(stockMacroRecordArmed));
+ }
  const pattern=view==="PatternSettings",showStart=pattern&&shiftHeld(),{start,end}=stockRange(tr);
  const micro=view==="MicroStep",gate=view==="Gate",velocity=view==="Velocity",hit=editorStep(selected);
  stockStepGrid.setAttribute("aria-label",pattern?"Pattern Settings":velocity?"Step Velocity":gate?"Step Gate":micro?"Micro Step":"Step Probability");
@@ -3889,6 +3929,7 @@ function paintStockStepEditor(covered){
    p.classList.toggle("on",hit.on);
    p.classList.toggle("head",laneCursor(tr)===base+i);
    p.classList.toggle("velocity-held",velocity&&stockStepPress?.n===n);
+   if(hit.stockMacroAutomation)p.dataset.stockMacroPoint="true";else delete p.dataset.stockMacroPoint;
    p.disabled=pattern&&base+i>=Math.min(32,stockLength(tr));
    if(pattern){
      const bound=showStart?start:end;
@@ -4008,7 +4049,13 @@ $("scan").oninput=()=>{updateScan(Number($("scan").value));};
 $("organStops").replaceChildren(...registrations.map((name,i)=>new Option(name,String(i))));
 $("organStops").onchange=e=>updateOrgan({stops:Number(e.target.value)});
 $("padRec").onclick=toggleRecord;
-$("recordOrgan").onclick=e=>view==="DrumPads"?toggleDrumPadRecord(shiftHeld()||e.shiftKey):toggleRecord();
+$("recordOrgan").onclick=e=>{
+ if(stockAutomationEditor()){
+   if(cardBusy)return;
+   cancelDials();stockMacroRecordArmed=!stockMacroRecordArmed;render();
+   msg(stockMacroRecordArmed?"Macro automation armed · Hold a programmed step":"Macro automation disarmed");
+ }else if(view==="DrumPads")toggleDrumPadRecord(shiftHeld()||e.shiftKey);else toggleRecord();
+};
 $("organRec").onclick=toggleOrganRec;
 $("organUndo").onclick=()=>{
  if(organArmed||clock!==null||!organLoop.undoLastPass())return;
@@ -4525,10 +4572,11 @@ function schedule(){
   }
   function playLane(event){
     const {i,offset,units}=event,t=tracks[i],hit=hitFor(event);
+    if(stock){stockAutomationState??=Array.from({length:8},()=>({}));stockAutomationState[i]=applyStockMacroPoint(stockAutomationState[i],hit,t.mute);}
     if(!canPlay(event,hit))return;
     const sound=stock?(hit.sampleFlip??t.sound):t.sound;
     const playback=stock?stockHitPlayback(t,hit,sound,timeAt(offset+gateLength(hit)*units)-timeAt(offset)):undefined;
-    const macro=stock?[...t.macro]:t.macro;
+    const macro=stock?stockMacroAt(t.macro,stockAutomationState?.[i]):t.macro;
     const playHit=position=>{
       const args=[sound,hit.velocity,timeAt(offset+position),macro,i,playback];
       if(stock)scheduleStockDrum(args);
@@ -4633,6 +4681,7 @@ function schedule(){
  }
 }
 function stop(){
+ stockMacroRecordArmed=false;stockAutomationState=null;
  stockStepPreviewEpoch++;
  finishPendingDrumTaps();
  finishRepeatTakes();
@@ -4681,6 +4730,7 @@ async function togglePlay(){
      if(token!==epoch)return;
    }
    if(token!==epoch)return;
+   stockAutomationState=Array.from({length:8},()=>({}));
    nextTime=rig.ctx.currentTime+.025;nextCol=nextTick=0;stepTime=15/bpm();swingReturn=null;
    sections?.start();
    starting=false;clock=setInterval(schedule,20);
@@ -4695,7 +4745,7 @@ async function togglePlay(){
 $("play").onclick=$("backbeatKeysPlay").onclick=togglePlay;
 const int=(v,lo,hi)=>Number.isInteger(v)&&v>=lo&&v<=hi;
 const validSlice=s=>s&&typeof s==="object"&&Object.keys(s).length===2&&stockSliceCounts.includes(s.count)&&int(s.index,0,s.count-1);
-const validStep=s=>s&&typeof s.on==="boolean"&&int(s.velocity,1,127)&&int(s.repeats,1,4)&&(s.muted===undefined||typeof s.muted==="boolean")&&(s.probability===undefined||int(s.probability,1,8))&&(s.microSteps===undefined||int(s.microSteps,1,63))&&(s.gate===undefined||int(s.gate,1,16))&&(s.sampleFlip===undefined||int(s.sampleFlip,0,7))&&(s.samplePitch===undefined||int(s.samplePitch,-36,48))&&(s.sampleSlice===undefined||validSlice(s.sampleSlice));
+const validStep=s=>s&&typeof s.on==="boolean"&&int(s.velocity,1,127)&&int(s.repeats,1,4)&&(s.muted===undefined||typeof s.muted==="boolean")&&(s.probability===undefined||int(s.probability,1,8))&&(s.microSteps===undefined||int(s.microSteps,1,63))&&(s.gate===undefined||int(s.gate,1,16))&&(s.sampleFlip===undefined||int(s.sampleFlip,0,7))&&(s.samplePitch===undefined||int(s.samplePitch,-36,48))&&(s.sampleSlice===undefined||validSlice(s.sampleSlice))&&(s.stockMacroAutomation===undefined||validStockMacroAutomation(s.stockMacroAutomation));
 const validSteps=(a,n)=>Array.isArray(a)&&a.length===n&&a.every(validStep);
 async function cardRequest(method,body,endpoint="/api/simulator/buddy-backbeat"){
  const suffix=query.has("pack")||query.has("project")?"?"+new URLSearchParams({pack:packName,project:songName}):"";

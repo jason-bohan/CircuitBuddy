@@ -103,13 +103,20 @@ def valid_sample_slice(region):
             and integer(region["index"], 0, region["count"] - 1))
 
 
+def valid_stock_macro_automation(points):
+    return (isinstance(points, dict) and 0 < len(points) <= 8
+            and all(isinstance(key, str) and re.fullmatch(r"[0-7]", key) and integer(value, 0, 127)
+                    for key, value in points.items()))
+
+
 def valid_step(s):
     return (isinstance(s, dict) and type(s.get("on")) is bool
             and integer(s.get("velocity"), 1, 127) and integer(s.get("repeats"), 1, 4)
             and ("muted" not in s or type(s["muted"]) is bool)
             and ("sampleFlip" not in s or integer(s["sampleFlip"], 0, 7))
             and ("samplePitch" not in s or integer(s["samplePitch"], -36, 48))
-            and ("sampleSlice" not in s or valid_sample_slice(s["sampleSlice"])))
+            and ("sampleSlice" not in s or valid_sample_slice(s["sampleSlice"]))
+            and ("stockMacroAutomation" not in s or valid_stock_macro_automation(s["stockMacroAutomation"])))
 
 
 def valid_slides(region, frames, length):

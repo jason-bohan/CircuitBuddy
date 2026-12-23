@@ -238,3 +238,7 @@
 .rhythm-case .stock-probability .pad[data-manual-step="true"]:not([aria-pressed="true"]):not(.head) {
   background:#302b39;color:#eee;box-shadow:inset 0 0 0 1px var(--ink)
 }
+
+/* Red macro LED records an automation point; dim track-colour mark retains step identity. */
+.rhythm-case .dial[data-stock-macro-record="recorded"]::after {background:#f56f75}
+.rhythm-case .stock-probability .pad[data-stock-macro-point="true"]:not([aria-pressed=true]):not(.head) {box-shadow:inset 0 -2px #ef8184}
