@@ -45,6 +45,7 @@ export class AudioRig {
           if(this.effectCC)this.gridFX.port.postMessage({cc:this.effectCC,value:1});
           if(this.performanceGater)this.gridFX.port.postMessage({performanceGater:true,gaterDivision:this.gaterDivision??4});
           if(this.performanceBeatRepeat)this.gridFX.port.postMessage({performanceBeatRepeat:true,repeatDivision:this.repeatDivision??4});
+          if(this.performancePhaser)this.gridFX.port.postMessage({performancePhaser:true,phaserVariant:this.phaserVariant??1});
         }),
         c.audioWorklet.addModule("./tape-worklet.js").then(()=>{
           const node=new AudioWorkletNode(c,"buddy-tape",{
@@ -109,6 +110,11 @@ export class AudioRig {
     if(!!this.performanceBeatRepeat===active&&(!active||this.repeatDivision===division))return;
     this.performanceBeatRepeat=active;this.repeatDivision=division;
     this.gridFX?.port.postMessage({performanceBeatRepeat:active,repeatDivision:division});
+  }
+  setGridPhaser(active,variant=1){
+    if(!!this.performancePhaser===active&&(!active||this.phaserVariant===variant))return;
+    this.performancePhaser=active;this.phaserVariant=variant;
+    this.gridFX?.port.postMessage({performancePhaser:active,phaserVariant:variant});
   }
   resetGridRepeatHistory(){
     this.performanceBeatRepeat=false;
