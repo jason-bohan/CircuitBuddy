@@ -218,6 +218,44 @@ class NativeGridMacroInput(unittest.TestCase):
             self.assertNotIn(0x0178af, cue(0)["midi"])
             self.assertEqual(self.press(command, 13)["cue"], stopped["cue"])
 
+    def test_marked_wts_mailbox_write_is_not_a_drum_edit(self):
+        with self.panel() as command:
+            edits = []
+            def edge(group, index, value):
+                state = self.accepted(command, kind="panel", group=group, index=index, value=value)
+                edits.extend(state["edits"])
+                return state
+
+            edge(2,8,1)
+            self.assertIn(0x0977af,edge(2,1,1)["midi"])
+            edge(2,1,0)
+            edge(2,8,0)
+            edge(1,24,448)
+            self.assertIn(0x013cab,edge(1,24,0)["midi"])
+            for _ in range(32):
+                state = self.accepted(command,kind="frame")
+                edits.extend(state["edits"])
+            self.assertNotEqual(state["pads"][24], state["pads"][25])
+            self.assertEqual(edits, [], "WTS storage must not become a physical Track 7 drum step")
+
+    def test_unmarked_track_seven_drum_step_still_reports_mailbox_edit(self):
+        with self.panel() as command:
+            edits = []
+            def edge(group, index, value):
+                state = self.accepted(command, kind="panel", group=group, index=index, value=value)
+                edits.extend(state["edits"])
+                return state
+
+            edge(2,9,1)
+            edge(2,9,0)
+            edge(2,19,1)
+            edge(2,19,0)
+            self.assertIn([6,60,96],edge(1,16,448)["notes"])
+            edge(1,16,0)
+            for _ in range(32):
+                edits.extend(self.accepted(command,kind="frame")["edits"])
+            self.assertEqual(edits, [[6,0,True,96]])
+
     def test_rejects_invalid_detents_and_unsupported_macros(self):
         with self.panel() as command:
             for group, index, value in (

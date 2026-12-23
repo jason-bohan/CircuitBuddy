@@ -22,6 +22,7 @@ import {RhythmPatternOrder,rhythmPlayOrderKeys,rhythmPlayOrders,rhythmSyncLabels
 import {bloomTakes,pressureBloom,validBloomRegions,motionKnobs,validPadMotion} from "./pressure-bloom.js";
 import {bindCuePads} from "./lab-cue-pads.js";
 import {LabSectionCue,fillSnareVelocity} from "./lab-section-cue.js";
+import {NativeWtsRoll} from "./native-wts-roll.js";
 import {BEAT_REPEAT_DIVISIONS,BEAT_REPEAT_PAD,DEFAULT_GRID_SLOTS,GRID_TYPE_CODES,GridPerformance,GridTypeAudition,LATCH_PAD,PHASER_PAD,PHASER_VARIANTS,REVERSER_DIVISIONS,REVERSER_PAD,VINYL_PAD,VINYL_VARIANTS,gridFamilyDivisions,gridLatchMatchesMap,gridLatchSnapshot,gridLayoutKey,gridPreset,validGridSlots,validStockGridLatch} from "./rhythm-grid-performance.js";
 import {defaultTape,tapeKnobBanks,tapeParameters,validTape} from "./wts-tape.js";
 import {defaultScan} from "./jacquard.js";
@@ -68,6 +69,17 @@ let sampleFlipHold=null,samplePreviewEpoch=0,stockSampleFlipRecordArmed=false;
 const query=new URLSearchParams(location.search);
 const cardMode=query.get("card")==="sim" && query.get("pattern")==="buddy-backbeat";
 let modulePanel;
+const nativeWtsVoices=new Map();
+const nativeWtsRoll=new NativeWtsRoll(([status,pitch,velocity])=>{
+ const release=nativeWtsVoices.get(pitch);
+ if(release){nativeWtsVoices.delete(pitch);release();}
+ if(status===158&&velocity&&rig.jacquard)nativeWtsVoices.set(pitch,rig.jacquard.start(pitch,velocity));
+});
+function paintNativeWtsStatus(){
+ const status=$("nativeWtsStatus"),count=nativeWtsRoll.count;
+ status.hidden=!modulePanel?.ownsSelection()||!count;
+ status.textContent=count?"WTS roll"+(trackTwoEngine==="WTS"?"":" parked")+" · "+count+" session-only notes (not saved)":"";
+}
 let trackTwoFocus=false, trackTwoEngine="WTS", bassAudio=null, bassCutoff=62, bassResonance=38;
 let stagedEngine=null, bassLoad=null;
 let trackTwoAssigned=false, restoringBass=null;
@@ -1066,6 +1078,7 @@ async function applyTrackTwo(){
    finishBass();stopBassSequenced();restoringBass=null;releaseBassKeys();bassAudio?.dispose();bassAudio=null;
  }
  releaseChord();panelArp.clear();pendingNotes.clear();
+ nativeWtsRoll.stop();
  trackTwoEngine=wanted;syncArpMode();
  modulePanel?.setTrackTwoEngine?.(trackTwoEngine);
  trackTwoAssigned=true;dirty();
@@ -1599,6 +1612,7 @@ function render(){
    $("editSection").options[1].textContent=native?"Fill":"Fill · one bar";
    if(native)paintNativeCueStatus();
    else cuePads?.paint(pad,sections.live,sections.pending,cursor>=0&&cursor%4<2,clock!==null);
+   paintNativeWtsStatus();
  }
  $("mute").textContent=(tracks[tr].mute?"Unmute ":"Mute ")+names[tr];
  $("grid").hidden=view!=="Steps"&&view!=="Setup"&&!samplePads&&!tempoPads&&!cueOverlay;
@@ -5258,6 +5272,19 @@ function schedule(){
       try{sequencedBass.set(event.id,bassAudio.noteOn(event.note,event.velocity,"sequencer",at));}catch{}
     }
   }
+  if(nativeCue&&trackTwoEngine==="WTS"&&nativeWtsRoll.hasPlayback){
+    const wtsEpoch=epoch;
+    for(let pulse=0;pulse<6;pulse++){
+      const pulseAt=at+span*pulse/6,tick=absoluteStep*6+pulse;
+      const timer=setTimeout(()=>{
+        timers.delete(timer);
+        if(epoch!==wtsEpoch||clock===null||!nativeSections()||trackTwoEngine!=="WTS")return;
+        if(rig.ctx.currentTime>=pulseAt+span){nativeWtsRoll.silence();return;}
+        nativeWtsRoll.pulse(tick);
+      },Math.max(0,(pulseAt-rig.ctx.currentTime)*1000));
+      timers.add(timer);
+    }
+  }
   const events=organLoop.events(nextTick++);
   if(events.length)rig.organ?.schedule(at,events);
   const rotor=events.find(event=>event.type==="rotor");
@@ -5293,6 +5320,7 @@ function schedule(){
  }
 }
 function stop(){
+ nativeWtsRoll.stop();
  disarmStockMixer();rig.resetRhythmMixAutomation();stockMixPlayback=null;
  disarmStockMacro();stockAutomationState=null;
  stockStepPreviewEpoch++;
@@ -5508,7 +5536,7 @@ async function loadProject(initial=false){if(cardBusy)return;disarmStockMixer();
  organLoop=restoredLoop;cancelAll();scan=savedScan;rig.setScan(scan);chorus=restoredChorus;rig.setChorus(chorus);setEffect(restoredFX);steps=p.steps;tracks=p.tracks;patternLength=p.patternLength;stockSwing=savedSwing;fillEdits=p.fillEdits??Array(128).fill(null);$("tempo").value=p.bpm;
  setArp(engineArps[rig.engine]);$("master").value=p.master??75;$("filter").value=p.filter??0;
  if(cardMode)cardRevision=card.revision;
- if(modulePanel){selectTrack(0);selectKeyboardEngine("Drums");await modulePanel.open(card.revision);}
+ if(modulePanel){nativeWtsRoll.reset();selectTrack(0);selectKeyboardEngine("Drums");await modulePanel.open(card.revision);}
  unsaved=false;route();restoreStockGridLatch(restoredGridLatch);render();
  msg((cardMode?(card.recovered?"Recovered":"Loaded")+" "+songName+" · revision "+card.revision:"Reloaded from this browser")+
    (changedGridMap?" · Grid FX mapping changed · latches off":""));
@@ -5791,7 +5819,7 @@ setupHardwareMidi({
 if(cardMode && query.get("module")==="buddy-grid"){
  let lowerOctave=0, moduleSlot=0;
   modulePanel=nativeGrid({pack:packName,project:songName,openPacks:kind=>packPicker.open(kind),
-   openEffects:shiftKey=>openTrackFX({shiftKey}),openGridFx:openGridFX,notify:msg,openTrackTwoPicker,closeTrackTwoPicker,resetTrackTwo:()=>{releaseTrackTwoSession();render();},
+   openEffects:shiftKey=>openTrackFX({shiftKey}),openGridFx:openGridFX,notify:msg,openTrackTwoPicker,closeTrackTwoPicker,resetTrackTwo:()=>{nativeWtsRoll.reset();releaseTrackTwoSession();render();},
    toggleBassRecord:()=>{if(bassFocused())toggleRecord();},resetSection:resetGuestSection,cueAvailability:paintNativeCueStatus,
    applyStart(slot,delta){
      if(slot===9)updateScan(scan+delta);
@@ -5807,6 +5835,7 @@ if(cardMode && query.get("module")==="buddy-grid"){
      let label="";
      for(const word of messages){
        const status=word&255,control=(word>>>8)&127,value=(word>>>16)&127;
+       if(moduleSlot===1&&trackTwoEngine==="WTS"&&nativeWtsRoll.receive(word))paintNativeWtsStatus();
        if(status===0xad && moduleSlot===7 && padSelected()){
          if(control===104 && editPage!=="padRoll")openPage("padRoll");
          if(control===103 && value===0 && editPage==="padRoll")openPage("step");
@@ -5823,6 +5852,7 @@ if(cardMode && query.get("module")==="buddy-grid"){
          if(value<=8)selectTrack(value-1);
          const slot=value<=8?0:value-8;
          const wasBass=bassFocused();
+         if(moduleSlot!==slot)nativeWtsRoll.clearFocus();
          if(trackTwoFocus&&slot!==1){finishBass();liveBass.clear();releaseBassKeys();closeTrackTwoPicker();}
          trackTwoFocus=slot===1;
          if(bassFocused()&&!bassAudio&&!restoringBass)restoredBassVoice().catch(error=>{if(bassFocused())msg(error.message);});

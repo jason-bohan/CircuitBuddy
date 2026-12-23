@@ -339,14 +339,28 @@ class FillCueTest(unittest.TestCase):
                 panel.get_by_role("button",name="Play",exact=True).click()
                 expect(fill).to_be_enabled()
                 patterns = panel.get_by_role("button",name="Patterns View Lock")
+                def patterns_edge(value):
+                    def match(response):
+                        req=response.request
+                        if req.method!="POST" or "/api/simulator/native-grid?" not in response.url:
+                            return False
+                        data=req.post_data_json
+                        return (data.get("kind"),data.get("group"),data.get("index"),data.get("value"))==(
+                            "panel",2,13,value)
+                    return match
                 patterns.hover()
-                page.mouse.down()
+                # Wait for the genuine physical hold request/response. The UI
+                # disables synchronously before HTTP, so a request-list
+                # snapshot immediately after disabled can miss this own edge.
+                with page.expect_response(patterns_edge(1)):
+                    page.mouse.down()
                 expect(fill).to_be_disabled()
                 before = list(edges)
                 fill.evaluate("(b)=>b.dispatchEvent(new MouseEvent('click',{bubbles:true}))")
                 page.wait_for_timeout(100)
                 self.assertEqual(edges,before)
-                page.mouse.up()
+                with page.expect_response(patterns_edge(0)):
+                    page.mouse.up()
                 expect(fill).to_be_enabled()
                 before = len(edges)
                 fill.press("Enter")

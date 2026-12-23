@@ -107,12 +107,26 @@ class NativeGrid:
                 writes.append((track, cpu.mem_read(e+168, 160)))
         if ok:
             for track, new in writes:
-                for step in range(self.length):
-                    start = step*5
-                    if self.rows[track][start:start+5] != new[start:start+5]:
-                        self.edits.append([track, step, bool(new[start+1]), new[start+2]])
+                old = self.rows[track]
+                # grid.c stores the WTS primary phrase in physical track 7's
+                # pattern mailbox, with a four-byte marker in the unused
+                # second page. Keep that exact guest storage for its next
+                # read, but never publish its note/gate edits as drum hits.
+                # Unmarked Track 7 patterns remain ordinary drum patterns.
+                if not (track == 6 and self.length == 16 and
+                        (self._wts_row(old) or self._wts_row(new))):
+                    for step in range(self.length):
+                        start = step*5
+                        if old[start:start+5] != new[start:start+5]:
+                            self.edits.append([track, step, bool(new[start+1]), new[start+2]])
                 self.rows[track] = new
         cpu.mem_write(0x3f4, struct.pack("<I", 0x44000000 | seq << 16 | (1 if ok else 2)))
+
+    @staticmethod
+    def _wts_row(row):
+        # Same marker and unused-tail test as the pinned guest's take_snapshot.
+        return (tuple(row[16*5:20*5:5]) == (74, 81, 55, 49)
+                and not any(row[16*5+1:32*5:5]))
 
     def _wts_held_pads(self):
         # This memory layout belongs strictly to IMAGE_SHA256 above: SDK
