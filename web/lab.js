@@ -1773,6 +1773,10 @@ function dialTarget(i,shift=false){
      if(((triplets||family===reverserFX)&&i===0)||(triplets&&i===2))return {kind:"gridRate",family,pad,preset,param:i===0?"Rate":"Triplets",min:0,max:i===0?3:1};
      if(family===repeatFX&&i===4)return {kind:"gridParameter",family,pad,preset,param:"Wet/Dry",key:"mix",min:0,max:100};
      if(family===digitiseFX&&(i===0||i===2))return {kind:"gridParameter",family,pad,preset,param:i===0?"Sample Reduction":"Bitcrush",key:i===0?"sampleReduction":"bitcrush",min:0,max:100};
+     if(family===phaserFX&&gridPhaserMacros[i]){
+       const [key,param,options]=gridPhaserMacros[i];
+       return {kind:"gridParameter",family,pad,preset,param,key,options,min:0,max:gridPhaserSpecs[key].max};
+     }
      if(family===autoFilterFX&&gridFilterMacros[i]){
        const [key,param,options]=gridFilterMacros[i];
        return {kind:"gridParameter",family,pad,preset,param,key,options,min:0,max:gridFilterSpecs[key].max};
@@ -2788,7 +2792,13 @@ const repeatFX=new GridPerformance((active,division)=>rig.setGridBeatRepeat(acti
  {mix:{default:100,min:0,max:100}},params=>rig.setGridRepeatMix(params.mix));
 const reverserFX=new GridPerformance((active,division)=>rig.setGridReverser(active,division),REVERSER_DIVISIONS,REVERSER_PAD);
 const vinylFX=new GridPerformance((active,variant)=>rig.setGridVinyl(active,variant),VINYL_VARIANTS,VINYL_PAD);
-const phaserFX=new GridPerformance((active,variant)=>rig.setGridPhaser(active,variant),PHASER_VARIANTS,PHASER_PAD);
+const gridPhaserSpecs={rate:{default:3,min:0,max:6},depth:{default:v=>v===2?80:45,min:0,max:100},
+ feedback:{default:v=>v===2?20:0,min:0,max:100},centre:{default:60,min:0,max:100}};
+const gridPhaserMacros={
+ 0:["rate","Rate",["1/16 bar","1/8 bar","1/4 bar","1/2 bar","1 bar","2 bars","4 bars"]],
+ 2:["depth","Depth"],4:["feedback","Feedback"],6:["centre","Centre"]
+};
+const phaserFX=new GridPerformance((active,variant)=>rig.setGridPhaser(active,variant),PHASER_VARIANTS,PHASER_PAD,gridPhaserSpecs,params=>rig.setGridPhaserParameters(params));
 const digitiseFX=new GridPerformance(active=>rig.setGridDigitise(active),{},17,
  {sampleReduction:{default:50,min:0,max:100},bitcrush:{default:50,min:0,max:100}},params=>rig.setGridDigitiseParameters(params));
 const gridFilterSpecs={rate:{default:4,min:0,max:6},shape:{default:0,min:0,max:3},depth:{default:40,min:0,max:100},
@@ -2834,7 +2844,7 @@ function stockGridMapInfo(){
    "Beat Repeat 17–22; Reverser 23–24; Gater 25–28; Phaser 29–30; Vinyl 31–32.":
    "Custom pack Grid FX map · empty slots do nothing.";
  const page=gridMacroSelection(),preset=typeof page==="number"?presetOnGridPad(gridFamilies[page].activePad):null;
- const controlLabels={repeat:"Rate/Triplets/Wet-Dry",gater:"Rate/Triplets",reverser:"Rate",digitise:"Sample Reduction/Bitcrush",autofilter:"Rate/Shape/Depth/Filter/Frequency/Resonance"};
+ const controlLabels={repeat:"Rate/Triplets/Wet-Dry",gater:"Rate/Triplets",reverser:"Rate",digitise:"Sample Reduction/Bitcrush",autofilter:"Rate/Shape/Depth/Filter/Frequency/Resonance",phaser:"Rate/Depth/Feedback/Centre"};
  const macros=preset?preset.name+" · "+(controlLabels[preset.family]?controlLabels[preset.family]+" (temporary)":"Parameter editing unavailable"):page==="pan"?"Pan":"Level";
  return "Track mutes 1–8 · Macros: "+macros+". "+layout+" Up/Down pages active effects, Level and Pan. Pad 16 latches; SAVE stores original pad choices only.";
 }

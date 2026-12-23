@@ -2,6 +2,7 @@
 const autoFilterDefaults={rate:4,shape:0,depth:40,type:0,frequency:80,resonance:63};
 const autoFilterBars=[1/16,1/8,1/4,1/2,1,2,4];
 const autoFilterLimits={rate:6,shape:3,depth:100,type:2,frequency:100,resonance:100};
+const phaserDefaults=variant=>({rate:3,depth:variant===2?80:45,feedback:variant===2?20:0,centre:60});
 class RhythmGridFX extends AudioWorkletProcessor {
   constructor(){
     super();
@@ -19,6 +20,7 @@ class RhythmGridFX extends AudioWorkletProcessor {
     this.low=[0,0];this.held=[0,0];
     this.phaseState=[new Float32Array(4),new Float32Array(4)];
     this.phaserVariant=0;this.phaserState=[new Float32Array(4),new Float32Array(4)];this.phaserFeedback=[0,0];
+    this.phaserSettings=phaserDefaults(1);this.phaserPhase=0;
     this.autoFilterActive=false;this.autoFilterPhase=0;this.autoFilterState=[new Float64Array(2),new Float64Array(2)];
     this.setAutoFilterParameters(autoFilterDefaults);
     this.digitiseActive=false;this.digitiseAge=0;this.digitiseHeld=[0,0];this.digitiseHoldFrames=6;this.digitiseLevels=32;
@@ -63,10 +65,16 @@ class RhythmGridFX extends AudioWorkletProcessor {
         }
         return;
       }
+      if(data.phaserParameters){
+        const values=data.phaserParameters;
+        if(["rate","depth","feedback","centre"].every(key=>Number.isInteger(values[key])&&values[key]>=0&&values[key]<=(key==="rate"?6:100)))
+          this.phaserSettings={...values};
+        return;
+      }
       if(typeof data.performancePhaser==="boolean"){
         const variant=data.performancePhaser?(data.phaserVariant===2?2:1):0;
         if(variant!==this.phaserVariant){
-          this.phaserVariant=variant;this.phaserFeedback.fill(0);
+          this.phaserVariant=variant;this.phaserFeedback.fill(0);this.phaserSettings=phaserDefaults(variant);this.phaserPhase=this.phase/(2*Math.PI);
           for(const state of this.phaserState)state.fill(0);
         }
         return;
@@ -164,7 +172,9 @@ class RhythmGridFX extends AudioWorkletProcessor {
       const reverseIndex=this.reverseStart===null?-1:
         (this.reverseStart-1-(this.frame-this.reverseStart)+this.reverseSize)%this.reverseSize;
       const pos=this.frame%this.size,within=(performing?this.frame-this.gaterStart:this.frame)%slice;
-      const lfo=cc===46||cc===56||cc===60||this.phaserVariant?Math.sin(this.phase):0;
+      const lfo=cc===46||cc===56||cc===60?Math.sin(this.phase):0;
+      const phaseLfo=this.phaserVariant?Math.sin(2*Math.PI*this.phaserPhase):0;
+      if(this.phaserVariant)this.phaserPhase=(this.phaserPhase+1/(4*this.beat*autoFilterBars[this.phaserSettings.rate]))%1;
       this.phase=(this.phase+Math.PI/this.beat)%(2*Math.PI);
       const vinylHeavy=this.vinylVariant===2,age=this.vinylAge;
       let delayInt=0,frac=0,vinylPos=0,vinylAt=0;
@@ -201,9 +211,10 @@ class RhythmGridFX extends AudioWorkletProcessor {
         // The heavy preset has wider modulation, a wetter blend and feedback.
         // Its state is independent of legacy FX and unaffected by Gater holds.
         if(this.phaserVariant){
-          const heavy=this.phaserVariant===2,a=.62+(heavy?.32:.18)*lfo;
+          const heavy=this.phaserVariant===2,{depth,feedback,centre}=this.phaserSettings;
+          const a=Math.max(-.95,Math.min(.95,.15+.47*centre/60+.004*depth*phaseLfo));
           const state=this.phaserState[ch],wet=heavy?.5:.35;
-          let z=y+(heavy?.16:0)*this.phaserFeedback[ch];
+          let z=y+.008*feedback*this.phaserFeedback[ch];
           for(let j=0;j<state.length;j++){const next=state[j]-a*z;state[j]=z+a*next;z=next;}
           this.phaserFeedback[ch]=z;y=(1-wet)*y+wet*z;
         }

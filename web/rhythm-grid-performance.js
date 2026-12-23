@@ -78,12 +78,16 @@ export class GridPerformance {
   constructor(publish,divisions=GATER_DIVISIONS,defaultPad=GATER_PAD,parameters={},publishParameters=()=>{}){
     this.publish=publish;this.divisions=divisions;this.defaultPad=defaultPad;
     this.parameters=parameters;this.publishParameters=publishParameters;
-    this.defaults=Object.fromEntries(Object.entries(parameters).map(([key,spec])=>[key,spec.default]));
+    this.dynamicDefaults=Object.values(parameters).some(spec=>typeof spec.default==="function");
   }
   get activePad(){return this.heldPads.at(-1)??this.latchedPad;}
   get active(){return this.activePad!==null;}
   get activeDivision(){return this.overrides.get(this.activePad)??this.divisions[this.activePad]??4;}
-  get activeParameters(){return {...this.defaults,...this.parameterOverrides.get(this.activePad)};}
+  get activeParameters(){
+    const variant=this.divisions[this.activePad];
+    const defaults=Object.fromEntries(Object.entries(this.parameters).map(([key,spec])=>[key,typeof spec.default==="function"?spec.default(variant):spec.default]));
+    return {...defaults,...this.parameterOverrides.get(this.activePad)};
+  }
   get held(){return this.heldPads.length>0;}
   get latched(){return this.latchedPad!==null;}
   isHeld(pad){return this.heldPads.includes(pad);}
@@ -95,7 +99,7 @@ export class GridPerformance {
     for(const pad of this.editedHolds)if(!this.isHeld(pad))this.editedHolds.delete(pad);
     if(previous!==this.activePad||previousDivision!==this.activeDivision)this.publish(this.active,this.activeDivision);
     const params=this.activeParameters;
-    if(Object.keys(params).some(key=>params[key]!==previousParams[key]))this.publishParameters(params);
+    if(this.dynamicDefaults&&previous!==this.activePad||Object.keys(params).some(key=>params[key]!==previousParams[key]))this.publishParameters(params);
   }
   editDivision(pad,division){
     if(pad===null||pad!==this.activePad||!Number.isFinite(division)||division<=0||division===this.activeDivision)return;

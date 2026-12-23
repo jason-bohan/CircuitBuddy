@@ -51,7 +51,10 @@ export class AudioRig {
           }
           if(this.performanceReverser)this.gridFX.port.postMessage({performanceReverser:true,reverserDivision:this.reverserDivision??1});
           if(this.performanceVinyl)this.gridFX.port.postMessage({performanceVinyl:true,vinylVariant:this.vinylVariant??1});
-          if(this.performancePhaser)this.gridFX.port.postMessage({performancePhaser:true,phaserVariant:this.phaserVariant??1});
+          if(this.performancePhaser){
+            this.gridFX.port.postMessage({performancePhaser:true,phaserVariant:this.phaserVariant??1});
+            if(this.phaserParameters)this.gridFX.port.postMessage({phaserParameters:this.phaserParameters});
+          }
           if(this.performanceDigitise){
             this.gridFX.port.postMessage({performanceDigitise:true});
             if(this.digitiseParameters)this.gridFX.port.postMessage({digitiseParameters:this.digitiseParameters});
@@ -142,8 +145,14 @@ export class AudioRig {
   }
   setGridPhaser(active,variant=1){
     if(!!this.performancePhaser===active&&(!active||this.phaserVariant===variant))return;
-    this.performancePhaser=active;this.phaserVariant=variant;
+    this.performancePhaser=active;this.phaserVariant=variant;this.phaserParameters={rate:3,depth:variant===2?80:45,feedback:variant===2?20:0,centre:60};
     this.gridFX?.port.postMessage({performancePhaser:active,phaserVariant:variant});
+  }
+  setGridPhaserParameters(params){
+    const old=this.phaserParameters??{rate:3,depth:45,feedback:0,centre:60};
+    if(Object.keys(params).every(key=>old[key]===params[key]))return;
+    this.phaserParameters={...params};
+    this.gridFX?.port.postMessage({phaserParameters:this.phaserParameters});
   }
   setGridDigitise(active){
     if(!!this.performanceDigitise===active)return;

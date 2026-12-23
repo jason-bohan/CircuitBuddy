@@ -430,3 +430,33 @@ assert(rms(rampUp,80000,90000)>rms(rampUp,2000,12000)*3);
 assert(rms(rampDown,2000,12000)>rms(rampDown,80000,90000)*3);
 const worst=autoWith({shape:1,rate:0,depth:100,frequency:100,resonance:100,type:2},tone(96000,6000),tone(96000,8000));
 assert(worst.every(channel=>channel.every(x=>Number.isFinite(x)&&Math.abs(x)<4)));
+
+// Phaser light/heavy own different per-variant defaults, including when
+// returning to a held variant whose temporary settings differ.
+const phaserParamPads=new GridPerformance(()=>{}, {29:1,30:2},29,{
+  depth:{default:v=>v===2?80:45,min:0,max:100}
+});
+phaserParamPads.press(29);assert.equal(phaserParamPads.activeParameters.depth,45);
+phaserParamPads.editParameter(29,"depth",0);
+phaserParamPads.press(30);assert.equal(phaserParamPads.activeParameters.depth,80);
+phaserParamPads.release(false,30);assert.equal(phaserParamPads.activeParameters.depth,0);
+phaserParamPads.release(false,29);phaserParamPads.press(29);assert.equal(phaserParamPads.activeParameters.depth,45);
+
+function phaseWith(params,variant=1){
+  const p=new Processor();
+  p.port.onmessage({data:{bpm:120}});
+  p.port.onmessage({data:{performancePhaser:true,phaserVariant:variant}});
+  p.port.onmessage({data:{phaserParameters:{rate:3,depth:45,feedback:0,centre:60,...params}}});
+  return filterRender(p,tone(96000,1700),Array(96000).fill(0));
+}
+const noSweep=phaseWith({depth:0}),swept=phaseWith({});
+assert(Math.abs(rms(noSweep[0],4000,8000)-rms(noSweep[0],20000,24000))<.001);
+assert(Math.abs(rms(swept[0],4000,8000)-rms(swept[0],20000,24000))>.004);
+assert(swept[1].every(x=>x===0),"independent stereo");
+const slowPhase=phaseWith({rate:4})[0],fastPhase=phaseWith({rate:2})[0];
+assert(Math.abs(rms(fastPhase,4000,8000)-rms(fastPhase,28000,32000))<.002);
+assert(Math.abs(rms(slowPhase,4000,8000)-rms(slowPhase,28000,32000))>.004);
+const centerShift=phaseWith({depth:0,centre:20})[0],resonantPhase=phaseWith({depth:0,feedback:100})[0];
+assert(Math.abs(rms(centerShift,4000,8000)-rms(noSweep[0],4000,8000))>.01);
+assert(Math.abs(rms(resonantPhase,4000,8000)-rms(noSweep[0],4000,8000))>.01);
+assert(phaseWith({depth:100,centre:100,feedback:100},2).every(channel=>channel.every(x=>Number.isFinite(x)&&Math.abs(x)<4)));
