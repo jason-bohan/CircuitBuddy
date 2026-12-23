@@ -3794,7 +3794,7 @@ for(let i=0;i<32;i++){
  key.dataset.noteRole=offset%12===0?"root":black?"black":"white";
  keyboardKeys.push({key,offset});
  function audition(owner,pressure){
-   if(keyboardGrid.hidden)return;
+   if(keyboardGrid.hidden||clearHeld||clearNext||duplicateHeld||duplicateArmed)return;
    const lane=tr,track=tracks[lane],epoch=keyboardEpoch,semitones=offset+keyboardOctave*12;
    const velocity=stockFixedVelocity?96:pressure>0?clamp(Math.round(pressure*127),1,127):127;
    keyboardSelected=semitones;
@@ -3973,7 +3973,7 @@ for(let i=0;i<32;i++){
  key.setAttribute("aria-label","Slice "+(index+1));
  sliceKeys.push(key);
  function play(pressure,owner){
-   if(sliceGrid.hidden||key.disabled)return;
+   if(sliceGrid.hidden||key.disabled||clearHeld||clearNext||duplicateHeld||duplicateArmed)return;
    const lane=tr,track=tracks[lane],sound=track.sound,count=stockSliceCount(track),epoch=sliceEpoch;
    const velocity=stockFixedVelocity?96:pressure>0?clamp(Math.round(pressure*127),1,127):127;
    const capture=startSliceRecord(index,velocity);
@@ -3991,6 +3991,7 @@ for(let i=0;i<32;i++){
  bindLiveDrumHold(key,(owner,pressure,eventAt)=>{
    if(sliceGrid.hidden||key.disabled)return;
    if(view==="LiveSlicePoints"){tapLiveSlice(index,eventAt);return;}
+   if(clearHeld||clearNext||duplicateHeld||duplicateArmed)return;
    heldSlices.set(owner,index);play(pressure,owner);
  },(owner,cancelled)=>{
    heldSlices.delete(owner);
@@ -4023,6 +4024,7 @@ function paintSliceNote(covered){
    key.style.setProperty("--ink",track.color);
    key.dataset.hit=String(step.on&&!step.muted);
    key.dataset.cursor=String(laneCursor(tr)===base+i);
+   key.dataset.copy=String(!live&&duplicateSource?.index===tr*stride+base+i);
    key.setAttribute("aria-label","Step "+(base+i+1)+(slice?" · Slice "+(slice.index+1)+" of "+slice.count:""));
  });
  sliceKeys.forEach((key,i)=>{
@@ -4885,7 +4887,7 @@ gridFxShortcut.onclick=openGridFX;
 const clearShortcut=el("button",document.querySelector(".rhythm-side > .controls"),"","Clear next step");
 clearShortcut.type="button";
 clearShortcut.title="Mouse and keyboard aid: arm one step, or press Esc to cancel";
-const stepShortcutAvailable=()=>!mixer.open&&!cardBusy&&(view==="Steps"||view==="StockSample"||view==="KeyboardNote"||stockStepModifierEditor());
+const stepShortcutAvailable=()=>!mixer.open&&!cardBusy&&(view==="Steps"||view==="StockSample"||view==="KeyboardNote"||view==="SliceNote"||stockStepModifierEditor());
 clearShortcut.onclick=()=>{if(stepShortcutAvailable()){cancelDuplicateState();clearNext=!clearNext;paintClear();}};
 paintClear();
 const duplicateShortcut=el("button",document.querySelector(".rhythm-side > .controls"),"","Duplicate steps");
