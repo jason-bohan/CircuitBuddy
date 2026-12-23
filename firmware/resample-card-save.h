@@ -40,6 +40,7 @@ static struct {
 
 static int rs_busy(void){return rs.phase>=RS_BEGIN;}
 static int rs_picking(void){return rs.phase==RS_PICK;}
+static int rs_reading(void){return rs.phase==RS_READING;}
 static int rs_verifying(void){return rs.phase>=RS_VERIFY_NAMES;}
 static unsigned rs_verify_slot(void){return rs.target;}
 static unsigned rs_verify_size(void){return rs.size;}
@@ -412,6 +413,8 @@ static void rs_settings_done(void){
         return;
     }
     if(rs.phase!=RS_READING){direct_end();return;}
+    /* The settings reply can follow external Start in the same USB drain. */
+    if(lib_playing()){direct_fail("Stop the Rhythm to save a take");return;}
     if(!direct.pack){direct_fail("Load an SD pack on the Rhythm");return;}
     rs.pack=direct.pack;
     direct_begin(DR_TAKE_LIST);
