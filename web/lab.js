@@ -862,7 +862,8 @@ function momentaryTapeButton(id,label,apply){
    }
  }
  button.onpointerdown=e=>{
-   if(e.button!==0||!e.isPrimary||held)return;
+   // Each gesture captures its own finger, including a second touch.
+   if(e.button!==0||(!e.isPrimary&&e.pointerType!=="touch")||held)return;
    e.preventDefault();
    button.setPointerCapture(e.pointerId);
    void hold(e.pointerId);
