@@ -241,6 +241,7 @@ class TestRhythmMixerMutePads(unittest.TestCase):
                             for i,label in enumerate(["1/4","1/8","1/16","1/32","1/8T","1/16T"])]
                     for index,division in enumerate([1,2,4,8,3,6]):
                         expect(repeat[index]).to_be_enabled()
+                        self.assertEqual(repeat[index].evaluate("(p) => getComputedStyle(p).getPropertyValue('--ink').trim()"), "#ee727b")
                         repeat[index].click()
                         self.assertEqual(page.evaluate("repeats.splice(0)"), [[True,division],[False,4]])
                     # The newer hold wins, and releasing it restores the previous rate.
