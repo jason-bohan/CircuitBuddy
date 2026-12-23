@@ -13,6 +13,8 @@ static unsigned cb_led_transport;
 static uint32_t cb_led_last_transport;
 static float bass_period = 5512.5f;
 static const char *said;
+static unsigned kit_playing;   /* Buddy Grid's AF 112 playing bit */
+static int lib_playing(void) { return cb_led_transport || kit_playing; }
 static void direct_status(const char *s) { said = s; }
 static void cb_led_realtime(unsigned s) { local[locals++ & 255] = s; if (s >= 248 && s != 252) cb_led_last_transport = now_ms; if (s == 250) cb_led_transport = 1; if (s == 252) cb_led_transport = 0; }
 static void bass_clock(unsigned s) { (void)s; }
@@ -84,6 +86,31 @@ int main(void) {
     CHECK(hub_transport_play() == 1 && said && wired == sent && hub_transport_lead() == HT_IDLE);
     run(1000);
     CHECK(hub_transport_play() == 1 && hub_transport_lead() == HT_LEAD);   /* clocks stopped long ago: it may lead */
+    hub_transport_play();          /* stop that lead */
+    run(1000);
+
+    /* The Rhythm's own Start, clocks and Stop: PLAY right after the Stop may lead. */
+    CHECK(hub_transport_in(250) == 0); cb_led_realtime(250);
+    for (int i = 0; i < 10; i++) { run(20); CHECK(hub_transport_in(248) == 0); cb_led_realtime(248); }
+    CHECK(hub_transport_in(252) == 0); cb_led_realtime(252);
+    run(100);
+    CHECK(hub_transport_play() == 1 && hub_transport_lead() == HT_LEAD);
+    hub_transport_play();
+    run(1000);
+
+    /* Buddy Grid says it plays (Clock Tx off: no Start or clocks): PLAY sends nothing. */
+    kit_playing = 1; sent = wired; said = 0;
+    CHECK(hub_transport_play() == 1 && said && wired == sent && hub_transport_lead() == HT_IDLE);
+    kit_playing = 0;
+
+    /* A tempo observed at 90 BPM: about 36 clocks a second. */
+    bass_period = 7350.0f;
+    unsigned before = count(wire, wired, 248);
+    CHECK(hub_transport_play() == 1);
+    run(1000);
+    unsigned got = count(wire, wired, 248) - before;
+    CHECK(got >= 35 && got <= 37);
+    hub_transport_play();
     puts("hub transport: ok");
     return 0;
 }

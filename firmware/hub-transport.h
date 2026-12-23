@@ -8,8 +8,8 @@
    clock burst then Stop, does not stop a transport started from the Rhythm's own panel.
 
    So on the hub FM-1 Play makes the FM-1 the clock leader:
-   - Play with the Rhythm stopped sends Start, then a clock at the Rhythm's last measured tempo
-     (bass_period; 120 BPM if it never played), and feeds that one stream to the FM-1's own
+   - Play with the Rhythm stopped sends Start, then a clock at the last tempo observed from the
+     Rhythm's clock (bass_period; 120 BPM if unknown; a tempo changed while stopped isn't seen), and feeds that one stream to the FM-1's own
      clock users (LEDs, Bass, Visualizer, hub parts, kit layout), as if the Rhythm sent it.
    - While the FM-1 leads, realtime bytes from the Rhythm are dropped, so its echoes don't
      advance anything twice; a Stop from the Rhythm (its panel) ends the lead.
@@ -44,9 +44,10 @@ static int hub_transport_play(void){
     if(!direct.connected)return 0;
     if(ht_lead==HT_STOPPING){direct_status("Stopping - try again");return 1;}
     if(ht_lead){ht_end(1);return 1;}
-    /* Running on its own clock: a Start seen, or clocks still coming without one (a link that came
-       up mid-song) - a clock alone doesn't prove it stopped. */
-    if(cb_led_transport || (cb_led_last_transport && plat_ms()-cb_led_last_transport<500u)){
+    /* Running on its own clock: a Start seen, Buddy Grid's playing bit (AF 112, also with Clock Tx
+       off; hub-library.h), or clocks still coming without a Start (a link that came up mid-song).
+       A Stop from the Rhythm clears the clock evidence (hub_transport_in). */
+    if(lib_playing() || (cb_led_last_transport && plat_ms()-cb_led_last_transport<500u)){
         direct_status("Stop on the Rhythm");return 1;
     }
     float us=bass_period*(1000.0f/264.6f);              /* bass_period: a sixteenth, in audio frames */
@@ -78,7 +79,7 @@ static void hub_transport_forget(void){
 }
 /* A realtime byte from the Rhythm; 1 when the FM-1 leads and it is not passed on. */
 static int hub_transport_in(unsigned status){
-    if(!ht_lead)return 0;
+    if(!ht_lead){if(status==252)cb_led_last_transport=0;return 0;}   /* its Stop beats older clocks */
     if(status==252){if(ht_lead==HT_STOPPING)ht_lead=HT_IDLE;else ht_end(0);}   /* the Rhythm's own Stop */
     return 1;
 }
