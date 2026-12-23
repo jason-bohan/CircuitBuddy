@@ -85,6 +85,9 @@
 .rhythm-case .dial[data-send=delay] .mix-dial-value {background:#f5ae88}
 .rhythm-case .dial[data-send=reverb] .mix-dial-value {background:#f4e6bf}
 .rhythm-case .dial[data-tempo-swing]::after {background:#ffad66}
+.rhythm-case .dial[data-grid-param="unused"]::after {background:#64675e}
+.rhythm-case .dial[data-grid-param="active"][data-grid-family="repeat"]::after {background:#d96a68}
+.rhythm-case .dial[data-grid-param="active"][data-grid-family="gater"]::after {background:#d4ba88}
 
 /* Stock live trigger pads use track colors; inactive positions stay unlit. */
 .rhythm-case .stock-drum-pads[hidden] {display:none}

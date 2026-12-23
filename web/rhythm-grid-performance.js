@@ -72,18 +72,27 @@ export class GridPerformance {
   latch=false;
   heldPads=[];
   latchedPad=null;
+  overrides=new Map();
+  editedHolds=new Set();
   constructor(publish,divisions=GATER_DIVISIONS,defaultPad=GATER_PAD){
     this.publish=publish;this.divisions=divisions;this.defaultPad=defaultPad;
   }
   get activePad(){return this.heldPads.at(-1)??this.latchedPad;}
   get active(){return this.activePad!==null;}
+  get activeDivision(){return this.overrides.get(this.activePad)??this.divisions[this.activePad]??4;}
   get held(){return this.heldPads.length>0;}
   get latched(){return this.latchedPad!==null;}
   isHeld(pad){return this.heldPads.includes(pad);}
   update(change){
-    const previous=this.activePad;
+    const previous=this.activePad,previousDivision=this.activeDivision;
     change();
-    if(previous!==this.activePad)this.publish(this.active,this.divisions[this.activePad]??4);
+    for(const pad of this.overrides.keys())if(pad!==this.latchedPad&&!this.isHeld(pad))this.overrides.delete(pad);
+    for(const pad of this.editedHolds)if(!this.isHeld(pad))this.editedHolds.delete(pad);
+    if(previous!==this.activePad||previousDivision!==this.activeDivision)this.publish(this.active,this.activeDivision);
+  }
+  editDivision(pad,division){
+    if(pad===null||pad!==this.activePad||!Number.isFinite(division)||division<=0||division===this.activeDivision)return;
+    this.update(()=>{this.overrides.set(pad,division);if(this.isHeld(pad))this.editedHolds.add(pad);});
   }
   press(pad=this.defaultPad){
     if(!this.divisions[pad]||this.isHeld(pad))return;
@@ -97,7 +106,7 @@ export class GridPerformance {
       // A superseded release must not replace the active choice. Another
       // held variant resumes first; only an active last release can latch.
       if(this.latch&&!cancelled&&wasActive&&!this.held)
-        this.latchedPad=this.latchedPad===pad?null:pad;
+        this.latchedPad=this.latchedPad===pad&&!this.editedHolds.has(pad)?null:pad;
     });
   }
   toggleLatch(cancelHeld=false){
@@ -109,9 +118,9 @@ export class GridPerformance {
   }
   cancelHolds(){this.update(()=>{this.heldPads=[];});}
   restoreLatch(enabled,pad=null){
-    this.update(()=>{this.heldPads=[];this.latch=enabled;this.latchedPad=enabled&&this.divisions[pad]?pad:null;});
+    this.update(()=>{this.heldPads=[];this.overrides.clear();this.editedHolds.clear();this.latch=enabled;this.latchedPad=enabled&&this.divisions[pad]?pad:null;});
   }
   reset(){
-    this.update(()=>{this.heldPads=[];this.latchedPad=null;this.latch=false;});
+    this.update(()=>{this.heldPads=[];this.latchedPad=null;this.latch=false;this.overrides.clear();this.editedHolds.clear();});
   }
 }

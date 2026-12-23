@@ -39,7 +39,7 @@ class RhythmGridFX extends AudioWorkletProcessor {
       if(typeof data.performanceBeatRepeat==="boolean"){
         if(!data.performanceBeatRepeat){this.repeatArmed=false;this.repeatStart=null;}
         else{
-          const division=[1,2,3,4,6,8].includes(data.repeatDivision)?data.repeatDivision:4;
+          const division=[1,1.5,2,3,4,6,8,12].includes(data.repeatDivision)?data.repeatDivision:4;
           if(!this.repeatArmed||this.repeatDivision!==division){
             this.repeatArmed=true;this.repeatStart=null;this.repeatDivision=division;
             this.repeatLength=Math.min(this.size,Math.max(1,Math.round(this.beat/division)));
@@ -90,7 +90,7 @@ class RhythmGridFX extends AudioWorkletProcessor {
       if(typeof data.performanceGater==="boolean"){
         if(!data.performanceGater)this.gaterStart=null;
         else {
-          const division=[1,2,4,8].includes(data.gaterDivision)?data.gaterDivision:4;
+          const division=[1,1.5,2,3,4,6,8,12].includes(data.gaterDivision)?data.gaterDivision:4;
           if(this.gaterStart===null||this.gaterDivision!==division)this.gaterStart=this.frame;
           this.gaterDivision=division;
         }

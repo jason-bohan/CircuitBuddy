@@ -173,7 +173,9 @@ class TestRhythmMixerMutePads(unittest.TestCase):
                     expect(gater).to_have_attribute("aria-pressed", "true")
                     self.assertEqual(page.evaluate("hits"), [])
                     self.assertEqual(page.evaluate("mixProbe.tr"), source_track)
-                    # The previous Pan macro page must not leak into Grid FX.
+                    # Active Gater owns macros; Down reaches Level, not the previous Pan page.
+                    expect(page.get_by_label("Gater Rate", exact=True)).to_be_enabled()
+                    page.locator("#first").click()
                     page.get_by_label("Track 2 level", exact=True).press("ArrowDown")
                     self.assertIn([1, {"volume":99}], page.evaluate("mixerEdits"))
                     self.assertEqual(page.evaluate("JSON.stringify(mixProbe.steps)"), before)

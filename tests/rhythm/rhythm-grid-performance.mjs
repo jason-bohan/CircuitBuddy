@@ -257,3 +257,49 @@ slower.port.onmessage({data:{performanceAutoFilter:true}});
 const slowOut=filterRender(slower,tone(136000,4000),tone(136000,100))[0];
 assert(rms(slowOut,60000,66000)>rms(slowOut,1200,7200)*3);
 assert(Math.abs(rms(slowOut,129200,135200)-rms(slowOut,1200,7200))<.003,"period tracks 90 BPM");
+
+// A temporary rate edit belongs to the active pad, not the family or pack.
+// Returning to a still-held pad restores its own prior temporary rate.
+const rateTransitions=[],ratePad=new GridPerformance((active,division)=>rateTransitions.push([active,division]),{25:1,26:2},25);
+ratePad.press(25);
+ratePad.editDivision(25,6);
+ratePad.press(26);
+ratePad.release(false,26);
+assert.equal(ratePad.activeDivision,6);
+ratePad.release(false,25);
+ratePad.press(25);
+assert.equal(ratePad.activeDivision,1,"new performance restores preset");
+ratePad.toggleLatch();
+ratePad.release(false,25);
+ratePad.press(25);
+ratePad.editDivision(25,3);
+ratePad.release(false,25);
+assert.equal(ratePad.latchedPad,25,"editing the held latched patch does not unlatch it");
+assert.equal(ratePad.activeDivision,3);
+ratePad.press(25);ratePad.release(false,25);
+assert.equal(ratePad.activePad,null,"subsequent unedited press unlatches");
+ratePad.press(25);assert.equal(ratePad.activeDivision,1);
+assert(rateTransitions.some(([active,division])=>active&&division===6));
+ratePad.reset();
+const triplet=new Processor();
+triplet.port.onmessage({data:{bpm:120}});
+triplet.port.onmessage({data:{performanceGater:true,gaterDivision:6}});
+const gates=filterRender(triplet,Array(12000).fill(.5),Array(12000).fill(-.5))[0];
+assert.equal(gates[2500],0);
+assert(gates[4100]>.4);
+assert.equal(gates[6600],0);
+assert(gates[8100]>.4);
+for(const [division,length] of [[1.5,16000],[12,2000]]){
+  const altered=new Processor();
+  altered.port.onmessage({data:{bpm:120}});
+  const source=Array.from({length:24000},(_,i)=>.4*Math.sin(i*.073)+i/100000);
+  const stereo=source.map(x=>-.5*x);
+  filterRender(altered,source,stereo);
+  altered.port.onmessage({data:{performanceBeatRepeat:true,repeatDivision:division}});
+  const wet=filterRender(altered,Array(length*2).fill(0),Array(length*2).fill(0));
+  for(let i=0;i<length*2;i++){
+    const at=source.length-length+i%length;
+    assert.equal(wet[0][i],Math.fround(source[at]));
+    assert.equal(wet[1][i],Math.fround(stereo[at]));
+  }
+}

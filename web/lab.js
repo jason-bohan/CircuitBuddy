@@ -1765,6 +1765,16 @@ $("padTake").onchange=()=>selectTake(Number($("padTake").value));
 $("padTakeLock").onchange=()=>{bloom.setLocked($("padTakeLock").checked);render();};
 $("padLoopToggle").onclick=()=>{bloom.toggleLoop();dirty();render();};
 function dialTarget(i,shift=false){
+ if(stockGridFxControls()){
+   const page=gridMacroSelection();
+   if(typeof page==="number"){
+     const family=gridFamilies[page],pad=family.activePad,preset=presetOnGridPad(pad);
+     const rate=family===repeatFX||family===performanceFX;
+     if(rate&&(i===0||i===2))return {kind:"gridRate",family,pad,preset,param:i===0?"Rate":"Triplets",min:0,max:i===0?3:1};
+     return {kind:"gridUnused",preset,min:0,max:1};
+   }
+   return {kind:page,lane:i,min:page==="pan"?-100:0,max:page==="pan"?100:127};
+ }
  if(view==="SampleRec"&&i===7)return {kind:"monitorLevel",min:-60,max:12};
  if(view==="SampleRec"&&(i===1||i===2)){
    const clip=editableSampleRecClip();
@@ -1787,7 +1797,7 @@ function dialTarget(i,shift=false){
    return {kind:"loopPosition",min:0,max:Math.ceil(lastLoopPosition()/markerUnit())};
  if(buddyShortcuts()&&editPage==="padLoop")return {kind:"padMacro",min:0,max:100};
  if(padPerformance()&&view==="Steps")return {kind:"padMacro",min:0,max:100};
- const kind=stockGridFxControls()?"volume":view==="TrackFX"?sendFamily:mixer.open?(shiftHeld()||shift||stockMixerArrows()&&mixerMacroPage==="pan"?"pan":"volume"):"macro";
+ const kind=view==="TrackFX"?sendFamily:mixer.open?(shiftHeld()||shift||stockMixerArrows()&&mixerMacroPage==="pan"?"pan":"volume"):"macro";
  if(kind==="macro"&&i===0&&rig.stockSampleTuning())
    return {kind:"stockTune",lane:tr,min:-60,max:60,step:shiftHeld()||shift?5:1};
  return {kind,lane:kind==="macro"?tr:i,min:kind==="pan"?-100:0,max:kind==="pan"?100:127};
@@ -1797,6 +1807,11 @@ const stockTrimDial=(i,target)=>target.kind==="sampleRecTrim"||target.kind==="sl
 const STOCK_TRIM_FINE_RATIO=4;
 function dialValue(i,target){
  const {kind,lane}=target;
+ if(kind==="gridRate"){
+   const division=target.family.activeDivision,triplet=gridTripletDivisions.includes(division);
+   return target.param==="Triplets"?Number(triplet):Math.max(0,(triplet?gridTripletDivisions:gridStraightDivisions).indexOf(division));
+ }
+ if(kind==="gridUnused")return 0;
  if(kind==="monitorLevel")return sampleRecMonitorDb;
  if(kind==="sampleRecTrim"){
    const [start,end]=sampleRecWindow(target.clip),rate=target.clip.audio.sampleRate;
@@ -1820,7 +1835,16 @@ function dialValue(i,target){
 function changeDial(i,target,value){
  const {kind,lane,min,max}=target;
  const v=clamp(Math.round(value),min,max);
- if(kind==="unused")return;
+ if(kind==="unused"||kind==="gridUnused")return;
+ if(kind==="gridRate"){
+   // A held/latched effect can change while a dial is being dragged.
+   // Never redirect its stale gesture to another effect or a mixer lane.
+   if(!stockGridFxControls()||gridFamilies[gridMacroSelection()]!==target.family||target.family.activePad!==target.pad)return;
+   const division=target.family.activeDivision,triplet=gridTripletDivisions.includes(division);
+   const index=Math.max(0,(triplet?gridTripletDivisions:gridStraightDivisions).indexOf(division));
+   const next=target.param==="Triplets"?(v?gridTripletDivisions:gridStraightDivisions)[index]:(triplet?gridTripletDivisions:gridStraightDivisions)[v];
+   target.family.editDivision(target.pad,next);render();return;
+ }
  if(kind==="monitorLevel"){
    if(view==="SampleRec"){sampleRecMonitorDb=v;setSampleRecMonitorGain();render();}
    return;
@@ -1900,7 +1924,7 @@ for(let i=0;i<8;i++){
    const mix=kind!=="macro"&&kind!=="stockTune",send=kind==="delay"||kind==="reverb";
    const parameter=send?kind+" send":kind==="pan"?"pan":"level";
    const valueText=kind==="pan"?(v===0?"Center":(v<0?"Left ":"Right ")+Math.abs(v)):(send?Math.round(v*100/127):v)+"%";
-   range.disabled=kind==="unused"||loop&&(!bloom.editor.loop||max===0);
+   range.disabled=kind==="unused"||kind==="gridUnused"||loop&&(!bloom.editor.loop||max===0);
    range.min=min;range.max=max;range.value=v;
    range.setAttribute("aria-label",mix?"Track "+(i+1)+" "+parameter:macros[i]);
    if(mix)range.setAttribute("aria-valuetext",valueText);else range.removeAttribute("aria-valuetext");
@@ -1916,6 +1940,13 @@ for(let i=0;i<8;i++){
      title.textContent=(i+1)+" "+(kind==="unused"?"":name);
      read.hidden=kind==="unused";read.textContent=result;
    }
+   if(kind==="gridRate"||kind==="gridUnused"){
+     const name=kind==="gridRate"?target.preset.name+" "+target.param:"Unassigned · "+target.preset.name;
+     const value=kind==="gridRate"?target.param==="Triplets"?(v?"On":"Off"):"1/"+(4*gridStraightDivisions[v]):"";
+     range.setAttribute("aria-label",name);range.setAttribute("aria-valuetext",value);
+     title.textContent=(i+1)+" "+(kind==="gridRate"?target.param:"");read.textContent=value;read.hidden=kind==="gridUnused";
+     label.dataset.gridFamily=target.preset.family;label.dataset.gridParam=kind==="gridRate"?"active":"unused";
+   }else{delete label.dataset.gridFamily;delete label.dataset.gridParam;}
    if(kind==="monitorLevel"){
      const value=v===-60?"Muted":(v>0?"+":"")+v+" dB";
      range.setAttribute("aria-label","Monitor level");range.setAttribute("aria-valuetext",value);
@@ -1987,7 +2018,7 @@ for(let i=0;i<8;i++){
  pointer.onpointerdown=e=>{
    if(e.button!==0||drag)return;
    const target=dialTarget(i,e.shiftKey);
-   if(target.kind==="unused")return;
+   if(target.kind==="unused"||target.kind==="gridUnused")return;
    e.preventDefault();pointer.setPointerCapture(e.pointerId);
    const fine=stockTrimDial(i,target)&&(shiftHeld()||e.shiftKey);
    drag={id:e.pointerId,target,y:e.clientY,lastY:e.clientY,v:dialValue(i,target),fine,clearPan:stockClearPan(target)};paint();
@@ -2754,15 +2785,39 @@ const autoFilterFX=new GridPerformance(active=>rig.setGridAutoFilter(active),{},
 const gridFamilies=[repeatFX,reverserFX,performanceFX,phaserFX,vinylFX,digitiseFX,autoFilterFX];
 // Keep the established audio transition order when cancelling or resetting.
 const gridLifecycle=[performanceFX,repeatFX,reverserFX,phaserFX,vinylFX,digitiseFX,autoFilterFX];
+const gridStraightDivisions=[1,2,4,8],gridTripletDivisions=[1.5,3,6,12];
+let gridMacroPage="volume";
+function gridMacroPages(){return [...gridFamilies.flatMap((f,i)=>f.active?[i]:[]),"volume","pan"];}
+function gridMacroSelection(){
+ const pages=gridMacroPages();
+ if(!pages.includes(gridMacroPage))gridMacroPage=pages[0];
+ return gridMacroPage;
+}
+function paintGridMacroControls(){
+ if(!stockGridFxControls())return;
+ const pages=gridMacroPages(),page=gridMacroSelection(),index=pages.indexOf(page);
+ const down=$("first"),up=$("second");
+ for(const [button,lit] of [[down,index<pages.length-1],[up,index>0]]){
+   button.removeAttribute("aria-pressed");button.dataset.mixerArrowLit=String(lit);
+ }
+ dials.forEach(dial=>dial.paint());
+ $("viewInfo").textContent=stockGridMapInfo();
+}
+function moveGridMacroPage(delta){
+ const pages=gridMacroPages(),index=pages.indexOf(gridMacroSelection()),next=pages[clamp(index+delta,0,pages.length-1)];
+ if(next!==gridMacroPage){cancelDials();gridMacroPage=next;render();}
+}
 let parkedStockGridLatch,stockGridSlots=DEFAULT_GRID_SLOTS,stockGridMapReady=!cardMode;
 const emptyStockGridLatch=()=>({version:1,enabled:false,pads:[]});
 const defaultGridLayout=gridLayoutKey(DEFAULT_GRID_SLOTS);
 function stockGridMapInfo(){
- if(!stockGridMapReady)return "Track mutes 1–8 · Macros: Level. Grid FX pack mapping unknown · load a project.";
+ if(!stockGridMapReady)return "Track mutes 1–8 · Macros: Level/Pan. Grid FX pack mapping unknown · load a project.";
  const layout=gridLayoutKey(stockGridSlots)===defaultGridLayout?
    "Beat Repeat 17–22; Reverser 23–24; Gater 25–28; Phaser 29–30; Vinyl 31–32.":
    "Custom pack Grid FX map · empty slots do nothing.";
- return "Track mutes 1–8 · Macros: Level. "+layout+" Each family latches independently via Pad 16; SAVE stores the stock latches. Custom effect editing unavailable.";
+ const page=gridMacroSelection(),preset=typeof page==="number"?presetOnGridPad(gridFamilies[page].activePad):null;
+ const macros=preset?preset.name+" · "+(["repeat","gater"].includes(preset.family)?"Rate/Triplets (temporary)":"Parameter editing unavailable"):page==="pan"?"Pan":"Level";
+ return "Track mutes 1–8 · Macros: "+macros+". "+layout+" Up/Down pages active effects, Level and Pan. Pad 16 latches; SAVE stores original pad choices only.";
 }
 function configureStockGridSlots(slots){
  stockGridSlots=slots;stockGridMapReady=true;
@@ -2789,7 +2844,9 @@ function restoreStockGridLatch(saved){
  paintGridPerformance();
 }
 function releaseGridFamily(family,cancelled,pad){
- const before=family.latchedPad;family.release(cancelled,pad);
+ const before=family.latchedPad;
+ if(stockGridFxControls()&&gridFamilies[gridMacroSelection()]===family&&family.activePad===pad)cancelDials();
+ family.release(cancelled,pad);
  if(stockMixerPersistence()&&family.latchedPad!==before)dirty();
  paintGridPerformance();
 }
@@ -2826,6 +2883,7 @@ for(let number=1;number<=32;number++){
      press(){
        const preset=presetOnGridPad(number);
        if(!preset||effects.hidden||b.disabled)return;
+       if(stockGridFxControls()){cancelDials();gridMacroPage=preset.index;}
        pressedFamily=gridFamilies[preset.index];pressedFamily.press(number);paintGridPerformance();
        enable().catch(()=>msg("Audio unavailable. Check browser audio permissions."));
      },
@@ -2871,6 +2929,7 @@ function paintGridPerformance(){
  }
  latchPad.disabled=stock&&!stockGridMapReady;
  latchPad.setAttribute("aria-pressed",String(performanceFX.latch));
+ paintGridMacroControls();
 }
 function cancelPerformanceHolds(){
  for(const family of gridLifecycle)
@@ -2889,11 +2948,13 @@ function leaveGridPerformance(){
 }
 latchPad.onclick=()=>{
  if(latchPad.disabled||effects.hidden)return;
+ cancelDials();
  for(const family of gridLifecycle)family.toggleLatch(true);
  cancelPerformanceHolds();
  paintGridPerformance();if(stockMixerPersistence())dirty();
 };
 function clearGridPerformance(){
+ gridMacroPage="volume";
  for(const family of gridLifecycle)family.reset();
  cancelPerformanceHolds();
  cancelMixerMutes();for(const cancel of cancelGridMutes)cancel();paintGridPerformance();paintGridMutes();
@@ -3962,7 +4023,7 @@ $("velocityKey").onclick=e=>{
  if(stockStepEditAvailable()){openStockEditor("Velocity");return;}
  cancelStepModifiers();closeMixer();leaveRhythmEffectView();openPage("step");$("velocity").focus();
 };
-function openGridFX(){cancelStepModifiers();closeMixer();if(view==="TrackFX")leaveRhythmEffectView();cancelDials();cancelAll();view="FX";render();}
+function openGridFX(){cancelStepModifiers();closeMixer();if(view==="TrackFX")leaveRhythmEffectView();cancelDials();cancelAll();view="FX";gridMacroPage=gridMacroPages()[0];render();}
 function openFocusedEffects(fromFm1=false){
  const engine=keyboardEngine();
  if(engine==="Bass"){openPage("engines");return true;}
@@ -4111,6 +4172,7 @@ for(const label of document.querySelectorAll(".global-knob")){
 }
 function rhythmArrow(delta){
  if(packPicker?.bank(delta))return;
+ if(stockGridFxControls()){moveGridMacroPage(delta);return;}
  if(stockMixerArrows()){
    const next=delta>0?"pan":"volume";
    if(mixerMacroPage!==next){if(clearHeld)cancelClearState();cancelDials();mixerMacroPage=next;render();}
