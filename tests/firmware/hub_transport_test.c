@@ -8,7 +8,17 @@ static unsigned room = 64, now_ms = 1000, wire[256], wired, local[256], locals;
 static uint32_t plat_midi_out_room(uint32_t to) { (void)to; return room; }
 static void plat_midi_send(uint32_t pkt, uint32_t to) { (void)to; if (room) { room--; wire[wired++ & 255] = pkt >> 8 & 255; } }
 static uint32_t plat_ms(void) { return now_ms; }
-static struct { int connected; } direct = {1};
+static struct { int connected, close_pending; } direct = {1, 0};
+static unsigned wave_read, deferred;
+static int direct_wave_job(void) { return wave_read != 0; }
+/* Model direct_end's 9-byte USB-MIDI file END. A full queue retains the
+   close instead of pretending the session ended; actual framing is tested
+   through the compiled full hub in test_hub_wave_read_clock.py. */
+static void direct_wave_defer(void) {
+    wave_read = 0; deferred++;
+    if (room < 3) direct.close_pending = 1;
+    else { room -= 3; wire[wired++ & 255] = 65; }
+}
 static unsigned cb_led_transport;
 static uint32_t cb_led_last_transport;
 static float bass_period = 5512.5f;
@@ -110,6 +120,22 @@ int main(void) {
     run(1000);
     unsigned got = count(wire, wired, 248) - before;
     CHECK(got >= 35 && got <= 37);
+    hub_transport_play();
+    /* Ordinary file END must precede Start, and a refused close must gate
+       even a later Play until the file service has sent the pending END. */
+    room = 64; wave_read = 1; sent = wired;
+    CHECK(hub_transport_play() == 1 && deferred == 1 && hub_transport_lead() == HT_LEAD);
+    CHECK(wire[sent] == 65 && wire[sent + 1] == 250);
+    hub_transport_play();
+    room = 2; wave_read = 1; sent = wired; said = 0;
+    CHECK(hub_transport_play() == 1 && deferred == 2 && direct.close_pending);
+    CHECK(wired == sent && said && hub_transport_lead() == HT_IDLE);
+    room = 64; said = 0;
+    CHECK(hub_transport_play() == 1 && said && wired == sent);
+    /* The direct file poll succeeds independently, then a fresh Play starts. */
+    room -= 3; wire[wired++ & 255] = 65; direct.close_pending = 0;
+    CHECK(hub_transport_play() == 1 && hub_transport_lead() == HT_LEAD);
+    CHECK(wire[sent] == 65 && wire[sent + 1] == 250);
     hub_transport_play();
     puts("hub transport: ok");
     return 0;

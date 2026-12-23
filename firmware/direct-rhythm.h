@@ -32,6 +32,7 @@ static struct {
     unsigned rx_len,row_count,expected,listed,counter,declared,received;
     uint32_t crc,deadline,quiet;
     uint8_t in_frame,explicit_stop;   /* FC observed on this link; FA/FB cancels that evidence */
+    uint8_t wave_wait;              /* unknown F8 or FA/FB, latched until FC, not silence */
     uint8_t swap_active,swap_pending,swap_row,swap_pack,swap_project,swap_slot,swap_ch,swap_new;
     uint8_t kit_pending,kit_loading,kit_ready,kit_hit,kit_held;
     char kit_names[8][49];
@@ -127,6 +128,7 @@ static int hub_layout_frame(unsigned n);    /* hub-layout.h: the saved kit layou
 static void hub_layout_poll(void);
 static void hub_transport_poll(void);   /* hub-transport.h */
 static void hub_transport_forget(void);
+static int hub_transport_lead(void);
 static void hub_layout_forget(void);
 /* A write or its verification owns the file session: navigation must not cut it off halfway. */
 static int direct_writing(void){return direct.job==DR_KNOB_WRITE || direct.job==DR_TAKE_WRITE || direct.job==DR_PART_WRITE || direct.job==DR_TAKE_VERIFY || (direct.job==DR_TAKE_LIST && rs_verifying());}
@@ -170,10 +172,15 @@ static void direct_retire_wave(void){
     if(direct.swap_active)direct_swap_retire();
     if(cb_direct_view){cb_direct_view=2;cb_dirty=1;}   /* also redraws the reason */
 }
+static int lib_playing(void);
+static int direct_wave_blocked(void){return direct.wave_wait || hub_transport_lead() || lib_playing();}
+static int direct_wave_job(void){
+    return (direct.job>=DR_SETTINGS && direct.job<=DR_WAVE) || direct.job==DR_KIT_NAMES;
+}
 /* The dock view owns a names-only map, separate from browser waveforms. */
 static const char *direct_kit_label(void){
     if(!direct.connected || !direct.known_project)return "Project unknown";
-    if(direct.kit_loading || direct.kit_pending)return "Reading kit";
+    if(direct.kit_loading || direct.kit_pending)return direct_wave_blocked()?"Waiting for Stop":"Reading kit";
     if(!direct.kit_ready)return "Tap a Rhythm pad";
     const char *name=direct.kit_names[direct.kit_hit];
     return name[0]?name:"Empty";
@@ -217,11 +224,40 @@ static void direct_end(void){
     direct.file_open=direct.ack=direct.started=0;direct.job=DR_IDLE;
 }
 static const char direct_preview_loading[]="Reading Rhythm sample";
+static const char direct_preview_wait[]="Stop Rhythm to read sample";
+static void direct_wave_waiting(void){
+    if(direct.kit_pending){direct_status("Stop Rhythm to read kit");cb_dirty=1;return;}
+    if(cb_drum_cached==1){cb_drum_cached=2;cb_dirty=1;}
+    unsigned row=direct.wanted?direct.wanted-1u:8u;
+    unsigned cached=row<8 && direct.have_map && direct_cache[row].valid &&
+        direct_cache[row].slot==direct.slot[row] && cb_drum_slot==direct.slot[row];
+    if(cb_page!=CB_DRUM || cb_direct_view!=1 ||
+       !cb_drum_cached || cb_drum_track!=row || !cached){
+        if(cb_page!=CB_DRUM)cb_enter(CB_DRUM);
+        cb_direct_view=2;
+    }
+    direct_status(direct_preview_wait);cb_dirty=1;
+}
+/* Preserve only the latest deliberate request. A partial map/name/WAV is
+   never published, and the old file's queued bytes are drained before retry. */
+static void direct_wave_defer(void){
+    if(!direct_wave_job())return;
+    if(direct.kit_loading){
+        direct.kit_loading=direct.kit_ready=0;direct.kit_pending=1;
+    }else if(!direct.wanted)direct.wanted=direct.row+1;
+    direct_end();direct.quiet=plat_ms()+250;
+    direct_wave_waiting();
+}
 static void direct_leave_preview(void){
     /* Deliberate local navigation wins, even if the same row's valid WAV
        footer is already queued. Do not interrupt the independent kit or
        Buddy Play lookups. A later Rhythm row tap can request a fresh read. */
     direct.wanted=0;
+    /* A queued Kit read must not start on Stop after leaving its view. */
+    if(direct.kit_pending && direct_wave_blocked())direct.kit_pending=0;
+    if(!memcmp(cb_band,direct_preview_wait,sizeof direct_preview_wait)){
+        cb_band[0]=0;cb_band_until=0;cb_band_rev++;
+    }
     if(cb_drum_cached==1)cb_drum_cached=2;   /* the check never finished */
     if(direct.kit_loading || direct.job<DR_SETTINGS || direct.job>DR_WAVE)return;
     direct_end();
@@ -335,7 +371,7 @@ static void direct_publish(int show){
    the current pack, project and slot. The full read still follows. */
 static void direct_cached(unsigned row){
     if(row>=8 || !direct.have_map || !direct_cache[row].valid || direct_cache[row].slot!=direct.slot[row])return;
-    direct_show(row,direct_cache[row].peaks,direct_cache[row].name,1);
+    direct_show(row,direct_cache[row].peaks,direct_cache[row].name,direct_wave_blocked()?2:1);
 }
 static void direct_directory(unsigned n){
     const uint8_t *h=direct.header;
@@ -511,7 +547,6 @@ static void direct_drum_trim(int k1,int k2){
    browser for read-only local PCM preview. It never pretends to audition
    on the Rhythm by temporarily swapping a native sample. A deliberate SEL
    is the only assignment; recheck settings before the single live CC8. */
-static int lib_playing(void);
 /* Even an unknown running clock can mean the Rhythm is playing. Opening its
    file session can stop the beat. Keep the selected tracks, not partial names. */
 static void direct_play_defer(void){
@@ -659,6 +694,8 @@ static void direct_finish_frame(unsigned n){
         }else if(direct.job==DR_SWAP_SETTINGS){
             direct_swap_checked();
         }else if(direct.job==DR_SETTINGS){
+            if(changed){direct_fail("Reload the Rhythm project");return;}
+            if(direct_wave_blocked()){direct_wave_defer();return;}
             if(direct.kit_loading && !direct.known_project){direct_fail("Reload the Rhythm project");return;}
             direct_begin(direct.have_map?(direct.kit_loading?DR_KIT_NAMES:DR_NAMES):DR_PROJECTS);
         }else if(changed && direct.job!=DR_IDLE && !direct_writing())direct_fail("Pack changed - tap again");
@@ -666,6 +703,7 @@ static void direct_finish_frame(unsigned n){
     }
     if(n<8 || memcmp(h,direct_prefix,7) || !direct.file_open)return;
     /* Realtime can arrive in the same USB batch as a directory row or footer. */
+    if(direct_wave_job() && direct_wave_blocked()){direct_wave_defer();return;}
     if(lib_playing()){
         if(direct.job==DR_PLAY_NAMES){direct_play_defer();return;}
         if(direct.job==DR_KNOB_READ && !bp_ks.verify){bp_store_defer_read();return;}
@@ -810,6 +848,8 @@ static void direct_poll_link(unsigned lost){
         if(direct_command(65))direct.close_pending=0;
         else return;
     }
+    if(direct_wave_job() && direct_wave_blocked())direct_wave_defer();
+    if(direct.kit_pending && cb_page!=CB_KIT)direct.kit_pending=0;
     if(direct.job==DR_PLAY_NAMES && lib_playing())direct_play_defer();
     if(direct.job==DR_KNOB_READ && !bp_ks.verify && lib_playing())bp_store_defer_read();
     if(direct.job!=DR_IDLE && (int32_t)(plat_ms()-direct.deadline)>=0)direct_fail("SD timeout - tap again");
@@ -817,12 +857,15 @@ static void direct_poll_link(unsigned lost){
     bp_store_poll();
     rs_poll();
     hpf_poll();
-    if(direct.job==DR_IDLE && direct.kit_pending && !direct.quiet){
+    if(direct.job==DR_IDLE && direct.kit_pending && !direct.quiet && !direct_wave_blocked()){
         direct.kit_pending=0;direct.kit_loading=1;
         memset(direct.kit_names,0,sizeof direct.kit_names);
         direct_begin(DR_SETTINGS);
-    }else if(direct.job==DR_IDLE && direct.wanted && !direct.quiet){
+    }else if(direct.job==DR_IDLE && direct.wanted && !direct.quiet && !direct_wave_blocked()){
         direct.row=direct.wanted-1;direct.wanted=0;
+        if(cb_page==CB_DRUM && cb_direct_view==1 && cb_drum_track==direct.row && cb_drum_cached==2){
+            cb_drum_cached=1;cb_dirty=1;
+        }
         direct.filename[0]=0;direct_status(direct_preview_loading);
         direct_begin(DR_SETTINGS);
     }
@@ -833,8 +876,16 @@ static int direct_event(uint32_t pkt){
     unsigned cin=pkt&15,status=(pkt>>8)&255,key=(pkt>>16)&127,v=pkt>>24;
     if((pkt&0xf0)!=0)return 1; /* the Rhythm's USB MIDI port is cable zero */
     if(cin==15){
-        if(status==252)direct.explicit_stop=1;
-        else if(status==250 || status==251)direct.explicit_stop=0;
+        if(status==252){direct.explicit_stop=1;direct.wave_wait=0;}
+        else if(status==250 || status==251){
+            direct.explicit_stop=0;
+            if(!hub_transport_lead())direct.wave_wait=1;
+        }else if(status==248 && !direct.explicit_stop && !hub_transport_lead())direct.wave_wait=1;
+        /* While FM-1 leads, echoed clocks aren't independent transport
+           evidence. Its own Stop (including pending send) gates the read. */
+        /* The realtime packet has not reached the LED transport state yet.
+           Retire immediately so a footer in the same drain cannot publish. */
+        if(direct_wave_blocked() && direct_wave_job())direct_wave_defer();
     }
     if(cin==11)hub_formant_cc(status,key,v);   /* Track 8's knobs, for its Formant page */
     if(cin>=4 && cin<=7){
@@ -913,6 +964,7 @@ static int direct_event(uint32_t pkt){
         if(direct.known_project && !direct.kit_ready && !direct.kit_loading && !direct.kit_pending && !direct_writing()){
             if(direct.job!=DR_IDLE && !hpf_busy()){hpf_job_cut();direct_end();direct.quiet=plat_ms()+250;}
             direct.kit_pending=1;cb_dirty=1;
+            if(direct_wave_blocked())direct_wave_waiting();
         }
         cb_kit_dirty=1;return 1;
     }
@@ -920,7 +972,10 @@ static int direct_event(uint32_t pkt){
         if(direct.swap_active)direct_swap_retire();
         if(direct.kit_loading){direct_end();direct.quiet=plat_ms()+250;}
         direct.kit_pending=direct.kit_loading=0;
-        if(v>=1 && v<=8){direct.wanted=v;direct_cached(v-1);}
+        if(v>=1 && v<=8){
+            direct.wanted=v;direct_cached(v-1);
+            if(direct_wave_blocked())direct_wave_waiting();
+        }
         else if(v>=9 && v<=15){
             direct.wanted=0;
             if(direct.job!=DR_IDLE && !direct_writing() && !hpf_busy()){hpf_job_cut();direct_end();direct.quiet=plat_ms()+250;}
