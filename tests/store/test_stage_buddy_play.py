@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 import array
+import functools
 import math
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -19,15 +20,22 @@ import stage_buddy_play as sbp  # noqa: E402
 from tools.rhythm_card import project  # noqa: E402
 
 
+@functools.lru_cache(maxsize=None)
+def tone_frames(frames, rate, level, right, left):
+    """The interleaved 16-bit samples stereo() writes. Most takes repeat a shape, so they are made
+    once per run and copied (the sample-by-sample loop was most of this suite's CI time)."""
+    out = array.array("h")
+    for i in range(frames):
+        value = round(level * math.sin(2 * math.pi * left * i / rate))
+        out.extend((value, round(level * math.sin(2 * math.pi * right * i / rate))))
+    return out.tobytes()
+
+
 def stereo(path, seconds, rate=48000, level=8000, right=261.6, left=261.6):
     """`left` Hz (middle C) on the left; the right plays `right` Hz (the same note unless it differs)."""
-    frames = array.array("h")
-    for i in range(round(seconds * rate)):
-        value = round(level * math.sin(2 * math.pi * left * i / rate))
-        frames.extend((value, round(level * math.sin(2 * math.pi * right * i / rate))))
     with wave.open(str(path), "wb") as w:
         w.setparams((2, 2, rate, 0, "NONE", ""))
-        w.writeframes(frames.tobytes())
+        w.writeframes(tone_frames(round(seconds * rate), rate, level, right, left))
     return path
 
 
