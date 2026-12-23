@@ -107,6 +107,7 @@ static void hpf_rack_loaded(const uint8_t *r){
     hub_release();
     for(unsigned slot=2;slot<8;slot++){
         const uint8_t *v=r+slot*HPF_RACK_ENTRY;unsigned kind=v[0],i=slot-2;
+        if(slot==7 && !hub_track8_samples())kind=0;
         if(track_kind[i]!=kind)cb_assign_track(slot,kind);
         if(kind==2)hpf_wts_load(slot-1,v+1);
         else if(kind==4)bass_load(i,v+1,BASS_FIELDS);
