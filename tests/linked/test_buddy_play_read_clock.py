@@ -108,6 +108,39 @@ class BuddyPlayReadClock(unittest.TestCase):
         self.assertEqual(c.fm1_value("bp_ready"), 2)
         self.assertIn((5, 7, 2), c.card.reads)
 
+    def test_normal_knob_recall_is_not_mistaken_for_explicit_save(self):
+        c = self.rig()
+        answer = c.card.answer
+        footer = []
+
+        def delay(msg):
+            replies = answer(msg)
+            if (len(msg) >= 20 and msg[:8] == FILES + [1] and msg[19] == 2
+                    and msg[18] == 2 and not footer):
+                footer.extend(r for r in replies or [] if r[:8] == FILES + [3])
+                return [r for r in replies or [] if r[:8] != FILES + [3]]
+            return replies
+
+        c.card.answer = delay
+        c.rhythm_tap(3)
+        for _ in range(25):
+            c.pump(80)
+            if footer:
+                break
+        self.assertTrue(footer, c.hub_log_text(30))
+        self.assertEqual(c.fm1_value("direct_job"), 9)
+        c.fm1_tap("HOME"); c.pump(20)
+        self.assertEqual(c.fm1_value("cb_page"), 0)
+        self.assertEqual(c.fm1_value("direct_job"), 9)
+        c.fm1_tap("PLAY"); c.pump(100)
+        self.assertEqual(c.fm1_value("hub_transport_lead"), 1)
+        self.assertFalse(c.card.session)
+        c.card.answer = answer
+        c.fm1_tap("PLAY"); c.pump(1800)
+        self.assertEqual(c.fm1_value("hub_transport_lead"), 0)
+        self.assertEqual(c.card.reads.count((5, 7, 2)), 2)
+        self.assertEqual(c.card.writes, [])
+
     def test_start_mid_knob_file_discards_partial_rows_then_recalls_latest(self):
         c = self.rig()
         answer = c.card.answer

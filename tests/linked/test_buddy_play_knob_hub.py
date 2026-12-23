@@ -70,6 +70,70 @@ class BuddyPlayKnobHub(unittest.TestCase):
         self.assertEqual(cutoffs[-1], cutoff)
         self.assertEqual(restored.card.writes, [])
 
+    def test_local_play_after_home_preserves_knob_save(self):
+        for stage in ("directory", "write header", "backup verification"):
+            with self.subTest(stage=stage):
+                c = self.rig()
+                if stage == "backup verification":
+                    for _ in range(2):
+                        c.fm1_tap("SAVE"); c.pump(3000)
+                    self.assertEqual(len(c.card.written), 2)
+                    c.fm1_turn("K1", -3); c.pump(100)
+                before = len(c.card.written)
+                neighbors = {k: v for k, v in c.card.samples.items() if "CB Knobs" not in v[0]}
+                answer = c.card.answer
+                held = []
+
+                def delay(msg, stage=stage, answer=answer, held=held):
+                    replies = answer(msg)
+                    match = ((stage == "directory" and msg[:8] == FILES + [11]) or
+                             (len(msg) >= 20 and msg[:8] == FILES + [1] and
+                              ((stage == "write header" and msg[19] == 1) or
+                               (stage == "backup verification" and msg[19] == 2))))
+                    if not held and match and replies:
+                        held.extend(replies)
+                        return []
+                    return replies
+
+                c.card.answer = delay
+                c.fm1_tap("SAVE")
+                for _ in range(25):
+                    c.pump(80)
+                    if held:
+                        break
+                self.assertTrue(held, c.hub_log_text(30))
+                job = c.fm1_value("direct_job")
+                self.assertIn(job, (9, 10, 11))
+                self.assertTrue(c.card.session)
+                c.fm1_tap("HOME"); c.pump(30)
+                self.assertEqual(c.fm1_value("cb_page"), 0)
+                self.assertEqual(c.fm1_value("direct_job"), job)
+                start = len(c.hub_log)
+                writes = len(c.card.writes)
+                c.fm1_tap("PLAY"); c.pump(100)
+                sent = [m for _, way, m in c.hub_log[start:] if way == "F->R"]
+                self.assertNotIn([0xfa], sent)
+                self.assertNotIn(FILES + [65, 247], sent)
+                self.assertEqual(c.fm1_value("hub_transport_lead"), 0)
+                self.assertEqual(c.fm1_value("direct_job"), job)
+                self.assertTrue(c.card.session)
+                self.assertEqual(len(c.card.writes), writes)
+                c.card.answer = answer
+                for packet in held:
+                    c._hub_in(packet)
+                c.pump(4000)
+                self.assertEqual(len(c.card.written), before + 1, c.hub_log_text(40))
+                slot, name, valid = c.card.written[-1]
+                self.assertTrue(valid)
+                self.assertRegex(name, r"^\d\d_CB Knobs 06-000[13]\.wav$")
+                self.assertEqual(c.card.samples[slot][1][36:40], b"cbks")
+                self.assertEqual({k: c.card.samples[k] for k in neighbors}, neighbors)
+                self.assertEqual(c.fm1_value("direct_job"), 0)
+                self.assertFalse(any(m == [0xfa] for _, way, m in c.hub_log[start:] if way == "F->R"))
+                c.fm1_tap("PLAY"); c.pump(100)
+                self.assertEqual(c.fm1_value("hub_transport_lead"), 1)
+                c.fm1_tap("PLAY"); c.pump(100)
+
     def test_late_project_change_cannot_retarget_name(self):
         c = self.rig()
         original = dict(c.card.samples)

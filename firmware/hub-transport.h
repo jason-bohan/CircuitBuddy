@@ -55,6 +55,11 @@ static int hub_transport_play(void){
     if(lib_playing()){
         direct_status("Stop on the Rhythm");return 1;
     }
+    /* A deliberate SAVE can remain in flight after HOME. Do not let a
+       local Start abort preflight, interrupt a write or invalidate readback.
+       The take chooser and automatic knob recall are not confirmed saves. */
+    if(ks_saving()){direct_status("Finish knob SAVE first");return 1;}
+    if(rs_busy()){direct_status("Finish take SAVE first");return 1;}
     if(!hpf_prepare_play())return 1;   /* automatic recall defers, explicit parts SAVE wins */
     /* A deliberate FM-1 Play must close its ordinary read lease before
        sending Start. Never try to start through a queued file-session end. */

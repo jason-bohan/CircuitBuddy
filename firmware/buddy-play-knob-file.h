@@ -40,6 +40,12 @@ static int ks_newer(unsigned a,unsigned b){
     return d && d<5000u;
 }
 static int ks_busy(void){return direct.job>=DR_KNOB_READ;}
+/* SAVE preflight, transfer and its backup check/queued retry are deliberate
+   operations. A normal knob recall (verify=0) is not a SAVE. */
+static int ks_saving(void){
+    return direct.job==DR_KNOB_LIST || direct.job==DR_KNOB_WRITE ||
+        (bp_ks.verify && (direct.job==DR_KNOB_READ || bp_ks.retry));
+}
 static int ks_row_set(unsigned k){return (bp_session_knobs[k][BP_SESSION_CORE_BYTES-1]&128u)!=0;}
 
 /* ---- listing: "NN_CB Knobs PP-GGGG.wav" for the loaded project ---- */
