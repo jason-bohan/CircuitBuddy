@@ -181,6 +181,14 @@ class NativeGrid:
         return self.snapshot()
 
     def snapshot(self):
+        # Pinned grid.c's cue_next (header byte 24) and cue_live (byte
+        # 554). They are guest-owned; a queued switch is not a live one.
+        live = self.cpu.mem_read(0x32a, 1)[0]
+        pending = self.cpu.mem_read(0x118, 1)[0]
+        if live not in (0, 1) or pending not in (0, 1):
+            raise ValueError("Invalid Buddy Grid section state")
+        sections = ("Verse", "Fill")
+        cue = {"live": sections[live], "pending": sections[1-live] if pending else None}
         leds = self.cpu.mem_read(LEDS, 224)
         status = self.cpu.mem_read(0x3d0, 16)
         result = dict(image=IMAGE_SHA256, revision=self.revision, frame=self.frame_no,
@@ -188,7 +196,7 @@ class NativeGrid:
                       base=status[11], safe=status[13], module=self.running, restarts=self.restarts,
                       pads=[[leds[k] for k in self.channels[i:i+3]] for i in range(0, 96, 3)],
                       numbers=[leds[k] for k in self.channels[96:104]],
-                      wtsHeldPads=self._wts_held_pads(),
+                      wtsHeldPads=self._wts_held_pads(), cue=cue,
                       midi=self.midi, notes=self.notes, edits=self.edits)
         self.midi, self.notes, self.edits = [], [], []
         return result

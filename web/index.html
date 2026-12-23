@@ -188,6 +188,10 @@ nav.gearline button[aria-pressed=true],#menuRows button.active{background:var(--
 <div id="sectionControls" hidden>
   <label>Pad editor <select id="editSection" title="Edit Verse, or change individual hits just for the Fill."><option value="Verse">Verse</option><option value="Fill">Fill · one bar</option></select></label>
   <button id="cuePadsShortcut" type="button" aria-pressed="false" aria-controls="grid" title="Choose Verse or Fill with one mouse or keyboard">Cue section</button>
+  <span id="nativeCueControls" role="group" aria-label="Buddy Grid section cue" hidden>
+    <button id="nativeCueVerse" type="button" aria-label="Cue Verse" disabled>Verse</button>
+    <button id="nativeCueFill" type="button" aria-label="Cue Fill" disabled>Fill</button>
+  </span>
   <output id="cueStatus" aria-live="polite"></output>
 </div>
 <div class="controls"><label>Tempo <input id="tempo" type="number" min="40" max="240" value="112"> BPM</label><button id="mute">Mute track</button><label>Sound color <input type="color" id="soundColor"></label><span id="viewInfo" class="hint"></span><span id="sampleRecControls" hidden>

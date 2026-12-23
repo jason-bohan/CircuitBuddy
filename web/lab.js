@@ -229,6 +229,30 @@ if(backbeat && [pressureBloom.slot,"drums"].includes(query.get("keys")))keySound
 $("padKeyboard").hidden=keySound.value!==pressureBloom.slot;
 const sections=backbeat?new LabSectionCue():null;
 let cuePads=null;
+// Native Buddy Grid owns its section selection. The ordinary browser lab
+// retains its independent, automatic one-bar Fill demonstration.
+let guestSection=null,guestCueBar=-1;
+const nativeSections=()=>Boolean(modulePanel?.ownsSelection());
+const activeSection=()=>nativeSections()?guestSection?.live:sections?.live;
+function paintNativeCueStatus(){
+ if(!nativeSections())return;
+ const cue=$("cueStatus");
+ const message=guestSection?"Live: "+guestSection.live+
+   (guestSection.pending?" · Next: "+guestSection.pending:""):"Section unknown";
+ const text=message+(clock===null?" · Press Play to cue a section":" · Hold Patterns and tap Verse or Fill");
+ if(cue.textContent!==text)cue.textContent=text;
+ const ready=Boolean(clock!==null&&guestSection&&modulePanel?.canCueSection());
+ for(const [id,section] of [["nativeCueVerse","Verse"],["nativeCueFill","Fill"]]){
+   const button=$(id);
+   button.disabled=!ready;
+   button.title=guestSection?.pending?"Cancel queued "+guestSection.pending:
+      guestSection?.live===section?section+" is live":"Cue "+section+" for the next bar";
+ }
+}
+function resetGuestSection(){
+ guestSection=null;guestCueBar=-1;
+ if(nativeSections())paintNativeCueStatus();
+}
 const seed=backbeat?[[0,8,10],[4,12]]:[[0,8],[4,12],[0,2,4,6,8,10,12,14],[3,15]];
 if(backbeat){
  $("tempo").value=100;
@@ -1530,7 +1554,7 @@ function render(){
    }
    p.style.setProperty("--ink",tracks[r].color);p.classList.toggle("on",cell.on);
    p.classList.toggle("hit-muted",cell.on&&cell.muted&&!cuePads?.active());
-   p.classList.toggle("head",(editingFill?(sections.live==="Fill"?ringsCursor:-1):laneCursor(r))===n%stride);p.setAttribute("aria-pressed",cell.on);
+   p.classList.toggle("head",(editingFill?(activeSection()==="Fill"?ringsCursor:-1):laneCursor(r))===n%stride);p.setAttribute("aria-pressed",cell.on);
    const copying=duplicateSource?.index===n;
    const fxLocked=fxLocks.hasLock(r,n%stride);
    p.classList.toggle("fx-locked",fxLocked);
@@ -1568,7 +1592,14 @@ function render(){
  }
  $("soundColor").value=tracks[tr].color;
  const cueOverlay=cuePads?.active();
- cuePads?.paint(pad,sections.live,sections.pending,cursor>=0&&cursor%4<2,clock!==null);
+ if(sections){
+   const native=nativeSections();
+   $("cuePadsShortcut").hidden=native;
+   $("nativeCueControls").hidden=!native;
+   $("editSection").options[1].textContent=native?"Fill":"Fill · one bar";
+   if(native)paintNativeCueStatus();
+   else cuePads?.paint(pad,sections.live,sections.pending,cursor>=0&&cursor%4<2,clock!==null);
+ }
  $("mute").textContent=(tracks[tr].mute?"Unmute ":"Mute ")+names[tr];
  $("grid").hidden=view!=="Steps"&&view!=="Setup"&&!samplePads&&!tempoPads&&!cueOverlay;
  $("grid").style.display=$("grid").hidden?"none":"grid";
@@ -4732,6 +4763,8 @@ function tapPatterns(){
 }
 if(sections){
  $("sectionControls").hidden=false;
+ for(const [id,index] of [["nativeCueVerse",0],["nativeCueFill",1]])
+   $(id).onclick=()=>{if(clock!==null&&guestSection)modulePanel?.cueSection(index);};
  cuePads=bindCuePads({
    button:$("patternsKey"),shortcut:$("cuePadsShortcut"),status:$("cueStatus"),
    onChoose(section){sections.choose(section);render();},
@@ -5111,10 +5144,15 @@ function schedule(){
     }else addEvent(0,i,start+absoluteStep%(end-start+1),rhythmUnitsPerStep);
   });
   const timeAt=units=>at+rhythmTimeAt(units,beat,stretch);
-  const hitFor=({i,column})=>{
+  const nativeCue=nativeSections(),cueBar=Math.floor(absoluteStep/16);
+  const deferredNativeLanes=[];
+  const hitFor=({i,column},section=activeSection())=>{
     const verse=steps[i*stride+column];
-    return sections?.live==="Fill"?fillStep(i,absoluteStep,verse):verse;
+    return section==="Fill"?fillStep(i,absoluteStep,verse):verse;
   };
+  const needsGuestSection=event=>nativeCue&&
+    (absoluteStep%16===0||guestCueBar!==cueBar||!guestSection)&&
+    hitFor(event,"Verse")!==hitFor(event,"Fill");
   function canPlay(event,hit){
     if(tracks[event.i].mute||!hit.on||hit.muted)return false;
     const level=probabilityLevel(hit);
@@ -5122,8 +5160,8 @@ function schedule(){
     event.roll??=Math.random();
     return event.roll<level/8;
   }
-  function playLane(event){
-    const {i,offset,units}=event,t=tracks[i],hit=hitFor(event);
+  function playLane(event,section=activeSection()){
+    const {i,offset,units}=event,t=tracks[i],hit=hitFor(event,section);
     if(stock){
       stockAutomationState??=Array.from({length:8},()=>({}));
       stockAutomationState[i]=applyStockMacroPoint(stockAutomationState[i],hit,t.mute);
@@ -5174,8 +5212,11 @@ function schedule(){
         settleDrumPadTap(event.i,event.column,visit.at);
         if(take)take.visits.push(visit);
       }
-      // The first tick of a cued bar resolves after sections.advance().
-      if(!offset&&sections&&nearBar&&fillEdits[event.i*16+absoluteStep%16])boundaryLanes.push(event);
+      // Guest section-sensitive hits wait for the real clock reply if the
+      // current bar is not yet confirmed. Identical Verse/Fill hits retain
+      // their ordinary audio lookahead.
+      if(needsGuestSection(event))deferredNativeLanes.push(event);
+      else if(!nativeCue&&!offset&&sections&&nearBar&&fillEdits[event.i*16+absoluteStep%16])boundaryLanes.push(event);
       else playLane(event);
     }
     if(offset){
@@ -5224,9 +5265,17 @@ function schedule(){
   const organStep=absoluteStep%organLoop.length;
   const id=setTimeout(()=>{
    timers.delete(id);
-   modulePanel?.command({kind:"step",step:absoluteStep%16});
+   const cueEpoch=epoch;
+   modulePanel?.command({kind:"step",step:absoluteStep%16},state=>{
+     if(!nativeCue||!nativeSections()||clock===null||epoch!==cueEpoch||!state.cue)return;
+     if(absoluteStep%16===0)guestCueBar=cueBar;
+     // A stalled HTTP reply must not trigger a wrong-section hit or bunch
+     // expired notes after the next visit. Do not wait on unaffected lanes.
+     for(const event of deferredNativeLanes)
+       if(rig.ctx.currentTime<timeAt(event.offset+event.units))playLane(event,state.cue.live);
+   });
    sections?.advance(absoluteStep);
-   boundaryLanes.forEach(playLane);
+   boundaryLanes.forEach(event=>playLane(event));
    // Buffer-source loop bounds are properties, so apply them on the beat,
    // alongside the visible markers, rather than in the audio lookahead.
    bloom.playSlides(padStep);
@@ -5260,7 +5309,7 @@ function stop(){
  if(clock!==null)modulePanel?.command({kind:"stop"});
  starting=false;
  finishPad();padHead=-1;heardMacros={};livePad.clear();sequencedPad.clear();phraseVoices.clear();padLoop.ends.clear();bloom.clear();
- sections?.stop();cuePads?.cancel();
+ sections?.stop();guestCueBar=-1;cuePads?.cancel();
  rings.finish(recordTick());rings.stop();liveRings.clear();ringsCursor=-1;
  organCursor=-1;sequencedOrgan.clear();
  if(organArmed)organLoop.finish(recordTick());
@@ -5298,7 +5347,7 @@ async function togglePlay(){
    if(token!==epoch)return;
    stockAutomationState=Array.from({length:8},()=>({}));stockMixPlayback=Array.from({length:8},()=>({}));
    nextTime=rig.ctx.currentTime+.025;nextCol=nextTick=0;stepTime=15/bpm();swingReturn=null;
-   sections?.start();
+   sections?.start();guestCueBar=-1;
    starting=false;clock=setInterval(schedule,20);
    modulePanel?.command({kind:"start"});
    if(organArmed||rings.recording||padArmed||bassArmed)captureHeld();
@@ -5743,14 +5792,18 @@ if(cardMode && query.get("module")==="buddy-grid"){
  let lowerOctave=0, moduleSlot=0;
   modulePanel=nativeGrid({pack:packName,project:songName,openPacks:kind=>packPicker.open(kind),
    openEffects:shiftKey=>openTrackFX({shiftKey}),openGridFx:openGridFX,notify:msg,openTrackTwoPicker,closeTrackTwoPicker,resetTrackTwo:()=>{releaseTrackTwoSession();render();},
-   toggleBassRecord:()=>{if(bassFocused())toggleRecord();},
+   toggleBassRecord:()=>{if(bassFocused())toggleRecord();},resetSection:resetGuestSection,cueAvailability:paintNativeCueStatus,
    applyStart(slot,delta){
      if(slot===9)updateScan(scan+delta);
      else if(slot===1)changeDial(1,{kind:"macro",lane:0,min:0,max:127},tracks[0].macro[1]+delta);
    },
    saveProject:()=>{finishPad();return save();},reloadProject:()=>loadProject(),
    transport:togglePlay,unlock:()=>rig.enable().catch(error=>msg(error.message)),
-   receive({midi:messages,notes,edits}){
+   receive({midi:messages,notes,edits,cue}){
+     if(cue&&["Verse","Fill"].includes(cue.live)&&
+        (cue.pending===null||["Verse","Fill"].includes(cue.pending)&&cue.pending!==cue.live)){
+       guestSection=cue;paintNativeCueStatus();
+     }else resetGuestSection();
      let label="";
      for(const word of messages){
        const status=word&255,control=(word>>>8)&127,value=(word>>>16)&127;

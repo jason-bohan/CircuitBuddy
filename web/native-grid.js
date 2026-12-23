@@ -2,7 +2,7 @@ import {bindHeldButton} from "./rhythm-gestures.js";
 
 // The stock pack picker belongs to the host. Inside Buddy Grid the same panel
 // layout sends edges to the Thumb image and displays its framebuffer.
-export function nativeGrid({pack, project, openPacks, openEffects, openGridFx, notify, applyStart, openTrackTwoPicker, closeTrackTwoPicker, resetTrackTwo, toggleBassRecord, transport, unlock, receive, saveProject, reloadProject}) {
+export function nativeGrid({pack, project, openPacks, openEffects, openGridFx, notify, applyStart, openTrackTwoPicker, closeTrackTwoPicker, resetTrackTwo, toggleBassRecord, resetSection, cueAvailability, transport, unlock, receive, saveProject, reloadProject}) {
   const original = document.querySelector(".rhythm-case");
   const panel = original.cloneNode(true);
   const find = id => panel.querySelector("#" + id);
@@ -83,6 +83,10 @@ export function nativeGrid({pack, project, openPacks, openEffects, openGridFx, n
   let guestSampleHeld = false, sampleChord = false, pendingPanelInputs = 0, dragStart = null;
   const heldPads = new Set(), heldPanelKeys = new Set();
   let wtsRoll = false, rollEpoch = 0, pendingRollInputs = 0, guestHeldPads = [];
+  function canCueSection() {
+    return Boolean(token&&!failed&&!exited&&!panel.hidden&&!document.hidden&&!shiftHeld&&
+      panel.dataset.running==="true"&&!pendingRollInputs&&!heldPanelKeys.size&&!heldPads.size);
+  }
   function rollReady() {
     return token && !failed && !exited && !panel.hidden && !document.hidden && !shiftHeld &&
       wtsRoll && guestSlot === 9 && trackTwoEngine === "WTS" && !pendingRollInputs &&
@@ -105,6 +109,7 @@ export function nativeGrid({pack, project, openPacks, openEffects, openGridFx, n
     paintRelative(pitchInput, pitchPointer, ready, "Pitch");
     paintRelative(lengthInput, lengthPointer, ready, "Length");
     paintStart();
+    cueAvailability?.();
   }
   function invalidateRoll(reset = false) {
     rollEpoch++;
@@ -269,6 +274,7 @@ export function nativeGrid({pack, project, openPacks, openEffects, openGridFx, n
   }
   function fail(error) {
     failed = true;
+    resetSection?.();
     clearInterval(poll);
     resetTrackTwo();
     invalidateStart(); invalidateRoll(true);
@@ -457,6 +463,7 @@ export function nativeGrid({pack, project, openPacks, openEffects, openGridFx, n
   }, 200);
   function close() {
     generation++;
+    resetSection?.();
     clearInterval(poll);
     const session = token;
     token = "";
@@ -475,6 +482,15 @@ export function nativeGrid({pack, project, openPacks, openEffects, openGridFx, n
     close,
     afterPanelInput,
     ownsSelection() { return !exited; },
+    canCueSection,
+    cueSection(index) {
+      if (!canCueSection() || ![0, 1].includes(index)) return false;
+      // A single accessible button submits the same physical chord, not an
+      // independent browser cue. The guest confirmation owns all display/audio.
+      for (const [group,pad,value] of [[2,13,1],[1,index,446],[1,index,0],[2,13,0]])
+        command({kind:"panel",group,index:pad,value});
+      return true;
+    },
     cancelTrackTwoHold,
     startTarget(route) {
       if (startRoute?.slot !== route?.slot) startEpoch++;
