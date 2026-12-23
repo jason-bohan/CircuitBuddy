@@ -146,6 +146,7 @@ namespace
 	public:
 		static constexpr TWord Limit = 0x40000;
 		struct Operand { char area; uint8_t mode; uint8_t r, n; int32_t disp; TWord abs; bool rd, wr; };
+		static constexpr TWord ExtShared = 0x300000;   // --share-ext: external memory both cores see (the samples)
 		struct Decoded { std::vector<Operand> ops; bool writesHtx = false, rti = false, writesShared = false; };
 
 		explicit OperandDecoder(Memory& _mem) : m_mem(_mem), m_disasm(m_opcodes), m_at(Limit, -1) {}
@@ -189,7 +190,7 @@ namespace
 				}
 				else { ++unparsed; continue; }
 				if(op.area == 'x' && op.mode == 0 && op.abs == SHI::HTX && op.wr) d.writesHtx = true;
-				if(op.wr && (op.mode != 0 || (op.abs >= 0x30000 && op.abs < 0x38000))) d.writesShared = true;   // may write it
+				if(op.wr && (op.mode != 0 || (op.abs >= 0x30000 && op.abs < 0x38000) || op.abs >= ExtShared)) d.writesShared = true;   // may write it
 				d.ops.push_back(op);
 			}
 			at = static_cast<int32_t>(m_decoded.size());
@@ -384,9 +385,10 @@ int main(int argc, char** argv)
 {
 	std::string bootPath, framesPath, outPath, timesPath, core1Path, wavPath, bytesPath;
 	std::vector<std::string> peekSpecs, watchSpecs, dumpSpecs;
-	bool romBoot = false, useJit = false, trace = true, shiLevel = false;
+	bool romBoot = false, useJit = false, trace = true, shiLevel = false, holdFull = false, shareExt = false;
 	std::string strobe = "none";
 	TWord memWords = 0x400000;      // --mem-words: X/Y/P words per core. The sample upload addresses words past 0x400000
+	double holdMaxUs = 2e6;         // --hold-max-us: how long the run may go on to drain a held feed
 	double spiHz = 21e6;            // --bytes: SPI2 clock. The recorder stamps a DMA burst's bytes with one time; the wire does not
 	double mips = 245.76;           // 163,840 cycles per 32-frame block at 48,046.875 Hz (Arrhythmia's budget)
 	double runUs = 200000;          // without frames: how long to run after boot
@@ -408,12 +410,15 @@ int main(int argc, char** argv)
 		else if(a == "--strobe") strobe = next();
 		else if(a == "--no-trace") trace = false;
 		else if(a == "--shi-level") shiLevel = true;
+		else if(a == "--hold-full") holdFull = true;
+		else if(a == "--share-ext") shareExt = true;
+		else if(a == "--hold-max-us") holdMaxUs = std::stod(next());
 		else if(a == "--core1") core1Path = next();
 		else if(a == "--wav") wavPath = next();
 		else if(a == "--peek") peekSpecs.push_back(next());
 		else if(a == "--watch") watchSpecs.push_back(next());
 		else if(a == "--dump") dumpSpecs.push_back(next());
-		else { std::cerr << "usage: rhythm_dsp --boot FILE [--boot-times FILE] [--rom-boot] [--jit] [--frames FILE | --bytes FILE] [--strobe none|irqa|irqb|irqd|pc8|pc8low] [--shi-level] [--no-trace] [--core1 FILE] [--wav FILE] [--peek A:ADDR:N] [--watch A:ADDR:N] [--dump A:ADDR:N:FILE] [--mips N] [--spi-hz N] [--mem-words N] [--run-us N] [--out FILE]\n"; return 2; }
+		else { std::cerr << "usage: rhythm_dsp --boot FILE [--boot-times FILE] [--rom-boot] [--jit] [--frames FILE | --bytes FILE] [--strobe none|irqa|irqb|irqd|pc8|pc8low] [--shi-level] [--hold-full] [--share-ext] [--no-trace] [--core1 FILE] [--wav FILE] [--peek A:ADDR:N] [--watch A:ADDR:N] [--dump A:ADDR:N:FILE] [--mips N] [--spi-hz N] [--mem-words N] [--run-us N] [--out FILE]\n"; return 2; }
 	}
 	const std::map<std::string, int> strobeVectors{{"none", -1}, {"irqa", 0x10}, {"irqb", 0x12}, {"irqd", 0x16}, {"pc8", -2}, {"pc8low", -3}};
 	if(strobe == "ss") { std::cerr << "--strobe ss: dsp56300's SHI has no slave-select input to drive, so it cannot be modelled\n"; return 2; }
@@ -569,6 +574,7 @@ int main(int argc, char** argv)
 		if(tStart < 0) tStart = frames.empty() ? 0 : frames.front().us;   // no boot times: frames start at once
 		traceNow = [&] { return tStart + static_cast<double>(dsp.getInstructionCounter()) / mips; };
 
+		double holdInstr = 0; bool held = false; uint64_t holds = 0;   // --hold-full
 		bool inRom = false;   // --rom-boot: the program jumped into the boot ROM ($FFxxxx), which the harness stands in for
 		size_t next = 0;
 		uint64_t unread = 0, sent = 0, framesUnread = 0, strobeRaised = 0, strobeRefused = 0;
@@ -598,7 +604,18 @@ int main(int argc, char** argv)
 			}
 		};
 		// A word that arrives while the FIFO is full is lost (HROE): count them
-		auto noteFull = [&]() { if((shi.read(SHI::HCSR) >> SHI::HCSR_HRFF) & 1) ++overruns; };
+		// ... by 100 ms of trace time, word size and command/data, for the OVERRUNS line
+		std::map<std::string, uint64_t> overrunBins;
+		double feedUs = 0; bool feedCommand = false;
+		auto noteFull = [&]()
+		{
+			if(!((shi.read(SHI::HCSR) >> SHI::HCSR_HRFF) & 1)) return;
+			++overruns;
+			const TWord hm = (shi.read(SHI::HCSR) >> SHI::HCSR_HM0) & 3;
+			std::ostringstream k;
+			k << static_cast<long>(feedUs / 100000) * 100 << "ms/" << (hm == 0 ? 8 : hm == 1 ? 16 : 24) << (feedCommand ? "c" : "d");
+			++overrunBins[k.str()];
+		};
 		auto deliver = [&](const Feed& f)
 		{
 			if(f.isByte)
@@ -619,6 +636,7 @@ int main(int argc, char** argv)
 		};
 		deliverWord = [&](const Feed& f)
 		{
+			feedUs = f.us; feedCommand = f.command;
 			if(!f.frame)
 			{
 				if((shi.read(SHI::HCSR) >> SHI::HCSR_HRNE) & 1) ++unread;   // the previous word is still waiting
@@ -810,7 +828,7 @@ int main(int argc, char** argv)
 		Mirror mirror0, mirror1;
 		// Note the shared words the instruction at PC will write (before it runs), once per instruction
 		std::unordered_map<uint32_t, std::array<uint64_t, 2>> reads1;   // core 1: area:address -> reads, reads that found non-zero
-		auto noteShared = [&reads1](DSP& self, OperandDecoder& dec, Mirror& m, bool trackReads = false)
+		auto noteShared = [&reads1, &shareExt, &memWords](DSP& self, OperandDecoder& dec, Mirror& m, bool trackReads = false)
 		{
 			if(self.getInstructionCounter() == m.last) return;
 			m.last = self.getInstructionCounter();
@@ -832,13 +850,19 @@ int main(int argc, char** argv)
 			{
 				if(!op.wr) continue;
 				const TWord a = OperandDecoder::address(op, self.readRegs());
-				if(a >= 0x30000 && a < 0x38000) m.pending.push_back(a);
+				if((a >= 0x30000 && a < 0x38000) || (shareExt && a >= OperandDecoder::ExtShared && a < memWords)) m.pending.push_back(a);
 			}
 		};
 		// ... and copy them to the other core once it has run
 		auto flushShared = [&sharedRef](Memory& from, Mirror& m, DSP& to, OperandDecoder& toDec)
 		{
-			for(const TWord a : m.pending) { const TWord v = from.get(MemArea_P, a); to.memWriteP(a, v); sharedRef[a - 0x30000] = v; toDec.forget(a); ++m.words; }
+			for(const TWord a : m.pending)
+			{
+				const TWord v = from.get(MemArea_P, a);
+				to.memWriteP(a, v);
+				if(a < 0x38000) { sharedRef[a - 0x30000] = v; toDec.forget(a); }
+				++m.words;
+			}
 			m.pending.clear();
 		};
 		if(c1)
@@ -855,8 +879,25 @@ int main(int argc, char** argv)
 		}
 		// Every simulated millisecond, compare the whole shared window in both cores with what they last agreed on, and
 		// copy any word one of them changed that the instruction mirror did not see (DMA, or an operand it missed)
+		uint64_t extWords = 0, extSyncs = 0;
+		std::vector<TWord> extRef;
+		auto syncExt = [&]()
+		{
+			// --share-ext: copy external words one core changed that the instruction mirror missed (interrupt steps)
+			if(extRef.empty()) extRef.assign(memWords - OperandDecoder::ExtShared, 0);
+			++extSyncs;
+			for(TWord i = 0; i < memWords - OperandDecoder::ExtShared; ++i)
+			{
+				const TWord a = OperandDecoder::ExtShared + i, v0 = memory.get(MemArea_P, a), v1 = c1->memory.get(MemArea_P, a);
+				if(v0 == v1) { extRef[i] = v0; continue; }
+				if(v0 != extRef[i]) { c1->dsp.memWriteP(a, v0); extRef[i] = v0; }
+				else { dsp.memWriteP(a, v1); extRef[i] = v1; }
+				++extWords;
+			}
+		};
 		auto syncWindow = [&]()
 		{
+			if(shareExt && windowSyncs % 20 == 0) syncExt();
 			++windowSyncs;
 			for(TWord i = 0; i < 0x8000; ++i)
 			{
@@ -873,6 +914,8 @@ int main(int argc, char** argv)
 		std::vector<std::string> watchLog;
 		uint64_t watchDropped = 0;
 		TWord lastHcsr = 0xffffffff;
+		int lastShiIpl = -100;
+		double iplOffUs = -1; std::map<TWord, uint64_t> afterOffPcs;   // where core 0 runs for 200 ms after it masks the SHI
 		std::vector<std::string> allSpecs(peekSpecs);
 		for(const auto& w : watchSpecs) allSpecs.push_back("!" + w);
 		for(auto spec : allSpecs)
@@ -920,6 +963,17 @@ int main(int argc, char** argv)
 					if(watchLog.size() < 4000) watchLog.push_back(w.str()); else ++watchDropped;
 					lastHcsr = h;
 				}
+				// the SHI receive interrupt's priority (IPRP): -1 means the core has masked it
+				const int ipl = int(dsp.getInterruptLevel(0x44));
+				if(iplOffUs >= 0 && nowUs < iplOffUs + 200000) ++afterOffPcs[dsp.getPC().toWord()];
+				if(ipl != lastShiIpl)
+				{
+					std::ostringstream w;
+					w << "WATCH " << static_cast<uint64_t>(nowUs) << " shi_rx_ipl " << ipl << " pc " << hex6(dsp.getPC().toWord());
+					if(ipl < 0) iplOffUs = nowUs;
+					if(watchLog.size() < 4000) watchLog.push_back(w.str()); else ++watchDropped;
+					lastShiIpl = ipl;
+				}
 			}
 		};
 		uint64_t nextPeek = 0;
@@ -947,8 +1001,12 @@ int main(int argc, char** argv)
 			const bool waiting = (shi.read(SHI::HCSR) >> SHI::HCSR_HRNE) & 1;
 			while(next < feed.size())
 			{
-				const double due = (feed[next].us - tStart) * mips;
+				const double due = (feed[next].us - tStart) * mips + holdInstr;
 				if(due > now) return traceOn || waiting ? 1u : static_cast<uint32_t>(std::min(4096.0, std::max(1.0, due - now)));
+				// --hold-full: the main chip waits on the DSP's HREQ (ready) while the receive FIFO is full, as the
+				// recorder's stand-in never made it do: hold the feed and move everything after it later
+				if(holdFull && feed[next].frame && ((shi.read(SHI::HCSR) >> SHI::HCSR_HRFF) & 1)) { held = true; return 1u; }
+				if(held) { holdInstr += now - due; held = false; ++holds; }
 				deliver(feed[next++]);
 			}
 			return traceOn || waiting ? 1u : 4096u;
@@ -1087,6 +1145,9 @@ int main(int argc, char** argv)
 			for(auto& pk : peeks) pk.atFirst = peekRead(pk);
 			if(trace) startTrace();
 			runUntil(frames.back().us + 100);
+			// --hold-full: keep going while the held feed drains, at most --hold-max-us longer
+			for(double extra = 0; holdFull && next < feed.size() && extra < holdMaxUs && !stalled; extra += 1000)
+				runUntil(frames.back().us + 100 + extra + 1000);
 			traceOn = false;
 			printDma("DMA_AT_END");
 			for(auto& pk : peeks)
@@ -1128,6 +1189,19 @@ int main(int argc, char** argv)
 			if(!bytesPath.empty())
 				o << "BYTES words_8bit " << wordsBySize[1] << " words_16bit " << wordsBySize[2] << " words_24bit " << wordsBySize[3]
 				  << " fifo_full_drops " << fifoFullDrops << " partial_bytes_dropped " << partialBytes << " transfers " << (frames.size() - 1) << "\n";
+			o << "HOLDS " << holds << " held_us " << holdInstr / mips << " feed_left " << (feed.size() - next) << "\n";
+			if(!afterOffPcs.empty())
+			{
+				std::vector<std::pair<uint64_t, TWord>> v;
+				for(const auto& kv : afterOffPcs) v.push_back({kv.second, kv.first});
+				std::sort(v.rbegin(), v.rend());
+				o << "AFTER_SHI_MASKED distinct " << v.size() << " top";
+				for(size_t i = 0; i < v.size() && i < 16; ++i) o << " " << hex6(v[i].second) << "=" << v[i].first;
+				o << "\n";
+			}
+			o << "OVERRUNS";
+			for(const auto& kv : overrunBins) o << " " << kv.first << "=" << kv.second;
+			o << "\n";
 			o << "SHI overruns " << overruns << " dma_requests " << dmaShiRequests << " level_interrupts " << levelInterrupts << "\n";
 			o << "FRAMES sent " << sent << "/" << frames.size() << " shi_enabled " << shi.isEnabled()
 			  << " unread_when_next_came " << framesUnread << " hroe " << ((shi.read(SHI::HCSR) >> SHI::HCSR_HROE) & 1)
@@ -1237,7 +1311,7 @@ int main(int argc, char** argv)
 			o << "CORE1 instructions " << c1->dsp.getInstructionCounter() << " pc " << hex6(c1->dsp.getPC().toWord())
 			  << " boot_words_fed " << next1 << "/" << feed1.size() << " shared_words_mirrored core0_to_core1 " << mirror0.words
 			  << " core1_to_core0 " << mirror1.words << " htx_written " << (c1->periphX.getSHI().hasTxData() ? 1 : 0)
-			  << " window_syncs " << windowSyncs << " window_words_copied " << windowWords << " esai_tx_frames " << esaiTx1 << "\n";
+			  << " window_syncs " << windowSyncs << " window_words_copied " << windowWords << " ext_syncs " << extSyncs << " ext_words_copied " << extWords << " esai_tx_frames " << esaiTx1 << "\n";
 			if(!pcHist1.empty())
 			{
 				std::vector<std::pair<uint64_t, TWord>> h1;

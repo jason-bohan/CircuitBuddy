@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from chain import Chain, build_serve_host, lane_storage, node_ok, hub_covered, hub_gap  # noqa: E402
+from chain import Chain, build_serve_host, lane_storage, node_ok, hub_covered  # noqa: E402
 from rhythm_standin import engine_status  # noqa: E402
 
 try:
@@ -129,7 +129,7 @@ class Track8ModuleChain(EnginePickerHarness):
     card's engine status: the bridge offers Formant, but only on one slot."""
     track8_module = "formant"
 
-    @hub_gap(2)
+    @hub_covered('tests/linked/test_hub_track8_ownership.py')
     def test_track_8_takes_the_packs_formant_and_a_second_is_refused(self):
         c = self.c
         self.assertIn([3, 1], self.cb(104), "the bridge told the FM-1 the engine is available")
@@ -157,7 +157,7 @@ class Track8ModuleChain(EnginePickerHarness):
         self.assertEqual((self.rack_type(2), self.rack_type(7)), (BASS, FORMANT))
         self.assertEqual(c.rhythm.pattern_writes, [])
 
-    @hub_gap(2)
+    @hub_covered('tests/linked/test_hub_track8_ownership.py')
     def test_non_formant_engine_owns_track_8_without_replacing_it(self):
         c = Chain(self.host, lane_storage(), track8_module="rings")
         self.addCleanup(c.close)
@@ -204,7 +204,7 @@ class Track8DelayedChain(EnginePickerHarness):
         self.assertEqual(self.cb(67,before),[])
         self.assertEqual(self.rack_type(7),0)
 
-    @hub_gap(2)
+    @hub_covered('tests/linked/test_hub_track8_ownership.py')
     def test_delayed_owner_refuses_both_faces_and_never_applies_the_old_choice(self):
         c = self.c
         self.attempt_from_both_faces()
@@ -219,7 +219,7 @@ class Track8DelayedChain(EnginePickerHarness):
         self.attempt_from_both_faces()
         self.assertEqual(c.rhythm.pattern_writes,[])
 
-    @hub_gap(2)
+    @hub_covered('tests/linked/test_hub_track8_ownership.py')
     def test_verified_sample_only_reopens_track_8_for_a_fresh_choice(self):
         c = self.c
         self.attempt_from_both_faces()

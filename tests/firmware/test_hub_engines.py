@@ -97,8 +97,12 @@ class HubEngines(unittest.TestCase):
         self.assertFalse(result.failures, "\n".join(result.failures))
 
     def test_every_track_three_to_eight_takes_each_fm1_engine(self):
+        from rhythm_standin import engine_status
         rig = HubRig()
         rig.rhythm_tap(SAMPLE)
+        settings = [0xF0, 0x00, 0x20, 0x29, 0x01, 0x63, 0x09, *range(8), *([0] * 10), 7, 0xF7]
+        rig.rhythm_sysex(settings)
+        rig.rhythm_sysex(engine_status("samples", 7))
         pages = {WTS: CB_SYNTH, BASS: CB_BASS, CHORD: CB_CHORD, FM: CB_FM, ORGAN: CB_ORGAN}
         picks = [(3, WTS), (4, BASS), (5, CHORD), (6, FM), (7, ORGAN), (8, CHORD)]
         for n, kind in picks:

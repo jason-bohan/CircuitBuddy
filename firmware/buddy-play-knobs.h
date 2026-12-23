@@ -47,7 +47,7 @@ static unsigned bp_voice_choice(void){
 enum { BP_SESSION_CORE_BYTES=16, BP_SESSION_BYTES=BP_SESSION_CORE_BYTES+1 };
 _Static_assert(BPK_PAIRS*7==126 && BPK_VOICES==BPK_PAIRS+1 && BPK_COUNT==BPK_VOICES+1,
                "Update Buddy Play preset packing");
-static uint8_t bp_session_knobs[BP_NAMES][BP_SESSION_BYTES];
+static uint8_t bp_session_knobs[BP_NAMES][BP_SESSION_BYTES] PLAT_SPARE;
 static uint8_t *bp_preset_row(unsigned preset){
     return preset<BP_NAMES?bp_session_knobs[preset]:0;
 }

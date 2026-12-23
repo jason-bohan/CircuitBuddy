@@ -109,6 +109,16 @@ class HubRig:
         self._send(self.rhythm.knob(index, delta))
         self.frames(2)
 
+    def rhythm_sysex(self, msg):
+        """Inject a SysEx message from the Rhythm into the FM-1's USB host."""
+        for i in range(0, len(msg), 3):
+            chunk = msg[i:i + 3]
+            cin = 4 if i + 3 < len(msg) else 4 + len(chunk)
+            if i and (i // 3) % 48 == 0:
+                self.script.append("wait 2")
+            self.script.append("usbh pkt " + (bytes([cin]) + bytes(chunk).ljust(3, b"\0")).hex())
+        self.frames(2)
+
     def sent_cc(self, control):
         """Values of Buddy Grid's channel-16 words (AF control value) sent so far."""
         return [v for s, c, v in self.sent if s == 0xAF and c == control]

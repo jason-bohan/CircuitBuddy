@@ -320,9 +320,10 @@ let kit;
 mountDrumKit(()=>kit);
 const kitPanel=document.querySelector("#kitPanel"),kitPack=document.querySelector("#kitPack"),
       kitProject=document.querySelector("#kitProject"),followProjectBtn=document.querySelector("#followProject");
-let kitLinkState=null,kitListTicket=0,kitChoiceNeedsRefresh=false;
+let kitLinkState=null,kitListTicket=0,kitChoiceNeedsRefresh=false,kitListedPack=null;
 function resetKitChoices(){
   kitListTicket++;
+  kitListedPack=null;
   kitPack.replaceChildren();
   kitProject.replaceChildren();kitProject.disabled=true;followProjectBtn.disabled=true;
 }
@@ -340,7 +341,9 @@ async function loadKitPacks(){
   try{
     const packs=await owner.packs();
     if(!current()||!packs.length)return;
-    const id=packs[0].id,projects=await owner.projects(id);
+    const id=packs[0].id;
+    kitListedPack=id;
+    const projects=await owner.projects(id);
     if(!current())return;
     options(kitPack,packs);
     options(kitProject,[{id:"",name:projects.length?"Choose current project":"No saved projects"},...projects]);
@@ -357,9 +360,15 @@ async function loadKitPacks(){
     else status.textContent=e.message;
   }
 }
-function invalidateProjectChoice(){
+function invalidateProjectChoice(info){
+  // An observed Settings reply only invalidates when it disagrees with the
+  // listed pack (or an in-flight project listing for that pack).
+  if(info && info.packObserved!==undefined){
+    const shown=kitListedPack!==null ? kitListedPack : (kitPack.value ? Number(kitPack.value) : null);
+    if(shown===null || shown===info.packObserved)return;
+  }
   // Revoke both an explicit-but-not-yet-followed choice and any late listing.
-  // A program change is an observation, never a confirmed project identity.
+  // A program change or pack switch is an observation, never a confirmed project identity.
   kitChoiceNeedsRefresh=true;
   resetKitChoices();
   if(!kit?.transportState().playing && kitPanel.open)void loadKitPacks();
@@ -374,15 +383,22 @@ followProjectBtn.onclick=async()=>{
   const owner=kit,ticket=kitListTicket;
   kitProject.disabled=true;chooseKitProject();
   try{await owner.follow(Number(kitPack.value),Number(kitProject.value));}
-  catch(e){if(owner===kit&&ticket===kitListTicket)status.textContent=e.message;}
+  catch(e){
+    if(owner===kit && (ticket===kitListTicket || e?.packChanged))status.textContent=e.message;
+  }
   finally{
-    if(owner===kit&&ticket===kitListTicket){kitProject.disabled=false;chooseKitProject();syncStatusBar();}
+    if(owner===kit){
+      if(ticket===kitListTicket){kitProject.disabled=false;chooseKitProject();}
+      syncStatusBar();
+    }
   }
 };
 document.querySelector("#assignKit").onclick=async()=>{
   if(!kit||!kitPack.value)return;
-  try{await kit.assign(Number(kitPack.value));}catch(e){status.textContent=e.message;}
-  syncStatusBar();
+  const owner=kit,ticket=kitListTicket;
+  try{await owner.assign(Number(kitPack.value));}
+  catch(e){if(owner===kit && (ticket===kitListTicket || e?.packChanged))status.textContent=e.message;}
+  if(owner===kit)syncStatusBar();
 };
 document.querySelector("#stopKit").onclick=()=>{kit?.forget();status.textContent="Kit follow stopped.";syncStatusBar();};
 midiPanic.onclick=()=>{

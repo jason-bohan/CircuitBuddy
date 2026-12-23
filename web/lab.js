@@ -3216,8 +3216,14 @@ function paintLiveDrumRepeat(){
  for(const [rate,pad] of liveRatePads.entries())pad.setAttribute("aria-pressed",String(liveRepeat.rate===rate));
  liveLatchPad.setAttribute("aria-pressed",String(liveRepeat.latch));
 }
+const heldPadKeys=new Map();
 function bindLiveDrumHold(button,press,release){
- let key=null;
+ function releaseKey(cancelled){
+   const key=heldPadKeys.get(button);
+   if(!key)return;
+   heldPadKeys.delete(button);
+   release(key.owner,cancelled);
+ }
  button.onpointerdown=e=>{
    if(e.button!==0)return;
    if(e.isTrusted){e.preventDefault();button.setPointerCapture(e.pointerId);}
@@ -3227,13 +3233,17 @@ function bindLiveDrumHold(button,press,release){
  button.onkeydown=e=>{
    if(!["Space","Enter"].includes(e.code))return;
    e.preventDefault();
-   if(!e.repeat&&key===null){key=Symbol(e.code);press(key,0,e.timeStamp);}
+   if(e.repeat||heldPadKeys.has(button))return;
+   const owner=Symbol(e.code);
+   heldPadKeys.set(button,{code:e.code,owner});
+   press(owner,0,e.timeStamp);
  };
  button.onkeyup=e=>{
    if(!["Space","Enter"].includes(e.code))return;
-   e.preventDefault();if(key!==null){release(key);key=null;}
+   e.preventDefault();
+   if(heldPadKeys.get(button)?.code===e.code)releaseKey(false);
  };
- button.onblur=()=>{if(key!==null){release(key,true);key=null;}};
+ button.onblur=()=>releaseKey(true);
 }
 for(let i=0;i<32;i++){
  const button=el("button",liveDrumGrid,"pad");
@@ -5050,6 +5060,8 @@ for(const event of ["keydown","keyup"])window.addEventListener(event,e=>{
  paintShift();
 });
 function cancelPanelButtons(){
+ // Window blur can swallow keyup without blurring the focused pad.
+ heldPadKeys.clear();
  const wasRecording=stockDrumRecordArmed||sliceRecordArmed||stockMacroRecordArmed||stockSampleFlipRecordArmed||stockMixerRecordArmed||keyboardRecordArmed;
  disarmStockMixer();disarmStockMacro();disarmSampleFlipRecord();disarmKeyboardRecord();
  stockDrumRecordArmed=false;

@@ -63,11 +63,22 @@ static void hub_release(void){
 }
 static void hp_drop_focus(void);
 static void hub_reset(void){hub_release();hub_focus=0;hp_drop_focus();}
-/* Choose engine on the hub offers what the FM-1 plays alone: Drum Kit, then WTS to Organ. */
-static void hub_step(int sel){cb_slot_kind=1+cb_bound((int)cb_slot_kind-1+sel,6);}
+static int hub_track8_is_formant(void);
+static int hub_track8_guard(unsigned slot,unsigned kind);
+static void hub_formant_open(void);
+static void hub_track8_focus_status(void);
+/* Choose engine on the hub offers what the FM-1 plays alone: Drum Kit, then WTS to Organ.
+   When the active pack publishes Formant on Track 8, Track 8 stays locked to Formant. */
+static void hub_step(int sel){
+    if(cb_slot_number==7 && hub_track8_is_formant()){cb_slot_kind=8;return;}
+    cb_slot_kind=1+cb_bound((int)cb_slot_kind-1+sel,6);
+}
 static void hub_choose(void){
     unsigned slot=cb_slot_number,kind=cb_slot_kind;
-    if(slot<2 || slot>7 || kind<1 || kind>7)return;
+    if(slot<2 || slot>7 || kind<1 || kind>8)return;
+    if(hub_track8_guard(slot,kind))return;
+    if(slot==7 && hub_track8_is_formant()){hub_formant_open();return;}
+    if(kind>7)return;
     hub_release();
     cb_assign_track(slot,kind);
     hub_focus=(uint8_t)slot;
@@ -94,7 +105,7 @@ static int hp_event(unsigned status,unsigned key,unsigned v);   /* hub-parts.h: 
 /* A Buddy Grid word that the bridge would answer; 1 when it is handled here. */
 static int hub_event(unsigned status,unsigned key,unsigned v){
     if(hp_event(status,key,v))return 1;
-    if(hub_formant_event(status,key,v))return status==0xaf && key==119?0:1;   /* Formant on Track 8 */
+    if(hub_formant_event(status,key,v))return status==0xaf && key==119?0:1;   /* Formant / Track 8 guard */
     if(status==0xaf && key==119 && v>=9 && v<=15){
         unsigned slot=v==9?1:v-8;
         const unsigned same=slot==hub_focus;
@@ -112,7 +123,10 @@ static int hub_event(unsigned status,unsigned key,unsigned v){
             cb_focus_slot(slot,track_kind[slot-2]);
             if(track_kind[slot-2]==1)hub_kit_view();
         }
-        else hub_open(slot);
+        else{
+            if(!(same && cb_page==CB_SLOT && cb_slot_number==slot))hub_open(slot);
+            if(slot==7)hub_track8_focus_status();
+        }
         return 0;                /* the dock's own row handling still sees it */
     }
     if(status==0xaf && key==108){
