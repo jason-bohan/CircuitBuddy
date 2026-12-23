@@ -536,13 +536,31 @@ class BuddyPlayZones(unittest.TestCase):
         self.assertEqual(slots, {"2": [3, 5], "3": [4, 6]})
         self.assertEqual(sorted(re.findall(r"ms: (9[23] 3C)", midi)), ["92 3C", "93 3C"])
 
+    def test_soft_keys_take_the_soft_layer_and_loud_keys_alternate_round_robins(self):
+        # #639: a mono preset's soft layer and second round robin at middle C.
+        rows = [(3, "03_Ember Bass.wav"), (4, "04_Ember Bass soft.wav"), (5, "05_Ember Bass rr.wav")]
+        events = self.play(["key 7 down 30", "key 7 up", "wait 300",
+                            "key 7 down 110", "key 7 up", "wait 300",
+                            "key 7 down 110", "key 7 up", "wait 300",
+                            "key 7 down 110", "key 7 up"], rows=rows)
+        self.assertEqual([v for k, v in events if k == "slot"], [3, 4, 5, 3, 5])
+        self.assertEqual([v for k, v in events if k == "on"], [60] * 4)
+
+    def test_layers_stay_at_middle_c_and_need_their_takes(self):
+        rows = self.ROWS + [(6, "06_Ember Bass soft.wav")]
+        # High C keeps its own take at any velocity; without an rr take loud keys repeat middle C.
+        events = self.play(["tap OCT+", "tap OCT+", "key 7 down 30", "key 7 up", "wait 300",
+                            "tap OCT-", "tap OCT-", "key 7 down 110", "key 7 up", "wait 300",
+                            "key 7 down 110", "key 7 up"], rows=rows)
+        self.assertEqual([v for k, v in events if k == "slot"], [3, 5, 3])
+
     def test_zone_names_are_not_other_presets(self):
         import sys
         sys.path.insert(0, str(ROOT / "tools"))
         from play_presets import ALIASES
         names = {n.lower() for n in ALIASES.values()}
         for n in names:
-            for sfx in (" lo", " hi", " r", " lo r", " hi r"):
+            for sfx in (" lo", " hi", " r", " lo r", " hi r", " soft", " rr"):
                 self.assertNotIn(n + sfx, names)
 
 

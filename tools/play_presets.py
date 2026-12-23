@@ -384,13 +384,19 @@ def render(identity, index):
     return folder / f"{index}.wav"
 
 
-def render_held(identity, seconds, note=60, velocity=127, tail=0.6):
-    """One note held for `seconds`, then `tail` seconds of release, as a cached stereo WAV."""
+RR_GAP = 4.0    # seconds between the hits that step Play's round robin, for tails to decay
+
+
+def render_held(identity, seconds, note=60, velocity=127, tail=0.6, round_robin=0):
+    """One note held for `seconds`, then `tail` seconds of release, as a cached stereo WAV.
+    With `round_robin` N, N short hits first step Play's own round-robin counter in the same
+    plug-in run, and the held note that follows plays its take N+1 (#639)."""
     preset = next((entry for entry in catalog() if entry["id"] == identity), None)
-    if preset is None or not 0.5 <= seconds <= 30:
+    if preset is None or not 0.5 <= seconds <= 30 or not 0 <= round_robin <= 3:
         raise ValueError("Unknown preset or hold length")
     folder = CACHE / identity
-    target = folder / f"held-{note}-{velocity}-{round(seconds * 1000)}.wav"
+    rr = f"-rr{round_robin}" if round_robin else ""
+    target = folder / f"held-{note}-{velocity}-{round(seconds * 1000)}{rr}.wav"
     with host_lock():
         if not target.is_file():
             from pedalboard import load_plugin
@@ -399,13 +405,19 @@ def render_held(identity, seconds, note=60, velocity=127, tail=0.6):
             apply_preset(plugin, next(p for p in preset_files() if preset_id(p) == identity))
             rate = 48000
             frames = round((seconds + tail) * rate)
-            audio = plugin([(bytes((0x90, note, velocity)), 0.0), (bytes((0x80, note, 0)), seconds)],
-                           sample_rate=rate, duration=(frames + 2) / rate, num_channels=2, buffer_size=64)
+            skip = round(round_robin * RR_GAP * rate)
+            start = skip / rate
+            messages = []
+            for i in range(round_robin):
+                messages += [(bytes((0x90, note, velocity)), i * RR_GAP), (bytes((0x80, note, 0)), i * RR_GAP + 0.2)]
+            messages += [(bytes((0x90, note, velocity)), start), (bytes((0x80, note, 0)), start + seconds)]
+            audio = plugin(messages, sample_rate=rate, duration=(skip + frames + 2) / rate, num_channels=2,
+                           buffer_size=64)
             # The host rounds the duration down to whole frames, sometimes one
             # short. The two spare frames are trimmed off below.
-            if audio.shape[0] != 2 or audio.shape[1] < frames:
+            if audio.shape[0] != 2 or audio.shape[1] < skip + frames:
                 raise RuntimeError("Incomplete stereo render for " + identity)
-            write_wav(target, audio[:, :frames], rate)
+            write_wav(target, audio[:, skip:skip + frames], rate)
     return target
 
 

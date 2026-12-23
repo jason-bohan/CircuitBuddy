@@ -126,6 +126,13 @@ static int direct_writing(void){return direct.job==DR_KNOB_WRITE || direct.job==
 static uint8_t bp_takes[BP_NAMES][BP_ZONES][2] PLAT_POOL;
 static const uint8_t bp_roots[BP_ZONES]={36,60,84};
 static const char *const bp_suffix[BP_ZONES][2]={{" lo"," lo r"},{""," r"},{" hi"," hi r"}};
+/* A mono preset's extra middle-C takes (#639): " soft", its soft velocity layer, and " rr",
+   its second round robin. A slot, 255 absent, 254 duplicated, as above. bp_rr_turn
+   alternates the round robin from one key to the next. */
+#define BP_LAYERS 2u
+static uint8_t bp_layers[BP_NAMES][BP_LAYERS] PLAT_POOL;
+static uint8_t bp_rr_turn PLAT_POOL;
+static const char *const bp_layer_suffix[BP_LAYERS]={" soft"," rr"};
 /* Peaks, never PCM, for each Rhythm row read on this link. An entry is valid
    only for the pack, project and slot it was read under. A repeat tap paints
    it at once, marked as checking, while the full read verifies it. Dropped on
@@ -227,7 +234,7 @@ static void direct_begin(enum direct_job job){
     direct.job=job;direct.deadline=plat_ms()+4000;
     if(job==DR_WAVE){direct_timing.ms=plat_ms();direct_timing.misses=plat_xruns();direct_timing.phase=1;}
     direct.row_count=0;direct.expected=~0u;direct.listed=255;
-    if(job==DR_PLAY_NAMES){memset(direct.bp_found,255,sizeof direct.bp_found);memset(bp_takes,255,sizeof bp_takes);}
+    if(job==DR_PLAY_NAMES){memset(direct.bp_found,255,sizeof direct.bp_found);memset(bp_takes,255,sizeof bp_takes);memset(bp_layers,255,sizeof bp_layers);}
     if(job==DR_PLAY_NAMES || job==DR_KNOB_LIST){bp_ks.slot[0]=bp_ks.slot[1]=255;bp_ks.gen[0]=bp_ks.gen[1]=0;}
     if(job==DR_PART_LIST)hpf_list_reset();
     memset(direct.seen,0,sizeof direct.seen);
@@ -338,7 +345,8 @@ static void direct_directory(unsigned n){
             if(i>11 && i<n && h[i]=='_')i++;else i=11;
             unsigned end=n;while(end>i && !h[end-1])end--;
             /* Each name's takes (tools/stage_buddy_play.py): <name>.wav at middle C, with
-               " lo" or " hi" for low and high C (#635) and " R" for a wide preset's right side (#637). */
+               " lo" or " hi" for low and high C (#635), " R" for a wide preset's right side (#637),
+               and " soft" or " rr" for a mono preset's soft layer and second round robin (#639). */
             unsigned rest=end-i;
             for(unsigned k=0;k<BP_NAMES;k++){
                 const char *name=bp_names[k];
@@ -347,15 +355,15 @@ static void direct_directory(unsigned n){
                 while(j<len && (h[i+j]|32)==(unsigned)(name[j]|32))j++;
                 if(j<len)continue;
                 int hit=-1;
-                for(unsigned t=0;t<BP_ZONES*2u && hit<0;t++){
-                    const char *sfx=bp_suffix[t/2][t%2];
+                for(unsigned t=0;t<BP_ZONES*2u+BP_LAYERS && hit<0;t++){
+                    const char *sfx=t<BP_ZONES*2u?bp_suffix[t/2][t%2]:bp_layer_suffix[t-BP_ZONES*2u];
                     unsigned n=0,m=0;while(sfx[n])n++;
                     if(rest!=len+n+4)continue;
                     while(m<n+4 && (h[i+len+m]|32)==(unsigned)(m<n?sfx[m]:".wav"[m-n]))m++;
                     if(m==n+4)hit=(int)t;
                 }
                 if(hit<0)continue;
-                uint8_t *slot=&bp_takes[k][hit/2][hit%2];
+                uint8_t *slot=hit<(int)(BP_ZONES*2u)?&bp_takes[k][hit/2][hit%2]:&bp_layers[k][hit-(int)(BP_ZONES*2u)];
                 if(*slot!=id)*slot=*slot==255?id:254;
                 if(hit==2)direct.bp_found[k]=*slot;
                 break;
@@ -405,6 +413,7 @@ static void direct_play_picked(void){
         const uint8_t *takes=&bp_takes[k][0][0];
         unsigned twice=0;
         for(unsigned t=0;t<BP_ZONES*2u;t++)twice|=takes[t]==254;
+        for(unsigned t=0;t<BP_LAYERS;t++)twice|=bp_layers[k][t]==254;
         if(twice)dup=1;
         else if(direct.bp_found[k]<128 && (pick==255 || k==direct.bp_choice))pick=k;
     }
