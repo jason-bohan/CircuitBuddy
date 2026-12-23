@@ -3,7 +3,7 @@ import unittest
 
 from test_chord_engine import run
 from test_direct_rhythm import (
-    HOST,
+    LOADED as HOST,
     file_frames,
     file_read,
     kick_wave,

@@ -13,8 +13,12 @@ from test_chord_engine import run
 
 
 PREFIX = [240, 0, 32, 41, 1, 99, 3]
+# The Rhythm names its loaded project only by the Program Change it sends when the project
+# loads (#520): the FM-1 never infers it from the saved-project listing.
+LOAD_A = ["usbh midi CF 04 00", "wait 20"]
 HOST = ["press ENV", "wait 1300", "release ENV", "usbh plug Circuit_Rhythm",
-        "wait 220", "expect direct_connected 1"]
+        "wait 220", "expect direct_connected 1"]   # no project named since the link came up
+LOADED = HOST + LOAD_A                              # the Rhythm has named project 4
 
 
 def frame(data):
@@ -133,7 +137,7 @@ class DirectRhythm(unittest.TestCase):
 
     def test_dock_kit_ignores_abandoned_directory_and_bad_project_crc(self):
         pad = ["usbh midi AF 74 01", "wait 40", "expect cb_page 11"]
-        old = (HOST + ["usbh midi CF 04 00", "wait 40"] + pad + settings() +
+        old = (LOADED + ["usbh midi CF 04 00", "wait 40"] + pad + settings() +
                listing(3, 4, "First.ncs") + file_read(3, 4, native_project(37)) +
                frame(PREFIX + [4]) + frame(PREFIX + [11, 5, 1, 1, 0]))
         sent = self.replay(old + ["usbh midi CF 09 00", "wait 30"] +
@@ -173,7 +177,7 @@ class DirectRhythm(unittest.TestCase):
 
         project = native_project()
         project[0x28cf3] = 54
-        script = (["wait 60"] + HOST + ["usbh midi CF 04 00", "wait 40"] + wire(down) +
+        script = (["wait 60"] + LOADED + ["usbh midi CF 04 00", "wait 40"] + wire(down) +
                   ["expect cb_page 11", "expect dock_kit_hit 7", "expect dock_kit_held 128"] +
                   settings() + listing(3, 4, "First.ncs") + file_read(3, 4, project) +
                   listing(5, 54, "Air Kick.wav") + ["expect dock_kit_ready 1", "shot held.png"] +
@@ -204,7 +208,7 @@ class DirectRhythm(unittest.TestCase):
                          list(file_frames(5, 37, replacement))[:2])
         names = listing(5, 37, title)
         sent = self.replay(
-            HOST + ["usbh midi CF 04 00", "wait 30"] + tap + settings() +
+            LOADED + ["usbh midi CF 04 00", "wait 30"] + tap + settings() +
             listing(3, 4, "Backbeat.ncs") + file_read(3, 4, native_project()) +
             names + file_read(5, 37, original) +
             ["expect cb_page 8", "expect direct_peak 127", "expect direct_job 0"] +
@@ -217,7 +221,7 @@ class DirectRhythm(unittest.TestCase):
     def test_home_or_fx_ignores_a_late_wave_and_new_tap_still_opens_it(self):
         tap = ["usbh midi AF 77 01", "wait 50"]
         a, h, data, footer = file_frames(5, 37, kick_wave())
-        start = (HOST + tap + settings() + listing(3, 4, "Backbeat.ncs") +
+        start = (LOADED + tap + settings() + listing(3, 4, "Backbeat.ncs") +
                  file_read(3, 4, native_project()) + listing(5, 37, "Old.wav") + a + h + data)
         for key, page in (("HOME", 0), ("FX", 1)):
             with self.subTest(key=key):
@@ -243,7 +247,7 @@ class DirectRhythm(unittest.TestCase):
         title = "37_Backbeat Kick.wav"
         checksum = title_checksum(title)
         wave = kick_wave()
-        sent = self.replay(HOST + tap + settings() + listing(3, 4, "04_Backbeat.ncs") +
+        sent = self.replay(LOADED + tap + settings() + listing(3, 4, "04_Backbeat.ncs") +
                     ["expect direct_job 3"] + file_read(3, 4, native_project()) +
                     listing(5, 37, title) + ["expect direct_job 5"] + file_read(5, 37, wave) +
                     ["expect cb_page 8", "expect direct_slot 37", "expect direct_peak 127",
@@ -269,11 +273,42 @@ class DirectRhythm(unittest.TestCase):
                            frame(PREFIX + [4]) + ["expect direct_job 3", "wait 4200", "expect direct_job 0"])
         self.assertIn(PREFIX + [1] + nib(0) + [3, 1, 9, 2, 247], sent)
 
+    def test_reconnect_never_guesses_the_project_from_the_saved_listing(self):
+        """#520: A, unplug, plug back. Whatever the Rhythm now plays (A again, an unsaved B, or
+        nothing told), the FM-1 shows no sample until the Rhythm names its project, even when
+        the card lists only A. Then A or B reads as usual."""
+        tap = ["usbh midi AF 77 01", "wait 50", "expect direct_job 1"]
+        a_title = title_checksum("A Kick.wav")
+        first = (LOADED + tap + settings() + listing(3, 4, "A.ncs") + file_read(3, 4, native_project(37)) +
+                 listing(5, 37, "A Kick.wav") + file_read(5, 37, kick_wave()) +
+                 ["expect direct_slot 37", f"expect direct_title {a_title}"])
+        replug = ["usbh unplug", "wait 60", "usbh plug Circuit_Rhythm", "wait 220",
+                  "expect direct_connected 1", "expect direct_view 2"]
+        hidden = ["expect direct_job 0", "expect direct_view 2"]
+        cases = {
+            # Nothing heard since the link came back: the single saved A proves nothing.
+            "unknown": (tap + settings() + listing(3, 4, "A.ncs") + hidden, 0),
+            # The Rhythm loaded B, which isn't saved: A's file is not B.
+            "unsaved B": (["usbh midi CF 09 00", "wait 20"] + tap + settings() + listing(3, 4, "A.ncs") +
+                          hidden, 0),
+            # The player reselects A on the Rhythm: A reads again (the manual resume).
+            "A again": (["usbh midi CF 04 00", "wait 20"] + tap + settings() + listing(3, 4, "A.ncs") +
+                        file_read(3, 4, native_project(37)) + listing(5, 37, "A Kick.wav") +
+                        file_read(5, 37, kick_wave()) +
+                        ["expect direct_slot 37", f"expect direct_title {a_title}", "expect direct_view 1"], 2),
+        }
+        read_prefix = PREFIX + [1] + nib(0)
+        for name, (after, reads) in cases.items():
+            with self.subTest(case=name):
+                sent = self.replay(first + replug + after)
+                count = sum(msg[:len(read_prefix)] == read_prefix for msg in sent)
+                self.assertEqual(count, 2 + reads, "file reads after the replug")
+
     def test_unplug_during_wave_reads_new_project_before_publishing(self):
         tap = ["usbh midi AF 77 01", "wait 50", "expect direct_job 1"]
         published = ["expect direct_slot 37", "expect direct_peak 127",
                      f"expect direct_title {title_checksum('Kick.wav')}"]
-        initial = (HOST + tap + settings() + listing(3, 4, "First.ncs") +
+        initial = (LOADED + tap + settings() + listing(3, 4, "First.ncs") +
                    file_read(3, 4, native_project()) + listing(5, 37, "Kick.wav") +
                    file_read(5, 37, kick_wave()) + published)
 
@@ -287,7 +322,8 @@ class DirectRhythm(unittest.TestCase):
 
         # Late data and a valid old EOF cannot finish the abandoned transfer.
         reconnect = (["usbh plug Circuit_Rhythm", "wait 220", "expect direct_connected 1"] +
-                     payload[cut:] + eof + ["expect direct_job 0"] + published)
+                     payload[cut:] + eof + ["expect direct_job 0"] + published +
+                     ["usbh midi CF 09 00", "wait 20"])   # the Rhythm loads project B
         ack, header, payload, eof = file_frames(5, 52, kick_wave((32767, 32767)))
         replacement = (tap + settings() + listing(3, 9, "Second.ncs") +
                        file_read(3, 9, native_project(52)) + listing(5, 52, "New.wav") +
@@ -304,7 +340,7 @@ class DirectRhythm(unittest.TestCase):
         tap = ["usbh midi AF 77 01", "wait 50", "expect direct_job 1"]
         kick = ["expect cb_page 8", "expect direct_view 1", "expect direct_slot 37",
                 f"expect direct_title {title_checksum('Kick.wav')}"]
-        script = (HOST + tap + settings() + listing(3, 4, "First.ncs") + file_read(3, 4, native_project()) +
+        script = (LOADED + tap + settings() + listing(3, 4, "First.ncs") + file_read(3, 4, native_project()) +
                   listing(5, 37, "Kick.wav") + file_read(5, 37, kick_wave()) + kick)
         # Unplug, change project while away, reconnect: nothing on this link vouches for the old kick.
         script += ["usbh unplug", "wait 80", "expect direct_connected 0", "expect cb_page 8", "expect direct_view 2",
@@ -326,7 +362,7 @@ class DirectRhythm(unittest.TestCase):
         tap = ["usbh midi AF 77 01", "wait 50"]
         wave = kick_wave()
         # Changing row 2 while row 1 is loading must leave the kick read open.
-        first = (HOST + tap + settings() + listing(3, 4, "04_Backbeat.ncs") +
+        first = (LOADED + tap + settings() + listing(3, 4, "04_Backbeat.ncs") +
                  file_read(3, 4, native_project()) + listing(5, 37, "Kick.wav") +
                  ["usbh midi B1 08 28", "wait 40", "expect direct_job 5"] +
                  file_read(5, 37, wave) + ["expect direct_slot 37"])
@@ -359,7 +395,7 @@ class DirectPeakCache(unittest.TestCase):
     HOME = ["tap HOME", "wait 40", "expect cb_page 0"]
 
     def first_read(self, name="Kick.wav", wave=None):
-        return (HOST + self.TAP + settings() + listing(3, 4, "Backbeat.ncs") +
+        return (LOADED + self.TAP + settings() + listing(3, 4, "Backbeat.ncs") +
                 file_read(3, 4, native_project()) + listing(5, 37, name) +
                 file_read(5, 37, wave or kick_wave()) +
                 ["expect cb_page 8", "expect direct_cached 0", "expect direct_peak 127"])
@@ -428,7 +464,7 @@ class DirectPeakCache(unittest.TestCase):
         project[0x28ced] = 40
         tap2 = ["usbh midi AF 77 02", "wait 50"]
         ack, header, payload, eof = file_frames(5, 37, kick_wave((32767, 32767)))
-        script = (HOST + self.TAP + settings() + listing(3, 4, "Backbeat.ncs") + file_read(3, 4, project) +
+        script = (LOADED + self.TAP + settings() + listing(3, 4, "Backbeat.ncs") + file_read(3, 4, project) +
                   listing(5, 37, "Kick.wav") + file_read(5, 37, kick_wave()) +
                   tap2 + ["wait 260"] + settings() + listing(5, 40, "Snare.wav") +
                   file_read(5, 40, kick_wave((-32768, -32768))) +
