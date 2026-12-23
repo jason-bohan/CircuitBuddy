@@ -330,13 +330,18 @@ static void bp_store_reply(const uint8_t *h,unsigned n){
     default: break;
     }
 }
-/* Each frame: stream the data block as room allows, or start a pending read. */
-static void bp_store_poll(void){
+/* This gate can run at a realtime edge without advancing a write. */
+static int bp_store_clock_gate(void){
     if((direct.job==DR_KNOB_LIST || (direct.job==DR_KNOB_READ && bp_ks.verify) ||
        (direct.job==DR_IDLE && bp_ks.retry && bp_ks.verify) ||
        (direct.job==DR_KNOB_WRITE && bp_ks.phase==KS_BEGIN)) && lib_playing()){
-        ks_stop_save();return;
+        ks_stop_save();return 1;
     }
+    return 0;
+}
+/* Each frame: stream the data block as room allows, or start a pending read. */
+static void bp_store_poll(void){
+    if(bp_store_clock_gate())return;
     if(direct.job==DR_KNOB_WRITE && bp_ks.phase==KS_STREAM){
         unsigned before=bp_ks.out;
         while(bp_ks.out<bp_ks.out_len && plat_midi_out_room(TO_USB)){

@@ -137,6 +137,32 @@ class BuddyPlayReadClock(unittest.TestCase):
         self.assertEqual(c.fm1_value("direct_job"), job)
         return answer, held
 
+    def test_short_rhythm_pulse_retires_automatic_read(self):
+        for job in (7, 9):
+            with self.subTest(job=job):
+                c = self.rig()
+                answer, held = self.hold_automatic_read(c, job)
+                c.card.answer = answer
+                start = len(c.hub_log)
+                before = dict(c.card.samples)
+                c._hub_in([0xfa])
+                c._hub_in([0xfc])
+                for packet in held:
+                    c._hub_in(packet)
+                c.pump(100)
+                self.assertFalse(c.card.session)
+                self.assertEqual(c.fm1_value("direct_job"), 0)
+                self.assertEqual(c.fm1_value("bp_ready"), 0)
+                self.assertEqual(self.outbound(c, start).count(FILES + [65, 247]), 1)
+                c.pump(1800)
+                self.assertEqual(len(self.opens(c, start)), 2 if job == 7 else 1)
+                self.assertEqual(c.card.reads.count((5, 7, 2)), 1 if job == 7 else 2)
+                self.assertEqual(c.card.writes, [])
+                self.assertEqual(c.card.samples, before)
+                self.assertFalse(any(m in ([0xfa], [0xfb], [0xfc], [0xf8])
+                                     for m in self.outbound(c, start)))
+                c.close()
+
     def test_local_play_closes_automatic_reads_before_start(self):
         for job in (7, 9):
             with self.subTest(job=job):

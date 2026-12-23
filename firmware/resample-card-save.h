@@ -302,21 +302,26 @@ static int rs_verify_done(void){
     direct_status("Take saved to Rhythm");cb_dirty=1;
     return 1;
 }
-/* Each frame: stream the current block as room allows. */
-static void rs_poll(void){
-    if(rs_verifying() && direct.job!=(rs.phase==RS_VERIFY_NAMES?DR_TAKE_LIST:DR_TAKE_VERIFY)){
-        rs_failed();return;   /* an interrupted read can never prove the write */
-    }
+/* Cancel reads and unopened writes without advancing the active write stream. */
+static int rs_clock_gate(void){
     if(rs_verifying() && (!direct.have_pack || direct.pack!=rs.pack || lib_playing())){
-        direct_fail("Take save not verified");return;
+        direct_fail("Take save not verified");return 1;
     }
     /* Do not start or continue a pre-write read when the Rhythm is playing.
        Once the write header has been sent, preserve its explicit destination. */
     if((rs.phase==RS_READING || rs.pending || (rs.phase==RS_BEGIN && direct.job==DR_TAKE_WRITE)) && lib_playing()){
         if(direct.job>=DR_TAKE_SETTINGS && direct.job<=DR_TAKE_WRITE)direct_fail("Stop the Rhythm to save a take");
         else{rs.pending=0;rs_stop("Stop the Rhythm to save a take");}
-        return;
+        return 1;
     }
+    return 0;
+}
+/* Each frame: stream the current block as room allows. */
+static void rs_poll(void){
+    if(rs_verifying() && direct.job!=(rs.phase==RS_VERIFY_NAMES?DR_TAKE_LIST:DR_TAKE_VERIFY)){
+        rs_failed();return;   /* an interrupted read can never prove the write */
+    }
+    if(rs_clock_gate())return;
     if(rs.pending==1){
         if(direct.job!=DR_IDLE || direct.quiet)return;
         /* The picker can be open long enough to miss a pack change. Verify

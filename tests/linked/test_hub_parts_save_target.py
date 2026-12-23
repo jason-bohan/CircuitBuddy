@@ -58,9 +58,54 @@ class PartsSaveTarget(unittest.TestCase):
         self.assertEqual(len(c.card.written), 1)
 
     def test_external_clock_before_preflight_open_ack_sends_no_list(self):
+        self.guard_preflight_open(1, ((0xfa, False, False), (0xfb, False, False),
+                                      (0xf8, False, False), (0xf8, True, False),
+                                      (0xfa, False, True)))
+
+    def test_short_rhythm_pulse_retires_unopened_write(self):
+        self.guard_preflight_open(2, ((0xfa, False, True),))
+
+    def test_short_rhythm_pulse_preserves_already_started_write(self):
+        c = self.rig()
+        before = dict(c.card.samples)
         prefix = [240, 0, 32, 41, 1, 99, 3]
-        for status, stopped in ((0xfa, False), (0xfb, False), (0xf8, False), (0xf8, True)):
-            with self.subTest(status=status, stopped=stopped):
+        answer = c.card.answer
+        held = []
+
+        def delay(msg):
+            replies = answer(msg)
+            if len(msg) >= 20 and msg[:8] == prefix + [1] and msg[19] == 1 and not held:
+                held.extend(replies or [])
+                return []
+            return replies
+
+        c.card.answer = delay
+        c.fm1_tap("SAVE")
+        for _ in range(50):
+            c.pump(80)
+            if held:
+                break
+        self.assertTrue(held, c.hub_log_text(30))
+        self.assertTrue(c.card.session)
+        c.card.answer = answer
+        c._hub_in([0xfa])
+        c._hub_in([0xfc])
+        for packet in held:
+            c._hub_in(packet)
+        c.pump(6500)
+        self.assertEqual(len(c.card.written), 1)
+        self.assertTrue(c.card.written[0][2])
+        self.assertEqual(c.fm1_value("direct_job"), 0)
+        self.assertFalse(c.card.session)
+        self.assertEqual({k: c.card.samples[k] for k in before}, before)
+        self.assertEqual(c.fm1_value("hub_part_notes"), 2)
+        self.assertRegex(c.card.written[0][1], r"^\d\d_CB Parts 06-0001\.wav$")
+        c.close()
+
+    def guard_preflight_open(self, nth, cases):
+        prefix = [240, 0, 32, 41, 1, 99, 3]
+        for status, stopped, pulse in cases:
+            with self.subTest(status=status, stopped=stopped, pulse=pulse):
                 c = self.rig()
                 before = dict(c.card.samples)
                 self.assertEqual(c.fm1_value("hub_part_notes"), 2)
@@ -68,12 +113,16 @@ class PartsSaveTarget(unittest.TestCase):
                     c._hub_in([0xfc]); c.pump(20)
                 answer = c.card.answer
                 held = []
+                opens = 0
 
                 def delay(msg, answer=answer, held=held):
+                    nonlocal opens
                     replies = answer(msg)
-                    if msg[:8] == prefix + [64] and not held:
-                        held.extend(replies or [])
-                        return []
+                    if msg[:8] == prefix + [64]:
+                        opens += 1
+                        if opens == nth:
+                            held.extend(replies or [])
+                            return []
                     return replies
 
                 c.card.answer = delay
@@ -84,10 +133,12 @@ class PartsSaveTarget(unittest.TestCase):
                         break
                 self.assertTrue(held, c.hub_log_text(30))
                 self.assertTrue(c.card.session)
-                self.assertEqual(c.fm1_value("direct_job"), 16)
+                self.assertEqual(c.fm1_value("direct_job"), 16 if nth == 1 else 18)
                 c.card.answer = answer
                 start = len(c.hub_log)
                 c._hub_in([status])
+                if pulse:
+                    c._hub_in([0xfc])  # same USB drain, before the retired OPEN ACK
                 for packet in held:
                     c._hub_in(packet)
                 c.pump(100)
@@ -96,7 +147,7 @@ class PartsSaveTarget(unittest.TestCase):
                     self.assertTrue(any(m[:8] == prefix + [11] for m in sent))
                     c.pump(6000)
                 else:
-                    self.assertFalse(any(m[:8] == prefix + [11] for m in sent), sent)
+                    self.assertFalse(any(m[:8] in (prefix + [11], prefix + [1]) for m in sent), sent)
                     self.assertEqual(sent.count(prefix + [65, 247]), 1)
                     self.assertFalse(c.card.session)
                     self.assertEqual(c.fm1_value("direct_job"), 0)
@@ -105,7 +156,8 @@ class PartsSaveTarget(unittest.TestCase):
                     self.assertEqual(c.fm1_value("hub_part_notes"), 2)
                     c.pump(1000)
                     self.assertEqual(c.card.writes, [])
-                    c._hub_in([0xfc]); c.pump(50)
+                    if not pulse:
+                        c._hub_in([0xfc]); c.pump(50)
                     c._hub_in([0xf8]); c.pump(50)
                     c.fm1_tap("SAVE"); c.pump(4000)
                 self.assertEqual(len(c.card.written), 1, c.hub_log_text())
@@ -116,6 +168,12 @@ class PartsSaveTarget(unittest.TestCase):
                 c.close()
 
     def test_external_start_before_backup_open_ack_sends_no_read(self):
+        self.guard_backup_open(False)
+
+    def test_short_rhythm_pulse_retires_backup_open(self):
+        self.guard_backup_open(True)
+
+    def guard_backup_open(self, pulse):
         c = self.rig()
         prefix = [240, 0, 32, 41, 1, 99, 3]
         for _ in range(2):
@@ -150,6 +208,8 @@ class PartsSaveTarget(unittest.TestCase):
         start = len(c.hub_log)
         c.card.answer = answer
         c._hub_in([0xfa])
+        if pulse:
+            c._hub_in([0xfc])
         for packet in held:
             c._hub_in(packet)
         c.pump(100)
@@ -163,7 +223,8 @@ class PartsSaveTarget(unittest.TestCase):
         self.assertEqual(c.fm1_value("hub_part_notes"), 3)
         c.pump(1000)
         self.assertEqual(c.card.samples, before)
-        c._hub_in([0xfc]); c.pump(50)
+        if not pulse:
+            c._hub_in([0xfc]); c.pump(50)
         c._hub_in([0xf8]); c.pump(50)
         c.fm1_tap("SAVE"); c.pump(4000)
         self.assertEqual(len(c.card.written), 3)
@@ -284,6 +345,32 @@ class PartsSaveTarget(unittest.TestCase):
                 c.fm1_tap("PLAY"); c.pump(100)
                 self.assertEqual(c.fm1_value("hub_transport_lead"), 1)
                 c.fm1_tap("PLAY"); c.pump(100)
+
+    def test_short_rhythm_pulse_retires_queued_parts_save(self):
+        c = self.rig()
+        c.fm1_tap("SAVE")
+        for _ in range(350):
+            c.pump(10)
+            if c.card.written and c.fm1_value("direct_job") == 0:
+                break
+        self.assertEqual(len(c.card.written), 1)
+        before = dict(c.card.samples)
+        writes = len(c.card.writes)
+        c.fm1_tap("SAVE")
+        self.assertEqual(c.fm1_value("direct_job"), 0)
+        self.assertEqual(c.fm1_value("hub_part_file"), 4)
+        c._hub_in([0xfa])
+        c._hub_in([0xfc])
+        c.pump(2500)
+        self.assertEqual(c.card.writes[writes:], [])
+        self.assertEqual(c.card.samples, before)
+        self.assertEqual(c.fm1_value("hub_part_notes"), 2)
+        self.assertFalse(c.card.session)
+        c._hub_in([0xf8]); c.pump(50)
+        c.fm1_tap("SAVE"); c.pump(3500)
+        self.assertEqual(len(c.card.written), 2)
+        self.assertTrue(c.card.written[-1][2])
+        c.close()
 
     def test_local_play_refuses_save_queued_in_reply_drain_window(self):
         c = self.rig()
