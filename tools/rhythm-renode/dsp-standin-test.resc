@@ -12,6 +12,10 @@ bus = self.Machine.SystemBus
 GPIOD = 0x40020C00
 bus.WriteDoubleWord(GPIOD, 1 | (1 << 18))       # PD0 and PD9 outputs
 bus.WriteDoubleWord(GPIOD + 0x18, 1 << 9)       # select idle high
+import System
+raw_path = System.IO.Path.GetTempFileName()
+d.StartRawTrace(raw_path)                         # the recorder-format byte trace
+d.Mark('start')
 
 def xfer(words, command, strobe_first=True):
     if command and strobe_first:
@@ -59,6 +63,12 @@ xfer([0x0b72fb], True); xfer([0x000001], False)   # a mailbox request: the DSP c
 check('mailbox reads back 0', xfer([0x8b72fb, 0x400000], True), [0, 0, 0])
 check('boot status answers 1 only once', xfer([0x80802b, 0x400000], True), [0, 0, 0])
 check('writes counted', int(d.Writes), 16 * 3 + 3)
+d.StopTrace()
+raw = [l for l in System.IO.File.ReadAllLines(raw_path) if not l.startswith('#')]
+System.IO.File.Delete(raw_path)
+check('raw trace marker', raw[0].split(' ')[0] + ' ' + raw[0].split(' ', 2)[2], 'M start')
+check('raw trace has every byte', len([l for l in raw if l.startswith('B ')]), int(d.BytesTransferred))
+check('raw trace boot reply', [l.split(' ')[3] for l in raw if l.startswith('B ')][3:6], ['00', '00', '01'])
 print('DSP_STANDIN_TEST ' + ('PASS' if not failures else 'FAIL ' + '; '.join(failures)))
 """
 quit
