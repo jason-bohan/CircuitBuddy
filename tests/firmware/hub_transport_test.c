@@ -27,6 +27,18 @@ static unsigned kit_playing;   /* Buddy Grid's AF 112 playing bit */
 static int hub_transport_lead(void);
 static int lib_playing(void) { return direct.transport_wait || hub_transport_lead() || cb_led_transport || kit_playing; }
 static void direct_status(const char *s) { said = s; }
+/* Model the parts file arbitration result at the transport boundary.
+   Compiled-hub tests drive the real recall/save state machine. */
+static unsigned parts_save, parts_read;
+static int hpf_prepare_play(void) {
+    if (parts_save) { direct_status("Finish parts SAVE first"); return 0; }
+    if (parts_read) {
+        parts_read = 0;
+        if (room < 3) direct.close_pending = 1;
+        else { room -= 3; wire[wired++ & 255] = 65; }
+    }
+    return 1;
+}
 static void cb_led_realtime(unsigned s) { local[locals++ & 255] = s; if (s >= 248 && s != 252) cb_led_last_transport = now_ms; if (s == 250) cb_led_transport = 1; if (s == 252) cb_led_transport = 0; }
 static void bass_clock(unsigned s) { (void)s; }
 static void vz_clock(unsigned s) { (void)s; }
@@ -163,6 +175,21 @@ int main(void) {
     CHECK(hub_transport_play() == 1 && hub_transport_lead() == HT_LEAD);
     CHECK(wire[sent] == 65 && wire[sent + 1] == 250);
     hub_transport_play();
+    /* Explicit parts SAVE owns its session; a normal recall can close
+       before Start. A refused close must never allow Start to overtake it. */
+    room = 64; wired = locals = 0; parts_save = 1; said = 0;
+    CHECK(hub_transport_play() == 1 && said && parts_save && wired == 0 && hub_transport_lead() == HT_IDLE);
+    parts_save = 0;
+    parts_read = 1; sent = wired;
+    CHECK(hub_transport_play() == 1 && !parts_read && hub_transport_lead() == HT_LEAD);
+    CHECK(wire[sent] == 65 && wire[sent + 1] == 250);
+    hub_transport_play();
+    parts_read = 1; room = 2; sent = wired;
+    CHECK(hub_transport_play() == 1 && !parts_read && direct.close_pending && hub_transport_lead() == HT_IDLE);
+    CHECK(wired == sent);
+    room = 64; direct.close_pending = 0;  /* file poll has now sent END */
+    run(100);
+    CHECK(wired == sent);   /* no automatic Start */
     puts("hub transport: ok");
     return 0;
 }

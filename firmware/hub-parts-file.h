@@ -225,6 +225,19 @@ static void hpf_pause_recall(struct hpf_state *f){
     direct_status("Stop the Rhythm to load parts");
     if(cb_page==CB_ROLL && hp_plays(hub_focus))hp_show(hub_focus,127);
 }
+/* A local Play can arrange the file END before it sends any Start.
+   Recall is automatic and can safely be deferred; an explicit SAVE,
+   including backup verification and a queued SAVE, must not be cancelled
+   by Play. A declined Play never becomes an automatic Start. */
+static int hpf_prepare_play(void){
+    struct hpf_state *f=hpf(0);
+    if(!f)return 1;
+    if(f->phase>=HPF_SAVE_SETTINGS){
+        direct_status("Finish parts SAVE first");return 0;
+    }
+    if(f->phase>=HPF_LOAD_SETTINGS && f->phase<=HPF_READING)hpf_pause_recall(f);
+    return 1;
+}
 /* Called before the part sequencer interprets Start/clock. A partial
    decoded part must not sound even on the first pulse of a running beat. */
 static void hpf_clock_gate(void){
