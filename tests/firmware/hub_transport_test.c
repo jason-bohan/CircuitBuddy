@@ -30,6 +30,9 @@ static void direct_status(const char *s) { said = s; }
 /* Model the parts file arbitration result at the transport boundary.
    Compiled-hub tests drive the real recall/save state machine. */
 static unsigned parts_save, parts_read;
+static unsigned knob_save, take_save;
+static int ks_saving(void){return knob_save!=0;}
+static int rs_busy(void){return take_save!=0;}
 static int hpf_prepare_play(void) {
     if (parts_save) { direct_status("Finish parts SAVE first"); return 0; }
     if (parts_read) {
@@ -190,6 +193,17 @@ int main(void) {
     room = 64; direct.close_pending = 0;  /* file poll has now sent END */
     run(100);
     CHECK(wired == sent);   /* no automatic Start */
+    /* Confirmed sample saves are independent of the currently visible
+       screen. Refuse Play, leave the save active, and never defer Start. */
+    room = 64; wired = locals = 0;
+    knob_save = 1; said = 0;
+    CHECK(hub_transport_play() == 1 && said && knob_save && wired == 0 && hub_transport_lead() == HT_IDLE);
+    knob_save = 0; run(100); CHECK(wired == 0);
+    take_save = 1; said = 0;
+    CHECK(hub_transport_play() == 1 && said && take_save && wired == 0 && hub_transport_lead() == HT_IDLE);
+    take_save = 0; run(100); CHECK(wired == 0);
+    CHECK(hub_transport_play() == 1 && hub_transport_lead() == HT_LEAD && wire[0] == 250);
+    hub_transport_play();
     puts("hub transport: ok");
     return 0;
 }
