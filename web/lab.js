@@ -6,7 +6,7 @@ import {DrumPadStepClock,repeatWindowEdits} from "./rhythm-live-drum-record.js";
 import {drumRecordPosition,writeDrumRecordTap,writeSampleFlipRecordTap} from "./rhythm-record-quantise.js";
 import {RhythmNoteRepeat,rhythmRepeatRates} from "./rhythm-note-repeat.js";
 import {stockTuneByte,stockTuneStep} from "./rhythm-macros.js";
-import {validStockMacroAutomation,stockMacroAt,applyStockMacroPoint,clearStockMacroPoint,StockMacroClearGesture,StockMacroLiveCapture,writeStockMacroPoints,validStockMixerAutomation,stockMixerAudioPoint,writeStockMixerPoints,clearStockMixerPoint} from "./rhythm-stock-automation.js";
+import {validStockMacroAutomation,stockMacroAt,applyStockMacroPoint,stockPreviewMacroPoints,clearStockMacroPoint,StockMacroClearGesture,StockMacroLiveCapture,writeStockMacroPoints,validStockMixerAutomation,stockMixerAudioPoint,writeStockMixerPoints,clearStockMixerPoint} from "./rhythm-stock-automation.js";
 import {simulatorPacks} from "./simulator-packs.js";
 import {nativeGrid} from "./native-grid.js";
 import {BuddyPresetCache} from "./buddy-play-preload.js";
@@ -1892,10 +1892,8 @@ function changeStockMixerLive(target,value){
 }
 function stockEditorPoints(n){
  const lane=Math.floor(n/stride),column=n%stride;
- let points={};
- const start=stockRange(lane).start;
- for(let c=Math.min(start,column);c<=column;c++)points=applyStockMacroPoint(points,editorStep(lane*stride+c));
- return points;
+ const order=stockPlayingOrders?.[lane]??tracks[lane].stockPlayOrder??"forward";
+ return stockPreviewMacroPoints(c=>editorStep(lane*stride+c),column,stockRange(lane),order);
 }
 function stockAutomationPlayback(playback,points){
  return Object.hasOwn(points??{},0)?{...playback,automatedTune:true}:playback;
