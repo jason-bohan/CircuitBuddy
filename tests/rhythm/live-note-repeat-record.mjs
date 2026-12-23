@@ -24,6 +24,31 @@ test("repeated visits replace the preceding pass, and an empty window writes not
   assert.equal(repeatWindowEdits(visits,[],.7,.7,()=>old).size,0);
 });
 
+test("fast repeats are queued before the first timer wake and rearmed on rate changes",async()=>{
+  const {RhythmNoteRepeat}=await import("../../web/rhythm-note-repeat.js");
+  let now=0;
+  const events=[],cancelled=[];
+  const repeat=new RhythmNoteRepeat({now:()=>now,bpm:()=>120});
+  try {
+    repeat.holdRate("straight",7); // 1/32 every 62.5 ms
+    repeat.start("pad",at=>{events.push(at);return ()=>cancelled.push(at);},now);
+    assert.deepEqual(events,[],"let the caller attach its recording take first");
+    await Promise.resolve();
+    now=.07; // First timer wake arrives after the first attack.
+    repeat.tick();
+    assert.deepEqual(events,[.0625,.125]);
+    repeat.holdRate("triplet",3);
+    await Promise.resolve();
+    assert.deepEqual(cancelled,[.125]);
+    assert.equal(events.length,4);
+    assert.ok(Math.abs(events[2]-(now+1/24))<1e-9);
+    repeat.release("pad");
+    assert.deepEqual(cancelled,events.slice(1));
+  } finally {
+    repeat.reset();
+  }
+});
+
 test("repeat lookahead survives a bounded timer stall and cancels only future attacks", async()=>{
   const {RhythmNoteRepeat}=await import("../../web/rhythm-note-repeat.js");
   let now=10;
