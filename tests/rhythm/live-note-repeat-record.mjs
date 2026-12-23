@@ -23,3 +23,27 @@ test("repeated visits replace the preceding pass, and an empty window writes not
     [[5,{...old,velocity:71,microSteps:4}]]);
   assert.equal(repeatWindowEdits(visits,[],.7,.7,()=>old).size,0);
 });
+
+test("repeat lookahead survives a bounded timer stall and cancels only future attacks", async()=>{
+  const {RhythmNoteRepeat}=await import("../../web/rhythm-note-repeat.js");
+  let now=10;
+  const events=[],cancelled=[];
+  const repeat=new RhythmNoteRepeat({now:()=>now,bpm:()=>120});
+  try {
+    repeat.holdRate("rate",6); // straight 1/16 at 120 BPM = 125 ms
+    repeat.start("pad",at=>{events.push(at);return ()=>cancelled.push(at);},now);
+    now=10.045;repeat.tick();
+    assert.deepEqual(events,[10.125],"prepare the next attack before a normal bounded stalled wake");
+    now=10.145;repeat.tick(); // 100 ms timer stall; first repeat is already scheduled
+    now=10.18;repeat.tick();
+    assert.deepEqual(events,[10.125,10.25]);
+    repeat.release("pad");
+    assert.deepEqual(cancelled,[10.25],"release cancels future attacks but not sounding ones");
+    repeat.start("new",at=>{events.push(at);return ()=>cancelled.push(at);},now);
+    now=10.72;repeat.tick(); // genuine extended stall: no past-due burst
+    assert.ok(events.slice(2).every(at=>at>=now));
+    assert.ok(events.length<=3);
+  } finally {
+    repeat.reset();
+  }
+});

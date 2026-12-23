@@ -65,7 +65,9 @@ export class RhythmNoteRepeat{
    voice.pending=voice.pending.filter(hit=>hit.at>now);
    // If a tab was stalled, skip missed attacks instead of bunching them up.
    if(voice.next<now)voice.next+=Math.ceil((now-voice.next)/this.interval)*this.interval;
-   while(voice.next<=now+.035){
+   // Schedule into a bounded 90 ms audio window: a delayed UI timer
+   // should not lose an attack that can already be prepared and cancelled.
+   while(voice.next<=now+.09){
     const at=voice.next;
     voice.pending.push({at,cancel:voice.emit(at)});
     voice.next+=this.interval;
