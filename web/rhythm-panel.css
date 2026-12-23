@@ -238,3 +238,22 @@
 .rhythm-case .stock-probability .pad[data-manual-step="true"]:not([aria-pressed="true"]):not(.head) {
   background:#302b39;color:#eee;box-shadow:inset 0 0 0 1px var(--ink)
 }
+
+/* Red macro LED records an automation point; dim track-colour mark retains step identity. */
+.rhythm-case .dial[data-stock-mixer-record="recorded"]::after,
+.rhythm-case .dial[data-stock-macro-record="recorded"]::after,
+.rhythm-case .dial[data-stock-mixer-clear="automation"]::after,
+.rhythm-case .dial[data-stock-macro-clear="automation"]::after {background:#f56f75}
+.rhythm-case .dial[data-stock-mixer-clear="center"]::after {background:#b9a1ec}
+.rhythm-case .dial[data-stock-macro-clear="default"]::after {background:#80bbed}
+.rhythm-case .stock-probability .pad[data-stock-macro-point="true"]:not([aria-pressed=true]):not(.head) {box-shadow:inset 0 -2px #ef8184}
+
+/* Stock Setup: only the implemented Sticky Shift preference is interactive. */
+.rhythm-case .pad[data-setup-unused="true"] {background:#292b28;color:transparent;border-color:#383b36;box-shadow:none}
+.rhythm-case #shiftKey[data-setup-sticky="on"] {background:#8ee6a9;color:#16291a}
+.rhythm-case #shiftKey[data-setup-sticky="off"] {background:#704347;color:#f4d7d8}
+
+/* Grid brightness is a stock global UI preference; leave the knob/display
+   and the independent Buddy layout at normal brightness. */
+.rhythm-case .pad[data-setup-brightness="true"] {background:#f5f5e9;border-color:#eaece0;box-shadow:inset 0 0 9px #fff;color:#272822}
+.rhythm-case[data-stock-pad-dimmed="true"] .pad-bay > .grid {filter:brightness(.5)}

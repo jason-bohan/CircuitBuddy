@@ -34,3 +34,16 @@ export function writeDrumRecordTap(hit,velocity,slot){
   if(hit.velocity===velocity&&mask===hit.microSteps)return hit;
   return {...hit,velocity,...(mask===undefined?{}:{microSteps:mask})};
 }
+
+// One assigned sample per step (all micro hits use that sample). Recording a
+// sample replaces the note probability/pitch/slice, not existing macro automation.
+export function writeSampleFlipRecordTap(hit,velocity,slot,sound){
+  const tap=writeDrumRecordTap(hit,velocity,slot);
+  const next={...hit,...tap,sampleFlip:sound};
+  delete next.probability;delete next.samplePitch;delete next.sampleSlice;
+  if(!hit.on){
+    if(tap.microSteps===undefined)delete next.microSteps;
+    delete next.muted;
+  }
+  return next;
+}

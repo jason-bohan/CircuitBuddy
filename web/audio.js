@@ -228,6 +228,8 @@ export class AudioRig {
     this.input.gain.setTargetAtTime(line?.44:0,t,.008);
   }
   setRhythmMix(lane,mix){this.rhythmMixer.set(lane,mix);}
+  scheduleRhythmMix(lane,mix,at,options){if(this.ctx)this.rhythmMixer.automate(this.ctx,this.filter,lane,mix,at,options);}
+  resetRhythmMixAutomation(){this.rhythmMixer.resetAutomation();}
   setRhythmSends(lane,sends){this.rhythmMixer.setSends(lane,sends);}
   setRhythmSideChain(lane,settings){this.rhythmMixer.setSideChain(lane,settings);}
   resetRhythmSends(){this.rhythmMixer.resetSends();}
@@ -275,7 +277,7 @@ export class AudioRig {
     const buffer=this.drums[sound],reverse=playback?.reverse===true;
     src.buffer=reverse?this.reverseDrum(buffer):buffer;
     const stock=this.stockSampleTuning();
-    const tune=(stock?this.stockBeatMatchRate(lane,sound):undefined)??sampleTuneRate(m[0],stock);
+    const tune=(stock&&!playback?.automatedTune?this.stockBeatMatchRate(lane,sound):undefined)??sampleTuneRate(m[0],stock);
     const pitch=playback?.semitones;
     src.playbackRate.value=stock&&Number.isInteger(pitch)
       ?Math.min(8,Math.max(1/8,tune*2**(pitch/12))):tune;
