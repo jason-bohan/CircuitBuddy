@@ -50,7 +50,9 @@ jobs:
   # (alternate files of tests/browser/test_rhythm_*_audio.py), about 3-4 minutes each.
   simulator_browser:
     name: Simulator browser (Chromium, ${{ matrix.part }})
-    runs-on: ubuntu-latest
+    # Match Playwright 1.66's supported Ubuntu 24.04 LTS release image; don't
+    # follow ubuntu-latest onto a new distribution during a feature PR.
+    runs-on: ubuntu-24.04
     # Dependency downloads sometimes stall on the hosted runner's apt mirror.
     # Keep all browser assertions and their test-level timeouts; allow setup
     # plus the expanding real guest control matrix to finish.
@@ -81,6 +83,12 @@ jobs:
           mkdir -p ~/playwright-debs
           echo 'APT::Keep-Downloaded-Packages "true"; Binary::apt::APT::Keep-Downloaded-Packages "true";' | sudo tee /etc/apt/apt.conf.d/99keep-debs
           sudo find ~/playwright-debs -name '*.deb' -exec cp -t /var/cache/apt/archives/ {} +
+          # Chromium needs only signed Ubuntu distribution packages. Do not let
+          # the runner's unrelated Microsoft feed break the apt dependency setup.
+          ubuntu_sources=/etc/apt/sources.list.d/ubuntu.sources
+          if [ ! -s "$ubuntu_sources" ]; then ubuntu_sources=/etc/apt/sources.list; fi
+          test -s "$ubuntu_sources"
+          printf 'Dir::Etc::sourcelist "%s";\n%s\n%s\n' "$ubuntu_sources" 'Dir::Etc::sourceparts "-";' 'Acquire::Retries "3";' | sudo tee /etc/apt/apt.conf.d/99playwright-sources
           python -m playwright install --with-deps --only-shell chromium
           find /var/cache/apt/archives -maxdepth 1 -name '*.deb' -exec cp -t ~/playwright-debs/ {} +
           echo "Cached apt packages: $(ls ~/playwright-debs | wc -l)"
