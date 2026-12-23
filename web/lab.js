@@ -3605,7 +3605,7 @@ function leaveRhythmEffectView(){
  if(view==="Steps")return;
  if(view==="DrumPads"){stockDrumRecordArmed=false;cancelLiveDrumRepeat(true);}
  if(view==="SampleRec")cancelSampleRec();
- if(view==="ExpandedNote")cancelExpandedNote();
+ if(view==="ExpandedNote"){disarmKeyboardRecord();cancelExpandedNote();}
  if(view==="KeyboardNote"){disarmKeyboardRecord();cancelKeyboardNote();expandedArrows.clear();expandedReset=false;}
  if(view==="SliceNote"||view==="LiveSlicePoints")cancelSliceNote();
  if(view==="StockSample"){disarmSampleFlipRecord();cancelSampleFlip();cancelAll();}
@@ -3644,6 +3644,12 @@ for(let i=0;i<32;i++){
    const lane=tr,track=tracks[lane],epoch=expandedEpoch,semitones=offset+expandedOctave*12;
    const velocity=stockFixedVelocity?96:pressure>0?clamp(Math.round(pressure*127),1,127):127;
    const playback={reverse:track.sampleReverse===true,choke:track.sampleChoke===true,semitones};
+   if(keyboardRecordArmed&&clock!==null&&keyboardRecordAvailable()&&sections?.live!=="Fill"&&rig.ctx){
+     // Expanded upper octaves can audition higher than the saved step format.
+     // Never write a pitch that the browser/card project would reject.
+     if(semitones>=-36&&semitones<=48)recordStockTap(lane,velocity,undefined,semitones);
+     else msg("Expanded Note is outside the saved pitch range · audition only");
+   }
    expandedSelected=key;
    paintExpandedNote(false);
    enable().then(()=>{
@@ -3657,6 +3663,8 @@ for(let i=0;i<32;i++){
 function paintExpandedNote(covered){
  expandedGrid.hidden=view!=="ExpandedNote"||Boolean(covered);
  if(expandedGrid.hidden)return;
+ if(!keyboardRecordAvailable())disarmKeyboardRecord();
+ paintKeyboardRecord();
  for(const {key,offset} of expandedKeys){
    const name=expandedNames[offset%12]+(4+expandedOctave+Math.floor(offset/12));
    if(key.textContent!==name)key.textContent=name;
@@ -3664,7 +3672,7 @@ function paintExpandedNote(covered){
    key.setAttribute("aria-label","Play "+name);
    key.setAttribute("aria-pressed",String(key===expandedSelected));
  }
- $("viewInfo").textContent="Track "+(tr+1)+" · Expanded Note · Audition only";
+ $("viewInfo").textContent="Track "+(tr+1)+" · Expanded Note · "+(keyboardRecordArmed?(clock===null?"Armed · Press Play":"Recording notes"):"Audition only");
 }
 function openExpandedNote(){
  if(stockSliceAvailable()){
@@ -3692,7 +3700,7 @@ keyboardGrid.setAttribute("role","group");keyboardGrid.setAttribute("aria-label"
 const keyboardSteps=[],keyboardKeys=[],heldPitches=new Map(),heldKeyboardSteps=new Map();
 let keyboardOctave=0,keyboardSelected=0,keyboardEpoch=0,keyboardRecordArmed=false;
 function keyboardRecordAvailable(){
- return view==="KeyboardNote"&&stockExpandedAvailable()&&!cardBusy&&!mixer.open&&!cuePads?.active()&&!packPicker?.active();
+ return (view==="KeyboardNote"||view==="ExpandedNote")&&stockExpandedAvailable()&&!cardBusy&&!mixer.open&&!cuePads?.active()&&!packPicker?.active();
 }
 function disarmKeyboardRecord(){
  keyboardRecordArmed=false;
@@ -3807,7 +3815,10 @@ for(let i=0;i<32;i++){
 }
 function paintKeyboardNote(covered){
  keyboardGrid.hidden=view!=="KeyboardNote"||Boolean(covered);
- if(keyboardGrid.hidden){disarmKeyboardRecord();heldPitches.clear();clearHeldKeyboardSteps();return;}
+ if(keyboardGrid.hidden){
+   if(view!=="ExpandedNote"||expandedGrid.hidden)disarmKeyboardRecord();
+   heldPitches.clear();clearHeldKeyboardSteps();return;
+ }
  if(!keyboardRecordAvailable())disarmKeyboardRecord();
  paintKeyboardRecord();
  const track=tracks[tr],base=Math.floor(page/2)*16;
@@ -4462,7 +4473,7 @@ $("recordOrgan").onclick=e=>{
    msg(stockMacroRecordArmed?"Macro automation armed · Hold a programmed step or turn macros during Play":"Macro automation disarmed");
  }else if(view==="DrumPads")toggleDrumPadRecord(shiftHeld()||e.shiftKey);
  else if(view==="StockSample")toggleSampleFlipRecord(shiftHeld()||e.shiftKey);
- else if(view==="KeyboardNote")toggleKeyboardRecord(shiftHeld()||e.shiftKey);else toggleRecord();
+ else if(view==="KeyboardNote"||view==="ExpandedNote")toggleKeyboardRecord(shiftHeld()||e.shiftKey);else toggleRecord();
 };
 $("organRec").onclick=toggleOrganRec;
 $("organUndo").onclick=()=>{
