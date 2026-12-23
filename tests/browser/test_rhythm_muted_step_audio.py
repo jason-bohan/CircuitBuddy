@@ -127,7 +127,12 @@ class MutedStepPerformance(unittest.TestCase):
                     page.wait_for_function("n=>mutedProbe.hits.filter(x=>x[4]===0).length===n+2", arg=count)
                     self.assertEqual(page.evaluate("mutedProbe.hits.filter(x=>x[4]===0).slice(-2).map(x=>x[1])"), [43,77])
                     self.assertEqual(page.evaluate("mutedProbe.snapshot()"), before)
-                    self.assertGreaterEqual(page.evaluate("mutedProbe.hits.filter(x=>x[4]===1).length"), 3)
+                    # A fast browser can finish the manual taps before the other lane's
+                    # next pattern cycle. Wait for an actual third sequenced hit; do
+                    # not allow a stopped or accidentally unmuted transport to pass.
+                    page.wait_for_function("mutedProbe.hits.filter(x=>x[4]===1).length>=3", timeout=6000)
+                    self.assertEqual(page.evaluate("mutedProbe.hits.filter(x=>x[4]===0).length"), count+2)
+                    self.assertEqual(page.evaluate("mutedProbe.snapshot()"), before)
                     expect(page.locator("#play")).to_have_attribute("aria-label", "Stop")
                     page.locator("#play").click()
                     # A pending audio initialization cannot leak a hit into a
