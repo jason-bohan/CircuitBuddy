@@ -544,9 +544,12 @@ static void hpf_poll(void){
         hpf_start_read(f,f->tried);return;
     }
     /* A load waits for a stopped transport, a Tracks 2-8 slot or Kit in front.
+       The idle Kit beacon can precede its focus message: let the first waveform
+       lookup (or explicit Kit editor) establish the view before reading parts.
        A first Kit visit can have a layout on the card even without one in RAM. */
     if(!f->load_pending || direct.job!=DR_IDLE || direct.quiet || direct.kit_pending || direct.wanted || cb_led_transport || !direct.known_project ||
-       ((hub_focus<1 || hub_focus>7) && !hub_layout_in_front()))return;
+       ((hub_focus<1 || hub_focus>7) &&
+        !(hub_layout_in_front() && (cb_page==CB_KIT || direct.have_map))))return;
     if(f->load_pending==2){f->load_pending=0;hpf_start_read(f,f->tried);return;}
     f->load_pending=0;
     f->phase=HPF_LOAD_SETTINGS;f->pack=direct.pack;f->project=(uint8_t)direct.project;
