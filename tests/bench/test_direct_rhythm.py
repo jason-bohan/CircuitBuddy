@@ -263,15 +263,25 @@ class DirectRhythm(unittest.TestCase):
         self.assertEqual(commands, session([11, 3, 1, 2]) + session([1] + nib(0) + [3, 1, 4, 2]) +
                          names + sample + names + sample)
 
-    def test_multiple_projects_require_selection_and_row_during_playback(self):
+    def test_multiple_projects_require_selection_and_row_waits_for_stop(self):
+        # A row is a deliberate request, but opening the SD session while the
+        # Rhythm plays can stop its transport (#885). Silence is not Stop.
         tap = ["usbh midi FA 00 00", "usbh midi 90 3C 60", "wait 40",
-               "expect direct_job 0", "usbh midi AF 77 01", "wait 40"]
+               "expect direct_job 0", "usbh midi AF 77 01", "wait 40",
+               "expect direct_job 0", "expect direct_view 2", "wait 2300",
+               "expect direct_job 0"]
+        stop = ["usbh midi FC 00 00", "wait 50", "expect direct_job 1"]
         directory = (frame(PREFIX + [4]) + frame(PREFIX + [11, 3, 1, 2, 0]) +
                      frame(PREFIX + [12, 3, 1, 4, 65]) + frame(PREFIX + [12, 3, 1, 9, 66]))
-        sent = self.replay(HOST + tap + settings() + directory + ["expect direct_job 0", "wait 300",
-                           "usbh midi CF 09 00", "wait 20"] + tap + settings() + directory +
+        sent = self.replay(HOST + tap + stop + settings() + directory + ["expect direct_job 0", "wait 300",
+                           "usbh midi CF 09 00", "wait 20"] + tap + stop + settings() + directory +
                            frame(PREFIX + [4]) + ["expect direct_job 3", "wait 4200", "expect direct_job 0"])
-        self.assertIn(PREFIX + [1] + nib(0) + [3, 1, 9, 2, 247], sent)
+        # One listing after each Stop; only the explicitly loaded nine is read.
+        # No extra file sessions or guessed project four.
+        self.assertEqual(sent.count(PREFIX + [64, 247]), 3)
+        read_prefix = PREFIX + [1] + nib(0)
+        self.assertEqual([m for m in sent if m[:len(read_prefix)] == read_prefix],
+                         [read_prefix + [3, 1, 9, 2, 247]])
 
     def test_warm_unsaved_slot_never_borrows_the_only_saved_project(self):
         """One cable session and one directory entry throughout A → unsaved B → A."""
@@ -485,8 +495,13 @@ class DirectPeakCache(unittest.TestCase):
                 self.replay(self.first_read() + self.HOME + change + not_cached)
         with self.subTest(case="pack"):
             other_pack = frame(PREFIX[:6] + [9, *range(8), *([0] * 10), 2])
-            self.replay(self.first_read() + self.HOME + self.TAP + self.shown("Kick.wav", 127, 1) +
-                        other_pack + ["expect direct_job 2", "expect direct_cached 2"] + not_cached)
+            sent = self.replay(self.first_read() + self.HOME + self.TAP + self.shown("Kick.wav", 127, 1) +
+                               other_pack + ["expect direct_job 0", "expect direct_cached 2",
+                                             "expect direct_view 2", "expect have_map 0"] + not_cached)
+            # A changed pack invalidates the deferred request itself. Do not
+            # even list the new pack's project directory on the old request.
+            self.assertEqual(sent.count(PREFIX + [64, 247]), 4)
+            self.assertEqual(self.reads(sent), [[3, 1, 4, 2], [5, 1, 37, 2]])
 
     def test_cached_tap_on_another_row_ignores_the_older_rows_late_reply(self):
         project = native_project()
