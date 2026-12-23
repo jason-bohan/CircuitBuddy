@@ -89,6 +89,32 @@ class HubKitProjectIsolation(unittest.TestCase):
         self.assertTrue(self.guest_has_a_shape(fresh), "A's saved shape was not restored")
         self.assertEqual(fresh.card.writes, [])
 
+    def test_same_loaded_module_blank_b_restores_default_not_a(self):
+        c, slot, a = self.save_a()
+        c.to_bridge("rhythm", [0xcf, 6])
+        c.pump(100)
+        self.kit(c)
+        c.pump(5000)
+        self.assertFalse(self.guest_has_a_shape(c), "same live module must not keep A's custom shape")
+        self.assertEqual(c.card.samples[slot], a)
+
+    def test_unconfirmed_replug_does_not_restore_a_layout(self):
+        c, slot, a = self.save_a()
+        c.fm1_cmd("usbh unplug", lambda t: t.startswith(("ok", "fail")))
+        c.fm1_run(300)
+        c.rhythm.cpu.mem_write(0x400, bytes(c.rhythm.image))
+        c.rhythm.start()
+        c.fm1_cmd("usbh plug Circuit_Rhythm", lambda t: t.startswith(("ok", "fail")))
+        c.pump(1500)
+        start = len(c.hub_log)
+        self.kit(c)
+        c.pump(5000)
+        self.assertFalse(self.guest_has_a_shape(c), "unconfirmed project must not get A's layout")
+        sdk = [240, 0, 32, 41, 0, 96]
+        self.assertEqual([m for _, direction, m in c.hub_log[start:]
+                          if direction == "F->R" and m[:6] == sdk and len(m) > 6 and m[6] in (4, 5, 6)], [])
+        self.assertEqual(c.card.samples[slot], a)
+
     def test_blank_b_does_not_restore_or_save_a_layout(self):
         c, slot, a = self.save_a()
         c.to_bridge("rhythm", [0xcf, 6])

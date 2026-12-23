@@ -78,12 +78,34 @@ class HubRackSave(unittest.TestCase):
         self.pick(c, 5, 3)                       # Track 5: Chord
         c.fm1_tap("SAVE")
         c.pump(3000)
+        self.assertEqual(c.card.written, [(2, "02_CB Parts 06-0001.wav", True)],
+                         "an explicit SAVE just after the load quiet window must not be lost")
         again = self.chain(c.card.samples)
         self.pick(again, 6, 5)                   # Track 6: Organ, before the file loads
         again.pump(3000)
         self.assertEqual(again.fm1_value("track_kind5"), 5)
         self.assertEqual(again.fm1_value("track_kind6"), 0, "the project's rack has no Track 6")
         self.assertEqual(again.card.writes, [])
+
+    def test_save_during_reply_drain_then_project_change_never_targets_b(self):
+        c = self.chain()
+        self.pick(c, 5, 3)
+        c.fm1_buttons("SAVE")
+        c.pump(10)
+        self.assertEqual(c.fm1_value("hub_save_waiting"), 1, "the SAVE waits in the reply-drain window")
+        c.to_bridge("rhythm", [0xcf, 6])
+        c.fm1_buttons()
+        c.pump(3000)
+        self.assertEqual(c.card.writes, [], "queued A SAVE must not resume in B")
+
+    def test_save_during_reply_drain_then_navigation_finishes_a(self):
+        c = self.chain()
+        self.pick(c, 5, 3)
+        c.fm1_tap("SAVE")
+        c.rhythm_tap(8)
+        c.rhythm_tap(3)
+        c.pump(4000)
+        self.assertEqual(c.card.written, [(2, "02_CB Parts 06-0001.wav", True)])
 
 
 if __name__ == "__main__":

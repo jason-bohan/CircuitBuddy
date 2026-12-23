@@ -129,6 +129,15 @@ class HubRackWarmSwitch(unittest.TestCase):
         self.assertEqual(b[44], 5, "B deliberately selected Chord on Track 5")
         self.assert_no_prior_slots(b, a)
 
+    def test_b_same_engine_starts_with_b_default_patch(self):
+        c, a = self.save_a()
+        self.warm_change(c, 6)
+        self.assertEqual(self.rack(c)[22], 0, "B has no saved assignment")
+        rack_fixture.HubRackSave.pick(c, 3, 2)
+        b = self.rack(c)
+        self.assertEqual((b[22], b[23]), (4, 62), "B Bass must not inherit A's edited cutoff")
+        self.assertNotEqual(b[23], a[23])
+
     def test_valid_different_racks_restore_b_then_a(self):
         c, a = self.save_a()
         other = self.start(6)

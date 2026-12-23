@@ -210,6 +210,7 @@ static void hpf_project(void){
     hp_clear();hpf_rack_forget();hub_layout_project();
     struct hpf_state *f=hpf(1);
     if(!f)return;
+    if(f->load_pending==3){f->phase=HPF_IDLE;direct_status("Project changed - parts not saved");}
     if(f->phase<HPF_SAVE_SETTINGS || f->phase==HPF_VERIFY)f->phase=HPF_IDLE;
     f->load_pending=1;
 }
@@ -528,6 +529,13 @@ static void hpf_poll(void){
         if(f->wire>=f->wire_len)f->phase=HPF_BLOCK_ACK;
         return;
     }
+    if(f->load_pending==3 && direct.job==DR_IDLE && !direct.quiet){
+        f->load_pending=0;     /* explicit SAVE during the reply-drain quiet window */
+        if(!hpf_same_project(f)){
+            f->phase=HPF_IDLE;hpf_release();direct_status("Project changed - parts not saved");return;
+        }
+        direct_begin(DR_PART_SETTINGS);return;
+    }
     if(f->phase==HPF_VERIFY && f->load_pending==2 && direct.job==DR_IDLE && !direct.quiet){
         f->load_pending=0;
         if(!hpf_same_project(f)){
@@ -578,11 +586,11 @@ static int hpf_save_pressed(void){
     struct hp_dir *d=hp_table(0);
     if(!direct.have_pack || !direct.known_project){direct_status("Reload the Rhythm project to save");return 1;}
     if(d && d->rec_state==HP_RECORDING){direct_status("Finish recording first");return 1;}
-    if(direct.job!=DR_IDLE || direct.quiet || hpf_busy() || (hpf(0) && hpf(0)->load_pending)){direct_status("Rhythm busy - try again");return 1;}
+    if(direct.job!=DR_IDLE || hpf_busy() || (hpf(0) && hpf(0)->load_pending)){direct_status("Rhythm busy - try again");return 1;}
     struct hpf_state *f=hpf(1);
     if(!f){direct_status("Track RAM full");return 1;}
     f->phase=HPF_SAVE_SETTINGS;f->pack=direct.pack;f->project=(uint8_t)direct.project;
     direct_status("Saving parts");
-    direct_begin(DR_PART_SETTINGS);
+    if(direct.quiet)f->load_pending=3;else direct_begin(DR_PART_SETTINGS);
     return 1;
 }
