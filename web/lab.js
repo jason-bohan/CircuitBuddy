@@ -68,7 +68,8 @@ let duplicateHeld=false,duplicateArmed=false,duplicateBlocked=false,duplicateSou
 let sampleFlipHold=null,samplePreviewEpoch=0,stockSampleFlipRecordArmed=false;
 const query=new URLSearchParams(location.search);
 const cardMode=query.get("card")==="sim" && query.get("pattern")==="buddy-backbeat";
-let modulePanel;
+let modulePanel,nativeEmptySlot=null;
+const nativeEmptyActive=()=>nativeEmptySlot!==null&&Boolean(modulePanel?.ownsSelection());
 const nativeWtsVoices=new Map();
 const nativeWtsRoll=new NativeWtsRoll(([status,pitch,velocity])=>{
  const release=nativeWtsVoices.get(pitch);
@@ -465,7 +466,7 @@ const padRoll=buddyPlayRoll($("buddyPlayRoll"),edited=>{if(edited)dirty();render
 });
 const livePad=new Map();
 const sequencedPad=new Map(),phraseVoices=new Map();
-const padSelected=()=>keySound.value===pressureBloom.slot;
+const padSelected=()=>!nativeEmptyActive()&&keySound.value===pressureBloom.slot;
 let padFocus=0,padMotion={},heardMacros={};
 function panelPatch(){return Object.assign(bloom.patch,heardMacros);}
 const hasPadMotion=()=>bloom.hasSlides||Object.values(padMotion).some(lane=>Object.keys(lane).length);
@@ -662,7 +663,7 @@ function liveOff(id){
 }
 const panelArp=createArp({attack:liveOn,release:liveOff,tempo:()=>bpm()});
 async function keyDown(id,note,velocity=127){
- if(editPage==="trackTwoPicker")return;
+ if(editPage==="trackTwoPicker"||nativeEmptyActive())return;
  const token={};
  pendingNotes.set(id,token);
  try{
@@ -1002,6 +1003,7 @@ function turnEngine(delta){
  if(engines[current]!==name)requestKeyboardEngine(name);
 }
 function keyboardEngine(){
+ if(nativeEmptyActive())return "Empty";
  if(bassFocused())return "Bass";
  return padSelected()?"Buddy Play":keySound.value==="drums"?"Drums":rig.engine;
 }
@@ -1012,6 +1014,7 @@ function requestKeyboardEngine(name){
    if(blocked)msg(blocked);
    return;
  }
+ if(nativeEmptyActive()){msg("Choose an assigned native engine first.");return;}
  selectKeyboardEngine(name);
 }
 function selectKeyboardEngine(name){
@@ -1158,7 +1161,7 @@ function showMenu(){
    $("unisonUnavailable").hidden=unisonPlayable;
  }
  $("tapeControls").hidden=!tapePage;
- const gesturesAvailable=rig.engine==="WTS"&&keySound.value==="project";
+ const gesturesAvailable=!nativeEmptyActive()&&rig.engine==="WTS"&&keySound.value==="project";
  for(const {button,release} of tapeGestures){
    button.disabled=!gesturesAvailable;
    if(!tapePage || !gesturesAvailable)release();
@@ -1169,16 +1172,24 @@ function showMenu(){
    for(const knob of tapeControls)knob.value=tape[knob.dataset.tape];
  }
  const bass=bassFocused()&&editPage==="engines";
- const special=["arp","trackfx","envelope","fxrack"].includes(editPage), picker=editPage==="trackTwoPicker";
+ const special=["arp","trackfx","envelope","fxrack"].includes(editPage), picker=editPage==="trackTwoPicker",empty=nativeEmptyActive();
  for(const key of Object.keys(menus))$(key).setAttribute("aria-pressed",editPage===key);
  $("stepPage").setAttribute("aria-pressed",editPage==="step");
- $("menuInspector").hidden=!menu&&!special&&!picker;
- $("stepInspector").style.display=menu||special||picker?"none":"";
- $("fm1Controls").hidden=!special||editPage==="fxrack";
+ $("menuInspector").hidden=!menu&&!special&&!picker&&!empty;
+ $("stepInspector").style.display=menu||special||picker||empty?"none":"";
+ $("fm1Controls").hidden=empty||!special||editPage==="fxrack";
  $("arpPage").setAttribute("aria-pressed",editPage==="arp");
  $("trackFxPage").setAttribute("aria-pressed",editPage==="trackfx");
  $("fxRackPage").setAttribute("aria-pressed",editPage==="fxrack");
- $("fxRackControls").hidden=editPage!=="fxrack";
+ $("fxRackControls").hidden=empty||editPage!=="fxrack";
+ keySound.disabled=empty;
+ if(empty){
+   $("menuTitle").textContent="Empty slot "+nativeEmptySlot;
+   $("menuDetail").textContent="No assigned engine · select another Buddy slot.";
+   $("menuRows").replaceChildren();displayedMenu="nativeEmpty";
+   $("chorusControls").hidden=$("scanControl").hidden=$("audition").hidden=true;
+   return;
+ }
  if(picker){
    $("menuInspector").style.setProperty("--section-accent",sectionColors.trackTwoPicker.accent);
    $("menuTitle").textContent="Pick engine · Track 2";
@@ -1316,7 +1327,7 @@ function sendState(force=false){
   const padView=showPad?{notes:padNotes,step:cursor<0?-1:cursor%16,rr:sounding?.rr??null,
     status:padArmed?(clock===null?"ARMED":"REC"):livePad.size?"LIVE":clock!==null?"PLAY":"READY"}:null;
   const rackKey=[rig.fxRack.effect,rig.fxRack.bypass,rig.fxRack.mix,rig.fxRack.activeControl,rig.fxRack.chorus.mode,rig.fxRack.chorus.tone,rig.fxRack.tape.drive,rig.fxRack.tape.wow,rig.fxRack.tape.flutter].join(",");
-  const sKey=[track,selected,s.velocity,s.repeats,midi,clock!==null,editPage,menuIndex,trackTwoEngine,stagedEngine,!!bassLoad,bassFocused(),bassArmed,bassCutoff,bassResonance,scan,organArmed,padArmed,rings.recording,organ.stops,heardSpeed??organ.speed,chorus.mode,chorus.tone,chorus.on,tapeBank,tape.on,...tapeParameters.map(key=>tape[key]),start,end,lastWaveTrack,arpMode,m[3],m[4],m[5],m[6],rackKey].join("/");
+  const sKey=[nativeEmptyActive()?nativeEmptySlot:null,track,selected,s.velocity,s.repeats,midi,clock!==null,editPage,menuIndex,trackTwoEngine,stagedEngine,!!bassLoad,bassFocused(),bassArmed,bassCutoff,bassResonance,scan,organArmed,padArmed,rings.recording,organ.stops,heardSpeed??organ.speed,chorus.mode,chorus.tone,chorus.on,tapeBank,tape.on,...tapeParameters.map(key=>tape[key]),start,end,lastWaveTrack,arpMode,m[3],m[4],m[5],m[6],rackKey].join("/");
   const rollVisible=!$("organRoll").hidden;
   const ringsVisible=!$("ringsRoll").hidden;
   const region=editingPad?bloom.editor:null;
@@ -1346,7 +1357,8 @@ function sendState(force=false){
   }
   const displayKey=padView?screenKey+"/"+presetNotice+(showRoll?JSON.stringify(padView.roll):""):screenKey+"/"+(panelHeading??"");
   if(!force&&lastScreen===displayKey)return;lastScreen=displayKey;
-  const state={app:"CircuitBuddy",type:"state",track:buddyPlayRack&&keySound.value==="drums"?1:track+1,step:selected%stride+1,velocity:s.velocity,repeats:s.repeats,midi,playing:clock!==null,page:editPage,start,end,peaks,name:names[tracks[track].sound]};
+  const state={app:"CircuitBuddy",type:"state",track:buddyPlayRack&&keySound.value==="drums"?1:track+1,step:selected%stride+1,velocity:s.velocity,repeats:s.repeats,midi,playing:clock!==null,page:nativeEmptyActive()?"nativeEmpty":editPage,start,end,peaks,name:names[tracks[track].sound]};
+  if(nativeEmptyActive())state.emptySlot=nativeEmptySlot;
   if(editPage==="trackTwoPicker")state.trackTwoPicker={current:trackTwoEngine,staged:stagedEngine,loading:!!bassLoad};
   if(panelHeading)state.panelHeading=panelHeading;
   if(bassFocused()&&editPage==="engines"){state.bassCutoff=bassCutoff;state.bassResonance=bassResonance;}
@@ -5611,7 +5623,7 @@ async function loadProject(initial=false){if(cardBusy)return;disarmStockMixer();
  setArp(engineArps[rig.engine]);$("master").value=p.master??75;$("filter").value=p.filter??0;
  if(cardMode)cardRevision=card.revision;
  if(modulePanel){
-   nativeWtsHydrated=false;nativeWtsRoll.reset();resetNativeKit();selectTrack(0);selectKeyboardEngine("Drums");
+   nativeWtsHydrated=false;nativeWtsRoll.reset();resetNativeKit();nativeEmptySlot=null;selectTrack(0);selectKeyboardEngine("Drums");
    await modulePanel.open(card.revision);
    nativeWtsRoll.restore(p.simNativeWts??[]);
    nativeWtsSaved=JSON.stringify(nativeWtsRoll.snapshot());nativeWtsHydrated=true;
@@ -5650,7 +5662,7 @@ async function resetNativeDraft(notes){
    })),wts:notes};
  setCardBusy(true);
  try{
-   nativeWtsRoll.stop();resetNativeKit();
+   nativeWtsRoll.stop();resetNativeKit();nativeEmptySlot=null;
    selectTrack(0);selectKeyboardEngine("Drums");
    modulePanel.setTrackTwoEngine(trackTwoEngine);
    await modulePanel.open(cardRevision,draft);
@@ -5731,6 +5743,8 @@ window.addEventListener("message",async e=>{
  if(e.origin!==location.origin||![pop,$("fm").contentWindow].includes(e.source)||e.data?.app!=="CircuitBuddy")return;
  const m=e.data,peer=e.source===pop?"pop":"dock",voice=peer+"-"+m.k;
  if(m.type==="ready"){sendState(true);return;}
+ if(nativeEmptyActive()&&(["delta","menuTurn","presetTurn","padMarker"].includes(m.type)||
+    m.type==="button"&&["FX","REC","EDIT","SEQ","SEL","ARP","ENV","LFO","HOME"].includes(m.b)))return;
  if(m.type==="button"&&m.b==="FX"){
    if(modulePanel?.ownsSelection())modulePanel.afterPanelInput(openFmEffects);
    else openFmEffects();
@@ -5922,7 +5936,13 @@ setupHardwareMidi({
 if(cardMode && query.get("module")==="buddy-grid"){
  let lowerOctave=0, moduleSlot=0;
   modulePanel=nativeGrid({pack:packName,project:songName,openPacks:kind=>packPicker.open(kind),
-   openEffects:shiftKey=>openTrackFX({shiftKey}),openGridFx:openGridFX,notify:msg,openTrackTwoPicker,closeTrackTwoPicker,resetTrackTwo:()=>{nativeWtsRoll.stop();resetNativeKit();releaseTrackTwoSession();render();},
+   openEffects:shiftKey=>openTrackFX({shiftKey}),openGridFx:openGridFX,notify:msg,openTrackTwoPicker,closeTrackTwoPicker,resetTrackTwo:()=>{
+     nativeWtsRoll.stop();resetNativeKit();releaseTrackTwoSession();
+     if(nativeEmptySlot!==null&&!modulePanel?.ownsSelection()){
+       nativeEmptySlot=null;selectKeyboardEngine("Drums");
+     }
+     render();
+   },
    toggleBassRecord:()=>{if(bassFocused())toggleRecord();},resetSection:resetGuestSection,cueAvailability:paintNativeCueStatus,
    applyStart(target,delta,index=1){
      if(target.slot===9&&index===1)updateScan(scan+delta);
@@ -5980,7 +6000,21 @@ if(cardMode && query.get("module")==="buddy-grid"){
          if(bassFocused()&&!bassAudio&&!restoringBass)restoredBassVoice().catch(error=>{if(bassFocused())msg(error.message);});
          moduleSlot=slot;
          const name=rehearsalSlots[slot];
-         if(name&&!(slot===1&&editPage==="trackTwoPicker"))selectKeyboardEngine(name);
+         if(name){
+           nativeEmptySlot=null;
+           if(!(slot===1&&editPage==="trackTwoPicker"))selectKeyboardEngine(name);
+         }else{
+           nativeEmptySlot=slot+1;
+           // Empty fixture slots still emit keyboard MIDI. Retire only the
+           // prior live input; scheduled WTS/Organ/Play parts keep their clock.
+           pendingNotes.clear();releaseChord();panelArp.clear();
+           for(const id of [...livePad.keys()])keyUp(id);
+           for(const id of [...liveRings.keys()])liveOff(id);
+           finishPad();
+           if(organArmed){organLoop.finish(recordTick());organArmed=false;}
+           if(rings.recording)rings.finish(recordTick());
+           leaveRhythmEffectView();kitPages=false;editPage="nativeEmpty";render();
+         }
          if(wasBass!==bassFocused())syncArpMode();
          label="Slot "+(slot+1)+" · "+(name==="Buddy Play"?program.name:name==="Drums"?"Drum Kit":slot===1?trackTwoEngine:name??"Empty");
        }

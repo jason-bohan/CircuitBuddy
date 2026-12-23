@@ -115,6 +115,107 @@ class SongCardTest(unittest.TestCase):
 
     @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"),
                          "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
+    def test_native_empty_slot_never_reuses_previous_engine_keyboard(self):
+        from playwright.sync_api import expect, sync_playwright
+        with tempfile.TemporaryDirectory() as card,running(card,native_grid=True) as url,sync_playwright() as pw:
+            song=sim.new_backbeat()
+            call(url,song)
+            song["simNativeWts"]=[[0,65,84,5],[8,67,96,5]]
+            call(url,{"revision":1,"pattern":song})
+            saved=call(url)
+            with pw.chromium.launch(executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None,
+                                    args=["--mute-audio"]) as browser:
+                page=browser.new_page(viewport={"width":1440,"height":1150})
+                def observe(route):
+                    response=route.fetch()
+                    route.fulfill(response=response,body=response.text()+"""
+window.emptyTrace={live:[],wts:[],drums:[]};
+const oldNote=AudioRig.prototype.note,oldDrum=AudioRig.prototype.drum;
+AudioRig.prototype.note=function(id,pitch,velocity){
+  const result=oldNote.call(this,id,pitch,velocity);
+  if(this.voices.has(id))emptyTrace.live.push({id,pitch,velocity,engine:this.engine});
+  return result;
+};
+AudioRig.prototype.drum=function(...args){const v=oldDrum.apply(this,args);if(v)emptyTrace.drums.push(args[4]);return v;};
+""")
+                def observe_wts(route):
+                    response=route.fetch()
+                    route.fulfill(response=response,body=response.text()+"""
+const oldStart=Jacquard.prototype.start;
+Jacquard.prototype.start=function(note,velocity){if(window.emptyTrace)emptyTrace.wts.push([note,velocity]);return oldStart.call(this,note,velocity);};
+""")
+                def observe_lab(route):
+                    response=route.fetch()
+                    route.fulfill(response=response,body=response.text()+
+                                  "\nwindow.emptyLive=()=>[...rig.voices.keys()];window.emptyScan=()=>scan;")
+                page.route("**/audio.js",observe)
+                page.route("**/jacquard.js",observe_wts)
+                page.route("**/lab.js",observe_lab)
+                page.goto(url+"/")
+                native=page.locator("#nativeGrid")
+                expect(native.locator("output").last).to_contain_text("Drum Kit")
+                sample=native.get_by_role("button",name="Sample Sample Mode")
+                sample.click()
+                native.get_by_role("button",name="Number 2",exact=True).click()
+                expect(native.locator("output").last).to_contain_text("Slot 2 · WTS")
+                key=page.frame_locator("#fm").get_by_role("button",name="White key 8",exact=True)
+                key.dispatch_event("keydown",{"key":"Enter"})
+                page.wait_for_function("emptyTrace.live.some(n=>n.engine==='WTS')")
+                native.get_by_role("button",name="Number 3",exact=True).click()
+                expect(native.locator("output").last).to_contain_text("Slot 3 · Empty")
+                before=page.evaluate("emptyTrace.live.length")
+                pad=native.get_by_role("button",name="Row 2 pad 1",exact=True)
+                pad.hover();page.mouse.down()
+                page.wait_for_timeout(220);page.mouse.up()
+                self.assertEqual(page.evaluate("emptyTrace.live.length"),before,
+                                 "unassigned native slot must not play previous WTS")
+                key.dispatch_event("keyup",{"key":"Enter"})
+                self.assertEqual(page.evaluate("emptyLive()"),[])
+                key.dispatch_event("keydown",{"key":"Enter"})
+                page.wait_for_timeout(200)
+                key.dispatch_event("keyup",{"key":"Enter"})
+                self.assertEqual(page.evaluate("emptyTrace.live.length"),before,
+                                 "FM-1 keyboard must not route an unassigned slot")
+                expect(page.frame_locator("#fm").get_by_role("img",name="FM-1 instrument display")).to_contain_text("EMPTY SLOT 3")
+                knob=page.frame_locator("#fm").get_by_label("Knob 2 (unavailable)",exact=True)
+                expect(knob).to_have_attribute("aria-disabled","true")
+                scan=page.evaluate("emptyScan()")
+                knob.press("ArrowUp")
+                self.assertEqual(page.evaluate("emptyScan()"),scan)
+                native.get_by_role("button",name="Play",exact=True).click()
+                page.wait_for_function("emptyTrace.wts.some(n=>n[0]===65&&n[1]===84)&&emptyTrace.wts.some(n=>n[0]===67&&n[1]===96)")
+                self.assertEqual(page.evaluate("emptyTrace.live.length"),before)
+                native.get_by_role("button",name="Stop",exact=True).click()
+                native.get_by_role("button",name="Number 5",exact=True).click()
+                expect(native.locator("output").last).to_contain_text("Slot 5 · Organ")
+                pad.hover();page.mouse.down()
+                try:
+                    page.wait_for_function("emptyTrace.live.some(n=>n.engine==='Organ')")
+                finally:
+                    page.mouse.up()
+                before=page.evaluate("emptyTrace.live.length")
+                for slot in (4,6):
+                    native.get_by_role("button",name=f"Number {slot}",exact=True).click()
+                    expect(native.locator("output").last).to_contain_text(f"Slot {slot} · Empty")
+                    expect(page.frame_locator("#fm").get_by_role("img",name="FM-1 instrument display")).to_contain_text(f"EMPTY SLOT {slot}")
+                    pad.hover();page.mouse.down()
+                    page.wait_for_timeout(200);page.mouse.up()
+                    self.assertEqual(page.evaluate("emptyTrace.live.length"),before)
+                native.get_by_role("button",name="Number 2",exact=True).click()
+                expect(native.locator("output").last).to_contain_text("Slot 2 · WTS")
+                expect(key).not_to_have_attribute("aria-disabled","true")
+                key.dispatch_event("keydown",{"key":"Enter"})
+                try:
+                    page.wait_for_function("n=>emptyTrace.live.slice(n).some(v=>v.engine==='WTS')",arg=before)
+                finally:
+                    key.dispatch_event("keyup",{"key":"Enter"})
+                page.reload()
+                expect(native.locator("output").last).to_contain_text("Drum Kit")
+                expect(page.frame_locator("#fm").get_by_role("img",name="FM-1 instrument display")).not_to_contain_text("EMPTY SLOT")
+                self.assertEqual(call(url),saved)
+
+    @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"),
+                         "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
     def test_buddy_grid_mixer_release_keeps_track_controls_live(self):
         from playwright.sync_api import expect, sync_playwright
         from native_grid import IMAGE_SHA256

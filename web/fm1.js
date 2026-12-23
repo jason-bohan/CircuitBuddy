@@ -19,7 +19,7 @@ function displayMessage(message){
  panel.el("text",{x:14,y:124,fill:"white","font-size":27},lcd).textContent=message;
 }
 displayMessage("Connecting…");
-let buddyKeys=false,wasPlaying=false,padEditor=null,dragMarker=null;
+let buddyKeys=false,wasPlaying=false,padEditor=null,dragMarker=null,emptyKeys=false;
 lcd.addEventListener("pointerdown",e=>{
  const handle=e.target.closest("[data-start],[data-end]");
  if(!handle||!padEditor?.editor.loop||e.button!==0)return;
@@ -37,6 +37,14 @@ const releaseLatched=new Set();
 window.addEventListener("message",e=>{
  if(e.origin!==origin||e.source!==lab||e.data?.type!=="state"||e.data.app!=="CircuitBuddy")return;
  const s=e.data;
+ const wasEmpty=emptyKeys;
+ emptyKeys=Boolean(s.emptySlot);
+ if(emptyKeys&&!wasEmpty)noteSources.forEach((sources,k)=>{
+   for(const source of [...sources])playKey(k,source,false);
+ });
+ for(const {g} of panel.keys){
+   if(emptyKeys)g.setAttribute("aria-disabled","true");else g.removeAttribute("aria-disabled");
+ }
  padEditor=s.buddyPlay?.editor?s.buddyPlay:null;buddyKeys=!!s.buddyPlay;
  if(!buddyKeys || (wasPlaying&&!s.playing))for(const release of releaseLatched)release();
  wasPlaying=s.playing;
@@ -95,7 +103,7 @@ window.addEventListener("message",e=>{
      if(engineName==="WTS"){label=i?"K2 Scan":"Knob 1 (unavailable)";disabled=i===0;}
      else if(engineName==="Organ")label=i?"K2 Rotor":"K1 Stops";
      else{label=`Knob ${i+1} (unavailable)`;disabled=true;}
-   }else if(s.page==="effects"||s.page==="trackTwoPicker"){
+   }else if(s.page==="effects"||s.page==="trackTwoPicker"||s.page==="nativeEmpty"){
      label=`Knob ${i+1} (unavailable)`;disabled=true;
    }else{
      const base=i?"repeats":"velocity";
@@ -154,7 +162,7 @@ window.addEventListener("message",e=>{
 function target(g,name,press,release,isKey=false){
  g.setAttribute("role","button");g.setAttribute("tabindex",0);g.setAttribute("aria-label",name);
  let down=false,pointer=null;
- function start(){if(!down){down=true;g.classList.add("lit");press();}}
+ function start(){if(!down&&!(isKey&&emptyKeys)){down=true;g.classList.add("lit");press();}}
  function stop(e){pointer=null;releaseLatched.delete(stop);if(down){down=false;g.classList.remove("lit");release?.(e);}}
  g.onpointerdown=e=>{
    if(e.button!==0)return;
@@ -173,6 +181,7 @@ document.addEventListener("visibilitychange",()=>{if(document.hidden)for(const r
 let octave=0;
 const noteSources=panel.keys.map(()=>new Set());
 function playKey(k,source,on){
+ if(on&&emptyKeys)return;
  const sources=noteSources[k],wasOn=sources.size>0;
  if(on)sources.add(source);else sources.delete(source);
  const nowOn=sources.size>0;
