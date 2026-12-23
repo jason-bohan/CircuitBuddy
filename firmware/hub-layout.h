@@ -56,6 +56,7 @@ static void hl_put(uint16_t *w,uint32_t v){w[0]=(uint16_t)v;w[1]=(uint16_t)(v>>1
 static void hl_end(void){hp_give(hl_page);hl_page=HP_NONE;}
 static void hub_layout_forget(void){hl_end();hl_flags&=HL_HAVE;}
 
+static int hub_layout_in_front(void){return hl_flags&HL_KIT;}
 static int hub_layout_have(void){return hl_flags&HL_HAVE;}
 static unsigned hub_layout_byte(unsigned i){return i<9?hl_saved[i]:0;}
 static int hl_valid(const uint8_t *l){
@@ -123,6 +124,18 @@ static void hl_fail(struct hl_job *j){
         return;
     }
     hl_end();
+}
+/* A confirmed project change retires the old project's saved layout.
+   When the old layout was custom, restore the default only after this
+   project's parts lookup; a valid file or a new edit supersedes it. */
+static void hub_layout_project(void){
+    struct hl_job *j=hl_job();
+    if(j)hl_fail(j);
+    if(hl_flags&HL_HAVE){
+        static const uint8_t defaults[9]={20,21,22,23,28,29,30,31,0};
+        memcpy(hl_saved,defaults,9);
+        hl_flags=(uint8_t)((hl_flags&HL_KIT)|HL_HAVE);
+    }else hl_flags&=HL_KIT;
 }
 static struct hl_job *hl_begin(unsigned want){
     if(hl_page!=HP_NONE || (hl_page=hp_lease())==HP_NONE)return 0;
