@@ -1925,7 +1925,7 @@ static void cb_draw_roll(void){
     else panel_keys(PK("EDIT","Zoom",0),PK("SEL","Note",0),PK("REC","Arm",P_REC));
 }
 struct panel_sample{char name[96];uint8_t peaks[200],pack;unsigned ms;};
-static struct panel_sample panel_samples[8];
+static struct panel_sample panel_samples[8] PLAT_SPARE;
 static void panel_remember_sample(unsigned ms){
     struct panel_sample *s=&panel_samples[cb_drum_track];
     s->pack=cb_kit_pack;memcpy(s->name,cb_drum_title,sizeof s->name);
