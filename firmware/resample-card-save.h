@@ -365,6 +365,15 @@ static void rs_cancel(void){
     if(rs.pending){rs.pending=0;rs_stop("Rhythm changed - press SAVE again");}
 }
 
+/* The first SAVE merely reads destinations. A local Play can cancel this
+ * without losing the take, but file END must be queued before Start.
+ * Confirmed SAVE is handled by rs_busy() in the transport guard. */
+static void rs_prepare_play(void){
+    if(rs.phase==RS_READING &&
+       (direct.job==DR_TAKE_SETTINGS || direct.job==DR_TAKE_LIST))
+        direct_fail("Stop the Rhythm to save a take");
+}
+
 /* SAVE on the Resample (or Wave) page. Without the Rhythm on the FM-1's USB host
    port, the laptop bridge names and saves the take as before. */
 static void rs_save_pressed(void){
