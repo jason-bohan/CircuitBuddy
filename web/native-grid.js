@@ -2,7 +2,7 @@ import {bindHeldButton} from "./rhythm-gestures.js";
 
 // The stock pack picker belongs to the host. Inside Buddy Grid the same panel
 // layout sends edges to the Thumb image and displays its framebuffer.
-export function nativeGrid({pack, project, openPacks, openEffects, openGridFx, notify, applyStart, openTrackTwoPicker, closeTrackTwoPicker, resetTrackTwo, toggleBassRecord, resetSection, cueAvailability, transport, unlock, receive, saveProject, reloadProject}) {
+export function nativeGrid({pack, project, openPacks, openEffects, openGridFx, notify, applyStart, openTrackTwoPicker, closeTrackTwoPicker, resetTrackTwo, toggleBassRecord, resetSection, cueAvailability, wtsAvailability, transport, unlock, receive, saveProject, reloadProject}) {
   const original = document.querySelector(".rhythm-case");
   const panel = original.cloneNode(true);
   const find = id => panel.querySelector("#" + id);
@@ -95,7 +95,7 @@ export function nativeGrid({pack, project, openPacks, openEffects, openGridFx, n
   let startRoute = null, startEpoch = 0, guestSlot = null, startSample = false;
   let guestSampleHeld = false, sampleChord = false, pendingPanelInputs = 0, dragStart = null;
   const heldPads = new Set(), heldPanelKeys = new Set();
-  let wtsRoll = false, rollEpoch = 0, pendingRollInputs = 0, guestHeldPads = [];
+  let wtsRoll = false, rollEpoch = 0, pendingRollInputs = 0, guestHeldPads = [], guestLockPads = [];
   function canCueSection() {
     return Boolean(token&&!failed&&!exited&&!panel.hidden&&!document.hidden&&!shiftHeld&&
       panel.dataset.running==="true"&&!pendingRollInputs&&!heldPanelKeys.size&&!heldPads.size);
@@ -123,6 +123,7 @@ export function nativeGrid({pack, project, openPacks, openEffects, openGridFx, n
     paintRelative(lengthInput, lengthPointer, ready, "Length");
     paintStart();
     cueAvailability?.();
+    wtsAvailability?.();
   }
   function invalidateRoll(reset = false) {
     rollEpoch++;
@@ -276,7 +277,12 @@ export function nativeGrid({pack, project, openPacks, openEffects, openGridFx, n
     clearTrackTwoHold();
     openTrackTwoPicker();
   }
-  window.addEventListener("blur", () => { cancelTrackTwoHold(); invalidateStart(); invalidateRoll(true); });
+  window.addEventListener("blur", () => {
+    // A second input on our embedded FM-1 is still part of this instrument.
+    // Losing the top-level window or leaving the instrument retires the hold.
+    if(document.hasFocus()&&document.activeElement?.id==="fm"&&rollReady()&&guestLockPads.length===1)return;
+    cancelTrackTwoHold(); invalidateStart(); invalidateRoll(true);
+  });
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) {cancelTrackTwoHold(); invalidateRoll(true);}
     else invalidateRoll();
@@ -368,6 +374,7 @@ export function nativeGrid({pack, project, openPacks, openEffects, openGridFx, n
   function paint(state) {
     paintFollow(state);
     guestHeldPads = state.wtsHeldPads ?? [];
+    guestLockPads = state.wtsLockPads ?? [];
     panel.dataset.frame = state.frame;
     panel.dataset.image = state.image;
     panel.dataset.pulse = state.pulse;
@@ -541,9 +548,13 @@ export function nativeGrid({pack, project, openPacks, openEffects, openGridFx, n
     });
     if (button === trackTwo) cancelNumberTwo = cancel;
   }
-  const poll = setInterval(() => {
-    if (token && !waiting && !document.hidden) command({kind:"frame"});
-  }, 200);
+  let poll=null;
+  function startPoll(){
+    clearInterval(poll);
+    poll=setInterval(()=>{
+      if(token&&!waiting&&!document.hidden)command({kind:"frame"});
+    },200);
+  }
   function close() {
     generation++;
     clearFollowDisplay();
@@ -552,7 +563,7 @@ export function nativeGrid({pack, project, openPacks, openEffects, openGridFx, n
     const session = token;
     token = "";
     guestSlot = null; startSample = guestSampleHeld = sampleChord = false;
-    pendingPanelInputs = 0; heldPads.clear(); pendingRollInputs = 0; heldPanelKeys.clear(); guestHeldPads = [];
+    pendingPanelInputs = 0; heldPads.clear(); pendingRollInputs = 0; heldPanelKeys.clear(); guestHeldPads = []; guestLockPads = [];
     invalidateStart(); invalidateRoll(true);
     cancelTrackTwoHold();
     sampleHeld = false;
@@ -566,6 +577,7 @@ export function nativeGrid({pack, project, openPacks, openEffects, openGridFx, n
     close,
     afterPanelInput,
     ownsSelection() { return !exited; },
+    heldWtsNote() { return Boolean(rollReady()&&guestLockPads.length===1&&heldPads.has(guestLockPads[0])); },
     canCueSection,
     cueSection(index) {
       if (!canCueSection() || ![0, 1].includes(index)) return false;
@@ -644,6 +656,7 @@ export function nativeGrid({pack, project, openPacks, openEffects, openGridFx, n
         const state = await request({kind:"open", revision,...(draft?{draft}:{})});
         if (current !== generation) {request({kind:"close",session:state.session}).catch(()=>{}); return;}
         token = state.session;
+        startPoll();
         fx.disabled = false;
         description = "Drum Kit";
         paint(state);

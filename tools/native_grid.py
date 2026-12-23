@@ -22,11 +22,11 @@ def valid_wts_notes(notes, length, track7_has_steps):
     counts = [0]*16
     keys = set()
     for note in notes:
-        if (not isinstance(note, list) or len(note) != 4
+        if (not isinstance(note, list) or len(note) not in (4, 5)
                 or not all(integer(v, lo, hi) for v, (lo, hi) in
-                           zip(note, ((0,15),(29,103),(1,127),(1,96))))):
+                           zip(note, ((0,15),(29,103),(1,127),(1,96),(0,127))))):
             return False
-        step, pitch, _, _ = note
+        step, pitch = note[:2]
         counts[step] += 1
         if counts[step] > 4 or (step,pitch) in keys:
             return False
@@ -123,7 +123,8 @@ class NativeGrid:
         struct.pack_into("<I",image,0x28,self.revision)
         image[0x2c:0x30] = bytes([0,5,60,0])
         counts = [0]*16
-        for step,pitch,velocity,gate in notes:
+        for note in notes:
+            step,pitch,velocity,gate = note[:4]
             index = counts[step]
             counts[step] += 1
             if index == 0:
@@ -206,7 +207,7 @@ class NativeGrid:
         return (tuple(row[16*5:20*5:5]) == (74, 81, 55, 49)
                 and not any(row[16*5+1:32*5:5]))
 
-    def _wts_held_pads(self):
+    def _wts_held_pads(self, mature=False):
         # This memory layout belongs strictly to IMAGE_SHA256 above: SDK
         # MC_RAM=0x100, grid.c struct grid's 32-byte header and packed
         # three-byte press records after the LED/table storage at offset 200.
@@ -217,6 +218,12 @@ class NativeGrid:
         records = self.cpu.mem_read(0x1c8, 32 * 3)
         active = [i for i in range(32) if records[3 * i] & 1]
         if len(active) != 1 or (records[3 * active[0] + 1] >> 6) < 2:
+            return []
+        # The native guest toggles a note on a short tap's release. Wait for
+        # its own HOLD_FRAMES counter (or a guest macro edit) before a remote
+        # FM-1 lock, so letting the pad go cannot erase the note we just set.
+        press = records[3 * active[0] + 1]
+        if mature and press >> 6 != 3 and (press & 63) < 33:
             return []
         return active
 
@@ -297,7 +304,7 @@ class NativeGrid:
                       base=status[11], safe=status[13], module=self.running, restarts=self.restarts,
                       pads=[[leds[k] for k in self.channels[i:i+3]] for i in range(0, 96, 3)],
                       numbers=[leds[k] for k in self.channels[96:104]],
-                      wtsHeldPads=self._wts_held_pads(), cue=cue,
+                      wtsHeldPads=self._wts_held_pads(), wtsLockPads=self._wts_held_pads(mature=True), cue=cue,
                       viewFollow=bool(follow), viewPage=view_page, patternsLed=list(leds[200:202]),
                       midi=self.midi, notes=self.notes, edits=self.edits)
         self.midi, self.notes, self.edits = [], [], []
