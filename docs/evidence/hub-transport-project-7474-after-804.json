@@ -1,0 +1,69 @@
+{
+  "recorded": "2026-12-23",
+  "circuitbuddy_main": "42df5a48790a7c8d6e592d9f8cea359d86d0a9f8",
+  "probe": "1091970d2167d930b82af5e6b0ef0c1a49bcdc9d",
+  "firmware_sha256": "726cec727bbb2c7e10b24886b8d6661d01ad82f8f55639e5d378dd6d7d2fad43",
+  "environment": "Owner Windows/WSL isolated virtual Renode; copied stage and disposable SD image",
+  "fixture_tests": "2 passed",
+  "report": {
+    "evidence_kind": "7474 Renode; disposable 90 BPM RUSE project, synthetic DSP",
+    "expected_project": "Transport Probe",
+    "saved_bpm": 90,
+    "expected_hits": [
+      [
+        0,
+        67,
+        101
+      ],
+      [
+        8,
+        75,
+        97
+      ]
+    ],
+    "initial_settings": [
+      [
+        240,
+        0,
+        32,
+        41,
+        1,
+        99,
+        9,
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        0,
+        2,
+        247
+      ]
+    ],
+    "panel_control": {
+      "first_start": true,
+      "first_stop": false,
+      "second_start": false,
+      "second_stop": true
+    },
+    "packs": {},
+    "directory_status": [
+      "refused",
+      3
+    ],
+    "result": "inconclusive: pack not found"
+  },
+  "interpretation": "Settings and panel Start/Stop now respond. Directory refused 03; saved note signature and external clock progression were not reached. No physical device or card access."
+}
