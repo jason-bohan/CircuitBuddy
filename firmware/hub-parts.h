@@ -15,10 +15,11 @@
    - Buddy Grid's Note grid on Tracks 3-8 (AD roll words, AB tap toggle) edits the part in
      front and the FM-1 shows its roll page (SysEx 57's layout, built here)
    - on the Rhythm's clock every part plays into its track's engine, notes off after their gates
-   - REC on the FM-1 (Tracks 2-8 in front): a tap arms, recording starts with the clock, and
+   - REC on the FM-1 (Tracks 2-8 in front): a tap arms (REC + PLAY waits for the first key, which
+     starts the Rhythm if needed and begins the loop there), recording starts with the clock, and
      the FM-1 keys overdub notes onto the nearest step with the gate they were held for; a
-     tap ends the pass. Holding REC undoes the last pass at once (the bridge waits for the
-     bar line), unless the part was edited since.
+     tap ends the pass. Holding REC undoes the last pass, at once when stopped and at the next
+     bar line while playing, as the bridge does, unless the part was edited since.
    - Overdub or Replace per track (K3 on the FM-1 roll, Rhythm REC held + 7/8, AF 117/109/118 4 or 5):
      a Replace pass clears each step it passes from its first note on, and holding REC puts the
      cleared notes back (hp_wipe)
@@ -44,7 +45,7 @@ struct hp_part {
     struct hp_voice voices[HP_VOICES];
 };
 struct hp_held { uint8_t pitch, step; uint16_t at; };   /* its note is found by step and pitch */
-enum { HP_HELD = 6, HP_IDLE = 4, HP_ARMED = 1, HP_RECORDING = 3 };
+enum { HP_HELD = 6, HP_IDLE = 4, HP_ARMED = 1, HP_INPUT = 2, HP_RECORDING = 3 };   /* INPUT: REC + PLAY, waiting for the first key */
 struct hp_dir {                       /* the directory page: must fit 256 bytes */
     uint16_t pulse;
     uint8_t base, plays_lo, plays_hi, rec_slot, rec_state;
@@ -74,6 +75,7 @@ static void hp_give(uint16_t page){if(page<TRACK_POOL && track_used[page]==HP_LE
 enum { HP_KEPT = TRACK_BLOCK * 2 / 5, HP_PASS_REPLACE = 1, HP_PASS_LOST = 2 };
 static uint8_t hp_replace, hp_written[HP_MAX_BARS * 16 / 8], hp_kept, hp_pass, hp_pass_step;
 static uint16_t hp_kept_page = HP_NONE;
+static uint8_t hp_undo_at;   /* a slot whose undo waits for the next bar line (the Rhythm playing) */
 static void hp_pass_end(void){hp_give(hp_kept_page);hp_kept_page=HP_NONE;hp_kept=0;hp_pass=0;}
 static struct hp_dir *hp_table(int make){
     if(hp_dir_page==HP_NONE){
@@ -147,7 +149,7 @@ static void hp_clear(void){
         hp_give(d->other_page);
     }
     if(d->rec_slot)hp_lamp(d->rec_slot,HP_IDLE,0);
-    hp_pass_end();
+    hp_pass_end();hp_undo_at=0;
     uint8_t running=d->running;uint16_t pulse=d->pulse;
     hp_give(hp_dir_page);hp_dir_page=HP_NONE;
     if(running){d=hp_table(1);if(d){d->running=running;d->pulse=pulse;}}
@@ -233,6 +235,7 @@ static void hp_rec_state(struct hp_dir *d,unsigned slot,unsigned state){
     if(state==HP_IDLE && slot==1 && d->rec_slot==1 && d->rec_state==HP_RECORDING && d->rec_notes && hp_wts(1))
         hub_wts_commit(&d->parts[0]);   /* a WTS pass on Track 2 ended with notes */
     if(d->rec_slot && d->rec_slot!=slot)hp_lamp(d->rec_slot,HP_IDLE,0);
+    if(state!=HP_IDLE)hp_undo_at=0;   /* a new pass supersedes a queued undo */
     if(state==HP_RECORDING && !(d->rec_slot==slot && d->rec_state==HP_RECORDING)){
         d->undo_slot=(uint8_t)slot;d->undo_count=d->parts[slot-1].count;
         d->undo_bars=d->parts[slot-1].bars;d->rec_notes=0;
@@ -245,12 +248,15 @@ static void hp_rec_state(struct hp_dir *d,unsigned slot,unsigned state){
     if(cb_page==CB_ROLL && hub_focus==slot)hp_show(slot,127);
     cb_dirty=1;
 }
-static void hp_undo(struct hp_dir *d,unsigned slot){
+static int hp_can_undo(struct hp_dir *d,unsigned slot){
+    const struct hp_part *p=&d->parts[slot-1];
+    return d->undo_slot==slot && d->undo_count!=HP_NONE && ((hp_pass&HP_PASS_REPLACE) || d->undo_count<=p->count) &&
+           !(hp_pass&HP_PASS_LOST);
+}
+static void hp_undo_now(struct hp_dir *d,unsigned slot){
     struct hp_part *p=&d->parts[slot-1];
     const unsigned replaced=hp_pass&HP_PASS_REPLACE;
-    if(d->undo_slot!=slot || d->undo_count==HP_NONE || (!replaced && d->undo_count>p->count) || (hp_pass&HP_PASS_LOST)){
-        direct_status("Nothing to undo");return;
-    }
+    if(!hp_can_undo(d,slot)){direct_status("Nothing to undo");return;}
     hp_off(slot,p,1);
     if(replaced){   /* the pass's notes are the ones on the steps it played; then the cleared notes return */
         for(unsigned i=p->count;i-->0;){
@@ -270,6 +276,13 @@ static void hp_undo(struct hp_dir *d,unsigned slot){
     direct_status("Undid last take");
     if(slot==1 && hp_wts(1))hub_wts_commit(p);   /* bar 1 goes back on track 7 too */
     if(cb_page==CB_ROLL && hub_focus==slot)hp_show(slot,127);
+}
+/* Holding REC: stopped, the undo lands at once; playing, at the next bar line, so the drums and the
+   other parts never skip (web/engine-slots.js undoTake, "Undo at next bar"). */
+static void hp_undo(struct hp_dir *d,unsigned slot){
+    if(!d->running){hp_undo_now(d,slot);return;}
+    if(!hp_can_undo(d,slot)){direct_status("Nothing to undo");return;}
+    hp_undo_at=(uint8_t)slot;direct_status("Undo at next bar");
 }
 /* An FM-1 REC gesture (AF 117: 1 tap, 3 REC+PLAY, 6 hold) on the hub; 1 when handled here. */
 static int hp_rec(unsigned slot,unsigned v);
@@ -292,12 +305,20 @@ static int hp_rec(unsigned slot,unsigned v){
     unsigned state=d->rec_slot==slot?d->rec_state:HP_IDLE;
     if(state!=HP_IDLE)hp_rec_state(d,slot,HP_IDLE);           /* a tap or a hold ends the pass */
     else if(v==6)hp_undo(d,slot);
-    else hp_rec_state(d,slot,d->running?HP_RECORDING:HP_ARMED);
+    else hp_rec_state(d,slot,v==3?HP_INPUT:d->running?HP_RECORDING:HP_ARMED);   /* REC + PLAY: the first key starts it */
     return 1;
 }
 /* An FM-1 key (the pitch it sent on channel 15) while the part in front records. */
 static void hp_key(unsigned pitch,unsigned velocity){
     struct hp_dir *d=hp_table(0);
+    if(d && velocity && d->rec_state==HP_INPUT && d->rec_slot==cb_slot_number){
+        /* REC + PLAY's first key (engine-slots.js inputTrigger): the Rhythm starts if it is stopped,
+           with the FM-1 leading its clock, and the part's loop begins at this key. */
+        if(!d->running)hub_transport_play();
+        if(!d->running)return;
+        d->parts[d->rec_slot-1].pos=0;
+        hp_rec_state(d,d->rec_slot,HP_RECORDING);
+    }
     if(!d || d->rec_state!=HP_RECORDING || d->rec_slot!=cb_slot_number || !d->running)return;
     struct hp_part *p=&d->parts[d->rec_slot-1];
     uint16_t now=d->pulse;
@@ -545,9 +566,11 @@ static void hp_clock(unsigned status){
         d->running=0;d->cue=0;              /* a cue never survives Stop */
         for(unsigned s=1;s<8;s++)hp_off(s,&d->parts[s-1],1);
         if(d->rec_state==HP_RECORDING)hp_rec_state(d,d->rec_slot,HP_IDLE);   /* Stop ends the pass, as the bridge does */
+        if(hp_undo_at){const unsigned u=hp_undo_at;hp_undo_at=0;hp_undo_now(d,u);}   /* stopped: a queued undo lands */
         return;
     }
     if(status!=248 || !d->running)return;
+    if(hp_undo_at && d->pulse%96u==0){const unsigned u=hp_undo_at;hp_undo_at=0;hp_undo_now(d,u);}   /* the bar line */
     if(d->cue && d->other_page!=HP_NONE && d->pulse%96u==0 && !hpf_busy())hp_launch(d);
     d->pulse++;
     for(unsigned s=1;s<8;s++){
@@ -575,7 +598,7 @@ static void hp_clock(unsigned status){
         }
     }
 }
-/* Host test values (app_expect "hub_part_..."): notes, plays, rec, replace (the part in front), the part in front's bars and
+/* Host test values (app_expect "hub_part_..."): notes, plays, rec, undo_at (a queued undo's slot), replace (the part in front), the part in front's bars and
    the bar it shows, and its first note's pitch, velocity and gate (-1 without one); gate_P and
    vel_P for pitch P on step 1 of the bar shown, and step1 for how many notes that step holds. */
 static int hp_is(const char *a,const char *b){while(*a && *a==*b){a++;b++;}return *a==*b;}   /* no C library on the FM-1 */
@@ -583,6 +606,7 @@ static int hp_probe(const char *what){
     struct hp_dir *d=hp_table(0);
     if(hp_is(what,"notes"))return (int)hp_total();
     if(hp_is(what,"file"))return hpf_phase();
+    if(hp_is(what,"undo_at"))return hp_undo_at;
     if(hp_is(what,"replace"))return hub_focus>=1 && hub_focus<8?(hp_replace>>hub_focus)&1:-1;
     if(!d)return hp_is(what,"plays") || hp_is(what,"rec")?0:-1;
     if(hp_is(what,"plays"))return d->plays_lo+256*d->plays_hi;

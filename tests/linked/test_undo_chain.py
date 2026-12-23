@@ -8,7 +8,7 @@ keeps the take. Nothing restarts or writes the Rhythm patterns.
 
 UndoHubChain runs both checks on the test hub with no bridge (#744): Bass is picked on the
 FM-1, the Rhythm's REC (AF 109) arms Track 3's part in the FM-1 (firmware/hub-parts.h), and a
-held FM-1 REC undoes the take at once, since nothing waits on a bridge's bar line."""
+held FM-1 REC undoes the take at the next bar line, as the bridge does (at once when stopped)."""
 import json
 import sys
 import tempfile
@@ -159,15 +159,56 @@ class UndoHubChain(unittest.TestCase):
         c.fm1_buttons()
         c.pump(300)
 
-    def test_holding_fm1_rec_undoes_the_take_at_once(self):
+    def test_holding_fm1_rec_undoes_the_take_at_the_next_bar(self):
         c = self.c
-        self.hold_rec(800)
+        queued, seen = False, []
+        c.fm1_buttons("REC")
+        for i in range(190):                # held 0.8 s, then up to 3 s more, past the next bar line
+            if i == 40:
+                c.fm1_buttons()
+            c.pump(20)
+            seen.append((c.fm1_value("hub_part_undo_at"), c.fm1_value("hub_part_notes")))
+            if seen[-1][1] == 0 and i >= 40:
+                break
+            queued |= seen[-1] == (2, 1)    # queued for Track 3, the take still there
+        self.assertTrue(queued, f"the undo waited for the bar line: {sorted(set(seen))}")
         self.assertEqual(c.fm1_value("hub_part_notes"), 0, "the take is gone")
+        pulse = c.rhythm.status()["pulse"]
+        self.assertTrue(pulse < 8 or pulse > 90, f"landed on the bar line (Rhythm pulse {pulse})")
         self.hold_rec(800)                  # one level only: nothing more to undo
-        c.pump(500)
+        c.pump(2500)
         self.assertEqual(c.fm1_value("hub_part_notes"), 0)
+        self.assertEqual(c.fm1_value("hub_part_undo_at"), 0)
         self.assertEqual(c.rhythm.restarts, 0)
         self.assertEqual(c.rhythm.pattern_writes, [])
+
+    def test_stopped_the_undo_lands_at_once(self):
+        c = self.c
+        c.rhythm_stop()
+        c.pump(300)
+        self.hold_rec(800)
+        self.assertEqual(c.fm1_value("hub_part_notes"), 0)
+        self.assertEqual(c.fm1_value("hub_part_undo_at"), 0)
+
+    def test_rec_play_waits_for_the_first_key(self):
+        # REC + PLAY (web/engine-slots.js arm(true)): nothing records until the first FM-1 key, and
+        # the part's loop begins at that key: it lands on step 1.
+        c = self.c
+        c.rhythm_stop()
+        c.pump(300)
+        c.fm1_buttons("REC", "PLAY"); c.pump(80); c.fm1_buttons(); c.pump(300)
+        self.assertEqual(c.fm1_value("hub_part_rec"), 2, "waiting for the first key")
+        self.assertEqual(c.fm1_value("hub_transport_lead"), 0, "nothing started yet")
+        c.pump(700)
+        c.fm1_key(KEY + 2, 100); c.pump(120); c.fm1_key(KEY + 2, 0)
+        c.pump(300)
+        self.assertEqual(c.fm1_value("hub_part_rec"), self.RECORDING)
+        self.assertEqual(c.fm1_value("hub_transport_lead"), 1, "the first key started the Rhythm, the FM-1 leading")
+        self.assertEqual(c.fm1_value("hub_part_notes"), 2)
+        self.assertEqual(c.fm1_value(f"hub_part_gate_{PITCH + 2}") > 0, True, "the first key is on step 1")
+        c.fm1_tap("REC"); c.pump(300)
+        c.fm1_tap("PLAY"); c.pump(300)
+        self.assertEqual(c.fm1_value("hub_part_rec"), self.IDLE)
 
     def test_a_hold_while_armed_finishes_the_pass_and_keeps_the_take(self):
         c = self.c
