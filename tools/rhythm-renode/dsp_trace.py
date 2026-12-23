@@ -170,8 +170,15 @@ def run(args) -> int:
     else:
         cmd = [args.renode, "--disable-xwt", "--plain", "--console", str(resc)]
     with open(out / "renode.log", "w", encoding="utf-8") as log:
-        rc = subprocess.run(cmd, cwd=None if wsl else stage, stdout=log, stderr=subprocess.STDOUT,
-                            timeout=args.timeout).returncode
+        # Renode's --console reads stdin; give it a pipe that stays open and empty. An inherited stdin that hit
+        # end of file crashed it twice 7 minutes in (SemaphoreFullException in ConsoleIOSource, 2026-12-23).
+        proc = subprocess.Popen(cmd, cwd=None if wsl else stage, stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT)
+        try:
+            rc = proc.wait(timeout=args.timeout)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+            raise
     summary = out / "summary.json"
     if not summary.is_file():
         print((out / "renode.log").read_text(encoding="utf-8", errors="replace")[-3000:])
@@ -590,13 +597,14 @@ def main(argv=None) -> int:
     r.add_argument("--boot-ms", type=int, default=6000)
     r.add_argument("--no-gpio", action="store_true", help="skip the GPIO write hooks (faster)")
     r.add_argument("--timeout", type=float, default=3600)
-    r.add_argument("--scenario", choices=("default", "catalogue", "tracks", "files", "projects", "panelsweep", "adcsweep", "fileprobe"), default="default",
+    r.add_argument("--scenario", choices=("default", "catalogue", "tracks", "files", "projects", "panelsweep", "adcsweep", "fileprobe", "notes"), default="default",
                    help="catalogue: every CC on track 1, a level on every track, note numbers, program change; "
                         "tracks: level, pitch and filter on each track; files: version query and the stock file session; "
                         "projects: project loads by Program Change on channel 16, a note after each; "
                         "panelsweep: each front-panel switch bit pressed once (adds RhythmPanelKeys on SPI4); "
                         "adcsweep: each panel ADC input held high then low (this checkout's RhythmPanelADC); "
-                        "fileprobe: every file-service command byte in an open session (emulator only)")
+                        "fileprobe: every file-service command byte in an open session (emulator only); "
+                        "notes: six short notes, for after a long boot")
     r.add_argument("--card", help="SD card image to attach, read-only (writes stay in memory)")
     r.add_argument("--stand-in", action="store_true",
                    help="use the memory-backed stand-in (RhythmDspStandIn) instead of the recorder")
