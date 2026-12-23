@@ -1584,7 +1584,8 @@ function render(){
  $("viewInfo").textContent=(view==="Tempo"?`Tempo/Swing · ${bpm()} BPM · Swing ${stockSwing}% · Click ${stockClickLevel}%`:view==="DrumPads"?"Live Drum Pads · "+(stockFixedVelocity?"Fixed at 96":"Variable velocity")+(stockDrumRecordArmed?(clock===null?" · Armed · Press Play":" · Recording taps and repeats"):" · Audition only"):view==="TrackFX"?"Track FX · "+(sendFamily==="delay"?"Delay":"Reverb")+" sends · "+(stockMixerRecordArmed?(clock===null?"Armed · Press Play":"Recording send automation"):rig.stockSampleTuning()?"Saved with project":"Session only"):view==="FX"?(stockGridFxControls()?stockGridMapInfo():"Demo pack: hold pads 25–28 for 1/4–1/32 Gater. Latest hold wins. Pad 16 latches for this view only. Other effects are not implemented."): (buddyPlayRack?"Buddy Grid · Track 1 Drum Kit · Sounds ":"Tracks ")+(Math.floor(tr/4)*4+1)+"–"+(Math.floor(tr/4)*4+4)+" · Steps "+(page*8+1)+"–"+(page*8+8)+(buddyPlayRack?(kitFollow?" · Follow ON":" · Pinned (tap Patterns to follow)"):""))+recState;
  paintSideChain(cueOverlay||packPicker?.active());
  if(samplePads){
-   $("viewInfo").textContent="Track "+(tr+1)+" · Sample · "+(stockSampleFlipRecordArmed?(clock===null?"Armed · Press Play":"Recording sample flips"):"Hold a sound, tap a step");
+   const base=Math.floor(page/2)*16;
+   $("viewInfo").textContent="Track "+(tr+1)+" · Sample · Steps "+(base+1)+"–"+(base+16)+" · "+(stockSampleFlipRecordArmed?(clock===null?"Armed · Press Play":"Recording sample flips"):"Hold a sound, tap a step");
    paintSampleFlipRecord();
  }else if(stockSampleFlipRecordArmed)disarmSampleFlipRecord();
  paintExpandedNote(cueOverlay||packPicker?.active());
@@ -1735,7 +1736,11 @@ function press(i,owner,pressure=0){
  if(cuePads?.consume(i))return;
  if(view==="Tempo")return;
  const sampleView=view==="StockSample";
- if(sampleView&&i>=16){startSampleChoice(i,owner,pressure);return;}
+ if(sampleView&&i>=16){
+   // Step modifiers address only the upper sequencer pads, never sample choices.
+   if(!(clearHeld||clearNext||duplicateHeld||duplicateArmed))startSampleChoice(i,owner,pressure);
+   return;
+ }
  if(gesture.has(i)||(view!=="Steps"&&!sampleView))return;
  if(mixerPads()){
    if(i<tracks.length){
@@ -1822,13 +1827,25 @@ function pressTrack(i,event){
  if(buddyPlayRack){
    trackPress={i,rack:true,shortcut:sampleHeld};return;
  }
- trackPress={i,at:performance.now(),prior:{tr,selected,editPage,view}};
+ trackPress={i,at:performance.now(),prior:{tr,selected,editPage,view,page}};
  leaveRhythmEffectView();
- tr=i;selected=tr*stride+page*8+selected%8;editPage="sample";render();
+ tr=i;selected=tr*stride+page*8+selected%8;editPage="sample";
+ // A stock Track gesture opens the actual Sample pad bank, not just the
+ // old demo inspector. An assigned hosted engine keeps its existing route.
+ if(stockMixerPersistence()&&stockFlipAvailable()){
+   trackPress.stockSample=true;view="StockSample";
+   // Track preview is navigation, never a request to extend a short pattern.
+   // The explicitly separate 64-step demo still has its own page picker.
+   if(Math.floor(page/2)*16>=stockLength(tr)){
+     page=Math.max(0,Math.floor((stockLength(tr)-1)/16)*2);
+     selected=tr*stride+page*8+selected%8;
+   }
+ }
+ render();
 }
 function releaseTrack(i,cancelled){
  if(trackPress?.i!==i)return;
- const {rack,engine,at,prior,shortcut}=trackPress;trackPress=null;
+ const {rack,engine,at,prior,shortcut,stockSample}=trackPress;trackPress=null;
  if(rack){
    if(cancelled)return;
    if(kitPages)setPage(i);
@@ -1843,10 +1860,12 @@ function releaseTrack(i,cancelled){
    openPage("engines");chooseMenu(i);
    msg(menus.engines.items[i][0]+(i&&i!==organIndex&&i!==ringsIndex?" · unavailable (preview only)":" · playable synth"));
  }else if(cancelled||performance.now()-at>=trackHoldMS){
+   const returningSample=stockSample&&view==="StockSample";
+   if(returningSample){leaveRhythmEffectView();page=prior.page;}
    ({tr,selected,editPage}=prior);
    // Restore the view, not a latched or held performance effect. Leaving
    // Grid FX released those on press; don't silently reapply them.
-   if(view==="Steps")view=prior.view;
+   if(view==="Steps"||returningSample)view=prior.view;
    render();
  }
 }
@@ -2637,6 +2656,7 @@ function paintSampleRec(covered){
    const label=names[i]??(clip?(clip.external?"External take ":"Resample ")+(i+1):"Empty");
    button.dataset.slotState=names[i]||sampleRecSlots[i]?"occupied":"empty";
    button.setAttribute("aria-label","Slot "+(i+1)+": "+label);
+   button.title=i<names.length?"Bundled factory sound · protected":clip?"Browser recording · hold Clear and press this pad to remove it":"Empty browser slot";
    button.setAttribute("aria-pressed",String(sampleRecSlot===i));
    button.disabled=!!take;
  });
@@ -2655,6 +2675,16 @@ function paintSampleRec(covered){
    "Empty slot · up to "+resampleSeconds+" seconds";
  $("viewInfo").textContent="Sample Rec · "+(external?"External input":"Resample")+" · Slot "+(sampleRecSlot+1)+" · "+detail+
    (sampleRecMonitor?(sampleRecMonitor.pending?" · Monitor waiting for permission":" · Input monitor on"):"");
+}
+// Clear in this browser view only frees a transient capture. Bundled
+// sounds, any ongoing capture/export, and the actual Rhythm are untouched.
+function clearSampleRecSlot(i){
+ if(!clearHeld||sampleRecGrid.hidden||sampleRecTake||exportingResample)return;
+ if(i<names.length){msg("Factory sample protected · only browser takes can be cleared");return;}
+ if(!sampleRecSlots[i])return;
+ if(sampleRecSlot===i){sampleRecEpoch++;stopSampleRecPreview();}
+ sampleRecSlots[i]=null;
+ render();msg("Slot "+(i+1)+" cleared · ready to record");
 }
 async function selectSampleRecSlot(i,owner=null){
  if(sampleRecGrid.hidden||sampleRecTake)return;
@@ -2767,6 +2797,9 @@ for(let i=0;i<sampleRecSlots.length;i++){
  button.addEventListener("pointerdown",event=>{
    if(event.button!==0||pointer!==null||key!==null)return;
    heldPointerClick=false;
+   if(clearHeld){
+     heldPointerClick=true;event.preventDefault();clearSampleRecSlot(i);return;
+   }
    if(!canHold())return;
    heldPointerClick=true;
    event.preventDefault();button.setPointerCapture(event.pointerId);pointer=event.pointerId;begin();
@@ -2776,7 +2809,9 @@ for(let i=0;i<sampleRecSlots.length;i++){
    pointer=null;end();
  });
  button.addEventListener("keydown",event=>{
-   if(!canHold()||!["Enter","Space"].includes(event.code))return;
+   if(!["Enter","Space"].includes(event.code))return;
+   if(clearHeld){event.preventDefault();if(!event.repeat)clearSampleRecSlot(i);return;}
+   if(!canHold())return;
    event.preventDefault();
    if(!event.repeat&&key===null&&pointer===null){key=event.code;begin();}
  });
@@ -2789,6 +2824,7 @@ for(let i=0;i<sampleRecSlots.length;i++){
    // The click following a held-pad release is part of that same gesture,
    // even if another finger changed the audition mode while it was held.
    if(event.detail>0&&heldPointerClick){heldPointerClick=false;return;}
+   if(clearHeld){clearSampleRecSlot(i);return;}
    if(!canHold())void selectSampleRecSlot(i);
  };
 }
@@ -3573,7 +3609,7 @@ function leaveRhythmEffectView(){
  if(view==="Steps")return;
  if(view==="DrumPads"){stockDrumRecordArmed=false;cancelLiveDrumRepeat(true);}
  if(view==="SampleRec")cancelSampleRec();
- if(view==="ExpandedNote")cancelExpandedNote();
+ if(view==="ExpandedNote"){disarmKeyboardRecord();cancelExpandedNote();}
  if(view==="KeyboardNote"){disarmKeyboardRecord();cancelKeyboardNote();expandedArrows.clear();expandedReset=false;}
  if(view==="SliceNote"||view==="LiveSlicePoints")cancelSliceNote();
  if(view==="StockSample"){disarmSampleFlipRecord();cancelSampleFlip();cancelAll();}
@@ -3612,6 +3648,12 @@ for(let i=0;i<32;i++){
    const lane=tr,track=tracks[lane],epoch=expandedEpoch,semitones=offset+expandedOctave*12;
    const velocity=stockFixedVelocity?96:pressure>0?clamp(Math.round(pressure*127),1,127):127;
    const playback={reverse:track.sampleReverse===true,choke:track.sampleChoke===true,semitones};
+   if(keyboardRecordArmed&&clock!==null&&keyboardRecordAvailable()&&sections?.live!=="Fill"&&rig.ctx){
+     // Expanded upper octaves can audition higher than the saved step format.
+     // Never write a pitch that the browser/card project would reject.
+     if(semitones>=-36&&semitones<=48)recordStockTap(lane,velocity,undefined,semitones);
+     else msg("Expanded Note is outside the saved pitch range · audition only");
+   }
    expandedSelected=key;
    paintExpandedNote(false);
    enable().then(()=>{
@@ -3625,6 +3667,8 @@ for(let i=0;i<32;i++){
 function paintExpandedNote(covered){
  expandedGrid.hidden=view!=="ExpandedNote"||Boolean(covered);
  if(expandedGrid.hidden)return;
+ if(!keyboardRecordAvailable())disarmKeyboardRecord();
+ paintKeyboardRecord();
  for(const {key,offset} of expandedKeys){
    const name=expandedNames[offset%12]+(4+expandedOctave+Math.floor(offset/12));
    if(key.textContent!==name)key.textContent=name;
@@ -3632,7 +3676,7 @@ function paintExpandedNote(covered){
    key.setAttribute("aria-label","Play "+name);
    key.setAttribute("aria-pressed",String(key===expandedSelected));
  }
- $("viewInfo").textContent="Track "+(tr+1)+" · Expanded Note · Audition only";
+ $("viewInfo").textContent="Track "+(tr+1)+" · Expanded Note · "+(keyboardRecordArmed?(clock===null?"Armed · Press Play":"Recording notes"):"Audition only");
 }
 function openExpandedNote(){
  if(stockSliceAvailable()){
@@ -3660,7 +3704,7 @@ keyboardGrid.setAttribute("role","group");keyboardGrid.setAttribute("aria-label"
 const keyboardSteps=[],keyboardKeys=[],heldPitches=new Map(),heldKeyboardSteps=new Map();
 let keyboardOctave=0,keyboardSelected=0,keyboardEpoch=0,keyboardRecordArmed=false;
 function keyboardRecordAvailable(){
- return view==="KeyboardNote"&&stockExpandedAvailable()&&!cardBusy&&!mixer.open&&!cuePads?.active()&&!packPicker?.active();
+ return (view==="KeyboardNote"||view==="ExpandedNote")&&stockExpandedAvailable()&&!cardBusy&&!mixer.open&&!cuePads?.active()&&!packPicker?.active();
 }
 function disarmKeyboardRecord(){
  keyboardRecordArmed=false;
@@ -3775,7 +3819,10 @@ for(let i=0;i<32;i++){
 }
 function paintKeyboardNote(covered){
  keyboardGrid.hidden=view!=="KeyboardNote"||Boolean(covered);
- if(keyboardGrid.hidden){disarmKeyboardRecord();heldPitches.clear();clearHeldKeyboardSteps();return;}
+ if(keyboardGrid.hidden){
+   if(view!=="ExpandedNote"||expandedGrid.hidden)disarmKeyboardRecord();
+   heldPitches.clear();clearHeldKeyboardSteps();return;
+ }
  if(!keyboardRecordAvailable())disarmKeyboardRecord();
  paintKeyboardRecord();
  const track=tracks[tr],base=Math.floor(page/2)*16;
@@ -4430,7 +4477,7 @@ $("recordOrgan").onclick=e=>{
    msg(stockMacroRecordArmed?"Macro automation armed · Hold a programmed step or turn macros during Play":"Macro automation disarmed");
  }else if(view==="DrumPads")toggleDrumPadRecord(shiftHeld()||e.shiftKey);
  else if(view==="StockSample")toggleSampleFlipRecord(shiftHeld()||e.shiftKey);
- else if(view==="KeyboardNote")toggleKeyboardRecord(shiftHeld()||e.shiftKey);else toggleRecord();
+ else if(view==="KeyboardNote"||view==="ExpandedNote")toggleKeyboardRecord(shiftHeld()||e.shiftKey);else toggleRecord();
 };
 $("organRec").onclick=toggleOrganRec;
 $("organUndo").onclick=()=>{
@@ -4776,6 +4823,10 @@ const cancelClear=bindHeldButton(clearKey,{
      msg(stockClickEnabled?"Metronome on":"Metronome off");render();
      return;
    }
+   if(view==="SampleRec"&&!sampleRecGrid.hidden){
+     if(sampleRecTake||exportingResample){msg("Finish the current sample recording or export before clearing a slot");return;}
+     cancelDuplicateState();clearHeld=true;paintClear();return;
+   }
    if((view==="Steps"&&!mixer.open)||stockStepPageAvailable()||stockMixerArrows()&&(mixerMacroPage==="pan"||stockMixerPersistence()&&!editingFill)||stockSendClearAvailable()||stockGridClearAvailable()){cancelDuplicateState();stockMacroClearGestures.clear();stockMixerClearFeedback.clear();clearHeld=true;paintClear();}
  },
  release(){stockMacroClearGestures.clear();stockMixerClearFeedback.clear();clearHeld=false;paintClear();dials.forEach(dial=>dial.paint());}
@@ -4834,7 +4885,7 @@ gridFxShortcut.onclick=openGridFX;
 const clearShortcut=el("button",document.querySelector(".rhythm-side > .controls"),"","Clear next step");
 clearShortcut.type="button";
 clearShortcut.title="Mouse and keyboard aid: arm one step, or press Esc to cancel";
-const stepShortcutAvailable=()=>!mixer.open&&!cardBusy&&(view==="Steps"||view==="KeyboardNote"||stockStepModifierEditor());
+const stepShortcutAvailable=()=>!mixer.open&&!cardBusy&&(view==="Steps"||view==="StockSample"||view==="KeyboardNote"||stockStepModifierEditor());
 clearShortcut.onclick=()=>{if(stepShortcutAvailable()){cancelDuplicateState();clearNext=!clearNext;paintClear();}};
 paintClear();
 const duplicateShortcut=el("button",document.querySelector(".rhythm-side > .controls"),"","Duplicate steps");
