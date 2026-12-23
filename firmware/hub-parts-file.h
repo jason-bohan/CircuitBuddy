@@ -513,14 +513,23 @@ static void hpf_poll(void){
         }
         hpf_start_read(f,f->tried);return;
     }
-    /* A load waits for a Tracks 2-8 slot in front (parts matter only there, and other card
-       jobs go first) and a stopped transport. */
+    /* A load waits for a stopped transport and for a Tracks 2-8 slot in front (parts matter
+       there, and other card jobs go first), or for the kit page while a saved kit layout waits:
+       the file may hold this project's layout, and hub-layout.h restores nothing until it is
+       read, so Kit alone must be able to read it (#764). */
     if(!f->load_pending || direct.job!=DR_IDLE || direct.quiet || cb_led_transport || !direct.known_project ||
-       hub_focus<1 || hub_focus>7)return;
+       ((hub_focus<1 || hub_focus>7) && !(cb_page==CB_KIT && hub_layout_have())))return;
     if(f->load_pending==2){f->load_pending=0;hpf_start_read(f,f->tried);return;}
     f->load_pending=0;
     f->phase=HPF_LOAD_SETTINGS;f->pack=direct.pack;f->project=(uint8_t)direct.project;
     direct_begin(DR_PART_SETTINGS);
+}
+/* Another job (the kit page's waveform read) ends the card job mid-load: the load starts again
+   once the card is free, instead of staying half done (#764). */
+static void hpf_job_cut(void){
+    struct hpf_state *f=hpf(0);
+    if(!f || f->phase<HPF_LOAD_SETTINGS || f->phase>HPF_READING)return;
+    f->load_pending=f->phase==HPF_READING?2:1;f->phase=HPF_IDLE;
 }
 static void hpf_failed(void){
     struct hpf_state *f=hpf(0);

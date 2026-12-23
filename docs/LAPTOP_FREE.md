@@ -112,7 +112,7 @@ read. Measure cold and warm taps separately on the physical dock.
 | **USB MIDI name unknown** | A MIDI device connected but did not give its name, so the FM-1 cannot tell that it is a Rhythm. Unplug it and connect it again. |
 | **Other USB MIDI device** | Remove the other MIDI device. Attach the Circuit Rhythm and wait for **Rhythm connected** before tapping the row. |
 | **Rhythm unplugged** during a read | Reconnect, wait for **Rhythm connected**, then tap the drum row again. The old waveform is replaced by **Rhythm disconnected** until a fresh read finishes. |
-| **Project changed** or **Project unknown** on the sample page | The Rhythm changed pack or project, so the waveform on screen no longer applies. Tap a drum row to read the new one. If the FM-1 then says **Reload the Rhythm project**, select the project on the Rhythm and tap again. |
+| **Project changed** or **Project unknown** on the sample page | The Rhythm changed pack or project, so the waveform on screen no longer applies. Tap a drum row to read the new one. If the FM-1 then says **Reload the Rhythm project**, select the project on the Rhythm and tap again. After the Rhythm is unplugged or powered up, the FM-1 always asks for this once: it knows the project only from what the Rhythm sends when a project loads, never from the projects saved on the card ([#520](https://github.com/jason-bohan/CircuitBuddy/issues/520)). **Save the Rhythm project** means the project playing has no file on the card yet. |
 | **SD timeout - tap again** | Check the active project and card, then tap the row again. If the pack has several projects, reload the playing project first. |
 
 Sources read for this page: `docs/ROADMAP-product-2026-12-12.md` row 6 and "Milestones in

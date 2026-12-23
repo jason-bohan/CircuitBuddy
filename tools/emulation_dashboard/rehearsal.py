@@ -304,7 +304,9 @@ def _build_fixture_scripts():
     wave_two = _kick_wave((32767, 32767))
 
     s_hold_env = ["wait 60", "press ENV", "wait 1300", "release ENV", "expect direct_connected 0"]
-    s_connect = ["usbh plug Circuit_Rhythm", "wait 220", "expect direct_connected 1"]
+    # The Rhythm names its project only by the Program Change it sends on load (#520).
+    s_connect = ["usbh plug Circuit_Rhythm", "wait 220", "expect direct_connected 1",
+                 "usbh midi CF 04 00", "wait 20"]
     s_read_pack = (
         tap + _settings() + _listing(3, 4, pack_one) + ["expect direct_job 3"] +
         _file_read(3, 4, _native_project(37)) + _listing(5, 37, sample_one) +
@@ -327,7 +329,8 @@ def _build_fixture_scripts():
     )
     s_reconnect = (
         ["usbh plug Circuit_Rhythm", "wait 220", "expect direct_connected 1"] +
-        payload[cut:] + eof + ["expect direct_job 0", "expect direct_slot 37"] +
+        payload[cut:] + eof + ["expect direct_job 0", "expect direct_slot 37",
+                               "usbh midi CF 09 00", "wait 20"] +   # the Rhythm loads project 9
         tap + _settings() + _listing(3, 9, pack_two) +
         _file_read(3, 9, _native_project(52)) + _listing(5, 52, sample_two) +
         _file_read(5, 52, wave_two) +

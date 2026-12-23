@@ -380,10 +380,10 @@ static void direct_directory(unsigned n){
     }
     if(direct.job==DR_PLAY_NAMES){direct_play_picked();return;}
     if(direct.job==DR_PROJECTS){
-        if(!direct.known_project || !(direct.seen[direct.project/8]&(1u<<(direct.project%8)))){
-            if(direct.row_count!=1){direct_fail("Reload the Rhythm project");return;}
-            direct.project=direct.listed;
-        }
+        /* #520: only the Rhythm's own Program Change names the loaded project. A saved-project
+           listing never does: one saved file can be A while an unsaved B is what plays. */
+        if(!direct.known_project){direct_fail("Reload the Rhythm project");return;}
+        if(!(direct.seen[direct.project/8]&(1u<<(direct.project%8)))){direct_fail("Save the Rhythm project");return;}
         direct_begin(DR_PROJECT);
     }else if(direct.listed!=direct.slot[direct.row] || !direct.filename[0])direct_fail("Sample slot empty");
     else{

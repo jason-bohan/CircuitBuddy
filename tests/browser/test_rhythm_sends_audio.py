@@ -183,6 +183,108 @@ class TestRhythmSendsAudio(unittest.TestCase):
                 server.shutdown()
                 thread.join(timeout=5)
 
+    def test_grid_beat_repeat_captures_stereo_and_survives_ring_wrap(self):
+        from playwright.sync_api import sync_playwright
+        web = Path(__file__).resolve().parents[2] / "web"
+        with ThreadingHTTPServer(("127.0.0.1", 0), partial(QuietServer, directory=str(web))) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with sync_playwright() as pw, pw.chromium.launch(
+                    executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None, args=["--mute-audio"],
+                ) as browser:
+                    page = browser.new_page()
+                    page.goto(f"http://127.0.0.1:{server.server_port}/audio.js")
+                    results = page.evaluate("""async () => {
+                      const source=await (await fetch('/rhythm-fx.js')).text();
+                      const registered='registerProcessor("rhythm-grid-fx",RhythmGridFX);';
+                      if(!source.includes(registered))throw Error('Grid FX registration moved');
+                      const url=URL.createObjectURL(new Blob([source.replace(registered,`
+                        registerProcessor("rhythm-grid-fx", class extends RhythmGridFX {
+                          constructor({processorOptions}) {
+                            super();this.options=processorOptions;
+                            this.port.onmessage({data:{bpm:120}});
+                          }
+                          process(inputs,outputs) {
+                            for(const [at,data] of this.options.events)
+                              if(this.frame===at)this.port.onmessage({data});
+                            return super.process(inputs,outputs);
+                          }
+                        });
+                      `)],{type:'application/javascript'}));
+                      const rate=48000, onset=24576, release=155648, frames=release+256;
+                      const data=Array.from({length:2},(_,ch)=>{
+                        let n=42+ch;
+                        return Float32Array.from({length:frames},()=>{
+                          n=(Math.imul(n,1664525)+1013904223)>>>0;
+                          return n/2147483648-1;
+                        });
+                      });
+                      async function run(events,n=frames){
+                        const ctx=new OfflineAudioContext(2,n,rate);
+                        await ctx.audioWorklet.addModule(url);
+                        const node=new AudioWorkletNode(ctx,'rhythm-grid-fx',{outputChannelCount:[2],processorOptions:{events}});
+                        const pcm=ctx.createBuffer(2,n,rate);
+                        data.forEach((samples,ch)=>pcm.copyToChannel(samples.slice(0,n),ch));
+                        const input=ctx.createBufferSource();input.buffer=pcm;
+                        input.connect(node).connect(ctx.destination);input.start();return ctx.startRendering();
+                      }
+                      const repeat=(on,division=4)=>({performanceBeatRepeat:on,repeatDivision:division});
+                      const check=(out,first,last,expected)=>{
+                        let peak=0;
+                        for(let ch=0;ch<2;ch++)for(let i=first;i<last;i++)
+                          peak=Math.max(peak,Math.abs(out.getChannelData(ch)[i]-expected(ch,i)));
+                        return peak;
+                      };
+                      const records=[];
+                      for(const division of [1,2,4,8,3,6]){
+                        const period=Math.round(24000/division);
+                        const out=await run([[onset,repeat(true,division)],[release,repeat(false)]]);
+                        records.push({division,before:check(out,0,onset,(ch,i)=>data[ch][i]),
+                          captured:check(out,onset,release,(ch,i)=>data[ch][onset-period+(i-onset)%period]),
+                          released:check(out,release,frames,(ch,i)=>data[ch][i])});
+                      }
+                      // One repeat clip and the independent Gater can coexist; neither
+                      // restarting its sibling nor replacing the original captured clip.
+                      const period=12000, gateOn=32768, gateOff=45056;
+                      const out=await run([[onset,repeat(true,2)],
+                        [gateOn,{performanceGater:true,gaterDivision:4}],
+                        [gateOff,{performanceGater:false}],[release,repeat(false)]]);
+                      const repeated=(ch,i)=>data[ch][onset-period+(i-onset)%period];
+                      const gap=check(out,gateOn+4000,gateOn+5000,()=>0);
+                      const afterGate=check(out,gateOff,release,repeated);
+                      // Switch the repeat rate while the independent Gater is already
+                      // in its gap: neither its phase nor its on/off state may restart.
+                      const change=28672, releaseBeat=32768, gateEnd=36864;
+                      const switched=await run([[onset,repeat(true,2)],[onset,{performanceGater:true,gaterDivision:4}],
+                        [change,repeat(true,8)],[releaseBeat,repeat(false)],[gateEnd,{performanceGater:false}]]);
+                      const gateSurvivedRateChange=check(switched,change,change+512,()=>0);
+                      const newRate=check(switched,30688,30784,(ch,i)=>data[ch][change-3000+(i-change)%3000]);
+                      const gateSurvivedRepeatRelease=check(switched,34560,34688,()=>0);
+                      const dryAfterBoth=check(switched,gateEnd,frames,(ch,i)=>data[ch][i]);
+                      // An early hold waits for enough real input instead of exposing zeros.
+                      const early=await run([[128,repeat(true,1)],[32768,repeat(false)]],33024);
+                      const earlyDry=check(early,0,24000,(ch,i)=>data[ch][i]);
+                      const earlyRepeat=check(early,24000,32768,(ch,i)=>data[ch][i-24000]);
+                      // New project: the old project's frozen clip is no longer
+                      // eligible, even if the worklet itself never reinitializes.
+                      const resetAt=32768, nextPress=32896, nextReady=resetAt+24000;
+                      const next=await run([[onset,repeat(true,1)],[resetAt,{repeatHistoryReset:true}],
+                        [nextPress,repeat(true,1)],[65536,repeat(false)]],65792);
+                      const resetDry=check(next,resetAt,nextReady,(ch,i)=>data[ch][i]);
+                      const newCapture=check(next,nextReady,65536,(ch,i)=>data[ch][resetAt+(i-nextReady)%24000]);
+                      URL.revokeObjectURL(url);
+                      return {records,gap,afterGate,gateSurvivedRateChange,newRate,gateSurvivedRepeatRelease,dryAfterBoth,earlyDry,earlyRepeat,resetDry,newCapture};
+                    }""")
+                    for row in results["records"]:
+                        for key in ("before","captured","released"):
+                            self.assertLess(row[key], 1e-6, (key,row))
+                    for key in ("gap","afterGate","gateSurvivedRateChange","newRate","gateSurvivedRepeatRelease","dryAfterBoth","earlyDry","earlyRepeat","resetDry","newCapture"):
+                        self.assertLess(results[key], 1e-6, results)
+            finally:
+                server.shutdown()
+                thread.join(timeout=5)
+
     def test_validated_lab_load_excludes_the_previous_projects_wet_audio(self):
         from playwright.sync_api import sync_playwright
 
