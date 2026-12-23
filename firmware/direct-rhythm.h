@@ -79,6 +79,7 @@ static int bp_store_read_done(void);
 static void bp_store_failed(enum direct_job job);
 static void bp_store_reply(const uint8_t *h,unsigned n);
 static void bp_store_poll(void);
+static int bp_store_clock_gate(void);
 static void bp_store_defer_read(void);
 static void bp_store_cancel_recall(void);
 static void direct_play_picked(void);
@@ -95,6 +96,7 @@ static void rs_list_done(void);
 static void rs_settings_done(void);
 static void rs_reply(const uint8_t *h,unsigned n);
 static void rs_poll(void);
+static int rs_clock_gate(void);
 static void rs_failed(void);
 static void rs_cancel(void);
 static void rs_reset(void);
@@ -112,6 +114,7 @@ static int hpf_read_done(void);
 static unsigned hpf_read_slot(void);
 static void hpf_reply(const uint8_t *h,unsigned n);
 static void hpf_poll(void);
+static int hpf_retire_clock_read(void);
 static void hpf_job_cut(void);
 static int hpf_busy(void);
 static void hpf_failed(void);
@@ -906,7 +909,25 @@ static int direct_event(uint32_t pkt){
         /* A short Start/Stop may precede the old library reply in the same
            drain. Retire on the unsafe event, not merely on the last status
            at reply time. lib_poll preserves the selected Copy Overview. */
-        if((status==250 || status==251 || status==248) && lib_job() && lib_playing())lib_poll();
+        if((status==250 || status==251 || status==248) && lib_playing()){
+            /* Retire the actual in-flight read/pre-header lease, not the
+               final transport level. These gates cannot advance writes
+               already past their header. A later Stop cannot revive it. */
+            if(lib_job())lib_poll();
+            else if(direct.job==DR_PLAY_NAMES)direct_play_defer();
+            else if(direct.job==DR_KNOB_READ && !bp_ks.verify)bp_store_defer_read();
+            else if(direct.job>=DR_KNOB_READ && direct.job<=DR_KNOB_WRITE)bp_store_clock_gate();
+            else if((direct.job>=DR_TAKE_SETTINGS && direct.job<=DR_TAKE_WRITE) ||
+                    direct.job==DR_TAKE_VERIFY)rs_clock_gate();
+            else if(direct.job>=DR_PART_SETTINGS && direct.job<=DR_PART_WRITE)hpf_retire_clock_read();
+            else if(direct.job==DR_IDLE){
+                /* A confirmed SAVE can be queued while old replies drain.
+                   It is still cancellable, even before its OPEN is sent. */
+                bp_store_clock_gate();
+                rs_clock_gate();
+                hpf_retire_clock_read();
+            }
+        }
     }
     if(cin==11)hub_formant_cc(status,key,v);   /* Track 8's knobs, for its Formant page */
     if(cin>=4 && cin<=7){

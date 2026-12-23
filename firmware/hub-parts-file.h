@@ -332,6 +332,8 @@ static void hpf_start_write(struct hpf_state *f,unsigned target);
 /* Before the first write header a SAVE can be abandoned without changing
    any card sample. Do not fall back to another backup or retry automatically. */
 static void hpf_stop_save(void){
+    struct hpf_state *f=hpf(0);
+    if(f)f->load_pending=0;  /* a queued explicit SAVE must not reopen after Stop */
     if(direct.job>=DR_PART_SETTINGS && direct.job<=DR_PART_WRITE)direct_end();
     direct.quiet=plat_ms()+250;hpf_release();
     direct_status("Stop the Rhythm to save parts");
@@ -579,12 +581,18 @@ static void hpf_reply(const uint8_t *h,unsigned n){
     default: break;
     }
 }
+/* Safe at a realtime edge: never streams write data or starts a new job. */
+static int hpf_retire_clock_read(void){
+    struct hpf_state *f=hpf(0);
+    if(!f || !lib_playing())return 0;
+    if(f->phase>=HPF_LOAD_SETTINGS && f->phase<=HPF_READING){hpf_pause_recall(f);return 1;}
+    if(f->phase>=HPF_SAVE_SETTINGS && f->phase<=HPF_BEGIN){hpf_stop_save();return 1;}
+    return 0;
+}
 /* Each frame: stream the current block, or start a load the project change left waiting. */
 static void hpf_poll(void){
     struct hpf_state *f=hpf(0);
-    if(!f)return;
-    if(f->phase>=HPF_LOAD_SETTINGS && f->phase<=HPF_READING && lib_playing()){hpf_pause_recall(f);return;}
-    if(f->phase>=HPF_SAVE_SETTINGS && f->phase<=HPF_BEGIN && lib_playing()){hpf_stop_save();return;}
+    if(!f || hpf_retire_clock_read())return;
     if(direct.job==DR_PART_WRITE && f->phase==HPF_STREAM){
         unsigned before=f->wire;
         while(f->wire<f->wire_len && plat_midi_out_room(TO_USB)){

@@ -71,9 +71,54 @@ class BuddyPlayKnobHub(unittest.TestCase):
         self.assertEqual(restored.card.writes, [])
 
     def test_external_clock_before_preflight_open_ack_sends_no_list(self):
+        self.guard_preflight_open(1, ((0xfa, False, False), (0xfb, False, False),
+                                      (0xf8, False, False), (0xf8, True, False),
+                                      (0xfa, False, True)))
+
+    def test_short_rhythm_pulse_retires_unopened_write(self):
+        self.guard_preflight_open(2, ((0xfa, False, True),))
+
+    def test_short_rhythm_pulse_preserves_already_started_write(self):
+        c = self.rig()
+        before = dict(c.card.samples)
+        prefix = [240, 0, 32, 41, 1, 99, 3]
+        answer = c.card.answer
+        held = []
+
+        def delay(msg):
+            replies = answer(msg)
+            if len(msg) >= 20 and msg[:8] == prefix + [1] and msg[19] == 1 and not held:
+                held.extend(replies or [])
+                return []
+            return replies
+
+        c.card.answer = delay
+        c.fm1_tap("SAVE")
+        for _ in range(50):
+            c.pump(80)
+            if held:
+                break
+        self.assertTrue(held, c.hub_log_text(30))
+        self.assertTrue(c.card.session)
+        c.card.answer = answer
+        c._hub_in([0xfa])
+        c._hub_in([0xfc])
+        for packet in held:
+            c._hub_in(packet)
+        c.pump(6500)
+        self.assertEqual(len(c.card.written), 1)
+        self.assertTrue(c.card.written[0][2])
+        self.assertEqual(c.fm1_value("direct_job"), 0)
+        self.assertFalse(c.card.session)
+        self.assertEqual({k: c.card.samples[k] for k in before}, before)
+        self.assertEqual(c.fm1_value("bp_ready"), 2)
+        self.assertRegex(c.card.written[0][1], r"^\d\d_CB Knobs 06-0001\.wav$")
+        c.close()
+
+    def guard_preflight_open(self, nth, cases):
         prefix = FILES
-        for status, stopped in ((0xfa, False), (0xfb, False), (0xf8, False), (0xf8, True)):
-            with self.subTest(status=status, stopped=stopped):
+        for status, stopped, pulse in cases:
+            with self.subTest(status=status, stopped=stopped, pulse=pulse):
                 c = self.rig()
                 before = dict(c.card.samples)
                 cutoff = [m[2] for _, way, m in c.hub_log
@@ -82,12 +127,16 @@ class BuddyPlayKnobHub(unittest.TestCase):
                     c._hub_in([0xfc]); c.pump(20)
                 answer = c.card.answer
                 held = []
+                opens = 0
 
                 def delay(msg, answer=answer, held=held):
+                    nonlocal opens
                     replies = answer(msg)
-                    if msg[:8] == prefix + [64] and not held:
-                        held.extend(replies or [])
-                        return []
+                    if msg[:8] == prefix + [64]:
+                        opens += 1
+                        if opens == nth:
+                            held.extend(replies or [])
+                            return []
                     return replies
 
                 c.card.answer = delay
@@ -98,10 +147,12 @@ class BuddyPlayKnobHub(unittest.TestCase):
                         break
                 self.assertTrue(held, c.hub_log_text(30))
                 self.assertTrue(c.card.session)
-                self.assertEqual(c.fm1_value("direct_job"), 10)
+                self.assertEqual(c.fm1_value("direct_job"), 10 if nth == 1 else 11)
                 c.card.answer = answer
                 start = len(c.hub_log)
                 c._hub_in([status])
+                if pulse:
+                    c._hub_in([0xfc])  # same USB drain, before the retired OPEN ACK
                 for packet in held:
                     c._hub_in(packet)
                 c.pump(100)
@@ -110,7 +161,7 @@ class BuddyPlayKnobHub(unittest.TestCase):
                     self.assertTrue(any(m[:8] == prefix + [11] for m in sent))
                     c.pump(6000)
                 else:
-                    self.assertFalse(any(m[:8] == prefix + [11] for m in sent), sent)
+                    self.assertFalse(any(m[:8] in (prefix + [11], prefix + [1]) for m in sent), sent)
                     self.assertEqual(sent.count(prefix + [65, 247]), 1)
                     self.assertFalse(c.card.session)
                     self.assertEqual(c.fm1_value("direct_job"), 0)
@@ -119,13 +170,20 @@ class BuddyPlayKnobHub(unittest.TestCase):
                     self.assertEqual(c.fm1_value("bp_ready"), 2)
                     c.pump(1000)
                     self.assertEqual(c.card.writes, [])
-                    c._hub_in([0xfc]); c.pump(50)
+                    if not pulse:
+                        c._hub_in([0xfc]); c.pump(50)
                     c._hub_in([0xf8]); c.pump(50)
                     c.fm1_tap("SAVE"); c.pump(4000)
                 self.assertEqual(self.verify(c, before), cutoff)
                 c.close()
 
     def test_external_start_before_backup_open_ack_sends_no_read(self):
+        self.guard_backup_open(False)
+
+    def test_short_rhythm_pulse_retires_backup_open(self):
+        self.guard_backup_open(True)
+
+    def guard_backup_open(self, pulse):
         c = self.rig()
         prefix = [240, 0, 32, 41, 1, 99, 3]
         for _ in range(2):
@@ -160,6 +218,8 @@ class BuddyPlayKnobHub(unittest.TestCase):
         start = len(c.hub_log)
         c.card.answer = answer
         c._hub_in([0xfa])
+        if pulse:
+            c._hub_in([0xfc])
         for packet in held:
             c._hub_in(packet)
         c.pump(100)
@@ -173,7 +233,8 @@ class BuddyPlayKnobHub(unittest.TestCase):
         self.assertEqual(c.fm1_value("bp_ready"), 2)
         c.pump(1000)
         self.assertEqual(c.card.samples, before)
-        c._hub_in([0xfc]); c.pump(50)
+        if not pulse:
+            c._hub_in([0xfc]); c.pump(50)
         c._hub_in([0xf8]); c.pump(50)
         c.fm1_tap("SAVE"); c.pump(4000)
         self.assertEqual(len(c.card.written), 3)
