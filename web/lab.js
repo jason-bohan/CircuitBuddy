@@ -1638,6 +1638,7 @@ function selectTrack(i){
  cancelStepModifiers();cancelAll();
  if(tr!==i){
    if(view==="KeyboardNote")cancelKeyboardNote();
+   if(view==="ExpandedNote")cancelExpandedNote();
    if(view==="SliceNote"||view==="LiveSlicePoints")cancelSliceNote();
  }
  tr=i;selected=tr*stride+page*8+selected%8;render();
@@ -3631,7 +3632,34 @@ const expandedBlack=[null,1,3,null,6,8,10,null],expandedWhite=[0,2,4,5,7,9,11,12
 const expandedNames=["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"];
 let expandedOctave=0,expandedEpoch=0,expandedSelected=null,expandedReset=false;
 const expandedArrows=new Set(),expandedKeys=[];
+const expandedHeldAudio=new Map(),keyboardHeldAudio=new Map();
+function releaseStockNoteAudio(held,owner){
+ const token=held.get(owner);
+ if(!token)return;
+ held.delete(owner);
+ rig.releaseLiveDrum(token.source);
+}
+function cancelStockNoteAudio(held){
+ for(const owner of held.keys())releaseStockNoteAudio(held,owner);
+}
+function playStockNoteAudio(held,owner,track,lane,velocity,semitones,valid){
+ const mode=track.sampleMode,gateMode=mode==="gated"||mode==="loop";
+ const liveHold=gateMode&&owner!==null;
+ if(liveHold)releaseStockNoteAudio(held,owner);
+ const token={source:null};
+ if(liveHold)held.set(owner,token);
+ const playback={...stockAudition(track),semitones,
+   ...(gateMode?{mode,...(liveHold?{liveHold:true}:{gateSeconds:.125})}:{})};
+ enable().then(()=>{
+   if(!valid()||tracks[lane]!==track||liveHold&&held.get(owner)!==token)return;
+   token.source=rig.drum(track.sound,velocity,rig.ctx.currentTime,track.macro,lane,playback);
+ }).catch(()=>{
+   if(held.get(owner)===token)held.delete(owner);
+   msg("Audio unavailable");
+ });
+}
 function cancelExpandedNote(){
+ cancelStockNoteAudio(expandedHeldAudio);
  expandedEpoch++;expandedSelected=null;expandedArrows.clear();expandedReset=false;
 }
 for(let i=0;i<32;i++){
@@ -3643,11 +3671,10 @@ for(let i=0;i<32;i++){
  const offset=step+(row<2?12:0);
  key.dataset.noteRole=step%12===0?"root":black?"black":"white";
  expandedKeys.push({key,offset});
- function play(pressure){
+ function play(owner,pressure){
    if(expandedGrid.hidden)return;
    const lane=tr,track=tracks[lane],epoch=expandedEpoch,semitones=offset+expandedOctave*12;
    const velocity=stockFixedVelocity?96:pressure>0?clamp(Math.round(pressure*127),1,127):127;
-   const playback={reverse:track.sampleReverse===true,choke:track.sampleChoke===true,semitones};
    if(keyboardRecordArmed&&clock!==null&&keyboardRecordAvailable()&&sections?.live!=="Fill"&&rig.ctx){
      // Expanded upper octaves can audition higher than the saved step format.
      // Never write a pitch that the browser/card project would reject.
@@ -3656,17 +3683,15 @@ for(let i=0;i<32;i++){
    }
    expandedSelected=key;
    paintExpandedNote(false);
-   enable().then(()=>{
-     if(epoch!==expandedEpoch||expandedGrid.hidden||lane!==tr)return;
-     rig.drum(track.sound,velocity,rig.ctx.currentTime,track.macro,lane,playback);
-   }).catch(()=>msg("Audio unavailable"));
+   playStockNoteAudio(expandedHeldAudio,owner,track,lane,velocity,semitones,
+     ()=>epoch===expandedEpoch&&!expandedGrid.hidden&&lane===tr);
  }
- bindLiveDrumHold(key,(_owner,pressure)=>play(pressure),()=>{});
- key.onclick=e=>{if(e.detail===0)play(0);};
+ bindLiveDrumHold(key,play,owner=>releaseStockNoteAudio(expandedHeldAudio,owner));
+ key.onclick=e=>{if(e.detail===0)play(null,0);};
 }
 function paintExpandedNote(covered){
  expandedGrid.hidden=view!=="ExpandedNote"||Boolean(covered);
- if(expandedGrid.hidden)return;
+ if(expandedGrid.hidden){cancelStockNoteAudio(expandedHeldAudio);return;}
  if(!keyboardRecordAvailable())disarmKeyboardRecord();
  paintKeyboardRecord();
  for(const {key,offset} of expandedKeys){
@@ -3695,6 +3720,7 @@ function openExpandedNote(){
  view="ExpandedNote";render();
 }
 function changeExpandedOctave(delta){
+ cancelStockNoteAudio(expandedHeldAudio);
  expandedOctave=delta?clamp(expandedOctave+delta,-3,3):0;
  expandedSelected=null;render();
 }
@@ -3737,6 +3763,7 @@ function clearHeldKeyboardSteps(){
  heldKeyboardSteps.clear();
 }
 function cancelKeyboardNote(){
+ cancelStockNoteAudio(keyboardHeldAudio);
  keyboardEpoch++;heldPitches.clear();clearHeldKeyboardSteps();keyboardSelected=keyboardOctave*12;
 }
 function keyboardStep(i){
@@ -3809,17 +3836,16 @@ for(let i=0;i<32;i++){
    }
    if(owner!==null)heldPitches.set(owner,semitones);
    paintKeyboardNote(false);
-   enable().then(()=>{
-     if(epoch!==keyboardEpoch||keyboardGrid.hidden||lane!==tr)return;
-     rig.drum(track.sound,velocity,rig.ctx.currentTime,track.macro,lane,{...stockAudition(track),semitones});
-   }).catch(()=>msg("Audio unavailable"));
+   playStockNoteAudio(keyboardHeldAudio,owner,track,lane,velocity,semitones,
+     ()=>epoch===keyboardEpoch&&!keyboardGrid.hidden&&lane===tr);
  }
- bindLiveDrumHold(key,audition,owner=>heldPitches.delete(owner));
+ bindLiveDrumHold(key,audition,owner=>{heldPitches.delete(owner);releaseStockNoteAudio(keyboardHeldAudio,owner);});
  key.onclick=e=>{if(e.detail===0)audition(null,0);};
 }
 function paintKeyboardNote(covered){
  keyboardGrid.hidden=view!=="KeyboardNote"||Boolean(covered);
  if(keyboardGrid.hidden){
+   cancelStockNoteAudio(keyboardHeldAudio);
    if(view!=="ExpandedNote"||expandedGrid.hidden)disarmKeyboardRecord();
    heldPitches.clear();clearHeldKeyboardSteps();return;
  }
@@ -4860,7 +4886,7 @@ function cancelDuplicateState(){
 function cancelStepModifiers(){cancelClearState();cancelDuplicateState();}
 
 for(const event of ["keydown","keyup"])window.addEventListener(event,e=>{
- if(e.key==="Escape"&&event==="keydown"){cuePads?.cancel();cancelStepModifiers();if(stockMacroRecordArmed){disarmStockMacro();render();}if(view==="SampleRec"){cancelSampleRec();render();}if(view==="StockSample"){cancelSampleFlip();render();}if(view==="LiveSlicePoints")openSequencer();if(sliceRecordArmed){disarmSliceRecord();render();}if(keyboardRecordArmed){disarmKeyboardRecord();render();}return;}
+ if(e.key==="Escape"&&event==="keydown"){cuePads?.cancel();cancelStepModifiers();cancelStockNoteAudio(expandedHeldAudio);cancelStockNoteAudio(keyboardHeldAudio);if(stockMacroRecordArmed){disarmStockMacro();render();}if(view==="SampleRec"){cancelSampleRec();render();}if(view==="StockSample"){cancelSampleFlip();render();}if(view==="LiveSlicePoints")openSequencer();if(sliceRecordArmed){disarmSliceRecord();render();}if(keyboardRecordArmed){disarmKeyboardRecord();render();}return;}
  if(e.key!=="Shift")return;
  if(event==="keydown")keyboardShifts.add(e.code);
  else keyboardShifts.delete(e.code);
@@ -5204,6 +5230,7 @@ function stop(){
  queuedStockDrums.clear();
  stockMetronome.stop();
  cancelLiveDrumRepeat(true);
+ cancelStockNoteAudio(expandedHeldAudio);cancelStockNoteAudio(keyboardHeldAudio);
  releaseTapeGestures();
  if(clock!==null)modulePanel?.command({kind:"stop"});
  starting=false;
