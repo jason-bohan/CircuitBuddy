@@ -28,6 +28,13 @@ export function nativeGrid({pack, project, openPacks, openEffects, openGridFx, n
   lengthDial.querySelector("span").textContent = "4 Length";
   lengthInput.setAttribute("aria-label", "Length");
   lengthInput.min = 0; lengthInput.max = 127; lengthInput.step = 1;
+  const kitShapes = [ [4,"Drive"], [6,"Cutoff"] ].map(([index,label])=>{
+    const dial=find("macros").querySelectorAll(".dial:not(.global-knob)")[index];
+    const input=dial.querySelector("input"),pointer=dial.querySelector("i");
+    dial.querySelector("span").textContent=(index+1)+" "+label;
+    input.setAttribute("aria-label",label);input.min=0;input.max=127;input.step=1;
+    return {index,label,input,pointer};
+  });
   const play = find("play"), projects = find("projects"), shift = find("shiftKey");
   const sampleRec = find("sampleRecKey");
   const hostSampleRec = original.querySelector("#sampleRecKey");
@@ -154,10 +161,19 @@ export function nativeGrid({pack, project, openPacks, openEffects, openGridFx, n
   bindRollMacro(lengthInput, lengthPointer, 3);
   function startReady() {
     return token && !failed && !exited && !panel.hidden && !document.hidden && !shiftHeld &&
-      startSample && !pendingPanelInputs && !heldPads.size && record.getAttribute("aria-pressed")!=="true" &&
+      startSample && !pendingPanelInputs && Boolean(heldPads.size)===Boolean(startRoute?.held) && record.getAttribute("aria-pressed")!=="true" &&
       startRoute?.slot === guestSlot;
   }
   function paintStart() {
+    for(const {index,label,input,pointer} of kitShapes){
+      const ready=!wtsRoll&&startReady()&&startRoute.slot===1, value=ready?startRoute.values[index]:0;
+      input.disabled=!ready;
+      if(ready)delete input.dataset.unimplemented;else input.dataset.unimplemented="true";
+      input.title=ready?"Adjust the confirmed kit "+label:"Unavailable in this view";
+      input.value=value;
+      input.setAttribute("aria-valuetext",ready?startRoute.scope+" "+label+" "+value:"Unavailable in this view");
+      pointer.style.transform="rotate("+(-125+250*value/127)+"deg)";
+    }
     startDial.querySelector("span").textContent = wtsRoll ? "2 Velocity" : "2 Start";
     startInput.setAttribute("aria-label", wtsRoll ? "Velocity" : "Start");
     if (wtsRoll) {
@@ -173,15 +189,18 @@ export function nativeGrid({pack, project, openPacks, openEffects, openGridFx, n
     startInput.setAttribute("aria-valuetext", ready ? startRoute.label + " " + value : "Unavailable in this view");
     startPointer.style.transform = "rotate(" + (-125 + 250*value/127) + "deg)";
   }
-  function turnStart(delta, epoch) {
-    const slot = startRoute?.slot;
-    const current = () => startEpoch === epoch && startReady() && startRoute.slot === slot;
+  function turnStart(delta, epoch, index=1) {
+    const target = startRoute;
+    const key = target?.key??target?.slot;
+    const current = () => startEpoch === epoch && startReady() && (startRoute.key??startRoute.slot) === key &&
+      (index===1||startRoute.slot===1);
     if (!Number.isInteger(delta) || !delta || Math.abs(delta) > 16 || !current()) return;
-    command({kind:"panel", group:5, index:1, value:delta}, state => {
-      // Route only the Start reply from this exact command, after applying guest focus.
-      const replies = state.midi.filter(word => (word & 0xffff) === 0x6faf);
+    const control=index===1?111:80+index;
+    command({kind:"panel", group:5, index, value:delta}, state => {
+      // Route only this exact real guest macro reply, after applying guest focus.
+      const replies = state.midi.filter(word => (word & 0xffff) === ((control<<8)|0xaf));
       const confirmed = (replies[0] >>> 16) - 64;
-      if (current() && replies.length === 1 && confirmed === delta) applyStart(slot, confirmed);
+      if (current() && replies.length === 1 && confirmed === delta) applyStart(target, confirmed, index);
     }, current);
   }
   startInput.oninput = () => {
@@ -211,6 +230,28 @@ export function nativeGrid({pack, project, openPacks, openEffects, openGridFx, n
   startPointer.onpointerup = startPointer.onpointercancel = startPointer.onlostpointercapture = e => {
     if (dragStart?.id === e.pointerId) dragStart = null;
   };
+  for(const {index,input,pointer} of kitShapes){
+    let drag=null;
+    const ready=()=>!wtsRoll&&startReady()&&startRoute.slot===1;
+    input.oninput=()=>{
+      if(ready())turnStart(Math.max(-16,Math.min(16,Number(input.value)-startRoute.values[index])),startEpoch,index);
+      paintStart();
+    };
+    pointer.style.touchAction="none";
+    pointer.onpointerdown=e=>{
+      if(e.button!==0||e.shiftKey||drag||!ready())return;
+      e.preventDefault();pointer.setPointerCapture(e.pointerId);
+      drag={id:e.pointerId,y:e.clientY,epoch:startEpoch};
+    };
+    pointer.onpointermove=e=>{
+      if(drag?.id!==e.pointerId||drag.epoch!==startEpoch)return;
+      const delta=Math.max(-16,Math.min(16,Math.trunc(drag.y-e.clientY)));
+      if(delta){drag.y-=delta;turnStart(delta,drag.epoch,index);}
+    };
+    pointer.onpointerup=pointer.onpointercancel=pointer.onlostpointercapture=e=>{
+      if(drag?.id===e.pointerId)drag=null;
+    };
+  }
   function invalidateStart() {
     startEpoch++;
     paintStart();
@@ -499,7 +540,7 @@ export function nativeGrid({pack, project, openPacks, openEffects, openGridFx, n
     },
     cancelTrackTwoHold,
     startTarget(route) {
-      if (startRoute?.slot !== route?.slot) startEpoch++;
+      if ((startRoute?.key??startRoute?.slot) !== (route?.key??route?.slot)) startEpoch++;
       startRoute = route;
       paintStart();
     },
