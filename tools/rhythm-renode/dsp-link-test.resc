@@ -1,0 +1,45 @@
+# Self-test of RhythmDspLink on the stock F746 description; needs no firmware. test_dsp_trace.py runs it with a
+# reference server (dsp_link_server.py) listening on $port:
+#   renode --disable-xwt --plain --console -e '$port=PORT' dsp-link-test.resc
+# Prints DSP_LINK_TEST PASS or DSP_LINK_TEST FAIL with the details.
+include @RhythmDspLink.cs
+mach create "link test"
+machine LoadPlatformDescription @platforms/cpus/stm32f746.repl
+machine LoadPlatformDescriptionFromString "spi2Idle: SPI.RhythmDspLink @ spi2 { Ready -> gpioPortA@15 }"
+machine LoadPlatformDescriptionFromString "gpioPortD: { 0 -> spi2Idle@0; 9 -> spi2Idle@1; 8 -> spi2Idle@2 }"
+sysbus.spi2.spi2Idle Connect "127.0.0.1" $port
+python """
+d = self.Machine['sysbus.spi2.spi2Idle']
+bus = self.Machine.SystemBus
+GPIOD = 0x40020C00
+bus.WriteDoubleWord(GPIOD, 1 | (1 << 16) | (1 << 18))   # PD0, PD8 and PD9 outputs
+bus.WriteDoubleWord(GPIOD + 0x18, (1 << 8) | (1 << 9))  # selects idle high
+failures = []
+def check(name, got, want):
+    if got != want:
+        failures.append('%s: got %r, want %r' % (name, got, want))
+check('server answered hello', int(d.ServerVersion), 1)
+import System
+trace_path = System.IO.Path.GetTempFileName()
+d.StartTrace(trace_path)
+d.Mark('start')
+bus.WriteDoubleWord(GPIOD + 0x18, 1)                    # strobe
+bus.WriteDoubleWord(GPIOD + 0x18, 1 << 16)
+bus.WriteDoubleWord(GPIOD + 0x18, 1 << 25)              # select core 0
+out = [d.Transmit(b) for b in (0x80, 0x80, 0x2b)]
+check('replies come back', out, [0x7f, 0x7f, 0xd4])
+check('ready pin follows the server', bool(bus.ReadDoubleWord(0x40020010) & (1 << 15)), True)
+bus.WriteDoubleWord(GPIOD + 0x18, 1 << 9)
+d.Transmit(0x00)
+check('ready pin drops again', bool(bus.ReadDoubleWord(0x40020010) & (1 << 15)), False)
+check('bytes counted', int(d.BytesTransferred), 4)
+d.StopTrace()
+lines = [l for l in System.IO.File.ReadAllLines(trace_path) if not l.startswith('#')]
+System.IO.File.Delete(trace_path)
+check('trace marker', lines[0].split(' ')[0], 'M')
+check('trace has the replies', [l.split(' ')[2:] for l in lines if l.startswith('B ')][:3], [['80', '7f'], ['80', '7f'], ['2b', 'd4']])
+d.Disconnect()
+check('without a server bytes answer 0', d.Transmit(0x12), 0)
+print('DSP_LINK_TEST ' + ('PASS' if not failures else 'FAIL ' + '; '.join(failures)))
+"""
+quit

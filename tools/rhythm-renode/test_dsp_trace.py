@@ -258,5 +258,36 @@ class StandInRenodeTest(unittest.TestCase):
         self.assertIn("DSP_STANDIN_TEST PASS", out, out[-2000:])
 
 
+class LinkRenodeTest(unittest.TestCase):
+    """Runs dsp-link-test.resc against dsp_link_server.LinkServer when Renode is available; needs no firmware."""
+
+    def test_link_in_renode(self):
+        import os
+        import shutil
+        import subprocess
+        from dsp_link_server import LinkServer
+        renode = os.environ.get("CB_RENODE") or shutil.which("renode")
+        if not renode:
+            self.skipTest("Renode not available (set CB_RENODE)")
+        here = Path(__file__).resolve().parent
+        server = LinkServer()
+        out = subprocess.run([renode, "--disable-xwt", "--plain", "--console", "-e", "$port=%d" % server.port,
+                              "-e", "include @dsp-link-test.resc"], cwd=here, capture_output=True, text=True,
+                             timeout=300).stdout
+        self.assertIn("DSP_LINK_TEST PASS", out, out[-2000:])
+        server.thread.join(10)
+        kinds = [e[0] for e in server.events]
+        self.assertEqual(kinds[0], "H")
+        self.assertEqual([e[2] for e in server.events if e[0] == "B"], [0x80, 0x80, 0x2B, 0x00])
+        pins = [(e[2], e[3]) for e in server.events if e[0] == "P"]
+        self.assertIn((0, 1), pins)            # strobe up
+        self.assertIn((1, 0), pins)            # core 0 selected
+        times = [e[1] for e in server.events]
+        self.assertEqual(times, sorted(times))
+        # the strobe pulse comes before the first byte, the select before it too
+        first_byte = kinds.index("B")
+        self.assertLess(server.events.index(next(e for e in server.events if e[0] == "P" and e[2] == 1 and e[3] == 0)), first_byte)
+
+
 if __name__ == "__main__":
     unittest.main()
