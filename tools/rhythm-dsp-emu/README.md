@@ -88,6 +88,9 @@ registers before and after, PROBE_PATH the last addresses run before the SHI rec
 PROBE_READS_AFTER the data addresses read after it. `--flow FROM TO` (hex) lists core 0's control flow there as
 structure only: branch kind, target, tested address and bit, no program words. CORE1_SHARED_READS lists core
 1's reads of the shared window as address runs with counts.
+`--split-us T` splits core 1's report at trace time T: CORE1_WRITE_PAGES_BEFORE/AFTER (4K pages, its own view),
+CORE1_PERIPH_WRITES_BEFORE/AFTER, CORE1_PCS_BEFORE/AFTER and CORE1_PCS_ONLY_AFTER; it also sets `--probe`'s before and
+after. `--dma-log MS` logs core 0's DMA channels 0 and 1 (DSR, DDR, DCO) every MS of trace time as DMALOG lines.
 
 `--watch x:371d0:8` samples the same way but logs every change with its trace time (`WATCH us x:ADDR old -> new`,
 up to 4,000 lines), and with any `--watch` also each change of the SHI's HCSR control bits.

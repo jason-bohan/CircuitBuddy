@@ -389,7 +389,9 @@ int main(int argc, char** argv)
 	std::string strobe = "none";
 	TWord memWords = 0x400000;      // --mem-words: X/Y/P words per core. The sample upload addresses words past 0x400000
 	std::vector<std::pair<TWord, TWord>> flowRanges;   // --flow FROM TO (hex): the control flow of core 0's program there
-	double probeFrom = -1, probeTo = -1;   // --probe FROM_US TO_US: per-instruction look at core 0 in that window
+	double probeFrom = -1, probeTo = -1;
+	double splitUs = -1;
+	double dmaLogMs = 0;   // --dma-log MS: core 0's DMA channels 0 and 1 every MS of trace time   // --split-us T: core 1's writes and PCs before and after trace time T   // --probe FROM_US TO_US: per-instruction look at core 0 in that window
 	double holdMaxUs = 2e6;         // --hold-max-us: how long the run may go on to drain a held feed
 	double spiHz = 21e6;            // --bytes: SPI2 clock. The recorder stamps a DMA burst's bytes with one time; the wire does not
 	double mips = 245.76;           // 163,840 cycles per 32-frame block at 48,046.875 Hz (Arrhythmia's budget)
@@ -415,6 +417,8 @@ int main(int argc, char** argv)
 		else if(a == "--hold-full") holdFull = true;
 		else if(a == "--share-ext") shareExt = true;
 		else if(a == "--strobe-whole") strobeWhole = true;
+		else if(a == "--split-us") splitUs = std::stod(next());
+		else if(a == "--dma-log") dmaLogMs = std::stod(next());
 		else if(a == "--share-from") OperandDecoder::ExtShared = static_cast<TWord>(std::stoul(next(), nullptr, 16));
 		else if(a == "--flow") { const TWord f = std::stoul(next(), nullptr, 16); flowRanges.push_back({f, static_cast<TWord>(std::stoul(next(), nullptr, 16))}); }
 		else if(a == "--probe") { probeFrom = std::stod(next()); probeTo = std::stod(next()); }
@@ -424,7 +428,7 @@ int main(int argc, char** argv)
 		else if(a == "--peek") peekSpecs.push_back(next());
 		else if(a == "--watch") watchSpecs.push_back(next());
 		else if(a == "--dump") dumpSpecs.push_back(next());
-		else { std::cerr << "usage: rhythm_dsp --boot FILE [--boot-times FILE] [--rom-boot] [--jit] [--frames FILE | --bytes FILE] [--strobe none|irqa|irqb|irqd|pc8|pc8low] [--shi-level] [--hold-full] [--share-ext [--share-from HEX]] [--strobe-whole] [--probe FROM_US TO_US] [--no-trace] [--core1 FILE] [--wav FILE] [--peek A:ADDR:N] [--watch A:ADDR:N] [--dump A:ADDR:N:FILE] [--mips N] [--spi-hz N] [--mem-words N] [--run-us N] [--out FILE]\n"; return 2; }
+		else { std::cerr << "usage: rhythm_dsp --boot FILE [--boot-times FILE] [--rom-boot] [--jit] [--frames FILE | --bytes FILE] [--strobe none|irqa|irqb|irqd|pc8|pc8low] [--shi-level] [--hold-full] [--share-ext [--share-from HEX]] [--strobe-whole] [--split-us T] [--probe FROM_US TO_US] [--no-trace] [--core1 FILE] [--wav FILE] [--peek A:ADDR:N] [--watch A:ADDR:N] [--dump A:ADDR:N:FILE] [--mips N] [--spi-hz N] [--mem-words N] [--run-us N] [--out FILE]\n"; return 2; }
 	}
 	const std::map<std::string, int> strobeVectors{{"none", -1}, {"irqa", 0x10}, {"irqb", 0x12}, {"irqd", 0x16}, {"pc8", -2}, {"pc8low", -3}};
 	if(strobe == "ss") { std::cerr << "--strobe ss: dsp56300's SHI has no slave-select input to drive, so it cannot be modelled\n"; return 2; }
@@ -836,8 +840,11 @@ int main(int argc, char** argv)
 		Mirror mirror0, mirror1;
 		// Note the shared words the instruction at PC will write (before it runs), once per instruction
 		std::unordered_map<uint32_t, std::array<uint64_t, 2>> reads1;   // core 1: area:address -> reads, reads that found non-zero
-		std::map<uint32_t, uint64_t> sharedReads1;   // core 1's reads in the shared window, by area:address
-		auto noteShared = [&reads1, &sharedReads1, &shareExt, &memWords](DSP& self, OperandDecoder& dec, Mirror& m, bool trackReads = false)
+		std::map<uint32_t, uint64_t> sharedReads1;
+		int c1Phase = 0;   // --split-us: 0 before, 1 after
+		std::array<std::map<uint32_t, uint64_t>, 2> c1WritePages, c1Periph;   // core 1: area<<24|page and area<<24|address -> writes
+		std::array<std::map<TWord, uint64_t>, 2> c1Pcs;   // core 1's reads in the shared window, by area:address
+		auto noteShared = [&reads1, &sharedReads1, &shareExt, &memWords, &c1Phase, &c1WritePages, &c1Periph](DSP& self, OperandDecoder& dec, Mirror& m, bool trackReads = false)
 		{
 			if(self.getInstructionCounter() == m.last) return;
 			m.last = self.getInstructionCounter();
@@ -854,6 +861,14 @@ int main(int argc, char** argv)
 					auto& c = reads1[(static_cast<uint32_t>(op.area) << 24) | a];
 					++c[0];
 					if(a < 0x400000 && self.memory().get(op.area == 'x' ? MemArea_X : MemArea_Y, a)) ++c[1];
+				}
+			if(trackReads)
+				for(const auto& op : d.ops)
+				{
+					if(!op.wr || op.area == 'p') continue;
+					const TWord a = OperandDecoder::address(op, self.readRegs());
+					const uint32_t ar = static_cast<uint32_t>(op.area) << 24;
+					if(a >= 0xfff000) ++c1Periph[c1Phase][ar | a]; else ++c1WritePages[c1Phase][ar | (a >> 12)];
 				}
 			if(!d.writesShared) return;
 			for(const auto& op : d.ops)
@@ -986,7 +1001,8 @@ int main(int argc, char** argv)
 				}
 			}
 		};
-		uint64_t nextPeek = 0;
+		uint64_t nextPeek = 0, nextDmaLog = 0;
+		std::vector<std::string> dmaLog;
 		auto advanceCore1 = [&]()
 		{
 			const double t = tStart + dsp.getInstructionCounter() / mips;   // core 0's trace time now
@@ -996,7 +1012,12 @@ int main(int argc, char** argv)
 				noteShared(c1->dsp, c1->decoder, mirror1, true);
 				c1->dsp.execInterpreter();
 				flushShared(c1->memory, mirror1, dsp, decoder0);
-				if((++steps1 & 0x3f) == 0) ++pcHist1[c1->dsp.getPC().toWord()];
+				if((++steps1 & 0x3f) == 0)
+				{
+					++pcHist1[c1->dsp.getPC().toWord()];
+					if(splitUs >= 0) ++c1Pcs[c1Phase][c1->dsp.getPC().toWord()];
+				}
+				if(splitUs >= 0 && !c1Phase && tStart + static_cast<double>(dsp.getInstructionCounter()) / mips >= splitUs) c1Phase = 1;
 			}
 		};
 
@@ -1048,7 +1069,7 @@ int main(int argc, char** argv)
 				probeMaskInfo = w.str();
 			}
 			probeIpl = ipl;
-			const int phase = probeMaskUs < 0 ? 0 : 1;
+			const int phase = splitUs >= 0 ? (nowUs >= splitUs ? 1 : 0) : (probeMaskUs < 0 ? 0 : 1);   // --split-us wins
 			++probeInstr[phase];
 			if(phase) ++probeAfterPcs[pc];
 			if(phase && probeNext.size() < 40) probeNext.push_back(hex6(pc) + "/sr" + hex6(regs.sr.var & 0xffff) + "/ic" + std::to_string(dsp.getInstructionCounter() - probeMaskIc));
@@ -1118,6 +1139,18 @@ int main(int argc, char** argv)
 					flushShared(memory, mirror0, c1->dsp, c1->decoder);
 					advanceCore1();
 					if(dsp.getInstructionCounter() >= nextSync) { syncWindow(); nextSync = dsp.getInstructionCounter() + static_cast<uint64_t>(1000 * mips); }
+				}
+				if(dmaLogMs > 0 && dsp.getInstructionCounter() >= nextDmaLog)
+				{
+					nextDmaLog = dsp.getInstructionCounter() + static_cast<uint64_t>(dmaLogMs * 1000 * mips);
+					std::ostringstream w;
+					w << "DMALOG " << static_cast<uint64_t>(tStart + static_cast<double>(dsp.getInstructionCounter()) / mips);
+					for(int ch = 0; ch < 2; ++ch)
+					{
+						const TWord base = XIO_DCR0 - 4 * ch;
+						w << " ch" << ch << " dsr " << hex6(periphX.read(base + 3, Nop)) << " ddr " << hex6(periphX.read(base + 2, Nop)) << " dco " << hex6(periphX.read(base + 1, Nop));
+					}
+					if(dmaLog.size() < 2000) dmaLog.push_back(w.str());
 				}
 				if(!peeks.empty() && dsp.getInstructionCounter() >= nextPeek) { peekSample(); nextPeek = dsp.getInstructionCounter() + static_cast<uint64_t>(1000 * mips); }
 				const TWord pc = dsp.getPC().toWord();
@@ -1386,6 +1419,7 @@ int main(int argc, char** argv)
 				}
 				o << "\n";
 			}
+			for(const auto& l : dmaLog) o << l << "\n";
 			o << "OVERRUNS";
 			for(const auto& kv : overrunBins) o << " " << kv.first << "=" << kv.second;
 			o << "\n";
@@ -1466,6 +1500,37 @@ int main(int argc, char** argv)
 			o << "\n";
 		}
 		if(c1) o << "ZERO_READS core1 " << zeroReads(reads1, 1) << "\n";
+		if(c1 && splitUs >= 0)
+		{
+			auto pages = [&](const char* name, const std::map<uint32_t, uint64_t>& m, bool page)
+			{
+				o << name;
+				for(const auto& kv : m) o << " " << static_cast<char>(kv.first >> 24) << ":" << hex6(page ? (kv.first & 0xffffff) << 12 : kv.first & 0xffffff) << "=" << kv.second;
+				o << "\n";
+			};
+			pages("CORE1_WRITE_PAGES_BEFORE", c1WritePages[0], true);
+			pages("CORE1_WRITE_PAGES_AFTER", c1WritePages[1], true);
+			pages("CORE1_PERIPH_WRITES_BEFORE", c1Periph[0], false);
+			pages("CORE1_PERIPH_WRITES_AFTER", c1Periph[1], false);
+			for(int ph = 0; ph < 2; ++ph)
+			{
+				std::vector<std::pair<uint64_t, TWord>> v;
+				uint64_t all = 0;
+				for(const auto& kv : c1Pcs[ph]) { v.push_back({kv.second, kv.first}); all += kv.second; }
+				std::sort(v.rbegin(), v.rend());
+				o << (ph ? "CORE1_PCS_AFTER" : "CORE1_PCS_BEFORE") << " samples " << all << " distinct " << v.size() << " top";
+				for(size_t i = 0; i < v.size() && i < 30; ++i) o << " " << hex6(v[i].second) << "=" << v[i].first;
+				o << "\n";
+				// PCs seen only in this phase
+				if(ph)
+				{
+					o << "CORE1_PCS_ONLY_AFTER";
+					size_t n = 0;
+					for(const auto& kv : c1Pcs[1]) if(!c1Pcs[0].count(kv.first) && n++ < 80) o << " " << hex6(kv.first) << "=" << kv.second;
+					o << "\n";
+				}
+			}
+		}
 		if(c1)
 		{
 			// core 1's reads of the shared window as runs of addresses with their total reads
