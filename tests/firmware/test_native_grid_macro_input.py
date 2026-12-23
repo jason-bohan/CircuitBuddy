@@ -102,6 +102,43 @@ class NativeGridMacroInput(unittest.TestCase):
             self.start_delta(command, -1, True, running["page"], running["pulse"])
             self.assertFalse(self.accepted(command, kind="stop")["running"])
 
+    def test_actual_patterns_follow_led_and_page_pin(self):
+        with self.panel() as command:
+            def state(**data):
+                return self.accepted(command,**data)
+            def check(reply,follow,page,led=None):
+                self.assertEqual((reply["viewFollow"],reply["viewPage"]),(follow,page))
+                if led is not None:
+                    self.assertEqual(reply["patternsLed"],led)
+            check(state(kind="frame"),True,0,[170,140])
+            state(kind="start")
+            check(state(kind="step",step=8),True,1,[170,140])
+            check(self.press(command,0),False,0,[8,8])
+            check(state(kind="step",step=9),False,0,[8,8])
+            check(state(kind="panel",group=2,index=13,value=1),False,0,[8,8])
+            check(state(kind="panel",group=2,index=13,value=0),True,1,[170,140])
+            state(kind="step",step=1)
+            check(self.press(command,1),False,1,[8,8])
+            state(kind="panel",group=2,index=13,value=1)
+            cue=state(kind="panel",group=1,index=1,value=446)
+            self.assertEqual(cue["cue"]["pending"],"Fill")
+            check(cue,False,1,[220,220])
+            state(kind="panel",group=1,index=1,value=0)
+            check(state(kind="panel",group=2,index=13,value=0),False,1,[220,220])
+            check(state(kind="step",step=2),False,1,[0,0])
+            state(kind="step",step=15)
+            landed=state(kind="step",step=0)
+            check(landed,False,1,[8,8])
+            self.assertEqual(landed["cue"],{"live":"Fill","pending":None})
+            state(kind="panel",group=2,index=13,value=1)
+            followed=state(kind="panel",group=2,index=13,value=0)
+            check(followed,True,0,[170,140])
+            self.assertEqual(followed["cue"],{"live":"Fill","pending":None})
+            stopped=state(kind="stop")
+            self.assertEqual(stopped["cue"]["pending"],None)
+            self.assertTrue(stopped["viewFollow"])
+            self.assertEqual(stopped["patternsLed"],[170,140])
+
     def test_real_kit_drive_and_cutoff_detents_are_contextual(self):
         with self.panel() as command:
             for index in (4,6):

@@ -15,6 +15,7 @@ export function nativeGrid({pack, project, openPacks, openEffects, openGridFx, n
     buttons.set(find(name), [2, index]);
   }
   const sample = find("sampleKey"), note = find("seqView"), mixer = find("mixerKey"), trackTwo = numbers[1];
+  const patterns = find("patternsKey");
   const pitchDial = find("macros").querySelectorAll(".dial:not(.global-knob)")[0];
   const pitchInput = pitchDial.querySelector("input"), pitchPointer = pitchDial.querySelector("i");
   pitchInput.min = 0; pitchInput.max = 127; pitchInput.step = 1;
@@ -41,12 +42,17 @@ export function nativeGrid({pack, project, openPacks, openEffects, openGridFx, n
   const record = find("recordOrgan"), fx = find("fxView");
   record.setAttribute("aria-label","Record");
   const info = document.createElement("output");
+  const followStatus = document.createElement("output");
+  followStatus.style.font="12px monospace";
+  followStatus.hidden=true;
   const recall = document.createElement("button");
   recall.type = "button";
   recall.hidden = true;
   info.style.cssText = "display:block;margin:.6em 0;font:14px monospace";
+  panel.append(followStatus);
   panel.append(info);
   for (const node of panel.querySelectorAll("[id]")) node.removeAttribute("id");
+  followStatus.id="nativeFollowStatus";
   panel.id = "nativeGrid";
   panel.setAttribute("aria-label", "Buddy Grid module");
   panel.querySelectorAll("input, button").forEach(node => {
@@ -329,9 +335,38 @@ export function nativeGrid({pack, project, openPacks, openEffects, openGridFx, n
     closeTrackTwoPicker();
     fx.disabled = true;
     for (const button of buttons.keys()) button.disabled = true;
+    clearFollowDisplay();
     info.textContent = "Buddy Grid unavailable · " + (error.message || "Could not load the saved project");
   }
+  function clearFollowDisplay() {
+    followStatus.hidden=true;
+    patterns.removeAttribute("aria-pressed");
+    patterns.removeAttribute("aria-description");
+    delete patterns.dataset.patternsLed;
+    delete panel.dataset.viewFollow;
+    delete panel.dataset.viewPage;
+    patterns.style.boxShadow="";
+  }
+  function paintFollow(state) {
+    const page=state.viewPage+1,follow=state.viewFollow,led=state.patternsLed;
+    if(typeof follow!=="boolean"||!Number.isInteger(page)||page<1||page>8||
+       !Array.isArray(led)||led.length!==2||!led.every(v=>Number.isInteger(v)&&v>=0&&v<=255)){
+      clearFollowDisplay();return;
+    }
+    panel.dataset.viewFollow=String(follow);
+    panel.dataset.viewPage=String(page);
+    // View Lock is pressed when following is OFF. Cue flashing can temporarily
+    // override the same physical LED, so never infer Follow from brightness.
+    patterns.setAttribute("aria-pressed",String(!follow));
+    patterns.dataset.patternsLed=led.join(",");
+    patterns.style.boxShadow="inset 0 -3px rgb(0,"+led.join(",")+")";
+    followStatus.hidden=false;
+    followStatus.textContent=(follow?"Following":"View locked")+" · page "+page+
+      (state.cue?.pending?" · "+state.cue.pending+" queued":"");
+    patterns.setAttribute("aria-description",followStatus.textContent);
+  }
   function paint(state) {
+    paintFollow(state);
     guestHeldPads = state.wtsHeldPads ?? [];
     panel.dataset.frame = state.frame;
     panel.dataset.image = state.image;
@@ -365,6 +400,7 @@ export function nativeGrid({pack, project, openPacks, openEffects, openGridFx, n
     info.textContent = pack + " · " + project + " · " + description;
     if (state.exited) {
       exited = true;
+      clearFollowDisplay();
       resetTrackTwo();
       invalidateStart(); invalidateRoll(true);
       cancelTrackTwoHold();
@@ -510,6 +546,7 @@ export function nativeGrid({pack, project, openPacks, openEffects, openGridFx, n
   }, 200);
   function close() {
     generation++;
+    clearFollowDisplay();
     resetSection?.();
     clearInterval(poll);
     const session = token;
