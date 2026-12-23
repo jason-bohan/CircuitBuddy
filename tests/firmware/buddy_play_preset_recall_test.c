@@ -21,10 +21,17 @@ static uint8_t bp_rr_turn;
 static struct {
     unsigned connected,quiet,job;
     uint8_t bp_choice,bp_slot,bp_ready,bp_shown,bp_mask,bp_prepared,bp_auto,bp_found[BP_NAMES],channels[8];
+    uint8_t explicit_stop;
     uint32_t bp_last,bp_pads;
     int8_t bp_pad_octave,bp_out_turn,bp_turn[16];
     uint8_t bp_pad_vel[25];
 } direct;
+
+/* The real direct-Rhythm/knob-file code supplies these transport signals.
+   Keep this lightweight input/voice harness faithful to that interface. */
+static struct { uint8_t retry,verify; } bp_ks;
+static int rhythm_playing;
+static int lib_playing(void){return rhythm_playing;}
 
 static unsigned cb_page=CB_BUDDY_PLAY,cb_dirty,cb_octave=2;
 static uint8_t cb_velocity[27];
@@ -183,6 +190,25 @@ int main(void){
     assert(!memcmp(notes,later,4*sizeof notes[0]));
     room=32;poll_keys(0,first|(1u<<14));
     assert(note_count==4);
+
+    /* Neither PRESETS nor the automatic finder can override deferred
+       discovery, even after clock silence, until an explicit Stop. */
+    capture_notes=0;room=64;poll_keys(0,0);
+    direct.bp_ready=0;direct.bp_auto=2;direct.explicit_stop=0;
+    rhythm_playing=1;poll(1);
+    assert(direct.job==DR_IDLE && direct.bp_auto==2);
+    rhythm_playing=0;poll(0);
+    assert(direct.job==DR_IDLE && direct.bp_auto==2);
+    direct.explicit_stop=1;poll(0);
+    assert(direct.job==DR_PLAY_SETTINGS && direct.bp_auto==0);
+
+    /* Normal deferred knob recall owns the next lookup: PRESETS must
+       neither replace it nor start a duplicate settings request. */
+    direct.job=DR_IDLE;bp_ks.retry=2;
+    poll(1);
+    assert(direct.job==DR_IDLE && bp_ks.retry==2);
+    bp_ks.retry=0;poll(1);
+    assert(direct.job==DR_PLAY_SETTINGS);
 
     return 0;
 }

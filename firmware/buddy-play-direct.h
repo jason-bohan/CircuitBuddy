@@ -297,7 +297,9 @@ static void bp_input(int preset,uint32_t fm1_keys,int visible){
        the first PRESETS turn does, so choosing tracks is enough to play. */
     unsigned find=!preset && direct.bp_auto;
     if(!live)direct.bp_auto=0;
-    if((preset || find) && live && visible && direct.job==DR_IDLE && !direct.quiet){
+    if((preset || find) && live && visible && direct.job==DR_IDLE && !direct.quiet &&
+       !(direct.bp_auto==2 && (!direct.explicit_stop || lib_playing())) &&
+       !(bp_ks.retry && !bp_ks.verify)){
         direct.bp_auto=0;
         if(!bp_release(0))return;
         if(!find && direct.bp_ready==2 && cb_page==CB_BUDDY_PLAY && bp_step(preset)){
