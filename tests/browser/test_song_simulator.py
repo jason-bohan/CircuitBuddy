@@ -947,6 +947,130 @@ AudioRig.prototype.setRhythmSends = function(lane, sends) {
                 expect(page.locator("#status")).to_contain_text("revision 3")
                 self.assertEqual(call(url)["pattern"]["stockGridFxLatch"]["pads"],[26])
 
+    @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"), "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
+    def test_simulator_save_ack_preserves_late_mixer_and_tempo_edits(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:
+            a = backbeat()
+            call(url, a)
+            b = dict(backbeat(), bpm=85)
+            sim.project_store.save(Path(card, "01_Other", "Other"), b,
+                                   dict(sim.IDENTITY, pack="01_Other"))
+            with pw.chromium.launch(executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None,
+                                    args=["--mute-audio"]) as browser:
+                page = browser.new_page(viewport={"width": 1320, "height": 1000})
+                page.goto(url+"/?card=sim&pattern=buddy-backbeat")
+                status = page.locator("#status")
+                expect(status).to_contain_text("revision 1")
+                page.evaluate("""() => {
+                    const original=window.fetch.bind(window);
+                    window.deferSave=true;
+                    window.fetch=async (url,options)=>{
+                      const response=await original(url,options);
+                      if(window.deferSave&&options?.method==="POST"&&String(url).includes("/api/simulator/buddy-backbeat")){
+                        window.deferSave=false;
+                        await new Promise(resolve=>window.finishSave=resolve);
+                      }
+                      return response;
+                    };
+                }""")
+                save = page.locator("#save")
+                save.evaluate("(b)=>b.click()")
+                page.wait_for_function("!!window.finishSave")
+                first = call(url)
+                self.assertEqual((first["revision"],first["pattern"]["master"],first["pattern"]["filter"],first["pattern"]["bpm"]),
+                                 (2,72,-7,100))
+                master = page.locator("#master")
+                master.press("ArrowRight")
+                page.locator("#filter").press("ArrowRight")
+                tempo = page.locator("#tempo")
+                tempo.fill("123")
+                tempo.press("Tab")
+                page.evaluate("window.finishSave()")
+                expect(status).to_contain_text("revision 2")
+                expect(status).to_contain_text("Unsaved changes")
+                self.assertEqual(call(url), first)
+
+                # A successful older revision must still protect these live
+                # edits from an accidental pack switch. Dismissing the real
+                # dialog must leave A and the edited controls intact.
+                messages = []
+                def dismiss(dialog):
+                    messages.append(dialog.message)
+                    dialog.dismiss()
+                page.on("dialog", dismiss)
+                def select_b():
+                    page.locator("#projects").click(modifiers=["Shift"])
+                    page.locator("#grid").get_by_role("button", name="01_Other", exact=True).click()
+                    page.locator("#play").click()
+                select_b()
+                self.assertEqual(len(messages),1)
+                self.assertIn("discard unsaved edits",messages[0])
+                expect(master).to_have_value("73")
+                expect(tempo).to_have_value("123")
+                page.keyboard.press("Escape")
+                # Filter alone must count as a late project edit too.
+                page.evaluate("window.deferSave=true;window.finishSave=null")
+                save.evaluate("(b)=>b.click()")
+                page.wait_for_function("!!window.finishSave")
+                middle = call(url)
+                self.assertEqual((middle["pattern"]["master"], middle["pattern"]["filter"], middle["pattern"]["bpm"]),
+                                 (73,-6,123))
+                page.locator("#filter").press("ArrowRight")
+                page.evaluate("window.finishSave()")
+                expect(status).to_contain_text("revision 3")
+                expect(status).to_contain_text("Unsaved changes")
+                self.assertEqual(call(url), middle)
+                save.evaluate("(b)=>b.click()")
+                expect(status).to_contain_text("revision 4")
+                expect(status).not_to_contain_text("Unsaved")
+                saved = call(url)
+                self.assertEqual((saved["pattern"]["master"],saved["pattern"]["filter"],saved["pattern"]["bpm"]),
+                                 (73,-5,123))
+                select_b()
+                expect(status).to_contain_text("revision 1")
+                self.assertEqual(len(messages),1,"no discard prompt after the final Save")
+                self.assertEqual(call(url), saved)
+                self.assertEqual(sim.project_store.load(Path(card,"01_Other","Other"),
+                                                        dict(sim.IDENTITY,pack="01_Other"))[0],b)
+
+    @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"), "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
+    def test_simulator_browser_save_clears_dirty_flag_only_on_success(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:
+            with pw.chromium.launch(executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None,
+                                    args=["--mute-audio"]) as browser:
+                page=browser.new_page()
+                def instrument(route):
+                    response=route.fetch()
+                    route.fulfill(response=response,body=response.text()+"\nwindow.saveProbe=()=>unsaved;")
+                page.route("**/lab.js",instrument)
+                page.goto(url+"/?pattern=buddy-backbeat")
+                page.wait_for_function("!!window.saveProbe")
+                page.locator("#master").press("ArrowRight")
+                # Master edits are project edits, not transient UI state.
+                self.assertTrue(page.evaluate("saveProbe()"))
+                save=page.locator("#save")
+                save.evaluate("(b)=>b.click()")
+                expect(page.locator("#status")).to_have_text("Saved in this browser")
+                self.assertFalse(page.evaluate("saveProbe()"))
+                page.locator("#filter").press("ArrowRight")
+                self.assertTrue(page.evaluate("saveProbe()"))
+                page.evaluate("""() => {
+                    const set=Storage.prototype.setItem;
+                    Storage.prototype.setItem=function(...args){
+                      Storage.prototype.setItem=set;throw Error("test full storage");
+                    };
+                }""")
+                save.evaluate("(b)=>b.click()")
+                expect(page.locator("#status")).to_have_text("Browser storage unavailable")
+                self.assertTrue(page.evaluate("saveProbe()"))
+                save.evaluate("(b)=>b.click()")
+                expect(page.locator("#status")).to_have_text("Saved in this browser")
+                self.assertFalse(page.evaluate("saveProbe()"))
+
     def test_stock_mix_validation_rejects_invalid_values(self):
         pattern = backbeat()
         self.assertTrue(sim.valid_snapshot(pattern))

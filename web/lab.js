@@ -500,7 +500,7 @@ function changePad(i,value){
  bloom.setPatch(patch);dirty();render();
 }
 const paintBuddyPanel=buddyPlayPanel($("buddyPlayPanel"),{change:changePad,focus(i){padFocus=i;render();},
- output(v){$("master").value=v;$("master").dispatchEvent(new Event("input"));dirty();render();},noteOn:keyDown,noteOff:keyUp});
+ output(v){$("master").value=v;$("master").dispatchEvent(new Event("input"));render();},noteOn:keyDown,noteOff:keyUp});
 
 const liveOrgan=new Map(),sequencedOrgan=new Map();
 if(backbeat && query.get("take")==="rotor"){
@@ -1197,8 +1197,9 @@ function trackControl(i,v){
 }
 const index=i=>(Math.floor(tr/4)*4+(i>>3))*stride+page*8+i%8;
 function msg(s){$("status").textContent=s;}
-let unsaved=false;
-function dirty(){unsaved=true;msg(cardMode?"Unsaved changes · Simulated card":"Unsaved changes · Browser storage");}
+// A card acknowledgement belongs to the snapshot sent, not later live edits.
+let unsaved=false,editSerial=0;
+function dirty(){editSerial++;unsaved=true;msg(cardMode?"Unsaved changes · Simulated card":"Unsaved changes · Browser storage");}
 function route(){rig.master(Number($("master").value),Number($("filter").value),line);rig.tempo(bpm());bloom.tempo(bpm());}
 async function enable(){
  const audioReady=rig.enable(!!(organLoop.notes.length||Object.keys(organLoop.rotor).length));
@@ -4081,7 +4082,7 @@ $("muteHit").onclick=()=>{
 };
 for(const [field,hi] of [["velocity",127],["repeats",4]])$(field).oninput=()=>{if(midi){writeEditorStep(selected,{...editorStep(selected),[field]:clamp(Number($(field).value),1,hi)});dirty();render();}};
 const bpm=()=>clamp(Math.round(Number($("tempo").value)||112),40,240);
-$("tempo").onchange=()=>{tapTempo.reset();$("tempo").value=bpm();route();dirty();if(view==="Tempo"||view==="SampleRec")render();};$("master").oninput=()=>{route();sendState();};$("filter").oninput=route;
+$("tempo").onchange=()=>{tapTempo.reset();$("tempo").value=bpm();route();dirty();if(view==="Tempo"||view==="SampleRec")render();};$("master").oninput=()=>{route();dirty();sendState();};$("filter").oninput=()=>{route();dirty();};
 function schedule(){
  if(repeatTakes.size){
    const now=rig.ctx.currentTime;syncRepeatTakes(now);checkpointRepeatTakes(now);
@@ -4337,7 +4338,7 @@ async function save(){if(cardBusy)return;
  const part=rings.snapshot(recordTick());
  const pad=OrganLoop.load(padLoop.snapshot());pad.held=new Map(padLoop.held);pad.finish(recordTick());
  const bass=OrganLoop.load(bassLoop.snapshot());bass.held=new Map(bassLoop.held);bass.finish(recordTick());
- const stockGridFxLatch=snapshotStockGridLatch();
+ const stockGridFxLatch=snapshotStockGridLatch(),savedEditSerial=editSerial;
  const pattern={version:3,...(stockGridFxLatch===undefined?{}:{stockGridFxLatch}),patternLength,bpm:bpm(),...(stockSwing===50?{}:{swing:stockSwing}),steps,tracks,...(backbeat?{fillEdits,padMotion,padPreset:program.id,padRegions:bloom.regions,padPatch:bloom.patch.map((v,i)=>i===11?50:i===16?0:v)}:{}),gridEffect:fx,...serializeFxSong(rig.fxRack,fxLocks),chorus,tape,scan,organ,
    ...(trackTwoAssigned?{trackTwo:{engine:trackTwoEngine,cutoff:bassCutoff,resonance:bassResonance}}:{}),
    ...(bass.notes.length?{bassLoop:bass.snapshot()}:{}),
@@ -4348,11 +4349,12 @@ async function save(){if(cardBusy)return;
    // Omitting Rings preserves the card's lane. Undoing its first take must clear it.
    const {revision}=await cardRequest("POST",JSON.stringify({revision:cardRevision,pattern:{...pattern,rings:part}}));
    cardRevision=revision;parkedStockGridLatch=stockGridFxLatch;
-   // A live latch may be released or changed while the card writes. The
-   // acknowledged revision represents its original snapshot, not that edit.
+   // Knobs and some performance controls deliberately remain live while the
+   // card writes. Track all edits, not just the special Grid FX latch case.
    const latchChanged=stockMixerPersistence()&&JSON.stringify(snapshotStockGridLatch()??emptyStockGridLatch())!==JSON.stringify(stockGridFxLatch??emptyStockGridLatch());
-   unsaved=latchChanged;msg("Saved "+songName+" · revision "+revision+(latchChanged?" · Unsaved Grid FX changes":""));return revision;
- }else{localStorage.setItem(storage,JSON.stringify(pattern));parkedStockGridLatch=stockGridFxLatch;msg("Saved in this browser");}
+   unsaved=latchChanged||editSerial!==savedEditSerial;
+   msg("Saved "+songName+" · revision "+revision+(latchChanged?" · Unsaved Grid FX changes":unsaved?" · Unsaved changes":""));return revision;
+ }else{localStorage.setItem(storage,JSON.stringify(pattern));parkedStockGridLatch=stockGridFxLatch;unsaved=false;msg("Saved in this browser");}
  }catch(e){msg(cardMode?"Could not save "+songName+" · "+e.message:"Browser storage unavailable");}
  finally{if(cardMode)setCardBusy(false);}}
 $("save").onclick=save;
