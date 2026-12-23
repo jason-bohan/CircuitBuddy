@@ -285,6 +285,13 @@ static void hpf_read_byte(unsigned pos,uint8_t b){
 }
 static unsigned hpf_payload_of(unsigned notes,unsigned flags){return 8u+3u*HPF_RECORDS+((flags&HPF_SCAN)?5u:4u)*notes;}
 static void hpf_start_write(struct hpf_state *f,unsigned target);
+/* Before the first write header a SAVE can be abandoned without changing
+   any card sample. Do not fall back to another backup or retry automatically. */
+static void hpf_stop_save(void){
+    if(direct.job>=DR_PART_SETTINGS && direct.job<=DR_PART_WRITE)direct_end();
+    direct.quiet=plat_ms()+250;hpf_release();
+    direct_status("Stop the Rhythm to save parts");
+}
 static int hpf_read_done(void){
     struct hpf_state *f=hpf(0);
     struct hp_dir *d=hp_table(0);
@@ -429,6 +436,7 @@ static int hpf_rename(struct hpf_state *f){
     return hpf_send(m,o);
 }
 static void hpf_start_write(struct hpf_state *f,unsigned target){
+    if(lib_playing()){hpf_stop_save();return;}
     struct hp_dir *d=hp_table(0);
     f->target=(uint8_t)target;
     f->newgen=(uint16_t)(f->slot[0]==HPF_NONE?1u:f->gen[0]%9999u+1u);
@@ -453,6 +461,7 @@ static void hpf_list_done(void){
         return;
     }
     if(f->phase!=HPF_SAVE_LIST)return;
+    if(lib_playing()){hpf_stop_save();return;}
     if(!hpf_same_project(f)){
         f->phase=HPF_IDLE;hpf_release();direct.quiet=plat_ms()+250;
         direct_status("Project changed - parts not saved");return;
@@ -469,6 +478,7 @@ static void hpf_list_done(void){
 static void hpf_settings_done(void){
     struct hpf_state *f=hpf(0);
     if(!f || (f->phase!=HPF_LOAD_SETTINGS && f->phase!=HPF_SAVE_SETTINGS)){direct_end();return;}
+    if(f->phase==HPF_SAVE_SETTINGS && lib_playing()){hpf_stop_save();return;}
     if(f->phase==HPF_SAVE_SETTINGS && !hpf_same_project(f)){
         direct_fail("Project changed - parts not saved");return;
     }
@@ -501,6 +511,7 @@ static void hpf_reply(const uint8_t *h,unsigned n){
     direct.deadline=plat_ms()+4000;
     switch(phase){
     case HPF_BEGIN:
+        if(lib_playing()){hpf_stop_save();return;}
         if(!hpf_header(f)){direct_fail("USB busy - parts not saved");return;}
         f->phase=HPF_HEADER;break;
     case HPF_HEADER:
@@ -525,6 +536,7 @@ static void hpf_reply(const uint8_t *h,unsigned n){
 static void hpf_poll(void){
     struct hpf_state *f=hpf(0);
     if(!f)return;
+    if(f->phase>=HPF_SAVE_SETTINGS && f->phase<=HPF_BEGIN && lib_playing()){hpf_stop_save();return;}
     if(direct.job==DR_PART_WRITE && f->phase==HPF_STREAM){
         unsigned before=f->wire;
         while(f->wire<f->wire_len && plat_midi_out_room(TO_USB)){
@@ -598,6 +610,7 @@ static int hpf_save_pressed(void){
     struct hp_dir *d=hp_table(0);
     if(!direct.have_pack || !direct.known_project){direct_status("Reload the Rhythm project to save");return 1;}
     if(d && d->rec_state==HP_RECORDING){direct_status("Finish recording first");return 1;}
+    if(lib_playing()){direct_status("Stop the Rhythm to save parts");return 1;}
     if(direct.job!=DR_IDLE || hpf_busy() || (hpf(0) && hpf(0)->load_pending)){direct_status("Rhythm busy - try again");return 1;}
     struct hpf_state *f=hpf(1);
     if(!f){direct_status("Track RAM full");return 1;}

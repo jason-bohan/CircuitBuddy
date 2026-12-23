@@ -75,6 +75,14 @@ static int ks_same_project(void){
     return direct.known_project && bp_ks.loaded==1 && bp_ks.project==direct.project && bp_ks.pack==direct.pack;
 }
 static void ks_start_write(unsigned target);
+/* A pending SAVE owns only its listing/backup read or unopened write. Do
+   not fall back to another backup or keep a queued write after Start/clock. */
+static void ks_stop_save(void){
+    bp_ks.verify=bp_ks.retry=0;
+    if(direct.job==DR_KNOB_LIST || direct.job==DR_KNOB_READ || direct.job==DR_KNOB_WRITE)direct_end();
+    direct.quiet=plat_ms()+250;
+    direct_status("Stop the Rhythm to save knobs");cb_dirty=1;
+}
 static void ks_start_read(unsigned which){
     bp_ks.tried=(uint8_t)which;bp_ks.bad=0;bp_ks.rowpos=0;bp_ks.rows=0;bp_ks.size=0;bp_ks.readgen=0;
     if(!bp_ks.verify)memset(bp_session_knobs,0,sizeof bp_session_knobs);
@@ -244,6 +252,7 @@ static int ks_rename(void){
 }
 enum { KS_BEGIN, KS_HEADER, KS_STREAM, KS_BLOCK, KS_CRC, KS_NAME };
 static void ks_start_write(unsigned target){
+    if(lib_playing()){ks_stop_save();return;}
     bp_ks.target=(uint8_t)target;
     bp_ks.newgen=(uint16_t)(bp_ks.slot[0]==KS_NONE?1u:bp_ks.gen[0]%9999u+1u);
     bp_ks.rows=0;
@@ -255,6 +264,7 @@ static void ks_start_write(unsigned target){
 static void bp_store_list_done(void){
     direct_end();
     if(!ks_same_project()){direct_status("Project changed - knobs not saved");return;}
+    if(lib_playing()){ks_stop_save();return;}
     if(bp_ks.slot[1]!=KS_NONE){
         bp_ks.verify=1;bp_ks.tried=0;bp_ks.retry=1;
         return;
@@ -277,6 +287,7 @@ static void bp_store_reply(const uint8_t *h,unsigned n){
     direct.deadline=plat_ms()+4000;
     switch(phase){
     case KS_BEGIN:
+        if(lib_playing()){ks_stop_save();return;}
         if(!ks_header()){direct_fail("USB busy - knobs not saved");return;}
         bp_ks.phase=KS_HEADER;break;
     case KS_HEADER:
@@ -301,6 +312,11 @@ static void bp_store_reply(const uint8_t *h,unsigned n){
 }
 /* Each frame: stream the data block as room allows, or start a pending read. */
 static void bp_store_poll(void){
+    if((direct.job==DR_KNOB_LIST || (direct.job==DR_KNOB_READ && bp_ks.verify) ||
+       (direct.job==DR_IDLE && bp_ks.retry && bp_ks.verify) ||
+       (direct.job==DR_KNOB_WRITE && bp_ks.phase==KS_BEGIN)) && lib_playing()){
+        ks_stop_save();return;
+    }
     if(direct.job==DR_KNOB_WRITE && bp_ks.phase==KS_STREAM){
         unsigned before=bp_ks.out;
         while(bp_ks.out<bp_ks.out_len && plat_midi_out_room(TO_USB)){
@@ -346,6 +362,7 @@ static void bp_store_save(void){
         direct_status("Reload the Rhythm project to save");return;
     }
     if(direct.job!=DR_IDLE || direct.quiet || bp_ks.retry){direct_status("Rhythm busy - try again");return;}
+    if(lib_playing()){direct_status("Stop the Rhythm to save knobs");return;}
     bp_ks.verify=0;
     direct_status("Saving knobs");
     direct_begin(DR_KNOB_LIST);

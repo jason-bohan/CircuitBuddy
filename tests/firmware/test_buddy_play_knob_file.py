@@ -192,6 +192,51 @@ class KnobFile(unittest.TestCase):
         messages = sent_messages(self.play(script))
         self.assertFalse([m for m in messages if m[:1] == [1] and m[12:13] == [1]])
 
+    def clock_save_prefix(self, rows):
+        return open_pack(rows) + ["wait 80", BEACON, "wait 40", "expect bp_ready 2",
+                                  "turn K1 -72 5", "wait 40"]
+
+    def test_save_refuses_unknown_clock_before_listing(self):
+        rows = [(3, "03_Ember Bass.wav")]
+        midi = self.play(self.clock_save_prefix(rows) + ["usbh pkt 0ff80000", "wait 20", "tap SAVE",
+                         "wait 80", "expect direct_job 0"])
+        self.assertEqual(sum(m[:1] == [64] for m in sent_messages(midi)), 1)
+
+    def test_clock_during_save_listing_retires_late_reply(self):
+        rows = [(3, "03_Ember Bass.wav")]
+        script = self.clock_save_prefix(rows) + ["tap SAVE", "wait 40", "expect direct_job 10",
+                  "usbh pkt 0ff80000", "wait 40"] + pack_listing(rows) + ["wait 60", "expect direct_job 0"]
+        messages = sent_messages(self.play(script))
+        self.assertFalse([m for m in messages if m[:1] == [1] and m[12:13] == [1]])
+
+    def test_clock_before_write_header_refuses_late_open_ack(self):
+        rows = [(3, "03_Ember Bass.wav")]
+        script = self.clock_save_prefix(rows) + ["tap SAVE", "wait 40"] + pack_listing(rows)
+        script += ["wait 30", "expect direct_job 11", "usbh pkt 0ff80000", "wait 20"] + ack()
+        script += ["wait 60", "expect direct_job 0"]
+        messages = sent_messages(self.play(script))
+        self.assertFalse([m for m in messages if m[:1] == [1] and m[12:13] == [1]])
+
+    def test_clock_during_backup_verification_refuses_without_fallback_write(self):
+        rows = [(3, "03_Ember Bass.wav"), (9, "09_CB Knobs 05-0002.wav"), (11, "11_CB Knobs 05-0003.wav")]
+        newest = knob_file([("Ember Bass", session_row(DEFAULTS))], gen=3)
+        script = open_pack(rows) + ["wait 60"] + read_reply(11, newest)
+        script += ["wait 60", BEACON, "wait 60", "expect bp_ready 2", "tap SAVE", "wait 40"]
+        script += pack_listing(rows) + ["wait 60", "expect direct_job 9", "usbh pkt 0ff80000", "wait 40"]
+        script += read_reply(11, newest) + ["wait 300", "expect direct_job 0", "expect bp_ready 2"]
+        messages = sent_messages(self.play(script))
+        self.assertFalse([m for m in messages if m[:1] == [1] and m[12:13] == [1]])
+
+    def test_explicit_stop_with_idle_clock_permits_new_save(self):
+        rows = [(3, "03_Ember Bass.wav")]
+        script = self.clock_save_prefix(rows) + ["usbh pkt 0ffc0000", "usbh pkt 0ff80000", "wait 20",
+                  "tap SAVE", "wait 40", "expect direct_job 10"] + pack_listing(rows) + ["wait 40", "expect direct_job 11"]
+        handle = [5, 1, 0]
+        script += ack() + ["wait 40"] + ack(*nib(0), *handle) + ["wait 900", BEACON, "wait 600"]
+        script += ack(*nib(1), *handle) + ["wait 60"] + ack(*nib(2), *handle) + ["wait 60"] + ack(*handle)
+        script += ["wait 60", "expect direct_job 0", "expect knob_slot0 0"]
+        self.assertEqual(self.written(self.play(script))[-1][1:4], handle)
+
     def test_a_project_without_a_file_starts_from_the_defaults(self):
         midi = self.play(open_pack([(3, "03_Ember Bass.wav")]) + ["wait 60", BEACON, "wait 60", "expect bp_ready 2"])
         self.assertFalse([m for m in sent_messages(midi) if m[:1] == [1]])
@@ -239,7 +284,7 @@ class KnobFile(unittest.TestCase):
 
     def test_pack_switch_cannot_retarget_any_part_of_the_write(self):
         change = frame(PREFIX[:6] + [9, 0, 1, 2, 3, 4, 10, 6, 7, *([0] * 10), 2])
-        sent, block, _, crc, header, rename = self.written(self.save_during_change(change, True))
+        _sent, block, _, crc, header, rename = self.written(self.save_during_change(change, True))
         self.assertEqual(header[9:12], [5, 1, 2])
         self.assertEqual(block[9:12], [5, 1, 2])
         self.assertEqual(crc[9:12], [5, 1, 2])
