@@ -285,6 +285,98 @@ class TestRhythmSendsAudio(unittest.TestCase):
                 server.shutdown()
                 thread.join(timeout=5)
 
+    def test_grid_phaser_variants_spectral_motion_and_independent_families(self):
+        from playwright.sync_api import sync_playwright
+        web = Path(__file__).resolve().parents[2] / "web"
+        with ThreadingHTTPServer(("127.0.0.1", 0), partial(QuietServer, directory=str(web))) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with sync_playwright() as pw, pw.chromium.launch(
+                    executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None, args=["--mute-audio"],
+                ) as browser:
+                    page = browser.new_page()
+                    page.goto(f"http://127.0.0.1:{server.server_port}/audio.js")
+                    results = page.evaluate("""async () => {
+                      const source=await (await fetch('/rhythm-fx.js')).text();
+                      const registered='registerProcessor("rhythm-grid-fx",RhythmGridFX);';
+                      if(!source.includes(registered))throw Error('Grid FX registration moved');
+                      const url=URL.createObjectURL(new Blob([source.replace(registered,`
+                        registerProcessor("rhythm-grid-fx", class extends RhythmGridFX {
+                          constructor({processorOptions}) {
+                            super();this.events=processorOptions.events;
+                            this.port.onmessage({data:{bpm:120}});
+                          }
+                          process(inputs,outputs) {
+                            for(const [at,data] of this.events)
+                              if(this.frame===at)this.port.onmessage({data});
+                            return super.process(inputs,outputs);
+                          }
+                        });
+                      `)],{type:'application/javascript'}));
+                      const rate=48000, length=98304, n=4096, bins=[7,19,37,67,137,289,503,827];
+                      const data=Array.from({length:2},(_,ch)=>Float32Array.from({length},(_,i)=>
+                        .07*bins.reduce((v,b)=>v+Math.sin(2*Math.PI*b*i/n+ch*.8),0)));
+                      async function run(events){
+                        const ctx=new OfflineAudioContext(2,length,rate);
+                        await ctx.audioWorklet.addModule(url);
+                        const fx=new AudioWorkletNode(ctx,'rhythm-grid-fx',{outputChannelCount:[2],processorOptions:{events}});
+                        const pcm=ctx.createBuffer(2,length,rate);
+                        data.forEach((samples,ch)=>pcm.copyToChannel(samples,ch));
+                        const input=ctx.createBufferSource();input.buffer=pcm;
+                        input.connect(fx).connect(ctx.destination);input.start();return ctx.startRendering();
+                      }
+                      const phaser=(on,variant=1)=>({performancePhaser:on,phaserVariant:variant});
+                      const repeat=(on,division=4)=>({performanceBeatRepeat:on,repeatDivision:division});
+                      const compare=(a,b,first,last)=>{
+                        let peak=0;
+                        for(let ch=0;ch<2;ch++)for(let i=first;i<last;i++)
+                          peak=Math.max(peak,Math.abs(a.getChannelData(ch)[i]-b.getChannelData(ch)[i]));
+                        return peak;
+                      };
+                      const silence=(a,first,last)=>{
+                        let peak=0;
+                        for(let ch=0;ch<2;ch++)for(let i=first;i<last;i++)
+                          peak=Math.max(peak,Math.abs(a.getChannelData(ch)[i]));
+                        return peak;
+                      };
+                      function amplitudes(buf,at){
+                        const y=buf.getChannelData(0);
+                        return bins.map(b=>{
+                          let re=0,im=0;
+                          for(let i=0;i<n;i++){const angle=2*Math.PI*b*i/n;re+=y[at+i]*Math.cos(angle);im+=y[at+i]*Math.sin(angle);}
+                          return 2*Math.hypot(re,im)/n;
+                        });
+                      }
+                      const dry=await run([]), light=await run([[0,phaser(true,1)]]),
+                        heavy=await run([[0,phaser(true,2)]]);
+                      const ratios=(out,at)=>amplitudes(out,at).map((a,i)=>a/amplitudes(dry,at)[i]);
+                      const early=ratios(light,8192),late=ratios(light,28672);
+                      const spectralRange=Math.max(...early)-Math.min(...early);
+                      const spectralMotion=Math.max(...early.map((v,i)=>Math.abs(v-late[i])));
+                      const gateOn=32768,gateOff=45056;
+                      const stacked=await run([[0,phaser(true,1)],[gateOn,{performanceGater:true,gaterDivision:4}],
+                                              [gateOff,{performanceGater:false}]]);
+                      const beatOn=24576, phaseOn=32768,phaseOff=45056,beatOff=65536;
+                      const beat=await run([[beatOn,repeat(true,2)],[beatOff,repeat(false)]]),
+                        beatPhase=await run([[beatOn,repeat(true,2)],[phaseOn,phaser(true,2)],
+                                              [phaseOff,phaser(false)],[beatOff,repeat(false)]]);
+                      URL.revokeObjectURL(url);
+                      return {spectralRange,spectralMotion,early,late,heavyDifferent:compare(light,heavy,8192,32768),
+                        dryDifference:compare(dry,light,8192,32768),gateBefore:compare(light,stacked,0,gateOn),
+                        gateGap:silence(stacked,gateOn+4000,gateOn+5000),gateAfter:compare(light,stacked,gateOff,length),
+                        phaseOnBeat:compare(beat,beatPhase,phaseOn+1024,phaseOff),
+                        beatAfter:compare(beat,beatPhase,phaseOff,beatOff),dryAfter:compare(dry,beatPhase,beatOff,length)};
+                    }""")
+                    for key,minimum in (("spectralRange",.15),("spectralMotion",.1),("heavyDifferent",.05),
+                                        ("dryDifference",.05),("phaseOnBeat",.05)):
+                        self.assertGreater(results[key],minimum,results)
+                    for key in ("gateBefore","gateGap","gateAfter","beatAfter","dryAfter"):
+                        self.assertLess(results[key],1e-6,results)
+            finally:
+                server.shutdown()
+                thread.join(timeout=5)
+
     def test_validated_lab_load_excludes_the_previous_projects_wet_audio(self):
         from playwright.sync_api import sync_playwright
 

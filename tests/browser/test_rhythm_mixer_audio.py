@@ -37,7 +37,11 @@ class TestRhythmMixerAudio(unittest.TestCase):
                       async function render({hits=[], mixer=[], glide=false, dry=false}={}) {
                         const ctx = new OfflineAudioContext(2,rate,rate), rig = new AudioRig();
                         rig.ctx = ctx; rig.filter = ctx.destination;
-                        const sample = ctx.createBuffer(1,rate/2,rate), data=sample.getChannelData(0);
+                        // Keep the tone alive through the complete one-second render.
+                        // onended disconnects the filters asynchronously; comparing two
+                        // independently truncated tails would test callback scheduling,
+                        // not lane isolation. The full-buffer equality stays exact.
+                        const sample = ctx.createBuffer(1,rate*2,rate), data=sample.getChannelData(0);
                         for (let i=0;i<data.length;i++) data[i]=.2*Math.sin(i*2*Math.PI*440/rate);
                         rig.drums=[sample]; // every hit, on any lane, reads the exact same sample
                         for (const [lane,mix] of mixer) rig.setRhythmMix(lane,mix);
