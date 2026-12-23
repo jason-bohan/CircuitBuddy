@@ -509,6 +509,7 @@ Each milestone names the exit test, not the feature. A milestone is not done bec
 - **Next.** M1, then M2 — both are one hardware session each and they unblock every claim in the manual about the sample editor.
 - **Then.** M3 polyphony measurement, because the 16-slot kit and the eight-voice budget are the same decision.
 - **Later.** M4 Bass verification, M5 one-card save, M6 companion.
+- **Parked (Jason, 2026-12-22).** The 16-sound Buddy kit on the powered hub, with no laptop. Jason's idea: all the kit's samples come from Track 1's own samples (the ones macro 1 steps through), so the drum track plays like a polyphonic keyboard. Step 1, the FM-1 loading the sounds from the card, is in closed [PR 754](https://github.com/jason-bohan/CircuitBuddy/pull/754) ([#753](https://github.com/jason-bohan/CircuitBuddy/issues/753)).
 
 ### Next playable slices
 
