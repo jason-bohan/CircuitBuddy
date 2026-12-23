@@ -1669,6 +1669,27 @@ function startSampleChoice(i,owner,pressure=0){
 // even if the destination's note/velocity already match.
 const duplicateSnapshotKey=value=>JSON.stringify(value,(_,v)=>v&&typeof v==="object"&&!Array.isArray(v)?
  Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
+// Sparse automation carries across steps while playing. Erasing its last
+// reachable point must not leave an orphaned override sounding forever.
+// Only inspect the playback range; hidden points stay saved for later.
+function resetOrphanedStockAutomation(lane,removed){
+ if(!rig.stockSampleTuning()||editingFill||clock===null)return;
+ const {start,end}=stockRange(lane);
+ const row=steps.slice(lane*stride+start,lane*stride+end+1);
+ const orphaned=(field,key)=>!row.some(step=>Object.hasOwn(step[field]??{},key));
+ for(const key of Object.keys(removed.stockMacroAutomation??{}))
+   if(orphaned("stockMacroAutomation",key)&&!Object.hasOwn(stockMacroLivePoints(lane),key)&&stockAutomationState)
+     delete stockAutomationState[lane][key];
+ if(!stockMixerPersistence())return;
+ for(const key of Object.keys(removed.stockMixerAutomation??{})){
+   if(!orphaned("stockMixerAutomation",key)||Object.hasOwn(liveStockMixerPoints(lane),key)||
+      !Object.hasOwn(stockMixPlayback?.[lane]??{},key))continue;
+   delete stockMixPlayback[lane][key];
+   // Reset only the erased field and cancel any scheduled mixer lookahead.
+   if(key==="delay"||key==="reverb")rig.setRhythmSends(lane,{[key]:laneMix[lane][key]});
+   else rig.setRhythmMix(lane,stockMixerAudioPoint({[key]:laneMix[lane][key]}));
+ }
+}
 function handleStepModifiers(n,track){
  if(!mixer.open&&(duplicateHeld||duplicateArmed)){
    if(duplicateBlocked||cardBusy)return true;
@@ -1701,7 +1722,8 @@ function handleStepModifiers(n,track){
    const clearedLock=fxLocks.clearLock(track,n%stride);
    if(step.on||step.velocity!==96||step.repeats!==1||probabilityLevel(step)!==8||step.microSteps!==undefined||step.gate!==undefined||step.samplePitch!==undefined||step.sampleFlip!==undefined||step.sampleSlice!==undefined||step.stockMacroAutomation!==undefined||step.stockMixerAutomation!==undefined||clearedLock){
      if(clearedLock)rig.applyFxRack();
-     writeEditorStep(n,{on:false,velocity:96,repeats:1});dirty();
+     writeEditorStep(n,{on:false,velocity:96,repeats:1});
+     resetOrphanedStockAutomation(track,step);dirty();
    }
    render();return true;
  }
