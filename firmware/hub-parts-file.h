@@ -53,7 +53,7 @@ enum { HPF_IDLE, HPF_LOAD_SETTINGS, HPF_LOAD_LIST, HPF_READING, HPF_SAVE_SETTING
        HPF_VERIFY, HPF_BEGIN, HPF_HEADER, HPF_STREAM, HPF_BLOCK_ACK, HPF_CRC, HPF_NAME };
 struct hpf_state {
     uint8_t phase, slot[2], tried, target, block, glen, gi, grp[7];
-    uint8_t load_pending, flags, pack, project;
+    uint8_t load_pending, flags, pack, project, defer_notice;
     uint8_t rd_rec, rd_hdr, rd_bad, rd_nb, rd_note[5], rd_flags, rd_parts, rd_bars, rd_layout[9], rd_rk, rd_rack[HPF_RACK]; /* rd_parts: records per section */
     uint16_t gen[2], newgen, readgen, size, pos, block_len, wire, wire_len, crc_lo, crc_hi;
     uint16_t rd_size, rd_left, rd_count;
@@ -210,6 +210,36 @@ static void hpf_list_reset(void){
 static unsigned hpf_read_slot(void){struct hpf_state *f=hpf(0);return f?f->slot[f->tried]:0;}
 
 /* ---- load ---- */
+static int hpf_recall_reading(void){
+    struct hpf_state *f=hpf(0);
+    return f && f->phase==HPF_READING && direct.job==DR_PART_READ;
+}
+/* A normal recall may be waiting, listing, or streaming unverified data.
+   Close only its read session; discard partial parts and start from fresh
+   settings/listing after the transport is known stopped. */
+static void hpf_pause_recall(struct hpf_state *f){
+    if(hpf_recall_reading())hp_clear();
+    if(direct.job>=DR_PART_SETTINGS && direct.job<=DR_PART_READ)direct_end();
+    f->phase=HPF_IDLE;f->load_pending=1;f->defer_notice=1;
+    direct.quiet=plat_ms()+250;
+    direct_status("Stop the Rhythm to load parts");
+    if(cb_page==CB_ROLL && hp_plays(hub_focus))hp_show(hub_focus,127);
+}
+/* Called before the part sequencer interprets Start/clock. A partial
+   decoded part must not sound even on the first pulse of a running beat. */
+static void hpf_clock_gate(void){
+    struct hpf_state *f=hpf(0);
+    if(f && f->phase>=HPF_LOAD_SETTINGS && f->phase<=HPF_READING && lib_playing())hpf_pause_recall(f);
+}
+/* Drawing/recording before deferred recall is a deliberate local edit.
+   Keep it rather than surprise the player with a later automatic replace. */
+static void hpf_cancel_deferred_recall(void){
+    struct hpf_state *f=hpf(0);
+    if(!f || f->phase>=HPF_SAVE_SETTINGS || hpf_recall_reading() || (!f->load_pending && f->phase==HPF_IDLE))return;
+    if(direct.job>=DR_PART_SETTINGS && direct.job<=DR_PART_READ){direct_end();direct.quiet=plat_ms()+250;}
+    f->load_pending=0;f->phase=HPF_IDLE;hpf_release();
+    direct_status("Parts recall cancelled - keeping edit");
+}
 /* The Rhythm loaded a project: the parts in RAM were the old project's. */
 static void hpf_project(void){
     if(direct.job==DR_PART_WRITE)direct_fail("Project changed - parts not saved");
@@ -218,9 +248,10 @@ static void hpf_project(void){
     if(!f)return;
     if(f->load_pending==3){f->phase=HPF_IDLE;direct_status("Project changed - parts not saved");}
     if(f->phase<HPF_SAVE_SETTINGS || f->phase==HPF_VERIFY)f->phase=HPF_IDLE;
-    f->load_pending=1;
+    f->load_pending=1;f->defer_notice=0;
 }
 static void hpf_start_read(struct hpf_state *f,unsigned which){
+    if(f->phase!=HPF_VERIFY && lib_playing()){hpf_pause_recall(f);return;}
     f->tried=(uint8_t)which;f->rd_rec=0;f->rd_hdr=0;f->rd_bad=0;f->rd_nb=0;f->rd_size=0;f->rd_left=0;f->rd_flags=0;f->rd_parts=0;f->rd_rk=0;
     if(f->phase!=HPF_VERIFY){hp_clear();f->phase=HPF_READING;}
     direct_begin(DR_PART_READ);
@@ -305,6 +336,7 @@ static int hpf_read_done(void){
         if(!hpf_same_project(f))return 0;
         hpf_start_write(f,f->slot[1u-f->tried]);return 1;
     }
+    if(lib_playing()){hpf_pause_recall(f);return 1;}
     if(!d)return 0;
     f->phase=HPF_IDLE;
     direct_end();direct.quiet=plat_ms()+250;
@@ -455,9 +487,10 @@ static void hpf_list_done(void){
     direct_end();          /* no quiet time before a write: the Rhythm's replies would be dropped */
     if(!f)return;
     if(f->phase==HPF_LOAD_LIST){
+        if(lib_playing()){hpf_pause_recall(f);return;}
         direct.quiet=plat_ms()+250;
         if(f->slot[0]==HPF_NONE){f->phase=HPF_IDLE;hpf_release();return;}   /* nothing saved yet */
-        f->phase=HPF_READING;f->tried=0;f->load_pending=2;               /* read from hpf_poll */
+        f->tried=0;f->load_pending=2;               /* read from hpf_poll */
         return;
     }
     if(f->phase!=HPF_SAVE_LIST)return;
@@ -479,6 +512,7 @@ static void hpf_settings_done(void){
     struct hpf_state *f=hpf(0);
     if(!f || (f->phase!=HPF_LOAD_SETTINGS && f->phase!=HPF_SAVE_SETTINGS)){direct_end();return;}
     if(f->phase==HPF_SAVE_SETTINGS && lib_playing()){hpf_stop_save();return;}
+    if(f->phase==HPF_LOAD_SETTINGS && lib_playing()){hpf_pause_recall(f);return;}
     if(f->phase==HPF_SAVE_SETTINGS && !hpf_same_project(f)){
         direct_fail("Project changed - parts not saved");return;
     }
@@ -536,6 +570,7 @@ static void hpf_reply(const uint8_t *h,unsigned n){
 static void hpf_poll(void){
     struct hpf_state *f=hpf(0);
     if(!f)return;
+    if(f->phase>=HPF_LOAD_SETTINGS && f->phase<=HPF_READING && lib_playing()){hpf_pause_recall(f);return;}
     if(f->phase>=HPF_SAVE_SETTINGS && f->phase<=HPF_BEGIN && lib_playing()){hpf_stop_save();return;}
     if(direct.job==DR_PART_WRITE && f->phase==HPF_STREAM){
         unsigned before=f->wire;
@@ -568,9 +603,14 @@ static void hpf_poll(void){
        The idle Kit beacon can precede its focus message: let the first waveform
        lookup (or explicit Kit editor) establish the view before reading parts.
        A first Kit visit can have a layout on the card even without one in RAM. */
-    if(!f->load_pending || direct.job!=DR_IDLE || direct.quiet || direct.kit_pending || direct.wanted || cb_led_transport || !direct.known_project ||
+    if(!f->load_pending || direct.job!=DR_IDLE || direct.quiet || direct.kit_pending || direct.wanted || !direct.known_project ||
        ((hub_focus<1 || hub_focus>7) &&
         !(hub_layout_in_front() && (cb_page==CB_KIT || direct.have_map))))return;
+    if(lib_playing()){
+        if(!f->defer_notice){f->defer_notice=1;direct_status("Stop the Rhythm to load parts");}
+        return;
+    }
+    f->defer_notice=0;
     if(f->load_pending==2){f->load_pending=0;hpf_start_read(f,f->tried);return;}
     f->load_pending=0;
     f->phase=HPF_LOAD_SETTINGS;f->pack=direct.pack;f->project=(uint8_t)direct.project;
@@ -581,7 +621,8 @@ static void hpf_poll(void){
 static void hpf_job_cut(void){
     struct hpf_state *f=hpf(0);
     if(!f || f->phase<HPF_LOAD_SETTINGS || f->phase>HPF_READING)return;
-    f->load_pending=f->phase==HPF_READING?2:1;f->phase=HPF_IDLE;
+    if(hpf_recall_reading())hp_clear();
+    f->load_pending=1;f->phase=HPF_IDLE;
 }
 static void hpf_failed(void){
     struct hpf_state *f=hpf(0);

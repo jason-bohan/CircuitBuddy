@@ -141,6 +141,9 @@ static void hp_clear(void){
 }
 static int hpf_busy(void);   /* hub-parts-file.h: a save streams the parts; they hold still */
 static int hpf_phase(void);
+static int hpf_recall_reading(void);
+static void hpf_clock_gate(void);
+static void hpf_cancel_deferred_recall(void);
 /* The bar the Note grid edits and the roll shows: the pinned bar, else the bar playing. */
 static unsigned hp_bar(struct hp_dir *d,struct hp_part *p){
     if(!d->pinned)d->view_bar=(uint8_t)(p->pos/96u);
@@ -150,7 +153,7 @@ static unsigned hp_bar(struct hp_dir *d,struct hp_part *p){
 /* The FM-1's roll page for the part in front: one note per step of the bar shown, as SysEx 57
    carries it. */
 static void hp_show(unsigned slot,unsigned cursor){
-    struct hp_dir *d=hp_table(0);
+    struct hp_dir *d=hpf_recall_reading()?0:hp_table(0);
     uint8_t m[45]={0x7d,0x43,0x42,57,HP_IDLE,0,0,0,0,(uint8_t)cursor,0,0,1};
     if(d){
         struct hp_part *p=&d->parts[slot-1];
@@ -168,6 +171,8 @@ static void hp_show(unsigned slot,unsigned cursor){
 }
 static void hp_toggle(unsigned slot,unsigned pitch,unsigned step){
     if(hpf_busy()){direct_status("Saving parts");return;}
+    if(hpf_recall_reading()){direct_status("Loading parts - try again");return;}
+    hpf_cancel_deferred_recall();
     struct hp_dir *d=hp_table(1);
     if(!d){direct_status("Track RAM full");return;}
     struct hp_part *p=&d->parts[slot-1];
@@ -226,6 +231,8 @@ static int hp_gesture(unsigned v){return hp_rec(cb_slot_number,v);}
 static int hp_rec(unsigned slot,unsigned v){
     if(!direct.connected || slot<1 || slot>7 || !hp_plays(slot) || (v!=1 && v!=3 && v!=6))return 0;
     if(hpf_busy()){direct_status("Saving parts");return 1;}
+    if(hpf_recall_reading()){direct_status("Loading parts - try again");return 1;}
+    if(v!=6)hpf_cancel_deferred_recall();
     struct hp_dir *d=hp_table(1);
     if(!d){direct_status("Track RAM full");return 1;}
     unsigned state=d->rec_slot==slot?d->rec_state:HP_IDLE;
@@ -292,6 +299,7 @@ static void hp_detail(struct hp_dir *d,struct hp_part *p){
 static int hp_hit_scan(unsigned encoded){
     if(!direct.connected)return 0;
     if(hpf_busy()){direct_status("Saving parts");return 1;}
+    if(hpf_recall_reading()){direct_status("Loading parts - try again");return 1;}
     if(!hp_wts(hub_focus) || cb_slot_number!=hub_focus)return 1;
     struct hp_dir *d=hp_table(0);
     if(!d || !d->focus_pitch)return 1;
@@ -308,6 +316,7 @@ static int hp_hit_scan(unsigned encoded){
 static int hp_roll_edit(unsigned step,unsigned pitch,unsigned param,int delta){
     if(!direct.connected || !hp_plays(hub_focus) || step>=16)return 0;
     if(hpf_busy()){direct_status("Saving parts");return 1;}
+    if(hpf_recall_reading()){direct_status("Loading parts - try again");return 1;}
     struct hp_dir *d=hp_table(0);
     if(!d)return 1;
     struct hp_part *p=&d->parts[hub_focus-1];
@@ -329,7 +338,7 @@ static int hp_roll_edit(unsigned step,unsigned pitch,unsigned param,int delta){
     return 1;
 }
 static void hp_hold(unsigned status,unsigned key,unsigned v){
-    if(hpf_busy())return;
+    if(hpf_busy() || hpf_recall_reading())return;
     struct hp_dir *d=hp_table(1);
     if(!d)return;
     struct hp_part *p=&d->parts[hub_focus-1];
@@ -424,6 +433,7 @@ static void hp_section_cue(unsigned v){
     if(!d){direct_status("No synth parts to cue");return;}
     if(!d->running){direct_status("Press Play to cue a section.");return;}
     if(hpf_busy() && v){direct_status("Saving parts");return;}
+    if(hpf_recall_reading() && v){direct_status("Loading parts - try again");return;}
     if(!v){direct_status(d->cue?"Cue cancelled":"No section cued");if(d->cue)hp_cancel_band(d);d->cue=0;return;}
     if(v>2)return;
     if(v-1u==d->live){if(d->cue)hp_cancel_band(d);d->cue=0;direct_status(hp_section_names[d->live]);return;}
@@ -448,7 +458,12 @@ static void hp_launch(struct hp_dir *d){
 }
 /* The Rhythm's clock (from app.c's input loop): Start, each pulse, Stop. */
 static void hp_clock(unsigned status){
+    unsigned had=hp_table(0)!=0;
+    hpf_clock_gate();
     struct hp_dir *d=hp_table(0);
+    /* Cancelling a partial recall on Start may have freed its table. The
+       new empty table still needs that Start for subsequent real edits. */
+    if(!d && had && direct.connected && (status==250 || status==251))d=hp_table(1);
     if(!d || !direct.connected)return;
     if(status==250){d->cue=0;d->pulse=0;d->running=1;for(unsigned s=0;s<HP_PARTS;s++)d->parts[s].pos=0;}
     if(status==251)d->running=1;
