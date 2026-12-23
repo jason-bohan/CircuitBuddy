@@ -266,13 +266,20 @@ class TestRhythmSendsAudio(unittest.TestCase):
                       const early=await run([[128,repeat(true,1)],[32768,repeat(false)]],33024);
                       const earlyDry=check(early,0,24000,(ch,i)=>data[ch][i]);
                       const earlyRepeat=check(early,24000,32768,(ch,i)=>data[ch][i-24000]);
+                      // New project: the old project's frozen clip is no longer
+                      // eligible, even if the worklet itself never reinitializes.
+                      const resetAt=32768, nextPress=32896, nextReady=resetAt+24000;
+                      const next=await run([[onset,repeat(true,1)],[resetAt,{repeatHistoryReset:true}],
+                        [nextPress,repeat(true,1)],[65536,repeat(false)]],65792);
+                      const resetDry=check(next,resetAt,nextReady,(ch,i)=>data[ch][i]);
+                      const newCapture=check(next,nextReady,65536,(ch,i)=>data[ch][resetAt+(i-nextReady)%24000]);
                       URL.revokeObjectURL(url);
-                      return {records,gap,afterGate,gateSurvivedRateChange,newRate,gateSurvivedRepeatRelease,dryAfterBoth,earlyDry,earlyRepeat};
+                      return {records,gap,afterGate,gateSurvivedRateChange,newRate,gateSurvivedRepeatRelease,dryAfterBoth,earlyDry,earlyRepeat,resetDry,newCapture};
                     }""")
                     for row in results["records"]:
                         for key in ("before","captured","released"):
                             self.assertLess(row[key], 1e-6, (key,row))
-                    for key in ("gap","afterGate","gateSurvivedRateChange","newRate","gateSurvivedRepeatRelease","dryAfterBoth","earlyDry","earlyRepeat"):
+                    for key in ("gap","afterGate","gateSurvivedRateChange","newRate","gateSurvivedRepeatRelease","dryAfterBoth","earlyDry","earlyRepeat","resetDry","newCapture"):
                         self.assertLess(results[key], 1e-6, results)
             finally:
                 server.shutdown()

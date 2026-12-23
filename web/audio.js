@@ -110,6 +110,10 @@ export class AudioRig {
     this.performanceBeatRepeat=active;this.repeatDivision=division;
     this.gridFX?.port.postMessage({performanceBeatRepeat:active,repeatDivision:division});
   }
+  resetGridRepeatHistory(){
+    this.performanceBeatRepeat=false;
+    this.gridFX?.port.postMessage({repeatHistoryReset:true});
+  }
   setChorus(settings){this.chorusSettings=settings;this.chorus?.set(settings);}
   setWtsTape(patch=defaultTape){this.tapePatch=patch;return this.wtsTape?.set(patch);}
   setWtsEchoThrow(held){this.wtsTape?.echoThrow(held);}

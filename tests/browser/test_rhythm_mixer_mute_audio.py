@@ -227,9 +227,11 @@ class TestRhythmMixerMutePads(unittest.TestCase):
                     page.wait_for_function("!!window.mixProbe")
                     page.evaluate("""() => {
                         const rig=mixProbe.rig, repeat=rig.setGridBeatRepeat.bind(rig), gate=rig.setGridGater.bind(rig);
-                        window.repeats=[];window.gates=[];
+                        const reset=rig.resetGridRepeatHistory.bind(rig);
+                        window.repeats=[];window.gates=[];window.repeatResets=0;
                         rig.setGridBeatRepeat=(...args)=>{repeats.push(args);return repeat(...args);};
                         rig.setGridGater=(...args)=>{gates.push(args);return gate(...args);};
+                        rig.resetGridRepeatHistory=()=>{repeatResets++;return reset();};
                     }""")
                     page.locator("#mixerKey").press("Shift+Enter")
                     fx=page.get_by_role("group",name="Grid FX demo performance pads")
@@ -277,6 +279,18 @@ class TestRhythmMixerMutePads(unittest.TestCase):
                     expect(repeat[0]).to_have_attribute("aria-pressed","false")
                     expect(gater).to_have_attribute("aria-pressed","false")
                     self.assertFalse(page.evaluate("mixProbe.rig.performanceBeatRepeat"))
+                    # Opening/leaving FX never retires input history: project boundaries do.
+                    self.assertEqual(page.evaluate("repeatResets"),0)
+                    latch.click();repeat[0].click();page.locator("#save").click()
+                    self.assertEqual(page.evaluate("repeatResets"),0)
+                    page.locator("#load").click()
+                    expect(page.locator("#status")).to_contain_text("Reloaded from this browser")
+                    self.assertEqual(page.evaluate("repeatResets"),1)
+                    self.assertFalse(page.evaluate("mixProbe.rig.performanceBeatRepeat"))
+                    page.locator("#newClearProject").click()
+                    self.assertEqual(page.evaluate("repeatResets"),2)
+                    page.locator("#undoClearLab").click()
+                    self.assertEqual(page.evaluate("repeatResets"),3)
             finally:
                 server.shutdown()
                 thread.join(timeout=2)

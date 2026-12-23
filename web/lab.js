@@ -4339,6 +4339,7 @@ async function loadProject(initial=false){if(cardBusy)return;pendingDrumRecord.c
  sendFamily="delay";restoreTrackSends(p.tracks);
  restoreTrackMix(p.tracks);
  if(!initial)stop();
+ rig.resetGridRepeatHistory();
  bassLoop=restoredBass;
  modulePanel?.setTrackTwoEngine?.(trackTwoEngine);
  padLoop=restoredPad;padMotion=restoredMotion;heardMacros={};motionSelection=motionPoint(padMotion,"resonance");
@@ -4390,7 +4391,7 @@ if(newClearBtn){
    rings:rings.snapshot(recordTick()),trackTwoAssigned,trackTwoEngine,bassCutoff,bassResonance,engineArps:{...engineArps},
    master:Number($("master").value),filter:Number($("filter").value)
   };
-  cancelSampleRec();stop();cancelAll();clearGridPerformance();cancelDials();
+  cancelSampleRec();stop();cancelAll();clearGridPerformance();cancelDials();rig.resetGridRepeatHistory();
   patternLength=16;stockSwing=50;
   steps=Array.from({length:8*stride},()=>({on:false,velocity:96,repeats:1}));
   tracks=names.map((_,i)=>({macro:[...defaults],mute:false,color:colours[i],sound:i}));
@@ -4413,7 +4414,7 @@ if(undoClearLabBtn){
  undoClearLabBtn.onclick=()=>{
   if(cardBusy||!clearedLabBackup)return;
   const b=clearedLabBackup;clearedLabBackup=null;
-  cancelSampleRec();stop();cancelAll();clearGridPerformance();cancelDials();
+  cancelSampleRec();stop();cancelAll();clearGridPerformance();cancelDials();rig.resetGridRepeatHistory();
   patternLength=b.patternLength;stockSwing=b.stockSwing;$("tempo").value=b.bpm;steps=b.steps;tracks=b.tracks;fillEdits=b.fillEdits;
   if(rig.stockSampleTuning())restoreTrackSends(tracks);
   if(stockMixerPersistence())restoreTrackMix(tracks);

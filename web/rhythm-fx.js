@@ -3,7 +3,7 @@ class RhythmGridFX extends AudioWorkletProcessor {
   constructor(){
     super();
     this.cc=0;this.gaterStart=null;this.gaterDivision=4;
-    this.repeatArmed=false;this.repeatStart=null;this.repeatDivision=4;this.repeatLength=0;
+    this.repeatArmed=false;this.repeatStart=null;this.repeatDivision=4;this.repeatLength=0;this.repeatHistoryFloor=0;
     this.beat=Math.round(sampleRate*60/112);
     this.size=Math.ceil(sampleRate*2);
     this.history=[new Float32Array(this.size),new Float32Array(this.size)];
@@ -13,6 +13,12 @@ class RhythmGridFX extends AudioWorkletProcessor {
     this.frame=0;this.phase=0;
     this.port.onmessage=({data})=>{
       if(data.bpm){this.beat=Math.round(sampleRate*60/data.bpm);return;}
+      if(data.repeatHistoryReset===true){
+        // Project LOAD/Clear/Undo retires the old clip and history eligibility.
+        // Do not clear legacy FX's separate rolling-history semantics.
+        this.repeatArmed=false;this.repeatStart=null;this.repeatHistoryFloor=this.frame;
+        return;
+      }
       if(typeof data.performanceBeatRepeat==="boolean"){
         if(!data.performanceBeatRepeat){this.repeatArmed=false;this.repeatStart=null;}
         else{
@@ -53,7 +59,7 @@ class RhythmGridFX extends AudioWorkletProcessor {
     const performing=this.gaterStart!==null,cc=performing?44:this.repeatArmed?0:this.cc;
     const slice=Math.max(1,Math.round(this.beat/(performing?this.gaterDivision:4)));
     for(let i=0;i<out[0].length;i++,this.frame++){
-      if(this.repeatArmed&&this.repeatStart===null&&this.frame>=this.repeatLength)this.captureRepeat();
+      if(this.repeatArmed&&this.repeatStart===null&&this.frame-this.repeatHistoryFloor>=this.repeatLength)this.captureRepeat();
       const repeatIndex=this.repeatStart===null?-1:(this.frame-this.repeatStart)%this.repeatLength;
       const pos=this.frame%this.size,within=(performing?this.frame-this.gaterStart:this.frame)%slice;
       const lfo=cc===46||cc===56||cc===60?Math.sin(this.phase):0;
