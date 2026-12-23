@@ -209,6 +209,24 @@ class RollBrowseHubChain(unittest.TestCase):
         self.assertEqual(c.rhythm.pattern_writes, [])
         self.assertEqual(c.card.writes, [])
 
+    def test_a_held_pad_refuses_go_cr_without_restarting(self):
+        self.c = c = Chain(self.host, {}, hub=True)
+        self.addCleanup(c.close)
+        c.pump(1500)
+        c.rhythm_tap(SAMPLE); c.rhythm_tap(2); c.pump(200)
+        c.fm1_turn("SELECT", 2); c.pump(100); c.fm1_tap("SEL"); c.pump(200)
+        c.rhythm_tap(NOTE); c.pump(300)
+        c.rhythm_pad(pad(60, 4, 62)); c.pump(60); c.rhythm_pad(pad(60, 4, 62), 0); c.pump(150)
+        c.fm1_turn("K1", 1); c.pump(150)
+        base = c.rhythm.status()["base"]
+        c.rhythm.pad(0)
+        c.pump(400)                                    # past the hold time: releasing won't draw a note
+        c.fm1_tap("SEL")
+        c.pump(1500)
+        # hub-layout.h refuses ("Release the Rhythm pads before Go CR."): no restart, window unmoved.
+        self.assertEqual((c.rhythm.restarts, c.rhythm.status()["base"]), (0, base), c.hub_log_text())
+        c.rhythm.pad(0, 0)
+
     def test_track_2_sel_says_go_cr_needs_tracks_3_to_8(self):
         self.c = c = Chain(self.host, {}, hub=True)
         self.addCleanup(c.close)

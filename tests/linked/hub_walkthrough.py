@@ -351,11 +351,11 @@ BLUNT = ROOT / "rhythm-companion/blunt/08blunt.mod"
 BP_CARD = {**CARD, "samples": CARD["samples"] + [
     {"id": 80, "name": "80_Blunt.wav", "rate": 48000,
      "pcm": [int(9000 * ((i * 3) % 200 - 100) / 100) for i in range(4800)]}]}
-SCENES = {"hub": {"native": NATIVE}, "formant": {"track8_module": "formant"}, "buddy-play": {"image": BLUNT, "card": BP_CARD},
+SCENES = {"hub": {"native": NATIVE, "track8_module": "samples"}, "formant": {"track8_module": "formant"}, "buddy-play": {"image": BLUNT, "card": BP_CARD},
           # a fresh rig whose card holds what the last rig saved to its card (the knob file)
           "buddy-play-saved": {"image": BLUNT, "card": BP_CARD, "carry": True},
           # a fresh hub rig whose card holds the parts file the first rig saved
-          "hub-parts-saved": {"carry": True}}
+          "hub-parts-saved": {"carry": True, "track8_module": "samples"}}
 
 GAPS = {2: "Track 2 engine switch (rides on the engine picker)",
         4: "Buddy Grid Mixer on the hub", 5: "Mixer + Note ARP, panic, record modes (small fixes)",

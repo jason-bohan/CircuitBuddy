@@ -14,7 +14,7 @@ struct track_clip {
     float position,stride,gain;
     volatile unsigned playing;
 };
-static struct track_clip track_clips[TRACK_COUNT];
+static struct track_clip track_clips[TRACK_COUNT] PLAT_SPARE;
 static int16_t track_pcm[TRACK_POOL][TRACK_BLOCK] PLAT_POOL;
 static uint8_t track_used[TRACK_POOL];
 static unsigned track_focus=TRACK_LOCAL,track_serial=1,track_capture,track_kind[6];

@@ -4,6 +4,7 @@ import threading
 import unittest
 from functools import partial
 from http.server import ThreadingHTTPServer
+from itertools import pairwise
 from pathlib import Path
 
 from test_rhythm_mixer_mute_audio import QuietServer
@@ -78,7 +79,14 @@ class RhythmNoteRepeat(unittest.TestCase):
                         )
 
                     quarter_triplet.focus()
+                    # A window switch can swallow keyup without moving DOM focus.
+                    quarter_triplet.dispatch_event("keydown", {"code": "Space"})
+                    expect(quarter_triplet).to_have_attribute("aria-pressed", "true")
+                    page.evaluate("window.dispatchEvent(new Event('blur'))")
+                    expect(quarter_triplet).to_have_attribute("aria-pressed", "false")
                     page.keyboard.down("Space")
+                    expect(quarter_triplet).to_have_attribute("aria-pressed", "true", timeout=1000)
+                    page.keyboard.press("Enter")
                     expect(quarter_triplet).to_have_attribute("aria-pressed", "true")
                     begin(kick)
                     page.wait_for_function("repeatProbe.hits.filter(h=>h.lane===0).length>=3")
@@ -100,7 +108,7 @@ class RhythmNoteRepeat(unittest.TestCase):
                     for lane, seconds in [(0, 1 / 3), (1, .125)]:
                         trace = [hit for hit in hits if hit["lane"] == lane]
                         self.assertTrue(all(hit["velocity"] == 96 for hit in trace))
-                        for left, right in zip(trace, trace[1:]):
+                        for left, right in pairwise(trace):
                             self.assertAlmostEqual(right["at"] - left["at"], seconds, places=4)
 
                     # Losing the document focus cleans up held notes and the latch.
