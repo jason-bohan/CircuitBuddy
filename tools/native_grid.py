@@ -2,12 +2,48 @@
 import hashlib
 import struct
 import time
+import zlib
 from pathlib import Path
 
 IMAGE = Path(__file__).resolve().parents[1] / "rhythm-companion/02cbgrid.mod"
 IMAGE_SHA256 = "ccc51315a4213d248092aef3f111d785b9a92d4e87864346e38d58f60cb809cf"
 REGION = 0x400
 LEDS = 0x8000
+
+
+def draft_song(draft):
+    """Validate the disposable browser draft before constructing a fresh guest."""
+    if not isinstance(draft, dict) or set(draft) != {"length", "bpm", "rows", "wts"}:
+        raise ValueError("Invalid native draft")
+    length, bpm, rows, wts = (draft[k] for k in ("length", "bpm", "rows", "wts"))
+    def integer(value, lo, hi):
+        return type(value) is int and lo <= value <= hi
+    if (type(length) is not int or length not in (8, 16, 24, 32) or not integer(bpm, 40, 240)
+            or not isinstance(rows, list) or len(rows) != 8
+            or not all(isinstance(row, list) and len(row) == length
+                       and all(integer(v, 0, 127) for v in row) for row in rows)
+            or not isinstance(wts, list) or len(wts) > 64):
+        raise ValueError("Invalid native draft rows")
+    if wts and (length != 16 or any(rows[6])):
+        raise ValueError("WTS requires an empty Track 7 in a 16-step native draft")
+    counts = [0]*16
+    keys = set()
+    for note in wts:
+        if (not isinstance(note, list) or len(note) != 4
+                or not all(integer(v, lo, hi) for v, (lo, hi) in
+                           zip(note, ((0,15),(29,103),(1,127),(1,96))))):
+            raise ValueError("Invalid native draft WTS note")
+        step, pitch, _, _ = note
+        counts[step] += 1
+        if counts[step] > 4 or (step,pitch) in keys:
+            raise ValueError("Duplicate or excessive native draft WTS notes")
+        keys.add((step,pitch))
+    steps = [{"on":False,"velocity":96} for _ in range(8*64)]
+    for track,row in enumerate(rows):
+        for step,v in enumerate(row):
+            if v:
+                steps[track*64+step]={"on":True,"velocity":v}
+    return {"patternLength":length,"bpm":bpm,"steps":steps,"_draftWts":wts}
 
 
 class NativeGrid:
@@ -52,12 +88,39 @@ class NativeGrid:
                 hit = song["steps"][64*track+step]
                 if hit["on"] and not hit.get("muted"):
                     row[5*step:5*step+5] = bytes([72, 1, hit["velocity"], 7, 0])
+        if song.get("_draftWts"):
+            self._seed_wts(song["_draftWts"])
         self.frame_no = 0
         self.exited = False
         self._call(self.init)
         for _ in range(16):
             self._frame()
         self.last_time = time.monotonic()
+
+    def _seed_wts(self, notes):
+        # Seed only the disposable rehearsal's ABI pattern row and the pinned
+        # module's documented mutable config. Mode 5 loads the chord/gate
+        # tables without selecting an engine or importing/writing a project.
+        row = self.rows[6]
+        for i, marker in enumerate((74,81,55,49)):
+            row[(16+i)*5] = marker
+        image = bytearray(self.image)
+        struct.pack_into("<I",image,0x28,self.revision)
+        image[0x2c:0x30] = bytes([0,5,60,0])
+        counts = [0]*16
+        for step,pitch,velocity,gate in notes:
+            index = counts[step]
+            counts[step] += 1
+            if index == 0:
+                row[5*step:5*step+5] = bytes([pitch+12,1,velocity,7,0])
+                row[(16+step)*5+2] = gate
+            else:
+                offset = step*3+index-1
+                image[0x68+offset] = pitch
+                image[0xa0+offset] = gate
+        image[8:12] = bytes(4)
+        struct.pack_into("<I",image,8,zlib.crc32(image))
+        self.cpu.mem_write(REGION,bytes(image))
 
     def _call(self, entry, *args):
         cpu = self.cpu

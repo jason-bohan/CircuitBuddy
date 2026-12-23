@@ -5560,16 +5560,34 @@ let clearedLabBackup=null;
 const storeControls=document.querySelector(".store > .controls");
 const newClearBtn=storeControls?el("button",storeControls,"","New / Clear"):null;
 const undoClearLabBtn=storeControls?el("button",storeControls,"","Undo clear"):null;
+async function resetNativeDraft(notes){
+ if(!modulePanel?.ownsSelection())return true;
+ const draft={length:patternLength,bpm:bpm(),rows:tracks.map((_,lane)=>
+   Array.from({length:patternLength},(_,step)=>{
+     const hit=steps[lane*stride+step];return hit.on&&!hit.muted?hit.velocity:0;
+   })),wts:notes};
+ setCardBusy(true);
+ try{
+   nativeWtsRoll.reset();
+   selectTrack(0);selectKeyboardEngine("Drums");
+   modulePanel.setTrackTwoEngine(trackTwoEngine);
+   await modulePanel.open(cardRevision,draft);
+   nativeWtsRoll.restore(notes);
+   return true;
+ }catch(error){
+   msg("Draft retained · Buddy Grid could not reopen: "+error.message);return false;
+ }finally{setCardBusy(false);render();}
+}
 if(newClearBtn){
  newClearBtn.id="newClearProject";newClearBtn.type="button";
  newClearBtn.title="Reset patterns, loops, and tracks to a clean blank project";
- newClearBtn.onclick=()=>{
+ newClearBtn.onclick=async()=>{
   if(cardBusy)return;
   if(stockMixerPersistence()&&gridDraftTypeChanged()){msg("Save Grid FX Pack or discard the type draft first.");return;}
   clearedLabBackup={
    patternLength,stockSwing,stockReverbPreset,stockDelayPreset,bpm:bpm(),steps:structuredClone(steps),tracks:structuredClone(tracks),fillEdits:structuredClone(fillEdits),
    fx,stockGridLatch:snapshotStockGridLatch(),fxRack:rig.fxRack.snapshot(),fxLocks:fxLocks.snapshot(),chorus:structuredClone(chorus),tape:structuredClone(tape),scan,organ:structuredClone(organ),
-   organLoop:organLoop.snapshot(),bassLoop:bassLoop.snapshot(),padLoop:padLoop.snapshot(),padMotion:structuredClone(padMotion),
+   organLoop:organLoop.snapshot(),bassLoop:bassLoop.snapshot(),padLoop:padLoop.snapshot(),padMotion:structuredClone(padMotion),nativeWtsRoll:nativeWtsRoll.snapshot(),
    rings:rings.snapshot(recordTick()),trackTwoAssigned,trackTwoEngine,bassCutoff,bassResonance,engineArps:{...engineArps},
    master:Number($("master").value),filter:Number($("filter").value)
   };
@@ -5589,12 +5607,13 @@ if(newClearBtn){
   for(const name of Object.keys(engineArps))engineArps[name]=0;
   setArp(0);$("master").value=75;$("filter").value=0;
   if(undoClearLabBtn)undoClearLabBtn.hidden=false;
-  dirty();route();render();msg("New blank project ready · click Undo clear to restore");
+  dirty();route();render();
+  if(await resetNativeDraft([]))msg("New blank project ready · click Undo clear to restore");
  };
 }
 if(undoClearLabBtn){
  undoClearLabBtn.id="undoClearLab";undoClearLabBtn.type="button";undoClearLabBtn.hidden=true;
- undoClearLabBtn.onclick=()=>{
+ undoClearLabBtn.onclick=async()=>{
   if(stockMixerPersistence()&&gridDraftTypeChanged()){msg("Save Grid FX Pack or discard the type draft first.");return;}
   if(cardBusy||!clearedLabBackup)return;
   const b=clearedLabBackup;clearedLabBackup=null;
@@ -5611,7 +5630,9 @@ if(undoClearLabBtn){
   Object.assign(engineArps,b.engineArps);setArp(engineArps[rig.engine]);
   $("master").value=b.master;$("filter").value=b.filter;
   undoClearLabBtn.hidden=true;
-  dirty();route();restoreStockGridLatch(b.stockGridLatch);render();msg("Restored cleared project");
+  dirty();route();restoreStockGridLatch(b.stockGridLatch);render();
+  if(await resetNativeDraft(b.nativeWtsRoll??[]))msg("Restored cleared project");
+  else{clearedLabBackup=b;undoClearLabBtn.hidden=false;}
  };
 }
 for(const id of ["midi","line"])$(id).onclick=()=>{if(id==="midi")midi=!midi;else line=!line;const on=id==="midi"?midi:line;

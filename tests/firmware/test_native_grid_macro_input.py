@@ -19,7 +19,7 @@ from native_grid import IMAGE_SHA256
 @unittest.skipUnless(importlib.util.find_spec("unicorn"), "Install Unicorn to run the Thumb guest")
 class NativeGridMacroInput(unittest.TestCase):
     @contextmanager
-    def panel(self):
+    def panel(self, draft=None):
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp, "00_Buddy", "Buddy Backbeat")
             original = sim.new_backbeat()
@@ -46,7 +46,10 @@ class NativeGridMacroInput(unittest.TestCase):
                             with error:
                                 return error.code, json.load(error)
 
-                    code, state = post(dict(kind="open", revision=1))
+                    request = dict(kind="open", revision=1)
+                    if draft is not None:
+                        request["draft"] = draft
+                    code, state = post(request)
                     self.assertEqual(code, 200, state)
                     self.assertEqual(state["image"], IMAGE_SHA256)
                     token = state["session"]
@@ -255,6 +258,48 @@ class NativeGridMacroInput(unittest.TestCase):
             for _ in range(32):
                 edits.extend(self.accepted(command,kind="frame")["edits"])
             self.assertEqual(edits, [[6,0,True,96]])
+
+    def test_disposable_draft_restores_real_wts_chord_and_gate_without_card_write(self):
+        draft = {"length":16, "bpm":120, "rows":[[0]*16 for _ in range(8)],
+                 "wts":[[0,60,96,5],[0,63,112,21]]}
+        draft["rows"][0][2]=87
+        with self.panel(draft) as command:
+            def edge(group,index,value):
+                return self.accepted(command,kind="panel",group=group,index=index,value=value)
+            drum=self.accepted(command,kind="frame")
+            self.assertNotEqual(drum["pads"][2],drum["pads"][1])
+            # The real SDK restart checks the seeded mutable image's CRC.
+            resumed=self.accepted(command,kind="sdk",data=[240,0,32,41,0,96,5,247])
+            self.assertEqual(resumed["restarts"],1)
+            edge(2,8,1)
+            self.assertIn(0x0977af,edge(2,1,1)["midi"])
+            edge(2,1,0)
+            edge(2,8,0)
+            for _ in range(32):
+                state=self.accepted(command,kind="frame")
+                self.assertEqual(state["edits"],[])
+            self.assertNotEqual(state["pads"][24],state["pads"][25])  # C4 onset
+            self.assertNotEqual(state["pads"][1],state["pads"][25])  # D♯4 has an extended gate
+            edge(1,0,448)
+            changed=edge(5,3,-16)
+            self.assertEqual([n for n in changed["midi"] if n&255 in (0xaa,0xa8)],
+                             [0x013faa,0x303fa8])
+            edge(1,0,0)
+            after=self.accepted(command,kind="frame")
+            self.assertEqual(after["pads"][1],after["pads"][25])
+
+    def test_disposable_draft_rejects_conflicts_and_invalid_note_data(self):
+        with self.panel() as command:
+            rows=[[0]*16 for _ in range(8)]
+            valid={"length":16,"bpm":120,"rows":rows,"wts":[[0,60,96,5]]}
+            conflict={"length":16,"bpm":120,"rows":[row[:] for row in rows],"wts":[[0,60,96,5]]}
+            conflict["rows"][6][0]=90
+            for bad in (conflict,dict(valid,wts=[[0,60,96,0]]),
+                        dict(valid,wts=[[0,60,96,5],[0,60,96,5]]),
+                        dict(valid,rows=[[0]*16]*7),
+                        dict(valid,bpm=0)):
+                self.assertEqual(command(kind="open",revision=1,draft=bad)[0],400)
+            self.assertEqual(command(kind="open",revision=2,draft=valid)[0],409)
 
     def test_rejects_invalid_detents_and_unsupported_macros(self):
         with self.panel() as command:

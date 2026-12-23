@@ -547,7 +547,7 @@ export function nativeGrid({pack, project, openPacks, openEffects, openGridFx, n
       gridFxOpen = next;
       showPanel();
     },
-    async open(revision) {
+    async open(revision,draft) {
       close();
       const current = generation;
       failed = false;
@@ -557,7 +557,7 @@ export function nativeGrid({pack, project, openPacks, openEffects, openGridFx, n
       buddyPlaySlot = false;
       recall.hidden = true;
       try {
-        const state = await request({kind:"open", revision});
+        const state = await request({kind:"open", revision,...(draft?{draft}:{})});
         if (current !== generation) {request({kind:"close",session:state.session}).catch(()=>{}); return;}
         token = state.session;
         fx.disabled = false;
