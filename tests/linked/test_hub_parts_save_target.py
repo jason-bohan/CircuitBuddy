@@ -119,6 +119,84 @@ class PartsSaveTarget(unittest.TestCase):
         self.assertEqual(c.fm1_value("hub_part_notes"), 3)
         self.assertFalse(c.card.session)
 
+    def test_local_play_keeps_parts_save_in_flight(self):
+        prefix = [240, 0, 32, 41, 1, 99, 3]
+        for stage in ("directory", "write header", "backup verification"):
+            with self.subTest(stage=stage):
+                c = self.rig()
+                if stage == "backup verification":
+                    for _ in range(2):
+                        c.fm1_tap("SAVE"); c.pump(3000)
+                    self.assertEqual(len(c.card.written), 2)
+                    c.rhythm_pad(2); c.pump(80); c.rhythm_pad(2, 0); c.pump(200)
+                before = len(c.card.written)
+                answer = c.card.answer
+                held = []
+
+                def delay(msg, stage=stage, answer=answer, held=held):
+                    replies = answer(msg)
+                    match = ((stage == "directory" and msg[:8] == prefix + [11]) or
+                             (len(msg) >= 20 and msg[:8] == prefix + [1] and
+                              ((stage == "write header" and msg[19] == 1) or
+                               (stage == "backup verification" and msg[19] == 2))))
+                    if not held and match and replies:
+                        held.extend(replies)
+                        return []
+                    return replies
+
+                c.card.answer = delay
+                c.fm1_tap("SAVE"); c.pump(300)
+                self.assertTrue(held, c.hub_log_text(30))
+                self.assertTrue(c.card.session)
+                job = c.fm1_value("direct_job")
+                self.assertIn(job, (16, 17, 18))
+                start = len(c.hub_log)
+                writes = len(c.card.writes)
+                c.fm1_tap("PLAY"); c.pump(100)
+                sent = [m for _, way, m in c.hub_log[start:] if way == "F->R"]
+                self.assertNotIn([0xfa], sent)
+                self.assertNotIn(prefix + [65, 247], sent)
+                self.assertEqual(c.fm1_value("hub_transport_lead"), 0)
+                self.assertEqual(c.fm1_value("direct_job"), job)
+                self.assertTrue(c.card.session)
+                self.assertEqual(len(c.card.writes), writes)
+                c.card.answer = answer
+                for packet in held:
+                    c._hub_in(packet)
+                c.pump(3500)
+                self.assertEqual(len(c.card.written), before + 1, c.hub_log_text(40))
+                self.assertTrue(c.card.written[-1][2])
+                self.assertEqual(c.fm1_value("hub_part_notes"), 3 if before else 2)
+                self.assertFalse(any(m == [0xfa] for _, way, m in c.hub_log[start:] if way == "F->R"))
+                c.fm1_tap("PLAY"); c.pump(100)
+                self.assertEqual(c.fm1_value("hub_transport_lead"), 1)
+                c.fm1_tap("PLAY"); c.pump(100)
+
+    def test_local_play_refuses_save_queued_in_reply_drain_window(self):
+        c = self.rig()
+        c.fm1_tap("SAVE")
+        for _ in range(350):
+            c.pump(10)
+            if c.card.written and c.fm1_value("direct_job") == 0:
+                break
+        self.assertEqual(len(c.card.written), 1)
+        # A fresh deliberate SAVE during the 250 ms reply-drain window queues
+        # its settings request. There is no active direct_job yet.
+        c.fm1_tap("SAVE")
+        self.assertEqual(c.fm1_value("direct_job"), 0)
+        self.assertEqual(c.fm1_value("hub_part_file"), 4)  # HPF_SAVE_SETTINGS
+        start = len(c.hub_log)
+        c.fm1_tap("PLAY"); c.pump(200)
+        self.assertEqual(c.fm1_value("hub_transport_lead"), 0)
+        self.assertFalse(any(m == [0xfa] for _, way, m in c.hub_log[start:] if way == "F->R"))
+        c.pump(3500)
+        self.assertEqual(len(c.card.written), 2)
+        self.assertTrue(c.card.written[-1][2])
+        self.assertFalse(any(m == [0xfa] for _, way, m in c.hub_log[start:] if way == "F->R"))
+        c.fm1_tap("PLAY"); c.pump(100)
+        self.assertEqual(c.fm1_value("hub_transport_lead"), 1)
+        c.fm1_tap("PLAY"); c.pump(100)
+
     def test_confirmed_pack_saves_the_current_part(self):
         c = self.rig()
         c.fm1_tap("SAVE")

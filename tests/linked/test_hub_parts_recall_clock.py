@@ -84,6 +84,73 @@ class PartsRecallClock(unittest.TestCase):
         self.assertEqual(c.fm1_value("hub_part_notes"), 2)
         self.assertEqual(c.card.writes, [])
 
+    def hold_recall_footer(self, c):
+        answer = c.card.answer
+        footer = []
+
+        def delay(msg):
+            replies = answer(msg)
+            if len(msg) >= 20 and msg[7] == 1 and msg[19] == 2 and msg[18] == 2:
+                footer.extend(r for r in replies or [] if r[:8] == FILES + [3])
+                return [r for r in replies or [] if r[:8] != FILES + [3]]
+            return replies
+
+        c.card.answer = delay
+        self.track(c)
+        for _ in range(25):
+            c.pump(80)
+            if footer:
+                break
+        self.assertTrue(footer, c.hub_log_text(30))
+        self.assertTrue(c.card.session)
+        self.assertEqual(c.fm1_value("direct_job"), 17)
+        return answer, footer
+
+    def test_local_play_closes_recall_before_start_then_retries_on_local_stop(self):
+        c = self.rig()
+        answer, footer = self.hold_recall_footer(c)
+        start = len(c.hub_log)
+        c.fm1_tap("PLAY"); c.pump(100)
+        sent = [m for _, way, m in c.hub_log[start:] if way == "F->R"]
+        self.assertIn(FILES + [65, 247], sent)
+        self.assertIn([0xfa], sent)
+        self.assertLess(sent.index(FILES + [65, 247]), sent.index([0xfa]))
+        self.assertEqual(c.fm1_value("hub_transport_lead"), 1)
+        self.assertEqual(c.fm1_value("hub_part_notes"), 0)
+        for packet in footer:
+            c._hub_in(packet)
+        c.pump(300)
+        self.assertEqual(c.fm1_value("hub_part_notes"), 0)
+        self.assertFalse(c.card.session)
+        c.card.answer = answer
+        c.fm1_tap("PLAY"); c.pump(2000)  # no Rhythm Stop echoed
+        self.assertEqual(c.fm1_value("hub_transport_lead"), 0)
+        self.assertEqual(c.fm1_value("hub_part_notes"), 1)
+        self.assertEqual(c.fm1_value("hub_part_pitch"), 60)
+        self.assertEqual(c.card.reads.count((5, 7, 2)), 2)
+        self.assertEqual(c.card.writes, [])
+
+    def test_local_play_cannot_start_through_pending_recall_close(self):
+        c = self.rig()
+        answer, _footer = self.hold_recall_footer(c)
+        c.fm1_cmd("usbh room 0", lambda t: t.startswith(("ok", "fail")))
+        start = len(c.hub_log)
+        c.fm1_tap("PLAY"); c.pump(100)
+        self.assertEqual(c.fm1_value("hub_transport_lead"), 0)
+        self.assertEqual(c.fm1_value("direct_job"), 0)
+        self.assertEqual(c.fm1_value("hub_part_notes"), 0)
+        self.assertFalse(any(m == [0xfa] for _, way, m in c.hub_log[start:] if way == "F->R"))
+        c.card.answer = answer
+        c.fm1_cmd("usbh room -1", lambda t: t.startswith(("ok", "fail")))
+        c.pump(1500)
+        self.assertEqual(c.fm1_value("hub_part_notes"), 1)
+        self.assertFalse(any(m == [0xfa] for _, way, m in c.hub_log[start:] if way == "F->R"),
+                         "a refused Play must not start automatically")
+        c.fm1_tap("PLAY"); c.pump(100)
+        self.assertEqual(c.fm1_value("hub_transport_lead"), 1)
+        c.fm1_tap("PLAY"); c.pump(100)
+        self.assertEqual(c.card.writes, [])
+
     def test_start_mid_read_abandons_partial_part_and_fresh_recall_after_stop(self):
         c = self.rig()
         answer = c.card.answer

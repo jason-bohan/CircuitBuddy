@@ -55,6 +55,7 @@ static int hub_transport_play(void){
     if(lib_playing()){
         direct_status("Stop on the Rhythm");return 1;
     }
+    if(!hpf_prepare_play())return 1;   /* automatic recall defers, explicit parts SAVE wins */
     /* A deliberate FM-1 Play must close its ordinary read lease before
        sending Start. Never try to start through a queued file-session end. */
     if(direct_wave_job())direct_wave_defer();
