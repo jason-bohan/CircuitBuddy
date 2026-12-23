@@ -23,7 +23,9 @@ export function drumRecordPosition(visits,heard,quantised){
 
 export function writeDrumRecordTap(hit,velocity,slot){
   const bit=1<<slot;
-  if(!hit.on)return {on:true,velocity,repeats:1,...(slot?{microSteps:bit}:{})};
+  if(!hit.on)return {on:true,velocity,repeats:1,...(slot?{microSteps:bit}:{}),
+    ...(hit.stockMacroAutomation?{stockMacroAutomation:hit.stockMacroAutomation}:{}),
+    ...(hit.stockMixerAutomation?{stockMixerAutomation:hit.stockMixerAutomation}:{})};
   let mask=hit.microSteps;
   if(mask===undefined&&slot){
     mask=0;
@@ -45,5 +47,14 @@ export function writeSampleFlipRecordTap(hit,velocity,slot,sound){
     if(tap.microSteps===undefined)delete next.microSteps;
     delete next.muted;
   }
+  return next;
+}
+
+
+// A chromatic key auditions the track's current sample, so a newly recorded
+// note replaces old sample overrides but preserves its step automation.
+export function writeKeyboardRecordTap(hit,velocity,slot,pitch){
+  const next={...writeDrumRecordTap(hit,velocity,slot),samplePitch:pitch};
+  delete next.sampleFlip;delete next.sampleSlice;
   return next;
 }

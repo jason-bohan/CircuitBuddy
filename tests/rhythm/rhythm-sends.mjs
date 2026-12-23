@@ -110,6 +110,26 @@ const feedback1=newDelays[1].edges.find(node=>node.type==="lowpass").edges[0];
 assert.equal(feedback0.edges[0],newDelays[1]);
 assert.equal(feedback1.edges[0],newDelays[0]);
 
+// A performance preview uses its own temporary lane path, retaining the
+// original routes and sharing the stable returns. Ended voices release taps.
+rig.setRhythmMix(7,{volume:65,pan:.3});
+rig.stockSampleTuning=()=>true;
+const preview=rig.drum(0,127,2,sample,7,{previewMix:{volume:20,pan:-1,delay:40,reverb:0}});
+const previewGain=chain(preview,5),previewPanner=previewGain.edges[0];
+assert.notEqual(previewGain,lane7);
+assert.equal(previewGain.gain.value,.2*Math.SQRT2);
+assert.equal(previewPanner.pan.value,-1);
+assert.equal(previewPanner.edges[0],rig.filter);
+const tap=previewPanner.edges[1];
+assert.equal(tap.gain.value,40/127);
+assert.equal(tap.edges[0],delayInput);
+assert.deepEqual(panner7.edges,[dry,sendDelay,sendRoom]);
+preview.onended();
+assert.deepEqual(previewGain.edges,[]);
+assert.deepEqual(previewPanner.edges,[]);
+assert.deepEqual(tap.edges,[]);
+assert.deepEqual(panner7.edges,[dry,sendDelay,sendRoom]);
+
 const next=offlineGraph();
 next.rig.setRhythmSends(4,{reverb:1});
 next.rig.drum(0,127,2,sample,4);

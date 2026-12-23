@@ -16,15 +16,22 @@ export function applyStockMacroPoint(current,step,muted=false){
 // A manual preview has no transport history. Use the initial traversal of
 // the configured range; Random and out-of-range previews use local points
 // only rather than inventing a predecessor. The scheduler remains unchanged.
-export function stockPreviewMacroPoints(readStep,column,{start,end},order){
-  if(column<start||column>end||order==="random")return applyStockMacroPoint({},readStep(column));
-  let points={};
+function previewPoints(readStep,column,{start,end},order,field){
+  const point=c=>readStep(c)?.[field]??{};
+  if(column<start||column>end||order==="random")return {...point(column)};
+  const points={};
   if(order==="reverse"){
-    for(let c=end;c>=column;c--)points=applyStockMacroPoint(points,readStep(c));
+    for(let c=end;c>=column;c--)Object.assign(points,point(c));
   }else{
-    for(let c=start;c<=column;c++)points=applyStockMacroPoint(points,readStep(c));
+    for(let c=start;c<=column;c++)Object.assign(points,point(c));
   }
   return points;
+}
+export function stockPreviewMacroPoints(readStep,column,bounds,order){
+  return previewPoints(readStep,column,bounds,order,"stockMacroAutomation");
+}
+export function stockPreviewMixerPoints(readStep,column,bounds,order){
+  return previewPoints(readStep,column,bounds,order,"stockMixerAutomation");
 }
 
 // Copy on write: other macro points and the step trigger stay intact.

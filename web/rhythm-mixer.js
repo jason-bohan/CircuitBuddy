@@ -196,6 +196,23 @@ export class RhythmMixer {
     if (smooth) taps[kind].gain.setTargetAtTime(value / 127, ctx.currentTime, RHYTHM_SEND_SMOOTH);
   }
 
+  // Manual muted-step previews own their transient gain/pan/send taps. They
+  // share wet returns but never schedule changes on the persistent lane.
+  previewInput(ctx,output,index,mix){
+    const lane=this.#lane(index),{volume=lane.volume,pan=lane.pan,delay=lane.delay,reverb=lane.reverb}=mix;
+    if(!Number.isInteger(volume)||volume<0||volume>127||!Number.isFinite(pan)||pan<-1||pan>1||
+       ![delay,reverb].every(value=>Number.isInteger(value)&&value>=0&&value<=127))throw new RangeError("Invalid preview mix");
+    const gain=ctx.createGain(),panner=ctx.createStereoPanner();
+    gain.gain.value=volume/100*CENTER_GAIN;panner.pan.value=pan;
+    gain.connect(panner).connect(output);
+    const route={ctx,output,gain,panner,taps:{}};
+    this.#setTap(route,"delay",delay,false);this.#setTap(route,"reverb",reverb,false);
+    return {input:gain,dispose(){
+      gain.disconnect();panner.disconnect();
+      for(const tap of Object.values(route.taps))tap.disconnect();
+    }};
+  }
+
   input(ctx, output, index) {
     const lane = this.#lane(index);
     if (!lane.route) {
