@@ -249,3 +249,8 @@
 .rhythm-case .pad[data-setup-unused="true"] {background:#292b28;color:transparent;border-color:#383b36;box-shadow:none}
 .rhythm-case #shiftKey[data-setup-sticky="on"] {background:#8ee6a9;color:#16291a}
 .rhythm-case #shiftKey[data-setup-sticky="off"] {background:#704347;color:#f4d7d8}
+
+/* Grid brightness is a stock global UI preference; leave the knob/display
+   and the independent Buddy layout at normal brightness. */
+.rhythm-case .pad[data-setup-brightness="true"] {background:#f5f5e9;border-color:#eaece0;box-shadow:inset 0 0 9px #fff;color:#272822}
+.rhythm-case[data-stock-pad-dimmed="true"] .pad-bay > .grid {filter:brightness(.5)}

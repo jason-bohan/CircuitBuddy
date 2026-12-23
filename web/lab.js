@@ -52,9 +52,9 @@ let trackPress=null,clearHeld=false,clearNext=false,stockClickEnabled=false;
 const stockMetronome=new RhythmMetronome();
 const clickLevelKey="circuitbuddy.rhythm.clickLevel";
 let stockClickLevel=100;
-const stickyShiftKey="circuitbuddy.stock.sticky-shift";
-let stockStickyShift=false;
-try{stockStickyShift=localStorage.getItem(stickyShiftKey)==="1";}catch{}
+const stickyShiftKey="circuitbuddy.stock.sticky-shift",padBrightnessKey="circuitbuddy.stock.pad-brightness";
+let stockStickyShift=false,stockPadDimmed=false;
+try{stockStickyShift=localStorage.getItem(stickyShiftKey)==="1";stockPadDimmed=localStorage.getItem(padBrightnessKey)==="half";}catch{}
 let setupPreviousView=null,stickyShiftLatched=false;
 try{
  const saved=localStorage.getItem(clickLevelKey);
@@ -1299,6 +1299,7 @@ function paintTransport(){
 let stockFixedVelocity=false;
 function render(){
  const stock=rig.stockSampleTuning();
+ document.querySelector(".rhythm-case").dataset.stockPadDimmed=String(stock&&stockPadDimmed);
  if(!stock&&stickyShiftLatched){stickyShiftLatched=false;$("shiftKey").setAttribute("aria-pressed",String(panelShift||keyboardShifts.size>0));}
  if(stockMacroRecordArmed&&(!stockAutomationEditor()||mixer.open||cuePads?.active()||packPicker?.active()))disarmStockMacro();
  if((view==="DrumPads"||view==="SampleRec"||view==="Tempo"||view==="SideChain")&&!stock)view="Steps";
@@ -1462,11 +1463,20 @@ function render(){
  }
  pad.forEach((p,i)=>{
    if(p.hasAttribute("data-setup-unused")){delete p.dataset.setupUnused;p.disabled=false;}
+   if(p.hasAttribute("data-setup-brightness")){delete p.dataset.setupBrightness;p.disabled=false;}
    if(view==="Setup"){
-     p.dataset.setupUnused="true";p.disabled=true;p.textContent="";p.style.outline="";
+     p.textContent="";p.style.outline="";
      p.classList.remove("on","head","hit-muted","fx-locked","held");
-     p.setAttribute("aria-label","Setup pad "+(i+1)+" · unavailable");
-     p.setAttribute("aria-pressed","false");return;
+     if(i===23){
+       p.dataset.setupBrightness="true";p.disabled=false;
+       p.setAttribute("aria-label","Pad 24 · Grid brightness "+(stockPadDimmed?"Half":"Full"));
+       p.setAttribute("aria-pressed",String(stockPadDimmed));
+     }else{
+       p.dataset.setupUnused="true";p.disabled=true;
+       p.setAttribute("aria-label","Setup pad "+(i+1)+" · unavailable");
+       p.setAttribute("aria-pressed","false");
+     }
+     return;
    }
    if(p.hasAttribute("data-sample-step")||p.hasAttribute("data-sample-choice")){
      delete p.dataset.sampleStep;delete p.dataset.sampleChoice;
@@ -1563,7 +1573,7 @@ function render(){
  if(view==="FX")paintGridPerformance();else{gridPackSaveButton.hidden=true;gridPackDiscardButton.hidden=true;}
  if(view!=="Setup"&&$("grid").getAttribute("aria-label")==="Setup pads")$("grid").setAttribute("aria-label","Pattern steps");
  if(view==="Setup"){
-   $("viewInfo").textContent="Setup · Sticky Shift "+(stockStickyShift?"On":"Off")+" · Press Shift to change; Play to exit. Other setup controls unavailable.";
+   $("viewInfo").textContent="Setup · Sticky Shift "+(stockStickyShift?"On":"Off")+" · Pad 24 brightness "+(stockPadDimmed?"Half":"Full")+" · Play to exit. Other setup controls unavailable.";
    $("grid").setAttribute("aria-label","Setup pads");$("play").setAttribute("aria-label","Exit Setup");
  }
  if(view==="TrackFX")for(const [kind,button] of Object.entries(sendPads))button.setAttribute("aria-pressed",kind===sendFamily);
@@ -1657,6 +1667,7 @@ function handleStepModifiers(n,track){
  return false;
 }
 function press(i,owner,pressure=0){
+ if(view==="Setup"){if(i===23)toggleStockPadBrightness();return;}
  if(packPicker?.press(i))return;
  if(cuePads?.consume(i))return;
  const sampleView=view==="StockSample";
@@ -2226,7 +2237,7 @@ for(let i=0;i<8;i++){
 
 for(let i=0;i<32;i++){
  const p=el("button",$("grid"),"pad");pad.push(p);
- p.onclick=e=>{if(e.detail===0)cuePads?.consume(i);};
+ p.onclick=e=>{if(e.detail===0){if(view==="Setup"&&i===23)toggleStockPadBrightness();else cuePads?.consume(i);}};
  p.onpointerdown=e=>{
    if(e.button!==0)return;
    if(view==="StockSample"&&sampleFlipHold)e.preventDefault();
@@ -4467,6 +4478,12 @@ function openStockSetup(){
  cancelPanelButtons();cancelAll();stickyShiftLatched=false;
  view="Setup";paintShift();
 }
+function toggleStockPadBrightness(){
+ if(view!=="Setup"||!rig.stockSampleTuning())return;
+ stockPadDimmed=!stockPadDimmed;
+ try{localStorage.setItem(padBrightnessKey,stockPadDimmed?"half":"full");}catch{}
+ render();
+}
 function closeStockSetup(){
  if(view!=="Setup")return;
  const restore=setupPreviousView??"Steps";setupPreviousView=null;
@@ -4478,7 +4495,7 @@ function closeStockSetup(){
 for(const type of ["pointerdown","click","keydown","keyup","input","change"])window.addEventListener(type,event=>{
  if(view!=="Setup")return;
  if(event.type==="keydown"&&event.key==="Escape"){event.preventDefault();event.stopImmediatePropagation();closeStockSetup();return;}
- if(event.target.closest?.("#shiftKey,#play")||event.key==="Tab"||(event.key==="Shift"&&event.type==="keyup"))return;
+ if(event.target.closest?.("#shiftKey,#play,[data-setup-brightness]")||event.key==="Tab"||(event.key==="Shift"&&event.type==="keyup"))return;
  event.preventDefault();event.stopImmediatePropagation();
 },true);
 const cancelMixer=bindHeldButton($("mixerKey"),{
