@@ -269,3 +269,7 @@
 /* Momentary tempo preview replaces only the visible pad area. */
 .rhythm-case .pad-bay[data-tempo-peek=true] > :not(#tempoPeekGrid) {display:none!important}
 .rhythm-case #tempoPeekGrid[hidden] {display:none!important}
+
+/* Stock Shift + Patterns View Lock LED, independent of the Buddy Grid guest. */
+.rhythm-case #patternsKey[data-stock-view-lock="on"] {color:#6de5a2;box-shadow:inset 0 -3px #6de5a2}
+.rhythm-case #patternsKey[data-stock-view-lock="off"] {color:#ff727c;box-shadow:inset 0 -3px #ff727c}
