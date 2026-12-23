@@ -209,7 +209,7 @@ class RollBrowseHubChain(unittest.TestCase):
         self.assertEqual(c.rhythm.pattern_writes, [])
         self.assertEqual(c.card.writes, [])
 
-    def test_go_cr_waits_for_held_rhythm_pads(self):
+    def test_a_held_pad_refuses_go_cr_without_restarting(self):
         # As over the bridge (test_go_cr_chain.GoCrChain.test_held_pad_refuses_without_restarting):
         # a pad held past the hold time makes Buddy Grid unsafe, so the hub's Go CR refuses
         # without restarting it ("Release the Rhythm pads before Go CR.", hub-layout.h).

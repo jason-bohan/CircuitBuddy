@@ -115,7 +115,7 @@ class GoCrChain(unittest.TestCase):
         self.assertEqual((c.rhythm.status()["base"], c.rhythm.status()["page"]), (63, 1))
         self.assertEqual(self.fm1_view(), self.fm1_before)
 
-    @hub_covered('test_roll_browse_chain.RollBrowseHubChain.test_go_cr_waits_for_held_rhythm_pads')
+    @hub_covered('test_roll_browse_chain.RollBrowseHubChain.test_a_held_pad_refuses_go_cr_without_restarting')
     def test_held_pad_refuses_without_restarting(self):
         c = self.c
         c.rhythm.pad(0)
