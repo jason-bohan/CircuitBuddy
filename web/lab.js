@@ -1765,6 +1765,7 @@ $("padTake").onchange=()=>selectTake(Number($("padTake").value));
 $("padTakeLock").onchange=()=>{bloom.setLocked($("padTakeLock").checked);render();};
 $("padLoopToggle").onclick=()=>{bloom.toggleLoop();dirty();render();};
 function dialTarget(i,shift=false){
+ if(view==="SampleRec"&&i===7)return {kind:"monitorLevel",min:-60,max:12};
  if(view==="SampleRec"&&(i===1||i===2)){
    const clip=editableSampleRecClip();
    if(!clip)return {kind:"unused",min:0,max:100};
@@ -1796,6 +1797,7 @@ const stockTrimDial=(i,target)=>target.kind==="sampleRecTrim"||target.kind==="sl
 const STOCK_TRIM_FINE_RATIO=4;
 function dialValue(i,target){
  const {kind,lane}=target;
+ if(kind==="monitorLevel")return sampleRecMonitorDb;
  if(kind==="sampleRecTrim"){
    const [start,end]=sampleRecWindow(target.clip),rate=target.clip.audio.sampleRate;
    return i===1?Math.round(start*1000/rate):Math.max(1,(end===target.clip.audio.length?Math.ceil:Math.round)((end-start)*1000/rate-1e-9));
@@ -1819,6 +1821,10 @@ function changeDial(i,target,value){
  const {kind,lane,min,max}=target;
  const v=clamp(Math.round(value),min,max);
  if(kind==="unused")return;
+ if(kind==="monitorLevel"){
+   if(view==="SampleRec"){sampleRecMonitorDb=v;setSampleRecMonitorGain();render();}
+   return;
+ }
  if(kind==="sampleRecTrim"){changeSampleRecTrim(i,target.clip,v);return;}
  if(kind==="sliceTrim"){changeSliceTrim(i,target,v);return;}
  if(kind==="tempo"){
@@ -1909,6 +1915,11 @@ for(let i=0;i<8;i++){
      range.setAttribute("aria-valuetext",result);
      title.textContent=(i+1)+" "+(kind==="unused"?"":name);
      read.hidden=kind==="unused";read.textContent=result;
+   }
+   if(kind==="monitorLevel"){
+     const value=v===-60?"Muted":(v>0?"+":"")+v+" dB";
+     range.setAttribute("aria-label","Monitor level");range.setAttribute("aria-valuetext",value);
+     title.textContent="8 Monitor";read.textContent=value;
    }
    if(kind==="sampleRecTrim"){
      const name=i===1?"Take Start":"Take Length",value=v+" ms";
@@ -2057,7 +2068,7 @@ function sampleRecExternal(){return sampleRecSource.value==="external";}
 async function refreshSampleRecDevices(){
  try{
    const devices=await navigator.mediaDevices?.enumerateDevices?.();
-   if(!devices||sampleRecGrid.hidden||!sampleRecExternal())return;
+   if(!devices||sampleRecGrid.hidden||(!sampleRecExternal()&&!sampleRecMonitor))return;
    const previous=sampleRecDevice.value;
    const inputs=devices.filter(device=>device.kind==="audioinput"&&device.deviceId&&device.deviceId!=="default");
    sampleRecDevice.replaceChildren(new Option("System default",""),...inputs.map((device,i)=>
@@ -2066,21 +2077,90 @@ async function refreshSampleRecDevices(){
  }catch{ /* The system default remains available when listing devices is blocked. */ }
 }
 sampleRecSource.onchange=()=>{
- cancelSampleRec();render();
+ // Source selection is independent of explicitly enabled monitoring.
+ cancelSampleRec(true);render();
  if(sampleRecExternal())refreshSampleRecDevices();
 };
 navigator.mediaDevices?.addEventListener("devicechange",()=>{
- if(!sampleRecGrid.hidden&&sampleRecExternal())refreshSampleRecDevices();
+ if(!sampleRecGrid.hidden&&(sampleRecExternal()||sampleRecMonitor))refreshSampleRecDevices();
 });
-function releaseSampleRecInput(take){
- if(!take)return;
- for(const track of take.stream?.getTracks()??[]){
-   if(take.onInputEnded)track.removeEventListener("ended",take.onInputEnded);
+// One input permission and stream can serve the raw recording and the
+// explicitly enabled monitor. Each consumer owns only its own audio nodes.
+let sampleRecInputSession=null,sampleRecMonitor=null,sampleRecMonitorDb=0;
+function disposeSampleRecStream(session){
+ for(const track of session.stream?.getTracks()??[]){
+   if(session.onEnded)track.removeEventListener("ended",session.onEnded);
    track.stop();
  }
- take.stream=null;
- take.input?.disconnect();
- take.input=null;
+ session.stream=null;
+}
+function acquireSampleRecInput(owner,deviceId){
+ if(!navigator.mediaDevices?.getUserMedia)throw Error("External input needs HTTPS or localhost in a supported browser");
+ let session=sampleRecInputSession;
+ if(session&&session.deviceId!==deviceId)throw Error("Turn off input monitoring before changing devices");
+ if(!session){
+   session=sampleRecInputSession={deviceId,owners:new Set(),stream:null,onEnded:null,ready:null};
+   let request;
+   try{request=navigator.mediaDevices.getUserMedia({video:false,audio:{
+     echoCancellation:false,autoGainControl:false,noiseSuppression:false,
+     ...(deviceId?{deviceId:{exact:deviceId}}:{}),
+   }});}catch(error){sampleRecInputSession=null;throw error;}
+   session.ready=Promise.resolve(request).then(stream=>{
+     session.stream=stream;
+     if(session!==sampleRecInputSession||!session.owners.size){
+       disposeSampleRecStream(session);return null;
+     }
+     const tracks=stream.getAudioTracks();
+     if(!tracks.some(track=>track.readyState==="live"))throw Error("Audio input disconnected");
+     session.onEnded=()=>{
+       if(session!==sampleRecInputSession)return;
+       cancelSampleRec();render();msg("Audio input disconnected · slot unchanged");
+     };
+     for(const track of tracks)track.addEventListener("ended",session.onEnded,{once:true});
+     refreshSampleRecDevices();
+     return stream;
+   });
+ }
+ session.owners.add(owner);owner.inputSession=session;
+ return session.ready;
+}
+function releaseSampleRecInput(owner){
+ if(!owner)return;
+ owner.input?.disconnect();owner.input=null;
+ owner.gain?.disconnect();owner.gain=null;
+ const session=owner.inputSession;owner.inputSession=null;
+ if(!session)return;
+ session.owners.delete(owner);
+ if(session.owners.size)return;
+ if(sampleRecInputSession===session)sampleRecInputSession=null;
+ disposeSampleRecStream(session);
+}
+function stopSampleRecMonitor(){
+ const monitor=sampleRecMonitor;sampleRecMonitor=null;releaseSampleRecInput(monitor);
+}
+function setSampleRecMonitorGain(){
+ const gain=sampleRecMonitor?.gain?.gain;if(!gain)return;
+ gain.setTargetAtTime(sampleRecMonitorDb===-60?0:10**(sampleRecMonitorDb/20),rig.ctx.currentTime,.004);
+}
+async function toggleSampleRecMonitor(){
+ if(sampleRecGrid.hidden)return;
+ if(sampleRecMonitor){stopSampleRecMonitor();render();return;}
+ const monitor=sampleRecMonitor={pending:true};
+ render();
+ try{
+   const [stream]=await Promise.all([acquireSampleRecInput(monitor,sampleRecDevice.value),enable()]);
+   if(sampleRecMonitor!==monitor||!stream)return;
+   monitor.input=rig.ctx.createMediaStreamSource(stream);
+   monitor.gain=rig.ctx.createGain();
+   monitor.gain.gain.value=sampleRecMonitorDb===-60?0:10**(sampleRecMonitorDb/20);
+   // Monitor is a separate stereo branch before the master filter and Grid FX.
+   // Resample hears it through rig.output; the raw capture does not.
+   monitor.input.connect(monitor.gain);monitor.gain.connect(rig.input);
+   monitor.pending=false;render();
+ }catch(error){
+   if(sampleRecMonitor!==monitor)return;
+   stopSampleRecMonitor();render();msg(externalSampleError(error));
+ }
 }
 function externalSampleError(error){
  if(error.name==="NotAllowedError"||error.name==="SecurityError")return "Microphone permission denied · slot unchanged";
@@ -2101,11 +2181,17 @@ function releaseSampleRecLoop(owner){
  sampleRecEpoch++;stopSampleRecPreview();
 }
 window.addEventListener("blur",()=>releaseSampleRecLoop(sampleRecLoopOwner));
-function cancelSampleRec(){
+// Do not keep an audible input monitor running in a background tab. Raw
+// recording, if separately armed, retains its own stream ownership.
+document.addEventListener("visibilitychange",()=>{
+ if(document.hidden&&sampleRecMonitor){stopSampleRecMonitor();render();}
+});
+function cancelSampleRec(keepMonitor=false){
  sampleRecEpoch++;
  stopSampleRecPreview();
  const take=sampleRecTake;sampleRecTake=null;
  take?.capture?.cancel();releaseSampleRecInput(take);
+ if(!keepMonitor)stopSampleRecMonitor();
 }
 const sampleRecInputMeter=$("sampleRecInputMeter"),sampleRecInputLevel=$("sampleRecInputLevel");
 const sampleRecInputDb=$("sampleRecInputDb"),sampleRecInputClip=$("sampleRecInputClip");
@@ -2139,14 +2225,15 @@ function paintSampleRec(covered){
  sampleRecGrid.hidden=view!=="SampleRec"||Boolean(covered);
  const download=$("downloadResample"),external=sampleRecExternal();
  $("sampleRecControls").hidden=sampleRecGrid.hidden;
- $("sampleRecDeviceLabel").hidden=!external;
+ $("sampleRecDeviceLabel").hidden=!external&&!sampleRecMonitor;
  const metering=!sampleRecGrid.hidden&&external&&!!sampleRecTake?.capture&&!sampleRecTake.finishing;
  if(!metering&&!sampleRecInputMeter.hidden)resetSampleRecMeter();
  sampleRecInputMeter.hidden=!metering;
  sampleRecProgress.hidden=sampleRecGrid.hidden||!sampleRecTake?.capture||sampleRecTake.armed||sampleRecTake.finishing;
  if(sampleRecProgress.hidden||sampleRecProgressState==="")paintSampleRecProgress(0);
  paintSampleRecTrim(sampleRecGrid.hidden?null:editableSampleRecClip());
- sampleRecSource.disabled=sampleRecDevice.disabled=!!sampleRecTake;
+ sampleRecSource.disabled=!!sampleRecTake;
+ sampleRecDevice.disabled=!!sampleRecTake||!!sampleRecMonitor;
  download.hidden=sampleRecGrid.hidden;
  download.disabled=sampleRecGrid.hidden||exportingResample||!!sampleRecTake||!sampleRecSlots[sampleRecSlot];
  download.title=sampleRecSlots[sampleRecSlot]?"Save the selected take as a mono WAV in its original direction":"Record and select a take first";
@@ -2155,16 +2242,19 @@ function paintSampleRec(covered){
    $(id).setAttribute("aria-pressed",String(enabled));
  }
  if(sampleRecGrid.hidden){
-   if(sampleRecTake||sampleRecPreview||sampleRecLoopOwner)cancelSampleRec();
+   if(sampleRecTake||sampleRecPreview||sampleRecLoopOwner||sampleRecMonitor)cancelSampleRec();
    return;
  }
  const take=sampleRecTake,record=$("recordOrgan");
  const empty=sampleRecSlot>=names.length&&!sampleRecSlots[sampleRecSlot];
  const limit=sampleRecLimit();
  sampleRecFixedPanel.hidden=!empty||!!take;
- sampleRecInputPads.hidden=!!take;
- sampleRecThresholdPad.hidden=sampleRecAttenuator.hidden=!external||!empty;
+ sampleRecInputPads.hidden=false;
+ sampleRecThresholdPad.hidden=sampleRecAttenuator.hidden=!external||!empty||!!take;
+ sampleRecSourcePad.hidden=!!take;
  sampleRecSourcePad.setAttribute("aria-pressed",String(!external));
+ sampleRecMonitorPad.setAttribute("aria-pressed",String(!!sampleRecMonitor));
+ sampleRecMonitorPad.dataset.monitorState=sampleRecMonitor?(sampleRecMonitor.pending?"permission":"active"):"off";
  sampleRecThresholdPad.setAttribute("aria-pressed",String(sampleRecThresholdEnabled));
  sampleRecAttenuator.setAttribute("aria-pressed",String(sampleRecPadEnabled));
  sampleRecFixedToggle.setAttribute("aria-pressed",String(sampleRecFixed));
@@ -2196,7 +2286,8 @@ function paintSampleRec(covered){
    limit===null?"Fixed take exceeds eight seconds · choose fewer steps":
    sampleRecFixed?"Fixed · "+sampleRecLength+" steps · "+showSampleRecSeconds(limit)+" seconds":
    "Empty slot · up to "+resampleSeconds+" seconds";
- $("viewInfo").textContent="Sample Rec · "+(external?"External input":"Resample")+" · Slot "+(sampleRecSlot+1)+" · "+detail;
+ $("viewInfo").textContent="Sample Rec · "+(external?"External input":"Resample")+" · Slot "+(sampleRecSlot+1)+" · "+detail+
+   (sampleRecMonitor?(sampleRecMonitor.pending?" · Monitor waiting for permission":" · Input monitor on"):"");
 }
 async function selectSampleRecSlot(i,owner=null){
  if(sampleRecGrid.hidden||sampleRecTake)return;
@@ -2256,41 +2347,26 @@ $("downloadResample").onclick=async ()=>{
 async function toggleSampleRec(){
  if(sampleRecGrid.hidden)return;
  if(sampleRecTake){
-   if(sampleRecTake.external&&(sampleRecTake.pending||sampleRecTake.armed)){cancelSampleRec();render();return;}
+   if(sampleRecTake.external&&(sampleRecTake.pending||sampleRecTake.armed)){cancelSampleRec(true);render();return;}
    if(!sampleRecTake.capture||sampleRecTake.finishing)return;
    sampleRecTake.finishing=true;
    sampleRecTake.capture.stop();render();return;
  }
  const slot=sampleRecSlot,limit=sampleRecLimit();
  if(slot<names.length||sampleRecSlots[slot]||limit===null)return;
- cancelSampleRec();
+ cancelSampleRec(true);
  const external=sampleRecExternal(),deviceId=sampleRecDevice.value;
  const take=sampleRecTake={pending:true,external,limit,armed:external&&sampleRecThresholdEnabled,attenuate:external&&sampleRecPadEnabled};
  render();
  try{
-   if(external&&!navigator.mediaDevices?.getUserMedia)
-     throw Error("External input needs HTTPS or localhost in a supported browser");
-   const inputReady=external?navigator.mediaDevices.getUserMedia({video:false,audio:{
-     echoCancellation:false,autoGainControl:false,noiseSuppression:false,
-     ...(deviceId?{deviceId:{exact:deviceId}}:{}),
-   }}).then(stream=>{
-     take.stream=stream;
-     if(sampleRecTake!==take){releaseSampleRecInput(take);return;}
-     take.onInputEnded=()=>{
-       if(sampleRecTake!==take)return;
-       cancelSampleRec();render();msg("Audio input disconnected · slot unchanged");
-     };
-     const tracks=stream.getAudioTracks();
-     if(!tracks.some(track=>track.readyState==="live")){take.onInputEnded();return;}
-     for(const track of tracks)track.addEventListener("ended",take.onInputEnded,{once:true});
-     refreshSampleRecDevices();
-   }):null;
-   await Promise.all([enable(),inputReady]);
+   const inputReady=external?acquireSampleRecInput(take,deviceId):null;
+   const [stream]=await Promise.all([inputReady,enable()]);
    if(sampleRecTake!==take)return;
    await prepareRhythmResample(rig.ctx);
    if(sampleRecTake!==take)return;
-   if(external)take.input=rig.ctx.createMediaStreamSource(take.stream);
-   // The capture worklet outputs silence. Never route a live input to the monitor.
+   if(external)take.input=rig.ctx.createMediaStreamSource(stream);
+   // Capture the raw external stream, or the processed master mix including
+   // the explicitly enabled monitor. The capture worklet itself is silent.
    take.capture=startRhythmResample(rig.ctx,take.input??rig.output,(clip,message)=>{
      releaseSampleRecInput(take);
      if(sampleRecTake!==take)return;
@@ -2391,6 +2467,11 @@ sampleRecSourcePad.onclick=()=>{
  if(sampleRecGrid.hidden||sampleRecTake)return;
  sampleRecSource.value=sampleRecExternal()?"resample":"external";sampleRecSource.onchange();
 };
+const sampleRecMonitorPad=el("button",sampleRecInputPads,"pad","Mn");
+sampleRecMonitorPad.type="button";sampleRecMonitorPad.dataset.sampleRecMonitor="";
+sampleRecMonitorPad.setAttribute("aria-label","Pad 32 · Input monitor");
+sampleRecMonitorPad.title="Explicitly monitor external audio through the master mix; headphones recommended";
+sampleRecMonitorPad.onclick=toggleSampleRecMonitor;
 const sampleRecFixedPanel=el("div",sampleRecLower,"grid sample-rec-fixed");
 sampleRecFixedPanel.hidden=true;
 sampleRecFixedPanel.setAttribute("role","group");

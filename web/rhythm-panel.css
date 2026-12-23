@@ -210,7 +210,7 @@
 .rhythm-case .sample-rec-trim[hidden] {display:none}
 .rhythm-case .sample-rec-trim .pad {--ink:#bbac89;background:color-mix(in srgb,#aa8f61 calc(100% * var(--trim-fill,0)),#22211e)}
 
-/* Existing white selected-pad cue; these three positions follow the stock Rhythm. */
+/* Existing white selected-pad cue; these four positions follow the stock Rhythm. */
 .rhythm-case .sample-rec-input-pads {pointer-events:none;align-self:stretch;grid-template-rows:repeat(2,minmax(0,1fr))}
 .rhythm-case .sample-rec-input-pads[hidden],.rhythm-case .sample-rec-input-pads .pad[hidden] {display:none}
 .rhythm-case .sample-rec-input-pads .pad {pointer-events:auto;grid-row:2;--ink:#ab514d;font-size:clamp(6px,1.4cqw,11px)}
@@ -218,6 +218,8 @@
 .rhythm-case .sample-rec-input-pads [data-sample-rec-threshold] {grid-column:5}
 .rhythm-case .sample-rec-input-pads [data-sample-rec-pad] {grid-column:6}
 .rhythm-case .sample-rec-input-pads [data-sample-rec-source] {grid-column:7}
+.rhythm-case .sample-rec-input-pads [data-sample-rec-monitor] {grid-column:8}
+.rhythm-case .sample-rec-input-pads [data-monitor-state="permission"] {--ink:#d5ac72}
 
 /* Muted-track live step pads retain a subdued lane outline, not a running hit. */
 .rhythm-case .stock-probability .pad[data-manual-step="true"]:not([aria-pressed="true"]):not(.head) {
