@@ -1,7 +1,7 @@
 import {strict as assert} from "node:assert";
 import {readFileSync} from "node:fs";
 import vm from "node:vm";
-import {GridPerformance,BEAT_REPEAT_DIVISIONS,BEAT_REPEAT_PAD,REVERSER_DIVISIONS,REVERSER_PAD,VINYL_VARIANTS,VINYL_PAD,validStockGridLatch,DEFAULT_GRID_SLOTS,validGridSlots,gridFamilyDivisions,gridLatchSnapshot,gridLatchMatchesMap,gridPreset,gridLayoutKey} from "../../web/rhythm-grid-performance.js";
+import {GridTypeAudition,GridPerformance,BEAT_REPEAT_DIVISIONS,BEAT_REPEAT_PAD,REVERSER_DIVISIONS,REVERSER_PAD,VINYL_VARIANTS,VINYL_PAD,validStockGridLatch,DEFAULT_GRID_SLOTS,validGridSlots,gridFamilyDivisions,gridLatchSnapshot,gridLatchMatchesMap,gridPreset,gridLayoutKey} from "../../web/rhythm-grid-performance.js";
 
 let Processor;
 vm.runInNewContext(readFileSync(new URL("../../web/rhythm-fx.js",import.meta.url),"utf8"),{
@@ -531,3 +531,41 @@ restoredDraft.restorePackEdits(draft);
 restoredDraft.press(19);
 assert.equal(restoredDraft.activeDivision,2);
 assert.equal(restoredDraft.activeParameters.mix,45);
+
+// Macro 2 auditions only a free family. Old latches survive, momentary
+// source is replaced, and the temporary mapping disappears on release.
+const auditionFamilies=gridFamilyDivisions(DEFAULT_GRID_SLOTS).map(divisions=>new GridPerformance(()=>{},divisions));
+const auditor=new GridTypeAudition(auditionFamilies);
+const sourceFamily=auditionFamilies[0],targetFamily=auditionFamilies[1],busyFamily=auditionFamilies[2];
+busyFamily.restoreLatch(true,27);
+sourceFamily.press(19);
+assert(!auditor.available(0,19).includes(2));
+assert.equal(auditor.choose(0,19,2),false);
+assert.equal(sourceFamily.activePad,19);
+assert(auditor.choose(0,19,1));
+assert(!sourceFamily.active);
+assert.equal(targetFamily.activePad,19);
+assert.equal(targetFamily.activeDivision,1);
+assert(auditor.choose(1,19,0));
+assert.equal(sourceFamily.activePad,19);
+assert(!targetFamily.active);
+assert(!Object.hasOwn(targetFamily.divisions,19));
+sourceFamily.release(false,19);
+sourceFamily.restoreLatch(true,19);
+sourceFamily.press(19);
+assert(auditor.choose(0,19,5));
+assert.equal(sourceFamily.latchedPad,19);
+assert.equal(auditionFamilies[5].activePad,19);
+assert(auditor.choose(5,19,6));
+assert(!auditionFamilies[5].active);
+assert.equal(auditionFamilies[6].activePad,19);
+auditor.finish(false);
+assert.equal(sourceFamily.latchedPad,19);
+assert.equal(busyFamily.latchedPad,27);
+assert(auditionFamilies.every((f,index)=>index===0||!Object.hasOwn(f.divisions,19)));
+assert.equal(auditionFamilies[6].latchedPad,null);
+sourceFamily.press(19);
+auditor.choose(0,19,1);
+auditor.choose(1,19,0);
+sourceFamily.release(false,19);
+assert.equal(sourceFamily.latchedPad,19,"reverting edited held patch must not remove original latch");

@@ -19,7 +19,7 @@ import {RhythmPatternOrder,rhythmPlayOrderKeys,rhythmPlayOrders,rhythmSyncLabels
 import {bloomTakes,pressureBloom,validBloomRegions,motionKnobs,validPadMotion} from "./pressure-bloom.js";
 import {bindCuePads} from "./lab-cue-pads.js";
 import {LabSectionCue,fillSnareVelocity} from "./lab-section-cue.js";
-import {BEAT_REPEAT_DIVISIONS,BEAT_REPEAT_PAD,DEFAULT_GRID_SLOTS,GridPerformance,LATCH_PAD,PHASER_PAD,PHASER_VARIANTS,REVERSER_DIVISIONS,REVERSER_PAD,VINYL_PAD,VINYL_VARIANTS,gridFamilyDivisions,gridLatchMatchesMap,gridLatchSnapshot,gridLayoutKey,gridPreset,validGridSlots,validStockGridLatch} from "./rhythm-grid-performance.js";
+import {BEAT_REPEAT_DIVISIONS,BEAT_REPEAT_PAD,DEFAULT_GRID_SLOTS,GRID_TYPE_CODES,GridPerformance,GridTypeAudition,LATCH_PAD,PHASER_PAD,PHASER_VARIANTS,REVERSER_DIVISIONS,REVERSER_PAD,VINYL_PAD,VINYL_VARIANTS,gridFamilyDivisions,gridLatchMatchesMap,gridLatchSnapshot,gridLayoutKey,gridPreset,validGridSlots,validStockGridLatch} from "./rhythm-grid-performance.js";
 import {defaultTape,tapeKnobBanks,tapeParameters,validTape} from "./wts-tape.js";
 import {defaultScan} from "./jacquard.js";
 import {defaultWtsUnison} from "./wts-unison.js";
@@ -1768,7 +1768,11 @@ function dialTarget(i,shift=false){
  if(stockGridFxControls()){
    const page=gridMacroSelection();
    if(typeof page==="number"){
-     const family=gridFamilies[page],pad=family.activePad,preset=presetOnGridPad(pad);
+     const family=gridFamilies[page],pad=family.activePad,preset=presetForGridFamily(page,pad);
+     if(i===1){
+       const options=gridAudition.available(page,pad);
+       return {kind:"gridType",family,pad,preset,index:page,options,min:0,max:Math.max(0,options.length-1)};
+     }
      const triplets=family===repeatFX||family===performanceFX;
      if(((triplets||family===reverserFX)&&i===0)||(triplets&&i===2))return {kind:"gridRate",family,pad,preset,param:i===0?"Rate":"Triplets",min:0,max:i===0?3:1};
      if(family===repeatFX&&i===4)return {kind:"gridParameter",family,pad,preset,param:"Wet/Dry",key:"mix",min:0,max:100};
@@ -1821,6 +1825,7 @@ const stockTrimDial=(i,target)=>target.kind==="sampleRecTrim"||target.kind==="sl
 const STOCK_TRIM_FINE_RATIO=4;
 function dialValue(i,target){
  const {kind,lane}=target;
+ if(kind==="gridType"){return Math.max(0,target.options.indexOf(gridMacroSelection()));}
  if(kind==="gridRate"){
    const division=target.family.activeDivision,triplet=gridTripletDivisions.includes(division);
    return target.param==="Triplets"?Number(triplet):Math.max(0,(triplet?gridTripletDivisions:gridStraightDivisions).indexOf(division));
@@ -1851,15 +1856,25 @@ function changeDial(i,target,value){
  const {kind,lane,min,max}=target;
  const v=clamp(Math.round(value),min,max);
  if(kind==="unused"||kind==="gridUnused")return;
+ if(kind==="gridType"){
+   const active=gridMacroSelection(),choice=target.options[v];
+   if(!stockGridFxControls()||typeof active!=="number"||gridFamilies[active].activePad!==target.pad)return;
+   if(gridAudition.current&&gridAudition.current.pad!==target.pad)gridAudition.finish(false);
+   if(!gridAudition.choose(active,target.pad,choice)){msg("That effect type is already held or latched.");render();return;}
+   gridMacroPage=choice;
+   if(gridEditMode)msg("Type audition is temporary; pack type editing is not enabled yet.");
+   render();return;
+ }
  if(kind==="gridRate"||kind==="gridParameter"){
    // A held/latched effect can change while a dial is being dragged.
    // Never redirect its stale gesture to another effect or a mixer lane.
    if(!stockGridFxControls()||gridFamilies[gridMacroSelection()]!==target.family||target.family.activePad!==target.pad)return;
-   if(kind==="gridParameter"){if(target.family.editParameter(target.pad,target.key,v,gridEditMode)&&gridEditMode)saveGridPackDraft();render();return;}
+   const remember=gridEditMode&&!(gridAudition.current?.target===gridMacroSelection()&&gridAudition.current.pad===target.pad);
+   if(kind==="gridParameter"){if(target.family.editParameter(target.pad,target.key,v,remember)&&remember)saveGridPackDraft();render();return;}
    const division=target.family.activeDivision,triplet=gridTripletDivisions.includes(division);
    const index=Math.max(0,(triplet?gridTripletDivisions:gridStraightDivisions).indexOf(division));
    const next=target.param==="Triplets"?(v?gridTripletDivisions:gridStraightDivisions)[index]:(triplet?gridTripletDivisions:gridStraightDivisions)[v];
-   if(target.family.editDivision(target.pad,next,gridEditMode)&&gridEditMode)saveGridPackDraft();render();return;
+   if(target.family.editDivision(target.pad,next,remember)&&remember)saveGridPackDraft();render();return;
  }
  if(kind==="monitorLevel"){
    if(view==="SampleRec"){sampleRecMonitorDb=v;setSampleRecMonitorGain();render();}
@@ -1940,7 +1955,7 @@ for(let i=0;i<8;i++){
    const mix=kind!=="macro"&&kind!=="stockTune",send=kind==="delay"||kind==="reverb";
    const parameter=send?kind+" send":kind==="pan"?"pan":"level";
    const valueText=kind==="pan"?(v===0?"Center":(v<0?"Left ":"Right ")+Math.abs(v)):(send?Math.round(v*100/127):v)+"%";
-   range.disabled=kind==="unused"||kind==="gridUnused"||loop&&(!bloom.editor.loop||max===0);
+   range.disabled=kind==="unused"||kind==="gridUnused"||kind==="gridType"&&max===0||loop&&(!bloom.editor.loop||max===0);
    range.min=min;range.max=max;range.value=v;
    range.setAttribute("aria-label",mix?"Track "+(i+1)+" "+parameter:macros[i]);
    if(mix)range.setAttribute("aria-valuetext",valueText);else range.removeAttribute("aria-valuetext");
@@ -1956,7 +1971,12 @@ for(let i=0;i<8;i++){
      title.textContent=(i+1)+" "+(kind==="unused"?"":name);
      read.hidden=kind==="unused";read.textContent=result;
    }
-   if(kind==="gridRate"||kind==="gridParameter"||kind==="gridUnused"){
+   if(kind==="gridType"){
+     const selected=gridPreset(GRID_TYPE_CODES[target.options[v]])??target.preset;
+     range.setAttribute("aria-label","Grid FX Type");range.setAttribute("aria-valuetext",selected.name);
+     title.textContent=(i+1)+" Type";read.textContent=selected.name;read.hidden=false;
+     label.dataset.gridFamily=selected.family;label.dataset.gridParam="active";
+   }else if(kind==="gridRate"||kind==="gridParameter"||kind==="gridUnused"){
      const assigned=kind!=="gridUnused",name=assigned?target.preset.name+" "+target.param:"Unassigned · "+target.preset.name;
      const value=kind==="gridRate"?target.param==="Triplets"?(v?"On":"Off"):"1/"+(4*gridStraightDivisions[v]):kind==="gridParameter"?(target.options?.[v]??v+"%"+(target.key==="mix"?" Wet":"")):"";
      range.setAttribute("aria-label",name);range.setAttribute("aria-valuetext",value);
@@ -2818,6 +2838,7 @@ const gridFilterMacros={
 };
 const autoFilterFX=new GridPerformance(active=>rig.setGridAutoFilter(active),{},17,gridFilterSpecs,params=>rig.setGridAutoFilterParameters(params));
 const gridFamilies=[repeatFX,reverserFX,performanceFX,phaserFX,vinylFX,digitiseFX,autoFilterFX];
+const gridAudition=new GridTypeAudition(gridFamilies);
 // Keep the established audio transition order when cancelling or resetting.
 const gridLifecycle=[performanceFX,repeatFX,reverserFX,phaserFX,vinylFX,digitiseFX,autoFilterFX];
 const gridStraightDivisions=[1,2,4,8],gridTripletDivisions=[1.5,3,6,12];
@@ -2908,10 +2929,10 @@ function stockGridMapInfo(){
  const layout=gridLayoutKey(stockGridSlots)===defaultGridLayout?
    "Beat Repeat 17–22; Reverser 23–24; Gater 25–28; Phaser 29–30; Vinyl 31–32.":
    "Custom pack Grid FX map · empty slots do nothing.";
- const page=gridMacroSelection(),preset=typeof page==="number"?presetOnGridPad(gridFamilies[page].activePad):null;
+ const page=gridMacroSelection(),preset=typeof page==="number"?presetForGridFamily(page,gridFamilies[page].activePad):null;
  const controlLabels={repeat:"Rate/Triplets/Wet-Dry",gater:"Rate/Triplets",reverser:"Rate",digitise:"Sample Reduction/Bitcrush",autofilter:"Rate/Shape/Depth/Filter/Frequency/Resonance",phaser:"Rate/Depth/Feedback/Centre",vinyl:"Wobble/Crackle/Hiss/Filter"};
  const macros=preset?preset.name+" · "+(controlLabels[preset.family]?controlLabels[preset.family]+(gridEditMode?" (pack draft)":" (temporary)"):"Parameter editing unavailable"):page==="pan"?"Pan":"Level";
- return "Track mutes 1–8 · Macros: "+macros+". "+layout+" Up/Down pages active effects, Level and Pan. Pad 15 Edit "+(gridEditMode?"ON · pack draft":"OFF · performance")+"; pad 16 latches. Project SAVE stores pad choices; "+(gridPackWritable?"Save Grid FX Pack commits the simulator draft.":"pack draft stays in this tab.")+(gridDraftStorageFailed?" Session draft storage unavailable or invalid.":"");
+ return "Track mutes 1–8 · Macros: "+macros+". "+layout+" Macro 2 auditions available inactive effect types. Up/Down pages active effects, Level and Pan. Pad 15 Edit "+(gridEditMode?"ON · pack draft":"OFF · performance")+"; pad 16 latches. Project SAVE stores pad choices; "+(gridPackWritable?"Save Grid FX Pack commits the simulator draft.":"pack draft stays in this tab.")+(gridAudition.current?" Type audition · pack unchanged.":"")+(gridDraftStorageFailed?" Session draft storage unavailable or invalid.":"");
 }
 function configureStockGridSlots(slots,edits={},revision=null,writable=false){
  stockGridSlots=slots;stockGridMapReady=true;gridPackCommittedEdits=edits;gridPackRevision=revision;gridPackWritable=writable;
@@ -2919,10 +2940,16 @@ function configureStockGridSlots(slots,edits={},revision=null,writable=false){
  gridFamilies.forEach((family,i)=>{family.divisions=divisions[i];});
  gridEditMode=false;restoreGridPackDraft();
 }
+function presetForGridFamily(index,number){
+ const preview=gridAudition.current;
+ if(preview?.target===index&&preview.pad===number)return gridPreset(GRID_TYPE_CODES[index]);
+ return gridPreset((stockMixerPersistence()?stockGridSlots:DEFAULT_GRID_SLOTS)[number-17]);
+}
 function presetOnGridPad(number){
  const stock=stockMixerPersistence();
  if(stock&&!stockGridMapReady)return null;
- const preset=gridPreset((stock?stockGridSlots:DEFAULT_GRID_SLOTS)[number-17]);
+ const preview=gridAudition.current;
+ const preset=stock&&preview?.pad===number?gridPreset(GRID_TYPE_CODES[preview.target]):gridPreset((stock?stockGridSlots:DEFAULT_GRID_SLOTS)[number-17]);
  return stock||preset?.family==="gater"?preset:null;
 }
 function snapshotStockGridLatch(){
@@ -2940,6 +2967,7 @@ function restoreStockGridLatch(saved){
 }
 function releaseGridFamily(family,cancelled,pad){
  const before=family.latchedPad;
+ if(gridAudition.current?.pad===pad){cancelDials();gridAudition.finish(false);}
  if(stockGridFxControls()&&gridFamilies[gridMacroSelection()]===family&&family.activePad===pad)cancelDials();
  family.release(cancelled,pad);
  if(stockMixerPersistence()&&family.latchedPad!==before)dirty();
@@ -2980,9 +3008,11 @@ for(let number=1;number<=32;number++){
    let pressedFamily=null;
    const cancel=bindHeldButton(b,{
      press(){
+       if(effects.hidden||b.disabled)return;
+       if(stockGridFxControls()){cancelDials();gridAudition.finish(false);}
        const preset=presetOnGridPad(number);
-       if(!preset||effects.hidden||b.disabled)return;
-       if(stockGridFxControls()){cancelDials();gridMacroPage=preset.index;}
+       if(!preset)return;
+       if(stockGridFxControls())gridMacroPage=preset.index;
        pressedFamily=gridFamilies[preset.index];pressedFamily.press(number);paintGridPerformance();
        enable().catch(()=>msg("Audio unavailable. Check browser audio permissions."));
      },
@@ -3015,7 +3045,7 @@ function paintGridMutes(){
 function paintGridPerformance(){
  const stock=stockMixerPersistence();
  if(!stock){
-   gridEditMode=false;
+   gridAudition.finish(false);gridEditMode=false;
    for(const family of gridFamilies){
      if(family.packEdits.size)family.restorePackEdits({});
      if(family!==performanceFX&&family.active){family.reset();family.latch=performanceFX.latch;}
@@ -3026,13 +3056,15 @@ function paintGridPerformance(){
    pad.classList.remove("repeat-pad","reverser-pad","gater-pad","phaser-pad","vinyl-pad","digitise-pad","autofilter-pad");
    if(preset)pad.classList.add(preset.css);
    pad.disabled=!preset;
-   const edit=stock&&family?.packEdits.get(number),division=edit?.division;
+   const audition=stock&&gridAudition.current?.pad===number;
+   if(audition)pad.dataset.typeAudition="true";else delete pad.dataset.typeAudition;
+   const edit=stock&&!audition&&family?.packEdits.get(number),division=edit?.division;
    const label=division!==undefined?(gridTripletDivisions.includes(division)?"1/"+(division/1.5*4)+"T":"1/"+(division*4)):preset?.label??"";
    const draft=edit&&gridDraftCanonical(edit)!==gridDraftCanonical(gridPackCommittedEdits[number]);
    if(draft)pad.dataset.packEdited="true";else delete pad.dataset.packEdited;
    if(edit&&!draft)pad.dataset.packSaved="true";else delete pad.dataset.packSaved;
    pad.textContent=label;
-   pad.setAttribute("aria-label",preset?`Pad ${number} · ${label} ${preset.name}${draft?" · Draft":edit?" · Pack preset":""}`:
+   pad.setAttribute("aria-label",preset?`Pad ${number} · ${label} ${preset.name}${audition?" · Audition":draft?" · Draft":edit?" · Pack preset":""}`:
      `Pad ${number} · ${stock?(stockGridMapReady?"Empty":"Pack map unavailable"):"Not implemented"}`);
    pad.setAttribute("aria-pressed",String(family?.activePad===number));
    pad.classList.toggle("held",Boolean(family?.isHeld(number)));
@@ -3048,6 +3080,7 @@ function paintGridPerformance(){
  paintGridMacroControls();
 }
 function cancelPerformanceHolds(){
+ gridAudition.finish(false);
  for(const family of gridLifecycle)
    for(const pad of cancelPerformancePads)if(pad.owner()===family)pad.cancel();
  // A disabled/unassigned pad can still have a cancelled physical gesture.
@@ -3075,7 +3108,7 @@ latchPad.onclick=()=>{
  paintGridPerformance();if(stockMixerPersistence())dirty();
 };
 function clearGridPerformance(){
- gridMacroPage="volume";gridEditMode=false;
+ gridAudition.finish(false);gridMacroPage="volume";gridEditMode=false;
  for(const family of gridLifecycle)family.reset();
  cancelPerformanceHolds();
  cancelMixerMutes();for(const cancel of cancelGridMutes)cancel();paintGridPerformance();paintGridMutes();

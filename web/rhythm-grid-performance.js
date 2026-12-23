@@ -178,3 +178,46 @@ export class GridPerformance {
     this.update(()=>{this.heldPads=[];this.latchedPad=null;this.latch=false;this.overrides.clear();this.parameterOverrides.clear();this.editedHolds.clear();});
   }
 }
+
+// Macro 2's performance audition is a temporary route, not a pack edit.
+// One audition at a time; an already held or latched family is not eligible.
+export const GRID_TYPE_CODES=Object.freeze(["repeat:4","reverser:1","gater:4","phaser:1","vinyl:1","digitise:1","autofilter:1"]);
+export class GridTypeAudition {
+  current=null;
+  constructor(families){this.families=families;}
+  available(index,pad){
+    if(this.families[index]?.activePad!==pad)return [];
+    const origin=this.current?.pad===pad?this.current.source:index;
+    return GRID_TYPE_CODES.flatMap((_,i)=>i===index||i===origin||!this.families[i].active?[i]:[]);
+  }
+  choose(index,pad,target){
+    if(!Number.isInteger(target)||!this.available(index,pad).includes(target))return false;
+    if(index===target)return true;
+    if(this.current&&this.current.pad!==pad)return false;
+    const old=this.current;
+    if(old&&target===old.source){this.finish(true);return true;}
+    if(old&&target===old.target)return true;
+    const source=old?.source??index,sourceFamily=this.families[source],next=this.families[target],preset=gridPreset(GRID_TYPE_CODES[target]);
+    if(next.active||Object.hasOwn(next.divisions,pad))return false;
+    const held=old?.held??sourceFamily.isHeld(pad);
+    if(old)this.finish(false);else if(held)sourceFamily.release(true,pad);
+    next.divisions={...next.divisions,[pad]:preset.value};
+    this.current={source,target,pad,held};
+    next.press(pad);
+    return true;
+  }
+  finish(restoreSource=false){
+    const old=this.current;
+    if(!old)return;
+    this.current=null;
+    const target=this.families[old.target],source=this.families[old.source];
+    target.release(true,old.pad);
+    const divisions={...target.divisions};delete divisions[old.pad];target.divisions=divisions;
+    if(restoreSource&&old.held){
+      source.press(old.pad);
+      // Changing an already latched patch does not also toggle its latch.
+      if(source.latchedPad===old.pad)source.editedHolds.add(old.pad);
+    }
+    return old;
+  }
+}
