@@ -178,6 +178,7 @@
 .rhythm-case .stock-slice-note [data-slice]:disabled {color:transparent;opacity:.45}
 .rhythm-case .stock-slice-note [data-slice-step][data-hit="true"] {background:var(--ink);opacity:.67}
 .rhythm-case .stock-slice-note [data-slice-step][data-cursor="true"] {box-shadow:inset 0 0 0 2px #fff}
+.rhythm-case .stock-slice-note [data-slice-step][data-copy="true"] {box-shadow:inset 0 0 0 2px #78ef8b}
 
 /* OXI convention: soft active pads and a white selected rate/latch. */
 .rhythm-case .stock-drum-pads [data-repeat-rate] {--ink:#a888d9;font-size:clamp(6px,1.2cqw,11px)}
