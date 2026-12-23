@@ -1,5 +1,12 @@
 import assert from 'node:assert/strict';
-import {createArpSession, decodeArpReply, encodeArpSet, encodeArpStatus} from '../../web/rhythm-native-arp.js';
+import {
+    acceptNativeBassArpChord,
+    createArpSession,
+    decodeArpReply,
+    encodeArpSet,
+    encodeArpStatus,
+    shouldOpenNativeBassArp,
+} from '../../web/rhythm-native-arp.js';
 
 const callbacks=new Set(), tx=[];
 const s=createArpSession({send:(p,b)=>tx.push([p,b]),setTimer:f=>(callbacks.add(f),f),clearTimer:f=>callbacks.delete(f)});
@@ -87,4 +94,44 @@ assert(failure.reconnect(failingPort));
 failure.setContext(failingPort,c);
 assert.equal((await failure.request(failingPort,c,'status')).kind,'send-failed');
 assert.equal((await failure.request(failingPort,c,'status')).kind,'quarantined');
+
+// Context change invalidates any cached status snapshot and rejects stale focus tokens.
+const stalePort={};
+const staleSession=createArpSession({send:()=>{}});
+assert(staleSession.reconnect(stalePort));
+staleSession.setContext(stalePort,c);
+const fresh=staleSession.request(stalePort,c,'status');
+assert(staleSession.accept(stalePort,c,frame(0)));
+await fresh;
+staleSession.setContext(stalePort,d);
+assert.equal((await staleSession.request(stalePort,c,'set',k)).kind,'context-lost');
+assert.equal((await staleSession.request(stalePort,d,'set',k)).kind,'fresh-status-required');
+assert.equal((await staleSession.request(stalePort,d,'unknown')).kind,'invalid-operation');
+
+// BDY-02: Mixer + Note opens Bass ARP only for matching Bass focus, never for
+// stale focus, unsupported/empty slots, or independent Mixer + number / plain gestures.
+assert.equal(shouldOpenNativeBassArp({slot:1,focusedSlot:1,focusedEngine:'Bass'}),true);
+assert.equal(acceptNativeBassArpChord(0x015caf,{focusedSlot:1,focusedEngine:'Bass'}),true);
+for (const focus of [
+    {focusedSlot:0,focusedEngine:'Bass'},
+    {focusedSlot:null,focusedEngine:'Bass'},
+    {focusedSlot:undefined,focusedEngine:'Bass'},
+    {focusedSlot:1,focusedEngine:'Drums'},
+    {focusedSlot:1,focusedEngine:'WTS'},
+    {focusedSlot:1,focusedEngine:'Organ'},
+    {focusedSlot:1,focusedEngine:'Rings'},
+    {focusedSlot:1,focusedEngine:'Buddy Play'},
+    {focusedSlot:1,focusedEngine:'Resample'},
+    {focusedSlot:1,focusedEngine:null},
+    {focusedSlot:1,focusedEngine:undefined},
+]) {
+    assert.equal(shouldOpenNativeBassArp({slot:1,...focus}),false);
+    assert.equal(acceptNativeBassArpChord(0x015caf,focus),false);
+}
+for (const slot of [-1, 8, '1', null, undefined]) {
+    assert.equal(shouldOpenNativeBassArp({slot,focusedSlot:slot,focusedEngine:'Bass'}),false);
+}
+for (const word of [0x015eaf, 0x1c5eaf, 0x015faf, 0x0977af, 0x0168ad, NaN, null]) {
+    assert.equal(acceptNativeBassArpChord(word,{focusedSlot:1,focusedEngine:'Bass'}),false);
+}
 console.log('Track 8 ARP codec and session checks passed');
