@@ -13,7 +13,24 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_HOST_BIN = REPO_ROOT / "firmware/build/host/circuitbuddy_host"
 RHYTHM_RENODE_DIR = REPO_ROOT / "tools/rhythm-renode"
 
-PREFIX = [240, 0, 32, 41, 1, 99, 3]
+try:
+    from tools.rhythm_sysex import (
+        RHYTHM_FILE_SYSEX_ID,
+        build_file_sysex,
+        encode_u32_nibbles,
+        pack_7bit,
+    )
+except ImportError:
+    if str(REPO_ROOT / "tools") not in sys.path:
+        sys.path.insert(0, str(REPO_ROOT / "tools"))
+    from rhythm_sysex import (
+        RHYTHM_FILE_SYSEX_ID,
+        build_file_sysex,
+        encode_u32_nibbles,
+        pack_7bit,
+    )
+
+PREFIX = [0xF0, *RHYTHM_FILE_SYSEX_ID]
 EVIDENCE_LABELS = ("fixture", "live_emulators", "physical_hardware")
 
 RUNNER_MODES = (
@@ -58,25 +75,17 @@ def _frame(data):
     return script + ["wait 20"]
 
 
-def _nib(n):
-    return [(n >> i) & 15 for i in range(28, -1, -4)]
-
-
 def _file_frames(kind, slot, data, bad_crc=False):
     handle = [kind, 1, slot]
-    yield _frame(PREFIX + [4])
-    yield _frame(PREFIX + [1] + _nib(0) + handle + [1] + _nib(len(data)))
+    yield _frame(build_file_sysex(4)[:-1])
+    yield _frame(build_file_sysex(1, [*encode_u32_nibbles(0), *handle, 1, *encode_u32_nibbles(len(data))])[:-1])
     count = 1
     for pos in range(0, len(data), 8192):
         block = data[pos:pos + 8192]
-        encoded = []
-        for i in range(0, len(block), 7):
-            group = block[i:i + 7]
-            encoded.append(sum((b >> 7) << bit for bit, b in enumerate(group)))
-            encoded.extend(b & 127 for b in group)
-        yield _frame(PREFIX + [2] + _nib(count) + handle + encoded)
+        yield _frame(build_file_sysex(2, [*encode_u32_nibbles(count), *handle, *pack_7bit(block)])[:-1])
         count += 1
-    yield _frame(PREFIX + [3] + _nib(count) + handle + _nib(zlib.crc32(data) ^ int(bad_crc)))
+    yield _frame(build_file_sysex(3, [*encode_u32_nibbles(count), *handle,
+                                      *encode_u32_nibbles(zlib.crc32(data) ^ int(bad_crc))])[:-1])
 
 
 def _file_read(kind, slot, data, bad_crc=False):
@@ -84,8 +93,8 @@ def _file_read(kind, slot, data, bad_crc=False):
 
 
 def _listing(kind, id_, name):
-    return (_frame(PREFIX + [4]) + _frame(PREFIX + [11, kind, 1, 1, 0]) +
-            _frame(PREFIX + [12, kind, 1, id_, *name.encode()]))
+    return (_frame(build_file_sysex(4)[:-1]) + _frame(build_file_sysex(11, [kind, 1, 1, 0])[:-1]) +
+            _frame(build_file_sysex(12, [kind, 1, id_, *name.encode()])[:-1]))
 
 
 def _settings():
