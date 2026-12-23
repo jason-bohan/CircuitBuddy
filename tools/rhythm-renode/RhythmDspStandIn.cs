@@ -237,6 +237,17 @@ namespace Antmicro.Renode.Peripherals.SPI
             memory[key & 0x7fffff] = value & 0xffffff;
         }
 
+        // Words core 0's last program owns once it runs (empty by default, so the live bridge and Paired Packs are
+        // unchanged): after download CoreWordsFromDownload the stand-in answers these as the emulated cores do, instead
+        // of with what the main chip wrote before that download or nothing.
+        public void CoreWord(long key, long value)
+        {
+            coreWords[key & 0x7fffff] = value & 0xffffff;
+        }
+
+        public ulong CoreWordsFromDownload { get; set; } = 3;
+        public ulong CoreWordAnswers { get; private set; }
+
         public ulong BytesTransferred { get; private set; }
         public ulong Reads { get; private set; }
         public ulong Writes { get; private set; }
@@ -313,6 +324,11 @@ namespace Antmicro.Renode.Peripherals.SPI
                     case SampleRequest: return 0;
                 }
             }
+            if(coreWords.Count != 0 && Downloads >= CoreWordsFromDownload && coreWords.TryGetValue(key, out value))
+            {
+                CoreWordAnswers++;
+                return value;
+            }
             if(DspOwned.Contains(key))
             {
                 return key == BootStatus && !booted ? 1 : 0;
@@ -366,6 +382,7 @@ namespace Antmicro.Renode.Peripherals.SPI
         // Words the DSP answers itself: the main chip writes requests there and waits for the DSP to clear them,
         // so the stand-in logs the write but always reads 0 (the boot status reads 1 once). Y:0x002F is polled
         // about 6,600 times a second; it read 0 on the first capture and the firmware ran normally.
+        private readonly Dictionary<long, long> coreWords = new Dictionary<long, long>();
         private static readonly HashSet<long> DspOwned = new HashSet<long> { BootStatus, 0x00802f, 0x0b72fb, 0x0b7300, 0x0b72fe };
         private const long RingBase = 0x0b0410;       // shared 0x30410, 16 entries of two words
         private const long RingProducer = 0x0b07b5;
