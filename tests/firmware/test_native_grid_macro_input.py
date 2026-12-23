@@ -173,6 +173,61 @@ class NativeGridMacroInput(unittest.TestCase):
             self.assertFalse(state["running"])
             self.assertEqual((state["notes"], state["edits"]), ([], []))
 
+    def test_mixer_note_chord_and_mixer_number_stay_independent_across_slots(self):
+        with self.panel() as command:
+            def edge(group, index, value):
+                return self.accepted(command, kind="panel", group=group, index=index, value=value)
+
+            def select_slot(index):
+                self.press(command, 8)
+                return self.press(command, index)
+
+            # Drum slot 1: Mixer + Note is not a numbered-engine ARP chord, so Mixer
+            # still fires its plain release notice.
+            self.assertIn(0x0177af, select_slot(0)["midi"])
+            edge(2, 14, 1)
+            self.assertFalse(any((w & 0xffff) == 0x5caf for w in edge(2, 9, 1)["midi"]))
+            edge(2, 9, 0)
+            self.assertIn(0x015faf, edge(2, 14, 0)["midi"])
+
+            # Numbered slots 2..8 (WTS/Bass, empty rehearsal slots 3/4/6, Organ, Rings,
+            # Buddy Play): Mixer + Note emits only 0x<slot>5caf and consumes Mixer.
+            for index in range(1, 8):
+                with self.subTest(slot=index + 1):
+                    self.assertIn(0x77af | ((8 + index) << 16), select_slot(index)["midi"])
+                    edge(2, 14, 1)
+                    chord = edge(2, 9, 1)
+                    self.assertEqual([w for w in chord["midi"] if (w & 0xffff) == 0x5caf],
+                                     [(index << 16) | 0x5caf])
+                    self.assertNotIn(0x015faf, edge(2, 9, 0)["midi"])
+                    self.assertNotIn(0x015faf, edge(2, 14, 0)["midi"])
+
+            # Reverse release order (Mixer up before Note up) also consumes the chord.
+            self.assertIn(0x0977af, select_slot(1)["midi"])
+            edge(2, 14, 1)
+            self.assertIn(0x015caf, edge(2, 9, 1)["midi"])
+            self.assertNotIn(0x015faf, edge(2, 14, 0)["midi"])
+            self.assertFalse(any((w & 0xffff) in (0x5caf, 0x5faf) for w in edge(2, 9, 0)["midi"]))
+
+            # Mixer + number updates slot colour without firing Mixer, Note, or slot switch.
+            self.assertIn(0x0b77af, select_slot(3)["midi"])
+            held = edge(2, 14, 1)
+            before_rgb = held["pads"][3]
+            coloured = edge(2, 3, 1)
+            edge(2, 3, 0)
+            self.assertNotEqual(coloured["pads"][3], before_rgb)
+            self.assertIn(0x5eaf, [w & 0xffff for w in coloured["midi"]])
+            self.assertFalse(any((w & 0xffff) in (0x5caf, 0x5faf, 0x77af) for w in coloured["midi"]))
+            released = edge(2, 14, 0)
+            self.assertNotIn(0x015faf, released["midi"])
+            self.assertFalse(any((w & 0xffff) in (0x5caf, 0x77af) for w in released["midi"]))
+
+            # Plain Mixer and plain Note remain independent after both chords.
+            self.assertNotIn(0x015faf, edge(2, 14, 1)["midi"])
+            self.assertIn(0x015faf, edge(2, 14, 0)["midi"])
+            note_midi = self.press(command, 9)["midi"]
+            self.assertFalse(any((w & 0xffff) in (0x5caf, 0x5faf) for w in note_midi))
+
     def test_length_detent_extends_only_the_held_pitch_in_a_shared_column(self):
         with self.panel() as command:
             def edge(group, index, value):
