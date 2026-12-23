@@ -1,9 +1,10 @@
+import {CB_SYSEX_HEADER, cbSysex, encodeAsciiLabel} from "./sysex.js";
 // Display-only FM-1 Packs protocol v1. No messages until the FM-1 requests a
 // page. Operation 0 reads settings and the cached directory; operation 1 can
 // also open the directory, but only during the same observed Stop interval.
 // Reply op 2: echo tag, page, flags, active (127 unknown), count, 5×7-bit
 // occupancy, then up to four [slot, length, printable name bytes] records.
-const header=[240,125,67,66,113];
+const header=[...CB_SYSEX_HEADER,113];
 const settingsHeader=[240,0,32,41,1,99,9];
 const settingsQuery=[240,0,32,41,1,99,73,247];
 const validSlot=n=>Number.isInteger(n)&&n>=0&&n<32;
@@ -32,9 +33,7 @@ function catalogue(value){
   const names=new Map();
   for(const {id,name} of value){
     if(!validSlot(id)||names.has(id)||typeof name!=="string"||!name.trim())throw Error("Invalid pack row");
-    names.set(id,Array.from(name.slice(0,40),ch=>{
-      const c=ch.charCodeAt(0);return c>=32&&c<127?c:63;
-    }));
+    names.set(id,encodeAsciiLabel(name,40));
   }
   return [...names.entries()].sort(([a],[b])=>a-b);
 }
@@ -70,7 +69,7 @@ export function rhythmPacksBridge({readCatalogue,readActive=readRhythmPackActive
       for(const [id] of rows)occupancy[Math.floor(id/7)]|=1<<(id%7);
       if(saved!==null)flags|=1;
       const payload=rows.slice(page*4,page*4+4).flatMap(([id,name])=>[id,name.length,...name]);
-      send([...header,2,1,...d.slice(7,11),page,flags,validSlot(active)?active:127,rows.length,...occupancy,...payload,247]);
+      send(cbSysex(113,2,1,...d.slice(7,11),page,flags,validSlot(active)?active:127,rows.length,...occupancy,...payload));
     }finally{if(ticket===pending)pending=null;}
   }
   function packet(d){

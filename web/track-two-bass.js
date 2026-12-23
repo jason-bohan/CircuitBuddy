@@ -1,7 +1,8 @@
+import {CB_SYSEX_HEADER, cbSysex} from "./sysex.js";
 // Optional native Track 2 session, firmware/track-two-bass.h. No default probe,
 // assignment, persistence or fallback to legacy WTS. The v1 probe has no nonce.
-const header = [240, 125, 67, 66, 111];
-const packet = (...bytes) => [...header, ...bytes, 247];
+const header = [...CB_SYSEX_HEADER, 111];
+const packet = (...bytes) => cbSysex(111, ...bytes);
 const supported = packet(0, 1, 1, 4);
 const timeout = 750;
 // Correlation only, not authentication. Do not reuse an ID across bridge

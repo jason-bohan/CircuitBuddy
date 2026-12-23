@@ -1,10 +1,10 @@
+import {clampInt} from "./sysex.js";
 import {MIXER_CHANNEL} from "./mixer-feed.js";
 import {liveMixer,liveChannelStatus,UNAVAILABLE} from "./mixer-live.js";
 const demo=[
   ["Kick","Drum",-4,6],["Snare","Drum",-9,28],["Hats","Drum",-15,12],["Perc","Drum",-12,18],
   ["Bass","FM-1",-8,0],["WTS","FM-1",-14,20],["Organ","FM-1",-11,32],["FM","FM-1",-16,14],
 ];
-const clamp=(x,min,max)=>Math.max(min,Math.min(max,Math.round(x)));
 export function createMixer(){
   return {channels:demo.map(([name,source,level,send])=>({name,source,level,send,solo:false,mute:false})),
     master:{name:"Main",source:"Rhythm stereo",level:-3,mute:false}};
@@ -14,8 +14,8 @@ export function editMixer(mix,index,key,value){
   if(!master && (!Number.isInteger(index)||!mix.channels[index]))return mix;
   const channel=master?mix.master:mix.channels[index];
   let next;
-  if(key==="level"&&Number.isFinite(value))next=clamp(value,-60,6);
-  else if(key==="send"&&!master&&Number.isFinite(value))next=clamp(value,0,100);
+  if(key==="level"&&Number.isFinite(value))next=clampInt(value,-60,6);
+  else if(key==="send"&&!master&&Number.isFinite(value))next=clampInt(value,0,100);
   else if(key==="mute"||key==="solo"&&!master)next=!channel[key];
   else return mix;
   if(next===channel[key])return mix;

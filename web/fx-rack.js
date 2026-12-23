@@ -1,3 +1,4 @@
+import { clampInt } from "./sysex.js";
 // Supported FM-1 insert effects rack. Only effects with a real browser audio
 // route belong here: Dry (direct), Juno chorus (web/chorus.js), and Tape FX
 // (web/tape-dsp.js / web/tape-worklet.js).
@@ -14,7 +15,7 @@ const paramRanges = Object.freeze({
   chorus: Object.freeze({ mode: [0, 2], tone: [0, 127], mix: [0, 100] }),
   tape: Object.freeze({ drive: [0, 100], wow: [0, 100], flutter: [0, 100], mix: [0, 100] }),
 });
-const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, Math.round(Number(v) || 0)));
+const clamp = clampInt;
 const isPlainObject = (v) => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 const isIntInRange = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
 
