@@ -499,7 +499,9 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     viewSerial=(viewSerial+1)&127;
     const parts=Math.max(1,Math.ceil(f.segments.length/32));
     for(let i=0;i<parts;i++)fm.send([...header,64,viewSerial,i,parts,gate?focus.step:127,gate?focus.pitch:0,(gate||0)&127,Math.min(16383,gate||0)>>7,...f.segments.slice(i*32,i*32+32).flat(),247]);
-    if(gate)fm.send([...header,86,selected,focus.step,focus.pitch,Number(hit.scan!==undefined),hit.scan??0,hit?.velocity??96,247]);
+    // The last byte: 1 when a pad on the Rhythm holds this note, so the FM-1's K1/K2 edit Gate and
+    // Velocity; 0 when the FM-1 picked it (SELECT, K1/K2 browsing), so they keep moving.
+    if(gate)fm.send([...header,86,selected,focus.step,focus.pitch,Number(hit.scan!==undefined),hit.scan??0,hit?.velocity??96,Number(!!focus.pad),247]);
   }
   function jumpCRToNote(){
     if(selected<2 || !slots[selected] || !focus)return false;
@@ -694,9 +696,11 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       }
       return true;
     }
-    if(d.length===8 && header.every((v,i)=>d[i]===v) && d[4]===90 && d[5]===selected && s){
+    // SELECT (8 bytes) picks a step; FM-1 K1 left/right and K2 up/down (9 bytes) add the chosen pitch of a chord.
+    if((d.length===8 || d.length===9) && header.every((v,i)=>d[i]===v) && d[4]===90 && d[5]===selected && s){
       const bar=gridBar(s.take),step=d[6],voices=s.take.pitches(bar*16+step);
-      if(voices.length){focus=heldSteps.select(voices[0].pitch,step,bar);editView=true;showRoll(s.take);}
+      const n=d.length===9?voices.find(v=>v.pitch===d[7])??voices[0]:voices[0];
+      if(n){focus=heldSteps.select(n.pitch,step,bar);editView=true;showRoll(s.take);}
       return true;
     }
     if(d.length===9 && header.every((v,i)=>d[i]===v) && d[4]===91 && d[5]===selected && s){
@@ -895,7 +899,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     }
     if(d[0]>=166 && d[0]<=172 && lane){
       const take=lane.take, pitch=lane.type===drum?recordNote+(d[1]-base):d[1];
-      if(d[0]===170)focus=d[2]?heldSteps.select(pitch,d[2]-1,gridBar(take)):heldSteps.release(pitch);
+      if(d[0]===170){focus=d[2]?heldSteps.select(pitch,d[2]-1,gridBar(take)):heldSteps.release(pitch);if(focus && d[2])focus.pad=true;}
       else if(d[0]===172)focus=heldSteps.release(pitch,d[2]-1);
       else if(d[0]===171){const step=heldSteps.select(pitch,d[2]-1,gridBar(take)).bar*16+d[2]-1;take.toggle(step,pitch);save();}
       else if(focus && (focus.pitch===pitch || focus.keyPitch===pitch)){

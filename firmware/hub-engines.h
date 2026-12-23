@@ -89,8 +89,12 @@ static int hub_event(unsigned status,unsigned key,unsigned v){
     if(hub_formant_event(status,key,v))return status==0xaf && key==119?0:1;   /* Formant on Track 8 */
     if(status==0xaf && key==119 && v>=9 && v<=15){
         unsigned slot=v==9?1:v-8;
-        if(slot!=hub_focus)hub_release();
+        const unsigned same=slot==hub_focus;
+        if(!same)hub_release();
         hub_focus=(uint8_t)slot;
+        /* Buddy Grid names its track again after a restart (Go CR, hub-layout.h): the FM-1 roll of
+           that track stays up, as it does over the bridge, instead of falling back to the engine page. */
+        if(same && slot>=2 && cb_page==CB_ROLL && cb_slot_number==slot)return 0;
         if(slot==1){
             if(cb_slot_number!=1 || cb_slot_kind!=2 || cb_page!=CB_SYNTH){
                 t2_pick_close();cb_track_fx=0;wts_focus=0;cb_select_take(TRACK_LOCAL);

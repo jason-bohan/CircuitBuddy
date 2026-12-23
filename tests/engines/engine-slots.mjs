@@ -290,6 +290,32 @@ console.log("Two clocked lanes, independent gates, Scan, pin, arm/play, key and 
   e.stop();
 }
 
+// FM-1 K1/K2 browsing (SysEx 90 with a pitch, 2026-12-23) focuses that note of a chord, so Go CR and
+// the roll's detail follow the FM-1's pick; the 8-byte SELECT form keeps the step's first note.
+{
+  const messages=[], jumps=[], draft=new Map();
+  const storage={getItem:k=>draft.get(k)??null,setItem:(k,v)=>draft.set(k,v)};
+  const e=engineSlots({kit,storage,fm:{send:m=>messages.push(m)},report:()=>{},onJumpCR:j=>jumps.push(j)});
+  const p=blankPhrase();
+  p.notes[4]={pitch:60,velocity:96,gate:12};
+  p.chords={4:[{pitch:67,velocity:80,gate:12}]};
+  e.restore([null,{type:2,patch:[64,0,64]},{type:2,patch:[64,0,64],phrase:p}]);
+  e.receiveCR([175,119,10]); // Track 3 (slot 2, WTS)
+  assert.equal(e.receiveFM([240,125,67,66,90,2,4,67,247]),true);
+  const detail=()=>messages.filter(m=>m[0]===240 && m[4]===86).at(-1);
+  assert.deepEqual(detail().slice(5,12),[2,4,67,0,0,80,0],"the FM-1's pick: K1/K2 keep browsing");
+  assert.equal(e.receiveFM([240,125,67,66,91,2,4,67,247]),true);
+  assert.deepEqual([jumps.at(-1).step,jumps.at(-1).pitch],[4,67]);
+  // The same note held on the Rhythm's Note grid: the detail says a pad holds it (K1 Gate, K2 Velocity).
+  e.receiveCR([170,67,5]);
+  assert.deepEqual(detail().slice(5,12),[2,4,67,0,0,80,1]);
+  e.receiveCR([170,67,0]);
+  e.receiveCR([175,119,11]);e.receiveCR([175,119,10]);   // away and back: the focus clears
+  assert.equal(e.receiveFM([240,125,67,66,90,2,4,247]),true);
+  assert(messages.some(m=>m[0]===240 && m[4]===86 && m[6]===4 && m[7]===60),"SELECT picks the step's first note");
+  e.stop();
+}
+
 // A published module owns physical Track 8; other FM-1 lanes are still editable.
 for(const name of ["Rings","303","FM","Formant"]){
   const packets=[],reports=[],drafts=new Map();
