@@ -272,4 +272,5 @@ With the FM-1 hosting the Rhythm, nothing translates Buddy Grid's words, so the 
 | `AF 112` | The kit state flags (Replace, play, capture) on the Finger Drums page | `firmware/hub-controls.h` |
 | `AF 110 1..2` | The kit's bar count on the mixer's rack | `firmware/hub-controls.h` |
 | `AF 113/114/116/119 1..8`, `CF` | Drum waveform and Finger Drums names (read-only) | `firmware/direct-rhythm.h` |
+| Native track `CC 8`, `CC 22`, `CC 23` from Rhythm | A changed visible sample retires its old waveform until a fresh row tap, without initiating an unsolicited SD read (even during Play). On a confirmed project/map, coarse Start and Length mirror only the uniquely identified row; fine `CC 86/87` never replace the coarse markers. This is display state, not an FM-1-to-Rhythm edit. [Compiled hub regression](../tests/linked/test_hub_live_wave_controls.py) | `firmware/direct-rhythm.h` |
 | `AB 124..126`, `AF 80..95`, `A5`, `AF 48..55` while 08blunt.mod's beacon is live | Buddy Play | `firmware/buddy-play-direct.h`, `firmware/direct-rhythm.h` |
