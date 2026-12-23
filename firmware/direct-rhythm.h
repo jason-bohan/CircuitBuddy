@@ -9,7 +9,7 @@ enum direct_job { DR_IDLE,DR_SETTINGS,DR_PROJECTS,DR_PROJECT,DR_NAMES,DR_WAVE,DR
                   DR_KNOB_READ,DR_KNOB_LIST,DR_KNOB_WRITE,     /* buddy-play-knob-file.h */
                   DR_TAKE_SETTINGS,DR_TAKE_LIST,DR_TAKE_WRITE,  /* resample-card-save.h */
                   DR_PART_SETTINGS,DR_PART_LIST,DR_PART_READ,DR_PART_WRITE, /* hub-parts-file.h */
-                  DR_LIB_PACKS,DR_LIB_FILES,DR_LIB_READ };        /* hub-library.h */
+                  DR_LIB_PACKS,DR_LIB_FILES,DR_LIB_READ,DR_SWAP_SETTINGS };        /* hub-library.h */
 static struct {
     /* USB host enum and boolean flags fit bytes; keep the guaranteed audio pool spare. */
     uint8_t host,connected,raw,file_open,close_pending,ack,started,have_map,have_pack;
@@ -31,6 +31,7 @@ static struct {
     unsigned rx_len,row_count,expected,listed,counter,declared,received;
     uint32_t crc,deadline,quiet;
     uint8_t in_frame;
+    uint8_t swap_active,swap_pending,swap_row,swap_pack,swap_project,swap_slot,swap_ch,swap_new;
     uint8_t kit_pending,kit_loading,kit_ready,kit_hit,kit_held;
     char kit_names[8][49];
     char filename[96];
@@ -154,7 +155,9 @@ static void direct_cache_clear(void){
 }
 /* The waveform on screen came over this link, and the link, pack or project it
    belonged to has gone: stop showing it until a tap reads the new one. */
+static void direct_swap_retire(void);
 static void direct_retire_wave(void){
+    if(direct.swap_active)direct_swap_retire();
     if(cb_direct_view){cb_direct_view=2;cb_dirty=1;}   /* also redraws the reason */
 }
 /* The dock view owns a names-only map, separate from browser waveforms. */
@@ -226,7 +229,8 @@ static void direct_fail(const char *s){
     if(job>=DR_KNOB_READ && job<=DR_KNOB_WRITE)bp_store_failed(job);
     if(job>=DR_TAKE_SETTINGS && job<=DR_TAKE_WRITE)rs_failed();
     if(job>=DR_PART_SETTINGS && job<=DR_PART_WRITE)hpf_failed();
-    if(job>=DR_LIB_PACKS)lib_failed(s);
+    if(job==DR_SWAP_SETTINGS){direct_swap_retire();direct_status(s);}
+    else if(job>=DR_LIB_PACKS)lib_failed(s);
 }
 static void direct_begin(enum direct_job job){
     direct_end();
@@ -238,7 +242,7 @@ static void direct_begin(enum direct_job job){
     if(job==DR_PLAY_NAMES || job==DR_KNOB_LIST){bp_ks.slot[0]=bp_ks.slot[1]=255;bp_ks.gen[0]=bp_ks.gen[1]=0;}
     if(job==DR_PART_LIST)hpf_list_reset();
     memset(direct.seen,0,sizeof direct.seen);
-    if(job==DR_SETTINGS || job==DR_PLAY_SETTINGS || job==DR_TAKE_SETTINGS || job==DR_PART_SETTINGS){
+    if(job==DR_SETTINGS || job==DR_PLAY_SETTINGS || job==DR_TAKE_SETTINGS || job==DR_PART_SETTINGS || job==DR_SWAP_SETTINGS){
         uint8_t query=73;
         if(!direct_send(&query,1,1))direct_fail("USB busy - tap again");
     }else{
@@ -449,6 +453,156 @@ static int direct_native_trim(unsigned first,unsigned end,unsigned percent){
     }
     return 1;
 }
+/* Plain native waveform trim on the hub. Like web/rhythm-kit.js edit(),
+   a coarse Start resets only its own fine CC to 0, Length to 127.
+   Do not edit Track 8 (one pack may own its engine) or a Buddy Play voice,
+   or infer a native track from a shared/reserved MIDI channel. The last
+   displayed waveform must still match the confirmed project and sample;
+   a cached/unchecked drawing is not a verified target. No SD writes. */
+static void direct_drum_trim(int k1,int k2){
+    unsigned row=cb_drum_track;
+    if(!direct.connected || !direct.have_pack || !direct.known_project || !direct.have_map ||
+       cb_direct_view!=1 || cb_kit_pack!=direct.pack || row>=8 ||
+       cb_drum_cached || !direct_cache[row].valid ||
+       cb_drum_slot!=direct.slot[row] || direct_cache[row].slot!=cb_drum_slot){
+        direct_status("Tap a verified drum row");return;
+    }
+    if(row==7 || (direct.bp_mask&(1u<<row))){direct_status("Edit this track on Rhythm");return;}
+    unsigned ch=direct.channels[row];
+    if(ch>=15){direct_status("Check track MIDI channel");return;}
+    for(unsigned i=0;i<8;i++)if(i!=row && direct.channels[i]==ch){
+        direct_status("Channel shared by tracks");return;
+    }
+    if(direct.job!=DR_IDLE || direct.file_open || direct.close_pending || direct.quiet || direct.wanted){
+        direct_status("SD busy - tap again");return;
+    }
+    unsigned start=cb_bound((int)direct.start[row]+k1,127);
+    unsigned length=cb_bound((int)direct.length[row]+k2,127);
+    unsigned change_start=start!=direct.start[row],change_length=length!=direct.length[row];
+    unsigned need=2u*(change_start+change_length);
+    if(!need)return;
+    /* Reserve the entire gesture before publishing markers. A partial
+       coarse/fine pair changes what the Rhythm plays, so refuse instead. */
+    if(plat_midi_out_room(TO_USB)<need){direct_status("USB busy - turn again");return;}
+    uint32_t status=11u|((0xb0u+ch)<<8);
+    if(change_start){
+        plat_midi_send(status|(22u<<16)|(start<<24),TO_USB);
+        plat_midi_send(status|(86u<<16),TO_USB);
+        cb_start=direct.start[row]=(uint8_t)start;
+    }
+    if(change_length){
+        plat_midi_send(status|(23u<<16)|(length<<24),TO_USB);
+        plat_midi_send(status|(87u<<16)|(127u<<24),TO_USB);
+        cb_length=direct.length[row]=(uint8_t)length;
+    }
+    panel_last_marker=change_length?2:1;cb_dirty=1;
+}
+/* Change Sample on the dock: the picker borrows the ordinary library
+   browser for read-only local PCM preview. It never pretends to audition
+   on the Rhythm by temporarily swapping a native sample. A deliberate SEL
+   is the only assignment; recheck settings before the single live CC8. */
+static int lib_playing(void);
+static int direct_swap_playing(void){
+    return lib_playing() || (cb_led_last_transport && plat_ms()-cb_led_last_transport<500u);
+}
+static int direct_swap_target(unsigned row,unsigned pack,unsigned project,unsigned slot,unsigned ch){
+    if(!direct.connected || !direct.have_pack || !direct.known_project || !direct.have_map ||
+       cb_direct_view!=1 || cb_drum_cached || row>=7 || ch>=15 ||
+       cb_kit_pack!=pack || cb_drum_track!=row || cb_drum_slot!=slot ||
+       direct.pack!=pack || direct.project!=project || direct.slot[row]!=slot ||
+       direct.channels[row]!=ch || !direct_cache[row].valid || direct_cache[row].slot!=slot ||
+       (direct.bp_mask&(1u<<row)))return 0;
+    for(unsigned i=0;i<8;i++)if(i!=row && direct.channels[i]==ch)return 0;
+    return 1;
+}
+static int direct_swap_valid(void){
+    return direct.swap_active && cb_page==CB_FILES && cb_replacing && cb_pack==direct.swap_pack &&
+        direct_swap_target(direct.swap_row,direct.swap_pack,direct.swap_project,direct.swap_slot,direct.swap_ch);
+}
+static void direct_swap_retire(void){
+    if(!direct.swap_active)return;
+    direct.swap_active=direct.swap_pending=0;
+    if(direct.job==DR_SWAP_SETTINGS){direct_end();direct.quiet=plat_ms()+250;}
+    if(cb_page==CB_FILES && cb_replacing){
+        cb_enter(CB_DRUM);cb_direct_view=2;
+        direct_status("Sample choice retired - tap row");cb_dirty=1;
+    }
+}
+static void direct_swap_back(void){
+    unsigned valid=direct_swap_valid(),row=direct.swap_row;
+    if(!valid){direct_swap_retire();return;}
+    direct.swap_active=direct.swap_pending=0;
+    if(direct.job==DR_SWAP_SETTINGS){direct_end();direct.quiet=plat_ms()+250;}
+    direct_show(row,direct_cache[row].peaks,direct_cache[row].name,0);
+}
+static void direct_swap_open(void){
+    unsigned row=cb_drum_track,ch=row<8?direct.channels[row]:15;
+    if(!direct_swap_target(row,direct.pack,direct.project,cb_drum_slot,ch)){
+        direct_status("Tap a verified ordinary drum row");return;
+    }
+    if(direct_swap_playing()){direct_status("Stop the Rhythm to choose a sample");return;}
+    if(direct.job!=DR_IDLE || direct.file_open || direct.close_pending || direct.quiet || direct.wanted){
+        direct_status("SD busy - tap again");return;
+    }
+    direct.swap_active=1;direct.swap_pending=0;
+    direct.swap_row=(uint8_t)row;direct.swap_pack=direct.pack;direct.swap_project=direct.project;
+    direct.swap_slot=cb_drum_slot;direct.swap_ch=(uint8_t)ch;
+    panel_pack_name[0]=0;cb_pack=direct.pack;cb_file_index=0;cb_replacing=1;cb_region_browser=0;
+    cb_request(CB_FILE_LIST);
+}
+static int direct_swap_selection(void){
+    return cb_have_files && cb_rows && cb_sel>=cb_list_base && cb_sel<cb_rows && cb_sel-cb_list_base<CB_NAME_WINDOW;
+}
+static void direct_swap_cancel_choice(void){
+    if(!direct.swap_pending)return;
+    direct.swap_pending=0;
+    if(direct.job==DR_SWAP_SETTINGS){direct_end();direct.quiet=plat_ms()+250;}
+    direct_status("Selection changed - press SEL");
+}
+static void direct_swap_preview(void){
+    if(!direct_swap_valid()){direct_swap_retire();return;}
+    if(direct_swap_playing()){direct_swap_retire();direct_status("Stop the Rhythm to preview");return;}
+    if(direct.swap_pending || cb_loading || !direct_swap_selection())return;
+    unsigned slot=cb_ids[cb_sel-cb_list_base];
+    if(cb_preview_frames && cb_slot==slot){panel_preview_since=plat_ms();cb_preview_event++;return;}
+    cb_slot=slot;cb_request(CB_PREVIEW);
+}
+static void direct_swap_choose(void){
+    if(!direct_swap_valid()){direct_swap_retire();return;}
+    if(direct_swap_playing()){direct_swap_retire();direct_status("Stop the Rhythm to choose a sample");return;}
+    if(direct.swap_pending || cb_loading || !direct_swap_selection())return;
+    if(direct.job!=DR_IDLE || direct.file_open || direct.close_pending || direct.quiet || direct.wanted){
+        direct_status("SD busy - try again");return;
+    }
+    unsigned slot=cb_ids[cb_sel-cb_list_base];
+    if(slot==direct.swap_slot){direct_swap_back();return;}
+    cb_stop_preview();direct.swap_new=(uint8_t)slot;direct.swap_pending=1;
+    direct_status("Checking Rhythm track");
+    direct_begin(DR_SWAP_SETTINGS);
+}
+static void direct_swap_checked(void){
+    if(!direct.swap_pending || !direct_swap_valid() || direct_swap_playing()){
+        direct_swap_retire();return;
+    }
+    if(!direct_swap_selection() || cb_ids[cb_sel-cb_list_base]!=direct.swap_new){direct_swap_cancel_choice();return;}
+    if(!plat_midi_out_room(TO_USB)){direct_end();direct.swap_pending=0;direct_status("USB busy - try again");return;}
+    unsigned row=direct.swap_row,ch=direct.swap_ch,slot=direct.swap_new;
+    direct_end();direct.swap_active=direct.swap_pending=0;
+    plat_midi_send(11u|((0xb0u+ch)<<8)|(8u<<16)|(slot<<24),TO_USB);
+    direct.live_slot[row]=direct.slot[row]=(uint8_t)slot;direct.live_mask|=1u<<row;
+    direct_cache_drop(row);direct_kit_clear();
+    cb_enter(CB_DRUM);cb_direct_view=2;direct.wanted=(uint8_t)(row+1);
+    direct_status("Sample selected - checking");cb_dirty=1;
+}
+static void direct_swap_poll(void){
+    if(!direct.swap_active)return;
+    if(cb_page!=CB_FILES || !cb_replacing){
+        direct.swap_active=direct.swap_pending=0;
+        if(direct.job==DR_SWAP_SETTINGS){direct_end();direct.quiet=plat_ms()+250;}
+        return;
+    }
+    if(!direct_swap_valid() || direct_swap_playing())direct_swap_retire();
+}
 static void direct_finish_frame(unsigned n){
     const uint8_t *h=direct.header;
     if(cb_module_view && n<=sizeof direct.header)modules_reply(h,n);
@@ -483,6 +637,8 @@ static void direct_finish_frame(unsigned n){
             rs_settings_done();
         }else if(direct.job==DR_PART_SETTINGS){
             hpf_settings_done();
+        }else if(direct.job==DR_SWAP_SETTINGS){
+            direct_swap_checked();
         }else if(direct.job==DR_SETTINGS){
             if(direct.kit_loading && !direct.known_project){direct_fail("Reload the Rhythm project");return;}
             direct_begin(direct.have_map?(direct.kit_loading?DR_KIT_NAMES:DR_NAMES):DR_PROJECTS);
@@ -515,7 +671,8 @@ static void direct_finish_frame(unsigned n){
         direct.started=1;direct.declared=size;direct.received=0;direct.counter=1;direct.crc=~0u;
         if(direct.job==DR_WAVE || direct.job==DR_LIB_READ){
             memset(&direct.wave,0,sizeof direct.wave);direct.wave.size=size;
-            if(direct_cache[direct.row].valid && direct_cache[direct.row].size!=size)direct_cache_drop(direct.row);
+            /* Library audition reads a different file, not this native row. */
+            if(direct.job==DR_WAVE && direct_cache[direct.row].valid && direct_cache[direct.row].size!=size)direct_cache_drop(direct.row);
         }
     }else if(direct.started && (h[7]==2 || h[7]==3)){
         uint32_t counter,crc;
@@ -619,6 +776,7 @@ static void direct_poll_link(unsigned lost){
         direct_status(event==USBH_MSG_LOW?"USB low speed":"No USB MIDI interface");
     hub_transport_poll();
     if(!direct.connected)return;
+    direct_swap_poll();
     lib_poll();   /* abandon cancelled library requests before processing further USB data */
     hub_formant_poll();
     hub_layout_poll();
@@ -722,6 +880,7 @@ static int direct_event(uint32_t pkt){
         cb_kit_dirty=1;return 1;
     }
     if(status==0xaf && key==119){
+        if(direct.swap_active)direct_swap_retire();
         if(direct.kit_loading){direct_end();direct.quiet=plat_ms()+250;}
         direct.kit_pending=direct.kit_loading=0;
         if(v>=1 && v<=8){direct.wanted=v;direct_cached(v-1);}
