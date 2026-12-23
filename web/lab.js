@@ -1767,12 +1767,15 @@ $("padTake").onchange=()=>selectTake(Number($("padTake").value));
 $("padTakeLock").onchange=()=>{bloom.setLocked($("padTakeLock").checked);render();};
 $("padLoopToggle").onclick=()=>{bloom.toggleLoop();dirty();render();};
 function stockAutomationEditor(){return stockSampleNoteAvailable()&&["Velocity","Gate","Probability"].includes(view);}
-function stockEditorMacros(n){
+function stockEditorPoints(n){
  const lane=Math.floor(n/stride),column=n%stride;
  let points={};
  const start=stockRange(lane).start;
  for(let c=Math.min(start,column);c<=column;c++)points=applyStockMacroPoint(points,editorStep(lane*stride+c));
- return stockMacroAt(tracks[lane].macro,points);
+ return points;
+}
+function stockAutomationPlayback(playback,points){
+ return Object.hasOwn(points??{},0)?{...playback,automatedTune:true}:playback;
 }
 function dialTarget(i,shift=false){
  if(stockAutomationEditor()&&stockMacroRecordArmed){
@@ -1841,7 +1844,14 @@ const STOCK_TRIM_FINE_RATIO=4;
 function dialValue(i,target){
  const {kind,lane}=target;
  if(kind==="stockAutomationIdle")return 0;
- if(kind==="stockAutomation"){const v=stockEditorMacros(target.n)[i];return i===0?stockTuneStep(v):v;}
+ if(kind==="stockAutomation"){
+   const points=stockEditorPoints(target.n),track=tracks[lane];
+   if(i===0&&!Object.hasOwn(points,0)){
+     const match=activeBeatMatch(track,stockStepSound(lane,editorStep(target.n)));
+     if(match)return clamp(Math.round(Math.log2(match.rate)*60),-60,60);
+   }
+   const v=stockMacroAt(track.macro,points)[i];return i===0?stockTuneStep(v):v;
+ }
  if(kind==="gridType"){return Math.max(0,target.options.indexOf(gridMacroSelection()));}
  if(kind==="gridRate"){
    const division=target.family.activeDivision,triplet=gridTripletDivisions.includes(division);
@@ -3811,9 +3821,9 @@ function auditionMutedStep(n){
  const hit=editorStep(n);
  if(!hit.on||hit.muted)return;
  const lane=tr,track=tracks[lane],epoch=stockStepPreviewEpoch,editor=view;
- const sound=hit.sampleFlip??track.sound,velocity=hit.velocity,macro=[...track.macro];
+ const sound=hit.sampleFlip??track.sound,velocity=hit.velocity,points=stockEditorPoints(n),macro=stockMacroAt(track.macro,points);
  const duration=15/bpm()*(rhythmSyncUnits[stockPlayingRates?.[lane]??track.stockSyncRate??rhythmDefaultSyncRate]/rhythmUnitsPerStep);
- const playback=stockHitPlayback(track,hit,sound,duration*gateLength(hit));
+ const playback=stockAutomationPlayback(stockHitPlayback(track,hit,sound,duration*gateLength(hit)),points);
  enable().then(()=>{
    if(epoch===stockStepPreviewEpoch&&view===editor&&tr===lane&&tracks[lane]===track&&mutedStepPerformance()&&!stockStepGrid.hidden)
      rig.drum(sound,velocity,rig.ctx.currentTime,macro,lane,playback);
@@ -3847,8 +3857,8 @@ function selectStockStep(i,owner,shift=false){
  }
  selected=n;page=Math.floor(col/8);render();
  if(stockMacroRecordArmed&&stockAutomationEditor()&&owner!==null&&editorStep(n).on){
-   const lane=tr,hit=editorStep(n),track=tracks[lane],sound=stockStepSound(lane,hit),macro=stockEditorMacros(n);
-   const playback=stockHitPlayback(track,hit,sound,15/bpm()*gateLength(hit));
+   const lane=tr,hit=editorStep(n),track=tracks[lane],sound=stockStepSound(lane,hit),points=stockEditorPoints(n),macro=stockMacroAt(track.macro,points);
+   const playback=stockAutomationPlayback(stockHitPlayback(track,hit,sound,15/bpm()*gateLength(hit)),points);
    const epoch=stockStepPreviewEpoch;
    enable().then(()=>{
      if(stockMacroRecordArmed&&stockAutomationEditor()&&stockStepPress?.n===n&&epoch===stockStepPreviewEpoch)
@@ -3858,8 +3868,12 @@ function selectStockStep(i,owner,shift=false){
    const lane=tr,velocity=editorStep(n).velocity;
    enable().then(()=>{
      if(view==="Velocity"&&selected===n&&clock===null){
-       const t=tracks[lane];
-       rig.drum(t.sound,velocity,rig.ctx.currentTime,t.macro,lane,stockAudition(t));
+       const t=tracks[lane],hit=editorStep(n),points=stockEditorPoints(n);
+       if(Object.keys(points).length){
+         const sound=stockStepSound(lane,hit),macro=stockMacroAt(t.macro,points);
+         const playback=stockAutomationPlayback(stockHitPlayback(t,hit,sound,15/bpm()*gateLength(hit)),points);
+         rig.drum(sound,velocity,rig.ctx.currentTime,macro,lane,playback);
+       }else rig.drum(t.sound,velocity,rig.ctx.currentTime,t.macro,lane,stockAudition(t));
      }
    }).catch(()=>msg("Audio unavailable"));
  }
@@ -4575,7 +4589,7 @@ function schedule(){
     if(stock){stockAutomationState??=Array.from({length:8},()=>({}));stockAutomationState[i]=applyStockMacroPoint(stockAutomationState[i],hit,t.mute);}
     if(!canPlay(event,hit))return;
     const sound=stock?(hit.sampleFlip??t.sound):t.sound;
-    const playback=stock?stockHitPlayback(t,hit,sound,timeAt(offset+gateLength(hit)*units)-timeAt(offset)):undefined;
+    const playback=stock?stockAutomationPlayback(stockHitPlayback(t,hit,sound,timeAt(offset+gateLength(hit)*units)-timeAt(offset)),stockAutomationState?.[i]):undefined;
     const macro=stock?stockMacroAt(t.macro,stockAutomationState?.[i]):t.macro;
     const playHit=position=>{
       const args=[sound,hit.velocity,timeAt(offset+position),macro,i,playback];

@@ -36,7 +36,10 @@ class HeldMacroAutomation(unittest.TestCase):
             pattern["steps"]=[{"on":False,"velocity":96,"repeats":1} for _ in range(512)]
             for offset,vel in [(0,61),(1,62),(3,63),(64,64)]:
                 pattern["steps"][offset]={"on":True,"velocity":vel,"repeats":1}
-            base=pattern["tracks"][0]["macro"][:]
+            base=[64,0,127,64,0,0,127,0]
+            pattern["tracks"][0]["macro"]=base[:]
+            match={"sound":pattern["tracks"][0]["sound"],"direction":"longer","rate":.75,"steps":8,"bpm":120}
+            pattern["tracks"][0]["sampleBeatMatch"]=match
             call(url,dict(revision=before["revision"],pattern=pattern))
             with pw.chromium.launch(executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None,
                                     args=["--mute-audio","--autoplay-policy=no-user-gesture-required"]) as browser:
@@ -44,17 +47,18 @@ class HeldMacroAutomation(unittest.TestCase):
                 def instrument(route):
                     response=route.fetch()
                     route.fulfill(response=response,body=response.text()+"""
-                        const automationHits=[],send=rig.drum.bind(rig);
-                        rig.drum=(...args)=>{automationHits.push(structuredClone(args));return send(...args);};
+                        const automationHits=[],send=rig.drum.bind(rig),rates=[];
+                        rig.drum=(...args)=>{automationHits.push(structuredClone(args));
+                          const source=send(...args);rates.push(source.playbackRate.value);return source;};
                         window.automationProbe={
-                          hits:automationHits,
+                          hits:automationHits,rates,
                           async setup(){await enable();const b=rig.ctx.createBuffer(1,48000,48000),x=b.getChannelData(0);
                             for(let i=0;i<x.length;i++)x[i]=.5*Math.sin(2*Math.PI*200*i/48000);
                             rig.drums[0]=b;
                           },
                           async frequency(args){
                             const rate=48000,ctx=new OfflineAudioContext(1,rate,rate),
-                              probe=new rig.constructor({stockSampleTuning:()=>true});
+                              probe=new rig.constructor({stockSampleTuning:()=>true,stockBeatMatchRate:()=>.75});
                             probe.ctx=ctx;probe.filter=ctx.createGain();probe.filter.connect(ctx.destination);
                             probe.drums=rig.drums;
                             probe.drum(args[0],args[1],0,args[3],args[4],args[5]);
@@ -79,6 +83,10 @@ class HeldMacroAutomation(unittest.TestCase):
                     return {"x":b["x"]+b["width"]/2,"y":b["y"]+b["height"]/2,"id":ident}
                 def touch(kind,*points):
                     cdp.send("Input.dispatchTouchEvent",{"type":kind,"touchPoints":list(points)})
+                empty=page.get_by_role("group",name="Step Velocity",exact=True).get_by_role("button",name="Step 3",exact=True)
+                touch("touchStart",point(empty,1))
+                expect(page.get_by_label("Automate Tune",exact=True)).to_be_disabled()
+                touch("touchCancel")
                 for name,target in (("Tune",60),("Start",18)):
                     dial=page.get_by_label("Automate "+name,exact=True)
                     knob=dial.locator("..").locator("i")
@@ -98,6 +106,7 @@ class HeldMacroAutomation(unittest.TestCase):
                 expect(page.locator("#status")).to_contain_text("revision 3")
                 saved=call(url)["pattern"]
                 self.assertEqual(saved["tracks"][0]["macro"],base)
+                self.assertEqual(saved["tracks"][0]["sampleBeatMatch"],match)
                 point=saved["steps"][1]["stockMacroAutomation"]
                 self.assertEqual(point["1"],18)
                 self.assertGreater(point["0"],base[0])
@@ -106,7 +115,7 @@ class HeldMacroAutomation(unittest.TestCase):
                 page.reload()
                 expect(page.locator("#status")).to_contain_text("revision 3")
                 page.evaluate("automationProbe.setup()")
-                page.evaluate("automationProbe.hits.length=0")
+                page.evaluate("automationProbe.hits.length=automationProbe.rates.length=0")
                 page.locator("#play").click()
                 page.wait_for_function("automationProbe.hits.some(x=>x[4]===0&&x[1]===63)")
                 page.locator("#play").click()
@@ -122,4 +131,31 @@ class HeldMacroAutomation(unittest.TestCase):
                 self.assertEqual(other[3],saved["tracks"][1]["macro"])
                 low=page.evaluate("args=>automationProbe.frequency(args)",first)
                 high=page.evaluate("args=>automationProbe.frequency(args)",second)
-                self.assertGreater(high,low*1.8)
+                self.assertAlmostEqual(low,150,delta=10)
+                self.assertAlmostEqual(high,400,delta=20)
+                rates=page.evaluate("automationProbe.rates")
+                self.assertAlmostEqual(rates[hits.index(first)],.75)
+                self.assertAlmostEqual(rates[hits.index(second)],2)
+                self.assertAlmostEqual(rates[hits.index(later)],2)
+
+                # Copy the point with a step, then clear the source only.
+                page.locator("#sampleKey").click()
+                pads=page.get_by_role("group",name="Rhythm Sample pads").locator("[data-sample-step]")
+                duplicate=page.locator("#duplicateKey")
+                duplicate.hover()
+                page.mouse.down()
+                pads.nth(1).press("Enter")
+                pads.nth(4).press("Enter")
+                page.mouse.up()
+                clear=page.locator("#clearKey")
+                clear.hover()
+                page.mouse.down()
+                pads.nth(1).press("Enter")
+                page.mouse.up()
+                page.locator("#save").evaluate("(b)=>b.click()")
+                expect(page.locator("#status")).to_contain_text("revision 4")
+                final=call(url)["pattern"]
+                self.assertEqual(final["steps"][1],{"on":False,"velocity":96,"repeats":1})
+                self.assertEqual(final["steps"][4],saved["steps"][1])
+                self.assertEqual(final["steps"][64],saved["steps"][64])
+                self.assertEqual(final["tracks"],saved["tracks"])

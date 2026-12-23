@@ -275,7 +275,7 @@ export class AudioRig {
     const buffer=this.drums[sound],reverse=playback?.reverse===true;
     src.buffer=reverse?this.reverseDrum(buffer):buffer;
     const stock=this.stockSampleTuning();
-    const tune=(stock?this.stockBeatMatchRate(lane,sound):undefined)??sampleTuneRate(m[0],stock);
+    const tune=(stock&&!playback?.automatedTune?this.stockBeatMatchRate(lane,sound):undefined)??sampleTuneRate(m[0],stock);
     const pitch=playback?.semitones;
     src.playbackRate.value=stock&&Number.isInteger(pitch)
       ?Math.min(8,Math.max(1/8,tune*2**(pitch/12))):tune;
