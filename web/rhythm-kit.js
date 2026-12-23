@@ -399,7 +399,9 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
     if(d[0]===250||d[0]===251){endPreview();running=true;}
     if(d[0]===252)running=false;
     if(d[0]===175 && d[1]===119 && d[2]>=10 && d[2]<=15){
-      endPreview();epoch++;selected=-1;selectedSlot=-1;loadingRow=false;pendingRow=undefined;synthSelected=true;
+      endPreview();
+      if(!bindingInProgress)epoch++;
+      selected=-1;selectedSlot=-1;loadingRow=false;pendingRow=undefined;synthSelected=true;
       return true;
     }
     if(d.length===3 && d[0]===0xaf && d[1]===119 && d[2]===9){

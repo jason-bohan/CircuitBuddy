@@ -142,6 +142,20 @@ try{
     waitOnProject=()=>{started();return reading;};
     return ready;
   }
+  auto=true;pack=5;
+  // Changing instruments clears the queued drum row without cancelling Follow.
+  const focusRead=holdProject();
+  const following=kit.follow(5,2);
+  await focusRead;
+  cr(119,1);cr(119,15);
+  fmPackets.length=0;
+  resume();await following;await settle();
+  waitOnProject=undefined;
+  assert.deepEqual(kit.binding(),{pack:5,project:2},"synth selection must preserve Follow");
+  assert.equal(packet(52).length,0,"the queued drum row must not steal synth focus");
+  cr(119,1);await settle();
+  assert.deepEqual(packet(52).at(-1),waveB,"a fresh drum tap opens the followed kit");
+
   auto=true;pack=4;projectChanges.length=0;
   const manualRead=holdProject();
   const manual=kit.follow(4,2);
