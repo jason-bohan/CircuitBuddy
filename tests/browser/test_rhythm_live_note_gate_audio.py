@@ -26,7 +26,10 @@ class LiveNoteGate(unittest.TestCase):
     def test_keyboard_loop_stops_on_escape_before_key_release(self):
         self.exercise("Loop", False, cancel_escape=True)
 
-    def exercise(self, mode, expanded, cancel_escape=False):
+    def test_release_before_audio_is_ready_does_not_leave_a_loop(self):
+        self.exercise("Loop", False, delayed_enable=True)
+
+    def exercise(self, mode, expanded, cancel_escape=False, delayed_enable=False):
         from playwright.sync_api import expect, sync_playwright
 
         web = Path(__file__).resolve().parents[2] / "web"
@@ -51,8 +54,12 @@ class LiveNoteGate(unittest.TestCase):
                             source.addEventListener("ended",()=>{entry.ended=rig.ctx.currentTime;});
                             hits.push(entry);return source;
                           };
-                          let meter;
+                          let meter,blockedEnable=null,unblock=null;
+                          const realEnable=enable;
+                          enable=async(...args)=>{if(blockedEnable)await blockedEnable;return realEnable(...args);};
                           window.liveGateProbe={
+                            delayEnable(){blockedEnable=new Promise(resolve=>unblock=resolve);},
+                            resumeEnable(){unblock?.();blockedEnable=null;unblock=null;},
                             async prepare(seconds){
                               await enable();
                               const c=rig.ctx,b=c.createBuffer(1,Math.round(seconds*c.sampleRate),c.sampleRate);
@@ -81,6 +88,16 @@ class LiveNoteGate(unittest.TestCase):
                     note = grid.get_by_role("button", name="Play C4", exact=True)
                     original = page.evaluate("liveGateProbe.state().steps")
                     page.evaluate("seconds=>liveGateProbe.prepare(seconds)", .18 if mode == "Loop" else 1.5)
+                    if delayed_enable:
+                        page.evaluate("liveGateProbe.delayEnable()")
+                        note.hover()
+                        page.mouse.down()
+                        page.mouse.up()
+                        page.evaluate("liveGateProbe.resumeEnable()")
+                        page.wait_for_timeout(350)
+                        self.assertEqual(page.evaluate("liveGateProbe.state().n"), 0)
+                        self.assertEqual(page.evaluate("liveGateProbe.state().steps"), original)
+                        # A subsequent genuine hold still sounds and releases.
                     if cancel_escape:
                         note.focus()
                         page.keyboard.down("Space")
