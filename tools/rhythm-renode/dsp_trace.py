@@ -81,7 +81,7 @@ def card_repl(image: str, size: int) -> str:
 
 def build_resc(stage: Path, out: Path, boot_ms: int, ports: str, wsl: bool, stand_in: bool = False,
                scenario: str = "default", card: bool = False, raw: bool = False, ready_every_boot: bool = False,
-               dsp_words=(), sample_requests: bool = False) -> str:
+               dsp_words=(), sample_requests: bool = False, core_words=()) -> str:
     p = to_wsl_path if wsl else str
     s, o, h = p(stage), p(out), p(HERE)
     model, log = ("RhythmDspStandIn.cs", "stand-in.txt") if stand_in else ("RhythmDspRecorder.cs", "trace.txt")
@@ -103,6 +103,9 @@ def build_resc(stage: Path, out: Path, boot_ms: int, ports: str, wsl: bool, stan
     for key, value in dsp_words:
         # A word only the DSP writes, preset in the stand-in (it answers reads with it until the main chip writes it).
         ready += f"sysbus.spi2.spi2Idle Poke 0x{key:06x} 0x{value:06x}\n"
+    for key, value in core_words:
+        # A word core 0's last program owns: answered as the emulated cores do from the third download on.
+        ready += f"sysbus.spi2.spi2Idle CoreWord 0x{key:06x} 0x{value:06x}\n"
     hooks = ""
     for port in ports:
         hooks += (f'sysbus SetHookBeforePeripheralWrite gpioPort{port} '
@@ -157,6 +160,8 @@ def run(args) -> int:
         sys.exit("--sample-requests goes with --stand-in")
     if args.dsp_word and not args.stand_in:
         sys.exit("--dsp-word goes with --stand-in")
+    if args.core_word and not (args.stand_in and args.ready_every_boot):
+        sys.exit("--core-word goes with --stand-in and --ready-every-boot (it counts the downloads)")
     if args.ready_every_boot and not args.stand_in:
         sys.exit("--ready-every-boot goes with --stand-in")
     if args.raw and not args.stand_in:
@@ -164,7 +169,8 @@ def run(args) -> int:
     ports = "" if args.no_gpio or (args.stand_in and not args.raw) else gpio_ports((stage / "panel-board.repl").read_text(encoding="utf-8", errors="replace"))
     resc.write_text(build_resc(stage, out, args.boot_ms, ports, wsl, args.stand_in, args.scenario,
                                 bool(args.card), args.raw, args.ready_every_boot,
-                                [parse_dsp_word(w) for w in args.dsp_word], args.sample_requests), encoding="utf-8")
+                                [parse_dsp_word(w) for w in args.dsp_word], args.sample_requests,
+                                [parse_dsp_word(w) for w in args.core_word]), encoding="utf-8")
     if wsl:
         cmd = ["wsl", "bash", "-c", f"cd {to_wsl_path(stage)} && {args.renode} --disable-xwt --plain --console {to_wsl_path(resc)}"]
     else:
@@ -614,6 +620,9 @@ def main(argv=None) -> int:
     r.add_argument("--sample-requests", action="store_true",
                    help="with --stand-in: answer the sample requests (0B:72F8, 0B:71D0..71D3) as the emulated cores do "
                         "(RhythmDspStandIn.AnswerSampleRequests)")
+    r.add_argument("--core-word", action="append", default=[], metavar="BANK:ADDR=VALUE",
+                   help="a word core 0's last program owns: from the third download on the stand-in answers it with "
+                        "VALUE (RhythmDspStandIn.CoreWord), as the emulated cores do")
     r.add_argument("--dsp-word", action="append", default=[], metavar="BANK:ADDR=VALUE",
                    help="with --stand-in: preset a DSP-owned word, e.g. 0b:71d2=000001 (hex, repeatable)")
     r.add_argument("--raw", action="store_true",

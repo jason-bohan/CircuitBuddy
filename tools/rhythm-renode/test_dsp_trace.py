@@ -239,6 +239,13 @@ class SessionTest(unittest.TestCase):
                             [(0x0B71D2, 1)])
         self.assertIn("ReadyAfterEveryDownload true", resc)
         self.assertIn("Poke 0x0b71d2 0x000001", resc)
+
+    def test_core_word_goes_into_the_script(self):
+        import dsp_trace as t
+        resc = t.build_resc(Path("/s"), Path("/o"), 100, "B", False, stand_in=True, ready_every_boot=True,
+                            core_words=[t.parse_dsp_word("0b:0111=000000")])
+        self.assertIn("CoreWord 0x0b0111 0x000000", resc)
+        self.assertNotIn("CoreWord", t.build_resc(Path("/s"), Path("/o"), 100, "B", False, stand_in=True))
         self.assertNotIn("ReadyAfterEveryDownload", t.build_resc(Path("/s"), Path("/o"), 100, "", False, True))
 
 

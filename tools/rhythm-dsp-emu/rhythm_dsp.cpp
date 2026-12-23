@@ -859,8 +859,9 @@ int main(int argc, char** argv)
 		std::array<std::map<uint32_t, uint64_t>, 2> c1WritePages, c1Periph;   // core 1: area<<24|page and area<<24|address -> writes
 		std::array<std::map<TWord, uint64_t>, 2> c1Pcs;
 		std::map<uint32_t, uint64_t> c0Periph;            // core 0: area<<24|address -> writes (by instruction)
-		std::map<uint64_t, uint64_t> c0SharedReadPcs;     // core 0: (area<<24 | 256-word block) << 16 | pc -> reads   // core 1's reads in the shared window, by area:address
-		auto noteShared = [&reads1, &sharedReads1, &shareExt, &memWords, &c1Phase, &c1WritePages, &c1Periph, &c0Periph, &c0SharedReadPcs](DSP& self, OperandDecoder& dec, Mirror& m, bool trackReads = false)
+		std::map<uint64_t, uint64_t> c0SharedReadPcs;     // core 0: (area<<24 | 256-word block) << 16 | pc -> reads
+		std::map<uint32_t, std::array<uint64_t, 3>> c0VoiceWords;   // core 0: voice-block word -> reads, non-zero reads, first pc   // core 1's reads in the shared window, by area:address
+		auto noteShared = [&reads1, &sharedReads1, &shareExt, &memWords, &c1Phase, &c1WritePages, &c1Periph, &c0Periph, &c0SharedReadPcs, &c0VoiceWords](DSP& self, OperandDecoder& dec, Mirror& m, bool trackReads = false)
 		{
 			if(self.getInstructionCounter() == m.last) return;
 			m.last = self.getInstructionCounter();
@@ -886,7 +887,18 @@ int main(int argc, char** argv)
 					const TWord a = OperandDecoder::address(op, self.readRegs());
 					const uint32_t ar = static_cast<uint32_t>(op.area) << 24;
 					if(op.wr && a >= 0xfff000) ++c0Periph[ar | a];
-					if(op.rd && a >= 0x30000 && a < 0x38000) ++c0SharedReadPcs[(ar | ((a >> 8) & 0xffff)) * 0x10000ull + pc];
+					if(op.rd && a >= 0x30000 && a < 0x38000)
+					{
+						++c0SharedReadPcs[(ar | ((a >> 8) & 0xffff)) * 0x10000ull + pc];
+						// per word of the voice blocks (0x030700-0x0308FF): reads, how many found it non-zero, first PC
+						if(a >= 0x30700 && a < 0x30900)
+						{
+							auto& w = c0VoiceWords[ar | a];
+							if(!w[0]) w[2] = pc;
+							++w[0];
+							if(self.memory().get(op.area == 'x' ? MemArea_X : MemArea_Y, a)) ++w[1];
+						}
+					}
 				}
 			if(trackReads)
 				for(const auto& op : d.ops)
@@ -1547,6 +1559,10 @@ int main(int argc, char** argv)
 			// shared-window reads by core 0, per 256-word block: total and the reading PCs (top 6)
 			std::map<uint32_t, std::vector<std::pair<uint64_t, TWord>>> byBlock;
 			for(const auto& kv : c0SharedReadPcs) byBlock[static_cast<uint32_t>(kv.first >> 16)].push_back({kv.second, static_cast<TWord>(kv.first & 0xffff)});
+			o << "CORE0_VOICE_WORDS (word=reads/nonzero_reads@first_pc)";
+			for(const auto& kv : c0VoiceWords)
+				o << " " << static_cast<char>(kv.first >> 24) << ":" << hex6(kv.first & 0xffffff) << "=" << kv.second[0] << "/" << kv.second[1] << "@" << hex6(static_cast<TWord>(kv.second[2]));
+			o << "\n";
 			o << "CORE0_SHARED_READS (block=total pcs)";
 			for(auto& b : byBlock)
 			{
