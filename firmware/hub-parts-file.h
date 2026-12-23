@@ -140,7 +140,8 @@ static void hpf_rack_forget(void){
         fm_lane[i].patch=(struct fm_patch){1,64,0,48};
         organ_settings(i,1,0);
     }
-    if(hub_focus>=2 && hub_focus<=7 && cb_slot_number==hub_focus && cb_page!=CB_KIT)hub_open(hub_focus);
+    if(hub_focus>=2 && hub_focus<=7 && cb_slot_number==hub_focus && cb_page!=CB_KIT &&
+       !(hub_focus==7 && hub_formant_owns()))hub_open(hub_focus);   /* the Rhythm's Formant keeps its page */
     cb_dirty=1;
 }
 
