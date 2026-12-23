@@ -225,7 +225,13 @@ class SessionTest(unittest.TestCase):
         for name, make in s.SCENARIOS.items():
             steps = make()
             self.assertTrue(steps, name)
-            self.assertTrue(all(kind in ("tick", "midi") for _, kind, _ in steps), name)
+            kinds = ("tick", "midi", "panel", "adc") if name in s.PANEL_SCENARIOS else ("tick", "midi")
+            self.assertTrue(all(kind in kinds for _, kind, _ in steps), name)
+        import dsp_trace as t
+        self.assertEqual(set(t.PANEL_SCENARIOS), set(s.PANEL_SCENARIOS))
+        stock = "spi2Idle: SPI.RhythmDspBusObserver @ spi2\nspi4Idle: Mocks.DummySPISlave @ spi4\n"
+        self.assertNotIn("panelKeys", t.recorder_panel_repl(stock, True))
+        self.assertIn("panelKeys: SPI.RhythmPanelKeys @ spi4", t.recorder_panel_repl(stock, True, True))
 
 
 class StandInRenodeTest(unittest.TestCase):

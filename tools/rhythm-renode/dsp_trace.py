@@ -30,17 +30,24 @@ RECORDER_SPI2 = "spi2Idle: SPI.RhythmDspRecorder @ spi2"
 STAND_IN_SPI2 = "spi2Idle: SPI.RhythmDspStandIn @ spi2"
 # PD0 pulses before each command frame, PD9 selects (docs/RHYTHM_DSP_LINK.md, first capture).
 STAND_IN_WIRING = "\ngpioPortD:\n    0 -> spi2Idle@0\n    9 -> spi2Idle@1\n"
+STOCK_SPI4 = "spi4Idle: Mocks.DummySPISlave @ spi4"
+PANEL_SPI4 = "panelKeys: SPI.RhythmPanelKeys @ spi4"
+PANEL_SCENARIOS = ("panelsweep", "adcsweep")
 STAGE_FILES = ("panel-board.repl", "flash-board.repl", "rhythm-usb.repl", "rhythm-panel.repl",
                "RhythmPanelADC.cs", "RhythmNor.cs", "STM32F7_QuadSPI.cs", "nor.bin", "rhythm.bin")
 
 
 # ---- run --------------------------------------------------------------------------------------------------------
 
-def recorder_panel_repl(stock: str, stand_in: bool = False) -> str:
+def recorder_panel_repl(stock: str, stand_in: bool = False, panel: bool = False) -> str:
     """The stage's panel description with the recorder (or the memory-backed stand-in, wired to PD0 and PD9) in place
-    of the one-word SPI2 stand-in."""
+    of the one-word SPI2 stand-in, and with panel, the front-panel switches (RhythmPanelKeys) on SPI4."""
     if stock.count(STOCK_SPI2) != 1:
         raise ValueError("rhythm-panel.repl has no single RhythmDspBusObserver on spi2")
+    if panel:
+        if stock.count(STOCK_SPI4) != 1:
+            raise ValueError("rhythm-panel.repl has no single idle SPI4 panel connector")
+        stock = stock.replace(STOCK_SPI4, PANEL_SPI4, 1)
     if stand_in:
         return stock.replace(STOCK_SPI2, STAND_IN_SPI2, 1).rstrip("\n") + "\n" + STAND_IN_WIRING
     return stock.replace(STOCK_SPI2, RECORDER_SPI2, 1)
@@ -77,6 +84,9 @@ def build_resc(stage: Path, out: Path, boot_ms: int, ports: str, wsl: bool, stan
     p = to_wsl_path if wsl else str
     s, o, h = p(stage), p(out), p(HERE)
     model, log = ("RhythmDspStandIn.cs", "stand-in.txt") if stand_in else ("RhythmDspRecorder.cs", "trace.txt")
+    keys = f"include @{h}/RhythmPanelKeys.cs\n" if scenario in PANEL_SCENARIOS else ""
+    # Panel scenarios use this checkout's panel models (settable ADC levels); others keep the stage's.
+    adc = h if scenario in PANEL_SCENARIOS else s
     if card:
         # As live_usb_bridge.py: the QSPI model goes in before the SD controller model, once.
         board = (f"include @{s}/STM32F7_QuadSPI.cs\ninclude @{h}/RhythmSDMMC.cs\n"
@@ -91,9 +101,9 @@ def build_resc(stage: Path, out: Path, boot_ms: int, ports: str, wsl: bool, stan
         hooks += (f'sysbus SetHookBeforePeripheralWrite gpioPort{port} '
                   f'"if offset in (0x14, 0x18): machine[\'sysbus.spi2.spi2Idle\'].Gpio(\'{port}\', offset, value)"\n')
     return f"""mach create "Rhythm DSP trace"
-include @{s}/RhythmPanelADC.cs
+include @{adc}/RhythmPanelADC.cs
 include @{h}/{model}
-{board}include @{s}/RhythmNor.cs
+{keys}{board}include @{s}/RhythmNor.cs
 {qspi}machine LoadPlatformDescription @{s}/flash-board.repl
 machine LoadPlatformDescription @{s}/rhythm-usb.repl
 machine LoadPlatformDescription @{o}/rhythm-panel-recorder.repl
@@ -118,7 +128,8 @@ def run(args) -> int:
         sys.exit(f"{out} exists: use a new output folder")
     out.mkdir(parents=True)
     (out / "rhythm-panel-recorder.repl").write_text(
-        recorder_panel_repl((stage / "rhythm-panel.repl").read_text(encoding="utf-8"), args.stand_in), encoding="utf-8")
+        recorder_panel_repl((stage / "rhythm-panel.repl").read_text(encoding="utf-8"), args.stand_in,
+                            args.scenario in PANEL_SCENARIOS), encoding="utf-8")
     wsl = _is_windows()
     if args.card:
         image = Path(args.card).resolve()
@@ -544,10 +555,12 @@ def main(argv=None) -> int:
     r.add_argument("--boot-ms", type=int, default=6000)
     r.add_argument("--no-gpio", action="store_true", help="skip the GPIO write hooks (faster)")
     r.add_argument("--timeout", type=float, default=3600)
-    r.add_argument("--scenario", choices=("default", "catalogue", "tracks", "files", "projects"), default="default",
+    r.add_argument("--scenario", choices=("default", "catalogue", "tracks", "files", "projects", "panelsweep", "adcsweep"), default="default",
                    help="catalogue: every CC on track 1, a level on every track, note numbers, program change; "
                         "tracks: level, pitch and filter on each track; files: version query and the stock file session; "
-                        "projects: project loads by Program Change on channel 16, a note after each")
+                        "projects: project loads by Program Change on channel 16, a note after each; "
+                        "panelsweep: each front-panel switch bit pressed once (adds RhythmPanelKeys on SPI4); "
+                        "adcsweep: each panel ADC input held high then low (this checkout's RhythmPanelADC)")
     r.add_argument("--card", help="SD card image to attach, read-only (writes stay in memory)")
     r.add_argument("--stand-in", action="store_true",
                    help="use the memory-backed stand-in (RhythmDspStandIn) instead of the recorder")

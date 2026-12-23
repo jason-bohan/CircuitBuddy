@@ -155,6 +155,21 @@ def serve_usb_bridge(machine, host="127.0.0.1", port=0, port_file=None, boot_ms=
                                     keys.PlayPressed = False
                                 in_pkts.extend(server.pump(230, 10))
                                 resp = {"ok": True, "ms": server.ms, "in_packets": in_pkts}
+                            elif cmd == "panel_press":
+                                # Hold any set of panel switches ([[scan position, bit], ...]) for hold_ms, then
+                                # release them and run after_ms more. RhythmPanelKeys.cs gives the positions.
+                                keys = machine["sysbus.spi4.panelKeys"]
+                                held = [(int(k[0]), int(k[1])) for k in req.get("keys", [])]
+                                for position, bit in held:
+                                    keys.Press(position, bit)
+                                try:
+                                    in_pkts = server.pump(int(req.get("hold_ms", 230)), 10)
+                                finally:
+                                    for position, bit in held:
+                                        keys.Release(position, bit)
+                                in_pkts.extend(server.pump(int(req.get("after_ms", 230)), 10))
+                                resp = {"ok": True, "ms": server.ms, "in_packets": in_pkts,
+                                        "scan_out": keys.LastScan}
                             elif cmd == "status":
                                 pc = int(machine.SystemBus.ReadDoubleWord(0xE000EDF0))  # just status
                                 resp = {

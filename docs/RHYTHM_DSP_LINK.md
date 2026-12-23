@@ -139,6 +139,20 @@ About every 3.9 s the main chip writes `004189` to Y:`0x0113..0x0115` of the sel
 
 Even when nothing happens the main chip reads Y:`0x002F` of the selected core about 6,600 times a second, and reads shared `0x371D5` and `0x30001` every 9 to 18 ms. The stand-in answers 0 to all of them, and the firmware carries on. During the boot download the main chip also writes PB10, PB11 and PB12 low and PE1, PE7, PE8 and PE9 high (OBS). Which of those reset the DSP or pick the boot mode is not yet known.
 
+### Panel switches
+
+`RhythmPanelKeys` on SPI4 answers the panel scan: 28 bytes per scan, four transfers of 7 bytes, the first of them switch bank 3. A switch is named here by its scan position (0-27) and bit, which is what `Press(position, bit)`, the `panel` scenario step and `renode_usb_server`'s `panel_press` command take. Found by pressing each bit on the emulator (`--scenario panelsweep`, 2026-12-23):
+
+| Position:bit | Behaviour on the emulator |
+| --- | --- |
+| 0:1 | Shift: SysEx `08 01` on press and `08 00` on release |
+| 0:6 | Play (logical button 17), as before |
+| 0:0, 0:2, 0:3, 0:4, 7:2, 7:3, 7:4 | view buttons: each reports a view code in Novation SysEx `04 <view> <sub>` (0x11, 0x0C, 0x0D, 0x0E, 0x02, 0x04, 0x05) |
+| 14:4, 14:5, 14:6, 21:3 | view `02` with sub-views 1 to 4 |
+| Shift with 7:3, Shift with 0:4 | views 0x09 and `0A 04` |
+
+The view codes are not yet tied to button names. No switch bit, and no panel ADC input held high (`--scenario adcsweep`, `RhythmPanelADC.SetLevel`), played a sound: the 32 velocity pads are not found yet. ADC unit 0 rank 7 held high makes the main chip write X:0015..0016 of core 0.
+
 ## What the emulator does today
 
 The first capture (2026-12-22) used `tools/rhythm-renode/dsp_trace.py run`. It recorded 17 simulated seconds: boot, USB, a note on every track, three velocities, nine CCs on track 1 at three values each, then Start and Stop. The tables above marked "first capture" come from it. Later runs used `--stand-in` with `--scenario catalogue` (every CC on track 1, note numbers, program change) and `--scenario tracks` (level, pitch and filter on each track).
