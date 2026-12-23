@@ -616,8 +616,22 @@ AudioRig.prototype.drum = function(sound, velocity, time, macros, lane) {
                 self.assertTrue(any(abs(t - hits[0]["time"] - 4.05) < 0.00001 for t in scheduled))
 
 
+    def test_stock_send_validation_rejects_invalid_values(self):
+        pattern = backbeat()
+        self.assertTrue(sim.valid_snapshot(pattern))  # Legacy project is dry.
+        for field in ("stockDelaySend", "stockReverbSend"):
+            for value in (-1, 128, 1.5, "12", True, None):
+                invalid = copy.deepcopy(pattern)
+                invalid["tracks"][2][field] = value
+                with self.subTest(field=field, value=value):
+                    self.assertFalse(sim.valid_snapshot(invalid))
+            for value in (0, 127):
+                valid = copy.deepcopy(pattern)
+                valid["tracks"][2][field] = value
+                self.assertTrue(sim.valid_snapshot(valid))
+
     @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"), "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
-    def test_track_fx_uses_independent_session_sends(self):
+    def test_track_fx_saves_independent_stock_sends(self):
         from playwright.sync_api import expect, sync_playwright
         with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:
             with pw.chromium.launch(channel=os.getenv("CB_BROWSER_CHANNEL") or None,
@@ -682,19 +696,204 @@ AudioRig.prototype.setRhythmSends = function(lane, sends) {
                 page.locator("#save").evaluate("(button) => button.click()")
                 expect(page.locator("#status")).to_contain_text("revision 2")
                 saved = call(url)["pattern"]
-                self.assertEqual(saved["tracks"], backbeat()["tracks"])
+                expected = backbeat()["tracks"]
+                expected[1]["stockDelaySend"] = 127
+                expected[3]["stockReverbSend"] = 1
+                self.assertEqual(saved["tracks"], expected)
                 self.assertEqual(saved["steps"], backbeat()["steps"])
                 for field in ("delay", "reverb", "laneMix", "rhythmSends"):
                     self.assertNotIn(field, saved)
+                # An unsaved edit is discarded when explicitly reloading.
+                page.get_by_role("slider", name="Track 2 delay send").press("Home")
                 page.locator("#load").evaluate("(button) => button.click()")
-                expect(knobs.nth(1)).to_have_value("0")
+                expect(knobs.nth(1)).to_have_value("127")
                 room.click()
+                expect(knobs.nth(3)).to_have_value("1")
+                expect(knobs.nth(1)).to_have_value("0")
+                page.locator("#newClearProject").evaluate("(button) => button.click()")
                 expect(knobs.nth(3)).to_have_value("0")
+                page.locator("#undoClearLab").evaluate("(button) => button.click()")
+                expect(knobs.nth(3)).to_have_value("1")
+                delay.click()
+                expect(knobs.nth(1)).to_have_value("127")
+                # A separate context cannot inherit any session/browser values.
+                fresh = browser.new_page(viewport={"width": 1320, "height": 1000})
+                fresh.route("**/audio.js", observe_sends)
+                fresh.goto(url + "/?card=sim&pattern=buddy-backbeat")
+                expect(fresh.locator("#status")).to_contain_text("revision 2")
+                fresh.locator("#fxView").click()
+                expect(fresh.get_by_role("slider", name="Track 2 delay send")).to_have_value("127")
+                fresh.get_by_role("button", name="Pad 18 · Small Room Reverb").click()
+                expect(fresh.get_by_role("slider", name="Track 4 reverb send")).to_have_value("1")
+                applied = fresh.evaluate("sendEdits")
+                self.assertIn([1, {"delay": 127, "reverb": 0}], applied)
+                self.assertIn([3, {"delay": 0, "reverb": 1}], applied)
+                fresh.close()
+                # Buddy's preview sends remain session-only, even on a project
+                # carrying stock send fields. A Buddy preview must not rewrite them.
+                buddy = browser.new_page(viewport={"width": 1320, "height": 1000})
+                buddy.goto(url + "/?card=sim&pattern=buddy-backbeat&keys=drums")
+                expect(buddy.locator("#status")).to_contain_text("revision 2")
+                buddy.locator("#fxView").click()
+                buddy_delay = buddy.get_by_role("slider", name="Track 2 delay send")
+                expect(buddy_delay).to_have_value("0")
+                buddy_delay.press("ArrowRight")
+                expect(buddy_delay).to_have_value("1")
+                buddy.locator("#load").evaluate("(button) => button.click()")
+                expect(buddy_delay).to_have_value("0")
+                buddy.close()
+                # Same behavior without a server-side simulated card:
+                # reopening a browser-saved pattern restores only explicit Save.
+                local = browser.new_page(viewport={"width": 1320, "height": 1000})
+                local.goto(url + "/?pattern=buddy-backbeat")
+                local.locator("#fxView").click()
+                local_delay = local.get_by_role("slider", name="Track 2 delay send")
+                local_delay.press("End")
+                local.locator("#save").evaluate("(button) => button.click()")
+                expect(local.locator("#status")).to_contain_text("Saved in this browser")
+                local_delay.press("Home")
+                local.reload()
+                local.locator("#load").evaluate("(button) => button.click()")
+                expect(local.locator("#status")).to_contain_text("Reloaded from this browser")
+                local.locator("#fxView").click()
+                expect(local_delay).to_have_value("127")
+                local.close()
                 page.locator("#bank button").nth(4).click()
                 expect(pads).to_be_hidden()
                 expect(knobs.nth(1)).to_have_attribute("aria-label", "Start")
                 self.assertEqual(call(url)["pattern"], saved)
                 self.assertEqual(errors, [])
+
+    def test_stock_mix_validation_rejects_invalid_values(self):
+        pattern = backbeat()
+        self.assertTrue(sim.valid_snapshot(pattern))
+        for field, lo, hi, default in (("stockMixerLevel", 0, 127, 100), ("stockMixerPan", -100, 100, 0)):
+            for value in (lo-1, hi+1, 1.5, "12", True, None):
+                invalid = copy.deepcopy(pattern)
+                invalid["tracks"][2][field] = value
+                with self.subTest(field=field, value=value):
+                    self.assertFalse(sim.valid_snapshot(invalid))
+            for value in (lo, hi, default):
+                valid = copy.deepcopy(pattern)
+                valid["tracks"][2][field] = value
+                self.assertTrue(sim.valid_snapshot(valid))
+
+    @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"), "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
+    def test_stock_mixer_levels_and_pan_saved(self):
+        from playwright.sync_api import expect, sync_playwright
+        with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:
+            with pw.chromium.launch(channel=os.getenv("CB_BROWSER_CHANNEL") or None,
+                                    executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None,
+                                    args=["--mute-audio"]) as browser:
+                page = browser.new_page(viewport={"width": 1320, "height": 1000})
+                def observe_mix(route):
+                    response = route.fetch()
+                    route.fulfill(response=response, body=response.text() + "\nwindow.mixerProbe=rig;")
+                call(url, backbeat())
+                page.route("**/lab.js", observe_mix)
+                page.goto(url + "/?card=sim&pattern=buddy-backbeat")
+                expect(page.locator("#status")).to_contain_text("revision 1")
+                def mixer(p):
+                    p.locator("#mixerKey").click()
+                def knob(p, lane, kind):
+                    return p.get_by_label(f"Track {lane} {kind}", exact=True)
+                def press(p, element):
+                    p.locator(element).evaluate("(button) => button.click()")
+                mixer(page)
+                expect(knob(page, 1, "level")).to_have_value("100")
+                knob(page, 2, "level").press("Home")
+                knob(page, 3, "level").press("End")
+                page.locator("#first").click()
+                knob(page, 3, "pan").press("Home")
+                knob(page, 4, "pan").press("End")
+                self.assertEqual(call(url)["pattern"], backbeat())
+                press(page, "#save")
+                expect(page.locator("#status")).to_contain_text("revision 2")
+                saved = call(url)["pattern"]
+                expected = backbeat()["tracks"]
+                expected[1]["stockMixerLevel"] = 0
+                expected[2].update(stockMixerLevel=127, stockMixerPan=-100)
+                expected[3]["stockMixerPan"] = 100
+                self.assertEqual(saved["tracks"], expected)
+                self.assertEqual(saved["steps"], backbeat()["steps"])
+
+                # An unsaved change, and New/Clear, must not alter the card.
+                knob(page, 4, "pan").press("Home")
+                press(page, "#load")
+                expect(knob(page, 4, "pan")).to_have_value("100")
+                press(page, "#newClearProject")
+                expect(knob(page, 4, "pan")).to_have_value("0")
+                page.locator("#second").click()
+                expect(knob(page, 2, "level")).to_have_value("100")
+                press(page, "#undoClearLab")
+                expect(knob(page, 2, "level")).to_have_value("0")
+                page.locator("#first").click()
+                expect(knob(page, 3, "pan")).to_have_value("-100")
+                self.assertEqual(call(url)["pattern"], saved)
+
+                fresh = browser.new_page(viewport={"width": 1320, "height": 1000})
+                fresh.route("**/lab.js", observe_mix)
+                fresh.goto(url + "/?card=sim&pattern=buddy-backbeat")
+                expect(fresh.locator("#status")).to_contain_text("revision 2")
+                # Render the restored mixer itself, before any new knob edits.
+                result = fresh.evaluate("""async () => {
+                    const c=new OfflineAudioContext(2,48000,48000), mix=mixerProbe.rhythmMixer;
+                    for(const [lane,at] of [[1,.05],[2,.30],[3,.60]]) {
+                      const o=c.createOscillator();o.frequency.value=440;
+                      o.connect(mix.input(c,c.destination,lane));o.start(at);o.stop(at+.15);
+                    }
+                    const out=await c.startRendering();
+                    return [.08,.33,.63].map(at=>[0,1].map(ch=>{
+                      const samples=out.getChannelData(ch).slice(at*48000,(at+.06)*48000);
+                      return Math.sqrt(samples.reduce((sum,v)=>sum+v*v,0)/samples.length);
+                    }));
+                }""")
+                self.assertLess(max(result[0]), 1e-6, result)
+                self.assertGreater(result[1][0], .5, result)
+                self.assertLess(result[1][1], 1e-6, result)
+                self.assertGreater(result[2][1], .5, result)
+                self.assertLess(result[2][0], 1e-6, result)
+                fresh.close()
+
+                # A Buddy view of this card must not restore or rewrite stock trims.
+                buddy = browser.new_page(viewport={"width": 1320, "height": 1000})
+                buddy.goto(url + "/?card=sim&pattern=buddy-backbeat&keys=drums")
+                expect(buddy.locator("#status")).to_contain_text("revision 2")
+                mixer(buddy)
+                expect(knob(buddy, 2, "level")).to_have_value("100")
+                knob(buddy, 2, "level").press("End")
+                press(buddy, "#load")
+                expect(knob(buddy, 2, "level")).to_have_value("100")
+                self.assertEqual(call(url)["pattern"], saved)
+                knob(buddy, 2, "level").press("End")
+                press(buddy, "#save")
+                expect(buddy.locator("#status")).to_contain_text("revision 3")
+                self.assertEqual(call(url)["pattern"]["tracks"], saved["tracks"])
+                buddy.close()
+
+                # Browser-only explicit Save/Load checks the JS validator too.
+                local = browser.new_page(viewport={"width": 1320, "height": 1000})
+                local.goto(url + "/?pattern=buddy-backbeat")
+                mixer(local)
+                knob(local, 2, "level").press("Home")
+                local.locator("#first").click()
+                knob(local, 3, "pan").press("End")
+                press(local, "#save")
+                expect(local.locator("#status")).to_contain_text("Saved in this browser")
+                local.reload()
+                press(local, "#load")
+                expect(local.locator("#status")).to_contain_text("Reloaded from this browser")
+                mixer(local)
+                expect(knob(local, 2, "level")).to_have_value("0")
+                local.locator("#first").click()
+                expect(knob(local, 3, "pan")).to_have_value("100")
+                local.evaluate("""() => {
+                    const key='circuitbuddy.pattern.v3', p=JSON.parse(localStorage.getItem(key));
+                    p.tracks[2].stockMixerPan=101;localStorage.setItem(key,JSON.stringify(p));
+                }""")
+                press(local, "#load")
+                expect(local.locator("#status")).to_contain_text("Could not read saved pattern")
+                expect(knob(local, 3, "pan")).to_have_value("100")
 
     @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"), "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
     def test_buddy_mixer_knobs_target_sample_lanes_and_keep_gestures_separate(self):

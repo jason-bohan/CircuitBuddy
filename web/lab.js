@@ -296,6 +296,32 @@ function writeEditorStep(n,step){
  else steps[n]=step;
 }
 const mixer=$("panelMixer"),laneMix=Array.from({length:8},()=>({volume:100,pan:0,delay:0,reverb:0}));
+// Stock Track FX belongs to the project; the Buddy preview remains session-only.
+const stockSendFields={delay:"stockDelaySend",reverb:"stockReverbSend"};
+function restoreTrackSends(source){
+ rig.resetRhythmSends();
+ laneMix.forEach((mix,lane)=>{
+   const delay=rig.stockSampleTuning()?source[lane].stockDelaySend??0:0;
+   const reverb=rig.stockSampleTuning()?source[lane].stockReverbSend??0:0;
+   Object.assign(mix,{delay,reverb});
+   if(delay||reverb)rig.setRhythmSends(lane,{delay,reverb});
+ });
+}
+// Persist the stock project mixer, while leaving Buddy's live trims transient.
+const stockMixFields={volume:"stockMixerLevel",pan:"stockMixerPan"};
+const stockMixDefaults={volume:100,pan:0};
+// Explicit synth-demo entry points use the existing transient Buddy mixer even
+// when showing the stock pad bank. Ordinary stock project entry owns base trims.
+const stockMixerPersistence=()=>rig.stockSampleTuning()&&
+ !["organ","rings"].includes(query.get("engine"))&&query.get("view")!=="rings";
+function restoreTrackMix(source){
+ laneMix.forEach((mix,lane)=>{
+   const volume=stockMixerPersistence()?source[lane].stockMixerLevel??100:100;
+   const pan=stockMixerPersistence()?source[lane].stockMixerPan??0:0;
+   Object.assign(mix,{volume,pan});
+   rig.setRhythmMix(lane,{volume,pan:pan/100});
+ });
+}
 let sendFamily="delay",mixerMacroPage="volume";
 let tracks=names.map((_,i)=>({macro:[...defaults],mute:false,color:colours[i],sound:i}));
 // Explicit stock lengths are per lane. Unedited browser demos keep their
@@ -358,8 +384,8 @@ const inPadMotion=()=>padSelected()&&editPage==="padMotion"&&!mixer.open;
 const mixerPads=()=>mixer.open&&!buddyPlayRack&&view==="Steps";
 const stockMixerArrows=()=>mixerPads()&&!modulePanel;
 const mixerHint=()=>"Knobs 1–8: "+(stockMixerArrows()?
- (mixerMacroPage==="pan"?"Pan · Up returns to Level.":"Level · Down opens Pan."):
- "Rhythm sample levels. Hold Shift for pan.")+" Session only; these trims are not saved.";
+ (mixerMacroPage==="pan"?"Pan · Hold Clear and turn clockwise to center · Up returns to Level.":"Level · Down opens Pan."):
+ "Rhythm sample levels. Hold Shift for pan.")+(stockMixerPersistence()?" Saved with project.":" Session only; these trims are not saved.");
 const pendingMixerMutes=new Map();
 function cancelMixerMutes(){
  if(!pendingMixerMutes.size)return false;
@@ -1339,7 +1365,7 @@ function render(){
    pageKey.removeAttribute("aria-label");
  }
  const clear=$("clearKey");
- clear.title=motion?"Clear this motion point":stock?"Hold Clear and press a step pad · Shift + Clear: metronome":"Hold Clear and press a step pad";
+ clear.title=motion?"Clear this motion point":stockMixerArrows()&&mixerMacroPage==="pan"?"Hold Clear and turn a Pan knob clockwise to center":stock?"Hold Clear and press a step pad · Shift + Clear: metronome":"Hold Clear and press a step pad";
  if(stock&&shiftHeld())clear.dataset.clickState=stockClickEnabled?"on":"off";
  else delete clear.dataset.clickState;
  $("duplicateKey").title=motion?"Copy this point to the selected empty destination":"Hold Duplicate, then press a source and destination steps on the same lane";
@@ -1504,7 +1530,7 @@ function render(){
  const stockFxView=view==="TrackFX"||view==="SideChain";
  $("fxView").classList.toggle("active",stockFxView);$("fxView").setAttribute("aria-pressed",stockFxView);
  const recState=(organArmed||padArmed||rings.recording||bassArmed)?" · REC ARMED":"";
- $("viewInfo").textContent=(view==="Tempo"?`Tempo/Swing · ${bpm()} BPM · Swing ${stockSwing}% · Click ${stockClickLevel}%`:view==="DrumPads"?"Live Drum Pads · "+(stockFixedVelocity?"Fixed at 96":"Variable velocity")+(stockDrumRecordArmed?(clock===null?" · Armed · Press Play":" · Recording taps and repeats"):" · Audition only"):view==="TrackFX"?"Track FX · "+(sendFamily==="delay"?"Delay":"Reverb")+" sends · Session only":view==="FX"?"Demo pack: hold pads 25–28 for 1/4–1/32 Gater. Latest hold wins. Pad 16 latches for this view only. Other effects are not implemented.": (buddyPlayRack?"Buddy Grid · Track 1 Drum Kit · Sounds ":"Tracks ")+(Math.floor(tr/4)*4+1)+"–"+(Math.floor(tr/4)*4+4)+" · Steps "+(page*8+1)+"–"+(page*8+8)+(buddyPlayRack?(kitFollow?" · Follow ON":" · Pinned (tap Patterns to follow)"):""))+recState;
+ $("viewInfo").textContent=(view==="Tempo"?`Tempo/Swing · ${bpm()} BPM · Swing ${stockSwing}% · Click ${stockClickLevel}%`:view==="DrumPads"?"Live Drum Pads · "+(stockFixedVelocity?"Fixed at 96":"Variable velocity")+(stockDrumRecordArmed?(clock===null?" · Armed · Press Play":" · Recording taps and repeats"):" · Audition only"):view==="TrackFX"?"Track FX · "+(sendFamily==="delay"?"Delay":"Reverb")+" sends · "+(rig.stockSampleTuning()?"Saved with project":"Session only"):view==="FX"?"Demo pack: hold pads 25–28 for 1/4–1/32 Gater. Latest hold wins. Pad 16 latches for this view only. Other effects are not implemented.": (buddyPlayRack?"Buddy Grid · Track 1 Drum Kit · Sounds ":"Tracks ")+(Math.floor(tr/4)*4+1)+"–"+(Math.floor(tr/4)*4+4)+" · Steps "+(page*8+1)+"–"+(page*8+8)+(buddyPlayRack?(kitFollow?" · Follow ON":" · Pinned (tap Patterns to follow)"):""))+recState;
  paintSideChain(cueOverlay||packPicker?.active());
  if(samplePads)$("viewInfo").textContent="Track "+(tr+1)+" · Sample · Hold a sound, tap a step";
  paintExpandedNote(cueOverlay||packPicker?.active());
@@ -1821,10 +1847,36 @@ function changeDial(i,target,value){
  }else if(kind==="macro"){tracks[lane].macro[i]=v;dirty();}
  else{
    laneMix[lane][kind]=v;
-   if(kind==="delay"||kind==="reverb")rig.setRhythmSends(lane,{[kind]:v});
-   else rig.setRhythmMix(lane,{[kind]:kind==="pan"?v/100:v});
+   if(kind==="delay"||kind==="reverb"){
+     if(rig.stockSampleTuning()){
+       const field=stockSendFields[kind],track=tracks[lane];
+       if((track[field]??0)!==v){
+         if(v===0)delete track[field];else track[field]=v;
+         dirty();
+       }
+     }
+     rig.setRhythmSends(lane,{[kind]:v});
+   }else{
+     if(stockMixerPersistence()){
+       const field=stockMixFields[kind],track=tracks[lane],fallback=stockMixDefaults[kind];
+       if((track[field]??fallback)!==v){
+         if(v===fallback)delete track[field];else track[field]=v;
+         dirty();
+       }
+     }
+     rig.setRhythmMix(lane,{[kind]:kind==="pan"?v/100:v});
+   }
  }
  render();
+}
+// Stock Mixer Clear + clockwise centers one track. Counterclockwise is the
+// real Rhythm's automation-delete gesture; don't turn the pan or pretend to
+// delete automation in this preview. A completed center gesture is immediate.
+const stockClearPan=target=>clearHeld&&stockMixerArrows()&&mixerMacroPage==="pan"&&target.kind==="pan";
+function clearPanTurn(i,target,direction){
+ if(direction>0){
+   if(dialValue(i,target)!==0){changeDial(i,target,0);msg("Track "+(i+1)+" pan centered");}
+ }else if(direction<0)msg("Pan automation deletion is not implemented in this simulator.");
 }
 function cancelDials(){for(const dial of dials)dial.cancel();}
 for(let i=0;i<8;i++){
@@ -1888,9 +1940,21 @@ for(let i=0;i<8;i++){
    }
    pointer.style.transform="rotate("+(-125+250*(v-min)/Math.max(1,max-min))+"deg)";
  };
- range.oninput=()=>changeDial(i,drag?.target??dialTarget(i),Number(range.value));
+ range.oninput=()=>{
+   const target=drag?.target??dialTarget(i),value=Number(range.value);
+   if(stockClearPan(target)){
+     clearPanTurn(i,target,Math.sign(value-dialValue(i,target)));paint();return;
+   }
+   changeDial(i,target,value);
+ };
  range.onkeydown=e=>{
    const target=dialTarget(i,e.shiftKey);
+   if(stockClearPan(target)){
+     const direction=["ArrowUp","ArrowRight","PageUp","End"].includes(e.key)?1:
+       ["ArrowDown","ArrowLeft","PageDown","Home"].includes(e.key)?-1:0;
+     if(direction){e.preventDefault();e.stopPropagation();clearPanTurn(i,target,direction);}
+     return;
+   }
    const trim=stockTrimDial(i,target);
    if(target.kind!=="stockTune"&&!trim)return;
    const direction=["ArrowUp","ArrowRight"].includes(e.key)?1:["ArrowDown","ArrowLeft"].includes(e.key)?-1:0;
@@ -1912,10 +1976,17 @@ for(let i=0;i<8;i++){
    if(target.kind==="unused")return;
    e.preventDefault();pointer.setPointerCapture(e.pointerId);
    const fine=stockTrimDial(i,target)&&(shiftHeld()||e.shiftKey);
-   drag={id:e.pointerId,target,y:e.clientY,v:dialValue(i,target),fine};paint();
+   drag={id:e.pointerId,target,y:e.clientY,lastY:e.clientY,v:dialValue(i,target),fine,clearPan:stockClearPan(target)};paint();
  };
  pointer.onpointermove=e=>{
    if(drag?.id!==e.pointerId)return;
+   const direction=Math.sign(drag.lastY-e.clientY);
+   drag.lastY=e.clientY;
+   if(stockClearPan(drag.target))drag.clearPan=true;
+   if(drag.clearPan){
+     if(stockClearPan(drag.target))clearPanTurn(i,drag.target,direction);
+     return; // Do not resume the original absolute drag after releasing Clear.
+   }
    const dy=drag.y-e.clientY;
    const delta=drag.fine?Math.trunc(dy/STOCK_TRIM_FINE_RATIO):dy*(drag.target.step??1);
    const next=drag.v+delta;
@@ -3464,6 +3535,7 @@ mixer.addEventListener("close",()=>{if(!mixer.open){cancelMixerMutes();cancelDia
 window.addEventListener("keydown",e=>{if(e.key==="Escape"&&cancelMixerMutes())render();});
 function closeMixer(){
  if(!mixer.open)return;
+ if(clearHeld)cancelClearState();
  cancelMixerMutes();mixer.close();cancelDials();
 }
 function openMixer(){
@@ -3688,7 +3760,7 @@ const cancelClear=bindHeldButton(clearKey,{
      msg(stockClickEnabled?"Metronome on":"Metronome off");render();
      return;
    }
-   if((view==="Steps"&&!mixer.open)||stockStepPageAvailable()){cancelDuplicateState();clearHeld=true;paintClear();}
+   if((view==="Steps"&&!mixer.open)||stockStepPageAvailable()||stockMixerArrows()&&mixerMacroPage==="pan"){cancelDuplicateState();clearHeld=true;paintClear();}
  },
  release(){clearHeld=false;paintClear();}
 });
@@ -3769,7 +3841,7 @@ function rhythmArrow(delta){
  if(packPicker?.bank(delta))return;
  if(stockMixerArrows()){
    const next=delta>0?"pan":"volume";
-   if(mixerMacroPage!==next){cancelDials();mixerMacroPage=next;render();}
+   if(mixerMacroPage!==next){if(clearHeld)cancelClearState();cancelDials();mixerMacroPage=next;render();}
    return;
  }
  if(view==="SideChain"){
@@ -4153,6 +4225,8 @@ async function loadProject(initial=false){if(cardBusy)return;pendingDrumRecord.c
  }
  if(p.version!==3||!int(p.patternLength,8,64)||p.patternLength%8||!validSteps(p.steps,8*stride)||!Array.isArray(p.tracks)||p.tracks.length!==8||!p.tracks.every(t=>t&&typeof t.mute==="boolean"&&/^#[0-9a-f]{6}$/i.test(t.color)&&Array.isArray(t.macro)&&t.macro.length===8&&t.macro.every(v=>int(v,0,127))))throw Error();
  p.tracks.forEach((t,i)=>{if(t.sound===undefined)t.sound=i;if(!int(t.sound,0,7)||(t.sampleMode!==undefined&&!stockSampleModes.includes(t.sampleMode))||(t.sampleReverse!==undefined&&typeof t.sampleReverse!=="boolean")
+  ||(t.stockMixerLevel!==undefined&&!int(t.stockMixerLevel,0,127))||(t.stockMixerPan!==undefined&&!int(t.stockMixerPan,-100,100))
+  ||(t.stockDelaySend!==undefined&&!int(t.stockDelaySend,0,127))||(t.stockReverbSend!==undefined&&!int(t.stockReverbSend,0,127))
   ||(t.sideChainPreset!==undefined&&!int(t.sideChainPreset,0,7))||(t.sideChainSource!==undefined&&!int(t.sideChainSource,0,7))
   ||(t.sampleBeatMatch!==undefined&&!validBeatMatch(t.sampleBeatMatch))
   ||(t.sampleNoteMode!==undefined&&!["keyboard","slice"].includes(t.sampleNoteMode))
@@ -4201,11 +4275,8 @@ async function loadProject(initial=false){if(cardBusy)return;pendingDrumRecord.c
  for(const name of Object.keys(engineArps))engineArps[name]=p.engineArps?.[name]??p.arpMode??0;
  setLabEngine(focus);organ={...restoredOrgan};rig.setOrgan(organ);
  clearGridPerformance();cancelDials();
- sendFamily="delay";rig.resetRhythmSends();
- laneMix.forEach((mix,lane)=>{
-   Object.assign(mix,{volume:100,pan:0,delay:0,reverb:0});
-   rig.setRhythmMix(lane,{volume:mix.volume,pan:mix.pan});
- });
+ sendFamily="delay";restoreTrackSends(p.tracks);
+ restoreTrackMix(p.tracks);
  if(!initial)stop();
  bassLoop=restoredBass;
  modulePanel?.setTrackTwoEngine?.(trackTwoEngine);
@@ -4262,6 +4333,8 @@ if(newClearBtn){
   patternLength=16;stockSwing=50;
   steps=Array.from({length:8*stride},()=>({on:false,velocity:96,repeats:1}));
   tracks=names.map((_,i)=>({macro:[...defaults],mute:false,color:colours[i],sound:i}));
+  if(rig.stockSampleTuning())restoreTrackSends(tracks);
+  if(stockMixerPersistence())restoreTrackMix(tracks);
   fillEdits=Array(128).fill(null);
   trackTwoAssigned=false;trackTwoEngine="WTS";bassCutoff=62;bassResonance=38;
   organLoop=new OrganLoop(16);bassLoop=new OrganLoop(16);padLoop=new OrganLoop(16);padMotion={};
@@ -4281,6 +4354,8 @@ if(undoClearLabBtn){
   const b=clearedLabBackup;clearedLabBackup=null;
   cancelSampleRec();stop();cancelAll();clearGridPerformance();cancelDials();
   patternLength=b.patternLength;stockSwing=b.stockSwing;$("tempo").value=b.bpm;steps=b.steps;tracks=b.tracks;fillEdits=b.fillEdits;
+  if(rig.stockSampleTuning())restoreTrackSends(tracks);
+  if(stockMixerPersistence())restoreTrackMix(tracks);
   setEffect(b.fx);rig.setFxRack(r=>Object.assign(r,b.fxRack));fxLocks=FxLockStore.load(b.fxLocks);fxLockSession=new FxLockSession(fxLocks);chorus=b.chorus;rig.setChorus(chorus);setTape(b.tape);scan=b.scan;rig.setScan(scan);
   organ=b.organ;rig.setOrgan(organ);
   organLoop=OrganLoop.load(b.organLoop);bassLoop=OrganLoop.load({...b.bassLoop,rotor:{}});

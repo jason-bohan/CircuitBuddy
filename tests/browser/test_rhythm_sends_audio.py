@@ -200,7 +200,7 @@ class TestRhythmSendsAudio(unittest.TestCase):
                         response = route.fetch()
                         route.fulfill(response=response, body=response.text() + "\nwindow.wetProbe={rig,stop};")
 
-                    for mode in ("dry", "down", "stop", "bad-load", "load", "new-send"):
+                    for mode in ("dry", "down", "stop", "bad-load", "bad-send", "load", "new-send", "saved-send"):
                         with browser.new_context() as context:
                             page = context.new_page()
                             page.route("**/lab.js", instrument)
@@ -212,9 +212,11 @@ class TestRhythmSendsAudio(unittest.TestCase):
                               document.querySelector('#save').click();
                               const project=JSON.parse(localStorage.getItem('circuitbuddy.pattern.v3'));
                               if(!project || project.version!==3) throw Error('failed to prepare project');
-                              project.bpm=mode==='load'||mode==='new-send'?60:120;
+                              project.bpm=['load','new-send','saved-send'].includes(mode)?60:120;
                               project.steps.forEach(step=>step.on=false);
                               if(mode==='bad-load') project.version=99;
+                              if(mode==='bad-send') project.tracks[0].stockDelaySend=128;
+                              if(mode==='saved-send') Object.assign(project.tracks[0],{stockDelaySend:127,stockReverbSend:127});
                               localStorage.setItem('circuitbuddy.pattern.v3',JSON.stringify(project));
 
                               rig.ctx=ctx;rig.filter=ctx.createBiquadFilter();
@@ -232,8 +234,8 @@ class TestRhythmSendsAudio(unittest.TestCase):
                               await paused;
                               if(mode==='down')rig.setRhythmSends(0,{delay:0,reverb:0});
                               if(mode==='stop')stop();
-                              if(['load','bad-load','new-send'].includes(mode))document.querySelector('#load').click();
-                              if(mode==='load'||mode==='new-send'){
+                              if(['load','bad-load','bad-send','new-send','saved-send'].includes(mode))document.querySelector('#load').click();
+                              if(['load','new-send','saved-send'].includes(mode)){
                                 if(mode==='new-send')rig.setRhythmSends(0,{delay:127,reverb:127});
                                 rig.drum(0,127,.68,vars,0);
                               }
@@ -260,11 +262,11 @@ class TestRhythmSendsAudio(unittest.TestCase):
                 thread.join()
 
         for ch in range(2):
-            for mode in ("down", "stop", "bad-load"):
+            for mode in ("down", "stop", "bad-load", "bad-send"):
                 for name, level in (("room", 0.001), ("echo", 0.01), ("feedback", 0.001)):
                     self.assertGreater(modes[mode][name][ch], level, (mode, name, ch, modes[mode]))
             self.assertLess(modes["dry"]["stale"][ch], 1e-6, modes["dry"])
-            for mode in ("load", "new-send"):
+            for mode in ("load", "new-send", "saved-send"):
                 self.assertIn("Reloaded from this browser", modes[mode]["status"])
                 self.assertLess(modes[mode]["stale"][ch], 1e-6, (mode, ch, modes[mode]))
                 self.assertGreater(modes[mode]["dryHit"][ch], 0.02, (mode, ch, modes[mode]))
@@ -272,7 +274,9 @@ class TestRhythmSendsAudio(unittest.TestCase):
             # small decay without allowing a wet room return.
             self.assertLess(modes["load"]["newRoom"][ch], 1e-4, modes["load"])
             self.assertLess(modes["load"]["newEcho"][ch], 1e-6, modes["load"])
-            self.assertGreater(modes["new-send"]["newRoom"][ch], 0.001, modes["new-send"])
-            self.assertLess(modes["new-send"]["fastEcho"][ch], 0.0005, modes["new-send"])
-            self.assertGreater(modes["new-send"]["newEcho"][ch], 0.01, modes["new-send"])
-        self.assertIn("Could not read saved pattern", modes["bad-load"]["status"])
+            for mode in ("new-send", "saved-send"):
+                self.assertGreater(modes[mode]["newRoom"][ch], 0.001, modes[mode])
+                self.assertLess(modes[mode]["fastEcho"][ch], 0.0005, modes[mode])
+                self.assertGreater(modes[mode]["newEcho"][ch], 0.01, modes[mode])
+        for mode in ("bad-load", "bad-send"):
+            self.assertIn("Could not read saved pattern", modes[mode]["status"])
