@@ -359,9 +359,12 @@ function buildMockCase() {
     "Shift + Duplicate mutates only in a stock step view");
   assert.match(lab, /if\(shiftHeld\(\)\|\|e\.shiftKey\)\{openExpandedNote\(\);return;\}openSequencer\(\);/,
     "Shift + Note opens the stock audition keyboard without replacing plain Note");
-  for (const label of ["Setup", "Side Chain"]) {
-    assert.ok(lab.includes(`${label} is not implemented in the simulator.`), `Stock unimplemented shift message for ${label}`);
-  }
+  assert.match(lab, /if\(shiftHeld\(\)\|\|e\.shiftKey\)\{if\(rig\.stockSampleTuning\(\)\)openStockSetup\(\);else msg\("Setup is only available in the stock simulator\."\);return;\}/,
+    "Stock Shift + Save opens Setup, without allowing it in Buddy mode");
+  assert.match(lab, /if\(view==="Setup"\)\{closeStockSetup\(\);return;\}/,
+    "Play exits stock Setup rather than starting transport");
+  assert.match(lab, /if\(rig\.stockSampleTuning\(\)\)openSideChain\(\);\s*else msg\("Side Chain is not implemented in the simulator\."\);/,
+    "Stock Shift + FX opens Side Chain while Buddy retains its unavailable message");
 }
 
 console.log("Circuit Rhythm simulator parity checks passed");

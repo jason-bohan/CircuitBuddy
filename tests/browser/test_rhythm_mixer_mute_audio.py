@@ -534,7 +534,7 @@ class TestRhythmMixerMutePads(unittest.TestCase):
                     pan7.press("ArrowRight")
                     expect(pan7).to_have_value("0")
                     expect(pan7).to_have_attribute("aria-valuetext", "Center")
-                    # Anticlockwise is the unimplemented automation-delete gesture,
+                    # Anticlockwise requests automation deletion; this lane has none,
                     # not a normal detent. It must not move the trim.
                     pan8.press("ArrowLeft")
                     expect(pan8).to_have_value("-99")
