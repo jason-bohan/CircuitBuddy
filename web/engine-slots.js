@@ -451,6 +451,8 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       fm.send(bandMessage(0,"")); // A previous launch may still have a timed banner.
     }
     dropUndo();leave();for(const s of slots)if(s)s.take.silence();
+    // A later attachment can reuse the same pack and slot.
+    clearedBackup=null;
     key=next;slots=[];primaryPatch=initialWTS();arpModes.fill(0);kitSounds.fill(0);kitBars=0;rackFocus=-1;wtsBars=1;
     if(!key){publishRack();return;}
     const primaryDraft=storage.getItem("CircuitBuddy.Jacquard."+b.pack+"."+b.project);
@@ -1033,6 +1035,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
   function restore(saved){
     project();if(!key)return;
     validateSlots(saved);
+    clearedBackup=null; // The restored arrangement replaces the previous clear history.
     const b=kit.binding();
     fm.send([...header,80,b.pack,b.project,1,247]);
     primaryPatch=saved[1]?.patch.slice()||initialWTS();
