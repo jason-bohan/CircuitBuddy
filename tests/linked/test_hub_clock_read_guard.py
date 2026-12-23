@@ -7,12 +7,12 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-from chain import Chain, build_serve_host  # noqa: E402
-from hub_walkthrough import CB_FILES, CB_PACKS, CB_DRUM  # noqa: E402
-from rhythm_card import FILE  # noqa: E402
+from chain import Chain, build_serve_host
+from hub_walkthrough import CB_DRUM, CB_FILES, CB_PACKS
+from rhythm_card import FILE
 
 try:
-    import unicorn  # noqa: F401
+    import unicorn
 except ImportError:
     unicorn=None
 
@@ -146,6 +146,87 @@ class HubClockReadGuard(unittest.TestCase):
                                          for _, way, m in c.hub_log[start:] if way == "F->R"), 1)
                     self.assertEqual(c.fm1_value("cb_rows"), 1)
                 finally:
+                    c.close()
+
+    def test_library_replies_in_same_drain_as_external_clock_cancel(self):
+        for view, op, job in (("packs", 64, 19), ("packs", 11, 19),
+                              ("files", 64, 20), ("files", 11, 20),
+                              ("preview", 64, 21)):
+            for status, stopped, short_pulse in ((0xfa, False, False), (0xfb, False, False),
+                                                 (0xf8, False, False), (0xf8, True, False),
+                                                 (0xfa, False, True)):
+                with self.subTest(view=view, op=op, status=status, stopped=stopped,
+                                  short_pulse=short_pulse):
+                    c = Chain(self.host, {}, card=CARD, hub=True)
+                    self.addCleanup(c.close)
+                    c.pump(300)
+                    if view in ("files", "preview"):
+                        c.fm1_tap("EDIT"); c.pump(500)
+                        self.assertEqual(c.fm1_value("cb_page"), CB_PACKS)
+                    if view == "preview":
+                        c.fm1_tap("SEL"); c.pump(500)
+                        self.assertEqual(c.fm1_value("cb_page"), CB_FILES)
+                    if stopped:
+                        c._hub_in([0xfc]); c.pump(20)
+                    held = []
+                    answer = c.card.answer
+                    before = dict(c.card.samples)
+                    reads = len(c.card.reads)
+
+                    def delay(msg, answer=answer, op=op, held=held):
+                        replies = answer(msg)
+                        if msg[:8] == PREFIX + [op] and not held:
+                            held.extend(replies or [])
+                            return []
+                        return replies
+
+                    c.card.answer = delay
+                    c.fm1_tap({"packs": "EDIT", "files": "SEL", "preview": "PLAY"}[view])
+                    for _ in range(25):
+                        c.pump(80)
+                        if held:
+                            break
+                    self.assertTrue(held, c.hub_log_text(30))
+                    self.assertEqual(c.fm1_value("direct_job"), job)
+                    self.assertTrue(c.card.session)
+                    self.assertEqual(c.fm1_value("guard_lease"), 1)
+                    c.card.answer = answer
+                    start = len(c.hub_log)
+                    c._hub_in([status])
+                    if short_pulse:
+                        c._hub_in([0xfc])  # both realtime bytes and old reply in this drain
+                    for packet in held:
+                        c._hub_in(packet)
+                    c.pump(500)
+                    wire = [m for _, way, m in c.hub_log[start:] if way == "F->R"]
+                    self.assertFalse(c.card.session)
+                    self.assertEqual(c.fm1_value("guard_lease"), 0)
+                    self.assertEqual(c.fm1_value("direct_job"), 0)
+                    if not stopped:
+                        self.assertFalse(any(m[:8] in (PREFIX + [11], PREFIX + [1])
+                                             for m in wire), wire)
+                        self.assertEqual(wire.count(PREFIX + [65, 247]), 1)
+                        self.assertEqual(c.fm1_value("cb_rows"), 2 if view == "preview" else 0)
+                        self.assertEqual(c.fm1_value("guard_preview"), 0)
+                        self.assertEqual(len(c.card.reads), reads)
+                        c.pump(1000)
+                        self.assertEqual(len(c.card.reads), reads)
+                        self.assertFalse(c.card.session)
+                        if not short_pulse:
+                            c._hub_in([0xfc]); c.pump(50)
+                        c._hub_in([0xf8]); c.pump(50)
+                        # Explicitly reopen, rather than trusting a canceled list.
+                        c.fm1_tap("EDIT"); c.pump(500)
+                        self.assertEqual(c.fm1_value("cb_rows"), 1)
+                        if view in ("files", "preview"):
+                            c.fm1_tap("SEL"); c.pump(500)
+                        if view == "preview":
+                            c.fm1_tap("PLAY"); c.pump(500)
+                    self.assertEqual(c.fm1_value("cb_rows"), 1 if view == "packs" else 2)
+                    self.assertEqual(len(c.card.reads), reads + (view == "preview"))
+                    self.assertFalse(c.card.session)
+                    self.assertEqual(c.card.writes, [])
+                    self.assertEqual(c.card.samples, before)
                     c.close()
 
     def test_clock_only_arriving_mid_preview_cancels_lease_and_late_data(self):

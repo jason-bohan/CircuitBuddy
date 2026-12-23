@@ -9,12 +9,12 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from chain import Chain, build_serve_host  # noqa: E402
-from hub_walkthrough import CB_FILES, CB_PACKS, CB_RESAMPLE, CB_SYNTH, CB_WAVE  # noqa: E402
-from rhythm_card import FILE, wav  # noqa: E402
+from chain import Chain, build_serve_host
+from hub_walkthrough import CB_FILES, CB_PACKS, CB_RESAMPLE, CB_SYNTH, CB_WAVE
+from rhythm_card import FILE, wav
 
 try:
-    import unicorn  # noqa: F401
+    import unicorn
 except ImportError:
     unicorn = None
 
@@ -256,6 +256,80 @@ class HubRegionCopy(unittest.TestCase):
         self.assertEqual(c.fm1_value("cb_page"),CB_RESAMPLE)
         self.assertEqual(self.take(c),(320,self.pcm_hash(changed[320:640]),changed[320],changed[639]))
         self.assertEqual(c.fm1_value("lib_page_leased"),0)
+
+    def test_external_start_before_copy_open_ack_preserves_take(self):
+        c = self.resample()
+        old = self.take(c)
+        self.overview(c); self.select(c)
+        answer = c.card.answer
+        held = []
+        prefix = [0xf0, *FILE]
+
+        def delay(msg):
+            replies = answer(msg)
+            if msg[:8] == prefix + [64] and not held:
+                held.extend(replies or [])
+                return []
+            return replies
+
+        c.card.answer = delay
+        c.fm1_tap("SEL"); c.pump(100)
+        self.assertTrue(held)
+        self.assertTrue(c.card.session)
+        c.card.answer = answer
+        start = len(c.hub_log)
+        c._hub_in([0xfa])
+        for packet in held:
+            c._hub_in(packet)
+        c.pump(150)
+        sent = [m for _, way, m in c.hub_log[start:] if way == "F->R"]
+        self.assertFalse(any(m[:8] == prefix + [1] for m in sent), sent)
+        self.assertEqual(sent.count(prefix + [65, 247]), 1)
+        self.assertFalse(c.card.session)
+        self.assertEqual(c.fm1_value("cb_page"), CB_OVERVIEW)
+        self.assertEqual(self.take(c), old)
+        self.assertEqual(c.fm1_value("lib_page_leased"), 1)
+        c._hub_in([0xfc]); c.pump(350)
+        c._hub_in([0xf8]); c.pump(20)
+        c.fm1_tap("SEL"); c.pump(600)
+        self.assertEqual(c.fm1_value("cb_page"), CB_RESAMPLE)
+        self.assertEqual(self.take(c), (320, self.pcm_hash(PCM[320:640]), PCM[320], PCM[639]))
+        self.assertEqual(c.fm1_value("lib_page_leased"), 0)
+        self.assertEqual(c.card.writes, [])
+
+    def test_start_stop_before_old_copy_footer_never_publishes_take(self):
+        c = self.resample()
+        old = self.take(c)
+        self.overview(c); self.select(c)
+        answer = c.card.answer
+        held = []
+        prefix = [0xf0, *FILE]
+
+        def delay(msg):
+            replies = answer(msg)
+            if msg[:8] == prefix + [1] and msg[16:19] == [5, 7, 0]:
+                held.extend(r for r in replies or [] if r[:8] == prefix + [3])
+                return [r for r in replies or [] if r[:8] != prefix + [3]]
+            return replies
+
+        c.card.answer = delay
+        c.fm1_tap("SEL"); c.pump(100)
+        self.assertTrue(held)
+        c.card.answer = answer
+        c._hub_in([0xfa]); c._hub_in([0xfc])
+        for packet in held:
+            c._hub_in(packet)
+        c.pump(350)
+        self.assertEqual(self.take(c), old)
+        self.assertEqual(c.fm1_value("cb_page"), CB_OVERVIEW)
+        self.assertFalse(c.card.session)
+        self.assertEqual(c.fm1_value("lib_page_leased"), 1)
+        c._hub_in([0xf8]); c.pump(20)
+        c.fm1_tap("SEL"); c.pump(600)
+        self.assertEqual(c.fm1_value("cb_page"), CB_RESAMPLE)
+        self.assertEqual(self.take(c), (320, self.pcm_hash(PCM[320:640]), PCM[320], PCM[639]))
+        self.assertEqual(c.fm1_value("lib_page_leased"), 0)
+        self.assertEqual(c.card.writes, [])
 
     def test_start_mid_copy_preserves_take_and_stop_allows_confirmed_retry(self):
         c=self.resample();old=self.take(c);self.overview(c);self.select(c)

@@ -706,6 +706,7 @@ static void direct_finish_frame(unsigned n){
     /* Realtime can arrive in the same USB batch as a directory row or footer. */
     if(direct_wave_job() && direct_wave_blocked()){direct_wave_defer();return;}
     if(lib_playing()){
+        if(lib_job()){lib_poll();return;}
         if(direct.job==DR_PLAY_NAMES){direct_play_defer();return;}
         if(direct.job==DR_KNOB_READ && !bp_ks.verify){bp_store_defer_read();return;}
         /* The first SAVE's open ACK or final directory row can follow
@@ -902,6 +903,10 @@ static int direct_event(uint32_t pkt){
         /* The realtime packet has not reached the LED transport state yet.
            Retire immediately so a footer in the same drain cannot publish. */
         if(direct_wave_blocked() && direct_wave_job())direct_wave_defer();
+        /* A short Start/Stop may precede the old library reply in the same
+           drain. Retire on the unsafe event, not merely on the last status
+           at reply time. lib_poll preserves the selected Copy Overview. */
+        if((status==250 || status==251 || status==248) && lib_job() && lib_playing())lib_poll();
     }
     if(cin==11)hub_formant_cc(status,key,v);   /* Track 8's knobs, for its Formant page */
     if(cin>=4 && cin<=7){
