@@ -1,9 +1,9 @@
+import {clampInt} from "./sysex.js";
 import {macroColors,controlNames} from "./buddy-play-voice.js";
 import {motionKnobs} from "./pressure-bloom.js";
 
 export const motionNames=[...Object.keys(motionKnobs),"slides"];
 export const laneLabel=name=>name==="slides"?"Loop slide":controlNames[motionKnobs[name]];
-const clamp=(n,hi)=>Math.max(0,Math.min(hi,n));
 
 export function motionPoint(lanes,name){
   const points=Object.keys(lanes[name]??{}).map(Number);
@@ -13,9 +13,9 @@ export function motionPoint(lanes,name){
 
 export function editMotion(selection,lanes,length,control,d){
   const {name,from,to}=selection;
-  if(control==="lane")return motionPoint(lanes,motionNames[clamp(motionNames.indexOf(name)+d,motionNames.length-1)]);
+  if(control==="lane")return motionPoint(lanes,motionNames[clampInt(motionNames.indexOf(name)+d,0,motionNames.length-1)]);
   if(from<0)return selection;
-  if(control==="to")return {...selection,to:clamp(to+d,length-1)};
+  if(control==="to")return {...selection,to:clampInt(to+d,0,length-1)};
   const points=Object.keys(lanes[name]??{}).map(Number);
   if(!points.length)return selection;
   const point=d>0?(points.find(n=>n>from)??points.at(-1)):(points.filter(n=>n<from).at(-1)??points[0]);

@@ -1,3 +1,4 @@
+import {CB_SYSEX_HEADER, cbSysex, encode7bit21, encodeAsciiLabel} from "./sysex.js";
 import {rhythmPacksBridge} from "./rhythm-packs-bridge.js";
 import {hostedArpPanel} from "./hosted-arp-panel.js";
 import {splitKeyboard} from "./split-keyboard.js";
@@ -16,15 +17,13 @@ import {decodeTrackTwoAssignment,encodeTrackTwoAssignment} from "./track-two-ass
 import {rehearseTrackTwoSwitch} from "./track-two-switch.js";
 import {rehearseTrackTwoClock} from "./track-two-clock.js";
 
-const header=[240,125,67,66], limit=32768;
+const limit=32768;
 function encodePeaks(peaks){
   const bytes=[];
   for(let i=0;i<100;i++)
     for(const sample of peaks[Math.floor(i*peaks.length/100)])bytes.push(Math.round((sample+32768)*127/65535));
   return bytes;
 }
-const digits=n=>[n&127,(n>>7)&127,(n>>14)&127];
-const label=s=>Array.from(s.slice(0,95),c=>c.charCodeAt(0)>=32&&c.charCodeAt(0)<127?c.charCodeAt(0):63);
 
 // A directory read returns all IDs. Keep the snapshot in the bridge so scrolling
 // sends at most sixteen names and a row keeps its identity throughout the browse.
@@ -43,7 +42,7 @@ function directoryPages(read){
       first=16*actual;end=Math.min(first+16,end);
       yield [37,[rows.length&127,rows.length>>7,actual]];
     }
-    for(const {id,name} of rows.slice(first,end))yield [32,[id,...label(name)]];
+    for(const {id,name} of rows.slice(first,end))yield [32,[id,...encodeAsciiLabel(name,95)]];
     yield [35,[]];
   };
 }
@@ -59,7 +58,7 @@ export async function* samplePackets(wav, preview=false, region=null, overviewOn
   if(region && Math.round(duration*targetRate)>limit)throw Error("Shorten selection");
   const frames=overviewOnly?0:region?Math.max(1,Math.round(duration*targetRate)):(drumEditor || targetRate>=8000)?Math.min(limit, Math.round(duration*targetRate)):0;
   const overview=encodePeaks(peaks);
-  yield [33,[...digits(frames),...digits(targetRate),...overview]];
+  yield [33,[...encode7bit21(frames),...encode7bit21(targetRate),...overview]];
   if(!frames)return;
   // Resample the audition copy with the browser's band-limited resampler.
   const renderRate=Math.max(8000,targetRate);
@@ -92,7 +91,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
   const playbackEnabled=trackTwoPicker || typeof onTrackTwoPlayback==="function";
   let pickerFocus=false,pickerOffer=null,pickerActions;
   function retirePicker(){pickerOffer=null;pickerFocus=false;}
-  const pickPacket=(op,token,...end)=>[...header,111,op,1,4,...token,...end,247];
+  const pickPacket=(op,token,...end)=>cbSysex(111,op,1,4,...token,...end);
   function pickerCurrent(offer){
     return live && pickerFocus && pickerOffer===offer && offer.binding===trackTwoProject() &&
       offer.portGeneration===rhythmGeneration && input.state==="connected" && output.state==="connected";
@@ -127,7 +126,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     finally{offer.opening=false;}
   }
   function receivePicker(data){
-    if(!trackTwoPicker || data.length!==14 || !header.every((b,i)=>data[i]===b) ||
+    if(!trackTwoPicker || data.length!==14 || !CB_SYSEX_HEADER.every((b,i)=>data[i]===b) ||
        data[4]!==111 || data[5]!==6 || data[6]!==1 || data[7]!==4 || data[13]!==247)return false;
     const offer=pickerOffer,token=Array.from(data.slice(8,12)),choice=data[12];
     if(!offer || !pickerCurrent(offer) || offer.choosing || choice>1 || !offer.issued.has(token.join(",")))return true;
@@ -205,7 +204,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     // The resulting 107/9 report is read-only; do not send Rhythm CC29 here.
     if(!live || kit.binding()!==session || rhythm?.state!=="connected" ||
        rhythmOutput?.state!=="connected" || input.state!=="connected" || output.state!=="connected")return;
-    output.send([...header,107,10,session.pack,session.project,247]);
+    output.send(cbSysex(107,10,session.pack,session.project));
   });
   if(playbackEnabled || typeof onTrackTwoBass==="function"){
     trackTwoBass=trackTwoBassRoute({
@@ -219,9 +218,9 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     m=>recorder.splitPrimary(m[1],m[2],slots.primarySplit));
   let mixerOpen=false,mixerTypes=[],nativeMask=-1,pendingMixerSlot=-1;
   // Buddy Mixer state for web/mixer.html; polls 107/7 only while a mixer view is open.
-  const mixerView=mixerFeed({request:()=>{if(live && output.state==="connected")output.send([...header,107,7,247]);},
-    trims:()=>{if(live && output.state==="connected")output.send([...header,107,9,247]);},
-    trim:(slot,delta)=>{if(live && mixerOpen && output.state==="connected")output.send([...header,107,3,slot,64+delta,247]);}});
+  const mixerView=mixerFeed({request:()=>{if(live && output.state==="connected")output.send(cbSysex(107,7));},
+    trims:()=>{if(live && output.state==="connected")output.send(cbSysex(107,9));},
+    trim:(slot,delta)=>{if(live && mixerOpen && output.state==="connected")output.send(cbSysex(107,3,slot,64+delta));}});
   const rhythmSends=rhythmSendReadback(snapshot=>mixerView.sends(snapshot));
   function syncRhythmSends(){
     const ready=live && rhythm?.state==="connected" && rhythmOutput?.state==="connected" &&
@@ -236,18 +235,18 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
       const slot=mixerTypes.indexOf(8);
       if(slot>=0)mask|=1<<slot;
     }
-    if(mask!==nativeMask){nativeMask=mask;output.send([...header,107,5,mask&127,mask>>7,247]);mixerView.mask(mask);}
+    if(mask!==nativeMask){nativeMask=mask;output.send(cbSysex(107,5,mask&127,mask>>7));mixerView.mask(mask);}
   }
   function sendRack(m){
     // Restore can force a native rack reset at the same project binding.
     // Retire the opt-in lane before queuing that reset; binding alone can't
     // tell callers that they now need to arm again.
-    if(trackTwoBass && m.length===9 && header.every((byte,i)=>m[i]===byte) &&
+    if(trackTwoBass && m.length===9 && CB_SYSEX_HEADER.every((byte,i)=>m[i]===byte) &&
        m[4]===80 && m[7]===1 && m[8]===247){retirePicker();trackTwoBass.clear();}
     mixerView.sent(m);
     output.send(m);
   }
-  const slots=engineSlots({fm:{send:sendRack},kit,report,lengthMode,onMode,hosted:formant,onReassign:hostedArp.retireSlot,onRack:data=>{keyboard.rack(data);mixerView.rack(data);mixerTypes=data.filter((_,i)=>i%3===0);output.send([...header,87,...data,247]);publishMixerRoutes();hostedArp.refresh();},
+  const slots=engineSlots({fm:{send:sendRack},kit,report,lengthMode,onMode,hosted:formant,onReassign:hostedArp.retireSlot,onRack:data=>{keyboard.rack(data);mixerView.rack(data);mixerTypes=data.filter((_,i)=>i%3===0);output.send(cbSysex(87,...data));publishMixerRoutes();hostedArp.refresh();},
     trackProtocol:()=>trackProtocol,transport:start=>recorder.transport(start),onJumpCR:(job,confirmed)=>recorder.jumpCR(job,confirmed),
     readClip:(slot,rev,count)=>readPCM(input,output,rev,count,slot),
     writeClip:(slot,id,pcm,current)=>writeTrackPCM(input,output,slot,id,pcm,current)});
@@ -292,7 +291,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
           const timer=setTimeout(()=>resolve(false),550);
           const finish=received=>{clearTimeout(timer);resolve(received);};
           ack={lo,hi,seq,finish:()=>finish(true),cancel:()=>finish(false)};
-          try{output.send([...header,cmd,lo,hi,seq&127,seq>>7,...data,247]);}
+          try{output.send(cbSysex(cmd,lo,hi,seq&127,seq>>7,...data));}
           catch(e){clearTimeout(timer);reject(e);}
         });
         ack=undefined;
@@ -305,7 +304,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     try{
       if(latest!==request||!live)return;
       heartbeat=setInterval(()=>{
-        if(live && latest===request && output.state==="connected")output.send([...header,18,lo,hi,247]);
+        if(live && latest===request && output.state==="connected")output.send(cbSysex(18,lo,hi));
       },2000);
       report(kind<2?"Reading names from the Rhythmâ€¦":"Reading sample audioâ€¦");
       if(kind<2){
@@ -330,13 +329,13 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
         onTransport?.(transportState());
       }
       report(message);
-      try{await send(36,label(message));}catch{/* The FM-1 has its own timeout. */}
+      try{await send(36,encodeAsciiLabel(message,95));}catch{/* The FM-1 has its own timeout. */}
     }finally{clearInterval(heartbeat);}
   }
   function receive({data,currentTarget}){
     if((data[0]&240)===176 && data[1]===123){panic();return;}
     if(currentTarget===input && (receivePicker(data) || trackTwoBass?.receive(data) || hostedArp.packet(data) || packs.packet(data)))return;
-    if(data[4]===107 && data.at(-1)===247 && header.every((b,i)=>data[i]===b)){
+    if(data[4]===107 && data.at(-1)===247 && CB_SYSEX_HEADER.every((b,i)=>data[i]===b)){
       mixerView.message(data);
       if(data.length===8 && data[5]===4 && data[6]<2){
         mixerOpen=!!data[6];
@@ -352,20 +351,20 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
       if(data[0]===158 || data[0]===142)slots.receiveFM(data);
       return;
     }
-    if(data.length===7 && header.every((b,i)=>data[i]===b) && data[4]===83 && data[5]===1 && data[6]===247){
+    if(data.length===7 && CB_SYSEX_HEADER.every((b,i)=>data[i]===b) && data[4]===83 && data[5]===1 && data[6]===247){
       trackProtocol=true;return;
     }
     keyboard.octaveReport(data);
     keyboard.acknowledged(data);
     if(slots.receiveFM(data)||recorder.receiveFM(data))return;
     if(isScan(data)){onScan(data[2]);return;}
-    if(!header.every((b,i)=>data[i]===b)||data.at(-1)!==247)return;
+    if(!CB_SYSEX_HEADER.every((b,i)=>data[i]===b)||data.at(-1)!==247)return;
     if(data[4]===90 && data.length===14 && editorSource && editorSource.request===latest){
       const [lo,hi,,pack,slot]=latest;
       const from=data[9]+128*data[10],to=data[11]+128*data[12];
       if(data[5]===lo && data[6]===hi && data[7]===pack && data[8]===slot && from<to){
         const {peaks}=wavePreview(editorSource.wav,100,from,to);
-        output.send([...header,91,...data.slice(5,-1),...encodePeaks(peaks),247]);
+        output.send(cbSysex(91,...data.slice(5,-1),...encodePeaks(peaks)));
       }
       return;
     }
@@ -381,7 +380,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
         kit.savePad(data,source.wav).catch(e=>report(e.message)).finally(()=>{source.saving=false;});
       }else{
         const retry="Tap another drum, then return";
-        output.send([...header,70,lo,hi,...label(retry),247]);report(retry);
+        output.send(cbSysex(70,lo,hi,...encodeAsciiLabel(retry,95)));report(retry);
       }
       return;
     }
@@ -414,7 +413,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
         // An already-started write may finish. Only acknowledge it to the
         // device that requested it, without replacing a newer take's status.
         if(isCurrent()){
-          try{output.send([...header,51,...rev,...label("Saved "+row.name),247]);}
+          try{output.send(cbSysex(51,...rev,...encodeAsciiLabel("Saved "+row.name,95)));}
           catch{/* The verified SD file still counts if the FM-1 dropped. */}
         }
         return row;
@@ -469,27 +468,27 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
       // Earlier modules also identify slots 2–8 unambiguously in Sample view.
       dashboard=mixerOpen && (dashboard || pendingMixerSlot===slot || data[2]>=9);
       pendingMixerSlot=-1;
-      if(dashboard){mixerOpen=false;output.send([...header,107,1,247]);}
+      if(dashboard){mixerOpen=false;output.send(cbSysex(107,1));}
     }
     if(data.length===3 && data[0]===175 && data[1]===95 && data[2]===1){
-      output.send([...header,107,1,247]);return;
+      output.send(cbSysex(107,1));return;
     }
     if(data.length===3 && data[0]===175 && data[1]===94){
       const packed=data[2];
-      if(packed<64)output.send([...header,107,2,packed>>3,packed&7,247]);
+      if(packed<64)output.send(cbSysex(107,2,packed>>3,packed&7));
       return;
     }
     if(data.length===3 && data[0]===175 && data[1]>=48 && data[1]<56){
       const slot=data[1]-48;
       if(live && mixerOpen && rhythm?.state==="connected" && output.state==="connected" &&
          kit.binding() && slot>=2 && mixerTypes[slot]===2 && data[2]>0 && data[2]<128)
-        output.send([...header,107,8,slot,data[2],247]);
+        output.send(cbSysex(107,8,slot,data[2]));
       return; // a held-Mixer turn must never fall through to level or an editor
     }
     if(data.length===3 && data[0]===175){
       const control=data[1],slot=control===96?0:control===111?1:control-80;
       if(slot>=0 && slot<8 && (mixerOpen || (control>=80 && control<=87))){
-        if(mixerOpen){output.send([...header,107,3,slot,data[2],247]);mixerView.knob(slot);}
+        if(mixerOpen){output.send(cbSysex(107,3,slot,data[2]));mixerView.knob(slot);}
         // Mixer closed: on Formant these are native synth macros, not sample filters.
         else if(!formant.turn(data) && slots.kitFocused()){
           const param=control===84?"drive":control===86?"cutoff":null;
@@ -497,7 +496,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
         }
         return;
       }
-      if(control===110)output.send([...header,107,4,247]); // recover after reconnect
+      if(control===110)output.send(cbSysex(107,4)); // recover after reconnect
     }
     if(formant.rhythm(data)){publishMixerRoutes();return;}
     if(keyboard.receive(data))return;
@@ -585,9 +584,9 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     }
   }
   refreshRhythm();
-  output.send([...header,55,127,247]);output.send([...header,107,4,247]);output.send([...header,107,9,247]);
+  output.send(cbSysex(55,127));output.send(cbSysex(107,4));output.send(cbSysex(107,9));
   access.addEventListener("statechange",refreshRhythm);
-  output.send([...header,5,1,1,1,1,1,1,1,247]);
+  output.send(cbSysex(5,1,1,1,1,1,1,1));
   report(trackTwoPicker?"Track 2 pilot connected. Stop the Rhythm, then hold Track 2.":
     "Connected. Press EDIT on the FM-1 to browse the Rhythm.");
   if(playbackEnabled){
@@ -753,7 +752,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     hostedArp.attach(null,null);packs.attach(null,null);
     retirePicker();
     trackTwoBass?.close();
-    live=false;syncRhythmSends();mixerView.close();if(output.state==="connected")output.send([...header,107,5,0,0,247]);if(output.state==="connected")keyboard.close();slots.stop();recorder.stop();if(output.state==="connected"){output.send([0xbe,123,0]);output.send([0xbc,123,0]);}
+    live=false;syncRhythmSends();mixerView.close();if(output.state==="connected")output.send(cbSysex(107,5,0,0));if(output.state==="connected")keyboard.close();slots.stop();recorder.stop();if(output.state==="connected"){output.send([0xbe,123,0]);output.send([0xbc,123,0]);}
     kit.stop();input.removeEventListener("midimessage",receive);
     access.removeEventListener("statechange",refreshRhythm);
     rhythm?.removeEventListener("midimessage",rhythmListener);

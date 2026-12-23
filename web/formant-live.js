@@ -1,7 +1,8 @@
+import {CB_SYSEX_HEADER, cbSysex} from "./sysex.js";
 import {decodeRhythmEngineStatus,decodeRhythmTrack8Owner,isRhythmTrack8SamplePack} from "./rhythm-engine-status.js";
 // Arrhythmia card engstatus, as decoded by SDK tools/module.py. The candidate
 // can differ from the running engine during a pack change: require both CRCs.
-const card=[240,0,32,41,0,96,16,11], cb=[240,125,67,66];
+const card=[240,0,32,41,0,96,16,11];
 const prefix=(d,p)=>p.every((v,i)=>d[i]===v);
 const cardWord=(d,i)=>d.slice(i,i+5).reduce((word,digit)=>word*128+digit,0);
 function stableV5(d){
@@ -40,22 +41,22 @@ export function formantLive(sendFM,sendCR,onEdit=()=>{},report=()=>{},onArpState
   const held=new Set();
   let slot=-1, addressedKeys=false;
   const available=()=>!!(state && published && capable);
-  const capability=()=>sendFM([...cb,104,3,+available(),247]);
+  const capability=()=>sendFM(cbSysex(104,3,+available()));
   function note(pitch,vel){if(available())sendCR([(vel?144:128)+state.channel,pitch,vel]);}
   function liveNote(pitch,velocity){
     if(velocity){held.add(pitch);note(pitch,velocity);}
     else if(held.delete(pitch))note(pitch,0);
   }
-  const screen=open=>sendFM([...cb,104,open?0:1,state.preset,state.morph,state.attack,+state.saved,247]);
+  const screen=open=>sendFM(cbSysex(104,open?0:1,state.preset,state.morph,state.attack,+state.saved));
   // Only values observed from the current binding may seed extra macro edits.
-  const extras=()=>sendFM([...cb,104,4,state.extra.reduce((m,v,i)=>v===null?m:m|1<<i,0),
-    ...state.extra.map(v=>v??0),247]);
+  const extras=()=>sendFM(cbSysex(104,4,state.extra.reduce((m,v,i)=>v===null?m:m|1<<i,0),
+    ...state.extra.map(v=>v??0)));
   function leave(close=true){
     if(!active)return;
     active=false;arpFocus=null;onArpState();
     for(const pitch of held)sendCR([128+state.channel,pitch,0]);
     held.clear();
-    if(close)sendFM([...cb,104,2,247]);
+    if(close)sendFM(cbSysex(104,2));
   }
   function probe(announce=true){
     if(!Number.isInteger(boundPack)||track8State==="owned"||track8State==="samples"||probeTimer!==undefined)return;
@@ -175,11 +176,11 @@ export function formantLive(sendFM,sendCR,onEdit=()=>{},report=()=>{},onArpState
       return false;
     },
     fm(d){
-      if(d.length===7 && prefix(d,[...cb,106,1]) && d[6]===247){
+      if(d.length===7 && prefix(d,[...CB_SYSEX_HEADER,106,1]) && d[6]===247){
         capable=true;capability();if(track8State==="unverified")probe();return true;
       }
       if(!active)return false;
-      if(d.length===8 && prefix(d,[...cb,105]) && d[7]===247){
+      if(d.length===8 && prefix(d,[...CB_SYSEX_HEADER,105]) && d[7]===247){
         if(d[5]===3)leave(false);
         else if(d[5]<3 && d[6]<128)adjust(d[5],d[6]-64);
         else if(d[5]>=4 && d[5]<=9 && d[6]<128)adjustExtra(d[5]-4,d[6]-64);
