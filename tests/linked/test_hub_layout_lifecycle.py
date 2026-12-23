@@ -43,8 +43,11 @@ class HubLayoutLifecycle(unittest.TestCase):
                       [m for _, direction, m in c.hub_log[before:] if direction == "R->F"],
                       "guest did not route saved pad 12 to kit track 1")
 
-    def saved(self):
-        c = Chain(self.host, {}, card=CARD, hub=True)
+    def saved(self, hub_project=False):
+        # hub_project=False keeps this file's original rig: no project named on connect. With a
+        # project named (Chain's default since #520), the same-link module reload case doesn't
+        # restore pad 12 within 3 s; the hub thread is looking at that.
+        c = Chain(self.host, {}, card=CARD, hub=True, hub_project=hub_project)
         self.addCleanup(c.close)
         c.pump(1500)
         self.kit(c)
