@@ -303,3 +303,194 @@ for(const [division,length] of [[1.5,16000],[12,2000]]){
     assert.equal(wet[1][i],Math.fround(stereo[at]));
   }
 }
+
+// Mix is per held/latched pad, with the source preset restored on retirement.
+const mixChanges=[];
+const mixPads=new GridPerformance(()=>{}, {17:1,19:4},17,{
+  mix:{default:100,min:0,max:100}
+},params=>mixChanges.push(params.mix));
+mixPads.toggleLatch();
+mixPads.press(17);
+mixPads.editParameter(17,"mix",25);
+mixPads.release(false,17);
+assert.equal(mixPads.activeParameters.mix,25);
+mixPads.press(19);
+assert.equal(mixPads.activeParameters.mix,100);
+mixPads.editParameter(19,"mix",50);
+mixPads.release(true,19);
+assert.equal(mixPads.activeParameters.mix,25);
+mixPads.editParameter(19,"mix",99);
+assert.equal(mixPads.activeParameters.mix,25,"stale pad cannot edit the current one");
+mixPads.press(17);mixPads.editParameter(17,"mix",75);mixPads.release(false,17);
+assert.equal(mixPads.latchedPad,17);
+mixPads.press(17);mixPads.release(false,17);
+assert.equal(mixPads.activePad,null);
+assert.equal(mixPads.activeParameters.mix,100);
+assert.deepEqual(mixChanges,[25,100,50,25,75,100]);
+mixPads.press(17);mixPads.editParameter(17,"mix",60);
+mixPads.restoreLatch(true,17);
+assert.equal(mixPads.activeParameters.mix,100,"load uses preset defaults");
+
+// Changing wet/dry must not recapture or shift the frozen stereo segment.
+const wetDry=new Processor();
+wetDry.port.onmessage({data:{bpm:120}});
+const frozen=Array.from({length:6000},(_,i)=>.25*Math.sin(i*.043)+.08);
+const frozenR=frozen.map(x=>-.6*x);
+filterRender(wetDry,frozen,frozenR);
+wetDry.port.onmessage({data:{performanceBeatRepeat:true,repeatDivision:4}});
+const dryL=Array(500).fill(.5),dryR=Array(500).fill(-.2);
+for(const [mix,offset] of [[100,0],[50,500],[0,1000],[100,1500]]){
+  wetDry.port.onmessage({data:{repeatMix:mix}});
+  const wet=filterRender(wetDry,dryL,dryR);
+  for(let i=0;i<500;i++){
+    const n=i+offset,amount=mix/100;
+    assert(Math.abs(wet[0][i]-(Math.fround(dryL[i])*(1-amount)+Math.fround(frozen[n])*amount))<1e-6);
+    assert(Math.abs(wet[1][i]-(Math.fround(dryR[i])*(1-amount)+Math.fround(frozenR[n])*amount))<1e-6);
+  }
+}
+for(const [division,length] of [[2,12000],[8,3000]]){
+  const reversed=new Processor();
+  reversed.port.onmessage({data:{bpm:120}});
+  const src=Array.from({length:24000},(_,i)=>.4*Math.sin(i*.073)+i/100000);
+  const right=src.map(x=>-.5*x);
+  filterRender(reversed,src,right);
+  reversed.port.onmessage({data:{performanceReverser:true,reverserDivision:division}});
+  const input=Array.from({length},(_,i)=>i/length*.4);
+  const next=filterRender(reversed,input,input.map(x=>-x));
+  for(let i=0;i<length;i++){
+    assert.equal(next[0][i],Math.fround(src[src.length-1-i]));
+    assert.equal(next[1][i],Math.fround(right[right.length-1-i]));
+  }
+  const following=filterRender(reversed,Array(length).fill(0),Array(length).fill(0));
+  for(let i=0;i<length;i++)assert.equal(following[0][i],Math.fround(input[length-1-i]));
+}
+
+// Independent Digitise controls: sample reduction does not quantise and
+// bitcrush does not repeat samples when the corresponding other knob is off.
+const digi=new Processor();
+digi.port.onmessage({data:{performanceDigitise:true}});
+const digitInput=Array.from({length:44},(_,i)=>.26+i*.01);
+const digitRight=digitInput.map(x=>-x*.65);
+function digiParams(sampleReduction,bitcrush){
+  digi.port.onmessage({data:{digitiseParameters:{sampleReduction,bitcrush}}});
+  return filterRender(digi,digitInput,digitRight);
+}
+const bypass=digiParams(0,0);
+assert.deepEqual(bypass[0],Float32Array.from(digitInput));
+assert.deepEqual(bypass[1],Float32Array.from(digitRight));
+const rateOnly=digiParams(100,0);
+for(let i=0;i<digitInput.length;i++){
+  const n=Math.floor(i/11)*11;
+  assert.equal(rateOnly[0][i],Math.fround(digitInput[n]));
+  assert.equal(rateOnly[1][i],Math.fround(digitRight[n]));
+}
+const crushOnly=digiParams(0,100);
+for(let i=0;i<digitInput.length;i++){
+  assert.equal(crushOnly[0][i],Math.round(Math.fround(digitInput[i])*2)/2);
+  assert.equal(crushOnly[1][i],Math.round(Math.fround(digitRight[i])*2)/2);
+}
+const defaultDigi=digiParams(50,50);
+for(let i=0;i<digitInput.length;i++){
+  const at=Math.floor(i/6)*6;
+  assert.equal(defaultDigi[0][i],Math.round(Math.fround(digitInput[at])*32)/32);
+}
+digiParams(0,0);
+digi.port.onmessage({data:{repeatHistoryReset:true}});
+digi.port.onmessage({data:{performanceDigitise:true}});
+const resetDigi=filterRender(digi,digitInput,digitRight);
+assert.deepEqual(resetDigi[0],defaultDigi[0]);
+
+// Auto Filter static type and resonance, then tempo-related shapes.
+const defaultAuto={rate:4,shape:0,depth:40,type:0,frequency:80,resonance:63};
+function autoWith(params,left,right){
+  const p=new Processor();
+  p.port.onmessage({data:{bpm:120}});
+  p.port.onmessage({data:{performanceAutoFilter:true}});
+  p.port.onmessage({data:{autoFilterParameters:{...defaultAuto,...params}}});
+  return filterRender(p,left,right);
+}
+const lows=tone(24000,100),highs=tone(24000,6000);
+const lowPass=autoWith({depth:0},lows,highs);
+const highPass=autoWith({depth:0,type:2},lows,highs);
+assert(rms(lowPass[0],2000,22000)>rms(highPass[0],2000,22000)*10);
+assert(rms(highPass[1],2000,22000)>rms(lowPass[1],2000,22000)*5);
+const center=tone(24000,1975);
+const band=autoWith({depth:0,type:1},center,lows);
+assert(rms(band[0],2000,22000)>rms(band[1],2000,22000)*5);
+const resonant=autoWith({depth:0,type:1,resonance:100},center,lows);
+assert(rms(resonant[0],2000,22000)>rms(band[0],2000,22000)*3);
+const cutoffLow=autoWith({depth:0,frequency:30},center,center);
+assert(rms(cutoffLow[0],2000,22000)<rms(lowPass[0],2000,22000)*.04);
+const square=autoWith({shape:1,rate:3},tone(96000,4000),tone(96000,4000))[0];
+assert(rms(square,26000,40000)>rms(square,2000,16000)*4);
+assert(Math.abs(rms(square,50000,64000)-rms(square,2000,16000))<.005,"half-bar square period");
+const rampUp=autoWith({shape:2},tone(96000,4000),tone(96000,4000))[0];
+const rampDown=autoWith({shape:3},tone(96000,4000),tone(96000,4000))[0];
+assert(rms(rampUp,80000,90000)>rms(rampUp,2000,12000)*3);
+assert(rms(rampDown,2000,12000)>rms(rampDown,80000,90000)*3);
+const worst=autoWith({shape:1,rate:0,depth:100,frequency:100,resonance:100,type:2},tone(96000,6000),tone(96000,8000));
+assert(worst.every(channel=>channel.every(x=>Number.isFinite(x)&&Math.abs(x)<4)));
+
+// Phaser light/heavy own different per-variant defaults, including when
+// returning to a held variant whose temporary settings differ.
+const phaserParamPads=new GridPerformance(()=>{}, {29:1,30:2},29,{
+  depth:{default:v=>v===2?80:45,min:0,max:100}
+});
+phaserParamPads.press(29);assert.equal(phaserParamPads.activeParameters.depth,45);
+phaserParamPads.editParameter(29,"depth",0);
+phaserParamPads.press(30);assert.equal(phaserParamPads.activeParameters.depth,80);
+phaserParamPads.release(false,30);assert.equal(phaserParamPads.activeParameters.depth,0);
+phaserParamPads.release(false,29);phaserParamPads.press(29);assert.equal(phaserParamPads.activeParameters.depth,45);
+
+function phaseWith(params,variant=1){
+  const p=new Processor();
+  p.port.onmessage({data:{bpm:120}});
+  p.port.onmessage({data:{performancePhaser:true,phaserVariant:variant}});
+  p.port.onmessage({data:{phaserParameters:{rate:3,depth:45,feedback:0,centre:60,...params}}});
+  return filterRender(p,tone(96000,1700),Array(96000).fill(0));
+}
+const noSweep=phaseWith({depth:0}),swept=phaseWith({});
+assert(Math.abs(rms(noSweep[0],4000,8000)-rms(noSweep[0],20000,24000))<.001);
+assert(Math.abs(rms(swept[0],4000,8000)-rms(swept[0],20000,24000))>.004);
+assert(swept[1].every(x=>x===0),"independent stereo");
+const slowPhase=phaseWith({rate:4})[0],fastPhase=phaseWith({rate:2})[0];
+assert(Math.abs(rms(fastPhase,4000,8000)-rms(fastPhase,28000,32000))<.002);
+assert(Math.abs(rms(slowPhase,4000,8000)-rms(slowPhase,28000,32000))>.004);
+const centerShift=phaseWith({depth:0,centre:20})[0],resonantPhase=phaseWith({depth:0,feedback:100})[0];
+assert(Math.abs(rms(centerShift,4000,8000)-rms(noSweep[0],4000,8000))>.01);
+assert(Math.abs(rms(resonantPhase,4000,8000)-rms(noSweep[0],4000,8000))>.01);
+assert(phaseWith({depth:100,centre:100,feedback:100},2).every(channel=>channel.every(x=>Number.isFinite(x)&&Math.abs(x)<4)));
+
+// Vinyl parameter isolation: zero additive noise really is silent, each noise
+// generator has its own measured signature, and filtering/wobble are independent.
+function vinylWith(params,left,right,variant=1){
+  const p=new Processor();
+  p.port.onmessage({data:{performanceVinyl:true,vinylVariant:variant}});
+  p.port.onmessage({data:{vinylParameters:{wobble:0,crackle:0,hiss:0,filter:0,...params}}});
+  return filterRender(p,left,right);
+}
+const silence=Array(96000).fill(0);
+const vinylQuiet=vinylWith({},silence,silence);
+assert(vinylQuiet.every(channel=>channel.every(x=>x===0)));
+const vinylHiss=vinylWith({hiss:100},silence,silence);
+assert(rms(vinylHiss[0],0,96000)>.004);
+assert.notDeepEqual(vinylHiss[0],vinylHiss[1],"hiss stays stereo");
+assert(Math.max(...vinylHiss[0].slice(0,10000))<.012);
+const vinylCrackleOnly=vinylWith({crackle:100},silence,silence);
+assert(vinylCrackleOnly[0].filter(x=>Math.abs(x)>.025).length>10);
+assert(vinylCrackleOnly[0].filter(x=>Math.abs(x)<.000001).length>80000);
+const vinylFullTone=vinylWith({},tone(96000,60),tone(96000,10000));
+const vinylNarrowTone=vinylWith({filter:100},tone(96000,60),tone(96000,10000));
+assert(rms(vinylNarrowTone[0],10000,90000)<rms(vinylFullTone[0],10000,90000)*.6);
+assert(rms(vinylNarrowTone[1],10000,90000)<rms(vinylFullTone[1],10000,90000)*.4);
+const vinylNoWow=vinylWith({},tone(96000,750),silence)[0];
+const vinylWow=vinylWith({wobble:100},tone(96000,750),silence)[0];
+function crossingIntervals(samples){
+  const cross=[];
+  for(let i=4000;i<samples.length;i++)if(samples[i]>=0&&samples[i-1]<0)
+    cross.push(i-1-samples[i-1]/(samples[i]-samples[i-1]));
+  return cross.slice(1).map((x,i)=>x-cross[i]);
+}
+const noWowIntervals=crossingIntervals(vinylNoWow),wowIntervals=crossingIntervals(vinylWow);
+assert(Math.max(...noWowIntervals)-Math.min(...noWowIntervals)<.02);
+assert(Math.max(...wowIntervals)-Math.min(...wowIntervals)>1);

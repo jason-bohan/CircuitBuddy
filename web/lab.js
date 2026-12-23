@@ -1769,8 +1769,22 @@ function dialTarget(i,shift=false){
    const page=gridMacroSelection();
    if(typeof page==="number"){
      const family=gridFamilies[page],pad=family.activePad,preset=presetOnGridPad(pad);
-     const rate=family===repeatFX||family===performanceFX;
-     if(rate&&(i===0||i===2))return {kind:"gridRate",family,pad,preset,param:i===0?"Rate":"Triplets",min:0,max:i===0?3:1};
+     const triplets=family===repeatFX||family===performanceFX;
+     if(((triplets||family===reverserFX)&&i===0)||(triplets&&i===2))return {kind:"gridRate",family,pad,preset,param:i===0?"Rate":"Triplets",min:0,max:i===0?3:1};
+     if(family===repeatFX&&i===4)return {kind:"gridParameter",family,pad,preset,param:"Wet/Dry",key:"mix",min:0,max:100};
+     if(family===digitiseFX&&(i===0||i===2))return {kind:"gridParameter",family,pad,preset,param:i===0?"Sample Reduction":"Bitcrush",key:i===0?"sampleReduction":"bitcrush",min:0,max:100};
+     if(family===vinylFX&&gridVinylMacros[i]){
+       const [key,param]=gridVinylMacros[i];
+       return {kind:"gridParameter",family,pad,preset,param,key,min:0,max:100};
+     }
+     if(family===phaserFX&&gridPhaserMacros[i]){
+       const [key,param,options]=gridPhaserMacros[i];
+       return {kind:"gridParameter",family,pad,preset,param,key,options,min:0,max:gridPhaserSpecs[key].max};
+     }
+     if(family===autoFilterFX&&gridFilterMacros[i]){
+       const [key,param,options]=gridFilterMacros[i];
+       return {kind:"gridParameter",family,pad,preset,param,key,options,min:0,max:gridFilterSpecs[key].max};
+     }
      return {kind:"gridUnused",preset,min:0,max:1};
    }
    return {kind:page,lane:i,min:page==="pan"?-100:0,max:page==="pan"?100:127};
@@ -1811,6 +1825,7 @@ function dialValue(i,target){
    const division=target.family.activeDivision,triplet=gridTripletDivisions.includes(division);
    return target.param==="Triplets"?Number(triplet):Math.max(0,(triplet?gridTripletDivisions:gridStraightDivisions).indexOf(division));
  }
+ if(kind==="gridParameter")return target.family.activeParameters[target.key];
  if(kind==="gridUnused")return 0;
  if(kind==="monitorLevel")return sampleRecMonitorDb;
  if(kind==="sampleRecTrim"){
@@ -1836,10 +1851,11 @@ function changeDial(i,target,value){
  const {kind,lane,min,max}=target;
  const v=clamp(Math.round(value),min,max);
  if(kind==="unused"||kind==="gridUnused")return;
- if(kind==="gridRate"){
+ if(kind==="gridRate"||kind==="gridParameter"){
    // A held/latched effect can change while a dial is being dragged.
    // Never redirect its stale gesture to another effect or a mixer lane.
    if(!stockGridFxControls()||gridFamilies[gridMacroSelection()]!==target.family||target.family.activePad!==target.pad)return;
+   if(kind==="gridParameter"){target.family.editParameter(target.pad,target.key,v);render();return;}
    const division=target.family.activeDivision,triplet=gridTripletDivisions.includes(division);
    const index=Math.max(0,(triplet?gridTripletDivisions:gridStraightDivisions).indexOf(division));
    const next=target.param==="Triplets"?(v?gridTripletDivisions:gridStraightDivisions)[index]:(triplet?gridTripletDivisions:gridStraightDivisions)[v];
@@ -1940,12 +1956,12 @@ for(let i=0;i<8;i++){
      title.textContent=(i+1)+" "+(kind==="unused"?"":name);
      read.hidden=kind==="unused";read.textContent=result;
    }
-   if(kind==="gridRate"||kind==="gridUnused"){
-     const name=kind==="gridRate"?target.preset.name+" "+target.param:"Unassigned · "+target.preset.name;
-     const value=kind==="gridRate"?target.param==="Triplets"?(v?"On":"Off"):"1/"+(4*gridStraightDivisions[v]):"";
+   if(kind==="gridRate"||kind==="gridParameter"||kind==="gridUnused"){
+     const assigned=kind!=="gridUnused",name=assigned?target.preset.name+" "+target.param:"Unassigned · "+target.preset.name;
+     const value=kind==="gridRate"?target.param==="Triplets"?(v?"On":"Off"):"1/"+(4*gridStraightDivisions[v]):kind==="gridParameter"?(target.options?.[v]??v+"%"+(target.key==="mix"?" Wet":"")):"";
      range.setAttribute("aria-label",name);range.setAttribute("aria-valuetext",value);
-     title.textContent=(i+1)+" "+(kind==="gridRate"?target.param:"");read.textContent=value;read.hidden=kind==="gridUnused";
-     label.dataset.gridFamily=target.preset.family;label.dataset.gridParam=kind==="gridRate"?"active":"unused";
+     title.textContent=(i+1)+" "+(assigned?target.param:"");read.textContent=value;read.hidden=!assigned;
+     label.dataset.gridFamily=target.preset.family;label.dataset.gridParam=assigned?"active":"unused";
    }else{delete label.dataset.gridFamily;delete label.dataset.gridParam;}
    if(kind==="monitorLevel"){
      const value=v===-60?"Muted":(v>0?"+":"")+v+" dB";
@@ -2776,12 +2792,31 @@ function setEffect(name){
 }
 effects.setAttribute("role","group");effects.setAttribute("aria-label","Grid FX demo performance pads");
 const performanceFX=new GridPerformance((active,division)=>rig.setGridGater(active,division));
-const repeatFX=new GridPerformance((active,division)=>rig.setGridBeatRepeat(active,division),BEAT_REPEAT_DIVISIONS,BEAT_REPEAT_PAD);
+const repeatFX=new GridPerformance((active,division)=>rig.setGridBeatRepeat(active,division),BEAT_REPEAT_DIVISIONS,BEAT_REPEAT_PAD,
+ {mix:{default:100,min:0,max:100}},params=>rig.setGridRepeatMix(params.mix));
 const reverserFX=new GridPerformance((active,division)=>rig.setGridReverser(active,division),REVERSER_DIVISIONS,REVERSER_PAD);
-const vinylFX=new GridPerformance((active,variant)=>rig.setGridVinyl(active,variant),VINYL_VARIANTS,VINYL_PAD);
-const phaserFX=new GridPerformance((active,variant)=>rig.setGridPhaser(active,variant),PHASER_VARIANTS,PHASER_PAD);
-const digitiseFX=new GridPerformance(active=>rig.setGridDigitise(active),{},17);
-const autoFilterFX=new GridPerformance(active=>rig.setGridAutoFilter(active),{},17);
+const gridVinylSpecs={wobble:{default:v=>v===2?80:25,min:0,max:100},crackle:{default:v=>v===2?100:25,min:0,max:100},
+ hiss:{default:v=>v===2?90:20,min:0,max:100},filter:{default:v=>v===2?70:30,min:0,max:100}};
+const gridVinylMacros={0:["wobble","Wobble"],2:["crackle","Crackle"],4:["hiss","Hiss"],6:["filter","Filter"]};
+const vinylFX=new GridPerformance((active,variant)=>rig.setGridVinyl(active,variant),VINYL_VARIANTS,VINYL_PAD,gridVinylSpecs,params=>rig.setGridVinylParameters(params));
+const gridPhaserSpecs={rate:{default:3,min:0,max:6},depth:{default:v=>v===2?80:45,min:0,max:100},
+ feedback:{default:v=>v===2?20:0,min:0,max:100},centre:{default:60,min:0,max:100}};
+const gridPhaserMacros={
+ 0:["rate","Rate",["1/16 bar","1/8 bar","1/4 bar","1/2 bar","1 bar","2 bars","4 bars"]],
+ 2:["depth","Depth"],4:["feedback","Feedback"],6:["centre","Centre"]
+};
+const phaserFX=new GridPerformance((active,variant)=>rig.setGridPhaser(active,variant),PHASER_VARIANTS,PHASER_PAD,gridPhaserSpecs,params=>rig.setGridPhaserParameters(params));
+const digitiseFX=new GridPerformance(active=>rig.setGridDigitise(active),{},17,
+ {sampleReduction:{default:50,min:0,max:100},bitcrush:{default:50,min:0,max:100}},params=>rig.setGridDigitiseParameters(params));
+const gridFilterSpecs={rate:{default:4,min:0,max:6},shape:{default:0,min:0,max:3},depth:{default:40,min:0,max:100},
+ type:{default:0,min:0,max:2},frequency:{default:80,min:0,max:100},resonance:{default:63,min:0,max:100}};
+const gridFilterMacros={
+ 0:["rate","Rate",["1/16 bar","1/8 bar","1/4 bar","1/2 bar","1 bar","2 bars","4 bars"]],
+ 2:["shape","LFO Shape",["Triangle","Square","Ramp up","Ramp down"]],
+ 4:["depth","Depth"],5:["type","Filter Type",["Low-pass","Band-pass","High-pass"]],
+ 6:["frequency","Frequency"],7:["resonance","Resonance"]
+};
+const autoFilterFX=new GridPerformance(active=>rig.setGridAutoFilter(active),{},17,gridFilterSpecs,params=>rig.setGridAutoFilterParameters(params));
 const gridFamilies=[repeatFX,reverserFX,performanceFX,phaserFX,vinylFX,digitiseFX,autoFilterFX];
 // Keep the established audio transition order when cancelling or resetting.
 const gridLifecycle=[performanceFX,repeatFX,reverserFX,phaserFX,vinylFX,digitiseFX,autoFilterFX];
@@ -2816,7 +2851,8 @@ function stockGridMapInfo(){
    "Beat Repeat 17–22; Reverser 23–24; Gater 25–28; Phaser 29–30; Vinyl 31–32.":
    "Custom pack Grid FX map · empty slots do nothing.";
  const page=gridMacroSelection(),preset=typeof page==="number"?presetOnGridPad(gridFamilies[page].activePad):null;
- const macros=preset?preset.name+" · "+(["repeat","gater"].includes(preset.family)?"Rate/Triplets (temporary)":"Parameter editing unavailable"):page==="pan"?"Pan":"Level";
+ const controlLabels={repeat:"Rate/Triplets/Wet-Dry",gater:"Rate/Triplets",reverser:"Rate",digitise:"Sample Reduction/Bitcrush",autofilter:"Rate/Shape/Depth/Filter/Frequency/Resonance",phaser:"Rate/Depth/Feedback/Centre",vinyl:"Wobble/Crackle/Hiss/Filter"};
+ const macros=preset?preset.name+" · "+(controlLabels[preset.family]?controlLabels[preset.family]+" (temporary)":"Parameter editing unavailable"):page==="pan"?"Pan":"Level";
  return "Track mutes 1–8 · Macros: "+macros+". "+layout+" Up/Down pages active effects, Level and Pan. Pad 16 latches; SAVE stores original pad choices only.";
 }
 function configureStockGridSlots(slots){
