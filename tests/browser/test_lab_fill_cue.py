@@ -377,6 +377,57 @@ class FillCueTest(unittest.TestCase):
                 expect(fill).to_be_disabled()
                 self.assertEqual(call(url)["revision"],1)
 
+    def test_native_patterns_displays_real_follow_and_pending_led(self):
+        from playwright.sync_api import expect, sync_playwright
+        import song_simulator as sim
+        with tempfile.TemporaryDirectory() as card, running(card,native_grid=True) as url, sync_playwright() as pw:
+            call(url,sim.new_backbeat())
+            with pw.chromium.launch(executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None,
+                                    args=["--mute-audio"]) as browser:
+                page=browser.new_page(viewport={"width":1440,"height":1150})
+                page.goto(url+"/")
+                panel=page.locator("#nativeGrid")
+                patterns=panel.get_by_role("button",name="Patterns View Lock")
+                status=panel.locator("#nativeFollowStatus")
+                expect(status).to_have_text("Following · page 1")
+                expect(patterns).to_have_attribute("aria-pressed","false")
+                expect(patterns).to_have_attribute("data-patterns-led","170,140")
+                panel.get_by_role("button",name="Play",exact=True).click()
+                expect(panel).to_have_attribute("data-view-page","2")
+                panel.get_by_role("button",name="Number 1",exact=True).click()
+                expect(status).to_have_text("View locked · page 1")
+                expect(patterns).to_have_attribute("aria-pressed","true")
+                expect(patterns).to_have_attribute("data-patterns-led","8,8")
+                page.wait_for_function("Number(document.querySelector('#nativeGrid').dataset.pulse)>=60")
+                expect(panel).to_have_attribute("data-view-page","1")
+                patterns.hover();page.mouse.down()
+                expect(patterns).to_have_attribute("aria-pressed","true")
+                page.mouse.up()
+                expect(patterns).to_have_attribute("aria-pressed","false")
+                expect(status).to_contain_text("Following")
+                expect(panel).to_have_attribute("data-view-page","2")
+                panel.get_by_role("button",name="Number 2",exact=True).click()
+                expect(status).to_have_text("View locked · page 2")
+                page.get_by_role("button",name="Cue Fill",exact=True).click()
+                expect(status).to_have_text("View locked · page 2 · Fill queued")
+                expect(patterns).to_have_attribute("aria-pressed","true")
+                self.assertIn(patterns.get_attribute("data-patterns-led"),("0,0","220,220"))
+                expect(page.locator("#cueStatus")).to_contain_text("Live: Fill")
+                expect(status).to_have_text("View locked · page 2")
+                expect(patterns).to_have_attribute("aria-pressed","true")
+                expect(patterns).to_have_attribute("data-patterns-led","8,8")
+                patterns.click()
+                expect(patterns).to_have_attribute("aria-pressed","false")
+                expect(patterns).to_have_attribute("data-patterns-led","170,140")
+                expect(page.locator("#cueStatus")).to_contain_text("Live: Fill")
+                panel.get_by_role("button",name="Stop",exact=True).click()
+                with page.expect_response(lambda response:"/api/simulator/native-grid?" in response.url and
+                        response.request.method=="POST" and response.request.post_data_json.get("kind")=="open"):
+                    page.locator("#load").click()
+                expect(status).to_be_visible()
+                expect(status).to_have_text("Following · page 1")
+                self.assertEqual(call(url)["revision"],1)
+
     def test_rhythm_cues_on_the_shared_audio_bar(self):
         from playwright.sync_api import expect, sync_playwright
 

@@ -284,7 +284,9 @@ class NativeGrid:
         # 554). They are guest-owned; a queued switch is not a live one.
         live = self.cpu.mem_read(0x32a, 1)[0]
         pending = self.cpu.mem_read(0x118, 1)[0]
-        if live not in (0, 1) or pending not in (0, 1):
+        follow = self.cpu.mem_read(0x107, 1)[0]
+        view_page = self.cpu.mem_read(0x102, 1)[0]
+        if live not in (0, 1) or pending not in (0, 1) or follow not in (0, 1) or view_page >= 8:
             raise ValueError("Invalid Buddy Grid section state")
         sections = ("Verse", "Fill")
         cue = {"live": sections[live], "pending": sections[1-live] if pending else None}
@@ -296,6 +298,7 @@ class NativeGrid:
                       pads=[[leds[k] for k in self.channels[i:i+3]] for i in range(0, 96, 3)],
                       numbers=[leds[k] for k in self.channels[96:104]],
                       wtsHeldPads=self._wts_held_pads(), cue=cue,
+                      viewFollow=bool(follow), viewPage=view_page, patternsLed=list(leds[200:202]),
                       midi=self.midi, notes=self.notes, edits=self.edits)
         self.midi, self.notes, self.edits = [], [], []
         return result
