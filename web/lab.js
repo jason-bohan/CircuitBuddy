@@ -3703,11 +3703,14 @@ for(let i=0;i<32;i++){
        if(held.consumed||keyboardGrid.hidden||lane!==tr)return;
        selected=n;render();
        const hit=editorStep(n),track=tracks[lane];
-       if(hit.on)enable().then(()=>{
-         if(held.epoch===keyboardEpoch&&!keyboardGrid.hidden&&lane===tr)
-           rig.drum(track.sound,hit.velocity,rig.ctx.currentTime,track.macro,lane,
-             {...stockAudition(track),semitones:hit.samplePitch??0});
-       }).catch(()=>msg("Audio unavailable"));
+       if(hit.on){
+         const {sound,velocity,macro,playback}=stockStepPreviewData(n);
+         enable().then(()=>{
+           if(held.epoch===keyboardEpoch&&!keyboardGrid.hidden&&lane===tr&&tracks[lane]===track&&
+              heldKeyboardSteps.get(owner)===held&&!held.consumed)
+             rig.drum(sound,velocity,rig.ctx.currentTime,macro,lane,playback);
+         }).catch(()=>msg("Audio unavailable"));
+       }
      },350);
      heldKeyboardSteps.set(owner,held);
    },(owner,cancelled)=>{
@@ -4133,16 +4136,23 @@ function stockHitPlayback(track,hit,sound,gateSeconds){
  return mode||reverse||choke||slice||semitones!==undefined?{mode,reverse,...(choke?{choke}:{}),
    ...(semitones!==undefined?{semitones}:{}),...(slice?{slice}:{}),gateSeconds}:undefined;
 }
-function auditionMutedStep(n){
- const hit=editorStep(n);
- if(!hit.on||hit.muted)return;
- const lane=tr,track=tracks[lane],epoch=stockStepPreviewEpoch,editor=view;
- const sound=hit.sampleFlip??track.sound,velocity=hit.velocity,points=stockEditorPoints(n),macro=stockMacroAt(track.macro,points);
+// A held stock Note step and a muted editor step should sound the same as
+// their saved first traversal, including inherited sparse automation.
+function stockStepPreviewData(n){
+ const lane=Math.floor(n/stride),track=tracks[lane],hit=editorStep(n);
+ const sound=stockStepSound(lane,hit),velocity=hit.velocity,points=stockEditorPoints(n),macro=stockMacroAt(track.macro,points);
  const duration=15/bpm()*(rhythmSyncUnits[stockPlayingRates?.[lane]??track.stockSyncRate??rhythmDefaultSyncRate]/rhythmUnitsPerStep);
  const mixerPoints=stockPreviewMixerPoints(c=>editorStep(lane*stride+c),n%stride,stockRange(lane),
    stockPlayingOrders?.[lane]??track.stockPlayOrder??"forward");
  const samplePlayback=stockAutomationPlayback(stockHitPlayback(track,hit,sound,duration*gateLength(hit)),points);
  const playback=Object.keys(mixerPoints).length?{...samplePlayback,previewMix:stockMixerAudioPoint(mixerPoints)}:samplePlayback;
+ return {sound,velocity,macro,playback};
+}
+function auditionMutedStep(n){
+ const hit=editorStep(n);
+ if(!hit.on||hit.muted)return;
+ const lane=tr,track=tracks[lane],epoch=stockStepPreviewEpoch,editor=view;
+ const {sound,velocity,macro,playback}=stockStepPreviewData(n);
  enable().then(()=>{
    if(epoch===stockStepPreviewEpoch&&view===editor&&tr===lane&&tracks[lane]===track&&mutedStepPerformance()&&!stockStepGrid.hidden)
      rig.drum(sound,velocity,rig.ctx.currentTime,macro,lane,playback);
