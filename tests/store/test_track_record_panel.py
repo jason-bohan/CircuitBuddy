@@ -32,9 +32,9 @@ class TrackRecordPanel(unittest.TestCase):
                      "press PLAY", "spin K1 1", "release PLAY", "expect_no_out USB AF 75 0C",
                      sysex(74, 3, 4), sysex(65, 3, 4),
                      sysex(57, 4, 0, 0, 0, 0, 127, 0, 0, 1, *([0] * 32)), "expect cb_page 10",
-                     "out", "sysex_out", "spin K1 1", "spin K1 -1", "expect_out USB AF 75 05",
+                     "out", "sysex_out", "spin K3 1", "spin K3 -1", "expect_out USB AF 75 05",   # K3 in the roll (#795)
                      "expect_out USB AF 75 04", "sysex_out"])
-        self.assertNotIn("sysex< F0 7D 43 42 49 ", output)  # K1 never also edits Bass cutoff.
+        self.assertNotIn("sysex< F0 7D 43 42 49 ", output)  # K3 never also edits Bass cutoff.
 
     def test_assigned_resample_has_dedicated_capture_and_global_transport(self):
         self.replay([sysex(74, 4, 3), sysex(65, 4, 3), "expect cb_page 6", "out",

@@ -34,7 +34,7 @@ class BassArpPanel(unittest.TestCase):
             "spin K1 1", "wait 40",
             "expect_sysex F0 7D 43 42 49 07 47 20 00 00 50 34 60 18 00 40 F7",
             sysex(57, 4, 0, 1, 0, 0, 5, 0, 0, 1, 60, 8, *([0] * 30)),
-            "expect cb_page 10", "spin K2 2", "wait 40",
+            "expect cb_page 10", "spin K4 2", "wait 40",   # K4: the Bass roll's Res (#795)
             "expect_sysex F0 7D 43 42 49 07 47 22 00 00 50 34 60 18 00 40 F7",
             "expect track_two_cutoff 43", "expect track_two_resonance 34",
             # The opt-in reply contains the edited primary patch, not Track 8.
