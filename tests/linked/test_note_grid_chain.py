@@ -23,7 +23,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from chain import HUB, Chain, build_serve_host, lane_storage, node_ok, hub_gap  # noqa: E402
+from chain import HUB, Chain, build_serve_host, lane_storage, node_ok, hub_covered  # noqa: E402
 
 try:
     import unicorn  # noqa: F401
@@ -279,7 +279,7 @@ class WtsScanLockChain(unittest.TestCase):
     def sent(self, cmd, since):
         return [f for f in self.c.fm1_out[since:] if f[:5] == CB + [cmd]]
 
-    @hub_gap(8)
+    @hub_covered('test_hub_wts_scan_lock.HubWtsScanLock.test_wts_scan_lock_is_not_just_a_transient_lcd_value')
     def test_k3_locks_the_held_hits_scan_and_sel_clears_it(self):
         c = self.c
         self.assertEqual(c.fm1_value("cb_page"), CB_ROLL)
