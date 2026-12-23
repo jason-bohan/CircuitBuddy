@@ -32,7 +32,9 @@ class ReverbPresets(unittest.TestCase):
                 def instrument(route):
                     response=route.fetch()
                     route.fulfill(response=response,body=response.text()+"""
-                        window.roomProbe={async pcm(preset,mode){
+                        const roomApplied=[],setRoomPreset=rig.setRhythmReverbPreset.bind(rig);
+                        rig.setRhythmReverbPreset=preset=>{roomApplied.push(preset);setRoomPreset(preset);};
+                        window.roomProbe={applied:roomApplied,async pcm(preset,mode){
                           const rate=48000,ctx=new OfflineAudioContext(2,rate*4,rate),probe=new rig.constructor();
                           probe.ctx=ctx;probe.filter=ctx.createGain();probe.filter.connect(ctx.destination);
                           probe.tempo(120);probe.setRhythmReverbPreset(mode==='live'?2:preset);
@@ -60,6 +62,7 @@ class ReverbPresets(unittest.TestCase):
                     button.click()
                     expect(button).to_have_attribute("aria-pressed","true")
                     self.assertEqual(group.locator("[data-send='reverb'][aria-pressed='true']").count(),1)
+                    self.assertEqual(page.evaluate("roomProbe.applied.at(-1)"),pad-16)
                     expect(page.get_by_label("Track 1 reverb send",exact=True)).to_have_value("127")
                 group.locator("[data-pad='11']").click()
                 expect(page.get_by_label("Track 1 delay send",exact=True)).to_have_value("75")
@@ -72,10 +75,13 @@ class ReverbPresets(unittest.TestCase):
                 expect(page.locator("#status")).to_contain_text("revision 3")
                 page.locator("#fxView").click()
                 expect(group.locator("[data-pad='24']")).to_have_attribute("data-current-preset","true")
+                self.assertEqual(page.evaluate("roomProbe.applied.at(-1)"),8)
                 page.locator("#newClearProject").evaluate("(b)=>b.click()")
                 expect(group.locator("[data-pad='18']")).to_have_attribute("data-current-preset","true")
+                self.assertEqual(page.evaluate("roomProbe.applied.at(-1)"),2)
                 page.locator("#undoClearLab").evaluate("(b)=>b.click()")
                 expect(group.locator("[data-pad='24']")).to_have_attribute("data-current-preset","true")
+                self.assertEqual(page.evaluate("roomProbe.applied.at(-1)"),8)
                 results=page.evaluate("Promise.all(Array.from({length:8},(_,i)=>roomProbe.pcm(i+1,'reverb')))")
                 self.assertEqual(len({tuple(round(v,7) for v in r["signature"]) for r in results}),8)
                 self.assertGreater(results[7]["tail"],results[0]["tail"]+.000001)
