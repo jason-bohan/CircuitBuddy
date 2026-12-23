@@ -55,6 +55,9 @@ reports counts and addresses only: entries into each vector slot's handler, acce
 the shared RAM (030000-037FFF), split between handlers and the main program, the most used private addresses, the DMA
 channels' registers, and how often the instructions that write HTX ran. `--no-trace` turns it off.
 
+READ lines count each read command's replies. A reply shown as `stale(word)` went out while HTDE was still set: the
+core had not written HTX since the previous word, so the SHI sent that word again.
+
 `--strobe` says how the main chip's PD0 strobe reaches the DSP. `pc8` (the one that works) holds ESAI port C pin 8
 high from each command frame to the next data frame: core 0's SHI receive handler reads that pin to tell a command
 word from a data word. `pc8low` is the inverse, and `irqa`, `irqb` and `irqd` raise that external interrupt before each

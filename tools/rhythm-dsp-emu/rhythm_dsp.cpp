@@ -534,11 +534,13 @@ int main(int argc, char** argv)
 				// The strobe comes before the command's transfer (dsp_trace.py find_strobe): an edge on the IRQ pin
 				if(dsp.injectInterrupt(static_cast<TWord>(strobeVector))) ++strobeRaised; else ++strobeRefused;
 			}
+			// HTDE still set: the core has not written HTX since the last word went out, so the SHI sends that word again
+			const bool stale = (shi.read(SHI::HCSR) >> SHI::HCSR_HTDE) & 1;
 			const TWord back = shi.exchange(f.word);
 			++sent;
 			if(pendingRead >= 0 && !f.command && f.word == 0x400000)
 			{
-				++replies[hex6(static_cast<TWord>(pendingRead))][hex6(back)];
+				++replies[hex6(static_cast<TWord>(pendingRead))][stale ? "stale(" + hex6(back) + ")" : hex6(back)];
 				pendingRead = -1;
 			}
 			else
