@@ -17,8 +17,8 @@ import song_simulator as sim
 
 
 @contextmanager
-def running(card):
-    with sim.server_for(card, 0) as server:
+def running(card, **options):
+    with sim.server_for(card, 0, **options) as server:
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
@@ -49,6 +49,172 @@ def backbeat():
 
 
 class SongCardTest(unittest.TestCase):
+    def test_native_wts_saved_phrase_validates_and_preserves_legacy_edits(self):
+        field="simNativeWts"
+        notes=[[0,60,96,8,0],[0,63,112,24],[7,65,88,6,127]]
+        with tempfile.TemporaryDirectory() as card, running(card,native_grid=True) as url:
+            call(url,sim.new_backbeat())
+            saved=call(url)
+            p=copy.deepcopy(saved["pattern"])
+            p[field]=notes
+            call(url,{"revision":saved["revision"],"pattern":p})
+            saved=call(url)
+            self.assertEqual(saved["pattern"][field],notes)
+            for bad in (None,[[0,60,96,0]],[[True,60,96,8]],[[0,60,96,8]]*2,
+                        [[0,60,96,8,128]],[[0,60,96,8,-1]],[[0,60,96,8,True]],
+                        [[0,pitch,96,8] for pitch in range(60,65)]):
+                invalid=copy.deepcopy(saved["pattern"])
+                invalid[field]=bad
+                with self.assertRaises(HTTPError) as err:
+                    call(url,{"revision":saved["revision"],"pattern":invalid})
+                self.assertEqual(err.exception.code,400)
+                self.assertEqual(call(url),saved)
+            for muted in (False,True):
+                invalid=copy.deepcopy(saved["pattern"])
+                invalid["steps"][6*64+1].update(on=True,muted=muted)
+                with self.assertRaises(HTTPError) as err:
+                    call(url,{"revision":saved["revision"],"pattern":invalid})
+                self.assertEqual(err.exception.code,400)
+                self.assertEqual(call(url),saved)
+            legacy=copy.deepcopy(saved["pattern"])
+            legacy.pop(field)
+            legacy["bpm"]=116
+            call(url,legacy)
+            saved=call(url)
+            self.assertEqual(saved["pattern"][field],notes)
+            conflict=copy.deepcopy(saved["pattern"])
+            conflict.pop(field)
+            conflict["steps"][6*64]["on"]=True
+            with self.assertRaises(HTTPError) as err:
+                call(url,{"revision":saved["revision"],"pattern":conflict})
+            self.assertEqual(err.exception.code,409)
+            self.assertEqual(call(url),saved)
+            explicit=copy.deepcopy(saved["pattern"])
+            explicit[field]=[]
+            call(url,{"revision":saved["revision"],"pattern":explicit})
+            self.assertEqual(call(url)["pattern"][field],[])
+            with self.assertRaises(HTTPError) as err:
+                call(url,{"revision":saved["revision"],"pattern":saved["pattern"]})
+            self.assertEqual(err.exception.code,409)
+
+    def test_native_kit_shape_locks_require_a_bounded_hit(self):
+        with tempfile.TemporaryDirectory() as card, running(card) as url:
+            call(url,sim.new_backbeat())
+            saved=call(url)
+            for field in ("buddyKitStart","buddyKitDrive","buddyKitCutoff"):
+                for value,col in ((-1,0),(128,0),(True,0),(16,1)):
+                    invalid=copy.deepcopy(saved["pattern"])
+                    invalid["steps"][col][field]=value
+                    with self.assertRaises(HTTPError) as err:
+                        call(url,{"revision":saved["revision"],"pattern":invalid})
+                    self.assertEqual(err.exception.code,400)
+                    self.assertEqual(call(url),saved)
+            valid=copy.deepcopy(saved["pattern"])
+            valid["steps"][0]["buddyKitStart"]=0
+            call(url,{"revision":saved["revision"],"pattern":valid})
+            self.assertEqual(call(url)["pattern"]["steps"][0]["buddyKitStart"],0)
+
+    @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"),
+                         "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
+    def test_native_empty_slot_never_reuses_previous_engine_keyboard(self):
+        from playwright.sync_api import expect, sync_playwright
+        with tempfile.TemporaryDirectory() as card,running(card,native_grid=True) as url,sync_playwright() as pw:
+            song=sim.new_backbeat()
+            call(url,song)
+            song["simNativeWts"]=[[0,65,84,5],[8,67,96,5]]
+            call(url,{"revision":1,"pattern":song})
+            saved=call(url)
+            with pw.chromium.launch(executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None,
+                                    args=["--mute-audio"]) as browser:
+                page=browser.new_page(viewport={"width":1440,"height":1150})
+                def observe(route):
+                    response=route.fetch()
+                    route.fulfill(response=response,body=response.text()+"""
+window.emptyTrace={live:[],wts:[],drums:[]};
+const oldNote=AudioRig.prototype.note,oldDrum=AudioRig.prototype.drum;
+AudioRig.prototype.note=function(id,pitch,velocity){
+  const result=oldNote.call(this,id,pitch,velocity);
+  if(this.voices.has(id))emptyTrace.live.push({id,pitch,velocity,engine:this.engine});
+  return result;
+};
+AudioRig.prototype.drum=function(...args){const v=oldDrum.apply(this,args);if(v)emptyTrace.drums.push(args[4]);return v;};
+""")
+                def observe_wts(route):
+                    response=route.fetch()
+                    route.fulfill(response=response,body=response.text()+"""
+const oldStart=Jacquard.prototype.start;
+Jacquard.prototype.start=function(note,velocity){if(window.emptyTrace)emptyTrace.wts.push([note,velocity]);return oldStart.call(this,note,velocity);};
+""")
+                def observe_lab(route):
+                    response=route.fetch()
+                    route.fulfill(response=response,body=response.text()+
+                                  "\nwindow.emptyLive=()=>[...rig.voices.keys()];window.emptyScan=()=>scan;")
+                page.route("**/audio.js",observe)
+                page.route("**/jacquard.js",observe_wts)
+                page.route("**/lab.js",observe_lab)
+                page.goto(url+"/")
+                native=page.locator("#nativeGrid")
+                expect(native.locator("output").last).to_contain_text("Drum Kit")
+                sample=native.get_by_role("button",name="Sample Sample Mode")
+                sample.click()
+                native.get_by_role("button",name="Number 2",exact=True).click()
+                expect(native.locator("output").last).to_contain_text("Slot 2 · WTS")
+                key=page.frame_locator("#fm").get_by_role("button",name="White key 8",exact=True)
+                key.dispatch_event("keydown",{"key":"Enter"})
+                page.wait_for_function("emptyTrace.live.some(n=>n.engine==='WTS')")
+                native.get_by_role("button",name="Number 3",exact=True).click()
+                expect(native.locator("output").last).to_contain_text("Slot 3 · Empty")
+                before=page.evaluate("emptyTrace.live.length")
+                pad=native.get_by_role("button",name="Row 2 pad 1",exact=True)
+                pad.hover();page.mouse.down()
+                page.wait_for_timeout(220);page.mouse.up()
+                self.assertEqual(page.evaluate("emptyTrace.live.length"),before,
+                                 "unassigned native slot must not play previous WTS")
+                key.dispatch_event("keyup",{"key":"Enter"})
+                self.assertEqual(page.evaluate("emptyLive()"),[])
+                key.dispatch_event("keydown",{"key":"Enter"})
+                page.wait_for_timeout(200)
+                key.dispatch_event("keyup",{"key":"Enter"})
+                self.assertEqual(page.evaluate("emptyTrace.live.length"),before,
+                                 "FM-1 keyboard must not route an unassigned slot")
+                expect(page.frame_locator("#fm").get_by_role("img",name="FM-1 instrument display")).to_contain_text("EMPTY SLOT 3")
+                knob=page.frame_locator("#fm").get_by_label("Knob 2 (unavailable)",exact=True)
+                expect(knob).to_have_attribute("aria-disabled","true")
+                scan=page.evaluate("emptyScan()")
+                knob.press("ArrowUp")
+                self.assertEqual(page.evaluate("emptyScan()"),scan)
+                native.get_by_role("button",name="Play",exact=True).click()
+                page.wait_for_function("emptyTrace.wts.some(n=>n[0]===65&&n[1]===84)&&emptyTrace.wts.some(n=>n[0]===67&&n[1]===96)")
+                self.assertEqual(page.evaluate("emptyTrace.live.length"),before)
+                native.get_by_role("button",name="Stop",exact=True).click()
+                native.get_by_role("button",name="Number 5",exact=True).click()
+                expect(native.locator("output").last).to_contain_text("Slot 5 · Organ")
+                pad.hover();page.mouse.down()
+                try:
+                    page.wait_for_function("emptyTrace.live.some(n=>n.engine==='Organ')")
+                finally:
+                    page.mouse.up()
+                before=page.evaluate("emptyTrace.live.length")
+                for slot in (4,6):
+                    native.get_by_role("button",name=f"Number {slot}",exact=True).click()
+                    expect(native.locator("output").last).to_contain_text(f"Slot {slot} · Empty")
+                    expect(page.frame_locator("#fm").get_by_role("img",name="FM-1 instrument display")).to_contain_text(f"EMPTY SLOT {slot}")
+                    pad.hover();page.mouse.down()
+                    page.wait_for_timeout(200);page.mouse.up()
+                    self.assertEqual(page.evaluate("emptyTrace.live.length"),before)
+                native.get_by_role("button",name="Number 2",exact=True).click()
+                expect(native.locator("output").last).to_contain_text("Slot 2 · WTS")
+                expect(key).not_to_have_attribute("aria-disabled","true")
+                key.dispatch_event("keydown",{"key":"Enter"})
+                try:
+                    page.wait_for_function("n=>emptyTrace.live.slice(n).some(v=>v.engine==='WTS')",arg=before)
+                finally:
+                    key.dispatch_event("keyup",{"key":"Enter"})
+                page.reload()
+                expect(native.locator("output").last).to_contain_text("Drum Kit")
+                expect(page.frame_locator("#fm").get_by_role("img",name="FM-1 instrument display")).not_to_contain_text("EMPTY SLOT")
+                self.assertEqual(call(url),saved)
+
     @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"),
                          "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
     def test_buddy_grid_mixer_release_keeps_track_controls_live(self):
@@ -99,6 +265,620 @@ class SongCardTest(unittest.TestCase):
                 finally:
                     server.shutdown()
                     thread.join()
+
+    @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"),
+                         "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
+    def test_buddy_grid_length_browser_detent_targets_only_held_roll_pitch(self):
+        from native_grid import IMAGE_SHA256
+        from playwright.sync_api import expect, sync_playwright
+
+        def edge(group, index, value=None):
+            def matches(response):
+                request = response.request
+                if request.method != "POST" or "/api/simulator/native-grid?" not in response.url:
+                    return False
+                data = request.post_data_json
+                return (data.get("kind"), data.get("group"), data.get("index")) == ("panel", group, index) and (
+                    value is None or data.get("value") == value)
+            return matches
+
+        song = sim.new_backbeat()
+        with tempfile.TemporaryDirectory() as card, sync_playwright() as pw:
+            folder = Path(card, "00_Buddy", "Buddy Backbeat")
+            sim.project_store.save(folder, song, sim.IDENTITY)
+            with sim.server_for(card, 0, native_grid=True) as server:
+                thread = threading.Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    with pw.chromium.launch(executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None) as browser:
+                        page = browser.new_page(viewport={"width":1440, "height":1150})
+                        page.goto(f"http://127.0.0.1:{server.server_port}/")
+                        native = page.locator("#nativeGrid")
+                        expect(native).to_have_attribute("data-image", IMAGE_SHA256)
+                        sample = native.get_by_role("button", name="Sample Sample Mode")
+                        two = native.get_by_role("button", name="Number 2", exact=True)
+                        length = native.locator(".macros .dial:not(.global-knob) input").nth(3)
+                        expect(length).to_be_disabled()
+                        sample.hover()
+                        with page.expect_response(edge(2, 8, 1)):
+                            page.mouse.down()
+                        with page.expect_response(edge(2, 1, 1)) as selected:
+                            two.press("Enter")
+                        self.assertIn(0x0977af, selected.value.json()["midi"])
+                        with page.expect_response(edge(2, 8, 0)):
+                            page.mouse.up()
+                        expect(native.locator("output").last).to_contain_text("Slot 2 · WTS")
+                        expect(length).to_be_disabled()  # no held onset
+                        c4 = native.get_by_role("button", name="Row 4 pad 1", exact=True)
+                        d4 = native.get_by_role("button", name="Row 2 pad 1", exact=True)
+                        for pad, index, pitch in ((c4,24,60),(d4,8,62)):
+                            with page.expect_response(edge(1,index,0)) as added:
+                                pad.click()
+                            self.assertIn(0xab | (pitch << 8) | (1 << 16), added.value.json()["midi"])
+                        before = added.value.json()["pads"]
+                        self.assertEqual(before[8],before[24])
+                        self.assertEqual(before[9],before[25])
+                        self.assertNotEqual(before[8],before[9])
+                        d4.hover()
+                        with page.expect_response(edge(1,8)):
+                            page.mouse.down()
+                        expect(length).to_be_enabled()
+                        expect(length).to_have_attribute("aria-label","Length")
+                        with page.expect_response(edge(5,3,16)) as changed:
+                            length.press("End")
+                        state = changed.value.json()
+                        self.assertEqual([n for n in state["midi"] if n & 255 in (0xaa,0xa8)],
+                                         [0x013eaa,0x503ea8])
+                        with page.expect_response(edge(1,8,0)) as released:
+                            page.mouse.up()
+                        after = released.value.json()["pads"]
+                        self.assertNotEqual(after[9],before[9])
+                        self.assertEqual(after[24:26],before[24:26])
+                        d_tail = native.get_by_role("button", name="Row 2 pad 2", exact=True)
+                        expect(d_tail).to_have_css("background-color","rgb("+", ".join(map(str,after[9]))+")")
+                        expect(length).to_be_disabled()
+                        # Hold the same pad with a keyboard while dragging the physical
+                        # knob with a pointer: the reverse detent restores only D4.
+                        d4.focus()
+                        with page.expect_response(edge(1,8)):
+                            page.keyboard.down("Space")
+                        expect(length).to_be_enabled()
+                        knob = native.locator(".macros .dial:not(.global-knob)").nth(3).locator("i")
+                        knob.hover()
+                        box = knob.bounding_box()
+                        x,y = box["x"]+box["width"]/2, box["y"]+box["height"]/2
+                        page.mouse.down()
+                        with page.expect_response(edge(5,3,-16)) as shortened:
+                            page.mouse.move(x,y+16)
+                        self.assertEqual([n for n in shortened.value.json()["midi"] if n & 255 in (0xaa,0xa8)],
+                                         [0x013eaa,0x303ea8])
+                        page.mouse.up()
+                        with page.expect_response(edge(1,8,0)) as restored:
+                            page.keyboard.up("Space")
+                        restored_pixels = restored.value.json()["pads"]
+                        self.assertEqual(restored_pixels[9],before[9])
+                        self.assertEqual(restored_pixels[24:26],before[24:26])
+                        expect(length).to_be_disabled()
+                        with page.expect_response(edge(2,8,0)):
+                            sample.click()
+                        d4.hover()
+                        with page.expect_response(edge(1,8)):
+                            page.mouse.down()
+                        expect(length).to_be_disabled()
+                        attempts = []
+                        page.on("request",lambda request: attempts.append(request.post_data_json)
+                                if request.method=="POST" and "/api/simulator/native-grid?" in request.url else None)
+                        length.evaluate("(input)=>{input.value=80;input.dispatchEvent(new Event('input'));}")
+                        page.wait_for_timeout(150)
+                        self.assertFalse(any(d.get("kind")=="panel" and d.get("group")==5 and d.get("index")==3
+                                             for d in attempts))
+                        page.mouse.up()
+                        self.assertFalse(released.value.json()["running"])
+                        self.assertEqual(sim.project_store.load(folder, sim.IDENTITY)[0],song)
+                finally:
+                    server.shutdown()
+                    thread.join()
+
+    @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"),
+                         "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
+    def test_buddy_grid_pitch_and_velocity_target_held_wts_note(self):
+        from native_grid import IMAGE_SHA256
+        from playwright.sync_api import expect, sync_playwright
+
+        def edge(group, index, value=None):
+            def matches(response):
+                request = response.request
+                if request.method != "POST" or "/api/simulator/native-grid?" not in response.url:
+                    return False
+                data = request.post_data_json
+                return (data.get("kind"), data.get("group"), data.get("index")) == ("panel", group, index) and (
+                    value is None or data.get("value") == value)
+            return matches
+
+        song = sim.new_backbeat()
+        with tempfile.TemporaryDirectory() as card, sync_playwright() as pw:
+            folder = Path(card, "00_Buddy", "Buddy Backbeat")
+            sim.project_store.save(folder, song, sim.IDENTITY)
+            with sim.server_for(card, 0, native_grid=True) as server:
+                thread = threading.Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    with pw.chromium.launch(executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None) as browser:
+                        page = browser.new_page(viewport={"width":1440, "height":1150})
+                        page.goto(f"http://127.0.0.1:{server.server_port}/")
+                        native = page.locator("#nativeGrid")
+                        expect(native).to_have_attribute("data-image", IMAGE_SHA256)
+                        sample = native.get_by_role("button", name="Sample Sample Mode")
+                        two = native.get_by_role("button", name="Number 2", exact=True)
+                        macros = native.locator(".macros .dial:not(.global-knob)")
+                        pitch_input = macros.nth(0).locator("input")
+                        velocity = macros.nth(1).locator("input")
+                        expect(pitch_input).to_be_disabled()
+                        sample.hover()
+                        with page.expect_response(edge(2, 8, 1)):
+                            page.mouse.down()
+                        with page.expect_response(edge(2, 1, 1)) as selected:
+                            two.press("Enter")
+                        self.assertIn(0x0977af, selected.value.json()["midi"])
+                        with page.expect_response(edge(2, 8, 0)):
+                            page.mouse.up()
+                        expect(native.locator("output").last).to_contain_text("Slot 2 · WTS")
+                        expect(pitch_input).to_be_disabled()
+                        expect(velocity).to_be_disabled()
+                        for row, index in ((4,24),(2,8)):
+                            with page.expect_response(edge(1,index,0)) as added:
+                                native.get_by_role("button",name=f"Row {row} pad 1",exact=True).click()
+                        before = added.value.json()["pads"]
+                        d4 = native.get_by_role("button", name="Row 2 pad 1", exact=True)
+                        d4.hover()
+                        with page.expect_response(edge(1,8)):
+                            page.mouse.down()
+                        expect(pitch_input).to_be_enabled()
+                        expect(pitch_input).to_have_attribute("aria-label","Pitch")
+                        expect(velocity).to_be_enabled()
+                        expect(velocity).to_have_attribute("aria-label","Velocity")
+                        with page.expect_response(edge(5,0,1)) as changed:
+                            pitch_input.press("ArrowUp")
+                        self.assertEqual([n for n in changed.value.json()["midi"] if n & 255 in (0xaa,0xa6)],
+                                         [0x013eaa,0x413ea6])
+                        with page.expect_response(edge(5,1,16)) as louder:
+                            velocity.press("End")
+                        self.assertEqual([n for n in louder.value.json()["midi"] if n & 255 in (0xaa,0xa7)],
+                                         [0x013faa,0x503fa7])
+                        with page.expect_response(edge(1,8,0)) as released:
+                            page.mouse.up()
+                        after = released.value.json()["pads"]
+                        self.assertNotEqual(after[0],before[0])
+                        self.assertNotEqual(after[8],before[8])
+                        self.assertEqual(after[24:26],before[24:26])
+                        expect(pitch_input).to_be_disabled()
+                        expect(velocity).to_be_disabled()
+                        # Physical Macro 2 pointer turn, now against the moved note.
+                        moved_pad = native.get_by_role("button", name="Row 1 pad 1", exact=True)
+                        moved_pad.focus()
+                        with page.expect_response(edge(1,0)):
+                            page.keyboard.down("Space")
+                        expect(velocity).to_be_enabled()
+                        knob = macros.nth(1).locator("i")
+                        knob.hover()
+                        box = knob.bounding_box()
+                        x,y = box["x"]+box["width"]/2, box["y"]+box["height"]/2
+                        page.mouse.down()
+                        with page.expect_response(edge(5,1,-16)) as quieter:
+                            page.mouse.move(x,y+16)
+                        self.assertEqual([n for n in quieter.value.json()["midi"] if n & 255 in (0xaa,0xa7)],
+                                         [0x013faa,0x303fa7])
+                        page.mouse.up()
+                        with page.expect_response(edge(1,0,0)):
+                            page.keyboard.up("Space")
+                        with page.expect_response(edge(2,8,0)):
+                            sample.click()
+                        expect(pitch_input).to_be_disabled()
+                        expect(velocity).to_have_attribute("aria-label","Start")
+                        attempts = []
+                        page.on("request",lambda request: attempts.append(request.post_data_json)
+                                if request.method=="POST" and "/api/simulator/native-grid?" in request.url else None)
+                        pitch_input.evaluate("(input)=>{input.value=80;input.dispatchEvent(new Event('input'));}")
+                        page.wait_for_timeout(150)
+                        self.assertFalse(any(d.get("kind")=="panel" and d.get("group")==5 and d.get("index")==0
+                                             for d in attempts))
+                        self.assertEqual(sim.project_store.load(folder, sim.IDENTITY)[0],song)
+                finally:
+                    server.shutdown()
+                    thread.join()
+
+    @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"),
+                         "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
+    def test_native_wts_scan_lock_uses_confirmed_guest_note(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        song = sim.new_backbeat()
+        with tempfile.TemporaryDirectory() as card, running(card,native_grid=True) as url, sync_playwright() as pw:
+            call(url,song)
+            with pw.chromium.launch(executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None,
+                                    args=["--mute-audio"]) as browser:
+                page = browser.new_page(viewport={"width":1440,"height":1150})
+                def trace(route):
+                    response=route.fetch()
+                    route.fulfill(response=response,body=response.text()+"""
+window.nativeScanTrace=[];
+const priorScanStart=Jacquard.prototype.start;
+Jacquard.prototype.start=function(pitch,velocity,scan){
+  nativeScanTrace.push({pitch,scan:scan??null});
+  return priorScanStart.call(this,pitch,velocity,scan);
+};
+""")
+                page.route("**/jacquard.js",trace)
+                page.goto(url+"/")
+                native=page.locator("#nativeGrid")
+                fm=page.frame_locator("#fm")
+                expect(native.locator("output").last).to_contain_text("Drum Kit")
+                page.locator("#fm").content_frame.locator("body").evaluate(
+                    """()=>window.addEventListener("message",e=>{
+                       if(e.source===parent&&e.data?.nativeWtsScan)window.confirmedScan=e.data.nativeWtsScan;
+                    })""")
+                native.get_by_role("button",name="Sample Sample Mode").hover()
+                page.mouse.down()
+                native.get_by_role("button",name="Number 2",exact=True).press("Enter")
+                page.mouse.up()
+                expect(native.locator("output").last).to_contain_text("Slot 2 · WTS")
+                c4=native.get_by_role("button",name="Row 4 pad 1",exact=True)
+                d4=native.get_by_role("button",name="Row 2 pad 1",exact=True)
+                c4.click();d4.click()
+                c4.hover();page.mouse.down()
+                knob=fm.get_by_label("K3 Scan lock",exact=True)
+                expect(knob).to_be_visible(timeout=3000)
+                knob.press("ArrowUp")
+                expect(fm.get_by_role("img",name="FM-1 instrument display")).to_contain_text("SCAN LOCK")
+                old_token=page.locator("#fm").content_frame.locator("body").evaluate("()=>confirmedScan.token")
+                page.mouse.up()
+                expect(knob).to_have_count(0)
+                native.get_by_role("button",name="Setup Save",exact=True).click()
+                expect(native.locator("output").last).to_contain_text("Saved Buddy Backbeat")
+                saved=call(url)["pattern"]
+                self.assertEqual(saved["simNativeWts"],[[0,60,96,5,saved["scan"]+1],[0,62,96,5]])
+                self.assertEqual(saved["scan"],48)
+                native.get_by_role("button",name="Reload Buddy Backbeat",exact=True).click()
+                expect(native.locator("output").last).to_contain_text("Drum Kit")
+                expect(page.locator("#nativeWtsStatus")).to_contain_text("2 notes (saved to simulated card)")
+                native.get_by_role("button",name="Play",exact=True).click()
+                page.wait_for_function("nativeScanTrace.length>=2")
+                self.assertEqual(page.evaluate("nativeScanTrace.slice(0,2)"),
+                                 [{"pitch":60,"scan":49},{"pitch":62,"scan":None}])
+                native.get_by_role("button",name="Stop",exact=True).click()
+                native.get_by_role("button",name="Sample Sample Mode").hover()
+                page.mouse.down()
+                native.get_by_role("button",name="Number 2",exact=True).press("Enter")
+                page.mouse.up()
+                expect(native.locator("output").last).to_contain_text("Slot 2 · WTS")
+                c4.hover();page.mouse.down()
+                expect(knob).to_be_visible()
+                display=fm.get_by_role("img",name="FM-1 instrument display")
+                expect(display).to_contain_text("SCAN LOCK")
+                expect(display).to_contain_text("49")
+                # A delayed turn from the previous project generation must
+                # not edit the same pitch once a new guest has reloaded.
+                frame=page.locator("#fm").content_frame.locator("body")
+                self.assertNotEqual(frame.evaluate("()=>confirmedScan.token"),old_token)
+                frame.evaluate("""(_,token)=>parent.postMessage({
+                  app:"CircuitBuddy",type:"nativeWtsScan",token,d:64
+                },location.origin)""",old_token)
+                page.wait_for_timeout(100)
+                expect(display).to_contain_text("49")
+                fm.get_by_role("button",name="SEL",exact=True).press("Enter")
+                expect(display).to_contain_text("SCAN · BASE")
+                page.mouse.up()
+                expect(knob).to_have_count(0)
+                native.get_by_role("button",name="Setup Save",exact=True).click()
+                expect(native.locator("output").last).to_contain_text("Saved Buddy Backbeat")
+                self.assertEqual(call(url)["pattern"]["simNativeWts"],[[0,60,96,5],[0,62,96,5]])
+                # Render the actual Jacquard graph in Chromium. Locked and
+                # unlocked notes retain separate waveforms even when the
+                # shared Scan moves. Compare PCM, not just control state.
+                metrics=page.evaluate("""async()=>{
+                    const {Jacquard}=await import("/jacquard.js");
+                    async function render(base,locked,notes,sweep){
+                      const c=new OfflineAudioContext(1,8192,48000);
+                      const synth=new Jacquard(c,[{output:c.destination,detune:0}],base);
+                      for(const [pitch,lock] of notes)synth.start(pitch,96,lock?locked:undefined);
+                      if(sweep!==undefined)synth.setScan(sweep);
+                      const result=await c.startRendering();
+                      return Array.from(result.getChannelData(0).slice(4096));
+                    }
+                    const locked=await render(0,127,[[60,true]]);
+                    const expected=await render(127,127,[[60,false]]);
+                    const base=await render(0,127,[[60,false]]);
+                    const sibling=await render(0,127,[[62,false]]);
+                    const chord=await render(0,127,[[60,true],[62,false]]);
+                    const swept=await render(127,127,[[60,true],[62,false]],0);
+                    const rms=(a,b)=>Math.sqrt(a.reduce((sum,x,i)=>sum+(x-b[i])**2,0)/a.length);
+                    return {locked:rms(locked,expected),different:rms(locked,base),
+                            chord:rms(chord,locked.map((x,i)=>x+sibling[i])),swept:rms(swept,chord)};
+                }""")
+                self.assertLess(metrics["locked"],1e-5,metrics)
+                self.assertGreater(metrics["different"],.01,metrics)
+                self.assertLess(metrics["chord"],1e-5,metrics)
+                self.assertLess(metrics["swept"],1e-5,metrics)
+
+    @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"),
+                         "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
+    def test_native_wts_roll_plays_real_distinct_pitches_velocity_and_gates(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        song = sim.new_backbeat()
+        with tempfile.TemporaryDirectory() as card, running(card,native_grid=True) as url, sync_playwright() as pw:
+            call(url,song)
+            with pw.chromium.launch(executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None,
+                                    args=["--mute-audio"]) as browser:
+                page = browser.new_page(viewport={"width":1440,"height":1150})
+                def probe(route):
+                    response=route.fetch()
+                    route.fulfill(response=response,body=response.text()+"""
+window.wtsRollTrace=[];
+const originalWtsStart=Jacquard.prototype.start;
+Jacquard.prototype.start=function(pitch,velocity){
+  const release=originalWtsStart.call(this,pitch,velocity);
+  const entry={pitch,velocity,on:this.ctx.currentTime,off:null};
+  wtsRollTrace.push(entry);
+  return ()=>{entry.off=this.ctx.currentTime;return release();};
+};
+""")
+                page.route("**/jacquard.js",probe)
+                def spectrum(route):
+                    response=route.fetch()
+                    route.fulfill(response=response,body=response.text()+"""
+window.wtsRollSpectrum=[];
+window.wtsIsolationDrums=[];
+const originalDrum=AudioRig.prototype.drum;
+AudioRig.prototype.drum=function(sound,velocity,at,macro,lane,...rest){
+  const source=originalDrum.call(this,sound,velocity,at,macro,lane,...rest);
+  if(source)wtsIsolationDrums.push({lane,at,velocity});
+  return source;
+};
+const priorEnable=AudioRig.prototype.enable;
+AudioRig.prototype.enable=async function(...args){
+  await priorEnable.apply(this,args);
+  if(this.wtsRollMeter)return;
+  const c=this.ctx,meter=this.wtsRollMeter=c.createAnalyser();
+  meter.fftSize=4096;meter.smoothingTimeConstant=0;
+  this.wtsTape.input.connect(meter); // Only the actual WTS audio bus.
+  const f=new Float32Array(meter.frequencyBinCount);
+  const peak=hz=>{
+    const bin=Math.round(hz*meter.fftSize/c.sampleRate);
+    return 10**(Math.max(...f.slice(bin-1,bin+2))/20);
+  };
+  function read(){
+    meter.getFloatFrequencyData(f);
+    wtsRollSpectrum.push({at:c.currentTime,c4:peak(261.626),ds4:peak(311.127)});
+    requestAnimationFrame(read);
+  }
+  read();
+};
+""")
+                page.route("**/audio.js",spectrum)
+                def draft_probe(route):
+                    response=route.fetch()
+                    route.fulfill(response=response,body=response.text()+
+                                  "\nwindow.wtsRollDraft=()=>nativeWtsRoll.snapshot();")
+                page.route("**/lab.js",draft_probe)
+                delayed,edges,length_replies=[],[],[]
+                def delay_velocity(route):
+                    data=route.request.post_data_json
+                    if data.get("kind")=="panel":
+                        edges.append((data["group"],data["index"],data["value"]))
+                    if data.get("kind")=="panel" and data.get("group")==5 and data.get("index")==1:
+                        delayed.append((route,route.fetch()))
+                    elif data.get("kind")=="panel" and data.get("group")==5 and data.get("index")==3:
+                        response=route.fetch()
+                        length_replies.extend(response.json()["midi"])
+                        route.fulfill(response=response)
+                    else:
+                        route.continue_()
+                page.route("**/api/simulator/native-grid?*",delay_velocity)
+                page.goto(url+"/")
+                native=page.locator("#nativeGrid")
+                expect(native.locator("output").last).to_contain_text("Drum Kit")
+                sample=native.get_by_role("button",name="Sample Sample Mode")
+                sample.hover()
+                page.mouse.down()
+                native.get_by_role("button",name="Number 2",exact=True).press("Enter")
+                page.mouse.up()
+                expect(native.locator("output").last).to_contain_text("Slot 2 · WTS")
+                native.get_by_role("button",name="Row 4 pad 1",exact=True).click()
+                d4=native.get_by_role("button",name="Row 2 pad 1",exact=True)
+                d4.click()
+                d4.hover()
+                page.mouse.down()
+                pitch=native.get_by_role("slider",name="Pitch",exact=True)
+                expect(pitch).to_be_enabled()
+                pitch.press("ArrowUp")
+                page.wait_for_function("wtsRollDraft().some(n=>n[1]===63)")
+                velocity=native.get_by_role("slider",name="Velocity",exact=True)
+                velocity.press("End")
+                for _ in range(100):
+                    if delayed:
+                        break
+                    page.wait_for_timeout(15)
+                self.assertEqual(len(delayed),1)
+                # A genuine earlier knob turn has an in-flight acknowledgement.
+                # Length is accepted while D#4 is still held, then the player
+                # releases before that network response arrives.
+                length=native.get_by_role("slider",name="Length",exact=True)
+                expect(length).to_be_enabled()
+                start_edge=len(edges)
+                length.press("End")
+                page.mouse.up()
+                route,response=delayed.pop()
+                self.assertTrue(any(w&255==167 for w in response.json()["midi"]))
+                route.fulfill(response=response)
+                page.wait_for_function("wtsRollDraft().some(n=>n[1]===63&&n[2]===112&&n[3]===21)",timeout=4000)
+                for _ in range(100):
+                    if (1,8,0) in edges[start_edge:]:
+                        break
+                    page.wait_for_timeout(15)
+                self.assertEqual(edges[start_edge:start_edge+2],[(5,3,16),(1,8,0)])
+                self.assertTrue(any(w&255 in (168,169) for w in length_replies))
+                expect(page.locator("#nativeWtsStatus")).to_contain_text("2 notes (unsaved)")
+                # The lane must keep playing when the player returns to drum controls.
+                sample.click()
+                native.get_by_role("button",name="Number 1",exact=True).click()
+                expect(native.locator("output").last).to_contain_text("Drum Kit")
+                native.get_by_role("button",name="Play",exact=True).click()
+                page.wait_for_function("wtsRollTrace.length>=2",timeout=7000)
+                page.wait_for_function("wtsRollTrace.slice(0,2).every(n=>n.off!==null)")
+                notes=sorted(page.evaluate("wtsRollTrace.slice(0,2)"),key=lambda n:n["pitch"])
+                self.assertEqual([(n["pitch"],n["velocity"]) for n in notes],[(60,96),(63,112)])
+                self.assertAlmostEqual(notes[0]["on"],notes[1]["on"],delta=.035)
+                self.assertGreater((notes[1]["off"]-notes[1]["on"])-(notes[0]["off"]-notes[0]["on"]),.25)
+                spectra=page.evaluate("wtsRollSpectrum")
+                concurrent=[f for f in spectra if notes[0]["on"]+.04<f["at"]<notes[0]["off"]]
+                self.assertTrue(any(f["c4"]>.003 and f["ds4"]>.003 for f in concurrent),concurrent)
+                sustained=[f for f in spectra if notes[0]["off"]+.18<f["at"]<notes[1]["off"]-.025]
+                self.assertTrue(any(f["ds4"]>.003 and f["ds4"]>4*f["c4"] for f in sustained),sustained)
+                self.assertTrue(page.evaluate("wtsIsolationDrums.some(n=>n.lane===0)"))
+                self.assertFalse(page.evaluate("wtsIsolationDrums.some(n=>n.lane===6)"),
+                                 "WTS mailbox note storage must not create a Track 7 drum attack")
+                native.get_by_role("button",name="Stop",exact=True).click()
+                expect(native).to_have_attribute("data-running","false")
+                native.get_by_role("button",name="Setup Save",exact=True).click()
+                expect(native.locator("output").last).to_contain_text("Saved Buddy Backbeat")
+                saved=call(url)
+                self.assertEqual(saved["revision"],2)
+                self.assertEqual(saved["pattern"]["steps"][6*64:7*64],song["steps"][6*64:7*64])
+                saved_notes=saved["pattern"]["simNativeWts"]
+                self.assertEqual([(step,pitch,velocity) for step,pitch,velocity,_ in saved_notes],
+                                 [(0,60,96),(0,63,112)])
+                self.assertGreater(saved_notes[1][3],saved_notes[0][3])
+                native.get_by_role("button",name="Reload Buddy Backbeat",exact=True).click()
+                expect(native.locator("output").last).to_contain_text("Drum Kit")
+                expect(page.locator("#nativeWtsStatus")).to_contain_text("2 notes (saved to simulated card)")
+                native.get_by_role("button",name="Play",exact=True).click()
+                page.wait_for_function("wtsRollTrace.length>=4")
+                native.get_by_role("button",name="Stop",exact=True).click()
+                page.wait_for_function("wtsRollTrace.slice(2,4).every(n=>n.off!==null)")
+                stopped=next(n for n in page.evaluate("wtsRollTrace.slice(2,4)") if n["pitch"]==63)
+                self.assertLess(stopped["off"]-stopped["on"],.4)
+                expect(native).to_have_attribute("data-running","false")
+                sample.click()
+                native.get_by_role("button",name="Number 2",exact=True).click(delay=800)
+                expect(page.locator("#menuTitle")).to_contain_text("Pick engine")
+                page.locator("#menuRows").get_by_role("button",name=re.compile(r"^Bass ")).click()
+                page.locator("#menuRows").get_by_role("button",name="Apply",exact=True).click()
+                expect(page.locator("#menuTitle")).to_have_text("Track 2 · Bass")
+                expect(page.locator("#nativeWtsStatus")).to_contain_text("parked")
+                before=page.evaluate("wtsRollTrace.length")
+                native.get_by_role("button",name="Play",exact=True).click()
+                page.wait_for_timeout(450)
+                self.assertEqual(page.evaluate("wtsRollTrace.length"),before)
+                native.get_by_role("button",name="Stop",exact=True).click()
+                with page.expect_response(lambda r: "/api/simulator/native-grid?" in r.url and
+                                          r.request.method=="POST" and r.request.post_data_json.get("kind")=="open"):
+                    page.locator("#load").click()
+                expect(native.locator("output").last).to_contain_text("Drum Kit")
+                expect(page.locator("#nativeWtsStatus")).to_contain_text("2 notes (saved to simulated card)")
+                before=page.evaluate("wtsRollTrace.length")
+                native.get_by_role("button",name="Play",exact=True).click()
+                page.wait_for_function("n=>wtsRollTrace.length>=n+2",arg=before)
+                page.wait_for_function("n=>wtsRollTrace.slice(n,n+2).every(v=>v.off!==null)",arg=before)
+                restored=sorted(page.evaluate("n=>wtsRollTrace.slice(n,n+2)",before),key=lambda n:n["pitch"])
+                self.assertEqual([(n["pitch"],n["velocity"]) for n in restored],[(60,96),(63,112)])
+                self.assertGreater((restored[1]["off"]-restored[1]["on"])-(restored[0]["off"]-restored[0]["on"]),.25)
+                native.get_by_role("button",name="Stop",exact=True).click()
+                self.assertEqual(call(url)["revision"],2)
+                # A same-pack B must never inherit A's phrase, even on a fresh page.
+                other=sim.new_backbeat()
+                other["simNativeWts"]=[[0,65,84,9]]
+                sim.project_store.save(Path(card,"00_Buddy","Other"),other,dict(sim.IDENTITY,project=2))
+                page.goto(url+"/?card=sim&pattern=buddy-backbeat&module=buddy-grid&pack=00_Buddy&project=Other")
+                expect(native.locator("output").last).to_contain_text("Drum Kit")
+                expect(page.locator("#nativeWtsStatus")).to_contain_text("1 note (saved to simulated card)")
+                native.get_by_role("button",name="Play",exact=True).click()
+                page.wait_for_function("wtsRollTrace.length>=1")
+                self.assertEqual(page.evaluate("wtsRollTrace.slice(0,1).map(n=>[n.pitch,n.velocity])"),[[65,84]])
+                native.get_by_role("button",name="Stop",exact=True).click()
+                # Return A; fresh page hydrates real guest lights, not merely host audio.
+                page.goto(url+"/")
+                expect(native.locator("output").last).to_contain_text("Drum Kit")
+                expect(page.locator("#nativeWtsStatus")).to_contain_text("2 notes (saved to simulated card)")
+                sample.hover()
+                page.mouse.down()
+                native.get_by_role("button",name="Number 2",exact=True).press("Enter")
+                page.mouse.up()
+                expect(native.locator("output").last).to_contain_text("Slot 2 · WTS")
+                root=native.get_by_role("button",name="Row 4 pad 1",exact=True)
+                rest=native.get_by_role("button",name="Row 4 pad 2",exact=True)
+                expect(root).not_to_have_css("background-color",rest.evaluate("e=>getComputedStyle(e).backgroundColor"))
+                page.locator("#newClearProject").click()
+                expect(page.locator("#status")).to_contain_text("New blank project ready")
+                page.locator("#save").click()
+                expect(page.locator("#status")).to_contain_text("revision 3")
+                self.assertEqual(call(url)["pattern"]["simNativeWts"],[])
+                page.reload()
+                expect(native.locator("output").last).to_contain_text("Drum Kit")
+                expect(page.locator("#nativeWtsStatus")).to_be_hidden()
+
+    @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"),
+                         "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
+    def test_native_clear_undo_retires_and_restores_guest_roll_without_saving(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        song=sim.new_backbeat()
+        with tempfile.TemporaryDirectory() as card, running(card,native_grid=True) as url, sync_playwright() as pw:
+            call(url,song)
+            with pw.chromium.launch(executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None,
+                                    args=["--mute-audio"]) as browser:
+                page=browser.new_page(viewport={"width":1440,"height":1150})
+                def probe(route):
+                    response=route.fetch()
+                    route.fulfill(response=response,body=response.text()+"""
+window.clearWts=[];
+const original=Jacquard.prototype.start;
+Jacquard.prototype.start=function(pitch,velocity){
+  clearWts.push([pitch,velocity]);
+  return original.call(this,pitch,velocity);
+};
+""")
+                page.route("**/jacquard.js",probe)
+                page.goto(url+"/")
+                native=page.locator("#nativeGrid")
+                expect(native.locator("output").last).to_contain_text("Drum Kit")
+                kick=native.get_by_role("button",name="Row 1 pad 1",exact=True)
+                empty=native.get_by_role("button",name="Row 1 pad 2",exact=True)
+                self.assertNotEqual(kick.evaluate("e=>e.style.background"),empty.evaluate("e=>e.style.background"))
+                def wts():
+                    sample=native.get_by_role("button",name="Sample Sample Mode")
+                    sample.hover()
+                    page.mouse.down()
+                    native.get_by_role("button",name="Number 2",exact=True).press("Enter")
+                    page.mouse.up()
+                    expect(native.locator("output").last).to_contain_text("Slot 2 · WTS")
+                wts()
+                native.get_by_role("button",name="Row 4 pad 1",exact=True).click()
+                native.get_by_role("button",name="Row 2 pad 1",exact=True).click()
+                expect(page.locator("#nativeWtsStatus")).to_contain_text("2 notes (unsaved)")
+                page.locator("#newClearProject").click()
+                expect(page.locator("#nativeWtsStatus")).to_be_hidden()
+                expect(page.locator("#status")).to_contain_text("New blank project ready")
+                self.assertEqual(kick.evaluate("e=>e.style.background"),empty.evaluate("e=>e.style.background"))
+                wts()
+                root=native.get_by_role("button",name="Row 4 pad 1",exact=True)
+                rest=native.get_by_role("button",name="Row 4 pad 2",exact=True)
+                self.assertEqual(root.evaluate("e=>e.style.background"),rest.evaluate("e=>e.style.background"))
+                native.get_by_role("button",name="Play",exact=True).click()
+                page.wait_for_timeout(500)
+                self.assertEqual(page.evaluate("clearWts.length"),0)
+                native.get_by_role("button",name="Stop",exact=True).click()
+                page.locator("#undoClearLab").click()
+                expect(page.locator("#status")).to_contain_text("Restored cleared project")
+                expect(page.locator("#nativeWtsStatus")).to_contain_text("2 notes (unsaved)")
+                self.assertNotEqual(kick.evaluate("e=>e.style.background"),empty.evaluate("e=>e.style.background"))
+                wts()
+                expect(root).not_to_have_css("background-color",rest.evaluate("e=>getComputedStyle(e).backgroundColor"))
+                native.get_by_role("button",name="Play",exact=True).click()
+                page.wait_for_function("clearWts.length>=2")
+                self.assertEqual(sorted(page.evaluate("clearWts.slice(0,2)")),[[60,96],[62,96]])
+                native.get_by_role("button",name="Stop",exact=True).click()
+                self.assertEqual(call(url)["revision"],1)
 
     @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"),
                          "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
@@ -418,6 +1198,8 @@ AudioRig.prototype.drum = function(sound, velocity, time, macros, lane) {
                 clear = page.locator("#clearKey")
                 self.assertTrue(clear.is_enabled(), "Clear is disabled")
                 page.locator("#bank button").nth(4).click()
+                # Track now opens Sample; Patterns returns to the legacy multi-lane grid.
+                page.locator("#patternsKey").click()
                 page.get_by_role("combobox", name="Demo step page").select_option("2")
                 target, neighbor = page.locator("#grid .pad").nth(0), page.locator("#grid .pad").nth(1)
                 expect(target).to_have_attribute("aria-pressed", "true")
@@ -502,6 +1284,8 @@ AudioRig.prototype.drum = function(sound, velocity, time, macros, lane) {
                 duplicate = page.locator("#duplicateKey")
                 expect(duplicate).to_be_enabled()
                 page.locator("#bank button").nth(4).click()
+                # Track now opens Sample; Patterns returns to the legacy multi-lane grid.
+                page.locator("#patternsKey").click()
                 paging = page.get_by_role("combobox", name="Demo step page")
                 paging.select_option("2")
                 pads = page.locator("#grid .pad")
@@ -602,6 +1386,8 @@ AudioRig.prototype.drum = function(sound, velocity, time, macros, lane) {
                     self.assertAlmostEqual(right["time"] - left["time"], 0.05, places=5)
                 self.assertFalse(page.evaluate("drumCalls.some(hit => hit.lane === 4 && hit.velocity === 81)"))
                 page.locator("#bank button").nth(4).click()
+                # Track now opens Sample; Patterns returns to the legacy multi-lane grid.
+                page.locator("#patternsKey").click()
                 paging.select_option("2")
                 shortcut.click()
                 pads.nth(0).click()
@@ -616,8 +1402,22 @@ AudioRig.prototype.drum = function(sound, velocity, time, macros, lane) {
                 self.assertTrue(any(abs(t - hits[0]["time"] - 4.05) < 0.00001 for t in scheduled))
 
 
+    def test_stock_send_validation_rejects_invalid_values(self):
+        pattern = backbeat()
+        self.assertTrue(sim.valid_snapshot(pattern))  # Legacy project is dry.
+        for field in ("stockDelaySend", "stockReverbSend"):
+            for value in (-1, 128, 1.5, "12", True, None):
+                invalid = copy.deepcopy(pattern)
+                invalid["tracks"][2][field] = value
+                with self.subTest(field=field, value=value):
+                    self.assertFalse(sim.valid_snapshot(invalid))
+            for value in (0, 127):
+                valid = copy.deepcopy(pattern)
+                valid["tracks"][2][field] = value
+                self.assertTrue(sim.valid_snapshot(valid))
+
     @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"), "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
-    def test_track_fx_uses_independent_session_sends(self):
+    def test_track_fx_saves_independent_stock_sends(self):
         from playwright.sync_api import expect, sync_playwright
         with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:
             with pw.chromium.launch(channel=os.getenv("CB_BROWSER_CHANNEL") or None,
@@ -651,7 +1451,7 @@ AudioRig.prototype.setRhythmSends = function(lane, sends) {
                 delay = pads.get_by_role("button", name="Pad 11 · Eighth-note Delay")
                 room = pads.get_by_role("button", name="Pad 18 · Small Room Reverb")
                 expect(pads.get_by_role("button")).to_have_count(32)
-                expect(pads.get_by_role("button", name="Pad 1 · Not implemented")).to_be_disabled()
+                expect(pads.get_by_role("button", name="Pad 1 · Slapback Fast")).to_be_enabled()
                 expect(delay).to_have_attribute("aria-pressed", "true")
                 self.assertEqual(page.evaluate("sendEdits"), [])
                 page.get_by_role("slider", name="Track 2 delay send").press("End")
@@ -682,19 +1482,511 @@ AudioRig.prototype.setRhythmSends = function(lane, sends) {
                 page.locator("#save").evaluate("(button) => button.click()")
                 expect(page.locator("#status")).to_contain_text("revision 2")
                 saved = call(url)["pattern"]
-                self.assertEqual(saved["tracks"], backbeat()["tracks"])
+                expected = backbeat()["tracks"]
+                expected[1]["stockDelaySend"] = 127
+                expected[3]["stockReverbSend"] = 1
+                self.assertEqual(saved["tracks"], expected)
                 self.assertEqual(saved["steps"], backbeat()["steps"])
                 for field in ("delay", "reverb", "laneMix", "rhythmSends"):
                     self.assertNotIn(field, saved)
+                # An unsaved edit is discarded when explicitly reloading.
+                page.get_by_role("slider", name="Track 2 delay send").press("Home")
                 page.locator("#load").evaluate("(button) => button.click()")
-                expect(knobs.nth(1)).to_have_value("0")
+                expect(knobs.nth(1)).to_have_value("127")
                 room.click()
+                expect(knobs.nth(3)).to_have_value("1")
+                expect(knobs.nth(1)).to_have_value("0")
+                page.locator("#newClearProject").evaluate("(button) => button.click()")
                 expect(knobs.nth(3)).to_have_value("0")
+                page.locator("#undoClearLab").evaluate("(button) => button.click()")
+                expect(knobs.nth(3)).to_have_value("1")
+                delay.click()
+                expect(knobs.nth(1)).to_have_value("127")
+                # A separate context cannot inherit any session/browser values.
+                fresh = browser.new_page(viewport={"width": 1320, "height": 1000})
+                fresh.route("**/audio.js", observe_sends)
+                fresh.goto(url + "/?card=sim&pattern=buddy-backbeat")
+                expect(fresh.locator("#status")).to_contain_text("revision 2")
+                fresh.locator("#fxView").click()
+                expect(fresh.get_by_role("slider", name="Track 2 delay send")).to_have_value("127")
+                fresh.get_by_role("button", name="Pad 18 · Small Room Reverb").click()
+                expect(fresh.get_by_role("slider", name="Track 4 reverb send")).to_have_value("1")
+                applied = fresh.evaluate("sendEdits")
+                self.assertIn([1, {"delay": 127, "reverb": 0}], applied)
+                self.assertIn([3, {"delay": 0, "reverb": 1}], applied)
+                fresh.close()
+                # Buddy's preview sends remain session-only, even on a project
+                # carrying stock send fields. A Buddy preview must not rewrite them.
+                buddy = browser.new_page(viewport={"width": 1320, "height": 1000})
+                buddy.goto(url + "/?card=sim&pattern=buddy-backbeat&keys=drums")
+                expect(buddy.locator("#status")).to_contain_text("revision 2")
+                buddy.locator("#fxView").click()
+                buddy_delay = buddy.get_by_role("slider", name="Track 2 delay send")
+                expect(buddy_delay).to_have_value("0")
+                buddy_delay.press("ArrowRight")
+                expect(buddy_delay).to_have_value("1")
+                buddy.locator("#load").evaluate("(button) => button.click()")
+                expect(buddy_delay).to_have_value("0")
+                buddy.close()
+                # Same behavior without a server-side simulated card:
+                # reopening a browser-saved pattern restores only explicit Save.
+                local = browser.new_page(viewport={"width": 1320, "height": 1000})
+                local.goto(url + "/?pattern=buddy-backbeat")
+                local.locator("#fxView").click()
+                local_delay = local.get_by_role("slider", name="Track 2 delay send")
+                local_delay.press("End")
+                local.locator("#save").evaluate("(button) => button.click()")
+                expect(local.locator("#status")).to_contain_text("Saved in this browser")
+                local_delay.press("Home")
+                local.reload()
+                local.locator("#load").evaluate("(button) => button.click()")
+                expect(local.locator("#status")).to_contain_text("Reloaded from this browser")
+                local.locator("#fxView").click()
+                expect(local_delay).to_have_value("127")
+                local.close()
                 page.locator("#bank button").nth(4).click()
                 expect(pads).to_be_hidden()
                 expect(knobs.nth(1)).to_have_attribute("aria-label", "Start")
                 self.assertEqual(call(url)["pattern"], saved)
                 self.assertEqual(errors, [])
+
+    def test_stock_latch_snapshot_rejects_duplicate_family_or_invalid_slot(self):
+        pattern = backbeat()
+        self.assertTrue(sim.valid_snapshot(pattern))
+        for latch in (None, {}, {"version": 2, "enabled": True, "pads": [17]},
+                      {"version": 1, "enabled": False, "pads": [17]},
+                      {"version": 1, "enabled": True, "pads": [17, 18]},
+                      {"version": 1, "enabled": True, "pads": [32, 32]},
+                      {"version": 1, "enabled": True, "pads": [16]},
+                      {"version": 1, "enabled": True, "pads": [True]},
+                      {"version": 1, "enabled": True, "pads": ["17"]},
+                      {"version": 1, "enabled": True, "pads": [17], "gain": 9}):
+            invalid = dict(pattern, stockGridFxLatch=latch)
+            with self.subTest(latch=latch):
+                self.assertFalse(sim.valid_snapshot(invalid))
+        for latch in ({"version": 1, "enabled": False, "pads": []},
+                      {"version": 1, "enabled": True, "pads": []},
+                      {"version": 1, "enabled": True, "pads": [17, 24, 27, 29, 32]}):
+            self.assertTrue(sim.valid_snapshot(dict(pattern, stockGridFxLatch=latch)))
+
+    def test_stock_grid_latch_legacy_write_preserves_and_invalid_write_refuses(self):
+        with tempfile.TemporaryDirectory() as card, running(card) as url:
+            pattern = backbeat()
+            active = {"version":1,"enabled":True,"pads":[17,24,27,29,32]}
+            pattern["stockGridFxLatch"] = active
+            call(url, pattern)
+            legacy = backbeat()
+            call(url, legacy)
+            before = call(url)
+            self.assertEqual(before["pattern"]["stockGridFxLatch"], active)
+            invalid = dict(legacy, stockGridFxLatch={"version":1,"enabled":True,"pads":[17,18]})
+            with self.assertRaises(HTTPError) as err:
+                call(url, invalid)
+            self.assertEqual(err.exception.code, 400)
+            self.assertEqual(call(url), before)
+            clear = dict(legacy, stockGridFxLatch={"version":1,"enabled":False,"pads":[]})
+            call(url, {"revision":before["revision"],"pattern":clear})
+            self.assertEqual(call(url)["pattern"]["stockGridFxLatch"],clear["stockGridFxLatch"])
+
+    @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"), "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
+    def test_stock_grid_fx_latches_follow_saved_project_not_momentary_hold(self):
+        from playwright.sync_api import expect, sync_playwright
+        with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:
+            with pw.chromium.launch(channel=os.getenv("CB_BROWSER_CHANNEL") or None,
+                                    executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None,
+                                    args=["--mute-audio"]) as browser:
+                call(url, backbeat())
+                sim.project_store.save(Path(card, "00_Buddy", "Other"), sim.new_backbeat(),
+                                       dict(sim.IDENTITY, project=2))
+                page = browser.new_page(viewport={"width": 1320, "height": 1000})
+                def probe(route):
+                    response = route.fetch()
+                    route.fulfill(response=response, body=response.text() + "\nwindow.gridFxProbe=rig;")
+                page.route("**/lab.js", probe)
+                page.add_init_script("""(() => {
+                    window.gridFxWorkletMessages=[];
+                    const Original=window.AudioWorkletNode;
+                    window.AudioWorkletNode=class extends Original {
+                      constructor(context,name,options){
+                        super(context,name,options);
+                        if(name==="rhythm-grid-fx"){
+                          const base=this.port.postMessage.bind(this.port);
+                          this.port.postMessage=(data,...rest)=>{gridFxWorkletMessages.push(data);return base(data,...rest);};
+                        }
+                      }
+                    };
+                })()""")
+                launch=url+"/?card=sim&pattern=buddy-backbeat"
+                page.goto(launch)
+                expect(page.locator("#status")).to_contain_text("revision 1")
+                shortcut=page.get_by_role("button",name="Shift + Mixer · Grid FX",exact=True)
+                shortcut.click()
+                fx=page.locator("#fxpad")
+                latch=fx.get_by_role("button",name="Pad 16 · Latch")
+                labels=["Pad 17 · 1/4 Beat Repeat","Pad 24 · 1/16 Reverser","Pad 27 · 1/16 Gater",
+                        "Pad 29 · Light Phaser","Pad 32 · Heavy Vinyl"]
+                pads=[fx.get_by_role("button",name=label) for label in labels]
+                expected={"version":1,"enabled":True,"pads":[17,24,27,29,32]}
+                latch.click()
+                for pad in pads: pad.click()
+                for pad in pads: expect(pad).to_have_attribute("aria-pressed","true")
+                alt=fx.get_by_role("button",name="Pad 22 · 1/16T Beat Repeat")
+                alt.hover();page.mouse.down()
+                expect(alt).to_have_attribute("aria-pressed","true")
+                page.locator("#save").evaluate("(b)=>b.click()")
+                expect(page.locator("#status")).to_contain_text("revision 2")
+                self.assertEqual(call(url)["pattern"]["stockGridFxLatch"],expected)
+                page.mouse.up()
+                page.locator("#load").evaluate("(b)=>b.click()")
+                expect(page.locator("#status")).to_contain_text("revision 2")
+                for pad in pads: expect(pad).to_have_attribute("aria-pressed","true")
+                expect(alt).to_have_attribute("aria-pressed","false")
+                # Client validation is independent of the card endpoint. A
+                # corrupted saved latch must not retire the currently heard A.
+                def corrupt_latch(route):
+                    response = route.fetch()
+                    data = response.json()
+                    data["pattern"]["stockGridFxLatch"] = {"version":1,"enabled":True,"pads":[17,18]}
+                    route.fulfill(response=response, json=data)
+                page.route("**/api/simulator/buddy-backbeat", corrupt_latch)
+                page.locator("#load").evaluate("(b)=>b.click()")
+                expect(page.locator("#status")).to_contain_text("Invalid stock Grid FX latch")
+                for pad in pads: expect(pad).to_have_attribute("aria-pressed","true")
+                page.unroute("**/api/simulator/buddy-backbeat",corrupt_latch)
+                page.locator("#seqView").click()
+                expect(fx).to_be_hidden()
+                self.assertTrue(page.evaluate("gridFxProbe.performanceBeatRepeat && gridFxProbe.performanceVinyl"))
+                shortcut.click()
+                for pad in pads: expect(pad).to_have_attribute("aria-pressed","true")
+                page.locator("#newClearProject").evaluate("(b)=>b.click()")
+                for pad in pads: expect(pad).to_have_attribute("aria-pressed","false")
+                expect(latch).to_have_attribute("aria-pressed","false")
+                page.locator("#undoClearLab").evaluate("(b)=>b.click()")
+                for pad in pads: expect(pad).to_have_attribute("aria-pressed","true")
+                self.assertEqual(call(url)["pattern"]["stockGridFxLatch"],expected)
+                page.goto(url+"/?card=sim&pattern=buddy-backbeat&pack=00_Buddy&project=Other")
+                expect(page.locator("#status")).to_contain_text("revision 1")
+                shortcut.click()
+                for pad in pads: expect(pad).to_have_attribute("aria-pressed","false")
+                expect(latch).to_have_attribute("aria-pressed","false")
+                page.goto(launch)
+                expect(page.locator("#status")).to_contain_text("revision 2")
+                # Restored values apply even before first Grid FX visit or user
+                # audio gesture. New worklet must receive project BPM first.
+                self.assertTrue(page.evaluate("gridFxProbe.performanceBeatRepeat && gridFxProbe.performanceVinyl"))
+                page.locator("#play").click()
+                page.wait_for_function("gridFxWorkletMessages.some(m=>m.performanceBeatRepeat===true)")
+                messages=page.evaluate("gridFxWorkletMessages")
+                self.assertLess(next(i for i,m in enumerate(messages) if m.get("bpm")==100),
+                                next(i for i,m in enumerate(messages) if m.get("performanceBeatRepeat") is True))
+                page.locator("#play").click()
+                shortcut.click()
+                for pad in pads: expect(pad).to_have_attribute("aria-pressed","true")
+                page.goto(launch+"&keys=drums&view=kit-grid")
+                expect(page.locator("#status")).to_contain_text("revision 2")
+                shortcut.click()
+                self.assertEqual(fx.locator("button:enabled").count(),5)
+                self.assertFalse(page.evaluate("!!gridFxProbe.performanceBeatRepeat"))
+                page.locator("#save").evaluate("(b)=>b.click()")
+                expect(page.locator("#status")).to_contain_text("revision 3")
+                self.assertEqual(call(url)["pattern"]["stockGridFxLatch"],expected)
+
+    @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"), "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
+    def test_stock_grid_latch_edit_during_save_remains_unsaved(self):
+        from playwright.sync_api import expect, sync_playwright
+        with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:
+            with pw.chromium.launch(executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None,
+                                    args=["--mute-audio"]) as browser:
+                call(url, backbeat())
+                page = browser.new_page(viewport={"width":1320,"height":1000})
+                page.goto(url+"/?card=sim&pattern=buddy-backbeat")
+                expect(page.locator("#status")).to_contain_text("revision 1")
+                page.get_by_role("button",name="Shift + Mixer · Grid FX",exact=True).click()
+                fx=page.locator("#fxpad")
+                latch=fx.get_by_role("button",name="Pad 16 · Latch")
+                fast=fx.get_by_role("button",name="Pad 27 · 1/16 Gater")
+                slow=fx.get_by_role("button",name="Pad 26 · 1/8 Gater")
+                latch.click();fast.click()
+                # Delay only delivery of the real successful SAVE response, so
+                # a second performance edit happens after A's snapshot was sent.
+                page.evaluate("""() => {
+                    const original=window.fetch.bind(window);
+                    window.deferGridSave=true;
+                    window.fetch=async (url,options)=>{
+                      const response=await original(url,options);
+                      if(window.deferGridSave&&options?.method==="POST"&&String(url).includes("/api/simulator/buddy-backbeat")){
+                        window.deferGridSave=false;
+                        await new Promise(resolve=>window.finishGridSave=resolve);
+                      }
+                      return response;
+                    };
+                }""")
+                page.locator("#save").evaluate("(b)=>b.click()")
+                page.wait_for_function("!!window.finishGridSave")
+                self.assertEqual(call(url)["pattern"]["stockGridFxLatch"]["pads"],[27])
+                slow.click()
+                expect(slow).to_have_attribute("aria-pressed","true")
+                page.evaluate("window.finishGridSave()")
+                expect(page.locator("#status")).to_contain_text("Unsaved Grid FX changes",timeout=1500)
+                self.assertEqual(call(url)["pattern"]["stockGridFxLatch"]["pads"],[27])
+                page.locator("#save").evaluate("(b)=>b.click()")
+                expect(page.locator("#status")).to_contain_text("revision 3")
+                self.assertEqual(call(url)["pattern"]["stockGridFxLatch"]["pads"],[26])
+
+    @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"), "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
+    def test_simulator_save_ack_preserves_late_mixer_and_tempo_edits(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:
+            a = backbeat()
+            call(url, a)
+            b = dict(backbeat(), bpm=85)
+            sim.project_store.save(Path(card, "01_Other", "Other"), b,
+                                   dict(sim.IDENTITY, pack="01_Other"))
+            with pw.chromium.launch(executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None,
+                                    args=["--mute-audio"]) as browser:
+                page = browser.new_page(viewport={"width": 1320, "height": 1000})
+                page.goto(url+"/?card=sim&pattern=buddy-backbeat")
+                status = page.locator("#status")
+                expect(status).to_contain_text("revision 1")
+                page.evaluate("""() => {
+                    const original=window.fetch.bind(window);
+                    window.deferSave=true;
+                    window.fetch=async (url,options)=>{
+                      const response=await original(url,options);
+                      if(window.deferSave&&options?.method==="POST"&&String(url).includes("/api/simulator/buddy-backbeat")){
+                        window.deferSave=false;
+                        await new Promise(resolve=>window.finishSave=resolve);
+                      }
+                      return response;
+                    };
+                }""")
+                save = page.locator("#save")
+                save.evaluate("(b)=>b.click()")
+                page.wait_for_function("!!window.finishSave")
+                first = call(url)
+                self.assertEqual((first["revision"],first["pattern"]["master"],first["pattern"]["filter"],first["pattern"]["bpm"]),
+                                 (2,72,-7,100))
+                master = page.locator("#master")
+                master.press("ArrowRight")
+                page.locator("#filter").press("ArrowRight")
+                tempo = page.locator("#tempo")
+                tempo.fill("123")
+                tempo.press("Tab")
+                page.evaluate("window.finishSave()")
+                expect(status).to_contain_text("revision 2")
+                expect(status).to_contain_text("Unsaved changes")
+                self.assertEqual(call(url), first)
+
+                # A successful older revision must still protect these live
+                # edits from an accidental pack switch. Dismissing the real
+                # dialog must leave A and the edited controls intact.
+                messages = []
+                def dismiss(dialog):
+                    messages.append(dialog.message)
+                    dialog.dismiss()
+                page.on("dialog", dismiss)
+                def select_b():
+                    page.locator("#projects").click(modifiers=["Shift"])
+                    page.locator("#grid").get_by_role("button", name="01_Other", exact=True).click()
+                    page.locator("#play").click()
+                select_b()
+                self.assertEqual(len(messages),1)
+                self.assertIn("discard unsaved edits",messages[0])
+                expect(master).to_have_value("73")
+                expect(tempo).to_have_value("123")
+                page.keyboard.press("Escape")
+                # Filter alone must count as a late project edit too.
+                page.evaluate("window.deferSave=true;window.finishSave=null")
+                save.evaluate("(b)=>b.click()")
+                page.wait_for_function("!!window.finishSave")
+                middle = call(url)
+                self.assertEqual((middle["pattern"]["master"], middle["pattern"]["filter"], middle["pattern"]["bpm"]),
+                                 (73,-6,123))
+                page.locator("#filter").press("ArrowRight")
+                page.evaluate("window.finishSave()")
+                expect(status).to_contain_text("revision 3")
+                expect(status).to_contain_text("Unsaved changes")
+                self.assertEqual(call(url), middle)
+                save.evaluate("(b)=>b.click()")
+                expect(status).to_contain_text("revision 4")
+                expect(status).not_to_contain_text("Unsaved")
+                saved = call(url)
+                self.assertEqual((saved["pattern"]["master"],saved["pattern"]["filter"],saved["pattern"]["bpm"]),
+                                 (73,-5,123))
+                select_b()
+                expect(status).to_contain_text("revision 1")
+                self.assertEqual(len(messages),1,"no discard prompt after the final Save")
+                self.assertEqual(call(url), saved)
+                self.assertEqual(sim.project_store.load(Path(card,"01_Other","Other"),
+                                                        dict(sim.IDENTITY,pack="01_Other"))[0],b)
+
+    @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"), "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
+    def test_simulator_browser_save_clears_dirty_flag_only_on_success(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:
+            with pw.chromium.launch(executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None,
+                                    args=["--mute-audio"]) as browser:
+                page=browser.new_page()
+                def instrument(route):
+                    response=route.fetch()
+                    route.fulfill(response=response,body=response.text()+"\nwindow.saveProbe=()=>unsaved;")
+                page.route("**/lab.js",instrument)
+                page.goto(url+"/?pattern=buddy-backbeat")
+                page.wait_for_function("!!window.saveProbe")
+                page.locator("#master").press("ArrowRight")
+                # Master edits are project edits, not transient UI state.
+                self.assertTrue(page.evaluate("saveProbe()"))
+                save=page.locator("#save")
+                save.evaluate("(b)=>b.click()")
+                expect(page.locator("#status")).to_have_text("Saved in this browser")
+                self.assertFalse(page.evaluate("saveProbe()"))
+                page.locator("#filter").press("ArrowRight")
+                self.assertTrue(page.evaluate("saveProbe()"))
+                page.evaluate("""() => {
+                    const set=Storage.prototype.setItem;
+                    Storage.prototype.setItem=function(...args){
+                      Storage.prototype.setItem=set;throw Error("test full storage");
+                    };
+                }""")
+                save.evaluate("(b)=>b.click()")
+                expect(page.locator("#status")).to_have_text("Browser storage unavailable")
+                self.assertTrue(page.evaluate("saveProbe()"))
+                save.evaluate("(b)=>b.click()")
+                expect(page.locator("#status")).to_have_text("Saved in this browser")
+                self.assertFalse(page.evaluate("saveProbe()"))
+
+    def test_stock_mix_validation_rejects_invalid_values(self):
+        pattern = backbeat()
+        self.assertTrue(sim.valid_snapshot(pattern))
+        for field, lo, hi, default in (("stockMixerLevel", 0, 127, 100), ("stockMixerPan", -100, 100, 0)):
+            for value in (lo-1, hi+1, 1.5, "12", True, None):
+                invalid = copy.deepcopy(pattern)
+                invalid["tracks"][2][field] = value
+                with self.subTest(field=field, value=value):
+                    self.assertFalse(sim.valid_snapshot(invalid))
+            for value in (lo, hi, default):
+                valid = copy.deepcopy(pattern)
+                valid["tracks"][2][field] = value
+                self.assertTrue(sim.valid_snapshot(valid))
+
+    @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"), "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
+    def test_stock_mixer_levels_and_pan_saved(self):
+        from playwright.sync_api import expect, sync_playwright
+        with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:
+            with pw.chromium.launch(channel=os.getenv("CB_BROWSER_CHANNEL") or None,
+                                    executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None,
+                                    args=["--mute-audio"]) as browser:
+                page = browser.new_page(viewport={"width": 1320, "height": 1000})
+                def observe_mix(route):
+                    response = route.fetch()
+                    route.fulfill(response=response, body=response.text() + "\nwindow.mixerProbe=rig;")
+                call(url, backbeat())
+                page.route("**/lab.js", observe_mix)
+                page.goto(url + "/?card=sim&pattern=buddy-backbeat")
+                expect(page.locator("#status")).to_contain_text("revision 1")
+                def mixer(p):
+                    p.locator("#mixerKey").click()
+                def knob(p, lane, kind):
+                    return p.get_by_label(f"Track {lane} {kind}", exact=True)
+                def press(p, element):
+                    p.locator(element).evaluate("(button) => button.click()")
+                mixer(page)
+                expect(knob(page, 1, "level")).to_have_value("100")
+                knob(page, 2, "level").press("Home")
+                knob(page, 3, "level").press("End")
+                page.locator("#first").click()
+                knob(page, 3, "pan").press("Home")
+                knob(page, 4, "pan").press("End")
+                self.assertEqual(call(url)["pattern"], backbeat())
+                press(page, "#save")
+                expect(page.locator("#status")).to_contain_text("revision 2")
+                saved = call(url)["pattern"]
+                expected = backbeat()["tracks"]
+                expected[1]["stockMixerLevel"] = 0
+                expected[2].update(stockMixerLevel=127, stockMixerPan=-100)
+                expected[3]["stockMixerPan"] = 100
+                self.assertEqual(saved["tracks"], expected)
+                self.assertEqual(saved["steps"], backbeat()["steps"])
+
+                # An unsaved change, and New/Clear, must not alter the card.
+                knob(page, 4, "pan").press("Home")
+                press(page, "#load")
+                expect(knob(page, 4, "pan")).to_have_value("100")
+                press(page, "#newClearProject")
+                expect(knob(page, 4, "pan")).to_have_value("0")
+                page.locator("#second").click()
+                expect(knob(page, 2, "level")).to_have_value("100")
+                press(page, "#undoClearLab")
+                expect(knob(page, 2, "level")).to_have_value("0")
+                page.locator("#first").click()
+                expect(knob(page, 3, "pan")).to_have_value("-100")
+                self.assertEqual(call(url)["pattern"], saved)
+
+                fresh = browser.new_page(viewport={"width": 1320, "height": 1000})
+                fresh.route("**/lab.js", observe_mix)
+                fresh.goto(url + "/?card=sim&pattern=buddy-backbeat")
+                expect(fresh.locator("#status")).to_contain_text("revision 2")
+                # Render the restored mixer itself, before any new knob edits.
+                result = fresh.evaluate("""async () => {
+                    const c=new OfflineAudioContext(2,48000,48000), mix=mixerProbe.rhythmMixer;
+                    for(const [lane,at] of [[1,.05],[2,.30],[3,.60]]) {
+                      const o=c.createOscillator();o.frequency.value=440;
+                      o.connect(mix.input(c,c.destination,lane));o.start(at);o.stop(at+.15);
+                    }
+                    const out=await c.startRendering();
+                    return [.08,.33,.63].map(at=>[0,1].map(ch=>{
+                      const samples=out.getChannelData(ch).slice(at*48000,(at+.06)*48000);
+                      return Math.sqrt(samples.reduce((sum,v)=>sum+v*v,0)/samples.length);
+                    }));
+                }""")
+                self.assertLess(max(result[0]), 1e-6, result)
+                self.assertGreater(result[1][0], .5, result)
+                self.assertLess(result[1][1], 1e-6, result)
+                self.assertGreater(result[2][1], .5, result)
+                self.assertLess(result[2][0], 1e-6, result)
+                fresh.close()
+
+                # A Buddy view of this card must not restore or rewrite stock trims.
+                buddy = browser.new_page(viewport={"width": 1320, "height": 1000})
+                buddy.goto(url + "/?card=sim&pattern=buddy-backbeat&keys=drums")
+                expect(buddy.locator("#status")).to_contain_text("revision 2")
+                mixer(buddy)
+                expect(knob(buddy, 2, "level")).to_have_value("100")
+                knob(buddy, 2, "level").press("End")
+                press(buddy, "#load")
+                expect(knob(buddy, 2, "level")).to_have_value("100")
+                self.assertEqual(call(url)["pattern"], saved)
+                knob(buddy, 2, "level").press("End")
+                press(buddy, "#save")
+                expect(buddy.locator("#status")).to_contain_text("revision 3")
+                self.assertEqual(call(url)["pattern"]["tracks"], saved["tracks"])
+                buddy.close()
+
+                # Browser-only explicit Save/Load checks the JS validator too.
+                local = browser.new_page(viewport={"width": 1320, "height": 1000})
+                local.goto(url + "/?pattern=buddy-backbeat")
+                mixer(local)
+                knob(local, 2, "level").press("Home")
+                local.locator("#first").click()
+                knob(local, 3, "pan").press("End")
+                press(local, "#save")
+                expect(local.locator("#status")).to_contain_text("Saved in this browser")
+                local.reload()
+                press(local, "#load")
+                expect(local.locator("#status")).to_contain_text("Reloaded from this browser")
+                mixer(local)
+                expect(knob(local, 2, "level")).to_have_value("0")
+                local.locator("#first").click()
+                expect(knob(local, 3, "pan")).to_have_value("100")
+                local.evaluate("""() => {
+                    const key='circuitbuddy.pattern.v3', p=JSON.parse(localStorage.getItem(key));
+                    p.tracks[2].stockMixerPan=101;localStorage.setItem(key,JSON.stringify(p));
+                }""")
+                press(local, "#load")
+                expect(local.locator("#status")).to_contain_text("Could not read saved pattern")
+                expect(knob(local, 3, "pan")).to_have_value("100")
 
     @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"), "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
     def test_buddy_mixer_knobs_target_sample_lanes_and_keep_gestures_separate(self):
@@ -855,9 +2147,15 @@ AudioRig.prototype.setRhythmSends = function(lane, sends) {
                 pads = grid_fx.get_by_role("button")
                 self.assertEqual(pads.count(), 32)
                 self.assertEqual(grid_fx.evaluate("(grid) => getComputedStyle(grid).gridTemplateColumns.split(' ').length"), 8)
-                self.assertEqual(grid_fx.locator("button:enabled").count(), 2)
+                self.assertEqual(grid_fx.locator("button:enabled").count(), 26)
+                edit = grid_fx.get_by_role("button", name="Pad 15 · Edit")
+                expect(edit).to_be_enabled()
+                expect(edit).to_have_attribute("aria-pressed", "false")
                 latch = grid_fx.get_by_role("button", name="Pad 16 · Latch")
                 gater = grid_fx.get_by_role("button", name="Pad 27 · 1/16 Gater")
+                slow = grid_fx.get_by_role("button", name="Pad 26 · 1/8 Gater")
+                fast = grid_fx.get_by_role("button", name="Pad 28 · 1/32 Gater")
+                expect(grid_fx.get_by_role("button",name="Pad 25 · 1/4 Gater")).to_be_enabled()
                 expect(latch).to_have_attribute("aria-pressed", "false")
                 expect(gater).to_have_attribute("aria-pressed", "false")
                 page.locator("#save").click()
@@ -884,6 +2182,38 @@ AudioRig.prototype.setRhythmSends = function(lane, sends) {
                 page.keyboard.up("Space")
                 expect(gater).to_have_attribute("aria-pressed", "false")
 
+                # Hold two actual panel controls simultaneously. Only the latest
+                # variant is active; both release orders must preserve the survivor.
+                slow.hover()
+                page.mouse.down()
+                expect(slow).to_have_attribute("aria-pressed", "true")
+                fast.focus()
+                page.keyboard.down("Space")
+                expect(fast).to_have_attribute("aria-pressed", "true")
+                expect(slow).to_have_attribute("aria-pressed", "false")
+                self.assertTrue(slow.evaluate("button => button.classList.contains('held')"))
+                page.keyboard.up("Space")
+                expect(slow).to_have_attribute("aria-pressed", "true")
+                page.mouse.up()
+                expect(slow).to_have_attribute("aria-pressed", "false")
+                slow.hover()
+                page.mouse.down()
+                fast.focus()
+                page.keyboard.down("Space")
+                page.mouse.up()
+                expect(fast).to_have_attribute("aria-pressed", "true")
+                page.keyboard.up("Space")
+                expect(fast).to_have_attribute("aria-pressed", "false")
+                latch.click()
+                slow.click()
+                expect(slow).to_have_attribute("aria-pressed", "true")
+                fast.click()
+                expect(fast).to_have_attribute("aria-pressed", "true")
+                expect(slow).to_have_attribute("aria-pressed", "false")
+                fast.click()
+                expect(fast).to_have_attribute("aria-pressed", "false")
+                latch.click()
+
                 latch.click()
                 expect(latch).to_have_attribute("aria-pressed", "true")
                 gater.click()
@@ -903,23 +2233,21 @@ AudioRig.prototype.setRhythmSends = function(lane, sends) {
                     JSON.parse(localStorage.getItem('circuitbuddy.pattern.v3')).gridEffect
                 """), "Auto Filter")
                 page.locator("#load").click()
-                expect(gater).to_have_attribute("aria-pressed", "false")
-                expect(latch).to_have_attribute("aria-pressed", "false")
-                latch.click()
-                gater.click()
+                expect(gater).to_have_attribute("aria-pressed", "true")
+                expect(latch).to_have_attribute("aria-pressed", "true")
                 note.click()
                 expect(grid_fx).to_be_hidden()
                 shortcut.click()
-                expect(gater).to_have_attribute("aria-pressed", "false")
-                expect(latch).to_have_attribute("aria-pressed", "false")
+                expect(gater).to_have_attribute("aria-pressed", "true")
+                expect(latch).to_have_attribute("aria-pressed", "true")
                 for control in ["#sampleKey", "#velocityKey"]:
-                    latch.click()
-                    gater.click()
                     page.locator(control).click()
                     expect(grid_fx).to_be_hidden(timeout=2000)
                     shortcut.click()
-                    expect(gater).to_have_attribute("aria-pressed", "false")
-                    expect(latch).to_have_attribute("aria-pressed", "false")
+                    expect(gater).to_have_attribute("aria-pressed", "true")
+                    expect(latch).to_have_attribute("aria-pressed", "true")
+                latch.click()
+                expect(gater).to_have_attribute("aria-pressed", "false")
 
                 page.goto(url + sim.LAUNCH)
                 mixer.hover()
@@ -960,22 +2288,29 @@ AudioRig.prototype.setRhythmSends = function(lane, sends) {
                 expect(track_name).to_have_text("TRACK 2 / SNARE")
                 expect(page.locator("#drumChoice")).to_be_visible()
                 expect(tracks.nth(1)).to_have_attribute("aria-pressed","true")
+                sample_grid=page.get_by_role("group",name="Rhythm Sample pads")
+                expect(sample_grid).to_be_visible()
+                expect(sample_grid.get_by_role("button",name="Sample Snare",exact=True)).to_have_attribute("aria-pressed","true")
+                expect(sample_grid.locator('[data-sample-step="1"]')).to_be_visible()
+                expect(sample_grid.locator('[data-sample-choice]')).to_have_count(16)
 
                 # Separate direct page navigation remains through step 64.
                 paging=page.get_by_role("combobox",name="Demo step page")
                 assert paging.evaluate("(control) => !control.closest('.rhythm-case')")
                 paging.select_option(index=7)
-                expect(page.locator("#viewInfo")).to_contain_text("Steps 57–64")
+                expect(page.locator("#viewInfo")).to_contain_text("Steps 49–64")
                 page.locator("#pageSelect").click()
-                expect(page.locator("#viewInfo")).to_contain_text("Steps 1–8")
+                expect(page.locator("#viewInfo")).to_contain_text("Steps 1–16")
                 paging.select_option(index=1)
 
                 # Pointer hold restores Sample and the exact step/page.
                 original_step=page.locator("#step").inner_text()
                 tracks.nth(2).hover(); page.mouse.down()
                 expect(track_name).to_have_text("TRACK 3 / HAT",timeout=500)
+                expect(sample_grid.get_by_role("button",name="Sample Hat",exact=True)).to_have_attribute("aria-pressed","true")
                 page.wait_for_timeout(650)
                 page.mouse.up()
+                expect(sample_grid.get_by_role("button",name="Sample Snare",exact=True)).to_have_attribute("aria-pressed","true")
                 expect(track_name).to_have_text("TRACK 2 / SNARE")
                 expect(page.locator("#drumChoice")).to_be_visible()
                 expect(page.locator("#step")).to_have_text(original_step)
@@ -990,6 +2325,7 @@ AudioRig.prototype.setRhythmSends = function(lane, sends) {
                 page.keyboard.up("Space")
                 expect(track_name).to_have_text("TRACK 2 / SNARE")
                 expect(step_view).to_have_attribute("aria-pressed","true")
+                expect(sample_grid).to_be_hidden()
                 expect(page.locator("#drumChoice")).to_be_hidden()
                 expect(page.locator("#step")).to_have_text(original_step)
 
@@ -1032,7 +2368,9 @@ AudioRig.prototype.setRhythmSends = function(lane, sends) {
                 expect(grid_fx).to_be_hidden()
                 page.wait_for_timeout(650); page.keyboard.up("Space")
                 expect(grid_fx).to_be_visible(timeout=750)
-                expect(latch).to_have_attribute("aria-pressed", "false")
+                expect(latch).to_have_attribute("aria-pressed", "true")
+                expect(gater).to_have_attribute("aria-pressed", "true")
+                latch.click()
                 expect(gater).to_have_attribute("aria-pressed", "false")
 
                 # Use existing hardware panel shortcut to reopen Rings, then preview

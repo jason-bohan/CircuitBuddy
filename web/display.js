@@ -32,8 +32,8 @@ function element(parent,tag,attributes){
   parent.append(node);return node;
 }
 export function drawDisplay(svg,state,menu){
-  if(state.buddyPlay?.roll){drawBuddyRollScreen(svg,state.buddyPlay.roll);return;}
-  if(state.buddyPlay){drawBuddyPlay(svg,state.buddyPlay);return;}
+  if(!state.emptySlot&&state.buddyPlay?.roll){drawBuddyRollScreen(svg,state.buddyPlay.roll);return;}
+  if(!state.emptySlot&&state.buddyPlay){drawBuddyPlay(svg,state.buddyPlay);return;}
   svg.replaceChildren();
   svg.setAttribute("viewBox","0 0 240 240");
   const entry=menu?.items[state.menuIndex];
@@ -72,6 +72,24 @@ export function drawDisplay(svg,state,menu){
     for(const xx of [x+4,x+w-4])for(const yy of [y+4,y+h-4])circle(xx,yy,1.3,dim,black);
   }
   rect(0,0,240,240,0,"none",black);
+  if(state.emptySlot){
+    rect(0,0,240,22,0,"none",band);label(8,15,"BUDDY GRID · SLOT "+state.emptySlot,12,accent);
+    label(120,102,"EMPTY SLOT "+state.emptySlot,25,ink,"middle");
+    label(120,134,"No assigned engine",16,dim,"middle");
+    label(120,158,"Choose another Buddy slot",14,dim,"middle");
+    return;
+  }
+  if(state.nativeWtsScan){
+    const hit=state.nativeWtsScan;
+    rect(0,0,240,22,0,"none",band);label(8,15,"WTS · TRACK 2 · HELD NOTE",12,accent);
+    const names=["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"];
+    label(12,57,"STEP "+(hit.step+1)+" · "+names[hit.pitch%12]+(Math.floor(hit.pitch/12)-1),24);
+    label(12,95,hit.locked?"SCAN LOCK":"SCAN · BASE",20,hit.locked?"#d2b8ff":dim);
+    label(12,150,String(hit.scan),48,ink);
+    label(12,186,"K3  Lock Scan",17,accent);
+    label(12,220,hit.locked?"SEL  Clear lock":"Release to leave held note",14,dim);
+    return;
+  }
   if(state.page==="trackTwoPicker"){
     rect(0,0,240,22,0,"none",band);label(8,15,"PICK ENGINE · TRACK 2",12,accent);
     label(8,49,"Track 2 engine",24);

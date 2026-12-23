@@ -2,12 +2,59 @@
 import hashlib
 import struct
 import time
+import zlib
 from pathlib import Path
 
 IMAGE = Path(__file__).resolve().parents[1] / "rhythm-companion/02cbgrid.mod"
 IMAGE_SHA256 = "ccc51315a4213d248092aef3f111d785b9a92d4e87864346e38d58f60cb809cf"
 REGION = 0x400
 LEDS = 0x8000
+
+
+def valid_wts_notes(notes, length, track7_has_steps):
+    """Simulator-only phrase, constrained by the pinned guest's roll storage."""
+    def integer(value, lo, hi):
+        return type(value) is int and lo <= value <= hi
+    if not isinstance(notes, list) or len(notes) > 64:
+        return False
+    if notes and (length != 16 or track7_has_steps):
+        return False
+    counts = [0]*16
+    keys = set()
+    for note in notes:
+        if (not isinstance(note, list) or len(note) not in (4, 5)
+                or not all(integer(v, lo, hi) for v, (lo, hi) in
+                           zip(note, ((0,15),(29,103),(1,127),(1,96),(0,127))))):
+            return False
+        step, pitch = note[:2]
+        counts[step] += 1
+        if counts[step] > 4 or (step,pitch) in keys:
+            return False
+        keys.add((step,pitch))
+    return True
+
+
+def draft_song(draft):
+    """Validate the disposable browser draft before constructing a fresh guest."""
+    if not isinstance(draft, dict) or set(draft) != {"length", "bpm", "rows", "wts"}:
+        raise ValueError("Invalid native draft")
+    length, bpm, rows, wts = (draft[k] for k in ("length", "bpm", "rows", "wts"))
+    def integer(value, lo, hi):
+        return type(value) is int and lo <= value <= hi
+    if (type(length) is not int or length not in (8, 16, 24, 32) or not integer(bpm, 40, 240)
+            or not isinstance(rows, list) or len(rows) != 8
+            or not all(isinstance(row, list) and len(row) == length
+                       and all(integer(v, 0, 127) for v in row) for row in rows)
+            or not isinstance(wts, list) or len(wts) > 64):
+        raise ValueError("Invalid native draft rows")
+    if not valid_wts_notes(wts, length, any(rows[6])):
+        raise ValueError("Invalid native draft WTS notes or conflicting Track 7")
+    steps = [{"on":False,"velocity":96} for _ in range(8*64)]
+    for track,row in enumerate(rows):
+        for step,v in enumerate(row):
+            if v:
+                steps[track*64+step]={"on":True,"velocity":v}
+    return {"patternLength":length,"bpm":bpm,"steps":steps,"_draftWts":wts}
 
 
 class NativeGrid:
@@ -52,12 +99,44 @@ class NativeGrid:
                 hit = song["steps"][64*track+step]
                 if hit["on"] and not hit.get("muted"):
                     row[5*step:5*step+5] = bytes([72, 1, hit["velocity"], 7, 0])
+        wts = song.get("_draftWts", song.get("simNativeWts", []))
+        if not valid_wts_notes(wts, self.length,
+                               any(hit["on"] for hit in song["steps"][6*64:7*64])):
+            raise ValueError("Invalid saved native WTS phrase or conflicting Track 7")
+        if wts:
+            self._seed_wts(wts)
         self.frame_no = 0
         self.exited = False
         self._call(self.init)
         for _ in range(16):
             self._frame()
         self.last_time = time.monotonic()
+
+    def _seed_wts(self, notes):
+        # Seed only the disposable rehearsal's ABI pattern row and the pinned
+        # module's documented mutable config. Mode 5 loads the chord/gate
+        # tables without selecting an engine or importing/writing a project.
+        row = self.rows[6]
+        for i, marker in enumerate((74,81,55,49)):
+            row[(16+i)*5] = marker
+        image = bytearray(self.image)
+        struct.pack_into("<I",image,0x28,self.revision)
+        image[0x2c:0x30] = bytes([0,5,60,0])
+        counts = [0]*16
+        for note in notes:
+            step,pitch,velocity,gate = note[:4]
+            index = counts[step]
+            counts[step] += 1
+            if index == 0:
+                row[5*step:5*step+5] = bytes([pitch+12,1,velocity,7,0])
+                row[(16+step)*5+2] = gate
+            else:
+                offset = step*3+index-1
+                image[0x68+offset] = pitch
+                image[0xa0+offset] = gate
+        image[8:12] = bytes(4)
+        struct.pack_into("<I",image,8,zlib.crc32(image))
+        self.cpu.mem_write(REGION,bytes(image))
 
     def _call(self, entry, *args):
         cpu = self.cpu
@@ -107,12 +186,46 @@ class NativeGrid:
                 writes.append((track, cpu.mem_read(e+168, 160)))
         if ok:
             for track, new in writes:
-                for step in range(self.length):
-                    start = step*5
-                    if self.rows[track][start:start+5] != new[start:start+5]:
-                        self.edits.append([track, step, bool(new[start+1]), new[start+2]])
+                old = self.rows[track]
+                # grid.c stores the WTS primary phrase in physical track 7's
+                # pattern mailbox, with a four-byte marker in the unused
+                # second page. Keep that exact guest storage for its next
+                # read, but never publish its note/gate edits as drum hits.
+                # Unmarked Track 7 patterns remain ordinary drum patterns.
+                if not (track == 6 and self.length == 16 and
+                        (self._wts_row(old) or self._wts_row(new))):
+                    for step in range(self.length):
+                        start = step*5
+                        if old[start:start+5] != new[start:start+5]:
+                            self.edits.append([track, step, bool(new[start+1]), new[start+2]])
                 self.rows[track] = new
         cpu.mem_write(0x3f4, struct.pack("<I", 0x44000000 | seq << 16 | (1 if ok else 2)))
+
+    @staticmethod
+    def _wts_row(row):
+        # Same marker and unused-tail test as the pinned guest's take_snapshot.
+        return (tuple(row[16*5:20*5:5]) == (74, 81, 55, 49)
+                and not any(row[16*5+1:32*5:5]))
+
+    def _wts_held_pads(self, mature=False):
+        # This memory layout belongs strictly to IMAGE_SHA256 above: SDK
+        # MC_RAM=0x100, grid.c struct grid's 32-byte header and packed
+        # three-byte press records after the LED/table storage at offset 200.
+        header = self.cpu.mem_read(0x100, 32)
+        if (self.exited or not self.running or (header[0], header[1], header[5]) != (1, 1, 1)
+                or any(header[i] for i in (8, 13, 15, 18, 19, 20, 30))):
+            return []
+        records = self.cpu.mem_read(0x1c8, 32 * 3)
+        active = [i for i in range(32) if records[3 * i] & 1]
+        if len(active) != 1 or (records[3 * active[0] + 1] >> 6) < 2:
+            return []
+        # The native guest toggles a note on a short tap's release. Wait for
+        # its own HOLD_FRAMES counter (or a guest macro edit) before a remote
+        # FM-1 lock, so letting the pad go cannot erase the note we just set.
+        press = records[3 * active[0] + 1]
+        if mature and press >> 6 != 3 and (press & 63) < 33:
+            return []
+        return active
 
     def apply(self, cmd):
         kind = cmd.get("kind")
@@ -122,10 +235,10 @@ class NativeGrid:
                 raise ValueError("Expected integer panel input")
             if not ((group == 2 and index in (*range(10), 13, 14, 16, 17, 19, 20, 25, 26) and value in (0, 1))
                     or (group == 1 and 0 <= index < 32 and (value == 0 or 257 <= value <= 511))
-                    or (group == 5 and index in (1, 3) and 0 < abs(value) <= 16)):
+                    or (group == 5 and index in (0, 1, 3, 4, 6) and 0 < abs(value) <= 16)):
                 raise ValueError("Unknown panel input")
             if group == 5:
-                # Start and Length are relative turns; the guest ABI reads its low 16 bits as signed.
+                # Relative Pitch, Start/Velocity, Length and kit shape turns use signed low 16 bits.
                 value &= 0xffff
         elif kind == "step":
             pos = cmd.get("step")
@@ -150,6 +263,17 @@ class NativeGrid:
             replies = sdk_answer(self, data, tuple(range(8)), 7)
             self._frame()
             return dict(self.snapshot(), sdk=replies)
+        # Macro zero otherwise becomes a generic Tune/mixer message. Permit it
+        # only when the real module confirms the single held WTS note editor.
+        if kind == "panel" and group == 5 and index == 0 and not self._wts_held_pads():
+            raise ValueError("Unknown panel input")
+        if kind == "panel" and group == 5 and index in (4, 6):
+            # Pinned GRID header: non-editing, drum slot, no Mixer/layout/
+            # engine context. These two inputs are supported only for Kit Sample.
+            header = self.cpu.mem_read(0x100, 32)
+            if (tuple(header[i] for i in (0,1,5)) != (0,0,0)
+                    or any(header[i] for i in (8,15,17,18,30))):
+                raise ValueError("Unknown panel input")
         if self.exited or not self.running:
             return self.snapshot()
         if kind == "panel":
@@ -163,6 +287,16 @@ class NativeGrid:
         return self.snapshot()
 
     def snapshot(self):
+        # Pinned grid.c's cue_next (header byte 24) and cue_live (byte
+        # 554). They are guest-owned; a queued switch is not a live one.
+        live = self.cpu.mem_read(0x32a, 1)[0]
+        pending = self.cpu.mem_read(0x118, 1)[0]
+        follow = self.cpu.mem_read(0x107, 1)[0]
+        view_page = self.cpu.mem_read(0x102, 1)[0]
+        if live not in (0, 1) or pending not in (0, 1) or follow not in (0, 1) or view_page >= 8:
+            raise ValueError("Invalid Buddy Grid section state")
+        sections = ("Verse", "Fill")
+        cue = {"live": sections[live], "pending": sections[1-live] if pending else None}
         leds = self.cpu.mem_read(LEDS, 224)
         status = self.cpu.mem_read(0x3d0, 16)
         result = dict(image=IMAGE_SHA256, revision=self.revision, frame=self.frame_no,
@@ -170,6 +304,8 @@ class NativeGrid:
                       base=status[11], safe=status[13], module=self.running, restarts=self.restarts,
                       pads=[[leds[k] for k in self.channels[i:i+3]] for i in range(0, 96, 3)],
                       numbers=[leds[k] for k in self.channels[96:104]],
+                      wtsHeldPads=self._wts_held_pads(), wtsLockPads=self._wts_held_pads(mature=True), cue=cue,
+                      viewFollow=bool(follow), viewPage=view_page, patternsLed=list(leds[200:202]),
                       midi=self.midi, notes=self.notes, edits=self.edits)
         self.midi, self.notes, self.edits = [], [], []
         return result

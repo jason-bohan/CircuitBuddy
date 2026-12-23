@@ -68,6 +68,7 @@ class BuddySecondScreen(unittest.TestCase):
                 return subprocess.check_output([binary],input=data).decode()
             stream=hello+page(1)+title+frame(0x35,*payload)
             scene=draw(stream)
+            self.assertIn("Loop · Poly · Pad · Pack 5",scene)
             for label in ["BUDDY PLAY","Blunt","Cutoff","Resonance","Filter Env","Bloom","Attack","Decay","Sustain",
                           "Release","Reverb","Delay","Compressor","Output","Pitch","Mod","Stereo Pairs","Voices",
                           "Chorus","Cassette","Spinner","Freeze","C4","E4 · Tail","Free"]:
@@ -81,3 +82,34 @@ class BuddySecondScreen(unittest.TestCase):
             self.assertIn("Finding preset on Rhythm",waiting)
             self.assertNotIn("Stereo Pairs",waiting)
             self.assertNotIn("One-shot",waiting)
+
+
+class BuddyCategories(unittest.TestCase):
+    """The receivers name a preset's Play category from its index (no FM-1 bytes)."""
+
+    def table(self):
+        import re
+        source=(ROOT/"web/logical-state.js").read_text()
+        rows=re.search(r"BUDDY_CATEGORIES = \[(.*?)\];",source).group(1)
+        return [(name,int(first)) for name,first in re.findall(r'\["(\w+)", (\d+)\]',rows)]
+
+    def test_categories_follow_the_alias_order(self):
+        import sys
+        sys.path.insert(0,str(ROOT/"tools"))
+        import play_presets
+        sources=list(play_presets.ALIASES)
+        self.assertEqual(len(sources),81)
+        # catalog() lists Play's presets category by category, each alphabetical, so a
+        # category starts exactly where the source names stop rising.
+        starts=[0]+[i for i in range(1,81) if sources[i].lower()<sources[i-1].lower()]
+        table=self.table()
+        self.assertEqual([first for _,first in table],starts)
+        self.assertEqual([name for name,_ in table],["Lead","Bass","Pad","Keys","SFX","Kits"])
+        names=list(play_presets.ALIASES.values())
+        self.assertTrue(all(play_presets.VOICING.get(n) is None for n in names[71:]),"Kits have no voicing")
+        self.assertTrue(all(n in play_presets.VOICING for n in names[:71]))
+
+    def test_native_matches_browser(self):
+        native=(APP/"LogicalState.c").read_text()
+        for name,first in self.table():
+            self.assertIn('{"%s",%d}'%(name,first),native)

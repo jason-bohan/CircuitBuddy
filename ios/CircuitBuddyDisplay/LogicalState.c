@@ -195,3 +195,15 @@ unsigned cb_logical_receive(CBLogicalState *s, const uint8_t *bytes, size_t coun
     }
     return applied;
 }
+
+/* Buddy Play's 81 presets in firmware/buddy-play-names.h order fall into Play's six
+   categories, one Rhythm pack each (tools/stage_buddy_play.py). BUDDY carries the preset,
+   so naming its category needs no FM-1 bytes; the pack number differs from card to card. */
+const char *cb_buddy_category(uint8_t preset){
+    static const struct {const char *name; uint8_t first;} categories[]={
+        {"Lead",0},{"Bass",10},{"Pad",25},{"Keys",46},{"SFX",59},{"Kits",71}};
+    if(preset>80)return "";
+    unsigned i=sizeof categories/sizeof categories[0];
+    while(preset<categories[--i].first){}
+    return categories[i].name;
+}

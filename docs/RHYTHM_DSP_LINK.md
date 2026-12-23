@@ -56,6 +56,7 @@ After the download the main chip waits for the DSP to say it is running. It read
 | `0b aaaa`, then data words | write. Each data word goes to the next address. When the next write follows on, the main chip sends only the data word and skips the address frame | OBS, ARR (the address cache) |
 | low nibble `b` of the first byte | address bits 17..16 plus one more bit: `0b 0410` is the note ring that Arrhythmia calls `0x30410` in shared RAM | OBS, ARR |
 | low nibble `0` of the first byte | core-local memory. Bit 15 of the address picks Y over X: `80 802f` reads Y:`0x002F` | OBS, INF |
+| the PD0 strobe | core 0 tells a command word from a data word by ESAI port C pin 8, a GPIO input it reads in its SHI receive handler. Held high from each command frame to the next data frame, the tables land, the boot status read answers `000001` and replies go out on HTX; without it the core treats every word as data. Core 0 drives pin 9 as an output | INF (`tools/rhythm-dsp-emu`, `--strobe pc8`) |
 
 ## Running: words, mailboxes and rings
 
@@ -138,6 +139,39 @@ About every 3.9 s the main chip writes `004189` to Y:`0x0113..0x0115` of the sel
 
 Even when nothing happens the main chip reads Y:`0x002F` of the selected core about 6,600 times a second, and reads shared `0x371D5` and `0x30001` every 9 to 18 ms. The stand-in answers 0 to all of them, and the firmware carries on. During the boot download the main chip also writes PB10, PB11 and PB12 low and PE1, PE7, PE8 and PE9 high (OBS). Which of those reset the DSP or pick the boot mode is not yet known.
 
+### Later downloads and the sample requests
+
+With a card the main chip downloads the DSP program three times (about 0.50, 1.07 and 1.76 s). Each download starts with one uncommanded transfer of 30 bytes (count, address and 8 words), then the long program transfer. By default the stand-in answers the boot status (Y:0x002B) with 1 only once, as the live bridge has always done. `ReadyAfterEveryDownload` (dsp_trace `--ready-every-boot`) answers it again after each 30-byte preamble. Measured on a card run with it on (2026-12-23):
+- After download 2 the main chip polls X:0x4E90..0x4E97 for 277 ms; they stay 0 and it downloads a third time.
+- After download 3 it reads the card: 1,548 single-block reads (about 775 KB) between 1.82 and 2.19 s. The pack in the test card has 80 WAVs, 12.6 MB in all, so this is not the samples themselves. Nothing crosses SPI2 in bulk, and the main chip's SDRAM at 0xC0000000 stays empty.
+- During those reads it polls 0B:0x71D2 80 times. With the word at 0 it only polls. Preset to 1 (`--dsp-word 0b:71d2=000001`, a word only the DSP writes), it writes one request per poll to 0B:0x72F8, the 16-bit index 0..79 in the high bits and 1 in the low bits: one per sample.
+- Either way it then clears a 192-word table at 0B:0x0140..0x01FF (64 slots of 3 words?) and goes on to the project. No sample data reaches the DSP, and banks 05 and 08..0F are never written.
+
+What the cores do with a request, from both emulated cores fed that trace (2026-12-23, `--watch`): core 0 clears 0B:0x72F8, moves 0B:0x71D2 on by 0x1000 from 0x300000, counts 0B:0x71D0 up from 0x036748 and 0B:0x71D1 down from 0xA87, and shows the index in 0B:0x71D3 while busy (0x400000 when idle). `AnswerSampleRequests` (dsp_trace `--sample-requests`, off by default) answers those words the same way. With it on, the main chip uploads samples:
+- Per block it sends a 2-byte command `20 00`, a write command to bank 0x10 at the block's address (0B:0x71D2 shifted right by 8: 0x3000, 0x3010, ...), a command `20 01 00`, then the data as uncommanded transfers of 2,048 bytes (some of 512 to 1,536 at a sample's end), about 2.45 MB for samples 0 to 23 (314 blocks) by 3.14 s. SPI2 stays in 8-bit mode; the card is read all the while (5,170 block reads).
+- At 3.137 s the main chip stops: select stays high, no more SPI2 bytes, and the CPU spins in one short loop with SPI2 idle (TXE set, RXNE clear) and both DMA streams off.
+- Fed the same bytes (`--bytes`, cut by the SHI's word size), core 0 switches its SHI to 16-bit words (HCSR control 0x10A9 to 0x10A5) when the upload starts and back to 0x10A9 after it. It takes them through the SHI receive interrupt (vector 0x44, FIFO not empty), not by DMA: no DMA channel is armed on an SHI request source.
+- The recorder stamps a whole 2,048-byte DMA burst with one time, so the harness paces `--bytes` at the SPI clock (`--spi-hz`, default 21 MHz). Paced, and with 16-bit words left-aligned in HRX, core 0 takes all 1.23 M words without an overrun, and its handler writes them from X:0x300000 up past 0x430000 (`--mem-words 0x800000`; the default 0x400000 drops the top).
+- Each landed word holds one 16-bit PCM sample in its top 16 bits. Checked on the owner's computer against the card copy's WAV data: 94 of 111 filled 4K-word blocks match a WAV's sample data over the whole block, 16 more match at their start, from 24 different files (samples 0 to 23).
+- Core 1 still sends no ESAI frames in this run, so there is no audio yet.
+- The main chip's stop at 3.137 s was in the emulator's SD model, not the DSP. Its loop polls the SD driver's state byte (the handle at 0x20000108, +0x30), waiting for a block read to finish. Renode runs a read's data phase at the nearest synced state, which can come before the driver's ICR write of 0x7FF after CMDREND; that write cleared DATAEND, so the read never completed. `RhythmSDMMC` now holds a DMA read's drain until that ICR write (or 16 synced states without one). With it the upload runs to the end: all 80 samples on the card copy, 1,587 blocks, 13.9 MB over SPI2, by 10.67 s.
+- The next stop is at 10.85 s, an SD block write (CMD24) that never sets DATAEND; not yet looked at.
+- Core 0 owns the audio output: it sets up ESAI transmit (TCR 0x817D10) and sends frames; core 1 never writes its ESAI registers. Over that trace with notes from 8.62 s (both cores, `--bytes`), core 0's frames stay silent (1 non-zero frame in 434,961), so the note path to the output is not modelled yet.
+
+### Panel switches
+
+`RhythmPanelKeys` on SPI4 answers the panel scan: 28 bytes per scan, four transfers of 7 bytes, the first of them switch bank 3. A switch is named here by its scan position (0-27) and bit, which is what `Press(position, bit)`, the `panel` scenario step and `renode_usb_server`'s `panel_press` command take. Found by pressing each bit on the emulator (`--scenario panelsweep`, 2026-12-23):
+
+| Position:bit | Behaviour on the emulator |
+| --- | --- |
+| 0:1 | Shift: SysEx `08 01` on press and `08 00` on release |
+| 0:6 | Play (logical button 17), as before |
+| 0:0, 0:2, 0:3, 0:4, 7:2, 7:3, 7:4 | view buttons: each reports a view code in Novation SysEx `04 <view> <sub>` (0x11, 0x0C, 0x0D, 0x0E, 0x02, 0x04, 0x05) |
+| 14:4, 14:5, 14:6, 21:3 | view `02` with sub-views 1 to 4 |
+| Shift with 7:3, Shift with 0:4 | views 0x09 and `0A 04` |
+
+The view codes are not yet tied to button names. No switch bit, and no panel ADC input held high (`--scenario adcsweep`, `RhythmPanelADC.SetLevel`), played a sound: the 32 velocity pads are not found yet. ADC unit 0 rank 7 held high makes the main chip write X:0015..0016 of core 0.
+
 ## What the emulator does today
 
 The first capture (2026-12-22) used `tools/rhythm-renode/dsp_trace.py run`. It recorded 17 simulated seconds: boot, USB, a note on every track, three velocities, nine CCs on track 1 at three values each, then Start and Stop. The tables above marked "first capture" come from it. Later runs used `--stand-in` with `--scenario catalogue` (every CC on track 1, note numbers, program change) and `--scenario tracks` (level, pitch and filter on each track).
@@ -184,10 +218,12 @@ Order of work:
 
 Steps 1 to 4 need no DSP code at all and carry little risk. Step 5 is the large, uncertain one. The dsp56300 project models the DSP56362 and DSP56303, not the 56724. The 56724's two cores, shared memory and SHI have to be added, and the stock program may use peripherals we have not seen yet. Step 5 also needs the boot stream as input, so it runs only on the owner's computer.
 
-Where step 5 stands (2026-12-22, paused behind the hub work). The harness is in [tools/rhythm-dsp-emu](../tools/rhythm-dsp-emu/README.md), and `dsp_trace.py extract` splits a recorder trace into its inputs.
-- **Booting.** Both cores now boot through their own loaders with `--rom-boot`, with every word arriving at its recorded time. Core 0's first 8-word block re-enters the boot ROM, which then loads the 8,173-word program at P:0. Core 1's 64-word block is a loader that reads typed records and jumps to P:0x100.
-- **Core 0 with a recorded session.** It takes in all 204,917 frames through its SHI receive interrupt (vector slot 0x44, numbered the same as on the DSP56362), and the main chip's writes seem to land in its memory. But it never writes the SHI transmit register, so every read gets 0, including the boot status at Y:0x2B.
-- **Next.** Wire PD0 to a DSP input (IRQA, IRQB or the SHI's slave select) to see whether that starts the replies. Count which interrupt slots fire during frames; core 0 also uses slot 0x3E. Then run both cores together over the shared RAM.
+Where step 5 stands (2026-12-22). The harness is in [tools/rhythm-dsp-emu](../tools/rhythm-dsp-emu/README.md), and `dsp_trace.py extract` splits a recorder trace into its inputs.
+- **Booting.** Both cores boot through their own loaders with `--rom-boot`, with every word arriving at its recorded time. Core 0's first 8-word block re-enters the boot ROM, which then loads the 8,173-word program at P:0. Core 1's 64-word block is a loader that reads 20 typed records into its own P, X and Y memory and jumps to P:0x100.
+- **Interrupts.** Core 0 takes the SHI receive interrupt at vector slot 0x44 (numbered as on the DSP56362), once per frame, and the ESAI receive-last-slot interrupt at 0x3E for audio. The external IRQ pins are disabled.
+- **The strobe.** PD0 reaches core 0 on ESAI port C pin 8, a GPIO input its SHI handler reads to tell a command word from a data word (`--strobe pc8`). Core 0 drives pin 9 as an output, high while it handles a command, which looks like a busy line back to the main chip. With the strobe modelled the tables land in X (0x0C00..0x0FFF, 0x1600..0x193F, 0x2000..0x23FF), core 0 answers the boot status read with 1 and sends 99,191 reply words on the SHI.
+- **Both cores.** Core 0 then waits on core 1 through the inter-core block at Y:0xFFFFD0..0xFFFFDB, which the DSP56720/56721 reference manual (chapter 14) describes; the 56724 is taken to match. With `--core1`, both cores run in one process, sharing `0x030000..0x037FFF`, and handshake through that block. Core 0 then runs about 1,700 distinct addresses of code instead of 85. It reads words in shared RAM that only core 1 writes, and the constant poll Y:`0x002F` answers 4 instead of 1.
+- **Next.** Compare the reply words with a capture from a real Rhythm (our trace's replies came from the stand-in), mirror DMA writes to shared RAM, and look at what core 0 sends out on the ESAI, which is where the audio is.
 
 ## Repeat
 

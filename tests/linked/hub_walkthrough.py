@@ -275,7 +275,7 @@ STEPS = [
          act=fm1_tap("SAVE") + [("wait", 2500)] + fm1_tap("HOME"), expect={"card_writes": 2}),
     dict(id="fm1-play", group="FM-1", do="FM-1: tap PLAY, wait a bar, tap PLAY.",
          act=fm1_tap("PLAY") + [("wait", 2000)] + fm1_tap("PLAY"),
-         expect={"cb_page": CB_SYNTH}, expect_sent=["af 75 02"]),
+         expect={"cb_page": CB_SYNTH}, expect_sent=["fa", "fc"]),
     dict(id="fm1-resample", group="FM-1", do="FM-1: tap HOME, turn SELECT two steps right, press SEL (Resample).",
          act=fm1_tap("HOME") + [("turn", "SELECT", 2), ("wait", 100)] + fm1_tap("SEL"),
          expect={"cb_page": CB_RESAMPLE}),

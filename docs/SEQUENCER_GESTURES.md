@@ -7,7 +7,7 @@ Hold **Sample** and tap an engine number to open its grid. Release both. In Note
 | Tap two synth rows in the same column | Two separate attacks, each with its own gate. |
 | Hold a note and turn Rhythm Length | Change that gate in clock ticks. Hold multiple notes to apply the same increment to each. |
 | Hold an onset for about a third of a second, then tap the last column on the same row | Tie through the last step, inclusively. The second pad does not add an attack. |
-| Hold a WTS hit and turn FM‑1 K3 | Lock Scan for that pitch on that step (K1 and K2 edit the held note's gate and velocity). **SEL** clears the lock. Other pitches in the chord and later hits keep their own sound. With nothing held, K3 does nothing on the roll. |
+| Hold a WTS hit and turn FM‑1 K3 | Lock Scan for that pitch on that step (K1 and K2 edit the held note's gate and velocity). **SEL** clears the lock. Other pitches in the chord and later hits keep their own sound. With nothing held, K3 picks Overdub or Replace on the roll, and K1/K2 scroll through the notes. |
 | Hold an existing native drum hit and turn Rhythm knob 2 | Adjust that hit’s velocity. Empty steps stay empty. |
 | Release the last held note | The FM‑1 shows the full bar. Holding a note shows its eight-step page, pitch and gate. Marks at the upper and lower edges indicate pitches outside the detail view. |
 | Press Patterns / View Lock while holding a note | The FM‑1 pins the bar you are editing, even if playback has crossed into the next bar. Release the pad to see the whole pinned bar. Press View Lock again to follow playback. View Lock now acts when you release Patterns, so holding it can cue a section. |

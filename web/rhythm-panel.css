@@ -50,8 +50,19 @@
 .rhythm-case #fxpad:not([hidden]) {display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:.85cqw}
 .rhythm-case #fxpad .pad {--ink:#8b8d85}
 .rhythm-case #fxpad .latch-pad {--ink:#f6f6ee}
+.rhythm-case #fxpad .grid-edit-pad:not(:disabled) {--ink:#e7dfbd}
 .rhythm-case #fxpad .gater-pad {--ink:#e5c483}
-.rhythm-case #fxpad .pad[aria-pressed=true] {background:color-mix(in srgb,var(--ink),#202428 18%);color:#171815}
+.rhythm-case #fxpad .repeat-pad:not(:disabled) {--ink:#ee727b}
+.rhythm-case #fxpad .reverser-pad:not(:disabled) {--ink:#e8aa4e}
+.rhythm-case #fxpad .vinyl-pad:not(:disabled) {--ink:#d66cdb}
+.rhythm-case #fxpad .phaser-pad:not(:disabled) {--ink:#8b7ae9}
+.rhythm-case #fxpad .digitise-pad:not(:disabled) {--ink:#79b8e8}
+.rhythm-case #fxpad .autofilter-pad:not(:disabled) {--ink:#75cd91}
+/* Held but temporarily superseded: dim family color, not an active effect. */
+.rhythm-case #fxpad :is(.gater-pad,.repeat-pad,.reverser-pad,.phaser-pad,.vinyl-pad,.digitise-pad,.autofilter-pad).held:not([aria-pressed=true]) {box-shadow:inset 0 0 0 1px var(--ink)}
+.rhythm-case #fxpad .pad:not(.grid-mute)[aria-pressed=true] {background:color-mix(in srgb,var(--ink),#202428 18%);color:#171815}
+.rhythm-case #fxpad .pad[data-pack-edited="true"] {outline:1px dashed #e7dfbd;outline-offset:-3px}
+.rhythm-case #fxpad .pad[data-type-audition="true"] {outline:1px dashed white;outline-offset:-3px}
 .rhythm-case #fxpad .pad:focus-visible {outline:2px solid white;outline-offset:1px}
 .rhythm-case #play {font-size:2.6cqw;color:#82e5a8}
 .rec-dot {color:#fb8299;font-size:2.6cqw}
@@ -72,11 +83,20 @@
 .rhythm-case .track-fx-pads .pad {--ink:#5f6564;font-size:clamp(6px,1.35cqw,11px)}
 .rhythm-case .track-fx-pads .pad[data-send=delay] {--ink:#f5ae88;color:#fff3e6}
 .rhythm-case .track-fx-pads .pad[data-send=reverb] {--ink:#f4e6bf;color:#fff3e6}
+.rhythm-case .track-fx-pads .pad[data-current-preset=true]:not([aria-pressed=true]) {box-shadow:inset 0 0 0 1px var(--ink)}
 .rhythm-case .track-fx-pads .pad[aria-pressed=true] {background:#f8f6eb;color:#242624;box-shadow:inset 0 -3px var(--ink)}
 .rhythm-case .track-fx-pads .pad:focus-visible {outline:2px solid white;outline-offset:1px}
 .rhythm-case .dial[data-send=delay] .mix-dial-value {background:#f5ae88}
 .rhythm-case .dial[data-send=reverb] .mix-dial-value {background:#f4e6bf}
 .rhythm-case .dial[data-tempo-swing]::after {background:#ffad66}
+.rhythm-case .dial[data-grid-param="unused"]::after {background:#64675e}
+.rhythm-case .dial[data-grid-param="active"][data-grid-family="repeat"]::after {background:#d96a68}
+.rhythm-case .dial[data-grid-param="active"][data-grid-family="gater"]::after {background:#d4ba88}
+.rhythm-case .dial[data-grid-param="active"][data-grid-family="reverser"]::after {background:#e4a173}
+.rhythm-case .dial[data-grid-param="active"][data-grid-family="digitise"]::after {background:#79b8e8}
+.rhythm-case .dial[data-grid-param="active"][data-grid-family="autofilter"]::after {background:#75cd91}
+.rhythm-case .dial[data-grid-param="active"][data-grid-family="phaser"]::after {background:#aea5ef}
+.rhythm-case .dial[data-grid-param="active"][data-grid-family="vinyl"]::after {background:#e8a1cf}
 
 /* Stock live trigger pads use track colors; inactive positions stay unlit. */
 .rhythm-case .stock-drum-pads[hidden] {display:none}
@@ -158,6 +178,7 @@
 .rhythm-case .stock-slice-note [data-slice]:disabled {color:transparent;opacity:.45}
 .rhythm-case .stock-slice-note [data-slice-step][data-hit="true"] {background:var(--ink);opacity:.67}
 .rhythm-case .stock-slice-note [data-slice-step][data-cursor="true"] {box-shadow:inset 0 0 0 2px #fff}
+.rhythm-case .stock-slice-note [data-slice-step][data-copy="true"] {box-shadow:inset 0 0 0 2px #78ef8b}
 
 /* OXI convention: soft active pads and a white selected rate/latch. */
 .rhythm-case .stock-drum-pads [data-repeat-rate] {--ink:#a888d9;font-size:clamp(6px,1.2cqw,11px)}
@@ -204,10 +225,51 @@
 .rhythm-case .sample-rec-trim[hidden] {display:none}
 .rhythm-case .sample-rec-trim .pad {--ink:#bbac89;background:color-mix(in srgb,#aa8f61 calc(100% * var(--trim-fill,0)),#22211e)}
 
-/* Existing white selected-pad cue; these two positions follow the stock Rhythm. */
+/* Existing white selected-pad cue; these four positions follow the stock Rhythm. */
 .rhythm-case .sample-rec-input-pads {pointer-events:none;align-self:stretch;grid-template-rows:repeat(2,minmax(0,1fr))}
-.rhythm-case .sample-rec-input-pads[hidden] {display:none}
+.rhythm-case .sample-rec-input-pads[hidden],.rhythm-case .sample-rec-input-pads .pad[hidden] {display:none}
 .rhythm-case .sample-rec-input-pads .pad {pointer-events:auto;grid-row:2;--ink:#ab514d;font-size:clamp(6px,1.4cqw,11px)}
 .rhythm-case .sample-rec-input-pads .pad[aria-pressed="true"] {--ink:#77d897}
 .rhythm-case .sample-rec-input-pads [data-sample-rec-threshold] {grid-column:5}
 .rhythm-case .sample-rec-input-pads [data-sample-rec-pad] {grid-column:6}
+.rhythm-case .sample-rec-input-pads [data-sample-rec-source] {grid-column:7}
+.rhythm-case .sample-rec-input-pads [data-sample-rec-monitor] {grid-column:8}
+.rhythm-case .sample-rec-input-pads [data-monitor-state="permission"] {--ink:#d5ac72}
+
+/* Muted-track live step pads retain a subdued lane outline, not a running hit. */
+.rhythm-case .stock-probability .pad[data-manual-step="true"]:not([aria-pressed="true"]):not(.head) {
+  background:#302b39;color:#eee;box-shadow:inset 0 0 0 1px var(--ink)
+}
+
+/* Red macro LED records an automation point; dim track-colour mark retains step identity. */
+.rhythm-case .dial[data-stock-mixer-record="recorded"]::after,
+.rhythm-case .dial[data-stock-macro-record="recorded"]::after,
+.rhythm-case .dial[data-stock-mixer-clear="automation"]::after,
+.rhythm-case .dial[data-stock-macro-clear="automation"]::after {background:#f56f75}
+.rhythm-case .dial[data-stock-mixer-clear="center"]::after {background:#b9a1ec}
+.rhythm-case .dial[data-stock-macro-clear="default"]::after {background:#80bbed}
+.rhythm-case .stock-probability .pad[data-stock-macro-point="true"]:not([aria-pressed=true]):not(.head) {box-shadow:inset 0 -2px #ef8184}
+
+/* Stock Setup: only the implemented Sticky Shift preference is interactive. */
+.rhythm-case .pad[data-setup-unused="true"] {background:#292b28;color:transparent;border-color:#383b36;box-shadow:none}
+.rhythm-case #shiftKey[data-setup-sticky="on"] {background:#8ee6a9;color:#16291a}
+.rhythm-case #shiftKey[data-setup-sticky="off"] {background:#704347;color:#f4d7d8}
+
+/* Grid brightness is a stock global UI preference; leave the knob/display
+   and the independent Buddy layout at normal brightness. */
+.rhythm-case .pad[data-setup-brightness="true"] {background:#f5f5e9;border-color:#eaece0;box-shadow:inset 0 0 9px #fff;color:#272822}
+.rhythm-case[data-stock-pad-dimmed="true"] .pad-bay > .grid {filter:brightness(.5)}
+
+/* BPM display: use the Rhythm's documented blue/white digits rather than
+   sequencer lane colours; these are display LEDs, not actionable steps. */
+.rhythm-case .grid[data-tempo-display] .pad[data-tempo-digit] {opacity:1;cursor:default;box-shadow:none;border-color:#45454a;background:#24252a}
+.rhythm-case .grid[data-tempo-display] .pad[data-tempo-digit=blue] {background:#77b7ff;border-color:#a4d0ff;box-shadow:inset 0 0 4px #dbedff}
+.rhythm-case .grid[data-tempo-display] .pad[data-tempo-digit=white] {background:#eeeef3;border-color:#fff;box-shadow:inset 0 0 4px white}
+
+/* Momentary tempo preview replaces only the visible pad area. */
+.rhythm-case .pad-bay[data-tempo-peek=true] > :not(#tempoPeekGrid) {display:none!important}
+.rhythm-case #tempoPeekGrid[hidden] {display:none!important}
+
+/* Stock Shift + Patterns View Lock LED, independent of the Buddy Grid guest. */
+.rhythm-case #patternsKey[data-stock-view-lock="on"] {color:#6de5a2;box-shadow:inset 0 -3px #6de5a2}
+.rhythm-case #patternsKey[data-stock-view-lock="off"] {color:#ff727c;box-shadow:inset 0 -3px #ff727c}

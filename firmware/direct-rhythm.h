@@ -99,6 +99,8 @@ static int hpf_read_done(void);
 static unsigned hpf_read_slot(void);
 static void hpf_reply(const uint8_t *h,unsigned n);
 static void hpf_poll(void);
+static void hpf_job_cut(void);
+static int hpf_busy(void);
 static void hpf_failed(void);
 static void hpf_reset(void);
 static void hpf_project(void);
@@ -112,6 +114,8 @@ static void hub_formant_poll(void);
 static void hub_formant_forget(void);
 static int hub_layout_frame(unsigned n);    /* hub-layout.h: the saved kit layout */
 static void hub_layout_poll(void);
+static void hub_transport_poll(void);   /* hub-transport.h */
+static void hub_transport_forget(void);
 static void hub_layout_forget(void);
 /* A file is being written: navigation and taps must not cut it off half way. */
 static int direct_writing(void){return direct.job==DR_KNOB_WRITE || direct.job==DR_TAKE_WRITE || direct.job==DR_PART_WRITE;}
@@ -122,6 +126,13 @@ static int direct_writing(void){return direct.job==DR_KNOB_WRITE || direct.job==
 static uint8_t bp_takes[BP_NAMES][BP_ZONES][2] PLAT_POOL;
 static const uint8_t bp_roots[BP_ZONES]={36,60,84};
 static const char *const bp_suffix[BP_ZONES][2]={{" lo"," lo r"},{""," r"},{" hi"," hi r"}};
+/* A mono preset's extra middle-C takes (#639): " soft", its soft velocity layer, and " rr",
+   its second round robin. A slot, 255 absent, 254 duplicated, as above. bp_rr_turn
+   alternates the round robin from one key to the next. */
+#define BP_LAYERS 2u
+static uint8_t bp_layers[BP_NAMES][BP_LAYERS] PLAT_POOL;
+static uint8_t bp_rr_turn PLAT_POOL;
+static const char *const bp_layer_suffix[BP_LAYERS]={" soft"," rr"};
 /* Peaks, never PCM, for each Rhythm row read on this link. An entry is valid
    only for the pack, project and slot it was read under. A repeat tap paints
    it at once, marked as checking, while the full read verifies it. Dropped on
@@ -223,7 +234,7 @@ static void direct_begin(enum direct_job job){
     direct.job=job;direct.deadline=plat_ms()+4000;
     if(job==DR_WAVE){direct_timing.ms=plat_ms();direct_timing.misses=plat_xruns();direct_timing.phase=1;}
     direct.row_count=0;direct.expected=~0u;direct.listed=255;
-    if(job==DR_PLAY_NAMES){memset(direct.bp_found,255,sizeof direct.bp_found);memset(bp_takes,255,sizeof bp_takes);}
+    if(job==DR_PLAY_NAMES){memset(direct.bp_found,255,sizeof direct.bp_found);memset(bp_takes,255,sizeof bp_takes);memset(bp_layers,255,sizeof bp_layers);}
     if(job==DR_PLAY_NAMES || job==DR_KNOB_LIST){bp_ks.slot[0]=bp_ks.slot[1]=255;bp_ks.gen[0]=bp_ks.gen[1]=0;}
     if(job==DR_PART_LIST)hpf_list_reset();
     memset(direct.seen,0,sizeof direct.seen);
@@ -334,7 +345,8 @@ static void direct_directory(unsigned n){
             if(i>11 && i<n && h[i]=='_')i++;else i=11;
             unsigned end=n;while(end>i && !h[end-1])end--;
             /* Each name's takes (tools/stage_buddy_play.py): <name>.wav at middle C, with
-               " lo" or " hi" for low and high C (#635) and " R" for a wide preset's right side (#637). */
+               " lo" or " hi" for low and high C (#635), " R" for a wide preset's right side (#637),
+               and " soft" or " rr" for a mono preset's soft layer and second round robin (#639). */
             unsigned rest=end-i;
             for(unsigned k=0;k<BP_NAMES;k++){
                 const char *name=bp_names[k];
@@ -343,15 +355,15 @@ static void direct_directory(unsigned n){
                 while(j<len && (h[i+j]|32)==(unsigned)(name[j]|32))j++;
                 if(j<len)continue;
                 int hit=-1;
-                for(unsigned t=0;t<BP_ZONES*2u && hit<0;t++){
-                    const char *sfx=bp_suffix[t/2][t%2];
+                for(unsigned t=0;t<BP_ZONES*2u+BP_LAYERS && hit<0;t++){
+                    const char *sfx=t<BP_ZONES*2u?bp_suffix[t/2][t%2]:bp_layer_suffix[t-BP_ZONES*2u];
                     unsigned n=0,m=0;while(sfx[n])n++;
                     if(rest!=len+n+4)continue;
                     while(m<n+4 && (h[i+len+m]|32)==(unsigned)(m<n?sfx[m]:".wav"[m-n]))m++;
                     if(m==n+4)hit=(int)t;
                 }
                 if(hit<0)continue;
-                uint8_t *slot=&bp_takes[k][hit/2][hit%2];
+                uint8_t *slot=hit<(int)(BP_ZONES*2u)?&bp_takes[k][hit/2][hit%2]:&bp_layers[k][hit-(int)(BP_ZONES*2u)];
                 if(*slot!=id)*slot=*slot==255?id:254;
                 if(hit==2)direct.bp_found[k]=*slot;
                 break;
@@ -378,10 +390,10 @@ static void direct_directory(unsigned n){
     }
     if(direct.job==DR_PLAY_NAMES){direct_play_picked();return;}
     if(direct.job==DR_PROJECTS){
-        if(!direct.known_project || !(direct.seen[direct.project/8]&(1u<<(direct.project%8)))){
-            if(direct.row_count!=1){direct_fail("Reload the Rhythm project");return;}
-            direct.project=direct.listed;
-        }
+        /* #520: only the Rhythm's own Program Change names the loaded project. A saved-project
+           listing never does: one saved file can be A while an unsaved B is what plays. */
+        if(!direct.known_project){direct_fail("Reload the Rhythm project");return;}
+        if(!(direct.seen[direct.project/8]&(1u<<(direct.project%8)))){direct_fail("Save the Rhythm project");return;}
         direct_begin(DR_PROJECT);
     }else if(direct.listed!=direct.slot[direct.row] || !direct.filename[0])direct_fail("Sample slot empty");
     else{
@@ -401,6 +413,7 @@ static void direct_play_picked(void){
         const uint8_t *takes=&bp_takes[k][0][0];
         unsigned twice=0;
         for(unsigned t=0;t<BP_ZONES*2u;t++)twice|=takes[t]==254;
+        for(unsigned t=0;t<BP_LAYERS;t++)twice|=bp_layers[k][t]==254;
         if(twice)dup=1;
         else if(direct.bp_found[k]<128 && (pick==255 || k==direct.bp_choice))pick=k;
     }
@@ -588,7 +601,7 @@ static void direct_poll_link(unsigned lost){
         unsigned was=direct.host;
         if(was_rhythm)direct_retire_wave();
         direct_kit_clear();direct_cache_clear();
-        hub_reset();hub_formant_forget();hub_layout_forget();
+        hub_reset();hub_formant_forget();hub_layout_forget();hub_transport_forget();
         unsigned stored_rows=bp_ks.loaded!=0;
         memset(&direct,0,sizeof direct);memset(&bp_ks,0,sizeof bp_ks);rs_reset();hpf_reset();lib_reset();
         if(stored_rows)bp_ks.loaded=2;  /* the next link has no confirmed project */
@@ -604,6 +617,7 @@ static void direct_poll_link(unsigned lost){
     }
     if(host==USBH_LOOKING && (event==USBH_MSG_NOMIDI || event==USBH_MSG_LOW))
         direct_status(event==USBH_MSG_LOW?"USB low speed":"No USB MIDI interface");
+    hub_transport_poll();
     if(!direct.connected)return;
     lib_poll();   /* abandon cancelled library requests before processing further USB data */
     hub_formant_poll();
@@ -702,7 +716,7 @@ static int direct_event(uint32_t pkt){
             direct.kit_ready=0;cb_direct_kit=1;cb_enter(CB_KIT);
         }
         if(direct.known_project && !direct.kit_ready && !direct.kit_loading && !direct.kit_pending && !direct_writing()){
-            if(direct.job!=DR_IDLE){direct_end();direct.quiet=plat_ms()+250;}
+            if(direct.job!=DR_IDLE && !hpf_busy()){hpf_job_cut();direct_end();direct.quiet=plat_ms()+250;}
             direct.kit_pending=1;cb_dirty=1;
         }
         cb_kit_dirty=1;return 1;
@@ -713,7 +727,7 @@ static int direct_event(uint32_t pkt){
         if(v>=1 && v<=8){direct.wanted=v;direct_cached(v-1);}
         else if(v>=9 && v<=15){
             direct.wanted=0;
-            if(direct.job!=DR_IDLE && !direct_writing()){direct_end();direct.quiet=plat_ms()+250;}
+            if(direct.job!=DR_IDLE && !direct_writing() && !hpf_busy()){hpf_job_cut();direct_end();direct.quiet=plat_ms()+250;}
         }
         return 1;
     }

@@ -204,6 +204,15 @@ class StageTest(unittest.TestCase):
         self.assertIn("SetHookBeforePeripheralWrite gpioPortC", resc)
         self.assertNotIn("gpioPortB", resc)
 
+    def test_stand_in_raw_trace(self):
+        resc = dsp_trace.build_resc(PurePosixPath("/stage"), PurePosixPath("/out"), 1, "D", False, stand_in=True, raw=True)
+        self.assertIn("RhythmDspStandIn.cs", resc)
+        self.assertIn("'/out/stand-in.txt'", resc)
+        self.assertIn("raw_path='/out/trace.txt'", resc)
+        self.assertIn("SetHookBeforePeripheralWrite gpioPortD", resc)
+        plain = dsp_trace.build_resc(PurePosixPath("/stage"), PurePosixPath("/out"), 1, "", False, stand_in=True)
+        self.assertNotIn("raw_path", plain)
+
 
 class SessionTest(unittest.TestCase):
     def test_sysex_packets_and_scenarios(self):
@@ -216,7 +225,21 @@ class SessionTest(unittest.TestCase):
         for name, make in s.SCENARIOS.items():
             steps = make()
             self.assertTrue(steps, name)
-            self.assertTrue(all(kind in ("tick", "midi") for _, kind, _ in steps), name)
+            kinds = ("tick", "midi", "panel", "adc") if name in s.PANEL_SCENARIOS else ("tick", "midi")
+            self.assertTrue(all(kind in kinds for _, kind, _ in steps), name)
+        import dsp_trace as t
+        self.assertEqual(set(t.PANEL_SCENARIOS), set(s.PANEL_SCENARIOS))
+        stock = "spi2Idle: SPI.RhythmDspBusObserver @ spi2\nspi4Idle: Mocks.DummySPISlave @ spi4\n"
+        self.assertNotIn("panelKeys", t.recorder_panel_repl(stock, True))
+        self.assertIn("panelKeys: SPI.RhythmPanelKeys @ spi4", t.recorder_panel_repl(stock, True, True))
+        self.assertEqual(t.parse_dsp_word("0b:71d2=000001"), (0x0B71D2, 1))
+        with self.assertRaises(ValueError):
+            t.parse_dsp_word("0b:71d2")
+        resc = t.build_resc(Path("/s"), Path("/o"), 100, "", False, True, "default", False, False, True,
+                            [(0x0B71D2, 1)])
+        self.assertIn("ReadyAfterEveryDownload true", resc)
+        self.assertIn("Poke 0x0b71d2 0x000001", resc)
+        self.assertNotIn("ReadyAfterEveryDownload", t.build_resc(Path("/s"), Path("/o"), 100, "", False, True))
 
 
 class StandInRenodeTest(unittest.TestCase):

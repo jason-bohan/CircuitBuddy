@@ -19,7 +19,7 @@ function displayMessage(message){
  panel.el("text",{x:14,y:124,fill:"white","font-size":27},lcd).textContent=message;
 }
 displayMessage("Connecting…");
-let buddyKeys=false,wasPlaying=false,padEditor=null,dragMarker=null;
+let nativeWtsScan=null,buddyKeys=false,wasPlaying=false,padEditor=null,dragMarker=null,emptyKeys=false;
 lcd.addEventListener("pointerdown",e=>{
  const handle=e.target.closest("[data-start],[data-end]");
  if(!handle||!padEditor?.editor.loop||e.button!==0)return;
@@ -37,6 +37,15 @@ const releaseLatched=new Set();
 window.addEventListener("message",e=>{
  if(e.origin!==origin||e.source!==lab||e.data?.type!=="state"||e.data.app!=="CircuitBuddy")return;
  const s=e.data;
+ nativeWtsScan=s.nativeWtsScan??null;
+ const wasEmpty=emptyKeys;
+ emptyKeys=Boolean(s.emptySlot);
+ if(emptyKeys&&!wasEmpty)noteSources.forEach((sources,k)=>{
+   for(const source of [...sources])playKey(k,source,false);
+ });
+ for(const {g} of panel.keys){
+   if(emptyKeys)g.setAttribute("aria-disabled","true");else g.removeAttribute("aria-disabled");
+ }
  padEditor=s.buddyPlay?.editor?s.buddyPlay:null;buddyKeys=!!s.buddyPlay;
  if(!buddyKeys || (wasPlaying&&!s.playing))for(const release of releaseLatched)release();
  wasPlaying=s.playing;
@@ -54,7 +63,11 @@ window.addEventListener("message",e=>{
    k4.ind.setAttribute("transform",`rotate(${k4.angle} ${k4.x} ${k4.y})`);
  }
  panel.knobs.SELECT.g.setAttribute("aria-label",bp?.roll?"Select note in chord":"Menu selection");
- if(bp?.roll){
+ if(nativeWtsScan){
+   k3.g.setAttribute("aria-label","K3 Scan lock");setDisabled(k3,false);
+   k3.angle=-135+270*nativeWtsScan.scan/127;
+   k3.ind.setAttribute("transform",`rotate(${k3.angle} ${k3.x} ${k3.y})`);
+ }else if(bp?.roll){
    k3.g.setAttribute("aria-label","Note gate");
    k3.g.setAttribute("aria-disabled",String(bp.roll.pitch===null||s.organArmed));
    k3.angle=-135+270*((bp.roll.gate??1)-1)/Math.max(1,bp.roll.length-1);
@@ -95,7 +108,7 @@ window.addEventListener("message",e=>{
      if(engineName==="WTS"){label=i?"K2 Scan":"Knob 1 (unavailable)";disabled=i===0;}
      else if(engineName==="Organ")label=i?"K2 Rotor":"K1 Stops";
      else{label=`Knob ${i+1} (unavailable)`;disabled=true;}
-   }else if(s.page==="effects"||s.page==="trackTwoPicker"){
+   }else if(s.page==="effects"||s.page==="trackTwoPicker"||s.page==="nativeEmpty"){
      label=`Knob ${i+1} (unavailable)`;disabled=true;
    }else{
      const base=i?"repeats":"velocity";
@@ -154,7 +167,7 @@ window.addEventListener("message",e=>{
 function target(g,name,press,release,isKey=false){
  g.setAttribute("role","button");g.setAttribute("tabindex",0);g.setAttribute("aria-label",name);
  let down=false,pointer=null;
- function start(){if(!down){down=true;g.classList.add("lit");press();}}
+ function start(){if(!down&&!(isKey&&emptyKeys)){down=true;g.classList.add("lit");press();}}
  function stop(e){pointer=null;releaseLatched.delete(stop);if(down){down=false;g.classList.remove("lit");release?.(e);}}
  g.onpointerdown=e=>{
    if(e.button!==0)return;
@@ -173,6 +186,7 @@ document.addEventListener("visibilitychange",()=>{if(document.hidden)for(const r
 let octave=0;
 const noteSources=panel.keys.map(()=>new Set());
 function playKey(k,source,on){
+ if(on&&emptyKeys)return;
  const sources=noteSources[k],wasOn=sources.size>0;
  if(on)sources.add(source);else sources.delete(source);
  const nowOn=sources.size>0;
@@ -202,7 +216,7 @@ window.addEventListener("blur",releaseTyping);
 window.addEventListener("pagehide",releaseTyping);
 document.addEventListener("visibilitychange",()=>{if(document.hidden)releaseTyping();});
 for(const b of ["PLAY","REC","SAVE","OCT-","OCT+","EDIT","SEQ","SEL","FX","ARP","ENV","LFO","HOME"]){
- target(panel.buttonsByLabel[b].g,b,()=>{if(b.startsWith("OCT"))octave=Math.min(2,Math.max(-2,octave+(b==="OCT+"?1:-1)));else send("button",{b});});
+ target(panel.buttonsByLabel[b].g,b,()=>{if(b.startsWith("OCT"))octave=Math.min(2,Math.max(-2,octave+(b==="OCT+"?1:-1)));else if(b==="SEL"&&nativeWtsScan?.locked)send("nativeWtsScan",{token:nativeWtsScan.token,clear:true});else send("button",{b});});
 }
 let gloTimer=null;
 target(panel.buttonsByLabel.GLO.g,"GLO",()=>{
@@ -214,7 +228,7 @@ target(panel.buttonsByLabel.GLO.g,"GLO",()=>{
 });
 for(const [label,field] of [["KNOB1","velocity"],["KNOB2","repeats"],["KNOB3","insert"],["KNOB4","noteVelocity"],["SELECT","Menu selection"],["ALGORITHM","ALGO · Engine"],["PRESETS","Presets"]]){
  const k=panel.knobs[label];let y=null;
- function change(d){if(k.g.getAttribute("aria-disabled")==="true")return;k.angle=Math.min(135,Math.max(-135,k.angle+d*6));k.ind.setAttribute("transform",`rotate(${k.angle} ${k.x} ${k.y})`);send(label==="ALGORITHM"?"engineTurn":label==="PRESETS"?"presetTurn":label==="SELECT"?"menuTurn":"delta",{field,d:label==="SELECT"?-d:d});}
+ function change(d){if(k.g.getAttribute("aria-disabled")==="true")return;k.angle=Math.min(135,Math.max(-135,k.angle+d*6));k.ind.setAttribute("transform",`rotate(${k.angle} ${k.x} ${k.y})`);if(label==="KNOB3"&&nativeWtsScan){send("nativeWtsScan",{token:nativeWtsScan.token,d});return;}send(label==="ALGORITHM"?"engineTurn":label==="PRESETS"?"presetTurn":label==="SELECT"?"menuTurn":"delta",{field,d:label==="SELECT"?-d:d});}
  k.g.style.cursor="ns-resize";k.g.setAttribute("tabindex",0);k.g.setAttribute("aria-label",field);
  k.g.onpointerdown=e=>{y=e.clientY;k.g.setPointerCapture(e.pointerId);};k.g.onpointermove=e=>{if(y===null)return;const d=Math.trunc((y-e.clientY)/4);if(d){change(d);y=e.clientY;}};
  k.g.onpointerup=k.g.onpointercancel=k.g.onlostpointercapture=()=>{y=null;};k.g.onkeydown=e=>{if(["ArrowUp","ArrowDown"].includes(e.key)){e.preventDefault();change(e.key==="ArrowUp"?1:-1);}};

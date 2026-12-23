@@ -23,7 +23,7 @@ export class Jacquard {
         gain.connect(output);
         return gain.gain;
       });
-      return {bus,detune,weights};
+      return {bus,detune,weights,output};
     });
   }
   weight(index, scan) {
@@ -47,11 +47,11 @@ export class Jacquard {
       source.detune.setTargetAtTime(detune+bend,now,.032);
     }
   }
-  start(note,velocity=127) {
+  start(note,velocity=127,scanLock) {
     const hz = 440 * 2 ** ((note - 69) / 12);
     const now = this.ctx.currentTime;
     // Advance muted layers with the same note so mix/bypass can change while held.
-    const sources=this.layers.map(({bus,detune})=>{
+    const sources=this.layers.map(({bus,detune,output})=>{
       const source=this.ctx.createBufferSource(),envelope=this.ctx.createGain();
       source.buffer=this.cycles;
       source.loop=true;
@@ -60,8 +60,23 @@ export class Jacquard {
       this.activeSources.set(source,detune);
       envelope.gain.setValueAtTime(0,now);
       envelope.gain.linearRampToValueAtTime(.22*velocity/127,now+.012);
-      source.connect(envelope).connect(bus);
-      source.onended=()=>{this.activeSources.delete(source);source.disconnect();envelope.disconnect();};
+      // Only locked notes need a private frame mixer. Unlocked voices keep
+      // the shared live-Scan mixer and retain the existing envelope routing.
+      let lockedBus=null,lockedWeights=[];
+      if(Number.isInteger(scanLock)&&scanLock>=0&&scanLock<=127){
+        lockedBus=this.ctx.createChannelSplitter(shapes.length);
+        lockedWeights=shapes.map((_,index)=>{
+          const weight=this.weight(index,scanLock);
+          if(!weight)return null;
+          const gain=this.ctx.createGain();gain.gain.value=weight;
+          lockedBus.connect(gain,index);gain.connect(output);return gain;
+        }).filter(Boolean);
+      }
+      source.connect(envelope).connect(lockedBus??bus);
+      source.onended=()=>{
+        this.activeSources.delete(source);source.disconnect();envelope.disconnect();
+        lockedBus?.disconnect();for(const gain of lockedWeights)gain.disconnect();
+      };
       source.start(now);
       return {source,envelope};
     });

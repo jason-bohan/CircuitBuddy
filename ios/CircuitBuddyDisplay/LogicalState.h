@@ -57,5 +57,7 @@ typedef struct {
 void cb_logical_reset(CBLogicalState *s);
 /* Accept arbitrarily split MIDI bytes. Returns how many messages were applied. */
 unsigned cb_logical_receive(CBLogicalState *s, const uint8_t *bytes, size_t count);
+/* Play category of a Buddy Play preset (0-80), as in web/logical-state.js buddyCategory; "" if unknown. */
+const char *cb_buddy_category(uint8_t preset);
 /* The 6-byte request that asks the FM-1 for logical messages. */
 extern const uint8_t cb_logical_request[6];

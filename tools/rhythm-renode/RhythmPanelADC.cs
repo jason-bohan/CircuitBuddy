@@ -23,6 +23,8 @@ namespace Antmicro.Renode.Peripherals.Analog
         public void Reset()
         {
             Array.Clear(registers, 0, registers.Length);
+            ClearLevels();
+            Ranks = 0;
             Scans = 0;
             IRQ.Unset();
             SampleRequest.Unset();
@@ -74,9 +76,11 @@ namespace Antmicro.Renode.Peripherals.Analog
                 for(int unit = 0; unit < 3; unit++)
                 {
                     int baseIndex = unit * 64;
-                    // Fixed midscale panel voltages; pack to the guest's resolution and alignment.
+                    // Fixed midscale panel voltages unless SetLevel overrides this unit and rank (a 12-bit
+                    // level); pack to the guest's resolution and alignment.
                     int bits = 12 - 2 * (int)((registers[baseIndex + 1] >> 24) & 3);
-                    uint result = 1u << (bits - 1);
+                    int key = unit * 16 + rank;
+                    uint result = levels[key] >= 0 ? (uint)levels[key] >> (12 - bits) : 1u << (bits - 1);
                     if((registers[baseIndex + 2] & (1u << 11)) != 0) result <<= 16 - bits;
                     registers[baseIndex + 0x4c / 4] = result;
                     registers[baseIndex] |= 2;
@@ -84,9 +88,30 @@ namespace Antmicro.Renode.Peripherals.Analog
                     SampleRequest.Blink();
                 }
             }
+            Ranks = count;
             Scans++;
             UpdateIrq();
         }
+
+        // Hold one input at a 12-bit level (0-4095) in place of midscale; -1 restores midscale.
+        public void SetLevel(int unit, int rank, int level)
+        {
+            if(unit < 0 || unit > 2 || rank < 0 || rank > 15 || level < -1 || level > 4095)
+            {
+                throw new ArgumentException("Expected unit 0-2, rank 0-15 and a level of -1 or 0-4095.");
+            }
+            levels[unit * 16 + rank] = level;
+        }
+
+        public void ClearLevels()
+        {
+            for(int i = 0; i < levels.Length; i++)
+            {
+                levels[i] = -1;
+            }
+        }
+
+        public int Ranks { get; private set; }
 
         private void UpdateIrq()
         {
@@ -99,6 +124,7 @@ namespace Antmicro.Renode.Peripherals.Analog
             IRQ.Set(active);
         }
         private readonly uint[] registers = new uint[0x400 / 4];
+        private readonly int[] levels = new int[48];
     }
 }
 
