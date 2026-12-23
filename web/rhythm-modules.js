@@ -35,7 +35,8 @@ function decodeName(data) {
   if (bytes.slice(0, length).some(b => b < 33 || b > 126) ||
       bytes.slice(length).some(b => b !== 0)) return null;
   const name = String.fromCharCode(...bytes.slice(0, length));
-  return name.length >= 5 && name.endsWith(".MOD") ? name : null;
+  // Match the FAT short-name check in tools/package_arrhythmia_modules.py.
+  return /^[A-Za-z0-9!#$%&'()@^_`{}~-]{1,8}\.MOD$/.test(name) ? name : null;
 }
 function ordered(prev, name) {
   return !prev || Number(!!number(prev)) > Number(!!number(name)) ||

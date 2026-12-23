@@ -33,6 +33,13 @@ static int modules_request(enum module_phase next){
     modules.phase=next;modules.deadline=plat_ms()+900;
     return 1;
 }
+/* FAT short-name stem, matching tools/package_arrhythmia_modules.py. */
+static int module_stem_char(uint8_t c){
+    if((c>='0' && c<='9') || (c>='A' && c<='Z') || (c>='a' && c<='z'))return 1;
+    static const char extra[]="!#$%&'()@^_`{}~-";
+    for(unsigned i=0;i<sizeof extra-1;i++)if(c==extra[i])return 1;
+    return 0;
+}
 static unsigned module_number(const char *name){
     if(name[0]<'0' || name[0]>'9' || name[1]<'0' || name[1]>'9')return 0;
     unsigned pad=10u*(name[0]-'0')+(name[1]-'0');
@@ -82,6 +89,9 @@ static void modules_reply(const uint8_t *p,unsigned n){
         }
         for(unsigned i=end;i<12;i++)if(p[9+i]){modules_wait(RM_READ_ERROR);return;}
         if(end<5 || memcmp(p+9+end-4,".MOD",4)){modules_wait(RM_READ_ERROR);return;}
+        for(unsigned i=0;i<end-4;i++)if(!module_stem_char(p[9+i])){
+            modules_wait(RM_READ_ERROR);return;
+        }
         char *dest=modules.names[modules.index];
         if(modules.verify_pass){
             if(memcmp(dest,p+9,12)){modules_wait(RM_READING);return;}
