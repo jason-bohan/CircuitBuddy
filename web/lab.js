@@ -3449,7 +3449,7 @@ for(let number=1;number<=32;number++){
 function paintTrackSendPads(){
  const stock=rig.stockSampleTuning(),selected=stock?stockReverbPreset:DEFAULT_REVERB_PRESET;
  for(const {button,kind,preset} of sendPads){
-   button.disabled=cardBusy||kind==="reverb"&&!stock&&preset!==DEFAULT_REVERB_PRESET;
+   button.disabled=kind==="reverb"&&!stock&&preset!==DEFAULT_REVERB_PRESET;
    const current=kind==="delay"||preset===selected;
    button.setAttribute("aria-pressed",String(current&&kind===sendFamily));
    button.dataset.currentPreset=String(current);
