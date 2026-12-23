@@ -95,6 +95,8 @@ With two cores the report also has Y_PERIPH_WRITES per core (every Y peripheral 
 ESAI_1/ESAI_3 transmit writes go to `<wav>.ytx<core>.raw` when `--wav` is given), CORE0_PERIPH_WRITES and
 CORE0_SHARED_READS (core 0's reads of the shared window per 256-word block, with the reading PCs), and `--probe` adds
 PROBE_EXT_READS (core 0's reads of external memory by 4K page, before and after).
+CORE0_VOICE_WORDS lists, for each voice-block word (0x030700 to 0x0308FF) core 0 reads, its reads, how many found it
+non-zero and the first reading PC.
 
 `--watch x:371d0:8` samples the same way but logs every change with its trace time (`WATCH us x:ADDR old -> new`,
 up to 4,000 lines), and with any `--watch` also each change of the SHI's HCSR control bits.
