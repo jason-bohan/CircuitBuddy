@@ -25,7 +25,7 @@ export class RhythmNoteRepeat{
  start(owner,emit,at){
   this.release(owner);
   this.voices.set(owner,{emit,next:at+this.interval,pending:[]});
-  this.refresh();
+  this.refresh(true);
  }
  release(owner){
   const voice=this.voices.get(owner);
@@ -48,17 +48,24 @@ export class RhythmNoteRepeat{
   if(active&&this.timer===null)this.timer=setInterval(()=>this.tick(),12);
   else if(!active&&this.timer!==null){clearInterval(this.timer);this.timer=null;}
  }
- refresh(){
+ refresh(startingVoice=false){
   const next=this.rate===null?0:rhythmRepeatRates[this.rate].beats*60/this.bpm();
-  if(next!==this.interval){
+  const changed=next!==this.interval;
+  if(changed){
    this.interval=next;
    const now=this.now();
    for(const voice of this.voices.values()){this.cancelPending(voice,now);voice.next=now+next;}
   }
   this.clock();
+  // Let the pad handler attach its recording take, then fill the audio
+  // window before a delayed first timer wake can miss a fast repeat.
+  if((startingVoice||changed)&&this.timer!==null)queueMicrotask(()=>this.schedule());
  }
  tick(){
   this.refresh();
+  this.schedule();
+ }
+ schedule(){
   if(!this.interval)return;
   const now=this.now();
   for(const voice of this.voices.values()){

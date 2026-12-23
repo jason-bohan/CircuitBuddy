@@ -30,7 +30,7 @@ static float cb_inc[75];
 #include "fm1-kit.h"
 #include "wts-unison.h"
 #include "voice-budget.h"
-static float cb_delay[512];
+static float cb_delay[512] PLAT_SPARE;
 static unsigned cb_delay_i;
 
 static float cb_delayed(float frames) {

@@ -205,6 +205,8 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     if(!live || kit.binding()!==session || rhythm?.state!=="connected" ||
        rhythmOutput?.state!=="connected" || input.state!=="connected" || output.state!=="connected")return;
     output.send(cbSysex(107,10,session.pack,session.project));
+  },change=>{
+    if(live)onProjectChange?.(change);
   });
   if(playbackEnabled || typeof onTrackTwoBass==="function"){
     trackTwoBass=trackTwoBassRoute({

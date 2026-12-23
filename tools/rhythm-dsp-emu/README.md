@@ -72,6 +72,13 @@ HRIE) holds, as the hardware does, instead of once per arriving word. The SHI li
 no sooner than 8 SPI clocks after the one before. `--mem-words N` sizes each core's X/Y/P (default 0x400000); the sample
 upload addresses words past that. `--dump A:ADDR:N:FILE` writes words at the end as big-endian 24-bit for local checks
 only (keep the file on that computer). WRITE_PAGES counts writes by 4K-word page, for the main program and handlers.
+`--hold-full` makes the sender wait while the SHI receive FIFO is full instead of losing the word, as the main chip
+waits on the DSP's ready line; the rest of the trace moves later by the time held (HOLDS line), and the run goes on up
+to `--hold-max-us` (default 2 s) to send what is left. OVERRUNS counts lost words by 100 ms, word size and
+command/data. `--share-ext` gives core 1 the same external memory as core 0 from 0x300000 (the samples), mirrored per
+instruction plus a full compare every 20 window syncs (`ext_syncs`, `ext_words_copied` on the CORE1 line). The watch
+log also records `shi_rx_ipl`, the SHI receive interrupt's priority (-1: masked), with the PC; AFTER_SHI_MASKED lists where
+core 0 runs for 200 ms after it masks it.
 
 `--watch x:371d0:8` samples the same way but logs every change with its trace time (`WATCH us x:ADDR old -> new`,
 up to 4,000 lines), and with any `--watch` also each change of the SHI's HCSR control bits.
