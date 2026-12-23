@@ -58,8 +58,15 @@ channels' registers, and how often the instructions that write HTX ran. `--no-tr
 `--peek x:4e90:8` reports core 0's words there when the first frame arrives and at the end, and how many times they
 changed, sampled once a simulated millisecond (repeatable; x, y or p).
 `--bytes core0-transfers.txt` (written by `dsp_trace.py extract`) replaces `--frames`: one whole transfer per line, which
-the harness cuts into words of the SHI's current size (HCSR HM1:HM0: 8, 16 or 24 bits, right-aligned) as it delivers
-them, so a 16-bit bulk upload arrives as 16-bit words. The BYTES line counts the words of each size.
+the harness cuts into words of the SHI's current size (HCSR HM1:HM0: 8, 16 or 24 bits) as it delivers
+them, so a 16-bit bulk upload arrives as 16-bit words. Shorter words go in left-aligned, with the low byte cleared, as
+the SHI loads "the two most significant bytes" into HRX (DSP56720RM 10.3.4). The BYTES line counts the words of each size.
+
+dsp56300's SHI raises no DMA requests, so the harness does: after every word and between instructions it triggers the
+channels armed on SHI HTX empty (DRS 13), FIFO not empty (14) and FIFO full (15), the codes of DSP56720RM table 5-12,
+for as long as those conditions hold. `--shi-level` also keeps the receive interrupt asserted while HRNE (or HRFF, by
+HRIE) holds, as the hardware does, instead of once per arriving word. The SHI line counts words lost to a full FIFO
+(overruns), DMA requests that reached an armed channel, and interrupts raised by the level.
 
 `--watch x:371d0:8` samples the same way but logs every change with its trace time (`WATCH us x:ADDR old -> new`,
 up to 4,000 lines), and with any `--watch` also each change of the SHI's HCSR control bits.

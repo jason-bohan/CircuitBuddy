@@ -21,6 +21,8 @@
 //   --peek A:ADDR:N  report core 0's words A:ADDR..ADDR+N-1 (A is x, y or p) when the first frame arrives and at the
 //                  end, and how often they changed (sampled once a simulated millisecond). Repeatable.
 //   --watch A:ADDR:N log every change of those words with its trace time (same sampling), and HCSR's control bits.
+//   --shi-level    keep the SHI receive interrupt asserted while HRNE (or HRFF) holds, as the hardware's level request
+//                  does, instead of only when a word arrives (dsp56300's SHI raises it per word)
 //   --no-trace     skip the per-instruction trace while frames arrive (interrupt, peripheral and shared-RAM counts)
 // The program words are Novation's: keep inputs and the report's PC lists on that computer.
 #include <algorithm>
@@ -104,7 +106,8 @@ namespace
 	}
 
 	// --bytes: one transfer per line, "<us first byte> <us last byte> <c|d> <hex bytes>". The harness cuts each
-	// transfer into words of the SHI's current size (HCSR HM1:HM0) as it delivers them.
+	// transfer into words of the SHI's current size (HCSR HM1:HM0) as it delivers them. 8- and 16-bit words go in
+	// left-aligned, as the SHI moves "the two most significant bytes" of its shift register into HRX (DSP56720RM 10.3.4).
 	struct Transfer { double us0, us1; bool command; std::vector<uint8_t> bytes; };
 	std::vector<Transfer> readTransfers(const std::string& path)
 	{
@@ -381,7 +384,7 @@ int main(int argc, char** argv)
 {
 	std::string bootPath, framesPath, outPath, timesPath, core1Path, wavPath, bytesPath;
 	std::vector<std::string> peekSpecs, watchSpecs;
-	bool romBoot = false, useJit = false, trace = true;
+	bool romBoot = false, useJit = false, trace = true, shiLevel = false;
 	std::string strobe = "none";
 	double mips = 245.76;           // 163,840 cycles per 32-frame block at 48,046.875 Hz (Arrhythmia's budget)
 	double runUs = 200000;          // without frames: how long to run after boot
@@ -400,11 +403,12 @@ int main(int argc, char** argv)
 		else if(a == "--jit") useJit = true;
 		else if(a == "--strobe") strobe = next();
 		else if(a == "--no-trace") trace = false;
+		else if(a == "--shi-level") shiLevel = true;
 		else if(a == "--core1") core1Path = next();
 		else if(a == "--wav") wavPath = next();
 		else if(a == "--peek") peekSpecs.push_back(next());
 		else if(a == "--watch") watchSpecs.push_back(next());
-		else { std::cerr << "usage: rhythm_dsp --boot FILE [--boot-times FILE] [--rom-boot] [--jit] [--frames FILE | --bytes FILE] [--strobe none|irqa|irqb|irqd|pc8|pc8low] [--no-trace] [--core1 FILE] [--wav FILE] [--peek A:ADDR:N] [--watch A:ADDR:N] [--mips N] [--run-us N] [--out FILE]\n"; return 2; }
+		else { std::cerr << "usage: rhythm_dsp --boot FILE [--boot-times FILE] [--rom-boot] [--jit] [--frames FILE | --bytes FILE] [--strobe none|irqa|irqb|irqd|pc8|pc8low] [--shi-level] [--no-trace] [--core1 FILE] [--wav FILE] [--peek A:ADDR:N] [--watch A:ADDR:N] [--mips N] [--run-us N] [--out FILE]\n"; return 2; }
 	}
 	const std::map<std::string, int> strobeVectors{{"none", -1}, {"irqa", 0x10}, {"irqb", 0x12}, {"irqd", 0x16}, {"pc8", -2}, {"pc8low", -3}};
 	if(strobe == "ss") { std::cerr << "--strobe ss: dsp56300's SHI has no slave-select input to drive, so it cannot be modelled\n"; return 2; }
@@ -560,6 +564,28 @@ int main(int argc, char** argv)
 		uint64_t wordsBySize[4] = {0, 0, 0, 0}, partialBytes = 0;
 		TWord acc = 0; int accN = 0; bool accCommand = false, accFirst = false;
 		std::function<void(const Feed&)> deliverWord;
+		// The SHI's DMA requests (DSP56720RM table 5-12: 13 HTX empty, 14 FIFO not empty, 15 FIFO full) are levels;
+		// dsp56300's SHI raises none, so the harness does after every word and every step. With --shi-level the
+		// receive interrupt is a level too.
+		uint64_t dmaShiRequests = 0, overruns = 0, levelInterrupts = 0;
+		Dma& dma = periphX.getDMA();
+		auto shiRequests = [&]()
+		{
+			const TWord h = shi.read(SHI::HCSR);
+			if(!(h & 1)) return;
+			if(((h >> SHI::HCSR_HRNE) & 1) && dma.trigger(DmaChannel::RequestSource::ShiFifoNotEmpty)) ++dmaShiRequests;
+			if(((h >> SHI::HCSR_HRFF) & 1) && dma.trigger(DmaChannel::RequestSource::ShiFifoFull)) ++dmaShiRequests;
+			if(((h >> SHI::HCSR_HTDE) & 1) && dma.trigger(DmaChannel::RequestSource::ShiHtxEmpty)) ++dmaShiRequests;
+			if(shiLevel)
+			{
+				const TWord hrie = (h >> SHI::HCSR_HRIE0) & 3;
+				const TWord vec = hrie == 2 ? Vba_SHI_Receive_FIFO_Full : Vba_SHI_Receive_FIFO_Not_Empty;
+				const bool level = hrie == 2 ? ((h >> SHI::HCSR_HRFF) & 1) : ((h >> SHI::HCSR_HRNE) & 1);
+				if(hrie && level && !dsp.hasPendingInterrupt(vec) && dsp.injectInterrupt(vec)) ++levelInterrupts;
+			}
+		};
+		// A word that arrives while the FIFO is full is lost (HROE): count them
+		auto noteFull = [&]() { if((shi.read(SHI::HCSR) >> SHI::HCSR_HRFF) & 1) ++overruns; };
 		auto deliver = [&](const Feed& f)
 		{
 			if(f.isByte)
@@ -570,9 +596,9 @@ int main(int argc, char** argv)
 				const TWord hm = (shi.read(SHI::HCSR) >> SHI::HCSR_HM0) & 3;
 				const int size = hm == 0 ? 1 : hm == 1 ? 2 : 3;
 				if(accN < size) return;
-				// Words of 8 or 16 bits go in right-aligned (the low bits of HRX).
+				// Words of 8 or 16 bits go in left-aligned: the SHI keeps the shift register's top bytes and clears the rest.
 				++wordsBySize[size];
-				deliverWord({f.us, acc & 0xffffff, accCommand && accFirst, true});
+				deliverWord({f.us, (acc << (8 * (3 - size))) & 0xffffff, accCommand && accFirst, true});
 				acc = 0; accN = 0; accFirst = false;
 				return;
 			}
@@ -583,7 +609,9 @@ int main(int argc, char** argv)
 			if(!f.frame)
 			{
 				if((shi.read(SHI::HCSR) >> SHI::HCSR_HRNE) & 1) ++unread;   // the previous word is still waiting
+				noteFull();
 				shi.exchange(f.word);
+				shiRequests();
 				return;
 			}
 			if((shi.read(SHI::HCSR) >> SHI::HCSR_HRNE) & 1) ++framesUnread;   // the core has not read the previous one
@@ -601,7 +629,9 @@ int main(int argc, char** argv)
 			}
 			// HTDE still set: the core has not written HTX since the last word went out, so the SHI sends that word again
 			const bool stale = (shi.read(SHI::HCSR) >> SHI::HCSR_HTDE) & 1;
+			noteFull();
 			const TWord back = shi.exchange(f.word);
+			shiRequests();
 			++sent;
 			if(pendingRead >= 0 && !f.command && f.word == 0x400000)
 			{
@@ -893,16 +923,19 @@ int main(int argc, char** argv)
 		periphX.setExecCallback([&]() -> uint32_t
 		{
 			if(inRom) return 64;
+			shiRequests();
 			if(traceOn) traceStep();
 			if(c1) { flushShared(memory, mirror0, c1->dsp, c1->decoder); noteShared(dsp, decoder0, mirror0); }
 			const double now = static_cast<double>(dsp.getInstructionCounter());
+			// while words wait in the FIFO, come back every instruction so the SHI's requests stay levels
+			const bool waiting = (shi.read(SHI::HCSR) >> SHI::HCSR_HRNE) & 1;
 			while(next < feed.size())
 			{
 				const double due = (feed[next].us - tStart) * mips;
-				if(due > now) return traceOn ? 1u : static_cast<uint32_t>(std::min(4096.0, std::max(1.0, due - now)));
+				if(due > now) return traceOn || waiting ? 1u : static_cast<uint32_t>(std::min(4096.0, std::max(1.0, due - now)));
 				deliver(feed[next++]);
 			}
-			return traceOn ? 1u : 4096u;
+			return traceOn || waiting ? 1u : 4096u;
 		});
 
 		// Run until trace time us. watchLo/Hi: note the first PC outside that range (seen between steps).
@@ -1060,6 +1093,7 @@ int main(int argc, char** argv)
 			if(!bytesPath.empty())
 				o << "BYTES words_8bit " << wordsBySize[1] << " words_16bit " << wordsBySize[2] << " words_24bit " << wordsBySize[3]
 				  << " partial_bytes_dropped " << partialBytes << " transfers " << (frames.size() - 1) << "\n";
+			o << "SHI overruns " << overruns << " dma_requests " << dmaShiRequests << " level_interrupts " << levelInterrupts << "\n";
 			o << "FRAMES sent " << sent << "/" << frames.size() << " shi_enabled " << shi.isEnabled()
 			  << " unread_when_next_came " << framesUnread << " hroe " << ((shi.read(SHI::HCSR) >> SHI::HCSR_HROE) & 1)
 			  << " hcsr_control " << hex6(shi.read(SHI::HCSR) & 0x3fff) << "\n";
