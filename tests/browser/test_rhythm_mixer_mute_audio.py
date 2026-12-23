@@ -19,7 +19,7 @@ class QuietServer(SimpleHTTPRequestHandler):
         pass
 
 
-PROBE = "\nwindow.mixProbe={rig,get tracks(){return tracks},get tr(){return tr}};"
+PROBE = "\nwindow.mixProbe={rig,get tracks(){return tracks},get tr(){return tr},get steps(){return steps}};"
 STATE = """() => {
   const pads=[...document.querySelectorAll('#grid .pad')];
   return {
@@ -104,6 +104,101 @@ class TestRhythmMixerMutePads(unittest.TestCase):
                     expect(page.get_by_label("Track 1 level", exact=True)).to_have_value("100")
                     down.click()
                     expect(page.get_by_label("Track 1 level", exact=True)).to_have_value("100")
+            finally:
+                server.shutdown()
+                thread.join(timeout=2)
+
+    def test_clear_clockwise_centers_only_the_stock_pan_macro(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        web = Path(__file__).resolve().parents[2] / "web"
+        with ThreadingHTTPServer(("127.0.0.1", 0), partial(QuietServer, directory=str(web))) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with sync_playwright() as pw, pw.chromium.launch(
+                    executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None,
+                    args=["--mute-audio", "--autoplay-policy=no-user-gesture-required"],
+                ) as browser:
+                    page = browser.new_page(viewport={"width": 1280, "height": 900})
+
+                    def instrument(route):
+                        response = route.fetch()
+                        route.fulfill(response=response, body=response.text() + PROBE)
+
+                    page.route("**/lab.js", instrument)
+                    page.goto(f"http://127.0.0.1:{server.server_port}/")
+                    page.wait_for_function("!!window.mixProbe")
+                    page.evaluate("""() => {
+                      const rig=mixProbe.rig, set=rig.setRhythmMix.bind(rig);
+                      window.mixerEdits=[];
+                      rig.setRhythmMix=(lane,values)=>{mixerEdits.push([lane,values]);set(lane,values);};
+                    }""")
+                    page.locator("#play").click()
+                    page.locator("#mixerKey").click()
+                    page.locator("#first").click()
+                    clear = page.locator("#clearKey")
+                    pan7 = page.get_by_label("Track 7 pan", exact=True)
+                    pan8 = page.get_by_label("Track 8 pan", exact=True)
+                    pan7.press("End")
+                    pan8.press("Home")
+                    pan8.press("ArrowRight")
+                    before = page.evaluate(STATE)
+                    steps_before = page.evaluate("JSON.stringify(mixProbe.steps)")
+                    box = clear.bounding_box()
+                    page.mouse.move(box["x"] + box["width"]/2, box["y"] + box["height"]/2)
+                    page.mouse.down()
+                    expect(clear).to_have_attribute("aria-pressed", "true")
+                    # A clockwise detent at the right stop must still center.
+                    pan7.press("ArrowRight")
+                    expect(pan7).to_have_value("0")
+                    expect(pan7).to_have_attribute("aria-valuetext", "Center")
+                    # Anticlockwise is the unimplemented automation-delete gesture,
+                    # not a normal detent. It must not move the trim.
+                    pan8.press("ArrowLeft")
+                    expect(pan8).to_have_value("-99")
+                    pan7.press("ArrowUp")
+                    expect(pan7).to_have_value("0")
+                    page.mouse.up()
+                    expect(clear).to_have_attribute("aria-pressed", "false")
+                    pan7.press("ArrowRight")
+                    expect(pan7).to_have_value("1")
+                    self.assertEqual(page.evaluate("mixerEdits"), [
+                        [6, {"pan": 1}], [7, {"pan": -1}], [7, {"pan": -.99}], [6, {"pan": 0}], [6, {"pan": .01}],
+                    ])
+
+                    # Real simultaneous contacts: select Clear and turn a different
+                    # knob upward; continuing the turn must not pan past center.
+                    knob = pan8.locator("..").locator("i")
+                    knob.scroll_into_view_if_needed()
+                    cdp = page.context.new_cdp_session(page)
+                    def point(locator, ident):
+                        b = locator.bounding_box()
+                        return {"x": b["x"]+b["width"]/2, "y": b["y"]+b["height"]/2, "id": ident}
+                    held, turning = point(clear, 1), point(knob, 2)
+                    def touch(kind, *points):
+                        cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": list(points)})
+                    touch("touchStart", held)
+                    expect(clear).to_have_attribute("aria-pressed", "true")
+                    touch("touchStart", held, turning)
+                    touch("touchMove", held, {**turning, "y": turning["y"]+12})
+                    expect(pan8).to_have_value("-99")
+                    touch("touchMove", held, {**turning, "y": turning["y"]-12})
+                    expect(pan8).to_have_value("0")
+                    touch("touchMove", held, {**turning, "y": turning["y"]-24})
+                    expect(pan8).to_have_value("0")
+                    touch("touchCancel")
+                    expect(clear).to_have_attribute("aria-pressed", "false")
+                    pan8.press("ArrowLeft")
+                    expect(pan8).to_have_value("-1")
+                    expect(pan7).to_have_value("1")
+                    self.assertEqual(page.evaluate("JSON.stringify(mixProbe.steps)"), steps_before)
+                    after = page.evaluate(STATE)
+                    for key in ("tr", "mute", "pressed", "rows"):
+                        self.assertEqual(after[key], before[key], key)
+                    expect(page.locator("#play")).to_have_attribute("aria-label", "Stop")
+                    page.locator("#second").click()
+                    expect(page.get_by_label("Track 8 level", exact=True)).to_have_value("100")
             finally:
                 server.shutdown()
                 thread.join(timeout=2)

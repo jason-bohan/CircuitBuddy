@@ -17,6 +17,7 @@ FLOOR_DB = -180.0
 QUIET_DB = -45.0
 MATCH_DB = 6.0
 BASELINE_SPREAD_DB = 6.0
+CONTROL_MARGIN_DB = 6.0
 
 
 def db_rms(square_sum, frames, scale):
@@ -87,8 +88,19 @@ def low_spans(levels, reference, threshold, min_windows, window_seconds, start_s
     return spans
 
 
+def control_region(wav, start, count, window_frames, tone_start, tone_windows):
+    end = start + count * window_frames
+    if end > wav.getnframes():
+        raise ValueError("tone-off region exceeds its capture")
+    tone_end = tone_start + tone_windows * window_frames
+    if start < tone_end and end > tone_start:
+        raise ValueError("tone-off region must not overlap the analyzed tone")
+    return measure(wav, start, count, window_frames)
+
+
 def audit(baseline, sample_read, *, baseline_start=0.0, read_start=0.0,
-          duration=None, window_ms=5.0, threshold_db=18.0, min_ms=10.0):
+          duration=None, window_ms=5.0, threshold_db=18.0, min_ms=10.0,
+          baseline_off_start=None, read_off_start=None, off_duration=0.5):
     for value in (window_ms, threshold_db, min_ms):
         if not math.isfinite(value) or value <= 0:
             raise ValueError("window, threshold and minimum span must be positive and finite")
@@ -99,6 +111,13 @@ def audit(baseline, sample_read, *, baseline_start=0.0, read_start=0.0,
         raise ValueError("duration must be positive and finite")
     if min_ms < window_ms:
         raise ValueError("minimum span must be at least one analysis window")
+    if (baseline_off_start is None) != (read_off_start is None):
+        raise ValueError("provide both tone-off start offsets or neither")
+    if not math.isfinite(off_duration) or off_duration <= 0:
+        raise ValueError("tone-off duration must be positive and finite")
+    controls = baseline_off_start is not None
+    if controls and any(not math.isfinite(v) or v < 0 for v in (baseline_off_start, read_off_start)):
+        raise ValueError("tone-off starts must be nonnegative and finite")
     with wave.open(str(baseline), "rb") as a, wave.open(str(sample_read), "rb") as b:
         shape = (a.getframerate(), a.getnchannels(), a.getsampwidth())
         if shape != (b.getframerate(), b.getnchannels(), b.getsampwidth()):
@@ -126,6 +145,13 @@ def audit(baseline, sample_read, *, baseline_start=0.0, read_start=0.0,
             raise ValueError("duration must contain at least 0.25 s and 20 complete windows")
         base_levels, base_clip = measure(a, start_a, windows, window_frames)
         read_levels, read_clip = measure(b, start_b, windows, window_frames)
+        if controls:
+            off_a, off_b = round(baseline_off_start * rate), round(read_off_start * rate)
+            off_windows = round(off_duration * rate) // window_frames
+            if off_windows < max(20, min_windows) or off_windows * window_seconds < .25:
+                raise ValueError("tone-off duration must contain at least 0.25 s and 20 complete windows")
+            off_levels_a, off_clip_a = control_region(a, off_a, off_windows, window_frames, start_a, windows)
+            off_levels_b, off_clip_b = control_region(b, off_b, off_windows, window_frames, start_b, windows)
 
     details = []
     for ch, (base, measured) in enumerate(zip(base_levels, read_levels, strict=True)):
@@ -149,9 +175,36 @@ def audit(baseline, sample_read, *, baseline_start=0.0, read_start=0.0,
             problems.append("capture median differs from baseline")
         spans = [] if problems else low_spans(measured, reference, threshold_db, min_windows,
                                               window_seconds, start_b / rate)
+        sensitivity = "not-checked"
+        control_report = {}
+        if controls:
+            # Use the loudest observed tone-off window of either capture, not
+            # an optimistic average that hides intermittent noise.
+            floor_a, floor_b = max(off_levels_a[ch]), max(off_levels_b[ch])
+            separation = reference - max(floor_a, floor_b)
+            clipped_control = off_clip_a[ch] or off_clip_b[ch]
+            if clipped_control or separation < threshold_db:
+                sensitivity = "insufficient"
+            elif separation < threshold_db + CONTROL_MARGIN_DB:
+                sensitivity = "limited-margin"
+            else:
+                sensitivity = "adequate"
+            control_report = {
+                "baseline_off_max_dbfs": round(floor_a, 2),
+                "read_off_max_dbfs": round(floor_b, 2),
+                "off_separation_db": round(separation, 2),
+                "baseline_off_fullscale_samples": off_clip_a[ch],
+                "read_off_fullscale_samples": off_clip_b[ch],
+            }
+        # An observed low span remains evidence even if a high tone-off floor
+        # limits sensitivity to other gaps. Only a negative is inconclusive.
+        state = "inconclusive" if problems or (not spans and sensitivity == "insufficient") else (
+            "candidates" if spans else "no-candidates")
         details.append({
             "channel": ch + 1,
-            "state": "inconclusive" if problems else "candidates" if spans else "no-candidates",
+            "state": state,
+            "sensitivity": sensitivity,
+            **control_report,
             "problems": problems,
             "baseline_median_dbfs": round(reference, 2),
             "baseline_p10_p90_spread_db": round(spread, 2),
@@ -175,17 +228,27 @@ def audit(baseline, sample_read, *, baseline_start=0.0, read_start=0.0,
         "threshold_db": threshold_db,
         "minimum_span_ms": min_windows * window_seconds * 1000,
         "channels": details,
+        "tone_off_control": ({
+            "baseline_start_s": off_a / rate, "read_start_s": off_b / rate,
+            "analyzed_seconds": off_windows * window_seconds,
+            "recommended_margin_db": CONTROL_MARGIN_DB,
+        } if controls else None),
     }
 
 
 def summary(report):
     lines = [
-        f'{report["status"]}: {report["analyzed_seconds"]:.3f}s, '
-        f'{report["window_ms"]:.3f}ms windows, threshold {report["threshold_db"]:.1f} dB below baseline',
+        (f'{report["status"]}: {report["analyzed_seconds"]:.3f}s, '
+         f'{report["window_ms"]:.3f}ms windows, threshold {report["threshold_db"]:.1f} dB below baseline'),
     ]
     for ch in report["channels"]:
         lines.append(f'Channel {ch["channel"]}: {ch["state"]}; '
                      f'baseline {ch["baseline_median_dbfs"]:.1f} dBFS; read {ch["read_median_dbfs"]:.1f} dBFS')
+        if ch["sensitivity"] == "not-checked":
+            lines.append("  tone-off sensitivity not checked; noise may mask a gap")
+        else:
+            lines.append(f'  tone-off sensitivity: {ch["sensitivity"]}; '
+                         f'{ch["off_separation_db"]:.1f} dB below baseline at loudest control window')
         for problem in ch["problems"]:
             lines.append(f"  {problem}")
         for span in ch["spans"]:
@@ -207,12 +270,17 @@ def main(argv=None):
     p.add_argument("--window-ms", type=float, default=5.0)
     p.add_argument("--threshold-db", type=float, default=18.0)
     p.add_argument("--min-ms", type=float, default=10.0)
+    p.add_argument("--baseline-off-start", type=float, help="baseline tone-off offset, seconds")
+    p.add_argument("--read-off-start", type=float, help="sample-read tone-off offset, seconds")
+    p.add_argument("--off-duration", type=float, default=0.5, help="equal tone-off duration, seconds")
     p.add_argument("--summary", action="store_true", help="human-readable instead of JSON")
     args = p.parse_args(argv)
     try:
         report = audit(args.baseline, args.sample_read, baseline_start=args.baseline_start,
                        read_start=args.read_start, duration=args.duration, window_ms=args.window_ms,
-                       threshold_db=args.threshold_db, min_ms=args.min_ms)
+                       threshold_db=args.threshold_db, min_ms=args.min_ms,
+                       baseline_off_start=args.baseline_off_start, read_off_start=args.read_off_start,
+                       off_duration=args.off_duration)
     except (ValueError, wave.Error, OSError, EOFError) as error:
         print(f"Cannot compare captures: {error}", file=sys.stderr)
         return 2

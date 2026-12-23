@@ -19,7 +19,7 @@ import {RhythmPatternOrder,rhythmPlayOrderKeys,rhythmPlayOrders,rhythmSyncLabels
 import {bloomTakes,pressureBloom,validBloomRegions,motionKnobs,validPadMotion} from "./pressure-bloom.js";
 import {bindCuePads} from "./lab-cue-pads.js";
 import {LabSectionCue,fillSnareVelocity} from "./lab-section-cue.js";
-import {GATER_PAD,GridPerformance,LATCH_PAD} from "./rhythm-grid-performance.js";
+import {GATER_DIVISIONS,GridPerformance,LATCH_PAD} from "./rhythm-grid-performance.js";
 import {defaultTape,tapeKnobBanks,tapeParameters,validTape} from "./wts-tape.js";
 import {defaultScan} from "./jacquard.js";
 import {defaultWtsUnison} from "./wts-unison.js";
@@ -369,7 +369,7 @@ const inPadMotion=()=>padSelected()&&editPage==="padMotion"&&!mixer.open;
 const mixerPads=()=>mixer.open&&!buddyPlayRack&&view==="Steps";
 const stockMixerArrows=()=>mixerPads()&&!modulePanel;
 const mixerHint=()=>"Knobs 1–8: "+(stockMixerArrows()?
- (mixerMacroPage==="pan"?"Pan · Up returns to Level.":"Level · Down opens Pan."):
+ (mixerMacroPage==="pan"?"Pan · Hold Clear and turn clockwise to center · Up returns to Level.":"Level · Down opens Pan."):
  "Rhythm sample levels. Hold Shift for pan.")+" Session only; these trims are not saved.";
 const pendingMixerMutes=new Map();
 function cancelMixerMutes(){
@@ -1350,7 +1350,7 @@ function render(){
    pageKey.removeAttribute("aria-label");
  }
  const clear=$("clearKey");
- clear.title=motion?"Clear this motion point":stock?"Hold Clear and press a step pad · Shift + Clear: metronome":"Hold Clear and press a step pad";
+ clear.title=motion?"Clear this motion point":stockMixerArrows()&&mixerMacroPage==="pan"?"Hold Clear and turn a Pan knob clockwise to center":stock?"Hold Clear and press a step pad · Shift + Clear: metronome":"Hold Clear and press a step pad";
  if(stock&&shiftHeld())clear.dataset.clickState=stockClickEnabled?"on":"off";
  else delete clear.dataset.clickState;
  $("duplicateKey").title=motion?"Copy this point to the selected empty destination":"Hold Duplicate, then press a source and destination steps on the same lane";
@@ -1515,7 +1515,7 @@ function render(){
  const stockFxView=view==="TrackFX"||view==="SideChain";
  $("fxView").classList.toggle("active",stockFxView);$("fxView").setAttribute("aria-pressed",stockFxView);
  const recState=(organArmed||padArmed||rings.recording||bassArmed)?" · REC ARMED":"";
- $("viewInfo").textContent=(view==="Tempo"?`Tempo/Swing · ${bpm()} BPM · Swing ${stockSwing}% · Click ${stockClickLevel}%`:view==="DrumPads"?"Live Drum Pads · "+(stockFixedVelocity?"Fixed at 96":"Variable velocity")+(stockDrumRecordArmed?(clock===null?" · Armed · Press Play":" · Recording taps and repeats"):" · Audition only"):view==="TrackFX"?"Track FX · "+(sendFamily==="delay"?"Delay":"Reverb")+" sends · "+(rig.stockSampleTuning()?"Saved with project":"Session only"):view==="FX"?"Demo pack: hold pad 27 for 1/16 Gater. Pad 16 latches for this view only. Other pads are not implemented.": (buddyPlayRack?"Buddy Grid · Track 1 Drum Kit · Sounds ":"Tracks ")+(Math.floor(tr/4)*4+1)+"–"+(Math.floor(tr/4)*4+4)+" · Steps "+(page*8+1)+"–"+(page*8+8)+(buddyPlayRack?(kitFollow?" · Follow ON":" · Pinned (tap Patterns to follow)"):""))+recState;
+ $("viewInfo").textContent=(view==="Tempo"?`Tempo/Swing · ${bpm()} BPM · Swing ${stockSwing}% · Click ${stockClickLevel}%`:view==="DrumPads"?"Live Drum Pads · "+(stockFixedVelocity?"Fixed at 96":"Variable velocity")+(stockDrumRecordArmed?(clock===null?" · Armed · Press Play":" · Recording taps and repeats"):" · Audition only"):view==="TrackFX"?"Track FX · "+(sendFamily==="delay"?"Delay":"Reverb")+" sends · "+(rig.stockSampleTuning()?"Saved with project":"Session only"):view==="FX"?"Demo pack: hold pads 25–28 for 1/4–1/32 Gater. Latest hold wins. Pad 16 latches for this view only. Other effects are not implemented.": (buddyPlayRack?"Buddy Grid · Track 1 Drum Kit · Sounds ":"Tracks ")+(Math.floor(tr/4)*4+1)+"–"+(Math.floor(tr/4)*4+4)+" · Steps "+(page*8+1)+"–"+(page*8+8)+(buddyPlayRack?(kitFollow?" · Follow ON":" · Pinned (tap Patterns to follow)"):""))+recState;
  paintSideChain(cueOverlay||packPicker?.active());
  if(samplePads)$("viewInfo").textContent="Track "+(tr+1)+" · Sample · Hold a sound, tap a step";
  paintExpandedNote(cueOverlay||packPicker?.active());
@@ -1845,6 +1845,15 @@ function changeDial(i,target,value){
  }
  render();
 }
+// Stock Mixer Clear + clockwise centers one track. Counterclockwise is the
+// real Rhythm's automation-delete gesture; don't turn the pan or pretend to
+// delete automation in this preview. A completed center gesture is immediate.
+const stockClearPan=target=>clearHeld&&stockMixerArrows()&&mixerMacroPage==="pan"&&target.kind==="pan";
+function clearPanTurn(i,target,direction){
+ if(direction>0){
+   if(dialValue(i,target)!==0){changeDial(i,target,0);msg("Track "+(i+1)+" pan centered");}
+ }else if(direction<0)msg("Pan automation deletion is not implemented in this simulator.");
+}
 function cancelDials(){for(const dial of dials)dial.cancel();}
 for(let i=0;i<8;i++){
  const label=el("label",$("macros"),"dial"),pointer=el("i",label),range=el("input",label);range.type="range";
@@ -1907,9 +1916,21 @@ for(let i=0;i<8;i++){
    }
    pointer.style.transform="rotate("+(-125+250*(v-min)/Math.max(1,max-min))+"deg)";
  };
- range.oninput=()=>changeDial(i,drag?.target??dialTarget(i),Number(range.value));
+ range.oninput=()=>{
+   const target=drag?.target??dialTarget(i),value=Number(range.value);
+   if(stockClearPan(target)){
+     clearPanTurn(i,target,Math.sign(value-dialValue(i,target)));paint();return;
+   }
+   changeDial(i,target,value);
+ };
  range.onkeydown=e=>{
    const target=dialTarget(i,e.shiftKey);
+   if(stockClearPan(target)){
+     const direction=["ArrowUp","ArrowRight","PageUp","End"].includes(e.key)?1:
+       ["ArrowDown","ArrowLeft","PageDown","Home"].includes(e.key)?-1:0;
+     if(direction){e.preventDefault();e.stopPropagation();clearPanTurn(i,target,direction);}
+     return;
+   }
    const trim=stockTrimDial(i,target);
    if(target.kind!=="stockTune"&&!trim)return;
    const direction=["ArrowUp","ArrowRight"].includes(e.key)?1:["ArrowDown","ArrowLeft"].includes(e.key)?-1:0;
@@ -1931,10 +1952,17 @@ for(let i=0;i<8;i++){
    if(target.kind==="unused")return;
    e.preventDefault();pointer.setPointerCapture(e.pointerId);
    const fine=stockTrimDial(i,target)&&(shiftHeld()||e.shiftKey);
-   drag={id:e.pointerId,target,y:e.clientY,v:dialValue(i,target),fine};paint();
+   drag={id:e.pointerId,target,y:e.clientY,lastY:e.clientY,v:dialValue(i,target),fine,clearPan:stockClearPan(target)};paint();
  };
  pointer.onpointermove=e=>{
    if(drag?.id!==e.pointerId)return;
+   const direction=Math.sign(drag.lastY-e.clientY);
+   drag.lastY=e.clientY;
+   if(stockClearPan(drag.target))drag.clearPan=true;
+   if(drag.clearPan){
+     if(stockClearPan(drag.target))clearPanTurn(i,drag.target,direction);
+     return; // Do not resume the original absolute drag after releasing Clear.
+   }
    const dy=drag.y-e.clientY;
    const delta=drag.fine?Math.trunc(dy/STOCK_TRIM_FINE_RATIO):dy*(drag.target.step??1);
    const next=drag.v+delta;
@@ -2578,32 +2606,34 @@ function setEffect(name){
  route();
 }
 effects.setAttribute("role","group");effects.setAttribute("aria-label","Grid FX demo performance pads");
-const performanceFX=new GridPerformance(active=>rig.setGridGater(active));
-let latchPad,gaterPad;
+const performanceFX=new GridPerformance((active,division)=>rig.setGridGater(active,division));
+let latchPad;
+const gaterPads=new Map(),cancelGaters=[];
 for(let number=1;number<=32;number++){
- const b=el("button",effects,"pad",number===LATCH_PAD?"Latch":number===GATER_PAD?"Gater":"");
+ const division=GATER_DIVISIONS[number];
+ const b=el("button",effects,"pad",number===LATCH_PAD?"Latch":division?`1/${division*4}`:"");
  b.type="button";b.dataset.pad=number;
  if(number===LATCH_PAD){
    latchPad=b;b.classList.add("latch-pad");b.setAttribute("aria-label","Pad 16 · Latch");
- }else if(number===GATER_PAD){
-   gaterPad=b;b.classList.add("gater-pad");b.setAttribute("aria-label","Pad 27 · 1/16 Gater");
+ }else if(division){
+   gaterPads.set(number,b);b.classList.add("gater-pad");b.setAttribute("aria-label",`Pad ${number} · 1/${division*4} Gater`);
+   cancelGaters.push(bindHeldButton(b,{
+     press(){performanceFX.press(number);paintGridPerformance();enable().catch(()=>msg("Audio unavailable. Check browser audio permissions."));},
+     release(cancelled){performanceFX.release(cancelled,number);paintGridPerformance();}
+   }));
  }else{b.disabled=true;b.setAttribute("aria-label","Pad "+number+" · Not implemented");}
 }
 function paintGridPerformance(){
  latchPad.setAttribute("aria-pressed",performanceFX.latch);
- gaterPad.setAttribute("aria-pressed",performanceFX.active);
- gaterPad.classList.toggle("held",performanceFX.held);
+ for(const [number,pad] of gaterPads){
+   pad.setAttribute("aria-pressed",performanceFX.activePad===number);
+   pad.classList.toggle("held",performanceFX.isHeld(number));
+ }
 }
-const cancelGater=bindHeldButton(gaterPad,{
- press(){
-   performanceFX.press();paintGridPerformance();
-   enable().catch(()=>msg("Audio unavailable. Check browser audio permissions."));
- },
- release(cancelled){performanceFX.release(cancelled);paintGridPerformance();}
-});
-latchPad.onclick=()=>{cancelGater();performanceFX.toggleLatch();paintGridPerformance();};
+function cancelGaterHolds(){for(const cancel of cancelGaters)cancel();}
+latchPad.onclick=()=>{performanceFX.toggleLatch(true);cancelGaterHolds();paintGridPerformance();};
 function clearGridPerformance(){
- performanceFX.reset();cancelGater();paintGridPerformance();
+ performanceFX.reset();cancelGaterHolds();paintGridPerformance();
 }
 const trackFxPads=el("div",effects.parentElement,"track-fx-pads");
 trackFxPads.hidden=true;
@@ -3481,6 +3511,7 @@ mixer.addEventListener("close",()=>{if(!mixer.open){cancelMixerMutes();cancelDia
 window.addEventListener("keydown",e=>{if(e.key==="Escape"&&cancelMixerMutes())render();});
 function closeMixer(){
  if(!mixer.open)return;
+ if(clearHeld)cancelClearState();
  cancelMixerMutes();mixer.close();cancelDials();
 }
 function openMixer(){
@@ -3705,7 +3736,7 @@ const cancelClear=bindHeldButton(clearKey,{
      msg(stockClickEnabled?"Metronome on":"Metronome off");render();
      return;
    }
-   if((view==="Steps"&&!mixer.open)||stockStepPageAvailable()){cancelDuplicateState();clearHeld=true;paintClear();}
+   if((view==="Steps"&&!mixer.open)||stockStepPageAvailable()||stockMixerArrows()&&mixerMacroPage==="pan"){cancelDuplicateState();clearHeld=true;paintClear();}
  },
  release(){clearHeld=false;paintClear();}
 });
@@ -3786,7 +3817,7 @@ function rhythmArrow(delta){
  if(packPicker?.bank(delta))return;
  if(stockMixerArrows()){
    const next=delta>0?"pan":"volume";
-   if(mixerMacroPage!==next){cancelDials();mixerMacroPage=next;render();}
+   if(mixerMacroPage!==next){if(clearHeld)cancelClearState();cancelDials();mixerMacroPage=next;render();}
    return;
  }
  if(view==="SideChain"){
