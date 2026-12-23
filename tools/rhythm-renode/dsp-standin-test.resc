@@ -75,6 +75,18 @@ check('flag on: boot status answers 1 after a download', xfer([0x80802b, 0x40000
 check('flag on: and only once', xfer([0x80802b, 0x400000], True), [0, 0, 0])
 check('flag on: downloads counted', int(d.Downloads), 1)
 d.ReadyAfterEveryDownload = False
+check('sample answers off: 71D2 reads as stored (0)', xfer([0x8b71d2, 0x400000], True), [0, 0, 0])
+d.AnswerSampleRequests = True
+check('sample answers: 71D2 starts at 300000', xfer([0x8b71d2, 0x400000], True), [0x30, 0, 0])
+xfer([0x0b72f8], True); xfer([0x000001], False)      # request sample 0
+xfer([0x0b72f8], True); xfer([0x010001], False)      # request sample 1
+check('sample answers: 71D2 moves on 0x1000 per request', xfer([0x8b71d2, 0x400000], True), [0x30, 0x20, 0])
+check('sample answers: 71D1 counts down', xfer([0x8b71d1, 0x400000], True), [0, 0x0a, 0x85])
+check('sample answers: 71D0 counts up', xfer([0x8b71d0, 0x400000], True), [0x03, 0x67, 0x4a])
+check('sample answers: 71D3 idle', xfer([0x8b71d3, 0x400000], True), [0x40, 0, 0])
+check('sample answers: 72F8 cleared', xfer([0x8b72f8, 0x400000], True), [0, 0, 0])
+check('sample answers: counted', int(d.SampleRequests), 2)
+d.AnswerSampleRequests = False
 d.StopTrace()
 raw = [l for l in System.IO.File.ReadAllLines(raw_path) if not l.startswith('#')]
 System.IO.File.Delete(raw_path)

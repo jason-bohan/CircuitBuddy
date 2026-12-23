@@ -147,6 +147,11 @@ With a card the main chip downloads the DSP program three times (about 0.50, 1.0
 - During those reads it polls 0B:0x71D2 80 times. With the word at 0 it only polls. Preset to 1 (`--dsp-word 0b:71d2=000001`, a word only the DSP writes), it writes one request per poll to 0B:0x72F8, the 16-bit index 0..79 in the high bits and 1 in the low bits: one per sample.
 - Either way it then clears a 192-word table at 0B:0x0140..0x01FF (64 slots of 3 words?) and goes on to the project. No sample data reaches the DSP, and banks 05 and 08..0F are never written.
 
+What the cores do with a request, from both emulated cores fed that trace (2026-12-23, `--watch`): core 0 clears 0B:0x72F8, moves 0B:0x71D2 on by 0x1000 from 0x300000, counts 0B:0x71D0 up from 0x036748 and 0B:0x71D1 down from 0xA87, and shows the index in 0B:0x71D3 while busy (0x400000 when idle). `AnswerSampleRequests` (dsp_trace `--sample-requests`, off by default) answers those words the same way. With it on, the main chip uploads samples:
+- Per block it sends a 2-byte command `20 00`, a write command to bank 0x10 at the block's address (0B:0x71D2 shifted right by 8: 0x3000, 0x3010, ...), a command `20 01 00`, then the data as uncommanded transfers of 2,048 bytes (some of 512 to 1,536 at a sample's end), about 2.45 MB for samples 0 to 23 (314 blocks) by 3.14 s. SPI2 stays in 8-bit mode; the card is read all the while (5,170 block reads).
+- At 3.137 s the main chip stops: select stays high, no more SPI2 bytes, and the CPU spins in one short loop with SPI2 idle (TXE set, RXNE clear) and both DMA streams off.
+- Fed the same bytes (`--bytes`, cut by the SHI's word size), core 0 switches its SHI to 16-bit words (HCSR control 0x10A9 to 0x10A5) when the upload starts. In the harness it then leaves almost every 16-bit word unread (one block taken), so how it drains the SHI in 16-bit mode is not modelled yet.
+
 ### Panel switches
 
 `RhythmPanelKeys` on SPI4 answers the panel scan: 28 bytes per scan, four transfers of 7 bytes, the first of them switch bank 3. A switch is named here by its scan position (0-27) and bit, which is what `Press(position, bit)`, the `panel` scenario step and `renode_usb_server`'s `panel_press` command take. Found by pressing each bit on the emulator (`--scenario panelsweep`, 2026-12-23):

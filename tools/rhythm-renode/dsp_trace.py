@@ -81,7 +81,7 @@ def card_repl(image: str, size: int) -> str:
 
 def build_resc(stage: Path, out: Path, boot_ms: int, ports: str, wsl: bool, stand_in: bool = False,
                scenario: str = "default", card: bool = False, raw: bool = False, ready_every_boot: bool = False,
-               dsp_words=()) -> str:
+               dsp_words=(), sample_requests: bool = False) -> str:
     p = to_wsl_path if wsl else str
     s, o, h = p(stage), p(out), p(HERE)
     model, log = ("RhythmDspStandIn.cs", "stand-in.txt") if stand_in else ("RhythmDspRecorder.cs", "trace.txt")
@@ -98,6 +98,8 @@ def build_resc(stage: Path, out: Path, boot_ms: int, ports: str, wsl: bool, stan
         qspi = f"include @{s}/STM32F7_QuadSPI.cs\n"
     raw_arg = f", raw_path='{o}/trace.txt'" if stand_in and raw else ""
     ready = "sysbus.spi2.spi2Idle ReadyAfterEveryDownload true\n" if stand_in and ready_every_boot else ""
+    if stand_in and sample_requests:
+        ready += "sysbus.spi2.spi2Idle AnswerSampleRequests true\n"
     for key, value in dsp_words:
         # A word only the DSP writes, preset in the stand-in (it answers reads with it until the main chip writes it).
         ready += f"sysbus.spi2.spi2Idle Poke 0x{key:06x} 0x{value:06x}\n"
@@ -151,6 +153,8 @@ def run(args) -> int:
         (out / "sd.repl").write_text(card_repl(to_wsl_path(image) if wsl else str(image), image.stat().st_size),
                                      encoding="utf-8")
     resc = out / "dsp_trace.resc"
+    if args.sample_requests and not args.stand_in:
+        sys.exit("--sample-requests goes with --stand-in")
     if args.dsp_word and not args.stand_in:
         sys.exit("--dsp-word goes with --stand-in")
     if args.ready_every_boot and not args.stand_in:
@@ -160,7 +164,7 @@ def run(args) -> int:
     ports = "" if args.no_gpio or (args.stand_in and not args.raw) else gpio_ports((stage / "panel-board.repl").read_text(encoding="utf-8", errors="replace"))
     resc.write_text(build_resc(stage, out, args.boot_ms, ports, wsl, args.stand_in, args.scenario,
                                 bool(args.card), args.raw, args.ready_every_boot,
-                                [parse_dsp_word(w) for w in args.dsp_word]), encoding="utf-8")
+                                [parse_dsp_word(w) for w in args.dsp_word], args.sample_requests), encoding="utf-8")
     if wsl:
         cmd = ["wsl", "bash", "-c", f"cd {to_wsl_path(stage)} && {args.renode} --disable-xwt --plain --console {to_wsl_path(resc)}"]
     else:
@@ -511,7 +515,7 @@ def render_stand_in(report, show_writes: int = 40) -> str:
 CORE_OF_SELECT = {"PD9": 0, "PD8": 1}
 
 
-def extract(events):
+def extract(events, with_transfers=False):
     """A recorder trace -> each core's bootstrap stream and core 0's later frames, as the step 5 harness reads them
     (tools/rhythm-dsp-emu). Returns ({core: [u24 words]}, [(us, is_command, word)], {core: [us of each boot word]}).
 
@@ -538,17 +542,22 @@ def extract(events):
             boots[core].extend(w)
             times[core].extend(t)
             last = i
-    after = []
+    after, transfers = [], []
     for pre, b in fb[last + 1:]:
         for k, x in enumerate(frames(b)):
             if x["n"] == 3:
                 after.append((b[3 * k][1], k == 0 and bool(strobe) and strobe in pre, x["mosi"]))
+        if b:
+            # Whole transfers, any length, for the harness's --bytes (it cuts them by the SHI's word size).
+            transfers.append((b[0][1], b[-1][1], bool(strobe) and strobe in pre, bytes(x[2] for x in b)))
+    if with_transfers:
+        return boots, after, times, transfers
     return boots, after, times
 
 
 def write_extract(trace: Path, out: Path) -> str:
     with open(trace, encoding="utf-8") as handle:
-        boots, after, times = extract(list(parse(handle)))
+        boots, after, times, transfers = extract(list(parse(handle)), with_transfers=True)
     out.mkdir(parents=True, exist_ok=True)
     lines = []
     for core, words in boots.items():
@@ -562,6 +571,12 @@ def write_extract(trace: Path, out: Path) -> str:
         for us, command, word in after:
             f.write(f"{us:.3f} {'c' if command else 'd'} {word:06x}\n")
     lines.append(f"core0-frames.txt: {len(after)} frames")
+    with open(out / "core0-transfers.txt", "w", encoding="utf-8") as f:
+        f.write("# us_first us_last c|d bytes (one transfer per line, for rhythm-dsp --bytes)\n")
+        for us0, us1, command, data in transfers:
+            f.write(f"{us0:.3f} {us1:.3f} {'c' if command else 'd'} {data.hex()}\n")
+    lines.append(f"core0-transfers.txt: {len(transfers)} transfers, "
+                 f"{sum(len(t[3]) for t in transfers)} bytes, {sum(len(t[3]) % 3 != 0 for t in transfers)} not whole 24-bit frames")
     return "\n".join(lines)
 
 
@@ -575,18 +590,22 @@ def main(argv=None) -> int:
     r.add_argument("--boot-ms", type=int, default=6000)
     r.add_argument("--no-gpio", action="store_true", help="skip the GPIO write hooks (faster)")
     r.add_argument("--timeout", type=float, default=3600)
-    r.add_argument("--scenario", choices=("default", "catalogue", "tracks", "files", "projects", "panelsweep", "adcsweep"), default="default",
+    r.add_argument("--scenario", choices=("default", "catalogue", "tracks", "files", "projects", "panelsweep", "adcsweep", "fileprobe"), default="default",
                    help="catalogue: every CC on track 1, a level on every track, note numbers, program change; "
                         "tracks: level, pitch and filter on each track; files: version query and the stock file session; "
                         "projects: project loads by Program Change on channel 16, a note after each; "
                         "panelsweep: each front-panel switch bit pressed once (adds RhythmPanelKeys on SPI4); "
-                        "adcsweep: each panel ADC input held high then low (this checkout's RhythmPanelADC)")
+                        "adcsweep: each panel ADC input held high then low (this checkout's RhythmPanelADC); "
+                        "fileprobe: every file-service command byte in an open session (emulator only)")
     r.add_argument("--card", help="SD card image to attach, read-only (writes stay in memory)")
     r.add_argument("--stand-in", action="store_true",
                    help="use the memory-backed stand-in (RhythmDspStandIn) instead of the recorder")
     r.add_argument("--ready-every-boot", action="store_true",
                    help="with --stand-in: answer the boot status again after every bootstrap download "
                         "(RhythmDspStandIn.ReadyAfterEveryDownload; off in the live bridge)")
+    r.add_argument("--sample-requests", action="store_true",
+                   help="with --stand-in: answer the sample requests (0B:72F8, 0B:71D0..71D3) as the emulated cores do "
+                        "(RhythmDspStandIn.AnswerSampleRequests)")
     r.add_argument("--dsp-word", action="append", default=[], metavar="BANK:ADDR=VALUE",
                    help="with --stand-in: preset a DSP-owned word, e.g. 0b:71d2=000001 (hex, repeatable)")
     r.add_argument("--raw", action="store_true",

@@ -102,6 +102,22 @@ def files_scenario():
     ]
 
 
+def fileprobe_scenario():
+    """Emulator only, card copy read-only: every command byte of the stock file service inside an open session (but
+    01 download and 07 write, which leave the service waiting for data), each with two zero argument bytes, to list which ones the dispatcher answers (issue #525). Never for a real Rhythm."""
+    steps = [("idle", "tick", 300),
+             ("file session open", "midi", sysex_packets(FILE_PREFIX + [0x40, 0xF7])),
+             ("settle", "tick", 1000)]
+    for cmd in range(0x80):
+        if cmd in (0x40, 0x41, 0x01, 0x07):
+            continue                    # open/close, and the download and write commands, which wait for more data
+        steps.append(("file cmd %02x" % cmd, "midi", sysex_packets(FILE_PREFIX + [cmd, 0x00, 0x00, 0xF7])))
+        steps.append(("settle", "tick", 400))
+    steps.append(("file session close", "midi", sysex_packets(FILE_PREFIX + [0x41, 0xF7])))
+    steps.append(("settle", "tick", 300))
+    return steps
+
+
 def projects_scenario():
     """Project loads by Program Change on channel 16 (docs/MIDI_MAP.md: 0..63 load at once), with time to settle after
     each, then a note on track 1: whether a load sends sample data or bulk transfers to the sound chip."""
@@ -142,7 +158,7 @@ def adcsweep_scenario():
 
 
 SCENARIOS = {"default": default_scenario, "catalogue": catalogue_scenario, "tracks": tracks_scenario,
-             "files": files_scenario, "projects": projects_scenario, "panelsweep": panelsweep_scenario,
+             "files": files_scenario, "projects": projects_scenario, "panelsweep": panelsweep_scenario, "fileprobe": fileprobe_scenario,
              "adcsweep": adcsweep_scenario}
 PANEL_SCENARIOS = ("panelsweep", "adcsweep")
 
