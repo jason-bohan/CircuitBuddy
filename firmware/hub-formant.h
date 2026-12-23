@@ -12,10 +12,14 @@
      AF 82..87 the six macros past it), send Track 8's CC 8 and 21..28 on its channel.
      A macro past Attack is sent only once the FM-1 has seen its value from the Rhythm.
    - Buddy Grid's keyboard (A5) plays Track 8 on its channel, as the bridge's notes do.
-   Nothing here is saved: the Rhythm keeps Track 8's own settings. */
+   - Note on Track 8 opens the FM-1 roll of Track 8's part (hub-parts.h, rack slot 7): the
+     Note grid draws it and the Rhythm's clock plays it on Track 8's channel, as the bridge's
+     Formant lane does; Sample brings back the Formant page.
+   The knob values aren't saved here: the Rhythm keeps Track 8's own settings. */
 /* Track 8 engine ownership for hf_pack:
    0 unknown, 1 checking, 2 Formant, 3 unverified, 4 sample-only, 5 other published engine. */
 enum { HF_UNKNOWN=0, HF_CHECKING=1, HF_FORMANT=2, HF_UNVERIFIED=3, HF_SAMPLES=4, HF_OWNED=5 };
+static uint32_t hf_keys;   /* FM-1 keys sounding on Track 8's Formant (app.c), to release them there */
 static uint8_t hf_state;
 static uint8_t hf_pack,hf_flags;
 static uint16_t hf_asked;  /* plat_ms() of the question, low 16 bits */
@@ -212,6 +216,9 @@ static int hub_track8_guard(unsigned slot,unsigned kind){
     }
     return 1;
 }
+/* The Rhythm's Formant engine owns Track 8 and no FM-1 engine is assigned to it (rack slot 7):
+   Track 8's part (hub-parts.h) then plays Formant on Track 8's channel. */
+static int hub_formant_owns(void){return hf_state==HF_FORMANT && !track_kind[5];}
 static unsigned hf_channel(void){return direct.channels[7];}
 static void hf_cc(unsigned cc,unsigned value){
     unsigned ch=hf_channel();
@@ -232,6 +239,9 @@ static void hf_leave(void){
 /* Track 8's values from the project the FM-1 read; the page opens on them. */
 static void hf_show(void){
     hub_release();hub_focus=0;
+    /* The Note grid then edits Track 8's part, and leaving its roll comes back here
+       (cb_formant_view: slot 7, kind 8, as over the bridge). */
+    if(hub_formant_owns()){hub_focus=7;cb_slot_number=7;cb_slot_kind=8;}
     formant_available=1;
     formant_preset=direct.slot[7]<16?direct.slot[7]:127;
     formant_morph=direct.tune8;formant_attack=direct.start[7];formant_saved=1;

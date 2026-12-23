@@ -1360,9 +1360,12 @@ static void cb_input(void){
             unsigned vel=cb_velocity[k]?cb_velocity[k]:1;
             plat_midi_send(9u|(0x9eu<<8)|((unsigned)sent[k]<<16)|(vel<<24),TO_USB);
             hp_key(sent[k],vel);
+            /* On the hub the Rhythm's Formant plays the FM-1 keys on Track 8, as the bridge routes them. */
+            if(cb_formant_view(cb_page) && hub_formant_owns()){hf_note(sent[k],vel);hf_keys|=1u<<k;}
         }else if(!down && sent[k]){
             plat_midi_send(8u|(0x8eu<<8)|((unsigned)sent[k]<<16),TO_USB);
             hp_key(sent[k],0);
+            if(hf_keys&(1u<<k)){hf_note(sent[k],0);hf_keys&=~(1u<<k);}
             sent[k]=0;
         }
     }

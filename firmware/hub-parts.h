@@ -90,6 +90,7 @@ static int hp_plays(unsigned slot){
     if(slot==1)return !track_two_bass_armed;
     if(slot<2 || slot>7)return 0;
     unsigned kind=track_kind[slot-2];
+    if(slot==7 && !kind)return hub_formant_owns();       /* the Rhythm's Formant on Track 8 */
     return kind==1 || kind==2 || (kind>=4 && kind<=7);   /* 1: Drum Kit, the Rhythm's tracks */
 }
 static int hp_add(struct hp_part *p,struct hp_note n){
