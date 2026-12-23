@@ -19,7 +19,7 @@ import {RhythmPatternOrder,rhythmPlayOrderKeys,rhythmPlayOrders,rhythmSyncLabels
 import {bloomTakes,pressureBloom,validBloomRegions,motionKnobs,validPadMotion} from "./pressure-bloom.js";
 import {bindCuePads} from "./lab-cue-pads.js";
 import {LabSectionCue,fillSnareVelocity} from "./lab-section-cue.js";
-import {BEAT_REPEAT_DIVISIONS,BEAT_REPEAT_LABELS,BEAT_REPEAT_PAD,GATER_DIVISIONS,GridPerformance,LATCH_PAD} from "./rhythm-grid-performance.js";
+import {BEAT_REPEAT_DIVISIONS,BEAT_REPEAT_LABELS,BEAT_REPEAT_PAD,GATER_DIVISIONS,GridPerformance,LATCH_PAD,PHASER_LABELS,PHASER_PAD,PHASER_VARIANTS} from "./rhythm-grid-performance.js";
 import {defaultTape,tapeKnobBanks,tapeParameters,validTape} from "./wts-tape.js";
 import {defaultScan} from "./jacquard.js";
 import {defaultWtsUnison} from "./wts-unison.js";
@@ -1532,7 +1532,7 @@ function render(){
  const stockFxView=view==="TrackFX"||view==="SideChain";
  $("fxView").classList.toggle("active",stockFxView);$("fxView").setAttribute("aria-pressed",stockFxView);
  const recState=(organArmed||padArmed||rings.recording||bassArmed)?" · REC ARMED":"";
- $("viewInfo").textContent=(view==="Tempo"?`Tempo/Swing · ${bpm()} BPM · Swing ${stockSwing}% · Click ${stockClickLevel}%`:view==="DrumPads"?"Live Drum Pads · "+(stockFixedVelocity?"Fixed at 96":"Variable velocity")+(stockDrumRecordArmed?(clock===null?" · Armed · Press Play":" · Recording taps and repeats"):" · Audition only"):view==="TrackFX"?"Track FX · "+(sendFamily==="delay"?"Delay":"Reverb")+" sends · "+(rig.stockSampleTuning()?"Saved with project":"Session only"):view==="FX"?(stockGridFxControls()?"Track mutes 1–8 · Macros: Level. Beat Repeat pads 17–22; Gater 25–28. Each family latches independently via Pad 16 for this view only. Other effects unavailable.":"Demo pack: hold pads 25–28 for 1/4–1/32 Gater. Latest hold wins. Pad 16 latches for this view only. Other effects are not implemented."): (buddyPlayRack?"Buddy Grid · Track 1 Drum Kit · Sounds ":"Tracks ")+(Math.floor(tr/4)*4+1)+"–"+(Math.floor(tr/4)*4+4)+" · Steps "+(page*8+1)+"–"+(page*8+8)+(buddyPlayRack?(kitFollow?" · Follow ON":" · Pinned (tap Patterns to follow)"):""))+recState;
+ $("viewInfo").textContent=(view==="Tempo"?`Tempo/Swing · ${bpm()} BPM · Swing ${stockSwing}% · Click ${stockClickLevel}%`:view==="DrumPads"?"Live Drum Pads · "+(stockFixedVelocity?"Fixed at 96":"Variable velocity")+(stockDrumRecordArmed?(clock===null?" · Armed · Press Play":" · Recording taps and repeats"):" · Audition only"):view==="TrackFX"?"Track FX · "+(sendFamily==="delay"?"Delay":"Reverb")+" sends · "+(rig.stockSampleTuning()?"Saved with project":"Session only"):view==="FX"?(stockGridFxControls()?"Track mutes 1–8 · Macros: Level. Beat Repeat 17–22; Gater 25–28; Phaser 29–30. Each family latches independently via Pad 16 for this view only. Other effects unavailable.":"Demo pack: hold pads 25–28 for 1/4–1/32 Gater. Latest hold wins. Pad 16 latches for this view only. Other effects are not implemented."): (buddyPlayRack?"Buddy Grid · Track 1 Drum Kit · Sounds ":"Tracks ")+(Math.floor(tr/4)*4+1)+"–"+(Math.floor(tr/4)*4+4)+" · Steps "+(page*8+1)+"–"+(page*8+8)+(buddyPlayRack?(kitFollow?" · Follow ON":" · Pinned (tap Patterns to follow)"):""))+recState;
  paintSideChain(cueOverlay||packPicker?.active());
  if(samplePads)$("viewInfo").textContent="Track "+(tr+1)+" · Sample · Hold a sound, tap a step";
  paintExpandedNote(cueOverlay||packPicker?.active());
@@ -2634,8 +2634,9 @@ function setEffect(name){
 effects.setAttribute("role","group");effects.setAttribute("aria-label","Grid FX demo performance pads");
 const performanceFX=new GridPerformance((active,division)=>rig.setGridGater(active,division));
 const repeatFX=new GridPerformance((active,division)=>rig.setGridBeatRepeat(active,division),BEAT_REPEAT_DIVISIONS,BEAT_REPEAT_PAD);
+const phaserFX=new GridPerformance((active,variant)=>rig.setGridPhaser(active,variant),PHASER_VARIANTS,PHASER_PAD);
 let latchPad;
-const gaterPads=new Map(),cancelGaters=[],repeatPads=new Map(),cancelRepeats=[],gridMutePads=[],cancelGridMutes=[];
+const gaterPads=new Map(),cancelGaters=[],repeatPads=new Map(),cancelRepeats=[],phaserPads=new Map(),cancelPhasers=[],gridMutePads=[],cancelGridMutes=[];
 for(let number=1;number<=32;number++){
  const division=GATER_DIVISIONS[number];
  const b=el("button",effects,"pad",number===LATCH_PAD?"Latch":division?`1/${division*4}`:"");
@@ -2667,6 +2668,12 @@ for(let number=1;number<=32;number++){
      press(){if(!stockGridFxControls()||effects.hidden)return;repeatFX.press(number);paintGridPerformance();enable().catch(()=>msg("Audio unavailable. Check browser audio permissions."));},
      release(cancelled){repeatFX.release(cancelled,number);paintGridPerformance();}
    }));
+ }else if(PHASER_VARIANTS[number]){
+   phaserPads.set(number,b);b.classList.add("phaser-pad");
+   cancelPhasers.push(bindHeldButton(b,{
+     press(){if(!stockGridFxControls()||effects.hidden)return;phaserFX.press(number);paintGridPerformance();enable().catch(()=>msg("Audio unavailable. Check browser audio permissions."));},
+     release(cancelled){phaserFX.release(cancelled,number);paintGridPerformance();}
+   }));
  }else if(division){
    gaterPads.set(number,b);b.classList.add("gater-pad");b.setAttribute("aria-label",`Pad ${number} · 1/${division*4} Gater`);
    cancelGaters.push(bindHeldButton(b,{
@@ -2695,13 +2702,15 @@ function paintGridMutes(){
  }
 }
 function paintGridPerformance(){
- const repeatAvailable=stockGridFxControls()&&!effects.hidden;
- if(!repeatAvailable&&repeatFX.active){repeatFX.reset();repeatFX.latch=performanceFX.latch;}
- for(const [number,pad] of repeatPads){
-   pad.disabled=!repeatAvailable;pad.textContent=repeatAvailable?BEAT_REPEAT_LABELS[number]:"";
-   pad.setAttribute("aria-label",repeatAvailable?`Pad ${number} · ${BEAT_REPEAT_LABELS[number]} Beat Repeat`:`Pad ${number} · Not implemented`);
-   pad.setAttribute("aria-pressed",repeatAvailable&&repeatFX.activePad===number);
-   pad.classList.toggle("held",repeatAvailable&&repeatFX.isHeld(number));
+ const stockAvailable=stockGridFxControls()&&!effects.hidden;
+ for(const [state,pads,labels,family] of [[repeatFX,repeatPads,BEAT_REPEAT_LABELS,"Beat Repeat"],[phaserFX,phaserPads,PHASER_LABELS,"Phaser"]]){
+   if(!stockAvailable&&state.active){state.reset();state.latch=performanceFX.latch;}
+   for(const [number,pad] of pads){
+     pad.disabled=!stockAvailable;pad.textContent=stockAvailable?labels[number]:"";
+     pad.setAttribute("aria-label",stockAvailable?`Pad ${number} · ${labels[number]} ${family}`:`Pad ${number} · Not implemented`);
+     pad.setAttribute("aria-pressed",stockAvailable&&state.activePad===number);
+     pad.classList.toggle("held",stockAvailable&&state.isHeld(number));
+   }
  }
  latchPad.setAttribute("aria-pressed",performanceFX.latch);
  for(const [number,pad] of gaterPads){
@@ -2711,11 +2720,11 @@ function paintGridPerformance(){
 }
 function cancelGaterHolds(){for(const cancel of cancelGaters)cancel();}
 latchPad.onclick=()=>{
- performanceFX.toggleLatch(true);repeatFX.toggleLatch(true);
- cancelGaterHolds();for(const cancel of cancelRepeats)cancel();paintGridPerformance();
+ performanceFX.toggleLatch(true);repeatFX.toggleLatch(true);phaserFX.toggleLatch(true);
+ cancelGaterHolds();for(const cancel of [...cancelRepeats,...cancelPhasers])cancel();paintGridPerformance();
 };
 function clearGridPerformance(){
- performanceFX.reset();repeatFX.reset();cancelGaterHolds();for(const cancel of cancelRepeats)cancel();
+ performanceFX.reset();repeatFX.reset();phaserFX.reset();cancelGaterHolds();for(const cancel of [...cancelRepeats,...cancelPhasers])cancel();
  cancelMixerMutes();for(const cancel of cancelGridMutes)cancel();paintGridPerformance();paintGridMutes();
 }
 const trackFxPads=el("div",effects.parentElement,"track-fx-pads");

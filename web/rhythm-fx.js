@@ -10,6 +10,7 @@ class RhythmGridFX extends AudioWorkletProcessor {
     this.repeat=[new Float32Array(this.size),new Float32Array(this.size)];
     this.low=[0,0];this.held=[0,0];
     this.phaseState=[new Float32Array(4),new Float32Array(4)];
+    this.phaserVariant=0;this.phaserState=[new Float32Array(4),new Float32Array(4)];this.phaserFeedback=[0,0];
     this.frame=0;this.phase=0;
     this.port.onmessage=({data})=>{
       if(data.bpm){this.beat=Math.round(sampleRate*60/data.bpm);return;}
@@ -27,6 +28,14 @@ class RhythmGridFX extends AudioWorkletProcessor {
             this.repeatArmed=true;this.repeatStart=null;this.repeatDivision=division;
             this.repeatLength=Math.min(this.size,Math.max(1,Math.round(this.beat/division)));
           }
+        }
+        return;
+      }
+      if(typeof data.performancePhaser==="boolean"){
+        const variant=data.performancePhaser?(data.phaserVariant===2?2:1):0;
+        if(variant!==this.phaserVariant){
+          this.phaserVariant=variant;this.phaserFeedback.fill(0);
+          for(const state of this.phaserState)state.fill(0);
         }
         return;
       }
@@ -56,18 +65,28 @@ class RhythmGridFX extends AudioWorkletProcessor {
   }
   process(inputs,outputs){
     const input=inputs[0],out=outputs[0];
-    const performing=this.gaterStart!==null,cc=performing?44:this.repeatArmed?0:this.cc;
+    const performing=this.gaterStart!==null,cc=performing?44:(this.repeatArmed||this.phaserVariant)?0:this.cc;
     const slice=Math.max(1,Math.round(this.beat/(performing?this.gaterDivision:4)));
     for(let i=0;i<out[0].length;i++,this.frame++){
       if(this.repeatArmed&&this.repeatStart===null&&this.frame-this.repeatHistoryFloor>=this.repeatLength)this.captureRepeat();
       const repeatIndex=this.repeatStart===null?-1:(this.frame-this.repeatStart)%this.repeatLength;
       const pos=this.frame%this.size,within=(performing?this.frame-this.gaterStart:this.frame)%slice;
-      const lfo=cc===46||cc===56||cc===60?Math.sin(this.phase):0;
+      const lfo=cc===46||cc===56||cc===60||this.phaserVariant?Math.sin(this.phase):0;
       this.phase=(this.phase+Math.PI/this.beat)%(2*Math.PI);
       for(let ch=0;ch<out.length;ch++){
         const x=(input[ch]||input[0])?.[i]||0,h=this.history[ch];
         h[pos]=x;
         let y=repeatIndex<0?x:this.repeat[ch][repeatIndex];
+        // Stock listening model: a four-stage, tempo-modulated all-pass path.
+        // The heavy preset has wider modulation, a wetter blend and feedback.
+        // Its state is independent of legacy FX and unaffected by Gater holds.
+        if(this.phaserVariant){
+          const heavy=this.phaserVariant===2,a=.62+(heavy?.32:.18)*lfo;
+          const state=this.phaserState[ch],wet=heavy?.5:.35;
+          let z=y+(heavy?.16:0)*this.phaserFeedback[ch];
+          for(let j=0;j<state.length;j++){const next=state[j]-a*z;state[j]=z+a*next;z=next;}
+          this.phaserFeedback[ch]=z;y=(1-wet)*y+wet*z;
+        }
         switch(cc){
           case 39:
             if(Math.floor(this.frame/slice)%2)y=h[(pos+this.size-slice)%this.size];
