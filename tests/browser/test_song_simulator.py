@@ -323,6 +323,124 @@ class SongCardTest(unittest.TestCase):
 
     @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"),
                          "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
+    def test_native_wts_roll_plays_real_distinct_pitches_velocity_and_gates(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        song = sim.new_backbeat()
+        with tempfile.TemporaryDirectory() as card, running(card,native_grid=True) as url, sync_playwright() as pw:
+            call(url,song)
+            with pw.chromium.launch(executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None,
+                                    args=["--mute-audio"]) as browser:
+                page = browser.new_page(viewport={"width":1440,"height":1150})
+                def probe(route):
+                    response=route.fetch()
+                    route.fulfill(response=response,body=response.text()+"""
+window.wtsRollTrace=[];
+const originalWtsStart=Jacquard.prototype.start;
+Jacquard.prototype.start=function(pitch,velocity){
+  const release=originalWtsStart.call(this,pitch,velocity);
+  const entry={pitch,velocity,on:this.ctx.currentTime,off:null};
+  wtsRollTrace.push(entry);
+  return ()=>{entry.off=this.ctx.currentTime;return release();};
+};
+""")
+                page.route("**/jacquard.js",probe)
+                def spectrum(route):
+                    response=route.fetch()
+                    route.fulfill(response=response,body=response.text()+"""
+window.wtsRollSpectrum=[];
+const priorEnable=AudioRig.prototype.enable;
+AudioRig.prototype.enable=async function(...args){
+  await priorEnable.apply(this,args);
+  if(this.wtsRollMeter)return;
+  const c=this.ctx,meter=this.wtsRollMeter=c.createAnalyser();
+  meter.fftSize=4096;meter.smoothingTimeConstant=0;
+  this.wtsTape.input.connect(meter); // Only the actual WTS audio bus.
+  const f=new Float32Array(meter.frequencyBinCount);
+  const peak=hz=>{
+    const bin=Math.round(hz*meter.fftSize/c.sampleRate);
+    return 10**(Math.max(...f.slice(bin-1,bin+2))/20);
+  };
+  function read(){
+    meter.getFloatFrequencyData(f);
+    wtsRollSpectrum.push({at:c.currentTime,c4:peak(261.626),ds4:peak(311.127)});
+    requestAnimationFrame(read);
+  }
+  read();
+};
+""")
+                page.route("**/audio.js",spectrum)
+                page.goto(url+"/")
+                native=page.locator("#nativeGrid")
+                expect(native.locator("output").last).to_contain_text("Drum Kit")
+                sample=native.get_by_role("button",name="Sample Sample Mode")
+                sample.hover()
+                page.mouse.down()
+                native.get_by_role("button",name="Number 2",exact=True).press("Enter")
+                page.mouse.up()
+                expect(native.locator("output").last).to_contain_text("Slot 2 · WTS")
+                native.get_by_role("button",name="Row 4 pad 1",exact=True).click()
+                d4=native.get_by_role("button",name="Row 2 pad 1",exact=True)
+                d4.click()
+                d4.hover()
+                page.mouse.down()
+                for label,key in (("Pitch","ArrowUp"),("Velocity","End"),("Length","End")):
+                    dial=native.get_by_role("slider",name=label,exact=True)
+                    expect(dial).to_be_enabled()
+                    dial.press(key)
+                page.mouse.up()
+                expect(page.locator("#nativeWtsStatus")).to_contain_text("2 session-only notes")
+                # The lane must keep playing when the player returns to drum controls.
+                sample.click()
+                native.get_by_role("button",name="Number 1",exact=True).click()
+                expect(native.locator("output").last).to_contain_text("Drum Kit")
+                native.get_by_role("button",name="Play",exact=True).click()
+                page.wait_for_function("wtsRollTrace.length>=2",timeout=7000)
+                page.wait_for_function("wtsRollTrace.slice(0,2).every(n=>n.off!==null)")
+                notes=sorted(page.evaluate("wtsRollTrace.slice(0,2)"),key=lambda n:n["pitch"])
+                self.assertEqual([(n["pitch"],n["velocity"]) for n in notes],[(60,96),(63,112)])
+                self.assertAlmostEqual(notes[0]["on"],notes[1]["on"],delta=.035)
+                self.assertGreater((notes[1]["off"]-notes[1]["on"])-(notes[0]["off"]-notes[0]["on"]),.25)
+                spectra=page.evaluate("wtsRollSpectrum")
+                concurrent=[f for f in spectra if notes[0]["on"]+.04<f["at"]<notes[0]["off"]]
+                self.assertTrue(any(f["c4"]>.003 and f["ds4"]>.003 for f in concurrent),concurrent)
+                sustained=[f for f in spectra if notes[0]["off"]+.18<f["at"]<notes[1]["off"]-.025]
+                self.assertTrue(any(f["ds4"]>.003 and f["ds4"]>4*f["c4"] for f in sustained),sustained)
+                native.get_by_role("button",name="Stop",exact=True).click()
+                expect(native).to_have_attribute("data-running","false")
+                native.get_by_role("button",name="Play",exact=True).click()
+                page.wait_for_function("wtsRollTrace.length>=4")
+                native.get_by_role("button",name="Stop",exact=True).click()
+                page.wait_for_function("wtsRollTrace.slice(2,4).every(n=>n.off!==null)")
+                stopped=next(n for n in page.evaluate("wtsRollTrace.slice(2,4)") if n["pitch"]==63)
+                self.assertLess(stopped["off"]-stopped["on"],.4)
+                expect(native).to_have_attribute("data-running","false")
+                sample.click()
+                native.get_by_role("button",name="Number 2",exact=True).click(delay=800)
+                expect(page.locator("#menuTitle")).to_contain_text("Pick engine")
+                page.locator("#menuRows").get_by_role("button",name=re.compile(r"^Bass ")).click()
+                page.locator("#menuRows").get_by_role("button",name="Apply",exact=True).click()
+                expect(page.locator("#menuTitle")).to_have_text("Track 2 · Bass")
+                expect(page.locator("#nativeWtsStatus")).to_contain_text("parked")
+                before=page.evaluate("wtsRollTrace.length")
+                native.get_by_role("button",name="Play",exact=True).click()
+                page.wait_for_timeout(450)
+                self.assertEqual(page.evaluate("wtsRollTrace.length"),before)
+                native.get_by_role("button",name="Stop",exact=True).click()
+                with page.expect_response(lambda r: "/api/simulator/native-grid?" in r.url and
+                                          r.request.method=="POST" and r.request.post_data_json.get("kind")=="open"):
+                    page.locator("#load").click()
+                expect(native.locator("output").last).to_contain_text("Drum Kit")
+                expect(page.locator("#nativeWtsStatus")).to_be_hidden()
+                before=page.evaluate("wtsRollTrace.length")
+                native.get_by_role("button",name="Play",exact=True).click()
+                page.wait_for_timeout(350)
+                self.assertEqual(page.evaluate("wtsRollTrace.length"),before)
+                native.get_by_role("button",name="Stop",exact=True).click()
+                self.assertEqual(call(url)["revision"],1)
+
+    @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"),
+                         "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
     def test_buddy_grid_mixer_note_targets_bass_and_k1_changes_arp(self):
         from playwright.sync_api import expect, sync_playwright
         from native_grid import IMAGE_SHA256
