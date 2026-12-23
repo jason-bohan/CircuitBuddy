@@ -2,9 +2,9 @@
 import functools
 import http.server
 import os
-from pathlib import Path
 import threading
 import unittest
+from pathlib import Path
 
 WEB = Path(__file__).resolve().parents[2] / "web"
 FIXTURE = r"""
@@ -33,6 +33,9 @@ FIXTURE = r"""
   };
   Object.defineProperty(navigator,"requestMIDIAccess",{value:async opts=>{
     if(!opts.sysex)throw Error("Missing SysEx access");
+    if(fixture.delay)await new Promise((resolve,reject)=>{
+      fixture.grant=resolve;fixture.deny=()=>reject(Error("Permission denied"));
+    });
     return midi;
   }});
 })();
@@ -63,6 +66,20 @@ class RhythmModuleMapBrowser(unittest.TestCase):
                     self.assertEqual(tiles.count(), 32)
                     expect(names.nth(7)).to_have_text("Unknown")
                     self.assertEqual(page.evaluate("fixture.sent"), [])
+                    # A permission prompt can outlive the page that opened it.
+                    observe = page.get_by_role("button", name="Observe Rhythm")
+                    page.evaluate("fixture.delay=true")
+                    observe.click()
+                    page.evaluate("""() => {
+                        window.dispatchEvent(new PageTransitionEvent('pagehide', {persisted:true}));
+                        fixture.grant();
+                    }""")
+                    expect(status).to_have_attribute("data-state", "disconnected", timeout=1500)
+                    expect(observe).to_be_enabled()
+                    self.assertEqual(page.evaluate("fixture.sent"), [])
+                    observe.click()
+                    page.get_by_role("button", name="Cancel").click()
+                    page.evaluate("fixture.delay=false")
                     # A bridge file transaction owns this lock; observation must wait
                     # without entering a queued card or picker session.
                     page.evaluate("""() => new Promise(resolve => {
@@ -73,6 +90,9 @@ class RhythmModuleMapBrowser(unittest.TestCase):
                     expect(status).to_have_attribute("data-state", "busy")
                     self.assertEqual(page.evaluate("fixture.sent"), [])
                     page.evaluate("window.releaseFileLock()")
+                    expect(status).to_have_attribute("data-state", "ready")
+                    # Refusing the cancelled prompt must not disconnect the new observer.
+                    page.evaluate("fixture.deny()")
                     expect(status).to_have_attribute("data-state", "ready")
                     expect(names.nth(0)).to_have_text("08BLUNT.MOD")
                     expect(names.nth(1)).to_have_text("02RAIN.MOD")
