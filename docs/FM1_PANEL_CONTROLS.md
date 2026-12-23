@@ -7,7 +7,7 @@ Both surfaces stay useful. A shortcut on the FM-1 may open the same underlying e
 | FX | Open effects for the selected slot; change only that slot. Expose stereo master and Rhythm Grid FX separately. | Opens the FM-1 Chorus page; current control and routing are engine-specific. No shared per-slot effect rack. Label unsupported routing rather than applying a global effect. |
 | SEL press / turn | Confirm highlighted action / move within the current editor. | Contextual; preserve crop confirmation and engine selection. On FM and Chord, turning SELECT moves between the two knob pages (see K1 / K2); the press keeps stepping Feedback / Strum. On Bass, turning SELECT steps five knob pages ([BASS_ENGINE.md](BASS_ENGINE.md#controls)); the press keeps toggling Mono / Poly. |
 | ENV | Envelope on the selected engine; no hidden interface-mode change on a tap. | Short tap steps FM Decay on FM. Hold alone toggles USB host/device; make that available under Settings before migrating the shortcut. |
-| LFO | Open modulation for the selected engine; show rate/depth and supported destinations. | Tap: no general panel action yet; keep it for modulation. **Hold 0.6 s alone** opens the local Visualizer (beat, bar and sixteenth from the MIDI clock, `firmware/visualizer-panel.h`); LFO or HOME closes it and returns to the exact page. Knobs and SELECT are ignored while it shows; keys, transport and GLO Mixer keep working. |
+| LFO | Open modulation for the selected engine; show rate/depth and supported destinations. | Tap: no general panel action yet; keep it for modulation. **On the WTS page, with an FM-1 key held,** pressing LFO is [Tape Drag](#tape-drag-on-wts): the WTS notes bend down while it is held. **Hold 0.6 s alone** opens the local Visualizer (beat, bar and sixteenth from the MIDI clock, `firmware/visualizer-panel.h`); LFO or HOME closes it and returns to the exact page. Knobs and SELECT are ignored while it shows; keys, transport and GLO Mixer keep working. |
 | EDIT | Open the selected sound/sample editor. | Opens the pack/file browser or drum replacement. Keep that workflow reachable inside the relevant editor. |
 | GLO tap | Open/close the same mixer as Rhythm Mixer, including when no project is following. | Implemented in the native simulator. Short GLO and Rhythm Mixer share the overlay; short GLO works before you link a rack. Opening Mixer dismisses Track FX, so closing Mixer returns to the underlying editor. A long GLO Settings visit still returns to the panel it came from. |
 | GLO hold | Open FM-1 Settings, without also opening the mixer; keep Wireless Display, USB mode and Output Boost explicit inside Settings. | Implemented in the native simulator: Settings contains the three controls and HOME returns without moving the editor. Output Boost steps 0/+3/+6/+9/+12 dB on SEL, then a soft clip ([test](../tests/firmware/test_master_mixer.py), [soft clip](../tests/firmware/mixer_levels_test.c)). Physical verification is pending (bench 1.23). |
@@ -102,6 +102,18 @@ Simulator captures (Robot, Vowel 50, Attack 40, all six later macros observed), 
 4. Repeat with the transport stopped. The undo should land at once.
 5. Repeat with Replace on a Bass track, viewed from its roll.
 6. On WTS (track 2), overdub a pass whose first bar changes, then hold REC. After the bar line, open track 7 on the Rhythm: its bar 1 should be what it was before the pass. Save and reload the project, and the undone pass should stay gone.
+
+## Tape Drag on WTS
+
+**Press LFO while you hold an FM-1 key** on the WTS page (HOME, the primary WTS on track 2 or an assigned WTS track). Every note on that WTS track bends 300 cents down, like a slowing tape, and slides back when you let go of LFO. It is the browser lab's **Hold Tape Drag** ([web/jacquard.js](../web/jacquard.js) `setTapeDrag`, #519) on the real FM-1: same depth, and the same quick glide of about 32 ms each way.
+
+- **What bends.** Only that WTS track's pitch, including its arp and any sequenced notes on it, plus the Unison voices. The drums, the other tracks, tempo and the envelopes are unchanged. A take you record while dragging keeps the bend.
+- **How long.** Until you let go of LFO. Letting go of the key first keeps the drag, and a new key you play during it starts bent. Leaving the WTS page, or the Rhythm focusing another track, lets the notes slide back.
+- **The LFO light** is on while the drag holds.
+- **The Visualizer is unchanged otherwise.** The press decides: LFO pressed with no WTS key held works as before, and a 0.6 s hold opens the Visualizer. A press that started a drag never opens it, however long you hold it. To open the Visualizer, let go of the keys first. On every other page, LFO is unchanged.
+- **Not on the FM-1: Echo Throw.** It needs a delay buffer that the FM-1's RAM can't spare; it stays in the browser.
+
+**Tests.** `tests/firmware/test_wts_tape_drag.py` runs the compiled FM-1 host. It measures the held note at its own pitch, 300 cents down while LFO is held, and back after release. It checks the glide, that a press with no key still opens the Visualizer, that the drag outlives the key until LFO is released, that leaving the page ends it, an assigned WTS track, and that the Organ page keeps the Visualizer hold. Bench row 1.53 is the hardware check.
 
 ## Native delivery order
 
