@@ -71,10 +71,11 @@ const cardMode=query.get("card")==="sim" && query.get("pattern")==="buddy-backbe
 let modulePanel,nativeEmptySlot=null;
 const nativeEmptyActive=()=>nativeEmptySlot!==null&&Boolean(modulePanel?.ownsSelection());
 const nativeWtsVoices=new Map();
-const nativeWtsRoll=new NativeWtsRoll(([status,pitch,velocity])=>{
+const nativeWtsRoll=new NativeWtsRoll(([status,pitch,velocity],hit)=>{
+ if(status!==158&&status!==142)return;
  const release=nativeWtsVoices.get(pitch);
  if(release){nativeWtsVoices.delete(pitch);release();}
- if(status===158&&velocity&&rig.jacquard)nativeWtsVoices.set(pitch,rig.jacquard.start(pitch,velocity));
+ if(status===158&&velocity&&rig.jacquard)nativeWtsVoices.set(pitch,rig.jacquard.start(pitch,velocity,hit?.scan));
 });
 const nativeKitLockFields={1:"buddyKitStart",4:"buddyKitDrive",6:"buddyKitCutoff"};
 function clearNativeKitLocks(step){for(const field of Object.values(nativeKitLockFields))delete step[field];}
@@ -1313,6 +1314,10 @@ async function enable(){
  await Promise.all([audioReady,ringsReady]);
  route();
 }
+function nativeWtsScanView(){
+  return trackTwoFocus&&trackTwoEngine==="WTS"&&editPage==="engines"&&choices.engines===0&&
+    modulePanel?.heldWtsNote()?nativeWtsRoll.scanView(scan):null;
+}
 function sendState(force=false){
   const track=Math.floor(selected/stride),s=editorStep(selected),m=tracks[track].macro,start=m[1]/128,end=start+(1-start)*(m[2]+1)/128;
   if(rig.drums&&lastWaveTrack!==tracks[track].sound){
@@ -1327,7 +1332,8 @@ function sendState(force=false){
   const padView=showPad?{notes:padNotes,step:cursor<0?-1:cursor%16,rr:sounding?.rr??null,
     status:padArmed?(clock===null?"ARMED":"REC"):livePad.size?"LIVE":clock!==null?"PLAY":"READY"}:null;
   const rackKey=[rig.fxRack.effect,rig.fxRack.bypass,rig.fxRack.mix,rig.fxRack.activeControl,rig.fxRack.chorus.mode,rig.fxRack.chorus.tone,rig.fxRack.tape.drive,rig.fxRack.tape.wow,rig.fxRack.tape.flutter].join(",");
-  const sKey=[nativeEmptyActive()?nativeEmptySlot:null,track,selected,s.velocity,s.repeats,midi,clock!==null,editPage,menuIndex,trackTwoEngine,stagedEngine,!!bassLoad,bassFocused(),bassArmed,bassCutoff,bassResonance,scan,organArmed,padArmed,rings.recording,organ.stops,heardSpeed??organ.speed,chorus.mode,chorus.tone,chorus.on,tapeBank,tape.on,...tapeParameters.map(key=>tape[key]),start,end,lastWaveTrack,arpMode,m[3],m[4],m[5],m[6],rackKey].join("/");
+  const nativeScan=nativeWtsScanView();
+  const sKey=[JSON.stringify(nativeScan),nativeEmptyActive()?nativeEmptySlot:null,track,selected,s.velocity,s.repeats,midi,clock!==null,editPage,menuIndex,trackTwoEngine,stagedEngine,!!bassLoad,bassFocused(),bassArmed,bassCutoff,bassResonance,scan,organArmed,padArmed,rings.recording,organ.stops,heardSpeed??organ.speed,chorus.mode,chorus.tone,chorus.on,tapeBank,tape.on,...tapeParameters.map(key=>tape[key]),start,end,lastWaveTrack,arpMode,m[3],m[4],m[5],m[6],rackKey].join("/");
   const rollVisible=!$("organRoll").hidden;
   const ringsVisible=!$("ringsRoll").hidden;
   const region=editingPad?bloom.editor:null;
@@ -1359,6 +1365,7 @@ function sendState(force=false){
   if(!force&&lastScreen===displayKey)return;lastScreen=displayKey;
   const state={app:"CircuitBuddy",type:"state",track:buddyPlayRack&&keySound.value==="drums"?1:track+1,step:selected%stride+1,velocity:s.velocity,repeats:s.repeats,midi,playing:clock!==null,page:nativeEmptyActive()?"nativeEmpty":editPage,start,end,peaks,name:names[tracks[track].sound]};
   if(nativeEmptyActive())state.emptySlot=nativeEmptySlot;
+  if(nativeScan)state.nativeWtsScan=nativeScan;
   if(editPage==="trackTwoPicker")state.trackTwoPicker={current:trackTwoEngine,staged:stagedEngine,loading:!!bassLoad};
   if(panelHeading)state.panelHeading=panelHeading;
   if(bassFocused()&&editPage==="engines"){state.bassCutoff=bassCutoff;state.bassResonance=bassResonance;}
@@ -5743,6 +5750,13 @@ window.addEventListener("message",async e=>{
  if(e.origin!==location.origin||![pop,$("fm").contentWindow].includes(e.source)||e.data?.app!=="CircuitBuddy")return;
  const m=e.data,peer=e.source===pop?"pop":"dock",voice=peer+"-"+m.k;
  if(m.type==="ready"){sendState(true);return;}
+ if(m.type==="nativeWtsScan"){
+   const target=nativeWtsScanView();
+   if(target&&target.token===m.token&&nativeWtsRoll.editScan(m.token,scan,m.d,m.clear===true)){
+     dirty();render();
+   }
+   return;
+ }
  if(nativeEmptyActive()&&(["delta","menuTurn","presetTurn","padMarker"].includes(m.type)||
     m.type==="button"&&["FX","REC","EDIT","SEQ","SEL","ARP","ENV","LFO","HOME"].includes(m.b)))return;
  if(m.type==="button"&&m.b==="FX"){
@@ -5944,6 +5958,7 @@ if(cardMode && query.get("module")==="buddy-grid"){
      render();
    },
    toggleBassRecord:()=>{if(bassFocused())toggleRecord();},resetSection:resetGuestSection,cueAvailability:paintNativeCueStatus,
+   wtsAvailability:()=>{if(modulePanel)sendState();},
    applyStart(target,delta,index=1){
      if(target.slot===9&&index===1)updateScan(scan+delta);
      else if(target.slot===1&&nativeKitLockFields[index]){
@@ -5971,6 +5986,7 @@ if(cardMode && query.get("module")==="buddy-grid"){
          if(nativeWtsRoll.receive(word)){
            if(JSON.stringify(nativeWtsRoll.snapshot())!==before)dirty();
            paintNativeWtsStatus();
+           sendState();
          }
        }
        if(status===0xaf&&moduleSlot===0&&(control===113||control===114))

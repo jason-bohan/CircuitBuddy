@@ -79,6 +79,17 @@ export function drawDisplay(svg,state,menu){
     label(120,158,"Choose another Buddy slot",14,dim,"middle");
     return;
   }
+  if(state.nativeWtsScan){
+    const hit=state.nativeWtsScan;
+    rect(0,0,240,22,0,"none",band);label(8,15,"WTS · TRACK 2 · HELD NOTE",12,accent);
+    const names=["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"];
+    label(12,57,"STEP "+(hit.step+1)+" · "+names[hit.pitch%12]+(Math.floor(hit.pitch/12)-1),24);
+    label(12,95,hit.locked?"SCAN LOCK":"SCAN · BASE",20,hit.locked?"#d2b8ff":dim);
+    label(12,150,String(hit.scan),48,ink);
+    label(12,186,"K3  Lock Scan",17,accent);
+    label(12,220,hit.locked?"SEL  Clear lock":"Release to leave held note",14,dim);
+    return;
+  }
   if(state.page==="trackTwoPicker"){
     rect(0,0,240,22,0,"none",band);label(8,15,"PICK ENGINE · TRACK 2",12,accent);
     label(8,49,"Track 2 engine",24);

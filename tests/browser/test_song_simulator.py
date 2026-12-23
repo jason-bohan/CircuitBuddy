@@ -51,7 +51,7 @@ def backbeat():
 class SongCardTest(unittest.TestCase):
     def test_native_wts_saved_phrase_validates_and_preserves_legacy_edits(self):
         field="simNativeWts"
-        notes=[[0,60,96,8],[0,63,112,24],[7,65,88,6]]
+        notes=[[0,60,96,8,0],[0,63,112,24],[7,65,88,6,127]]
         with tempfile.TemporaryDirectory() as card, running(card,native_grid=True) as url:
             call(url,sim.new_backbeat())
             saved=call(url)
@@ -61,6 +61,7 @@ class SongCardTest(unittest.TestCase):
             saved=call(url)
             self.assertEqual(saved["pattern"][field],notes)
             for bad in (None,[[0,60,96,0]],[[True,60,96,8]],[[0,60,96,8]]*2,
+                        [[0,60,96,8,128]],[[0,60,96,8,-1]],[[0,60,96,8,True]],
                         [[0,pitch,96,8] for pitch in range(60,65)]):
                 invalid=copy.deepcopy(saved["pattern"])
                 invalid[field]=bad
@@ -485,6 +486,119 @@ Jacquard.prototype.start=function(note,velocity){if(window.emptyTrace)emptyTrace
                 finally:
                     server.shutdown()
                     thread.join()
+
+    @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"),
+                         "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
+    def test_native_wts_scan_lock_uses_confirmed_guest_note(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        song = sim.new_backbeat()
+        with tempfile.TemporaryDirectory() as card, running(card,native_grid=True) as url, sync_playwright() as pw:
+            call(url,song)
+            with pw.chromium.launch(executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None,
+                                    args=["--mute-audio"]) as browser:
+                page = browser.new_page(viewport={"width":1440,"height":1150})
+                def trace(route):
+                    response=route.fetch()
+                    route.fulfill(response=response,body=response.text()+"""
+window.nativeScanTrace=[];
+const priorScanStart=Jacquard.prototype.start;
+Jacquard.prototype.start=function(pitch,velocity,scan){
+  nativeScanTrace.push({pitch,scan:scan??null});
+  return priorScanStart.call(this,pitch,velocity,scan);
+};
+""")
+                page.route("**/jacquard.js",trace)
+                page.goto(url+"/")
+                native=page.locator("#nativeGrid")
+                fm=page.frame_locator("#fm")
+                expect(native.locator("output").last).to_contain_text("Drum Kit")
+                page.locator("#fm").content_frame.locator("body").evaluate(
+                    """()=>window.addEventListener("message",e=>{
+                       if(e.source===parent&&e.data?.nativeWtsScan)window.confirmedScan=e.data.nativeWtsScan;
+                    })""")
+                native.get_by_role("button",name="Sample Sample Mode").hover()
+                page.mouse.down()
+                native.get_by_role("button",name="Number 2",exact=True).press("Enter")
+                page.mouse.up()
+                expect(native.locator("output").last).to_contain_text("Slot 2 · WTS")
+                c4=native.get_by_role("button",name="Row 4 pad 1",exact=True)
+                d4=native.get_by_role("button",name="Row 2 pad 1",exact=True)
+                c4.click();d4.click()
+                c4.hover();page.mouse.down()
+                knob=fm.get_by_label("K3 Scan lock",exact=True)
+                expect(knob).to_be_visible(timeout=3000)
+                knob.press("ArrowUp")
+                expect(fm.get_by_role("img",name="FM-1 instrument display")).to_contain_text("SCAN LOCK")
+                old_token=page.locator("#fm").content_frame.locator("body").evaluate("()=>confirmedScan.token")
+                page.mouse.up()
+                expect(knob).to_have_count(0)
+                native.get_by_role("button",name="Setup Save",exact=True).click()
+                expect(native.locator("output").last).to_contain_text("Saved Buddy Backbeat")
+                saved=call(url)["pattern"]
+                self.assertEqual(saved["simNativeWts"],[[0,60,96,5,saved["scan"]+1],[0,62,96,5]])
+                self.assertEqual(saved["scan"],48)
+                native.get_by_role("button",name="Reload Buddy Backbeat",exact=True).click()
+                expect(native.locator("output").last).to_contain_text("Drum Kit")
+                expect(page.locator("#nativeWtsStatus")).to_contain_text("2 notes (saved to simulated card)")
+                native.get_by_role("button",name="Play",exact=True).click()
+                page.wait_for_function("nativeScanTrace.length>=2")
+                self.assertEqual(page.evaluate("nativeScanTrace.slice(0,2)"),
+                                 [{"pitch":60,"scan":49},{"pitch":62,"scan":None}])
+                native.get_by_role("button",name="Stop",exact=True).click()
+                native.get_by_role("button",name="Sample Sample Mode").hover()
+                page.mouse.down()
+                native.get_by_role("button",name="Number 2",exact=True).press("Enter")
+                page.mouse.up()
+                expect(native.locator("output").last).to_contain_text("Slot 2 · WTS")
+                c4.hover();page.mouse.down()
+                expect(knob).to_be_visible()
+                display=fm.get_by_role("img",name="FM-1 instrument display")
+                expect(display).to_contain_text("SCAN LOCK")
+                expect(display).to_contain_text("49")
+                # A delayed turn from the previous project generation must
+                # not edit the same pitch once a new guest has reloaded.
+                frame=page.locator("#fm").content_frame.locator("body")
+                self.assertNotEqual(frame.evaluate("()=>confirmedScan.token"),old_token)
+                frame.evaluate("""(_,token)=>parent.postMessage({
+                  app:"CircuitBuddy",type:"nativeWtsScan",token,d:64
+                },location.origin)""",old_token)
+                page.wait_for_timeout(100)
+                expect(display).to_contain_text("49")
+                fm.get_by_role("button",name="SEL",exact=True).press("Enter")
+                expect(display).to_contain_text("SCAN · BASE")
+                page.mouse.up()
+                expect(knob).to_have_count(0)
+                native.get_by_role("button",name="Setup Save",exact=True).click()
+                expect(native.locator("output").last).to_contain_text("Saved Buddy Backbeat")
+                self.assertEqual(call(url)["pattern"]["simNativeWts"],[[0,60,96,5],[0,62,96,5]])
+                # Render the actual Jacquard graph in Chromium. Locked and
+                # unlocked notes retain separate waveforms even when the
+                # shared Scan moves. Compare PCM, not just control state.
+                metrics=page.evaluate("""async()=>{
+                    const {Jacquard}=await import("/jacquard.js");
+                    async function render(base,locked,notes,sweep){
+                      const c=new OfflineAudioContext(1,8192,48000);
+                      const synth=new Jacquard(c,[{output:c.destination,detune:0}],base);
+                      for(const [pitch,lock] of notes)synth.start(pitch,96,lock?locked:undefined);
+                      if(sweep!==undefined)synth.setScan(sweep);
+                      const result=await c.startRendering();
+                      return Array.from(result.getChannelData(0).slice(4096));
+                    }
+                    const locked=await render(0,127,[[60,true]]);
+                    const expected=await render(127,127,[[60,false]]);
+                    const base=await render(0,127,[[60,false]]);
+                    const sibling=await render(0,127,[[62,false]]);
+                    const chord=await render(0,127,[[60,true],[62,false]]);
+                    const swept=await render(127,127,[[60,true],[62,false]],0);
+                    const rms=(a,b)=>Math.sqrt(a.reduce((sum,x,i)=>sum+(x-b[i])**2,0)/a.length);
+                    return {locked:rms(locked,expected),different:rms(locked,base),
+                            chord:rms(chord,locked.map((x,i)=>x+sibling[i])),swept:rms(swept,chord)};
+                }""")
+                self.assertLess(metrics["locked"],1e-5,metrics)
+                self.assertGreater(metrics["different"],.01,metrics)
+                self.assertLess(metrics["chord"],1e-5,metrics)
+                self.assertLess(metrics["swept"],1e-5,metrics)
 
     @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"),
                          "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
