@@ -1,14 +1,18 @@
 """A WTS take committed to the Rhythm through the whole route (#550): FM-1 keys
 recorded by the real bridge, bar 1 staged into the shipped Buddy Grid module with
 an SDK restart, and written by the module into native track 7 through the host's
-pattern mailbox (tools/rhythm_standin.py records those writes)."""
+pattern mailbox (tools/rhythm_standin.py records those writes).
+
+WtsCommitHubChain does the same on the test hub with no bridge: the FM-1 records Track 2's
+part itself (firmware/hub-parts.h) and, when the pass ends, stages bar 1 into Buddy Grid
+the same way (firmware/hub-layout.h hub_wts_commit)."""
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from chain import Chain, build_serve_host, lane_storage, node_ok, hub_gap  # noqa: E402
+from chain import Chain, build_serve_host, lane_storage, node_ok, hub_covered  # noqa: E402
 
 try:
     import unicorn  # noqa: F401
@@ -34,7 +38,7 @@ class WtsCommitChain(unittest.TestCase):
         cls.addClassCleanup(cls.folder.cleanup)
         cls.host = build_serve_host(cls.folder.name)
 
-    @hub_gap(8)
+    @hub_covered('test_wts_commit_chain.WtsCommitHubChain')
     def test_a_wts_take_lands_on_native_track_7_only(self):
         c = Chain(self.host, lane_storage())
         self.addCleanup(c.close)
@@ -71,6 +75,57 @@ class WtsCommitChain(unittest.TestCase):
         self.assertEqual(gaps, [4, 4], "half a beat apart at 120 bpm: four sixteenths")
         # Steps 17-20 carry the module's own marker, so it can recognise the bar later.
         self.assertEqual([row[5 * s] for s in range(16, 20)], [74, 81, 55, 49])
+
+
+@unittest.skipIf(unicorn is None, "unicorn is not installed")
+class WtsCommitHubChain(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.folder.cleanup)
+        cls.host = build_serve_host(cls.folder.name, hub=True)
+
+    def record(self, c):
+        """One FM-1 REC pass on Track 2's WTS, three keys half a beat apart; their pitches.
+        (On the hub the FM-1 records its own keys: no USB notes go out to watch.)"""
+        c.fm1_tap("REC"); c.pump(200)                        # arm
+        self.assertEqual(c.fm1_value("hub_part_rec"), 1)
+        c.rhythm_start()
+        c.pump(250)
+        for key in KEYS:
+            c.fm1_key(key, 100); c.pump(120); c.fm1_key(key, 0); c.pump(380)
+        c.fm1_tap("REC")                                     # finish: bar 1 goes to track 7
+        c.pump(3000)
+        return [53 + key for key in KEYS]               # FM-1 key 0 is F3 at the default octave
+
+    def test_a_wts_take_lands_on_native_track_7_only(self):
+        c = Chain(self.host, {}, hub=True)
+        self.addCleanup(c.close)
+        c.pump(1500)
+        c.rhythm_tap(8); c.rhythm_tap(1); c.pump(3000)       # Sample, then WTS on number 2
+        self.assertEqual(c.rhythm.status()["safe"], 1)
+        pitches = self.record(c)
+
+        self.assertEqual(c.fm1_value("hub_part_notes"), 3, "the FM-1 keeps the part")
+        self.assertEqual(c.rhythm.restarts, 1, c.hub_log_text())
+        self.assertEqual(c.rhythm.status()["result"], 2, "the module confirmed the write")
+        self.assertEqual([t for t, _ in c.rhythm.pattern_writes], [TRACK7])
+        row = c.rhythm.pattern_writes[0][1]
+        written = steps(row)
+        self.assertEqual([p for _, (p, _) in sorted(written.items())], pitches)
+        self.assertEqual({v for _, v in written.values()}, {100})
+        gaps = [b - a for a, b in zip(sorted(written), sorted(written)[1:])]
+        self.assertEqual(gaps, [4, 4], "half a beat apart at 120 bpm: four sixteenths")
+        self.assertEqual([row[5 * s] for s in range(16, 20)], [74, 81, 55, 49])
+
+        # Holding REC undoes the pass, and the empty bar 1 goes back on track 7 too.
+        c.rhythm_stop(); c.pump(200)
+        c.fm1_buttons("REC"); c.pump(1200); c.fm1_buttons()  # held REC
+        c.pump(3000)
+        self.assertEqual(c.fm1_value("hub_part_notes"), 0)
+        self.assertEqual(c.rhythm.restarts, 2, c.hub_log_text())
+        self.assertEqual([t for t, _ in c.rhythm.pattern_writes], [TRACK7, TRACK7])
+        self.assertEqual(steps(c.rhythm.pattern_writes[1][1]), {})
 
 
 if __name__ == "__main__":

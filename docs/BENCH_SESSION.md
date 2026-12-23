@@ -91,6 +91,8 @@ From [LAPTOP_FREE.md](LAPTOP_FREE.md), "Bench session before any code". **B1 dec
 
 **Standalone WAV timing (2.4):** When receiving live logical STATUS, the browser load line and native iPhone/Android sample and kit footers also report the last successful **Rhythm WAV** interval (file OPEN request to verified footer, excluding directory/project lookup) and the change in the **FM-1** render-miss counter over that interval. In-progress and aborted reads are labeled separately; old clients ignore the optional STATUS extension. The optional timing also travels over BLE; test the actual host-mode display connection separately. A zero miss delta is not proof of clean Rhythm audio. Record matching H2 output with and without a read, and keep first-load, cached paint, and revalidation distinct. This timing is not a physical measurement until captured on the owner's powered dock.
 
+**Clock-only file gate (2.4, #851):** Join the Rhythm while it is playing with Clock Tx on but without a new Start. A fresh unknown clock must block or cancel Packs/Preview reads; stop the Rhythm and retry without rebooting. If idle clocks continue after Stop, verify the read is permitted. Record whether the physical unit emits idle clock and whether any read interrupts audio. No SD writes.
+
 ### Optional H2 comparison for row 2.4 (#519)
 
 Record **the Rhythm's analog output** into the H2 with the same cabling, input gain,
@@ -232,6 +234,7 @@ Phase 2
   B6 Rhythm sends F8/FC? __      B7 drift after 5 min: ____ ms
   B3 4 s slot ____ s   30 s slot ____ s   project ____ s      B4 range read? __   B5 __
   B2 clicks? __                  B15 load ___ %  dropouts ___
+  B15 clock gate: mid-song F8/no Start refused __  explicit Stop retry __  idle F8 seen? __
   B9 save to pad ____ s
 Phase 3
   DSP idle ___ %  playing ___ %  8 voices ___ %  with FX ___ %

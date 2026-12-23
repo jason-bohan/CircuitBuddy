@@ -30,7 +30,7 @@ static struct {
     uint8_t header[112],seen[16],project_header[8],mask,group,streaming,bad;
     unsigned rx_len,row_count,expected,listed,counter,declared,received;
     uint32_t crc,deadline,quiet;
-    uint8_t in_frame;
+    uint8_t in_frame,explicit_stop;   /* FC observed on this link; FA/FB cancels that evidence */
     uint8_t swap_active,swap_pending,swap_row,swap_pack,swap_project,swap_slot,swap_ch,swap_new;
     uint8_t kit_pending,kit_loading,kit_ready,kit_hit,kit_held;
     char kit_names[8][49];
@@ -503,7 +503,7 @@ static void direct_drum_trim(int k1,int k2){
    is the only assignment; recheck settings before the single live CC8. */
 static int lib_playing(void);
 static int direct_swap_playing(void){
-    return lib_playing() || (cb_led_last_transport && plat_ms()-cb_led_last_transport<500u);
+    return lib_playing();
 }
 static int direct_swap_target(unsigned row,unsigned pack,unsigned project,unsigned slot,unsigned ch){
     if(!direct.connected || !direct.have_pack || !direct.known_project || !direct.have_map ||
@@ -804,6 +804,10 @@ static void hub_formant_cc(unsigned status,unsigned cc,unsigned v);
 static int direct_event(uint32_t pkt){
     unsigned cin=pkt&15,status=(pkt>>8)&255,key=(pkt>>16)&127,v=pkt>>24;
     if((pkt&0xf0)!=0)return 1; /* the Rhythm's USB MIDI port is cable zero */
+    if(cin==15){
+        if(status==252)direct.explicit_stop=1;
+        else if(status==250 || status==251)direct.explicit_stop=0;
+    }
     if(cin==11)hub_formant_cc(status,key,v);   /* Track 8's knobs, for its Formant page */
     if(cin>=4 && cin<=7){
         unsigned count=cin==4?3:cin-4;
