@@ -720,6 +720,15 @@ static void direct_finish_frame(unsigned n){
     if(direct.job==DR_PART_WRITE){hpf_reply(h,n);return;}
     if(h[7]==5){direct_fail("Rhythm refused SD read");return;}
     if(h[7]==4 && !direct.ack){
+        /* OPEN acknowledgements for save-side reads can follow external
+           Start in this drain, before the regular client polls. Give the
+           owning client its existing cancel/defer decision before sending
+           any directory or read command. Write jobs were handled above. */
+        if(lib_playing()){
+            if(direct.job==DR_KNOB_LIST || direct.job==DR_KNOB_READ){bp_store_poll();return;}
+            if(direct.job==DR_TAKE_LIST || direct.job==DR_TAKE_VERIFY){rs_poll();return;}
+            if(direct.job==DR_PART_LIST || direct.job==DR_PART_READ){hpf_poll();return;}
+        }
         direct.ack=1;
         uint8_t kind=direct_type();
         uint8_t dir[]={11,kind,(uint8_t)direct_file_pack(),2};

@@ -106,6 +106,117 @@ class HubResampleSaveGuard(unittest.TestCase):
         self.assertIn((5, c.card.pack, 1), c.card.reads, c.hub_log_text(20))
         self.assertEqual(c.fm1_value("take_status_hash"), text_hash("Saved 01_CB Take 01"))
 
+    def test_external_clock_before_preflight_open_ack_sends_no_list(self):
+        prefix = [240, 0, 32, 41, 1, 99, 3]
+        for status, stopped in ((0xfa, False), (0xfb, False), (0xf8, False), (0xf8, True)):
+            with self.subTest(status=status, stopped=stopped):
+                c, frames = self.take("00_Kick.wav")
+                before = dict(c.card.samples)
+                self.assertGreater(frames, 100)
+                if stopped:
+                    c._hub_in([0xfc]); c.pump(20)
+                answer = c.card.answer
+                held = []
+
+                def delay(msg, answer=answer, held=held):
+                    replies = answer(msg)
+                    if msg[:8] == prefix + [64] and not held:
+                        held.extend(replies or [])
+                        return []
+                    return replies
+
+                c.card.answer = delay
+                c.fm1_tap("SAVE")
+                for _ in range(25):
+                    c.pump(80)
+                    if held:
+                        break
+                self.assertTrue(held, c.hub_log_text(30))
+                self.assertTrue(c.card.session)
+                self.assertEqual(c.fm1_value("direct_job"), 13)
+                c.card.answer = answer
+                start = len(c.hub_log)
+                c._hub_in([status])
+                for packet in held:
+                    c._hub_in(packet)
+                c.pump(100)
+                sent = [m for _, way, m in c.hub_log[start:] if way == "F->R"]
+                if stopped:
+                    self.assertTrue(any(m[:8] == prefix + [11] for m in sent))
+                    c.pump(6000)
+                else:
+                    self.assertFalse(any(m[:8] == prefix + [11] for m in sent), sent)
+                    self.assertEqual(sent.count(prefix + [65, 247]), 1)
+                    self.assertFalse(c.card.session)
+                    self.assertEqual(c.fm1_value("direct_job"), 0)
+                    self.assertEqual(c.card.writes, [])
+                    self.assertEqual(c.card.samples, before)
+                    self.assertEqual(c.fm1_value("take_frames"), frames)
+                    c.pump(1000)
+                    self.assertEqual(c.card.writes, [])
+                    c._hub_in([0xfc]); c.pump(50)
+                    c._hub_in([0xf8]); c.pump(50)
+                    c.fm1_tap("SAVE"); c.pump(600)
+                    self.assertEqual(c.fm1_value("take_phase"), 2)
+                    self.assertEqual(c.card.writes, [])
+                    c.fm1_tap("SAVE"); c.pump(6000)
+                self.assertEqual(c.card.written, [(1, "01_CB Take 01.wav", True)])
+                self.assertEqual(c.fm1_value("take_status_hash"), text_hash("Saved 01_CB Take 01"))
+                self.assertEqual(c.fm1_value("take_frames"), frames)
+                self.assertEqual({k: c.card.samples[k] for k in before}, before)
+                c.close()
+
+    def test_external_start_before_readback_open_ack_keeps_take_unverified(self):
+        prefix = [240, 0, 32, 41, 1, 99, 3]
+        for nth in (3, 4):  # post-rename name listing, then WAV readback
+            with self.subTest(nth=nth):
+                c, frames = self.take("00_Kick.wav")
+                answer = c.card.answer
+                held = []
+                opens = 0
+
+                def delay(msg, answer=answer, nth=nth, held=held):
+                    nonlocal opens
+                    replies = answer(msg)
+                    if msg[:8] == prefix + [64]:
+                        opens += 1
+                        if opens == nth:
+                            held.extend(replies or [])
+                            return []
+                    return replies
+
+                c.card.answer = delay
+                c.fm1_tap("SAVE")
+                for _ in range(75):
+                    c.pump(80)
+                    if held:
+                        break
+                self.assertTrue(held, c.hub_log_text(30))
+                self.assertEqual(c.fm1_value("take_phase"), 9 if nth == 3 else 10)
+                self.assertEqual(c.fm1_value("direct_job"), 13 if nth == 3 else 23)
+                self.assertEqual(c.card.written, [(1, "01_CB Take 01.wav", True)])
+                before = dict(c.card.samples)
+                writes = len(c.card.writes)
+                start = len(c.hub_log)
+                c.card.answer = answer
+                c._hub_in([0xfa])
+                for packet in held:
+                    c._hub_in(packet)
+                c.pump(100)
+                sent = [m for _, way, m in c.hub_log[start:] if way == "F->R"]
+                self.assertFalse(any(m[:8] in (prefix + [1], prefix + [11]) for m in sent), sent)
+                self.assertEqual(sent.count(prefix + [65, 247]), 1)
+                self.assertFalse(c.card.session)
+                self.assertEqual(c.fm1_value("take_phase"), 0)
+                self.assertEqual(c.fm1_value("take_frames"), frames)
+                self.assertEqual(c.fm1_value("take_status_hash"), text_hash("Slot 01 unverified - keep take"))
+                self.assertEqual(c.card.writes[writes:], [])
+                self.assertEqual(c.card.samples, before)
+                c._hub_in([0xfc]); c.pump(1000)
+                self.assertEqual(c.card.writes[writes:], [])
+                self.assertEqual(c.card.samples, before)
+                c.close()
+
     def test_local_play_after_home_preserves_confirmed_take_save(self):
         prefix = [240, 0, 32, 41, 1, 99, 3]
         for stage in ("confirmation directory", "write header", "readback verification"):

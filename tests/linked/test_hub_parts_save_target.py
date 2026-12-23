@@ -57,6 +57,119 @@ class PartsSaveTarget(unittest.TestCase):
         c.fm1_tap("SAVE"); c.pump(2500)
         self.assertEqual(len(c.card.written), 1)
 
+    def test_external_clock_before_preflight_open_ack_sends_no_list(self):
+        prefix = [240, 0, 32, 41, 1, 99, 3]
+        for status, stopped in ((0xfa, False), (0xfb, False), (0xf8, False), (0xf8, True)):
+            with self.subTest(status=status, stopped=stopped):
+                c = self.rig()
+                before = dict(c.card.samples)
+                self.assertEqual(c.fm1_value("hub_part_notes"), 2)
+                if stopped:
+                    c._hub_in([0xfc]); c.pump(20)
+                answer = c.card.answer
+                held = []
+
+                def delay(msg, answer=answer, held=held):
+                    replies = answer(msg)
+                    if msg[:8] == prefix + [64] and not held:
+                        held.extend(replies or [])
+                        return []
+                    return replies
+
+                c.card.answer = delay
+                c.fm1_tap("SAVE")
+                for _ in range(25):
+                    c.pump(80)
+                    if held:
+                        break
+                self.assertTrue(held, c.hub_log_text(30))
+                self.assertTrue(c.card.session)
+                self.assertEqual(c.fm1_value("direct_job"), 16)
+                c.card.answer = answer
+                start = len(c.hub_log)
+                c._hub_in([status])
+                for packet in held:
+                    c._hub_in(packet)
+                c.pump(100)
+                sent = [m for _, way, m in c.hub_log[start:] if way == "F->R"]
+                if stopped:
+                    self.assertTrue(any(m[:8] == prefix + [11] for m in sent))
+                    c.pump(6000)
+                else:
+                    self.assertFalse(any(m[:8] == prefix + [11] for m in sent), sent)
+                    self.assertEqual(sent.count(prefix + [65, 247]), 1)
+                    self.assertFalse(c.card.session)
+                    self.assertEqual(c.fm1_value("direct_job"), 0)
+                    self.assertEqual(c.card.writes, [])
+                    self.assertEqual(c.card.samples, before)
+                    self.assertEqual(c.fm1_value("hub_part_notes"), 2)
+                    c.pump(1000)
+                    self.assertEqual(c.card.writes, [])
+                    c._hub_in([0xfc]); c.pump(50)
+                    c._hub_in([0xf8]); c.pump(50)
+                    c.fm1_tap("SAVE"); c.pump(4000)
+                self.assertEqual(len(c.card.written), 1, c.hub_log_text())
+                self.assertRegex(c.card.written[0][1], r"^\d\d_CB Parts 06-0001\.wav$")
+                self.assertTrue(c.card.written[0][2])
+                self.assertEqual(c.fm1_value("hub_part_notes"), 2)
+                self.assertEqual({k: c.card.samples[k] for k in before}, before)
+                c.close()
+
+    def test_external_start_before_backup_open_ack_sends_no_read(self):
+        c = self.rig()
+        prefix = [240, 0, 32, 41, 1, 99, 3]
+        for _ in range(2):
+            c.fm1_tap("SAVE"); c.pump(4000)
+        self.assertEqual(len(c.card.written), 2)
+        c.rhythm_pad(2); c.pump(80); c.rhythm_pad(2, 0); c.pump(200)
+        answer = c.card.answer
+        held = []
+        opens = 0
+
+        def delay(msg):
+            nonlocal opens
+            replies = answer(msg)
+            if msg[:8] == prefix + [64]:
+                opens += 1
+                if opens == 2:
+                    held.extend(replies or [])
+                    return []
+            return replies
+
+        c.card.answer = delay
+        c.fm1_tap("SAVE")
+        for _ in range(25):
+            c.pump(80)
+            if held:
+                break
+        self.assertTrue(held, c.hub_log_text(30))
+        self.assertEqual(c.fm1_value("direct_job"), 17)
+        self.assertTrue(c.card.session)
+        before = dict(c.card.samples)
+        writes = len(c.card.writes)
+        start = len(c.hub_log)
+        c.card.answer = answer
+        c._hub_in([0xfa])
+        for packet in held:
+            c._hub_in(packet)
+        c.pump(100)
+        sent = [m for _, way, m in c.hub_log[start:] if way == "F->R"]
+        self.assertFalse(any(m[:8] == prefix + [1] for m in sent), sent)
+        self.assertEqual(sent.count(prefix + [65, 247]), 1)
+        self.assertFalse(c.card.session)
+        self.assertEqual(c.fm1_value("direct_job"), 0)
+        self.assertEqual(c.card.writes[writes:], [])
+        self.assertEqual(c.card.samples, before)
+        self.assertEqual(c.fm1_value("hub_part_notes"), 3)
+        c.pump(1000)
+        self.assertEqual(c.card.samples, before)
+        c._hub_in([0xfc]); c.pump(50)
+        c._hub_in([0xf8]); c.pump(50)
+        c.fm1_tap("SAVE"); c.pump(4000)
+        self.assertEqual(len(c.card.written), 3)
+        self.assertRegex(c.card.written[-1][1], r"^\d\d_CB Parts 06-0003\.wav$")
+        self.assertEqual(c.fm1_value("hub_part_notes"), 3)
+
     def test_clock_during_prewrite_list_refuses_without_retry(self):
         c = self.rig()
         answer = c.card.answer
