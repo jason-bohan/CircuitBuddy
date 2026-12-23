@@ -722,10 +722,20 @@ function syncSurface() {
 syncSurface();
 await document.fonts.ready; redraw();
 
+let captureRequest = 0;
 $("file").addEventListener("change", async e => {
   const f = e.target.files[0]; if (!f) return;
-  const recording = createState(), bytes = new Uint8Array(await f.arrayBuffer());
+  const request = ++captureRequest;
+  let bytes;
+  try { bytes = new Uint8Array(await f.arrayBuffer()); }
+  catch {
+    if (request === captureRequest) $("status").textContent = `Could not read ${f.name}`;
+    return;
+  }
+  if (request !== captureRequest) return;
+  const recording = createState();
   const n = timed("decode", () => receive(recording, bytes));
+  if (!n) { $("status").textContent = `No display messages in ${f.name}`; return; }
   // Offline recordings are held pictures, not new buffers for incoming MIDI.
   setFollow(false, recording);
   $("status").textContent = `${f.name}: ${n} messages`;
@@ -751,6 +761,7 @@ $("mixer").addEventListener("click", () => {
   if (!mixerView) redraw();
 });
 function setFollow(value, held = null) {
+  captureRequest++; // A manual Follow change supersedes any outstanding file read.
   pendingDrawSince = null;
   follow = value;
   state = follow ? live : held ?? structuredClone(state);
