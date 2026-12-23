@@ -494,3 +494,40 @@ function crossingIntervals(samples){
 const noWowIntervals=crossingIntervals(vinylNoWow),wowIntervals=crossingIntervals(vinylWow);
 assert(Math.max(...noWowIntervals)-Math.min(...noWowIntervals)<.02);
 assert(Math.max(...wowIntervals)-Math.min(...wowIntervals)>1);
+
+// Edit mode keeps an explicit pack draft, not a new project latch or a
+// transient override. Each pad retains its own edited defaults.
+const draftFamily=new GridPerformance(()=>{}, {19:4,20:8},19,{mix:{default:100,min:0,max:100}});
+draftFamily.press(19);
+draftFamily.editDivision(19,2,true);
+draftFamily.editParameter(19,"mix",45,true);
+draftFamily.release(false,19);
+draftFamily.press(20);
+assert.equal(draftFamily.activeDivision,8);
+assert.equal(draftFamily.activeParameters.mix,100);
+draftFamily.release(false,20);
+draftFamily.press(19);
+assert.equal(draftFamily.activeDivision,2);
+assert.equal(draftFamily.activeParameters.mix,45);
+draftFamily.editDivision(19,1);
+draftFamily.editParameter(19,"mix",0);
+draftFamily.release(false,19);
+draftFamily.press(19);
+assert.equal(draftFamily.activeDivision,2);
+assert.equal(draftFamily.activeParameters.mix,45);
+const draft=draftFamily.packEditSnapshot();
+assert.deepEqual(draft,{"19":{division:2,params:{mix:45}}});
+draftFamily.reset();
+draftFamily.restoreLatch(true,19);
+assert.equal(draftFamily.activeParameters.mix,45);
+assert.equal(draftFamily.activeDivision,2);
+const restoredDraft=new GridPerformance(()=>{}, {19:4,20:8},19,{mix:{default:100,min:0,max:100}});
+assert(restoredDraft.validPackEdit(19,draft["19"],[1,2,4,8]));
+assert(!restoredDraft.validPackEdit(19,{division:77},[1,2,4,8]));
+assert(!restoredDraft.validPackEdit(20,{params:{mix:101}},[1,2,4,8]));
+assert(!restoredDraft.validPackEdit(19,{params:{foo:1}},[1,2,4,8]));
+assert(!restoredDraft.validPackEdit(22,draft["19"],[1,2,4,8]));
+restoredDraft.restorePackEdits(draft);
+restoredDraft.press(19);
+assert.equal(restoredDraft.activeDivision,2);
+assert.equal(restoredDraft.activeParameters.mix,45);

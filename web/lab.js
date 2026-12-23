@@ -1855,11 +1855,11 @@ function changeDial(i,target,value){
    // A held/latched effect can change while a dial is being dragged.
    // Never redirect its stale gesture to another effect or a mixer lane.
    if(!stockGridFxControls()||gridFamilies[gridMacroSelection()]!==target.family||target.family.activePad!==target.pad)return;
-   if(kind==="gridParameter"){target.family.editParameter(target.pad,target.key,v);render();return;}
+   if(kind==="gridParameter"){if(target.family.editParameter(target.pad,target.key,v,gridEditMode)&&gridEditMode)saveGridPackDraft();render();return;}
    const division=target.family.activeDivision,triplet=gridTripletDivisions.includes(division);
    const index=Math.max(0,(triplet?gridTripletDivisions:gridStraightDivisions).indexOf(division));
    const next=target.param==="Triplets"?(v?gridTripletDivisions:gridStraightDivisions)[index]:(triplet?gridTripletDivisions:gridStraightDivisions)[v];
-   target.family.editDivision(target.pad,next);render();return;
+   if(target.family.editDivision(target.pad,next,gridEditMode)&&gridEditMode)saveGridPackDraft();render();return;
  }
  if(kind==="monitorLevel"){
    if(view==="SampleRec"){sampleRecMonitorDb=v;setSampleRecMonitorGain();render();}
@@ -2843,6 +2843,38 @@ function moveGridMacroPage(delta){
  if(next!==gridMacroPage){cancelDials();gridMacroPage=next;render();}
 }
 let parkedStockGridLatch,stockGridSlots=DEFAULT_GRID_SLOTS,stockGridMapReady=!cardMode;
+let gridEditMode=false,gridDraftStorageFailed=false;
+const gridDraftKey=()=> "circuitbuddy.gridFx.sessionDraft.v1."+JSON.stringify([cardMode?packName:"browser",gridLayoutKey(stockGridSlots)]);
+function gridAllowedDivisions(family){
+ return family===repeatFX||family===performanceFX?[...gridStraightDivisions,...gridTripletDivisions]:family===reverserFX?gridStraightDivisions:[];
+}
+function gridPackDraftSnapshot(){return Object.assign({},...gridFamilies.map(family=>family.packEditSnapshot()));}
+function saveGridPackDraft(){
+ try{
+   sessionStorage.setItem(gridDraftKey(),JSON.stringify({version:1,layout:gridLayoutKey(stockGridSlots),pads:gridPackDraftSnapshot()}));
+   gridDraftStorageFailed=false;
+ }catch{gridDraftStorageFailed=true;}
+}
+function restoreGridPackDraft(){
+ const byFamily=gridFamilies.map(()=>({}));
+ gridDraftStorageFailed=false;
+ try{
+   if(stockMixerPersistence()&&stockGridMapReady){
+     const raw=sessionStorage.getItem(gridDraftKey());
+     if(raw){
+       const draft=JSON.parse(raw);
+       if(raw.length>20000||!draft||draft.version!==1||draft.layout!==gridLayoutKey(stockGridSlots)||
+          Object.keys(draft).sort().join(",")!=="layout,pads,version"||!draft.pads||typeof draft.pads!=="object"||Array.isArray(draft.pads))throw Error("Invalid draft");
+       for(const [key,edit] of Object.entries(draft.pads)){
+         const pad=Number(key),preset=presetOnGridPad(pad),family=preset&&gridFamilies[preset.index];
+         if(String(pad)!==key||!family||!family.validPackEdit(pad,edit,gridAllowedDivisions(family)))throw Error("Invalid draft slot");
+         byFamily[preset.index][pad]=edit;
+       }
+     }
+   }
+ }catch{for(const f of byFamily)for(const key of Object.keys(f))delete f[key];gridDraftStorageFailed=true;}
+ gridFamilies.forEach((family,index)=>family.restorePackEdits(byFamily[index]));
+}
 const emptyStockGridLatch=()=>({version:1,enabled:false,pads:[]});
 const defaultGridLayout=gridLayoutKey(DEFAULT_GRID_SLOTS);
 function stockGridMapInfo(){
@@ -2852,13 +2884,14 @@ function stockGridMapInfo(){
    "Custom pack Grid FX map · empty slots do nothing.";
  const page=gridMacroSelection(),preset=typeof page==="number"?presetOnGridPad(gridFamilies[page].activePad):null;
  const controlLabels={repeat:"Rate/Triplets/Wet-Dry",gater:"Rate/Triplets",reverser:"Rate",digitise:"Sample Reduction/Bitcrush",autofilter:"Rate/Shape/Depth/Filter/Frequency/Resonance",phaser:"Rate/Depth/Feedback/Centre",vinyl:"Wobble/Crackle/Hiss/Filter"};
- const macros=preset?preset.name+" · "+(controlLabels[preset.family]?controlLabels[preset.family]+" (temporary)":"Parameter editing unavailable"):page==="pan"?"Pan":"Level";
- return "Track mutes 1–8 · Macros: "+macros+". "+layout+" Up/Down pages active effects, Level and Pan. Pad 16 latches; SAVE stores original pad choices only.";
+ const macros=preset?preset.name+" · "+(controlLabels[preset.family]?controlLabels[preset.family]+(gridEditMode?" (pack draft)":" (temporary)"):"Parameter editing unavailable"):page==="pan"?"Pan":"Level";
+ return "Track mutes 1–8 · Macros: "+macros+". "+layout+" Up/Down pages active effects, Level and Pan. Pad 15 Edit "+(gridEditMode?"ON · pack draft":"OFF · performance")+"; pad 16 latches. Project SAVE stores pad choices; pack draft stays in this tab."+(gridDraftStorageFailed?" Session draft storage unavailable or invalid.":"");
 }
 function configureStockGridSlots(slots){
  stockGridSlots=slots;stockGridMapReady=true;
  const divisions=gridFamilyDivisions(stockMixerPersistence()?slots:DEFAULT_GRID_SLOTS);
  gridFamilies.forEach((family,i)=>{family.divisions=divisions[i];});
+ gridEditMode=false;restoreGridPackDraft();
 }
 function presetOnGridPad(number){
  const stock=stockMixerPersistence();
@@ -2886,7 +2919,7 @@ function releaseGridFamily(family,cancelled,pad){
  if(stockMixerPersistence()&&family.latchedPad!==before)dirty();
  paintGridPerformance();
 }
-let latchPad;
+let latchPad,gridEditPad;
 const performancePads=new Map(),cancelPerformancePads=[],gridMutePads=[],cancelGridMutes=[];
 for(let number=1;number<=32;number++){
  const b=el("button",effects,"pad",number===LATCH_PAD?"Latch":"");
@@ -2910,6 +2943,8 @@ for(let number=1;number<=32;number++){
        render();
      }
    }));
+ }else if(number===15){
+   gridEditPad=b;b.classList.add("grid-edit-pad");
  }else if(number===LATCH_PAD){
    latchPad=b;b.classList.add("latch-pad");b.setAttribute("aria-label","Pad 16 · Latch");
  }else if(number>=17){
@@ -2951,18 +2986,31 @@ function paintGridMutes(){
 }
 function paintGridPerformance(){
  const stock=stockMixerPersistence();
- if(!stock)for(const family of gridFamilies)if(family!==performanceFX&&family.active){family.reset();family.latch=performanceFX.latch;}
+ if(!stock){
+   gridEditMode=false;
+   for(const family of gridFamilies){
+     if(family.packEdits.size)family.restorePackEdits({});
+     if(family!==performanceFX&&family.active){family.reset();family.latch=performanceFX.latch;}
+   }
+ }
  for(const [number,pad] of performancePads){
    const preset=presetOnGridPad(number),family=preset&&gridFamilies[preset.index];
    pad.classList.remove("repeat-pad","reverser-pad","gater-pad","phaser-pad","vinyl-pad","digitise-pad","autofilter-pad");
    if(preset)pad.classList.add(preset.css);
    pad.disabled=!preset;
-   pad.textContent=preset?.label??"";
-   pad.setAttribute("aria-label",preset?`Pad ${number} · ${preset.label} ${preset.name}`:
+   const edit=stock&&family?.packEdits.get(number),division=edit?.division;
+   const label=division!==undefined?(gridTripletDivisions.includes(division)?"1/"+(division/1.5*4)+"T":"1/"+(division*4)):preset?.label??"";
+   if(edit)pad.dataset.packEdited="true";else delete pad.dataset.packEdited;
+   pad.textContent=label;
+   pad.setAttribute("aria-label",preset?`Pad ${number} · ${label} ${preset.name}${edit?" · Draft":""}`:
      `Pad ${number} · ${stock?(stockGridMapReady?"Empty":"Pack map unavailable"):"Not implemented"}`);
    pad.setAttribute("aria-pressed",String(family?.activePad===number));
    pad.classList.toggle("held",Boolean(family?.isHeld(number)));
  }
+ gridEditPad.disabled=!stock||!stockGridMapReady;
+ gridEditPad.textContent=stock?"Edit":"";
+ gridEditPad.setAttribute("aria-label",stock?"Pad 15 · Edit":"Pad 15 · Not implemented");
+ gridEditPad.setAttribute("aria-pressed",String(stock&&gridEditMode));
  latchPad.disabled=stock&&!stockGridMapReady;
  latchPad.setAttribute("aria-pressed",String(performanceFX.latch));
  paintGridMacroControls();
@@ -2980,8 +3028,13 @@ function cancelGridPerformanceHolds(){
  paintGridPerformance();paintGridMutes();
 }
 function leaveGridPerformance(){
+ gridEditMode=false;
  if(stockMixerPersistence())cancelGridPerformanceHolds();else clearGridPerformance();
 }
+gridEditPad.onclick=()=>{
+ if(gridEditPad.disabled||effects.hidden||cardBusy)return;
+ cancelDials();gridEditMode=!gridEditMode;paintGridPerformance();
+};
 latchPad.onclick=()=>{
  if(latchPad.disabled||effects.hidden)return;
  cancelDials();
@@ -2990,7 +3043,7 @@ latchPad.onclick=()=>{
  paintGridPerformance();if(stockMixerPersistence())dirty();
 };
 function clearGridPerformance(){
- gridMacroPage="volume";
+ gridMacroPage="volume";gridEditMode=false;
  for(const family of gridLifecycle)family.reset();
  cancelPerformanceHolds();
  cancelMixerMutes();for(const cancel of cancelGridMutes)cancel();paintGridPerformance();paintGridMutes();
@@ -5010,6 +5063,7 @@ if(cardMode && query.get("module")==="buddy-grid"){
      return label;
    }});
 }
+if(!cardMode)configureStockGridSlots(DEFAULT_GRID_SLOTS);
 $("fm").src="fm1.html";render();
 // Start alongside the project read. If warmup fails, Play retries on the live context.
 if(backbeat)rings.preload().catch(()=>{});
