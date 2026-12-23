@@ -2749,9 +2749,10 @@ const repeatFX=new GridPerformance((active,division)=>rig.setGridBeatRepeat(acti
 const reverserFX=new GridPerformance((active,division)=>rig.setGridReverser(active,division),REVERSER_DIVISIONS,REVERSER_PAD);
 const vinylFX=new GridPerformance((active,variant)=>rig.setGridVinyl(active,variant),VINYL_VARIANTS,VINYL_PAD);
 const phaserFX=new GridPerformance((active,variant)=>rig.setGridPhaser(active,variant),PHASER_VARIANTS,PHASER_PAD);
-const gridFamilies=[repeatFX,reverserFX,performanceFX,phaserFX,vinylFX];
+const digitiseFX=new GridPerformance(active=>rig.setGridDigitise(active),{},17);
+const gridFamilies=[repeatFX,reverserFX,performanceFX,phaserFX,vinylFX,digitiseFX];
 // Keep the established audio transition order when cancelling or resetting.
-const gridLifecycle=[performanceFX,repeatFX,reverserFX,phaserFX,vinylFX];
+const gridLifecycle=[performanceFX,repeatFX,reverserFX,phaserFX,vinylFX,digitiseFX];
 let parkedStockGridLatch,stockGridSlots=DEFAULT_GRID_SLOTS,stockGridMapReady=!cardMode;
 const emptyStockGridLatch=()=>({version:1,enabled:false,pads:[]});
 const defaultGridLayout=gridLayoutKey(DEFAULT_GRID_SLOTS);
@@ -2858,7 +2859,7 @@ function paintGridPerformance(){
  if(!stock)for(const family of gridFamilies)if(family!==performanceFX&&family.active){family.reset();family.latch=performanceFX.latch;}
  for(const [number,pad] of performancePads){
    const preset=presetOnGridPad(number),family=preset&&gridFamilies[preset.index];
-   pad.classList.remove("repeat-pad","reverser-pad","gater-pad","phaser-pad","vinyl-pad");
+   pad.classList.remove("repeat-pad","reverser-pad","gater-pad","phaser-pad","vinyl-pad","digitise-pad");
    if(preset)pad.classList.add(preset.css);
    pad.disabled=!preset;
    pad.textContent=preset?.label??"";

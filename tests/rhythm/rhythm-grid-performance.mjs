@@ -179,3 +179,33 @@ assert(!gridLatchMatchesMap({version:1,enabled:true,pads:[27]},custom));
 assert.equal(gridLatchSnapshot(DEFAULT_GRID_SLOTS,true,[27]).version,1);
 for(const badMap of [custom.slice(0,15),[...custom,"gater:4"],Array(16),Array(16).fill("constructor"),Array(16).fill("gater:99")])
   assert(!validGridSlots(badMap));
+
+// Digitise's listening model reduces sample rate and quantises both channels
+// independently. Other effects may coexist and project reset retires the hold.
+const digitiser=new Processor();
+const digitSend=data=>digitiser.port.onmessage({data});
+function digitRender(left,right){
+  const output=[new Float32Array(left.length),new Float32Array(right.length)];
+  digitiser.process([[Float32Array.from(left),Float32Array.from(right)]],[output]);
+  return output.map(channel=>Array.from(channel));
+}
+const ramp=Array.from({length:24},(_,i)=>i*.013+.021);
+const right=ramp.map(x=>-.7*x);
+digitSend({performanceDigitise:true});
+const crushed=digitRender(ramp,right);
+for(let i=0;i<ramp.length;i++){
+  const head=Math.floor(i/6)*6;
+  assert.equal(crushed[0][i],Math.round(ramp[head]*32)/32);
+  assert.equal(crushed[1][i],Math.round(right[head]*32)/32);
+}
+digitSend({performanceGater:true,gaterDivision:8});
+digitRender(Array(2500).fill(.4),Array(2500).fill(-.3));
+assert.deepEqual(digitRender([.4],[-.3]).flat().map(Math.abs),[0,0]);
+digitSend({performanceDigitise:false});
+assert.deepEqual(digitRender([.4],[-.3]).flat().map(Math.abs),[0,0],"release Digitise without removing the Gater gap");
+digitSend({performanceGater:false});
+assert.equal(digitRender([.123],[-.234])[0][0],Math.fround(.123));
+digitSend({performanceDigitise:true});
+digitRender([.8],[-.7]);
+digitSend({repeatHistoryReset:true});
+assert.equal(digitRender([.123],[-.234])[0][0],Math.fround(.123),"project reset leaves dry, not a prior sample");

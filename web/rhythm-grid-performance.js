@@ -21,6 +21,8 @@ const FAMILY_PRESETS=[
   ["gater","Gater","gater-pad",GATER_DIVISIONS,Object.fromEntries(Object.entries(GATER_DIVISIONS).map(([pad,division])=>[pad,`1/${division*4}`]))],
   ["phaser","Phaser","phaser-pad",PHASER_VARIANTS,PHASER_LABELS],
   ["vinyl","Vinyl","vinyl-pad",VINYL_VARIANTS,VINYL_LABELS],
+  // Digitise has no factory slot; this entry defines its custom-map preset only.
+  ["digitise","Digitise","digitise-pad",{0:1},{0:"Lo-fi"}],
 ];
 export const DEFAULT_GRID_SLOTS=Object.freeze(Array.from({length:16},(_,i)=>{
   const pad=i+17, [family,,,values]=FAMILY_PRESETS.find(([, , ,values])=>Object.hasOwn(values,pad));
@@ -42,7 +44,7 @@ export function validStockGridLatch(value){
   if(!value||typeof value!=="object"||![1,2].includes(value.version)||
      Object.keys(value).length!==(value.version===2?4:3)||
      !["version","enabled","pads"].every(k=>Object.hasOwn(value,k))||typeof value.enabled!=="boolean"||!Array.isArray(value.pads)||
-     value.pads.length>5||(!value.enabled&&value.pads.length))return false;
+     value.pads.length>FAMILY_PRESETS.length||(!value.enabled&&value.pads.length))return false;
   let slots=DEFAULT_GRID_SLOTS;
   if(value.version===2){
     if(!Object.hasOwn(value,"layout")||typeof value.layout!=="string"||value.layout.length>256)return false;

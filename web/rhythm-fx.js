@@ -16,6 +16,7 @@ class RhythmGridFX extends AudioWorkletProcessor {
     this.low=[0,0];this.held=[0,0];
     this.phaseState=[new Float32Array(4),new Float32Array(4)];
     this.phaserVariant=0;this.phaserState=[new Float32Array(4),new Float32Array(4)];this.phaserFeedback=[0,0];
+    this.digitiseActive=false;this.digitiseAge=0;this.digitiseHeld=[0,0];
     this.vinylVariant=0;this.vinylAge=0;
     this.vinylSize=Math.ceil(sampleRate*.028)+2;
     this.vinylHistory=[new Float32Array(this.vinylSize),new Float32Array(this.vinylSize)];
@@ -30,7 +31,7 @@ class RhythmGridFX extends AudioWorkletProcessor {
         // Do not clear legacy FX's separate rolling-history semantics.
         this.repeatArmed=false;this.repeatStart=null;this.repeatHistoryFloor=this.frame;
         this.reverseArmed=false;this.reverseStart=null;
-        this.vinylVariant=0;
+        this.vinylVariant=0;this.digitiseActive=false;this.digitiseAge=0;this.digitiseHeld.fill(0);
         return;
       }
       if(typeof data.performanceBeatRepeat==="boolean"){
@@ -74,6 +75,12 @@ class RhythmGridFX extends AudioWorkletProcessor {
         }
         return;
       }
+      if(typeof data.performanceDigitise==="boolean"){
+        if(data.performanceDigitise!==this.digitiseActive){
+          this.digitiseActive=data.performanceDigitise;this.digitiseAge=0;this.digitiseHeld.fill(0);
+        }
+        return;
+      }
       if(typeof data.performanceGater==="boolean"){
         if(!data.performanceGater)this.gaterStart=null;
         else {
@@ -103,7 +110,7 @@ class RhythmGridFX extends AudioWorkletProcessor {
   }
   process(inputs,outputs){
     const input=inputs[0],out=outputs[0];
-    const performing=this.gaterStart!==null,cc=performing?44:(this.repeatArmed||this.reverseArmed||this.phaserVariant||this.vinylVariant)?0:this.cc;
+    const performing=this.gaterStart!==null,cc=performing?44:(this.repeatArmed||this.reverseArmed||this.phaserVariant||this.vinylVariant||this.digitiseActive)?0:this.cc;
     const slice=Math.max(1,Math.round(this.beat/(performing?this.gaterDivision:4)));
     for(let i=0;i<out[0].length;i++,this.frame++){
       if(this.repeatArmed&&this.repeatStart===null&&this.frame-this.repeatHistoryFloor>=this.repeatLength)this.captureRepeat();
@@ -160,6 +167,13 @@ class RhythmGridFX extends AudioWorkletProcessor {
           this.vinylCrackle[ch]*=vinylHeavy?.93:.88;
           y=(vinylHeavy?.87:.95)*this.vinylTone[ch]+hiss+this.vinylCrackle[ch];
         }
+        // Stock custom Digitise listening model: independently quantise the
+        // current stereo mix and hold it for six frames. Its phase is local
+        // to activation; other performance effects do not reset it.
+        if(this.digitiseActive){
+          if(this.digitiseAge%6===0)this.digitiseHeld[ch]=Math.round(y*32)/32;
+          y=this.digitiseHeld[ch];
+        }
         switch(cc){
           case 39:
             if(Math.floor(this.frame/slice)%2)y=h[(pos+this.size-slice)%this.size];
@@ -189,6 +203,7 @@ class RhythmGridFX extends AudioWorkletProcessor {
         }
         out[ch][i]=y;
       }
+      if(this.digitiseActive)this.digitiseAge++;
     }
     return true;
   }
