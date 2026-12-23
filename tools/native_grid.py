@@ -114,6 +114,20 @@ class NativeGrid:
                 self.rows[track] = new
         cpu.mem_write(0x3f4, struct.pack("<I", 0x44000000 | seq << 16 | (1 if ok else 2)))
 
+    def _wts_held_pads(self):
+        # This memory layout belongs strictly to IMAGE_SHA256 above: SDK
+        # MC_RAM=0x100, grid.c struct grid's 32-byte header and packed
+        # three-byte press records after the LED/table storage at offset 200.
+        header = self.cpu.mem_read(0x100, 32)
+        if (self.exited or not self.running or (header[0], header[1], header[5]) != (1, 1, 1)
+                or any(header[i] for i in (8, 13, 15, 18, 19, 20, 30))):
+            return []
+        records = self.cpu.mem_read(0x1c8, 32 * 3)
+        active = [i for i in range(32) if records[3 * i] & 1]
+        if len(active) != 1 or (records[3 * active[0] + 1] >> 6) < 2:
+            return []
+        return active
+
     def apply(self, cmd):
         kind = cmd.get("kind")
         if kind == "panel":
@@ -122,10 +136,10 @@ class NativeGrid:
                 raise ValueError("Expected integer panel input")
             if not ((group == 2 and index in (*range(10), 13, 14, 16, 17, 19, 20, 25, 26) and value in (0, 1))
                     or (group == 1 and 0 <= index < 32 and (value == 0 or 257 <= value <= 511))
-                    or (group == 5 and index in (1, 3) and 0 < abs(value) <= 16)):
+                    or (group == 5 and index in (0, 1, 3) and 0 < abs(value) <= 16)):
                 raise ValueError("Unknown panel input")
             if group == 5:
-                # Start and Length are relative turns; the guest ABI reads its low 16 bits as signed.
+                # Relative Pitch, Start/Velocity and Length turns use signed low 16 bits.
                 value &= 0xffff
         elif kind == "step":
             pos = cmd.get("step")
@@ -150,6 +164,10 @@ class NativeGrid:
             replies = sdk_answer(self, data, tuple(range(8)), 7)
             self._frame()
             return dict(self.snapshot(), sdk=replies)
+        # Macro zero otherwise becomes a generic Tune/mixer message. Permit it
+        # only when the real module confirms the single held WTS note editor.
+        if kind == "panel" and group == 5 and index == 0 and not self._wts_held_pads():
+            raise ValueError("Unknown panel input")
         if self.exited or not self.running:
             return self.snapshot()
         if kind == "panel":
@@ -170,6 +188,7 @@ class NativeGrid:
                       base=status[11], safe=status[13], module=self.running, restarts=self.restarts,
                       pads=[[leds[k] for k in self.channels[i:i+3]] for i in range(0, 96, 3)],
                       numbers=[leds[k] for k in self.channels[96:104]],
+                      wtsHeldPads=self._wts_held_pads(),
                       midi=self.midi, notes=self.notes, edits=self.edits)
         self.midi, self.notes, self.edits = [], [], []
         return result

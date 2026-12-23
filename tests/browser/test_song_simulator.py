@@ -215,6 +215,114 @@ class SongCardTest(unittest.TestCase):
 
     @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"),
                          "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
+    def test_buddy_grid_pitch_and_velocity_target_held_wts_note(self):
+        from native_grid import IMAGE_SHA256
+        from playwright.sync_api import expect, sync_playwright
+
+        def edge(group, index, value=None):
+            def matches(response):
+                request = response.request
+                if request.method != "POST" or "/api/simulator/native-grid?" not in response.url:
+                    return False
+                data = request.post_data_json
+                return (data.get("kind"), data.get("group"), data.get("index")) == ("panel", group, index) and (
+                    value is None or data.get("value") == value)
+            return matches
+
+        song = sim.new_backbeat()
+        with tempfile.TemporaryDirectory() as card, sync_playwright() as pw:
+            folder = Path(card, "00_Buddy", "Buddy Backbeat")
+            sim.project_store.save(folder, song, sim.IDENTITY)
+            with sim.server_for(card, 0, native_grid=True) as server:
+                thread = threading.Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    with pw.chromium.launch(executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None) as browser:
+                        page = browser.new_page(viewport={"width":1440, "height":1150})
+                        page.goto(f"http://127.0.0.1:{server.server_port}/")
+                        native = page.locator("#nativeGrid")
+                        expect(native).to_have_attribute("data-image", IMAGE_SHA256)
+                        sample = native.get_by_role("button", name="Sample Sample Mode")
+                        two = native.get_by_role("button", name="Number 2", exact=True)
+                        macros = native.locator(".macros .dial:not(.global-knob)")
+                        pitch_input = macros.nth(0).locator("input")
+                        velocity = macros.nth(1).locator("input")
+                        expect(pitch_input).to_be_disabled()
+                        sample.hover()
+                        with page.expect_response(edge(2, 8, 1)):
+                            page.mouse.down()
+                        with page.expect_response(edge(2, 1, 1)) as selected:
+                            two.press("Enter")
+                        self.assertIn(0x0977af, selected.value.json()["midi"])
+                        with page.expect_response(edge(2, 8, 0)):
+                            page.mouse.up()
+                        expect(native.locator("output").last).to_contain_text("Slot 2 · WTS")
+                        expect(pitch_input).to_be_disabled()
+                        expect(velocity).to_be_disabled()
+                        for row, index in ((4,24),(2,8)):
+                            with page.expect_response(edge(1,index,0)) as added:
+                                native.get_by_role("button",name=f"Row {row} pad 1",exact=True).click()
+                        before = added.value.json()["pads"]
+                        d4 = native.get_by_role("button", name="Row 2 pad 1", exact=True)
+                        d4.hover()
+                        with page.expect_response(edge(1,8)):
+                            page.mouse.down()
+                        expect(pitch_input).to_be_enabled()
+                        expect(pitch_input).to_have_attribute("aria-label","Pitch")
+                        expect(velocity).to_be_enabled()
+                        expect(velocity).to_have_attribute("aria-label","Velocity")
+                        with page.expect_response(edge(5,0,1)) as changed:
+                            pitch_input.press("ArrowUp")
+                        self.assertEqual([n for n in changed.value.json()["midi"] if n & 255 in (0xaa,0xa6)],
+                                         [0x013eaa,0x413ea6])
+                        with page.expect_response(edge(5,1,16)) as louder:
+                            velocity.press("End")
+                        self.assertEqual([n for n in louder.value.json()["midi"] if n & 255 in (0xaa,0xa7)],
+                                         [0x013faa,0x503fa7])
+                        with page.expect_response(edge(1,8,0)) as released:
+                            page.mouse.up()
+                        after = released.value.json()["pads"]
+                        self.assertNotEqual(after[0],before[0])
+                        self.assertNotEqual(after[8],before[8])
+                        self.assertEqual(after[24:26],before[24:26])
+                        expect(pitch_input).to_be_disabled()
+                        expect(velocity).to_be_disabled()
+                        # Physical Macro 2 pointer turn, now against the moved note.
+                        moved_pad = native.get_by_role("button", name="Row 1 pad 1", exact=True)
+                        moved_pad.focus()
+                        with page.expect_response(edge(1,0)):
+                            page.keyboard.down("Space")
+                        expect(velocity).to_be_enabled()
+                        knob = macros.nth(1).locator("i")
+                        knob.hover()
+                        box = knob.bounding_box()
+                        x,y = box["x"]+box["width"]/2, box["y"]+box["height"]/2
+                        page.mouse.down()
+                        with page.expect_response(edge(5,1,-16)) as quieter:
+                            page.mouse.move(x,y+16)
+                        self.assertEqual([n for n in quieter.value.json()["midi"] if n & 255 in (0xaa,0xa7)],
+                                         [0x013faa,0x303fa7])
+                        page.mouse.up()
+                        with page.expect_response(edge(1,0,0)):
+                            page.keyboard.up("Space")
+                        with page.expect_response(edge(2,8,0)):
+                            sample.click()
+                        expect(pitch_input).to_be_disabled()
+                        expect(velocity).to_have_attribute("aria-label","Start")
+                        attempts = []
+                        page.on("request",lambda request: attempts.append(request.post_data_json)
+                                if request.method=="POST" and "/api/simulator/native-grid?" in request.url else None)
+                        pitch_input.evaluate("(input)=>{input.value=80;input.dispatchEvent(new Event('input'));}")
+                        page.wait_for_timeout(150)
+                        self.assertFalse(any(d.get("kind")=="panel" and d.get("group")==5 and d.get("index")==0
+                                             for d in attempts))
+                        self.assertEqual(sim.project_store.load(folder, sim.IDENTITY)[0],song)
+                finally:
+                    server.shutdown()
+                    thread.join()
+
+    @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"),
+                         "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
     def test_buddy_grid_mixer_note_targets_bass_and_k1_changes_arp(self):
         from playwright.sync_api import expect, sync_playwright
         from native_grid import IMAGE_SHA256

@@ -144,6 +144,47 @@ class NativeGridMacroInput(unittest.TestCase):
                              (before["running"], before["page"], before["revision"]))
             self.assertFalse(any(n & 255 in (0xaa, 0xa8) for n in edge(5, 3, -16)["midi"]))
 
+    def test_pitch_then_velocity_targets_only_the_held_wts_note(self):
+        with self.panel() as command:
+            def edge(group, index, value):
+                return self.accepted(command, kind="panel", group=group, index=index, value=value)
+
+            self.assertEqual(command(kind="panel", group=5, index=0, value=1)[0], 400)
+            edge(2, 8, 1)
+            self.assertIn(0x0977af, edge(2, 1, 1)["midi"])
+            edge(2, 1, 0)
+            edge(2, 8, 0)
+            for pad in (24, 8):
+                edge(1, pad, 448)
+                edge(1, pad, 0)
+            before = self.accepted(command, kind="frame")
+            self.assertEqual(command(kind="panel", group=5, index=0, value=1)[0], 400)
+            edge(1, 8, 448)
+            moved = edge(5, 0, 1)
+            self.assertEqual([n for n in moved["midi"] if n & 255 in (0xaa, 0xa6)],
+                             [0x013eaa, 0x413ea6])
+            self.assertEqual(moved["wtsHeldPads"], [8])
+            louder = edge(5, 1, 16)
+            self.assertEqual([n for n in louder["midi"] if n & 255 in (0xaa, 0xa7)],
+                             [0x013faa, 0x503fa7])
+            edge(1, 8, 0)
+            after = self.accepted(command, kind="frame")
+            self.assertEqual(after["wtsHeldPads"], [])
+            self.assertNotEqual(after["pads"][0], before["pads"][0])
+            self.assertNotEqual(after["pads"][8], before["pads"][8])
+            self.assertEqual(after["pads"][24:26], before["pads"][24:26])
+            self.assertEqual(command(kind="panel", group=5, index=0, value=-1)[0], 400)
+            edge(1, 0, 448)
+            self.assertEqual(edge(1, 24, 448)["wtsHeldPads"], [])
+            self.assertEqual(command(kind="panel", group=5, index=0, value=-1)[0], 400)
+            edge(1, 24, 0)
+            edge(1, 0, 0)
+            edge(2, 8, 1)
+            edge(2, 8, 0)
+            edge(1, 8, 448)
+            self.assertEqual(command(kind="panel", group=5, index=0, value=-1)[0], 400)
+            edge(1, 8, 0)
+
     def test_rejects_invalid_detents_and_unsupported_macros(self):
         with self.panel() as command:
             for group, index, value in (
