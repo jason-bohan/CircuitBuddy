@@ -1,10 +1,10 @@
+import {CB_SYSEX_HEADER} from "./sysex.js";
 // Publishes the Buddy Mixer state the bridge really has, for web/mixer.html.
 // Read-only: it never changes a level, routing or audio path. Everything it reports
 // comes from either the FM-1 mixer or observed Rhythm CCs (native send amounts).
 // Missing reads are null, never guesses.
 export const MIXER_CHANNEL="circuitbuddy-mixer";
 export const ENGINES=["Empty","Drum kit","WTS","Resample","Bass","Chord","FM","Organ","Formant"];
-const cb=[240,125,67,66];
 
 function openChannel(){
   if(typeof BroadcastChannel==="undefined")return null;
@@ -118,14 +118,14 @@ export function mixerFeed({request=()=>{},trims=()=>{},trim=()=>{},onLineIn=()=>
     // Every SysEx the bridge sends the FM-1. A project load (80) resets every FM-1 slot
     // trim, so what was read before no longer holds until it is read again.
     sent(data){
-      if(data.length===9 && data[4]===80 && cb.every((b,i)=>data[i]===b)){
+      if(data.length===9 && data[4]===80 && CB_SYSEX_HEADER.every((b,i)=>data[i]===b)){
         const key=data[5]*128+data[6];
         if(key!==project || data[7]){project=key;state.levels.fill(null);publish();trims();}
       }
     },
     // Every mixer SysEx (107) the FM-1 sent to the bridge.
     message(data){
-      if(data[4]!==107 || !cb.every((b,i)=>data[i]===b) || data.at(-1)!==247)return;
+      if(data[4]!==107 || !CB_SYSEX_HEADER.every((b,i)=>data[i]===b) || data.at(-1)!==247)return;
       if(data.length===8 && data[5]===4 && data[6]<2){
         state.mixerOpen=!!data[6];
         // Closing the overlay stops meter sampling. A reopen needs a new snapshot.

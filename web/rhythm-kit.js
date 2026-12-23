@@ -1,3 +1,4 @@
+import {CB_SYSEX_HEADER, cbSysex, encode7bit21, encodeAsciiLabel} from "./sysex.js";
 import {rhythmDirectory, rhythmProjects, fetchRhythmProject, fetchRhythmSample, wavePreview, cropRhythmWave, saveRhythmTake} from "./rhythm-sample.js";
 import {isRhythm} from "./scan-midi.js";
 import {hitPacket} from "./drum-kit.js";
@@ -6,8 +7,7 @@ export function* packPcm16Chunks(samples,chunkSize=160){
   for(let i=0;i<samples.length;i+=chunkSize){
     const chunk=[],end=Math.min(i+chunkSize,samples.length);
     for(let j=i;j<end;j++){
-      const n=samples[j]&65535;
-      chunk.push(n&127,(n>>7)&127,n>>14);
+      chunk.push(...encode7bit21(samples[j]&65535));
     }
     yield chunk;
   }
@@ -108,7 +108,7 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
     fmEpoch++;
     fmKitQueued=false;fmKitWarning="";fmKitRetry=false;
     if(fmKitPack!==null && fmReady()){
-      try{fm.send([240,125,67,66,55,127,247]);}catch{}
+      try{fm.send(cbSysex(55,127));}catch{}
     }
     fmKitPack=null;fmKitSlots.clear();fmKitPoolUsed=0;
   }
@@ -139,7 +139,7 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
       if(current!==fmEpoch || !fmReady() || pack!==targetPack)return;
       if(fmKitPack!==targetPack){
         fmKitQueued=false;
-        fm.send([240,125,67,66,55,targetPack,247]);
+        fm.send(cbSysex(55,targetPack));
         fmKitPack=targetPack;fmKitSlots.clear();fmKitPoolUsed=0;
       }
       for(const slot of slots){
@@ -160,12 +160,12 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
         // Test the converted length before allocating; never shorten a required sound.
         if(frames>KIT_POOL_FRAMES-fmKitPoolUsed)continue;
         const samples=kitPcmAtDeviceRate(wav,parsed,frames);
-        fm.send([240,125,67,66,56,targetPack,slot,frames&127,(frames>>7)&127,(frames>>14)&127,247]);
+        fm.send(cbSysex(56,targetPack,slot,...encode7bit21(frames)));
         let sentChunks=0;
         for(const chunk of packPcm16Chunks(samples)){
           if(interactiveCount>0)await waitForInteractive();
           if(current!==fmEpoch || !fmReady() || pack!==targetPack)return;
-          fm.send([240,125,67,66,58,targetPack,slot,...chunk,247]);
+          fm.send(cbSysex(58,targetPack,slot,...chunk));
           if(++sentChunks%8===0)await new Promise(r=>setTimeout(r,4));
         }
         if(current!==fmEpoch || !fmReady() || pack!==targetPack)return;
@@ -256,14 +256,14 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
     show(0);
   }
   function mark(ch){
-    const t=tracks[ch];fm.send([240,125,67,66,53,ch,t.slot,t.start,t.length,247]);
+    const t=tracks[ch];fm.send(cbSysex(53,ch,t.slot,t.start,t.length));
   }
   // Replace the native pad labels and invalidate the old miniature generation.
   // The selected tile name is also rendered in the LCD's wide detail row.
   function kitStatus(text){
-    const label=Array.from(text,c=>c.charCodeAt(0));
-    fm.send([240,125,67,66,59,0,label.length,...label,0,0,0,0,0,0,0,247]);
-    fm.send([240,125,67,66,94,...label,247]);
+    const label=encodeAsciiLabel(text);
+    fm.send(cbSysex(59,0,label.length,...label,0,0,0,0,0,0,0));
+    fm.send(cbSysex(94,...label));
   }
   function enterKit(){
     if(!binding || kitEntry?.checking)return;
@@ -308,9 +308,9 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
         const p=wavePreview(wav,100).peaks;
         peaks.set(row.id,Array.from({length:100},(_,i)=>p[Math.floor(i*p.length/100)]).flat().map(v=>Math.round((v+32768)*127/65535)));
       }
-      const name=Array.from(row.name.slice(0,95),c=>Math.min(127,c.charCodeAt(0)));
+      const name=encodeAsciiLabel(row.name,95);
       console.info("[rhythm-kit] show cmd 52 track",ch+1,"slot",slot,row.name);
-      fm.send([240,125,67,66,52,ch,slot,extraKit?0:t.start,extraKit?127:t.length,name.length,...name,...peaks.get(row.id),pack,247]);
+      fm.send(cbSysex(52,ch,slot,extraKit?0:t.start,extraKit?127:t.length,name.length,...name,...peaks.get(row.id),pack));
       report("Rhythm track "+(ch+1)+" · "+row.name);
     }).catch(e=>{if(current===epoch){selectedSlot=-1;report(e.message);}})
       .finally(()=>{endInteractive();if(current===epoch)loadingRow=false;});
@@ -322,23 +322,23 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
     ++epoch;loadingRow=false;synthSelected=false;selected=ch;selectedSlot=tracks[ch]?.slot??-1;
     const slots=Array.from({length:8},(_,i)=>refs?refs[i]:sampleAt(i));
     const signature=JSON.stringify([pack,slots,layout?.shape,layout?.positions]);
-    if(mapActive && signature===mapSignature){fm.send([240,125,67,66,61,ch,heldMask&127,heldMask>>7,247]);return;}
+    if(mapActive && signature===mapSignature){fm.send(cbSysex(61,ch,heldMask&127,heldMask>>7));return;}
     mappedSlots=slots;
     mapSignature=signature;
     mapActive=true;
-    if(layout)fm.send([240,125,67,66,63,layout.shape,0,...layout.positions,247]);
-    const data=[240,125,67,66,59,ch];
+    if(layout)fm.send(cbSysex(63,layout.shape,0,...layout.positions));
+    const body=[ch];
     for(let t=0;t<8;t++){const ref=refs?refs[t]:sampleAt(t);
       const name=(refs||extraKit) && ref===null?"Empty":rows.find(r=>r.id===ref)?.name??("Sound "+(t+1));
-      const chars=Array.from(name.slice(0,48),c=>c.charCodeAt(0)>=32 && c.charCodeAt(0)<127?c.charCodeAt(0):63);data.push(chars.length,...chars);}
-    fm.send([...data,247]);
-    if(projectName)fm.send([240,125,67,66,94,...Array.from(projectName,c=>c.charCodeAt(0)),247]);
-    fm.send([240,125,67,66,61,ch,heldMask&127,heldMask>>7,247]);
+      const chars=encodeAsciiLabel(name,48);body.push(chars.length,...chars);}
+    fm.send(cbSysex(59,...body));
+    if(projectName)fm.send(cbSysex(94,...encodeAsciiLabel(projectName)));
+    fm.send(cbSysex(61,ch,heldMask&127,heldMask>>7));
   }
   async function padOverview(d){
     const map=mappedSlots,pad=d[7],slot=map[pad],id=pack;
     if(kitEntry || !mapActive || pad>=8 || !map.length)return;
-    const reply=pairs=>fm.send([240,125,67,66,93,d[5],d[6],pad,...pairs,247]);
+    const reply=pairs=>fm.send(cbSysex(93,d[5],d[6],pad,...pairs));
     if(!rows.some(r=>r.id===slot)){reply([]);return;}
     if(miniatures.has(slot)){reply(miniatures.get(slot));return;}
     if(readingMiniature)return; // the FM-1 retries missing pads
@@ -372,12 +372,12 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
         :"Rhythm project change detected. Once it switches, follow the current project to edit its pads.");
       return false;
     }
-    if(d.length===7 && [240,125,67,66,89].every((v,i)=>v===d[i]) && (d[5]===1 || d[5]===2) && d[6]===247){
+    if(d.length===7 && [...CB_SYSEX_HEADER,89].every((v,i)=>v===d[i]) && (d[5]===1 || d[5]===2) && d[6]===247){
       polyPort=output();polyVersion=d[5];reportedDriveFallback=false;return true;
     }
     if(d[0]===175 && (d[1]===114||d[1]===113)){
       heldMask=d[1]===114?(heldMask&128)|d[2]:(heldMask&127)|((d[2]&1)<<7);
-      if(mapActive && selected>=0)fm.send([240,125,67,66,61,selected,heldMask&127,heldMask>>7,247]);return true;
+      if(mapActive && selected>=0)fm.send(cbSysex(61,selected,heldMask&127,heldMask>>7));return true;
     }
     if(d[0]===175 && d[1]===119)mapActive=false;
     if(d[0]===175 && d[1]===116 && d[2]>=1 && d[2]<=8){kitMap(d[2]-1);return true;}
@@ -465,7 +465,7 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
     const [lo,hi,id,ch,slot,dest,inLo,inHi,outLo,outHi]=d.slice(5,-1);
     const start=inLo+128*inHi,end=outLo+128*outHi;
     const message=text=>{
-      if(fm.state!=="disconnected")fm.send([240,125,67,66,70,lo,hi,...Array.from(text.slice(0,46),c=>c.charCodeAt(0)&127),247]);
+      if(fm.state!=="disconnected")fm.send(cbSysex(70,lo,hi,...encodeAsciiLabel(text,46)));
     };
     if(saving){message("Save already in progress");return;}
     if(!sourceWav || id!==pack || selected!==ch || sampleAt(ch)!==slot || !tracks[dest] || start>=end){

@@ -91,4 +91,18 @@ static void wts_home_scan_number(unsigned scan) {
     }
     cv_blit(144,171);
 }
+
+static void panel_scan(uint16_t accent){
+    char n[16],shape[20],slot[20];
+    unsigned scan=cb_scan;
+    panel_value(slot,"SLOT ",wts_focus?wts_focus+2:2,"");
+    panel_header("ENGINE","WTS",accent,slot);
+    unsigned index=1+(scan*7+63)/127;
+    panel_value(shape,"SHAPE ",index," / 8");
+    wts_home_led_title(shape);
+    wts_home_tunnel(scan,accent);
+    cb_number(index,n);panel_control(0,"Shape",n,-1,accent);
+    panel_control(1,"K2 Scan","",scan,accent);
+    wts_home_scan_number(scan);
+}
 #endif

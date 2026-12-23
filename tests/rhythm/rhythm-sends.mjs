@@ -23,7 +23,7 @@ function offlineGraph() {
       return {duration:n/sampleRate,getChannelData(ch){return values[ch];}};
     },
     createBufferSource() {const n=newVoice();voices.push(n);return n;},
-    createGain:()=>by("gain"),createStereoPanner:()=>by("pan"),
+    createGain:()=>by("gain"),createStereoPanner:()=>by("pan"),createChannelMerger:()=>by("merger"),
     createBiquadFilter:()=>by("filter"),createWaveShaper:()=>by("drive"),
     createDelay(maximum){const n={...by("delay"),maximum};delays.push(n);return n;},
     createConvolver(){const n=by("room");rooms.push(n);return n;},
@@ -52,12 +52,13 @@ assert.equal(sendRoom.gain.value,126/127);
 assert.equal(delays.length,1);
 assert.equal(rooms.length,1);
 const [delay]=delays, [room]=rooms;
-assert.equal(delay.maximum,1);
+assert(delay.maximum>=2.7,"delay capacity covers dotted quarter swung at 40 BPM");
 assert.equal(delay.delayTime.value,.25,"eighth-note at 120 BPM");
-assert.equal(sendDelay.edges[0],delay);
+const delayInput=sendDelay.edges[0];
+assert.equal(delayInput.edges[0],delay,"stable return input connects to the current delay graph");
 assert.equal(sendRoom.edges[0],room);
 assert.equal(room.normalize,false);
-const [damping, delayWet]=delay.edges;
+const damping=delay.edges.find(node=>node.type==="lowpass"),delayWet=delay.edges.find(node=>node.type==="gain");
 const [feedback]=damping.edges;
 assert(feedback.gain.value>0 && feedback.gain.value<.4,"bounded feedback");
 assert.deepEqual(feedback.edges,[delay]);
@@ -77,7 +78,7 @@ assert.equal(room0.gain.value,0,"first live turn ramps from dry");
 assert.deepEqual(room0.gain.events,[[88/127,1,.012]]);
 assert.deepEqual(delay0.gain.events,[[55/127,1,.012]]);
 assert.equal(room0.edges[0],room);
-assert.equal(delay0.edges[0],delay);
+assert.equal(delay0.edges[0],delayInput);
 assert.equal(rooms.length+delays.length,2,"all lanes share just one return of each type");
 assert.deepEqual(sendDelay.gain.events,[]);
 assert.deepEqual(sendRoom.gain.events,[],"other lane playing identical sample unaffected");
@@ -93,6 +94,41 @@ rig.tempo(0);
 rig.tempo(999);
 rig.tempo(NaN);
 assert.deepEqual(delay.delayTime.events,[[.5,1,.012],[.75,1,.012],[.125,1,.012]],"credible bounded tempo controls");
+
+// Preset switching rebuilds only the delay graph, not lane taps or Reverb.
+rig.setRhythmDelayPreset(7);
+assert.equal(sendDelay.edges[0],delayInput);
+assert.equal(delay0.edges[0],delayInput);
+assert.equal(sendRoom.edges[0],room);
+assert.equal(rooms.length,1);
+assert.equal(delay.edges.length,0,"old echo/feedback disconnected");
+const newDelays=delays.slice(-2);
+assert(newDelays.every(node=>node.delayTime.value===.0625),"two 16th ping-pong nodes at 240 BPM");
+assert.equal(delayInput.edges[0].edges[0],newDelays[0]);
+const feedback0=newDelays[0].edges.find(node=>node.type==="lowpass").edges[0];
+const feedback1=newDelays[1].edges.find(node=>node.type==="lowpass").edges[0];
+assert.equal(feedback0.edges[0],newDelays[1]);
+assert.equal(feedback1.edges[0],newDelays[0]);
+
+// A performance preview uses its own temporary lane path, retaining the
+// original routes and sharing the stable returns. Ended voices release taps.
+rig.setRhythmMix(7,{volume:65,pan:.3});
+rig.stockSampleTuning=()=>true;
+const preview=rig.drum(0,127,2,sample,7,{previewMix:{volume:20,pan:-1,delay:40,reverb:0}});
+const previewGain=chain(preview,5),previewPanner=previewGain.edges[0];
+assert.notEqual(previewGain,lane7);
+assert.equal(previewGain.gain.value,.2*Math.SQRT2);
+assert.equal(previewPanner.pan.value,-1);
+assert.equal(previewPanner.edges[0],rig.filter);
+const tap=previewPanner.edges[1];
+assert.equal(tap.gain.value,40/127);
+assert.equal(tap.edges[0],delayInput);
+assert.deepEqual(panner7.edges,[dry,sendDelay,sendRoom]);
+preview.onended();
+assert.deepEqual(previewGain.edges,[]);
+assert.deepEqual(previewPanner.edges,[]);
+assert.deepEqual(tap.edges,[]);
+assert.deepEqual(panner7.edges,[dry,sendDelay,sendRoom]);
 
 const next=offlineGraph();
 next.rig.setRhythmSends(4,{reverb:1});

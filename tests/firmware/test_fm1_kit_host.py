@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_chord_engine import hz, run, sysex, tone_energy
+from test_chord_engine import hz, run, sample, sysex, tone_energy, values
 
 CMD_KIT_RETIRE = 55
 CMD_KIT_ALLOC = 56
@@ -351,6 +351,59 @@ class Fm1KitHostTest(unittest.TestCase):
         ]
         out, _, _ = run(script)
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+
+    def test_cb_roll_knobs_browse_notes_and_hold_edits(self):
+        # Jason's layout (2026-12-23): while browsing the roll, K1 moves left/right and K2 up/down
+        # to the nearest note; SEL (Go CR) takes the Rhythm to the pick. K1/K2 edit Gate and
+        # Velocity only while a note is held on the Rhythm. K3 picks Overdub/Replace, K4 is Scan.
+        hx = lambda *b: "sysex f0 " + " ".join(f"{v:02x}" for v in b) + " f7"
+        roll = [0] * 32
+        for step, pitch in ((2, 60), (5, 64), (9, 67), (12, 62)):
+            roll[2 * step], roll[2 * step + 1] = pitch, 6
+        segs = [v for step, pitch in ((2, 60), (5, 64), (9, 67), (12, 62)) for v in (pitch, step * 6, 6, 1)]
+        held = lambda step, pitch, serial: hx(0x7d, 0x43, 0x42, 64, serial, 0, 1, step, pitch, 6, 0, *segs)
+        pick = lambda step, pitch: [f"expect cb_detail_step {step}", f"expect cb_detail_pitch {pitch}", "expect cb_roll_held 0"]
+        script = [
+            "wait 20",
+            hx(0x7d, 0x43, 0x42, 65, 2, 2),                 # Track 3 WTS
+            hx(0x7d, 0x43, 0x42, 57, 4, 0, 0, 0, 0, 127, 0, 0, 1, *roll),
+            "wait 20",
+            "expect cb_page 10",
+            "sysex_out",
+            "spin K1 1", "wait 5", *pick(2, 60),              # nothing picked: the first note
+            "expect_sysex F0 7D 43 42 5A 02 02 3C F7",          # the bridge follows the pick, with its pitch
+            "spin K1 1", "wait 5", *pick(5, 64),
+            "spin K1 -2", "wait 5", *pick(12, 62),             # left past the first note: round the bar
+            "spin K2 1", "wait 5", *pick(5, 64),               # up: the nearest note above
+            "spin K2 2", "wait 5", *pick(9, 67),               # the top note: it stays there
+            "spin K2 -3", "wait 5", *pick(2, 60),
+            "expect cb_detail_gate 6",                         # browsing moves, it does not edit
+            sample("cb_scan"),
+            "spin K4 5", "wait 5",
+            sample("cb_scan"),
+            "spin K3 1", "wait 5",                             # Replace: the take mode, not a Scan lock
+            sample("cb_scan"),
+            "sysex_out",
+            "tap SEL", "wait 10",
+            "expect_sysex F0 7D 43 42 5B 02 02 3C F7",          # Go CR at the pick
+            # A pad held on the Rhythm (the bridge's SysEx 64 detail): K1 Gate, K2 Velocity.
+            held(9, 67, 1), "wait 5",
+            "expect cb_roll_held 1",
+            "spin K1 3", "spin K2 -6", "wait 5",
+            "expect cb_detail_step 9", "expect cb_detail_gate 9", "expect cb_detail_vel 90",
+            # Released: the bridge's focus goes back to the FM-1's pick, which keeps browsing.
+            held(2, 60, 2), "wait 5",
+            "expect cb_roll_held 0",
+            "spin K1 1", "wait 5", *pick(5, 64),
+            held(5, 64, 3), "wait 5",                          # the bridge echoes the pick
+            "expect cb_roll_held 0",
+            "spin K2 1", "wait 5", *pick(9, 67),
+        ]
+        out, _, _ = run(script)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        scans = values(out.stdout, "cb_scan")
+        self.assertEqual(scans[1] - scans[0], 5, "K4 turns Scan")
+        self.assertEqual(scans[2], scans[1], "K3 with nothing held leaves Scan alone")
 
 
 if __name__ == "__main__":

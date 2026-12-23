@@ -23,7 +23,9 @@ export function drumRecordPosition(visits,heard,quantised){
 
 export function writeDrumRecordTap(hit,velocity,slot){
   const bit=1<<slot;
-  if(!hit.on)return {on:true,velocity,repeats:1,...(slot?{microSteps:bit}:{})};
+  if(!hit.on)return {on:true,velocity,repeats:1,...(slot?{microSteps:bit}:{}),
+    ...(hit.stockMacroAutomation?{stockMacroAutomation:hit.stockMacroAutomation}:{}),
+    ...(hit.stockMixerAutomation?{stockMixerAutomation:hit.stockMixerAutomation}:{})};
   let mask=hit.microSteps;
   if(mask===undefined&&slot){
     mask=0;
@@ -33,4 +35,26 @@ export function writeDrumRecordTap(hit,velocity,slot){
   if(mask!==undefined)mask|=bit;
   if(hit.velocity===velocity&&mask===hit.microSteps)return hit;
   return {...hit,velocity,...(mask===undefined?{}:{microSteps:mask})};
+}
+
+// One assigned sample per step (all micro hits use that sample). Recording a
+// sample replaces the note probability/pitch/slice, not existing macro automation.
+export function writeSampleFlipRecordTap(hit,velocity,slot,sound){
+  const tap=writeDrumRecordTap(hit,velocity,slot);
+  const next={...hit,...tap,sampleFlip:sound};
+  delete next.probability;delete next.samplePitch;delete next.sampleSlice;
+  if(!hit.on){
+    if(tap.microSteps===undefined)delete next.microSteps;
+    delete next.muted;
+  }
+  return next;
+}
+
+
+// A chromatic key auditions the track's current sample, so a newly recorded
+// note replaces old sample overrides but preserves its step automation.
+export function writeKeyboardRecordTap(hit,velocity,slot,pitch){
+  const next={...writeDrumRecordTap(hit,velocity,slot),samplePitch:pitch};
+  delete next.sampleFlip;delete next.sampleSlice;
+  return next;
 }

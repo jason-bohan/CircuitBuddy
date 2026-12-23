@@ -5,6 +5,14 @@ export const LOGICAL_REQUEST = Uint8Array.of(0xF0, 0x7D, 0x46, 0x53, 0x02, 0xF7)
 export const MSG = {HELLO: 0x10, PAGE: 0x11, TITLE: 0x12, KNOBS: 0x13, TRANSPORT: 0x14, STATUS: 0x15, ENGINE: 0x16,
   MARKERS: 0x20, PEAKS: 0x21, CURSOR: 0x22, DESTINATION: 0x23, VIEW: 0x24, PHRASE: 0x30, RACK: 0x31, KIT: 0x32, PADPEAKS: 0x33, PADNAME: 0x34, BUDDY: 0x35};
 export const CURSOR_NONE = 0x3FFF;
+// Buddy Play's 81 presets fall into Play's six categories, one Rhythm pack each
+// (tools/stage_buddy_play.py), in firmware/buddy-play-names.h order: [category, first preset].
+// BUDDY carries the preset, so the category needs no FM-1 bytes; the pack number differs per card.
+export const BUDDY_CATEGORIES = [["Lead", 0], ["Bass", 10], ["Pad", 25], ["Keys", 46], ["SFX", 59], ["Kits", 71]];
+export function buddyCategory(preset) {
+  if (!(preset >= 0 && preset <= 80)) return "";
+  return BUDDY_CATEGORIES.findLast(([, first]) => preset >= first)[0];
+}
 const PHRASE_NOTES = 512;
 
 export function createState() {

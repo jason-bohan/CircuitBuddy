@@ -24,7 +24,26 @@ The fixture commits only verified bytes at rename (`written` keeps
 import struct
 import zlib
 
-FILE = (0x00, 0x20, 0x29, 0x01, 0x63, 0x03)
+try:
+    from tools.rhythm_sysex import (
+        RHYTHM_FILE_SYSEX_ID,
+        build_file_sysex,
+        decode_u32_nibbles,
+        encode_u32_nibbles,
+        pack_7bit,
+        unpack_7bit,
+    )
+except ImportError:
+    from rhythm_sysex import (
+        RHYTHM_FILE_SYSEX_ID,
+        build_file_sysex,
+        decode_u32_nibbles,
+        encode_u32_nibbles,
+        pack_7bit,
+        unpack_7bit,
+    )
+
+FILE = RHYTHM_FILE_SYSEX_ID
 PROJECT_SIZE = 0x29484
 SLOTS_AT, VOLUME_AT, TRACK_STRIDE = 0x28CEC, 0x28D30, 41
 TUNE_AT = 0x28D20                  # each track's Tune, then Start (web/rhythm-kit.js)
@@ -91,7 +110,7 @@ class SyntheticCard:
         """A write step, when writes are accepted: its 04 answer, or None if it isn't one."""
         if cmd == 0x01 and len(body) >= 20 and body[11] == 1:
             ident = body[8:11]
-            size = sum(d << (28 - 4 * i) for i, d in enumerate(body[12:20]))
+            size = decode_u32_nibbles(body[12:20])
             self._upload = {"ident": ident, "size": size, "data": bytearray(), "crc": None}
             return [reply(0x04, digits(0) + ident)]
         up = self._upload
@@ -99,7 +118,7 @@ class SyntheticCard:
             up["data"] += unpack7(body[11:])
             return [reply(0x04, body[:8] + up["ident"])]
         if up and cmd == 0x03 and body[8:11] == up["ident"]:
-            up["crc"] = sum(d << (28 - 4 * i) for i, d in enumerate(body[11:19]))
+            up["crc"] = decode_u32_nibbles(body[11:19])
             if not self._valid_upload(up):
                 self._upload = None
                 return [reply(0x05, body[:8] + up["ident"] + [9])]
@@ -180,29 +199,7 @@ class SyntheticCard:
         return []
 
 
-def reply(cmd, data):
-    return [0xF0, *FILE, cmd, *data, 0xF7]
-
-
-def digits(n):
-    """Eight big-endian nibbles."""
-    return [(n >> (28 - 4 * i)) & 15 for i in range(8)]
-
-
-def unpack7(data):
-    """pack7 undone: each group's top-bits byte, then up to seven low-7-bit bytes."""
-    out = bytearray()
-    for at in range(0, len(data), 8):
-        group = data[at:at + 8]
-        out.extend(b | (((group[0] >> j) & 1) << 7) for j, b in enumerate(group[1:]))
-    return bytes(out)
-
-
-def pack7(data):
-    """Each 7 bytes as a byte of their top bits, then their low 7 bits."""
-    out = []
-    for at in range(0, len(data), 7):
-        group = data[at:at + 7]
-        out.append(sum((b >> 7) << j for j, b in enumerate(group)))
-        out.extend(b & 127 for b in group)
-    return out
+reply = build_file_sysex
+digits = encode_u32_nibbles
+unpack7 = unpack_7bit
+pack7 = pack_7bit

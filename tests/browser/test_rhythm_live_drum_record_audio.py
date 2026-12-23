@@ -34,10 +34,12 @@ class RhythmLiveDrumRecord(unittest.TestCase):
                             tracks[1].stockStepLength=16;
                             tracks[1].stockStart=10;tracks[1].stockEnd=10;
                             steps[3]={on:true,velocity:54,repeats:1,gate:3,probability:8};
-                            const hits=[],drum=rig.drum.bind(rig);
+                            steps[74].stockMacroAutomation={0:98};steps[74].stockMixerAutomation={volume:55,pan:-20,delay:40};
+                            const hits=[],drum=rig.drum.bind(rig),mixEvents=[],mix=rig.scheduleRhythmMix.bind(rig);
+                            rig.scheduleRhythmMix=(lane,values,at)=>{mixEvents.push({lane,values});mix(lane,values,at);};
                             rig.drum=(...args)=>{hits.push(args);return drum(...args);};
                             window.drumRecProbe={
-                              state:()=>steps.map(hit=>({...hit})),hits,
+                              state:()=>steps.map(hit=>({...hit})),hits,mixEvents,
                               async heard(args){
                                 const ctx=new OfflineAudioContext(1,24000,48000);
                                 const probe=new rig.constructor({stockSampleTuning:()=>true});
@@ -80,7 +82,8 @@ class RhythmLiveDrumRecord(unittest.TestCase):
                     page.wait_for_function("drumRecProbe.state()[74].on")
                     changed=page.evaluate("drumRecProbe.state()")
                     self.assertEqual(changed[3],{**original[3],"velocity":64})
-                    self.assertEqual(changed[74],{"on":True,"velocity":96,"repeats":1})
+                    self.assertEqual(changed[74],{"on":True,"velocity":96,"repeats":1,"stockMacroAutomation":{"0":98},
+                                                      "stockMixerAutomation":{"volume":55,"pan":-20,"delay":40}})
                     self.assertEqual([i for i,x in enumerate(changed) if x!=original[i]],[3,74])
                     self.assertFalse(page.evaluate("Boolean(localStorage.getItem('circuitbuddy.pattern.v3'))"))
 
@@ -111,6 +114,9 @@ class RhythmLiveDrumRecord(unittest.TestCase):
                         self.assertTrue(hits)
                         self.assertTrue(all(a[1]==velocity for a in hits))
                         self.assertGreater(page.evaluate("(args)=>drumRecProbe.heard(args)",hits[0]),.01)
+                        if lane==1:
+                            self.assertTrue(all(a[3][0]==98 for a in hits))
+                            self.assertIn({"lane":1,"values":{"volume":55,"pan":-.2,"delay":40}},page.evaluate("drumRecProbe.mixEvents"))
             finally:
                 server.shutdown()
                 thread.join(timeout=2)

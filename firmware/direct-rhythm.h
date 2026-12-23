@@ -99,6 +99,8 @@ static int hpf_read_done(void);
 static unsigned hpf_read_slot(void);
 static void hpf_reply(const uint8_t *h,unsigned n);
 static void hpf_poll(void);
+static void hpf_job_cut(void);
+static int hpf_busy(void);
 static void hpf_failed(void);
 static void hpf_reset(void);
 static void hpf_project(void);
@@ -714,7 +716,7 @@ static int direct_event(uint32_t pkt){
             direct.kit_ready=0;cb_direct_kit=1;cb_enter(CB_KIT);
         }
         if(direct.known_project && !direct.kit_ready && !direct.kit_loading && !direct.kit_pending && !direct_writing()){
-            if(direct.job!=DR_IDLE){direct_end();direct.quiet=plat_ms()+250;}
+            if(direct.job!=DR_IDLE && !hpf_busy()){hpf_job_cut();direct_end();direct.quiet=plat_ms()+250;}
             direct.kit_pending=1;cb_dirty=1;
         }
         cb_kit_dirty=1;return 1;
@@ -725,7 +727,7 @@ static int direct_event(uint32_t pkt){
         if(v>=1 && v<=8){direct.wanted=v;direct_cached(v-1);}
         else if(v>=9 && v<=15){
             direct.wanted=0;
-            if(direct.job!=DR_IDLE && !direct_writing()){direct_end();direct.quiet=plat_ms()+250;}
+            if(direct.job!=DR_IDLE && !direct_writing() && !hpf_busy()){hpf_job_cut();direct_end();direct.quiet=plat_ms()+250;}
         }
         return 1;
     }
@@ -749,8 +751,36 @@ static int direct_event(uint32_t pkt){
         if(direct.job!=DR_IDLE && !direct_writing())direct_fail("Project changed - tap again");
         hpf_project();   /* the parts in RAM were the old project's; load this one's */
     }
+    /* The hardware publishes coarse Start/Length on its native track channel.
+       Fine CC 86/87 are not the displayed 7-bit markers. A shared channel
+       cannot name a single row; don't apply its value to an arbitrary lane. */
+    if((status&240)==176 && (key==22 || key==23) && direct.have_pack && v<128){
+        unsigned row=8;
+        for(unsigned i=0;i<8;i++)if(direct.channels[i]==(status&15)){
+            if(row<8)return 1;
+            row=i;
+        }
+        if(row<8){
+            if(direct.have_map && direct.known_project){
+                uint8_t *marker=key==22?&direct.start[row]:&direct.length[row];
+                *marker=(uint8_t)v;
+                if(cb_page==CB_DRUM && cb_direct_view==1 && cb_kit_pack==direct.pack &&
+                   cb_drum_track==row && cb_drum_slot==direct.slot[row]){
+                    if(key==22)cb_start=(uint8_t)v;else cb_length=(uint8_t)v;
+                    cb_dirty=1;
+                }
+            }
+            return 1;   /* a native drum CC must not also reach an FM-1 synth on this channel */
+        }
+    }
     if((status&240)==176 && key==8 && direct.have_pack && v<128){
         for(unsigned i=0;i<8;i++)if(direct.channels[i]==(status&15)){
+            if(direct.have_map && cb_page==CB_DRUM && cb_direct_view==1 &&
+               cb_kit_pack==direct.pack && cb_drum_track==i && cb_drum_slot!=v){
+                /* Don't leave the previously verified peaks visible after a
+                   live sample change. A new SD read requires another tap. */
+                direct_retire_wave();direct_status("Sample changed - tap row");
+            }
             if(direct.have_map && direct.slot[i]!=v){
                 if(direct.kit_loading){direct_end();direct.quiet=plat_ms()+250;}
                 direct_kit_clear();

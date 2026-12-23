@@ -8,9 +8,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from chain import Chain, build_serve_host  # noqa: E402
-from test_mixer_chain import CARD, VOLUMES, kit_trim  # noqa: E402
+from test_mixer_chain import CARD, kit_trim  # noqa: E402
 from test_kit_layout_chain import CB_KIT, DEFAULT, PATTERN_SETTINGS, THREE_THREE_TWO  # noqa: E402
-from test_kit_modes_chain import OVERDUB_KEY, REC, REPLACE, REPLACE_KEY, SAMPLE  # noqa: E402
+from test_kit_modes_chain import OVERDUB_KEY, REC, REPLACE, REPLACE_KEY  # noqa: E402
 
 try:
     import unicorn  # noqa: F401
@@ -320,11 +320,23 @@ class HubKitChain(unittest.TestCase):
         # Roadmap item 9: over the bridge, web/jacquard-record.js kitControl stages the saved
         # layout and restarts the module. On the hub the FM-1 does it (firmware/hub-layout.h).
         c = self.start()
+        c.card.accept_writes = True
+        c.to_bridge("rhythm", [0xcf, 5])
+        c.pump(100)
         c.rhythm_tap(PATTERN_SETTINGS)
+        c.pump(200)
         c.rhythm_tap(1)                 # 3-3-2
+        c.pump(200)
         c.rhythm_tap(PATTERN_SETTINGS)  # editing ends: Buddy Grid says the layout is saved
-        c.pump(300)
+        c.pump(1000)
         self.assertEqual(self.positions(), THREE_THREE_TWO)
+        # Retain the layout in the confirmed project's file, not an anonymous
+        # previous-link cache. An unplug alone cannot prove which project loaded.
+        self.assertEqual(self.value("cb_page"), CB_KIT)
+        c.fm1_tap("SAVE")
+        c.pump(4000)
+        self.assertEqual(len(c.card.written), 1)
+        baseline_writes = list(c.card.writes)
         # The Rhythm powers off and on (here: its USB link drops, and its module loads again from
         # the card): Buddy Grid boots with the default layout and doesn't announce it.
         c.fm1_cmd("usbh unplug", lambda t: t.startswith(("ok", "fail")))
@@ -334,9 +346,11 @@ class HubKitChain(unittest.TestCase):
         c.fm1_cmd("usbh plug Circuit_Rhythm", lambda t: t.startswith(("ok", "fail")))
         c.pump(1500)
         self.assertEqual(c.rhythm.restarts, 0)
+        c.to_bridge("rhythm", [0xcf, 5])  # reselect the saved project after the link returns
+        c.pump(100)
         c.rhythm_tap(SAMPLE)
         c.rhythm_tap(0)                 # the idle kit comes to the front
-        c.pump(3000)
+        c.pump(4000)
         self.assertEqual(c.rhythm.restarts, 1, c.hub_log_text()[-4000:])
         self.assertEqual(self.positions(), THREE_THREE_TWO, "Buddy Grid announced the saved layout")
         self.assertEqual(self.value("layout_shape"), 1)
@@ -346,7 +360,7 @@ class HubKitChain(unittest.TestCase):
         c.pump(1500)
         self.assertEqual(c.rhythm.restarts, 1)
         self.assertEqual(c.rhythm.pattern_writes, [])
-        self.assertEqual(c.card.writes, [])
+        self.assertEqual(c.card.writes, baseline_writes)
 
     def test_save_on_finger_drums_keeps_the_layout_on_the_card(self):
         # The layout rides in the project's parts file (hub-parts-file.h, flags bit 1). After

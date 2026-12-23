@@ -51,9 +51,20 @@ namespace Antmicro.Renode.Peripherals.SD
             {
                 prevCmd = lastCmd;
                 lastCmd = value & 0x3Fu;
+                commandGeneration++;
                 if(lastCmd == 17 || lastCmd == 18) DmaReadSeeded = false;
             }
             base.WriteDoubleWord(offset, value);
+            if(offset == 0xC)
+            {
+                icrSinceCommand = false;
+                drainPending = false;
+            }
+            else if(offset == 0x38)
+            {
+                icrSinceCommand = true;
+                if(drainPending) StartDrain();
+            }
             if(offset == 0x2C && (value & 0xBu) == 9u && (lastCmd == 24 || lastCmd == 25))
             {
                 Machine.LocalTimeSource.ExecuteInNearestSyncedState(_ => { if(DmaWriteActive) DMAReceive.Blink(); });
@@ -62,10 +73,54 @@ namespace Antmicro.Renode.Peripherals.SD
 
         protected override void ReadCard(SDCard card, uint size)
         {
-            base.ReadCard(card, size);
-            if(!DmaReadActive) return;
-            // The base loop compares its index to a queue length that shrinks
-            // on each synchronous DMA burst. Drain any remaining real bytes.
+            if(!DmaReadActive)
+            {
+                base.ReadCard(card, size);
+                Note(size, ReadDataBuffer.Count, -1);
+                return;
+            }
+            // A DMA read: queue the block, as STM32SDMMC.ReadCard does, but hold the DMA until
+            // the driver has cleared the command flags. The data phase is scheduled for the
+            // nearest synced state, which can come before the driver's ICR write of 0x7FF after
+            // CMDREND; that write then cleared DATAEND and the read never completed (7474,
+            // 2026-12-23: the sample upload stopped at 3.137 s waiting on a read of 0x101400).
+            // On the hardware a 512-byte block takes far longer than that poll.
+            foreach(var b in card.ReadData(size)) ReadDataBuffer.Enqueue(b);
+            Note(size, ReadDataBuffer.Count, ReadDataBuffer.Count);
+            if(icrSinceCommand) StartDrain(); else { drainPending = true; FallbackDrain(commandGeneration, 0); }
+        }
+
+        // A driver that never writes ICR after the command still gets its data, a few synced states later.
+        private void FallbackDrain(uint generation, int step)
+        {
+            Machine.LocalTimeSource.ExecuteInNearestSyncedState(_ =>
+            {
+                if(!drainPending || generation != commandGeneration) return;
+                if(step < FallbackSteps) { FallbackDrain(generation, step + 1); return; }
+                FallbackDrains++;
+                StartDrain();
+            });
+        }
+
+        public ulong FallbackDrains { get; private set; }
+        private const int FallbackSteps = 16;
+
+        private void StartDrain()
+        {
+            drainPending = false;
+            var generation = commandGeneration;
+            Machine.LocalTimeSource.ExecuteInNearestSyncedState(_ =>
+            {
+                if(generation != commandGeneration || !DmaReadActive) return;
+                Drain();
+                if(ReadDataBuffer.Count != 0) ScheduleDrain(0);
+            });
+        }
+
+        // The base loop compares its index to a queue length that shrinks
+        // on each synchronous DMA burst. Drain any remaining real bytes.
+        private void Drain()
+        {
             int previous;
             do
             {
@@ -75,6 +130,35 @@ namespace Antmicro.Renode.Peripherals.SD
             }
             while(ReadDataBuffer.Count < previous);
         }
+
+        // If the stream was not ready, try again at later synced states until the FIFO drains,
+        // the transfer is no longer a DMA read, or a new command replaces it.
+        private void ScheduleDrain(int attempt)
+        {
+            var generation = commandGeneration;
+            Machine.LocalTimeSource.ExecuteInNearestSyncedState(_ =>
+            {
+                if(generation != commandGeneration || !DmaReadActive || ReadDataBuffer.Count == 0) return;
+                LateDrains++;
+                Drain();
+                if(ReadDataBuffer.Count != 0 && attempt < MaxDrainAttempts) ScheduleDrain(attempt + 1);
+            });
+        }
+
+        private bool drainPending;
+        private bool icrSinceCommand;
+        public ulong LateDrains { get; private set; }
+
+        // The last reads, for diagnosis: "cmd arg size queued left" (left -1: not a DMA read)
+        public string RecentReads => string.Join("; ", recentReads);
+        private void Note(uint size, int queued, int left)
+        {
+            recentReads.Enqueue(string.Format("{0} {1:x} {2} {3} {4}", lastCmd, lastArg, size, queued, left));
+            while(recentReads.Count > 12) recentReads.Dequeue();
+        }
+        private readonly System.Collections.Generic.Queue<string> recentReads = new System.Collections.Generic.Queue<string>();
+        private const int MaxDrainAttempts = 100000;
+        private uint commandGeneration;
 
         public bool DmaWriteActive => (lastCmd == 24 || lastCmd == 25) && (base.ReadDoubleWord(0x2C) & 0xAu) == 8u && WriteDataLeft != 0;
         public bool DmaReadSeeded { get; set; }

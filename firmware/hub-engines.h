@@ -30,24 +30,27 @@ static void hub_drum(unsigned pitch,unsigned velocity){
     plat_midi_send((velocity?9u:8u)|((velocity?0x90u:0x80u)+ch)<<8|(60u<<16)|(velocity<<24),TO_USB);
 }
 /* The hub's kit page for a Drum Kit slot: the dock's read-only view of the pack's kit. */
-static void hpf_job_cut(void);       /* hub-parts-file.h: a parts load cut short loads again */
 static void hub_kit_view(void){
     if(!cb_direct_kit || cb_page!=CB_KIT){direct.kit_ready=0;cb_direct_kit=1;cb_enter(CB_KIT);}
     if(direct.known_project && !direct.kit_ready && !direct.kit_loading && !direct.kit_pending && !direct_writing()){
-        if(direct.job!=DR_IDLE){hpf_job_cut();direct_end();direct.quiet=plat_ms()+250;}
+        if(direct.job!=DR_IDLE && !hpf_busy()){hpf_job_cut();direct_end();direct.quiet=plat_ms()+250;}
         direct.kit_pending=1;
     }
     cb_kit_dirty=1;cb_dirty=1;
 }
 static int hub_kind(unsigned slot){return slot>=2 && slot<=7 && track_kind[slot-2]>=1 && track_kind[slot-2]<=7;}
-static void hub_note(unsigned slot,unsigned pitch,unsigned velocity){
+static void hub_note_scan(unsigned slot,unsigned pitch,unsigned velocity,unsigned scan){
     unsigned kind=slot==1?2u:track_kind[slot-2];
     if(slot!=1 && kind==1)hub_drum(pitch,velocity);
     else if(slot==1 && track_two_bass_armed)bass_note(BASS_TRACK_TWO_SLOT,pitch,velocity,TRACK_TWO_BASS_OWNER);
     else if(kind==4)bass_note(slot-2,pitch,velocity,2);
     else if(kind==3){if(velocity)track_trigger(slot-2,pitch,velocity);}
-    else if(kind)synth_arp_key(slot,kind,pitch,velocity,1);
+    else if(kind){
+        if(kind==2 && velocity && pitch>=29 && pitch<=103)wts_hit_scan[slot-1][pitch-29]=(uint8_t)scan;
+        synth_arp_key(slot,kind,pitch,velocity,1);
+    }
 }
+static void hub_note(unsigned slot,unsigned pitch,unsigned velocity){hub_note_scan(slot,pitch,velocity,0);}
 static unsigned hub_pitch(unsigned key,unsigned octave){
     return 29u+(unsigned)cb_bound(12*((int)octave-2)+(int)key,103-29);
 }
@@ -55,7 +58,8 @@ static void hub_release(void){
     for(unsigned k=0;k<25;k++)if((hub_pads&(1u<<k)) && hub_focus)hub_note(hub_focus,hub_pitch(k,hub_pads_at),0);
     hub_pads=0;
 }
-static void hub_reset(void){hub_release();hub_focus=0;}
+static void hp_drop_focus(void);
+static void hub_reset(void){hub_release();hub_focus=0;hp_drop_focus();}
 /* Choose engine on the hub offers what the FM-1 plays alone: Drum Kit, then WTS to Organ. */
 static void hub_step(int sel){cb_slot_kind=1+cb_bound((int)cb_slot_kind-1+sel,6);}
 static void hub_choose(void){
@@ -90,8 +94,12 @@ static int hub_event(unsigned status,unsigned key,unsigned v){
     if(hub_formant_event(status,key,v))return status==0xaf && key==119?0:1;   /* Formant on Track 8 */
     if(status==0xaf && key==119 && v>=9 && v<=15){
         unsigned slot=v==9?1:v-8;
-        if(slot!=hub_focus)hub_release();
+        const unsigned same=slot==hub_focus;
+        if(!same)hub_release();
         hub_focus=(uint8_t)slot;
+        /* Buddy Grid names its track again after a restart (Go CR, hub-layout.h): the FM-1 roll of
+           that track stays up, as it does over the bridge, instead of falling back to the engine page. */
+        if(same && slot>=2 && cb_page==CB_ROLL && cb_slot_number==slot)return 0;
         if(slot==1){
             if(cb_slot_number!=1 || cb_slot_kind!=2 || cb_page!=CB_SYNTH){
                 t2_pick_close();cb_track_fx=0;wts_focus=0;cb_select_take(TRACK_LOCAL);

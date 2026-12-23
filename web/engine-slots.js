@@ -423,7 +423,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
   }
   function leave(){
     hosted?.leave();kitHeld=0;kitHold=null;rhythmHeld=0;rhythmPad=-1;
-    releaseLive();kit.selectSlotKit?.(null);primary=false;browsing=0;editView=false;viewStamp=polyStamp="";focus=null;pinned=null;base=60;heldSteps.clear();
+    releaseLive();kit.selectSlotKit?.(null);primary=false;browsing=0;editView=false;viewStamp=polyStamp="";focus=null;pinned=null;base=60;heldSteps.clear();viewEpoch++;
     if(slots[selected]?.take.state!=="idle" && slots[selected]){slots[selected].take.finish();save();}
     selected=-1;
   }
@@ -434,7 +434,10 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       // The old project still owns its RAM. Finish copying before the project command frees it.
       if(!deferredProject)deferredProject=Promise.allSettled([...captures]).then(()=>{
         deferredProject=null;
-        if(!slots.some(s=>s?.transferError))project();
+        if(!slots.some(s=>s?.transferError)){
+          project();
+          if(!closed && !captures.size)report("Resample transfer finished.");
+        }
       });
       return;
     }
@@ -451,6 +454,8 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       fm.send(bandMessage(0,"")); // A previous launch may still have a timed banner.
     }
     dropUndo();leave();for(const s of slots)if(s)s.take.silence();
+    // A later attachment can reuse the same pack and slot.
+    clearedBackup=null;
     key=next;slots=[];primaryPatch=initialWTS();arpModes.fill(0);kitSounds.fill(0);kitBars=0;rackFocus=-1;wtsBars=1;
     if(!key){publishRack();return;}
     const primaryDraft=storage.getItem("CircuitBuddy.Jacquard."+b.pack+"."+b.project);
@@ -480,7 +485,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     }
   }
   const heldSteps=new HeldSteps();
-  let viewSerial=0,viewStamp="",polyStamp="",focus=null,pinned=null,base=60;
+  let viewSerial=0,viewStamp="",polyStamp="",focus=null,pinned=null,base=60,viewEpoch=0;
   const gridBar=take=>pinned??Math.floor(take.position/96);
   const displayedBar=take=>focus?.bar??gridBar(take);
   function showRoll(take){
@@ -499,7 +504,9 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     viewSerial=(viewSerial+1)&127;
     const parts=Math.max(1,Math.ceil(f.segments.length/32));
     for(let i=0;i<parts;i++)fm.send([...header,64,viewSerial,i,parts,gate?focus.step:127,gate?focus.pitch:0,(gate||0)&127,Math.min(16383,gate||0)>>7,...f.segments.slice(i*32,i*32+32).flat(),247]);
-    if(gate)fm.send([...header,86,selected,focus.step,focus.pitch,Number(hit.scan!==undefined),hit.scan??0,hit?.velocity??96,247]);
+    // The last byte: 1 when a pad on the Rhythm holds this note, so the FM-1's K1/K2 edit Gate and
+    // Velocity; 0 when the FM-1 picked it (SELECT, K1/K2 browsing), so they keep moving.
+    if(gate)fm.send([...header,86,selected,focus.step,focus.pitch,Number(hit.scan!==undefined),hit.scan??0,hit?.velocity??96,Number(!!focus.pad),247]);
   }
   function jumpCRToNote(){
     if(selected<2 || !slots[selected] || !focus)return false;
@@ -508,6 +515,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     const targetPage=Math.floor(focus.step/8)&1;
     const targetBase=Math.max(29,Math.min(100,focus.pitch-1));
     const take=slots[selected].take,bar=focus.bar??gridBar(take);
+    if(!take.pitches(bar*16+focus.step).some(n=>n.pitch===focus.pitch))return false;
     // One note per step for the Rhythm's pads: the voice inside the new
     // window, the focused note first.
     const notes=Array.from({length:16},(_,step)=>{
@@ -515,7 +523,13 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       const n=voices.find(v=>step===focus.step && v.pitch===focus.pitch)??voices[0];
       return n?{pitch:n.pitch,velocity:Math.max(1,Math.min(127,n.velocity||96)),gate:Math.max(1,Math.min(96,n.gate||6))}:null;
     });
-    onJumpCR({slot:selected,step:focus.step,pitch:focus.pitch,base:targetBase,page:targetPage,notes});
+    const epoch=viewEpoch,lane=slots[selected],slot=selected;
+    onJumpCR({slot,step:focus.step,pitch:focus.pitch,base:targetBase,page:targetPage,notes},()=>{
+      // The module restart stages this bar with Follow off. Some synth-slot
+      // views do not send a pin notification; bind only on a successful ack,
+      // and never let an old request pin a different project or selection.
+      if(!closed && epoch===viewEpoch && selected===slot && slots[slot]===lane && currentClearBinding())pinned=bar;
+    });
     report("CR grid -> Step "+(focus.step+1)+" · Page "+(targetPage+1)+" · Base "+targetBase);
     return true;
   }
@@ -651,8 +665,13 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
         };
         delete slot.transferError;
         const job=capture().catch(e=>{if(slot.revision===rev)slot.transferError=e;throw e;});
-        captures.add(job);job.then(()=>captures.delete(job),()=>captures.delete(job));
+        captures.add(job);
+        job.then(()=>{
+          captures.delete(job);
+          if(!closed && !captures.size && !deferredProject)report("Resample transfer finished.");
+        },()=>captures.delete(job));
         monitor(job);
+        if(captures.size===1)report("Copying resample from FM-1…");
       }
       return true;
     }
@@ -694,14 +713,25 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       }
       return true;
     }
-    if(d.length===8 && header.every((v,i)=>d[i]===v) && d[4]===90 && d[5]===selected && s){
-      const bar=gridBar(s.take),step=d[6],voices=s.take.pitches(bar*16+step);
-      if(voices.length){focus=heldSteps.select(voices[0].pitch,step,bar);editView=true;showRoll(s.take);}
+    // SELECT (8 bytes) picks a step; FM-1 K1 left/right and K2 up/down (9 bytes) add the chosen pitch of a chord.
+    if((d.length===8 || d.length===9) && header.every((v,i)=>d[i]===v) && d[4]===90 && d[5]===selected && s){
+      // The FM-1 is browsing the displayed frame, which can stay on an earlier
+      // bar once a note is selected. Never resolve that gesture against the clock.
+      const bar=displayedBar(s.take),step=d[6],voices=step<16?s.take.pitches(bar*16+step):[];
+      const n=d.length===9?voices.find(v=>v.pitch===d[7]):voices[0];
+      if(n){
+        // A browse selection is not a held Rhythm pad; do not accumulate old
+        // selections in HeldSteps where a later release could resurrect them.
+        focus={keyPitch:n.pitch,pitch:n.pitch,step,bar};editView=true;showRoll(s.take);
+      }else if(editView){polyStamp="";showRoll(s.take);}
       return true;
     }
     if(d.length===9 && header.every((v,i)=>d[i]===v) && d[4]===91 && d[5]===selected && s){
-      const bar=focus?.bar??gridBar(s.take),step=d[6],pitch=d[7];
-      if(!focus || focus.step!==step || focus.pitch!==pitch)focus=heldSteps.select(pitch,step,bar);
+      const bar=displayedBar(s.take),step=d[6],pitch=d[7];
+      if(step>=16 || !s.take.pitches(bar*16+step).some(n=>n.pitch===pitch)){
+        if(editView){polyStamp="";showRoll(s.take);}return true;
+      }
+      if(!focus || focus.step!==step || focus.pitch!==pitch)focus={keyPitch:pitch,pitch,step,bar};
       jumpCRToNote();
       return true;
     }
@@ -886,7 +916,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     if(d[0]===175 && d[1]===109){record(d[2]);return true;}
     const lane=slots[selected];
     if(d[0]===173 && lane){
-      if(d[1]===103){if(editView)display();viewStamp=polyStamp="";editView=false;focus=null;heldSteps.clear();return true;}
+      if(d[1]===103){if(editView)display();viewStamp=polyStamp="";editView=false;focus=null;heldSteps.clear();viewEpoch++;return true;}
       if(d[1]===104)base=d[2];
       if(d[1]===107)pinned=d[2]?(pinned??displayedBar(lane.take)):null;
       if(d[1]===108){jumpCRToNote();return true;}
@@ -895,7 +925,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     }
     if(d[0]>=166 && d[0]<=172 && lane){
       const take=lane.take, pitch=lane.type===drum?recordNote+(d[1]-base):d[1];
-      if(d[0]===170)focus=d[2]?heldSteps.select(pitch,d[2]-1,gridBar(take)):heldSteps.release(pitch);
+      if(d[0]===170){focus=d[2]?heldSteps.select(pitch,d[2]-1,gridBar(take)):heldSteps.release(pitch);if(focus && d[2])focus.pad=true;}
       else if(d[0]===172)focus=heldSteps.release(pitch,d[2]-1);
       else if(d[0]===171){const step=heldSteps.select(pitch,d[2]-1,gridBar(take)).bar*16+d[2]-1;take.toggle(step,pitch);save();}
       else if(focus && (focus.pitch===pitch || focus.keyPitch===pitch)){
@@ -989,6 +1019,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       key===`CircuitBuddy.Slots.${binding.pack}.${binding.project}` ? binding : null;
   }
   function clearProject({keepEngines=true}={}){
+    if(captures.size)return false;
     const b=currentClearBinding();
     if(!b){report("Follow a Rhythm project before clearing its Buddy arrangement.");return false;}
     clearedBackup={key,saved:snapshot()};
@@ -1013,6 +1044,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
   function restore(saved){
     project();if(!key)return;
     validateSlots(saved);
+    clearedBackup=null; // The restored arrangement replaces the previous clear history.
     const b=kit.binding();
     fm.send([...header,80,b.pack,b.project,1,247]);
     primaryPatch=saved[1]?.patch.slice()||initialWTS();
@@ -1023,6 +1055,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     loadArpModes(saved);save();publishArpModes();prepareDrumKits();
   }
   function undoClearProject(){
+    if(captures.size)return false;
     if(!currentClearBinding() || !clearedBackup || clearedBackup.key!==key)return false;
     const saved=clearedBackup.saved;
     clearedBackup=null;
@@ -1032,9 +1065,11 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
   }
   function statusSummary(){
     const s=selected>=0?slots[selected]:null;
-    const binding=kit.binding?.()??null, canClear=Boolean(currentClearBinding(binding));
+    const binding=kit.binding?.()??null, following=Boolean(currentClearBinding(binding));
+    const canClear=following && !captures.size;
     return {
-      following:canClear,
+      following,
+      copyingResample:captures.size>0,
       binding,
       canClear,
       track:selected>=0?selected+1:rackFocus>=0?rackFocus+1:null,

@@ -16,6 +16,7 @@ export class AudioRig {
   }
   voices = new Map();
   scheduled = new Set();
+  liveDrumReleases = new WeakMap();
   chokeVoices = new Map();
   sideChainCancellations = new WeakMap();
   reversedDrums = new WeakMap();
@@ -42,10 +43,30 @@ export class AudioRig {
         c.audioWorklet.addModule("./rhythm-fx.js").then(()=>{
           this.gridFX=new AudioWorkletNode(c,"rhythm-grid-fx",{outputChannelCount:[2]});
           this.filter.connect(this.gridFX);this.gridFX.connect(this.output);
+          if(this.gridTempo){this.gridFX.port.postMessage({bpm:this.gridTempo});this.lastTempo=this.gridTempo;}
           if(this.effectCC)this.gridFX.port.postMessage({cc:this.effectCC,value:1});
           if(this.performanceGater)this.gridFX.port.postMessage({performanceGater:true,gaterDivision:this.gaterDivision??4});
-          if(this.performanceBeatRepeat)this.gridFX.port.postMessage({performanceBeatRepeat:true,repeatDivision:this.repeatDivision??4});
-          if(this.performancePhaser)this.gridFX.port.postMessage({performancePhaser:true,phaserVariant:this.phaserVariant??1});
+          if(this.performanceBeatRepeat){
+            this.gridFX.port.postMessage({performanceBeatRepeat:true,repeatDivision:this.repeatDivision??4});
+            this.gridFX.port.postMessage({repeatMix:this.repeatMix??100});
+          }
+          if(this.performanceReverser)this.gridFX.port.postMessage({performanceReverser:true,reverserDivision:this.reverserDivision??1});
+          if(this.performanceVinyl){
+            this.gridFX.port.postMessage({performanceVinyl:true,vinylVariant:this.vinylVariant??1});
+            if(this.vinylParameters)this.gridFX.port.postMessage({vinylParameters:this.vinylParameters});
+          }
+          if(this.performancePhaser){
+            this.gridFX.port.postMessage({performancePhaser:true,phaserVariant:this.phaserVariant??1});
+            if(this.phaserParameters)this.gridFX.port.postMessage({phaserParameters:this.phaserParameters});
+          }
+          if(this.performanceDigitise){
+            this.gridFX.port.postMessage({performanceDigitise:true});
+            if(this.digitiseParameters)this.gridFX.port.postMessage({digitiseParameters:this.digitiseParameters});
+          }
+          if(this.performanceAutoFilter){
+            this.gridFX.port.postMessage({performanceAutoFilter:true});
+            if(this.autoFilterParameters)this.gridFX.port.postMessage({autoFilterParameters:this.autoFilterParameters});
+          }
         }),
         c.audioWorklet.addModule("./tape-worklet.js").then(()=>{
           const node=new AudioWorkletNode(c,"buddy-tape",{
@@ -111,13 +132,62 @@ export class AudioRig {
     this.performanceBeatRepeat=active;this.repeatDivision=division;
     this.gridFX?.port.postMessage({performanceBeatRepeat:active,repeatDivision:division});
   }
+  setGridRepeatMix(mix){
+    if((this.repeatMix??100)===mix)return;
+    this.repeatMix=mix;
+    this.gridFX?.port.postMessage({repeatMix:mix});
+  }
+  setGridReverser(active,division=1){
+    if(!!this.performanceReverser===active&&(!active||this.reverserDivision===division))return;
+    this.performanceReverser=active;this.reverserDivision=division;
+    this.gridFX?.port.postMessage({performanceReverser:active,reverserDivision:division});
+  }
+  setGridVinyl(active,variant=1){
+    if(!!this.performanceVinyl===active&&(!active||this.vinylVariant===variant))return;
+    this.performanceVinyl=active;this.vinylVariant=variant;this.vinylParameters={wobble:variant===2?80:25,crackle:variant===2?100:25,hiss:variant===2?90:20,filter:variant===2?70:30};
+    this.gridFX?.port.postMessage({performanceVinyl:active,vinylVariant:variant});
+  }
+  setGridVinylParameters(params){
+    const old=this.vinylParameters??{wobble:25,crackle:25,hiss:20,filter:30};
+    if(Object.keys(params).every(key=>old[key]===params[key]))return;
+    this.vinylParameters={...params};
+    this.gridFX?.port.postMessage({vinylParameters:this.vinylParameters});
+  }
   setGridPhaser(active,variant=1){
     if(!!this.performancePhaser===active&&(!active||this.phaserVariant===variant))return;
-    this.performancePhaser=active;this.phaserVariant=variant;
+    this.performancePhaser=active;this.phaserVariant=variant;this.phaserParameters={rate:3,depth:variant===2?80:45,feedback:variant===2?20:0,centre:60};
     this.gridFX?.port.postMessage({performancePhaser:active,phaserVariant:variant});
   }
+  setGridPhaserParameters(params){
+    const old=this.phaserParameters??{rate:3,depth:45,feedback:0,centre:60};
+    if(Object.keys(params).every(key=>old[key]===params[key]))return;
+    this.phaserParameters={...params};
+    this.gridFX?.port.postMessage({phaserParameters:this.phaserParameters});
+  }
+  setGridDigitise(active){
+    if(!!this.performanceDigitise===active)return;
+    this.performanceDigitise=active;
+    this.gridFX?.port.postMessage({performanceDigitise:active});
+  }
+  setGridDigitiseParameters(params){
+    const old=this.digitiseParameters??{sampleReduction:50,bitcrush:50};
+    if(old.sampleReduction===params.sampleReduction&&old.bitcrush===params.bitcrush)return;
+    this.digitiseParameters={...params};
+    this.gridFX?.port.postMessage({digitiseParameters:this.digitiseParameters});
+  }
+  setGridAutoFilter(active){
+    if(!!this.performanceAutoFilter===active)return;
+    this.performanceAutoFilter=active;
+    this.gridFX?.port.postMessage({performanceAutoFilter:active});
+  }
+  setGridAutoFilterParameters(params){
+    const old=this.autoFilterParameters??{rate:4,shape:0,depth:40,type:0,frequency:80,resonance:63};
+    if(Object.keys(params).every(key=>old[key]===params[key]))return;
+    this.autoFilterParameters={...params};
+    this.gridFX?.port.postMessage({autoFilterParameters:this.autoFilterParameters});
+  }
   resetGridRepeatHistory(){
-    this.performanceBeatRepeat=false;
+    this.performanceBeatRepeat=false;this.repeatMix=100;this.performanceReverser=false;this.performanceVinyl=false;this.vinylParameters=null;this.performanceDigitise=false;this.digitiseParameters=null;this.performanceAutoFilter=false;this.autoFilterParameters=null;
     this.gridFX?.port.postMessage({repeatHistoryReset:true});
   }
   setChorus(settings){this.chorusSettings=settings;this.chorus?.set(settings);}
@@ -144,7 +214,7 @@ export class AudioRig {
   setScan(scan){this.scan=scan;this.jacquard?.setScan(scan);}
   setOrgan(patch){this.organPatch=patch;this.organ?.set(patch);}
   tempo(bpm){
-    this.rhythmMixer.tempo(bpm);
+    this.rhythmMixer.tempo(bpm);this.gridTempo=bpm;
     if(this.gridFX&&this.lastTempo!==bpm){this.gridFX.port.postMessage({bpm});this.lastTempo=bpm;}
   }
   master(vol,filt,line){
@@ -159,6 +229,10 @@ export class AudioRig {
     this.input.gain.setTargetAtTime(line?.44:0,t,.008);
   }
   setRhythmMix(lane,mix){this.rhythmMixer.set(lane,mix);}
+  scheduleRhythmMix(lane,mix,at,options){if(this.ctx)this.rhythmMixer.automate(this.ctx,this.filter,lane,mix,at,options);}
+  resetRhythmMixAutomation(){this.rhythmMixer.resetAutomation();}
+  setRhythmDelayPreset(preset){this.rhythmMixer.setDelayPreset(preset);}
+  setRhythmReverbPreset(preset){this.rhythmMixer.setReverbPreset(preset);}
   setRhythmSends(lane,sends){this.rhythmMixer.setSends(lane,sends);}
   setRhythmSideChain(lane,settings){this.rhythmMixer.setSideChain(lane,settings);}
   resetRhythmSends(){this.rhythmMixer.resetSends();}
@@ -200,13 +274,19 @@ export class AudioRig {
     }
     source.stop();
   }
+  releaseLiveDrum(source){
+    const release=this.liveDrumReleases.get(source);
+    if(!release)return;
+    this.liveDrumReleases.delete(source);release();
+  }
   drum(sound,velocity,at,m,lane,playback){
-    const c=this.ctx,output=lane===undefined?this.filter:this.rhythmMixer.input(c,this.filter,lane);
+    const c=this.ctx,stock=this.stockSampleTuning();
+    const preview=stock&&lane!==undefined&&playback?.previewMix?this.rhythmMixer.previewInput(c,this.filter,lane,playback.previewMix):null;
+    const output=preview?.input??(lane===undefined?this.filter:this.rhythmMixer.input(c,this.filter,lane));
     const src=c.createBufferSource(),g=c.createGain(),hp=c.createBiquadFilter(),lp=c.createBiquadFilter();
     const buffer=this.drums[sound],reverse=playback?.reverse===true;
     src.buffer=reverse?this.reverseDrum(buffer):buffer;
-    const stock=this.stockSampleTuning();
-    const tune=(stock?this.stockBeatMatchRate(lane,sound):undefined)??sampleTuneRate(m[0],stock);
+    const tune=(stock&&!playback?.automatedTune?this.stockBeatMatchRate(lane,sound):undefined)??sampleTuneRate(m[0],stock);
     const pitch=playback?.semitones;
     src.playbackRate.value=stock&&Number.isInteger(pitch)
       ?Math.min(8,Math.max(1/8,tune*2**(pitch/12))):tune;
@@ -228,10 +308,13 @@ export class AudioRig {
     const naturalSeconds=duration/src.playbackRate.value;
     const gate=playback?.gateSeconds;
     const loop=playback?.mode==="loop";
-    const stops=gate>0&&(loop||(playback?.mode==="gated"&&gate<naturalSeconds));
-    const release=stops?c.createGain():null;
-    setOneShotSlope(g.gain,m[3],level,at,stops?gate:naturalSeconds);
-    if(release){
+    const held=stock&&playback?.liveHold===true&&(loop||playback?.mode==="gated");
+    const stops=!held&&gate>0&&(loop||(playback?.mode==="gated"&&gate<naturalSeconds));
+    const release=stops||held?c.createGain():null;
+    // A live loop sustains until release; its attack is still based on one
+    // audible sample span. The separate gain avoids a click at note-off.
+    setOneShotSlope(g.gain,held&&loop?Math.max(64,m[3]):m[3],level,at,stops?gate:naturalSeconds);
+    if(stops){
       release.gain.setValueAtTime(1,at+Math.max(0,gate-.004));
       release.gain.linearRampToValueAtTime(0,at+gate);
     }
@@ -243,14 +326,21 @@ export class AudioRig {
     choke?.connect(output);
     this.scheduled.add(src);
     src.onended=()=>{
-      this.scheduled.delete(src);this.chokeVoices.delete(src);
+      this.scheduled.delete(src);this.chokeVoices.delete(src);this.liveDrumReleases.delete(src);
       for(const node of [src,shaper,hp,lp,g,release,choke])node?.disconnect();
+      preview?.dispose();
     };
-    if(loop&&stops){
+    if(loop&&(stops||held)){
       src.loop=true;src.loopStart=offset;src.loopEnd=offset+duration;
       src.start(at,offset);
     }else src.start(at,offset,duration);
     if(stops)src.stop(at+gate);
+    if(held)this.liveDrumReleases.set(src,()=>{
+      const now=Math.max(at,c.currentTime),end=now+.004;
+      release.gain.setValueAtTime(1,now);
+      release.gain.linearRampToValueAtTime(0,end);
+      src.stop(end);
+    });
     if(lane!==undefined&&this.stockSampleTuning()&&this.sideChainSourceActive(lane)){
       const cancel=this.rhythmMixer.triggerSideChain(c,this.filter,lane,at);
       if(cancel)this.sideChainCancellations.set(src,cancel);
@@ -270,7 +360,7 @@ export class AudioRig {
     const release=this.voices.get(id);if(!release)return;this.voices.delete(id);release();
   }
   stopDrums(){
-    this.chokeVoices.clear();this.sideChainCancellations=new WeakMap();
+    this.chokeVoices.clear();this.sideChainCancellations=new WeakMap();this.liveDrumReleases=new WeakMap();
     this.rhythmMixer.resetSideChains();
     for(const source of this.scheduled)source.stop();
   }

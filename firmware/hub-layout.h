@@ -34,7 +34,7 @@
 enum { HL_IDLE, HL_STATUS, HL_META, HL_LIVE1, HL_LIVE2, HL_HEADER, HL_OLD1, HL_OLD2, HL_WRITE, HL_CHECK1, HL_CHECK2,
        HL_CHECK3, HL_RESTART, HL_UNDO };
 enum { HL_GO_CR = 7 };   /* the job's want for Go CR */
-enum { HL_HAVE=1, HL_TRIED=2, HL_PLACED=4, HL_KIT=8, HL_WROTE=16 };   /* WROTE: this link's try reached a write */
+enum { HL_HAVE=1, HL_TRIED=2, HL_PLACED=4, HL_KIT=8, HL_WROTE=16, HL_BOUND=32 };   /* WROTE: this link's try reached a write */
 static uint8_t hl_saved[9];          /* the 8 pad positions, then the shape */
 static uint8_t hl_flags;
 static uint16_t hl_page = HP_NONE;
@@ -54,8 +54,12 @@ static struct hl_job *hl_job(void){return hl_page==HP_NONE?0:(struct hl_job *)tr
 static uint32_t hl_get(const uint16_t *w){return w[0]|(uint32_t)w[1]<<16;}
 static void hl_put(uint16_t *w,uint32_t v){w[0]=(uint16_t)v;w[1]=(uint16_t)(v>>16);}
 static void hl_end(void){hp_give(hl_page);hl_page=HP_NONE;}
-static void hub_layout_forget(void){hl_end();hl_flags&=HL_HAVE;}
+static void hub_layout_forget(void){
+    hl_end();
+    hl_flags=hl_flags&HL_HAVE?HL_HAVE|HL_BOUND:0;
+}
 
+static int hub_layout_in_front(void){return hl_flags&HL_KIT;}
 static int hub_layout_have(void){return hl_flags&HL_HAVE;}
 static unsigned hub_layout_byte(unsigned i){return i<9?hl_saved[i]:0;}
 static int hl_valid(const uint8_t *l){
@@ -65,13 +69,17 @@ static int hl_valid(const uint8_t *l){
 }
 /* A layout read from the project's parts file. */
 static void hub_layout_loaded(const uint8_t *l){
-    if(!hl_valid(l) || ((hl_flags&HL_HAVE) && !memcmp(l,hl_saved,9)))return;
+    if(!hl_valid(l))return;
+    if((hl_flags&HL_HAVE) && !memcmp(l,hl_saved,9)){hl_flags|=HL_BOUND;return;}
     memcpy(hl_saved,l,9);
-    hl_flags=(uint8_t)((hl_flags|HL_HAVE)&~(HL_TRIED|HL_PLACED));
+    hl_flags=(uint8_t)((hl_flags|HL_HAVE|HL_BOUND)&~(HL_TRIED|HL_PLACED));
 }
 /* A layout Buddy Grid announced (hub-controls.h hub_kit_layout): 8 positions, shape, edit, saved. */
 static void hub_layout_seen(const uint8_t *l){
-    if(l[10]==1){memcpy(hl_saved,l,9);hl_flags|=HL_HAVE|HL_PLACED;}
+    if(l[10]==1){
+        memcpy(hl_saved,l,9);hl_flags|=HL_HAVE|HL_PLACED;
+        if(direct.known_project)hl_flags|=HL_BOUND;else hl_flags&=(uint8_t)~HL_BOUND;
+    }
 }
 /* The new table's byte i (web/jacquard-record.js configure, mode 3). */
 static unsigned hl_table(const struct hl_job *j,unsigned i){
@@ -124,6 +132,18 @@ static void hl_fail(struct hl_job *j){
     }
     hl_end();
 }
+/* A confirmed project change retires the old project's saved layout.
+   When the old layout was custom, restore the default only after this
+   project's parts lookup; a valid file or a new edit supersedes it. */
+static void hub_layout_project(void){
+    struct hl_job *j=hl_job();
+    if(j)hl_fail(j);
+    if(hl_flags&HL_HAVE){
+        static const uint8_t defaults[9]={20,21,22,23,28,29,30,31,0};
+        memcpy(hl_saved,defaults,9);
+        hl_flags=(uint8_t)((hl_flags&HL_KIT)|HL_HAVE|HL_BOUND);
+    }else hl_flags&=HL_KIT;
+}
 static struct hl_job *hl_begin(unsigned want){
     if(hl_page!=HP_NONE || (hl_page=hp_lease())==HP_NONE)return 0;
     struct hl_job *j=hl_job();
@@ -145,7 +165,7 @@ static int hub_layout_gesture(unsigned v){
     if(!direct.connected || v<1 || v>6)return 0;
     struct hl_job *j=hl_begin(v);
     if(!j){direct_status("Rhythm busy - try again");return 1;}
-    if(hl_flags&HL_HAVE)memcpy(j->pads,hl_saved,9);
+    if((hl_flags&HL_HAVE) && (!(hl_flags&HL_BOUND) || direct.known_project))memcpy(j->pads,hl_saved,9);
     else if(cb_layout_shape<5 && (memcpy(j->pads,cb_kit_positions,8),j->pads[8]=cb_layout_shape,hl_valid(j->pads)));
     else j->nopads=1;
     return 1;
@@ -153,12 +173,14 @@ static int hub_layout_gesture(unsigned v){
 /* Go CR on the hub (app.c cb_roll_jump_cr): restarts Buddy Grid in the Note view of the track in
    front at the note's page and pitch window, Follow off, with that bar's notes in the window lit,
    as web/engine-slots.js jumpCRToNote and jacquard-record.js view() do over the bridge. Only the
-   Rhythm's pad window moves. 1 when taken. */
+   Rhythm's pad window moves. 0 with no hub (the bridge's job), 1 when taken, 2 when the hub says why not:
+   Buddy Grid's Go CR view takes Tracks 3-8 only (rhythm-companion/grid.c). */
 static int hub_go_cr(unsigned step,unsigned pitch){
     const unsigned slot=hub_focus;
-    if(!direct.connected || slot<2 || slot>7 || !hp_plays(slot) || step>=16)return 0;
+    if(!direct.connected)return 0;
+    if(slot<2 || slot>7 || !hp_plays(slot) || step>=16){direct_status("Go CR needs Tracks 3-8");return 2;}
     struct hp_dir *d=hp_table(0);
-    if(!d)return 0;
+    if(!d){direct_status("Go CR: no part on this track");return 2;}
     struct hl_job *j=hl_begin(HL_GO_CR);
     if(!j){direct_status("Rhythm busy - try again");return 1;}
     struct hp_part *p=&d->parts[slot-1];
@@ -193,6 +215,7 @@ static void hub_layout_poll(void){
     struct hl_job *j=hl_job();
     if(!j){
         if((hl_flags&(HL_KIT|HL_HAVE))==(HL_KIT|HL_HAVE) && !(hl_flags&HL_TRIED) &&
+           (!(hl_flags&HL_BOUND) || direct.known_project) &&
            direct.job==DR_IDLE && !direct.quiet && !direct.kit_pending && !hpf_busy() &&
            !(hpf(0) && hpf(0)->load_pending && direct.known_project))hl_start();   /* the project's file first: it may hold one */
         return;
@@ -216,7 +239,7 @@ static void hub_layout_poll(void){
     case HL_OLD2: case HL_CHECK2: hl_read(j,0x440);break;
     case HL_CHECK3: hl_read(j,0x400);break;
     case HL_WRITE:{
-        if(!j->want && !(hl_flags&HL_KIT)){hl_end();return;}   /* the kit left the front, or was armed: not now */
+        if(!j->want && (!(hl_flags&HL_KIT) || ((hl_flags&HL_BOUND) && !direct.known_project))){hl_end();return;}   /* the kit left the front, or was armed: not now */
         uint8_t b[32];
         for(unsigned half=0;half<2;half++){
             for(unsigned i=0;i<32;i++)b[i]=(uint8_t)hl_table(j,32*half+i);

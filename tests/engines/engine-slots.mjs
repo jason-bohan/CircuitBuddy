@@ -290,6 +290,93 @@ console.log("Two clocked lanes, independent gates, Scan, pin, arm/play, key and 
   e.stop();
 }
 
+// FM-1 K1/K2 browsing (SysEx 90 with a pitch, 2026-12-23) focuses that note of a chord, so Go CR and
+// the roll's detail follow the FM-1's pick; the 8-byte SELECT form keeps the step's first note.
+{
+  const messages=[], jumps=[], draft=new Map();
+  const storage={getItem:k=>draft.get(k)??null,setItem:(k,v)=>draft.set(k,v)};
+  const e=engineSlots({kit,storage,fm:{send:m=>messages.push(m)},report:()=>{},onJumpCR:j=>jumps.push(j)});
+  const p=blankPhrase();
+  p.notes[4]={pitch:60,velocity:96,gate:12};
+  p.chords={4:[{pitch:67,velocity:80,gate:12}]};
+  e.restore([null,{type:2,patch:[64,0,64]},{type:2,patch:[64,0,64],phrase:p}]);
+  e.receiveCR([175,119,10]); // Track 3 (slot 2, WTS)
+  assert.equal(e.receiveFM([240,125,67,66,90,2,4,67,247]),true);
+  const detail=()=>messages.filter(m=>m[0]===240 && m[4]===86).at(-1);
+  assert.deepEqual(detail().slice(5,12),[2,4,67,0,0,80,0],"the FM-1's pick: K1/K2 keep browsing");
+  assert.equal(e.receiveFM([240,125,67,66,91,2,4,67,247]),true);
+  assert.deepEqual([jumps.at(-1).step,jumps.at(-1).pitch],[4,67]);
+  // The same note held on the Rhythm's Note grid: the detail says a pad holds it (K1 Gate, K2 Velocity).
+  e.receiveCR([170,67,5]);
+  assert.deepEqual(detail().slice(5,12),[2,4,67,0,0,80,1]);
+  e.receiveCR([170,67,0]);
+  e.receiveCR([175,119,11]);e.receiveCR([175,119,10]);   // away and back: the focus clears
+  assert.equal(e.receiveFM([240,125,67,66,90,2,4,247]),true);
+  assert(messages.some(m=>m[0]===240 && m[4]===86 && m[6]===4 && m[7]===60),"SELECT picks the step's first note");
+  e.stop();
+}
+
+// The FM-1 can keep a selected bar on screen while the transport crosses its boundary.
+// Its pitch-bearing browse and Go CR must resolve against those visible notes, not another bar.
+for(const pin of [false,true]){
+  const messages=[],jumps=[],draft=new Map();
+  const e=engineSlots({kit,storage:{getItem:k=>draft.get(k)??null,setItem:(k,v)=>draft.set(k,v)},
+    fm:{send:m=>messages.push(m)},report:()=>{},onJumpCR:j=>jumps.push(j)});
+  const p=blankPhrase();p.bars=2;
+  p.notes={10:{pitch:64,velocity:91,gate:17},26:{pitch:64,velocity:33,gate:5}};
+  p.chords={10:[{pitch:66,velocity:88,gate:15}],26:[{pitch:66,velocity:44,gate:4}]};
+  e.restore([null,null,{type:4,phrase:p}]);
+  e.receiveCR([175,119,10]);e.receiveCR([173,104,60]);
+  const sx=(op,...args)=>e.receiveFM([240,125,67,66,op,2,...args,247]);
+  const roll=()=>messages.filter(m=>m[0]===240 && m[4]===57).at(-1);
+  const detail=()=>messages.filter(m=>m[0]===240 && m[4]===86).at(-1);
+  e.receiveCR([250]);e.receiveCR([248]);sx(90,10,64);
+  if(pin)e.receiveCR([173,107,1]);
+  for(let i=0;i<96;i++)e.receiveCR([248]);
+  assert.equal(roll()[7],0,"visible bar one");assert.equal(roll()[10],127,"transport on another bar");
+  sx(90,10,66);
+  assert.equal(roll()[7],0,"K2 must not change the displayed bar");
+  assert.deepEqual(detail().slice(5,12),[2,10,66,0,0,88,0]);
+  sx(91,10,66);
+  assert.deepEqual(jumps.at(-1).notes[10],{pitch:66,velocity:88,gate:15});
+  const before=e.snapshot(),count=jumps.length;
+  sx(90,10,67); // absent pitch: not a fallback to the first voice
+  assert.equal(detail()[7],66);
+  sx(91,10,67);
+  assert.equal(jumps.length,count,"no Go CR for an absent pitch");
+  assert.deepEqual(e.snapshot(),before,"browse/Go CR never edit phrase");
+  sx(90,10); // legacy step-only SELECT means the first pitch on this displayed bar
+  assert.equal(detail()[7],64);assert.equal(detail()[10],91);
+  e.receiveCR([252]);e.stop();
+}
+
+// A Go CR request does not pin the Rhythm until the exact restart is acknowledged.
+// A late completion cannot pin the same slot after a leave-and-return or a project reload.
+for(const outcome of ["pending","confirmed","stale","restored"]){
+  const messages=[],acks=[],draft=new Map();
+  const e=engineSlots({kit,storage:{getItem:k=>draft.get(k)??null,setItem:(k,v)=>draft.set(k,v)},
+    fm:{send:m=>messages.push(m)},report:()=>{},onJumpCR:(_,confirm)=>acks.push(confirm)});
+  const p=blankPhrase();p.bars=2;
+  p.notes={10:{pitch:66,velocity:88,gate:15},26:{pitch:66,velocity:44,gate:4}};
+  const slots=[null,null,{type:4,phrase:p}];
+  e.restore(slots);e.receiveCR([175,119,10]);e.receiveCR([173,104,60]);
+  e.receiveCR([250]);e.receiveCR([248]);
+  const sx=(op,...args)=>e.receiveFM([240,125,67,66,op,2,...args,247]);
+  sx(90,10,66);for(let i=0;i<96;i++)e.receiveCR([248]);sx(91,10,66);
+  assert.equal(acks.length,1);
+  if(outcome==="stale"){
+    e.receiveCR([175,119,11]);e.receiveCR([175,119,10]);e.receiveCR([173,104,60]);
+  }else if(outcome==="restored"){
+    e.receiveCR([252]);e.restore(slots);e.receiveCR([175,119,10]);e.receiveCR([173,104,60]);
+    e.receiveCR([250]);for(let i=0;i<97;i++)e.receiveCR([248]);
+  }
+  if(outcome!=="pending")acks[0]();
+  e.receiveCR([170,66,11]);
+  const detail=messages.filter(m=>m[0]===240 && m[4]===86).at(-1);
+  assert.equal(detail[10],outcome==="confirmed"?88:44,outcome);
+  e.receiveCR([172,66,11]);e.receiveCR([252]);e.stop();
+}
+
 // A published module owns physical Track 8; other FM-1 lanes are still editable.
 for(const name of ["Rings","303","FM","Formant"]){
   const packets=[],reports=[],drafts=new Map();
@@ -390,4 +477,27 @@ for(const name of ["Rings","303","FM","Formant"]){
   scope={pack:0,project:4};e.project();
   assert.equal(e.statusSummary().canClear,true);
   assert.equal(e.clearProject(),true,"a freshly bound rack can be cleared");
+}
+
+// Reusing a pack and slot must not revive Undo from an earlier arrangement.
+for(const transition of ["reconnect","restore"]){
+  let scope={pack:0,project:1};
+  const sent=[],draft=new Map();
+  const storage={getItem:k=>draft.get(k)??null,setItem:(k,v)=>draft.set(k,v)};
+  const e=engineSlots({kit:{...kit,binding:()=>scope},storage,fm:{send:m=>sent.push(m)},report:()=>{}});
+  e.restore([null,{type:2,patch:[64,0,64]}]);
+  assert.equal(e.clearProject({keepEngines:false}),true);
+  assert.equal(e.statusSummary().canUndoClear,true);
+  if(transition==="reconnect"){
+    scope=null;e.project();
+    scope={pack:0,project:1};e.project();
+  }else{
+    e.restore([null,{type:2,patch:[32,0,32]}]);
+  }
+  const before=new Map(draft),count=sent.length;
+  assert.equal(e.statusSummary().canClear,true);
+  assert.equal(e.statusSummary().canUndoClear,false,transition);
+  assert.equal(e.undoClearProject(),false,transition);
+  assert.deepEqual(draft,before);
+  assert.equal(sent.length,count);
 }

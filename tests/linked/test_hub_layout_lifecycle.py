@@ -110,9 +110,19 @@ class HubLayoutLifecycle(unittest.TestCase):
 
     def test_play_after_idle_status_before_update_defers_all_writes(self):
         c = self.saved()
+        # The replug is not evidence of A. Persist the layout and explicitly
+        # select A so the pending restore is genuinely authorized by its file.
+        c.card.accept_writes = True
+        c.pump(2500)
+        c.fm1_tap("SAVE")
+        c.pump(4000)
+        self.assertEqual(len(c.card.written), 1)
+        baseline = list(c.card.writes)
         self.usb_off(c)
         self.reload_card_module(c)
         self.usb_on(c)
+        c.to_bridge("rhythm", [0xcf, 5])
+        c.pump(100)
         receive = c.rhythm.receive
         fired = False
 
@@ -135,7 +145,7 @@ class HubLayoutLifecycle(unittest.TestCase):
         self.assertTrue(fired, "Start was injected during the old-table read")
         self.assertEqual(self.sdk_mutations(c, start), [], "no module write/restart while playing")
         self.assertEqual(c.rhythm.restarts, 0)
-        self.assertEqual(c.card.writes, [])
+        self.assertEqual(c.card.writes, baseline)
 
 
 if __name__ == "__main__":

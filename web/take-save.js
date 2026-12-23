@@ -1,3 +1,4 @@
+import {CB_SYSEX_HEADER, cbSysex, encode7bit21} from "./sysex.js";
 // CircuitBuddy RAM takes are signed mono PCM at 22.05 kHz. The SD pack uses 48 kHz.
 export async function takeWave(pcm) {
   const frames=Math.round(pcm.length*48000/22050);
@@ -40,7 +41,7 @@ export async function readPCM(input,output,rev,count,slot) {
   if(!count||count>32768)throw Error("Invalid take length.");
   const pcm=new Int16Array(count);
   for(let start=0;start<count;start+=160){
-    const block=start/160,address=[...rev,block&127,block>>7,...(slot===undefined?[]:[slot])],header=[240,125,67,66,slot===undefined?50:77,...address];
+    const block=start/160,address=[...rev,block&127,block>>7,...(slot===undefined?[]:[slot])],header=[...CB_SYSEX_HEADER,slot===undefined?50:77,...address];
     const length=Math.min(160,count-start);
     await new Promise((resolve,reject)=>{
       let timer,attempt=0;
@@ -55,7 +56,7 @@ export async function readPCM(input,output,rev,count,slot) {
       function send(){
         if(++attempt>3){clean();reject(Error("Take changed or FM-1 disconnected. Press SAVE again."));return;}
         timer=setTimeout(send,650);
-        try{output.send([240,125,67,66,slot===undefined?49:76,...address,247]);}
+        try{output.send(cbSysex(slot===undefined?49:76,...address));}
         catch(e){clean();reject(e);}
       }
       input.addEventListener("midimessage",receive);send();
@@ -78,20 +79,20 @@ export function decodeClip(encoded){
 }
 
 export async function writeTrackPCM(input,output,slot,id,pcm,current){
-  const tag=[240,125,67,66],idBytes=[id&127,id>>7];
+  const idBytes=[id&127,id>>7];
   async function packet(seq,body){
     const address=[slot,...idBytes,seq&127,seq>>7];
     for(let attempt=0;attempt<3;attempt++){
       if(!current())return false;
       const status=await new Promise((resolve,reject)=>{
         const finish=value=>{clearTimeout(timer);input.removeEventListener("midimessage",receive);resolve(value);};
-        const ack=[...tag,79,...address];
+        const ack=[...CB_SYSEX_HEADER,79,...address];
         function receive({data}){
           if(data.length===12 && data[11]===247 && ack.every((v,i)=>data[i]===v))finish(data[10]);
         }
         const timer=setTimeout(()=>finish(-1),650);
         input.addEventListener("midimessage",receive);
-        try{output.send([...tag,78,...address,...body,247]);}
+        try{output.send(cbSysex(78,...address,...body));}
         catch(e){clearTimeout(timer);input.removeEventListener("midimessage",receive);reject(e);}
       });
       if(status===1)return true;
@@ -100,7 +101,7 @@ export async function writeTrackPCM(input,output,slot,id,pcm,current){
     }
     throw Error("FM-1 timed out loading track "+(slot+1)+".");
   }
-  if(!await packet(0,[pcm.length&127,(pcm.length>>7)&127,pcm.length>>14]))return;
+  if(!await packet(0,encode7bit21(pcm.length)))return;
   for(let i=0;i<pcm.length;i+=160){
     const data=pcm.subarray(i,i+160),body=[data.length&127,data.length>>7];
     for(const value of data)body.push(value&127,(value>>7)&127,(value>>14)&3);

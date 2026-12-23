@@ -1,7 +1,10 @@
 """Stock Sample Rec captures real simulator output without editing the project."""
+import itertools
+import math
 import os
 import re
 import struct
+import tempfile
 import threading
 import unittest
 import wave
@@ -141,6 +144,128 @@ class RhythmSampleRec(unittest.TestCase):
             finally:
                 server.shutdown()
                 thread.join(timeout=2)
+
+    def test_saved_stock_gater_is_printed_into_internal_resample_wav(self):
+        from playwright.sync_api import expect, sync_playwright
+        from test_song_simulator import backbeat, call, running, sim
+
+        def envelope(samples, rate):
+            # 5 ms RMS windows, discarding the capture's short edge ramps.
+            size = round(rate * .005)
+            values = [math.sqrt(sum(v*v for v in samples[i:i+size])/size)
+                      for i in range(size*8, len(samples)-size*8, size)
+                      if i+size <= len(samples)]
+            loud = sorted(values)[int(len(values)*.8)]
+            runs, start = [], None
+            for i, value in enumerate(values):
+                if value < loud*.08:
+                    if start is None: start = i
+                elif start is not None:
+                    if i-start >= 4: runs.append((start, i-start))
+                    start = None
+            intervals = [(b[0]-a[0])*.005 for a,b in itertools.pairwise(runs)]
+            return loud, runs, intervals
+
+        def assert_gated(samples, rate):
+            loud, runs, intervals = envelope(samples, rate)
+            self.assertGreater(loud,.01)
+            self.assertGreaterEqual(len(runs),5, (runs,intervals))
+            self.assertGreaterEqual(sum(abs(x-.125)<.021 for x in intervals),4, (runs,intervals))
+
+        pattern = backbeat()
+        pattern.update(bpm=120, master=75, filter=0)
+        with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:
+            call(url, pattern)
+            sim.project_store.save(Path(card,"00_Buddy","Dry"), pattern, dict(sim.IDENTITY,project=2))
+            with pw.chromium.launch(executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None,
+                                    args=["--mute-audio","--autoplay-policy=no-user-gesture-required"]) as browser:
+                page=browser.new_page()
+                page.add_init_script("""(() => {
+                    window.previewData=[];
+                    const start=AudioBufferSourceNode.prototype.start;
+                    AudioBufferSourceNode.prototype.start=function(...args){
+                      if(this.buffer?.numberOfChannels===2)window.previewData.push(this.buffer);
+                      return start.apply(this,args);
+                    };
+                })()""")
+                def instrument(route):
+                    response=route.fetch()
+                    route.fulfill(response=response,body=response.text()+"""
+                      window.wetProbe={
+                        async startTone(){
+                          await enable();
+                          const osc=rig.ctx.createOscillator(),gain=rig.ctx.createGain();
+                          osc.frequency.value=750;gain.gain.value=.2;
+                          // Before master filter/Grid FX, not directly into the
+                          // recorder's output tap. All actual worklets stay intact.
+                          osc.connect(gain);gain.connect(rig.input);osc.start();this.tone=osc;
+                        },
+                        stopTone(){this.tone?.stop();this.tone=null;},
+                        preview(){
+                          const b=window.previewData.at(-1);
+                          return {rate:b.sampleRate,samples:Array.from(b.getChannelData(0))};
+                        },
+                        gater:()=>!!rig.performanceGater
+                      };
+                    """)
+                page.route("**/lab.js",instrument)
+                a=url+"/?card=sim&pattern=buddy-backbeat"
+                b=a+"&pack=00_Buddy&project=Dry"
+                shortcut=page.get_by_role("button",name="Shift + Mixer · Grid FX",exact=True)
+                fx=page.locator("#fxpad")
+                latch=fx.get_by_role("button",name="Pad 16 · Latch")
+                gater=fx.get_by_role("button",name="Pad 27 · 1/16 Gater")
+                page.goto(a)
+                expect(page.locator("#status")).to_contain_text("revision 1")
+                shortcut.click();latch.click();gater.click()
+                page.locator("#save").evaluate("(button)=>button.click()")
+                expect(page.locator("#status")).to_contain_text("revision 2")
+                saved=call(url)["pattern"]
+                self.assertEqual(saved["stockGridFxLatch"]["pads"],[27])
+
+                def capture(launch, wet):
+                    page.goto(launch)
+                    expect(page.locator("#status")).to_contain_text("revision 2" if wet else "revision 1")
+                    shortcut.click()
+                    expect(gater).to_have_attribute("aria-pressed","true" if wet else "false")
+                    page.evaluate("wetProbe.startTone()")
+                    page.locator("#sampleRecKey").click()
+                    self.assertEqual(page.evaluate("wetProbe.gater()"),wet)
+                    slots=page.get_by_role("group",name="Sample Rec slots")
+                    slots.get_by_role("button",name="Slot 9: Empty").click()
+                    lengths=page.get_by_role("group",name="Sample recording length")
+                    lengths.get_by_role("button",name="Fixed recording length").click()
+                    lengths.get_by_role("button",name="8 steps",exact=True).click()
+                    page.locator("#recordOrgan").click()
+                    clip=slots.get_by_role("button",name="Slot 9: Resample 9")
+                    expect(clip).to_be_visible(timeout=5000)
+                    page.evaluate("wetProbe.stopTone()")
+                    with page.expect_download() as transfer:
+                        page.get_by_role("button",name="Download WAV").click()
+                    with wave.open(str(transfer.value.path()),"rb") as wav:
+                        self.assertEqual((wav.getframerate(),wav.getnchannels(),wav.getsampwidth(),wav.getnframes()),
+                                         (48000,1,2,48000))
+                        pcm=[v[0]/32768 for v in struct.iter_unpack("<h",wav.readframes(wav.getnframes()))]
+                    if wet:
+                        # Audition with the effect off: any gated shape in the
+                        # captured buffer has been printed, not added live.
+                        shortcut.click();latch.click()
+                        self.assertFalse(page.evaluate("wetProbe.gater()"))
+                        page.locator("#sampleRecKey").click()
+                        page.evaluate("window.previewData=[]")
+                        clip.click()
+                        page.wait_for_function("previewData.length>0")
+                        preview=page.evaluate("wetProbe.preview()")
+                        assert_gated(preview["samples"],preview["rate"])
+                    return pcm
+
+                wet=capture(a,True);dry=capture(b,False)
+                assert_gated(wet,48000)
+                loud,runs,_=envelope(dry,48000)
+                self.assertGreater(loud,.01)
+                self.assertEqual(runs,[],"dry B must remain continuous")
+                self.assertEqual(call(url)["pattern"],saved,"resampling must not rewrite Project A")
+                self.assertEqual(sim.project_store.load(Path(card,"00_Buddy","Dry"),dict(sim.IDENTITY,project=2))[0],pattern)
 
     def test_fixed_length_stops_on_frame_and_locks_tempo(self):
         from playwright.sync_api import expect, sync_playwright

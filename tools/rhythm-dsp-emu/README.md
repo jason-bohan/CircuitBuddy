@@ -55,6 +55,27 @@ reports counts and addresses only: entries into each vector slot's handler, acce
 the shared RAM (030000-037FFF), split between handlers and the main program, the most used private addresses, the DMA
 channels' registers, and how often the instructions that write HTX ran. `--no-trace` turns it off.
 
+`--peek x:4e90:8` reports core 0's words there when the first frame arrives and at the end, and how many times they
+changed, sampled once a simulated millisecond (repeatable; x, y or p).
+`--bytes core0-transfers.txt` (written by `dsp_trace.py extract`) replaces `--frames`: one whole transfer per line, which
+the harness cuts into words of the SHI's current size (HCSR HM1:HM0: 8, 16 or 24 bits) as it delivers
+them, so a 16-bit bulk upload arrives as 16-bit words. Shorter words go in left-aligned, with the low byte cleared, as
+the SHI loads "the two most significant bytes" into HRX (DSP56720RM 10.3.4). The BYTES line counts the words of each size.
+
+dsp56300's SHI raises no DMA requests, so the harness does: after every word and between instructions it triggers the
+channels armed on SHI HTX empty (DRS 13), FIFO not empty (14) and FIFO full (15), the codes of DSP56720RM table 5-12,
+for as long as those conditions hold. `--shi-level` also keeps the receive interrupt asserted while HRNE (or HRFF, by
+HRIE) holds, as the hardware does, instead of once per arriving word. The SHI line counts words lost to a full FIFO
+(overruns), DMA requests that reached an armed channel, and interrupts raised by the level.
+
+`--spi-hz N` (default 21 MHz) paces `--bytes`: the recorder stamps a whole DMA burst with one time, so each byte goes in
+no sooner than 8 SPI clocks after the one before. `--mem-words N` sizes each core's X/Y/P (default 0x400000); the sample
+upload addresses words past that. `--dump A:ADDR:N:FILE` writes words at the end as big-endian 24-bit for local checks
+only (keep the file on that computer). WRITE_PAGES counts writes by 4K-word page, for the main program and handlers.
+
+`--watch x:371d0:8` samples the same way but logs every change with its trace time (`WATCH us x:ADDR old -> new`,
+up to 4,000 lines), and with any `--watch` also each change of the SHI's HCSR control bits.
+
 READ lines count each read command's replies. A reply shown as `stale(word)` went out while HTDE was still set: the
 core had not written HTX since the previous word, so the SHI sent that word again.
 

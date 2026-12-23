@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // The second screen in a browser: the FM-1's logical messages (docs/SECOND_SCREEN.md) drawn at the
 // screen's own resolution. Same views and palette as design/second-screen/ and the planned iPhone app.
-import {createState, receive, LOGICAL_REQUEST, CURSOR_NONE, MSG} from "./logical-state.js";
+import {createState, receive, LOGICAL_REQUEST, CURSOR_NONE, MSG, buddyCategory} from "./logical-state.js";
 import {shapes} from "./vendor/loom-shapes.js";
 
 const W = 844, H = 390, MAX = 16383;
@@ -630,7 +630,7 @@ function bpValue(b,i) {
 function drawBuddyPlay() {
   const b=state.buddy;
   header("BUDDY PLAY",state.title || "Preset",C.loop,b&&(b.flags&1)?[[b.flags&2?"Loop":"One-shot",C.mint],
-    [b.flags&4?"Mono":"Poly",C.sky],[b.pack===127?"":"Pack "+(b.pack+1),C.gray]]:[]);
+    [b.flags&4?"Mono":"Poly",C.sky],[buddyCategory(b.preset),C.loop],[b.pack===127?"":"Pack "+(b.pack+1),C.gray]]:[]);
   if (!b || !(b.flags&1)) { text(W/2,160,b?"Finding preset on Rhythm…":"Waiting for Buddy Play state",18,C.gray,"center"); return; }
   // A wider dot field derived from the FM-1's three surfaces and eight macro
   // colours. Only pitches actually sounding lift the field, never local UI input.
@@ -722,10 +722,20 @@ function syncSurface() {
 syncSurface();
 await document.fonts.ready; redraw();
 
+let captureRequest = 0;
 $("file").addEventListener("change", async e => {
   const f = e.target.files[0]; if (!f) return;
-  const recording = createState(), bytes = new Uint8Array(await f.arrayBuffer());
+  const request = ++captureRequest;
+  let bytes;
+  try { bytes = new Uint8Array(await f.arrayBuffer()); }
+  catch {
+    if (request === captureRequest) $("status").textContent = `Could not read ${f.name}`;
+    return;
+  }
+  if (request !== captureRequest) return;
+  const recording = createState();
   const n = timed("decode", () => receive(recording, bytes));
+  if (!n) { $("status").textContent = `No display messages in ${f.name}`; return; }
   // Offline recordings are held pictures, not new buffers for incoming MIDI.
   setFollow(false, recording);
   $("status").textContent = `${f.name}: ${n} messages`;
@@ -751,6 +761,7 @@ $("mixer").addEventListener("click", () => {
   if (!mixerView) redraw();
 });
 function setFollow(value, held = null) {
+  captureRequest++; // A manual Follow change supersedes any outstanding file read.
   pendingDrawSince = null;
   follow = value;
   state = follow ? live : held ?? structuredClone(state);

@@ -159,6 +159,275 @@ class FillCueTest(unittest.TestCase):
                 page.wait_for_function("() => !organPeak()", timeout=900)
                 page.locator("#play").click()
 
+    def test_native_guest_cue_drives_distinct_fill_audio_without_automatic_return(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        song = backbeat()
+        song["bpm"] = 100
+        for i, cell in enumerate(song["steps"]):
+            cell["on"] = i == 0
+        song["tracks"][1]["macro"][1:3] = [0, 127]
+        song["fillEdits"] = [None] * 128
+        song["fillEdits"][16] = {"on":True, "velocity":117, "repeats":1}
+        with tempfile.TemporaryDirectory() as card, running(card, native_grid=True) as url, sync_playwright() as pw:
+            call(url, song)
+            with pw.chromium.launch(executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None,
+                                    args=["--mute-audio"]) as browser:
+                page = browser.new_page(viewport={"width": 1440, "height": 1150})
+                page.route("**/audio.js", observe_drums)
+                page.goto(url + "/")
+                panel = page.locator("#nativeGrid")
+                expect(panel.locator("output").last).to_contain_text("Drum Kit")
+                cue = page.locator("#cueStatus")
+                patterns = panel.get_by_role("button", name="Patterns View Lock")
+                play = panel.get_by_role("button", name="Play", exact=True)
+
+                def match(group, index, value):
+                    def matches(response):
+                        req = response.request
+                        if req.method != "POST" or "/api/simulator/native-grid?" not in response.url:
+                            return False
+                        data = req.post_data_json
+                        return (data.get("kind"), data.get("group"), data.get("index"), data.get("value")) == (
+                            "panel", group, index, value)
+                    return matches
+
+                def choose(index, notice):
+                    patterns.hover()
+                    with page.expect_response(match(2,13,1)):
+                        page.mouse.down()
+                    pad = panel.get_by_role("button", name=f"Row 1 pad {index+1}", exact=True)
+                    with page.expect_response(match(1,index,446)) as reply:
+                        pad.press("Enter")
+                    self.assertIn(notice, reply.value.json()["midi"])
+                    with page.expect_response(match(2,13,0)):
+                        page.mouse.up()
+                    return reply.value.json()
+
+                def downbeat(number):
+                    page.wait_for_function("""n => {
+                      const kick = hits.filter(h => h.lane === 0)[n-1];
+                      return kick && audioTime() > kick.at + .1;
+                    }""", arg=number)
+
+                play.click()
+                downbeat(1)
+                self.assertEqual(choose(1, 0x0278af)["cue"], {"live":"Verse","pending":"Fill"})
+                expect(cue).to_contain_text("Next: Fill")
+                self.assertEqual(page.evaluate("hits.filter(h=>h.lane===1).length"), 0)
+                downbeat(2)
+                expect(cue).to_contain_text("Live: Fill")
+                page.wait_for_function("hits.some(h=>h.lane===1&&h.velocity===117)")
+                page.wait_for_function("snarePeak > .0001")
+                downbeat(3)
+                expect(cue).to_contain_text("Live: Fill")
+                page.wait_for_function("hits.filter(h=>h.lane===1&&h.velocity===117).length===2")
+                hits = page.evaluate("hits")
+                kicks = [h["at"] for h in hits if h["lane"] == 0]
+                snares = [h["at"] for h in hits if h["lane"] == 1 and h["velocity"] == 117]
+                self.assertAlmostEqual(snares[0], kicks[1], delta=.08)
+                self.assertAlmostEqual(snares[1], kicks[2], delta=.08)
+                self.assertEqual(choose(0, 0x0178af)["cue"], {"live":"Fill","pending":"Verse"})
+                expect(cue).to_contain_text("Next: Verse")
+                expect(cue).not_to_contain_text("automatic")
+                self.assertEqual(choose(0, 0x0078af)["cue"], {"live":"Fill","pending":None})
+                expect(cue).not_to_contain_text("Next:")
+                choose(0, 0x0178af)
+                downbeat(4)
+                expect(cue).to_contain_text("Live: Verse")
+                self.assertEqual(page.evaluate("hits.filter(h=>h.lane===1&&h.velocity===117).length"), 2)
+                choose(1, 0x0278af)
+                panel.get_by_role("button",name="Stop",exact=True).click()
+                expect(cue).not_to_contain_text("Next:")
+                expect(panel).to_have_attribute("data-running","false")
+                self.assertEqual(call(url)["revision"], 1)
+                self.assertEqual(call(url)["pattern"]["fillEdits"], song["fillEdits"])
+
+    def test_native_cue_drops_an_expired_fill_hit_after_delayed_guest_clock_reply(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        song = backbeat()
+        song["bpm"] = 100
+        for i, cell in enumerate(song["steps"]):
+            cell["on"] = i == 0
+        song["fillEdits"] = [None] * 128
+        song["fillEdits"][16] = {"on":True, "velocity":117, "repeats":1}
+        with tempfile.TemporaryDirectory() as card, running(card, native_grid=True) as url, sync_playwright() as pw:
+            call(url, song)
+            with pw.chromium.launch(executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None,
+                                    args=["--mute-audio"]) as browser:
+                page = browser.new_page(viewport={"width": 1440, "height": 1150})
+                page.route("**/audio.js", observe_drums)
+                delayed = []
+                zero = []
+                def delay_boundary(route):
+                    data = route.request.post_data_json
+                    if data.get("kind")=="step" and data.get("step")==0:
+                        zero.append(1)
+                        if len(zero)==2:
+                            response = route.fetch()
+                            self.assertEqual(response.json()["cue"]["live"], "Fill")
+                            delayed.append((route,response))
+                            return
+                    route.continue_()
+                page.route("**/api/simulator/native-grid?*", delay_boundary)
+                page.goto(url+"/")
+                panel = page.locator("#nativeGrid")
+                cue = page.locator("#cueStatus")
+                expect(panel.locator("output").last).to_contain_text("Drum Kit")
+                panel.get_by_role("button",name="Play",exact=True).click()
+                page.wait_for_function("hits.length && audioTime()>hits[0].at+.1")
+                patterns = panel.get_by_role("button",name="Patterns View Lock")
+                patterns.hover()
+                page.mouse.down()
+                panel.get_by_role("button",name="Row 1 pad 2",exact=True).press("Enter")
+                page.mouse.up()
+                expect(cue).to_contain_text("Next: Fill")
+                page.wait_for_function("""() => {
+                  const kick = hits.filter(h=>h.lane===0)[1];
+                  return kick && audioTime()>kick.at+.25;
+                }""")
+                self.assertEqual(len(delayed),1)
+                self.assertEqual(page.evaluate("hits.filter(h=>h.lane===1&&h.velocity===117).length"),0)
+                route,response = delayed.pop()
+                route.fulfill(response=response)
+                expect(cue).to_contain_text("Live: Fill")
+                # The expired downbeat stays silent. The following real Fill bar still plays.
+                page.wait_for_function("""() => {
+                  const kick = hits.filter(h=>h.lane===0)[2];
+                  return kick && audioTime()>kick.at+.1;
+                }""")
+                page.wait_for_function("hits.filter(h=>h.lane===1&&h.velocity===117).length===1")
+                trace = page.evaluate("hits")
+                kicks = [h["at"] for h in trace if h["lane"] == 0]
+                fill = [h["at"] for h in trace if h["lane"] == 1 and h["velocity"]==117]
+                self.assertAlmostEqual(fill[0], kicks[2], delta=.08)
+                panel.get_by_role("button",name="Stop",exact=True).click()
+                expect(cue).to_contain_text("Live: Fill")
+                expect(panel).to_have_attribute("data-running","false")
+                page.locator("#load").click()
+                expect(cue).to_contain_text("Live: Verse")
+                expect(cue).not_to_contain_text("Next:")
+                self.assertEqual(call(url)["revision"],1)
+
+    def test_native_keyboard_cue_sends_only_a_real_panel_chord_and_cancel(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        song = backbeat()
+        with tempfile.TemporaryDirectory() as card, running(card, native_grid=True) as url, sync_playwright() as pw:
+            call(url, song)
+            with pw.chromium.launch(executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None) as browser:
+                page = browser.new_page(viewport={"width":1440,"height":1150})
+                edges = []
+                def observe(request):
+                    if request.method == "POST" and "/api/simulator/native-grid?" in request.url:
+                        data = request.post_data_json
+                        if data.get("kind") == "panel":
+                            edges.append((data["group"],data["index"],data["value"]))
+                page.on("request", observe)
+                page.goto(url+"/")
+                panel = page.locator("#nativeGrid")
+                expect(panel.locator("output").last).to_contain_text("Drum Kit")
+                verse = page.get_by_role("button", name="Cue Verse", exact=True)
+                fill = page.get_by_role("button", name="Cue Fill", exact=True)
+                cue = page.locator("#cueStatus")
+                expect(verse).to_be_visible()
+                expect(fill).to_be_disabled()
+                fill.evaluate("(b)=>b.dispatchEvent(new MouseEvent('click',{bubbles:true}))")
+                page.wait_for_timeout(100)
+                self.assertEqual(edges, [])
+                panel.get_by_role("button",name="Play",exact=True).click()
+                expect(fill).to_be_enabled()
+                patterns = panel.get_by_role("button",name="Patterns View Lock")
+                def patterns_edge(value):
+                    def match(response):
+                        req=response.request
+                        if req.method!="POST" or "/api/simulator/native-grid?" not in response.url:
+                            return False
+                        data=req.post_data_json
+                        return (data.get("kind"),data.get("group"),data.get("index"),data.get("value"))==(
+                            "panel",2,13,value)
+                    return match
+                patterns.hover()
+                # Wait for the genuine physical hold request/response. The UI
+                # disables synchronously before HTTP, so a request-list
+                # snapshot immediately after disabled can miss this own edge.
+                with page.expect_response(patterns_edge(1)):
+                    page.mouse.down()
+                expect(fill).to_be_disabled()
+                before = list(edges)
+                fill.evaluate("(b)=>b.dispatchEvent(new MouseEvent('click',{bubbles:true}))")
+                page.wait_for_timeout(100)
+                self.assertEqual(edges,before)
+                with page.expect_response(patterns_edge(0)):
+                    page.mouse.up()
+                expect(fill).to_be_enabled()
+                before = len(edges)
+                fill.press("Enter")
+                expect(cue).to_contain_text("Next: Fill")
+                expect(verse).to_be_enabled()
+                self.assertEqual(edges[before:],[(2,13,1),(1,1,446),(1,1,0),(2,13,0)])
+                before = len(edges)
+                verse.press("Enter")
+                expect(cue).not_to_contain_text("Next:")
+                expect(fill).to_be_enabled()
+                self.assertEqual(edges[before:],[(2,13,1),(1,0,446),(1,0,0),(2,13,0)])
+                self.assertIn("Live: Verse",cue.text_content())
+                panel.get_by_role("button",name="Stop",exact=True).click()
+                expect(fill).to_be_disabled()
+                self.assertEqual(call(url)["revision"],1)
+
+    def test_native_patterns_displays_real_follow_and_pending_led(self):
+        from playwright.sync_api import expect, sync_playwright
+        import song_simulator as sim
+        with tempfile.TemporaryDirectory() as card, running(card,native_grid=True) as url, sync_playwright() as pw:
+            call(url,sim.new_backbeat())
+            with pw.chromium.launch(executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None,
+                                    args=["--mute-audio"]) as browser:
+                page=browser.new_page(viewport={"width":1440,"height":1150})
+                page.goto(url+"/")
+                panel=page.locator("#nativeGrid")
+                patterns=panel.get_by_role("button",name="Patterns View Lock")
+                status=panel.locator("#nativeFollowStatus")
+                expect(status).to_have_text("Following · page 1")
+                expect(patterns).to_have_attribute("aria-pressed","false")
+                expect(patterns).to_have_attribute("data-patterns-led","170,140")
+                panel.get_by_role("button",name="Play",exact=True).click()
+                expect(panel).to_have_attribute("data-view-page","2")
+                panel.get_by_role("button",name="Number 1",exact=True).click()
+                expect(status).to_have_text("View locked · page 1")
+                expect(patterns).to_have_attribute("aria-pressed","true")
+                expect(patterns).to_have_attribute("data-patterns-led","8,8")
+                page.wait_for_function("Number(document.querySelector('#nativeGrid').dataset.pulse)>=60")
+                expect(panel).to_have_attribute("data-view-page","1")
+                patterns.hover();page.mouse.down()
+                expect(patterns).to_have_attribute("aria-pressed","true")
+                page.mouse.up()
+                expect(patterns).to_have_attribute("aria-pressed","false")
+                expect(status).to_contain_text("Following")
+                expect(panel).to_have_attribute("data-view-page","2")
+                panel.get_by_role("button",name="Number 2",exact=True).click()
+                expect(status).to_have_text("View locked · page 2")
+                page.get_by_role("button",name="Cue Fill",exact=True).click()
+                expect(status).to_have_text("View locked · page 2 · Fill queued")
+                expect(patterns).to_have_attribute("aria-pressed","true")
+                self.assertIn(patterns.get_attribute("data-patterns-led"),("0,0","220,220"))
+                expect(page.locator("#cueStatus")).to_contain_text("Live: Fill")
+                expect(status).to_have_text("View locked · page 2")
+                expect(patterns).to_have_attribute("aria-pressed","true")
+                expect(patterns).to_have_attribute("data-patterns-led","8,8")
+                patterns.click()
+                expect(patterns).to_have_attribute("aria-pressed","false")
+                expect(patterns).to_have_attribute("data-patterns-led","170,140")
+                expect(page.locator("#cueStatus")).to_contain_text("Live: Fill")
+                panel.get_by_role("button",name="Stop",exact=True).click()
+                with page.expect_response(lambda response:"/api/simulator/native-grid?" in response.url and
+                        response.request.method=="POST" and response.request.post_data_json.get("kind")=="open"):
+                    page.locator("#load").click()
+                expect(status).to_be_visible()
+                expect(status).to_have_text("Following · page 1")
+                self.assertEqual(call(url)["revision"],1)
+
     def test_rhythm_cues_on_the_shared_audio_bar(self):
         from playwright.sync_api import expect, sync_playwright
 

@@ -1,3 +1,4 @@
+import {CB_SYSEX_HEADER, cbSysex, encode7bit21} from "./sysex.js";
 import {checkedPhrase,validateSlots,bandMessage} from "./engine-slots.js";
 import {JacquardTake,blankPhrase,HeldSteps} from "./jacquard-take.js";
 import {jacquardPort} from "./jacquard-record.js";
@@ -30,7 +31,7 @@ export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()
   let kitSelected=true,kitMode="overdub";
   const defaultLayout={shape:0,pads:[20,21,22,23,28,29,30,31]};
   let layout=JSON.parse(localStorage.getItem("CircuitBuddy.drumLayout")||"null")||defaultLayout;
-  function sendLayout(edit=0){fm.send([240,125,67,66,63,layout.shape,edit,...layout.pads,247]);}
+  function sendLayout(edit=0){fm.send(cbSysex(63,layout.shape,edit,...layout.pads));}
   const heldSteps=new HeldSteps();
   let pinned=null,focus=null,polySerial=0,polyFrame="",lastBar=0;
   let cacheKey="",context=null,ready=null,serial=0,selection=false,roll=false,closing=false;
@@ -98,7 +99,7 @@ export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()
     if(closing || parked || !selection || (!roll && take.state==="idle") || (!take.owned && take.state==="idle"))return;
     const now=performance.now();if(!force && now-lastPaint<45)return;
     const f=take.frame(displayedBar()),state={armed:1,input:2,record:3,idle:4}[take.state];
-    const packet=[240,125,67,66,57,state,Number(take.mode==="replace"),f.bar&127,(f.bar>>7)&127,(f.bar>>14)&127,f.step,f.carry,f.carryTicks,1,...f.pairs,247];
+    const packet=cbSysex(57,state,Number(take.mode==="replace"),...encode7bit21(f.bar),f.step,f.carry,f.carryTicks,1,...f.pairs);
     const signature=packet.join();if(force||lastFrame!==signature){fm.send(packet);lastFrame=signature;lastPaint=now;}
     const s=focus?.step??127,pitch=focus?.pitch??0;
     const hit=focus && take.pitches(f.bar*16+s).find(n=>n.pitch===pitch);
@@ -106,8 +107,8 @@ export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()
     const polyId=JSON.stringify([f.segments,s,pitch,gate,hit?.scan]);
     if(force || polyFrame!==polyId || lastBar!==f.bar){
       const parts=Math.max(1,Math.ceil(f.segments.length/32));polySerial=(polySerial+1)&127;
-      for(let i=0;i<parts;i++)fm.send([240,125,67,66,64,polySerial,i,parts,gate?s:127,pitch,Math.min(16383,gate)&127,Math.min(16383,gate)>>7,...f.segments.slice(i*32,i*32+32).flat(),247]);
-      if(gate)fm.send([240,125,67,66,86,1,s,pitch,Number(hit.scan!==undefined),hit.scan??0,247]);
+      for(let i=0;i<parts;i++)fm.send(cbSysex(64,polySerial,i,parts,gate?s:127,pitch,Math.min(16383,gate)&127,Math.min(16383,gate)>>7,...f.segments.slice(i*32,i*32+32).flat()));
+      if(gate)fm.send(cbSysex(86,1,s,pitch,Number(hit.scan!==undefined),hit.scan??0));
       polyFrame=polyId;lastBar=f.bar;
     }
   }
@@ -243,16 +244,16 @@ export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()
   // Go CR from the FM-1 or the Rhythm's Note button (#504). Only the latest
   // request runs; Buddy Grid restarts in that slot's Note view.
   let jumpRequest=null;
-  function jumpCR(job){
-    const queued=jumpRequest;jumpRequest=job;if(queued)return kitJob;
+  function jumpCR(job,confirmed=()=>{}){
+    const queued=jumpRequest;jumpRequest={job,confirmed};if(queued)return kitJob;
     kitJob=kitJob.then(async()=>{
       const next=jumpRequest;jumpRequest=null;
       const {input,output}=ports();if(!input||!output)throw Error("Connect the Rhythm for Go CR.");
       if(take.state!=="idle")throw Error("Finish the WTS take before Go CR.");
       const io=jacquardPort(input,output);
-      await navigator.locks.request("circuitbuddy-rhythm-files",()=>io.view(next));
+      await navigator.locks.request("circuitbuddy-rhythm-files",()=>io.view(next.job));
       // A restart drops a custom drum layout: restore it when drums are idle.
-      restoreLayout=false;
+      restoreLayout=false;next.confirmed();
     }).catch(e=>{jumpRequest=null;report(e.message);});
     return kitJob;
   }
@@ -273,7 +274,7 @@ export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()
     take.start(true);paint(true);
   }
   function receiveFM(d){
-    if((d.length===9 || d.length===10) && [240,125,67,66,85,1].every((v,i)=>d[i]===v)){
+    if((d.length===9 || d.length===10) && [...CB_SYSEX_HEADER,85,1].every((v,i)=>d[i]===v)){
       if(!parked && selection && focus?.step===d[6] && focus.pitch===d[7]){
         const hit=take.pitches(focus.bar*16+focus.step).find(n=>n.pitch===focus.pitch);
         if(hit){if(d.length===9)delete hit.scan;else hit.scan=d[8];take.owned=true;persist();paint(true);}
@@ -342,7 +343,7 @@ export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()
 
       kitFlags=d[2]&15;
       if(d[2]&16){if(kitSelected===null)kitSelected=true;setKitMode(kitFlags&4);}
-      fm.send([240,125,67,66,62,kitFlags,247]);return true;}
+      fm.send(cbSysex(62,kitFlags));return true;}
     if(d[0]===175 && d[1]===116){lastPad=d[2]-1;sendLayout();return false;}
     if(d[0]>=248){
       if(d[0]===248){const now=performance.now(),delta=now-lastClock;lastClock=now;

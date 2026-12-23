@@ -138,8 +138,8 @@ static void modules_tick(void){
     }
     if(modules.phase){
         if((int32_t)(now-modules.deadline)>=0){
-            if(!modules.verified)modules_clear(RM_UNSUPPORTED);
-            else modules_wait(RM_READ_ERROR);
+            /* Only a version reply can confirm an unsupported build. */
+            modules_wait(RM_READ_ERROR);
         }
         return;
     }

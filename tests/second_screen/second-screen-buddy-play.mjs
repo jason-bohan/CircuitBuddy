@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {createState,receive} from "../../web/logical-state.js";
+import {createState,receive,buddyCategory} from "../../web/logical-state.js";
 
 const msg=(cmd,...p)=>Uint8Array.of(240,125,70,83,cmd,...p,247);
 const hello=msg(16,1,0), page=(rev)=>msg(17,18,0,9,rev,0);
@@ -44,6 +44,8 @@ async function replay(packets){
   await new Promise(resolve=>setImmediate(resolve));
 }
 await replay([hello,page(1),title,msg(0x35,...payload(1))]);
+assert.ok(labels.includes("Pad"),"Blunt (preset 27) is in the Pad category");
+assert.ok(labels.includes("Pack 5"));
 for(const name of ["BUDDY PLAY","Blunt","Cutoff","Resonance","Filter Env","Bloom","Attack","Decay","Sustain","Release","Reverb","Delay","Compressor","Output","Pitch","Mod","Stereo Pairs","Voices","Chorus","Cassette","Spinner","Freeze","C4","E4","Free"])
   assert.ok(labels.some(x=>x.includes(name)),name);
 await replay([hello,page(1)]);
@@ -58,4 +60,44 @@ await replay([hello,page(1),title,msg(0x35,...pending)]);
 assert.ok(labels.some(x=>x.includes("Finding preset on Rhythm")));
 assert.ok(!labels.includes("Cutoff"),"unready preset does not draw controls");
 assert.ok(!labels.includes("One-shot"),"unready preset does not guess voice mode");
+assert.deepEqual([0,9,10,24,25,45,46,58,59,70,71,80].map(buddyCategory),
+  ["Lead","Lead","Bass","Bass","Pad","Pad","Keys","Keys","SFX","SFX","Kits","Kits"]);
+assert.equal(buddyCategory(127),"","unknown preset has no category");
+const unknown=payload(1);unknown[2]=127;
+await replay([hello,page(1),title,msg(0x35,...unknown)]);
+assert.ok(!["Lead","Bass","Pad","Keys","SFX","Kits"].some(x=>labels.includes(x)),"no category invented");
+
+// File reads can complete out of order, even after the player resumes Follow.
+function delayedCapture(){
+  let resolve,reject;
+  const bytes=new Promise((ok,fail)=>{resolve=ok;reject=fail;});
+  const file={name:"slow.syx",arrayBuffer:()=>bytes};
+  const done=nodes.get("file").change({target:{files:[file]}});
+  return {resolve,reject,done};
+}
+const slow=delayedCapture();
+await replay([hello,page(1),title,msg(0x35,...payload(1))]);
+const status=nodes.get("status");
+assert.ok(labels.some(x=>x.includes("Blunt")));
+labels.length=0;
+slow.resolve(page(2).buffer);
+await slow.done;
+assert.equal(labels.length,0,"an older capture cannot repaint the newer preset");
+assert.match(status.textContent,/^buddy\.syx/);
+
+const broken=delayedCapture();
+broken.reject(Error("file unavailable"));
+await broken.done;
+assert.match(status.textContent,/slow\.syx/);
+assert.equal(labels.length,0,"a failed read preserves the displayed preset");
+await replay([]);
+assert.match(status.textContent,/No display messages/);
+assert.equal(labels.length,0,"empty recordings preserve the displayed preset");
+
+const interrupted=delayedCapture();
+nodes.get("follow").click();
+labels.length=0;
+interrupted.resolve(page(2).buffer);
+await interrupted.done;
+assert.equal(labels.length,0,"a delayed capture cannot override Follow");
 console.log("Buddy Play browser: all 20 controls, voice lanes, revision and page validation");

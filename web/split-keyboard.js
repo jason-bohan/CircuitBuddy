@@ -1,6 +1,6 @@
+import {CB_SYSEX_HEADER, cbSysex} from "./sysex.js";
 // The FM-1 owns the octave. Its reply drives both the primary WTS and the assigned synth lanes.
 export function splitKeyboard(send, recordPrimary, replay, report = () => {}, playPrimary = send) {
-  const header = [240,125,67,66];
   const held = new Map();
   let slot = -1, octave = 2;
   let waiting = false, timer;
@@ -15,7 +15,7 @@ export function splitKeyboard(send, recordPrimary, replay, report = () => {}, pl
     clearTimeout(timer); waiting=false; queued.length=0;
     for (const pitch of held.values()) primary(pitch, 0);
     held.clear();
-    if ((slot >= 0) !== (next >= 0)) send([...header,102,Number(next >= 0),247]);
+    if ((slot >= 0) !== (next >= 0)) send(cbSysex(102,Number(next >= 0)));
     slot = next;
   }
   function primary(pitch, velocity) {
@@ -30,11 +30,11 @@ export function splitKeyboard(send, recordPrimary, replay, report = () => {}, pl
       select(index ?? -1);
     },
     octaveReport(data) {
-      if (data.length === 7 && header.every((b,i) => data[i] === b) &&
+      if (data.length === 7 && CB_SYSEX_HEADER.every((b,i) => data[i] === b) &&
           data[4] === 88 && data[5] <= 4 && data[6] === 247) octave = data[5];
     },
     acknowledged(data) {
-      if (waiting && data.length === 7 && header.every((b,i) => data[i] === b) &&
+      if (waiting && data.length === 7 && CB_SYSEX_HEADER.every((b,i) => data[i] === b) &&
           data[4] === 102 && data[5] === 4 && data[6] === 247) drain();
     },
     receive(data) {
@@ -52,7 +52,7 @@ export function splitKeyboard(send, recordPrimary, replay, report = () => {}, pl
             report("FM-1 octave did not acknowledge. Check the linked-keyboard build.");
             drain();
           }, 180);
-          send([...header,102,velocity === 65 ? 3 : 2,247]);
+          send(cbSysex(102,velocity === 65 ? 3 : 2));
         }
         return true;
       }
