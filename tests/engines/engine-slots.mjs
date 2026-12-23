@@ -478,3 +478,26 @@ for(const name of ["Rings","303","FM","Formant"]){
   assert.equal(e.statusSummary().canClear,true);
   assert.equal(e.clearProject(),true,"a freshly bound rack can be cleared");
 }
+
+// Reusing a pack and slot must not revive Undo from an earlier arrangement.
+for(const transition of ["reconnect","restore"]){
+  let scope={pack:0,project:1};
+  const sent=[],draft=new Map();
+  const storage={getItem:k=>draft.get(k)??null,setItem:(k,v)=>draft.set(k,v)};
+  const e=engineSlots({kit:{...kit,binding:()=>scope},storage,fm:{send:m=>sent.push(m)},report:()=>{}});
+  e.restore([null,{type:2,patch:[64,0,64]}]);
+  assert.equal(e.clearProject({keepEngines:false}),true);
+  assert.equal(e.statusSummary().canUndoClear,true);
+  if(transition==="reconnect"){
+    scope=null;e.project();
+    scope={pack:0,project:1};e.project();
+  }else{
+    e.restore([null,{type:2,patch:[32,0,32]}]);
+  }
+  const before=new Map(draft),count=sent.length;
+  assert.equal(e.statusSummary().canClear,true);
+  assert.equal(e.statusSummary().canUndoClear,false,transition);
+  assert.equal(e.undoClearProject(),false,transition);
+  assert.deepEqual(draft,before);
+  assert.equal(sent.length,count);
+}
