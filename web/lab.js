@@ -4885,7 +4885,7 @@ if(sections){
    }
  });
 }else $("patternsKey").onclick=event=>{if(!stockShiftPatterns(event))tapPatterns();};
-bindHeldButton($("sampleKey"),{
+const cancelSample=bindHeldButton($("sampleKey"),{
  press(event){
    if(shiftHeld()||event.shiftKey||view==="SampleMode"){
      if(!stockStepEditAvailable()){msg("Sample Mode is not implemented in this simulator mode.");return;}
@@ -5061,6 +5061,7 @@ for(const event of ["keydown","keyup"])window.addEventListener(event,e=>{
  paintShift();
 });
 function cancelPanelButtons(){
+ cancelSample();
  // Window blur can swallow keyup without blurring the focused pad.
  heldPadKeys.clear();
  const wasRecording=stockDrumRecordArmed||sliceRecordArmed||stockMacroRecordArmed||stockSampleFlipRecordArmed||stockMixerRecordArmed||keyboardRecordArmed;
