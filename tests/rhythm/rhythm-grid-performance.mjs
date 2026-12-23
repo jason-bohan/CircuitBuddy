@@ -364,3 +364,38 @@ for(const [division,length] of [[2,12000],[8,3000]]){
   const following=filterRender(reversed,Array(length).fill(0),Array(length).fill(0));
   for(let i=0;i<length;i++)assert.equal(following[0][i],Math.fround(input[length-1-i]));
 }
+
+// Independent Digitise controls: sample reduction does not quantise and
+// bitcrush does not repeat samples when the corresponding other knob is off.
+const digi=new Processor();
+digi.port.onmessage({data:{performanceDigitise:true}});
+const digitInput=Array.from({length:44},(_,i)=>.26+i*.01);
+const digitRight=digitInput.map(x=>-x*.65);
+function digiParams(sampleReduction,bitcrush){
+  digi.port.onmessage({data:{digitiseParameters:{sampleReduction,bitcrush}}});
+  return filterRender(digi,digitInput,digitRight);
+}
+const bypass=digiParams(0,0);
+assert.deepEqual(bypass[0],Float32Array.from(digitInput));
+assert.deepEqual(bypass[1],Float32Array.from(digitRight));
+const rateOnly=digiParams(100,0);
+for(let i=0;i<digitInput.length;i++){
+  const n=Math.floor(i/11)*11;
+  assert.equal(rateOnly[0][i],Math.fround(digitInput[n]));
+  assert.equal(rateOnly[1][i],Math.fround(digitRight[n]));
+}
+const crushOnly=digiParams(0,100);
+for(let i=0;i<digitInput.length;i++){
+  assert.equal(crushOnly[0][i],Math.round(Math.fround(digitInput[i])*2)/2);
+  assert.equal(crushOnly[1][i],Math.round(Math.fround(digitRight[i])*2)/2);
+}
+const defaultDigi=digiParams(50,50);
+for(let i=0;i<digitInput.length;i++){
+  const at=Math.floor(i/6)*6;
+  assert.equal(defaultDigi[0][i],Math.round(Math.fround(digitInput[at])*32)/32);
+}
+digiParams(0,0);
+digi.port.onmessage({data:{repeatHistoryReset:true}});
+digi.port.onmessage({data:{performanceDigitise:true}});
+const resetDigi=filterRender(digi,digitInput,digitRight);
+assert.deepEqual(resetDigi[0],defaultDigi[0]);

@@ -52,7 +52,10 @@ export class AudioRig {
           if(this.performanceReverser)this.gridFX.port.postMessage({performanceReverser:true,reverserDivision:this.reverserDivision??1});
           if(this.performanceVinyl)this.gridFX.port.postMessage({performanceVinyl:true,vinylVariant:this.vinylVariant??1});
           if(this.performancePhaser)this.gridFX.port.postMessage({performancePhaser:true,phaserVariant:this.phaserVariant??1});
-          if(this.performanceDigitise)this.gridFX.port.postMessage({performanceDigitise:true});
+          if(this.performanceDigitise){
+            this.gridFX.port.postMessage({performanceDigitise:true});
+            if(this.digitiseParameters)this.gridFX.port.postMessage({digitiseParameters:this.digitiseParameters});
+          }
           if(this.performanceAutoFilter)this.gridFX.port.postMessage({performanceAutoFilter:true});
         }),
         c.audioWorklet.addModule("./tape-worklet.js").then(()=>{
@@ -144,13 +147,19 @@ export class AudioRig {
     this.performanceDigitise=active;
     this.gridFX?.port.postMessage({performanceDigitise:active});
   }
+  setGridDigitiseParameters(params){
+    const old=this.digitiseParameters??{sampleReduction:50,bitcrush:50};
+    if(old.sampleReduction===params.sampleReduction&&old.bitcrush===params.bitcrush)return;
+    this.digitiseParameters={...params};
+    this.gridFX?.port.postMessage({digitiseParameters:this.digitiseParameters});
+  }
   setGridAutoFilter(active){
     if(!!this.performanceAutoFilter===active)return;
     this.performanceAutoFilter=active;
     this.gridFX?.port.postMessage({performanceAutoFilter:active});
   }
   resetGridRepeatHistory(){
-    this.performanceBeatRepeat=false;this.repeatMix=100;this.performanceReverser=false;this.performanceVinyl=false;this.performanceDigitise=false;this.performanceAutoFilter=false;
+    this.performanceBeatRepeat=false;this.repeatMix=100;this.performanceReverser=false;this.performanceVinyl=false;this.performanceDigitise=false;this.digitiseParameters=null;this.performanceAutoFilter=false;
     this.gridFX?.port.postMessage({repeatHistoryReset:true});
   }
   setChorus(settings){this.chorusSettings=settings;this.chorus?.set(settings);}

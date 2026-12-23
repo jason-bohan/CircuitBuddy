@@ -17,7 +17,7 @@ class RhythmGridFX extends AudioWorkletProcessor {
     this.phaseState=[new Float32Array(4),new Float32Array(4)];
     this.phaserVariant=0;this.phaserState=[new Float32Array(4),new Float32Array(4)];this.phaserFeedback=[0,0];
     this.autoFilterActive=false;this.autoFilterPhase=0;this.autoFilterState=[new Float32Array(2),new Float32Array(2)];
-    this.digitiseActive=false;this.digitiseAge=0;this.digitiseHeld=[0,0];
+    this.digitiseActive=false;this.digitiseAge=0;this.digitiseHeld=[0,0];this.digitiseHoldFrames=6;this.digitiseLevels=32;
     this.vinylVariant=0;this.vinylAge=0;
     this.vinylSize=Math.ceil(sampleRate*.028)+2;
     this.vinylHistory=[new Float32Array(this.vinylSize),new Float32Array(this.vinylSize)];
@@ -33,7 +33,7 @@ class RhythmGridFX extends AudioWorkletProcessor {
         this.repeatArmed=false;this.repeatStart=null;this.repeatHistoryFloor=this.frame;this.repeatMix=1;
         this.reverseArmed=false;this.reverseStart=null;
         this.resetAutoFilter(false);
-        this.vinylVariant=0;this.digitiseActive=false;this.digitiseAge=0;this.digitiseHeld.fill(0);
+        this.vinylVariant=0;this.digitiseActive=false;this.digitiseAge=0;this.digitiseHeld.fill(0);this.digitiseHoldFrames=6;this.digitiseLevels=32;
         return;
       }
       if(Number.isFinite(data.repeatMix)){this.repeatMix=Math.max(0,Math.min(100,data.repeatMix))/100;return;}
@@ -80,6 +80,19 @@ class RhythmGridFX extends AudioWorkletProcessor {
       }
       if(typeof data.performanceAutoFilter==="boolean"){
         if(data.performanceAutoFilter!==this.autoFilterActive)this.resetAutoFilter(data.performanceAutoFilter);
+        return;
+      }
+      if(data.digitiseParameters){
+        const {sampleReduction,bitcrush}=data.digitiseParameters;
+        if(Number.isInteger(sampleReduction)&&sampleReduction>=0&&sampleReduction<=100&&Number.isInteger(bitcrush)&&bitcrush>=0&&bitcrush<=100){
+          // Simulator listening curve: 50/50 preserves the previously shipped
+          // six-frame, 1/32 amplitude quantisation. Zero independently bypasses.
+          const frames=1+Math.round(sampleReduction/10);
+          const levels=bitcrush===0?0:2**Math.max(1,Math.round(10-bitcrush/10));
+          if(frames!==this.digitiseHoldFrames||levels!==this.digitiseLevels){
+            this.digitiseHoldFrames=frames;this.digitiseLevels=levels;this.digitiseAge=0;
+          }
+        }
         return;
       }
       if(typeof data.performanceDigitise==="boolean"){
@@ -196,7 +209,7 @@ class RhythmGridFX extends AudioWorkletProcessor {
         // current stereo mix and hold it for six frames. Its phase is local
         // to activation; other performance effects do not reset it.
         if(this.digitiseActive){
-          if(this.digitiseAge%6===0)this.digitiseHeld[ch]=Math.round(y*32)/32;
+          if(this.digitiseAge%this.digitiseHoldFrames===0)this.digitiseHeld[ch]=this.digitiseLevels?Math.round(y*this.digitiseLevels)/this.digitiseLevels:y;
           y=this.digitiseHeld[ch];
         }
         switch(cc){
