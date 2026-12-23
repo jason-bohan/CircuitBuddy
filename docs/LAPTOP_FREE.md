@@ -180,6 +180,8 @@ promise that it is easy.
 | J7 | Read the 169,092-byte RUSE project image and parse 8 slots plus start/length (`rhythm-kit.js:47–54`). | FM-1 host, streaming parse, or learn the map from CC 8/22/23 instead | Novation type-3 read, or no read at all | B3, B5 |
 | J8 | Write a 48 kHz WAV take (≤30 s) and a `.ncs` project into a free named slot, then re-read to verify (`saveRhythmTake`, `saveRhythmProject`, 8192-byte blocks). | FM-1 host | Novation write `[01]`/`[02]`/`[03]`/`[07]` + verify read | B3, B9, B14 |
 
+Standalone Resample SAVE now reports **Saved** only after a fresh directory confirms the named slot and the streamed WAV readback matches the written length and CRC (#856); **Slot NN unverified - keep take** leaves the take in RAM. No automatic rewrite. This is take SAVE only, not a claim that the dock can crop directly to a native drum pad or write every `.ncs` archive.
+
 ### C. Audio and peaks into the FM-1
 
 | # | Job today | Moves to | Message it needs | Bench measure |

@@ -9,7 +9,8 @@ enum direct_job { DR_IDLE,DR_SETTINGS,DR_PROJECTS,DR_PROJECT,DR_NAMES,DR_WAVE,DR
                   DR_KNOB_READ,DR_KNOB_LIST,DR_KNOB_WRITE,     /* buddy-play-knob-file.h */
                   DR_TAKE_SETTINGS,DR_TAKE_LIST,DR_TAKE_WRITE,  /* resample-card-save.h */
                   DR_PART_SETTINGS,DR_PART_LIST,DR_PART_READ,DR_PART_WRITE, /* hub-parts-file.h */
-                  DR_LIB_PACKS,DR_LIB_FILES,DR_LIB_READ,DR_SWAP_SETTINGS };        /* hub-library.h */
+                  DR_LIB_PACKS,DR_LIB_FILES,DR_LIB_READ,DR_SWAP_SETTINGS, /* hub-library.h */
+                  DR_TAKE_VERIFY };                         /* resample-card-save.h */
 static struct {
     /* USB host enum and boolean flags fit bytes; keep the guaranteed audio pool spare. */
     uint8_t host,connected,raw,file_open,close_pending,ack,started,have_map,have_pack;
@@ -91,6 +92,10 @@ static void rs_poll(void);
 static void rs_failed(void);
 static void rs_cancel(void);
 static void rs_reset(void);
+static int rs_verifying(void);
+static unsigned rs_verify_slot(void);
+static unsigned rs_verify_size(void);
+static int rs_verify_done(void);
 static void hpf_name(unsigned id,const uint8_t *s,unsigned len);   /* hub-parts-file.h */
 static void hpf_list_reset(void);
 static void hpf_list_done(void);
@@ -118,8 +123,8 @@ static void hub_layout_poll(void);
 static void hub_transport_poll(void);   /* hub-transport.h */
 static void hub_transport_forget(void);
 static void hub_layout_forget(void);
-/* A file is being written: navigation and taps must not cut it off half way. */
-static int direct_writing(void){return direct.job==DR_KNOB_WRITE || direct.job==DR_TAKE_WRITE || direct.job==DR_PART_WRITE;}
+/* A write or its verification owns the file session: navigation must not cut it off halfway. */
+static int direct_writing(void){return direct.job==DR_KNOB_WRITE || direct.job==DR_TAKE_WRITE || direct.job==DR_PART_WRITE || direct.job==DR_TAKE_VERIFY || (direct.job==DR_TAKE_LIST && rs_verifying());}
 /* Each Buddy name's takes in the loaded pack, by zone (low, middle, high C) and side
    (left, or a wide preset's right): a sample slot, 255 absent, 254 duplicated. In the
    pool (zeroed at boot, filled at each listing), not ordinary RAM. */
@@ -227,10 +232,10 @@ static void direct_fail(const char *s){
     direct_end();direct_status(s);cb_dirty=1;
     direct.quiet=plat_ms()+250;
     if(job>=DR_KNOB_READ && job<=DR_KNOB_WRITE)bp_store_failed(job);
-    if(job>=DR_TAKE_SETTINGS && job<=DR_TAKE_WRITE)rs_failed();
+    if((job>=DR_TAKE_SETTINGS && job<=DR_TAKE_WRITE) || job==DR_TAKE_VERIFY)rs_failed();
     if(job>=DR_PART_SETTINGS && job<=DR_PART_WRITE)hpf_failed();
     if(job==DR_SWAP_SETTINGS){direct_swap_retire();direct_status(s);}
-    else if(job>=DR_LIB_PACKS)lib_failed(s);
+    else if(job>=DR_LIB_PACKS && job<=DR_LIB_READ)lib_failed(s);
 }
 static void direct_begin(enum direct_job job){
     direct_end();
@@ -253,7 +258,7 @@ static void direct_begin(enum direct_job job){
 static unsigned direct_type(void){return direct.job==DR_PROJECTS || direct.job==DR_PROJECT?3:direct.job==DR_LIB_PACKS?2:5;}
 /* The pack a job reads: the Rhythm's loaded pack, or the one the FM-1's Packs browser opened. */
 static unsigned direct_file_pack(void){return lib_job()?lib_pack():direct.pack;}
-static unsigned direct_slot(void){return direct.job==DR_PROJECT?direct.project:direct.job==DR_KNOB_READ?bp_ks.slot[bp_ks.tried]:direct.job==DR_PART_READ?hpf_read_slot():direct.job==DR_LIB_READ?lib_slot():direct.slot[direct.row];}
+static unsigned direct_slot(void){return direct.job==DR_PROJECT?direct.project:direct.job==DR_KNOB_READ?bp_ks.slot[bp_ks.tried]:direct.job==DR_PART_READ?hpf_read_slot():direct.job==DR_LIB_READ?lib_slot():direct.job==DR_TAKE_VERIFY?rs_verify_slot():direct.slot[direct.row];}
 static int direct_nibbles(const uint8_t *p,uint32_t *value){
     uint32_t n=0;
     for(unsigned i=0;i<8;i++){if(p[i]>15)return 0;n=(n<<4)|p[i];}
@@ -277,7 +282,7 @@ static void direct_data(uint8_t b){
         }
     }else if(direct.job==DR_KNOB_READ)bp_store_read_byte(pos,b);
     else if(direct.job==DR_PART_READ)hpf_read_byte(pos,b);
-    else direct_wave_byte(&direct.wave,b);
+    else if(direct.job!=DR_TAKE_VERIFY)direct_wave_byte(&direct.wave,b);
 }
 static void direct_show(unsigned row,const uint8_t *peaks,const char *name,unsigned cached){
     cb_editor_cap=0;cb_loading=0;cb_replacing=0;
@@ -617,6 +622,7 @@ static void direct_finish_frame(unsigned n){
         if(changed || remapped)direct.bp_ready=0;
         direct.pack=h[25];direct.have_pack=1;memcpy(direct.channels,h+7,8);
 
+        if(changed && rs_verifying()){direct_fail("Take save not verified");return;}
         if(changed && kit_was_loading){direct_fail("Reload the Rhythm project");return;}
         if(remapped && direct.job==DR_PLAY_NAMES){
             direct_fail("MIDI channels changed");return;
@@ -665,7 +671,7 @@ static void direct_finish_frame(unsigned n){
     if(n<19 || h[16]!=direct_type() || h[17]!=direct_file_pack() || h[18]!=direct_slot())return;
     if(h[7]==1 && n==28 && !direct.started && h[19]==1){
         uint32_t size;
-        if(!direct_nibbles(h+20,&size) || (direct.job==DR_PROJECT?size!=0x29484u:(size<44 || size>(direct.job==DR_KNOB_READ?8192u:direct.job==DR_PART_READ?65535u:12u*1024*1024)))){
+        if(!direct_nibbles(h+20,&size) || (direct.job==DR_PROJECT?size!=0x29484u:direct.job==DR_TAKE_VERIFY?size!=rs_verify_size():(size<44 || size>(direct.job==DR_KNOB_READ?8192u:direct.job==DR_PART_READ?65535u:12u*1024*1024)))){
             direct_fail("Invalid SD file size");return;
         }
         direct.started=1;direct.declared=size;direct.received=0;direct.counter=1;direct.crc=~0u;
@@ -694,6 +700,8 @@ static void direct_finish_frame(unsigned n){
                 if(!hub_formant_mapped())direct_begin(direct.kit_loading?DR_KIT_NAMES:DR_NAMES);
             }else if(direct.job==DR_KNOB_READ){
                 if(!bp_store_read_done()){direct_fail("Knob file unreadable");return;}
+            }else if(direct.job==DR_TAKE_VERIFY){
+                if(!rs_verify_done()){direct_fail("Take readback differs");return;}
             }else if(direct.job==DR_PART_READ){
                 if(!hpf_read_done()){direct_fail("Parts file unreadable");return;}
             }else{
