@@ -2,7 +2,7 @@
 
 Claude Code, 12 December 2026. Almost everything left on the roadmap now waits on physical checks. They were spread over eight documents; this page orders them into one session. Each phase keeps the same wiring, safe steps come before risky ones, and anything destructive is last. Each check keeps its ID from its source document, so results land where the agents look for them.
 
-**Time:** phases 0–2 take about 4 hours 50 minutes and unblock the most work. Phase 3 needs the Arrhythmia devkit on the Rhythm (about 1 hour). Phase 4 is destructive (20 minutes). Stop anywhere: a partial sheet is still useful.
+**Time:** phases 0–2 take about 5 hours 10 minutes (including 10 extra minutes each for 1.7a and 2.6) and unblock the most work. Phase 3 needs the Arrhythmia devkit on the Rhythm (about 1 hour). Phase 4 is destructive (20 minutes). Stop anywhere: a partial sheet is still useful.
 
 **Hand back:** fill the results sheet at the bottom and save it as `docs/bench/2026-MM-DD.md` (create the `docs/bench/` folder first), or paste it into the chat. Write numbers, not just "OK".
 
@@ -27,6 +27,7 @@ Claude Code, 12 December 2026. Almost everything left on the roadmap now waits o
 | 1.5 | [RHYTHM_AUDIO_ROUTE.md](RHYTHM_AUDIO_ROUTE.md) | Steps 2–3: monitored return with Grid FX off and on, the master filter on the input, then print to a track and add distortion/LP. Keep the WAVs; run `tools/compare_audio_route.py` later | 10 |
 | 1.6 | D4 · zoom fallback | Load a sample with the bridge. Once audition PCM is ready, close the bridge tab, leave USB connected and open a SysEx monitor on the FM-1 output. Trim below 15% and hold the range steady for 5 s. Expect three matching `F0 7D 43 42 5A` requests, then silence for that range. Check the audition waveform and held-key preview continue. Move a marker and count a fresh set. Reconnect the bridge afterward. | 4 |
 | 1.7 | Kit header | Follow a named project. Open Kit on the iPhone in landscape and on the USB browser screen. Check **RHYTHM · KIT** on the left and the correct track followed by the project name on the right. Switch projects and check the new name. Rotate the iPhone and tap Song/Live to check the control stays clear of both labels. | 3 |
+| 1.7a | [Project handoff](RHYTHM_APPLIED_PROJECT.md) (#512) | Use two packs with distinct kicks. Queue a change, replace it, then reload the same slot. Record what the paired Rhythm reports when each project actually starts. Check that a late reply after reconnect cannot restore the old kit or move a browser draft. If identity is unknown, expect a clear reason and **Follow current project**. After following, check Samples, Finger Drums and a later assigned Buddy lane (5–8). The FM-1 label, played sound and Note phrase must agree. Drum and unassigned lanes must show no old synth roll. | 10 |
 | 1.8 | [CHORD_ENGINE.md](CHORD_ENGINE.md) | Chord engine: hold a Maj7 and listen for a smooth pad, not clicks, on press and release. Turn **K1** while holding: the chord should change cleanly. Try **Slow up** strum against the drums. Hold three chords at once and watch the second screen's load and dropouts. Assign Chord to a track, record a phrase, save, restart, and check it comes back as Chord with the same settings. | 8 |
 | 1.9 | [FM_ENGINE.md](FM_ENGINE.md) | FM engine: hold one note — bright attack, tail thinning to a sine over the Decay time. Sweep **K2** Depth 0 → 127 (0 a clean sine, 127 metallic). Step **K1** through all eight ratios (1, 2, 3, 4 harmonic; 3/2 hollow; 1/2 low and buzzy). Step **SEL** Feedback up to 127 and check it does not run away. Tap **ENV** to 0 and to 127 (plucked, then seconds of brightness). Hold six notes, then a seventh: the oldest gives way with no louder click, and nothing is stuck after release. Compare level with Bass and Chord on the same note. Assign FM to a track, record a phrase, save, restart, and check it comes back as FM with the same settings. | 8 |
 | 1.10 | [SYNTH_PADS.md](SYNTH_PADS.md#owner-bench) | Synth pads on slots 3–8, all three steps: select a Bass track with button **3–8** and see a two-octave keyboard in the track colour with the Cs brighter and no drum colours; play the bottom-left C and the FM-1's lowest key and hear two octaves between them, then move the FM-1 octave up and see both move, and press **Up** for one more octave; press **Note**, tap three pads and see each light at once, the notes appear on the FM-1 roll and the second screen, and playback pass over them and sound. A drum kit on one of these tracks still plays drums. | 6 |
@@ -94,6 +95,9 @@ From [LAPTOP_FREE.md](LAPTOP_FREE.md), "Bench session before any code". **B1 dec
 | 2.3 | B3, B4, B5 | Read speeds: a 4 s slot, a 30 s slot, the 169 KB project; then a range read; then the project read during playback | 10 |
 | 2.4 | B2, B15 | Listen for clicks during enumeration and transfers; resampling 48 k ↔ 22.05 k while drums and WTS play (watch the second screen's load and dropouts) | 10 |
 | 2.5 | B9 | Save to pad end to end, timed | 5 |
+| 2.6 | [#512](https://github.com/jason-bohan/CircuitBuddy/issues/512) | Warm project switch on the direct cable (steps below). Use a separate prepared pack from the save test. | 10 |
+
+**Warm project switch (2.6, #512).** Use a prepared pack with exactly one saved project A and a genuinely empty slot B. On A, identify a kick waveform, a kit override, a later engine assignment and a recognizable FM-1 phrase. Keep both units powered and connected directly. Switch A → B → A without a laptop, Follow, Save or reconnect. Check Sample, Finger Drums and Note at each stop. B must inherit none of A’s sounds, waveform, overrides, assignments or notes. A must restore its own drums and phrase. Record any extra action needed and the exact screen message.
 
 **Standalone WAV timing (2.4):** When receiving live logical STATUS, the browser load line and native iPhone/Android sample and kit footers also report the last successful **Rhythm WAV** interval (file OPEN request to verified footer, excluding directory/project lookup) and the change in the **FM-1** render-miss counter over that interval. In-progress and aborted reads are labeled separately; old clients ignore the optional STATUS extension. The optional timing also travels over BLE; test the actual host-mode display connection separately. A zero miss delta is not proof of clean Rhythm audio. Record matching H2 output with and without a read, and keep first-load, cached paint, and revalidation distinct. This timing is not a physical measurement until captured on the owner's powered dock.
 
@@ -186,6 +190,8 @@ Phase 1
   1.5 audio route: monitor/FX__  master filter on input? __  printed track__  WAVs saved? __
   1.6 zoom requests: first range ___  next range ___  audition continues ___
   1.7 Kit header: iPhone ___  browser ___  project switch ___  rotation / Song ___
+  1.7a #512 pack/slot and applied signal ___  queue replacement ___  reload ___  reconnect/draft ___
+       Follow prompt ___  Samples/Finger Drums ___  lane ___  label/sound/Note ___  old roll absent ___
   1.8 Chord: Maj7 smooth, no clicks __  K1 turn clean __  slow-up strum __  three held: load ___ % dropouts ___  recall as Chord __
   1.9 FM: bright attack / sine tail __  depth 0 ↔ 127 __  8 ratios __  feedback 127 stable __  ENV 0 / 127 __  seventh note steals quietly __  level vs Bass/Chord __  recall as FM __
   1.10 synth pads: keyboard in track colour, Cs bright __  split two octaves below FM-1, both follow the octave __  Up shift __  drawn notes light at once, appear on the roll and second screen, and sound __  drum kit still plays drums __
@@ -242,6 +248,8 @@ Phase 2
   B2 clicks? __                  B15 load ___ %  dropouts ___
   B15 clock gate: mid-song F8/no Start refused __  explicit Stop retry __  idle F8 seen? __
   B9 save to pad ____ s
+  2.6 #512 A/B slots ___  B clear (wave/kit/engine/notes) ___  A drums/phrase restored ___
+      extra actions or message ___  FM-1 and Rhythm builds ___
 Phase 3
   DSP idle ___ %  playing ___ %  8 voices ___ %  with FX ___ %
   module RAM ____ B   file access? __   PW round trip ____ ms
@@ -259,6 +267,7 @@ Second screen load/dropouts seen during the session: max ___ %, ___ dropouts
 | --- | --- |
 | Phase 1 all pass | Products 1, 2 and 4 and the panel system marked done on hardware |
 | 1.5 | Choosing the default route for fattening FM-1 synths |
+| 1.7a and 2.6 (#512) | Keep automatic Follow off until a paired device signal distinguishes applied changes, including same-slot reloads, from requests and stale replies. Program Change alone, Stop and saved files cannot prove this. Record missing evidence as unverified. |
 | B1 pass | Product 6 stage S1 (FM-1 hosts the Rhythm); B1 fail sends Product 6 back to the firmware decision |
 | B3/B4 | Whether the editor fetches whole slots or ranges, and the zoom peak request |
 | B6/B7 | Removing the laptop's clock (Product 6 S2) |
