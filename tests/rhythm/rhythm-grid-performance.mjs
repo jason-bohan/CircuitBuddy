@@ -534,6 +534,30 @@ assert.equal(restoredDraft.activeParameters.mix,45);
 
 // Macro 2 auditions only a free family. Old latches survive, momentary
 // source is replaced, and the temporary mapping disappears on release.
+{
+  const audio=[];
+  const families=gridFamilyDivisions(DEFAULT_GRID_SLOTS).map((divisions,i)=>i===0?
+    new GridPerformance((active,rate)=>audio.push([active,rate]),divisions,19,
+      {mix:{min:0,max:100,default:100}},params=>audio.push(params.mix)):
+    new GridPerformance(()=>{},divisions));
+  const audition=new GridTypeAudition(families),repeat=families[0];
+  repeat.press(19);
+  repeat.editDivision(19,2);
+  repeat.editParameter(19,"mix",90);
+  assert(audition.choose(0,19,1));
+  families[1].editDivision(19,4);
+  assert(audition.choose(1,19,2));
+  assert(audition.choose(2,19,0));
+  assert.equal(repeat.activeDivision,2);
+  assert.equal(repeat.activeParameters.mix,90);
+  assert.deepEqual(audio.slice(-2),[[true,2],90]);
+  assert.deepEqual(repeat.packEditSnapshot(),{});
+  repeat.release(false,19);
+  repeat.press(19);
+  assert.equal(repeat.activeDivision,4);
+  assert.equal(repeat.activeParameters.mix,100);
+}
+
 const auditionFamilies=gridFamilyDivisions(DEFAULT_GRID_SLOTS).map(divisions=>new GridPerformance(()=>{},divisions));
 const auditor=new GridTypeAudition(auditionFamilies);
 const sourceFamily=auditionFamilies[0],targetFamily=auditionFamilies[1],busyFamily=auditionFamilies[2];
