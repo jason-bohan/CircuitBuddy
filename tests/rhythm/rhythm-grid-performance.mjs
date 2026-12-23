@@ -303,3 +303,64 @@ for(const [division,length] of [[1.5,16000],[12,2000]]){
     assert.equal(wet[1][i],Math.fround(stereo[at]));
   }
 }
+
+// Mix is per held/latched pad, with the source preset restored on retirement.
+const mixChanges=[];
+const mixPads=new GridPerformance(()=>{}, {17:1,19:4},17,{
+  mix:{default:100,min:0,max:100}
+},params=>mixChanges.push(params.mix));
+mixPads.toggleLatch();
+mixPads.press(17);
+mixPads.editParameter(17,"mix",25);
+mixPads.release(false,17);
+assert.equal(mixPads.activeParameters.mix,25);
+mixPads.press(19);
+assert.equal(mixPads.activeParameters.mix,100);
+mixPads.editParameter(19,"mix",50);
+mixPads.release(true,19);
+assert.equal(mixPads.activeParameters.mix,25);
+mixPads.editParameter(19,"mix",99);
+assert.equal(mixPads.activeParameters.mix,25,"stale pad cannot edit the current one");
+mixPads.press(17);mixPads.editParameter(17,"mix",75);mixPads.release(false,17);
+assert.equal(mixPads.latchedPad,17);
+mixPads.press(17);mixPads.release(false,17);
+assert.equal(mixPads.activePad,null);
+assert.equal(mixPads.activeParameters.mix,100);
+assert.deepEqual(mixChanges,[25,100,50,25,75,100]);
+mixPads.press(17);mixPads.editParameter(17,"mix",60);
+mixPads.restoreLatch(true,17);
+assert.equal(mixPads.activeParameters.mix,100,"load uses preset defaults");
+
+// Changing wet/dry must not recapture or shift the frozen stereo segment.
+const wetDry=new Processor();
+wetDry.port.onmessage({data:{bpm:120}});
+const frozen=Array.from({length:6000},(_,i)=>.25*Math.sin(i*.043)+.08);
+const frozenR=frozen.map(x=>-.6*x);
+filterRender(wetDry,frozen,frozenR);
+wetDry.port.onmessage({data:{performanceBeatRepeat:true,repeatDivision:4}});
+const dryL=Array(500).fill(.5),dryR=Array(500).fill(-.2);
+for(const [mix,offset] of [[100,0],[50,500],[0,1000],[100,1500]]){
+  wetDry.port.onmessage({data:{repeatMix:mix}});
+  const wet=filterRender(wetDry,dryL,dryR);
+  for(let i=0;i<500;i++){
+    const n=i+offset,amount=mix/100;
+    assert(Math.abs(wet[0][i]-(Math.fround(dryL[i])*(1-amount)+Math.fround(frozen[n])*amount))<1e-6);
+    assert(Math.abs(wet[1][i]-(Math.fround(dryR[i])*(1-amount)+Math.fround(frozenR[n])*amount))<1e-6);
+  }
+}
+for(const [division,length] of [[2,12000],[8,3000]]){
+  const reversed=new Processor();
+  reversed.port.onmessage({data:{bpm:120}});
+  const src=Array.from({length:24000},(_,i)=>.4*Math.sin(i*.073)+i/100000);
+  const right=src.map(x=>-.5*x);
+  filterRender(reversed,src,right);
+  reversed.port.onmessage({data:{performanceReverser:true,reverserDivision:division}});
+  const input=Array.from({length},(_,i)=>i/length*.4);
+  const next=filterRender(reversed,input,input.map(x=>-x));
+  for(let i=0;i<length;i++){
+    assert.equal(next[0][i],Math.fround(src[src.length-1-i]));
+    assert.equal(next[1][i],Math.fround(right[right.length-1-i]));
+  }
+  const following=filterRender(reversed,Array(length).fill(0),Array(length).fill(0));
+  for(let i=0;i<length;i++)assert.equal(following[0][i],Math.fround(input[length-1-i]));
+}

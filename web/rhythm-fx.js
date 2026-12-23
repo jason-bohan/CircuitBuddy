@@ -3,7 +3,7 @@ class RhythmGridFX extends AudioWorkletProcessor {
   constructor(){
     super();
     this.cc=0;this.gaterStart=null;this.gaterDivision=4;
-    this.repeatArmed=false;this.repeatStart=null;this.repeatDivision=4;this.repeatLength=0;this.repeatHistoryFloor=0;
+    this.repeatArmed=false;this.repeatStart=null;this.repeatDivision=4;this.repeatLength=0;this.repeatHistoryFloor=0;this.repeatMix=1;
     this.beat=Math.round(sampleRate*60/112);
     this.size=Math.ceil(sampleRate*2);
     this.history=[new Float32Array(this.size),new Float32Array(this.size)];
@@ -30,12 +30,13 @@ class RhythmGridFX extends AudioWorkletProcessor {
       if(data.repeatHistoryReset===true){
         // Project LOAD/Clear/Undo retires captured performance audio and history eligibility.
         // Do not clear legacy FX's separate rolling-history semantics.
-        this.repeatArmed=false;this.repeatStart=null;this.repeatHistoryFloor=this.frame;
+        this.repeatArmed=false;this.repeatStart=null;this.repeatHistoryFloor=this.frame;this.repeatMix=1;
         this.reverseArmed=false;this.reverseStart=null;
         this.resetAutoFilter(false);
         this.vinylVariant=0;this.digitiseActive=false;this.digitiseAge=0;this.digitiseHeld.fill(0);
         return;
       }
+      if(Number.isFinite(data.repeatMix)){this.repeatMix=Math.max(0,Math.min(100,data.repeatMix))/100;return;}
       if(typeof data.performanceBeatRepeat==="boolean"){
         if(!data.performanceBeatRepeat){this.repeatArmed=false;this.repeatStart=null;}
         else{
@@ -50,7 +51,7 @@ class RhythmGridFX extends AudioWorkletProcessor {
       if(typeof data.performanceReverser==="boolean"){
         if(!data.performanceReverser){this.reverseArmed=false;this.reverseStart=null;}
         else{
-          const division=data.reverserDivision===4?4:1;
+          const division=[1,2,4,8].includes(data.reverserDivision)?data.reverserDivision:1;
           if(!this.reverseArmed||this.reverseDivision!==division){
             this.reverseArmed=true;this.reverseStart=null;this.reverseDivision=division;
             this.reverseLength=Math.min(this.size,Math.max(1,Math.round(this.beat/division)));
@@ -157,7 +158,7 @@ class RhythmGridFX extends AudioWorkletProcessor {
       for(let ch=0;ch<out.length;ch++){
         const x=(input[ch]||input[0])?.[i]||0,h=this.history[ch];
         h[pos]=x;
-        let y=repeatIndex<0?x:this.repeat[ch][repeatIndex];
+        let y=repeatIndex<0?x:x*(1-this.repeatMix)+this.repeat[ch][repeatIndex]*this.repeatMix;
         // Reverser receives Repeat's output continuously. Each completed prior
         // segment runs backwards once, then the next newer segment takes over.
         const reverse=this.reverseHistory[ch];

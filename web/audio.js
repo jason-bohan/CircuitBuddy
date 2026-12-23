@@ -45,7 +45,10 @@ export class AudioRig {
           if(this.gridTempo){this.gridFX.port.postMessage({bpm:this.gridTempo});this.lastTempo=this.gridTempo;}
           if(this.effectCC)this.gridFX.port.postMessage({cc:this.effectCC,value:1});
           if(this.performanceGater)this.gridFX.port.postMessage({performanceGater:true,gaterDivision:this.gaterDivision??4});
-          if(this.performanceBeatRepeat)this.gridFX.port.postMessage({performanceBeatRepeat:true,repeatDivision:this.repeatDivision??4});
+          if(this.performanceBeatRepeat){
+            this.gridFX.port.postMessage({performanceBeatRepeat:true,repeatDivision:this.repeatDivision??4});
+            this.gridFX.port.postMessage({repeatMix:this.repeatMix??100});
+          }
           if(this.performanceReverser)this.gridFX.port.postMessage({performanceReverser:true,reverserDivision:this.reverserDivision??1});
           if(this.performanceVinyl)this.gridFX.port.postMessage({performanceVinyl:true,vinylVariant:this.vinylVariant??1});
           if(this.performancePhaser)this.gridFX.port.postMessage({performancePhaser:true,phaserVariant:this.phaserVariant??1});
@@ -116,6 +119,11 @@ export class AudioRig {
     this.performanceBeatRepeat=active;this.repeatDivision=division;
     this.gridFX?.port.postMessage({performanceBeatRepeat:active,repeatDivision:division});
   }
+  setGridRepeatMix(mix){
+    if((this.repeatMix??100)===mix)return;
+    this.repeatMix=mix;
+    this.gridFX?.port.postMessage({repeatMix:mix});
+  }
   setGridReverser(active,division=1){
     if(!!this.performanceReverser===active&&(!active||this.reverserDivision===division))return;
     this.performanceReverser=active;this.reverserDivision=division;
@@ -142,7 +150,7 @@ export class AudioRig {
     this.gridFX?.port.postMessage({performanceAutoFilter:active});
   }
   resetGridRepeatHistory(){
-    this.performanceBeatRepeat=false;this.performanceReverser=false;this.performanceVinyl=false;this.performanceDigitise=false;this.performanceAutoFilter=false;
+    this.performanceBeatRepeat=false;this.repeatMix=100;this.performanceReverser=false;this.performanceVinyl=false;this.performanceDigitise=false;this.performanceAutoFilter=false;
     this.gridFX?.port.postMessage({repeatHistoryReset:true});
   }
   setChorus(settings){this.chorusSettings=settings;this.chorus?.set(settings);}
