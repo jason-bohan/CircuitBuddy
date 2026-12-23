@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {drumRecordPosition,writeDrumRecordTap} from "../../web/rhythm-record-quantise.js";
+import {drumRecordPosition,writeDrumRecordTap,writeSampleFlipRecordTap} from "../../web/rhythm-record-quantise.js";
 
 const visit=(column,at,micro,end)=>({column,at,micro,end});
 const a=visit(8,1,[1,1.07,1.14,1.21,1.28,1.35],1.42);
@@ -27,4 +27,15 @@ test("overdub adds the slot without erasing earlier taps or changing neighboring
   assert.equal(writeDrumRecordTap(old,91,2),old);
   assert.deepEqual(writeDrumRecordTap({on:false,velocity:91,repeats:1},96,0),{on:true,velocity:96,repeats:1});
   assert.deepEqual(writeDrumRecordTap({on:false,velocity:91,repeats:1},109,4),{on:true,velocity:109,repeats:1,microSteps:16});
+});
+
+test("sample flip recording assigns one sound, preserving automation and other micro attacks",()=>{
+  const old={on:true,velocity:91,repeats:1,microSteps:4,gate:3,probability:6,samplePitch:7,
+    sampleSlice:{index:1,count:8},stockMacroAutomation:{0:98,1:20}};
+  assert.deepEqual(writeSampleFlipRecordTap(old,77,4,5),{on:true,velocity:77,repeats:1,microSteps:20,gate:3,
+    stockMacroAutomation:{0:98,1:20},sampleFlip:5});
+  assert.equal(old.probability,6);
+  const rest={on:false,velocity:96,repeats:1,stockMacroAutomation:{0:77}};
+  assert.deepEqual(writeSampleFlipRecordTap(rest,96,2,0),{on:true,velocity:96,repeats:1,microSteps:4,
+    stockMacroAutomation:{0:77},sampleFlip:0});
 });

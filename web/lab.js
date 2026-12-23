@@ -1,7 +1,7 @@
 import {beatMatchOptions,validBeatMatch} from "./rhythm-beat-match.js";
 import {sliceUnits,sliceCounts as stockSliceCounts,sliceTrimKey,defaultSliceTrim,validSliceTrims,liveSliceOffset,recordLiveSliceMark,liveSliceTrims} from "./rhythm-slices.js";
 import {DrumPadStepClock,repeatWindowEdits} from "./rhythm-live-drum-record.js";
-import {drumRecordPosition,writeDrumRecordTap} from "./rhythm-record-quantise.js";
+import {drumRecordPosition,writeDrumRecordTap,writeSampleFlipRecordTap} from "./rhythm-record-quantise.js";
 import {RhythmNoteRepeat,rhythmRepeatRates} from "./rhythm-note-repeat.js";
 import {stockTuneByte,stockTuneStep} from "./rhythm-macros.js";
 import {validStockMacroAutomation,stockMacroAt,applyStockMacroPoint,clearStockMacroPoint,StockMacroClearGesture,StockMacroLiveCapture,writeStockMacroPoints} from "./rhythm-stock-automation.js";
@@ -61,7 +61,7 @@ try{
  if(saved!==null&&/^\d{1,3}$/.test(saved)&&Number(saved)<=100)stockClickLevel=Number(saved);
 }catch{/* The click still works when browser storage is blocked. */}
 let duplicateHeld=false,duplicateArmed=false,duplicateBlocked=false,duplicateSource=null;
-let sampleFlipHold=null,samplePreviewEpoch=0;
+let sampleFlipHold=null,samplePreviewEpoch=0,stockSampleFlipRecordArmed=false;
 const query=new URLSearchParams(location.search);
 const cardMode=query.get("card")==="sim" && query.get("pattern")==="buddy-backbeat";
 let modulePanel;
@@ -1550,7 +1550,10 @@ function render(){
  const recState=(organArmed||padArmed||rings.recording||bassArmed)?" · REC ARMED":"";
  $("viewInfo").textContent=(view==="Tempo"?`Tempo/Swing · ${bpm()} BPM · Swing ${stockSwing}% · Click ${stockClickLevel}%`:view==="DrumPads"?"Live Drum Pads · "+(stockFixedVelocity?"Fixed at 96":"Variable velocity")+(stockDrumRecordArmed?(clock===null?" · Armed · Press Play":" · Recording taps and repeats"):" · Audition only"):view==="TrackFX"?"Track FX · "+(sendFamily==="delay"?"Delay":"Reverb")+" sends · "+(rig.stockSampleTuning()?"Saved with project":"Session only"):view==="FX"?(stockGridFxControls()?stockGridMapInfo():"Demo pack: hold pads 25–28 for 1/4–1/32 Gater. Latest hold wins. Pad 16 latches for this view only. Other effects are not implemented."): (buddyPlayRack?"Buddy Grid · Track 1 Drum Kit · Sounds ":"Tracks ")+(Math.floor(tr/4)*4+1)+"–"+(Math.floor(tr/4)*4+4)+" · Steps "+(page*8+1)+"–"+(page*8+8)+(buddyPlayRack?(kitFollow?" · Follow ON":" · Pinned (tap Patterns to follow)"):""))+recState;
  paintSideChain(cueOverlay||packPicker?.active());
- if(samplePads)$("viewInfo").textContent="Track "+(tr+1)+" · Sample · Hold a sound, tap a step";
+ if(samplePads){
+   $("viewInfo").textContent="Track "+(tr+1)+" · Sample · "+(stockSampleFlipRecordArmed?(clock===null?"Armed · Press Play":"Recording sample flips"):"Hold a sound, tap a step");
+   paintSampleFlipRecord();
+ }else if(stockSampleFlipRecordArmed)disarmSampleFlipRecord();
  paintExpandedNote(cueOverlay||packPicker?.active());
  paintKeyboardNote(cueOverlay||packPicker?.active());
  paintSliceNote(cueOverlay||packPicker?.active());
@@ -1596,7 +1599,7 @@ function cancelAll(){
  if(cancelMixerMutes())render();
 }
 function selectTrack(i){
- if(i!==tr)finishStockMacroLive();
+ if(i!==tr){finishStockMacroLive();disarmSampleFlipRecord();}
  cancelStepModifiers();cancelAll();
  if(tr!==i){
    if(view==="KeyboardNote")cancelKeyboardNote();
@@ -1610,18 +1613,22 @@ const sampleViewIndex=i=>tr*stride+Math.floor(page/2)*16+i;
 function cancelSampleFlip(){
  sampleFlipHold=null;samplePreviewEpoch++;
 }
-function playSampleChoice(sound,lane){
+function playSampleChoice(sound,lane,velocity=96){
  const track=tracks[lane],token=samplePreviewEpoch;
  const patch=track.sampleNoteMode==="slice"
    ?track.macro.map((v,i)=>i===1?0:i===2?127:v):track.macro;
  enable().then(()=>{
-   if(token===samplePreviewEpoch)rig.drum(sound,96,rig.ctx.currentTime,patch,lane,stockAudition(track));
+   if(token===samplePreviewEpoch)rig.drum(sound,velocity,rig.ctx.currentTime,patch,lane,stockAudition(track));
  }).catch(()=>msg("Audio unavailable"));
 }
-function startSampleChoice(i,owner){
+function startSampleChoice(i,owner,pressure=0){
  if(cardBusy||sampleFlipHold||i-16>=names.length)return;
- sampleFlipHold={i,owner,sound:i-16,lane:tr,since:performance.now(),used:false};
- playSampleChoice(i-16,tr);render();
+ const sound=i-16,lane=tr,record=stockSampleFlipRecordArmed;
+ const velocity=record?(stockFixedVelocity?96:pressure>0?clamp(Math.round(pressure*127),1,127):127):96;
+ sampleFlipHold={i,owner,sound,lane,since:performance.now(),used:record};
+ if(record&&clock!==null&&sampleFlipRecordAvailable()&&sections?.live!=="Fill"&&rig.ctx)
+   recordStockTap(lane,velocity,sound);
+ playSampleChoice(sound,lane,velocity);render();
 }
 function handleStepModifiers(n,track){
  if(!mixer.open&&(duplicateHeld||duplicateArmed)){
@@ -1649,11 +1656,11 @@ function handleStepModifiers(n,track){
  }
  return false;
 }
-function press(i,owner){
+function press(i,owner,pressure=0){
  if(packPicker?.press(i))return;
  if(cuePads?.consume(i))return;
  const sampleView=view==="StockSample";
- if(sampleView&&i>=16){startSampleChoice(i,owner);return;}
+ if(sampleView&&i>=16){startSampleChoice(i,owner,pressure);return;}
  if(gesture.has(i)||(view!=="Steps"&&!sampleView))return;
  if(mixerPads()){
    if(i<tracks.length){
@@ -2223,7 +2230,7 @@ for(let i=0;i<32;i++){
  p.onpointerdown=e=>{
    if(e.button!==0)return;
    if(view==="StockSample"&&sampleFlipHold)e.preventDefault();
-   p.setPointerCapture(e.pointerId);press(i,e.pointerId);
+   p.setPointerCapture(e.pointerId);press(i,e.pointerId,e.pointerType==="mouse"?0:e.pressure);
  };
  p.onpointerup=e=>release(i,false,e.pointerId);
  p.onpointercancel=p.onlostpointercapture=e=>release(i,true,e.pointerId);
@@ -2702,11 +2709,11 @@ let liveLatchPad,liveDrumEpoch=0,leftHandedDrums=false,stockDrumRecordArmed=fals
 const drumPadStepClock=new DrumPadStepClock();
 let stockRecordQuantised=true;
 const pendingDrumRecord=new Map();
-function commitDrumPadTap(lane,column,slot,velocity){
+function commitDrumPadTap(lane,column,slot,velocity,sample){
  const {start,end}=stockRange(lane);
  if(column<start||column>end)return;
  const n=lane*stride+column,hit=steps[n];
- const next=writeDrumRecordTap(hit,velocity,slot);
+ const next=sample===undefined?writeDrumRecordTap(hit,velocity,slot):writeSampleFlipRecordTap(hit,velocity,slot,sample);
  if(next!==hit){writeEditorStep(n,next);dirty();}
 }
 function settleDrumPadTap(lane,column,at){
@@ -2714,12 +2721,35 @@ function settleDrumPadTap(lane,column,at){
  if(!pending||at<=pending.awaitAfter)return;
  pendingDrumRecord.delete(lane);
  if(tracks[lane]===pending.track)
-   commitDrumPadTap(lane,column,0,pending.velocity);
+   commitDrumPadTap(lane,column,0,pending.velocity,pending.sample);
 }
 function finishPendingDrumTaps(){
  for(const [lane,pending] of pendingDrumRecord)
-   if(tracks[lane]===pending.track)commitDrumPadTap(lane,pending.column,0,pending.velocity);
+   if(tracks[lane]===pending.track)commitDrumPadTap(lane,pending.column,0,pending.velocity,pending.sample);
  pendingDrumRecord.clear();
+}
+function sampleFlipRecordAvailable(){return view==="StockSample"&&stockFlipAvailable()&&!cardBusy&&!mixer.open&&!cuePads?.active()&&!packPicker?.active();}
+function disarmSampleFlipRecord(){
+ stockSampleFlipRecordArmed=false;
+ for(const [lane,pending] of pendingDrumRecord){
+   if(pending.sample===undefined)continue;
+   pendingDrumRecord.delete(lane);
+   if(tracks[lane]===pending.track)commitDrumPadTap(lane,pending.column,0,pending.velocity,pending.sample);
+ }
+}
+function paintSampleFlipRecord(){
+ const record=$("recordOrgan"),shift=shiftHeld();
+ record.disabled=!sampleFlipRecordAvailable();
+ record.setAttribute("aria-pressed",String(shift?stockRecordQuantised:stockSampleFlipRecordArmed));
+ record.setAttribute("aria-label",shift?(stockRecordQuantised?"Disable":"Enable")+" Record Quantise":
+   stockSampleFlipRecordArmed?"Disarm Sample Flip recording":"Arm Sample Flip recording");
+ if(shift)record.dataset.recordQuantise=stockRecordQuantised?"on":"off";
+}
+function toggleSampleFlipRecord(shift=false){
+ if(!sampleFlipRecordAvailable())return;
+ if(shift){stockRecordQuantised=!stockRecordQuantised;render();msg(stockRecordQuantised?"Record Quantise on · nearest step":"Record Quantise off · micro timing");return;}
+ if(stockSampleFlipRecordArmed)disarmSampleFlipRecord();else stockSampleFlipRecordArmed=true;
+ render();
 }
 function paintDrumPadRecord(){
  const record=$("recordOrgan");
@@ -2745,13 +2775,16 @@ function toggleDrumPadRecord(shift=false){
 function recordDrumPadHit(lane,velocity){
  if(!stockDrumRecordArmed||clock===null||!stockStepEditAvailable()||cardBusy||
     liveRepeat.rate!==null||sections?.live==="Fill"||(rhythmFixture&&rhythmAssigned===lane+1)||!rig.ctx)return;
+ recordStockTap(lane,velocity);
+}
+function recordStockTap(lane,velocity,sample){
  const ctx=rig.ctx,renderTime=ctx.currentTime,audible=ctx.getOutputTimestamp?.().contextTime;
  const heard=Number.isFinite(audible)&&audible>0&&audible<=renderTime?audible:renderTime;
  const position=drumRecordPosition(drumPadStepClock.lanes[lane],heard,stockRecordQuantised);
  if(!position)return;
  if(position.awaitAfter!==undefined)
-   pendingDrumRecord.set(lane,{...position,track:tracks[lane],velocity});
- else commitDrumPadTap(lane,position.column,position.slot,velocity);
+   pendingDrumRecord.set(lane,{...position,track:tracks[lane],velocity,sample});
+ else commitDrumPadTap(lane,position.column,position.slot,velocity,sample);
 }
 const repeatTakes=new Map();
 function finishRepeatTake(lane,at){
@@ -3358,7 +3391,7 @@ function leaveRhythmEffectView(){
  if(view==="ExpandedNote")cancelExpandedNote();
  if(view==="KeyboardNote"){cancelKeyboardNote();expandedArrows.clear();expandedReset=false;}
  if(view==="SliceNote"||view==="LiveSlicePoints")cancelSliceNote();
- if(view==="StockSample"){cancelSampleFlip();cancelAll();}
+ if(view==="StockSample"){disarmSampleFlipRecord();cancelSampleFlip();cancelAll();}
  if(view==="FX")leaveGridPerformance();
  if(view==="TrackFX")cancelDials();
  if(inStockStepEditor()){stockStepPreviewEpoch++;stockStepPress=null;disarmStockMacro();}
@@ -4158,7 +4191,8 @@ $("recordOrgan").onclick=e=>{
    if(cardBusy)return;
    cancelDials();if(stockMacroRecordArmed)disarmStockMacro();else stockMacroRecordArmed=true;render();
    msg(stockMacroRecordArmed?"Macro automation armed · Hold a programmed step or turn macros during Play":"Macro automation disarmed");
- }else if(view==="DrumPads")toggleDrumPadRecord(shiftHeld()||e.shiftKey);else toggleRecord();
+ }else if(view==="DrumPads")toggleDrumPadRecord(shiftHeld()||e.shiftKey);
+ else if(view==="StockSample")toggleSampleFlipRecord(shiftHeld()||e.shiftKey);else toggleRecord();
 };
 $("organRec").onclick=toggleOrganRec;
 $("organUndo").onclick=()=>{
@@ -4509,8 +4543,8 @@ for(const event of ["keydown","keyup"])window.addEventListener(event,e=>{
  paintShift();
 });
 function cancelPanelButtons(){
- const wasRecording=stockDrumRecordArmed||sliceRecordArmed||stockMacroRecordArmed;
- disarmStockMacro();
+ const wasRecording=stockDrumRecordArmed||sliceRecordArmed||stockMacroRecordArmed||stockSampleFlipRecordArmed;
+ disarmStockMacro();disarmSampleFlipRecord();
  stockDrumRecordArmed=false;
  cancelExpandedNote();cancelSliceNote();cancelKeyboardNote();
  if(wasRecording)render();
@@ -4833,7 +4867,7 @@ function stop(){
  finishRepeatTakes();
  cancelLiveSliceTake();
  if(view==="LiveSlicePoints")view="SliceNote";
- stockDrumRecordArmed=false;disarmSliceRecord();drumPadStepClock.clear();
+ stockDrumRecordArmed=false;disarmSampleFlipRecord();disarmSliceRecord();drumPadStepClock.clear();
  queuedStockDrums.clear();
  stockMetronome.stop();
  cancelLiveDrumRepeat(true);
@@ -4908,6 +4942,7 @@ function setCardBusy(value){
 }
 async function save(){if(cardBusy||view==="Setup")return;
  if(stockMacroLive?.active){msg("Disarm Macro automation before saving");return;}
+ if(stockSampleFlipRecordArmed&&clock!==null){msg("Disarm Sample Flip recording before saving");return;}
  if(stockMixerPersistence()&&gridDraftTypeChanged()){msg("Save Grid FX Pack or discard the type draft before saving project.");return;}
  if(repeatTakes.size){msg("Release the Drum Pads to finish the roll before saving");return;}
  try{
@@ -4936,7 +4971,7 @@ async function save(){if(cardBusy||view==="Setup")return;
  }catch(e){msg(cardMode?"Could not save "+songName+" · "+e.message:"Browser storage unavailable");}
  finally{if(cardMode)setCardBusy(false);}}
 $("save").onclick=save;
-async function loadProject(initial=false){if(cardBusy)return;disarmStockMacro();pendingDrumRecord.clear();if(stockDrumRecordArmed||sliceRecordArmed){stockDrumRecordArmed=false;disarmSliceRecord();render();}if(view==="LiveSlicePoints")openSequencer();modulePanel?.startTarget(null);modulePanel?.cancelTrackTwoHold();closeTrackTwoPicker();releaseTrackTwoSession();cancelStepModifiers();try{
+async function loadProject(initial=false){if(cardBusy)return;disarmStockMacro();pendingDrumRecord.clear();disarmSampleFlipRecord();if(stockDrumRecordArmed||sliceRecordArmed){stockDrumRecordArmed=false;disarmSliceRecord();render();}if(view==="LiveSlicePoints")openSequencer();modulePanel?.startTarget(null);modulePanel?.cancelTrackTwoHold();closeTrackTwoPicker();releaseTrackTwoSession();cancelStepModifiers();try{
  cancelSampleRec();
  let p,card;
  if(cardMode){
