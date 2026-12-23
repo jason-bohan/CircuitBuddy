@@ -93,6 +93,66 @@ class RollBrowseChain(unittest.TestCase):
         self.assertEqual(c.rhythm.pattern_writes, [])
 
 
+    def test_knob_browse_and_go_cr_keep_the_displayed_bar_when_clock_moves(self):
+        # The same chord is in both bars with distinct note detail and an identifying
+        # extra hit at a different step. Drive the actual FM-1 knobs, not a fake pick.
+        notes = {10: {"pitch": 64, "velocity": 91, "gate": 17},
+                 11: {"pitch": 67, "velocity": 90, "gate": 9},
+                 26: {"pitch": 64, "velocity": 33, "gate": 5},
+                 28: {"pitch": 67, "velocity": 40, "gate": 5}}
+        storage = lane_storage(notes)
+        slots = json.loads(storage[SLOTS])
+        phrase = slots[2]["phrase"]
+        phrase["bars"] = 2
+        phrase["chords"] = {"10": [{"pitch": 66, "velocity": 88, "gate": 15}],
+                            "26": [{"pitch": 66, "velocity": 44, "gate": 4}]}
+        storage[SLOTS] = json.dumps(slots)
+        self.c = c = Chain(self.host, storage)
+        self.addCleanup(c.close)
+        c.pump(1500)
+        c.rhythm_press(SAMPLE); c.pump(30); c.rhythm_tap(2); c.rhythm_press(SAMPLE, False)
+        c.pump(400)
+        c.rhythm_start(); c.pump(100)
+        self.assertEqual(self.turn("K1", 1), (10, 64, 0))
+        self.assertEqual(c.fm1_value("cb_detail_vel"), 91)
+
+        def roll():
+            return next(msg for msg in reversed(c.to_fm1) if msg[:5] == CB + [57])
+
+        # Wait for the *real* clock to cross the boundary but the displayed frame to
+        # stay on bar one. The off-screen cursor is the protocol's evidence.
+        for _ in range(30):
+            if roll()[10] == 127:
+                break
+            c.pump(100)
+        self.assertEqual((roll()[7], roll()[10]), (0, 127))
+        self.assertEqual(self.turn("K2", 1), (10, 66, 0))
+        self.assertIn(CB + [90, 2, 10, 66, 0xF7], c.fm1_out)
+        self.assertEqual(roll()[7], 0)
+        self.assertEqual((c.fm1_value("cb_detail_vel"), c.fm1_value("cb_detail_gate")), (88, 15))
+        c.fm1_tap("SEL"); c.pump(1500)
+        self.assertIn("CR grid -> Step 11 · Page 2 · Base 65", c.reports)
+        status = c.rhythm.status()
+        self.assertEqual((status["base"], status["page"], c.rhythm.restarts), (65, 1, 1))
+        self.assertEqual(c.rhythm.led(pad(65, 10, 66)), LIT)
+        self.assertEqual(c.rhythm.led(pad(65, 11, 67)), LIT, "bar one's identifying hit")
+        self.assertNotEqual(c.rhythm.led(pad(65, 12, 67)), LIT, "no bar two hit")
+        self.assertEqual(json.loads(c.bridge_storage()[SLOTS])[2]["phrase"], phrase)
+        # The restarted grid reports its real manual pin. Holding the selected
+        # note must edit the bar we just restored rather than the other chord.
+        c.rhythm_pad(pad(65, 10, 66)); c.pump(200)
+        self.assertEqual(self.pick(), (10, 66, 1))
+        self.assertEqual((c.fm1_value("cb_detail_vel"), c.fm1_value("cb_detail_gate")), (88, 15))
+        c.fm1_turn("K1", 2); c.pump(150)
+        c.rhythm_pad(pad(65, 10, 66), 0); c.pump(150)
+        edited = json.loads(c.bridge_storage()[SLOTS])[2]["phrase"]
+        phrase["chords"]["10"][0]["gate"] = 17
+        self.assertEqual(edited, phrase, "only the selected bar's held gate changed")
+        self.assertEqual(self.pick()[2], 0)
+        self.assertEqual(c.rhythm.pattern_writes, [])
+        c.rhythm_stop()
+
+
 @unittest.skipIf(unicorn is None, "unicorn is not installed")
 @unittest.skipUnless(node_ok(), "Node 26 or later is not installed")
 class RollBrowseHubChain(unittest.TestCase):

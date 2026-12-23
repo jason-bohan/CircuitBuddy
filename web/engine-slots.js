@@ -423,7 +423,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
   }
   function leave(){
     hosted?.leave();kitHeld=0;kitHold=null;rhythmHeld=0;rhythmPad=-1;
-    releaseLive();kit.selectSlotKit?.(null);primary=false;browsing=0;editView=false;viewStamp=polyStamp="";focus=null;pinned=null;base=60;heldSteps.clear();
+    releaseLive();kit.selectSlotKit?.(null);primary=false;browsing=0;editView=false;viewStamp=polyStamp="";focus=null;pinned=null;base=60;heldSteps.clear();viewEpoch++;
     if(slots[selected]?.take.state!=="idle" && slots[selected]){slots[selected].take.finish();save();}
     selected=-1;
   }
@@ -480,7 +480,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     }
   }
   const heldSteps=new HeldSteps();
-  let viewSerial=0,viewStamp="",polyStamp="",focus=null,pinned=null,base=60;
+  let viewSerial=0,viewStamp="",polyStamp="",focus=null,pinned=null,base=60,viewEpoch=0;
   const gridBar=take=>pinned??Math.floor(take.position/96);
   const displayedBar=take=>focus?.bar??gridBar(take);
   function showRoll(take){
@@ -510,6 +510,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     const targetPage=Math.floor(focus.step/8)&1;
     const targetBase=Math.max(29,Math.min(100,focus.pitch-1));
     const take=slots[selected].take,bar=focus.bar??gridBar(take);
+    if(!take.pitches(bar*16+focus.step).some(n=>n.pitch===focus.pitch))return false;
     // One note per step for the Rhythm's pads: the voice inside the new
     // window, the focused note first.
     const notes=Array.from({length:16},(_,step)=>{
@@ -517,7 +518,13 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       const n=voices.find(v=>step===focus.step && v.pitch===focus.pitch)??voices[0];
       return n?{pitch:n.pitch,velocity:Math.max(1,Math.min(127,n.velocity||96)),gate:Math.max(1,Math.min(96,n.gate||6))}:null;
     });
-    onJumpCR({slot:selected,step:focus.step,pitch:focus.pitch,base:targetBase,page:targetPage,notes});
+    const epoch=viewEpoch,lane=slots[selected],slot=selected;
+    onJumpCR({slot,step:focus.step,pitch:focus.pitch,base:targetBase,page:targetPage,notes},()=>{
+      // The module restart stages this bar with Follow off. Some synth-slot
+      // views do not send a pin notification; bind only on a successful ack,
+      // and never let an old request pin a different project or selection.
+      if(!closed && epoch===viewEpoch && selected===slot && slots[slot]===lane && currentClearBinding())pinned=bar;
+    });
     report("CR grid -> Step "+(focus.step+1)+" · Page "+(targetPage+1)+" · Base "+targetBase);
     return true;
   }
@@ -698,14 +705,23 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     }
     // SELECT (8 bytes) picks a step; FM-1 K1 left/right and K2 up/down (9 bytes) add the chosen pitch of a chord.
     if((d.length===8 || d.length===9) && header.every((v,i)=>d[i]===v) && d[4]===90 && d[5]===selected && s){
-      const bar=gridBar(s.take),step=d[6],voices=s.take.pitches(bar*16+step);
-      const n=d.length===9?voices.find(v=>v.pitch===d[7])??voices[0]:voices[0];
-      if(n){focus=heldSteps.select(n.pitch,step,bar);editView=true;showRoll(s.take);}
+      // The FM-1 is browsing the displayed frame, which can stay on an earlier
+      // bar once a note is selected. Never resolve that gesture against the clock.
+      const bar=displayedBar(s.take),step=d[6],voices=step<16?s.take.pitches(bar*16+step):[];
+      const n=d.length===9?voices.find(v=>v.pitch===d[7]):voices[0];
+      if(n){
+        // A browse selection is not a held Rhythm pad; do not accumulate old
+        // selections in HeldSteps where a later release could resurrect them.
+        focus={keyPitch:n.pitch,pitch:n.pitch,step,bar};editView=true;showRoll(s.take);
+      }else if(editView){polyStamp="";showRoll(s.take);}
       return true;
     }
     if(d.length===9 && header.every((v,i)=>d[i]===v) && d[4]===91 && d[5]===selected && s){
-      const bar=focus?.bar??gridBar(s.take),step=d[6],pitch=d[7];
-      if(!focus || focus.step!==step || focus.pitch!==pitch)focus=heldSteps.select(pitch,step,bar);
+      const bar=displayedBar(s.take),step=d[6],pitch=d[7];
+      if(step>=16 || !s.take.pitches(bar*16+step).some(n=>n.pitch===pitch)){
+        if(editView){polyStamp="";showRoll(s.take);}return true;
+      }
+      if(!focus || focus.step!==step || focus.pitch!==pitch)focus={keyPitch:pitch,pitch,step,bar};
       jumpCRToNote();
       return true;
     }
@@ -890,7 +906,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     if(d[0]===175 && d[1]===109){record(d[2]);return true;}
     const lane=slots[selected];
     if(d[0]===173 && lane){
-      if(d[1]===103){if(editView)display();viewStamp=polyStamp="";editView=false;focus=null;heldSteps.clear();return true;}
+      if(d[1]===103){if(editView)display();viewStamp=polyStamp="";editView=false;focus=null;heldSteps.clear();viewEpoch++;return true;}
       if(d[1]===104)base=d[2];
       if(d[1]===107)pinned=d[2]?(pinned??displayedBar(lane.take)):null;
       if(d[1]===108){jumpCRToNote();return true;}
