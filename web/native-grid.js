@@ -20,6 +20,11 @@ export function nativeGrid({pack, project, openPacks, openEffects, openGridFx, n
   startDial.querySelector("span").textContent = "2 Start";
   startInput.setAttribute("aria-label", "Start");
   startInput.min = 0; startInput.max = 127;
+  const lengthDial = find("macros").querySelectorAll(".dial:not(.global-knob)")[3];
+  const lengthInput = lengthDial.querySelector("input"), lengthPointer = lengthDial.querySelector("i");
+  lengthDial.querySelector("span").textContent = "4 Length";
+  lengthInput.setAttribute("aria-label", "Length");
+  lengthInput.min = 0; lengthInput.max = 127; lengthInput.step = 1;
   const play = find("play"), projects = find("projects"), shift = find("shiftKey");
   const sampleRec = find("sampleRecKey");
   const hostSampleRec = original.querySelector("#sampleRecKey");
@@ -48,8 +53,8 @@ export function nativeGrid({pack, project, openPacks, openEffects, openGridFx, n
   panel.append(recall);
   let shiftHeld = false;
   function setShift(active) {
-    if (shiftHeld !== active) startEpoch++;
-    shiftHeld = active; shift.setAttribute("aria-pressed", String(active)); paintStart();
+    if (shiftHeld !== active) {startEpoch++; lengthEpoch++;}
+    shiftHeld = active; shift.setAttribute("aria-pressed", String(active)); paintStart(); paintLength();
   }
   bindHeldButton(shift, {press:()=>setShift(true), release:()=>setShift(false)});
   projects.title = "Shift + Projects opens Packs";
@@ -73,7 +78,53 @@ export function nativeGrid({pack, project, openPacks, openEffects, openGridFx, n
   let sampleHeld = false, trackTwoHold = null, cancelNumberTwo;
   let startRoute = null, startEpoch = 0, guestSlot = null, startSample = false;
   let guestSampleHeld = false, sampleChord = false, pendingPanelInputs = 0, dragStart = null;
-  const heldPads = new Set();
+  const heldPads = new Set(), heldPanelKeys = new Set();
+  let lengthRoll = false, lengthEpoch = 0, pendingLengthInputs = 0, dragLength = null;
+  function lengthReady() {
+    return token && !failed && !exited && !panel.hidden && !document.hidden && !shiftHeld &&
+      lengthRoll && guestSlot === 9 && trackTwoEngine === "WTS" && !pendingLengthInputs &&
+      !heldPanelKeys.size && heldPads.size === 1 && record.getAttribute("aria-pressed") !== "true";
+  }
+  function paintLength() {
+    const ready = lengthReady();
+    lengthInput.disabled = !ready;
+    lengthInput.value = 64;
+    lengthInput.setAttribute("aria-valuetext", ready ? "Relative Length of held WTS note" : "Hold one WTS Note pad");
+    lengthInput.title = ready ? "Relative Length detent" : "Length requires a confirmed WTS roll and one held pad";
+    if (ready) delete lengthInput.dataset.unimplemented;
+    else lengthInput.dataset.unimplemented = "true";
+    lengthPointer.style.transform = "rotate(0deg)";
+  }
+  function invalidateLength(reset = false) {
+    lengthEpoch++;
+    if (reset) lengthRoll = false;
+    paintLength();
+  }
+  function turnLength(delta, epoch) {
+    const pad = heldPads.values().next().value;
+    const current = () => lengthEpoch === epoch && lengthReady() && heldPads.has(pad);
+    if (!Number.isInteger(delta) || !delta || Math.abs(delta) > 16 || !current()) return;
+    command({kind:"panel", group:5, index:3, value:delta}, undefined, current);
+  }
+  lengthInput.oninput = () => {
+    const delta = Number(lengthInput.value) - 64;
+    turnLength(Math.max(-16, Math.min(16, delta)), lengthEpoch);
+    paintLength();
+  };
+  lengthPointer.style.touchAction = "none";
+  lengthPointer.onpointerdown = e => {
+    if (e.button !== 0 || e.shiftKey || dragLength || !lengthReady()) return;
+    e.preventDefault(); lengthPointer.setPointerCapture(e.pointerId);
+    dragLength = {id:e.pointerId, y:e.clientY, epoch:lengthEpoch};
+  };
+  lengthPointer.onpointermove = e => {
+    if (dragLength?.id !== e.pointerId || dragLength.epoch !== lengthEpoch) return;
+    const delta = Math.max(-16, Math.min(16, Math.trunc(dragLength.y - e.clientY)));
+    if (delta) {dragLength.y -= delta; turnLength(delta, dragLength.epoch);}
+  };
+  lengthPointer.onpointerup = lengthPointer.onpointercancel = lengthPointer.onlostpointercapture = e => {
+    if (dragLength?.id === e.pointerId) dragLength = null;
+  };
   function startReady() {
     return token && !failed && !exited && !panel.hidden && !document.hidden && !shiftHeld &&
       startSample && !pendingPanelInputs && !heldPads.size && record.getAttribute("aria-pressed")!=="true" &&
@@ -134,15 +185,17 @@ export function nativeGrid({pack, project, openPacks, openEffects, openGridFx, n
     clearTrackTwoHold();
     openTrackTwoPicker();
   }
-  window.addEventListener("blur", () => { cancelTrackTwoHold(); invalidateStart(); });
+  window.addEventListener("blur", () => { cancelTrackTwoHold(); invalidateStart(); invalidateLength(true); });
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) cancelTrackTwoHold();
+    if (document.hidden) {cancelTrackTwoHold(); invalidateLength(true);}
+    else invalidateLength();
     invalidateStart();
   });
   let returnedToHost = false, pickerOpen = false, gridFxOpen = false;
   function showPanel() {
     original.hidden = !returnedToHost && !pickerOpen && !gridFxOpen;
     panel.hidden = !original.hidden;
+    if (panel.hidden) invalidateLength(true); else paintLength();
     paintStart();
   }
   sampleRec.title = "Sample Rec edits a Buddy Play take; Shift + Sample Rec leaves Buddy Grid";
@@ -185,7 +238,7 @@ export function nativeGrid({pack, project, openPacks, openEffects, openGridFx, n
     failed = true;
     clearInterval(poll);
     resetTrackTwo();
-    invalidateStart();
+    invalidateStart(); invalidateLength(true);
     cancelTrackTwoHold();
     closeTrackTwoPicker();
     fx.disabled = true;
@@ -214,7 +267,7 @@ export function nativeGrid({pack, project, openPacks, openEffects, openGridFx, n
     for (const message of state.midi) {
       if ((message & 0xffff) === 0x77af) {
         const slot = message >>> 16;
-        if (guestSlot !== slot) startEpoch++;
+        if (guestSlot !== slot) {startEpoch++; lengthEpoch++; if (slot !== 9) lengthRoll = false;}
         guestSlot = slot;
         buddyPlaySlot = slot === 15;
       }
@@ -226,7 +279,7 @@ export function nativeGrid({pack, project, openPacks, openEffects, openGridFx, n
     if (state.exited) {
       exited = true;
       resetTrackTwo();
-      invalidateStart();
+      invalidateStart(); invalidateLength(true);
       cancelTrackTwoHold();
       closeTrackTwoPicker();
       fx.disabled = true;
@@ -240,7 +293,7 @@ export function nativeGrid({pack, project, openPacks, openEffects, openGridFx, n
         original.querySelector("#sampleKey").focus();
       }
     }
-    paintStart();
+    paintStart(); paintLength();
   }
   // Let earlier panel edges settle before looking up the target of a host-side control.
   function afterPanelInput(action) {
@@ -256,6 +309,13 @@ export function nativeGrid({pack, project, openPacks, openEffects, openGridFx, n
     const current = generation, session = token;
     const panelContext = cmd.kind === "panel" && (cmd.group === 1 ||
       (cmd.group === 2 && (cmd.index < 10 || [14,16,25,26].includes(cmd.index))));
+    const lengthContext = cmd.kind === "panel" && (cmd.group === 1 || cmd.group === 2);
+    if (lengthContext) {
+      pendingLengthInputs++;
+      if (cmd.group === 2) {
+        if (cmd.value) heldPanelKeys.add(cmd.index); else heldPanelKeys.delete(cmd.index);
+      }
+    }
     if (panelContext) {
       pendingPanelInputs++;
       if (cmd.group === 1) {
@@ -263,6 +323,7 @@ export function nativeGrid({pack, project, openPacks, openEffects, openGridFx, n
       }
       invalidateStart();
     }
+    if (lengthContext) invalidateLength();
     waiting++;
     chain = chain.then(async () => {
       if (current !== generation || failed || exited || (stillCurrent && !stillCurrent())) return;
@@ -270,7 +331,7 @@ export function nativeGrid({pack, project, openPacks, openEffects, openGridFx, n
       if (current === generation) {
         if (cmd.kind === "panel" && cmd.group === 2) {
           if (cmd.index === 8 && cmd.value) {
-            guestSampleHeld = true; sampleChord = false; startSample = false;
+            guestSampleHeld = true; sampleChord = false; startSample = false; lengthRoll = false;
           } else if (cmd.index === 8) {
             startSample = guestSampleHeld && !sampleChord;
             guestSampleHeld = false;
@@ -278,6 +339,10 @@ export function nativeGrid({pack, project, openPacks, openEffects, openGridFx, n
             startSample = false;
           } else if (cmd.index < 8 && cmd.value && guestSampleHeld) {
             sampleChord = true;
+            // The pinned guest confirms the numbered WTS selection and begins
+            // its roll snapshot. Never infer a roll from local button pose.
+            lengthRoll = cmd.index === 1 && state.midi.includes(0x015daf) &&
+              state.midi.includes(0x0977af) && state.midi.includes(0x6bad);
           }
         }
         paint(state);
@@ -286,6 +351,7 @@ export function nativeGrid({pack, project, openPacks, openEffects, openGridFx, n
     }).catch(error => { if (current === generation) fail(error); }).finally(() => {
       waiting--;
       if (current === generation && panelContext) { pendingPanelInputs--; paintStart(); }
+      if (current === generation && lengthContext) {pendingLengthInputs--; paintLength();}
     });
   }
   const shiftBlockedLabels = new Map([
@@ -361,8 +427,8 @@ export function nativeGrid({pack, project, openPacks, openEffects, openGridFx, n
     const session = token;
     token = "";
     guestSlot = null; startSample = guestSampleHeld = sampleChord = false;
-    pendingPanelInputs = 0; heldPads.clear();
-    invalidateStart();
+    pendingPanelInputs = 0; heldPads.clear(); pendingLengthInputs = 0; heldPanelKeys.clear();
+    invalidateStart(); invalidateLength(true);
     cancelTrackTwoHold();
     sampleHeld = false;
     closeTrackTwoPicker();
@@ -396,13 +462,15 @@ export function nativeGrid({pack, project, openPacks, openEffects, openGridFx, n
     },
     fail,
     setTrackTwoEngine(engine) {
+      if (trackTwoEngine !== engine) invalidateLength(true);
       trackTwoEngine = engine;
-      record.disabled = !canRecord();
+      record.disabled = !canRecord(); paintLength();
     },
     recording(active) {
       record.setAttribute("aria-pressed", String(active));
       if (active && trackTwoHold) cancelTrackTwoHold();
-      paintStart();
+      if (active) invalidateLength();
+      paintStart(); paintLength();
     },
     hostTransport(running) {
       if (!exited) return;
