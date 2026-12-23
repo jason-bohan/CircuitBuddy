@@ -1,3 +1,4 @@
+import {tempoGrid} from "./rhythm-tempo-grid.js";
 import {DEFAULT_REVERB_PRESET,REVERB_PRESETS,DEFAULT_DELAY_PRESET,DELAY_PRESETS} from "./rhythm-sends.js";
 import {beatMatchOptions,validBeatMatch} from "./rhythm-beat-match.js";
 import {sliceUnits,sliceCounts as stockSliceCounts,sliceTrimKey,defaultSliceTrim,validSliceTrims,liveSliceOffset,recordLiveSliceMark,liveSliceTrims} from "./rhythm-slices.js";
@@ -1462,7 +1463,9 @@ function render(){
 
 
  const samplePads=view==="StockSample"&&!cuePads?.active()&&!packPicker?.active();
+ const tempoPads=view==="Tempo"&&!cuePads?.active()&&!packPicker?.active(),tempoCells=tempoPads?tempoGrid(bpm()):null;
  const grid=$("grid");
+ if(!tempoPads&&grid.hasAttribute("data-tempo-display")){delete grid.dataset.tempoDisplay;grid.removeAttribute("role");grid.setAttribute("aria-label","Pattern steps");}
  if(samplePads){
    grid.dataset.stockSample="";grid.setAttribute("role","group");
    grid.setAttribute("aria-label","Rhythm Sample pads");
@@ -1470,7 +1473,9 @@ function render(){
    delete grid.dataset.stockSample;grid.removeAttribute("role");
    grid.setAttribute("aria-label","Pattern steps");
  }
+ if(tempoPads){grid.dataset.tempoDisplay="true";grid.setAttribute("role","img");grid.setAttribute("aria-label","Tempo "+bpm()+" BPM");}
  pad.forEach((p,i)=>{
+   if(p.hasAttribute("data-tempo-digit")){delete p.dataset.tempoDigit;p.disabled=false;}
    if(p.hasAttribute("data-setup-unused")){delete p.dataset.setupUnused;p.disabled=false;}
    if(p.hasAttribute("data-setup-brightness")){delete p.dataset.setupBrightness;p.disabled=false;}
    if(view==="Setup"){
@@ -1491,6 +1496,13 @@ function render(){
      delete p.dataset.sampleStep;delete p.dataset.sampleChoice;
      delete p.dataset.sampleFlipped;delete p.dataset.sampleFlipHeld;
      p.disabled=false;p.textContent="";
+   }
+   if(tempoPads){
+     p.dataset.tempoDigit=tempoCells[i];p.disabled=true;p.textContent="";p.style.outline="";
+     p.classList.remove("on","head","hit-muted","fx-locked","held");
+     delete p.dataset.mixer;delete p.dataset.mutePending;
+     p.setAttribute("aria-pressed","false");p.setAttribute("aria-label","Tempo display pad "+(i+1));
+     p.title="Tempo "+bpm()+" BPM";return;
    }
    if(samplePads&&i>=16){
      const sound=i-16,t=tracks[tr],used=sound<names.length;
@@ -1556,7 +1568,7 @@ function render(){
  const cueOverlay=cuePads?.active();
  cuePads?.paint(pad,sections.live,sections.pending,cursor>=0&&cursor%4<2,clock!==null);
  $("mute").textContent=(tracks[tr].mute?"Unmute ":"Mute ")+names[tr];
- $("grid").hidden=view!=="Steps"&&view!=="Setup"&&!samplePads&&!cueOverlay;
+ $("grid").hidden=view!=="Steps"&&view!=="Setup"&&!samplePads&&!tempoPads&&!cueOverlay;
  $("grid").style.display=$("grid").hidden?"none":"grid";
  $("fxpad").hidden=view!=="FX"||cueOverlay;trackFxPads.hidden=view!=="TrackFX"||cueOverlay;
  paintGridMutes();
@@ -1680,6 +1692,7 @@ function press(i,owner,pressure=0){
  if(view==="Setup"){if(i===23)toggleStockPadBrightness();return;}
  if(packPicker?.press(i))return;
  if(cuePads?.consume(i))return;
+ if(view==="Tempo")return;
  const sampleView=view==="StockSample";
  if(sampleView&&i>=16){startSampleChoice(i,owner,pressure);return;}
  if(gesture.has(i)||(view!=="Steps"&&!sampleView))return;
