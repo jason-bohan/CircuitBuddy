@@ -91,6 +91,10 @@ structure only: branch kind, target, tested address and bit, no program words. C
 `--split-us T` splits core 1's report at trace time T: CORE1_WRITE_PAGES_BEFORE/AFTER (4K pages, its own view),
 CORE1_PERIPH_WRITES_BEFORE/AFTER, CORE1_PCS_BEFORE/AFTER and CORE1_PCS_ONLY_AFTER; it also sets `--probe`'s before and
 after. `--dma-log MS` logs core 0's DMA channels 0 and 1 (DSR, DDR, DCO) every MS of trace time as DMALOG lines.
+With two cores the report also has Y_PERIPH_WRITES per core (every Y peripheral write: count, non-zero, min, max;
+ESAI_1/ESAI_3 transmit writes go to `<wav>.ytx<core>.raw` when `--wav` is given), CORE0_PERIPH_WRITES and
+CORE0_SHARED_READS (core 0's reads of the shared window per 256-word block, with the reading PCs), and `--probe` adds
+PROBE_EXT_READS (core 0's reads of external memory by 4K page, before and after).
 
 `--watch x:371d0:8` samples the same way but logs every change with its trace time (`WATCH us x:ADDR old -> new`,
 up to 4,000 lines), and with any `--watch` also each change of the SHI's HCSR control bits.

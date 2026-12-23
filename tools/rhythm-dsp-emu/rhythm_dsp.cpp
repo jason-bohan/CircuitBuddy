@@ -232,6 +232,9 @@ namespace
 		TWord icdr1[2] = {}, icdr3[2] = {}, icpr2[2] = {};
 		bool nmi[2] = {}, mif[2] = {}, mie[2] = {}, ack[2] = {};
 		uint64_t reads[2][12] = {}, writes[2][12] = {};
+		struct WriteStat { uint64_t count = 0, nonzero = 0; int lo = 0, hi = 0; };
+		std::map<TWord, WriteStat> yWrites[2];   // every Y peripheral write by core
+		std::vector<uint32_t> yTx[2];            // (low address byte << 24) | value, for ESAI_1/ESAI_3 transmit registers
 
 		TWord read(int c, TWord addr)
 		{
@@ -279,7 +282,18 @@ namespace
 	private:
 		TWord read(TWord _addr, Instruction) override { return m_icc.read(m_core, _addr); }
 		const TWord* readAsPtr(TWord, Instruction) override { return nullptr; }
-		void write(TWord _addr, TWord _value) override { m_icc.write(m_core, _addr, _value); }
+		void write(TWord _addr, TWord _value) override
+		{
+			// every Y peripheral write (ESAI_1 / ESAI_3 and the rest are not modelled): count it, keep its range, and
+			// keep the values written to ESAI_1/ESAI_3 TX0-TX5 (Y:FFFF80-85 / Y:FFFFA0-A5) for a local WAV
+			auto& st = m_icc.yWrites[m_core][_addr];
+			const int v = (_value & 0x800000) ? static_cast<int>(_value) - 0x1000000 : static_cast<int>(_value);
+			if(!st.count) st.lo = st.hi = v;
+			++st.count; if(_value) ++st.nonzero; st.lo = std::min(st.lo, v); st.hi = std::max(st.hi, v);
+			if(((_addr >= 0xffff80 && _addr <= 0xffff85) || (_addr >= 0xffffa0 && _addr <= 0xffffa5)) && m_icc.yTx[m_core].size() < 20000000)
+				m_icc.yTx[m_core].push_back((_addr & 0xff) << 24 | (_value & 0xffffff));
+			m_icc.write(m_core, _addr, _value);
+		}
 		void reset() override {}
 		void setSymbols(Disassembler&) const override {}
 		void terminate() override {}
@@ -843,8 +857,10 @@ int main(int argc, char** argv)
 		std::map<uint32_t, uint64_t> sharedReads1;
 		int c1Phase = 0;   // --split-us: 0 before, 1 after
 		std::array<std::map<uint32_t, uint64_t>, 2> c1WritePages, c1Periph;   // core 1: area<<24|page and area<<24|address -> writes
-		std::array<std::map<TWord, uint64_t>, 2> c1Pcs;   // core 1's reads in the shared window, by area:address
-		auto noteShared = [&reads1, &sharedReads1, &shareExt, &memWords, &c1Phase, &c1WritePages, &c1Periph](DSP& self, OperandDecoder& dec, Mirror& m, bool trackReads = false)
+		std::array<std::map<TWord, uint64_t>, 2> c1Pcs;
+		std::map<uint32_t, uint64_t> c0Periph;            // core 0: area<<24|address -> writes (by instruction)
+		std::map<uint64_t, uint64_t> c0SharedReadPcs;     // core 0: (area<<24 | 256-word block) << 16 | pc -> reads   // core 1's reads in the shared window, by area:address
+		auto noteShared = [&reads1, &sharedReads1, &shareExt, &memWords, &c1Phase, &c1WritePages, &c1Periph, &c0Periph, &c0SharedReadPcs](DSP& self, OperandDecoder& dec, Mirror& m, bool trackReads = false)
 		{
 			if(self.getInstructionCounter() == m.last) return;
 			m.last = self.getInstructionCounter();
@@ -861,6 +877,16 @@ int main(int argc, char** argv)
 					auto& c = reads1[(static_cast<uint32_t>(op.area) << 24) | a];
 					++c[0];
 					if(a < 0x400000 && self.memory().get(op.area == 'x' ? MemArea_X : MemArea_Y, a)) ++c[1];
+				}
+			if(!trackReads)
+				for(const auto& op : d.ops)
+				{
+					// core 0: its peripheral writes, and which of its instructions read the shared window
+					if(op.area == 'p') continue;
+					const TWord a = OperandDecoder::address(op, self.readRegs());
+					const uint32_t ar = static_cast<uint32_t>(op.area) << 24;
+					if(op.wr && a >= 0xfff000) ++c0Periph[ar | a];
+					if(op.rd && a >= 0x30000 && a < 0x38000) ++c0SharedReadPcs[(ar | ((a >> 8) & 0xffff)) * 0x10000ull + pc];
 				}
 			if(trackReads)
 				for(const auto& op : d.ops)
@@ -1350,6 +1376,19 @@ int main(int argc, char** argv)
 					  << (probeInstr[1] ? c[1] * 1000000 / probeInstr[1] : 0) << "/" << (probeInstr[0] ? c[0] * 1000000 / probeInstr[0] : 0);
 				}
 				o << "\n";
+				// reads of external memory (0x040000 and up), by 4K page, before and after
+				{
+					std::map<uint32_t, std::array<uint64_t, 2>> ext;
+					for(const auto& kv : probeReads)
+						if((kv.first & 0xffffff) >= 0x40000 && (kv.first & 0xffffff) < 0xfff000)
+						{
+							auto& e = ext[(kv.first & 0xff000000) | ((kv.first & 0xffffff) >> 12)];
+							e[0] += kv.second[0]; e[1] += kv.second[1];
+						}
+					o << "PROBE_EXT_READS (area:page=before/after)";
+					for(const auto& kv : ext) o << " " << static_cast<char>(kv.first >> 24) << ":" << hex6((kv.first & 0xffffff) << 12) << "=" << kv.second[0] << "/" << kv.second[1];
+					o << "\n";
+				}
 				// every instruction in core 0's program that names HCSR, IPRP or IPRC, by a linear decode of P
 				o << "PROBE_PERIPH_WRITES (phase 0 before the mask, 1 after; pc area:address [via rN] =count)";
 				for(const auto& kv : probeHigh) o << " [" << kv.first << "]=" << kv.second;
@@ -1500,6 +1539,25 @@ int main(int argc, char** argv)
 			o << "\n";
 		}
 		if(c1) o << "ZERO_READS core1 " << zeroReads(reads1, 1) << "\n";
+		if(c1)
+		{
+			o << "CORE0_PERIPH_WRITES";
+			for(const auto& kv : c0Periph) o << " " << static_cast<char>(kv.first >> 24) << ":" << hex6(kv.first & 0xffffff) << "=" << kv.second;
+			o << "\n";
+			// shared-window reads by core 0, per 256-word block: total and the reading PCs (top 6)
+			std::map<uint32_t, std::vector<std::pair<uint64_t, TWord>>> byBlock;
+			for(const auto& kv : c0SharedReadPcs) byBlock[static_cast<uint32_t>(kv.first >> 16)].push_back({kv.second, static_cast<TWord>(kv.first & 0xffff)});
+			o << "CORE0_SHARED_READS (block=total pcs)";
+			for(auto& b : byBlock)
+			{
+				uint64_t t = 0; for(const auto& e : b.second) t += e.second;
+				std::sort(b.second.rbegin(), b.second.rend());
+				o << " " << static_cast<char>(b.first >> 24) << ":" << hex6(((b.first & 0xffff) << 8) & 0xffffff) << "=" << t << "[";
+				for(size_t i = 0; i < b.second.size() && i < 6; ++i) o << (i ? "," : "") << hex6(b.second[i].second);
+				o << "]";
+			}
+			o << "\n";
+		}
 		if(c1 && splitUs >= 0)
 		{
 			auto pages = [&](const char* name, const std::map<uint32_t, uint64_t>& m, bool page)
@@ -1570,6 +1628,17 @@ int main(int argc, char** argv)
 					if(icc.reads[c][r] || icc.writes[c][r])
 						o << " " << iccNames[r] << "=" << icc.reads[c][r] << "/" << icc.writes[c][r];
 				o << "\n";
+				o << "Y_PERIPH_WRITES core" << c << " (address=writes/nonzero/min/max)";
+				for(const auto& kv : icc.yWrites[c])
+					o << " " << hex6(kv.first) << "=" << kv.second.count << "/" << kv.second.nonzero << "/" << kv.second.lo << "/" << kv.second.hi;
+				o << "\n";
+				if(!icc.yTx[c].empty() && !wavPath.empty())
+				{
+					// the raw transmit-register writes, for a local look only: big-endian (address byte, 24-bit value)
+					std::ofstream raw(wavPath + ".ytx" + std::to_string(c) + ".raw", std::ios::binary);
+					for(const uint32_t w : icc.yTx[c]) { const char b[4] = {char(w >> 24), char(w >> 16), char(w >> 8), char(w)}; raw.write(b, 4); }
+					o << "Y_TX core" << c << " words " << icc.yTx[c].size() << " file " << wavPath << ".ytx" << c << ".raw\n";
+				}
 			}
 		}
 		if(c1)
