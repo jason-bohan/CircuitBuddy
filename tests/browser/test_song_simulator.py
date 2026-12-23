@@ -418,6 +418,8 @@ AudioRig.prototype.drum = function(sound, velocity, time, macros, lane) {
                 clear = page.locator("#clearKey")
                 self.assertTrue(clear.is_enabled(), "Clear is disabled")
                 page.locator("#bank button").nth(4).click()
+                # Track now opens Sample; Patterns returns to the legacy multi-lane grid.
+                page.locator("#patternsKey").click()
                 page.get_by_role("combobox", name="Demo step page").select_option("2")
                 target, neighbor = page.locator("#grid .pad").nth(0), page.locator("#grid .pad").nth(1)
                 expect(target).to_have_attribute("aria-pressed", "true")
@@ -502,6 +504,8 @@ AudioRig.prototype.drum = function(sound, velocity, time, macros, lane) {
                 duplicate = page.locator("#duplicateKey")
                 expect(duplicate).to_be_enabled()
                 page.locator("#bank button").nth(4).click()
+                # Track now opens Sample; Patterns returns to the legacy multi-lane grid.
+                page.locator("#patternsKey").click()
                 paging = page.get_by_role("combobox", name="Demo step page")
                 paging.select_option("2")
                 pads = page.locator("#grid .pad")
@@ -602,6 +606,8 @@ AudioRig.prototype.drum = function(sound, velocity, time, macros, lane) {
                     self.assertAlmostEqual(right["time"] - left["time"], 0.05, places=5)
                 self.assertFalse(page.evaluate("drumCalls.some(hit => hit.lane === 4 && hit.velocity === 81)"))
                 page.locator("#bank button").nth(4).click()
+                # Track now opens Sample; Patterns returns to the legacy multi-lane grid.
+                page.locator("#patternsKey").click()
                 paging.select_option("2")
                 shortcut.click()
                 pads.nth(0).click()
@@ -1502,22 +1508,29 @@ AudioRig.prototype.setRhythmSends = function(lane, sends) {
                 expect(track_name).to_have_text("TRACK 2 / SNARE")
                 expect(page.locator("#drumChoice")).to_be_visible()
                 expect(tracks.nth(1)).to_have_attribute("aria-pressed","true")
+                sample_grid=page.get_by_role("group",name="Rhythm Sample pads")
+                expect(sample_grid).to_be_visible()
+                expect(sample_grid.get_by_role("button",name="Sample Snare",exact=True)).to_have_attribute("aria-pressed","true")
+                expect(sample_grid.locator('[data-sample-step="1"]')).to_be_visible()
+                expect(sample_grid.locator('[data-sample-choice]')).to_have_count(16)
 
                 # Separate direct page navigation remains through step 64.
                 paging=page.get_by_role("combobox",name="Demo step page")
                 assert paging.evaluate("(control) => !control.closest('.rhythm-case')")
                 paging.select_option(index=7)
-                expect(page.locator("#viewInfo")).to_contain_text("Steps 57–64")
+                expect(page.locator("#viewInfo")).to_contain_text("Steps 49–64")
                 page.locator("#pageSelect").click()
-                expect(page.locator("#viewInfo")).to_contain_text("Steps 1–8")
+                expect(page.locator("#viewInfo")).to_contain_text("Steps 1–16")
                 paging.select_option(index=1)
 
                 # Pointer hold restores Sample and the exact step/page.
                 original_step=page.locator("#step").inner_text()
                 tracks.nth(2).hover(); page.mouse.down()
                 expect(track_name).to_have_text("TRACK 3 / HAT",timeout=500)
+                expect(sample_grid.get_by_role("button",name="Sample Hat",exact=True)).to_have_attribute("aria-pressed","true")
                 page.wait_for_timeout(650)
                 page.mouse.up()
+                expect(sample_grid.get_by_role("button",name="Sample Snare",exact=True)).to_have_attribute("aria-pressed","true")
                 expect(track_name).to_have_text("TRACK 2 / SNARE")
                 expect(page.locator("#drumChoice")).to_be_visible()
                 expect(page.locator("#step")).to_have_text(original_step)
@@ -1532,6 +1545,7 @@ AudioRig.prototype.setRhythmSends = function(lane, sends) {
                 page.keyboard.up("Space")
                 expect(track_name).to_have_text("TRACK 2 / SNARE")
                 expect(step_view).to_have_attribute("aria-pressed","true")
+                expect(sample_grid).to_be_hidden()
                 expect(page.locator("#drumChoice")).to_be_hidden()
                 expect(page.locator("#step")).to_have_text(original_step)
 

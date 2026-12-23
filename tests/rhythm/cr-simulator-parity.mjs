@@ -343,8 +343,9 @@ function buildMockCase() {
     assert.match(html, new RegExp(`id="${id}"[^>]*disabled[^>]*data-unimplemented="true"`), `${id} marked unimplemented in index.html`);
   }
   const lab = readFileSync(new URL("../../web/lab.js", import.meta.url), "utf8");
-  assert.match(lab, /trackPress=\{i,at:performance\.now\(\),prior:\{tr,selected,editPage,view\}\}/, "Stock track press records prior state and enters sample");
+  assert.match(lab, /trackPress=\{i,at:performance\.now\(\),prior:\{tr,selected,editPage,view,page\}\}/, "Stock track press records prior state including the visible page");
   assert.match(lab, /performance\.now\(\)-at>=trackHoldMS/, "Stock track hold restores prior state on release");
+  assert.match(lab, /if\(returningSample\)\{leaveRhythmEffectView\(\);page=prior\.page;\}/, "Stock Sample hold restores the saved page");
   assert.match(lab, /mixerUsesShift=shiftHeld\(\)\|\|e\.shiftKey;if\(mixerUsesShift\)openGridFX\(\);/, "Stock Shift + Mixer opens Grid FX");
   assert.match(lab, /if\(status===0xaf && control===95 && value===1\)openMixer\(\);/, "Buddy Grid plain Mixer message opens Mixer");
   assert.match(lab, /if\(status===0xaf && control===92\)\{[\s\S]*?if\(value===moduleSlot && bassFocused\(\)\)openPage\("arp"\);/, "Buddy Grid Mixer + Note opens ARP only on the matching Bass lane");
