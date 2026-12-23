@@ -3642,13 +3642,13 @@ function releaseStockNoteAudio(held,owner){
 function cancelStockNoteAudio(held){
  for(const owner of held.keys())releaseStockNoteAudio(held,owner);
 }
-function playStockNoteAudio(held,owner,track,lane,velocity,semitones,valid){
+function playStockNoteAudio(held,owner,track,lane,velocity,semitones,valid,extraPlayback={}){
  const mode=track.sampleMode,gateMode=mode==="gated"||mode==="loop";
  const liveHold=gateMode&&owner!==null;
  if(liveHold)releaseStockNoteAudio(held,owner);
  const token={source:null};
  if(liveHold)held.set(owner,token);
- const playback={...stockAudition(track),semitones,
+ const playback={...stockAudition(track),...(semitones===undefined?{}:{semitones}),...extraPlayback,
    ...(gateMode?{mode,...(liveHold?{liveHold:true}:{gateSeconds:.125})}:{})};
  enable().then(()=>{
    if(!valid()||tracks[lane]!==track||liveHold&&held.get(owner)!==token)return;
@@ -3880,7 +3880,7 @@ const sliceGrid=el("div",$("grid").parentElement,"grid stock-slice-note");
 expandedGrid.after(sliceGrid);sliceGrid.hidden=true;
 sliceGrid.setAttribute("role","group");
 sliceGrid.setAttribute("aria-label","Slice Note pads");
-const sliceKeys=[],sliceSteps=[],heldSlices=new Map();
+const sliceKeys=[],sliceSteps=[],heldSlices=new Map(),sliceHeldAudio=new Map();
 let sliceEpoch=0,sliceSelected=-1,liveSliceTake=null;
 function cancelLiveSliceTake(){
  const take=liveSliceTake;
@@ -3922,7 +3922,7 @@ function finishSliceRecord(press){
  writeEditorStep(n,hit.on?{...hit,velocity,sampleSlice:slice}:{...writeDrumRecordTap(hit,velocity,0),sampleSlice:slice});
  dirty();render();
 }
-function cancelSliceNote(){sliceEpoch++;sliceSelected=-1;heldSlices.clear();disarmSliceRecord();cancelLiveSliceTake();}
+function cancelSliceNote(){cancelStockNoteAudio(sliceHeldAudio);sliceEpoch++;sliceSelected=-1;heldSlices.clear();disarmSliceRecord();cancelLiveSliceTake();}
 function validLiveSliceTake(take){
  return view==="LiveSlicePoints"&&liveSliceTake===take&&!sliceGrid.hidden&&
    clock===null&&!starting&&!cardBusy&&stockSliceAvailable()&&tr===take.lane&&
@@ -4004,14 +4004,12 @@ for(let i=0;i<32;i++){
    const velocity=stockFixedVelocity?96:pressure>0?clamp(Math.round(pressure*127),1,127):127;
    const capture=startSliceRecord(index,velocity);
    if(owner!==undefined&&capture)sliceRecordPresses.set(owner,capture);
-   const playback={...stockAudition(track),slice:slicePlayback(track,sound,{index,count})};
+   const playback={slice:slicePlayback(track,sound,{index,count})};
    if(sliceSelected!==index)cancelDials();
    sliceSelected=index;
    paintSliceNote(false);dials[1].paint();dials[2].paint();
-   enable().then(()=>{
-     if(epoch!==sliceEpoch||sliceGrid.hidden||lane!==tr||track.sound!==sound)return;
-     rig.drum(sound,velocity,rig.ctx.currentTime,track.macro,lane,playback);
-   }).catch(()=>msg("Audio unavailable"));
+   playStockNoteAudio(sliceHeldAudio,owner??null,track,lane,velocity,undefined,
+     ()=>epoch===sliceEpoch&&!sliceGrid.hidden&&view==="SliceNote"&&lane===tr&&track.sound===sound,playback);
    if(owner===undefined)finishSliceRecord(capture);
  }
  bindLiveDrumHold(key,(owner,pressure,eventAt)=>{
@@ -4020,7 +4018,7 @@ for(let i=0;i<32;i++){
    if(clearHeld||clearNext||duplicateHeld||duplicateArmed)return;
    heldSlices.set(owner,index);play(pressure,owner);
  },(owner,cancelled)=>{
-   heldSlices.delete(owner);
+   heldSlices.delete(owner);releaseStockNoteAudio(sliceHeldAudio,owner);
    const capture=sliceRecordPresses.get(owner);sliceRecordPresses.delete(owner);
    if(!cancelled)finishSliceRecord(capture);
  });
@@ -4029,7 +4027,8 @@ for(let i=0;i<32;i++){
 function paintSliceNote(covered){
  const live=view==="LiveSlicePoints";
  sliceGrid.hidden=(!live&&view!=="SliceNote")||Boolean(covered);
- if(sliceGrid.hidden){heldSlices.clear();disarmSliceRecord();cancelLiveSliceTake();return;}
+ if(sliceGrid.hidden){cancelStockNoteAudio(sliceHeldAudio);heldSlices.clear();disarmSliceRecord();cancelLiveSliceTake();return;}
+ if(live)cancelStockNoteAudio(sliceHeldAudio);
  if(live||!sliceRecordAvailable())disarmSliceRecord();
  if(!live){
    const record=$("recordOrgan");
@@ -4886,7 +4885,7 @@ function cancelDuplicateState(){
 function cancelStepModifiers(){cancelClearState();cancelDuplicateState();}
 
 for(const event of ["keydown","keyup"])window.addEventListener(event,e=>{
- if(e.key==="Escape"&&event==="keydown"){cuePads?.cancel();cancelStepModifiers();cancelStockNoteAudio(expandedHeldAudio);cancelStockNoteAudio(keyboardHeldAudio);if(stockMacroRecordArmed){disarmStockMacro();render();}if(view==="SampleRec"){cancelSampleRec();render();}if(view==="StockSample"){cancelSampleFlip();render();}if(view==="LiveSlicePoints")openSequencer();if(sliceRecordArmed){disarmSliceRecord();render();}if(keyboardRecordArmed){disarmKeyboardRecord();render();}return;}
+ if(e.key==="Escape"&&event==="keydown"){cuePads?.cancel();cancelStepModifiers();cancelStockNoteAudio(expandedHeldAudio);cancelStockNoteAudio(keyboardHeldAudio);cancelStockNoteAudio(sliceHeldAudio);if(stockMacroRecordArmed){disarmStockMacro();render();}if(view==="SampleRec"){cancelSampleRec();render();}if(view==="StockSample"){cancelSampleFlip();render();}if(view==="LiveSlicePoints")openSequencer();if(sliceRecordArmed){disarmSliceRecord();render();}if(keyboardRecordArmed){disarmKeyboardRecord();render();}return;}
  if(e.key!=="Shift")return;
  if(event==="keydown")keyboardShifts.add(e.code);
  else keyboardShifts.delete(e.code);
@@ -5230,7 +5229,7 @@ function stop(){
  queuedStockDrums.clear();
  stockMetronome.stop();
  cancelLiveDrumRepeat(true);
- cancelStockNoteAudio(expandedHeldAudio);cancelStockNoteAudio(keyboardHeldAudio);
+ cancelStockNoteAudio(expandedHeldAudio);cancelStockNoteAudio(keyboardHeldAudio);cancelStockNoteAudio(sliceHeldAudio);
  releaseTapeGestures();
  if(clock!==null)modulePanel?.command({kind:"stop"});
  starting=false;

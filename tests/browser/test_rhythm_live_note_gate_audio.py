@@ -29,7 +29,16 @@ class LiveNoteGate(unittest.TestCase):
     def test_release_before_audio_is_ready_does_not_leave_a_loop(self):
         self.exercise("Loop", False, delayed_enable=True)
 
-    def exercise(self, mode, expanded, cancel_escape=False, delayed_enable=False):
+    def test_slice_gated_stops_before_chop_end(self):
+        self.exercise("Gated", False, sliced=True)
+
+    def test_reverse_slice_loop_repeats_only_the_chop(self):
+        self.exercise("Loop", False, sliced=True)
+
+    def test_slice_loop_cancels_on_track_switch(self):
+        self.exercise("Loop", False, sliced=True, cancel_view=True)
+
+    def exercise(self, mode, expanded, cancel_escape=False, delayed_enable=False, sliced=False, cancel_view=False):
         from playwright.sync_api import expect, sync_playwright
 
         web = Path(__file__).resolve().parents[2] / "web"
@@ -69,6 +78,8 @@ class LiveNoteGate(unittest.TestCase):
                               meter=c.createAnalyser();meter.fftSize=512;rig.output.connect(meter);
                             },
                             state:()=>({n:hits.length,loop:hits.at(-1)?.source.loop??false,
+                              loopStart:hits.at(-1)?.source.loopStart??0,
+                              loopEnd:hits.at(-1)?.source.loopEnd??0,
                               age:hits.length?rig.ctx.currentTime-hits.at(-1).start:0,
                               ended:hits.at(-1)?.ended??null,
                               rms:(()=>{if(!meter)return 0;const a=new Float32Array(meter.fftSize);
@@ -82,12 +93,19 @@ class LiveNoteGate(unittest.TestCase):
                     page.locator("#sampleKey").click(modifiers=["Shift"])
                     mode_grid = page.get_by_role("group", name="Sample Playback Mode")
                     mode_grid.get_by_role("button", name=mode, exact=True).click()
+                    if sliced:
+                        mode_grid.get_by_role("button", name="Slice", exact=True).click()
+                        mode_grid.get_by_role("button", name="4 slices", exact=True).click()
+                        if mode == "Loop":
+                            mode_grid.get_by_role("button", name="Reverse", exact=True).click()
                     page.locator("#seqView").click(modifiers=["Shift"] if expanded else [])
-                    grid = page.get_by_role("group", name="Expanded Note keyboard" if expanded else "Stock Note keyboard")
+                    name = "Slice Note pads" if sliced else "Expanded Note keyboard" if expanded else "Stock Note keyboard"
+                    grid = page.get_by_role("group", name=name)
                     expect(grid).to_be_visible()
-                    note = grid.get_by_role("button", name="Play C4", exact=True)
+                    note = grid.get_by_role("button", name="Slice 2" if sliced else "Play C4", exact=True)
                     original = page.evaluate("liveGateProbe.state().steps")
-                    page.evaluate("seconds=>liveGateProbe.prepare(seconds)", .18 if mode == "Loop" else 1.5)
+                    seconds = .18 if mode == "Loop" else 1.5
+                    page.evaluate("seconds=>liveGateProbe.prepare(seconds)", seconds * (4 if sliced else 1))
                     if delayed_enable:
                         page.evaluate("liveGateProbe.delayEnable()")
                         note.hover()
@@ -112,7 +130,12 @@ class LiveNoteGate(unittest.TestCase):
                         self.assertTrue(held["loop"])
                         self.assertIsNone(held["ended"])
                         self.assertGreater(held["rms"], .01)
-                    if expanded:
+                        if sliced:
+                            # Reverse Slice 2 (original second quarter) is the third quarter
+                            # of the mirrored sample, not a loop of the entire source.
+                            self.assertAlmostEqual(held["loopStart"], .36, places=3)
+                            self.assertAlmostEqual(held["loopEnd"], .54, places=3)
+                    if expanded or cancel_view:
                         # Actual Track button navigation while the pointer is still held.
                         page.locator("#bank button").nth(1).press("Enter")
                         expect(page.get_by_role("group", name="Rhythm Sample pads")).to_be_visible()
