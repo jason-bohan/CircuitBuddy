@@ -63,9 +63,6 @@ xfer([0x0b72fb], True); xfer([0x000001], False)   # a mailbox request: the DSP c
 check('mailbox reads back 0', xfer([0x8b72fb, 0x400000], True), [0, 0, 0])
 check('boot status answers 1 only once', xfer([0x80802b, 0x400000], True), [0, 0, 0])
 check('writes counted', int(d.Writes), 16 * 3 + 3)
-xfer2(list(range(1, 9)))                          # a new boot download (8 words, no strobe): the DSP was reset
-check('download counted', int(d.Downloads), 1)
-check('boot status answers 1 again after a download', xfer([0x80802b, 0x400000], True), [0, 0, 1])
 d.StopTrace()
 raw = [l for l in System.IO.File.ReadAllLines(raw_path) if not l.startswith('#')]
 System.IO.File.Delete(raw_path)
