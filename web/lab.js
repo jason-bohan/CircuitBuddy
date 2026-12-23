@@ -52,6 +52,10 @@ let trackPress=null,clearHeld=false,clearNext=false,stockClickEnabled=false;
 const stockMetronome=new RhythmMetronome();
 const clickLevelKey="circuitbuddy.rhythm.clickLevel";
 let stockClickLevel=100;
+const stickyShiftKey="circuitbuddy.stock.sticky-shift";
+let stockStickyShift=false;
+try{stockStickyShift=localStorage.getItem(stickyShiftKey)==="1";}catch{}
+let setupPreviousView=null,stickyShiftLatched=false;
 try{
  const saved=localStorage.getItem(clickLevelKey);
  if(saved!==null&&/^\d{1,3}$/.test(saved)&&Number(saved)<=100)stockClickLevel=Number(saved);
@@ -1295,6 +1299,7 @@ function paintTransport(){
 let stockFixedVelocity=false;
 function render(){
  const stock=rig.stockSampleTuning();
+ if(!stock&&stickyShiftLatched){stickyShiftLatched=false;$("shiftKey").setAttribute("aria-pressed",String(panelShift||keyboardShifts.size>0));}
  if(stockMacroRecordArmed&&(!stockAutomationEditor()||mixer.open||cuePads?.active()||packPicker?.active()))disarmStockMacro();
  if((view==="DrumPads"||view==="SampleRec"||view==="Tempo"||view==="SideChain")&&!stock)view="Steps";
  tracks.forEach((track,lane)=>rig.setRhythmSideChain(lane,{source:track.sideChainSource??0,preset:stock?(track.sideChainPreset??0):0}));
@@ -1428,7 +1433,7 @@ function render(){
  $("muteHit").disabled=!midi||!s.on;
  $("muteHit").textContent=s.on&&s.muted?"Unmute hit":"Mute hit";
  for(const [field,out] of [["velocity","vel"],["repeats","rep"]]){$(field).disabled=!midi;$(field).value=s[field];$(out).value=s[field];}
- const choosingEngine=$("shiftKey").getAttribute("aria-pressed")==="true";
+ const choosingEngine=view!=="Setup"&&$("shiftKey").getAttribute("aria-pressed")==="true";
  trackKeys.forEach((p,i)=>{
    if(buddyPlayRack&&!choosingEngine){
      p.disabled=kitPages?(editingFill&&i>=2):!rehearsalSlots[i];
@@ -1456,6 +1461,13 @@ function render(){
    grid.setAttribute("aria-label","Pattern steps");
  }
  pad.forEach((p,i)=>{
+   if(p.hasAttribute("data-setup-unused")){delete p.dataset.setupUnused;p.disabled=false;}
+   if(view==="Setup"){
+     p.dataset.setupUnused="true";p.disabled=true;p.textContent="";p.style.outline="";
+     p.classList.remove("on","head","hit-muted","fx-locked","held");
+     p.setAttribute("aria-label","Setup pad "+(i+1)+" · unavailable");
+     p.setAttribute("aria-pressed","false");return;
+   }
    if(p.hasAttribute("data-sample-step")||p.hasAttribute("data-sample-choice")){
      delete p.dataset.sampleStep;delete p.dataset.sampleChoice;
      delete p.dataset.sampleFlipped;delete p.dataset.sampleFlipHeld;
@@ -1525,7 +1537,7 @@ function render(){
  const cueOverlay=cuePads?.active();
  cuePads?.paint(pad,sections.live,sections.pending,cursor>=0&&cursor%4<2,clock!==null);
  $("mute").textContent=(tracks[tr].mute?"Unmute ":"Mute ")+names[tr];
- $("grid").hidden=view!=="Steps"&&!samplePads&&!cueOverlay;
+ $("grid").hidden=view!=="Steps"&&view!=="Setup"&&!samplePads&&!cueOverlay;
  $("grid").style.display=$("grid").hidden?"none":"grid";
  $("fxpad").hidden=view!=="FX"||cueOverlay;trackFxPads.hidden=view!=="TrackFX"||cueOverlay;
  paintGridMutes();
@@ -1546,6 +1558,11 @@ function render(){
  paintStockSampleMode(cueOverlay||packPicker?.active());
  paintSampleRec(cueOverlay||packPicker?.active());
  if(view==="FX")paintGridPerformance();else{gridPackSaveButton.hidden=true;gridPackDiscardButton.hidden=true;}
+ if(view!=="Setup"&&$("grid").getAttribute("aria-label")==="Setup pads")$("grid").setAttribute("aria-label","Pattern steps");
+ if(view==="Setup"){
+   $("viewInfo").textContent="Setup · Sticky Shift "+(stockStickyShift?"On":"Off")+" · Press Shift to change; Play to exit. Other setup controls unavailable.";
+   $("grid").setAttribute("aria-label","Setup pads");$("play").setAttribute("aria-label","Exit Setup");
+ }
  if(view==="TrackFX")for(const [kind,button] of Object.entries(sendPads))button.setAttribute("aria-pressed",kind===sendFamily);
  demoStepPage.value=page;
  if(packPicker?.active()){
@@ -1794,6 +1811,7 @@ function stockAutomationPlayback(playback,points){
  return Object.hasOwn(points??{},0)?{...playback,automatedTune:true}:playback;
 }
 function dialTarget(i,shift=false){
+ if(view==="Setup")return {kind:"unused",min:0,max:127};
  if(stockAutomationEditor()&&stockMacroRecordArmed){
    const n=stockStepPress?.n;
    const limits={lane:tr,min:i===0?-60:0,max:i===0?60:127,step:i===0&&(shiftHeld()||shift)?5:1};
@@ -2058,7 +2076,7 @@ for(let i=0;i<8;i++){
    read.hidden=!mix;read.textContent=kind==="pan"?(v===0?"CTR":(v<0?"L ":"R ")+Math.abs(v)):valueText;
    if(kind==="swing")label.dataset.tempoSwing="true";else delete label.dataset.tempoSwing;
    if(kind==="tempo"||kind==="swing"||kind==="clickLevel"||kind==="unused"){
-     const name=kind==="tempo"?"Tempo":kind==="swing"?"Swing":kind==="clickLevel"?"Click level":"Unassigned in Tempo/Swing";
+     const name=kind==="tempo"?"Tempo":kind==="swing"?"Swing":kind==="clickLevel"?"Click level":view==="Setup"?"Unassigned in Setup":"Unassigned in Tempo/Swing";
      const result=kind==="tempo"?v+" BPM":kind==="unused"?"":v+"%";
      range.setAttribute("aria-label",name);
      range.setAttribute("aria-valuetext",result);
@@ -4227,7 +4245,10 @@ if(cardMode){
    }});
  window.addEventListener("keydown",e=>{if(e.key==="Escape"&&packPicker.active())packPicker.close();});
 }
-$("panelSave").onclick=e=>{if(shiftHeld()||e.shiftKey){msg("Setup is not implemented in the simulator.");return;}save();};
+$("panelSave").onclick=e=>{
+ if(shiftHeld()||e.shiftKey){if(rig.stockSampleTuning())openStockSetup();else msg("Setup is only available in the stock simulator.");return;}
+ save();
+};
 $("projects").onclick=e=>{
  if(cardMode&&(buddyPlayRack||e.shiftKey||shiftHeld())){cancelAll();cuePads?.cancel();packPicker.open(e.shiftKey||shiftHeld()?"packs":"projects");}
  else if(cardMode)$("load").click();else $("load").focus();
@@ -4379,8 +4400,14 @@ function openFmEffects(){
 }
 let panelShift=false,mixerUsesShift=false;
 const keyboardShifts=new Set();
-const shiftHeld=()=>panelShift||keyboardShifts.size>0;
+const shiftHeld=()=>view!=="Setup"&&(panelShift||keyboardShifts.size>0||rig.stockSampleTuning()&&stockStickyShift&&stickyShiftLatched);
 function paintShift(){
+ const button=$("shiftKey");
+ if(view==="Setup"){
+   button.dataset.setupSticky=stockStickyShift?"on":"off";
+   button.setAttribute("aria-pressed",String(stockStickyShift));render();return;
+ }
+ delete button.dataset.setupSticky;
  if(shiftHeld()&&(duplicateHeld||duplicateArmed)){
    duplicateBlocked=duplicateHeld;duplicateArmed=false;discardDuplicateSource();paintDuplicate();
  }
@@ -4390,9 +4417,36 @@ function paintShift(){
  }
 }
 const cancelShift=bindHeldButton($("shiftKey"),{
- press(){panelShift=true;paintShift();},
+ press(){
+   if(view==="Setup"){
+     stockStickyShift=!stockStickyShift;stickyShiftLatched=false;
+     try{localStorage.setItem(stickyShiftKey,stockStickyShift?"1":"0");}catch{}
+   }else if(rig.stockSampleTuning()&&stockStickyShift)stickyShiftLatched=!stickyShiftLatched;
+   else panelShift=true;
+   paintShift();
+ },
  release(){panelShift=false;paintShift();}
 });
+function openStockSetup(){
+ if(view==="Setup"||cardBusy)return;
+ setupPreviousView=view;closeMixer();leaveRhythmEffectView();
+ cancelPanelButtons();cancelAll();stickyShiftLatched=false;
+ view="Setup";paintShift();
+}
+function closeStockSetup(){
+ if(view!=="Setup")return;
+ const restore=setupPreviousView??"Steps";setupPreviousView=null;
+ panelShift=false;stickyShiftLatched=false;keyboardShifts.clear();
+ view=restore;paintedTransport=null;paintShift();render();
+}
+// Setup is a global preference view. Do not let inactive controls write a
+// project or send a note while the unsupported setup pads are displayed.
+for(const type of ["pointerdown","click","keydown","keyup","input","change"])window.addEventListener(type,event=>{
+ if(view!=="Setup")return;
+ if(event.type==="keydown"&&event.key==="Escape"){event.preventDefault();event.stopImmediatePropagation();closeStockSetup();return;}
+ if(event.target.closest?.("#shiftKey,#play")||event.key==="Tab"||(event.key==="Shift"&&event.type==="keyup"))return;
+ event.preventDefault();event.stopImmediatePropagation();
+},true);
 const cancelMixer=bindHeldButton($("mixerKey"),{
  press(e){mixerUsesShift=shiftHeld()||e.shiftKey;if(mixerUsesShift)openGridFX();},
  release(cancelled){if(!cancelled&&!mixerUsesShift){
@@ -4463,7 +4517,7 @@ function cancelPanelButtons(){
  cancelLiveDrumRepeat(true);
  if(!liveDrumGrid.hidden)paintLiveDrumRepeat();
  cuePads?.cancel();
- keyboardShifts.clear();tapTempo.reset();cancelDials();cancelShift();cancelMixer();cancelNote();cancelFX();cancelStepModifiers();for(const cancel of cancelTrackKeys)cancel();leaveGridPerformance();paintShift();
+ keyboardShifts.clear();stickyShiftLatched=false;tapTempo.reset();cancelDials();cancelShift();cancelMixer();cancelNote();cancelFX();cancelStepModifiers();for(const cancel of cancelTrackKeys)cancel();leaveGridPerformance();paintShift();
 }
 window.addEventListener("blur",cancelPanelButtons);
 window.addEventListener("pagehide",cancelPanelButtons);
@@ -4795,6 +4849,7 @@ function stop(){
  organArmed=false;releaseChord();panelArp.clear();pendingNotes.clear();organLoop.ends.clear();rig.organ?.stopLoop();heardSpeed=null;rig.setOrgan(organ);
  epoch++;clearInterval(clock);clock=null;for(const t of timers)clearTimeout(t);timers.clear();rig.stopDrums();rig.applyFxRack();cursor=-1;stockCursors=stockPlayingOrders=stockPlayingRates=null;stockOrderCycles.fill(null);stockRateClocks.fill(null);render();}
 async function togglePlay(){
+ if(view==="Setup"){closeStockSetup();return;}
  if(packPicker?.active()){packPicker.confirm();return;}
  if(clock!==null){stop();return;}
  if(starting)return;
@@ -4851,7 +4906,7 @@ async function cardRequest(method,body,endpoint="/api/simulator/buddy-backbeat")
 function setCardBusy(value){
  cardBusy=value;for(const id of ["panelSave","save","load","projects","newClearProject"])if($(id))$(id).disabled=value;
 }
-async function save(){if(cardBusy)return;
+async function save(){if(cardBusy||view==="Setup")return;
  if(stockMacroLive?.active){msg("Disarm Macro automation before saving");return;}
  if(stockMixerPersistence()&&gridDraftTypeChanged()){msg("Save Grid FX Pack or discard the type draft before saving project.");return;}
  if(repeatTakes.size){msg("Release the Drum Pads to finish the roll before saving");return;}
