@@ -31,9 +31,9 @@
 
    Memory: the saved layout and the job page index are the only static RAM (12 bytes); the
    job's state lives in a page leased from the Resample pool while it runs (hub-parts.h). */
-enum { HL_IDLE, HL_STATUS, HL_META, HL_LIVE1, HL_LIVE2, HL_HEADER, HL_OLD1, HL_OLD2, HL_WRITE, HL_CHECK1, HL_CHECK2,
-       HL_CHECK3, HL_RESTART, HL_UNDO };
-enum { HL_GO_CR = 7 };   /* the job's want for Go CR */
+enum { HL_IDLE, HL_STATUS, HL_META, HL_LIVE1, HL_LIVE2, HL_HEADER, HL_OLD1, HL_OLD2, HL_EXT, HL_WRITE, HL_CHECK1,
+       HL_CHECK2, HL_XCHK, HL_CHECK3, HL_RESTART, HL_UNDO, HL_RESULT };
+enum { HL_GO_CR = 7, HL_WTS = 8 };   /* the job's want for Go CR, and for Track 2's WTS bar 1 on track 7 */
 enum { HL_HAVE=1, HL_TRIED=2, HL_PLACED=4, HL_KIT=8, HL_WROTE=16, HL_BOUND=32 };   /* WROTE: this link's try reached a write */
 static uint8_t hl_saved[9];          /* the 8 pad positions, then the shape */
 static uint8_t hl_flags;
@@ -43,6 +43,8 @@ struct hl_job {
     uint8_t step, sent, pattern, pads[9], want, flags, running, nopads;   /* want: 0 the layout, 1-6 a kit gesture, 7 Go CR */
     uint8_t cr_base, cr_page, cr_notes[48];   /* Go CR: the pitch window, page | slot << 1, a note per step */
     uint8_t same;                             /* the live pads read so far match the saved ones */
+    uint8_t k, gates;                         /* WTS: the block or write in hand; the module keeps chord gates */
+    uint8_t chord[48], cgate[48];             /* WTS: up to 3 more notes per step (pitch, gate), as jacquard-record.js */
     uint16_t live;                            /* the module's kit_pos[0] address in its RAM */
     uint16_t at, size, gen[2], old[2], reg[2], crc[2];   /* pool pages are 2-byte aligned */
 };
@@ -86,10 +88,10 @@ static unsigned hl_table(const struct hl_job *j,unsigned i){
     if(i<8)return (uint8_t)hl_magic[i];
     if(i<12)return (hl_get(j->gen)>>(8*(i-8)))&255;
     if(i==12)return j->pattern;
-    if(j->want==HL_GO_CR){   /* web/jacquard-record.js view(): mode 6, the window, then the notes */
-        if(i==13)return 6;
+    if(j->want==HL_GO_CR || j->want==HL_WTS){   /* jacquard-record.js view(): mode 6; commit(): mode 2 */
+        if(i==13)return j->want==HL_WTS?2:6;
         if(i==14)return j->cr_base;
-        if(i==15)return j->cr_page|(j->running?16u:0u);
+        if(i==15)return j->want==HL_WTS?j->cr_page:j->cr_page|(j->running?16u:0u);
         return i-16<48?j->cr_notes[i-16]:0;
     }
     if(i==13)return 3;
@@ -100,6 +102,15 @@ static unsigned hl_table(const struct hl_job *j,unsigned i){
     unsigned k=i/3,f=i%3;
     return f==0?j->pads[k]:k?0:f==1?77:j->pads[8];
 }
+/* WTS commit (jacquard-record.js configure, mode 2): the image bytes 96-223 the job writes, read
+   in four 32-byte blocks. The chord table (CBPOLY01 at 96, three pitches a step from 104) and,
+   when the module has it, the gate table (CBGATE01 at 152, three gates a step from 160). Every
+   other byte keeps the module's own value b. */
+static const char hl_poly[8]={'C','B','P','O','L','Y','0','1'},hl_gate[8]={'C','B','G','A','T','E','0','1'};
+static unsigned hl_new(const struct hl_job *j,unsigned o){
+    return o<104?(uint8_t)hl_poly[o-96]:o<152?j->chord[o-104]:j->cgate[o-160];
+}
+static int hl_mine(const struct hl_job *j,unsigned o){return (o>=96 && o<152) || (j->gates && o>=160 && o<208);}
 static uint32_t hl_crc_byte(uint32_t r,unsigned b){
     r^=b;
     for(unsigned bit=0;bit<8;bit++)r=(r>>1)^((r&1)?0xEDB88320u:0);
@@ -124,6 +135,7 @@ static int hl_write(unsigned offset,const uint8_t *b,unsigned n){
     return direct_usb_frame(m,11+2*n);
 }
 static void hl_fail(struct hl_job *j){
+    if(j->step==HL_RESULT){hl_end();direct_status("WTS write not confirmed");return;}   /* the module runs the new table */
     if(j->step>=HL_WRITE && j->step!=HL_UNDO){   /* the module is stopped: reload the card's own */
         static const uint8_t stop[]={240,0,32,41,0,96,6,0,247};
         direct_usb_frame(stop,sizeof stop);
@@ -196,6 +208,25 @@ static int hub_go_cr(unsigned step,unsigned pitch){
     }
     return 1;
 }
+/* Track 2's WTS part on the hub: bar 1 also goes to the Rhythm's native track 7, as
+   web/jacquard-live.js commitFirstBar does over the bridge when a pass ends or is undone. The
+   module takes the bar in its table (mode 2), restarts and writes track 7 itself, then reports
+   the result in its status. One note a step leads, three more ride in the chord table. 1 when
+   started. */
+static int hub_wts_commit(struct hp_part *p){
+    if(!direct.connected)return 0;
+    struct hl_job *j=hl_begin(HL_WTS);
+    if(!j){direct_status("Rhythm busy - bar 1 not on track 7");return 0;}
+    for(unsigned i=0;i<p->count;i++){
+        const struct hp_note n=*hp_at(p,i);
+        if(n.step>=16)continue;
+        const uint8_t gate=!n.gate?1:n.gate>96?96:n.gate;
+        uint8_t *at=&j->cr_notes[3*n.step];
+        if(!at[0]){at[0]=n.pitch;at[1]=n.velocity<1?1:n.velocity>127?127:n.velocity;at[2]=gate;continue;}
+        for(unsigned c=0;c<3;c++)if(!j->chord[3*n.step+c]){j->chord[3*n.step+c]=n.pitch;j->cgate[3*n.step+c]=gate;break;}
+    }
+    return 1;
+}
 static void hub_layout_last_pad(unsigned v){if(v>=1 && v<=8)hl_last_pad=(uint8_t)(v-1);}
 /* AF 112, the kit's state: 16 is the kit in front with nothing held, armed or playing. Each time
    the idle kit comes (back) to the front, the saved layout is checked again (#725). */
@@ -228,6 +259,7 @@ static void hub_layout_poll(void){
         return;
     }
     if(j->sent){if(waited>1200)hl_fail(j);return;}
+    if(j->step==HL_RESULT && waited<45)return;   /* the module's status, about as often as the bridge asks */
     if(direct.job!=DR_IDLE || direct.quiet || direct.kit_pending)return;
     switch(j->step){
     case HL_STATUS: hl_read(j,0x3c0);break;
@@ -238,9 +270,25 @@ static void hub_layout_poll(void){
     case HL_OLD1: case HL_CHECK1: hl_read(j,0x420);break;
     case HL_OLD2: case HL_CHECK2: hl_read(j,0x440);break;
     case HL_CHECK3: hl_read(j,0x400);break;
+    case HL_EXT: case HL_XCHK: hl_read(j,0x460+32u*j->k);break;
+    case HL_RESULT: hl_read(j,0x3c0);break;
     case HL_WRITE:{
         if(!j->want && (!(hl_flags&HL_KIT) || ((hl_flags&HL_BOUND) && !direct.known_project))){hl_end();return;}   /* the kit left the front, or was armed: not now */
         uint8_t b[32];
+        if(j->want==HL_WTS){   /* one write a poll, as room allows: table, chords, gates, then the CRC */
+            static const uint8_t at[6]={32,64,96,128,160,192},len[6]={32,32,32,24,32,16};
+            if(j->k==4 && !j->gates)j->k=6;
+            if(j->k<6){
+                for(unsigned i=0;i<len[j->k];i++){const unsigned o=at[j->k]+i;b[i]=(uint8_t)(o<96?hl_table(j,o-32):hl_new(j,o));}
+                if(hl_write(at[j->k],b,len[j->k]))j->k++;
+                return;
+            }
+            const uint32_t c=hl_get(j->crc);
+            const uint8_t w[4]={(uint8_t)c,(uint8_t)(c>>8),(uint8_t)(c>>16),(uint8_t)(c>>24)};
+            if(!hl_write(8,w,4))return;
+            j->step=HL_CHECK1;j->at=(uint16_t)plat_ms();hl_flags|=HL_WROTE;
+            break;
+        }
         for(unsigned half=0;half<2;half++){
             for(unsigned i=0;i<32;i++)b[i]=(uint8_t)hl_table(j,32*half+i);
             if(!hl_write(32+32*half,b,32)){hl_fail(j);return;}
@@ -266,6 +314,7 @@ static int hub_layout_frame(unsigned n){
     if(j->step==HL_RESTART){
         if(h[6]!=127)return 0;
         j->sent=0;
+        if(n>18 && h[7]==3 && h[18]==1 && j->want==HL_WTS){j->step=HL_RESULT;j->k=0;j->at=(uint16_t)plat_ms();return 1;}
         if(n>18 && h[7]==3 && h[18]==1){
             const unsigned want=j->want,placed=!j->nopads && (hl_flags&HL_HAVE) && !memcmp(j->pads,hl_saved,9);
             const unsigned play=want==3 || (want==6 && !j->running);
@@ -291,7 +340,11 @@ static int hub_layout_frame(unsigned n){
             hl_end();direct_usb_frame(&m,1);break;
         }
         if(j->want==HL_GO_CR && !safe){hl_end();direct_status("Release the Rhythm pads before Go CR.");break;}
-        if(j->want && j->want!=HL_GO_CR && safe!=2){hl_end();direct_status("Release the pads in drum Sample view first");break;}
+        if(j->want==HL_WTS){   /* jacquard-record.js commit(): Buddy Grid's WTS lane, at its own window */
+            if(safe!=1){hl_end();direct_status("Bar 1 not on track 7: open WTS on the Rhythm");break;}
+            j->cr_base=(uint8_t)hl_read_byte(27);j->cr_page=(uint8_t)hl_read_byte(28);
+        }
+        if(j->want && j->want!=HL_GO_CR && j->want!=HL_WTS && safe!=2){hl_end();direct_status("Release the pads in drum Sample view first");break;}
         unsigned f=armed&7;
         if(j->want==1)f=(f&4)|((f&1)?0:1);
         if(j->want==3)f=(f&4)|3;
@@ -325,7 +378,7 @@ static int hub_layout_frame(unsigned n){
     }
     case HL_HEADER:{
         const uint32_t size=hl_read_word(4);
-        if(hl_read_word(0)!=0x324d5243u || size<96 || size>13520){hl_end();break;}
+        if(hl_read_word(0)!=0x324d5243u || size<(j->want==HL_WTS?224u:96u) || size>13520){hl_end();break;}
         j->size=(uint16_t)size;hl_put(j->old,hl_read_word(8));
         j->step=HL_OLD1;break;
     }
@@ -334,16 +387,47 @@ static int hub_layout_frame(unsigned n){
         if(!base){for(unsigned i=0;i<8;i++)if(hl_read_byte(i)!=(uint8_t)hl_magic[i]){hl_end();return 1;}}
         uint32_t r=hl_get(j->reg);
         for(unsigned i=0;i<32;i++)r=hl_crc_byte(r,hl_read_byte(i)^hl_table(j,base+i));
+        if(base && j->want==HL_WTS){hl_put(j->reg,r);j->step=HL_EXT;j->k=0;break;}
         if(base)for(unsigned i=96;i<j->size;i++)r=hl_crc_byte(r,0);
         hl_put(j->reg,r);
         if(base){hl_put(j->crc,hl_get(j->old)^r);j->step=HL_WRITE;j->at=(uint16_t)plat_ms();}
         else j->step=HL_OLD2;
         break;
     }
+    case HL_EXT:{   /* WTS: the CRC change over bytes 96-223, then the image's zeros to its end */
+        const unsigned o0=96u+32u*j->k;
+        if(!j->k)for(unsigned i=0;i<8;i++)if(hl_read_byte(i)!=(uint8_t)hl_poly[i]){
+            hl_end();direct_status("Update Buddy Grid for chord recording");return 1;
+        }
+        if(j->k==1){j->gates=1;for(unsigned i=0;i<8;i++)if(hl_read_byte(24+i)!=(uint8_t)hl_gate[i])j->gates=0;}
+        uint32_t r=hl_get(j->reg);
+        for(unsigned i=0;i<32;i++){const unsigned b=hl_read_byte(i);r=hl_crc_byte(r,hl_mine(j,o0+i)?b^hl_new(j,o0+i):0);}
+        if(++j->k<4){hl_put(j->reg,r);break;}
+        for(unsigned i=224;i<j->size;i++)r=hl_crc_byte(r,0);
+        hl_put(j->crc,hl_get(j->old)^r);j->step=HL_WRITE;j->k=0;j->at=(uint16_t)plat_ms();
+        break;
+    }
+    case HL_XCHK:{   /* WTS: the chord and gate tables read back */
+        const unsigned o0=96u+32u*j->k;
+        for(unsigned i=0;i<32;i++)if(hl_mine(j,o0+i) && hl_read_byte(i)!=hl_new(j,o0+i)){hl_fail(j);return 1;}
+        if(++j->k>=(j->gates?4u:2u))j->step=HL_CHECK3;
+        break;
+    }
+    case HL_RESULT:{   /* the module's status: 2 written, 3 refused (its own notes protected) */
+        const unsigned result=hl_read_word(16)==0x3153514au?hl_read_byte(26):0;
+        j->at=(uint16_t)plat_ms();
+        if(result==2){hl_end();direct_status("Bar 1 is on track 7");}
+        else if(result==3){hl_end();direct_status("The Rhythm refused this take");}
+        else if(++j->k>=70){hl_end();direct_status("WTS write not confirmed");}
+        break;
+    }
     case HL_CHECK1: case HL_CHECK2:{
         const unsigned base=j->step==HL_CHECK1?0:32;
         for(unsigned i=0;i<32;i++)if(hl_read_byte(i)!=hl_table(j,base+i)){hl_fail(j);return 1;}
-        j->step++;break;
+        if(j->step==HL_CHECK1)j->step=HL_CHECK2;
+        else if(j->want==HL_WTS){j->step=HL_XCHK;j->k=0;}
+        else j->step=HL_CHECK3;
+        break;
     }
     case HL_CHECK3:
         if(hl_read_word(8)!=hl_get(j->crc)){hl_fail(j);break;}
