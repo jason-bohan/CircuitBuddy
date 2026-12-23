@@ -111,7 +111,7 @@ def valid_stock_macro_automation(points):
 
 def valid_stock_mixer_automation(points):
     return (isinstance(points, dict) and bool(points)
-            and all(integer(value, 0, 127) if key == "volume"
+            and all(integer(value, 0, 127) if key in ("volume", "delay", "reverb")
                     else key == "pan" and integer(value, -100, 100)
                     for key, value in points.items()))
 
@@ -358,6 +358,8 @@ def valid_snapshot(p):
         pad_length = p.get("pressureBloom", {}).get("length", p["patternLength"])
         return (step_count(p["patternLength"]) and integer(p["bpm"], 40, 240)
             and integer(p.get("swing", 50), 20, 80)
+            and integer(p.get("stockReverbPreset", 2), 1, 8)
+            and integer(p.get("stockDelayPreset", 11), 1, 16)
             and valid_kit(p["tracks"], p["steps"]) and valid_phrase(p["organLoop"])
             and ("stockGridFxLatch" not in p or valid_stock_grid_latch(p["stockGridFxLatch"]))
             and ("trackTwo" not in p or valid_track_two(p["trackTwo"]))
