@@ -537,8 +537,10 @@ static void buddy_value(const CBLogicalState *s,unsigned k,char *v,size_t n){
 }
 static void buddy(const CBCanvas *c,const CBLogicalState *s){
     char detail[48]="";
-    if(s->has_buddy && (s->buddy_flags&1)){if(s->buddy_pack==127)snprintf(detail,sizeof detail,"%s · %s",s->buddy_flags&2?"Loop":"One-shot",s->buddy_flags&4?"Mono":"Poly");
-        else snprintf(detail,sizeof detail,"%s · %s · Pack %u",s->buddy_flags&2?"Loop":"One-shot",s->buddy_flags&4?"Mono":"Poly",s->buddy_pack+1u);}
+    if(s->has_buddy && (s->buddy_flags&1)){
+        const char *category=cb_buddy_category(s->buddy_preset),*mode=s->buddy_flags&2?"Loop":"One-shot",*voice=s->buddy_flags&4?"Mono":"Poly";
+        int n=snprintf(detail,sizeof detail,"%s · %s%s%s",mode,voice,*category?" · ":"",category);
+        if(s->buddy_pack!=127 && n>0 && (size_t)n<sizeof detail)snprintf(detail+n,sizeof detail-(size_t)n," · Pack %u",s->buddy_pack+1u);}
     header(c,"BUDDY PLAY",s->title[0]?s->title:"Preset",LOOP,detail);
     if(!s->has_buddy || !(s->buddy_flags&1)){label(c,260,160,330,18,GRAY,s->has_buddy?"Finding preset on Rhythm…":"Waiting for Buddy Play state");return;}
     box(c,42,50,760,103,4,PANEL);
