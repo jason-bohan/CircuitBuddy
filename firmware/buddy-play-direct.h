@@ -115,6 +115,21 @@ static unsigned bp_zone_take(unsigned pitch,unsigned side,unsigned *note){
     unsigned slot=bp_take(zone,side);
     return slot<128?slot:side?bp_right_slot():direct.bp_slot;
 }
+/* #639: the take a key plays instead of middle C's own, or 255. A soft key (velocity under
+ * BP_SOFT_BELOW) plays the soft layer; other keys alternate middle C and the second round
+ * robin. Only a mono preset's keys nearest middle C, as staged. Called once per key, so a
+ * pair of tracks never splits the turn. */
+#define BP_SOFT_BELOW 64u
+static unsigned bp_layer_take(unsigned pitch,unsigned vel){
+    if(direct.bp_choice>=BP_NAMES || bp_right_slot()!=255)return 255;
+    unsigned note,slot=bp_zone_take(pitch,0,&note);
+    if(slot!=direct.bp_slot && slot!=bp_take(1,0))return 255;     /* a low or high C take */
+    const uint8_t *layer=bp_layers[direct.bp_choice];
+    if(vel && vel<BP_SOFT_BELOW && layer[0]<128)return layer[0];
+    if(layer[1]>=128)return 255;
+    bp_rr_turn^=1;
+    return bp_rr_turn?layer[1]:255;
+}
 /* The tracks a key starts: a mono preset plays one voice, on the first chosen track.
  * A wide preset (one with a right take) keeps one voice per chosen track: the tracks take
  * its left and right takes in turn, panned left and right (bp_alt_*). With Stereo Pairs on,
@@ -348,11 +363,14 @@ static void bp_input(int preset,uint32_t fm1_keys,int visible){
             if(bp_voice[t].key || bp_env[t].phase==BPV_TAIL)
                 bp_send(8,bp_voice[t].channel,bp_voice[t].note,0);
         uint32_t now=plat_ms();
+        unsigned layer=bp_layer_take(pitch,vel);
         /* A wide preset's right track plays the same key with the same envelope. */
         for(unsigned t=i;t<8;t=t==i?twin:8){
             uint8_t v[8];unsigned level;ch=direct.channels[t];
             /* The nearest recorded pitch: a new take goes to the track before its note-on. */
-            unsigned note,slot=bp_zone_take(pitch,t!=i || (bp_alt_right>>t&1),&note);
+            unsigned side=t!=i || (bp_alt_right>>t&1);
+            unsigned note,slot=bp_zone_take(pitch,side,&note);
+            if(layer<128 && !side)slot=layer;
             if(slot!=bp_track_slot[t]){bp_send(11,ch,8,slot);bp_track_slot[t]=(uint8_t)slot;}
             bp_env_start(t,now);bp_targets(t,0,now,v,&level);
             if(bp_cc_sent[t][4]!=level){bp_send(11,ch,29,level);bp_cc_sent[t][4]=(uint8_t)level;}

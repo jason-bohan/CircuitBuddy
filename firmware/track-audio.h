@@ -6,7 +6,8 @@
 #define TRACK_LOCAL 6u
 #define TRACK_BLOCK 128u
 #define TRACK_PAGES (CB_FRAMES/TRACK_BLOCK)
-#define TRACK_POOL 384u
+/* 383, not 384: one block (5.8 ms) went to Buddy Play's layer takes (#639, direct-rhythm.h). */
+#define TRACK_POOL 383u
 struct track_clip {
     uint16_t pages[TRACK_PAGES], reserved, revision;
     volatile unsigned frames;
