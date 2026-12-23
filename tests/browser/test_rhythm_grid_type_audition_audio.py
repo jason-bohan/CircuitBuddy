@@ -1,8 +1,9 @@
 """Macro 2 temporary effect type audits, actual audio and latch safety."""
+import json
 import os
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 
 from test_rhythm_grid_fx_pack_audio import setup_card
 from test_song_simulator import call, running
@@ -26,21 +27,76 @@ class GridTypeAudition(unittest.TestCase):
                           active:()=>gridFamilies.map(f=>[f.activePad,f.latchedPad]),
                           async tone(){
                             await enable();
-                            const osc=rig.ctx.createOscillator(),gain=rig.ctx.createGain(),meter=rig.ctx.createAnalyser();
-                            osc.frequency.value=750;gain.gain.value=.3;meter.fftSize=256;
-                            osc.connect(gain).connect(rig.input);rig.gridFX.connect(meter);
-                            osc.start();this.osc=osc;this.meter=meter;
+                            const osc=rig.ctx.createOscillator(),gain=rig.ctx.createGain();
+                            osc.frequency.value=750;gain.gain.value=.3;
+                            osc.connect(gain).connect(rig.input);
+                            osc.start();this.osc=osc;this.captureId=0;
                           },
                           async signal(){
-                            const data=new Float32Array(this.meter.fftSize),values=[];
-                            for(let i=0;i<45;i++){this.meter.getFloatTimeDomainData(data);
-                              values.push(Math.max(...data.map(Math.abs)));await new Promise(r=>setTimeout(r,10));}
-                            return values;
+                            const id=++this.captureId,port=rig.gridFX.port;
+                            return await new Promise((resolve,reject)=>{
+                              const reply=({data})=>{
+                                if(data.typeProbeId!==id)return;
+                                clearTimeout(timeout);port.removeEventListener("message",reply);resolve(data.peaks);
+                              };
+                              const timeout=setTimeout(()=>{
+                                port.removeEventListener("message",reply);reject(new Error("Grid FX capture timed out"));
+                              },5000);
+                              port.addEventListener("message",reply);port.start();
+                              // FIFO with the actual UI command messages, then capture
+                              // consecutive rendered blocks instead of wall-clock samples.
+                              port.postMessage({typeProbeCapture:id,blockCount:160,warm:id===1});
+                            });
                           },
-                          stop(){this.osc?.stop();rig.gridFX.disconnect(this.meter);}
+                          stop(){this.osc?.stop();}
                         };
                     """)
+                def instrument_audio_module(route):
+                    response=route.fetch()
+                    # Chromium loads AudioWorklet modules outside the page's usual
+                    # request interception. Inject the unmodified processor plus a
+                    # capture-only subclass through the module URL, as in the Bass PCM test.
+                    original=(Path(__file__).resolve().parents[2]/"web"/"rhythm-fx.js").read_text()
+                    marker='registerProcessor("rhythm-grid-fx",RhythmGridFX);'
+                    self.assertIn(marker,original)
+                    source=original.replace(marker,"""
+                        class RhythmGridFXProbe extends RhythmGridFX{
+                          constructor(){
+                            super();
+                            const message=this.port.onmessage;
+                            this.port.onmessage=event=>{
+                              if(event.data.typeProbeCapture!==undefined){
+                                this.capture={id:event.data.typeProbeCapture,
+                                  blockCount:event.data.blockCount,warm:event.data.warm,peaks:[]};
+                              }else message(event);
+                            };
+                          }
+                          process(inputs,outputs,parameters){
+                            const result=super.process(inputs,outputs,parameters),capture=this.capture;
+                            if(capture){
+                              let peak=0;
+                              for(const channel of outputs[0])for(const value of channel)peak=Math.max(peak,Math.abs(value));
+                              // First capture starts with the first audible oscillator block.
+                              // Subsequent captures must include every block, even silence.
+                              if(!capture.warm||peak>.03){
+                                capture.warm=false;capture.peaks.push(peak);
+                                if(capture.peaks.length===capture.blockCount){
+                                  this.port.postMessage({typeProbeId:capture.id,peaks:capture.peaks});
+                                  this.capture=null;
+                                }
+                              }
+                            }
+                            return result;
+                          }
+                        }
+                        registerProcessor("rhythm-grid-fx",RhythmGridFXProbe);
+                    """)
+                    module='c.audioWorklet.addModule("./rhythm-fx.js")'
+                    self.assertIn(module,response.text())
+                    probe='c.audioWorklet.addModule(URL.createObjectURL(new Blob(['+json.dumps(source)+'],{type:"text/javascript"})))'
+                    route.fulfill(response=response,body=response.text().replace(module,probe))
                 page.route("**/lab.js",instrument)
+                page.route("**/audio.js",instrument_audio_module)
                 page.goto(url+"/?card=sim&pattern=buddy-backbeat")
                 expect(page.locator("#status")).to_contain_text("revision 1")
                 page.get_by_role("button",name="Shift + Mixer · Grid FX",exact=True).click()
@@ -88,6 +144,7 @@ class GridTypeAudition(unittest.TestCase):
                 expect(reverse).to_have_attribute("aria-label","Pad 23 · 1/4 Reverser")
                 self.assertEqual(page.evaluate("typeProbe.active()"),[[None,None]]*7)
                 dry=page.evaluate("typeProbe.signal()")
+                self.assertGreater(max(dry),.03)
                 self.assertGreater(min(dry),max(dry)*.8)
                 page.evaluate("typeProbe.stop()")
                 # Returning to original choice while held restores it.
