@@ -2,8 +2,7 @@
 /* Recorded parts for Tracks 2-8 on the hub (hub roadmap item 8): the FM-1 hosts the Rhythm
    and no laptop bridge runs, so the FM-1 keeps each engine track's notes itself, as
    web/engine-slots.js keeps its phrase over the bridge (and web/jacquard-live.js Track 2's
-   WTS take; the bridge also writes that take's first bar to the Rhythm's track 7, which the
-   hub does not do yet).
+   WTS take, whose first bar also goes to the Rhythm's track 7: hub-layout.h hub_wts_commit).
 
    Memory: static RAM is full, so parts live in pages leased from the Resample pool
    (track-audio.h). The leased pages carry their own mark in track_used[], so a Resample take
@@ -191,7 +190,11 @@ static void hp_off(unsigned slot,struct hp_part *p,int all){
     }
 }
 /* The FM-1's REC lamp follows the part's record state, as the bridge reports it. */
+static int hub_wts_commit(struct hp_part *p);   /* hub-layout.h: bar 1 onto the Rhythm's track 7 */
+static int hp_wts(unsigned slot);
 static void hp_rec_state(struct hp_dir *d,unsigned slot,unsigned state){
+    if(state==HP_IDLE && slot==1 && d->rec_slot==1 && d->rec_state==HP_RECORDING && d->rec_notes && hp_wts(1))
+        hub_wts_commit(&d->parts[0]);   /* a WTS pass on Track 2 ended with notes */
     if(d->rec_slot && d->rec_slot!=slot)hp_lamp(d->rec_slot,HP_IDLE,0);
     if(state==HP_RECORDING && !(d->rec_slot==slot && d->rec_state==HP_RECORDING)){
         d->undo_slot=(uint8_t)slot;d->undo_count=d->parts[slot-1].count;
@@ -211,6 +214,7 @@ static void hp_undo(struct hp_dir *d,unsigned slot){
     if(d->undo_bars>=1 && d->undo_bars<p->bars){p->bars=d->undo_bars;p->pos%=(uint16_t)(p->bars*96u);}
     d->undo_count=HP_NONE;
     direct_status("Undid last take");
+    if(slot==1 && hp_wts(1))hub_wts_commit(p);   /* bar 1 goes back on track 7 too */
     if(cb_page==CB_ROLL && hub_focus==slot)hp_show(slot,127);
 }
 /* An FM-1 REC gesture (AF 117: 1 tap, 3 REC+PLAY, 6 hold) on the hub; 1 when handled here. */
