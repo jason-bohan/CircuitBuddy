@@ -102,6 +102,119 @@ class SongCardTest(unittest.TestCase):
 
     @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"),
                          "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
+    def test_buddy_grid_length_browser_detent_targets_only_held_roll_pitch(self):
+        from native_grid import IMAGE_SHA256
+        from playwright.sync_api import expect, sync_playwright
+
+        def edge(group, index, value=None):
+            def matches(response):
+                request = response.request
+                if request.method != "POST" or "/api/simulator/native-grid?" not in response.url:
+                    return False
+                data = request.post_data_json
+                return (data.get("kind"), data.get("group"), data.get("index")) == ("panel", group, index) and (
+                    value is None or data.get("value") == value)
+            return matches
+
+        song = sim.new_backbeat()
+        with tempfile.TemporaryDirectory() as card, sync_playwright() as pw:
+            folder = Path(card, "00_Buddy", "Buddy Backbeat")
+            sim.project_store.save(folder, song, sim.IDENTITY)
+            with sim.server_for(card, 0, native_grid=True) as server:
+                thread = threading.Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    with pw.chromium.launch(executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None) as browser:
+                        page = browser.new_page(viewport={"width":1440, "height":1150})
+                        page.goto(f"http://127.0.0.1:{server.server_port}/")
+                        native = page.locator("#nativeGrid")
+                        expect(native).to_have_attribute("data-image", IMAGE_SHA256)
+                        sample = native.get_by_role("button", name="Sample Sample Mode")
+                        two = native.get_by_role("button", name="Number 2", exact=True)
+                        length = native.locator(".macros .dial:not(.global-knob) input").nth(3)
+                        expect(length).to_be_disabled()
+                        sample.hover()
+                        with page.expect_response(edge(2, 8, 1)):
+                            page.mouse.down()
+                        with page.expect_response(edge(2, 1, 1)) as selected:
+                            two.press("Enter")
+                        self.assertIn(0x0977af, selected.value.json()["midi"])
+                        with page.expect_response(edge(2, 8, 0)):
+                            page.mouse.up()
+                        expect(native.locator("output").last).to_contain_text("Slot 2 · WTS")
+                        expect(length).to_be_disabled()  # no held onset
+                        c4 = native.get_by_role("button", name="Row 4 pad 1", exact=True)
+                        d4 = native.get_by_role("button", name="Row 2 pad 1", exact=True)
+                        for pad, index, pitch in ((c4,24,60),(d4,8,62)):
+                            with page.expect_response(edge(1,index,0)) as added:
+                                pad.click()
+                            self.assertIn(0xab | (pitch << 8) | (1 << 16), added.value.json()["midi"])
+                        before = added.value.json()["pads"]
+                        self.assertEqual(before[8],before[24])
+                        self.assertEqual(before[9],before[25])
+                        self.assertNotEqual(before[8],before[9])
+                        d4.hover()
+                        with page.expect_response(edge(1,8)):
+                            page.mouse.down()
+                        expect(length).to_be_enabled()
+                        expect(length).to_have_attribute("aria-label","Length")
+                        with page.expect_response(edge(5,3,16)) as changed:
+                            length.press("End")
+                        state = changed.value.json()
+                        self.assertEqual([n for n in state["midi"] if n & 255 in (0xaa,0xa8)],
+                                         [0x013eaa,0x503ea8])
+                        with page.expect_response(edge(1,8,0)) as released:
+                            page.mouse.up()
+                        after = released.value.json()["pads"]
+                        self.assertNotEqual(after[9],before[9])
+                        self.assertEqual(after[24:26],before[24:26])
+                        d_tail = native.get_by_role("button", name="Row 2 pad 2", exact=True)
+                        expect(d_tail).to_have_css("background-color","rgb("+", ".join(map(str,after[9]))+")")
+                        expect(length).to_be_disabled()
+                        # Hold the same pad with a keyboard while dragging the physical
+                        # knob with a pointer: the reverse detent restores only D4.
+                        d4.focus()
+                        with page.expect_response(edge(1,8)):
+                            page.keyboard.down("Space")
+                        expect(length).to_be_enabled()
+                        knob = native.locator(".macros .dial:not(.global-knob)").nth(3).locator("i")
+                        knob.hover()
+                        box = knob.bounding_box()
+                        x,y = box["x"]+box["width"]/2, box["y"]+box["height"]/2
+                        page.mouse.down()
+                        with page.expect_response(edge(5,3,-16)) as shortened:
+                            page.mouse.move(x,y+16)
+                        self.assertEqual([n for n in shortened.value.json()["midi"] if n & 255 in (0xaa,0xa8)],
+                                         [0x013eaa,0x303ea8])
+                        page.mouse.up()
+                        with page.expect_response(edge(1,8,0)) as restored:
+                            page.keyboard.up("Space")
+                        restored_pixels = restored.value.json()["pads"]
+                        self.assertEqual(restored_pixels[9],before[9])
+                        self.assertEqual(restored_pixels[24:26],before[24:26])
+                        expect(length).to_be_disabled()
+                        with page.expect_response(edge(2,8,0)):
+                            sample.click()
+                        d4.hover()
+                        with page.expect_response(edge(1,8)):
+                            page.mouse.down()
+                        expect(length).to_be_disabled()
+                        attempts = []
+                        page.on("request",lambda request: attempts.append(request.post_data_json)
+                                if request.method=="POST" and "/api/simulator/native-grid?" in request.url else None)
+                        length.evaluate("(input)=>{input.value=80;input.dispatchEvent(new Event('input'));}")
+                        page.wait_for_timeout(150)
+                        self.assertFalse(any(d.get("kind")=="panel" and d.get("group")==5 and d.get("index")==3
+                                             for d in attempts))
+                        page.mouse.up()
+                        self.assertFalse(released.value.json()["running"])
+                        self.assertEqual(sim.project_store.load(folder, sim.IDENTITY)[0],song)
+                finally:
+                    server.shutdown()
+                    thread.join()
+
+    @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"),
+                         "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
     def test_buddy_grid_mixer_note_targets_bass_and_k1_changes_arp(self):
         from playwright.sync_api import expect, sync_playwright
         from native_grid import IMAGE_SHA256
