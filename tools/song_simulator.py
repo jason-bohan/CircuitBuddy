@@ -18,6 +18,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import project_store
+from native_grid import valid_wts_notes
 
 ROOT = Path(__file__).resolve().parents[1]
 API = "/api/simulator/buddy-backbeat"
@@ -361,6 +362,8 @@ def valid_snapshot(p):
             and integer(p.get("stockReverbPreset", 2), 1, 8)
             and integer(p.get("stockDelayPreset", 11), 1, 16)
             and valid_kit(p["tracks"], p["steps"]) and valid_phrase(p["organLoop"])
+            and ("simNativeWts" not in p or valid_wts_notes(p["simNativeWts"], p["patternLength"],
+                any(hit["on"] for hit in p["steps"][6*64:7*64])))
             and ("stockGridFxLatch" not in p or valid_stock_grid_latch(p["stockGridFxLatch"]))
             and ("trackTwo" not in p or valid_track_two(p["trackTwo"]))
             and ("bassLoop" not in p or (isinstance(p["bassLoop"], dict) and p["bassLoop"].get("rotor") == {} and valid_phrase(p["bassLoop"])))
@@ -612,6 +615,7 @@ class Handler(SimpleHTTPRequestHandler):
             elif valid_snapshot(snapshot):
                 # Legacy clients own the kit and Organ. Other parts may be stale copies.
                 snapshot.pop("trackTwo", None)
+                snapshot.pop("simNativeWts", None)
                 snapshot.pop("bassLoop", None)
                 snapshot.pop("rings", None)
                 snapshot.pop("pressureBloom", None)
@@ -658,6 +662,12 @@ class Handler(SimpleHTTPRequestHandler):
                     snapshot["stockGridFxLatch"] = current["stockGridFxLatch"]
                 if "trackTwo" not in snapshot and "trackTwo" in current:
                     snapshot["trackTwo"] = current["trackTwo"]
+                if "simNativeWts" not in snapshot and "simNativeWts" in current:
+                    snapshot["simNativeWts"] = current["simNativeWts"]
+                if ("simNativeWts" in snapshot and not valid_wts_notes(
+                        snapshot["simNativeWts"], snapshot["patternLength"],
+                        any(hit["on"] for hit in snapshot["steps"][6*64:7*64]))):
+                    return self.reply(409, dict(error="Saved native WTS phrase conflicts with Track 7 or pattern length."))
                 if "bassLoop" not in snapshot and "bassLoop" in current:
                     snapshot["bassLoop"] = current["bassLoop"]
                 if "tape" not in snapshot and "tape" in current:

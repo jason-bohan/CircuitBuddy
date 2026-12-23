@@ -75,10 +75,12 @@ const nativeWtsRoll=new NativeWtsRoll(([status,pitch,velocity])=>{
  if(release){nativeWtsVoices.delete(pitch);release();}
  if(status===158&&velocity&&rig.jacquard)nativeWtsVoices.set(pitch,rig.jacquard.start(pitch,velocity));
 });
+let nativeWtsHydrated=false,nativeWtsSaved="[]";
 function paintNativeWtsStatus(){
  const status=$("nativeWtsStatus"),count=nativeWtsRoll.count;
  status.hidden=!modulePanel?.ownsSelection()||!count;
- status.textContent=count?"WTS roll"+(trackTwoEngine==="WTS"?"":" parked")+" · "+count+" session-only notes (not saved)":"";
+ status.textContent=count?"WTS roll"+(trackTwoEngine==="WTS"?"":" parked")+" · "+count+(count===1?" note (":" notes (")+
+   (JSON.stringify(nativeWtsRoll.snapshot())===nativeWtsSaved?"saved to simulated card":"unsaved")+")":"";
 }
 let trackTwoFocus=false, trackTwoEngine="WTS", bassAudio=null, bassCutoff=62, bassResonance=38;
 let stagedEngine=null, bassLoad=null;
@@ -5422,10 +5424,13 @@ async function save(){if(cardBusy||view==="Setup")return;
    ...(pad.notes.length||hasPadMotion()?{pressureBloom:{length:pad.length,notes:pad.notes}}:{}),
    organLoop:take.snapshot(),...(part?{rings:part}:{}),...(rig.engine==="Rings"?{rollView:"Rings"}:{}),engine:rig.engine==="Rings"?"Organ":rig.engine,arpMode,engineArps:{...engineArps},master:Number($("master").value),filter:Number($("filter").value)};
  if(cardMode){
+   const nativeWtsSnapshot=modulePanel&&nativeWtsHydrated?nativeWtsRoll.snapshot():undefined;
+   if(nativeWtsSnapshot!==undefined)pattern.simNativeWts=nativeWtsSnapshot;
    setCardBusy(true);msg("Saving "+songName+"…");
    // Omitting Rings preserves the card's lane. Undoing its first take must clear it.
    const {revision}=await cardRequest("POST",JSON.stringify({revision:cardRevision,pattern:{...pattern,rings:part}}));
    cardRevision=revision;parkedStockGridLatch=stockGridFxLatch;
+   if(nativeWtsSnapshot!==undefined){nativeWtsSaved=JSON.stringify(nativeWtsSnapshot);paintNativeWtsStatus();}
    // Knobs and some performance controls deliberately remain live while the
    // card writes. Track all edits, not just the special Grid FX latch case.
    const latchChanged=stockMixerPersistence()&&JSON.stringify(snapshotStockGridLatch()??emptyStockGridLatch())!==JSON.stringify(stockGridFxLatch??emptyStockGridLatch());
@@ -5536,12 +5541,17 @@ async function loadProject(initial=false){if(cardBusy)return;disarmStockMixer();
  organLoop=restoredLoop;cancelAll();scan=savedScan;rig.setScan(scan);chorus=restoredChorus;rig.setChorus(chorus);setEffect(restoredFX);steps=p.steps;tracks=p.tracks;patternLength=p.patternLength;stockSwing=savedSwing;fillEdits=p.fillEdits??Array(128).fill(null);$("tempo").value=p.bpm;
  setArp(engineArps[rig.engine]);$("master").value=p.master??75;$("filter").value=p.filter??0;
  if(cardMode)cardRevision=card.revision;
- if(modulePanel){nativeWtsRoll.reset();selectTrack(0);selectKeyboardEngine("Drums");await modulePanel.open(card.revision);}
+ if(modulePanel){
+   nativeWtsHydrated=false;nativeWtsRoll.reset();selectTrack(0);selectKeyboardEngine("Drums");
+   await modulePanel.open(card.revision);
+   nativeWtsRoll.restore(p.simNativeWts??[]);
+   nativeWtsSaved=JSON.stringify(nativeWtsRoll.snapshot());nativeWtsHydrated=true;
+ }
  unsaved=false;route();restoreStockGridLatch(restoredGridLatch);render();
  msg((cardMode?(card.recovered?"Recovered":"Loaded")+" "+songName+" · revision "+card.revision:"Reloaded from this browser")+
    (changedGridMap?" · Grid FX mapping changed · latches off":""));
  }catch(e){
-   if(modulePanel)modulePanel.fail(e);
+   if(modulePanel){nativeWtsHydrated=false;modulePanel.fail(e);}
    if(initial&&e.status===404&&!modulePanel){
      if(query.get("duet")==="1"){
        rings.setLane({length:16,level:75,base:60,notes:[[60,64,67],[62,65,69]].flatMap((chord,i)=>
@@ -5561,14 +5571,17 @@ const storeControls=document.querySelector(".store > .controls");
 const newClearBtn=storeControls?el("button",storeControls,"","New / Clear"):null;
 const undoClearLabBtn=storeControls?el("button",storeControls,"","Undo clear"):null;
 async function resetNativeDraft(notes){
- if(!modulePanel?.ownsSelection())return true;
+ if(!modulePanel?.ownsSelection()){
+   if(modulePanel&&nativeWtsHydrated)nativeWtsRoll.restore(notes);
+   return true;
+ }
  const draft={length:patternLength,bpm:bpm(),rows:tracks.map((_,lane)=>
    Array.from({length:patternLength},(_,step)=>{
      const hit=steps[lane*stride+step];return hit.on&&!hit.muted?hit.velocity:0;
    })),wts:notes};
  setCardBusy(true);
  try{
-   nativeWtsRoll.reset();
+   nativeWtsRoll.stop();
    selectTrack(0);selectKeyboardEngine("Drums");
    modulePanel.setTrackTwoEngine(trackTwoEngine);
    await modulePanel.open(cardRevision,draft);
@@ -5840,7 +5853,7 @@ setupHardwareMidi({
 if(cardMode && query.get("module")==="buddy-grid"){
  let lowerOctave=0, moduleSlot=0;
   modulePanel=nativeGrid({pack:packName,project:songName,openPacks:kind=>packPicker.open(kind),
-   openEffects:shiftKey=>openTrackFX({shiftKey}),openGridFx:openGridFX,notify:msg,openTrackTwoPicker,closeTrackTwoPicker,resetTrackTwo:()=>{nativeWtsRoll.reset();releaseTrackTwoSession();render();},
+   openEffects:shiftKey=>openTrackFX({shiftKey}),openGridFx:openGridFX,notify:msg,openTrackTwoPicker,closeTrackTwoPicker,resetTrackTwo:()=>{nativeWtsRoll.stop();releaseTrackTwoSession();render();},
    toggleBassRecord:()=>{if(bassFocused())toggleRecord();},resetSection:resetGuestSection,cueAvailability:paintNativeCueStatus,
    applyStart(slot,delta){
      if(slot===9)updateScan(scan+delta);
@@ -5856,7 +5869,13 @@ if(cardMode && query.get("module")==="buddy-grid"){
      let label="";
      for(const word of messages){
        const status=word&255,control=(word>>>8)&127,value=(word>>>16)&127;
-       if(moduleSlot===1&&trackTwoEngine==="WTS"&&nativeWtsRoll.receive(word))paintNativeWtsStatus();
+       if(moduleSlot===1&&trackTwoEngine==="WTS"&&status>=166&&status<=172){
+         const before=JSON.stringify(nativeWtsRoll.snapshot());
+         if(nativeWtsRoll.receive(word)){
+           if(JSON.stringify(nativeWtsRoll.snapshot())!==before)dirty();
+           paintNativeWtsStatus();
+         }
+       }
        if(status===0xad && moduleSlot===7 && padSelected()){
          if(control===104 && editPage!=="padRoll")openPage("padRoll");
          if(control===103 && value===0 && editPage==="padRoll")openPage("step");

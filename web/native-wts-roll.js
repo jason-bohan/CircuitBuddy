@@ -1,6 +1,7 @@
 import {HeldSteps, JacquardTake} from "./jacquard-take.js";
 
-// Session rehearsal of the existing WTS bridge protocol, not project storage.
+// Simulator rehearsal of the existing WTS bridge protocol. The lab saves its
+// validated compact snapshot only on explicit simulated-card Save.
 // The pinned guest owns the edit gestures; the same take/held-step machinery
 // used by the bridge owns its audible notes and 24-PPQN gates.
 export class NativeWtsRoll {
