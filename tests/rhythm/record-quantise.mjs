@@ -39,3 +39,8 @@ test("sample flip recording assigns one sound, preserving automation and other m
   assert.deepEqual(writeSampleFlipRecordTap(rest,96,2,0),{on:true,velocity:96,repeats:1,microSteps:4,
     stockMacroAutomation:{0:77},sampleFlip:0});
 });
+
+test("recording onto an automation-only rest keeps Macro and Mixer points",()=>{
+ const rest={on:false,velocity:96,repeats:1,stockMacroAutomation:{0:98},stockMixerAutomation:{volume:55,pan:-20,delay:40}};
+ assert.deepEqual(writeDrumRecordTap(rest,100,2),{...rest,on:true,velocity:100,microSteps:4});
+});

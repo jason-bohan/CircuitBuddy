@@ -23,7 +23,9 @@ export function drumRecordPosition(visits,heard,quantised){
 
 export function writeDrumRecordTap(hit,velocity,slot){
   const bit=1<<slot;
-  if(!hit.on)return {on:true,velocity,repeats:1,...(slot?{microSteps:bit}:{})};
+  if(!hit.on)return {on:true,velocity,repeats:1,...(slot?{microSteps:bit}:{}),
+    ...(hit.stockMacroAutomation?{stockMacroAutomation:hit.stockMacroAutomation}:{}),
+    ...(hit.stockMixerAutomation?{stockMixerAutomation:hit.stockMixerAutomation}:{})};
   let mask=hit.microSteps;
   if(mask===undefined&&slot){
     mask=0;
