@@ -14,6 +14,9 @@ static const char *const bp_names[BP_NAMES]={"First","Second","Third"};
 static const uint8_t bp_flags[BP_NAMES]={0,0,0};
 static const uint8_t bp_takes[BP_NAMES][BP_ZONES][2]={{{255,255},{255,21},{255,255}},{{255,255},{255,43},{255,255}},{{255,255},{255,255},{255,255}}};
 static const uint8_t bp_roots[BP_ZONES]={48,60,72};
+#define BP_LAYERS 2u
+static const uint8_t bp_layers[BP_NAMES][BP_LAYERS]={{255,255},{255,255},{255,255}};
+static uint8_t bp_rr_turn;
 static struct {
     unsigned connected,quiet,job;
     uint8_t bp_choice,bp_slot,bp_ready,bp_shown,bp_mask,bp_prepared,bp_auto,bp_found[BP_NAMES],channels[8];

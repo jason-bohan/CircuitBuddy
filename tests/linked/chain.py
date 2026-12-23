@@ -111,7 +111,8 @@ def hub_label(m):
 
 
 class Chain:
-    def __init__(self, host, storage, pack=7, card=None, track8_module=None, bridge_options=None, hub=None):
+    def __init__(self, host, storage, pack=7, card=None, track8_module=None, bridge_options=None, hub=None,
+                 hub_project=True):
         host, shim = host if isinstance(host, tuple) else (host, None)
         self.out_dir = tempfile.TemporaryDirectory()
         env = {**os.environ, **({"LD_PRELOAD": str(shim)} if shim else {})}
@@ -124,6 +125,7 @@ class Chain:
         followed = json.loads(storage.get("circuitbuddy.rhythm.followProject") or "{}")
         self.card = SyntheticCard(card, pack=pack, project_slot=followed.get("project", 5))
         self.hub = HUB if hub is None else hub
+        self.hub_project = hub_project
         self.hub_log = []           # (FM-1 ms, "R->F" or "F->R", message): everything that crossed the hub
         self._hub_sysex = []
         self.lines = queue.Queue()
@@ -292,6 +294,12 @@ class Chain:
         self.fm1_run(400)
         if self.fm1_value("direct_connected") != 1:
             raise AssertionError("test hub: the FM-1 did not connect to the Rhythm")
+        # The player then loads the card's project on the Rhythm, which sends its Program Change.
+        # The FM-1 knows the project only from that (#520), never from the saved listing, so a
+        # test that wants "no project named yet" passes hub_project=False.
+        if self.hub_project and self.card.projects:
+            self._hub_in([0xCF, min(self.card.projects)])
+            self.fm1_run(50)
 
     def _hub_in(self, msg):
         """A message from the Rhythm into the FM-1's USB host, as USB-MIDI packets."""

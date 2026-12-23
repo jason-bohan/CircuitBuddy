@@ -53,6 +53,7 @@ class PackFixture(unittest.TestCase):
         self.held = []
         self.shapes = {}   # identity -> stereo() keywords for its held take
         self.zoned = []    # (identity, seconds, note) captured away from middle C
+        self.layered = []  # (identity, note, velocity, round robin) layer takes (#639)
         # Most tests stage middle C only; WidthAndLevel.test_zones... lets the zones in.
         zones = mock.patch.object(sbp, "ZONE_MIN", 1000.0)
         zones.start()
@@ -63,8 +64,13 @@ class PackFixture(unittest.TestCase):
         kits = [dict(id=f"kit-{i}", name=f"Kit {i}", category="Drums", kit=True, takes=[{}] * 12) for i in range(10)]
         return synths + kits
 
-    def render_held(self, identity, seconds, note=60):
+    def render_held(self, identity, seconds, note=60, velocity=127, round_robin=0):
         shape = dict(self.shapes.get(identity, {}))
+        if velocity != 127 or round_robin:
+            self.layered.append((identity, note, velocity, round_robin))
+            shape["level"] = shape.get("level", 8000) * velocity // 127
+            return stereo(self.renders / f"{identity}-held-{note}-{velocity}-{round_robin}.wav",
+                          seconds + sbp.TAIL, **shape)
         if note == 60:
             self.held.append((identity, seconds))
         else:
@@ -240,6 +246,50 @@ class Zones(PackFixture):
         self.assertFalse([l for l in report if "zones at" in l])
 
 
+class Layers(PackFixture):
+    """A mono preset's soft layer and second round robin at middle C (#639)."""
+
+    def catalog(self):
+        def take(velocity, rr, start=48, end=72):
+            return dict(velocity=velocity, rr=rr, noteStart=start, noteEnd=end)
+        return [dict(id="pad-0", name="Pad 0", category="Pads", kit=False,
+                     takes=[take(40, 0), take(127, 0), take(127, 1), take(127, 0, 73, 96)]),
+                dict(id="pad-1", name="Pad 1", category="Pads", kit=False, takes=[take(127, 0)]),
+                dict(id="pad-2", name="Pad 2", category="Pads", kit=False,
+                     takes=[take(50, 0), take(127, 0), take(127, 1)])]
+
+    def names(self, out):
+        return sorted(p.name[3:] for p in (out / "Rhythm/02_Pads/PCM").iterdir() if "Pad" in p.name)
+
+    def test_presets_with_layers_get_soft_and_round_robin_takes(self):
+        sbp.ZONE_MIN = 4.0
+        self.shapes["pad-2"] = dict(right=329.6)            # wide: no layers
+        out, report = self.stage()
+        zones = [f"Pad {i}{z}.wav" for i in (0, 1) for z in ("", " lo", " hi")]
+        pair = [f"Pad 2{z}{s}.wav" for z in ("", " lo", " hi") for s in ("", " R")]
+        self.assertEqual(self.names(out), sorted(zones + pair + ["Pad 0 soft.wav", "Pad 0 rr.wav"]))
+        self.assertEqual(sorted(self.layered), [("pad-0", 60, 40, 0), ("pad-0", 60, 127, 1)])
+        self.assertIn("  2 layer takes at middle C (soft, second round robin)", report)
+        # Twelve takes (three presets, one wide, three zones) plus two layers share the time.
+        share = (sbp.PACK_SECONDS - sbp.MARGIN - 15) / 14
+        # Middle C is captured again at the fitted share, after its first, measuring pass.
+        self.assertTrue(all(abs(s - (share - sbp.TAIL)) < 1e-9 for _, s in self.held[3:]))
+
+    def test_the_soft_take_comes_out_at_the_common_loudness(self):
+        sbp.ZONE_MIN = 4.0
+        out, _ = self.stage()
+        pcm = out / "Rhythm/02_Pads/PCM"
+        loud, soft = (rms_db(next(pcm.glob(f"*_Pad 0{z}.wav")))[0] for z in ("", " soft"))
+        self.assertAlmostEqual(loud, soft, delta=0.1)
+
+    def test_no_layers_without_zones_or_room(self):
+        sbp.ZONE_MIN = 18.0      # zones fit (20 s a take) but not with four layers (15.7 s)
+        out, report = self.stage()
+        self.assertEqual(self.layered, [])
+        self.assertIn("Pad 0 lo.wav", self.names(out))
+        self.assertFalse([l for l in report if "layer takes" in l])
+
+
 class RenderHeldTest(unittest.TestCase):
     def test_host_rounding_one_frame_short_still_fills_the_take(self):
         class Audio:
@@ -261,6 +311,29 @@ class RenderHeldTest(unittest.TestCase):
             seconds = 488881 / 48000 - 0.6      # the Pad pack's share, which came back one frame short
             play_presets.render_held("pad", seconds)
         self.assertEqual(written, [(2, 488881)])
+
+    def test_a_round_robin_take_steps_the_counter_first_and_keeps_only_the_held_note(self):
+        calls, written = [], []
+
+        class Audio:
+            def __init__(self, frames, start=0):
+                self.shape, self.start = (2, frames), start
+
+            def __getitem__(self, key):
+                return Audio(len(range(self.shape[1])[key[1]]), key[1].start)
+
+        def plugin(messages, sample_rate, duration, **_):
+            calls.append(messages)
+            return Audio(round(duration * sample_rate))
+
+        with tempfile.TemporaryDirectory() as temp, \
+                mock.patch.dict(sys.modules, pedalboard=types.SimpleNamespace(load_plugin=lambda path: plugin)), \
+                mock.patch.multiple(play_presets, CACHE=Path(temp), catalog=lambda: [dict(id="pad")],
+                                    preset_files=lambda: [Path("01_Pad.sampreset")], apply_preset=lambda *a: None,
+                                    write_wav=lambda path, pcm, rate: written.append((path.name, pcm.start, pcm.shape))):
+            play_presets.render_held("pad", 2.0, round_robin=1)
+        self.assertEqual([m[1] for m in calls[0]], [0.0, 0.2, play_presets.RR_GAP, play_presets.RR_GAP + 2.0])
+        self.assertEqual(written, [("held-60-127-2000-rr1.wav", 4 * 48000, (2, round(2.6 * 48000)))])
 
 
 if __name__ == "__main__":
