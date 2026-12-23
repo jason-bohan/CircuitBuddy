@@ -87,21 +87,45 @@ class HubRackSave(unittest.TestCase):
         self.assertEqual(again.fm1_value("track_kind6"), 0, "the project's rack has no Track 6")
         self.assertEqual(again.card.writes, [])
 
-    def test_save_during_reply_drain_then_project_change_never_targets_b(self):
+    def queue_save_in_reply_drain(self):
         c = self.chain()
+        held = []
+        answer = c.card.answer
+
+        def delay_directory(msg):
+            replies = answer(msg)
+            if (msg[7:9] == [0x0b, 5] and c.fm1_value("hub_parts_listing")
+                    and not held):
+                # Hold just the real parts-DIR replies until the player has
+                # picked the engine. Deliver them to enter the quiet window
+                # at a known frame, rather than rely on UI or transport timing.
+                held.extend(replies)
+                return []
+            return replies
+
+        c.card.answer = delay_directory
         self.pick(c, 5, 3)
+        self.assertTrue(held, "the actual parts lookup was intercepted")
+        self.assertEqual(c.fm1_value("track_kind5"), 5)
+        c.card.answer = answer
+        for reply in held:
+            c.to_bridge("rhythm", reply)
+        c.pump(10)
         c.fm1_buttons("SAVE")
         c.pump(10)
         self.assertEqual(c.fm1_value("hub_save_waiting"), 1, "the SAVE waits in the reply-drain window")
+        return c
+
+    def test_save_during_reply_drain_then_project_change_never_targets_b(self):
+        c = self.queue_save_in_reply_drain()
         c.to_bridge("rhythm", [0xcf, 6])
         c.fm1_buttons()
         c.pump(3000)
         self.assertEqual(c.card.writes, [], "queued A SAVE must not resume in B")
 
     def test_save_during_reply_drain_then_navigation_finishes_a(self):
-        c = self.chain()
-        self.pick(c, 5, 3)
-        c.fm1_tap("SAVE")
+        c = self.queue_save_in_reply_drain()
+        c.fm1_buttons()
         c.rhythm_tap(8)
         c.rhythm_tap(3)
         c.pump(4000)
