@@ -109,6 +109,13 @@ def valid_stock_macro_automation(points):
                     for key, value in points.items()))
 
 
+def valid_stock_mixer_automation(points):
+    return (isinstance(points, dict) and bool(points)
+            and all(integer(value, 0, 127) if key == "volume"
+                    else key == "pan" and integer(value, -100, 100)
+                    for key, value in points.items()))
+
+
 def valid_step(s):
     return (isinstance(s, dict) and type(s.get("on")) is bool
             and integer(s.get("velocity"), 1, 127) and integer(s.get("repeats"), 1, 4)
@@ -116,7 +123,8 @@ def valid_step(s):
             and ("sampleFlip" not in s or integer(s["sampleFlip"], 0, 7))
             and ("samplePitch" not in s or integer(s["samplePitch"], -36, 48))
             and ("sampleSlice" not in s or valid_sample_slice(s["sampleSlice"]))
-            and ("stockMacroAutomation" not in s or valid_stock_macro_automation(s["stockMacroAutomation"])))
+            and ("stockMacroAutomation" not in s or valid_stock_macro_automation(s["stockMacroAutomation"]))
+            and ("stockMixerAutomation" not in s or valid_stock_mixer_automation(s["stockMixerAutomation"])))
 
 
 def valid_slides(region, frames, length):

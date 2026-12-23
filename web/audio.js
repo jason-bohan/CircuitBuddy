@@ -228,6 +228,8 @@ export class AudioRig {
     this.input.gain.setTargetAtTime(line?.44:0,t,.008);
   }
   setRhythmMix(lane,mix){this.rhythmMixer.set(lane,mix);}
+  scheduleRhythmMix(lane,mix,at){if(this.ctx)this.rhythmMixer.automate(this.ctx,this.filter,lane,mix,at);}
+  resetRhythmMixAutomation(){this.rhythmMixer.resetAutomation();}
   setRhythmSends(lane,sends){this.rhythmMixer.setSends(lane,sends);}
   setRhythmSideChain(lane,settings){this.rhythmMixer.setSideChain(lane,settings);}
   resetRhythmSends(){this.rhythmMixer.resetSends();}

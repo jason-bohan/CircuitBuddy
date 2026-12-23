@@ -4,7 +4,7 @@ import {DrumPadStepClock,repeatWindowEdits} from "./rhythm-live-drum-record.js";
 import {drumRecordPosition,writeDrumRecordTap,writeSampleFlipRecordTap} from "./rhythm-record-quantise.js";
 import {RhythmNoteRepeat,rhythmRepeatRates} from "./rhythm-note-repeat.js";
 import {stockTuneByte,stockTuneStep} from "./rhythm-macros.js";
-import {validStockMacroAutomation,stockMacroAt,applyStockMacroPoint,clearStockMacroPoint,StockMacroClearGesture,StockMacroLiveCapture,writeStockMacroPoints} from "./rhythm-stock-automation.js";
+import {validStockMacroAutomation,stockMacroAt,applyStockMacroPoint,clearStockMacroPoint,StockMacroClearGesture,StockMacroLiveCapture,writeStockMacroPoints,validStockMixerAutomation,stockMixerAudioPoint} from "./rhythm-stock-automation.js";
 import {simulatorPacks} from "./simulator-packs.js";
 import {nativeGrid} from "./native-grid.js";
 import {BuddyPresetCache} from "./buddy-play-preload.js";
@@ -320,6 +320,7 @@ const stockMixDefaults={volume:100,pan:0};
 const stockMixerPersistence=()=>rig.stockSampleTuning()&&
  !["organ","rings"].includes(query.get("engine"))&&query.get("view")!=="rings";
 function restoreTrackMix(source){
+ rig.resetRhythmMixAutomation();
  laneMix.forEach((mix,lane)=>{
    const volume=stockMixerPersistence()?source[lane].stockMixerLevel??100:100;
    const pan=stockMixerPersistence()?source[lane].stockMixerPan??0:0;
@@ -1648,7 +1649,7 @@ function handleStepModifiers(n,track){
      if(step.on){duplicateSource={index:n,track,step:{...step}};render();}
    }else if(track===duplicateSource.track&&n!==duplicateSource.index){
      const source=duplicateSource.step;
-     if(!step.on||step.velocity!==source.velocity||step.repeats!==source.repeats||!!step.muted!==!!source.muted||probabilityLevel(step)!==probabilityLevel(source)||step.microSteps!==source.microSteps||step.gate!==source.gate||step.samplePitch!==source.samplePitch||step.sampleFlip!==source.sampleFlip||step.sampleSlice?.index!==source.sampleSlice?.index||step.sampleSlice?.count!==source.sampleSlice?.count||JSON.stringify(step.stockMacroAutomation)!==JSON.stringify(source.stockMacroAutomation)){
+     if(!step.on||step.velocity!==source.velocity||step.repeats!==source.repeats||!!step.muted!==!!source.muted||probabilityLevel(step)!==probabilityLevel(source)||step.microSteps!==source.microSteps||step.gate!==source.gate||step.samplePitch!==source.samplePitch||step.sampleFlip!==source.sampleFlip||step.sampleSlice?.index!==source.sampleSlice?.index||step.sampleSlice?.count!==source.sampleSlice?.count||JSON.stringify(step.stockMacroAutomation)!==JSON.stringify(source.stockMacroAutomation)||JSON.stringify(step.stockMixerAutomation)!==JSON.stringify(source.stockMixerAutomation)){
        writeEditorStep(n,{...source});dirty();render();
      }
    }
@@ -1658,7 +1659,7 @@ function handleStepModifiers(n,track){
    clearNext=false;paintClear();
    const step=editorStep(n);
    const clearedLock=fxLocks.clearLock(track,n%stride);
-   if(step.on||step.velocity!==96||step.repeats!==1||probabilityLevel(step)!==8||step.microSteps!==undefined||step.gate!==undefined||step.samplePitch!==undefined||step.sampleFlip!==undefined||step.sampleSlice!==undefined||step.stockMacroAutomation!==undefined||clearedLock){
+   if(step.on||step.velocity!==96||step.repeats!==1||probabilityLevel(step)!==8||step.microSteps!==undefined||step.gate!==undefined||step.samplePitch!==undefined||step.sampleFlip!==undefined||step.sampleSlice!==undefined||step.stockMacroAutomation!==undefined||step.stockMixerAutomation!==undefined||clearedLock){
      if(clearedLock)rig.applyFxRack();
      writeEditorStep(n,{on:false,velocity:96,repeats:1});dirty();
    }
@@ -4770,6 +4771,8 @@ function schedule(){
       stockAutomationState[i]=applyStockMacroPoint(stockAutomationState[i],hit,t.mute);
       if(!t.mute)Object.assign(stockAutomationState[i],stockMacroLivePoints(i));
     }
+    if(stock&&stockMixerPersistence()&&!t.mute&&hit.stockMixerAutomation)
+      rig.scheduleRhythmMix(i,stockMixerAudioPoint(hit.stockMixerAutomation),timeAt(offset));
     if(!canPlay(event,hit))return;
     const sound=stock?(hit.sampleFlip??t.sound):t.sound;
     const playback=stock?stockAutomationPlayback(stockHitPlayback(t,hit,sound,timeAt(offset+gateLength(hit)*units)-timeAt(offset)),stockAutomationState?.[i]):undefined;
@@ -4878,6 +4881,7 @@ function schedule(){
  }
 }
 function stop(){
+ rig.resetRhythmMixAutomation();
  disarmStockMacro();stockAutomationState=null;
  stockStepPreviewEpoch++;
  finishPendingDrumTaps();
@@ -4943,7 +4947,7 @@ async function togglePlay(){
 $("play").onclick=$("backbeatKeysPlay").onclick=togglePlay;
 const int=(v,lo,hi)=>Number.isInteger(v)&&v>=lo&&v<=hi;
 const validSlice=s=>s&&typeof s==="object"&&Object.keys(s).length===2&&stockSliceCounts.includes(s.count)&&int(s.index,0,s.count-1);
-const validStep=s=>s&&typeof s.on==="boolean"&&int(s.velocity,1,127)&&int(s.repeats,1,4)&&(s.muted===undefined||typeof s.muted==="boolean")&&(s.probability===undefined||int(s.probability,1,8))&&(s.microSteps===undefined||int(s.microSteps,1,63))&&(s.gate===undefined||int(s.gate,1,16))&&(s.sampleFlip===undefined||int(s.sampleFlip,0,7))&&(s.samplePitch===undefined||int(s.samplePitch,-36,48))&&(s.sampleSlice===undefined||validSlice(s.sampleSlice))&&(s.stockMacroAutomation===undefined||validStockMacroAutomation(s.stockMacroAutomation));
+const validStep=s=>s&&typeof s.on==="boolean"&&int(s.velocity,1,127)&&int(s.repeats,1,4)&&(s.muted===undefined||typeof s.muted==="boolean")&&(s.probability===undefined||int(s.probability,1,8))&&(s.microSteps===undefined||int(s.microSteps,1,63))&&(s.gate===undefined||int(s.gate,1,16))&&(s.sampleFlip===undefined||int(s.sampleFlip,0,7))&&(s.samplePitch===undefined||int(s.samplePitch,-36,48))&&(s.sampleSlice===undefined||validSlice(s.sampleSlice))&&(s.stockMacroAutomation===undefined||validStockMacroAutomation(s.stockMacroAutomation))&&(s.stockMixerAutomation===undefined||validStockMixerAutomation(s.stockMixerAutomation));
 const validSteps=(a,n)=>Array.isArray(a)&&a.length===n&&a.every(validStep);
 async function cardRequest(method,body,endpoint="/api/simulator/buddy-backbeat"){
  const suffix=query.has("pack")||query.has("project")?"?"+new URLSearchParams({pack:packName,project:songName}):"";

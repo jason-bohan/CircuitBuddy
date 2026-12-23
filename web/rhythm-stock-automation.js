@@ -53,3 +53,15 @@ export function writeStockMacroPoints(step,points){
   if(!Object.entries(points).some(([key,value])=>step.stockMacroAutomation?.[key]!==value))return step;
   return {...step,stockMacroAutomation:{...step.stockMacroAutomation,...points}};
 }
+
+export function validStockMixerAutomation(points){
+  return points!==null&&typeof points==="object"&&!Array.isArray(points)&&
+    Object.keys(points).length>0&&Object.entries(points).every(([key,value])=>
+      Number.isInteger(value)&&(key==="volume"?value>=0&&value<=127:key==="pan"&&value>=-100&&value<=100));
+}
+export function stockMixerAudioPoint(points){
+  const result={};
+  if(points.volume!==undefined)result.volume=points.volume;
+  if(points.pan!==undefined)result.pan=points.pan/100;
+  return result;
+}

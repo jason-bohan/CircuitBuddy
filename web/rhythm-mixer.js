@@ -24,11 +24,51 @@ export class RhythmMixer {
     if (!Number.isFinite(pan) || pan < -1 || pan > 1) throw new RangeError("Rhythm mixer pan must be -1 to +1");
     if (lane.route) {
       const {ctx, gain, panner} = lane.route;
-      if (volume !== lane.volume) gain.gain.setTargetAtTime(volume / 100 * CENTER_GAIN, ctx.currentTime, SMOOTH_SECONDS);
-      if (pan !== lane.pan) panner.pan.setTargetAtTime(pan, ctx.currentTime, SMOOTH_SECONDS);
+      const volumeAuto=Object.hasOwn(mix,"volume")&&lane.route.automatedVolume;
+      const panAuto=Object.hasOwn(mix,"pan")&&lane.route.automatedPan;
+      if(volume!==lane.volume||volumeAuto){
+        if(volumeAuto)gain.gain.cancelScheduledValues(ctx.currentTime);
+        gain.gain.setTargetAtTime(volume / 100 * CENTER_GAIN,ctx.currentTime,SMOOTH_SECONDS);
+        lane.route.automatedVolume=false;
+      }
+      if(pan!==lane.pan||panAuto){
+        if(panAuto)panner.pan.cancelScheduledValues(ctx.currentTime);
+        panner.pan.setTargetAtTime(pan,ctx.currentTime,SMOOTH_SECONDS);
+        lane.route.automatedPan=false;
+      }
     }
     lane.volume = volume;
     lane.pan = pan;
+  }
+
+  // Pattern automation is scheduled at the lane's audio visit, even on
+  // rests. The base mixer remains separate, so Stop never saves a live value.
+  automate(ctx,output,index,mix,at) {
+    const lane=this.#lane(index),{volume,pan}=mix;
+    if(volume!==undefined&&(!Number.isInteger(volume)||volume<0||volume>127))throw new RangeError("Invalid automated volume");
+    if(pan!==undefined&&(!Number.isFinite(pan)||pan<-1||pan>1))throw new RangeError("Invalid automated pan");
+    if(!Number.isFinite(at))throw new RangeError("Invalid automation time");
+    this.input(ctx,output,index);
+    const route=lane.route,t=Math.max(ctx.currentTime,at);
+    if(volume!==undefined){route.gain.gain.setTargetAtTime(volume/100*CENTER_GAIN,t,SMOOTH_SECONDS);route.automatedVolume=true;}
+    if(pan!==undefined){route.panner.pan.setTargetAtTime(pan,t,SMOOTH_SECONDS);route.automatedPan=true;}
+  }
+
+  resetAutomation() {
+    for(const lane of this.#lanes){
+      const route=lane.route;if(!route)continue;
+      const now=route.ctx.currentTime;
+      if(route.automatedVolume){
+        route.gain.gain.cancelScheduledValues(now);
+        route.gain.gain.setTargetAtTime(lane.volume/100*CENTER_GAIN,now,SMOOTH_SECONDS);
+        route.automatedVolume=false;
+      }
+      if(route.automatedPan){
+        route.panner.pan.cancelScheduledValues(now);
+        route.panner.pan.setTargetAtTime(lane.pan,now,SMOOTH_SECONDS);
+        route.automatedPan=false;
+      }
+    }
   }
 
   setSends(index, sends) {
