@@ -154,7 +154,9 @@ What the cores do with a request, from both emulated cores fed that trace (2026-
 - The recorder stamps a whole 2,048-byte DMA burst with one time, so the harness paces `--bytes` at the SPI clock (`--spi-hz`, default 21 MHz). Paced, and with 16-bit words left-aligned in HRX, core 0 takes all 1.23 M words without an overrun, and its handler writes them from X:0x300000 up past 0x430000 (`--mem-words 0x800000`; the default 0x400000 drops the top).
 - Each landed word holds one 16-bit PCM sample in its top 16 bits. Checked on the owner's computer against the card copy's WAV data: 94 of 111 filled 4K-word blocks match a WAV's sample data over the whole block, 16 more match at their start, from 24 different files (samples 0 to 23).
 - Core 1 still sends no ESAI frames in this run, so there is no audio yet.
-- The main chip's stop at 3.137 s is on the SD card side, not the DSP: its loop polls a RAM flag through a pointer, waiting for an SD block read to finish. The SD controller shows the data counter at 0 and no DATAEND, and its DMA stream (DMA2 stream 6) is done and disabled. That is likely a gap in the emulator's SD model.
+- The main chip's stop at 3.137 s was in the emulator's SD model, not the DSP. Its loop polls the SD driver's state byte (the handle at 0x20000108, +0x30), waiting for a block read to finish. Renode runs a read's data phase at the nearest synced state, which can come before the driver's ICR write of 0x7FF after CMDREND; that write cleared DATAEND, so the read never completed. `RhythmSDMMC` now holds a DMA read's drain until that ICR write (or 16 synced states without one). With it the upload runs to the end: all 80 samples on the card copy, 1,587 blocks, 13.9 MB over SPI2, by 10.67 s.
+- The next stop is at 10.85 s, an SD block write (CMD24) that never sets DATAEND; not yet looked at.
+- Core 0 owns the audio output: it sets up ESAI transmit (TCR 0x817D10) and sends frames; core 1 never writes its ESAI registers. Over that trace with notes from 8.62 s (both cores, `--bytes`), core 0's frames stay silent (1 non-zero frame in 434,961), so the note path to the output is not modelled yet.
 
 ### Panel switches
 
