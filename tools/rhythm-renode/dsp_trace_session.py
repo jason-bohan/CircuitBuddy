@@ -102,8 +102,22 @@ def files_scenario():
     ]
 
 
+def projects_scenario():
+    """Project loads by Program Change on channel 16 (docs/MIDI_MAP.md: 0..63 load at once), with time to settle after
+    each, then a note on track 1: whether a load sends sample data or bulk transfers to the sound chip."""
+    steps = [("idle", "tick", 300)]
+    for program in (1, 2, 0):
+        steps.append(("project load %d" % program, "midi", ["%02x%02x%02x00" % (0x0C, 0xCF, program)]))
+        steps.append(("settle", "tick", 3000))
+        steps.append(("note on track 1 note 60 vel 100", "midi", ["09903c64"]))
+        steps.append(("hold", "tick", 200))
+        steps.append(("note off track 1", "midi", ["08903c00"]))
+        steps.append(("gap", "tick", 300))
+    return steps
+
+
 SCENARIOS = {"default": default_scenario, "catalogue": catalogue_scenario, "tracks": tracks_scenario,
-             "files": files_scenario}
+             "files": files_scenario, "projects": projects_scenario}
 
 
 def run_dsp_capture(machine, trace_path, summary_path, boot_ms=6000, scenario=None, raw_path=None):

@@ -544,9 +544,10 @@ def main(argv=None) -> int:
     r.add_argument("--boot-ms", type=int, default=6000)
     r.add_argument("--no-gpio", action="store_true", help="skip the GPIO write hooks (faster)")
     r.add_argument("--timeout", type=float, default=3600)
-    r.add_argument("--scenario", choices=("default", "catalogue", "tracks", "files"), default="default",
+    r.add_argument("--scenario", choices=("default", "catalogue", "tracks", "files", "projects"), default="default",
                    help="catalogue: every CC on track 1, a level on every track, note numbers, program change; "
-                        "tracks: level, pitch and filter on each track; files: version query and the stock file session")
+                        "tracks: level, pitch and filter on each track; files: version query and the stock file session; "
+                        "projects: project loads by Program Change on channel 16, a note after each")
     r.add_argument("--card", help="SD card image to attach, read-only (writes stay in memory)")
     r.add_argument("--stand-in", action="store_true",
                    help="use the memory-backed stand-in (RhythmDspStandIn) instead of the recorder")
