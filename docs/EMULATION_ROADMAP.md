@@ -1,14 +1,30 @@
 # CircuitBuddy emulation roadmap
 
-Updated 2026-12-18. A pass belongs to the named firmware build, stimulus and observed output.
+Updated 2026-12-23. A pass belongs to the named firmware build, stimulus and observed output.
 
 | Milestone | Owner | Emulator status | Firmware build | Reproduce or inspect | Evidence and next acceptance check |
 | --- | --- | --- | --- | --- | --- |
 | FM-1 boot and USB readback | Pacdot | **Verified in emulation.** Boot, Mixer open/close and USB-device readback passed. | FM-1 `82304C25` | Run the [binary boot and USB commands](FM1_BINARY_EMULATION.md) with the pinned package and runner. | 240 × 240 screen captures, matching Mixer transitions and two USB readbacks for Mixer status and trim. Direct USB host operation is a separate check. |
 | Rhythm boot and MIDI identity | Antigravity (guest capture), Codex (independent transcript check) | **Verified in Renode 1.17.1.** | Arrhythmia `7474` | `python tools/rhythm-renode/version_proof.py docs/evidence/rhythm-7474/version-capture.json` | The host sent the version query on endpoint 0x01 at 420 ms. The guest returned the version on 0x81 at 430 ms. [Raw USB packets and decoded MIDI](evidence/rhythm-7474/version-capture.json) |
-| Paired Packs test | Pacdot, paired runner and bridge on Dot | **Rhythm identity prerequisite passed. Paired names pending.** | Rhythm `7474`, FM-1 reference `82304C25` | Open Packs with HOME held and tap EDIT on the emulated FM-1. Capture the first listing, rename a synthetic Rhythm slot, refresh, and capture the same slot again. | The two names must agree with the corresponding Rhythm replies, bridge traffic and FM-1 screens. |
-| Rhythm panel Play/Stop → FM-1 Packs refresh | Codex team, local Firmware Bench | **Transport verified. SD directory blocked at file-session open.** | Rhythm `7474`, compiled FM-1 host | [Open the native Pack map](EMULATION_DASHBOARD.md#open-the-native-pack-map), press Play and Stop, then refresh. | Genuine MIDI Start and Stop from the guest. SEL sends a file-session request to that same guest. On the private Buddy image the reply is refusal `03`, with no confirmed names or project load. |
-| Live test dashboard | Pacdot (dashboard), Codex (Rhythm capture import) | Standalone bench available. | FM-1 `82304C25`, Rhythm `7474` | Follow the [local dashboard instructions](EMULATION_DASHBOARD.md). | Reports each instrument separately. A paired Packs pass needs its own bridge and screen evidence. |
+| Paired Packs test | ✅ Pacdot; files released | **Verified in live guest + compiled host.** | Rhythm `7474`, FM-1 main `a8190de` | [Warm refresh proof](#paired-pack-refresh-proof) | Production guest replies and bridge directory frames agree with both LCD captures. The same FM-1 and bridge processes stayed alive while a fresh Rhythm guest booted the renamed synthetic card. Binary-chip FM-1 and physical pair are separate. |
+| Rhythm panel Play/Stop → FM-1 Packs refresh | Codex team, local Firmware Bench | **Transport and directory verified.** | Rhythm `7474`, compiled FM-1 host | [Open the native Pack map](EMULATION_DASHBOARD.md#open-the-native-pack-map), press Play and Stop, then refresh. | Genuine MIDI Start and Stop from the guest. SEL sends a file-session request to that same guest. The earlier refusal `03` was resolved by the memory-backed DSP stand-in; the production stock file service now listed the renamed cards. Project activation is separate. |
+| Live test dashboard | Pacdot (dashboard), Codex (Rhythm capture import) | Standalone bench available. | FM-1 `82304C25`, Rhythm `7474` | Follow the [local dashboard instructions](EMULATION_DASHBOARD.md). | Reports each instrument separately. The paired Packs proof is now recorded below. |
+
+## Paired pack refresh proof
+
+On 2026-12-23, Windows/WSL ran Renode 1.17.1 with unmodified Rhythm 7474 (SHA-256 `726cec727bbb2c7e10b24886b8d6661d01ad82f8f55639e5d378dd6d7d2fad43`) and the native FM-1 host built from main `a8190de3a0fc7f92030bc51cb6705004cc22014d`. [#467](https://github.com/jason-bohan/CircuitBuddy/pull/467) previously proved cold-pair rename through the catalogue adapter; this run exercised the production stock file service and kept both the host and JavaScript bridge processes alive. After a genuine panel Stop, slot 1 (zero-based; LCD row 2) showed 00_Buddy. A separate Rhythm guest booted a private FAT image with that folder renamed to 00_Renamed. After genuine Stop and SEL refresh, the same host and bridge showed the new name and no stale row. Both private cards remained byte-identical during guest runs. The guest itself restarted; this is not a live hot-card rename or a physical-hardware pass.
+
+[Before LCD](evidence/rhythm-7474/pack-refresh-before.png) · [After LCD](evidence/rhythm-7474/pack-refresh-after.png) · [Exact guest/bridge frames](evidence/rhythm-7474/pack-refresh.json).
+
+Build the host with `python3 tools/build_fm1.py firmware --host`. Make two disposable synthetic FAT32 images from an offline Buddy fixture (never the physical card), with slot 1 named 00_Buddy and 00_Renamed respectively. Run:
+
+```sh
+python3 tools/rhythm-renode/pack_refresh_proof.py --stage PATH_TO_7474_STAGE \
+  --before BEFORE.img --after AFTER.img --out NEW_DIR --slot 1 \
+  --before-name 00_Buddy --after-name 00_Renamed
+```
+
+The runner checks the pinned guest, actual directory messages and bridge rows, unchanged card hashes, same native FM-1/bridge processes and changed LCD pixels. Inspect both PNGs for the exact printed name. It writes only local proof output.
 
 ## Connection rehearsal and recovery
 
