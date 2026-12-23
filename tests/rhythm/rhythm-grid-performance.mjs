@@ -1,7 +1,7 @@
 import {strict as assert} from "node:assert";
 import {readFileSync} from "node:fs";
 import vm from "node:vm";
-import {GridPerformance,BEAT_REPEAT_DIVISIONS,BEAT_REPEAT_PAD,REVERSER_DIVISIONS,REVERSER_PAD,VINYL_VARIANTS,VINYL_PAD} from "../../web/rhythm-grid-performance.js";
+import {GridPerformance,BEAT_REPEAT_DIVISIONS,BEAT_REPEAT_PAD,REVERSER_DIVISIONS,REVERSER_PAD,VINYL_VARIANTS,VINYL_PAD,validStockGridLatch} from "../../web/rhythm-grid-performance.js";
 
 let Processor;
 vm.runInNewContext(readFileSync(new URL("../../web/rhythm-fx.js",import.meta.url),"utf8"),{
@@ -145,3 +145,19 @@ vinylPads.press(32);vinylPads.release(true,32);assert.equal(vinylPads.activePad,
 vinylPads.press(32);vinylPads.release(false,32);vinylPads.press(32);vinylPads.release(false,32);
 assert.deepEqual(vinylTransitions,[1,2,1,2,0]);
 assert(!vinylPads.active);
+
+// Stable project state is distinct from a temporary held variant.
+assert(validStockGridLatch({version:1,enabled:true,pads:[17,24,27,29,32]}));
+assert(validStockGridLatch({version:1,enabled:false,pads:[]}));
+for(const invalid of [null,{}, {version:2,enabled:true,pads:[]},
+  {version:1,enabled:false,pads:[17]}, {version:1,enabled:true,pads:[17,18]},
+  {version:1,enabled:true,pads:[true]}, {version:1,enabled:true,pads:[16]},
+  {version:1,enabled:true,pads:[32,32]}, {version:1,enabled:true,pads:["17"]}])
+  assert(!validStockGridLatch(invalid));
+const savedTransitions=[];
+const savedRepeat=new GridPerformance((active,division)=>savedTransitions.push(active?division:0),BEAT_REPEAT_DIVISIONS,BEAT_REPEAT_PAD);
+savedRepeat.restoreLatch(true,17);
+savedRepeat.press(22);assert.equal(savedRepeat.latchedPad,17);
+savedRepeat.cancelHolds();assert.equal(savedRepeat.activePad,17);
+savedRepeat.restoreLatch(false,null);
+assert.deepEqual(savedTransitions,[1,6,1,0]);

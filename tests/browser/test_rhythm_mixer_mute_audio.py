@@ -195,6 +195,8 @@ class TestRhythmMixerMutePads(unittest.TestCase):
                     mixer.click()
                     expect(fx).to_be_visible()
                     expect(kick).to_have_attribute("aria-pressed", "false")
+                    expect(gater).to_have_attribute("aria-pressed", "true")
+                    latch.click()
                     expect(gater).to_have_attribute("aria-pressed", "false")
                     # Buddy Grid remains the old preview: no new mixer pads or levels.
                     page.goto(f"http://127.0.0.1:{server.server_port}/?pattern=buddy-backbeat&keys=drums&view=kit-grid")
@@ -287,11 +289,13 @@ class TestRhythmMixerMutePads(unittest.TestCase):
                     page.locator("#load").click()
                     expect(page.locator("#status")).to_contain_text("Reloaded from this browser")
                     self.assertEqual(page.evaluate("repeatResets"),1)
-                    self.assertFalse(page.evaluate("mixProbe.rig.performanceBeatRepeat"))
+                    self.assertTrue(page.evaluate("mixProbe.rig.performanceBeatRepeat"))
                     page.locator("#newClearProject").click()
                     self.assertEqual(page.evaluate("repeatResets"),2)
+                    self.assertFalse(page.evaluate("mixProbe.rig.performanceBeatRepeat"))
                     page.locator("#undoClearLab").click()
                     self.assertEqual(page.evaluate("repeatResets"),3)
+                    self.assertTrue(page.evaluate("mixProbe.rig.performanceBeatRepeat"))
             finally:
                 server.shutdown()
                 thread.join(timeout=2)

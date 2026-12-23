@@ -12,6 +12,21 @@ export const PHASER_LABELS=Object.freeze({29:"Light",30:"Heavy"});
 export const VINYL_VARIANTS=Object.freeze({31:1,32:2});
 export const VINYL_LABELS=Object.freeze({31:"Light",32:"Heavy"});
 
+// Persist only stable latched choices (never presses or captured PCM).
+const STOCK_FX_FAMILIES=[BEAT_REPEAT_DIVISIONS,REVERSER_DIVISIONS,GATER_DIVISIONS,PHASER_VARIANTS,VINYL_VARIANTS];
+export function validStockGridLatch(value){
+  if(!value||typeof value!=="object"||Object.keys(value).length!==3||
+     !["version","enabled","pads"].every(k=>Object.hasOwn(value,k))||value.version!==1||typeof value.enabled!=="boolean"||!Array.isArray(value.pads)||
+     value.pads.length>5||(!value.enabled&&value.pads.length))return false;
+  const seen=new Set();
+  for(const pad of value.pads){
+    const family=Number.isInteger(pad)?STOCK_FX_FAMILIES.findIndex(map=>Object.hasOwn(map,pad)):-1;
+    if(family<0||seen.has(family))return false;
+    seen.add(family);
+  }
+  return true;
+}
+
 export class GridPerformance {
   latch=false;
   heldPads=[];
@@ -50,6 +65,10 @@ export class GridPerformance {
       this.latch=!this.latch;
       if(!this.latch)this.latchedPad=null;
     });
+  }
+  cancelHolds(){this.update(()=>{this.heldPads=[];});}
+  restoreLatch(enabled,pad=null){
+    this.update(()=>{this.heldPads=[];this.latch=enabled;this.latchedPad=enabled&&this.divisions[pad]?pad:null;});
   }
   reset(){
     this.update(()=>{this.heldPads=[];this.latchedPad=null;this.latch=false;});

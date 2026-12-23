@@ -764,6 +764,147 @@ AudioRig.prototype.setRhythmSends = function(lane, sends) {
                 self.assertEqual(call(url)["pattern"], saved)
                 self.assertEqual(errors, [])
 
+    def test_stock_latch_snapshot_rejects_duplicate_family_or_invalid_slot(self):
+        pattern = backbeat()
+        self.assertTrue(sim.valid_snapshot(pattern))
+        for latch in (None, {}, {"version": 2, "enabled": True, "pads": [17]},
+                      {"version": 1, "enabled": False, "pads": [17]},
+                      {"version": 1, "enabled": True, "pads": [17, 18]},
+                      {"version": 1, "enabled": True, "pads": [32, 32]},
+                      {"version": 1, "enabled": True, "pads": [16]},
+                      {"version": 1, "enabled": True, "pads": [True]},
+                      {"version": 1, "enabled": True, "pads": ["17"]},
+                      {"version": 1, "enabled": True, "pads": [17], "gain": 9}):
+            invalid = dict(pattern, stockGridFxLatch=latch)
+            with self.subTest(latch=latch):
+                self.assertFalse(sim.valid_snapshot(invalid))
+        for latch in ({"version": 1, "enabled": False, "pads": []},
+                      {"version": 1, "enabled": True, "pads": []},
+                      {"version": 1, "enabled": True, "pads": [17, 24, 27, 29, 32]}):
+            self.assertTrue(sim.valid_snapshot(dict(pattern, stockGridFxLatch=latch)))
+
+    def test_stock_grid_latch_legacy_write_preserves_and_invalid_write_refuses(self):
+        with tempfile.TemporaryDirectory() as card, running(card) as url:
+            pattern = backbeat()
+            active = {"version":1,"enabled":True,"pads":[17,24,27,29,32]}
+            pattern["stockGridFxLatch"] = active
+            call(url, pattern)
+            legacy = backbeat()
+            call(url, legacy)
+            before = call(url)
+            self.assertEqual(before["pattern"]["stockGridFxLatch"], active)
+            invalid = dict(legacy, stockGridFxLatch={"version":1,"enabled":True,"pads":[17,18]})
+            with self.assertRaises(HTTPError) as err:
+                call(url, invalid)
+            self.assertEqual(err.exception.code, 400)
+            self.assertEqual(call(url), before)
+            clear = dict(legacy, stockGridFxLatch={"version":1,"enabled":False,"pads":[]})
+            call(url, {"revision":before["revision"],"pattern":clear})
+            self.assertEqual(call(url)["pattern"]["stockGridFxLatch"],clear["stockGridFxLatch"])
+
+    @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"), "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
+    def test_stock_grid_fx_latches_follow_saved_project_not_momentary_hold(self):
+        from playwright.sync_api import expect, sync_playwright
+        with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:
+            with pw.chromium.launch(channel=os.getenv("CB_BROWSER_CHANNEL") or None,
+                                    executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None,
+                                    args=["--mute-audio"]) as browser:
+                call(url, backbeat())
+                sim.project_store.save(Path(card, "00_Buddy", "Other"), sim.new_backbeat(),
+                                       dict(sim.IDENTITY, project=2))
+                page = browser.new_page(viewport={"width": 1320, "height": 1000})
+                def probe(route):
+                    response = route.fetch()
+                    route.fulfill(response=response, body=response.text() + "\nwindow.gridFxProbe=rig;")
+                page.route("**/lab.js", probe)
+                page.add_init_script("""(() => {
+                    window.gridFxWorkletMessages=[];
+                    const Original=window.AudioWorkletNode;
+                    window.AudioWorkletNode=class extends Original {
+                      constructor(context,name,options){
+                        super(context,name,options);
+                        if(name==="rhythm-grid-fx"){
+                          const base=this.port.postMessage.bind(this.port);
+                          this.port.postMessage=(data,...rest)=>{gridFxWorkletMessages.push(data);return base(data,...rest);};
+                        }
+                      }
+                    };
+                })()""")
+                launch=url+"/?card=sim&pattern=buddy-backbeat"
+                page.goto(launch)
+                expect(page.locator("#status")).to_contain_text("revision 1")
+                shortcut=page.get_by_role("button",name="Shift + Mixer · Grid FX",exact=True)
+                shortcut.click()
+                fx=page.locator("#fxpad")
+                latch=fx.get_by_role("button",name="Pad 16 · Latch")
+                labels=["Pad 17 · 1/4 Beat Repeat","Pad 24 · 1/16 Reverser","Pad 27 · 1/16 Gater",
+                        "Pad 29 · Light Phaser","Pad 32 · Heavy Vinyl"]
+                pads=[fx.get_by_role("button",name=label) for label in labels]
+                expected={"version":1,"enabled":True,"pads":[17,24,27,29,32]}
+                latch.click()
+                for pad in pads: pad.click()
+                for pad in pads: expect(pad).to_have_attribute("aria-pressed","true")
+                alt=fx.get_by_role("button",name="Pad 22 · 1/16T Beat Repeat")
+                alt.hover();page.mouse.down()
+                expect(alt).to_have_attribute("aria-pressed","true")
+                page.locator("#save").evaluate("(b)=>b.click()")
+                expect(page.locator("#status")).to_contain_text("revision 2")
+                self.assertEqual(call(url)["pattern"]["stockGridFxLatch"],expected)
+                page.mouse.up()
+                page.locator("#load").evaluate("(b)=>b.click()")
+                expect(page.locator("#status")).to_contain_text("revision 2")
+                for pad in pads: expect(pad).to_have_attribute("aria-pressed","true")
+                expect(alt).to_have_attribute("aria-pressed","false")
+                # Client validation is independent of the card endpoint. A
+                # corrupted saved latch must not retire the currently heard A.
+                def corrupt_latch(route):
+                    response = route.fetch()
+                    data = response.json()
+                    data["pattern"]["stockGridFxLatch"] = {"version":1,"enabled":True,"pads":[17,18]}
+                    route.fulfill(response=response, json=data)
+                page.route("**/api/simulator/buddy-backbeat", corrupt_latch)
+                page.locator("#load").evaluate("(b)=>b.click()")
+                expect(page.locator("#status")).to_contain_text("Invalid stock Grid FX latch")
+                for pad in pads: expect(pad).to_have_attribute("aria-pressed","true")
+                page.unroute("**/api/simulator/buddy-backbeat",corrupt_latch)
+                page.locator("#seqView").click()
+                expect(fx).to_be_hidden()
+                self.assertTrue(page.evaluate("gridFxProbe.performanceBeatRepeat && gridFxProbe.performanceVinyl"))
+                shortcut.click()
+                for pad in pads: expect(pad).to_have_attribute("aria-pressed","true")
+                page.locator("#newClearProject").evaluate("(b)=>b.click()")
+                for pad in pads: expect(pad).to_have_attribute("aria-pressed","false")
+                expect(latch).to_have_attribute("aria-pressed","false")
+                page.locator("#undoClearLab").evaluate("(b)=>b.click()")
+                for pad in pads: expect(pad).to_have_attribute("aria-pressed","true")
+                self.assertEqual(call(url)["pattern"]["stockGridFxLatch"],expected)
+                page.goto(url+"/?card=sim&pattern=buddy-backbeat&pack=00_Buddy&project=Other")
+                expect(page.locator("#status")).to_contain_text("revision 1")
+                shortcut.click()
+                for pad in pads: expect(pad).to_have_attribute("aria-pressed","false")
+                expect(latch).to_have_attribute("aria-pressed","false")
+                page.goto(launch)
+                expect(page.locator("#status")).to_contain_text("revision 2")
+                # Restored values apply even before first Grid FX visit or user
+                # audio gesture. New worklet must receive project BPM first.
+                self.assertTrue(page.evaluate("gridFxProbe.performanceBeatRepeat && gridFxProbe.performanceVinyl"))
+                page.locator("#play").click()
+                page.wait_for_function("gridFxWorkletMessages.some(m=>m.performanceBeatRepeat===true)")
+                messages=page.evaluate("gridFxWorkletMessages")
+                self.assertLess(next(i for i,m in enumerate(messages) if m.get("bpm")==100),
+                                next(i for i,m in enumerate(messages) if m.get("performanceBeatRepeat") is True))
+                page.locator("#play").click()
+                shortcut.click()
+                for pad in pads: expect(pad).to_have_attribute("aria-pressed","true")
+                page.goto(launch+"&keys=drums&view=kit-grid")
+                expect(page.locator("#status")).to_contain_text("revision 2")
+                shortcut.click()
+                self.assertEqual(fx.locator("button:enabled").count(),5)
+                self.assertFalse(page.evaluate("!!gridFxProbe.performanceBeatRepeat"))
+                page.locator("#save").evaluate("(b)=>b.click()")
+                expect(page.locator("#status")).to_contain_text("revision 3")
+                self.assertEqual(call(url)["pattern"]["stockGridFxLatch"],expected)
+
     def test_stock_mix_validation_rejects_invalid_values(self):
         pattern = backbeat()
         self.assertTrue(sim.valid_snapshot(pattern))
@@ -1137,23 +1278,21 @@ AudioRig.prototype.setRhythmSends = function(lane, sends) {
                     JSON.parse(localStorage.getItem('circuitbuddy.pattern.v3')).gridEffect
                 """), "Auto Filter")
                 page.locator("#load").click()
-                expect(gater).to_have_attribute("aria-pressed", "false")
-                expect(latch).to_have_attribute("aria-pressed", "false")
-                latch.click()
-                gater.click()
+                expect(gater).to_have_attribute("aria-pressed", "true")
+                expect(latch).to_have_attribute("aria-pressed", "true")
                 note.click()
                 expect(grid_fx).to_be_hidden()
                 shortcut.click()
-                expect(gater).to_have_attribute("aria-pressed", "false")
-                expect(latch).to_have_attribute("aria-pressed", "false")
+                expect(gater).to_have_attribute("aria-pressed", "true")
+                expect(latch).to_have_attribute("aria-pressed", "true")
                 for control in ["#sampleKey", "#velocityKey"]:
-                    latch.click()
-                    gater.click()
                     page.locator(control).click()
                     expect(grid_fx).to_be_hidden(timeout=2000)
                     shortcut.click()
-                    expect(gater).to_have_attribute("aria-pressed", "false")
-                    expect(latch).to_have_attribute("aria-pressed", "false")
+                    expect(gater).to_have_attribute("aria-pressed", "true")
+                    expect(latch).to_have_attribute("aria-pressed", "true")
+                latch.click()
+                expect(gater).to_have_attribute("aria-pressed", "false")
 
                 page.goto(url + sim.LAUNCH)
                 mixer.hover()
@@ -1266,7 +1405,9 @@ AudioRig.prototype.setRhythmSends = function(lane, sends) {
                 expect(grid_fx).to_be_hidden()
                 page.wait_for_timeout(650); page.keyboard.up("Space")
                 expect(grid_fx).to_be_visible(timeout=750)
-                expect(latch).to_have_attribute("aria-pressed", "false")
+                expect(latch).to_have_attribute("aria-pressed", "true")
+                expect(gater).to_have_attribute("aria-pressed", "true")
+                latch.click()
                 expect(gater).to_have_attribute("aria-pressed", "false")
 
                 # Use existing hardware panel shortcut to reopen Rings, then preview

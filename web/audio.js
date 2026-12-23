@@ -42,6 +42,7 @@ export class AudioRig {
         c.audioWorklet.addModule("./rhythm-fx.js").then(()=>{
           this.gridFX=new AudioWorkletNode(c,"rhythm-grid-fx",{outputChannelCount:[2]});
           this.filter.connect(this.gridFX);this.gridFX.connect(this.output);
+          if(this.gridTempo){this.gridFX.port.postMessage({bpm:this.gridTempo});this.lastTempo=this.gridTempo;}
           if(this.effectCC)this.gridFX.port.postMessage({cc:this.effectCC,value:1});
           if(this.performanceGater)this.gridFX.port.postMessage({performanceGater:true,gaterDivision:this.gaterDivision??4});
           if(this.performanceBeatRepeat)this.gridFX.port.postMessage({performanceBeatRepeat:true,repeatDivision:this.repeatDivision??4});
@@ -156,7 +157,7 @@ export class AudioRig {
   setScan(scan){this.scan=scan;this.jacquard?.setScan(scan);}
   setOrgan(patch){this.organPatch=patch;this.organ?.set(patch);}
   tempo(bpm){
-    this.rhythmMixer.tempo(bpm);
+    this.rhythmMixer.tempo(bpm);this.gridTempo=bpm;
     if(this.gridFX&&this.lastTempo!==bpm){this.gridFX.port.postMessage({bpm});this.lastTempo=bpm;}
   }
   master(vol,filt,line){
