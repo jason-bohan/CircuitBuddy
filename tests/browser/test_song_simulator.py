@@ -616,8 +616,22 @@ AudioRig.prototype.drum = function(sound, velocity, time, macros, lane) {
                 self.assertTrue(any(abs(t - hits[0]["time"] - 4.05) < 0.00001 for t in scheduled))
 
 
+    def test_stock_send_validation_rejects_invalid_values(self):
+        pattern = backbeat()
+        self.assertTrue(sim.valid_snapshot(pattern))  # Legacy project is dry.
+        for field in ("stockDelaySend", "stockReverbSend"):
+            for value in (-1, 128, 1.5, "12", True, None):
+                invalid = copy.deepcopy(pattern)
+                invalid["tracks"][2][field] = value
+                with self.subTest(field=field, value=value):
+                    self.assertFalse(sim.valid_snapshot(invalid))
+            for value in (0, 127):
+                valid = copy.deepcopy(pattern)
+                valid["tracks"][2][field] = value
+                self.assertTrue(sim.valid_snapshot(valid))
+
     @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"), "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
-    def test_track_fx_uses_independent_session_sends(self):
+    def test_track_fx_saves_independent_stock_sends(self):
         from playwright.sync_api import expect, sync_playwright
         with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:
             with pw.chromium.launch(channel=os.getenv("CB_BROWSER_CHANNEL") or None,
@@ -682,14 +696,68 @@ AudioRig.prototype.setRhythmSends = function(lane, sends) {
                 page.locator("#save").evaluate("(button) => button.click()")
                 expect(page.locator("#status")).to_contain_text("revision 2")
                 saved = call(url)["pattern"]
-                self.assertEqual(saved["tracks"], backbeat()["tracks"])
+                expected = backbeat()["tracks"]
+                expected[1]["stockDelaySend"] = 127
+                expected[3]["stockReverbSend"] = 1
+                self.assertEqual(saved["tracks"], expected)
                 self.assertEqual(saved["steps"], backbeat()["steps"])
                 for field in ("delay", "reverb", "laneMix", "rhythmSends"):
                     self.assertNotIn(field, saved)
+                # An unsaved edit is discarded when explicitly reloading.
+                page.get_by_role("slider", name="Track 2 delay send").press("Home")
                 page.locator("#load").evaluate("(button) => button.click()")
-                expect(knobs.nth(1)).to_have_value("0")
+                expect(knobs.nth(1)).to_have_value("127")
                 room.click()
+                expect(knobs.nth(3)).to_have_value("1")
+                expect(knobs.nth(1)).to_have_value("0")
+                page.locator("#newClearProject").evaluate("(button) => button.click()")
                 expect(knobs.nth(3)).to_have_value("0")
+                page.locator("#undoClearLab").evaluate("(button) => button.click()")
+                expect(knobs.nth(3)).to_have_value("1")
+                delay.click()
+                expect(knobs.nth(1)).to_have_value("127")
+                # A separate context cannot inherit any session/browser values.
+                fresh = browser.new_page(viewport={"width": 1320, "height": 1000})
+                fresh.route("**/audio.js", observe_sends)
+                fresh.goto(url + "/?card=sim&pattern=buddy-backbeat")
+                expect(fresh.locator("#status")).to_contain_text("revision 2")
+                fresh.locator("#fxView").click()
+                expect(fresh.get_by_role("slider", name="Track 2 delay send")).to_have_value("127")
+                fresh.get_by_role("button", name="Pad 18 · Small Room Reverb").click()
+                expect(fresh.get_by_role("slider", name="Track 4 reverb send")).to_have_value("1")
+                applied = fresh.evaluate("sendEdits")
+                self.assertIn([1, {"delay": 127, "reverb": 0}], applied)
+                self.assertIn([3, {"delay": 0, "reverb": 1}], applied)
+                fresh.close()
+                # Buddy's preview sends remain session-only, even on a project
+                # carrying stock send fields. A Buddy preview must not rewrite them.
+                buddy = browser.new_page(viewport={"width": 1320, "height": 1000})
+                buddy.goto(url + "/?card=sim&pattern=buddy-backbeat&keys=drums")
+                expect(buddy.locator("#status")).to_contain_text("revision 2")
+                buddy.locator("#fxView").click()
+                buddy_delay = buddy.get_by_role("slider", name="Track 2 delay send")
+                expect(buddy_delay).to_have_value("0")
+                buddy_delay.press("ArrowRight")
+                expect(buddy_delay).to_have_value("1")
+                buddy.locator("#load").evaluate("(button) => button.click()")
+                expect(buddy_delay).to_have_value("0")
+                buddy.close()
+                # Same behavior without a server-side simulated card:
+                # reopening a browser-saved pattern restores only explicit Save.
+                local = browser.new_page(viewport={"width": 1320, "height": 1000})
+                local.goto(url + "/?pattern=buddy-backbeat")
+                local.locator("#fxView").click()
+                local_delay = local.get_by_role("slider", name="Track 2 delay send")
+                local_delay.press("End")
+                local.locator("#save").evaluate("(button) => button.click()")
+                expect(local.locator("#status")).to_contain_text("Saved in this browser")
+                local_delay.press("Home")
+                local.reload()
+                local.locator("#load").evaluate("(button) => button.click()")
+                expect(local.locator("#status")).to_contain_text("Reloaded from this browser")
+                local.locator("#fxView").click()
+                expect(local_delay).to_have_value("127")
+                local.close()
                 page.locator("#bank button").nth(4).click()
                 expect(pads).to_be_hidden()
                 expect(knobs.nth(1)).to_have_attribute("aria-label", "Start")

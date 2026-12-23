@@ -1,0 +1,116 @@
+/* firmware/hub-transport.h alone, with the USB queue under the test's control (#729, PR 757 review):
+   a Stop the queue refuses is kept and sent once there is room; unplugging drops it. */
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#define TO_USB 1u
+static unsigned room = 64, now_ms = 1000, wire[256], wired, local[256], locals;
+static uint32_t plat_midi_out_room(uint32_t to) { (void)to; return room; }
+static void plat_midi_send(uint32_t pkt, uint32_t to) { (void)to; if (room) { room--; wire[wired++ & 255] = pkt >> 8 & 255; } }
+static uint32_t plat_ms(void) { return now_ms; }
+static struct { int connected; } direct = {1};
+static unsigned cb_led_transport;
+static uint32_t cb_led_last_transport;
+static float bass_period = 5512.5f;
+static const char *said;
+static unsigned kit_playing;   /* Buddy Grid's AF 112 playing bit */
+static int lib_playing(void) { return cb_led_transport || kit_playing; }
+static void direct_status(const char *s) { said = s; }
+static void cb_led_realtime(unsigned s) { local[locals++ & 255] = s; if (s >= 248 && s != 252) cb_led_last_transport = now_ms; if (s == 250) cb_led_transport = 1; if (s == 252) cb_led_transport = 0; }
+static void bass_clock(unsigned s) { (void)s; }
+static void vz_clock(unsigned s) { (void)s; }
+static void hp_clock(unsigned s) { (void)s; }
+static void hub_layout_clock(unsigned s) { (void)s; }
+#include "../../firmware/hub-transport.h"
+
+static unsigned count(const unsigned *log, unsigned n, unsigned s) { unsigned c = 0; for (unsigned i = 0; i < n; i++) c += log[i] == s; return c; }
+static void run(unsigned ms) { for (unsigned i = 0; i < ms; i++) { now_ms++; hub_transport_poll(); } }
+#define CHECK(x) do { if (!(x)) { printf("FAIL line %d: %s\n", __LINE__, #x); exit(1); } } while (0)
+
+int main(void) {
+    /* Stop with a full queue: kept, no more clocks, local Stop once, sent when room returns. */
+    CHECK(hub_transport_play() == 1);
+    run(100);
+    CHECK(count(wire, wired, 250) == 1 && count(wire, wired, 248) >= 4);
+    unsigned clocks = count(wire, wired, 248);
+    room = 0;
+    hub_transport_play();
+    CHECK(hub_transport_lead() == HT_STOPPING);
+    CHECK(count(local, locals, 252) == 1 && !cb_led_transport);
+    run(50);
+    CHECK(count(wire, wired, 252) == 0 && count(wire, wired, 248) == clocks);
+    said = 0;
+    CHECK(hub_transport_play() == 1 && said && count(wire, wired, 250) == 1);   /* no new Start meanwhile */
+    room = 64;
+    run(10);
+    CHECK(count(wire, wired, 252) == 1 && hub_transport_lead() == HT_IDLE);
+    CHECK(count(wire, wired, 248) == clocks && count(local, locals, 252) == 1);
+    run(100);
+    CHECK(count(wire, wired, 252) == 1);
+
+    /* A pending Stop is dropped on unplug, and nothing goes out on the next connection. */
+    CHECK(hub_transport_play() == 1 && hub_transport_lead() == HT_LEAD);
+    room = 0;
+    hub_transport_play();
+    CHECK(hub_transport_lead() == HT_STOPPING);
+    direct.connected = 0;
+    run(10);
+    CHECK(hub_transport_lead() == HT_IDLE);
+    unsigned sent = wired;
+    room = 64; direct.connected = 1;
+    run(100);
+    CHECK(wired == sent);
+    /* While a Stop waits, the Rhythm's realtime is dropped, and its own Stop settles it. */
+    CHECK(hub_transport_play() == 1);
+    room = 0;
+    hub_transport_play();
+    CHECK(hub_transport_in(248) == 1 && hub_transport_lead() == HT_STOPPING);
+    CHECK(hub_transport_in(252) == 1 && hub_transport_lead() == HT_IDLE);
+    CHECK(hub_transport_in(248) == 0);
+    room = 64;
+    /* A link reset that is up again before the next poll: the lead ends there, no clock goes out. */
+    run(1000);
+    CHECK(hub_transport_play() == 1 && hub_transport_lead() == HT_LEAD);
+    run(20);
+    hub_transport_forget();
+    CHECK(hub_transport_lead() == HT_IDLE && !cb_led_transport);
+    sent = wired;
+    run(100);
+    CHECK(wired == sent);
+
+    /* Clocks coming in with no Start seen (a link that came up mid-song): PLAY sends nothing. */
+    run(1000);
+    cb_led_realtime(248);
+    run(100);
+    sent = wired; said = 0;
+    CHECK(hub_transport_play() == 1 && said && wired == sent && hub_transport_lead() == HT_IDLE);
+    run(1000);
+    CHECK(hub_transport_play() == 1 && hub_transport_lead() == HT_LEAD);   /* clocks stopped long ago: it may lead */
+    hub_transport_play();          /* stop that lead */
+    run(1000);
+
+    /* The Rhythm's own Start, clocks and Stop: PLAY right after the Stop may lead. */
+    CHECK(hub_transport_in(250) == 0); cb_led_realtime(250);
+    for (int i = 0; i < 10; i++) { run(20); CHECK(hub_transport_in(248) == 0); cb_led_realtime(248); }
+    CHECK(hub_transport_in(252) == 0); cb_led_realtime(252);
+    run(100);
+    CHECK(hub_transport_play() == 1 && hub_transport_lead() == HT_LEAD);
+    hub_transport_play();
+    run(1000);
+
+    /* Buddy Grid says it plays (Clock Tx off: no Start or clocks): PLAY sends nothing. */
+    kit_playing = 1; sent = wired; said = 0;
+    CHECK(hub_transport_play() == 1 && said && wired == sent && hub_transport_lead() == HT_IDLE);
+    kit_playing = 0;
+
+    /* A tempo observed at 90 BPM: about 36 clocks a second. */
+    bass_period = 7350.0f;
+    unsigned before = count(wire, wired, 248);
+    CHECK(hub_transport_play() == 1);
+    run(1000);
+    unsigned got = count(wire, wired, 248) - before;
+    CHECK(got >= 35 && got <= 37);
+    hub_transport_play();
+    puts("hub transport: ok");
+    return 0;
+}

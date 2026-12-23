@@ -112,6 +112,8 @@ static void hub_formant_poll(void);
 static void hub_formant_forget(void);
 static int hub_layout_frame(unsigned n);    /* hub-layout.h: the saved kit layout */
 static void hub_layout_poll(void);
+static void hub_transport_poll(void);   /* hub-transport.h */
+static void hub_transport_forget(void);
 static void hub_layout_forget(void);
 /* A file is being written: navigation and taps must not cut it off half way. */
 static int direct_writing(void){return direct.job==DR_KNOB_WRITE || direct.job==DR_TAKE_WRITE || direct.job==DR_PART_WRITE;}
@@ -588,7 +590,7 @@ static void direct_poll_link(unsigned lost){
         unsigned was=direct.host;
         if(was_rhythm)direct_retire_wave();
         direct_kit_clear();direct_cache_clear();
-        hub_reset();hub_formant_forget();hub_layout_forget();
+        hub_reset();hub_formant_forget();hub_layout_forget();hub_transport_forget();
         unsigned stored_rows=bp_ks.loaded!=0;
         memset(&direct,0,sizeof direct);memset(&bp_ks,0,sizeof bp_ks);rs_reset();hpf_reset();lib_reset();
         if(stored_rows)bp_ks.loaded=2;  /* the next link has no confirmed project */
@@ -604,6 +606,7 @@ static void direct_poll_link(unsigned lost){
     }
     if(host==USBH_LOOKING && (event==USBH_MSG_NOMIDI || event==USBH_MSG_LOW))
         direct_status(event==USBH_MSG_LOW?"USB low speed":"No USB MIDI interface");
+    hub_transport_poll();
     if(!direct.connected)return;
     lib_poll();   /* abandon cancelled library requests before processing further USB data */
     hub_formant_poll();

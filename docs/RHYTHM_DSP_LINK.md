@@ -56,6 +56,7 @@ After the download the main chip waits for the DSP to say it is running. It read
 | `0b aaaa`, then data words | write. Each data word goes to the next address. When the next write follows on, the main chip sends only the data word and skips the address frame | OBS, ARR (the address cache) |
 | low nibble `b` of the first byte | address bits 17..16 plus one more bit: `0b 0410` is the note ring that Arrhythmia calls `0x30410` in shared RAM | OBS, ARR |
 | low nibble `0` of the first byte | core-local memory. Bit 15 of the address picks Y over X: `80 802f` reads Y:`0x002F` | OBS, INF |
+| the PD0 strobe | core 0 tells a command word from a data word by ESAI port C pin 8, a GPIO input it reads in its SHI receive handler. Held high from each command frame to the next data frame, the tables land, the boot status read answers `000001` and replies go out on HTX; without it the core treats every word as data. Core 0 drives pin 9 as an output | INF (`tools/rhythm-dsp-emu`, `--strobe pc8`) |
 
 ## Running: words, mailboxes and rings
 
@@ -184,10 +185,12 @@ Order of work:
 
 Steps 1 to 4 need no DSP code at all and carry little risk. Step 5 is the large, uncertain one. The dsp56300 project models the DSP56362 and DSP56303, not the 56724. The 56724's two cores, shared memory and SHI have to be added, and the stock program may use peripherals we have not seen yet. Step 5 also needs the boot stream as input, so it runs only on the owner's computer.
 
-Where step 5 stands (2026-12-22, paused behind the hub work). The harness is in [tools/rhythm-dsp-emu](../tools/rhythm-dsp-emu/README.md), and `dsp_trace.py extract` splits a recorder trace into its inputs.
-- **Booting.** Both cores now boot through their own loaders with `--rom-boot`, with every word arriving at its recorded time. Core 0's first 8-word block re-enters the boot ROM, which then loads the 8,173-word program at P:0. Core 1's 64-word block is a loader that reads typed records and jumps to P:0x100.
-- **Core 0 with a recorded session.** It takes in all 204,917 frames through its SHI receive interrupt (vector slot 0x44, numbered the same as on the DSP56362), and the main chip's writes seem to land in its memory. But it never writes the SHI transmit register, so every read gets 0, including the boot status at Y:0x2B.
-- **Next.** Wire PD0 to a DSP input (IRQA, IRQB or the SHI's slave select) to see whether that starts the replies. Count which interrupt slots fire during frames; core 0 also uses slot 0x3E. Then run both cores together over the shared RAM.
+Where step 5 stands (2026-12-22). The harness is in [tools/rhythm-dsp-emu](../tools/rhythm-dsp-emu/README.md), and `dsp_trace.py extract` splits a recorder trace into its inputs.
+- **Booting.** Both cores boot through their own loaders with `--rom-boot`, with every word arriving at its recorded time. Core 0's first 8-word block re-enters the boot ROM, which then loads the 8,173-word program at P:0. Core 1's 64-word block is a loader that reads 20 typed records into its own P, X and Y memory and jumps to P:0x100.
+- **Interrupts.** Core 0 takes the SHI receive interrupt at vector slot 0x44 (numbered as on the DSP56362), once per frame, and the ESAI receive-last-slot interrupt at 0x3E for audio. The external IRQ pins are disabled.
+- **The strobe.** PD0 reaches core 0 on ESAI port C pin 8, a GPIO input its SHI handler reads to tell a command word from a data word (`--strobe pc8`). Core 0 drives pin 9 as an output, high while it handles a command, which looks like a busy line back to the main chip. With the strobe modelled the tables land in X (0x0C00..0x0FFF, 0x1600..0x193F, 0x2000..0x23FF), core 0 answers the boot status read with 1 and sends 99,191 reply words on the SHI.
+- **Both cores.** Core 0 then waits on core 1 through the inter-core block at Y:0xFFFFD0..0xFFFFDB, which the DSP56720/56721 reference manual (chapter 14) describes; the 56724 is taken to match. With `--core1`, both cores run in one process, sharing `0x030000..0x037FFF`, and handshake through that block. Core 0 then runs about 1,700 distinct addresses of code instead of 85. It reads words in shared RAM that only core 1 writes, and the constant poll Y:`0x002F` answers 4 instead of 1.
+- **Next.** Compare the reply words with a capture from a real Rhythm (our trace's replies came from the stand-in), mirror DMA writes to shared RAM, and look at what core 0 sends out on the ESAI, which is where the audio is.
 
 ## Repeat
 
