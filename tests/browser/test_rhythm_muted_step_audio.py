@@ -37,7 +37,20 @@ class MutedStepPerformance(unittest.TestCase):
                             const hits=[],send=rig.drum.bind(rig);
                             rig.drum=(...args)=>{hits.push(structuredClone(args));return send(...args);};
                             window.mutedProbe={
-                              hits,snapshot:()=>({steps:structuredClone(steps),tracks:structuredClone(tracks),unsaved,saved:localStorage.getItem(storage)}),
+                              hits,delayed:false,
+                              delayNext(){
+                                this.delayed=false;
+                                const original=rig.enable.bind(rig),probe=this;
+                                rig.enable=(...args)=>{
+                                  rig.enable=original;
+                                  return new Promise((resolve,reject)=>{
+                                    original(...args).then(()=>{
+                                      probe.delayed=true;probe.release=resolve;
+                                    },reject);
+                                  });
+                                };
+                              },
+                              snapshot:()=>({steps:structuredClone(steps),tracks:structuredClone(tracks),unsaved,saved:localStorage.getItem(storage)}),
                               async setup(){await enable();Math.random=()=>.99;
                                 // Distinct test signal at Sample 3. The real rig plays it;
                                 // re-render the actual received arguments offline for PCM assertions.
@@ -117,6 +130,22 @@ class MutedStepPerformance(unittest.TestCase):
                     self.assertGreaterEqual(page.evaluate("mutedProbe.hits.filter(x=>x[4]===1).length"), 3)
                     expect(page.locator("#play")).to_have_attribute("aria-label", "Stop")
                     page.locator("#play").click()
+                    # A pending audio initialization cannot leak a hit into a
+                    # different editor, even if the player comes straight back.
+                    page.evaluate("mutedProbe.delayNext()")
+                    count = page.evaluate("mutedProbe.hits.filter(x=>x[4]===0).length")
+                    step1.click()
+                    page.wait_for_function("mutedProbe.delayed")
+                    page.locator("#velocityKey").click()
+                    page.locator("#patternSettingsKey").click(modifiers=["Shift"])
+                    expect(grid).to_be_visible()
+                    page.evaluate("mutedProbe.release()")
+                    page.wait_for_timeout(200)
+                    self.assertEqual(page.evaluate("mutedProbe.hits.filter(x=>x[4]===0).length"), count)
+                    # A fresh stopped-pad tap remains playable.
+                    step1.click()
+                    page.wait_for_function("n=>mutedProbe.hits.filter(x=>x[4]===0).length===n+1", arg=count)
+                    self.assertEqual(page.evaluate("mutedProbe.snapshot()"), before)
             finally:
                 server.shutdown()
                 thread.join(timeout=2)
