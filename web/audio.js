@@ -230,6 +230,7 @@ export class AudioRig {
   setRhythmMix(lane,mix){this.rhythmMixer.set(lane,mix);}
   scheduleRhythmMix(lane,mix,at,options){if(this.ctx)this.rhythmMixer.automate(this.ctx,this.filter,lane,mix,at,options);}
   resetRhythmMixAutomation(){this.rhythmMixer.resetAutomation();}
+  setRhythmDelayPreset(preset){this.rhythmMixer.setDelayPreset(preset);}
   setRhythmReverbPreset(preset){this.rhythmMixer.setReverbPreset(preset);}
   setRhythmSends(lane,sends){this.rhythmMixer.setSends(lane,sends);}
   setRhythmSideChain(lane,settings){this.rhythmMixer.setSideChain(lane,settings);}

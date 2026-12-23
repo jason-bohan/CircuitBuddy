@@ -1,5 +1,5 @@
 import {RhythmSideChain} from "./rhythm-sidechain.js";
-import {DEFAULT_RHYTHM_BPM, DEFAULT_REVERB_PRESET, REVERB_PRESETS, RHYTHM_SEND_SMOOTH, RHYTHM_SENDS, RhythmSends} from "./rhythm-sends.js";
+import {DEFAULT_RHYTHM_BPM, DEFAULT_REVERB_PRESET, DEFAULT_DELAY_PRESET, DELAY_PRESETS, REVERB_PRESETS, RHYTHM_SEND_SMOOTH, RHYTHM_SENDS, RhythmSends} from "./rhythm-sends.js";
 
 // Browser sample-lane mixer: slot identity never depends on the sample index.
 const LANES = 8;
@@ -12,6 +12,7 @@ export class RhythmMixer {
   #returns;
   #bpm = DEFAULT_RHYTHM_BPM;
   #reverbPreset=DEFAULT_REVERB_PRESET;
+  #delayPreset=DEFAULT_DELAY_PRESET;
 
   #lane(index) {
     if (!Number.isInteger(index) || index < 0 || index >= LANES) throw new RangeError("Rhythm mixer lane must be 0–7");
@@ -149,6 +150,11 @@ export class RhythmMixer {
     for(const lane of this.#lanes)lane.route?.sideChain?.clear();
   }
 
+  setDelayPreset(preset){
+    if(!Number.isInteger(preset)||!DELAY_PRESETS[preset-1])throw new RangeError("Invalid delay preset");
+    this.#delayPreset=preset;this.#returns?.delayPreset(preset);
+  }
+
   setReverbPreset(preset){
     if(!Number.isInteger(preset)||!REVERB_PRESETS[preset-1])throw new RangeError("Invalid reverb preset");
     this.#reverbPreset=preset;
@@ -181,7 +187,7 @@ export class RhythmMixer {
     const {ctx, output, panner, taps} = route;
     if (!taps[kind]) {
       if (!value&&!force) return;  // dry-only lanes do not allocate wet nodes
-      this.#returns ??= new RhythmSends(ctx, output, this.#bpm,this.#reverbPreset);
+      this.#returns ??= new RhythmSends(ctx, output, this.#bpm,this.#reverbPreset,this.#delayPreset);
       const tap = ctx.createGain();
       tap.gain.value = smooth ? 0 : value / 127;
       panner.connect(tap).connect(this.#returns.input(kind));
