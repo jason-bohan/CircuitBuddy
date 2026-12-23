@@ -56,6 +56,23 @@ namespace Antmicro.Renode.Peripherals.SPI
 
         public byte Transmit(byte value)
         {
+            var reply = Answer(value);
+            if(raw != null)
+            {
+                // The recorder's format, so dsp_trace.py decode and extract read a stand-in run too.
+                raw.Write("B ");
+                raw.Write(Now());
+                raw.Write(' ');
+                raw.Write(value.ToString("x2"));
+                raw.Write(' ');
+                raw.Write(reply.ToString("x2"));
+                raw.Write('\n');
+            }
+            return reply;
+        }
+
+        private byte Answer(byte value)
+        {
             BytesTransferred++;
             shiftRegister = ((shiftRegister << 8) | value) & 0xffffffffffffUL;
             if(!wired)
@@ -160,12 +177,50 @@ namespace Antmicro.Renode.Peripherals.SPI
         public void Mark(string text)
         {
             Log("M {0}", text.Replace('\n', ' '));
+            RawLine("M " + Now() + " " + text.Replace('\n', ' '));
+        }
+
+        // Optional raw byte trace in RhythmDspRecorder's format (B us mosi miso | G us port offset value | M us text),
+        // next to the stand-in's own log: a stand-in run with a card keeps the DSP booted, which the recorder can't.
+        public void StartRawTrace(string path)
+        {
+            StopRawTrace();
+            raw = new StreamWriter(path, false, new UTF8Encoding(false), 1 << 16);
+            raw.Write("# RhythmDspStandIn raw v1 (RhythmDspRecorder format): B us mosi miso | G us port offset value | M us text\n");
+        }
+
+        public void StopRawTrace()
+        {
+            if(raw != null)
+            {
+                raw.Flush();
+                raw.Dispose();
+                raw = null;
+            }
+        }
+
+        private void RawLine(string line)
+        {
+            if(raw == null)
+            {
+                return;
+            }
+            raw.Write(line);
+            raw.Write('\n');
+        }
+
+        private string Now()
+        {
+            return machine.ElapsedVirtualTime.TimeElapsed.TotalMicroseconds.ToString(CultureInfo.InvariantCulture);
         }
 
         // The recorder's names, so dsp_trace_session.py drives either peripheral.
         public void StartTrace(string path) { StartLog(path); }
-        public void StopTrace() { StopLog(); }
-        public void Gpio(string port, long offset, long value) { }
+        public void StopTrace() { StopLog(); StopRawTrace(); }
+        public void Gpio(string port, long offset, long value)
+        {
+            RawLine(string.Format(CultureInfo.InvariantCulture, "G {0} {1} {2:x} {3:x}", Now(), port, offset, value));
+        }
         public ulong Recorded => Reads + Writes;
         public ulong StatusQueryMatches { get; private set; }
         public ulong Transmissions => 0;
@@ -253,6 +308,8 @@ namespace Antmicro.Renode.Peripherals.SPI
                 memory[RingConsumer] = consumer;
             }
         }
+
+        private StreamWriter raw;
 
         private void Log(string format, params object[] args)
         {
