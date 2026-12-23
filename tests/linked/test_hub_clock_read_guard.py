@@ -1,0 +1,151 @@
+"""A stopped Rhythm may supply clock; an unknown running link must not open SD."""
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from chain import Chain, build_serve_host  # noqa: E402
+from hub_walkthrough import CB_FILES, CB_PACKS, CB_DRUM  # noqa: E402
+from rhythm_card import FILE  # noqa: E402
+
+try:
+    import unicorn  # noqa: F401
+except ImportError:
+    unicorn=None
+
+PREFIX=[0xf0,*FILE]
+CARD={"name":"Clock guard scratch","slots":[0,1,0,0,0,0,0,0],
+      "samples":[{"id":0,"name":"First.wav","pcm":[1000,-1000]*2400,"rate":48000},
+                 {"id":1,"name":"Second.wav","pcm":[12000,-12000]*300,"rate":22050}]}
+
+
+@unittest.skipIf(unicorn is None,"unicorn is not installed")
+class HubClockReadGuard(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.folder=tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.folder.cleanup)
+        original=shutil.copytree
+        firmware=Path(__file__).resolve().parents[2]/"firmware"
+        def probe(src,dst,*args,**kwargs):
+            result=original(src,dst,*args,**kwargs)
+            if Path(src).resolve()==firmware:
+                app=Path(dst)/"app.c";source=app.read_text()
+                needle='else if(!strcmp(what,"direct_job"))*got=direct.job;'
+                assert source.count(needle)==1
+                app.write_text(source.replace(needle,needle+'''
+    else if(!strcmp(what,"guard_lease"))*got=lib_page!=HP_NONE;
+    else if(!strcmp(what,"guard_preview"))*got=cb_preview_frames;
+    else if(!strcmp(what,"guard_channel"))*got=direct.channels[1];'''))
+            return result
+        with patch("shutil.copytree",side_effect=probe):
+            cls.host=build_serve_host(cls.folder.name,hub=True)
+
+    def setUp(self):
+        self.c=Chain(self.host,{},card=CARD,hub=True)
+        self.addCleanup(self.c.close)
+        self.c.pump(300)
+
+    def event(self,status):
+        self.c.to_bridge("rhythm",[status]);self.c.pump(10)
+
+    def sessions(self,start,cmd):
+        return sum(m==PREFIX+[cmd,0xf7] for _,way,m in self.c.hub_log[start:] if way=="F->R")
+
+    def open_files(self):
+        c=self.c
+        c.fm1_tap("EDIT");c.pump(500)
+        self.assertEqual(c.fm1_value("cb_page"),CB_PACKS)
+        self.assertGreater(c.fm1_value("cb_rows"),0)
+        c.fm1_tap("SEL");c.pump(500)
+        self.assertEqual(c.fm1_value("cb_page"),CB_FILES)
+        self.assertEqual(c.fm1_value("cb_rows"),2)
+
+    def test_unknown_recent_clock_refuses_then_explicit_stop_allows_even_with_clock(self):
+        c=self.c
+        self.event(0xf8)
+        start=len(c.hub_log)
+        c.fm1_tap("EDIT");c.pump(500)
+        self.assertEqual(self.sessions(start,0x40),0,c.hub_log_text(30))
+        self.assertFalse(c.card.session)
+        self.event(0xfc);self.event(0xf8)
+        start=len(c.hub_log)
+        c.fm1_tap("EDIT");c.pump(500)
+        self.assertEqual(self.sessions(start,0x40),1)
+        self.assertEqual(c.fm1_value("cb_rows"),1)
+        # A real Start is stronger than the previous Stop.
+        self.event(0xfa)
+        start=len(c.hub_log)
+        c.fm1_tap("SEL");c.pump(300)
+        self.assertEqual(self.sessions(start,0x40),0)
+        self.assertEqual(c.card.writes,[])
+
+    def test_clock_only_arriving_mid_preview_cancels_lease_and_late_data(self):
+        c=self.c;self.open_files()
+        answer=c.card.answer;held=[]
+        def pause(msg):
+            replies=answer(msg)
+            if msg[:8]==PREFIX+[1] and msg[16:19]==[5,7,0]:
+                held.extend(replies[2:])
+                c.card.answer=answer
+                return replies[:2]
+            return replies
+        c.card.answer=pause
+        c.fm1_tap("PLAY");c.pump(100)
+        self.assertTrue(held,c.hub_log_text(30))
+        self.assertTrue(c.card.session)
+        start=len(c.hub_log);self.event(0xf8);c.pump(120)
+        self.assertEqual(c.fm1_value("direct_job"),0)
+        self.assertEqual(c.fm1_value("guard_lease"),0)
+        self.assertEqual(self.sessions(start,0x41),1)
+        c._hub_in(held[0]);c._hub_in(held[-1]);c.pump(150)
+        self.assertEqual(c.fm1_value("guard_preview"),0)
+        self.assertEqual(c.card.writes,[])
+
+    def test_explicitly_stopped_picker_can_assign_even_if_idle_clock_continues(self):
+        c=self.c
+        c.to_bridge("rhythm",[0xcf,5]);c.pump(100)
+        c.rhythm_tap(8);c.rhythm_tap(0);c.rhythm.pad(8);c.pump(60);c.rhythm.pad(8,0);c.pump(1500)
+        self.assertEqual(c.fm1_value("direct_view"),1)
+        self.event(0xfc);self.event(0xf8)
+        c.fm1_tap("SEL");c.pump(500)
+        self.assertEqual(c.fm1_value("cb_page"),CB_FILES,c.hub_log_text(40))
+        ch=c.fm1_value("guard_channel")
+        self.event(0xf8);start=len(c.hub_log)
+        c.fm1_tap("SEL");c.pump(1500)
+        sent=[m for _,way,m in c.hub_log[start:] if way=="F->R" and m[0]&0xf0==0xb0 and m[1]==8]
+        self.assertEqual(sent,[[0xb0+ch,8,0]])
+        self.assertEqual(c.fm1_value("cb_page"),CB_DRUM)
+        self.assertEqual(c.fm1_value("direct_slot"),0)
+        self.assertEqual(c.card.writes,[])
+
+    def test_reconnect_forgets_old_stop_evidence(self):
+        c=self.c
+        self.event(0xfc);self.event(0xf8)
+        c.fm1_cmd("usbh unplug",lambda t:t.startswith(("ok","fail")));c.pump(150)
+        c.fm1_cmd("usbh plug Circuit_Rhythm",lambda t:t.startswith(("ok","fail")));c.pump(400)
+        self.assertEqual(c.fm1_value("direct_connected"),1)
+        self.event(0xf8);start=len(c.hub_log)
+        c.fm1_tap("EDIT");c.pump(300)
+        self.assertEqual(self.sessions(start,0x40),0,c.hub_log_text(30))
+        self.assertEqual(c.card.writes,[])
+
+    def test_compiled_kit_playing_overrides_previous_explicit_stop(self):
+        c=self.c;self.event(0xfc)
+        c.rhythm_tap(8);c.rhythm_tap(0);c.pump(1100)
+        for m in c.rhythm.clock(1):c.to_bridge("rhythm",m)
+        for pulse in range(4):
+            for m in c.rhythm.clock(2,pulse):c.to_bridge("rhythm",m)
+            c.pump(20)
+        self.assertEqual(c.fm1_value("kit_flags")&8,8)
+        c.fm1_tap("HOME");c.pump(50);start=len(c.hub_log)
+        c.fm1_tap("EDIT");c.pump(300)
+        self.assertEqual(self.sessions(start,0x40),0,c.hub_log_text(30))
+        self.assertEqual(c.card.writes,[])
+
+
+if __name__=="__main__":
+    unittest.main()

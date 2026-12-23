@@ -307,6 +307,8 @@ build and FM-1 build. Paste the filled table into `docs/bench/laptop-free-<date>
 
 **B15 audition follow-up (#832, physical pending):** On the powered hub with the bridge closed and Rhythm stopped, audition a backed-up scratch pack's 48 kHz sample with a known bright tone and a low tone. Compare Preview (12 kHz cap) and loaded sample playback (24 kHz cap) against the laptop bridge, at the same safe output level. Listen for a spurious lower tone, onset/ringing, and any new click; time each verified read and record the FM-1 render-miss delta as in [bench row 2.4](BENCH_SESSION.md#phase-2--toward-no-laptop-about-45-min). Do not run a card session while the Rhythm plays. No saving is needed.
 
+**B15 clock guard follow-up (#851, physical pending):** Join a Rhythm that is already playing with MIDI Clock Tx on. With fresh clock but no Start observed, opening Packs/Preview/Load/Copy must refuse (or cancel a read already in flight). Press Stop on the Rhythm and retry: an explicit Stop permits the read even if clock continues, unless Start, Continue, the Buddy Grid playing bit, or the FM-1's own transport says otherwise. Record whether the real Rhythm continues clock while stopped; this is a synthetic test case, not an assumption about the unit. Disconnect/reconnect invalidates the old Stop evidence. [Compiled hub regression](../tests/linked/test_hub_clock_read_guard.py); no SD save.
+
 What a usable result looks like, so the owner can stop early:
 
 - **B1** reports MIDI (not `NOMIDI`), the product string names the Rhythm, and a held note
