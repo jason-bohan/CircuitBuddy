@@ -7,7 +7,7 @@
 #define KIT_PAGED_PCM 1
 #include "../../rhythm-companion/drum-engine.c"
 
-enum { DEMO_PAGES = 429 };
+enum { DEMO_PAGES = KIT_RAM_PAGES - 83 };   /* 83 Resample pages left free */
 static void fill_clips(uint8_t *occupied, unsigned count) {
     memset(occupied, 0, KIT_RAM_CLIP_PAGES);
     for (unsigned i = 0; i < count; ++i) occupied[(i * 73u + 19u) % KIT_RAM_CLIP_PAGES] = KIT_RAM_CLIP;
@@ -115,7 +115,7 @@ static void retire_in_two_threads(void) {
     unsigned clear = 0;
     assert(kit_ram_drain_at_block(&lease,count_clear,&clear) == lease.generation);
     assert(kit_ram_finish_drain(&lease,occupied,lease.generation));
-    assert(kit_ram_clip_space(occupied) == 374 && occupied[new_clip] == KIT_RAM_CLIP);
+    assert(kit_ram_clip_space(occupied) == KIT_RAM_CLIP_PAGES - 10 && occupied[new_clip] == KIT_RAM_CLIP);
 }
 static void clear_mixer(void *context) {
     ++*(unsigned *)context;
