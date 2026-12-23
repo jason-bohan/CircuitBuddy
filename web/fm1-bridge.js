@@ -248,7 +248,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     output.send(m);
   }
   const slots=engineSlots({fm:{send:sendRack},kit,report,lengthMode,onMode,hosted:formant,onReassign:hostedArp.retireSlot,onRack:data=>{keyboard.rack(data);mixerView.rack(data);mixerTypes=data.filter((_,i)=>i%3===0);output.send([...header,87,...data,247]);publishMixerRoutes();hostedArp.refresh();},
-    trackProtocol:()=>trackProtocol,transport:start=>recorder.transport(start),onJumpCR:job=>recorder.jumpCR(job),
+    trackProtocol:()=>trackProtocol,transport:start=>recorder.transport(start),onJumpCR:(job,confirmed)=>recorder.jumpCR(job,confirmed),
     readClip:(slot,rev,count)=>readPCM(input,output,rev,count,slot),
     writeClip:(slot,id,pcm,current)=>writeTrackPCM(input,output,slot,id,pcm,current)});
   let lastStopAt=null;

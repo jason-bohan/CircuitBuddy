@@ -243,16 +243,16 @@ export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()
   // Go CR from the FM-1 or the Rhythm's Note button (#504). Only the latest
   // request runs; Buddy Grid restarts in that slot's Note view.
   let jumpRequest=null;
-  function jumpCR(job){
-    const queued=jumpRequest;jumpRequest=job;if(queued)return kitJob;
+  function jumpCR(job,confirmed=()=>{}){
+    const queued=jumpRequest;jumpRequest={job,confirmed};if(queued)return kitJob;
     kitJob=kitJob.then(async()=>{
       const next=jumpRequest;jumpRequest=null;
       const {input,output}=ports();if(!input||!output)throw Error("Connect the Rhythm for Go CR.");
       if(take.state!=="idle")throw Error("Finish the WTS take before Go CR.");
       const io=jacquardPort(input,output);
-      await navigator.locks.request("circuitbuddy-rhythm-files",()=>io.view(next));
+      await navigator.locks.request("circuitbuddy-rhythm-files",()=>io.view(next.job));
       // A restart drops a custom drum layout: restore it when drums are idle.
-      restoreLayout=false;
+      restoreLayout=false;next.confirmed();
     }).catch(e=>{jumpRequest=null;report(e.message);});
     return kitJob;
   }
