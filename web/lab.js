@@ -2652,6 +2652,7 @@ function paintSampleRec(covered){
    const label=names[i]??(clip?(clip.external?"External take ":"Resample ")+(i+1):"Empty");
    button.dataset.slotState=names[i]||sampleRecSlots[i]?"occupied":"empty";
    button.setAttribute("aria-label","Slot "+(i+1)+": "+label);
+   button.title=i<names.length?"Bundled factory sound · protected":clip?"Browser recording · hold Clear and press this pad to remove it":"Empty browser slot";
    button.setAttribute("aria-pressed",String(sampleRecSlot===i));
    button.disabled=!!take;
  });
@@ -2670,6 +2671,16 @@ function paintSampleRec(covered){
    "Empty slot · up to "+resampleSeconds+" seconds";
  $("viewInfo").textContent="Sample Rec · "+(external?"External input":"Resample")+" · Slot "+(sampleRecSlot+1)+" · "+detail+
    (sampleRecMonitor?(sampleRecMonitor.pending?" · Monitor waiting for permission":" · Input monitor on"):"");
+}
+// Clear in this browser view only frees a transient capture. Bundled
+// sounds, any ongoing capture/export, and the actual Rhythm are untouched.
+function clearSampleRecSlot(i){
+ if(!clearHeld||sampleRecGrid.hidden||sampleRecTake||exportingResample)return;
+ if(i<names.length){msg("Factory sample protected · only browser takes can be cleared");return;}
+ if(!sampleRecSlots[i])return;
+ if(sampleRecSlot===i){sampleRecEpoch++;stopSampleRecPreview();}
+ sampleRecSlots[i]=null;
+ render();msg("Slot "+(i+1)+" cleared · ready to record");
 }
 async function selectSampleRecSlot(i,owner=null){
  if(sampleRecGrid.hidden||sampleRecTake)return;
@@ -2782,6 +2793,9 @@ for(let i=0;i<sampleRecSlots.length;i++){
  button.addEventListener("pointerdown",event=>{
    if(event.button!==0||pointer!==null||key!==null)return;
    heldPointerClick=false;
+   if(clearHeld){
+     heldPointerClick=true;event.preventDefault();clearSampleRecSlot(i);return;
+   }
    if(!canHold())return;
    heldPointerClick=true;
    event.preventDefault();button.setPointerCapture(event.pointerId);pointer=event.pointerId;begin();
@@ -2791,7 +2805,9 @@ for(let i=0;i<sampleRecSlots.length;i++){
    pointer=null;end();
  });
  button.addEventListener("keydown",event=>{
-   if(!canHold()||!["Enter","Space"].includes(event.code))return;
+   if(!["Enter","Space"].includes(event.code))return;
+   if(clearHeld){event.preventDefault();if(!event.repeat)clearSampleRecSlot(i);return;}
+   if(!canHold())return;
    event.preventDefault();
    if(!event.repeat&&key===null&&pointer===null){key=event.code;begin();}
  });
@@ -2804,6 +2820,7 @@ for(let i=0;i<sampleRecSlots.length;i++){
    // The click following a held-pad release is part of that same gesture,
    // even if another finger changed the audition mode while it was held.
    if(event.detail>0&&heldPointerClick){heldPointerClick=false;return;}
+   if(clearHeld){clearSampleRecSlot(i);return;}
    if(!canHold())void selectSampleRecSlot(i);
  };
 }
@@ -4790,6 +4807,10 @@ const cancelClear=bindHeldButton(clearKey,{
      if(!stockClickEnabled)stockMetronome.stop();
      msg(stockClickEnabled?"Metronome on":"Metronome off");render();
      return;
+   }
+   if(view==="SampleRec"&&!sampleRecGrid.hidden){
+     if(sampleRecTake||exportingResample){msg("Finish the current sample recording or export before clearing a slot");return;}
+     cancelDuplicateState();clearHeld=true;paintClear();return;
    }
    if((view==="Steps"&&!mixer.open)||stockStepPageAvailable()||stockMixerArrows()&&(mixerMacroPage==="pan"||stockMixerPersistence()&&!editingFill)||stockSendClearAvailable()||stockGridClearAvailable()){cancelDuplicateState();stockMacroClearGestures.clear();stockMixerClearFeedback.clear();clearHeld=true;paintClear();}
  },
