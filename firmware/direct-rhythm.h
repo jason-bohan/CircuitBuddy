@@ -99,6 +99,8 @@ static int hpf_read_done(void);
 static unsigned hpf_read_slot(void);
 static void hpf_reply(const uint8_t *h,unsigned n);
 static void hpf_poll(void);
+static void hpf_job_cut(void);
+static int hpf_busy(void);
 static void hpf_failed(void);
 static void hpf_reset(void);
 static void hpf_project(void);
@@ -714,7 +716,7 @@ static int direct_event(uint32_t pkt){
             direct.kit_ready=0;cb_direct_kit=1;cb_enter(CB_KIT);
         }
         if(direct.known_project && !direct.kit_ready && !direct.kit_loading && !direct.kit_pending && !direct_writing()){
-            if(direct.job!=DR_IDLE){direct_end();direct.quiet=plat_ms()+250;}
+            if(direct.job!=DR_IDLE && !hpf_busy()){hpf_job_cut();direct_end();direct.quiet=plat_ms()+250;}
             direct.kit_pending=1;cb_dirty=1;
         }
         cb_kit_dirty=1;return 1;
@@ -725,7 +727,7 @@ static int direct_event(uint32_t pkt){
         if(v>=1 && v<=8){direct.wanted=v;direct_cached(v-1);}
         else if(v>=9 && v<=15){
             direct.wanted=0;
-            if(direct.job!=DR_IDLE && !direct_writing()){direct_end();direct.quiet=plat_ms()+250;}
+            if(direct.job!=DR_IDLE && !direct_writing() && !hpf_busy()){hpf_job_cut();direct_end();direct.quiet=plat_ms()+250;}
         }
         return 1;
     }

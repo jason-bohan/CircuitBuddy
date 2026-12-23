@@ -57,9 +57,11 @@ struct hpf_state {
 };
 _Static_assert(sizeof(struct hpf_state) <= TRACK_BLOCK * 2, "the parts file state fits one pool page");
 static uint16_t hpf_page = HP_NONE;
+static int hub_layout_in_front(void);
 static int hub_layout_have(void);                    /* hub-layout.h: the saved kit layout */
 static unsigned hub_layout_byte(unsigned i);
 static void hub_layout_loaded(const uint8_t *l);
+static void hub_layout_project(void);
 
 
 /* ---- the rack (flags bit 3) ---- */
@@ -115,6 +117,26 @@ static void hpf_rack_loaded(const uint8_t *r){
         track_two_bass_session=plat_usb_session();track_two_bass_armed=1;
     }else if(r[0]!=4)track_two_bass_clear();
     if(hub_kind(hub_focus) && cb_page==CB_SLOT && cb_slot_number==hub_focus)cb_focus_slot(hub_focus,track_kind[hub_focus-2]);
+    cb_dirty=1;
+}
+
+/* Confirmed project boundary: absent/legacy/unreadable parts cannot inherit
+   the old project's engine choices or the hidden patches behind them. */
+static void hpf_rack_forget(void){
+    hub_release();
+    track_two_bass_clear();
+    t2_pick_close();
+    track_wts_patch[0]=(struct track_wts_patch){32,1,70};
+    bass_load(BASS_TRACK_TWO_SLOT,(const uint8_t[]){62,38,0,0},4);
+    for(unsigned i=0;i<6;i++){
+        if(track_kind[i])cb_assign_track(i+2,0);
+        track_wts_patch[i+1]=(struct track_wts_patch){32,1,70};
+        bass_load(i,(const uint8_t[]){62,38,0,0},4);
+        chord_lane[i].patch=(struct chord_patch){0,0,0,90};
+        fm_lane[i].patch=(struct fm_patch){1,64,0,48};
+        organ_settings(i,1,0);
+    }
+    if(hub_focus>=2 && hub_focus<=7 && cb_slot_number==hub_focus && cb_page!=CB_KIT)hub_open(hub_focus);
     cb_dirty=1;
 }
 
@@ -185,9 +207,10 @@ static unsigned hpf_read_slot(void){struct hpf_state *f=hpf(0);return f?f->slot[
 /* The Rhythm loaded a project: the parts in RAM were the old project's. */
 static void hpf_project(void){
     if(direct.job==DR_PART_WRITE)direct_fail("Project changed - parts not saved");
-    hp_clear();
+    hp_clear();hpf_rack_forget();hub_layout_project();
     struct hpf_state *f=hpf(1);
     if(!f)return;
+    if(f->load_pending==3){f->phase=HPF_IDLE;direct_status("Project changed - parts not saved");}
     if(f->phase<HPF_SAVE_SETTINGS || f->phase==HPF_VERIFY)f->phase=HPF_IDLE;
     f->load_pending=1;
 }
@@ -506,6 +529,13 @@ static void hpf_poll(void){
         if(f->wire>=f->wire_len)f->phase=HPF_BLOCK_ACK;
         return;
     }
+    if(f->load_pending==3 && direct.job==DR_IDLE && !direct.quiet){
+        f->load_pending=0;     /* explicit SAVE during the reply-drain quiet window */
+        if(!hpf_same_project(f)){
+            f->phase=HPF_IDLE;hpf_release();direct_status("Project changed - parts not saved");return;
+        }
+        direct_begin(DR_PART_SETTINGS);return;
+    }
     if(f->phase==HPF_VERIFY && f->load_pending==2 && direct.job==DR_IDLE && !direct.quiet){
         f->load_pending=0;
         if(!hpf_same_project(f)){
@@ -513,12 +543,13 @@ static void hpf_poll(void){
         }
         hpf_start_read(f,f->tried);return;
     }
-    /* A load waits for a stopped transport and for a Tracks 2-8 slot in front (parts matter
-       there, and other card jobs go first), or for the kit page while a saved kit layout waits:
-       the file may hold this project's layout, and hub-layout.h restores nothing until it is
-       read, so Kit alone must be able to read it (#764). */
-    if(!f->load_pending || direct.job!=DR_IDLE || direct.quiet || cb_led_transport || !direct.known_project ||
-       ((hub_focus<1 || hub_focus>7) && !(cb_page==CB_KIT && hub_layout_have())))return;
+    /* A load waits for a stopped transport, a Tracks 2-8 slot or Kit in front.
+       The idle Kit beacon can precede its focus message: let the first waveform
+       lookup (or explicit Kit editor) establish the view before reading parts.
+       A first Kit visit can have a layout on the card even without one in RAM. */
+    if(!f->load_pending || direct.job!=DR_IDLE || direct.quiet || direct.kit_pending || direct.wanted || cb_led_transport || !direct.known_project ||
+       ((hub_focus<1 || hub_focus>7) &&
+        !(hub_layout_in_front() && (cb_page==CB_KIT || direct.have_map))))return;
     if(f->load_pending==2){f->load_pending=0;hpf_start_read(f,f->tried);return;}
     f->load_pending=0;
     f->phase=HPF_LOAD_SETTINGS;f->pack=direct.pack;f->project=(uint8_t)direct.project;
@@ -558,11 +589,11 @@ static int hpf_save_pressed(void){
     struct hp_dir *d=hp_table(0);
     if(!direct.have_pack || !direct.known_project){direct_status("Reload the Rhythm project to save");return 1;}
     if(d && d->rec_state==HP_RECORDING){direct_status("Finish recording first");return 1;}
-    if(direct.job!=DR_IDLE || direct.quiet || hpf_busy()){direct_status("Rhythm busy - try again");return 1;}
+    if(direct.job!=DR_IDLE || hpf_busy() || (hpf(0) && hpf(0)->load_pending)){direct_status("Rhythm busy - try again");return 1;}
     struct hpf_state *f=hpf(1);
     if(!f){direct_status("Track RAM full");return 1;}
     f->phase=HPF_SAVE_SETTINGS;f->pack=direct.pack;f->project=(uint8_t)direct.project;
     direct_status("Saving parts");
-    direct_begin(DR_PART_SETTINGS);
+    if(direct.quiet)f->load_pending=3;else direct_begin(DR_PART_SETTINGS);
     return 1;
 }

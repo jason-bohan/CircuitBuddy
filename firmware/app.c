@@ -2643,6 +2643,8 @@ int app_expect(const char *what,int *got){
     if(!strcmp(what,"packs_highlight")){*got=live_packs.count?live_packs.ids[live_packs.cursor]:-1;return 1;}
     if(!strcmp(what,"direct_connected"))*got=direct.connected;
     else if(!strcmp(what,"direct_job"))*got=direct.job;
+    else if(!strcmp(what,"hub_save_waiting"))*got=hpf(0) && hpf(0)->load_pending==3;
+    else if(!strcmp(what,"hub_parts_listing"))*got=direct.job==DR_PART_LIST && hpf_phase()==HPF_LOAD_LIST;
     else if(!strcmp(what,"bp_ready"))*got=direct.bp_ready;
     else if(!strncmp(what,"hub_part_",9))*got=hp_probe(what+9);
     else if(!strncmp(what,"hub_rack_",9))*got=hpf_rack_probe(what+9);
