@@ -85,6 +85,45 @@ class WtsCommitHubChain(unittest.TestCase):
         cls.addClassCleanup(cls.folder.cleanup)
         cls.host = build_serve_host(cls.folder.name, hub=True)
 
+    def test_the_rhythms_rec_records_the_take_too(self):
+        # As in WtsCommitChain: the Rhythm's REC arms Track 2's WTS (Buddy Grid's AF 118 1), Play
+        # starts the pass, and REC again (AF 118 2) ends it and puts bar 1 on track 7.
+        c = Chain(self.host, {}, hub=True)
+        self.addCleanup(c.close)
+        c.pump(1500)
+        c.rhythm_tap(8); c.rhythm_tap(1); c.pump(3000)       # Sample, then WTS on number 2
+        c.rhythm_press(16); c.rhythm_press(16, False)        # Rec: arm
+        c.pump(200)
+        self.assertEqual(c.fm1_value("hub_part_rec"), 1, c.hub_log_text())
+        c.rhythm_start()
+        c.pump(250)
+        self.assertEqual(c.fm1_value("hub_part_rec"), 3, "recording with the clock")
+        for key in KEYS:
+            c.fm1_key(key, 100); c.pump(120); c.fm1_key(key, 0); c.pump(380)
+        c.rhythm_press(16); c.rhythm_press(16, False)        # Rec again: finish, commit bar 1
+        c.pump(3000)
+        self.assertEqual(c.fm1_value("hub_part_rec"), 4)
+        self.assertEqual(c.fm1_value("hub_part_notes"), 3)
+        self.assertEqual(c.rhythm.restarts, 1, c.hub_log_text())
+        self.assertEqual([t for t, _ in c.rhythm.pattern_writes], [TRACK7])
+        written = steps(c.rhythm.pattern_writes[0][1])
+        self.assertEqual([p for _, (p, _) in sorted(written.items())], [53 + key for key in KEYS])
+
+    def test_stop_ends_a_rhythm_rec_pass_once(self):
+        # Stop ends the pass (and Buddy Grid then sends AF 118 2): one commit, not two.
+        c = Chain(self.host, {}, hub=True)
+        self.addCleanup(c.close)
+        c.pump(1500)
+        c.rhythm_tap(8); c.rhythm_tap(1); c.pump(3000)
+        c.rhythm_press(16); c.rhythm_press(16, False); c.pump(200)
+        c.rhythm_start(); c.pump(250)
+        c.fm1_key(0, 100); c.pump(120); c.fm1_key(0, 0); c.pump(380)
+        c.rhythm_stop()
+        c.pump(3000)
+        self.assertEqual(c.fm1_value("hub_part_rec"), 4)
+        self.assertEqual(c.rhythm.restarts, 1, c.hub_log_text())
+        self.assertEqual([t for t, _ in c.rhythm.pattern_writes], [TRACK7])
+
     def record(self, c):
         """One FM-1 REC pass on Track 2's WTS, three keys half a beat apart; their pitches.
         (On the hub the FM-1 records its own keys: no USB notes go out to watch.)"""

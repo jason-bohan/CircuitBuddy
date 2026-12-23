@@ -374,6 +374,15 @@ static int hp_event(unsigned status,unsigned key,unsigned v){
     if(status==0xaf && key==119 && (v<9 || v-8u!=hub_focus))hp_drop_focus();
     if(status==0xaf && key==120 && direct.connected){hp_section_cue(v);return 1;}
     if(status==0xaf && key==109 && (v==1 || v==3))return hp_rec(hub_focus,v);
+    /* AF 118, Buddy Grid's record notice for Track 2's WTS (rhythm-companion/grid.c: 1 armed, 2 capture
+       off, 3 REC + PLAY), as web/jacquard-live.js gesture(v,"cr") takes it: 1 arms or ends a pass, 2 ends
+       one, 3 arms. A pass that ends writes bar 1 to track 7 (hub_wts_commit). */
+    if(status==0xaf && key==118 && hub_focus==1 && (v==1 || v==2 || v==3)){
+        struct hp_dir *d=hp_table(0);
+        const unsigned busy=d && d->rec_slot==1 && d->rec_state!=HP_IDLE;
+        if(v==1 || busy==(v==2))hp_rec(1,busy?1:v);
+        return 1;
+    }
     if(!hp_plays(hub_focus))return 0;
     if(status==0xad){
         // The dock owns the part. The guest's native WTS mailbox snapshot
