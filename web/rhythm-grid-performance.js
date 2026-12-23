@@ -1,5 +1,5 @@
-// Default pack's Beat Repeat, Reverser, Gater and Phaser slots; Vinyl remains unavailable.
-export const LATCH_PAD=16,GATER_PAD=27,BEAT_REPEAT_PAD=19,PHASER_PAD=29,REVERSER_PAD=23;
+// Default pack's sixteen performance slots; custom pack editing is separate.
+export const LATCH_PAD=16,GATER_PAD=27,BEAT_REPEAT_PAD=19,PHASER_PAD=29,REVERSER_PAD=23,VINYL_PAD=31;
 // Tempo divisions of one quarter-note beat (1/4, 1/8, 1/16, 1/32).
 export const GATER_DIVISIONS=Object.freeze({25:1,26:2,27:4,28:8});
 // Triplets are three/six repeats per quarter beat, rather than 2/4.
@@ -9,6 +9,8 @@ export const REVERSER_DIVISIONS=Object.freeze({23:1,24:4});
 export const REVERSER_LABELS=Object.freeze({23:"1/4",24:"1/16"});
 export const PHASER_VARIANTS=Object.freeze({29:1,30:2});
 export const PHASER_LABELS=Object.freeze({29:"Light",30:"Heavy"});
+export const VINYL_VARIANTS=Object.freeze({31:1,32:2});
+export const VINYL_LABELS=Object.freeze({31:"Light",32:"Heavy"});
 
 export class GridPerformance {
   latch=false;

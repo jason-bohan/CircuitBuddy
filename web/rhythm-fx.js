@@ -16,6 +16,12 @@ class RhythmGridFX extends AudioWorkletProcessor {
     this.low=[0,0];this.held=[0,0];
     this.phaseState=[new Float32Array(4),new Float32Array(4)];
     this.phaserVariant=0;this.phaserState=[new Float32Array(4),new Float32Array(4)];this.phaserFeedback=[0,0];
+    this.vinylVariant=0;this.vinylAge=0;
+    this.vinylSize=Math.ceil(sampleRate*.028)+2;
+    this.vinylHistory=[new Float32Array(this.vinylSize),new Float32Array(this.vinylSize)];
+    this.vinylBass=[0,0];this.vinylTone=[0,0];this.vinylCrackle=[0,0];
+    this.vinylSeed=new Uint32Array(2);
+    this.vinylHighPass=0;this.vinylLowPass=0;
     this.frame=0;this.phase=0;
     this.port.onmessage=({data})=>{
       if(data.bpm){this.beat=Math.round(sampleRate*60/data.bpm);return;}
@@ -24,6 +30,7 @@ class RhythmGridFX extends AudioWorkletProcessor {
         // Do not clear legacy FX's separate rolling-history semantics.
         this.repeatArmed=false;this.repeatStart=null;this.repeatHistoryFloor=this.frame;
         this.reverseArmed=false;this.reverseStart=null;
+        this.vinylVariant=0;
         return;
       }
       if(typeof data.performanceBeatRepeat==="boolean"){
@@ -56,6 +63,17 @@ class RhythmGridFX extends AudioWorkletProcessor {
         }
         return;
       }
+      if(typeof data.performanceVinyl==="boolean"){
+        const variant=data.performanceVinyl?(data.vinylVariant===2?2:1):0;
+        if(variant!==this.vinylVariant){
+          this.vinylVariant=variant;this.vinylAge=0;
+          this.vinylBass.fill(0);this.vinylTone.fill(0);this.vinylCrackle.fill(0);
+          this.vinylSeed[0]=0x51c1733;this.vinylSeed[1]=0x2e817914;
+          this.vinylHighPass=1-Math.exp(-2*Math.PI*(variant===2?140:50)/sampleRate);
+          this.vinylLowPass=1-Math.exp(-2*Math.PI*(variant===2?3000:6500)/sampleRate);
+        }
+        return;
+      }
       if(typeof data.performanceGater==="boolean"){
         if(!data.performanceGater)this.gaterStart=null;
         else {
@@ -80,9 +98,12 @@ class RhythmGridFX extends AudioWorkletProcessor {
     }
     this.repeatStart=this.frame;
   }
+  vinylRandom(ch){
+    return (this.vinylSeed[ch]=(Math.imul(this.vinylSeed[ch],1664525)+1013904223)>>>0)/4294967296;
+  }
   process(inputs,outputs){
     const input=inputs[0],out=outputs[0];
-    const performing=this.gaterStart!==null,cc=performing?44:(this.repeatArmed||this.reverseArmed||this.phaserVariant)?0:this.cc;
+    const performing=this.gaterStart!==null,cc=performing?44:(this.repeatArmed||this.reverseArmed||this.phaserVariant||this.vinylVariant)?0:this.cc;
     const slice=Math.max(1,Math.round(this.beat/(performing?this.gaterDivision:4)));
     for(let i=0;i<out[0].length;i++,this.frame++){
       if(this.repeatArmed&&this.repeatStart===null&&this.frame-this.repeatHistoryFloor>=this.repeatLength)this.captureRepeat();
@@ -96,6 +117,17 @@ class RhythmGridFX extends AudioWorkletProcessor {
       const pos=this.frame%this.size,within=(performing?this.frame-this.gaterStart:this.frame)%slice;
       const lfo=cc===46||cc===56||cc===60||this.phaserVariant?Math.sin(this.phase):0;
       this.phase=(this.phase+Math.PI/this.beat)%(2*Math.PI);
+      const vinylHeavy=this.vinylVariant===2,age=this.vinylAge;
+      let delayInt=0,frac=0,vinylPos=0,vinylAt=0;
+      if(this.vinylVariant){
+        // A modulated fractional delay gives real wow and flutter. Do not
+        // compute it on the dry path, and read only this activation's input.
+        const delay=sampleRate*(.009+(vinylHeavy?.0035:.0011)*Math.sin(2*Math.PI*.71*age/sampleRate)+
+          (vinylHeavy?.00028:.00007)*Math.sin(2*Math.PI*5.3*age/sampleRate));
+        delayInt=Math.floor(delay);frac=delay-delayInt;vinylPos=this.frame%this.vinylSize;
+        vinylAt=(vinylPos+this.vinylSize-delayInt)%this.vinylSize;
+        this.vinylAge++;
+      }
       for(let ch=0;ch<out.length;ch++){
         const x=(input[ch]||input[0])?.[i]||0,h=this.history[ch];
         h[pos]=x;
@@ -114,6 +146,19 @@ class RhythmGridFX extends AudioWorkletProcessor {
           let z=y+(heavy?.16:0)*this.phaserFeedback[ch];
           for(let j=0;j<state.length;j++){const next=state[j]-a*z;state[j]=z+a*next;z=next;}
           this.phaserFeedback[ch]=z;y=(1-wet)*y+wet*z;
+        }
+        if(this.vinylVariant){
+          // Separate stereo state, with no previous-project audio accessible
+          // until this activation has filled the needed fraction of the delay.
+          const tape=this.vinylHistory[ch];tape[vinylPos]=y;
+          if(age>=delayInt+1)y=(1-frac)*tape[vinylAt]+frac*tape[(vinylAt+this.vinylSize-1)%this.vinylSize];
+          this.vinylBass[ch]+=this.vinylHighPass*(y-this.vinylBass[ch]);
+          this.vinylTone[ch]+=this.vinylLowPass*(y-this.vinylBass[ch]-this.vinylTone[ch]);
+          const hiss=(2*this.vinylRandom(ch)-1)*(vinylHeavy?.009:.002);
+          if(this.vinylRandom(ch)<(vinylHeavy?32:8)/sampleRate)
+            this.vinylCrackle[ch]+=(this.vinylRandom(ch)<.5?-1:1)*(vinylHeavy?.065:.022);
+          this.vinylCrackle[ch]*=vinylHeavy?.93:.88;
+          y=(vinylHeavy?.87:.95)*this.vinylTone[ch]+hiss+this.vinylCrackle[ch];
         }
         switch(cc){
           case 39:

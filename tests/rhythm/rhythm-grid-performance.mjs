@@ -1,7 +1,7 @@
 import {strict as assert} from "node:assert";
 import {readFileSync} from "node:fs";
 import vm from "node:vm";
-import {GridPerformance,BEAT_REPEAT_DIVISIONS,BEAT_REPEAT_PAD,REVERSER_DIVISIONS,REVERSER_PAD} from "../../web/rhythm-grid-performance.js";
+import {GridPerformance,BEAT_REPEAT_DIVISIONS,BEAT_REPEAT_PAD,REVERSER_DIVISIONS,REVERSER_PAD,VINYL_VARIANTS,VINYL_PAD} from "../../web/rhythm-grid-performance.js";
 
 let Processor;
 vm.runInNewContext(readFileSync(new URL("../../web/rhythm-fx.js",import.meta.url),"utf8"),{
@@ -133,3 +133,15 @@ reversePads.toggleLatch();reversePads.press(23);reversePads.release(false,23);
 reversePads.press(24);reversePads.release(true,24);assert.equal(reversePads.activePad,23);
 reversePads.toggleLatch(true);assert(!reversePads.active);
 assert.deepEqual(reverseTransitions,[1,4,1,0]);
+
+// The two stock Vinyl variants are a separate family: a held fallback and
+// cancellation retain the prior latch without touching any other state.
+const vinylTransitions=[];
+const vinylPads=new GridPerformance((active,variant)=>vinylTransitions.push(active?variant:0),VINYL_VARIANTS,VINYL_PAD);
+vinylPads.press(31);vinylPads.press(32);vinylPads.release(false,32);vinylPads.release(false,31);
+assert.deepEqual(vinylTransitions.splice(0),[1,2,1,0]);
+vinylPads.toggleLatch();vinylPads.press(31);vinylPads.release(false,31);
+vinylPads.press(32);vinylPads.release(true,32);assert.equal(vinylPads.activePad,31);
+vinylPads.press(32);vinylPads.release(false,32);vinylPads.press(32);vinylPads.release(false,32);
+assert.deepEqual(vinylTransitions,[1,2,1,2,0]);
+assert(!vinylPads.active);
