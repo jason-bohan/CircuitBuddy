@@ -4318,7 +4318,12 @@ async function save(){if(cardBusy)return;
  if(cardMode){
    setCardBusy(true);msg("Saving "+songName+"…");
    // Omitting Rings preserves the card's lane. Undoing its first take must clear it.
-   const {revision}=await cardRequest("POST",JSON.stringify({revision:cardRevision,pattern:{...pattern,rings:part}}));cardRevision=revision;parkedStockGridLatch=stockGridFxLatch;unsaved=false;msg("Saved "+songName+" · revision "+revision);return revision;
+   const {revision}=await cardRequest("POST",JSON.stringify({revision:cardRevision,pattern:{...pattern,rings:part}}));
+   cardRevision=revision;parkedStockGridLatch=stockGridFxLatch;
+   // A live latch may be released or changed while the card writes. The
+   // acknowledged revision represents its original snapshot, not that edit.
+   const latchChanged=stockMixerPersistence()&&JSON.stringify(snapshotStockGridLatch()??emptyStockGridLatch())!==JSON.stringify(stockGridFxLatch??emptyStockGridLatch());
+   unsaved=latchChanged;msg("Saved "+songName+" · revision "+revision+(latchChanged?" · Unsaved Grid FX changes":""));return revision;
  }else{localStorage.setItem(storage,JSON.stringify(pattern));parkedStockGridLatch=stockGridFxLatch;msg("Saved in this browser");}
  }catch(e){msg(cardMode?"Could not save "+songName+" · "+e.message:"Browser storage unavailable");}
  finally{if(cardMode)setCardBusy(false);}}

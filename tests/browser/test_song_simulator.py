@@ -905,6 +905,48 @@ AudioRig.prototype.setRhythmSends = function(lane, sends) {
                 expect(page.locator("#status")).to_contain_text("revision 3")
                 self.assertEqual(call(url)["pattern"]["stockGridFxLatch"],expected)
 
+    @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"), "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
+    def test_stock_grid_latch_edit_during_save_remains_unsaved(self):
+        from playwright.sync_api import expect, sync_playwright
+        with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:
+            with pw.chromium.launch(executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None,
+                                    args=["--mute-audio"]) as browser:
+                call(url, backbeat())
+                page = browser.new_page(viewport={"width":1320,"height":1000})
+                page.goto(url+"/?card=sim&pattern=buddy-backbeat")
+                expect(page.locator("#status")).to_contain_text("revision 1")
+                page.get_by_role("button",name="Shift + Mixer · Grid FX",exact=True).click()
+                fx=page.locator("#fxpad")
+                latch=fx.get_by_role("button",name="Pad 16 · Latch")
+                fast=fx.get_by_role("button",name="Pad 27 · 1/16 Gater")
+                slow=fx.get_by_role("button",name="Pad 26 · 1/8 Gater")
+                latch.click();fast.click()
+                # Delay only delivery of the real successful SAVE response, so
+                # a second performance edit happens after A's snapshot was sent.
+                page.evaluate("""() => {
+                    const original=window.fetch.bind(window);
+                    window.deferGridSave=true;
+                    window.fetch=async (url,options)=>{
+                      const response=await original(url,options);
+                      if(window.deferGridSave&&options?.method==="POST"&&String(url).includes("/api/simulator/buddy-backbeat")){
+                        window.deferGridSave=false;
+                        await new Promise(resolve=>window.finishGridSave=resolve);
+                      }
+                      return response;
+                    };
+                }""")
+                page.locator("#save").evaluate("(b)=>b.click()")
+                page.wait_for_function("!!window.finishGridSave")
+                self.assertEqual(call(url)["pattern"]["stockGridFxLatch"]["pads"],[27])
+                slow.click()
+                expect(slow).to_have_attribute("aria-pressed","true")
+                page.evaluate("window.finishGridSave()")
+                expect(page.locator("#status")).to_contain_text("Unsaved Grid FX changes",timeout=1500)
+                self.assertEqual(call(url)["pattern"]["stockGridFxLatch"]["pads"],[27])
+                page.locator("#save").evaluate("(b)=>b.click()")
+                expect(page.locator("#status")).to_contain_text("revision 3")
+                self.assertEqual(call(url)["pattern"]["stockGridFxLatch"]["pads"],[26])
+
     def test_stock_mix_validation_rejects_invalid_values(self):
         pattern = backbeat()
         self.assertTrue(sim.valid_snapshot(pattern))
