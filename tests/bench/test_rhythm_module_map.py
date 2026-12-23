@@ -27,7 +27,7 @@ class ModuleMap(unittest.TestCase):
 
     def test_7474_sparse_and_duplicate_names_only_observe(self):
         names = ["02RAIN.MOD", "08ALT.MOD", "08BLUNT.MOD", "32LAST.MOD", "STARS.MOD"]
-        listing = sum((filename(i, name) for i, name in enumerate(names)), [])
+        listing = [cmd for i, name in enumerate(names) for cmd in filename(i, name)]
         sent = self.run_host(OPEN + version(7474) + status(5) + listing + status(5) +
                              listing + status(5) + ["expect module_count 5",
                              "expect module_pad1 3", "expect module_pad2 1",
@@ -70,7 +70,7 @@ class ModuleMap(unittest.TestCase):
         name0 = PICK + [3, 0, 247]
         # A same-count reopen can happen entirely between two status polls.
         # The scheduled name comparison must invalidate the old pad map.
-        status_passes = sum((["wait 510"] + status(1) for _ in range(5)), [])
+        status_passes = (["wait 510"] + status(1)) * 5
         sent = self.run_host(OPEN + version(7474) + status(1) + a + status(1) +
                              a + status(1) + ["expect module_pad8 1"] +
                              status_passes + b + ["expect module_count 0", "wait 510"] +
@@ -78,6 +78,20 @@ class ModuleMap(unittest.TestCase):
                              ["expect module_pad8 0", "expect module_pad9 1"])
         self.assertEqual(sent, [VER + [247], poll, name0, poll, name0, poll,
                                 *([poll]*5), name0, poll, name0, poll, name0, poll])
+
+    def test_blocked_status_poll_retires_map_until_fresh_listing(self):
+        old = filename(0, "08BLUNT.MOD")
+        new = filename(0, "09PAINT.MOD")
+        poll = PICK + [127, 247]
+        read = PICK + [3, 0, 247]
+        # The link stays up, but two packets cannot fit a three-packet poll.
+        sent = self.run_host(OPEN + version(7474) + status(1) + old + status(1) +
+                             old + status(1) + ["expect module_pad8 1", "usbh room 2",
+                             "wait 600", "expect module_count 0", "expect module_pad8 0",
+                             "usbh room -1", "wait 510"] + status(1) + new + status(1) +
+                             ["expect module_count 0"] + new + status(1) +
+                             ["expect module_pad8 0", "expect module_pad9 1"])
+        self.assertEqual(sent, [VER + [247]] + [poll, read, poll, read, poll] * 2)
 
     def test_disconnect_clears_and_rechecks_version(self):
         a = filename(0, "08BLUNT.MOD")

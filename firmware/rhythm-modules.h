@@ -145,5 +145,8 @@ static void modules_tick(void){
     }
     if((int32_t)(now-modules.next_poll)<0 || modules.note==RM_UNSUPPORTED ||
        direct.job!=DR_IDLE || direct.quiet || direct.close_pending)return;
-    modules_request(modules.verified?RM_STATUS:RM_VERSION);
+    /* An unsent poll has no reply deadline. Retire the map and retry
+       with the same delay as a timed-out read. */
+    if(!modules_request(modules.verified?RM_STATUS:RM_VERSION))
+        modules_wait(RM_READ_ERROR);
 }
