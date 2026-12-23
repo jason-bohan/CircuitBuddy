@@ -123,10 +123,46 @@ class OperationsTest(unittest.TestCase):
     def test_extract_joins_a_load_split_after_its_count(self):
         boot1 = list(range(100, 140))
         lines = ["M 0 boot", f"G 1 D 18 {1 << 24:x}"] + byte_lines(2, words(40))
-        lines += byte_lines(3, words(0, *boot1)) + [f"G 6 D 18 {1 << 8:x}"]
+        lines += byte_lines(30, words(0, *boot1)) + [f"G 31 D 18 {1 << 8:x}"]
         boots, _, times = dsp_trace.extract(list(dsp_trace.parse(lines)))
         self.assertEqual(boots[1], [40, 0, *boot1])
-        self.assertEqual(times[1], [2] + [3] * 41)
+        self.assertEqual(times[1], [2] + [30] * 41)
+
+    def test_boot_spans_gaps_inside_words_and_preserves_replay(self):
+        block = [8, 0x1234, *range(8)]
+        data = words(*block)
+        lines = ["M 0 boot", "G 1 D 18 2000000"] + byte_lines(2, data[:2])
+        lines += byte_lines(30, data[2:10]) + byte_lines(60, data[10:])
+        lines += ["G 61 D 18 200", "M 70 play"] + byte_lines(80, words(0x123456))
+        events = list(dsp_trace.parse(lines))
+        boots, after, times, transfers = dsp_trace.extract(events, with_transfers=True)
+        self.assertEqual(boots, {0: block, 1: []})
+        self.assertEqual(times[0], [2, 30, 30, 30] + [60] * 6)
+        self.assertEqual(after, [(80, False, 0x123456)])
+        self.assertEqual(transfers, [(80, 80, False, bytes(words(0x123456)))])
+        self.assertEqual(dsp_trace.decode_events(events)[0]["bootstrap_blocks"],
+                         [{"count": 8, "address": "1234", "select": "PD9"}])
+
+    def test_split_payload_is_not_decoded_as_another_load(self):
+        lines = ["M 0 boot", "G 1 D 18 2000000"] + byte_lines(2, words(10, 0))
+        lines += byte_lines(30, words(8, 0, *range(8)))
+        report = dsp_trace.decode_events(list(dsp_trace.parse(lines)))
+        self.assertEqual(report[0]["bootstrap_blocks"], [{"count": 10, "address": "0000", "select": "PD9"}])
+
+    def test_split_load_cannot_cross_select_release_or_command_strobe(self):
+        for edge in ("100", "2000000", "1", "10000"):
+            with self.subTest(edge=edge):
+                lines = ["M 0 boot", "G 1 D 18 1000000"] + byte_lines(2, words(8))
+                lines += [f"G 3 D 18 {edge}"] + byte_lines(4, words(0, *range(8)))
+                boots, after, _ = dsp_trace.extract(list(dsp_trace.parse(lines)))
+                self.assertEqual(boots, {0: [], 1: []})
+                self.assertEqual(len(after), 10)
+
+    def test_large_truncated_load_does_not_trigger_unframed_fallback(self):
+        lines = ["M 0 boot", "G 1 D 18 1000000"] + byte_lines(2, words(1100, 0, *range(500)))
+        lines += ["G 3 D 18 100"] + byte_lines(4, words(*range(500, 1100)))
+        report = dsp_trace.decode_events(list(dsp_trace.parse(lines)))
+        self.assertEqual(report[0]["bootstrap_blocks"], [])
 
     def test_boot_values_hidden(self):
         lines = [l.replace("M 0 note on", "M 0 boot") for l in self.trace()]
