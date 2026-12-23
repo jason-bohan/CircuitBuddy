@@ -204,7 +204,9 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
       let device=await settings(!!reset);
       if(current!==epoch)return;
       if(device.id!==id)throw packMismatchError("Open the saved project's pack on the Rhythm.",device);
-      const list=await rhythmDirectory(access,id),image=await fetchRhythmProject(access,id,project);
+      const list=await rhythmDirectory(access,id);
+      if(current!==epoch)return;
+      const image=await fetchRhythmProject(access,id,project);
       if(current!==epoch)return;
       if(image.length!==0x29484||String.fromCharCode(...image.slice(0,4))!=="RUSE")
         throw Error("Choose a native Rhythm user project.");
@@ -249,7 +251,10 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
       report("Choose the current Rhythm project under Rhythm kit to follow its drums.");
   }
   async function assign(id){
-    forget();const current=epoch,list=await rhythmDirectory(access,id),device=await settings(true);
+    forget();
+    const current=epoch,list=await rhythmDirectory(access,id);
+    if(current!==epoch)return;
+    const device=await settings(true);
     if(current!==epoch)return;
     if(!list.length)throw Error("This pack has no samples.");
     if(device.id!==id)throw packMismatchError("Choose the pack currently active on the Rhythm.",device);
