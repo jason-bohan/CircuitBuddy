@@ -4180,11 +4180,14 @@ function auditionMutedStep(n){
      rig.drum(sound,velocity,rig.ctx.currentTime,macro,lane,playback);
  }).catch(()=>msg("Audio unavailable"));
 }
+const stockStepModifierEditor=()=>inStockStepEditor()&&view!=="PatternSettings"&&!stockStepGrid.hidden;
+const stepModifierActive=()=>clearHeld||clearNext||duplicateHeld||duplicateArmed;
 function selectStockStep(i,owner,shift=false){
- if(!inStockStepEditor()||stockStepGrid.hidden||clearHeld||duplicateHeld)return;
+ if(!inStockStepEditor()||stockStepGrid.hidden||cardBusy)return;
  const col=stockStepPageBase()+i,n=tr*stride+col;
  if(view==="PatternSettings"){
-   if(cardBusy||col>=Math.min(32,stockLength(tr)))return;
+   // Bounds are not step triggers: a held step modifier may not change them.
+   if(stepModifierActive()||col>=Math.min(32,stockLength(tr)))return;
    const {start,end}=stockRange(tr),track=tracks[tr],startMode=shiftHeld()||shift;
    if(startMode?col>end:col<start){msg("Pattern start must be on or before the end.");return;}
    // Replace both values when the hidden 32-step bounds would conflict.
@@ -4197,6 +4200,7 @@ function selectStockStep(i,owner,shift=false){
    }
    dirty();render();return;
  }
+ if(handleStepModifiers(n,tr))return;
  // Trigger independently of the editor hold owner: another held pad does not
  // prevent a second manual hit. Selection/edit ownership remains unchanged.
  const manual=mutedStepPerformance();
@@ -4255,7 +4259,10 @@ for(let i=0;i<32;i++){
    stockStepControls.push(p);
    // A simultaneous pointer press must not blur a keyboard-held step.
    p.onpointerdown=e=>{if(stockStepPress)e.preventDefault();};
-   p.onclick=()=>view==="PatternSettings"?editStockPlayOrder(slot):view==="Velocity"?editStepVelocity(stockVelocityLevel(slot)):view==="Gate"?editGate(slot+1):view==="MicroStep"?editMicroStep(slot):editProbability(slot+1);
+   p.onclick=()=>{
+     if(stepModifierActive())return; // only the upper step pads accept a step modifier
+     return view==="PatternSettings"?editStockPlayOrder(slot):view==="Velocity"?editStepVelocity(stockVelocityLevel(slot)):view==="Gate"?editGate(slot+1):view==="MicroStep"?editMicroStep(slot):editProbability(slot+1);
+   };
  }
 }
 function editStockPlayOrder(slot){
@@ -4282,10 +4289,14 @@ function paintStockStepEditor(covered){
  const lane=tracks[tr],base=stockStepPageBase(),level=probabilityLevel(hit),mask=microStepMask(hit),manual=mutedStepPerformance();
  stockStepPads.forEach((p,i)=>{
    const n=tr*stride+base+i,hit=editorStep(n),label="Step "+(base+i+1);
-   const playable=manual&&hit.on&&!hit.muted;
-   p.title=label+(playable?" · Play muted track hit":"");p.setAttribute("aria-label",label);p.textContent=String(base+i+1);
-   if(playable){p.dataset.manualStep="true";p.setAttribute("aria-description","Manual hit; track sequencer muted");}
-   else{delete p.dataset.manualStep;p.removeAttribute("aria-description");}
+   const playable=manual&&hit.on&&!hit.muted,copying=!pattern&&duplicateSource?.index===n;
+   p.title=label+(playable?" · Play muted track hit":"")+(copying?" · Copy source":"");p.setAttribute("aria-label",label);p.textContent=String(base+i+1);
+   if(playable)p.dataset.manualStep="true";else delete p.dataset.manualStep;
+   p.dataset.copy=String(copying);
+   p.style.outline=copying?"2px solid #8ce5a6":"";
+   p.style.outlineOffset=copying?"2px":"";
+   const description=[playable?"Manual hit; track sequencer muted":"",copying?"Copy source":""].filter(Boolean).join("; ");
+   if(description)p.setAttribute("aria-description",description);else p.removeAttribute("aria-description");
    p.style.setProperty("--ink",lane.color);
    p.classList.toggle("on",hit.on);
    p.classList.toggle("head",laneCursor(tr)===base+i);
@@ -4823,13 +4834,14 @@ gridFxShortcut.onclick=openGridFX;
 const clearShortcut=el("button",document.querySelector(".rhythm-side > .controls"),"","Clear next step");
 clearShortcut.type="button";
 clearShortcut.title="Mouse and keyboard aid: arm one step, or press Esc to cancel";
-clearShortcut.onclick=()=>{if((view==="Steps"||view==="KeyboardNote")&&!mixer.open){cancelDuplicateState();clearNext=!clearNext;paintClear();}};
+const stepShortcutAvailable=()=>!mixer.open&&!cardBusy&&(view==="Steps"||view==="KeyboardNote"||stockStepModifierEditor());
+clearShortcut.onclick=()=>{if(stepShortcutAvailable()){cancelDuplicateState();clearNext=!clearNext;paintClear();}};
 paintClear();
 const duplicateShortcut=el("button",document.querySelector(".rhythm-side > .controls"),"","Duplicate steps");
 duplicateShortcut.type="button";
 duplicateShortcut.title="Mouse and keyboard aid: pick a source and destinations on one lane; click again or press Esc to finish";
 duplicateShortcut.onclick=()=>{
- if((view!=="Steps"&&view!=="KeyboardNote")||mixer.open||shiftHeld()||cardBusy)return;
+ if(!stepShortcutAvailable()||shiftHeld())return;
  const armed=!duplicateArmed;
  cancelStepModifiers();duplicateArmed=armed;paintDuplicate();
 };
