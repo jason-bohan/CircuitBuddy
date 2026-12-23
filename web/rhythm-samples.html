@@ -240,6 +240,7 @@ function syncClearActions(info){
   clearPatternsBtn.disabled=fullClearBtn.disabled=!scope;
   undoClearBtn.hidden=undoClearBtn.disabled=!canUndo;
   const hint=!bridgeLinkWarning.hidden ? "Reconnect the bridge before clearing a Buddy project."
+    : info?.following && info.copyingResample ? "Wait for the FM-1 resample to finish copying before clearing or undoing."
     : scope ? "Buddy arrangement only. This does not erase patterns on Circuit Rhythm."
       : "Follow a Rhythm project before clearing its Buddy arrangement.";
   if(projectClearHint.textContent!==hint)projectClearHint.textContent=hint;

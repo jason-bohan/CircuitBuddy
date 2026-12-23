@@ -1,5 +1,6 @@
+import {CB_SYSEX_HEADER, cbSysex} from "./sysex.js";
 // Sound numbers are stable pattern addresses. Pad order and pack sample IDs are independent.
-export const kitHeader = [240,125,67,66];
+export const kitHeader = CB_SYSEX_HEADER;
 export const inRange = (n,limit) => Number.isInteger(n) && n>=0 && n<limit;
 
 export function placePads(shape,anchor){
@@ -26,8 +27,8 @@ export function checkKit(k){
 export const kitShape={start:{min:0,max:127,plain:0},cutoff:{min:0,max:127,plain:127},drive:{min:0,max:127,plain:0}};
 export function hitPacket(pack,sample,velocity,start=0,cutoff=127,drive=0){
   if(!inRange(pack,32)||!inRange(sample,128)||!inRange(velocity,128)||!velocity||!inRange(start,128)||!inRange(cutoff,128)||!inRange(drive,128))return null;
-  if(drive)return [...kitHeader,88,pack,sample,velocity,start,cutoff,drive,247];
-  if(start===0 && cutoff===127)return [...kitHeader,88,pack,sample,velocity,247];
-  return [...kitHeader,88,pack,sample,velocity,start,cutoff,247];
+  if(drive)return cbSysex(88,pack,sample,velocity,start,cutoff,drive);
+  if(start===0 && cutoff===127)return cbSysex(88,pack,sample,velocity);
+  return cbSysex(88,pack,sample,velocity,start,cutoff);
 }
 

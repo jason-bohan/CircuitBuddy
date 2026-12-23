@@ -1,7 +1,8 @@
 // Native Rhythm Track 8 controls and a deliberately opt-in MIDI return.
 // Arrhythmia owns note timing. This bridge never reflects returned notes back.
+import {CB_SYSEX_HEADER, cbSysex} from "./sysex.js";
 import {createArpSession} from "./rhythm-native-arp.js";
-const header=[240,125,67,66,112],fields=["flags","mode","rate","octaves","gate"];
+const header=[...CB_SYSEX_HEADER,112],fields=["flags","mode","rate","octaves","gate"];
 const max=[3,4,5,2,3];
 const byte=(n,limit=127)=>Number.isInteger(n)&&n>=0&&n<=limit;
 const writable=r=>r?.status==="OK" && ["OK","EMPTY"].includes(r.block) && r.record!=="INVALID_OR_NOT_WRITABLE";
@@ -64,7 +65,7 @@ export function hostedArpPanel({sendPanel,source,focus,target,onReturn=()=>{}}){
     const retireIfOff=reply=>{
       if(reply?.status==="OK" && !(reply.config.flags&1))disable();
     };
-    const send=(state,config)=>sendPanel([...header,op,1,slot,8,...tag,state,...(config?fields.map(f=>config[f]):[]),247]);
+    const send=(state,config)=>sendPanel(cbSysex(112,op,1,slot,8,...tag,state,...(config?fields.map(f=>config[f]):[])));
     void (async()=>{
       try{
         let {reply}=await arp.request(work.connection,work.ctx,"status");

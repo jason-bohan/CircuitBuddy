@@ -141,3 +141,16 @@ export function createArpSession({ send, setTimer = setTimeout, clearTimer = cle
     };
 }
 
+// BDY-02: Mixer + Note emits status 0xaf, control 92 (0x5c), value = 0-based slot.
+// Accept only when the reply slot matches current focus and that slot is Bass.
+export function shouldOpenNativeBassArp({ slot, focusedSlot, focusedEngine } = {}) {
+    return Number.isInteger(slot) && slot >= 0 && slot < 8 &&
+        slot === focusedSlot && focusedEngine === 'Bass';
+}
+
+export function acceptNativeBassArpChord(word, focus) {
+    if (!Number.isInteger(word) || (word & 0xffff) !== 0x5caf) return false;
+    return shouldOpenNativeBassArp({ slot: (word >>> 16) & 0x7f, ...focus });
+}
+
+

@@ -8,5 +8,7 @@
 
 Keep the extracted folder together. The project includes the font and the assets it needs to build. This is a source download, not an installable IPA or TestFlight build. Free Personal Team signing does not require a paid developer membership; Apple may require reinstalling from Xcode after seven days. See [Apple's Personal Team guide](https://developer.apple.com/help/account/basics/about-your-developer-account/).
 
-Source commit: `e6acb0a47be79976c8388f690d1efea32b2e7f05`
-SHA-256: `41ee0f7443f67fc2ae48441a0714187606c9d05a6813c475ff7c52fd64cf5389`
+Source commit: `1edbf9eeeeecb34276b080fc80721acc65a73beb`
+SHA-256: `dcc56e9d3302c5edcb10d0ec3a29dd7565fda4f499cb564166ff08de0dd4fc22`
+
+**Maintainers:** after committing app or included asset changes, run `python tools/package_iphone_source.py pack --source HEAD` from a checkout with the pinned `platform/fm1-base` submodule. Commit the refreshed ZIP and README. `python tools/package_iphone_source.py verify` checks the actual download against the checkout, and the unsigned iOS CI builds that extracted copy rather than silently using the repository source.

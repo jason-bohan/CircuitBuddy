@@ -37,9 +37,28 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/rhythm-renode"))
 sys.path.insert(0, str(ROOT / "tools"))
-from rhythm_card import project as native_project
+try:
+    from tools.rhythm_card import project as native_project
+    from tools.rhythm_sysex import (
+        RHYTHM_FILE_SYSEX_ID,
+        build_file_sysex,
+        decode_u32_nibbles,
+        encode_u32_nibbles,
+        pack_7bit,
+        unpack_7bit,
+    )
+except ImportError:
+    from rhythm_card import project as native_project
+    from rhythm_sysex import (
+        RHYTHM_FILE_SYSEX_ID,
+        build_file_sysex,
+        decode_u32_nibbles,
+        encode_u32_nibbles,
+        pack_7bit,
+        unpack_7bit,
+    )
 
-FILE = [0xF0, 0x00, 0x20, 0x29, 0x01, 0x63, 0x03]
+FILE = [0xF0, *RHYTHM_FILE_SYSEX_ID]
 CARD = ROOT / "build/file-replace/card.img"
 PACK_DIR = "01_CB Probe"
 TICK = 20
@@ -56,33 +75,10 @@ def wav(frames, tag=b"", rate=48000):
     return b"RIFF" + struct.pack("<I", len(body)) + body
 
 
-def hex_digits(n):
-    return [(n >> (28 - 4 * i)) & 15 for i in range(8)]
-
-
-def nibbles(values):
-    out = 0
-    for v in values:
-        out = out * 16 + v
-    return out
-
-
-def encode_block(data):
-    out = []
-    for i in range(0, len(data), 7):
-        part = data[i:i + 7]
-        out.append(sum((b >> 7) << j for j, b in enumerate(part)))
-        out += [b & 127 for b in part]
-    return out
-
-
-def unpack(data):
-    out = bytearray()
-    for i in range(0, len(data), 8):
-        for j in range(1, 8):
-            if i + j < len(data):
-                out.append(data[i + j] | (((data[i] >> (j - 1)) & 1) << 7))
-    return bytes(out)
+hex_digits = encode_u32_nibbles
+nibbles = decode_u32_nibbles
+encode_block = pack_7bit
+unpack = unpack_7bit
 
 
 def build_card(path=CARD):
@@ -124,7 +120,7 @@ class Files:
         self.log = []
 
     def _io(self, body):
-        got = self._send(FILE + body + [0xF7])
+        got = self._send(build_file_sysex(body[0], body[1:]))
         self.log.append({"sent": body[:12], "len": len(body)})
         return [m for m in got if m[:7] == FILE]
 

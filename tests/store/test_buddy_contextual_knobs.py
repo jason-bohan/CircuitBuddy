@@ -65,12 +65,12 @@ AudioRig.prototype.drum=function(sound,velocity,at,macro,lane){
                      "Install Unicorn and set CB_BROWSER_BUDDY_KNOBS_TEST to run Chromium")
 class BuddyContextualKnobs(unittest.TestCase):
     @contextmanager
-    def panel(self,allow_save=False):
+    def panel(self,allow_save=False,pattern=None):
         from playwright.sync_api import expect, sync_playwright
 
         with tempfile.TemporaryDirectory() as card, sync_playwright() as pw:
             folder = Path(card, "00_Buddy", "Buddy Backbeat")
-            original = sim.new_backbeat()
+            original = sim.new_backbeat() if pattern is None else pattern
             sim.project_store.save(folder, original, sim.IDENTITY)
             def saved_bytes():
                 return {p.relative_to(folder): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
@@ -364,25 +364,122 @@ class BuddyContextualKnobs(unittest.TestCase):
             expect(slider).to_have_attribute("aria-valuetext","Hat Start 1")
 
 
-    def test_held_kit_start_refuses_live_fill(self):
+    def test_held_kit_fill_lock_is_section_local_and_saved(self):
+        import re
         from playwright.sync_api import expect
-        with self.panel() as (page,rhythm,knob,receipts,_,__):
+        with self.panel(allow_save=True) as (page,rhythm,knob,receipts,_,__):
             slider=knob.locator("input")
+            drive=rhythm.get_by_role("slider",name="Drive",exact=True)
+            cutoff=rhythm.get_by_role("slider",name="Cutoff",exact=True)
             self.sample(rhythm);self.number(rhythm,1).click()
             expect(slider).to_have_attribute("aria-valuetext","Kick Start 0")
             rhythm.get_by_role("button",name="Play",exact=True).click()
             page.get_by_role("button",name="Cue Fill",exact=True).click()
             expect(page.locator("#cueStatus")).to_contain_text("Live: Fill",timeout=7000)
             kick=rhythm.get_by_role("button",name="Row 3 pad 5",exact=True)
-            kick.hover();page.mouse.down()
+            kick.dispatch_event("keydown",{"key":"Enter"})
+            try:
+                expect(slider).to_have_attribute("aria-valuetext",re.compile(r"Kick Fill LOCK step (1|9|11) Start 0"))
+                step=int(slider.get_attribute("aria-valuetext").split()[-3])-1
+                slider.press("End");drive.press("End");cutoff.press("Home")
+                expect(slider).to_have_attribute("aria-valuetext",f"Kick Fill LOCK step {step+1} Start 16")
+                expect(drive).to_have_attribute("aria-valuetext",f"Kick Fill LOCK step {step+1} Drive 16")
+                expect(cutoff).to_have_attribute("aria-valuetext",f"Kick Fill LOCK step {step+1} Cutoff 111")
+                self.assertTrue(receipts)
+                before=page.evaluate("startTrace.drums.length")
+                page.wait_for_function("n=>startTrace.drums.slice(n).some(x=>x.lane===0&&x.offset===16/256&&x.drive!==null)",arg=before,timeout=7000)
+                fill_hits=page.evaluate("n=>startTrace.drums.slice(n).filter(x=>x.lane===0)",before)
+                locked=next(x for x in fill_hits if x["offset"]==16/256 and x["drive"] is not None)
+                self.assertGreater(locked["drive"],.25)
+                self.assertTrue(all(x["offset"] in (0,16/256) for x in fill_hits))
+            finally:
+                kick.dispatch_event("keyup",{"key":"Enter"})
+            expect(slider).to_have_attribute("aria-valuetext","Kick Start 0")
+            page.get_by_role("button",name="Cue Verse",exact=True).click()
+            expect(page.locator("#cueStatus")).to_contain_text("Next: Verse")
+            kick.dispatch_event("keydown",{"key":"Enter"})
+            try:
+                expect(slider).to_have_attribute("aria-valuetext",re.compile(r"Kick Fill LOCK step (1|9|11) Start (0|16)"))
+                expect(page.locator("#cueStatus")).to_contain_text("Live: Verse",timeout=7000)
+                expect(slider).to_be_disabled()
+                expect(drive).to_be_disabled()
+                expect(cutoff).to_be_disabled()
+                count=len(receipts)
+                slider.evaluate("e=>{e.value=32;e.dispatchEvent(new Event('input',{bubbles:true}));}")
+                self.assertEqual(len(receipts),count)
+            finally:
+                kick.dispatch_event("keyup",{"key":"Enter"})
+            expect(slider).to_have_attribute("aria-valuetext","Kick Start 0")
+            before=page.evaluate("startTrace.drums.length")
+            page.wait_for_function("n=>startTrace.drums.slice(n).filter(x=>x.lane===0).length>=3",arg=before,timeout=7000)
+            verse=page.evaluate("n=>startTrace.drums.slice(n).filter(x=>x.lane===0)",before)
+            self.assertTrue(all(x["offset"]==0 and x["drive"] is None for x in verse),verse)
+            self.assertLess(locked["cutoff"],verse[0]["cutoff"])
+            rhythm.get_by_role("button",name="Stop",exact=True).click()
+            expect(rhythm.get_by_role("button",name="Setup Save",exact=True)).to_be_enabled()
+            before=page.evaluate("fetch('/api/simulator/buddy-backbeat').then(r=>r.json())")
+            self.assertEqual(before["revision"],1)
+            rhythm.get_by_role("button",name="Setup Save",exact=True).click()
+            expect(rhythm.locator("output").last).to_contain_text("Saved Buddy Backbeat")
+            saved=page.evaluate("fetch('/api/simulator/buddy-backbeat').then(r=>r.json())")
+            self.assertEqual(saved["revision"],2)
+            self.assertEqual(saved["pattern"]["steps"],before["pattern"]["steps"])
+            self.assertEqual(saved["pattern"]["tracks"],before["pattern"]["tracks"])
+            fills=saved["pattern"]["fillEdits"]
+            self.assertEqual([(i,h) for i,h in enumerate(fills) if h is not None],[(step,dict(on=True,velocity=96,repeats=1,buddyKitStart=16,buddyKitDrive=16,buddyKitCutoff=111))])
+            rhythm.get_by_role("button",name="Reload Buddy Backbeat",exact=True).click()
+            expect(rhythm.locator("output").last).to_contain_text("Drum Kit")
+            self.sample(rhythm);self.number(rhythm,1).click()
+            rhythm.get_by_role("button",name="Play",exact=True).click()
+            before=page.evaluate("startTrace.drums.length")
+            page.get_by_role("button",name="Cue Fill",exact=True).click()
+            expect(page.locator("#cueStatus")).to_contain_text("Live: Fill",timeout=7000)
+            page.wait_for_function("n=>startTrace.drums.slice(n).some(x=>x.lane===0&&x.offset===16/256&&x.drive!==null)",arg=before,timeout=7000)
+            rhythm.get_by_role("button",name="Stop",exact=True).click()
+
+
+    def test_fill_generated_hit_can_lock_but_empty_lane_cannot_edit_base(self):
+        import re
+        from playwright.sync_api import expect
+        pattern=sim.new_backbeat()
+        pattern["patternLength"]=32
+        for step in pattern["steps"][64:128]:
+            step["on"]=False
+        with self.panel(allow_save=True,pattern=pattern) as (page,rhythm,knob,receipts,_,__):
+            slider=knob.locator("input")
+            self.sample(rhythm);self.number(rhythm,1).click()
+            rhythm.get_by_role("button",name="Play",exact=True).click()
+            page.get_by_role("button",name="Cue Fill",exact=True).click()
+            expect(page.locator("#cueStatus")).to_contain_text("Live: Fill",timeout=7000)
+            hat=rhythm.get_by_role("button",name="Row 3 pad 7",exact=True)
+            hat.dispatch_event("keydown",{"key":"Enter"})
             try:
                 expect(slider).to_be_disabled()
+                count=len(receipts)
                 slider.evaluate("e=>{e.value=16;e.dispatchEvent(new Event('input',{bubbles:true}));}")
-                self.assertEqual(receipts,[])
+                self.assertEqual(len(receipts),count)
             finally:
-                page.mouse.up()
-            expect(slider).to_have_attribute("aria-valuetext","Kick Start 0")
+                hat.dispatch_event("keyup",{"key":"Enter"})
+            expect(slider).to_have_attribute("aria-valuetext","Hat Start 0")
+            snare=rhythm.get_by_role("button",name="Row 3 pad 6",exact=True)
+            snare.dispatch_event("keydown",{"key":"Enter"})
+            try:
+                expect(slider).to_have_attribute("aria-valuetext",re.compile(r"Snare Fill LOCK step (14|15|16) Start 0"))
+                step=int(slider.get_attribute("aria-valuetext").split()[-3])-1
+                slider.press("End")
+                expect(slider).to_have_attribute("aria-valuetext",f"Snare Fill LOCK step {step+1} Start 16")
+            finally:
+                snare.dispatch_event("keyup",{"key":"Enter"})
+            expect(slider).to_have_attribute("aria-valuetext","Snare Start 0")
+            before=page.evaluate("startTrace.drums.length")
+            page.wait_for_function("n=>startTrace.drums.slice(n).some(x=>x.lane===1&&x.offset>0)",arg=before,timeout=7000)
             rhythm.get_by_role("button",name="Stop",exact=True).click()
+            rhythm.get_by_role("button",name="Setup Save",exact=True).click()
+            expect(rhythm.locator("output").last).to_contain_text("Saved Buddy Backbeat")
+            saved=page.evaluate("fetch('/api/simulator/buddy-backbeat').then(r=>r.json())")["pattern"]
+            self.assertEqual(saved["steps"],pattern["steps"])
+            self.assertEqual(saved["tracks"],pattern["tracks"])
+            self.assertEqual([(i,h) for i,h in enumerate(saved["fillEdits"]) if h is not None],[(16+step,dict(on=True,velocity=[68,86,108][step-13],repeats=1,buddyKitStart=16))])
 
 
     def test_held_kit_cutoff_and_drive_affect_only_the_real_target_hit(self):

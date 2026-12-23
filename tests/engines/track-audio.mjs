@@ -42,6 +42,41 @@ const select=(rack,i)=>rack.receiveCR([175,119,i+8]);
 const assign=(rack,i,type)=>{select(rack,i);rack.receiveFM([...tag,66,i,type,247]);};
 const announce=(rack,i,rev)=>{const n=original.get(i).length;rack.receiveFM([...tag,75,i,rev,0,n&127,n>>7,0,247]);};
 
+// A capture still belongs to the current rack until its PCM reaches the draft.
+{
+  let finish,fail;
+  const drafts=new Map(),messages=[];
+  const pending=engineSlots({kit,fm:{send:m=>messages.push(m)},report:()=>{},
+    storage:{getItem:k=>drafts.get(k),setItem:(k,v)=>drafts.set(k,v)},
+    readClip:()=>new Promise((resolve,reject)=>{finish=resolve;fail=reject;})});
+  pending.project();
+  assign(pending,2,3);
+  assert(pending.clearProject());
+  assert(pending.statusSummary().canUndoClear);
+  announce(pending,2,7);
+  const before=new Map(drafts),count=messages.length;
+  assert.equal(pending.statusSummary().following,true);
+  assert.equal(pending.statusSummary().canClear,false);
+  assert.equal(pending.statusSummary().canUndoClear,false);
+  assert.equal(pending.clearProject(),false);
+  assert.equal(pending.clearProject({keepEngines:false}),false);
+  assert.equal(pending.undoClearProject(),false);
+  assert.deepEqual(drafts,before);
+  assert.equal(messages.length,count);
+  finish(original.get(2));
+  await pending.settled();
+  assert(pending.statusSummary().canClear);
+  assert(pending.clearProject({keepEngines:false}));
+  assert(pending.undoClearProject());
+  assert.deepEqual(decodeClip(pending.snapshot()[2].clip),original.get(2));
+  announce(pending,2,8);
+  fail(Error("Resample interrupted"));
+  await assert.rejects(pending.settled(),/Resample interrupted/);
+  assert(pending.statusSummary().canClear);
+  assert.deepEqual(decodeClip(pending.snapshot()[2].clip),original.get(2));
+  pending.stop();
+}
+
 let rack=connect();rack.project();
 assign(rack,2,3);assign(rack,3,3);assign(rack,4,2);assign(rack,5,4);assign(rack,6,1);
 select(rack,2);rack.receiveCR([164,32+24,100]); // step 1
