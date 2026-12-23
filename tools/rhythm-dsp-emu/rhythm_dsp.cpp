@@ -24,6 +24,10 @@
 //   --shi-level    keep the SHI receive interrupt asserted while HRNE (or HRFF) holds, as the hardware's level request
 //                  does, instead of only when a word arrives (dsp56300's SHI raises it per word)
 //   --no-trace     skip the per-instruction trace while frames arrive (interrupt, peripheral and shared-RAM counts)
+//   --serve PORT   live link instead of --boot/--bytes: serve one RhythmDspLink client (tools/rhythm-renode) on
+//                  127.0.0.1:PORT. Both cores boot from the live bytes (core 0 under PD9, core 1 under PD8) after each
+//                  reset (PD6 low), run up to each message's time, and every SPI byte is answered with the byte the SHI
+//                  shifts out. The strobe pulse (PD0 low) before a transfer drives port C pin 8 for that transfer.
 // The program words are Novation's: keep inputs and the report's PC lists on that computer.
 #include <algorithm>
 #include <array>
@@ -45,6 +49,11 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <sys/socket.h>
+#include <unistd.h>
 
 #include "dsp56kEmu/disasm.h"
 #include "dsp56kEmu/dsp.h"
@@ -232,6 +241,7 @@ namespace
 		TWord icdr1[2] = {}, icdr3[2] = {}, icpr2[2] = {};
 		bool nmi[2] = {}, mif[2] = {}, mie[2] = {}, ack[2] = {};
 		uint64_t reads[2][12] = {}, writes[2][12] = {};
+		TWord firstIcdr4Pc[2] = {}; uint64_t firstIcdr4Ic[2] = {};   // where and when each core first read ICDR4
 		struct WriteStat { uint64_t count = 0, nonzero = 0; int lo = 0, hi = 0; };
 		std::map<TWord, WriteStat> yWrites[2];   // every Y peripheral write by core
 		std::vector<uint32_t> yTx[2];            // (low address byte << 24) | value, for ESAI_1/ESAI_3 transmit registers
@@ -248,7 +258,7 @@ namespace
 				case ICCR2: return (nmi[o] ? 0 : 4) | (nmi[o] ? 2 : 0);
 				case ICCR3: return (mif[c] ? 2 : 0) | (mie[c] ? 1 : 0);
 				case ICAR3: return ack[c] ? 1 : 0;
-				case ICDR4: { const TWord v = icdr3[o]; if(mif[o]) { mif[o] = false; ack[o] = true; } return v; }
+				case ICDR4: { const TWord v = icdr3[o]; if(!firstIcdr4Pc[c] && dsp[c]) { firstIcdr4Pc[c] = dsp[c]->getPC().toWord() | 0x1000000; firstIcdr4Ic[c] = dsp[c]->getInstructionCounter(); } if(mif[o]) { mif[o] = false; ack[o] = true; } return v; }
 				case ICCR4: return (mif[o] ? 2 : 0) | (mie[o] ? 1 : 0);
 				case ICAR4: return ack[o] ? 1 : 0;
 				case ICPR1: return icpr2[o];
@@ -399,12 +409,15 @@ int main(int argc, char** argv)
 {
 	std::string bootPath, framesPath, outPath, timesPath, core1Path, wavPath, bytesPath;
 	std::vector<std::string> peekSpecs, watchSpecs, dumpSpecs;
+	double wordLogFrom = -1, wordLogTo = -1;   // --word-log FROM_US TO_US: every word into core 0's SHI, to stderr
 	bool romBoot = false, useJit = false, trace = true, shiLevel = false, holdFull = false, shareExt = false, strobeWhole = false;
 	std::string strobe = "none";
 	TWord memWords = 0x400000;      // --mem-words: X/Y/P words per core. The sample upload addresses words past 0x400000
 	std::vector<std::pair<TWord, TWord>> flowRanges;   // --flow FROM TO (hex): the control flow of core 0's program there
 	double probeFrom = -1, probeTo = -1;
 	double splitUs = -1;
+	int servePort = -1;   // --serve PORT
+	bool serveReset = false;   // --serve-reset: also run dsp56300's hardware reset on PD6 (default: hold and reload only)
 	double dmaLogMs = 0;   // --dma-log MS: core 0's DMA channels 0 and 1 every MS of trace time   // --split-us T: core 1's writes and PCs before and after trace time T   // --probe FROM_US TO_US: per-instruction look at core 0 in that window
 	double holdMaxUs = 2e6;         // --hold-max-us: how long the run may go on to drain a held feed
 	double spiHz = 21e6;            // --bytes: SPI2 clock. The recorder stamps a DMA burst's bytes with one time; the wire does not
@@ -424,6 +437,8 @@ int main(int argc, char** argv)
 		else if(a == "--run-us") runUs = std::stod(next());
 		else if(a == "--boot-times") timesPath = next();
 		else if(a == "--rom-boot") romBoot = true;
+		else if(a == "--serve") servePort = std::stoi(next());
+		else if(a == "--serve-reset") serveReset = true;
 		else if(a == "--jit") useJit = true;
 		else if(a == "--strobe") strobe = next();
 		else if(a == "--no-trace") trace = false;
@@ -437,6 +452,7 @@ int main(int argc, char** argv)
 		else if(a == "--flow") { const TWord f = std::stoul(next(), nullptr, 16); flowRanges.push_back({f, static_cast<TWord>(std::stoul(next(), nullptr, 16))}); }
 		else if(a == "--probe") { probeFrom = std::stod(next()); probeTo = std::stod(next()); }
 		else if(a == "--hold-max-us") holdMaxUs = std::stod(next());
+		else if(a == "--word-log") { wordLogFrom = std::stod(next()); wordLogTo = std::stod(next()); }
 		else if(a == "--core1") core1Path = next();
 		else if(a == "--wav") wavPath = next();
 		else if(a == "--peek") peekSpecs.push_back(next());
@@ -448,12 +464,14 @@ int main(int argc, char** argv)
 	if(strobe == "ss") { std::cerr << "--strobe ss: dsp56300's SHI has no slave-select input to drive, so it cannot be modelled\n"; return 2; }
 	if(!strobeVectors.count(strobe)) { std::cerr << "--strobe takes none, irqa, irqb, irqd, pc8 or pc8low\n"; return 2; }
 	const int strobeVector = strobeVectors.at(strobe);
-	if(bootPath.empty()) { std::cerr << "--boot is required\n"; return 2; }
+	const bool serve = servePort > 0;
+	if(bootPath.empty() && !serve) { std::cerr << "--boot is required (or --serve PORT)\n"; return 2; }
+	if(serve && (!bytesPath.empty() || !framesPath.empty() || romBoot)) { std::cerr << "--serve takes its bytes from the link: no --bytes, --frames or --rom-boot\n"; return 2; }
 
 	try
 	{
-		const auto stream = readU24(bootPath);
-		const auto blocks = parseBoot(stream);
+		const auto stream = serve ? std::vector<TWord>{} : readU24(bootPath);
+		const auto blocks = serve ? std::vector<Block>{} : parseBoot(stream);
 		if(timesPath.empty() && bootPath.size() > 4 && bootPath.compare(bootPath.size() - 4, 4, ".u24") == 0)
 			timesPath = bootPath.substr(0, bootPath.size() - 4) + "-times.txt";
 		std::vector<double> times;
@@ -517,11 +535,11 @@ int main(int argc, char** argv)
 		for(size_t bi = 0; bi < loaded; ++bi)
 			for(TWord k = 0; k < blocks[bi].count; ++k)
 				dsp.memWriteP(blocks[bi].address + k, blocks[bi].words[k]);   // through the DSP, so the JIT drops code it compiled for the zeroed memory
-		const TWord entry = romBoot ? blocks.front().address : blocks.back().address;
+		const TWord entry = serve ? 0 : romBoot ? blocks.front().address : blocks.back().address;
 		dsp.setPC(entry);
-		const size_t loaderEnd = 2 + blocks.front().count;     // stream index after the loader's last word
+		const size_t loaderEnd = serve ? 0 : 2 + blocks.front().count;     // stream index after the loader's last word
 		// Trace time at which the core starts: after the last word it was sent (or the ROM had), else the first frame.
-		double tStart = times.empty() ? -1 : (romBoot ? times[loaderEnd - 1] : times.back());
+		double tStart = serve ? 0 : times.empty() ? -1 : (romBoot ? times[loaderEnd - 1] : times.back());
 
 		std::ostream* out = &std::cout;
 		std::ofstream file;
@@ -691,6 +709,10 @@ int main(int argc, char** argv)
 			const TWord back = shi.exchange(f.word);
 			shiRequests();
 			++sent;
+			if(wordLogFrom >= 0 && f.us >= wordLogFrom && f.us <= wordLogTo)
+				std::cerr << "WORD " << std::fixed << std::setprecision(3) << f.us << " ic " << dsp.getInstructionCounter() << " pc " << hex6(dsp.getPC().toWord())
+					<< (f.command ? " c " : " d ") << hex6(f.word) << " pc8 " << ((periphX.getPortC().dspRead() >> 8) & 1)
+					<< " x10 " << hex6(memory.get(MemArea_X, 0x10)) << " hcsr " << hex6(shi.read(SHI::HCSR)) << "\n";
 			if(pendingRead >= 0 && !f.command && f.word == 0x400000)
 			{
 				++replies[hex6(static_cast<TWord>(pendingRead))][stale ? "stale(" + hex6(back) + ")" : hex6(back)];
@@ -819,6 +841,8 @@ int main(int argc, char** argv)
 			Second(IccState& _icc, uint32_t _esaiPerSample, TWord _words) : memory(validator, _words, _words, 0x030000) { ySlot.install(_icc, 1, dsp); periphX.getEsaiClock().setCyclesPerSample(_esaiPerSample); }
 		};
 		std::unique_ptr<Second> c1;
+		bool c0Run = !serve, c1Run = !serve, c1Hold = false;
+		double serveTarget = 0;   // --serve: the instruction count runUntil is heading for (the exec callback comes back by then)   // --serve: a core runs once its loader has come in after a reset
 		uint64_t esaiTx1 = 0, windowSyncs = 0, windowWords = 0;
 		std::vector<TWord> sharedRef(0x8000, 0);   // the shared RAM as both cores last agreed on it
 		std::vector<std::pair<double, TWord>> feed1;
@@ -826,11 +850,11 @@ int main(int argc, char** argv)
 		double tStart1 = 0;
 		uint64_t steps1 = 0;
 		std::map<TWord, uint64_t> pcHist1;
-		if(!core1Path.empty())
+		if(!core1Path.empty() || serve)
 		{
-			const auto stream1 = readU24(core1Path);
-			const auto blocks1 = parseBoot(stream1);
-			const auto times1 = readTimes(core1Path.substr(0, core1Path.size() - 4) + "-times.txt");
+			const auto stream1 = serve ? std::vector<TWord>{} : readU24(core1Path);
+			const auto blocks1 = serve ? std::vector<Block>{} : parseBoot(stream1);
+			const auto times1 = serve ? std::vector<double>{} : readTimes(core1Path.substr(0, core1Path.size() - 4) + "-times.txt");
 			if(times1.size() != stream1.size()) throw std::runtime_error(core1Path + ": needs one time per boot word in its -times.txt");
 			c1 = std::make_unique<Second>(icc, esaiPerSample, memWords);
 			icc.dsp[1] = &c1->dsp;
@@ -843,12 +867,15 @@ int main(int argc, char** argv)
 				txToChannels(c1->periphX, f);
 				wav1.frame(wavFrame);
 			});
-			for(TWord k = 0; k < blocks1.front().count; ++k) c1->dsp.memWriteP(blocks1.front().address + k, blocks1.front().words[k]);
-			c1->dsp.setPC(blocks1.front().address);
-			c1->periphX.getSHI().write(SHI::HCSR, (1 << SHI::HCSR_HEN) | (1 << SHI::HCSR_HM1));
-			const size_t end1 = 2 + blocks1.front().count;
-			tStart1 = times1[end1 - 1];
-			for(size_t k = end1; k < stream1.size(); ++k) feed1.emplace_back(times1[k], stream1[k]);
+			if(!serve)
+			{
+				for(TWord k = 0; k < blocks1.front().count; ++k) c1->dsp.memWriteP(blocks1.front().address + k, blocks1.front().words[k]);
+				c1->dsp.setPC(blocks1.front().address);
+				c1->periphX.getSHI().write(SHI::HCSR, (1 << SHI::HCSR_HEN) | (1 << SHI::HCSR_HM1));
+				const size_t end1 = 2 + blocks1.front().count;
+				tStart1 = times1[end1 - 1];
+				for(size_t k = end1; k < stream1.size(); ++k) feed1.emplace_back(times1[k], stream1[k]);
+			}
 		}
 		struct Mirror { std::vector<TWord> pending; uint64_t last = ~0ull, words = 0; };
 		Mirror mirror0, mirror1;
@@ -1043,6 +1070,14 @@ int main(int argc, char** argv)
 		std::vector<std::string> dmaLog;
 		auto advanceCore1 = [&]()
 		{
+			if(!c1Run) return;
+			if(c1Hold)
+			{
+				// --serve: core 1's loader takes its next block (count, address, words) through the SHI inside one DO loop,
+				// which the interpreter runs as one step: it waits there until the whole block has come over the link
+				if(feed1.size() < 2 || feed1.size() < 2 + static_cast<size_t>(feed1[0].second)) return;
+				c1Hold = false;
+			}
 			const double t = tStart + dsp.getInstructionCounter() / mips;   // core 0's trace time now
 			const double target = (t - tStart1) * mips;
 			while(static_cast<double>(c1->dsp.getInstructionCounter()) < target)
@@ -1146,6 +1181,7 @@ int main(int argc, char** argv)
 				if(held) { holdInstr += now - due; held = false; ++holds; }
 				deliver(feed[next++]);
 			}
+			if(serve) return traceOn || waiting || probing ? 1u : static_cast<uint32_t>(std::min(4096.0, std::max(1.0, serveTarget - now)));
 			return traceOn || waiting || probing ? 1u : 4096u;
 		});
 
@@ -1153,12 +1189,14 @@ int main(int argc, char** argv)
 		TWord watchLo = 1, watchHi = 0; int64_t leftTo = -1;
 		bool stalled = false; TWord stallPc = 0;   // a million steps without the instruction count moving
 		std::string romLoads;
+		uint64_t serveRomEntries = 0;
 		auto runUntil = [&](double us)
 		{
 			uint64_t still = 0, last = dsp.getInstructionCounter();
-			while(!stalled)
+			while(!stalled && c0Run)
 			{
 				const auto target = static_cast<uint64_t>(std::max(0.0, us - tStart) * mips);
+				serveTarget = static_cast<double>(target);
 				const auto now = dsp.getInstructionCounter();
 				if(now >= target) break;
 				if(now == last) { if(++still > 1000000) { stalled = true; stallPc = dsp.getPC().toWord(); break; } }
@@ -1192,6 +1230,7 @@ int main(int argc, char** argv)
 				}
 				if(!peeks.empty() && dsp.getInstructionCounter() >= nextPeek) { peekSample(); nextPeek = dsp.getInstructionCounter() + static_cast<uint64_t>(1000 * mips); }
 				const TWord pc = dsp.getPC().toWord();
+				if(serve && pc >= 0xff0000) { c0Run = false; ++serveRomEntries; break; }   // back in the boot ROM: it takes the next load from the link
 				if(romBoot && pc >= 0xff0000)
 				{
 					// Back in the boot ROM: it reads the next block from the SHI (count, address, words) into P
@@ -1258,6 +1297,243 @@ int main(int argc, char** argv)
 			}
 			o << "\n";
 		};
+
+		if(serve)
+		{
+			// --serve: RhythmDspLink's wire format (tools/rhythm-renode/RhythmDspLink.cs), little endian. Each message is a
+			// type byte and the virtual time in ns; 'H' u32 version -> u32; 'P' u8 pin, u8 level; 'B' u8 byte -> u8 byte,
+			// u8 flags. Pins: 0 PD0 (strobe, pulsed low before a command transfer), 1 PD9 (core 0 select, low active),
+			// 2 PD8 (core 1 select), 3 PD6 (the DSP's reset, low active).
+			const int ls = socket(AF_INET, SOCK_STREAM, 0);
+			const int one = 1;
+			setsockopt(ls, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+			sockaddr_in sa{};
+			sa.sin_family = AF_INET; sa.sin_port = htons(static_cast<uint16_t>(servePort)); sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+			if(bind(ls, reinterpret_cast<sockaddr*>(&sa), sizeof(sa)) || listen(ls, 1)) throw std::runtime_error("--serve: cannot listen on port " + std::to_string(servePort));
+			std::cerr << "rhythm-dsp: serving on 127.0.0.1:" << servePort << std::endl;
+			const int cs = accept(ls, nullptr, nullptr);
+			close(ls);
+			if(cs < 0) throw std::runtime_error("--serve: accept failed");
+			setsockopt(cs, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+			std::vector<uint8_t> inBuf(1 << 16); size_t inPos = 0, inLen = 0;
+			auto readN = [&](uint8_t* dst, size_t n) -> bool
+			{
+				while(n)
+				{
+					if(inPos == inLen)
+					{
+						const ssize_t r = recv(cs, inBuf.data(), inBuf.size(), 0);
+						if(r <= 0) return false;
+						inPos = 0; inLen = static_cast<size_t>(r);
+					}
+					const size_t k = std::min(n, inLen - inPos);
+					std::copy(inBuf.begin() + inPos, inBuf.begin() + inPos + k, dst);
+					inPos += k; dst += k; n -= k;
+				}
+				return true;
+			};
+			auto sendAll = [&](const uint8_t* b, size_t n) { while(n) { const ssize_t w = send(cs, b, n, 0); if(w <= 0) return; b += w; n -= static_cast<size_t>(w); } };
+
+			bool pin[4] = {false, true, true, true};   // as RhythmDspLink.cs starts them: PD0 low, selects and reset high
+			bool cmdPending = false, xferCmd = false;
+			int xferCore = -1;                       // the core selected for the transfer in progress
+			std::vector<TWord> romWords[2];          // a core waiting in the boot ROM: the words of its next load so far
+			TWord romAcc[2] = {0, 0}; int romN[2] = {0, 0};
+			TWord c1Acc = 0; int c1N = 0;
+			TWord txSnap = 0;                        // the word the SHI shift register was loaded with at this word's start
+			bool xferFirst = false; int wpos = 0, wsize = 3;   // core 0: the transfer's first byte; the byte's place in its word
+			uint64_t romSkipped = 0;
+			uint64_t loadsAtReset0 = 0;
+			uint64_t lateStrobes = 0, midStrobes = 0, msgs = 0, bytesIn = 0, resets = 0, loads0 = 0, loads1 = 0, cmdXfers = 0, xfers = 0, unselected = 0;
+			std::string loadLog;
+			double tFirst = -1, tNow = 0; double nextProgress = 0;
+			double tWire = 0; const double byteUs = 8e6 / spiHz;   // the wire time of the last byte
+			auto romByte = [&](int core, uint8_t b, double tUs)
+			{
+				romAcc[core] = (romAcc[core] << 8) | b;
+				if(++romN[core] < 3) return;
+				romWords[core].push_back(romAcc[core] & 0xffffff);
+				romAcc[core] = 0; romN[core] = 0;
+				auto& w = romWords[core];
+				// a load is count, address, words, with a P address below 0x10000 (as dsp_trace.py extract checks)
+				while(w.size() >= 2 && (w[0] == 0 || w[0] > 0x10000 || w[1] >= 0x10000)) { w.erase(w.begin()); ++romSkipped; }
+				if(w.size() < 2 || w.size() < 2 + static_cast<size_t>(w[0])) return;
+				// the ROM has the whole load: into P memory, then it jumps there as an SPI slave with 24-bit words
+				const TWord count = w[0], address = w[1];
+				if(core == 0)
+				{
+					for(TWord k = 0; k < count; ++k) { dsp.memWriteP(address + k, w[2 + k]); decoder0.forget(address + k); }
+					dsp.setPC(address);
+					// the ROM sets the SHI up for its first load after a reset; a later load (the program jumped back into the
+					// ROM) finds the SHI as the program left it, as with --rom-boot
+					if(loads0 == loadsAtReset0) shi.write(SHI::HCSR, (1 << SHI::HCSR_HEN) | (1 << SHI::HCSR_HM1));
+					tStart = tUs - static_cast<double>(dsp.getInstructionCounter()) / mips;
+					c0Run = true; ++loads0;
+				}
+				else
+				{
+					for(TWord k = 0; k < count; ++k) { c1->dsp.memWriteP(address + k, w[2 + k]); c1->decoder.forget(address + k); }
+					c1->dsp.setPC(address);
+					c1->periphX.getSHI().write(SHI::HCSR, (1 << SHI::HCSR_HEN) | (1 << SHI::HCSR_HM1));
+					tStart1 = tUs - static_cast<double>(c1->dsp.getInstructionCounter()) / mips;
+					feed1.clear(); next1 = 0; c1Acc = 0; c1N = 0;
+					c1Run = true; c1Hold = true; ++loads1;
+				}
+				std::cerr << "serve load core" << core << " count " << count << " address " << hex6(address) << " t_us " << static_cast<uint64_t>(tUs) << " skipped_words " << romSkipped << std::endl;
+				if(loadLog.size() < 2000) loadLog += " core" + std::to_string(core) + "[" + std::to_string(count) + " @" + hex6(address) + " " + std::to_string(static_cast<uint64_t>(tUs)) + "us]";
+				w.clear();
+			};
+			auto resetCores = [&]()
+			{
+				// the reset holds both cores; each boots again from its next load (memory keeps its contents)
+				++resets;
+				// dsp56300's resetHW also zeroes the instruction counter, which the harness keeps time by: put it back
+				for(DSP* d : {&dsp, &c1->dsp})
+				{
+					if(!serveReset) break;
+					uint64_t ic = d->getInstructionCounter();
+					d->resetHW();
+					while(ic) { const TWord k = static_cast<TWord>(std::min<uint64_t>(ic, 0x40000000)); d->fastForward(k, k); ic -= k; }
+				}
+				c0Run = c1Run = c1Hold = false;
+				loadsAtReset0 = loads0;
+				for(int c = 0; c < 2; ++c) { romWords[c].clear(); romAcc[c] = 0; romN[c] = 0; }
+			};
+			for(;;)
+			{
+				uint8_t hdr[9];
+				if(!readN(hdr, 9)) break;
+				uint64_t ns = 0;
+				for(int k = 7; k >= 0; --k) ns = (ns << 8) | hdr[1 + k];
+				tNow = static_cast<double>(ns) / 1000.0;
+				if(tFirst < 0) tFirst = tNow;
+				++msgs;
+				// first bring both cores up to this moment (or the wire time, if bytes are still on the wire)
+				if(c0Run) runUntil(std::max(tNow, tWire));
+				if(tNow >= nextProgress)
+				{
+					// progress on stderr every 10 ms of virtual time: where both cores are
+					nextProgress = tNow + 10000;
+					std::cerr << "serve t_us " << static_cast<uint64_t>(tNow) << " msgs " << msgs << " core0 " << (c0Run ? "run" : "rom") << " pc " << hex6(dsp.getPC().toWord())
+					          << " t0 " << static_cast<uint64_t>(tStart + static_cast<double>(dsp.getInstructionCounter()) / mips) << " core1 " << (c1Run ? "run" : "rom") << " pc " << hex6(c1->dsp.getPC().toWord())
+					          << " loads " << loads0 << "/" << loads1 << " resets " << resets << (stalled ? " STALLED" : "")
+					          << " iprp " << hex6(periphX.read(0xfffffe, Nop)) << " hcsr " << hex6(shi.read(SHI::HCSR)) << " imask " << ((dsp.readRegs().sr.var >> 8) & 3)
+					          << " icc0 r/w";
+					for(int r = 0; r < 12; ++r) if(icc.reads[0][r] || icc.writes[0][r]) std::cerr << " " << r << "=" << icc.reads[0][r] << "/" << icc.writes[0][r];
+					std::cerr << " icc1 r/w";
+					for(int r = 0; r < 12; ++r) if(icc.reads[1][r] || icc.writes[1][r]) std::cerr << " " << r << "=" << icc.reads[1][r] << "/" << icc.writes[1][r];
+					std::cerr << " c1hold " << c1Hold << " feed1 " << next1 << "/" << feed1.size() << " esai_tx " << esaiTx << std::endl;
+				}
+				if(hdr[0] == 'H')
+				{
+					uint8_t v[4];
+					if(!readN(v, 4)) break;
+					const uint8_t r[4] = {1, 0, 0, 0};
+					sendAll(r, 4);
+				}
+				else if(hdr[0] == 'P')
+				{
+					uint8_t pv[2];
+					if(!readN(pv, 2)) break;
+					const int n = pv[0]; const bool level = pv[1] != 0;
+					if(n < 0 || n > 3) continue;
+					const bool was = pin[n];
+					pin[n] = level;
+					// PD0 rises right before every command transfer and falls right after it (read off the live trace at the
+					// table write after the program load: rise, command, fall, data words). Reads come back to back, so taking
+					// the falling edge looked right there but put the flag on the word after a write command.
+					if(n == 0 && !was && level) { cmdPending = true; if(xferCore >= 0 && !xferFirst) ++midStrobes; }
+					if(n == 3 && was && !level) resetCores();
+					if((n == 1 || n == 2) && was && !level)
+					{
+						// a transfer starts: its core, whether the strobe came before it (port C pin 8 for its whole length)
+						xferCore = n == 1 ? 0 : 1;
+						xferCmd = cmdPending; cmdPending = false;
+						++xfers; if(xferCmd) ++cmdXfers;
+						xferFirst = true; wpos = 0;   // the transfer's first byte resets the word and carries its command flag
+						if(xferCore == 1) { c1Acc = 0; c1N = 0; }
+						romAcc[xferCore] = 0; romN[xferCore] = 0;   // a load's words start at a transfer's first byte
+					}
+					if((n == 1 || n == 2) && !was && level && xferCore == (n == 1 ? 0 : 1)) xferCore = -1;
+				}
+				else if(hdr[0] == 'B')
+				{
+					uint8_t b;
+					if(!readN(&b, 1)) break;
+					++bytesIn;
+					uint8_t reply = 0;
+					if(xferCore < 0) ++unselected;
+					else if(xferCore == 0 && !c0Run) romByte(0, b, tNow);
+					else if(xferCore == 1 && !c1Run) romByte(1, b, tNow);
+					else if(xferCore == 0 && false)
+					{
+						// Renode clocks SPI bytes faster than the wire: as with --bytes, each byte takes at least 8 SPI clocks after
+						// the one before, across transfers too (with less, the SHI handler takes another branch for the same reads).
+						// The DSP's clock then runs ahead of the main chip's during long bursts.
+						// The reply word is what HTX holds when the word ends (as --bytes measured it): run the core to then.
+						tWire = std::max(tNow, tWire + byteUs);
+						const TWord hm = (shi.read(SHI::HCSR) >> SHI::HCSR_HM0) & 3;
+						const int size = hm == 0 ? 1 : hm == 1 ? 2 : 3;
+						if(accN == 0)
+						{
+							runUntil(tWire + (size - 1) * byteUs);
+							const bool en = (shi.read(SHI::HCSR) >> SHI::HCSR_HEN) & 1;
+							txSnap = en ? shi.peekTx() : 0;
+						}
+						else runUntil(tWire);
+						reply = static_cast<uint8_t>(txSnap >> (16 - 8 * accN));
+						deliver({tWire, b, xferCmd, true, true, false});
+					}
+					else if(xferCore == 0)
+					{
+						// Through the same feed as --bytes, so the exec callback delivers each byte at its wire time inside the
+						// instruction running then (DO loops included). Renode clocks bytes faster than the wire: each byte takes
+						// at least 8 SPI clocks after the one before, across transfers too (with less, the SHI handler takes another
+						// branch for the same reads), so the DSP's clock runs ahead of the main chip's during long bursts.
+						tWire = std::max(tNow, tWire + byteUs);
+						if(wpos == 0)
+						{
+							// the reply word is what HTX holds when this word ends, as --bytes measured it
+							const TWord hm = (shi.read(SHI::HCSR) >> SHI::HCSR_HM0) & 3;
+							wsize = hm == 0 ? 1 : hm == 1 ? 2 : 3;
+							runUntil(tWire + (wsize - 1) * byteUs);
+							const bool en = (shi.read(SHI::HCSR) >> SHI::HCSR_HEN) & 1;
+							txSnap = en ? shi.peekTx() : 0;
+						}
+						reply = static_cast<uint8_t>(txSnap >> (16 - 8 * wpos));
+						wpos = (wpos + 1) % wsize;
+						// the strobe can come after the select falls (the table write before boot status, for one): a pulse
+						// before the transfer's first byte still marks it a command
+						if(xferFirst && cmdPending) { xferCmd = true; cmdPending = false; ++cmdXfers; ++lateStrobes; }
+						feed.push_back({tWire, b, xferCmd, true, true, xferFirst});
+						xferFirst = false;
+						// bytes already due go in now, so the next reply sees them
+						const double nowI = static_cast<double>(dsp.getInstructionCounter());
+						while(next < feed.size() && (feed[next].us - tStart) * mips <= nowI) deliver(feed[next++]);
+					}
+					else
+					{
+						// core 1 after its loader: 24-bit words into its SHI in time order
+						auto& s1 = c1->periphX.getSHI();
+						if(c1N == 0) txSnap = s1.peekTx();
+						reply = static_cast<uint8_t>(txSnap >> (16 - 8 * c1N));
+						c1Acc = (c1Acc << 8) | b;
+						tWire = std::max(tNow, tWire + byteUs);
+						if(++c1N == 3) { feed1.emplace_back(tWire, c1Acc & 0xffffff); c1Acc = 0; c1N = 0; }
+					}
+					const uint8_t r[2] = {reply, 0};    // flags bit 0: the ready pin (PA15) low, ready
+					sendAll(r, 2);
+				}
+				else throw std::runtime_error("--serve: unknown message type " + std::to_string(hdr[0]));
+			}
+			close(cs);
+			o << "SERVE messages " << msgs << " bytes " << bytesIn << " transfers " << xfers << " command_transfers " << cmdXfers << " late_strobes " << lateStrobes << " mid_strobes " << midStrobes
+			  << " unselected_bytes " << unselected << " resets " << resets << " loads core0 " << loads0 << " core1 " << loads1
+			  << " rom_entries " << serveRomEntries << " first_us " << static_cast<uint64_t>(tFirst) << " last_us " << static_cast<uint64_t>(tNow) << "\n";
+			o << "SERVE_LOADS" << loadLog << "\n";
+			frames.push_back({tNow, false, 0});
+			frames.push_back({tNow, false, 0});
+		}
 
 		double tEnd = tStart;
 		if(romBoot)
@@ -1643,6 +1919,7 @@ int main(int argc, char** argv)
 				for(int r = 0; r < 12; ++r)
 					if(icc.reads[c][r] || icc.writes[c][r])
 						o << " " << iccNames[r] << "=" << icc.reads[c][r] << "/" << icc.writes[c][r];
+				if(icc.firstIcdr4Pc[c]) o << " first_icdr4_read pc " << hex6(icc.firstIcdr4Pc[c] & 0xffffff) << " instr " << icc.firstIcdr4Ic[c];
 				o << "\n";
 				o << "Y_PERIPH_WRITES core" << c << " (address=writes/nonzero/min/max)";
 				for(const auto& kv : icc.yWrites[c])

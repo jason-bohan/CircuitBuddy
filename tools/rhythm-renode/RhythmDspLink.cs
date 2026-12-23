@@ -16,7 +16,8 @@ namespace Antmicro.Renode.Peripherals.SPI
     // Every SPI2 byte and every change of a wired pin goes to the server, stamped with the machine's virtual
     // time, and each byte waits for the DSP's byte back. The server runs the DSP up to that time first, so
     // both sides see the same order of events. Wire it like the stand-in: GPIO 0 is the command strobe
-    // (PD0), 1 the select line of core 0 (PD9), 2 the select line of core 1 (PD8). The Ready output follows
+    // (PD0), 1 the select line of core 0 (PD9), 2 the select line of core 1 (PD8), 3 the DSP's reset (PD6, low
+    // active: it is pulsed low before every bootstrap download in the traces). The Ready output follows
     // the pin level the server reports with each byte (the main chip's ready input, PA15, low = ready).
     //
     // Wire format, little endian. Client to server: one type byte, the virtual time in nanoseconds as a
@@ -183,8 +184,8 @@ namespace Antmicro.Renode.Peripherals.SPI
         }
 
         private readonly IMachine machine;
-        // strobe low, both selects high (idle) until told otherwise
-        private readonly bool[] pins = { false, true, true };
+        // strobe low, both selects high (idle) and reset released until told otherwise
+        private readonly bool[] pins = { false, true, true, true };
         private bool readyLevel;
         private StreamWriter trace;
         private TcpClient client;
