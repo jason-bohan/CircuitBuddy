@@ -90,6 +90,7 @@
 .rhythm-case .dial[data-grid-param="active"][data-grid-family="gater"]::after {background:#d4ba88}
 .rhythm-case .dial[data-grid-param="active"][data-grid-family="reverser"]::after {background:#e4a173}
 .rhythm-case .dial[data-grid-param="active"][data-grid-family="digitise"]::after {background:#79b8e8}
+.rhythm-case .dial[data-grid-param="active"][data-grid-family="autofilter"]::after {background:#75cd91}
 
 /* Stock live trigger pads use track colors; inactive positions stay unlit. */
 .rhythm-case .stock-drum-pads[hidden] {display:none}

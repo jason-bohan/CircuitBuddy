@@ -1,4 +1,7 @@
 // Stereo listening models for the emulator. CC numbers follow the Rhythm programmer's reference.
+const autoFilterDefaults={rate:4,shape:0,depth:40,type:0,frequency:80,resonance:63};
+const autoFilterBars=[1/16,1/8,1/4,1/2,1,2,4];
+const autoFilterLimits={rate:6,shape:3,depth:100,type:2,frequency:100,resonance:100};
 class RhythmGridFX extends AudioWorkletProcessor {
   constructor(){
     super();
@@ -16,7 +19,8 @@ class RhythmGridFX extends AudioWorkletProcessor {
     this.low=[0,0];this.held=[0,0];
     this.phaseState=[new Float32Array(4),new Float32Array(4)];
     this.phaserVariant=0;this.phaserState=[new Float32Array(4),new Float32Array(4)];this.phaserFeedback=[0,0];
-    this.autoFilterActive=false;this.autoFilterPhase=0;this.autoFilterState=[new Float32Array(2),new Float32Array(2)];
+    this.autoFilterActive=false;this.autoFilterPhase=0;this.autoFilterState=[new Float64Array(2),new Float64Array(2)];
+    this.setAutoFilterParameters(autoFilterDefaults);
     this.digitiseActive=false;this.digitiseAge=0;this.digitiseHeld=[0,0];this.digitiseHoldFrames=6;this.digitiseLevels=32;
     this.vinylVariant=0;this.vinylAge=0;
     this.vinylSize=Math.ceil(sampleRate*.028)+2;
@@ -32,7 +36,7 @@ class RhythmGridFX extends AudioWorkletProcessor {
         // Do not clear legacy FX's separate rolling-history semantics.
         this.repeatArmed=false;this.repeatStart=null;this.repeatHistoryFloor=this.frame;this.repeatMix=1;
         this.reverseArmed=false;this.reverseStart=null;
-        this.resetAutoFilter(false);
+        this.resetAutoFilter(false);this.setAutoFilterParameters(autoFilterDefaults);
         this.vinylVariant=0;this.digitiseActive=false;this.digitiseAge=0;this.digitiseHeld.fill(0);this.digitiseHoldFrames=6;this.digitiseLevels=32;
         return;
       }
@@ -78,6 +82,12 @@ class RhythmGridFX extends AudioWorkletProcessor {
         }
         return;
       }
+      if(data.autoFilterParameters){
+        const values=data.autoFilterParameters;
+        if(Object.keys(autoFilterLimits).every(key=>Number.isInteger(values[key])&&values[key]>=0&&values[key]<=autoFilterLimits[key]))
+          this.setAutoFilterParameters(values);
+        return;
+      }
       if(typeof data.performanceAutoFilter==="boolean"){
         if(data.performanceAutoFilter!==this.autoFilterActive)this.resetAutoFilter(data.performanceAutoFilter);
         return;
@@ -113,6 +123,14 @@ class RhythmGridFX extends AudioWorkletProcessor {
       if(data.value===1)this.cc=data.cc;
       else if(this.cc===data.cc)this.cc=0;
     };
+  }
+  setAutoFilterParameters(values){
+    this.autoFilterSettings={...values};
+    // Browser calibration: frequency 80/depth 40 reproduces 350–3600 Hz.
+    this.autoFilterCenter=50*39.5**(values.frequency/80);
+    this.autoFilterSweep=this.autoFilterCenter*(1625/1975)*(values.depth/40);
+    const resonance=values.resonance;
+    this.autoFilterDamping=1/(resonance<=63?.5+(.707-.5)*resonance/63:.707+(4-.707)*(resonance-63)/37);
   }
   resetAutoFilter(active){
     this.autoFilterActive=active;this.autoFilterPhase=0;
@@ -159,14 +177,16 @@ class RhythmGridFX extends AudioWorkletProcessor {
         vinylAt=(vinylPos+this.vinylSize-delayInt)%this.vinylSize;
         this.vinylAge++;
       }
-      let filterCoeff=0;
+      let a1=0,a2=0,a3=0;
       if(this.autoFilterActive){
-        // One-bar triangle LFO; retain phase through tempo changes. The
-        // two-pole low-pass is a stable listening model, not hardware DSP.
-        const triangle=1-Math.abs(2*this.autoFilterPhase-1);
-        const cutoff=Math.min(sampleRate*.45,350+3250*triangle);
-        filterCoeff=1-Math.exp(-2*Math.PI*cutoff/sampleRate);
-        this.autoFilterPhase=(this.autoFilterPhase+1/(4*this.beat))%1;
+        // Tempo-relative shape; edits retain phase. A topology-preserving
+        // state-variable filter has stable LP/BP/HP outputs at high Q.
+        const {shape,rate}=this.autoFilterSettings,phase=this.autoFilterPhase;
+        const lfo=shape===1?(phase<.5?0:1):shape===2?phase:shape===3?1-phase:1-Math.abs(2*phase-1);
+        const cutoff=Math.max(30,Math.min(sampleRate*.45,this.autoFilterCenter+(2*lfo-1)*this.autoFilterSweep));
+        const g=Math.tan(Math.PI*cutoff/sampleRate),k=this.autoFilterDamping;
+        a1=1/(1+g*(g+k));a2=g*a1;a3=g*a2;
+        this.autoFilterPhase=(phase+1/(4*this.beat*autoFilterBars[rate]))%1;
       }
       for(let ch=0;ch<out.length;ch++){
         const x=(input[ch]||input[0])?.[i]||0,h=this.history[ch];
@@ -202,8 +222,10 @@ class RhythmGridFX extends AudioWorkletProcessor {
         }
         if(this.autoFilterActive){
           const state=this.autoFilterState[ch];
-          state[0]+=filterCoeff*(y-state[0]);state[1]+=filterCoeff*(state[0]-state[1]);
-          y=state[1];
+          const v3=y-state[1],band=a1*state[0]+a2*v3,low=state[1]+a2*state[0]+a3*v3;
+          state[0]=2*band-state[0];state[1]=2*low-state[1];
+          const type=this.autoFilterSettings.type;
+          y=type===0?low:type===1?band:y-this.autoFilterDamping*band-low;
         }
         // Stock custom Digitise listening model: independently quantise the
         // current stereo mix and hold it for six frames. Its phase is local

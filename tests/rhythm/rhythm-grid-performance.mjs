@@ -399,3 +399,34 @@ digi.port.onmessage({data:{repeatHistoryReset:true}});
 digi.port.onmessage({data:{performanceDigitise:true}});
 const resetDigi=filterRender(digi,digitInput,digitRight);
 assert.deepEqual(resetDigi[0],defaultDigi[0]);
+
+// Auto Filter static type and resonance, then tempo-related shapes.
+const defaultAuto={rate:4,shape:0,depth:40,type:0,frequency:80,resonance:63};
+function autoWith(params,left,right){
+  const p=new Processor();
+  p.port.onmessage({data:{bpm:120}});
+  p.port.onmessage({data:{performanceAutoFilter:true}});
+  p.port.onmessage({data:{autoFilterParameters:{...defaultAuto,...params}}});
+  return filterRender(p,left,right);
+}
+const lows=tone(24000,100),highs=tone(24000,6000);
+const lowPass=autoWith({depth:0},lows,highs);
+const highPass=autoWith({depth:0,type:2},lows,highs);
+assert(rms(lowPass[0],2000,22000)>rms(highPass[0],2000,22000)*10);
+assert(rms(highPass[1],2000,22000)>rms(lowPass[1],2000,22000)*5);
+const center=tone(24000,1975);
+const band=autoWith({depth:0,type:1},center,lows);
+assert(rms(band[0],2000,22000)>rms(band[1],2000,22000)*5);
+const resonant=autoWith({depth:0,type:1,resonance:100},center,lows);
+assert(rms(resonant[0],2000,22000)>rms(band[0],2000,22000)*3);
+const cutoffLow=autoWith({depth:0,frequency:30},center,center);
+assert(rms(cutoffLow[0],2000,22000)<rms(lowPass[0],2000,22000)*.04);
+const square=autoWith({shape:1,rate:3},tone(96000,4000),tone(96000,4000))[0];
+assert(rms(square,26000,40000)>rms(square,2000,16000)*4);
+assert(Math.abs(rms(square,50000,64000)-rms(square,2000,16000))<.005,"half-bar square period");
+const rampUp=autoWith({shape:2},tone(96000,4000),tone(96000,4000))[0];
+const rampDown=autoWith({shape:3},tone(96000,4000),tone(96000,4000))[0];
+assert(rms(rampUp,80000,90000)>rms(rampUp,2000,12000)*3);
+assert(rms(rampDown,2000,12000)>rms(rampDown,80000,90000)*3);
+const worst=autoWith({shape:1,rate:0,depth:100,frequency:100,resonance:100,type:2},tone(96000,6000),tone(96000,8000));
+assert(worst.every(channel=>channel.every(x=>Number.isFinite(x)&&Math.abs(x)<4)));
