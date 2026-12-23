@@ -30,6 +30,9 @@ RECORDER_SPI2 = "spi2Idle: SPI.RhythmDspRecorder @ spi2"
 STAND_IN_SPI2 = "spi2Idle: SPI.RhythmDspStandIn @ spi2"
 # PD0 pulses before each command frame, PD9 selects (docs/RHYTHM_DSP_LINK.md, first capture).
 STAND_IN_WIRING = "\ngpioPortD:\n    0 -> spi2Idle@0\n    9 -> spi2Idle@1\n"
+LINK_SPI2 = "spi2Idle: SPI.RhythmDspLink @ spi2"
+# The live link also needs core 1's select (PD8) and the DSP's reset (PD6, pulsed low before every download).
+LINK_WIRING = "\ngpioPortD:\n    0 -> spi2Idle@0\n    9 -> spi2Idle@1\n    8 -> spi2Idle@2\n    6 -> spi2Idle@3\n"
 STOCK_SPI4 = "spi4Idle: Mocks.DummySPISlave @ spi4"
 PANEL_SPI4 = "panelKeys: SPI.RhythmPanelKeys @ spi4"
 PANEL_SCENARIOS = ("panelsweep", "adcsweep")
@@ -39,7 +42,7 @@ STAGE_FILES = ("panel-board.repl", "flash-board.repl", "rhythm-usb.repl", "rhyth
 
 # ---- run --------------------------------------------------------------------------------------------------------
 
-def recorder_panel_repl(stock: str, stand_in: bool = False, panel: bool = False) -> str:
+def recorder_panel_repl(stock: str, stand_in: bool = False, panel: bool = False, link: bool = False) -> str:
     """The stage's panel description with the recorder (or the memory-backed stand-in, wired to PD0 and PD9) in place
     of the one-word SPI2 stand-in, and with panel, the front-panel switches (RhythmPanelKeys) on SPI4."""
     if stock.count(STOCK_SPI2) != 1:
@@ -48,6 +51,8 @@ def recorder_panel_repl(stock: str, stand_in: bool = False, panel: bool = False)
         if stock.count(STOCK_SPI4) != 1:
             raise ValueError("rhythm-panel.repl has no single idle SPI4 panel connector")
         stock = stock.replace(STOCK_SPI4, PANEL_SPI4, 1)
+    if link:
+        return stock.replace(STOCK_SPI2, LINK_SPI2, 1).rstrip("\n") + "\n" + LINK_WIRING
     if stand_in:
         return stock.replace(STOCK_SPI2, STAND_IN_SPI2, 1).rstrip("\n") + "\n" + STAND_IN_WIRING
     return stock.replace(STOCK_SPI2, RECORDER_SPI2, 1)
@@ -81,10 +86,13 @@ def card_repl(image: str, size: int) -> str:
 
 def build_resc(stage: Path, out: Path, boot_ms: int, ports: str, wsl: bool, stand_in: bool = False,
                scenario: str = "default", card: bool = False, raw: bool = False, ready_every_boot: bool = False,
-               dsp_words=(), sample_requests: bool = False, core_words=()) -> str:
+               dsp_words=(), sample_requests: bool = False, core_words=(), link_port: int = 0) -> str:
     p = to_wsl_path if wsl else str
     s, o, h = p(stage), p(out), p(HERE)
     model, log = ("RhythmDspStandIn.cs", "stand-in.txt") if stand_in else ("RhythmDspRecorder.cs", "trace.txt")
+    if link_port:
+        # the live link: the emulated DSP (rhythm-dsp --serve PORT) answers every byte; trace.txt has its answers
+        model, log = "RhythmDspLink.cs", "trace.txt"
     keys = f"include @{h}/RhythmPanelKeys.cs\n" if scenario in PANEL_SCENARIOS else ""
     # Panel scenarios use this checkout's panel models (settable ADC levels); others keep the stage's.
     adc = h if scenario in PANEL_SCENARIOS else s
@@ -106,6 +114,8 @@ def build_resc(stage: Path, out: Path, boot_ms: int, ports: str, wsl: bool, stan
     for key, value in core_words:
         # A word core 0's last program owns: answered as the emulated cores do from the third download on.
         ready += f"sysbus.spi2.spi2Idle CoreWord 0x{key:06x} 0x{value:06x}\n"
+    if link_port:
+        ready += f'sysbus.spi2.spi2Idle Connect "127.0.0.1" {link_port}\n'
     hooks = ""
     for port in ports:
         hooks += (f'sysbus SetHookBeforePeripheralWrite gpioPort{port} '
@@ -147,7 +157,7 @@ def run(args) -> int:
     out.mkdir(parents=True)
     (out / "rhythm-panel-recorder.repl").write_text(
         recorder_panel_repl((stage / "rhythm-panel.repl").read_text(encoding="utf-8"), args.stand_in,
-                            args.scenario in PANEL_SCENARIOS), encoding="utf-8")
+                            args.scenario in PANEL_SCENARIOS, bool(args.link)), encoding="utf-8")
     wsl = _is_windows()
     if args.card:
         image = Path(args.card).resolve()
@@ -156,6 +166,8 @@ def run(args) -> int:
         (out / "sd.repl").write_text(card_repl(to_wsl_path(image) if wsl else str(image), image.stat().st_size),
                                      encoding="utf-8")
     resc = out / "dsp_trace.resc"
+    if args.link and args.stand_in:
+        sys.exit("--link replaces the stand-in: give one of them")
     if args.sample_requests and not args.stand_in:
         sys.exit("--sample-requests goes with --stand-in")
     if args.dsp_word and not args.stand_in:
@@ -170,7 +182,7 @@ def run(args) -> int:
     resc.write_text(build_resc(stage, out, args.boot_ms, ports, wsl, args.stand_in, args.scenario,
                                 bool(args.card), args.raw, args.ready_every_boot,
                                 [parse_dsp_word(w) for w in args.dsp_word], args.sample_requests,
-                                [parse_dsp_word(w) for w in args.core_word]), encoding="utf-8")
+                                [parse_dsp_word(w) for w in args.core_word], args.link), encoding="utf-8")
     if wsl:
         cmd = ["wsl", "bash", "-c", f"cd {to_wsl_path(stage)} && {args.renode} --disable-xwt --plain --console {to_wsl_path(resc)}"]
     else:
@@ -642,6 +654,9 @@ def main(argv=None) -> int:
     r.add_argument("--sample-requests", action="store_true",
                    help="with --stand-in: answer the sample requests (0B:72F8, 0B:71D0..71D3) as the emulated cores do "
                         "(RhythmDspStandIn.AnswerSampleRequests)")
+    r.add_argument("--link", type=int, default=0, metavar="PORT",
+                   help="instead of the recorder or stand-in, link SPI2 live to the emulated DSP "
+                        "(tools/rhythm-dsp-emu: rhythm-dsp --serve PORT, started first) through RhythmDspLink.cs")
     r.add_argument("--core-word", action="append", default=[], metavar="BANK:ADDR=VALUE",
                    help="a word core 0's last program owns: from the third download on the stand-in answers it with "
                         "VALUE (RhythmDspStandIn.CoreWord), as the emulated cores do")

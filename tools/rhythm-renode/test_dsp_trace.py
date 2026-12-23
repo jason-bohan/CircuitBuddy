@@ -276,6 +276,17 @@ class SessionTest(unittest.TestCase):
         self.assertIn("ReadyAfterEveryDownload true", resc)
         self.assertIn("Poke 0x0b71d2 0x000001", resc)
 
+    def test_link_wires_both_selects_and_the_reset(self):
+        import dsp_trace as t
+        stock = "spi2Idle: SPI.RhythmDspBusObserver @ spi2\n"
+        repl = t.recorder_panel_repl(stock, link=True)
+        self.assertIn("SPI.RhythmDspLink @ spi2", repl)
+        for wire in ("0 -> spi2Idle@0", "9 -> spi2Idle@1", "8 -> spi2Idle@2", "6 -> spi2Idle@3"):
+            self.assertIn(wire, repl)
+        resc = t.build_resc(Path("/s"), Path("/o"), 100, "D", False, link_port=4747)
+        self.assertIn("/RhythmDspLink.cs", resc)
+        self.assertIn('Connect "127.0.0.1" 4747', resc)
+
     def test_core_word_goes_into_the_script(self):
         import dsp_trace as t
         resc = t.build_resc(Path("/s"), Path("/o"), 100, "B", False, stand_in=True, ready_every_boot=True,
