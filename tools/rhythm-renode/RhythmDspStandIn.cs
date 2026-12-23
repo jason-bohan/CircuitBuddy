@@ -145,7 +145,8 @@ namespace Antmicro.Renode.Peripherals.SPI
         public void Reset()
         {
             memory.Clear();
-            BytesTransferred = Reads = Writes = BulkBytes = RingEntries = StatusQueryMatches = 0;
+            BytesTransferred = Reads = Writes = BulkBytes = RingEntries = StatusQueryMatches = Downloads = SampleRequests = 0;
+            sampleRequests = 0;
             shiftRegister = 0;
             writeAddress = -1;
             consumer = 0;
@@ -161,7 +162,7 @@ namespace Antmicro.Renode.Peripherals.SPI
         {
             StopLog();
             log = new StreamWriter(path, false, new UTF8Encoding(false), 1 << 16);
-            log.Write("# RhythmDspStandIn v1: R addr value | W addr value | RING index word0 word1 | M text\n");
+            log.Write("# RhythmDspStandIn v1: R addr value | W addr value | RING index word0 word1 | D download | M text\n");
         }
 
         public void StopLog()
@@ -242,6 +243,14 @@ namespace Antmicro.Renode.Peripherals.SPI
         public ulong BulkBytes { get; private set; }
         public ulong RingEntries { get; private set; }
         public bool Wired => wired;
+        // Off by default (the live bridge and Paired Packs keep one boot answer): answer the boot status with 1 again
+        // after each later bootstrap download. Downloads counts the preambles seen while it is on.
+        public bool ReadyAfterEveryDownload { get; set; }
+        public ulong Downloads { get; private set; }
+        // Off by default: answer the sample requests (0B:72F8) and the words around them (0B:71D0..71D3) the way
+        // the emulated cores do, so the main chip sees the DSP take each sample. SampleRequests counts them.
+        public bool AnswerSampleRequests { get; set; }
+        public ulong SampleRequests { get; private set; }
 
         private void BeginTransfer()
         {
@@ -251,6 +260,16 @@ namespace Antmicro.Renode.Peripherals.SPI
 
         private void EndTransfer()
         {
+            if(ReadyAfterEveryDownload && !command && transferBytes == BootPreambleBytes)
+            {
+                // Core 0's bootstrap preamble starts every download: one uncommanded transfer of 30 bytes (count, address and
+                // 8 words), then the long program transfer. A card run has three downloads.
+                // the DSP was reset and will report booted again once its program runs.
+                booted = false;
+                sampleRequests = 0;
+                Downloads++;
+                Log("D {0}", Downloads);
+            }
             if(transferBytes != 3)
             {
                 if(transferBytes > 6 || (transferBytes > 3 && readCommand < 0))
@@ -280,6 +299,20 @@ namespace Antmicro.Renode.Peripherals.SPI
         private long Read(long key)
         {
             long value;
+            if(AnswerSampleRequests)
+            {
+                // As both emulated cores answer after the third download (docs/RHYTHM_DSP_LINK.md): per request to
+                // 0B:72F8 core 0 clears the word, moves 0B:71D2 on by 0x1000 from 0x300000, counts 0B:71D0 up from
+                // 0x036748 and 0B:71D1 down from 0xA87, and leaves 0B:71D3 at 0x400000 once idle.
+                switch(key)
+                {
+                    case SampleNext: return SampleBase + SampleStride * sampleRequests;
+                    case SampleCount: return (SampleCountBase + sampleRequests) & 0xffffff;
+                    case SampleFree: return Math.Max(0L, SampleFreeBase - sampleRequests);
+                    case SampleBusy: return 0x400000;
+                    case SampleRequest: return 0;
+                }
+            }
             if(DspOwned.Contains(key))
             {
                 return key == BootStatus && !booted ? 1 : 0;
@@ -295,6 +328,11 @@ namespace Antmicro.Renode.Peripherals.SPI
         {
             Writes++;
             memory[key] = value;
+            if(key == SampleRequest && (value & 1) != 0)
+            {
+                sampleRequests++;
+                SampleRequests++;
+            }
             Log("W {0:x2}:{1:x4} {2:x6}", (key >> 16) & 0x7f, key & 0xffff, value);
             if(key == RingProducer && value < RingSize)
             {
@@ -334,6 +372,11 @@ namespace Antmicro.Renode.Peripherals.SPI
         private const long RingConsumer = 0x0b07b6;
         private const long RingSize = 16;
         private const ulong StatusQuery = 0x80802b400000UL;
+        private const int BootPreambleBytes = 30;
+        private const long SampleRequest = 0x0b72f8, SampleCount = 0x0b71d0, SampleFree = 0x0b71d1, SampleNext = 0x0b71d2,
+            SampleBusy = 0x0b71d3;
+        private const long SampleBase = 0x300000, SampleStride = 0x1000, SampleCountBase = 0x036748, SampleFreeBase = 0xa87;
+        private long sampleRequests;
 
         private readonly IMachine machine;
         private readonly Dictionary<long, long> memory = new Dictionary<long, long>();

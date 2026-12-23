@@ -55,6 +55,15 @@ reports counts and addresses only: entries into each vector slot's handler, acce
 the shared RAM (030000-037FFF), split between handlers and the main program, the most used private addresses, the DMA
 channels' registers, and how often the instructions that write HTX ran. `--no-trace` turns it off.
 
+`--peek x:4e90:8` reports core 0's words there when the first frame arrives and at the end, and how many times they
+changed, sampled once a simulated millisecond (repeatable; x, y or p).
+`--bytes core0-transfers.txt` (written by `dsp_trace.py extract`) replaces `--frames`: one whole transfer per line, which
+the harness cuts into words of the SHI's current size (HCSR HM1:HM0: 8, 16 or 24 bits, right-aligned) as it delivers
+them, so a 16-bit bulk upload arrives as 16-bit words. The BYTES line counts the words of each size.
+
+`--watch x:371d0:8` samples the same way but logs every change with its trace time (`WATCH us x:ADDR old -> new`,
+up to 4,000 lines), and with any `--watch` also each change of the SHI's HCSR control bits.
+
 READ lines count each read command's replies. A reply shown as `stale(word)` went out while HTDE was still set: the
 core had not written HTX since the previous word, so the SHI sent that word again.
 

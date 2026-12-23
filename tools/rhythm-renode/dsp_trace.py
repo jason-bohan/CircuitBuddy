@@ -30,17 +30,24 @@ RECORDER_SPI2 = "spi2Idle: SPI.RhythmDspRecorder @ spi2"
 STAND_IN_SPI2 = "spi2Idle: SPI.RhythmDspStandIn @ spi2"
 # PD0 pulses before each command frame, PD9 selects (docs/RHYTHM_DSP_LINK.md, first capture).
 STAND_IN_WIRING = "\ngpioPortD:\n    0 -> spi2Idle@0\n    9 -> spi2Idle@1\n"
+STOCK_SPI4 = "spi4Idle: Mocks.DummySPISlave @ spi4"
+PANEL_SPI4 = "panelKeys: SPI.RhythmPanelKeys @ spi4"
+PANEL_SCENARIOS = ("panelsweep", "adcsweep")
 STAGE_FILES = ("panel-board.repl", "flash-board.repl", "rhythm-usb.repl", "rhythm-panel.repl",
                "RhythmPanelADC.cs", "RhythmNor.cs", "STM32F7_QuadSPI.cs", "nor.bin", "rhythm.bin")
 
 
 # ---- run --------------------------------------------------------------------------------------------------------
 
-def recorder_panel_repl(stock: str, stand_in: bool = False) -> str:
+def recorder_panel_repl(stock: str, stand_in: bool = False, panel: bool = False) -> str:
     """The stage's panel description with the recorder (or the memory-backed stand-in, wired to PD0 and PD9) in place
-    of the one-word SPI2 stand-in."""
+    of the one-word SPI2 stand-in, and with panel, the front-panel switches (RhythmPanelKeys) on SPI4."""
     if stock.count(STOCK_SPI2) != 1:
         raise ValueError("rhythm-panel.repl has no single RhythmDspBusObserver on spi2")
+    if panel:
+        if stock.count(STOCK_SPI4) != 1:
+            raise ValueError("rhythm-panel.repl has no single idle SPI4 panel connector")
+        stock = stock.replace(STOCK_SPI4, PANEL_SPI4, 1)
     if stand_in:
         return stock.replace(STOCK_SPI2, STAND_IN_SPI2, 1).rstrip("\n") + "\n" + STAND_IN_WIRING
     return stock.replace(STOCK_SPI2, RECORDER_SPI2, 1)
@@ -73,10 +80,14 @@ def card_repl(image: str, size: int) -> str:
 
 
 def build_resc(stage: Path, out: Path, boot_ms: int, ports: str, wsl: bool, stand_in: bool = False,
-               scenario: str = "default", card: bool = False, raw: bool = False) -> str:
+               scenario: str = "default", card: bool = False, raw: bool = False, ready_every_boot: bool = False,
+               dsp_words=(), sample_requests: bool = False) -> str:
     p = to_wsl_path if wsl else str
     s, o, h = p(stage), p(out), p(HERE)
     model, log = ("RhythmDspStandIn.cs", "stand-in.txt") if stand_in else ("RhythmDspRecorder.cs", "trace.txt")
+    keys = f"include @{h}/RhythmPanelKeys.cs\n" if scenario in PANEL_SCENARIOS else ""
+    # Panel scenarios use this checkout's panel models (settable ADC levels); others keep the stage's.
+    adc = h if scenario in PANEL_SCENARIOS else s
     if card:
         # As live_usb_bridge.py: the QSPI model goes in before the SD controller model, once.
         board = (f"include @{s}/STM32F7_QuadSPI.cs\ninclude @{h}/RhythmSDMMC.cs\n"
@@ -86,18 +97,24 @@ def build_resc(stage: Path, out: Path, boot_ms: int, ports: str, wsl: bool, stan
         board, sd = f"machine LoadPlatformDescription @{s}/panel-board.repl\n", ""
         qspi = f"include @{s}/STM32F7_QuadSPI.cs\n"
     raw_arg = f", raw_path='{o}/trace.txt'" if stand_in and raw else ""
+    ready = "sysbus.spi2.spi2Idle ReadyAfterEveryDownload true\n" if stand_in and ready_every_boot else ""
+    if stand_in and sample_requests:
+        ready += "sysbus.spi2.spi2Idle AnswerSampleRequests true\n"
+    for key, value in dsp_words:
+        # A word only the DSP writes, preset in the stand-in (it answers reads with it until the main chip writes it).
+        ready += f"sysbus.spi2.spi2Idle Poke 0x{key:06x} 0x{value:06x}\n"
     hooks = ""
     for port in ports:
         hooks += (f'sysbus SetHookBeforePeripheralWrite gpioPort{port} '
                   f'"if offset in (0x14, 0x18): machine[\'sysbus.spi2.spi2Idle\'].Gpio(\'{port}\', offset, value)"\n')
     return f"""mach create "Rhythm DSP trace"
-include @{s}/RhythmPanelADC.cs
+include @{adc}/RhythmPanelADC.cs
 include @{h}/{model}
-{board}include @{s}/RhythmNor.cs
+{keys}{board}include @{s}/RhythmNor.cs
 {qspi}machine LoadPlatformDescription @{s}/flash-board.repl
 machine LoadPlatformDescription @{s}/rhythm-usb.repl
 machine LoadPlatformDescription @{o}/rhythm-panel-recorder.repl
-{sd}sysbus LoadBinary @{s}/nor.bin 0x90000000
+{sd}{ready}sysbus LoadBinary @{s}/nor.bin 0x90000000
 sysbus LoadBinary @{s}/rhythm.bin 0x08010000
 sysbus.cpu VectorTableOffset 0x08010000
 sysbus.cpu SP 0x20050000
@@ -109,6 +126,14 @@ quit
 """
 
 
+def parse_dsp_word(text: str):
+    """'0b:71d2=000001' -> (0x0b71d2, 1): a command-frame key (bank, 16-bit address) and a 24-bit value."""
+    m = re.fullmatch(r"([0-9a-fA-F]{1,2}):([0-9a-fA-F]{1,4})=([0-9a-fA-F]{1,6})", text.strip())
+    if not m or int(m.group(1), 16) > 0x7f:
+        raise ValueError(f"expected BANK:ADDR=VALUE in hex, e.g. 0b:71d2=000001: {text!r}")
+    return (int(m.group(1), 16) << 16) | int(m.group(2), 16), int(m.group(3), 16)
+
+
 def run(args) -> int:
     stage, out = Path(args.stage).resolve(), Path(args.out).resolve()
     missing = [f for f in STAGE_FILES if not (stage / f).is_file()]
@@ -118,7 +143,8 @@ def run(args) -> int:
         sys.exit(f"{out} exists: use a new output folder")
     out.mkdir(parents=True)
     (out / "rhythm-panel-recorder.repl").write_text(
-        recorder_panel_repl((stage / "rhythm-panel.repl").read_text(encoding="utf-8"), args.stand_in), encoding="utf-8")
+        recorder_panel_repl((stage / "rhythm-panel.repl").read_text(encoding="utf-8"), args.stand_in,
+                            args.scenario in PANEL_SCENARIOS), encoding="utf-8")
     wsl = _is_windows()
     if args.card:
         image = Path(args.card).resolve()
@@ -127,11 +153,18 @@ def run(args) -> int:
         (out / "sd.repl").write_text(card_repl(to_wsl_path(image) if wsl else str(image), image.stat().st_size),
                                      encoding="utf-8")
     resc = out / "dsp_trace.resc"
+    if args.sample_requests and not args.stand_in:
+        sys.exit("--sample-requests goes with --stand-in")
+    if args.dsp_word and not args.stand_in:
+        sys.exit("--dsp-word goes with --stand-in")
+    if args.ready_every_boot and not args.stand_in:
+        sys.exit("--ready-every-boot goes with --stand-in")
     if args.raw and not args.stand_in:
         sys.exit("--raw goes with --stand-in (the recorder always writes trace.txt)")
     ports = "" if args.no_gpio or (args.stand_in and not args.raw) else gpio_ports((stage / "panel-board.repl").read_text(encoding="utf-8", errors="replace"))
     resc.write_text(build_resc(stage, out, args.boot_ms, ports, wsl, args.stand_in, args.scenario,
-                                bool(args.card), args.raw), encoding="utf-8")
+                                bool(args.card), args.raw, args.ready_every_boot,
+                                [parse_dsp_word(w) for w in args.dsp_word], args.sample_requests), encoding="utf-8")
     if wsl:
         cmd = ["wsl", "bash", "-c", f"cd {to_wsl_path(stage)} && {args.renode} --disable-xwt --plain --console {to_wsl_path(resc)}"]
     else:
@@ -455,6 +488,8 @@ def stand_in_report(path: Path, hide_values=("boot",)):
                 cur["writes"].append(addr if cur["marker"] in hide_values else f"{addr}={value}")
             elif kind == "RING":
                 cur["ring"].append(rest if cur["marker"] not in hide_values else rest.split(" ")[0])
+            elif kind == "D":
+                cur["writes"].append(f"(download {rest}: boot status answered again)")
             else:
                 raise ValueError(f"unknown stand-in line: {line!r}")
     out.append(cur)
@@ -480,7 +515,7 @@ def render_stand_in(report, show_writes: int = 40) -> str:
 CORE_OF_SELECT = {"PD9": 0, "PD8": 1}
 
 
-def extract(events):
+def extract(events, with_transfers=False):
     """A recorder trace -> each core's bootstrap stream and core 0's later frames, as the step 5 harness reads them
     (tools/rhythm-dsp-emu). Returns ({core: [u24 words]}, [(us, is_command, word)], {core: [us of each boot word]}).
 
@@ -507,17 +542,22 @@ def extract(events):
             boots[core].extend(w)
             times[core].extend(t)
             last = i
-    after = []
+    after, transfers = [], []
     for pre, b in fb[last + 1:]:
         for k, x in enumerate(frames(b)):
             if x["n"] == 3:
                 after.append((b[3 * k][1], k == 0 and bool(strobe) and strobe in pre, x["mosi"]))
+        if b:
+            # Whole transfers, any length, for the harness's --bytes (it cuts them by the SHI's word size).
+            transfers.append((b[0][1], b[-1][1], bool(strobe) and strobe in pre, bytes(x[2] for x in b)))
+    if with_transfers:
+        return boots, after, times, transfers
     return boots, after, times
 
 
 def write_extract(trace: Path, out: Path) -> str:
     with open(trace, encoding="utf-8") as handle:
-        boots, after, times = extract(list(parse(handle)))
+        boots, after, times, transfers = extract(list(parse(handle)), with_transfers=True)
     out.mkdir(parents=True, exist_ok=True)
     lines = []
     for core, words in boots.items():
@@ -531,6 +571,12 @@ def write_extract(trace: Path, out: Path) -> str:
         for us, command, word in after:
             f.write(f"{us:.3f} {'c' if command else 'd'} {word:06x}\n")
     lines.append(f"core0-frames.txt: {len(after)} frames")
+    with open(out / "core0-transfers.txt", "w", encoding="utf-8") as f:
+        f.write("# us_first us_last c|d bytes (one transfer per line, for rhythm-dsp --bytes)\n")
+        for us0, us1, command, data in transfers:
+            f.write(f"{us0:.3f} {us1:.3f} {'c' if command else 'd'} {data.hex()}\n")
+    lines.append(f"core0-transfers.txt: {len(transfers)} transfers, "
+                 f"{sum(len(t[3]) for t in transfers)} bytes, {sum(len(t[3]) % 3 != 0 for t in transfers)} not whole 24-bit frames")
     return "\n".join(lines)
 
 
@@ -544,12 +590,24 @@ def main(argv=None) -> int:
     r.add_argument("--boot-ms", type=int, default=6000)
     r.add_argument("--no-gpio", action="store_true", help="skip the GPIO write hooks (faster)")
     r.add_argument("--timeout", type=float, default=3600)
-    r.add_argument("--scenario", choices=("default", "catalogue", "tracks", "files"), default="default",
+    r.add_argument("--scenario", choices=("default", "catalogue", "tracks", "files", "projects", "panelsweep", "adcsweep", "fileprobe"), default="default",
                    help="catalogue: every CC on track 1, a level on every track, note numbers, program change; "
-                        "tracks: level, pitch and filter on each track; files: version query and the stock file session")
+                        "tracks: level, pitch and filter on each track; files: version query and the stock file session; "
+                        "projects: project loads by Program Change on channel 16, a note after each; "
+                        "panelsweep: each front-panel switch bit pressed once (adds RhythmPanelKeys on SPI4); "
+                        "adcsweep: each panel ADC input held high then low (this checkout's RhythmPanelADC); "
+                        "fileprobe: every file-service command byte in an open session (emulator only)")
     r.add_argument("--card", help="SD card image to attach, read-only (writes stay in memory)")
     r.add_argument("--stand-in", action="store_true",
                    help="use the memory-backed stand-in (RhythmDspStandIn) instead of the recorder")
+    r.add_argument("--ready-every-boot", action="store_true",
+                   help="with --stand-in: answer the boot status again after every bootstrap download "
+                        "(RhythmDspStandIn.ReadyAfterEveryDownload; off in the live bridge)")
+    r.add_argument("--sample-requests", action="store_true",
+                   help="with --stand-in: answer the sample requests (0B:72F8, 0B:71D0..71D3) as the emulated cores do "
+                        "(RhythmDspStandIn.AnswerSampleRequests)")
+    r.add_argument("--dsp-word", action="append", default=[], metavar="BANK:ADDR=VALUE",
+                   help="with --stand-in: preset a DSP-owned word, e.g. 0b:71d2=000001 (hex, repeatable)")
     r.add_argument("--raw", action="store_true",
                    help="with --stand-in: also write trace.txt in the recorder's format, for decode and extract "
                         "(a card run needs the stand-in to keep the DSP booted)")

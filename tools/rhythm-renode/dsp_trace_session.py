@@ -102,8 +102,65 @@ def files_scenario():
     ]
 
 
+def fileprobe_scenario():
+    """Emulator only, card copy read-only: every command byte of the stock file service inside an open session (but
+    01 download and 07 write, which leave the service waiting for data), each with two zero argument bytes, to list which ones the dispatcher answers (issue #525). Never for a real Rhythm."""
+    steps = [("idle", "tick", 300),
+             ("file session open", "midi", sysex_packets(FILE_PREFIX + [0x40, 0xF7])),
+             ("settle", "tick", 1000)]
+    for cmd in range(0x80):
+        if cmd in (0x40, 0x41, 0x01, 0x07):
+            continue                    # open/close, and the download and write commands, which wait for more data
+        steps.append(("file cmd %02x" % cmd, "midi", sysex_packets(FILE_PREFIX + [cmd, 0x00, 0x00, 0xF7])))
+        steps.append(("settle", "tick", 400))
+    steps.append(("file session close", "midi", sysex_packets(FILE_PREFIX + [0x41, 0xF7])))
+    steps.append(("settle", "tick", 300))
+    return steps
+
+
+def projects_scenario():
+    """Project loads by Program Change on channel 16 (docs/MIDI_MAP.md: 0..63 load at once), with time to settle after
+    each, then a note on track 1: whether a load sends sample data or bulk transfers to the sound chip."""
+    steps = [("idle", "tick", 300)]
+    for program in (1, 2, 0):
+        steps.append(("project load %d" % program, "midi", ["%02x%02x%02x00" % (0x0C, 0xCF, program)]))
+        steps.append(("settle", "tick", 3000))
+        steps.append(("note on track 1 note 60 vel 100", "midi", ["09903c64"]))
+        steps.append(("hold", "tick", 200))
+        steps.append(("note off track 1", "midi", ["08903c00"]))
+        steps.append(("gap", "tick", 300))
+    return steps
+
+
+# Front-panel switches as RhythmPanelKeys scan positions [position, bit] (docs/RHYTHM_DSP_LINK.md, panel switches).
+PANEL_SHIFT, PANEL_PLAY = [0, 1], [0, 6]
+
+
+def panelsweep_scenario():
+    """Each of the 224 panel switch bits pressed once (150 ms) with 250 ms after: which ones reach the sound chip."""
+    steps = [("idle", "tick", 300)]
+    for position in range(28):
+        for bit in range(8):
+            steps.append(("panel %d:%d" % (position, bit), "panel", ([[position, bit]], 150)))
+            steps.append(("after", "tick", 250))
+    return steps
+
+
+def adcsweep_scenario():
+    """Each panel ADC input (3 units x 16 ranks) held high, then low, for 150 ms: which ones are pads or knobs."""
+    steps = [("idle", "tick", 300)]
+    for level in (4095, 0):
+        for unit in range(3):
+            for rank in range(16):
+                steps.append(("adc %d:%d=%d" % (unit, rank, level), "adc", ([[unit, rank, level]], 150)))
+                steps.append(("after", "tick", 250))
+    return steps
+
+
 SCENARIOS = {"default": default_scenario, "catalogue": catalogue_scenario, "tracks": tracks_scenario,
-             "files": files_scenario}
+             "files": files_scenario, "projects": projects_scenario, "panelsweep": panelsweep_scenario, "fileprobe": fileprobe_scenario,
+             "adcsweep": adcsweep_scenario}
+PANEL_SCENARIOS = ("panelsweep", "adcsweep")
 
 
 def run_dsp_capture(machine, trace_path, summary_path, boot_ms=6000, scenario=None, raw_path=None):
@@ -126,6 +183,30 @@ def run_dsp_capture(machine, trace_path, summary_path, boot_ms=6000, scenario=No
             before = recorder.BytesTransferred
             if kind == "tick":
                 packets = server.pump(int(arg), 5)
+            elif kind == "panel":
+                # arg = (switches, hold_ms): [[scan position, bit], ...] held for hold_ms, then released.
+                keys = machine["sysbus.spi4.panelKeys"]
+                switches, hold_ms = arg
+                for position, bit in switches:
+                    keys.Press(position, bit)
+                try:
+                    packets = server.pump(int(hold_ms), 5)
+                finally:
+                    for position, bit in switches:
+                        keys.Release(position, bit)
+                packets.extend(server.pump(50, 5))
+            elif kind == "adc":
+                # arg = (inputs, hold_ms): [[unit, rank, 12-bit level], ...] held for hold_ms, then midscale again.
+                adc = machine["sysbus.panelAdc"]
+                inputs, hold_ms = arg
+                for unit, rank, level in inputs:
+                    adc.SetLevel(unit, rank, level)
+                try:
+                    packets = server.pump(int(hold_ms), 5)
+                finally:
+                    adc.ClearLevels()
+                packets.extend(server.pump(50, 5))
+                summary.setdefault("adc_ranks", int(adc.Ranks))
             else:
                 packets = server.send_midi_packets(arg, 20, 5)
             summary["steps"].append({"marker": marker, "spi2_bytes": int(recorder.BytesTransferred - before),

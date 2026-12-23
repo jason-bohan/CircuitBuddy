@@ -139,6 +139,33 @@ About every 3.9 s the main chip writes `004189` to Y:`0x0113..0x0115` of the sel
 
 Even when nothing happens the main chip reads Y:`0x002F` of the selected core about 6,600 times a second, and reads shared `0x371D5` and `0x30001` every 9 to 18 ms. The stand-in answers 0 to all of them, and the firmware carries on. During the boot download the main chip also writes PB10, PB11 and PB12 low and PE1, PE7, PE8 and PE9 high (OBS). Which of those reset the DSP or pick the boot mode is not yet known.
 
+### Later downloads and the sample requests
+
+With a card the main chip downloads the DSP program three times (about 0.50, 1.07 and 1.76 s). Each download starts with one uncommanded transfer of 30 bytes (count, address and 8 words), then the long program transfer. By default the stand-in answers the boot status (Y:0x002B) with 1 only once, as the live bridge has always done. `ReadyAfterEveryDownload` (dsp_trace `--ready-every-boot`) answers it again after each 30-byte preamble. Measured on a card run with it on (2026-12-23):
+- After download 2 the main chip polls X:0x4E90..0x4E97 for 277 ms; they stay 0 and it downloads a third time.
+- After download 3 it reads the card: 1,548 single-block reads (about 775 KB) between 1.82 and 2.19 s. The pack in the test card has 80 WAVs, 12.6 MB in all, so this is not the samples themselves. Nothing crosses SPI2 in bulk, and the main chip's SDRAM at 0xC0000000 stays empty.
+- During those reads it polls 0B:0x71D2 80 times. With the word at 0 it only polls. Preset to 1 (`--dsp-word 0b:71d2=000001`, a word only the DSP writes), it writes one request per poll to 0B:0x72F8, the 16-bit index 0..79 in the high bits and 1 in the low bits: one per sample.
+- Either way it then clears a 192-word table at 0B:0x0140..0x01FF (64 slots of 3 words?) and goes on to the project. No sample data reaches the DSP, and banks 05 and 08..0F are never written.
+
+What the cores do with a request, from both emulated cores fed that trace (2026-12-23, `--watch`): core 0 clears 0B:0x72F8, moves 0B:0x71D2 on by 0x1000 from 0x300000, counts 0B:0x71D0 up from 0x036748 and 0B:0x71D1 down from 0xA87, and shows the index in 0B:0x71D3 while busy (0x400000 when idle). `AnswerSampleRequests` (dsp_trace `--sample-requests`, off by default) answers those words the same way. With it on, the main chip uploads samples:
+- Per block it sends a 2-byte command `20 00`, a write command to bank 0x10 at the block's address (0B:0x71D2 shifted right by 8: 0x3000, 0x3010, ...), a command `20 01 00`, then the data as uncommanded transfers of 2,048 bytes (some of 512 to 1,536 at a sample's end), about 2.45 MB for samples 0 to 23 (314 blocks) by 3.14 s. SPI2 stays in 8-bit mode; the card is read all the while (5,170 block reads).
+- At 3.137 s the main chip stops: select stays high, no more SPI2 bytes, and the CPU spins in one short loop with SPI2 idle (TXE set, RXNE clear) and both DMA streams off.
+- Fed the same bytes (`--bytes`, cut by the SHI's word size), core 0 switches its SHI to 16-bit words (HCSR control 0x10A9 to 0x10A5) when the upload starts. In the harness it then leaves almost every 16-bit word unread (one block taken), so how it drains the SHI in 16-bit mode is not modelled yet.
+
+### Panel switches
+
+`RhythmPanelKeys` on SPI4 answers the panel scan: 28 bytes per scan, four transfers of 7 bytes, the first of them switch bank 3. A switch is named here by its scan position (0-27) and bit, which is what `Press(position, bit)`, the `panel` scenario step and `renode_usb_server`'s `panel_press` command take. Found by pressing each bit on the emulator (`--scenario panelsweep`, 2026-12-23):
+
+| Position:bit | Behaviour on the emulator |
+| --- | --- |
+| 0:1 | Shift: SysEx `08 01` on press and `08 00` on release |
+| 0:6 | Play (logical button 17), as before |
+| 0:0, 0:2, 0:3, 0:4, 7:2, 7:3, 7:4 | view buttons: each reports a view code in Novation SysEx `04 <view> <sub>` (0x11, 0x0C, 0x0D, 0x0E, 0x02, 0x04, 0x05) |
+| 14:4, 14:5, 14:6, 21:3 | view `02` with sub-views 1 to 4 |
+| Shift with 7:3, Shift with 0:4 | views 0x09 and `0A 04` |
+
+The view codes are not yet tied to button names. No switch bit, and no panel ADC input held high (`--scenario adcsweep`, `RhythmPanelADC.SetLevel`), played a sound: the 32 velocity pads are not found yet. ADC unit 0 rank 7 held high makes the main chip write X:0015..0016 of core 0.
+
 ## What the emulator does today
 
 The first capture (2026-12-22) used `tools/rhythm-renode/dsp_trace.py run`. It recorded 17 simulated seconds: boot, USB, a note on every track, three velocities, nine CCs on track 1 at three values each, then Start and Stop. The tables above marked "first capture" come from it. Later runs used `--stand-in` with `--scenario catalogue` (every CC on track 1, note numbers, program change) and `--scenario tracks` (level, pitch and filter on each track).
