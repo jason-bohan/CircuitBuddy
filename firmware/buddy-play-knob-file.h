@@ -83,6 +83,20 @@ static void ks_stop_save(void){
     direct.quiet=plat_ms()+250;
     direct_status("Stop the Rhythm to save knobs");cb_dirty=1;
 }
+/* A normal recall is not a SAVE verification. Never expose partially
+   decoded rows or fall back to defaults just because transport started. */
+static void bp_store_defer_read(void){
+    direct_end();direct.quiet=plat_ms()+250;
+    memset(bp_session_knobs,0,sizeof bp_session_knobs);
+    direct.bp_ready=0;bp_ks.retry=2;
+    direct_status("Stop Rhythm to load knobs");cb_dirty=1;
+}
+static void bp_store_cancel_recall(void){
+    if(bp_ks.verify || (direct.job!=DR_KNOB_READ && !bp_ks.retry))return;
+    if(direct.job==DR_KNOB_READ){direct_end();direct.quiet=plat_ms()+250;}
+    bp_ks.retry=0;bp_ks.loaded=2;
+    memset(bp_session_knobs,0,sizeof bp_session_knobs);
+}
 static void ks_start_read(unsigned which){
     bp_ks.tried=(uint8_t)which;bp_ks.bad=0;bp_ks.rowpos=0;bp_ks.rows=0;bp_ks.size=0;bp_ks.readgen=0;
     if(!bp_ks.verify)memset(bp_session_knobs,0,sizeof bp_session_knobs);
@@ -332,6 +346,14 @@ static void bp_store_poll(void){
         return;
     }
     if(direct.job==DR_IDLE && bp_ks.retry && !direct.quiet){
+        if(!bp_ks.verify){
+            if(!direct.bp_mask){bp_store_cancel_recall();return;}
+            if(lib_playing()){
+                if(bp_ks.retry!=2)bp_store_defer_read();
+                return;
+            }
+            if(bp_ks.retry==2 && !direct.explicit_stop)return;
+        }
         bp_ks.retry=0;
         if(!ks_same_project()){
             bp_ks.verify=0;return;

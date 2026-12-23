@@ -18,7 +18,7 @@ static struct {
     uint8_t bp_mask,bp_slot,bp_ready,bp_shown,bp_prepared;
     uint8_t bp_listed;              /* pack + 1 whose Buddy WAVs bp_found holds, 0 none: opening a file session
                                        can stop the Rhythm's transport, so a pack is listed once */
-    uint8_t bp_auto;                /* tracks just chosen in 08blunt.mod: find the presets without a PRESETS turn */
+    uint8_t bp_auto;                /* 1: find presets after track choice; 2: deferred until Rhythm Stop */
     uint8_t bp_choice;              /* index into bp_names, kept across finds */
     uint8_t bp_found[BP_NAMES];     /* sample slot per name; 255 absent, 254 duplicated */
     uint32_t bp_last;
@@ -63,6 +63,9 @@ static struct {
    Retire on a project boundary, but leave the rows/target intact for a write
    already streaming. The next preset lookup clears or restores the rows. */
 static void direct_retire_bp_project(void){
+    /* A deferred normal recall follows the next confirmed project, not the
+       cancelled old file. Preserve the wait for Stop for these selected tracks. */
+    if(direct.bp_mask && bp_ks.retry==2 && !bp_ks.verify)direct.bp_auto=2;
     direct.bp_ready=direct.bp_listed=0;
     if(bp_ks.loaded)bp_ks.loaded=2;  /* previous project's rows, not current */
     bp_ks.retry=bp_ks.verify=0;
@@ -75,6 +78,8 @@ static int bp_store_read_done(void);
 static void bp_store_failed(enum direct_job job);
 static void bp_store_reply(const uint8_t *h,unsigned n);
 static void bp_store_poll(void);
+static void bp_store_defer_read(void);
+static void bp_store_cancel_recall(void);
 static void direct_play_picked(void);
 static void rs_name(unsigned id,const uint8_t *s,unsigned len);
 static int lib_job(void);
@@ -507,6 +512,13 @@ static void direct_drum_trim(int k1,int k2){
    on the Rhythm by temporarily swapping a native sample. A deliberate SEL
    is the only assignment; recheck settings before the single live CC8. */
 static int lib_playing(void);
+/* Even an unknown running clock can mean the Rhythm is playing. Opening its
+   file session can stop the beat. Keep the selected tracks, not partial names. */
+static void direct_play_defer(void){
+    direct_end();direct.quiet=plat_ms()+250;
+    direct.bp_ready=direct.bp_listed=0;direct.bp_auto=direct.bp_mask?2:0;
+    direct_status("Stop Rhythm to find presets");cb_dirty=1;
+}
 static int direct_swap_playing(void){
     return lib_playing();
 }
@@ -638,6 +650,7 @@ static void direct_finish_frame(unsigned n){
             }
             /* Listed already: no file session, so a running beat keeps going. */
             if(direct.bp_listed==direct.pack+1u)direct_play_picked();
+            else if(lib_playing())direct_play_defer();
             else direct_begin(DR_PLAY_NAMES);
         }else if(direct.job==DR_TAKE_SETTINGS){
             rs_settings_done();
@@ -652,6 +665,11 @@ static void direct_finish_frame(unsigned n){
         return;
     }
     if(n<8 || memcmp(h,direct_prefix,7) || !direct.file_open)return;
+    /* Realtime can arrive in the same USB batch as a directory row or footer. */
+    if(lib_playing()){
+        if(direct.job==DR_PLAY_NAMES){direct_play_defer();return;}
+        if(direct.job==DR_KNOB_READ && !bp_ks.verify){bp_store_defer_read();return;}
+    }
     if(direct.job==DR_KNOB_WRITE){bp_store_reply(h,n);return;}
     if(direct.job==DR_TAKE_WRITE){rs_reply(h,n);return;}
     if(direct.job==DR_PART_WRITE){hpf_reply(h,n);return;}
@@ -792,6 +810,8 @@ static void direct_poll_link(unsigned lost){
         if(direct_command(65))direct.close_pending=0;
         else return;
     }
+    if(direct.job==DR_PLAY_NAMES && lib_playing())direct_play_defer();
+    if(direct.job==DR_KNOB_READ && !bp_ks.verify && lib_playing())bp_store_defer_read();
     if(direct.job!=DR_IDLE && (int32_t)(plat_ms()-direct.deadline)>=0)direct_fail("SD timeout - tap again");
     if(direct.quiet && (int32_t)(plat_ms()-direct.quiet)>=0)direct.quiet=0;
     bp_store_poll();
@@ -828,6 +848,7 @@ static int direct_event(uint32_t pkt){
         if(mask!=direct.bp_mask){
             direct.bp_ready=0;
             if(direct.job==DR_PLAY_SETTINGS || direct.job==DR_PLAY_NAMES)direct_fail("Rhythm track changed");
+            bp_store_cancel_recall();
             direct.bp_auto=mask!=0;
             if(mask)direct_status("Finding presets in pack");
             cb_dirty=1;
@@ -837,7 +858,11 @@ static int direct_event(uint32_t pkt){
     }
     /* Buddy Grid's engines without the bridge (hub-engines.h). Only Buddy Grid sends AF 119,
        so it also ends a Buddy Play session that 08blunt.mod left behind. */
-    if(cin==10 && status==0xaf && key==119 && v>=9 && v<=15 && direct.bp_mask && !cb_module_view){direct.bp_mask=0;direct.bp_ready=0;cb_dirty=1;}
+    if(cin==10 && status==0xaf && key==119 && v>=9 && v<=15 && direct.bp_mask && !cb_module_view){
+        direct.bp_mask=direct.bp_ready=direct.bp_auto=0;
+        if(direct.job==DR_PLAY_SETTINGS || direct.job==DR_PLAY_NAMES){direct_end();direct.quiet=plat_ms()+250;}
+        bp_store_cancel_recall();cb_dirty=1;
+    }
     if(cin==10 && !cb_module_view && hub_event(status,key,v))return 1;
     /* 08blunt.mod's keyboard (Note on the Rhythm): Buddy Grid's channel-6 poly pressure,
        key 24 + semitone with the velocity (0 releases), key 127 = 63 / 65 octave down / up. */
