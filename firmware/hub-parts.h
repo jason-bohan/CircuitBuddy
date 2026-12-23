@@ -90,6 +90,7 @@ static void hp_lamp(unsigned slot,unsigned state,int reported){
 static int hp_plays(unsigned slot){
     if(slot==1)return !track_two_bass_armed;
     if(slot<2 || slot>7)return 0;
+    if(slot==7 && hub_track8_is_formant())return 1;   /* Formant on the Rhythm's Track 8 (hub-formant.h) */
     unsigned kind=track_kind[slot-2];
     return kind==1 || kind==2 || (kind>=4 && kind<=7);   /* 1: Drum Kit, the Rhythm's tracks */
 }
@@ -231,6 +232,10 @@ static int hp_rec(unsigned slot,unsigned v){
 }
 /* An FM-1 key (the pitch it sent on channel 15) while the part in front records. */
 static void hp_key(unsigned pitch,unsigned velocity){
+    /* Track 8's Formant in front (its page or roll): the FM-1 keys play it on Track 8's channel, as the
+       bridge routes them. A key-up always goes, so a page change can't leave a note hanging. */
+    if(direct.connected && hub_focus==7 && hub_track8_is_formant() && (!velocity || cb_page==CB_FORMANT || cb_page==CB_ROLL))
+        hf_note(pitch,velocity);
     struct hp_dir *d=hp_table(0);
     if(!d || d->rec_state!=HP_RECORDING || d->rec_slot!=cb_slot_number || !d->running)return;
     struct hp_part *p=&d->parts[d->rec_slot-1];

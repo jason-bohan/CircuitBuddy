@@ -231,7 +231,8 @@ static void hf_leave(void){
 }
 /* Track 8's values from the project the FM-1 read; the page opens on them. */
 static void hf_show(void){
-    hub_release();hub_focus=0;
+    hub_release();hub_focus=7;   /* Track 8's Note grid edits its part (hub-parts.h) */
+    cb_slot_number=7;cb_slot_kind=8;   /* so the roll closes back to this page (app.c cb_formant_view) */
     formant_available=1;
     formant_preset=direct.slot[7]<16?direct.slot[7]:127;
     formant_morph=direct.tune8;formant_attack=direct.start[7];formant_saved=1;

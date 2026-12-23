@@ -39,7 +39,10 @@ static void hub_kit_view(void){
     cb_kit_dirty=1;cb_dirty=1;
 }
 static int hub_kind(unsigned slot){return slot>=2 && slot<=7 && track_kind[slot-2]>=1 && track_kind[slot-2]<=7;}
+static int hub_track8_is_formant(void);
+static void hf_note(unsigned pitch,unsigned velocity);   /* hub-formant.h: Track 8's channel on the Rhythm */
 static void hub_note_scan(unsigned slot,unsigned pitch,unsigned velocity,unsigned scan){
+    if(slot==7 && hub_track8_is_formant()){hf_note(pitch,velocity);return;}   /* the pack's Formant plays it */
     unsigned kind=slot==1?2u:track_kind[slot-2];
     if(slot!=1 && kind==1)hub_drum(pitch,velocity);
     else if(slot==1 && track_two_bass_armed)bass_note(BASS_TRACK_TWO_SLOT,pitch,velocity,TRACK_TWO_BASS_OWNER);
