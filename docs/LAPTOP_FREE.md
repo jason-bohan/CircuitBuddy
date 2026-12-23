@@ -80,29 +80,35 @@ This first read-only page follows native track assignments. SD trim writes, brid
 
 Use a disposable or backed-up project. This bench needs no writes, Save or firmware install.
 
-1. Tap a kick row and wait for **Rhythm waveform ready**. Note the time from tap to waveform (the cold read was 935 ms on build BA98C992).
+1. Tap a kick row and wait for **Rhythm waveform ready**. Measure tap-to-visible separately from the logged **Wave start → Wave ready** interval. The latter was 935 ms on build BA98C992 ([#520](https://github.com/jason-bohan/CircuitBuddy/issues/520)); total tap-to-visible time has not been measured.
 2. Press **HOME**, then tap the same row again. Expected: the same waveform appears immediately with **Checking** in the title, then **Rhythm waveform checked**. Record the time to first paint and to the check.
 3. On the Rhythm, assign a different sample to that row, then tap it. Expected: no cached paint. The new filename and waveform arrive after a full read.
-4. Load a different project or pack, or unplug and replug, then tap a row read earlier. Expected: no cached paint, a full read, and no waveform from the previous project.
+4. Load or reselect a project (even the same project), switch packs, or unplug and replug. Once the Rhythm confirms the active project, tap a row read earlier. Expected: no cached paint, one full read, and no waveform from the previous project. If the active project is unknown, follow the recovery steps below rather than guessing.
 5. Play the pattern while repeating step 2. Compare Rhythm audio with and without the read, as in roadmap item 4. Expected: no new dropouts.
 
-### When a repeat tap can skip a WAV read
+### Accepted repeat-preview behavior and deferred file identity
 
 The [native USB replay](../tests/bench/test_direct_rhythm.py) replaces audio
 under the same pack, project, slot, filename, and byte length. The file-open
-reply is unchanged; the checksum arrives only after the data. Current firmware
-must keep the full read and show the replacement's peaks on the next tap.
-An active-project reply alone would not resolve this case.
+reply is unchanged; the checksum arrives only after the data. The hub paints
+cached peaks on a repeat tap and then verifies the WAV, showing the replacement
+peaks if the file changed. An active-project reply alone would not resolve this case.
 
-For [#525](https://github.com/jason-bohan/CircuitBuddy/issues/525), look for a
-read-only sample version that can be returned without rescanning the WAV.
-A possible firmware contract is a mount/session epoch plus a slot revision
-advanced on every committed sample change, including an in-place replacement.
-Use it only if all mutation paths are observed; remount, external writes,
-pending changes or an unknown version must cause a miss. Bind any reply to the
-current request and link. For a hit, the bench must prove **zero WAV payload
-requests** and the correct peaks; for a miss, it must prove the full verified
-read. Measure cold and warm taps separately on the physical dock.
+[#525 is closed on the owner's decision](https://github.com/jason-bohan/CircuitBuddy/issues/525#issuecomment-7995246193):
+repeat Sample-track previews on the same link and project should paint at once,
+while a first look after a replug or project load does one full read. Stock
+Arrhythmia 7474 has no cheaper verified file-identity reply. The laptop bridge's
+Sample-track cache currently sends its cached peaks without a verifying reread;
+refresh Follow after an external sample replacement. Packs/Files previews are a
+separate path and still read the WAV.
+
+Do not reuse a stale waveform across connection or project changes. A future
+negotiated file-identity capability could skip the verifying read only if it
+covers every committed mutation, remount and external write, and binds its
+reply to the current request/link. That is deferred, not an active #525 task.
+Keep the [#520](https://github.com/jason-bohan/CircuitBuddy/issues/520) physical
+reconnect/identity checks open; measure cold first paint, warm first paint and
+verification separately on the dock.
 
 ### Recover a direct or dock connection
 
