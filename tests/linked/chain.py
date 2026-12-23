@@ -128,6 +128,7 @@ class Chain:
         self.hub_project = hub_project
         self.hub_log = []           # (FM-1 ms, "R->F" or "F->R", message): everything that crossed the hub
         self._hub_sysex = []
+        self._hub_packets_pending = 0
         self.lines = queue.Queue()
         if self.hub:
             self.bridge = None
@@ -172,7 +173,12 @@ class Chain:
                 return got
 
     def fm1_run(self, ms):
-        for text in self.fm1_cmd(f"run {ms}", lambda t: t.startswith("ok ")):
+        lines = self.fm1_cmd(f"run {ms}", lambda t: t.startswith("ok "))
+        if self.hub and ms >= 2:
+            # The default host runs its app loop every millisecond; two
+            # passes can drain the entire 48-packet admission budget.
+            self._hub_packets_pending = 0
+        for text in lines:
             if text.startswith("ok "):
                 self.fm1_ms = int(text.split()[1])
             if text.startswith("sx "):
@@ -313,10 +319,16 @@ class Chain:
         else:
             cin = 0xF if msg[0] >= 0xF8 else msg[0] >> 4
             packets = [bytes([cin]) + bytes(msg).ljust(3, b"\0")]
-        for n, packet in enumerate(packets):
-            if n and n % 48 == 0:   # the host's raw ring holds 64 packets: let the FM-1 drain it
+        for packet in packets:
+            # The 64-slot host raw ring silently drops a packet when full,
+            # whereas the physical USB host applies bulk backpressure.
+            # Budget across messages, not just within a SysEx: a file's
+            # size, data and CRC replies can arrive in one burst.
+            if self._hub_packets_pending >= 48:
                 self.fm1_cmd("run 2", lambda t: t.startswith("ok "))
+                self._hub_packets_pending = 0
             self.fm1_cmd("usbh pkt " + packet.hex(), lambda t: t.startswith(("ok", "fail")))
+            self._hub_packets_pending += 1
 
     def _hub_out(self, data):
         """Bytes the FM-1 sent its USB device (midi_out.txt, USBH): whole messages to the card and the module."""

@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from chain import Chain, build_serve_host, lane_storage, node_ok, hub_gap  # noqa: E402
+from chain import Chain, build_serve_host, lane_storage, node_ok, hub_covered  # noqa: E402
 
 try:
     import unicorn  # noqa: F401
@@ -59,7 +59,7 @@ class GoCrChain(unittest.TestCase):
         return {key: self.c.fm1_value(key) for key in
                 ("cb_page", "cb_roll_page", "cb_roll_base", "cb_roll_zoom", "cb_detail_gate", "cb_detail_vel")}
 
-    @hub_gap(8)
+    @hub_covered("test_roll_browse_chain (hub: knobs browse, SEL jumps, held pad edits)")
     def test_go_cr_moves_only_the_rhythm_window(self):
         c = self.c
         self.assertEqual(self.fm1_before["cb_roll_zoom"], 1)
@@ -98,7 +98,7 @@ class GoCrChain(unittest.TestCase):
         # The FM-1 kept receiving the Rhythm's clock across the restart.
         self.assertGreater(sum(m == [0xF8] for m in c.to_fm1) - clocks_before, 60)
 
-    @hub_gap(8)
+    @hub_covered("test_roll_browse_chain (hub: knobs browse, SEL jumps, held pad edits)")
     def test_tracks_one_and_two_never_reach_go_cr(self):
         # Go CR only targets Tracks 3-8: the bridge sends the FM-1 a roll for those
         # lanes alone. Tapping Track 1 or 2 on the Rhythm leaves the FM-1 on Track 3's
@@ -115,7 +115,7 @@ class GoCrChain(unittest.TestCase):
         self.assertEqual((c.rhythm.status()["base"], c.rhythm.status()["page"]), (63, 1))
         self.assertEqual(self.fm1_view(), self.fm1_before)
 
-    @hub_gap(8)
+    @hub_covered("test_roll_browse_chain (hub: knobs browse, SEL jumps, held pad edits)")
     def test_held_pad_refuses_without_restarting(self):
         c = self.c
         c.rhythm.pad(0)
@@ -140,7 +140,7 @@ class GoCrTrackTwo(unittest.TestCase):
         cls.addClassCleanup(cls.folder.cleanup)
         cls.host = build_serve_host(cls.folder.name)
 
-    @hub_gap(8)
+    @hub_covered("test_roll_browse_chain (hub: Track 2 SEL says Go CR needs Tracks 3-8)")
     def test_track_two_roll_has_no_note_to_jump_to(self):
         c = Chain(self.host, storage())
         self.addCleanup(c.close)
