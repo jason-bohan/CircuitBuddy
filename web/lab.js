@@ -436,6 +436,8 @@ let sampleHeld=false;
 let buddyPlayRack=keySound.value!=="project";
 let tr=0,selected=0,page=0,view="Steps",fx="",cursor=-1,midi=true,line=true,pop=null;
 let stockStepPress=null,stockStepPreviewEpoch=0,stockCursors=null,stockPlayingOrders=null,stockPlayingRates=null;
+// Stock View Lock is a panel preference, never saved in the song.
+let stockViewLocked=false;
 let stockMacroRecordArmed=false,stockAutomationState=null,stockMacroLive=null;
 const stockRateClocks=Array(8).fill(null);
 const stockOrderCycles=Array(8).fill(null);
@@ -1453,6 +1455,12 @@ function render(){
  }else{
    $("first").setAttribute("aria-label","Show sounds 5 to 8");$("second").setAttribute("aria-label","Show sounds 1 to 4");
  }
+ const patterns=$("patternsKey");
+ if(stock){
+   patterns.setAttribute("aria-description","View Lock "+(stockViewLocked?"on":"off"));
+   if(shiftHeld())patterns.dataset.stockViewLock=stockViewLocked?"on":"off";
+   else delete patterns.dataset.stockViewLock;
+ }else{patterns.removeAttribute("aria-description");delete patterns.dataset.stockViewLock;}
  const pageKey=$("pageSelect");
  if(stockStepPageAvailable()&&page<4){
    const length=stockLength(tr),state=length<=16?"short":page<2?"one":"two";
@@ -4810,6 +4818,15 @@ $("pageSelect").onclick=event=>{
  }
  setPage(inStockStepEditor()?(Math.floor(page/2)*2+2)%8:(page+1)%8);
 };
+function stockShiftPatterns(event){
+ if(!rig.stockSampleTuning()||!(shiftHeld()||event.shiftKey))return false;
+ if(view!=="Setup"&&!cardBusy){
+   stockViewLocked=!stockViewLocked;
+   msg("View Lock "+(stockViewLocked?"on · page fixed":"off · follow playhead"));
+   render();
+ }
+ return true;
+}
 function tapPatterns(){
  cancelStepModifiers();closeMixer();leaveRhythmEffectView();
  if(buddyPlayRack)kitFollow=!kitFollow;
@@ -4823,12 +4840,13 @@ if(sections){
    button:$("patternsKey"),shortcut:$("cuePadsShortcut"),status:$("cueStatus"),
    onChoose(section){sections.choose(section);render();},
    onTap:tapPatterns,
+   onModifiedPress:stockShiftPatterns,
    onChange(){
      if(cuePads?.active()){cancelStepModifiers();cancelAll();}
      render();
    }
  });
-}else $("patternsKey").onclick=tapPatterns;
+}else $("patternsKey").onclick=event=>{if(!stockShiftPatterns(event))tapPatterns();};
 bindHeldButton($("sampleKey"),{
  press(event){
    if(shiftHeld()||event.shiftKey||view==="SampleMode"){
@@ -5250,6 +5268,17 @@ function schedule(){
     stockPlayingRates??=Array(8).fill(rhythmDefaultSyncRate);
     for(const {i,column,order,rate} of group){
       stockCursors[i]=column;stockPlayingOrders[i]=order;stockPlayingRates[i]=rate;
+    }
+    // Follow the selected lane's own actual cursor, not the global transport
+    // (lanes can have different lengths, orders and sync rates). A held editor
+    // gesture retains its original page until release; no audio is restarted.
+    if(!stockViewLocked&&stockStepPageAvailable()&&page<4&&stockLength(tr)>16&&
+       !stockStepPress&&!gesture.size&&!heldKeyboardSteps.size&&!sampleFlipHold&&!heldSlices.size&&
+       !duplicateHeld&&!duplicateArmed&&!clearHeld&&!clearNext&&group.some(event=>event.i===tr)){
+      const head=stockCursors[tr],wanted=head<16?0:2;
+      if(Math.floor(page/2)!==wanted/2){
+        page=wanted;selected=tr*stride+page*8+selected%16;
+      }
     }
   }
   if(!stock)drumPadStepClock.clear();

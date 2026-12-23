@@ -2,8 +2,8 @@ import {bindHeldButton} from "./rhythm-gestures.js";
 
 const sections = ["Verse", "Fill"];
 
-export function bindCuePads({button, shortcut, status, onChoose, onTap, onChange}) {
-  let held = false, latched = false, used = false;
+export function bindCuePads({button, shortcut, status, onChoose, onTap, onChange, onModifiedPress}) {
+  let held = false, latched = false, used = false, modified = false;
   let firstPad;
   const active = () => held || latched;
   const decorated = new Map();
@@ -33,21 +33,29 @@ export function bindCuePads({button, shortcut, status, onChoose, onTap, onChange
   }
 
   const releaseButton = bindHeldButton(button, {
-    press() { held = true; latched = false; used = false; changed(); },
+    press(event) {
+      if(onModifiedPress?.(event)){
+        modified=true;
+        if(latched){latched=false;changed();}
+        return;
+      }
+      held = true; latched = false; used = false; changed();
+    },
     release(cancelled) {
+      if(modified){modified=false;return;}
       held = false;
       changed();
       if (!cancelled && !used) onTap();
     },
   });
   shortcut.addEventListener("click", event => {
-    if (held) return;
+    if (held||modified) return;
     latched = !latched;
     changed();
     if (latched && event.detail === 0) firstPad?.focus();
   });
   function cancel() {
-    if (held) releaseButton();
+    if (held||modified) releaseButton();
     else if (latched) { latched = false; changed(); }
   }
 
