@@ -55,8 +55,10 @@
 .rhythm-case #fxpad .reverser-pad:not(:disabled) {--ink:#e8aa4e}
 .rhythm-case #fxpad .vinyl-pad:not(:disabled) {--ink:#d66cdb}
 .rhythm-case #fxpad .phaser-pad:not(:disabled) {--ink:#8b7ae9}
+.rhythm-case #fxpad .digitise-pad:not(:disabled) {--ink:#79b8e8}
+.rhythm-case #fxpad .autofilter-pad:not(:disabled) {--ink:#75cd91}
 /* Held but temporarily superseded: dim family color, not an active effect. */
-.rhythm-case #fxpad :is(.gater-pad,.repeat-pad,.reverser-pad,.phaser-pad,.vinyl-pad).held:not([aria-pressed=true]) {box-shadow:inset 0 0 0 1px var(--ink)}
+.rhythm-case #fxpad :is(.gater-pad,.repeat-pad,.reverser-pad,.phaser-pad,.vinyl-pad,.digitise-pad,.autofilter-pad).held:not([aria-pressed=true]) {box-shadow:inset 0 0 0 1px var(--ink)}
 .rhythm-case #fxpad .pad:not(.grid-mute)[aria-pressed=true] {background:color-mix(in srgb,var(--ink),#202428 18%);color:#171815}
 .rhythm-case #fxpad .pad:focus-visible {outline:2px solid white;outline-offset:1px}
 .rhythm-case #play {font-size:2.6cqw;color:#82e5a8}
@@ -83,6 +85,9 @@
 .rhythm-case .dial[data-send=delay] .mix-dial-value {background:#f5ae88}
 .rhythm-case .dial[data-send=reverb] .mix-dial-value {background:#f4e6bf}
 .rhythm-case .dial[data-tempo-swing]::after {background:#ffad66}
+.rhythm-case .dial[data-grid-param="unused"]::after {background:#64675e}
+.rhythm-case .dial[data-grid-param="active"][data-grid-family="repeat"]::after {background:#d96a68}
+.rhythm-case .dial[data-grid-param="active"][data-grid-family="gater"]::after {background:#d4ba88}
 
 /* Stock live trigger pads use track colors; inactive positions stay unlit. */
 .rhythm-case .stock-drum-pads[hidden] {display:none}

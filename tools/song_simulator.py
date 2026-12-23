@@ -209,24 +209,77 @@ def valid_track_two(track):
             and ("resonance" not in track or integer(track["resonance"], 0, 127)))
 
 
+# Simulator-only pack metadata. No claim about the Rhythm's on-card format.
+DEFAULT_GRID_SLOTS = ["repeat:1", "repeat:2", "repeat:4", "repeat:8", "repeat:3", "repeat:6",
+                      "reverser:1", "reverser:4", "gater:1", "gater:2", "gater:4", "gater:8",
+                      "phaser:1", "phaser:2", "vinyl:1", "vinyl:2"]
+GRID_PRESETS = frozenset([*DEFAULT_GRID_SLOTS, "digitise:1", "autofilter:1"])
+
+
+def valid_grid_slots(slots):
+    return (isinstance(slots, list) and len(slots) == 16 and
+            all(slot is None or isinstance(slot, str) and slot in GRID_PRESETS for slot in slots))
+
+
+def grid_layout_key(slots):
+    return "|".join(slot or "-" for slot in slots)
+
+
 def valid_stock_grid_latch(value):
-    if (not isinstance(value, dict) or set(value) != {"version", "enabled", "pads"}
-            or not integer(value["version"], 1, 1) or type(value["enabled"]) is not bool
-            or not isinstance(value["pads"], list) or len(value["pads"]) > 5
+    if not isinstance(value, dict) or not integer(value.get("version"), 1, 2):
+        return False
+    keys = {"version", "enabled", "pads"}
+    if value["version"] == 2:
+        keys.add("layout")
+    if (set(value) != keys or type(value["enabled"]) is not bool
+            or not isinstance(value["pads"], list) or len(value["pads"]) > 7
             or (not value["enabled"] and value["pads"])):
         return False
-    families = ((17, 22), (23, 24), (25, 28), (29, 30), (31, 32))
+    slots = DEFAULT_GRID_SLOTS
+    if value["version"] == 2:
+        layout = value["layout"]
+        if not isinstance(layout, str) or len(layout) > 256:
+            return False
+        slots = [None if slot == "-" else slot for slot in layout.split("|")]
+        if not valid_grid_slots(slots) or grid_layout_key(slots) != layout:
+            return False
     seen = set()
     for pad in value["pads"]:
-        family = next((i for i, (lo, hi) in enumerate(families) if integer(pad, lo, hi)), None)
-        if family is None or family in seen:
+        if not integer(pad, 17, 32) or slots[pad-17] is None:
+            return False
+        family = slots[pad-17].split(":", 1)[0]
+        if family in seen:
             return False
         seen.add(family)
     return True
 
 
+def grid_latch_matches_pack(latch, slots):
+    return (latch["version"] == 1 and slots == DEFAULT_GRID_SLOTS or
+            latch["version"] == 2 and latch["layout"] == grid_layout_key(slots))
+
+
+def pack_grid_map(folder, card):
+    """Read optional, explicit pack fixture, never client-provided paths."""
+    path = folder.parent / "sim-grid-fx.json"
+    if not path.parent.resolve().is_relative_to(card.resolve()) or path.is_symlink():
+        raise project_store.ProjectError("Invalid simulator Grid FX pack mapping")
+    if not path.exists():
+        return None
+    try:
+        if not path.is_file() or path.stat().st_size > 4096:
+            raise ValueError("Expected a small map")
+        value = json.loads(path.read_text(encoding="utf-8"))
+        if (not isinstance(value, dict) or set(value) != {"version", "slots"}
+                or not integer(value["version"], 1, 1) or not valid_grid_slots(value["slots"])):
+            raise ValueError("Invalid slots")
+        return value
+    except (OSError, ValueError, UnicodeError, RecursionError) as exc:
+        raise project_store.ProjectError("Invalid simulator Grid FX pack mapping") from exc
+
+
 def valid_snapshot(p):
-    if not isinstance(p, dict) or p.get("version") != 3:
+    if not isinstance(p, dict) or p.get("version") != 3 or "stockGridFxSlots" in p:
         return False
     try:
         pad_length = p.get("pressureBloom", {}).get("length", p["patternLength"])
@@ -354,9 +407,14 @@ class Handler(SimpleHTTPRequestHandler):
                 folder, identity = self.card_target()
                 if endpoint == RINGS_API:
                     song, revision, recovered = current_backbeat(folder, identity)
+                    grid_map = None
                 else:
+                    grid_map = pack_grid_map(folder, self.server.song_dir.parent.parent)
                     song, revision, recovered = project_store.load(folder, identity)
-            self.reply(200, dict(pattern=song, revision=revision, recovered=recovered))
+            payload = dict(pattern=song, revision=revision, recovered=recovered)
+            if grid_map is not None:
+                payload["stockGridFxSlots"] = grid_map
+            self.reply(200, payload)
         except (OSError, project_store.ProjectError) as exc:
             self.reply(404 if str(exc) == "Project not found" else 409, dict(error=str(exc)))
 
@@ -453,6 +511,17 @@ class Handler(SimpleHTTPRequestHandler):
                     folder, identity = self.card_target()
                 except project_store.ProjectError as exc:
                     return self.reply(404, dict(error=str(exc)))
+                try:
+                    grid_map = pack_grid_map(folder, self.server.song_dir.parent.parent)
+                except project_store.ProjectError as exc:
+                    return self.reply(409, dict(error=str(exc)))
+                slots = DEFAULT_GRID_SLOTS if grid_map is None else grid_map["slots"]
+                # A project latch is a reference to the confirmed pack map, not
+                # an authority to edit that map. Older clients omitting the
+                # latch field may still save other project data unchanged.
+                if (endpoint != RINGS_API and "stockGridFxLatch" in snapshot
+                        and not grid_latch_matches_pack(snapshot["stockGridFxLatch"], slots)):
+                    return self.reply(409, dict(error="Grid FX pack mapping changed. Reload before saving."))
                 current, revision, _ = current_backbeat(folder, identity)
                 if expected_revision is not None and revision != expected_revision:
                     return self.reply(409, dict(error="The saved project changed. Reload it before saving."))
