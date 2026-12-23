@@ -261,6 +261,10 @@
 
 /* BPM display: use the Rhythm's documented blue/white digits rather than
    sequencer lane colours; these are display LEDs, not actionable steps. */
-.rhythm-case #grid[data-tempo-display] .pad[data-tempo-digit] {opacity:1;cursor:default;box-shadow:none;border-color:#45454a;background:#24252a}
-.rhythm-case #grid[data-tempo-display] .pad[data-tempo-digit=blue] {background:#77b7ff;border-color:#a4d0ff;box-shadow:inset 0 0 4px #dbedff}
-.rhythm-case #grid[data-tempo-display] .pad[data-tempo-digit=white] {background:#eeeef3;border-color:#fff;box-shadow:inset 0 0 4px white}
+.rhythm-case .grid[data-tempo-display] .pad[data-tempo-digit] {opacity:1;cursor:default;box-shadow:none;border-color:#45454a;background:#24252a}
+.rhythm-case .grid[data-tempo-display] .pad[data-tempo-digit=blue] {background:#77b7ff;border-color:#a4d0ff;box-shadow:inset 0 0 4px #dbedff}
+.rhythm-case .grid[data-tempo-display] .pad[data-tempo-digit=white] {background:#eeeef3;border-color:#fff;box-shadow:inset 0 0 4px white}
+
+/* Momentary tempo preview replaces only the visible pad area. */
+.rhythm-case .pad-bay[data-tempo-peek=true] > :not(#tempoPeekGrid) {display:none!important}
+.rhythm-case #tempoPeekGrid[hidden] {display:none!important}

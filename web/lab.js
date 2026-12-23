@@ -50,6 +50,7 @@ const storage="circuitbuddy.pattern.v3",rig=new AudioRig({stockSampleTuning:()=>
  stockBeatMatchRate:(lane,sound)=>activeBeatMatch(tracks[lane],sound)?.rate}),pad=[],trackKeys=[],cancelTrackKeys=[],dials=[];
 let fxLocks=new FxLockStore(),fxLockSession=new FxLockSession(fxLocks);
 const trackHoldMS=500;
+let tempoPress=null,tempoPeekGrid=null;
 let trackPress=null,clearHeld=false,clearNext=false,stockClickEnabled=false;
 const stockMetronome=new RhythmMetronome();
 const clickLevelKey="circuitbuddy.rhythm.clickLevel";
@@ -1308,6 +1309,7 @@ function paintTransport(){
 let stockFixedVelocity=false;
 function render(){
  const stock=rig.stockSampleTuning();
+ if(tempoPress&&(tempoPress.view!==view||tempoPress.mixer!==mixer.open||!stock||cuePads?.active()||packPicker?.active()))tempoPress=null;
  if(stockMixerRecordArmed&&(!stockMixerRecordAvailable()||stockMixerRecordMode!==stockMixerRecordContext()))disarmStockMixer();
  document.querySelector(".rhythm-case").dataset.stockPadDimmed=String(stock&&stockPadDimmed);
  if(!stock&&stickyShiftLatched){stickyShiftLatched=false;$("shiftKey").setAttribute("aria-pressed",String(panelShift||keyboardShifts.size>0));}
@@ -1318,8 +1320,8 @@ function render(){
  if((view==="SliceNote"||view==="LiveSlicePoints")&&!stockSliceAvailable())leaveRhythmEffectView();
  if(view==="StockSample"&&!stockFlipAvailable())leaveRhythmEffectView();
  const tempoKey=$("tempoKey");
- tempoKey.classList.toggle("active",view==="Tempo");
- if(stock)tempoKey.setAttribute("aria-pressed",String(view==="Tempo"));
+ tempoKey.classList.toggle("active",view==="Tempo"||!!tempoPress);
+ if(stock)tempoKey.setAttribute("aria-pressed",String(view==="Tempo"||!!tempoPress));
  else tempoKey.removeAttribute("aria-pressed");
  const velocityKey=$("velocityKey");
  if(stock){
@@ -1621,7 +1623,7 @@ function render(){
    modulePanel.startTarget(target);
  }
  modulePanel?.hostTransport(clock!==null);
- showMenu();sendState();
+ paintTempoPeek();showMenu();sendState();
 }
 function cancelAll(){
  cancelSampleFlip();
@@ -4437,16 +4439,42 @@ $("projects").onclick=e=>{
 };
 const tapTempo=new TapTempo();
 let tapTempoModified=false;
-bindHeldButton($("tempoKey"),{press(event){
+// A held Tempo key temporarily replaces only the pad display. Keeping the
+// underlying view active preserves held/latched effects and ongoing capture.
+function paintTempoPeek(){
+ const bay=$("grid").parentElement,visible=!!tempoPress&&tempoPress.view!=="Tempo";
+ if(visible&&!tempoPeekGrid){
+   tempoPeekGrid=el("div",bay,"grid");tempoPeekGrid.id="tempoPeekGrid";tempoPeekGrid.dataset.tempoDisplay="true";
+   tempoPeekGrid.setAttribute("role","img");
+   for(let i=0;i<32;i++)el("span",tempoPeekGrid,"pad");
+ }
+ if(tempoPeekGrid){
+   tempoPeekGrid.hidden=!visible;
+   if(visible){
+     tempoPeekGrid.setAttribute("aria-label","Tempo "+bpm()+" BPM");
+     tempoGrid(bpm()).forEach((colour,i)=>tempoPeekGrid.children[i].dataset.tempoDigit=colour);
+   }
+ }
+ if(visible)bay.dataset.tempoPeek="true";else delete bay.dataset.tempoPeek;
+}
+const cancelTempo=bindHeldButton($("tempoKey"),{press(event){
  tapTempoModified=shiftHeld()||event.shiftKey;
- if(!tapTempoModified){tapTempo.reset();return;}
+ if(!tapTempoModified){
+   tapTempo.reset();
+   if(rig.stockSampleTuning()&&!cardBusy&&!cuePads?.active()&&!packPicker?.active()){
+     tempoPress={at:performance.now(),view,mixer:mixer.open};render();
+   }
+   return;
+ }
  const value=tapTempo.tap(event.timeStamp);
  if(value===null){msg(`Tap tempo · ${tapTempo.taps.length} of 3`);return;}
  $("tempo").value=value;
  route();dirty();if(view==="Tempo")render();
 },release(cancelled){
- if(cancelled||tapTempoModified)return;
- if(!rig.stockSampleTuning()){$("tempo").focus();return;}
+ if(tapTempoModified)return;
+ const press=tempoPress;tempoPress=null;
+ if(!rig.stockSampleTuning()){if(!cancelled)$("tempo").focus();return;}
+ if(!press||cancelled||performance.now()-press.at>=trackHoldMS){render();return;}
  const wasOpen=view==="Tempo";
  cancelDials();cancelStepModifiers();closeMixer();leaveRhythmEffectView();
  if(!wasOpen)view="Tempo";
@@ -4705,7 +4733,7 @@ function cancelPanelButtons(){
  cancelLiveDrumRepeat(true);
  if(!liveDrumGrid.hidden)paintLiveDrumRepeat();
  cuePads?.cancel();
- keyboardShifts.clear();stickyShiftLatched=false;tapTempo.reset();cancelDials();cancelShift();cancelMixer();cancelNote();cancelFX();cancelStepModifiers();for(const cancel of cancelTrackKeys)cancel();leaveGridPerformance();paintShift();
+ keyboardShifts.clear();stickyShiftLatched=false;tapTempo.reset();cancelTempo();cancelDials();cancelShift();cancelMixer();cancelNote();cancelFX();cancelStepModifiers();for(const cancel of cancelTrackKeys)cancel();leaveGridPerformance();paintShift();
 }
 window.addEventListener("blur",cancelPanelButtons);
 window.addEventListener("pagehide",cancelPanelButtons);
