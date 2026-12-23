@@ -344,7 +344,7 @@ let kitPages=query.get("view")==="kit-grid",kitFollow=true,packPicker;
 let sampleHeld=false;
 let buddyPlayRack=keySound.value!=="project";
 let tr=0,selected=0,page=0,view="Steps",fx="",cursor=-1,midi=true,line=true,pop=null;
-let stockStepPress=null,stockCursors=null,stockPlayingOrders=null,stockPlayingRates=null;
+let stockStepPress=null,stockStepPreviewEpoch=0,stockCursors=null,stockPlayingOrders=null,stockPlayingRates=null;
 const stockRateClocks=Array(8).fill(null);
 const stockOrderCycles=Array(8).fill(null);
 const laneCursor=lane=>stockCursors?.[lane]??cursor;
@@ -1569,7 +1569,7 @@ function render(){
 }
 function cancelAll(){
  cancelSampleFlip();
- stockStepPress=null;
+ stockStepPreviewEpoch++;stockStepPress=null;
  for(const i of [...gesture.keys()])release(i,true);
  fxLockSession.releaseStep();
  if(cancelMixerMutes())render();
@@ -2853,7 +2853,7 @@ function leaveRhythmEffectView(){
  if(view==="StockSample"){cancelSampleFlip();cancelAll();}
  if(view==="FX")leaveGridPerformance();
  if(view==="TrackFX")cancelDials();
- if(inStockStepEditor())stockStepPress=null;
+ if(inStockStepEditor()){stockStepPreviewEpoch++;stockStepPress=null;}
  view="Steps";
 }
 const stockStepEditAvailable=()=>rig.stockSampleTuning()&&!editingFill;
@@ -3387,6 +3387,30 @@ function editMicroStep(slot){
  }else delete next.microSteps;
  writeEditorStep(selected,next);dirty();render();
 }
+// Muted stock lanes silence sequenced attacks, not the performance pads in
+// these three editors. Use the same saved sample/pitch/slice/gate as playback,
+// without passing through the probability roll or scheduling another lane.
+const mutedStepPerformance=()=>stockMixerPersistence()&&tracks[tr].mute&&
+ ["Velocity","Gate","Probability"].includes(view);
+function stockHitPlayback(track,hit,sound,gateSeconds){
+ const mode=track.sampleMode,reverse=track.sampleReverse===true,choke=track.sampleChoke===true;
+ const sliced=stockSliceMode(track),slice=sliced&&hit.sampleSlice?slicePlayback(track,sound,hit.sampleSlice):undefined;
+ const semitones=sliced?undefined:hit.samplePitch;
+ return mode||reverse||choke||slice||semitones!==undefined?{mode,reverse,...(choke?{choke}:{}),
+   ...(semitones!==undefined?{semitones}:{}),...(slice?{slice}:{}),gateSeconds}:undefined;
+}
+function auditionMutedStep(n){
+ const hit=editorStep(n);
+ if(!hit.on||hit.muted)return;
+ const lane=tr,track=tracks[lane],epoch=stockStepPreviewEpoch,editor=view;
+ const sound=hit.sampleFlip??track.sound,velocity=hit.velocity,macro=[...track.macro];
+ const duration=15/bpm()*(rhythmSyncUnits[stockPlayingRates?.[lane]??track.stockSyncRate??rhythmDefaultSyncRate]/rhythmUnitsPerStep);
+ const playback=stockHitPlayback(track,hit,sound,duration*gateLength(hit));
+ enable().then(()=>{
+   if(epoch===stockStepPreviewEpoch&&view===editor&&tr===lane&&tracks[lane]===track&&mutedStepPerformance()&&!stockStepGrid.hidden)
+     rig.drum(sound,velocity,rig.ctx.currentTime,macro,lane,playback);
+ }).catch(()=>msg("Audio unavailable"));
+}
 function selectStockStep(i,owner,shift=false){
  if(!inStockStepEditor()||stockStepGrid.hidden||clearHeld||duplicateHeld)return;
  const col=stockStepPageBase()+i,n=tr*stride+col;
@@ -3404,13 +3428,17 @@ function selectStockStep(i,owner,shift=false){
    }
    dirty();render();return;
  }
+ // Trigger independently of the editor hold owner: another held pad does not
+ // prevent a second manual hit. Selection/edit ownership remains unchanged.
+ const manual=mutedStepPerformance();
+ if(manual&&!cardBusy)auditionMutedStep(n);
  // Latch the step while stopped, but require a held pad to edit during play.
  if(owner!==null){
    if(stockStepPress&&stockStepPress.owner!==owner)return;
    stockStepPress={n,owner};
  }
  selected=n;page=Math.floor(col/8);render();
- if(view==="Velocity"&&clock===null&&editorStep(n).on){
+ if(!manual&&view==="Velocity"&&clock===null&&editorStep(n).on){
    const lane=tr,velocity=editorStep(n).velocity;
    enable().then(()=>{
      if(view==="Velocity"&&selected===n&&clock===null){
@@ -3471,10 +3499,13 @@ function paintStockStepEditor(covered){
  const pattern=view==="PatternSettings",showStart=pattern&&shiftHeld(),{start,end}=stockRange(tr);
  const micro=view==="MicroStep",gate=view==="Gate",velocity=view==="Velocity",hit=editorStep(selected);
  stockStepGrid.setAttribute("aria-label",pattern?"Pattern Settings":velocity?"Step Velocity":gate?"Step Gate":micro?"Micro Step":"Step Probability");
- const lane=tracks[tr],base=stockStepPageBase(),level=probabilityLevel(hit),mask=microStepMask(hit);
+ const lane=tracks[tr],base=stockStepPageBase(),level=probabilityLevel(hit),mask=microStepMask(hit),manual=mutedStepPerformance();
  stockStepPads.forEach((p,i)=>{
    const n=tr*stride+base+i,hit=editorStep(n),label="Step "+(base+i+1);
-   p.title=label;p.setAttribute("aria-label",label);p.textContent=String(base+i+1);
+   const playable=manual&&hit.on&&!hit.muted;
+   p.title=label+(playable?" · Play muted track hit":"");p.setAttribute("aria-label",label);p.textContent=String(base+i+1);
+   if(playable){p.dataset.manualStep="true";p.setAttribute("aria-description","Manual hit; track sequencer muted");}
+   else{delete p.dataset.manualStep;p.removeAttribute("aria-description");}
    p.style.setProperty("--ink",lane.color);
    p.classList.toggle("on",hit.on);
    p.classList.toggle("head",laneCursor(tr)===base+i);
@@ -3539,7 +3570,7 @@ function paintStockStepEditor(covered){
    return;
  }
  const microSlots=Array.from({length:6},(_,i)=>mask&(1<<i)?i+1:null).filter(Boolean);
- $("viewInfo").textContent="Track "+(tr+1)+" · Step "+(selected%stride+1)+" · "+(velocity?"Velocity "+(hit.on?hit.velocity:"—"):gate?"Gate "+(hit.on?gateLength(hit):"—"):micro?"Micro Step "+(microSlots.join(", ")||"none"):"Probability "+(level*12.5)+"%");
+ $("viewInfo").textContent="Track "+(tr+1)+" · Step "+(selected%stride+1)+" · "+(velocity?"Velocity "+(hit.on?hit.velocity:"—"):gate?"Gate "+(hit.on?gateLength(hit):"—"):micro?"Micro Step "+(microSlots.join(", ")||"none"):"Probability "+(level*12.5)+"%")+(manual?" · Track muted · Tap hits to play":"");
 }
 for(const name of Object.keys(menus))$(name).onclick=()=>openPage(name);
 $("fxRackPage").onclick=()=>openPage("fxrack");
@@ -4115,12 +4146,8 @@ function schedule(){
   function playLane(event){
     const {i,offset,units}=event,t=tracks[i],hit=hitFor(event);
     if(!canPlay(event,hit))return;
-    const mode=stock?t.sampleMode:undefined,reverse=stock&&t.sampleReverse===true,choke=stock&&t.sampleChoke===true;
     const sound=stock?(hit.sampleFlip??t.sound):t.sound;
-    const sliceMode=stock&&stockSliceMode(t),slice=sliceMode&&hit.sampleSlice?slicePlayback(t,sound,hit.sampleSlice):undefined;
-    const semitones=stock&&!sliceMode?hit.samplePitch:undefined;
-    const playback=mode||reverse||choke||slice||semitones!==undefined?{mode,reverse,...(choke?{choke}:{}),
-      ...(semitones!==undefined?{semitones}:{}),...(slice?{slice}:{}),gateSeconds:timeAt(offset+gateLength(hit)*units)-timeAt(offset)}:undefined;
+    const playback=stock?stockHitPlayback(t,hit,sound,timeAt(offset+gateLength(hit)*units)-timeAt(offset)):undefined;
     const macro=stock?[...t.macro]:t.macro;
     const playHit=position=>{
       const args=[sound,hit.velocity,timeAt(offset+position),macro,i,playback];
@@ -4226,6 +4253,7 @@ function schedule(){
  }
 }
 function stop(){
+ stockStepPreviewEpoch++;
  finishPendingDrumTaps();
  finishRepeatTakes();
  cancelLiveSliceTake();
