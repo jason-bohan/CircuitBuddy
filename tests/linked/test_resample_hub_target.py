@@ -60,17 +60,26 @@ class ResampleHubTarget(unittest.TestCase):
     def save(self, c, neighbors):
         start = len(c.hub_log)
         count = len(c.card.written)
+        reads = len(c.card.reads)
         c.fm1_tap("SAVE")
         c.pump(5000)
         messages = [m for _, way, m in c.hub_log[start:] if way == "F->R"]
-        header = next(m for m in messages if m[:8] == FILES + [1])
+        header = next(m for m in messages if m[:8] == FILES + [1] and m[19] == 1)
         self.assertLess(messages.index(SETTINGS), messages.index(header))
         self.assertEqual(header[16:19], [5, 7, 3])
         transfer = [m for m in messages if m[:7] == FILES and m[7] in (1, 2, 3, 7)]
-        self.assertEqual([m[7] for m in transfer][-2:], [3, 7])
+        # Every write packet must precede the sole read of the same handle.
+        # Rename is still last among writes, but not last on the wire.
+        self.assertEqual([m[7] for m in transfer][-3:], [3, 7, 1])
+        self.assertEqual(sum(m[7] == 1 for m in transfer), 2)
         self.assertGreater(sum(m[7] == 2 for m in transfer), 1)
         self.assertTrue(all(m[16:19] == [5, 7, 3] for m in transfer if m[7] != 7))
-        self.assertEqual(transfer[-1][8:11], [5, 7, 3])
+        rename, read = transfer[-2:]
+        self.assertEqual(rename[8:11], [5, 7, 3])
+        self.assertEqual(read[19], 2)
+        listing = FILES + [11, 5, 7, 2, 247]
+        self.assertIn(listing, messages[messages.index(rename) + 1:messages.index(read)])
+        self.assertEqual(c.card.reads[reads:], [(5, 7, 3)])
         self.assertEqual(c.card.written[count:], [(3, "03_CB Take 01.wav", True)])
         self.assertEqual(c.fm1_value("take_phase"), 0)
         self.assertTrue({k: v for k, v in c.card.samples.items() if k != 3} == neighbors)

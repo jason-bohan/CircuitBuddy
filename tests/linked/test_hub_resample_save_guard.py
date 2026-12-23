@@ -1,15 +1,18 @@
-"""The no-bridge FM-1 must not overwrite a stale Resample SAVE target (#853)."""
+"""No-bridge Resample SAVE validates destination and actual persistence (#853/#856)."""
 import io
+import shutil
 import sys
 import tempfile
 import unittest
 import wave
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from chain import Chain, build_serve_host
 from hub_walkthrough import CB_RESAMPLE
 from rhythm_card import wav
+from test_hub_track8_ownership import text_hash
 
 try:
     import unicorn
@@ -23,7 +26,23 @@ class HubResampleSaveGuard(unittest.TestCase):
     def setUpClass(cls):
         cls.folder = tempfile.TemporaryDirectory()
         cls.addClassCleanup(cls.folder.cleanup)
-        cls.host = build_serve_host(cls.folder.name, hub=True)
+        original = shutil.copytree
+        firmware = Path(__file__).resolve().parents[2] / "firmware"
+        def probe(src, dst, *args, **kwargs):
+            result = original(src, dst, *args, **kwargs)
+            if Path(src).resolve() == firmware:
+                app = Path(dst) / "app.c"
+                source = app.read_text()
+                needle = 'else if(!strcmp(what,"take_phase"))*got=rs.phase;'
+                assert source.count(needle) == 1
+                app.write_text(source.replace(needle, needle + '''
+    else if(!strcmp(what,"take_status_hash")){
+        uint32_t hash=0;for(const char *p=cb_save_status;*p;p++)hash=hash*31u+(uint8_t)*p;
+        *got=(int)(hash&0x7fffffffu);
+    }'''))
+            return result
+        with patch("shutil.copytree", side_effect=probe):
+            cls.host = build_serve_host(cls.folder.name, hub=True)
 
     def take(self, name):
         card = {"name": "Disposable project", "slots": [0] * 8,
@@ -69,6 +88,106 @@ class HubResampleSaveGuard(unittest.TestCase):
             self.assertEqual(read.getframerate(), 48000)
             self.assertEqual(read.getnframes(), frames * 320 // 147)
             self.assertTrue(any(read.readframes(read.getnframes())))
+
+    def test_acknowledged_save_is_verified_by_real_readback(self):
+        c, frames = self.take("00_Kick.wav")
+        c.fm1_tap("SAVE"); c.pump(6000)
+        self.assertEqual(c.fm1_value("take_phase"), 0)
+        self.assertEqual(c.fm1_value("take_frames"), frames)
+        self.assertIn((5, c.card.pack, 1), c.card.reads, c.hub_log_text(20))
+        self.assertEqual(c.fm1_value("take_status_hash"), text_hash("Saved 01_CB Take 01"))
+
+    def test_ack_without_persisted_name_or_with_changed_pcm_cannot_report_saved(self):
+        for fault in ("missing", "wrong_name", "wrong_pcm", "wrong_size", "bad_crc"):
+            with self.subTest(fault=fault):
+                c, frames = self.take("00_Kick.wav")
+                original = c.card._write
+                def corrupt(cmd, body, original=original, fault=fault, c=c):
+                    replies = original(cmd, body)
+                    if cmd == 7 and replies:
+                        if fault == "missing":
+                            del c.card.samples[1]
+                        else:
+                            name, data = c.card.samples[1]
+                            if fault == "wrong_name":
+                                name = "01_User.wav"
+                            elif fault == "wrong_pcm":
+                                data = data[:-1] + bytes([data[-1] ^ 1])
+                            elif fault == "wrong_size":
+                                data = data[:-2]
+                            elif fault == "bad_crc":
+                                c.card.bad_crc.add((5, c.card.pack, 1))
+                            c.card.samples[1] = (name, data)
+                    return replies
+                c.card._write = corrupt
+                c.fm1_tap("SAVE"); c.pump(6000)
+                self.assertEqual(c.fm1_value("take_phase"), 0)
+                self.assertEqual(c.fm1_value("take_frames"), frames)
+                self.assertEqual(c.fm1_value("take_status_hash"), text_hash("Slot 01 unverified - keep take"), c.hub_log_text(20))
+                self.assertEqual(len([m for m in c.card.writes if m[7] == 1]), 1, "never retry writing automatically")
+                self.assertFalse(c.card.session)
+
+    def test_verification_timeout_clock_and_unplug_are_unverified_without_rewrite(self):
+        for fault in ("timeout", "clock", "unplug"):
+            with self.subTest(fault=fault):
+                c, frames = self.take("00_Kick.wav")
+                answer = c.card.answer
+                held = []
+                def defer(msg, answer=answer, held=held):
+                    replies = answer(msg)
+                    if len(msg) >= 20 and msg[7] == 1 and msg[19] == 2:
+                        held.extend(replies or [])
+                        return []
+                    return replies
+                c.card.answer = defer
+                c.fm1_tap("SAVE")
+                for _ in range(40):
+                    c.pump(100)
+                    if held:
+                        break
+                self.assertTrue(held, c.hub_log_text(30))
+                self.assertEqual(c.fm1_value("take_phase"), 10)
+                if fault == "clock":
+                    c.to_bridge("rhythm", [0xf8]); c.pump(100)
+                    self.assertFalse(c.card.session)
+                elif fault == "unplug":
+                    c.fm1_cmd("usbh unplug", lambda t: t.startswith(("ok", "fail"))); c.pump(150)
+                else:
+                    c.pump(4500)
+                    self.assertFalse(c.card.session)
+                # The write happened once, but its result is not verified. Never retry it.
+                self.assertEqual(c.fm1_value("take_phase"), 0)
+                self.assertEqual(c.fm1_value("take_frames"), frames)
+                self.assertEqual(c.fm1_value("take_status_hash"), text_hash("Slot 01 unverified - keep take"))
+                self.assertEqual(len([m for m in c.card.writes if m[7] == 1]), 1)
+
+    def test_correct_replacement_with_lost_verify_footer_stays_unverified(self):
+        c, frames = self.take("00_CB Take 03.wav")
+        old = c.card.samples[0]
+        c.fm1_turn("SELECT", 1); c.pump(40)
+        self.assertEqual(c.fm1_value("take_pick"), 1)
+        answer = c.card.answer
+        def lose_footer(msg):
+            replies = answer(msg)
+            if len(msg) >= 20 and msg[7] == 1 and msg[19] == 2:
+                return [r for r in replies or [] if r[7] != 3]
+            return replies
+        c.card.answer = lose_footer
+        c.fm1_tap("SAVE"); c.pump(6500)
+        self.assertEqual(c.card.written, [(0, "00_CB Take 03.wav", True)])
+        self.assertNotEqual(c.card.samples[0][1], old[1])
+        with wave.open(io.BytesIO(c.card.samples[0][1]), "rb") as read:
+            self.assertEqual(read.getnframes(), frames * 320 // 147)
+            self.assertEqual(read.getframerate(), 48000)
+        self.assertEqual(c.fm1_value("take_status_hash"), text_hash("Slot 00 unverified - keep take"))
+        self.assertEqual(c.fm1_value("take_frames"), frames)
+        self.assertEqual(c.fm1_value("take_phase"), 0)
+        self.assertFalse(c.card.session)
+        c.fm1_tap("SAVE"); c.pump(600)
+        self.assertEqual(c.fm1_value("take_phase"), 2)
+        self.assertEqual(c.fm1_value("take_pick"), 0, "do not remember a slot as verified")
+        self.assertEqual(len([m for m in c.card.writes if m[7] == 1]), 1)
+        self.assertEqual(list(c.card.samples), [0], "no duplicate file on reopening SAVE")
 
     def test_cb_take_replaced_by_user_file_is_not_overwritten(self):
         c, frames = self.take("00_CB Take 03.wav")

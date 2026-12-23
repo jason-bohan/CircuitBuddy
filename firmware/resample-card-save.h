@@ -16,6 +16,8 @@
  *
  * Before opening the write session, re-list the selected destination in the
  * verified pack. A changed destination or captured take requires a new pick.
+ * A successful rename ACK only starts verification: list the original slot and
+ * stream its WAV back, comparing the size and CRC of the bytes written.
  * The write is the file service's usual order: header with the size, 8 KB blocks
  * each acknowledged, the CRC, then the name. The CRC is kept as the bytes stream, so
  * nothing is buffered beyond one 7-byte group. REC is ignored while it writes; if the
@@ -23,7 +25,7 @@
  */
 #define RS_MAX 16u                 /* CB Takes offered per pack */
 #define RS_BLOCK 8192u
-enum { RS_IDLE, RS_READING, RS_PICK, RS_BEGIN, RS_HEADER, RS_STREAM, RS_BLOCK_ACK, RS_CRC, RS_NAME };
+enum { RS_IDLE, RS_READING, RS_PICK, RS_BEGIN, RS_HEADER, RS_STREAM, RS_BLOCK_ACK, RS_CRC, RS_NAME, RS_VERIFY_NAMES, RS_VERIFY_READ };
 static struct {
     uint8_t phase,count,pick,empty,newnum,target,targetnum,track,pack;
     uint8_t slot[RS_MAX],num[RS_MAX];
@@ -38,6 +40,9 @@ static struct {
 
 static int rs_busy(void){return rs.phase>=RS_BEGIN;}
 static int rs_picking(void){return rs.phase==RS_PICK;}
+static int rs_verifying(void){return rs.phase>=RS_VERIFY_NAMES;}
+static unsigned rs_verify_slot(void){return rs.target;}
+static unsigned rs_verify_size(void){return rs.size;}
 static int rs_take_unchanged(void){
     const struct track_clip *c=&track_clips[rs.track];
     return rs.frames && c->revision==rs.revision && c->frames==rs.frames;
@@ -60,6 +65,13 @@ static int rs_number(const uint8_t *s,unsigned len){
 static void rs_name(unsigned id,const uint8_t *s,unsigned len){
     if(id>=128)return;
     int num=rs_number(s,len);
+    if(rs.phase==RS_VERIFY_NAMES){
+        if(id==rs.target){
+            if(num!=rs.targetnum)rs.target_match=2;
+            else if(rs.target_match!=2)rs.target_match=1;
+        }
+        return;
+    }
     if(rs.pending==2){
         /* A full second directory read must still prove the selected slot.
            Never substitute another slot, or accept an occupied new slot. */
@@ -89,6 +101,15 @@ static void rs_describe(void){
 }
 static unsigned rs_choices(void){return rs.count+(rs.empty<128);}
 static void rs_list_done(void){
+    if(rs.phase==RS_VERIFY_NAMES){
+        if(rs.target_match!=1 || !direct.have_pack || direct.pack!=rs.pack || lib_playing()){
+            direct_fail("Take name not verified");return;
+        }
+        rs.phase=RS_VERIFY_READ;
+        direct_begin(DR_TAKE_VERIFY);
+        if(direct.job!=DR_TAKE_VERIFY && rs.phase!=RS_IDLE)rs_failed();
+        return;
+    }
     if(rs.pending==2){
         unsigned ok=rs.target_new ? rs.target_match==0 && !(direct.seen[rs.target/8]&(1u<<(rs.target%8))) : rs.target_match==1;
         if(!ok || !direct.have_pack || direct.pack!=rs.pack){direct_fail("Save slot changed - press SAVE again");return;}
@@ -250,23 +271,44 @@ static void rs_reply(const uint8_t *h,unsigned n){
     case RS_CRC:
         if(!rs_rename()){direct_fail("USB busy - take not named");return;}
         rs.phase=RS_NAME;break;
-    case RS_NAME:{
-        rs.last_pack=rs.pack;rs.last_slot=rs.target;rs.have_last=1;
-        direct_end();direct.quiet=plat_ms()+250;
-        rs.phase=RS_IDLE;
-        char *o=cb_save_status;unsigned k=0,t=rs.target;
-        for(const char *c="Saved ";*c;c++)o[k++]=*c;
-        if(t>=100)o[k++]=(char)('0'+t/100);
-        o[k++]=(char)('0'+t/10%10);o[k++]=(char)('0'+t%10);
-        for(const char *c="_CB Take ";*c;c++)o[k++]=*c;
-        o[k++]=(char)('0'+rs.targetnum/10);o[k++]=(char)('0'+rs.targetnum%10);o[k]=0;
-        direct_status("Take saved to Rhythm");cb_dirty=1;
-        break;}
+    case RS_NAME:
+        /* Rename ACK is not persistence proof. Read the actual named WAV back. */
+        rs.phase=RS_VERIFY_NAMES;rs.target_match=0;
+        if(!direct.have_pack || direct.pack!=rs.pack || lib_playing()){
+            direct_fail("Take save not verified");return;
+        }
+        cb_copy(cb_save_status,sizeof cb_save_status,(const uint8_t *)"Verifying saved take",20);cb_dirty=1;
+        direct_begin(DR_TAKE_LIST);
+        if(direct.job!=DR_TAKE_LIST && rs.phase!=RS_IDLE)rs_failed();
+        break;
     default: break;
     }
 }
+/* Generic file reader checked framing, counters and returned checksum.
+   Compare against the exact size and CRC of the bytes we wrote. */
+static int rs_verify_done(void){
+    if(rs.phase!=RS_VERIFY_READ || !direct.have_pack || direct.pack!=rs.pack || lib_playing() ||
+       direct.declared!=rs.size || direct.crc!=rs.crc)return 0;
+    rs.last_pack=rs.pack;rs.last_slot=rs.target;rs.have_last=1;
+    direct_end();direct.quiet=plat_ms()+250;
+    rs.phase=RS_IDLE;
+    char *o=cb_save_status;unsigned k=0,t=rs.target;
+    for(const char *c="Saved ";*c;c++)o[k++]=*c;
+    if(t>=100)o[k++]=(char)('0'+t/100);
+    o[k++]=(char)('0'+t/10%10);o[k++]=(char)('0'+t%10);
+    for(const char *c="_CB Take ";*c;c++)o[k++]=*c;
+    o[k++]=(char)('0'+rs.targetnum/10);o[k++]=(char)('0'+rs.targetnum%10);o[k]=0;
+    direct_status("Take saved to Rhythm");cb_dirty=1;
+    return 1;
+}
 /* Each frame: stream the current block as room allows. */
 static void rs_poll(void){
+    if(rs_verifying() && direct.job!=(rs.phase==RS_VERIFY_NAMES?DR_TAKE_LIST:DR_TAKE_VERIFY)){
+        rs_failed();return;   /* an interrupted read can never prove the write */
+    }
+    if(rs_verifying() && (!direct.have_pack || direct.pack!=rs.pack || lib_playing())){
+        direct_fail("Take save not verified");return;
+    }
     /* Do not start or continue a pre-write read when the Rhythm is playing.
        Once the write header has been sent, preserve its explicit destination. */
     if((rs.phase==RS_READING || rs.pending || (rs.phase==RS_BEGIN && direct.job==DR_TAKE_WRITE)) && lib_playing()){
@@ -297,11 +339,26 @@ static void rs_poll(void){
     if(rs.wire>=rs.wire_len)rs.phase=RS_BLOCK_ACK;
 }
 static void rs_failed(void){
+    unsigned unverified=rs.phase>=RS_HEADER;
     rs.pending=0;rs.phase=RS_IDLE;
-    cb_copy(cb_save_status,sizeof cb_save_status,(const uint8_t *)direct.status,sizeof cb_save_status-1);cb_dirty=1;
+    if(unverified){
+        /* A write may already have committed. Name the candidate; don't imply
+           that the old WAV survived, or encourage another blind SAVE. */
+        char *o=cb_save_status;unsigned k=0,t=rs.target;
+        for(const char *c="Slot ";*c;c++)o[k++]=*c;
+        if(t>=100)o[k++]=(char)('0'+t/100);
+        o[k++]=(char)('0'+t/10%10);o[k++]=(char)('0'+t%10);
+        for(const char *c=" unverified - keep take";*c;c++)o[k++]=*c;
+        o[k]=0;
+    }else cb_copy(cb_save_status,sizeof cb_save_status,(const uint8_t *)direct.status,sizeof cb_save_status-1);
+    cb_dirty=1;
 }
 /* Unplugged: forget everything, the next Rhythm may hold another card. */
-static void rs_reset(void){memset(&rs,0,sizeof rs);}
+static void rs_reset(void){
+    if(rs.phase>=RS_HEADER)rs_failed();
+    else if(rs.phase!=RS_IDLE){cb_save_status[0]=0;cb_dirty=1;}
+    memset(&rs,0,sizeof rs);
+}
 /* The pack or the link changed under a pick: start again from SAVE. */
 static void rs_cancel(void){
     if(rs.phase==RS_PICK || rs.phase==RS_READING){rs.phase=RS_IDLE;cb_save_status[0]=0;cb_dirty=1;}
