@@ -19,6 +19,15 @@ export class NativeWtsRoll {
     this.stop();
     this.take=new JacquardTake(()=>{},this.onMidi,()=>"fixed");
   }
+  snapshot() {
+    return Array.from({length:16},(_,step)=>this.take.pitches(step).map(n=>[step,n.pitch,n.velocity,n.gate])).flat();
+  }
+  restore(notes) {
+    this.reset();
+    for(const [step,pitch,velocity,gate] of notes)
+      this.take.store(step,[...this.take.pitches(step),{pitch,velocity,gate}]);
+    this.take.owned=Boolean(notes.length);
+  }
   receive(word) {
     const status=word&255,pitch=(word>>>8)&127,value=(word>>>16)&127;
     if(status<166||status>172||pitch<29||pitch>103)return false;

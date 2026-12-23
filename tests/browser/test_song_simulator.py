@@ -456,6 +456,69 @@ AudioRig.prototype.enable=async function(...args){
 
     @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"),
                          "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
+    def test_native_clear_undo_retires_and_restores_guest_roll_without_saving(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        song=sim.new_backbeat()
+        with tempfile.TemporaryDirectory() as card, running(card,native_grid=True) as url, sync_playwright() as pw:
+            call(url,song)
+            with pw.chromium.launch(executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None,
+                                    args=["--mute-audio"]) as browser:
+                page=browser.new_page(viewport={"width":1440,"height":1150})
+                def probe(route):
+                    response=route.fetch()
+                    route.fulfill(response=response,body=response.text()+"""
+window.clearWts=[];
+const original=Jacquard.prototype.start;
+Jacquard.prototype.start=function(pitch,velocity){
+  clearWts.push([pitch,velocity]);
+  return original.call(this,pitch,velocity);
+};
+""")
+                page.route("**/jacquard.js",probe)
+                page.goto(url+"/")
+                native=page.locator("#nativeGrid")
+                expect(native.locator("output").last).to_contain_text("Drum Kit")
+                kick=native.get_by_role("button",name="Row 1 pad 1",exact=True)
+                empty=native.get_by_role("button",name="Row 1 pad 2",exact=True)
+                self.assertNotEqual(kick.evaluate("e=>e.style.background"),empty.evaluate("e=>e.style.background"))
+                def wts():
+                    sample=native.get_by_role("button",name="Sample Sample Mode")
+                    sample.hover()
+                    page.mouse.down()
+                    native.get_by_role("button",name="Number 2",exact=True).press("Enter")
+                    page.mouse.up()
+                    expect(native.locator("output").last).to_contain_text("Slot 2 · WTS")
+                wts()
+                native.get_by_role("button",name="Row 4 pad 1",exact=True).click()
+                native.get_by_role("button",name="Row 2 pad 1",exact=True).click()
+                expect(page.locator("#nativeWtsStatus")).to_contain_text("2 session-only notes")
+                page.locator("#newClearProject").click()
+                expect(page.locator("#nativeWtsStatus")).to_be_hidden()
+                expect(page.locator("#status")).to_contain_text("New blank project ready")
+                self.assertEqual(kick.evaluate("e=>e.style.background"),empty.evaluate("e=>e.style.background"))
+                wts()
+                root=native.get_by_role("button",name="Row 4 pad 1",exact=True)
+                rest=native.get_by_role("button",name="Row 4 pad 2",exact=True)
+                self.assertEqual(root.evaluate("e=>e.style.background"),rest.evaluate("e=>e.style.background"))
+                native.get_by_role("button",name="Play",exact=True).click()
+                page.wait_for_timeout(500)
+                self.assertEqual(page.evaluate("clearWts.length"),0)
+                native.get_by_role("button",name="Stop",exact=True).click()
+                page.locator("#undoClearLab").click()
+                expect(page.locator("#status")).to_contain_text("Restored cleared project")
+                expect(page.locator("#nativeWtsStatus")).to_contain_text("2 session-only notes")
+                self.assertNotEqual(kick.evaluate("e=>e.style.background"),empty.evaluate("e=>e.style.background"))
+                wts()
+                expect(root).not_to_have_css("background-color",rest.evaluate("e=>getComputedStyle(e).backgroundColor"))
+                native.get_by_role("button",name="Play",exact=True).click()
+                page.wait_for_function("clearWts.length>=2")
+                self.assertEqual(sorted(page.evaluate("clearWts.slice(0,2)")),[[60,96],[62,96]])
+                native.get_by_role("button",name="Stop",exact=True).click()
+                self.assertEqual(call(url)["revision"],1)
+
+    @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"),
+                         "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
     def test_buddy_grid_mixer_note_targets_bass_and_k1_changes_arp(self):
         from playwright.sync_api import expect, sync_playwright
         from native_grid import IMAGE_SHA256

@@ -514,12 +514,14 @@ class Handler(SimpleHTTPRequestHandler):
                 if cmd.get("kind") == "open":
                     if len(sessions) >= 12:
                         return self.reply(429, dict(error="All rehearsal sessions are in use"))
-                    from native_grid import NativeGrid
+                    from native_grid import NativeGrid, draft_song
                     with self.server.card_lock:
                         folder, identity = self.card_target()
                         song, revision, _ = project_store.load(folder, identity)
                     if cmd.get("revision") != revision:
                         return self.reply(409, dict(error="Reload the saved project before starting the module"))
+                    if "draft" in cmd:
+                        song = draft_song(cmd["draft"])
                     grid = NativeGrid(song, revision)
                     token = secrets.token_urlsafe(24)
                     sessions[token] = (grid, now)
