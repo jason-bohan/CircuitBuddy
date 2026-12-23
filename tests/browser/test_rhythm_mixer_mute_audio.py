@@ -150,7 +150,7 @@ class TestRhythmMixerMutePads(unittest.TestCase):
                     expect(fx).to_be_visible()
                     pads = fx.locator("button")
                     self.assertEqual(pads.count(), 32)
-                    self.assertEqual(fx.locator("button:enabled").count(), 13)
+                    self.assertEqual(fx.locator("button:enabled").count(), 19)
                     for i in range(8):
                         expect(pads.nth(i)).to_have_attribute("data-mixer", "playing")
                         expect(page.get_by_label(f"Track {i+1} level", exact=True)).to_have_value("100")
@@ -203,6 +203,95 @@ class TestRhythmMixerMutePads(unittest.TestCase):
                     self.assertEqual(fx.locator("button:enabled").count(), 5)
                     expect(pads.first).to_be_disabled()
                     expect(page.get_by_label("Track 2 level", exact=True)).to_have_count(0)
+            finally:
+                server.shutdown()
+                thread.join(timeout=2)
+
+    def test_stock_beat_repeat_variants_and_independent_gater_latch(self):
+        from playwright.sync_api import expect, sync_playwright
+        web = Path(__file__).resolve().parents[2] / "web"
+        with ThreadingHTTPServer(("127.0.0.1", 0), partial(QuietServer, directory=str(web))) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with sync_playwright() as pw, pw.chromium.launch(
+                    executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None,
+                    args=["--mute-audio", "--autoplay-policy=no-user-gesture-required"],
+                ) as browser:
+                    page = browser.new_page(viewport={"width": 1320, "height": 1000})
+                    def instrument(route):
+                        response = route.fetch()
+                        route.fulfill(response=response, body=response.text() + PROBE)
+                    page.route("**/lab.js", instrument)
+                    page.goto(f"http://127.0.0.1:{server.server_port}/?pattern=buddy-backbeat")
+                    page.wait_for_function("!!window.mixProbe")
+                    page.evaluate("""() => {
+                        const rig=mixProbe.rig, repeat=rig.setGridBeatRepeat.bind(rig), gate=rig.setGridGater.bind(rig);
+                        const reset=rig.resetGridRepeatHistory.bind(rig);
+                        window.repeats=[];window.gates=[];window.repeatResets=0;
+                        rig.setGridBeatRepeat=(...args)=>{repeats.push(args);return repeat(...args);};
+                        rig.setGridGater=(...args)=>{gates.push(args);return gate(...args);};
+                        rig.resetGridRepeatHistory=()=>{repeatResets++;return reset();};
+                    }""")
+                    page.locator("#mixerKey").press("Shift+Enter")
+                    fx=page.get_by_role("group",name="Grid FX demo performance pads")
+                    latch=fx.get_by_role("button",name="Pad 16 · Latch")
+                    gater=fx.get_by_role("button",name="Pad 27 · 1/16 Gater")
+                    repeat=[fx.get_by_role("button",name=f"Pad {17+i} · {label} Beat Repeat")
+                            for i,label in enumerate(["1/4","1/8","1/16","1/32","1/8T","1/16T"])]
+                    for index,division in enumerate([1,2,4,8,3,6]):
+                        expect(repeat[index]).to_be_enabled()
+                        self.assertEqual(repeat[index].evaluate("(p) => getComputedStyle(p).getPropertyValue('--ink').trim()"), "#ee727b")
+                        repeat[index].click()
+                        self.assertEqual(page.evaluate("repeats.splice(0)"), [[True,division],[False,4]])
+                    # The newer hold wins, and releasing it restores the previous rate.
+                    repeat[0].hover();page.mouse.down()
+                    expect(repeat[0]).to_have_attribute("aria-pressed","true")
+                    repeat[1].press("Enter")
+                    expect(repeat[0]).to_have_attribute("aria-pressed","true")
+                    expect(repeat[1]).to_have_attribute("aria-pressed","false")
+                    page.mouse.up()
+                    self.assertEqual(page.evaluate("repeats.splice(0)"), [[True,1],[True,2],[True,1],[False,4]])
+                    # Independent family latches: activating or releasing one must not republish the other.
+                    latch.click();repeat[2].click();gater.click()
+                    expect(repeat[2]).to_have_attribute("aria-pressed","true")
+                    expect(gater).to_have_attribute("aria-pressed","true")
+                    self.assertEqual(page.evaluate("repeats.splice(0)"), [[True,4]])
+                    self.assertEqual(page.evaluate("gates.splice(0)"), [[True,4]])
+                    repeat[4].click()
+                    expect(repeat[2]).to_have_attribute("aria-pressed","false")
+                    expect(repeat[4]).to_have_attribute("aria-pressed","true")
+                    expect(gater).to_have_attribute("aria-pressed","true")
+                    repeat[4].click()
+                    expect(repeat[4]).to_have_attribute("aria-pressed","false")
+                    expect(gater).to_have_attribute("aria-pressed","true")
+                    self.assertEqual(page.evaluate("repeats.splice(0)"), [[True,3],[False,4]])
+                    self.assertEqual(page.evaluate("gates.splice(0)"), [])
+                    repeat[5].click()
+                    latch.click()
+                    expect(repeat[5]).to_have_attribute("aria-pressed","false")
+                    expect(gater).to_have_attribute("aria-pressed","false")
+                    self.assertEqual(page.evaluate("repeats.splice(0)"), [[True,6],[False,4]])
+                    self.assertEqual(page.evaluate("gates.splice(0)"), [[False,4]])
+                    repeat[0].hover();page.mouse.down()
+                    page.locator("#sampleKey").press("Enter");page.mouse.up()
+                    expect(fx).to_be_hidden()
+                    page.locator("#mixerKey").press("Shift+Enter")
+                    expect(repeat[0]).to_have_attribute("aria-pressed","false")
+                    expect(gater).to_have_attribute("aria-pressed","false")
+                    self.assertFalse(page.evaluate("mixProbe.rig.performanceBeatRepeat"))
+                    # Opening/leaving FX never retires input history: project boundaries do.
+                    self.assertEqual(page.evaluate("repeatResets"),0)
+                    latch.click();repeat[0].click();page.locator("#save").click()
+                    self.assertEqual(page.evaluate("repeatResets"),0)
+                    page.locator("#load").click()
+                    expect(page.locator("#status")).to_contain_text("Reloaded from this browser")
+                    self.assertEqual(page.evaluate("repeatResets"),1)
+                    self.assertFalse(page.evaluate("mixProbe.rig.performanceBeatRepeat"))
+                    page.locator("#newClearProject").click()
+                    self.assertEqual(page.evaluate("repeatResets"),2)
+                    page.locator("#undoClearLab").click()
+                    self.assertEqual(page.evaluate("repeatResets"),3)
             finally:
                 server.shutdown()
                 thread.join(timeout=2)

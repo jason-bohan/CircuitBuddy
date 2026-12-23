@@ -1,7 +1,7 @@
 import {strict as assert} from "node:assert";
 import {readFileSync} from "node:fs";
 import vm from "node:vm";
-import {GridPerformance} from "../../web/rhythm-grid-performance.js";
+import {GridPerformance,BEAT_REPEAT_DIVISIONS,BEAT_REPEAT_PAD} from "../../web/rhythm-grid-performance.js";
 
 let Processor;
 vm.runInNewContext(readFileSync(new URL("../../web/rhythm-fx.js",import.meta.url),"utf8"),{
@@ -99,3 +99,25 @@ render(2250);assert.deepEqual(render(1).flat().map(Math.abs),[0,0],"faster hold 
 sounding.release(false,28);assert.deepEqual(render(1),[[.5],[-.5]],"restored slower hold restarts cleanly");
 render(4500);assert.deepEqual(render(1),[[.5],[-.5]],"earlier period really resumed");
 sounding.release(false,26);assert.deepEqual(render(1),[[.5],[-.5]],"last release restores dry");
+
+// Both performance families own their own holds, latest variant and latch.
+const repeatTransitions=[],gateTransitions=[];
+const repeatPads=new GridPerformance((active,division)=>repeatTransitions.push(active?division:0),BEAT_REPEAT_DIVISIONS,BEAT_REPEAT_PAD);
+const gatePads=new GridPerformance((active,division)=>gateTransitions.push(active?division:0));
+for(const [pad,division] of Object.entries(BEAT_REPEAT_DIVISIONS)){
+  repeatPads.press(+pad);repeatPads.release(false,+pad);
+  assert.deepEqual(repeatTransitions.splice(0),[division,0]);
+}
+repeatPads.press(17);gatePads.press(26);repeatPads.press(22);
+repeatPads.release(false,17);assert.equal(repeatPads.activePad,22);
+assert.equal(gatePads.activePad,26);
+repeatPads.release(false,22);assert(!repeatPads.active);assert.equal(gatePads.activePad,26);
+assert.deepEqual(repeatTransitions.splice(0),[1,6,0]);
+gatePads.release(false,26);assert.deepEqual(gateTransitions.splice(0),[2,0]);
+repeatPads.toggleLatch();gatePads.toggleLatch();
+repeatPads.press(21);repeatPads.release(false,21);gatePads.press(25);gatePads.release(false,25);
+repeatPads.press(22);repeatPads.release(true,22);
+assert.equal(repeatPads.activePad,21);assert.equal(gatePads.activePad,25);
+repeatPads.toggleLatch(true);gatePads.toggleLatch(true);
+assert(!repeatPads.active&&!gatePads.active);
+assert.deepEqual(repeatTransitions,[3,6,3,0]);assert.deepEqual(gateTransitions,[1,0]);

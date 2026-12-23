@@ -51,8 +51,9 @@
 .rhythm-case #fxpad .pad {--ink:#8b8d85}
 .rhythm-case #fxpad .latch-pad {--ink:#f6f6ee}
 .rhythm-case #fxpad .gater-pad {--ink:#e5c483}
+.rhythm-case #fxpad .repeat-pad:not(:disabled) {--ink:#ee727b}
 /* Held but temporarily superseded: dim family color, not an active effect. */
-.rhythm-case #fxpad .gater-pad.held:not([aria-pressed=true]) {box-shadow:inset 0 0 0 1px var(--ink)}
+.rhythm-case #fxpad :is(.gater-pad,.repeat-pad).held:not([aria-pressed=true]) {box-shadow:inset 0 0 0 1px var(--ink)}
 .rhythm-case #fxpad .pad:not(.grid-mute)[aria-pressed=true] {background:color-mix(in srgb,var(--ink),#202428 18%);color:#171815}
 .rhythm-case #fxpad .pad:focus-visible {outline:2px solid white;outline-offset:1px}
 .rhythm-case #play {font-size:2.6cqw;color:#82e5a8}

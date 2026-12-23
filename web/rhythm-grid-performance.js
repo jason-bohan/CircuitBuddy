@@ -1,14 +1,17 @@
-// Default pack's Gater slots; other performance families remain unavailable.
-export const LATCH_PAD=16,GATER_PAD=27;
+// Default pack's Beat Repeat and Gater slots; other families remain unavailable.
+export const LATCH_PAD=16,GATER_PAD=27,BEAT_REPEAT_PAD=19;
 // Tempo divisions of one quarter-note beat (1/4, 1/8, 1/16, 1/32).
 export const GATER_DIVISIONS=Object.freeze({25:1,26:2,27:4,28:8});
+// Triplets are three/six repeats per quarter beat, rather than 2/4.
+export const BEAT_REPEAT_DIVISIONS=Object.freeze({17:1,18:2,19:4,20:8,21:3,22:6});
+export const BEAT_REPEAT_LABELS=Object.freeze({17:"1/4",18:"1/8",19:"1/16",20:"1/32",21:"1/8T",22:"1/16T"});
 
 export class GridPerformance {
   latch=false;
   heldPads=[];
   latchedPad=null;
-  constructor(publish){
-    this.publish=publish;
+  constructor(publish,divisions=GATER_DIVISIONS,defaultPad=GATER_PAD){
+    this.publish=publish;this.divisions=divisions;this.defaultPad=defaultPad;
   }
   get activePad(){return this.heldPads.at(-1)??this.latchedPad;}
   get active(){return this.activePad!==null;}
@@ -18,13 +21,13 @@ export class GridPerformance {
   update(change){
     const previous=this.activePad;
     change();
-    if(previous!==this.activePad)this.publish(this.active,GATER_DIVISIONS[this.activePad]??4);
+    if(previous!==this.activePad)this.publish(this.active,this.divisions[this.activePad]??4);
   }
-  press(pad=GATER_PAD){
-    if(!GATER_DIVISIONS[pad]||this.isHeld(pad))return;
+  press(pad=this.defaultPad){
+    if(!this.divisions[pad]||this.isHeld(pad))return;
     this.update(()=>{this.heldPads.push(pad);});
   }
-  release(cancelled=false,pad=GATER_PAD){
+  release(cancelled=false,pad=this.defaultPad){
     if(!this.isHeld(pad))return;
     this.update(()=>{
       const wasActive=this.activePad===pad;
