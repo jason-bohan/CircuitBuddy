@@ -108,16 +108,18 @@ class BuddyPlayReadClock(unittest.TestCase):
         self.assertEqual(c.fm1_value("bp_ready"), 2)
         self.assertIn((5, 7, 2), c.card.reads)
 
-    def test_normal_knob_recall_is_not_mistaken_for_explicit_save(self):
-        c = self.rig()
+    def hold_automatic_read(self, c, job):
         answer = c.card.answer
-        footer = []
+        held = []
 
         def delay(msg):
             replies = answer(msg)
-            if (len(msg) >= 20 and msg[:8] == FILES + [1] and msg[19] == 2
-                    and msg[18] == 2 and not footer):
-                footer.extend(r for r in replies or [] if r[:8] == FILES + [3])
+            if job == 7 and msg[:8] == FILES + [11] and not held:
+                held.extend(replies or [])
+                return []
+            if (job == 9 and len(msg) >= 20 and msg[:8] == FILES + [1]
+                    and msg[19] == 2 and msg[18] == 2 and not held):
+                held.extend(r for r in replies or [] if r[:8] == FILES + [3])
                 return [r for r in replies or [] if r[:8] != FILES + [3]]
             return replies
 
@@ -125,21 +127,69 @@ class BuddyPlayReadClock(unittest.TestCase):
         c.rhythm_tap(3)
         for _ in range(25):
             c.pump(80)
-            if footer:
+            if held:
                 break
-        self.assertTrue(footer, c.hub_log_text(30))
-        self.assertEqual(c.fm1_value("direct_job"), 9)
+        self.assertTrue(held, c.hub_log_text(30))
+        self.assertTrue(c.card.session)
+        self.assertEqual(c.fm1_value("direct_job"), job)
         c.fm1_tap("HOME"); c.pump(20)
         self.assertEqual(c.fm1_value("cb_page"), 0)
-        self.assertEqual(c.fm1_value("direct_job"), 9)
-        c.fm1_tap("PLAY"); c.pump(100)
-        self.assertEqual(c.fm1_value("hub_transport_lead"), 1)
-        self.assertFalse(c.card.session)
-        c.card.answer = answer
-        c.fm1_tap("PLAY"); c.pump(1800)
-        self.assertEqual(c.fm1_value("hub_transport_lead"), 0)
-        self.assertEqual(c.card.reads.count((5, 7, 2)), 2)
-        self.assertEqual(c.card.writes, [])
+        self.assertEqual(c.fm1_value("direct_job"), job)
+        return answer, held
+
+    def test_local_play_closes_automatic_reads_before_start(self):
+        for job in (7, 9):
+            with self.subTest(job=job):
+                c = self.rig()
+                answer, held = self.hold_automatic_read(c, job)
+                start = len(c.hub_log)
+                c.fm1_tap("PLAY"); c.pump(100)
+                wire = self.outbound(c, start)
+                self.assertEqual(c.fm1_value("hub_transport_lead"), 1)
+                self.assertFalse(c.card.session)
+                self.assertLess(wire.index(FILES + [65, 247]), wire.index([0xfa]), wire)
+                self.assertNotIn([0xf8], wire[:wire.index([0xfa])])
+                for packet in held:
+                    c._hub_in(packet)
+                c.pump(300)
+                self.assertEqual(c.fm1_value("bp_ready"), 0)
+                self.assertEqual(self.opens(c, start), [])
+                c.card.answer = answer
+                c.fm1_tap("PLAY"); c.pump(1800)
+                self.assertEqual(c.fm1_value("hub_transport_lead"), 0)
+                self.assertEqual(c.card.reads.count((5, 7, 2)), 1 if job == 7 else 2)
+                self.assertEqual(c.card.writes, [])
+                c.close()
+
+    def test_local_play_refuses_if_automatic_read_cannot_close(self):
+        for job in (7, 9):
+            with self.subTest(job=job):
+                c = self.rig()
+                answer, held = self.hold_automatic_read(c, job)
+                c.fm1_cmd("usbh room 1", lambda t: t.startswith(("ok", "fail")))
+                start = len(c.hub_log)
+                c.fm1_tap("PLAY"); c.pump(100)
+                self.assertEqual(c.fm1_value("hub_transport_lead"), 0)
+                self.assertEqual(c.fm1_value("direct_job"), 0)
+                self.assertTrue(c.card.session)
+                self.assertNotIn([0xfa], self.outbound(c, start))
+                for packet in held:
+                    c._hub_in(packet)
+                c.pump(100)
+                self.assertEqual(c.fm1_value("bp_ready"), 0)
+                c.card.answer = answer
+                c.fm1_cmd("usbh room -1", lambda t: t.startswith(("ok", "fail")))
+                c.pump(1800)
+                self.assertIn(FILES + [65, 247], self.outbound(c, start))
+                self.assertNotIn([0xfa], self.outbound(c, start))
+                # Deferred auto-recall waits for confirmed Stop, not silence.
+                c.fm1_tap("PLAY"); c.pump(100)
+                self.assertEqual(c.fm1_value("hub_transport_lead"), 1)
+                c.fm1_tap("PLAY"); c.pump(1800)
+                self.assertEqual(c.fm1_value("hub_transport_lead"), 0)
+                self.assertEqual(c.card.reads.count((5, 7, 2)), 1 if job == 7 else 2)
+                self.assertEqual(c.card.writes, [])
+                c.close()
 
     def test_start_mid_knob_file_discards_partial_rows_then_recalls_latest(self):
         c = self.rig()

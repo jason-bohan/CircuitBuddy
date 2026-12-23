@@ -8,7 +8,9 @@ static unsigned room = 64, now_ms = 1000, wire[256], wired, local[256], locals;
 static uint32_t plat_midi_out_room(uint32_t to) { (void)to; return room; }
 static void plat_midi_send(uint32_t pkt, uint32_t to) { (void)to; if (room) { room--; wire[wired++ & 255] = pkt >> 8 & 255; } }
 static uint32_t plat_ms(void) { return now_ms; }
-static struct { int connected, close_pending, explicit_stop, transport_wait; } direct = {1, 0, 0, 0};
+enum { DR_IDLE, DR_PLAY_NAMES, DR_KNOB_READ };
+static struct { int connected, close_pending, explicit_stop, transport_wait, job; } direct = {1, 0, 0, 0, 0};
+static struct { int verify; } bp_ks;
 static unsigned wave_read, deferred;
 static int direct_wave_job(void) { return wave_read != 0; }
 /* Model direct_end's 9-byte USB-MIDI file END. A full queue retains the
@@ -19,6 +21,8 @@ static void direct_wave_defer(void) {
     if (room < 3) direct.close_pending = 1;
     else { room -= 3; wire[wired++ & 255] = 65; }
 }
+static void direct_play_defer(void) { direct.job = DR_IDLE; direct_wave_defer(); }
+static void bp_store_defer_read(void) { direct.job = DR_IDLE; direct_wave_defer(); }
 static unsigned cb_led_transport;
 static uint32_t cb_led_last_transport;
 static float bass_period = 5512.5f;
@@ -204,6 +208,22 @@ int main(void) {
     take_save = 0; run(100); CHECK(wired == 0);
     CHECK(hub_transport_play() == 1 && hub_transport_lead() == HT_LEAD && wire[0] == 250);
     hub_transport_play();
+    /* Automatic Buddy Play reads retire before Start, even with room for
+       a realtime byte but not a complete END. */
+    for (int job = DR_PLAY_NAMES; job <= DR_KNOB_READ; job++) {
+        room = 64; direct.job = job; wired = locals = 0;
+        CHECK(hub_transport_play() == 1 && direct.job == DR_IDLE && hub_transport_lead() == HT_LEAD);
+        run(100);
+        CHECK(wire[0] == 65 && wire[1] == 250 && wire[2] == 248);
+        hub_transport_play();
+        room = 1; direct.job = job; sent = wired;
+        CHECK(hub_transport_play() == 1 && direct.job == DR_IDLE && direct.close_pending);
+        CHECK(wired == sent && hub_transport_lead() == HT_IDLE);
+        room = 64; direct.close_pending = 0; /* file poll sends END */
+        run(100); CHECK(wired == sent);
+        CHECK(hub_transport_play() == 1 && hub_transport_lead() == HT_LEAD);
+        hub_transport_play();
+    }
     puts("hub transport: ok");
     return 0;
 }
