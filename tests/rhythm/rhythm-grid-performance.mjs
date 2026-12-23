@@ -1,7 +1,7 @@
 import {strict as assert} from "node:assert";
 import {readFileSync} from "node:fs";
 import vm from "node:vm";
-import {GridPerformance,BEAT_REPEAT_DIVISIONS,BEAT_REPEAT_PAD,REVERSER_DIVISIONS,REVERSER_PAD,VINYL_VARIANTS,VINYL_PAD,validStockGridLatch} from "../../web/rhythm-grid-performance.js";
+import {GridPerformance,BEAT_REPEAT_DIVISIONS,BEAT_REPEAT_PAD,REVERSER_DIVISIONS,REVERSER_PAD,VINYL_VARIANTS,VINYL_PAD,validStockGridLatch,DEFAULT_GRID_SLOTS,validGridSlots,gridFamilyDivisions,gridLatchSnapshot,gridLatchMatchesMap,gridPreset,gridLayoutKey} from "../../web/rhythm-grid-performance.js";
 
 let Processor;
 vm.runInNewContext(readFileSync(new URL("../../web/rhythm-fx.js",import.meta.url),"utf8"),{
@@ -161,3 +161,21 @@ savedRepeat.press(22);assert.equal(savedRepeat.latchedPad,17);
 savedRepeat.cancelHolds();assert.equal(savedRepeat.activePad,17);
 savedRepeat.restoreLatch(false,null);
 assert.deepEqual(savedTransitions,[1,6,1,0]);
+
+// A pack can move any supported variant or leave an empty performance slot.
+const custom=[...DEFAULT_GRID_SLOTS];
+custom[0]="gater:4";custom[1]="reverser:1";custom[2]=null;custom[3]="gater:2";
+assert(validGridSlots(custom));assert.equal(gridPreset(custom[0]).label,"1/16");
+assert.equal(gridPreset(custom[2]),null);
+const mapped=gridFamilyDivisions(custom);
+assert.equal(mapped[2][17],4);assert.equal(mapped[1][18],1);assert.equal(mapped[0][19],undefined);
+const customLatch=gridLatchSnapshot(custom,true,[17,18]);
+assert.equal(customLatch.version,2);assert.equal(customLatch.layout,gridLayoutKey(custom));
+assert(validStockGridLatch(customLatch));assert(gridLatchMatchesMap(customLatch,custom));
+assert(!validStockGridLatch({...customLatch,pads:[17,20]}));
+assert(!validStockGridLatch({...customLatch,pads:[19]}));
+assert(!gridLatchMatchesMap(customLatch,DEFAULT_GRID_SLOTS));
+assert(!gridLatchMatchesMap({version:1,enabled:true,pads:[27]},custom));
+assert.equal(gridLatchSnapshot(DEFAULT_GRID_SLOTS,true,[27]).version,1);
+for(const badMap of [custom.slice(0,15),[...custom,"gater:4"],Array(16),Array(16).fill("constructor"),Array(16).fill("gater:99")])
+  assert(!validGridSlots(badMap));
