@@ -8,7 +8,7 @@ static unsigned room = 64, now_ms = 1000, wire[256], wired, local[256], locals;
 static uint32_t plat_midi_out_room(uint32_t to) { (void)to; return room; }
 static void plat_midi_send(uint32_t pkt, uint32_t to) { (void)to; if (room) { room--; wire[wired++ & 255] = pkt >> 8 & 255; } }
 static uint32_t plat_ms(void) { return now_ms; }
-static struct { int connected, close_pending; } direct = {1, 0};
+static struct { int connected, close_pending, explicit_stop, transport_wait; } direct = {1, 0, 0, 0};
 static unsigned wave_read, deferred;
 static int direct_wave_job(void) { return wave_read != 0; }
 /* Model direct_end's 9-byte USB-MIDI file END. A full queue retains the
@@ -24,7 +24,8 @@ static uint32_t cb_led_last_transport;
 static float bass_period = 5512.5f;
 static const char *said;
 static unsigned kit_playing;   /* Buddy Grid's AF 112 playing bit */
-static int lib_playing(void) { return cb_led_transport || kit_playing; }
+static int hub_transport_lead(void);
+static int lib_playing(void) { return direct.transport_wait || hub_transport_lead() || cb_led_transport || kit_playing; }
 static void direct_status(const char *s) { said = s; }
 static void cb_led_realtime(unsigned s) { local[locals++ & 255] = s; if (s >= 248 && s != 252) cb_led_last_transport = now_ms; if (s == 250) cb_led_transport = 1; if (s == 252) cb_led_transport = 0; }
 static void bass_clock(unsigned s) { (void)s; }
@@ -32,6 +33,17 @@ static void vz_clock(unsigned s) { (void)s; }
 static void hp_clock(unsigned s) { (void)s; }
 static void hub_layout_clock(unsigned s) { (void)s; }
 #include "../../firmware/hub-transport.h"
+
+/* Test double for direct_event plus the subsequent MIDI dispatch. The full
+   compiled-hub tests exercise the real evidence latch and SD gate. */
+static void rhythm_realtime(unsigned status) {
+    if (status == 252) { direct.explicit_stop = 1; direct.transport_wait = 0; }
+    else if (!hub_transport_lead()) {
+        if (status == 250 || status == 251) { direct.explicit_stop = 0; direct.transport_wait = 1; }
+        else if (status == 248 && !direct.explicit_stop) direct.transport_wait = 1;
+    }
+    if (!hub_transport_in(status)) cb_led_realtime(status);
+}
 
 static unsigned count(const unsigned *log, unsigned n, unsigned s) { unsigned c = 0; for (unsigned i = 0; i < n; i++) c += log[i] == s; return c; }
 static void run(unsigned ms) { for (unsigned i = 0; i < ms; i++) { now_ms++; hub_transport_poll(); } }
@@ -45,7 +57,8 @@ int main(void) {
     unsigned clocks = count(wire, wired, 248);
     room = 0;
     hub_transport_play();
-    CHECK(hub_transport_lead() == HT_STOPPING);
+    CHECK(hub_transport_lead() == HT_STOPPING && lib_playing());
+    CHECK(!direct.explicit_stop);
     CHECK(count(local, locals, 252) == 1 && !cb_led_transport);
     run(50);
     CHECK(count(wire, wired, 252) == 0 && count(wire, wired, 248) == clocks);
@@ -54,6 +67,7 @@ int main(void) {
     room = 64;
     run(10);
     CHECK(count(wire, wired, 252) == 1 && hub_transport_lead() == HT_IDLE);
+    CHECK(direct.explicit_stop && !lib_playing());
     CHECK(count(wire, wired, 248) == clocks && count(local, locals, 252) == 1);
     run(100);
     CHECK(count(wire, wired, 252) == 1);
@@ -67,16 +81,16 @@ int main(void) {
     run(10);
     CHECK(hub_transport_lead() == HT_IDLE);
     unsigned sent = wired;
-    room = 64; direct.connected = 1;
+    room = 64; direct.connected = 1; direct.explicit_stop = direct.transport_wait = 0;
     run(100);
     CHECK(wired == sent);
     /* While a Stop waits, the Rhythm's realtime is dropped, and its own Stop settles it. */
     CHECK(hub_transport_play() == 1);
     room = 0;
     hub_transport_play();
-    CHECK(hub_transport_in(248) == 1 && hub_transport_lead() == HT_STOPPING);
-    CHECK(hub_transport_in(252) == 1 && hub_transport_lead() == HT_IDLE);
-    CHECK(hub_transport_in(248) == 0);
+    rhythm_realtime(248); CHECK(hub_transport_lead() == HT_STOPPING);
+    rhythm_realtime(252); CHECK(hub_transport_lead() == HT_IDLE && direct.explicit_stop);
+    rhythm_realtime(248); CHECK(!lib_playing());
     room = 64;
     /* A link reset that is up again before the next poll: the lead ends there, no clock goes out. */
     run(1000);
@@ -88,22 +102,34 @@ int main(void) {
     run(100);
     CHECK(wired == sent);
 
-    /* Clocks coming in with no Start seen (a link that came up mid-song): PLAY sends nothing. */
-    run(1000);
-    cb_led_realtime(248);
-    run(100);
+    /* Unknown F8 on a fresh link: neither fresh clocks nor their silence
+       authorize takeover. A confirmed Stop followed by idle clock does. */
+    direct.explicit_stop = direct.transport_wait = 0;
+    run(1000); rhythm_realtime(248); run(100);
     sent = wired; said = 0;
     CHECK(hub_transport_play() == 1 && said && wired == sent && hub_transport_lead() == HT_IDLE);
-    run(1000);
-    CHECK(hub_transport_play() == 1 && hub_transport_lead() == HT_LEAD);   /* clocks stopped long ago: it may lead */
-    hub_transport_play();          /* stop that lead */
+    run(2300); said = 0;
+    CHECK(hub_transport_play() == 1 && said && wired == sent && hub_transport_lead() == HT_IDLE);
+    rhythm_realtime(252); rhythm_realtime(248);
+    CHECK(hub_transport_play() == 1 && hub_transport_lead() == HT_LEAD);
+    rhythm_realtime(250); rhythm_realtime(248); /* these are our echoes */
+    CHECK(!direct.transport_wait);
+    hub_transport_play();          /* successfully queue local Stop, no echo */
+    CHECK(direct.explicit_stop && !lib_playing());
+    rhythm_realtime(248);
+    CHECK(hub_transport_play() == 1 && hub_transport_lead() == HT_LEAD);
+    hub_transport_play();
     run(1000);
 
-    /* The Rhythm's own Start, clocks and Stop: PLAY right after the Stop may lead. */
-    CHECK(hub_transport_in(250) == 0); cb_led_realtime(250);
-    for (int i = 0; i < 10; i++) { run(20); CHECK(hub_transport_in(248) == 0); cb_led_realtime(248); }
-    CHECK(hub_transport_in(252) == 0); cb_led_realtime(252);
-    run(100);
+    /* Genuine external Start/Continue after confirmed Stop still refuse. */
+    rhythm_realtime(250);
+    for (int i = 0; i < 10; i++) { run(20); rhythm_realtime(248); }
+    sent = wired; said = 0;
+    CHECK(hub_transport_play() == 1 && said && wired == sent);
+    rhythm_realtime(252); rhythm_realtime(251);
+    CHECK(hub_transport_play() == 1 && wired == sent);
+    rhythm_realtime(252);
+    rhythm_realtime(248);
     CHECK(hub_transport_play() == 1 && hub_transport_lead() == HT_LEAD);
     hub_transport_play();
     run(1000);

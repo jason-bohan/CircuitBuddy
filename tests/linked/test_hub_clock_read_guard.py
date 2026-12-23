@@ -83,6 +83,71 @@ class HubClockReadGuard(unittest.TestCase):
         self.assertEqual(self.sessions(start,0x40),0)
         self.assertEqual(c.card.writes,[])
 
+    def test_silence_before_first_library_request_still_requires_stop(self):
+        # A timeout in the transport lamp is not evidence that Rhythm stopped.
+        for status in (0xf8, 0xfa, 0xfb):
+            with self.subTest(status=status):
+                c = Chain(self.host, {}, card=CARD, hub=True)
+                try:
+                    c.pump(300)
+                    c.to_bridge("rhythm", [status])
+                    c.pump(2300)
+                    start = len(c.hub_log)
+                    c.fm1_tap("EDIT"); c.pump(300)
+                    self.assertEqual(sum(m == PREFIX + [64, 247]
+                                         for _, way, m in c.hub_log[start:] if way == "F->R"), 0)
+                    self.assertFalse(c.card.session)
+                    c.to_bridge("rhythm", [0xfc]); c.pump(20)
+                    c.to_bridge("rhythm", [0xf8]); c.pump(20)
+                    c.fm1_tap("EDIT"); c.pump(500)
+                    self.assertEqual(c.fm1_value("cb_rows"), 1)
+                    self.assertEqual(c.card.writes, [])
+                finally:
+                    c.close()
+
+    def test_pending_local_stop_blocks_card_until_sent(self):
+        c = self.c
+        c.fm1_tap("PLAY"); c.pump(100)
+        self.assertEqual(c.fm1_value("hub_transport_lead"), 1)
+        c.fm1_cmd("usbh room 0", lambda t: t.startswith(("ok", "fail")))
+        c.fm1_tap("PLAY"); c.pump(2300)
+        self.assertEqual(c.fm1_value("hub_transport_lead"), 2)
+        start = len(c.hub_log)
+        c.fm1_tap("EDIT"); c.pump(100)
+        self.assertEqual(self.sessions(start, 64), 0)
+        # The file service hasn't even started, rather than trying a command
+        # that the zero-capacity queue merely drops.
+        self.assertEqual(c.fm1_value("direct_job"), 0)
+        c.fm1_cmd("usbh room -1", lambda t: t.startswith(("ok", "fail")))
+        c.pump(100)
+        self.assertEqual(c.fm1_value("hub_transport_lead"), 0)
+        sent = [m for _, way, m in c.hub_log[start:] if way == "F->R"]
+        self.assertEqual(sent.count([0xfc]), 1)
+        self.event(0xf8)  # no FC echo back from Rhythm
+        c.fm1_tap("EDIT"); c.pump(500)
+        self.assertEqual(self.sessions(start, 64), 1)
+        self.assertEqual(c.fm1_value("cb_rows"), 1)
+        self.assertEqual(c.card.writes, [])
+
+    def test_reconnect_does_not_carry_old_link_playing_evidence(self):
+        for msg in ([0xf8], [0xfa], [0xaf, 112, 8]):
+            with self.subTest(msg=msg):
+                c = Chain(self.host, {}, card=CARD, hub=True)
+                try:
+                    c.pump(300)
+                    c.to_bridge("rhythm", msg); c.pump(50)
+                    c.fm1_cmd("usbh unplug", lambda t: t.startswith(("ok", "fail")))
+                    c.pump(150)
+                    c.fm1_cmd("usbh plug Circuit_Rhythm", lambda t: t.startswith(("ok", "fail")))
+                    c.pump(400)
+                    start = len(c.hub_log)
+                    c.fm1_tap("EDIT"); c.pump(500)
+                    self.assertEqual(sum(m == PREFIX + [64, 247]
+                                         for _, way, m in c.hub_log[start:] if way == "F->R"), 1)
+                    self.assertEqual(c.fm1_value("cb_rows"), 1)
+                finally:
+                    c.close()
+
     def test_clock_only_arriving_mid_preview_cancels_lease_and_late_data(self):
         c=self.c;self.open_files()
         answer=c.card.answer;held=[]

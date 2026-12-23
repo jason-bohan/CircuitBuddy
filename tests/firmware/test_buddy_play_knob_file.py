@@ -202,6 +202,14 @@ class KnobFile(unittest.TestCase):
                          "wait 80", "expect direct_job 0"])
         self.assertEqual(sum(m[:1] == [64] for m in sent_messages(midi)), 1)
 
+    def test_save_refuses_unknown_clock_after_silence(self):
+        rows = [(3, "03_Ember Bass.wav")]
+        midi = self.play(self.clock_save_prefix(rows) + ["usbh pkt 0ff80000", "wait 700", BEACON,
+                         "wait 700", BEACON, "wait 900", BEACON, "wait 20", "expect bp_ready 2",
+                         "tap SAVE", "wait 80", "expect direct_job 0"])
+        self.assertEqual(sum(m[:1] == [64] for m in sent_messages(midi)), 1)
+        self.assertFalse([m for m in sent_messages(midi) if m[:1] == [1] and m[12:13] == [1]])
+
     def test_clock_during_save_listing_retires_late_reply(self):
         rows = [(3, "03_Ember Bass.wav")]
         script = self.clock_save_prefix(rows) + ["tap SAVE", "wait 40", "expect direct_job 10",

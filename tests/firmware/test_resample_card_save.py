@@ -221,6 +221,11 @@ class ResampleCardSave(unittest.TestCase):
         _, midi = self.play(["usbh pkt 0ff80000", "wait 20", "tap SAVE", "wait 40", "expect take_phase 0", "expect direct_job 0"])
         self.assertFalse([m for m in sent_messages(midi) if m[:1] in ([64], [1], [2], [3], [7])])
 
+    def test_silent_unknown_clock_does_not_authorize_save(self):
+        _, midi = self.play(["usbh pkt 0ff80000", "wait 2300", "tap SAVE", "wait 40",
+                            "expect take_phase 0", "expect direct_job 0"])
+        self.assertFalse([m for m in sent_messages(midi) if m[:1] in ([64], [1], [2], [3], [7])])
+
     def test_a_pack_switch_before_confirm_refuses_any_writes(self):
         _, midi = self.play(open_list([(0, "00_Kick.wav")]) + confirm(2)
                             + ["expect direct_job 0", "expect take_phase 0", f"expect take_frames {FRAMES}"])
