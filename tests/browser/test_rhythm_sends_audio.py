@@ -285,6 +285,240 @@ class TestRhythmSendsAudio(unittest.TestCase):
                 server.shutdown()
                 thread.join(timeout=5)
 
+    def test_grid_vinyl_distinct_wobble_noise_bandwidth_and_independent_families(self):
+        from playwright.sync_api import sync_playwright
+        web = Path(__file__).resolve().parents[2] / "web"
+        with ThreadingHTTPServer(("127.0.0.1", 0), partial(QuietServer, directory=str(web))) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with sync_playwright() as pw, pw.chromium.launch(
+                    executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None, args=["--mute-audio"],
+                ) as browser:
+                    page = browser.new_page()
+                    page.goto(f"http://127.0.0.1:{server.server_port}/audio.js")
+                    result = page.evaluate("""async () => {
+                      const source=await (await fetch('/rhythm-fx.js')).text();
+                      const registered='registerProcessor("rhythm-grid-fx",RhythmGridFX);';
+                      if(!source.includes(registered))throw Error('Grid FX registration moved');
+                      const url=URL.createObjectURL(new Blob([source.replace(registered,`
+                        registerProcessor("rhythm-grid-fx", class extends RhythmGridFX {
+                          constructor({processorOptions}) {
+                            super();this.events=processorOptions.events;
+                            this.port.onmessage({data:{bpm:120}});
+                          }
+                          process(inputs,outputs) {
+                            for(const [at,data] of this.events)
+                              if(this.frame===at)this.port.onmessage({data});
+                            return super.process(inputs,outputs);
+                          }
+                        });
+                      `)],{type:'application/javascript'}));
+                      const rate=48000,n=131072;
+                      const vinyl=(on,variant=1)=>({performanceVinyl:on,vinylVariant:variant});
+                      async function render(events,freq=0,custom=null){
+                        const ctx=new OfflineAudioContext(2,n,rate);
+                        await ctx.audioWorklet.addModule(url);
+                        const fx=new AudioWorkletNode(ctx,'rhythm-grid-fx',{outputChannelCount:[2],processorOptions:{events}});
+                        const pcm=ctx.createBuffer(2,n,rate);
+                        for(let ch=0;ch<2;ch++){
+                          const samples=Float32Array.from({length:n},(_,i)=>custom?custom(ch,i):
+                            freq?.4*Math.sin(2*Math.PI*freq*i/rate+ch*.6):0);
+                          pcm.copyToChannel(samples,ch);
+                        }
+                        const input=ctx.createBufferSource();input.buffer=pcm;
+                        input.connect(fx).connect(ctx.destination);input.start();return ctx.startRendering();
+                      }
+                      const rms=(buf,ch=0,first=4096,last=n)=>{
+                        const x=buf.getChannelData(ch);let sum=0;
+                        for(let i=first;i<last;i++)sum+=x[i]*x[i];
+                        return Math.sqrt(sum/(last-first));
+                      };
+                      const peak=(buf,ch=0)=>{
+                        let max=0;for(const x of buf.getChannelData(ch))max=Math.max(max,Math.abs(x));return max;
+                      };
+                      function compare(a,b,first,last){
+                        let max=0;
+                        for(let ch=0;ch<2;ch++)for(let i=first;i<last;i++)
+                          max=Math.max(max,Math.abs(a.getChannelData(ch)[i]-b.getChannelData(ch)[i]));
+                        return max;
+                      }
+                      // Track local mean cycle periods with interpolated positive crossings.
+                      // Skip noise chatter using half-period spacing. Report frequency spread.
+                      function wobble(buf){
+                        const samples=buf.getChannelData(0), estimates=[];
+                        for(let at=4096;at+2048<n;at+=2048){
+                          let lo=null,hi=null,count=0;
+                          for(let i=at+1;i<at+2048;i++)
+                            if(samples[i-1]<=0&&samples[i]>0){
+                              const crossing=i-1-samples[i-1]/(samples[i]-samples[i-1]);
+                              if(hi!==null&&crossing-hi<24)continue;
+                              if(lo===null)lo=crossing;
+                              hi=crossing;count++;
+                            }
+                          if(count>5)estimates.push(rate*(count-1)/(hi-lo));
+                        }
+                        return Math.max(...estimates)-Math.min(...estimates);
+                      }
+                      const dry=await render([],1000),light=await render([[0,vinyl(true,1)]],1000),
+                        heavy=await render([[0,vinyl(true,2)]],1000);
+                      const noiseLight=await render([[0,vinyl(true,1)]]),noiseHeavy=await render([[0,vinyl(true,2)]]),
+                        noiseRepeat=await render([[0,vinyl(true,2)]]);
+                      const highLight=await render([[0,vinyl(true,1)]],12000),highHeavy=await render([[0,vinyl(true,2)]],12000),
+                        lowLight=await render([[0,vinyl(true,1)]],30),lowHeavy=await render([[0,vinyl(true,2)]],30);
+                      const gateOn=32768,gateOff=45056;
+                      const gate=await render([[0,vinyl(true,2)],[gateOn,{performanceGater:true,gaterDivision:4}],
+                                                    [gateOff,{performanceGater:false}]],1000);
+                      const repeatOn=24576,vinylOn=32768,vinylOff=65536;
+                      const repeat=[[repeatOn,{performanceBeatRepeat:true,repeatDivision:2}]];
+                      const beat=await render(repeat,1000);
+                      const both=await render([...repeat,[vinylOn,vinyl(true,2)],[vinylOff,vinyl(false)]],1000);
+                      // A project reset invalidates the old delay/filter state. With no new signal
+                      // the new Vinyl output has exactly the noise of a fresh quiet activation.
+                      const reset=65536,again=73728;
+                      const oldThenSilence=(ch,i)=>i<reset?.4*Math.sin(2*Math.PI*1000*i/rate+ch*.6):0;
+                      const switched=await render([[0,vinyl(true,2)],[reset,{repeatHistoryReset:true}],[again,vinyl(true,2)]],0,oldThenSilence);
+                      const clean=await render([[again,vinyl(true,2)]]);
+                      URL.revokeObjectURL(url);
+                      return {dryWobble:wobble(dry),lightWobble:wobble(light),heavyWobble:wobble(heavy),
+                        lightNoise:rms(noiseLight),heavyNoise:rms(noiseHeavy),noisePeak:peak(noiseHeavy),
+                        stereoNoise:noiseHeavy.getChannelData(0).some((v,i)=>v!==noiseHeavy.getChannelData(1)[i]),
+                        reproducibleNoise:compare(noiseHeavy,noiseRepeat,0,n),
+                        highLight:rms(highLight),highHeavy:rms(highHeavy),lowLight:rms(lowLight),lowHeavy:rms(lowHeavy),
+                        midLight:rms(light),midHeavy:rms(heavy),
+                        gateBefore:compare(heavy,gate,0,gateOn),gateGap:rms(gate,0,gateOn+4000,gateOn+5000),
+                        gateAfter:compare(heavy,gate,gateOff,n),
+                        repeatChanged:compare(beat,both,vinylOn+4096,vinylOff),
+                        repeatSurvived:compare(beat,both,vinylOff,n),
+                        resetDry:rms(switched,0,reset,again),freshNoise:compare(clean,switched,again,n)};
+                    }""")
+                    self.assertGreater(result["lightWobble"], result["dryWobble"]+0.5, result)
+                    self.assertGreater(result["heavyWobble"], result["lightWobble"]*1.5, result)
+                    self.assertGreater(result["lightNoise"], .0002, result)
+                    self.assertGreater(result["heavyNoise"], result["lightNoise"]*2, result)
+                    self.assertGreater(result["noisePeak"], result["heavyNoise"]*4, result)
+                    self.assertTrue(result["stereoNoise"], result)
+                    self.assertLess(result["highLight"], result["midLight"]*.8, result)
+                    self.assertLess(result["highHeavy"], result["highLight"]*.8, result)
+                    self.assertLess(result["lowHeavy"], result["lowLight"]*.8, result)
+                    self.assertGreater(result["midHeavy"], .1, result)
+                    self.assertGreater(result["repeatChanged"], .02, result)
+                    for key in ("reproducibleNoise", "gateBefore", "gateGap", "gateAfter",
+                                "repeatSurvived", "resetDry", "freshNoise"):
+                        self.assertLess(result[key], 1e-6, (key, result))
+            finally:
+                server.shutdown()
+                thread.join(timeout=5)
+
+    def test_grid_reverser_reverses_consecutive_stereo_segments(self):
+        from playwright.sync_api import sync_playwright
+        web = Path(__file__).resolve().parents[2] / "web"
+        with ThreadingHTTPServer(("127.0.0.1", 0), partial(QuietServer, directory=str(web))) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with sync_playwright() as pw, pw.chromium.launch(
+                    executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None, args=["--mute-audio"],
+                ) as browser:
+                    page = browser.new_page()
+                    page.goto(f"http://127.0.0.1:{server.server_port}/audio.js")
+                    results = page.evaluate("""async () => {
+                      const source=await (await fetch('/rhythm-fx.js')).text();
+                      const registered='registerProcessor("rhythm-grid-fx",RhythmGridFX);';
+                      if(!source.includes(registered))throw Error('Grid FX registration moved');
+                      const url=URL.createObjectURL(new Blob([source.replace(registered,`
+                        registerProcessor("rhythm-grid-fx", class extends RhythmGridFX {
+                          constructor({processorOptions}) {
+                            super();this.events=processorOptions.events;
+                            this.port.onmessage({data:{bpm:processorOptions.bpm}});
+                          }
+                          process(inputs,outputs) {
+                            for(const [at,data] of this.events)
+                              if(this.frame===at)this.port.onmessage({data});
+                            return super.process(inputs,outputs);
+                          }
+                        });
+                      `)],{type:'application/javascript'}));
+                      const rate=48000, onset=32768, release=262144, frames=release+256;
+                      const data=Array.from({length:2},(_,ch)=>{
+                        let n=75+ch;
+                        return Float32Array.from({length:frames},()=>{
+                          n=(Math.imul(n,1664525)+1013904223)>>>0;
+                          return n/2147483648-1;
+                        });
+                      });
+                      async function run(events,n=frames,bpm=120){
+                        const ctx=new OfflineAudioContext(2,n,rate);
+                        await ctx.audioWorklet.addModule(url);
+                        const fx=new AudioWorkletNode(ctx,'rhythm-grid-fx',{outputChannelCount:[2],processorOptions:{events,bpm}});
+                        const pcm=ctx.createBuffer(2,n,rate);
+                        data.forEach((samples,ch)=>pcm.copyToChannel(samples.slice(0,n),ch));
+                        const input=ctx.createBufferSource();input.buffer=pcm;
+                        input.connect(fx).connect(ctx.destination);input.start();return ctx.startRendering();
+                      }
+                      const reverse=(on,division=1)=>({performanceReverser:on,reverserDivision:division});
+                      const check=(out,first,last,expected)=>{
+                        let peak=0;
+                        for(let ch=0;ch<2;ch++)for(let i=first;i<last;i++)
+                          peak=Math.max(peak,Math.abs(out.getChannelData(ch)[i]-expected(ch,i)));
+                        return peak;
+                      };
+                      const index=(i,start,period)=>{
+                        const within=(i-start)%period;
+                        return i-1-2*within;
+                      };
+                      const records=[];
+                      for(const division of [1,4]){
+                        const period=24000/division;
+                        const out=await run([[onset,reverse(true,division)],[release,reverse(false)]]);
+                        records.push({division,before:check(out,0,onset,(ch,i)=>data[ch][i]),
+                          reversed:check(out,onset,release,(ch,i)=>data[ch][index(i,onset,period)]),
+                          released:check(out,release,frames,(ch,i)=>data[ch][i])});
+                      }
+                      // At 40 BPM a quarter spans 72000 frames, beyond half the
+                      // old two-second ring. Verify no overlap with incoming writes.
+                      const slowOn=98304;
+                      const slow=await run([[slowOn,reverse(true,1)],[release,reverse(false)]],frames,40);
+                      const slowTempo=check(slow,slowOn,release,(ch,i)=>data[ch][index(i,slowOn,72000)]);
+                      const change=98304;
+                      const switched=await run([[onset,reverse(true,1)],[change,reverse(true,4)],[release,reverse(false)]]);
+                      const originalRate=check(switched,onset,change,(ch,i)=>data[ch][index(i,onset,24000)]);
+                      const changedRate=check(switched,change,release,(ch,i)=>data[ch][index(i,change,6000)]);
+                      const gateOn=65536,gateOff=77824;
+                      const gate=await run([[onset,reverse(true,1)],[gateOn,{performanceGater:true,gaterDivision:4}],
+                                            [gateOff,{performanceGater:false}],[release,reverse(false)]]);
+                      const gateGap=check(gate,gateOn+4000,gateOn+5000,()=>0);
+                      const afterGate=check(gate,gateOff,release,(ch,i)=>data[ch][index(i,onset,24000)]);
+                      // Reverser consumes Beat Repeat's stage output, not the legacy dry ring.
+                      // Releasing reverse must not restart or lose the originally captured repeat.
+                      const repeatOn=24576,reverseOn=49152,reverseOff=98304;
+                      const repeats=[[repeatOn,{performanceBeatRepeat:true,repeatDivision:2}]];
+                      const beat=await run(repeats);
+                      const both=await run([...repeats,[reverseOn,reverse(true,4)],[reverseOff,reverse(false)]]);
+                      const stacked=check(both,reverseOn,reverseOff,(ch,i)=>beat.getChannelData(ch)[index(i,reverseOn,6000)]);
+                      const repeatSurvives=check(both,reverseOff,frames,(ch,i)=>beat.getChannelData(ch)[i]);
+                      const early=await run([[128,reverse(true,1)],[32768,reverse(false)]],33024);
+                      const earlyDry=check(early,0,24000,(ch,i)=>data[ch][i]);
+                      const earlyReverse=check(early,24000,32768,(ch,i)=>data[ch][index(i,24000,24000)]);
+                      const resetAt=65536,nextPress=65664,nextReady=resetAt+24000;
+                      const next=await run([[onset,reverse(true,1)],[resetAt,{repeatHistoryReset:true}],
+                                           [nextPress,reverse(true,1)],[131072,reverse(false)]],131328);
+                      const resetDry=check(next,resetAt,nextReady,(ch,i)=>data[ch][i]);
+                      const newReverse=check(next,nextReady,131072,(ch,i)=>data[ch][index(i,nextReady,24000)]);
+                      URL.revokeObjectURL(url);
+                      return {records,slowTempo,originalRate,changedRate,gateGap,afterGate,stacked,repeatSurvives,
+                        earlyDry,earlyReverse,resetDry,newReverse};
+                    }""")
+                    for row in results["records"]:
+                        for key in ("before", "reversed", "released"):
+                            self.assertLess(row[key], 1e-6, (key, row))
+                    for key in ("slowTempo", "originalRate", "changedRate", "gateGap", "afterGate", "stacked",
+                                "repeatSurvives", "earlyDry", "earlyReverse", "resetDry", "newReverse"):
+                        self.assertLess(results[key], 1e-6, results)
+            finally:
+                server.shutdown()
+                thread.join(timeout=5)
+
     def test_grid_phaser_variants_spectral_motion_and_independent_families(self):
         from playwright.sync_api import sync_playwright
         web = Path(__file__).resolve().parents[2] / "web"

@@ -42,9 +42,12 @@ export class AudioRig {
         c.audioWorklet.addModule("./rhythm-fx.js").then(()=>{
           this.gridFX=new AudioWorkletNode(c,"rhythm-grid-fx",{outputChannelCount:[2]});
           this.filter.connect(this.gridFX);this.gridFX.connect(this.output);
+          if(this.gridTempo){this.gridFX.port.postMessage({bpm:this.gridTempo});this.lastTempo=this.gridTempo;}
           if(this.effectCC)this.gridFX.port.postMessage({cc:this.effectCC,value:1});
           if(this.performanceGater)this.gridFX.port.postMessage({performanceGater:true,gaterDivision:this.gaterDivision??4});
           if(this.performanceBeatRepeat)this.gridFX.port.postMessage({performanceBeatRepeat:true,repeatDivision:this.repeatDivision??4});
+          if(this.performanceReverser)this.gridFX.port.postMessage({performanceReverser:true,reverserDivision:this.reverserDivision??1});
+          if(this.performanceVinyl)this.gridFX.port.postMessage({performanceVinyl:true,vinylVariant:this.vinylVariant??1});
           if(this.performancePhaser)this.gridFX.port.postMessage({performancePhaser:true,phaserVariant:this.phaserVariant??1});
         }),
         c.audioWorklet.addModule("./tape-worklet.js").then(()=>{
@@ -111,13 +114,23 @@ export class AudioRig {
     this.performanceBeatRepeat=active;this.repeatDivision=division;
     this.gridFX?.port.postMessage({performanceBeatRepeat:active,repeatDivision:division});
   }
+  setGridReverser(active,division=1){
+    if(!!this.performanceReverser===active&&(!active||this.reverserDivision===division))return;
+    this.performanceReverser=active;this.reverserDivision=division;
+    this.gridFX?.port.postMessage({performanceReverser:active,reverserDivision:division});
+  }
+  setGridVinyl(active,variant=1){
+    if(!!this.performanceVinyl===active&&(!active||this.vinylVariant===variant))return;
+    this.performanceVinyl=active;this.vinylVariant=variant;
+    this.gridFX?.port.postMessage({performanceVinyl:active,vinylVariant:variant});
+  }
   setGridPhaser(active,variant=1){
     if(!!this.performancePhaser===active&&(!active||this.phaserVariant===variant))return;
     this.performancePhaser=active;this.phaserVariant=variant;
     this.gridFX?.port.postMessage({performancePhaser:active,phaserVariant:variant});
   }
   resetGridRepeatHistory(){
-    this.performanceBeatRepeat=false;
+    this.performanceBeatRepeat=false;this.performanceReverser=false;this.performanceVinyl=false;
     this.gridFX?.port.postMessage({repeatHistoryReset:true});
   }
   setChorus(settings){this.chorusSettings=settings;this.chorus?.set(settings);}
@@ -144,7 +157,7 @@ export class AudioRig {
   setScan(scan){this.scan=scan;this.jacquard?.setScan(scan);}
   setOrgan(patch){this.organPatch=patch;this.organ?.set(patch);}
   tempo(bpm){
-    this.rhythmMixer.tempo(bpm);
+    this.rhythmMixer.tempo(bpm);this.gridTempo=bpm;
     if(this.gridFX&&this.lastTempo!==bpm){this.gridFX.port.postMessage({bpm});this.lastTempo=bpm;}
   }
   master(vol,filt,line){

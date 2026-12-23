@@ -209,6 +209,22 @@ def valid_track_two(track):
             and ("resonance" not in track or integer(track["resonance"], 0, 127)))
 
 
+def valid_stock_grid_latch(value):
+    if (not isinstance(value, dict) or set(value) != {"version", "enabled", "pads"}
+            or not integer(value["version"], 1, 1) or type(value["enabled"]) is not bool
+            or not isinstance(value["pads"], list) or len(value["pads"]) > 5
+            or (not value["enabled"] and value["pads"])):
+        return False
+    families = ((17, 22), (23, 24), (25, 28), (29, 30), (31, 32))
+    seen = set()
+    for pad in value["pads"]:
+        family = next((i for i, (lo, hi) in enumerate(families) if integer(pad, lo, hi)), None)
+        if family is None or family in seen:
+            return False
+        seen.add(family)
+    return True
+
+
 def valid_snapshot(p):
     if not isinstance(p, dict) or p.get("version") != 3:
         return False
@@ -217,6 +233,7 @@ def valid_snapshot(p):
         return (step_count(p["patternLength"]) and integer(p["bpm"], 40, 240)
             and integer(p.get("swing", 50), 20, 80)
             and valid_kit(p["tracks"], p["steps"]) and valid_phrase(p["organLoop"])
+            and ("stockGridFxLatch" not in p or valid_stock_grid_latch(p["stockGridFxLatch"]))
             and ("trackTwo" not in p or valid_track_two(p["trackTwo"]))
             and ("bassLoop" not in p or (isinstance(p["bassLoop"], dict) and p["bassLoop"].get("rotor") == {} and valid_phrase(p["bassLoop"])))
             and ("padMotion" not in p or valid_pad_motion(
@@ -449,6 +466,8 @@ class Handler(SimpleHTTPRequestHandler):
                 elif snapshot.get("rings") is None:
                     # Explicit null clears the optional lane in a revision-checked save.
                     snapshot.pop("rings", None)
+                if "stockGridFxLatch" not in snapshot and "stockGridFxLatch" in current:
+                    snapshot["stockGridFxLatch"] = current["stockGridFxLatch"]
                 if "trackTwo" not in snapshot and "trackTwo" in current:
                     snapshot["trackTwo"] = current["trackTwo"]
                 if "bassLoop" not in snapshot and "bassLoop" in current:

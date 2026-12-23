@@ -19,7 +19,7 @@ import {RhythmPatternOrder,rhythmPlayOrderKeys,rhythmPlayOrders,rhythmSyncLabels
 import {bloomTakes,pressureBloom,validBloomRegions,motionKnobs,validPadMotion} from "./pressure-bloom.js";
 import {bindCuePads} from "./lab-cue-pads.js";
 import {LabSectionCue,fillSnareVelocity} from "./lab-section-cue.js";
-import {BEAT_REPEAT_DIVISIONS,BEAT_REPEAT_LABELS,BEAT_REPEAT_PAD,GATER_DIVISIONS,GridPerformance,LATCH_PAD,PHASER_LABELS,PHASER_PAD,PHASER_VARIANTS} from "./rhythm-grid-performance.js";
+import {BEAT_REPEAT_DIVISIONS,BEAT_REPEAT_LABELS,BEAT_REPEAT_PAD,GATER_DIVISIONS,GridPerformance,LATCH_PAD,PHASER_LABELS,PHASER_PAD,PHASER_VARIANTS,REVERSER_DIVISIONS,REVERSER_LABELS,REVERSER_PAD,VINYL_LABELS,VINYL_PAD,VINYL_VARIANTS,validStockGridLatch} from "./rhythm-grid-performance.js";
 import {defaultTape,tapeKnobBanks,tapeParameters,validTape} from "./wts-tape.js";
 import {defaultScan} from "./jacquard.js";
 import {defaultWtsUnison} from "./wts-unison.js";
@@ -1532,7 +1532,7 @@ function render(){
  const stockFxView=view==="TrackFX"||view==="SideChain";
  $("fxView").classList.toggle("active",stockFxView);$("fxView").setAttribute("aria-pressed",stockFxView);
  const recState=(organArmed||padArmed||rings.recording||bassArmed)?" · REC ARMED":"";
- $("viewInfo").textContent=(view==="Tempo"?`Tempo/Swing · ${bpm()} BPM · Swing ${stockSwing}% · Click ${stockClickLevel}%`:view==="DrumPads"?"Live Drum Pads · "+(stockFixedVelocity?"Fixed at 96":"Variable velocity")+(stockDrumRecordArmed?(clock===null?" · Armed · Press Play":" · Recording taps and repeats"):" · Audition only"):view==="TrackFX"?"Track FX · "+(sendFamily==="delay"?"Delay":"Reverb")+" sends · "+(rig.stockSampleTuning()?"Saved with project":"Session only"):view==="FX"?(stockGridFxControls()?"Track mutes 1–8 · Macros: Level. Beat Repeat 17–22; Gater 25–28; Phaser 29–30. Each family latches independently via Pad 16 for this view only. Other effects unavailable.":"Demo pack: hold pads 25–28 for 1/4–1/32 Gater. Latest hold wins. Pad 16 latches for this view only. Other effects are not implemented."): (buddyPlayRack?"Buddy Grid · Track 1 Drum Kit · Sounds ":"Tracks ")+(Math.floor(tr/4)*4+1)+"–"+(Math.floor(tr/4)*4+4)+" · Steps "+(page*8+1)+"–"+(page*8+8)+(buddyPlayRack?(kitFollow?" · Follow ON":" · Pinned (tap Patterns to follow)"):""))+recState;
+ $("viewInfo").textContent=(view==="Tempo"?`Tempo/Swing · ${bpm()} BPM · Swing ${stockSwing}% · Click ${stockClickLevel}%`:view==="DrumPads"?"Live Drum Pads · "+(stockFixedVelocity?"Fixed at 96":"Variable velocity")+(stockDrumRecordArmed?(clock===null?" · Armed · Press Play":" · Recording taps and repeats"):" · Audition only"):view==="TrackFX"?"Track FX · "+(sendFamily==="delay"?"Delay":"Reverb")+" sends · "+(rig.stockSampleTuning()?"Saved with project":"Session only"):view==="FX"?(stockGridFxControls()?"Track mutes 1–8 · Macros: Level. Beat Repeat 17–22; Reverser 23–24; Gater 25–28; Phaser 29–30; Vinyl 31–32. Each family latches independently via Pad 16; SAVE stores the stock latches. Custom effect editing unavailable.":"Demo pack: hold pads 25–28 for 1/4–1/32 Gater. Latest hold wins. Pad 16 latches for this view only. Other effects are not implemented."): (buddyPlayRack?"Buddy Grid · Track 1 Drum Kit · Sounds ":"Tracks ")+(Math.floor(tr/4)*4+1)+"–"+(Math.floor(tr/4)*4+4)+" · Steps "+(page*8+1)+"–"+(page*8+8)+(buddyPlayRack?(kitFollow?" · Follow ON":" · Pinned (tap Patterns to follow)"):""))+recState;
  paintSideChain(cueOverlay||packPicker?.active());
  if(samplePads)$("viewInfo").textContent="Track "+(tr+1)+" · Sample · Hold a sound, tap a step";
  paintExpandedNote(cueOverlay||packPicker?.active());
@@ -2634,9 +2634,31 @@ function setEffect(name){
 effects.setAttribute("role","group");effects.setAttribute("aria-label","Grid FX demo performance pads");
 const performanceFX=new GridPerformance((active,division)=>rig.setGridGater(active,division));
 const repeatFX=new GridPerformance((active,division)=>rig.setGridBeatRepeat(active,division),BEAT_REPEAT_DIVISIONS,BEAT_REPEAT_PAD);
+const reverserFX=new GridPerformance((active,division)=>rig.setGridReverser(active,division),REVERSER_DIVISIONS,REVERSER_PAD);
+const vinylFX=new GridPerformance((active,variant)=>rig.setGridVinyl(active,variant),VINYL_VARIANTS,VINYL_PAD);
 const phaserFX=new GridPerformance((active,variant)=>rig.setGridPhaser(active,variant),PHASER_VARIANTS,PHASER_PAD);
+const gridFamilies=[repeatFX,reverserFX,performanceFX,phaserFX,vinylFX];
+let parkedStockGridLatch;
+const emptyStockGridLatch=()=>({version:1,enabled:false,pads:[]});
+function snapshotStockGridLatch(){
+ if(!stockMixerPersistence())return parkedStockGridLatch;
+ const state={version:1,enabled:performanceFX.latch,pads:gridFamilies.map(f=>f.latchedPad).filter(p=>p!==null)};
+ return state.enabled||state.pads.length||parkedStockGridLatch!==undefined?state:undefined;
+}
+function restoreStockGridLatch(saved){
+ parkedStockGridLatch=saved;
+ if(!stockMixerPersistence())return;
+ const state=saved??emptyStockGridLatch();
+ for(const family of gridFamilies)family.restoreLatch(state.enabled,state.pads.find(p=>family.divisions[p])??null);
+ paintGridPerformance();
+}
+function releaseGridFamily(family,cancelled,pad){
+ const before=family.latchedPad;family.release(cancelled,pad);
+ if(stockMixerPersistence()&&family.latchedPad!==before)dirty();
+ paintGridPerformance();
+}
 let latchPad;
-const gaterPads=new Map(),cancelGaters=[],repeatPads=new Map(),cancelRepeats=[],phaserPads=new Map(),cancelPhasers=[],gridMutePads=[],cancelGridMutes=[];
+const gaterPads=new Map(),cancelGaters=[],repeatPads=new Map(),cancelRepeats=[],reverserPads=new Map(),cancelReversers=[],phaserPads=new Map(),cancelPhasers=[],vinylPads=new Map(),cancelVinyls=[],gridMutePads=[],cancelGridMutes=[];
 for(let number=1;number<=32;number++){
  const division=GATER_DIVISIONS[number];
  const b=el("button",effects,"pad",number===LATCH_PAD?"Latch":division?`1/${division*4}`:"");
@@ -2666,19 +2688,31 @@ for(let number=1;number<=32;number++){
    repeatPads.set(number,b);b.classList.add("repeat-pad");
    cancelRepeats.push(bindHeldButton(b,{
      press(){if(!stockGridFxControls()||effects.hidden)return;repeatFX.press(number);paintGridPerformance();enable().catch(()=>msg("Audio unavailable. Check browser audio permissions."));},
-     release(cancelled){repeatFX.release(cancelled,number);paintGridPerformance();}
+     release(cancelled){releaseGridFamily(repeatFX,cancelled,number);}
+   }));
+ }else if(REVERSER_DIVISIONS[number]){
+   reverserPads.set(number,b);b.classList.add("reverser-pad");
+   cancelReversers.push(bindHeldButton(b,{
+     press(){if(!stockGridFxControls()||effects.hidden)return;reverserFX.press(number);paintGridPerformance();enable().catch(()=>msg("Audio unavailable. Check browser audio permissions."));},
+     release(cancelled){releaseGridFamily(reverserFX,cancelled,number);}
    }));
  }else if(PHASER_VARIANTS[number]){
    phaserPads.set(number,b);b.classList.add("phaser-pad");
    cancelPhasers.push(bindHeldButton(b,{
      press(){if(!stockGridFxControls()||effects.hidden)return;phaserFX.press(number);paintGridPerformance();enable().catch(()=>msg("Audio unavailable. Check browser audio permissions."));},
-     release(cancelled){phaserFX.release(cancelled,number);paintGridPerformance();}
+     release(cancelled){releaseGridFamily(phaserFX,cancelled,number);}
+   }));
+ }else if(VINYL_VARIANTS[number]){
+   vinylPads.set(number,b);b.classList.add("vinyl-pad");
+   cancelVinyls.push(bindHeldButton(b,{
+     press(){if(!stockGridFxControls()||effects.hidden)return;vinylFX.press(number);paintGridPerformance();enable().catch(()=>msg("Audio unavailable. Check browser audio permissions."));},
+     release(cancelled){releaseGridFamily(vinylFX,cancelled,number);}
    }));
  }else if(division){
    gaterPads.set(number,b);b.classList.add("gater-pad");b.setAttribute("aria-label",`Pad ${number} · 1/${division*4} Gater`);
    cancelGaters.push(bindHeldButton(b,{
      press(){performanceFX.press(number);paintGridPerformance();enable().catch(()=>msg("Audio unavailable. Check browser audio permissions."));},
-     release(cancelled){performanceFX.release(cancelled,number);paintGridPerformance();}
+     release(cancelled){releaseGridFamily(performanceFX,cancelled,number);}
    }));
  }else{b.disabled=true;b.setAttribute("aria-label","Pad "+number+" · Not implemented");}
 }
@@ -2703,8 +2737,8 @@ function paintGridMutes(){
 }
 function paintGridPerformance(){
  const stockAvailable=stockGridFxControls()&&!effects.hidden;
- for(const [state,pads,labels,family] of [[repeatFX,repeatPads,BEAT_REPEAT_LABELS,"Beat Repeat"],[phaserFX,phaserPads,PHASER_LABELS,"Phaser"]]){
-   if(!stockAvailable&&state.active){state.reset();state.latch=performanceFX.latch;}
+ for(const [state,pads,labels,family] of [[repeatFX,repeatPads,BEAT_REPEAT_LABELS,"Beat Repeat"],[reverserFX,reverserPads,REVERSER_LABELS,"Reverser"],[phaserFX,phaserPads,PHASER_LABELS,"Phaser"],[vinylFX,vinylPads,VINYL_LABELS,"Vinyl"]]){
+   if(!stockMixerPersistence()&&state.active){state.reset();state.latch=performanceFX.latch;}
    for(const [number,pad] of pads){
      pad.disabled=!stockAvailable;pad.textContent=stockAvailable?labels[number]:"";
      pad.setAttribute("aria-label",stockAvailable?`Pad ${number} · ${labels[number]} ${family}`:`Pad ${number} · Not implemented`);
@@ -2719,12 +2753,22 @@ function paintGridPerformance(){
  }
 }
 function cancelGaterHolds(){for(const cancel of cancelGaters)cancel();}
+function cancelGridPerformanceHolds(){
+ cancelGaterHolds();for(const cancel of [...cancelRepeats,...cancelReversers,...cancelPhasers,...cancelVinyls])cancel();
+ for(const state of gridFamilies)state.cancelHolds();
+ cancelMixerMutes();for(const cancel of cancelGridMutes)cancel();
+ paintGridPerformance();paintGridMutes();
+}
+function leaveGridPerformance(){
+ if(stockMixerPersistence())cancelGridPerformanceHolds();else clearGridPerformance();
+}
 latchPad.onclick=()=>{
- performanceFX.toggleLatch(true);repeatFX.toggleLatch(true);phaserFX.toggleLatch(true);
- cancelGaterHolds();for(const cancel of [...cancelRepeats,...cancelPhasers])cancel();paintGridPerformance();
+ performanceFX.toggleLatch(true);repeatFX.toggleLatch(true);reverserFX.toggleLatch(true);phaserFX.toggleLatch(true);vinylFX.toggleLatch(true);
+ cancelGaterHolds();for(const cancel of [...cancelRepeats,...cancelReversers,...cancelPhasers,...cancelVinyls])cancel();paintGridPerformance();
+ if(stockMixerPersistence())dirty();
 };
 function clearGridPerformance(){
- performanceFX.reset();repeatFX.reset();phaserFX.reset();cancelGaterHolds();for(const cancel of [...cancelRepeats,...cancelPhasers])cancel();
+ performanceFX.reset();repeatFX.reset();reverserFX.reset();phaserFX.reset();vinylFX.reset();cancelGaterHolds();for(const cancel of [...cancelRepeats,...cancelReversers,...cancelPhasers,...cancelVinyls])cancel();
  cancelMixerMutes();for(const cancel of cancelGridMutes)cancel();paintGridPerformance();paintGridMutes();
 }
 const trackFxPads=el("div",effects.parentElement,"track-fx-pads");
@@ -2807,7 +2851,7 @@ function leaveRhythmEffectView(){
  if(view==="KeyboardNote"){cancelKeyboardNote();expandedArrows.clear();expandedReset=false;}
  if(view==="SliceNote"||view==="LiveSlicePoints")cancelSliceNote();
  if(view==="StockSample"){cancelSampleFlip();cancelAll();}
- if(view==="FX")clearGridPerformance();
+ if(view==="FX")leaveGridPerformance();
  if(view==="TrackFX")cancelDials();
  if(inStockStepEditor())stockStepPress=null;
  view="Steps";
@@ -3875,7 +3919,7 @@ function cancelPanelButtons(){
  cancelLiveDrumRepeat(true);
  if(!liveDrumGrid.hidden)paintLiveDrumRepeat();
  cuePads?.cancel();
- keyboardShifts.clear();tapTempo.reset();cancelDials();cancelShift();cancelMixer();cancelNote();cancelFX();cancelStepModifiers();for(const cancel of cancelTrackKeys)cancel();clearGridPerformance();paintShift();
+ keyboardShifts.clear();tapTempo.reset();cancelDials();cancelShift();cancelMixer();cancelNote();cancelFX();cancelStepModifiers();for(const cancel of cancelTrackKeys)cancel();leaveGridPerformance();paintShift();
 }
 window.addEventListener("blur",cancelPanelButtons);
 window.addEventListener("pagehide",cancelPanelButtons);
@@ -4265,7 +4309,8 @@ async function save(){if(cardBusy)return;
  const part=rings.snapshot(recordTick());
  const pad=OrganLoop.load(padLoop.snapshot());pad.held=new Map(padLoop.held);pad.finish(recordTick());
  const bass=OrganLoop.load(bassLoop.snapshot());bass.held=new Map(bassLoop.held);bass.finish(recordTick());
- const pattern={version:3,patternLength,bpm:bpm(),...(stockSwing===50?{}:{swing:stockSwing}),steps,tracks,...(backbeat?{fillEdits,padMotion,padPreset:program.id,padRegions:bloom.regions,padPatch:bloom.patch.map((v,i)=>i===11?50:i===16?0:v)}:{}),gridEffect:fx,...serializeFxSong(rig.fxRack,fxLocks),chorus,tape,scan,organ,
+ const stockGridFxLatch=snapshotStockGridLatch();
+ const pattern={version:3,...(stockGridFxLatch===undefined?{}:{stockGridFxLatch}),patternLength,bpm:bpm(),...(stockSwing===50?{}:{swing:stockSwing}),steps,tracks,...(backbeat?{fillEdits,padMotion,padPreset:program.id,padRegions:bloom.regions,padPatch:bloom.patch.map((v,i)=>i===11?50:i===16?0:v)}:{}),gridEffect:fx,...serializeFxSong(rig.fxRack,fxLocks),chorus,tape,scan,organ,
    ...(trackTwoAssigned?{trackTwo:{engine:trackTwoEngine,cutoff:bassCutoff,resonance:bassResonance}}:{}),
    ...(bass.notes.length?{bassLoop:bass.snapshot()}:{}),
    ...(pad.notes.length||hasPadMotion()?{pressureBloom:{length:pad.length,notes:pad.notes}}:{}),
@@ -4273,8 +4318,13 @@ async function save(){if(cardBusy)return;
  if(cardMode){
    setCardBusy(true);msg("Saving "+songName+"…");
    // Omitting Rings preserves the card's lane. Undoing its first take must clear it.
-   const {revision}=await cardRequest("POST",JSON.stringify({revision:cardRevision,pattern:{...pattern,rings:part}}));cardRevision=revision;unsaved=false;msg("Saved "+songName+" · revision "+revision);return revision;
- }else{localStorage.setItem(storage,JSON.stringify(pattern));msg("Saved in this browser");}
+   const {revision}=await cardRequest("POST",JSON.stringify({revision:cardRevision,pattern:{...pattern,rings:part}}));
+   cardRevision=revision;parkedStockGridLatch=stockGridFxLatch;
+   // A live latch may be released or changed while the card writes. The
+   // acknowledged revision represents its original snapshot, not that edit.
+   const latchChanged=stockMixerPersistence()&&JSON.stringify(snapshotStockGridLatch()??emptyStockGridLatch())!==JSON.stringify(stockGridFxLatch??emptyStockGridLatch());
+   unsaved=latchChanged;msg("Saved "+songName+" · revision "+revision+(latchChanged?" · Unsaved Grid FX changes":""));return revision;
+ }else{localStorage.setItem(storage,JSON.stringify(pattern));parkedStockGridLatch=stockGridFxLatch;msg("Saved in this browser");}
  }catch(e){msg(cardMode?"Could not save "+songName+" · "+e.message:"Browser storage unavailable");}
  finally{if(cardMode)setCardBusy(false);}}
 $("save").onclick=save;
@@ -4308,6 +4358,8 @@ async function loadProject(initial=false){if(cardBusy)return;pendingDrumRecord.c
   ||(t.stockPlayOrder!==undefined&&!rhythmPlayOrderKeys.includes(t.stockPlayOrder))
   ||(t.stockSyncRate!==undefined&&!int(t.stockSyncRate,0,rhythmSyncLabels.length-1)))throw Error();});
  if(p.fillEdits!==undefined&&!(Array.isArray(p.fillEdits)&&p.fillEdits.length===128&&p.fillEdits.every(s=>s===null||validStep(s))))throw Error("Invalid Fill steps");
+ const restoredGridLatch=p.stockGridFxLatch;
+ if(restoredGridLatch!==undefined&&!validStockGridLatch(restoredGridLatch))throw Error("Invalid stock Grid FX latch");
  const restoredFX=p.gridEffect??"";
  if(restoredFX!==""&&!menus.effects.items.slice(1).some(([name])=>name===restoredFX))throw Error();
  const restoredChorus=p.chorus===undefined?{...defaultChorus}:p.chorus;
@@ -4367,7 +4419,7 @@ async function loadProject(initial=false){if(cardBusy)return;pendingDrumRecord.c
  setArp(engineArps[rig.engine]);$("master").value=p.master??75;$("filter").value=p.filter??0;
  if(cardMode)cardRevision=card.revision;
  if(modulePanel){selectTrack(0);selectKeyboardEngine("Drums");await modulePanel.open(card.revision);}
- unsaved=false;route();render();msg(cardMode?(card.recovered?"Recovered":"Loaded")+" "+songName+" · revision "+card.revision:"Reloaded from this browser");
+ unsaved=false;route();restoreStockGridLatch(restoredGridLatch);render();msg(cardMode?(card.recovered?"Recovered":"Loaded")+" "+songName+" · revision "+card.revision:"Reloaded from this browser");
  }catch(e){
    if(modulePanel)modulePanel.fail(e);
    if(initial&&e.status===404&&!modulePanel){
@@ -4395,12 +4447,13 @@ if(newClearBtn){
   if(cardBusy)return;
   clearedLabBackup={
    patternLength,stockSwing,bpm:bpm(),steps:structuredClone(steps),tracks:structuredClone(tracks),fillEdits:structuredClone(fillEdits),
-   fx,fxRack:rig.fxRack.snapshot(),fxLocks:fxLocks.snapshot(),chorus:structuredClone(chorus),tape:structuredClone(tape),scan,organ:structuredClone(organ),
+   fx,stockGridLatch:snapshotStockGridLatch(),fxRack:rig.fxRack.snapshot(),fxLocks:fxLocks.snapshot(),chorus:structuredClone(chorus),tape:structuredClone(tape),scan,organ:structuredClone(organ),
    organLoop:organLoop.snapshot(),bassLoop:bassLoop.snapshot(),padLoop:padLoop.snapshot(),padMotion:structuredClone(padMotion),
    rings:rings.snapshot(recordTick()),trackTwoAssigned,trackTwoEngine,bassCutoff,bassResonance,engineArps:{...engineArps},
    master:Number($("master").value),filter:Number($("filter").value)
   };
   cancelSampleRec();stop();cancelAll();clearGridPerformance();cancelDials();rig.resetGridRepeatHistory();
+  if(parkedStockGridLatch!==undefined)parkedStockGridLatch=emptyStockGridLatch();
   patternLength=16;stockSwing=50;
   steps=Array.from({length:8*stride},()=>({on:false,velocity:96,repeats:1}));
   tracks=names.map((_,i)=>({macro:[...defaults],mute:false,color:colours[i],sound:i}));
@@ -4436,7 +4489,7 @@ if(undoClearLabBtn){
   Object.assign(engineArps,b.engineArps);setArp(engineArps[rig.engine]);
   $("master").value=b.master;$("filter").value=b.filter;
   undoClearLabBtn.hidden=true;
-  dirty();route();render();msg("Restored cleared project");
+  dirty();route();restoreStockGridLatch(b.stockGridLatch);render();msg("Restored cleared project");
  };
 }
 for(const id of ["midi","line"])$(id).onclick=()=>{if(id==="midi")midi=!midi;else line=!line;const on=id==="midi"?midi:line;
