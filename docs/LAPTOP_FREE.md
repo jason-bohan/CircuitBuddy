@@ -220,6 +220,8 @@ promise that it is easy.
 | J27 | Stop every held note and invalidate state on loss (CC 123 on FM-1 and Rhythm, epoch counters, no duplicate notes on reconnect). | FM-1 host (`plat_usb_lost` releases hosted notes) + module tombstones | CC 123 / per-note Off on loss | B11 |
 | J28 | Take capture handoff: FM-1 offers cmd 48, bridge reads 160 frames at a time, converts 22.05→48 kHz, writes the WAV, replies cmd 51. | FM-1 writes the take itself | Novation write | B3, B9 |
 
+Standalone audition now uses a centered 63-tap integer low-pass before downsampling to its existing preview or load rate (#832); equal-rate input is unchanged. [Compiled hub regression](../tests/linked/test_hub_preview_antialias.py) compares passband and folded-tone power, exact frame counts, and short-sample edges. The filter uses the existing leased library page; the independently verified 22.05 kHz region Copy path is unchanged and is not claimed to match the browser's band-limited resampler.
+
 ## The three destinations in detail
 
 ### FM-1 as USB host
@@ -302,6 +304,8 @@ build and FM-1 build. Paste the filled table into `docs/bench/laptop-free-<date>
 | B13 | Ownership handover: module owns pads, then leaves; native lighting and held notes intact | Alternate Grid and native views while playing | J22, J23 |
 | B14 | Card pull during a record write; last valid revision still loads | Product 5's exit test, now with two revisions on the card | J25, J26 |
 | B15 | Resampling on the FM-1, both directions: 48 k→22.05 k for the editor, 22.05 k→48 k before a take is written (the Rhythm service expects 48 k) | Use the firmware test hooks; run while drums and WTS play; record block time, underruns and the audible difference | J10, J28 |
+
+**B15 audition follow-up (#832, physical pending):** On the powered hub with the bridge closed and Rhythm stopped, audition a backed-up scratch pack's 48 kHz sample with a known bright tone and a low tone. Compare Preview (12 kHz cap) and loaded sample playback (24 kHz cap) against the laptop bridge, at the same safe output level. Listen for a spurious lower tone, onset/ringing, and any new click; time each verified read and record the FM-1 render-miss delta as in [bench row 2.4](BENCH_SESSION.md#phase-2--toward-no-laptop-about-45-min). Do not run a card session while the Rhythm plays. No saving is needed.
 
 What a usable result looks like, so the owner can stop early:
 

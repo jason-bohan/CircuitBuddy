@@ -35,7 +35,10 @@ navigator.requestMIDIAccess=async()=>access;
 const saved=new Map();
 globalThis.localStorage={getItem:k=>saved.get(k),setItem:(k,v)=>saved.set(k,v),removeItem:k=>saved.delete(k)};
 let kit;
-const close=await connectBridge(s=>reports.push(s),undefined,undefined,k=>kit=k);
+const projectChanges=[];
+const close=await connectBridge(s=>reports.push(s),undefined,undefined,k=>kit=k,undefined,{
+  onProjectChange:change=>projectChanges.push(change),
+});
 const settle=()=>new Promise(r=>setTimeout(r,0));
 const cr=(control,value)=>emit(ri,[175,control,value]);
 const packet=command=>fmPackets.filter(d=>header.every((v,i)=>v===d[i]) && d[4]===command);
@@ -49,7 +52,7 @@ try{
   assert.equal(label(waveA,9),"Pack A kick");
   assert.equal(label(packet(59).at(-1),6),"Pack A kick");
 
-  fmPackets.length=0;crPackets.length=0;auto=false;pack=5;
+  fmPackets.length=0;crPackets.length=0;auto=false;pack=5;projectChanges.length=0;
   cr(93,0);cr(119,1);cr(116,1);cr(119,1);
   emit(fi,[...header,92,1,0,1,0,247]); // stale miniature request from the old Kit
   emit(fi,[...header,16,1,0,6,4,0,247]); // old drum-editor PCM request
@@ -67,8 +70,10 @@ try{
   const pastReads=reads.slice();
   reply(0);await settle();
   assert.deepEqual(kit.binding(),{pack:4,project:2},"a partial reply must not establish a mismatch");
+  assert.deepEqual(projectChanges,[],"a partial reply must not notify a pack change");
   reply();await settle();
   assert.equal(kit.binding(),null);
+  assert.deepEqual(projectChanges,[{packChanged:true,pack:5}],"confirmed pack change notifies bridge UI");
   assert.match(reports.at(-1),/Follow/i);
   assert.equal(label(packet(59).at(-1),6),"Follow saved project");
   assert.deepEqual(reads,pastReads,"detecting another pack never guesses or opens a project");
@@ -95,6 +100,13 @@ try{
   reply();await settle();
   assert.equal(packet(52).length,0,"a late reply cannot reopen the drum screen");
   assert.deepEqual(kit.binding(),{pack:5,project:2});
+
+  // Partial or malformed Settings outside kitEntry must also keep the confirmed binding intact.
+  projectChanges.length=0;
+  pack=4;reply(0);await settle();
+  pack=127;reply();await settle();
+  assert.deepEqual(kit.binding(),{pack:5,project:2},"partial or out-of-range Settings outside kitEntry cannot drop binding");
+  assert.deepEqual(projectChanges,[]);
 
   fmPackets.length=0;crPackets.length=0;
   cr(93,0);cr(119,1);await settle();
@@ -126,7 +138,7 @@ try{
     waitOnProject=()=>{started();return reading;};
     return ready;
   }
-  auto=true;pack=4;
+  auto=true;pack=4;projectChanges.length=0;
   const manualRead=holdProject();
   const manual=kit.follow(4,2);
   const result=manual.then(()=>null,error=>error);
@@ -136,6 +148,8 @@ try{
   const manualError=await result;
   assert.equal(kit.binding(),null,"manual Follow may not bind A after switching to B");
   assert.match(manualError?.message??"",/Rhythm pack changed/);
+  assert.equal(manualError?.packChanged,true);
+  assert.deepEqual(projectChanges,[{packChanged:true,pack:5}],"mid-read pack change notifies bridge UI once");
 
   waitOnProject=undefined;pack=4;
   await kit.follow(4,2);

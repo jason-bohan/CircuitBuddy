@@ -67,7 +67,8 @@ namespace Antmicro.Renode.Peripherals.SD
             }
             if(offset == 0x2C && (value & 0xBu) == 9u && (lastCmd == 24 || lastCmd == 25))
             {
-                Machine.LocalTimeSource.ExecuteInNearestSyncedState(_ => { if(DmaWriteActive) DMAReceive.Blink(); });
+                FixWriteLength(value);
+                StartWrite(commandGeneration, 0);
             }
         }
 
@@ -104,6 +105,39 @@ namespace Antmicro.Renode.Peripherals.SD
 
         public ulong FallbackDrains { get; private set; }
         private const int FallbackSteps = 16;
+
+        // A DMA write starts once the base class has set up the block for this command (WriteDataLeft
+        // equal to the data length). Renode runs that setup at the nearest synced state, which can come
+        // after the driver's DCTRL write; blinking first sent the words before the count existed, so it
+        // never reached 0 and DATAEND never came (7474, 2026-12-23: a CMD24 at 10.85 s hung the main chip).
+        private void StartWrite(uint generation, int attempt)
+        {
+            Machine.LocalTimeSource.ExecuteInNearestSyncedState(_ =>
+            {
+                if(generation != commandGeneration) return;
+                if(DmaWriteActive && WriteDataLeft != 0 && WriteDataLeft <= DataLength) { DMAReceive.Blink(); return; }
+                if(attempt < FallbackSteps) { LateWrites++; StartWrite(generation, attempt + 1); }
+            });
+        }
+
+        public ulong LateWrites { get; private set; }
+
+        // STM32SDMMC sizes a CMD24 block from DCTRL's DBLOCKSIZE when the command's data phase runs. The
+        // driver writes DCTRL after the command, so when that phase ran first it took the old DCTRL (0x08:
+        // block size 1). WriteDataLeft was 1, the 128 FIFO words took it past 0 to 0xFFFE01 (it is a ulong,
+        // read back through FIFOCNT) and DATAEND never came (7474, 2026-12-23, CMD24 at 10.85 s). On the
+        // hardware the block size is the one in DCTRL when DTEN starts the transfer, so set it again here.
+        private void FixWriteLength(uint dctrl)
+        {
+            var want = lastCmd == 25 ? (ulong)DataLength : 1UL << (int)((dctrl >> 4) & 0xF);
+            if(WriteDataLeft == want) return;
+            var prop = typeof(Antmicro.Renode.Peripherals.SD.STM32SDMMC).GetProperty("WriteDataLeft",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            prop.SetValue(this, want);
+            WriteLengthFixes++;
+        }
+
+        public ulong WriteLengthFixes { get; private set; }
 
         private void StartDrain()
         {

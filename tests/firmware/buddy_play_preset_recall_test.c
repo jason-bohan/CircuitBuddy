@@ -4,6 +4,7 @@
 #include <string.h>
 
 #define PLAT_POOL
+#define PLAT_SPARE
 #define BP_NAMES 3u
 #define BP_ZONES 3u
 #define BP_MONO 2u

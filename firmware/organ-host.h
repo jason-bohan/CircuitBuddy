@@ -3,7 +3,7 @@
 #define ORGAN_DELAY 64
 #include "organ.h"
 enum { ORGAN_LANES = 7, ORGAN_LOCAL = 6 };
-static Organ organ_lanes[ORGAN_LANES];
+static Organ organ_lanes[ORGAN_LANES] PLAT_SPARE;
 static uint8_t organ_registration[ORGAN_LANES], organ_speed[ORGAN_LANES], organ_slot=ORGAN_LOCAL;
 static uint8_t organ_awake[ORGAN_LANES], organ_render_lanes[ORGAN_LANES], organ_render_count;
 static unsigned organ_tail[ORGAN_LANES];
