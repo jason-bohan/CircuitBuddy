@@ -1823,7 +1823,8 @@ function syncStockMacroLive(){
 function finishStockMacroLive(){syncStockMacroLive();stockMacroLive=null;}
 function disarmStockMacro(){finishStockMacroLive();stockMacroRecordArmed=false;}
 function stockMacroLivePoints(lane){return stockMacroLive?.lane===lane?stockMacroLive.points:{};}
-const stockMixerRecordContext=()=>view==="TrackFX"?"FX sends":stockMixerArrows()?"Mixer":null;
+const stockGridMixerPage=()=>stockGridFxControls()&&["volume","pan"].includes(gridMacroSelection());
+const stockMixerRecordContext=()=>view==="TrackFX"?"FX sends":stockMixerArrows()?"Mixer":stockGridMixerPage()?"Grid FX Mixer":null;
 const stockMixerRecordKind=kind=>stockMixerRecordMode==="FX sends"?["delay","reverb"].includes(kind):["volume","pan"].includes(kind);
 function stockMixerRecordAvailable(){
  return stockMixerRecordContext()!==null&&stockMixerPersistence()&&!editingFill&&sections?.live!=="Fill"&&!cuePads?.active()&&!packPicker?.active();
@@ -2097,10 +2098,11 @@ function changeDial(i,target,value){
 // Level Clear removes just its lane's automation. In Pan, anticlockwise
 // deletes the pattern points, clockwise centers the base without deleting.
 const stockMixerClearFeedback=new Map();
+const stockGridClearAvailable=()=>stockGridMixerPage()&&!editingFill&&sections?.live!=="Fill"&&!cardBusy&&!cuePads?.active()&&!packPicker?.active();
 const stockSendClearAvailable=()=>view==="TrackFX"&&stockMixerPersistence()&&!editingFill&&sections?.live!=="Fill"&&!cardBusy&&!cuePads?.active()&&!packPicker?.active();
 const stockClearMixer=target=>clearHeld&&(stockMixerArrows()&&
   (mixerMacroPage==="pan"&&target.kind==="pan"||stockMixerPersistence()&&!editingFill&&mixerMacroPage==="volume"&&target.kind==="volume")||
-  stockSendClearAvailable()&&target.kind===sendFamily);
+  stockSendClearAvailable()&&target.kind===sendFamily||stockGridClearAvailable()&&target.kind===gridMacroSelection());
 function clearMixerTurn(i,target,direction){
  if(!direction)return;
  if(stockMixerRecordArmed){msg("Disarm "+(stockMixerRecordMode??"Mixer")+" automation before Clear");return;}
@@ -3119,17 +3121,21 @@ function gridMacroSelection(){
 }
 function paintGridMacroControls(){
  if(!stockGridFxControls())return;
+ if(stockMixerRecordArmed&&stockMixerRecordMode!==stockMixerRecordContext())disarmStockMixer();
+ const record=$("recordOrgan");
+ if(stockMixerRecordAvailable())paintStockMixerRecord();
+ else{record.disabled=true;record.setAttribute("aria-pressed","false");record.setAttribute("aria-label","Track automation unavailable on effect parameter page");}
  const pages=gridMacroPages(),page=gridMacroSelection(),index=pages.indexOf(page);
  const down=$("first"),up=$("second");
  for(const [button,lit] of [[down,index<pages.length-1],[up,index>0]]){
    button.removeAttribute("aria-pressed");button.dataset.mixerArrowLit=String(lit);
  }
  dials.forEach(dial=>dial.paint());
- $("viewInfo").textContent=stockGridMapInfo();
+ $("viewInfo").textContent=stockGridMapInfo()+(stockMixerRecordArmed?(clock===null?" · Mixer automation armed · Press Play":" · Recording track automation"):"");
 }
 function moveGridMacroPage(delta){
  const pages=gridMacroPages(),index=pages.indexOf(gridMacroSelection()),next=pages[clamp(index+delta,0,pages.length-1)];
- if(next!==gridMacroPage){cancelDials();gridMacroPage=next;render();}
+ if(next!==gridMacroPage){if(clearHeld)cancelClearState();cancelDials();gridMacroPage=next;render();}
 }
 let parkedStockGridLatch,stockGridSlots=DEFAULT_GRID_SLOTS,gridDraftSlots=DEFAULT_GRID_SLOTS,stockGridMapReady=!cardMode;
 let gridEditMode=false,gridDraftStorageFailed=false,gridPackSaveBusy=false;
@@ -3302,7 +3308,7 @@ for(let number=1;number<=32;number++){
    const cancel=bindHeldButton(b,{
      press(){
        if(effects.hidden||b.disabled)return;
-       if(stockGridFxControls()){cancelDials();gridAudition.finish(false);}
+       if(stockGridFxControls()){if(clearHeld)cancelClearState();cancelDials();gridAudition.finish(false);}
        const preset=presetOnGridPad(number);
        if(!preset)return;
        if(stockGridFxControls())gridMacroPage=preset.index;
@@ -4288,6 +4294,7 @@ $("organStops").onchange=e=>updateOrgan({stops:Number(e.target.value)});
 $("padRec").onclick=toggleRecord;
 $("recordOrgan").onclick=e=>{
  if(stockMixerRecordAvailable())toggleStockMixerRecord();
+ else if(stockGridFxControls())return;
  else if(stockAutomationEditor()){
    if(cardBusy)return;
    cancelDials();if(stockMacroRecordArmed)disarmStockMacro();else stockMacroRecordArmed=true;render();
@@ -4613,7 +4620,7 @@ const cancelClear=bindHeldButton(clearKey,{
      msg(stockClickEnabled?"Metronome on":"Metronome off");render();
      return;
    }
-   if((view==="Steps"&&!mixer.open)||stockStepPageAvailable()||stockMixerArrows()&&(mixerMacroPage==="pan"||stockMixerPersistence()&&!editingFill)||stockSendClearAvailable()){cancelDuplicateState();stockMacroClearGestures.clear();stockMixerClearFeedback.clear();clearHeld=true;paintClear();}
+   if((view==="Steps"&&!mixer.open)||stockStepPageAvailable()||stockMixerArrows()&&(mixerMacroPage==="pan"||stockMixerPersistence()&&!editingFill)||stockSendClearAvailable()||stockGridClearAvailable()){cancelDuplicateState();stockMacroClearGestures.clear();stockMixerClearFeedback.clear();clearHeld=true;paintClear();}
  },
  release(){stockMacroClearGestures.clear();stockMixerClearFeedback.clear();clearHeld=false;paintClear();dials.forEach(dial=>dial.paint());}
 });
