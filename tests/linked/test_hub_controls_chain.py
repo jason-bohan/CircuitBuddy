@@ -361,7 +361,9 @@ class HubKitChain(unittest.TestCase):
         c.rhythm_tap(1)                 # 3-3-2
         c.pump(200)
         c.rhythm_tap(PATTERN_SETTINGS)  # editing ends; the FM-1 stays on Finger Drums
-        c.pump(300)
+        # The kit page now reads project 5's parts file first (none yet) and checks the layout;
+        # SAVE inside that card job's quiet window would answer "Rhythm busy - try again".
+        c.pump(1000)
         self.assertEqual(self.value("cb_page"), CB_KIT)
         c.fm1_tap("SAVE")
         c.pump(3000)

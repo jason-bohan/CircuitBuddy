@@ -43,10 +43,7 @@ class HubLayoutLifecycle(unittest.TestCase):
                       [m for _, direction, m in c.hub_log[before:] if direction == "R->F"],
                       "guest did not route saved pad 12 to kit track 1")
 
-    def saved(self, hub_project=False):
-        # hub_project=False keeps this file's original rig: no project named on connect. With a
-        # project named (Chain's default since #520), the same-link module reload case doesn't
-        # restore pad 12 within 3 s; the hub thread is looking at that.
+    def saved(self, hub_project=True):
         c = Chain(self.host, {}, card=CARD, hub=True, hub_project=hub_project)
         self.addCleanup(c.close)
         c.pump(1500)
@@ -96,6 +93,15 @@ class HubLayoutLifecycle(unittest.TestCase):
 
     def test_same_link_module_reload_restores_actual_guest_pads(self):
         c = self.saved()
+        self.reload_card_module(c)
+        self.kit(c)
+        c.pump(3000)
+        self.assert_guest_shape(c)
+        self.assertEqual(c.card.writes, [])
+
+    def test_same_link_module_reload_with_no_project_named(self):
+        # The same case before the Rhythm names its project: the RAM layout restores, as before #520.
+        c = self.saved(hub_project=False)
         self.reload_card_module(c)
         self.kit(c)
         c.pump(3000)
