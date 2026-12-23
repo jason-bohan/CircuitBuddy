@@ -49,3 +49,12 @@ export function writeSampleFlipRecordTap(hit,velocity,slot,sound){
   }
   return next;
 }
+
+
+// A chromatic key auditions the track's current sample, so a newly recorded
+// note replaces old sample overrides but preserves its step automation.
+export function writeKeyboardRecordTap(hit,velocity,slot,pitch){
+  const next={...writeDrumRecordTap(hit,velocity,slot),samplePitch:pitch};
+  delete next.sampleFlip;delete next.sampleSlice;
+  return next;
+}

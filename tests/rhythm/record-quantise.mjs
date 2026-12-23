@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {drumRecordPosition,writeDrumRecordTap,writeSampleFlipRecordTap} from "../../web/rhythm-record-quantise.js";
+import {drumRecordPosition,writeDrumRecordTap,writeSampleFlipRecordTap,writeKeyboardRecordTap} from "../../web/rhythm-record-quantise.js";
 
 const visit=(column,at,micro,end)=>({column,at,micro,end});
 const a=visit(8,1,[1,1.07,1.14,1.21,1.28,1.35],1.42);
@@ -43,4 +43,15 @@ test("sample flip recording assigns one sound, preserving automation and other m
 test("recording onto an automation-only rest keeps Macro and Mixer points",()=>{
  const rest={on:false,velocity:96,repeats:1,stockMacroAutomation:{0:98},stockMixerAutomation:{volume:55,pan:-20,delay:40}};
  assert.deepEqual(writeDrumRecordTap(rest,100,2),{...rest,on:true,velocity:100,microSteps:4});
+});
+
+
+test("live Keyboard Note keeps timing and automation while replacing stale sample overrides",()=>{
+ const hit={on:true,velocity:64,repeats:1,gate:3,probability:8,sampleFlip:2,samplePitch:-5,
+   stockMacroAutomation:{0:75},stockMixerAutomation:{level:42}};
+ assert.deepEqual(writeKeyboardRecordTap(hit,90,4,7),{on:true,velocity:90,repeats:1,gate:3,probability:8,
+   samplePitch:7,microSteps:17,stockMacroAutomation:{0:75},stockMixerAutomation:{level:42}});
+ assert.deepEqual(writeKeyboardRecordTap({on:false,velocity:96,repeats:1,stockMacroAutomation:{0:75},
+   stockMixerAutomation:{pan:42}},93,2,-12),{on:true,velocity:93,repeats:1,microSteps:4,samplePitch:-12,
+   stockMacroAutomation:{0:75},stockMixerAutomation:{pan:42}});
 });
