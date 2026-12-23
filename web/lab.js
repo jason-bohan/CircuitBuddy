@@ -3773,7 +3773,7 @@ function finishSliceRecord(press){
  if(col<start||col>end)return;
  const n=lane*stride+col,hit=editorStep(n);
  if(hit.on&&hit.velocity===velocity&&hit.sampleSlice?.index===slice.index&&hit.sampleSlice.count===slice.count)return;
- writeEditorStep(n,hit.on?{...hit,velocity,sampleSlice:slice}:{on:true,velocity,repeats:1,sampleSlice:slice});
+ writeEditorStep(n,hit.on?{...hit,velocity,sampleSlice:slice}:{...writeDrumRecordTap(hit,velocity,0),sampleSlice:slice});
  dirty();render();
 }
 function cancelSliceNote(){sliceEpoch++;sliceSelected=-1;heldSlices.clear();disarmSliceRecord();cancelLiveSliceTake();}
