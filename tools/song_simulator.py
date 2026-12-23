@@ -1,5 +1,7 @@
 """Serve the playable Rhythm and a local, file-backed Buddy Backbeat test card."""
 import argparse
+import hashlib
+import tempfile
 import os
 import shutil
 import subprocess
@@ -20,6 +22,7 @@ import project_store
 ROOT = Path(__file__).resolve().parents[1]
 API = "/api/simulator/buddy-backbeat"
 RINGS_API = API + "/rings"
+GRID_PACK_API = "/api/simulator/grid-fx-pack"
 IDENTITY = {"pack": "00_Buddy", "project": 1, "bank": "lab-drums-v1"}
 LAUNCH = "/?pattern=buddy-backbeat&engine=organ&take=rotor&card=sim"  # Organ rehearsal
 GRID_LAUNCH = "/?pattern=buddy-backbeat&card=sim&keys=drums&view=kit-grid"
@@ -259,6 +262,57 @@ def grid_latch_matches_pack(latch, slots):
             latch["version"] == 2 and latch["layout"] == grid_layout_key(slots))
 
 
+GRID_PARAM_MAX = {
+    "repeat": {"mix": 100}, "reverser": {}, "gater": {},
+    "digitise": {"sampleReduction": 100, "bitcrush": 100},
+    "autofilter": {"rate": 6, "shape": 3, "depth": 100, "type": 2, "frequency": 100, "resonance": 100},
+    "phaser": {"rate": 6, "depth": 100, "feedback": 100, "centre": 100},
+    "vinyl": {"wobble": 100, "crackle": 100, "hiss": 100, "filter": 100},
+}
+
+
+def valid_grid_pack_edits(edits, slots):
+    if not isinstance(edits, dict) or len(edits) > 16:
+        return False
+    for key, edit in edits.items():
+        if not isinstance(key, str) or not re.fullmatch(r"(?:1[7-9]|2[0-9]|3[0-2])", key):
+            return False
+        code = slots[int(key)-17]
+        if code is None or not isinstance(edit, dict) or not edit or set(edit)-{"division", "params"}:
+            return False
+        family = code.split(":", 1)[0]
+        allowed = [1, 2, 4, 8] if family == "reverser" else [1, 1.5, 2, 3, 4, 6, 8, 12] if family in ("repeat", "gater") else []
+        if "division" in edit and (type(edit["division"]) not in (int, float) or edit["division"] not in allowed):
+            return False
+        if "params" in edit:
+            params, limits = edit["params"], GRID_PARAM_MAX[family]
+            if not isinstance(params, dict) or not params or not all(k in limits and integer(v, 0, limits[k]) for k, v in params.items()):
+                return False
+    return True
+
+
+def grid_pack_revision(value):
+    canonical = value if value is not None else {"version": 1, "slots": DEFAULT_GRID_SLOTS}
+    return hashlib.sha256(json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def write_grid_pack_map(folder, card, value):
+    path = folder.parent / "sim-grid-fx.json"
+    if not path.parent.resolve().is_relative_to(card.resolve()) or path.is_symlink():
+        raise project_store.ProjectError("Invalid simulator Grid FX pack mapping")
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, prefix=".sim-grid-fx-", delete=False) as stream:
+            temporary = Path(stream.name)
+            json.dump(value, stream, sort_keys=True, separators=(",", ":"))
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None and temporary.exists():
+            temporary.unlink()
+
+
 def pack_grid_map(folder, card):
     """Read optional, explicit pack fixture, never client-provided paths."""
     path = folder.parent / "sim-grid-fx.json"
@@ -270,16 +324,20 @@ def pack_grid_map(folder, card):
         if not path.is_file() or path.stat().st_size > 4096:
             raise ValueError("Expected a small map")
         value = json.loads(path.read_text(encoding="utf-8"))
-        if (not isinstance(value, dict) or set(value) != {"version", "slots"}
-                or not integer(value["version"], 1, 1) or not valid_grid_slots(value["slots"])):
+        if not isinstance(value, dict) or not integer(value.get("version"), 1, 2) or not valid_grid_slots(value.get("slots")):
             raise ValueError("Invalid slots")
+        if (value["version"] == 1 and set(value) != {"version", "slots"}
+                or value["version"] == 2 and (set(value) != {"version", "slots", "edits"}
+                    or not valid_grid_pack_edits(value.get("edits"), value["slots"]))):
+            raise ValueError("Invalid pack edits")
         return value
     except (OSError, ValueError, UnicodeError, RecursionError) as exc:
         raise project_store.ProjectError("Invalid simulator Grid FX pack mapping") from exc
 
 
 def valid_snapshot(p):
-    if not isinstance(p, dict) or p.get("version") != 3 or "stockGridFxSlots" in p:
+    if (not isinstance(p, dict) or p.get("version") != 3
+            or any(k in p for k in ("stockGridFxSlots", "stockGridFxPackRevision", "stockGridFxPackWritable", "stockGridFxParams"))):
         return False
     try:
         pad_length = p.get("pressureBloom", {}).get("length", p["patternLength"])
@@ -414,6 +472,9 @@ class Handler(SimpleHTTPRequestHandler):
             payload = dict(pattern=song, revision=revision, recovered=recovered)
             if grid_map is not None:
                 payload["stockGridFxSlots"] = grid_map
+            if endpoint == API and self.server.grid_fx_pack_edits:
+                payload["stockGridFxPackWritable"] = True
+                payload["stockGridFxPackRevision"] = grid_pack_revision(grid_map)
             self.reply(200, payload)
         except (OSError, project_store.ProjectError) as exc:
             self.reply(404 if str(exc) == "Project not found" else 409, dict(error=str(exc)))
@@ -461,9 +522,46 @@ class Handler(SimpleHTTPRequestHandler):
         except (OSError, ImportError, ValueError, project_store.ProjectError) as error:
             return self.reply(400, dict(error=str(error)))
 
+    def save_grid_pack(self):
+        if not self.server.grid_fx_pack_edits:
+            return self.reply(403, dict(error="Simulator pack editing is disabled"))
+        try:
+            size = int(self.headers.get("Content-Length", 0))
+            if self.headers.get_content_type() != "application/json" or not 0 < size <= 4096:
+                raise ValueError("Expected a small pack edit")
+            record = json.loads(self.rfile.read(size))
+            if (not isinstance(record, dict) or set(record) not in ({"revision", "edits"}, {"revision", "edits", "slots"})
+                    or not isinstance(record["revision"], str) or not re.fullmatch(r"[a-f0-9]{64}", record["revision"])):
+                raise ValueError("Invalid pack edit revision")
+        except (ValueError, RecursionError) as exc:
+            return self.reply(400, dict(error=str(exc)))
+        with self.server.card_lock:
+            try:
+                folder, _ = self.card_target()
+                card = self.server.song_dir.parent.parent
+                current = pack_grid_map(folder, card)
+            except project_store.ProjectError as exc:
+                return self.reply(409, dict(error=str(exc)))
+            if record["revision"] != grid_pack_revision(current):
+                return self.reply(409, dict(error="Grid FX pack changed. Reload before saving."))
+            slots = record.get("slots", DEFAULT_GRID_SLOTS if current is None else current["slots"])
+            if not valid_grid_slots(slots):
+                return self.reply(400, dict(error="Invalid Grid FX pack slots"))
+            # Validate parameters against the proposed map, never the old slot
+            # family. Project latches remain untouched and must match layout
+            # on their next explicit save.
+            if not valid_grid_pack_edits(record["edits"], slots):
+                return self.reply(400, dict(error="Invalid Grid FX pack edits"))
+            value = dict(version=2, slots=slots, edits=record["edits"])
+            try:
+                write_grid_pack_map(folder, card, value)
+            except (OSError, project_store.ProjectError) as exc:
+                return self.reply(503, dict(error=f"Simulator pack save failed: {exc}"))
+        return self.reply(200, dict(stockGridFxSlots=value, stockGridFxPackRevision=grid_pack_revision(value)))
+
     def do_POST(self):
         endpoint = urlsplit(self.path).path
-        if endpoint not in (API, RINGS_API, "/api/simulator/native-grid"):
+        if endpoint not in (API, RINGS_API, GRID_PACK_API, "/api/simulator/native-grid"):
             return self.reply(404, dict(error="Unknown simulator project"))
         host = self.headers.get("Host")
         if (host not in (f"localhost:{self.server.server_port}", f"127.0.0.1:{self.server.server_port}")
@@ -471,6 +569,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self.reply(403, dict(error="Use the local simulator"))
         if endpoint == "/api/simulator/native-grid":
             return self.native_grid()
+        if endpoint == GRID_PACK_API:
+            return self.save_grid_pack()
         try:
             size = int(self.headers.get("Content-Length", 0))
             if self.headers.get_content_type() != "application/json" or not 0 < size <= 1048576:
@@ -566,10 +666,11 @@ class Handler(SimpleHTTPRequestHandler):
         self.reply(200, dict(revision=revision))
 
 
-def server_for(card, port, *, native_grid=False):
+def server_for(card, port, *, native_grid=False, grid_fx_pack_edits=False):
     server = ThreadingHTTPServer(("127.0.0.1", port), partial(Handler, directory=str(ROOT / "web")))
     server.song_dir = Path(card) / "00_Buddy" / "Buddy Backbeat"
     server.native_sessions = {} if native_grid else None
+    server.grid_fx_pack_edits = grid_fx_pack_edits
     server.native_lock = threading.Lock()
     server.card_lock = threading.Lock()
     server.render_lock = threading.Lock()
@@ -581,7 +682,8 @@ if __name__ == "__main__":
     parser.add_argument("--card", type=Path, default=ROOT / "build/one-press-simulator/card")
     parser.add_argument("--port", type=int, default=8734)
     parser.add_argument("--native-grid", action="store_true", help="Execute the shipped Buddy Grid module using Unicorn")
+    parser.add_argument("--grid-fx-pack-edits", action="store_true", help="Enable explicit simulator-only pack fixture saves on a disposable card")
     args = parser.parse_args()
-    with server_for(args.card, args.port, native_grid=args.native_grid) as server:
+    with server_for(args.card, args.port, native_grid=args.native_grid, grid_fx_pack_edits=args.grid_fx_pack_edits) as server:
         print(f"http://127.0.0.1:{server.server_port}{GRID_LAUNCH}" + ("&module=buddy-grid" if args.native_grid else ""), flush=True)
         server.serve_forever()

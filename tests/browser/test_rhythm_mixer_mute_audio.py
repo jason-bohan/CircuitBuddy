@@ -150,7 +150,7 @@ class TestRhythmMixerMutePads(unittest.TestCase):
                     expect(fx).to_be_visible()
                     pads = fx.locator("button")
                     self.assertEqual(pads.count(), 32)
-                    self.assertEqual(fx.locator("button:enabled").count(), 25)
+                    self.assertEqual(fx.locator("button:enabled").count(), 26)
                     for i in range(8):
                         expect(pads.nth(i)).to_have_attribute("data-mixer", "playing")
                         expect(page.get_by_label(f"Track {i+1} level", exact=True)).to_have_value("100")

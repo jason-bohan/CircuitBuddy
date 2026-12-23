@@ -75,6 +75,7 @@ export class GridPerformance {
   overrides=new Map();
   editedHolds=new Set();
   parameterOverrides=new Map();
+  packEdits=new Map();
   constructor(publish,divisions=GATER_DIVISIONS,defaultPad=GATER_PAD,parameters={},publishParameters=()=>{}){
     this.publish=publish;this.divisions=divisions;this.defaultPad=defaultPad;
     this.parameters=parameters;this.publishParameters=publishParameters;
@@ -82,11 +83,11 @@ export class GridPerformance {
   }
   get activePad(){return this.heldPads.at(-1)??this.latchedPad;}
   get active(){return this.activePad!==null;}
-  get activeDivision(){return this.overrides.get(this.activePad)??this.divisions[this.activePad]??4;}
+  get activeDivision(){return this.overrides.get(this.activePad)??this.packEdits.get(this.activePad)?.division??this.divisions[this.activePad]??4;}
   get activeParameters(){
     const variant=this.divisions[this.activePad];
     const defaults=Object.fromEntries(Object.entries(this.parameters).map(([key,spec])=>[key,typeof spec.default==="function"?spec.default(variant):spec.default]));
-    return {...defaults,...this.parameterOverrides.get(this.activePad)};
+    return {...defaults,...this.packEdits.get(this.activePad)?.params,...this.parameterOverrides.get(this.activePad)};
   }
   get held(){return this.heldPads.length>0;}
   get latched(){return this.latchedPad!==null;}
@@ -101,17 +102,51 @@ export class GridPerformance {
     const params=this.activeParameters;
     if(this.dynamicDefaults&&previous!==this.activePad||Object.keys(params).some(key=>params[key]!==previousParams[key]))this.publishParameters(params);
   }
-  editDivision(pad,division){
-    if(pad===null||pad!==this.activePad||!Number.isFinite(division)||division<=0||division===this.activeDivision)return;
-    this.update(()=>{this.overrides.set(pad,division);if(this.isHeld(pad))this.editedHolds.add(pad);});
-  }
-  editParameter(pad,key,value){
-    const spec=Object.hasOwn(this.parameters,key)?this.parameters[key]:null;
-    if(pad===null||pad!==this.activePad||!spec||!Number.isInteger(value)||value<spec.min||value>spec.max||value===this.activeParameters[key])return;
+  // The pack draft is independent of project latch state and transient
+  // performance overrides. Only the caller's explicit Edit gesture writes it.
+  editDivision(pad,division,remember=false){
+    if(pad===null||pad!==this.activePad||!Number.isFinite(division)||division<=0)return false;
+    if(remember?division===(this.packEdits.get(pad)?.division??this.divisions[pad])&&division===this.activeDivision:division===this.activeDivision)return false;
     this.update(()=>{
-      this.parameterOverrides.set(pad,{...this.parameterOverrides.get(pad),[key]:value});
+      if(remember){this.packEdits.set(pad,{...this.packEdits.get(pad),division});this.overrides.delete(pad);}
+      else this.overrides.set(pad,division);
       if(this.isHeld(pad))this.editedHolds.add(pad);
     });
+    return true;
+  }
+  editParameter(pad,key,value,remember=false){
+    const spec=Object.hasOwn(this.parameters,key)?this.parameters[key]:null;
+    if(pad===null||pad!==this.activePad||!spec||!Number.isInteger(value)||value<spec.min||value>spec.max)return false;
+    const fallback=typeof spec.default==="function"?spec.default(this.divisions[pad]):spec.default;
+    if(remember?value===(this.packEdits.get(pad)?.params?.[key]??fallback)&&value===this.activeParameters[key]:value===this.activeParameters[key])return false;
+    this.update(()=>{
+      if(remember){
+        const current=this.packEdits.get(pad);
+        this.packEdits.set(pad,{...current,params:{...current?.params,[key]:value}});
+        const temporary={...this.parameterOverrides.get(pad)};delete temporary[key];
+        if(Object.keys(temporary).length)this.parameterOverrides.set(pad,temporary);else this.parameterOverrides.delete(pad);
+      }else this.parameterOverrides.set(pad,{...this.parameterOverrides.get(pad),[key]:value});
+      if(this.isHeld(pad))this.editedHolds.add(pad);
+    });
+    return true;
+  }
+  validPackEdit(pad,edit,allowedDivisions=[],divisions=this.divisions){
+    if(!Number.isInteger(pad)||!Object.hasOwn(divisions,pad)||!edit||typeof edit!=="object"||Array.isArray(edit))return false;
+    const keys=Object.keys(edit);
+    if(!keys.length||keys.some(key=>!["division","params"].includes(key)))return false;
+    if(Object.hasOwn(edit,"division")&&!allowedDivisions.includes(edit.division))return false;
+    if(Object.hasOwn(edit,"params")){
+      if(!edit.params||typeof edit.params!=="object"||Array.isArray(edit.params)||!Object.keys(edit.params).length)return false;
+      if(!Object.entries(edit.params).every(([key,value])=>Object.hasOwn(this.parameters,key)&&Number.isInteger(value)&&value>=this.parameters[key].min&&value<=this.parameters[key].max))return false;
+    }
+    return true;
+  }
+  packEditSnapshot(){
+    return Object.fromEntries([...this.packEdits].map(([pad,e])=>[pad,{...e,...(e.params?{params:{...e.params}}:{})}]));
+  }
+  restorePackEdits(edits={}){
+    // Caller validates every slot against the verified current map first.
+    this.update(()=>{this.packEdits=new Map(Object.entries(edits).map(([pad,e])=>[Number(pad),{...e,...(e.params?{params:{...e.params}}:{})}]));});
   }
   press(pad=this.defaultPad){
     if(!this.divisions[pad]||this.isHeld(pad))return;
@@ -141,5 +176,62 @@ export class GridPerformance {
   }
   reset(){
     this.update(()=>{this.heldPads=[];this.latchedPad=null;this.latch=false;this.overrides.clear();this.parameterOverrides.clear();this.editedHolds.clear();});
+  }
+}
+
+// Macro 2's performance audition is a temporary route, not a pack edit.
+// One audition at a time; an already held or latched family is not eligible.
+export const GRID_TYPE_CODES=Object.freeze(["repeat:4","reverser:1","gater:4","phaser:1","vinyl:1","digitise:1","autofilter:1"]);
+export class GridTypeAudition {
+  current=null;
+  constructor(families){this.families=families;}
+  available(index,pad){
+    if(this.families[index]?.activePad!==pad)return [];
+    const origin=this.current?.pad===pad?this.current.source:index;
+    return GRID_TYPE_CODES.flatMap((_,i)=>i===index||i===origin||!this.families[i].active?[i]:[]);
+  }
+  choose(index,pad,target){
+    if(!Number.isInteger(target)||!this.available(index,pad).includes(target))return false;
+    if(index===target)return true;
+    if(this.current&&this.current.pad!==pad)return false;
+    const old=this.current;
+    if(old&&target===old.source){this.finish(true);return true;}
+    if(old&&target===old.target)return true;
+    const source=old?.source??index,sourceFamily=this.families[source],next=this.families[target],preset=gridPreset(GRID_TYPE_CODES[target]);
+    if(next.active||Object.hasOwn(next.divisions,pad))return false;
+    const held=old?.held??sourceFamily.isHeld(pad);
+    if(old)this.finish(false);else if(held)sourceFamily.release(true,pad);
+    next.divisions={...next.divisions,[pad]:preset.value};
+    this.current={source,target,pad,held};
+    next.press(pad);
+    return true;
+  }
+  commitHeld(index,pad,target){
+    // A permanent draft is never applied over a latched patch. Audition is
+    // available instead; the operator can unlatch and keep the change.
+    if(this.current||index===target||!this.available(index,pad).includes(target))return false;
+    const source=this.families[index],next=this.families[target],preset=gridPreset(GRID_TYPE_CODES[target]);
+    if(!source.isHeld(pad)||source.latchedPad===pad||next.active||Object.hasOwn(next.divisions,pad))return false;
+    source.release(true,pad);
+    const oldDivisions={...source.divisions};delete oldDivisions[pad];source.divisions=oldDivisions;
+    source.packEdits.delete(pad);
+    next.packEdits.delete(pad);
+    next.divisions={...next.divisions,[pad]:preset.value};
+    next.press(pad);
+    return true;
+  }
+  finish(restoreSource=false){
+    const old=this.current;
+    if(!old)return;
+    this.current=null;
+    const target=this.families[old.target],source=this.families[old.source];
+    target.release(true,old.pad);
+    const divisions={...target.divisions};delete divisions[old.pad];target.divisions=divisions;
+    if(restoreSource&&old.held){
+      source.press(old.pad);
+      // Changing an already latched patch does not also toggle its latch.
+      if(source.latchedPad===old.pad)source.editedHolds.add(old.pad);
+    }
+    return old;
   }
 }
