@@ -5,8 +5,8 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from chain import Chain, build_serve_host  # noqa: E402
-from hub_walkthrough import CARD  # noqa: E402
+from chain import Chain, build_serve_host
+from hub_walkthrough import CARD
 
 try:
     import unicorn
@@ -44,6 +44,80 @@ class PartsSaveTarget(unittest.TestCase):
         self.assertEqual(c.fm1_value("hub_part_notes"), 2)
         self.assertEqual(c.card.writes, [])
         return c
+
+    def test_unknown_clock_refuses_save_then_explicit_stop_permits(self):
+        c = self.rig()
+        start = len(c.hub_log)
+        c.to_bridge("rhythm", [0xf8]); c.pump(20)
+        c.fm1_tap("SAVE"); c.pump(300)
+        self.assertEqual(c.card.writes, [])
+        self.assertFalse(any(m[:8] == [240,0,32,41,1,99,3,64] for _, way, m in c.hub_log[start:] if way == "F->R"))
+        self.assertEqual(c.fm1_value("hub_part_notes"), 2)
+        c.to_bridge("rhythm", [0xfc]); c.to_bridge("rhythm", [0xf8]); c.pump(100)
+        c.fm1_tap("SAVE"); c.pump(2500)
+        self.assertEqual(len(c.card.written), 1)
+
+    def test_clock_during_prewrite_list_refuses_without_retry(self):
+        c = self.rig()
+        answer = c.card.answer
+        def clock_in_list(msg):
+            replies = answer(msg)
+            if msg[:8] == [240,0,32,41,1,99,3,11]:
+                return [[0xf8], *(replies or [])]
+            return replies
+        c.card.answer = clock_in_list
+        c.fm1_tap("SAVE"); c.pump(2500)
+        self.assertEqual(c.card.writes, [])
+        self.assertEqual(c.fm1_value("direct_job"), 0)
+        self.assertEqual(c.fm1_value("hub_part_notes"), 2)
+        self.assertFalse(c.card.session)
+
+    def test_clock_before_write_header_retires_open_ack(self):
+        c = self.rig()
+        answer = c.card.answer
+        opens = 0
+        def before_header(msg):
+            nonlocal opens
+            replies = answer(msg)
+            if msg[:8] == [240, 0, 32, 41, 1, 99, 3, 64]:
+                opens += 1
+                if opens == 2:
+                    return [[0xf8], *(replies or [])]
+            return replies
+        c.card.answer = before_header
+        c.fm1_tap("SAVE"); c.pump(2500)
+        self.assertEqual(opens, 2)
+        self.assertEqual(c.card.writes, [])
+        self.assertEqual(c.fm1_value("direct_job"), 0)
+        self.assertEqual(c.fm1_value("hub_part_notes"), 2)
+        self.assertFalse(c.card.session)
+
+    def test_clock_during_backup_verification_preserves_both_files(self):
+        c = self.rig()
+        for _ in range(2):
+            c.fm1_tap("SAVE"); c.pump(3000)
+        self.assertEqual(len(c.card.written), 2)
+        before = dict(c.card.samples)
+        writes = len(c.card.writes)
+        c.rhythm_pad(2); c.pump(80); c.rhythm_pad(2, 0); c.pump(200)
+        self.assertEqual(c.fm1_value("hub_part_notes"), 3)
+        answer = c.card.answer
+        seen = False
+        def clock_at_backup(msg):
+            nonlocal seen
+            replies = answer(msg)
+            if not seen and len(msg) >= 20 and msg[7] == 1 and msg[19] == 2:
+                seen = True
+                return [[0xf8], *(replies or [])]
+            return replies
+        c.card.answer = clock_at_backup
+        c.fm1_tap("SAVE"); c.pump(2500)
+        self.assertTrue(seen, "actual backup verification was interrupted")
+        self.assertEqual(c.card.writes[writes:], [])
+        self.assertEqual(c.card.samples, before)
+        self.assertEqual(c.fm1_value("direct_job"), 0)
+        self.assertEqual(c.fm1_value("hub_part_notes"), 3)
+        self.assertFalse(c.card.session)
 
     def test_confirmed_pack_saves_the_current_part(self):
         c = self.rig()
