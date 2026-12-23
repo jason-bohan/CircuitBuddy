@@ -349,6 +349,13 @@ Jacquard.prototype.start=function(pitch,velocity){
                     response=route.fetch()
                     route.fulfill(response=response,body=response.text()+"""
 window.wtsRollSpectrum=[];
+window.wtsIsolationDrums=[];
+const originalDrum=AudioRig.prototype.drum;
+AudioRig.prototype.drum=function(sound,velocity,at,macro,lane,...rest){
+  const source=originalDrum.call(this,sound,velocity,at,macro,lane,...rest);
+  if(source)wtsIsolationDrums.push({lane,at,velocity});
+  return source;
+};
 const priorEnable=AudioRig.prototype.enable;
 AudioRig.prototype.enable=async function(...args){
   await priorEnable.apply(this,args);
@@ -406,8 +413,16 @@ AudioRig.prototype.enable=async function(...args){
                 self.assertTrue(any(f["c4"]>.003 and f["ds4"]>.003 for f in concurrent),concurrent)
                 sustained=[f for f in spectra if notes[0]["off"]+.18<f["at"]<notes[1]["off"]-.025]
                 self.assertTrue(any(f["ds4"]>.003 and f["ds4"]>4*f["c4"] for f in sustained),sustained)
+                self.assertTrue(page.evaluate("wtsIsolationDrums.some(n=>n.lane===0)"))
+                self.assertFalse(page.evaluate("wtsIsolationDrums.some(n=>n.lane===6)"),
+                                 "WTS mailbox note storage must not create a Track 7 drum attack")
                 native.get_by_role("button",name="Stop",exact=True).click()
                 expect(native).to_have_attribute("data-running","false")
+                page.locator("#save").click()
+                expect(page.locator("#status")).to_contain_text("Saved Buddy Backbeat")
+                saved=call(url)
+                self.assertEqual(saved["revision"],2)
+                self.assertEqual(saved["pattern"]["steps"][6*64:7*64],song["steps"][6*64:7*64])
                 native.get_by_role("button",name="Play",exact=True).click()
                 page.wait_for_function("wtsRollTrace.length>=4")
                 native.get_by_role("button",name="Stop",exact=True).click()
@@ -437,7 +452,7 @@ AudioRig.prototype.enable=async function(...args){
                 page.wait_for_timeout(350)
                 self.assertEqual(page.evaluate("wtsRollTrace.length"),before)
                 native.get_by_role("button",name="Stop",exact=True).click()
-                self.assertEqual(call(url)["revision"],1)
+                self.assertEqual(call(url)["revision"],2)
 
     @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"),
                          "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
