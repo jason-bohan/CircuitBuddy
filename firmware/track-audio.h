@@ -92,19 +92,21 @@ static void wts_block(void){
         if(w->tail)w->coef=1-fm_exp2f(-6.2831853f*(3000+9000*track_wts_patch[lane+1].tone/127.f)/30568.f);
     }
 }
-static void wts_sample(const float *increments,float *left,float *right){
+/* drag_lane/drag: Tape Drag (wts-tape-drag.h) scales the read speed of WTS lane drag_lane (1..6 here). */
+static void wts_sample(const float *increments,unsigned drag_lane,float drag,float *left,float *right){
     for(unsigned lane=0;lane<6;lane++){
         struct track_wts *w=&track_wts[lane];if(!w->tail)continue;
         struct track_wts_patch patch=track_wts_patch[lane+1];
         w->scan+=(patch.scan-w->scan)*.004f;
         float table=w->scan*(7.f/127.f),mono=0;
+        const float speed=drag_lane==lane+1?drag:1.f;
         for(unsigned j=0;j<w->count;j++){
             unsigned pitch=w->active[j];
             struct track_wts_voice *v=&w->voices[pitch];
             unsigned vel=wts_live[lane+1][pitch]?wts_live[lane+1][pitch]:v->velocity;
             float goal=vel/127.f;v->level+=(goal-v->level)*(vel?.004f:.0015f);
             mono+=mixer_gain[lane+2]*wts_wave(v->phase,table,wts_hit_scan[lane+1][pitch])*v->level*(.14f/128.f);
-            v->phase+=increments[pitch];if(v->phase>=128)v->phase-=128;
+            v->phase+=increments[pitch]*speed;if(v->phase>=128)v->phase-=128;
         }
         static const float rates[]={.513f,.513f,.863f,9.75f};
         w->lfo+=rates[patch.chorus]/44100;if(w->lfo>=1)w->lfo-=1;

@@ -17,6 +17,7 @@ static volatile unsigned cb_held, cb_velocity[27], cb_octave = 2, cb_take_play;
 static volatile uint8_t cb_seq_velocity[75], cb_slot_voices[75];
 static uint8_t wts_live[7][75]; /* Direct or arpeggiated keyboard, independent of sequencer note-offs. */
 #include "track-audio.h"
+#include "wts-tape-drag.h"
 static volatile unsigned cb_take_pitch=60,cb_resample_keys;
 static void cb_trigger_take(unsigned pitch){cb_take_pitch=pitch;cb_take_play=1;}
 #define CB_MARK_MAX 16383u
@@ -110,10 +111,12 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12) {
     vb_cost_now+=wu_count*VB_UNISON_PAIR;
     wts_block();        /* after the budget, so a WTS voice stolen as it starts costs nothing */
     float wu_peak=0.f;
+    const unsigned drag_lane=wts_drag_lane;   /* Tape Drag pins one lane per press */
     for (uint32_t i=0;i<n;i++) {
         float mono=bass_sample()+chord_sample()+fm_sample()+track_sample(),extra_l=0,extra_r=0;
         organ_mix(&extra_l,&extra_r);
-        wts_sample(cb_inc,&extra_l,&extra_r);
+        const float drag=wts_drag_step(),drag0=drag_lane?1.f:drag;  /* Tape Drag, wts-tape-drag.h */
+        wts_sample(cb_inc,drag_lane,drag,&extra_l,&extra_r);
         smooth_scan += ((float)track_wts_patch[0].scan-smooth_scan)*0.004f;
         float table=smooth_scan*(7.0f/127.0f);
         float wts_side=0.f;
@@ -129,6 +132,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12) {
         }
         for (unsigned voice=0;voice<voices;voice++) {
             unsigned k=active[voice],pitch=k;
+            const float inc=cb_inc[pitch]*drag0;
             float goal=target[voice];
             level[k]+=(goal-level[k])*(goal ? .004f : .0015f);
             float ph=phase[k];
@@ -141,10 +145,10 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12) {
                 const float wet_r=wts_wave(v->right,table,hit_scan)*level[k]*(.14f/128.0f)*mixer_gain[1]*wu_trim;
                 mono+=dry+((wet_l+wet_r)*.5f-dry)*wu_mix;
                 wts_side+=(wet_l-wet_r)*.5f*wu_mix*wu_width;
-                v->left=wu_phase(v->left, cb_inc[pitch]*down);
-                v->right=wu_phase(v->right,cb_inc[pitch]*up);
+                v->left=wu_phase(v->left, inc*down);
+                v->right=wu_phase(v->right,inc*up);
             }else mono+=dry;
-            ph+=cb_inc[pitch]; phase[k]=ph>=128.0f ? ph-128.0f : ph;
+            ph+=inc; phase[k]=ph>=128.0f ? ph-128.0f : ph;
         }
         if (player && position<boundary) {
             unsigned at=(unsigned)position, next=at+1u<(unsigned)boundary ? at+1u : at;

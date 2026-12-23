@@ -1122,6 +1122,7 @@ static void cb_update_panel_leds(void){
     default: modes|=1u<<B_HOME;break;
     }
     if(cb_arp_led())modes|=1u<<B_ARP;
+    if(wts_drag_held)modes|=1u<<B_LFO;   /* Tape Drag is bending the WTS notes */
     enum cb_panel_record record=cb_record_lamp();
     if(modes==old_modes && lit_keys==old_keys && cb_led_transport==old_playing && record==old_record)return;
     old_modes=modes;old_keys=lit_keys;old_playing=cb_led_transport;old_record=record;
@@ -1305,10 +1306,24 @@ static void cb_panel_synth_keys(uint32_t keys){
 }
 static int cb_live_packs_input(uint32_t buttons,uint32_t push,int sel);
 static int cb_live_modules_input(uint32_t buttons,uint32_t push,int sel);
+/* Tape Drag (wts-tape-drag.h): on the WTS page, an LFO press that finds an FM-1 key holding a note
+ * on the focused WTS lane belongs to the drag until LFO is released, so it never opens the Visualizer.
+ * Leaving the page, or opening the Mixer, Settings, ARP or Track FX, lets the notes glide back. */
+static int cb_wts_drag_input(uint32_t buttons,uint32_t push){
+    static uint8_t owned;
+    const unsigned lfo=1u<<B_LFO;
+    const unsigned page=cb_page==CB_SYNTH && cb_sample_mode==CB_VOICE_SYNTH && !cb_track_two_bass_panel() &&
+        !mixer_open && !vz_is_open() && !cb_arp_is_open() && !t2_pick_phase && !cb_track_fx;
+    if(!(buttons&lfo))owned=0;
+    else if((push&lfo) && page && wts_drag_lane_keyed(wts_focus)){owned=1;wts_drag_lane=(uint8_t)wts_focus;}
+    wts_drag_held=owned && page && wts_drag_lane==wts_focus;
+    return owned;
+}
 static void cb_input(void){
     static uint32_t previous;
     uint32_t buttons=plat_buttons(),push=buttons & ~previous; previous=buttons;
     if(push&((1u<<B_HOME)|(1u<<B_FX)))direct_leave_preview();
+    const uint32_t drag_lfo=cb_wts_drag_input(buttons,push)?1u<<B_LFO:0u;
     int sel=plat_enc(EN_SELECT), k2=plat_enc(EN_K2),k1=plat_enc(EN_K1);
     t2_pick_tick();
     const int packs_input=cb_live_modules_input(buttons,push,sel) || cb_live_packs_input(buttons,push,sel);
@@ -1399,7 +1414,7 @@ static void cb_input(void){
     }
     if(!(buttons&pair))transport_used=0;
     transport_scope=scope?(buttons&pair):0;
-    if(vz_input(buttons,push,overlay||mixer_open)){cb_poll_inputs();return;}
+    if(vz_input(buttons&~drag_lfo,push&~drag_lfo,overlay||mixer_open)){cb_poll_inputs();return;}
     if(t2_pick_phase && !mixer_open && !vz_is_open()){
         t2_pick_input(push,sel);cb_poll_inputs();return;
     }
@@ -2247,6 +2262,9 @@ int app_expect(const char *what,int *got){
     else if(!strcmp(what,"cb_trim_in"))*got=(int)cb_trim_in;
     else if(!strcmp(what,"cb_trim_out"))*got=(int)cb_trim_out;
     else if(!strcmp(what,"vz_open"))*got=vz.open;
+    else if(!strcmp(what,"wts_drag_held"))*got=wts_drag_held;
+    else if(!strcmp(what,"wts_drag_lane"))*got=wts_drag_lane;
+    else if(!strcmp(what,"wts_drag_milli"))*got=(int)(wts_drag*1000.f+.5f);
     else if(!strcmp(what,"vz_beat"))*got=vz_sixteenth()%16/4+1;
     else if(!strcmp(what,"vz_bar"))*got=vz_sixteenth()/16+1;
     else if(!strcmp(what,"vz_step"))*got=vz_sixteenth()%16+1;
