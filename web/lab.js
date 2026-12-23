@@ -1542,7 +1542,7 @@ function render(){
  paintStockStepEditor(cueOverlay||packPicker?.active());
  paintStockSampleMode(cueOverlay||packPicker?.active());
  paintSampleRec(cueOverlay||packPicker?.active());
- if(view==="FX")paintGridPerformance();
+ if(view==="FX")paintGridPerformance();else gridPackSaveButton.hidden=true;
  if(view==="TrackFX")for(const [kind,button] of Object.entries(sendPads))button.setAttribute("aria-pressed",kind===sendFamily);
  demoStepPage.value=page;
  if(packPicker?.active()){
@@ -2843,8 +2843,11 @@ function moveGridMacroPage(delta){
  if(next!==gridMacroPage){cancelDials();gridMacroPage=next;render();}
 }
 let parkedStockGridLatch,stockGridSlots=DEFAULT_GRID_SLOTS,stockGridMapReady=!cardMode;
-let gridEditMode=false,gridDraftStorageFailed=false;
-const gridDraftKey=()=> "circuitbuddy.gridFx.sessionDraft.v1."+JSON.stringify([cardMode?packName:"browser",gridLayoutKey(stockGridSlots)]);
+let gridEditMode=false,gridDraftStorageFailed=false,gridPackSaveBusy=false;
+let gridPackRevision=null,gridPackWritable=false,gridPackCommittedEdits={};
+const gridDraftCanonical=value=>JSON.stringify(value,(_,v)=>v&&typeof v==="object"&&!Array.isArray(v)?Object.fromEntries(Object.keys(v).sort().map(key=>[key,v[key]])):v);
+const gridDraftKey=()=> "circuitbuddy.gridFx.sessionDraft.v1."+JSON.stringify([cardMode?packName:"browser",gridLayoutKey(stockGridSlots),gridPackRevision??gridDraftCanonical(gridPackCommittedEdits)]);
+function gridDraftChanged(){return gridDraftCanonical(gridPackDraftSnapshot())!==gridDraftCanonical(gridPackCommittedEdits);}
 function gridAllowedDivisions(family){
  return family===repeatFX||family===performanceFX?[...gridStraightDivisions,...gridTripletDivisions]:family===reverserFX?gridStraightDivisions:[];
 }
@@ -2855,25 +2858,48 @@ function saveGridPackDraft(){
    gridDraftStorageFailed=false;
  }catch{gridDraftStorageFailed=true;}
 }
+function validatedPackEdits(slots,edits){
+ const byFamily=gridFamilies.map(()=>({})),divisions=gridFamilyDivisions(slots);
+ if(!edits||typeof edits!=="object"||Array.isArray(edits)||Object.keys(edits).length>16)throw Error("Invalid Grid FX pack edits");
+ for(const [key,edit] of Object.entries(edits)){
+   const pad=Number(key),preset=gridPreset(slots[pad-17]),family=preset&&gridFamilies[preset.index];
+   if(String(pad)!==key||!family||!family.validPackEdit(pad,edit,gridAllowedDivisions(family),divisions[preset.index]))
+     throw Error("Invalid Grid FX pack edit slot");
+   byFamily[preset.index][pad]=edit;
+ }
+ return byFamily;
+}
 function restoreGridPackDraft(){
- const byFamily=gridFamilies.map(()=>({}));
+ let byFamily=stockMixerPersistence()?validatedPackEdits(stockGridSlots,gridPackCommittedEdits):gridFamilies.map(()=>({}));
  gridDraftStorageFailed=false;
  try{
    if(stockMixerPersistence()&&stockGridMapReady){
      const raw=sessionStorage.getItem(gridDraftKey());
      if(raw){
+       if(raw.length>20000)throw Error("Invalid draft");
        const draft=JSON.parse(raw);
-       if(raw.length>20000||!draft||draft.version!==1||draft.layout!==gridLayoutKey(stockGridSlots)||
-          Object.keys(draft).sort().join(",")!=="layout,pads,version"||!draft.pads||typeof draft.pads!=="object"||Array.isArray(draft.pads))throw Error("Invalid draft");
-       for(const [key,edit] of Object.entries(draft.pads)){
-         const pad=Number(key),preset=presetOnGridPad(pad),family=preset&&gridFamilies[preset.index];
-         if(String(pad)!==key||!family||!family.validPackEdit(pad,edit,gridAllowedDivisions(family)))throw Error("Invalid draft slot");
-         byFamily[preset.index][pad]=edit;
-       }
+       if(!draft||draft.version!==1||draft.layout!==gridLayoutKey(stockGridSlots)||
+          Object.keys(draft).sort().join(",")!=="layout,pads,version")throw Error("Invalid draft");
+       byFamily=validatedPackEdits(stockGridSlots,draft.pads);
      }
    }
- }catch{for(const f of byFamily)for(const key of Object.keys(f))delete f[key];gridDraftStorageFailed=true;}
+ }catch{gridDraftStorageFailed=true;}
  gridFamilies.forEach((family,index)=>family.restorePackEdits(byFamily[index]));
+}
+async function saveGridFxPack(){
+ if(!stockGridFxControls()||!gridPackWritable||!gridDraftChanged()||cardBusy||gridPackSaveBusy)return;
+ const edits=gridPackDraftSnapshot(),revision=gridPackRevision,oldKey=gridDraftKey();
+ gridPackSaveBusy=true;gridEditMode=false;cancelDials();setCardBusy(true);render();msg("Saving simulator Grid FX pack…");
+ try{
+   const result=await cardRequest("POST",JSON.stringify({revision,edits}),"/api/simulator/grid-fx-pack");
+   const map=result.stockGridFxSlots;
+   if(!map||map.version!==2||gridLayoutKey(map.slots)!==gridLayoutKey(stockGridSlots)||
+      gridDraftCanonical(map.edits)!==gridDraftCanonical(edits)||!/^[a-f0-9]{64}$/.test(result.stockGridFxPackRevision))throw Error("Invalid pack save acknowledgement");
+   gridPackRevision=result.stockGridFxPackRevision;gridPackCommittedEdits=edits;
+   try{sessionStorage.removeItem(oldKey);}catch{/* Saved pack is authoritative. */}
+   gridDraftStorageFailed=false;msg("Saved Grid FX pack · project unchanged");
+ }catch(error){msg("Could not save Grid FX pack · "+error.message);}
+ finally{gridPackSaveBusy=false;setCardBusy(false);render();}
 }
 const emptyStockGridLatch=()=>({version:1,enabled:false,pads:[]});
 const defaultGridLayout=gridLayoutKey(DEFAULT_GRID_SLOTS);
@@ -2885,10 +2911,10 @@ function stockGridMapInfo(){
  const page=gridMacroSelection(),preset=typeof page==="number"?presetOnGridPad(gridFamilies[page].activePad):null;
  const controlLabels={repeat:"Rate/Triplets/Wet-Dry",gater:"Rate/Triplets",reverser:"Rate",digitise:"Sample Reduction/Bitcrush",autofilter:"Rate/Shape/Depth/Filter/Frequency/Resonance",phaser:"Rate/Depth/Feedback/Centre",vinyl:"Wobble/Crackle/Hiss/Filter"};
  const macros=preset?preset.name+" · "+(controlLabels[preset.family]?controlLabels[preset.family]+(gridEditMode?" (pack draft)":" (temporary)"):"Parameter editing unavailable"):page==="pan"?"Pan":"Level";
- return "Track mutes 1–8 · Macros: "+macros+". "+layout+" Up/Down pages active effects, Level and Pan. Pad 15 Edit "+(gridEditMode?"ON · pack draft":"OFF · performance")+"; pad 16 latches. Project SAVE stores pad choices; pack draft stays in this tab."+(gridDraftStorageFailed?" Session draft storage unavailable or invalid.":"");
+ return "Track mutes 1–8 · Macros: "+macros+". "+layout+" Up/Down pages active effects, Level and Pan. Pad 15 Edit "+(gridEditMode?"ON · pack draft":"OFF · performance")+"; pad 16 latches. Project SAVE stores pad choices; "+(gridPackWritable?"Save Grid FX Pack commits the simulator draft.":"pack draft stays in this tab.")+(gridDraftStorageFailed?" Session draft storage unavailable or invalid.":"");
 }
-function configureStockGridSlots(slots){
- stockGridSlots=slots;stockGridMapReady=true;
+function configureStockGridSlots(slots,edits={},revision=null,writable=false){
+ stockGridSlots=slots;stockGridMapReady=true;gridPackCommittedEdits=edits;gridPackRevision=revision;gridPackWritable=writable;
  const divisions=gridFamilyDivisions(stockMixerPersistence()?slots:DEFAULT_GRID_SLOTS);
  gridFamilies.forEach((family,i)=>{family.divisions=divisions[i];});
  gridEditMode=false;restoreGridPackDraft();
@@ -2919,6 +2945,8 @@ function releaseGridFamily(family,cancelled,pad){
  if(stockMixerPersistence()&&family.latchedPad!==before)dirty();
  paintGridPerformance();
 }
+const gridPackSaveButton=el("button",$("viewInfo").parentElement,"grid-pack-save","Save Grid FX Pack");
+gridPackSaveButton.type="button";gridPackSaveButton.hidden=true;gridPackSaveButton.onclick=saveGridFxPack;
 let latchPad,gridEditPad;
 const performancePads=new Map(),cancelPerformancePads=[],gridMutePads=[],cancelGridMutes=[];
 for(let number=1;number<=32;number++){
@@ -3007,7 +3035,9 @@ function paintGridPerformance(){
    pad.setAttribute("aria-pressed",String(family?.activePad===number));
    pad.classList.toggle("held",Boolean(family?.isHeld(number)));
  }
- gridEditPad.disabled=!stock||!stockGridMapReady;
+ gridEditPad.disabled=!stock||!stockGridMapReady||gridPackSaveBusy;
+ gridPackSaveButton.hidden=!stockGridFxControls()||!gridPackWritable;
+ gridPackSaveButton.disabled=cardBusy||gridPackSaveBusy||!gridDraftChanged();
  gridEditPad.textContent=stock?"Edit":"";
  gridEditPad.setAttribute("aria-label",stock?"Pad 15 · Edit":"Pad 15 · Not implemented");
  gridEditPad.setAttribute("aria-pressed",String(stock&&gridEditMode));
@@ -4595,9 +4625,9 @@ const int=(v,lo,hi)=>Number.isInteger(v)&&v>=lo&&v<=hi;
 const validSlice=s=>s&&typeof s==="object"&&Object.keys(s).length===2&&stockSliceCounts.includes(s.count)&&int(s.index,0,s.count-1);
 const validStep=s=>s&&typeof s.on==="boolean"&&int(s.velocity,1,127)&&int(s.repeats,1,4)&&(s.muted===undefined||typeof s.muted==="boolean")&&(s.probability===undefined||int(s.probability,1,8))&&(s.microSteps===undefined||int(s.microSteps,1,63))&&(s.gate===undefined||int(s.gate,1,16))&&(s.sampleFlip===undefined||int(s.sampleFlip,0,7))&&(s.samplePitch===undefined||int(s.samplePitch,-36,48))&&(s.sampleSlice===undefined||validSlice(s.sampleSlice));
 const validSteps=(a,n)=>Array.isArray(a)&&a.length===n&&a.every(validStep);
-async function cardRequest(method,body){
+async function cardRequest(method,body,endpoint="/api/simulator/buddy-backbeat"){
  const suffix=query.has("pack")||query.has("project")?"?"+new URLSearchParams({pack:packName,project:songName}):"";
- const res=await fetch("/api/simulator/buddy-backbeat"+suffix,{method,body,cache:"no-store",signal:AbortSignal.timeout(8000),
+ const res=await fetch(endpoint+suffix,{method,body,cache:"no-store",signal:AbortSignal.timeout(8000),
    headers:body?{"Content-Type":"application/json"}:{}});
  if(!res.headers.get("Content-Type")?.includes("application/json"))throw Error("Start the local song simulator to use the card");
  const data=await res.json();
@@ -4666,9 +4696,14 @@ async function loadProject(initial=false){if(cardBusy)return;pendingDrumRecord.c
   ||(t.stockSyncRate!==undefined&&!int(t.stockSyncRate,0,rhythmSyncLabels.length-1)))throw Error();});
  if(p.fillEdits!==undefined&&!(Array.isArray(p.fillEdits)&&p.fillEdits.length===128&&p.fillEdits.every(s=>s===null||validStep(s))))throw Error("Invalid Fill steps");
  const savedGridMap=card?.stockGridFxSlots;
- if(savedGridMap!==undefined&&(!savedGridMap||Object.keys(savedGridMap).length!==2||savedGridMap.version!==1||!validGridSlots(savedGridMap.slots)))
+ if(savedGridMap!==undefined&&(!savedGridMap||![1,2].includes(savedGridMap.version)||!validGridSlots(savedGridMap.slots)||
+    Object.keys(savedGridMap).sort().join(",")!==(savedGridMap.version===1?"slots,version":"edits,slots,version")))
    throw Error("Invalid stock Grid FX pack mapping");
  const restoredGridSlots=savedGridMap?.slots??DEFAULT_GRID_SLOTS,restoredGridLatch=p.stockGridFxLatch;
+ const restoredGridEdits=savedGridMap?.version===2?savedGridMap.edits:{};
+ validatedPackEdits(restoredGridSlots,restoredGridEdits);
+ const restoredGridWritable=card?.stockGridFxPackWritable===true,restoredGridRevision=restoredGridWritable?card.stockGridFxPackRevision:null;
+ if(restoredGridWritable&&!/^[a-f0-9]{64}$/.test(restoredGridRevision))throw Error("Invalid stock Grid FX pack revision");
  if(restoredGridLatch!==undefined&&!validStockGridLatch(restoredGridLatch))throw Error("Invalid stock Grid FX latch");
  const changedGridMap=restoredGridLatch!==undefined&&!gridLatchMatchesMap(restoredGridLatch,restoredGridSlots);
  const restoredFX=p.gridEffect??"";
@@ -4707,7 +4742,7 @@ async function loadProject(initial=false){if(cardBusy)return;pendingDrumRecord.c
  trackTwoAssigned=p.trackTwo!==undefined;trackTwoEngine=slotTwo.engine;bassCutoff=slotTwo.cutoff;bassResonance=slotTwo.resonance??38;
  for(const name of Object.keys(engineArps))engineArps[name]=p.engineArps?.[name]??p.arpMode??0;
  setLabEngine(focus);organ={...restoredOrgan};rig.setOrgan(organ);
- clearGridPerformance();configureStockGridSlots(restoredGridSlots);cancelDials();
+ clearGridPerformance();configureStockGridSlots(restoredGridSlots,restoredGridEdits,restoredGridRevision,restoredGridWritable);cancelDials();
  sendFamily="delay";restoreTrackSends(p.tracks);
  restoreTrackMix(p.tracks);
  if(!initial)stop();

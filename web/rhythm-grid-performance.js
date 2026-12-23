@@ -130,8 +130,8 @@ export class GridPerformance {
     });
     return true;
   }
-  validPackEdit(pad,edit,allowedDivisions=[]){
-    if(!Number.isInteger(pad)||!Object.hasOwn(this.divisions,pad)||!edit||typeof edit!=="object"||Array.isArray(edit))return false;
+  validPackEdit(pad,edit,allowedDivisions=[],divisions=this.divisions){
+    if(!Number.isInteger(pad)||!Object.hasOwn(divisions,pad)||!edit||typeof edit!=="object"||Array.isArray(edit))return false;
     const keys=Object.keys(edit);
     if(!keys.length||keys.some(key=>!["division","params"].includes(key)))return false;
     if(Object.hasOwn(edit,"division")&&!allowedDivisions.includes(edit.division))return false;
