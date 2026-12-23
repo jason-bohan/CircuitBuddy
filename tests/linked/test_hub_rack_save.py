@@ -1,0 +1,90 @@
+"""The hub rack (engines and patches on Tracks 2-8) saves with the project's parts file."""
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from chain import Chain, build_serve_host  # noqa: E402
+from hub_walkthrough import CARD  # noqa: E402
+
+RACK = 88          # 8 entries of 11 bytes (firmware/hub-parts-file.h)
+ENTRY = 11
+
+
+class HubRackSave(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.folder.cleanup)
+        cls.host = build_serve_host(cls.folder.name, hub=True)
+
+    def chain(self, samples=None):
+        c = Chain(self.host, {}, card=CARD, hub=True)
+        self.addCleanup(c.close)
+        c.card.accept_writes = True
+        c.card.samples.update(samples or {})
+        c.pump(1500)
+        c.to_bridge("rhythm", [0xcf, 5])
+        c.pump(100)
+        return c
+
+    @staticmethod
+    def pick(c, number, steps):
+        """Sample, then a number 3-8 tapped: Choose engine steps from WTS; SEL picks."""
+        c.rhythm_tap(8)
+        c.rhythm_tap(number - 1)
+        c.fm1_turn("SELECT", steps)
+        c.pump(100)
+        c.fm1_tap("SEL")
+        c.pump(300)
+
+    def rack(self, c):
+        return [c.fm1_value(f"hub_rack_{i}") for i in range(RACK)]
+
+    def test_rack_comes_back_with_the_project(self):
+        c = self.chain()
+        self.pick(c, 3, 2)                       # Track 3: Bass
+        self.assertEqual(c.fm1_value("track_kind3"), 4)
+        before = self.rack(c)
+        c.fm1_turn("K1", 9)                      # a Bass edit
+        c.pump(200)
+        self.pick(c, 4, 4)                       # Track 4: FM
+        self.assertEqual(c.fm1_value("track_kind4"), 6)
+        c.fm1_turn("K1", 3)                      # an FM edit
+        c.pump(200)
+        saved = self.rack(c)
+        self.assertEqual(saved[2 * ENTRY], 4)
+        self.assertEqual(saved[3 * ENTRY], 6)
+        self.assertEqual(saved[ENTRY], 2, "Track 2 plays WTS")
+        self.assertNotEqual(saved[2 * ENTRY:3 * ENTRY], before[2 * ENTRY:3 * ENTRY], "the Bass edit is in the rack")
+        self.assertNotEqual(saved[3 * ENTRY + 1:3 * ENTRY + 5], [1, 64, 0, 48], "the FM edit is in the rack")
+        c.fm1_tap("SAVE")
+        c.pump(3000)
+        self.assertEqual(c.card.written, [(2, "02_CB Parts 06-0001.wav", True)])
+
+        again = self.chain(c.card.samples)
+        self.assertEqual(again.fm1_value("track_kind3"), 0, "nothing loads before a slot is in front")
+        again.rhythm_tap(8)
+        again.rhythm_tap(2)                      # Track 3 in front: the parts file loads
+        again.pump(3000)
+        self.assertIn((5, 7, 2), again.card.reads)
+        self.assertEqual(again.fm1_value("track_kind3"), 4)
+        self.assertEqual(again.fm1_value("track_kind4"), 6)
+        self.assertEqual(self.rack(again), saved)
+
+    def test_loaded_rack_replaces_engines_picked_before_it(self):
+        c = self.chain()
+        self.pick(c, 5, 3)                       # Track 5: Chord
+        c.fm1_tap("SAVE")
+        c.pump(3000)
+        again = self.chain(c.card.samples)
+        self.pick(again, 6, 5)                   # Track 6: Organ, before the file loads
+        again.pump(3000)
+        self.assertEqual(again.fm1_value("track_kind5"), 5)
+        self.assertEqual(again.fm1_value("track_kind6"), 0, "the project's rack has no Track 6")
+        self.assertEqual(again.card.writes, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

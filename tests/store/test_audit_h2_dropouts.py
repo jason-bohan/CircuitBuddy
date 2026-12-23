@@ -13,7 +13,7 @@ from audit_h2_dropouts import audit  # noqa: E402
 
 
 def capture(path, *, rate=48000, seconds=1.0, width=2, gains=(0.25, 0.25),
-            gaps=(), fullscale=()):
+            gaps=(), fullscale=(), noise=(0, 0)):
     """A matched sustained tone with per-channel silent spans or full-scale samples."""
     frames = int(rate * seconds)
     scale = 1 << (8 * width - 1)
@@ -24,6 +24,7 @@ def capture(path, *, rate=48000, seconds=1.0, width=2, gains=(0.25, 0.25),
             n = int((scale - 1) * gain * math.sin(2 * math.pi * 400 * t))
             if any(c == ch and a <= frame < b for c, a, b in gaps):
                 n = 0
+            n += int((scale - 1) * noise[ch] * math.sin(2 * math.pi * 200 * t))
             if (ch, frame) in fullscale:
                 n = scale - 1
             pcm += n.to_bytes(width, "little", signed=True)
@@ -88,7 +89,7 @@ class H2DropoutAudit(unittest.TestCase):
         self.assertIn("baseline not sustained", r["channels"][0]["problems"])
         reply = subprocess.run([sys.executable, str(ROOT / "tools/audit_h2_dropouts.py"),
                                 str(self.baseline), str(self.read)],
-                               capture_output=True, text=True)
+                               check=False, capture_output=True, text=True)
         self.assertEqual(reply.returncode, 2)
         self.assertIn('"status": "inconclusive"', reply.stdout)
 
@@ -113,12 +114,83 @@ class H2DropoutAudit(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "positive"):
             audit(self.baseline, self.read, window_ms=0)
 
+    def tone_off_pair(self, *, noise=(.002, .05), read_noise=None, dropout=False):
+        # Both captures start with a 0.5 s no-tone control; the tone lasts 1 s.
+        off = ((0, 0, 24000), (1, 0, 24000))
+        capture(self.baseline, seconds=1.5, gaps=off, noise=noise)
+        gaps = off + (((1, 36000, 37200),) if dropout else ())
+        capture(self.read, seconds=1.5, gaps=gaps, noise=read_noise or noise)
+
+    def test_noise_masks_a_real_gap_and_makes_negative_inconclusive(self):
+        self.tone_off_pair(dropout=True)
+        options = {"baseline_start": .5, "read_start": .5, "duration": 1}
+        legacy = audit(self.baseline, self.read, **options)
+        self.assertEqual(legacy["status"], "no-candidates")  # the buzz fills the gap
+        self.assertEqual(legacy["channels"][1]["sensitivity"], "not-checked")
+        original = self.baseline.read_bytes(), self.read.read_bytes()
+        r = audit(self.baseline, self.read, **options, baseline_off_start=0, read_off_start=0)
+        self.assertEqual(r["status"], "inconclusive")
+        self.assertEqual(r["channels"][0]["state"], "no-candidates")
+        self.assertEqual(r["channels"][0]["sensitivity"], "adequate")
+        self.assertEqual(r["channels"][1]["state"], "inconclusive")
+        self.assertEqual(r["channels"][1]["sensitivity"], "insufficient")
+        self.assertLess(r["channels"][1]["off_separation_db"], 18)
+        self.assertEqual(r["channels"][1]["spans"], [])
+        self.assertEqual(original, (self.baseline.read_bytes(), self.read.read_bytes()))
+
+    def test_tone_off_controls_both_captures_and_threshold_margin(self):
+        self.tone_off_pair(noise=(.002, .002), read_noise=(.002, .025))
+        options = {"baseline_start": .5, "read_start": .5, "duration": 1,
+                       "baseline_off_start": 0, "read_off_start": 0}
+        r = audit(self.baseline, self.read, **options)
+        self.assertEqual(r["status"], "no-candidates")
+        self.assertEqual(r["channels"][1]["sensitivity"], "limited-margin")
+        self.assertGreaterEqual(r["channels"][1]["off_separation_db"], 18)
+        self.assertLess(r["channels"][1]["off_separation_db"], 24)
+        stricter = audit(self.baseline, self.read, **options, threshold_db=24)
+        self.assertEqual(stricter["channels"][1]["state"], "inconclusive")
+        self.assertEqual(stricter["channels"][1]["sensitivity"], "insufficient")
+
+    def test_control_clipping_cannot_hide_an_observed_candidate(self):
+        off = ((0, 0, 24000), (1, 0, 24000))
+        capture(self.baseline, seconds=1.5, gaps=off, fullscale=((0, 5), (1, 10)))
+        capture(self.read, seconds=1.5, gaps=off + ((0, 36000, 37200),))
+        r = audit(self.baseline, self.read, baseline_start=.5, read_start=.5, duration=1,
+                  baseline_off_start=0, read_off_start=0)
+        self.assertEqual(r["channels"][0]["state"], "candidates")
+        self.assertEqual(r["channels"][0]["sensitivity"], "insufficient")
+        self.assertEqual(r["channels"][0]["baseline_off_fullscale_samples"], 1)
+        self.assertAlmostEqual(r["channels"][0]["spans"][0]["duration_ms"], 25)
+        self.assertEqual(r["channels"][1]["state"], "inconclusive")
+        self.assertEqual(r["status"], "inconclusive")
+
+    def test_reject_overlapping_unpaired_or_out_of_bounds_control(self):
+        self.tone_off_pair()
+        opts = {"baseline_start": .5, "read_start": .5, "duration": 1}
+        for extra, match in (({"baseline_off_start": 0}, "both"),
+                             ({"baseline_off_start": .4, "read_off_start": 0}, "overlap"),
+                             ({"baseline_off_start": 0, "read_off_start": 1.3}, "exceeds"),
+                             ({"baseline_off_start": 0, "read_off_start": 0, "off_duration": .01}, "at least")):
+            with self.subTest(extra=extra), self.assertRaisesRegex(ValueError, match):
+                audit(self.baseline, self.read, **opts, **extra)
+
+    def test_cli_reports_noise_floor_as_inconclusive(self):
+        self.tone_off_pair(dropout=True)
+        result = subprocess.run([sys.executable, str(ROOT / "tools/audit_h2_dropouts.py"),
+                                 str(self.baseline), str(self.read), "--baseline-start", ".5",
+                                 "--read-start", ".5", "--duration", "1", "--baseline-off-start", "0",
+                                 "--read-off-start", "0", "--summary"], check=False, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("Channel 2: inconclusive", result.stdout)
+        self.assertIn("tone-off", result.stdout)
+        self.assertIn("insufficient", result.stdout)
+
     def test_cli_reports_candidates_without_writing_inputs(self):
         capture(self.baseline)
         capture(self.read, gaps=((0, 12000, 13200),))
         result = subprocess.run([sys.executable, str(ROOT / "tools/audit_h2_dropouts.py"),
                                  str(self.baseline), str(self.read), "--summary"],
-                                capture_output=True, text=True)
+                                check=False, capture_output=True, text=True)
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("candidate", result.stdout)
         self.assertIn("0.250", result.stdout)
