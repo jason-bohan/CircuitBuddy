@@ -524,6 +524,13 @@ static void hpf_poll(void){
     f->phase=HPF_LOAD_SETTINGS;f->pack=direct.pack;f->project=(uint8_t)direct.project;
     direct_begin(DR_PART_SETTINGS);
 }
+/* Another job (the kit page's waveform read) ends the card job mid-load: the load starts again
+   once the card is free, instead of staying half done (#764). */
+static void hpf_job_cut(void){
+    struct hpf_state *f=hpf(0);
+    if(!f || f->phase<HPF_LOAD_SETTINGS || f->phase>HPF_READING)return;
+    f->load_pending=f->phase==HPF_READING?2:1;f->phase=HPF_IDLE;
+}
 static void hpf_failed(void){
     struct hpf_state *f=hpf(0);
     if(!f)return;
