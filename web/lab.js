@@ -1542,7 +1542,7 @@ function render(){
  paintStockStepEditor(cueOverlay||packPicker?.active());
  paintStockSampleMode(cueOverlay||packPicker?.active());
  paintSampleRec(cueOverlay||packPicker?.active());
- if(view==="FX")paintGridPerformance();else gridPackSaveButton.hidden=true;
+ if(view==="FX")paintGridPerformance();else{gridPackSaveButton.hidden=true;gridPackDiscardButton.hidden=true;}
  if(view==="TrackFX")for(const [kind,button] of Object.entries(sendPads))button.setAttribute("aria-pressed",kind===sendFamily);
  demoStepPage.value=page;
  if(packPicker?.active()){
@@ -1860,9 +1860,14 @@ function changeDial(i,target,value){
    const active=gridMacroSelection(),choice=target.options[v];
    if(!stockGridFxControls()||typeof active!=="number"||gridFamilies[active].activePad!==target.pad)return;
    if(gridAudition.current&&gridAudition.current.pad!==target.pad)gridAudition.finish(false);
+   if(gridEditMode&&gridPackWritable&&active!==choice&&gridAudition.commitHeld(active,target.pad,choice)){
+     gridDraftSlots=gridDraftSlots.slice();gridDraftSlots[target.pad-17]=GRID_TYPE_CODES[choice];
+     gridTypeRedirect.set(target.pad,gridFamilies[choice]);
+     gridMacroPage=choice;saveGridPackDraft();render();return;
+   }
    if(!gridAudition.choose(active,target.pad,choice)){msg("That effect type is already held or latched.");render();return;}
    gridMacroPage=choice;
-   if(gridEditMode)msg("Type audition is temporary; pack type editing is not enabled yet.");
+   if(gridEditMode)msg(gridPackWritable?"Type audition only · unlatch, then hold the pad to keep a type.":"Type audition only · enable simulator Pack Save to edit type.");
    render();return;
  }
  if(kind==="gridRate"||kind==="gridParameter"){
@@ -2839,6 +2844,7 @@ const gridFilterMacros={
 const autoFilterFX=new GridPerformance(active=>rig.setGridAutoFilter(active),{},17,gridFilterSpecs,params=>rig.setGridAutoFilterParameters(params));
 const gridFamilies=[repeatFX,reverserFX,performanceFX,phaserFX,vinylFX,digitiseFX,autoFilterFX];
 const gridAudition=new GridTypeAudition(gridFamilies);
+const gridTypeRedirect=new Map();
 // Keep the established audio transition order when cancelling or resetting.
 const gridLifecycle=[performanceFX,repeatFX,reverserFX,phaserFX,vinylFX,digitiseFX,autoFilterFX];
 const gridStraightDivisions=[1,2,4,8],gridTripletDivisions=[1.5,3,6,12];
@@ -2863,19 +2869,20 @@ function moveGridMacroPage(delta){
  const pages=gridMacroPages(),index=pages.indexOf(gridMacroSelection()),next=pages[clamp(index+delta,0,pages.length-1)];
  if(next!==gridMacroPage){cancelDials();gridMacroPage=next;render();}
 }
-let parkedStockGridLatch,stockGridSlots=DEFAULT_GRID_SLOTS,stockGridMapReady=!cardMode;
+let parkedStockGridLatch,stockGridSlots=DEFAULT_GRID_SLOTS,gridDraftSlots=DEFAULT_GRID_SLOTS,stockGridMapReady=!cardMode;
 let gridEditMode=false,gridDraftStorageFailed=false,gridPackSaveBusy=false;
 let gridPackRevision=null,gridPackWritable=false,gridPackCommittedEdits={};
 const gridDraftCanonical=value=>JSON.stringify(value,(_,v)=>v&&typeof v==="object"&&!Array.isArray(v)?Object.fromEntries(Object.keys(v).sort().map(key=>[key,v[key]])):v);
 const gridDraftKey=()=> "circuitbuddy.gridFx.sessionDraft.v1."+JSON.stringify([cardMode?packName:"browser",gridLayoutKey(stockGridSlots),gridPackRevision??gridDraftCanonical(gridPackCommittedEdits)]);
-function gridDraftChanged(){return gridDraftCanonical(gridPackDraftSnapshot())!==gridDraftCanonical(gridPackCommittedEdits);}
+function gridDraftTypeChanged(){return gridLayoutKey(gridDraftSlots)!==gridLayoutKey(stockGridSlots);}
+function gridDraftChanged(){return gridDraftTypeChanged()||gridDraftCanonical(gridPackDraftSnapshot())!==gridDraftCanonical(gridPackCommittedEdits);}
 function gridAllowedDivisions(family){
  return family===repeatFX||family===performanceFX?[...gridStraightDivisions,...gridTripletDivisions]:family===reverserFX?gridStraightDivisions:[];
 }
 function gridPackDraftSnapshot(){return Object.assign({},...gridFamilies.map(family=>family.packEditSnapshot()));}
 function saveGridPackDraft(){
  try{
-   sessionStorage.setItem(gridDraftKey(),JSON.stringify({version:1,layout:gridLayoutKey(stockGridSlots),pads:gridPackDraftSnapshot()}));
+   sessionStorage.setItem(gridDraftKey(),JSON.stringify({version:2,layout:gridLayoutKey(stockGridSlots),slots:gridDraftSlots,pads:gridPackDraftSnapshot()}));
    gridDraftStorageFailed=false;
  }catch{gridDraftStorageFailed=true;}
 }
@@ -2891,7 +2898,7 @@ function validatedPackEdits(slots,edits){
  return byFamily;
 }
 function restoreGridPackDraft(){
- let byFamily=stockMixerPersistence()?validatedPackEdits(stockGridSlots,gridPackCommittedEdits):gridFamilies.map(()=>({}));
+ let slots=stockGridSlots,byFamily=stockMixerPersistence()?validatedPackEdits(slots,gridPackCommittedEdits):gridFamilies.map(()=>({}));
  gridDraftStorageFailed=false;
  try{
    if(stockMixerPersistence()&&stockGridMapReady){
@@ -2899,26 +2906,48 @@ function restoreGridPackDraft(){
      if(raw){
        if(raw.length>20000)throw Error("Invalid draft");
        const draft=JSON.parse(raw);
-       if(!draft||draft.version!==1||draft.layout!==gridLayoutKey(stockGridSlots)||
-          Object.keys(draft).sort().join(",")!=="layout,pads,version")throw Error("Invalid draft");
-       byFamily=validatedPackEdits(stockGridSlots,draft.pads);
+       if(!draft||![1,2].includes(draft.version)||draft.layout!==gridLayoutKey(stockGridSlots)||
+          Object.keys(draft).sort().join(",")!==(draft.version===1?"layout,pads,version":"layout,pads,slots,version"))throw Error("Invalid draft");
+       const proposed=draft.version===2?draft.slots:stockGridSlots;
+       if(!validGridSlots(proposed)||!gridPackWritable&&gridLayoutKey(proposed)!==gridLayoutKey(stockGridSlots))throw Error("Invalid type draft");
+       const edits=validatedPackEdits(proposed,draft.pads);
+       slots=proposed;byFamily=edits;
      }
    }
  }catch{gridDraftStorageFailed=true;}
- gridFamilies.forEach((family,index)=>family.restorePackEdits(byFamily[index]));
+ gridDraftSlots=slots;
+ const divisions=gridFamilyDivisions(stockMixerPersistence()?gridDraftSlots:DEFAULT_GRID_SLOTS);
+ gridFamilies.forEach((family,index)=>{family.divisions=divisions[index];family.restorePackEdits(byFamily[index]);});
+}
+function discardGridPackDraft(){
+ if(!stockGridFxControls()||cardBusy||!gridDraftChanged())return;
+ // Restore only latches whose slot still has the original type.
+ const enabled=performanceFX.latch,oldPads=gridFamilies.map(f=>f.latchedPad).filter(p=>p!==null);
+ const compatible=oldPads.filter(p=>gridDraftSlots[p-17]===stockGridSlots[p-17]);
+ const key=gridDraftKey();
+ try{sessionStorage.removeItem(key);}catch{/* Commit the in-memory discard anyway. */}
+ clearGridPerformance();
+ gridDraftSlots=stockGridSlots;
+ const divisions=gridFamilyDivisions(stockGridSlots),byFamily=validatedPackEdits(stockGridSlots,gridPackCommittedEdits);
+ gridFamilies.forEach((family,index)=>{
+   family.divisions=divisions[index];family.restorePackEdits(byFamily[index]);
+   family.restoreLatch(enabled,compatible.find(p=>family.divisions[p])??null);
+ });
+ if(compatible.length!==oldPads.length)dirty();
+ gridDraftStorageFailed=false;render();msg("Discarded Grid FX pack draft · committed mapping restored");
 }
 async function saveGridFxPack(){
  if(!stockGridFxControls()||!gridPackWritable||!gridDraftChanged()||cardBusy||gridPackSaveBusy)return;
- const edits=gridPackDraftSnapshot(),revision=gridPackRevision,oldKey=gridDraftKey();
+ const edits=gridPackDraftSnapshot(),slots=gridDraftSlots.slice(),changedLayout=gridDraftTypeChanged(),revision=gridPackRevision,oldKey=gridDraftKey();
  gridPackSaveBusy=true;gridEditMode=false;cancelDials();setCardBusy(true);render();msg("Saving simulator Grid FX pack…");
  try{
-   const result=await cardRequest("POST",JSON.stringify({revision,edits}),"/api/simulator/grid-fx-pack");
+   const result=await cardRequest("POST",JSON.stringify({revision,edits,slots}),"/api/simulator/grid-fx-pack");
    const map=result.stockGridFxSlots;
-   if(!map||map.version!==2||gridLayoutKey(map.slots)!==gridLayoutKey(stockGridSlots)||
+   if(!map||map.version!==2||gridLayoutKey(map.slots)!==gridLayoutKey(slots)||
       gridDraftCanonical(map.edits)!==gridDraftCanonical(edits)||!/^[a-f0-9]{64}$/.test(result.stockGridFxPackRevision))throw Error("Invalid pack save acknowledgement");
-   gridPackRevision=result.stockGridFxPackRevision;gridPackCommittedEdits=edits;
+   gridPackRevision=result.stockGridFxPackRevision;gridPackCommittedEdits=edits;stockGridSlots=slots;gridDraftSlots=slots;
    try{sessionStorage.removeItem(oldKey);}catch{/* Saved pack is authoritative. */}
-   gridDraftStorageFailed=false;msg("Saved Grid FX pack · project unchanged");
+   gridDraftStorageFailed=false;if(changedLayout)dirty();msg("Saved Grid FX pack · project unchanged"+(changedLayout?" · Save project to keep current latches":""));
  }catch(error){msg("Could not save Grid FX pack · "+error.message);}
  finally{gridPackSaveBusy=false;setCardBusy(false);render();}
 }
@@ -2926,16 +2955,16 @@ const emptyStockGridLatch=()=>({version:1,enabled:false,pads:[]});
 const defaultGridLayout=gridLayoutKey(DEFAULT_GRID_SLOTS);
 function stockGridMapInfo(){
  if(!stockGridMapReady)return "Track mutes 1–8 · Macros: Level/Pan. Grid FX pack mapping unknown · load a project.";
- const layout=gridLayoutKey(stockGridSlots)===defaultGridLayout?
+ const layout=gridLayoutKey(gridDraftSlots)===defaultGridLayout?
    "Beat Repeat 17–22; Reverser 23–24; Gater 25–28; Phaser 29–30; Vinyl 31–32.":
    "Custom pack Grid FX map · empty slots do nothing.";
  const page=gridMacroSelection(),preset=typeof page==="number"?presetForGridFamily(page,gridFamilies[page].activePad):null;
  const controlLabels={repeat:"Rate/Triplets/Wet-Dry",gater:"Rate/Triplets",reverser:"Rate",digitise:"Sample Reduction/Bitcrush",autofilter:"Rate/Shape/Depth/Filter/Frequency/Resonance",phaser:"Rate/Depth/Feedback/Centre",vinyl:"Wobble/Crackle/Hiss/Filter"};
  const macros=preset?preset.name+" · "+(controlLabels[preset.family]?controlLabels[preset.family]+(gridEditMode?" (pack draft)":" (temporary)"):"Parameter editing unavailable"):page==="pan"?"Pan":"Level";
- return "Track mutes 1–8 · Macros: "+macros+". "+layout+" Macro 2 auditions available inactive effect types. Up/Down pages active effects, Level and Pan. Pad 15 Edit "+(gridEditMode?"ON · pack draft":"OFF · performance")+"; pad 16 latches. Project SAVE stores pad choices; "+(gridPackWritable?"Save Grid FX Pack commits the simulator draft.":"pack draft stays in this tab.")+(gridAudition.current?" Type audition · pack unchanged.":"")+(gridDraftStorageFailed?" Session draft storage unavailable or invalid.":"");
+ return "Track mutes 1–8 · Macros: "+macros+". "+layout+" "+(gridEditMode&&gridPackWritable?"Macro 2 keeps a free type on a held unlatched pad.":"Macro 2 auditions available inactive effect types.")+" Up/Down pages active effects, Level and Pan. Pad 15 Edit "+(gridEditMode?"ON · pack draft":"OFF · performance")+"; pad 16 latches. Project SAVE stores pad choices; "+(gridPackWritable?"Save Grid FX Pack commits the simulator draft.":"pack draft stays in this tab.")+(gridDraftTypeChanged()?" Type draft · Save Grid FX Pack or discard before saving project.":"")+(gridAudition.current?" Type audition · pack unchanged.":"")+(gridDraftStorageFailed?" Session draft storage unavailable or invalid.":"");
 }
 function configureStockGridSlots(slots,edits={},revision=null,writable=false){
- stockGridSlots=slots;stockGridMapReady=true;gridPackCommittedEdits=edits;gridPackRevision=revision;gridPackWritable=writable;
+ stockGridSlots=slots;gridDraftSlots=slots;stockGridMapReady=true;gridPackCommittedEdits=edits;gridPackRevision=revision;gridPackWritable=writable;
  const divisions=gridFamilyDivisions(stockMixerPersistence()?slots:DEFAULT_GRID_SLOTS);
  gridFamilies.forEach((family,i)=>{family.divisions=divisions[i];});
  gridEditMode=false;restoreGridPackDraft();
@@ -2943,13 +2972,13 @@ function configureStockGridSlots(slots,edits={},revision=null,writable=false){
 function presetForGridFamily(index,number){
  const preview=gridAudition.current;
  if(preview?.target===index&&preview.pad===number)return gridPreset(GRID_TYPE_CODES[index]);
- return gridPreset((stockMixerPersistence()?stockGridSlots:DEFAULT_GRID_SLOTS)[number-17]);
+ return gridPreset((stockMixerPersistence()?gridDraftSlots:DEFAULT_GRID_SLOTS)[number-17]);
 }
 function presetOnGridPad(number){
  const stock=stockMixerPersistence();
  if(stock&&!stockGridMapReady)return null;
  const preview=gridAudition.current;
- const preset=stock&&preview?.pad===number?gridPreset(GRID_TYPE_CODES[preview.target]):gridPreset((stock?stockGridSlots:DEFAULT_GRID_SLOTS)[number-17]);
+ const preset=stock&&preview?.pad===number?gridPreset(GRID_TYPE_CODES[preview.target]):gridPreset((stock?gridDraftSlots:DEFAULT_GRID_SLOTS)[number-17]);
  return stock||preset?.family==="gater"?preset:null;
 }
 function snapshotStockGridLatch(){
@@ -2962,7 +2991,7 @@ function restoreStockGridLatch(saved){
  parkedStockGridLatch=saved&&gridLatchMatchesMap(saved,stockGridSlots)?saved:undefined;
  if(!stockMixerPersistence())return;
  const state=parkedStockGridLatch??emptyStockGridLatch();
- for(const family of gridFamilies)family.restoreLatch(state.enabled,state.pads.find(p=>family.divisions[p])??null);
+ for(const family of gridFamilies)family.restoreLatch(state.enabled,state.pads.find(p=>family.divisions[p]&&gridDraftSlots[p-17]===stockGridSlots[p-17])??null);
  paintGridPerformance();
 }
 function releaseGridFamily(family,cancelled,pad){
@@ -2975,6 +3004,8 @@ function releaseGridFamily(family,cancelled,pad){
 }
 const gridPackSaveButton=el("button",$("viewInfo").parentElement,"grid-pack-save","Save Grid FX Pack");
 gridPackSaveButton.type="button";gridPackSaveButton.hidden=true;gridPackSaveButton.onclick=saveGridFxPack;
+const gridPackDiscardButton=el("button",$("viewInfo").parentElement,"grid-pack-save","Discard Grid FX Draft");
+gridPackDiscardButton.type="button";gridPackDiscardButton.hidden=true;gridPackDiscardButton.onclick=discardGridPackDraft;
 let latchPad,gridEditPad;
 const performancePads=new Map(),cancelPerformancePads=[],gridMutePads=[],cancelGridMutes=[];
 for(let number=1;number<=32;number++){
@@ -3017,10 +3048,12 @@ for(let number=1;number<=32;number++){
        enable().catch(()=>msg("Audio unavailable. Check browser audio permissions."));
      },
      release(cancelled){
-       if(pressedFamily){releaseGridFamily(pressedFamily,cancelled,number);pressedFamily=null;}
+       const owner=gridTypeRedirect.get(number)??pressedFamily;
+       if(owner)releaseGridFamily(owner,cancelled,number);
+       gridTypeRedirect.delete(number);pressedFamily=null;
      }
    });
-   cancelPerformancePads.push({cancel,owner:()=>pressedFamily});
+   cancelPerformancePads.push({cancel,owner:()=>gridTypeRedirect.get(number)??pressedFamily});
  }else{b.disabled=true;b.setAttribute("aria-label","Pad "+number+" · Not implemented");}
 }
 function paintGridMutes(){
@@ -3060,7 +3093,8 @@ function paintGridPerformance(){
    if(audition)pad.dataset.typeAudition="true";else delete pad.dataset.typeAudition;
    const edit=stock&&!audition&&family?.packEdits.get(number),division=edit?.division;
    const label=division!==undefined?(gridTripletDivisions.includes(division)?"1/"+(division/1.5*4)+"T":"1/"+(division*4)):preset?.label??"";
-   const draft=edit&&gridDraftCanonical(edit)!==gridDraftCanonical(gridPackCommittedEdits[number]);
+   const typeDraft=stock&&!audition&&gridDraftSlots[number-17]!==stockGridSlots[number-17];
+   const draft=typeDraft||(edit&&gridDraftCanonical(edit)!==gridDraftCanonical(gridPackCommittedEdits[number]));
    if(draft)pad.dataset.packEdited="true";else delete pad.dataset.packEdited;
    if(edit&&!draft)pad.dataset.packSaved="true";else delete pad.dataset.packSaved;
    pad.textContent=label;
@@ -3072,6 +3106,8 @@ function paintGridPerformance(){
  gridEditPad.disabled=!stock||!stockGridMapReady||gridPackSaveBusy;
  gridPackSaveButton.hidden=!stockGridFxControls()||!gridPackWritable;
  gridPackSaveButton.disabled=cardBusy||gridPackSaveBusy||!gridDraftChanged();
+ gridPackDiscardButton.hidden=!stockGridFxControls()||!gridDraftChanged();
+ gridPackDiscardButton.disabled=cardBusy||gridPackSaveBusy;
  gridEditPad.textContent=stock?"Edit":"";
  gridEditPad.setAttribute("aria-label",stock?"Pad 15 · Edit":"Pad 15 · Not implemented");
  gridEditPad.setAttribute("aria-pressed",String(stock&&gridEditMode));
@@ -3085,6 +3121,7 @@ function cancelPerformanceHolds(){
    for(const pad of cancelPerformancePads)if(pad.owner()===family)pad.cancel();
  // A disabled/unassigned pad can still have a cancelled physical gesture.
  for(const pad of cancelPerformancePads)pad.cancel();
+ gridTypeRedirect.clear();
 }
 function cancelGridPerformanceHolds(){
  cancelPerformanceHolds();
@@ -4673,6 +4710,7 @@ function setCardBusy(value){
  cardBusy=value;for(const id of ["panelSave","save","load","projects","newClearProject"])if($(id))$(id).disabled=value;
 }
 async function save(){if(cardBusy)return;
+ if(stockMixerPersistence()&&gridDraftTypeChanged()){msg("Save Grid FX Pack or discard the type draft before saving project.");return;}
  if(repeatTakes.size){msg("Release the Drum Pads to finish the roll before saving");return;}
  try{
  if(padRoll.pendingPitch){if(cardMode)setCardBusy(true);await padRoll.pendingPitch;}
@@ -4828,6 +4866,7 @@ if(newClearBtn){
  newClearBtn.title="Reset patterns, loops, and tracks to a clean blank project";
  newClearBtn.onclick=()=>{
   if(cardBusy)return;
+  if(stockMixerPersistence()&&gridDraftTypeChanged()){msg("Save Grid FX Pack or discard the type draft first.");return;}
   clearedLabBackup={
    patternLength,stockSwing,bpm:bpm(),steps:structuredClone(steps),tracks:structuredClone(tracks),fillEdits:structuredClone(fillEdits),
    fx,stockGridLatch:snapshotStockGridLatch(),fxRack:rig.fxRack.snapshot(),fxLocks:fxLocks.snapshot(),chorus:structuredClone(chorus),tape:structuredClone(tape),scan,organ:structuredClone(organ),
@@ -4857,6 +4896,7 @@ if(newClearBtn){
 if(undoClearLabBtn){
  undoClearLabBtn.id="undoClearLab";undoClearLabBtn.type="button";undoClearLabBtn.hidden=true;
  undoClearLabBtn.onclick=()=>{
+  if(stockMixerPersistence()&&gridDraftTypeChanged()){msg("Save Grid FX Pack or discard the type draft first.");return;}
   if(cardBusy||!clearedLabBackup)return;
   const b=clearedLabBackup;clearedLabBackup=null;
   cancelSampleRec();stop();cancelAll();clearGridPerformance();cancelDials();rig.resetGridRepeatHistory();

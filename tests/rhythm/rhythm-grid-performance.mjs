@@ -569,3 +569,28 @@ auditor.choose(0,19,1);
 auditor.choose(1,19,0);
 sourceFamily.release(false,19);
 assert.equal(sourceFamily.latchedPad,19,"reverting edited held patch must not remove original latch");
+
+// Edit-mode reassignment is allowed only on a physically held unlatched
+// source pad and an inactive target. Other pads/latches remain untouched.
+const editFamilies=gridFamilyDivisions(DEFAULT_GRID_SLOTS).map(divisions=>new GridPerformance(()=>{},divisions));
+const typeEdit=new GridTypeAudition(editFamilies);
+const editRepeat=editFamilies[0],editGater=editFamilies[2];
+editRepeat.restorePackEdits({17:{division:2},19:{division:8}});
+editRepeat.restoreLatch(true,17);
+editRepeat.press(17);
+assert.equal(typeEdit.commitHeld(0,17,2),false);
+editRepeat.release(true,17);
+editRepeat.press(19);
+editGater.restoreLatch(true,27);
+assert.equal(typeEdit.commitHeld(0,19,2),false);
+editGater.restoreLatch(true,null);
+assert(typeEdit.commitHeld(0,19,2));
+assert.equal(editRepeat.latchedPad,17);
+assert.equal(editRepeat.activePad,17);
+assert.equal(editRepeat.packEdits.get(17).division,2);
+assert(!editRepeat.packEdits.has(19));
+assert(!Object.hasOwn(editRepeat.divisions,19));
+assert.equal(editGater.activePad,19);
+assert.equal(editGater.activeDivision,4);
+editGater.release(false,19);
+assert.equal(editGater.latchedPad,19);

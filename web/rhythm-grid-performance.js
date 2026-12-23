@@ -206,6 +206,20 @@ export class GridTypeAudition {
     next.press(pad);
     return true;
   }
+  commitHeld(index,pad,target){
+    // A permanent draft is never applied over a latched patch. Audition is
+    // available instead; the operator can unlatch and keep the change.
+    if(this.current||index===target||!this.available(index,pad).includes(target))return false;
+    const source=this.families[index],next=this.families[target],preset=gridPreset(GRID_TYPE_CODES[target]);
+    if(!source.isHeld(pad)||source.latchedPad===pad||next.active||Object.hasOwn(next.divisions,pad))return false;
+    source.release(true,pad);
+    const oldDivisions={...source.divisions};delete oldDivisions[pad];source.divisions=oldDivisions;
+    source.packEdits.delete(pad);
+    next.packEdits.delete(pad);
+    next.divisions={...next.divisions,[pad]:preset.value};
+    next.press(pad);
+    return true;
+  }
   finish(restoreSource=false){
     const old=this.current;
     if(!old)return;
