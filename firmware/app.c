@@ -1636,6 +1636,8 @@ static void cb_input(void){
         }
         if(cb_dest_mode==1 && sel){cb_destination=cb_bound((int)cb_destination+sel,7);cb_dirty=1;}
         if(!cb_loading && !cb_editor_frames && (push&(1u<<B_PLAY)))cb_request(CB_EDITOR_AUDIO);
+    }else if(cb_page==CB_DRUM && direct.connected && (k1||k2)){
+        direct_drum_trim(k1,k2);
     }else if(cb_page==CB_DRUM && !direct.connected && cb_direct_view!=2 && (k1||k2)){
         cb_start=cb_bound((int)cb_start+k1,127);cb_length=cb_bound((int)cb_length+k2,127);
         uint8_t edit[]={0xf0,125,67,66,54,cb_drum_track,cb_drum_slot,cb_start,cb_length,0xf7};
