@@ -358,6 +358,7 @@ def valid_snapshot(p):
         pad_length = p.get("pressureBloom", {}).get("length", p["patternLength"])
         return (step_count(p["patternLength"]) and integer(p["bpm"], 40, 240)
             and integer(p.get("swing", 50), 20, 80)
+            and integer(p.get("stockReverbPreset", 2), 1, 8)
             and valid_kit(p["tracks"], p["steps"]) and valid_phrase(p["organLoop"])
             and ("stockGridFxLatch" not in p or valid_stock_grid_latch(p["stockGridFxLatch"]))
             and ("trackTwo" not in p or valid_track_two(p["trackTwo"]))

@@ -83,6 +83,7 @@
 .rhythm-case .track-fx-pads .pad {--ink:#5f6564;font-size:clamp(6px,1.35cqw,11px)}
 .rhythm-case .track-fx-pads .pad[data-send=delay] {--ink:#f5ae88;color:#fff3e6}
 .rhythm-case .track-fx-pads .pad[data-send=reverb] {--ink:#f4e6bf;color:#fff3e6}
+.rhythm-case .track-fx-pads .pad[data-current-preset=true]:not([aria-pressed=true]) {box-shadow:inset 0 0 0 1px var(--ink)}
 .rhythm-case .track-fx-pads .pad[aria-pressed=true] {background:#f8f6eb;color:#242624;box-shadow:inset 0 -3px var(--ink)}
 .rhythm-case .track-fx-pads .pad:focus-visible {outline:2px solid white;outline-offset:1px}
 .rhythm-case .dial[data-send=delay] .mix-dial-value {background:#f5ae88}
