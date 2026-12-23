@@ -530,7 +530,7 @@ class Handler(SimpleHTTPRequestHandler):
             if self.headers.get_content_type() != "application/json" or not 0 < size <= 4096:
                 raise ValueError("Expected a small pack edit")
             record = json.loads(self.rfile.read(size))
-            if (not isinstance(record, dict) or set(record) != {"revision", "edits"}
+            if (not isinstance(record, dict) or set(record) not in ({"revision", "edits"}, {"revision", "edits", "slots"})
                     or not isinstance(record["revision"], str) or not re.fullmatch(r"[a-f0-9]{64}", record["revision"])):
                 raise ValueError("Invalid pack edit revision")
         except (ValueError, RecursionError) as exc:
@@ -544,7 +544,12 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.reply(409, dict(error=str(exc)))
             if record["revision"] != grid_pack_revision(current):
                 return self.reply(409, dict(error="Grid FX pack changed. Reload before saving."))
-            slots = DEFAULT_GRID_SLOTS if current is None else current["slots"]
+            slots = record.get("slots", DEFAULT_GRID_SLOTS if current is None else current["slots"])
+            if not valid_grid_slots(slots):
+                return self.reply(400, dict(error="Invalid Grid FX pack slots"))
+            # Validate parameters against the proposed map, never the old slot
+            # family. Project latches remain untouched and must match layout
+            # on their next explicit save.
             if not valid_grid_pack_edits(record["edits"], slots):
                 return self.reply(400, dict(error="Invalid Grid FX pack edits"))
             value = dict(version=2, slots=slots, edits=record["edits"])

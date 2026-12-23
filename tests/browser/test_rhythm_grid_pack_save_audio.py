@@ -9,13 +9,16 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-from test_rhythm_grid_fx_pack_audio import setup_card, snapshot, write_map
+from test_rhythm_grid_fx_pack_audio import layout_key, setup_card, snapshot, write_map
 from test_song_simulator import call, running
 
 
-def pack_save(url, revision, edits, pack="00_Buddy", project="Buddy Backbeat"):
+def pack_save(url, revision, edits, pack="00_Buddy", project="Buddy Backbeat", slots=None):
     endpoint=url+"/api/simulator/grid-fx-pack?"+urlencode(dict(pack=pack,project=project))
-    req=Request(endpoint,data=json.dumps(dict(revision=revision,edits=edits)).encode(),
+    record=dict(revision=revision,edits=edits)
+    if slots is not None:
+        record["slots"]=slots
+    req=Request(endpoint,data=json.dumps(record).encode(),
                 headers={"Content-Type":"application/json"})
     with urlopen(req,timeout=5) as response:
         return json.load(response)
@@ -69,6 +72,42 @@ class PackSaveApi(unittest.TestCase):
                 pack_save(url,result["stockGridFxPackRevision"],{})
             self.assertEqual(e.exception.code,409)
             self.assertEqual(p.read_bytes(),mapped)
+
+    def test_explicit_slot_type_change_checks_new_family_and_retires_stale_latch(self):
+        with tempfile.TemporaryDirectory() as card, running(card,grid_fx_pack_edits=True) as url:
+            setup_card(card,url)
+            initial=call(url)
+            slots=initial["stockGridFxSlots"]["slots"]
+            latch={"version":2,"enabled":True,"pads":[17],"layout":layout_key(slots)}
+            call(url,dict(revision=initial["revision"],pattern=dict(initial["pattern"],stockGridFxLatch=latch)))
+            old=call(url)
+            revision=old["stockGridFxPackRevision"]
+            changed=slots[:]
+            changed[0]="digitise:1"
+            with self.assertRaises(HTTPError) as e:
+                pack_save(url,revision,{"17":{"division":8}},slots=changed)
+            self.assertEqual(e.exception.code,400)
+            self.assertEqual(call(url),old)
+            invalid=changed[:]
+            invalid[0]="unknown:1"
+            with self.assertRaises(HTTPError) as e:
+                pack_save(url,revision,{},slots=invalid)
+            self.assertEqual(e.exception.code,400)
+            self.assertEqual(call(url),old)
+            result=pack_save(url,revision,{"17":{"params":{"bitcrush":90}}},slots=changed)
+            current=call(url)
+            self.assertEqual(current["stockGridFxSlots"]["slots"],changed)
+            self.assertEqual(current["stockGridFxSlots"]["edits"],{"17":{"params":{"bitcrush":90}}})
+            self.assertEqual(current["pattern"],old["pattern"])
+            self.assertEqual(current["revision"],old["revision"])
+            with self.assertRaises(HTTPError) as e:
+                call(url,dict(revision=current["revision"],pattern=current["pattern"]))
+            self.assertEqual(e.exception.code,409)
+            self.assertEqual(call(url),current)
+            with self.assertRaises(HTTPError) as e:
+                pack_save(url,revision,{},slots=slots)
+            self.assertEqual(e.exception.code,409)
+            self.assertEqual(call(url)["stockGridFxPackRevision"],result["stockGridFxPackRevision"])
 
     def test_read_only_server_refuses_pack_writes(self):
         with tempfile.TemporaryDirectory() as card, running(card) as url:
