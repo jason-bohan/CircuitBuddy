@@ -19,6 +19,9 @@
      the FM-1 keys overdub notes onto the nearest step with the gate they were held for; a
      tap ends the pass. Holding REC undoes the last pass at once (the bridge waits for the
      bar line), unless the part was edited since.
+   - Overdub or Replace per track (K3 on the FM-1 roll, Rhythm REC held + 7/8, AF 117/109/118 4 or 5):
+     a Replace pass clears each step it passes from its first note on, and holding REC puts the
+     cleared notes back (hp_wipe)
    - held-step edits from the Note grid: AA holds a step's note, AC lets it go, and while it
      is held A6 moves its pitch, A7 its velocity, A8 its gate and A9 sets a tied gate
    - parts up to 16 bars (over the bridge a part has no limit): a pass that records notes past
@@ -63,6 +66,15 @@ static uint16_t hp_lease(void){
     return HP_NONE;
 }
 static void hp_give(uint16_t page){if(page<TRACK_POOL && track_used[page]==HP_LEASED)track_used[page]=0;}
+/* Replace (web/jacquard-take.js mode "replace"): from a pass's first note, each step the playhead
+   passes loses the notes it had, unless the pass has played one there. Static RAM, as the part
+   table is full: the slots in Replace (bit = slot), the steps the pass has played, and the notes it
+   cleared (5 bytes: step, pitch, velocity, gate, Scan) on a leased page, so holding REC puts them
+   back. A pass that clears more than a page holds can't be undone. */
+enum { HP_KEPT = TRACK_BLOCK * 2 / 5, HP_PASS_REPLACE = 1, HP_PASS_LOST = 2 };
+static uint8_t hp_replace, hp_written[HP_MAX_BARS * 16 / 8], hp_kept, hp_pass, hp_pass_step;
+static uint16_t hp_kept_page = HP_NONE;
+static void hp_pass_end(void){hp_give(hp_kept_page);hp_kept_page=HP_NONE;hp_kept=0;hp_pass=0;}
 static struct hp_dir *hp_table(int make){
     if(hp_dir_page==HP_NONE){
         if(!make || (hp_dir_page=hp_lease())==HP_NONE)return 0;
@@ -135,6 +147,7 @@ static void hp_clear(void){
         hp_give(d->other_page);
     }
     if(d->rec_slot)hp_lamp(d->rec_slot,HP_IDLE,0);
+    hp_pass_end();
     uint8_t running=d->running;uint16_t pulse=d->pulse;
     hp_give(hp_dir_page);hp_dir_page=HP_NONE;
     if(running){d=hp_table(1);if(d){d->running=running;d->pulse=pulse;}}
@@ -156,6 +169,7 @@ static void hp_show(unsigned slot,unsigned cursor){
         struct hp_part *p=&d->parts[slot-1];
         unsigned bar=hp_bar(d,p);
         if(d->rec_slot==slot)m[4]=d->rec_state;
+        m[5]=(uint8_t)((hp_replace>>slot)&1);
         m[6]=(uint8_t)bar;
         for(unsigned i=0;i<p->count;i++){
             struct hp_note n=*hp_at(p,i);
@@ -191,6 +205,23 @@ static void hp_off(unsigned slot,struct hp_part *p,int all){
     }
 }
 /* The FM-1's REC lamp follows the part's record state, as the bridge reports it. */
+/* Replace: the notes on STEP go, unless this pass has played that step. */
+static void hp_wipe(struct hp_part *p,unsigned step){
+    if(step>=HP_MAX_BARS*16u || (hp_written[step>>3]&(1u<<(step&7))))return;
+    for(unsigned i=p->count;i-->0;){
+        const struct hp_note n=*hp_at(p,i);
+        if(n.step!=step)continue;
+        if(!(hp_pass&HP_PASS_LOST)){
+            if(hp_kept_page==HP_NONE)hp_kept_page=hp_lease();
+            if(hp_kept_page==HP_NONE || hp_kept>=HP_KEPT)hp_pass|=HP_PASS_LOST;
+            else{
+                uint8_t *k=(uint8_t *)track_pcm[hp_kept_page]+5u*hp_kept++;
+                k[0]=n.step;k[1]=n.pitch;k[2]=n.velocity;k[3]=n.gate;k[4]=(uint8_t)hp_scan_get(p,i);
+            }
+        }
+        if(!hp_remove(p,i))hp_pass|=HP_PASS_LOST;
+    }
+}
 static int hub_wts_commit(struct hp_part *p);   /* hub-layout.h: bar 1 onto the Rhythm's track 7 */
 static int hp_wts(unsigned slot);
 static void hp_rec_state(struct hp_dir *d,unsigned slot,unsigned state){
@@ -200,6 +231,8 @@ static void hp_rec_state(struct hp_dir *d,unsigned slot,unsigned state){
     if(state==HP_RECORDING && !(d->rec_slot==slot && d->rec_state==HP_RECORDING)){
         d->undo_slot=(uint8_t)slot;d->undo_count=d->parts[slot-1].count;
         d->undo_bars=d->parts[slot-1].bars;d->rec_notes=0;
+        hp_pass_end();memset(hp_written,0,sizeof hp_written);
+        hp_pass=(uint8_t)((hp_replace>>slot)&1);hp_pass_step=(uint8_t)(d->parts[slot-1].pos/6u);
     }
     if(state!=HP_RECORDING)memset(d->held,0,sizeof d->held);
     d->rec_slot=(uint8_t)slot;d->rec_state=(uint8_t)state;
@@ -209,9 +242,24 @@ static void hp_rec_state(struct hp_dir *d,unsigned slot,unsigned state){
 }
 static void hp_undo(struct hp_dir *d,unsigned slot){
     struct hp_part *p=&d->parts[slot-1];
-    if(d->undo_slot!=slot || d->undo_count==HP_NONE || d->undo_count>p->count){direct_status("Nothing to undo");return;}
+    const unsigned replaced=hp_pass&HP_PASS_REPLACE;
+    if(d->undo_slot!=slot || d->undo_count==HP_NONE || (!replaced && d->undo_count>p->count) || (hp_pass&HP_PASS_LOST)){
+        direct_status("Nothing to undo");return;
+    }
     hp_off(slot,p,1);
-    while(p->count>d->undo_count)hp_remove(p,p->count-1);
+    if(replaced){   /* the pass's notes are the ones on the steps it played; then the cleared notes return */
+        for(unsigned i=p->count;i-->0;){
+            const unsigned st=hp_at(p,i)->step;
+            if(st<HP_MAX_BARS*16u && (hp_written[st>>3]&(1u<<(st&7))))hp_remove(p,i);
+        }
+        for(unsigned k=0;k<hp_kept;k++){
+            const uint8_t *e=(const uint8_t *)track_pcm[hp_kept_page]+5u*k;
+            if(!hp_add(p,(struct hp_note){e[0],e[1],e[2],e[3]})){direct_status("Track RAM full");break;}
+            hp_scan_put(p,p->count-1u,e[4]);
+        }
+        hp_pass_end();
+    }
+    else while(p->count>d->undo_count)hp_remove(p,p->count-1);
     if(d->undo_bars>=1 && d->undo_bars<p->bars){p->bars=d->undo_bars;p->pos%=(uint16_t)(p->bars*96u);}
     d->undo_count=HP_NONE;
     direct_status("Undid last take");
@@ -224,7 +272,13 @@ static int hp_gesture(unsigned v){return hp_rec(cb_slot_number,v);}
 /* The same for the slot in front: FM-1 REC (AF 117) or the Rhythm's REC on a synth slot (AF 109,
    1 tap, 3 arm), as web/engine-slots.js record() does over the bridge. */
 static int hp_rec(unsigned slot,unsigned v){
-    if(!direct.connected || slot<1 || slot>7 || !hp_plays(slot) || (v!=1 && v!=3 && v!=6))return 0;
+    if(!direct.connected || slot<1 || slot>7 || !hp_plays(slot) || (v!=1 && v!=3 && v!=4 && v!=5 && v!=6))return 0;
+    if(v==4 || v==5){   /* K3 on the roll, or Rhythm REC held + 7/8: Overdub or Replace for this track */
+        if(v==5)hp_replace|=(uint8_t)(1u<<slot);else hp_replace&=(uint8_t)~(1u<<slot);
+        direct_status(v==5?"Replace":"Overdub");
+        if(cb_page==CB_ROLL && hub_focus==slot)hp_show(slot,127);
+        return 1;
+    }
     if(hpf_busy()){direct_status("Saving parts");return 1;}
     struct hp_dir *d=hp_table(1);
     if(!d){direct_status("Track RAM full");return 1;}
@@ -245,6 +299,14 @@ static void hp_key(unsigned pitch,unsigned velocity){
         if(t>=p->bars*16u){
             if(t<HP_MAX_BARS*16u)p->bars=(uint8_t)(t/16u+1);  /* a growing pass: the part takes a bar more */
             else t%=p->bars*16u;
+        }
+        if(hp_pass&HP_PASS_REPLACE){
+            if(!d->rec_notes){   /* the pass's first note: the steps already passed are punched too */
+                const unsigned loop=p->bars*16u,from=hp_pass_step%loop;
+                for(unsigned k=0,s=from;k<loop && s!=t%loop;k++,s=(s+1)%loop)hp_wipe(p,s);
+            }
+            hp_wipe(p,t);
+            if(t<HP_MAX_BARS*16u)hp_written[t>>3]|=(uint8_t)(1u<<(t&7));
         }
         d->rec_notes=1;
         for(unsigned h=0;h<HP_HELD;h++)if(!d->held[h].pitch){
@@ -364,10 +426,11 @@ static void hp_section_cue(unsigned v);
 static int hp_event(unsigned status,unsigned key,unsigned v){
     if(status==0xaf && key==119 && (v<9 || v-8u!=hub_focus))hp_drop_focus();
     if(status==0xaf && key==120 && direct.connected){hp_section_cue(v);return 1;}
-    if(status==0xaf && key==109 && (v==1 || v==3))return hp_rec(hub_focus,v);
+    if(status==0xaf && key==109 && (v==1 || v==3 || v==4 || v==5))return hp_rec(hub_focus,v);
     /* AF 118, Buddy Grid's record notice for Track 2's WTS (rhythm-companion/grid.c: 1 armed, 2 capture
        off, 3 REC + PLAY), as web/jacquard-live.js gesture(v,"cr") takes it: 1 arms or ends a pass, 2 ends
        one, 3 arms. A pass that ends writes bar 1 to track 7 (hub_wts_commit). */
+    if(status==0xaf && key==118 && hub_focus==1 && (v==4 || v==5))return hp_rec(1,v);
     if(status==0xaf && key==118 && hub_focus==1 && (v==1 || v==2 || v==3)){
         struct hp_dir *d=hp_table(0);
         const unsigned busy=d && d->rec_slot==1 && d->rec_state!=HP_IDLE;
@@ -480,6 +543,7 @@ static void hp_clock(unsigned status){
             else p->pos=0;
         }
         hp_off(s,p,0);
+        if((hp_pass&HP_PASS_REPLACE) && d->rec_state==HP_RECORDING && d->rec_slot==s && d->rec_notes && !(t%6))hp_wipe(p,t/6);
         if(!p->count || !hp_plays(s) || t%6)continue;
         for(unsigned i=0;i<p->count;i++){
             struct hp_note n=*hp_at(p,i);
@@ -496,7 +560,7 @@ static void hp_clock(unsigned status){
         }
     }
 }
-/* Host test values (app_expect "hub_part_..."): notes, plays, rec, the part in front's bars and
+/* Host test values (app_expect "hub_part_..."): notes, plays, rec, replace (the part in front), the part in front's bars and
    the bar it shows, and its first note's pitch, velocity and gate (-1 without one); gate_P and
    vel_P for pitch P on step 1 of the bar shown, and step1 for how many notes that step holds. */
 static int hp_is(const char *a,const char *b){while(*a && *a==*b){a++;b++;}return *a==*b;}   /* no C library on the FM-1 */
@@ -504,6 +568,7 @@ static int hp_probe(const char *what){
     struct hp_dir *d=hp_table(0);
     if(hp_is(what,"notes"))return (int)hp_total();
     if(hp_is(what,"file"))return hpf_phase();
+    if(hp_is(what,"replace"))return hub_focus>=1 && hub_focus<8?(hp_replace>>hub_focus)&1:-1;
     if(!d)return hp_is(what,"plays") || hp_is(what,"rec")?0:-1;
     if(hp_is(what,"plays"))return d->plays_lo+256*d->plays_hi;
     if(hp_is(what,"rec"))return d->rec_state;
