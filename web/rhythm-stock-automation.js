@@ -35,3 +35,21 @@ export class StockMacroClearGesture{
     this.done=true;return "automation";
   }
 }
+
+// Track actual lane visits, not the global transport cursor. Writes only
+// audible visits (not events scheduled ahead of the audio clock).
+export class StockMacroLiveCapture{
+  constructor(lane,now){this.lane=lane;this.lastAt=now;this.points={};}
+  turn(index,value){this.points[index]=value;}
+  due(visits,now){
+    const columns=visits.filter(visit=>visit.at>this.lastAt&&visit.at<=now).map(visit=>visit.column);
+    this.lastAt=Math.max(now,this.lastAt);
+    return columns;
+  }
+  release(index){delete this.points[index];}
+  get active(){return Object.keys(this.points).length>0;}
+}
+export function writeStockMacroPoints(step,points){
+  if(!Object.entries(points).some(([key,value])=>step.stockMacroAutomation?.[key]!==value))return step;
+  return {...step,stockMacroAutomation:{...step.stockMacroAutomation,...points}};
+}

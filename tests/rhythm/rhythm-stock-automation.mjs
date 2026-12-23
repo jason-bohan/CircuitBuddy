@@ -1,5 +1,5 @@
 import {strict as assert} from "node:assert";
-import {validStockMacroAutomation,stockMacroAt,applyStockMacroPoint,clearStockMacroPoint,StockMacroClearGesture} from "../../web/rhythm-stock-automation.js";
+import {validStockMacroAutomation,stockMacroAt,applyStockMacroPoint,clearStockMacroPoint,StockMacroClearGesture,StockMacroLiveCapture,writeStockMacroPoints} from "../../web/rhythm-stock-automation.js";
 
 const base=[64,0,127,64,0,0,127,0];
 assert(validStockMacroAutomation({"0":100,"1":30,"7":127}));
@@ -30,3 +30,18 @@ const reset=new StockMacroClearGesture(120);
 assert.equal(reset.turn(1),"default");
 assert.equal(reset.turn(-120),null);
 console.log("Clear Macro only deletes the selected point and requires 20% counterclockwise travel");
+
+const recording=new StockMacroLiveCapture(3,1.2);
+recording.turn(0,117);
+recording.turn(1,13);
+const visits=[{column:7,at:1},{column:6,at:1.5},{column:5,at:2},{column:4,at:2.5}];
+assert.deepEqual(recording.due(visits,1.9),[6]);
+assert.deepEqual(recording.due(visits,2),[5]);
+assert.deepEqual(recording.due(visits,2.1),[]);
+assert.deepEqual(recording.due(visits,2.4),[]);
+assert.deepEqual(recording.due(visits,2.5),[4]);
+const rest={on:false,velocity:90,repeats:1,stockMacroAutomation:{7:30}};
+assert.deepEqual(writeStockMacroPoints(rest,recording.points),{...rest,stockMacroAutomation:{0:117,1:13,7:30}});
+recording.release(0);assert.deepEqual(recording.points,{1:13});
+recording.release(1);assert(!recording.active);
+console.log("Live record respects reverse lane visits, audible clock, rests and untouched points");
