@@ -19,13 +19,25 @@ concurrency:
 jobs:
   iphoneos:
     name: Unsigned iPhone device build
-    runs-on: macos-26
-    timeout-minutes: 15
+    # GitHub's macOS arm64 pool (macos-26, macos-15) has been dropping queued jobs
+    # after 15 minutes with "not acquired by Runner of type hosted" (Dec 15-23).
+    # The Intel pool cross-builds the same arm64 iPhone app; the gate below still
+    # refuses anything older than Xcode 26 / iPhoneOS 26.
+    runs-on: macos-15-intel
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with:
           submodules: true
           persist-credentials: false
+
+      - name: Select the newest installed Xcode 26
+        run: |
+          set -euo pipefail
+          ls -d /Applications/Xcode*.app
+          xcode="$(ls -d /Applications/Xcode_26*.app | sort -V | tail -n 1)"
+          test -n "$xcode"
+          echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"
 
       - name: Check Xcode and iPhoneOS SDK
         run: |
