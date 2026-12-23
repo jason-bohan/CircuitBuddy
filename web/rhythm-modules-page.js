@@ -19,6 +19,7 @@ const pads = Array.from({length: 32}, (_, i) => {
 });
 const messages = {
   disconnected: "Circuit Rhythm MIDI input and output are not connected.",
+  connecting: "Waiting for MIDI access…",
   ambiguous: "More than one Rhythm port or mismatched ports. Connect just one Rhythm directly by USB.",
   unsupported: "This map requires Arrhythmia firmware build 7474.",
   "open-picker": "Open the module picker on the Rhythm (Shift + Sample Rec).",
@@ -31,7 +32,7 @@ const messages = {
   changed: "The picker changed during the read. Checking again…",
   busy: "Waiting for the bridge's current file operation to finish.",
 };
-let access, timer, controller, activePair, connecting = false;
+let access, timer, controller, activePair, pendingAccess;
 function render(result) {
   const known = result.state === "ready" || result.state === "empty";
   const list = result.pads || [];
@@ -89,6 +90,7 @@ function changed() {
   if (access && !samePair(activePair, chooseRhythmPair(access))) scan();
 }
 function disconnect() {
+  pendingAccess = null;
   cancel();
   if (access) access.removeEventListener("statechange", changed);
   access = null;
@@ -98,26 +100,29 @@ function disconnect() {
   render({state: "disconnected", message: "Not observing the Rhythm."});
 }
 connect.addEventListener("click", async () => {
-  if (connecting) return;
-  if (access) { disconnect(); return; }
+  if (pendingAccess || access) { disconnect(); return; }
   if (!navigator.requestMIDIAccess) {
     render({state: "disconnected", message: "Open the local page in a Web MIDI browser, such as Chrome or Edge."});
     return;
   }
-  connecting = true;
-  connect.disabled = true;
+  // Web MIDI cannot dismiss a permission prompt on cancel or pagehide.
+  const request = pendingAccess = Symbol();
+  connect.textContent = "Cancel";
+  render({state: "connecting"});
   try {
-    access = await navigator.requestMIDIAccess({sysex: true});
+    const granted = await navigator.requestMIDIAccess({sysex: true});
+    if (pendingAccess !== request) return;
+    access = granted;
     access.addEventListener("statechange", changed);
     connect.textContent = "Disconnect";
     refresh.disabled = false;
     scan();
   } catch {
+    if (pendingAccess !== request) return;
     disconnect();
     render({state: "disconnected", message: "MIDI access was not granted. Allow SysEx MIDI and try again."});
   } finally {
-    connecting = false;
-    connect.disabled = false;
+    if (pendingAccess === request) pendingAccess = null;
   }
 });
 refresh.addEventListener("click", scan);
