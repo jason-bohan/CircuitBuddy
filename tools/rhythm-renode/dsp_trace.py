@@ -411,6 +411,39 @@ def summarize_ops(ops, values=True):
     return {"reads": dict(reads.most_common()), "reads_nonzero": dict(nonzero), "writes": writes, "unknown": unknown}
 
 
+def boot_loads(fb):
+    """Yield (last burst index, select, bytes) for complete bootstrap loads.
+
+    A recorder gap can cut even a 24-bit word. Join only under a known select
+    and stop at the declared length, leaving later replay transfers untouched.
+    """
+    boundaries = {"D8+", "D8-", "D9+", "D9-", "D0+", "D0-", "D="}
+    consumed = -1
+    for start, (pre, burst) in enumerate(fb):
+        if start <= consumed:
+            continue
+        select = select_of(pre)
+        if not select and len(burst) < 30:
+            continue
+        data = []
+        for end in range(start, len(fb)):
+            edges, part = fb[end]
+            if end > start and (not select or not boundaries.isdisjoint(edges)):
+                break
+            data.extend(part)
+            if len(data) < 6:
+                continue
+            count, address = (word["mosi"] for word in frames(data[:6]))
+            if count < 8 or address >= 0x10000:
+                break
+            size = 3 * (count + 2)
+            if len(data) >= size:
+                if len(data) == size:
+                    consumed = end
+                    yield end, select, data
+                break
+
+
 def decode_events(events, show: int = 12, hide_values=("boot",)):
     fb_all = framed_bursts(events)
     strobe = find_strobe(fb_all)
@@ -431,12 +464,11 @@ def decode_events(events, show: int = 12, hide_values=("boot",)):
             if len(sample) < show and marker not in hide_values:
                 sample.append(" ".join(f"{x['mosi']:06x}/{x['miso']:06x}" for x in fr[:6]) + (" ..." if len(fr) > 6 else ""))
         boots = []
-        for pre, b in fb:                   # a bootstrap load is one long transfer: count, address, count words
-            if len(b) >= 30 and len(b) % 3 == 0:
-                w = [x["mosi"] for x in frames(b)]
-                if w[0] + 2 == len(w) and w[1] < 0x10000:
-                    boots.append((0, w[0], w[1], select_of(pre)))
-        if not boots and nbytes > 3000:
+        for _, select, data in boot_loads(fb):
+            count, address = (word["mosi"] for word in frames(data[:6]))
+            boots.append((0, count, address, select))
+        # The unframed heuristic must not undo a chip-select boundary.
+        if not boots and nbytes > 3000 and not any(select_of(pre) for pre, _ in fb):
             boots = [(i, c, a, None) for i, c, a in bootstrap_blocks(words)]
         report.append({"marker": marker, "start_us": start, "bytes": nbytes, "bursts": len(bs),
                        "burst_sizes": dict(sizes.most_common(8)), "first_byte_of_burst": dict(first.most_common(8)),
@@ -526,29 +558,19 @@ def extract(events, with_transfers=False):
     """A recorder trace -> each core's bootstrap stream and core 0's later frames, as the step 5 harness reads them
     (tools/rhythm-dsp-emu). Returns ({core: [u24 words]}, [(us, is_command, word)], {core: [us of each boot word]}).
 
-    A bootstrap load is one transfer of count, address and count words under PD9 (core 0) or PD8 (core 1). Every
+    A bootstrap load is a count, address and count words under PD9 (core 0) or PD8 (core 1). Every
     3-byte frame after the last load goes to core 0; a frame is a command when the strobe came before its transfer
     and it is the transfer's first frame."""
     fb = framed_bursts(events)
     strobe = find_strobe(fb)
     boots, times, last = {0: [], 1: []}, {0: [], 1: []}, -1
-    for i, (pre, b) in enumerate(fb):
-        core = CORE_OF_SELECT.get(select_of(pre))
-        if core is None or len(b) % 3:
+    for i, select, data in boot_loads(fb):
+        if select is None:
             continue
-        w = [x["mosi"] for x in frames(b)]
-        t = [b[3 * k][1] for k in range(len(w))]
-        if len(w) == 1 and i + 1 < len(fb) and select_of(fb[i + 1][0]) is None and not len(fb[i + 1][1]) % 3:
-            # Core 1's long load can come as two transfers under one select: the count alone, then the
-            # address and the words (7474, 2026-12-22: 1 frame, then 14188 with PD8 still low).
-            nb = fb[i + 1][1]
-            w += [x["mosi"] for x in frames(nb)]
-            t += [nb[3 * k][1] for k in range(len(nb) // 3)]
-            i += 1
-        if len(w) >= 10 and w[0] + 2 == len(w) and w[1] < 0x10000:
-            boots[core].extend(w)
-            times[core].extend(t)
-            last = i
+        core = CORE_OF_SELECT[select]
+        boots[core].extend(x["mosi"] for x in frames(data))
+        times[core].extend(b[1] for b in data[::3])
+        last = i
     after, transfers = [], []
     for pre, b in fb[last + 1:]:
         for k, x in enumerate(frames(b)):
