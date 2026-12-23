@@ -51,6 +51,7 @@ class IPhoneSourcePackage(unittest.TestCase):
             output = subprocess.check_output([binary], cwd=target, input=stream).decode()
             for label in ("BUDDY PLAY", "Blunt", "Cutoff", "Stereo Pairs", "Voices", "E4 · Tail"):
                 self.assertIn(" " + label + "\n", output)
+            self.assertIn("Loop · Poly · Pad · Pack 5", output)
 
             sample = frame(16, 1, 0) + frame(17, 8, 1, 1, 1, 0) + frame(21, 46, 5, 0, 0, 0, 2, 39, 7, 0, 0, 3, 0)
             output = subprocess.check_output([binary], cwd=target, input=sample).decode()
