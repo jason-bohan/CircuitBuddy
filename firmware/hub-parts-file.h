@@ -545,8 +545,8 @@ static void hpf_poll(void){
     }
     /* A load waits for a stopped transport, a Tracks 2-8 slot or Kit in front.
        A first Kit visit can have a layout on the card even without one in RAM. */
-    if(!f->load_pending || direct.job!=DR_IDLE || direct.quiet || cb_led_transport || !direct.known_project ||
-       ((hub_focus<1 || hub_focus>7) && cb_page!=CB_KIT && !hub_layout_in_front()))return;
+    if(!f->load_pending || direct.job!=DR_IDLE || direct.quiet || direct.kit_pending || direct.wanted || cb_led_transport || !direct.known_project ||
+       ((hub_focus<1 || hub_focus>7) && !hub_layout_in_front()))return;
     if(f->load_pending==2){f->load_pending=0;hpf_start_read(f,f->tried);return;}
     f->load_pending=0;
     f->phase=HPF_LOAD_SETTINGS;f->pack=direct.pack;f->project=(uint8_t)direct.project;
