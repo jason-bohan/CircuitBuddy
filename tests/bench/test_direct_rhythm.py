@@ -273,6 +273,35 @@ class DirectRhythm(unittest.TestCase):
                            frame(PREFIX + [4]) + ["expect direct_job 3", "wait 4200", "expect direct_job 0"])
         self.assertIn(PREFIX + [1] + nib(0) + [3, 1, 9, 2, 247], sent)
 
+    def test_warm_unsaved_slot_never_borrows_the_only_saved_project(self):
+        """One cable session and one directory entry throughout A → unsaved B → A."""
+        tap = ["usbh midi AF 77 01", "wait 50", "expect direct_job 1"]
+        directory = settings() + listing(3, 4, "A.ncs")
+        read_a = (tap + settings() +
+                  listing(5, 37, "A Kick.wav") + file_read(5, 37, kick_wave()) +
+                  ["expect direct_view 1", "expect direct_slot 37",
+                   f"expect direct_title {title_checksum('A Kick.wav')}"])
+        hidden = ["expect direct_view 2", "expect direct_job 0"]
+        kit = ["usbh midi AF 74 01", "wait 50", "expect cb_page 11"]
+        no_kit = ["expect dock_kit_ready 0", "expect dock_kit_name0 0"]
+        kit_a = (kit + directory + file_read(3, 4, native_project(37)) + listing(5, 37, "A Kick.wav") +
+                 ["expect dock_kit_ready 1", f"expect dock_kit_name0 {title_checksum('A Kick.wav')}"])
+        sent = self.replay(LOADED + kit_a + read_a +
+                           ["usbh midi CF 49 00", "wait 30"] + hidden +
+                           ["usbh midi CF 09 00", "wait 30"] + tap + directory + hidden +
+                           ["wait 300"] + kit + directory + no_kit +
+                           ["wait 300"] + LOAD_A + kit_a + read_a)
+        # B can list projects for both views but cannot open A or write anything.
+        projects = [11, 3, 1, 2]
+        names = [11, 5, 1, 2]
+        # Sample reuses the project map from Finger Drums but requests the current names again.
+        visit_a = [projects, [1] + nib(0) + [3, 1, 4, 2], names, names,
+                   [1] + nib(0) + [5, 1, 37, 2]]
+        expected = []
+        for body in visit_a + [projects, projects] + visit_a:
+            expected += [[64], body, [65]]
+        self.assertEqual([msg[7:-1] for msg in sent if msg[:7] == PREFIX], expected)
+
     def test_reconnect_never_guesses_the_project_from_the_saved_listing(self):
         """#520: A, unplug, plug back. Whatever the Rhythm now plays (A again, an unsaved B, or
         nothing told), the FM-1 shows no sample until the Rhythm names its project, even when
