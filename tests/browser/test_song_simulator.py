@@ -665,7 +665,7 @@ AudioRig.prototype.setRhythmSends = function(lane, sends) {
                 delay = pads.get_by_role("button", name="Pad 11 · Eighth-note Delay")
                 room = pads.get_by_role("button", name="Pad 18 · Small Room Reverb")
                 expect(pads.get_by_role("button")).to_have_count(32)
-                expect(pads.get_by_role("button", name="Pad 1 · Not implemented")).to_be_disabled()
+                expect(pads.get_by_role("button", name="Pad 1 · Slapback Fast")).to_be_enabled()
                 expect(delay).to_have_attribute("aria-pressed", "true")
                 self.assertEqual(page.evaluate("sendEdits"), [])
                 page.get_by_role("slider", name="Track 2 delay send").press("End")

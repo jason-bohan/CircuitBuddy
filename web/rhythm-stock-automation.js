@@ -13,6 +13,20 @@ export function applyStockMacroPoint(current,step,muted=false){
   return !muted&&step?.stockMacroAutomation?{...current,...step.stockMacroAutomation}:current;
 }
 
+// A manual preview has no transport history. Use the initial traversal of
+// the configured range; Random and out-of-range previews use local points
+// only rather than inventing a predecessor. The scheduler remains unchanged.
+export function stockPreviewMacroPoints(readStep,column,{start,end},order){
+  if(column<start||column>end||order==="random")return applyStockMacroPoint({},readStep(column));
+  let points={};
+  if(order==="reverse"){
+    for(let c=end;c>=column;c--)points=applyStockMacroPoint(points,readStep(c));
+  }else{
+    for(let c=start;c<=column;c++)points=applyStockMacroPoint(points,readStep(c));
+  }
+  return points;
+}
+
 // Copy on write: other macro points and the step trigger stay intact.
 export function clearStockMacroPoint(step,index){
   if(!Object.hasOwn(step.stockMacroAutomation??{},index))return step;
@@ -57,12 +71,13 @@ export function writeStockMacroPoints(step,points){
 export function validStockMixerAutomation(points){
   return points!==null&&typeof points==="object"&&!Array.isArray(points)&&
     Object.keys(points).length>0&&Object.entries(points).every(([key,value])=>
-      Number.isInteger(value)&&(key==="volume"?value>=0&&value<=127:key==="pan"&&value>=-100&&value<=100));
+      Number.isInteger(value)&&(["volume","delay","reverb"].includes(key)?value>=0&&value<=127:key==="pan"&&value>=-100&&value<=100));
 }
 export function stockMixerAudioPoint(points){
   const result={};
   if(points.volume!==undefined)result.volume=points.volume;
   if(points.pan!==undefined)result.pan=points.pan/100;
+  for(const kind of ["delay","reverb"])if(points[kind]!==undefined)result[kind]=points[kind];
   return result;
 }
 

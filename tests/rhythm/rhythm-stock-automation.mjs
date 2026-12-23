@@ -46,10 +46,10 @@ recording.release(0);assert.deepEqual(recording.points,{1:13});
 recording.release(1);assert(!recording.active);
 console.log("Live record respects reverse lane visits, audible clock, rests and untouched points");
 
-assert(validStockMixerAutomation({volume:127,pan:-100}));
-for(const bad of [{},{pan:-101},{volume:128},{pan:true},{volume:3.5},{delay:4},null,[]])
+assert(validStockMixerAutomation({volume:127,pan:-100,delay:0,reverb:127}));
+for(const bad of [{},{pan:-101},{volume:128},{pan:true},{volume:3.5},{delay:128},{reverb:-1},{delay:true},null,[]])
   assert(!validStockMixerAutomation(bad));
-assert.deepEqual(stockMixerAudioPoint({volume:40,pan:-100}),{volume:40,pan:-1});
+assert.deepEqual(stockMixerAudioPoint({volume:40,pan:-100,delay:0,reverb:127}),{volume:40,pan:-1,delay:0,reverb:127});
 const mixRest={on:false,velocity:96,repeats:1,stockMixerAutomation:{pan:27},stockMacroAutomation:{0:80}};
 const mixed=writeStockMixerPoints(mixRest,{volume:50});
 assert.deepEqual(mixed,{...mixRest,stockMixerAutomation:{volume:50,pan:27}});
