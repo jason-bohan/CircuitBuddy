@@ -843,7 +843,9 @@ static void cb_roll_jump_cr(void){
 static int hp_gesture(unsigned v);   /* hub-parts.h: REC on Tracks 2-8 without the bridge */
 static void hp_key(unsigned pitch,unsigned velocity);
 static int hub_layout_gesture(unsigned v);   /* hub-layout.h: the kit's record modes without the bridge */
+static int hub_transport_play(void);   /* hub-transport.h: FM-1 Play leads the Rhythm's clock on the hub */
 static void cb_gesture(unsigned v){
+    if(v==2 && hub_transport_play())return;
     if((cb_page==CB_KIT || cb_page==CB_DRUM) && hub_layout_gesture(v))return;   /* on the hub, the dock view too */
     if(cb_page==CB_KIT && cb_direct_kit)return; /* read-only dock view */
     if(cb_page!=CB_KIT && cb_page!=CB_DRUM && hp_gesture(v))return;
@@ -1077,6 +1079,7 @@ static void modules_reply(const uint8_t *p,unsigned n);
 #include "hub-parts-file.h"
 #include "hub-library.h"
 #include "hub-layout.h"
+#include "hub-transport.h"
 
 /* Additive logical Buddy Play snapshot, same values as the FM-1 rings and
    native voice allocator. Every payload fits one logical display fragment. */
@@ -1147,6 +1150,7 @@ static void cb_poll_inputs(void){
             else if(status<240 && kd==176 && (note==120 || note==123))
                 for(unsigned p=0;p<75;p++)cb_led_notes[p]&=(uint16_t)~(1u<<ch);
         }
+        if(status>=248 && from==TO_USB && hub_transport_in(status))continue;
         if(status>=248){cb_led_realtime(status);bass_clock(status);vz_clock(status);hp_clock(status);hub_layout_clock(status);continue;}
         /* Legacy channel 15 carries the primary WTS stream, not Track 8. */
         if(track_two_bass_armed && status<240 && (status&15)==14)continue;
@@ -2642,6 +2646,8 @@ int app_expect(const char *what,int *got){
     else if(!strcmp(what,"bp_ready"))*got=direct.bp_ready;
     else if(!strncmp(what,"hub_part_",9))*got=hp_probe(what+9);
     else if(!strncmp(what,"hub_rack_",9))*got=hpf_rack_probe(what+9);
+    else if(!strcmp(what,"hub_transport_lead"))*got=hub_transport_lead();
+    else if(!strcmp(what,"led_playing"))*got=(int)cb_led_transport;
     else if(!strcmp(what,"knob_slot0"))*got=bp_ks.slot[0];
     else if(!strcmp(what,"knob_gen0"))*got=bp_ks.gen[0];
     else if(!strcmp(what,"knob_slot1"))*got=bp_ks.slot[1];
