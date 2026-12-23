@@ -56,7 +56,7 @@ function kitPcmAtDeviceRate(wav,{rate,count,pcmOffset},frames){
 
 // Following a native Rhythm project keeps its playback unchanged. The separate
 // FM-1 kit bank gets device-rate copies for routed kit hits.
-export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onConfirmedReload=null){
+export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onConfirmedReload=null,onPackChange=()=>{}){
   let pack,rows=[],tracks=[],epoch=0,selected=-1,running=false,queued=Promise.resolve(),audition;
   const peaks=new Map(),miniatures=new Map();
   let mappedSlots=[],readingMiniature=false,projectName="";
@@ -74,6 +74,7 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
   const fmReady=()=>fm && fm.state==="connected" && typeof fm.send==="function";
   const output=()=>[...access.outputs.values()].find(p=>isRhythm(p)&&p.state==="connected");
   const isSettings=d=>d.length>=27 && [240,0,32,41,1,99,9].every((v,i)=>d[i]===v);
+  const isCompleteSettings=d=>isSettings(d) && d[d.length-1]===247 && d[25]<32;
   let channels=[],saving=false;
   const sampleCache=new Map();
   async function sourceWave(id,slot){
@@ -90,7 +91,7 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
     await input.open();
     return new Promise((resolve,reject)=>{
       const finish=()=>{clearTimeout(timer);input.removeEventListener("midimessage",got);};
-      function got({data}){if(isSettings(data) && (!requireComplete || data[data.length-1]===247)){finish();resolve({id:data[25],channels:[...data.slice(7,15)]});}}
+      function got({data}){if(isSettings(data) && (!requireComplete || data[data.length-1]===247)){finish();resolve({id:data[25],channels:[...data.slice(7,15)],complete:data[data.length-1]===247});}}
       const timer=setTimeout(()=>{finish();reject(Error("Could not read the active Rhythm pack."));},2500);
       input.addEventListener("midimessage",got);
       try{port.send([240,0,32,41,1,99,73,247]);}catch(e){finish();reject(e);}
@@ -186,6 +187,14 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
   function stop(restorePreview=true){retireFmKit();fmKitRefs=null;confirmedReload=reloadInFlight=null;kitEntry=null;projectName="";mappedSlots=[];miniatures.clear();extraKit=null;sampleCache.clear();mapActive=false;heldMask=0;endPreview(restorePreview);epoch++;selected=-1;selectedSlot=-1;loadingRow=false;tracks=[];peaks.clear();binding=null;onBinding();pendingRow=undefined;bindingInProgress=false;synthSelected=false;}
   function forget(restorePreview=true){stop(restorePreview);localStorage.removeItem(bindingKey);}
   const follow=(id,project,firstRow)=>followProject(id,project,firstRow);
+  function packMismatchError(message,device){
+    const error=Error(message);
+    if(device?.complete && Number.isInteger(device.id) && device.id>=0 && device.id<32){
+      error.packChanged=true;
+      onPackChange({packChanged:true,pack:device.id});
+    }
+    return error;
+  }
   async function followProject(id,project,firstRow){
     // Only an explicit Follow can consume this observation. Stop, a newer
     // project message, another Follow, or a port loss invalidates the attempt.
@@ -194,7 +203,7 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
     try{
       let device=await settings(!!reset);
       if(current!==epoch)return;
-      if(device.id!==id)throw Error("Open the saved project's pack on the Rhythm.");
+      if(device.id!==id)throw packMismatchError("Open the saved project's pack on the Rhythm.",device);
       const list=await rhythmDirectory(access,id),image=await fetchRhythmProject(access,id,project);
       if(current!==epoch)return;
       if(image.length!==0x29484||String.fromCharCode(...image.slice(0,4))!=="RUSE")
@@ -203,7 +212,7 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
       // Settings confirms the pack, not which project slot has applied.
       device=await settings(true);
       if(current!==epoch)return;
-      if(device.id!==id)throw Error("Rhythm pack changed. Follow its current project.");
+      if(device.id!==id)throw packMismatchError("Rhythm pack changed. Follow its current project.",device);
       channels=device.channels;pack=id;rows=list;
       // Native session: eight sample slots, then per-track macro records (41 bytes each).
       tracks=Array.from({length:8},(_,i)=>({slot:image[0x28cec+i],
@@ -243,7 +252,7 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
     forget();const current=epoch,list=await rhythmDirectory(access,id),device=await settings();
     if(current!==epoch)return;
     if(!list.length)throw Error("This pack has no samples.");
-    if(device.id!==id)throw Error("Choose the pack currently active on the Rhythm.");
+    if(device.id!==id)throw packMismatchError("Choose the pack currently active on the Rhythm.",device);
     channels=device.channels;
     if(channels.some(v=>v>15)||new Set(channels).size!==8)throw Error("Each Rhythm track needs its own MIDI channel for kit follow.");
     const port=output();if(!port)throw Error("Connect the Rhythm.");
@@ -281,16 +290,17 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
     settings(true).then(device=>{
       if(kitEntry!==entry || binding!==expected)return;
       if(!Number.isInteger(device.id) || device.id<0 || device.id>=32){unavailable();return;}
-      if(device.id!==expected.pack){packChanged();return;}
+      if(device.id!==expected.pack){packChanged(device.id);return;}
       kitEntry=null;
       (entry.next ?? (()=>kitMap(0,undefined,undefined,true)))();
     },unavailable);
     return true;
   }
-  function packChanged(){
+  function packChanged(nextPack){
     const checking=!!kitEntry;
     forget(false);pack=undefined;rows=[];
     if(checking)kitStatus("Follow saved project");
+    onPackChange({packChanged:true,pack:nextPack});
     report("Rhythm pack changed. Follow its current project.");
   }
   function show(ch,force=false){
@@ -355,7 +365,7 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
   }
   function receive(d){
     const reload=confirmedReload || reloadInFlight;
-    if(reload && isSettings(d) && d[d.length-1]===247 && d[25]!==reload.pack)
+    if(reload && isCompleteSettings(d) && d[25]!==reload.pack)
       confirmedReload=reloadInFlight=null;
     if(d.length===2 && d[0]===0xcf){
       // A reload can replace the active tracks even when its slot number is the same.
@@ -405,10 +415,13 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
       else report("Choose the current Rhythm project under Rhythm kit to follow its drums.");
       return true;
     }
-    if(!tracks.length)return false;
+    if(!tracks.length){
+      if(!bindingInProgress && isCompleteSettings(d))onPackChange({packObserved:d[25]});
+      return false;
+    }
     if(isSettings(d)){
-      if(kitEntry && (d[d.length-1]!==247 || d[25]>=32))return false; // invalid settings cannot establish identity
-      if(d[25]!==pack)packChanged();
+      if(!isCompleteSettings(d))return false; // partial or malformed settings cannot establish identity
+      if(d[25]!==pack)packChanged(d[25]);
       else if(channels.some((v,i)=>v!==d[7+i])){
         const next=Array.from(d.slice(7,15));
         if(next.some(v=>v>15)||new Set(next).size!==8){
