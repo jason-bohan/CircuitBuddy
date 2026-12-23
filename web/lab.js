@@ -75,6 +75,41 @@ const nativeWtsRoll=new NativeWtsRoll(([status,pitch,velocity])=>{
  if(release){nativeWtsVoices.delete(pitch);release();}
  if(status===158&&velocity&&rig.jacquard)nativeWtsVoices.set(pitch,rig.jacquard.start(pitch,velocity));
 });
+const nativeKitLockFields={1:"buddyKitStart",4:"buddyKitDrive",6:"buddyKitCutoff"};
+function clearNativeKitLocks(step){for(const field of Object.values(nativeKitLockFields))delete step[field];}
+let nativeKitMask=0,nativeKitLane=0,nativeKitStep=null,nativeKitHeldVerse=false;
+function resetNativeKit(){nativeKitMask=0;nativeKitLane=0;nativeKitStep=null;nativeKitHeldVerse=false;}
+function holdNativeKitLane(lane){
+ nativeKitLane=lane;nativeKitStep=null;nativeKitHeldVerse=activeSection()==="Verse";
+ const span=patternLength,at=Math.max(0,cursor)%span;
+ if(!nativeKitHeldVerse)return;
+ for(let d=0;d<=span/2;d++)for(const near of [at-d,at+d]){
+   const step=(near+span)%span,hit=steps[lane*stride+step];
+   if(hit.on&&!hit.muted){nativeKitStep=step;return;}
+ }
+}
+function updateNativeKitMask(control,value){
+ const next=control===114?(nativeKitMask&128)|value:(nativeKitMask&127)|((value&1)<<7);
+ if(next===nativeKitMask)return false;
+ const pressed=next&~nativeKitMask;
+ nativeKitMask=next;
+ if(pressed)holdNativeKitLane(31-Math.clz32(pressed));
+ else if(!(next>>nativeKitLane&1)){
+   if(next)holdNativeKitLane(31-Math.clz32(next));
+   else{nativeKitStep=null;nativeKitHeldVerse=false;}
+ }
+ return true;
+}
+function nativeKitStartTarget(){
+ const lane=nativeKitLane,track=tracks[lane],held=Boolean(nativeKitMask);
+ if(held&&(!nativeKitHeldVerse||activeSection()!=="Verse"))return null;
+ const step=held?nativeKitStep:null,hit=step===null?null:steps[lane*stride+step];
+ if(hit&&(!hit.on||hit.muted))return null;
+ const scope=names[track.sound]+(hit?" LOCK step "+(step+1):"");
+ const values=Object.fromEntries(Object.entries(nativeKitLockFields).map(([index,field])=>[index,hit?.[field]??track.macro[index]]));
+ return {slot:1,key:"kit:"+lane+":"+track.sound+":"+(held?(step??"held-base"):"base"),held,lane,step,
+   label:scope+" Start",value:values[1],scope,values};
+}
 let nativeWtsHydrated=false,nativeWtsSaved="[]";
 function paintNativeWtsStatus(){
  const status=$("nativeWtsStatus"),count=nativeWtsRoll.count;
@@ -338,6 +373,9 @@ function editorStep(n){
  return fillStep(lane,col,steps[lane*stride+col%patternLength]);
 }
 function writeEditorStep(n,step){
+ if(!step.on&&Object.values(nativeKitLockFields).some(field=>step[field]!==undefined)){
+   step={...step};clearNativeKitLocks(step);
+ }
  if(editingFill)fillEdits[Math.floor(n/stride)*16+n%stride]=step;
  else steps[n]=step;
 }
@@ -1665,8 +1703,8 @@ function render(){
      const engine=keyboardEngine();
      if(engine==="WTS"&&editPage==="engines"&&choices.engines===0)
        target={slot:9,label:"WTS Scan",value:scan};
-     if(engine==="Drums"&&editPage==="sample"&&selectedTrack()===0&&tracks[0].sound===0)
-       target={slot:1,label:"Kick Start",value:tracks[0].macro[1]};
+     if(engine==="Drums"&&editPage==="sample"&&selectedTrack()===0)
+       target=nativeKitStartTarget();
    }
    modulePanel.startTarget(target);
  }
@@ -3043,7 +3081,7 @@ function applyRepeatTake(lane,take,at,checkpoint=false){
  const attacks=take.attacks.filter(hit=>!hit.cancelled&&(!checkpoint||hit.at<at));
  const edits=repeatWindowEdits(take.visits,attacks,take.start,at,col=>steps[base+col]);
  if(!edits.size)return;
- for(const [col,step] of edits)steps[base+col]=step;
+ for(const [col,step] of edits){if(!step.on)clearNativeKitLocks(step);steps[base+col]=step;}
  dirty();
 }
 function checkpointRepeatTakes(now){
@@ -5193,7 +5231,9 @@ function schedule(){
     if(!canPlay(event,hit))return;
     const sound=stock?(hit.sampleFlip??t.sound):t.sound;
     const playback=stock?stockAutomationPlayback(stockHitPlayback(t,hit,sound,timeAt(offset+gateLength(hit)*units)-timeAt(offset)),stockAutomationState?.[i]):undefined;
-    const macro=stock?stockMacroAt(t.macro,stockAutomationState?.[i]):t.macro;
+    const macro=stock?stockMacroAt(t.macro,stockAutomationState?.[i]):
+      Object.values(nativeKitLockFields).some(field=>hit[field]!==undefined)?
+       t.macro.map((value,index)=>nativeKitLockFields[index]?hit[nativeKitLockFields[index]]??value:value):t.macro;
     const playHit=position=>{
       const args=[sound,hit.velocity,timeAt(offset+position),macro,i,playback];
       if(stock)scheduleStockDrum(args);
@@ -5390,7 +5430,7 @@ async function togglePlay(){
 $("play").onclick=$("backbeatKeysPlay").onclick=togglePlay;
 const int=(v,lo,hi)=>Number.isInteger(v)&&v>=lo&&v<=hi;
 const validSlice=s=>s&&typeof s==="object"&&Object.keys(s).length===2&&stockSliceCounts.includes(s.count)&&int(s.index,0,s.count-1);
-const validStep=s=>s&&typeof s.on==="boolean"&&int(s.velocity,1,127)&&int(s.repeats,1,4)&&(s.muted===undefined||typeof s.muted==="boolean")&&(s.probability===undefined||int(s.probability,1,8))&&(s.microSteps===undefined||int(s.microSteps,1,63))&&(s.gate===undefined||int(s.gate,1,16))&&(s.sampleFlip===undefined||int(s.sampleFlip,0,7))&&(s.samplePitch===undefined||int(s.samplePitch,-36,48))&&(s.sampleSlice===undefined||validSlice(s.sampleSlice))&&(s.stockMacroAutomation===undefined||validStockMacroAutomation(s.stockMacroAutomation))&&(s.stockMixerAutomation===undefined||validStockMixerAutomation(s.stockMixerAutomation));
+const validStep=s=>s&&typeof s.on==="boolean"&&int(s.velocity,1,127)&&int(s.repeats,1,4)&&(s.muted===undefined||typeof s.muted==="boolean")&&Object.values(nativeKitLockFields).every(field=>s[field]===undefined||s.on&&int(s[field],0,127))&&(s.probability===undefined||int(s.probability,1,8))&&(s.microSteps===undefined||int(s.microSteps,1,63))&&(s.gate===undefined||int(s.gate,1,16))&&(s.sampleFlip===undefined||int(s.sampleFlip,0,7))&&(s.samplePitch===undefined||int(s.samplePitch,-36,48))&&(s.sampleSlice===undefined||validSlice(s.sampleSlice))&&(s.stockMacroAutomation===undefined||validStockMacroAutomation(s.stockMacroAutomation))&&(s.stockMixerAutomation===undefined||validStockMixerAutomation(s.stockMixerAutomation));
 const validSteps=(a,n)=>Array.isArray(a)&&a.length===n&&a.every(validStep);
 async function cardRequest(method,body,endpoint="/api/simulator/buddy-backbeat"){
  const suffix=query.has("pack")||query.has("project")?"?"+new URLSearchParams({pack:packName,project:songName}):"";
@@ -5542,7 +5582,7 @@ async function loadProject(initial=false){if(cardBusy)return;disarmStockMixer();
  setArp(engineArps[rig.engine]);$("master").value=p.master??75;$("filter").value=p.filter??0;
  if(cardMode)cardRevision=card.revision;
  if(modulePanel){
-   nativeWtsHydrated=false;nativeWtsRoll.reset();selectTrack(0);selectKeyboardEngine("Drums");
+   nativeWtsHydrated=false;nativeWtsRoll.reset();resetNativeKit();selectTrack(0);selectKeyboardEngine("Drums");
    await modulePanel.open(card.revision);
    nativeWtsRoll.restore(p.simNativeWts??[]);
    nativeWtsSaved=JSON.stringify(nativeWtsRoll.snapshot());nativeWtsHydrated=true;
@@ -5581,7 +5621,7 @@ async function resetNativeDraft(notes){
    })),wts:notes};
  setCardBusy(true);
  try{
-   nativeWtsRoll.stop();
+   nativeWtsRoll.stop();resetNativeKit();
    selectTrack(0);selectKeyboardEngine("Drums");
    modulePanel.setTrackTwoEngine(trackTwoEngine);
    await modulePanel.open(cardRevision,draft);
@@ -5853,20 +5893,28 @@ setupHardwareMidi({
 if(cardMode && query.get("module")==="buddy-grid"){
  let lowerOctave=0, moduleSlot=0;
   modulePanel=nativeGrid({pack:packName,project:songName,openPacks:kind=>packPicker.open(kind),
-   openEffects:shiftKey=>openTrackFX({shiftKey}),openGridFx:openGridFX,notify:msg,openTrackTwoPicker,closeTrackTwoPicker,resetTrackTwo:()=>{nativeWtsRoll.stop();releaseTrackTwoSession();render();},
+   openEffects:shiftKey=>openTrackFX({shiftKey}),openGridFx:openGridFX,notify:msg,openTrackTwoPicker,closeTrackTwoPicker,resetTrackTwo:()=>{nativeWtsRoll.stop();resetNativeKit();releaseTrackTwoSession();render();},
    toggleBassRecord:()=>{if(bassFocused())toggleRecord();},resetSection:resetGuestSection,cueAvailability:paintNativeCueStatus,
-   applyStart(slot,delta){
-     if(slot===9)updateScan(scan+delta);
-     else if(slot===1)changeDial(1,{kind:"macro",lane:0,min:0,max:127},tracks[0].macro[1]+delta);
+   applyStart(target,delta,index=1){
+     if(target.slot===9&&index===1)updateScan(scan+delta);
+     else if(target.slot===1&&nativeKitLockFields[index]){
+       const now=nativeKitStartTarget();
+       if(!now||now.key!==target.key)return;
+       const value=clamp(now.values[index]+delta,0,127);
+       if(now.step===null)changeDial(index,{kind:"macro",lane:now.lane,min:0,max:127},value);
+       else{steps[now.lane*stride+now.step][nativeKitLockFields[index]]=value;dirty();render();}
+     }
    },
    saveProject:()=>{finishPad();return save();},reloadProject:()=>loadProject(),
    transport:togglePlay,unlock:()=>rig.enable().catch(error=>msg(error.message)),
    receive({midi:messages,notes,edits,cue}){
+     const precedingSection=guestSection?.live;
      if(cue&&["Verse","Fill"].includes(cue.live)&&
         (cue.pending===null||["Verse","Fill"].includes(cue.pending)&&cue.pending!==cue.live)){
        guestSection=cue;paintNativeCueStatus();
      }else resetGuestSection();
-     let label="";
+     let label="",kitMaskChanged=Boolean(nativeKitMask&&precedingSection!==guestSection?.live);
+     if(kitMaskChanged)nativeKitHeldVerse=false;
      for(const word of messages){
        const status=word&255,control=(word>>>8)&127,value=(word>>>16)&127;
        if(moduleSlot===1&&trackTwoEngine==="WTS"&&status>=166&&status<=172){
@@ -5876,6 +5924,8 @@ if(cardMode && query.get("module")==="buddy-grid"){
            paintNativeWtsStatus();
          }
        }
+       if(status===0xaf&&moduleSlot===0&&(control===113||control===114))
+         kitMaskChanged=updateNativeKitMask(control,value)||kitMaskChanged;
        if(status===0xad && moduleSlot===7 && padSelected()){
          if(control===104 && editPage!=="padRoll")openPage("padRoll");
          if(control===103 && value===0 && editPage==="padRoll")openPage("step");
@@ -5892,7 +5942,10 @@ if(cardMode && query.get("module")==="buddy-grid"){
          if(value<=8)selectTrack(value-1);
          const slot=value<=8?0:value-8;
          const wasBass=bassFocused();
-         if(moduleSlot!==slot)nativeWtsRoll.clearFocus();
+         if(moduleSlot!==slot){
+           nativeWtsRoll.clearFocus();
+           if(slot!==0){nativeKitMask=0;nativeKitStep=null;nativeKitHeldVerse=false;}
+         }
          if(trackTwoFocus&&slot!==1){finishBass();liveBass.clear();releaseBassKeys();closeTrackTwoPicker();}
          trackTwoFocus=slot===1;
          if(bassFocused()&&!bassAudio&&!restoringBass)restoredBassVoice().catch(error=>{if(bassFocused())msg(error.message);});
@@ -5913,8 +5966,9 @@ if(cardMode && query.get("module")==="buddy-grid"){
        enable().then(()=>rig.drum(tracks[lane].sound,velocity,rig.ctx.currentTime,tracks[lane].macro,lane)).catch(error=>msg(error.message));
      for(const [lane,step,on,velocity] of edits){
        const hit=steps[lane*stride+step];
-       if(hit){hit.on=on;if(on)hit.velocity=velocity;dirty();}
+       if(hit){hit.on=on;if(on)hit.velocity=velocity;else clearNativeKitLocks(hit);dirty();}
      }
+     if(kitMaskChanged)render();
      return label;
    }});
 }

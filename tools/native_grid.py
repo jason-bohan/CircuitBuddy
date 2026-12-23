@@ -228,10 +228,10 @@ class NativeGrid:
                 raise ValueError("Expected integer panel input")
             if not ((group == 2 and index in (*range(10), 13, 14, 16, 17, 19, 20, 25, 26) and value in (0, 1))
                     or (group == 1 and 0 <= index < 32 and (value == 0 or 257 <= value <= 511))
-                    or (group == 5 and index in (0, 1, 3) and 0 < abs(value) <= 16)):
+                    or (group == 5 and index in (0, 1, 3, 4, 6) and 0 < abs(value) <= 16)):
                 raise ValueError("Unknown panel input")
             if group == 5:
-                # Relative Pitch, Start/Velocity and Length turns use signed low 16 bits.
+                # Relative Pitch, Start/Velocity, Length and kit shape turns use signed low 16 bits.
                 value &= 0xffff
         elif kind == "step":
             pos = cmd.get("step")
@@ -260,6 +260,13 @@ class NativeGrid:
         # only when the real module confirms the single held WTS note editor.
         if kind == "panel" and group == 5 and index == 0 and not self._wts_held_pads():
             raise ValueError("Unknown panel input")
+        if kind == "panel" and group == 5 and index in (4, 6):
+            # Pinned GRID header: non-editing, drum slot, no Mixer/layout/
+            # engine context. These two inputs are supported only for Kit Sample.
+            header = self.cpu.mem_read(0x100, 32)
+            if (tuple(header[i] for i in (0,1,5)) != (0,0,0)
+                    or any(header[i] for i in (8,15,17,18,30))):
+                raise ValueError("Unknown panel input")
         if self.exited or not self.running:
             return self.snapshot()
         if kind == "panel":

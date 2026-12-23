@@ -41,7 +41,10 @@ jobs:
   simulator_browser:
     name: Simulator browser (Chromium)
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # Dependency downloads sometimes stall on the hosted runner's apt mirror.
+    # Keep all browser assertions and their test-level timeouts; allow setup
+    # plus the expanding real guest control matrix to finish.
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
         with:
@@ -59,7 +62,10 @@ jobs:
           CB_BROWSER_ORGAN_FX_TEST: "1"
           CB_BROWSER_SAVE_TEST: "1"
           CB_BROWSER_RHYTHM_GESTURE_TEST: "1"
-        run: PYTHONPATH=tests:tests/bench:tests/browser:tests/firmware:tests/rhythm:tests/store python -m unittest discover -s tests/browser -p test_song_simulator.py -v
+          CB_BROWSER_BUDDY_KNOBS_TEST: "1"
+        # The guest cue and held-knob tests are opt-in; discovering only the
+        # song simulator skipped these real Chromium regressions in CI.
+        run: PYTHONPATH=tests:tests/bench:tests/browser:tests/firmware:tests/rhythm:tests/store python -m unittest test_song_simulator test_lab_fill_cue test_buddy_contextual_knobs -v
       - name: Check real Bass AudioWorklet in Chromium
         env:
           CB_BROWSER_BASS_WORKLET_TEST: "1"

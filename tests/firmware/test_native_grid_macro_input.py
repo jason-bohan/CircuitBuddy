@@ -102,6 +102,24 @@ class NativeGridMacroInput(unittest.TestCase):
             self.start_delta(command, -1, True, running["page"], running["pulse"])
             self.assertFalse(self.accepted(command, kind="stop")["running"])
 
+    def test_real_kit_drive_and_cutoff_detents_are_contextual(self):
+        with self.panel() as command:
+            for index in (4,6):
+                self.assertEqual(command(kind="panel",group=5,index=index,value=1)[0],400)
+            self.press(command,8)
+            self.press(command,0)
+            self.assertIn(0x0172af,self.accepted(command,kind="panel",group=1,index=20,value=446)["midi"])
+            for index,control,delta in ((4,84,16),(6,86,-16)):
+                state=self.accepted(command,kind="panel",group=5,index=index,value=delta)
+                self.assertEqual([w for w in state["midi"] if w&0xffff==(control<<8)|0xaf],
+                                 [((64+delta)<<16)|(control<<8)|0xaf])
+                self.assertEqual(state["edits"],[])
+                self.assertEqual(command(kind="panel",group=5,index=index,value=17)[0],400)
+            self.accepted(command,kind="panel",group=1,index=20,value=0)
+            self.assertIn(0x4154af,self.accepted(command,kind="panel",group=5,index=4,value=1)["midi"])
+            self.press(command,1)
+            self.assertEqual(command(kind="panel",group=5,index=6,value=-1)[0],400)
+
     def test_mixer_opens_only_on_release_and_preserves_guest_selection(self):
         with self.panel() as command:
             def edge(value):

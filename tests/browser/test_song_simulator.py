@@ -96,6 +96,23 @@ class SongCardTest(unittest.TestCase):
                 call(url,{"revision":saved["revision"],"pattern":saved["pattern"]})
             self.assertEqual(err.exception.code,409)
 
+    def test_native_kit_shape_locks_require_a_bounded_hit(self):
+        with tempfile.TemporaryDirectory() as card, running(card) as url:
+            call(url,sim.new_backbeat())
+            saved=call(url)
+            for field in ("buddyKitStart","buddyKitDrive","buddyKitCutoff"):
+                for value,col in ((-1,0),(128,0),(True,0),(16,1)):
+                    invalid=copy.deepcopy(saved["pattern"])
+                    invalid["steps"][col][field]=value
+                    with self.assertRaises(HTTPError) as err:
+                        call(url,{"revision":saved["revision"],"pattern":invalid})
+                    self.assertEqual(err.exception.code,400)
+                    self.assertEqual(call(url),saved)
+            valid=copy.deepcopy(saved["pattern"])
+            valid["steps"][0]["buddyKitStart"]=0
+            call(url,{"revision":saved["revision"],"pattern":valid})
+            self.assertEqual(call(url)["pattern"]["steps"][0]["buddyKitStart"],0)
+
     @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"),
                          "Set CB_BROWSER_RHYTHM_GESTURE_TEST to run in Playwright")
     def test_buddy_grid_mixer_release_keeps_track_controls_live(self):
