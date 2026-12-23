@@ -68,6 +68,11 @@ for as long as those conditions hold. `--shi-level` also keeps the receive inter
 HRIE) holds, as the hardware does, instead of once per arriving word. The SHI line counts words lost to a full FIFO
 (overruns), DMA requests that reached an armed channel, and interrupts raised by the level.
 
+`--spi-hz N` (default 21 MHz) paces `--bytes`: the recorder stamps a whole DMA burst with one time, so each byte goes in
+no sooner than 8 SPI clocks after the one before. `--mem-words N` sizes each core's X/Y/P (default 0x400000); the sample
+upload addresses words past that. `--dump A:ADDR:N:FILE` writes words at the end as big-endian 24-bit for local checks
+only (keep the file on that computer). WRITE_PAGES counts writes by 4K-word page, for the main program and handlers.
+
 `--watch x:371d0:8` samples the same way but logs every change with its trace time (`WATCH us x:ADDR old -> new`,
 up to 4,000 lines), and with any `--watch` also each change of the SHI's HCSR control bits.
 
