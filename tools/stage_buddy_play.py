@@ -19,7 +19,10 @@ is staged as a pair instead: `NN_Name.wav` holds the left side and `NN_Name R.wa
 the right, and the FM-1 plays each key on two tracks panned hard left and right.
 When the pack has room (ZONE_MIN seconds a take), each synth preset is also captured
 at low and high C (`NN_Name lo.wav`, `NN_Name hi.wav`, and `lo R`, `hi R` for a pair),
-and the FM-1 plays each key from the nearest one. Every synth take is brought to a
+and the FM-1 plays each key from the nearest one. If there is still room, a mono preset
+whose middle C has velocity layers or round robins in Play also gets `NN_Name soft.wav`
+(its softest layer) and `NN_Name rr.wav` (its second round robin): the FM-1 plays the
+soft take for soft keys and alternates the round robin on the others. Every synth take is brought to a
 common loudness (TARGET_RMS_DB, peaks under CEILING_DB); each kit gets one gain for all
 its hits. The report lists each preset's
 width, how much the mono fold would lose, and the gain applied.
@@ -256,10 +259,24 @@ ZONE_SUFFIX = {60: "", 36: " lo", 84: " hi"}
 ZONE_MIN = 4.0                          # zones only when every take still gets this many seconds
 
 
-def plan(presets, base_seconds, base_slots, wide=0, zones=1):
+def layers(preset):
+    """The middle-C layers Play has for a preset (#639): [(suffix, velocity, round robin)]. A
+    soft take when its middle-C zone has more than one velocity layer, played at the softest
+    layer's velocity, and a second round robin when the zone has one."""
+    zone = [t for t in preset.get("takes", []) if t.get("noteStart", 0) <= 60 <= t.get("noteEnd", 127)]
+    found = []
+    velocities = sorted({t.get("velocity", 127) for t in zone})
+    if len(velocities) > 1:
+        found.append((" soft", velocities[0], 0))
+    if any(t.get("rr", 0) > 0 for t in zone):
+        found.append((" rr", 127, 1))
+    return found
+
+
+def plan(presets, base_seconds, base_slots, wide=0, zones=1, extra=0):
     """Each synth take gets an equal share of the pack's free time; a wide preset has two takes
-    per zone."""
-    takes = (len(presets) + wide) * zones
+    per zone, and `extra` layer takes are added at middle C."""
+    takes = (len(presets) + wide) * zones + extra
     check(takes + base_slots <= PACK_SLOTS, "Too many presets for one pack")
     free = PACK_SECONDS - MARGIN - base_seconds
     share = min(MAX_TAKE, free / max(1, takes))
@@ -267,9 +284,10 @@ def plan(presets, base_seconds, base_slots, wide=0, zones=1):
     return share
 
 
-def capture(render_held, preset, share, note=60):
-    """A preset's held take at `note` for this share: (left, right), correlation, dB lost in the fold."""
-    sides = stereo(render_held(preset["id"], share - TAIL, note=note), round(share * RATE))
+def capture(render_held, preset, share, note=60, **layer):
+    """A preset's held take at `note` for this share: (left, right), correlation, dB lost in the fold.
+    `layer` passes velocity and round_robin for a layer take."""
+    sides = stereo(render_held(preset["id"], share - TAIL, note=note, **layer), round(share * RATE))
     held = round((share - TAIL) * RATE)
     return (sides,) + width(sides[0][:held], sides[1][:held])
 
@@ -291,23 +309,38 @@ def synth_pack(synths, base_seconds, base_slots, render_held):
         roots = ROOTS if plan(synths, base_seconds, base_slots, len(wide), len(ROOTS)) >= ZONE_MIN else ROOTS[:1]
     except ValueError:
         roots = ROOTS[:1]
+    # Layers (#639) come after the zones: a mono preset's soft take and second round robin,
+    # only when the zones are staged and every take still gets ZONE_MIN seconds.
+    extras = {p["id"]: layers(p) for p in synths if p["id"] not in wide} if len(roots) > 1 else {}
+    count = sum(len(v) for v in extras.values())
+    try:
+        if count and plan(synths, base_seconds, base_slots, len(wide), len(roots), count) < ZONE_MIN:
+            extras, count = {}, 0
+    except ValueError:
+        extras, count = {}, 0
     for p in synths:
-        longest = p["name"] + max(ZONE_SUFFIX[r] for r in roots) + (" R" if p["id"] in wide else "")
+        longest = p["name"] + max([ZONE_SUFFIX[r] for r in roots] + [s for s, _, _ in extras.get(p["id"], [])],
+                                  key=len) + (" R" if p["id"] in wide else "")
         check(len(longest) <= 24, f"Name too long for its zone and side takes: {p['name']!r}")
-    fitted = plan(synths, base_seconds, base_slots, len(wide), len(roots))
+    fitted = plan(synths, base_seconds, base_slots, len(wide), len(roots), count)
     if fitted != share:
         share = fitted
         takes = {p["id"]: (capture(render_held, p, share)[0],) + takes[p["id"]][1:] for p in synths}
     slots, lines = [], []
     if len(roots) > 1:
         lines.append(f"  zones at {', '.join(note_name(r) for r in sorted(roots))}, {share:.1f} s per take")
+    if count:
+        lines.append(f"  {count} layer takes at middle C (soft, second round robin)")
     for p in synths:
         (left, right), correlation, lost = takes[p["id"]]
         loop = bool(p.get("loop"))   # Play loops it and its level holds: loop it on the Rhythm too
         gain = None
-        for root in roots:
-            if root != 60:
-                (left, right), _, _ = capture(render_held, p, share, root)
+        # (suffix, root, layer): the zones, then a mono preset's layers at middle C.
+        variants = [(ZONE_SUFFIX[r], r, {}) for r in roots] + \
+                   [(sfx, 60, dict(velocity=v, round_robin=rr)) for sfx, v, rr in extras.get(p["id"], [])]
+        for suffix, root, layer in variants:
+            if root != 60 or layer:
+                (left, right), _, _ = capture(render_held, p, share, root, **layer)
             sides = [left, right] if p["id"] in wide else [[(a + b) / 2 for a, b in zip(left, right)]]
             held = round((share - TAIL) * RATE)
             if loop:
@@ -315,10 +348,15 @@ def synth_pack(synths, base_seconds, base_slots, render_held):
                 sides = [loop_take(side, points) for side in sides]
                 held = len(sides[0])
             # Middle C sets the preset's gain; the other zones share it, so the level follows the
-            # keyboard as Play's does, lowered only where a zone would pass the ceiling.
-            zone_gain = level_gain(sides, held) if gain is None else min(gain, level_gain(sides, 0))
+            # keyboard as Play's does, lowered only where a zone would pass the ceiling. A soft
+            # take is brought to the common loudness itself: it carries the soft timbre, and the
+            # Rhythm already turns a soft note down by its velocity.
+            if gain is None or layer.get("velocity", 127) < 127:
+                zone_gain = level_gain(sides, held)
+            else:
+                zone_gain = min(gain, level_gain(sides, 0))
             gain = zone_gain if gain is None else gain
-            name = p["name"] + ZONE_SUFFIX[root]
+            name = p["name"] + suffix
             for side_name, side in zip([name, name + " R"], sides):
                 slots.append((side_name, finish(side, side_name, zone_gain, fade_out=not loop)))
         lines.append(f"  {p['name']}: L/R correlation {correlation:+.2f}, fold loses {lost:.1f} dB"
