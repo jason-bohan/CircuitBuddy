@@ -1,5 +1,5 @@
 import {strict as assert} from "node:assert";
-import {validStockMacroAutomation,stockMacroAt,applyStockMacroPoint,clearStockMacroPoint,StockMacroClearGesture,StockMacroLiveCapture,writeStockMacroPoints} from "../../web/rhythm-stock-automation.js";
+import {validStockMacroAutomation,stockMacroAt,applyStockMacroPoint,clearStockMacroPoint,StockMacroClearGesture,StockMacroLiveCapture,writeStockMacroPoints,validStockMixerAutomation,stockMixerAudioPoint,writeStockMixerPoints} from "../../web/rhythm-stock-automation.js";
 
 const base=[64,0,127,64,0,0,127,0];
 assert(validStockMacroAutomation({"0":100,"1":30,"7":127}));
@@ -45,3 +45,14 @@ assert.deepEqual(writeStockMacroPoints(rest,recording.points),{...rest,stockMacr
 recording.release(0);assert.deepEqual(recording.points,{1:13});
 recording.release(1);assert(!recording.active);
 console.log("Live record respects reverse lane visits, audible clock, rests and untouched points");
+
+assert(validStockMixerAutomation({volume:127,pan:-100}));
+for(const bad of [{},{pan:-101},{volume:128},{pan:true},{volume:3.5},{delay:4},null,[]])
+  assert(!validStockMixerAutomation(bad));
+assert.deepEqual(stockMixerAudioPoint({volume:40,pan:-100}),{volume:40,pan:-1});
+const mixRest={on:false,velocity:96,repeats:1,stockMixerAutomation:{pan:27},stockMacroAutomation:{0:80}};
+const mixed=writeStockMixerPoints(mixRest,{volume:50});
+assert.deepEqual(mixed,{...mixRest,stockMixerAutomation:{volume:50,pan:27}});
+assert.equal(writeStockMixerPoints(mixed,{volume:50}),mixed);
+assert.deepEqual(mixRest.stockMixerAutomation,{pan:27});
+console.log("Mixer points validate independently and preserve sample macro automation");

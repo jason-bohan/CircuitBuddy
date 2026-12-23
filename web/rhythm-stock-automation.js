@@ -65,3 +65,8 @@ export function stockMixerAudioPoint(points){
   if(points.pan!==undefined)result.pan=points.pan/100;
   return result;
 }
+
+export function writeStockMixerPoints(step,points){
+  if(!Object.entries(points).some(([key,value])=>step.stockMixerAutomation?.[key]!==value))return step;
+  return {...step,stockMixerAutomation:{...step.stockMixerAutomation,...points}};
+}

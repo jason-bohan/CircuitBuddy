@@ -43,15 +43,21 @@ export class RhythmMixer {
 
   // Pattern automation is scheduled at the lane's audio visit, even on
   // rests. The base mixer remains separate, so Stop never saves a live value.
-  automate(ctx,output,index,mix,at) {
+  automate(ctx,output,index,mix,at,{replace=false}={}) {
     const lane=this.#lane(index),{volume,pan}=mix;
     if(volume!==undefined&&(!Number.isInteger(volume)||volume<0||volume>127))throw new RangeError("Invalid automated volume");
     if(pan!==undefined&&(!Number.isFinite(pan)||pan<-1||pan>1))throw new RangeError("Invalid automated pan");
     if(!Number.isFinite(at))throw new RangeError("Invalid automation time");
     this.input(ctx,output,index);
     const route=lane.route,t=Math.max(ctx.currentTime,at);
-    if(volume!==undefined){route.gain.gain.setTargetAtTime(volume/100*CENTER_GAIN,t,SMOOTH_SECONDS);route.automatedVolume=true;}
-    if(pan!==undefined){route.panner.pan.setTargetAtTime(pan,t,SMOOTH_SECONDS);route.automatedPan=true;}
+    if(volume!==undefined){
+      if(replace)route.gain.gain.cancelScheduledValues(t);
+      route.gain.gain.setTargetAtTime(volume/100*CENTER_GAIN,t,SMOOTH_SECONDS);route.automatedVolume=true;
+    }
+    if(pan!==undefined){
+      if(replace)route.panner.pan.cancelScheduledValues(t);
+      route.panner.pan.setTargetAtTime(pan,t,SMOOTH_SECONDS);route.automatedPan=true;
+    }
   }
 
   resetAutomation() {

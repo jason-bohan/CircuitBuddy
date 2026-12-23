@@ -4,7 +4,7 @@ import {DrumPadStepClock,repeatWindowEdits} from "./rhythm-live-drum-record.js";
 import {drumRecordPosition,writeDrumRecordTap,writeSampleFlipRecordTap} from "./rhythm-record-quantise.js";
 import {RhythmNoteRepeat,rhythmRepeatRates} from "./rhythm-note-repeat.js";
 import {stockTuneByte,stockTuneStep} from "./rhythm-macros.js";
-import {validStockMacroAutomation,stockMacroAt,applyStockMacroPoint,clearStockMacroPoint,StockMacroClearGesture,StockMacroLiveCapture,writeStockMacroPoints,validStockMixerAutomation,stockMixerAudioPoint} from "./rhythm-stock-automation.js";
+import {validStockMacroAutomation,stockMacroAt,applyStockMacroPoint,clearStockMacroPoint,StockMacroClearGesture,StockMacroLiveCapture,writeStockMacroPoints,validStockMixerAutomation,stockMixerAudioPoint,writeStockMixerPoints} from "./rhythm-stock-automation.js";
 import {simulatorPacks} from "./simulator-packs.js";
 import {nativeGrid} from "./native-grid.js";
 import {BuddyPresetCache} from "./buddy-play-preload.js";
@@ -315,12 +315,14 @@ function restoreTrackSends(source){
 // Persist the stock project mixer, while leaving Buddy's live trims transient.
 const stockMixFields={volume:"stockMixerLevel",pan:"stockMixerPan"};
 const stockMixDefaults={volume:100,pan:0};
+let stockMixerRecordArmed=false,stockMixPlayback=null;
+const stockMixerLive=new Map();
 // Explicit synth-demo entry points use the existing transient Buddy mixer even
 // when showing the stock pad bank. Ordinary stock project entry owns base trims.
 const stockMixerPersistence=()=>rig.stockSampleTuning()&&
  !["organ","rings"].includes(query.get("engine"))&&query.get("view")!=="rings";
 function restoreTrackMix(source){
- rig.resetRhythmMixAutomation();
+ rig.resetRhythmMixAutomation();stockMixPlayback=null;
  laneMix.forEach((mix,lane)=>{
    const volume=stockMixerPersistence()?source[lane].stockMixerLevel??100:100;
    const pan=stockMixerPersistence()?source[lane].stockMixerPan??0:0;
@@ -1300,6 +1302,7 @@ function paintTransport(){
 let stockFixedVelocity=false;
 function render(){
  const stock=rig.stockSampleTuning();
+ if(stockMixerRecordArmed&&!stockMixerRecordAvailable())disarmStockMixer();
  document.querySelector(".rhythm-case").dataset.stockPadDimmed=String(stock&&stockPadDimmed);
  if(!stock&&stickyShiftLatched){stickyShiftLatched=false;$("shiftKey").setAttribute("aria-pressed",String(panelShift||keyboardShifts.size>0));}
  if(stockMacroRecordArmed&&(!stockAutomationEditor()||mixer.open||cuePads?.active()||packPicker?.active()))disarmStockMacro();
@@ -1571,6 +1574,7 @@ function render(){
  paintStockStepEditor(cueOverlay||packPicker?.active());
  paintStockSampleMode(cueOverlay||packPicker?.active());
  paintSampleRec(cueOverlay||packPicker?.active());
+ if(stockMixerRecordAvailable())paintStockMixerRecord();
  if(view==="FX")paintGridPerformance();else{gridPackSaveButton.hidden=true;gridPackDiscardButton.hidden=true;}
  if(view!=="Setup"&&$("grid").getAttribute("aria-label")==="Setup pads")$("grid").setAttribute("aria-label","Pattern steps");
  if(view==="Setup"){
@@ -1819,6 +1823,49 @@ function syncStockMacroLive(){
 function finishStockMacroLive(){syncStockMacroLive();stockMacroLive=null;}
 function disarmStockMacro(){finishStockMacroLive();stockMacroRecordArmed=false;}
 function stockMacroLivePoints(lane){return stockMacroLive?.lane===lane?stockMacroLive.points:{};}
+function stockMixerRecordAvailable(){
+ return stockMixerArrows()&&stockMixerPersistence()&&!editingFill&&sections?.live!=="Fill"&&!cuePads?.active()&&!packPicker?.active();
+}
+function paintStockMixerRecord(){
+ const record=$("recordOrgan");
+ record.disabled=cardBusy;record.setAttribute("aria-pressed",String(stockMixerRecordArmed));
+ record.setAttribute("aria-label",stockMixerRecordArmed?"Disarm Mixer automation":"Arm Mixer automation");
+}
+function toggleStockMixerRecord(){
+ if(!stockMixerRecordAvailable()||cardBusy)return;
+ cancelDials();if(stockMixerRecordArmed)disarmStockMixer();else stockMixerRecordArmed=true;
+ render();msg(stockMixerRecordArmed?"Mixer automation armed · Turn Level or Pan during Play":"Mixer automation disarmed");
+}
+function writeStockMixerAt(lane,column,points){
+ const n=lane*stride+column,old=steps[n],next=writeStockMixerPoints(old,points);
+ if(old===next)return;writeEditorStep(n,next);dirty();
+}
+function syncStockMixerLive(){
+ if(!stockMixerLive.size||clock===null||!rig.ctx)return;
+ for(const [lane,take] of stockMixerLive){
+   if(!take.active)continue;
+   const columns=take.due(drumPadStepClock.lanes[lane],rig.ctx.currentTime);
+   if(!tracks[lane].mute&&sections?.live!=="Fill")for(const column of columns)writeStockMixerAt(lane,column,take.points);
+ }
+}
+function disarmStockMixer(){syncStockMixerLive();stockMixerLive.clear();stockMixerRecordArmed=false;}
+function liveStockMixerPoints(lane){return stockMixerLive.get(lane)?.points??{};}
+function changeStockMixerLive(target,value){
+ const {lane,kind}=target;
+ if(!stockMixerRecordAvailable()||cardBusy||clock===null||tracks[lane].mute||sections?.live==="Fill"||!rig.ctx){
+   msg("Unmuted Verse track and Play required to record Mixer automation");render();return;
+ }
+ syncStockMixerLive();
+ const now=rig.ctx.currentTime;
+ let take=stockMixerLive.get(lane);
+ if(!take){take=new StockMacroLiveCapture(lane,now);stockMixerLive.set(lane,take);}
+ take.turn(kind,value);
+ const col=drumPadStepClock.columnAt(lane,now);
+ if(col!==undefined)writeStockMixerAt(lane,col,{[kind]:value});
+ if(stockMixPlayback)stockMixPlayback[lane][kind]=value;
+ rig.scheduleRhythmMix(lane,stockMixerAudioPoint({[kind]:value}),now,{replace:true});
+ render();
+}
 function stockEditorPoints(n){
  const lane=Math.floor(n/stride),column=n%stride;
  let points={};
@@ -1933,6 +1980,8 @@ function dialValue(i,target){
    const match=activeBeatMatch(tracks[lane]);
    return match?Math.round(Math.log2(match.rate)*60):stockTuneStep(tracks[lane].macro[0]);
  }
+ if((kind==="volume"||kind==="pan")&&stockMixerPersistence()&&clock!==null)
+   return liveStockMixerPoints(lane)[kind]??stockMixPlayback?.[lane]?.[kind]??laneMix[lane][kind];
  return kind==="macro"?tracks[lane].macro[i]:laneMix[lane][kind];
 }
 function changeDial(i,target,value){
@@ -2016,6 +2065,7 @@ function changeDial(i,target,value){
    }
  }else if(kind==="macro"){tracks[lane].macro[i]=v;if(stockAutomationState)delete stockAutomationState[lane][i];dirty();}
  else{
+   if(stockMixerRecordArmed&&(kind==="volume"||kind==="pan")){changeStockMixerLive(target,v);return;}
    laneMix[lane][kind]=v;
    if(kind==="delay"||kind==="reverb"){
      if(rig.stockSampleTuning()){
@@ -2034,6 +2084,7 @@ function changeDial(i,target,value){
          dirty();
        }
      }
+     if(stockMixPlayback)delete stockMixPlayback[lane][kind];
      rig.setRhythmMix(lane,{[kind]:kind==="pan"?v/100:v});
    }
  }
@@ -2044,6 +2095,7 @@ function changeDial(i,target,value){
 // delete automation in this preview. A completed center gesture is immediate.
 const stockClearPan=target=>clearHeld&&stockMixerArrows()&&mixerMacroPage==="pan"&&target.kind==="pan";
 function clearPanTurn(i,target,direction){
+ if(stockMixerRecordArmed){msg("Disarm Mixer automation before Clear");return;}
  if(direction>0){
    if(dialValue(i,target)!==0){changeDial(i,target,0);msg("Track "+(i+1)+" pan centered");}
  }else if(direction<0)msg("Pan automation deletion is not implemented in this simulator.");
@@ -2086,7 +2138,7 @@ for(let i=0;i<8;i++){
    const mix=kind!=="macro"&&kind!=="stockTune",send=kind==="delay"||kind==="reverb";
    const parameter=send?kind+" send":kind==="pan"?"pan":"level";
    const valueText=kind==="pan"?(v===0?"Center":(v<0?"Left ":"Right ")+Math.abs(v)):(send?Math.round(v*100/127):v)+"%";
-   range.disabled=kind==="unused"||kind==="gridUnused"||kind==="stockAutomationIdle"||kind==="gridType"&&max===0||loop&&(!bloom.editor.loop||max===0);
+   range.disabled=stockMixerRecordArmed&&stockMixerRecordAvailable()&&["volume","pan"].includes(kind)&&clock===null||kind==="unused"||kind==="gridUnused"||kind==="stockAutomationIdle"||kind==="gridType"&&max===0||loop&&(!bloom.editor.loop||max===0);
    range.min=min;range.max=max;range.value=v;
    range.setAttribute("aria-label",mix?"Track "+(i+1)+" "+parameter:macros[i]);
    if(mix)range.setAttribute("aria-valuetext",valueText);else range.removeAttribute("aria-valuetext");
@@ -2109,6 +2161,9 @@ for(let i=0;i<8;i++){
      const recorded=live?Object.hasOwn(stockMacroLivePoints(target.lane),i):assigned&&Object.hasOwn(editorStep(target.n).stockMacroAutomation??{},i);
      read.hidden=false;label.dataset.stockMacroRecord=recorded?"recorded":"armed";
    }else delete label.dataset.stockMacroRecord;
+   if(stockMixerRecordAvailable()&&stockMixerRecordArmed&&["volume","pan"].includes(kind))
+     label.dataset.stockMixerRecord=Object.hasOwn(liveStockMixerPoints(target.lane),kind)?"recorded":"armed";
+   else delete label.dataset.stockMixerRecord;
    const cleared=stockMacroClearGestures.get(i);
    if(stockClearMacro(target)&&cleared?.done)label.dataset.stockMacroClear=cleared.direction<0?"automation":"default";
    else delete label.dataset.stockMacroClear;
@@ -4199,7 +4254,8 @@ $("organStops").replaceChildren(...registrations.map((name,i)=>new Option(name,S
 $("organStops").onchange=e=>updateOrgan({stops:Number(e.target.value)});
 $("padRec").onclick=toggleRecord;
 $("recordOrgan").onclick=e=>{
- if(stockAutomationEditor()){
+ if(stockMixerRecordAvailable())toggleStockMixerRecord();
+ else if(stockAutomationEditor()){
    if(cardBusy)return;
    cancelDials();if(stockMacroRecordArmed)disarmStockMacro();else stockMacroRecordArmed=true;render();
    msg(stockMacroRecordArmed?"Macro automation armed · Hold a programmed step or turn macros during Play":"Macro automation disarmed");
@@ -4254,6 +4310,7 @@ mixer.addEventListener("close",()=>{if(!mixer.open){cancelMixerMutes();cancelDia
 window.addEventListener("keydown",e=>{if(e.key==="Escape"&&cancelMixerMutes())render();});
 function closeMixer(){
  if(!mixer.open)return;
+ disarmStockMixer();
  if(clearHeld)cancelClearState();
  cancelMixerMutes();mixer.close();cancelDials();
 }
@@ -4561,8 +4618,8 @@ for(const event of ["keydown","keyup"])window.addEventListener(event,e=>{
  paintShift();
 });
 function cancelPanelButtons(){
- const wasRecording=stockDrumRecordArmed||sliceRecordArmed||stockMacroRecordArmed||stockSampleFlipRecordArmed;
- disarmStockMacro();disarmSampleFlipRecord();
+ const wasRecording=stockDrumRecordArmed||sliceRecordArmed||stockMacroRecordArmed||stockSampleFlipRecordArmed||stockMixerRecordArmed;
+ disarmStockMixer();disarmStockMacro();disarmSampleFlipRecord();
  stockDrumRecordArmed=false;
  cancelExpandedNote();cancelSliceNote();cancelKeyboardNote();
  if(wasRecording)render();
@@ -4703,7 +4760,7 @@ for(const [field,hi] of [["velocity",127],["repeats",4]])$(field).oninput=()=>{i
 const bpm=()=>clamp(Math.round(Number($("tempo").value)||112),40,240);
 $("tempo").onchange=()=>{tapTempo.reset();$("tempo").value=bpm();route();dirty();if(view==="Tempo"||view==="SampleRec")render();};$("master").oninput=()=>{route();dirty();sendState();};$("filter").oninput=()=>{route();dirty();};
 function schedule(){
- syncStockMacroLive();
+ syncStockMixerLive();syncStockMacroLive();
  if(repeatTakes.size){
    const now=rig.ctx.currentTime;syncRepeatTakes(now);checkpointRepeatTakes(now);
  }
@@ -4771,8 +4828,13 @@ function schedule(){
       stockAutomationState[i]=applyStockMacroPoint(stockAutomationState[i],hit,t.mute);
       if(!t.mute)Object.assign(stockAutomationState[i],stockMacroLivePoints(i));
     }
-    if(stock&&stockMixerPersistence()&&!t.mute&&hit.stockMixerAutomation)
-      rig.scheduleRhythmMix(i,stockMixerAudioPoint(hit.stockMixerAutomation),timeAt(offset));
+    if(stock&&stockMixerPersistence()&&!t.mute){
+      const points={...hit.stockMixerAutomation,...(sections?.live==="Fill"?{}:liveStockMixerPoints(i))};
+      if(Object.keys(points).length){
+        stockMixPlayback??=Array.from({length:8},()=>({}));Object.assign(stockMixPlayback[i],points);
+        rig.scheduleRhythmMix(i,stockMixerAudioPoint(points),timeAt(offset));
+      }
+    }
     if(!canPlay(event,hit))return;
     const sound=stock?(hit.sampleFlip??t.sound):t.sound;
     const playback=stock?stockAutomationPlayback(stockHitPlayback(t,hit,sound,timeAt(offset+gateLength(hit)*units)-timeAt(offset)),stockAutomationState?.[i]):undefined;
@@ -4881,7 +4943,7 @@ function schedule(){
  }
 }
 function stop(){
- rig.resetRhythmMixAutomation();
+ disarmStockMixer();rig.resetRhythmMixAutomation();stockMixPlayback=null;
  disarmStockMacro();stockAutomationState=null;
  stockStepPreviewEpoch++;
  finishPendingDrumTaps();
@@ -4932,7 +4994,7 @@ async function togglePlay(){
      if(token!==epoch)return;
    }
    if(token!==epoch)return;
-   stockAutomationState=Array.from({length:8},()=>({}));
+   stockAutomationState=Array.from({length:8},()=>({}));stockMixPlayback=Array.from({length:8},()=>({}));
    nextTime=rig.ctx.currentTime+.025;nextCol=nextTick=0;stepTime=15/bpm();swingReturn=null;
    sections?.start();
    starting=false;clock=setInterval(schedule,20);
@@ -4963,6 +5025,7 @@ function setCardBusy(value){
 }
 async function save(){if(cardBusy||view==="Setup")return;
  if(stockMacroLive?.active){msg("Disarm Macro automation before saving");return;}
+ if(stockMixerLive.size){msg("Disarm Mixer automation before saving");return;}
  if(stockSampleFlipRecordArmed&&clock!==null){msg("Disarm Sample Flip recording before saving");return;}
  if(stockMixerPersistence()&&gridDraftTypeChanged()){msg("Save Grid FX Pack or discard the type draft before saving project.");return;}
  if(repeatTakes.size){msg("Release the Drum Pads to finish the roll before saving");return;}
@@ -4992,7 +5055,7 @@ async function save(){if(cardBusy||view==="Setup")return;
  }catch(e){msg(cardMode?"Could not save "+songName+" · "+e.message:"Browser storage unavailable");}
  finally{if(cardMode)setCardBusy(false);}}
 $("save").onclick=save;
-async function loadProject(initial=false){if(cardBusy)return;disarmStockMacro();pendingDrumRecord.clear();disarmSampleFlipRecord();if(stockDrumRecordArmed||sliceRecordArmed){stockDrumRecordArmed=false;disarmSliceRecord();render();}if(view==="LiveSlicePoints")openSequencer();modulePanel?.startTarget(null);modulePanel?.cancelTrackTwoHold();closeTrackTwoPicker();releaseTrackTwoSession();cancelStepModifiers();try{
+async function loadProject(initial=false){if(cardBusy)return;disarmStockMixer();disarmStockMacro();pendingDrumRecord.clear();disarmSampleFlipRecord();if(stockDrumRecordArmed||sliceRecordArmed){stockDrumRecordArmed=false;disarmSliceRecord();render();}if(view==="LiveSlicePoints")openSequencer();modulePanel?.startTarget(null);modulePanel?.cancelTrackTwoHold();closeTrackTwoPicker();releaseTrackTwoSession();cancelStepModifiers();try{
  cancelSampleRec();
  let p,card;
  if(cardMode){

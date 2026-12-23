@@ -240,6 +240,7 @@
 }
 
 /* Red macro LED records an automation point; dim track-colour mark retains step identity. */
+.rhythm-case .dial[data-stock-mixer-record="recorded"]::after,
 .rhythm-case .dial[data-stock-macro-record="recorded"]::after,
 .rhythm-case .dial[data-stock-macro-clear="automation"]::after {background:#f56f75}
 .rhythm-case .dial[data-stock-macro-clear="default"]::after {background:#80bbed}
