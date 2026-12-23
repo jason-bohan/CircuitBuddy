@@ -14,6 +14,8 @@
  * other button cancels. Replacing keeps the slot and name, so every Rhythm pad that
  * uses the slot plays the new take (in-place rewrite: bench result on #662).
  *
+ * Before opening the write session, re-list the selected destination in the
+ * verified pack. A changed destination or captured take requires a new pick.
  * The write is the file service's usual order: header with the size, 8 KB blocks
  * each acknowledged, the CRC, then the name. The CRC is kept as the bytes stream, so
  * nothing is buffered beyond one 7-byte group. REC is ignored while it writes; if the
@@ -27,6 +29,7 @@ static struct {
     uint8_t slot[RS_MAX],num[RS_MAX];
     uint8_t last_pack,last_slot,have_last;
     uint8_t grp[7],glen,gi,maxnum,pending;
+    uint8_t target_new,target_match; /* second listing: 0 absent, 1 matches, 2 refused */
     uint8_t block;
     uint16_t revision,block_len,wire,wire_len;
     int16_t cached;
@@ -35,23 +38,40 @@ static struct {
 
 static int rs_busy(void){return rs.phase>=RS_BEGIN;}
 static int rs_picking(void){return rs.phase==RS_PICK;}
+static int rs_take_unchanged(void){
+    const struct track_clip *c=&track_clips[rs.track];
+    return rs.frames && c->revision==rs.revision && c->frames==rs.frames;
+}
 
 /* ---- listing: "NN_CB Take MM.wav" ---- */
-static void rs_name(unsigned id,const uint8_t *s,unsigned len){
-    if(id>=128 || rs.count>=RS_MAX)return;
+static int rs_number(const uint8_t *s,unsigned len){
     unsigned i=0;
     while(i<len && s[i]>='0' && s[i]<='9')i++;
     if(i && i<len && s[i]=='_')i++;else i=0;
     while(len>i && !s[len-1])len--;
     static const char want[]="cb take ";
-    if(len-i!=14)return;
+    if(len-i!=14)return -1;
     const uint8_t *p=s+i;
-    for(unsigned j=0;j<8;j++)if((p[j]|32)!=(unsigned)want[j] && !(want[j]==' ' && p[j]==' '))return;
-    if(p[8]<'0' || p[8]>'9' || p[9]<'0' || p[9]>'9')return;
-    if(p[10]!='.' || (p[11]|32)!='w' || (p[12]|32)!='a' || (p[13]|32)!='v')return;
-    unsigned num=(p[8]-'0')*10u+(p[9]-'0');
+    for(unsigned j=0;j<8;j++)if((p[j]|32)!=(unsigned)want[j] && !(want[j]==' ' && p[j]==' '))return -1;
+    if(p[8]<'0' || p[8]>'9' || p[9]<'0' || p[9]>'9')return -1;
+    if(p[10]!='.' || (p[11]|32)!='w' || (p[12]|32)!='a' || (p[13]|32)!='v')return -1;
+    return (p[8]-'0')*10+(p[9]-'0');
+}
+static void rs_name(unsigned id,const uint8_t *s,unsigned len){
+    if(id>=128)return;
+    int num=rs_number(s,len);
+    if(rs.pending==2){
+        /* A full second directory read must still prove the selected slot.
+           Never substitute another slot, or accept an occupied new slot. */
+        if(id==rs.target){
+            if(rs.target_new || num!=rs.targetnum)rs.target_match=2;
+            else if(rs.target_match!=2)rs.target_match=1;
+        }else if(rs.target_new && num==rs.targetnum)rs.target_match=2;
+        return;
+    }
+    if(num<0 || rs.count>=RS_MAX)return;
     rs.slot[rs.count]=(uint8_t)id;rs.num[rs.count]=(uint8_t)num;rs.count++;
-    if(num>rs.maxnum)rs.maxnum=(uint8_t)num;
+    if((unsigned)num>rs.maxnum)rs.maxnum=(uint8_t)num;
 }
 /* What SAVE would do with the current pick, for the Resample page. */
 static void rs_describe(void){
@@ -69,6 +89,17 @@ static void rs_describe(void){
 }
 static unsigned rs_choices(void){return rs.count+(rs.empty<128);}
 static void rs_list_done(void){
+    if(rs.pending==2){
+        unsigned ok=rs.target_new ? rs.target_match==0 && !(direct.seen[rs.target/8]&(1u<<(rs.target%8))) : rs.target_match==1;
+        if(!ok || !direct.have_pack || direct.pack!=rs.pack){direct_fail("Save slot changed - press SAVE again");return;}
+        if(!rs_take_unchanged()){direct_fail("Take changed - press SAVE again");return;}
+        if(lib_playing()){direct_fail("Stop the Rhythm to save a take");return;}
+        rs.pending=0;
+        direct.bp_listed=0;   /* the write may replace a Buddy WAV: list the pack again */
+        direct_begin(DR_TAKE_WRITE);
+        if(direct.job!=DR_TAKE_WRITE)rs_failed();
+        return;
+    }
     direct_end();direct.quiet=plat_ms()+250;
     if(rs.phase!=RS_READING)return;   /* cancelled while the listing came in */
     rs.empty=255;
@@ -205,6 +236,9 @@ static void rs_reply(const uint8_t *h,unsigned n){
     direct.deadline=plat_ms()+4000;
     switch(phase){
     case RS_BEGIN:
+        if(!direct.have_pack || direct.pack!=rs.pack){direct_fail("Rhythm changed - press SAVE again");return;}
+        if(lib_playing()){direct_fail("Stop the Rhythm to save a take");return;}
+        if(!rs_take_unchanged()){direct_fail("Take changed - press SAVE again");return;}
         if(!rs_header()){direct_fail("USB busy - take not saved");return;}
         rs.phase=RS_HEADER;break;
     case RS_HEADER:
@@ -233,7 +267,14 @@ static void rs_reply(const uint8_t *h,unsigned n){
 }
 /* Each frame: stream the current block as room allows. */
 static void rs_poll(void){
-    if(rs.pending){
+    /* Do not start or continue a pre-write read when the Rhythm is playing.
+       Once the write header has been sent, preserve its explicit destination. */
+    if((rs.phase==RS_READING || rs.pending || (rs.phase==RS_BEGIN && direct.job==DR_TAKE_WRITE)) && lib_playing()){
+        if(direct.job>=DR_TAKE_SETTINGS && direct.job<=DR_TAKE_WRITE)direct_fail("Stop the Rhythm to save a take");
+        else{rs.pending=0;rs_stop("Stop the Rhythm to save a take");}
+        return;
+    }
+    if(rs.pending==1){
         if(direct.job!=DR_IDLE || direct.quiet)return;
         /* The picker can be open long enough to miss a pack change. Verify
            its listing's pack again before opening a write session. */
@@ -272,8 +313,12 @@ static void rs_cancel(void){
 static void rs_save_pressed(void){
     if(!direct.connected){cb_offer_take();return;}
     if(cb_record || !cb_take_count)return;
+    if((rs.phase==RS_PICK || rs.phase==RS_IDLE) && lib_playing()){
+        rs_stop("Stop the Rhythm to save a take");return;
+    }
     if(rs.phase==RS_PICK){
         unsigned k=rs.pick;
+        rs.target_new=(uint8_t)(k==0 && rs.empty<128);
         if(k==0 && rs.empty<128){rs.target=rs.empty;rs.targetnum=rs.newnum;}
         else{k-=rs.empty<128;rs.target=rs.slot[k];rs.targetnum=rs.num[k];}
         struct track_clip *c=&track_clips[track_focus];
@@ -293,11 +338,11 @@ static void rs_save_pressed(void){
 /* The Rhythm told us its pack: list it, unless it is the factory pack (no SD). */
 static void rs_settings_done(void){
     if(rs.pending){
-        rs.pending=0;
         if(direct.pack!=rs.pack){direct_fail("Rhythm changed - press SAVE again");return;}
-        direct.bp_listed=0;   /* the write may replace a Buddy WAV: list the pack again */
-        direct_begin(DR_TAKE_WRITE);
-        if(direct.job!=DR_TAKE_WRITE)rs_failed();
+        if(lib_playing()){direct_fail("Stop the Rhythm to save a take");return;}
+        rs.pending=2;rs.target_match=0;
+        direct_begin(DR_TAKE_LIST);
+        if(direct.job!=DR_TAKE_LIST)rs_failed();
         return;
     }
     if(rs.phase!=RS_READING){direct_end();return;}
