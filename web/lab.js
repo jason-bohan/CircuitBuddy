@@ -1823,13 +1823,19 @@ function pressTrack(i,event){
  if(buddyPlayRack){
    trackPress={i,rack:true,shortcut:sampleHeld};return;
  }
- trackPress={i,at:performance.now(),prior:{tr,selected,editPage,view}};
+ trackPress={i,at:performance.now(),prior:{tr,selected,editPage,view,page}};
  leaveRhythmEffectView();
  tr=i;selected=tr*stride+page*8+selected%8;editPage="sample";
  // A stock Track gesture opens the actual Sample pad bank, not just the
  // old demo inspector. An assigned hosted engine keeps its existing route.
  if(stockMixerPersistence()&&stockFlipAvailable()){
    trackPress.stockSample=true;view="StockSample";
+   // Track preview is navigation, never a request to extend a short pattern.
+   // The explicitly separate 64-step demo still has its own page picker.
+   if(Math.floor(page/2)*16>=stockLength(tr)){
+     page=Math.max(0,Math.floor((stockLength(tr)-1)/16)*2);
+     selected=tr*stride+page*8+selected%8;
+   }
  }
  render();
 }
@@ -1851,7 +1857,7 @@ function releaseTrack(i,cancelled){
    msg(menus.engines.items[i][0]+(i&&i!==organIndex&&i!==ringsIndex?" · unavailable (preview only)":" · playable synth"));
  }else if(cancelled||performance.now()-at>=trackHoldMS){
    const returningSample=stockSample&&view==="StockSample";
-   if(returningSample)leaveRhythmEffectView();
+   if(returningSample){leaveRhythmEffectView();page=prior.page;}
    ({tr,selected,editPage}=prior);
    // Restore the view, not a latched or held performance effect. Leaving
    // Grid FX released those on press; don't silently reapply them.
