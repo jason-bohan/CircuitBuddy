@@ -434,7 +434,10 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       // The old project still owns its RAM. Finish copying before the project command frees it.
       if(!deferredProject)deferredProject=Promise.allSettled([...captures]).then(()=>{
         deferredProject=null;
-        if(!slots.some(s=>s?.transferError))project();
+        if(!slots.some(s=>s?.transferError)){
+          project();
+          if(!closed && !captures.size)report("Resample transfer finished.");
+        }
       });
       return;
     }
@@ -662,8 +665,13 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
         };
         delete slot.transferError;
         const job=capture().catch(e=>{if(slot.revision===rev)slot.transferError=e;throw e;});
-        captures.add(job);job.then(()=>captures.delete(job),()=>captures.delete(job));
+        captures.add(job);
+        job.then(()=>{
+          captures.delete(job);
+          if(!closed && !captures.size && !deferredProject)report("Resample transfer finished.");
+        },()=>captures.delete(job));
         monitor(job);
+        if(captures.size===1)report("Copying resample from FM-1…");
       }
       return true;
     }
@@ -1011,6 +1019,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       key===`CircuitBuddy.Slots.${binding.pack}.${binding.project}` ? binding : null;
   }
   function clearProject({keepEngines=true}={}){
+    if(captures.size)return false;
     const b=currentClearBinding();
     if(!b){report("Follow a Rhythm project before clearing its Buddy arrangement.");return false;}
     clearedBackup={key,saved:snapshot()};
@@ -1046,6 +1055,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     loadArpModes(saved);save();publishArpModes();prepareDrumKits();
   }
   function undoClearProject(){
+    if(captures.size)return false;
     if(!currentClearBinding() || !clearedBackup || clearedBackup.key!==key)return false;
     const saved=clearedBackup.saved;
     clearedBackup=null;
@@ -1055,9 +1065,11 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
   }
   function statusSummary(){
     const s=selected>=0?slots[selected]:null;
-    const binding=kit.binding?.()??null, canClear=Boolean(currentClearBinding(binding));
+    const binding=kit.binding?.()??null, following=Boolean(currentClearBinding(binding));
+    const canClear=following && !captures.size;
     return {
-      following:canClear,
+      following,
+      copyingResample:captures.size>0,
       binding,
       canClear,
       track:selected>=0?selected+1:rackFocus>=0?rackFocus+1:null,

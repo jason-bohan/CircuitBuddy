@@ -79,15 +79,21 @@ const nativeWtsRoll=new NativeWtsRoll(([status,pitch,velocity],hit)=>{
 });
 const nativeKitLockFields={1:"buddyKitStart",4:"buddyKitDrive",6:"buddyKitCutoff"};
 function clearNativeKitLocks(step){for(const field of Object.values(nativeKitLockFields))delete step[field];}
-let nativeKitMask=0,nativeKitLane=0,nativeKitStep=null,nativeKitHeldVerse=false;
-function resetNativeKit(){nativeKitMask=0;nativeKitLane=0;nativeKitStep=null;nativeKitHeldVerse=false;}
+let nativeKitMask=0,nativeKitLane=0,nativeKitStep=null,nativeKitVerseStep=null,nativeKitHeldSection=null;
+function clearNativeKitTarget(){nativeKitStep=nativeKitVerseStep=null;nativeKitHeldSection=null;}
+function resetNativeKit(){nativeKitMask=0;nativeKitLane=0;clearNativeKitTarget();}
 function holdNativeKitLane(lane){
- nativeKitLane=lane;nativeKitStep=null;nativeKitHeldVerse=activeSection()==="Verse";
- const span=patternLength,at=Math.max(0,cursor)%span;
- if(!nativeKitHeldVerse)return;
+ nativeKitLane=lane;clearNativeKitTarget();nativeKitHeldSection=activeSection();
+ if(!nativeKitHeldSection)return;
+ const fill=nativeKitHeldSection==="Fill",span=fill?16:patternLength;
+ const at=Math.max(0,fill?ringsCursor:cursor)%span;
+ // In a Fill, pin the inherited Verse bar as well as the 16-step Fill
+ // position. A turn must never edit an inherited Verse object in place.
+ const origin=fill?Math.max(0,cursor)-at:0;
  for(let d=0;d<=span/2;d++)for(const near of [at-d,at+d]){
-   const step=(near+span)%span,hit=steps[lane*stride+step];
-   if(hit.on&&!hit.muted){nativeKitStep=step;return;}
+   const step=(near+span)%span,verseStep=(origin+step+patternLength)%patternLength;
+   const verse=steps[lane*stride+verseStep],hit=fill?fillStep(lane,step,verse):verse;
+   if(hit.on&&!hit.muted){nativeKitStep=step;nativeKitVerseStep=verseStep;return;}
  }
 }
 function updateNativeKitMask(control,value){
@@ -97,19 +103,21 @@ function updateNativeKitMask(control,value){
  nativeKitMask=next;
  if(pressed)holdNativeKitLane(31-Math.clz32(pressed));
  else if(!(next>>nativeKitLane&1)){
-   if(next)holdNativeKitLane(31-Math.clz32(next));
-   else{nativeKitStep=null;nativeKitHeldVerse=false;}
+   if(next&&nativeKitHeldSection)holdNativeKitLane(31-Math.clz32(next));
+   else{if(next)nativeKitLane=31-Math.clz32(next);clearNativeKitTarget();}
  }
  return true;
 }
 function nativeKitStartTarget(){
  const lane=nativeKitLane,track=tracks[lane],held=Boolean(nativeKitMask);
- if(held&&(!nativeKitHeldVerse||activeSection()!=="Verse"))return null;
- const step=held?nativeKitStep:null,hit=step===null?null:steps[lane*stride+step];
+ const section=held?nativeKitHeldSection:null,step=held?nativeKitStep:null;
+ if(held&&(!section||section!==activeSection()||section==="Fill"&&step===null))return null;
+ const verse=step===null?null:steps[lane*stride+nativeKitVerseStep];
+ const hit=section==="Fill"?fillStep(lane,step,verse):verse;
  if(hit&&(!hit.on||hit.muted))return null;
- const scope=names[track.sound]+(hit?" LOCK step "+(step+1):"");
+ const scope=names[track.sound]+(hit?(section==="Fill"?" Fill":"")+" LOCK step "+(step+1):"");
  const values=Object.fromEntries(Object.entries(nativeKitLockFields).map(([index,field])=>[index,hit?.[field]??track.macro[index]]));
- return {slot:1,key:"kit:"+lane+":"+track.sound+":"+(held?(step??"held-base"):"base"),held,lane,step,
+ return {slot:1,key:"kit:"+lane+":"+track.sound+":"+(held?section+":"+(step??"held-base")+":"+nativeKitVerseStep:"base"),held,lane,step,section,hit,
    label:scope+" Start",value:values[1],scope,values};
 }
 let nativeWtsHydrated=false,nativeWtsSaved="[]";
@@ -5966,7 +5974,11 @@ if(cardMode && query.get("module")==="buddy-grid"){
        if(!now||now.key!==target.key)return;
        const value=clamp(now.values[index]+delta,0,127);
        if(now.step===null)changeDial(index,{kind:"macro",lane:now.lane,min:0,max:127},value);
-       else{steps[now.lane*stride+now.step][nativeKitLockFields[index]]=value;dirty();render();}
+       else{
+         if(now.section==="Fill")fillEdits[now.lane*16+now.step]={...now.hit,[nativeKitLockFields[index]]:value};
+         else steps[now.lane*stride+now.step][nativeKitLockFields[index]]=value;
+         dirty();render();
+       }
      }
    },
    saveProject:()=>{finishPad();return save();},reloadProject:()=>loadProject(),
@@ -5978,7 +5990,7 @@ if(cardMode && query.get("module")==="buddy-grid"){
        guestSection=cue;paintNativeCueStatus();
      }else resetGuestSection();
      let label="",kitMaskChanged=Boolean(nativeKitMask&&precedingSection!==guestSection?.live);
-     if(kitMaskChanged)nativeKitHeldVerse=false;
+     if(kitMaskChanged)clearNativeKitTarget();
      for(const word of messages){
        const status=word&255,control=(word>>>8)&127,value=(word>>>16)&127;
        if(moduleSlot===1&&trackTwoEngine==="WTS"&&status>=166&&status<=172){
@@ -6009,7 +6021,7 @@ if(cardMode && query.get("module")==="buddy-grid"){
          const wasBass=bassFocused();
          if(moduleSlot!==slot){
            nativeWtsRoll.clearFocus();
-           if(slot!==0){nativeKitMask=0;nativeKitStep=null;nativeKitHeldVerse=false;}
+           if(slot!==0){nativeKitMask=0;clearNativeKitTarget();}
          }
          if(trackTwoFocus&&slot!==1){finishBass();liveBass.clear();releaseBassKeys();closeTrackTwoPicker();}
          trackTwoFocus=slot===1;
