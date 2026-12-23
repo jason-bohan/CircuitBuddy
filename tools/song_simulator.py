@@ -111,7 +111,7 @@ def valid_stock_macro_automation(points):
 
 def valid_stock_mixer_automation(points):
     return (isinstance(points, dict) and bool(points)
-            and all(integer(value, 0, 127) if key == "volume"
+            and all(integer(value, 0, 127) if key in ("volume", "delay", "reverb")
                     else key == "pan" and integer(value, -100, 100)
                     for key, value in points.items()))
 

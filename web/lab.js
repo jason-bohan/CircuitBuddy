@@ -1980,7 +1980,7 @@ function dialValue(i,target){
    const match=activeBeatMatch(tracks[lane]);
    return match?Math.round(Math.log2(match.rate)*60):stockTuneStep(tracks[lane].macro[0]);
  }
- if((kind==="volume"||kind==="pan")&&stockMixerPersistence()&&clock!==null)
+ if(["volume","pan","delay","reverb"].includes(kind)&&stockMixerPersistence()&&clock!==null)
    return liveStockMixerPoints(lane)[kind]??stockMixPlayback?.[lane]?.[kind]??laneMix[lane][kind];
  return kind==="macro"?tracks[lane].macro[i]:laneMix[lane][kind];
 }
@@ -2075,6 +2075,7 @@ function changeDial(i,target,value){
          dirty();
        }
      }
+     if(stockMixPlayback)delete stockMixPlayback[lane][kind];
      rig.setRhythmSends(lane,{[kind]:v});
    }else{
      if(stockMixerPersistence()){

@@ -47,6 +47,7 @@ export class RhythmMixer {
     const lane=this.#lane(index),{volume,pan}=mix;
     if(volume!==undefined&&(!Number.isInteger(volume)||volume<0||volume>127))throw new RangeError("Invalid automated volume");
     if(pan!==undefined&&(!Number.isFinite(pan)||pan<-1||pan>1))throw new RangeError("Invalid automated pan");
+    for(const kind of RHYTHM_SENDS)if(mix[kind]!==undefined&&(!Number.isInteger(mix[kind])||mix[kind]<0||mix[kind]>127))throw new RangeError("Invalid automated send");
     if(!Number.isFinite(at))throw new RangeError("Invalid automation time");
     this.input(ctx,output,index);
     const route=lane.route,t=Math.max(ctx.currentTime,at);
@@ -57,6 +58,13 @@ export class RhythmMixer {
     if(pan!==undefined){
       if(replace)route.panner.pan.cancelScheduledValues(t);
       route.panner.pan.setTargetAtTime(pan,t,SMOOTH_SECONDS);route.automatedPan=true;
+    }
+    for(const kind of RHYTHM_SENDS){
+      if(mix[kind]===undefined)continue;
+      this.#setTap(route,kind,lane[kind],false,true);
+      const param=route.taps[kind].gain;
+      if(replace)param.cancelScheduledValues(t);
+      param.setTargetAtTime(mix[kind]/127,t,RHYTHM_SEND_SMOOTH);route.automatedSends.add(kind);
     }
   }
 
@@ -74,6 +82,11 @@ export class RhythmMixer {
         route.panner.pan.setTargetAtTime(lane.pan,now,SMOOTH_SECONDS);
         route.automatedPan=false;
       }
+      for(const kind of route.automatedSends){
+        const param=route.taps[kind].gain;
+        param.cancelScheduledValues(now);param.setTargetAtTime(lane[kind]/127,now,RHYTHM_SEND_SMOOTH);
+      }
+      route.automatedSends.clear();
     }
   }
 
@@ -84,8 +97,12 @@ export class RhythmMixer {
       throw new RangeError("Rhythm sends must be 0–127");
     }
     for (const [kind, value] of Object.entries({delay,reverb})) {
-      if (value === lane[kind]) continue;
-      if (lane.route) this.#setTap(lane.route, kind, value, true);
+      const route=lane.route,automated=Object.hasOwn(sends,kind)&&route?.automatedSends.has(kind);
+      if (value === lane[kind]&&!automated) continue;
+      if (route){
+        if(automated){route.taps[kind].gain.cancelScheduledValues(route.ctx.currentTime);route.automatedSends.delete(kind);}
+        this.#setTap(route, kind, value, true);
+      }
       lane[kind] = value;
     }
   }
@@ -141,6 +158,7 @@ export class RhythmMixer {
         tap.disconnect();
       }
       lane.route.taps = {};
+      lane.route.automatedSends.clear();
     }
     this.#returns?.dispose();
     this.#returns = undefined;
@@ -152,10 +170,10 @@ export class RhythmMixer {
     this.#returns?.tempo(this.#bpm);
   }
 
-  #setTap(route, kind, value, smooth) {
+  #setTap(route, kind, value, smooth, force=false) {
     const {ctx, output, panner, taps} = route;
     if (!taps[kind]) {
-      if (!value) return;  // dry-only lanes do not allocate wet nodes
+      if (!value&&!force) return;  // dry-only lanes do not allocate wet nodes
       this.#returns ??= new RhythmSends(ctx, output, this.#bpm);
       const tap = ctx.createGain();
       tap.gain.value = smooth ? 0 : value / 127;
@@ -176,7 +194,7 @@ export class RhythmMixer {
       gain.gain.value = lane.volume / 100 * CENTER_GAIN;
       panner.pan.value = lane.pan;
       gain.connect(panner).connect(output);
-      lane.route = {ctx, output, gain, panner, taps:{}, duck:null, sideChain:null};
+      lane.route = {ctx, output, gain, panner, taps:{}, automatedSends:new Set(), duck:null, sideChain:null};
       this.#configureSideChain(lane.route,lane.preset);
       for (const kind of RHYTHM_SENDS) this.#setTap(lane.route, kind, lane[kind], false);
     }

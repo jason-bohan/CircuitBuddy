@@ -57,12 +57,13 @@ export function writeStockMacroPoints(step,points){
 export function validStockMixerAutomation(points){
   return points!==null&&typeof points==="object"&&!Array.isArray(points)&&
     Object.keys(points).length>0&&Object.entries(points).every(([key,value])=>
-      Number.isInteger(value)&&(key==="volume"?value>=0&&value<=127:key==="pan"&&value>=-100&&value<=100));
+      Number.isInteger(value)&&(["volume","delay","reverb"].includes(key)?value>=0&&value<=127:key==="pan"&&value>=-100&&value<=100));
 }
 export function stockMixerAudioPoint(points){
   const result={};
   if(points.volume!==undefined)result.volume=points.volume;
   if(points.pan!==undefined)result.pan=points.pan/100;
+  for(const kind of ["delay","reverb"])if(points[kind]!==undefined)result[kind]=points[kind];
   return result;
 }
 
