@@ -154,6 +154,8 @@ def valid_kit(tracks, steps):
             type(t["mute"]) is bool and re.fullmatch("#[a-fA-F0-9]{6}", t["color"])
             and integer(t["sound"], 0, 7) and isinstance(t["macro"], list) and len(t["macro"]) == 8
             and type(t.get("sampleChoke", False)) is bool
+            and integer(t.get("stockMixerLevel", 100), 0, 127)
+            and integer(t.get("stockMixerPan", 0), -100, 100)
             and integer(t.get("stockDelaySend", 0), 0, 127)
             and integer(t.get("stockReverbSend", 0), 0, 127)
             and integer(t.get("sideChainPreset", 0), 0, 7)

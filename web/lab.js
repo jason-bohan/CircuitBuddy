@@ -307,6 +307,21 @@ function restoreTrackSends(source){
    if(delay||reverb)rig.setRhythmSends(lane,{delay,reverb});
  });
 }
+// Persist the stock project mixer, while leaving Buddy's live trims transient.
+const stockMixFields={volume:"stockMixerLevel",pan:"stockMixerPan"};
+const stockMixDefaults={volume:100,pan:0};
+// Explicit synth-demo entry points use the existing transient Buddy mixer even
+// when showing the stock pad bank. Ordinary stock project entry owns base trims.
+const stockMixerPersistence=()=>rig.stockSampleTuning()&&
+ !["organ","rings"].includes(query.get("engine"))&&query.get("view")!=="rings";
+function restoreTrackMix(source){
+ laneMix.forEach((mix,lane)=>{
+   const volume=stockMixerPersistence()?source[lane].stockMixerLevel??100:100;
+   const pan=stockMixerPersistence()?source[lane].stockMixerPan??0:0;
+   Object.assign(mix,{volume,pan});
+   rig.setRhythmMix(lane,{volume,pan:pan/100});
+ });
+}
 let sendFamily="delay",mixerMacroPage="volume";
 let tracks=names.map((_,i)=>({macro:[...defaults],mute:false,color:colours[i],sound:i}));
 // Explicit stock lengths are per lane. Unedited browser demos keep their
@@ -370,7 +385,7 @@ const mixerPads=()=>mixer.open&&!buddyPlayRack&&view==="Steps";
 const stockMixerArrows=()=>mixerPads()&&!modulePanel;
 const mixerHint=()=>"Knobs 1–8: "+(stockMixerArrows()?
  (mixerMacroPage==="pan"?"Pan · Hold Clear and turn clockwise to center · Up returns to Level.":"Level · Down opens Pan."):
- "Rhythm sample levels. Hold Shift for pan.")+" Session only; these trims are not saved.";
+ "Rhythm sample levels. Hold Shift for pan.")+(stockMixerPersistence()?" Saved with project.":" Session only; these trims are not saved.");
 const pendingMixerMutes=new Map();
 function cancelMixerMutes(){
  if(!pendingMixerMutes.size)return false;
@@ -1841,7 +1856,16 @@ function changeDial(i,target,value){
        }
      }
      rig.setRhythmSends(lane,{[kind]:v});
-   }else rig.setRhythmMix(lane,{[kind]:kind==="pan"?v/100:v});
+   }else{
+     if(stockMixerPersistence()){
+       const field=stockMixFields[kind],track=tracks[lane],fallback=stockMixDefaults[kind];
+       if((track[field]??fallback)!==v){
+         if(v===fallback)delete track[field];else track[field]=v;
+         dirty();
+       }
+     }
+     rig.setRhythmMix(lane,{[kind]:kind==="pan"?v/100:v});
+   }
  }
  render();
 }
@@ -4201,6 +4225,7 @@ async function loadProject(initial=false){if(cardBusy)return;pendingDrumRecord.c
  }
  if(p.version!==3||!int(p.patternLength,8,64)||p.patternLength%8||!validSteps(p.steps,8*stride)||!Array.isArray(p.tracks)||p.tracks.length!==8||!p.tracks.every(t=>t&&typeof t.mute==="boolean"&&/^#[0-9a-f]{6}$/i.test(t.color)&&Array.isArray(t.macro)&&t.macro.length===8&&t.macro.every(v=>int(v,0,127))))throw Error();
  p.tracks.forEach((t,i)=>{if(t.sound===undefined)t.sound=i;if(!int(t.sound,0,7)||(t.sampleMode!==undefined&&!stockSampleModes.includes(t.sampleMode))||(t.sampleReverse!==undefined&&typeof t.sampleReverse!=="boolean")
+  ||(t.stockMixerLevel!==undefined&&!int(t.stockMixerLevel,0,127))||(t.stockMixerPan!==undefined&&!int(t.stockMixerPan,-100,100))
   ||(t.stockDelaySend!==undefined&&!int(t.stockDelaySend,0,127))||(t.stockReverbSend!==undefined&&!int(t.stockReverbSend,0,127))
   ||(t.sideChainPreset!==undefined&&!int(t.sideChainPreset,0,7))||(t.sideChainSource!==undefined&&!int(t.sideChainSource,0,7))
   ||(t.sampleBeatMatch!==undefined&&!validBeatMatch(t.sampleBeatMatch))
@@ -4251,10 +4276,7 @@ async function loadProject(initial=false){if(cardBusy)return;pendingDrumRecord.c
  setLabEngine(focus);organ={...restoredOrgan};rig.setOrgan(organ);
  clearGridPerformance();cancelDials();
  sendFamily="delay";restoreTrackSends(p.tracks);
- laneMix.forEach((mix,lane)=>{
-   Object.assign(mix,{volume:100,pan:0});
-   rig.setRhythmMix(lane,{volume:mix.volume,pan:mix.pan});
- });
+ restoreTrackMix(p.tracks);
  if(!initial)stop();
  bassLoop=restoredBass;
  modulePanel?.setTrackTwoEngine?.(trackTwoEngine);
@@ -4312,6 +4334,7 @@ if(newClearBtn){
   steps=Array.from({length:8*stride},()=>({on:false,velocity:96,repeats:1}));
   tracks=names.map((_,i)=>({macro:[...defaults],mute:false,color:colours[i],sound:i}));
   if(rig.stockSampleTuning())restoreTrackSends(tracks);
+  if(stockMixerPersistence())restoreTrackMix(tracks);
   fillEdits=Array(128).fill(null);
   trackTwoAssigned=false;trackTwoEngine="WTS";bassCutoff=62;bassResonance=38;
   organLoop=new OrganLoop(16);bassLoop=new OrganLoop(16);padLoop=new OrganLoop(16);padMotion={};
@@ -4332,6 +4355,7 @@ if(undoClearLabBtn){
   cancelSampleRec();stop();cancelAll();clearGridPerformance();cancelDials();
   patternLength=b.patternLength;stockSwing=b.stockSwing;$("tempo").value=b.bpm;steps=b.steps;tracks=b.tracks;fillEdits=b.fillEdits;
   if(rig.stockSampleTuning())restoreTrackSends(tracks);
+  if(stockMixerPersistence())restoreTrackMix(tracks);
   setEffect(b.fx);rig.setFxRack(r=>Object.assign(r,b.fxRack));fxLocks=FxLockStore.load(b.fxLocks);fxLockSession=new FxLockSession(fxLocks);chorus=b.chorus;rig.setChorus(chorus);setTape(b.tape);scan=b.scan;rig.setScan(scan);
   organ=b.organ;rig.setOrgan(organ);
   organLoop=OrganLoop.load(b.organLoop);bassLoop=OrganLoop.load({...b.bassLoop,rotor:{}});
