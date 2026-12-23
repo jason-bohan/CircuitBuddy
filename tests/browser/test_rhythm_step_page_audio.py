@@ -1,7 +1,7 @@
 """Stock Step Page changes a single lane without restarting the clock."""
 import os
-import threading
 import tempfile
+import threading
 import unittest
 from functools import partial
 from http.server import ThreadingHTTPServer
@@ -50,8 +50,8 @@ class RhythmStepPage(unittest.TestCase):
                     expect(key).to_have_attribute("data-step-page","short")
                     key.click()
                     expect(key).to_have_attribute("data-step-page","two")
-                    expect(page.locator("#viewInfo")).to_contain_text("Steps 17–24")
-                    page.locator("#grid button").nth(8).click()
+                    expect(page.locator("#viewInfo")).to_contain_text("Steps 17–32")
+                    page.get_by_role("group",name="Rhythm Sample pads").locator('[data-sample-step="17"]').click()
                     self.assertTrue(page.evaluate("pageProbe.secondPage().on"))
                     page.locator("#gateKey").click()
                     step17=page.get_by_role("button",name="Step 17",exact=True)

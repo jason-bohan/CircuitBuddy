@@ -1584,7 +1584,8 @@ function render(){
  $("viewInfo").textContent=(view==="Tempo"?`Tempo/Swing · ${bpm()} BPM · Swing ${stockSwing}% · Click ${stockClickLevel}%`:view==="DrumPads"?"Live Drum Pads · "+(stockFixedVelocity?"Fixed at 96":"Variable velocity")+(stockDrumRecordArmed?(clock===null?" · Armed · Press Play":" · Recording taps and repeats"):" · Audition only"):view==="TrackFX"?"Track FX · "+(sendFamily==="delay"?"Delay":"Reverb")+" sends · "+(stockMixerRecordArmed?(clock===null?"Armed · Press Play":"Recording send automation"):rig.stockSampleTuning()?"Saved with project":"Session only"):view==="FX"?(stockGridFxControls()?stockGridMapInfo():"Demo pack: hold pads 25–28 for 1/4–1/32 Gater. Latest hold wins. Pad 16 latches for this view only. Other effects are not implemented."): (buddyPlayRack?"Buddy Grid · Track 1 Drum Kit · Sounds ":"Tracks ")+(Math.floor(tr/4)*4+1)+"–"+(Math.floor(tr/4)*4+4)+" · Steps "+(page*8+1)+"–"+(page*8+8)+(buddyPlayRack?(kitFollow?" · Follow ON":" · Pinned (tap Patterns to follow)"):""))+recState;
  paintSideChain(cueOverlay||packPicker?.active());
  if(samplePads){
-   $("viewInfo").textContent="Track "+(tr+1)+" · Sample · "+(stockSampleFlipRecordArmed?(clock===null?"Armed · Press Play":"Recording sample flips"):"Hold a sound, tap a step");
+   const base=Math.floor(page/2)*16;
+   $("viewInfo").textContent="Track "+(tr+1)+" · Sample · Steps "+(base+1)+"–"+(base+16)+" · "+(stockSampleFlipRecordArmed?(clock===null?"Armed · Press Play":"Recording sample flips"):"Hold a sound, tap a step");
    paintSampleFlipRecord();
  }else if(stockSampleFlipRecordArmed)disarmSampleFlipRecord();
  paintExpandedNote(cueOverlay||packPicker?.active());
@@ -1824,11 +1825,17 @@ function pressTrack(i,event){
  }
  trackPress={i,at:performance.now(),prior:{tr,selected,editPage,view}};
  leaveRhythmEffectView();
- tr=i;selected=tr*stride+page*8+selected%8;editPage="sample";render();
+ tr=i;selected=tr*stride+page*8+selected%8;editPage="sample";
+ // A stock Track gesture opens the actual Sample pad bank, not just the
+ // old demo inspector. An assigned hosted engine keeps its existing route.
+ if(stockMixerPersistence()&&stockFlipAvailable()){
+   trackPress.stockSample=true;view="StockSample";
+ }
+ render();
 }
 function releaseTrack(i,cancelled){
  if(trackPress?.i!==i)return;
- const {rack,engine,at,prior,shortcut}=trackPress;trackPress=null;
+ const {rack,engine,at,prior,shortcut,stockSample}=trackPress;trackPress=null;
  if(rack){
    if(cancelled)return;
    if(kitPages)setPage(i);
@@ -1843,10 +1850,12 @@ function releaseTrack(i,cancelled){
    openPage("engines");chooseMenu(i);
    msg(menus.engines.items[i][0]+(i&&i!==organIndex&&i!==ringsIndex?" · unavailable (preview only)":" · playable synth"));
  }else if(cancelled||performance.now()-at>=trackHoldMS){
+   const returningSample=stockSample&&view==="StockSample";
+   if(returningSample)leaveRhythmEffectView();
    ({tr,selected,editPage}=prior);
    // Restore the view, not a latched or held performance effect. Leaving
    // Grid FX released those on press; don't silently reapply them.
-   if(view==="Steps")view=prior.view;
+   if(view==="Steps"||returningSample)view=prior.view;
    render();
  }
 }
