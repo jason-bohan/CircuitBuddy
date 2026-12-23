@@ -2137,6 +2137,14 @@ int app_expect(const char *what,int *got){
     }
     else if(!strcmp(what,"direct_slot"))*got=cb_drum_slot;
     else if(!strcmp(what,"hf_state"))*got=hf_state;
+    else if(!strcmp(what,"hf_owner_hash")){
+        uint32_t hash=0;for(const char *p=hf_ext.owner;*p;p++)hash=hash*31u+(uint8_t)*p;
+        *got=(int)(hash&0x7fffffffu);
+    }
+    else if(!strcmp(what,"cb_band_hash")){
+        uint32_t hash=0;for(const char *p=cb_band;*p;p++)hash=hash*31u+(uint8_t)*p;
+        *got=(int)(hash&0x7fffffffu);
+    }
     else if(!strcmp(what,"have_map"))*got=direct.have_map;
     else if(!strcmp(what,"track8_channel"))*got=direct.channels[7];
     else if(!strcmp(what,"direct_view"))*got=cb_direct_view;
