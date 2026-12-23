@@ -460,3 +460,37 @@ const centerShift=phaseWith({depth:0,centre:20})[0],resonantPhase=phaseWith({dep
 assert(Math.abs(rms(centerShift,4000,8000)-rms(noSweep[0],4000,8000))>.01);
 assert(Math.abs(rms(resonantPhase,4000,8000)-rms(noSweep[0],4000,8000))>.01);
 assert(phaseWith({depth:100,centre:100,feedback:100},2).every(channel=>channel.every(x=>Number.isFinite(x)&&Math.abs(x)<4)));
+
+// Vinyl parameter isolation: zero additive noise really is silent, each noise
+// generator has its own measured signature, and filtering/wobble are independent.
+function vinylWith(params,left,right,variant=1){
+  const p=new Processor();
+  p.port.onmessage({data:{performanceVinyl:true,vinylVariant:variant}});
+  p.port.onmessage({data:{vinylParameters:{wobble:0,crackle:0,hiss:0,filter:0,...params}}});
+  return filterRender(p,left,right);
+}
+const silence=Array(96000).fill(0);
+const vinylQuiet=vinylWith({},silence,silence);
+assert(vinylQuiet.every(channel=>channel.every(x=>x===0)));
+const vinylHiss=vinylWith({hiss:100},silence,silence);
+assert(rms(vinylHiss[0],0,96000)>.004);
+assert.notDeepEqual(vinylHiss[0],vinylHiss[1],"hiss stays stereo");
+assert(Math.max(...vinylHiss[0].slice(0,10000))<.012);
+const vinylCrackleOnly=vinylWith({crackle:100},silence,silence);
+assert(vinylCrackleOnly[0].filter(x=>Math.abs(x)>.025).length>10);
+assert(vinylCrackleOnly[0].filter(x=>Math.abs(x)<.000001).length>80000);
+const vinylFullTone=vinylWith({},tone(96000,60),tone(96000,10000));
+const vinylNarrowTone=vinylWith({filter:100},tone(96000,60),tone(96000,10000));
+assert(rms(vinylNarrowTone[0],10000,90000)<rms(vinylFullTone[0],10000,90000)*.6);
+assert(rms(vinylNarrowTone[1],10000,90000)<rms(vinylFullTone[1],10000,90000)*.4);
+const vinylNoWow=vinylWith({},tone(96000,750),silence)[0];
+const vinylWow=vinylWith({wobble:100},tone(96000,750),silence)[0];
+function crossingIntervals(samples){
+  const cross=[];
+  for(let i=4000;i<samples.length;i++)if(samples[i]>=0&&samples[i-1]<0)
+    cross.push(i-1-samples[i-1]/(samples[i]-samples[i-1]));
+  return cross.slice(1).map((x,i)=>x-cross[i]);
+}
+const noWowIntervals=crossingIntervals(vinylNoWow),wowIntervals=crossingIntervals(vinylWow);
+assert(Math.max(...noWowIntervals)-Math.min(...noWowIntervals)<.02);
+assert(Math.max(...wowIntervals)-Math.min(...wowIntervals)>1);

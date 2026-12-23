@@ -3,6 +3,7 @@ const autoFilterDefaults={rate:4,shape:0,depth:40,type:0,frequency:80,resonance:
 const autoFilterBars=[1/16,1/8,1/4,1/2,1,2,4];
 const autoFilterLimits={rate:6,shape:3,depth:100,type:2,frequency:100,resonance:100};
 const phaserDefaults=variant=>({rate:3,depth:variant===2?80:45,feedback:variant===2?20:0,centre:60});
+const vinylDefaults=variant=>({wobble:variant===2?80:25,crackle:variant===2?100:25,hiss:variant===2?90:20,filter:variant===2?70:30});
 class RhythmGridFX extends AudioWorkletProcessor {
   constructor(){
     super();
@@ -29,7 +30,7 @@ class RhythmGridFX extends AudioWorkletProcessor {
     this.vinylHistory=[new Float32Array(this.vinylSize),new Float32Array(this.vinylSize)];
     this.vinylBass=[0,0];this.vinylTone=[0,0];this.vinylCrackle=[0,0];
     this.vinylSeed=new Uint32Array(2);
-    this.vinylHighPass=0;this.vinylLowPass=0;
+    this.vinylHighPass=0;this.vinylLowPass=0;this.setVinylParameters(vinylDefaults(1));
     this.frame=0;this.phase=0;
     this.port.onmessage=({data})=>{
       if(data.bpm){this.beat=Math.round(sampleRate*60/data.bpm);return;}
@@ -39,7 +40,7 @@ class RhythmGridFX extends AudioWorkletProcessor {
         this.repeatArmed=false;this.repeatStart=null;this.repeatHistoryFloor=this.frame;this.repeatMix=1;
         this.reverseArmed=false;this.reverseStart=null;
         this.resetAutoFilter(false);this.setAutoFilterParameters(autoFilterDefaults);
-        this.vinylVariant=0;this.digitiseActive=false;this.digitiseAge=0;this.digitiseHeld.fill(0);this.digitiseHoldFrames=6;this.digitiseLevels=32;
+        this.vinylVariant=0;this.setVinylParameters(vinylDefaults(1));this.digitiseActive=false;this.digitiseAge=0;this.digitiseHeld.fill(0);this.digitiseHoldFrames=6;this.digitiseLevels=32;
         return;
       }
       if(Number.isFinite(data.repeatMix)){this.repeatMix=Math.max(0,Math.min(100,data.repeatMix))/100;return;}
@@ -79,14 +80,19 @@ class RhythmGridFX extends AudioWorkletProcessor {
         }
         return;
       }
+      if(data.vinylParameters){
+        const values=data.vinylParameters;
+        if(["wobble","crackle","hiss","filter"].every(key=>Number.isInteger(values[key])&&values[key]>=0&&values[key]<=100))
+          this.setVinylParameters(values);
+        return;
+      }
       if(typeof data.performanceVinyl==="boolean"){
         const variant=data.performanceVinyl?(data.vinylVariant===2?2:1):0;
         if(variant!==this.vinylVariant){
           this.vinylVariant=variant;this.vinylAge=0;
           this.vinylBass.fill(0);this.vinylTone.fill(0);this.vinylCrackle.fill(0);
           this.vinylSeed[0]=0x51c1733;this.vinylSeed[1]=0x2e817914;
-          this.vinylHighPass=1-Math.exp(-2*Math.PI*(variant===2?140:50)/sampleRate);
-          this.vinylLowPass=1-Math.exp(-2*Math.PI*(variant===2?3000:6500)/sampleRate);
+          this.setVinylParameters(vinylDefaults(variant));
         }
         return;
       }
@@ -131,6 +137,21 @@ class RhythmGridFX extends AudioWorkletProcessor {
       if(data.value===1)this.cc=data.cc;
       else if(this.cc===data.cc)this.cc=0;
     };
+  }
+  setVinylParameters(values){
+    const heavy=this.vinylVariant===2,defaults=vinylDefaults(this.vinylVariant);
+    const scale=values.filter/defaults.filter;
+    if(!values.filter||!this.vinylSettings?.filter){this.vinylBass.fill(0);this.vinylTone.fill(0);}
+    this.vinylSettings={...values};
+    // Listening-model calibration retains the original light/heavy presets.
+    this.vinylWow=(heavy?.0035:.0011)*values.wobble/defaults.wobble;
+    this.vinylFlutter=(heavy?.00028:.00007)*values.wobble/defaults.wobble;
+    this.vinylHissGain=values.hiss*.0001;
+    this.vinylCrackleRate=.32*values.crackle;
+    this.vinylCrackleGain=(heavy?.065:.022)*values.crackle/defaults.crackle;
+    if(!values.crackle)this.vinylCrackle.fill(0);
+    this.vinylHighPass=1-Math.exp(-2*Math.PI*(heavy?140:50)*scale/sampleRate);
+    this.vinylLowPass=scale?1-Math.exp(-2*Math.PI*Math.min(sampleRate*.45,(heavy?3000:6500)/scale)/sampleRate):1;
   }
   setAutoFilterParameters(values){
     this.autoFilterSettings={...values};
@@ -181,8 +202,8 @@ class RhythmGridFX extends AudioWorkletProcessor {
       if(this.vinylVariant){
         // A modulated fractional delay gives real wow and flutter. Do not
         // compute it on the dry path, and read only this activation's input.
-        const delay=sampleRate*(.009+(vinylHeavy?.0035:.0011)*Math.sin(2*Math.PI*.71*age/sampleRate)+
-          (vinylHeavy?.00028:.00007)*Math.sin(2*Math.PI*5.3*age/sampleRate));
+        const delay=sampleRate*(.009+this.vinylWow*Math.sin(2*Math.PI*.71*age/sampleRate)+
+          this.vinylFlutter*Math.sin(2*Math.PI*5.3*age/sampleRate));
         delayInt=Math.floor(delay);frac=delay-delayInt;vinylPos=this.frame%this.vinylSize;
         vinylAt=(vinylPos+this.vinylSize-delayInt)%this.vinylSize;
         this.vinylAge++;
@@ -225,9 +246,9 @@ class RhythmGridFX extends AudioWorkletProcessor {
           if(age>=delayInt+1)y=(1-frac)*tape[vinylAt]+frac*tape[(vinylAt+this.vinylSize-1)%this.vinylSize];
           this.vinylBass[ch]+=this.vinylHighPass*(y-this.vinylBass[ch]);
           this.vinylTone[ch]+=this.vinylLowPass*(y-this.vinylBass[ch]-this.vinylTone[ch]);
-          const hiss=(2*this.vinylRandom(ch)-1)*(vinylHeavy?.009:.002);
-          if(this.vinylRandom(ch)<(vinylHeavy?32:8)/sampleRate)
-            this.vinylCrackle[ch]+=(this.vinylRandom(ch)<.5?-1:1)*(vinylHeavy?.065:.022);
+          const hiss=(2*this.vinylRandom(ch)-1)*this.vinylHissGain;
+          if(this.vinylRandom(ch)<this.vinylCrackleRate/sampleRate)
+            this.vinylCrackle[ch]+=(this.vinylRandom(ch)<.5?-1:1)*this.vinylCrackleGain;
           this.vinylCrackle[ch]*=vinylHeavy?.93:.88;
           y=(vinylHeavy?.87:.95)*this.vinylTone[ch]+hiss+this.vinylCrackle[ch];
         }

@@ -50,7 +50,10 @@ export class AudioRig {
             this.gridFX.port.postMessage({repeatMix:this.repeatMix??100});
           }
           if(this.performanceReverser)this.gridFX.port.postMessage({performanceReverser:true,reverserDivision:this.reverserDivision??1});
-          if(this.performanceVinyl)this.gridFX.port.postMessage({performanceVinyl:true,vinylVariant:this.vinylVariant??1});
+          if(this.performanceVinyl){
+            this.gridFX.port.postMessage({performanceVinyl:true,vinylVariant:this.vinylVariant??1});
+            if(this.vinylParameters)this.gridFX.port.postMessage({vinylParameters:this.vinylParameters});
+          }
           if(this.performancePhaser){
             this.gridFX.port.postMessage({performancePhaser:true,phaserVariant:this.phaserVariant??1});
             if(this.phaserParameters)this.gridFX.port.postMessage({phaserParameters:this.phaserParameters});
@@ -140,8 +143,14 @@ export class AudioRig {
   }
   setGridVinyl(active,variant=1){
     if(!!this.performanceVinyl===active&&(!active||this.vinylVariant===variant))return;
-    this.performanceVinyl=active;this.vinylVariant=variant;
+    this.performanceVinyl=active;this.vinylVariant=variant;this.vinylParameters={wobble:variant===2?80:25,crackle:variant===2?100:25,hiss:variant===2?90:20,filter:variant===2?70:30};
     this.gridFX?.port.postMessage({performanceVinyl:active,vinylVariant:variant});
+  }
+  setGridVinylParameters(params){
+    const old=this.vinylParameters??{wobble:25,crackle:25,hiss:20,filter:30};
+    if(Object.keys(params).every(key=>old[key]===params[key]))return;
+    this.vinylParameters={...params};
+    this.gridFX?.port.postMessage({vinylParameters:this.vinylParameters});
   }
   setGridPhaser(active,variant=1){
     if(!!this.performancePhaser===active&&(!active||this.phaserVariant===variant))return;
@@ -177,7 +186,7 @@ export class AudioRig {
     this.gridFX?.port.postMessage({autoFilterParameters:this.autoFilterParameters});
   }
   resetGridRepeatHistory(){
-    this.performanceBeatRepeat=false;this.repeatMix=100;this.performanceReverser=false;this.performanceVinyl=false;this.performanceDigitise=false;this.digitiseParameters=null;this.performanceAutoFilter=false;this.autoFilterParameters=null;
+    this.performanceBeatRepeat=false;this.repeatMix=100;this.performanceReverser=false;this.performanceVinyl=false;this.vinylParameters=null;this.performanceDigitise=false;this.digitiseParameters=null;this.performanceAutoFilter=false;this.autoFilterParameters=null;
     this.gridFX?.port.postMessage({repeatHistoryReset:true});
   }
   setChorus(settings){this.chorusSettings=settings;this.chorus?.set(settings);}
