@@ -44,7 +44,7 @@ class HubResampleSaveGuard(unittest.TestCase):
         with patch("shutil.copytree", side_effect=probe):
             cls.host = build_serve_host(cls.folder.name, hub=True)
 
-    def take(self, name, settle=600):
+    def take(self, name, settle=600, open_picker=True):
         card = {"name": "Disposable project", "slots": [0] * 8,
                 "samples": [{"id": 0, "name": name, "pcm": [1000, -1000] * 128}]}
         c = Chain(self.host, {}, card=card, hub=True)
@@ -57,6 +57,8 @@ class HubResampleSaveGuard(unittest.TestCase):
         c.fm1_tap("REC"); c.fm1_key(7, 100); c.pump(180); c.fm1_key(7, 0); c.fm1_tap("REC")
         frames = c.fm1_value("take_frames")
         self.assertGreater(frames, 100)
+        if not open_picker:
+            return c, frames
         c.fm1_tap("SAVE")
         if settle:
             c.pump(settle)
@@ -184,6 +186,116 @@ class HubResampleSaveGuard(unittest.TestCase):
         self.assertFalse(any(m == [0xfa] for _, way, m in c.hub_log[start:] if way == "F->R"))
         c.fm1_tap("PLAY"); c.pump(100)
         self.assertEqual(c.fm1_value("hub_transport_lead"), 1)
+        c.fm1_tap("PLAY"); c.pump(100)
+
+    def test_local_play_retires_first_save_read_before_start(self):
+        prefix = [240, 0, 32, 41, 1, 99, 3]
+        for room in (-1, 1):
+            with self.subTest(room=room):
+                c, frames = self.take("00_Kick.wav", open_picker=False)
+                before = dict(c.card.samples)
+                answer = c.card.answer
+                held = []
+
+                def delay(msg, answer=answer, held=held):
+                    replies = answer(msg)
+                    if msg[:8] == prefix + [11] and not held:
+                        held.extend(replies or [])
+                        return []
+                    return replies
+
+                c.card.answer = delay
+                c.fm1_tap("SAVE")
+                for _ in range(25):
+                    c.pump(80)
+                    if held:
+                        break
+                self.assertTrue(held, c.hub_log_text(30))
+                self.assertTrue(c.card.session)
+                self.assertEqual(c.fm1_value("take_phase"), 1)
+                self.assertEqual(c.fm1_value("direct_job"), 13)
+                c.fm1_tap("HOME"); c.pump(20)
+                self.assertEqual(c.fm1_value("cb_page"), 0)
+                self.assertEqual(c.fm1_value("direct_job"), 13)
+                if room == 1:
+                    c.fm1_cmd("usbh room 1", lambda t: t.startswith(("ok", "fail")))
+                start = len(c.hub_log)
+                c.fm1_tap("PLAY"); c.pump(100)
+                sent = [m for _, way, m in c.hub_log[start:] if way == "F->R"]
+                self.assertEqual(c.fm1_value("direct_job"), 0)
+                self.assertEqual(c.fm1_value("take_phase"), 0)
+                if room == 1:
+                    self.assertEqual(c.fm1_value("hub_transport_lead"), 0)
+                    self.assertTrue(c.card.session)
+                    self.assertNotIn([0xfa], sent)
+                else:
+                    self.assertEqual(c.fm1_value("hub_transport_lead"), 1)
+                    self.assertFalse(c.card.session)
+                    self.assertLess(sent.index(prefix + [65, 247]), sent.index([0xfa]), sent)
+                for packet in held:
+                    c._hub_in(packet)
+                c.pump(300)
+                self.assertEqual(c.fm1_value("take_phase"), 0)
+                self.assertEqual(c.fm1_value("take_frames"), frames)
+                self.assertEqual(c.card.samples, before)
+                self.assertEqual(c.card.writes, [])
+                c.card.answer = answer
+                if room == 1:
+                    c.fm1_cmd("usbh room -1", lambda t: t.startswith(("ok", "fail")))
+                    c.pump(400)
+                    sent = [m for _, way, m in c.hub_log[start:] if way == "F->R"]
+                    self.assertIn(prefix + [65, 247], sent)
+                    self.assertNotIn([0xfa], sent)
+                    self.assertFalse(c.card.session)
+                    c.fm1_tap("PLAY"); c.pump(100)
+                    self.assertEqual(c.fm1_value("hub_transport_lead"), 1)
+                c.fm1_tap("PLAY"); c.pump(400)
+                self.assertEqual(c.fm1_value("hub_transport_lead"), 0)
+                c.fm1_tap("HOME"); c.fm1_turn("SELECT", 2); c.pump(100); c.fm1_tap("SEL")
+                self.assertEqual(c.fm1_value("cb_page"), CB_RESAMPLE)
+                c.fm1_tap("SAVE"); c.pump(600)
+                self.assertEqual(c.fm1_value("take_phase"), 2)
+                self.assertEqual(c.card.writes, [])
+                c.fm1_tap("SAVE"); c.pump(6000)
+                self.assertEqual(c.card.written, [(1, "01_CB Take 01.wav", True)])
+                self.assertEqual(c.fm1_value("take_frames"), frames)
+                self.assertEqual(c.fm1_value("take_status_hash"), text_hash("Saved 01_CB Take 01"))
+                self.assertEqual({k: c.card.samples[k] for k in before}, before)
+
+    def test_local_play_retires_first_save_settings_before_late_reply(self):
+        c, frames = self.take("00_Kick.wav", open_picker=False)
+        held = []
+        receive = c.rhythm.receive
+        query = [240, 0, 32, 41, 1, 99, 73, 247]
+        prefix = [240, 0, 32, 41, 1, 99, 3]
+
+        def delay(msg):
+            replies = receive(msg)
+            if msg == query and not held:
+                held.extend(replies)
+                return []
+            return replies
+
+        c.rhythm.receive = delay
+        c.fm1_tap("SAVE"); c.pump(100)
+        self.assertTrue(held)
+        self.assertEqual(c.fm1_value("direct_job"), 12)
+        self.assertEqual(c.fm1_value("take_phase"), 1)
+        c.fm1_tap("HOME"); c.pump(20)
+        start = len(c.hub_log)
+        c.fm1_tap("PLAY"); c.pump(100)
+        self.assertEqual(c.fm1_value("hub_transport_lead"), 1)
+        self.assertEqual(c.fm1_value("direct_job"), 0)
+        self.assertEqual(c.fm1_value("take_phase"), 0)
+        for packet in held:
+            c._hub_in(packet)
+        c.pump(300)
+        sent = [m for _, way, m in c.hub_log[start:] if way == "F->R"]
+        self.assertNotIn(prefix + [64, 247], sent)
+        self.assertNotIn(prefix + [65, 247], sent)
+        self.assertEqual(c.fm1_value("take_phase"), 0)
+        self.assertEqual(c.fm1_value("take_frames"), frames)
+        self.assertEqual(c.card.writes, [])
         c.fm1_tap("PLAY"); c.pump(100)
 
     def test_unconfirmed_chooser_does_not_block_home_then_play(self):

@@ -63,6 +63,7 @@ static int hub_transport_play(void){
     if(!hpf_prepare_play())return 1;   /* automatic recall defers, explicit parts SAVE wins */
     /* A deliberate FM-1 Play must close its ordinary read lease before
        sending Start. Never try to start through a queued file-session end. */
+    rs_prepare_play();
     if(direct.job==DR_PLAY_NAMES)direct_play_defer();
     if(direct.job==DR_KNOB_READ && !bp_ks.verify)bp_store_defer_read();
     if(direct_wave_job())direct_wave_defer();
