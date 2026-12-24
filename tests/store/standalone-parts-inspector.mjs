@@ -229,3 +229,76 @@ test("verify-takes checks actual same-pack slots and rejects missing or changed 
     assert.match(r.stderr,/standalone CB Parts/);
   }finally{rmSync(folder,{recursive:true,force:true});}
 });
+
+test("verify-pack checks every present generation, including rollback and filename identity",()=>{
+  const folder=mkdtempSync(join(tmpdir(),"standalone-pack-"));
+  try{
+    const pcm=join(folder,"PCM");mkdirSync(pcm);
+    const a=join(pcm,"01_CB Parts 06-0001.wav"),b=join(pcm,"02_CB Parts 06-0002.wav");
+    const c=join(pcm,"03_CB Parts 07-9999.wav"),d=join(pcm,"04_CB Parts 07-0001.wav");
+    const wav=Buffer.alloc(644);
+    wav.write("RIFF",0);wav.writeUInt32LE(wav.length-8,4);wav.write("WAVEfmt ",8);
+    wav.writeUInt32LE(16,16);wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);
+    wav.writeUInt32LE(48000,24);wav.writeUInt32LE(96000,28);wav.writeUInt16LE(2,32);
+    wav.writeUInt16LE(16,34);wav.write("data",36);wav.writeUInt32LE(wav.length-44,40);
+    const saved=fixture(2,1);
+    saved.wav.writeUInt32LE(crc32(wav),saved.offsets.refs+4);
+    writeFileSync(a,saved.wav);
+    writeFileSync(b,fixture(2,2,0).wav);
+    writeFileSync(c,fixture(1,9999).wav);
+    writeFileSync(d,fixture(2,1,0).wav);
+    const take=join(pcm,"12_CB Take 01.wav");
+    const audit=()=>run("verify-pack",pcm);
+    writeFileSync(b,fixture(2,1,0).wav);
+    let r=run("verify-takes",b);
+    assert.equal(r.status,1,r.stdout+r.stderr);
+    assert.match(r.stderr,/generation.*filename/i);
+    writeFileSync(b,fixture(2,2,0).wav);
+    r=audit();
+    assert.equal(r.status,1,r.stdout+r.stderr);
+    assert.match(r.stdout,/Project 06 · generation 0001/);
+    assert.match(r.stdout,/Track 3.*slot 12.*MISSING/);
+    assert.match(r.stdout,/Project 07 · generation 9999/);
+    assert.match(r.stdout,/Project 07 · generation 0001/);
+    writeFileSync(take,wav);
+    const snapshot=()=>Object.fromEntries(readdirSync(pcm).sort().map(name=>[name,readFileSync(join(pcm,name))]));
+    const before=snapshot();
+    r=audit();
+    assert.equal(r.status,0,r.stdout+r.stderr);
+    assert.match(r.stdout,/4 present CB Parts generations.*2 projects/);
+    assert.match(r.stdout,/Not checked:.*native Rhythm project/);
+    assert.deepEqual(snapshot(),before);
+    // Filename says generation 2 but bytes still say 1. Firmware rejects it.
+    writeFileSync(b,fixture(2,1,0).wav);
+    r=run("verify-takes",b);
+    assert.equal(r.status,1,r.stdout+r.stderr);
+    assert.match(r.stderr,/generation.*filename/i);
+    r=audit();
+    assert.equal(r.status,1,r.stdout+r.stderr);
+    assert.match(r.stdout,/generation.*filename/i);
+    writeFileSync(b,fixture(2,2,0).wav);
+    const duplicate=join(pcm,"05_CB Parts 06-0001.wav");
+    writeFileSync(duplicate,saved.wav);
+    r=audit();
+    assert.equal(r.status,1,r.stdout+r.stderr);
+    assert.match(r.stdout,/AMBIGUOUS.*duplicate project\/generation/);
+    rmSync(duplicate);
+    const slotAlias=join(pcm,"001_other.wav");
+    writeFileSync(slotAlias,wav);
+    r=audit();
+    assert.equal(r.status,1,r.stdout+r.stderr);
+    assert.match(r.stdout,/AMBIGUOUS.*duplicate slot/);
+    rmSync(slotAlias);
+    const malformed=join(pcm,"06_CB Parts 06-0000.wav");
+    writeFileSync(malformed,saved.wav);
+    r=audit();
+    assert.equal(r.status,1,r.stdout+r.stderr);
+    assert.match(r.stdout,/INVALID.*filename/);
+    rmSync(malformed);
+    assert.deepEqual(snapshot(),before);
+    const other=join(folder,"Other","PCM");mkdirSync(other,{recursive:true});
+    r=run("verify-pack",other);
+    assert.equal(r.status,1,r.stdout+r.stderr);
+    assert.match(r.stdout,/No named CB Parts/);
+  }finally{rmSync(folder,{recursive:true,force:true});}
+});

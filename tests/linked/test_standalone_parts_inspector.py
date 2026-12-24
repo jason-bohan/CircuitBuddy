@@ -36,10 +36,13 @@ class StandalonePartsInspector(unittest.TestCase):
         self.assertEqual(len(c.card.written), 1)
         paths = []
         with tempfile.TemporaryDirectory() as folder:
+            pcm = Path(folder, "PCM")
+            pcm.mkdir()
+
             def copy_saved():
                 slot, name, verified = c.card.written[-1]
                 self.assertTrue(verified)
-                path = Path(folder, name)
+                path = pcm / name
                 path.write_bytes(c.card.samples[slot][1])
                 paths.append(path)
                 return path
@@ -65,7 +68,20 @@ class StandalonePartsInspector(unittest.TestCase):
             self.assertEqual(result.returncode, 3, result.stdout+result.stderr)
             self.assertIn("Track 4: rack changed", result.stdout)
             self.assertEqual(first.read_bytes(), original)
-            self.assertEqual(set(Path(folder).iterdir()), set(paths))
+            self.assertEqual(set(pcm.iterdir()), set(paths))
+            result = cli("verify-pack", pcm)
+            self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
+            self.assertIn("2 present CB Parts generations in 1 project", result.stdout)
+            self.assertIn("Project 06 · generation 0001", result.stdout)
+            self.assertIn("Project 06 · generation 0002", result.stdout)
+            # One good latest archive alone does not verify the retained rollback.
+            first.write_bytes(original[:-1])
+            result = cli("verify-pack", pcm)
+            self.assertEqual(result.returncode, 1, result.stdout+result.stderr)
+            self.assertIn("Invalid standalone CB Parts", result.stdout)
+            self.assertIn("Archive: decoded, matching generation", result.stdout)
+            self.assertEqual(first.read_bytes(), original[:-1])
+            self.assertEqual(set(pcm.iterdir()), set(paths))
 
     def test_inspector_reads_actual_verified_resample_reference(self):
         c = Chain(self.host, {}, card=CARD, hub=True)
@@ -124,6 +140,11 @@ class StandalonePartsInspector(unittest.TestCase):
             altered[-1] ^= 1
             take.write_bytes(altered)
             result = verify()
+            self.assertEqual(result.returncode, 1, result.stdout+result.stderr)
+            self.assertIn("CHANGED · CRC32 differs", result.stdout)
+            result = subprocess.run(["node", str(ROOT/"tools/inspect_buddy_archive.mjs"),
+                                     "verify-pack", str(pcm)], capture_output=True,
+                                    text=True, timeout=10, check=False)
             self.assertEqual(result.returncode, 1, result.stdout+result.stderr)
             self.assertIn("CHANGED · CRC32 differs", result.stdout)
             self.assertEqual(take.read_bytes(), altered)

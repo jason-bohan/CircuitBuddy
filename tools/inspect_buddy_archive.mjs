@@ -9,7 +9,8 @@ import {isStandalonePartsWave, decodeStandaloneParts} from "../web/standalone-pa
 const MAX_ARCHIVE=16*1024*1024;
 const usage="Usage: node tools/inspect_buddy_archive.mjs <copied-archive.wav>\n"+
   "       node tools/inspect_buddy_archive.mjs compare <first-copy.wav> <second-copy.wav>\n"+
-  "       node tools/inspect_buddy_archive.mjs verify-takes <archive-in-copied-PCM-folder.wav>";
+  "       node tools/inspect_buddy_archive.mjs verify-takes <archive-in-copied-PCM-folder.wav>\n"+
+  "       node tools/inspect_buddy_archive.mjs verify-pack <copied-pack/PCM>";
 const limits="Not checked: native Rhythm project, referenced samples or audio playback.";
 
 function readLocalFile(path,expectedSize=null){
@@ -168,24 +169,43 @@ function savedTakeWrapper(bytes){
     bytes.readUInt16LE(32)===2 && bytes.readUInt16LE(34)===16 &&
     bytes.toString("latin1",36,40)==="data" && bytes.readUInt32LE(40)===bytes.length-44;
 }
-function verifyTakes(archive){
-  const path=resolve(archive),folder=dirname(path);
+const packLimits="Not checked: native Rhythm project, other pack samples, live hardware or audio playback.";
+const slotPrefix=name=>{const m=/^(\d+)_/.exec(name);return m===null?null:Number(m[1]);};
+const slotMatches=(names,slot)=>names.filter(name=>slotPrefix(name)===slot);
+const partsCandidate=name=>/(?:^|_)CB Parts\b/i.test(name);
+function partsName(name){
+  const m=/^(\d{2,3})_CB Parts (\d{2})-(\d{4})\.wav$/i.exec(name);
+  if(!m)return null;
+  const [slot,project,generation]=m.slice(1).map(Number);
+  return slot<128 && m[1]===String(slot).padStart(2,"0") && project>=1 && project<=64 && generation>0
+    ?{slot,project,generation}:null;
+}
+function copiedPCM(folder){
   if(basename(folder).toUpperCase()!=="PCM" || !lstatSync(folder).isDirectory())
-    throw Error("Use the archive in its copied pack PCM directory, not a loose archive or a live card.");
+    throw Error("Use the copied pack PCM directory, not a loose archive or a live card.");
+  return readdirSync(folder).sort();
+}
+function readNamedParts(path,names,identity){
   if(!lstatSync(path).isFile())throw Error("Use a regular archive file, not a link.");
   const {format,saved}=decode(readLocalFile(path));
-  if(format!=="cbpt")throw Error("verify-takes requires standalone CB Parts (cbpt), not a bridge archive.");
-  const refs=(saved.refs??[]).filter(Boolean),names=readdirSync(folder);
-  const lines=[`Standalone CB Parts generation ${saved.generation}: copied PCM take checks`];
+  if(format!=="cbpt")throw Error("Expected standalone CB Parts (cbpt), not a bridge archive.");
+  if(!identity)throw Error("INVALID · expected canonical CB Parts filename.");
+  if(slotMatches(names,identity.slot).length!==1)throw Error("AMBIGUOUS · duplicate slot prefix.");
+  if(names.filter(name=>{
+    const other=partsName(name);
+    return other && other.project===identity.project && other.generation===identity.generation;
+  }).length!==1)throw Error("AMBIGUOUS · duplicate project/generation.");
+  if(saved.generation!==identity.generation)throw Error("INVALID · header generation differs from filename.");
+  return saved;
+}
+function takeChecks(folder,names,saved){
+  const refs=(saved.refs??[]).filter(Boolean),lines=[];
   let ok=true;
   for(const ref of refs){
     const label=`Track ${ref.track} · slot ${ref.slot}: `;
     // Slot numbers are zero-based native PCM filename prefixes (00–127).
     // Count aliases too: a duplicate slot is ambiguous even if one is correct.
-    const matches=names.filter(name=>{
-      const m=/^(\d+)_/.exec(name);
-      return m!==null && Number(m[1])===ref.slot;
-    });
+    const matches=slotMatches(names,ref.slot);
     let status;
     if(!matches.length)status="MISSING";
     else if(matches.length!==1)status="AMBIGUOUS · duplicate slot prefix";
@@ -207,7 +227,36 @@ function verifyTakes(archive){
   }
   if(!refs.length)lines.push("No saved take references in this archive; no WAVs verified.");
   else lines.push(ok?"All referenced takes verified in this copied PCM directory.":"Referenced takes incomplete or changed.");
-  lines.push("Not checked: native Rhythm project, other pack samples, live hardware or audio playback.");
+  return {ok,lines};
+}
+function verifyTakes(archive){
+  const path=resolve(archive),folder=dirname(path),names=copiedPCM(folder);
+  const saved=readNamedParts(path,names,partsName(basename(path)));
+  const {ok,lines}=takeChecks(folder,names,saved);
+  return {status:ok?0:1,report:[`Standalone CB Parts generation ${saved.generation}: copied PCM take checks`,...lines,packLimits].join("\n")};
+}
+function verifyPack(directory){
+  const folder=resolve(directory),names=copiedPCM(folder),candidates=names.filter(partsCandidate);
+  const lines=["Copied pack: standalone CB Parts audit"],projects=new Set();
+  let ok=candidates.length>0;
+  if(!ok)lines.push("No named CB Parts found; no save generations verified.");
+  let count=0;
+  for(const name of candidates){
+    const id=partsName(name);
+    if(!id){lines.push(`INVALID · CB Parts filename: ${safeName(name)}`);ok=false;continue;}
+    projects.add(id.project);count++;
+    lines.push(`Project ${String(id.project).padStart(2,"0")} · generation ${String(id.generation).padStart(4,"0")} · slot ${id.slot}`);
+    try{
+      const saved=readNamedParts(join(folder,name),names,id);
+      const checks=takeChecks(folder,names,saved);
+      lines.push("  Archive: decoded, matching generation",...checks.lines.map(line=>"  "+line));
+      if(!checks.ok)ok=false;
+    }catch(error){lines.push("  Archive: "+safeName(errorMessage(error)));ok=false;}
+  }
+  lines.push(`${count} present CB Parts generation${count===1?"":"s"} in ${projects.size} project${projects.size===1?"":"s"} (filename inventory).`);
+  lines.push(ok?"All present named CB Parts decoded; all recorded take references matched.":"Some present generations or saved take references could not be verified.");
+  lines.push("Not established: absent projects or generations, recall order, or whether a copy is complete.");
+  lines.push(packLimits);
   return {status:ok?0:1,report:lines.join("\n")};
 }
 
@@ -220,10 +269,11 @@ function errorMessage(error){
 }
 
 const args=process.argv.slice(2);
-const comparative=args[0]==="compare",verify=args[0]==="verify-takes";
+const comparative=args[0]==="compare",verify=args[0]==="verify-takes",pack=args[0]==="verify-pack";
+const safeName=text=>text.replace(/[\x00-\x1f\x7f]/g," ");
 const validPath=path=>!path.startsWith("-");
 if(args.length===1&&args[0]==="--help")console.log(usage);
-else if(!(comparative?args.length===3&&args.slice(1).every(validPath):verify?args.length===2&&validPath(args[1]):args.length===1&&validPath(args[0]))){
+else if(!(comparative?args.length===3&&args.slice(1).every(validPath):(verify||pack)?args.length===2&&validPath(args[1]):args.length===1&&validPath(args[0]))){
   console.error(usage);
   process.exitCode=2;
 }else try{
@@ -233,8 +283,8 @@ else if(!(comparative?args.length===3&&args.slice(1).every(validPath):verify?arg
     const {status,report}=first.format==="cbpt"?compareStandalone(first.saved,second.saved):compare(first.saved,second.saved);
     console.log(report);
     process.exitCode=status;
-  }else if(verify){
-    const {status,report}=verifyTakes(args[1]);
+  }else if(verify||pack){
+    const {status,report}=pack?verifyPack(args[1]):verifyTakes(args[1]);
     console.log(report);
     process.exitCode=status;
   }else console.log(inspect(readLocalFile(args[0])));
