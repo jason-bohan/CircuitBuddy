@@ -904,6 +904,7 @@ static void cb_roll_jump_cr(void){
 static int hp_gesture(unsigned v);   /* hub-parts.h: REC on Tracks 2-8 without the bridge */
 static void hp_key(unsigned pitch,unsigned velocity);
 static int hub_layout_gesture(unsigned v);   /* hub-layout.h: the kit's record modes without the bridge */
+static int hub_transport_start(void);  /* deferred kit start, never a toggle */
 static int hub_transport_play(void);   /* hub-transport.h: FM-1 Play leads the Rhythm's clock on the hub */
 static void cb_gesture(unsigned v){
     if(v==2 && hub_transport_play())return;

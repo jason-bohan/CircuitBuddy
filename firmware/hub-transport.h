@@ -45,11 +45,11 @@ static void ht_end(int send){
     ht_local(252);
     cb_led_last_transport=0;   /* its own clocks: not a Rhythm still running */
 }
-/* FM-1 Play on the hub; 0 when there is no direct link (the bridge's AF 117 2 then). */
-static int hub_transport_play(void){
+/* Start only: a deferred Kit REC+PLAY must never toggle an existing lead. */
+static int hub_transport_start(void){
     if(!direct.connected)return 0;
     if(ht_lead==HT_STOPPING){direct_status("Stopping - try again");return 1;}
-    if(ht_lead){ht_end(1);return 1;}
+    if(ht_lead==HT_LEAD)return 1;
     /* Use the same current-link evidence as the SD clients. An idle clock
        after confirmed Stop does not mean running; silence alone is not Stop. */
     if(lib_playing()){
@@ -76,6 +76,12 @@ static int hub_transport_play(void){
     ht_lead=HT_LEAD;ht_due=plat_ms()*1000u;                   /* the first clock goes out this frame */
     ht_local(250);
     return 1;
+}
+/* FM-1 Play on the hub; 0 when there is no direct link (the bridge's AF 117 2 then). */
+static int hub_transport_play(void){
+    if(!direct.connected)return 0;
+    if(ht_lead==HT_LEAD){ht_end(1);return 1;}
+    return hub_transport_start();
 }
 static void hub_transport_poll(void){
     if(!ht_lead)return;
