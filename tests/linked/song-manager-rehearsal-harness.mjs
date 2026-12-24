@@ -77,6 +77,20 @@ async function checkCopiedArtifact(key){
   for(const file of manifest.files)
     assert.deepEqual(result.files.find(f=>f.id===file.id),{...file,state:"verified"});
   assert.equal(result.features,undefined);
+  assert.equal(result.baseAssignments[0].state,"verified-base-only");
+  if(key==="a1"){
+    // Reproduce omitted base assignment with the actual compiled-hub WAV
+    // copies intact; even a recomputed native hash cannot validate slot 09.
+    const path=join(source(key),"05_Rehearsal.ncs"),original=readFileSync(path);
+    const changed=Buffer.from(original);changed[0x28cec]=9;
+    writeFileSync(path,changed);
+    try{
+      const mismatched=makeManifest(key),evidence=await observeCopiedArtifact(mismatched,source(key),bindings[key]);
+      assert.equal(evidence.files.find(f=>f.id==="native").state,"unverified");
+      assert.equal(evidence.files.find(f=>f.id==="drum0").state,"verified");
+      assert.equal(evidence.baseAssignments[0].tracks[0].state,"missing-manifest-audio");
+    }finally{writeFileSync(path,original);}
+  }
 }
 function observeFiles(manifest,directory,expected=manifest.files){
   return expected.map(file=>{

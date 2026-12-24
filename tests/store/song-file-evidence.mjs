@@ -38,7 +38,7 @@ function knobs(generation=1){
   return wav(2400,"cbks",body);
 }
 function fixture(){
-  const native=Buffer.alloc(169092);native.write("RUSE");native.writeUInt32LE(native.length,4);native.writeUInt32LE(1,8);
+  const native=Buffer.alloc(169092);native.write("RUSE");native.writeUInt32LE(native.length,4);native.writeUInt32LE(1,8);native.fill(13,0x28cec,0x28cec+8);
   const sample=wav();sample.writeUInt32LE(0,4); // Rhythm-recorded RIFF size zero is supported
   const take=wav(300),part=parts(take),knob=knobs();
   const entries=[
@@ -151,4 +151,85 @@ test("unsupported engine is not verified by hash alone; a bounded read exception
   assert.equal(byId(result,"engine").state,"unsupported");
   f=fixture();result=await observeSongFiles(f.manifest,source(f,{readFile:async(_loc,max)=>{assert.equal(max,16*1024*1024);throw Error("truncated transfer");}}));
   assert.ok(result.files.every(x=>x.state!=="verified"));
+});
+
+const BASE_SLOTS_AT=0x28cec;
+function nativeSlots(f,slots){
+  const image=Buffer.from(f.bytes.get("native"));
+  image.set(slots,BASE_SLOTS_AT);
+  replace(f,"native",image);
+}
+test("exact native base assignments require each referenced PCM slot, not an unrelated hashed audio file",async()=>{
+  const f=fixture();
+  nativeSlots(f,[9,13,13,9,13,13,13,13]);
+  let result=await observeSongFiles(f.manifest,source(f));
+  assert.equal(byId(result,"sample").state,"verified"); // unrelated to missing slot 9
+  assert.notEqual(byId(result,"native").state,"verified");
+  assert.equal(result.baseAssignments[0].state,"incomplete");
+  assert.equal(result.baseAssignments[0].tracks[0].slot,9);
+  assert.equal(result.baseAssignments[0].tracks[0].state,"missing-manifest-audio");
+  const claimedCoverage=Object.fromEntries(Object.entries(f.manifest.features).map(([key,feature])=>[key,feature.state]));
+  assert.equal(verifySongRevision({stage:"committed",manifest:f.manifest,readback:structuredClone(f.manifest),
+    evidence:{...result,features:claimedCoverage}}).state,"incomplete");
+
+  const bytes=wav(64),file={id:"drum9",kind:"sample",locator:{space:"pcm",slot:9,name:"09_Snare.wav"},
+    size:bytes.length,checksum:checksum(bytes)};
+  f.manifest.files.push(file);f.inventory.push({...file.locator});f.bytes.set(file.id,bytes);
+  // Even an exact, present extra file must be linked to the samples feature.
+  f.manifest.features.kit={state:"present",files:[file.id]};
+  result=await observeSongFiles(f.manifest,source(f));
+  assert.notEqual(byId(result,"native").state,"verified");
+  assert.equal(result.baseAssignments[0].tracks[0].state,"not-covered");
+  f.manifest.features.samples.files.push(file.id);
+  result=await observeSongFiles(f.manifest,source(f));
+  assert.equal(result.baseAssignments[0].state,"verified-base-only");
+  assert.equal(byId(result,"native").state,"verified");
+  const slots=result.baseAssignments[0].tracks;
+  assert.deepEqual(slots.filter(t=>t.slot===9).map(t=>[t.track,t.fileId]),[[1,"drum9"],[4,"drum9"]]);
+  assert.equal(result.features,undefined); // not proof of per-step flips or entire coverage
+
+  f.inventory.push({...file.locator,name:"09_Other.wav"});
+  result=await observeSongFiles(f.manifest,source(f));
+  assert.notEqual(byId(result,"native").state,"verified");
+  f.inventory.pop();
+  const changed=Buffer.from(bytes);changed[44]^=1;f.bytes.set(file.id,changed);
+  result=await observeSongFiles(f.manifest,source(f));
+  assert.equal(byId(result,"drum9").state,"changed");
+  assert.notEqual(byId(result,"native").state,"verified");
+  f.bytes.set(file.id,bytes);f.bytes.delete(file.id);
+  result=await observeSongFiles(f.manifest,source(f));
+  assert.notEqual(byId(result,"native").state,"verified");
+});
+test("invalid slot, sidecar target and contradicted absence are never positive coverage",async()=>{
+  for(const slot of [255,10]){
+    const f=fixture();nativeSlots(f,[slot,13,13,13,13,13,13,13]);
+    const result=await observeSongFiles(f.manifest,source(f));
+    assert.notEqual(byId(result,"native").state,"verified");
+    assert.equal(result.baseAssignments[0].state,"incomplete");
+  }
+  const f=fixture();
+  f.manifest.features.samples={state:"absent",files:[]};
+  f.manifest.features.kit={state:"present",files:["sample"]};
+  const result=await observeSongFiles(f.manifest,source(f));
+  assert.notEqual(byId(result,"native").state,"verified");
+  assert.equal(result.baseAssignments[0].state,"incomplete");
+});
+
+test("assigned take can also be native PCM; incomplete empty-slot observation is not absence proof",async()=>{
+  let f=fixture();
+  nativeSlots(f,[12,13,13,13,13,13,13,13]);
+  f.manifest.features.samples.files.push("take");
+  let result=await observeSongFiles(f.manifest,source(f));
+  assert.equal(result.baseAssignments[0].state,"verified-base-only");
+  assert.equal(result.baseAssignments[0].tracks[0].fileId,"take");
+  // A native-only empty fixture has no listed base slot audio. Its native
+  // bytes can still match; the file observer must not assert absent samples.
+  f=fixture();
+  f.manifest.files=f.manifest.files.filter(file=>file.id==="native");
+  for(const key of SONG_FEATURES)if(key!=="project")f.manifest.features[key]={state:"absent",files:[]};
+  f.inventory=f.inventory.filter(row=>row.space==="project");
+  result=await observeSongFiles(f.manifest,source(f));
+  assert.equal(byId(result,"native").state,"verified");
+  assert.equal(result.baseAssignments[0].state,"unverified");
+  assert.equal(result.features,undefined);
 });

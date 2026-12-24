@@ -6,6 +6,9 @@ import {validateSongManifest} from "./song-manifest.js";
 import {decodeStandaloneParts} from "./standalone-parts.js";
 
 const MAX_BYTES=16*1024*1024;
+// RUSE v1 base per-track PCM slots (same offset as the Rhythm kit reader
+// and tools/rhythm_project_format.py). This is not the Sample Flip map.
+const RUSE_SAMPLE_SLOTS_AT=0x28cec;
 const token=value=>typeof value==="string"&&/^[A-Za-z0-9_-]{1,96}$/.test(value);
 const integer=(value,min,max)=>Number.isSafeInteger(value)&&value>=min&&value<=max;
 const sameBinding=(a,b)=>a?.libraryId===b.libraryId&&a?.packId===b.packId&&
@@ -94,7 +97,7 @@ function readFormat(kind,bytes){
   if(kind==="ncs"){
     if(bytes.length!==169092||!tag(bytes,0,"RUSE")||view(bytes).getUint32(4,true)!==bytes.length||
       view(bytes).getUint32(8,true)!==1)fail("unsupported or incomplete RUSE v1");
-    return {};
+    return {sampleSlots:Array.from(bytes.subarray(RUSE_SAMPLE_SLOTS_AT,RUSE_SAMPLE_SLOTS_AT+8))};
   }
   if(kind==="cbpt"){
     const parts=decodeStandaloneParts(bytes);
@@ -114,7 +117,7 @@ export async function observeSongFiles(value,source){
     packSlot:source.binding.packSlot,projectSlot:source.binding.projectSlot
   }:null;
   const invalid=state=>({scope:"file-bytes-only",state,binding:observedBinding,
-    files:manifest.files.map(f=>({id:f.id,state:"unverified"})),diagnostics:[]});
+    files:manifest.files.map(f=>({id:f.id,state:"unverified"})),diagnostics:[],baseAssignments:[]});
   const current=()=>{try{return source?.stillCurrent?.()===true;}catch{return false;}};
   if(!sameBinding(observedBinding,manifest.binding))return invalid("wrong-binding");
   if(!current())return invalid("retired");
@@ -183,6 +186,48 @@ export async function observeSongFiles(value,source){
     for(const take of manifest.files.filter(f=>f.kind==="take"))
       if(!referenced.has(take.id))unverify(take,"no-verified-parts-reference");
   }
+  // A perfectly hashed native project can still refer to an omitted or
+  // unrelated sample. Resolve its actual eight base assignments after Parts
+  // validation, so a take already refused by a ref mismatch cannot qualify.
+  // Keep the scope narrow: this is not a full samples/regions/Flip parser.
+  const baseAssignments=[];
+  if(["dock","bridge"].includes(manifest.route)){
+    const samples=manifest.features.samples;
+    for(const native of manifest.files.filter(f=>f.kind==="ncs")){
+      const parsed=decoded.get(native.id);
+      if(!parsed){
+        baseAssignments.push({id:native.id,state:"unverified",tracks:[]});
+        continue;
+      }
+      const tracks=parsed.sampleSlots.map((slot,i)=>{
+        const track=i+1;
+        const result=(state,fileId=null)=>({track,slot,state,fileId});
+        if(!integer(slot,0,127))return result("unknown-slot");
+        if(samples.state==="absent"){
+          // Absence is not established by seeing no row; an inventory can be
+          // incomplete. But a listed assigned slot contradicts absence.
+          return result(inventory.some(row=>row.space==="pcm"&&row.slot===slot)?
+            "listed-assignment-contradicts-absence":"empty-or-unobserved");
+        }
+        if(samples.state!=="present")return result("feature-unverified");
+        const file=manifest.files.find(f=>f.locator.space==="pcm"&&f.locator.slot===slot);
+        if(!file)return result("missing-manifest-audio");
+        if(!["sample","take"].includes(file.kind))return result("not-audio",file.id);
+        if(!samples.files.includes(file.id))return result("not-covered",file.id);
+        if(files.find(f=>f.id===file.id)?.state!=="verified")return result("unverified-audio",file.id);
+        return result("verified",file.id);
+      });
+      const unresolved=tracks.filter(track=>track.state!=="verified"&&
+        !["empty-or-unobserved","feature-unverified"].includes(track.state));
+      if(unresolved.length){
+        // File hashes alone cannot authorize the whole native revision with
+        // a known inconsistent dependency tree.
+        for(const track of unresolved)unverify(native,"base-track-"+track.track+"-"+track.state);
+      }
+      baseAssignments.push({id:native.id,state:unresolved.length?"incomplete":
+        tracks.every(track=>track.state==="verified")?"verified-base-only":"unverified",tracks});
+    }
+  }
   if(!current())return invalid("retired");
-  return {scope:"file-bytes-only",state:"observed",binding:observedBinding,files,diagnostics};
+  return {scope:"file-bytes-only",state:"observed",binding:observedBinding,files,diagnostics,baseAssignments};
 }
