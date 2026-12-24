@@ -58,6 +58,17 @@ def catalogue_scenario():
     return steps
 
 
+def ccnotes_scenario():
+    """notes8 after the stock track controls: on tracks 1 to 8, Level 100 (CC 29), Decay 64 (CC 23), LP Filter open
+    (CC 27 = 127), Pan centre (CC 30 = 64) and Pitch centre (CC 21 = 64), then the notes."""
+    steps = [("idle", "tick", 300)]
+    for t in range(8):
+        words = ["%02x%02x%02x%02x" % (0x0b, 0xb0 + t, cc, v) for cc, v in ((29, 100), (23, 64), (27, 127), (30, 64), (21, 64))]
+        steps.append(("track %d controls" % (t + 1), "midi", words))
+        steps.append(("after", "tick", 50))
+    return steps + notes8_scenario()[1:]
+
+
 def notes_scenario():
     """A short note check for after a long boot (the sample upload): note 60 on tracks 1 to 4, then track 1 at notes 48 and
     72, each held 300 ms with 300 ms between."""
@@ -187,7 +198,7 @@ def adcsweep_scenario():
 
 
 SCENARIOS = {"default": default_scenario, "catalogue": catalogue_scenario, "tracks": tracks_scenario,
-             "files": files_scenario, "projects": projects_scenario, "panelsweep": panelsweep_scenario, "fileprobe": fileprobe_scenario, "notes": notes_scenario, "notes8": notes8_scenario, "projnotes8": projnotes8_scenario,
+             "files": files_scenario, "projects": projects_scenario, "panelsweep": panelsweep_scenario, "fileprobe": fileprobe_scenario, "notes": notes_scenario, "notes8": notes8_scenario, "projnotes8": projnotes8_scenario, "ccnotes": ccnotes_scenario,
              "adcsweep": adcsweep_scenario}
 PANEL_SCENARIOS = ("panelsweep", "adcsweep")
 
@@ -246,7 +257,7 @@ def run_dsp_capture(machine, trace_path, summary_path, boot_ms=6000, scenario=No
                 h = hits.setdefault("%08x" % addr, [0, server.ms, [], {}])
                 h[0] += 1
                 lr = "%08x" % int(cpu.GetRegisterUnsafe(14).RawValue)
-                h[3][lr] = h[3].get(lr, 0) + 1   # hits per return address (the caller)
+                c = h[3].setdefault(lr, [0, server.ms]); c[0] += 1   # hits per return address (the caller), first ms
                 if len(h[2]) < 8:   # r0..r3 and lr at the first hits, with the time (ms), and code addresses on the stack
                     sp = int(cpu.GetRegisterUnsafe(13).RawValue)
                     bus = machine.SystemBus

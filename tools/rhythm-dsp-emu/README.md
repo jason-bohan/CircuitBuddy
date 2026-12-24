@@ -61,7 +61,7 @@ both cores from the bytes as they arrive. Each reply is the byte core 0 shifts o
 `--frames` or `--rom-boot`, and keeps `--share-ext`, `--wav` and the reports. PD6 low only stops the cores until the
 next download; `--serve-reset` also resets the DSP's hardware there. Progress goes to stderr every 10 ms of virtual
 time. A `T` message (a time tick, no payload and no answer) only brings both cores up to its time, so they keep
-running, and `--wav` keeps recording, while SPI2 is quiet. `--word-log FROM_US TO_US` writes every word into core 0's SHI to stderr (main-chip words only: keep it local).
+running, and `--wav` keeps recording, while SPI2 is quiet. When the DSP has been run ahead of the link (a ready-pin wait or a drain runs core 0 on while Renode's main chip is blocked on its reply, its clock stopped), the later messages are taken as that much later, as the main chip's own wait would have made them on the board, so the DSP keeps running beside them; each new offset is a `LINK_OFFSET link_us … offset_us …` line, and the SERVE line ends with the total. Without it the waits put the DSP 25 s ahead and it stood still through the notes. `--word-log FROM_US TO_US` writes every word into core 0's SHI to stderr (main-chip words only: keep it local).
 
 `--peek x:4e90:8` reports core 0's words there when the first frame arrives and at the end, and how many times they
 changed, sampled once a simulated millisecond (repeatable; x, y or p).

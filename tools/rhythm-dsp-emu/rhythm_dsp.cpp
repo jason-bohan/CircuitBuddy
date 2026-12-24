@@ -1383,6 +1383,7 @@ int main(int argc, char** argv)
 			uint64_t lateStrobes = 0, midStrobes = 0, msgs = 0, bytesIn = 0, resets = 0, loads0 = 0, loads1 = 0, cmdXfers = 0, xfers = 0, unselected = 0;
 			std::string loadLog;
 			double tFirst = -1, tNow = 0; double nextProgress = 0;
+			double linkOffset = 0; const double linkSlackUs = 1000;   // DSP time minus link time (see the header below)
 			double tWire = 0; const double byteUs = 8e6 / spiHz;   // the wire time of the last byte
 			auto romByte = [&](int core, uint8_t b, double tUs)
 			{
@@ -1442,7 +1443,20 @@ int main(int argc, char** argv)
 				if(!readN(hdr, 9)) break;
 				uint64_t ns = 0;
 				for(int k = 7; k >= 0; --k) ns = (ns << 8) | hdr[1 + k];
-				tNow = static_cast<double>(ns) / 1000.0;
+				// The link's clock, plus the time the DSP has been run ahead of it: a ready-pin wait or a drain runs core 0 on
+				// while the main chip sits blocked on its 'B' reply with its clock stopped. On the board the main chip would
+				// have waited that long too, so its later messages are taken as that much later, and the DSP keeps running
+				// beside them instead of standing still until the link catches up.
+				{
+					const double raw = static_cast<double>(ns) / 1000.0;
+					const double dspNow = tStart + static_cast<double>(dsp.getInstructionCounter()) / mips;
+					if(c0Run && dspNow > raw + linkOffset + linkSlackUs)
+					{
+						linkOffset = dspNow - raw;
+						o << "LINK_OFFSET link_us " << static_cast<uint64_t>(raw) << " offset_us " << static_cast<uint64_t>(linkOffset) << "\n";
+					}
+					tNow = raw + linkOffset;
+				}
 				if(tFirst < 0) tFirst = tNow;
 				++msgs;
 				// first bring both cores up to this moment (or the wire time, if bytes are still on the wire)
@@ -1594,7 +1608,7 @@ int main(int argc, char** argv)
 			close(cs);
 			o << "SERVE messages " << msgs << " ticks " << ticks << " ready_waits " << readyWaits << " ready_wait_us " << static_cast<uint64_t>(readyWaitUs) << " ready_wait_max_us " << static_cast<uint64_t>(readyWaitMax) << " ready_timeouts " << readyTimeouts << " bytes " << bytesIn << " transfers " << xfers << " command_transfers " << cmdXfers << " level_holds " << levelHolds << " late_strobes " << lateStrobes << " mid_strobes " << midStrobes
 			  << " unselected_bytes " << unselected << " resets " << resets << " loads core0 " << loads0 << " core1 " << loads1
-			  << " rom_entries " << serveRomEntries << " first_us " << static_cast<uint64_t>(tFirst) << " last_us " << static_cast<uint64_t>(tNow) << "\n";
+			  << " rom_entries " << serveRomEntries << " first_us " << static_cast<uint64_t>(tFirst) << " last_us " << static_cast<uint64_t>(tNow) << " link_offset_us " << static_cast<uint64_t>(linkOffset) << "\n";
 			o << "SERVE_LOADS" << loadLog << "\n";
 			frames.push_back({tNow, false, 0});
 			frames.push_back({tNow, false, 0});
