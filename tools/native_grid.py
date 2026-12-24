@@ -3,12 +3,13 @@ import hashlib
 import struct
 import time
 import zlib
-from pathlib import Path
 
-IMAGE = Path(__file__).resolve().parents[1] / "rhythm-companion/02cbgrid.mod"
+try:
+    from tools.unicorn_grid_host import HOST_TABLE, IMAGE, LEDS, REGION, ModuleCpu  # noqa: F401
+except ImportError:
+    from unicorn_grid_host import HOST_TABLE, IMAGE, LEDS, REGION, ModuleCpu  # noqa: F401
+
 IMAGE_SHA256 = "05bc614495876bd868e57d2fe9950cc72438a6cd610e21b8864b9699c009737e"
-REGION = 0x400
-LEDS = 0x8000
 
 
 def valid_wts_notes(notes, length, track7_has_steps):
@@ -59,31 +60,27 @@ def draft_song(draft):
 
 class NativeGrid:
     def __init__(self, song, revision):
-        from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_HOOK_CODE
-        from unicorn.arm_const import (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3,
-                                       UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_PC)
+        from unicorn import UC_HOOK_CODE
         image = IMAGE.read_bytes()
         if hashlib.sha256(image).hexdigest() != IMAGE_SHA256:
             raise ValueError("Unexpected Buddy Grid image; verify its ABI before updating the host")
         if song["patternLength"] > 32:
             raise ValueError("This rehearsal supports one native 32-step pattern per drum lane")
-        self.args = [UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3]
-        self.sp, self.lr, self.pc = UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_PC
-        self.cpu = cpu = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
+        self.host = ModuleCpu()
+        self.args = self.host.args
+        self.cpu = cpu = self.host.cpu
         self.init, self.frame, self.event, self.clock = struct.unpack_from("<4I", image, 12)
         # The pinned image contains the pad RGB channel table followed by the
         # eight number-key channels. These are LED addresses, not a palette.
         offset = image.index(bytes.fromhex("25262718"))
         self.channels = image[offset:offset+104]
-        cpu.mem_map(0, 0x10000)
-        cpu.mem_map(0x0806a000, 0x1000)
+        cpu.mem_map(HOST_TABLE & ~0xFFF, 0x1000)
         cpu.mem_map(0x08070000, 0x1000)
-        cpu.mem_map(0x20000000, 0x50000)   # stock SRAM, empty: Buddy Grid names no project
         cpu.mem_write(REGION, image)
         self.image, self.running, self.restarts = image, True, 0
         # ABI entry 4: note_port. Entry 7: outgoing MIDI. The remaining optional
         # services stay absent and are checked by the module.
-        cpu.mem_write(0x0806a570, struct.pack("<8I", 0x31485243, 4, 0, 0, 0x08070001, 0, 0, 0x08070005))
+        cpu.mem_write(HOST_TABLE, struct.pack("<8I", 0x31485243, 4, 0, 0, 0x08070001, 0, 0, 0x08070005))
         cpu.mem_write(0x08070000, bytes.fromhex("0120704701207047"))
         self.midi, self.notes, self.edits = [], [], []
         def output(arm, address, size, user_data):
@@ -140,15 +137,7 @@ class NativeGrid:
         self.cpu.mem_write(REGION,bytes(image))
 
     def _call(self, entry, *args):
-        cpu = self.cpu
-        cpu.reg_write(self.sp, 0xf000)
-        cpu.reg_write(self.lr, 0x9001)
-        for reg, value in zip(self.args, (LEDS, *args)):
-            cpu.reg_write(reg, value)
-        cpu.emu_start(REGION + entry, 0x9000, count=80000)
-        if cpu.reg_read(self.pc) != 0x9000:
-            raise ValueError("Buddy Grid did not return from its callback")
-        return cpu.reg_read(self.args[0])
+        return self.host.call(entry, *args, count=80000, require_return=True)
 
     def start(self):
         """The host's restart after an SDK upload: the module's own init, from

@@ -20,7 +20,7 @@ static inline const char *song_keyboard_key_label(enum song_key_role role){
    whether the *destination* is occupied/ambiguous/unverified, not whether
    a display title already exists. The name editor remains read-only here;
    use song_panel_input for the FM-1 controls with the same destination gate.
-   Runtime dispatch and actual pad/LED routing are SM4 follow-up work. */
+   Physical pad and LED routing are separate from display state. */
 static inline void song_keyboard_panel_draw(const struct song_name_editor *e,
         const struct song_name_keys *keys,uint32_t epoch,int destination_blocked){
     static const char *const actions[]={"Save","Rename","Save As","Duplicate"};
@@ -30,7 +30,7 @@ static inline void song_keyboard_panel_draw(const struct song_name_editor *e,
     int valid=valid_name && !destination_blocked;
     char remaining[20];
     panel_value(remaining,"",song_name_remaining(e)," bytes left");
-    panel_header("SONG",actions[e->intent],P_MINT,remaining);
+    panel_header("SONG  K3",actions[e->intent],P_MINT,remaining);
     cv_begin(240,7,C_BLACK);cv_blit(0,18);
     song_panel_title(e);
 
@@ -67,10 +67,11 @@ static inline void song_keyboard_panel_draw(const struct song_name_editor *e,
 
     cv_begin(240,22,C_BLACK);
     cv_text(8,0,&FONT_T,"SELECT Browse",P_GRAY);
+    cv_text(99,0,&FONT_T,"K4 Strip",P_SKY);
     char choice[]={"SEL: X"};
     choice[5]=(char)selected;
     const char *insert=selected==' '?"SEL: Space":choice;
-    cv_text(232-text_w(&FONT_T,insert),0,&FONT_T,insert,P_MINT);
+    cv_text(232-text_w(&FONT_XS,insert),-2,&FONT_XS,insert,P_MINT);
     cv_text(8,11,&FONT_T,"SEQ Delete",P_GRAY);
     cv_text(232-text_w(&FONT_T,"HOME Cancel"),11,&FONT_T,"HOME Cancel",P_GRAY);
     cv_blit(0,187);

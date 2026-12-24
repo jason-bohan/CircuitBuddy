@@ -22,18 +22,17 @@ the real 7474 host: only the Renode bench (#542) checks that.
 """
 import struct
 import zlib
-from pathlib import Path
 
-IMAGE = Path(__file__).resolve().parents[1] / "rhythm-companion/02cbgrid.mod"
+try:
+    from tools.unicorn_grid_host import HOST_TABLE as HOST, IMAGE, LEDS, REGION, ModuleCpu  # noqa: F401
+except ImportError:
+    from unicorn_grid_host import HOST_TABLE as HOST, IMAGE, LEDS, REGION, ModuleCpu  # noqa: F401
+
 SDK = (0x00, 0x20, 0x29, 0x00, 0x60)
 FILES = (0x00, 0x20, 0x29, 0x01, 0x63)
-REGION = 0x400
 ITCM_END = 0x4000   # module RAM and code: 7D reads only 0x100..ITCM_END
-LEDS = 0x8000
 STATUS = 0x3D0
-HOST = 0x0806A570
 STUBS = 0x08070000
-SRAM = 0x20000000
 DISP_PTR = 0x20006EEC         # stock 7474: the note router root Arrhythmia's tm_attach starts from
 TM_BLOCK = 0x2004F440         # Arrhythmia 0.3.3 track-modes runtime block ('TMRT')
 LIT = (55, 150, 215)  # a drawn note in a synth slot's Note view
@@ -49,27 +48,17 @@ def pad_map(image):
 
 class RhythmStandin:
     def __init__(self, image=None, pack=7, channels=tuple(range(8)), track8_module=None):
-        from unicorn import UC_ARCH_ARM, UC_HOOK_CODE, UC_MODE_THUMB, Uc
-        from unicorn.arm_const import (
-            UC_ARM_REG_LR,
-            UC_ARM_REG_R0,
-            UC_ARM_REG_R1,
-            UC_ARM_REG_R2,
-            UC_ARM_REG_R3,
-            UC_ARM_REG_SP,
-        )
-        self.regs = (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3)
-        self.sp, self.lr = UC_ARM_REG_SP, UC_ARM_REG_LR
+        from unicorn import UC_HOOK_CODE
+        self.host = ModuleCpu()
+        self.regs = self.host.args
         self.image = bytes(image or IMAGE.read_bytes())
         self.pack, self.channels = pack, channels
         # An Arrhythmia engine the pack publishes on Track 8 ("formant"), as the card's
         # engine status reports it; None for a pack without one.
         self.track8_module = track8_module
-        self.cpu = cpu = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
-        cpu.mem_map(0, 0x10000)
+        self.cpu = cpu = self.host.cpu
         cpu.mem_map(HOST & ~0xFFF, 0x1000)
         cpu.mem_map(STUBS, 0x1000)
-        cpu.mem_map(SRAM, 0x50000)   # zero: no project the module can name until apply_project()
         self.applies = 0
         # ABI-4 host words: 4 note_port, 5 param, 6 ui (0: native panel elsewhere), 7 MIDI out.
         cpu.mem_write(HOST, struct.pack("<8I", 0x31485243, 4, 0, 0, STUBS + 0x101, STUBS + 0x201,
@@ -114,12 +103,7 @@ class RhythmStandin:
 
     # --- the module -------------------------------------------------------------
     def call(self, entry, *args):
-        self.cpu.reg_write(self.sp, 0xF000)
-        self.cpu.reg_write(self.lr, 0x9001)
-        for reg, arg in zip(self.regs, (LEDS, *args)):
-            self.cpu.reg_write(reg, arg & 0xFFFFFFFF)
-        self.cpu.emu_start(REGION + entry, 0x9000, count=200000)
-        return self.cpu.reg_read(self.regs[0])
+        return self.host.call(entry, *args, count=200000)
 
     def start(self):
         self.header = struct.unpack_from("<7I", bytes(self.cpu.mem_read(REGION, 28)))

@@ -2,12 +2,47 @@
 #ifndef CB_SONG_NAME_SESSION_H
 #define CB_SONG_NAME_SESSION_H
 
-#include "song-name-panel.h"
+#include "song-name-keyboard-panel.h"
 
 /* One mutable session for the panel and SM4. Keep the last proposal separate
  * so cancelling a subsequent edit never changes the confirmed draft. */
 static struct song_name_editor song_edit;
 static struct song_name_proposal song_draft;
+
+static struct song_name_keys song_pads;
+static uint32_t song_held_on_exit;
+static int song_strip;
+
+/* The transport starts pad ownership only with an observed down-mask.
+ * Merely displaying the map never invents a released keyboard. */
+static inline enum song_name_result cb_song_pads_begin(uint32_t epoch,uint32_t held){
+    if(song_held_on_exit)return SONG_NAME_INACTIVE;
+    return song_keys_begin(&song_pads,&song_edit,epoch,held);
+}
+
+static inline enum song_name_result cb_song_pad(uint32_t epoch,unsigned pad,int down){
+    uint32_t before=song_pads.held;
+    enum song_name_result result=song_keys_event(&song_pads,&song_edit,epoch,pad,down);
+    if(before!=song_pads.held){
+        /* Even a refused insertion can change the held highlight. */
+        if(down)song_strip=0;
+        app_redraw();
+    }
+    return result;
+}
+
+/* Return still-held pads to the transport for suppression until release. */
+static inline uint32_t cb_song_pads_end(uint32_t epoch){
+    if(song_pads.epoch!=epoch)return 0;
+    if(!song_pads.active){
+        uint32_t pending=song_held_on_exit;
+        song_held_on_exit=0;
+        return pending;
+    }
+    uint32_t held=song_keys_retire(&song_pads,epoch);
+    app_redraw();
+    return held;
+}
 
 static int cb_song_collision(void){
     /* A copy cannot silently reuse its source title. SM5 must additionally
@@ -24,7 +59,7 @@ static int cb_song_controls(uint32_t buttons,uint32_t push,int sel,int k1,int k2
        (buttons!=chord || !(push&(1u<<B_SAVE))))return 0;
     /* Encoder deltas accumulate until read, including during exit. */
     int k3=plat_enc(EN_K3);
-    (void)plat_enc(EN_K4);
+    int k4=plat_enc(EN_K4);
     if(releasing){
         releasing=buttons!=0;
         return 1;
@@ -38,11 +73,15 @@ static int cb_song_controls(uint32_t buttons,uint32_t push,int sel,int k1,int k2
             return 1;
         }
         if(song_name_begin(&song_edit,song_edit.epoch+1,SONG_NAME_SAVE,
-                           song_draft.text,song_draft.length)==SONG_NAME_OK)app_redraw();
+                           song_draft.text,song_draft.length)==SONG_NAME_OK){
+            song_strip=0;
+            app_redraw();
+        }
         return 1;
     }
 
-    if(!push && !sel && !k1 && !k2 && !k3)return 1;
+    if(!push && !sel && !k1 && !k2 && !k3 && !k4)return 1;
+    if(k4)song_strip=k4<0;
     if(k3)song_edit.intent=song_name_wrap(song_edit.intent,k3,SONG_NAME_DUPLICATE+1);
     song_panel_input(&song_edit,song_edit.epoch,sel,k1,k2,push,cb_song_collision());
     if(song_edit.state==SONG_NAME_CONFIRMED){
@@ -53,13 +92,19 @@ static int cb_song_controls(uint32_t buttons,uint32_t push,int sel,int k1,int k2
         cb_band_rev++;
     }
     releasing=song_edit.state==SONG_NAME_CLOSED;
+    if(releasing && song_pads.active)
+        song_held_on_exit=song_keys_retire(&song_pads,song_edit.epoch);
     app_redraw();
     return 1;
 }
 
 static int cb_song_frame(void){
     if(song_edit.state!=SONG_NAME_EDITING)return 0;
-    if(cb_dirty)song_panel_draw(&song_edit,cb_song_collision());
+    if(cb_dirty){
+        int blocked=cb_song_collision();
+        if(song_strip)song_panel_draw(&song_edit,blocked);
+        else song_keyboard_panel_draw(&song_edit,&song_pads,song_edit.epoch,blocked);
+    }
     return 1;
 }
 #endif

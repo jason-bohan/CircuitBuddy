@@ -196,11 +196,11 @@ test("app-nav cross-links are consistent across Play and USB Bridge pages",()=>{
 });
 
 test("rhythm-samples.html exposes waiting, wrong-device, disconnected, and retry helpers",()=>{
-  const html=readFileSync(new URL("../../web/rhythm-samples.html",import.meta.url),"utf8");
+  const html=readFileSync(new URL("../../web/rhythm-samples.html",import.meta.url),"utf8")+readFileSync(new URL("../../web/rhythm-samples-page.js",import.meta.url),"utf8");
   assert(html.includes('id="connectionBadge"'),"connectionBadge element should exist");
   assert(html.includes('id="retryConnection"'),"retryConnection button should exist");
   const helperSlice=html.match(/const CONNECTION_LABELS=[\s\S]*?retryConnection\.onclick=[\s\S]*?\};/)?.[0];
-  assert(helperSlice,"connection recovery helpers should be defined in web/rhythm-samples.html");
+  assert(helperSlice,"connection recovery helpers should be defined in web/rhythm-samples-page.js");
   const connectionBadge={dataset:{},textContent:""};
   const status={textContent:""};
   const retryConnection={hidden:true,onclick:null};
@@ -245,7 +245,7 @@ test("rhythm-samples.html exposes waiting, wrong-device, disconnected, and retry
 });
 
 test("USB link warnings stay visible through unrelated pack and transport updates",()=>{
-  const html=readFileSync(new URL("../../web/rhythm-samples.html",import.meta.url),"utf8");
+  const html=readFileSync(new URL("../../web/rhythm-samples.html",import.meta.url),"utf8")+readFileSync(new URL("../../web/rhythm-samples-page.js",import.meta.url),"utf8");
   assert(html.includes('id="bridgeLinkWarning" role="status" hidden'));
   const source=html.match(/const bridgeLinkWarning=[\s\S]*?\nconst CONNECTION_LABELS=/)?.[0];
   assert(source);
@@ -275,10 +275,10 @@ test("USB link warnings stay visible through unrelated pack and transport update
 });
 
 test("Stop-state UX surfaces Stop Rhythm to refresh packs and recovers on Stop (252)",async()=>{
-  const html=readFileSync(new URL("../../web/rhythm-samples.html",import.meta.url),"utf8");
+  const html=readFileSync(new URL("../../web/rhythm-samples.html",import.meta.url),"utf8")+readFileSync(new URL("../../web/rhythm-samples-page.js",import.meta.url),"utf8");
   assert(html.includes('id="transportBadge"'),"transportBadge element should exist");
   const helperSlice=html.match(/const CONNECTION_LABELS=[\s\S]*?retryConnection\.onclick=[\s\S]*?\};/)?.[0];
-  assert(helperSlice,"connection recovery helpers should be defined in web/rhythm-samples.html");
+  assert(helperSlice,"connection recovery helpers should be defined in web/rhythm-samples-page.js");
   const connectionBadge={dataset:{},textContent:""};
   const status={textContent:""};
   const retryConnection={hidden:true,onclick:null};

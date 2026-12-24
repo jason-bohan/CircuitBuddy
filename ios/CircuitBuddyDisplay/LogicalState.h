@@ -6,6 +6,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "LogicalPages.h"
 
 enum {
     CB_LOGICAL_REQUEST = 0x02, /* phone -> FM-1: F0 7D 46 53 02 F7 */

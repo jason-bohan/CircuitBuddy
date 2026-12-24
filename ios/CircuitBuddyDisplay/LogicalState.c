@@ -137,7 +137,7 @@ static bool apply(CBLogicalState *s, uint8_t cmd, const uint8_t *p, size_t n) {
         }
         return true;
     case CB_MSG_BUDDY: {
-        if (n != 48 || s->page != 18 || u14(p) != s->revision ||
+        if (n != 48 || s->page != CB_PAGE_BUDDY_PLAY || u14(p) != s->revision ||
             (p[2] > 80 && p[2] != 127) || p[3] >= 5 || p[4] >= 20 || p[5] > 7 ||
             (p[6] > 31 && p[6] != 127) || (p[7] != 2 && p[7] != 12) ||
             !u14(p+8) || p[11] > 1) return false;
@@ -156,13 +156,13 @@ static bool apply(CBLogicalState *s, uint8_t cmd, const uint8_t *p, size_t n) {
         return true;
     }
     case CB_MSG_PADNAME:
-        if (s->page != 11 || n < 1 || n > 49 || p[0] >= CB_TRACKS) return false;
+        if (s->page != CB_PAGE_KIT || n < 1 || n > 49 || p[0] >= CB_TRACKS) return false;
         for (size_t i=1;i<n;i++) if (p[i]<32 || p[i]>126) return false;
         memcpy(s->kit_name[p[0]],p+1,n-1);
         s->kit_name[p[0]][n-1]=0;
         return true;
     case CB_MSG_PADPEAKS:
-        if (s->page != 11 || n != 33 || p[0] >= CB_TRACKS) return false;
+        if (s->page != CB_PAGE_KIT || n != 33 || p[0] >= CB_TRACKS) return false;
         for (size_t i=1;i<n;i+=2) if (p[i]>p[i+1]) return false;
         memcpy(s->kit_wave[p[0]],p+1,32);
         s->kit_wave_mask |= 1u << p[0];

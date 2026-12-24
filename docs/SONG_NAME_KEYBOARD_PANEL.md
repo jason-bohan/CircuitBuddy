@@ -10,14 +10,30 @@ The grid is the exact row-major [shared 32-pad map](SONG_NAME_KEYS.md), includin
 
 ## Integration contract
 
-Include [song-name-keyboard-panel.h](../firmware/song-name-keyboard-panel.h) after the existing panel helpers. Call `song_keyboard_panel_draw(editor, keys, epoch, destination_blocked)` instead of the character-strip draw while naming with the Rhythm pad keyboard. The renderer has no I/O beyond the normal LCD canvas, does not mutate the editor or key state, and draws nothing for inactive or stale sessions.
+The FM-1 opens the map on HOME + SAVE. K4 left switches to the
+character strip and K4 right returns to the map. Both use the same
+session. A new logical pad press reveals the map automatically.
 
-The destination flag is **not a display-name collision check**. Duplicate display titles are allowed by [the manifest](SONG_MANIFEST.md). Pass an independently verified destination-availability decision to both this draw and the existing FM-1 `song_panel_input` gate (whose parameter is named collision). A valid title and independently available destination permit confirmation; an occupied, ambiguous or unverified destination blocks it. No storage writes are authorized by the renderer or input proposal.
+The physical adapter still needs to route events to the following
+functions in `song-name-session.h` on the input thread.
 
-Redraw after *every* name, bank, caret, held-pad or destination change. Wire the [edge state](SONG_NAME_KEYS.md) from real ordered events and suppress musical input during naming; release, disconnect and cancellation need the documented retirement/actual-held-state suppression. This change does not wire app dispatch, the Rhythm's physical LEDs, the pad-event protocol or SAVE publication.
+1. Call `cb_song_pads_begin(epoch, held)` with the current editor epoch
+   and an observed down-mask. Already-held pads stay quarantined until release.
+2. Forward ordered row-major edges through `cb_song_pad(epoch, pad, down)`.
+   Consume them exclusively, including stale and refused events.
+3. On exit, disconnect or project change, call `cb_song_pads_end(epoch)`.
+   HOME and SAVE retire the keyboard immediately. The matching end call
+   retrieves any held mask once. Suppress those physical keys until release.
+   A new pad session cannot replace an uncollected held mask.
+
+The panel's blocked flag mirrors the editor's confirmation gate. The
+current RAM draft guard prevents copying a draft over itself. It cannot
+prove destination availability on a card. Duplicate display titles are
+allowed by the [manifest](SONG_MANIFEST.md). The storage owner must
+independently verify identity and destination before writing.
 
 ## Tests
 
 Run `python -m unittest discover -s tests/firmware -p 'test_song_name*.py'` with generated firmware fonts available (normal host/device build). The host LCD harness checks that strips cover the full 240 rows without cuts, every one of the 32 tiles draws ink in its own bounds in all four banks, every press and release lights only its matching logical tile, quarantined entry keys do not light, SELECT is independent, a blocked destination refuses confirmation, and long UTF-8 titles, full names, cancel, confirm and stale epochs retain correct behavior. A same-name title is still confirmable when the caller verifies a free destination.
 
-The actual live LCD and Rhythm-pad handoff remain [SM4 #1013](https://github.com/jason-bohan/CircuitBuddy/issues/1013). For owner acceptance, open Save As and test every row against the real Rhythm pads; change banks with either K2 or 123/Shift; test held-entry/release, a mixed encoder+pad title, and cancel without song changes. Check that no note or recording triggers during entry, that the white highlight follows physical hold/release, and that normal play resumes only after old held pads release. No physical writes are done here.
+Physical pad routing, LEDs and linked-device verification remain [SM4 #1013](https://github.com/jason-bohan/CircuitBuddy/issues/1013). For owner acceptance, open Save As and test every row against the real Rhythm pads; change banks with either K2 or 123/Shift; test held-entry/release, a mixed encoder+pad title, and cancel without song changes. Check that no note or recording triggers during entry, that the white highlight follows physical hold/release, and that normal play resumes only after old held pads release. No physical writes are done here.

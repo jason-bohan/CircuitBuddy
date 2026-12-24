@@ -33,7 +33,42 @@ static void paint(int collision){
 }
 
 #define TAP(b) (1u<<(b))
+uint32_t plat_ms(void){return 100;}
+int32_t plat_enc(int role){(void)role;return 0;}
+
+static void live_keyboard(void){
+    const unsigned chord=TAP(B_HOME)|TAP(B_SAVE);
+    assert(cb_song_controls(chord,TAP(B_SAVE),0,0,0));
+    uint32_t epoch=song_edit.epoch;
+    assert(cb_song_pads_begin(epoch,1)==SONG_NAME_OK);
+    assert(cb_song_pad(epoch,0,1)==SONG_NAME_OK && !song_edit.length);
+    assert(cb_song_pad(epoch,0,0)==SONG_NAME_OK);
+    assert(cb_song_pad(epoch,0,1)==SONG_NAME_OK);
+    assert(!strcmp(song_edit.text,"Q"));
+    row=0;
+    assert(cb_song_frame() && row==240 && screen[85][10]==swap16(P_TEXT));
+    assert(cb_song_controls(TAP(B_SEL),TAP(B_SEL),0,-1,1));
+    assert(!strcmp(song_edit.text,"aQ"));
+    assert(cb_song_controls(TAP(B_SAVE),TAP(B_SAVE),0,0,0));
+    assert(!strcmp(song_draft.text,"aQ") && !song_pads.active);
+    assert(cb_song_pad(epoch,0,0)==SONG_NAME_INACTIVE);
+    assert(!cb_song_pads_end(epoch-1));
+    assert(cb_song_pads_end(epoch)==1 && !cb_song_pads_end(epoch));
+
+    cb_song_controls(0,0,0,0,0);
+    assert(cb_song_controls(chord,TAP(B_SAVE),0,0,0));
+    assert(cb_song_pads_begin(epoch+1,0)==SONG_NAME_OK);
+    assert(cb_song_pad(epoch,1,1)==SONG_NAME_INACTIVE);
+    assert(cb_song_pad(epoch+1,1,1)==SONG_NAME_OK);
+    assert(cb_song_pads_end(epoch+1)==2);
+    row=0;
+    assert(cb_song_frame() && screen[85][38]!=swap16(P_TEXT));
+    assert(cb_song_controls(TAP(B_HOME),TAP(B_HOME),0,0,0));
+    assert(!strcmp(song_draft.text,"aQ"));
+}
+
 int main(int argc,char **argv){
+    live_keyboard();
     const char *original="Midnight Run";
     assert(song_name_begin(&e,1,SONG_NAME_SAVE_AS,original,12)==SONG_NAME_OK);
     song_panel_input(&e,1,12,0,0,0,0);
