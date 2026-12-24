@@ -157,7 +157,7 @@ today that probe returns to Home instead. Physical gestures remain owner bench.
 
 ## Play the selected synth with ARP
 
-In Buddy Grid, press **Sample** and a numbered synth slot. Tap **ARP** on the FM-1 or hold **Mixer** and tap **Note** on the Rhythm. Turn the FM-1 **SELECT** encoder to **Up**, **Down** or **Up/down**. Hold two or more keys across the split keyboard. The arp plays sixteenths at the current tempo. Tap **ARP** or **HOME** to return to the editor. Choose **Off** to resume playing chords directly.
+In Buddy Grid, press **Sample** and a numbered synth slot. Tap **ARP** on the FM-1 or hold **Mixer** and tap **Note** on the Rhythm. Turn the FM-1 **SELECT** encoder to **Up**, **Down** or **Up/down**. Hold two or more keys across the split keyboard. The arp plays sixteenths at the current tempo. Tap **ARP** or **HOME** to return to the editor. Choose **Off** to resume playing chords directly. On the standalone hub, Track 2 Bass uses these same two shortcuts and its own Bass ARP order; switching back to WTS retains each engine’s settings. The next stopped parts SAVE persists the Bass order with its patch.
 
 WTS, Bass, Chord, FM and Organ run on the FM-1. Formant uses the same controls when the pack hosts it on native Rhythm track 8. The browser lab also routes its MIDI and virtual keys through the arp for WTS, Organ and Rings. Each of those lab engines recalls its own mode on project load.
 

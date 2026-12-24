@@ -67,7 +67,7 @@ static int hub_mixer_event(unsigned status,unsigned key,unsigned v){
         return 1;
     }
     if(key==92){   /* Mixer held + Note: the focused synth's ARP (SysEx 109 over the bridge) */
-        unsigned kind=v==1?2u:v>=2 && v<=7 && v==hub_focus?track_kind[v-2]:0u;
+        unsigned kind=v==1?(track_two_bass_armed?4u:2u):v>=2 && v<=7 && v==hub_focus?track_kind[v-2]:0u;
         if(kind && kind!=3)cb_arp_remote(v,kind);   /* cb_arp_remote checks the FM-1's own focus too */
         return 1;
     }

@@ -5,11 +5,9 @@ import unittest
 from pathlib import Path
 
 from PIL import Image, ImageChops
-
-from test_fm1_mvp import HOST
-
-from test_display_feedback import run_harness
 from test_chord_engine import run, sysex
+from test_display_feedback import run_harness
+from test_fm1_mvp import HOST
 
 
 class BassArpPanel(unittest.TestCase):
@@ -25,7 +23,7 @@ class BassArpPanel(unittest.TestCase):
             "spin SELECT 1", "spin K2 5", "wait 40", "expect track_two_decay 57",
             "tap SEL", "expect track_two_poly 1", "expect cb_page 0",
             # Stale WTS ARP/record gestures must not edit the parked take.
-            sysex(109, 1, 2), "expect cb_arp_open 0", "tap REC",
+            sysex(109, 1, 2), "expect cb_arp_open 0", "tap ARP", "expect cb_arp_open 0", "tap REC",
             "expect_no_out USB AF 75 01", "expect_no_out USB AF 75 06",
             "tap PLAY", "expect_out USB AF 75 02",
             "sysex_out", "out",
@@ -49,7 +47,7 @@ class BassArpPanel(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "panel.txt"
             path.write_text("\n".join(script) + "\n")
-            result = subprocess.run([str(HOST), str(path), tmp], cwd=tmp,
+            result = subprocess.run([str(HOST), str(path), tmp], check=False, cwd=tmp,
                                     capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             images = [Image.open(Path(tmp) / f"{name}.png").convert("RGB")

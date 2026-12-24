@@ -1762,7 +1762,13 @@ static struct cb_arp_overlay arp_overlay;
 static unsigned cb_arp_is_open(void){return arp_overlay.open;}
 static struct cb_arp_target cb_arp_focus(void){
     struct cb_arp_target t={0};
-    if(cb_track_two_bass_panel())return t; /* No editor for the pilot ARP yet. */
+    if(cb_track_two_bass_panel()){
+        /* Standalone owns the dedicated lane and its saved patch. The
+           laptop pilot keeps its earlier readback/capture contract. */
+        if(direct.connected && !direct.parts_parked && hub_focus==1 && cb_slot_number==1)
+            return (struct cb_arp_target){1,4};
+        return t;
+    }
     if(cb_bass_view(cb_page))t=(struct cb_arp_target){bass_slot+2u,4};
     else if(cb_chord_view(cb_page))t=(struct cb_arp_target){chord_slot+2u,5};
     else if(cb_fm_view(cb_page))t=(struct cb_arp_target){fm_slot+2u,6};
@@ -1800,7 +1806,7 @@ static int cb_arp_input(unsigned push,int select){
     struct cb_arp_target focus=cb_arp_focus();
     if(cb_arp_focus_changed(&arp_overlay,focus))app_redraw();
     if(mixer_open==CB_OVERLAY_SETTINGS)return 0;
-    if(cb_track_two_bass_panel() && (push&(1u<<B_ARP)))return 1;
+    if(cb_track_two_bass_panel() && !focus.kind && (push&(1u<<B_ARP)))return 1;
     if(push&(1u<<B_ARP)){
         if(mixer_open){mixer_overlay(CB_OVERLAY_CLOSED);cb_arp_close(&arp_overlay);}
         cb_arp_toggle(&arp_overlay,focus);app_redraw();return 1;
@@ -2271,6 +2277,11 @@ int app_expect(const char *what,int *got){
     else if(!strcmp(what,"track_two_picked"))*got=t2_pick_choice;
     else if(!strcmp(what,"track_two_bass"))*got=track_two_bass_armed;
     else if(!strcmp(what,"track_two_bass_keys"))*got=bass_lane[BASS_TRACK_TWO_SLOT].count;
+    else if(!strcmp(what,"track_two_bass_voice")){
+        *got=0;
+        for(unsigned i=0;i<BASS_VOICES;i++)if(bass_voices[i].slot==BASS_TRACK_TWO_SLOT+1 && bass_voices[i].target>0)
+            *got=bass_voices[i].pitch+29;
+    }
     else if(!strcmp(what,"track3_bass_keys"))*got=bass_lane[0].count;
     else if(!strcmp(what,"track_two_cutoff"))*got=bass_lane[BASS_TRACK_TWO_SLOT].patch.cutoff;
     else if(!strcmp(what,"track_two_resonance"))*got=bass_lane[BASS_TRACK_TWO_SLOT].patch.resonance;
