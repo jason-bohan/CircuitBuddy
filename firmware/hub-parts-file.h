@@ -13,6 +13,9 @@
  *   Optional flag bit 2 extends every note in v2 with one byte of Scan:
  *   0 inherits the lane patch, 1..128 locks Scan at 0..127. Unlocked-only
  *   saves keep the old four-byte records exactly; flag readers reject unknown flags.
+ *   Optional flag bit 4 adds a separate Track 2 Bass record after the 14
+ *   Verse/Fill records, before layout/rack. Older v2 readers reject the
+ *   unknown flag instead of mistaking the Bass take for WTS.
  *   With flags bit 1, Buddy Grid's saved kit layout follows: 8 pad positions and the shape
  *   (hub-layout.h). SAVE on the Finger Drums page writes the file too, to keep the layout.
  *   With flags bit 3, the rack follows (after the layout when bit 1 is set too): 8 entries of
@@ -48,7 +51,8 @@
 #define HPF_RACK_ENTRY 11u
 #define HPF_RACK (8u*HPF_RACK_ENTRY)
 #define HPF_SCAN 4u
-#define HPF_FLAGS 0xfu          /* bit 0 Fill, bit 1 kit layout, bit 2 Scan, bit 3 rack */
+#define HPF_BASS 16u
+#define HPF_FLAGS 0x1fu          /* bit 0 Fill, bit 1 kit layout, bit 2 Scan, bit 3 rack, bit 4 Bass */
 enum { HPF_IDLE, HPF_LOAD_SETTINGS, HPF_LOAD_LIST, HPF_READING, HPF_SAVE_SETTINGS, HPF_SAVE_LIST,
        HPF_VERIFY, HPF_BEGIN, HPF_HEADER, HPF_STREAM, HPF_BLOCK_ACK, HPF_CRC, HPF_NAME };
 struct hpf_state {
@@ -169,8 +173,9 @@ static int hpf_same_project(struct hpf_state *f){
 static void hpf_digits(uint8_t *o,uint32_t v){for(unsigned i=0;i<8;i++)o[i]=(uint8_t)((v>>(28-4*i))&15u);}
 static int hpf_newer(unsigned a,unsigned b){unsigned d=(a+9999u-b)%9999u;return d && d<5000u;}
 
-/* The record r's part: r 0..6 the Verse's Tracks 2-8, 7..13 the Fill's; 0 when there is none. */
+/* r 0..6 Verse Tracks 2-8, 7..13 Fill, 14 optional Track 2 Bass. */
 static struct hp_part *hpf_part(struct hp_dir *d,unsigned r){
+    if(r==HPF_RECORDS)return hp_bass(d,0);
     unsigned fill=r>=HP_PARTS,i=r%HP_PARTS;
     if(fill==d->live)return &d->parts[i];
     return d->other_page==HP_NONE?0:(struct hp_part *)track_pcm[d->other_page]+i;
@@ -282,18 +287,19 @@ static void hpf_read_byte(unsigned pos,uint8_t b){
     unsigned p=pos-44;
     if(p<4){if(b!=(uint8_t)"CBP1"[p])f->rd_bad=1;return;}
     if(p==4){if(b!=1 && b!=2)f->rd_bad=1;f->rd_parts=(uint8_t)(b==1?HP_PARTS-1:HP_PARTS);return;}
-    if(p==5){f->rd_flags=b;if(b&~HPF_FLAGS || ((b&HPF_SCAN) && f->rd_parts!=HP_PARTS))f->rd_bad=1;return;}   /* bit 1: kit layout, bit 3: rack */
+    if(p==5){f->rd_flags=b;if(b&~HPF_FLAGS || ((b&(HPF_SCAN|HPF_BASS)) && f->rd_parts!=HP_PARTS))f->rd_bad=1;return;}   /* bit 1: kit layout, bit 3: rack */
     if(p==6){f->readgen=b;return;}
     if(p==7){f->readgen|=(uint16_t)(b<<8);return;}
-    if(f->rd_rec>=2u*f->rd_parts && (f->rd_flags&2u) && f->rd_hdr<9){f->rd_layout[f->rd_hdr++]=b;return;}
-    if(f->rd_rec>=2u*f->rd_parts && (f->rd_flags&8u) && f->rd_rk<HPF_RACK){f->rd_rack[f->rd_rk++]=b;return;}
-    if(f->rd_rec>=2u*f->rd_parts){f->rd_bad=1;return;}
+    unsigned records=2u*f->rd_parts+!!(f->rd_flags&HPF_BASS);
+    if(f->rd_rec>=records && (f->rd_flags&2u) && f->rd_hdr<9){f->rd_layout[f->rd_hdr++]=b;return;}
+    if(f->rd_rec>=records && (f->rd_flags&8u) && f->rd_rk<HPF_RACK){f->rd_rack[f->rd_rk++]=b;return;}
+    if(f->rd_rec>=records){f->rd_bad=1;return;}
     int verify=f->phase==HPF_VERIFY;
     struct hp_dir *d=verify?0:hp_table(1);
     if(!verify && !d){f->rd_bad=1;return;}
     /* The record as this build numbers it: v1 omits Track 2 in both sections. */
     unsigned r=f->rd_parts==HP_PARTS?f->rd_rec:f->rd_rec/f->rd_parts*HP_PARTS+f->rd_rec%f->rd_parts+1u;
-    if(!verify && r>=HP_PARTS && (f->rd_flags&1u) && d->other_page==HP_NONE){
+    if(!verify && r>=HP_PARTS && r<HPF_RECORDS && (f->rd_flags&1u) && d->other_page==HP_NONE){
         /* the Fill exists: an empty table, filled by the records that follow */
         uint16_t page=hp_lease();
         if(page==HP_NONE){f->rd_bad=1;return;}
@@ -302,7 +308,8 @@ static void hpf_read_byte(unsigned pos,uint8_t b){
         memset(o,0,sizeof(struct hp_part)*HP_PARTS);
         for(unsigned i=0;i<HP_PARTS;i++){for(unsigned k=0;k<HP_PAGES;k++)o[i].pages[k]=HP_NONE;o[i].bars=1;}
     }
-    struct hp_part *part=verify?0:r<HP_PARTS?&d->parts[r]:(f->rd_flags&1u) && d->other_page!=HP_NONE?(struct hp_part *)track_pcm[d->other_page]+(r-HP_PARTS):0;
+    struct hp_part *part=verify?0:r==HPF_RECORDS?hp_bass(d,1):r<HP_PARTS?&d->parts[r]:(f->rd_flags&1u) && d->other_page!=HP_NONE?(struct hp_part *)track_pcm[d->other_page]+(r-HP_PARTS):0;
+    if(!verify && r==HPF_RECORDS && !part){f->rd_bad=1;return;}
     if(f->rd_hdr<3){
         if(f->rd_hdr==0){
             if(b<1 || b>HP_MAX_BARS){f->rd_bad=1;return;}
@@ -312,7 +319,7 @@ static void hpf_read_byte(unsigned pos,uint8_t b){
         else f->rd_count|=(uint16_t)(b<<8);
         f->rd_hdr++;
         if(f->rd_hdr==3){
-            if(f->rd_count>HP_PAGES*HP_NOTES_PAGE || (r>=HP_PARTS && !(f->rd_flags&1u) && f->rd_count)){f->rd_bad=1;return;}
+            if(f->rd_count>HP_PAGES*HP_NOTES_PAGE || (r>=HP_PARTS && r<HPF_RECORDS && !(f->rd_flags&1u) && f->rd_count)){f->rd_bad=1;return;}
             f->rd_left=f->rd_count;f->rd_nb=0;
             if(!f->rd_left){f->rd_rec++;f->rd_hdr=0;}
         }
@@ -323,11 +330,11 @@ static void hpf_read_byte(unsigned pos,uint8_t b){
     f->rd_nb=0;
     struct hp_note n={f->rd_note[0],f->rd_note[1],f->rd_note[2],f->rd_note[3]};
     unsigned scan=(f->rd_flags&HPF_SCAN)?f->rd_note[4]:0;
-    if(n.step>=f->rd_bars*16u || n.pitch<29 || n.pitch>103 || !n.velocity || scan>128 ||
+    if(n.step>=f->rd_bars*16u || n.pitch<29 || n.pitch>103 || !n.velocity || scan>128 || (r==HPF_RECORDS && scan) ||
        (part && (!hp_add(part,n) || !hp_scan_put(part,part->count-1,scan))))f->rd_bad=1;
     if(!--f->rd_left){f->rd_rec++;f->rd_hdr=0;}
 }
-static unsigned hpf_payload_of(unsigned notes,unsigned flags){return 8u+3u*HPF_RECORDS+((flags&HPF_SCAN)?5u:4u)*notes;}
+static unsigned hpf_payload_of(unsigned notes,unsigned flags){return 8u+3u*(HPF_RECORDS+!!(flags&HPF_BASS))+((flags&HPF_SCAN)?5u:4u)*notes;}
 static void hpf_start_write(struct hpf_state *f,unsigned target);
 /* Before the first write header a SAVE can be abandoned without changing
    any card sample. Do not fall back to another backup or retry automatically. */
@@ -341,7 +348,7 @@ static void hpf_stop_save(void){
 static int hpf_read_done(void){
     struct hpf_state *f=hpf(0);
     struct hp_dir *d=hp_table(0);
-    if(!f || f->rd_bad || !f->rd_parts || f->rd_rec!=2u*f->rd_parts || f->readgen!=f->gen[f->tried] ||
+    if(!f || f->rd_bad || !f->rd_parts || f->rd_rec!=2u*f->rd_parts+!!(f->rd_flags&HPF_BASS) || f->readgen!=f->gen[f->tried] ||
        ((f->rd_flags&2u) && f->rd_hdr!=9) ||
        ((f->rd_flags&8u) && (f->rd_rk!=HPF_RACK || !hpf_rack_valid(f->rd_rack))) ||
        44u+f->rd_size>direct.declared)return 0;
@@ -371,7 +378,7 @@ static unsigned hpf_file_size(struct hpf_state *f){unsigned p=hpf_payload(f);ret
 static uint8_t hpf_le(uint32_t v,unsigned i){return (uint8_t)(v>>(8*i));}
 /* The next payload byte past the 8-byte head, walking the records in order. */
 static uint8_t hpf_record_byte(struct hpf_state *f,struct hp_dir *d){
-    struct hp_part *part=d && f->cur_rec<HPF_RECORDS?hpf_part(d,f->cur_rec):0;
+    struct hp_part *part=d && f->cur_rec<HPF_RECORDS+!!(f->flags&HPF_BASS)?hpf_part(d,f->cur_rec):0;
     unsigned count=part?part->count:0,bars=part?part->bars:1;
     uint8_t v;
     if(f->cur_sub<3){
@@ -489,8 +496,9 @@ static void hpf_start_write(struct hpf_state *f,unsigned target){
     f->newgen=(uint16_t)(f->slot[0]==HPF_NONE?1u:f->gen[0]%9999u+1u);
     f->flags=(uint8_t)((d && d->other_page!=HP_NONE?1:0)|(hub_layout_have()?2:0)|8);
     if(d && d->scan_root!=HP_NONE)f->flags|=HPF_SCAN;
+    if(d && hp_bass(d,0) && hp_bass(d,0)->count)f->flags|=HPF_BASS;
     f->notes=0;
-    if(d)for(unsigned r=0;r<HPF_RECORDS;r++){struct hp_part *p=hpf_part(d,r);if(p)f->notes=(uint16_t)(f->notes+p->count);}
+    if(d)for(unsigned r=0;r<HPF_RECORDS+!!(f->flags&HPF_BASS);r++){struct hp_part *p=hpf_part(d,r);if(p)f->notes=(uint16_t)(f->notes+p->count);}
     f->size=(uint16_t)hpf_file_size(f);
     f->cur_rec=f->cur_note=f->cur_sub=0;
     f->phase=HPF_BEGIN;
