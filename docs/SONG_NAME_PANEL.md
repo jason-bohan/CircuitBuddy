@@ -4,7 +4,13 @@
 
 Hold HOME and tap SAVE, then release HOME. The editor opens on the [4 × 8 keyboard map](SONG_NAME_KEYBOARD_PANEL.md).
 A plain SAVE still performs the current page's usual action. Finish recording
-or dismiss other overlays first.
+or dismiss other overlays first. The editor refuses entry during any observed
+armed, waiting-for-input or active recording (including another track).
+If the Rhythm or bridge reports a new recording while naming, the editor
+cancels the open edit and leaves the last confirmed RAM-only proposal intact;
+it neither changes the recording nor sends a Stop or SAVE. The normal REC/PLAY
+controls return after held naming inputs are released. This cannot detect
+native recording states the Rhythm has not reported.
 
 | Control | Action |
 | --- | --- |
@@ -71,3 +77,10 @@ not report or of full physical pad ownership.
    different project; on a received load edge the editor must close and the
    old RAM-only draft must not carry into the new name. Unplug the Rhythm
    while editing and verify the same retirement, with no project save.
+
+6. Arm a Buddy synth take, including REC + PLAY input-trigger mode, and
+   try HOME + SAVE. Verify **Finish recording to name**, the take stays
+   armed, and plain REC can finish it. Start a name edit while idle and
+   arm from the Rhythm; verify the editor closes, the last confirmed RAM
+   title survives, and recording continues normally. Repeat with a drum
+   or WTS recording whose state is reported to the FM-1.

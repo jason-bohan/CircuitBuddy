@@ -42,6 +42,86 @@ class SongNameContext(unittest.TestCase):
         self.assertEqual(self.c.fm1_value("song_draft_hash"), 0)
         self.assertFalse(self.c.card.written, "naming and retirement must never save to the Rhythm")
 
+    def bass(self):
+        c = self.c
+        c._hub_in([0xcf, 5])
+        c.pump(100)
+        c.rhythm_tap(8)
+        c.rhythm_tap(2)
+        c.pump(100)
+        c.fm1_turn("SELECT", 2)
+        c.pump(100)
+        c.fm1_tap("SEL")
+        c.pump(100)
+        self.assertEqual(c.fm1_value("track_kind3"), 4)
+
+    def test_armed_part_refuses_naming_without_stopping_recording(self):
+        c = self.c
+        self.bass()
+        c.fm1_tap("REC")
+        c.pump(100)
+        self.assertEqual(c.fm1_value("hub_part_rec"), 1)
+        c.fm1_buttons("HOME")
+        c.pump(40)
+        c.fm1_buttons("HOME", "SAVE")
+        c.pump(40)
+        c.fm1_buttons()
+        c.pump(40)
+        self.assertEqual(c.fm1_value("song_open"), 0)
+        self.assertEqual(c.fm1_value("hub_part_rec"), 1)
+        c.fm1_tap("REC")
+        c.pump(100)
+        self.assertEqual(c.fm1_value("hub_part_rec"), 4)
+        self.open_name()
+        self.assertFalse(c.card.written)
+
+    def test_input_wait_refuses_name_and_keeps_first_note_trigger(self):
+        c = self.c
+        self.bass()
+        c.fm1_buttons("REC", "PLAY")
+        c.pump(80)
+        c.fm1_buttons()
+        c.pump(80)
+        self.assertEqual(c.fm1_value("hub_part_rec"), 2)
+        c.fm1_buttons("HOME")
+        c.pump(40)
+        c.fm1_buttons("HOME", "SAVE")
+        c.pump(40)
+        c.fm1_buttons()
+        c.pump(40)
+        self.assertEqual(c.fm1_value("song_open"), 0)
+        self.assertEqual(c.fm1_value("hub_part_rec"), 2)
+        start = len(c.to_rhythm)
+        c.rhythm_pad(24)
+        c.pump(100)
+        self.assertEqual(c.fm1_value("hub_part_rec"), 3)
+        self.assertIn([0xfa], c.to_rhythm[start:])
+        c.rhythm_pad(24, 0)
+        c.pump(100)
+        c.rhythm_stop()
+        c.pump(100)
+        self.assertEqual(c.fm1_value("hub_part_rec"), 4)
+        self.open_name()
+        self.assertFalse(c.card.written)
+
+    def test_rhythm_record_gesture_retires_open_name(self):
+        c = self.c
+        self.bass()
+        self.name_a()
+        self.open_name()
+        c.fm1_tap("SEL")
+        # The real Buddy Grid REC notice for the selected synth lane.
+        c.rhythm_tap(16)
+        c.pump(100)
+        self.assertEqual(c.fm1_value("hub_part_rec"), 1)
+        self.assertEqual(c.fm1_value("song_open"), 0)
+        self.assertEqual(c.fm1_value("song_draft_hash"), 65)
+        c.fm1_tap("REC")
+        c.pump(100)
+        self.open_name()
+        self.assertEqual(c.fm1_value("song_cursor"), 1)
+        self.assertFalse(c.card.written)
+
     def test_queued_project_and_same_slot_reload(self):
         c = self.c
         self.name_a()
