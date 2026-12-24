@@ -151,12 +151,36 @@ the selected result's pack; HOME during draft scope change cancels it.
 Reference inspection bench: choose a saved project in another backed-up
 pack with a different base kit and a known Flip in a later pattern, while
 the Rhythm is stopped on the original project. SEL shows detail, EDIT
-Inspect reads just that saved file. Check **RUSE CRC checked / Refs only**,
+Inspect reads just that saved file. Check **RUSE CRC checked / Audio unverified**,
 the eight raw PCM slots, and the Flip slots after SELECT scrolling.
-A known rest's stale override must not appear. Audio stays Unverified,
+A known rest's stale override must not appear. The subsequent type-5
+listing uses the selected pack, not the active one. Check visible slot names,
+Missing for unlisted references, and Reserved name for recognized CircuitBuddy
+metadata filenames. Audio stays Unverified,
 Open blocked. Back returns the original list selection; the actual active
 Rhythm project, sample map and rack remain unchanged. Start playback or
 unplug mid-read: references disappear, no later reply publishes and Stop
 alone never restarts the read. Repeat on an unsupported/corrupt disposable
 file only if already available; never modify native firmware or card for
 this read-only check.
+
+The full, counted type-5 directory is observed after the native CRC closes
+its file session. It must match the selected pack, contain at most 128
+strictly ascending distinct IDs, and have valid nonempty ASCII names.
+All valid base and explicit Flip references are classified from that
+directory, including shared slots. The same 256-byte reference page
+holds two 128-slot bitmaps and a five-row, 28-character name window.
+SELECT scroll rescans that pack rather than caching 128 names in static
+RAM; only complete new listings publish. A recognized reserved filename
+is a warning, not proof of its contents; a listed filename is not proof
+of audio, readability, format, sample revision, or identity. Same-slot
+replacement of native project or PCM between reads is not detectable
+from this evidence alone. Open remains blocked.
+
+Owner inventory bench: inspect a saved project from a different pack
+with a known sample reference and a shared Flip. Verify the displayed
+slot names match that pack, not the active kit. If an existing disposable
+pack has a missing reference, verify it is Missing; do not delete samples
+to create the test. Scroll and record response time. Press SEQ or Start
+during a PCM listing; a canceled/incomplete directory must not publish
+old names and no automatic retry occurs after Stop. No card changes.

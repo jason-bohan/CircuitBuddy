@@ -5,7 +5,9 @@
 enum { SND_PATTERN_AT=0x2e4, SND_PATTERN_STRIDE=0xa28, SND_PATTERN_COUNT=64 };
 struct song_native_deps {
     uint8_t header[12],base[8],flips[16];
-    uint8_t pack,project,ready,scroll,pattern,step,hit;
+    uint8_t pack,project,ready,scroll,pattern,step,hit,native_ready;
+    uint8_t listed[16],reserved[16],pcm_rows,pcm_count,pcm_last;
+    char names[5][29];
     uint16_t flip_hits,unknown_flips;
 };
 _Static_assert(sizeof(struct song_native_deps)<=TRACK_BLOCK*2,"native references fit one pool page");
@@ -34,4 +36,22 @@ static unsigned snd_count(const struct song_native_deps *d){
     unsigned n=8+!!d->unknown_flips;
     for(unsigned i=0;i<128;i++)if(d->flips[i/8]&(1u<<(i%8)))n++;
     return n;
+}
+
+/* 256 is the unsupported aggregate; 255 is empty/unobserved. */
+static unsigned snd_row_slot(const struct song_native_deps *d,unsigned index){
+    if(index<8)return d->base[index];
+    unsigned rank=index-8;
+    for(unsigned slot=0;slot<128;slot++)if(d->flips[slot/8]&(1u<<(slot%8))){
+        if(!rank)return slot;
+        rank--;
+    }
+    return 256;
+}
+/* Only an observed name, never proof that the PCM file is readable audio. */
+static unsigned snd_pcm_state(const struct song_native_deps *d,unsigned slot){
+    if(!d->ready || slot>=128)return 0;
+    unsigned bit=1u<<(slot%8);
+    if(!(d->listed[slot/8]&bit))return 1;
+    return d->reserved[slot/8]&bit?3:2;
 }
