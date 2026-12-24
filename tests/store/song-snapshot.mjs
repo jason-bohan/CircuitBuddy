@@ -17,7 +17,7 @@ const run=(...args)=>spawnSync(process.execPath,[cli,...args],{encoding:"utf8",t
 function fixture(){
   const root=mkdtempSync(join(tmpdir(),"cb-song-snapshot-")),pack=join(root,"copied-pack"),dest=join(root,"backup");
   mkdirSync(join(pack,"Sessions"),{recursive:true});mkdirSync(join(pack,"PCM"));
-  const native=Buffer.alloc(169092);native.write("RUSE");native.writeUInt32LE(native.length,4);native.writeUInt32LE(1,8);
+  const native=Buffer.alloc(169092);native.write("RUSE");native.writeUInt32LE(native.length,4);native.writeUInt32LE(1,8);native.fill(4,0x28cec,0x28cec+8);
   const sample=Buffer.alloc(48);sample.write("RIFF");sample.writeUInt32LE(40,4);sample.write("WAVEfmt ",8);
   sample.writeUInt32LE(16,16);sample.writeUInt16LE(1,20);sample.writeUInt16LE(1,22);
   sample.writeUInt32LE(48000,24);sample.writeUInt32LE(96000,28);sample.writeUInt16LE(2,32);
@@ -88,5 +88,19 @@ test("partial, missing, symlinked or ambiguous archive is never a retained proof
     writeFileSync(archive,original);
     unlinkSync(join(f.dest,"dep-001"));symlinkSync(f.samplePath,join(f.dest,"dep-001"));
     assert.notEqual(verify(f).status,0);
+  }finally{rmSync(f.root,{recursive:true,force:true});}
+});
+
+test("retain-copy refuses a correctly hashed native project whose assigned slot is omitted",()=>{
+  const f=fixture();
+  try{
+    const native=Buffer.from(f.native);native[0x28cec]=9;
+    writeFileSync(f.nativePath,native);
+    f.manifest.files[0].checksum.value=createHash("sha256").update(native).digest("hex");
+    writeFileSync(f.expected,encodeSongManifest(f.manifest));
+    const r=retain(f);
+    assert.notEqual(r.status,0);
+    assert.match(r.stderr,/base-track-1-missing-manifest-audio/);
+    assert.equal(existsSync(f.dest),false);
   }finally{rmSync(f.root,{recursive:true,force:true});}
 });
