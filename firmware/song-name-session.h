@@ -12,6 +12,7 @@ static struct song_name_proposal song_draft;
 static struct song_name_keys song_pads;
 static uint32_t song_held_on_exit;
 static int song_strip;
+static unsigned song_releasing;
 
 /* The transport starts pad ownership only with an observed down-mask.
  * Merely displaying the map never invents a released keyboard. */
@@ -52,16 +53,35 @@ static int cb_song_collision(void){
         !memcmp(song_edit.text,song_draft.text,song_edit.length);
 }
 
+/* Only call for an already-observed project/link boundary. An unchanged
+ * beacon or a plain HOME cancel is not a boundary. Nothing has been saved:
+ * retire a stale active edit and discard its old unbound RAM-only proposal.
+ * Keep any held-pad receipt until the input owner collects it. */
+static void cb_song_context_changed(void){
+    const unsigned active=song_edit.state!=SONG_NAME_CLOSED || song_pads.active;
+    if(!active && !song_draft.length)return;
+    if(active){
+        if(song_pads.active)song_held_on_exit|=song_keys_retire(&song_pads,song_pads.epoch);
+        song_name_cancel(&song_edit,song_edit.epoch);
+        song_releasing=1;
+    }
+    memset(&song_draft,0,sizeof song_draft);
+    static const char notice[]="Name reset - context changed";
+    memcpy(cb_band,notice,sizeof notice);
+    cb_band_until=(plat_ms()+2600u)|1u;
+    cb_band_rev++;
+    app_redraw();
+}
+
 static int cb_song_controls(uint32_t buttons,uint32_t push,int sel,int k1,int k2){
-    static unsigned releasing;
     const unsigned chord=(1u<<B_HOME)|(1u<<B_SAVE);
-    if(!releasing && song_edit.state!=SONG_NAME_EDITING &&
+    if(!song_releasing && song_edit.state!=SONG_NAME_EDITING &&
        (buttons!=chord || !(push&(1u<<B_SAVE))))return 0;
     /* Encoder deltas accumulate until read, including during exit. */
     int k3=plat_enc(EN_K3);
     int k4=plat_enc(EN_K4);
-    if(releasing){
-        releasing=buttons!=0;
+    if(song_releasing){
+        song_releasing=buttons!=0;
         return 1;
     }
     if(song_edit.state!=SONG_NAME_EDITING){
@@ -69,7 +89,7 @@ static int cb_song_controls(uint32_t buttons,uint32_t push,int sel,int k1,int k2
            mixer_open || vz_is_open() || t2_pick_phase || cb_track_fx || cb_arp_is_open() ||
            rs_picking() || rs_busy() || cb_record || track_capture){
             /* Never fall through to an unrelated page SAVE. */
-            releasing=1;
+            song_releasing=1;
             return 1;
         }
         if(song_name_begin(&song_edit,song_edit.epoch+1,SONG_NAME_SAVE,
@@ -91,8 +111,8 @@ static int cb_song_controls(uint32_t buttons,uint32_t push,int sel,int k1,int k2
         cb_band_until=(plat_ms()+2600u)|1u;
         cb_band_rev++;
     }
-    releasing=song_edit.state==SONG_NAME_CLOSED;
-    if(releasing && song_pads.active)
+    song_releasing=song_edit.state==SONG_NAME_CLOSED;
+    if(song_releasing && song_pads.active)
         song_held_on_exit=song_keys_retire(&song_pads,song_edit.epoch);
     app_redraw();
     return 1;

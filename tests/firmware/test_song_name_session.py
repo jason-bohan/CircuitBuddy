@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from PIL import Image
-from test_chord_engine import run
+from test_chord_engine import run, sysex
 from test_fm1_mvp import HOST
 
 OPEN = ["press HOME", "tap SAVE", "release HOME", "expect song_open 1"]
@@ -75,6 +75,26 @@ class SongNameSession(unittest.TestCase):
                    "key 7 up", "key 0 up", "wait 30", "out",
                    "key 0 down", "wait 40", "expect_out USB 9E 35 64",
                    "key 0 up", "wait 30", "expect_out USB 8E 35 00")
+
+    def test_bridge_project_change_retires_name_but_repeated_status_does_not(self):
+        self.drive(sysex(80, 0, 1, 0), *OPEN, "tap SEL", "tap SAVE", title_hash("A"),
+                   *OPEN, "tap SEL", sysex(80, 0, 1, 0), "expect song_open 1",
+                   "expect song_cursor 2", sysex(80, 0, 1, 1), "expect song_open 0",
+                   title_hash(""), *OPEN, "expect song_cursor 0",
+                   "tap SEL", "tap SAVE", title_hash("A"),
+                   sysex(80, 0, 2, 0), title_hash(""), *OPEN, "expect song_cursor 0")
+
+    def test_pc_usb_session_change_retires_active_name_and_old_draft(self):
+        self.drive(*OPEN, "tap SEL", "tap SAVE", title_hash("A"),
+                   *OPEN, "tap SEL", "usb unplug", "wait 30",
+                   "expect song_open 0", title_hash(""), "usb plug",
+                   "wait 30", *OPEN, "expect song_cursor 0", "tap SEL", "tap SAVE", title_hash("A"))
+
+    def test_load_while_save_held_does_not_leak_into_underlying_page(self):
+        self.drive(sysex(80, 0, 1, 0), *OPEN, "press SAVE", "expect song_open 1",
+                   sysex(80, 0, 2, 0), "expect song_open 0", "wait 100",
+                   "release SAVE", "expect cb_page 0", title_hash(""),
+                   *OPEN, "expect song_cursor 0")
 
     def test_k4_switches_views_without_changing_the_edit(self):
         with tempfile.TemporaryDirectory() as tmp:
