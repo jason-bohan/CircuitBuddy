@@ -51,7 +51,7 @@ static void hf_notes_forget(void){
     hf_ext.note_page=0;
 }
 enum { HF_TAIL_BAD=1, HF_PHASE_BIT=2, HF_WANT=4, HF_OPEN=8, HF_MAP=16, HF_MAP_WAIT=32, HF_GRID=64 };
-enum { HF_EXT_HEALTH_BAD=1, HF_EXT_SETTINGS_WAIT=2 };
+enum { HF_EXT_HEALTH_BAD=1, HF_EXT_SETTINGS_WAIT=2, HF_EXT_SEEDED=4 };
 static const uint8_t hf_query[]={240,0,32,41,0,96,16,11,247};
 #define HF_FORMANT_CRC 0xE5973C87u
 #define HF_RINGS_CRC   0x763198EFu
@@ -87,7 +87,7 @@ static void hf_leave(void);
 static void hub_formant_forget(void){
     hf_leave();
     hf_state=HF_UNKNOWN;hf_pack=0;hf_flags=0;hf_keys=0;formant_available=0;
-    hf_ext.ext=0;hf_ext.owner[0]=0;hf_notes_forget();
+    hf_ext.ext=0;hf_ext.owner[0]=0;formant_known=0;hf_notes_forget();
 }
 /* The reply's bytes past direct.header, as they arrive: 253 bytes in all. */
 static void hub_formant_tail(unsigned pos,uint8_t b){
@@ -180,10 +180,14 @@ static int hub_formant_frame(unsigned n){
     return 1;
 }
 static void hp_formant_retire(void);     /* hub-parts.h */
-/* Retire before direct_finish_frame replaces the pack and channel map: subsequent AF/A5
-   words in the same USB drain must not use the old engine. Do not start another read here. */
-static void hub_formant_pack_retire(void){
-    if(hf_state<HF_FORMANT)return;   /* an in-flight status still checks the reply's pack */
+/* Live controls belong to the applied project, even when the engine remains
+   Formant in the same pack. A queued PC invalidates new edits/observations,
+   but already sounding notes keep their normal release path until application. */
+static void hub_formant_project_edge(int applied){
+    hf_ext.ext&=(uint8_t)~HF_EXT_SEEDED;
+    formant_known=0;
+    hf_flags&=(uint8_t)~(HF_WANT|HF_MAP|HF_MAP_WAIT);
+    if(!applied)return;
     hf_leave();
     if(hf_state==HF_FORMANT){
         for(unsigned k=0;k<27;k++)if(hf_keys&(1u<<k))hf_note(HF_SRC_PANEL+k,panel_sent[k],0);
@@ -192,9 +196,15 @@ static void hub_formant_pack_retire(void){
     }
     if(cb_formant_view(cb_page)){
         formant_remote_close=1;cb_enter(CB_SYNTH);formant_remote_close=0;
+        direct_status("Project changed - tap Track 8");
     }
+}
+/* Retire before direct_finish_frame replaces the pack and channel map: subsequent AF/A5
+   words in the same USB drain must not use the old engine. Do not start another read here. */
+static void hub_formant_pack_retire(void){
+    if(hf_state<HF_FORMANT)return;   /* an in-flight status still checks the reply's pack */
+    hub_formant_project_edge(1);
     hf_state=HF_UNKNOWN;hf_ext.owner[0]=0;formant_available=0;
-    hf_flags&=(uint8_t)~(HF_WANT|HF_MAP|HF_MAP_WAIT);
     hf_ext.ext&=(uint8_t)~HF_EXT_SETTINGS_WAIT;
 }
 /* Asked once Buddy Grid speaks (its first AF word), and again after a pack change, so the
@@ -215,7 +225,7 @@ static void hub_formant_poll(void){
         hf_decided();
     }
     if(hf_state==HF_UNKNOWN && (hf_flags&HF_GRID) && direct.job==DR_IDLE && !direct.quiet && !direct.wanted && !direct.kit_pending)hf_ask();
-    if((hf_flags&HF_MAP_WAIT) && direct.job==DR_IDLE && !direct.quiet){
+    if((hf_flags&HF_MAP_WAIT) && direct.known_project && !direct.parts_parked && direct.job==DR_IDLE && !direct.quiet){
         hf_flags=(uint8_t)((hf_flags&~HF_MAP_WAIT)|HF_MAP);
         if(direct.have_map)hub_formant_mapped();else direct_begin(DR_SETTINGS);
     }
@@ -295,6 +305,8 @@ static void hf_note(unsigned source,unsigned pitch,unsigned velocity){
         hf_drain_off();
         return;
     }
+    if(!direct.known_project || direct.parts_parked ||
+       (source<HF_SRC_PART && !(hf_ext.ext&HF_EXT_SEEDED)))return;
     hf_drain_off();
     const unsigned ch=hf_channel();
     if(ch>15 || pitch>127 || !plat_midi_out_room(TO_USB))return;
@@ -310,16 +322,24 @@ static void hf_leave(void){
     for(unsigned k=0;k<25;k++)if(hub_pads&(1u<<k))hf_note(HF_SRC_PAD+k,hub_pitch(k,hub_pads_at),0);
     hub_pads=0;
 }
-/* Track 8's values from the project the FM-1 read; the page opens on them. */
+/* Seed exactly once per confirmed project, not per visit to its Formant page.
+   Native CC on the same verified project may update the seed while away. */
+static int hf_seed(void){
+    if(!direct.known_project || !direct.have_map || direct.parts_parked)return 0;
+    if(!(hf_ext.ext&HF_EXT_SEEDED)){
+        formant_preset=direct.slot[7]<16?direct.slot[7]:127;
+        formant_morph=direct.tune8;formant_attack=direct.start[7];formant_saved=1;
+        formant_known=0;hf_ext.ext|=HF_EXT_SEEDED;
+    }
+    return 1;
+}
 static void hf_show(void){
+    if(!hf_seed())return;
     hub_release();hub_focus=0;
     /* The Note grid then edits Track 8's part, and leaving its roll comes back here
        (cb_formant_view: slot 7, kind 8, as over the bridge). */
     if(hub_formant_owns()){hub_focus=7;cb_slot_number=7;cb_slot_kind=8;}
     formant_available=1;
-    formant_preset=direct.slot[7]<16?direct.slot[7]:127;
-    formant_morph=direct.tune8;formant_attack=direct.start[7];formant_saved=1;
-    formant_known=0;
     hf_flags|=HF_OPEN;
     if(cb_page!=CB_FORMANT)cb_enter(CB_FORMANT);
     cb_dirty=1;
@@ -333,7 +353,7 @@ static int hub_formant_mapped(void){
     return 1;
 }
 static void hf_open(void){
-    if(direct.parts_parked){direct_status("Project unknown - parts parked");return;}
+    if(direct.parts_parked || !direct.known_project){direct_status("Project unknown - parts parked");return;}
     if(direct.have_map){hf_show();return;}
     hf_flags|=HF_MAP_WAIT;direct_status("Reading Rhythm project");   /* hub_formant_poll starts it */
 }
@@ -342,6 +362,9 @@ static int hub_formant_control(unsigned control,int delta){
     if(direct.connected && direct.parts_parked && control!=3)return 1;
     if(!(hf_flags&HF_OPEN) || !direct.connected)return 0;
     if(control==3){hf_leave();return 1;}
+    if(!(hf_ext.ext&HF_EXT_SEEDED) || !direct.known_project || !direct.have_map){
+        direct_status("Reading Rhythm project");return 1;
+    }
     if(control<3){
         static const uint8_t cc[]={8,21,22};
         uint8_t *field=control==0?&formant_preset:control==1?&formant_morph:&formant_attack;
@@ -364,7 +387,8 @@ static int hub_formant_control(unsigned control,int delta){
 }
 /* Track 8's own CCs from the Rhythm (its knobs): the page follows them. */
 static void hub_formant_cc(unsigned status,unsigned cc,unsigned v){
-    if(hf_state!=HF_FORMANT || status!=(0xb0u|hf_channel()) || v>127)return;
+    if(hf_state!=HF_FORMANT || status!=(0xb0u|hf_channel()) || v>127 ||
+       (cc!=8 && (cc<21 || cc>28)) || !hf_seed())return;
     if(cc==8){formant_preset=v<16?(uint8_t)v:127;formant_saved=0;}
     else if(cc==21)formant_morph=(uint8_t)v;
     else if(cc==22)formant_attack=(uint8_t)v;
