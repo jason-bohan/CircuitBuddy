@@ -19,7 +19,7 @@ try:
 except ImportError:
     unicorn = None
 
-SAMPLE = 8                          # Rhythm button
+SAMPLE, PLAY = 8, 17                 # Rhythm buttons
 CB_SLOT, CB_FORMANT = 12, 17        # FM-1 pages: Choose engine, Formant
 TRACK8 = 7                          # Track 8's MIDI channel (0-based) on the stand-in
 ENGINE_STATUS = [0xF0, 0, 0x20, 0x29, 0, 0x60, 0x10, 0x0B, 0xF7]
@@ -412,6 +412,81 @@ class HubFormantChain(unittest.TestCase):
         self.assertEqual(self.value("hf_state"), 5)
         self.assertNotEqual(self.value("cb_page"), CB_FORMANT)
 
+    def double_stop(self):
+        c = self.c
+        c.rhythm_tap(PLAY)
+        c.pump(100)
+        c.rhythm_tap(PLAY)
+        c.pump(300)
+
+    def panic_words(self, since):
+        return [m for m in self.c.to_rhythm[since:]
+                if len(m) == 3 and m[0] & 0xF0 == 0xB0 and m[1:] == [123, 0]]
+
+    def test_formant_double_stop_retires_note_lease_with_full_room(self):
+        c = self.start("formant")
+        self.open_track8()
+        pages = self.value("track_pages_used")
+        c.fm1_key(5, 96)
+        c.pump(100)
+        self.assertEqual(self.value("hf_note_lease"), 1)
+        start = len(c.to_rhythm)
+        self.double_stop()
+        self.assertEqual(self.panic_words(start), [[0xB0 + ch, 123, 0] for ch in range(16)])
+        self.assertEqual(self.value("hf_note_lease"), 0)
+        self.assertEqual(self.value("track_pages_used"), pages)
+        self.assertEqual(self.value("cb_band_hash"), text_hash("MIDI Panic: all notes off"))
+        start = len(c.to_rhythm)
+        c.fm1_key(5, 0)
+        c.pump(100)
+        self.assertEqual(self.sent(start), [])
+        c.fm1_key(5, 96)
+        c.pump(100)
+        c.fm1_key(5, 0)
+        c.pump(100)
+        self.assertEqual(self.sent(start), [[0x97, 58, 96], [0x87, 58, 0]])
+
+    def check_busy_panic(self, room):
+        c = self.start("formant")
+        self.open_track8()
+        c.fm1_key(0, 96)
+        c.pump(100)
+        c.rhythm_pad(24)
+        c.pump(100)
+        self.assertEqual(self.value("hf_note_lease"), 1)
+        start = len(c.to_rhythm)
+        self.room(room)
+        self.double_stop()
+        self.assertEqual(self.panic_words(start), [])
+        self.assertEqual(self.value("cb_band_hash"), text_hash("USB busy - panic not sent"))
+        self.assertEqual(self.value("hf_note_lease"), int(not room))
+        self.room(-1)
+        c.pump(300)
+        self.assertEqual(sorted(self.sent(start)), [[0x87, 29, 0], [0x87, 53, 0]])
+        self.assertEqual(self.value("hf_note_lease"), 0)
+        self.assertEqual(self.panic_words(start), [], "do not send a late blanket panic")
+        # A fresh note from another source must not be cut by the old key-up.
+        start = len(c.to_rhythm)
+        c.rhythm_pad(15)
+        c.pump(100)
+        c.rhythm_pad(24, 0)
+        c.pump(100)
+        c.fm1_key(0, 0)
+        c.pump(100)
+        self.assertEqual(self.sent(start), [[0x97, 53, 96]])
+        c.rhythm_pad(15, 0)
+        c.pump(100)
+        self.assertEqual(self.sent(start), [[0x97, 53, 96], [0x87, 53, 0]])
+        start = len(c.to_rhythm)
+        self.double_stop()
+        self.assertEqual(self.panic_words(start), [[0xB0 + ch, 123, 0] for ch in range(16)])
+
+    def test_formant_double_stop_refuses_zero_room_and_drains_known_off(self):
+        self.check_busy_panic(0)
+
+    def test_formant_double_stop_refuses_partial_room_and_drains_known_off(self):
+        self.check_busy_panic(15)
+
     def test_formant_releases_both_keyboards_after_usb_congestion(self):
         c = self.start("formant")
         self.open_track8()
@@ -550,6 +625,38 @@ class HubFormantChain(unittest.TestCase):
         self.open_track8()
         self.assertEqual(self.value("cb_page"), CB_FORMANT)
         self.assertEqual(self.track8_writes(start), [])
+        self.assertEqual(self.value("hf_note_lease"), 0)
+        c.fm1_key(5, 96)
+        c.pump(100)
+        c.fm1_key(5, 0)
+        c.pump(100)
+        self.assertEqual(self.track8_writes(start), [[0x99, 58, 96], [0x89, 58, 0]])
+
+    def test_formant_busy_panic_cleanup_is_forgotten_on_unplug(self):
+        c = self.start("formant")
+        self.open_track8()
+        c.fm1_key(5, 96)
+        c.pump(100)
+        start = len(c.to_rhythm)
+        self.room(0)
+        self.double_stop()
+        self.assertEqual(self.value("cb_band_hash"), text_hash("USB busy - panic not sent"))
+        self.assertEqual(self.value("hf_note_lease"), 1)
+        c.fm1_cmd("usbh unplug", lambda t: t.startswith(("ok", "fail")))
+        c.pump(150)
+        c.rhythm.pack = c.card.pack = 8
+        c.rhythm.channels = (*range(7), 9)
+        self.room(-1)
+        c.fm1_cmd("usbh plug Circuit_Rhythm", lambda t: t.startswith(("ok", "fail")))
+        c.pump(400)
+        c._hub_in([0xCF, 5])
+        c.pump(200)
+        self.open_track8()
+        self.assertEqual(self.value("cb_page"), CB_FORMANT)
+        self.assertEqual(self.track8_writes(start), [])
+        self.assertEqual(self.panic_words(start), [])
+        c.fm1_key(5, 0)
+        c.pump(100)
         self.assertEqual(self.value("hf_note_lease"), 0)
         c.fm1_key(5, 96)
         c.pump(100)
