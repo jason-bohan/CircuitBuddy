@@ -258,8 +258,15 @@ static void hp_formant_retire(void){
     if(d->rec_slot==7 && d->rec_state!=HP_IDLE)hp_rec_state(d,7,HP_IDLE);
     if(hub_focus==7)hp_drop_focus();
 }
-/* The settings response confirmed a different pack, not its current project.
-   Release old routes before the channel map changes, but keep notes/patches in RAM:
+/* A first connection with no previous hub session remains playable. A lost
+   previous project, focus or unsaved rack/part needs a real project notice. */
+static int hp_link_project_ram(void){
+    if(direct.known_project || direct.parts_parked || hub_focus || hp_table(0) || track_two_bass_armed)return 1;
+    for(unsigned i=0;i<6;i++)if(track_kind[i])return 1;
+    return 0;
+}
+/* A confirmed new pack or lost link leaves the applied project unknown.
+   Release old routes (locally only if detached), but keep notes/patches in RAM:
    SAVE may still be draining bytes from them. Only an applied project PC replaces them. */
 static void hp_pack_park(void){
     struct hp_dir *d=hp_table(0);

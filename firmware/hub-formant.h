@@ -234,12 +234,12 @@ static int hub_formant_owns(void){return !direct.parts_parked && hf_state==HF_FO
 static unsigned hf_channel(void){return direct.channels[7];}
 static void hf_cc(unsigned cc,unsigned value){
     unsigned ch=hf_channel();
-    if(ch>15 || !plat_midi_out_room(TO_USB))return;
+    if(!direct.connected || ch>15 || !plat_midi_out_room(TO_USB))return;
     plat_midi_send(0x0bu|((0xb0u|ch)<<8)|(cc<<16)|(value<<24),TO_USB);
 }
 static void hf_note(unsigned pitch,unsigned velocity){
     unsigned ch=hf_channel();
-    if(ch>15 || !plat_midi_out_room(TO_USB))return;
+    if(!direct.connected || ch>15 || !plat_midi_out_room(TO_USB))return;
     plat_midi_send((velocity?9u:8u)|(((velocity?0x90u:0x80u)|ch)<<8)|(pitch<<16)|(velocity<<24),TO_USB);
 }
 static void hf_leave(void){

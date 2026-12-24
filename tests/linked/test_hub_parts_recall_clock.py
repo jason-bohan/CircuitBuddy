@@ -201,6 +201,73 @@ class PartsRecallClock(unittest.TestCase):
         self.assertEqual(c.rhythm.pattern_writes, [], "park must not commit Track 2's old WTS pass")
         self.assertEqual(c.card.writes, [])
 
+    def test_reconnect_without_project_notice_keeps_old_parts_parked(self):
+        for pack, parked_before_unplug in ((7, False), (8, False), (8, True)):
+            with self.subTest(pack=pack, parked_before_unplug=parked_before_unplug):
+                c = self.pack_boundary_rig()
+                self.assertEqual(c.fm1_value("track3_bass_keys"), 1, "actual local Bass voice held")
+                if parked_before_unplug:
+                    self.pack_reply(c, pack)
+                    c.pump(800)
+                c.fm1_cmd("usbh unplug", lambda t: t.startswith(("ok", "fail")))
+                c.pump(150)
+                self.assertEqual(c.fm1_value("direct_connected"), 0)
+                self.assertEqual(c.fm1_value("track3_bass_keys"), 0, "release the local Bass voice on unplug")
+                c.rhythm.pack = c.card.pack = pack
+                c.fm1_cmd("usbh plug Circuit_Rhythm", lambda t: t.startswith(("ok", "fail")))
+                c.pump(400)
+                self.assertEqual(c.fm1_value("direct_connected"), 1)
+                # No applied project notice on the new link.
+                c._hub_in([0xFA])
+                c._hub_in([0xF8])
+                c.pump(100)
+                self.assertEqual(c.fm1_value("hub_part_plays"), 1)
+                self.assertEqual(c.fm1_value("hub_part_notes"), 1, "retain unsaved RAM")
+                self.assertNotEqual(c.fm1_value("cb_page"), 10)
+                self.assertEqual(c.card.writes, [])
+                # Even a same-number applied PC after replug resets the old rack.
+                c._hub_in([0xFC])
+                c.pump(30)
+                c._hub_in([0xCF, 5])
+                c.pump(1000)
+                self.assertEqual(c.fm1_value("hub_part_notes"), 0)
+                self.assertEqual(c.fm1_value("track_kind3"), 0)
+                self.track(c)
+                c.pump(100)
+                c.rhythm_tap(9)
+                c.pump(100)
+                c.rhythm_pad(24)
+                c.pump(60)
+                c.rhythm_pad(24, 0)
+                c.pump(100)
+                c._hub_in([0xFA])
+                c._hub_in([0xF8])
+                c.pump(30)
+                self.assertEqual(c.fm1_value("hub_part_notes"), 1)
+                self.assertEqual(c.fm1_value("hub_part_plays"), 1)
+                self.assertEqual(c.card.writes, [])
+                c.close()
+
+    def test_first_hub_session_without_pc_can_still_edit_local_part(self):
+        c = Chain(self.host, {}, card=CARD, hub=True, hub_project=False, track8_module="samples")
+        self.addCleanup(c.close)
+        c.pump(1500)
+        self.track(c)
+        c.pump(100)
+        self.assertEqual(c.fm1_value("track_kind3"), 4)
+        c.rhythm_tap(9)
+        c.pump(100)
+        c.rhythm_pad(24)
+        c.pump(60)
+        c.rhythm_pad(24, 0)
+        c.pump(100)
+        c._hub_in([0xFA])
+        c._hub_in([0xF8])
+        c.pump(30)
+        self.assertEqual(c.fm1_value("hub_part_notes"), 1)
+        self.assertEqual(c.fm1_value("hub_part_plays"), 1)
+        self.assertEqual(c.card.writes, [])
+
     def hold_recall_footer(self, c):
         answer = c.card.answer
         footer = []

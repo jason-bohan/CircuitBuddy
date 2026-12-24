@@ -33,7 +33,7 @@ static struct {
     uint32_t crc,deadline,quiet;
     uint8_t in_frame,explicit_stop;   /* FC observed or sent as leader on this link */
     uint8_t transport_wait;         /* unknown F8 or FA/FB, latched until FC, not silence */
-    uint8_t parts_parked;           /* confirmed pack changed; old project RAM awaits applied PC */
+    uint8_t parts_parked;           /* pack/link changed; old project RAM awaits applied PC */
     uint8_t swap_active,swap_pending,swap_row,swap_pack,swap_project,swap_slot,swap_ch,swap_new;
     uint8_t kit_pending,kit_loading,kit_ready,kit_hit,kit_held;
     char kit_names[8][49];
@@ -122,6 +122,7 @@ static void hpf_failed(void);
 static void hpf_reset(void);
 static void hpf_project(void);
 static void hp_pack_park(void);
+static int hp_link_project_ram(void);
 static int hub_event(unsigned status,unsigned key,unsigned v);   /* hub-engines.h */
 static void hub_reset(void);
 /* Formant on Track 8 without the bridge (hub-formant.h). */
@@ -843,18 +844,29 @@ static void direct_poll_link(unsigned lost){
         unsigned was_rhythm=direct.connected;
         if(direct.raw)plat_usb_host_raw(0);
         unsigned was=direct.host;
-        if(was_rhythm)direct_retire_wave();
+        /* The old endpoint is already gone. Release local routes and park retained
+           project RAM before forgetting its focus; do not send to another endpoint. */
+        direct.connected=0;
+        if(was_rhythm){
+            direct_retire_wave();
+            if(hp_link_project_ram()){
+                hub_formant_pack_retire();
+                hp_pack_park();
+            }
+        }
         direct_kit_clear();direct_cache_clear();
         hub_reset();hub_formant_forget();hub_layout_forget();hub_transport_forget();
-        unsigned stored_rows=bp_ks.loaded!=0;
+        unsigned stored_rows=bp_ks.loaded!=0,parked=direct.parts_parked;
         memset(&direct,0,sizeof direct);memset(&bp_ks,0,sizeof bp_ks);rs_reset();hpf_reset();lib_reset();
+        direct.parts_parked=(uint8_t)parked;  /* neither a cable nor settings proves an applied project */
         if(stored_rows)bp_ks.loaded=2;  /* the next link has no confirmed project */
         direct.host=host;
         if(host==USBH_CONNECTED){
             const char *name=plat_usb_host_name();
             direct.connected=direct_product(name);
             if(direct.connected){plat_usb_host_raw(1);direct.raw=1;}
-            direct_status(direct.connected?"Rhythm connected":name && *name?"Other USB MIDI device":"USB MIDI name unknown");
+            direct_status(direct.connected?(direct.parts_parked?"Rhythm connected - project unknown":"Rhythm connected"):
+                name && *name?"Other USB MIDI device":"USB MIDI name unknown");
             if(cb_direct_view==2)cb_dirty=1;
         }else if(host==USBH_LOOKING)direct_status(was_rhythm?"Rhythm unplugged":"Looking for Rhythm");
         else if(was!=USBH_OFF)direct_status("USB device mode");
