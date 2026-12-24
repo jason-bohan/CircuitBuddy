@@ -1340,15 +1340,20 @@ static int cb_wts_drag_input(uint32_t buttons,uint32_t push){
     wts_drag_held=owned && page && wts_drag_lane==wts_focus;
     return owned;
 }
+static int cb_song_controls(uint32_t buttons,uint32_t push,int sel,int k1,int k2);
 static void cb_input(void){
     static uint32_t previous;
     uint32_t buttons=plat_buttons(),push=buttons & ~previous; previous=buttons;
+    int sel=plat_enc(EN_SELECT), k2=plat_enc(EN_K2),k1=plat_enc(EN_K1);
+    /* Consume naming gestures before page shortcuts, but keep scanning
+     * keys and servicing USB so held notes can still be released. */
+    const int naming=cb_song_controls(buttons,push,sel,k1,k2);
+    if(naming)buttons=push=0;
     if(push&((1u<<B_HOME)|(1u<<B_FX)|(1u<<B_SEQ)))direct_leave_preview();
     const uint32_t drag_lfo=cb_wts_drag_input(buttons,push)?1u<<B_LFO:0u;
-    int sel=plat_enc(EN_SELECT), k2=plat_enc(EN_K2),k1=plat_enc(EN_K1);
     t2_pick_tick();
-    const int packs_input=cb_live_modules_input(buttons,push,sel) || cb_live_packs_input(buttons,push,sel);
-    if(packs_input){sel=k1=k2=0;push=0;}
+    const int modal_input=naming || cb_live_modules_input(buttons,push,sel) || cb_live_packs_input(buttons,push,sel);
+    if(modal_input){sel=k1=k2=0;push=0;}
     const unsigned was_track_two_panel=cb_track_two_bass_panel();
     unsigned overlay=mixer_open;
     mixer_glo_input(buttons,push);
@@ -1359,7 +1364,7 @@ static void cb_input(void){
         formant_input(sel,k1,k2,!!(push&(1u<<B_SEL)));   /* four knob pages: firmware/formant-panel.h */
         push&=~(1u<<B_SEL);
     }
-    if(cb_page==CB_BUDDY_PLAY && !overlay && !mixer_open && !vz_is_open() && !t2_pick_phase && !cb_arp_is_open()){
+    if(!modal_input && cb_page==CB_BUDDY_PLAY && !overlay && !mixer_open && !vz_is_open() && !t2_pick_phase && !cb_arp_is_open()){
         /* Five knob pages (firmware/buddy-play-knobs.h): SELECT turns, K1-K4 edit. */
         const int turn[4]={k1,k2,plat_enc(EN_K3),plat_enc(EN_K4)};
         unsigned page=cb_knob_page<BP_PAGES?cb_knob_page:0;
@@ -1376,7 +1381,7 @@ static void cb_input(void){
     touch_poll();uint32_t keys=touch_keys();
     hf_retired_keys&=keys; /* a held key must not reattack Formant on a new view or link after route retirement */
     for(unsigned k=0;k<27;k++)if(keys&(1u<<k))cb_velocity[k]=touch_vel(k);
-    bp_input(plat_enc(EN_PRESET),keys,!mixer_open && !vz_is_open() && !t2_pick_phase && !packs_input && !cb_track_fx && !cb_arp_is_open());
+    bp_input(plat_enc(EN_PRESET),keys,!mixer_open && !vz_is_open() && !t2_pick_phase && !modal_input && !cb_track_fx && !cb_arp_is_open());
     cb_panel_synth_keys(keys);
     static uint8_t bass_key_slot[27],bass_key_pitch[27];
     const unsigned queued_panel=direct.connected && direct.parts_parked==PARTS_QUEUED &&
@@ -1411,7 +1416,7 @@ static void cb_input(void){
         }
     }
     static unsigned transport_used,transport_scope,rec_blocked;
-    if(packs_input){transport_scope=transport_used=0;cb_poll_inputs();return;}
+    if(modal_input){transport_scope=transport_used=0;cb_poll_inputs();return;}
     unsigned bass_rec_block=cb_track_two_bass_panel() && !direct.connected;
     if((bass_rec_block || t2_pick_phase) && (buttons&(1u<<B_REC)))rec_blocked=1;
     unsigned rec=bass_rec_block||rec_blocked?0:1u<<B_REC;
@@ -1824,6 +1829,7 @@ static int cb_arp_input(unsigned push,int select){
 #include "rhythm-packs-controller.h"
 static struct rhythm_packs_controller live_packs;
 static unsigned live_packs_overlay;
+#include "song-name-session.h"
 static uint32_t live_packs_poll_at;
 static int cb_live_packs_input(uint32_t buttons,uint32_t push,int sel){
     const uint32_t chord=(1u<<B_HOME)|(1u<<B_EDIT);
@@ -2058,7 +2064,7 @@ void app_frame(void){
     if(cb_readout_until && (int32_t)(plat_ms()-cb_readout_until)>=0){cb_readout_until=0;cb_readout_rev++;cb_kit_dirty=1;}
     meter_enabled=mixer_open==CB_OVERLAY_MIXER;
     mixer_trims_step();
-    if(cb_live_modules_frame() || cb_live_packs_frame()){
+    if(cb_song_frame() || cb_live_modules_frame() || cb_live_packs_frame()){
         cb_dirty=0;cb_scan_dirty=0;cb_roll_dirty=0;cb_kit_dirty=0;
         phone_step();return;
     }
@@ -2165,6 +2171,15 @@ int app_expect(const char *what,int *got){
         for(const char *p=what+10;*p;p++){if(*p<'0'||*p>'9'||pad>32)return 0;pad=pad*10+*p-'0';}
         if(!pad || pad>32)return 0;
         *got=modules.pad[pad-1];return 1;
+    }
+    if(!strcmp(what,"song_open")){*got=song_edit.state==SONG_NAME_EDITING;return 1;}
+    if(!strcmp(what,"song_cursor")){*got=song_edit.cursor;return 1;}
+    if(!strcmp(what,"song_intent")){*got=song_draft.intent;return 1;}
+    if(!strcmp(what,"song_copy")){*got=song_draft.new_id;return 1;}
+    if(!strcmp(what,"song_draft_hash")){
+        uint32_t hash=0;
+        for(unsigned i=0;i<song_draft.length;i++)hash=hash*31u+(uint8_t)song_draft.text[i];
+        *got=(int)(hash&0x7fffffffu);return 1;
     }
     if(!strcmp(what,"packs_overlay")){*got=live_packs_overlay;return 1;}
     if(!strcmp(what,"packs_active")){*got=live_packs.open?live_packs.active:-1;return 1;}
