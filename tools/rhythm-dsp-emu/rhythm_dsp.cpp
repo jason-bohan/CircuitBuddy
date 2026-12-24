@@ -626,6 +626,7 @@ int main(int argc, char** argv)
 		int pendingRead = -1;
 		uint64_t wordsBySize[4] = {0, 0, 0, 0}, partialBytes = 0, fifoFullDrops = 0;
 		TWord acc = 0; int accN = 0; bool accCommand = false, accFirst = false;
+		int modeWant = -1;   // --serve: the SHI word size (HCSR HM) the last mode word asked for: 1 = 16-bit, 2 = 24-bit
 		std::function<void(const Feed&)> deliverWord;
 		// The SHI's DMA requests (DSP56720RM table 5-12: 13 HTX empty, 14 FIFO not empty, 15 FIFO full) are levels;
 		// dsp56300's SHI raises none, so the harness does after every word and every step. With --shi-level the
@@ -711,6 +712,7 @@ int main(int argc, char** argv)
 			const TWord back = shi.exchange(f.word);
 			shiRequests();
 			++sent;
+			if(f.command && ((f.word >> 21) & 1)) modeWant = ((f.word >> 8) & 1) ? 1 : 2;
 			if(wordLogFrom >= 0 && f.us >= wordLogFrom && f.us <= wordLogTo)
 				std::cerr << "WORD " << std::fixed << std::setprecision(3) << f.us << " ic " << dsp.getInstructionCounter() << " pc " << hex6(dsp.getPC().toWord())
 					<< (f.command ? " c " : " d ") << hex6(f.word) << " pc8 " << ((periphX.getPortC().dspRead() >> 8) & 1)
@@ -1407,7 +1409,7 @@ int main(int argc, char** argv)
 				loadsAtReset0 = loads0;
 				for(int c = 0; c < 2; ++c) { romWords[c].clear(); romAcc[c] = 0; romN[c] = 0; }
 			};
-			uint64_t ticks = 0;
+			uint64_t ticks = 0, readyWaits = 0, readyTimeouts = 0; double readyWaitUs = 0, readyWaitMax = 0;
 			for(;;)
 			{
 				uint8_t hdr[9];
@@ -1515,6 +1517,21 @@ int main(int argc, char** argv)
 							runUntil(tWire + (wsize - 1) * byteUs + holdInstr / mips);
 							for(int k = 0; k < 200000 && next < feed.size() && !stalled; ++k)
 								runUntil(tStart + static_cast<double>(dsp.getInstructionCounter()) / mips + 1);
+							// the ready pin (HREQ): the main chip waits on it as it enters and leaves bulk mode (ARR o1wait.c, sites
+							// 6 to 10), so a transfer starts only once core 0 has switched the SHI to the word size it was asked for.
+							// Without it the read after leaving bulk mode went in as 16-bit words and came back as noise.
+							if(xferFirst && modeWant >= 0 && static_cast<int>((shi.read(SHI::HCSR) >> SHI::HCSR_HM0) & 3) != modeWant)
+							{
+								++readyWaits;
+								const double t0 = tStart + static_cast<double>(dsp.getInstructionCounter()) / mips;
+								for(int k = 0; k < 400000 && !stalled && static_cast<int>((shi.read(SHI::HCSR) >> SHI::HCSR_HM0) & 3) != modeWant; ++k)
+									runUntil(tStart + static_cast<double>(dsp.getInstructionCounter()) / mips + 1);
+								const double w = tStart + static_cast<double>(dsp.getInstructionCounter()) / mips - t0;
+								readyWaitUs += w; readyWaitMax = std::max(readyWaitMax, w);
+								if(static_cast<int>((shi.read(SHI::HCSR) >> SHI::HCSR_HM0) & 3) != modeWant) ++readyTimeouts;
+								tWire = std::max(tWire, t0 + w);
+							}
+							{ const TWord hm2 = (shi.read(SHI::HCSR) >> SHI::HCSR_HM0) & 3; wsize = hm2 == 0 ? 1 : hm2 == 1 ? 2 : 3; }
 							const bool en = (shi.read(SHI::HCSR) >> SHI::HCSR_HEN) & 1;
 							txSnap = en ? shi.peekTx() : 0;
 						}
@@ -1542,7 +1559,7 @@ int main(int argc, char** argv)
 				else throw std::runtime_error("--serve: unknown message type " + std::to_string(hdr[0]));
 			}
 			close(cs);
-			o << "SERVE messages " << msgs << " ticks " << ticks << " bytes " << bytesIn << " transfers " << xfers << " command_transfers " << cmdXfers << " level_holds " << levelHolds << " late_strobes " << lateStrobes << " mid_strobes " << midStrobes
+			o << "SERVE messages " << msgs << " ticks " << ticks << " ready_waits " << readyWaits << " ready_wait_us " << static_cast<uint64_t>(readyWaitUs) << " ready_wait_max_us " << static_cast<uint64_t>(readyWaitMax) << " ready_timeouts " << readyTimeouts << " bytes " << bytesIn << " transfers " << xfers << " command_transfers " << cmdXfers << " level_holds " << levelHolds << " late_strobes " << lateStrobes << " mid_strobes " << midStrobes
 			  << " unselected_bytes " << unselected << " resets " << resets << " loads core0 " << loads0 << " core1 " << loads1
 			  << " rom_entries " << serveRomEntries << " first_us " << static_cast<uint64_t>(tFirst) << " last_us " << static_cast<uint64_t>(tNow) << "\n";
 			o << "SERVE_LOADS" << loadLog << "\n";
