@@ -10,6 +10,7 @@ import {createSongSaveTransaction,verifyRetainedSongSnapshot} from "../../web/so
 import {createSongBrowser} from "../../web/song-browser.js";
 import {encodeSongManifest,decodeSongManifest,createSongCommitMarker,observeSongPublication} from "../../web/song-publication.js";
 import {observeSongFiles} from "../../web/song-file-evidence.js";
+import {retainCopiedSong,observeRetainedSong} from "../../tools/song_snapshot.mjs";
 
 const [mode,root,title]=process.argv.slice(2);
 assert.ok(["save","cold"].includes(mode));
@@ -22,8 +23,6 @@ const inventory=[{packId:"fixture-pack-a",packSlot:0},{packId:"fixture-pack-b",p
 const source=key=>join(root,"source",dirs[key]),live=binding=>join(root,"live",binding.packId);
 const catalog=join(root,"catalog");
 const hash=bytes=>({algorithm:"sha256",value:createHash("sha256").update(bytes).digest("hex")});
-const json=path=>JSON.parse(readFileSync(path,"utf8"));
-const write=(path,value)=>writeFileSync(path,JSON.stringify(value));
 const fileBytes=(directory,file)=>readFileSync(join(directory,file.locator.name));
 function nativeImage(bytes){assert.equal(bytes.toString("ascii",0,4),"RUSE");assert.equal(bytes.readUInt32LE(4),bytes.length);assert.equal(bytes.readUInt32LE(8),1);}
 function wav(bytes){assert.equal(bytes.toString("ascii",0,4),"RIFF");assert.equal(bytes.readUInt32LE(4),bytes.length-8);}
@@ -164,21 +163,22 @@ function context(manifest,sequence,previous=null){
     sequence,editVersion:1,transport:"stopped",queued:false,recording:false,capture:false,
     destination:previous?"current":"empty",nativeObservation,inventory:rows};
 }
-function retain(previous){
-  const directory=join(root,"retained");mkdirSync(directory,{recursive:true});
-  const archive={kind:"retained-snapshot",snapshotId:"old-a",manifest:previous,
-    entries:previous.files.map(file=>({file,key:"retained-"+file.id}))};
-  for(const e of archive.entries)copyFileSync(join(live(previous.binding),e.file.locator.name),join(directory,e.key));
-  write(join(directory,"archive.json"),archive);
-  return readRetained();
+const retainedDirectory=join(root,"retained"),retainedSource=join(root,"retained-source");
+async function retain(previous){
+  // The hub fixture uses flat temporary directories. Mirror its actual live
+  // listing into the ordinary copied-pack layout, without deriving the files
+  // from the expected manifest. Use the real portable writer and observer.
+  mkdirSync(join(retainedSource,"Sessions"),{recursive:true});
+  mkdirSync(join(retainedSource,"PCM"));
+  const directory=live(previous.binding);
+  for(const name of readdirSync(directory)){
+    const extension=name.split(".").at(-1).toLowerCase();
+    if(extension==="ncs"||extension==="wav")
+      copyFileSync(join(directory,name),join(retainedSource,extension==="ncs"?"Sessions":"PCM",name));
+  }
+  return retainCopiedSong(previous,retainedSource,retainedDirectory);
 }
-function readRetained(){
-  const directory=join(root,"retained"),archive=json(join(directory,"archive.json"));
-  const observed=archive.entries.map(e=>{const b=readFileSync(join(directory,e.key));
-    return {key:e.key,size:b.length,checksum:hash(b),state:"verified"};});
-  return {archive,readback:json(join(directory,"archive.json")),observedSnapshotId:archive.snapshotId,
-    observedScope:"retained-snapshot",observed};
-}
+const readRetained=expected=>observeRetainedSong(expected,retainedDirectory);
 async function publish(key,previous=null,crash=false){
   const manifest=makeManifest(key),directory=live(manifest.binding);
   mkdirSync(directory,{recursive:true});
@@ -191,7 +191,7 @@ async function publish(key,previous=null,crash=false){
     const permit=gate.permit(context(manifest,seq,previous));assert.ok(permit,JSON.stringify(gate.snapshot()));
     let proof;
     switch(permit.step){
-      case "retain-previous":proof=retain(previous);break;
+      case "retain-previous":proof=await retain(previous);break;
       case "stage-manifest":
         writeFileSync(manifestPath(key),encodeSongManifest(manifest),{flag:"wx"});
         proof=await record(key);
@@ -262,7 +262,7 @@ if(mode==="save"){
   assert.equal((await record("a2")).stage,"staged");
   assert.ok(!existsSync(markerPath("a2")));
   assert.equal(await latest(aID),null);
-  assert.equal(verifyRetainedSongSnapshot(a1,readRetained()).state,"retained-verified");
+  assert.equal(verifyRetainedSongSnapshot(a1,await readRetained(a1)).state,"retained-verified");
   console.log("publication rehearsal passed");
 }else{
   // Independent process: actual marker and manifest rereads plus byte evidence.
@@ -270,9 +270,21 @@ if(mode==="save"){
   assert.equal(await latest(aID),null);
   assert.equal((await latest(bID)).revision,1);
   assert.equal((await record("a2")).stage,"staged");
-  assert.equal(verifyRetainedSongSnapshot(a1,readRetained()).state,"retained-verified");
+  assert.equal(verifyRetainedSongSnapshot(a1,await readRetained(a1)).state,"retained-verified");
+  // Real retained objects are checked again from the independently expected
+  // pre-overwrite manifest in this new Node process. A changed copied take
+  // must not be accepted as a retained revision, even with intact metadata.
+  const receipt=await readRetained(a1);
+  const takeKey=receipt.archive.entries.find(entry=>entry.file.kind==="take").key;
+  const takePath=join(retainedDirectory,takeKey),originalTake=readFileSync(takePath);
+  const badTake=Buffer.from(originalTake);badTake[44]^=1;
+  writeFileSync(takePath,badTake);
+  try{await assert.rejects(readRetained(a1),/Retained dependency evidence failed/);}
+  finally{writeFileSync(takePath,originalTake);}
+  const recovered=await readRetained(a1);
+  const nativeKey=recovered.archive.entries.find(entry=>entry.file.kind==="ncs").key;
   // Explicit fixture-only recovery of native image; no automatic restore.
-  copyFileSync(join(root,"retained","retained-native"),join(live(a1.binding),"05_Rehearsal.ncs"));
+  copyFileSync(join(retainedDirectory,nativeKey),join(live(a1.binding),"05_Rehearsal.ncs"));
   assert.equal((await latest(aID)).revision,1);
   const browser=createSongBrowser(),v=await readyBrowser(browser);
   assert.equal(v.rows.length,2);
