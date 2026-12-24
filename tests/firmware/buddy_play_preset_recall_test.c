@@ -19,13 +19,13 @@ static const uint8_t bp_roots[BP_ZONES]={48,60,72};
 static const uint8_t bp_layers[BP_NAMES][BP_LAYERS]={{255,255},{255,255},{255,255}};
 static uint8_t bp_rr_turn;
 static struct {
-    unsigned connected,quiet,job;
+    unsigned connected,quiet,job,have_pack;
     uint8_t bp_choice,bp_slot,bp_ready,bp_shown,bp_mask,bp_prepared,bp_auto,bp_found[BP_NAMES],channels[8];
     uint8_t explicit_stop;
     uint32_t bp_last,bp_pads;
     int8_t bp_pad_octave,bp_out_turn,bp_turn[16];
     uint8_t bp_pad_vel[25];
-} direct;
+} direct={.have_pack=1,.channels={0,1,2,3,4,5,6,7}};
 
 /* The real direct-Rhythm/knob-file code supplies these transport signals.
    Keep this lightweight input/voice harness faithful to that interface. */

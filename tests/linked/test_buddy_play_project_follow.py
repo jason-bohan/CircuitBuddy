@@ -28,7 +28,7 @@ class BuddyPlayProjectFollow(unittest.TestCase):
         cls.addClassCleanup(cls.folder.cleanup)
         cls.host = build_serve_host(cls.folder.name, hub=True)
 
-    def rig(self):
+    def rig(self, lanes=(3, 4, 5), choose=True):
         c = Chain(self.host, {}, card=BP_CARD, hub=True)
         self.addCleanup(c.close)
         c.rhythm = RhythmStandin(image=BLUNT.read_bytes(), pack=7)
@@ -38,10 +38,11 @@ class BuddyPlayProjectFollow(unittest.TestCase):
             c.card.samples[slot] = (f"{slot:02d}_CB Knobs {project + 1:02d}-0001.wav",
                                     knob_file([("Blunt", session_row(knobs))]))
         c.to_bridge("rhythm", [0xCF, 5])
-        for i in (3, 4, 5):
-            c.rhythm_tap(i)
-        c.pump(3000)
-        self.assertEqual(c.fm1_value("cb_page"), 18)
+        if choose:
+            for i in lanes:
+                c.rhythm_tap(i)
+            c.pump(3000)
+            self.assertEqual(c.fm1_value("cb_page"), 18)
         return c
 
     def assert_cutoff(self, c, expected, start=0):
@@ -62,6 +63,149 @@ class BuddyPlayProjectFollow(unittest.TestCase):
         self.assert_cutoff(c, expected, start)
         self.assertEqual(c.card.reads[n:], [] if slot is None else [(5, 7, slot)])
         self.assertEqual(c.card.writes, [])
+
+    @staticmethod
+    def route(c, channels):
+        c.rhythm.channels = channels
+        reply, = c.rhythm.receive([0xf0, 0, 0x20, 0x29, 1, 0x63, 0x49, 0xf7])
+        c._hub_in(reply)
+
+    @staticmethod
+    def notes(c, start):
+        return [m for m in c.to_rhythm[start:] if len(m)==3 and m[0]&0xe0==0x80]
+
+    def test_unrelated_channel_refresh_preserves_held_voice(self):
+        c = self.rig(lanes=(3,))
+        c.fm1_key(7, 96)
+        c.pump(100)
+        start = len(c.to_rhythm)
+        reads = list(c.card.reads)
+        self.route(c, (9, 1, 2, 3, 4, 5, 6, 7))
+        c.pump(200)
+        self.assertEqual(c.fm1_value("bp_ready"), 2)
+        self.assertEqual(self.notes(c, start), [], "unrelated settings must not cut a held voice")
+        c.fm1_key(7, 0)
+        c.pump(1500)
+        self.assertEqual(self.notes(c, start), [[0x83, 60, 0]])
+        self.assertEqual(c.card.reads, reads)
+
+    def test_selected_route_recovers_without_replaying_held_key_or_knobs(self):
+        c = self.rig(lanes=(3,))
+        self.assert_cutoff(c, 38)
+        c.fm1_turn("K1", -4)
+        c.pump(100)
+        c.fm1_key(7, 96)
+        c.pump(100)
+        start = len(c.to_rhythm)
+        reads = list(c.card.reads)
+        c.fm1_cmd("usbh room 0", lambda t: t.startswith(("ok", "fail")))
+        self.route(c, (0, 1, 2, 9, 4, 5, 6, 7))
+        c.pump(200)
+        self.assertEqual(self.notes(c, start), [])
+        self.assertNotEqual(c.fm1_value("bp_ready"), 2)
+        c.fm1_cmd("usbh room -1", lambda t: t.startswith(("ok", "fail")))
+        c.pump(200)
+        self.assertEqual(c.fm1_value("bp_ready"), 2, c.hub_log_text(30))
+        self.assertEqual(self.notes(c, start), [[0x83, 60, 0]], "old release only")
+        cc = [m for m in c.to_rhythm[start:] if m[:2]==[0xb9, 27]]
+        self.assertEqual(cc[-1], [0xb9, 27, 34], "unsaved cutoff travels with the active preset")
+        self.assertEqual(c.card.reads, reads)
+        c.fm1_key(7, 0)
+        c.pump(100)
+        c.fm1_key(7, 96)
+        c.pump(100)
+        self.assertEqual(self.notes(c, start), [[0x83, 60, 0], [0x99, 60, 96]])
+        c.fm1_key(7, 0)
+        c.pump(1500)
+        self.assertEqual(self.notes(c, start)[-1], [0x89, 60, 0])
+
+    def test_unsafe_remap_parks_voice_and_fresh_unique_map_recovers(self):
+        c = self.rig(lanes=(3,))
+        c.fm1_key(7, 96)
+        c.pump(100)
+        start = len(c.to_rhythm)
+        reads = list(c.card.reads)
+        for mapping in ((3, 1, 2, 3, 4, 5, 6, 7), (0, 1, 2, 0, 4, 5, 6, 7),
+                        (0, 1, 2, 15, 4, 5, 6, 7), (0, 1, 2, 127, 4, 5, 6, 7)):
+            self.route(c, mapping)
+            c.pump(100)
+            self.assertEqual(c.fm1_value("bp_ready"), 0)
+            c.fm1_key(7, 0)
+            c.pump(50)
+            c.fm1_key(7, 96)
+            c.pump(50)
+        self.assertEqual(self.notes(c, start), [[0x83, 60, 0]])
+        self.assertEqual([m for m in c.to_rhythm[start:] if len(m)==3 and m[0]&0xf0==0xb0], [])
+        c.fm1_turn("PRESET", 1)
+        c.pump(500)
+        self.assertEqual(c.fm1_value("bp_ready"), 0, "failed explicit retry remains parked")
+        self.route(c, (0, 1, 2, 9, 4, 5, 6, 7))
+        c.pump(200)
+        self.assertEqual(c.fm1_value("bp_ready"), 2)
+        self.assertEqual(self.notes(c, start), [[0x83, 60, 0]], "held while parked must not replay")
+        c.fm1_key(7, 0)
+        c.pump(50)
+        c.fm1_key(7, 96)
+        c.pump(100)
+        self.assertEqual(self.notes(c, start)[-1], [0x99, 60, 96])
+        self.assertEqual(c.card.reads, reads)
+        self.assertEqual(c.card.writes, [])
+
+    def test_project_change_cancels_parked_route_recovery(self):
+        c = self.rig(lanes=(3,))
+        self.assert_cutoff(c, 38)
+        self.route(c, (0, 1, 2, 0, 4, 5, 6, 7))
+        c.pump(100)
+        self.assertEqual(c.fm1_value("bp_ready"), 0)
+        start = len(c.to_rhythm)
+        c._hub_in([0xcf, 6])
+        self.route(c, (0, 1, 2, 9, 4, 5, 6, 7))
+        c.pump(200)
+        self.assertEqual(c.fm1_value("bp_ready"), 0, "old project cannot auto-rearm")
+        self.assertEqual([m for m in c.to_rhythm[start:] if len(m)==3 and m[0]&0xf0==0xb0], [])
+        c.fm1_turn("PRESET", 1)
+        c.pump(3000)
+        self.assert_cutoff(c, 91)
+        self.assertIn((5, 7, 3), c.card.reads)
+
+    def test_remap_during_knob_recall_cannot_prepare_unsafe_route(self):
+        c = self.rig(choose=False)
+        answer = c.card.answer
+        prefix = [0xf0, 0, 32, 41, 1, 99, 3]
+        footer = []
+
+        def pause(msg):
+            replies = answer(msg)
+            if len(msg)>=20 and msg[:8]==prefix+[1] and msg[19]==2 and msg[18]==2:
+                footer.extend(r for r in replies if r[:8]==prefix+[3])
+                return [r for r in replies if r[:8]!=prefix+[3]]
+            return replies
+
+        c.card.answer = pause
+        c.rhythm_tap(3)
+        for _ in range(25):
+            c.pump(80)
+            if footer:
+                break
+        self.assertTrue(footer, c.hub_log_text(30))
+        start = len(c.to_rhythm)
+        self.route(c, (0, 1, 2, 0, 4, 5, 6, 7))
+        for packet in footer:
+            c._hub_in(packet)
+        c.pump(300)
+        c.fm1_key(7, 96)
+        c.pump(100)
+        c.fm1_key(7, 0)
+        c.pump(100)
+        self.assertEqual(c.fm1_value("bp_ready"), 0)
+        self.assertEqual([m for m in c.to_rhythm[start:] if len(m)==3 and m[0]&0xf0==0xb0], [])
+        self.assertEqual(self.notes(c, start), [])
+        reads = list(c.card.reads)
+        self.route(c, (0, 1, 2, 9, 4, 5, 6, 7))
+        c.pump(200)
+        self.assertEqual(c.fm1_value("bp_ready"), 2, c.hub_log_text(30))
+        self.assertEqual(c.card.reads, reads)
+        self.assertEqual([m for m in c.to_rhythm[start:] if m[:2]==[0xb9, 27]][-1], [0xb9, 27, 38])
 
     def test_a_b_a_uses_each_projects_own_knob_file(self):
         c = self.rig()
