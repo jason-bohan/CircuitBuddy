@@ -502,7 +502,7 @@ static void song_view(const CBCanvas *c,const CBLogicalState *s){
     static const unsigned colors[]={DIM,MINT,SKY,REC,SKY,SKY,AMBER,SKY,MINT};
     unsigned bar=s->bar_origin+(s->bar?s->bar-1:0), first=bar/8*8;
     char detail[40];snprintf(detail,sizeof detail,"%s   ·   BAR %u",s->playing?"PLAYING":"STOPPED",bar+1);
-    header(c,"SONG",s->page==11 && *s->title?s->title:"Engine rack",WHITE,detail);
+    header(c,"SONG",s->page==CB_PAGE_KIT && *s->title?s->title:"Engine rack",WHITE,detail);
     for(unsigned b=0;b<8;b++){char n[16];snprintf(n,sizeof n,"%u",first+b+1);label(c,240+b*69,48,50,12,GRAY,n);}
     for(unsigned i=0;i<CB_TRACKS;i++){
         int y=68+i*31;
@@ -590,13 +590,14 @@ static void buddy(const CBCanvas *c,const CBLogicalState *s){
 }
 void cb_draw_scene(const CBCanvas *c,const CBLogicalState *s,bool song){
     if(song)song_view(c,s);
-    else if(s->page==18)buddy(c,s);
-    else if(s->page==8)sample(c,s);
-    else if(s->page==0 && s->has_engine)wavetable(c,s);
-    else if(s->page==13 && s->has_engine)bass(c,s);
-    else if(s->page==14 && s->has_chord)chord(c,s);
-    else if(s->page==15 && s->has_fm)fm(c,s);
-    else if(s->page==16 && s->has_organ)organ(c,s);
-    else if(s->page==0 || s->page==10 || s->page==13 || s->page==14 || s->page==15 || s->page==16)phrase(c,s);
+    else if(s->page==CB_PAGE_BUDDY_PLAY)buddy(c,s);
+    else if(s->page==CB_PAGE_DRUM)sample(c,s);
+    else if(s->page==CB_PAGE_SYNTH && s->has_engine)wavetable(c,s);
+    else if(s->page==CB_PAGE_BASS && s->has_engine)bass(c,s);
+    else if(s->page==CB_PAGE_CHORD && s->has_chord)chord(c,s);
+    else if(s->page==CB_PAGE_FM && s->has_fm)fm(c,s);
+    else if(s->page==CB_PAGE_ORGAN && s->has_organ)organ(c,s);
+    else if(s->page==CB_PAGE_SYNTH || s->page==CB_PAGE_ROLL || s->page==CB_PAGE_BASS || s->page==CB_PAGE_CHORD ||
+            s->page==CB_PAGE_FM || s->page==CB_PAGE_ORGAN)phrase(c,s);
     else kit(c,s);
 }
