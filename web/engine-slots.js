@@ -427,6 +427,14 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     if(slots[selected]?.take.state!=="idle" && slots[selected]){slots[selected].take.finish();save();}
     selected=-1;
   }
+  function resetLauncher(){
+    if(!launcher)return;
+    // Queues and their assigned players belong to the outgoing arrangement.
+    // Stop only the launcher, not transport or the rack's live players.
+    if(launcher.owner)launcher.clock(252,launcher.owner);
+    launcher=null;
+    fm.send(bandMessage(0,"")); // A previous launch may still have a timed banner.
+  }
   function project(){
     const b=kit.binding(),next=b?"CircuitBuddy.Slots."+b.pack+"."+b.project:"";
     if(key===next || closed)return;
@@ -446,13 +454,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     // Damaged browser storage must not block the project: keep a copy, start empty, and let the SD archive restore over it.
     if(raw)try{saved=validateSlots(JSON.parse(raw));}
     catch(e){storage.setItem(next+".damaged",raw);report("Saved engine slots for this project are damaged ("+e.message+"). Restore its SD archive to recover them.");}
-    if(launcher){
-      // Queues and their assigned players belong to the outgoing project.
-      // Stop only the launcher, not transport or the rack's live players.
-      if(launcher.owner)launcher.clock(252,launcher.owner);
-      launcher=null;
-      fm.send(bandMessage(0,"")); // A previous launch may still have a timed banner.
-    }
+    resetLauncher();
     dropUndo();leave();for(const s of slots)if(s)s.take.silence();
     // A later attachment can reuse the same pack and slot.
     clearedBackup=null;
@@ -1026,6 +1028,8 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     const b=currentClearBinding();
     if(!b){report("Follow a Rhythm project before clearing its Buddy arrangement.");return false;}
     clearedBackup={key,saved:snapshot()};
+    resetLauncher();
+    kit.clearPrimaryPads?.();
     dropUndo();leave();
     for(const s of slots)if(s)s.take.silence();
     if(keepEngines){
@@ -1048,12 +1052,19 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     project();if(!key)return;
     validateSlots(saved);
     clearedBackup=null; // The restored arrangement replaces the previous clear history.
+    resetLauncher();
+    kit.clearPrimaryPads?.();
     const b=kit.binding();
     fm.send([...header,80,b.pack,b.project,1,247]);
     primaryPatch=saved[1]?.patch.slice()||initialWTS();
     fm.send([...header,81,1,...primaryPatch,247]);
     dropUndo();leave();for(const s of slots)if(s)s.take.silence();
-    slots=saved.map((s,i)=>s && i!==1?make(i,s.type,s.phrase,s.patch,s.clip,s.samples,s.kit):null);
+    slots=saved.map((s,i)=>{
+      if(!s || i===1)return null;
+      const lane=make(i,s.type,s.phrase,s.patch,s.clip,s.samples,s.kit);
+      if(s.fill)lane.fill=structuredClone(s.fill);
+      return lane;
+    });
     for(let i=2;i<8;i++)configure(i,slots[i]);
     loadArpModes(saved);save();publishArpModes();prepareDrumKits();
   }

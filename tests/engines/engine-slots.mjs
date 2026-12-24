@@ -504,3 +504,74 @@ for(const transition of ["reconnect","restore"]){
   assert.deepEqual(draft,before);
   assert.equal(sent.length,count);
 }
+
+// Clear, Undo clear, and archive restore must reset the active SectionLauncher
+// (cancelling any pending cue and clearing its FM-1 band), detach primary kit pads,
+// and preserve saved Fill sections across Undo clear and archive restore.
+{
+  const scope={pack:0,project:2};
+  const sent=[],draft=new Map();
+  let primaryCleared=0;
+  const storage={getItem:k=>draft.get(k)??null,setItem:(k,v)=>draft.set(k,v)};
+  const e=engineSlots({
+    kit:{...kit,binding:()=>scope,clearPrimaryPads(){primaryCleared++;}},
+    storage,fm:{send:m=>sent.push(m)},report:()=>{},
+  });
+  const verse=blankPhrase();verse.notes[0]={pitch:60,velocity:100,gate:12};
+  const fill=blankPhrase();fill.notes[0]={pitch:67,velocity:110,gate:12};
+  const patch=[50,20,0,0,80,52,96,24,0,64];
+  const bands=since=>sent.slice(since)
+    .filter(m=>m[0]===240 && m[4]===108)
+    .map(m=>({kind:m[5],text:String.fromCharCode(...m.slice(6,-1))}));
+  const noteOns=since=>sent.slice(since).filter(m=>(m[0]&0xf0)===0x90 && m[2]>0).map(m=>m[1]);
+  const clocks=n=>{for(let i=0;i<n;i++)e.receiveCR([248]);};
+
+  // 1. Direct restore() preserves Fill (isolated from later mutation of the input)
+  //    and detaches primary pads.
+  const archive=[null,{type:2,patch:[64,0,64]},{type:4,patch,phrase:structuredClone(verse),fill:structuredClone(fill)}];
+  e.restore(archive);
+  assert.equal(primaryCleared,1);
+  archive[2].fill.notes[0].pitch=99;
+  assert.equal(e.snapshot()[2].fill.notes[0].pitch,67,"restore clones and preserves Fill");
+
+  // 2. Pending Fill cue during playback is cancelled by Clear patterns; bar boundary
+  //    must not launch stale Fill or play cleared notes.
+  e.receiveCR([250]);clocks(24);
+  e.receiveCR([175,120,2]); // cue Fill
+  const afterCue=sent.length;
+  assert.equal(e.clearProject({keepEngines:true}),true);
+  assert.equal(primaryCleared,2);
+  assert(bands(afterCue).some(b=>b.kind===0 && b.text===""),"Clear clears the FM-1 cue band");
+  const clearedSnap=JSON.parse(draft.get("CircuitBuddy.Slots.0.2"));
+  assert.deepEqual(clearedSnap[2].phrase.notes,{});
+  assert.equal(clearedSnap[2].fill,undefined,"Clear drops Fill instead of reading stale launcher state");
+  const afterClear=sent.length;
+  clocks(96);
+  assert.deepEqual(bands(afterClear),[],"no stale Fill launch banner after Clear");
+  assert.deepEqual(noteOns(afterClear),[],"no cleared notes sound after Clear");
+
+  // 3. Undo clear restores both Verse and Fill, and both play when transport restarts.
+  assert.equal(e.undoClearProject(),true);
+  assert.equal(primaryCleared,3);
+  const restoredSnap=JSON.parse(draft.get("CircuitBuddy.Slots.0.2"));
+  assert.equal(restoredSnap[2].phrase.notes[0].pitch,60);
+  assert.equal(restoredSnap[2].fill.notes[0].pitch,67);
+
+  // Launch Fill live, then Clear and Undo clear while Fill is live: both sections survive.
+  e.receiveCR([252]);
+  const beforeVerse=sent.length;
+  e.receiveCR([250]);clocks(6);
+  assert.deepEqual(noteOns(beforeVerse),[60],"restored Verse plays after Start");
+  e.receiveCR([175,120,2]); // cue Fill
+  clocks(90); // reach bar line (96 clocks total) -> Fill launches
+  const beforeFill=sent.length;
+  clocks(6);
+  assert.deepEqual(noteOns(beforeFill),[67],"restored Fill plays after bar line");
+  assert.equal(e.clearProject({keepEngines:false}),true);
+  assert.equal(primaryCleared,4);
+  assert.equal(e.undoClearProject(),true);
+  const afterLiveUndo=JSON.parse(draft.get("CircuitBuddy.Slots.0.2"));
+  assert.equal(afterLiveUndo[2].phrase.notes[0].pitch,60,"Verse survives Clear+Undo while Fill was live");
+  assert.equal(afterLiveUndo[2].fill.notes[0].pitch,67,"Fill survives Clear+Undo while Fill was live");
+}
+
