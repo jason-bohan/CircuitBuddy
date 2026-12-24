@@ -70,6 +70,17 @@ def notes_scenario():
     return steps
 
 
+def notes8_scenario():
+    """Note 60 on each of tracks 1 to 8 in turn, held 300 ms with 300 ms between: which tracks sound."""
+    steps = [("idle", "tick", 300)]
+    for t in range(8):
+        steps.append(("note on track %d note 60 vel 100" % (t + 1), "midi", ["%02x%02x%02x%02x" % (0x09, 0x90 + t, 60, 100)]))
+        steps.append(("hold", "tick", 300))
+        steps.append(("note off track %d" % (t + 1), "midi", ["%02x%02x%02x%02x" % (0x08, 0x80 + t, 60, 0)]))
+        steps.append(("gap", "tick", 300))
+    return steps
+
+
 def tracks_scenario():
     """Where each track's parameter block sits: level, pitch and filter on tracks 1 to 8, all away from defaults."""
     steps = [("idle", "tick", 300)]
@@ -170,7 +181,7 @@ def adcsweep_scenario():
 
 
 SCENARIOS = {"default": default_scenario, "catalogue": catalogue_scenario, "tracks": tracks_scenario,
-             "files": files_scenario, "projects": projects_scenario, "panelsweep": panelsweep_scenario, "fileprobe": fileprobe_scenario, "notes": notes_scenario,
+             "files": files_scenario, "projects": projects_scenario, "panelsweep": panelsweep_scenario, "fileprobe": fileprobe_scenario, "notes": notes_scenario, "notes8": notes8_scenario,
              "adcsweep": adcsweep_scenario}
 PANEL_SCENARIOS = ("panelsweep", "adcsweep")
 
