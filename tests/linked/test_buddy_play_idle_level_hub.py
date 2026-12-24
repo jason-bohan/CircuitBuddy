@@ -21,6 +21,57 @@ except ImportError:
 
 @unittest.skipIf(unicorn is None, "unicorn is not installed")
 class BuddyPlayIdleLevelHub(unittest.TestCase):
+    def test_actual_held_mixer_refuses_shared_channel_without_advancing_level(self):
+        with tempfile.TemporaryDirectory() as folder:
+            c = Chain(build_serve_host(folder, hub=True), {}, card=BP_CARD, hub=True)
+            self.addCleanup(c.close)
+            c.rhythm = RhythmStandin(image=BLUNT.read_bytes(), pack=7)
+            c.rhythm.channels = (0, 0, 2, 3, 4, 5, 6, 7)
+            c.to_bridge("rhythm", [0xcf, 5])
+            for pad in (3, 4, 5):
+                c.rhythm_tap(pad)
+            c.pump(3000)
+            self.assertEqual(c.fm1_value("bp_ready"), 2, c.hub_log_text(30))
+
+            def turn(track, delta):
+                start = len(c.to_rhythm)
+                c.rhythm_press(14)
+                words = c.rhythm.knob(track, delta)
+                self.assertEqual(words, [[0xaf, 48+track, 64+delta]])
+                for msg in words:
+                    c._hub_in(msg)
+                c.rhythm_press(14, False)
+                c.pump(100)
+                return [m for m in c.to_rhythm[start:] if len(m)==3 and
+                        m[0]&0xf0==0xb0 and m[1]==29]
+
+            def channels(values):
+                c.rhythm.channels = values
+                reply, = c.rhythm.receive([0xf0, 0, 0x20, 0x29, 1, 0x63, 0x49, 0xf7])
+                c._hub_in(reply)
+                c.pump(100)
+
+            self.assertEqual(turn(0, -10), [], "one channel cannot name two drum faders")
+            self.assertEqual(turn(1, -15), [], "both ambiguous rows must be refused")
+            self.assertEqual(turn(2, -4), [[0xb2, 29, 96]], "unrelated unique row still works")
+            self.assertEqual(turn(3, -7), [], "selected voice knob is Output, not native drum trim")
+            self.assertEqual(c.fm1_value("bp_focus_value"), 93)
+            for ch in (15, 127):
+                channels((ch, 1, 2, 3, 4, 5, 6, 7))
+                self.assertEqual(turn(0, -8), [], "reserved or disabled channel")
+            channels(tuple(range(8)))
+            self.assertEqual(turn(0, -1), [[0xb0, 29, 99]], "refused detents never change baseline")
+            self.assertEqual(turn(1, -1), [[0xb1, 29, 99]])
+            self.assertEqual(turn(2, -1), [[0xb2, 29, 95]])
+            c.fm1_cmd("usbh room 0", lambda t: t.startswith(("ok", "fail")))
+            self.assertEqual(turn(0, -20), [])
+            start = len(c.to_rhythm)
+            c.fm1_cmd("usbh room -1", lambda t: t.startswith(("ok", "fail")))
+            c.pump(100)
+            self.assertEqual([m for m in c.to_rhythm[start:] if m[:2]==[0xb0, 29]], [])
+            self.assertEqual(turn(0, -1), [[0xb0, 29, 98]], "busy detent not replayed")
+            self.assertEqual(c.card.writes, [])
+
     def test_real_module_and_host_restore_only_the_used_track(self):
         with tempfile.TemporaryDirectory() as folder:
             host = build_serve_host(folder, hub=True)

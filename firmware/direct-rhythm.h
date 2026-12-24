@@ -502,7 +502,13 @@ static void direct_play_picked(void){
    Rhythm's default, and a trim never raises a track past it. 0 if the link was busy. */
 static int direct_track_level(unsigned k,unsigned percent){
     unsigned ch=k<8?direct.channels[k]:15;
-    if(!direct.connected || ch>=15 || !plat_midi_out_room(TO_USB))return 0;
+    if(!direct.connected || !direct.have_pack || ch>=15){direct_status("Check track MIDI channel");return 0;}
+    /* Blunt's individual drum fader is independent of its selected voices,
+       but a native CC still cannot identify a row on a shared channel. */
+    for(unsigned i=0;i<8;i++)if(i!=k && direct.channels[i]==ch){
+        direct_status("Channel shared by tracks");return 0;
+    }
+    if(!plat_midi_out_room(TO_USB)){direct_status("USB busy - turn again");return 0;}
     if(percent>100)percent=100;
     mixer_level[k]=(unsigned char)percent;mixer_dirty=1;
     plat_midi_send(11u|((0xb0u+ch)<<8)|(29u<<16)|(percent<<24),TO_USB);
