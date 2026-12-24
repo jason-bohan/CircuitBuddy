@@ -42,6 +42,7 @@ class HubSdkProjectEdge(unittest.TestCase):
 #include "direct-rhythm.h"
 #undef plat_midi_out_room""")
                 app.write_text(source.replace(needle, needle + """
+    else if(!strcmp(what,"sdk_room1"))*got=test_sdk_room=1;
     else if(!strcmp(what,"sdk_room3"))*got=test_sdk_room=3;
     else if(!strcmp(what,"sdk_room_default"))*got=test_sdk_room=0;"""))
             return result
@@ -403,6 +404,120 @@ class HubSdkProjectEdge(unittest.TestCase):
         self.assertEqual(self.mutations(c, start), [])
         self.assertTrue(c.rhythm.running)
         self.assertEqual(c.rhythm.restarts, 0)
+
+    def test_wts_unsent_stages_have_a_progress_deadline(self):
+        for mode in ("before_first", "after_first", "unsent_preflight", "unsent_restart", "unsent_result", "short_stall", "fresh_reply"):
+            with self.subTest(mode=mode):
+                self.check_wts_send_room(mode)
+
+    def check_wts_send_room(self, mode):
+        c = self.rig("wts")
+        original = c.rhythm.receive
+        held, writes = [], []
+
+        def pause(msg):
+            replies = original(msg)
+            if msg[:7] == SDK + [4]:
+                writes.append(msg)
+            if mode == "unsent_result" and not held and msg[:7] == SDK + [5]:
+                held.extend(replies or [])
+                return []
+            if not held and msg[:7] == SDK + [0x7D]:
+                at = msg[10:12]
+                if ((mode == "before_first" and at == [9, 64])
+                        or (mode == "unsent_restart" and writes and at == [8, 0])
+                        or (mode == "fresh_reply" and at == [7, 64])):
+                    held.extend(replies or [])
+                    return []
+            return replies
+
+        start = len(c.to_rhythm)
+        c.rhythm.receive = pause
+        if mode == "unsent_preflight":
+            c.fm1_value("sdk_room1")
+        c._hub_in([0xFC])
+        if mode != "unsent_preflight":
+            # Hold an exact reply or stop between individual real host polls.
+            for _ in range(800):
+                c.fm1_run(1)
+                if held or (writes and mode in ("after_first", "short_stall")):
+                    break
+            self.assertTrue(held or writes)
+            if mode == "fresh_reply":
+                # Time spent awaiting the old reply is not charged to the new
+                # unsent command: a valid reply renews the progress deadline.
+                c.pump(1000)
+            c.fm1_value("sdk_room1" if mode in ("unsent_restart", "unsent_result", "fresh_reply") else "sdk_room3")
+        c.rhythm.receive = original
+        for packet in held:
+            c._hub_in(packet)
+        if mode in ("short_stall", "fresh_reply"):
+            c.pump(350)
+            c.fm1_value("sdk_room_default")
+            c.pump(1800)
+            self.assertEqual([m[6] for m in self.mutations(c, start)], [4]*7+[5])
+            self.assertEqual(c.rhythm.restarts, 1)
+            self.assertEqual(len(c.rhythm.pattern_writes), 1)
+            self.assertEqual(c.fm1_value("hub_part_notes"), 1)
+            return
+        c.pump(1600)
+        if mode == "unsent_result":
+            # The acknowledged restart already applied its pattern. Unable to
+            # send the result read, report uncertainty, not a second restart or
+            # a misleading success after room returns.
+            self.assertEqual(c.rhythm.restarts, 1)
+            self.assertEqual(len(c.rhythm.pattern_writes), 1)
+            self.assertEqual(c.fm1_value("cb_band_hash"), text_hash("WTS write not confirmed"))
+            since = len(c.to_rhythm)
+            c.fm1_value("sdk_room_default")
+            c.pump(500)
+            self.assertFalse(any(m[:7] == SDK + [0x7D] for m in c.to_rhythm[since:]))
+            self.assertEqual([m[6] for m in self.mutations(c, start)], [4]*7+[5])
+            self.assertEqual(c.fm1_value("hub_part_notes"), 1)
+            return
+        self.assertEqual(c.rhythm.restarts, 0)
+        self.assertEqual(c.rhythm.pattern_writes, [])
+        self.assertEqual(c.fm1_value("hub_part_notes"), 1)
+        if mode in ("before_first", "unsent_preflight"):
+            self.assertEqual(self.mutations(c, start), [])
+            self.assertTrue(c.rhythm.running)
+            self.assertEqual(c.fm1_value("cb_band_hash"), text_hash("Rhythm update not sent"))
+        elif mode == "after_first":
+            self.assertEqual([m[6] for m in self.mutations(c, start)], [4, 6])
+            self.assertTrue(c.rhythm.picker)
+            self.assertFalse(c.rhythm.running)
+        else:
+            self.assertEqual([m[6] for m in self.mutations(c, start)], [4]*7)
+            self.assertFalse(c.rhythm.running)
+        c.fm1_value("sdk_room_default")
+        c.pump(500)
+        actions = [m[6] for m in self.mutations(c, start)]
+        if mode in ("after_first", "unsent_restart"):
+            self.assertEqual(actions, [4]*(1 if mode == "after_first" else 7)+[6])
+            self.assertTrue(c.rhythm.picker)
+            self.assertEqual(c.fm1_value("cb_band_hash"), text_hash("Select Buddy Grid to recover"))
+            # Owner selection restores the card's pinned image, not the failed take.
+            original(SDK + [6, 1, 6, 247])
+            self.assertTrue(c.rhythm.running)
+            self.assertEqual(bytes(c.rhythm.cpu.mem_read(0x400, len(c.rhythm.image))), c.rhythm.image)
+        else:
+            self.assertEqual(actions, [])
+        self.assertEqual(c.rhythm.restarts, 0)
+        self.assertEqual(c.rhythm.pattern_writes, [])
+        self.assertEqual(c.card.writes, [])
+        self.assertEqual(c.fm1_value("hub_part_notes"), 1)
+        # The abandoned job released its page: a new deliberate kit REC can
+        # configure the current module, without committing the old WTS pattern.
+        c.rhythm_tap(8)
+        c.rhythm_tap(0)
+        c.pump(400)
+        fresh = len(c.to_rhythm)
+        c.fm1_tap("REC")
+        c.pump(1500)
+        self.assertEqual([m[6] for m in self.mutations(c, fresh)], [4, 4, 4, 5])
+        self.assertEqual(c.rhythm.restarts, 1)
+        self.assertEqual(c.rhythm.pattern_writes, [])
+        self.assertEqual(c.fm1_value("hub_part_notes"), 1)
 
     def test_retired_restart_ack_cannot_start_transport(self):
         c = self.rig("kit")
