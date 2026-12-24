@@ -151,3 +151,108 @@ for(const [label,mutate,reason] of [
     }finally{rmSync(f.root,{recursive:true,force:true});}
   });
 }
+
+function gridFxFixture(){
+  const f=fixture(),bank=Buffer.alloc(112);
+  // Settings bytes only; distinguish every seven-byte pad, including pad 16.
+  for(let pad=0;pad<16;pad++){bank[pad*7]=2;bank[pad*7+1]=pad%8;}
+  bank.copy(f.native,0x2909c);
+  f.manifest.files[0].checksum.value=createHash("sha256").update(f.native).digest("hex");
+  writeFileSync(f.nativePath,f.native);
+  writeFileSync(f.expected,encodeSongManifest(f.manifest));
+  const bankDir=join(f.pack,"GridFx"),bankPath=join(bankDir,"00_GRIDFX.ncg");
+  mkdirSync(bankDir);writeFileSync(bankPath,bank);
+  return {...f,bank,bankDir,bankPath};
+}
+const gridEvidence=(f,pack=f.pack)=>run("gridfx-evidence",pack,f.expected);
+function observedBank(f,pack){
+  const r=gridEvidence(f,pack);assert.equal(r.status,0,r.stderr);
+  return JSON.parse(r.stdout);
+}
+test("same project in two offline packs distinguishes exact Grid FX bytes from a different bank",()=>{
+  const f=gridFxFixture();try{
+    const other=join(f.root,"other-pack");
+    for(const dir of ["Sessions","PCM","GridFx"])mkdirSync(join(other,dir),{recursive:true});
+    writeFileSync(join(other,"Sessions","05_Test.ncs"),f.native);
+    writeFileSync(join(other,"PCM","04_Sample.wav"),f.sample);
+    const otherBank=Buffer.from(f.bank);otherBank[111]^=1;
+    writeFileSync(join(other,"GridFx","00_GRIDFX.ncg"),otherBank);
+    const a=observedBank(f),b=observedBank(f,other);
+    assert.equal(a.state,"exact-bank-byte-match");assert.equal(b.state,"bank-byte-mismatch");
+    assert.equal(a.scope,"gridfx-bank-bytes-only");assert.equal(a.version,1);
+    assert.equal(a.hardwarePrecedence,"unverified");assert.equal(b.hardwarePrecedence,"unverified");
+    assert.deepEqual(a.project,b.project);assert.deepEqual(a.embedded,b.embedded);
+    assert.equal(a.embedded.sha256,a.packBank.sha256);
+    assert.equal(b.packBank.sha256,createHash("sha256").update(otherBank).digest("hex"));
+    assert.notEqual(b.embedded.sha256,b.packBank.sha256);
+    assert.deepEqual(readFileSync(f.nativePath),f.native);
+    assert.deepEqual(readFileSync(f.bankPath),f.bank);
+    assert.deepEqual(readFileSync(join(other,"GridFx","00_GRIDFX.ncg")),otherBank);
+  }finally{rmSync(f.root,{recursive:true,force:true});}
+});
+test("missing, alternate, malformed, ambiguous and symlinked Grid FX banks never imply defaults or match",()=>{
+  for(const [mutate,state] of [
+    [f=>unlinkSync(f.bankPath),"bank-missing"],
+    [f=>rmSync(f.bankDir,{recursive:true}),"bank-missing"],
+    [f=>{unlinkSync(f.bankPath);writeFileSync(join(f.bankDir,"01_OTHER.ncg"),f.bank);},"bank-unsupported"],
+    [f=>writeFileSync(f.bankPath,f.bank.subarray(0,111)),"bank-unsupported"],
+    [f=>writeFileSync(f.bankPath,Buffer.alloc(113)),"bank-unsupported"],
+    [f=>writeFileSync(join(f.bankDir,"01_OTHER.ncg"),f.bank),"bank-ambiguous"],
+    [f=>{unlinkSync(f.bankPath);const outside=join(f.root,"outside.ncg");writeFileSync(outside,f.bank);symlinkSync(outside,f.bankPath);},"bank-unverified"],
+    [f=>{rmSync(f.bankDir,{recursive:true});const outside=join(f.root,"other-gridfx");mkdirSync(outside);writeFileSync(join(outside,"00_GRIDFX.ncg"),f.bank);symlinkSync(outside,f.bankDir,"dir");},"bank-unverified"]
+  ]){
+    const f=gridFxFixture();try{
+      mutate(f);const actual=observedBank(f);
+      assert.equal(actual.state,state);assert.equal(actual.packBank,null);
+      assert.equal(actual.hardwarePrecedence,"unverified");
+    }finally{rmSync(f.root,{recursive:true,force:true});}
+  }
+});
+test("Grid FX evidence refuses mismatched native revision even when embedded bank still matches",()=>{
+  const f=gridFxFixture();try{
+    const changed=Buffer.from(f.native);changed[20]^=1;writeFileSync(f.nativePath,changed);
+    assert.equal(observedBank(f).state,"project-unverified");
+    writeFileSync(f.nativePath,f.native);
+    writeFileSync(join(f.pack,"Sessions","05_Other.ncs"),f.native);
+    assert.equal(observedBank(f).state,"project-unverified");
+    unlinkSync(join(f.pack,"Sessions","05_Other.ncs"));
+    const unsupported=Buffer.from(f.native);unsupported.writeUInt32LE(2,8);
+    writeFileSync(f.nativePath,unsupported);
+    f.manifest.files[0].checksum.value=createHash("sha256").update(unsupported).digest("hex");
+    writeFileSync(f.expected,encodeSongManifest(f.manifest));
+    assert.equal(observedBank(f).state,"project-unverified");
+    const malformed=Buffer.from(f.native);malformed[0]|=128;
+    writeFileSync(f.nativePath,malformed);
+    f.manifest.files[0].checksum.value=createHash("sha256").update(malformed).digest("hex");
+    writeFileSync(f.expected,encodeSongManifest(f.manifest));
+    assert.equal(observedBank(f).state,"project-unverified");
+    writeFileSync(f.nativePath,f.native);
+    f.manifest.files[0].checksum.value=createHash("sha256").update(f.native).digest("hex");
+    writeFileSync(f.expected,encodeSongManifest(f.manifest));
+    unlinkSync(f.nativePath);
+    const outside=join(f.root,"outside.ncs");writeFileSync(outside,f.native);
+    symlinkSync(outside,f.nativePath);
+    assert.equal(observedBank(f).state,"project-unverified");
+  }finally{rmSync(f.root,{recursive:true,force:true});}
+});
+test("Grid FX inspection never reads PCM contents or claims sample coverage",()=>{
+  const f=gridFxFixture();try{
+    unlinkSync(f.samplePath);symlinkSync(join(f.root,"missing.wav"),f.samplePath);
+    const result=observedBank(f);
+    assert.equal(result.state,"exact-bank-byte-match");
+    assert.equal(result.scope,"gridfx-bank-bytes-only");
+    assert.equal(result.hardwarePrecedence,"unverified");
+    assert.notEqual(retain(f).status,0);
+  }finally{rmSync(f.root,{recursive:true,force:true});}
+});
+test("v1 retained byte receipt does not become a Grid FX compatibility certificate",()=>{
+  const f=gridFxFixture();try{
+    assert.equal(retain(f).status,0);assert.equal(verify(f).status,0);
+    const changed=Buffer.from(f.bank);changed[0]^=1;writeFileSync(f.bankPath,changed);
+    assert.equal(observedBank(f).state,"bank-byte-mismatch");
+    const receipt=verify(f);assert.equal(receipt.status,0);
+    assert.match(receipt.stdout,/offline-copy-not-live/);
+    assert.doesNotMatch(receipt.stdout,/exact-bank-byte-match/);
+    assert.deepEqual(readdirSync(f.dest).sort(),["archive.json","dep-000","dep-001"]);
+  }finally{rmSync(f.root,{recursive:true,force:true});}
+});

@@ -159,6 +159,72 @@ export async function retainCopiedSong(expected,pack,destination){
   writeExclusive(join(output,"archive.json"),Buffer.from(JSON.stringify(archive)));
   return observeRetainedSong(manifest,output);
 }
+// This supplemental observation is deliberately separate from v1's retained
+// snapshot receipt. Grid FX also exist in a pack-wide file. A match between
+// bytes is not proof which bank the actual Rhythm applies or that all FX
+// semantics are supported. The repository-authored known layout is 16*7
+// bytes, also embedded in RUSE v1 (tools/afterglow_pack.py).
+const RUSE_SIZE=169092,GRIDFX_AT=0x2909c,GRIDFX_SIZE=112;
+const sha256=bytes=>checksum(bytes,"sha256").value;
+function readGridFxBank(root){
+  try{
+    const dirs=readdirSync(root).filter(n=>n.toLowerCase()==="gridfx");
+    if(!dirs.length)return {state:"bank-missing"};
+    if(dirs.length!==1)return {state:"bank-ambiguous"};
+    const path=directory(join(root,dirs[0]));
+    const names=readdirSync(path).filter(n=>/\.ncg$/i.test(n));
+    if(!names.length)return {state:"bank-missing"};
+    if(names.length!==1)return {state:"bank-ambiguous"};
+    const name=names[0];
+    if(name.toLowerCase()!=="00_gridfx.ncg")return {state:"bank-unsupported"};
+    const candidate=join(path,name),stat=lstatSync(candidate);
+    if(!stat.isFile())return {state:"bank-unverified"};
+    if(stat.size!==GRIDFX_SIZE)return {state:"bank-unsupported"};
+    const bytes=readRegular(candidate,GRIDFX_SIZE);
+    return bytes.length===GRIDFX_SIZE?{state:"bank-observed",name,path,bytes}:{state:"bank-unverified"};
+  }catch{return {state:"bank-unverified"};}
+}
+function readGridFxProject(manifest,pack){
+  const source=copySource(pack);
+  const files=manifest.files.filter(f=>f.kind==="ncs"&&manifest.features.project.files.includes(f.id));
+  if(files.length!==1)return null;
+  const file=files[0],matches=source.inventory.filter(row=>row.space==="project"&&row.slot===file.locator.slot);
+  if(matches.length!==1||!same(matches[0],file.locator)||file.size!==RUSE_SIZE)return null;
+  const bytes=source.readFile(matches[0],RUSE_SIZE);
+  if(bytes.length!==RUSE_SIZE||!bytes.subarray(0,4).equals(Buffer.from("RUSE"))||
+     bytes.readUInt32LE(4)!==RUSE_SIZE||bytes.readUInt32LE(8)!==1||
+     !same(checksum(bytes,file.checksum.algorithm),file.checksum))return null;
+  return {root:source.root,file,bytes};
+}
+export function observeCopiedGridFx(expected,pack){
+  const manifest=validateSongManifest(expected);
+  if(manifest.route!=="dock"||manifest.features.project.state!=="present")
+    fail("Use an independently expected native dock project manifest.");
+  const report={version:1,scope:"gridfx-bank-bytes-only",state:"project-unverified",
+    hardwarePrecedence:"unverified",binding:manifest.binding,songId:manifest.songId,
+    revision:manifest.revision,project:null,embedded:null,packBank:null};
+  let first,second;
+  try{first=readGridFxProject(manifest,pack);}catch{return report;}
+  if(!first)return report;
+  const bank=readGridFxBank(first.root);
+  // Re-resolve the actual selected slot and the independent bank after
+  // reading. Do not trust prior directory names or a manifest's digest alone.
+  try{second=readGridFxProject(manifest,pack);}catch{return report;}
+  if(!second||first.root!==second.root||!first.bytes.equals(second.bytes))return report;
+  const again=readGridFxBank(second.root);
+  const embedded=first.bytes.subarray(GRIDFX_AT,GRIDFX_AT+GRIDFX_SIZE);
+  report.project={locator:first.file.locator,size:first.bytes.length,sha256:sha256(first.bytes)};
+  report.embedded={offset:GRIDFX_AT,size:embedded.length,sha256:sha256(embedded)};
+  report.state=bank.state;
+  if(bank.state!==again.state||bank.name!==again.name||bank.path!==again.path||
+     (bank.bytes&&!bank.bytes.equals(again.bytes))){
+    report.state="bank-unverified";return report;
+  }
+  if(bank.state!=="bank-observed")return report;
+  report.packBank={name:bank.name,size:bank.bytes.length,sha256:sha256(bank.bytes)};
+  report.state=embedded.equals(bank.bytes)?"exact-bank-byte-match":"bank-byte-mismatch";
+  return report;
+}
 async function main(){
   const [command,...args]=process.argv.slice(2);
   if(command==="retain-copy"&&args.length===3){
@@ -169,8 +235,12 @@ async function main(){
     const [manifestPath,dest]=args,expected=decodeSongManifest(readRegular(manifestPath,1024*1024));
     const receipt=await observeRetainedSong(expected,dest);
     console.log(JSON.stringify(verifyRetainedSongSnapshot(expected,receipt)));
+  }else if(command==="gridfx-evidence"&&args.length===2){
+    const [pack,manifestPath]=args,expected=decodeSongManifest(readRegular(manifestPath,1024*1024));
+    console.log(JSON.stringify(observeCopiedGridFx(expected,pack)));
   }else fail("Usage: node tools/song_snapshot.mjs retain-copy <LOCAL-COPIED-pack> <expected-manifest.json> <new-local-folder>\n"+
-    "       node tools/song_snapshot.mjs verify <expected-manifest.json> <snapshot-folder>");
+    "       node tools/song_snapshot.mjs verify <expected-manifest.json> <snapshot-folder>\n"+
+    "       node tools/song_snapshot.mjs gridfx-evidence <LOCAL-COPIED-pack> <expected-manifest.json>");
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
   try{await main();}catch(error){console.error(error.message);process.exitCode=1;}

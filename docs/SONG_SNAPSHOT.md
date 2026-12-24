@@ -25,6 +25,31 @@ On Windows, use the corresponding quoted local paths. The destination's parent m
 
 A success receipt explicitly states `retained-verified` and `offline-copy-not-live`. This proves the retained byte copy relative to the expected manifest, not native save, applied project identity or independent semantic feature completeness. Only a live transaction with the additional current-project, transport and evidence gates may decide what can be saved. There is deliberately **no restore command**.
 
+## Separate pack-wide Grid FX evidence
+
+The Rhythm has a pack-wide `GridFx/00_GRIDFX.ncg` file in addition to Grid FX bytes embedded in a native RUSE project. The repository's [known pack layout](../tools/afterglow_pack.py) authors 112 bytes (16 pads × 7) in both locations, at RUSE v1 offset `0x2909C`. The separate file is not a v1 manifest dependency kind. It can affect other songs in the same pack, and which bank the physical Rhythm actually applies is not established.
+
+For an **offline local copy** and the independently expected native dock manifest:
+
+```sh
+node tools/song_snapshot.mjs gridfx-evidence "/path/to/local/copied-pack" "/path/to/expected-manifest.json"
+```
+
+This read-only command validates the exact named native project slot, RUSE v1 size/header and manifest checksum, then independently reads the unique, ordinary 112-byte NCG file. It re-resolves the project and bank and checks actual bytes again before reporting. No PCM sample content is read, and no pack, snapshot, manifest or hardware is changed. The result is a separate versioned JSON observation with scope `gridfx-bank-bytes-only`, the expected song/revision/binding, project SHA-256, embedded offset and SHA-256, pack filename and SHA-256 if observed, and `hardwarePrecedence: "unverified"`.
+
+| State | Meaning |
+| --- | --- |
+| `exact-bank-byte-match` | The independently observed bank bytes exactly equal the embedded bytes. No effect semantics or hardware precedence proved. |
+| `bank-byte-mismatch` | The two observed banks differ. Do not silently overwrite the pack-wide file or assume the embedded bank controls playback. |
+| `bank-missing` | No NCG bank observed in the expected directory; no inference about default effects. |
+| `bank-unsupported` | Not the known single 112-byte bank layout. |
+| `bank-ambiguous` | Multiple candidate folders/files; no chosen bank. |
+| `bank-unverified` / `project-unverified` | Unsafe, unreadable, changed, ambiguous native slot, or mismatched expected project evidence. |
+
+A completed observation returns JSON even for a mismatch, missing or unverified state; consumers must inspect the state, not the exit code. No older `retained-verified` receipt is promoted, no restore gate is opened, and no automatic retry or repair is performed. This cannot prove atomic stability against concurrent changes, native card durability, bank precedence, or playback after a real restart. Use the result only as supplemental evidence when planning a later safe restore.
+
+Owner acceptance remains separate: with backed-up copies of two packs containing the same saved project but already different Grid FX banks, compare the byte observer's result; later, in an authorized physical acceptance session, observe the selected bank and actual effects after selecting the project in each pack. No card modifications or overwrite are requested by this check.
+
 ## Tests
 
 `node --test tests/store/song-snapshot.mjs tests/store/song-save-transaction.mjs`
