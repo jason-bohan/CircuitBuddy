@@ -5,10 +5,11 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import test_hub_parts_save_target as target  # noqa: E402
-from chain import Chain, build_serve_host  # noqa: E402
-from hub_walkthrough import CARD  # noqa: E402
-from test_hub_parts_format_compat import part_file  # noqa: E402
+import test_hub_parts_save_target as target
+from chain import Chain, build_serve_host
+from hub_walkthrough import CARD
+from test_hub_parts_format_compat import part_file
+from test_hub_track8_ownership import text_hash
 
 
 @unittest.skipIf(target.unicorn is None, "unicorn is not installed")
@@ -141,6 +142,118 @@ class PartsBackup(unittest.TestCase):
         self.assertEqual(c.card.writes[start:], [])
         self.assertTrue(c.card.samples == before)
         self.assertEqual(c.fm1_value("direct_job"), 0)
+
+    def test_new_generation_requires_exact_readback(self):
+        for damage in ("none", "missing", "wrong name", "changed", "short", "bad crc", "duplicate"):
+            with self.subTest(damage=damage):
+                c = self.rig()
+                c.fm1_tap("SAVE")
+                c.pump(3200)
+                self.assertEqual(len(c.card.written), 1)
+                previous_slot, _, _ = c.card.written[0]
+                before = c.card.samples[previous_slot]
+                self.add_note(c, 2)
+                start = len(c.hub_log)
+                answer = c.card.answer
+                changed = False
+
+                def after_rename(msg, answer=answer, c=c, damage=damage):
+                    nonlocal changed
+                    replies = answer(msg)
+                    if not changed and msg[7] == 7 and len(c.card.written) == 2:
+                        # ACK remains successful, but the named on-card bytes
+                        # can fail independently. The upload checksum alone
+                        # cannot detect this.
+                        changed = True
+                        slot, name, _ = c.card.written[-1]
+                        data = c.card.samples[slot][1]
+                        if damage == "missing":
+                            del c.card.samples[slot]
+                        elif damage == "wrong name":
+                            c.card.samples[slot] = name.replace("0002", "0004"), data
+                        elif damage == "changed":
+                            c.card.samples[slot] = name, data[:-1] + bytes([data[-1] ^ 1])
+                        elif damage == "short":
+                            c.card.samples[slot] = name, data[:-2]
+                        elif damage == "bad crc":
+                            c.card.bad_crc.add((5, 7, slot))
+                        elif damage == "duplicate":
+                            c.card.samples[127] = "127_CB Parts 06-0002.wav", data
+                    return replies
+
+                c.card.answer = after_rename
+                c.fm1_tap("SAVE")
+                for _ in range(450):
+                    c.pump(10)
+                    if changed and c.fm1_value("direct_job") == 0:
+                        break
+                self.assertTrue(changed)
+                self.assertEqual(c.fm1_value("hub_part_notes"), 3)
+                self.assertEqual(c.card.samples[previous_slot], before)
+                self.assertEqual(len(c.card.written), 2)
+                if damage == "none":
+                    self.assertEqual(c.fm1_value("cb_band_hash"), text_hash("Parts saved to Rhythm"))
+                    slot = c.card.written[-1][0]
+                    self.assertTrue(any(m[7] == 1 and len(m) == 21 and m[18] == slot and
+                                        m[19] == 2 for _, way, m in c.hub_log[start:]
+                                        if way == "F->R" and len(m) > 19),
+                                    "success requires the newly published slot to be read")
+                else:
+                    self.assertEqual(c.fm1_value("cb_band_hash"), text_hash("Parts SAVE not verified"))
+                c.pump(1000)
+                self.assertEqual(len(c.card.written), 2, "never retries an explicit save")
+
+    def test_confirmation_interrupted_never_reports_success_or_retries(self):
+        for interrupt in ("clock", "timeout", "unplug", "pack"):
+            with self.subTest(interrupt=interrupt):
+                c = self.rig()
+                c.fm1_tap("SAVE")
+                c.pump(3200)
+                previous_slot, _, _ = c.card.written[0]
+                previous = c.card.samples[previous_slot]
+                self.add_note(c, 2)
+                answer = c.card.answer
+                interrupted = False
+
+                def pause_confirmation(msg, answer=answer, c=c, interrupt=interrupt):
+                    nonlocal interrupted
+                    if (interrupt != "pack" and not interrupted and len(c.card.written) == 2 and
+                            len(msg) == 21 and msg[7] == 1 and msg[19] == 2):
+                        interrupted = True
+                        if interrupt == "clock":
+                            return [[0xf8], *answer(msg)]
+                        if interrupt in ("timeout", "unplug"):
+                            return []
+                    if (not interrupted and interrupt == "pack" and len(c.card.written) == 2
+                            and msg == [240, 0, 32, 41, 1, 99, 73, 247]):
+                        interrupted = True
+                        c.rhythm.pack = c.card.pack = 8
+                    return answer(msg)
+
+                c.card.answer = pause_confirmation
+                c.fm1_tap("SAVE")
+                for _ in range(500):
+                    c.pump(10)
+                    if interrupted:
+                        break
+                self.assertTrue(interrupted, "confirmation path reached")
+                self.assertNotEqual(c.fm1_value("cb_band_hash"), text_hash("Parts saved to Rhythm"))
+                if interrupt == "unplug":
+                    c.fm1_cmd("usbh unplug", lambda t: t.startswith(("ok", "fail")))
+                    c.pump(100)
+                elif interrupt == "timeout":
+                    c.pump(4400)
+                    self.assertEqual(c.fm1_value("cb_band_hash"), text_hash("Parts SAVE not verified"))
+                else:
+                    c.pump(100)
+                    self.assertNotEqual(c.fm1_value("cb_band_hash"), text_hash("Parts saved to Rhythm"))
+                self.assertEqual(c.fm1_value("direct_job"), 0)
+                self.assertEqual(c.card.samples[previous_slot], previous)
+                self.assertEqual(len(c.card.written), 2)
+                if interrupt == "clock":
+                    c._hub_in([0xfc])
+                c.pump(900)
+                self.assertEqual(len(c.card.written), 2)
 
     def test_readable_newest_is_preserved_on_normal_save(self):
         c = self.two_generations()

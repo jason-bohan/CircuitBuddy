@@ -44,6 +44,8 @@
  *
  * Explicit SAVE freezes rack/layout/references before file lookup; knob edits after
  *   the request stay live but need a new SAVE. The snapshot uses one temporary page.
+ * A rename ACK alone never confirms SAVE: list the new generation in its exact
+ * slot, then read the whole WAV and compare the original length and write CRC.
  * SAVE on the FM-1 (a Tracks 2-8 engine page or its roll) writes; nothing writes on its own.
  * When the Rhythm loads a project (its Program Change), the parts in RAM are cleared, since
  * they belonged to the old project, and the new project's file is read when a Tracks 2-8
@@ -67,7 +69,8 @@
 #define HPF_REFS (6u*TAKE_REF_BYTES)
 #define HPF_FLAGS 0x3fu          /* bit 0 Fill, bit 1 kit layout, bit 2 Scan, bit 3 rack, bit 4 Bass, bit 5 takes */
 enum { HPF_IDLE, HPF_LOAD_SETTINGS, HPF_LOAD_LIST, HPF_READING, HPF_SAVE_SETTINGS, HPF_SAVE_LIST,
-       HPF_VERIFY, HPF_BEGIN, HPF_HEADER, HPF_STREAM, HPF_BLOCK_ACK, HPF_CRC, HPF_NAME };
+       HPF_VERIFY, HPF_BEGIN, HPF_HEADER, HPF_STREAM, HPF_BLOCK_ACK, HPF_CRC, HPF_NAME,
+       HPF_CONFIRM_SETTINGS, HPF_CONFIRM_LIST, HPF_CONFIRM_READ };
 struct hpf_state {
     uint8_t phase, slot[2], tried, target, block, glen, gi, grp[7];
     uint8_t load_pending, flags, pack, project, defer_notice;
@@ -238,9 +241,22 @@ static struct hp_part *hpf_part(struct hp_dir *d,unsigned r){
 static void hpf_name(unsigned id,const uint8_t *s,unsigned len){
     struct hpf_state *f=hpf(0);
     if(!f || !direct.known_project || id>=128)return;
+    unsigned confirming=f->phase==HPF_CONFIRM_LIST;
+    if(confirming && id==f->target){
+        if(f->tried==2)return;
+        f->tried=2;   /* a target row must positively match the new name */
+    }
     unsigned i=0;
     while(i<len && s[i]>='0' && s[i]<='9')i++;
-    if(i && i<len && s[i]=='_')i++;else i=0;
+    if(i && i<len && s[i]=='_'){
+        if(confirming){
+            unsigned slot=0;
+            if(i>3)return;
+            for(unsigned j=0;j<i;j++)slot=10u*slot+s[j]-'0';
+            if(slot!=id)return;
+        }
+        i++;
+    }else i=0;
     while(len>i && !s[len-1])len--;
     static const char want[]="cb parts ";
     if(len-i!=20)return;
@@ -254,6 +270,10 @@ static void hpf_name(unsigned id,const uint8_t *s,unsigned len){
     }
     if(p[7]!='.' || (p[8]|32)!='w' || (p[9]|32)!='a' || (p[10]|32)!='v')return;
     if(num[0]!=direct.project+1u || !num[1])return;
+    if(confirming){
+        if(num[1]==f->newgen)f->tried=id==f->target?1:2;
+        return;
+    }
     if(f->slot[0]==HPF_NONE || hpf_newer(num[1],f->gen[0])){
         f->slot[1]=f->slot[0];f->gen[1]=f->gen[0];
         f->slot[0]=(uint8_t)id;f->gen[0]=(uint16_t)num[1];
@@ -263,9 +283,15 @@ static void hpf_name(unsigned id,const uint8_t *s,unsigned len){
 }
 static void hpf_list_reset(void){
     struct hpf_state *f=hpf(0);
-    if(f){f->slot[0]=f->slot[1]=HPF_NONE;f->gen[0]=f->gen[1]=0;}
+    if(f){
+        if(f->phase==HPF_CONFIRM_LIST)f->tried=0;
+        else{f->slot[0]=f->slot[1]=HPF_NONE;f->gen[0]=f->gen[1]=0;}
+    }
 }
-static unsigned hpf_read_slot(void){struct hpf_state *f=hpf(0);return f?f->slot[f->tried]:0;}
+static unsigned hpf_read_slot(void){
+    struct hpf_state *f=hpf(0);
+    return f?(f->phase==HPF_CONFIRM_READ?f->target:f->slot[f->tried]):0;
+}
 
 /* ---- load ---- */
 static int hpf_recall_reading(void){
@@ -330,7 +356,7 @@ static void hpf_start_read(struct hpf_state *f,unsigned which){
 }
 static void hpf_read_byte(unsigned pos,uint8_t b){
     struct hpf_state *f=hpf(0);
-    if(!f || f->rd_bad)return;
+    if(!f || f->rd_bad || f->phase==HPF_CONFIRM_READ)return;
     if(pos>=36 && pos<40){if(b!=(uint8_t)"cbpt"[pos-36])f->rd_bad=1;return;}
     if(pos>=40 && pos<44){
         if(pos==40)f->rd_size=0;
@@ -400,8 +426,27 @@ static void hpf_stop_save(void){
     direct.quiet=plat_ms()+250;hpf_release();
     direct_status("Stop the Rhythm to save parts");
 }
+/* The old readable generation is still preserved. A failed verification
+   must not claim the newly named generation survived, or retry a write. */
+static void hpf_unverified(void){
+    struct hpf_state *f=hpf(0);
+    if(f){f->load_pending=0;f->phase=HPF_IDLE;}
+    direct_end();direct.quiet=plat_ms()+250;hpf_release();
+    direct_status("Parts SAVE not verified");cb_dirty=1;
+}
+static int hpf_confirm_valid(struct hpf_state *f){
+    return hpf_same_project(f) && !direct.parts_parked && !lib_playing();
+}
 static int hpf_read_done(void){
     struct hpf_state *f=hpf(0);
+    if(f && f->phase==HPF_CONFIRM_READ){
+        if(!hpf_confirm_valid(f) || direct.declared!=f->size ||
+           direct.crc!=(f->crc_lo|(uint32_t)f->crc_hi<<16)){
+            hpf_unverified();return 1;
+        }
+        direct_end();direct.quiet=plat_ms()+250;hpf_release();
+        direct_status("Parts saved to Rhythm");cb_dirty=1;return 1;
+    }
     struct hp_dir *d=hp_table(0);
     if(!f || f->rd_bad || !f->rd_parts || f->rd_rec!=2u*f->rd_parts+!!(f->rd_flags&HPF_BASS) || f->readgen!=f->gen[f->tried] ||
        ((f->rd_flags&2u) && f->rd_hdr!=9) ||
@@ -593,6 +638,11 @@ static void hpf_list_done(void){
     struct hpf_state *f=hpf(0);
     direct_end();          /* no quiet time before a write: the Rhythm's replies would be dropped */
     if(!f)return;
+    if(f->phase==HPF_CONFIRM_LIST){
+        if(f->tried!=1 || !hpf_confirm_valid(f)){hpf_unverified();return;}
+        f->phase=HPF_CONFIRM_READ;
+        direct_begin(DR_PART_READ);return;
+    }
     if(f->phase==HPF_LOAD_LIST){
         if(lib_playing()){hpf_pause_recall(f);return;}
         direct.quiet=plat_ms()+250;
@@ -617,6 +667,10 @@ static void hpf_list_done(void){
 }
 static void hpf_settings_done(void){
     struct hpf_state *f=hpf(0);
+    if(f && f->phase==HPF_CONFIRM_SETTINGS){
+        if(!hpf_confirm_valid(f)){hpf_unverified();return;}
+        f->phase=HPF_CONFIRM_LIST;direct_begin(DR_PART_LIST);return;
+    }
     if(!f || (f->phase!=HPF_LOAD_SETTINGS && f->phase!=HPF_SAVE_SETTINGS)){direct_end();return;}
     if(f->phase==HPF_SAVE_SETTINGS && lib_playing()){hpf_stop_save();return;}
     if(f->phase==HPF_LOAD_SETTINGS && lib_playing()){hpf_pause_recall(f);return;}
@@ -665,10 +719,10 @@ static void hpf_reply(const uint8_t *h,unsigned n){
         if(!hpf_rename(f)){direct_fail("USB busy - parts not saved");return;}
         f->phase=HPF_NAME;break;
     case HPF_NAME:
-        direct_end();direct.quiet=plat_ms()+250;
-        f->phase=HPF_IDLE;
-        direct_status("Parts saved to Rhythm");cb_dirty=1;
-        hpf_release();
+        f->phase=HPF_CONFIRM_SETTINGS;
+        if(!hpf_confirm_valid(f)){hpf_unverified();return;}
+        direct_status("Verifying saved parts");cb_dirty=1;
+        direct_begin(DR_PART_SETTINGS);
         break;
     default: break;
     }
@@ -679,6 +733,7 @@ static int hpf_retire_clock_read(void){
     if(!f || !lib_playing())return 0;
     if(f->phase>=HPF_LOAD_SETTINGS && f->phase<=HPF_READING){hpf_pause_recall(f);return 1;}
     if(f->phase>=HPF_SAVE_SETTINGS && f->phase<=HPF_BEGIN){hpf_stop_save();return 1;}
+    if(f->phase>=HPF_CONFIRM_SETTINGS){hpf_unverified();return 1;}
     return 0;
 }
 /* Each frame: stream the current block, or start a load the project change left waiting. */
@@ -745,6 +800,7 @@ static void hpf_failed(void){
         direct_status(hpf_same_project(f)?"No readable backup: parts not saved":"Project changed - parts not saved");
         f->load_pending=0;
     }
+    if(f->phase>=HPF_CONFIRM_SETTINGS)direct_status("Parts SAVE not verified");
     if(f->phase==HPF_READING){
         hp_clear();
         if(!f->tried && f->slot[1]!=HPF_NONE && direct.known_project){f->tried=1;f->load_pending=2;return;}
