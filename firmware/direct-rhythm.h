@@ -913,8 +913,14 @@ static int direct_event(uint32_t pkt){
             /* Retire the actual in-flight read/pre-header lease, not the
                final transport level. These gates cannot advance writes
                already past their header. A later Stop cannot revive it. */
-            if(lib_job())lib_poll();
-            else if(direct.job==DR_PLAY_NAMES)direct_play_defer();
+            /* A library replacement may already have a lease while its
+               OPEN waits for the quiet window. Poll before changing pages
+               so it is retired here even when direct.job is still IDLE. */
+            lib_poll();
+            /* Change Sample also owns a chooser even without a read lease.
+               Stop cannot revive an idle chooser or its pending assignment. */
+            if(direct.swap_active)direct_swap_retire();
+            if(direct.job==DR_PLAY_NAMES)direct_play_defer();
             else if(direct.job==DR_KNOB_READ && !bp_ks.verify)bp_store_defer_read();
             else if(direct.job>=DR_KNOB_READ && direct.job<=DR_KNOB_WRITE)bp_store_clock_gate();
             else if((direct.job>=DR_TAKE_SETTINGS && direct.job<=DR_TAKE_WRITE) ||
