@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from chain import Chain, build_serve_host
 from hub_walkthrough import CARD
 from rhythm_card import FILE, wav
+from test_hub_track8_ownership import text_hash
 
 
 def many_notes_file():
@@ -373,6 +374,114 @@ class HubResampleSequence(unittest.TestCase):
         c.fm1_tap("SAVE"); c.pump(5000)
         self.assertEqual(c.card.written, [(2, "02_CB Take 01.wav", True)])
         self.assertTrue(all(c.card.samples[i] == item for i, item in before.items() if i != 2))
+
+    def test_repeat_bound_take_save_verifies_without_duplicate(self):
+        c, slot, _ = self.save_bound_take()
+        c.rhythm_tap(8); c.pump(100)
+        for cold in (False, True):
+            with self.subTest(cold=cold):
+                current = self.rig(c.card.samples) if cold else c
+                current.pump(5000)
+                # Full pack is still able to reverify an existing take.
+                if cold:
+                    for i in range(128):
+                        if i not in current.card.samples:
+                            current.card.samples[i] = (f"{i:02}_Occupied.wav", wav([0]*64))
+                original = dict(current.card.samples)
+                writes, reads = len(current.card.writes), len(current.card.reads)
+                before = (current.fm1_value("take_frames"), current.fm1_value("take_pcm_hash"))
+                current.fm1_tap("SAVE"); current.pump(1000)
+                self.assertEqual(current.fm1_value("take_phase"), 2)
+                current.fm1_tap("SAVE")
+                for _ in range(500):
+                    current.pump(10)
+                    if current.fm1_value("take_phase") == 0:
+                        break
+                self.assertEqual(len(current.card.writes), writes, "repeat SAVE is read-only")
+                self.assertEqual(current.card.reads[reads:], [(5, 7, slot)])
+                self.assertEqual(current.card.samples, original)
+                self.assertEqual(current.fm1_value("cb_band_hash"), text_hash("Saved take verified"))
+                self.assertEqual((current.fm1_value("take_frames"), current.fm1_value("take_pcm_hash")), before)
+                current._hub_in([0xfa]); self.ticks(current, 1)
+                self.assertEqual(current.fm1_value("take_playing"), 1)
+                current._hub_in([0xfc]); current.pump(1000)
+
+        # New slot remains available on an intentional turn of SELECT.
+        c.fm1_tap("SAVE"); c.pump(700)
+        c.fm1_turn("SELECT", 1); c.pump(100)
+        count = len(c.card.written)
+        before = dict(c.card.samples)
+        c.fm1_tap("SAVE"); c.pump(5000)
+        self.assertEqual(len(c.card.written), count+1)
+        self.assertNotEqual(c.card.written[-1][0], slot)
+        self.assertTrue(all(c.card.samples[i] == item for i, item in before.items()))
+
+    def test_repeat_bound_save_refuses_bad_reference_without_writing(self):
+        c, slot, _ = self.save_bound_take()
+        name, audio = c.card.samples[slot]
+        for damage in ("missing", "changed", "short", "transport crc"):
+            with self.subTest(damage=damage):
+                current = self.rig(c.card.samples); current.pump(5000)
+                before = (current.fm1_value("take_frames"), current.fm1_value("take_pcm_hash"))
+                if damage == "missing":
+                    del current.card.samples[slot]
+                elif damage == "changed":
+                    current.card.samples[slot] = name, audio[:-1] + bytes([audio[-1] ^ 1])
+                elif damage == "short":
+                    current.card.samples[slot] = name, audio[:-2]
+                else:
+                    current.card.bad_crc.add((5, 7, slot))
+                orig = dict(current.card.samples)
+                current.fm1_tap("SAVE"); current.pump(700)
+                self.assertEqual(current.fm1_value("take_phase"), 2)
+                current.fm1_tap("SAVE"); current.pump(5000)
+                self.assertEqual(len(current.card.writes), 0)
+                self.assertEqual(current.card.samples, orig)
+                self.assertNotEqual(current.fm1_value("cb_band_hash"), text_hash("Saved take verified"))
+                self.assertEqual((current.fm1_value("take_frames"), current.fm1_value("take_pcm_hash")), before)
+
+    def test_readonly_reverify_cancels_on_project_clock_timeout_or_disconnect(self):
+        source, slot, _ = self.save_bound_take()
+        for interrupt in ("project", "clock", "timeout", "unplug"):
+            with self.subTest(interrupt=interrupt):
+                c = self.rig(source.card.samples); c.pump(5000)
+                before = dict(c.card.samples)
+                c.fm1_tap("SAVE"); c.pump(700)
+                self.assertEqual(c.fm1_value("take_phase"), 2)
+                answer = c.card.answer
+                hit = False
+
+                def interrupt_read(msg, answer=answer, interrupt=interrupt):
+                    nonlocal hit
+                    if (not hit and len(msg) == 21 and msg[:8] == [0xf0, *FILE, 1]
+                            and msg[18] == slot and msg[19] == 2):
+                        hit = True
+                        if interrupt == "project":
+                            return [[0xcf, 6], *answer(msg)]
+                        if interrupt == "clock":
+                            return [[0xf8], *answer(msg)]
+                        return []
+                    return answer(msg)
+
+                c.card.answer = interrupt_read
+                c.fm1_tap("SAVE")
+                for _ in range(500):
+                    c.pump(10)
+                    if hit:
+                        break
+                self.assertTrue(hit)
+                if interrupt == "unplug":
+                    c.fm1_cmd("usbh unplug", lambda t: t.startswith(("ok", "fail")))
+                    c.pump(100)
+                else:
+                    c.pump(4400 if interrupt == "timeout" else 300)
+                self.assertEqual(c.fm1_value("take_phase"), 0)
+                self.assertNotEqual(c.fm1_value("cb_band_hash"), text_hash("Saved take verified"))
+                self.assertEqual(c.card.samples, before)
+                self.assertEqual(c.card.writes, [])
+                if interrupt == "clock":
+                    c._hub_in([0xfc]); c.pump(900)
+                    self.assertEqual(c.card.writes, [])
 
     def test_changed_and_missing_saved_take_do_not_guess(self):
         c, slot, _ = self.save_bound_take()

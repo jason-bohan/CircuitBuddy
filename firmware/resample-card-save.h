@@ -11,6 +11,8 @@
  * listing and offers "New slot" (the first empty slot, the next CB Take number) and
  * each CB Take in the pack. Assigned Resample lanes default to New slot, because a
  * previous Parts generation may refer to the exact bytes of any existing take.
+ * An unchanged assigned take with a verified binding instead offers a read-only
+ * recheck of its exact stored WAV by default; another copy is a SELECT choice.
  * If the pack is full, turn SEL explicitly before an overwrite. The standalone
  * sampler keeps the last verified local-take redo shortcut (REC, SAVE, SAVE).
  * Turn SEL to pick; SAVE again writes; any other button cancels.
@@ -36,7 +38,7 @@ static struct {
     uint8_t last_pack,last_slot,have_last;
     uint8_t grp[7],glen,gi,maxnum,pending;
     uint8_t target_new,target_match; /* second listing: 0 absent, 1 matches, 2 refused */
-    uint8_t block;
+    uint8_t block,reuse; /* 1 picker offers verified binding, 2 checking it */
     uint16_t revision;
     uint32_t frames,size;
     /* Directory-only bitmap of all 00..99 take numbers. It shares
@@ -60,6 +62,23 @@ static unsigned rs_verify_size(void){return rs.size;}
 static int rs_take_unchanged(void){
     const struct track_clip *c=&track_clips[rs.track];
     return rs.frames && c->revision==rs.revision && c->frames==rs.frames;
+}
+
+/* A verified assigned take already has its exact saved WAV identity.
+   Rechecking must not serialize the RAM PCM again (especially after a
+   downsampled recall), or change the saved binding. */
+static int rs_ref_available(void){
+    if(rs.track>=TRACK_LOCAL || track_kind[rs.track]!=3 || !rs_take_unchanged() ||
+       !rs.project || !direct.known_project || direct.parts_parked || rs.project!=direct.project+1u)return 0;
+    const uint8_t *r=track_clips[rs.track].ref;
+    return r[0] && r[0]<=128 && !(r[3]&TAKE_REF_PENDING);
+}
+static uint32_t rs_ref_size(const uint8_t *r){return r[1]|(uint32_t)r[2]<<8|(uint32_t)r[3]<<16;}
+static uint32_t rs_ref_crc(const uint8_t *r){return r[4]|(uint32_t)r[5]<<8|(uint32_t)r[6]<<16|(uint32_t)r[7]<<24;}
+static int rs_recheck_valid(void){
+    if(!rs_ref_available())return 0;
+    const uint8_t *r=track_clips[rs.track].ref;
+    return r[0]==rs.target+1u && rs.size==rs_ref_size(r) && rs.crc==~rs_ref_crc(r);
 }
 
 /* ---- listing: "NN_CB Take MM.wav" ---- */
@@ -114,8 +133,20 @@ static void rs_describe(void){
         const char *reason=rs.newnum?"Pack full - turn SEL to replace":"Take names full - turn SEL to replace";
         cb_copy(o,sizeof cb_save_status,(const uint8_t *)reason,sizeof cb_save_status-1);cb_dirty=1;return;
     }
-    if(rs.pick==0 && rs.empty<128){verb="New slot ";slot=rs.empty;num=rs.newnum;}
-    else{unsigned k=rs.pick-(rs.empty<128);verb="Replace ";slot=rs.slot[k];num=rs.num[k];}
+    if(rs.reuse==1 && rs.pick==0){
+        if(!rs_ref_available()){
+            cb_copy(o,sizeof cb_save_status,(const uint8_t *)"Take changed - press SAVE again",32);cb_dirty=1;return;
+        }
+        slot=track_clips[rs.track].ref[0]-1u;
+        for(const char *c="Verify saved slot ";*c;c++)o[n++]=*c;
+        if(slot>=100)o[n++]=(char)('0'+slot/100);
+        o[n++]=(char)('0'+slot/10%10);o[n++]=(char)('0'+slot%10);
+        for(const char *c=" - SEL other, SAVE checks";*c;c++)o[n++]=*c;
+        o[n]=0;cb_dirty=1;return;
+    }
+    unsigned pick=rs.pick-(rs.reuse==1);
+    if(pick==0 && rs.empty<128){verb="New slot ";slot=rs.empty;num=rs.newnum;}
+    else{unsigned k=pick-(rs.empty<128);verb="Replace ";slot=rs.slot[k];num=rs.num[k];}
     for(const char *c=verb;*c;c++)o[n++]=*c;
     if(slot>=100)o[n++]=(char)('0'+slot/100);
     o[n++]=(char)('0'+slot/10%10);o[n++]=(char)('0'+slot%10);
@@ -124,7 +155,7 @@ static void rs_describe(void){
     for(const char *c=" - SEL turn picks, SAVE writes";*c;c++)o[n++]=*c;
     o[n]=0;cb_dirty=1;
 }
-static unsigned rs_choices(void){return rs.count+(rs.empty<128);}
+static unsigned rs_choices(void){return rs.count+(rs.empty<128)+(rs.reuse==1);}
 static void rs_list_done(void){
     if(rs.phase==RS_VERIFY_NAMES){
         if(rs.target_match!=1 || !direct.have_pack || direct.pack!=rs.pack || lib_playing()){
@@ -151,6 +182,7 @@ static void rs_list_done(void){
     rs.empty=255;
     for(unsigned id=0;id<128 && rs.empty==255;id++)
         if(!(direct.seen[id/8]&(1u<<(id%8))))rs.empty=(uint8_t)id;
+    rs.reuse=(uint8_t)!!rs_ref_available();
     if(!rs_choices()){
         rs.phase=RS_IDLE;
         cb_copy(cb_save_status,sizeof cb_save_status,(const uint8_t *)"Pack full: no empty slot or CB Take",35);cb_dirty=1;
@@ -165,7 +197,7 @@ static void rs_list_done(void){
         if(!(rs.used_num[num/8]&(1u<<(num%8)))){rs.newnum=(uint8_t)num;break;}
     }
     if(!rs.newnum)rs.empty=255;
-    rs.pick=rs.empty<128?0:RS_UNPICKED;
+    rs.pick=rs.reuse || rs.empty<128?0:RS_UNPICKED;
     /* An assigned take can be referenced by saved projects other than this
        one (including either backup generation). Never default to replacing
        one. Only an explicitly verified local sampler write enables redo. */
@@ -318,6 +350,13 @@ static void rs_reply(const uint8_t *h,unsigned n){
 static int rs_verify_done(void){
     if(rs.phase!=RS_VERIFY_READ || !direct.have_pack || direct.pack!=rs.pack || lib_playing() ||
        direct.declared!=rs.size || direct.crc!=rs.crc)return 0;
+    if(rs.reuse==2){
+        if(!rs_recheck_valid())return 0;
+        direct_end();direct.quiet=plat_ms()+250;
+        rs.phase=RS_IDLE;rs.reuse=0;
+        cb_copy(cb_save_status,sizeof cb_save_status,(const uint8_t *)"Saved slot verified",20);
+        direct_status("Saved take verified");cb_dirty=1;return 1;
+    }
     rs.last_pack=rs.pack;rs.last_slot=rs.target;rs.have_last=rs.track==TRACK_LOCAL;
     /* Bind only the exact verified bytes of this current assigned take,
        with an applied project at confirmation AND verification. */
@@ -342,7 +381,8 @@ static int rs_verify_done(void){
 }
 /* Cancel reads and unopened writes without advancing the active write stream. */
 static int rs_clock_gate(void){
-    if(rs_verifying() && (!direct.have_pack || direct.pack!=rs.pack || lib_playing())){
+    if(rs_verifying() && (!direct.have_pack || direct.pack!=rs.pack || lib_playing() ||
+       (rs.reuse==2 && !rs_recheck_valid()))){
         direct_fail("Take save not verified");return 1;
     }
     /* Do not start or continue a pre-write read when the Rhythm is playing.
@@ -385,7 +425,11 @@ static void rs_poll(void){
 static void rs_failed(void){
     unsigned unverified=rs.phase>=RS_HEADER;
     rs.pending=0;rs.phase=RS_IDLE;
-    if(unverified){
+    if(rs.reuse==2){
+        rs.reuse=0;
+        cb_copy(cb_save_status,sizeof cb_save_status,(const uint8_t *)"Saved slot unverified - keep take",34);
+        direct_status("Saved take not verified");
+    }else if(unverified){
         /* A write may already have committed. Name the candidate; don't imply
            that the old WAV survived, or encourage another blind SAVE. */
         char *o=cb_save_status;unsigned k=0,t=rs.target;
@@ -432,7 +476,16 @@ static void rs_save_pressed(void){
             rs_stop("Take changed - press SAVE again");return;
         }
         if(rs.pick==RS_UNPICKED){rs_describe();return;}
-        unsigned k=rs.pick;
+        if(rs.reuse==1 && rs.pick==0){
+            if(!rs_ref_available()){rs_stop("Take changed - press SAVE again");return;}
+            const uint8_t *r=track_clips[rs.track].ref;
+            rs.target=r[0]-1u;rs.size=rs_ref_size(r);rs.crc=~rs_ref_crc(r);
+            rs.reuse=2;rs.phase=RS_BEGIN;rs.pending=1;
+            cb_copy(cb_save_status,sizeof cb_save_status,(const uint8_t *)"Verifying saved take",20);cb_dirty=1;
+            return;
+        }
+        unsigned k=rs.pick-(rs.reuse==1);
+        rs.reuse=0;
         rs.target_new=(uint8_t)(k==0 && rs.empty<128);
         if(k==0 && rs.empty<128){rs.target=rs.empty;rs.targetnum=rs.newnum;}
         else{k-=rs.empty<128;rs.target=rs.slot[k];rs.targetnum=rs.num[k];}
@@ -448,7 +501,7 @@ static void rs_save_pressed(void){
     struct track_clip *c=&track_clips[track_focus];
     rs.track=(uint8_t)track_focus;rs.revision=c->revision;rs.frames=c->frames;
     rs.project=direct.known_project && !direct.parts_parked?(uint8_t)(direct.project+1u):0;
-    rs.count=0;rs.maxnum=0;memset(rs.used_num,0,sizeof rs.used_num);rs.phase=RS_READING;
+    rs.count=0;rs.maxnum=0;rs.reuse=0;memset(rs.used_num,0,sizeof rs.used_num);rs.phase=RS_READING;
     direct_begin(DR_TAKE_SETTINGS);
 }
 /* The Rhythm told us its pack: list it, unless it is the factory pack (no SD). */
@@ -456,6 +509,13 @@ static void rs_settings_done(void){
     if(rs.pending){
         if(direct.pack!=rs.pack){direct_fail("Rhythm changed - press SAVE again");return;}
         if(lib_playing()){direct_fail("Stop the Rhythm to save a take");return;}
+        if(rs.reuse==2){
+            if(!rs_recheck_valid()){direct_fail("Take changed - press SAVE again");return;}
+            rs.pending=0;rs.phase=RS_VERIFY_READ;
+            direct_begin(DR_TAKE_VERIFY);
+            if(direct.job!=DR_TAKE_VERIFY && rs.phase!=RS_IDLE)rs_failed();
+            return;
+        }
         rs.pending=2;rs.target_match=0;
         direct_begin(DR_TAKE_LIST);
         if(direct.job!=DR_TAKE_LIST)rs_failed();
