@@ -43,11 +43,24 @@ read, write or restore command is sent by this browser.
   **SELECT** scrolls through project rows; crossing a four-row window
   lists that pack again. The filter line shows the pack and page. **EDIT**
   opens the search editor. SELECT browses characters, SEL inserts, K1 moves
-  the caret, K2 changes bank, SEQ deletes, HOME cancels just the draft
-  filter, and SAVE applies it (read-only, not a card SAVE). Up to 24 ASCII
+  the caret, K2 changes bank, K3 selects This pack (left) or All packs
+  (right), SEQ deletes, HOME cancels the draft query and scope, and SAVE
+  applies it (read-only, not a card SAVE). Up to 24 ASCII
   bytes match a case-insensitive substring of the full native directory,
   not just visible rows. Apply an empty filter for all names. K1 keeps the
-  applied filter when moving between packs. Labels
+  applied filter when moving between packs in This pack scope.
+  All packs explicitly enumerates the real sparse pack list, reads each
+  complete project directory in slot order, then rechecks the pack slot
+  map before publishing any result. SELECT crossing a four-row window
+  rescans; the header shows total matches and the current match rank,
+  and each row shows the exact pack/project slot. During the pass the
+  screen shows the current pack count or final pack check, not partial
+  matches. An incomplete directory, changed pack map, playback or link
+  change retires the whole pass. A same-slot replacement with unchanged
+  directory evidence cannot be detected as a durable library identity;
+  this remains a legacy name lookup, not a revision verifier.
+  Returning to This pack by K3 and SAVE lists the browsed result's pack
+  (or fresh active/first pack if no result). Labels
   are unverified saved directory names, not song IDs or an applied-state
   report. Identical titles remain distinct by their pack and project.
 - **SEL** shows the selected row's detail; Open is blocked because a
@@ -66,9 +79,12 @@ read, write or restore command is sent by this browser.
   retire the view. Old packets are drained in the existing file-service
   quiet window; native replies have no per-request nonce.
 - One 256-byte leased audio-pool page retains a four-row display window.
-  A second optional 256-byte page retains only the observed pack label;
-  if unavailable, numeric navigation still works. The filter editor
-  leases one additional page only while editing; cancel, apply, playback
+  A second 256-byte page retains the observed pack label in This pack
+  mode, or four exact row pack IDs in All packs mode. The local name
+  label is optional; numeric navigation works without it. Global counts
+  and cursor are 16-bit (maximum 2,048 rows); there is no all-card
+  title cache. All packs refuses if its binding page cannot be leased.
+  The filter editor leases one additional page only while editing; cancel, apply, playback
   or context change returns it. Pack labels return their lease on failure,
   pack change or exit; long names are clipped, never used as identity.
   The complete wire directory count (32 packs/64 projects maximum) must
@@ -103,3 +119,13 @@ restores all rows. Cancel a draft query without changing the applied one.
 Start playback or unplug during typing and check the edit closes without
 saving or leaving a pool lease. The existing physical-pad keyboard remains
 a separate integration.
+
+All packs bench: enter a substring shared by two different packs with an
+empty pack between them. Turn K3 right, SAVE, and confirm all matching
+locations are distinct, including page two. Record cold scan and page-rescan
+time, and verify no card/player changes. The synthetic two-pack page rescan
+measured 810 ms between its first and final pack-list requests; this is
+not physical SD timing. Start Rhythm during the second
+pack listing: no partial matches, no auto-restart after Stop, fresh SEL
+required; HOME exits and frees the lease. Turn K3 left and SAVE to browse
+the selected result's pack; HOME during draft scope change cancels it.
