@@ -65,7 +65,13 @@ static int hub_mixer_event(unsigned status,unsigned key,unsigned v){
         return 1;
     }
     if(key>=56 && key<=66){hub_kit_layout(key-56,v);return 1;}
-    if(key==112){cb_kit_flags=(uint8_t)(v&15);cb_kit_dirty=1;hub_layout_kit_state(v);return 0;}
+    if(key==112){
+        cb_kit_flags=(uint8_t)(v&15);cb_kit_dirty=1;
+        /* This is accepted playing evidence even without realtime MIDI.
+           16 is idle in the kit; 0 can just mean the player left its view. */
+        if(v&8u)direct_playing_edge();
+        hub_layout_kit_state(v);return 0;
+    }
     if(key==116)hub_layout_last_pad(v);   /* the kit sound last played; the dock still reads it */   /* SysEx 62 over the bridge */
     if(key==110 && (v==1 || v==2)){  /* the kit's bar count, for the mixer's rack */
         if(!cb_rack_revision && cb_rack[1]!=v){cb_rack[1]=(uint8_t)v;mixer_dirty=1;}

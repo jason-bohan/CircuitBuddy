@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from chain import Chain, build_serve_host
+from chain import Chain, build_serve_host, grid_kit_beacons
 from hub_walkthrough import CARD
 
 try:
@@ -66,6 +66,12 @@ class PartsSaveTarget(unittest.TestCase):
         self.guard_preflight_open(2, ((0xfa, False, True),))
 
     def test_short_rhythm_pulse_preserves_already_started_write(self):
+        self.guard_started_write(False)
+
+    def test_actual_kit_playing_edge_preserves_started_parts_write(self):
+        self.guard_started_write(True)
+
+    def guard_started_write(self, kit):
         c = self.rig()
         before = dict(c.card.samples)
         prefix = [240, 0, 32, 41, 1, 99, 3]
@@ -88,8 +94,11 @@ class PartsSaveTarget(unittest.TestCase):
         self.assertTrue(held, c.hub_log_text(30))
         self.assertTrue(c.card.session)
         c.card.answer = answer
-        c._hub_in([0xfa])
-        c._hub_in([0xfc])
+        if kit:
+            for msg in grid_kit_beacons():c._hub_in(msg)
+        else:
+            c._hub_in([0xfa])
+            c._hub_in([0xfc])
         for packet in held:
             c._hub_in(packet)
         c.pump(6500)
@@ -102,6 +111,9 @@ class PartsSaveTarget(unittest.TestCase):
         self.assertRegex(c.card.written[0][1], r"^\d\d_CB Parts 06-0001\.wav$")
         c.close()
 
+    def test_actual_kit_playing_edge_retires_parts_preflight(self):
+        self.guard_preflight_open(1, (("kit", False, True),))
+
     def guard_preflight_open(self, nth, cases):
         prefix = [240, 0, 32, 41, 1, 99, 3]
         for status, stopped, pulse in cases:
@@ -109,7 +121,7 @@ class PartsSaveTarget(unittest.TestCase):
                 c = self.rig()
                 before = dict(c.card.samples)
                 self.assertEqual(c.fm1_value("hub_part_notes"), 2)
-                if stopped:
+                if stopped or status=="kit":
                     c._hub_in([0xfc]); c.pump(20)
                 answer = c.card.answer
                 held = []
@@ -136,9 +148,12 @@ class PartsSaveTarget(unittest.TestCase):
                 self.assertEqual(c.fm1_value("direct_job"), 16 if nth == 1 else 18)
                 c.card.answer = answer
                 start = len(c.hub_log)
-                c._hub_in([status])
-                if pulse:
-                    c._hub_in([0xfc])  # same USB drain, before the retired OPEN ACK
+                if status=="kit":
+                    for msg in grid_kit_beacons():c._hub_in(msg)
+                else:
+                    c._hub_in([status])
+                    if pulse:
+                        c._hub_in([0xfc])  # same USB drain, before the retired OPEN ACK
                 for packet in held:
                     c._hub_in(packet)
                 c.pump(100)

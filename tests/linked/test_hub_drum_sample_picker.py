@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-from chain import Chain, build_serve_host
+from chain import Chain, build_serve_host, grid_kit_beacons
 from hub_walkthrough import CB_DRUM, CB_FILES
 from rhythm_card import project
 from test_kit_chain import CARD, title_hash
@@ -233,6 +233,56 @@ class HubDrumSamplePicker(unittest.TestCase):
                 self.retry_retired_choice()
                 c.close()
 
+    def test_actual_kit_playing_edge_retires_pending_selection(self):
+        for i, ending in enumerate(("running", "idle", "exit")):
+            with self.subTest(ending=ending):
+                if i:self.setUp()
+                c=self.c;self.open()
+                original=c.rhythm.receive;held=[]
+                def defer(msg,original=original,held=held):
+                    replies=original(msg)
+                    if msg==SETTINGS and not held:
+                        held.extend(replies)
+                        return []
+                    return replies
+                c.rhythm.receive=defer
+                c.fm1_tap("SEL");c.pump(80)
+                self.assertTrue(held,c.hub_log_text(20))
+                self.assertEqual(c.fm1_value("direct_job"),22)
+                c.rhythm.receive=original
+                flags=grid_kit_beacons(ending)
+                before=len(c.hub_log)
+                for msg in flags+held:c._hub_in(msg)
+                c.pump(500)
+                self.assertEqual(self.writes(before),[])
+                self.assertEqual(c.fm1_value("direct_slot"),1)
+                self.assertEqual(c.fm1_value("cb_page"),CB_DRUM)
+                if ending=="running":c._hub_in(grid_kit_beacons("idle")[-1]);c.pump(50)
+                elif ending=="exit":
+                    # Leaving the kit is not evidence of Stop. Wait for an
+                    # explicit Stop before a legitimate new assignment.
+                    c._hub_in([0xfc]);c.pump(50)
+                self.retry_retired_choice()
+                c.close()
+
+    def test_kit_view_exit_does_not_clear_unknown_clock(self):
+        c=self.c;self.open()
+        c._hub_in([0xf8])
+        for msg in grid_kit_beacons("exit"):c._hub_in(msg)
+        c.pump(500)
+        before=len(c.hub_log)
+        c.rhythm.pad(8);c.pump(60);c.rhythm.pad(8,0);c.pump(500)
+        c.fm1_tap("SEL");c.pump(100)
+        self.assertEqual(self.writes(before),[])
+        sent=[m for _,way,m in c.hub_log[before:] if way=="F->R"]
+        self.assertNotIn([240,0,32,41,1,99,3,64,247],sent)
+        self.assertFalse(c.card.session)
+        self.assertEqual(c.fm1_value("cb_page"),CB_DRUM)
+        self.assertEqual(c.fm1_value("direct_slot"),1)
+        c._hub_in([0xfc]);c.pump(50)
+        c._hub_in([0xf8]);c.pump(1500)
+        self.retry_retired_choice()
+
     def test_idle_clock_after_confirmed_stop_allows_pending_selection(self):
         c=self.c
         c._hub_in([0xfc]);c.pump(50)
@@ -249,6 +299,7 @@ class HubDrumSamplePicker(unittest.TestCase):
         self.assertTrue(held,c.hub_log_text(20))
         c.rhythm.receive=original
         before=len(c.hub_log)
+        c._hub_in(grid_kit_beacons("idle")[-1])
         c._hub_in([0xf8])
         for reply in held:c._hub_in(reply)
         c.pump(1500)
