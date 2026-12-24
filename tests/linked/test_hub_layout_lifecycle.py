@@ -5,10 +5,10 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from chain import Chain, build_serve_host  # noqa: E402
-from test_kit_layout_chain import PATTERN_SETTINGS, THREE_THREE_TWO  # noqa: E402
-from test_kit_modes_chain import SAMPLE  # noqa: E402
-from test_mixer_chain import CARD  # noqa: E402
+from chain import Chain, build_serve_host, grid_kit_beacons
+from test_kit_layout_chain import PATTERN_SETTINGS, THREE_THREE_TWO
+from test_kit_modes_chain import SAMPLE
+from test_mixer_chain import CARD
 
 try:
     import unicorn
@@ -108,7 +108,7 @@ class HubLayoutLifecycle(unittest.TestCase):
         self.assert_guest_shape(c)
         self.assertEqual(c.card.writes, [])
 
-    def test_play_after_idle_status_before_update_defers_all_writes(self):
+    def pending_restore(self):
         c = self.saved()
         # The replug is not evidence of A. Persist the layout and explicitly
         # select A so the pending restore is genuinely authorized by its file.
@@ -123,6 +123,10 @@ class HubLayoutLifecycle(unittest.TestCase):
         self.usb_on(c)
         c.to_bridge("rhythm", [0xcf, 5])
         c.pump(100)
+        return c, baseline
+
+    def test_play_after_idle_status_before_update_defers_all_writes(self):
+        c, baseline = self.pending_restore()
         receive = c.rhythm.receive
         fired = False
 
@@ -146,6 +150,174 @@ class HubLayoutLifecycle(unittest.TestCase):
         self.assertEqual(self.sdk_mutations(c, start), [], "no module write/restart while playing")
         self.assertEqual(c.rhythm.restarts, 0)
         self.assertEqual(c.card.writes, baseline)
+
+    def hold_table_reply(self, c, address=(8,64)):
+        original = c.rhythm.receive
+        held = []
+
+        def pause(msg):
+            replies = original(msg)
+            if not held and msg[:7] == SDK + [0x7d] and tuple(msg[10:12]) == address:
+                held.extend(replies)
+                return []
+            return replies
+
+        c.rhythm.receive = pause
+        self.kit(c); c.pump(1000)
+        self.assertTrue(held, c.hub_log_text(30))
+        c.rhythm.receive = original
+        return original, held
+
+    @staticmethod
+    def actual_kit_edge(c, ending):
+        r = c.rhythm
+        # Forward only actual AF 112 words from the module, with no native
+        # realtime packets. Keep other navigation indications out of this test.
+        if ending == "return":
+            output = r.tap(1) + r.frame() + r.tap(0) + r.frame()
+            expected = [[0xaf, 112, 0], [0xaf, 112, 16]]
+        else:
+            output = r.clock(1) + r.clock(2, 0) + r.frame()
+            expected = [[0xaf, 112, 24]]
+            if ending == "idle":
+                output += r.clock(3) + r.frame()
+                expected.append([0xaf, 112, 16])
+        flags = [m for m in output if m[:2] == [0xaf, 112]]
+        assert flags == expected, flags
+        return flags
+
+    def assert_fresh_restore(self, c, start, baseline):
+        wire = [m for _, direction, m in c.hub_log[start:] if direction == "F->R"]
+        status = SDK + [0x7d, 0, 0, 0, 7, 64, 247]
+        mutations = self.sdk_mutations(c, start)
+        self.assertTrue(mutations, c.hub_log_text(30))
+        self.assertIn(status, wire)
+        self.assertLess(wire.index(status), wire.index(mutations[0]), wire[:30])
+        self.assertEqual(c.rhythm.restarts, 1)
+        self.assertEqual(len([m for m in mutations if m[6] == 5]), 1)
+        self.assert_guest_shape(c)
+        self.assertEqual(c.card.writes, baseline)
+
+    def test_actual_kit_playing_edge_rechecks_status_before_layout_write(self):
+        for ending in ("running", "idle", "return"):
+            with self.subTest(ending=ending):
+                c, baseline = self.pending_restore()
+                _, held = self.hold_table_reply(c)
+                flags = self.actual_kit_edge(c, ending)
+                start = len(c.hub_log)
+                for packet in flags + held:
+                    c._hub_in(packet)
+                c.pump(100)
+                if ending == "running":
+                    self.assertEqual(self.sdk_mutations(c, start), [])
+                    self.assertEqual(c.rhythm.restarts, 0)
+                    output = c.rhythm.clock(3) + c.rhythm.frame()
+                    idle = [m for m in output if m[:2] == [0xaf, 112]]
+                    self.assertEqual(idle, [[0xaf, 112, 16]])
+                    for msg in idle:c._hub_in(msg)
+                c.pump(3000)
+                self.assert_fresh_restore(c, start, baseline)
+                c.close()
+
+    def test_late_old_table_reply_cannot_abort_new_status_request(self):
+        c, baseline = self.pending_restore()
+        original, old = self.hold_table_reply(c)
+        fresh = []
+
+        def pause_status(msg):
+            replies = original(msg)
+            if not fresh and msg[:7] == SDK + [0x7d] and msg[10:12] == [7, 64]:
+                fresh.extend(replies)
+                return []
+            return replies
+
+        c.rhythm.receive = pause_status
+        start=len(c.hub_log)
+        c._hub_in([0xfa]); c._hub_in([0xfc]); c._hub_in([0xaf,112,16])
+        # The retired table request can time out. Hold the next genuine
+        # status reply even if an arbitrarily late old address turns up.
+        for _ in range(100):
+            c.pump(20)
+            if fresh:break
+        self.assertTrue(fresh,c.hub_log_text(30))
+        self.assertEqual(self.sdk_mutations(c,start),[])
+        c.rhythm.receive=original
+        for packet in old:c._hub_in(packet)
+        c.pump(50)
+        self.assertEqual(self.sdk_mutations(c,start),[])
+        for packet in fresh:c._hub_in(packet)
+        c.pump(3000)
+        self.assert_fresh_restore(c,start,baseline)
+
+    def test_same_idle_after_play_waits_for_retired_read_to_drain(self):
+        self.guard_retired_reply_drain((8,64))
+
+    def test_same_address_status_waits_for_retired_status_reply(self):
+        self.guard_retired_reply_drain((7,64))
+
+    def guard_retired_reply_drain(self,address):
+        c, baseline = self.pending_restore()
+        _, held = self.hold_table_reply(c,address)
+        start=len(c.hub_log)
+        for msg in self.actual_kit_edge(c,"idle"):c._hub_in(msg)
+        c.pump(100)
+        self.assertEqual(self.sdk_mutations(c,start),[])
+        wire=[m for _,d,m in c.hub_log[start:] if d=="F->R"]
+        self.assertNotIn(SDK+[0x7d,0,0,0,7,64,247],wire,
+                         "new status must not race the outstanding old read")
+        for msg in held:c._hub_in(msg)
+        c.pump(3000)
+        self.assert_fresh_restore(c,start,baseline)
+
+    def test_playing_edge_rechecks_correct_layout_without_restarting_it(self):
+        c=self.saved()
+        # The re-announced project must actually contain the saved layout;
+        # a RAM-only edit is not evidence of its persisted layout.
+        c.card.accept_writes=True;c.pump(2500)
+        c.fm1_tap("SAVE");c.pump(4000)
+        self.assertEqual(len(c.card.written),1)
+        c.rhythm_tap(SAMPLE);c.rhythm_tap(1);c.pump(300)
+        self.usb_off(c);self.usb_on(c)
+        c.to_bridge("rhythm",[0xcf,5]);c.pump(100)
+        baseline=list(c.card.writes)
+        _,held=self.hold_table_reply(c,(7,64))
+        start=len(c.hub_log)
+        for msg in self.actual_kit_edge(c,"idle")+held:c._hub_in(msg)
+        c.pump(3000)
+        wire=[m for _,d,m in c.hub_log[start:] if d=="F->R"]
+        self.assertIn(SDK+[0x7d,0,0,0,7,64,247],wire)
+        self.assertEqual(self.sdk_mutations(c,start),[])
+        self.assertEqual(c.rhythm.restarts,0)
+        self.assert_guest_shape(c)
+        self.assertEqual(c.card.writes,baseline)
+
+    def test_playing_edge_preserves_automatic_layout_already_written(self):
+        c, baseline = self.pending_restore()
+        original=c.rhythm.receive;held=[];wrote=False
+
+        def delay(msg):
+            nonlocal wrote
+            replies=original(msg)
+            if msg[:7]==SDK+[4]:wrote=True
+            if wrote and not held and msg[:7]==SDK+[0x7d] and msg[10:12]==[8,32]:
+                held.extend(replies)
+                return []
+            return replies
+
+        c.rhythm.receive=delay
+        start=len(c.hub_log)
+        self.kit(c);c.pump(1000)
+        self.assertTrue(held,c.hub_log_text(30))
+        self.assertEqual(len([m for m in self.sdk_mutations(c,start) if m[6]==4]),3)
+        c.rhythm.receive=original
+        # The first SDK writes have stopped this guest already. Use actual
+        # state words from an independent shipped module as a wire fixture.
+        for packet in grid_kit_beacons()+held:c._hub_in(packet)
+        c.pump(3000)
+        self.assertEqual(c.rhythm.restarts,1)
+        self.assertEqual(len([m for m in self.sdk_mutations(c,start) if m[6]==4]),3)
+        self.assert_guest_shape(c)
+        self.assertEqual(c.card.writes,baseline)
 
 
 if __name__ == "__main__":
