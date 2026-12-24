@@ -210,6 +210,8 @@ static uint8_t cb_roll_nav, cb_nav_step=127, cb_nav_pitch;
 static uint8_t wts_next_pitch[7],wts_next_scan[7];
 static uint8_t cb_rack[24];
 static unsigned cb_rack_revision;
+static uint8_t cb_rack_bridge; /* source authority, not the display revision */
+static void hub_mixer_forget(void);
 static struct { uint8_t kind, state, reported; } cb_record_tracks[6];
 static uint32_t cb_record_usb;
 static unsigned cb_live_state;
@@ -228,6 +230,7 @@ static void cb_clear_record_tracks(void){
 static void cb_record_check_usb(void){
     uint32_t session=plat_usb_session();
     if(session!=cb_record_usb){
+        if(cb_rack_bridge)hub_mixer_forget();
         cb_clear_record_tracks();
         cb_record_usb=session;
     }
@@ -564,14 +567,15 @@ int app_sysex(const uint8_t *p,uint32_t n){
         return 1;
     }
     if(p[3]==87 && n==28){
+        if(plat_usb_host_state()!=USBH_OFF)return 1;  /* the host rack is locally owned */
         for(unsigned i=4;i<28;i+=3)if(p[i]>8 || p[i+2]>3)return 1;
         for(unsigned slot=2;slot<8;slot++)cb_record_track_kind(slot,p[4+3*slot]);
-        if(!cb_rack_revision || memcmp(cb_rack,p+4,sizeof cb_rack)){
+        if(!cb_rack_bridge || memcmp(cb_rack,p+4,sizeof cb_rack)){
             for(unsigned slot=2;slot<8;slot++){
                 struct synth_arp_lane *l=&synth_arps[slot-1];
                 if(l->kind && l->kind!=p[4+slot*3])synth_arp_reset(l);
             }
-            memcpy(cb_rack,p+4,sizeof cb_rack);cb_rack_revision++;mixer_dirty=1;
+            memcpy(cb_rack,p+4,sizeof cb_rack);cb_rack_bridge=1;cb_rack_revision++;mixer_dirty=1;
         }
         return 1;
     }
@@ -1225,7 +1229,7 @@ static void cb_poll_inputs(void){
                 unsigned slot=(status&15)==15?5:(status&15)-8;
                 if(track_kind[slot]==7)organ_key(slot,note,(status&240)==144?velocity:0,2);
                 else if(track_kind[slot]==6)fm_note(slot,note,(status&240)==144?velocity:0,2);
-                else if(track_kind[slot]==5 || (cb_rack_revision && cb_rack[(slot+2)*3]==5))chord_note(slot,note,(status&240)==144?velocity:0,2);
+                else if(track_kind[slot]==5 || (cb_rack_bridge && cb_rack[(slot+2)*3]==5))chord_note(slot,note,(status&240)==144?velocity:0,2);
                 else bass_note(slot,note,(status&240)==144?velocity:0,2);
                 continue;
             }
@@ -2040,6 +2044,7 @@ void app_frame(void){
         phone_step();return;
     }
     if(mixer_open){
+        if(mixer_open==CB_OVERLAY_MIXER)hub_mixer_rack();
         unsigned meter_full=panel_last_layout!=0x4000;
         if(mixer_dirty){
             panel_master_mixer();mixer_dirty=0;

@@ -881,7 +881,7 @@ static void direct_poll_link(unsigned lost){
             }
         }
         direct_kit_clear();direct_cache_clear();
-        hub_reset();hub_formant_forget();hub_layout_forget();hub_transport_forget();hub_panic_forget();
+        hub_reset();hub_formant_forget();hub_layout_forget();hub_transport_forget();hub_panic_forget();hub_mixer_forget();
         unsigned stored_rows=bp_ks.loaded!=0,parked=direct.parts_parked;
         memset(&direct,0,sizeof direct);memset(&bp_ks,0,sizeof bp_ks);rs_reset();hpf_reset();lib_reset();
         direct.parts_parked=(uint8_t)parked;  /* neither a cable nor settings proves an applied project */
