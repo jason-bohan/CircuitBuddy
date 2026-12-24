@@ -119,3 +119,35 @@ test("retain-copy refuses a correctly hashed native project whose active Sample 
     assert.equal(existsSync(f.dest),false);
   }finally{rmSync(f.root,{recursive:true,force:true});}
 });
+
+// An older or externally assembled snapshot can contain a canonical archive
+// and independently expected hashes for bytes that are not a safe dependency
+// tree. The cold verification entry point must not trust the prior writer.
+function assembleLegacySnapshot(f,native,sample){
+  f.manifest.files[0].checksum.value=createHash("sha256").update(native).digest("hex");
+  f.manifest.files[1].checksum.value=crc32(sample).toString(16).padStart(8,"0");
+  writeFileSync(f.expected,encodeSongManifest(f.manifest));
+  mkdirSync(f.dest);
+  const entries=f.manifest.files.map((file,i)=>({file,key:"dep-"+String(i).padStart(3,"0")}));
+  writeFileSync(join(f.dest,"dep-000"),native);writeFileSync(join(f.dest,"dep-001"),sample);
+  writeFileSync(join(f.dest,"archive.json"),JSON.stringify({kind:"retained-snapshot",
+    snapshotId:"legacy-copy",manifest:f.manifest,entries}));
+}
+for(const [label,mutate,reason] of [
+  ["omitted base sample",(_f,native)=>{native[0x28cec]=9;},"base-track-1-missing-manifest-audio"],
+  ["omitted flip sample",(_f,native)=>{const at=0x2e4+7*0x5140+7*0xa28+31*8;native[at+2]=32;native[at+5]=9;},"flip-track-8-pattern-8-step-32-missing-manifest-audio"],
+  ["unsupported native header",(_f,native)=>{native.writeUInt32LE(2,8);},"unsupported or incomplete RUSE v1"],
+  ["orphan take",(f)=>{f.manifest.files[1].kind="take";},"no-verified-parts-reference"],
+  ["malformed WAV",(_f,_native,sample)=>{sample.writeUInt32LE(9999,40);},"truncated sample chunk"],
+]){
+  test("cold verify refuses matching hashes for "+label,()=>{
+    const f=fixture();
+    try{
+      const native=Buffer.from(f.native),sample=Buffer.from(f.sample);mutate(f,native,sample);
+      assembleLegacySnapshot(f,native,sample);
+      const before=readFileSync(join(f.dest,"archive.json"));
+      const r=verify(f);assert.notEqual(r.status,0);assert.ok(r.stderr.includes(reason),r.stderr);
+      assert.deepEqual(readFileSync(join(f.dest,"archive.json")),before);
+    }finally{rmSync(f.root,{recursive:true,force:true});}
+  });
+}

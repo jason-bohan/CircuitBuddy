@@ -97,13 +97,32 @@ export async function observeRetainedSong(expected,destination){
     !/^[A-Za-z0-9_-]{1,96}$/.test(archive.snapshotId))fail("Snapshot does not match independently expected manifest.");
   const names=["archive.json",...manifest.files.map((_,i)=>depKey(i))].sort();
   if(!same(readdirSync(root).sort(),names))fail("Missing or unexpected snapshot object.");
-  const observed=archive.entries.map((entry,i)=>{
+  for(const [i,entry] of archive.entries.entries())
     if(entry?.key!==depKey(i)||!same(entry.file,manifest.files[i]))fail("Ambiguous or mismatched retained object.");
-    const bytes=readRegular(join(root,entry.key),MAX_FILE);
-    return {key:entry.key,size:bytes.length,checksum:checksum(bytes,entry.file.checksum.algorithm),state:"verified"};
+  // Archive locators come from the validated mapping of the actual opaque
+  // object inventory. This is not a live pack listing: it cannot prove
+  // absent physical files, but it must resolve every stored dependency.
+  // Re-run the format and cross-file observer even for an old snapshot whose
+  // prior writer might have checked only hashes or used older format rules.
+  const evidence=await observeSongFiles(manifest,{
+    binding:manifest.binding,inventory:archive.entries.map(entry=>entry.file.locator),
+    stillCurrent:()=>true,
+    readFile:(locator,limit)=>{
+      const entry=archive.entries.find(e=>same(e.file.locator,locator));
+      if(!entry)fail("Unknown retained locator.");
+      return readRegular(join(root,entry.key),limit);
+    }
+  });
+  if(evidence.state!=="observed"||evidence.files.some(file=>file.state!=="verified"))
+    fail("Retained dependency evidence failed: "+JSON.stringify(evidence.diagnostics));
+  const observed=archive.entries.map((entry,i)=>{
+    const file=evidence.files[i];
+    if(file.id!==entry.file.id)fail("Mismatched retained evidence.");
+    return {key:entry.key,size:file.size,checksum:file.checksum,state:file.state};
   });
   const second=readArchive(metadata);
-  if(!first.bytes.equals(second.bytes))fail("Snapshot metadata changed during verified readback.");
+  if(!first.bytes.equals(second.bytes)||!same(readdirSync(root).sort(),names))
+    fail("Snapshot metadata or inventory changed during verified readback.");
   const receipt={archive,readback:second.archive,observedSnapshotId:second.archive.snapshotId,
     observedScope:"retained-snapshot",observed};
   if(verifyRetainedSongSnapshot(manifest,receipt).state!=="retained-verified")fail("Retained file bytes do not match expected revision.");

@@ -41,7 +41,7 @@ physical applied-project identity. No live runtime files are changed.
 - The test-only file adapter stages canonical manifest bytes, writes a
   separate immutable digest marker only at the actual transaction publish
   permit, then independently re-reads both objects and dependency files.
-  There is no rename-as-commit inference. It retains the previous complete
+  There is no rename-as-commit inference. It uses the real [portable snapshot adapter](SONG_SNAPSHOT.md) to retain the previous complete
   revision in separate temporary objects. This is not a production writer
   or physical metadata storage layout.
 
@@ -52,8 +52,8 @@ physical applied-project identity. No live runtime files are changed.
 | Type and create two songs | Same display title from the compiled editor, distinct UUIDs and pack identities. Native slot numbers are equal by design. |
 | Publish A and B | Gate permits exact empty PCM writes; independent actual artifact readback, synthetic native-byte observation, staged complete check, marker written last and committed readback all required before the gate reports complete. |
 | Staged new A revision | Exact prior native/Parts/take/drums retained with independent snapshot and checksum. Actual newer compiled Parts/take are staged. Existing exact drum WAVs are reused. |
-| Inject interruption after native mutation, before publication | A2 has canonical manifest bytes but no commit marker. A1's marker and old Buddy data still exist, but its old native checksum no longer matches the live slot; A cannot open as a verified revision. B remains verified. Retained A is proven as a copy, not active state. |
-| Cold process | Completely new Node process reconstructs the index from independent manifest/marker rereads and actual copied contents, not the writer's state. Confirms A remains incomplete. Explicitly restores only the fixture's old native image from the retained snapshot, then verifies A and B separately. This is a fixture-only copy, not an automatic restore implementation. |
+| Inject interruption after native mutation, before publication | A2 has canonical manifest bytes but no commit marker. A1's marker and old Buddy data still exist, but its old native checksum no longer matches the live slot; A cannot open as a verified revision. B remains verified. Retained A is proven as a copy by the actual portable adapter, not active state. |
+| Cold process | Completely new Node process reconstructs the index from independent manifest/marker rereads and actual copied contents, not the writer's state. Confirms A remains incomplete. Re-verifies the real retained snapshot against the independently expected A1 manifest, refuses a modified retained take with intact metadata, then explicitly restores only the fixture's old native image from the retained snapshot and verifies A and B separately. This is a fixture-only copy, not an automatic restore implementation. |
 | Open by exact ID | The actual SM7 browser shows duplicate names with distinct pack/project labels. Same-title choice targets the intended pack/slot, and stale A→B→A attempts cannot authorize a different Open. Program Change alone cannot authorize handoff. Manual owner-confirmation fixture and new exact-file readback are needed; emitted handoff is explicitly owner-confirmed-not-device-verified. |
 | Negative controls | Tampered, duplicate or missing marker, changed/missing take (its Parts reference also fails), wrong card, stale scan, queued change and cancellation refuse restore. An intact marker with modified native/audio bytes is not a complete song. Original file is reinstated only in the temporary rehearsal. No guessed previous revision or combined A/B state. |
 
