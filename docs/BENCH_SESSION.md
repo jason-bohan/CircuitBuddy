@@ -6,7 +6,90 @@ Claude Code, 12 December 2026. Almost everything left on the roadmap now waits o
 
 **Hand back:** fill the results sheet at the bottom and save it as `docs/bench/2026-MM-DD.md` (create the `docs/bench/` folder first), or paste it into the chat. Write numbers, not just "OK".
 
-**Not yet checked on hardware (v0.1.0, 23 December 2026):** row 1.19's knob browse (K1 left/right, K2 up/down, #798) and rows 1.22 to 1.51 have passed the linked and emulator tests only. Every result line for them is in the sheet below. Known issue: after playback crosses a bar line, the laptop bridge's roll browse can jump to the next bar's copy of a note (#800, fix in progress).
+**Physical results are still pending for the new standalone routes** (24 December 2026). Row 1.19's knob browse and Go CR wrong-bar fix ([#802](https://github.com/jason-bohan/CircuitBuddy/pull/802)) passed software tests; the owner must still verify the held-note/roll behavior. The detailed rows and results sheet below remain the source for physical sign-off. A merged PR or passing test hub is not a physical pass.
+
+## First 25 minutes: powered-dock acceptance
+
+Start here if the goal is playing CircuitBuddy **without the laptop**. This
+is a short subset of the full bench, not a replacement for it. Use the
+**already installed** builds and two backed-up disposable saved projects
+A and B in the same pack with recognizably different drum samples; A should
+have a beat and an unused Buddy engine slot. Do not overwrite a working
+project or take. If the required fixture is missing, mark that step **Blocked**,
+not failed. A build number shared by several packages (such as FM-1_73100)
+does not identify an installed candidate: record its source/package hash if
+known, otherwise say unknown. Use a separate Formant pack only if one is
+already on the backed-up card.
+
+**No firmware update, SD writes, SAVE, permanent sample assignment, or
+deliberate cable pull during any transfer.** This pass can make live, unsaved
+changes in the scratch project; reload the saved project at the end to
+discard them. Turn Record off. Close the laptop bridge and leave the PC out of
+the USB path: FM-1 as host → powered hub → Rhythm; FM-1 analog out → Rhythm
+Sample In with Input Monitor on, headphones at the Rhythm. Record the hub
+model and ports, cable, FM-1 build/package, Rhythm firmware, Buddy Grid
+module and Clock/Program Change Tx settings. Use the same wiring until the
+first pass is done ([connection guide](LAPTOP_FREE.md#powered-dock)).
+
+| Step | What to do | Expected / evidence to record | Full bench rows | Min |
+| --- | --- | --- | --- | ---: |
+| D1 · Attach and listen | With both boxes powered, check FM-1 USB Mode is Host (hold GLO to view Settings; HOME exits). Connect Rhythm through the powered hub. Play then stop the saved beat on Rhythm. | Rhythm connected; clean beat at the headphone jack. Note actual product/status, whether Stop arrives, and any noise. If no connection or sound, stop here. | 2.1, 2.4 | 3 |
+| D2 · Kit and repeat wave | With A stopped, open Buddy Grid, tap Sample, then 1. Tap a familiar drum row outside the finger-pad corner; open Finger Drums with a pad in the lower-right finger corner. Tap/release a known drum, return to the same row. | Name, sound and waveform agree; populated/empty pads and press/release highlight agree. Record cold tap-to-visible and repeat paint time separately from Wave start → Wave ready if the log is available. Cached peaks are Checking until verified. | 1.48, 1.48a, 1.48d, 2.3 | 4 |
+| D3 · Play and read | Start from Rhythm; tap a cold drum row, then Stop on Rhythm. Repeat with a previously checked row. With everything stopped, press FM-1 PLAY, then PLAY again; start from Rhythm and try FM-1 PLAY once. | Cold reads wait while running; cached peaks may be Unchecked, fresh Stop permits verification. No new clicks or dropped beats. FM-1-led transport starts/stops both; Rhythm-led playback refuses takeover (Stop on the Rhythm). Record tempo and audible result, not just the lamps. | 1.47, 1.48d/e, 2.2, 2.4 | 4 |
+| D4 · Warm reconnect and A/B isolation | Stop and wait until reads finish. Unplug only Rhythm USB for 5 s, reconnect without power cycling and tap A's drum row **before** reselecting the project. If asked, reselect A (Shift + active project pad), then tap the row. Switch to saved B and back to A. | No automatic Start/Save/select, no stale A waveform on B. If 7474 didn't announce A, Reload the Rhythm project is the safe expected response; a fresh confirmation restores A. Distinct B and A names and sounds match. Record first screen before manual reload, not just the recovered result. | 1.48, 1.7a, 2.6 (full queued/direct variants separate) | 5 |
+| D5 · Picker and two keyboards | With A confirmed and stopped, tap Sample then an empty Track 3 (or another unused 3–7); select Bass using SELECT/SEL. Play and release an FM-1 key and Rhythm pad. Tap another track and return; hold a different unused track to see the picker. | Bass screen and both keyboards agree; pitch and octave mapping make sense, no hung note, tap returns to Bass instead of picker. No laptop connection. Record the track and exact screen on any failure. | 1.35, 1.44c | 4 |
+| D6 · Mixer | Ensure a checked Kit row; open Mixer with GLO, turn the Kit trim down then restore it. Reopen from Rhythm Mixer and revisit Bass. Play/stop on Rhythm once. | Kit level follows in both faces; restored level is not louder than before. The assigned Bass and output fader remain separate. Record meter behavior while running and after restart. On any stale project/refusal, stop rather than guessing a fader. | 1.36, 1.36b | 3 |
+| D7 · Optional hosted Formant | Only if the card already has a stock Formant pack: stop and switch to that saved project; Sample → 8; play/release each keyboard, turn Vowel, open Note then Sample. | Confirmed Formant on physical Track 8, no ordinary picker there, both keyboard releases clean, Note/Sample return to the intended view. If no matching pack, Blocked; don't install one for this test. | 1.37, 1.52, 1.52j/k | 2 |
+
+**Stop at the first failure.** Copy this short report into chat (write Pass,
+Fail, Blocked or Inconclusive for each step actually attempted; leave later
+steps Not run). Pass only the subchecks you observed; a short smoke pass does
+not mark a full bench row complete. Distinguish a safely refused, unknown
+project from a confirmed wrong sample. For a failure, keep the current
+screen, exact notice, elapsed time, last action and audible behavior; a photo
+or short clip is useful. Do not repeatedly reload or start playback before
+recording it.
+
+```text
+Installed FM-1/package: ___  Rhythm: ___  Buddy Grid module: ___
+Hub/cables/ports: ___  Clock Tx: ___  Program Change Tx: ___
+Pack/project A: ___  B: ___  Record off and backup confirmed: ___
+D1 ___  D2 ___  D3 ___  D4 ___  D5 ___  D6 ___  D7 ___
+Cold tap-to-visible / repeat paint / actual read (ms, if available): ___
+First failed subcheck / exact screen / audio / action needed: ___
+```
+
+### Only after the no-write pass: SAVE and cold recall
+
+Set aside another 10–15 minutes on a **backed-up scratch card/project with free
+slots**. This next owner-only pass deliberately writes; do not combine it with
+D1–D7 or use the only copy of any project. Follow the existing
+[standalone SAVE recipe](BENCH_ONE_CARD_SAVE.md#standalone-rhythm-save-powered-dock):
+
+1. On confirmed A, assign two distinct local engine slots, change one knob
+   and record a short test part. Stop and disarm. SAVE from Buddy Grid; wait
+   for **Parts saved to Rhythm** (not merely an acknowledgment). Save native
+   project edits separately with native Save twice. Reopen A after restarting,
+   then B and A: A restores its exact rack, patch and phrase, B has no stale
+   A state (rows 1.46, 1.55).
+2. Separately, if Resample is in scope, use an assigned Resample slot and
+   capture with ENV; record its sequence with REC. Stop, SAVE its WAV from the
+   Resample audio page, explicitly confirm the destination and wait for **Take
+   saved to Rhythm**. SAVE the Note roll afterwards and wait for **Parts saved
+   to Rhythm**. Reopen and verify both the sequence and matching audio. Repeat
+   an unchanged WAV SAVE: **Saved take verified**, no additional slot used
+   (row 1.44e). Save native edits separately if made. Stop on any unverified
+   result, keep the working take and inspect a card backup before retrying.
+3. If testing a copied card offline, use the read-only archive/take inspector
+   in [Setup and Recovery](SETUP_AND_RECOVERY.md); a readable archive alone
+   does not prove its referenced WAVs survived. Do not run destructive,
+   corruption, interrupted-write or full-pack tests on the working card.
+
+Neither passing D1–D7 nor a single verified SAVE proves automatic project
+Follow in 7474. The owner checks for #512/#520, direct cable, warm queued
+selection, prolonged clock drift, and iPhone pairing still require their
+separate observations; keep the rest of the results sheet below unfilled
+until actually tested.
 
 ## Phase 0 · Prepare (15 min)
 
