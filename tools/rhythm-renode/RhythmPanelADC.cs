@@ -93,7 +93,7 @@ namespace Antmicro.Renode.Peripherals.Analog
             UpdateIrq();
         }
 
-        // Hold one input at a 12-bit level (0-4095) in place of midscale; -1 restores midscale.
+        // Hold one input at a 12-bit level (0-4095) in place of midscale; -1 means midscale.
         public void SetLevel(int unit, int rank, int level)
         {
             if(unit < 0 || unit > 2 || rank < 0 || rank > 15 || level < -1 || level > 4095)
@@ -103,13 +103,23 @@ namespace Antmicro.Renode.Peripherals.Analog
             levels[unit * 16 + rank] = level;
         }
 
+        // Back to the power-on panel: every input at midscale, except ADC1's four ranks, which sample VREFINT (the
+        // firmware divides each knob reading by them, 0x0802BEF4), and Master Volume (ADC2 rank 3) at about 192/255.
         public void ClearLevels()
         {
             for(int i = 0; i < levels.Length; i++)
             {
                 levels[i] = -1;
             }
+            for(int rank = 0; rank < 4; rank++)
+            {
+                levels[rank] = RhythmFactoryCal.VrefintCal;
+            }
+            levels[16 + MasterVolumeRank] = DefaultMasterVolume;
         }
+
+        public const int MasterVolumeRank = 3;
+        public const int DefaultMasterVolume = 192 * 16;
 
         public int Ranks { get; private set; }
 
@@ -125,6 +135,36 @@ namespace Antmicro.Renode.Peripherals.Analog
         }
         private readonly uint[] registers = new uint[0x400 / 4];
         private readonly int[] levels = new int[48];
+    }
+}
+
+namespace Antmicro.Renode.Peripherals.Analog
+{
+    // The STM32F7 factory calibration words in system memory (0x1FF0F44A..0x1FF0F44F, RM0385 / datasheet): VREFINT
+    // measured at 3.3 V and the temperature sensor at 30 and 110 C. The panel's knob scaling reads VREFINT_CAL; left
+    // unmapped it read 0 and every knob read 0. Map at 0x1FF0F440 (size 0x10).
+    public sealed class RhythmFactoryCal : IBytePeripheral, IWordPeripheral, IDoubleWordPeripheral, IKnownSize
+    {
+        public const int VrefintCal = 1502;   // typical 1.21 V at VDDA 3.3 V, 12-bit
+        public long Size => 0x10;
+        public void Reset() { }
+        public byte ReadByte(long offset) => (byte)(Word(offset & ~1L) >> (int)((offset & 1) * 8));
+        public ushort ReadWord(long offset) => Word(offset);
+        public uint ReadDoubleWord(long offset) => Word(offset) | ((uint)Word(offset + 2) << 16);
+        public void WriteByte(long offset, byte value) { }
+        public void WriteWord(long offset, ushort value) { }
+        public void WriteDoubleWord(long offset, uint value) { }
+
+        private static ushort Word(long offset)
+        {
+            switch(offset)
+            {
+            case 0xA: return VrefintCal;
+            case 0xC: return 940;    // TS_CAL1, typical (30 C)
+            case 0xE: return 1205;   // TS_CAL2, typical (110 C)
+            default: return 0;
+            }
+        }
     }
 }
 
