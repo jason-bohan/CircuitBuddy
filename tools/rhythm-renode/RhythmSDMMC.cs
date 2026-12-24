@@ -1,6 +1,7 @@
 using Antmicro.Renode.Core;
 using Antmicro.Renode.Peripherals.DMA;
 using Antmicro.Renode.Peripherals.Bus;
+using Antmicro.Renode.Logging;
 
 namespace Antmicro.Renode.Peripherals.SD
 {
@@ -11,7 +12,12 @@ namespace Antmicro.Renode.Peripherals.SD
     {
         public RhythmSDMMC(IMachine machine) : base(machine)
         {
+            this.machine = machine;
         }
+
+        // Each data command with its argument (the block or byte address) and the virtual time, for lining card reads up
+        // with dsp_trace.py's scenario marks: "SDCMD ms cmd arg" lines in renode.log
+        private readonly IMachine machine;
 
         public new uint ReadDoubleWord(long offset)
         {
@@ -53,6 +59,8 @@ namespace Antmicro.Renode.Peripherals.SD
                 lastCmd = value & 0x3Fu;
                 commandGeneration++;
                 if(lastCmd == 17 || lastCmd == 18) DmaReadSeeded = false;
+                if(lastCmd == 17 || lastCmd == 18 || lastCmd == 24 || lastCmd == 25)
+                    this.Log(LogLevel.Info, "SDCMD {0:F3} {1} 0x{2:X}", machine.ElapsedVirtualTime.TimeElapsed.TotalMilliseconds, lastCmd, lastArg);
             }
             base.WriteDoubleWord(offset, value);
             if(offset == 0xC)
