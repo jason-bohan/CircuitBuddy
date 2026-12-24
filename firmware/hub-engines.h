@@ -24,11 +24,8 @@ static const char *const hub_ready[8]={"","Engine: Drum Kit","Engine: WTS","Engi
                                        "Engine: Chord","Engine: FM","Engine: Organ"};
 
 /* The bridge's drum slot (engine-slots.js kit.drumNote): the Rhythm plays its own track. */
-static void hub_drum(unsigned pitch,unsigned velocity){
-    unsigned ch=direct.channels[(pitch-29u)%8u];
-    if(!direct.connected || ch>=15 || !plat_midi_out_room(TO_USB))return;
-    plat_midi_send((velocity?9u:8u)|((velocity?0x90u:0x80u)+ch)<<8|(60u<<16)|(velocity<<24),TO_USB);
-}
+static void hub_drum(unsigned slot,unsigned pitch,unsigned velocity,unsigned source);
+static int hub_drum_release(unsigned slot,unsigned source);
 /* The hub's kit page for a Drum Kit slot: the dock's read-only view of the pack's kit. */
 static void hub_kit_view(void){
     if(!cb_direct_kit || cb_page!=CB_KIT){direct.kit_ready=0;cb_direct_kit=1;cb_enter(CB_KIT);}
@@ -42,14 +39,17 @@ static int hub_kind(unsigned slot){return !direct.parts_parked && slot>=2 && slo
 static int hub_formant_owns(void);                            /* hub-formant.h */
 static int hub_formant_route(void);
 /* Formant release ownership follows the originating key or part voice, not a shared pitch. */
-enum { HF_SRC_PANEL=0, HF_SRC_PAD=27, HF_SRC_PART=52, HF_SRC_COUNT=58 };
+enum { HF_SRC_PANEL=0, HF_SRC_PAD=27, HF_SRC_PART=52, HF_SRC_COUNT=58,
+       HN_DRUM_PAD=HF_SRC_COUNT,HN_DRUM_PART=HN_DRUM_PAD+25,
+       HN_SRC_COUNT=HN_DRUM_PART+6*6 }; /* six distinct kit-part voice sets */
 static void hf_note(unsigned source,unsigned pitch,unsigned velocity);
 static void hub_note_scan(unsigned slot,unsigned pitch,unsigned velocity,unsigned scan,unsigned source){
+    if(!velocity && hub_drum_release(slot,source))return; /* an old kit voice may outlive its engine assignment */
     unsigned kind=slot==1?2u:track_kind[slot-2];
     if(slot==7 && !kind){
         if(hub_formant_owns() || (!velocity && direct.parts_parked==PARTS_QUEUED && hub_formant_route()))hf_note(source,pitch,velocity);
     }   /* the Rhythm's Formant on Track 8 */
-    else if(slot!=1 && kind==1)hub_drum(pitch,velocity);
+    else if(slot!=1 && kind==1)hub_drum(slot,pitch,velocity,source);
     else if(slot==1 && track_two_bass_armed)bass_note(BASS_TRACK_TWO_SLOT,pitch,velocity,TRACK_TWO_BASS_OWNER);
     else if(kind==4)bass_note(slot-2,pitch,velocity,2);
     else if(kind==3){if(velocity)track_trigger(slot-2,pitch,velocity);}
