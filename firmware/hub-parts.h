@@ -29,7 +29,8 @@
      the part's end grows it a bar at a time; the Note grid edits the bar playing, or the bar
      pinned with AD 107, and the FM-1 roll shows that bar. A part holds up to 384 notes.
    - the section cue: Buddy Grid's Patterns + pad (AF 120: 1 Verse, 2 Fill, 0 cancel) swaps
-     every part to its other section at the next bar line. The first Fill cue starts each
+     every part to its other section at the next bar line, unless REC is active (like the bridge).
+     The first Fill cue starts each
      track's Fill as a copy of its Verse. The Fill table is a second leased page.
    - saving to the Rhythm card and loading with the project: hub-parts-file.h
    Not yet: chords beyond four notes a step. */
@@ -665,7 +666,15 @@ static void hp_clock(unsigned status){
     }
     if(status!=248 || !d->running)return;
     if(hp_undo_at && d->pulse%96u==0){const unsigned u=hp_undo_at;hp_undo_at=0;hp_undo_now(d,u);}   /* the bar line */
-    if(d->cue && d->other_page!=HP_NONE && d->pulse%96u==0 && !hpf_busy())hp_launch(d);
+    if(d->cue && d->other_page!=HP_NONE && d->pulse%96u==0){
+        /* Like SectionLauncher.blocker(), an active take is not ready to swap.
+           Skip, never transplant its held-note indices/replace pass to another section. */
+        if(d->rec_state!=HP_IDLE){
+            d->cue=0;
+            direct_status("Cue skipped - recording");
+            hp_band(1,"Recording - Live: ",hp_section_names[d->live],0);
+        }else if(!hpf_busy())hp_launch(d);
+    }
     d->pulse++;
     for(unsigned s=1;s<8;s++){
         struct hp_part *p=&d->parts[s-1];

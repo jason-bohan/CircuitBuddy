@@ -249,6 +249,8 @@ All commands use header `F0 7D 43 42` (`240, 125, 67, 66`).
 
 With the FM-1 hosting the Rhythm, nothing translates Buddy Grid's words, so the FM-1 answers the ones it can itself. Everything else in section 2 needs the bridge today; the hub roadmap tracks them.
 
+For `AF 120` (Verse/Fill), the FM-1 skips a queued launch at the bar boundary when a synth take is armed, waiting for its first key, or recording. The current section and take remain live and the FM-1 reports **Recording - Live: Verse/Fill**. Finishing REC before the boundary permits the launch. The Rhythm module is output-only: its LEDs can advance even when the FM-1 refuses, as on the bridge. If so, after REC ends, cue the section the FM-1 kept live and let a bar pass to reconcile the Rhythm LEDs, then cue the desired section again.
+
 | Word | What the FM-1 does on the hub | Source |
 | --- | --- | --- |
 | `AF 95 1` | Opens or closes the Buddy Mixer | `firmware/hub-controls.h` |
