@@ -9,10 +9,13 @@
  * The owner chose that only CircuitBuddy's own takes can be replaced: files named
  * "CB Take NN.wav". Every other sample in the pack is left alone. SAVE reads the pack
  * listing and offers "New slot" (the first empty slot, the next CB Take number) and
- * each CB Take in the pack. It starts on the take this FM-1 saved last in this pack,
- * so redoing a take is REC, SAVE, SAVE. Turn SEL to pick; SAVE again writes; any
- * other button cancels. Replacing keeps the slot and name, so every Rhythm pad that
- * uses the slot plays the new take (in-place rewrite: bench result on #662).
+ * each CB Take in the pack. Assigned Resample lanes default to New slot, because a
+ * previous Parts generation may refer to the exact bytes of any existing take.
+ * If the pack is full, turn SEL explicitly before an overwrite. The standalone
+ * sampler keeps the last verified local-take redo shortcut (REC, SAVE, SAVE).
+ * Turn SEL to pick; SAVE again writes; any other button cancels.
+ * Replacing keeps the slot and name, so every Rhythm pad or saved project that
+ * uses the slot may be affected (in-place rewrite: bench result on #662).
  *
  * Before opening the write session, re-list the selected destination in the
  * verified pack. A changed destination or captured take requires a new pick.
@@ -23,6 +26,7 @@
  * nothing is buffered beyond one 7-byte group. REC is ignored while it writes; if the
  * take changes anyway the write stops (the slot may then hold a partial file).
  */
+#define RS_UNPICKED 255u          /* a full pack needs an explicit replacement choice */
 #define RS_MAX 16u                 /* CB Takes offered per pack */
 #define RS_BLOCK 8192u
 enum { RS_IDLE, RS_READING, RS_PICK, RS_BEGIN, RS_HEADER, RS_STREAM, RS_BLOCK_ACK, RS_CRC, RS_NAME, RS_VERIFY_NAMES, RS_VERIFY_READ };
@@ -90,6 +94,9 @@ static void rs_name(unsigned id,const uint8_t *s,unsigned len){
 static void rs_describe(void){
     char *o=cb_save_status;unsigned n=0;
     const char *verb;unsigned slot,num;
+    if(rs.pick==RS_UNPICKED){
+        cb_copy(o,sizeof cb_save_status,(const uint8_t *)"Pack full - turn SEL to replace",31);cb_dirty=1;return;
+    }
     if(rs.pick==0 && rs.empty<128){verb="New slot ";slot=rs.empty;num=rs.newnum;}
     else{unsigned k=rs.pick-(rs.empty<128);verb="Replace ";slot=rs.slot[k];num=rs.num[k];}
     for(const char *c=verb;*c;c++)o[n++]=*c;
@@ -140,8 +147,11 @@ static void rs_list_done(void){
         if(!used)break;
     }
     rs.newnum=(uint8_t)num;
-    rs.pick=0;
-    if(rs.have_last && rs.last_pack==direct.pack)
+    rs.pick=rs.empty<128?0:RS_UNPICKED;
+    /* An assigned take can be referenced by saved projects other than this
+       one (including either backup generation). Never default to replacing
+       one. Only an explicitly verified local sampler write enables redo. */
+    if(rs.track==TRACK_LOCAL && rs.have_last && rs.last_pack==direct.pack)
         for(unsigned k=0;k<rs.count;k++)if(rs.slot[k]==rs.last_slot)rs.pick=(uint8_t)(k+(rs.empty<128));
     rs.phase=RS_PICK;rs_describe();
 }
@@ -290,7 +300,7 @@ static void rs_reply(const uint8_t *h,unsigned n){
 static int rs_verify_done(void){
     if(rs.phase!=RS_VERIFY_READ || !direct.have_pack || direct.pack!=rs.pack || lib_playing() ||
        direct.declared!=rs.size || direct.crc!=rs.crc)return 0;
-    rs.last_pack=rs.pack;rs.last_slot=rs.target;rs.have_last=1;
+    rs.last_pack=rs.pack;rs.last_slot=rs.target;rs.have_last=rs.track==TRACK_LOCAL;
     /* Bind only the exact verified bytes of this current assigned take,
        with an applied project at confirmation AND verification. */
     if(rs.track<6 && track_kind[rs.track]==3 && rs_take_unchanged() &&
@@ -399,13 +409,15 @@ static void rs_save_pressed(void){
         rs_stop("Stop the Rhythm to save a take");return;
     }
     if(rs.phase==RS_PICK){
+        if(rs.track!=track_focus || !rs_take_unchanged() ||
+           (rs.track!=TRACK_LOCAL && rs.project!=(direct.known_project && !direct.parts_parked?direct.project+1u:0u))){
+            rs_stop("Take changed - press SAVE again");return;
+        }
+        if(rs.pick==RS_UNPICKED){rs_describe();return;}
         unsigned k=rs.pick;
         rs.target_new=(uint8_t)(k==0 && rs.empty<128);
         if(k==0 && rs.empty<128){rs.target=rs.empty;rs.targetnum=rs.newnum;}
         else{k-=rs.empty<128;rs.target=rs.slot[k];rs.targetnum=rs.num[k];}
-        struct track_clip *c=&track_clips[track_focus];
-        rs.track=(uint8_t)track_focus;rs.revision=c->revision;rs.frames=c->frames;
-        rs.project=direct.known_project && !direct.parts_parked?(uint8_t)(direct.project+1u):0;
         uint32_t out=rs.frames*320u/147u;   /* the take at 48 kHz */
         rs.size=44u+2u*(out?out:1u);
         /* Starts from rs_poll once the link is quiet after the listing. */
@@ -415,6 +427,9 @@ static void rs_save_pressed(void){
     if(rs.phase!=RS_IDLE)return;
     if(direct.job!=DR_IDLE || direct.quiet){rs_stop("Rhythm busy - press SAVE again");return;}
     rs_stop("Reading the Rhythm pack");
+    struct track_clip *c=&track_clips[track_focus];
+    rs.track=(uint8_t)track_focus;rs.revision=c->revision;rs.frames=c->frames;
+    rs.project=direct.known_project && !direct.parts_parked?(uint8_t)(direct.project+1u):0;
     rs.count=0;rs.maxnum=0;rs.phase=RS_READING;
     direct_begin(DR_TAKE_SETTINGS);
 }
@@ -444,7 +459,7 @@ static int rs_input(unsigned push,int sel){
     if(rs.phase!=RS_PICK)return 0;
     if(cb_page!=CB_RESAMPLE && cb_page!=CB_WAVE){rs_cancel();return 0;}
     if(sel){
-        int n=(int)rs_choices(),p=((int)rs.pick+sel)%n;
+        int n=(int)rs_choices(),p=(rs.pick==RS_UNPICKED?(sel>0?sel-1:sel):(int)rs.pick+sel)%n;
         rs.pick=(uint8_t)(p<0?p+n:p);rs_describe();return 1;
     }
     if(push&(1u<<B_SAVE))return 0;   /* the SAVE handler confirms */

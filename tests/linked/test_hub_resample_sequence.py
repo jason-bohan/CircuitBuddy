@@ -69,12 +69,12 @@ class HubResampleSequence(unittest.TestCase):
         self.assertEqual(c.fm1_value("take_slot"), 0)
         return c
 
-    def capture(self, c):
+    def capture(self, c, key=0, duration=350):
         c.fm1_tap("ENV")
         c.pump(70)
-        c.fm1_key(0, 100)
-        c.pump(350)
-        c.fm1_key(0, 0)
+        c.fm1_key(key, 100)
+        c.pump(duration)
+        c.fm1_key(key, 0)
         c.fm1_tap("ENV")
         c.pump(100)
         self.assertGreater(c.fm1_value("take_frames"), 100)
@@ -210,6 +210,116 @@ class HubResampleSequence(unittest.TestCase):
         self.assertEqual(again.fm1_value("take_playing"), 1)
         again._hub_in([0xfc]); again.pump(100)
         self.assertEqual(again.card.writes, [])
+
+    def test_new_project_save_defaults_to_new_wav_preserving_both_a_generations(self):
+        c, a_slot, a_frames = self.save_bound_take()
+        a_wav = c.card.samples[a_slot]
+        # Two saved generations both refer to the original take.
+        c.fm1_tap("SAVE"); c.pump(3500)
+        originals = dict(c.card.samples)
+        generations = [i for i, (name, _) in originals.items() if "CB Parts" in name]
+        self.assertEqual(len(generations), 2)
+        written = len(c.card.written)
+        c.to_bridge("rhythm", [0xcf, 6]); c.pump(4500)
+        self.assertEqual(c.fm1_value("track_kind3"), 0)
+        c.rhythm_tap(8); c.rhythm_tap(2); c.pump(700)
+        c.fm1_turn("SELECT", 1); c.pump(100); c.fm1_tap("SEL"); c.pump(150)
+        self.assertEqual(c.fm1_value("track_kind3"), 3)
+        b_frames, _ = self.capture(c, key=5, duration=190)
+        self.assertNotEqual(a_frames, b_frames)
+
+        # No SEL turn, and no Parts SAVE for B. A is still the only saved song.
+        c.fm1_tap("SAVE"); c.pump(700)
+        self.assertEqual(c.fm1_value("take_phase"), 2)
+        c.fm1_tap("SAVE"); c.pump(5000)
+        self.assertEqual(len(c.card.written), written+1)
+        b_slot, b_name, verified = c.card.written[-1]
+        self.assertTrue(verified)
+        self.assertIn("CB Take", b_name)
+        self.assertNotEqual(b_slot, a_slot, "ordinary SAVE must not overwrite A's bound WAV")
+        self.assertEqual(c.card.samples[a_slot], a_wav)
+        self.assertNotEqual(c.card.samples[b_slot][1], a_wav[1])
+        self.assertTrue(all(c.card.samples[i] == item for i, item in originals.items()))
+
+        # Both generations remain independently playable if the other is lost.
+        for keep in generations:
+            files = {i: item for i, item in c.card.samples.items() if i not in generations or i == keep}
+            again = self.rig(files); again.pump(5000)
+            self.assertEqual(again.fm1_value("hub_part_notes"), 1)
+            self.assertLessEqual(abs(again.fm1_value("take_frames")-a_frames), 2)
+            self.assertGreater(again.fm1_value("take_pcm_peak"), 100)
+            again._hub_in([0xfa]); self.ticks(again, 1)
+            self.assertEqual(again.fm1_value("take_playing"), 1)
+            again._hub_in([0xfc]); again.pump(100)
+            self.assertEqual(again.card.writes, [])
+
+    def test_assigned_full_pack_requires_explicit_replacement_choice(self):
+        c, a_slot, _ = self.save_bound_take()
+        c.rhythm_tap(8); c.pump(100)
+        self.capture(c, key=5, duration=190)
+        # Fill only the stand-in card, using existing bytes as tiny placeholders.
+        for i in range(128):
+            if i not in c.card.samples:
+                c.card.samples[i] = (f"{i:02}_Occupied.wav", c.card.samples[a_slot][1][:44])
+        before = dict(c.card.samples)
+        count = len(c.card.written)
+        c.fm1_tap("SAVE"); c.pump(1000)
+        self.assertEqual(c.fm1_value("take_phase"), 2)
+        c.fm1_tap("SAVE"); c.pump(5000)
+        self.assertEqual(len(c.card.written), count, "no default destructive choice on a full pack")
+        self.assertEqual(c.card.samples, before)
+        self.assertEqual(c.fm1_value("take_phase"), 2)
+        # Explicitly turn SELECT to the existing own take, then SAVE replaces it.
+        c.fm1_turn("SELECT", 1); c.pump(100)
+        c.fm1_tap("SAVE"); c.pump(5000)
+        self.assertEqual(len(c.card.written), count+1)
+        self.assertEqual(c.card.written[-1][0], a_slot)
+        self.assertTrue(c.card.written[-1][2])
+        self.assertNotEqual(c.card.samples[a_slot][1], before[a_slot][1])
+        self.assertTrue(all(c.card.samples[i] == item for i, item in before.items() if i != a_slot))
+
+    def test_local_redo_never_inherits_an_assigned_take_default(self):
+        c, a_slot, _ = self.save_bound_take()
+        original = c.card.samples[a_slot]
+        c.rhythm_tap(8); c.rhythm_tap(1); c.pump(200)
+        c.fm1_tap("HOME"); c.fm1_tap("SEL")
+        c.fm1_turn("SELECT", 2); c.pump(100); c.fm1_tap("SEL"); c.pump(150)
+        self.assertEqual(c.fm1_value("cb_page"), 6)
+        self.assertEqual(c.fm1_value("take_slot"), 6)
+
+        def local_capture(key):
+            c.fm1_tap("REC"); c.fm1_key(key, 100); c.pump(180)
+            c.fm1_key(key, 0); c.fm1_tap("REC"); c.pump(150)
+            self.assertGreater(c.fm1_value("take_frames"), 100)
+            c.fm1_tap("SAVE"); c.pump(700)
+            self.assertEqual(c.fm1_value("take_phase"), 2)
+
+        local_capture(3)
+        self.assertEqual(c.fm1_value("take_pick"), 0)
+        c.fm1_tap("SAVE"); c.pump(5000)
+        local_slot, _, verified = c.card.written[-1]
+        self.assertTrue(verified)
+        self.assertNotEqual(local_slot, a_slot)
+        self.assertEqual(c.card.samples[a_slot], original)
+        local_before = c.card.samples[local_slot]
+
+        # A new local capture retains the established native-pad redo shortcut.
+        local_capture(7)
+        self.assertNotEqual(c.fm1_value("take_pick"), 0)
+        c.fm1_tap("SAVE"); c.pump(5000)
+        self.assertEqual(c.card.written[-1][0], local_slot)
+        self.assertNotEqual(c.card.samples[local_slot], local_before)
+        self.assertEqual(c.card.samples[a_slot], original)
+
+        # An open local overwrite chooser must not transfer to an assigned lane.
+        local_capture(9)
+        before = dict(c.card.samples)
+        count = len(c.card.written)
+        c.rhythm_tap(8); c.rhythm_tap(2); c.pump(200)
+        self.assertEqual(c.fm1_value("take_slot"), 0)
+        c.fm1_tap("SAVE"); c.pump(1500)
+        self.assertEqual(c.card.samples, before)
+        self.assertEqual(len(c.card.written), count)
 
     def test_changed_and_missing_saved_take_do_not_guess(self):
         c, slot, _ = self.save_bound_take()
