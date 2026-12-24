@@ -25,9 +25,31 @@ static uint8_t hf_pack,hf_flags;
 static uint16_t hf_asked;  /* plat_ms() of the question, low 16 bits */
 /* Extended ownership state stays in PLAT_POOL so ordinary static RAM usage does not grow. */
 static struct {
+    uint16_t note_page;  /* leased track page + 1, zero when no sounding or pending Formant note */
     uint8_t tail_pub,tail_queue,ext;
     char owner[17],msg[64];
 } hf_ext PLAT_POOL;
+struct hf_note_table {
+    uint8_t pending,used;
+    struct {uint8_t route,pitch;} notes[HF_SRC_COUNT]; /* queued attack; route = channel + 1, bit 7 pending off */
+};
+_Static_assert(sizeof(struct hf_note_table)<=TRACK_BLOCK*2, "Formant note ledger fits one leased page");
+static uint16_t hp_lease(void);
+static void hp_give(uint16_t page);
+static struct hf_note_table *hf_notes(int make){
+    if(!hf_ext.note_page){
+        if(!make)return 0;
+        uint16_t page=hp_lease();
+        if(page>=TRACK_POOL)return 0;
+        hf_ext.note_page=(uint16_t)(page+1);
+        memset(track_pcm[page],0,sizeof(struct hf_note_table));
+    }
+    return (struct hf_note_table *)track_pcm[hf_ext.note_page-1];
+}
+static void hf_notes_forget(void){
+    if(hf_ext.note_page)hp_give((uint16_t)(hf_ext.note_page-1));
+    hf_ext.note_page=0;
+}
 enum { HF_TAIL_BAD=1, HF_PHASE_BIT=2, HF_WANT=4, HF_OPEN=8, HF_MAP=16, HF_MAP_WAIT=32, HF_GRID=64 };
 enum { HF_EXT_HEALTH_BAD=1, HF_EXT_SETTINGS_WAIT=2 };
 static const uint8_t hf_query[]={240,0,32,41,0,96,16,11,247};
@@ -65,7 +87,7 @@ static void hf_leave(void);
 static void hub_formant_forget(void){
     hf_leave();
     hf_state=HF_UNKNOWN;hf_pack=0;hf_flags=0;hf_keys=0;formant_available=0;
-    hf_ext.ext=0;hf_ext.owner[0]=0;
+    hf_ext.ext=0;hf_ext.owner[0]=0;hf_notes_forget();
 }
 /* The reply's bytes past direct.header, as they arrive: 253 bytes in all. */
 static void hub_formant_tail(unsigned pos,uint8_t b){
@@ -164,7 +186,7 @@ static void hub_formant_pack_retire(void){
     if(hf_state<HF_FORMANT)return;   /* an in-flight status still checks the reply's pack */
     hf_leave();
     if(hf_state==HF_FORMANT){
-        for(unsigned k=0;k<27;k++)if(hf_keys&(1u<<k))hf_note(panel_sent[k],0);
+        for(unsigned k=0;k<27;k++)if(hf_keys&(1u<<k))hf_note(HF_SRC_PANEL+k,panel_sent[k],0);
         hf_keys=0;
         hp_formant_retire();
     }
@@ -177,7 +199,9 @@ static void hub_formant_pack_retire(void){
 }
 /* Asked once Buddy Grid speaks (its first AF word), and again after a pack change, so the
    answer is in before Track 8 is tapped. A Rhythm that does not answer stays unverified. */
+static void hf_drain_off(void);
 static void hub_formant_poll(void){
+    hf_drain_off();  /* same link, even if ownership or channel has since changed */
     if(hf_state>=HF_FORMANT && direct.have_pack && direct.pack!=hf_pack)hub_formant_pack_retire();
     if(hf_state==HF_CHECKING && (hf_ext.ext&HF_EXT_SETTINGS_WAIT) && direct.have_pack){
         if(direct_usb_frame(hf_query,sizeof hf_query)){
@@ -238,15 +262,48 @@ static void hf_cc(unsigned cc,unsigned value){
     if(!direct.connected || ch>15 || !plat_midi_out_room(TO_USB))return;
     plat_midi_send(0x0bu|((0xb0u|ch)<<8)|(cc<<16)|(value<<24),TO_USB);
 }
-static void hf_note(unsigned pitch,unsigned velocity){
-    unsigned ch=hf_channel();
-    if(!direct.connected || ch>15 || !plat_midi_out_room(TO_USB))return;
-    plat_midi_send((velocity?9u:8u)|(((velocity?0x90u:0x80u)|ch)<<8)|(pitch<<16)|(velocity<<24),TO_USB);
+/* MIDI note-off is cleanup, not a new musical edit: preserve the channel and
+   pitch of every actually queued attack until its originating source releases.
+   A congested source may miss an attack, but cannot cut another source's note
+   or strand an existing one. Nothing from this queue crosses a USB link reset. */
+static void hf_drain_off(void){
+    struct hf_note_table *t=hf_notes(0);
+    if(!direct.connected || !t || !t->pending)return;
+    for(unsigned i=0;i<HF_SRC_COUNT && t->pending;i++){
+        unsigned route=t->notes[i].route;
+        if(!(route&128u))continue;
+        if(!plat_midi_out_room(TO_USB))return;
+        const unsigned ch=(route&127u)-1u;
+        plat_midi_send(8u|((0x80u|ch)<<8)|((unsigned)t->notes[i].pitch<<16),TO_USB);
+        t->notes[i].route=0;t->pending--;t->used--;
+    }
+    if(!t->used)hf_notes_forget();
+}
+static void hf_note(unsigned source,unsigned pitch,unsigned velocity){
+    if(!direct.connected || source>=HF_SRC_COUNT)return;
+    if(!velocity){
+        struct hf_note_table *t=hf_notes(0);
+        if(!t)return;
+        const unsigned route=t->notes[source].route;
+        if(route && !(route&128u)){
+            t->notes[source].route=(uint8_t)(route|128u);t->pending++;
+        }
+        hf_drain_off();
+        return;
+    }
+    hf_drain_off();
+    const unsigned ch=hf_channel();
+    if(ch>15 || pitch>127 || !plat_midi_out_room(TO_USB))return;
+    struct hf_note_table *t=hf_notes(1);
+    if(!t){direct_status("Track RAM full");return;}
+    if(t->pending || t->notes[source].route)return;
+    plat_midi_send(9u|((0x90u|ch)<<8)|(pitch<<16)|(velocity<<24),TO_USB);
+    t->notes[source].route=(uint8_t)(ch+1);t->notes[source].pitch=(uint8_t)pitch;t->used++;
 }
 static void hf_leave(void){
     if(!(hf_flags&HF_OPEN))return;
     hf_flags&=(uint8_t)~HF_OPEN;
-    for(unsigned k=0;k<25;k++)if(hub_pads&(1u<<k))hf_note(hub_pitch(k,hub_pads_at),0);
+    for(unsigned k=0;k<25;k++)if(hub_pads&(1u<<k))hf_note(HF_SRC_PAD+k,hub_pitch(k,hub_pads_at),0);
     hub_pads=0;
 }
 /* Track 8's values from the project the FM-1 read; the page opens on them. */
@@ -349,8 +406,8 @@ static int hub_formant_event(unsigned status,unsigned key,unsigned v){
             unsigned k=key-24,bit=1u<<k;
             if(v && !(hub_pads&bit)){
                 if(!hub_pads)hub_pads_at=(uint8_t)cb_octave;
-                hub_pads|=bit;hf_note(hub_pitch(k,hub_pads_at),v);
-            }else if(!v && (hub_pads&bit)){hub_pads&=~bit;hf_note(hub_pitch(k,hub_pads_at),0);}
+                hub_pads|=bit;hf_note(HF_SRC_PAD+k,hub_pitch(k,hub_pads_at),v);
+            }else if(!v && (hub_pads&bit)){hub_pads&=~bit;hf_note(HF_SRC_PAD+k,hub_pitch(k,hub_pads_at),0);}
         }
         return 1;
     }
