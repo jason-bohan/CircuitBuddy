@@ -246,7 +246,7 @@ static int rs_send(const uint8_t *body,unsigned len){
     memcpy(msg,direct_prefix,7);memcpy(msg+7,body,len);msg[7+len]=247;
     return direct_usb_frame(msg,len+8u);
 }
-static void rs_digits(uint8_t *o,uint32_t v){for(unsigned i=0;i<8;i++)o[i]=(uint8_t)((v>>(28-4*i))&15u);}
+static void rs_digits(uint8_t *o,uint32_t v){cb_encode_u32_nibbles(o,v);}
 static int rs_header(void){
     uint8_t b[1+8+3+1+8];
     b[0]=1;rs_digits(b+1,0);b[9]=5;b[10]=rs.pack;b[11]=rs.target;b[12]=1;
@@ -277,7 +277,7 @@ static uint8_t rs_wire_byte(void){
         for(unsigned b=0;b<rs.glen;b++){
             uint8_t v=rs_file_byte(rs.pos++);
             rs.grp[b]=v;mask|=(uint8_t)((v>>7)<<b);
-            crc^=v;for(unsigned k=0;k<8;k++)crc=(crc>>1)^((0u-(crc&1))&0xedb88320u);
+            crc=cb_crc32_byte(crc,v);
         }
         rs.crc=crc;rs.gi=1;
         return mask;
@@ -422,11 +422,11 @@ static void rs_poll(void){
     if(c->revision!=rs.revision || c->frames!=rs.frames){direct_fail("Take changed - slot may be partial");return;}
     unsigned before=rs.wire;
     while(rs.wire<rs.wire_len && plat_midi_out_room(TO_USB)){
-        unsigned left=rs.wire_len-rs.wire,cin=left>3?4:4+left;
-        uint32_t pkt=cin|((uint32_t)rs_wire_byte()<<8);
-        if(left>1)pkt|=(uint32_t)rs_wire_byte()<<16;
-        if(left>2)pkt|=(uint32_t)rs_wire_byte()<<24;
-        plat_midi_send(pkt,TO_USB);
+        unsigned left=rs.wire_len-rs.wire;
+        uint8_t b0=rs_wire_byte();
+        uint8_t b1=left>1u?rs_wire_byte():0u;
+        uint8_t b2=left>2u?rs_wire_byte():0u;
+        plat_midi_send(cb_usb_midi_sysex_packet(left,b0,b1,b2),TO_USB);
     }
     if(rs.wire!=before)direct.deadline=plat_ms()+4000;
     if(rs.wire>=rs.wire_len)rs.phase=RS_BLOCK_ACK;

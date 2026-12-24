@@ -2,7 +2,7 @@
 /* Selected primary-kit sample audition/readback. The bars illustrate accepted
  * voice parameters, not audio metering. Knob edits belong to the local audition. */
 static void panel_kit_fx(void){
-    enum { LAYOUT=0x4006, FRAMES=13, STEP_MS=44 };
+    enum { LAYOUT=CB_LAYOUT_KIT_FX, FRAMES=13, STEP_MS=44 };
     static unsigned last=FRAMES+1;
     const unsigned full=panel_last_layout!=LAYOUT;
     const uint32_t age=cb_kit_fx_velocity ? plat_ms()-cb_kit_fx_at : FRAMES*STEP_MS;

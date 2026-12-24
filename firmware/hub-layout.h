@@ -116,11 +116,7 @@ static unsigned hl_new(const struct hl_job *j,unsigned o){
     return o<104?(uint8_t)hl_poly[o-96]:o<152?j->chord[o-104]:j->cgate[o-160];
 }
 static int hl_mine(const struct hl_job *j,unsigned o){return (o>=96 && o<152) || (j->gates && o>=160 && o<208);}
-static uint32_t hl_crc_byte(uint32_t r,unsigned b){
-    r^=b;
-    for(unsigned bit=0;bit<8;bit++)r=(r>>1)^((r&1)?0xEDB88320u:0);
-    return r;
-}
+static uint32_t hl_crc_byte(uint32_t r,unsigned b){return cb_crc32_byte(r,(uint8_t)b);}
 static unsigned hl_read_byte(unsigned i){return direct.header[12+2*i]*16u+direct.header[13+2*i];}
 static uint32_t hl_read_word(unsigned at){
     return hl_read_byte(at)|hl_read_byte(at+1)<<8|hl_read_byte(at+2)<<16|(uint32_t)hl_read_byte(at+3)<<24;
@@ -281,9 +277,9 @@ static void hub_layout_kit_state(unsigned v){
 /* Same cancellation on actual MIDI Start or Continue; already-written tries finish. */
 static void hub_layout_clock(unsigned status){
     struct hl_job *j=hl_job();
-    if(j && (j->want==3 || j->want==6) && (status==250 || status==251 || status==252))
+    if(j && (j->want==3 || j->want==6) && (status==CB_MIDI_RT_START || status==CB_MIDI_RT_CONTINUE || status==CB_MIDI_RT_STOP))
         j->transport_edge=1;
-    if(status==250 || status==251)hl_retire_prewrite();
+    if(status==CB_MIDI_RT_START || status==CB_MIDI_RT_CONTINUE)hl_retire_prewrite();
 }
 /* The automatic layout follows the saved project file and yields to ordinary
    SD work. Retire a pre-write attempt, not the intent to restore the current

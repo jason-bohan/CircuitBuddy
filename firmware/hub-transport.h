@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+#include "cb-protocol.h"
 /* FM-1 Play on the hub (#729): the FM-1 hosts the Rhythm and no laptop bridge runs.
 
    Over the bridge, FM-1 Play sends AF 117 2 and web/jacquard-live.js transport() starts the
@@ -99,13 +100,13 @@ static void hub_transport_poll(void){
 /* The link was reset (direct-rhythm.h direct_poll_link), even if it is up again at once: the lead
    and a pending Stop belong to the old connection, so nothing more goes out on the new one. */
 static void hub_transport_forget(void){
-    if(ht_lead==HT_LEAD){ht_local(252);cb_led_last_transport=0;}
+    if(ht_lead==HT_LEAD){ht_local(CB_MIDI_RT_STOP);cb_led_last_transport=0;}
     ht_lead=HT_IDLE;
 }
 /* A realtime byte from the Rhythm; 1 when the FM-1 leads and it is not passed on. */
 static int hub_transport_in(unsigned status){
-    if(!ht_lead){if(status==252)cb_led_last_transport=0;return 0;}   /* its Stop beats older clocks */
-    if(status==252){if(ht_lead==HT_STOPPING)ht_lead=HT_IDLE;else ht_end(0);}   /* the Rhythm's own Stop */
+    if(!ht_lead){if(status==CB_MIDI_RT_STOP)cb_led_last_transport=0;return 0;}   /* its Stop beats older clocks */
+    if(status==CB_MIDI_RT_STOP){if(ht_lead==HT_STOPPING)ht_lead=HT_IDLE;else ht_end(0);}   /* the Rhythm's own Stop */
     return 1;
 }
 /* Test probe "hub_transport_lead". */

@@ -4,9 +4,9 @@
 static const uint16_t mixer_palette[8]={BUDDY_SLOT_PALETTE(MIXER_RGB)};
 #undef MIXER_RGB
 static void panel_fm1_settings(void){
-    if(panel_last_layout!=0x4001){
+    if(panel_last_layout!=CB_LAYOUT_FM1_SETTINGS){
         lcd_fill(0,0,240,240,C_BLACK);
-        panel_last_layout=0x4001;
+        panel_last_layout=CB_LAYOUT_FM1_SETTINGS;
         panel_header("FM-1","SETTINGS",P_SKY,"");
         panel_title("FM-1 settings","");
         panel_keys(PK("SEL","Change",P_SKY),PK("TURN","Select",P_SKY),PK("HOME","Back",0));
@@ -31,10 +31,10 @@ static void panel_master_mixer(void){
     if(mixer_open==CB_OVERLAY_SETTINGS){panel_fm1_settings();return;}
     static const char *const engine[]={"Empty","Drum kit","WTS","Resample","Bass","Chord","FM","Organ","Formant"};
     static unsigned previous_strip[8],previous_return,previous_notice;
-    unsigned full=panel_last_layout!=0x4000;
+    unsigned full=panel_last_layout!=CB_LAYOUT_MIXER;
     if(full){
         lcd_fill(0,0,240,240,C_BLACK);
-        panel_last_layout=0x4000;
+        panel_last_layout=CB_LAYOUT_MIXER;
         panel_header("BUDDY","MIXER",P_MINT,"RHYTHM OUT");
         panel_title("Master mixer","PAN: WTS 3-8");
     }

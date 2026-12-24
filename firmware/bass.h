@@ -152,9 +152,9 @@ static void bass_downbeat(void){
     for(unsigned s=0;s<BASS_SLOTS;s++)bass_lane[s].origin=0;
 }
 static void bass_clock(unsigned status){
-    if(status==250){bass_pulses=0;bass_start_pending=1;bass_downbeat();return;}
-    if(status==252){bass_clock_seen=0;bass_start_pending=0;return;}
-    if(status!=248)return;
+    if(status==CB_MIDI_RT_START){bass_pulses=0;bass_start_pending=1;bass_downbeat();return;}
+    if(status==CB_MIDI_RT_STOP){bass_clock_seen=0;bass_start_pending=0;return;}
+    if(status!=CB_MIDI_RT_CLOCK)return;
     unsigned now=plat_ms(),delta=now-bass_last_clock;
     if(bass_clock_seen && delta>=8 && delta<=100)bass_period+=(delta*264.6f-bass_period)*.12f;
     bass_last_clock=now;bass_clock_seen=1;
