@@ -38,6 +38,10 @@ uint32_t plat_ms(void){return 1000;}
 uint32_t plat_xruns(void){return 0;} /* This isolated panel harness renders no audio. */
 static uint32_t test_usb_session=1;
 uint32_t plat_usb_session(void){return test_usb_session;}
+/* The isolated panel models a computer connection unless a test explicitly
+   changes modes. The real served-host transition is covered by HubMixerChain. */
+static int test_usb_mode=USBH_OFF;
+int plat_usb_host_state(void){return test_usb_mode;}
 void plat_midi_send(uint32_t pkt,uint32_t to){(void)pkt;(void)to;}
 uint32_t plat_midi_out_room(uint32_t to){(void)to;return 0;}
 
@@ -159,6 +163,24 @@ static void track_two_route(void){
     assert(target_count(0,0)==3 && target_count(track_eight,0)==4 && target_count(track_two,57)==1);
 }
 
+static void rack_source_guard(void){
+    uint8_t rack[28]={125,67,66,87,1,1,1,2,1,1};
+    rack[10]=4; /* the bridge's Track 3 Bass assignment */
+    assert(app_sysex(rack,sizeof rack));
+    assert(cb_rack_bridge && cb_rack[6]==4);
+    unsigned revision=cb_rack_revision;
+    rack[10]=7;
+    test_usb_mode=USBH_LOOKING;
+    assert(app_sysex(rack,sizeof rack));
+    assert(cb_rack[6]==4 && cb_rack_revision==revision);
+    test_usb_mode=USBH_CONNECTED;
+    assert(app_sysex(rack,sizeof rack));
+    assert(cb_rack[6]==4 && cb_rack_revision==revision);
+    test_usb_mode=USBH_OFF;
+    assert(app_sysex(rack,sizeof rack));
+    assert(cb_rack_bridge && cb_rack[6]==7 && cb_rack_revision!=revision);
+}
+
 int main(void){
     struct cb_arp_overlay panel={0};
     unsigned slot=1,other=2;
@@ -224,5 +246,6 @@ int main(void){
     assert(bass_lane[bass_slot].patch.arp==2 && packets==3); /* local, no bridge write */
     assert(cb_arp_close(&panel) && bass_lane[bass_slot].patch.arp==2);
     track_two_route();
+    rack_source_guard();
     return 0;
 }
