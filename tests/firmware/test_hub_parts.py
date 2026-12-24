@@ -513,15 +513,53 @@ class HubParts(unittest.TestCase):
         self.assertIn(0xAA, [s for s, _, _ in rig.sent], "Buddy Grid sent its held-step select")
         self.assertFalse(result.failures, "\n".join(result.failures))
 
-    def test_a_resample_track_keeps_no_part(self):
+    def test_assigned_resample_note_grid_draws_part_and_returns_to_audio_page(self):
         rig = HubRig()
         rig.rhythm_tap(SAMPLE)
         rig.rhythm_tap(2)
-        rig.fm1("spin SELECT 1", "tap SEL")  # WTS -> Resample
+        rig.fm1("spin SELECT 1", "wait 100", "tap SEL")  # WTS -> Resample
         rig.expect("track_kind3", 3)
         rig.rhythm_tap(NOTE)
+        rig.expect("cb_page", CB_ROLL)
         tap(rig, 0)
-        rig.expect("hub_part_notes", 0)
+        rig.expect("hub_part_notes", 1)
+        clocks(rig, 8, start=True)
+        rig.expect("hub_part_plays", 0)  # empty sample slot has no audible hit yet
+        stop(rig)
+        rig.rhythm_tap(SAMPLE)
+        rig.expect("cb_page", 6)
+        rig.expect("take_slot", 0)
+        result = rig.run()
+        self.assertFalse(result.failures, "\n".join(result.failures))
+
+    def test_resample_rec_records_keys_without_replacing_audio(self):
+        rig = HubRig()
+        rig.rhythm_tap(SAMPLE)
+        rig.rhythm_tap(2)
+        rig.fm1("spin SELECT 1", "wait 100", "tap SEL")
+        rig.fm1("tap ENV", "key 0 down")   # capture a test tone, not a phrase
+        rig.wait(250)
+        rig.fm1("key 0 up", "tap ENV")
+        rig.expect("cb_page", 6)
+        rig.fm1("tap REC")
+        rig.expect("hub_part_rec", 1)
+        clocks(rig, 4, start=True)
+        rig.expect("hub_part_rec", 3)
+        rig.fm1("key 0 down")
+        clocks(rig, 12)
+        rig.fm1("key 0 up")
+        rig.expect("hub_part_notes", 1)
+        rig.rhythm_pad(24)
+        clocks(rig, 6)
+        rig.rhythm_pad(24, 0)
+        rig.expect("hub_part_notes", 2)
+        stop(rig)
+        clocks(rig, 30, start=True)
+        rig.expect("hub_part_plays", 4)
+        stop(rig)
+        rig.rhythm_tap(NOTE)
+        rig.expect("cb_page", CB_ROLL)
+        rig.expect("take_slot", 0)
         result = rig.run()
         self.assertFalse(result.failures, "\n".join(result.failures))
 

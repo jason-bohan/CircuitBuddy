@@ -129,7 +129,7 @@ static int hp_plays(unsigned slot){
     if(slot<2 || slot>7)return 0;
     unsigned kind=track_kind[slot-2];
     if(slot==7 && !kind)return hub_formant_owns();       /* the Rhythm's Formant on Track 8 */
-    return kind==1 || kind==2 || (kind>=4 && kind<=7);   /* 1: Drum Kit, the Rhythm's tracks */
+    return kind>=1 && kind<=7;   /* 1: Drum Kit, the Rhythm's tracks */
 }
 static int hp_add(struct hp_part *p,struct hp_note n){
     unsigned page=p->count/HP_NOTES_PAGE;
@@ -411,6 +411,10 @@ static void hp_undo(struct hp_dir *d,unsigned slot){
     hp_undo_at=(uint8_t)slot;direct_status("Undo at next bar");
 }
 /* An FM-1 REC gesture (AF 117: 1 tap, 3 REC+PLAY, 6 hold) on the hub; 1 when handled here. */
+static int hp_sample_rec_busy(unsigned slot){
+    struct hp_dir *d=hp_table(0);
+    return d && d->rec_slot==slot && d->rec_state!=HP_IDLE;
+}
 static int hp_rec(unsigned slot,unsigned v);
 static int hp_gesture(unsigned v){return hp_rec(cb_slot_number,v);}
 static int hp_hub_connected(void){return direct.connected;}
@@ -425,6 +429,7 @@ static int hp_rec(unsigned slot,unsigned v){
         if(cb_page==CB_ROLL && hub_focus==slot && !(slot==1 && track_two_bass_armed))hp_show(slot,127);
         return 1;
     }
+    if(slot>=2 && track_kind[slot-2]==3 && track_capture && track_focus==slot-2){direct_status("Finish sampling first");return 1;}
     if(hpf_busy()){direct_status("Saving parts");return 1;}
     if(hpf_recall_reading()){direct_status("Loading parts - try again");return 1;}
     if(v!=6)hpf_cancel_deferred_recall();
@@ -440,6 +445,7 @@ static int hp_rec(unsigned slot,unsigned v){
    focused part on attack. Release follows its captured recording source. */
 static void hp_key(unsigned slot,unsigned pitch,unsigned velocity,unsigned source){
     if(direct.parts_parked || source>=HF_SRC_PART)return;
+    if(velocity && slot>=2 && slot<=7 && track_kind[slot-2]==3 && track_capture && track_focus==slot-2)return;
     struct hp_dir *d=hp_table(0);
     if(d && velocity && d->rec_state==HP_INPUT && d->rec_slot==slot){
         /* REC + PLAY's first key (engine-slots.js inputTrigger): the Rhythm starts if it is stopped,
@@ -615,6 +621,11 @@ static int hp_event(unsigned status,unsigned key,unsigned v){
         // can be blank after a saved CB Parts load; it must not overwrite
         // the roll we just hydrated with hp_show(). Keep its window fields.
         if(key<32 || key==100)return 1;
+        /* Buddy Grid's extra-slot Note entry emits AD 104 (base) and
+           107 (pin), not necessarily a completed native WTS snapshot. */
+        if((key==104 || (key==101 && v==1)) && hub_focus>=2 && track_kind[hub_focus-2]==3 && cb_page==CB_RESAMPLE && !cb_track_fx){
+            cb_roll_present=1;cb_enter(CB_ROLL);hp_show(hub_focus,127);
+        }
         if(key==101){if(v==1 && !cb_roll_present)hp_show(hub_focus,127);return 1;}
         if(key==103){hp_drop_focus();return 0;}                         /* leaving the Note grid: app.c closes the roll */
         if(key==107){
@@ -755,6 +766,15 @@ static void hp_clock(unsigned status){
         for(unsigned i=0;i<p->count;i++){
             struct hp_note n=*hp_at(p,i);
             if(n.step*6u!=t)continue;
+            /* Resample is one-shot: the next hit retriggers the PCM, regardless of
+               previous note gate lengths. Never exhaust the synth voice slots. */
+            if(s>=2 && track_kind[s-2]==3){
+                if(track_clips[s-2].frames && !(track_capture && track_focus==s-2)){
+                    hub_note_scan(s,n.pitch,n.velocity,0,HF_SRC_PART);
+                    if(!++d->plays_lo)d->plays_hi++;
+                }
+                continue;
+            }
             for(unsigned v=0;v<HP_VOICES;v++)if(!p->voices[v].pitch){
                 p->voices[v]=(struct hp_voice){(uint8_t)(n.pitch|(hub_local_synth(s)?HP_LOCAL_GATE:0u)),n.gate?n.gate:1};
                 hub_note_scan(s,n.pitch,n.velocity,hp_wts(s)?hp_scan_get(p,i):0,HF_SRC_PART+v);
