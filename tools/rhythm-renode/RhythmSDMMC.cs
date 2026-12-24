@@ -59,7 +59,7 @@ namespace Antmicro.Renode.Peripherals.SD
                 lastCmd = value & 0x3Fu;
                 commandGeneration++;
                 if(lastCmd == 17 || lastCmd == 18) DmaReadSeeded = false;
-                if(lastCmd == 24 || lastCmd == 25) writtenSectors.Add(lastArg);
+                if(lastCmd == 24 || lastCmd == 25) { writtenSectors.Add(lastArg); if(writeStacks++ < 6) LogCaller(); }
                 if(lastCmd == 17 || lastCmd == 18 || lastCmd == 24 || lastCmd == 25)
                     this.Log(LogLevel.Info, "SDCMD {0:F3} {1} 0x{2:X}", machine.ElapsedVirtualTime.TimeElapsed.TotalMilliseconds, lastCmd, lastArg);
             }
@@ -246,6 +246,33 @@ namespace Antmicro.Renode.Peripherals.SD
                 this.Log(LogLevel.Info, "SDDIR {0:F3} 0x{1:X} \"{2}\" {3} {4} attr 0x{5:X2}", machine.ElapsedVirtualTime.TimeElapsed.TotalMilliseconds,
                     lastArg, lfn.Length > 0 ? lfn : shortName, length, cluster, attr);
                 lfn = "";
+            }
+        }
+
+        // The main chip's PC, LR and the code addresses on its stack at the run's first few card writes, as
+        // "SDSTACK ms pc lr addrs": which firmware path writes the card (addresses only).
+        private int writeStacks;
+        private void LogCaller()
+        {
+            foreach(var cpu in machine.SystemBus.GetCPUs())
+            {
+                var get = cpu.GetType().GetMethod("GetRegisterUnsafe", new[] { typeof(int) });
+                if(get == null) continue;
+                System.Func<int, ulong> reg = r =>
+                {
+                    var v = get.Invoke(cpu, new object[] { r });
+                    return (ulong)v.GetType().GetProperty("RawValue").GetValue(v);
+                };
+                var sp = (ulong)reg(13);
+                var sb = new System.Text.StringBuilder();
+                for(var i = 0; i < 96; i++)
+                {
+                    var w = machine.SystemBus.ReadDoubleWord(sp + (ulong)(4 * i));
+                    if(w >= 0x08010000 && w < 0x08200000 && (w & 1) != 0) sb.AppendFormat(" s{0:x8}", w);
+                }
+                this.Log(LogLevel.Info, "SDSTACK {0:F3} cmd {1} 0x{2:X} pc {3:x8} lr {4:x8}{5}", machine.ElapsedVirtualTime.TimeElapsed.TotalMilliseconds,
+                    lastCmd, lastArg, (ulong)cpu.PC, reg(14), sb);
+                return;
             }
         }
 
