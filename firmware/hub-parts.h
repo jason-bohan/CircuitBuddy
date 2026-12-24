@@ -248,6 +248,15 @@ static void hp_rec_state(struct hp_dir *d,unsigned slot,unsigned state){
     if(cb_page==CB_ROLL && hub_focus==slot)hp_show(slot,127);
     cb_dirty=1;
 }
+/* A confirmed pack boundary retires only the old hosted Formant route while its
+   channel is still known. Other tracks and their saved parts are not touched. */
+static void hp_formant_retire(void){
+    struct hp_dir *d=hp_table(0);
+    if(!d || !hub_formant_owns())return;
+    hp_off(7,&d->parts[6],1);
+    if(d->rec_slot==7 && d->rec_state!=HP_IDLE)hp_rec_state(d,7,HP_IDLE);
+    if(hub_focus==7)hp_drop_focus();
+}
 static int hp_can_undo(struct hp_dir *d,unsigned slot){
     const struct hp_part *p=&d->parts[slot-1];
     return d->undo_slot==slot && d->undo_count!=HP_NONE && ((hp_pass&HP_PASS_REPLACE) || d->undo_count<=p->count) &&

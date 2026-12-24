@@ -1130,6 +1130,8 @@ static void cb_update_panel_leds(void){
 }
 static uint8_t cb_module_view;
 static void modules_reply(const uint8_t *p,unsigned n);
+/* Actual pitches sent by the panel keys, retained across octave or route changes. */
+static uint8_t panel_sent[27];
 #include "direct-rhythm.h"
 #include "hub-engines.h"
 #include "hub-formant.h"
@@ -1356,7 +1358,7 @@ static void cb_input(void){
     for(unsigned k=0;k<27;k++)if(keys&(1u<<k))cb_velocity[k]=touch_vel(k);
     bp_input(plat_enc(EN_PRESET),keys,!mixer_open && !vz_is_open() && !t2_pick_phase && !packs_input && !cb_track_fx && !cb_arp_is_open());
     cb_panel_synth_keys(keys);
-    static uint8_t sent[27],bass_key_slot[27],bass_key_pitch[27];
+    static uint8_t bass_key_slot[27],bass_key_pitch[27];
     for(unsigned k=0;k<27;k++){
         unsigned now=cb_bass_view(cb_page) && (keys&(1u<<k))?bass_slot+1:0;
         if(bass_key_slot[k]!=now){
@@ -1369,19 +1371,19 @@ static void cb_input(void){
         unsigned down=(cb_page==CB_FORMANT || cb_page==CB_ORGAN || cb_page==CB_BASS || cb_page==CB_CHORD || cb_page==CB_FM || cb_page==CB_SYNTH || cb_page==CB_FX || cb_page==CB_ROLL || (cb_page==CB_RESAMPLE && !cb_record)) && (keys&(1u<<k));
         if(cb_sample_mode==CB_VOICE_SYNTH && wts_focus==0 &&
            (track_two_bass_armed || (track_two_blocked_keys&(1u<<k))))down=0;
-        if(down && !sent[k]){
+        if(down && !panel_sent[k]){
             if(cb_page==CB_SYNTH || cb_page==CB_FX || cb_page==CB_ROLL)wts_hit_scan[wts_focus][cb_octave*12+k]=0;
-            sent[k]=(uint8_t)(29+cb_octave*12+k);
+            panel_sent[k]=(uint8_t)(29+cb_octave*12+k);
             unsigned vel=cb_velocity[k]?cb_velocity[k]:1;
-            plat_midi_send(9u|(0x9eu<<8)|((unsigned)sent[k]<<16)|(vel<<24),TO_USB);
-            hp_key(sent[k],vel);
+            plat_midi_send(9u|(0x9eu<<8)|((unsigned)panel_sent[k]<<16)|(vel<<24),TO_USB);
+            hp_key(panel_sent[k],vel);
             /* On the hub the Rhythm's Formant plays the FM-1 keys on Track 8, as the bridge routes them. */
-            if(cb_formant_view(cb_page) && hub_formant_owns()){hf_note(sent[k],vel);hf_keys|=1u<<k;}
-        }else if(!down && sent[k]){
-            plat_midi_send(8u|(0x8eu<<8)|((unsigned)sent[k]<<16),TO_USB);
-            hp_key(sent[k],0);
-            if(hf_keys&(1u<<k)){hf_note(sent[k],0);hf_keys&=~(1u<<k);}
-            sent[k]=0;
+            if(cb_formant_view(cb_page) && hub_formant_owns()){hf_note(panel_sent[k],vel);hf_keys|=1u<<k;}
+        }else if(!down && panel_sent[k]){
+            plat_midi_send(8u|(0x8eu<<8)|((unsigned)panel_sent[k]<<16),TO_USB);
+            hp_key(panel_sent[k],0);
+            if(hf_keys&(1u<<k)){hf_note(panel_sent[k],0);hf_keys&=~(1u<<k);}
+            panel_sent[k]=0;
         }
     }
     static unsigned transport_used,transport_scope,rec_blocked;
