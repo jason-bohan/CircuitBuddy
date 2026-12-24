@@ -86,7 +86,7 @@ def card_repl(image: str, size: int) -> str:
 
 def build_resc(stage: Path, out: Path, boot_ms: int, ports: str, wsl: bool, stand_in: bool = False,
                scenario: str = "default", card: bool = False, raw: bool = False, ready_every_boot: bool = False,
-               dsp_words=(), sample_requests: bool = False, core_words=(), link_port: int = 0, hits=()) -> str:
+               dsp_words=(), sample_requests: bool = False, core_words=(), link_port: int = 0, hits=(), pots=()) -> str:
     p = to_wsl_path if wsl else str
     s, o, h = p(stage), p(out), p(HERE)
     model, log = ("RhythmDspStandIn.cs", "stand-in.txt") if stand_in else ("RhythmDspRecorder.cs", "trace.txt")
@@ -134,6 +134,7 @@ sysbus.cpu SP 0x20050000
 sysbus.cpu PC 0x8069589
 {hooks}python "import sys; sys.path.insert(0, '{s}'); sys.path.insert(0, '{h}')"
 python "HIT_ADDRS = {list(hits)!r}"
+python "POT_EVENTS = {list(pots)!r}"
 python "execfile('{h}/dsp_trace_session.py')"
 python "run_dsp_capture(self.Machine, '{o}/{log}', '{o}/summary.json', boot_ms={boot_ms}, scenario='{scenario}'{raw_arg})"
 quit
@@ -184,7 +185,8 @@ def run(args) -> int:
                                 bool(args.card), args.raw, args.ready_every_boot,
                                 [parse_dsp_word(w) for w in args.dsp_word], args.sample_requests,
                                 [parse_dsp_word(w) for w in args.core_word], args.link,
-                                [int(x, 16) for x in args.hit]), encoding="utf-8")
+                                [int(x, 16) for x in args.hit],
+                                [tuple(int(v) for v in x.split('=')) for x in args.pot]), encoding="utf-8")
     if wsl:
         cmd = ["wsl", "bash", "-c", f"cd {to_wsl_path(stage)} && {args.renode} --disable-xwt --plain --console {to_wsl_path(resc)}"]
     else:
@@ -656,6 +658,8 @@ def main(argv=None) -> int:
     r.add_argument("--sample-requests", action="store_true",
                    help="with --stand-in: answer the sample requests (0B:72F8, 0B:71D0..71D3) as the emulated cores do "
                         "(RhythmDspStandIn.AnswerSampleRequests)")
+    r.add_argument("--pot", action="append", default=[], metavar="WHICH=VALUE",
+                   help="diagnosis: after the boot, call the stock pot event once (0 = Master Filter, 1 = Master Volume, 0..255)")
     r.add_argument("--hit", action="append", default=[], metavar="ADDR",
                    help="count the main chip's executions of this address (hex, repeatable): summary hits")
     r.add_argument("--link", type=int, default=0, metavar="PORT",

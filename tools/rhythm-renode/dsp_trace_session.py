@@ -192,6 +192,37 @@ SCENARIOS = {"default": default_scenario, "catalogue": catalogue_scenario, "trac
 PANEL_SCENARIOS = ("panelsweep", "adcsweep")
 
 
+POT_THUNK = 0x080295DD    # stock 7474: the pot entry of the panel event thunks (button +0, pot +12, pressure +24, encoder +36)
+POT_CTX = 0x2004EA40      # the context the panel events pass (seen at the pressure thunk)
+
+
+def inject_pot(machine, server, which, value, budget_ms=200):
+    from Antmicro.Renode.Peripherals.CPU import RegisterValue
+    rv = lambda v: RegisterValue.Create(v & 0xFFFFFFFF, 32)
+    cpu = machine["sysbus.cpu"]
+    regs = {r: int(cpu.GetRegisterUnsafe(r).RawValue) for r in (0, 1, 2, 3, 12, 14, 25)}   # r0-r3, r12, lr, xPSR
+    back = int(cpu.PC.RawValue)
+    done = []
+    def on_return(c, pc):
+        if done:
+            return
+        for r, v in regs.items():
+            c.SetRegisterUnsafe(r, rv(v))
+        done.append(server.ms)
+    cpu.AddHook(back, on_return)
+    cpu.SetRegisterUnsafe(0, rv(which))
+    cpu.SetRegisterUnsafe(1, rv(value))
+    cpu.SetRegisterUnsafe(2, rv(POT_CTX))
+    cpu.SetRegisterUnsafe(14, rv(back | 1))
+    cpu.PC = rv(POT_THUNK & ~1)
+    for _ in range(budget_ms // 5):
+        server.tick(5)
+        if done:
+            break
+    cpu.RemoveHooksAt(back)
+    return {"which": which, "value": value, "from_pc": "%08x" % back, "returned_ms": done[0] if done else None}
+
+
 def run_dsp_capture(machine, trace_path, summary_path, boot_ms=6000, scenario=None, raw_path=None):
     if isinstance(scenario, str):
         scenario = SCENARIOS[scenario]()
@@ -207,8 +238,10 @@ def run_dsp_capture(machine, trace_path, summary_path, boot_ms=6000, scenario=No
         hits = {}
         def _hit_hook(addr):
             def hook(cpu, pc):
-                h = hits.setdefault("%08x" % addr, [0, server.ms])
+                h = hits.setdefault("%08x" % addr, [0, server.ms, []])
                 h[0] += 1
+                if len(h[2]) < 8:   # r0..r3 at the first hits, with the time (ms)
+                    h[2].append([server.ms] + ["%08x" % int(cpu.GetRegisterUnsafe(r).RawValue) for r in range(4)])
             return hook
         for addr in globals().get("HIT_ADDRS", []):
             machine["sysbus.cpu"].AddHook(addr, _hit_hook(addr))
@@ -219,6 +252,11 @@ def run_dsp_capture(machine, trace_path, summary_path, boot_ms=6000, scenario=No
             server.tick(10)
             pcs.append([server.ms, "%08x" % int(cpu.PC.RawValue), int(recorder.BytesTransferred)])
         summary["boot_pcs"] = pcs
+        # --pot WHICH=VALUE (diagnosis): call the stock pot event thunk once each, from where the CPU stands after the boot
+        # (normally the idle loop), as the panel would after a pot moved; the caller-saved registers come back on return
+        for which, value in globals().get("POT_EVENTS", []):
+            recorder.Mark("pot %d=%d" % (which, value))
+            summary.setdefault("pots", []).append(inject_pot(machine, server, which, value))
         recorder.Mark("usb enumerate")
         summary["enum"] = server.enumerate_midi()
         server.pump(50, 5)
