@@ -15,8 +15,8 @@
      back, and restarts the module (05);
    - a Start, or the kit leaving the front or arming, before the first write stops the try until
      the idle kit comes back; a try that has written always finishes.
-   If anything fails after the first write, it reloads the card's module (06 00, 06 01 1),
-   as the bridge does.
+   After a failed staged write, open the card module picker (06 00). A confirmed picker
+   lets the owner choose Buddy Grid by name; neither route guesses a physical pad.
 
    The CRC: the loader checks the CRC-32 of the whole image (with its CRC word zeroed).
    Only the 64-byte table at offset 32 changes, so the new CRC is the old one XOR the raw
@@ -32,8 +32,8 @@
    Memory: the saved layout and the job page index are the only static RAM (12 bytes); the
    job's state lives in a page leased from the Resample pool while it runs (hub-parts.h). */
 enum { HL_IDLE, HL_STATUS, HL_META, HL_LIVE1, HL_LIVE2, HL_HEADER, HL_OLD1, HL_OLD2, HL_EXT, HL_WRITE, HL_CHECK1,
-       HL_CHECK2, HL_XCHK, HL_CHECK3, HL_RESTART, HL_UNDO, HL_RESULT, HL_DRAIN,
-       HL_DRAIN_RESTART, HL_PROJECT_PICKER };
+       HL_CHECK2, HL_XCHK, HL_CHECK3, HL_RESTART, HL_RESULT, HL_DRAIN,
+       HL_DRAIN_RESTART, HL_RECOVERY_PICKER };
 enum { HL_GO_CR = 7, HL_WTS = 8 };   /* the job's want for Go CR, and for Track 2's WTS bar 1 on track 7 */
 enum { HL_HAVE=1, HL_TRIED=2, HL_PLACED=4, HL_KIT=8, HL_WROTE=16, HL_BOUND=32 };   /* WROTE: this link's try reached a write */
 static uint8_t hl_saved[9];          /* the 8 pad positions, then the shape */
@@ -137,23 +137,17 @@ static int hl_write(struct hl_job *j,unsigned offset,const uint8_t *b,unsigned n
     if(!direct_usb_frame(m,11+2*n))return 0;
     j->dirty=1;return 1;
 }
-static void hl_fail(struct hl_job *j){
-    if(j->step==HL_RESULT){hl_end();direct_status("WTS write not confirmed");return;}   /* the module runs the new table */
-    if(j->step>=HL_WRITE && j->step!=HL_UNDO){   /* the module is stopped: reload the card's own */
-        static const uint8_t stop[]={240,0,32,41,0,96,6,0,247};
-        direct_usb_frame(stop,sizeof stop);
-        j->step=HL_UNDO;j->at=(uint16_t)plat_ms();
-        return;
-    }
-    hl_end();
-}
-/* A stale staged image must never execute its old table. If a first
+/* A failed staged image must never execute its unverified table. If a first
    04 was sent, request the existing module picker. Even a confirmed open
    picker does not identify Buddy Grid's pad, so the owner selects the card module. */
-static void hl_project_drained(struct hl_job *j){
+static void hl_recover(struct hl_job *j){
     if(!j->dirty){hl_end();return;}
-    j->step=HL_PROJECT_PICKER;j->sent=0;j->at=(uint16_t)plat_ms();
-    direct_status("Project changed - restoring module");
+    j->step=HL_RECOVERY_PICKER;j->sent=0;j->k=0;j->at=(uint16_t)plat_ms();j->live=j->at;
+    direct_status("Checking module recovery");
+}
+static void hl_fail(struct hl_job *j){
+    if(j->step==HL_RESULT){hl_end();direct_status("WTS write not confirmed");return;}   /* the module runs the new table */
+    hl_recover(j);
 }
 /* A queued/applied project or confirmed pack edge invalidates even explicit
    Go CR, REC and WTS preflight. A queued request is not an applied identity.
@@ -162,15 +156,15 @@ static void hub_layout_project_edge(void){
     if(hl_flags&HL_HAVE)hl_flags|=HL_BOUND;
     hl_flags&=(uint8_t)~(HL_TRIED|HL_PLACED);
     struct hl_job *j=hl_job();
-    if(!j || j->step==HL_DRAIN || j->step==HL_DRAIN_RESTART || j->step==HL_UNDO ||
-       j->step==HL_PROJECT_PICKER)return;
+    if(!j || j->step==HL_DRAIN || j->step==HL_DRAIN_RESTART ||
+       j->step==HL_RECOVERY_PICKER)return;
     if(j->step==HL_RESTART && j->sent){
         /* Already sent cannot be undone. The reply must not launch old PLAY. */
         j->step=HL_DRAIN_RESTART;j->dirty=0;return;
     }
     if(j->step==HL_RESULT)j->dirty=0;  /* the old restart already happened */
     if(j->sent){j->step=HL_DRAIN;return;}
-    hl_project_drained(j);
+    hl_recover(j);
 }
 /* A confirmed project change retires the old project's saved layout.
    When the old layout was custom, restore the default only after this
@@ -294,22 +288,17 @@ static void hub_layout_poll(void){
         return;
     }
     const uint16_t waited=(uint16_t)((uint16_t)plat_ms()-j->at);
-    if(j->step==HL_DRAIN){if(waited>1200)hl_project_drained(j);return;}
+    if(j->step==HL_DRAIN){if(waited>1200)hl_recover(j);return;}
     if(j->step==HL_DRAIN_RESTART){if(waited>1200)hl_end();return;}
-    if(j->step==HL_PROJECT_PICKER){
-        if(j->sent){
-            if(waited>1200){hl_end();direct_status("Module recovery not confirmed");}
-            return;
-        }
+    if(j->step==HL_RECOVERY_PICKER){
+        if(waited>1200){hl_end();direct_status("Module recovery not confirmed");return;}
+        if(j->sent)return;
         if(direct.job!=DR_IDLE || direct.file_open || direct.close_pending || direct.quiet)return;
-        static const uint8_t open[]={240,0,32,41,0,96,6,0,247};
-        if(direct_usb_frame(open,sizeof open)){j->sent=1;j->at=(uint16_t)plat_ms();}
-        return;
-    }
-    if(j->step==HL_UNDO){
-        if(waited<350)return;
-        static const uint8_t reload[]={240,0,32,41,0,96,6,1,1,247};
-        if(direct_usb_frame(reload,sizeof reload))hl_end();
+        /* The immediate Open reply may be LD_SCAN. Poll the status only,
+           never reopen or choose a pad; the total deadline remains fixed. */
+        if(j->k && (uint16_t)((uint16_t)plat_ms()-j->live)<80)return;
+        const uint8_t q[]={240,0,32,41,0,96,6,j->k?127:0,247};
+        if(direct_usb_frame(q,sizeof q)){j->sent=1;j->k=1;}
         return;
     }
     if(j->sent){if(waited>1200)hl_fail(j);return;}
@@ -369,9 +358,10 @@ static int hub_layout_frame(unsigned n){
         if(h[6]!=127)return 0;
         hl_end();return 1;
     }
-    if(j->step==HL_PROJECT_PICKER){
-        if(h[6]!=6)return 0;
-        const unsigned picking=n>=9 && h[7]==2 && h[8]==4;
+    if(j->step==HL_RECOVERY_PICKER){
+        if(h[6]!=6 || n!=14)return 0;
+        if(h[7]==1 && h[8]==4){j->sent=0;j->live=(uint16_t)plat_ms();return 1;}
+        const unsigned picking=h[7]==2 && h[8]==4 && h[10]>0 && h[10]<=32 && h[12]==1;
         hl_end();direct_status(picking?"Select Buddy Grid to recover":"Module recovery not confirmed");return 1;
     }
     if(j->step==HL_RESTART){
@@ -396,7 +386,7 @@ static int hub_layout_frame(unsigned n){
        the current transaction. The same-address drain uses this too. */
     if(n<12 || h[7] || h[8] || h[9] ||
        h[10]!=(uint8_t)(j->address>>7) || h[11]!=(uint8_t)(j->address&127))return 0;
-    if(j->step==HL_DRAIN){hl_project_drained(j);return 1;}
+    if(j->step==HL_DRAIN){hl_recover(j);return 1;}
     j->sent=0;
     if(n!=76){hl_fail(j);return 1;}
     switch(j->step){

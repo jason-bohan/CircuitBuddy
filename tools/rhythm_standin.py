@@ -239,7 +239,7 @@ def sdk_answer(model, msg, channels, pack):
             model.picker = False
         picking = getattr(model, "picker", False)
         # 06 <phase> <mode> <fresh> <count> <pick> <result> <bad>: phase 2 choosing, mode 4 the picker.
-        return [sdk_reply(0x06, [2 if picking else 0, 4 if picking else active(model)[0], 0, 0, 0, 0, 0])]
+        return [sdk_reply(0x06, [2 if picking else 0, 4 if picking else active(model)[0], 0, int(picking), 0, int(picking), 0])]
     return []
 
 

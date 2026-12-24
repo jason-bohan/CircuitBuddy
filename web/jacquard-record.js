@@ -14,11 +14,11 @@ function crc(bytes){
 // SDK uploader stops the old module; the native transport and project remain live.
 export function jacquardPort(input,output) {
   const send=bytes=>output.send([...pre,...bytes,247]);
-  function query(bytes,cmd,accept=()=>true){
+  function query(bytes,cmd,accept=()=>true,timeout=1200){
     return new Promise((resolve,reject)=>{
       function done(error,data){clearTimeout(timer);input.removeEventListener("midimessage",got);error?reject(error):resolve(data);}
       function got({data}){if(pre.every((v,i)=>v===data[i])&&data[6]===cmd&&accept(data))done(null,data);}
-      const timer=setTimeout(()=>done(Error("Rhythm did not answer the WTS recorder.")),1200);
+      const timer=setTimeout(()=>done(Error("Rhythm did not answer the WTS recorder.")),timeout);
       input.addEventListener("midimessage",got);
       try{send(bytes);}catch(e){done(e);}
     });
@@ -82,8 +82,9 @@ export function jacquardPort(input,output) {
       a.set(old,32);b.set(config,32);
       const check=new Uint8Array(4);
       new DataView(check.buffer).setUint32(0,(word(header,8)^crc(a)^crc(b))>>>0,true);
+      let dirty=false;
       async function stage(table,checksum){
-        await write(32,table.slice(0,32));await write(64,table.slice(32));await write(96,poly.slice(0,32));await write(128,poly.slice(32));if(hasGates){
+        await write(32,table.slice(0,32));dirty=true;await write(64,table.slice(32));await write(96,poly.slice(0,32));await write(128,poly.slice(32));if(hasGates){
           await write(gateOffset+8,gates.slice(8,40));await write(gateOffset+40,gates.slice(40));
           const copy=[...await read(0x4a0),...await read(0x4c0)];
           if(!gates.slice(8).every((v,i)=>v===copy[i]))throw Error("Chord gate readback failed.");
@@ -99,8 +100,21 @@ export function jacquardPort(input,output) {
         const ack=await query([5],127);
         if(ack[7]!==3||ack[18]!==1)throw Error("Rhythm declined the grid update.");
       }catch(e){
-        // Restore the ordinary on-card module using the published picker, without replaying a previous take.
-        send([6,0]);await sleep(350);send([6,1,1]);throw e;
+        if(!dirty)throw e;
+        // The card's layout is not known. Request the picker but never choose
+        // a pad (the bundled Buddy Grid is on 6, not necessarily on 1).
+        let guidance="Module recovery not confirmed";
+        try{
+          const deadline=performance.now()+1200;
+          const status=command=>query([6,command],6,d=>d.length===15,Math.max(1,deadline-performance.now()));
+          let picker=await status(0);
+          while(picker[7]===1&&picker[8]===4&&performance.now()+80<deadline){
+            await sleep(80);picker=await status(127);
+          }
+          if(picker[7]===2&&picker[8]===4&&picker[10]>0&&picker[10]<=32&&picker[12]===1)guidance="Select Buddy Grid to recover";
+        }catch{/* The original transfer error still matters, even if recovery times out. */}
+        const message=String(e.message||e).replace(/\.$/,"");
+        throw Error(`${message}. ${guidance}.`,{cause:e});
       }
   }
   return {status,nativeNotes,
