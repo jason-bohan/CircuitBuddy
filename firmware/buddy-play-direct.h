@@ -17,6 +17,18 @@ static uint64_t bp_previous,bp_pending;
 static int bp_live(void){
     return direct.connected && direct.bp_mask && plat_ms()-direct.bp_last<1500u;
 }
+/* Validate the complete selected voice set against the latest settings.
+   An asynchronous recall footer may make a preset ready after a remap. */
+static const char *bp_route_error(void){
+    if(!direct.bp_mask)return "Choose Rhythm tracks";
+    if(!direct.connected || !direct.have_pack)return "Check track MIDI channel";
+    for(unsigned lane=0;lane<8;lane++)if(direct.bp_mask&(1u<<lane)){
+        unsigned ch=direct.channels[lane];
+        if(ch>=15)return "Check track MIDI channel";
+        for(unsigned i=0;i<8;i++)if(i!=lane && direct.channels[i]==ch)return "Channel shared by tracks";
+    }
+    return 0;
+}
 static int bp_knob_turn(unsigned k,int delta){
     if(direct.bp_ready!=2 || !bp_live() || direct.bp_mask!=bp_mask || direct.job>=DR_KNOB_READ ||
        !bp_adjust_knob(direct.bp_choice,k,delta))return 0;
@@ -250,6 +262,13 @@ static const char *bp_name(void){
 static void bp_input(int preset,uint32_t fm1_keys,int visible){
     unsigned live=bp_live();
     if(!live){direct.bp_pads=0;direct.bp_pad_octave=0;}
+    if(direct.bp_ready==1){
+        const char *refusal=bp_route_error();
+        if(refusal){
+            direct.bp_ready=0;direct.bp_prepared=0;direct.bp_auto=3;
+            direct_status(refusal);cb_dirty=1;
+        }
+    }
     /* Rhythm knobs 1-8 are the simulator's eight macros: Attack, Decay, Sustain, Release,
        Cutoff, Resonance, Filter Env, Bloom (the ring row on the Filter and Envelope pages);
        with Sample Rec held, 1-4 are Pitch and Mod slow and fast, 5-8 Wash, Echo, Fuzz and
@@ -287,6 +306,7 @@ static void bp_input(int preset,uint32_t fm1_keys,int visible){
         bp_pending=0;
         if(!bp_release(0))return;
         direct.bp_ready=0;
+        if(direct.bp_auto==3)direct.bp_auto=0;
         bp_mask=live?direct.bp_mask:0;
     }
     if(!visible || direct.bp_ready!=2){
@@ -295,12 +315,14 @@ static void bp_input(int preset,uint32_t fm1_keys,int visible){
     }
     /* Tracks just chosen in 08blunt.mod open the page and find the presets at once, as
        the first PRESETS turn does, so choosing tracks is enough to play. */
-    unsigned find=!preset && direct.bp_auto;
+    unsigned find=!preset && direct.bp_auto && direct.bp_auto!=3;
     if(!live)direct.bp_auto=0;
     if((preset || find) && live && visible && direct.job==DR_IDLE && !direct.quiet &&
        !(direct.bp_auto==2 && (!direct.explicit_stop || lib_playing())) &&
        !(bp_ks.retry && !bp_ks.verify)){
-        direct.bp_auto=0;
+        /* A deliberate PRESETS retry can ask for fresh routing, but a
+           still-invalid reply must not erase the parked session. */
+        if(direct.bp_auto!=3)direct.bp_auto=0;
         if(!bp_release(0))return;
         if(!find && direct.bp_ready==2 && cb_page==CB_BUDDY_PLAY && bp_step(preset)){
             /* Same pack and tracks: re-select the sample on each track. */

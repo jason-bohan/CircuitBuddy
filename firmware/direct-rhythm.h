@@ -19,7 +19,7 @@ static struct {
     uint8_t bp_mask,bp_slot,bp_ready,bp_shown,bp_prepared;
     uint8_t bp_listed;              /* pack + 1 whose Buddy WAVs bp_found holds, 0 none: opening a file session
                                        can stop the Rhythm's transport, so a pack is listed once */
-    uint8_t bp_auto;                /* 1: find presets after track choice; 2: deferred until Rhythm Stop */
+    uint8_t bp_auto;                /* 1: find presets after track choice; 2: deferred until Rhythm Stop; 3: route parked */
     uint8_t bp_choice;              /* index into bp_names, kept across finds */
     uint8_t bp_found[BP_NAMES];     /* sample slot per name; 255 absent, 254 duplicated */
     uint32_t bp_last;
@@ -68,6 +68,7 @@ static struct {
 static void direct_retire_bp_project(void){
     /* A deferred normal recall follows the next confirmed project, not the
        cancelled old file. Preserve the wait for Stop for these selected tracks. */
+    if(direct.bp_auto==3)direct.bp_auto=0;
     if(direct.bp_mask && bp_ks.retry==2 && !bp_ks.verify)direct.bp_auto=2;
     direct.bp_ready=direct.bp_listed=0;
     if(bp_ks.loaded)bp_ks.loaded=2;  /* previous project's rows, not current */
@@ -85,6 +86,7 @@ static int bp_store_clock_gate(void);
 static void bp_store_defer_read(void);
 static void bp_store_cancel_recall(void);
 static void direct_play_picked(void);
+static const char *bp_route_error(void);
 static void rs_name(unsigned id,const uint8_t *s,unsigned len);
 static int lib_job(void);
 static unsigned lib_pack(void);
@@ -715,9 +717,23 @@ static void direct_finish_frame(unsigned n){
         unsigned kit_was_loading=direct.kit_loading;
         if(changed){hub_layout_project_edge();hub_formant_pack_retire();hp_pack_park();direct_retire_bp_project();for(unsigned i=0;i<8;i++)mixer_level[i]=100;mixer_dirty=1;}   /* the pack brings its own levels */
         if(changed){rs_cancel();direct_retire_wave();direct_kit_clear();direct_cache_clear();direct.have_map=direct.known_project=direct.live_mask=0;direct.wanted=0;}
-        unsigned remapped=memcmp(direct.channels,h+7,8)!=0;
-        if(changed || remapped)direct.bp_ready=0;
+        unsigned remapped=memcmp(direct.channels,h+7,8)!=0,selected_remap=0;
+        if(remapped)for(unsigned i=0;i<8;i++)
+            if((direct.bp_mask&(1u<<i)) && direct.channels[i]!=h[7+i])selected_remap=1;
         direct.pack=h[25];direct.have_pack=1;memcpy(direct.channels,h+7,8);
+        if(!changed && remapped && (direct.bp_ready || direct.bp_auto==3)){
+            const char *refusal=bp_route_error();
+            if(refusal){
+                direct.bp_ready=0;direct.bp_prepared=0;direct.bp_auto=3;
+                direct_status(refusal);cb_dirty=1;
+            }else if(selected_remap || direct.bp_auto==3){
+                /* Only changed selected routes need a new preparation.
+                   Release accepted notes on their old channels first, then
+                   reuse the verified catalogue and project/session knobs. */
+                direct.bp_ready=1;direct.bp_prepared=0;direct.bp_auto=0;
+                direct_status("Updating Buddy Play routes");cb_dirty=1;
+            }
+        }
 
         if(changed && rs_verifying()){direct_fail("Take save not verified");return;}
         if(changed && kit_was_loading){direct_fail("Reload the Rhythm project");return;}
@@ -725,14 +741,9 @@ static void direct_finish_frame(unsigned n){
             direct_fail("MIDI channels changed");return;
         }
         if(direct.job==DR_PLAY_SETTINGS){
-            if(!direct.bp_mask){direct_fail("Choose Rhythm tracks");return;}
-            for(unsigned lane=0;lane<8;lane++)if(direct.bp_mask & (1u<<lane)){
-                unsigned ch=direct.channels[lane];
-                if(ch>=15){direct_fail("Check track MIDI channel");return;}
-                for(unsigned i=0;i<8;i++)if(i!=lane && direct.channels[i]==ch){
-                    direct_fail("Channel shared by tracks");return;
-                }
-            }
+            const char *refusal=bp_route_error();
+            if(refusal){direct_fail(refusal);return;}
+            direct.bp_auto=0;
             /* Listed already: no file session, so a running beat keeps going. */
             if(direct.bp_listed==direct.pack+1u)direct_play_picked();
             else if(lib_playing())direct_play_defer();
