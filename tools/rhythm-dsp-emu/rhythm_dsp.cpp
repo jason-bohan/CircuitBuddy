@@ -409,6 +409,7 @@ int main(int argc, char** argv)
 {
 	std::string bootPath, framesPath, outPath, timesPath, core1Path, wavPath, bytesPath;
 	std::vector<std::string> peekSpecs, watchSpecs, dumpSpecs;
+	struct PokeAt { double us; char area; TWord addr, value; bool done; }; std::vector<PokeAt> pokesAt;
 	std::string stepLogPath;   // --step-log FILE: every core 0 instruction in the --probe window, PC and data addresses (keep local)
 	double wordLogFrom = -1, wordLogTo = -1;   // --word-log FROM_US TO_US: every word into core 0's SHI, to stderr
 	bool romBoot = false, useJit = false, trace = true, shiLevel = false, holdFull = false, shareExt = false, strobeWhole = false;
@@ -459,6 +460,14 @@ int main(int argc, char** argv)
 		else if(a == "--peek") peekSpecs.push_back(next());
 		else if(a == "--watch") watchSpecs.push_back(next());
 		else if(a == "--step-log") stepLogPath = next();
+		else if(a == "--poke-at")
+		{
+			// --poke-at US x:ADDR=VALUE: one write to core 0's memory once its time passes US (diagnosis only, off by default)
+			const double us = std::stod(next()); const std::string spec = next();
+			const auto eq = spec.find('=');
+			pokesAt.push_back({us, static_cast<char>(std::tolower(spec.at(0))), static_cast<TWord>(std::stoul(spec.substr(2, eq - 2), nullptr, 16)),
+			                   static_cast<TWord>(std::stoul(spec.substr(eq + 1), nullptr, 16)), false});
+		}
 		else if(a == "--dump") dumpSpecs.push_back(next());
 		else { std::cerr << "usage: rhythm_dsp --boot FILE [--boot-times FILE] [--rom-boot] [--jit] [--frames FILE | --bytes FILE] [--strobe none|irqa|irqb|irqd|pc8|pc8low] [--shi-level] [--hold-full] [--share-ext [--share-from HEX]] [--strobe-whole] [--split-us T] [--probe FROM_US TO_US] [--no-trace] [--core1 FILE] [--wav FILE] [--peek A:ADDR:N] [--watch A:ADDR:N] [--dump A:ADDR:N:FILE] [--mips N] [--spi-hz N] [--mem-words N] [--run-us N] [--out FILE]\n"; return 2; }
 	}
@@ -888,13 +897,14 @@ int main(int argc, char** argv)
 		// Note the shared words the instruction at PC will write (before it runs), once per instruction
 		std::unordered_map<uint32_t, std::array<uint64_t, 2>> reads1;   // core 1: area:address -> reads, reads that found non-zero
 		std::map<uint32_t, uint64_t> sharedReads1;
+		std::array<std::map<uint32_t, uint64_t>, 2> sharedWrites1;   // core 1's writes to the shared window, before/after --split-us
 		int c1Phase = 0;   // --split-us: 0 before, 1 after
 		std::array<std::map<uint32_t, uint64_t>, 2> c1WritePages, c1Periph;   // core 1: area<<24|page and area<<24|address -> writes
 		std::array<std::map<TWord, uint64_t>, 2> c1Pcs;
 		std::map<uint32_t, uint64_t> c0Periph;            // core 0: area<<24|address -> writes (by instruction)
 		std::map<uint64_t, uint64_t> c0SharedReadPcs;     // core 0: (area<<24 | 256-word block) << 16 | pc -> reads
 		std::map<uint32_t, std::array<uint64_t, 3>> c0VoiceWords;   // core 0: voice-block word -> reads, non-zero reads, first pc   // core 1's reads in the shared window, by area:address
-		auto noteShared = [&reads1, &sharedReads1, &shareExt, &memWords, &c1Phase, &c1WritePages, &c1Periph, &c0Periph, &c0SharedReadPcs, &c0VoiceWords](DSP& self, OperandDecoder& dec, Mirror& m, bool trackReads = false)
+		auto noteShared = [&reads1, &sharedReads1, &sharedWrites1, &shareExt, &memWords, &c1Phase, &c1WritePages, &c1Periph, &c0Periph, &c0SharedReadPcs, &c0VoiceWords](DSP& self, OperandDecoder& dec, Mirror& m, bool trackReads = false)
 		{
 			if(self.getInstructionCounter() == m.last) return;
 			m.last = self.getInstructionCounter();
@@ -940,6 +950,7 @@ int main(int argc, char** argv)
 					const TWord a = OperandDecoder::address(op, self.readRegs());
 					const uint32_t ar = static_cast<uint32_t>(op.area) << 24;
 					if(a >= 0xfff000) ++c1Periph[c1Phase][ar | a]; else ++c1WritePages[c1Phase][ar | (a >> 12)];
+					if(a >= 0x30000 && a < 0x38000) ++sharedWrites1[c1Phase][ar | a];
 				}
 			if(!d.writesShared) return;
 			for(const auto& op : d.ops)
@@ -1436,6 +1447,13 @@ int main(int argc, char** argv)
 				++msgs;
 				// first bring both cores up to this moment (or the wire time, if bytes are still on the wire)
 				if(c0Run) runUntil(std::max(tNow, tWire) + holdInstr / mips);
+				for(auto& pk : pokesAt)
+					if(!pk.done && c0Run && tNow >= pk.us)
+					{
+						dsp.memWrite(pk.area == 'y' ? MemArea_Y : pk.area == 'p' ? MemArea_P : MemArea_X, pk.addr, pk.value);
+						pk.done = true;
+						std::cerr << "POKE t_us " << static_cast<uint64_t>(tNow) << " " << pk.area << ":" << hex6(pk.addr) << "=" << hex6(pk.value) << std::endl;
+					}
 				if(tNow >= nextProgress)
 				{
 					// progress on stderr every 10 ms of virtual time: where both cores are
@@ -1931,6 +1949,19 @@ int main(int argc, char** argv)
 		if(c1)
 		{
 			// core 1's reads of the shared window as runs of addresses with their total reads
+			for(int ph = 0; ph < 2; ++ph)
+			{
+				o << (ph ? "CORE1_SHARED_WRITES_AFTER" : "CORE1_SHARED_WRITES_BEFORE");
+				uint32_t rs = 0, pv = 0; uint64_t tot = 0; bool op = false;
+				auto fl = [&]() { if(op) o << " " << static_cast<char>(rs >> 24) << ":" << hex6(rs & 0xffffff) << "-" << hex6(pv & 0xffffff) << "=" << tot; };
+				for(const auto& kv : sharedWrites1[ph])
+				{
+					if(op && kv.first == pv + 1) { pv = kv.first; tot += kv.second; continue; }
+					fl(); rs = pv = kv.first; tot = kv.second; op = true;
+				}
+				fl();
+				o << "\n";
+			}
 			o << "CORE1_SHARED_READS";
 			uint32_t runStart = 0, prev = 0; uint64_t total = 0; bool open = false;
 			auto flush = [&]() { if(open) o << " " << static_cast<char>(runStart >> 24) << ":" << hex6(runStart & 0xffffff) << "-" << hex6(prev & 0xffffff) << "=" << total; };
