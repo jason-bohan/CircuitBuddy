@@ -104,3 +104,18 @@ test("retain-copy refuses a correctly hashed native project whose assigned slot 
     assert.equal(existsSync(f.dest),false);
   }finally{rmSync(f.root,{recursive:true,force:true});}
 });
+
+test("retain-copy refuses a correctly hashed native project whose active Sample Flip file is omitted",()=>{
+  const f=fixture();
+  try{
+    const native=Buffer.from(f.native),at=0x2e4+7*0x5140+7*0xa28+31*8;
+    native[at+2]=0x20;native[at+5]=9;
+    writeFileSync(f.nativePath,native);
+    f.manifest.files[0].checksum.value=createHash("sha256").update(native).digest("hex");
+    writeFileSync(f.expected,encodeSongManifest(f.manifest));
+    const r=retain(f);
+    assert.notEqual(r.status,0);
+    assert.match(r.stderr,/flip-track-8-pattern-8-step-32-missing-manifest-audio/);
+    assert.equal(existsSync(f.dest),false);
+  }finally{rmSync(f.root,{recursive:true,force:true});}
+});

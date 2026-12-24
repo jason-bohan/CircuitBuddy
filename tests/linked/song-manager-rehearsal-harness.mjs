@@ -90,6 +90,23 @@ async function checkCopiedArtifact(key){
       assert.equal(evidence.files.find(f=>f.id==="drum0").state,"verified");
       assert.equal(evidence.baseAssignments[0].tracks[0].state,"missing-manifest-audio");
     }finally{writeFileSync(path,original);}
+    // The same compiled-hub sample bytes must also satisfy explicit stored
+    // Sample Flip slots, even in a different track/pattern/page.
+    const cell=0x2e4+6*0x5140+7*0xa28+31*8;
+    const flipped=Buffer.from(original);
+    flipped[cell+2]=0x20;flipped[cell+5]=1;
+    writeFileSync(path,flipped);
+    try{
+      let candidate=makeManifest(key),evidence=await observeCopiedArtifact(candidate,source(key),bindings[key]);
+      assert.equal(evidence.files.find(f=>f.id==="native").state,"verified");
+      assert.equal(evidence.sampleFlips[0].state,"verified-flips-only");
+      assert.ok(evidence.sampleFlips[0].steps.some(s=>s.track===7&&s.pattern===8&&s.step===32&&s.fileId==="drum1"));
+      flipped[cell+5]=9;writeFileSync(path,flipped);
+      candidate=makeManifest(key);evidence=await observeCopiedArtifact(candidate,source(key),bindings[key]);
+      assert.equal(evidence.files.find(f=>f.id==="native").state,"unverified");
+      assert.equal(evidence.files.find(f=>f.id==="drum1").state,"verified");
+      assert.ok(evidence.sampleFlips[0].steps.some(s=>s.track===7&&s.pattern===8&&s.step===32&&s.state==="missing-manifest-audio"));
+    }finally{writeFileSync(path,original);}
   }
 }
 function observeFiles(manifest,directory,expected=manifest.files){
