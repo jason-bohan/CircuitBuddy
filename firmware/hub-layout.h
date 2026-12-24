@@ -14,7 +14,9 @@
      new table with the saved positions and shape (04 writes), fixes the image CRC, reads it all
      back, and restarts the module (05);
    - a Start, or the kit leaving the front or arming, before the first write stops the try until
-     the idle kit comes back; a try that has written always finishes.
+     the idle kit comes back; an ordinary transport/view edge does not cancel a staged try.
+   Outbound queue/SD stalls have the same 1.2 s no-progress deadline as a
+   pending reply: only a successful SDK send or valid reply renews it.
    After a failed staged write, open the card module picker (06 00). A confirmed picker
    lets the owner choose Buddy Grid by name; neither route guesses a physical pad.
 
@@ -135,7 +137,7 @@ static int hl_write(struct hl_job *j,unsigned offset,const uint8_t *b,unsigned n
     for(unsigned i=0;i<n;i++){m[10+2*i]=b[i]>>4;m[11+2*i]=b[i]&15;}
     m[10+2*n]=247;
     if(!direct_usb_frame(m,11+2*n))return 0;
-    j->dirty=1;return 1;
+    j->dirty=1;j->at=(uint16_t)plat_ms();return 1;
 }
 /* A failed staged image must never execute its unverified table. If a first
    04 was sent, request the existing module picker. Even a confirmed open
@@ -147,6 +149,7 @@ static void hl_recover(struct hl_job *j){
 }
 static void hl_fail(struct hl_job *j){
     if(j->step==HL_RESULT){hl_end();direct_status("WTS write not confirmed");return;}   /* the module runs the new table */
+    if(!j->dirty){hl_end();direct_status("Rhythm update not sent");return;}
     hl_recover(j);
 }
 /* A queued/applied project or confirmed pack edge invalidates even explicit
@@ -181,7 +184,7 @@ static struct hl_job *hl_begin(unsigned want){
     if(hl_page!=HP_NONE || (hl_page=hp_lease())==HP_NONE)return 0;
     struct hl_job *j=hl_job();
     memset(j,0,sizeof *j);
-    j->want=(uint8_t)want;j->step=HL_STATUS;
+    j->want=(uint8_t)want;j->step=HL_STATUS;j->at=(uint16_t)plat_ms();
     return j;
 }
 static void hl_start(void){
@@ -278,13 +281,19 @@ static void hub_layout_kit_state(unsigned v){
 static void hub_layout_clock(unsigned status){
     if(status==250 || status==251)hl_retire_prewrite();
 }
+/* The automatic layout follows the saved project file and yields to ordinary
+   SD work. Retire a pre-write attempt, not the intent to restore the current
+   layout; only an idle kit and a fresh preflight may start it again. */
+static int hl_auto_file_busy(void){
+    return direct.job!=DR_IDLE || direct.quiet || direct.kit_pending || hpf_busy() ||
+           (hpf(0) && hpf(0)->load_pending && direct.known_project);
+}
 static void hub_layout_poll(void){
     struct hl_job *j=hl_job();
     if(!j){
         if(!direct.parts_parked && (hl_flags&(HL_KIT|HL_HAVE))==(HL_KIT|HL_HAVE) && !(hl_flags&HL_TRIED) &&
            (!(hl_flags&HL_BOUND) || direct.known_project) &&
-           direct.job==DR_IDLE && !direct.quiet && !direct.kit_pending && !hpf_busy() &&
-           !(hpf(0) && hpf(0)->load_pending && direct.known_project))hl_start();   /* the project's file first: it may hold one */
+           !hl_auto_file_busy())hl_start();   /* the project's file first: it may hold one */
         return;
     }
     const uint16_t waited=(uint16_t)((uint16_t)plat_ms()-j->at);
@@ -301,7 +310,16 @@ static void hub_layout_poll(void){
         if(direct_usb_frame(q,sizeof q)){j->sent=1;j->k=1;}
         return;
     }
-    if(j->sent){if(waited>1200)hl_fail(j);return;}
+    /* A card read may legitimately run longer than a SDK progress deadline.
+       Only an automatic, untouched layout can defer and start fresh after the
+       file route is idle. A sent read must first drain or reach its deadline. */
+    if(!j->want && !j->dirty && hl_auto_file_busy() && (!j->sent || waited>1200)){
+        hl_end();hl_flags&=(uint8_t)~HL_TRIED;return;
+    }
+    /* A job with no outstanding reply can still be stalled on the MIDI
+       queue or the shared file route. Never resume abandoned image writes. */
+    if(waited>1200){hl_fail(j);return;}
+    if(j->sent)return;
     if(j->step==HL_RESULT && waited<45)return;   /* the module's status, about as often as the bridge asks */
     if(direct.job!=DR_IDLE || direct.quiet || direct.kit_pending)return;
     switch(j->step){
@@ -389,6 +407,7 @@ static int hub_layout_frame(unsigned n){
     if(j->step==HL_DRAIN){hl_recover(j);return 1;}
     j->sent=0;
     if(n!=76){hl_fail(j);return 1;}
+    j->at=(uint16_t)plat_ms();   /* valid correlated read: progress even if the next send waits */
     switch(j->step){
     case HL_STATUS:{
         const unsigned armed=hl_read_byte(25),safe=hl_read_byte(29),running=hl_read_byte(30);
