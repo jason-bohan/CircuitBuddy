@@ -38,7 +38,7 @@ static void hub_kit_view(void){
     }
     cb_kit_dirty=1;cb_dirty=1;
 }
-static int hub_kind(unsigned slot){return slot>=2 && slot<=7 && track_kind[slot-2]>=1 && track_kind[slot-2]<=7;}
+static int hub_kind(unsigned slot){return !direct.parts_parked && slot>=2 && slot<=7 && track_kind[slot-2]>=1 && track_kind[slot-2]<=7;}
 static int hub_formant_owns(void);                            /* hub-formant.h */
 static void hf_note(unsigned pitch,unsigned velocity);
 static void hub_note_scan(unsigned slot,unsigned pitch,unsigned velocity,unsigned scan){
@@ -77,6 +77,7 @@ static void hub_choose(void){
     unsigned slot=cb_slot_number,kind=cb_slot_kind;
     if(slot<2 || slot>7 || kind<1 || kind>8)return;
     if(hub_track8_guard(slot,kind))return;
+    if(direct.parts_parked){direct_status("Project unknown - parts parked");return;}
     if(slot==7 && hub_track8_is_formant()){hub_formant_open();return;}
     if(kind>7)return;
     hub_release();
@@ -88,6 +89,7 @@ static void hub_choose(void){
 }
 /* Track 2 held: the FM-1's picker, with no bridge token (SEL then switches on the FM-1). */
 static void hub_t2_open(void){
+    if(direct.parts_parked){direct_status("Project unknown - parts parked");return;}
     if(t2_pick_phase || !t2_pick_focus() || cb_track_fx || mixer_open || cb_arp_is_open() || vz_is_open())return;
     hub_release();track_two_capture_cancel();
     t2_pick_session=plat_usb_session();
@@ -95,7 +97,7 @@ static void hub_t2_open(void){
     t2_pick_choice=track_two_bass_armed;t2_pick_phase=T2_PICK_READY;cb_dirty=1;
 }
 static void hub_open(unsigned slot){
-    unsigned kind=track_kind[slot-2];
+    unsigned kind=direct.parts_parked?0:track_kind[slot-2];
     cb_focus_slot(slot,0);       /* Choose engine, on the slot's engine while it has one */
     cb_slot_kind=kind>=1 && kind<=7?kind:2;
     cb_dirty=1;
@@ -106,6 +108,7 @@ static int hp_event(unsigned status,unsigned key,unsigned v);   /* hub-parts.h: 
 static int hub_event(unsigned status,unsigned key,unsigned v){
     if(hp_event(status,key,v))return 1;
     if(hub_formant_event(status,key,v))return status==0xaf && key==119?0:1;   /* Formant / Track 8 guard */
+    if(direct.parts_parked && status==0xa5 && !direct.bp_mask)return 1;
     if(status==0xaf && key==119 && v>=9 && v<=15){
         unsigned slot=v==9?1:v-8;
         const unsigned same=slot==hub_focus;
@@ -115,6 +118,7 @@ static int hub_event(unsigned status,unsigned key,unsigned v){
            that track stays up, as it does over the bridge, instead of falling back to the engine page. */
         if(same && slot>=2 && cb_page==CB_ROLL && cb_slot_number==slot)return 0;
         if(slot==1){
+            if(direct.parts_parked){direct_status("Project unknown - parts parked");return 0;}
             if(cb_slot_number!=1 || cb_slot_kind!=2 || cb_page!=CB_SYNTH){
                 t2_pick_close();cb_track_fx=0;wts_focus=0;cb_select_take(TRACK_LOCAL);
                 cb_slot_number=1;cb_slot_kind=2;cb_enter(CB_SYNTH);

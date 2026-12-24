@@ -101,6 +101,7 @@ static void hp_lamp(unsigned slot,unsigned state,int reported){
 }
 /* The part's slot 1 (Track 2, the FM-1's own WTS) or 2..7 has an engine that plays notes. */
 static int hp_plays(unsigned slot){
+    if(direct.parts_parked)return 0;
     if(slot==1)return !track_two_bass_armed;
     if(slot<2 || slot>7)return 0;
     unsigned kind=track_kind[slot-2];
@@ -257,6 +258,25 @@ static void hp_formant_retire(void){
     if(d->rec_slot==7 && d->rec_state!=HP_IDLE)hp_rec_state(d,7,HP_IDLE);
     if(hub_focus==7)hp_drop_focus();
 }
+/* The settings response confirmed a different pack, not its current project.
+   Release old routes before the channel map changes, but keep notes/patches in RAM:
+   SAVE may still be draining bytes from them. Only an applied project PC replaces them. */
+static void hp_pack_park(void){
+    struct hp_dir *d=hp_table(0);
+    hub_release();
+    if(d){
+        for(unsigned s=1;s<8;s++)hp_off(s,&d->parts[s-1],1);
+        /* Do not use hp_rec_state here: ending Track 2 REC can commit WTS to the Rhythm. */
+        if(d->rec_slot)hp_lamp(d->rec_slot,HP_IDLE,0);
+        d->rec_state=HP_IDLE;d->rec_slot=0;d->running=0;d->cue=0;
+        memset(d->held,0,sizeof d->held);
+    }
+    hp_undo_at=0;hp_drop_focus();
+    direct.parts_parked=1;
+    if(hub_focus>=2 && hub_focus<=7 && cb_slot_number==hub_focus && cb_page!=CB_KIT)hub_open(hub_focus);
+    else if(hub_focus==1 && (cb_page==CB_SYNTH || cb_page==CB_ROLL))cb_enter(CB_ENGINES);
+    direct_status("Project unknown - parts parked");
+}
 static int hp_can_undo(struct hp_dir *d,unsigned slot){
     const struct hp_part *p=&d->parts[slot-1];
     return d->undo_slot==slot && d->undo_count!=HP_NONE && ((hp_pass&HP_PASS_REPLACE) || d->undo_count<=p->count) &&
@@ -299,6 +319,7 @@ static int hp_gesture(unsigned v){return hp_rec(cb_slot_number,v);}
 /* The same for the slot in front: FM-1 REC (AF 117) or the Rhythm's REC on a synth slot (AF 109,
    1 tap, 3 arm), as web/engine-slots.js record() does over the bridge. */
 static int hp_rec(unsigned slot,unsigned v){
+    if(direct.connected && direct.parts_parked){direct_status("Project unknown - parts parked");return 1;}
     if(!direct.connected || slot<1 || slot>7 || !hp_plays(slot) || (v!=1 && v!=3 && v!=4 && v!=5 && v!=6))return 0;
     if(v==4 || v==5){   /* K3 on the roll, or Rhythm REC held + 7/8: Overdub or Replace for this track */
         if(v==5)hp_replace|=(uint8_t)(1u<<slot);else hp_replace&=(uint8_t)~(1u<<slot);
@@ -319,6 +340,7 @@ static int hp_rec(unsigned slot,unsigned v){
 }
 /* An FM-1 key (the pitch it sent on channel 15) while the part in front records. */
 static void hp_key(unsigned pitch,unsigned velocity){
+    if(direct.parts_parked)return;
     struct hp_dir *d=hp_table(0);
     if(d && velocity && d->rec_state==HP_INPUT && d->rec_slot==cb_slot_number){
         /* REC + PLAY's first key (engine-slots.js inputTrigger): the Rhythm starts if it is stopped,
@@ -390,6 +412,7 @@ static void hp_detail(struct hp_dir *d,struct hp_part *p){
 }
 static int hp_hit_scan(unsigned encoded){
     if(!direct.connected)return 0;
+    if(direct.parts_parked)return 1;
     if(hpf_busy()){direct_status("Saving parts");return 1;}
     if(hpf_recall_reading()){direct_status("Loading parts - try again");return 1;}
     if(!hp_wts(hub_focus) || cb_slot_number!=hub_focus)return 1;
@@ -406,6 +429,7 @@ static int hp_hit_scan(unsigned encoded){
 /* FM-1 K1 Gate and K2 Velocity on the roll's held note (app.c cb_roll_edit), as the bridge answers
    SysEx 89 and the Rhythm's own encoders edit it above. 1 when the hub took it. */
 static int hp_roll_edit(unsigned step,unsigned pitch,unsigned param,int delta){
+    if(direct.connected && direct.parts_parked)return 1;
     if(!direct.connected || !hp_plays(hub_focus) || step>=16)return 0;
     if(hpf_busy()){direct_status("Saving parts");return 1;}
     if(hpf_recall_reading()){direct_status("Loading parts - try again");return 1;}
@@ -463,6 +487,11 @@ static void hp_hold(unsigned status,unsigned key,unsigned v){
 /* A Buddy Grid word for the Note grid of the track in front; 1 when handled here. */
 static void hp_section_cue(unsigned v);
 static int hp_event(unsigned status,unsigned key,unsigned v){
+    if(direct.parts_parked){
+        if((status>=0xa6 && status<=0xad) ||
+           (status==0xaf && (key==109 || key==118 || key==120)))return 1;
+        return 0;
+    }
     if(status==0xaf && key==119 && (v<9 || v-8u!=hub_focus))hp_drop_focus();
     if(status==0xaf && key==120 && direct.connected){hp_section_cue(v);return 1;}
     if(status==0xaf && key==109 && (v==1 || v==3 || v==4 || v==5))return hp_rec(hub_focus,v);
@@ -562,6 +591,7 @@ static void hp_launch(struct hp_dir *d){
 static void hp_clock(unsigned status){
     unsigned had=hp_table(0)!=0;
     hpf_clock_gate();
+    if(direct.parts_parked)return;
     struct hp_dir *d=hp_table(0);
     /* Cancelling a partial recall on Start may have freed its table. The
        new empty table still needs that Start for subsequent real edits. */

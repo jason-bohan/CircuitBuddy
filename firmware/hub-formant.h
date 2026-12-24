@@ -230,7 +230,7 @@ static int hub_track8_guard(unsigned slot,unsigned kind){
 }
 /* The Rhythm's Formant engine owns Track 8 and no FM-1 engine is assigned to it (rack slot 7):
    Track 8's part (hub-parts.h) then plays Formant on Track 8's channel. */
-static int hub_formant_owns(void){return hf_state==HF_FORMANT && !track_kind[5];}
+static int hub_formant_owns(void){return !direct.parts_parked && hf_state==HF_FORMANT && !track_kind[5];}
 static unsigned hf_channel(void){return direct.channels[7];}
 static void hf_cc(unsigned cc,unsigned value){
     unsigned ch=hf_channel();
@@ -271,6 +271,7 @@ static int hub_formant_mapped(void){
     return 1;
 }
 static void hf_open(void){
+    if(direct.parts_parked){direct_status("Project unknown - parts parked");return;}
     if(direct.have_map){hf_show();return;}
     hf_flags|=HF_MAP_WAIT;direct_status("Reading Rhythm project");   /* hub_formant_poll starts it */
 }
