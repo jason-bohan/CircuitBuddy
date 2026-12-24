@@ -39,6 +39,7 @@
  *   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
  *   THE SOFTWARE.
  */
+#include "cb-protocol.h"
 #include "fastmath.h"
 #include "mixer-levels.h"
 #define BASS_LOCAL_SLOT 6u
