@@ -5,12 +5,13 @@
  * pack label or four cross-pack row bindings, no permanent PCM or directory
  * allocation. */
 #include "song-browser-panel.h"
+#include "song-native-deps.h"
 enum { SB_WAIT=1, SB_READING, SB_READY, SB_FAILED, SB_CLOSING, SB_QUERY_MAX=24 };
 struct sb_state {
     uint8_t phase,kind,pack,rows,expected,last,error;
     uint8_t detail:1,all:1,draft_all:1,verify:1;
     uint8_t packs[4],seen[4],id[4];
-    uint16_t page,cursor,total,wait_at,filter_page,label_page;
+    uint16_t page,cursor,total,wait_at,filter_page,label_page,deps_page;
     char name[4][49],query[SB_QUERY_MAX+1];
 };
 _Static_assert(sizeof(struct sb_state)<=TRACK_BLOCK*2,"song directory fits one pool page");
@@ -19,8 +20,18 @@ _Static_assert(sizeof(struct sb_pack_label)<=TRACK_BLOCK*2,"pack label fits one 
 static uint16_t sb_page=HP_NONE;
 
 static struct sb_state *sb(void){return sb_page==HP_NONE?0:(struct sb_state *)track_pcm[sb_page];}
-static int sb_job(void){return direct.job==DR_SONG_PACKS || direct.job==DR_SONG_PROJECTS;}
-static unsigned sb_pack(void){struct sb_state *s=sb();return s?s->pack:0;}
+static int sb_job(void){return direct.job==DR_SONG_PACKS || direct.job==DR_SONG_PROJECTS || direct.job==DR_SONG_PROJECT;}
+static struct song_native_deps *sb_deps(const struct sb_state *s){
+    return !s || s->deps_page==HP_NONE?0:(struct song_native_deps *)track_pcm[s->deps_page];
+}
+static unsigned sb_pack(void){
+    struct sb_state *s=sb();struct song_native_deps *d=sb_deps(s);
+    return direct.job==DR_SONG_PROJECT && d?d->pack:s?s->pack:0;
+}
+static unsigned sb_slot(void){struct song_native_deps *d=sb_deps(sb());return d?d->project:255;}
+static void sb_deps_release(struct sb_state *s){
+    if(s && s->deps_page!=HP_NONE){hp_give(s->deps_page);s->deps_page=HP_NONE;}
+}
 static int sb_has(const uint8_t *m,unsigned id){return !!(m[id/8]&(1u<<(id%8)));}
 static void sb_end_read(void){
     if(sb_job()){direct_end();direct.quiet=plat_ms()+250;}
@@ -38,19 +49,19 @@ static unsigned sb_row_pack(const struct sb_state *s,unsigned row){
     const struct sb_pack_label *label=sb_label(s);
     return s->all && label?label->row_pack[row]:s->pack;
 }
-static void sb_release(void){sb_filter_release(sb());sb_label_release(sb());hp_give(sb_page);sb_page=HP_NONE;}
+static void sb_release(void){sb_filter_release(sb());sb_label_release(sb());sb_deps_release(sb());hp_give(sb_page);sb_page=HP_NONE;}
 static void sb_failed(unsigned error){
     struct sb_state *s=sb();
     if(!s || s->phase==SB_CLOSING)return;
-    sb_filter_release(s);sb_label_release(s);sb_end_read();s->phase=SB_FAILED;s->error=(uint8_t)error;
+    sb_filter_release(s);sb_label_release(s);sb_deps_release(s);sb_end_read();s->phase=SB_FAILED;s->error=(uint8_t)error;
     s->rows=s->total=s->detail=0;
     app_redraw();
 }
-static void sb_direct_fail(void){sb_failed(0);}
+static void sb_direct_fail(void){sb_failed(sb_deps(sb())?9:0);}
 static void sb_context_changed(void){
     struct sb_state *s=sb();
     if(!s)return;
-    sb_filter_release(s);sb_label_release(s);sb_end_read();
+    sb_filter_release(s);sb_label_release(s);sb_deps_release(s);sb_end_read();
     s->rows=s->total=s->detail=0;s->phase=SB_CLOSING;
     app_redraw();
 }
@@ -118,7 +129,30 @@ static void sb_poll(void){
     }
     if(direct.quiet || direct.close_pending)return;
     s->phase=SB_READING;
-    direct_begin(s->kind==2?DR_SONG_PACKS:DR_SONG_PROJECTS);
+    direct_begin(s->detail && sb_deps(s)?DR_SONG_PROJECT:s->kind==2?DR_SONG_PACKS:DR_SONG_PROJECTS);
+}
+static void sb_native_byte(unsigned pos,uint8_t b){
+    struct sb_state *s=sb();struct song_native_deps *d=sb_deps(s);
+    /* Staging only; USB transport edges retire the lease before any
+     * late bytes can publish, and the footer rechecks Stop. */
+    if(!s || !d || s->phase!=SB_READING || !s->detail)return;
+    snd_byte(d,pos,b);
+    if(!(pos&16383u))app_redraw();
+}
+static int sb_native_done(void){
+    struct sb_state *s=sb();struct song_native_deps *d=sb_deps(s);
+    if(!s || !d || s->phase!=SB_READING || !s->detail || !sb_stopped() || !snd_valid(d))return 0;
+    sb_end_read();d->ready=1;s->phase=SB_READY;app_redraw();return 1;
+}
+static void sb_native_begin(struct sb_state *s){
+    if(s->cursor>=s->total)return;
+    unsigned index=s->cursor%4u;
+    if(s->deps_page==HP_NONE)s->deps_page=hp_lease();
+    struct song_native_deps *d=sb_deps(s);
+    if(!d){s->error=8;app_redraw();return;}
+    s->error=0;memset(d,0,sizeof *d);
+    d->pack=(uint8_t)sb_row_pack(s,index);d->project=s->id[index];
+    s->phase=SB_WAIT;s->wait_at=(uint16_t)plat_ms();app_redraw();sb_poll();
 }
 /* Native names have already passed the ASCII wire validator. Count matches
  * across the entire directory independently of the wire row count. */
@@ -286,7 +320,7 @@ static int sb_input(uint32_t buttons,uint32_t push,int sel,int k1,int k2){
             direct_status("Finish current view first");return 1;
         }
         if((sb_page=hp_lease())==HP_NONE){direct_status("Track RAM full");return 1;}
-        s=sb();memset(s,0,sizeof *s);s->filter_page=s->label_page=HP_NONE;
+        s=sb();memset(s,0,sizeof *s);s->filter_page=s->label_page=s->deps_page=HP_NONE;
         sb_queue(s,2,255,0,0);sb_poll();return 1;
     }
     int k3=plat_enc(EN_K3);(void)plat_enc(EN_K4);
@@ -294,7 +328,7 @@ static int sb_input(uint32_t buttons,uint32_t push,int sel,int k1,int k2){
     if(s->filter_page!=HP_NONE){sb_filter_input(s,push,sel,k1,k2,k3);return 1;}
     if(push&(1u<<B_HOME)){sb_context_changed();return 1;}
     if(push&(1u<<B_SEQ)){
-        if(s->detail){s->detail=0;app_redraw();}
+        if(s->detail){sb_end_read();sb_deps_release(s);s->detail=0;s->phase=SB_READY;app_redraw();}
         else sb_context_changed();
         return 1;
     }
@@ -303,7 +337,17 @@ static int sb_input(uint32_t buttons,uint32_t push,int sel,int k1,int k2){
         return 1;
     }
     if(s->phase!=SB_READY)return 1;
-    if(s->detail)return 1;  /* No native selection or restore from a directory label. */
+    if(s->detail){
+        /* Read-only inspection, not the SEL/Open command. */
+        if(push&(1u<<B_EDIT))sb_native_begin(s);
+        else if(sel && sb_deps(s) && sb_deps(s)->ready){
+            struct song_native_deps *d=sb_deps(s);
+            unsigned count=snd_count(d);
+            d->scroll=(uint8_t)cb_bound((int)d->scroll+(sel<-128?-128:sel>128?128:sel),count>5?count-5:0);
+            app_redraw();
+        }
+        return 1;
+    }
     if((push&(1u<<B_EDIT)) && (s->kind==3 || s->all)){sb_filter_begin(s);return 1;}
     if(k1 && s->kind==3 && !s->all){
         int current=s->pack,dir=k1>0?1:-1;
@@ -322,15 +366,68 @@ static int sb_input(uint32_t buttons,uint32_t push,int sel,int k1,int k2){
         int cursor=cb_bound((int)s->cursor+(sel<-64?-64:sel>64?64:sel),s->total-1);
         if((unsigned)cursor/4u!=s->page){sb_queue(s,3,s->pack,(unsigned)cursor/4u,(unsigned)cursor);sb_poll();}
         else if(cursor!=s->cursor){s->cursor=(uint16_t)cursor;app_redraw();}
-    }else if((push&(1u<<B_SEL)) && s->total){s->detail=1;app_redraw();}
+    }else if((push&(1u<<B_SEL)) && s->total){s->detail=1;s->error=0;app_redraw();}
     else if((push&(1u<<B_SEL)) && !s->total){sb_queue(s,2,s->pack,0,0);sb_poll();}
     return 1;
+}
+/* Use the existing detail renderer for title/binding and explicitly label
+ * the observed project references. No sample bytes have been checked here. */
+static void sb_native_row(const struct sb_state *s,struct song_list_row *row){
+    unsigned at=s->cursor%4u;
+    *row=(struct song_list_row){s->name[at],sb_row_pack(s,at),s->id[at]+1,SONG_UNVERIFIED,0,0};
+}
+static void sb_native_detail(const struct sb_state *s){
+    struct song_list_row row;sb_native_row(s,&row);
+    song_detail_draw(&row,0,0,0,0);sb_named_header(s,"SEQ  Back",P_LILAC);
+    const struct song_native_deps *d=sb_deps(s);
+    if(!d){song_list_footer(s->error==8?"Track RAM full":"EDIT Inspect","Open blocked",P_WARN);return;}
+    cv_begin(240,20,P_STAGE);
+    cv_text(10,1,&FONT_XS,d->ready?"RUSE CRC checked":"Reading saved project",d->ready?P_MINT:P_SKY);
+    const char *right=d->ready?"Refs only":"Wait";
+    cv_text(230-text_w(&FONT_XS,right),1,&FONT_XS,right,P_GRAY);cv_blit(0,68);
+    for(unsigned i=0;i<5;i++){
+        cv_begin(240,24,C_BLACK);
+        if(!d->ready){
+            if(i==2){
+                char msg[32];panel_value(msg,"Read ",direct.job==DR_SONG_PROJECT?direct.received/1024u:0," KiB");
+                cv_text(14,3,&FONT_S,msg,P_SKY);
+            }
+        }else{
+            unsigned index=d->scroll+i;
+            char name[36];const char *state="Audio unverified";unsigned valid=1;
+            if(index<8){
+                unsigned slot=d->base[index];
+                panel_value(name,"T",index+1,": ");
+                unsigned n=panel_len(name);
+                if(slot==255){memcpy(name+n,"Empty/unobserved",17);state="Unverified";}
+                else{
+                    panel_value(name+n,"PCM ",slot,"");
+                    if(slot>=128)state="Unsupported";
+                }
+            }else{
+                unsigned rank=index-8,slot;
+                for(slot=0;slot<128;slot++)if(d->flips[slot/8]&(1u<<(slot%8))){if(!rank)break;rank--;}
+                if(slot<128)panel_value(name,"Flip PCM ",slot,"");
+                else if(d->unknown_flips && !rank){panel_value(name,"Unknown flips ",d->unknown_flips,"");state="Unsupported";}
+                else valid=0;
+            }
+            if(valid){
+                int x=231-text_w(&FONT_XS,state);
+                cv_rect(9,10,4,4,P_WARN);
+                song_list_text(19,3,x-24,&FONT_S,name,P_TEXT);
+                cv_text(x,4,&FONT_XS,state,P_WARN);
+            }
+        }
+        cv_blit(0,88+i*24);
+    }
+    song_list_footer(d->ready?"SELECT Scroll":"SEQ Cancel","Open blocked",P_WARN);
 }
 static int sb_frame(void){
     struct sb_state *s=sb();
     if(!s || s->phase==SB_CLOSING)return 0;
     if(!cb_dirty)return 1;
     if(s->filter_page!=HP_NONE){sb_filter_frame(s);return 1;}
+    if(s->detail && s->cursor<s->total){sb_native_detail(s);return 1;}
     char filter[40]="Pack 00 p00";
     if(s->all){
         panel_value(filter,"All p",s->page+1u," ");
@@ -348,7 +445,7 @@ static int sb_frame(void){
         }else memcpy(filter+11," K1 EDIT",9);
     }
     if(s->phase==SB_FAILED){
-        const char *why=s->error==1?"Playing: Stop / SEL":s->error==2?"Connect Rhythm / SEL":s->error==3?"Busy / SEL retry":s->error==4?"Finish REC / SEL":s->error==5?"Stop not seen / SEL":s->error==6?"Packs changed / SEL":s->error==7?"Stopped / SEL retry":s->error==8?"Track RAM full":"SEL retry";
+        const char *why=s->error==1?"Playing: Stop / SEL":s->error==2?"Connect Rhythm / SEL":s->error==3?"Busy / SEL retry":s->error==4?"Finish REC / SEL":s->error==5?"Stop not seen / SEL":s->error==6?"Packs changed / SEL":s->error==7?"Stopped / SEL retry":s->error==8?"Track RAM full":s->error==9?"Project read failed":"SEL retry";
         song_list_draw(SONG_LIST_FAILED,why,0,0,-1);return 1;
     }
     if(s->phase!=SB_READY){
@@ -368,9 +465,7 @@ static int sb_frame(void){
     struct song_list_row rows[4];
     for(unsigned i=0;i<count;i++)rows[i]=(struct song_list_row){s->name[i],sb_row_pack(s,i),s->id[i]+1,SONG_UNVERIFIED,0,0};
     unsigned cursor=s->cursor-first;
-    if(s->detail && cursor<count){
-        song_detail_draw(&rows[cursor],0,0,0,0);sb_named_header(s,"SEQ  Back",P_LILAC);
-    }else{
+    {
         song_list_draw(SONG_LIST_READY,s->kind==3 || s->all?filter:0,rows,count,cursor<count?(int)cursor:-1);
         char total[24];
         if(cursor<count){panel_value(total,"",s->all?s->cursor+1:cursor+1," / ");cb_number(s->all?s->total:count,total+panel_len(total));}
