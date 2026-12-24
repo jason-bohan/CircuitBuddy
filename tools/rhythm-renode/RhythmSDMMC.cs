@@ -59,6 +59,7 @@ namespace Antmicro.Renode.Peripherals.SD
                 lastCmd = value & 0x3Fu;
                 commandGeneration++;
                 if(lastCmd == 17 || lastCmd == 18) DmaReadSeeded = false;
+                if(lastCmd == 24 || lastCmd == 25) writtenSectors.Add(lastArg);
                 if(lastCmd == 17 || lastCmd == 18 || lastCmd == 24 || lastCmd == 25)
                     this.Log(LogLevel.Info, "SDCMD {0:F3} {1} 0x{2:X}", machine.ElapsedVirtualTime.TimeElapsed.TotalMilliseconds, lastCmd, lastArg);
             }
@@ -86,6 +87,7 @@ namespace Antmicro.Renode.Peripherals.SD
             {
                 base.ReadCard(card, size);
                 Note(size, ReadDataBuffer.Count, -1);
+                LogDirectory(System.Linq.Enumerable.ToArray(ReadDataBuffer), size);
                 return;
             }
             // A DMA read: queue the block, as STM32SDMMC.ReadCard does, but hold the DMA until
@@ -94,7 +96,9 @@ namespace Antmicro.Renode.Peripherals.SD
             // CMDREND; that write then cleared DATAEND and the read never completed (7474,
             // 2026-12-23: the sample upload stopped at 3.137 s waiting on a read of 0x101400).
             // On the hardware a 512-byte block takes far longer than that poll.
-            foreach(var b in card.ReadData(size)) ReadDataBuffer.Enqueue(b);
+            var data = card.ReadData(size);
+            foreach(var b in data) ReadDataBuffer.Enqueue(b);
+            LogDirectory(data, size);
             Note(size, ReadDataBuffer.Count, ReadDataBuffer.Count);
             if(icrSinceCommand) StartDrain(); else { drainPending = true; FallbackDrain(commandGeneration, 0); }
         }
@@ -207,6 +211,44 @@ namespace Antmicro.Renode.Peripherals.SD
         public bool DmaReadActive => (lastCmd == 17 || lastCmd == 18) && (base.ReadDoubleWord(0x2C) & 0xAu) == 0xAu;
         public uint DataLength => base.ReadDoubleWord(0x28);
         private uint prevCmd;
+        // A sector the main chip wrote and later reads back is logged, when it holds FAT directory entries, as
+        // "SDDIR ms sector name size cluster" lines: names and sizes only, never file data. This shows what a file
+        // the firmware creates during a run is called (the image itself stays untouched: the card is not persistent).
+        private readonly System.Collections.Generic.HashSet<uint> writtenSectors = new System.Collections.Generic.HashSet<uint>();
+        private void LogDirectory(byte[] buf, uint size)
+        {
+            if(buf == null || !writtenSectors.Contains(lastArg)) return;
+            var start = buf.Length >= size ? buf.Length - (int)size : 0;
+            var lfn = "";
+            for(var i = start; i + 32 <= buf.Length; i += 32)
+            {
+                var first = buf[i];
+                var attr = buf[i + 11];
+                if(first == 0) break;
+                if(first == 0xE5) { lfn = ""; continue; }
+                if(attr == 0x0F)
+                {
+                    var part = new System.Text.StringBuilder();
+                    foreach(var o in new[] { 1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30 })
+                    {
+                        var c = (char)(buf[i + o] | (buf[i + o + 1] << 8));
+                        if(c == 0 || c == 0xFFFF) break;
+                        part.Append(c);
+                    }
+                    lfn = part.ToString() + lfn;
+                    continue;
+                }
+                if((attr & 0xC0) != 0) return;   // not a directory sector
+                for(var k = 0; k < 11; k++) if(buf[i + k] < 0x20 || buf[i + k] > 0x7E) return;
+                var shortName = System.Text.Encoding.ASCII.GetString(buf, i, 11);
+                var cluster = (uint)(buf[i + 26] | buf[i + 27] << 8 | buf[i + 20] << 16 | buf[i + 21] << 24);
+                var length = System.BitConverter.ToUInt32(buf, i + 28);
+                this.Log(LogLevel.Info, "SDDIR {0:F3} 0x{1:X} \"{2}\" {3} {4} attr 0x{5:X2}", machine.ElapsedVirtualTime.TimeElapsed.TotalMilliseconds,
+                    lastArg, lfn.Length > 0 ? lfn : shortName, length, cluster, attr);
+                lfn = "";
+            }
+        }
+
         private uint lastCmd;
         private uint lastArg;
     }
