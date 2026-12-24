@@ -253,7 +253,7 @@ With the FM-1 hosting the Rhythm, nothing translates Buddy Grid's words, so the 
 | --- | --- | --- |
 | `AF 95 1` | Opens or closes the Buddy Mixer | `firmware/hub-controls.h` |
 | `AF 94 slot*8+ink` | That slot's colour on the mixer | `firmware/hub-controls.h` |
-| `AF 80..87`, `AF 96`, `AF 111`, Mixer open | Slot level. The kit's fader sends `CC 29` to every native track, its saved Level (read from the project at a drum-row tap) times the fader; nothing is sent before that read | `firmware/hub-controls.h`, `direct_native_trim` |
+| `AF 80..87`, `AF 96`, `AF 111`, Mixer open | Slot level. The kit's fader sends `CC 29` to each intended native track (excluding hosted Formant), its saved Level times the fader. A verified project map, valid unique non-project target channels (including no overlap with excluded tracks), and room for the whole fanout are required. Otherwise the Mixer displays a refusal and leaves all levels unchanged. | `firmware/hub-controls.h`, `direct_native_trim` |
 | `AF 48..55`, Mixer open | Pan of a WTS slot | `firmware/hub-controls.h` |
 | `AF 93`, Mixer open | Closes the mixer | `firmware/hub-controls.h` |
 | `AF 111`, Mixer closed, FM-1 Organ page | That organ's Rotor speed (not saved with the project) | `firmware/hub-controls.h` |

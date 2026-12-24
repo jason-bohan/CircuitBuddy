@@ -503,13 +503,34 @@ static int direct_track_level(unsigned k,unsigned percent){
    Level times percent, as the bridge's trimNative does. The saved Levels come from the project
    read that a drum-row tap makes, so until then nothing is sent: a guess would overwrite the
    project's mix. 0 if nothing could be sent. */
+static int direct_trim_refusal(void){
+    return cb_band_until &&
+        (!memcmp(cb_band,"Tap a drum row first",sizeof "Tap a drum row first") ||
+         !memcmp(cb_band,"Check track MIDI channel",sizeof "Check track MIDI channel") ||
+         !memcmp(cb_band,"Channel shared by tracks",sizeof "Channel shared by tracks") ||
+         !memcmp(cb_band,"USB busy - turn again",sizeof "USB busy - turn again"));
+}
 static int direct_native_trim(unsigned first,unsigned end,unsigned percent){
-    if(!direct.connected || !direct.have_map){direct_status("Tap a drum row first");return 0;}
-    if(plat_midi_out_room(TO_USB)<end-first)return 0;
+    if(!direct.connected || !direct.have_pack || !direct.known_project || !direct.have_map){
+        direct_status("Tap a drum row first");return 0;
+    }
+    /* Validate the whole target set before the first write. An excluded
+       engine can still share a channel with a kit track. Never scale a
+       shared channel twice, address the project channel, or commit a
+       partial trim when one track has MIDI disabled. */
     for(unsigned i=first;i<end;i++){
         unsigned ch=direct.channels[i];
-        if(ch<16)plat_midi_send(11u|((0xb0u+ch)<<8)|(29u<<16)|(((direct.volume[i]*percent+50u)/100u)<<24),TO_USB);
+        if(ch>=15){direct_status("Check track MIDI channel");return 0;}
+        for(unsigned j=0;j<8;j++)if(j!=i && direct.channels[j]==ch){
+            direct_status("Channel shared by tracks");return 0;
+        }
     }
+    if(plat_midi_out_room(TO_USB)<end-first){direct_status("USB busy - turn again");return 0;}
+    for(unsigned i=first;i<end;i++){
+        unsigned ch=direct.channels[i];
+        plat_midi_send(11u|((0xb0u+ch)<<8)|(29u<<16)|(((direct.volume[i]*percent+50u)/100u)<<24),TO_USB);
+    }
+    if(direct_trim_refusal())direct_status("Track level"); /* accepted retry retires the old warning */
     return 1;
 }
 /* Plain native waveform trim on the hub. Like web/rhythm-kit.js edit(),

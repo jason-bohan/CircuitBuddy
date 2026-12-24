@@ -7,13 +7,14 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from chain import Chain, build_serve_host  # noqa: E402
-from test_mixer_chain import CARD, kit_trim  # noqa: E402
-from test_kit_layout_chain import CB_KIT, DEFAULT, PATTERN_SETTINGS, THREE_THREE_TWO  # noqa: E402
-from test_kit_modes_chain import OVERDUB_KEY, REC, REPLACE, REPLACE_KEY  # noqa: E402
+from chain import Chain, build_serve_host
+from test_hub_track8_ownership import text_hash
+from test_kit_layout_chain import CB_KIT, DEFAULT, PATTERN_SETTINGS, THREE_THREE_TWO
+from test_kit_modes_chain import OVERDUB_KEY, REC, REPLACE, REPLACE_KEY
+from test_mixer_chain import CARD, kit_trim
 
 try:
-    import unicorn  # noqa: F401
+    import unicorn
 except ImportError:
     unicorn = None
 
@@ -101,6 +102,114 @@ class HubMixerChain(unittest.TestCase):
         c.pump(300)
         self.assertEqual(self.trims(sent), [], "a guess would overwrite the project's mix")
         self.assertEqual(self.value("mixer_level"), 100)
+
+    def open_kit_fader(self):
+        self.tap_drum_row()
+        self.open_mixer()
+        self.c.fm1_turn("SELECT", -7)
+        self.c.pump(100)
+        self.assertEqual(self.value("mixer_selected"), 0)
+
+    def assert_trim_refused(self, message):
+        c = self.c
+        start = len(c.to_rhythm)
+        c.fm1_turn("K1", -10)
+        c.pump(100)
+        self.assertEqual(self.trims(start), [])
+        self.assertEqual(self.value("mixer_level"), 100)
+        self.assertEqual(self.value("cb_band_hash"), text_hash(message))
+        # The physical Rhythm knob must obey the same complete-fanout guard.
+        words = c.rhythm.knob(0, -10)
+        self.assertIn([0xAF, 80, 54], words)
+        for msg in words:
+            c._hub_in(msg)
+        c.pump(100)
+        self.assertEqual(self.trims(start), [])
+        self.assertEqual(self.value("mixer_level"), 100)
+
+    def test_kit_trim_refuses_shared_channel_then_retries_after_remap(self):
+        c = self.c
+        c.rhythm.channels = (0, 0, 2, 3, 4, 5, 6, 7)
+        self.open_kit_fader()
+        self.assert_trim_refused("Channel shared by tracks")
+        c.rhythm_tap(14)
+        c.pump(100)
+        c.rhythm.channels = tuple(range(8))
+        self.open_kit_fader()
+        start = len(c.to_rhythm)
+        c.fm1_turn("K1", -10)
+        c.pump(300)
+        self.assertEqual(self.trims(start), kit_trim(90, range(8)))
+        self.assertEqual(self.value("mixer_level"), 90)
+
+    def test_kit_trim_refuses_reserved_project_channel(self):
+        self.c.rhythm.channels = (*range(7), 15)
+        self.open_kit_fader()
+        self.assert_trim_refused("Check track MIDI channel")
+
+    def test_kit_trim_refuses_disabled_channel_without_partial_fanout(self):
+        self.c.rhythm.channels = (*range(7), 127)
+        self.open_kit_fader()
+        self.assert_trim_refused("Check track MIDI channel")
+
+    def test_kit_trim_refuses_channel_shared_with_excluded_formant(self):
+        self.c.close()
+        c = self.c = Chain(self.host, {}, card=CARD, hub=True, track8_module="formant")
+        self.addCleanup(c.close)
+        c.pump(1500)
+        c._hub_in([0xCF, 5])
+        c.pump(100)
+        c.rhythm.channels = (*range(7), 0)
+        self.open_kit_fader()
+        self.assertEqual(self.value("hf_state"), 2)
+        self.assert_trim_refused("Channel shared by tracks")
+        c.rhythm_tap(14)
+        c.pump(100)
+        c.rhythm.channels = tuple(range(8))
+        self.open_kit_fader()
+        start = len(c.to_rhythm)
+        c.fm1_turn("K1", -10)
+        c.pump(300)
+        self.assertEqual(self.trims(start), kit_trim(90, range(7)))
+        self.assertEqual(self.value("mixer_level"), 90)
+
+    def mixer_footer(self):
+        c = self.c
+        frame = Path(c.out_dir.name) / "mixer-footer.rgb565"
+        c.fm1_cmd("fbdump " + str(frame), lambda t: t.startswith("ok"))
+        return frame.read_bytes()[206*240*2:236*240*2]
+
+    def test_kit_trim_refusal_draws_in_mixer_and_restores_hints(self):
+        c = self.c
+        c.rhythm.channels = (0, 0, 2, 3, 4, 5, 6, 7)
+        self.open_kit_fader()
+        c.pump(3000)
+        normal = self.mixer_footer()
+        self.assertEqual(len(normal), 30*240*2)
+        c.fm1_turn("K1", -10)
+        c.pump(100)
+        self.assertEqual(self.value("cb_band_hash"), text_hash("Channel shared by tracks"))
+        self.assertNotEqual(self.mixer_footer(), normal, "refusal must be visible on actual Mixer LCD")
+        c.pump(2800)
+        self.assertEqual(self.mixer_footer(), normal, "hints return when refusal expires")
+        self.assertEqual(self.value("mixer_open"), 1)
+
+    def test_kit_trim_busy_usb_refuses_until_deliberate_retry(self):
+        c = self.c
+        self.open_kit_fader()
+        c.pump(3000)
+        hints = self.mixer_footer()
+        start = len(c.to_rhythm)
+        self.assertEqual(c.fm1_cmd("usbh room 7", lambda t: t.startswith(("ok", "fail")))[-1], "ok")
+        self.assert_trim_refused("USB busy - turn again")
+        self.assertEqual(c.fm1_cmd("usbh room -1", lambda t: t.startswith(("ok", "fail")))[-1], "ok")
+        c.pump(200)
+        self.assertEqual(self.trims(start), [])
+        c.fm1_turn("K1", -10)
+        c.pump(300)
+        self.assertEqual(self.trims(start), kit_trim(90, range(8)))
+        self.assertEqual(self.value("mixer_level"), 90)
+        self.assertEqual(self.mixer_footer(), hints, "successful retry clears the refusal at once")
 
     def test_return_level_stays_on_the_fm1(self):
         self.tap_drum_row()
