@@ -5,7 +5,8 @@
    - AF 119 10..15, a number 3-8 tapped in Sample: that rack slot in front, its engine
      page, or Choose engine while it has none. AF 119 9 (number 2): the WTS page.
    - AF 108 slot*4+action, a number held: 3 opens Choose engine, 0/1 step it, 2 picks.
-     On the FM-1, SELECT steps and SEL picks. Formant needs the bridge.
+     On the FM-1, SELECT steps and SEL picks. A confirmed hosted Formant on physical
+     Track 8 opens its own page (hub-formant.h); other logical Formant assignments need the bridge.
    - Drum Kit (kind 1, one step below WTS) plays the Rhythm's own eight drum tracks, as the
      bridge's drum slot does without a Buddy kit: key k plays track (k-29)%8, note 60 on that
      track's channel. The FM-1 shows the pack's kit page. A Buddy kit (16 sounds rendered on
