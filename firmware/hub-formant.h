@@ -376,10 +376,15 @@ static void hub_drum(unsigned slot,unsigned pitch,unsigned velocity,unsigned sou
     }
     hn_note(id,ch,60,velocity);
 }
+static void hf_pad_note(unsigned k,unsigned velocity){
+    unsigned pitch=hub_pitch(k,hub_pads_at),source=HF_SRC_PAD+k;
+    hf_note(source,pitch,velocity);
+    hp_key(7,pitch,velocity,source);
+}
 static void hf_leave(void){
     if(!(hf_flags&HF_OPEN))return;
     hf_flags&=(uint8_t)~HF_OPEN;
-    for(unsigned k=0;k<25;k++)if(hub_pads&(1u<<k))hf_note(HF_SRC_PAD+k,hub_pitch(k,hub_pads_at),0);
+    for(unsigned k=0;k<25;k++)if(hub_pads&(1u<<k))hf_pad_note(k,0);
     hub_pads=0;
 }
 /* Seed exactly once per confirmed project, not per visit to its Formant page.
@@ -509,8 +514,8 @@ static int hub_formant_event(unsigned status,unsigned key,unsigned v){
             unsigned k=key-24,bit=1u<<k;
             if(v && !(hub_pads&bit)){
                 if(!hub_pads)hub_pads_at=(uint8_t)cb_octave;
-                hub_pads|=bit;hf_note(HF_SRC_PAD+k,hub_pitch(k,hub_pads_at),v);
-            }else if(!v && (hub_pads&bit)){hub_pads&=~bit;hf_note(HF_SRC_PAD+k,hub_pitch(k,hub_pads_at),0);}
+                hub_pads|=bit;hf_pad_note(k,v);
+            }else if(!v && (hub_pads&bit)){hub_pads&=~bit;hf_pad_note(k,0);}
         }
         return 1;
     }
