@@ -24,6 +24,11 @@
  *   kind's own fields, the rest 0: WTS scan, chorus, tone; Bass its 10 fields; Chord and FM
  *   their 4; Organ registration and speed; Drum Kit and Resample none (a Resample take has
  *   its own SAVE). Every save writes the rack; loading a file with it sets the project's rack.
+ *   Optional v2 flag bit 5 appends six 8-byte assigned-Resample references
+ *   after the rack: slot+1 (0 absent), exact saved size LE24, WAV CRC LE32.
+ *   A successful WAV readback creates the reference; explicit parts SAVE
+ *   persists it, and only a confirmed project recalls those bytes. Older
+ *   firmware refuses this new flag; back up packs before downgrading.
  * A full rack can pass 8 KB, so the write is the file service's multi-block order, as
  * resample-card-save.h writes a take: header with the size, 8 KB blocks each acknowledged,
  * the CRC, then the name.
@@ -52,13 +57,15 @@
 #define HPF_RACK (8u*HPF_RACK_ENTRY)
 #define HPF_SCAN 4u
 #define HPF_BASS 16u
-#define HPF_FLAGS 0x1fu          /* bit 0 Fill, bit 1 kit layout, bit 2 Scan, bit 3 rack, bit 4 Bass */
+#define HPF_TAKES 32u
+#define HPF_REFS (6u*TAKE_REF_BYTES)
+#define HPF_FLAGS 0x3fu          /* bit 0 Fill, bit 1 kit layout, bit 2 Scan, bit 3 rack, bit 4 Bass, bit 5 takes */
 enum { HPF_IDLE, HPF_LOAD_SETTINGS, HPF_LOAD_LIST, HPF_READING, HPF_SAVE_SETTINGS, HPF_SAVE_LIST,
        HPF_VERIFY, HPF_BEGIN, HPF_HEADER, HPF_STREAM, HPF_BLOCK_ACK, HPF_CRC, HPF_NAME };
 struct hpf_state {
     uint8_t phase, slot[2], tried, target, block, glen, gi, grp[7];
     uint8_t load_pending, flags, pack, project, defer_notice;
-    uint8_t rd_rec, rd_hdr, rd_bad, rd_nb, rd_note[5], rd_flags, rd_parts, rd_bars, rd_layout[9], rd_rk, rd_rack[HPF_RACK]; /* rd_parts: records per section */
+    uint8_t rd_rec, rd_hdr, rd_bad, rd_nb, rd_note[5], rd_flags, rd_parts, rd_bars, rd_layout[9], rd_rk, rd_rack[HPF_RACK], rd_ref_n, rd_refs[HPF_REFS]; /* rd_parts: records per section */
     uint16_t gen[2], newgen, readgen, size, pos, block_len, wire, wire_len, crc_lo, crc_hi;
     uint16_t rd_size, rd_left, rd_count;
     uint16_t cur_rec, cur_note, cur_sub, notes;   /* the write's cursor through the records */
@@ -96,6 +103,18 @@ static int hpf_rack_probe(const char *what){
     unsigned n=0;const char *c=what;
     for(;*c>='0' && *c<='9';c++)n=n*10u+(unsigned)(*c-'0');
     return c!=what && !*c && n<HPF_RACK?(int)hpf_rack_byte(n):-1;
+}
+static int hpf_refs_valid(const struct hpf_state *f){
+    if(!(f->rd_flags&HPF_TAKES))return 1;
+    if(!(f->rd_flags&8u) || f->rd_ref_n!=HPF_REFS)return 0;
+    for(unsigned i=0;i<6;i++){
+        const uint8_t *r=f->rd_refs+i*TAKE_REF_BYTES;
+        if(!r[0]){for(unsigned k=1;k<TAKE_REF_BYTES;k++)if(r[k])return 0;continue;}
+        unsigned size=r[1]|(unsigned)r[2]<<8|(unsigned)r[3]<<16;
+        if(r[0]>128 || size<46 || size>44u+2u*(CB_FRAMES*320u/147u) ||
+           (size&1u) || f->rd_rack[(i+2)*HPF_RACK_ENTRY]!=3)return 0;
+    }
+    return 1;
 }
 static int hpf_rack_valid(const uint8_t *r){
     for(unsigned i=0;i<HPF_RACK;i++)if(r[i]>127)return 0;
@@ -270,7 +289,7 @@ static void hpf_project(void){
 }
 static void hpf_start_read(struct hpf_state *f,unsigned which){
     if(f->phase!=HPF_VERIFY && lib_playing()){hpf_pause_recall(f);return;}
-    f->tried=(uint8_t)which;f->rd_rec=0;f->rd_hdr=0;f->rd_bad=0;f->rd_nb=0;f->rd_size=0;f->rd_left=0;f->rd_flags=0;f->rd_parts=0;f->rd_rk=0;
+    f->tried=(uint8_t)which;f->rd_rec=0;f->rd_hdr=0;f->rd_bad=0;f->rd_nb=0;f->rd_size=0;f->rd_left=0;f->rd_flags=0;f->rd_parts=0;f->rd_rk=0;f->rd_ref_n=0;
     if(f->phase!=HPF_VERIFY){hp_clear();f->phase=HPF_READING;}
     direct_begin(DR_PART_READ);
 }
@@ -287,12 +306,13 @@ static void hpf_read_byte(unsigned pos,uint8_t b){
     unsigned p=pos-44;
     if(p<4){if(b!=(uint8_t)"CBP1"[p])f->rd_bad=1;return;}
     if(p==4){if(b!=1 && b!=2)f->rd_bad=1;f->rd_parts=(uint8_t)(b==1?HP_PARTS-1:HP_PARTS);return;}
-    if(p==5){f->rd_flags=b;if(b&~HPF_FLAGS || ((b&(HPF_SCAN|HPF_BASS)) && f->rd_parts!=HP_PARTS))f->rd_bad=1;return;}   /* bit 1: kit layout, bit 3: rack */
+    if(p==5){f->rd_flags=b;if(b&~HPF_FLAGS || ((b&(HPF_SCAN|HPF_BASS|HPF_TAKES)) && f->rd_parts!=HP_PARTS))f->rd_bad=1;return;}   /* bit 1: kit layout, bit 3: rack */
     if(p==6){f->readgen=b;return;}
     if(p==7){f->readgen|=(uint16_t)(b<<8);return;}
     unsigned records=2u*f->rd_parts+!!(f->rd_flags&HPF_BASS);
     if(f->rd_rec>=records && (f->rd_flags&2u) && f->rd_hdr<9){f->rd_layout[f->rd_hdr++]=b;return;}
     if(f->rd_rec>=records && (f->rd_flags&8u) && f->rd_rk<HPF_RACK){f->rd_rack[f->rd_rk++]=b;return;}
+    if(f->rd_rec>=records && (f->rd_flags&HPF_TAKES) && f->rd_ref_n<HPF_REFS){f->rd_refs[f->rd_ref_n++]=b;return;}
     if(f->rd_rec>=records){f->rd_bad=1;return;}
     int verify=f->phase==HPF_VERIFY;
     struct hp_dir *d=verify?0:hp_table(1);
@@ -351,7 +371,7 @@ static int hpf_read_done(void){
     if(!f || f->rd_bad || !f->rd_parts || f->rd_rec!=2u*f->rd_parts+!!(f->rd_flags&HPF_BASS) || f->readgen!=f->gen[f->tried] ||
        ((f->rd_flags&2u) && f->rd_hdr!=9) ||
        ((f->rd_flags&8u) && (f->rd_rk!=HPF_RACK || !hpf_rack_valid(f->rd_rack))) ||
-       44u+f->rd_size>direct.declared)return 0;
+       !hpf_refs_valid(f) || 44u+f->rd_size>direct.declared)return 0;
     if(f->phase==HPF_VERIFY){
         /* The direct reader verified the CRC. Keep this readable generation;
            verification never leases part pages or replaces the edited notes. */
@@ -364,6 +384,13 @@ static int hpf_read_done(void){
     direct_end();direct.quiet=plat_ms()+250;
     if(f->rd_flags&2u)hub_layout_loaded(f->rd_layout);
     if(f->rd_flags&8u)hpf_rack_loaded(f->rd_rack);
+    if(f->rd_flags&HPF_TAKES)for(unsigned i=0;i<6;i++){
+        const uint8_t *r=f->rd_refs+i*TAKE_REF_BYTES;
+        if(track_kind[i]==3 && r[0] && !track_clips[i].frames){
+            memcpy(track_clips[i].ref,r,TAKE_REF_BYTES);
+            track_clips[i].ref[3]|=TAKE_REF_PENDING;
+        }
+    }
     direct_status(hp_total()?"Parts loaded":"No parts in this project");
     hpf_release();
     if(hp_plays(hub_focus) && cb_page==CB_ROLL)hp_show(hub_focus,127);
@@ -372,7 +399,7 @@ static int hpf_read_done(void){
 
 /* ---- save ---- */
 static const uint8_t hpf_fmt[16]={1,0,1,0,0x80,0xbb,0,0,0,0x77,1,0,2,0,16,0};
-static unsigned hpf_tail(struct hpf_state *f){return ((f->flags&2u)?9u:0u)+((f->flags&8u)?HPF_RACK:0u);}
+static unsigned hpf_tail(struct hpf_state *f){return ((f->flags&2u)?9u:0u)+((f->flags&8u)?HPF_RACK:0u)+((f->flags&HPF_TAKES)?HPF_REFS:0u);}
 static unsigned hpf_payload(struct hpf_state *f){return hpf_payload_of(f->notes,f->flags)+hpf_tail(f);}
 static unsigned hpf_file_size(struct hpf_state *f){unsigned p=hpf_payload(f);return 44u+p+(p&1u)+8u+2u*HPF_FRAMES;}
 static uint8_t hpf_le(uint32_t v,unsigned i){return (uint8_t)(v>>(8*i));}
@@ -415,7 +442,8 @@ static uint8_t hpf_file_byte(struct hpf_state *f,unsigned pos){
         if(q>=p-hpf_tail(f)){
             unsigned t=q-(p-hpf_tail(f));
             if(f->flags&2u){if(t<9)return (uint8_t)hub_layout_byte(t);t-=9;}
-            return (uint8_t)hpf_rack_byte(t);
+            if(t<HPF_RACK)return (uint8_t)hpf_rack_byte(t);
+            return f->rd_refs[t-HPF_RACK];
         }
         return hpf_record_byte(f,d);   /* with no part table (a kit-layout save), empty records */
     }
@@ -497,6 +525,12 @@ static void hpf_start_write(struct hpf_state *f,unsigned target){
     f->flags=(uint8_t)((d && d->other_page!=HP_NONE?1:0)|(hub_layout_have()?2:0)|8);
     if(d && d->scan_root!=HP_NONE)f->flags|=HPF_SCAN;
     if(d && hp_bass(d,0) && hp_bass(d,0)->count)f->flags|=HPF_BASS;
+    memset(f->rd_refs,0,sizeof f->rd_refs);
+    for(unsigned i=0;i<6;i++)if(track_kind[i]==3 && track_clips[i].ref[0]){
+        uint8_t *r=f->rd_refs+i*TAKE_REF_BYTES;
+        memcpy(r,track_clips[i].ref,TAKE_REF_BYTES);r[3]&=127u;
+        f->flags|=HPF_TAKES;
+    }
     f->notes=0;
     if(d)for(unsigned r=0;r<HPF_RECORDS+!!(f->flags&HPF_BASS);r++){struct hp_part *p=hpf_part(d,r);if(p)f->notes=(uint16_t)(f->notes+p->count);}
     f->size=(uint16_t)hpf_file_size(f);

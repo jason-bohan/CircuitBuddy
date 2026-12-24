@@ -20,6 +20,9 @@
  *     the verified Overview read. A different file generation needs a fresh Overview.
  *     Downsampling averages the source frames; upsampling repeats them (not the browser
  *     band-limited resampler). A long interval is refused, never silently shortened.
+ * Saved assigned takes: after applied-project parts recall, stream a bound WAV
+ * into the pending buffer, verify exact size and CRC, publish only to the
+ * still-empty assigned lane. No browser page, playback, or card write.
  * A file session can stop the Rhythm's transport. Refuse received realtime Play
  * and the compiled kit's known playing state, including when no realtime leaves
  * the Rhythm. An unknown transport outside the kit is not physical proof of Stop.
@@ -30,10 +33,11 @@
  * Overview keeps that one page for its CRC until Copy or navigation; no SD session stays open.
  * Pool pages are 2-byte aligned: no 32-bit fields.
  */
-enum { LIB_WINDOW = 16, LIB_WAIT = 1, LIB_OVERVIEW = 2, LIB_FIR_HALF = 31, LIB_FIR_TAPS = 63 };
+enum { LIB_WINDOW = 16, LIB_WAIT = 1, LIB_OVERVIEW = 2, LIB_FIR_HALF = 31, LIB_FIR_TAPS = 63, LIB_TAKE_RECALL = 7 };
 struct lib_state {
     uint8_t kind, pack, slot, page, last, unordered, waiting, in, end, track, too_long;
     uint16_t token, seq, total, rows, rate, target, frames, out, n;
+    uint16_t revision;uint8_t project;
     uint16_t first[2], limit[2], src[2], acc[2], sum[2], crc[2];   /* 32-bit values as two halves */
     uint8_t seen[16];
     uint8_t fir_pos, fir_bank;
@@ -69,9 +73,24 @@ static int lib_keep_overview(struct lib_state *f){
     if(cb_page!=CB_OVERVIEW || cb_loading || cb_token!=f->token || !lib_identity(f))return 0;
     f->kind=CB_SELECT_REGION;f->waiting=LIB_OVERVIEW;return 1;
 }
+static int lib_recall_valid(struct lib_state *f){
+    return f->track<6 && track_kind[f->track]==3 &&
+        direct.have_pack && direct.known_project && !direct.parts_parked &&
+        direct.pack==f->pack && direct.project==f->project &&
+        track_clips[f->track].revision==f->revision && !track_clips[f->track].frames &&
+        track_clips[f->track].ref[0]==f->slot+1u &&
+        (track_clips[f->track].ref[3]&TAKE_REF_PENDING);
+}
 static void lib_failed(const char *s){
     struct lib_state *f=hl();
     if(!f)return;
+    if(f->kind==LIB_TAKE_RECALL){
+        if(lib_recall_valid(f)){
+            track_clips[f->track].ref[3]&=127u;
+            direct_status("Saved take missing/changed - choose WAV");
+        }
+        lib_release();return;
+    }
     unsigned len=0;while(s[len] && len<79)len++;
     lib_send(f,36,(const uint8_t *)s,len);
     if(f->kind!=CB_COPY_REGION || !lib_keep_overview(f))lib_release();
@@ -98,9 +117,36 @@ static void lib_start(struct lib_state *f){
     f->waiting=0;
     direct_begin(job);
 }
+static void lib_prepare_play(void){
+    struct lib_state *f=hl();
+    if(f && f->kind==LIB_TAKE_RECALL)lib_cancel();
+}
+static int lib_recall_blocked(void){
+    /* The pending bank is also the library audition/editor buffer. */
+    return cb_loading || cb_record || cb_preview_frames || cb_editor_frames ||
+        cb_page==CB_PACKS || cb_page==CB_FILES || cb_page==CB_OVERVIEW || lib_playing();
+}
 static void lib_poll(void){
     struct lib_state *f=hl();
-    if(!f)return;
+    if(!f){
+        if(!direct.connected || !direct.have_pack || !direct.known_project || direct.parts_parked ||
+           direct.job!=DR_IDLE || direct.quiet || direct.close_pending || direct.kit_pending || direct.wanted ||
+           lib_recall_blocked() || hpf_busy())return;
+        for(unsigned i=0;i<6;i++){
+            struct track_clip *c=&track_clips[i];uint8_t *r=c->ref;
+            if(track_kind[i]!=3 || c->frames || !r[0] || !(r[3]&TAKE_REF_PENDING))continue;
+            if((lib_page=hp_lease())==HP_NONE){direct_status("Track RAM full - choose WAV");r[3]&=127u;return;}
+            f=hl();memset(f,0,sizeof *f);
+            f->kind=LIB_TAKE_RECALL;f->track=(uint8_t)i;f->slot=r[0]-1u;
+            f->pack=direct.pack;f->project=direct.project;f->revision=c->revision;
+            f->in=0;f->end=127;lib_start(f);return;
+        }
+        return;
+    }
+    if(f->kind==LIB_TAKE_RECALL){
+        if(!lib_recall_valid(f) || lib_recall_blocked() || !lib_job())lib_cancel();
+        return;
+    }
     if(f->waiting==LIB_OVERVIEW){
         if(!lib_keep_overview(f))lib_release();
         return;
@@ -288,7 +334,7 @@ static void lib_wave_sample(struct direct_wave *w,int value){
     if(!src){
         uint32_t count=w->frames,limit=f->kind==CB_PREVIEW && count>rate?rate:count;
         if(f->kind==CB_SELECT_REGION)f->target=(uint16_t)rate;  /* peaks only */
-        else if(f->kind==CB_COPY_REGION){
+        else if(f->kind==CB_COPY_REGION || f->kind==LIB_TAKE_RECALL){
             /* The file protocol caps the WAV at 12 MiB. Products by 127 fit
                u32. Check the output limit before multiplying by 22050. */
             uint32_t first=count*f->in/127u,last=(count*f->end+126u)/127u;
@@ -309,7 +355,7 @@ static void lib_wave_sample(struct direct_wave *w,int value){
         }
     }
     lib_set(f->src,src+1);
-    if((src&8191u)==8191u){uint8_t ka[6]={0x7d,0x43,0x42,18,(uint8_t)(f->token&127),(uint8_t)(f->token>>7)};app_sysex(ka,6);}
+    if(f->kind!=LIB_TAKE_RECALL && (src&8191u)==8191u){uint8_t ka[6]={0x7d,0x43,0x42,18,(uint8_t)(f->token&127),(uint8_t)(f->token>>7)};app_sysex(ka,6);}
     if(src<lib_get(f->first) || src>=lib_get(f->limit) || f->out>=f->frames)return;
     if(lib_filtering(f)){lib_fir_feed(f,src,(int16_t)value);return;}
     int32_t sum=(int32_t)lib_get(f->sum)+value;
@@ -329,6 +375,23 @@ static void lib_wave_sample(struct direct_wave *w,int value){
 static void lib_read_done(void){
     struct lib_state *f=hl();
     if(!f){direct_end();return;}
+    if(f->kind==LIB_TAKE_RECALL){
+        if(!lib_recall_valid(f) || lib_recall_blocked()){lib_cancel();return;}
+        struct track_clip *c=&track_clips[f->track];uint8_t *r=c->ref;
+        uint32_t size=r[1]|(uint32_t)r[2]<<8|(uint32_t)(r[3]&127u)<<16;
+        uint32_t crc=r[4]|(uint32_t)r[5]<<8|(uint32_t)r[6]<<16|(uint32_t)r[7]<<24;
+        if(size!=direct.declared || crc!=~direct.crc || f->rate!=48000 ||
+           f->too_long || !f->frames){direct_fail("Saved take changed");return;}
+        if(track_free(f->track)<f->frames){direct_fail("Track RAM full");return;}
+        if(f->n && f->out<f->frames)cb_samples[1-cb_bank][f->out++]=(int16_t)((int32_t)lib_get(f->sum)/(int32_t)f->n);
+        while(f->out<f->frames){cb_samples[1-cb_bank][f->out]=f->out?cb_samples[1-cb_bank][f->out-1]:0;f->out++;}
+        uint8_t ref[TAKE_REF_BYTES];memcpy(ref,r,sizeof ref);ref[3]&=127u;
+        track_begin(f->track,f->frames);
+        for(unsigned i=0;i<f->frames;i++)*track_at(f->track,i)=cb_samples[1-cb_bank][i];
+        memcpy(c->ref,ref,sizeof ref);c->frames=f->frames;
+        direct_end();direct.quiet=plat_ms()+250;lib_release();
+        direct_status("Saved take recalled");cb_dirty=1;return;
+    }
     if(!cb_loading || cb_token!=f->token){lib_cancel();return;}
     if(lib_playing()){direct_fail("Stop the Rhythm to browse packs");return;}
     if(!f->rate){direct_fail("Unsupported Rhythm WAV");return;}

@@ -34,11 +34,14 @@ static void direct_status(const char *s) { said = s; }
 /* Model the parts file arbitration result at the transport boundary.
    Compiled-hub tests drive the real recall/save state machine. */
 static unsigned parts_save, parts_read;
-static unsigned knob_save, take_save, take_read;
+static unsigned knob_save, take_save, take_read, bound_read;
 static int ks_saving(void){return knob_save!=0;}
 static int rs_busy(void){return take_save!=0;}
 static void rs_prepare_play(void) {
     if (take_read) { take_read = 0; direct_wave_defer(); }
+}
+static void lib_prepare_play(void) {
+    if (bound_read) { bound_read = 0; direct_wave_defer(); }
 }
 static int hpf_prepare_play(void) {
     if (parts_save) { direct_status("Finish parts SAVE first"); return 0; }
@@ -241,6 +244,16 @@ int main(void) {
     run(100); CHECK(wired == sent);
     CHECK(hub_transport_play() == 1 && hub_transport_lead() == HT_LEAD);
     hub_transport_play();
+    /* Bound-take automatic recall is a read, never an explicit SAVE. */
+    room = 64; bound_read = 1; wired = locals = 0;
+    CHECK(hub_transport_play() == 1 && !bound_read && hub_transport_lead() == HT_LEAD);
+    CHECK(wire[0] == 65 && wire[1] == 250);
+    hub_transport_play();
+    room = 1; bound_read = 1; sent = wired;
+    CHECK(hub_transport_play() == 1 && !bound_read && direct.close_pending);
+    CHECK(wired == sent && hub_transport_lead() == HT_IDLE);
+    room = 64; direct.close_pending = 0;
+    run(100); CHECK(wired == sent);
     puts("hub transport: ok");
     return 0;
 }
