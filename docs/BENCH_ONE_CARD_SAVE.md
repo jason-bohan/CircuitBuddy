@@ -146,23 +146,35 @@ power to test this checklist.
 
 ## Inspect a copied Buddy archive offline
 
-Copy the archived `JQ…wav` file from an existing backup onto your computer.
+Copy either the bridge `JQ…wav` archive or a standalone `CB Parts PP-GGGG.wav` from an existing whole-card backup onto your computer.
 Inspect the copy rather than pointing the command at mounted Rhythm storage:
 
 ```sh
 node tools/inspect_buddy_archive.mjs "/path/to/copied-archive.wav"
 ```
 
-The inspector uses the same decoder as bridge Restore. It reports archive size,
-phrase version and counts, the eight saved engine assignments if present, and
-embedded PCM frame counts. A rack-only archive has no primary WTS phrase; an
-older phrase-only archive has no saved rack assignments. Exit code 0 means the
-decoder accepted the file, 1 means it could not be read or decoded (the tool caps
-input at 16 MiB), and 2 means incorrect command usage.
+For bridge archives (`cbSQ`), the inspector uses the same decoder as bridge
+Restore. It reports archive size, phrase version and counts, saved engine
+assignments if present, and embedded PCM frame counts. A rack-only archive
+has no primary WTS phrase; an older phrase-only archive has no saved rack.
+
+For standalone archives (`cbpt` / CBP1 v1 or v2), the independent read-only
+decoder validates the RIFF and bounded parts records, kit layout, rack fields
+and take references. It reports the generation, Track 2 WTS/Bass, hosted
+Formant marker and saved ARP modes, Verse/Fill counts and Scan locks, and
+referenced WAV slot, size and CRC32. Legacy v1 omits the Track 2 note records.
+Some malformed fields that the firmware would ignore or clamp are rejected
+rather than reported as valid. A hosted marker is saved data, not confirmation
+of the engine currently loaded. Exit code 0 means the selected decoder
+accepted the file, 1 means it could not be read or decoded (maximum 16 MiB),
+and 2 means incorrect command usage.
 
 This does not open MIDI ports, modify the copied WAV, check the live Rhythm
 project, resolve referenced pack samples or play audio. It does not repair,
-restore, or prove a physical restart will recover the whole song.
+restore, import between the bridge and dock, or prove a physical restart will
+recover the whole song. Standalone take references do not contain audio; the
+inspector does not open or validate the referenced WAV or replace a whole-card
+backup.
 
 
 To compare two copied archives before a rehearsal:
@@ -171,10 +183,14 @@ To compare two copied archives before a rehearsal:
 node tools/inspect_buddy_archive.mjs compare "/path/to/earlier.wav" "/path/to/later.wav"
 ```
 
-Both files must pass the same Restore decoder. The comparison ignores the
-ordinary WAV wrapper bytes and JSON object key order, but compares the saved
-Buddy contents, including track assignments, patches, notes, gates, automation,
-sample references and embedded PCM. A gate or embedded sample can change even
+Both files must pass the decoder for the same format; a standalone `cbpt`
+and bridge `cbSQ` are not directly comparable or interchangeable. The
+comparison ignores valid WAV wrapper audio and, for `cbSQ`, JSON key order.
+It compares saved track assignments, patches, notes, gates, automation, sample
+references and embedded PCM where present. For `cbpt`, it compares the decoded
+rack, layout, complete Verse/Fill and separate Bass records, Scan locks and
+take reference fields, reporting the generation separately because saving
+identical project content advances the generation counter. A gate or embedded sample can change even
 if the inspector's counts match. Result: **0** same decoded contents, **3**
 different decoded contents (with changed sections or tracks), **1** unreadable
 or invalid input (no comparison), **2** incorrect usage. File order is earlier
