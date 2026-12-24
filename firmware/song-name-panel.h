@@ -83,6 +83,7 @@ static inline void song_panel_draw(const struct song_name_editor *e,int collisio
     cv_blit(0,95);
     cv_begin(240,34,C_BLACK);
     cv_text(8,8,&FONT_XS,"SELECT  Browse",P_GRAY);
+    cv_text(103,9,&FONT_T,"K4 Map",P_SKY);
     const char *insert=song_name_selected(e)==' '?"SEL  Space":"SEL  Insert";
     cv_text(232-text_w(&FONT_XS,insert),8,&FONT_XS,insert,P_MINT);
     cv_blit(0,137);

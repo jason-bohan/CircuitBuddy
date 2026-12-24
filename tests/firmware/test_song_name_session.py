@@ -1,5 +1,10 @@
 """Drive the real FM-1 dispatcher through the host panel controls."""
+import subprocess
+import tempfile
 import unittest
+from pathlib import Path
+
+from PIL import Image
 
 from test_chord_engine import run
 from test_fm1_mvp import HOST
@@ -53,3 +58,26 @@ class SongNameSession(unittest.TestCase):
                    "tap FX", "tap EDIT", "expect song_open 1",
                    "press HOME", "wait 800", "release HOME", "expect song_open 0",
                    "expect cb_scan 52", "expect cb_page 0", title_hash(""))
+
+    def test_k4_switches_views_without_changing_the_edit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            script = root / "views.txt"
+            script.write_text("\n".join([
+                "wait 120", *OPEN, "spin K2 1", "tap SEL",
+                "wait 80", "shot map.png", "spin K4 -1", "wait 80", "shot strip.png",
+                "spin K4 1", "wait 80", "shot back.png", "expect song_cursor 1",
+                "tap SAVE", title_hash("a"),
+            ]) + "\n")
+            subprocess.run([str(HOST), str(script), tmp], cwd=tmp, check=True)
+            def pixels(name):
+                with Image.open(root / name) as frame:
+                    return frame.convert("RGB")
+            keyboard = pixels("map.png")
+            strip = pixels("strip.png")
+            self.assertEqual(keyboard.tobytes(), pixels("back.png").tobytes())
+            self.assertEqual(keyboard.crop((0, 0, 240, 63)).tobytes(),
+                             strip.crop((0, 0, 240, 63)).tobytes())
+            # At row 1, col 1 the map has a lit tile above the strip.
+            self.assertGreater(sum(keyboard.getpixel((10, 85))), 60)
+            self.assertEqual(strip.getpixel((10, 85)), (0, 0, 0))
