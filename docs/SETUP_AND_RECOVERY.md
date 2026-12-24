@@ -4,9 +4,9 @@ Part of Product 7 ("ship a setup someone else can repeat"). Read this before **e
 
 ## Before every install: four records
 
-1. **Versions.** Run `python platform/fm1-base/tools/fm1_install.py --info` and note the FM-1 identity it prints. On the Rhythm, note the firmware version from Novation Components. If Arrhythmia is installed, also note its release and devkit build.
-2. **Rhythm card.** Power off the Rhythm, take out the microSD card, and copy the **whole card** to a dated folder on the laptop (`Backups\Rhythm-2026-12-12\`). Every pack, project and sample lives there. Saving a crop or a project writes to this card.
-3. **FM-1 take.** Installing reboots the FM-1 and **clears its working take**. Save any take you want to keep to the Rhythm card first (Resample → SAVE).
+1. **Versions.** Run `python platform/fm1-base/tools/fm1_install.py --info` and note the FM-1 identity it prints. Also record the exact installed package/build and the Buddy Grid module filename/build, not just a shared firmware identity. On the Rhythm, note its firmware version and the Arrhythmia release and devkit build if installed.
+2. **FM-1 take and Buddy parts.** Installing reboots the FM-1 and **clears its working take**. If you used Resample, save and verify its take WAV first; then save the Buddy parts and native edits you want to keep using the [appropriate save route below](#supported-save-routes).
+3. **Rhythm card.** After saves finish, power off the Rhythm, take out the microSD card, and copy the **whole card** to a dated folder on the laptop (`Backups\Rhythm-2026-12-12\`). Preserve every pack, project, sample filename/slot, module, and both Buddy state generations if present. This is the recovery copy; separate exported WAVs or metadata alone are not a whole-card backup.
 4. **Known-good package.** Copy the currently installed `circuitbuddy.fwsc` to `Backups\FM-1\circuitbuddy-<date>-<sha8>.fwsc` before building a new one, so you can go back. Get the SHA-256 with `Get-FileHash firmware\build\circuitbuddy.fwsc`.
 
 ## Install CircuitBuddy on the FM-1
@@ -46,26 +46,30 @@ The installer asks the running firmware to start the update loader. It writes on
 
 ## Pack vs. Project vs. Buddy Archive
 
-Every sound and song state lives in one of four places. Knowing which layer an action touches prevents accidental overwrites and lost takes.
+The Rhythm card is the standalone song’s home. Know which layer an action touches to prevent accidental overwrites and lost takes.
 
 | Layer | Where it lives | What it holds | Writes native project settings (`.ncs`)? |
 | --- | --- | --- | --- |
 | **Rhythm Pack** | MicroSD card (`06_PACK`, or a spare test pack) | Up to 64 native projects, the pack's WAV sample pool, and any pack-level Arrhythmia engine choice (e.g. `303.dse` or Rings). | No. Browsing packs or slots does not load or overwrite a pack until confirmed. |
 | **Native Rhythm Project** | `.ncs` inside a pack on the microSD card (e.g. Buddy Backbeat in `06_PACK` project 3; Buddy Grid in project 6) | The 8 native sample-track slot assignments, start/length trims, native track FX/macros, and native 8-track patterns (including Track 7's 1-bar WTS reference pitch and Track 8's native pattern). | **Yes**, when saved from the ordinary Rhythm panel (**Save** twice). |
-| **Buddy Archive (`cbSQ`)** | A 1-frame silent WAV in a free Rhythm pack sample slot, with a `cbSQ` RIFF JSON chunk | Full multi-bar Buddy phrases, FM-1 engine slots, kit mappings, and rack/take metadata. | **No.** Uses one free sample slot in the active pack; native `.ncs` project settings are untouched. |
-| **Browser draft** | Computer `localStorage` (`CircuitBuddy.Slots.<pack>.<project>`, `.Jacquard.*`, `.drumLayout`) | Working multi-bar draft and simulator kit edits while the PC bridge is connected. | **No.** Computer-local only until exported to a Buddy archive and/or saved on the Rhythm. |
+| **Standalone Buddy parts (`cbpt`)** | A silent metadata WAV named `CB Parts PP-GGGG.wav` in the confirmed project's pack; up to two generations | FM-1 parts, rack/patches, saved ARP orders, kit layout and verified assigned-Resample WAV references. References carry slot, length and CRC, not the audio itself. | **No.** Separate from the native Save and bridge archive. |
+| **Standalone Buddy Play knobs (`cbks`)** | `CB Knobs PP-GGGG.wav` in the pack | Project-specific Buddy Play preset knob edits. See [Buddy Play](BUDDY_PLAY.md). | No. Separate from Buddy parts. |
+| **Bridge Buddy Archive (`cbSQ`)** | A 1-frame silent WAV in a free Rhythm pack sample slot, with a `cbSQ` RIFF JSON chunk | Bridge-owned multi-bar Buddy phrases, FM-1 engine slots, kit mappings, and rack/take metadata. | **No.** Uses one free sample slot in the active pack; native `.ncs` project settings are untouched. |
+| **Browser draft** | Computer `localStorage` (`CircuitBuddy.Slots.<pack>.<project>`, `.Jacquard.*`, `.drumLayout`) | Working multi-bar draft and simulator kit edits while the PC bridge is connected. | **No.** Computer-local until separately archived; the dock does not read browser drafts. |
 
 ### Supported save routes
 
-1. **Native Rhythm project save (Rhythm hardware):** Leave Buddy Grid (press **Save** after pending edits finish, or hold **Shift + Sample Rec**—note that leaving Buddy Grid alone is *not* Save and does not stop transport). On the ordinary Rhythm panel, press **Save** once to arm and **Save** again to confirm the current slot. Wait for saving to finish before powering off.
+1. **Native Rhythm project save (Rhythm hardware):** Stop playback and finish any Buddy save first. If Buddy parts are already saved, leave Buddy Grid through **Projects** (exit only); otherwise its explicit **Save** gesture follows the applicable Buddy route below. On the ordinary Rhythm panel, press **Save** once to arm and **Save** again to confirm the current slot. Wait for saving to finish before powering off.
 2. **Sample / Take WAV save to a pack slot:**
-   - **FM-1 Resample:** Press **SAVE** on the Resample screen to write a 48 kHz mono WAV take to a Rhythm pack slot via the bridge (verified by re-read).
+   - **FM-1 Resample on the powered dock:** Stop capture and transport. On the Resample audio page, press **SAVE**, use SELECT to pick the destination, then press **SAVE** again; wait for **Take saved to Rhythm** after readback. For an assigned Resample lane, save its Buddy part from the roll afterwards to store the verified WAV reference with the project.
+   - **FM-1 Resample via the bridge:** Press **SAVE** on the Resample screen, then use the bridge's **Save to empty slot** action to write a verified 48 kHz mono WAV take.
    - **Bridge print / crop-save:** **Print phrase to Rhythm track** or crop-save writes a verified 48 kHz mono WAV to a pack slot and updates that track's CCs (slot, start, length) in memory. You must still **save the native Rhythm project** on the Rhythm to persist the track assignment in `.ncs`.
    - **Rhythm Sample Rec (laptop-free):** Select an empty slot in **Sample Rec** (pad **31** off captures the input; pad **31** **RSP** on captures the processed mix) and record directly to the pack, then assign the sample and save the native Rhythm project.
-3. **Buddy Archive (`cbSQ` WAV):** In the bridge, stop playback and use **Save full phrase to empty SD sample slot** to write a verified `cbSQ` WAV archive into a free pack slot. Save the native Rhythm project separately so native drum tracks and assignments stay in step. To restore later, follow the same pack and project, stop playback, and use **Load latest SD phrase**.
-4. **Browser / Simulator project save:** **Save simulator project** keeps kit and phrase drafts in browser `localStorage` on the laptop; export to a Buddy archive and save the native Rhythm project before disconnecting for standalone use.
+3. **Buddy parts on the powered dock (`cbpt` WAV):** With a supported matching build and the laptop disconnected, load the intended pack/project on the Rhythm, open Buddy Grid, and stop/disarm. Press FM-1 **SAVE** on an eligible engine/roll page, or **Save** on the Rhythm in Buddy Grid. Wait for **Parts saved to Rhythm** before switching project or pressing native Save twice. A refused save is not queued for another project or later Stop. On reopen, confirm the same project (reload it manually if identity is unknown), then open a track/kit while stopped so the FM-1 reads its saved parts. See the [standalone owner bench](BENCH_ONE_CARD_SAVE.md#standalone-rhythm-save-powered-dock); compiled hub coverage does not substitute for the pending physical checks in [BENCH_SESSION.md](BENCH_SESSION.md), rows 1.46, 1.48, 1.55 and 2.6.
+4. **Bridge Buddy Archive (`cbSQ` WAV):** In the bridge, stop playback and use **Save full phrase to empty SD sample slot** to write a verified `cbSQ` WAV archive into a free pack slot. Save the native Rhythm project separately so native drum tracks and assignments stay in step. To restore later, follow the same pack and project, stop playback, and use **Load latest SD phrase**.
+5. **Browser / Simulator project save:** **Save simulator project** keeps kit and phrase drafts in browser `localStorage` on the laptop; export to a bridge Buddy archive and save native edits separately. A browser draft or bridge archive is not a standalone parts file.
 
-*(Note: SD trim writes, bridge-only kit overrides, and `cbSQ` archive saves currently require the PC bridge; direct FM-1 host writes are tracked in [LAPTOP_FREE.md](LAPTOP_FREE.md).)*
+SD crop/trim writes, bridge-only kit overrides, and `cbSQ` archive saves still require the bridge. The standalone `cbpt` and bridge `cbSQ` formats are not interchangeable. [Inspect either copied archive offline](BENCH_ONE_CARD_SAVE.md#inspect-a-copied-buddy-archive-offline) with the current inspector. It does not import or restore either format, check the live project, or verify the referenced sample audio/CRC. Keep the whole card backup.
 
 ## Keeping Rhythm native Track 8 distinct from Buddy tracks
 
@@ -77,18 +81,18 @@ Every sound and song state lives in one of four places. Knowing which layer an a
 
 Use a **spare microSD card** (or a dedicated spare test pack on a backed-up card) whenever testing new firmware, Arrhythmia modules, kit mappings, or engine/FX changes—never test unverified writes on your primary show card.
 
-1. **Back up first:** Copy the full primary microSD card to a dated folder (`Backups\Rhythm-YYYY-MM-DD\`) and verify it with `tools/backup_check.py`.
+1. **Back up first:** With the Rhythm powered off, copy the full primary microSD card to a dated folder (`Backups\Rhythm-YYYY-MM-DD\`) and compare file lists and hashes against the card.
 2. **Stage the spare pack ("B"):** On the spare card or spare pack, keep your reference pack/project ("A", such as `06_PACK` project 3 or 6) untouched, and configure the spare pack for the test (for example, a single-project test card for direct FM-1 host waveform reads, or a spare pack with `303.dse` / Rings on physical Track 8 alongside a Buddy drum lane).
 3. **Compare and confirm:** Browse without loading first; apply changes only after confirmation. Test cold power-off and reopen on the matching project/archive to confirm that original and neighboring tracks stay intact.
-4. **Verify the backup copy:** Run `python tools/backup_check.py` on a laptop copy of the spare card. Remember that native Rhythm sample slots remain **UNVERIFIED** by hash in `backup_check.py` and must be checked by ear on the Rhythm.
+4. **Verify the backup copy:** [Inspect copied CB Parts or bridge archives](BENCH_ONE_CARD_SAVE.md#inspect-a-copied-buddy-archive-offline) and keep their referenced files in the whole-card copy. Neither this inspector nor the desktop song-store checker proves a native card restore; verify sample identity and playback during the owner bench.
 
 ## Check a song backup before taking it live
 
-Run this on the dated **copy** on the laptop, never on the card in the Rhythm. It only reads; it does not repair, move or delete anything.
+This tool checks desktop song folders containing `song-0.json` / `song-1.json` and their audio files, not a raw Rhythm card or its CB Parts/cbSQ files. Run it on a dated **desktop song-store copy**. The check itself only reads; it does not repair, move or delete anything.
 
 ```powershell
-python tools/backup_check.py Backups\Rhythm-2026-12-12               # every song on the copy
-python tools/backup_check.py Backups\Rhythm-2026-12-12 "Pocket break"  # one project
+python tools/backup_check.py Backups\Buddy-Songs-2026-12-12          # every desktop song on the copy
+python tools/backup_check.py Backups\Buddy-Songs-2026-12-12 "Pocket break"  # one project
 ```
 
 For each project it prints the name, the newest readable revision and the newest **proven complete** revision (the one a load would open, with every take hash-checked), then each take: **OK** (present, hash matches), **CHANGED** (present, content differs) or **MISSING**. Takes are matched by hash inside that song's own folder, so a like-named take in another song never counts. Rhythm sample slots and sample identities are **UNVERIFIED**: they live in the Rhythm pack, and the archive holds no proof of them; check those by ear on the Rhythm. Exit code 0 means every reference is OK, 2 means the archive is complete but native samples are unverified, 1 means something is missing, changed or unreadable. A damaged revision slot returns 1 even if the other revision is intact. If the newest revision fails to open, the report can also name a **Copy-out only revision**: an older revision with the same Rhythm identity, verified takes and valid engine settings. The backup still says **Not ready**; this does not change what the live loader opens.
@@ -98,8 +102,8 @@ For each project it prints the name, the newest readable revision and the newest
 When the check lists a proven complete or copy-out-only revision, you can copy just that revision to a **new** folder. Try `--dry-run` first: it prints the review and the plan and writes nothing.
 
 ```powershell
-python tools/backup_recover.py Backups\Rhythm-2026-12-12 "Pocket break" Recovered\Pocket-break --dry-run
-python tools/backup_recover.py Backups\Rhythm-2026-12-12 "Pocket break" Recovered\Pocket-break
+python tools/backup_recover.py Backups\Buddy-Songs-2026-12-12 "Pocket break" Recovered\Pocket-break --dry-run
+python tools/backup_recover.py Backups\Buddy-Songs-2026-12-12 "Pocket break" Recovered\Pocket-break
 ```
 
 If two sessions both contain **Buddy Backbeat**, use the folder printed beside the song name. The folder is relative to the backup root. For example, these commands select the show copy even when the rehearsal copy has the same title and folder name.
@@ -117,7 +121,7 @@ It always prints the same review as `backup_check.py` first. It refuses when the
 
 1. Copy the dated card backup back onto the microSD card. Back up the current contents first if they matter.
 2. On the Rhythm, open the pack and project (Buddy Backbeat is `06_PACK`, project 3; Buddy Grid is project 6).
-3. Reconnect the bridge, follow the project, and use **Load latest SD phrase** to bring back the extra tracks.
+3. **Powered dock:** connect in host mode, load the same project (explicitly reload if the FM-1 cannot confirm it) and open the relevant Buddy slot/kit while stopped to recall CB Parts. Confirm the rack, notes and any separately saved take. **Bridge:** follow the same project while stopped and use **Load latest SD phrase** for its `cbSQ` archive. Do not use that button to import a `cbpt` file. Native project edits and actual audio/transport behavior require separate owner verification.
 
 ## Matched versions
 
