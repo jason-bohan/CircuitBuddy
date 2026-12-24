@@ -20,6 +20,8 @@ try:
         encode_u32_nibbles,
         pack_7bit,
     )
+    from tools.rhythm_project_format import SAMPLE_SLOTS_AT, blank_project
+    from tools.usb_midi import sysex_to_usb_packets
 except ImportError:
     if str(REPO_ROOT / "tools") not in sys.path:
         sys.path.insert(0, str(REPO_ROOT / "tools"))
@@ -29,6 +31,8 @@ except ImportError:
         encode_u32_nibbles,
         pack_7bit,
     )
+    from rhythm_project_format import SAMPLE_SLOTS_AT, blank_project
+    from usb_midi import sysex_to_usb_packets
 
 PREFIX = [0xF0, *RHYTHM_FILE_SYSEX_ID]
 EVIDENCE_LABELS = ("fixture", "live_emulators", "physical_hardware")
@@ -64,13 +68,10 @@ MODE_MAP = {item["id"]: item for item in MODES}
 
 
 def _frame(data):
-    wire = bytes([*data, 247])
     script = []
-    for pos in range(0, len(wire), 3):
-        tail = wire[pos:pos + 3]
-        cin = 4 if pos + 3 < len(wire) else 4 + len(tail)
-        script.append("usbh pkt " + bytes([cin]).hex() + tail.ljust(3, b"\0").hex())
-        if pos % 120 == 117:
+    for index, packet in enumerate(sysex_to_usb_packets([*data, 247])):
+        script.append("usbh pkt " + packet)
+        if index % 40 == 39:          # every 120 bytes
             script.append("wait 20")
     return script + ["wait 20"]
 
@@ -102,9 +103,8 @@ def _settings():
 
 
 def _native_project(kick_slot=37):
-    data = bytearray(0x29484)
-    struct.pack_into("<4sI", data, 0, b"RUSE", len(data))
-    data[0x28cec] = kick_slot
+    data = blank_project()
+    data[SAMPLE_SLOTS_AT] = kick_slot
     data[0x28d22] = 127
     return data
 

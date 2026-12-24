@@ -11,8 +11,14 @@ from array import array
 from pathlib import Path
 
 if __package__:
+    from .rhythm_project_format import (
+        PATTERN_LOCKS_AT, PATTERN_STRIDE, PROJECT_MAGIC, PROJECT_SIZE, PROJECT_VERSION,
+        SAMPLE_PARAMS_AT, SAMPLE_PARAMS_STRIDE, SAMPLE_SLOTS_AT, pattern_offset)
     from .package_arrhythmia_modules import verify_module
 else:
+    from rhythm_project_format import (
+        PATTERN_LOCKS_AT, PATTERN_STRIDE, PROJECT_MAGIC, PROJECT_SIZE, PROJECT_VERSION,
+        SAMPLE_PARAMS_AT, SAMPLE_PARAMS_STRIDE, SAMPLE_SLOTS_AT, pattern_offset)
     from package_arrhythmia_modules import verify_module
 
 
@@ -39,26 +45,26 @@ def grid_fx():
 
 def session(bpm, demo=False):
     """Native RUSE v1. Build from fields, so no donor project or private data is embedded."""
-    data = bytearray(0x29484)
-    struct.pack_into("<4sIII", data, 0, b"RUSE", len(data), 1, 1)
+    data = bytearray(PROJECT_SIZE)
+    struct.pack_into("<4sIII", data, 0, PROJECT_MAGIC, len(data), PROJECT_VERSION, 1)
     data[16:48] = (b"Afterglow Demo" if demo else b"Buddy Afterglow").ljust(32)
     data[0x34:0x37] = bytes((bpm, 50, 3))  # straight sixteenths
     empty = bytes((0, 6, 0, 0, 7, 255, 0, 0))
     for track, notes in enumerate(PARTS):
-        data[0x28CEC + track] = track        # native PCM file slot
+        data[SAMPLE_SLOTS_AT + track] = track        # native PCM file slot
         data[0x28CF4 + track] = 72           # play the recorded pitch
         data[0x28D06 + track] = 3
-        params = 0x28D16 + 41 * track
+        params = SAMPLE_PARAMS_AT + SAMPLE_PARAMS_STRIDE * track
         data[params + 5] = 16
         # Tune, start, length, slope, distortion, HP, LP, resonance.
         data[params + 10:params + 18] = bytes((64, 0, 127, 64, 0, 0, 127, 0))
         data[params + 19] = 127
         data[params + 26:params + 28] = bytes((100, 64))  # mixer level and pan
         for pattern in range(8):
-            base = 0x2E4 + track * 0x5140 + pattern * 0xA28
+            base = pattern_offset(track, pattern)
             data[base:base + 256] = empty * 32
             data[base + 0x100:base + 0x104] = bytes((31 if pattern == 0 else 15, 0, 3, 0))
-            data[base + 0x128:base + 0xA28] = b"\xff" * (12 * 192)  # no parameter locks
+            data[base + PATTERN_LOCKS_AT:base + PATTERN_STRIDE] = b"\xff" * (12 * 192)  # no parameter locks
             if pattern == 0 and (demo or track != 0):  # keep track 1 free for the module
                 for step, pitch, velocity in notes:
                     pos = base + 8 * step

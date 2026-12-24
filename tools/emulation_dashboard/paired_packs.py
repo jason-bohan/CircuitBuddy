@@ -14,6 +14,8 @@ from time import monotonic
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools" / "rhythm-renode"))
 from live_usb_bridge import DEFAULT_HOST_BIN, LiveRhythmBridge, encode_midi_bytes_to_usb_packets, to_wsl_path
+sys.path.insert(0, str(ROOT / "tools"))
+from usb_midi import UsbMidiReader  # noqa: E402
 
 PACKS = bytes([240, 125, 67, 66, 113])
 OPEN = ["wait 100", "press HOME", "tap EDIT", "release HOME", "wait 50", "expect packs_overlay 1"]
@@ -28,26 +30,14 @@ READY_BUDGET_MS = 15000
 class GuestMidi:
     """Decode cable zero; keep incomplete SysEx across USB reads and pass real-time events immediately."""
     def __init__(self):
-        self.partial = bytearray()
+        self._reader = UsbMidiReader()
+
+    @property
+    def partial(self):
+        return self._reader.partial
 
     def receive(self, packets):
-        for packet in packets:
-            pkt = bytes.fromhex(packet)
-            if len(pkt) != 4 or pkt[0] >> 4:
-                continue
-            cin = pkt[0] & 15
-            if cin == 15 and pkt[1] in (250, 251, 252):
-                yield [pkt[1]]
-            elif cin in (4, 5, 6, 7):
-                body = pkt[1:4 if cin == 4 else cin - 3]
-                if body[0] == 240:
-                    self.partial.clear()
-                if self.partial or body[0] == 240:
-                    self.partial.extend(body)
-                    if cin != 4:
-                        if self.partial[-1] == 247:
-                            yield list(self.partial)
-                        self.partial.clear()
+        return self._reader.feed(packets)
 
 
 class _Lines:

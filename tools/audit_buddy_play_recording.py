@@ -3,12 +3,12 @@
 
 import argparse
 import json
-import struct
 from pathlib import Path
 
 if __package__:
     from .inspect_legacy_kit import (
         PATTERN_START,
+        is_project_v1,
         PATTERN_STRIDE,
         PROJECT_SIZE,
         SAMPLE_SLOTS,
@@ -17,6 +17,7 @@ if __package__:
 else:
     from inspect_legacy_kit import (
         PATTERN_START,
+        is_project_v1,
         PATTERN_STRIDE,
         PROJECT_SIZE,
         SAMPLE_SLOTS,
@@ -71,7 +72,7 @@ def pattern_delta(before, after, base, pattern):
 
 def compare(before, after, tracks):
     for image in (before, after):
-        if len(image) != PROJECT_SIZE or struct.unpack_from("<4sII", image) != (b"RUSE", PROJECT_SIZE, 1):
+        if not is_project_v1(image):
             raise ValueError("expected two complete native RUSE v1 project copies")
     if not tracks or len(set(tracks)) != len(tracks) or any(t not in range(1, 9) for t in tracks):
         raise ValueError("select unique one-based Rhythm tracks 1–8")
