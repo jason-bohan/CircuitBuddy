@@ -55,6 +55,13 @@ reports counts and addresses only: entries into each vector slot's handler, acce
 the shared RAM (030000-037FFF), split between handlers and the main program, the most used private addresses, the DMA
 channels' registers, and how often the instructions that write HTX ran. `--no-trace` turns it off.
 
+`--serve PORT` runs the cores live against Renode instead of a recording: start it first, then
+`dsp_trace.py run --link PORT` (see [RHYTHM_DSP_LINK.md](../../docs/RHYTHM_DSP_LINK.md)). It takes one client and boots
+both cores from the bytes as they arrive. Each reply is the byte core 0 shifts out. It takes no `--boot`, `--bytes`,
+`--frames` or `--rom-boot`, and keeps `--share-ext`, `--wav` and the reports. PD6 low only stops the cores until the
+next download; `--serve-reset` also resets the DSP's hardware there. Progress goes to stderr every 10 ms of virtual
+time. `--word-log FROM_US TO_US` writes every word into core 0's SHI to stderr (main-chip words only: keep it local).
+
 `--peek x:4e90:8` reports core 0's words there when the first frame arrives and at the end, and how many times they
 changed, sampled once a simulated millisecond (repeatable; x, y or p).
 `--bytes core0-transfers.txt` (written by `dsp_trace.py extract`) replaces `--frames`: one whole transfer per line, which

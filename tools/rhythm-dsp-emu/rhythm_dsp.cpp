@@ -465,6 +465,7 @@ int main(int argc, char** argv)
 	if(!strobeVectors.count(strobe)) { std::cerr << "--strobe takes none, irqa, irqb, irqd, pc8 or pc8low\n"; return 2; }
 	const int strobeVector = strobeVectors.at(strobe);
 	const bool serve = servePort > 0;
+	if(serve) holdFull = true;   // the main chip waits on the DSP's ready (HREQ) while its receive FIFO is full
 	if(bootPath.empty() && !serve) { std::cerr << "--boot is required (or --serve PORT)\n"; return 2; }
 	if(serve && (!bytesPath.empty() || !framesPath.empty() || romBoot)) { std::cerr << "--serve takes its bytes from the link: no --bytes, --frames or --rom-boot\n"; return 2; }
 
@@ -617,6 +618,7 @@ int main(int argc, char** argv)
 		traceNow = [&] { return tStart + static_cast<double>(dsp.getInstructionCounter()) / mips; };
 
 		double holdInstr = 0; bool held = false; uint64_t holds = 0;   // --hold-full
+		double lastFifoBusy = -1e18; const double levelSettle = 16; uint64_t levelHolds = 0;   // --serve: strobe-level holds
 		bool inRom = false;   // --rom-boot: the program jumped into the boot ROM ($FFxxxx), which the harness stands in for
 		size_t next = 0;
 		uint64_t unread = 0, sent = 0, framesUnread = 0, strobeRaised = 0, strobeRefused = 0;
@@ -1171,6 +1173,7 @@ int main(int argc, char** argv)
 			const double now = static_cast<double>(dsp.getInstructionCounter());
 			// while words wait in the FIFO, come back every instruction so the SHI's requests stay levels
 			const bool waiting = (shi.read(SHI::HCSR) >> SHI::HCSR_HRNE) & 1;
+			if(waiting) lastFifoBusy = now;
 			while(next < feed.size())
 			{
 				const double due = (feed[next].us - tStart) * mips + holdInstr;
@@ -1178,6 +1181,11 @@ int main(int argc, char** argv)
 				// --hold-full: the main chip waits on the DSP's HREQ (ready) while the receive FIFO is full, as the
 				// recorder's stand-in never made it do: hold the feed and move everything after it later
 				if(holdFull && feed[next].frame && ((shi.read(SHI::HCSR) >> SHI::HCSR_HRFF) & 1)) { held = true; return 1u; }
+				// --serve: the strobe level (port C pin 8) changes only once core 0 has handled every word before it. Its SHI
+				// handler reads the pin after it takes the word from HRX, and on the board the level stays put until then;
+				// moving it early turned a data word of the X:2000 table (bit 21 set) into a mode word (16-bit SHI).
+				if(serve && feed[next].isByte && feed[next].start && feed[next].command != accCommand &&
+				   (waiting || now - lastFifoBusy < levelSettle)) { held = true; ++levelHolds; return 1u; }
 				if(held) { holdInstr += now - due; held = false; ++holds; }
 				deliver(feed[next++]);
 			}
@@ -1409,7 +1417,7 @@ int main(int argc, char** argv)
 				if(tFirst < 0) tFirst = tNow;
 				++msgs;
 				// first bring both cores up to this moment (or the wire time, if bytes are still on the wire)
-				if(c0Run) runUntil(std::max(tNow, tWire));
+				if(c0Run) runUntil(std::max(tNow, tWire) + holdInstr / mips);
 				if(tNow >= nextProgress)
 				{
 					// progress on stderr every 10 ms of virtual time: where both cores are
@@ -1496,7 +1504,11 @@ int main(int argc, char** argv)
 							// the reply word is what HTX holds when this word ends, as --bytes measured it
 							const TWord hm = (shi.read(SHI::HCSR) >> SHI::HCSR_HM0) & 3;
 							wsize = hm == 0 ? 1 : hm == 1 ? 2 : 3;
-							runUntil(tWire + (wsize - 1) * byteUs);
+							// words held while the FIFO was full (holdInstr) come later in the DSP's time; run on until every
+							// byte before this word is in, so the reply is the one the DSP gives after them
+							runUntil(tWire + (wsize - 1) * byteUs + holdInstr / mips);
+							for(int k = 0; k < 200000 && next < feed.size() && !stalled; ++k)
+								runUntil(tStart + static_cast<double>(dsp.getInstructionCounter()) / mips + 1);
 							const bool en = (shi.read(SHI::HCSR) >> SHI::HCSR_HEN) & 1;
 							txSnap = en ? shi.peekTx() : 0;
 						}
@@ -1507,9 +1519,6 @@ int main(int argc, char** argv)
 						if(xferFirst && cmdPending) { xferCmd = true; cmdPending = false; ++cmdXfers; ++lateStrobes; }
 						feed.push_back({tWire, b, xferCmd, true, true, xferFirst});
 						xferFirst = false;
-						// bytes already due go in now, so the next reply sees them
-						const double nowI = static_cast<double>(dsp.getInstructionCounter());
-						while(next < feed.size() && (feed[next].us - tStart) * mips <= nowI) deliver(feed[next++]);
 					}
 					else
 					{
@@ -1527,7 +1536,7 @@ int main(int argc, char** argv)
 				else throw std::runtime_error("--serve: unknown message type " + std::to_string(hdr[0]));
 			}
 			close(cs);
-			o << "SERVE messages " << msgs << " bytes " << bytesIn << " transfers " << xfers << " command_transfers " << cmdXfers << " late_strobes " << lateStrobes << " mid_strobes " << midStrobes
+			o << "SERVE messages " << msgs << " bytes " << bytesIn << " transfers " << xfers << " command_transfers " << cmdXfers << " level_holds " << levelHolds << " late_strobes " << lateStrobes << " mid_strobes " << midStrobes
 			  << " unselected_bytes " << unselected << " resets " << resets << " loads core0 " << loads0 << " core1 " << loads1
 			  << " rom_entries " << serveRomEntries << " first_us " << static_cast<uint64_t>(tFirst) << " last_us " << static_cast<uint64_t>(tNow) << "\n";
 			o << "SERVE_LOADS" << loadLog << "\n";
