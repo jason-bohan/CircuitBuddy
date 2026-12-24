@@ -2031,7 +2031,7 @@ void app_frame(void){
     phone_playhead_step();
     last_activity=activity;
     if(phone_notice_until && (int32_t)(plat_ms()-phone_notice_until)>=0){phone_notice_until=0;app_redraw();}
-    if(cb_band_until && (int32_t)(plat_ms()-cb_band_until)>=0){cb_band_until=0;cb_band[0]=0;cb_band_rev++;}
+    if(cb_band_until && (int32_t)(plat_ms()-cb_band_until)>=0){cb_band_until=0;cb_band[0]=0;cb_band_rev++;if(mixer_open==CB_OVERLAY_MIXER)mixer_dirty=1;}
     if(cb_readout_until && (int32_t)(plat_ms()-cb_readout_until)>=0){cb_readout_until=0;cb_readout_rev++;cb_kit_dirty=1;}
     meter_enabled=mixer_open==CB_OVERLAY_MIXER;
     mixer_trims_step();

@@ -30,14 +30,23 @@ static void panel_fm1_settings(void){
 static void panel_master_mixer(void){
     if(mixer_open==CB_OVERLAY_SETTINGS){panel_fm1_settings();return;}
     static const char *const engine[]={"Empty","Drum kit","WTS","Resample","Bass","Chord","FM","Organ","Formant"};
-    static unsigned previous_strip[8],previous_return;
+    static unsigned previous_strip[8],previous_return,previous_notice;
     unsigned full=panel_last_layout!=0x4000;
     if(full){
         lcd_fill(0,0,240,240,C_BLACK);
         panel_last_layout=0x4000;
         panel_header("BUDDY","MIXER",P_MINT,"RHYTHM OUT");
         panel_title("Master mixer","PAN: WTS 3-8");
-        panel_keys(PK("SEL","Slot",P_SKY),PK("K1","Level",P_SKY),PK("K2","Output",P_MINT));
+    }
+    /* The Mixer overlay returns before cb_band_frame. Surface a native
+       trim refusal on the actual Mixer, not just the underlying page. */
+    unsigned notice=direct.connected && direct_trim_refusal()?cb_band_rev:0;
+    if(full || previous_notice!=notice){
+        previous_notice=notice;
+        if(notice){
+            cv_begin(240,30,C_BLACK);cv_rect(0,0,240,1,P_WARN);
+            cv_text(8,6,&FONT_XS,cb_band,P_WARN);cv_blit(0,206);
+        }else panel_keys(PK("SEL","Slot",P_SKY),PK("K1","Level",P_SKY),PK("K2","Output",P_MINT));
     }
     for(unsigned i=0;i<8;i++){
         unsigned type=cb_rack[3*i],active=i==mixer_selected;
