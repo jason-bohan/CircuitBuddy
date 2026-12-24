@@ -203,6 +203,16 @@ def run_dsp_capture(machine, trace_path, summary_path, boot_ms=6000, scenario=No
     server = LiveRhythmUsbServer(machine)
     try:
         recorder.Mark("boot")
+        # --hit: count the main chip's executions of these addresses, with the first time (ms)
+        hits = {}
+        def _hit_hook(addr):
+            def hook(cpu, pc):
+                h = hits.setdefault("%08x" % addr, [0, server.ms])
+                h[0] += 1
+            return hook
+        for addr in globals().get("HIT_ADDRS", []):
+            machine["sysbus.cpu"].AddHook(addr, _hit_hook(addr))
+        summary["hits"] = hits
         # The main chip's PC every 10 ms of the boot (with SPI2's byte count): where it waits when SPI2 goes quiet
         cpu, pcs = machine["sysbus.cpu"], []
         for _ in range(max(1, boot_ms // 10)):
