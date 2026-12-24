@@ -45,6 +45,7 @@ static unsigned cb_editor_redraw;
 static unsigned cb_engine_pick,cb_engine,cb_slot_number,cb_slot_kind;
 static unsigned cb_project_id=~0u;
 static void cb_song_context_changed(void);
+static int cb_song_owns_input(void);
 /* 0 closed, 1 unavailable, 2–7 assigned WTS, 8 shared, 9 kit audition. */
 enum { CB_KIT_FX = 9 };
 static unsigned cb_track_fx;

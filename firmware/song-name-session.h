@@ -14,6 +14,11 @@ static uint32_t song_held_on_exit;
 static int song_strip;
 static unsigned song_releasing;
 
+/* Both panel and remote Buddy SAVE paths honor the same modal lease. */
+static int cb_song_owns_input(void){
+    return song_edit.state==SONG_NAME_EDITING || song_releasing;
+}
+
 /* The transport starts pad ownership only with an observed down-mask.
  * Merely displaying the map never invents a released keyboard. */
 static inline enum song_name_result cb_song_pads_begin(uint32_t epoch,uint32_t held){
@@ -114,9 +119,20 @@ static int cb_song_controls(uint32_t buttons,uint32_t push,int sel,int k1,int k2
         return 1;
     }
     if(song_edit.state!=SONG_NAME_EDITING){
+        /* Do not describe a RAM proposal as a save while an already-confirmed
+           file transaction is pending, including preflight and readback. */
+        if(hpf_busy() || ks_saving() || rs_busy()){
+            song_releasing=1;
+            static const char notice[]="Finish current SAVE to name";
+            memcpy(cb_band,notice,sizeof notice);
+            cb_band_until=(plat_ms()+2600u)|1u;
+            cb_band_rev++;
+            app_redraw();
+            return 1;
+        }
         if(live_packs_overlay || cb_module_view ||
            mixer_open || vz_is_open() || t2_pick_phase || cb_track_fx || cb_arp_is_open() ||
-           rs_picking() || rs_busy()){
+           rs_picking()){
             /* Never fall through to an unrelated page SAVE. */
             song_releasing=1;
             return 1;
