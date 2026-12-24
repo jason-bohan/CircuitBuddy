@@ -5,8 +5,8 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from chain import Chain, build_serve_host  # noqa: E402
-from hub_walkthrough import CARD  # noqa: E402
+from chain import Chain, build_serve_host
+from hub_walkthrough import CARD
 
 RACK = 88          # 8 entries of 11 bytes (firmware/hub-parts-file.h)
 ENTRY = 11
@@ -72,6 +72,131 @@ class HubRackSave(unittest.TestCase):
         self.assertEqual(again.fm1_value("track_kind3"), 4)
         self.assertEqual(again.fm1_value("track_kind4"), 6)
         self.assertEqual(self.rack(again), saved)
+
+    def test_rhythm_save_button_persists_rack_and_cold_recalls(self):
+        c = self.chain()
+        self.pick(c, 4, 4)
+        c.pump(1500)
+        c.fm1_turn("K1", 7); c.pump(100)
+        expected = self.rack(c)
+        self.assertEqual(expected[3*ENTRY], 6)
+        c.rhythm_tap(9); c.pump(250)
+        c.rhythm_pad(24); c.pump(60); c.rhythm_pad(24, 0); c.pump(100)
+        self.assertEqual(c.fm1_value("hub_part_notes"), 1)
+        self.assertEqual(c.card.writes, [])
+        start = len(c.hub_log)
+        c.rhythm_tap(25); c.pump(4000)  # actual shipped module Save / exit
+        self.assertEqual([m for _, way, m in c.hub_log[start:]
+                          if way == "R->F" and m == [0xaf, 75, 1]], [[0xaf, 75, 1]])
+        self.assertFalse(c.rhythm.running)
+        self.assertEqual(c.card.written, [(2, "02_CB Parts 06-0001.wav", True)])
+        again = self.chain(c.card.samples)
+        again.rhythm_tap(8); again.rhythm_tap(3); again.pump(4000)
+        self.assertEqual(self.rack(again), expected)
+        again.rhythm_tap(9); again.pump(250)
+        self.assertEqual(again.fm1_value("hub_part_notes"), 1)
+        self.assertEqual(again.card.writes, [])
+
+    def test_rhythm_projects_exit_is_not_a_save(self):
+        c = self.chain()
+        self.pick(c, 4, 4); c.pump(1500)
+        start = len(c.hub_log)
+        c.rhythm_tap(26); c.pump(4000)  # Projects returns to native panel
+        self.assertFalse(c.rhythm.running)
+        self.assertNotIn([0xaf, 75, 1], [m for _, way, m in c.hub_log[start:] if way == "R->F"])
+        self.assertEqual(c.card.writes, [])
+
+    def test_rhythm_save_works_with_another_fm1_view_and_duplicate_inflight(self):
+        c = self.chain()
+        self.pick(c, 4, 4); c.pump(1500)
+        c.fm1_turn("K1", 8); c.pump(100)
+        expected = self.rack(c)
+        c.fm1_tap("EDIT"); c.pump(1800)
+        self.assertEqual(c.fm1_value("cb_page"), 2)
+        answer = c.card.answer
+        held = []
+
+        def delay_directory(msg):
+            replies = answer(msg)
+            if msg[7:9] == [0x0b, 5] and not held:
+                held.extend(replies)
+                return []
+            return replies
+
+        c.card.answer = delay_directory
+        c.rhythm_tap(25); c.pump(400)
+        self.assertTrue(held, c.hub_log_text())
+        c._hub_in([0xaf, 75, 1]); c.pump(100)
+        c.card.answer = answer
+        for reply in held:
+            c._hub_in(reply)
+        c.pump(4000)
+        self.assertEqual(c.card.written, [(2, "02_CB Parts 06-0001.wav", True)])
+        again = self.chain(c.card.samples)
+        again.rhythm_tap(8); again.rhythm_tap(3); again.pump(4000)
+        self.assertEqual(self.rack(again), expected)
+
+    def test_rhythm_save_during_running_or_unknown_clock_refuses_without_replay(self):
+        for evidence in ([0xfa], [0xf8]):
+            with self.subTest(evidence=evidence):
+                c = self.chain()
+                self.pick(c, 4, 4); c.pump(1500)
+                c._hub_in(evidence); c.pump(100)
+                c.rhythm_tap(25); c.pump(1000)
+                self.assertFalse(c.rhythm.running)
+                self.assertEqual(c.card.writes, [])
+                c._hub_in([0xfc]); c.pump(3000)
+                self.assertEqual(c.card.writes, [], "Stop must not replay a refused Save")
+
+    def test_rhythm_save_during_queued_project_or_unresolved_recall_refuses(self):
+        for resolve in (False, True):
+            with self.subTest(queued=resolve):
+                c = self.chain()
+                self.pick(c, 4, 4); c.pump(1500)
+                if resolve:
+                    c._hub_in([0xcf, 70]); c.pump(100)
+                else:
+                    # A newly applied project has not yet recalled its rack.
+                    c._hub_in([0xcf, 6])
+                c.rhythm_tap(25); c.pump(2000)
+                self.assertEqual(c.card.writes, [])
+                c._hub_in([0xcf, 6]); c.pump(3000)
+                self.assertEqual(c.card.writes, [])
+
+    def test_rhythm_save_after_project_change_during_listing_does_not_target_b(self):
+        c = self.chain()
+        self.pick(c, 4, 4); c.pump(1500)
+        answer = c.card.answer
+        held = []
+
+        def delay_directory(msg):
+            replies = answer(msg)
+            if msg[7:9] == [0x0b, 5] and not held:
+                held.extend(replies)
+                return []
+            return replies
+
+        c.card.answer = delay_directory
+        c.rhythm_tap(25); c.pump(400)
+        self.assertTrue(held, c.hub_log_text())
+        c._hub_in([0xcf, 6]); c.pump(100)
+        c.card.answer = answer
+        for reply in held:
+            c._hub_in(reply)
+        c.pump(4000)
+        self.assertEqual(c.card.writes, [])
+
+    def test_rhythm_save_refuses_during_assigned_resample_capture(self):
+        c = self.chain()
+        self.pick(c, 3, 1); c.pump(1500)  # assigned Resample
+        self.assertEqual(c.fm1_value("track_kind3"), 3)
+        c.fm1_tap("ENV"); c.pump(70)
+        c.fm1_key(0, 96); c.pump(150)
+        c.rhythm_tap(25); c.pump(600)
+        self.assertEqual(c.card.writes, [])
+        c.fm1_key(0, 0); c.fm1_tap("ENV"); c.pump(3000)
+        self.assertGreater(c.fm1_value("take_frames"), 100)
+        self.assertEqual(c.card.writes, [], "finishing capture cannot replay refused SAVE")
 
     def test_loaded_rack_replaces_engines_picked_before_it(self):
         c = self.chain()

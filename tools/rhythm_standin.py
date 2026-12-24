@@ -44,9 +44,15 @@ def pad_map(image):
 
 class RhythmStandin:
     def __init__(self, image=None, pack=7, channels=tuple(range(8)), track8_module=None):
-        from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_HOOK_CODE
-        from unicorn.arm_const import (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3,
-                                       UC_ARM_REG_SP, UC_ARM_REG_LR)
+        from unicorn import UC_ARCH_ARM, UC_HOOK_CODE, UC_MODE_THUMB, Uc
+        from unicorn.arm_const import (
+            UC_ARM_REG_LR,
+            UC_ARM_REG_R0,
+            UC_ARM_REG_R1,
+            UC_ARM_REG_R2,
+            UC_ARM_REG_R3,
+            UC_ARM_REG_SP,
+        )
         self.regs = (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3)
         self.sp, self.lr = UC_ARM_REG_SP, UC_ARM_REG_LR
         self.image = bytes(image or IMAGE.read_bytes())
@@ -101,9 +107,12 @@ class RhythmStandin:
     def frame(self):
         """One host frame (about 10.6 ms at 94 Hz): the module's MIDI out, as messages."""
         if self.running:
-            self.call(self.header[4], self.frame_no)
+            # The real host stops invoking the module when Frame returns zero.
+            # Save/Projects exits otherwise repeat every simulated frame.
+            self.running = bool(self.call(self.header[4], self.frame_no))
             self.frame_no += 1
-            self.serve_mailbox()
+            if self.running:
+                self.serve_mailbox()
         return self.take_midi()
 
     def clock(self, event, pos=0, bpm=120):
@@ -162,8 +171,8 @@ class RhythmStandin:
     def status(self):
         tag, gen, pattern, capture, result, base, page, safe, running, pulse = struct.unpack(
             "<2I8B", bytes(self.cpu.mem_read(STATUS, 16)))
-        return dict(tag=tag, gen=gen, pattern=pattern, capture=capture, result=result, base=base, page=page,
-                    safe=safe, running=running, pulse=pulse)
+        return {"tag": tag, "gen": gen, "pattern": pattern, "capture": capture, "result": result,
+                "base": base, "page": page, "safe": safe, "running": running, "pulse": pulse}
 
     def led(self, p):
         """A pad's RGB light."""
