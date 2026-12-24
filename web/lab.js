@@ -7,7 +7,7 @@ import {drumRecordPosition,writeDrumRecordTap,writeSampleFlipRecordTap,writeKeyb
 import {RhythmNoteRepeat,rhythmRepeatRates} from "./rhythm-note-repeat.js";
 import {stockTuneByte,stockTuneStep} from "./rhythm-macros.js";
 import {validStockMacroAutomation,stockMacroAt,applyStockMacroPoint,stockPreviewMacroPoints,stockPreviewMixerPoints,clearStockMacroPoint,StockMacroClearGesture,StockMacroLiveCapture,writeStockMacroPoints,validStockMixerAutomation,stockMixerAudioPoint,writeStockMixerPoints,clearStockMixerPoint} from "./rhythm-stock-automation.js";
-import {simulatorPacks} from "./simulator-packs.js";
+import {simulatorPacks,bindSongLibrary} from "./simulator-packs.js";
 import {nativeGrid} from "./native-grid.js";
 import {BuddyPresetCache} from "./buddy-play-preload.js";
 import {motionNames,laneLabel,motionPoint,editMotion,placePoint} from "./buddy-play-motion.js";
@@ -319,7 +319,8 @@ if(backbeat){
 }
 if(cardMode){
  $("save").textContent="Save project";$("load").textContent="Load card project";
- $("status").textContent="Buddy Backbeat · Simulated card";
+ $("status").textContent=songName+" · Simulated card";
+ document.querySelector(".store .hint").textContent="Save project writes to the simulated card. Open song searches all packs. Load card project reloads the current song.";
 }
 let steps=Array.from({length:8*stride},(_,i)=>({on:seed[Math.floor(i/stride)]?.includes(i%stride)??false,velocity:96,repeats:1}));
 let editingFill=false,fillEdits=Array(8*16).fill(null);
@@ -4739,14 +4740,16 @@ $("settingsScreen").onclick=()=>{$("panelSettings").close();$("openScreen").clic
 $("settingsMidi").onclick=()=>{$("panelSettings").close();$("connectHardware").focus();};
 
 if(cardMode){
- packPicker=simulatorPacks({paint:render,message:msg,activePack:packName,activeProject:songName,
-   openProject(pack,project){
-     if(unsaved&&!window.confirm("Load "+project+" and discard unsaved edits?"))return;
-     const dest=new URL(location.href);
-     for(const [k,v] of Object.entries({pack,project,keys:"drums",view:"kit-grid"}))dest.searchParams.set(k,v);
-     dest.searchParams.delete("preset");
-     if(dest.href===location.href)location.reload();else location.assign(dest);
-   }});
+ function openProject(pack,project){
+   if(cardBusy||unsaved&&!window.confirm("Load "+project+" and discard unsaved edits?"))return;
+   const dest=new URL(location.href);
+   for(const [k,v] of Object.entries({pack,project,keys:"drums",view:"kit-grid"}))dest.searchParams.set(k,v);
+   dest.searchParams.delete("preset");
+   if(dest.href===location.href)location.reload();else location.assign(dest);
+ }
+ const library={openProject,activePack:packName,activeProject:songName};
+ packPicker=simulatorPacks({paint:render,message:msg,...library});
+ bindSongLibrary(library);
  window.addEventListener("keydown",e=>{if(e.key==="Escape"&&packPicker.active())packPicker.close();});
 }
 $("panelSave").onclick=e=>{
@@ -5512,7 +5515,7 @@ async function cardRequest(method,body,endpoint="/api/simulator/buddy-backbeat")
  return data;
 }
 function setCardBusy(value){
- cardBusy=value;for(const id of ["panelSave","save","load","projects","newClearProject"])if($(id))$(id).disabled=value;
+ cardBusy=value;for(const id of ["panelSave","save","load","openSong","projects","newClearProject"])if($(id))$(id).disabled=value;
 }
 async function save(){if(cardBusy||view==="Setup")return;
  if(stockMacroLive?.active){msg("Disarm Macro automation before saving");return;}
@@ -5662,7 +5665,7 @@ async function loadProject(initial=false){if(cardBusy)return;disarmStockMixer();
    (changedGridMap?" · Grid FX mapping changed · latches off":""));
  }catch(e){
    if(modulePanel){nativeWtsHydrated=false;modulePanel.fail(e);}
-   if(initial&&e.status===404&&!modulePanel){
+   if(initial&&e.status===404&&!modulePanel&&!query.has("project")){
      if(query.get("duet")==="1"){
        rings.setLane({length:16,level:75,base:60,notes:[[60,64,67],[62,65,69]].flatMap((chord,i)=>
          chord.map(pitch=>({step:i*8,pitch,velocity:96,gate:3})))});

@@ -1,0 +1,49 @@
+#openSong:not([hidden]){
+  display:inline-flex;align-items:center;gap:8px;margin-left:auto;
+  background:#a5f1d2;color:#102a22;font-weight:650;border-color:transparent;border-radius:9px
+}
+#songLibrary{
+  --mint:#9af0ce;width:min(540px,94vw);max-width:none;max-height:88dvh;margin:6dvh auto auto;
+  padding:clamp(16px,4vw,28px);border:1px solid #454c51;border-radius:20px;
+  background:#1c2024;color:#f5f6f7;box-shadow:0 24px 96px #0009
+}
+#songLibrary[open]{display:flex;flex-direction:column}
+#songLibrary::backdrop{background:#07090ce0;backdrop-filter:blur(5px)}
+.song-heading,.song-search{display:flex;align-items:center;justify-content:space-between}
+.song-heading small,#songCount,.song-slot,.song-current{font:600 12px ui-monospace,monospace}
+.song-heading small{letter-spacing:.14em;color:var(--mint)}
+#libraryTitle{font-size:30px;letter-spacing:-.04em;text-transform:none;margin:3px 0 0}
+#closeLibrary{border:0;border-radius:50%;width:40px;height:40px;padding:0;background:#30363b;color:#d9dfe2;font-size:24px}
+.song-search{
+  gap:10px;background:#111518;border:1px solid #444d52;color:#a9b6bd;
+  margin:20px 0 0;padding:12px 14px;border-radius:10px
+}
+.song-search:focus-within{border-color:var(--mint);box-shadow:0 0 0 3px #9af0ce16}
+#songSearch{min-width:0;flex:1;border:0;background:none;font-size:16px;color:white;outline:none}
+#songSearch::placeholder{color:#97a3ac}
+#songCount{color:#afbbc3;margin:18px 0 10px;line-height:1.55}
+#songList{overflow:auto;overscroll-behavior:contain}
+#songList button{
+  display:grid;width:100%;align-items:center;grid-template-columns:44px minmax(0,1fr) auto auto;
+  column-gap:12px;row-gap:3px;text-align:left;padding:12px;border:1px solid transparent;
+  border-radius:10px;background:transparent;overflow-wrap:anywhere
+}
+#songList button+button{margin-top:3px}
+#songList button[aria-current]{background:#203832;border-color:#36564d}
+#songList button:hover,#songList button:focus-visible{background:#303b41;outline-offset:-3px}
+.song-slot{
+  grid-row:1/3;display:grid;place-items:center;align-content:center;height:44px;border-radius:8px;
+  background:#303b46;color:#bbdcff;font-size:17px;letter-spacing:.04em
+}
+.song-slot::before{content:"SLOT";font-size:9px;letter-spacing:.11em}
+[aria-current] .song-slot{color:var(--mint);background:#2a4940}
+.song-pack{grid-column:2;color:#b1bdc4;font:13px ui-monospace,monospace}
+.song-current{grid-column:3;grid-row:1/3;color:var(--mint)}
+#songList button::after{
+  content:"";grid-column:4;grid-row:1/3;width:7px;height:7px;
+  border:solid #a3b0b9;border-width:1.5px 1.5px 0 0;transform:rotate(45deg);margin-right:3px
+}
+@media(max-width:420px){
+  #songList button{column-gap:8px;padding:10px 6px}
+  .song-current{font-size:11px}
+}

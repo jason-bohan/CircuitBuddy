@@ -49,6 +49,98 @@ def backbeat():
 
 
 class SongCardTest(unittest.TestCase):
+    @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"), "Opt-in Chromium song library")
+    def test_open_song_across_packs(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        title = "Night & Day #2"
+        with tempfile.TemporaryDirectory() as card, sync_playwright() as pw:
+            for pack, slot, name, tempo in (("00_Buddy", 1, "Buddy Backbeat", 100),
+                                            ("02_Demos", 2, title, 119), ("07_Tape", 37, title, 132)):
+                sim.project_store.save(Path(card, pack, name), dict(sim.new_backbeat(), bpm=tempo),
+                                       dict(sim.IDENTITY, pack=pack, project=slot))
+            with running(card) as url, pw.chromium.launch(executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None) as browser:
+                page = browser.new_page(viewport={"width": 375, "height": 740})
+                page.goto(url)
+                expect(page.locator("#status")).to_contain_text("revision 1")
+                page.locator("#tempo").fill("111")
+                page.locator("#tempo").press("Tab")
+                page.locator("#openSong").click()
+                library = page.get_by_role("dialog", name="Open song")
+                search = library.get_by_role("searchbox")
+                expect(library.locator("[aria-current]")).to_contain_text("Buddy Backbeat")
+                self.assertTrue(library.evaluate("d => d.scrollWidth <= d.clientWidth"))
+                search.fill("absent")
+                expect(library).to_contain_text("No matches")
+                search.fill("night")
+                expect(library.locator("#songList button")).to_have_count(2)
+                search.press("Enter")
+                expect(library).to_be_visible()
+                search.press("ArrowDown")
+                expect(library.locator("#songList button").first).to_be_focused()
+                page.keyboard.press("ArrowUp")
+                expect(search).to_be_focused()
+                prompts = []
+                def cancel(dialog):
+                    prompts.append(dialog.message)
+                    dialog.dismiss()
+                page.once("dialog", cancel)
+                library.get_by_role("button", name=re.compile("07_Tape")).click()
+                self.assertIn("discard unsaved edits", prompts[0])
+                expect(page.locator("#tempo")).to_have_value("111")
+                page.once("dialog", lambda dialog: dialog.accept())
+                search.fill("07_tape")
+                search.press("Enter")
+                expect(page.locator("#status")).to_contain_text("Loaded " + title)
+                expect(page.locator("#tempo")).to_have_value("132")
+                page.locator("#tempo").fill("144")
+                page.locator("#save").click()
+                expect(page.locator("#status")).to_contain_text("revision 2")
+                for pack, slot, tempo in (("02_Demos", 2, 119), ("07_Tape", 37, 144)):
+                    saved, _, _ = sim.project_store.load(Path(card, pack, title),
+                                                         dict(sim.IDENTITY, pack=pack, project=slot))
+                    self.assertEqual(saved["bpm"], tempo)
+
+    @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"), "Opt-in Chromium song library")
+    def test_open_song_empty_and_failed_listing(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        with tempfile.TemporaryDirectory() as card, running(card) as url, sync_playwright() as pw:
+            with pw.chromium.launch(executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None) as browser:
+                page = browser.new_page()
+                page.goto(url + "/index.html")
+                expect(page.locator("#openSong")).to_be_hidden()
+                page.goto(url)
+                page.route("**/api/simulator/packs", lambda route: route.fulfill(status=503), times=1)
+                page.locator("#openSong").click()
+                expect(page.locator("#songCount")).to_contain_text("Could not read")
+                page.keyboard.press("Escape")
+                page.locator("#openSong").click()
+                expect(page.locator("#songCount")).to_contain_text("No songs yet")
+                page.get_by_role("button", name="Close song library").click()
+                expect(page.locator("#openSong")).to_be_focused()
+
+                # Simulate an old response arriving even after cancellation.
+                page.evaluate("""() => {
+                    const original = window.fetch;
+                    window.fetch = (path, options) => {
+                        if (path !== "/api/simulator/packs") return original(path, options);
+                        window.fetch = original;
+                        return new Promise(resolve => {
+                            window.finishOldList = () => resolve({ok:true, json:async () =>
+                                [{pack:"00_Buddy", project:"Stale", slot:1}]});
+                        });
+                    };
+                }""")
+                page.locator("#openSong").click()
+                expect(page.locator("#songCount")).to_contain_text("Reading")
+                page.keyboard.press("Escape")
+                page.locator("#openSong").click()
+                expect(page.locator("#songCount")).to_contain_text("No songs yet")
+                page.evaluate("finishOldList()")
+                expect(page.locator("#songCount")).to_contain_text("No songs yet")
+                expect(page.locator("#songList button")).to_have_count(0)
+
     def test_native_wts_saved_phrase_validates_and_preserves_legacy_edits(self):
         field="simNativeWts"
         notes=[[0,60,96,8,0],[0,63,112,24],[7,65,88,6,127]]

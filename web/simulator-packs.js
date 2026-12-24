@@ -65,3 +65,81 @@ export function simulatorPacks({paint, message, openProject, activePack, activeP
     }
   };
 }
+
+// Song Manager uses the same server-indexed identities as the physical-style pad picker.
+export function bindSongLibrary({openProject,activePack,activeProject}){
+  const open=document.getElementById("openSong"), dialog=document.getElementById("songLibrary");
+  const search=document.getElementById("songSearch"), list=document.getElementById("songList");
+  const count=document.getElementById("songCount");
+  let songs=[],request;
+
+  function render(){
+    const query=search.value.trim().toLowerCase();
+    const matches=songs.filter(s=>s.project.toLowerCase().includes(query)||s.pack.toLowerCase().includes(query));
+    list.replaceChildren();
+    count.textContent=matches.length===1?"1 song":matches.length+" songs";
+    if(!matches.length){
+      count.textContent=songs.length?"No matches. Try a different song or pack.":"No songs yet. Use Save project to add your first song.";
+      return;
+    }
+    for(const song of matches){
+      const row=document.createElement("button");
+      const slot=document.createElement("span"), title=document.createElement("strong"), pack=document.createElement("span");
+      slot.className="song-slot";
+      slot.textContent=String(song.slot).padStart(2,"0");
+      slot.setAttribute("aria-label","Slot "+song.slot);
+      title.textContent=song.project;
+      pack.className="song-pack";
+      pack.textContent=song.pack;
+      row.append(slot,title,pack);
+      if(song.pack===activePack&&song.project===activeProject){
+        row.setAttribute("aria-current","true");
+        const current=document.createElement("span");
+        current.className="song-current";
+        current.textContent="Current";
+        row.append(current);
+      }
+      row.onclick=()=>openProject(song.pack,song.project);
+      list.append(row);
+    }
+    list.scrollTop=0;
+  }
+
+  open.hidden=false;
+  document.getElementById("closeLibrary").onclick=()=>dialog.close();
+  dialog.onclose=()=>{if(!dialog.open)request?.abort();};
+  dialog.onkeydown=e=>{
+    e.stopPropagation();
+    if(e.key==="ArrowDown"||e.key==="ArrowUp"){
+      const row=e.target.closest("#songList button");
+      if(e.target!==search&&!row)return;
+      e.preventDefault();
+      if(e.key==="ArrowDown")(row?row.nextElementSibling:list.firstElementChild)?.focus();
+      else if(row)(row.previousElementSibling??search).focus();
+    }
+    if(e.target===search&&e.key==="Enter"&&!e.isComposing&&list.childElementCount===1)
+      list.firstElementChild.click();
+  };
+  search.oninput=render;
+  open.onclick=async()=>{
+    const op=request=new AbortController();
+    search.value="";
+    search.readOnly=true;
+    songs=[];
+    list.replaceChildren();
+    count.textContent="Reading simulated card…";
+    dialog.showModal();
+    try{
+      const response=await fetch("/api/simulator/packs",{cache:"no-store",
+        signal:AbortSignal.any([op.signal,AbortSignal.timeout(8000)])});
+      if(!response.ok)throw Error();
+      const entries=await response.json();
+      if(op!==request||!dialog.open)return;
+      songs=entries.sort((a,b)=>a.project.localeCompare(b.project)||a.pack.localeCompare(b.pack));
+      search.readOnly=false;
+      render();
+    }catch{
+      if(op===request&&dialog.open)count.textContent="Could not read the simulated card. Close and reopen to retry.";
+    }
+  };
+}
