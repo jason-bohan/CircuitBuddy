@@ -204,11 +204,43 @@ static int lib_fetch(unsigned kind){
 }
 
 /* ---- the pack and sample lists ---- */
+/* Match the reserved state filenames exactly (web/rhythm-state-names.js).
+   Never filter the raw SD listing used to find occupied slots for saves. */
+static int lib_digit(unsigned c){return c>='0' && c<='9';}
+static int lib_ci(const uint8_t *s,const char *literal,unsigned n){
+    for(unsigned i=0;i<n;i++)if((s[i]|32u)!=((unsigned)literal[i]|32u))return 0;
+    return 1;
+}
+static int lib_state_name(const uint8_t *s,unsigned n){
+    unsigned i=0;
+    while(i<n && lib_digit(s[i]))i++;
+    if(i && i<n && s[i]=='_'){s+=i+1;n-=i+1;}
+    if(n<4 || !lib_ci(s+n-4,".wav",4))return 0;
+    n-=4;
+    if(n==16 && (lib_ci(s,"CB Parts ",9)||lib_ci(s,"CB Knobs ",9))){
+        if(!lib_digit(s[9]) || !lib_digit(s[10]) || s[11]!='-')return 0;
+        unsigned project=(s[9]-'0')*10u+s[10]-'0',gen=0;
+        for(i=12;i<16;i++){
+            if(!lib_digit(s[i]))return 0;
+            gen=gen*10u+s[i]-'0';
+        }
+        return project>=1 && project<=64 && gen!=0;
+    }
+    if(n<5 || !lib_ci(s,"JQ",2) || s[2]<'1' || s[2]>'9')return 0;
+    i=3;unsigned project=s[2]-'0';
+    if(i<n && lib_digit(s[i]))project=project*10u+s[i++]-'0';
+    if(project>64 || i>=n || s[i++]!='-' || n-i<1 || n-i>13)return 0;
+    for(;i<n;i++){
+        unsigned c=s[i]|32u;
+        if(!lib_digit(c) && !(c>='a' && c<='z'))return 0;
+    }
+    return 1;
+}
 static void lib_list_done(struct lib_state *f){
     unsigned pages=f->total?(f->total+LIB_WINDOW-1u)/LIB_WINDOW:1u;
     if(f->page>=pages){                                /* the list shrank: read the last page instead */
         unsigned kind=f->kind;
-        f->page=(uint8_t)(pages-1);f->rows=f->last=f->unordered=0;f->total=0xffff;memset(f->seen,0,sizeof f->seen);
+        f->page=(uint8_t)(pages-1);f->rows=f->out=f->last=f->unordered=0;f->total=0xffff;memset(f->seen,0,sizeof f->seen);
         direct_begin(kind==CB_PACK_LIST?DR_LIB_PACKS:DR_LIB_FILES);
         return;
     }
@@ -239,16 +271,20 @@ static void lib_directory(const uint8_t *h,unsigned n){
         f->seen[id/8]|=(uint8_t)(1u<<(id%8));
         if(f->rows && id<f->last)f->unordered=1;
         f->last=(uint8_t)id;
-        unsigned rank=f->rows++,first=f->page*LIB_WINDOW;
-        if(rank>=first && rank<first+LIB_WINDOW){
-            unsigned end=n;while(end>at+1 && !h[end-1])end--;
-            cb_ids[rank-first]=(uint8_t)id;
-            cb_copy(cb_names[rank-first],sizeof cb_names[0],h+at+1,end-at-1);
+        f->rows++;   /* even hidden state files count toward the wire directory */
+        unsigned end=n;while(end>at+1 && !h[end-1])end--;
+        if(packs || !lib_state_name(h+at+1,end-at-1)){
+            unsigned rank=f->out++,first=f->page*LIB_WINDOW;
+            if(rank>=first && rank<first+LIB_WINDOW){
+                cb_ids[rank-first]=(uint8_t)id;
+                cb_copy(cb_names[rank-first],sizeof cb_names[0],h+at+1,end-at-1);
+            }
         }
     }else return;
     direct.deadline=plat_ms()+4000;
     if(f->total==0xffff || f->rows!=f->total)return;
     if(f->unordered){direct_fail("Rhythm listed out of order");return;}
+    f->total=f->out;   /* visible count, native ids unchanged */
     lib_list_done(f);
 }
 

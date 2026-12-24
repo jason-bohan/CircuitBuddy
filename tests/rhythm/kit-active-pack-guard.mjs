@@ -7,7 +7,7 @@ import {rhythmPhraseWave} from "../../web/take-save.js";
 const header=[240,125,67,66];
 const pcm=amplitude=>rhythmPhraseWave([Float32Array.from({length:256},(_,i)=>i%2?amplitude:-amplitude)]);
 const waves=[pcm(.35),pcm(.9)],reads=[];
-let waitOnProject,waitOnDirectory;
+let waitOnProject,waitOnDirectory,overrideDirectory;
 const project=id=>{
   const p=new Uint8Array(0x29484);
   p.set(Buffer.from("RUSE"));p.set(Buffer.from(`Pack ${id} practice\0`),16);
@@ -17,7 +17,7 @@ mock.module("../../web/rhythm-sample.js",{exports:{...files,
   saveRhythmTake:async()=>({id:9,name:"Printed.wav"}),
   rhythmDirectory:async(_,pack)=>{
     await waitOnDirectory?.();
-    return [{id:0,name:pack===4?"Pack A kick":"Pack B kick"}];
+    return overrideDirectory??[{id:0,name:pack===4?"Pack A kick":"Pack B kick"}];
   },
   fetchRhythmProject:async(_,pack,slot)=>{reads.push(["project",pack,slot]);await waitOnProject?.();return project(pack);},
   fetchRhythmSample:async(_,pack,slot)=>{reads.push(["wav",pack,slot]);return waves[pack-4];}
@@ -224,5 +224,16 @@ try{
   assert.deepEqual(controls(),[],"a partial reply cannot assign the kit");
   reply();await assignment;
   assert.deepEqual(controls(),[[176,8,0],[176,22,0],[176,86,0],[176,23,127],[176,87,127]]);
+  // Silent state WAVs occupy real slots, but Assign kit must skip them.
+  auto=true;crPackets.length=0;
+  overrideDirectory=[{id:0,name:"00_CB Parts 06-0001.wav"},{id:2,name:"02_CB Knobs 06-0002.wav"},
+    {id:3,name:"JQ6-mabc1234.wav"},{id:5,name:"Kick.wav"},{id:9,name:"CB Parts 06-0000.wav"}];
+  await kit.assign(4);
+  assert.deepEqual(controls().filter(d=>d[1]===8),[[176,8,5],[177,8,9]]);
+  crPackets.length=0;
+  overrideDirectory=overrideDirectory.slice(0,3);
+  await assert.rejects(kit.assign(4),/no playable samples/);
+  assert.deepEqual(controls(),[],"metadata-only pack must not assign silent state files");
+
 }finally{close();}
 console.log("Kit pack guard: exact Sample Track 1 event, silent pack switch, one read-only query, no stale display, explicit re-follow, and late reply cancellation.");

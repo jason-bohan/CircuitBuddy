@@ -34,7 +34,13 @@ before any native Save or project change. The rack, layout and verified take
 references are captured at the Save press; later knob edits remain live and
 require a second deliberate Save. This saves the Buddy rack, parts and
 layout (including previously verified Resample references), not the native
-Rhythm project or a new Resample WAV; save those separately.
+Rhythm project or a new Resample WAV; save those separately. The reserved `CB Parts PP-GGGG.wav`,
+`CB Knobs PP-GGGG.wav` and `JQ<project>-<stamp>.wav` state files
+consume real card slots but are hidden from the FM-1 playable sample lists
+(on either route) and browser Assign kit. Save/restore still reads the raw
+directory, so these slots are never mistaken for free space. The Rhythm
+native sample list may still show them; do not delete or audition them as
+ordinary sounds.
 
 Open the same project after restarting and confirm the patch and test step
 return. **Projects** in Buddy Grid exits without saving. A running or unknown
