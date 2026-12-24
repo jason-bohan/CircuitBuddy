@@ -3,6 +3,7 @@ import {checkKit,newKit,inRange,hitPacket,kitShape} from "./drum-kit.js";
 
 import {decodeClip,encodeClip} from "./take-save.js";
 import {SectionLauncher} from "./section-launch.js";
+import {FM1_TX,isCbSysex} from "./protocol.js";
 
 import {assignable,bandMessage,bass,bassChannels,checkedPhrase,chord,drum,engineNames,fmSynth,formant,fullBassPatch,header,initialChord,initialWTS,liveArpKinds,organ,patchCommand,patchControls,recordNote,resample,rollEngines,switchAutomation,synth,validBassPatch,validChordPatch,validFMPatch,validOrganPatch,validWTSPatch,validateSlots,wtsCC} from "./slot-validation.js";
 export {bandMessage,validOrganPatch,validBassPatch,fullBassPatch,validFMPatch,validChordPatch,validWTSPatch,checkedPhrase,validateSlots};
@@ -509,7 +510,15 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
     browsing=0;display();return true;
   }
   function receiveFM(d){
-    if(header.every((v,i)=>v===d[i]) && d[4]===109 && d.at(-1)===247){
+    const handled=receiveFMRack(d);
+    if(handled!==undefined)return handled;
+    if(selected<2)return false;
+    return receiveFMLane(d,slots[selected]);
+  }
+  // FM-1 messages that don't depend on the selected lane: arp, octave, engine choice, takes, WTS patch, panic.
+  // Returns undefined when the message is not one of these.
+  function receiveFMRack(d){
+    if(isCbSysex(d,FM1_TX.ARP) && d.at(-1)===247){
       if(d.length===8 && d[5]===127 && d[6]===1){
         arpCapable=true;hosted?.enableLiveArp?.();
         publishArpModes();
@@ -523,11 +532,11 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       }
       return true;
     }
-    if(d.length===7 && header.every((v,i)=>v===d[i]) && d[4]===88 && d[5]<=4 && d[6]===247){fmOctave=d[5];return true;}
-    if(d.length===7 && header.every((v,i)=>v===d[i]) && d[4]===99 && d[5]<=1 && d[6]===247){
+    if(d.length===7 && isCbSysex(d,FM1_TX.OCTAVE) && d[5]<=4 && d[6]===247){fmOctave=d[5];return true;}
+    if(d.length===7 && isCbSysex(d,FM1_TX.LOCAL_ORGAN) && d[5]<=1 && d[6]===247){
       localOrgan=!!d[5];return true;
     }
-    if(d.length===8 && d[7]===247 && header.every((v,i)=>d[i]===v) && d[4]===66){
+    if(d.length===8 && d[7]===247 && isCbSysex(d,FM1_TX.SLOT_CHOOSE)){
       project();
       if(key && d[5]===selected && selected>=2 && assignable.includes(d[6])){
         const refusal=assignmentRefusal(selected,d[6]);
@@ -536,7 +545,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       }
       return true;
     }
-    if(d.length===12 && header.every((v,i)=>d[i]===v) && d[4]===75 && d[11]===247){
+    if(d.length===12 && isCbSysex(d,FM1_TX.TAKE_READY) && d[11]===247){
       const index=d[5],slot=slots[index],count=d[8]+128*d[9]+16384*d[10];
       if(slot?.type===resample && readClip && count<=32768){
         const rev=slot.revision=d[6]+128*d[7];
@@ -556,7 +565,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       }
       return true;
     }
-    if(d.length===11 && d[4]===82 && d[10]===247 && header.every((v,i)=>v===d[i])){
+    if(d.length===11 && isCbSysex(d,FM1_TX.WTS_CC) && d[10]===247){
       const [pack,project,index,cc,value]=Array.from(d.slice(5,10));
       const lane=slots[index];
       if(!closed && !deferredProject && key===`CircuitBuddy.Slots.${pack}.${project}` &&
@@ -574,16 +583,18 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       return !primary;
     }
     if((d[0]&240)===176 && d[1]===123){panic();return true;}
-    if(selected<2)return false;
-    const s=slots[selected];
-    if((d.length===9 || d.length===10) && header.every((v,i)=>d[i]===v) && d[4]===85){
+    return undefined;
+  }
+  // FM-1 messages about the selected lane (Tracks 3-8): roll edits, engine patches, keys and REC.
+  function receiveFMLane(d,s){
+    if((d.length===9 || d.length===10) && isCbSysex(d,FM1_TX.ROLL_CLEAR_LOCK)){
       if(s?.type===synth && selected===d[5] && focus?.step===d[6] && focus.pitch===d[7]){
         const hit=s.take.pitches(focus.bar*16+focus.step).find(n=>n.pitch===focus.pitch);
         if(hit){if(d.length===9)delete hit.scan;else hit.scan=d[8];save();showRoll(s.take);}
       }
       return true;
     }
-    if(d.length===11 && header.every((v,i)=>d[i]===v) && d[4]===89 && d[5]===selected && s){
+    if(d.length===11 && isCbSysex(d,FM1_TX.ROLL_LOCK) && d[5]===selected && s){
       const bar=focus?.bar??gridBar(s.take),step=d[6],pitch=d[7],param=d[8],delta=d[9]-64;
       const voices=s.take.pitches(bar*16+step),n=voices.find(v=>v.pitch===pitch);
       if(n){
@@ -595,7 +606,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       return true;
     }
     // SELECT (8 bytes) picks a step; FM-1 K1 left/right and K2 up/down (9 bytes) add the chosen pitch of a chord.
-    if((d.length===8 || d.length===9) && header.every((v,i)=>d[i]===v) && d[4]===90 && d[5]===selected && s){
+    if((d.length===8 || d.length===9) && isCbSysex(d,FM1_TX.ZOOM_OR_PICK) && d[5]===selected && s){
       // The FM-1 is browsing the displayed frame, which can stay on an earlier
       // bar once a note is selected. Never resolve that gesture against the clock.
       const bar=displayedBar(s.take),step=d[6],voices=step<16?s.take.pitches(bar*16+step):[];
@@ -607,7 +618,7 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       }else if(editView){polyStamp="";showRoll(s.take);}
       return true;
     }
-    if(d.length===9 && header.every((v,i)=>d[i]===v) && d[4]===91 && d[5]===selected && s){
+    if(d.length===9 && isCbSysex(d,FM1_TX.ROLL_GO_CR) && d[5]===selected && s){
       const bar=displayedBar(s.take),step=d[6],pitch=d[7];
       if(step>=16 || !s.take.pitches(bar*16+step).some(n=>n.pitch===pitch)){
         if(editView){polyStamp="";showRoll(s.take);}return true;
@@ -616,20 +627,20 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       jumpCRToNote();
       return true;
     }
-    if(d[0]===240 && (d.length===11 || d.length===17) && header.every((b,i)=>b===d[i]) && d[4]===73 && d[5]===selected && s?.type===bass){
+    if(d[0]===240 && (d.length===11 || d.length===17) && isCbSysex(d,FM1_TX.BASS_PATCH) && d[5]===selected && s?.type===bass){
       // 17 bytes: all ten fields. 11: an FM-1 from before the 303-class engine; the extras stay as they sound.
       const fields=Array.from(d.slice(6,d.length-1)),patch=fields.length===4?[...fields,...s.current.slice(4)]:fields;
       if(validBassPatch(patch)){if(s.patch?.length!==10)s.patch=fullBassPatch(validBassPatch(s.patch)?s.patch:s.current);editPatch(s,patch);}
       return true;
     }
-    if(d.length===9 && header.every((b,i)=>b===d[i]) && d[4]===97 && d[5]===selected && d[8]===247 && s?.type===organ){
+    if(d.length===9 && isCbSysex(d,FM1_TX.ORGAN_PATCH) && d[5]===selected && d[8]===247 && s?.type===organ){
       const patch=Array.from(d.slice(6,8));if(validOrganPatch(patch))editPatch(s,patch);
       return true;
     }
-    if(d[0]===240 && d.length===11 && header.every((b,i)=>b===d[i]) && d[4]===84 && d[5]===selected && s?.type===fmSynth){
+    if(d[0]===240 && d.length===11 && isCbSysex(d,FM1_TX.FM_PATCH) && d[5]===selected && s?.type===fmSynth){
       const patch=Array.from(d.slice(6,10));if(validFMPatch(patch))editPatch(s,patch);return true;
     }
-    if(d[0]===240 && d.length===11 && header.every((b,i)=>b===d[i]) && d[4]===95 && d[5]===selected && s?.type===chord){
+    if(d[0]===240 && d.length===11 && isCbSysex(d,FM1_TX.CHORD_PATCH) && d[5]===selected && s?.type===chord){
       const patch=Array.from(d.slice(6,10));if(validChordPatch(patch))editPatch(s,patch);return true;
     }
     if(d[0]===158||d[0]===142){if(s && s.type!==drum){console.info("[engine-slots] fm key",{selected,pitch:d[1],vel:d[0]===158?d[2]:0,state:s.take.state});if(d[0]===158 && d[2])inputTrigger();s.take.key(d[1],d[0]===158?d[2]:0);if(rollEngines.includes(s.type) && s.take.state==="record")openRoll(s);else if(editView)showRoll(s.take);}return true;}
