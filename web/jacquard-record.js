@@ -82,8 +82,9 @@ export function jacquardPort(input,output) {
       a.set(old,32);b.set(config,32);
       const check=new Uint8Array(4);
       new DataView(check.buffer).setUint32(0,(word(header,8)^crc(a)^crc(b))>>>0,true);
+      let dirty=false;
       async function stage(table,checksum){
-        await write(32,table.slice(0,32));await write(64,table.slice(32));await write(96,poly.slice(0,32));await write(128,poly.slice(32));if(hasGates){
+        await write(32,table.slice(0,32));dirty=true;await write(64,table.slice(32));await write(96,poly.slice(0,32));await write(128,poly.slice(32));if(hasGates){
           await write(gateOffset+8,gates.slice(8,40));await write(gateOffset+40,gates.slice(40));
           const copy=[...await read(0x4a0),...await read(0x4c0)];
           if(!gates.slice(8).every((v,i)=>v===copy[i]))throw Error("Chord gate readback failed.");
@@ -99,8 +100,16 @@ export function jacquardPort(input,output) {
         const ack=await query([5],127);
         if(ack[7]!==3||ack[18]!==1)throw Error("Rhythm declined the grid update.");
       }catch(e){
-        // Restore the ordinary on-card module using the published picker, without replaying a previous take.
-        send([6,0]);await sleep(350);send([6,1,1]);throw e;
+        if(!dirty)throw e;
+        // The card's layout is not known. Request the picker but never choose
+        // a pad (the bundled Buddy Grid is on 6, not necessarily on 1).
+        let guidance="Module recovery not confirmed";
+        try{
+          const picker=await query([6,0],6,d=>d.length===15);
+          if(picker[7]===2&&picker[8]===4)guidance="Select Buddy Grid to recover";
+        }catch{/* The original transfer error still matters, even if recovery times out. */}
+        const message=String(e.message||e).replace(/\.$/,"");
+        throw Error(`${message}. ${guidance}.`,{cause:e});
       }
   }
   return {status,nativeNotes,

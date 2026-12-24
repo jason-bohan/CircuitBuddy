@@ -1,12 +1,15 @@
 """Actual Buddy Grid / FM-1 SDK job retirement at a project edge, no bridge (#923)."""
+import shutil
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from chain import Chain, build_serve_host
 from hub_walkthrough import CARD
+from test_hub_track8_ownership import text_hash
 
 try:
     import unicorn
@@ -21,8 +24,30 @@ class HubSdkProjectEdge(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.folder = tempfile.TemporaryDirectory()
-        cls.host = build_serve_host(cls.folder.name, hub=True)
         cls.addClassCleanup(cls.folder.cleanup)
+        original = shutil.copytree
+        firmware = Path(__file__).resolve().parents[2] / "firmware"
+
+        def with_probe(src, dst, *args, **kwargs):
+            result = original(src, dst, *args, **kwargs)
+            if Path(src).resolve() == firmware:
+                app = Path(dst) / "app.c"
+                source = app.read_text()
+                hook = '#include "direct-rhythm.h"'
+                needle = 'else if(!strcmp(what,"direct_slot"))*got=cb_drum_slot;'
+                assert source.count(hook) == source.count(needle) == 1
+                # Only the temporary test host can constrain the send queue.
+                source = source.replace(hook, """static unsigned test_sdk_room;
+#define plat_midi_out_room(to) (test_sdk_room ? test_sdk_room : plat_midi_out_room(to))
+#include "direct-rhythm.h"
+#undef plat_midi_out_room""")
+                app.write_text(source.replace(needle, needle + """
+    else if(!strcmp(what,"sdk_room3"))*got=test_sdk_room=3;
+    else if(!strcmp(what,"sdk_room_default"))*got=test_sdk_room=0;"""))
+            return result
+
+        with patch("shutil.copytree", side_effect=with_probe):
+            cls.host = build_serve_host(cls.folder.name, hub=True)
 
     def rig(self, kind):
         c = Chain(self.host, {}, card=CARD, hub=True, track8_module="samples")
@@ -263,6 +288,106 @@ class HubSdkProjectEdge(unittest.TestCase):
         self.assertEqual(c.rhythm.pattern_writes, [])
         self.assertEqual(c.rhythm.restarts, 0)
         self.assertTrue(c.rhythm.running)
+
+    def test_failed_write_recovery_never_guesses_a_picker_pad(self):
+        for mode in ("confirmed", "lost", "malformed", "refused", "restart_crc", "restart_ack_lost"):
+            with self.subTest(mode=mode):
+                self.check_failed_write_recovery(mode)
+
+    def check_failed_write_recovery(self, mode):
+        c = self.rig("kit")
+        original = c.rhythm.receive
+        writes, triggered, held = [], [], []
+
+        def fail(msg):
+            if mode == "restart_crc" and msg[:7] == SDK + [5]:
+                # The linked stand-in checks the staged image CRC, not a fabricated refusal.
+                b = c.rhythm.cpu.mem_read(0x420, 1)[0]
+                c.rhythm.cpu.mem_write(0x420, bytes([b ^ 1]))
+                triggered.append(True)
+            if mode == "refused" and msg[:8] == SDK + [6, 0]:
+                c.rhythm.cpu.mem_write(0x400, c.rhythm.image)
+                c.rhythm.start()
+            replies = original(msg)
+            if msg[:7] == SDK + [4]:
+                writes.append(msg)
+            if (mode in ("confirmed", "lost", "malformed", "refused") and writes and not triggered
+                    and msg[:7] == SDK + [0x7D] and msg[10:12] == [8, 32]):
+                triggered.append(True)
+                replies = [list(r) for r in replies]
+                replies[0][13] ^= 1
+            if mode == "malformed" and msg[:8] == SDK + [6, 0]:
+                return [SDK + [6, 2, 4, 247]]  # header alone does not confirm the picker
+            if ((mode == "lost" and msg[:8] == SDK + [6, 0])
+                    or (mode == "restart_ack_lost" and msg[:7] == SDK + [5])):
+                held.extend(replies or [])
+                if mode == "restart_ack_lost":
+                    triggered.append(True)
+                return []
+            return replies
+
+        c.rhythm.receive = fail
+        start = len(c.to_rhythm)
+        if mode == "restart_ack_lost":
+            c.fm1_buttons("REC", "PLAY")
+            c.pump(100)
+            c.fm1_buttons()
+            c.pump(800)
+        else:
+            self.trigger(c, "kit")
+        c.pump(1600)  # past reply deadline, before the confirmed guidance banner expires
+        self.assertTrue(triggered)
+        self.assertTrue(writes)
+        picker = [m for m in self.mutations(c, start) if m[6] == 6]
+        self.assertEqual(picker, [SDK + [6, 0, 247]], "no unknown pad selection")
+        self.assertNotIn([0xFA], c.to_rhythm[start:])
+        self.assertEqual(c.rhythm.restarts, int(mode == "restart_ack_lost"))
+        self.assertEqual(c.rhythm.pattern_writes, [])
+        self.assertEqual(c.card.writes, [])
+        confirmed = mode in ("confirmed", "restart_crc")
+        self.assertEqual(c.fm1_value("cb_band_hash"), text_hash(
+            "Select Buddy Grid to recover" if confirmed else "Module recovery not confirmed"))
+        if confirmed:
+            self.assertTrue(c.rhythm.picker)
+            self.assertFalse(c.rhythm.running)
+            # Simulated deliberate owner selection reloads the pinned card image.
+            original(SDK + [6, 1, 6, 247])
+            self.assertTrue(c.rhythm.running)
+            self.assertEqual(bytes(c.rhythm.cpu.mem_read(0x400, len(c.rhythm.image))), c.rhythm.image)
+        if held:
+            for m in held:
+                c._hub_in(m)
+            c.pump(500)
+            self.assertNotIn([0xFA], c.to_rhythm[start:])
+            self.assertEqual([m for m in self.mutations(c, start) if m[6] == 6], picker)
+        c.close()
+
+    def test_first_write_without_usb_room_does_not_request_picker(self):
+        c = self.rig("kit")
+        original = c.rhythm.receive
+        held = []
+
+        def pause(msg):
+            replies = original(msg)
+            if not held and msg[:7] == SDK + [0x7D] and msg[10:12] == [8, 64]:
+                held.extend(replies or [])
+                return []
+            return replies
+
+        c.rhythm.receive = pause
+        self.trigger(c, "kit")
+        self.assertTrue(held)
+        start = len(c.to_rhythm)
+        c.fm1_value("sdk_room3")  # room for open picker, not a 32-byte write
+        c.rhythm.receive = original
+        for m in held:
+            c._hub_in(m)
+        c.pump(500)
+        c.fm1_value("sdk_room_default")
+        c.pump(1000)
+        self.assertEqual(self.mutations(c, start), [])
+        self.assertTrue(c.rhythm.running)
+        self.assertEqual(c.rhythm.restarts, 0)
 
     def test_retired_restart_ack_cannot_start_transport(self):
         c = self.rig("kit")
