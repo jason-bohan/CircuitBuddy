@@ -133,6 +133,7 @@ static int hub_formant_frame(unsigned n);
 static int hub_formant_mapped(void);
 static void hub_formant_poll(void);
 static void hub_formant_pack_retire(void);
+static void hub_formant_project_edge(int applied);
 static void hub_formant_forget(void);
 static int hub_layout_frame(unsigned n);    /* hub-layout.h: the saved kit layout */
 static void hub_layout_poll(void);
@@ -1055,7 +1056,7 @@ static int direct_event(uint32_t pkt){
     if(status==0xcf && key>=64){
         /* A queued change need not emit a second notice at commit. Never
            reuse the old kit or treat the target as already applied. */
-        hub_layout_project_edge();hp_queue_park();
+        hub_layout_project_edge();hp_queue_park();hub_formant_project_edge(0);
         if(direct.kit_loading || (direct.job>=DR_SETTINGS && direct.job<=DR_WAVE)){
             direct_end();direct.quiet=plat_ms()+250;
         }
@@ -1066,6 +1067,7 @@ static int direct_event(uint32_t pkt){
     }
     if(status==0xcf && key<64){
         if(direct.parts_parked==PARTS_QUEUED){hub_formant_pack_retire();hp_pack_park();}
+        else hub_formant_project_edge(1);
         direct_retire_wave();direct_kit_clear();direct_cache_clear();
         direct_retire_bp_project();
         for(unsigned i=0;i<8;i++)mixer_level[i]=100;   /* the new project brings its own levels */
