@@ -8,7 +8,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 from rhythm_card import SyntheticCard, wav  # noqa: E402
-from rhythm_voice import RATE, NativeSequencer, RhythmVoices, peak_db, read_wav, wav_bytes  # noqa: E402
+from rhythm_voice import RATE, NativeSequencer, RecordedVoices, RhythmVoices, peak_db, read_wav, wav_bytes  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools" / "rhythm-renode"))
+import dsp_live_wav  # noqa: E402
 
 TONE = [int(16000 * math.sin(2 * math.pi * 1000 * i / 48000)) for i in range(4800)]   # 1 kHz, 0.1 s
 NOISE = [(i * 7919) % 4000 - 2000 for i in range(4800)]
@@ -145,6 +147,60 @@ class Sequencer(unittest.TestCase):
                                  (90, (2, 62, 60)), (96, (0, 60, 90)), (102, (2, 62, 60)), (114, (2, 62, 60))])
         seq.start()
         self.assertEqual(seq.pulse(rows, {}), [(0, 60, 90)], "Start goes back to step 1")
+
+
+class Recorded(unittest.TestCase):
+    """RecordedVoices: a recording behind the sample player's interface (roadmap step 6)."""
+
+    def test_render_plays_the_recording_on_then_silence(self):
+        pcm = array.array("h", [1000, -1000] * 100).tobytes()
+        v = RecordedVoices.from_wav(wav_bytes(pcm), start_ms=0)
+        self.assertEqual(v.render(60), pcm[:240])
+        self.assertEqual(v.render(60), pcm[240:400] + bytes(80), "silence past the end")
+        self.assertFalse(v.sounding())
+
+    def test_messages_are_logged_not_played(self):
+        v = RecordedVoices(bytes(400))
+        v.midi(bytes([0x91, 60, 100]))
+        v.midi(bytes([0xB1, 29, 90]))
+        v.midi(bytes([0x81, 60, 0]))
+        self.assertEqual(v.played, [(1, None, 60, 100)])
+        self.assertEqual([e[0] for e in v.events], ["note_on", "cc", "note_off"])
+
+    def test_start_ms_and_rate_checks(self):
+        pcm = array.array("h", range(-200, 200)).tobytes()
+        v = RecordedVoices.from_wav(wav_bytes(pcm), start_ms=1000 / RATE * 10)   # ten frames in
+        self.assertEqual(v.render(1), pcm[40:44])
+        with self.assertRaises(ValueError):
+            RecordedVoices.from_wav(wav(TONE, 48000))       # mono at 48 kHz is not a recording of the chip
+
+
+class LinkClock(unittest.TestCase):
+    """dsp_live_wav: DSP time back to the main chip's clock through the LINK_OFFSET lines."""
+
+    def test_offsets_move_link_time_onto_later_frames(self):
+        clock = dsp_live_wav.LinkClock([(0, 3000.0), (4800, 3000.0 + 4800 / RATE * 1e6)], [(500, 2000)])
+        self.assertEqual(clock.dsp_us(400), 400, "before any offset the times agree")
+        self.assertEqual(clock.dsp_us(600), 2600)
+        self.assertEqual(clock.frame(1000), 0)
+        self.assertEqual(clock.frame(1000 + 1e6 * 48 / RATE), 48)
+
+    def test_a_run_folder_converts(self):
+        import tempfile
+        import wave
+        with tempfile.TemporaryDirectory() as d:
+            run = Path(d)
+            with wave.open(str(run / "live.wav"), "wb") as w:
+                w.setnchannels(2)
+                w.setsampwidth(3)
+                w.setframerate(48047)
+                w.writeframes(b"".join((v & 0xFFFFFF).to_bytes(3, "little") * 2 for v in [1 << 22] * 9600))
+            (run / "live.wav.times.txt").write_text("# wav frame, trace us\n0 0.0\n4800 %f\n" % (4800 / RATE * 1e6))
+            (run / "live.txt").write_text("LINK_OFFSET link_us 10 offset_us 1000\n")
+            pcm = dsp_live_wav.link_pcm(run, 0, 10000)
+            left, right = channels(pcm)
+            self.assertEqual(len(left), int(10000 * RATE / 1e6))
+            self.assertEqual(left[100], 16383)
 
 
 if __name__ == "__main__":

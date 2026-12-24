@@ -69,6 +69,21 @@ def ccnotes_scenario():
     return steps + notes8_scenario()[1:]
 
 
+def ccbisect_scenario():
+    """Which stock track control sets off a runaway: each control in turn on tracks 1 to 8, then note 60 on track 2
+    (held 300 ms); a voice that runs away keeps sounding through the later gaps."""
+    steps = [("idle", "tick", 300), ("note on track 2 note 60 vel 100", "midi", ["09913c64"]), ("hold", "tick", 300),
+             ("note off track 2", "midi", ["08813c00"]), ("gap", "tick", 300)]
+    for cc, v in ((30, 64), (21, 64), (29, 100), (27, 127), (23, 64)):
+        steps.append(("cc %d=%d tracks 1-8" % (cc, v), "midi", ["%02x%02x%02x%02x" % (0x0b, 0xb0 + t, cc, v) for t in range(8)]))
+        steps.append(("after", "tick", 100))
+        steps.append(("note on track 2 note 60 vel 100", "midi", ["09913c64"]))
+        steps.append(("hold", "tick", 300))
+        steps.append(("note off track 2", "midi", ["08813c00"]))
+        steps.append(("gap", "tick", 300))
+    return steps
+
+
 def notes_scenario():
     """A short note check for after a long boot (the sample upload): note 60 on tracks 1 to 4, then track 1 at notes 48 and
     72, each held 300 ms with 300 ms between."""
@@ -198,7 +213,7 @@ def adcsweep_scenario():
 
 
 SCENARIOS = {"default": default_scenario, "catalogue": catalogue_scenario, "tracks": tracks_scenario,
-             "files": files_scenario, "projects": projects_scenario, "panelsweep": panelsweep_scenario, "fileprobe": fileprobe_scenario, "notes": notes_scenario, "notes8": notes8_scenario, "projnotes8": projnotes8_scenario, "ccnotes": ccnotes_scenario,
+             "files": files_scenario, "projects": projects_scenario, "panelsweep": panelsweep_scenario, "fileprobe": fileprobe_scenario, "notes": notes_scenario, "notes8": notes8_scenario, "projnotes8": projnotes8_scenario, "ccnotes": ccnotes_scenario, "ccbisect": ccbisect_scenario,
              "adcsweep": adcsweep_scenario}
 PANEL_SCENARIOS = ("panelsweep", "adcsweep")
 

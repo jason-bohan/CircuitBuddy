@@ -18,6 +18,10 @@ presses what a player would press, then keeps:
     python tests/linked/hub_walkthrough.py --out build/hub-walkthrough        # index.html, walkthrough.log
     python tests/linked/hub_walkthrough.py --steps-json web/hub-walkthrough-steps.json
     python tests/linked/hub_walkthrough.py --compare real.log --out build/hub-walkthrough
+    python tests/linked/hub_walkthrough.py --rhythm-recording build/rhythm-renode/n8-link.wav --only grid-kit-keys
+
+--rhythm-recording plays a recording of the emulated sound chip (tools/rhythm-renode/dsp_live_wav.py --out) for the
+Rhythm instead of the sample player; it sounds right only for the MIDI it was recorded from, so it is for comparing.
 
 --steps-json writes the step list the listen-only page (web/hub-listen.html) follows, so a log taken
 from the real units has the same step names. --compare reads such a log and shows, per step, which
@@ -42,7 +46,7 @@ ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 from chain import BUTTONS, Chain, build_serve_host, hub_label  # noqa: E402
 from rhythm_standin import RhythmStandin  # noqa: E402
-from rhythm_voice import RATE, NativeSequencer, RhythmVoices, read_wav, wav_bytes  # noqa: E402
+from rhythm_voice import RATE, NativeSequencer, RecordedVoices, RhythmVoices, read_wav, wav_bytes  # noqa: E402
 from rhythm_voice import peak_db as pcm_peak_db  # noqa: E402
 
 # Rhythm buttons as Buddy Grid numbers them (rhythm-companion/grid.c; 0-7 are the numbers)
@@ -420,7 +424,7 @@ class Stamped(list):
 
 
 class Walk:
-    def __init__(self, out, host, image=None, card=CARD, native=None, saved=None, **chain):
+    def __init__(self, out, host, image=None, card=CARD, native=None, saved=None, recording=None, **chain):
         self.out = Path(out).resolve()
         (self.out / "shots").mkdir(parents=True, exist_ok=True)
         self.c = Chain(host, {}, card=card, hub=True, **chain)
@@ -431,7 +435,8 @@ class Walk:
         # The Rhythm's sound: notes the module plays (note_port) and channel messages from the FM-1,
         # each at the FM-1 time it happened, into a sample player of the card's pack
         self.c.rhythm.notes = Stamped(lambda: self.c.fm1_ms)
-        self.voices = RhythmVoices.from_card(self.c.card)
+        # --rhythm-recording: the emulated sound chip's output (RecordedVoices) in place of the sample player
+        self.voices = RecordedVoices.from_wav(recording) if recording else RhythmVoices.from_card(self.c.card)
         self.rhythm_ms = None
         # The Rhythm's own sequencer plays the native pattern rows Buddy Grid wrote, on the clock
         self.sequencer, self.sequenced = NativeSequencer(), Stamped(lambda: self.c.fm1_ms)
@@ -724,7 +729,7 @@ def steps_json():
             "steps": [{"id": s["id"], "group": s["group"], "do": s["do"]} for s in STEPS]}
 
 
-def walk(out, host=None, steps=STEPS):
+def walk(out, host=None, steps=STEPS, recording=None):
     """Run the steps; each scene (a run of steps with the same scene) starts a fresh rig."""
     results = []
     with tempfile.TemporaryDirectory() as folder:
@@ -734,7 +739,7 @@ def walk(out, host=None, steps=STEPS):
             options = dict(SCENES[scene])
             if options.pop("carry", False):
                 options["saved"] = dict(saved)
-            w = Walk(out, host, **options)
+            w = Walk(out, host, recording=recording, **options)
             try:
                 results += w.run(list(group), first=len(results) + 1)
             finally:
@@ -750,6 +755,8 @@ def main(argv=None):
     ap.add_argument("--steps-json", help="write the step list for web/hub-listen.html and stop")
     ap.add_argument("--compare", help="a log from web/hub-listen.html to set beside the simulation")
     ap.add_argument("--only", help="comma-separated step ids (the rest are skipped)")
+    ap.add_argument("--rhythm-recording", help="a WAV of the emulated Rhythm (tools/rhythm-renode/dsp_live_wav.py --out) "
+                    "to play for the Rhythm in place of the sample player; each scene starts it again from 0")
     args = ap.parse_args(argv)
     if args.steps_json:
         Path(args.steps_json).write_text(json.dumps(steps_json(), indent=1) + "\n")
@@ -757,7 +764,8 @@ def main(argv=None):
     out = Path(args.out).resolve()
     steps = [s for s in STEPS if not args.only or s["id"] in args.only.split(",")]
     began = time.time()
-    result = walk(out, steps=steps)
+    recording = Path(args.rhythm_recording).read_bytes() if args.rhythm_recording else None
+    result = walk(out, steps=steps, recording=recording)
     text = log_text(result)
     (out / "walkthrough.log").write_text(text)
     (out / "walkthrough.json").write_text(json.dumps(result, indent=1))

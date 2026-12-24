@@ -193,6 +193,59 @@ class RhythmVoices:
         t.low, t.band, t.hlow, t.hband = low, band, hlow, hband
 
 
+class RecordedVoices:
+    """RhythmVoices' interface over a recording of the Rhythm, such as the emulated sound chip's output that
+    tools/rhythm-renode/dsp_live_wav.py puts on the main chip's clock: render() plays it forward from start_frame,
+    and the notes and CCs only go into played and events. It sounds right only for the MIDI it was made from
+    (a dsp_trace.py scenario), so its use is comparing the sample player with the real sound program."""
+
+    def __init__(self, pcm, start_frame=0):
+        self.pcm, self.at = pcm, 4 * start_frame   # 16-bit little-endian stereo at RATE
+        self.samples = {}          # the walk-through adds takes here; a recording has them already
+        self.played = []           # (track, None, note, velocity) for each note-on
+        self.events = []           # every message, as RhythmVoices would act on it
+
+    @classmethod
+    def from_wav(cls, data, start_ms=0.0):
+        """From a 16-bit stereo WAV at RATE (dsp_live_wav.py --out), starting start_ms into it."""
+        if data[:4] != b"RIFF" or data[8:12] != b"WAVE":
+            raise ValueError("not a WAV")
+        at, pcm, fmt = 12, b"", None
+        while at + 8 <= len(data):
+            kind, size = data[at:at + 4], struct.unpack_from("<I", data, at + 4)[0]
+            if kind == b"fmt ":
+                fmt = struct.unpack_from("<HHIIHH", data, at + 8)
+            elif kind == b"data":
+                pcm = data[at + 8:at + 8 + size]
+            at += 8 + size + (size & 1)
+        if not fmt or fmt[1] != 2 or fmt[5] != 16 or abs(fmt[2] - RATE) > 1:
+            raise ValueError("expected 16-bit stereo at the Rhythm's rate")
+        return cls(pcm, int(start_ms * RATE / 1000))
+
+    def note_on(self, track, note, velocity):
+        self.events.append(("note_on", track, note, velocity))
+        if velocity:
+            self.played.append((track, None, note, velocity))
+
+    def note_off(self, track, note):
+        self.events.append(("note_off", track, note))
+
+    def cc(self, track, number, value):
+        self.events.append(("cc", track, number, value))
+
+    def midi(self, msg, channels=tuple(range(8))):
+        RhythmVoices.midi(self, msg, channels)
+
+    def sounding(self):
+        return self.at < len(self.pcm)
+
+    def render(self, frames):
+        """The next frames of the recording, silence past its end."""
+        out = self.pcm[self.at:self.at + 4 * frames]
+        self.at += 4 * frames
+        return out + bytes(4 * frames - len(out))
+
+
 def wav_bytes(pcm, rate=RATE):
     """A 16-bit stereo WAV around rendered frames. The header holds the rate rounded to whole Hz."""
     rate = round(rate)

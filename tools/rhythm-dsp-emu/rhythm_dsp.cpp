@@ -424,6 +424,10 @@ int main(int argc, char** argv)
 	double holdMaxUs = 2e6;         // --hold-max-us: how long the run may go on to drain a held feed
 	double spiHz = 21e6;            // --bytes: SPI2 clock. The recorder stamps a DMA burst's bytes with one time; the wire does not
 	double mips = 245.76;           // 163,840 cycles per 32-frame block at 48,046.875 Hz (Arrhythmia's budget)
+	std::string disasmPath;          // --disasm FILE: P memory as loaded, disassembled, then exit (Novation's program: keep the file local)
+	std::string readyMode = "pc9";    // --serve: the ready pin the main chip waits on before a transfer: pc9 (port C pin 9, which
+	                                 // core 0 raises on a mode word and drops once it has switched the SHI) or mode (the older guess)
+	int readyCapUs = 2000;          // --serve: the longest the ready-pin wait runs core 0 (successful waits take about 150 us)
 	double runUs = 200000;          // without frames: how long to run after boot
 	for(int i = 1; i < argc; ++i)
 	{
@@ -437,6 +441,7 @@ int main(int argc, char** argv)
 		else if(a == "--spi-hz") spiHz = std::stod(next());
 		else if(a == "--mem-words") memWords = static_cast<TWord>(std::stoul(next(), nullptr, 0));
 		else if(a == "--run-us") runUs = std::stod(next());
+		else if(a == "--ready-cap-us") readyCapUs = std::stoi(next());
 		else if(a == "--boot-times") timesPath = next();
 		else if(a == "--rom-boot") romBoot = true;
 		else if(a == "--serve") servePort = std::stoi(next());
@@ -469,6 +474,8 @@ int main(int argc, char** argv)
 			                   static_cast<TWord>(std::stoul(spec.substr(eq + 1), nullptr, 16)), false});
 		}
 		else if(a == "--dump") dumpSpecs.push_back(next());
+		else if(a == "--disasm") disasmPath = next();
+		else if(a == "--ready") readyMode = next();
 		else { std::cerr << "usage: rhythm_dsp --boot FILE [--boot-times FILE] [--rom-boot] [--jit] [--frames FILE | --bytes FILE] [--strobe none|irqa|irqb|irqd|pc8|pc8low] [--shi-level] [--hold-full] [--share-ext [--share-from HEX]] [--strobe-whole] [--split-us T] [--probe FROM_US TO_US] [--no-trace] [--core1 FILE] [--wav FILE] [--peek A:ADDR:N] [--watch A:ADDR:N] [--dump A:ADDR:N:FILE] [--mips N] [--spi-hz N] [--mem-words N] [--run-us N] [--out FILE]\n"; return 2; }
 	}
 	const std::map<std::string, int> strobeVectors{{"none", -1}, {"irqa", 0x10}, {"irqb", 0x12}, {"irqd", 0x16}, {"pc8", -2}, {"pc8low", -3}};
@@ -581,6 +588,22 @@ int main(int argc, char** argv)
 			o << "\n";
 		}
 
+		if(!disasmPath.empty())
+		{
+			std::ofstream d(disasmPath);
+			Opcodes opcodes;
+			Disassembler disasm(opcodes);
+			for(size_t bi = 0; bi < loaded; ++bi)
+				for(TWord k = 0, n = blocks[bi].count; k < n; )
+				{
+					const TWord pc = blocks[bi].address + k;
+					std::string text;
+					const auto len = disasm.disassemble(text, memory.get(MemArea_P, pc), memory.get(MemArea_P, pc + 1), 0, 0, pc);
+					d << hex6(pc) << " " << text << "\n";
+					k += len ? len : 1;
+				}
+			return 0;
+		}
 		o.flush();
 
 		std::map<TWord, uint64_t> pcHist;
@@ -637,6 +660,7 @@ int main(int argc, char** argv)
 		int pendingRead = -1;
 		uint64_t wordsBySize[4] = {0, 0, 0, 0}, partialBytes = 0, fifoFullDrops = 0;
 		TWord acc = 0; int accN = 0; bool accCommand = false, accFirst = false;
+		struct LastCmd { double us; TWord word; int hm; }; LastCmd lastCmds[8] = {}; size_t lastCmdAt = 0;   // --serve: command frames, for READY_TIMEOUT
 		int modeWant = -1;   // --serve: the SHI word size (HCSR HM) the last mode word asked for: 1 = 16-bit, 2 = 24-bit
 		std::function<void(const Feed&)> deliverWord;
 		// The SHI's DMA requests (DSP56720RM table 5-12: 13 HTX empty, 14 FIFO not empty, 15 FIFO full) are levels;
@@ -724,6 +748,7 @@ int main(int argc, char** argv)
 			shiRequests();
 			++sent;
 			if(f.command && ((f.word >> 21) & 1)) modeWant = ((f.word >> 8) & 1) ? 1 : 2;
+			if(f.command) { lastCmds[lastCmdAt % 8] = {f.us, f.word, static_cast<int>((shi.read(SHI::HCSR) >> SHI::HCSR_HM0) & 3)}; ++lastCmdAt; }
 			if(wordLogFrom >= 0 && f.us >= wordLogFrom && f.us <= wordLogTo)
 				std::cerr << "WORD " << std::fixed << std::setprecision(3) << f.us << " ic " << dsp.getInstructionCounter() << " pc " << hex6(dsp.getPC().toWord())
 					<< (f.command ? " c " : " d ") << hex6(f.word) << " pc8 " << ((periphX.getPortC().dspRead() >> 8) & 1)
@@ -1567,15 +1592,39 @@ int main(int argc, char** argv)
 							// the ready pin (HREQ): the main chip waits on it as it enters and leaves bulk mode (ARR o1wait.c, sites
 							// 6 to 10), so a transfer starts only once core 0 has switched the SHI to the word size it was asked for.
 							// Without it the read after leaving bulk mode went in as 16-bit words and came back as noise.
-							if(xferFirst && modeWant >= 0 && static_cast<int>((shi.read(SHI::HCSR) >> SHI::HCSR_HM0) & 3) != modeWant)
+							// the ready pin: core 0's SHI handler raises port C pin 9 when a mode word comes in, and its main loop drops it
+							// once it has set the SHI's word size; the main chip holds the next transfer until it falls
+							if(xferFirst && readyMode == "pc9" && ((periphX.getPortC().dspRead() >> 9) & 1))
 							{
 								++readyWaits;
 								const double t0 = tStart + static_cast<double>(dsp.getInstructionCounter()) / mips;
-								for(int k = 0; k < 400000 && !stalled && static_cast<int>((shi.read(SHI::HCSR) >> SHI::HCSR_HM0) & 3) != modeWant; ++k)
+								for(int k = 0; k < readyCapUs && !stalled && ((periphX.getPortC().dspRead() >> 9) & 1); ++k)
 									runUntil(tStart + static_cast<double>(dsp.getInstructionCounter()) / mips + 1);
 								const double w = tStart + static_cast<double>(dsp.getInstructionCounter()) / mips - t0;
 								readyWaitUs += w; readyWaitMax = std::max(readyWaitMax, w);
-								if(static_cast<int>((shi.read(SHI::HCSR) >> SHI::HCSR_HM0) & 3) != modeWant) ++readyTimeouts;
+								if((periphX.getPortC().dspRead() >> 9) & 1)
+								{
+									++readyTimeouts;
+									o << "READY_TIMEOUT us " << static_cast<uint64_t>(tNow) << " pc9 hm " << ((shi.read(SHI::HCSR) >> SHI::HCSR_HM0) & 3) << " pc " << hex6(dsp.getPC().toWord()) << "\n";
+								}
+								tWire = std::max(tWire, t0 + w);
+							}
+							if(xferFirst && readyMode == "mode" && modeWant >= 0 && static_cast<int>((shi.read(SHI::HCSR) >> SHI::HCSR_HM0) & 3) != modeWant)
+							{
+								++readyWaits;
+								const double t0 = tStart + static_cast<double>(dsp.getInstructionCounter()) / mips;
+								for(int k = 0; k < readyCapUs && !stalled && static_cast<int>((shi.read(SHI::HCSR) >> SHI::HCSR_HM0) & 3) != modeWant; ++k)
+									runUntil(tStart + static_cast<double>(dsp.getInstructionCounter()) / mips + 1);
+								const double w = tStart + static_cast<double>(dsp.getInstructionCounter()) / mips - t0;
+								readyWaitUs += w; readyWaitMax = std::max(readyWaitMax, w);
+								if(static_cast<int>((shi.read(SHI::HCSR) >> SHI::HCSR_HM0) & 3) != modeWant)
+								{
+									++readyTimeouts;
+									o << "READY_TIMEOUT us " << static_cast<uint64_t>(tNow) << " want " << modeWant << " hm " << ((shi.read(SHI::HCSR) >> SHI::HCSR_HM0) & 3) << " pc " << hex6(dsp.getPC().toWord()) << " last_commands";
+									for(size_t q = lastCmdAt > 8 ? lastCmdAt - 8 : 0; q < lastCmdAt; ++q)
+										o << " " << static_cast<uint64_t>(lastCmds[q % 8].us) << ":" << hex6(lastCmds[q % 8].word) << "/hm" << lastCmds[q % 8].hm;
+									o << "\n";
+								}
 								tWire = std::max(tWire, t0 + w);
 							}
 							{ const TWord hm2 = (shi.read(SHI::HCSR) >> SHI::HCSR_HM0) & 3; wsize = hm2 == 0 ? 1 : hm2 == 1 ? 2 : 3; }
