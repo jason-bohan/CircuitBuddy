@@ -230,7 +230,8 @@ static int hub_track8_guard(unsigned slot,unsigned kind){
 }
 /* The Rhythm's Formant engine owns Track 8 and no FM-1 engine is assigned to it (rack slot 7):
    Track 8's part (hub-parts.h) then plays Formant on Track 8's channel. */
-static int hub_formant_owns(void){return !direct.parts_parked && hf_state==HF_FORMANT && !track_kind[5];}
+static int hub_formant_route(void){return hf_state==HF_FORMANT && !track_kind[5];}
+static int hub_formant_owns(void){return !direct.parts_parked && hub_formant_route();}
 static unsigned hf_channel(void){return direct.channels[7];}
 static void hf_cc(unsigned cc,unsigned value){
     unsigned ch=hf_channel();
@@ -277,6 +278,7 @@ static void hf_open(void){
 }
 /* The FM-1's Formant knobs and SEL (formant_control), on the hub: 1 when handled here. */
 static int hub_formant_control(unsigned control,int delta){
+    if(direct.connected && direct.parts_parked && control!=3)return 1;
     if(!(hf_flags&HF_OPEN) || !direct.connected)return 0;
     if(control==3){hf_leave();return 1;}
     if(control<3){

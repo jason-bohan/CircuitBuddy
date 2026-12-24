@@ -253,7 +253,7 @@ static void hp_rec_state(struct hp_dir *d,unsigned slot,unsigned state){
    channel is still known. Other tracks and their saved parts are not touched. */
 static void hp_formant_retire(void){
     struct hp_dir *d=hp_table(0);
-    if(!d || !hub_formant_owns())return;
+    if(!d || !hub_formant_route())return;
     hp_off(7,&d->parts[6],1);
     if(d->rec_slot==7 && d->rec_state!=HP_IDLE)hp_rec_state(d,7,HP_IDLE);
     if(hub_focus==7)hp_drop_focus();
@@ -279,10 +279,20 @@ static void hp_pack_park(void){
         memset(d->held,0,sizeof d->held);
     }
     hp_undo_at=0;hp_drop_focus();
-    direct.parts_parked=1;
+    direct.parts_parked=PARTS_PARKED;
     if(hub_focus>=2 && hub_focus<=7 && cb_slot_number==hub_focus && cb_page!=CB_KIT)hub_open(hub_focus);
     else if(hub_focus==1 && (cb_page==CB_SYNTH || cb_page==CB_ROLL))cb_enter(CB_ENGINES);
     direct_status("Project unknown - parts parked");
+}
+/* A high-number PC is a request, not proof that its target is active. Freeze
+   new part edits and attacks but do not cut a sounding note at the request.
+   Old voices may still release on their original gates or physical key-up. */
+static void hp_queue_park(void){
+    if(!direct.parts_parked)direct.parts_parked=PARTS_QUEUED;
+    struct hp_dir *d=hp_table(0);
+    if(d){d->cue=0;if(d->rec_slot)hp_lamp(d->rec_slot,HP_IDLE,0);}
+    hp_undo_at=0;hp_drop_focus();
+    direct_status("Project queued - parts waiting");
 }
 static int hp_can_undo(struct hp_dir *d,unsigned slot){
     const struct hp_part *p=&d->parts[slot-1];
@@ -598,6 +608,17 @@ static void hp_launch(struct hp_dir *d){
 static void hp_clock(unsigned status){
     unsigned had=hp_table(0)!=0;
     hpf_clock_gate();
+    if(direct.parts_parked==PARTS_QUEUED){
+        if(status==248){
+            struct hp_dir *d=hp_table(0);
+            if(d)for(unsigned s=1;s<8;s++)hp_off(s,&d->parts[s-1],0);
+        }else if(status==250 || status==251 || status==252){
+            /* A transport boundary ends the old performance, not the ambiguity.
+               In particular Stop must not commit the old Track 2 record pass. */
+            hub_formant_pack_retire();hp_pack_park();
+        }
+        return;
+    }
     if(direct.parts_parked)return;
     struct hp_dir *d=hp_table(0);
     /* Cancelling a partial recall on Start may have freed its table. The

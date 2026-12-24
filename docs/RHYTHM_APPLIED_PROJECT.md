@@ -9,6 +9,10 @@
 3. When the current paired Rhythm reports an authoritative new applied identity, release the old note once, finish the scratch take into **A's browser draft**, then present the confirmed project. If the report disagrees with what was requested, show what actually loaded. Never put A's take into the incoming project or auto-write either project to the card.
 4. A same-slot reload still needs a fresh generation to retire the old performance. A duplicate or older generation does nothing. A reconnect discards the old session; a Rhythm that does not provide authoritative status stays on the manual path.
 
+## Standalone hub fallback
+
+The direct firmware has no authoritative applied-generation reply for a queued project. A high-number PC freezes new local part hits, part edits and hosted Formant controls while preserving the old in-memory notes. Already sounding sequenced notes may finish their gates; held keys may release on the original route. Stop/Start/Continue fully parks the old performance, without treating that transport event as evidence of application or committing the old Track 2 recording. A low-number applied project announcement uses the existing reset and recall path. This conservative fallback can silence new synth hits before the actual queued switch; it does not prove seamless hardware handoff or implement the simulator's future applied-generation protocol.
+
 ## What the test proves
 
 Run:

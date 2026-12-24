@@ -1286,10 +1286,13 @@ static void cb_panel_synth_keys(uint32_t keys){
     case CB_VOICE_HOSTED:if(synth_arp_assigned(cb_slot_number,8)){slot=cb_slot_number;kind=8;}break;
     }
     const unsigned primary=slot==1 && kind==2;
+    const unsigned queued_panel=direct.connected && direct.parts_parked==PARTS_QUEUED &&
+        hub_focus && cb_slot_number==hub_focus;
     if(primary && track_two_bass_armed){slot=TRACK_TWO_PANEL_SLOT;kind=4;}
     for(unsigned k=0;k<27;k++){
         const unsigned mask=1u<<k;
-        unsigned target=(keys&mask) && !(primary && (track_two_blocked_keys&mask))?slot:0,pitch=29+cb_octave*12+k;
+        if(queued_panel && (keys&mask) && key_slot[k])continue;   /* hold old note, do not retrigger */
+        unsigned target=!queued_panel && (keys&mask) && !(primary && (track_two_blocked_keys&mask))?slot:0,pitch=29+cb_octave*12+k;
         if(target==key_slot[k] && (!target || (kind==key_kind[k] && (kind!=2 || key_pitch[k]==pitch))))continue;
         if(key_slot[k]==TRACK_TWO_PANEL_SLOT){
             bass_note(BASS_TRACK_TWO_SLOT,key_pitch[k],0,TRACK_TWO_PANEL_OWNER);
@@ -1359,8 +1362,11 @@ static void cb_input(void){
     bp_input(plat_enc(EN_PRESET),keys,!mixer_open && !vz_is_open() && !t2_pick_phase && !packs_input && !cb_track_fx && !cb_arp_is_open());
     cb_panel_synth_keys(keys);
     static uint8_t bass_key_slot[27],bass_key_pitch[27];
+    const unsigned queued_panel=direct.connected && direct.parts_parked==PARTS_QUEUED &&
+        hub_focus && cb_slot_number==hub_focus;
     for(unsigned k=0;k<27;k++){
-        unsigned now=cb_bass_view(cb_page) && (keys&(1u<<k))?bass_slot+1:0;
+        if(queued_panel && (keys&(1u<<k)) && bass_key_slot[k])continue;
+        unsigned now=!queued_panel && cb_bass_view(cb_page) && (keys&(1u<<k))?bass_slot+1:0;
         if(bass_key_slot[k]!=now){
             if(bass_key_slot[k])bass_note(bass_key_slot[k]-1,bass_key_pitch[k],0,1);
             if(now){bass_key_pitch[k]=29+cb_octave*12+k;bass_note(now-1,bass_key_pitch[k],cb_velocity[k]?cb_velocity[k]:96,1);}
@@ -1371,6 +1377,7 @@ static void cb_input(void){
         unsigned down=(cb_page==CB_FORMANT || cb_page==CB_ORGAN || cb_page==CB_BASS || cb_page==CB_CHORD || cb_page==CB_FM || cb_page==CB_SYNTH || cb_page==CB_FX || cb_page==CB_ROLL || (cb_page==CB_RESAMPLE && !cb_record)) && (keys&(1u<<k));
         if(cb_sample_mode==CB_VOICE_SYNTH && wts_focus==0 &&
            (track_two_bass_armed || (track_two_blocked_keys&(1u<<k))))down=0;
+        if(queued_panel && !panel_sent[k])down=0;
         if(down && !panel_sent[k]){
             if(cb_page==CB_SYNTH || cb_page==CB_FX || cb_page==CB_ROLL)wts_hit_scan[wts_focus][cb_octave*12+k]=0;
             panel_sent[k]=(uint8_t)(29+cb_octave*12+k);

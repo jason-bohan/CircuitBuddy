@@ -40,10 +40,13 @@ static void hub_kit_view(void){
 }
 static int hub_kind(unsigned slot){return !direct.parts_parked && slot>=2 && slot<=7 && track_kind[slot-2]>=1 && track_kind[slot-2]<=7;}
 static int hub_formant_owns(void);                            /* hub-formant.h */
+static int hub_formant_route(void);
 static void hf_note(unsigned pitch,unsigned velocity);
 static void hub_note_scan(unsigned slot,unsigned pitch,unsigned velocity,unsigned scan){
     unsigned kind=slot==1?2u:track_kind[slot-2];
-    if(slot==7 && !kind){if(hub_formant_owns())hf_note(pitch,velocity);}   /* the Rhythm's Formant on Track 8 */
+    if(slot==7 && !kind){
+        if(hub_formant_owns() || (!velocity && direct.parts_parked==PARTS_QUEUED && hub_formant_route()))hf_note(pitch,velocity);
+    }   /* the Rhythm's Formant on Track 8 */
     else if(slot!=1 && kind==1)hub_drum(pitch,velocity);
     else if(slot==1 && track_two_bass_armed)bass_note(BASS_TRACK_TWO_SLOT,pitch,velocity,TRACK_TWO_BASS_OWNER);
     else if(kind==4)bass_note(slot-2,pitch,velocity,2);
@@ -107,8 +110,17 @@ static int hp_event(unsigned status,unsigned key,unsigned v);   /* hub-parts.h: 
 /* A Buddy Grid word that the bridge would answer; 1 when it is handled here. */
 static int hub_event(unsigned status,unsigned key,unsigned v){
     if(hp_event(status,key,v))return 1;
+    if(direct.parts_parked && status==0xa5 && !direct.bp_mask){
+        if(direct.parts_parked==PARTS_QUEUED && !v && key>=24 && key<=48){
+            unsigned k=key-24,bit=1u<<k;
+            if(hub_pads&bit){
+                hub_pads&=~bit;
+                if(hub_focus)hub_note(hub_focus,hub_pitch(k,hub_pads_at),0);
+            }
+        }
+        return 1;
+    }
     if(hub_formant_event(status,key,v))return status==0xaf && key==119?0:1;   /* Formant / Track 8 guard */
-    if(direct.parts_parked && status==0xa5 && !direct.bp_mask)return 1;
     if(status==0xaf && key==119 && v>=9 && v<=15){
         unsigned slot=v==9?1:v-8;
         const unsigned same=slot==hub_focus;
