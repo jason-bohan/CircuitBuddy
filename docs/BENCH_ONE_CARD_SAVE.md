@@ -30,7 +30,13 @@ and draw a test step. Stop transport and finish recording or capture. Press
 sends its explicit Save word and returns to the native panel. The FM-1 saves
 the same verified project's CB Parts file as its stopped SAVE button, even
 while another FM-1 view is open. Wait for **Parts saved to Rhythm** on the FM-1
-before any native Save or project change. The rack, layout and verified take
+before any native Save or project change. The FM-1 displays **Verifying saved
+parts** while it checks the pack, newly named generation, size and CRC by
+reading back the whole file. A rename acknowledgment alone cannot confirm
+SAVE. If it says **Parts SAVE not verified**, do not assume the new generation
+or a physical card rollback is complete. Keep the previous backup and
+current edits, inspect the card copy before another deliberate SAVE, and
+never disconnect during the transfer. The rack, layout and verified take
 references are captured at the Save press; later knob edits remain live and
 require a second deliberate Save. This saves the Buddy rack, parts and
 layout (including previously verified Resample references), not the native
