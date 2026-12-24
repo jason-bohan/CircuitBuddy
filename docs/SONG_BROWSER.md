@@ -37,7 +37,13 @@ read, write or restore command is sent by this browser.
 
 - **K1** selects the next/previous enumerated pack (including sparse IDs).
   **SELECT** scrolls through project rows; crossing a four-row window
-  lists that pack again. The filter line shows the pack and page. Labels
+  lists that pack again. The filter line shows the pack and page. **EDIT**
+  opens the search editor. SELECT browses characters, SEL inserts, K1 moves
+  the caret, K2 changes bank, SEQ deletes, HOME cancels just the draft
+  filter, and SAVE applies it (read-only, not a card SAVE). Up to 24 ASCII
+  bytes match a case-insensitive substring of the full native directory,
+  not just visible rows. Apply an empty filter for all names. K1 keeps the
+  applied filter when moving between packs. Labels
   are unverified saved directory names, not song IDs or an applied-state
   report. Identical titles remain distinct by their pack and project.
 - **SEL** shows the selected row's detail; Open is blocked because a
@@ -52,6 +58,8 @@ read, write or restore command is sent by this browser.
   retire the view. Old packets are drained in the existing file-service
   quiet window; native replies have no per-request nonce.
 - One 256-byte leased audio-pool page retains a four-row display window.
+  The filter editor leases a second page only while editing; cancel,
+  apply, playback or context change returns it.
   The complete wire directory count (32 packs/64 projects maximum) must
   match strictly ascending unique valid IDs with bounded names (48 ASCII
   bytes for project labels); malformed or incomplete rows cannot become
@@ -69,5 +77,13 @@ list and check stale rows disappear. No physical card writes are required.
 
 The compiled no-bridge linked tests drive the real USB file service parser,
 actual LCD renderer and panel controls with disposable multi-pack directory
-replies. This is native-name discovery, not physical verification or a
-Song Manager manifest/revision reader, search-by-name filter, or restore.
+replies. This is native-name discovery, not physical verification, a cross-pack global manifest/revision index,
+or restore.
+
+Filter bench: type SAL (or another known substring) on the FM-1. Verify
+matching names beyond page one are included, duplicate titles retain their
+exact locations, changing packs keeps the filter, and an empty query
+restores all rows. Cancel a draft query without changing the applied one.
+Start playback or unplug during typing and check the edit closes without
+saving or leaving a pool lease. The existing physical-pad keyboard remains
+a separate integration.

@@ -47,7 +47,7 @@ static unsigned cb_project_id=~0u;
 static void cb_song_context_changed(void);
 static int cb_song_owns_input(void);
 static void sb_context_changed(void);
-static int sb_input(uint32_t buttons,uint32_t push,int sel,int k1);
+static int sb_input(uint32_t buttons,uint32_t push,int sel,int k1,int k2);
 /* 0 closed, 1 unavailable, 2–7 assigned WTS, 8 shared, 9 kit audition. */
 enum { CB_KIT_FX = 9 };
 static unsigned cb_track_fx;
@@ -1353,7 +1353,7 @@ static void cb_input(void){
     int sel=plat_enc(EN_SELECT), k2=plat_enc(EN_K2),k1=plat_enc(EN_K1);
     /* Consume Songs/naming gestures before page shortcuts, but keep scanning
      * keys and servicing USB so held notes can still be released. */
-    const int browsing=sb_input(buttons,push,sel,k1);
+    const int browsing=sb_input(buttons,push,sel,k1,k2);
     const int naming=!browsing && cb_song_controls(buttons,push,sel,k1,k2);
     if(naming || browsing)buttons=push=0;
     if(push&((1u<<B_HOME)|(1u<<B_FX)|(1u<<B_SEQ)))direct_leave_preview();
@@ -2189,9 +2189,10 @@ int app_expect(const char *what,int *got){
         *got=modules.pad[pad-1];return 1;
     }
     if(!strcmp(what,"songs_state")){*got=sb()?sb()->phase:0;return 1;}
+    if(!strcmp(what,"songs_filter")){*got=sb() && sb()->filter_page!=HP_NONE;return 1;}
     if(!strcmp(what,"songs_error")){*got=sb()?sb()->error:0;return 1;}
     if(!strcmp(what,"songs_pack")){*got=sb()?sb()->pack:-1;return 1;}
-    if(!strcmp(what,"songs_total")){*got=sb()?sb()->total:0;return 1;}
+    if(!strcmp(what,"songs_total")){*got=sb() && sb()->phase==SB_READY?sb()->total:0;return 1;}
     if(!strcmp(what,"songs_detail")){*got=sb()?sb()->detail:0;return 1;}
     if(!strcmp(what,"songs_project") || !strcmp(what,"songs_name_hash")){
         struct sb_state *s=sb();*got=-1;

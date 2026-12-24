@@ -193,6 +193,93 @@ class HubSongBrowser(unittest.TestCase):
         self.assertEqual(c.fm1_value("songs_total"), 6)
         self.assertFalse(c.card.writes)
 
+    def test_filter_matches_complete_directory_not_just_visible_page(self):
+        c = self.c
+        original = c.card.entries
+
+        def entries(kind, pack):
+            if kind == 3 and pack == 7:
+                return [(0, "Same A"), (1, "Dry"), (2, "same B"), (3, "SAME C"),
+                        (4, "Same D"), (5, "same E"), (6, "Other"), (7, "Same F")]
+            return original(kind, pack)
+
+        c.card.entries = entries
+        self.open_songs()
+        self.assertEqual(c.fm1_value("songs_total"), 8)
+        c.fm1_tap("EDIT")
+        c.fm1_turn("SELECT", 18)  # S
+        c.pump(30)
+        c.fm1_tap("SEL")
+        c.fm1_tap("SAVE")
+        c.pump(1200)
+        self.assertEqual(c.fm1_value("songs_total"), 6)
+        self.assertEqual(c.fm1_value("songs_project"), 0)
+        c.fm1_turn("SELECT", 4)
+        c.pump(1200)
+        self.assertEqual(c.fm1_value("songs_project"), 5)
+        self.assertEqual(c.fm1_value("songs_name_hash"), title_hash("same E"))
+        c.fm1_turn("K1", 1)
+        c.pump(1200)
+        self.assertEqual(c.fm1_value("songs_pack"), 12)
+        self.assertEqual(c.fm1_value("songs_total"), 1)
+        self.assertEqual(c.fm1_value("songs_project"), 1)
+        c.fm1_tap("EDIT")
+        c.fm1_tap("SEQ")
+        c.fm1_turn("SELECT", 25)  # Z
+        c.pump(30)
+        c.fm1_tap("SEL")
+        c.fm1_tap("SAVE")
+        c.pump(1200)
+        self.assertEqual(c.fm1_value("songs_total"), 0)
+        c.fm1_tap("EDIT")
+        c.fm1_tap("SEQ")
+        c.fm1_tap("HOME")  # cancel only the draft query
+        self.assertEqual(c.fm1_value("songs_total"), 0)
+        c.fm1_tap("EDIT")
+        c.fm1_tap("SEQ")
+        c.fm1_tap("SAVE")
+        c.pump(1200)
+        self.assertEqual(c.fm1_value("songs_total"), 2)
+        self.assertEqual(c.fm1_value("songs_pack"), 12)
+        self.assertFalse(c.card.writes)
+        self.assertFalse(c.card.reads)
+
+    def test_filter_editor_releases_lease_on_cancel_and_play_or_context_change(self):
+        c = self.c
+        pages = c.fm1_value("track_pages_used")
+        self.open_songs()
+        self.assertEqual(c.fm1_value("track_pages_used"), pages+1)
+        start = len(c.hub_log)
+        c.fm1_tap("EDIT")
+        self.assertEqual(c.fm1_value("songs_filter"), 1)
+        self.assertEqual(c.fm1_value("track_pages_used"), pages+2)
+        c.fm1_tap("SEL")
+        c.fm1_tap("HOME")
+        self.assertEqual(c.fm1_value("songs_filter"), 0)
+        self.assertEqual(c.fm1_value("track_pages_used"), pages+1)
+        self.assertEqual(c.fm1_value("songs_total"), 6)
+        self.assertNotIn(FILES + [64, 247], self.requests(start))
+        c.fm1_tap("EDIT")
+        c.fm1_tap("SEL")
+        c._hub_in([0xfa])
+        c.pump(100)
+        self.assertEqual(c.fm1_value("songs_filter"), 0)
+        self.assertEqual(c.fm1_value("songs_state"), 4)
+        self.assertEqual(c.fm1_value("track_pages_used"), pages+1)
+        c._hub_in([0xfc])
+        c.pump(100)
+        c.fm1_tap("SEL")
+        c.pump(1200)
+        self.assertEqual(c.fm1_value("songs_total"), 6)
+        c.fm1_tap("EDIT")
+        c.fm1_tap("SEL")
+        c._hub_in([0xcf, 6])
+        c.pump(200)
+        self.assertEqual(c.fm1_value("songs_state"), 0)
+        self.assertEqual(c.fm1_value("songs_filter"), 0)
+        self.assertEqual(c.fm1_value("track_pages_used"), pages)
+        self.assertFalse(c.card.writes)
+
     def test_cancel_mid_read_releases_pool_and_ignores_old_rows(self):
         c = self.c
         pages = c.fm1_value("track_pages_used")
