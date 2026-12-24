@@ -86,7 +86,7 @@ def card_repl(image: str, size: int) -> str:
 
 def build_resc(stage: Path, out: Path, boot_ms: int, ports: str, wsl: bool, stand_in: bool = False,
                scenario: str = "default", card: bool = False, raw: bool = False, ready_every_boot: bool = False,
-               dsp_words=(), sample_requests: bool = False, core_words=(), link_port: int = 0, hits=(), pots=()) -> str:
+               dsp_words=(), sample_requests: bool = False, core_words=(), link_port: int = 0, hits=(), pots=(), peeks=(), knobs=()) -> str:
     p = to_wsl_path if wsl else str
     s, o, h = p(stage), p(out), p(HERE)
     model, log = ("RhythmDspStandIn.cs", "stand-in.txt") if stand_in else ("RhythmDspRecorder.cs", "trace.txt")
@@ -95,7 +95,7 @@ def build_resc(stage: Path, out: Path, boot_ms: int, ports: str, wsl: bool, stan
         model, log = "RhythmDspLink.cs", "trace.txt"
     keys = f"include @{h}/RhythmPanelKeys.cs\n" if scenario in PANEL_SCENARIOS else ""
     # Panel scenarios use this checkout's panel models (settable ADC levels); others keep the stage's.
-    adc = h if scenario in PANEL_SCENARIOS else s
+    adc = h if scenario in PANEL_SCENARIOS or knobs else s   # this checkout's model holds levels (SetLevel)
     if card:
         # As live_usb_bridge.py: the QSPI model goes in before the SD controller model, once.
         board = (f"include @{s}/STM32F7_QuadSPI.cs\ninclude @{h}/RhythmSDMMC.cs\n"
@@ -127,7 +127,9 @@ include @{h}/{model}
 {qspi}machine LoadPlatformDescription @{s}/flash-board.repl
 machine LoadPlatformDescription @{s}/rhythm-usb.repl
 machine LoadPlatformDescription @{o}/rhythm-panel-recorder.repl
-{sd}{ready}sysbus LoadBinary @{s}/nor.bin 0x90000000
+{sd}{ready}machine LoadPlatformDescriptionFromString "factoryCal: Memory.MappedMemory @ sysbus 0x1FF0F000 {{ size: 0x1000 }}"
+sysbus WriteWord 0x1FF0F44A {VREFINT_CAL}
+sysbus LoadBinary @{s}/nor.bin 0x90000000
 sysbus LoadBinary @{s}/rhythm.bin 0x08010000
 sysbus.cpu VectorTableOffset 0x08010000
 sysbus.cpu SP 0x20050000
@@ -135,10 +137,27 @@ sysbus.cpu PC 0x8069589
 {hooks}python "import sys; sys.path.insert(0, '{s}'); sys.path.insert(0, '{h}')"
 python "HIT_ADDRS = {list(hits)!r}"
 python "POT_EVENTS = {list(pots)!r}"
+python "PEEK_ADDRS = {list(peeks)!r}"
+python "ADC_LEVELS = {list(knobs)!r}"
 python "execfile('{h}/dsp_trace_session.py')"
 python "run_dsp_capture(self.Machine, '{o}/{log}', '{o}/summary.json', boot_ms={boot_ms}, scenario='{scenario}'{raw_arg})"
 quit
 """
+
+
+# STM32F7 factory VREFINT_CAL (system memory 0x1FF0F44A): VREFINT at 3.3 V, typical 1.21 V. The panel scales its knob
+# inputs (ADC2) by VREFINT_CAL x 3300 / the VREFINT reading that ADC1 takes beside each one, so ADC1's four ranks are
+# held at the same value (a 3.3 V supply) and the knobs read as set.
+VREFINT_CAL = 1502
+VREF_KNOBS = [(0, rank, VREFINT_CAL, None) for rank in range(4)]
+
+
+def parse_knob(text: str):
+    """UNIT:RANK=START[,AFTER] -> (unit, rank, start, after or None)."""
+    where, _, levels = text.partition("=")
+    unit, rank = (int(v) for v in where.split(":"))
+    start, _, after = levels.partition(",")
+    return unit, rank, int(start), int(after) if after else None
 
 
 def parse_dsp_word(text: str):
@@ -186,7 +205,9 @@ def run(args) -> int:
                                 [parse_dsp_word(w) for w in args.dsp_word], args.sample_requests,
                                 [parse_dsp_word(w) for w in args.core_word], args.link,
                                 [int(x, 16) for x in args.hit],
-                                [tuple(int(v) for v in x.split('=')) for x in args.pot]), encoding="utf-8")
+                                [tuple(int(v) for v in x.split('=')) for x in args.pot],
+                                [(int(x.split(':')[0], 16), int(x.split(':')[1])) for x in args.peek],
+                                VREF_KNOBS + [parse_knob(x) for x in args.knob]), encoding="utf-8")
     if wsl:
         cmd = ["wsl", "bash", "-c", f"cd {to_wsl_path(stage)} && {args.renode} --disable-xwt --plain --console {to_wsl_path(resc)}"]
     else:
@@ -658,6 +679,11 @@ def main(argv=None) -> int:
     r.add_argument("--sample-requests", action="store_true",
                    help="with --stand-in: answer the sample requests (0B:72F8, 0B:71D0..71D3) as the emulated cores do "
                         "(RhythmDspStandIn.AnswerSampleRequests)")
+    r.add_argument("--knob", action="append", default=[], metavar="UNIT:RANK=START[,AFTER]",
+                   help="hold a panel ADC input (12-bit) from power-on and optionally move it after the boot, so the firmware sends "
+                        "its knob event; Master Volume is 1:3 (e.g. 1:3=3000,3080 for about 192/255)")
+    r.add_argument("--peek", action="append", default=[], metavar="ADDR:N",
+                   help="read N bytes of main-chip memory at ADDR (hex) at the end of the boot into summary peek")
     r.add_argument("--pot", action="append", default=[], metavar="WHICH=VALUE",
                    help="diagnosis: after the boot, call the stock pot event once (0 = Master Filter, 1 = Master Volume, 0..255)")
     r.add_argument("--hit", action="append", default=[], metavar="ADDR",

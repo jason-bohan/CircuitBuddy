@@ -234,14 +234,28 @@ def run_dsp_capture(machine, trace_path, summary_path, boot_ms=6000, scenario=No
     server = LiveRhythmUsbServer(machine)
     try:
         recorder.Mark("boot")
+        # --knob UNIT:RANK=START[,AFTER]: hold a panel ADC input at START from power-on and move it to AFTER once the
+        # boot is done, as a hand on the knob would: the firmware only sends a knob event on a change after its start-up
+        adc_levels = globals().get("ADC_LEVELS", [])
+        for unit, rank, start, after in adc_levels:
+            machine["sysbus.panelAdc"].SetLevel(unit, rank, start)
         # --hit: count the main chip's executions of these addresses, with the first time (ms)
         hits = {}
         def _hit_hook(addr):
             def hook(cpu, pc):
-                h = hits.setdefault("%08x" % addr, [0, server.ms, []])
+                h = hits.setdefault("%08x" % addr, [0, server.ms, [], {}])
                 h[0] += 1
-                if len(h[2]) < 8:   # r0..r3 at the first hits, with the time (ms)
-                    h[2].append([server.ms] + ["%08x" % int(cpu.GetRegisterUnsafe(r).RawValue) for r in range(4)])
+                lr = "%08x" % int(cpu.GetRegisterUnsafe(14).RawValue)
+                h[3][lr] = h[3].get(lr, 0) + 1   # hits per return address (the caller)
+                if len(h[2]) < 8:   # r0..r3 and lr at the first hits, with the time (ms), and code addresses on the stack
+                    sp = int(cpu.GetRegisterUnsafe(13).RawValue)
+                    bus = machine.SystemBus
+                    stack = [bus.ReadDoubleWord(sp + 4 * i) for i in range(48)]
+                    h[2].append([server.ms] + ["%08x" % int(cpu.GetRegisterUnsafe(r).RawValue) for r in (0, 1, 2, 3, 14)] +
+                                ["s%08x" % w for w in stack if 0x08010000 <= w < 0x08080000 and w & 1])
+                    r0 = int(cpu.GetRegisterUnsafe(0).RawValue)
+                    if 0x20000000 <= r0 < 0x20080000 and len(h[2]) <= 2:   # the object r0 points at: 24 words
+                        h[2][-1].append(["m%08x" % bus.ReadDoubleWord(r0 + 4 * i) for i in range(24)])
             return hook
         for addr in globals().get("HIT_ADDRS", []):
             machine["sysbus.cpu"].AddHook(addr, _hit_hook(addr))
@@ -250,8 +264,20 @@ def run_dsp_capture(machine, trace_path, summary_path, boot_ms=6000, scenario=No
         cpu, pcs = machine["sysbus.cpu"], []
         for _ in range(max(1, boot_ms // 10)):
             server.tick(10)
-            pcs.append([server.ms, "%08x" % int(cpu.PC.RawValue), int(recorder.BytesTransferred)])
+            pcs.append([server.ms, "%08x" % int(cpu.PC.RawValue), int(recorder.BytesTransferred)] +
+                       ["%04x" % machine.SystemBus.ReadWord(a) for a, n in globals().get("PEEK_ADDRS", []) if n == 2] +
+                       ["%08x" % machine.SystemBus.ReadDoubleWord(a) for a, n in globals().get("PEEK_ADDRS", []) if n == 4])
         summary["boot_pcs"] = pcs
+        # --peek ADDR:N: N bytes of main-chip memory at the end of the boot, as hex
+        for addr, n in globals().get("PEEK_ADDRS", []):
+            summary.setdefault("peek", {})["%08x" % addr] = "".join(
+                "%02x" % machine.SystemBus.ReadByte(addr + i) for i in range(n))
+        for unit, rank, start, after in adc_levels:
+            if after is not None:
+                recorder.Mark("knob %d:%d=%d" % (unit, rank, after))
+                machine["sysbus.panelAdc"].SetLevel(unit, rank, after)
+        if any(after is not None for _, _, _, after in adc_levels):
+            server.tick(300)
         # --pot WHICH=VALUE (diagnosis): call the stock pot event thunk once each, from where the CPU stands after the boot
         # (normally the idle loop), as the panel would after a pot moved; the caller-saved registers come back on return
         for which, value in globals().get("POT_EVENTS", []):
