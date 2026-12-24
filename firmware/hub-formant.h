@@ -52,7 +52,7 @@ static void hf_notes_forget(void){
     hf_ext.note_page=0;
 }
 enum { HF_TAIL_BAD=1, HF_PHASE_BIT=2, HF_WANT=4, HF_OPEN=8, HF_MAP=16, HF_MAP_WAIT=32, HF_GRID=64 };
-enum { HF_EXT_HEALTH_BAD=1, HF_EXT_SETTINGS_WAIT=2, HF_EXT_SEEDED=4 };
+enum { HF_EXT_HEALTH_BAD=1, HF_EXT_SETTINGS_WAIT=2, HF_EXT_SEEDED=4, HF_EXT_VOWEL_UNKNOWN=8, HF_EXT_ATTACK_UNKNOWN=16 };
 static const uint8_t hf_query[]={240,0,32,41,0,96,16,11,247};
 #define HF_FORMANT_CRC 0xE5973C87u
 #define HF_RINGS_CRC   0x763198EFu
@@ -270,11 +270,24 @@ static int hub_track8_guard(unsigned slot,unsigned kind){
 static int hub_formant_route(void){return hf_state==HF_FORMANT && !track_kind[5];}
 static int hub_formant_owns(void){return !direct.parts_parked && hub_formant_route();}
 static unsigned hf_channel(void){return direct.channels[7];}
+static int hf_unique_channel(void){
+    unsigned ch=hf_channel();
+    if(ch>=15)return 0;
+    for(unsigned i=0;i<7;i++)if(direct.channels[i]==ch)return 0;
+    return 1;
+}
+/* Never aim a new native edit or attack at the project channel or at
+   multiple tracks. Exact note-offs below deliberately keep their old route. */
+static int hf_target(void){
+    if(!direct.connected || hf_channel()>=15){direct_status("Track 8 MIDI unavailable");return 0;}
+    if(!hf_unique_channel()){direct_status("Channel shared by tracks");return 0;}
+    return 1;
+}
 /* Commit the display's relative-knob baseline only when this packet queues.
    A refused detent must not become a delayed write to a different project. */
 static int hf_cc(unsigned cc,unsigned value){
     unsigned ch=hf_channel();
-    if(!direct.connected || ch>15){direct_status("Track 8 MIDI unavailable");return 0;}
+    if(!hf_target())return 0;
     if(!plat_midi_out_room(TO_USB)){direct_status("USB busy - try again");return 0;}
     plat_midi_send(0x0bu|((0xb0u|ch)<<8)|(cc<<16)|(value<<24),TO_USB);
     return 1;
@@ -325,7 +338,7 @@ static void hf_note(unsigned source,unsigned pitch,unsigned velocity){
        (source<HF_SRC_PART && !(hf_ext.ext&HF_EXT_SEEDED)))return;
     hf_drain_off();
     const unsigned ch=hf_channel();
-    if(ch>15 || pitch>127 || !plat_midi_out_room(TO_USB))return;
+    if(!hf_target() || pitch>127 || !plat_midi_out_room(TO_USB))return;
     struct hf_note_table *t=hf_notes(1);
     if(!t){direct_status("Track RAM full");return;}
     if(t->pending || t->notes[source].route)return;
@@ -345,7 +358,7 @@ static int hf_seed(void){
     if(!(hf_ext.ext&HF_EXT_SEEDED)){
         formant_preset=direct.slot[7]<16?direct.slot[7]:127;
         formant_morph=direct.tune8;formant_attack=direct.start[7];formant_saved=!direct_sample_unknown(7);
-        formant_known=0;hf_ext.ext|=HF_EXT_SEEDED;
+        formant_known=0;hf_ext.ext&=(uint8_t)~(HF_EXT_VOWEL_UNKNOWN|HF_EXT_ATTACK_UNKNOWN);hf_ext.ext|=HF_EXT_SEEDED;
     }
     return 1;
 }
@@ -381,6 +394,11 @@ static int hub_formant_control(unsigned control,int delta){
     if(!(hf_ext.ext&HF_EXT_SEEDED) || !direct.known_project || !direct.have_map){
         direct_status("Reading Rhythm project");return 1;
     }
+    if(!hf_target())return 1;
+    if((control==1 && (hf_ext.ext&HF_EXT_VOWEL_UNKNOWN)) ||
+       (control==2 && (hf_ext.ext&HF_EXT_ATTACK_UNKNOWN))){
+        direct_status(control==1?"Formant: move Vowel on Track 8":"Formant: move Attack on Track 8");return 1;
+    }
     if(control<3){
         static const uint8_t cc[]={8,21,22};
         uint8_t *field=control==0?&formant_preset:control==1?&formant_morph:&formant_attack;
@@ -405,13 +423,19 @@ static int hub_formant_control(unsigned control,int delta){
 static void hub_formant_cc(unsigned status,unsigned cc,unsigned v){
     if(hf_state!=HF_FORMANT || status!=(0xb0u|hf_channel()) || v>127 ||
        (cc!=8 && (cc<21 || cc>28)) || !hf_seed())return;
-    if(cc==8){
-        unsigned shared=0;
-        for(unsigned i=0;i<7;i++)if(direct.channels[i]==hf_channel())shared=1;
-        formant_preset=!shared && v<16?(uint8_t)v:127;formant_saved=0;
+    if(hf_channel()>=15)return;
+    if(!hf_unique_channel()){
+        /* The value might belong to another native track. Preserve last
+           confirmed base values but do not edit them from a stale baseline. */
+        if(cc==8)formant_preset=127;
+        else if(cc==21)hf_ext.ext|=HF_EXT_VOWEL_UNKNOWN;
+        else if(cc==22)hf_ext.ext|=HF_EXT_ATTACK_UNKNOWN;
+        else if(cc>=23 && cc<=28)formant_known&=(uint8_t)~(1u<<(cc-23));
+        formant_saved=0;direct_status("Shared channel - Formant unknown");
     }
-    else if(cc==21)formant_morph=(uint8_t)v;
-    else if(cc==22)formant_attack=(uint8_t)v;
+    else if(cc==8){formant_preset=v<16?(uint8_t)v:127;formant_saved=0;}
+    else if(cc==21){formant_morph=(uint8_t)v;hf_ext.ext&=(uint8_t)~HF_EXT_VOWEL_UNKNOWN;}
+    else if(cc==22){formant_attack=(uint8_t)v;hf_ext.ext&=(uint8_t)~HF_EXT_ATTACK_UNKNOWN;}
     else if(cc>=23 && cc<=28){formant_extra[cc-23]=(uint8_t)v;formant_known|=(uint8_t)(1u<<(cc-23));}
     else return;
     if(cb_page==CB_FORMANT)cb_dirty=1;
