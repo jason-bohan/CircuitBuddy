@@ -1,0 +1,158 @@
+// Portable retained-song snapshot from an owner-selected LOCAL COPY of a pack.
+// No physical card writes, restore, device selection or live identity claims.
+import {closeSync,constants,fstatSync,fsyncSync,lstatSync,mkdirSync,openSync,
+  readSync,readdirSync,realpathSync,writeFileSync} from "node:fs";
+import {createHash,randomUUID} from "node:crypto";
+import {crc32} from "node:zlib";
+import {basename,dirname,isAbsolute,join,relative,resolve,sep} from "node:path";
+import {fileURLToPath} from "node:url";
+import {isDeepStrictEqual as same} from "node:util";
+import {SONG_FEATURES,validateSongManifest} from "../web/song-manifest.js";
+import {decodeSongManifest} from "../web/song-publication.js";
+import {observeSongFiles} from "../web/song-file-evidence.js";
+import {verifyRetainedSongSnapshot} from "../web/song-save-transaction.js";
+
+const MAX_FILE=16*1024*1024,MAX_ARCHIVE=2*1024*1024;
+const fail=message=>{throw Error(message);};
+function directory(path){
+  if(!lstatSync(path).isDirectory())fail("Use an ordinary local directory (not a symlink).");
+  return realpathSync(path);
+}
+function unchanged(a,b){
+  return a.dev===b.dev&&a.ino===b.ino&&a.size===b.size&&a.mtimeMs===b.mtimeMs&&a.ctimeMs===b.ctimeMs;
+}
+function readRegular(path,limit){
+  const before=lstatSync(path);
+  if(!before.isFile()||before.size<=0||before.size>limit)fail("Invalid or oversized regular file: "+basename(path));
+  const fd=openSync(path,constants.O_RDONLY|(constants.O_NONBLOCK??0)|(constants.O_NOFOLLOW??0));
+  try{
+    const start=fstatSync(fd);
+    if(!start.isFile()||!unchanged(before,start))fail("File changed before read.");
+    const bytes=Buffer.alloc(start.size);
+    let at=0;
+    while(at<bytes.length){
+      const length=readSync(fd,bytes,at,bytes.length-at,at);
+      if(!length)fail("File changed during read.");
+      at+=length;
+    }
+    if(!unchanged(start,fstatSync(fd)))fail("File changed during read.");
+    return bytes;
+  }finally{closeSync(fd);}
+}
+function writeExclusive(path,bytes){
+  const fd=openSync(path,"wx",0o600);
+  try{writeFileSync(fd,bytes);fsyncSync(fd);}
+  finally{closeSync(fd);}
+}
+function checksum(bytes,algorithm){
+  if(algorithm==="sha256")return {algorithm,value:createHash("sha256").update(bytes).digest("hex")};
+  if(algorithm==="crc32")return {algorithm,value:crc32(bytes).toString(16).padStart(8,"0")};
+  return fail("Unknown checksum algorithm.");
+}
+const inside=(parent,child)=>{
+  const rel=relative(parent,child);
+  return rel===""||(!isAbsolute(rel)&&rel!==".."&&!rel.startsWith(".."+sep));
+};
+const depKey=i=>"dep-"+String(i).padStart(3,"0");
+function listFolder(folder,space,extension){
+  return readdirSync(folder).flatMap(name=>{
+    const match=/^(\d+)_.+\.(wav|ncs)$/i.exec(name);
+    if(!match||match[2].toLowerCase()!==extension)return [];
+    return [{space,slot:Number(match[1])+(space==="project"?1:0),name}];
+  });
+}
+function copySource(pack){
+  const root=directory(pack),sessions=directory(join(root,"Sessions")),pcm=directory(join(root,"PCM"));
+  const inventory=[...listFolder(sessions,"project","ncs"),...listFolder(pcm,"pcm","wav"),
+    ...readdirSync(root).filter(name=>/\.dse$/i.test(name)).map(name=>({space:"pack",slot:null,name}))];
+  function readFile(locator,limit){
+    // Locator names come from an actual independent directory listing. No
+    // recursion or arbitrary path escapes from the selected local copy.
+    if(!inventory.some(row=>same(row,locator)))fail("Unknown copied-pack locator.");
+    const parent=locator.space==="project"?sessions:locator.space==="pcm"?pcm:root;
+    return readRegular(join(parent,locator.name),limit);
+  }
+  return {root,inventory,readFile};
+}
+function requireComplete(manifest){
+  if(manifest.route!=="dock"||manifest.features.project.state!=="present"||
+    !SONG_FEATURES.every(key=>["present","absent"].includes(manifest.features[key].state)))
+    fail("Use a complete expected standalone song manifest; unsupported feature coverage cannot be retained as complete.");
+}
+function readArchive(path){
+  const bytes=readRegular(path,MAX_ARCHIVE);
+  const archive=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes));
+  // The writer uses exact compact JSON; refuse duplicate keys, trailing data,
+  // noncanonical escape variants or other readback ambiguity.
+  if(!bytes.equals(Buffer.from(JSON.stringify(archive))))fail("Invalid snapshot metadata bytes.");
+  return {archive,bytes};
+}
+export async function observeRetainedSong(expected,destination){
+  const manifest=validateSongManifest(expected);
+  requireComplete(manifest);
+  const root=directory(destination),metadata=join(root,"archive.json");
+  const first=readArchive(metadata),archive=first.archive;
+  if(archive?.kind!=="retained-snapshot"||!Array.isArray(archive.entries)||archive.entries.length!==manifest.files.length||
+    !same(archive.manifest,manifest)||typeof archive.snapshotId!=="string"||
+    !/^[A-Za-z0-9_-]{1,96}$/.test(archive.snapshotId))fail("Snapshot does not match independently expected manifest.");
+  const names=["archive.json",...manifest.files.map((_,i)=>depKey(i))].sort();
+  if(!same(readdirSync(root).sort(),names))fail("Missing or unexpected snapshot object.");
+  const observed=archive.entries.map((entry,i)=>{
+    if(entry?.key!==depKey(i)||!same(entry.file,manifest.files[i]))fail("Ambiguous or mismatched retained object.");
+    const bytes=readRegular(join(root,entry.key),MAX_FILE);
+    return {key:entry.key,size:bytes.length,checksum:checksum(bytes,entry.file.checksum.algorithm),state:"verified"};
+  });
+  const second=readArchive(metadata);
+  if(!first.bytes.equals(second.bytes))fail("Snapshot metadata changed during verified readback.");
+  const receipt={archive,readback:second.archive,observedSnapshotId:second.archive.snapshotId,
+    observedScope:"retained-snapshot",observed};
+  if(verifyRetainedSongSnapshot(manifest,receipt).state!=="retained-verified")fail("Retained file bytes do not match expected revision.");
+  return receipt;
+}
+export async function retainCopiedSong(expected,pack,destination){
+  const manifest=validateSongManifest(expected);requireComplete(manifest);
+  const source=copySource(pack);
+  const output=join(directory(dirname(resolve(destination))),basename(resolve(destination)));
+  if(inside(source.root,output)||inside(output,source.root))fail("Backup directory must be outside the copied pack.");
+  // The owner chooses the offline copy and the expected binding. This is
+  // only byte verification in the copy's selected scope, never live identity.
+  const evidence=await observeSongFiles(manifest,{binding:manifest.binding,inventory:source.inventory,
+    stillCurrent:()=>true,readFile:source.readFile});
+  if(evidence.state!=="observed"||evidence.files.some(file=>file.state!=="verified"))
+    fail("Copied pack does not match expected dependencies: "+JSON.stringify(evidence.diagnostics));
+  // Only after all refs and format checks pass, create a distinct *new* folder.
+  // An interrupted write leaves a partial folder, never an overwrite or
+  // silently repaired backup. Caller can choose another destination.
+  mkdirSync(output,{mode:0o700});
+  const archive={kind:"retained-snapshot",snapshotId:randomUUID(),manifest,
+    entries:manifest.files.map((file,i)=>({file,key:depKey(i)}))};
+  for(const {file,key} of archive.entries){
+    const bytes=source.readFile(file.locator,MAX_FILE);
+    if(bytes.length!==file.size||!same(checksum(bytes,file.checksum.algorithm),file.checksum))
+      fail("Copied-pack source changed before retention: "+file.id);
+    const retained=join(output,key);
+    writeExclusive(retained,bytes);
+    const reread=readRegular(retained,MAX_FILE);
+    if(reread.length!==file.size||!same(checksum(reread,file.checksum.algorithm),file.checksum))
+      fail("Retained object readback mismatch: "+file.id);
+  }
+  // Publish exactly once, after every object has been independently reread.
+  writeExclusive(join(output,"archive.json"),Buffer.from(JSON.stringify(archive)));
+  return observeRetainedSong(manifest,output);
+}
+async function main(){
+  const [command,...args]=process.argv.slice(2);
+  if(command==="retain-copy"&&args.length===3){
+    const [pack,manifestPath,dest]=args,expected=decodeSongManifest(readRegular(manifestPath,1024*1024));
+    const receipt=await retainCopiedSong(expected,pack,dest);
+    console.log(JSON.stringify(verifyRetainedSongSnapshot(expected,receipt)));
+  }else if(command==="verify"&&args.length===2){
+    const [manifestPath,dest]=args,expected=decodeSongManifest(readRegular(manifestPath,1024*1024));
+    const receipt=await observeRetainedSong(expected,dest);
+    console.log(JSON.stringify(verifyRetainedSongSnapshot(expected,receipt)));
+  }else fail("Usage: node tools/song_snapshot.mjs retain-copy <LOCAL-COPIED-pack> <expected-manifest.json> <new-local-folder>\n"+
+    "       node tools/song_snapshot.mjs verify <expected-manifest.json> <snapshot-folder>");
+}
+if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
+  try{await main();}catch(error){console.error(error.message);process.exitCode=1;}
+}
