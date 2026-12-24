@@ -40,6 +40,11 @@ class HubSongBrowser(unittest.TestCase):
             *got=(int)(hash&0x7fffffffu);
         }
     }
+    else if(!strcmp(what,"songs_test_row_pack")){
+        struct sb_state *s=sb();*got=-1;
+        if(s && s->phase==SB_READY && s->cursor<s->total)*got=sb_row_pack(s,s->cursor%4u);
+    }
+    else if(!strcmp(what,"songs_test_cursor"))*got=sb()?sb()->cursor:-1;
     else if(!strcmp(what,"songs_test_fill_pool")){
         unsigned count=0;uint16_t last=HP_NONE,p;
         while((p=hp_lease())!=HP_NONE){last=p;count++;}
@@ -158,11 +163,11 @@ class HubSongBrowser(unittest.TestCase):
         self.assertFalse(c.card.session)
         self.assertFalse(c.card.writes)
 
-    def header_pixels(self):
+    def header_pixels(self, top=0, bottom=18):
         path = Path(self.folder.name) / "pack-header.png"
         self.c.fm1_cmd(f"shot {path}", lambda t: t.startswith("ok"))
         with Image.open(path) as picture:
-            return sha256(picture.crop((0, 0, 240, 18)).tobytes()).digest()
+            return sha256(picture.crop((0, top, 240, bottom)).tobytes()).digest()
 
     def test_actual_pack_title_refresh_and_sparse_switch(self):
         c = self.c
@@ -336,6 +341,222 @@ class HubSongBrowser(unittest.TestCase):
         c.card.answer = answer
         self.open_songs()
         self.assertEqual(c.fm1_value("songs_total"), 6)
+        self.assertFalse(c.card.writes)
+
+    def search_all(self, query_s=False, settle=2400):
+        c = self.c
+        c.fm1_tap("EDIT")
+        c.fm1_turn("K3", 1)
+        c.pump(30)
+        if query_s:
+            c.fm1_turn("SELECT", 18)  # S
+            c.pump(30)
+            c.fm1_tap("SEL")
+        c.fm1_tap("SAVE")
+        c.pump(settle)
+
+    def test_all_packs_search_really_scans_both_directories(self):
+        c = self.c
+        self.open_songs()
+        start = len(c.hub_log)
+        self.search_all()
+        self.assertEqual(c.fm1_value("songs_state"), 3)
+        self.assertEqual(c.fm1_value("songs_total"), 8)
+        self.assertEqual(self.requests(start).count(FILES + [11, 2, 247]), 2)
+        self.assertEqual(c.fm1_value("songs_test_row_pack"), 7)
+        self.assertIn(FILES + [11, 3, 7, 2, 247], self.requests(start))
+        self.assertIn(FILES + [11, 3, 12, 2, 247], self.requests(start))
+        c.fm1_turn("SELECT", 6)
+        c.pump(2400)
+        self.assertEqual(c.fm1_value("songs_project"), 1)
+        self.assertEqual(c.fm1_value("songs_name_hash"), title_hash("Same"))
+        self.assertEqual(c.fm1_value("songs_test_row_pack"), 12)
+        c.fm1_tap("SEL")
+        self.assertEqual(c.fm1_value("songs_detail"), 1)
+        c.fm1_tap("SEQ")
+        c.fm1_tap("EDIT")
+        c.fm1_turn("K3", -1)
+        c.pump(30)
+        c.fm1_tap("HOME")  # draft scope cancelled
+        self.assertEqual(c.fm1_value("songs_total"), 8)
+        c.fm1_tap("EDIT")
+        c.fm1_turn("K3", -1)
+        c.pump(30)
+        c.fm1_tap("SAVE")
+        c.pump(1200)
+        self.assertEqual(c.fm1_value("songs_pack"), 12)
+        self.assertEqual(c.fm1_value("songs_total"), 2)
+        self.assertEqual(c.fm1_value("songs_test_pack_hash"), title_hash("Pack B"))
+        self.assertFalse(c.card.writes)
+        self.assertFalse(c.card.reads)
+
+    def test_global_filter_includes_duplicates_and_empty_pack(self):
+        c = self.c
+        c.card.packs[9] = "Empty pack"
+        pages = c.fm1_value("track_pages_used")
+        self.open_songs()
+        self.search_all()
+        before = self.header_pixels(18, 48)
+        self.search_all(query_s=True)
+        self.assertEqual(c.fm1_value("songs_total"), 5)
+        self.assertNotEqual(before, self.header_pixels(18, 48))
+        self.assertEqual(c.fm1_value("track_pages_used"), pages+2)
+        c.fm1_turn("SELECT", 4)
+        c.pump(2400)
+        self.assertEqual(c.fm1_value("songs_test_row_pack"), 12)
+        self.assertEqual(c.fm1_value("songs_name_hash"), title_hash("Same"))
+        c.fm1_tap("EDIT")
+        c.fm1_tap("SEQ")
+        c.fm1_turn("SELECT", 25)  # Z
+        c.pump(30)
+        c.fm1_tap("SEL")
+        c.fm1_tap("SAVE")
+        c.pump(2400)
+        self.assertEqual(c.fm1_value("songs_total"), 0)
+        self.assertEqual(c.fm1_value("songs_state"), 3)
+        c.fm1_tap("EDIT")
+        c.fm1_tap("SEQ")
+        c.fm1_tap("SAVE")
+        c.pump(2400)
+        self.assertEqual(c.fm1_value("songs_total"), 8)
+        c.fm1_tap("HOME")
+        self.assertEqual(c.fm1_value("track_pages_used"), pages)
+        self.assertFalse(c.card.writes)
+
+    def test_global_count_and_cursor_do_not_wrap_at_255(self):
+        c = self.c
+        c.card.packs = {p: f"Pack {p}" for p in (1, 2, 7, 12, 31)}
+        original = c.card.entries
+
+        def entries(kind, pack):
+            if kind == 3:
+                return [(i, f"P{pack} Song {i}") for i in range(64)]
+            return original(kind, pack)
+
+        c.card.entries = entries
+        self.open_songs()
+        self.search_all(settle=5000)
+        self.assertEqual(c.fm1_value("songs_total"), 320)
+        for _ in range(4):
+            c.fm1_turn("SELECT", 64)
+            c.pump(5000)
+            self.assertEqual(c.fm1_value("songs_total"), 320)
+        self.assertEqual(c.fm1_value("songs_test_cursor"), 256)
+        self.assertEqual(c.fm1_value("songs_test_row_pack"), 31)
+        self.assertEqual(c.fm1_value("songs_project"), 0)
+        self.assertEqual(c.fm1_value("songs_name_hash"), title_hash("P31 Song 0"))
+        self.assertFalse(c.card.writes)
+
+    def test_global_full_native_capacity_2048_names(self):
+        c = self.c
+        c.card.packs = {p: f"Pack {p}" for p in range(32)}
+        original = c.card.entries
+
+        def entries(kind, pack):
+            if kind == 3:
+                return [(i, f"P{pack} Song {i}") for i in range(64)]
+            return original(kind, pack)
+
+        c.card.entries = entries
+        self.open_songs()
+        start = len(c.hub_log)
+        self.search_all(settle=18000)
+        self.assertEqual(c.fm1_value("songs_state"), 3)
+        self.assertEqual(c.fm1_value("songs_total"), 2048)
+        self.assertEqual(c.fm1_value("songs_test_row_pack"), 0)
+        self.assertEqual(c.fm1_value("songs_project"), 0)
+        requests = self.requests(start)
+        self.assertEqual(requests.count(FILES + [11, 2, 247]), 2)
+        for p in range(32):
+            self.assertEqual(requests.count(FILES + [11, 3, p, 2, 247]), 1)
+        self.assertFalse(c.card.session)
+        self.assertFalse(c.card.reads)
+        self.assertFalse(c.card.writes)
+
+    def test_global_incomplete_later_directory_times_out_without_rows(self):
+        c = self.c
+        self.open_songs()
+        answer = c.card.answer
+
+        def truncate(msg):
+            replies = answer(msg)
+            if msg[:10] == FILES + [11, 3, 12]:
+                return replies[:-1]
+            return replies
+
+        c.card.answer = truncate
+        self.search_all(settle=7000)
+        self.assertEqual(c.fm1_value("songs_state"), 4)
+        self.assertEqual(c.fm1_value("songs_total"), 0)
+        self.assertFalse(c.card.session)
+        c.card.answer = answer
+        c.fm1_tap("SEL")
+        c.pump(2400)
+        self.assertEqual(c.fm1_value("songs_total"), 8)
+        self.assertFalse(c.card.writes)
+
+    def test_global_scan_rechecks_pack_inventory_before_publish(self):
+        c = self.c
+        self.open_songs()
+        answer = c.card.answer
+        listings = 0
+
+        def remove_pack(msg):
+            nonlocal listings
+            if msg[:9] == FILES + [11, 2]:
+                listings += 1
+                if listings == 2:
+                    del c.card.packs[12]
+            return answer(msg)
+
+        c.card.answer = remove_pack
+        self.search_all()
+        self.assertEqual(c.fm1_value("songs_state"), 4)
+        self.assertEqual(c.fm1_value("songs_total"), 0)
+        c.card.answer = answer
+        c.fm1_tap("SEL")
+        c.pump(2400)
+        self.assertEqual(c.fm1_value("songs_state"), 3)
+        self.assertEqual(c.fm1_value("songs_total"), 6)
+        self.assertFalse(c.card.writes)
+
+    def test_global_scan_never_publishes_partial_results_or_replays(self):
+        c = self.c
+        pages = c.fm1_value("track_pages_used")
+        self.open_songs()
+        answer = c.card.answer
+        held = []
+
+        def delay_second(msg):
+            replies = answer(msg)
+            if msg[:10] == FILES + [11, 3, 12] and not held:
+                held.extend(replies)
+                return replies[:1]
+            return replies
+
+        c.card.answer = delay_second
+        self.search_all()
+        self.assertTrue(held)
+        self.assertEqual(c.fm1_value("songs_state"), 2)
+        self.assertEqual(c.fm1_value("songs_total"), 0)
+        c._hub_in([0xfa])
+        c._hub_in([0xfc])
+        for packet in held[1:]:
+            c._hub_in(packet)
+        c.pump(1000)
+        self.assertEqual(c.fm1_value("songs_state"), 4)
+        self.assertEqual(c.fm1_value("songs_total"), 0)
+        self.assertEqual(c.fm1_value("track_pages_used"), pages+1)
+        self.assertFalse(c.card.session)
+        start = len(c.hub_log)
+        c.pump(1200)
+        self.assertNotIn(FILES + [64, 247], self.requests(start))
+        c.card.answer = answer
+        c.fm1_tap("SEL")
+        c.pump(2400)
+        self.assertEqual(c.fm1_value("songs_total"), 8)
+        c.fm1_tap("HOME")
+        self.assertEqual(c.fm1_value("track_pages_used"), pages)
         self.assertFalse(c.card.writes)
 
     def test_filter_matches_complete_directory_not_just_visible_page(self):
