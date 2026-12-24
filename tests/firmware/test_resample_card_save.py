@@ -137,6 +137,16 @@ class ResampleCardSave(unittest.TestCase):
         names = [bytes(m[4:]).decode() for m in sent_messages(midi) if m[:1] == [7]]
         self.assertEqual(names, ["02_CB Take 02.wav", "02_CB Take 02.wav"])
 
+    def test_local_redo_does_not_follow_changed_take_number(self):
+        rows = [(0, "00_Kick.wav"), (1, "01_CB Take 01.wav")]
+        changed = rows + [(2, "02_CB Take 07.wav")]
+        first = self.verified(open_list(rows) + confirm(rows=rows) + write_acks(2), 2, 2)
+        second = first + ["wait 300"] + TAKE + open_list(changed) + ["expect take_pick 0",
+                                                                    *confirm(rows=changed)] + write_acks(3)
+        _, midi = self.play(self.verified(second, 3, 8))
+        names = [bytes(m[4:]).decode() for m in sent_messages(midi) if m[:1] == [7]]
+        self.assertEqual(names, ["02_CB Take 02.wav", "03_CB Take 08.wav"])
+
     def test_new_number_is_unique_beyond_the_replacement_window(self):
         rows = [(i, f"{i:02}_CB Take {i+1:02}.wav") for i in range(17)]
         script = open_list(rows) + ["expect take_choices 17", "expect take_pick 0",
