@@ -42,6 +42,8 @@
  * without touching the edited parts: prefer keeping the newest, fall back to the older
  * if that is the only readable copy. Loading reads the newest, and the other if it fails.
  *
+ * Explicit SAVE freezes rack/layout/references before file lookup; knob edits after
+ *   the request stay live but need a new SAVE. The snapshot uses one temporary page.
  * SAVE on the FM-1 (a Tracks 2-8 engine page or its roll) writes; nothing writes on its own.
  * When the Rhythm loads a project (its Program Change), the parts in RAM are cleared, since
  * they belonged to the old project, and the new project's file is read when a Tracks 2-8
@@ -73,8 +75,13 @@ struct hpf_state {
     uint16_t gen[2], newgen, readgen, size, pos, block_len, wire, wire_len, crc_lo, crc_hi;
     uint16_t rd_size, rd_left, rd_count;
     uint16_t cur_rec, cur_note, cur_sub, notes;   /* the write's cursor through the records */
+    uint16_t save_page;  /* separate lease: verification reuses rd_rack/rd_refs */
 };
 _Static_assert(sizeof(struct hpf_state) <= TRACK_BLOCK * 2, "the parts file state fits one pool page");
+struct hpf_snapshot {
+    uint8_t rack[HPF_RACK], layout[9], refs[HPF_REFS];
+};
+_Static_assert(sizeof(struct hpf_snapshot)<=TRACK_BLOCK*2,"SAVE snapshot fits one leased page");
 static uint16_t hpf_page = HP_NONE;
 static int hub_layout_in_front(void);
 static int hub_layout_have(void);                    /* hub-layout.h: the saved kit layout */
@@ -193,14 +200,22 @@ static struct hpf_state *hpf(int make){
         if(!make || (hpf_page=hp_lease())==HP_NONE)return 0;
         memset(track_pcm[hpf_page],0,sizeof track_pcm[0]);
         struct hpf_state *f=(struct hpf_state *)track_pcm[hpf_page];
-        f->slot[0]=f->slot[1]=HPF_NONE;
+        f->slot[0]=f->slot[1]=HPF_NONE;f->save_page=HP_NONE;
     }
     return (struct hpf_state *)track_pcm[hpf_page];
+}
+static struct hpf_snapshot *hpf_snapshot(struct hpf_state *f){
+    return f->save_page==HP_NONE?0:(struct hpf_snapshot *)track_pcm[f->save_page];
+}
+static void hpf_drop_snapshot(struct hpf_state *f){
+    hp_give(f->save_page);f->save_page=HP_NONE;
 }
 /* Done with the job: give the state page back, unless a load still waits. */
 static void hpf_release(void){
     struct hpf_state *f=hpf(0);
-    if(!f || f->load_pending)return;
+    if(!f)return;
+    hpf_drop_snapshot(f);
+    if(f->load_pending)return;
     hp_give(hpf_page);hpf_page=HP_NONE;
 }
 static int hpf_phase(void){struct hpf_state *f=hpf(0);return f?f->phase:-1;}
@@ -304,6 +319,7 @@ static void hpf_project(void){
     if(!f)return;
     if(f->load_pending==3){f->phase=HPF_IDLE;direct_status("Project changed - parts not saved");}
     if(f->phase<HPF_SAVE_SETTINGS || f->phase==HPF_VERIFY)f->phase=HPF_IDLE;
+    if(f->phase==HPF_IDLE)hpf_drop_snapshot(f);
     f->load_pending=1;f->defer_notice=0;
 }
 static void hpf_start_read(struct hpf_state *f,unsigned which){
@@ -460,9 +476,10 @@ static uint8_t hpf_file_byte(struct hpf_state *f,unsigned pos){
         if(q<8)return hpf_le(f->newgen,q-6);
         if(q>=p-hpf_tail(f)){
             unsigned t=q-(p-hpf_tail(f));
-            if(f->flags&2u){if(t<9)return (uint8_t)hub_layout_byte(t);t-=9;}
-            if(t<HPF_RACK)return (uint8_t)hpf_rack_byte(t);
-            return f->rd_refs[t-HPF_RACK];
+            const struct hpf_snapshot *snap=hpf_snapshot(f);
+            if(f->flags&2u){if(t<9)return snap->layout[t];t-=9;}
+            if(t<HPF_RACK)return snap->rack[t];
+            return snap->refs[t-HPF_RACK];
         }
         return hpf_record_byte(f,d);   /* with no part table (a kit-layout save), empty records */
     }
@@ -536,22 +553,36 @@ static int hpf_rename(struct hpf_state *f){
     m[o++]='.';m[o++]='w';m[o++]='a';m[o++]='v';
     return hpf_send(m,o);
 }
-static void hpf_start_write(struct hpf_state *f,unsigned target){
-    if(lib_playing()){hpf_stop_save();return;}
+/* Freeze the exact request before directory reads or backup validation.
+   Live knob edits may continue; the file never samples mutable rack fields.
+   Part-note/section edits are already guarded while hpf_busy(). */
+static int hpf_capture_snapshot(struct hpf_state *f){
+    f->save_page=hp_lease();
+    struct hpf_snapshot *snap=hpf_snapshot(f);
+    if(!snap)return 0;
     struct hp_dir *d=hp_table(0);
-    f->target=(uint8_t)target;
-    f->newgen=(uint16_t)(f->slot[0]==HPF_NONE?1u:f->gen[0]%9999u+1u);
     f->flags=(uint8_t)((d && d->other_page!=HP_NONE?1:0)|(hub_layout_have()?2:0)|8);
     if(d && d->scan_root!=HP_NONE)f->flags|=HPF_SCAN;
     if(d && hp_bass(d,0) && hp_bass(d,0)->count)f->flags|=HPF_BASS;
-    memset(f->rd_refs,0,sizeof f->rd_refs);
+    for(unsigned i=0;i<HPF_RACK;i++)snap->rack[i]=(uint8_t)hpf_rack_byte(i);
+    for(unsigned i=0;i<9;i++)snap->layout[i]=(uint8_t)hub_layout_byte(i);
+    memset(snap->refs,0,sizeof snap->refs);
     for(unsigned i=0;i<6;i++)if(track_kind[i]==3 && track_clips[i].ref[0]){
-        uint8_t *r=f->rd_refs+i*TAKE_REF_BYTES;
+        uint8_t *r=snap->refs+i*TAKE_REF_BYTES;
         memcpy(r,track_clips[i].ref,TAKE_REF_BYTES);r[3]&=127u;
         f->flags|=HPF_TAKES;
     }
     f->notes=0;
-    if(d)for(unsigned r=0;r<HPF_RECORDS+!!(f->flags&HPF_BASS);r++){struct hp_part *p=hpf_part(d,r);if(p)f->notes=(uint16_t)(f->notes+p->count);}
+    if(d)for(unsigned r=0;r<HPF_RECORDS+!!(f->flags&HPF_BASS);r++){
+        struct hp_part *p=hpf_part(d,r);if(p)f->notes=(uint16_t)(f->notes+p->count);
+    }
+    return 1;
+}
+static void hpf_start_write(struct hpf_state *f,unsigned target){
+    if(lib_playing()){hpf_stop_save();return;}
+    if(!hpf_snapshot(f)){f->phase=HPF_IDLE;hpf_release();direct_status("Parts snapshot lost");return;}
+    f->target=(uint8_t)target;
+    f->newgen=(uint16_t)(f->slot[0]==HPF_NONE?1u:f->gen[0]%9999u+1u);
     f->size=(uint16_t)hpf_file_size(f);
     f->cur_rec=f->cur_note=f->cur_sub=0;
     f->phase=HPF_BEGIN;
@@ -722,7 +753,7 @@ static void hpf_failed(void){
     f->phase=HPF_IDLE;hpf_release();
 }
 /* Unplugged: forget the listing; the parts in RAM stay until the next project loads. */
-static void hpf_reset(void){if(hpf_page!=HP_NONE){hp_give(hpf_page);hpf_page=HP_NONE;}}
+static void hpf_reset(void){if(hpf_page!=HP_NONE){hpf_drop_snapshot(hpf(0));hp_give(hpf_page);hpf_page=HP_NONE;}}
 /* Explicit SAVE from either face. The Rhythm's module emits its Save/exit
    word after queued edits drain; it saves the whole confirmed Buddy rack,
    not a native Rhythm project. Unlike the FM-1 page button it is independent
@@ -736,11 +767,12 @@ static int hpf_save_request(int rhythm){
     struct hp_dir *d=hp_table(0);
     if(!direct.have_pack || !direct.known_project || direct.parts_parked){direct_status("Reload the Rhythm project to save");return 1;}
     if(hf_ext.ext&HF_EXT_ARP_PENDING){direct_status("Check Track 8 engine before SAVE");return 1;}
-    if(cb_record || track_capture || (d && d->rec_state==HP_RECORDING)){direct_status("Finish recording first");return 1;}
+    if(cb_record || track_capture || (d && d->rec_state!=HP_IDLE)){direct_status("Finish recording first");return 1;}
     if(lib_playing()){direct_status("Stop the Rhythm to save parts");return 1;}
-    if(direct.job!=DR_IDLE || hpf_busy() || (hpf(0) && hpf(0)->load_pending)){direct_status("Rhythm busy - try again");return 1;}
+    if(direct.job!=DR_IDLE || direct.close_pending || hpf_busy() || (hpf(0) && hpf(0)->load_pending)){direct_status("Rhythm busy - try again");return 1;}
     struct hpf_state *f=hpf(1);
     if(!f){direct_status("Track RAM full");return 1;}
+    if(!hpf_capture_snapshot(f)){hpf_release();direct_status("Track RAM full - parts not saved");return 1;}
     f->phase=HPF_SAVE_SETTINGS;f->pack=direct.pack;f->project=(uint8_t)direct.project;
     direct_status("Saving parts");
     if(direct.quiet)f->load_pending=3;else direct_begin(DR_PART_SETTINGS);

@@ -301,7 +301,11 @@ static int direct_sample_unknown(unsigned row){
 }
 static void direct_begin(enum direct_job job){
     direct_end();
-    if(direct.close_pending){direct_fail("USB busy - tap again");return;}
+    if(direct.close_pending){
+        /* Parts owns a leased SAVE snapshot even before the next job opens. */
+        if(job>=DR_PART_SETTINGS && job<=DR_PART_WRITE)direct.job=job;
+        direct_fail("USB busy - tap again");return;
+    }
     if(job==DR_NAMES && direct_sample_unknown(direct.row)){
         if(cb_page!=CB_DRUM)cb_enter(CB_DRUM);
         cb_direct_view=2;direct_fail("Sample unknown - reload project");return;

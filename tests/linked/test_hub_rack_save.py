@@ -1,4 +1,5 @@
 """The hub rack (engines and patches on Tracks 2-8) saves with the project's parts file."""
+import struct
 import sys
 import tempfile
 import unittest
@@ -197,6 +198,175 @@ class HubRackSave(unittest.TestCase):
         c.fm1_key(0, 0); c.fm1_tap("ENV"); c.pump(3000)
         self.assertGreater(c.fm1_value("take_frames"), 100)
         self.assertEqual(c.card.writes, [], "finishing capture cannot replay refused SAVE")
+
+    def test_parts_save_captures_rack_at_request_not_later_edit(self):
+        c = self.chain()
+        self.pick(c, 4, 4); c.pump(1500)
+        c.fm1_turn("K1", 2); c.pump(100)
+        expected = self.rack(c)
+        pages = c.fm1_value("track_pages_used")
+        answer = c.card.answer
+        held = []
+
+        def delay_directory(msg):
+            replies = answer(msg)
+            if msg[7:9] == [0x0b, 5] and not held:
+                held.extend(replies)
+                return []
+            return replies
+
+        c.card.answer = delay_directory
+        c.fm1_tap("SAVE"); c.pump(400)
+        self.assertTrue(held, c.hub_log_text())
+        self.assertEqual(c.fm1_value("track_pages_used"), pages+2)
+        c.fm1_turn("K1", 4); c.pump(100)
+        edited = self.rack(c)
+        self.assertNotEqual(edited, expected, "the live patch is still editable")
+        c.card.answer = answer
+        for reply in held:
+            c._hub_in(reply)
+        c.pump(4000)
+        self.assertEqual(len(c.card.written), 1)
+        slot, _, verified = c.card.written[0]
+        self.assertTrue(verified)
+        self.assertEqual(c.fm1_value("track_pages_used"), pages)
+        data = c.card.samples[slot][1]
+        size = struct.unpack_from("<I", data, 40)[0]
+        self.assertEqual(list(data[44+size-RACK:44+size]), expected)
+        self.assertEqual(self.rack(c), edited, "SAVE must not undo the later live edit")
+        again = self.chain(c.card.samples)
+        again.rhythm_tap(8); again.rhythm_tap(3); again.pump(4000)
+        self.assertEqual(self.rack(again), expected)
+
+    def test_parts_save_snapshot_survives_backup_verification_and_fallback(self):
+        c = self.chain()
+        self.pick(c, 4, 4); c.pump(1500)
+        for turn in (2, 3):
+            c.fm1_turn("K1", turn); c.pump(100)
+            c.fm1_tap("SAVE"); c.pump(4000)
+        self.assertEqual(len(c.card.written), 2)
+        older = c.card.samples[2]
+        c.card.bad_crc.add((5, 7, 3))
+        c.fm1_turn("K1", 4); c.pump(100)
+        expected = self.rack(c)
+        pages = c.fm1_value("track_pages_used")
+        answer = c.card.answer
+        held = []
+
+        def delay_verify(msg):
+            replies = answer(msg)
+            if len(msg) >= 20 and msg[7] == 1 and msg[19] == 2 and not held:
+                held.extend(replies)
+                return []
+            return replies
+
+        c.card.answer = delay_verify
+        c.rhythm_tap(25); c.pump(900)
+        self.assertTrue(held, c.hub_log_text())
+        self.assertEqual(c.fm1_value("track_pages_used"), pages+2)
+        c.fm1_turn("K1", 4); c.pump(100)
+        edited = self.rack(c)
+        self.assertNotEqual(edited, expected)
+        c.card.answer = answer
+        for reply in held:
+            c._hub_in(reply)
+        c.pump(5000)
+        self.assertEqual(c.card.written[-1], (3, "03_CB Parts 06-0003.wav", True))
+        self.assertEqual(c.card.samples[2], older)
+        self.assertEqual(c.fm1_value("track_pages_used"), pages)
+        data = c.card.samples[3][1]
+        size = struct.unpack_from("<I", data, 40)[0]
+        self.assertEqual(list(data[44+size-RACK:44+size]), expected)
+        self.assertEqual(self.rack(c), edited)
+        c.card.bad_crc.add((5, 7, 2))
+        writes = len(c.card.writes)
+        c.fm1_tap("SAVE"); c.pump(4000)
+        self.assertEqual(len(c.card.writes), writes)
+        self.assertEqual(c.fm1_value("track_pages_used"), pages)
+
+    def test_parts_save_snapshot_survives_partial_stream_and_releases_on_timeout(self):
+        for timeout in (False, True):
+            with self.subTest(timeout=timeout):
+                c = self.chain()
+                self.pick(c, 4, 4); c.pump(1500)
+                expected = self.rack(c)
+                pages = c.fm1_value("track_pages_used")
+                answer = c.card.answer
+                stalled = []
+
+                def stall_header(msg, c=c, answer=answer, stalled=stalled):
+                    replies = answer(msg)
+                    if not stalled and len(msg)>=20 and msg[7]==1 and msg[19]==1:
+                        stalled.append(True)
+                        c.fm1_cmd("usbh room 24", lambda t: t.startswith(("ok", "fail")))
+                    return replies
+
+                c.card.answer = stall_header
+                c.fm1_tap("SAVE"); c.pump(700)
+                self.assertTrue(stalled)
+                self.assertTrue(c._hub_sysex, "a partial write packet is outstanding")
+                self.assertEqual(c.fm1_value("track_pages_used"), pages+2)
+                c.fm1_turn("K1", 5); c.fm1_turn("K2", 7); c.pump(100)
+                edited = self.rack(c)
+                self.assertNotEqual(edited, expected)
+                if timeout:
+                    c.pump(4500)
+                    self.assertEqual(c.fm1_value("direct_job"), 0)
+                    self.assertEqual(c.fm1_value("track_pages_used"), pages)
+                    self.assertEqual(c.card.written, [])
+                    c._hub_sysex = []
+                c.fm1_cmd("usbh room -1", lambda t: t.startswith(("ok", "fail")))
+                c.pump(3500)
+                if timeout:
+                    self.assertEqual(c.card.written, [])
+                    c.fm1_tap("SAVE"); c.pump(3500)
+                    expected = edited
+                self.assertEqual(len(c.card.written), 1)
+                slot, _, verified = c.card.written[0]
+                self.assertTrue(verified)
+                data = c.card.samples[slot][1]
+                size=struct.unpack_from("<I", data, 40)[0]
+                self.assertEqual(list(data[44+size-RACK:44+size]), expected)
+                self.assertEqual(c.fm1_value("track_pages_used"), pages)
+
+    def test_parts_save_snapshot_released_when_save_refused_or_unplugged(self):
+        for unplug in (False, True):
+            with self.subTest(unplug=unplug):
+                c = self.chain()
+                self.pick(c, 4, 4); c.pump(1500)
+                pages = c.fm1_value("track_pages_used")
+                answer = c.card.answer
+                held = []
+
+                def delay_directory(msg, answer=answer, held=held):
+                    replies = answer(msg)
+                    if msg[7:9] == [0x0b, 5] and not held:
+                        held.extend(replies)
+                        return []
+                    return replies
+
+                c.card.answer = delay_directory
+                c.fm1_tap("SAVE"); c.pump(400)
+                self.assertTrue(held)
+                self.assertEqual(c.fm1_value("track_pages_used"), pages+2)
+                if unplug:
+                    c.fm1_cmd("usbh unplug", lambda t: t.startswith(("ok", "fail")))
+                    c.pump(300)
+                else:
+                    c._hub_in([0xfa]); c.pump(100)
+                    c._hub_in([0xfc]); c.pump(300)
+                self.assertEqual(c.fm1_value("track_pages_used"), pages)
+                self.assertEqual(c.card.writes, [])
+
+    def test_parts_save_refuses_armed_recording_without_replay(self):
+        c = self.chain()
+        self.pick(c, 4, 4); c.pump(1500)
+        c.fm1_tap("REC"); c.pump(100)
+        self.assertEqual(c.fm1_value("hub_part_rec"), 1)
+        c.fm1_tap("SAVE"); c.pump(1200)
+        self.assertEqual(c.card.writes, [])
+        c.fm1_tap("REC"); c.pump(2000)
+        self.assertEqual(c.card.writes, [])
 
     def test_loaded_rack_replaces_engines_picked_before_it(self):
         c = self.chain()
