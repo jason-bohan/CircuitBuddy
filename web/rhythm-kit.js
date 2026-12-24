@@ -1,5 +1,6 @@
 import {CB_SYSEX_HEADER, cbSysex, encode7bit21, encodeAsciiLabel} from "./sysex.js";
 import {rhythmDirectory, rhythmProjects, fetchRhythmProject, fetchRhythmSample, wavePreview, cropRhythmWave, saveRhythmTake} from "./rhythm-sample.js";
+import {isBuddyStateName} from "./rhythm-state-names.js";
 import {isRhythm} from "./scan-midi.js";
 import {hitPacket} from "./drum-kit.js";
 
@@ -256,12 +257,13 @@ export function rhythmKit(access,fm,report,onBinding=()=>{},onMidiMap=()=>{},onC
     if(current!==epoch)return;
     const device=await settings(true);
     if(current!==epoch)return;
-    if(!list.length)throw Error("This pack has no samples.");
+    const playable=list.filter(row=>!isBuddyStateName(row.name));
+    if(!playable.length)throw Error("This pack has no playable samples.");
     if(device.id!==id)throw packMismatchError("Choose the pack currently active on the Rhythm.",device);
     channels=device.channels;
     if(channels.some(v=>v>15)||new Set(channels).size!==8)throw Error("Each Rhythm track needs its own MIDI channel for kit follow.");
     const port=output();if(!port)throw Error("Connect the Rhythm.");
-    pack=id;rows=list;tracks=list.slice(0,8).map(row=>({slot:row.id,start:0,length:127}));
+    pack=id;rows=list;tracks=playable.slice(0,8).map(row=>({slot:row.id,start:0,length:127}));
     tracks.forEach(({slot},ch)=>{
       for(const [cc,value] of [[8,slot],[22,0],[86,0],[23,127],[87,127]])port.send([176+channels[ch],cc,value]);
     });

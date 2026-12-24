@@ -1,4 +1,5 @@
 import {CB_SYSEX_HEADER, cbSysex, encode7bit21, encodeAsciiLabel} from "./sysex.js";
+import {isBuddyStateName} from "./rhythm-state-names.js";
 import {rhythmPacksBridge} from "./rhythm-packs-bridge.js";
 import {hostedArpPanel} from "./hosted-arp-panel.js";
 import {splitKeyboard} from "./split-keyboard.js";
@@ -32,7 +33,8 @@ function directoryPages(read){
   return async function* packets(kind,pack,request){
     const paged=request.length===7, page=request[6];
     if(!paged || request[5]!==2 || cached?.kind!==kind || cached.pack!==pack){
-      cached={kind,pack,rows:await read(kind===0?undefined:pack)};
+      const rows=await read(kind===0?undefined:pack);
+      cached={kind,pack,rows:kind===0?rows:rows.filter(row=>!isBuddyStateName(row.name))};
     }
     const rows=cached.rows;
     if(rows.length>128)throw Error("Directory exceeds 128 entries.");
