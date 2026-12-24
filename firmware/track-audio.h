@@ -8,11 +8,17 @@
 #define TRACK_PAGES (CB_FRAMES/TRACK_BLOCK)
 /* 383, not 384: one block (5.8 ms) went to Buddy Play's layer takes (#639, direct-rhythm.h). */
 #define TRACK_POOL 383u
+/* Reference to a verified own WAV: slot+1, size LE24, CRC LE32.
+ * High bit of size byte 2 is RAM-only pending recall. No binding survives
+ * replacing the PCM (track_begin). Fits the existing spare RAM region. */
+#define TAKE_REF_BYTES 8u
+#define TAKE_REF_PENDING 128u
 struct track_clip {
     uint16_t pages[TRACK_PAGES], reserved, revision;
     volatile unsigned frames;
     float position,stride,gain;
     volatile unsigned playing;
+    uint8_t ref[TAKE_REF_BYTES];
 };
 static struct track_clip track_clips[TRACK_COUNT] PLAT_SPARE;
 static int16_t track_pcm[TRACK_POOL][TRACK_BLOCK] PLAT_POOL;
@@ -30,7 +36,7 @@ static void track_shrink(unsigned slot,unsigned pages){
 }
 static void track_begin(unsigned slot,unsigned frames){
     struct track_clip *c=&track_clips[slot];
-    c->playing=0;c->frames=0;
+    c->playing=0;c->frames=0;memset(c->ref,0,sizeof c->ref);
     unsigned need=(frames+TRACK_BLOCK-1)/TRACK_BLOCK;
     track_shrink(slot,need);
     for(unsigned i=0;c->reserved<need && i<TRACK_POOL;i++)

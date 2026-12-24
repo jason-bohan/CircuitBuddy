@@ -27,7 +27,7 @@
 #define RS_BLOCK 8192u
 enum { RS_IDLE, RS_READING, RS_PICK, RS_BEGIN, RS_HEADER, RS_STREAM, RS_BLOCK_ACK, RS_CRC, RS_NAME, RS_VERIFY_NAMES, RS_VERIFY_READ };
 static struct {
-    uint8_t phase,count,pick,empty,newnum,target,targetnum,track,pack;
+    uint8_t phase,count,pick,empty,newnum,target,targetnum,track,pack,project;
     uint8_t slot[RS_MAX],num[RS_MAX];
     uint8_t last_pack,last_slot,have_last;
     uint8_t grp[7],glen,gi,maxnum,pending;
@@ -291,6 +291,16 @@ static int rs_verify_done(void){
     if(rs.phase!=RS_VERIFY_READ || !direct.have_pack || direct.pack!=rs.pack || lib_playing() ||
        direct.declared!=rs.size || direct.crc!=rs.crc)return 0;
     rs.last_pack=rs.pack;rs.last_slot=rs.target;rs.have_last=1;
+    /* Bind only the exact verified bytes of this current assigned take,
+       with an applied project at confirmation AND verification. */
+    if(rs.track<6 && track_kind[rs.track]==3 && rs_take_unchanged() &&
+       rs.project && direct.known_project && !direct.parts_parked &&
+       rs.project==direct.project+1u){
+        uint8_t *r=track_clips[rs.track].ref;
+        r[0]=(uint8_t)(rs.target+1u);
+        for(unsigned k=0;k<3;k++)r[1+k]=(uint8_t)(rs.size>>(8*k));
+        for(unsigned k=0;k<4;k++)r[4+k]=(uint8_t)(~rs.crc>>(8*k));
+    }
     direct_end();direct.quiet=plat_ms()+250;
     rs.phase=RS_IDLE;
     char *o=cb_save_status;unsigned k=0,t=rs.target;
@@ -395,6 +405,7 @@ static void rs_save_pressed(void){
         else{k-=rs.empty<128;rs.target=rs.slot[k];rs.targetnum=rs.num[k];}
         struct track_clip *c=&track_clips[track_focus];
         rs.track=(uint8_t)track_focus;rs.revision=c->revision;rs.frames=c->frames;
+        rs.project=direct.known_project && !direct.parts_parked?(uint8_t)(direct.project+1u):0;
         uint32_t out=rs.frames*320u/147u;   /* the take at 48 kHz */
         rs.size=44u+2u*(out?out:1u);
         /* Starts from rs_poll once the link is quiet after the listing. */

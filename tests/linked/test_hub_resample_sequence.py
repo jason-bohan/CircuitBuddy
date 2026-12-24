@@ -8,6 +8,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from chain import Chain, build_serve_host
 from hub_walkthrough import CARD
+from rhythm_card import FILE
 
 
 def many_notes_file():
@@ -37,11 +38,21 @@ class HubResampleSequence(unittest.TestCase):
         cls.addClassCleanup(cls.folder.cleanup)
         cls.host = build_serve_host(cls.folder.name, hub=True)
 
-    def rig(self, files=None):
+    def rig(self, files=None, hold_slot=None, held=None):
         c = Chain(self.host, {}, card=CARD, hub=True)
         self.addCleanup(c.close)
         c.card.accept_writes = True
         c.card.samples.update(files or {})
+        if hold_slot is not None:
+            answer = c.card.answer
+            prefix = [0xf0, *FILE]
+            def delay(msg):
+                replies = answer(msg)
+                if msg[:8] == prefix + [1] and msg[18] == hold_slot:
+                    held.extend(r for r in replies or [] if r[:8] == prefix + [3])
+                    return [r for r in replies or [] if r[:8] != prefix + [3]]
+                return replies
+            c.card.answer = delay
         c.pump(1500)
         c.to_bridge("rhythm", [0xcf, 5])
         c.pump(100)
@@ -160,6 +171,143 @@ class HubResampleSequence(unittest.TestCase):
         again.rhythm_tap(9)
         again.pump(100)
         self.assertEqual(again.fm1_value("cb_page"), 10)
+        self.assertEqual(again.card.writes, [])
+
+    def save_bound_take(self):
+        c = self.rig()
+        frames, _ = self.capture(c)
+        c.fm1_tap("REC"); c.pump(100)
+        c._hub_in([0xfa]); c.pump(50)
+        c.fm1_key(5, 96); c.pump(50)
+        self.ticks(c, 8)
+        c.fm1_key(5, 0); c.pump(50)
+        c._hub_in([0xfc]); c.pump(1000)
+        self.assertEqual(c.fm1_value("hub_part_notes"), 1)
+        c.fm1_tap("SAVE"); c.pump(700)
+        self.assertEqual(c.fm1_value("take_phase"), 2)
+        c.fm1_tap("SAVE"); c.pump(5000)
+        self.assertEqual(len(c.card.written), 1)
+        slot, name, verified = c.card.written[0]
+        self.assertIn("CB Take", name)
+        self.assertTrue(verified)
+        c.rhythm_tap(9); c.pump(150)
+        c.fm1_tap("SAVE"); c.pump(3500)
+        self.assertEqual(len(c.card.written), 2)
+        self.assertIn("CB Parts", c.card.written[1][1])
+        self.assertTrue(c.card.written[1][2])
+        return c, slot, frames
+
+    def test_saved_take_recalls_without_manual_file_browser(self):
+        c, _, frames = self.save_bound_take()
+        again = self.rig(c.card.samples)
+        again.pump(5000)
+        self.assertEqual(again.fm1_value("cb_page"), 6)
+        self.assertGreater(again.fm1_value("take_pcm_peak"), 100)
+        self.assertLessEqual(abs(again.fm1_value("take_frames")-frames), 2)
+        self.assertEqual(again.fm1_value("take_playing"), 0)
+        self.assertEqual(again.fm1_value("hub_part_notes"), 1)
+        again._hub_in([0xfa]); self.ticks(again, 1)
+        self.assertEqual(again.fm1_value("take_playing"), 1)
+        again._hub_in([0xfc]); again.pump(100)
+        self.assertEqual(again.card.writes, [])
+
+    def test_changed_and_missing_saved_take_do_not_guess(self):
+        c, slot, _ = self.save_bound_take()
+        name, data = c.card.samples[slot]
+        for changed in (True, False):
+            with self.subTest(changed=changed):
+                files = dict(c.card.samples)
+                if changed:
+                    # same name, same length, valid transport checksum, different PCM
+                    files[slot] = (name, data[:44] + bytes(len(data)-44))
+                else:
+                    del files[slot]
+                again = self.rig(files); again.pump(5000)
+                self.assertEqual(again.fm1_value("hub_part_notes"), 1)
+                self.assertEqual(again.fm1_value("take_frames"), 0)
+                again._hub_in([0xfa]); self.ticks(again, 1)
+                self.assertEqual(again.fm1_value("take_playing"), 0)
+                again._hub_in([0xfc]); again.pump(100)
+                self.assertEqual(again.card.writes, [])
+
+    def test_start_cancels_recall_footer_stop_retries(self):
+        c, slot, _ = self.save_bound_take()
+        held = []
+        again = self.rig(c.card.samples, hold_slot=slot, held=held)
+        self.assertTrue(held)
+        self.assertEqual(again.fm1_value("take_frames"), 0)
+        again._hub_in([0xfa])
+        for packet in held:
+            again._hub_in(packet)
+        again.pump(350)
+        self.assertEqual(again.fm1_value("take_frames"), 0)
+        self.assertFalse(again.card.session)
+        self.assertEqual(again.fm1_value("direct_job"), 0)
+        n = len(again.card.reads)
+        again.pump(900)
+        self.assertEqual(len(again.card.reads), n)
+        del again.card.answer  # restore ordinary SyntheticCard method
+        again._hub_in([0xfc]); again.pump(5000)
+        self.assertGreater(again.fm1_value("take_pcm_peak"), 100)
+        self.assertEqual(again.fm1_value("take_playing"), 0)
+        self.assertEqual(again.card.writes, [])
+
+    def test_malformed_binding_generation_falls_back_to_readable_parts(self):
+        c, _, _ = self.save_bound_take()
+        _, name, _ = c.card.written[-1]
+        valid_slot, (_, valid) = next((i, f) for i, f in c.card.samples.items() if f[0] == name)
+        body_size = struct.unpack_from("<I", valid, 40)[0]
+        self.assertTrue(valid[49] & 32)
+        bad = bytearray(valid)
+        struct.pack_into("<H", bad, 50, 2)
+        bad[44 + body_size - 48] = 129  # invalid WAV slot+1
+        files = dict(c.card.samples)
+        empty = next(i for i in range(128) if i not in files)
+        files[empty] = (f"{empty:02}_CB Parts 06-0002.wav", bytes(bad))
+        again = self.rig(files); again.pump(5000)
+        self.assertGreater(again.fm1_value("take_pcm_peak"), 100)
+        self.assertEqual(again.fm1_value("hub_part_notes"), 1)
+        self.assertEqual(again.card.samples[valid_slot][1], valid)
+        self.assertEqual(again.card.writes, [])
+
+    def test_warm_project_switch_does_not_reuse_audio_from_other_project(self):
+        c, _, _ = self.save_bound_take()
+        c.to_bridge("rhythm", [0xcf, 6]); c.pump(4500)
+        self.assertEqual(c.fm1_value("track_kind3"), 0)
+        self.assertEqual(c.fm1_value("hub_part_notes"), 0)
+        c.to_bridge("rhythm", [0xcf, 5]); c.pump(6000)
+        c.rhythm_tap(8); c.rhythm_tap(2); c.pump(3500)
+        self.assertEqual(c.fm1_value("track_kind3"), 3)
+        self.assertEqual(c.fm1_value("hub_part_notes"), 1)
+        self.assertGreater(c.fm1_value("take_pcm_peak"), 100)
+        self.assertEqual(c.fm1_value("take_playing"), 0)
+        self.assertEqual(len(c.card.written), 2)
+
+    def test_user_capture_wins_over_delayed_recall(self):
+        c, slot, _ = self.save_bound_take()
+        held = []
+        again = self.rig(c.card.samples, hold_slot=slot, held=held)
+        self.assertTrue(held)
+        self.assertEqual(again.fm1_value("take_frames"), 0)
+        new = self.capture(again)
+        for packet in held:
+            again._hub_in(packet)
+        again.pump(1000)
+        self.assertEqual((again.fm1_value("take_frames"), again.fm1_value("take_pcm_hash")), new)
+        self.assertFalse(again.card.session)
+        self.assertEqual(again.card.writes, [])
+
+    def test_new_unsaved_capture_does_not_keep_old_binding(self):
+        c, _, _ = self.save_bound_take()
+        c.rhythm_tap(8); c.pump(150)
+        self.capture(c)
+        c.rhythm_tap(9); c.pump(150)
+        c.fm1_tap("SAVE"); c.pump(5000)
+        self.assertEqual(len(c.card.written), 3)
+        self.assertIn("CB Parts", c.card.written[-1][1])
+        again = self.rig(c.card.samples); again.pump(4500)
+        self.assertEqual(again.fm1_value("take_frames"), 0)
+        self.assertEqual(again.fm1_value("hub_part_notes"), 1)
         self.assertEqual(again.card.writes, [])
 
     def test_eight_overlapping_gate_lengths_do_not_drop_one_shot_hits(self):
