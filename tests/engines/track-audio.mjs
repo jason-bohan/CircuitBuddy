@@ -120,7 +120,8 @@ mock.module("../../web/jacquard-record.js",{namedExports:{jacquardPort:()=>{
 }}});
 globalThis.localStorage=storage;
 const {liveJacquard}=await import("../../web/jacquard-live.js");
-const live=liveJacquard({fm,ports:()=>({input:{},output:{}}),binding:kit.binding,report:()=>{},slots:rack});
+const nativePair={input:{},output:{}};
+const live=liveJacquard({fm,ports:()=>nativePair,binding:kit.binding,report:()=>{},slots:rack});
 await live.archive({});
 rack.restore([]);assert(!rack.snapshot()[3]);
 await live.restore({});
@@ -169,8 +170,9 @@ const draftKey="CircuitBuddy.Jacquard."+binding.pack+"."+binding.project;
 const seed={version:1,bars:1,notes:{0:{pitch:60,velocity:85,gate:7}},automation:{0:{22:50}}};
 storage.setItem(draftKey,JSON.stringify(seed));
 const transportEvents=[],audioEvents=[];
+const triggerPair={input:{},output:{send:m=>transportEvents.push(m[0])}};
 const triggered=liveJacquard({
-  ports:()=>({input:{},output:{send:m=>transportEvents.push(m[0])}}),
+  ports:()=>triggerPair,
   fm:{send:m=>audioEvents.push(m)},binding:kit.binding,report:()=>{}
 });
 try{
@@ -211,7 +213,7 @@ try{
 storage.setItem(draftKey,JSON.stringify({version:1,bars:1,notes:{15:{pitch:60,gate:12,velocity:90}},automation:{}}));
 const rollPackets=[];
 const loopDisplay=liveJacquard({fm:{send:m=>{if(m[4]===64)rollPackets.push(m);}},
-  binding:kit.binding,ports:()=>({input:{},output:{}}),report:()=>{}});
+  binding:kit.binding,ports:()=>nativePair,report:()=>{}});
 let virtualTime=1000;
 const displayTime=mock.method(performance,"now",()=>virtualTime);
 try{

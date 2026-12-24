@@ -523,14 +523,17 @@ export function engineSlots({fm,kit,report,readClip,writeClip,transport=()=>{},o
       const n=voices.find(v=>step===focus.step && v.pitch===focus.pitch)??voices[0];
       return n?{pitch:n.pitch,velocity:Math.max(1,Math.min(127,n.velocity||96)),gate:Math.max(1,Math.min(96,n.gate||6))}:null;
     });
-    const epoch=viewEpoch,lane=slots[selected],slot=selected;
-    onJumpCR({slot,step:focus.step,pitch:focus.pitch,base:targetBase,page:targetPage,notes},()=>{
+    const epoch=viewEpoch,lane=slots[selected],slot=selected,binding=kit.binding(),step=focus.step,pitch=focus.pitch;
+    onJumpCR({slot,step,pitch,base:targetBase,page:targetPage,notes},()=>{
       // The module restart stages this bar with Follow off. Some synth-slot
       // views do not send a pin notification; bind only on a successful ack,
       // and never let an old request pin a different project or selection.
-      if(!closed && epoch===viewEpoch && selected===slot && slots[slot]===lane && currentClearBinding())pinned=bar;
+      if(!closed && epoch===viewEpoch && selected===slot && slots[slot]===lane &&
+         kit.binding()===binding && currentClearBinding(binding)){
+        pinned=bar;
+        report("CR grid -> Step "+(step+1)+" · Page "+(targetPage+1)+" · Base "+targetBase);
+      }
     });
-    report("CR grid -> Step "+(focus.step+1)+" · Page "+(targetPage+1)+" · Base "+targetBase);
     return true;
   }
   let editView=false;

@@ -17,12 +17,14 @@ mock.module("../../web/jacquard-record.js",{exports:{jacquardPort:()=>({
 globalThis.localStorage={getItem:()=>null};
 if(!navigator.locks)Object.defineProperty(navigator,"locks",{value:{request:(_,f)=>f()}});
 const {liveJacquard}=await import("../../web/jacquard-live.js");
-const live=liveJacquard({fm:{send(){}},ports:()=>({input:{},output:{}}),binding:()=>({pack:1,project:0}),
+const pair={input:{},output:{}};let project=null;
+const live=liveJacquard({fm:{send(){}},ports:()=>pair,binding:()=>project,
   report(){},onMode:m=>modes.push(m)});
 const cr=(cc,v)=>live.receiveCR([175,cc,v]);
 const select=row=>cr(119,row);
 
 select(1);
+project={pack:1,project:0};live.trackTwoRebind(); // First Follow keeps the native kit focus.
 await live.mode("replace");                       // browser changes the armed native kit
 assert.deepEqual(writes,[7]);                      // preserve input-arm + wait flags
 assert.equal(modes.at(-1),"replace");
