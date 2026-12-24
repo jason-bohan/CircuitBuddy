@@ -35,7 +35,7 @@ The panel and the Rhythm keyboard (#1013) must serialize edits through
 the same `song_edit` and epoch in `song-name-session.h`. Call `app_redraw()`
 after external edits. HOME wins over other panel controls. Bank, selection
 and cursor changes precede SEQ, SEL or SAVE, in that priority order.
-The app continues polling USB and processing key releases while naming.
+The app continues polling USB and processing key releases while naming. Local FM-1 touch keys release through the ordinary musical routes on entry; new presses stay silent while naming and are quarantined through physical release after Confirm or HOME. A fresh touch then plays normally. This is the FM-1 touch guard, not a claim to suppress native Rhythm pads; the Rhythm naming-mode transport remains separate.
 
 The session consumes each confirmation once into `song_draft`. Save and
 Rename retain the ID. Save As and Duplicate request a new ID. The storage
@@ -51,3 +51,7 @@ index again and verify the write before reporting a saved song.
 3. Move through a full name with K1 and check both scroll markers. Verify
    that SEQ deletes one character and the next plain SAVE after exiting
    still belongs to the underlying page.
+4. While stopped, hold an FM-1 synth key and open naming. Its gate releases.
+   Hold a different FM-1 key, confirm or cancel while both are still down,
+   and verify neither generates a new attack until released and pressed
+   again. This does not verify the separate Rhythm pad-input mode.
