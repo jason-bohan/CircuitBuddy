@@ -56,7 +56,7 @@ static inline void song_panel_draw(const struct song_name_editor *e,int collisio
     int valid=song_name_valid(e->text,e->length,1) && !collision;
     char space[20];
     panel_value(space,"",song_name_remaining(e)," bytes left");
-    panel_header("SONG",actions[e->intent],P_MINT,space);
+    panel_header("SONG  K3",actions[e->intent],P_MINT,space);
     cv_begin(240,7,C_BLACK);cv_blit(0,18);
     song_panel_title(e);
     cv_begin(240,32,C_BLACK);

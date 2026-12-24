@@ -10,7 +10,7 @@ void lcd_fill(int,int,int,int,uint16_t);
 #include "gfx.c"
 #include "touch.h"
 #include "app.c"
-#include "song-name-panel.h"
+#include "song-name-keys.h"
 
 static uint16_t screen[240][240];
 static int row;
@@ -57,7 +57,9 @@ int main(int argc,char **argv){
     assert(song_panel_input(&e,2,0,0,0,TAP(B_SAVE),0)==SONG_NAME_INVALID);
     assert(song_panel_input(&e,1,0,0,0,TAP(B_HOME),0)==SONG_NAME_INACTIVE);
     song_panel_input(&e,2,-1,0,0,TAP(B_SEL),0);
-    assert(song_name_insert(&e,2,'R')==SONG_NAME_OK); /* CR */
+    struct song_name_keys pads={0};
+    assert(song_keys_begin(&pads,&e,2,0)==SONG_NAME_OK);
+    assert(song_keys_event(&pads,&e,2,3,1)==SONG_NAME_OK); /* Hold R while editing on FM-1. */
     song_panel_input(&e,2,0,-1,-1,0,0);
     assert(e.bank==SONG_NAME_SYMBOLS && e.cursor==1);
     for(unsigned i=0;i<song_name_count(e.bank);i++){
@@ -69,6 +71,9 @@ int main(int argc,char **argv){
     struct song_name_proposal p;
     song_panel_input(&e,2,0,0,0,TAP(B_SAVE),0);
     assert(song_name_take(&e,2,&p)==SONG_NAME_OK && p.new_id);
+
+    assert(song_keys_event(&pads,&e,2,3,1)==SONG_NAME_INACTIVE);
+    assert(song_keys_retire(&pads,2)==(1u<<3));
 
     char full[65];
     memset(full,'W',62);

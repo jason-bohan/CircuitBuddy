@@ -2,38 +2,49 @@
 
 ![Save As with Midnight Run and M selected](song-name-panel.png)
 
-This is a 240 × 240 host capture from the FM-1 renderer. The screen and
-input adapter are isolated for #1012 pending app dispatch integration.
-The browser song picker has its own layout.
+Hold HOME and tap SAVE, then release HOME. This opens the 240 × 240 editor.
+A plain SAVE still performs the current page's usual action. Finish recording
+or dismiss other overlays first.
 
-Turn SELECT to browse the seven-character strip and press SEL to insert
-the highlighted character. K1 moves the caret. K2 cycles uppercase,
-lowercase, digits and symbols. The open box in symbols inserts a space.
-SEQ deletes the preceding character. HOME discards the edit. SAVE confirms
-a valid, available name. The counter measures UTF-8 bytes. Unsupported
-characters display as one question mark per scalar and survive editing.
+| Control | Action |
+| --- | --- |
+| SELECT | Browse characters, wrapping at either end |
+| SEL | Insert the highlighted character at the caret |
+| K1 | Move the caret |
+| K2 | Switch between ABC, abc, digits and symbols. The open box is a space |
+| K3 | Choose Save, Rename, Save As or Duplicate |
+| SEQ | Delete the character before the caret |
+| HOME | Cancel and leave the last confirmed draft intact |
+| SAVE | Confirm a valid name and return to the underlying page |
 
-## Integration contract
+**Name ready - RAM only** means the FM-1 has a pending name and action.
+Reopen the editor to edit that title. Powering off loses it. This step does
+not write to the card, rename a stored song or allocate an ID.
 
-Include `song-name-panel.h` after `panel-ui.h`. Begin one shared editor
-session with the intended action and a fresh epoch. Route its controls
-exclusively to `song_panel_input` while editing. Serialize CR edits on the
-same session before evaluating the current title against the song index.
-Pass that collision result to both input and drawing, excluding the
-current ID for Save and Rename. Recompute after edits before repainting.
-HOME wins over every other panel control. Bank, selection and cursor
-deltas precede SEQ, SEL or SAVE, in that priority order.
+The counter measures UTF-8 bytes. The limit is 64. Unsupported characters
+display as one question mark per scalar and survive editing. Empty names
+and leading or trailing whitespace block confirmation. A copy needs a
+different title from the source draft.
 
-Draw on entry and changes. On confirmation consume the proposal once.
-Save and Rename retain the ID. Save As and Duplicate require a new ID.
-The owner must recheck availability before committing. The panel never
-writes to storage or changes the loaded song.
+## Integration
 
-## Bench after wiring
+The panel and the Rhythm keyboard (#1013) must serialize edits through
+the same `song_edit` and epoch in `song-name-session.h`. Call `app_redraw()`
+after external edits. HOME wins over other panel controls. Bank, selection
+and cursor changes precede SEQ, SEL or SAVE, in that priority order.
+The app continues polling USB and processing key releases while naming.
 
-1. Open Save As. Check the header, selected character, caret and remaining
-   bytes. Move through both ends of each bank and a long name.
-2. Insert with a Rhythm pad, move back with K1, then insert using SEL.
-   Expect one caret and both edits in order. HOME must leave the song intact.
-3. Try an empty name, outer spaces and another song's name. SAVE should stay
-   disabled. Confirm a unique name and verify the ID behavior above.
+The session consumes each confirmation once into `song_draft`. Save and
+Rename retain the ID. Save As and Duplicate request a new ID. The storage
+owner (#1014) must bind the draft to a verified song, check the full name
+index again and verify the write before reporting a saved song.
+
+## Owner bench
+
+1. Set a distinctive scan value, open the editor and turn K2. Hold HOME
+   to cancel. Verify the original scan and song remain unchanged.
+2. Enter a name, confirm and reopen. Select Duplicate. Verify the unchanged
+   title blocks SAVE. Change a character and confirm the RAM-only notice.
+3. Move through a full name with K1 and check both scroll markers. Verify
+   that SEQ deletes one character and the next plain SAVE after exiting
+   still belongs to the underlying page.
