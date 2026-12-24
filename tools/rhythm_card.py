@@ -33,6 +33,7 @@ try:
         pack_7bit,
         unpack_7bit,
     )
+    from tools.rhythm_project_format import PROJECT_MAGIC, PROJECT_SIZE, SAMPLE_SLOTS_AT
 except ImportError:
     from rhythm_sysex import (
         RHYTHM_FILE_SYSEX_ID,
@@ -42,10 +43,11 @@ except ImportError:
         pack_7bit,
         unpack_7bit,
     )
+    from rhythm_project_format import PROJECT_MAGIC, PROJECT_SIZE, SAMPLE_SLOTS_AT
 
 FILE = RHYTHM_FILE_SYSEX_ID
-PROJECT_SIZE = 0x29484
-SLOTS_AT, VOLUME_AT, TRACK_STRIDE = 0x28CEC, 0x28D30, 41
+# TRACK_STRIDE here is the 41-byte per-track sample block, not the pattern stride.
+SLOTS_AT, VOLUME_AT, TRACK_STRIDE = SAMPLE_SLOTS_AT, 0x28D30, 41
 TUNE_AT = 0x28D20                  # each track's Tune, then Start (web/rhythm-kit.js)
 CHUNK = 7 * 16      # file bytes per data packet
 
@@ -62,7 +64,7 @@ def project(name="", slots=(), volumes=(), tunes=(), starts=()):
     """A native user project file: the RUSE header, its name, eight sample
     slots and each track's saved level, Tune and Start."""
     image = bytearray(PROJECT_SIZE)
-    image[0:4] = b"RUSE"
+    image[0:4] = PROJECT_MAGIC
     image[4:8] = struct.pack("<I", PROJECT_SIZE)   # the file's own length, which the FM-1's direct read checks
     raw = name.encode()[:31]
     image[16:16 + len(raw)] = raw

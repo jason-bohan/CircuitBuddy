@@ -7,9 +7,13 @@ import sys
 from pathlib import Path
 
 
+if __package__:
+    from .rhythm_project_format import PROJECT_SIZE, SAMPLE_SLOTS_AT, is_project
+else:
+    from rhythm_project_format import PROJECT_SIZE, SAMPLE_SLOTS_AT, is_project
+
 # The same native project layout used by web/rhythm-kit.js.
-PROJECT_SIZE = 0x29484
-TRACK_8_SLOT = 0x28CEC + 7
+TRACK_8_SLOT = SAMPLE_SLOTS_AT + 7
 
 
 def child(folder, name):
@@ -83,7 +87,7 @@ def inspect_pack(pack, candidate):
         if project.stat().st_size != PROJECT_SIZE:
             raise ValueError(f"Unsupported project size: {project.name}")
         data = project.read_bytes()
-        if len(data) != PROJECT_SIZE or data[:4] != b"RUSE":
+        if not is_project(data):
             raise ValueError(f"Unsupported project image: {project.name}")
         slot = data[TRACK_8_SLOT]
         if slot >= 128:

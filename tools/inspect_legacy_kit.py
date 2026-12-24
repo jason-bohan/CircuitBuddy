@@ -10,9 +10,14 @@ from pathlib import Path
 import re
 import struct
 
-PROJECT_SIZE = 0x29484
-SAMPLE_SLOTS = 0x28CEC
-PATTERN_START, TRACK_STRIDE, PATTERN_STRIDE = 0x2E4, 0x5140, 0xA28
+if __package__:
+    from .rhythm_project_format import (
+        PATTERN_START, PATTERN_STRIDE, PATTERN_TRACK_STRIDE as TRACK_STRIDE, PROJECT_SIZE,
+        SAMPLE_SLOTS_AT as SAMPLE_SLOTS, is_project_v1)  # noqa: F401 (re-exported for the audit)
+else:
+    from rhythm_project_format import (
+        PATTERN_START, PATTERN_STRIDE, PATTERN_TRACK_STRIDE as TRACK_STRIDE, PROJECT_SIZE,
+        SAMPLE_SLOTS_AT as SAMPLE_SLOTS, is_project_v1)  # noqa: F401
 POOL_FRAMES = 16384  # firmware/fm1-kit.h
 SOURCE_RATE, DEVICE_RATE = 48000, 44100
 SAMPLE_NAME = re.compile(r"([0-9]{2,3})_.+\.wav", re.IGNORECASE)
@@ -154,7 +159,7 @@ def migration_report(image, summaries):
 
 
 def inspect(image, pcm_folder, tracks):
-    if len(image) != PROJECT_SIZE or struct.unpack_from("<4sII", image) != (b"RUSE", PROJECT_SIZE, 1):
+    if not is_project_v1(image):
         raise ValueError("expected a complete native RUSE v1 project")
     if not tracks or len(set(tracks)) != len(tracks) or any(t not in range(1, 8) for t in tracks):
         raise ValueError("select unique drum tracks 1–7 explicitly; Track 8 is reserved")

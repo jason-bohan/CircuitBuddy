@@ -1,43 +1,26 @@
 """Project requests, saved-file readback, and MIDI diagnostics for paired Packs."""
 import hashlib
+from pathlib import Path
+import sys
 from time import monotonic
 
 from live_usb_bridge import encode_midi_bytes_to_usb_packets
 from paired_packs import PairedPacksSession
 
+if str(Path(__file__).resolve().parents[1]) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from rhythm_project_format import (  # noqa: E402
+    PATTERN_START, PATTERN_STRIDE, PATTERN_TRACK_STRIDE as TRACK_STRIDE, PROJECT_SIZE, is_project)  # noqa: F401 (PROJECT_SIZE is re-exported for tests)
+from usb_midi import CLOCK_AND_TRANSPORT, UsbMidiReader  # noqa: E402
+
 NOVATION_FILE_PREFIX = [240, 0, 32, 41, 1, 99, 3]
 SETTINGS_QUERY = [240, 0, 32, 41, 1, 99, 73, 247]
 SETTINGS_HEADER = [240, 0, 32, 41, 1, 99, 9]
-PROJECT_SIZE = 0x29484
-PATTERN_START = 0x2E4
-TRACK_STRIDE = 0x5140
-PATTERN_STRIDE = 0xA28
 
 
 def decode_usb_midi_packets(packets):
     """Decode cable-0 4-byte USB-MIDI hex packets into complete MIDI messages."""
-    partial = bytearray()
-    for packet in packets:
-        pkt = bytes.fromhex(packet)
-        if len(pkt) != 4 or (pkt[0] >> 4) != 0:
-            continue
-        cin = pkt[0] & 0x0F
-        if cin == 0x0F and pkt[1] in (248, 250, 251, 252):
-            yield [pkt[1]]
-        elif cin in (0x04, 0x05, 0x06, 0x07):
-            body = pkt[1:4 if cin == 0x04 else cin - 3]
-            if body and body[0] == 240:
-                partial.clear()
-            if partial or (body and body[0] == 240):
-                partial.extend(body)
-                if cin != 0x04:
-                    if partial[-1] == 247:
-                        yield list(partial)
-                    partial.clear()
-        elif cin in (0x0C, 0x0D):
-            yield [pkt[1], pkt[2]]
-        elif cin in (0x08, 0x09, 0x0A, 0x0B, 0x0E):
-            yield [pkt[1], pkt[2], pkt[3]]
+    yield from UsbMidiReader(realtime=CLOCK_AND_TRANSPORT, channel_messages=True).feed(packets)
 
 
 def _hex_digits(value):
@@ -66,7 +49,7 @@ def _unpack_7bit(data):
 
 def extract_ruse_expected_notes(image, channels=None):
     """Extract unique (channel, note) pairs with velocity > 0 from a RUSE v1 project image."""
-    if len(image) != PROJECT_SIZE or image[:4] != b"RUSE":
+    if not is_project(image):
         raise ValueError("Expected a valid RUSE project image")
     ch_map = list(channels) if channels is not None else list(range(8))
     notes = set()
@@ -338,7 +321,7 @@ class BenchPacksSession(PairedPacksSession):
                                   detail="The Rhythm did not confirm the requested pack.")
                 return self.snapshot()
             image = self._read_project_bytes(pack_id, slot)
-            if len(image) != PROJECT_SIZE or image[:4] != b"RUSE":
+            if not is_project(image):
                 self.state.update(status="Blocked", detail="Readback did not return a valid saved Rhythm project.")
                 return self.snapshot()
             name = image[16:48].split(b"\x00", 1)[0].decode("ascii", errors="replace").strip()
