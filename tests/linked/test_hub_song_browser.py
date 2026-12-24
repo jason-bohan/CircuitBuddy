@@ -11,6 +11,8 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from chain import Chain, build_serve_host
+from rhythm_card import project
+from rhythm_project_format import pattern_offset
 from test_kit_chain import CARD, title_hash
 
 FILES = [240, 0, 32, 41, 1, 99, 3]
@@ -45,6 +47,25 @@ class HubSongBrowser(unittest.TestCase):
         if(s && s->phase==SB_READY && s->cursor<s->total)*got=sb_row_pack(s,s->cursor%4u);
     }
     else if(!strcmp(what,"songs_test_cursor"))*got=sb()?sb()->cursor:-1;
+    else if(!strcmp(what,"songs_test_dep_ready")){struct song_native_deps *d=sb_deps(sb());*got=d && d->ready;}
+    else if(!strcmp(what,"songs_test_dep_count")){struct song_native_deps *d=sb_deps(sb());*got=d && d->ready?snd_count(d):0;}
+    else if(!strcmp(what,"songs_test_dep_hits")){struct song_native_deps *d=sb_deps(sb());*got=d && d->ready?d->flip_hits:0;}
+    else if(!strcmp(what,"songs_test_dep_unknown")){struct song_native_deps *d=sb_deps(sb());*got=d && d->ready?d->unknown_flips:0;}
+    else if(!strcmp(what,"songs_test_dep_scroll")){struct song_native_deps *d=sb_deps(sb());*got=d && d->ready?d->scroll:0;}
+    else if(!strcmp(what,"songs_test_dep_base_hash")){
+        struct song_native_deps *d=sb_deps(sb());*got=-1;
+        if(d && d->ready){uint32_t h=0;for(unsigned i=0;i<8;i++)h=31u*h+d->base[i];*got=h&0x7fffffffu;}
+    }
+    else if(!strcmp(what,"songs_test_dep_flip_hash")){
+        struct song_native_deps *d=sb_deps(sb());*got=-1;
+        if(d && d->ready){uint32_t h=0;for(unsigned i=0;i<16;i++)h=31u*h+d->flips[i];*got=h&0x7fffffffu;}
+    }
+    else if(!strcmp(what,"songs_test_native_map_ready"))*got=direct.have_map;
+    else if(!strcmp(what,"songs_test_native_map_hash")){
+        uint32_t h=direct.have_map;
+        for(unsigned i=0;i<8;i++)h=31u*h+direct.slot[i];
+        *got=h&0x7fffffffu;
+    }
     else if(!strcmp(what,"songs_test_fill_pool")){
         unsigned count=0;uint16_t last=HP_NONE,p;
         while((p=hp_lease())!=HP_NONE){last=p;count++;}
@@ -557,6 +578,184 @@ class HubSongBrowser(unittest.TestCase):
         self.assertEqual(c.fm1_value("songs_total"), 8)
         c.fm1_tap("HOME")
         self.assertEqual(c.fm1_value("track_pages_used"), pages)
+        self.assertFalse(c.card.writes)
+
+    def native_fixture(self):
+        c = self.c
+        image = bytearray(project("Same", [7, 7, 3, 255, 200, 0, 1, 2]))
+        image[8:12] = (1).to_bytes(4, "little")
+        # Two actual Flip slots at the first and last stored cells; rests,
+        # upper/non-hit bits, and FF inheritance must not become references.
+        for track, pat, step, hits, slot in ((0, 0, 0, 1, 99),
+                                               (7, 7, 31, 32, 127),
+                                               (3, 2, 10, 0, 55),
+                                               (4, 5, 3, 128, 56),
+                                               (6, 6, 5, 1, 255),
+                                               (1, 2, 4, 1, 200)):
+            at = pattern_offset(track, pat) + step * 8
+            image[at+2], image[at+5] = hits, slot
+        original = c.card.file
+        c.card.file = lambda kind, pack, slot: bytes(image) if (kind, pack, slot) == (3, 12, 1) else original(kind, pack, slot)
+        return image
+
+    def select_global_native_row(self):
+        c = self.c
+        self.open_songs()
+        self.search_all()
+        c.fm1_turn("SELECT", 6)
+        c.pump(2400)
+        self.assertEqual(c.fm1_value("songs_test_row_pack"), 12)
+        self.assertEqual(c.fm1_value("songs_project"), 1)
+        c.fm1_tap("SEL")
+
+    def test_saved_dependency_inspection_reads_exact_other_pack(self):
+        c = self.c
+        self.native_fixture()
+        # Establish the actual active project's native map before browsing a
+        # different saved pack: its Track 2 must still be the Snare afterward.
+        c.rhythm_tap(8)
+        c.rhythm_tap(0)
+        c.rhythm.pad(8)
+        c.pump(60)
+        c.rhythm.pad(8, 0)
+        c.pump(1500)
+        self.assertEqual(c.fm1_value("direct_title"), title_hash("Snare.wav"))
+        c.fm1_tap("HOME")
+        c.pump(300)
+        self.select_global_native_row()
+        active = c.fm1_value("direct_project")
+        self.assertEqual(c.fm1_value("songs_test_native_map_ready"), 1)
+        active_map = c.fm1_value("songs_test_native_map_hash")
+        pages = c.fm1_value("track_pages_used")
+        start = len(c.card.reads)
+        wire_start = len(c.hub_log)
+        c.fm1_tap("EDIT")
+        c.pump(1600)
+        self.assertEqual(c.card.reads[start:], [(3, 12, 1)])
+        self.assertEqual(c.fm1_value("direct_project"), active)
+        self.assertEqual(c.fm1_value("songs_test_native_map_hash"), active_map)
+        self.assertEqual(c.fm1_value("songs_test_dep_ready"), 1)
+        self.assertEqual(c.fm1_value("track_pages_used"), pages+1)
+        self.assertEqual(c.fm1_value("songs_test_dep_count"), 11)
+        self.assertEqual(c.fm1_value("songs_test_dep_hits"), 3)
+        self.assertEqual(c.fm1_value("songs_test_dep_unknown"), 1)
+
+        def byte_hash(values):
+            h = 0
+            for v in values:
+                h = (31*h+v) & 0x7fffffff
+            return h
+
+        self.assertEqual(c.fm1_value("songs_test_dep_base_hash"), byte_hash([7, 7, 3, 255, 200, 0, 1, 2]))
+        bitmap = bytearray(16)
+        bitmap[99//8] |= 1 << (99%8)
+        bitmap[127//8] |= 1 << (127%8)
+        self.assertEqual(c.fm1_value("songs_test_dep_flip_hash"), byte_hash(bitmap))
+        before = self.header_pixels(88, 208)
+        c.fm1_turn("SELECT", 6)
+        c.pump(60)
+        self.assertEqual(c.fm1_value("songs_test_dep_scroll"), 6)
+        self.assertNotEqual(before, self.header_pixels(88, 208))
+        c.fm1_tap("SEL")  # does not open or load the native project
+        self.assertEqual(c.fm1_value("songs_test_dep_ready"), 1)
+        c.fm1_tap("SEQ")
+        self.assertEqual(c.fm1_value("songs_test_dep_ready"), 0)
+        self.assertEqual(c.fm1_value("track_pages_used"), pages)
+        self.assertEqual(c.fm1_value("songs_test_row_pack"), 12)
+        self.assertFalse(any(m and m[0] in (0xcf, 0xfa, 0xfb, 0xfc) for m in self.requests(wire_start)))
+        self.assertFalse(c.card.writes)
+        self.assertFalse(c.card.session)
+
+    def test_native_dependency_inspection_refuses_when_no_scratch_page(self):
+        c = self.c
+        self.assertGreater(c.fm1_value("songs_test_fill_pool"), 1)
+        pages = c.fm1_value("track_pages_used")
+        self.open_songs()
+        c.fm1_tap("SEL")
+        reads = list(c.card.reads)
+        c.fm1_tap("EDIT")
+        c.pump(500)
+        self.assertEqual(c.fm1_value("songs_state"), 3)
+        self.assertEqual(c.fm1_value("songs_detail"), 1)
+        self.assertEqual(c.fm1_value("songs_error"), 8)
+        self.assertEqual(c.fm1_value("songs_test_dep_ready"), 0)
+        self.assertEqual(c.card.reads, reads)
+        self.assertFalse(c.card.session)
+        c.fm1_tap("HOME")
+        self.assertEqual(c.fm1_value("track_pages_used"), pages)
+        self.assertFalse(c.card.writes)
+
+    def test_native_dependency_inspection_refuses_bad_crc_and_version(self):
+        c = self.c
+        image = self.native_fixture()
+        self.select_global_native_row()
+        active_map = c.fm1_value("songs_test_native_map_hash")
+        c.card.bad_crc.add((3, 12, 1))
+        c.fm1_tap("EDIT")
+        c.pump(1800)
+        self.assertEqual(c.fm1_value("songs_state"), 4)
+        self.assertEqual(c.fm1_value("songs_test_dep_ready"), 0)
+        self.assertEqual(c.fm1_value("songs_error"), 9)
+        self.assertEqual(c.fm1_value("songs_test_native_map_hash"), active_map)
+        self.assertFalse(c.card.session)
+        c.card.bad_crc.clear()
+        c.fm1_tap("SEL")
+        c.pump(2400)
+        c.fm1_turn("SELECT", 6)
+        c.pump(2400)
+        c.fm1_tap("SEL")
+        image[8] = 2
+        c.fm1_tap("EDIT")
+        c.pump(1800)
+        self.assertEqual(c.fm1_value("songs_state"), 4)
+        self.assertEqual(c.fm1_value("songs_test_dep_ready"), 0)
+        self.assertEqual(c.fm1_value("songs_test_native_map_hash"), active_map)
+        self.assertFalse(c.card.writes)
+
+    def test_native_dependency_inspection_cancels_late_footer(self):
+        c = self.c
+        self.native_fixture()
+        self.select_global_native_row()
+        active_map = c.fm1_value("songs_test_native_map_hash")
+        pages = c.fm1_value("track_pages_used")
+        answer = c.card.answer
+        held = []
+
+        def delay(msg):
+            replies = answer(msg)
+            if msg[:8] == FILES + [1] and replies:
+                held[:] = [replies[-1]]
+                return replies[:3]
+            return replies
+
+        c.card.answer = delay
+        c.fm1_tap("EDIT")
+        c.pump(200)
+        self.assertTrue(held)
+        self.assertEqual(c.fm1_value("songs_state"), 2)
+        self.assertEqual(c.fm1_value("songs_test_dep_ready"), 0)
+        c.fm1_tap("SEQ")
+        c.pump(300)
+        self.assertEqual(c.fm1_value("songs_state"), 3)
+        self.assertEqual(c.fm1_value("songs_test_dep_ready"), 0)
+        self.assertEqual(c.fm1_value("track_pages_used"), pages)
+        c._hub_in(held[0])
+        c.pump(400)
+        self.assertEqual(c.fm1_value("songs_test_dep_ready"), 0)
+        self.assertEqual(c.fm1_value("songs_test_native_map_hash"), active_map)
+        c.fm1_tap("SEL")
+        c.fm1_tap("EDIT")
+        c.pump(200)
+        c._hub_in([0xfa])
+        c._hub_in([0xfc])
+        c._hub_in(held[0])
+        c.pump(300)
+        self.assertEqual(c.fm1_value("songs_state"), 4)
+        self.assertEqual(c.fm1_value("songs_test_dep_ready"), 0)
+        self.assertFalse(c.card.session)
+        start = len(c.hub_log)
+        c.pump(1200)
+        self.assertNotIn(FILES + [64, 247], self.requests(start))
         self.assertFalse(c.card.writes)
 
     def test_filter_matches_complete_directory_not_just_visible_page(self):

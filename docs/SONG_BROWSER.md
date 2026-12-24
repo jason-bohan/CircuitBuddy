@@ -32,8 +32,9 @@ Rhythm Stop on the current link. From the HOME screen with recording
 finished, hold **HOME** and tap **SEQ**. This
 opens the Songs screen using the actual file service, without the laptop:
 type 2 lists card pack IDs, then type 3 lists saved project names in the
-selected pack. No Program Change, pack load, native project read, audio
-read, write or restore command is sent by this browser.
+selected pack. Browsing never reads a native project; only explicit
+EDIT Inspect in its detail does. Neither path sends Program Change, loads
+a pack/project, reads PCM audio, writes or restores anything.
 
 - **K1** selects the next/previous enumerated pack (including sparse IDs).
   Each K1 move refreshes the pack directory before listing projects; the
@@ -65,7 +66,25 @@ read, write or restore command is sent by this browser.
   report. Identical titles remain distinct by their pack and project.
 - **SEL** shows the selected row's detail; Open is blocked because a
   directory label isn't a manifest, card identity or dependency proof.
-  **SEQ** returns to the list; **SEQ** again or **HOME** exits.
+  **EDIT Inspect** explicitly reads that exact saved native project,
+  including from an inactive pack, through the existing packet sequence,
+  complete length and CRC gate. The local inspection observes RUSE v1
+  magic, declared length and version, eight stored base PCM slots, and
+  distinct explicit Sample Flip slots referenced by active low-six
+  microstep bits in all 2,048 stored cells (not just current patterns).
+  A rest, high-only bits or FF inheritance is not a Flip dependency.
+  A small separate leased page holds the streamed references, never the
+  complete native file. SELECT scrolls eight track references and
+  distinct Flip PCM slots (raw zero-based native PCM indices); empty or
+  unobserved, unsupported slots and unknown overrides have separate
+  labels. **RUSE CRC checked / Refs only** certifies the native transfer
+  and recognized format only. Audio remains unverified; a CRC is not an
+  independent revision receipt or proof that the sample still exists
+  or that the project is loaded. Native project errors retire the read
+  and results; explicit SEL retries browsing, then EDIT Inspect retries
+  the requested detail. **SEQ** cancels inspection or returns to the list
+  (releases the reference page), **SEQ** again or **HOME** exits. No
+  changes to the currently followed project's sample map, take or rack.
 - The browser requires observed Stop, not just silence or a stopped-looking
   LED. If Clock/transport Tx prevents Stop from reaching FM-1, it must not
   pretend to establish that evidence. The refusal distinguishes
@@ -109,8 +128,7 @@ list and check stale rows disappear. No physical card writes are required.
 
 The compiled no-bridge linked tests drive the real USB file service parser,
 actual LCD renderer and panel controls with disposable multi-pack directory
-replies. This is native-name discovery, not physical verification, a cross-pack global manifest/revision index,
-or restore.
+replies. This is native-name discovery, not physical verification, a verified global manifest/revision index, or restore.
 
 Filter bench: type SAL (or another known substring) on the FM-1. Verify
 matching names beyond page one are included, duplicate titles retain their
@@ -129,3 +147,16 @@ not physical SD timing. Start Rhythm during the second
 pack listing: no partial matches, no auto-restart after Stop, fresh SEL
 required; HOME exits and frees the lease. Turn K3 left and SAVE to browse
 the selected result's pack; HOME during draft scope change cancels it.
+
+Reference inspection bench: choose a saved project in another backed-up
+pack with a different base kit and a known Flip in a later pattern, while
+the Rhythm is stopped on the original project. SEL shows detail, EDIT
+Inspect reads just that saved file. Check **RUSE CRC checked / Refs only**,
+the eight raw PCM slots, and the Flip slots after SELECT scrolling.
+A known rest's stale override must not appear. Audio stays Unverified,
+Open blocked. Back returns the original list selection; the actual active
+Rhythm project, sample map and rack remain unchanged. Start playback or
+unplug mid-read: references disappear, no later reply publishes and Stop
+alone never restarts the read. Repeat on an unsupported/corrupt disposable
+file only if already available; never modify native firmware or card for
+this read-only check.
