@@ -137,6 +137,13 @@ class ResampleCardSave(unittest.TestCase):
         names = [bytes(m[4:]).decode() for m in sent_messages(midi) if m[:1] == [7]]
         self.assertEqual(names, ["02_CB Take 02.wav", "02_CB Take 02.wav"])
 
+    def test_new_number_is_unique_beyond_the_replacement_window(self):
+        rows = [(i, f"{i:02}_CB Take {i+1:02}.wav") for i in range(17)]
+        script = open_list(rows) + ["expect take_choices 17", "expect take_pick 0",
+                                    *confirm(rows=rows)] + write_acks(17)
+        _, midi = self.play(self.verified(script, 17, 18))
+        self.check_file(midi, 17, "17_CB Take 18.wav")
+
     def test_other_samples_are_never_offered(self):
         rows = [(0, "00_My Take 03.wav"), (1, "01_CB Take 3.wav"), (2, "02_CB Takes 04.wav"), (3, "03_Kick CB Take 05.wav")]
         self.play(open_list(rows) + ["expect take_choices 1"])

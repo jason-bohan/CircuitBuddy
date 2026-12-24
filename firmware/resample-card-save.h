@@ -37,9 +37,18 @@ static struct {
     uint8_t grp[7],glen,gi,maxnum,pending;
     uint8_t target_new,target_match; /* second listing: 0 absent, 1 matches, 2 refused */
     uint8_t block;
-    uint16_t revision,block_len,wire,wire_len;
-    int16_t cached;
-    uint32_t frames,size,pos,crc,cached_at;
+    uint16_t revision;
+    uint32_t frames,size;
+    /* Directory-only bitmap of all 00..99 take numbers. It shares
+       the writer's cursors, which are reinitialized before streaming. */
+    union {
+        uint8_t used_num[13];
+        struct {
+            uint16_t block_len,wire,wire_len;
+            int16_t cached;
+            uint32_t pos,crc,cached_at;
+        };
+    };
 } rs PLAT_POOL;
 
 static int rs_busy(void){return rs.phase>=RS_BEGIN;}
@@ -86,16 +95,24 @@ static void rs_name(unsigned id,const uint8_t *s,unsigned len){
         }else if(rs.target_new && num==rs.targetnum)rs.target_match=2;
         return;
     }
-    if(num<0 || rs.count>=RS_MAX)return;
-    rs.slot[rs.count]=(uint8_t)id;rs.num[rs.count]=(uint8_t)num;rs.count++;
+    if(num<0 || rs.phase!=RS_READING)return;
+    rs.used_num[num/8]|=(uint8_t)(1u<<(num%8));
     if((unsigned)num>rs.maxnum)rs.maxnum=(uint8_t)num;
+    /* A bounded display list must not hide numbers from New slot.
+       Keep the verified local redo entry even if it is past that list. */
+    unsigned k=rs.count;
+    if(k<RS_MAX)rs.count++;
+    else if(rs.track==TRACK_LOCAL && rs.have_last && rs.last_pack==rs.pack && id==rs.last_slot)k=RS_MAX-1;
+    else return;
+    rs.slot[k]=(uint8_t)id;rs.num[k]=(uint8_t)num;
 }
 /* What SAVE would do with the current pick, for the Resample page. */
 static void rs_describe(void){
     char *o=cb_save_status;unsigned n=0;
     const char *verb;unsigned slot,num;
     if(rs.pick==RS_UNPICKED){
-        cb_copy(o,sizeof cb_save_status,(const uint8_t *)"Pack full - turn SEL to replace",31);cb_dirty=1;return;
+        const char *reason=rs.newnum?"Pack full - turn SEL to replace":"Take names full - turn SEL to replace";
+        cb_copy(o,sizeof cb_save_status,(const uint8_t *)reason,sizeof cb_save_status-1);cb_dirty=1;return;
     }
     if(rs.pick==0 && rs.empty<128){verb="New slot ";slot=rs.empty;num=rs.newnum;}
     else{unsigned k=rs.pick-(rs.empty<128);verb="Replace ";slot=rs.slot[k];num=rs.num[k];}
@@ -139,14 +156,15 @@ static void rs_list_done(void){
         cb_copy(cb_save_status,sizeof cb_save_status,(const uint8_t *)"Pack full: no empty slot or CB Take",35);cb_dirty=1;
         return;
     }
-    /* The next number not in use, counting on from the highest. */
+    /* Count through the entire pack, not just the 16 displayed choices.
+       If 01..99 are all used, a physical empty slot is not a New choice. */
     unsigned num=rs.maxnum;
-    for(unsigned tries=0;tries<100;tries++){
+    rs.newnum=0;
+    for(unsigned tries=0;tries<99;tries++){
         num=num%99u+1u;
-        unsigned used=0;for(unsigned k=0;k<rs.count;k++)used|=rs.num[k]==num;
-        if(!used)break;
+        if(!(rs.used_num[num/8]&(1u<<(num%8)))){rs.newnum=(uint8_t)num;break;}
     }
-    rs.newnum=(uint8_t)num;
+    if(!rs.newnum)rs.empty=255;
     rs.pick=rs.empty<128?0:RS_UNPICKED;
     /* An assigned take can be referenced by saved projects other than this
        one (including either backup generation). Never default to replacing
@@ -430,7 +448,7 @@ static void rs_save_pressed(void){
     struct track_clip *c=&track_clips[track_focus];
     rs.track=(uint8_t)track_focus;rs.revision=c->revision;rs.frames=c->frames;
     rs.project=direct.known_project && !direct.parts_parked?(uint8_t)(direct.project+1u):0;
-    rs.count=0;rs.maxnum=0;rs.phase=RS_READING;
+    rs.count=0;rs.maxnum=0;memset(rs.used_num,0,sizeof rs.used_num);rs.phase=RS_READING;
     direct_begin(DR_TAKE_SETTINGS);
 }
 /* The Rhythm told us its pack: list it, unless it is the factory pack (no SD). */

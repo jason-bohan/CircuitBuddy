@@ -8,7 +8,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from chain import Chain, build_serve_host
 from hub_walkthrough import CARD
-from rhythm_card import FILE
+from rhythm_card import FILE, wav
 
 
 def many_notes_file():
@@ -320,6 +320,59 @@ class HubResampleSequence(unittest.TestCase):
         c.fm1_tap("SAVE"); c.pump(1500)
         self.assertEqual(c.card.samples, before)
         self.assertEqual(len(c.card.written), count)
+
+    def test_new_take_number_considers_entire_pack_and_wrap(self):
+        for numbers, expected in ((list(range(1, 18)), 18),
+                                  (list(range(84, 100)) + [1, 2, 5], 3)):
+            with self.subTest(numbers=numbers):
+                empty = len(numbers)+2
+                files = {i+2: (f"{i+2:02}_CB Take {num:02}.wav", wav([0]*64))
+                         for i, num in enumerate(numbers)}
+                c = self.rig(files)
+                self.capture(c)
+                before = dict(c.card.samples)
+                c.fm1_tap("SAVE"); c.pump(1000)
+                self.assertEqual(c.fm1_value("take_phase"), 2)
+                self.assertEqual(c.fm1_value("take_pick"), 0)
+                c.fm1_tap("SAVE"); c.pump(5000)
+                self.assertEqual(c.card.written, [(empty, f"{empty:02}_CB Take {expected:02}.wav", True)],
+                                 c.hub_log_text())
+                self.assertTrue(all(c.card.samples[i] == item for i, item in before.items()))
+
+    def test_late_number_collision_refuses_then_reopen_allocates_next(self):
+        files = {i+2: (f"{i+2:02}_CB Take {i+1:02}.wav", wav([0]*64)) for i in range(17)}
+        c = self.rig(files)
+        self.capture(c)
+        c.fm1_tap("SAVE"); c.pump(1000)
+        self.assertEqual(c.fm1_value("take_pick"), 0)
+        c.card.samples[99] = ("99_CB Take 18.wav", wav([0]*64))
+        before = dict(c.card.samples)
+        c.fm1_tap("SAVE"); c.pump(1800)
+        self.assertEqual(c.card.writes, [])
+        self.assertEqual(c.card.samples, before)
+        self.assertEqual(c.fm1_value("take_phase"), 0)
+        c.fm1_tap("SAVE"); c.pump(1000)
+        c.fm1_tap("SAVE"); c.pump(5000)
+        self.assertEqual(c.card.written, [(19, "19_CB Take 19.wav", True)])
+        self.assertTrue(all(c.card.samples[i] == item for i, item in before.items()))
+
+    def test_all_take_numbers_used_requires_explicit_choice_despite_free_slot(self):
+        files = {num+1: (f"{num+1:02}_CB Take {num:02}.wav", wav([0]*64))
+                 for num in range(1, 100)}
+        c = self.rig(files)
+        self.capture(c)
+        before = dict(c.card.samples)
+        self.assertLess(len(before), 128)
+        c.fm1_tap("SAVE"); c.pump(1000)
+        self.assertEqual(c.fm1_value("take_phase"), 2)
+        self.assertEqual(c.fm1_value("take_pick"), 255, "no unique name can be allocated")
+        c.fm1_tap("SAVE"); c.pump(1000)
+        self.assertEqual(c.card.writes, [])
+        self.assertEqual(c.card.samples, before)
+        c.fm1_turn("SELECT", 1); c.pump(100)
+        c.fm1_tap("SAVE"); c.pump(5000)
+        self.assertEqual(c.card.written, [(2, "02_CB Take 01.wav", True)])
+        self.assertTrue(all(c.card.samples[i] == item for i, item in before.items() if i != 2))
 
     def test_changed_and_missing_saved_take_do_not_guess(self):
         c, slot, _ = self.save_bound_take()
