@@ -112,7 +112,7 @@ static void hub_panic(void){
     uint16_t now=(uint16_t)(plat_ms()|1u);
     if(hub_panic_at && (uint16_t)(now-hub_panic_at)<100u)return;
     hub_panic_at=now; /* both words describe the same attempt, including refusal */
-    hf_panic_keys|=hf_keys;
+    hf_retired_keys|=hf_keys;
     if(plat_midi_out_room(TO_USB)<16){
         hf_panic_release();
         direct_status("USB busy - panic not sent");

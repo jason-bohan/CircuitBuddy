@@ -19,7 +19,7 @@
 /* Track 8 engine ownership for hf_pack:
    0 unknown, 1 checking, 2 Formant, 3 unverified, 4 sample-only, 5 other published engine. */
 enum { HF_UNKNOWN=0, HF_CHECKING=1, HF_FORMANT=2, HF_UNVERIFIED=3, HF_SAMPLES=4, HF_OWNED=5 };
-static uint32_t hf_panic_keys; /* held panel sources after panic: wait for physical release, even on a new link */
+static uint32_t hf_retired_keys; /* held panel sources after retirement: wait for physical release, even on a new link */
 static uint32_t hf_keys;   /* FM-1 keys sounding on Track 8's Formant (app.c), to release them there */
 static uint8_t hf_state;
 static uint8_t hf_pack,hf_flags;
@@ -86,6 +86,7 @@ static void hf_ask(void){
 }
 static void hf_leave(void);
 static void hub_formant_forget(void){
+    hf_retired_keys|=hf_keys;
     hf_leave();
     hf_state=HF_UNKNOWN;hf_pack=0;hf_flags=0;hf_keys=0;formant_available=0;
     hf_ext.ext=0;hf_ext.owner[0]=0;formant_known=0;hf_notes_forget();
@@ -189,6 +190,7 @@ static void hub_formant_project_edge(int applied){
     formant_known=0;
     hf_flags&=(uint8_t)~(HF_WANT|HF_MAP|HF_MAP_WAIT);
     if(!applied)return;
+    hf_retired_keys|=hf_keys;
     hf_leave();
     if(hf_state==HF_FORMANT){
         for(unsigned k=0;k<27;k++)if(hf_keys&(1u<<k))hf_note(HF_SRC_PANEL+k,panel_sent[k],0);
