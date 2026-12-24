@@ -409,6 +409,7 @@ int main(int argc, char** argv)
 {
 	std::string bootPath, framesPath, outPath, timesPath, core1Path, wavPath, bytesPath;
 	std::vector<std::string> peekSpecs, watchSpecs, dumpSpecs;
+	std::string stepLogPath;   // --step-log FILE: every core 0 instruction in the --probe window, PC and data addresses (keep local)
 	double wordLogFrom = -1, wordLogTo = -1;   // --word-log FROM_US TO_US: every word into core 0's SHI, to stderr
 	bool romBoot = false, useJit = false, trace = true, shiLevel = false, holdFull = false, shareExt = false, strobeWhole = false;
 	std::string strobe = "none";
@@ -457,6 +458,7 @@ int main(int argc, char** argv)
 		else if(a == "--wav") wavPath = next();
 		else if(a == "--peek") peekSpecs.push_back(next());
 		else if(a == "--watch") watchSpecs.push_back(next());
+		else if(a == "--step-log") stepLogPath = next();
 		else if(a == "--dump") dumpSpecs.push_back(next());
 		else { std::cerr << "usage: rhythm_dsp --boot FILE [--boot-times FILE] [--rom-boot] [--jit] [--frames FILE | --bytes FILE] [--strobe none|irqa|irqb|irqd|pc8|pc8low] [--shi-level] [--hold-full] [--share-ext [--share-from HEX]] [--strobe-whole] [--split-us T] [--probe FROM_US TO_US] [--no-trace] [--core1 FILE] [--wav FILE] [--peek A:ADDR:N] [--watch A:ADDR:N] [--dump A:ADDR:N:FILE] [--mips N] [--spi-hz N] [--mem-words N] [--run-us N] [--out FILE]\n"; return 2; }
 	}
@@ -1100,6 +1102,7 @@ int main(int argc, char** argv)
 
 		// --probe: in a window of trace time, every instruction of core 0: the path to the moment the SHI receive
 		// interrupt is masked (addresses only), and which data addresses the core reads before and after it
+		std::ofstream stepLog; if(!stepLogPath.empty()) stepLog.open(stepLogPath);
 		std::deque<TWord> probeRing;
 		std::vector<TWord> probePath;
 		double probeMaskUs = -1;
@@ -1154,6 +1157,18 @@ int main(int argc, char** argv)
 			if(probeRing.empty() || probeRing.back() != pc) { probeRing.push_back(pc); if(probeRing.size() > 400) probeRing.pop_front(); }
 			if(pc >= OperandDecoder::Limit) return;
 			probeLastWrites.clear();
+			if(stepLog.is_open())
+			{
+				stepLog << static_cast<uint64_t>(nowUs) << " " << hex6(pc);
+				for(const auto& op : decode(pc).ops)
+				{
+					if(op.area == 'p') continue;
+					const TWord a2 = OperandDecoder::address(op, regs);
+					stepLog << " " << (op.rd ? "r" : "") << (op.wr ? "w" : "") << op.area << ":" << hex6(a2);
+					if(op.rd && op.area != 'p') stepLog << "=" << hex6(memory.get(op.area == 'x' ? MemArea_X : MemArea_Y, a2));
+				}
+				stepLog << "\n";
+			}
 			for(const auto& op : decode(pc).ops)
 			{
 				const TWord a = OperandDecoder::address(op, regs);
@@ -1965,6 +1980,22 @@ int main(int argc, char** argv)
 					o << "Y_TX core" << c << " words " << icc.yTx[c].size() << " file " << wavPath << ".ytx" << c << ".raw\n";
 				}
 			}
+		}
+		if(c1 && shareExt)
+		{
+			// external memory per 64K page: non-zero words in core 0's and core 1's view, and words that differ (counts only)
+			o << "EXT_PAGES (page=core0_nonzero/core1_nonzero/differ)";
+			for(TWord pg = OperandDecoder::ExtShared >> 16; pg < (memWords >> 16); ++pg)
+			{
+				uint64_t n0 = 0, n1 = 0, d = 0;
+				for(TWord i = 0; i < 0x10000; ++i)
+				{
+					const TWord a = (pg << 16) | i, v0 = memory.get(MemArea_P, a), v1 = c1->memory.get(MemArea_P, a);
+					n0 += v0 != 0; n1 += v1 != 0; d += v0 != v1;
+				}
+				if(n0 || n1 || d) o << " " << hex6(pg << 16).substr(0, 2) << "=" << n0 << "/" << n1 << "/" << d;
+			}
+			o << "\n";
 		}
 		if(c1)
 		{
