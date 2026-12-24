@@ -80,6 +80,7 @@ test("read actual copied pack bytes with SHA/CRC and exact generation, never fak
     assert.equal(result.state,"observed");
     assert.deepEqual(result.files,f.manifest.files.map(file=>({...file,state:"verified"})));
     assert.equal(result.features,undefined);assert.equal(result.stage,undefined);
+    assert.deepEqual(result.sampleFlips,[{id:"native",state:"none-stored",steps:[]}]);
     const record={stage:"committed",manifest:f.manifest,readback:structuredClone(f.manifest),evidence:result};
     // File evidence alone cannot establish whole-song semantic coverage.
     assert.equal(verifySongRevision(record).state,"incomplete");
@@ -222,6 +223,10 @@ test("assigned take can also be native PCM; incomplete empty-slot observation is
   let result=await observeSongFiles(f.manifest,source(f));
   assert.equal(result.baseAssignments[0].state,"verified-base-only");
   assert.equal(result.baseAssignments[0].tracks[0].fileId,"take");
+  flipCell(f,5,7,25,0x10,12);
+  result=await observeSongFiles(f.manifest,source(f));
+  assert.equal(byId(result,"native").state,"verified");
+  assert.deepEqual(result.sampleFlips[0].steps,[{track:5,pattern:7,step:25,slot:12,state:"verified",fileId:"take"}]);
   // A native-only empty fixture has no listed base slot audio. Its native
   // bytes can still match; the file observer must not assert absent samples.
   f=fixture();
@@ -232,4 +237,62 @@ test("assigned take can also be native PCM; incomplete empty-slot observation is
   assert.equal(byId(result,"native").state,"verified");
   assert.equal(result.baseAssignments[0].state,"unverified");
   assert.equal(result.features,undefined);
+});
+
+function flipCell(f,track,pattern,step,flags,slot){
+  const image=Buffer.from(f.bytes.get("native"));
+  const at=0x2e4+0x5140*(track-1)+0xa28*(pattern-1)+8*(step-1);
+  image[at+2]=flags;image[at+5]=slot;replace(f,"native",image);
+}
+test("active Sample Flip in a different stored pattern requires its exact independently read PCM file",async()=>{
+  const f=fixture();
+  flipCell(f,8,8,32,0x20,9);
+  flipCell(f,2,4,17,1,9);
+  // Empty cells with stale override bytes and a high status bit are not hits.
+  flipCell(f,1,1,1,0x80,127);
+  // An ordinary active hit with FF inherits the already-verified base.
+  flipCell(f,7,1,1,0x3f,255);
+  let result=await observeSongFiles(f.manifest,source(f));
+  assert.equal(result.baseAssignments[0].state,"verified-base-only");
+  assert.notEqual(byId(result,"native").state,"verified");
+  assert.deepEqual(result.sampleFlips[0].steps.map(({track,pattern,step,slot,state})=>[track,pattern,step,slot,state]),
+    [[2,4,17,9,"missing-manifest-audio"],[8,8,32,9,"missing-manifest-audio"]]);
+  const bytes=wav(64),file={id:"flip9",kind:"sample",locator:{space:"pcm",slot:9,name:"09_Flip.wav"},
+    size:bytes.length,checksum:checksum(bytes)};
+  f.manifest.files.push(file);f.inventory.push({...file.locator});f.bytes.set(file.id,bytes);
+  f.manifest.features.kit={state:"present",files:[file.id]};
+  result=await observeSongFiles(f.manifest,source(f));
+  assert.notEqual(byId(result,"native").state,"verified");
+  assert.equal(result.sampleFlips[0].steps[0].state,"not-covered");
+  f.manifest.features.samples.files.push(file.id);
+  result=await observeSongFiles(f.manifest,source(f));
+  assert.equal(byId(result,"native").state,"verified");
+  assert.equal(result.sampleFlips[0].state,"verified-flips-only");
+  assert.ok(result.sampleFlips[0].steps.every(s=>s.fileId==="flip9"&&s.state==="verified"));
+  assert.equal(result.features,undefined);
+  f.inventory.push({...file.locator,name:"09_Duplicate.wav"});
+  result=await observeSongFiles(f.manifest,source(f));
+  assert.notEqual(byId(result,"native").state,"verified");
+  f.inventory.pop();
+  const changed=Buffer.from(bytes);changed[44]^=1;f.bytes.set(file.id,changed);
+  result=await observeSongFiles(f.manifest,source(f));
+  assert.notEqual(byId(result,"native").state,"verified");
+});
+
+test("active flip cannot resolve an invalid slot, a sidecar or unverified sample feature",async()=>{
+  for(const slot of [128,254,10]){
+    const f=fixture();flipCell(f,3,6,19,2,slot);
+    const result=await observeSongFiles(f.manifest,source(f));
+    assert.notEqual(byId(result,"native").state,"verified");
+    assert.equal(result.sampleFlips[0].state,"incomplete");
+    assert.equal(result.sampleFlips[0].steps[0].state,slot===10?"not-audio":"unknown-slot");
+  }
+  const f=fixture();flipCell(f,1,1,1,1,9);
+  f.manifest.features.samples={state:"absent",files:[]};
+  f.manifest.features.kit={state:"present",files:["sample"]};
+  // All base assignments are unobserved, so this isolates the explicit flip.
+  f.inventory=f.inventory.filter(r=>r.slot!==13);
+  const result=await observeSongFiles(f.manifest,source(f));
+  assert.notEqual(byId(result,"native").state,"verified");
+  assert.equal(result.sampleFlips[0].state,"incomplete");
 });

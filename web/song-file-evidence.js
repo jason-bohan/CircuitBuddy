@@ -7,8 +7,22 @@ import {decodeStandaloneParts} from "./standalone-parts.js";
 
 const MAX_BYTES=16*1024*1024;
 // RUSE v1 base per-track PCM slots (same offset as the Rhythm kit reader
-// and tools/rhythm_project_format.py). This is not the Sample Flip map.
+// and tools/rhythm_project_format.py).
 const RUSE_SAMPLE_SLOTS_AT=0x28cec;
+// Pinned Arrhythmia tools/crsong.py step_bytes() and _step(), also the
+// repository's audit_buddy_play_recording.py: eight 8-pattern tracks,
+// 32 eight-byte cells, low six microstep flags and explicit slot at byte 5.
+const RUSE_PATTERN_AT=0x2e4, RUSE_TRACK_STRIDE=0x5140, RUSE_PATTERN_STRIDE=0xa28;
+function storedSampleFlips(bytes){
+  const steps=[];
+  for(let track=0;track<8;track++)for(let pattern=0;pattern<8;pattern++)for(let step=0;step<32;step++){
+    const at=RUSE_PATTERN_AT+track*RUSE_TRACK_STRIDE+pattern*RUSE_PATTERN_STRIDE+step*8;
+    const slot=bytes[at+5];
+    if((bytes[at+2]&0x3f)&&slot!==0xff)
+      steps.push({track:track+1,pattern:pattern+1,step:step+1,slot});
+  }
+  return steps;
+}
 const token=value=>typeof value==="string"&&/^[A-Za-z0-9_-]{1,96}$/.test(value);
 const integer=(value,min,max)=>Number.isSafeInteger(value)&&value>=min&&value<=max;
 const sameBinding=(a,b)=>a?.libraryId===b.libraryId&&a?.packId===b.packId&&
@@ -97,7 +111,7 @@ function readFormat(kind,bytes){
   if(kind==="ncs"){
     if(bytes.length!==169092||!tag(bytes,0,"RUSE")||view(bytes).getUint32(4,true)!==bytes.length||
       view(bytes).getUint32(8,true)!==1)fail("unsupported or incomplete RUSE v1");
-    return {sampleSlots:Array.from(bytes.subarray(RUSE_SAMPLE_SLOTS_AT,RUSE_SAMPLE_SLOTS_AT+8))};
+    return {sampleSlots:Array.from(bytes.subarray(RUSE_SAMPLE_SLOTS_AT,RUSE_SAMPLE_SLOTS_AT+8)),sampleFlips:storedSampleFlips(bytes)};
   }
   if(kind==="cbpt"){
     const parts=decodeStandaloneParts(bytes);
@@ -117,7 +131,7 @@ export async function observeSongFiles(value,source){
     packSlot:source.binding.packSlot,projectSlot:source.binding.projectSlot
   }:null;
   const invalid=state=>({scope:"file-bytes-only",state,binding:observedBinding,
-    files:manifest.files.map(f=>({id:f.id,state:"unverified"})),diagnostics:[],baseAssignments:[]});
+    files:manifest.files.map(f=>({id:f.id,state:"unverified"})),diagnostics:[],baseAssignments:[],sampleFlips:[]});
   const current=()=>{try{return source?.stillCurrent?.()===true;}catch{return false;}};
   if(!sameBinding(observedBinding,manifest.binding))return invalid("wrong-binding");
   if(!current())return invalid("retired");
@@ -189,19 +203,19 @@ export async function observeSongFiles(value,source){
   // A perfectly hashed native project can still refer to an omitted or
   // unrelated sample. Resolve its actual eight base assignments after Parts
   // validation, so a take already refused by a ref mismatch cannot qualify.
-  // Keep the scope narrow: this is not a full samples/regions/Flip parser.
-  const baseAssignments=[];
+  // Also inspect active stored Sample Flip slots, not full sample/region semantics.
+  const baseAssignments=[],sampleFlips=[];
   if(["dock","bridge"].includes(manifest.route)){
     const samples=manifest.features.samples;
     for(const native of manifest.files.filter(f=>f.kind==="ncs")){
       const parsed=decoded.get(native.id);
       if(!parsed){
         baseAssignments.push({id:native.id,state:"unverified",tracks:[]});
+        sampleFlips.push({id:native.id,state:"unverified",steps:[]});
         continue;
       }
-      const tracks=parsed.sampleSlots.map((slot,i)=>{
-        const track=i+1;
-        const result=(state,fileId=null)=>({track,slot,state,fileId});
+      const resolveSlot=slot=>{
+        const result=(state,fileId=null)=>({state,fileId});
         if(!integer(slot,0,127))return result("unknown-slot");
         if(samples.state==="absent"){
           // Absence is not established by seeing no row; an inventory can be
@@ -216,7 +230,8 @@ export async function observeSongFiles(value,source){
         if(!samples.files.includes(file.id))return result("not-covered",file.id);
         if(files.find(f=>f.id===file.id)?.state!=="verified")return result("unverified-audio",file.id);
         return result("verified",file.id);
-      });
+      };
+      const tracks=parsed.sampleSlots.map((slot,i)=>({track:i+1,slot,...resolveSlot(slot)}));
       const unresolved=tracks.filter(track=>track.state!=="verified"&&
         !["empty-or-unobserved","feature-unverified"].includes(track.state));
       if(unresolved.length){
@@ -226,8 +241,17 @@ export async function observeSongFiles(value,source){
       }
       baseAssignments.push({id:native.id,state:unresolved.length?"incomplete":
         tracks.every(track=>track.state==="verified")?"verified-base-only":"unverified",tracks});
+      // An explicit active override is a stored dependency. Even an unobserved
+      // slot or absent/unverified feature cannot authorize dropping that file.
+      // Inspect all stored patterns, not only the currently selected chain.
+      const steps=parsed.sampleFlips.map(step=>({...step,...resolveSlot(step.slot)}));
+      const missing=steps.filter(step=>step.state!=="verified");
+      for(const step of missing)
+        unverify(native,"flip-track-"+step.track+"-pattern-"+step.pattern+"-step-"+step.step+"-"+step.state);
+      sampleFlips.push({id:native.id,state:missing.length?"incomplete":
+        steps.length?"verified-flips-only":"none-stored",steps});
     }
   }
   if(!current())return invalid("retired");
-  return {scope:"file-bytes-only",state:"observed",binding:observedBinding,files,diagnostics,baseAssignments};
+  return {scope:"file-bytes-only",state:"observed",binding:observedBinding,files,diagnostics,baseAssignments,sampleFlips};
 }
