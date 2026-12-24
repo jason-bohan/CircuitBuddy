@@ -134,9 +134,14 @@ static void hub_open(unsigned slot){
     cb_dirty=1;
 }
 static int hub_formant_event(unsigned status,unsigned key,unsigned v);
+static int hpf_save_request(int rhythm);
 static int hp_event(unsigned status,unsigned key,unsigned v);   /* hub-parts.h: the Note grid on Tracks 3-8 */
 /* A Buddy Grid word that the bridge would answer; 1 when it is handled here. */
 static int hub_event(unsigned status,unsigned key,unsigned v){
+    if(status==0xaf && key==75 && v==1){
+        if(!direct.bp_mask)hpf_save_request(1);
+        return 1;   /* Buddy Grid SAVE/exit, not a native project write or bridge message */
+    }
     if(hp_event(status,key,v))return 1;
     if(direct.parts_parked && status==0xa5 && !direct.bp_mask){
         if(direct.parts_parked==PARTS_QUEUED && !v && key>=24 && key<=48){

@@ -2,7 +2,8 @@
 
 **What this checks:** the current bridge-assisted save can restore the same
 Rhythm project and FM-1 part after both boxes restart. It does not check a
-single **Save** on the FM-1 for everything. That workflow is not available yet.
+single **Save** on either face for everything. That workflow is not available yet.
+The computerless Buddy parts route is described below; native Rhythm Save remains separate.
 
 ## Try one press of Rhythm Save in the simulator
 
@@ -19,6 +20,26 @@ the link and press **Projects**. The simulated card lives in
 eight built-in sounds. The saved song includes step edits, the Organ registration,
 individual note gates and Rotor automation. The physical Buddy Grid host still
 needs a way to commit or snapshot the current native project from the module.
+
+## Standalone Rhythm Save (powered dock)
+
+With the laptop disconnected, back up the card and use a disposable project.
+Load the project on the Rhythm, open Buddy Grid, assign a local FM-1 synth
+and draw a test step. Stop transport and finish recording or capture. Press
+**Save** on the Rhythm in Buddy Grid. The shipped module drains pending edits,
+sends its explicit Save word and returns to the native panel. The FM-1 saves
+the same verified project's CB Parts file as its stopped SAVE button, even
+while another FM-1 view is open. Wait for **Parts saved to Rhythm** on the FM-1
+before any native Save or project change. This saves the Buddy rack, parts and
+layout (including previously verified Resample references), not the native
+Rhythm project or a new Resample WAV; save those separately.
+
+Open the same project after restarting and confirm the patch and test step
+return. **Projects** in Buddy Grid exits without saving. A running or unknown
+clock, a queued/unconfirmed project, active recording/capture, unresolved
+parts recall or busy file service refuses Save; it must not retry on Stop or
+on a later project. Test only on a backed-up scratch project; physical timing
+remains an owner check.
 
 ## Make a disposable song
 

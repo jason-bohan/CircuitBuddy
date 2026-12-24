@@ -723,17 +723,20 @@ static void hpf_failed(void){
 }
 /* Unplugged: forget the listing; the parts in RAM stay until the next project loads. */
 static void hpf_reset(void){if(hpf_page!=HP_NONE){hp_give(hpf_page);hpf_page=HP_NONE;}}
-/* SAVE on the FM-1 with a Tracks 2-8 engine in front, on the hub. 1 when handled here. */
-static int hpf_save_pressed(void){
+/* Explicit SAVE from either face. The Rhythm's module emits its Save/exit
+   word after queued edits drain; it saves the whole confirmed Buddy rack,
+   not a native Rhythm project. Unlike the FM-1 page button it is independent
+   of the FM-1 view, but uses identical project, transport and write guards. */
+static int hpf_save_request(int rhythm){
     unsigned slot=cb_slot_number;
     const int kit=cb_page==CB_KIT && hub_layout_have();   /* the kit layout rides in the same file */
     if(!direct.connected)return 0;
-    if(!kit && (slot<1 || slot>7 || !hp_plays(slot)))return 0;
-    if(!kit && cb_page!=CB_FORMANT && cb_page!=CB_ROLL && cb_page!=CB_BASS && cb_page!=CB_SYNTH && cb_page!=CB_CHORD && cb_page!=CB_FM && cb_page!=CB_ORGAN)return 0;
+    if(!rhythm && !kit && (slot<1 || slot>7 || !hp_plays(slot)))return 0;
+    if(!rhythm && !kit && cb_page!=CB_FORMANT && cb_page!=CB_ROLL && cb_page!=CB_BASS && cb_page!=CB_SYNTH && cb_page!=CB_CHORD && cb_page!=CB_FM && cb_page!=CB_ORGAN)return 0;
     struct hp_dir *d=hp_table(0);
-    if(!direct.have_pack || !direct.known_project){direct_status("Reload the Rhythm project to save");return 1;}
+    if(!direct.have_pack || !direct.known_project || direct.parts_parked){direct_status("Reload the Rhythm project to save");return 1;}
     if(hf_ext.ext&HF_EXT_ARP_PENDING){direct_status("Check Track 8 engine before SAVE");return 1;}
-    if(d && d->rec_state==HP_RECORDING){direct_status("Finish recording first");return 1;}
+    if(cb_record || track_capture || (d && d->rec_state==HP_RECORDING)){direct_status("Finish recording first");return 1;}
     if(lib_playing()){direct_status("Stop the Rhythm to save parts");return 1;}
     if(direct.job!=DR_IDLE || hpf_busy() || (hpf(0) && hpf(0)->load_pending)){direct_status("Rhythm busy - try again");return 1;}
     struct hpf_state *f=hpf(1);
@@ -743,3 +746,5 @@ static int hpf_save_pressed(void){
     if(direct.quiet)f->load_pending=3;else direct_begin(DR_PART_SETTINGS);
     return 1;
 }
+
+static int hpf_save_pressed(void){return hpf_save_request(0);}
