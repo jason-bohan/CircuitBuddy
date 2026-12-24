@@ -12,6 +12,13 @@ it neither changes the recording nor sends a Stop or SAVE. The normal REC/PLAY
 controls return after held naming inputs are released. This cannot detect
 native recording states the Rhythm has not reported.
 
+A confirmed Buddy Parts, Knobs or take SAVE is allowed to finish before
+naming can open. While naming is open (or its controls remain held), a
+Rhythm Buddy Grid Save/exit request will not start a separate Parts write
+behind the editor. The pending name is unchanged. Finish or cancel naming,
+then make a new explicit SAVE request; a refused request is never replayed.
+This does not intercept the Rhythm's stock native project SAVE.
+
 | Control | Action |
 | --- | --- |
 | SELECT | Browse characters, wrapping at either end |
@@ -84,3 +91,10 @@ not report or of full physical pad ownership.
    arm from the Rhythm; verify the editor closes, the last confirmed RAM
    title survives, and recording continues normally. Repeat with a drum
    or WTS recording whose state is reported to the FM-1.
+
+7. On a disposable backed-up pack, open naming and enter an unconfirmed
+   title. Press the Rhythm Buddy Grid Save/exit button. Verify the name
+   remains editable, no CB Parts write is started, and HOME does not
+   replay it. Make a fresh explicit SAVE after exiting naming. While the
+   confirmed Parts/Knobs/take SAVE is in flight, HOME + SAVE must refuse
+   naming until the original transaction finishes.

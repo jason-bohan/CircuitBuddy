@@ -818,6 +818,9 @@ static int hpf_save_request(int rhythm){
     unsigned slot=cb_slot_number;
     const int kit=cb_page==CB_KIT && hub_layout_have();   /* the kit layout rides in the same file */
     if(!direct.connected)return 0;
+    /* The name editor's SAVE is RAM-only. A Rhythm Save/exit word must not
+       start a separate card write behind that modal, or queue a later retry. */
+    if(cb_song_owns_input()){direct_status("Finish naming before SAVE");return 1;}
     if(!rhythm && !kit && (slot<1 || slot>7 || !hp_plays(slot)))return 0;
     if(!rhythm && !kit && cb_page!=CB_FORMANT && cb_page!=CB_ROLL && cb_page!=CB_BASS && cb_page!=CB_SYNTH && cb_page!=CB_CHORD && cb_page!=CB_FM && cb_page!=CB_ORGAN)return 0;
     struct hp_dir *d=hp_table(0);
