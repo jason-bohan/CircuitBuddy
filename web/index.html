@@ -35,6 +35,7 @@ nav.gearline button[aria-pressed=true],#menuRows button.active{background:var(--
 <link rel="stylesheet" href="lab-cue-pads.css">
 <link rel="stylesheet" href="organ-roll.css">
 <link rel="stylesheet" href="organ-panel.css">
+<link rel="stylesheet" href="song-library.css">
 <nav class="app-nav" aria-label="CircuitBuddy apps">
   <strong aria-current="page">Play</strong>
   <a href="rhythm-samples.html">USB Bridge</a>
@@ -42,6 +43,10 @@ nav.gearline button[aria-pressed=true],#menuRows button.active{background:var(--
   <a href="second-screen.html">Second Screen</a>
   <a href="http://127.0.0.1:8765/">Test Firmware</a>
   <a id="designPlayground" href="http://127.0.0.1:8741/design/playground/">Explore Designs</a>
+  <button id="openSong" hidden aria-haspopup="dialog">
+    <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M3 19V5h7l2 3h8v4M3 19l3-8h16l-3 8Z"/></svg>
+    Open song
+  </button>
 </nav>
 <script>
   // The song simulator serves web/ as its root. A repository preview also serves design/.
@@ -271,6 +276,18 @@ nav.gearline button[aria-pressed=true],#menuRows button.active{background:var(--
 
 <div class="store"><div class="controls"><button id="save">Save pattern</button><button id="load">Reload pattern</button><output aria-live="polite" id="status">Demo pattern · Browser storage</output></div>
 <p class="hint">Headphones or speakers play synthesized demo drums. Save and reload use this browser on this laptop. With a pad focused, use <span class="key">Space</span> to tap or hold it.</p></div>
+<dialog id="songLibrary" aria-labelledby="libraryTitle">
+  <div class="song-heading">
+    <div><small>SIMULATED CARD</small><h2 id="libraryTitle">Open song</h2></div>
+    <button type="button" aria-label="Close song library" id="closeLibrary">×</button>
+  </div>
+  <label class="song-search">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="M15 15l6 6"/></svg>
+    <input type="search" id="songSearch" autofocus autocomplete="off" placeholder="Search songs or packs" aria-label="Search songs or packs">
+  </label>
+  <div id="songCount" role="status"></div>
+  <div id="songList"></div>
+</dialog>
 <script type="module" src="lab.js"></script>
 <dialog id="panelMixer" aria-labelledby="panelMixerTitle"><h2 id="panelMixerTitle">Mixer</h2><p>Browser pattern channels and stereo output.</p><div class="gearline" id="mixerMuteRows"></div><p><label>Master level <input id="panelMaster" type="range" min="0" max="100"></label></p><form method="dialog"><button>Back to editor</button></form></dialog>
 <dialog id="panelSettings" aria-labelledby="panelSettingsTitle"><h2 id="panelSettingsTitle">FM-1 Settings</h2><p>Browser display and MIDI connection tools. Physical USB and wireless settings are controlled on the device.</p><div class="gearline"><button id="settingsScreen" type="button">Pop out screen</button><button id="settingsMidi" type="button">MIDI setup</button> <a href="./safe-dub.html">Safe Dub</a></div><form method="dialog"><button>Back to editor</button></form></dialog>

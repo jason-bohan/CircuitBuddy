@@ -47,6 +47,21 @@ Flutter-inspired work remains [backlog #519](https://github.com/jason-bohan/Circ
 
 **Buddy Play is a separate feature:** the PC bank has 81 presets; the standalone Blunt path is not that bank. Prove a small native preset bank and switching on a disposable card before expanding it. [Current Buddy Play paths](docs/BUDDY_PLAY.md).
 
+## Song Manager
+
+[#1009](https://github.com/jason-bohan/CircuitBuddy/issues/1009) · Save a song once and reopen it by name without remembering pack numbers. The song tree links a stable ID to a Rhythm pack and project, the FM-1 parts and their audio. Show the tree when a musician needs to inspect or repair a link.
+
+| Step | Issue | Acceptance |
+| --- | --- | --- |
+| SM1 | [#1010](https://github.com/jason-bohan/CircuitBuddy/issues/1010) | Search the simulator card by song name. Show the pack and project slot for duplicate titles. |
+| SM2 | [#1011](https://github.com/jason-bohan/CircuitBuddy/issues/1011) | Keep the song ID through renames. Index verified revisions and their dependencies across packs. |
+| SM3 | [#1012](https://github.com/jason-bohan/CircuitBuddy/issues/1012) | Turn SELECT to browse, press SEL to insert, move with K1 and change character sets with K2. SEQ deletes, SAVE confirms and HOME cancels. |
+| SM4 | [#1013](https://github.com/jason-bohan/CircuitBuddy/issues/1013) | Type on all 32 Circuit Rhythm pads. Mirror the 4 × 8 keyboard and active key on the FM-1. Suppress performance input while naming. |
+| SM5 | [#1014](https://github.com/jason-bohan/CircuitBuddy/issues/1014) | Save, Save As, Rename, Duplicate and recover earlier revisions. Verify both the native project and Buddy data before reporting a complete save. |
+| SM6 | [#1015](https://github.com/jason-bohan/CircuitBuddy/issues/1015) | Confirm the applied pack and project on the paired Rhythm. If automatic selection is unavailable, show the exact manual steps and wait for confirmation. |
+| SM7 | [#1016](https://github.com/jason-bohan/CircuitBuddy/issues/1016) | Open by name on the FM-1. Restore the kit, samples, takes, engine assignments, patches, sequences, arrangement, ARP, mixer, FX and knob edits. Flag missing dependencies. |
+| SM8 | [#1017](https://github.com/jason-bohan/CircuitBuddy/issues/1017) | Test mixed typing, warm switches and cold recall with the linked simulator and on the owner’s dock. |
+
 ## Agent coordination
 
 > Restored by Claude Code at 16:19. A rewrite of this file at 16:17:37 dropped this section, the claims and the previous product roadmap. That roadmap is preserved in [`docs/ROADMAP-product-2026-12-12.md`](docs/ROADMAP-product-2026-12-12.md); the owner decides how the two merge. **Edit this file in place (add or change your row). Never rewrite it whole**: other agents are writing to it.
