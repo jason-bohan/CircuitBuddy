@@ -50,6 +50,7 @@ static int cb_arp_adjust(struct cb_arp_overlay *panel,struct cb_arp_target focus
         bass_lane[bass_slot].origin=bass_clock_steps;
         cb_bass_patch();
     }else{
+        if(focus.kind==8 && direct.connected)return hf_arp_set(mode);
         if(!synth_arp_set(focus.slot,focus.kind,mode))return 0;
         if(focus.slot<8){
             uint8_t m[]={240,125,67,66,109,focus.slot,focus.kind,mode,247};

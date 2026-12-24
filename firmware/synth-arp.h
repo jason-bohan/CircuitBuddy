@@ -36,6 +36,7 @@ static void synth_arp_output(const struct synth_arp_lane *l,unsigned pitch,unsig
     case 6:fm_note(lane,pitch,velocity,1);break;
     case 7:organ_key(lane,pitch,velocity,1);break;
     case 8:{
+        if(hub_formant_arp_output(pitch,velocity))break;
         uint8_t m[]={240,125,67,66,109,l->slot,8,pitch,velocity,247};
         plat_sysex_send(m,sizeof m);break;
     }}

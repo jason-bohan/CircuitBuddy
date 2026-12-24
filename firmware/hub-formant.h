@@ -15,7 +15,11 @@
    - Note on Track 8 opens the FM-1 roll of Track 8's part (hub-parts.h, rack slot 7): the
      Note grid draws it and the Rhythm's clock plays it on Track 8's channel, as the bridge's
      Formant lane does; Sample brings back the Formant page.
-   The knob values aren't saved here: the Rhythm keeps Track 8's own settings. */
+   - The ARP overlay clocks both live keyboards through the same native
+     note ledger while leaving the part's own gates independent. Mode
+     changes park held keys until a fresh press, as do ownership edges.
+   The knob values aren't saved here: the Rhythm keeps Track 8's own settings.
+   The hosted ARP order is project-session scoped, not yet saved to the card. */
 /* Track 8 engine ownership for hf_pack:
    0 unknown, 1 checking, 2 Formant, 3 unverified, 4 sample-only, 5 other published engine. */
 enum { HF_UNKNOWN=0, HF_CHECKING=1, HF_FORMANT=2, HF_UNVERIFIED=3, HF_SAMPLES=4, HF_OWNED=5 };
@@ -85,9 +89,11 @@ static void hf_ask(void){
     }
 }
 static void hf_leave(void);
+static void hf_arp_park(int keep_mode);
 static void hub_formant_forget(void){
     hf_retired_keys|=hf_keys;
     hf_leave();
+    hf_arp_park(0);
     hf_state=HF_UNKNOWN;hf_pack=0;hf_flags=0;hf_keys=0;formant_available=0;
     hf_ext.ext=0;hf_ext.owner[0]=0;formant_known=0;hf_notes_forget();
 }
@@ -193,8 +199,8 @@ static void hub_formant_project_edge(int applied){
     hf_retired_keys|=hf_keys;
     hf_leave();
     if(hf_state==HF_FORMANT){
-        for(unsigned k=0;k<27;k++)if(hf_keys&(1u<<k))hf_note(HF_SRC_PANEL+k,panel_sent[k],0);
-        hf_keys=0;
+        for(unsigned k=0;k<27;k++)if(hf_keys&(1u<<k))hf_live_key(HF_SRC_PANEL+k,panel_sent[k],0);
+        hf_keys=0;hf_arp_park(0);
         hp_formant_retire();
     }
     if(cb_formant_view(cb_page)){
@@ -312,14 +318,16 @@ static void hf_drain_off(void){
 /* Formant has one MIDI gate per channel/pitch. Keep the individual
    accepted source entries, but only the final owner needs a wire release.
    A pending-off entry is not an owner; it must drain before a new attack. */
+static int hf_source(unsigned source){return source<HF_SRC_COUNT || source==HN_FORMANT_ARP;}
 static int hf_peer(const struct hf_note_table *t,unsigned source,unsigned route,unsigned pitch){
     if(!route || (route&128u))return 0;
     for(unsigned i=0;i<HF_SRC_COUNT;i++)
         if(i!=source && t->notes[i].route==route && t->notes[i].pitch==pitch)return 1;
-    return 0;
+    return source!=HN_FORMANT_ARP && t->notes[HN_FORMANT_ARP].route==route &&
+           t->notes[HN_FORMANT_ARP].pitch==pitch;
 }
 static int hf_drop_shared(struct hf_note_table *t,unsigned source){
-    if(!t || source>=HF_SRC_COUNT || !hf_peer(t,source,t->notes[source].route,t->notes[source].pitch))return 0;
+    if(!t || !hf_source(source) || !hf_peer(t,source,t->notes[source].route,t->notes[source].pitch))return 0;
     t->notes[source].route=0;t->used--;return 1;
 }
 /* A failed blanket panic can still retire the exact notes we accepted. Do
@@ -359,13 +367,13 @@ static void hn_note(unsigned source,unsigned ch,unsigned pitch,unsigned velocity
     t->notes[source].route=(uint8_t)(ch+1);t->notes[source].pitch=(uint8_t)pitch;t->used++;
 }
 static void hf_note(unsigned source,unsigned pitch,unsigned velocity){
-    if(source>=HF_SRC_COUNT)return;
+    if(!hf_source(source))return;
     if(!velocity){
         if(hf_drop_shared(hf_notes(0),source))return;
         hn_note(source,hf_channel(),pitch,0);return;
     }
     if(!direct.known_project || direct.parts_parked ||
-       (source<HF_SRC_PART && !(hf_ext.ext&HF_EXT_SEEDED)) || !hf_target())return;
+       ((source<HF_SRC_PART || source==HN_FORMANT_ARP) && !(hf_ext.ext&HF_EXT_SEEDED)) || !hf_target())return;
     hf_drain_off();
     /* The second source shares an already queued attack, not a new one.
        Keep the same admission checks as hn_note: a dropped note or an
@@ -378,6 +386,34 @@ static void hf_note(unsigned source,unsigned pitch,unsigned velocity){
         return;
     }
     hn_note(source,ch,pitch,velocity);
+}
+/* The shared live arp is one additional leased native source, independent
+   of the recorded part's six gates. A refused tick is never queued late. */
+static int hub_formant_arp_output(unsigned pitch,unsigned velocity){
+    if(!direct.connected)return 0;   /* the existing laptop route */
+    if(!velocity || (hub_formant_owns() && (hf_flags&HF_OPEN)))
+        hf_note(HN_FORMANT_ARP,pitch,velocity);
+    return 1;                       /* never fall through to bridge on host */
+}
+static void hf_arp_park(int keep_mode){
+    struct synth_arp_lane *l=&synth_arps[6];
+    if(l->kind!=8)return;
+    unsigned mode=keep_mode?l->mode:0;
+    hf_note(HN_FORMANT_ARP,0,0);
+    memset(l,0,sizeof *l);
+    if(mode){l->slot=7;l->kind=8;l->mode=(uint8_t)mode;}
+}
+static void hf_live_key(unsigned source,unsigned pitch,unsigned velocity){
+    if(!synth_arp_mode(7,8)){hf_note(source,pitch,velocity);return;}
+    if(!direct.connected)return;    /* lost endpoint: the lane is retired separately */
+    if(velocity && (!hub_formant_owns() || !direct.known_project ||
+       !(hf_ext.ext&HF_EXT_SEEDED) || !hf_target()))return;
+    /* At an extreme octave the split keys can clamp onto the same pitch.
+       Lifting one must not drop a pitch another pad in that hand still holds. */
+    if(!velocity && source>=HF_SRC_PAD && source<HF_SRC_PART)
+        for(unsigned k=0;k<25;k++)if(HF_SRC_PAD+k!=source && (hub_pads&(1u<<k)) &&
+                                      hub_pitch(k,hub_pads_at)==pitch)return;
+    synth_arp_key(7,8,pitch,velocity,source>=HF_SRC_PAD);
 }
 static unsigned hn_drum_id(unsigned slot,unsigned source){
     if(source>=HF_SRC_PAD && source<HF_SRC_PART)return HN_DRUM_PAD+source-HF_SRC_PAD;
@@ -407,14 +443,38 @@ static void hub_drum(unsigned slot,unsigned pitch,unsigned velocity,unsigned sou
 }
 static void hf_pad_note(unsigned k,unsigned velocity){
     unsigned pitch=hub_pitch(k,hub_pads_at),source=HF_SRC_PAD+k;
-    hf_note(source,pitch,velocity);
+    hf_live_key(source,pitch,velocity);
     hp_key(7,pitch,velocity,source);
+}
+/* A MIDI-map change must not migrate an old held arp chord to a new
+   native channel. Its exact accepted off still uses the old ledger route. */
+static void hub_formant_arp_channel_edge(void){
+    if(!synth_arp_mode(7,8))return;
+    hf_retired_keys|=hf_keys;hf_keys=0;
+    for(unsigned k=0;k<25;k++)if(hub_pads&(1u<<k))hf_pad_note(k,0);
+    hub_pads=0;hf_arp_park(1);
+}
+static int hf_arp_set(unsigned mode){
+    if(!direct.connected || !hub_formant_owns() || !direct.known_project ||
+       !(hf_ext.ext&HF_EXT_SEEDED) || !hf_target() || mode>3)return 0;
+    if(mode==synth_arp_mode(7,8))return 1;
+    /* Moving between dry and clocked routes is a deliberate gate change.
+       Do not reinterpret a physically held key as another fresh attack. */
+    hf_retired_keys|=hf_keys;
+    for(unsigned k=0;k<27;k++)if(hf_keys&(1u<<k))hf_live_key(HF_SRC_PANEL+k,panel_sent[k],0);
+    hf_keys=0;
+    for(unsigned k=0;k<25;k++)if(hub_pads&(1u<<k))hf_pad_note(k,0);
+    hub_pads=0;hf_arp_park(0);
+    cb_dirty=1;return synth_arp_set(7,8,mode);
 }
 static void hf_leave(void){
     if(!(hf_flags&HF_OPEN))return;
     hf_flags&=(uint8_t)~HF_OPEN;
     for(unsigned k=0;k<25;k++)if(hub_pads&(1u<<k))hf_pad_note(k,0);
     hub_pads=0;
+    if(synth_arp_mode(7,8)){
+        hf_retired_keys|=hf_keys;hf_keys=0;hf_arp_park(1);
+    }
 }
 /* Seed exactly once per confirmed project, not per visit to its Formant page.
    Native CC on the same verified project may update the seed while away. */

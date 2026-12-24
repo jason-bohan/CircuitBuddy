@@ -41,8 +41,9 @@ static int hub_formant_route(void);
 /* Formant release ownership follows the originating key or part voice, not a shared pitch. */
 enum { HF_SRC_PANEL=0, HF_SRC_PAD=27, HF_SRC_PART=52, HF_SRC_COUNT=58,
        HN_DRUM_PAD=HF_SRC_COUNT,HN_DRUM_PART=HN_DRUM_PAD+25,
-       HN_SRC_COUNT=HN_DRUM_PART+6*6 }; /* six distinct kit-part voice sets */
+       HN_FORMANT_ARP=HN_DRUM_PART+6*6,HN_SRC_COUNT=HN_FORMANT_ARP+1 }; /* six distinct kit-part voice sets */
 static void hf_note(unsigned source,unsigned pitch,unsigned velocity);
+static void hf_live_key(unsigned source,unsigned pitch,unsigned velocity);
 /* Local synth parts use the same independent sequencer gates as bridge notes.
    The Rhythm keyboard is a live hand, never the sequencer's owner. */
 static int hub_local_synth(unsigned slot){
@@ -54,7 +55,9 @@ static void hub_note_scan(unsigned slot,unsigned pitch,unsigned velocity,unsigne
     if(!velocity && hub_drum_release(slot,source))return; /* an old kit voice may outlive its engine assignment */
     unsigned kind=slot==1?2u:track_kind[slot-2],part=source>=HF_SRC_PART;
     if(slot==7 && !kind){
-        if(hub_formant_owns() || (!velocity && direct.parts_parked==PARTS_QUEUED && hub_formant_route()))hf_note(source,pitch,velocity);
+        if(hub_formant_owns() || (!velocity && direct.parts_parked==PARTS_QUEUED && hub_formant_route())){
+            if(part)hf_note(source,pitch,velocity);else hf_live_key(source,pitch,velocity);
+        }
     }   /* the Rhythm's Formant on Track 8 */
     else if(slot!=1 && kind==1)hub_drum(slot,pitch,velocity,source);
     else if(slot==1 && track_two_bass_armed)bass_note(BASS_TRACK_TWO_SLOT,pitch,velocity,part?TRACK_TWO_BASS_OWNER:4);
