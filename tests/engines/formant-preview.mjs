@@ -4,7 +4,8 @@ import { runInNewContext } from "node:vm";
 
 const web = new URL("../../web/", import.meta.url);
 const html = readFileSync(new URL("formant-preview.html", web), "utf8");
-const source = html.match(/<script type="module">([\s\S]*?)<\/script>/)[1];
+assert.match(html, /<script type="module" src="formant-preview.js"><\/script>/);
+const source = readFileSync(new URL("formant-preview.js", web), "utf8");
 const readAsset = (name) => readFileSync(new URL("formant-preview-assets/" + name, web));
 
 async function boot({ presets, art, wrongSize, missing, reduceMotion=false } = {}) {
