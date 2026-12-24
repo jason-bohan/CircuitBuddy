@@ -41,11 +41,13 @@ static void hub_kit_view(void){
 static int hub_kind(unsigned slot){return !direct.parts_parked && slot>=2 && slot<=7 && track_kind[slot-2]>=1 && track_kind[slot-2]<=7;}
 static int hub_formant_owns(void);                            /* hub-formant.h */
 static int hub_formant_route(void);
-static void hf_note(unsigned pitch,unsigned velocity);
-static void hub_note_scan(unsigned slot,unsigned pitch,unsigned velocity,unsigned scan){
+/* Formant release ownership follows the originating key or part voice, not a shared pitch. */
+enum { HF_SRC_PANEL=0, HF_SRC_PAD=27, HF_SRC_PART=52, HF_SRC_COUNT=58 };
+static void hf_note(unsigned source,unsigned pitch,unsigned velocity);
+static void hub_note_scan(unsigned slot,unsigned pitch,unsigned velocity,unsigned scan,unsigned source){
     unsigned kind=slot==1?2u:track_kind[slot-2];
     if(slot==7 && !kind){
-        if(hub_formant_owns() || (!velocity && direct.parts_parked==PARTS_QUEUED && hub_formant_route()))hf_note(pitch,velocity);
+        if(hub_formant_owns() || (!velocity && direct.parts_parked==PARTS_QUEUED && hub_formant_route()))hf_note(source,pitch,velocity);
     }   /* the Rhythm's Formant on Track 8 */
     else if(slot!=1 && kind==1)hub_drum(pitch,velocity);
     else if(slot==1 && track_two_bass_armed)bass_note(BASS_TRACK_TWO_SLOT,pitch,velocity,TRACK_TWO_BASS_OWNER);
@@ -56,12 +58,12 @@ static void hub_note_scan(unsigned slot,unsigned pitch,unsigned velocity,unsigne
         synth_arp_key(slot,kind,pitch,velocity,1);
     }
 }
-static void hub_note(unsigned slot,unsigned pitch,unsigned velocity){hub_note_scan(slot,pitch,velocity,0);}
+static void hub_note(unsigned slot,unsigned pitch,unsigned velocity,unsigned source){hub_note_scan(slot,pitch,velocity,0,source);}
 static unsigned hub_pitch(unsigned key,unsigned octave){
     return 29u+(unsigned)cb_bound(12*((int)octave-2)+(int)key,103-29);
 }
 static void hub_release(void){
-    for(unsigned k=0;k<25;k++)if((hub_pads&(1u<<k)) && hub_focus)hub_note(hub_focus,hub_pitch(k,hub_pads_at),0);
+    for(unsigned k=0;k<25;k++)if((hub_pads&(1u<<k)) && hub_focus)hub_note(hub_focus,hub_pitch(k,hub_pads_at),0,HF_SRC_PAD+k);
     hub_pads=0;
 }
 static void hp_drop_focus(void);
@@ -115,7 +117,7 @@ static int hub_event(unsigned status,unsigned key,unsigned v){
             unsigned k=key-24,bit=1u<<k;
             if(hub_pads&bit){
                 hub_pads&=~bit;
-                if(hub_focus)hub_note(hub_focus,hub_pitch(k,hub_pads_at),0);
+                if(hub_focus)hub_note(hub_focus,hub_pitch(k,hub_pads_at),0,HF_SRC_PAD+k);
             }
         }
         return 1;
@@ -163,9 +165,9 @@ static int hub_event(unsigned status,unsigned key,unsigned v){
             unsigned k=key-24,bit=1u<<k;
             if(v && !(hub_pads&bit)){
                 if(!hub_pads)hub_pads_at=(uint8_t)cb_octave;
-                hub_pads|=bit;hub_note(hub_focus,hub_pitch(k,hub_pads_at),v);
+                hub_pads|=bit;hub_note(hub_focus,hub_pitch(k,hub_pads_at),v,HF_SRC_PAD+k);
             }else if(!v && (hub_pads&bit)){
-                hub_pads&=~bit;hub_note(hub_focus,hub_pitch(k,hub_pads_at),0);
+                hub_pads&=~bit;hub_note(hub_focus,hub_pitch(k,hub_pads_at),0,HF_SRC_PAD+k);
             }
         }
         return 1;

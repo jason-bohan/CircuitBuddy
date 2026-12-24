@@ -1386,11 +1386,11 @@ static void cb_input(void){
             plat_midi_send(9u|(0x9eu<<8)|((unsigned)panel_sent[k]<<16)|(vel<<24),TO_USB);
             hp_key(panel_sent[k],vel);
             /* On the hub the Rhythm's Formant plays the FM-1 keys on Track 8, as the bridge routes them. */
-            if(cb_formant_view(cb_page) && hub_formant_owns()){hf_note(panel_sent[k],vel);hf_keys|=1u<<k;}
+            if(cb_formant_view(cb_page) && hub_formant_owns()){hf_note(HF_SRC_PANEL+k,panel_sent[k],vel);hf_keys|=1u<<k;}
         }else if(!down && panel_sent[k]){
             plat_midi_send(8u|(0x8eu<<8)|((unsigned)panel_sent[k]<<16),TO_USB);
             hp_key(panel_sent[k],0);
-            if(hf_keys&(1u<<k)){hf_note(panel_sent[k],0);hf_keys&=~(1u<<k);}
+            if(hf_keys&(1u<<k)){hf_note(HF_SRC_PANEL+k,panel_sent[k],0);hf_keys&=~(1u<<k);}
             panel_sent[k]=0;
         }
     }
@@ -2171,6 +2171,8 @@ int app_expect(const char *what,int *got){
     }
     else if(!strcmp(what,"direct_slot"))*got=cb_drum_slot;
     else if(!strcmp(what,"hf_state"))*got=hf_state;
+    else if(!strcmp(what,"hf_note_lease"))*got=hf_ext.note_page && track_used[hf_ext.note_page-1]==HP_LEASED;
+    else if(!strcmp(what,"track_pages_used")){*got=0;for(unsigned i=0;i<TRACK_POOL;i++)*got+=!!track_used[i];}
     else if(!strcmp(what,"hf_owner_hash")){
         uint32_t hash=0;for(const char *p=hf_ext.owner;*p;p++)hash=hash*31u+(uint8_t)*p;
         *got=(int)(hash&0x7fffffffu);

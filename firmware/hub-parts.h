@@ -36,6 +36,7 @@
 enum { HP_PARTS = 7, HP_PAGES = 6, HP_NOTES_PAGE = TRACK_BLOCK * 2 / 4, HP_VOICES = 6,
        HP_LEASED = 2, HP_NONE = 0xffff, HP_GATE = 5, HP_VELOCITY = 96, HP_STEP_NOTES = 4,
        HP_MAX_BARS = 16 };
+_Static_assert(HF_SRC_PART + HP_VOICES == HF_SRC_COUNT, "Formant part voice release slots");
 struct hp_note { uint8_t step, pitch, velocity, gate; };
 struct hp_voice { uint8_t pitch, left; };
 struct hp_part {
@@ -209,7 +210,7 @@ static void hp_toggle(unsigned slot,unsigned pitch,unsigned step){
 static void hp_off(unsigned slot,struct hp_part *p,int all){
     for(unsigned v=0;v<HP_VOICES;v++){
         struct hp_voice *s=&p->voices[v];
-        if(s->pitch && (all || !s->left || !--s->left)){hub_note(slot,s->pitch,0);s->pitch=0;}
+        if(s->pitch && (all || !s->left || !--s->left)){hub_note(slot,s->pitch,0,HF_SRC_PART+v);s->pitch=0;}
     }
 }
 /* The FM-1's REC lamp follows the part's record state, as the bridge reports it. */
@@ -655,7 +656,7 @@ static void hp_clock(unsigned status){
             if(n.step*6u!=t)continue;
             for(unsigned v=0;v<HP_VOICES;v++)if(!p->voices[v].pitch){
                 p->voices[v]=(struct hp_voice){n.pitch,n.gate?n.gate:1};
-                hub_note_scan(s,n.pitch,n.velocity,hp_wts(s)?hp_scan_get(p,i):0);
+                hub_note_scan(s,n.pitch,n.velocity,hp_wts(s)?hp_scan_get(p,i):0,HF_SRC_PART+v);
                 if(!++d->plays_lo)d->plays_hi++;
                 break;
             }
