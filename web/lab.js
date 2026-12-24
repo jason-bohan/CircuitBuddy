@@ -41,12 +41,13 @@ import {menus} from "./menus.js";
 import {rhythmEngineChoices} from "./arrhythmia-engine-choices.js";
 import {createArp,arpModes} from "./fm1-arp.js";
 import {FxLockStore,FxLockSession,serializeFxSong,restoreFxSong} from "./fx-locks.js";
+import {DEFAULT_TEMPO,DEFAULT_PATTERN_LENGTH,STEPS_PER_LANE,isIntInRange,normalizeTempo,blankSteps,blankTracks,migrateProject} from "./lab-project-schema.js";
 const $=id=>document.getElementById(id),clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
 const names=["Kick","Snare","Hat","Perc","Bass","Clap","Tom","Ride"];
 const colours=["#ffa977","#80d3ff","#8ce5a6","#e1b2ff","#ff878c","#f1ce80","#a3b6ff","#82d9ce"];
 const macros=["Tune","Start","Length","Slope","Distortion","HP Filter","LP Filter","Resonance"],defaults=[64,0,127,64,0,0,127,0];
-const stride=64;
-let patternLength=16,stockSwing=50,swingReturn=null;
+const stride=STEPS_PER_LANE;
+let patternLength=DEFAULT_PATTERN_LENGTH,stockSwing=50,swingReturn=null;
 const storage="circuitbuddy.pattern.v3",rig=new AudioRig({stockSampleTuning:()=>!buddyPlayRack&&!modulePanel,sideChainSourceActive:lane=>!tracks[lane].mute,
  stockBeatMatchRate:(lane,sound)=>activeBeatMatch(tracks[lane],sound)?.rate}),pad=[],trackKeys=[],cancelTrackKeys=[],dials=[];
 let fxLocks=new FxLockStore(),fxLockSession=new FxLockSession(fxLocks);
@@ -425,7 +426,7 @@ function restoreTrackMix(source){
  });
 }
 let sendFamily="delay",mixerMacroPage="volume";
-let tracks=names.map((_,i)=>({macro:[...defaults],mute:false,color:colours[i],sound:i}));
+let tracks=blankTracks(defaults,colours);
 // Explicit stock lengths are per lane. Unedited browser demos keep their
 // original shared 8–64-step length and eight-step navigation.
 const stockLength=(lane)=>tracks[lane].stockStepLength??patternLength;
@@ -5207,7 +5208,7 @@ $("muteHit").onclick=()=>{
  writeEditorStep(selected,hit);dirty();render();
 };
 for(const [field,hi] of [["velocity",127],["repeats",4]])$(field).oninput=()=>{if(midi){writeEditorStep(selected,{...editorStep(selected),[field]:clamp(Number($(field).value),1,hi)});dirty();render();}};
-const bpm=()=>clamp(Math.round(Number($("tempo").value)||112),40,240);
+const bpm=()=>normalizeTempo($("tempo").value);
 $("tempo").onchange=()=>{tapTempo.reset();$("tempo").value=bpm();route();dirty();if(view==="Tempo"||view==="SampleRec")render();};$("master").oninput=()=>{route();dirty();sendState();};$("filter").oninput=()=>{route();dirty();};
 function schedule(){
  syncStockMixerLive();syncStockMacroLive();
@@ -5501,7 +5502,7 @@ async function togglePlay(){
  }
 }
 $("play").onclick=$("backbeatKeysPlay").onclick=togglePlay;
-const int=(v,lo,hi)=>Number.isInteger(v)&&v>=lo&&v<=hi;
+const int=isIntInRange;
 const validSlice=s=>s&&typeof s==="object"&&Object.keys(s).length===2&&stockSliceCounts.includes(s.count)&&int(s.index,0,s.count-1);
 const validStep=s=>s&&typeof s.on==="boolean"&&int(s.velocity,1,127)&&int(s.repeats,1,4)&&(s.muted===undefined||typeof s.muted==="boolean")&&Object.values(nativeKitLockFields).every(field=>s[field]===undefined||s.on&&int(s[field],0,127))&&(s.probability===undefined||int(s.probability,1,8))&&(s.microSteps===undefined||int(s.microSteps,1,63))&&(s.gate===undefined||int(s.gate,1,16))&&(s.sampleFlip===undefined||int(s.sampleFlip,0,7))&&(s.samplePitch===undefined||int(s.samplePitch,-36,48))&&(s.sampleSlice===undefined||validSlice(s.sampleSlice))&&(s.stockMacroAutomation===undefined||validStockMacroAutomation(s.stockMacroAutomation))&&(s.stockMixerAutomation===undefined||validStockMixerAutomation(s.stockMixerAutomation));
 const validSteps=(a,n)=>Array.isArray(a)&&a.length===n&&a.every(validStep);
@@ -5563,11 +5564,7 @@ async function loadProject(initial=false){if(cardBusy)return;disarmStockMixer();
    if(!raw){msg("No saved pattern in this browser");return;}p=JSON.parse(raw);
  }
  if(!int(p.bpm,40,240))throw Error();
- if(p.version===1&&validSteps(p.steps,32)){const old=p.steps;p.steps=Array.from({length:128},(_,i)=>(i>>4)<4&&i%16<8?old[(i>>4)*8+i%16]:{on:false,velocity:96,repeats:1});p.tracks=names.map(()=>({macro:[...defaults],mute:false}));p.version=2;}
- if(p.version===2&&validSteps(p.steps,128)){
-   const old=p.steps;p.steps=Array.from({length:8*stride},(_,i)=>i%stride<16?old[Math.floor(i/stride)*16+i%stride]:{on:false,velocity:96,repeats:1});
-   p.tracks=p.tracks.map((track,i)=>({...track,color:colours[i],sound:i}));p.patternLength=16;p.version=3;
- }
+ migrateProject(p,{validSteps,macroDefaults:defaults,laneColours:colours});
  if(p.version!==3||!int(p.patternLength,8,64)||p.patternLength%8||!validSteps(p.steps,8*stride)||!Array.isArray(p.tracks)||p.tracks.length!==8||!p.tracks.every(t=>t&&typeof t.mute==="boolean"&&/^#[0-9a-f]{6}$/i.test(t.color)&&Array.isArray(t.macro)&&t.macro.length===8&&t.macro.every(v=>int(v,0,127))))throw Error();
  p.tracks.forEach((t,i)=>{if(t.sound===undefined)t.sound=i;if(!int(t.sound,0,7)||(t.sampleMode!==undefined&&!stockSampleModes.includes(t.sampleMode))||(t.sampleReverse!==undefined&&typeof t.sampleReverse!=="boolean")
   ||(t.stockMixerLevel!==undefined&&!int(t.stockMixerLevel,0,127))||(t.stockMixerPan!==undefined&&!int(t.stockMixerPan,-100,100))
@@ -5719,9 +5716,9 @@ if(newClearBtn){
   };
   cancelSampleRec();stop();cancelAll();clearGridPerformance();cancelDials();rig.resetGridRepeatHistory();
   if(parkedStockGridLatch!==undefined)parkedStockGridLatch=emptyStockGridLatch();
-  patternLength=16;stockSwing=50;
-  steps=Array.from({length:8*stride},()=>({on:false,velocity:96,repeats:1}));
-  tracks=names.map((_,i)=>({macro:[...defaults],mute:false,color:colours[i],sound:i}));
+  patternLength=DEFAULT_PATTERN_LENGTH;stockSwing=50;
+  steps=blankSteps();
+  tracks=blankTracks(defaults,colours);
   if(rig.stockSampleTuning())restoreTrackSends(tracks);
   if(stockMixerPersistence())restoreTrackMix(tracks);
   fillEdits=Array(128).fill(null);
@@ -5729,7 +5726,7 @@ if(newClearBtn){
   organLoop=new OrganLoop(16);bassLoop=new OrganLoop(16);padLoop=new OrganLoop(16);padMotion={};
   rings.setLane(null);ringsVersion++;
   setEffect("");rig.setFxRack(r=>r.returnToDry());fxLocks=new FxLockStore();fxLockSession=new FxLockSession(fxLocks);chorus={...defaultChorus};rig.setChorus(chorus);setTape(defaultTape);scan=defaultScan;rig.setScan(scan);
-  organ={...defaultOrgan};rig.setOrgan(organ);$("tempo").value=120;
+  organ={...defaultOrgan};rig.setOrgan(organ);$("tempo").value=DEFAULT_TEMPO;
   for(const name of Object.keys(engineArps))engineArps[name]=0;
   setArp(0);$("master").value=75;$("filter").value=0;
   if(undoClearLabBtn)undoClearLabBtn.hidden=false;
