@@ -81,6 +81,12 @@ def notes8_scenario():
     return steps
 
 
+def projnotes8_scenario():
+    """A project load (Program Change 0 on channel 16), time to settle, then notes8: whether the per-track voice setup
+    reaches the sound chip only with a loaded project."""
+    return [("idle", "tick", 300), ("project load 0", "midi", ["0ccf0000"]), ("settle", "tick", 3000)] + notes8_scenario()[1:]
+
+
 def tracks_scenario():
     """Where each track's parameter block sits: level, pitch and filter on tracks 1 to 8, all away from defaults."""
     steps = [("idle", "tick", 300)]
@@ -181,7 +187,7 @@ def adcsweep_scenario():
 
 
 SCENARIOS = {"default": default_scenario, "catalogue": catalogue_scenario, "tracks": tracks_scenario,
-             "files": files_scenario, "projects": projects_scenario, "panelsweep": panelsweep_scenario, "fileprobe": fileprobe_scenario, "notes": notes_scenario, "notes8": notes8_scenario,
+             "files": files_scenario, "projects": projects_scenario, "panelsweep": panelsweep_scenario, "fileprobe": fileprobe_scenario, "notes": notes_scenario, "notes8": notes8_scenario, "projnotes8": projnotes8_scenario,
              "adcsweep": adcsweep_scenario}
 PANEL_SCENARIOS = ("panelsweep", "adcsweep")
 
