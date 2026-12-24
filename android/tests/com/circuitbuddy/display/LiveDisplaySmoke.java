@@ -26,6 +26,8 @@ public final class LiveDisplaySmoke {
             final byte[] page = packet(0x11, 11, 1, 1, 1, 0);
             final byte[] unknownPage = packet(0x11, 127, 1, 1, 2, 0);
             final byte[] formantPage = packet(0x11, 17, 0, 1, 3, 0);
+            final byte[] buddyPlayPage = packet(0x11, 18, 0, 1, 4, 0);
+            final byte[] pastLastPage = packet(0x11, 19, 0, 1, 5, 0);
             display.startLive();
 
             check(display.receiveLive(page) == 0, "a stale PAGE cannot start the live feed");
@@ -87,7 +89,10 @@ public final class LiveDisplaySmoke {
             check(display.receiveLive(hello) == 0, "reset clears unsupported session");
             check(display.receiveLive(unknownPage) == 0, "new session still waits for a known page");
             check(display.receiveLive(formantPage) == (NativeDisplay.READY | NativeDisplay.UPDATED),
-                    "new connection accepts Formant, the highest known v1 page");
+                    "new connection accepts Formant");
+            check(display.receiveLive(buddyPlayPage) == (NativeDisplay.READY | NativeDisplay.UPDATED),
+                    "Buddy Play, the highest v1 page, keeps the feed live");
+            check(display.receiveLive(pastLastPage) == NativeDisplay.READY, "a page past Buddy Play is unknown, not an update");
             check(!display.replay(new byte[0]), "switching to offline replay returns to the previous API");
             check(display.receiveLive(page) == 0, "live bytes cannot affect Replay");
         }
