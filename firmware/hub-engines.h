@@ -62,8 +62,13 @@ static void hub_note(unsigned slot,unsigned pitch,unsigned velocity,unsigned sou
 static unsigned hub_pitch(unsigned key,unsigned octave){
     return 29u+(unsigned)cb_bound(12*((int)octave-2)+(int)key,103-29);
 }
+static void hub_pad_note(unsigned slot,unsigned k,unsigned velocity){
+    unsigned pitch=hub_pitch(k,hub_pads_at),source=HF_SRC_PAD+k;
+    hub_note(slot,pitch,velocity,source);
+    hp_key(slot,pitch,velocity,source);
+}
 static void hub_release(void){
-    for(unsigned k=0;k<25;k++)if((hub_pads&(1u<<k)) && hub_focus)hub_note(hub_focus,hub_pitch(k,hub_pads_at),0,HF_SRC_PAD+k);
+    for(unsigned k=0;k<25;k++)if((hub_pads&(1u<<k)) && hub_focus)hub_pad_note(hub_focus,k,0);
     hub_pads=0;
 }
 static void hp_drop_focus(void);
@@ -117,7 +122,7 @@ static int hub_event(unsigned status,unsigned key,unsigned v){
             unsigned k=key-24,bit=1u<<k;
             if(hub_pads&bit){
                 hub_pads&=~bit;
-                if(hub_focus)hub_note(hub_focus,hub_pitch(k,hub_pads_at),0,HF_SRC_PAD+k);
+                if(hub_focus)hub_pad_note(hub_focus,k,0);
             }
         }
         return 1;
@@ -165,9 +170,9 @@ static int hub_event(unsigned status,unsigned key,unsigned v){
             unsigned k=key-24,bit=1u<<k;
             if(v && !(hub_pads&bit)){
                 if(!hub_pads)hub_pads_at=(uint8_t)cb_octave;
-                hub_pads|=bit;hub_note(hub_focus,hub_pitch(k,hub_pads_at),v,HF_SRC_PAD+k);
+                hub_pads|=bit;hub_pad_note(hub_focus,k,v);
             }else if(!v && (hub_pads&bit)){
-                hub_pads&=~bit;hub_note(hub_focus,hub_pitch(k,hub_pads_at),0,HF_SRC_PAD+k);
+                hub_pads&=~bit;hub_pad_note(hub_focus,k,0);
             }
         }
         return 1;

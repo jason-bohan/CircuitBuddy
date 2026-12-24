@@ -906,7 +906,7 @@ static void cb_roll_jump_cr(void){
     cb_say("CR grid -> note");
 }
 static int hp_gesture(unsigned v);   /* hub-parts.h: REC on Tracks 2-8 without the bridge */
-static void hp_key(unsigned pitch,unsigned velocity);
+static void hp_key(unsigned slot,unsigned pitch,unsigned velocity,unsigned source);
 static int hub_layout_gesture(unsigned v);   /* hub-layout.h: the kit's record modes without the bridge */
 static int hub_transport_start(void);  /* deferred kit start, never a toggle */
 static int hub_transport_play(void);   /* hub-transport.h: FM-1 Play leads the Rhythm's clock on the hub */
@@ -1389,12 +1389,12 @@ static void cb_input(void){
             panel_sent[k]=(uint8_t)(29+cb_octave*12+k);
             unsigned vel=cb_velocity[k]?cb_velocity[k]:1;
             plat_midi_send(9u|(0x9eu<<8)|((unsigned)panel_sent[k]<<16)|(vel<<24),TO_USB);
-            hp_key(panel_sent[k],vel);
+            hp_key(cb_slot_number,panel_sent[k],vel,HF_SRC_PANEL+k);
             /* On the hub the Rhythm's Formant plays the FM-1 keys on Track 8, as the bridge routes them. */
             if(cb_formant_view(cb_page) && hub_formant_owns() && !(hf_retired_keys&(1u<<k))){hf_note(HF_SRC_PANEL+k,panel_sent[k],vel);hf_keys|=1u<<k;}
         }else if(!down && panel_sent[k]){
             plat_midi_send(8u|(0x8eu<<8)|((unsigned)panel_sent[k]<<16),TO_USB);
-            hp_key(panel_sent[k],0);
+            hp_key(cb_slot_number,panel_sent[k],0,HF_SRC_PANEL+k);
             if(hf_keys&(1u<<k)){hf_note(HF_SRC_PANEL+k,panel_sent[k],0);hf_keys&=~(1u<<k);}
             panel_sent[k]=0;
         }

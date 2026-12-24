@@ -45,7 +45,10 @@ struct hp_part {
     uint8_t bars, shown;
     struct hp_voice voices[HP_VOICES];
 };
-struct hp_held { uint8_t pitch, step; uint16_t at; };   /* its note is found by step and pitch */
+/* Source + 1 in six low bits; exact note index in the upper bits.
+   Both keyboards can hold the same pitch; keep the same four-byte entry. */
+struct hp_held { uint16_t token, at; };
+#define HP_HELD_SOURCE 63u
 enum { HP_HELD = 6, HP_IDLE = 4, HP_ARMED = 1, HP_INPUT = 2, HP_RECORDING = 3 };   /* INPUT: REC + PLAY, waiting for the first key */
 struct hp_dir {                       /* the directory page: must fit 256 bytes */
     uint16_t pulse;
@@ -124,6 +127,14 @@ static int hp_remove(struct hp_part *p,unsigned i){
         *hp_at(p,i)=*hp_at(p,last);
     }
     hp_scan_put(p,last,0);
+    struct hp_dir *d=hp_table(0);
+    if(d && d->rec_slot && p==&d->parts[d->rec_slot-1]){
+        for(unsigned h=0;h<HP_HELD;h++)if(d->held[h].token){
+            unsigned index=d->held[h].token>>6;
+            if(index==i)d->held[h].token=0;
+            else if(index==last)d->held[h].token=(uint16_t)((i<<6)|(d->held[h].token&HP_HELD_SOURCE));
+        }
+    }
     p->count--;
     unsigned keep=(p->count+HP_NOTES_PAGE-1)/HP_NOTES_PAGE;
     for(unsigned k=keep;k<HP_PAGES;k++)if(p->pages[k]!=HP_NONE){hp_give(p->pages[k]);p->pages[k]=HP_NONE;}
@@ -233,12 +244,26 @@ static void hp_wipe(struct hp_part *p,unsigned step){
 }
 static int hub_wts_commit(struct hp_part *p);   /* hub-layout.h: bar 1 onto the Rhythm's track 7 */
 static int hp_wts(unsigned slot);
+static void hp_end_held(struct hp_dir *d,unsigned h){
+    unsigned token=d->held[h].token;
+    if(token && d->rec_slot){
+        struct hp_part *p=&d->parts[d->rec_slot-1];
+        unsigned gate=(uint16_t)(d->pulse-d->held[h].at),index=token>>6;
+        if(index<p->count)hp_at(p,index)->gate=(uint8_t)(gate<1?1:gate>255?255:gate);
+    }
+    d->held[h].token=0;
+}
+static void hp_finish_held(struct hp_dir *d){
+    for(unsigned h=0;h<HP_HELD;h++)hp_end_held(d,h);
+}
 static void hp_rec_state(struct hp_dir *d,unsigned slot,unsigned state){
+    if(d->rec_state==HP_RECORDING && (state!=HP_RECORDING || d->rec_slot!=slot))hp_finish_held(d);
     if(state==HP_IDLE && slot==1 && d->rec_slot==1 && d->rec_state==HP_RECORDING && d->rec_notes && hp_wts(1))
         hub_wts_commit(&d->parts[0]);   /* a WTS pass on Track 2 ended with notes */
     if(d->rec_slot && d->rec_slot!=slot)hp_lamp(d->rec_slot,HP_IDLE,0);
     if(state!=HP_IDLE)hp_undo_at=0;   /* a new pass supersedes a queued undo */
     if(state==HP_RECORDING && !(d->rec_slot==slot && d->rec_state==HP_RECORDING)){
+        memset(d->held,0,sizeof d->held);
         d->undo_slot=(uint8_t)slot;d->undo_count=d->parts[slot-1].count;
         d->undo_bars=d->parts[slot-1].bars;d->rec_notes=0;
         hp_pass_end();memset(hp_written,0,sizeof hp_written);
@@ -356,11 +381,12 @@ static int hp_rec(unsigned slot,unsigned v){
     else hp_rec_state(d,slot,v==3?HP_INPUT:d->running?HP_RECORDING:HP_ARMED);   /* REC + PLAY: the first key starts it */
     return 1;
 }
-/* An FM-1 key (the pitch it sent on channel 15) while the part in front records. */
-static void hp_key(unsigned pitch,unsigned velocity){
-    if(direct.parts_parked)return;
+/* A physical key from either keyboard, addressed to that keyboard's
+   focused part on attack. Release follows its captured recording source. */
+static void hp_key(unsigned slot,unsigned pitch,unsigned velocity,unsigned source){
+    if(direct.parts_parked || source>=HF_SRC_PART)return;
     struct hp_dir *d=hp_table(0);
-    if(d && velocity && d->rec_state==HP_INPUT && d->rec_slot==cb_slot_number){
+    if(d && velocity && d->rec_state==HP_INPUT && d->rec_slot==slot){
         /* REC + PLAY's first key (engine-slots.js inputTrigger): the Rhythm starts if it is stopped,
            with the FM-1 leading its clock, and the part's loop begins at this key. */
         if(!d->running)hub_transport_play();
@@ -368,10 +394,11 @@ static void hp_key(unsigned pitch,unsigned velocity){
         d->parts[d->rec_slot-1].pos=0;
         hp_rec_state(d,d->rec_slot,HP_RECORDING);
     }
-    if(!d || d->rec_state!=HP_RECORDING || d->rec_slot!=cb_slot_number || !d->running)return;
+    if(!d || d->rec_state!=HP_RECORDING || !d->rec_slot || !d->running || (velocity && d->rec_slot!=slot))return;
     struct hp_part *p=&d->parts[d->rec_slot-1];
     uint16_t now=d->pulse;
     if(velocity){
+        for(unsigned h=0;h<HP_HELD;h++)if((d->held[h].token&HP_HELD_SOURCE)==source+1u)return;
         unsigned t=(p->pos+3u)/6u;
         if(t>=p->bars*16u){
             if(t<HP_MAX_BARS*16u)p->bars=(uint8_t)(t/16u+1);  /* a growing pass: the part takes a bar more */
@@ -386,21 +413,19 @@ static void hp_key(unsigned pitch,unsigned velocity){
             if(t<HP_MAX_BARS*16u)hp_written[t>>3]|=(uint8_t)(1u<<(t&7));
         }
         d->rec_notes=1;
-        for(unsigned h=0;h<HP_HELD;h++)if(!d->held[h].pitch){
+        for(unsigned h=0;h<HP_HELD;h++)if(!d->held[h].token){
+            unsigned index=p->count;
             if(!hp_add(p,(struct hp_note){(uint8_t)t,(uint8_t)pitch,(uint8_t)(velocity>127?127:velocity),HP_GATE})){direct_status("Track RAM full");return;}
-            d->held[h]=(struct hp_held){(uint8_t)pitch,(uint8_t)t,now};
+            d->held[h]=(struct hp_held){(uint16_t)((index<<6)|(source+1u)),now};
+            if(cb_page==CB_ROLL && hub_focus==d->rec_slot)hp_show(d->rec_slot,127);
             return;
         }
         return;
     }
-    for(unsigned h=0;h<HP_HELD;h++)if(d->held[h].pitch==pitch){
-        unsigned gate=(uint16_t)(now-d->held[h].at);
-        for(unsigned i=0;i<p->count;i++){
-            struct hp_note *n=hp_at(p,i);
-            if(n->step==d->held[h].step && n->pitch==pitch){n->gate=(uint8_t)(gate<1?1:gate>255?255:gate);break;}
-        }
-        d->held[h].pitch=0;
+    for(unsigned h=0;h<HP_HELD;h++)if((d->held[h].token&HP_HELD_SOURCE)==source+1u){
+        hp_end_held(d,h);
         if(cb_page==CB_ROLL && hub_focus==d->rec_slot)hp_show(d->rec_slot,127);
+        return;
     }
 }
 /* The note a held step edits: the focused step's note at the focused pitch. */
@@ -593,6 +618,7 @@ static void hp_section_cue(unsigned v){
 }
 /* The bar line a cue waits for: every part swaps to the other section and starts at step 1. */
 static void hp_launch(struct hp_dir *d){
+    hp_finish_held(d); /* finish old section's gates before switching its note indices */
     struct hp_part *o=(struct hp_part *)track_pcm[d->other_page];
     for(unsigned i=0;i<HP_PARTS;i++){
         hp_off(i+1,&d->parts[i],1);
@@ -626,7 +652,7 @@ static void hp_clock(unsigned status){
        new empty table still needs that Start for subsequent real edits. */
     if(!d && had && direct.connected && (status==250 || status==251))d=hp_table(1);
     if(!d || !direct.connected)return;
-    if(status==250){d->cue=0;d->pulse=0;d->running=1;for(unsigned s=0;s<HP_PARTS;s++)d->parts[s].pos=0;}
+    if(status==250){hp_finish_held(d);d->cue=0;d->pulse=0;d->running=1;for(unsigned s=0;s<HP_PARTS;s++)d->parts[s].pos=0;}
     if(status==251)d->running=1;
     if((status==250 || status==251) && d->rec_state==HP_ARMED && d->rec_slot>=1)hp_rec_state(d,d->rec_slot,HP_RECORDING);
     if(status==252){
