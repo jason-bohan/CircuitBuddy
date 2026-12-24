@@ -11,7 +11,7 @@ enum direct_job { DR_IDLE,DR_SETTINGS,DR_PROJECTS,DR_PROJECT,DR_NAMES,DR_WAVE,DR
                   DR_PART_SETTINGS,DR_PART_LIST,DR_PART_READ,DR_PART_WRITE, /* hub-parts-file.h */
                   DR_LIB_PACKS,DR_LIB_FILES,DR_LIB_READ,DR_SWAP_SETTINGS, /* hub-library.h */
                   DR_TAKE_VERIFY,                              /* resample-card-save.h */
-                  DR_SONG_PACKS,DR_SONG_PROJECTS,DR_SONG_PROJECT };           /* hub-song-browser.h */
+                  DR_SONG_PACKS,DR_SONG_PROJECTS,DR_SONG_PROJECT,DR_SONG_PCM };           /* hub-song-browser.h */
 enum { PARTS_PARKED=1, PARTS_QUEUED=2 };
 static struct {
     /* USB host enum and boolean flags fit bytes; keep the guaranteed audio pool spare. */
@@ -292,7 +292,7 @@ static void direct_fail(const char *s){
     if(job>=DR_PART_SETTINGS && job<=DR_PART_WRITE)hpf_failed();
     if(job==DR_SWAP_SETTINGS){direct_swap_retire();direct_status(s);}
     else if(job>=DR_LIB_PACKS && job<=DR_LIB_READ)lib_failed(s);
-    else if(job==DR_SONG_PACKS || job==DR_SONG_PROJECTS || job==DR_SONG_PROJECT)sb_direct_fail();
+    else if(job==DR_SONG_PACKS || job==DR_SONG_PROJECTS || job==DR_SONG_PROJECT || job==DR_SONG_PCM)sb_direct_fail();
 }
 /* 255 is also a saved empty slot, but a live override of 255 specifically
    means an ambiguous native observation, not evidence of an empty pad. */
@@ -303,7 +303,7 @@ static void direct_begin(enum direct_job job){
     direct_end();
     if(direct.close_pending){
         /* Parts owns a leased SAVE snapshot even before the next job opens. */
-        if((job>=DR_PART_SETTINGS && job<=DR_PART_WRITE) || job==DR_SONG_PACKS || job==DR_SONG_PROJECTS || job==DR_SONG_PROJECT)direct.job=job;
+        if((job>=DR_PART_SETTINGS && job<=DR_PART_WRITE) || job==DR_SONG_PACKS || job==DR_SONG_PROJECTS || job==DR_SONG_PROJECT || job==DR_SONG_PCM)direct.job=job;
         direct_fail("USB busy - tap again");return;
     }
     if(job==DR_NAMES && direct_sample_unknown(direct.row)){
@@ -798,7 +798,7 @@ static void direct_finish_frame(unsigned n){
         uint8_t kind=direct_type();
         uint8_t dir[]={11,kind,(uint8_t)direct_file_pack(),2};
         uint8_t file[]={1,0,0,0,0,0,0,0,0,kind,(uint8_t)direct_file_pack(),(uint8_t)direct_slot(),2};
-        int ok=(direct.job==DR_LIB_PACKS || direct.job==DR_SONG_PACKS)?direct_send(dir,2,0):(direct.job==DR_LIB_FILES || direct.job==DR_SONG_PROJECTS)?direct_send(dir,sizeof dir,0):direct.job==DR_PROJECTS || direct.job==DR_NAMES || direct.job==DR_PLAY_NAMES || direct.job==DR_KIT_NAMES || direct.job==DR_KNOB_LIST || direct.job==DR_TAKE_LIST || direct.job==DR_PART_LIST?direct_send(dir,sizeof dir,0):direct_send(file,sizeof file,0);
+        int ok=(direct.job==DR_LIB_PACKS || direct.job==DR_SONG_PACKS)?direct_send(dir,2,0):(direct.job==DR_LIB_FILES || direct.job==DR_SONG_PROJECTS || direct.job==DR_SONG_PCM)?direct_send(dir,sizeof dir,0):direct.job==DR_PROJECTS || direct.job==DR_NAMES || direct.job==DR_PLAY_NAMES || direct.job==DR_KIT_NAMES || direct.job==DR_KNOB_LIST || direct.job==DR_TAKE_LIST || direct.job==DR_PART_LIST?direct_send(dir,sizeof dir,0):direct_send(file,sizeof file,0);
         if(!ok)direct_fail("USB busy - tap again");
         return;
     }
