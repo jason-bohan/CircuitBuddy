@@ -257,10 +257,14 @@ static int hub_track8_guard(unsigned slot,unsigned kind){
 static int hub_formant_route(void){return hf_state==HF_FORMANT && !track_kind[5];}
 static int hub_formant_owns(void){return !direct.parts_parked && hub_formant_route();}
 static unsigned hf_channel(void){return direct.channels[7];}
-static void hf_cc(unsigned cc,unsigned value){
+/* Commit the display's relative-knob baseline only when this packet queues.
+   A refused detent must not become a delayed write to a different project. */
+static int hf_cc(unsigned cc,unsigned value){
     unsigned ch=hf_channel();
-    if(!direct.connected || ch>15 || !plat_midi_out_room(TO_USB))return;
+    if(!direct.connected || ch>15){direct_status("Track 8 MIDI unavailable");return 0;}
+    if(!plat_midi_out_room(TO_USB)){direct_status("USB busy - try again");return 0;}
     plat_midi_send(0x0bu|((0xb0u|ch)<<8)|(cc<<16)|(value<<24),TO_USB);
+    return 1;
 }
 /* MIDI note-off is cleanup, not a new musical edit: preserve the channel and
    pitch of every actually queued attack until its originating source releases.
@@ -342,8 +346,8 @@ static int hub_formant_control(unsigned control,int delta){
         static const uint8_t cc[]={8,21,22};
         uint8_t *field=control==0?&formant_preset:control==1?&formant_morph:&formant_attack;
         unsigned value=control==0 && *field==127?0u:(unsigned)cb_bound((int)*field+delta,control?127:15);
-        if(value==*field)return 1;
-        *field=(uint8_t)value;formant_saved=0;hf_cc(cc[control],value);cb_dirty=1;
+        if(value==*field || !hf_cc(cc[control],value))return 1;
+        *field=(uint8_t)value;formant_saved=0;cb_dirty=1;
         return 1;
     }
     unsigned i=control-4;
@@ -355,7 +359,7 @@ static int hub_formant_control(unsigned control,int delta){
         direct_status(names[i]);return 1;
     }
     unsigned value=(unsigned)cb_bound((int)formant_extra[i]+delta,127);
-    if(value!=formant_extra[i]){formant_extra[i]=(uint8_t)value;hf_cc(23+i,value);cb_dirty=1;}
+    if(value!=formant_extra[i] && hf_cc(23+i,value)){formant_extra[i]=(uint8_t)value;cb_dirty=1;}
     return 1;
 }
 /* Track 8's own CCs from the Rhythm (its knobs): the page follows them. */

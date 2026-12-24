@@ -2250,6 +2250,7 @@ int app_expect(const char *what,int *got){
     else if(!strcmp(what,"formant_morph"))*got=formant_morph;
     else if(!strcmp(what,"formant_attack"))*got=formant_attack;
     else if(!strcmp(what,"formant_preset"))*got=formant_preset;
+    else if(!strcmp(what,"formant_saved"))*got=formant_saved;
     else if(!strcmp(what,"formant_shift"))*got=formant_extra[FORMANT_SHIFT];
     else if(!strcmp(what,"formant_known"))*got=formant_known;
     else if(!strcmp(what,"cb_count"))*got=cb_count;
