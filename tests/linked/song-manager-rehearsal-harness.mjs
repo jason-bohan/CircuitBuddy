@@ -8,6 +8,7 @@ import {decodeStandaloneParts} from "../../web/standalone-parts.js";
 import {SONG_FEATURES,validateSongManifest,verifySongRevision,rebuildSongIndex} from "../../web/song-manifest.js";
 import {createSongSaveTransaction,verifyRetainedSongSnapshot} from "../../web/song-save-transaction.js";
 import {createSongSelectionGate} from "../../web/song-selection.js";
+import {observeSongFiles} from "../../web/song-file-evidence.js";
 
 const [mode,root,title]=process.argv.slice(2);
 assert.ok(["save","cold"].includes(mode));
@@ -50,6 +51,32 @@ function makeManifest(key){
   features.takes={state:"present",files:["parts","take"]};
   return validateSongManifest({version:1,songId:key==="b1"?bID:aID,revision:key==="a2"?2:1,
     name:title,route:"dock",binding,files,features});
+}
+// Independently list the disposable directory, not the manifest's expected
+// names. The read-only production observer must handle actual compiled hub
+// Parts and WAV bytes; the synthetic native image is deliberately version 0.
+async function observeCopiedArtifact(manifest,directory){
+  const locators=readdirSync(directory).flatMap(name=>{
+    const match=/^(\d+)_.+\.(ncs|wav)$/i.exec(name);
+    if(!match)return [];
+    const project=match[2].toLowerCase()==="ncs";
+    return [{space:project?"project":"pcm",slot:Number(match[1])+(project?1:0),name}];
+  });
+  return observeSongFiles(manifest,{
+    binding:structuredClone(manifest.binding),inventory:locators,stillCurrent:()=>true,
+    // This sandbox fixture is bounded and immutable during a read.
+    readFile:(locator,limit)=>{
+      const bytes=readFileSync(join(directory,locator.name));assert.ok(bytes.length<=limit);return bytes;
+    }
+  });
+}
+async function checkCopiedArtifact(key){
+  const manifest=makeManifest(key),result=await observeCopiedArtifact(manifest,source(key));
+  assert.equal(result.state,"observed");
+  assert.equal(result.files.find(f=>f.id==="native").state,"corrupt"); // fixture header has version 0
+  for(const file of manifest.files.filter(f=>f.kind!=="ncs"))
+    assert.deepEqual(result.files.find(f=>f.id===file.id),{...file,state:"verified"});
+  assert.equal(result.features,undefined);
 }
 function observeFiles(manifest,directory,expected=manifest.files){
   return expected.map(file=>{
@@ -168,6 +195,7 @@ function select(manifest,seq=100){
   return {gate,ctx,evt,seq};
 }
 if(mode==="save"){
+  for(const key of ["a1","a2","b1"])await checkCopiedArtifact(key);
   mkdirSync(catalog,{recursive:true});
   const a1=publish("a1"),b1=publish("b1");
   assert.equal(index().songs.filter(s=>s.latest).length,2);
@@ -195,6 +223,9 @@ if(mode==="save"){
   const take=b1.files.find(f=>f.kind==="take"),path=join(live(b1.binding),take.locator.name);
   const original=readFileSync(path),changed=Buffer.from(original);changed[changed.length-1]^=1;
   writeFileSync(path,changed);
+  const changedEvidence=await observeCopiedArtifact(b1,live(b1.binding));
+  assert.equal(changedEvidence.files.find(f=>f.id==="take").state,"changed");
+  assert.equal(changedEvidence.files.find(f=>f.id==="parts").state,"unverified");
   assert.equal(index().songs.find(s=>s.id===bID).latest,null);
   writeFileSync(path,original);
   const missing=path+".missing";

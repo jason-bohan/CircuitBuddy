@@ -1,0 +1,188 @@
+// Read-only SM5/SM7 dependency-byte evidence. The adapter supplies an observed
+// binding, independently listed locators, bounded byte reads and a live lease.
+// This module does not declare semantic feature coverage, publication or applied
+// project identity, and performs no device or filesystem actions itself.
+import {validateSongManifest} from "./song-manifest.js";
+import {decodeStandaloneParts} from "./standalone-parts.js";
+
+const MAX_BYTES=16*1024*1024;
+const token=value=>typeof value==="string"&&/^[A-Za-z0-9_-]{1,96}$/.test(value);
+const integer=(value,min,max)=>Number.isSafeInteger(value)&&value>=min&&value<=max;
+const sameBinding=(a,b)=>a?.libraryId===b.libraryId&&a?.packId===b.packId&&
+  a?.packSlot===b.packSlot&&a?.projectSlot===b.projectSlot;
+const sameLocator=(a,b)=>a.space===b.space&&a.slot===b.slot&&a.name===b.name;
+const sameSlot=(a,b)=>a.space===b.space&&(a.space==="pack"?
+  a.name.toLowerCase()===b.name.toLowerCase():a.slot===b.slot);
+const bindingOk=b=>token(b?.libraryId)&&token(b?.packId)&&integer(b?.packSlot,0,63)&&integer(b?.projectSlot,1,64);
+const locatorOk=l=>typeof l?.name==="string"&&l.name.length>0&&l.name.length<=192&&
+  !/[\\/:\x00-\x1f\x7f]/.test(l.name)&&l.name!=="."&&l.name!==".."&&
+  (l.space==="pack"?l.slot===null:l.space==="pcm"?integer(l.slot,0,127):
+    l.space==="project"&&integer(l.slot,1,64));
+const tag=(bytes,at,text)=>Array.from(text).every((c,i)=>bytes[at+i]===c.charCodeAt(0));
+const view=bytes=>new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+const fail=message=>{throw Error(message);};
+
+function crc32(bytes){
+  let state=-1;
+  for(const byte of bytes){
+    state^=byte;
+    for(let bit=0;bit<8;bit++)state=(state>>>1)^(0xedb88320&-(state&1));
+  }
+  return (state^-1)>>>0;
+}
+async function digest(bytes,algorithm,crc){
+  if(algorithm==="crc32")return {algorithm,value:(crc??crc32(bytes)).toString(16).padStart(8,"0")};
+  const hash=await globalThis.crypto.subtle.digest("SHA-256",bytes);
+  return {algorithm,value:Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,"0")).join("")};
+}
+function monoFmt(v,at,len){
+  if(len<16||v.getUint16(at,true)!==1||v.getUint16(at+2,true)!==1||
+    v.getUint16(at+12,true)!==2||v.getUint16(at+14,true)!==16)return false;
+  const rate=v.getUint32(at+4,true);
+  return rate>0&&v.getUint32(at+8,true)===rate*2;
+}
+function canonicalWave(bytes){
+  if(bytes.length<44||!tag(bytes,0,"RIFF")||!tag(bytes,8,"WAVEfmt "))fail("noncanonical WAV");
+  const v=view(bytes);
+  if(v.getUint32(4,true)!==bytes.length-8||v.getUint32(16,true)!==16||
+    !monoFmt(v,20,16)||v.getUint32(24,true)!==48000)fail("noncanonical 48 kHz mono WAV");
+  return v;
+}
+function takeWrapper(bytes){
+  const v=canonicalWave(bytes);
+  if(!tag(bytes,36,"data")||v.getUint32(40,true)!==bytes.length-44||
+    bytes.length<46||(bytes.length&1))fail("invalid take PCM");
+}
+function sampleWrapper(bytes){
+  // Rhythm's own recorder can leave RIFF size zero; the full data chunk and
+  // independent file digest still have to match. Do not accept sidecar chunks
+  // masquerading as a sample, duplicate fmt/data, or trailing partial chunks.
+  if(bytes.length<44||!tag(bytes,0,"RIFF")||!tag(bytes,8,"WAVE"))fail("invalid sample RIFF");
+  const v=view(bytes),size=v.getUint32(4,true);
+  if(size&&size!==bytes.length-8)fail("invalid sample size");
+  let fmt=false,data=false,at=12;
+  while(at+8<=bytes.length){
+    const len=v.getUint32(at+4,true),p=at+8,end=p+len+(len&1);
+    if(end>bytes.length)fail("truncated sample chunk");
+    if(tag(bytes,at,"fmt ")){
+      if(fmt||!monoFmt(v,p,len))fail("invalid sample format");
+      fmt=true;
+    }else if(tag(bytes,at,"data")){
+      if(data||!fmt||!len||(len&1))fail("invalid sample PCM");
+      data=true;
+    }else if(["cbpt","cbks","cbSQ"].some(s=>tag(bytes,at,s)))fail("sidecar is not a sample");
+    at=end;
+  }
+  if(at!==bytes.length||!fmt||!data)fail("incomplete sample");
+}
+function knobGeneration(bytes){
+  const v=canonicalWave(bytes);
+  if(bytes.length<52||!tag(bytes,36,"cbks")||!tag(bytes,44,"CBK1")||bytes[48]!==1)
+    fail("invalid knob sidecar");
+  const len=v.getUint32(40,true),generation=v.getUint16(50,true),rows=bytes[49],end=44+len+(len&1);
+  if(len!==8+19*rows||!integer(generation,1,9999)||end+4808!==bytes.length||
+    !tag(bytes,end,"data")||v.getUint32(end+4,true)!==4800)fail("invalid knob chunk or generation");
+  const hashes=new Set();
+  for(let i=0;i<rows;i++){
+    const at=52+i*19,hash=v.getUint16(at,true);
+    if(hashes.has(hash))fail("ambiguous knob hash");
+    hashes.add(hash);
+  }
+  return generation;
+}
+function readFormat(kind,bytes){
+  if(kind==="ncs"){
+    if(bytes.length!==169092||!tag(bytes,0,"RUSE")||view(bytes).getUint32(4,true)!==bytes.length||
+      view(bytes).getUint32(8,true)!==1)fail("unsupported or incomplete RUSE v1");
+    return {};
+  }
+  if(kind==="cbpt"){
+    const parts=decodeStandaloneParts(bytes);
+    return {generation:parts.generation,refs:parts.refs??[]};
+  }
+  if(kind==="cbks")return {generation:knobGeneration(bytes)};
+  if(kind==="take"){takeWrapper(bytes);return {crc:crc32(bytes)};}
+  if(kind==="sample"){sampleWrapper(bytes);return {};}
+  return null;
+}
+const supported=kind=>["ncs","cbpt","cbks","take","sample"].includes(kind);
+
+export async function observeSongFiles(value,source){
+  const manifest=validateSongManifest(value);
+  const observedBinding=bindingOk(source?.binding)?{
+    libraryId:source.binding.libraryId,packId:source.binding.packId,
+    packSlot:source.binding.packSlot,projectSlot:source.binding.projectSlot
+  }:null;
+  const invalid=state=>({scope:"file-bytes-only",state,binding:observedBinding,
+    files:manifest.files.map(f=>({id:f.id,state:"unverified"})),diagnostics:[]});
+  const current=()=>{try{return source?.stillCurrent?.()===true;}catch{return false;}};
+  if(!sameBinding(observedBinding,manifest.binding))return invalid("wrong-binding");
+  if(!current())return invalid("retired");
+  if(!Array.isArray(source.inventory)||!source.inventory.every(locatorOk)||
+    typeof source.readFile!=="function")return invalid("inventory-unverified");
+  const inventory=structuredClone(source.inventory),files=[],diagnostics=[],decoded=new Map();
+  const status=(file,state,reason)=>{
+    files.push({id:file.id,state});diagnostics.push({id:file.id,reason});
+  };
+  for(const file of manifest.files){
+    if(!current())return invalid("retired");
+    const matches=inventory.filter(row=>sameSlot(row,file.locator));
+    if(!matches.length){status(file,"missing","slot-not-listed");continue;}
+    if(matches.length!==1){status(file,"unverified","ambiguous-slot");continue;}
+    const row=matches[0];
+    if(!sameLocator(row,file.locator)){status(file,"changed","locator-changed");continue;}
+    if(!supported(file.kind)||file.size>MAX_BYTES){status(file,"unsupported","unvalidated-format-or-size");continue;}
+    // The read callback must enforce the bound before allocating/reading.
+    let raw;
+    try{raw=await source.readFile({space:row.space,slot:row.slot,name:row.name},MAX_BYTES);}
+    catch{if(!current())return invalid("retired");status(file,"unverified","read-failed");continue;}
+    if(!current())return invalid("retired");
+    if(raw==null){status(file,"missing","file-not-read");continue;}
+    if(!(raw instanceof Uint8Array)||!raw.length||raw.length>MAX_BYTES){status(file,"unverified","unbounded-or-invalid-read");continue;}
+    // Detach from any borrowed transfer buffer before hashing asynchronously.
+    const bytes=Uint8Array.from(raw);
+    let format,checksum;
+    try{format=readFormat(file.kind,bytes);}
+    catch(error){status(file,"corrupt",error.message);continue;}
+    try{checksum=await digest(bytes,file.checksum.algorithm,format.crc);}
+    catch{if(!current())return invalid("retired");status(file,"unverified","digest-failed");continue;}
+    if(!current())return invalid("retired");
+    if(bytes.length!==file.size||checksum.value!==file.checksum.value||
+      format.generation!==file.generation){status(file,"changed","byte-identity-or-generation-changed");continue;}
+    const actual={id:file.id,kind:file.kind,locator:{space:row.space,slot:row.slot,name:row.name},
+      size:bytes.length,checksum,...(format.generation===undefined?{}:{generation:format.generation}),state:"verified"};
+    files.push(actual);decoded.set(file.id,format);
+  }
+
+  // A manifest can contain exact checksums for unrelated Parts and WAV files.
+  // On dock, verify that the embedded assigned-take references really resolve
+  // to these independently read WAVs. Do not confuse matching bytes with
+  // unrelated/copied PCM or silently ignore an omitted reference.
+  const unverify=(file,reason)=>{
+    const i=files.findIndex(f=>f.id===file.id);
+    if(i>=0&&files[i].state==="verified")files[i]={id:file.id,state:"unverified"};
+    diagnostics.push({id:file.id,reason});
+  };
+  if(manifest.route==="dock"){
+    const referenced=new Set();
+    for(const part of manifest.files.filter(f=>f.kind==="cbpt")){
+      const parsed=decoded.get(part.id);
+      if(!parsed)continue;
+      for(const ref of parsed.refs.filter(Boolean)){
+        const take=manifest.files.find(f=>f.kind==="take"&&f.locator.space==="pcm"&&f.locator.slot===ref.slot);
+        if(take)referenced.add(take.id);
+        if(!take||take.size!==ref.size||decoded.get(take.id)?.crc!==ref.crc32){
+          unverify(part,"assigned-take-reference-unverified");
+          if(take)unverify(take,"assigned-take-reference-mismatch");
+        }
+        if(manifest.features.takes.state!=="present"||!take||
+          !manifest.features.takes.files.includes(take.id)||!manifest.features.takes.files.includes(part.id))
+          unverify(part,"assigned-take-not-covered");
+      }
+    }
+    for(const take of manifest.files.filter(f=>f.kind==="take"))
+      if(!referenced.has(take.id))unverify(take,"no-verified-parts-reference");
+  }
+  if(!current())return invalid("retired");
+  return {scope:"file-bytes-only",state:"observed",binding:observedBinding,files,diagnostics};
+}
