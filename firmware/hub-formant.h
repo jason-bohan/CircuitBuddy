@@ -19,6 +19,7 @@
 /* Track 8 engine ownership for hf_pack:
    0 unknown, 1 checking, 2 Formant, 3 unverified, 4 sample-only, 5 other published engine. */
 enum { HF_UNKNOWN=0, HF_CHECKING=1, HF_FORMANT=2, HF_UNVERIFIED=3, HF_SAMPLES=4, HF_OWNED=5 };
+static uint32_t hf_panic_keys; /* held panel sources after panic: wait for physical release, even on a new link */
 static uint32_t hf_keys;   /* FM-1 keys sounding on Track 8's Formant (app.c), to release them there */
 static uint8_t hf_state;
 static uint8_t hf_pack,hf_flags;
@@ -292,6 +293,19 @@ static void hf_drain_off(void){
         t->notes[i].route=0;t->pending--;t->used--;
     }
     if(!t->used)hf_notes_forget();
+}
+/* A failed blanket panic can still retire the exact notes we accepted. Do
+   not defer an all-channel CC: new native notes may start before room returns. */
+static void hf_panic_release(void){
+    struct hf_note_table *t=hf_notes(0);
+    if(!t)return;
+    for(unsigned i=0;i<HF_SRC_COUNT;i++){
+        unsigned route=t->notes[i].route;
+        if(route && !(route&128u)){
+            t->notes[i].route=(uint8_t)(route|128u);t->pending++;
+        }
+    }
+    hf_drain_off();
 }
 static void hf_note(unsigned source,unsigned pitch,unsigned velocity){
     if(!direct.connected || source>=HF_SRC_COUNT)return;

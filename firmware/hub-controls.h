@@ -106,12 +106,19 @@ static int hub_mixer_event(unsigned status,unsigned key,unsigned v){
    releases a held 303 or engine note on the Rhythm; on the hub the FM-1 does that. The module
    sends its word twice, so a second one within 100 ms sends nothing more. */
 static uint16_t hub_panic_at;   /* plat_ms() of the last panic, low 16 bits, never 0 */
+static void hub_panic_forget(void){hub_panic_at=0;}
 static void hub_panic(void){
     if(!hub_mixer_live())return;
     uint16_t now=(uint16_t)(plat_ms()|1u);
     if(hub_panic_at && (uint16_t)(now-hub_panic_at)<100u)return;
-    if(plat_midi_out_room(TO_USB)<16)return;
-    hub_panic_at=now;
+    hub_panic_at=now; /* both words describe the same attempt, including refusal */
+    hf_panic_keys|=hf_keys;
+    if(plat_midi_out_room(TO_USB)<16){
+        hf_panic_release();
+        direct_status("USB busy - panic not sent");
+        return;
+    }
     for(unsigned ch=0;ch<16;ch++)plat_midi_send(11u|((0xb0u+ch)<<8)|(123u<<16),TO_USB);
+    hf_notes_forget(); /* the accepted fanout already released these routes */
     direct_status("MIDI Panic: all notes off");
 }

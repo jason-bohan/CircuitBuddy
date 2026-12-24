@@ -1359,6 +1359,7 @@ static void cb_input(void){
         sel=k1=k2=0;
     }
     touch_poll();uint32_t keys=touch_keys();
+    hf_panic_keys&=keys; /* a held key must not reattack Formant on a new view or link after panic */
     for(unsigned k=0;k<27;k++)if(keys&(1u<<k))cb_velocity[k]=touch_vel(k);
     bp_input(plat_enc(EN_PRESET),keys,!mixer_open && !vz_is_open() && !t2_pick_phase && !packs_input && !cb_track_fx && !cb_arp_is_open());
     cb_panel_synth_keys(keys);
@@ -1386,7 +1387,7 @@ static void cb_input(void){
             plat_midi_send(9u|(0x9eu<<8)|((unsigned)panel_sent[k]<<16)|(vel<<24),TO_USB);
             hp_key(panel_sent[k],vel);
             /* On the hub the Rhythm's Formant plays the FM-1 keys on Track 8, as the bridge routes them. */
-            if(cb_formant_view(cb_page) && hub_formant_owns()){hf_note(HF_SRC_PANEL+k,panel_sent[k],vel);hf_keys|=1u<<k;}
+            if(cb_formant_view(cb_page) && hub_formant_owns() && !(hf_panic_keys&(1u<<k))){hf_note(HF_SRC_PANEL+k,panel_sent[k],vel);hf_keys|=1u<<k;}
         }else if(!down && panel_sent[k]){
             plat_midi_send(8u|(0x8eu<<8)|((unsigned)panel_sent[k]<<16),TO_USB);
             hp_key(panel_sent[k],0);
