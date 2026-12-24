@@ -6,11 +6,11 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from chain import Chain, build_serve_host  # noqa: E402
-from hub_walkthrough import CARD  # noqa: E402
-from rhythm_card import project  # noqa: E402
-import test_hub_rack_save as rack_fixture  # noqa: E402
-from test_hub_parts_format_compat import part_file  # noqa: E402
+import test_hub_rack_save as rack_fixture
+from chain import Chain, build_serve_host
+from hub_walkthrough import CARD
+from rhythm_card import project
+from test_hub_parts_format_compat import part_file
 
 
 class HubRackWarmSwitch(unittest.TestCase):
@@ -108,6 +108,97 @@ class HubRackWarmSwitch(unittest.TestCase):
         self.assertEqual(c.card.samples[2], a_file, "B SAVE must preserve A's file")
         if corrupt:
             self.assertEqual(c.card.samples[3], b_file, "unreadable B's original copy is preserved")
+
+    @staticmethod
+    def arp(c, mode):
+        c.fm1_tap("ARP"); c.pump(100)
+        assert c.fm1_value("cb_arp_open") == 1
+        c.fm1_turn("SELECT", mode); c.pump(100)
+        assert c.fm1_value("cb_arp_mode") == mode
+        c.fm1_tap("HOME"); c.pump(100)
+
+    def test_primary_wts_arp_does_not_leak_into_blank_project(self):
+        c = self.start()
+        c.rhythm_tap(8); c.rhythm_tap(1); c.pump(3000)
+        self.arp(c, 2)
+        self.warm_change(c, 6, number=2)
+        self.assertEqual(c.fm1_value("cb_arp_mode"), 0, "B must not inherit A's WTS ARP")
+        self.assertEqual(c.card.writes, [])
+
+    def test_all_local_arp_orders_save_recall_and_isolate(self):
+        c = self.start()
+        c.rhythm_tap(8); c.rhythm_tap(1); c.pump(3000)
+        self.arp(c, 2)
+        expected = {2: 2, 3: 1, 4: 3, 5: 2, 6: 1}
+        for number, steps in ((3, 0), (4, 3), (5, 4), (6, 5)):
+            rack_fixture.HubRackSave.pick(c, number, steps)
+            self.arp(c, expected[number])
+        self.save(c)
+        self.assertEqual(len(c.card.written), 1)
+        saved = self.saved_rack(c, 0, 6)
+        self.assertEqual([saved[(n-1)*11+10] for n in expected], list(expected.values()))
+        self.warm_change(c, 6, number=2)
+        self.assertEqual(c.fm1_value("cb_arp_mode"), 0)
+        self.warm_change(c, 5, number=2)
+        for n, mode in expected.items():
+            c.rhythm_tap(8); c.rhythm_tap(n-1); c.pump(200)
+            self.assertEqual(c.fm1_value("cb_arp_mode"), mode, f"warm Track {n}")
+        again = self.start()
+        again.card.samples.update(c.card.samples)
+        again.rhythm_tap(8); again.rhythm_tap(1); again.pump(3000)
+        for n, mode in expected.items():
+            again.rhythm_tap(8); again.rhythm_tap(n-1); again.pump(200)
+            self.assertEqual(again.fm1_value("cb_arp_mode"), mode, f"cold Track {n}")
+        again.rhythm_tap(8); again.rhythm_tap(1); again.pump(200)
+        # Two held pitches after cold recall: observe the real WTS gate owner
+        # switch at the six-clock boundary rather than just a mode label.
+        again.fm1_key(0, 96); again.rhythm_pad(24); again.pump(100)
+        again._hub_in([0xfa]); again._hub_in([0xf8]); again.pump(20)
+        self.assertEqual(again.fm1_value("hub_gate_53"), 1)
+        self.assertEqual(again.fm1_value("hub_gate_29"), 0)
+        for _ in range(6):
+            again._hub_in([0xf8]); again.pump(20)
+        self.assertEqual(again.fm1_value("hub_gate_53"), 0)
+        self.assertEqual(again.fm1_value("hub_gate_29"), 1)
+        again.fm1_key(0, 0); again.rhythm_pad(24, 0); again.pump(100)
+        again._hub_in([0xfc]); again.pump(100)
+        self.assertEqual(again.fm1_value("hub_gate_29"), 0)
+        self.assertEqual(again.card.writes, [])
+
+    def pick_track2(self, c, bass):
+        c.rhythm_tap(8); c.rhythm_tap(1)
+        c.rhythm_press(1); c.pump(500); c.rhythm_press(1, False); c.pump(100)
+        self.assertEqual(c.fm1_value("track_two_picker"), 1)
+        c.fm1_turn("SELECT", 1 if bass else -1); c.pump(100)
+        c.fm1_tap("SEL"); c.pump(200)
+        self.assertEqual(c.fm1_value("track_two_bass"), int(bass))
+
+    def test_hidden_wts_arp_saved_while_bass_armed_and_bad_mode_falls_back(self):
+        c = self.start()
+        c.rhythm_tap(8); c.rhythm_tap(1); c.pump(3000)
+        self.arp(c, 3)
+        self.pick_track2(c, True)
+        self.arp(c, 1)
+        self.save(c)
+        slot, _, verified = c.card.written[-1]
+        self.assertTrue(verified)
+        name, data = c.card.samples[slot]
+        body_size = struct.unpack_from("<I", data, 40)[0]
+        invalid = bytearray(data)
+        struct.pack_into("<H", invalid, 50, 2)
+        invalid[44 + body_size - 88 + 21] = 4  # primary WTS invalid order
+        next_slot = next(i for i in range(128) if i not in c.card.samples)
+        files = dict(c.card.samples)
+        files[next_slot] = (f"{next_slot:02}_CB Parts 06-0002.wav", bytes(invalid))
+        again = self.start()
+        again.card.samples.update(files)
+        again.rhythm_tap(8); again.rhythm_tap(1); again.pump(5000)
+        self.assertEqual(again.fm1_value("track_two_bass"), 1)
+        self.assertEqual(again.fm1_value("cb_arp_mode"), 1)
+        self.pick_track2(again, False)
+        self.assertEqual(again.fm1_value("cb_arp_mode"), 3)
+        self.assertEqual(again.card.samples[slot], (name, data))
+        self.assertEqual(again.card.writes, [])
 
     def test_blank_b_does_not_save_a_rack(self):
         self.check_blank_or_legacy(False)

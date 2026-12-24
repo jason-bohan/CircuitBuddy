@@ -22,7 +22,9 @@
  *   11 bytes, an engine kind and its patch, for Track 2's Bass (kind 4 while Track 2 plays it,
  *   else 0), Track 2's WTS, then Tracks 3-8 (kinds as track_kind, 0 empty). The patch is the
  *   kind's own fields, the rest 0: WTS scan, chorus, tone; Bass its 10 fields; Chord and FM
- *   their 4; Organ registration and speed; Drum Kit and Resample none (a Resample take has
+ *   their 4; Organ registration and speed. WTS/Chord/FM/Organ use the last previously-zero
+ *   patch byte for local ARP mode (0..3, old saves load Off; older firmware ignores it).
+ *   Drum Kit and Resample none (a Resample take has
  *   its own SAVE). Every save writes the rack; loading a file with it sets the project's rack.
  *   Optional v2 flag bit 5 appends six 8-byte assigned-Resample references
  *   after the rack: slot+1 (0 absent), exact saved size LE24, WAV CRC LE32.
@@ -80,6 +82,7 @@ static void hub_layout_project(void);
 
 
 /* ---- the rack (flags bit 3) ---- */
+static int hpf_arp_kind(unsigned kind){return kind==2 || (kind>=5 && kind<=7);}
 static unsigned hpf_rack_byte(unsigned i){
     unsigned e=i/HPF_RACK_ENTRY,k=i%HPF_RACK_ENTRY;
     uint8_t v[HPF_RACK_ENTRY]={0};
@@ -95,6 +98,7 @@ static unsigned hpf_rack_byte(unsigned i){
         else if(v[0]==5){const struct chord_patch *c=&chord_lane[e-2].patch;v[1]=c->quality;v[2]=c->voicing;v[3]=c->strum;v[4]=c->tone;}
         else if(v[0]==6){const struct fm_patch *m=&fm_lane[e-2].patch;v[1]=m->ratio;v[2]=m->depth;v[3]=m->feedback;v[4]=m->decay;}
         else if(v[0]==7){v[1]=organ_registration[e-2];v[2]=organ_speed[e-2];}
+        if(hpf_arp_kind(kind))v[10]=(uint8_t)synth_arp_mode(e,kind);
     }
     return v[k];
 }
@@ -120,7 +124,10 @@ static int hpf_rack_valid(const uint8_t *r){
     for(unsigned i=0;i<HPF_RACK;i++)if(r[i]>127)return 0;
     if(r[0]!=0 && r[0]!=4)return 0;
     if(r[HPF_RACK_ENTRY]!=2)return 0;
-    for(unsigned e=2;e<8;e++)if(r[e*HPF_RACK_ENTRY]>7)return 0;
+    for(unsigned e=1;e<8;e++){
+        const uint8_t *v=r+e*HPF_RACK_ENTRY;
+        if(v[0]>7 || (hpf_arp_kind(v[0]) && v[10]>3))return 0;
+    }
     return 1;
 }
 static void hpf_wts_load(unsigned i,const uint8_t *v){
@@ -137,8 +144,13 @@ static void hpf_rack_loaded(const uint8_t *r){
         else if(kind==5)chord_lane[i].patch=(struct chord_patch){v[1],v[2],v[3],v[4]};
         else if(kind==6)fm_lane[i].patch=(struct fm_patch){v[1],v[2],v[3],v[4]};
         else if(kind==7 && v[1]<4)organ_settings(i,v[1],v[2]);
+        if(hpf_arp_kind(kind)){
+            /* Restore the mode, not a held chord or its clock phase. */
+            synth_arp_reset(&synth_arps[slot-1]);synth_arp_set(slot,kind,v[10]);
+        }
     }
     hpf_wts_load(0,r+HPF_RACK_ENTRY+1);
+    synth_arp_reset(&synth_arps[0]);synth_arp_set(1,2,r[HPF_RACK_ENTRY+10]);
     bass_load(BASS_TRACK_TWO_SLOT,r+1,BASS_FIELDS);   /* the lane keeps its patch while WTS plays */
     if(r[0]==4 && !track_two_bass_armed){
         track_two_blocked_keys|=cb_held;cb_park_primary_wts();
@@ -153,6 +165,7 @@ static void hpf_rack_loaded(const uint8_t *r){
 static void hpf_rack_forget(void){
     hub_release();
     track_two_bass_clear();
+    synth_arp_reset(&synth_arps[0]);
     t2_pick_close();
     track_wts_patch[0]=(struct track_wts_patch){32,1,70};
     bass_load(BASS_TRACK_TWO_SLOT,(const uint8_t[]){62,38,0,0},4);
