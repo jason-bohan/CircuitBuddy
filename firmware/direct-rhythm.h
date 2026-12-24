@@ -291,9 +291,18 @@ static void direct_fail(const char *s){
     if(job==DR_SWAP_SETTINGS){direct_swap_retire();direct_status(s);}
     else if(job>=DR_LIB_PACKS && job<=DR_LIB_READ)lib_failed(s);
 }
+/* 255 is also a saved empty slot, but a live override of 255 specifically
+   means an ambiguous native observation, not evidence of an empty pad. */
+static int direct_sample_unknown(unsigned row){
+    return (direct.live_mask&(1u<<row)) && direct.live_slot[row]==255;
+}
 static void direct_begin(enum direct_job job){
     direct_end();
     if(direct.close_pending){direct_fail("USB busy - tap again");return;}
+    if(job==DR_NAMES && direct_sample_unknown(direct.row)){
+        if(cb_page!=CB_DRUM)cb_enter(CB_DRUM);
+        cb_direct_view=2;direct_fail("Sample unknown - reload project");return;
+    }
     direct.job=job;direct.deadline=plat_ms()+4000;
     if(job==DR_WAVE){direct_timing.ms=plat_ms();direct_timing.misses=plat_xruns();direct_timing.phase=1;}
     direct.row_count=0;direct.expected=~0u;direct.listed=255;
@@ -447,6 +456,7 @@ static void direct_directory(unsigned n){
     if(direct.job==DR_TAKE_LIST){rs_list_done();return;}
     if(direct.job==DR_PART_LIST){hpf_list_done();return;}
     if(direct.job==DR_KIT_NAMES){
+        for(unsigned i=0;i<8;i++)if(direct_sample_unknown(i))memcpy(direct.kit_names[i],"Unknown",8);
         direct.kit_loading=0;direct.kit_ready=1;direct_end();
         if(cb_direct_kit && cb_page==CB_KIT)cb_dirty=1;
         return;
@@ -1121,7 +1131,29 @@ static int direct_event(uint32_t pkt){
         }
     }
     if((status&240)==176 && key==8 && direct.have_pack && v<128){
-        for(unsigned i=0;i<8;i++)if(direct.channels[i]==(status&15)){
+        unsigned matches=0;
+        for(unsigned i=0;i<8;i++)if(direct.channels[i]==(status&15))matches|=1u<<i;
+        if(matches&(matches-1u)){
+            /* One native CC on a shared channel does not identify the row.
+               Keep the uncertainty through saved-map reads, until a new
+               applied project or unique-channel observation proves it. */
+            if(direct.known_project){
+                for(unsigned i=0;i<8;i++)if(matches&(1u<<i)){
+                    direct.live_slot[i]=255;direct.live_mask|=1u<<i;
+                    if(direct.have_map)direct.slot[i]=255;
+                    direct_cache_drop(i);
+                }
+                if(direct.wanted && (matches&(1u<<(direct.wanted-1))))direct.wanted=0;
+                if(direct.kit_loading || ((direct.job==DR_NAMES || direct.job==DR_WAVE) && (matches&(1u<<direct.row)))){
+                    direct_end();direct.quiet=plat_ms()+250;
+                }
+                direct_kit_clear();
+                if(cb_direct_view && (cb_page==CB_DRUM || direct.swap_active) && cb_drum_track<8 && (matches&(1u<<cb_drum_track)))direct_retire_wave();
+                direct_status("Shared channel - sample unknown");cb_dirty=1;
+            }
+            return 1;
+        }
+        for(unsigned i=0;i<8;i++)if(matches&(1u<<i)){
             if(direct.have_map && cb_page==CB_DRUM && cb_direct_view==1 &&
                cb_kit_pack==direct.pack && cb_drum_track==i && cb_drum_slot!=v){
                 /* Don't leave the previously verified peaks visible after a

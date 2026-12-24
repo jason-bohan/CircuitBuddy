@@ -344,7 +344,7 @@ static int hf_seed(void){
     if(!direct.known_project || !direct.have_map || direct.parts_parked)return 0;
     if(!(hf_ext.ext&HF_EXT_SEEDED)){
         formant_preset=direct.slot[7]<16?direct.slot[7]:127;
-        formant_morph=direct.tune8;formant_attack=direct.start[7];formant_saved=1;
+        formant_morph=direct.tune8;formant_attack=direct.start[7];formant_saved=!direct_sample_unknown(7);
         formant_known=0;hf_ext.ext|=HF_EXT_SEEDED;
     }
     return 1;
@@ -405,7 +405,11 @@ static int hub_formant_control(unsigned control,int delta){
 static void hub_formant_cc(unsigned status,unsigned cc,unsigned v){
     if(hf_state!=HF_FORMANT || status!=(0xb0u|hf_channel()) || v>127 ||
        (cc!=8 && (cc<21 || cc>28)) || !hf_seed())return;
-    if(cc==8){formant_preset=v<16?(uint8_t)v:127;formant_saved=0;}
+    if(cc==8){
+        unsigned shared=0;
+        for(unsigned i=0;i<7;i++)if(direct.channels[i]==hf_channel())shared=1;
+        formant_preset=!shared && v<16?(uint8_t)v:127;formant_saved=0;
+    }
     else if(cc==21)formant_morph=(uint8_t)v;
     else if(cc==22)formant_attack=(uint8_t)v;
     else if(cc>=23 && cc<=28){formant_extra[cc-23]=(uint8_t)v;formant_known|=(uint8_t)(1u<<(cc-23));}

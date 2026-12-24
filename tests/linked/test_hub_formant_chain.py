@@ -809,6 +809,21 @@ class HubFormantChain(unittest.TestCase):
         self.assertNotEqual(self.value("cb_page"), CB_FORMANT)
         self.assertEqual(c.rhythm.pattern_writes, [])
 
+    def test_shared_native_sample_cc_does_not_guess_formant_preset(self):
+        c = self.start("formant")
+        self.open_track8()
+        self.assertEqual(self.value("formant_preset"), 3)
+        self.pack_reply(7, "formant", 0)  # also Track 1
+        c.pump(100)
+        c._hub_in([0xB0, 8, 5])
+        c.pump(100)
+        self.assertEqual(self.value("formant_preset"), 127, "preset is ambiguous, not 5")
+        self.pack_reply(7, "formant", 9)
+        c.pump(100)
+        c._hub_in([0xB9, 8, 7])
+        c.pump(100)
+        self.assertEqual(self.value("formant_preset"), 7)
+
     def test_same_pack_reply_preserves_formant_controls(self):
         c = self.start("formant")
         self.open_track8()
