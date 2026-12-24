@@ -32,7 +32,7 @@
    Memory: the saved layout and the job page index are the only static RAM (12 bytes); the
    job's state lives in a page leased from the Resample pool while it runs (hub-parts.h). */
 enum { HL_IDLE, HL_STATUS, HL_META, HL_LIVE1, HL_LIVE2, HL_HEADER, HL_OLD1, HL_OLD2, HL_EXT, HL_WRITE, HL_CHECK1,
-       HL_CHECK2, HL_XCHK, HL_CHECK3, HL_RESTART, HL_UNDO, HL_RESULT };
+       HL_CHECK2, HL_XCHK, HL_CHECK3, HL_RESTART, HL_UNDO, HL_RESULT, HL_DRAIN };
 enum { HL_GO_CR = 7, HL_WTS = 8 };   /* the job's want for Go CR, and for Track 2's WTS bar 1 on track 7 */
 enum { HL_HAVE=1, HL_TRIED=2, HL_PLACED=4, HL_KIT=8, HL_WROTE=16, HL_BOUND=32 };   /* WROTE: this link's try reached a write */
 static uint8_t hl_saved[9];          /* the 8 pad positions, then the shape */
@@ -45,7 +45,7 @@ struct hl_job {
     uint8_t same;                             /* the live pads read so far match the saved ones */
     uint8_t k, gates;                         /* WTS: the block or write in hand; the module keeps chord gates */
     uint8_t chord[48], cgate[48];             /* WTS: up to 3 more notes per step (pitch, gate), as jacquard-record.js */
-    uint16_t live;                            /* the module's kit_pos[0] address in its RAM */
+    uint16_t live, address;                   /* live pads and outstanding SDK read address */
     uint16_t at, size, gen[2], old[2], reg[2], crc[2];   /* pool pages are 2-byte aligned */
 };
 _Static_assert(sizeof(struct hl_job) <= TRACK_BLOCK * 2, "the layout job fits one pool page");
@@ -123,7 +123,7 @@ static uint32_t hl_read_word(unsigned at){
 static int hl_read(struct hl_job *j,unsigned address){
     const uint8_t q[]={240,0,32,41,0,96,125,0,0,0,(uint8_t)(address>>7),(uint8_t)(address&127),247};
     if(!direct_usb_frame(q,sizeof q))return 0;
-    j->sent=1;j->at=(uint16_t)plat_ms();
+    j->address=(uint16_t)address;j->sent=1;j->at=(uint16_t)plat_ms();
     return 1;
 }
 /* An 04 write of 32 or 4 bytes at an image offset. */
@@ -228,19 +228,32 @@ static int hub_wts_commit(struct hp_part *p){
     return 1;
 }
 static void hub_layout_last_pad(unsigned v){if(v>=1 && v<=8)hl_last_pad=(uint8_t)(v-1);}
-/* AF 112, the kit's state: 16 is the kit in front with nothing held, armed or playing. Each time
-   the idle kit comes (back) to the front, the saved layout is checked again (#725). */
+/* Retire an automatic pre-write transaction on the actual unsafe edge.
+   If its SDK read is outstanding, keep its page until the echoed address
+   returns (or the read deadline expires). Starting a new 7D for the same
+   address while the old one is still in flight would be ambiguous. */
+static void hl_retire_prewrite(void){
+    struct hl_job *j=hl_job();
+    if(!j || j->want || j->step>HL_WRITE)return;
+    if(j->sent)j->step=HL_DRAIN;
+    else hl_end();
+    hl_flags&=(uint8_t)~(HL_TRIED|HL_KIT);
+}
+/* AF 112, the kit's state: 16 is the kit in front with nothing held, armed or playing.
+   A playing report, arming or leaving the view interrupts a preflight even if a subsequent
+   idle report is in the same USB drain. Each new 16 may start a fresh automatic check. */
 static void hub_layout_kit_state(unsigned v){
     if(v==16){   /* Buddy Grid sends AF 112 only on a change, so each 16 is a new idle kit */
         if(hl_page==HP_NONE)hl_flags&=(uint8_t)~(HL_TRIED|HL_WROTE);
         hl_flags|=HL_KIT;
-    }else hl_flags&=(uint8_t)~HL_KIT;
+    }else{
+        hl_retire_prewrite();
+        hl_flags&=(uint8_t)~HL_KIT;
+    }
 }
-/* The Rhythm's Start or Continue (app.c's realtime input): a layout restore that has not written
-   yet stops and waits for the idle kit again; one that has written finishes (#725). */
+/* Same cancellation on actual MIDI Start or Continue; already-written tries finish. */
 static void hub_layout_clock(unsigned status){
-    struct hl_job *j=hl_job();
-    if(j && !j->want && (status==250 || status==251) && j->step<HL_WRITE){hl_end();hl_flags&=(uint8_t)~(HL_TRIED|HL_KIT);}
+    if(status==250 || status==251)hl_retire_prewrite();
 }
 static void hub_layout_poll(void){
     struct hl_job *j=hl_job();
@@ -252,6 +265,7 @@ static void hub_layout_poll(void){
         return;
     }
     const uint16_t waited=(uint16_t)((uint16_t)plat_ms()-j->at);
+    if(j->step==HL_DRAIN){if(waited>1200)hl_end();return;}
     if(j->step==HL_UNDO){
         if(waited<350)return;
         static const uint8_t reload[]={240,0,32,41,0,96,6,1,1,247};
@@ -328,6 +342,12 @@ static int hub_layout_frame(unsigned n){
         return 1;
     }
     if(h[6]!=125)return 0;
+    /* 7D echoes the five address digits, including on refusal. An older
+       response for another address cannot consume a fresh read or advance
+       the current transaction. The same-address drain uses this too. */
+    if(n<12 || h[7] || h[8] || h[9] ||
+       h[10]!=(uint8_t)(j->address>>7) || h[11]!=(uint8_t)(j->address&127))return 0;
+    if(j->step==HL_DRAIN){hl_end();return 1;}
     j->sent=0;
     if(n!=76){hl_fail(j);return 1;}
     switch(j->step){
