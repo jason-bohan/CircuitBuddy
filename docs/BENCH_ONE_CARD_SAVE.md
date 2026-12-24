@@ -189,7 +189,9 @@ sibling WAVs and numeric slot prefixes unchanged:
 node tools/inspect_buddy_archive.mjs verify-takes "/path/to/copied-pack/PCM/01_CB Parts 06-0001.wav"
 ```
 
-The command checks each recorded take against its zero-based native slot
+The command first requires the archive's canonical slot/project/generation
+filename and matching embedded generation, with no duplicate archive slot
+or project/generation. It then checks each recorded take against its zero-based native slot
 (`00_` to `127_`), exact byte length, CRC32 of the whole WAV, and the canonical
 48 kHz, mono, 16-bit PCM wrapper. It reports **OK**, **MISSING**,
 **AMBIGUOUS** (duplicate slot prefix), **CHANGED** or **INVALID**. It never
@@ -200,6 +202,26 @@ archive with no references is not proof of a complete backup. This checks
 only the recorded assigned-Resample takes, not the native project, other
 samples, live hardware, or playback. Verify both saved generations if
 available; the command does not select a generation or restore anything.
+
+To audit **every present standalone save generation** in one copied pack,
+including the retained rollback generation, use:
+
+```sh
+node tools/inspect_buddy_archive.mjs verify-pack "/path/to/copied-pack/PCM"
+```
+
+This inventories named CB Parts by project, generation and native slot. It
+checks each archive's filename/header identity and decodes it, then checks
+all recorded assigned-take references using the same size, CRC and WAV
+wrapper checks. Duplicate slots/generations, malformed or unreadable named
+archives, and incorrect takes fail the audit; it continues to report the
+remaining candidates. Exit 0 means all **present named** generations and
+recorded references passed, 1 means a candidate or reference failed or no
+named archive was found, and 2 means incorrect usage. An old archive without
+references is reported explicitly. It cannot prove which project a renamed
+archive originally belonged to, that any absent project/generation was backed
+up, which generation the hardware will recall, or that the entire card is
+complete. This is a read-only inventory of a copy, not a restore.
 
 
 To compare two copied archives before a rehearsal:
