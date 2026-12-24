@@ -1,5 +1,6 @@
 // Inspect a local copy of a Buddy archive. No project, device or card is changed.
-import {closeSync, constants, fstatSync, openSync, readSync} from "node:fs";
+import {closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync} from "node:fs";
+import {basename, dirname, join, resolve} from "node:path";
 import {isDeepStrictEqual as same} from "node:util";
 import {decodePhraseWave} from "../web/jacquard-live.js";
 import {ENGINES} from "../web/mixer-feed.js";
@@ -7,16 +8,18 @@ import {isStandalonePartsWave, decodeStandaloneParts} from "../web/standalone-pa
 
 const MAX_ARCHIVE=16*1024*1024;
 const usage="Usage: node tools/inspect_buddy_archive.mjs <copied-archive.wav>\n"+
-  "       node tools/inspect_buddy_archive.mjs compare <first-copy.wav> <second-copy.wav>";
+  "       node tools/inspect_buddy_archive.mjs compare <first-copy.wav> <second-copy.wav>\n"+
+  "       node tools/inspect_buddy_archive.mjs verify-takes <archive-in-copied-PCM-folder.wav>";
 const limits="Not checked: native Rhythm project, referenced samples or audio playback.";
 
-function readLocalFile(path){
+function readLocalFile(path,expectedSize=null){
   // O_NONBLOCK prevents waiting for a FIFO. Reject all non-regular inputs.
   const fd=openSync(path,constants.O_RDONLY|constants.O_NONBLOCK);
   try{
     const stat=fstatSync(fd),{size}=stat;
     if(!stat.isFile())throw Error("Use a regular local file copied off the card.");
     if(size>MAX_ARCHIVE)throw Error("This offline inspector accepts archives up to 16 MiB.");
+    if(expectedSize!==null && size!==expectedSize)throw Error("File size changed during inspection.");
     const bytes=Buffer.alloc(size);
     let offset=0;
     while(offset<size){
@@ -145,6 +148,69 @@ function compareStandalone(first,second){
     `Generation: ${first.generation} → ${second.generation} (not project content).`,...edits,limits].join("\n")};
 }
 
+// CRC of the complete original WAV, including its header, as in the
+// firmware's verified SD SAVE. No audio decoding or output.
+function savedTakeCrc(bytes){
+  let state=-1;
+  for(const byte of bytes){
+    state^=byte;
+    for(let bit=0;bit<8;bit++)state=(state>>>1)^(0xedb88320&-(state&1));
+  }
+  return (state^-1)>>>0;
+}
+function savedTakeWrapper(bytes){
+  // Exact canonical 44-byte PCM wrapper emitted by rs_file_byte().
+  return bytes.length>=46 && !(bytes.length&1) &&
+    bytes.toString("latin1",0,4)==="RIFF" && bytes.readUInt32LE(4)===bytes.length-8 &&
+    bytes.toString("latin1",8,16)==="WAVEfmt " && bytes.readUInt32LE(16)===16 &&
+    bytes.readUInt16LE(20)===1 && bytes.readUInt16LE(22)===1 &&
+    bytes.readUInt32LE(24)===48000 && bytes.readUInt32LE(28)===96000 &&
+    bytes.readUInt16LE(32)===2 && bytes.readUInt16LE(34)===16 &&
+    bytes.toString("latin1",36,40)==="data" && bytes.readUInt32LE(40)===bytes.length-44;
+}
+function verifyTakes(archive){
+  const path=resolve(archive),folder=dirname(path);
+  if(basename(folder).toUpperCase()!=="PCM" || !lstatSync(folder).isDirectory())
+    throw Error("Use the archive in its copied pack PCM directory, not a loose archive or a live card.");
+  if(!lstatSync(path).isFile())throw Error("Use a regular archive file, not a link.");
+  const {format,saved}=decode(readLocalFile(path));
+  if(format!=="cbpt")throw Error("verify-takes requires standalone CB Parts (cbpt), not a bridge archive.");
+  const refs=(saved.refs??[]).filter(Boolean),names=readdirSync(folder);
+  const lines=[`Standalone CB Parts generation ${saved.generation}: copied PCM take checks`];
+  let ok=true;
+  for(const ref of refs){
+    const label=`Track ${ref.track} · slot ${ref.slot}: `;
+    // Slot numbers are zero-based native PCM filename prefixes (00–127).
+    // Count aliases too: a duplicate slot is ambiguous even if one is correct.
+    const matches=names.filter(name=>{
+      const m=/^(\d+)_/.exec(name);
+      return m!==null && Number(m[1])===ref.slot;
+    });
+    let status;
+    if(!matches.length)status="MISSING";
+    else if(matches.length!==1)status="AMBIGUOUS · duplicate slot prefix";
+    else if(!matches[0].startsWith(String(ref.slot).padStart(2,"0")+"_") ||
+            !/\.wav$/i.test(matches[0]))status="INVALID · noncanonical slot filename";
+    else try{
+      const candidate=join(folder,matches[0]),stat=lstatSync(candidate);
+      if(!stat.isFile())status="INVALID · expected a regular WAV file";
+      else if(stat.size!==ref.size)status="CHANGED · byte size differs";
+      else{
+        const wav=readLocalFile(candidate,ref.size);
+        if(savedTakeCrc(wav)!==ref.crc32)status="CHANGED · CRC32 differs";
+        else if(!savedTakeWrapper(wav))status="INVALID · saved-take WAV wrapper";
+        else status="OK · size and CRC32 match";
+      }
+    }catch{status="INVALID · WAV unreadable";}
+    lines.push(label+status);
+    if(!status.startsWith("OK"))ok=false;
+  }
+  if(!refs.length)lines.push("No saved take references in this archive; no WAVs verified.");
+  else lines.push(ok?"All referenced takes verified in this copied PCM directory.":"Referenced takes incomplete or changed.");
+  lines.push("Not checked: native Rhythm project, other pack samples, live hardware or audio playback.");
+  return {status:ok?0:1,report:lines.join("\n")};
+}
+
 function readSide(path,side){
   try{return decode(readLocalFile(path));}
   catch(error){throw Error(side+" archive: "+errorMessage(error));}
@@ -154,10 +220,10 @@ function errorMessage(error){
 }
 
 const args=process.argv.slice(2);
-const comparative=args[0]==="compare";
+const comparative=args[0]==="compare",verify=args[0]==="verify-takes";
 const validPath=path=>!path.startsWith("-");
 if(args.length===1&&args[0]==="--help")console.log(usage);
-else if(!(comparative?args.length===3&&args.slice(1).every(validPath):args.length===1&&validPath(args[0]))){
+else if(!(comparative?args.length===3&&args.slice(1).every(validPath):verify?args.length===2&&validPath(args[1]):args.length===1&&validPath(args[0]))){
   console.error(usage);
   process.exitCode=2;
 }else try{
@@ -165,6 +231,10 @@ else if(!(comparative?args.length===3&&args.slice(1).every(validPath):args.lengt
     const first=readSide(args[1],"First"),second=readSide(args[2],"Second");
     if(first.format!==second.format)throw Error("Cannot compare standalone cbpt and bridge cbSQ as equivalent projects; inspect each separately.");
     const {status,report}=first.format==="cbpt"?compareStandalone(first.saved,second.saved):compare(first.saved,second.saved);
+    console.log(report);
+    process.exitCode=status;
+  }else if(verify){
+    const {status,report}=verifyTakes(args[1]);
     console.log(report);
     process.exitCode=status;
   }else console.log(inspect(readLocalFile(args[0])));
