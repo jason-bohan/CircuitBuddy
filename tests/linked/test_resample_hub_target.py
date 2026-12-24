@@ -126,6 +126,41 @@ class ResampleHubTarget(unittest.TestCase):
         self.assertNotEqual(c.card.samples[20], original)
         self.assertTrue(all(c.card.samples[i] == item for i, item in before.items()))
 
+    def test_changed_local_redo_number_before_first_save_is_not_overwritten(self):
+        for full in (False, True):
+            with self.subTest(full=full):
+                c = self.picker()
+                self.save(c, dict(c.card.samples))
+                # The previous local SAVE verified Take 01. Before the
+                # next chooser opens, the same slot holds a different take.
+                replacement = ("03_CB Take 07.wav", wav([0]*64))
+                c.card.samples[3] = replacement
+                if full:
+                    for i in range(128):
+                        if i not in c.card.samples:
+                            c.card.samples[i] = (f"{i:02}_Occupied.wav", wav([0]*16))
+                before = dict(c.card.samples)
+                writes, written = len(c.card.writes), len(c.card.written)
+                self.make_take(c, key=11)
+                pick = c.fm1_value("take_pick")
+                c.fm1_tap("SAVE"); c.pump(5000)
+                if full:
+                    self.assertEqual(c.card.samples, before, "full pack default must not overwrite")
+                    self.assertEqual(pick, 255)
+                    self.assertEqual(len(c.card.writes), writes)
+                    self.assertEqual(len(c.card.written), written)
+                    self.assertEqual(c.card.samples, before)
+                    self.assertEqual(c.fm1_value("take_phase"), 2)
+                    # A deliberate replacement remains available.
+                    c.fm1_turn("SELECT", 1); c.pump(100)
+                    c.fm1_tap("SAVE"); c.pump(5000)
+                    self.assertEqual(c.card.written[written:], [(3, "03_CB Take 07.wav", True)])
+                else:
+                    self.assertEqual(c.card.samples[3], replacement, "changed occupant must survive default SAVE")
+                    self.assertEqual(pick, 0)
+                    self.assertEqual(c.card.written[written:], [(4, "04_CB Take 08.wav", True)])
+                    self.assertTrue(all(c.card.samples[i] == item for i, item in before.items()))
+
     def test_same_slot_replacement(self):
         c, neighbors, old = self.replacement()
         self.assertNotEqual(self.save(c, neighbors), old)

@@ -35,7 +35,7 @@ enum { RS_IDLE, RS_READING, RS_PICK, RS_BEGIN, RS_HEADER, RS_STREAM, RS_BLOCK_AC
 static struct {
     uint8_t phase,count,pick,empty,newnum,target,targetnum,track,pack,project;
     uint8_t slot[RS_MAX],num[RS_MAX];
-    uint8_t last_pack,last_slot,have_last;
+    uint8_t last_pack,last_slot,last_num_plus1; /* 0: no verified local redo */
     uint8_t grp[7],glen,gi,maxnum,pending;
     uint8_t target_new,target_match; /* second listing: 0 absent, 1 matches, 2 refused */
     uint8_t block,reuse; /* 1 picker offers verified binding, 2 checking it */
@@ -81,6 +81,14 @@ static int rs_recheck_valid(void){
     return r[0]==rs.target+1u && rs.size==rs_ref_size(r) && rs.crc==~rs_ref_crc(r);
 }
 
+/* A slot can be occupied by a different named CB Take between saves.
+   The implicit local redo is for the last verified pack/slot/number,
+   not whichever new occupant happens to be offered in that slot. */
+static int rs_last_matches(unsigned id,unsigned num){
+    return rs.track==TRACK_LOCAL && rs.last_pack==rs.pack &&
+        id==rs.last_slot && rs.last_num_plus1==num+1u;
+}
+
 /* ---- listing: "NN_CB Take MM.wav" ---- */
 static int rs_number(const uint8_t *s,unsigned len){
     unsigned i=0;
@@ -121,7 +129,7 @@ static void rs_name(unsigned id,const uint8_t *s,unsigned len){
        Keep the verified local redo entry even if it is past that list. */
     unsigned k=rs.count;
     if(k<RS_MAX)rs.count++;
-    else if(rs.track==TRACK_LOCAL && rs.have_last && rs.last_pack==rs.pack && id==rs.last_slot)k=RS_MAX-1;
+    else if(rs_last_matches(id,(unsigned)num))k=RS_MAX-1;
     else return;
     rs.slot[k]=(uint8_t)id;rs.num[k]=(uint8_t)num;
 }
@@ -201,8 +209,8 @@ static void rs_list_done(void){
     /* An assigned take can be referenced by saved projects other than this
        one (including either backup generation). Never default to replacing
        one. Only an explicitly verified local sampler write enables redo. */
-    if(rs.track==TRACK_LOCAL && rs.have_last && rs.last_pack==direct.pack)
-        for(unsigned k=0;k<rs.count;k++)if(rs.slot[k]==rs.last_slot)rs.pick=(uint8_t)(k+(rs.empty<128));
+    for(unsigned k=0;k<rs.count;k++)if(rs_last_matches(rs.slot[k],rs.num[k]))
+        rs.pick=(uint8_t)(k+(rs.empty<128));
     rs.phase=RS_PICK;rs_describe();
 }
 
@@ -357,7 +365,8 @@ static int rs_verify_done(void){
         cb_copy(cb_save_status,sizeof cb_save_status,(const uint8_t *)"Saved slot verified",20);
         direct_status("Saved take verified");cb_dirty=1;return 1;
     }
-    rs.last_pack=rs.pack;rs.last_slot=rs.target;rs.have_last=rs.track==TRACK_LOCAL;
+    rs.last_pack=rs.pack;rs.last_slot=rs.target;
+    rs.last_num_plus1=rs.track==TRACK_LOCAL?(uint8_t)(rs.targetnum+1u):0;
     /* Bind only the exact verified bytes of this current assigned take,
        with an applied project at confirmation AND verification. */
     if(rs.track<6 && track_kind[rs.track]==3 && rs_take_unchanged() &&
