@@ -84,7 +84,7 @@ class StandalonePartsInspector(unittest.TestCase):
         self.assertEqual(c.fm1_value("take_phase"), 2)
         c.fm1_tap("SAVE"); c.pump(5000)
         self.assertEqual(len(c.card.written), 1, c.hub_log_text())
-        take_slot, _, verified = c.card.written[0]
+        take_slot, take_name, verified = c.card.written[0]
         self.assertTrue(verified)
         wav = c.card.samples[take_slot][1]
         c.rhythm_tap(9); c.pump(250)
@@ -94,7 +94,9 @@ class StandalonePartsInspector(unittest.TestCase):
         self.assertTrue(verified)
         self.assertIn("CB Parts", name)
         with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder, name)
+            pcm = Path(folder, "PCM")
+            pcm.mkdir()
+            path = pcm / name
             path.write_bytes(c.card.samples[parts_slot][1])
             result = subprocess.run(["node", str(ROOT/"tools/inspect_buddy_archive.mjs"), str(path)],
                                     capture_output=True, text=True, timeout=10, check=False)
@@ -103,6 +105,31 @@ class StandalonePartsInspector(unittest.TestCase):
             self.assertIn(f"slot {take_slot}, {len(wav)} bytes, CRC32 {zlib.crc32(wav):08x}", result.stdout)
             self.assertIn("their audio files and CRCs are not checked", result.stdout)
             self.assertEqual(path.read_bytes(), c.card.samples[parts_slot][1])
+            def verify():
+                return subprocess.run(["node", str(ROOT/"tools/inspect_buddy_archive.mjs"),
+                                       "verify-takes", str(path)], capture_output=True,
+                                      text=True, timeout=10, check=False)
+
+            take = pcm / take_name
+            result = verify()
+            self.assertEqual(result.returncode, 1, result.stdout+result.stderr)
+            self.assertIn("MISSING", result.stdout)
+            take.write_bytes(wav)
+            result = verify()
+            self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
+            self.assertIn(f"slot {take_slot}: OK", result.stdout)
+            self.assertEqual(take.read_bytes(), wav)
+            # Same name and length, different PCM bytes: not a verified backup.
+            altered = bytearray(wav)
+            altered[-1] ^= 1
+            take.write_bytes(altered)
+            result = verify()
+            self.assertEqual(result.returncode, 1, result.stdout+result.stderr)
+            self.assertIn("CHANGED · CRC32 differs", result.stdout)
+            self.assertEqual(take.read_bytes(), altered)
+            self.assertEqual(path.read_bytes(), c.card.samples[parts_slot][1])
+            self.assertEqual(set(pcm.iterdir()), {path, take})
+
 
 
 if __name__ == "__main__":

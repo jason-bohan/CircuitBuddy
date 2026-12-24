@@ -169,12 +169,31 @@ of the engine currently loaded. Exit code 0 means the selected decoder
 accepted the file, 1 means it could not be read or decoded (maximum 16 MiB),
 and 2 means incorrect command usage.
 
-This does not open MIDI ports, modify the copied WAV, check the live Rhythm
-project, resolve referenced pack samples or play audio. It does not repair,
-restore, import between the bridge and dock, or prove a physical restart will
-recover the whole song. Standalone take references do not contain audio; the
-inspector does not open or validate the referenced WAV or replace a whole-card
-backup.
+The default inspection does not open MIDI ports, modify the copied WAV, check
+the live Rhythm project, resolve referenced pack samples or play audio. It
+does not repair, restore, import between the bridge and dock, or prove a
+physical restart will recover the whole song. Standalone take references do
+not contain audio; keep the whole-card backup.
+
+For standalone parts, check the actual saved-take files separately. Point at
+the archive **inside its original pack's copied `PCM` folder**, with the
+sibling WAVs and numeric slot prefixes unchanged:
+
+```sh
+node tools/inspect_buddy_archive.mjs verify-takes "/path/to/copied-pack/PCM/01_CB Parts 06-0001.wav"
+```
+
+The command checks each recorded take against its zero-based native slot
+(`00_` to `127_`), exact byte length, CRC32 of the whole WAV, and the canonical
+48 kHz, mono, 16-bit PCM wrapper. It reports **OK**, **MISSING**,
+**AMBIGUOUS** (duplicate slot prefix), **CHANGED** or **INVALID**. It never
+searches another pack or alters files. Exit 0 means every recorded reference
+matched, or there were explicitly no references to check; 1 means one or more
+references failed or the archive was invalid, 2 means incorrect usage. An old
+archive with no references is not proof of a complete backup. This checks
+only the recorded assigned-Resample takes, not the native project, other
+samples, live hardware, or playback. Verify both saved generations if
+available; the command does not select a generation or restore anything.
 
 
 To compare two copied archives before a rehearsal:
