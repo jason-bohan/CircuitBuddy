@@ -1380,6 +1380,14 @@ static void cb_input(void){
     }
     touch_poll();uint32_t keys=touch_keys();
     hf_retired_keys&=keys; /* a held key must not reattack Formant on a new view or link after route retirement */
+    /* Naming owns the input surface. Retire sounding local touch keys through
+     * the normal release paths and quarantine every press seen during naming
+     * until that physical key rises, even after confirm or cancel. USB polling
+     * and other pads' normal input ownership are unchanged. */
+    static uint32_t naming_keys;
+    naming_keys&=keys;
+    if(naming)naming_keys=keys;
+    keys&=~naming_keys;
     for(unsigned k=0;k<27;k++)if(keys&(1u<<k))cb_velocity[k]=touch_vel(k);
     bp_input(plat_enc(EN_PRESET),keys,!mixer_open && !vz_is_open() && !t2_pick_phase && !modal_input && !cb_track_fx && !cb_arp_is_open());
     cb_panel_synth_keys(keys);

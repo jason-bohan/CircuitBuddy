@@ -5,10 +5,8 @@ import unittest
 from pathlib import Path
 
 from PIL import Image
-
 from test_chord_engine import run
 from test_fm1_mvp import HOST
-
 
 OPEN = ["press HOME", "tap SAVE", "release HOME", "expect song_open 1"]
 
@@ -58,6 +56,25 @@ class SongNameSession(unittest.TestCase):
                    "tap FX", "tap EDIT", "expect song_open 1",
                    "press HOME", "wait 800", "release HOME", "expect song_open 0",
                    "expect cb_scan 52", "expect cb_page 0", title_hash(""))
+
+    def test_touch_press_during_naming_does_not_play_or_retrigger_on_exit(self):
+        self.drive(*OPEN, "out", "key 7 down", "wait 40",
+                   "expect_no_out USB 9E 3C 64", "tap SEL", "tap SAVE",
+                   "expect song_open 0", title_hash("A"), "wait 80",
+                   "expect_no_out USB 9E 3C 64", "out",
+                   "key 7 up", "wait 30", "expect_no_out USB 8E 3C 00",
+                   "key 7 down", "wait 40", "expect_out USB 9E 3C 64",
+                   "key 7 up", "wait 30", "expect_out USB 8E 3C 00")
+
+    def test_held_note_is_released_on_entry_and_quarantined_through_cancel(self):
+        self.drive("key 7 down", "wait 40", "expect_out USB 9E 3C 64", "out",
+                   *OPEN, "wait 40", "expect_out USB 8E 3C 00", "out",
+                   "key 0 down", "wait 40", "expect_no_out USB 9E 35 64",
+                   "tap HOME", "expect song_open 0", "wait 80",
+                   "expect_no_out USB 9E 3C 64", "expect_no_out USB 9E 35 64",
+                   "key 7 up", "key 0 up", "wait 30", "out",
+                   "key 0 down", "wait 40", "expect_out USB 9E 35 64",
+                   "key 0 up", "wait 30", "expect_out USB 8E 35 00")
 
     def test_k4_switches_views_without_changing_the_edit(self):
         with tempfile.TemporaryDirectory() as tmp:

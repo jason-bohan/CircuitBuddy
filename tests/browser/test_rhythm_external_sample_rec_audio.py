@@ -1,6 +1,8 @@
 """External Sample Rec captures a synthetic microphone, never the user's input."""
+import itertools
 import math
 import os
+import statistics
 import struct
 import tempfile
 import threading
@@ -16,6 +18,12 @@ from test_rhythm_mixer_mute_audio import QuietServer
 @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_MIXER_TEST") == "1", "opt-in Chromium Rhythm test")
 class RhythmExternalSampleRec(unittest.TestCase):
     def test_permission_cancel_audition_and_download(self):
+        self._permission_cancel_audition_and_download()
+
+    def test_source_gap_preserved_without_misreporting_pitch(self):
+        self._permission_cancel_audition_and_download(inject_gap=True)
+
+    def _permission_cancel_audition_and_download(self, inject_gap=False):
         from playwright.sync_api import expect, sync_playwright
 
         web = Path(__file__).resolve().parents[2] / "web"
@@ -45,10 +53,49 @@ class RhythmExternalSampleRec(unittest.TestCase):
                           if(this.buffer?.numberOfChannels===2)probe.preview=this.buffer;
                           return start.apply(this,args);
                         };
+                        // Independently tap the real fake microphone *before*
+                        // CircuitBuddy's capture processor. A heavily scheduled
+                        // browser may deliver silent 10/20 ms input blocks.
+                        const add=AudioWorklet.prototype.addModule;
+                        AudioWorklet.prototype.addModule=async function(url,...args){
+                          const result=await add.call(this,url,...args);
+                          if(String(url).includes("rhythm-resample-worklet.js")){
+                            const code=`class SourceProbe extends AudioWorkletProcessor {
+                              constructor(){
+                                super();this.samples=new Float32Array(sampleRate*8);this.frames=0;
+                                this.port.onmessage=()=>{
+                                  const snapshot=this.samples.slice(0,this.frames);
+                                  this.port.postMessage(snapshot,[snapshot.buffer]);
+                                  this.samples=null;
+                                };
+                              }
+                              process([input],[output]){
+                                if(!this.samples)return false;
+                                const n=Math.min(output[0].length,this.samples.length-this.frames);
+                                for(let i=0;i<n;i++)this.samples[this.frames++]=input?.[0]?.[i]??0;
+                                return true;
+                              }
+                            };registerProcessor("cb-test-source-probe", SourceProbe);`;
+                            const path=URL.createObjectURL(new Blob([code],{type:"text/javascript"}));
+                            try{await add.call(this,path);}finally{URL.revokeObjectURL(path);}
+                          }
+                          return result;
+                        };
                         const input=AudioContext.prototype.createMediaStreamSource;
                         AudioContext.prototype.createMediaStreamSource=function(stream){
                           const source=input.call(this,stream);
-                          if(!probe.boost)return source;
+                          if(!probe.boost){
+                            let actual=source;
+                            if(probe.injectGap){
+                              // A deliberate input-side interruption provides
+                              // a deterministic regression for the flaky count.
+                              actual=this.createGain();source.connect(actual);probe.gapGain=actual;
+                            }
+                            const tap=new AudioWorkletNode(this,"cb-test-source-probe",{
+                              channelCount:1,channelCountMode:"explicit",outputChannelCount:[1]});
+                            actual.connect(tap);tap.connect(this.destination);probe.sourceTap=tap;
+                            return actual;
+                          }
                           const gain=this.createGain();
                           gain.gain.value=8;
                           source.connect(gain);
@@ -100,6 +147,7 @@ class RhythmExternalSampleRec(unittest.TestCase):
                     expect(slots.get_by_role("button", name="Slot 9: Empty")).to_be_visible()
 
                     page.evaluate('probe.mode="real"')
+                    page.evaluate("value=>{probe.injectGap=value;}", inject_gap)
                     record.click()
                     expect(record).to_have_accessible_name("Stop external recording")
                     expect(meter).to_be_visible(timeout=1800)
@@ -108,6 +156,13 @@ class RhythmExternalSampleRec(unittest.TestCase):
                     expect(page.locator("#sampleRecInputClip")).to_be_empty()
                     self.assertEqual(page.evaluate("probe.calls.length"), 3)
                     page.wait_for_timeout(620)
+                    if inject_gap:
+                        page.evaluate("""()=>{
+                          const node=probe.gapGain,start=node.context.currentTime+.015;
+                          node.gain.setValueAtTime(0,start);node.gain.setValueAtTime(1,start+.020);
+                          probe.gapDone=start+.050;
+                        }""")
+                        page.wait_for_function("probe.gapGain.context.currentTime>=probe.gapDone")
                     record.click()
                     clip = slots.get_by_role("button", name="Slot 9: External take 9")
                     expect(clip).to_be_visible()
@@ -122,6 +177,40 @@ class RhythmExternalSampleRec(unittest.TestCase):
                     peak = page.evaluate("Math.max(...probe.preview.getChannelData(0).slice(-12000).map(Math.abs))")
                     self.assertGreater(peak, .05)
 
+                    # Require the entire actual captured buffer to be a
+                    # contiguous, exact slice of the independently tapped
+                    # microphone input. This proves that real gap samples are
+                    # preserved, not inserted/deleted by our capture path.
+                    observed = page.evaluate("""async ()=>{
+                      const tap=probe.sourceTap;
+                      const source=await new Promise(resolve=>{
+                        tap.port.onmessage=e=>resolve(e.data);
+                        tap.port.postMessage("snapshot");
+                      });
+                      tap.disconnect();tap.port.close();
+                      const clip=probe.preview,left=clip.getChannelData(0),right=clip.getChannelData(1);
+                      let offset=-1;
+                      // The diagnostic tap connects first, at most a few
+                      // render quanta before the production recorder.
+                      for(let j=0;j<=Math.min(4096,source.length-left.length);j++){
+                        if(source[j]!==left[0])continue;
+                        let i=0;for(;i<left.length;i++)if(source[j+i]!==left[i]||left[i]!==right[i])break;
+                        if(i===left.length){offset=j;break;}
+                      }
+                      // Independent rendering of the exact audition buffer
+                      // gives the expected 48 kHz mono export, including gaps.
+                      const frames=Math.round(clip.length*48000/clip.sampleRate);
+                      const offline=new OfflineAudioContext(1,frames,48000);
+                      const node=offline.createBufferSource();node.buffer=clip;
+                      node.connect(offline.destination);node.start();
+                      const expected=(await offline.startRendering()).getChannelData(0);
+                      return {offset,sourceFrames:source.length,captureFrames:clip.length,
+                        expected:Array.from(expected,x=>Math.max(-32768,Math.min(32767,Math.round(x*32768))))};
+                    }""")
+                    self.assertGreaterEqual(observed["offset"], 0,
+                                            f"capture differed from input: source={observed['sourceFrames']}, "
+                                            f"capture={observed['captureFrames']}")
+
                     with page.expect_download() as transfer:
                         page.get_by_role("button", name="Download WAV").click()
                     download = transfer.value
@@ -131,9 +220,35 @@ class RhythmExternalSampleRec(unittest.TestCase):
                         frames = wav.getnframes()
                         pcm = [row[0] for row in struct.iter_unpack("<h", wav.readframes(frames))]
                     self.assertGreater(frames, 20000)
-                    tail = pcm[-12000:]
-                    freq = sum(a < 0 <= b for a, b in zip(tail, tail[1:])) * 4
+                    self.assertEqual(frames, len(observed["expected"]))
+                    self.assertLessEqual(max(abs(a-b) for a, b in zip(pcm, observed["expected"])), 1,
+                                         "WAV export must preserve every measured source frame after rate conversion")
+                    # Pitch is the typical local cycle length across the
+                    # entire actual take, not crossings per wall time (which
+                    # mislabels microphone silence as a pitch change).
+                    crossings = [i - a/(b-a) for i, (a, b) in enumerate(itertools.pairwise(pcm)) if a < 0 <= b]
+                    self.assertGreater(len(crossings), 150, "the fake microphone needs a substantial audible tone")
+                    periods = [b-a for a, b in itertools.pairwise(crossings)]
+                    freq = rate/statistics.median(periods)
                     self.assertAlmostEqual(freq, 750, delta=10)
+                    tail_crossings = [c for c in crossings if c >= frames-12000]
+                    crossing_rate = len(tail_crossings)*4
+                    if inject_gap:
+                        # Choose the 250 ms window around the measured gap;
+                        # a delayed Playwright click need not leave it in the
+                        # final window. The source match already proves it is
+                        # present in the actual input, not a capture artifact.
+                        gap = max(range(len(periods)), key=periods.__getitem__)
+                        start = max(0, min(frames-12000, int(crossings[gap]-6000)))
+                        gap_crossing_rate = 4*sum(start <= c < start+12000 for c in crossings)
+                        self.assertLess(gap_crossing_rate, 740,
+                                        "old wall-window pitch check must fail on the intentional gap")
+                        self.assertGreater(periods[gap]/rate, .018,
+                                           "the input gap must survive the real capture and export")
+                    if abs(crossing_rate-750)>10:
+                        print(f"Fake microphone gap: wall-window crossings {crossing_rate} Hz, "
+                              f"local pitch {freq:.1f} Hz, longest cycle {max(periods)/rate*1000:.1f} ms; "
+                              "captured and exported samples verified against source.", flush=True)
                     self.assertFalse(page.evaluate("Boolean(localStorage.getItem('circuitbuddy.pattern.v3'))"))
 
                     slot10 = slots.get_by_role("button", name="Slot 10: Empty")
