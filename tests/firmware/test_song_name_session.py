@@ -96,6 +96,29 @@ class SongNameSession(unittest.TestCase):
                    "release SAVE", "expect cb_page 0", title_hash(""),
                    *OPEN, "expect song_cursor 0")
 
+    def test_reported_recording_on_another_track_blocks_naming(self):
+        blocked = [*OPEN[:-1], "expect song_open 0"]
+        self.drive(sysex(74, 3, 7), sysex(65, 3, 7), sysex(110, 3, 7, 1),
+                   sysex(65, 0, 1), *blocked, title_hash(""),
+                   sysex(110, 3, 7, 0), *OPEN, "tap HOME")
+
+    def test_kit_recording_interrupts_edit_without_discarding_confirmed_draft(self):
+        self.drive(*OPEN, "tap SEL", "tap SAVE", title_hash("A"), *OPEN,
+                   "tap SEL", "expect song_cursor 2", sysex(62, 1),
+                   "wait 80", "expect song_open 0", title_hash("A"),
+                   *OPEN[:-1], "expect song_open 0", sysex(62, 0),
+                   *OPEN, "expect song_cursor 1", "tap HOME")
+
+    def test_kit_playback_and_replace_without_recording_do_not_block_naming(self):
+        self.drive(sysex(62, 12), *OPEN, "tap SEL", sysex(62, 8),
+                   "expect song_open 1", "tap SAVE", title_hash("A"))
+
+    def test_wts_recording_blocks_entry_until_idle(self):
+        roll = [0, 0, 0, 0, 0, 0, 1, *([0] * 32)]
+        # command + state + replace mode + bar bytes + cursor + carry + flag
+        self.drive(sysex(57, 1, 0, *roll), *OPEN[:-1], "expect song_open 0",
+                   sysex(57, 4, 0, *roll), *OPEN, "tap HOME")
+
     def test_k4_switches_views_without_changing_the_edit(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

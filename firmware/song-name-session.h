@@ -73,6 +73,19 @@ static void cb_song_context_changed(void){
     app_redraw();
 }
 
+/* Naming is not a recording control. Look at all observed capture owners,
+ * not just the currently displayed track's REC lamp. Never allocate a part
+ * or end a pass here; a native recording not reported to us is still unknown. */
+static int cb_song_recording_busy(void){
+    /* Kit bit 8 is ordinary transport, bit 4 is the replace preference. */
+    if(cb_record || track_capture || t2_capture_active || (cb_kit_flags&3u) ||
+       (cb_live_state>=HP_ARMED && cb_live_state<=HP_RECORDING))return 1;
+    for(unsigned i=0;i<6;i++)
+        if(cb_record_tracks[i].reported && cb_record_tracks[i].state)return 1;
+    struct hp_dir *d=hp_table(0);
+    return d && d->rec_slot && d->rec_state!=HP_IDLE;
+}
+
 static int cb_song_controls(uint32_t buttons,uint32_t push,int sel,int k1,int k2){
     const unsigned chord=(1u<<B_HOME)|(1u<<B_SAVE);
     if(!song_releasing && song_edit.state!=SONG_NAME_EDITING &&
@@ -84,10 +97,26 @@ static int cb_song_controls(uint32_t buttons,uint32_t push,int sel,int k1,int k2
         song_releasing=buttons!=0;
         return 1;
     }
+    if(cb_song_recording_busy()){
+        /* A remote REC notice can arrive during an edit. Cancel just the
+         * active edit, preserve the confirmed draft, and let REC/PLAY work
+         * again after the held naming controls have been released. */
+        if(song_edit.state==SONG_NAME_EDITING){
+            song_name_cancel(&song_edit,song_edit.epoch);
+            if(song_pads.active)song_held_on_exit|=song_keys_retire(&song_pads,song_pads.epoch);
+        }
+        song_releasing=buttons!=0;
+        static const char notice[]="Finish recording to name";
+        memcpy(cb_band,notice,sizeof notice);
+        cb_band_until=(plat_ms()+2600u)|1u;
+        cb_band_rev++;
+        app_redraw();
+        return 1;
+    }
     if(song_edit.state!=SONG_NAME_EDITING){
         if(live_packs_overlay || cb_module_view ||
            mixer_open || vz_is_open() || t2_pick_phase || cb_track_fx || cb_arp_is_open() ||
-           rs_picking() || rs_busy() || cb_record || track_capture){
+           rs_picking() || rs_busy()){
             /* Never fall through to an unrelated page SAVE. */
             song_releasing=1;
             return 1;
