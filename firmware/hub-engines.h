@@ -43,19 +43,36 @@ enum { HF_SRC_PANEL=0, HF_SRC_PAD=27, HF_SRC_PART=52, HF_SRC_COUNT=58,
        HN_DRUM_PAD=HF_SRC_COUNT,HN_DRUM_PART=HN_DRUM_PAD+25,
        HN_SRC_COUNT=HN_DRUM_PART+6*6 }; /* six distinct kit-part voice sets */
 static void hf_note(unsigned source,unsigned pitch,unsigned velocity);
+/* Local synth parts use the same independent sequencer gates as bridge notes.
+   The Rhythm keyboard is a live hand, never the sequencer's owner. */
+static int hub_local_synth(unsigned slot){
+    if(slot==1)return 1;
+    unsigned kind=track_kind[slot-2];
+    return kind==2 || (kind>=4 && kind<=7);
+}
 static void hub_note_scan(unsigned slot,unsigned pitch,unsigned velocity,unsigned scan,unsigned source){
     if(!velocity && hub_drum_release(slot,source))return; /* an old kit voice may outlive its engine assignment */
-    unsigned kind=slot==1?2u:track_kind[slot-2];
+    unsigned kind=slot==1?2u:track_kind[slot-2],part=source>=HF_SRC_PART;
     if(slot==7 && !kind){
         if(hub_formant_owns() || (!velocity && direct.parts_parked==PARTS_QUEUED && hub_formant_route()))hf_note(source,pitch,velocity);
     }   /* the Rhythm's Formant on Track 8 */
     else if(slot!=1 && kind==1)hub_drum(slot,pitch,velocity,source);
-    else if(slot==1 && track_two_bass_armed)bass_note(BASS_TRACK_TWO_SLOT,pitch,velocity,TRACK_TWO_BASS_OWNER);
-    else if(kind==4)bass_note(slot-2,pitch,velocity,2);
+    else if(slot==1 && track_two_bass_armed)bass_note(BASS_TRACK_TWO_SLOT,pitch,velocity,part?TRACK_TWO_BASS_OWNER:4);
+    else if(kind==4)bass_note(slot-2,pitch,velocity,part?2:4);
     else if(kind==3){if(velocity)track_trigger(slot-2,pitch,velocity);}
-    else if(kind){
-        if(kind==2 && velocity && pitch>=29 && pitch<=103)wts_hit_scan[slot-1][pitch-29]=(uint8_t)scan;
-        synth_arp_key(slot,kind,pitch,velocity,1);
+    else if(kind && pitch>=29 && pitch<=103){
+        if(kind==2 && velocity)wts_hit_scan[slot-1][pitch-29]=(uint8_t)scan;
+        if(!part)synth_arp_key(slot,kind,pitch,velocity,1);
+        else if(kind==2){
+            unsigned p=pitch-29;
+            if(slot==1)cb_seq_velocity[p]=(uint8_t)velocity;
+            else{
+                track_wts[slot-2].voices[p].velocity=(uint8_t)velocity;
+                if(velocity)cb_slot_voices[p]|=1u<<slot;else cb_slot_voices[p]&=~(1u<<slot);
+            }
+        }else if(kind==5)chord_note(slot-2,pitch,velocity,2);
+        else if(kind==6)fm_note(slot-2,pitch,velocity,2);
+        else if(kind==7)organ_key(slot-2,pitch,velocity,2);
     }
 }
 static void hub_note(unsigned slot,unsigned pitch,unsigned velocity,unsigned source){hub_note_scan(slot,pitch,velocity,0,source);}
@@ -91,6 +108,7 @@ static void hub_choose(void){
     if(slot==7 && hub_track8_is_formant()){hub_formant_open();return;}
     if(kind>7)return;
     hub_release();
+    if(track_kind[slot-2]!=kind)hp_retire_local(slot);
     cb_assign_track(slot,kind);
     hub_focus=(uint8_t)slot;
     cb_focus_slot(slot,kind);
