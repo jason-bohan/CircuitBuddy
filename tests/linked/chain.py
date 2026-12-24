@@ -14,8 +14,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
-from rhythm_card import SyntheticCard  # noqa: E402
-from rhythm_standin import RhythmStandin  # noqa: E402
+from rhythm_card import SyntheticCard
+from rhythm_standin import RhythmStandin
 
 BUILD = ROOT / "platform/fm1-base/tools/build.py"
 # The test hub: CB_LINKED_HUB=1 runs every Chain with the FM-1 hosting the Rhythm, as on the
@@ -44,7 +44,7 @@ def node_ok():
     node = shutil.which("node")
     if not node:
         return False
-    version = subprocess.run([node, "--version"], capture_output=True, text=True).stdout.strip()
+    version = subprocess.run([node, "--version"], check=False, capture_output=True, text=True).stdout.strip()
     return int(version.lstrip("v").split(".")[0] or 0) >= 26
 
 
@@ -60,7 +60,7 @@ def build_serve_host(folder, hub=None):
     companion = Path(folder) / "rhythm-companion"
     companion.mkdir()
     shutil.copy2(ROOT / "rhythm-companion/drum-engine.c", companion / "drum-engine.c")
-    result = subprocess.run([sys.executable, str(build), str(app), "--host"], cwd=ROOT,
+    result = subprocess.run([sys.executable, str(build), str(app), "--host"], check=False, cwd=ROOT,
                             env={**os.environ, "FM1B_COMPANION": "1"}, capture_output=True, text=True, timeout=180)
     if result.returncode:
         raise AssertionError(result.stdout + result.stderr)
@@ -69,6 +69,29 @@ def build_serve_host(folder, hub=None):
     subprocess.run(["cc", "-shared", "-fPIC", "-O2", "-o", str(shim),
                     str(ROOT / "tests/linked/fm1_midi_line_buffer.c"), "-ldl"], check=True, timeout=60)
     return app / "build/host/circuitbuddy_host", shim
+
+
+def grid_kit_beacons(ending="idle"):
+    """Actual shipped Grid kit state words, isolated from other guest outputs.
+
+    Deliberately take AF112 only, not realtime MIDI or view-navigation words.
+    This tests the accepted playing bit independently of host clock routing.
+    """
+    r = RhythmStandin()
+    r.tap(8); r.tap(0); r.frame()
+    messages = r.clock(1) + r.clock(2, 0) + r.frame()
+    if ending == "idle":
+        messages += r.clock(3) + r.frame()
+    elif ending == "exit":
+        messages += r.tap(1) + r.frame()
+    elif ending != "running":
+        raise ValueError(ending)
+    result = [m for m in messages if m[:2] == [0xaf, 112]]
+    expected = [[0xaf, 112, 24]]
+    if ending != "running":
+        expected += [[0xaf, 112, 16 if ending == "idle" else 0]]
+    assert result == expected, result
+    return result
 
 
 def lane_storage(notes=None, pack=7, project=5):

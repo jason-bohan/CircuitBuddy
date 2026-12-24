@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from chain import Chain, build_serve_host
+from chain import Chain, build_serve_host, grid_kit_beacons
 from hub_walkthrough import CB_FILES, CB_PACKS, CB_RESAMPLE, CB_SYNTH, CB_WAVE
 from rhythm_card import FILE, wav
 
@@ -298,6 +298,12 @@ class HubRegionCopy(unittest.TestCase):
         self.assertEqual(c.card.writes, [])
 
     def test_start_stop_before_old_copy_footer_never_publishes_take(self):
+        self.guard_copy_footer(False)
+
+    def test_actual_kit_playing_edge_retires_copy_footer(self):
+        self.guard_copy_footer(True)
+
+    def guard_copy_footer(self, kit):
         c = self.resample()
         old = self.take(c)
         self.overview(c); self.select(c)
@@ -316,7 +322,10 @@ class HubRegionCopy(unittest.TestCase):
         c.fm1_tap("SEL"); c.pump(100)
         self.assertTrue(held)
         c.card.answer = answer
-        c._hub_in([0xfa]); c._hub_in([0xfc])
+        if kit:
+            for msg in grid_kit_beacons():c._hub_in(msg)
+        else:
+            c._hub_in([0xfa]); c._hub_in([0xfc])
         for packet in held:
             c._hub_in(packet)
         c.pump(350)
@@ -324,7 +333,7 @@ class HubRegionCopy(unittest.TestCase):
         self.assertEqual(c.fm1_value("cb_page"), CB_OVERVIEW)
         self.assertFalse(c.card.session)
         self.assertEqual(c.fm1_value("lib_page_leased"), 1)
-        c._hub_in([0xf8]); c.pump(20)
+        if not kit:c._hub_in([0xf8]); c.pump(20)
         c.fm1_tap("SEL"); c.pump(600)
         self.assertEqual(c.fm1_value("cb_page"), CB_RESAMPLE)
         self.assertEqual(self.take(c), (320, self.pcm_hash(PCM[320:640]), PCM[320], PCM[639]))

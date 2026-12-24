@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from chain import Chain, build_serve_host
+from chain import Chain, build_serve_host, grid_kit_beacons
 from rhythm_card import FILE
 from test_kit_chain import CARD, title_hash
 
@@ -135,6 +135,48 @@ class HubWaveReadClock(unittest.TestCase):
         self.assertEqual(c.fm1_value("direct_title"), title_hash("Snare.wav"))
         self.assertEqual(c.fm1_value("direct_view"), 1)
         self.assertEqual(c.card.writes, [])
+
+    def test_actual_kit_playing_edge_retires_wave_or_kit_reply(self):
+        for i,stage in enumerate(("wave","kit")):
+            with self.subTest(stage=stage):
+                if i:self.setUp()
+                c=self.c;answer=c.card.answer;held=[]
+                def pause(msg,answer=answer,held=held,stage=stage,c=c):
+                    replies=answer(msg)
+                    if stage=="wave" and msg[:8]==PREFIX+[1] and msg[16:19]==[5,7,1]:
+                        held.extend(m for m in replies if m[:8]==PREFIX+[3])
+                        c.card.answer=answer
+                        return [m for m in replies if m[:8]!=PREFIX+[3]]
+                    if stage=="kit" and msg[:10]==PREFIX+[11,5,7]:
+                        held.append(replies[-1])
+                        c.card.answer=answer
+                        return replies[:-1]
+                    return replies
+                c.card.answer=pause
+                self.tap(2 if stage=="wave" else 1,kit=stage=="kit")
+                c.pump(300)
+                self.assertTrue(held,c.hub_log_text(30))
+                self.assertTrue(c.card.session)
+                c.card.answer=answer
+                start=len(c.hub_log)
+                for msg in grid_kit_beacons()+held:c._hub_in(msg)
+                c.pump(100)
+                if stage=="wave":
+                    self.assertNotEqual(c.fm1_value("direct_view"),1)
+                else:
+                    self.assertEqual(c.fm1_value("dock_kit_ready"),0)
+                self.assertFalse(c.card.session)
+                c.pump(1800)
+                if stage=="wave":
+                    self.assertEqual(c.fm1_value("direct_view"),1)
+                    self.assertEqual(c.fm1_value("direct_title"),title_hash("Snare.wav"))
+                    self.assertEqual(c.card.reads.count((5,7,1)),2)
+                else:
+                    self.assertEqual(c.fm1_value("dock_kit_ready"),1)
+                    self.assertEqual(c.fm1_value("dock_kit_name0"),title_hash("Kick.wav"))
+                    self.assertTrue(any(m[:10]==PREFIX+[11,5,7] for _,way,m in c.hub_log[start:] if way=="F->R"))
+                self.assertEqual(c.card.writes,[])
+                c.close()
 
     def test_actual_grid_gesture_does_not_open_sd_during_clock(self):
         c = self.c

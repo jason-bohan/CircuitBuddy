@@ -890,6 +890,37 @@ static void direct_poll_link(unsigned lost){
         direct_begin(DR_SETTINGS);
     }
 }
+/* Both realtime transport and an accepted Buddy Grid playing report are
+   unsafe edges. Cancel the pre-header/read work now; later idle reports
+   or file replies in this same USB drain cannot revive it. This does not
+   generate a transport event, and never treats a kit view exit as Stop. */
+static void direct_playing_edge(void){
+    if(!lib_playing())return;
+    if(direct_wave_job())direct_wave_defer();
+    /* Retire the actual in-flight read/pre-header lease, not the
+       final transport level. These gates cannot advance writes
+       already past their header. A later Stop cannot revive it. */
+    /* A library replacement may already have a lease while its
+       OPEN waits for the quiet window. Poll before changing pages
+       so it is retired here even when direct.job is still IDLE. */
+    lib_poll();
+    /* Change Sample also owns a chooser even without a read lease.
+       Stop cannot revive an idle chooser or its pending assignment. */
+    if(direct.swap_active)direct_swap_retire();
+    if(direct.job==DR_PLAY_NAMES)direct_play_defer();
+    else if(direct.job==DR_KNOB_READ && !bp_ks.verify)bp_store_defer_read();
+    else if(direct.job>=DR_KNOB_READ && direct.job<=DR_KNOB_WRITE)bp_store_clock_gate();
+    else if((direct.job>=DR_TAKE_SETTINGS && direct.job<=DR_TAKE_WRITE) ||
+            direct.job==DR_TAKE_VERIFY)rs_clock_gate();
+    else if(direct.job>=DR_PART_SETTINGS && direct.job<=DR_PART_WRITE)hpf_retire_clock_read();
+    else if(direct.job==DR_IDLE){
+        /* A confirmed SAVE can be queued while old replies drain.
+           It is still cancellable, even before its OPEN is sent. */
+        bp_store_clock_gate();
+        rs_clock_gate();
+        hpf_retire_clock_read();
+    }
+}
 static int hub_mixer_event(unsigned status,unsigned key,unsigned v);
 static void hub_formant_cc(unsigned status,unsigned cc,unsigned v);
 static int direct_event(uint32_t pkt){
@@ -905,35 +936,8 @@ static int direct_event(uint32_t pkt){
            evidence. Its own Stop (including pending send) gates the read. */
         /* The realtime packet has not reached the LED transport state yet.
            Retire immediately so a footer in the same drain cannot publish. */
-        if(direct_wave_blocked() && direct_wave_job())direct_wave_defer();
-        /* A short Start/Stop may precede the old library reply in the same
-           drain. Retire on the unsafe event, not merely on the last status
-           at reply time. lib_poll preserves the selected Copy Overview. */
-        if((status==250 || status==251 || status==248) && lib_playing()){
-            /* Retire the actual in-flight read/pre-header lease, not the
-               final transport level. These gates cannot advance writes
-               already past their header. A later Stop cannot revive it. */
-            /* A library replacement may already have a lease while its
-               OPEN waits for the quiet window. Poll before changing pages
-               so it is retired here even when direct.job is still IDLE. */
-            lib_poll();
-            /* Change Sample also owns a chooser even without a read lease.
-               Stop cannot revive an idle chooser or its pending assignment. */
-            if(direct.swap_active)direct_swap_retire();
-            if(direct.job==DR_PLAY_NAMES)direct_play_defer();
-            else if(direct.job==DR_KNOB_READ && !bp_ks.verify)bp_store_defer_read();
-            else if(direct.job>=DR_KNOB_READ && direct.job<=DR_KNOB_WRITE)bp_store_clock_gate();
-            else if((direct.job>=DR_TAKE_SETTINGS && direct.job<=DR_TAKE_WRITE) ||
-                    direct.job==DR_TAKE_VERIFY)rs_clock_gate();
-            else if(direct.job>=DR_PART_SETTINGS && direct.job<=DR_PART_WRITE)hpf_retire_clock_read();
-            else if(direct.job==DR_IDLE){
-                /* A confirmed SAVE can be queued while old replies drain.
-                   It is still cancellable, even before its OPEN is sent. */
-                bp_store_clock_gate();
-                rs_clock_gate();
-                hpf_retire_clock_read();
-            }
-        }
+        if(status==250 || status==251 || status==248)direct_playing_edge();
+        else if(direct_wave_blocked() && direct_wave_job())direct_wave_defer();
     }
     if(cin==11)hub_formant_cc(status,key,v);   /* Track 8's knobs, for its Formant page */
     if(cin>=4 && cin<=7){
