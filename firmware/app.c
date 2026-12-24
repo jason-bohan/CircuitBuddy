@@ -46,6 +46,8 @@ static unsigned cb_engine_pick,cb_engine,cb_slot_number,cb_slot_kind;
 static unsigned cb_project_id=~0u;
 static void cb_song_context_changed(void);
 static int cb_song_owns_input(void);
+static void sb_context_changed(void);
+static int sb_input(uint32_t buttons,uint32_t push,int sel,int k1);
 /* 0 closed, 1 unavailable, 2–7 assigned WTS, 8 shared, 9 kit audition. */
 enum { CB_KIT_FX = 9 };
 static unsigned cb_track_fx;
@@ -233,7 +235,7 @@ static void cb_clear_record_tracks(void){
 static void cb_record_check_usb(void){
     uint32_t session=plat_usb_session();
     if(session!=cb_record_usb){
-        cb_song_context_changed();
+        sb_context_changed();cb_song_context_changed();
         if(cb_rack_bridge)hub_mixer_forget();
         cb_clear_record_tracks();
         cb_record_usb=session;
@@ -439,7 +441,7 @@ int app_sysex(const uint8_t *p,uint32_t n){
     if(p[3]==CB_CMD_IN_PROJECT_CHANGE && n==7){
         unsigned next=p[4]*128u+p[5];
         if(next!=cb_project_id || p[6]){
-            cb_song_context_changed();
+            sb_context_changed();cb_song_context_changed();
             track_two_bass_clear();t2_pick_close();
             cb_clear_record_tracks();
             for(unsigned i=0;i<7;i++)synth_arp_reset(&synth_arps[i]);
@@ -1349,14 +1351,15 @@ static void cb_input(void){
     static uint32_t previous;
     uint32_t buttons=plat_buttons(),push=buttons & ~previous; previous=buttons;
     int sel=plat_enc(EN_SELECT), k2=plat_enc(EN_K2),k1=plat_enc(EN_K1);
-    /* Consume naming gestures before page shortcuts, but keep scanning
+    /* Consume Songs/naming gestures before page shortcuts, but keep scanning
      * keys and servicing USB so held notes can still be released. */
-    const int naming=cb_song_controls(buttons,push,sel,k1,k2);
-    if(naming)buttons=push=0;
+    const int browsing=sb_input(buttons,push,sel,k1);
+    const int naming=!browsing && cb_song_controls(buttons,push,sel,k1,k2);
+    if(naming || browsing)buttons=push=0;
     if(push&((1u<<B_HOME)|(1u<<B_FX)|(1u<<B_SEQ)))direct_leave_preview();
     const uint32_t drag_lfo=cb_wts_drag_input(buttons,push)?1u<<B_LFO:0u;
     t2_pick_tick();
-    const int modal_input=naming || cb_live_modules_input(buttons,push,sel) || cb_live_packs_input(buttons,push,sel);
+    const int modal_input=naming || browsing || cb_live_modules_input(buttons,push,sel) || cb_live_packs_input(buttons,push,sel);
     if(modal_input){sel=k1=k2=0;push=0;}
     const unsigned was_track_two_panel=cb_track_two_bass_panel();
     unsigned overlay=mixer_open;
@@ -1842,6 +1845,7 @@ static int cb_arp_input(unsigned push,int select){
 static struct rhythm_packs_controller live_packs;
 static unsigned live_packs_overlay;
 #include "song-name-session.h"
+#include "hub-song-browser.h"
 static uint32_t live_packs_poll_at;
 static int cb_live_packs_input(uint32_t buttons,uint32_t push,int sel){
     const uint32_t chord=(1u<<B_HOME)|(1u<<B_EDIT);
@@ -2076,7 +2080,7 @@ void app_frame(void){
     if(cb_readout_until && (int32_t)(plat_ms()-cb_readout_until)>=0){cb_readout_until=0;cb_readout_rev++;cb_kit_dirty=1;}
     meter_enabled=mixer_open==CB_OVERLAY_MIXER;
     mixer_trims_step();
-    if(cb_song_frame() || cb_live_modules_frame() || cb_live_packs_frame()){
+    if(sb_frame() || cb_song_frame() || cb_live_modules_frame() || cb_live_packs_frame()){
         cb_dirty=0;cb_scan_dirty=0;cb_roll_dirty=0;cb_kit_dirty=0;
         phone_step();return;
     }
@@ -2183,6 +2187,20 @@ int app_expect(const char *what,int *got){
         for(const char *p=what+10;*p;p++){if(*p<'0'||*p>'9'||pad>32)return 0;pad=pad*10+*p-'0';}
         if(!pad || pad>32)return 0;
         *got=modules.pad[pad-1];return 1;
+    }
+    if(!strcmp(what,"songs_state")){*got=sb()?sb()->phase:0;return 1;}
+    if(!strcmp(what,"songs_error")){*got=sb()?sb()->error:0;return 1;}
+    if(!strcmp(what,"songs_pack")){*got=sb()?sb()->pack:-1;return 1;}
+    if(!strcmp(what,"songs_total")){*got=sb()?sb()->total:0;return 1;}
+    if(!strcmp(what,"songs_detail")){*got=sb()?sb()->detail:0;return 1;}
+    if(!strcmp(what,"songs_project") || !strcmp(what,"songs_name_hash")){
+        struct sb_state *s=sb();*got=-1;
+        if(s && s->phase==SB_READY && s->cursor<s->total){
+            unsigned at=s->cursor%4u;
+            if(!strcmp(what,"songs_project"))*got=s->id[at];
+            else {uint32_t hash=0;for(const char *p=s->name[at];*p;p++)hash=hash*31u+(uint8_t)*p;*got=(int)(hash&0x7fffffffu);}
+        }
+        return 1;
     }
     if(!strcmp(what,"song_open")){*got=song_edit.state==SONG_NAME_EDITING;return 1;}
     if(!strcmp(what,"song_cursor")){*got=song_edit.cursor;return 1;}

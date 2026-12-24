@@ -24,3 +24,50 @@ The 240×240 Songs screen should display the exact row labels and revision warni
 `node --test tests/store/song-browser.mjs tests/store/song-manifest.mjs tests/store/song-selection.mjs`
 
 The tests build actual SM2 validated synthetic file records for two same-name songs on hub/bridge routes, verify location labels, Unicode filter, partial/legacy/ambiguous rows, older version warning and file details, detached data, stale scan/row/attempt IDs and refresh. They exercise the actual SM6 one-shot manual handoff A → B → A and refuse queued/running/wrong-card/unsaved-edit contexts. No actual card access or native load is exercised.
+
+## Standalone native project discovery (legacy, read-only)
+
+With Circuit Rhythm connected to the FM-1 in USB Host mode, send/observe
+Rhythm Stop on the current link. From the HOME screen with recording
+finished, hold **HOME** and tap **SEQ**. This
+opens the Songs screen using the actual file service, without the laptop:
+type 2 lists card pack IDs, then type 3 lists saved project names in the
+selected pack. No Program Change, pack load, native project read, audio
+read, write or restore command is sent by this browser.
+
+- **K1** selects the next/previous enumerated pack (including sparse IDs).
+  **SELECT** scrolls through project rows; crossing a four-row window
+  lists that pack again. The filter line shows the pack and page. Labels
+  are unverified saved directory names, not song IDs or an applied-state
+  report. Identical titles remain distinct by their pack and project.
+- **SEL** shows the selected row's detail; Open is blocked because a
+  directory label isn't a manifest, card identity or dependency proof.
+  **SEQ** returns to the list; **SEQ** again or **HOME** exits.
+- The browser requires observed Stop, not just silence or a stopped-looking
+  LED. If Clock/transport Tx prevents Stop from reaching FM-1, it must not
+  pretend to establish that evidence. A busy file service, armed/active
+  recording, playback edge or rejected listing refuses the scan. **SEL**
+  retries explicitly when safe. It never starts another client's read or
+  cancels an already-confirmed SAVE. Observed pack/project/link changes
+  retire the view. Old packets are drained in the existing file-service
+  quiet window; native replies have no per-request nonce.
+- One 256-byte leased audio-pool page retains a four-row display window.
+  The complete wire directory count (32 packs/64 projects maximum) must
+  match strictly ascending unique valid IDs with bounded names (48 ASCII
+  bytes for project labels); malformed or incomplete rows cannot become
+  a published list. A failed/abandoned listing never publishes old rows.
+  A substantially longer/native non-ASCII filename is not supported by
+  this first adapter. Browsing itself does not modify the original rack or parts. The entry
+  gesture uses the normal HOME screen.
+
+Owner bench: while stopped, browse two packs containing duplicate project
+names and a pack with more than four projects. Check the exact location
+labels and confirmed Open-blocked detail. Exit and verify the original
+Rhythm project and FM-1 sound are unchanged. Press Play during a listing,
+then Stop; verify it does not restart until SEL. Replug Rhythm during the
+list and check stale rows disappear. No physical card writes are required.
+
+The compiled no-bridge linked tests drive the real USB file service parser,
+actual LCD renderer and panel controls with disposable multi-pack directory
+replies. This is native-name discovery, not physical verification or a
+Song Manager manifest/revision reader, search-by-name filter, or restore.
