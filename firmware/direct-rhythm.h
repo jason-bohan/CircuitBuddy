@@ -137,6 +137,7 @@ static int hub_formant_mapped(void);
 static void hub_formant_poll(void);
 static void hub_formant_pack_retire(void);
 static void hub_formant_project_edge(int applied);
+static void hub_formant_arp_channel_edge(void);
 static void hub_formant_forget(void);
 static int hub_layout_frame(unsigned n);    /* hub-layout.h: the saved kit layout */
 static void hub_layout_poll(void);
@@ -718,6 +719,7 @@ static void direct_finish_frame(unsigned n){
         if(changed){hub_layout_project_edge();hub_formant_pack_retire();hp_pack_park();direct_retire_bp_project();for(unsigned i=0;i<8;i++)mixer_level[i]=100;mixer_dirty=1;}   /* the pack brings its own levels */
         if(changed){rs_cancel();direct_retire_wave();direct_kit_clear();direct_cache_clear();direct.have_map=direct.known_project=direct.live_mask=0;direct.wanted=0;}
         unsigned remapped=memcmp(direct.channels,h+7,8)!=0,selected_remap=0;
+        if(remapped && !changed)hub_formant_arp_channel_edge();
         if(remapped)for(unsigned i=0;i<8;i++)
             if((direct.bp_mask&(1u<<i)) && direct.channels[i]!=h[7+i])selected_remap=1;
         direct.pack=h[25];direct.have_pack=1;memcpy(direct.channels,h+7,8);

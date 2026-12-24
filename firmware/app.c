@@ -313,6 +313,7 @@ static void t2_pick_input(unsigned push,int sel){
 /* A request token guards selection changes. Each packet also has a monotonic sequence and ACK. */
 static void phone_subscribe_usb(void);
 #include "formant-state.h"
+static int hub_formant_arp_output(unsigned pitch,unsigned velocity);
 #include "synth-arp.h"
 static void cb_park_primary_wts(void){
     synth_arp_park_primary();
@@ -1296,7 +1297,7 @@ static void cb_panel_synth_keys(uint32_t keys){
     case CB_VOICE_CHORD:slot=chord_slot+2;kind=5;break;
     case CB_VOICE_FM:slot=fm_slot+2;kind=6;break;
     case CB_VOICE_ORGAN:slot=organ_slot+2;kind=7;break;
-    case CB_VOICE_HOSTED:if(synth_arp_assigned(cb_slot_number,8)){slot=cb_slot_number;kind=8;}break;
+    case CB_VOICE_HOSTED:if(!direct.connected && synth_arp_assigned(cb_slot_number,8)){slot=cb_slot_number;kind=8;}break;
     }
     const unsigned primary=slot==1 && kind==2;
     const unsigned queued_panel=direct.connected && direct.parts_parked==PARTS_QUEUED &&
@@ -1400,11 +1401,11 @@ static void cb_input(void){
             plat_midi_send(9u|(0x9eu<<8)|((unsigned)panel_sent[k]<<16)|(vel<<24),TO_USB);
             hp_key(cb_slot_number,panel_sent[k],vel,HF_SRC_PANEL+k);
             /* On the hub the Rhythm's Formant plays the FM-1 keys on Track 8, as the bridge routes them. */
-            if(cb_formant_view(cb_page) && hub_formant_owns() && !(hf_retired_keys&(1u<<k))){hf_note(HF_SRC_PANEL+k,panel_sent[k],vel);hf_keys|=1u<<k;}
+            if(cb_formant_view(cb_page) && hub_formant_owns() && !(hf_retired_keys&(1u<<k))){hf_live_key(HF_SRC_PANEL+k,panel_sent[k],vel);hf_keys|=1u<<k;}
         }else if(!down && panel_sent[k]){
             plat_midi_send(8u|(0x8eu<<8)|((unsigned)panel_sent[k]<<16),TO_USB);
             hp_key(cb_slot_number,panel_sent[k],0,HF_SRC_PANEL+k);
-            if(hf_keys&(1u<<k)){hf_note(HF_SRC_PANEL+k,panel_sent[k],0);hf_keys&=~(1u<<k);}
+            if(hf_keys&(1u<<k)){hf_live_key(HF_SRC_PANEL+k,panel_sent[k],0);hf_keys&=~(1u<<k);}
             panel_sent[k]=0;
         }
     }
@@ -1773,7 +1774,7 @@ static struct cb_arp_target cb_arp_focus(void){
     else if(cb_chord_view(cb_page))t=(struct cb_arp_target){chord_slot+2u,5};
     else if(cb_fm_view(cb_page))t=(struct cb_arp_target){fm_slot+2u,6};
     else if(cb_organ_view(cb_page))t=(struct cb_arp_target){organ_slot+2u,7};
-    else if(cb_page==CB_FORMANT)t=(struct cb_arp_target){cb_slot_number,8};
+    else if(cb_page==CB_FORMANT || (direct.connected && cb_formant_view(cb_page)))t=(struct cb_arp_target){cb_slot_number,8};
     else if(cb_page==CB_SYNTH || (cb_page==CB_ROLL && cb_slot_kind==2))
         t=(struct cb_arp_target){wts_focus+1u,2};
     if(t.slot==8 && t.kind!=8 && cb_page!=CB_ROLL)return t; /* Local engine picker. */
