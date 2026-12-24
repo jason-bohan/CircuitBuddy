@@ -33,6 +33,7 @@ static struct {
     uint32_t crc,deadline,quiet;
     uint8_t in_frame,explicit_stop;   /* FC observed or sent as leader on this link */
     uint8_t transport_wait;         /* unknown F8 or FA/FB, latched until FC, not silence */
+    uint8_t parts_parked;           /* confirmed pack changed; old project RAM awaits applied PC */
     uint8_t swap_active,swap_pending,swap_row,swap_pack,swap_project,swap_slot,swap_ch,swap_new;
     uint8_t kit_pending,kit_loading,kit_ready,kit_hit,kit_held;
     char kit_names[8][49];
@@ -120,6 +121,7 @@ static int hpf_busy(void);
 static void hpf_failed(void);
 static void hpf_reset(void);
 static void hpf_project(void);
+static void hp_pack_park(void);
 static int hub_event(unsigned status,unsigned key,unsigned v);   /* hub-engines.h */
 static void hub_reset(void);
 /* Formant on Track 8 without the bridge (hub-formant.h). */
@@ -668,7 +670,7 @@ static void direct_finish_frame(unsigned n){
     if(n>=26 && !memcmp(h,direct_prefix,6) && h[6]==9 && h[25]<32){
         unsigned changed=direct.have_pack && h[25]!=direct.pack;
         unsigned kit_was_loading=direct.kit_loading;
-        if(changed){hub_formant_pack_retire();direct_retire_bp_project();for(unsigned i=0;i<8;i++)mixer_level[i]=100;mixer_dirty=1;}   /* the pack brings its own levels */
+        if(changed){hub_formant_pack_retire();hp_pack_park();direct_retire_bp_project();for(unsigned i=0;i<8;i++)mixer_level[i]=100;mixer_dirty=1;}   /* the pack brings its own levels */
         if(changed){rs_cancel();direct_retire_wave();direct_kit_clear();direct_cache_clear();direct.have_map=direct.known_project=direct.live_mask=0;direct.wanted=0;}
         unsigned remapped=memcmp(direct.channels,h+7,8)!=0;
         if(changed || remapped)direct.bp_ready=0;
@@ -1051,7 +1053,7 @@ static int direct_event(uint32_t pkt){
         direct_retire_bp_project();
         for(unsigned i=0;i<8;i++)mixer_level[i]=100;   /* the new project brings its own levels */
         mixer_dirty=1;
-        direct.project=key;direct.known_project=1;direct.have_map=direct.live_mask=direct.wanted=0;
+        direct.project=key;direct.known_project=1;direct.parts_parked=0;direct.have_map=direct.live_mask=direct.wanted=0;
         if(direct.job!=DR_IDLE && !direct_writing())direct_fail("Project changed - tap again");
         hpf_project();   /* the parts in RAM were the old project's; load this one's */
     }
