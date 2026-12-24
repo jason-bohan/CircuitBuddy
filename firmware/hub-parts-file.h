@@ -24,6 +24,8 @@
  *   kind's own fields, the rest 0: WTS scan, chorus, tone; Bass its 10 fields; Chord and FM
  *   their 4; Organ registration and speed. WTS/Chord/FM/Organ use the last previously-zero
  *   patch byte for local ARP mode (0..3, old saves load Off; older firmware ignores it).
+ *   The empty physical Track 8 entry may carry marker 8 in byte 9 and hosted
+ *   Formant ARP order in byte 10; the kind stays 0, never a local assignment.
  *   Drum Kit and Resample none (a Resample take has
  *   its own SAVE). Every save writes the rack; loading a file with it sets the project's rack.
  *   Optional v2 flag bit 5 appends six 8-byte assigned-Resample references
@@ -99,6 +101,7 @@ static unsigned hpf_rack_byte(unsigned i){
         else if(v[0]==6){const struct fm_patch *m=&fm_lane[e-2].patch;v[1]=m->ratio;v[2]=m->depth;v[3]=m->feedback;v[4]=m->decay;}
         else if(v[0]==7){v[1]=organ_registration[e-2];v[2]=organ_speed[e-2];}
         if(hpf_arp_kind(kind))v[10]=(uint8_t)synth_arp_mode(e,kind);
+        if(e==7 && !kind && hf_arp_owner()){v[9]=8;v[10]=(uint8_t)synth_arp_mode(7,8);}
     }
     return v[k];
 }
@@ -127,6 +130,7 @@ static int hpf_rack_valid(const uint8_t *r){
     for(unsigned e=1;e<8;e++){
         const uint8_t *v=r+e*HPF_RACK_ENTRY;
         if(v[0]>7 || (hpf_arp_kind(v[0]) && v[10]>3))return 0;
+        if(e==7 && !v[0] && v[9]==8 && v[10]>3)return 0;
     }
     return 1;
 }
@@ -149,6 +153,8 @@ static void hpf_rack_loaded(const uint8_t *r){
             synth_arp_reset(&synth_arps[slot-1]);synth_arp_set(slot,kind,v[10]);
         }
     }
+    const uint8_t *hosted=r+7*HPF_RACK_ENTRY;
+    hf_arp_recall(!hosted[0] && hosted[9]==8?hosted[10]:0);
     hpf_wts_load(0,r+HPF_RACK_ENTRY+1);
     synth_arp_reset(&synth_arps[0]);synth_arp_set(1,2,r[HPF_RACK_ENTRY+10]);
     bass_load(BASS_TRACK_TWO_SLOT,r+1,BASS_FIELDS);   /* the lane keeps its patch while WTS plays */
@@ -723,9 +729,10 @@ static int hpf_save_pressed(void){
     const int kit=cb_page==CB_KIT && hub_layout_have();   /* the kit layout rides in the same file */
     if(!direct.connected)return 0;
     if(!kit && (slot<1 || slot>7 || !hp_plays(slot)))return 0;
-    if(!kit && cb_page!=CB_ROLL && cb_page!=CB_BASS && cb_page!=CB_SYNTH && cb_page!=CB_CHORD && cb_page!=CB_FM && cb_page!=CB_ORGAN)return 0;
+    if(!kit && cb_page!=CB_FORMANT && cb_page!=CB_ROLL && cb_page!=CB_BASS && cb_page!=CB_SYNTH && cb_page!=CB_CHORD && cb_page!=CB_FM && cb_page!=CB_ORGAN)return 0;
     struct hp_dir *d=hp_table(0);
     if(!direct.have_pack || !direct.known_project){direct_status("Reload the Rhythm project to save");return 1;}
+    if(hf_ext.ext&HF_EXT_ARP_PENDING){direct_status("Check Track 8 engine before SAVE");return 1;}
     if(d && d->rec_state==HP_RECORDING){direct_status("Finish recording first");return 1;}
     if(lib_playing()){direct_status("Stop the Rhythm to save parts");return 1;}
     if(direct.job!=DR_IDLE || hpf_busy() || (hpf(0) && hpf(0)->load_pending)){direct_status("Rhythm busy - try again");return 1;}
