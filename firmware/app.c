@@ -284,6 +284,7 @@ static void t2_pick_message(const uint8_t *p,unsigned n){
         else if(p[11]==t2_pick_choice && p[11]==track_two_bass_armed)t2_pick_close();
     }
 }
+static void hp_retire_local(unsigned slot);
 static void t2_pick_input(unsigned push,int sel){
     if(t2_pick_phase==T2_PICK_WAIT)return;
     if(push&((1u<<B_HOME)|(1u<<B_SEQ))){t2_pick_close();return;}
@@ -293,6 +294,7 @@ static void t2_pick_input(unsigned push,int sel){
         /* Opened on the hub (hub-engines.h: no bridge, so no token): switch here. The lane
            keeps its patch after a clear, so Bass comes back with its edits. */
         const unsigned before=track_two_bass_armed;
+        if(before!=t2_pick_choice)hp_retire_local(1);
         if(t2_pick_choice && !before){
             track_two_blocked_keys|=cb_held;cb_park_primary_wts();
             track_two_bass_session=plat_usb_session();track_two_bass_armed=1;
@@ -1188,7 +1190,7 @@ static void cb_silence_voices(void){
     chord_active_count=0;
     memset(track_wts,0,sizeof track_wts);
     for(unsigned i=0;i<7;i++)track_clips[i].playing=0;
-    bass_release(3);
+    bass_release(7);
     for(unsigned p=0;p<75;p++)cb_seq_velocity[p]=cb_slot_voices[p]=0;
 }
 static void cb_poll_inputs(void){
@@ -1203,7 +1205,7 @@ static void cb_poll_inputs(void){
         cb_split_keyboard=0;
         usb_logical=usb_header=usb_view.hello=0;
         synth_arp_release(1);
-        bass_release(2);chord_release(2);fm_release(2);organ_silence(2);bass_clock_seen=0;
+        bass_release(6);chord_release(2);fm_release(2);organ_silence(2);bass_clock_seen=0;
         for(unsigned i=0;i<6;i++)memset(&track_wts[i],0,sizeof track_wts[i]);
         for(unsigned pitch=0;pitch<75;pitch++)cb_seq_velocity[pitch]=cb_slot_voices[pitch]=0;
         memset(cb_led_notes,0,sizeof cb_led_notes);
@@ -2201,6 +2203,23 @@ int app_expect(const char *what,int *got){
     else if(!strcmp(what,"slot_kind"))*got=(int)cb_slot_kind;
     else if(!strcmp(what,"hub_focus"))*got=hub_focus;
     else if(!strncmp(what,"track_kind",10) && what[10]>='3' && what[10]<='8' && !what[11])*got=(int)track_kind[what[10]-'3'];
+    /* Host-only probe: bit 0 live keyboard gate, bit 1 sequencer gate. */
+    else if(!strncmp(what,"hub_gate_",9)){
+        unsigned pitch=0;
+        for(const char *p=what+9;*p;p++){if(*p<'0'||*p>'9'||pitch>103)return 0;pitch=pitch*10+*p-'0';}
+        if(pitch<29 || pitch>103 || hub_focus<1 || hub_focus>7)return 0;
+        unsigned i=pitch-29,slot=hub_focus,lane=slot>=2?slot-2:0,kind=slot==1?2:track_kind[lane],owners=0;
+        if(slot==1 && track_two_bass_armed)owners=bass_lane[BASS_TRACK_TWO_SLOT].owners[i];
+        else if(kind==4)owners=bass_lane[lane].owners[i];
+        else if(kind==2)owners=(wts_live[slot-1][i]?1u:0u)|((slot==1?cb_seq_velocity[i]:track_wts[lane].voices[i].velocity)?2u:0u);
+        else if(kind==5)owners=chord_lane[lane].owners[i];
+        else if(kind==6)owners=fm_lane[lane].owners[i];
+        else if(kind==7)for(unsigned v=0;v<ORGAN_VOICES;v++){
+            const OrganVoice *o=&organ_lanes[lane].voices[v];
+            if(o->held && o->token%128u==pitch)owners|=o->token/128u;
+        }
+        *got=(owners&5u?1:0)|(owners&2u?2:0);
+    }
     else if(!strncmp(what,"keys_held",9) && what[9]>='2' && what[9]<='8' && !what[10])*got=synth_arps[what[9]-'2'].count;
     else if(!strcmp(what,"panel_full_clears"))*got=panel_full_clears;
     else if(!strcmp(what,"panel_key_paints"))*got=panel_key_paints;

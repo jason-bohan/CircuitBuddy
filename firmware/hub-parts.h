@@ -39,7 +39,10 @@ enum { HP_PARTS = 7, HP_PAGES = 6, HP_NOTES_PAGE = TRACK_BLOCK * 2 / 4, HP_VOICE
        HP_MAX_BARS = 16 };
 _Static_assert(HF_SRC_PART + HP_VOICES == HF_SRC_COUNT, "Formant part voice release slots");
 struct hp_note { uint8_t step, pitch, velocity, gate; };
+/* Bit 7 of a sounding pitch identifies a local shared sequencer gate.
+   Native Kit/Formant voices retain their separate accepted source routes. */
 struct hp_voice { uint8_t pitch, left; };
+#define HP_LOCAL_GATE 128u
 struct hp_part {
     uint16_t pages[HP_PAGES], count;
     uint16_t pos;                     /* clock ticks into the part's loop of bars*96 */
@@ -222,8 +225,23 @@ static void hp_toggle(unsigned slot,unsigned pitch,unsigned step){
 static void hp_off(unsigned slot,struct hp_part *p,int all){
     for(unsigned v=0;v<HP_VOICES;v++){
         struct hp_voice *s=&p->voices[v];
-        if(s->pitch && (all || !s->left || !--s->left)){hub_note(slot,s->pitch,0,HF_SRC_PART+v);s->pitch=0;}
+        if(!s->pitch || (all==2 && !(s->pitch&HP_LOCAL_GATE)) || (!all && s->left && --s->left))continue;
+        unsigned pitch=s->pitch;s->pitch=0;
+        if(pitch&HP_LOCAL_GATE){
+            /* Two overlapping sequenced notes can share an engine pitch.
+               Only the last gate releases that owner's note. */
+            unsigned held=0;
+            for(unsigned i=0;i<HP_VOICES;i++)if(p->voices[i].pitch==pitch)held=1;
+            if(held)continue;
+        }
+        hub_note(slot,pitch&127u,0,HF_SRC_PART+v);
     }
+}
+/* A local engine change retires its old sequencer gates before changing
+   the routing. Native kit/Formant releases have their own route ledger. */
+static void hp_retire_local(unsigned slot){
+    struct hp_dir *d=hp_table(0);
+    if(d && hub_local_synth(slot))hp_off(slot,&d->parts[slot-1],2);
 }
 /* The FM-1's REC lamp follows the part's record state, as the bridge reports it. */
 /* Replace: the notes on STEP go, unless this pass has played that step. */
@@ -690,7 +708,7 @@ static void hp_clock(unsigned status){
             struct hp_note n=*hp_at(p,i);
             if(n.step*6u!=t)continue;
             for(unsigned v=0;v<HP_VOICES;v++)if(!p->voices[v].pitch){
-                p->voices[v]=(struct hp_voice){n.pitch,n.gate?n.gate:1};
+                p->voices[v]=(struct hp_voice){(uint8_t)(n.pitch|(hub_local_synth(s)?HP_LOCAL_GATE:0u)),n.gate?n.gate:1};
                 hub_note_scan(s,n.pitch,n.velocity,hp_wts(s)?hp_scan_get(p,i):0,HF_SRC_PART+v);
                 if(!++d->plays_lo)d->plays_hi++;
                 break;
