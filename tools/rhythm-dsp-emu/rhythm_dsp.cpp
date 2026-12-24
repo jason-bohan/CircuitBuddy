@@ -409,6 +409,8 @@ int main(int argc, char** argv)
 {
 	std::string bootPath, framesPath, outPath, timesPath, core1Path, wavPath, bytesPath;
 	std::vector<std::string> peekSpecs, watchSpecs, dumpSpecs;
+	struct PokeAt { double us; char area; TWord addr, value; bool done; }; std::vector<PokeAt> pokesAt;
+	std::string stepLogPath;   // --step-log FILE: every core 0 instruction in the --probe window, PC and data addresses (keep local)
 	double wordLogFrom = -1, wordLogTo = -1;   // --word-log FROM_US TO_US: every word into core 0's SHI, to stderr
 	bool romBoot = false, useJit = false, trace = true, shiLevel = false, holdFull = false, shareExt = false, strobeWhole = false;
 	std::string strobe = "none";
@@ -457,6 +459,15 @@ int main(int argc, char** argv)
 		else if(a == "--wav") wavPath = next();
 		else if(a == "--peek") peekSpecs.push_back(next());
 		else if(a == "--watch") watchSpecs.push_back(next());
+		else if(a == "--step-log") stepLogPath = next();
+		else if(a == "--poke-at")
+		{
+			// --poke-at US x:ADDR=VALUE: one write to core 0's memory once its time passes US (diagnosis only, off by default)
+			const double us = std::stod(next()); const std::string spec = next();
+			const auto eq = spec.find('=');
+			pokesAt.push_back({us, static_cast<char>(std::tolower(spec.at(0))), static_cast<TWord>(std::stoul(spec.substr(2, eq - 2), nullptr, 16)),
+			                   static_cast<TWord>(std::stoul(spec.substr(eq + 1), nullptr, 16)), false});
+		}
 		else if(a == "--dump") dumpSpecs.push_back(next());
 		else { std::cerr << "usage: rhythm_dsp --boot FILE [--boot-times FILE] [--rom-boot] [--jit] [--frames FILE | --bytes FILE] [--strobe none|irqa|irqb|irqd|pc8|pc8low] [--shi-level] [--hold-full] [--share-ext [--share-from HEX]] [--strobe-whole] [--split-us T] [--probe FROM_US TO_US] [--no-trace] [--core1 FILE] [--wav FILE] [--peek A:ADDR:N] [--watch A:ADDR:N] [--dump A:ADDR:N:FILE] [--mips N] [--spi-hz N] [--mem-words N] [--run-us N] [--out FILE]\n"; return 2; }
 	}
@@ -626,6 +637,7 @@ int main(int argc, char** argv)
 		int pendingRead = -1;
 		uint64_t wordsBySize[4] = {0, 0, 0, 0}, partialBytes = 0, fifoFullDrops = 0;
 		TWord acc = 0; int accN = 0; bool accCommand = false, accFirst = false;
+		int modeWant = -1;   // --serve: the SHI word size (HCSR HM) the last mode word asked for: 1 = 16-bit, 2 = 24-bit
 		std::function<void(const Feed&)> deliverWord;
 		// The SHI's DMA requests (DSP56720RM table 5-12: 13 HTX empty, 14 FIFO not empty, 15 FIFO full) are levels;
 		// dsp56300's SHI raises none, so the harness does after every word and every step. With --shi-level the
@@ -711,6 +723,7 @@ int main(int argc, char** argv)
 			const TWord back = shi.exchange(f.word);
 			shiRequests();
 			++sent;
+			if(f.command && ((f.word >> 21) & 1)) modeWant = ((f.word >> 8) & 1) ? 1 : 2;
 			if(wordLogFrom >= 0 && f.us >= wordLogFrom && f.us <= wordLogTo)
 				std::cerr << "WORD " << std::fixed << std::setprecision(3) << f.us << " ic " << dsp.getInstructionCounter() << " pc " << hex6(dsp.getPC().toWord())
 					<< (f.command ? " c " : " d ") << hex6(f.word) << " pc8 " << ((periphX.getPortC().dspRead() >> 8) & 1)
@@ -884,13 +897,14 @@ int main(int argc, char** argv)
 		// Note the shared words the instruction at PC will write (before it runs), once per instruction
 		std::unordered_map<uint32_t, std::array<uint64_t, 2>> reads1;   // core 1: area:address -> reads, reads that found non-zero
 		std::map<uint32_t, uint64_t> sharedReads1;
+		std::array<std::map<uint32_t, uint64_t>, 2> sharedWrites1;   // core 1's writes to the shared window, before/after --split-us
 		int c1Phase = 0;   // --split-us: 0 before, 1 after
 		std::array<std::map<uint32_t, uint64_t>, 2> c1WritePages, c1Periph;   // core 1: area<<24|page and area<<24|address -> writes
 		std::array<std::map<TWord, uint64_t>, 2> c1Pcs;
 		std::map<uint32_t, uint64_t> c0Periph;            // core 0: area<<24|address -> writes (by instruction)
 		std::map<uint64_t, uint64_t> c0SharedReadPcs;     // core 0: (area<<24 | 256-word block) << 16 | pc -> reads
 		std::map<uint32_t, std::array<uint64_t, 3>> c0VoiceWords;   // core 0: voice-block word -> reads, non-zero reads, first pc   // core 1's reads in the shared window, by area:address
-		auto noteShared = [&reads1, &sharedReads1, &shareExt, &memWords, &c1Phase, &c1WritePages, &c1Periph, &c0Periph, &c0SharedReadPcs, &c0VoiceWords](DSP& self, OperandDecoder& dec, Mirror& m, bool trackReads = false)
+		auto noteShared = [&reads1, &sharedReads1, &sharedWrites1, &shareExt, &memWords, &c1Phase, &c1WritePages, &c1Periph, &c0Periph, &c0SharedReadPcs, &c0VoiceWords](DSP& self, OperandDecoder& dec, Mirror& m, bool trackReads = false)
 		{
 			if(self.getInstructionCounter() == m.last) return;
 			m.last = self.getInstructionCounter();
@@ -906,7 +920,7 @@ int main(int argc, char** argv)
 					if(a >= 0xfff000) continue;
 					auto& c = reads1[(static_cast<uint32_t>(op.area) << 24) | a];
 					++c[0];
-					if(a < 0x400000 && self.memory().get(op.area == 'x' ? MemArea_X : MemArea_Y, a)) ++c[1];
+					if(a < memWords && self.memory().get(op.area == 'x' ? MemArea_X : MemArea_Y, a)) ++c[1];
 				}
 			if(!trackReads)
 				for(const auto& op : d.ops)
@@ -936,6 +950,7 @@ int main(int argc, char** argv)
 					const TWord a = OperandDecoder::address(op, self.readRegs());
 					const uint32_t ar = static_cast<uint32_t>(op.area) << 24;
 					if(a >= 0xfff000) ++c1Periph[c1Phase][ar | a]; else ++c1WritePages[c1Phase][ar | (a >> 12)];
+					if(a >= 0x30000 && a < 0x38000) ++sharedWrites1[c1Phase][ar | a];
 				}
 			if(!d.writesShared) return;
 			for(const auto& op : d.ops)
@@ -1098,6 +1113,7 @@ int main(int argc, char** argv)
 
 		// --probe: in a window of trace time, every instruction of core 0: the path to the moment the SHI receive
 		// interrupt is masked (addresses only), and which data addresses the core reads before and after it
+		std::ofstream stepLog; if(!stepLogPath.empty()) stepLog.open(stepLogPath);
 		std::deque<TWord> probeRing;
 		std::vector<TWord> probePath;
 		double probeMaskUs = -1;
@@ -1152,6 +1168,18 @@ int main(int argc, char** argv)
 			if(probeRing.empty() || probeRing.back() != pc) { probeRing.push_back(pc); if(probeRing.size() > 400) probeRing.pop_front(); }
 			if(pc >= OperandDecoder::Limit) return;
 			probeLastWrites.clear();
+			if(stepLog.is_open())
+			{
+				stepLog << static_cast<uint64_t>(nowUs) << " " << hex6(pc);
+				for(const auto& op : decode(pc).ops)
+				{
+					if(op.area == 'p') continue;
+					const TWord a2 = OperandDecoder::address(op, regs);
+					stepLog << " " << (op.rd ? "r" : "") << (op.wr ? "w" : "") << op.area << ":" << hex6(a2);
+					if(op.rd && op.area != 'p') stepLog << "=" << hex6(memory.get(op.area == 'x' ? MemArea_X : MemArea_Y, a2));
+				}
+				stepLog << "\n";
+			}
 			for(const auto& op : decode(pc).ops)
 			{
 				const TWord a = OperandDecoder::address(op, regs);
@@ -1407,7 +1435,7 @@ int main(int argc, char** argv)
 				loadsAtReset0 = loads0;
 				for(int c = 0; c < 2; ++c) { romWords[c].clear(); romAcc[c] = 0; romN[c] = 0; }
 			};
-			uint64_t ticks = 0;
+			uint64_t ticks = 0, readyWaits = 0, readyTimeouts = 0; double readyWaitUs = 0, readyWaitMax = 0;
 			for(;;)
 			{
 				uint8_t hdr[9];
@@ -1419,6 +1447,13 @@ int main(int argc, char** argv)
 				++msgs;
 				// first bring both cores up to this moment (or the wire time, if bytes are still on the wire)
 				if(c0Run) runUntil(std::max(tNow, tWire) + holdInstr / mips);
+				for(auto& pk : pokesAt)
+					if(!pk.done && c0Run && tNow >= pk.us)
+					{
+						dsp.memWrite(pk.area == 'y' ? MemArea_Y : pk.area == 'p' ? MemArea_P : MemArea_X, pk.addr, pk.value);
+						pk.done = true;
+						std::cerr << "POKE t_us " << static_cast<uint64_t>(tNow) << " " << pk.area << ":" << hex6(pk.addr) << "=" << hex6(pk.value) << std::endl;
+					}
 				if(tNow >= nextProgress)
 				{
 					// progress on stderr every 10 ms of virtual time: where both cores are
@@ -1515,6 +1550,21 @@ int main(int argc, char** argv)
 							runUntil(tWire + (wsize - 1) * byteUs + holdInstr / mips);
 							for(int k = 0; k < 200000 && next < feed.size() && !stalled; ++k)
 								runUntil(tStart + static_cast<double>(dsp.getInstructionCounter()) / mips + 1);
+							// the ready pin (HREQ): the main chip waits on it as it enters and leaves bulk mode (ARR o1wait.c, sites
+							// 6 to 10), so a transfer starts only once core 0 has switched the SHI to the word size it was asked for.
+							// Without it the read after leaving bulk mode went in as 16-bit words and came back as noise.
+							if(xferFirst && modeWant >= 0 && static_cast<int>((shi.read(SHI::HCSR) >> SHI::HCSR_HM0) & 3) != modeWant)
+							{
+								++readyWaits;
+								const double t0 = tStart + static_cast<double>(dsp.getInstructionCounter()) / mips;
+								for(int k = 0; k < 400000 && !stalled && static_cast<int>((shi.read(SHI::HCSR) >> SHI::HCSR_HM0) & 3) != modeWant; ++k)
+									runUntil(tStart + static_cast<double>(dsp.getInstructionCounter()) / mips + 1);
+								const double w = tStart + static_cast<double>(dsp.getInstructionCounter()) / mips - t0;
+								readyWaitUs += w; readyWaitMax = std::max(readyWaitMax, w);
+								if(static_cast<int>((shi.read(SHI::HCSR) >> SHI::HCSR_HM0) & 3) != modeWant) ++readyTimeouts;
+								tWire = std::max(tWire, t0 + w);
+							}
+							{ const TWord hm2 = (shi.read(SHI::HCSR) >> SHI::HCSR_HM0) & 3; wsize = hm2 == 0 ? 1 : hm2 == 1 ? 2 : 3; }
 							const bool en = (shi.read(SHI::HCSR) >> SHI::HCSR_HEN) & 1;
 							txSnap = en ? shi.peekTx() : 0;
 						}
@@ -1542,7 +1592,7 @@ int main(int argc, char** argv)
 				else throw std::runtime_error("--serve: unknown message type " + std::to_string(hdr[0]));
 			}
 			close(cs);
-			o << "SERVE messages " << msgs << " ticks " << ticks << " bytes " << bytesIn << " transfers " << xfers << " command_transfers " << cmdXfers << " level_holds " << levelHolds << " late_strobes " << lateStrobes << " mid_strobes " << midStrobes
+			o << "SERVE messages " << msgs << " ticks " << ticks << " ready_waits " << readyWaits << " ready_wait_us " << static_cast<uint64_t>(readyWaitUs) << " ready_wait_max_us " << static_cast<uint64_t>(readyWaitMax) << " ready_timeouts " << readyTimeouts << " bytes " << bytesIn << " transfers " << xfers << " command_transfers " << cmdXfers << " level_holds " << levelHolds << " late_strobes " << lateStrobes << " mid_strobes " << midStrobes
 			  << " unselected_bytes " << unselected << " resets " << resets << " loads core0 " << loads0 << " core1 " << loads1
 			  << " rom_entries " << serveRomEntries << " first_us " << static_cast<uint64_t>(tFirst) << " last_us " << static_cast<uint64_t>(tNow) << "\n";
 			o << "SERVE_LOADS" << loadLog << "\n";
@@ -1899,6 +1949,19 @@ int main(int argc, char** argv)
 		if(c1)
 		{
 			// core 1's reads of the shared window as runs of addresses with their total reads
+			for(int ph = 0; ph < 2; ++ph)
+			{
+				o << (ph ? "CORE1_SHARED_WRITES_AFTER" : "CORE1_SHARED_WRITES_BEFORE");
+				uint32_t rs = 0, pv = 0; uint64_t tot = 0; bool op = false;
+				auto fl = [&]() { if(op) o << " " << static_cast<char>(rs >> 24) << ":" << hex6(rs & 0xffffff) << "-" << hex6(pv & 0xffffff) << "=" << tot; };
+				for(const auto& kv : sharedWrites1[ph])
+				{
+					if(op && kv.first == pv + 1) { pv = kv.first; tot += kv.second; continue; }
+					fl(); rs = pv = kv.first; tot = kv.second; op = true;
+				}
+				fl();
+				o << "\n";
+			}
 			o << "CORE1_SHARED_READS";
 			uint32_t runStart = 0, prev = 0; uint64_t total = 0; bool open = false;
 			auto flush = [&]() { if(open) o << " " << static_cast<char>(runStart >> 24) << ":" << hex6(runStart & 0xffffff) << "-" << hex6(prev & 0xffffff) << "=" << total; };
@@ -1948,6 +2011,22 @@ int main(int argc, char** argv)
 					o << "Y_TX core" << c << " words " << icc.yTx[c].size() << " file " << wavPath << ".ytx" << c << ".raw\n";
 				}
 			}
+		}
+		if(c1 && shareExt)
+		{
+			// external memory per 64K page: non-zero words in core 0's and core 1's view, and words that differ (counts only)
+			o << "EXT_PAGES (page=core0_nonzero/core1_nonzero/differ)";
+			for(TWord pg = OperandDecoder::ExtShared >> 16; pg < (memWords >> 16); ++pg)
+			{
+				uint64_t n0 = 0, n1 = 0, d = 0;
+				for(TWord i = 0; i < 0x10000; ++i)
+				{
+					const TWord a = (pg << 16) | i, v0 = memory.get(MemArea_P, a), v1 = c1->memory.get(MemArea_P, a);
+					n0 += v0 != 0; n1 += v1 != 0; d += v0 != v1;
+				}
+				if(n0 || n1 || d) o << " " << hex6(pg << 16).substr(0, 2) << "=" << n0 << "/" << n1 << "/" << d;
+			}
+			o << "\n";
 		}
 		if(c1)
 		{

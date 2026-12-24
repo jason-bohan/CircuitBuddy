@@ -36,6 +36,7 @@ LINK_WIRING = "\ngpioPortD:\n    0 -> spi2Idle@0\n    9 -> spi2Idle@1\n    8 -> 
 STOCK_SPI4 = "spi4Idle: Mocks.DummySPISlave @ spi4"
 PANEL_SPI4 = "panelKeys: SPI.RhythmPanelKeys @ spi4"
 PANEL_SCENARIOS = ("panelsweep", "adcsweep")
+FACTORY_CAL = "factoryCal: Analog.RhythmFactoryCal @ sysbus <0x1FF0F440, +0x10>"
 STAGE_FILES = ("panel-board.repl", "flash-board.repl", "rhythm-usb.repl", "rhythm-panel.repl",
                "RhythmPanelADC.cs", "RhythmNor.cs", "STM32F7_QuadSPI.cs", "nor.bin", "rhythm.bin")
 
@@ -51,6 +52,8 @@ def recorder_panel_repl(stock: str, stand_in: bool = False, panel: bool = False,
         if stock.count(STOCK_SPI4) != 1:
             raise ValueError("rhythm-panel.repl has no single idle SPI4 panel connector")
         stock = stock.replace(STOCK_SPI4, PANEL_SPI4, 1)
+    if "RhythmFactoryCal" not in stock:   # a stage made before the calibration words were in rhythm-panel.repl
+        stock = stock.rstrip("\n") + "\n" + FACTORY_CAL + "\n"
     if link:
         return stock.replace(STOCK_SPI2, LINK_SPI2, 1).rstrip("\n") + "\n" + LINK_WIRING
     if stand_in:
@@ -86,7 +89,7 @@ def card_repl(image: str, size: int) -> str:
 
 def build_resc(stage: Path, out: Path, boot_ms: int, ports: str, wsl: bool, stand_in: bool = False,
                scenario: str = "default", card: bool = False, raw: bool = False, ready_every_boot: bool = False,
-               dsp_words=(), sample_requests: bool = False, core_words=(), link_port: int = 0) -> str:
+               dsp_words=(), sample_requests: bool = False, core_words=(), link_port: int = 0, hits=(), pots=(), peeks=(), knobs=()) -> str:
     p = to_wsl_path if wsl else str
     s, o, h = p(stage), p(out), p(HERE)
     model, log = ("RhythmDspStandIn.cs", "stand-in.txt") if stand_in else ("RhythmDspRecorder.cs", "trace.txt")
@@ -94,8 +97,7 @@ def build_resc(stage: Path, out: Path, boot_ms: int, ports: str, wsl: bool, stan
         # the live link: the emulated DSP (rhythm-dsp --serve PORT) answers every byte; trace.txt has its answers
         model, log = "RhythmDspLink.cs", "trace.txt"
     keys = f"include @{h}/RhythmPanelKeys.cs\n" if scenario in PANEL_SCENARIOS else ""
-    # Panel scenarios use this checkout's panel models (settable ADC levels); others keep the stage's.
-    adc = h if scenario in PANEL_SCENARIOS else s
+    adc = h   # this checkout's panel models: settable levels, power-on knob defaults and the factory calibration words
     if card:
         # As live_usb_bridge.py: the QSPI model goes in before the SD controller model, once.
         board = (f"include @{s}/STM32F7_QuadSPI.cs\ninclude @{h}/RhythmSDMMC.cs\n"
@@ -133,10 +135,22 @@ sysbus.cpu VectorTableOffset 0x08010000
 sysbus.cpu SP 0x20050000
 sysbus.cpu PC 0x8069589
 {hooks}python "import sys; sys.path.insert(0, '{s}'); sys.path.insert(0, '{h}')"
+python "HIT_ADDRS = {list(hits)!r}"
+python "POT_EVENTS = {list(pots)!r}"
+python "PEEK_ADDRS = {list(peeks)!r}"
+python "ADC_LEVELS = {list(knobs)!r}"
 python "execfile('{h}/dsp_trace_session.py')"
 python "run_dsp_capture(self.Machine, '{o}/{log}', '{o}/summary.json', boot_ms={boot_ms}, scenario='{scenario}'{raw_arg})"
 quit
 """
+
+
+def parse_knob(text: str):
+    """UNIT:RANK=START[,AFTER] -> (unit, rank, start, after or None)."""
+    where, _, levels = text.partition("=")
+    unit, rank = (int(v) for v in where.split(":"))
+    start, _, after = levels.partition(",")
+    return unit, rank, int(start), int(after) if after else None
 
 
 def parse_dsp_word(text: str):
@@ -182,7 +196,11 @@ def run(args) -> int:
     resc.write_text(build_resc(stage, out, args.boot_ms, ports, wsl, args.stand_in, args.scenario,
                                 bool(args.card), args.raw, args.ready_every_boot,
                                 [parse_dsp_word(w) for w in args.dsp_word], args.sample_requests,
-                                [parse_dsp_word(w) for w in args.core_word], args.link), encoding="utf-8")
+                                [parse_dsp_word(w) for w in args.core_word], args.link,
+                                [int(x, 16) for x in args.hit],
+                                [tuple(int(v) for v in x.split('=')) for x in args.pot],
+                                [(int(x.split(':')[0], 16), int(x.split(':')[1])) for x in args.peek],
+                                [parse_knob(x) for x in args.knob]), encoding="utf-8")
     if wsl:
         cmd = ["wsl", "bash", "-c", f"cd {to_wsl_path(stage)} && {args.renode} --disable-xwt --plain --console {to_wsl_path(resc)}"]
     else:
@@ -637,7 +655,7 @@ def main(argv=None) -> int:
     r.add_argument("--boot-ms", type=int, default=6000)
     r.add_argument("--no-gpio", action="store_true", help="skip the GPIO write hooks (faster)")
     r.add_argument("--timeout", type=float, default=3600)
-    r.add_argument("--scenario", choices=("default", "catalogue", "tracks", "files", "projects", "panelsweep", "adcsweep", "fileprobe", "notes", "notes8"), default="default",
+    r.add_argument("--scenario", choices=("default", "catalogue", "tracks", "files", "projects", "panelsweep", "adcsweep", "fileprobe", "notes", "notes8", "projnotes8"), default="default",
                    help="catalogue: every CC on track 1, a level on every track, note numbers, program change; "
                         "tracks: level, pitch and filter on each track; files: version query and the stock file session; "
                         "projects: project loads by Program Change on channel 16, a note after each; "
@@ -654,6 +672,15 @@ def main(argv=None) -> int:
     r.add_argument("--sample-requests", action="store_true",
                    help="with --stand-in: answer the sample requests (0B:72F8, 0B:71D0..71D3) as the emulated cores do "
                         "(RhythmDspStandIn.AnswerSampleRequests)")
+    r.add_argument("--knob", action="append", default=[], metavar="UNIT:RANK=START[,AFTER]",
+                   help="hold a panel ADC input (12-bit) from power-on in place of its default, and optionally move it after the boot; "
+                        "Master Volume is 1:3 (default 3072, about 192/255)")
+    r.add_argument("--peek", action="append", default=[], metavar="ADDR:N",
+                   help="read N bytes of main-chip memory at ADDR (hex) at the end of the boot into summary peek")
+    r.add_argument("--pot", action="append", default=[], metavar="WHICH=VALUE",
+                   help="diagnosis: after the boot, call the stock pot event once (0 = Master Filter, 1 = Master Volume, 0..255)")
+    r.add_argument("--hit", action="append", default=[], metavar="ADDR",
+                   help="count the main chip's executions of this address (hex, repeatable): summary hits")
     r.add_argument("--link", type=int, default=0, metavar="PORT",
                    help="instead of the recorder or stand-in, link SPI2 live to the emulated DSP "
                         "(tools/rhythm-dsp-emu: rhythm-dsp --serve PORT, started first) through RhythmDspLink.cs")

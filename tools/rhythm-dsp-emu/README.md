@@ -103,6 +103,11 @@ With two cores the report also has Y_PERIPH_WRITES per core (every Y peripheral 
 ESAI_1/ESAI_3 transmit writes go to `<wav>.ytx<core>.raw` when `--wav` is given), CORE0_PERIPH_WRITES and
 CORE0_SHARED_READS (core 0's reads of the shared window per 256-word block, with the reading PCs), and `--probe` adds
 PROBE_EXT_READS (core 0's reads of external memory by 4K page, before and after).
+`--poke-at US x:ADDR=VALUE` writes one word of core 0's memory once its time passes US (diagnosis only; repeatable).
+With `--split-us`, CORE1_SHARED_WRITES_BEFORE/AFTER list core 1's writes to the shared window as address runs.
+`--step-log FILE` writes every core 0 instruction in the `--probe` window to FILE: time, PC and each data address with
+the word read (keep it local). With `--share-ext`, EXT_PAGES counts per 64K page of external memory the non-zero words
+in each core's view and the words that differ.
 CORE0_VOICE_WORDS lists, for each voice-block word (0x030700 to 0x0308FF) core 0 reads, its reads, how many found it
 non-zero and the first reading PC.
 
