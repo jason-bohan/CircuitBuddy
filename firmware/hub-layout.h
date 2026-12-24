@@ -281,13 +281,19 @@ static void hub_layout_kit_state(unsigned v){
 static void hub_layout_clock(unsigned status){
     if(status==250 || status==251)hl_retire_prewrite();
 }
+/* The automatic layout follows the saved project file and yields to ordinary
+   SD work. Retire a pre-write attempt, not the intent to restore the current
+   layout; only an idle kit and a fresh preflight may start it again. */
+static int hl_auto_file_busy(void){
+    return direct.job!=DR_IDLE || direct.quiet || direct.kit_pending || hpf_busy() ||
+           (hpf(0) && hpf(0)->load_pending && direct.known_project);
+}
 static void hub_layout_poll(void){
     struct hl_job *j=hl_job();
     if(!j){
         if(!direct.parts_parked && (hl_flags&(HL_KIT|HL_HAVE))==(HL_KIT|HL_HAVE) && !(hl_flags&HL_TRIED) &&
            (!(hl_flags&HL_BOUND) || direct.known_project) &&
-           direct.job==DR_IDLE && !direct.quiet && !direct.kit_pending && !hpf_busy() &&
-           !(hpf(0) && hpf(0)->load_pending && direct.known_project))hl_start();   /* the project's file first: it may hold one */
+           !hl_auto_file_busy())hl_start();   /* the project's file first: it may hold one */
         return;
     }
     const uint16_t waited=(uint16_t)((uint16_t)plat_ms()-j->at);
@@ -303,6 +309,12 @@ static void hub_layout_poll(void){
         const uint8_t q[]={240,0,32,41,0,96,6,j->k?127:0,247};
         if(direct_usb_frame(q,sizeof q)){j->sent=1;j->k=1;}
         return;
+    }
+    /* A card read may legitimately run longer than a SDK progress deadline.
+       Only an automatic, untouched layout can defer and start fresh after the
+       file route is idle. A sent read must first drain or reach its deadline. */
+    if(!j->want && !j->dirty && hl_auto_file_busy() && (!j->sent || waited>1200)){
+        hl_end();hl_flags&=(uint8_t)~HL_TRIED;return;
     }
     /* A job with no outstanding reply can still be stalled on the MIDI
        queue or the shared file route. Never resume abandoned image writes. */
