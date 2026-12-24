@@ -65,6 +65,7 @@ struct grid {
     uint8_t acid_base, acid_note, acid_show, acid_knob, ui_t8;
     uint8_t macro[8]; /* last value sent per macro; 64 = the preset as designed */
     uint8_t layout_sound, custom_pick;
+    uint8_t project_seen; /* last applied-project sample: 128 | slot | load parity << 6, 0 unknown */
 };
 _Static_assert(sizeof(struct grid) <= 0x3d0 - MC_RAM, "module RAM budget");
 /* An opaque base: the compiler keeps it in a register and reaches fields by
@@ -155,6 +156,22 @@ static __attribute__((noinline)) unsigned midi(unsigned msg) {
 }
 #undef mc_note_port
 #define mc_note_port(t,n,v) host(4,t,n,v)
+/* #520: the project the Rhythm has applied, for the FM-1 after a USB replug. Host 7474:
+ * the stock project controller (as Arrhythmia's tm_attach finds it) holds the loaded
+ * slot, which moves only when a project loads (Renode, docs/LINKED_ROUTE_TESTS.md);
+ * Arrhythmia's track-modes block counts the loads, same-slot reloads included.
+ * 0 when anything doesn't check out. */
+#define TM_BLOCK 0x2004f440u
+/* A word of SRAM, 0 unless p+off is an aligned address inside it. */
+static inline uint32_t peek(uint32_t p,uint32_t off){
+    p+=off;return (p&3u) || p-0x20000000u>0x4fffcu ? 0 : *(volatile uint32_t *)p;
+}
+static unsigned applied_project(void){
+    uint32_t P=peek(peek(peek(peek(0x20006eecu,0),0),0x38),0)-4u,gen=peek(TM_BLOCK,12);
+    if(peek(P,0)!=0x08066f64u || peek(TM_BLOCK,0)!=0x54524d54u || peek(TM_BLOCK,4)!=P)return 0;
+    uint32_t slot=peek(peek(P,0x44),0x44);
+    return slot<64 && gen==peek(TM_BLOCK,12) ? 128u|slot|(gen&1u)<<6 : 0;
+}
 static __attribute__((noinline)) void release_synth(void){
     if(GRID->sounding && midi(0x8eu | ((unsigned)GRID->sounding<<8)))GRID->sounding=0;
 }
@@ -524,6 +541,12 @@ uint32_t frame(uint8_t *leds, uint32_t frame_no) {
     if(GRID->stop_timer)GRID->stop_timer--;
     /* Refresh one slot at a time so a late bridge or dropped event recovers. */
     if(!(frame_no&15))send_slot_colour((frame_no>>4)&7);
+    /* Two equal samples a third of a second apart: never a load in progress. */
+    if((frame_no&31)==8){
+        unsigned p=applied_project();
+        if(p && p==GRID->project_seen)midi(0x43afu|((p&127u)<<16));
+        GRID->project_seen=p;
+    }
     if(GRID->kit_mask!=GRID->kit_sent && midi(0x72afu|((GRID->kit_mask&127u)<<16)) && midi(0x71afu|((GRID->kit_mask>>7)<<16)))GRID->kit_sent=GRID->kit_mask;
     send_notice(&GRID->kit_notice,0x74afu);
     send_notice(&GRID->record_notice,0x76afu);

@@ -38,6 +38,7 @@ enum {
 enum {
     CB_AF_KIT_PAD_FIRST   = 48u,
     CB_AF_KIT_PAD_LAST    = 55u,
+    CB_AF_APPLIED_PROJECT = 67u, /* Buddy Grid: applied slot | load parity << 6 (#1048) */
     CB_AF_PARKING_KEY     = 75u,
     CB_AF_BP_STEP_FIRST   = 80u,
     CB_AF_BP_STEP_LAST    = 95u,

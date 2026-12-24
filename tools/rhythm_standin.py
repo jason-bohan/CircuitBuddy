@@ -12,6 +12,8 @@ answers what the bridge asks over MIDI:
   status; each replies with the picker status). The 00, 06, 7D and 7F replies
   follow the firmware's patches/src/devkit_abi3.c at SDK 9f4a5e2
 - the pattern mailbox: reads answer with an empty project; writes are recorded
+- the stock project state Buddy Grid reads for the applied-project beacon (AF 67):
+  apply_project() lays out the 7474 RAM chain found on the Renode bench (#520)
 - card files (F0 00 20 29 01 63 03 ..) are answered by tools/rhythm_card.py's
   synthetic card, which tests/linked/chain.py puts in front of this model
 
@@ -31,6 +33,8 @@ FILES = (0x00, 0x20, 0x29, 0x01, 0x63)
 ITCM_END = 0x4000   # module RAM and code: 7D reads only 0x100..ITCM_END
 STATUS = 0x3D0
 STUBS = 0x08070000
+DISP_PTR = 0x20006EEC         # stock 7474: the note router root Arrhythmia's tm_attach starts from
+TM_BLOCK = 0x2004F440         # Arrhythmia 0.3.3 track-modes runtime block ('TMRT')
 LIT = (55, 150, 215)  # a drawn note in a synth slot's Note view
 
 
@@ -55,6 +59,7 @@ class RhythmStandin:
         self.cpu = cpu = self.host.cpu
         cpu.mem_map(HOST & ~0xFFF, 0x1000)
         cpu.mem_map(STUBS, 0x1000)
+        self.applies = 0
         # ABI-4 host words: 4 note_port, 5 param, 6 ui (0: native panel elsewhere), 7 MIDI out.
         cpu.mem_write(HOST, struct.pack("<8I", 0x31485243, 4, 0, 0, STUBS + 0x101, STUBS + 0x201,
                                         STUBS + 0x301, STUBS + 1))
@@ -80,6 +85,21 @@ class RhythmStandin:
         self.ends = {}               # native pattern end step by track (31: two bars); 15 if unset
         self.received = []          # channel messages the bridge sent the Rhythm
         self.start()
+
+    def apply_project(self, slot):
+        """The Rhythm finishes loading project slot (0-63): what Buddy Grid reads on 7474
+        (docs/LINKED_ROUTE_TESTS.md). A same-slot reload counts as a new load."""
+        a, b, c, ctrl, obj = 0x20010000, 0x20010040, 0x20010080, 0x20010100, 0x20010200
+        self.applies += 1
+        w = lambda at, *words: self.cpu.mem_write(at, struct.pack(f"<{len(words)}I", *words))
+        w(DISP_PTR, a)
+        w(a, b)
+        w(b + 0x38, c)
+        w(c, ctrl + 4)
+        w(ctrl, 0x08066F64)                     # the project controller's vtable
+        w(ctrl + 0x44, obj)
+        w(obj + 0x44, slot)
+        w(TM_BLOCK, 0x54524D54, ctrl, 0, self.applies)
 
     # --- the module -------------------------------------------------------------
     def call(self, entry, *args):
