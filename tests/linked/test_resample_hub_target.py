@@ -11,6 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from chain import Chain, build_serve_host
+from rhythm_card import wav
 from test_kit_chain import CARD
 
 try:
@@ -30,10 +31,11 @@ class ResampleHubTarget(unittest.TestCase):
         cls.addClassCleanup(cls.folder.cleanup)
         cls.host = build_serve_host(cls.folder.name, hub=True)
 
-    def picker(self):
+    def picker(self, files=None):
         c = Chain(self.host, {}, card=CARD, hub=True)
         self.addCleanup(c.close)
         c.card.accept_writes = True
+        c.card.samples.update(files or {})
         c.pump(1500)
         c.fm1_tap("HOME")
         c.fm1_tap("SEL")
@@ -108,6 +110,21 @@ class ResampleHubTarget(unittest.TestCase):
         self.make_take(c, 11)
         self.assertEqual(c.fm1_value("take_pick"), 1)
         return c, neighbors, old
+
+    def test_verified_local_redo_beyond_first_sixteen_choices(self):
+        files = {i+3: (f"{i+3:02}_CB Take {i+1:02}.wav", wav([0]*64)) for i in range(17)}
+        c = self.picker(files)
+        before = dict(c.card.samples)
+        self.assertEqual(c.fm1_value("take_pick"), 0)
+        c.fm1_tap("SAVE"); c.pump(5000)
+        self.assertEqual(c.card.written, [(20, "20_CB Take 18.wav", True)])
+        original = c.card.samples[20]
+        self.make_take(c, key=11)
+        self.assertNotEqual(c.fm1_value("take_pick"), 0, "native redo keeps its verified slot")
+        c.fm1_tap("SAVE"); c.pump(5000)
+        self.assertEqual(c.card.written, [(20, "20_CB Take 18.wav", True)]*2)
+        self.assertNotEqual(c.card.samples[20], original)
+        self.assertTrue(all(c.card.samples[i] == item for i, item in before.items()))
 
     def test_same_slot_replacement(self):
         c, neighbors, old = self.replacement()
