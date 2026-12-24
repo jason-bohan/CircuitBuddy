@@ -347,7 +347,7 @@ At 100 BPM, track 1 plays the kick on steps **1, 9 and 11**. Track 2 plays the s
 
 
 
-**Buddy Grid** is the practice copy in project slot **6** of **06_PACK**. Buddy Backbeat is the original in slot **3**. With playback stopped, open **Projects** and tap the sixth grid pad to load the copy. Hold **Shift**, press **Sample Rec**, release both, then tap the second pad in the top row to open the companion (`02cbgrid.mod`).
+**Buddy Grid** is the practice copy in project slot **6** of **06_PACK**. Buddy Backbeat is the original in slot **3**. With playback stopped, open **Projects** and tap the sixth grid pad to load the copy. Then hold **Shift**, press **Sample Rec**, and release both to open the separate module picker. With the [full Arrhythmia 7474 module bundle](ARRHYTHMIA_MODULE_BUNDLE.md), select Buddy Grid on module pad **6** (`06cbgrid.mod`), the sixth pad in the top row. Rain is on module pad **2**. Project slot 6 and module pad 6 are different selections. On a legacy single-module card, `02cbgrid.mod` may occupy pad 2; confirm the card layout with the bundle guide's read-only backup checker before selecting the companion, rather than assuming a pad number.
 
 
 
