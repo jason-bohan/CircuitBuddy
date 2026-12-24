@@ -910,7 +910,7 @@ int main(int argc, char** argv)
 					if(a >= 0xfff000) continue;
 					auto& c = reads1[(static_cast<uint32_t>(op.area) << 24) | a];
 					++c[0];
-					if(a < 0x400000 && self.memory().get(op.area == 'x' ? MemArea_X : MemArea_Y, a)) ++c[1];
+					if(a < memWords && self.memory().get(op.area == 'x' ? MemArea_X : MemArea_Y, a)) ++c[1];
 				}
 			if(!trackReads)
 				for(const auto& op : d.ops)
