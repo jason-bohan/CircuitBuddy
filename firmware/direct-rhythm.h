@@ -28,7 +28,7 @@ static struct {
     int8_t bp_pad_octave;           /* pending octave steps from the Rhythm's Up/Down */
     int8_t bp_out_turn;             /* Mixer held in 08blunt.mod: pending Output detents for the Buddy Play tracks */
     int8_t bp_turn[16];             /* pending Rhythm knob detents from 08blunt.mod: macros, then with Sample Rec held */
-    uint8_t pack,project,known_project,row,wanted,slot[8],start[8],length[8],volume[8],channels[8],live_slot[8],live_mask,tune8;
+    uint8_t pack,project,known_project,beacon,beacon_hold,row,wanted,slot[8],start[8],length[8],volume[8],channels[8],live_slot[8],live_mask,tune8;
     uint8_t header[112],seen[16],project_header[8],mask,group,streaming,bad;
     unsigned rx_len,row_count,expected,listed,counter,declared,received;
     uint32_t crc,deadline,quiet;
@@ -707,7 +707,7 @@ static void direct_finish_frame(unsigned n){
         unsigned changed=direct.have_pack && h[25]!=direct.pack;
         unsigned kit_was_loading=direct.kit_loading;
         if(changed){hub_layout_project_edge();hub_formant_pack_retire();hp_pack_park();direct_retire_bp_project();for(unsigned i=0;i<8;i++)mixer_level[i]=100;mixer_dirty=1;}   /* the pack brings its own levels */
-        if(changed){rs_cancel();direct_retire_wave();direct_kit_clear();direct_cache_clear();direct.have_map=direct.known_project=direct.live_mask=0;direct.wanted=0;}
+        if(changed){rs_cancel();direct_retire_wave();direct_kit_clear();direct_cache_clear();direct.have_map=direct.known_project=direct.live_mask=direct.beacon=0;direct.wanted=0;}
         unsigned remapped=memcmp(direct.channels,h+7,8)!=0,selected_remap=0;
         if(remapped && !changed)hub_formant_arp_channel_edge();
         if(remapped)for(unsigned i=0;i<8;i++)
@@ -1094,7 +1094,18 @@ static int direct_event(uint32_t pkt){
         }
         return 1;
     }
+    /* #520: Buddy Grid repeats the applied slot (bit 6 flips on every load) while it
+       runs, also after a replug. A new value is an applied notice like the Program
+       Change; an unchanged one, or the first after a queued request, is not. */
+    unsigned beacon_edge=0;
+    if(status==CB_GRID_CTRL_STATUS && key==CB_AF_APPLIED_PROJECT && v<128){
+        unsigned seen=direct.beacon,hold=direct.beacon_hold;
+        direct.beacon=(uint8_t)(v|128);direct.beacon_hold=0;
+        if(seen==direct.beacon || hold || (!seen && direct.known_project && direct.project==(v&63)))return 1;
+        status=0xcf;key=v&63;beacon_edge=1;
+    }
     if(status==0xcf && key>=64){
+        direct.beacon_hold=!direct.beacon;
         /* A queued change need not emit a second notice at commit. Never
            reuse the old kit or treat the target as already applied. */
         hub_layout_project_edge();hp_queue_park();hub_formant_project_edge(0);
@@ -1116,6 +1127,8 @@ static int direct_event(uint32_t pkt){
         direct.project=key;direct.known_project=1;direct.parts_parked=0;direct.have_map=direct.live_mask=direct.wanted=0;
         if(direct.job!=DR_IDLE && !direct_writing())direct_fail("Project changed - tap again");
         hpf_project();   /* the parts in RAM were the old project's; load this one's */
+        if(beacon_edge)return 1;
+        direct.beacon=0;  /* the next beacon for this slot only confirms it */
     }
     /* The hardware publishes coarse Start/Length on its native track channel.
        Fine CC 86/87 are not the displayed 7-bit markers. A shared channel

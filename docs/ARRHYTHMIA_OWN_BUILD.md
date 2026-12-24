@@ -10,7 +10,7 @@ Builds 7474 and 7475 are **Arrhythmia build labels**, not Novation build numbers
 
 So the format does not block us. The source does. The public tree contains the ARM sources and the compiler for hook patches. It also has an end-to-end source builder, but only for 0.3.0 (label 7358). The 0.3.3 integration that produced 7474/7475 ("built again from the release line") is published only as a hash-pinned `crpatch/1` JSON, not as a buildable profile. 7474 also fills the 0x70000 application region to within 4 bytes.
 
-Our modules do **not** need a custom image. They are card files that the existing 7474 loads. Only the read-only active-project reply needs firmware. The realistic routes are:
+Our modules do **not** need a custom image. They are card files that the existing 7474 loads. Only the read-only active-project reply needs firmware, and only for when Buddy Grid is closed: while it runs, Buddy Grid reads the applied slot from stock RAM and sends it to the FM-1 (`AF 67`, #1048, [LINKED_ROUTE_TESTS.md](LINKED_ROUTE_TESTS.md)). The realistic routes are:
 
 - **(A, recommended)** Ask upstream for the 0.3.3 release-line profile, or for a hook slot.
 - **(B)** Rebuild from the public 0.3.0 line plus our patch. This is a feature regression from 7474.

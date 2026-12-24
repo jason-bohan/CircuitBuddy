@@ -108,6 +108,7 @@ class NativeGrid(unittest.TestCase):
         cpu.mem_map(0x0806a000, 0x1000)
         cpu.mem_write(0x0806a570, struct.pack('<5I', 0x31485243, 4, 0, 0, 0))
         cpu.mem_map(0x08070000, 0x1000)
+        cpu.mem_map(0x20000000, 0x50000)  # stock SRAM, empty: no applied-project beacon
         cpu.mem_write(0x0806a58c, struct.pack('<I',0x08070001))
         cpu.mem_write(0x08070000, bytes.fromhex('01207047'))  # return 1 (queued)
         notices=[]

@@ -6,7 +6,7 @@ import zlib
 from pathlib import Path
 
 IMAGE = Path(__file__).resolve().parents[1] / "rhythm-companion/02cbgrid.mod"
-IMAGE_SHA256 = "ccc51315a4213d248092aef3f111d785b9a92d4e87864346e38d58f60cb809cf"
+IMAGE_SHA256 = "05bc614495876bd868e57d2fe9950cc72438a6cd610e21b8864b9699c009737e"
 REGION = 0x400
 LEDS = 0x8000
 
@@ -78,6 +78,7 @@ class NativeGrid:
         cpu.mem_map(0, 0x10000)
         cpu.mem_map(0x0806a000, 0x1000)
         cpu.mem_map(0x08070000, 0x1000)
+        cpu.mem_map(0x20000000, 0x50000)   # stock SRAM, empty: Buddy Grid names no project
         cpu.mem_write(REGION, image)
         self.image, self.running, self.restarts = image, True, 0
         # ABI entry 4: note_port. Entry 7: outgoing MIDI. The remaining optional
