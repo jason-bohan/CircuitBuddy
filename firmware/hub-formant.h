@@ -19,7 +19,7 @@
      note ledger while leaving the part's own gates independent. Mode
      changes park held keys until a fresh press, as do ownership edges.
    The knob values aren't saved here: the Rhythm keeps Track 8's own settings.
-   The hosted ARP order is project-session scoped, not yet saved to the card. */
+   The hosted ARP order is saved in the confirmed project's parts rack. */
 /* Track 8 engine ownership for hf_pack:
    0 unknown, 1 checking, 2 Formant, 3 unverified, 4 sample-only, 5 other published engine. */
 enum { HF_UNKNOWN=0, HF_CHECKING=1, HF_FORMANT=2, HF_UNVERIFIED=3, HF_SAMPLES=4, HF_OWNED=5 };
@@ -56,7 +56,7 @@ static void hf_notes_forget(void){
     hf_ext.note_page=0;
 }
 enum { HF_TAIL_BAD=1, HF_PHASE_BIT=2, HF_WANT=4, HF_OPEN=8, HF_MAP=16, HF_MAP_WAIT=32, HF_GRID=64 };
-enum { HF_EXT_HEALTH_BAD=1, HF_EXT_SETTINGS_WAIT=2, HF_EXT_SEEDED=4, HF_EXT_VOWEL_UNKNOWN=8, HF_EXT_ATTACK_UNKNOWN=16 };
+enum { HF_EXT_HEALTH_BAD=1, HF_EXT_SETTINGS_WAIT=2, HF_EXT_SEEDED=4, HF_EXT_VOWEL_UNKNOWN=8, HF_EXT_ATTACK_UNKNOWN=16, HF_EXT_ARP_PENDING=96 };
 static const uint8_t hf_query[]={240,0,32,41,0,96,16,11,247};
 #define HF_FORMANT_CRC 0xE5973C87u
 #define HF_RINGS_CRC   0x763198EFu
@@ -90,6 +90,7 @@ static void hf_ask(void){
 }
 static void hf_leave(void);
 static void hf_arp_park(int keep_mode);
+static void hf_arp_recall(unsigned mode);
 static void hub_formant_forget(void){
     hf_retired_keys|=hf_keys;
     hf_leave();
@@ -141,6 +142,8 @@ static void hf_open(void);
 static void hf_decided(void){
     unsigned want=hf_flags&HF_WANT;
     hf_flags&=(uint8_t)~HF_WANT;
+    unsigned pending=(hf_ext.ext&HF_EXT_ARP_PENDING)>>5;
+    if(pending && (hf_state==HF_FORMANT || hf_state==HF_SAMPLES || hf_state==HF_OWNED))hf_arp_recall(pending);
     if(hf_state==HF_FORMANT){
         if(want)hf_open();
         else if(hf_track8_focused())hf_say("Track 8: ",hf_ext.owner,".");
@@ -192,7 +195,7 @@ static void hp_formant_retire(void);     /* hub-parts.h */
    Formant in the same pack. A queued PC invalidates new edits/observations,
    but already sounding notes keep their normal release path until application. */
 static void hub_formant_project_edge(int applied){
-    hf_ext.ext&=(uint8_t)~HF_EXT_SEEDED;
+    hf_ext.ext&=(uint8_t)~(HF_EXT_SEEDED|HF_EXT_ARP_PENDING);
     formant_known=0;
     hf_flags&=(uint8_t)~(HF_WANT|HF_MAP|HF_MAP_WAIT);
     if(!applied)return;
@@ -211,6 +214,7 @@ static void hub_formant_project_edge(int applied){
 /* Retire before direct_finish_frame replaces the pack and channel map: subsequent AF/A5
    words in the same USB drain must not use the old engine. Do not start another read here. */
 static void hub_formant_pack_retire(void){
+    hf_ext.ext&=(uint8_t)~HF_EXT_ARP_PENDING;
     if(hf_state<HF_FORMANT)return;   /* an in-flight status still checks the reply's pack */
     hub_formant_project_edge(1);
     hf_state=HF_UNKNOWN;hf_ext.owner[0]=0;formant_available=0;
@@ -454,17 +458,48 @@ static void hub_formant_arp_channel_edge(void){
     for(unsigned k=0;k<25;k++)if(hub_pads&(1u<<k))hf_pad_note(k,0);
     hub_pads=0;hf_arp_park(1);
 }
-static int hf_arp_set(unsigned mode){
-    if(!direct.connected || !hub_formant_owns() || !direct.known_project ||
-       !(hf_ext.ext&HF_EXT_SEEDED) || !hf_target() || mode>3)return 0;
-    if(mode==synth_arp_mode(7,8))return 1;
-    /* Moving between dry and clocked routes is a deliberate gate change.
-       Do not reinterpret a physically held key as another fresh attack. */
+/* Retire both hands without converting held dry notes into a recalled chord.
+   A recall while another track is focused must not release that track's pads. */
+static void hf_arp_retire_live(void){
     hf_retired_keys|=hf_keys;
     for(unsigned k=0;k<27;k++)if(hf_keys&(1u<<k))hf_live_key(HF_SRC_PANEL+k,panel_sent[k],0);
     hf_keys=0;
-    for(unsigned k=0;k<25;k++)if(hub_pads&(1u<<k))hf_pad_note(k,0);
-    hub_pads=0;hf_arp_park(0);
+    if(hf_flags&HF_OPEN){
+        for(unsigned k=0;k<25;k++)if(hub_pads&(1u<<k))hf_pad_note(k,0);
+        hub_pads=0;
+    }
+    hf_arp_park(0);
+}
+static int hf_arp_owner(void){
+    return direct.connected && direct.have_pack && direct.known_project &&
+           hf_pack==direct.pack && hub_formant_owns();
+}
+/* A parts read can finish before the async owner reply. Only the applied
+   project's confirmed Formant gets an empty lane; never arm a held chord.
+   Two spare bits retain a nonzero pending order until ownership resolves. */
+static void hf_arp_recall(unsigned mode){
+    hf_ext.ext&=(uint8_t)~HF_EXT_ARP_PENDING;
+    if(!direct.connected || !direct.have_pack || !direct.known_project ||
+       direct.parts_parked || mode>3)return;
+    if(hf_arp_owner()){
+        hf_arp_retire_live();
+        if(mode){
+            struct synth_arp_lane *l=&synth_arps[6];
+            synth_arp_reset(l);l->slot=7;l->kind=8;l->mode=(uint8_t)mode;
+        }
+        cb_dirty=1;
+    }else if(hf_state==HF_UNKNOWN || hf_state==HF_CHECKING || hf_state==HF_UNVERIFIED)
+        hf_ext.ext|=(uint8_t)(mode<<5);
+}
+static int hpf_busy(void);
+static int hpf_recall_reading(void);
+static void hpf_cancel_deferred_recall(void);
+static int hf_arp_set(unsigned mode){
+    if(!hf_arp_owner() || !(hf_ext.ext&HF_EXT_SEEDED) || !hf_target() || mode>3)return 0;
+    if(hpf_busy() || hpf_recall_reading()){direct_status("Rhythm busy - try again");return 0;}
+    if(mode==synth_arp_mode(7,8))return 1;
+    hpf_cancel_deferred_recall();
+    hf_arp_retire_live();
     cb_dirty=1;return synth_arp_set(7,8,mode);
 }
 static void hf_leave(void){

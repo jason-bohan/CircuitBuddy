@@ -4,6 +4,7 @@ web/formant-live.js does over the bridge. With the stock Formant engine there, S
 opens the FM-1's Formant page seeded from the project's Track 8, which the FM-1 reads
 itself; its knobs and Buddy Grid's keyboard then play and shape Track 8 on its channel.
 Without Formant, Sample + 8 opens Choose engine as before."""
+import struct
 import sys
 import tempfile
 import unittest
@@ -12,6 +13,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from chain import Chain, build_serve_host
 from rhythm_card import project
+from rhythm_standin import engine_status
 from test_hub_track8_ownership import text_hash
 
 try:
@@ -625,6 +627,164 @@ class HubFormantChain(unittest.TestCase):
         self.assertEqual(self.value("cb_arp_open"), 1)
         c.fm1_turn("SELECT", mode); c.pump(100)
         self.assertEqual(self.value("cb_arp_mode"), mode)
+
+    def save_formant_order(self, mode=2):
+        c = self.start("formant")
+        c.card.accept_writes = True
+        self.open_track8()
+        self.open_arp(mode)
+        c.fm1_tap("HOME"); c.pump(100)
+        c.rhythm_tap(9); c.pump(800)
+        self.assertEqual(self.value("cb_page"), 10)
+        c.fm1_tap("SAVE"); c.pump(4000)
+        self.assertEqual(len(c.card.written), 1, c.hub_log_text())
+        self.assertTrue(c.card.written[0][2])
+        return c
+
+    def test_formant_arp_order_cold_recall_and_real_clock(self):
+        old = self.save_formant_order()
+        c = self.start("formant")
+        c.card.samples.update(old.card.samples)
+        # Trigger parts recall behind a different focused track.
+        c.rhythm_tap(SAMPLE); c.rhythm_tap(1); c.pump(4000)
+        start = len(c.to_rhythm)
+        self.open_track8()
+        self.assertEqual(self.value("cb_arp_mode"), 2, c.hub_log_text())
+        self.assertEqual(self.sent(start), [])
+        c._hub_in([0xfa]); c._hub_in([0xf8]); c.pump(20)
+        c.fm1_key(0, 96); c.pump(20)
+        c.rhythm_pad(24); c.pump(20)
+        self.assertEqual(self.sent(start), [[0x97, 53, 96]])
+        for _ in range(6):
+            c._hub_in([0xf8]); c.pump(20)
+        self.assertIn([0x97, 29, 96], self.sent(start))
+        c.fm1_key(0, 0); c.rhythm_pad(24, 0); c._hub_in([0xfc]); c.pump(100)
+        self.assertEqual(c.card.writes, [])
+
+    def test_formant_arp_order_warm_project_isolation(self):
+        c = self.save_formant_order(3)
+        c.card.projects[6] = ("Other", project("Other", CARD["slots"], CARD["volumes"]))
+        c._hub_in([0xcf, 6]); c.pump(200)
+        self.open_track8()
+        self.assertEqual(self.value("cb_arp_mode"), 0)
+        c._hub_in([0xcf, 5]); c.pump(200)
+        self.open_track8()
+        c.pump(3000)
+        self.assertEqual(self.value("cb_arp_mode"), 3, c.hub_log_text())
+        self.assertEqual(len(c.card.written), 1)
+
+    def test_formant_arp_save_from_page_and_recall_behind_other_track(self):
+        c = self.start("formant")
+        c.card.accept_writes = True
+        self.open_track8()
+        self.open_arp(3)
+        c.fm1_tap("HOME"); c.pump(100)
+        c.fm1_tap("SAVE"); c.pump(4000)
+        self.assertEqual(len(c.card.written), 1)
+        slot, _, verified = c.card.written[0]
+        self.assertTrue(verified)
+        data = c.card.samples[slot][1]
+        size = struct.unpack_from("<I", data, 40)[0]
+        self.assertEqual(data[44+size-11:44+size], bytes([0]*9+[8, 3]))
+        again = self.start("formant")
+        again.card.samples.update(c.card.samples)
+        again.card.accept_writes = True
+        again.rhythm_tap(SAMPLE); again.rhythm_tap(1); again.pump(4000)
+        # SAVE before ever visiting Formant must preserve the saved order.
+        again.fm1_tap("SAVE"); again.pump(4000)
+        self.assertEqual(len(again.card.written), 1)
+        data = again.card.samples[again.card.written[0][0]][1]
+        size = struct.unpack_from("<I", data, 40)[0]
+        self.assertEqual(data[44+size-2:44+size], bytes([8, 3]))
+        self.open_track8()
+        self.assertEqual(self.value("cb_arp_mode"), 3)
+
+    def test_formant_arp_waits_for_late_owner_and_protects_saved_order(self):
+        old = self.save_formant_order()
+        c = self.start(None)
+        c.card.samples.update(old.card.samples)
+        c.card.accept_writes = True
+        c.rhythm_tap(SAMPLE); c.rhythm_tap(1); c.pump(4000)
+        self.assertEqual(self.value("hf_state"), 3)
+        self.assertEqual(self.value("hub_rack_87"), 0)
+        c.fm1_tap("SAVE"); c.pump(1000)
+        self.assertEqual(c.card.writes, [], "unknown owner cannot erase saved order")
+        c.rhythm.track8_module = "formant"
+        start = len(c.to_rhythm)
+        c._hub_in(engine_status("formant", 7)); c.pump(200)
+        self.assertEqual(self.value("hub_rack_87"), 2)
+        self.open_track8()
+        self.assertEqual(self.value("cb_arp_mode"), 2)
+        self.assertEqual(self.sent(start), [])
+        self.assertEqual(c.card.writes, [])
+
+    def test_formant_pending_order_cannot_cross_project_or_other_owner(self):
+        old = self.save_formant_order()
+        for owner, change in (("formant", True), ("rings", False), ("samples", False)):
+            with self.subTest(owner=owner, change=change):
+                c = self.start(None)
+                c.card.samples.update(old.card.samples)
+                c.card.projects[6] = ("Other", project("Other", CARD["slots"], CARD["volumes"]))
+                c.rhythm_tap(SAMPLE); c.rhythm_tap(1); c.pump(4000)
+                if change:
+                    c._hub_in([0xcf, 6]); c.pump(200)
+                    c.rhythm_tap(SAMPLE); c.rhythm_tap(1); c.pump(3000)
+                c.rhythm.track8_module = owner
+                c._hub_in(engine_status(owner, 7)); c.pump(200)
+                self.assertEqual(self.value("hub_rack_87"), 0)
+                if owner == "formant":
+                    self.open_track8()
+                    self.assertEqual(self.value("cb_arp_mode"), 0)
+                else:
+                    self.assertEqual(self.value("hub_rack_86"), 0)
+                self.assertEqual(c.card.writes, [])
+
+    def test_formant_arp_bad_newest_generation_falls_back(self):
+        old = self.save_formant_order(3)
+        slot, _, _ = old.card.written[0]
+        data = bytearray(old.card.samples[slot][1])
+        size = struct.unpack_from("<I", data, 40)[0]
+        struct.pack_into("<H", data, 50, 2)
+        data[44+size-1] = 4
+        new_slot = next(i for i in range(128) if i not in old.card.samples)
+        c = self.start("formant")
+        c.card.samples.update(old.card.samples)
+        c.card.samples[new_slot] = (f"{new_slot:02}_CB Parts 06-0002.wav", bytes(data))
+        self.open_track8(); c.pump(5000)
+        self.assertIn((5, 7, new_slot), c.card.reads)
+        self.assertIn((5, 7, slot), c.card.reads)
+        self.assertEqual(self.value("cb_arp_mode"), 3)
+        self.assertEqual(c.card.samples[slot], old.card.samples[slot])
+        self.assertEqual(c.card.writes, [])
+
+    def test_formant_arp_legacy_rack_is_off(self):
+        old = self.save_formant_order(3)
+        slot, name, _ = old.card.written[0]
+        data = bytearray(old.card.samples[slot][1])
+        size = struct.unpack_from("<I", data, 40)[0]
+        data[44+size-2:44+size] = bytes(2)
+        c = self.start("formant")
+        c.card.samples[slot] = (name, bytes(data))
+        self.open_track8(); c.pump(3000)
+        self.assertIn((5, 7, slot), c.card.reads)
+        self.assertEqual(self.value("cb_arp_mode"), 0)
+        self.assertEqual(c.card.writes, [])
+
+    def test_formant_late_owner_after_queued_project_cannot_apply_saved_order(self):
+        old = self.save_formant_order()
+        c = self.start(None)
+        c.card.samples.update(old.card.samples)
+        c.card.projects[6] = ("Other", project("Other", CARD["slots"], CARD["volumes"]))
+        c.rhythm_tap(SAMPLE); c.rhythm_tap(1); c.pump(4000)
+        self.assertEqual(self.value("hf_state"), 3)
+        c._hub_in([0xcf, 70]); c.pump(100)
+        c.rhythm.track8_module = "formant"
+        c._hub_in(engine_status("formant", 7)); c.pump(200)
+        self.assertEqual(self.value("hub_rack_87"), 0)
+        c._hub_in([0xcf, 6]); c.pump(200)
+        self.open_track8(); c.pump(3000)
+        self.assertEqual(self.value("cb_arp_mode"), 0)
+        self.assertEqual(c.card.writes, [])
 
     def test_formant_arp_mode_change_does_not_retrigger_held_dry_key(self):
         c = self.start("formant")
