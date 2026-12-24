@@ -32,7 +32,10 @@ static inline unsigned song_name_scalar(const char *text,unsigned n,uint32_t *va
     if(b>=0x80){
         if(b>=0xc2 && b<=0xdf){used=2;cp=b&31u;minimum=0x80;}
         else if(b>=0xe0 && b<=0xef){used=3;cp=b&15u;minimum=0x800;}
-        else if(b>=0xf0 && b<=0xf4){used=4;cp=b&7u;minimum=0x10000;}
+        else if(b>=0xf0 && b<=0xf4){
+            used=4;cp=b&7u;
+            minimum=65536u; /* Unicode U+10000, the first four-byte scalar. */
+        }
         else return 0;
         if(n<used)return 0;
         for(unsigned i=1;i<used;i++){
