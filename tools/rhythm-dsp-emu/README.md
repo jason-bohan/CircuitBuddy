@@ -60,7 +60,8 @@ channels' registers, and how often the instructions that write HTX ran. `--no-tr
 both cores from the bytes as they arrive. Each reply is the byte core 0 shifts out. It takes no `--boot`, `--bytes`,
 `--frames` or `--rom-boot`, and keeps `--share-ext`, `--wav` and the reports. PD6 low only stops the cores until the
 next download; `--serve-reset` also resets the DSP's hardware there. Progress goes to stderr every 10 ms of virtual
-time. `--word-log FROM_US TO_US` writes every word into core 0's SHI to stderr (main-chip words only: keep it local).
+time. A `T` message (a time tick, no payload and no answer) only brings both cores up to its time, so they keep
+running, and `--wav` keeps recording, while SPI2 is quiet. `--word-log FROM_US TO_US` writes every word into core 0's SHI to stderr (main-chip words only: keep it local).
 
 `--peek x:4e90:8` reports core 0's words there when the first frame arrives and at the end, and how many times they
 changed, sampled once a simulated millisecond (repeatable; x, y or p).

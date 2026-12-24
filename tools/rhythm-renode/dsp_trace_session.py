@@ -197,7 +197,12 @@ def run_dsp_capture(machine, trace_path, summary_path, boot_ms=6000, scenario=No
     server = LiveRhythmUsbServer(machine)
     try:
         recorder.Mark("boot")
-        server.tick(boot_ms)
+        # The main chip's PC every 10 ms of the boot (with SPI2's byte count): where it waits when SPI2 goes quiet
+        cpu, pcs = machine["sysbus.cpu"], []
+        for _ in range(max(1, boot_ms // 10)):
+            server.tick(10)
+            pcs.append([server.ms, "%08x" % int(cpu.PC.RawValue), int(recorder.BytesTransferred)])
+        summary["boot_pcs"] = pcs
         recorder.Mark("usb enumerate")
         summary["enum"] = server.enumerate_midi()
         server.pump(50, 5)

@@ -38,6 +38,15 @@ lines = [l for l in System.IO.File.ReadAllLines(trace_path) if not l.startswith(
 System.IO.File.Delete(trace_path)
 check('trace marker', lines[0].split(' ')[0], 'M')
 check('trace has the replies', [l.split(' ')[2:] for l in lines if l.startswith('B ')][:3], [['80', '7f'], ['80', '7f'], ['2b', 'd4']])
+d.TickMicroseconds = 500
+"""
+sysbus.cpu IsHalted true
+emulation RunFor "0.01"
+python """
+d = self.Machine['sysbus.spi2.spi2Idle']
+ticks = int(d.TicksSent)
+if not 15 <= ticks <= 25:                         # 10 ms of virtual time at one tick per 500 us
+    failures.append('ticks in 10 ms: got %d, want about 20' % ticks)
 d.Disconnect()
 check('without a server bytes answer 0', d.Transmit(0x12), 0)
 print('DSP_LINK_TEST ' + ('PASS' if not failures else 'FAIL ' + '; '.join(failures)))
