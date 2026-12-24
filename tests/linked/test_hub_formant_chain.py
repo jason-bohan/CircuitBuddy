@@ -583,6 +583,76 @@ class HubFormantChain(unittest.TestCase):
         c.pump(100)
         self.assertEqual(self.sent(start), [[0x97, 53, 96], [0x87, 53, 0]])
 
+    def test_formant_same_pitch_both_keyboards_last_release_owns_gate(self):
+        for release_panel_first in (False, True):
+            with self.subTest(release_panel_first=release_panel_first):
+                c = self.start("formant")
+                self.open_track8()
+                start = len(c.to_rhythm)
+                c.rhythm_pad(15); c.pump(100)
+                c.fm1_key(0, 96); c.pump(100)
+                self.assertEqual(self.sent(start), [[0x97, 53, 96]])
+                if release_panel_first:
+                    c.fm1_key(0, 0)
+                else:
+                    c.rhythm_pad(15, 0)
+                c.pump(100)
+                self.assertEqual(self.sent(start), [[0x97, 53, 96]])
+                self.room(0)
+                if release_panel_first:
+                    c.rhythm_pad(15, 0)
+                else:
+                    c.fm1_key(0, 0)
+                c.pump(100)
+                self.assertEqual(self.sent(start), [[0x97, 53, 96]])
+                self.room(-1); c.pump(200)
+                self.assertEqual(self.sent(start), [[0x97, 53, 96], [0x87, 53, 0]])
+
+    def test_formant_live_and_part_same_pitch_release_independently(self):
+        for live_first in (False, True):
+            with self.subTest(live_first=live_first):
+                c = self.start("formant")
+                self.open_track8()
+                c.rhythm_tap(9); c.pump(400)
+                c.rhythm_pad(24); c.pump(60); c.rhythm_pad(24, 0); c.pump(100)
+                start = len(c.to_rhythm)
+                c.fm1_key(7, 96); c.pump(100)
+                c._hub_in([0xfa]); c._hub_in([0xf8]); c.pump(30)
+                self.assertEqual(self.sent(start), [[0x97, 60, 96]])
+                if live_first:
+                    c.fm1_key(7, 0); c.pump(30)
+                    self.assertEqual(self.sent(start), [[0x97, 60, 96]])
+                c._hub_in([0xfc]); c.pump(100)
+                if not live_first:
+                    self.assertEqual(self.sent(start), [[0x97, 60, 96]])
+                    c.fm1_key(7, 0); c.pump(100)
+                self.assertEqual(self.sent(start), [[0x97, 60, 96], [0x87, 60, 0]])
+                self.assertEqual(c.card.writes, [])
+
+    def test_formant_shared_pitch_applied_project_releases_once(self):
+        c = self.start("formant")
+        self.open_track8()
+        c.fm1_key(0, 96); c.rhythm_pad(15); c.pump(100)
+        start = len(c.to_rhythm)
+        c._hub_in([0xcf, 5]); c.pump(150)
+        self.assertEqual(self.sent(start), [[0x87, 53, 0]])
+        c.fm1_key(0, 0); c.rhythm_pad(15, 0); c.pump(100)
+        self.assertEqual(self.sent(start), [[0x87, 53, 0]])
+
+    def test_formant_shared_pitch_busy_panic_releases_once(self):
+        c = self.start("formant")
+        self.open_track8()
+        c.fm1_key(0, 96); c.rhythm_pad(15); c.pump(100)
+        start = len(c.to_rhythm)
+        self.room(0)
+        self.double_stop()
+        self.assertEqual(self.sent(start), [])
+        self.room(-1); c.pump(200)
+        self.assertEqual(self.sent(start), [[0x87, 53, 0]])
+        self.assertEqual(self.value("hf_note_lease"), 0)
+        c.fm1_key(0, 0); c.rhythm_pad(15, 0); c.pump(100)
+        self.assertEqual(self.sent(start), [[0x87, 53, 0]])
+
     def test_formant_same_pitch_distinct_sources_keep_their_channels(self):
         c = self.start("formant")
         self.open_track8()

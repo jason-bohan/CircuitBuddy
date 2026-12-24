@@ -309,6 +309,19 @@ static void hf_drain_off(void){
     }
     if(!t->used)hf_notes_forget();
 }
+/* Formant has one MIDI gate per channel/pitch. Keep the individual
+   accepted source entries, but only the final owner needs a wire release.
+   A pending-off entry is not an owner; it must drain before a new attack. */
+static int hf_peer(const struct hf_note_table *t,unsigned source,unsigned route,unsigned pitch){
+    if(!route || (route&128u))return 0;
+    for(unsigned i=0;i<HF_SRC_COUNT;i++)
+        if(i!=source && t->notes[i].route==route && t->notes[i].pitch==pitch)return 1;
+    return 0;
+}
+static int hf_drop_shared(struct hf_note_table *t,unsigned source){
+    if(!t || source>=HF_SRC_COUNT || !hf_peer(t,source,t->notes[source].route,t->notes[source].pitch))return 0;
+    t->notes[source].route=0;t->used--;return 1;
+}
 /* A failed blanket panic can still retire the exact notes we accepted. Do
    not defer an all-channel CC: new native notes may start before room returns. */
 static void hf_panic_release(void){
@@ -317,6 +330,7 @@ static void hf_panic_release(void){
     for(unsigned i=0;i<HN_SRC_COUNT;i++){
         unsigned route=t->notes[i].route;
         if(route && !(route&128u)){
+            if(hf_drop_shared(t,i))continue;  /* one pending off for a shared Formant gate */
             t->notes[i].route=(uint8_t)(route|128u);t->pending++;
         }
     }
@@ -346,9 +360,24 @@ static void hn_note(unsigned source,unsigned ch,unsigned pitch,unsigned velocity
 }
 static void hf_note(unsigned source,unsigned pitch,unsigned velocity){
     if(source>=HF_SRC_COUNT)return;
-    if(velocity && (!direct.known_project || direct.parts_parked ||
-       (source<HF_SRC_PART && !(hf_ext.ext&HF_EXT_SEEDED)) || !hf_target()))return;
-    hn_note(source,hf_channel(),pitch,velocity);
+    if(!velocity){
+        if(hf_drop_shared(hf_notes(0),source))return;
+        hn_note(source,hf_channel(),pitch,0);return;
+    }
+    if(!direct.known_project || direct.parts_parked ||
+       (source<HF_SRC_PART && !(hf_ext.ext&HF_EXT_SEEDED)) || !hf_target())return;
+    hf_drain_off();
+    /* The second source shares an already queued attack, not a new one.
+       Keep the same admission checks as hn_note: a dropped note or an
+       unresolved older release never becomes a latent owner. */
+    struct hf_note_table *t=hf_notes(0);
+    unsigned ch=hf_channel();
+    if(t && !t->pending && !t->notes[source].route && pitch<=127 &&
+       plat_midi_out_room(TO_USB) && hf_peer(t,source,ch+1u,pitch)){
+        t->notes[source].route=(uint8_t)(ch+1u);t->notes[source].pitch=(uint8_t)pitch;t->used++;
+        return;
+    }
+    hn_note(source,ch,pitch,velocity);
 }
 static unsigned hn_drum_id(unsigned slot,unsigned source){
     if(source>=HF_SRC_PAD && source<HF_SRC_PART)return HN_DRUM_PAD+source-HF_SRC_PAD;
