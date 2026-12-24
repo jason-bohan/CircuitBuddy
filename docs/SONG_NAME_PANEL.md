@@ -1,8 +1,8 @@
 # FM-1 song naming
 
-![Save As with Midnight Run and M selected](song-name-panel.png)
+![FM-1 keyboard map with G held](song-name-keyboard-panel.png)
 
-Hold HOME and tap SAVE, then release HOME. This opens the 240 × 240 editor.
+Hold HOME and tap SAVE, then release HOME. The editor opens on the [4 × 8 keyboard map](SONG_NAME_KEYBOARD_PANEL.md).
 A plain SAVE still performs the current page's usual action. Finish recording
 or dismiss other overlays first.
 
@@ -13,9 +13,12 @@ or dismiss other overlays first.
 | K1 | Move the caret |
 | K2 | Switch between ABC, abc, digits and symbols. The open box is a space |
 | K3 | Choose Save, Rename, Save As or Duplicate |
+| K4 | Turn left for the character strip and right for the keyboard map |
 | SEQ | Delete the character before the caret |
 | HOME | Cancel and leave the last confirmed draft intact |
 | SAVE | Confirm a valid name and return to the underlying page |
+
+Both views share the same name, cursor, bank and action. The map is available even without a Rhythm connected. Physical pad input still needs the Buddy Grid transport in #1013.
 
 **Name ready - RAM only** means the FM-1 has a pending name and action.
 Reopen the editor to edit that title. Powering off loses it. This step does
