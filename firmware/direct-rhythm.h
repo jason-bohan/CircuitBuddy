@@ -706,7 +706,7 @@ static void direct_finish_frame(unsigned n){
     if(n>=26 && !memcmp(h,direct_prefix,6) && h[6]==9 && h[25]<32){
         unsigned changed=direct.have_pack && h[25]!=direct.pack;
         unsigned kit_was_loading=direct.kit_loading;
-        if(changed){hub_layout_project_edge();hub_formant_pack_retire();hp_pack_park();direct_retire_bp_project();for(unsigned i=0;i<8;i++)mixer_level[i]=100;mixer_dirty=1;}   /* the pack brings its own levels */
+        if(changed){cb_song_context_changed();hub_layout_project_edge();hub_formant_pack_retire();hp_pack_park();direct_retire_bp_project();for(unsigned i=0;i<8;i++)mixer_level[i]=100;mixer_dirty=1;}   /* the pack brings its own levels */
         if(changed){rs_cancel();direct_retire_wave();direct_kit_clear();direct_cache_clear();direct.have_map=direct.known_project=direct.live_mask=direct.beacon=0;direct.wanted=0;}
         unsigned remapped=memcmp(direct.channels,h+7,8)!=0,selected_remap=0;
         if(remapped && !changed)hub_formant_arp_channel_edge();
@@ -893,6 +893,7 @@ static void direct_poll_link(unsigned lost){
            project RAM before forgetting its focus; do not send to another endpoint. */
         direct.connected=0;
         if(was_rhythm){
+            cb_song_context_changed();
             direct_retire_wave();
             if(hp_link_project_ram()){
                 hub_formant_pack_retire();
@@ -1105,6 +1106,7 @@ static int direct_event(uint32_t pkt){
         status=0xcf;key=v&63;beacon_edge=1;
     }
     if(status==0xcf && key>=64){
+        cb_song_context_changed();
         direct.beacon_hold=!direct.beacon;
         /* A queued change need not emit a second notice at commit. Never
            reuse the old kit or treat the target as already applied. */
@@ -1118,6 +1120,7 @@ static int direct_event(uint32_t pkt){
         if(direct.job>=DR_KNOB_READ)direct_fail("Project changed - tap again");
     }
     if(status==0xcf && key<64){
+        cb_song_context_changed();
         if(direct.parts_parked==PARTS_QUEUED){hub_formant_pack_retire();hp_pack_park();}
         else hub_formant_project_edge(1);
         direct_retire_wave();direct_kit_clear();direct_cache_clear();

@@ -42,6 +42,17 @@ Rename retain the ID. Save As and Duplicate request a new ID. The storage
 owner (#1014) must bind the draft to a verified song, check the full name
 index again and verify the write before reporting a saved song.
 
+On an observed computer USB session replacement, bridge project change or
+explicit reload, direct Rhythm link loss, changed pack, queued project or
+new applied-project edge (including an observed same-slot load), retire the
+naming epoch and its held-pad receipt once. Clear the old unbound RAM-only
+proposal and consume held panel controls through release; reopen to enter a
+name in the new context. No saved title is modified. Repeated unchanged
+bridge status and unchanged applied beacons do not cancel typing; HOME
+cancellation without a context boundary still preserves the last confirmed
+draft. This is deliberately not proof of a project change the device did
+not report or of full physical pad ownership.
+
 ## Owner bench
 
 1. Set a distinctive scan value, open the editor and turn K2. Hold HOME
@@ -55,3 +66,8 @@ index again and verify the write before reporting a saved song.
    Hold a different FM-1 key, confirm or cancel while both are still down,
    and verify neither generates a new attack until released and pressed
    again. This does not verify the separate Rhythm pad-input mode.
+5. On a paired, stopped setup, open naming after a known project is loaded.
+   Keep the editor open while reselecting that project or switching to a
+   different project; on a received load edge the editor must close and the
+   old RAM-only draft must not carry into the new name. Unplug the Rhythm
+   while editing and verify the same retirement, with no project save.

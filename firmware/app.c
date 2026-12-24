@@ -44,6 +44,7 @@ static char cb_crop_status[48];
 static unsigned cb_editor_redraw;
 static unsigned cb_engine_pick,cb_engine,cb_slot_number,cb_slot_kind;
 static unsigned cb_project_id=~0u;
+static void cb_song_context_changed(void);
 /* 0 closed, 1 unavailable, 2–7 assigned WTS, 8 shared, 9 kit audition. */
 enum { CB_KIT_FX = 9 };
 static unsigned cb_track_fx;
@@ -231,6 +232,7 @@ static void cb_clear_record_tracks(void){
 static void cb_record_check_usb(void){
     uint32_t session=plat_usb_session();
     if(session!=cb_record_usb){
+        cb_song_context_changed();
         if(cb_rack_bridge)hub_mixer_forget();
         cb_clear_record_tracks();
         cb_record_usb=session;
@@ -436,6 +438,7 @@ int app_sysex(const uint8_t *p,uint32_t n){
     if(p[3]==CB_CMD_IN_PROJECT_CHANGE && n==7){
         unsigned next=p[4]*128u+p[5];
         if(next!=cb_project_id || p[6]){
+            cb_song_context_changed();
             track_two_bass_clear();t2_pick_close();
             cb_clear_record_tracks();
             for(unsigned i=0;i<7;i++)synth_arp_reset(&synth_arps[i]);

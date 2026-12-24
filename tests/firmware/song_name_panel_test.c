@@ -65,6 +65,29 @@ static void live_keyboard(void){
     assert(cb_song_frame() && screen[85][38]!=swap16(P_TEXT));
     assert(cb_song_controls(TAP(B_HOME),TAP(B_HOME),0,0,0));
     assert(!strcmp(song_draft.text,"aQ"));
+
+    /* A true context boundary is not HOME cancel. Retire the old epoch and
+       both entry-held and newly-held pad bits, once, and clear the proposal. */
+    cb_song_controls(0,0,0,0,0);
+    assert(cb_song_controls(chord,TAP(B_SAVE),0,0,0));
+    epoch=song_edit.epoch;
+    assert(cb_song_pads_begin(epoch,1u<<4)==SONG_NAME_OK);
+    assert(cb_song_pad(epoch,5,1)==SONG_NAME_OK);
+    cb_song_context_changed();
+    assert(!song_draft.length && song_edit.state==SONG_NAME_CLOSED && !song_pads.active);
+    cb_song_context_changed(); /* duplicate invalidation cannot drop receipt */
+    assert(!cb_song_pads_end(epoch-1));
+    assert(cb_song_pad(epoch,5,0)==SONG_NAME_INACTIVE);
+    assert(cb_song_pads_end(epoch)==((1u<<4)|(1u<<5)) && !cb_song_pads_end(epoch));
+    assert(cb_song_controls(TAP(B_SAVE),0,0,0,0)); /* swallow held SAVE */
+    cb_song_controls(0,0,0,0,0);
+    assert(cb_song_controls(chord,TAP(B_SAVE),0,0,0));
+    assert(song_edit.epoch==epoch+1 && !song_edit.length);
+    assert(cb_song_pads_begin(epoch+1,0)==SONG_NAME_OK);
+    assert(cb_song_pad(epoch,5,1)==SONG_NAME_INACTIVE);
+    assert(cb_song_pad(epoch+1,5,1)==SONG_NAME_OK);
+    assert(cb_song_pads_end(epoch+1)==1u<<5);
+    assert(cb_song_controls(TAP(B_HOME),TAP(B_HOME),0,0,0));
 }
 
 int main(int argc,char **argv){
