@@ -140,6 +140,7 @@ static void hub_transport_poll(void);   /* hub-transport.h */
 static void hub_transport_forget(void);
 static int hub_transport_lead(void);
 static void hub_layout_forget(void);
+static void hub_layout_project_edge(void);
 /* A write or its verification owns the file session: navigation must not cut it off halfway. */
 static int direct_writing(void){return direct.job==DR_KNOB_WRITE || direct.job==DR_TAKE_WRITE || direct.job==DR_PART_WRITE || direct.job==DR_TAKE_VERIFY || (direct.job==DR_TAKE_LIST && rs_verifying());}
 /* Each Buddy name's takes in the loaded pack, by zone (low, middle, high C) and side
@@ -673,7 +674,7 @@ static void direct_finish_frame(unsigned n){
     if(n>=26 && !memcmp(h,direct_prefix,6) && h[6]==9 && h[25]<32){
         unsigned changed=direct.have_pack && h[25]!=direct.pack;
         unsigned kit_was_loading=direct.kit_loading;
-        if(changed){hub_formant_pack_retire();hp_pack_park();direct_retire_bp_project();for(unsigned i=0;i<8;i++)mixer_level[i]=100;mixer_dirty=1;}   /* the pack brings its own levels */
+        if(changed){hub_layout_project_edge();hub_formant_pack_retire();hp_pack_park();direct_retire_bp_project();for(unsigned i=0;i<8;i++)mixer_level[i]=100;mixer_dirty=1;}   /* the pack brings its own levels */
         if(changed){rs_cancel();direct_retire_wave();direct_kit_clear();direct_cache_clear();direct.have_map=direct.known_project=direct.live_mask=0;direct.wanted=0;}
         unsigned remapped=memcmp(direct.channels,h+7,8)!=0;
         if(changed || remapped)direct.bp_ready=0;
@@ -1054,7 +1055,7 @@ static int direct_event(uint32_t pkt){
     if(status==0xcf && key>=64){
         /* A queued change need not emit a second notice at commit. Never
            reuse the old kit or treat the target as already applied. */
-        hp_queue_park();
+        hub_layout_project_edge();hp_queue_park();
         if(direct.kit_loading || (direct.job>=DR_SETTINGS && direct.job<=DR_WAVE)){
             direct_end();direct.quiet=plat_ms()+250;
         }
