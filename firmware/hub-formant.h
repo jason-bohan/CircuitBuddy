@@ -32,9 +32,9 @@ static struct {
 } hf_ext PLAT_POOL;
 struct hf_note_table {
     uint8_t pending,used;
-    struct {uint8_t route,pitch;} notes[HF_SRC_COUNT]; /* queued attack; route = channel + 1, bit 7 pending off */
+    struct {uint8_t route,pitch;} notes[HN_SRC_COUNT]; /* queued attack; route = channel + 1, bit 7 pending off */
 };
-_Static_assert(sizeof(struct hf_note_table)<=TRACK_BLOCK*2, "Formant note ledger fits one leased page");
+_Static_assert(sizeof(struct hf_note_table)<=TRACK_BLOCK*2, "Native note ledger fits one leased page");
 static uint16_t hp_lease(void);
 static void hp_give(uint16_t page);
 static struct hf_note_table *hf_notes(int make){
@@ -299,7 +299,7 @@ static int hf_cc(unsigned cc,unsigned value){
 static void hf_drain_off(void){
     struct hf_note_table *t=hf_notes(0);
     if(!direct.connected || !t || !t->pending)return;
-    for(unsigned i=0;i<HF_SRC_COUNT && t->pending;i++){
+    for(unsigned i=0;i<HN_SRC_COUNT && t->pending;i++){
         unsigned route=t->notes[i].route;
         if(!(route&128u))continue;
         if(!plat_midi_out_room(TO_USB))return;
@@ -314,7 +314,7 @@ static void hf_drain_off(void){
 static void hf_panic_release(void){
     struct hf_note_table *t=hf_notes(0);
     if(!t)return;
-    for(unsigned i=0;i<HF_SRC_COUNT;i++){
+    for(unsigned i=0;i<HN_SRC_COUNT;i++){
         unsigned route=t->notes[i].route;
         if(route && !(route&128u)){
             t->notes[i].route=(uint8_t)(route|128u);t->pending++;
@@ -322,8 +322,10 @@ static void hf_panic_release(void){
     }
     hf_drain_off();
 }
-static void hf_note(unsigned source,unsigned pitch,unsigned velocity){
-    if(!direct.connected || source>=HF_SRC_COUNT)return;
+/* Shared native ledger: each accepted pad or per-part voice remembers
+   its exact original channel, even if native settings change during its gate. */
+static void hn_note(unsigned source,unsigned ch,unsigned pitch,unsigned velocity){
+    if(!direct.connected || source>=HN_SRC_COUNT)return;
     if(!velocity){
         struct hf_note_table *t=hf_notes(0);
         if(!t)return;
@@ -334,16 +336,45 @@ static void hf_note(unsigned source,unsigned pitch,unsigned velocity){
         hf_drain_off();
         return;
     }
-    if(!direct.known_project || direct.parts_parked ||
-       (source<HF_SRC_PART && !(hf_ext.ext&HF_EXT_SEEDED)))return;
     hf_drain_off();
-    const unsigned ch=hf_channel();
-    if(!hf_target() || pitch>127 || !plat_midi_out_room(TO_USB))return;
+    if(ch>=15 || pitch>127 || !plat_midi_out_room(TO_USB))return;
     struct hf_note_table *t=hf_notes(1);
     if(!t){direct_status("Track RAM full");return;}
     if(t->pending || t->notes[source].route)return;
     plat_midi_send(9u|((0x90u|ch)<<8)|(pitch<<16)|(velocity<<24),TO_USB);
     t->notes[source].route=(uint8_t)(ch+1);t->notes[source].pitch=(uint8_t)pitch;t->used++;
+}
+static void hf_note(unsigned source,unsigned pitch,unsigned velocity){
+    if(source>=HF_SRC_COUNT)return;
+    if(velocity && (!direct.known_project || direct.parts_parked ||
+       (source<HF_SRC_PART && !(hf_ext.ext&HF_EXT_SEEDED)) || !hf_target()))return;
+    hn_note(source,hf_channel(),pitch,velocity);
+}
+static unsigned hn_drum_id(unsigned slot,unsigned source){
+    if(source>=HF_SRC_PAD && source<HF_SRC_PART)return HN_DRUM_PAD+source-HF_SRC_PAD;
+    if(source>=HF_SRC_PART && source<HF_SRC_COUNT && slot>=2 && slot<=7)
+        return HN_DRUM_PART+6*(slot-2)+source-HF_SRC_PART;
+    return HN_SRC_COUNT;
+}
+static int hub_drum_release(unsigned slot,unsigned source){
+    unsigned id=hn_drum_id(slot,source);
+    struct hf_note_table *t=hf_notes(0);
+    /* A pending older off is already handled by the poll. Don't swallow
+       a later local-engine release merely because its previous kit off is pending. */
+    if(!t || id>=HN_SRC_COUNT || !t->notes[id].route || (t->notes[id].route&128u))return 0;
+    hn_note(id,0,60,0);return 1;
+}
+static void hub_drum(unsigned slot,unsigned pitch,unsigned velocity,unsigned source){
+    unsigned id=hn_drum_id(slot,source);
+    if(id>=HN_SRC_COUNT || !velocity)return;
+    unsigned row=(pitch-29u)%8u,ch=direct.channels[row];
+    if(!direct.connected || !direct.have_pack || direct.parts_parked || ch>=15){
+        direct_status("Check track MIDI channel");return;
+    }
+    for(unsigned i=0;i<8;i++)if(i!=row && direct.channels[i]==ch){
+        direct_status("Channel shared by tracks");return;
+    }
+    hn_note(id,ch,60,velocity);
 }
 static void hf_leave(void){
     if(!(hf_flags&HF_OPEN))return;
