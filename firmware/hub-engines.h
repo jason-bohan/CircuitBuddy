@@ -15,7 +15,7 @@
    Track 2's keyboard plays its WTS (slot 1) the same way, or its Bass once that is chosen.
    - AF 108 7, Track 2 held: the FM-1's Track 2 picker (WTS or Bass). SEL switches on the FM-1
      at once (app.c t2_pick_input); over the bridge it waits for the bridge's result.
-   Recorded parts for Tracks 3-8 are in hub-parts.h. Not here: a recorded Track 2 Bass phrase.
+   Recorded parts for Tracks 2-8 are in hub-parts.h; Track 2 Bass keeps its own take.
    The rack saves with the project's parts file (hub-parts-file.h, flags bit 3). */
 static uint8_t hub_focus;     /* rack slot in front in Buddy Grid: 1 Track 2's WTS, 2..7, 0 none */
 static uint32_t hub_pads;     /* slot keyboard keys held, bit = key 0..24 */

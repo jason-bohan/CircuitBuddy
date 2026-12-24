@@ -285,6 +285,7 @@ static void t2_pick_message(const uint8_t *p,unsigned n){
     }
 }
 static void hp_retire_local(unsigned slot);
+static int hp_t2_switch(void);
 static void t2_pick_input(unsigned push,int sel){
     if(t2_pick_phase==T2_PICK_WAIT)return;
     if(push&((1u<<B_HOME)|(1u<<B_SEQ))){t2_pick_close();return;}
@@ -294,7 +295,7 @@ static void t2_pick_input(unsigned push,int sel){
         /* Opened on the hub (hub-engines.h: no bridge, so no token): switch here. The lane
            keeps its patch after a clear, so Bass comes back with its edits. */
         const unsigned before=track_two_bass_armed;
-        if(before!=t2_pick_choice)hp_retire_local(1);
+        if(before!=t2_pick_choice && !hp_t2_switch()){t2_pick_close();return;}
         if(t2_pick_choice && !before){
             track_two_blocked_keys|=cb_held;cb_park_primary_wts();
             track_two_bass_session=plat_usb_session();track_two_bass_armed=1;
@@ -1096,8 +1097,9 @@ static void cb_led_realtime(unsigned status){
     else if(status==252){cb_led_transport=0;memset(cb_led_notes,0,sizeof cb_led_notes);}
     if(status==248 || status==250 || status==251)cb_led_last_transport=plat_ms();
 }
+static int hp_hub_connected(void);
 static enum cb_panel_record cb_record_lamp(void){
-    if(cb_track_two_bass_panel())return CB_REC_OFF;
+    if(cb_track_two_bass_panel() && !hp_hub_connected())return CB_REC_OFF;
     if(cb_record)return CB_REC_ACTIVE;
     if(cb_slot_number>=2 && cb_slot_number<8 && cb_record_tracks[cb_slot_number-2].reported){
         unsigned state=cb_record_tracks[cb_slot_number-2].state;
@@ -1304,12 +1306,13 @@ static void cb_panel_synth_keys(uint32_t keys){
         if(key_slot[k]==TRACK_TWO_PANEL_SLOT){
             bass_note(BASS_TRACK_TWO_SLOT,key_pitch[k],0,TRACK_TWO_PANEL_OWNER);
             if(!(keys&mask))track_two_capture_edge(k,key_pitch[k],0);
+            if(direct.connected)hp_key(1,key_pitch[k],0,HF_SRC_PANEL+k);
         }
         else if(key_slot[k])synth_arp_key(key_slot[k],key_kind[k],key_pitch[k],0,0);
         const unsigned velocity=cb_velocity[k]?cb_velocity[k]:96;
         if(target==TRACK_TWO_PANEL_SLOT){
             bass_note(BASS_TRACK_TWO_SLOT,pitch,velocity,TRACK_TWO_PANEL_OWNER);
-            if(!(previously_held&mask))track_two_capture_edge(k,pitch,velocity);
+            if(!(previously_held&mask)){track_two_capture_edge(k,pitch,velocity);if(direct.connected)hp_key(1,pitch,velocity,HF_SRC_PANEL+k);}
         }
         else if(target)synth_arp_key(target,kind,pitch,velocity,0);
         key_slot[k]=target;key_kind[k]=kind;key_pitch[k]=pitch;
@@ -1403,8 +1406,9 @@ static void cb_input(void){
     }
     static unsigned transport_used,transport_scope,rec_blocked;
     if(packs_input){transport_scope=transport_used=0;cb_poll_inputs();return;}
-    if((cb_track_two_bass_panel() || t2_pick_phase) && (buttons&(1u<<B_REC)))rec_blocked=1;
-    unsigned rec=cb_track_two_bass_panel()||rec_blocked?0:1u<<B_REC;
+    unsigned bass_rec_block=cb_track_two_bass_panel() && !direct.connected;
+    if((bass_rec_block || t2_pick_phase) && (buttons&(1u<<B_REC)))rec_blocked=1;
+    unsigned rec=bass_rec_block||rec_blocked?0:1u<<B_REC;
     if(!(buttons&(1u<<B_REC)))rec_blocked=0;
     unsigned play=1u<<B_PLAY, pair=rec|play;
     if(direct.swap_active && cb_page==CB_FILES && (buttons&play))transport_used=1; /* preview release never starts transport */
