@@ -11,6 +11,7 @@ enum direct_job { DR_IDLE,DR_SETTINGS,DR_PROJECTS,DR_PROJECT,DR_NAMES,DR_WAVE,DR
                   DR_PART_SETTINGS,DR_PART_LIST,DR_PART_READ,DR_PART_WRITE, /* hub-parts-file.h */
                   DR_LIB_PACKS,DR_LIB_FILES,DR_LIB_READ,DR_SWAP_SETTINGS, /* hub-library.h */
                   DR_TAKE_VERIFY };                         /* resample-card-save.h */
+enum { PARTS_PARKED=1, PARTS_QUEUED=2 };
 static struct {
     /* USB host enum and boolean flags fit bytes; keep the guaranteed audio pool spare. */
     uint8_t host,connected,raw,file_open,close_pending,ack,started,have_map,have_pack;
@@ -33,7 +34,7 @@ static struct {
     uint32_t crc,deadline,quiet;
     uint8_t in_frame,explicit_stop;   /* FC observed or sent as leader on this link */
     uint8_t transport_wait;         /* unknown F8 or FA/FB, latched until FC, not silence */
-    uint8_t parts_parked;           /* pack/link changed; old project RAM awaits applied PC */
+    uint8_t parts_parked;           /* 1 parked, 2 queued: only sounding notes may release */
     uint8_t swap_active,swap_pending,swap_row,swap_pack,swap_project,swap_slot,swap_ch,swap_new;
     uint8_t kit_pending,kit_loading,kit_ready,kit_hit,kit_held;
     char kit_names[8][49];
@@ -122,6 +123,7 @@ static void hpf_failed(void);
 static void hpf_reset(void);
 static void hpf_project(void);
 static void hp_pack_park(void);
+static void hp_queue_park(void);
 static int hp_link_project_ram(void);
 static int hub_event(unsigned status,unsigned key,unsigned v);   /* hub-engines.h */
 static void hub_reset(void);
@@ -1052,6 +1054,7 @@ static int direct_event(uint32_t pkt){
     if(status==0xcf && key>=64){
         /* A queued change need not emit a second notice at commit. Never
            reuse the old kit or treat the target as already applied. */
+        hp_queue_park();
         if(direct.kit_loading || (direct.job>=DR_SETTINGS && direct.job<=DR_WAVE)){
             direct_end();direct.quiet=plat_ms()+250;
         }
@@ -1061,6 +1064,7 @@ static int direct_event(uint32_t pkt){
         if(direct.job>=DR_KNOB_READ)direct_fail("Project changed - tap again");
     }
     if(status==0xcf && key<64){
+        if(direct.parts_parked==PARTS_QUEUED){hub_formant_pack_retire();hp_pack_park();}
         direct_retire_wave();direct_kit_clear();direct_cache_clear();
         direct_retire_bp_project();
         for(unsigned i=0;i<8;i++)mixer_level[i]=100;   /* the new project brings its own levels */
