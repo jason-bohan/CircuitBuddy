@@ -70,6 +70,24 @@ class ModuleBundleTest(unittest.TestCase):
             for sha, name in pairs:
                 self.assertEqual(sha, hashlib.sha256(archive.read(name)).hexdigest())
 
+    def test_current_buddy_backbeat_walkthrough_matches_bundle_picker(self):
+        with zipfile.ZipFile(io.BytesIO(self.build())) as archive:
+            names = [Path(name).name for name in archive.namelist() if name.startswith("modules/")]
+        pads, omitted = pack.picker_layout(names)
+        self.assertEqual(omitted, [])
+        buddy_pad = pads.index(pack.BUDDY_NAME) + 1
+        rain_pad = pads.index("02rain.mod") + 1
+        manual = (pack.ROOT / "docs/USER_MANUAL.md").read_text(encoding="utf-8")
+        intro = manual.split("## Editing Buddy Backbeat on the Rhythm (host 7474)", 1)[1].split(
+            "\n1. Leave **Record** off.", 1
+        )[0]
+        self.assertIn("project slot **6**", intro)
+        self.assertIn(f"Buddy Grid on module pad **{buddy_pad}** (`{pack.BUDDY_NAME}`)", intro)
+        self.assertIn(f"Rain is on module pad **{rain_pad}**", intro)
+        self.assertIn("legacy", intro.lower())
+        self.assertIn("`02cbgrid.mod`", intro)
+        self.assertIn("ARRHYTHMIA_MODULE_BUNDLE.md", intro)
+
     def test_incomplete_or_tampered_inputs_are_refused(self):
         self.rows[0]["sha256"] = "0" * 64
         with self.assertRaisesRegex(ValueError, "pinned upstream manifest"):
@@ -155,9 +173,8 @@ class ModuleBundleTest(unittest.TestCase):
         ) as output:
             folder = "/local"
             path = Path(folder) / "modules.zip"
-            with mock.patch.object(sys, "stderr", new_callable=io.StringIO):
-                with self.assertRaises(SystemExit) as error:
-                    pack.main(["--arrhythmia", folder, "--output", str(path)])
+            with mock.patch.object(sys, "stderr", new_callable=io.StringIO), self.assertRaises(SystemExit) as error:
+                pack.main(["--arrhythmia", folder, "--output", str(path)])
             self.assertEqual(error.exception.code, 1)
             output.assert_called_once_with("xb")
 
