@@ -2,7 +2,7 @@
 
 About 20 minutes. This follows the roadmap's musician story: open a song, shape a drum, add a Bass part and record a phrase over the beat. Each step names the FM-1 screen you should see. The screens are drawn in [design/system/screens/](../design/system/screens/), and the instrument's own captures are in [panel-system-native.png](panel-system-native.png).
 
-**Today the laptop bridge is still in the loop** for sample audio, extra tracks and the phrase archive. Steps that need it say so. Before you start, read [SETUP_AND_RECOVERY.md](SETUP_AND_RECOVERY.md) and back up the Rhythm card.
+**This is the bridge-assisted tutorial**, including sample crop/trim writes and the bridge phrase archive. The supported standalone setup can play and save Buddy parts without the laptop. For that route use [Laptop-free setup](LAPTOP_FREE.md) and the [powered-dock Save recipe](BENCH_ONE_CARD_SAVE.md#standalone-rhythm-save-powered-dock); the two archive formats are distinct. Before either workflow, read [Setup and Recovery](SETUP_AND_RECOVERY.md) and back up the whole Rhythm card. The real powered-dock acceptance steps remain [owner bench checks](BENCH_SESSION.md).
 
 ## Panel map
 
@@ -92,11 +92,11 @@ About 20 minutes. This follows the roadmap's musician story: open a song, shape 
 
 ## 10 · Save the song
 
-23. Stop recording and transport.
+23. Stop recording and transport. **Choose the route you used to play the song.** The following numbered steps describe the bridge-assisted session. For a powered dock, first save and verify any assigned Resample WAV (on its audio page, SAVE, choose slot, SAVE again). Then press Buddy Grid **Save** on the Rhythm or FM-1 **SAVE** on the eligible engine/roll page. Wait for **Parts saved to Rhythm**, then save native edits on the ordinary panel with native **Save** twice. Reopen the same confirmed pack/project and select the Buddy track/kit while stopped to recall the parts. [Standalone Save and backup details](BENCH_ONE_CARD_SAVE.md#standalone-rhythm-save-powered-dock).
 24. With the updated Buddy Grid and the bridge following this project, press **Save** once on the Rhythm. When the native panel returns, wait for **Verified Buddy archive** and the filename in the bridge. The archive uses one free SD sample slot for the Buddy kit assignments and sequenced hits, plus the Organ patch, notes, gates and Rotor automation. Keep the referenced samples in the pack. [Build and bench guide](BENCH_ONE_CARD_SAVE.md#physical-buddy-grid-save-gesture-owner-bench)
 25. If you also changed steps or settings in the Rhythm's native project, press native **Save** twice and wait for saving to finish. The archive confirmation covers only the Buddy data. If the bridge was disconnected, reconnect it and save the Buddy archive again before restarting.
 26. **Earlier Buddy Grid module only:** Return to the native panel, save any native edits there, then click **Save full phrase to empty SD sample slot** in the bridge to archive the Buddy parts.
-27. To reopen after a cold start, restart both boxes normally, reopen the same pack and project, reconnect the bridge and choose **Load latest SD phrase**. Listen for the assigned samples and the Organ gates and Rotor sweep; verify any native edits separately.
+27. To reopen the bridge archive after a cold start, restart both boxes normally, reopen the same pack and project, reconnect the bridge and choose **Load latest SD phrase**. This reads the bridge archive, not the standalone CB Parts file. Listen for the assigned samples and the Organ gates and Rotor sweep; verify any native edits separately.
 
 ## When something goes wrong
 
