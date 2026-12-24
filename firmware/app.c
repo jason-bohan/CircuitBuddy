@@ -2219,6 +2219,7 @@ int app_expect(const char *what,int *got){
     else if(!strcmp(what,"track_two_picked"))*got=t2_pick_choice;
     else if(!strcmp(what,"track_two_bass"))*got=track_two_bass_armed;
     else if(!strcmp(what,"track_two_bass_keys"))*got=bass_lane[BASS_TRACK_TWO_SLOT].count;
+    else if(!strcmp(what,"track3_bass_keys"))*got=bass_lane[0].count;
     else if(!strcmp(what,"track_two_cutoff"))*got=bass_lane[BASS_TRACK_TWO_SLOT].patch.cutoff;
     else if(!strcmp(what,"track_two_resonance"))*got=bass_lane[BASS_TRACK_TWO_SLOT].patch.resonance;
     else if(!strcmp(what,"track_two_decay"))*got=bass_lane[BASS_TRACK_TWO_SLOT].patch.decay;
