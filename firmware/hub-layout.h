@@ -142,7 +142,7 @@ static int hl_write(struct hl_job *j,unsigned offset,const uint8_t *b,unsigned n
    picker does not identify Buddy Grid's pad, so the owner selects the card module. */
 static void hl_recover(struct hl_job *j){
     if(!j->dirty){hl_end();return;}
-    j->step=HL_RECOVERY_PICKER;j->sent=0;j->at=(uint16_t)plat_ms();
+    j->step=HL_RECOVERY_PICKER;j->sent=0;j->k=0;j->at=(uint16_t)plat_ms();j->live=j->at;
     direct_status("Checking module recovery");
 }
 static void hl_fail(struct hl_job *j){
@@ -294,8 +294,11 @@ static void hub_layout_poll(void){
         if(waited>1200){hl_end();direct_status("Module recovery not confirmed");return;}
         if(j->sent)return;
         if(direct.job!=DR_IDLE || direct.file_open || direct.close_pending || direct.quiet)return;
-        static const uint8_t open[]={240,0,32,41,0,96,6,0,247};
-        if(direct_usb_frame(open,sizeof open)){j->sent=1;j->at=(uint16_t)plat_ms();}
+        /* The immediate Open reply may be LD_SCAN. Poll the status only,
+           never reopen or choose a pad; the total deadline remains fixed. */
+        if(j->k && (uint16_t)((uint16_t)plat_ms()-j->live)<80)return;
+        const uint8_t q[]={240,0,32,41,0,96,6,j->k?127:0,247};
+        if(direct_usb_frame(q,sizeof q)){j->sent=1;j->k=1;}
         return;
     }
     if(j->sent){if(waited>1200)hl_fail(j);return;}
@@ -357,7 +360,8 @@ static int hub_layout_frame(unsigned n){
     }
     if(j->step==HL_RECOVERY_PICKER){
         if(h[6]!=6 || n!=14)return 0;
-        const unsigned picking=h[7]==2 && h[8]==4;
+        if(h[7]==1 && h[8]==4){j->sent=0;j->live=(uint16_t)plat_ms();return 1;}
+        const unsigned picking=h[7]==2 && h[8]==4 && h[10]>0 && h[10]<=32 && h[12]==1;
         hl_end();direct_status(picking?"Select Buddy Grid to recover":"Module recovery not confirmed");return 1;
     }
     if(j->step==HL_RESTART){

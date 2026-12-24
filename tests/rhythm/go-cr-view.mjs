@@ -33,9 +33,14 @@ function rhythm({safe=3,running=1,open=true,fail=null,picker="confirmed"}={}){
     else if(cmd===6){pickerCommands.push(body);
       if(body[1]===0){
         if(picker==="confirmed")reply([6,2,4,1,6,0,1,0]);
+        else if(["scanning","scan-timeout"].includes(picker))reply([6,1,4,0,0,0,0,0]);
+        else if(picker==="no-card")reply([6,2,4,0,0,0,2,0]);
+        else if(picker==="no-folder")reply([6,2,4,0,0,0,3,0]);
+        else if(picker==="empty")reply([6,2,4,0,0,0,1,0]);
         else if(picker==="refused")reply([6,0,3,0,0,0,0,0]);
         else if(picker==="malformed")reply([6,2,4]);
-      }
+      }else if(body[1]===127 && picker==="scanning")reply([6,2,4,1,6,0,1,0]);
+      else if(body[1]===127 && picker==="scan-timeout")reply([6,1,4,0,0,0,0,0]);
     }
   }};
   return {mem,input,output,writes,pickerCommands,restarts:()=>restarts};
@@ -78,16 +83,20 @@ for(const [options,job,message] of [
 }
 // Failed staged transfers may offer the real picker but never select an assumed pad.
 for(const [fail,picker] of [["readback","confirmed"],["readback","refused"],
-  ["readback","lost"],["readback","malformed"],["restart","confirmed"],["second-send","confirmed"]]){
+  ["readback","scanning"],["readback","scan-timeout"],["readback","no-card"],["readback","no-folder"],["readback","empty"],["readback","lost"],["readback","malformed"],["restart","confirmed"],["second-send","confirmed"]]){
   const r=rhythm({fail,picker});
   const message=fail==="restart"?/Rhythm declined the grid update/:fail==="second-send"?/USB send refused/:/checksum readback failed/;
   await assert.rejects(jacquardPort(r.input,r.output).view({slot:2,base:63,page:1}),error=>{
     assert.match(error.message,message);
-    assert.match(error.message,picker==="confirmed"?/Select Buddy Grid to recover/:/Module recovery not confirmed/);
+    assert.match(error.message,["confirmed","scanning"].includes(picker)?/Select Buddy Grid to recover/:/Module recovery not confirmed/);
     return true;
   });
   assert.ok(r.writes.length);
-  assert.deepEqual(r.pickerCommands,[[6,0]],"no guessed picker pad, even on confirmed status");
+  if(picker==="scan-timeout"){
+    assert.deepEqual(r.pickerCommands[0],[6,0]);
+    assert.ok(r.pickerCommands.length>2&&r.pickerCommands.length<=16);
+    assert.ok(r.pickerCommands.slice(1).every(m=>m.length===2&&m[0]===6&&m[1]===127));
+  }else assert.deepEqual(r.pickerCommands,picker==="scanning"?[[6,0],[6,127]]:[[6,0]],"no guessed picker pad, even on confirmed status");
   assert.equal(r.restarts(),Number(fail==="restart"));
 }
 // An output rejection before the first queued write must not affect the running module.

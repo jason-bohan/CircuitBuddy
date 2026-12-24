@@ -290,7 +290,7 @@ class HubSdkProjectEdge(unittest.TestCase):
         self.assertTrue(c.rhythm.running)
 
     def test_failed_write_recovery_never_guesses_a_picker_pad(self):
-        for mode in ("confirmed", "lost", "malformed", "refused", "restart_crc", "restart_ack_lost"):
+        for mode in ("confirmed", "scanning", "scan_timeout", "no_card", "no_folder", "empty", "lost", "malformed", "refused", "restart_crc", "restart_ack_lost"):
             with self.subTest(mode=mode):
                 self.check_failed_write_recovery(mode)
 
@@ -311,11 +311,16 @@ class HubSdkProjectEdge(unittest.TestCase):
             replies = original(msg)
             if msg[:7] == SDK + [4]:
                 writes.append(msg)
-            if (mode in ("confirmed", "lost", "malformed", "refused") and writes and not triggered
+            if (mode in ("confirmed", "scanning", "scan_timeout", "no_card", "no_folder", "empty", "lost", "malformed", "refused") and writes and not triggered
                     and msg[:7] == SDK + [0x7D] and msg[10:12] == [8, 32]):
                 triggered.append(True)
                 replies = [list(r) for r in replies]
                 replies[0][13] ^= 1
+            if ((mode in ("scanning", "scan_timeout") and msg[:8] == SDK + [6, 0])
+                    or (mode == "scan_timeout" and msg[:8] == SDK + [6, 127])):
+                return [SDK + [6, 1, 4, 0, 0, 0, 0, 0, 247]]
+            if mode in ("no_card", "no_folder", "empty") and msg[:8] == SDK + [6, 0]:
+                return [SDK + [6, 2, 4, 0, 0, 0, {"no_card": 2, "no_folder": 3, "empty": 1}[mode], 0, 247]]
             if mode == "malformed" and msg[:8] == SDK + [6, 0]:
                 return [SDK + [6, 2, 4, 247]]  # header alone does not confirm the picker
             if ((mode == "lost" and msg[:8] == SDK + [6, 0])
@@ -339,12 +344,22 @@ class HubSdkProjectEdge(unittest.TestCase):
         self.assertTrue(triggered)
         self.assertTrue(writes)
         picker = [m for m in self.mutations(c, start) if m[6] == 6]
-        self.assertEqual(picker, [SDK + [6, 0, 247]], "no unknown pad selection")
+        if mode == "scan_timeout":
+            self.assertEqual(picker[:1], [SDK + [6, 0, 247]])
+            self.assertGreater(len(picker), 2)
+            self.assertLessEqual(len(picker), 16)
+            self.assertTrue(all(m == SDK + [6, 127, 247] for m in picker[1:]))
+            c.pump(400)
+            self.assertEqual([m for m in self.mutations(c, start) if m[6] == 6], picker,
+                             "continuous scanning cannot extend the recovery deadline")
+        else:
+            self.assertEqual(picker, [SDK + [6, 0, 247]] + ([SDK + [6, 127, 247]] if mode == "scanning" else []),
+                             "only open and bounded read-only status; no unknown pad selection")
         self.assertNotIn([0xFA], c.to_rhythm[start:])
         self.assertEqual(c.rhythm.restarts, int(mode == "restart_ack_lost"))
         self.assertEqual(c.rhythm.pattern_writes, [])
         self.assertEqual(c.card.writes, [])
-        confirmed = mode in ("confirmed", "restart_crc")
+        confirmed = mode in ("confirmed", "scanning", "restart_crc")
         self.assertEqual(c.fm1_value("cb_band_hash"), text_hash(
             "Select Buddy Grid to recover" if confirmed else "Module recovery not confirmed"))
         if confirmed:

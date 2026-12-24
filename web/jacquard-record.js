@@ -14,11 +14,11 @@ function crc(bytes){
 // SDK uploader stops the old module; the native transport and project remain live.
 export function jacquardPort(input,output) {
   const send=bytes=>output.send([...pre,...bytes,247]);
-  function query(bytes,cmd,accept=()=>true){
+  function query(bytes,cmd,accept=()=>true,timeout=1200){
     return new Promise((resolve,reject)=>{
       function done(error,data){clearTimeout(timer);input.removeEventListener("midimessage",got);error?reject(error):resolve(data);}
       function got({data}){if(pre.every((v,i)=>v===data[i])&&data[6]===cmd&&accept(data))done(null,data);}
-      const timer=setTimeout(()=>done(Error("Rhythm did not answer the WTS recorder.")),1200);
+      const timer=setTimeout(()=>done(Error("Rhythm did not answer the WTS recorder.")),timeout);
       input.addEventListener("midimessage",got);
       try{send(bytes);}catch(e){done(e);}
     });
@@ -105,8 +105,13 @@ export function jacquardPort(input,output) {
         // a pad (the bundled Buddy Grid is on 6, not necessarily on 1).
         let guidance="Module recovery not confirmed";
         try{
-          const picker=await query([6,0],6,d=>d.length===15);
-          if(picker[7]===2&&picker[8]===4)guidance="Select Buddy Grid to recover";
+          const deadline=performance.now()+1200;
+          const status=command=>query([6,command],6,d=>d.length===15,Math.max(1,deadline-performance.now()));
+          let picker=await status(0);
+          while(picker[7]===1&&picker[8]===4&&performance.now()+80<deadline){
+            await sleep(80);picker=await status(127);
+          }
+          if(picker[7]===2&&picker[8]===4&&picker[10]>0&&picker[10]<=32&&picker[12]===1)guidance="Select Buddy Grid to recover";
         }catch{/* The original transfer error still matters, even if recovery times out. */}
         const message=String(e.message||e).replace(/\.$/,"");
         throw Error(`${message}. ${guidance}.`,{cause:e});
