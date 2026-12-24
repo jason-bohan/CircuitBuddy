@@ -5,6 +5,8 @@ using System.IO;
 using System.Text;
 using System.Net.Sockets;
 using Antmicro.Renode.Core;
+using Antmicro.Renode.Peripherals.Timers;
+using Antmicro.Renode.Time;
 
 namespace Antmicro.Renode.Peripherals.SPI
 {
@@ -26,6 +28,8 @@ namespace Antmicro.Renode.Peripherals.SPI
     //   'P' u8 pin, u8 level       a pin changed; no answer
     //   'B' u8 byte                one SPI byte from the main chip; the server answers u8 byte, u8 flags
     //                              (flags bit 0: the ready pin's level)
+    //   'T'                        a time tick, every TickMicroseconds of virtual time while connected (default
+    //                              1000, 0 = off); no answer. It lets the DSP run on, and make audio, while SPI2 is quiet
     // Without a connection every byte answers 0, as an absent chip would. It also keeps the recorder's names
     // (StartTrace, Mark, StopTrace, Gpio), so dsp_trace_session.py drives it like the recorder, and the trace it
     // writes is in the recorder's format with the real DSP's answers: dsp_trace.py decode and extract read it.
@@ -35,7 +39,22 @@ namespace Antmicro.Renode.Peripherals.SPI
         {
             this.machine = machine;
             Ready = new GPIO();
+            tick = new LimitTimer(machine.ClockSource, 1000000, this, "tick", 1000, Direction.Descending, false, WorkMode.Periodic, true);
+            tick.LimitReached += SendTick;
         }
+
+        // Virtual time between 'T' messages; 0 turns them off. Applies from the next Connect or at once if connected.
+        public long TickMicroseconds
+        {
+            get => tickMicroseconds;
+            set
+            {
+                tickMicroseconds = Math.Max(0, value);
+                ArmTick();
+            }
+        }
+
+        public ulong TicksSent { get; private set; }
 
         public GPIO Ready { get; }
 
@@ -60,10 +79,12 @@ namespace Antmicro.Renode.Peripherals.SPI
                 SendPin(pin, pins[pin]);
             }
             writer.Flush();
+            ArmTick();
         }
 
         public void Disconnect()
         {
+            tick.Enabled = false;
             try { client?.Close(); } catch(Exception) { }
             client = null;
             stream = null;
@@ -161,6 +182,28 @@ namespace Antmicro.Renode.Peripherals.SPI
             writer.Write((ulong)machine.ElapsedVirtualTime.TimeElapsed.TotalNanoseconds);
         }
 
+        private void ArmTick()
+        {
+            tick.Enabled = false;
+            if(tickMicroseconds > 0 && writer != null)
+            {
+                tick.Limit = (ulong)tickMicroseconds;
+                tick.Value = tick.Limit;
+                tick.Enabled = true;
+            }
+        }
+
+        private void SendTick()
+        {
+            if(writer == null)
+            {
+                return;
+            }
+            Send('T');
+            writer.Flush();
+            TicksSent++;
+        }
+
         private string Now()
         {
             return machine.ElapsedVirtualTime.TimeElapsed.TotalMicroseconds.ToString(CultureInfo.InvariantCulture);
@@ -187,6 +230,8 @@ namespace Antmicro.Renode.Peripherals.SPI
         // strobe low, both selects high (idle) and reset released until told otherwise
         private readonly bool[] pins = { false, true, true, true };
         private bool readyLevel;
+        private readonly LimitTimer tick;
+        private long tickMicroseconds = 1000;
         private StreamWriter trace;
         private TcpClient client;
         private NetworkStream stream;

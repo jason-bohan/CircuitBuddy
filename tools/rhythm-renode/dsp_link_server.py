@@ -9,6 +9,7 @@ Client to server, little endian: a type byte, the virtual time in ns (u64), then
   'H' u32 version  -> server answers u32 version
   'P' u8 pin, u8 level
   'B' u8 byte      -> server answers u8 byte, u8 flags (bit 0: the ready pin's level)
+  'T'              a time tick while SPI2 may be quiet; no answer
 """
 import socket
 import struct
@@ -61,6 +62,8 @@ class LinkServer:
                     reply, ready = self.answer(byte, self.pins)
                     self.events.append(("B", t, byte, reply))
                     conn.sendall(bytes([reply & 0xFF, 1 if ready else 0]))
+                elif kind == b"T":
+                    self.events.append(("T", t))
                 else:
                     raise ValueError("unknown message %r" % kind)
         except EOFError:

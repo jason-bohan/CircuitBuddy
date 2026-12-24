@@ -338,6 +338,9 @@ class LinkRenodeTest(unittest.TestCase):
         self.assertIn((1, 0), pins)            # core 0 selected
         times = [e[1] for e in server.events]
         self.assertEqual(times, sorted(times))
+        ticks = [e[1] for e in server.events if e[0] == "T"]
+        self.assertGreaterEqual(len(ticks), 15)            # the idle tick while SPI2 is quiet
+        self.assertTrue(all(400000 <= b - a <= 600000 for a, b in zip(ticks, ticks[1:])), ticks[:5])
         # the strobe pulse comes before the first byte, the select before it too
         first_byte = kinds.index("B")
         self.assertLess(server.events.index(next(e for e in server.events if e[0] == "P" and e[2] == 1 and e[3] == 0)), first_byte)

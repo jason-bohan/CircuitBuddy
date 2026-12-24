@@ -1407,6 +1407,7 @@ int main(int argc, char** argv)
 				loadsAtReset0 = loads0;
 				for(int c = 0; c < 2; ++c) { romWords[c].clear(); romAcc[c] = 0; romN[c] = 0; }
 			};
+			uint64_t ticks = 0;
 			for(;;)
 			{
 				uint8_t hdr[9];
@@ -1432,7 +1433,12 @@ int main(int argc, char** argv)
 					for(int r = 0; r < 12; ++r) if(icc.reads[1][r] || icc.writes[1][r]) std::cerr << " " << r << "=" << icc.reads[1][r] << "/" << icc.writes[1][r];
 					std::cerr << " c1hold " << c1Hold << " feed1 " << next1 << "/" << feed1.size() << " esai_tx " << esaiTx << std::endl;
 				}
-				if(hdr[0] == 'H')
+				if(hdr[0] == 'T')
+				{
+					// time tick: no payload, no answer; both cores were brought up to this moment above
+					++ticks;
+				}
+				else if(hdr[0] == 'H')
 				{
 					uint8_t v[4];
 					if(!readN(v, 4)) break;
@@ -1536,7 +1542,7 @@ int main(int argc, char** argv)
 				else throw std::runtime_error("--serve: unknown message type " + std::to_string(hdr[0]));
 			}
 			close(cs);
-			o << "SERVE messages " << msgs << " bytes " << bytesIn << " transfers " << xfers << " command_transfers " << cmdXfers << " level_holds " << levelHolds << " late_strobes " << lateStrobes << " mid_strobes " << midStrobes
+			o << "SERVE messages " << msgs << " ticks " << ticks << " bytes " << bytesIn << " transfers " << xfers << " command_transfers " << cmdXfers << " level_holds " << levelHolds << " late_strobes " << lateStrobes << " mid_strobes " << midStrobes
 			  << " unselected_bytes " << unselected << " resets " << resets << " loads core0 " << loads0 << " core1 " << loads1
 			  << " rom_entries " << serveRomEntries << " first_us " << static_cast<uint64_t>(tFirst) << " last_us " << static_cast<uint64_t>(tNow) << "\n";
 			o << "SERVE_LOADS" << loadLog << "\n";
