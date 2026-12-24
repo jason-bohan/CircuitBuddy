@@ -47,6 +47,7 @@ struct hl_job {
     uint8_t cr_base, cr_page, cr_notes[48];   /* Go CR: the pitch window, page | slot << 1, a note per step */
     uint8_t same;                             /* the live pads read so far match the saved ones */
     uint8_t k, gates;                         /* WTS: the block or write in hand; the module keeps chord gates */
+    uint8_t transport_edge;                   /* a newer Start/Continue/Stop supersedes deferred kit Start */
     uint8_t dirty;                            /* an SDK 04 was queued; do not confuse preflight with a stopped image */
     uint8_t chord[48], cgate[48];             /* WTS: up to 3 more notes per step (pitch, gate), as jacquard-record.js */
     uint16_t live, address;                   /* live pads and outstanding SDK read address */
@@ -279,6 +280,9 @@ static void hub_layout_kit_state(unsigned v){
 }
 /* Same cancellation on actual MIDI Start or Continue; already-written tries finish. */
 static void hub_layout_clock(unsigned status){
+    struct hl_job *j=hl_job();
+    if(j && (j->want==3 || j->want==6) && (status==250 || status==251 || status==252))
+        j->transport_edge=1;
     if(status==250 || status==251)hl_retire_prewrite();
 }
 /* The automatic layout follows the saved project file and yields to ordinary
@@ -388,12 +392,12 @@ static int hub_layout_frame(unsigned n){
         if(n>18 && h[7]==3 && h[18]==1 && j->want==HL_WTS){j->step=HL_RESULT;j->k=0;j->at=(uint16_t)plat_ms();return 1;}
         if(n>18 && h[7]==3 && h[18]==1){
             const unsigned want=j->want,placed=!j->nopads && (hl_flags&HL_HAVE) && !memcmp(j->pads,hl_saved,9);
-            const unsigned play=want==3 || (want==6 && !j->running);
+            const unsigned play=(want==3 || want==6) && !j->running && !j->transport_edge;
             hl_end();
             if(placed)hl_flags|=HL_PLACED;
-            if(play){static const uint8_t start=0xfa;direct_usb_frame(&start,1);}
             direct_status(!want?"Kit layout restored":want==HL_GO_CR?"Rhythm grid at the note":
                           want==5?"Kit: Replace":want==4?"Kit: Overdub":"Kit ready");
+            if(play)hub_transport_start();  /* a refused Start overrides the ready banner */
         }
         else hl_fail(j);
         return 1;

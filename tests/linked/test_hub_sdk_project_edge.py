@@ -35,13 +35,27 @@ class HubSdkProjectEdge(unittest.TestCase):
                 source = app.read_text()
                 hook = '#include "direct-rhythm.h"'
                 needle = 'else if(!strcmp(what,"direct_slot"))*got=cb_drum_slot;'
-                assert source.count(hook) == source.count(needle) == 1
+                transport_hook = '#include "hub-transport.h"'
+                assert source.count(hook) == source.count(needle) == source.count(transport_hook) == 1
                 # Only the temporary test host can constrain the send queue.
-                source = source.replace(hook, """static unsigned test_sdk_room;
-#define plat_midi_out_room(to) (test_sdk_room ? test_sdk_room : plat_midi_out_room(to))
+                source = source.replace(hook, """static unsigned test_sdk_room, test_start_cin;
+static void test_sdk_send(uint32_t packet,uint32_t to){
+    if(to==TO_USB && ((packet>>8)&255)==250)test_start_cin=packet&15;
+    plat_midi_send(packet,to);
+}
+#define plat_midi_out_room(to) (test_sdk_room==255 ? 0 : test_sdk_room ? test_sdk_room : plat_midi_out_room(to))
+#define plat_midi_send(packet,to) test_sdk_send(packet,to)
 #include "direct-rhythm.h"
-#undef plat_midi_out_room""")
+#undef plat_midi_out_room
+#undef plat_midi_send""")
+                source = source.replace(transport_hook, """#define plat_midi_out_room(to) (test_sdk_room==255 ? 0 : test_sdk_room ? test_sdk_room : plat_midi_out_room(to))
+#define plat_midi_send(packet,to) test_sdk_send(packet,to)
+#include "hub-transport.h"
+#undef plat_midi_out_room
+#undef plat_midi_send""")
                 app.write_text(source.replace(needle, needle + """
+    else if(!strcmp(what,"sdk_start_cin"))*got=test_start_cin;
+    else if(!strcmp(what,"sdk_room0"))*got=test_sdk_room=255;
     else if(!strcmp(what,"sdk_room1"))*got=test_sdk_room=1;
     else if(!strcmp(what,"sdk_room3"))*got=test_sdk_room=3;
     else if(!strcmp(what,"sdk_room_default"))*got=test_sdk_room=0;"""))
@@ -519,8 +533,7 @@ class HubSdkProjectEdge(unittest.TestCase):
         self.assertEqual(c.rhythm.pattern_writes, [])
         self.assertEqual(c.fm1_value("hub_part_notes"), 1)
 
-    def test_retired_restart_ack_cannot_start_transport(self):
-        c = self.rig("kit")
+    def held_kit_restart(self, c):
         original = c.rhythm.receive
         held = []
 
@@ -538,6 +551,100 @@ class HubSdkProjectEdge(unittest.TestCase):
         c.pump(800)
         self.assertTrue(held, c.hub_log_text(35))
         self.assertEqual(c.rhythm.restarts, 1)
+        return original, held
+
+    @staticmethod
+    def release_kit_restart(c, original, held):
+        c.rhythm.receive = original
+        for msg in held:
+            c._hub_in(msg)
+
+    def test_kit_rec_play_leads_clock_then_normal_play_stops(self):
+        c = self.rig("kit")
+        original, held = self.held_kit_restart(c)
+        start = len(c.to_rhythm)
+        before = c.fm1_value("clocks_out")
+        pulses = c.fm1_value("bass_clock_pulses")
+        self.release_kit_restart(c, original, held)
+        c.pump(1000)
+        self.assertEqual(c.to_rhythm[start:].count([0xFA]), 1)
+        self.assertEqual(c.fm1_value("sdk_start_cin"), 15)
+        clocks = c.fm1_value("clocks_out") - before
+        self.assertGreaterEqual(clocks, 44)
+        self.assertLessEqual(clocks, 52)
+        self.assertEqual(c.fm1_value("bass_clock_pulses") - pulses, clocks)
+        self.assertEqual(c.fm1_value("hub_transport_lead"), 1)
+        start = len(c.to_rhythm)
+        c.fm1_tap("PLAY")
+        c.pump(300)
+        self.assertEqual(c.to_rhythm[start:].count([0xFC]), 1)
+        self.assertEqual(c.fm1_value("hub_transport_lead"), 0)
+
+    def test_kit_rec_play_ack_respects_new_transport_edges(self):
+        for edge in (0xFC, 0xFA, 0xFB):
+            with self.subTest(edge=edge):
+                c = self.rig("kit")
+                original, held = self.held_kit_restart(c)
+                start = len(c.to_rhythm)
+                c._hub_in([edge])
+                c.pump(50)
+                self.release_kit_restart(c, original, held)
+                c.pump(300)
+                self.assertNotIn([0xFA], c.to_rhythm[start:])
+                self.assertEqual(c.fm1_value("hub_transport_lead"), 0)
+
+    def test_kit_rec_play_does_not_take_over_running_rhythm(self):
+        c = self.rig("kit")
+        c.rhythm_start()
+        c.pump(100)
+        start = len(c.to_rhythm)
+        before = c.fm1_value("clocks_out")
+        original, held = self.held_kit_restart(c)
+        self.release_kit_restart(c, original, held)
+        c.pump(300)
+        self.assertNotIn([0xFA], c.to_rhythm[start:])
+        self.assertNotIn([0xFC], c.to_rhythm[start:])
+        self.assertEqual(c.fm1_value("hub_transport_lead"), 0)
+        self.assertEqual(c.fm1_value("clocks_out"), before)
+        self.assertTrue(c.playing)
+
+    def test_kit_rec_play_ack_leaves_new_fm1_leader_alone(self):
+        c = self.rig("kit")
+        original, held = self.held_kit_restart(c)
+        start = len(c.to_rhythm)
+        c.fm1_tap("PLAY")
+        c.pump(100)
+        self.assertEqual(c.fm1_value("hub_transport_lead"), 1)
+        self.assertEqual(c.to_rhythm[start:].count([0xFA]), 1)
+        before = c.fm1_value("clocks_out")
+        self.release_kit_restart(c, original, held)
+        c.pump(200)
+        self.assertEqual(c.to_rhythm[start:].count([0xFA]), 1)
+        self.assertNotIn([0xFC], c.to_rhythm[start:])
+        self.assertEqual(c.fm1_value("hub_transport_lead"), 1)
+        self.assertGreater(c.fm1_value("clocks_out"), before)
+
+    def test_kit_rec_play_ack_queue_refusal_never_retries(self):
+        c = self.rig("kit")
+        original, held = self.held_kit_restart(c)
+        start = len(c.to_rhythm)
+        c.fm1_value("sdk_room0")
+        self.release_kit_restart(c, original, held)
+        c.pump(100)
+        self.assertEqual(c.fm1_value("cb_band_hash"), text_hash("USB busy - try again"))
+        self.assertNotIn([0xFA], c.to_rhythm[start:])
+        self.assertEqual(c.fm1_value("hub_transport_lead"), 0)
+        c.fm1_value("sdk_room_default")
+        c.pump(300)
+        self.assertNotIn([0xFA], c.to_rhythm[start:])
+        c.fm1_tap("PLAY")
+        c.pump(100)
+        self.assertEqual(c.to_rhythm[start:].count([0xFA]), 1)
+        self.assertEqual(c.fm1_value("hub_transport_lead"), 1)
+
+    def test_retired_restart_ack_cannot_start_transport(self):
+        c = self.rig("kit")
+        original, held = self.held_kit_restart(c)
         start = len(c.to_rhythm)
         c._hub_in([0xCF, 70])
         c.rhythm.receive = original
