@@ -10,7 +10,7 @@ static int cb_arp_same(struct cb_arp_target a,struct cb_arp_target b){
 }
 
 static unsigned cb_arp_value(struct cb_arp_target target){
-    if(target.kind==4)return bass_lane[target.slot-2].patch.arp;
+    if(target.kind==4)return bass_lane[target.slot==1?BASS_TRACK_TWO_SLOT:target.slot-2].patch.arp;
     return target.kind?synth_arp_mode(target.slot,target.kind):CB_ARP_OFF;
 }
 
@@ -39,6 +39,12 @@ static int cb_arp_adjust(struct cb_arp_overlay *panel,struct cb_arp_target focus
     unsigned mode=cb_bound(next,CB_ARP_MODE_COUNT-1);
     if(mode==old)return 0;
     if(focus.kind==4){
+        if(focus.slot==1){
+            if(!direct.connected || direct.parts_parked || !cb_track_two_bass_panel() || hub_focus!=1)return 0;
+            struct bass_lane *lane=&bass_lane[BASS_TRACK_TWO_SLOT];
+            lane->patch.arp=(uint8_t)mode;lane->origin=bass_clock_steps;cb_dirty=1;
+            return 1; /* Never emit a legacy rack/Base WTS patch. The next parts SAVE owns recall. */
+        }
         if(bass_slot!=focus.slot-2)return 0;
         bass_lane[bass_slot].patch.arp=mode;
         bass_lane[bass_slot].origin=bass_clock_steps;
