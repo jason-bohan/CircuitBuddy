@@ -5,6 +5,10 @@
 joins the already-merged [SM2 manifest](SONG_MANIFEST.md),
 [SM3 name core](SONG_NAME_EDITOR.md), [SM5 publication](SONG_SAVE_TRANSACTION.md)
 and [SM6 selection](SONG_SELECTION.md) in one automated file-backed rehearsal.
+[SM8 publication and browser join #1058](https://github.com/jason-bohan/CircuitBuddy/issues/1058)
+extends it with [actual metadata bytes](SONG_PUBLICATION.md),
+[independent file evidence](SONG_FILE_EVIDENCE.md), and the
+[verified named browser](SONG_BROWSER.md).
 It does **not** install firmware, write a physical card, run the actual
 native Save gesture, or prove on-device naming, end-to-end recovery or
 physical applied-project identity. No live runtime files are changed.
@@ -25,25 +29,33 @@ physical applied-project identity. No live runtime files are changed.
   references. No playable deliverable is generated.
 - Native project images are the existing **synthetic RUSE fixture** (distinct
   revisions/pack assignments), not firmware-produced native Save readback.
+  The stand-in fixture omits the version word; the driver explicitly marks
+  only its disposable copy v1 for strict file observation.
   Card/pack IDs, feature coverage for the controlled fixture, and presented
   owner confirmation are test-adapter inputs. That is not a claim those
   values can be acquired on 7474 or that all volatile device settings are
-  represented. The adapter independently calculates file lengths and SHA-256
-  from temporary copies and checks WAV/Parts/native fixture wrappers.
-- The test-only file adapter stages, copies and publishes manifests and
-  retention objects in a temporary folder. This is not a production writer.
+  represented. The independent file observer lists actual copied filenames,
+  computes whole-file SHA-256/CRC, checks native v1/WAV/Parts wrappers and
+  validates actual embedded take references. Stage-level write receipts still
+  use the controlled fixture's independently read subsets.
+- The test-only file adapter stages canonical manifest bytes, writes a
+  separate immutable digest marker only at the actual transaction publish
+  permit, then independently re-reads both objects and dependency files.
+  There is no rename-as-commit inference. It retains the previous complete
+  revision in separate temporary objects. This is not a production writer
+  or physical metadata storage layout.
 
 ## Joined proof
 
 | Step | Observation |
 | --- | --- |
 | Type and create two songs | Same display title from the compiled editor, distinct UUIDs and pack identities. Native slot numbers are equal by design. |
-| Publish A and B | Gate permits exact empty PCM writes; independent actual artifact readback, synthetic native-byte observation, staged complete check and committed readback all required before the gate reports complete. |
+| Publish A and B | Gate permits exact empty PCM writes; independent actual artifact readback, synthetic native-byte observation, staged complete check, marker written last and committed readback all required before the gate reports complete. |
 | Staged new A revision | Exact prior native/Parts/take/drums retained with independent snapshot and checksum. Actual newer compiled Parts/take are staged. Existing exact drum WAVs are reused. |
-| Inject interruption after native mutation, before publication | A's manifest and old Buddy data still exist, but its old native checksum no longer matches the live slot; A cannot open as a verified revision. B remains verified. Retained A is proven as a copy, not active state. |
-| Cold process | Completely new Node process rebuilds the index from manifest files and actual copied contents, not the writer's state. Confirms A remains incomplete. Explicitly restores only the fixture's old native image from the retained snapshot, then verifies A and B separately. This is a fixture-only copy, not an automatic restore implementation. |
-| Open by exact ID | Duplicate names stay distinct. Same-title choice targets the intended pack/slot. Program Change alone cannot authorize handoff. Manual owner-confirmation fixture and new exact-file readback are needed; emitted handoff is explicitly owner-confirmed-not-device-verified. |
-| Negative controls | Changed/missing take, wrong card, queued change, and cancellation refuse restore. Original file is reinstated only in the temporary rehearsal. No guessed previous revision or combined A/B state. |
+| Inject interruption after native mutation, before publication | A2 has canonical manifest bytes but no commit marker. A1's marker and old Buddy data still exist, but its old native checksum no longer matches the live slot; A cannot open as a verified revision. B remains verified. Retained A is proven as a copy, not active state. |
+| Cold process | Completely new Node process reconstructs the index from independent manifest/marker rereads and actual copied contents, not the writer's state. Confirms A remains incomplete. Explicitly restores only the fixture's old native image from the retained snapshot, then verifies A and B separately. This is a fixture-only copy, not an automatic restore implementation. |
+| Open by exact ID | The actual SM7 browser shows duplicate names with distinct pack/project labels. Same-title choice targets the intended pack/slot, and stale A→B→A attempts cannot authorize a different Open. Program Change alone cannot authorize handoff. Manual owner-confirmation fixture and new exact-file readback are needed; emitted handoff is explicitly owner-confirmed-not-device-verified. |
+| Negative controls | Tampered, duplicate or missing marker, changed/missing take (its Parts reference also fails), wrong card, stale scan, queued change and cancellation refuse restore. An intact marker with modified native/audio bytes is not a complete song. Original file is reinstated only in the temporary rehearsal. No guessed previous revision or combined A/B state. |
 
 ## Run
 

@@ -2,12 +2,13 @@
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
 import {crc32} from "node:zlib";
-import {copyFileSync,existsSync,mkdirSync,readFileSync,readdirSync,renameSync,writeFileSync} from "node:fs";
+import {copyFileSync,existsSync,mkdirSync,readFileSync,readdirSync,renameSync,unlinkSync,writeFileSync} from "node:fs";
 import {join} from "node:path";
 import {decodeStandaloneParts} from "../../web/standalone-parts.js";
 import {SONG_FEATURES,validateSongManifest,verifySongRevision,rebuildSongIndex} from "../../web/song-manifest.js";
 import {createSongSaveTransaction,verifyRetainedSongSnapshot} from "../../web/song-save-transaction.js";
-import {createSongSelectionGate} from "../../web/song-selection.js";
+import {createSongBrowser} from "../../web/song-browser.js";
+import {encodeSongManifest,decodeSongManifest,createSongCommitMarker,observeSongPublication} from "../../web/song-publication.js";
 import {observeSongFiles} from "../../web/song-file-evidence.js";
 
 const [mode,root,title]=process.argv.slice(2);
@@ -24,7 +25,7 @@ const hash=bytes=>({algorithm:"sha256",value:createHash("sha256").update(bytes).
 const json=path=>JSON.parse(readFileSync(path,"utf8"));
 const write=(path,value)=>writeFileSync(path,JSON.stringify(value));
 const fileBytes=(directory,file)=>readFileSync(join(directory,file.locator.name));
-function nativeImage(bytes){assert.equal(bytes.toString("ascii",0,4),"RUSE");assert.equal(bytes.readUInt32LE(4),bytes.length);}
+function nativeImage(bytes){assert.equal(bytes.toString("ascii",0,4),"RUSE");assert.equal(bytes.readUInt32LE(4),bytes.length);assert.equal(bytes.readUInt32LE(8),1);}
 function wav(bytes){assert.equal(bytes.toString("ascii",0,4),"RIFF");assert.equal(bytes.readUInt32LE(4),bytes.length-8);}
 function describe(directory,name,id,kind,space,slot,extra={}){
   const bytes=readFileSync(join(directory,name));
@@ -54,8 +55,8 @@ function makeManifest(key){
 }
 // Independently list the disposable directory, not the manifest's expected
 // names. The read-only production observer must handle actual compiled hub
-// Parts and WAV bytes; the synthetic native image is deliberately version 0.
-async function observeCopiedArtifact(manifest,directory){
+// Parts and WAV bytes; native RUSE v1 is an explicitly synthetic fixture.
+async function observeCopiedArtifact(manifest,directory,observedBinding){
   const locators=readdirSync(directory).flatMap(name=>{
     const match=/^(\d+)_.+\.(ncs|wav)$/i.exec(name);
     if(!match)return [];
@@ -63,7 +64,7 @@ async function observeCopiedArtifact(manifest,directory){
     return [{space:project?"project":"pcm",slot:Number(match[1])+(project?1:0),name}];
   });
   return observeSongFiles(manifest,{
-    binding:structuredClone(manifest.binding),inventory:locators,stillCurrent:()=>true,
+    binding:structuredClone(observedBinding),inventory:locators,stillCurrent:()=>true,
     // This sandbox fixture is bounded and immutable during a read.
     readFile:(locator,limit)=>{
       const bytes=readFileSync(join(directory,locator.name));assert.ok(bytes.length<=limit);return bytes;
@@ -71,10 +72,9 @@ async function observeCopiedArtifact(manifest,directory){
   });
 }
 async function checkCopiedArtifact(key){
-  const manifest=makeManifest(key),result=await observeCopiedArtifact(manifest,source(key));
+  const manifest=makeManifest(key),result=await observeCopiedArtifact(manifest,source(key),bindings[key]);
   assert.equal(result.state,"observed");
-  assert.equal(result.files.find(f=>f.id==="native").state,"corrupt"); // fixture header has version 0
-  for(const file of manifest.files.filter(f=>f.kind!=="ncs"))
+  for(const file of manifest.files)
     assert.deepEqual(result.files.find(f=>f.id===file.id),{...file,state:"verified"});
   assert.equal(result.features,undefined);
 }
@@ -89,22 +89,31 @@ function observeFiles(manifest,directory,expected=manifest.files){
     }catch{return {id:file.id,state:existsSync(join(directory,file.locator.name))?"corrupt":"missing"};}
   });
 }
-function record(manifest,stage,path){
-  const directory=live(manifest.binding),files=observeFiles(manifest,directory);
-  // This controlled fixture has precisely the declared feature scope, not a
-  // generic device adapter. Observe actual decoder/ref data above; record
-  // incompleteness if any feature's required file is missing/corrupt.
-  const features=Object.fromEntries(Object.entries(manifest.features).map(([key,f])=>
-    [key,f.state==="present"&&f.files.some(id=>files.find(x=>x.id===id)?.state!=="verified")?"missing":f.state]));
-  return {stage,manifest,readback:json(path),evidence:{binding:manifest.binding,files,features}};
+const manifestPath=key=>join(catalog,key+".manifest.json");
+const markerPath=key=>join(catalog,key+".commit.json");
+const readManifest=key=>decodeSongManifest(readFileSync(manifestPath(key)));
+async function record(key){
+  const first=readFileSync(manifestPath(key)),manifest=decodeSongManifest(first);
+  const found=readdirSync(catalog).filter(name=>name===key+".commit.json" ||
+    (name.startsWith(key+".commit.")&&name.endsWith(".json")));
+  const observed=await observeSongPublication({manifestBytes:first,
+    manifestReadbacks:[readFileSync(manifestPath(key))],
+    markerReadbacks:found.map(name=>readFileSync(join(catalog,name))),
+    observedBinding:bindings[key],stillCurrent:()=>true});
+  // Each directory is bound by the fixture's independent pack table, not a
+  // title or inferred device identity. Feature coverage is still controlled.
+  const evidence=await observeCopiedArtifact(manifest,live(bindings[key]),bindings[key]);
+  const features=Object.fromEntries(Object.entries(manifest.features).map(([name,f])=>
+    [name,f.state==="present"&&f.files.some(id=>evidence.files.find(x=>x.id===id)?.state!=="verified")?"missing":f.state]));
+  return {...observed,evidence:{...evidence,features}};
 }
-function records(){
-  return readdirSync(catalog).filter(name=>name.endsWith(".json")).map(name=>{
-    const path=join(catalog,name),m=json(path);
-    return record(m,name.endsWith(".committed.json")?"committed":"staged",path);
-  });
+async function records(){
+  const keys=readdirSync(catalog).filter(name=>name.endsWith(".manifest.json"))
+    .map(name=>name.replace(/\.manifest\.json$/,""));
+  return Promise.all(keys.map(record));
 }
-const index=()=>rebuildSongIndex(records(),{libraryId:card});
+const index=async()=>rebuildSongIndex(await records(),{libraryId:card});
+const latest=async id=>(await index()).songs.find(s=>s.id===id)?.latest??null;
 function context(manifest,sequence,previous=null){
   const directory=live(manifest.binding);
   const slots=manifest.files.filter(f=>f.locator.space==="pcm");
@@ -139,12 +148,12 @@ function readRetained(){
   return {archive,readback:json(join(directory,"archive.json")),observedSnapshotId:archive.snapshotId,
     observedScope:"retained-snapshot",observed};
 }
-function publish(key,previous=null,crash=false){
+async function publish(key,previous=null,crash=false){
   const manifest=makeManifest(key),directory=live(manifest.binding);
   mkdirSync(directory,{recursive:true});
-  const gate=createSongSaveTransaction(),base=join(catalog,key);
+  const gate=createSongSaveTransaction();
   let seq=0;
-  const prior=previous?record(previous,"committed",join(catalog,"a1.committed.json")):null;
+  const prior=previous?await record("a1"):null;
   assert.equal(gate.begin({intent:"save",previous:prior,candidate:manifest,highWater:previous?.revision??0,
     knownSongIds:previous?[aID]:key==="b1"?[aID]:[],inventoryComplete:true},context(manifest,seq,previous)).state,"pending");
   while(gate.snapshot().state==="pending"){
@@ -152,7 +161,10 @@ function publish(key,previous=null,crash=false){
     let proof;
     switch(permit.step){
       case "retain-previous":proof=retain(previous);break;
-      case "stage-manifest":write(base+".staged.json",manifest);proof={stage:"staged",readback:json(base+".staged.json")};break;
+      case "stage-manifest":
+        writeFileSync(manifestPath(key),encodeSongManifest(manifest),{flag:"wx"});
+        proof=await record(key);
+        assert.equal(proof.stage,"staged");break;
       case "audio":
       case "sidecars":
       case "native":
@@ -160,10 +172,15 @@ function publish(key,previous=null,crash=false){
         proof={files:observeFiles(manifest,directory,permit.files)};
         if(permit.step==="native")proof.native="saved-and-observed"; // test fixture, not hardware ACK
         break;
-      case "verify-payload":proof=record(manifest,"staged",base+".staged.json");break;
-      case "publish":
-        renameSync(base+".staged.json",base+".committed.json");
-        proof=record(manifest,"committed",base+".committed.json");break;
+      case "verify-payload":proof=await record(key);assert.equal(proof.stage,"staged");break;
+      case "publish":{
+        const marker=await createSongCommitMarker(permit,readFileSync(manifestPath(key)),()=>true);
+        assert.ok(marker);
+        writeFileSync(markerPath(key),marker,{flag:"wx"});
+        proof=await record(key);
+        assert.equal(proof.stage,"committed");
+        assert.equal(verifySongRevision(proof).state,"verified");break;
+      }
       default:assert.fail(permit.step);
     }
     const result=gate.accept({requestId:permit.requestId,step:permit.step,sequence:++seq,proof},context(manifest,seq,previous));
@@ -178,63 +195,107 @@ function publish(key,previous=null,crash=false){
   assert.equal(gate.snapshot().state,"complete");
   return manifest;
 }
-function select(manifest,seq=100){
-  const gate=createSongSelectionGate();
+async function readyBrowser(browser,libraryId=card){
+  const scan=browser.beginScan(libraryId);
+  assert.ok(browser.completeScan(scan,await records()));
+  return browser.snapshot();
+}
+async function select(browser,manifest,seq=100){
   const ctx=(sequence,binding=manifest.binding)=>({connected:true,libraryId:card,linkEpoch:2,sequence,
     packInventory:inventory,transport:"stopped",queued:false,edits:"clean",binding});
-  const plan=gate.begin(index(),{songId:manifest.songId,revision:manifest.revision},ctx(seq));
+  const view=browser.snapshot();
+  const row=view.rows.find(r=>r.songId===manifest.songId);
+  assert.ok(row?.openable);
+  assert.ok(browser.select(view.viewId,row.key));
+  const plan=browser.beginOpen(browser.snapshot().viewId,ctx(seq));
   assert.equal(plan.state,"await-owner-selection");
-  const requestId=plan.requestId;
-  const evt=(kind,sequence,extra={})=>gate.observe({requestId,linkEpoch:2,kind,sequence,...extra});
+  assert.equal(plan.target.songId,manifest.songId);
+  assert.deepEqual(plan.target.binding,manifest.binding);
+  const evt=(kind,sequence,extra={})=>browser.observeOpen(plan.openId,{requestId:plan.requestId,linkEpoch:2,kind,sequence,...extra});
+  const take=sequence=>browser.takeHandoff(plan.openId,ctx(sequence));
   assert.equal(evt("program-change",++seq).state,"await-owner-selection");
-  assert.equal(gate.takeHandoff(ctx(seq)),null);
+  assert.equal(take(seq),null);
   assert.equal(evt("owner-confirmed",++seq,{settled:true,binding:manifest.binding,context:ctx(seq)}).state,"await-readback");
   const confirmationSequence=seq;
-  const path=join(catalog,manifest.songId===aID?"a1.committed.json":"b1.committed.json");
-  assert.equal(evt("revision-verified",++seq,{confirmationSequence,context:ctx(seq),record:record(manifest,"committed",path)}).state,"manual-ready");
-  return {gate,ctx,evt,seq};
+  const key=manifest.songId===aID?"a1":"b1";
+  assert.equal(evt("revision-verified",++seq,{confirmationSequence,context:ctx(seq),record:await record(key)}).state,"manual-ready");
+  return {plan,take,evt,seq};
 }
 if(mode==="save"){
   for(const key of ["a1","a2","b1"])await checkCopiedArtifact(key);
   mkdirSync(catalog,{recursive:true});
-  const a1=publish("a1"),b1=publish("b1");
-  assert.equal(index().songs.filter(s=>s.latest).length,2);
+  const a1=await publish("a1"),b1=await publish("b1");
+  assert.equal((await index()).songs.filter(s=>s.latest).length,2);
   assert.equal(a1.name,b1.name);
-  publish("a2",a1,true);
-  assert.equal(index().songs.find(s=>s.id===aID).latest,null);
+  await publish("a2",a1,true);
+  assert.equal((await record("a2")).stage,"staged");
+  assert.ok(!existsSync(markerPath("a2")));
+  assert.equal(await latest(aID),null);
   assert.equal(verifyRetainedSongSnapshot(a1,readRetained()).state,"retained-verified");
   console.log("publication rehearsal passed");
 }else{
-  // Independent process: obtain records from disk, not the writer's memory.
-  const a1=json(join(catalog,"a1.committed.json")),b1=json(join(catalog,"b1.committed.json"));
-  assert.equal(index().songs.find(s=>s.id===aID).latest,null);
-  assert.equal(index().songs.find(s=>s.id===bID).latest.revision,1);
+  // Independent process: actual marker and manifest rereads plus byte evidence.
+  const a1=readManifest("a1"),b1=readManifest("b1");
+  assert.equal(await latest(aID),null);
+  assert.equal((await latest(bID)).revision,1);
+  assert.equal((await record("a2")).stage,"staged");
   assert.equal(verifyRetainedSongSnapshot(a1,readRetained()).state,"retained-verified");
   // Explicit fixture-only recovery of native image; no automatic restore.
   copyFileSync(join(root,"retained","retained-native"),join(live(a1.binding),"05_Rehearsal.ncs"));
-  assert.equal(index().songs.find(s=>s.id===aID).latest.revision,1);
-  assert.equal(index().songs[0].latest.name,index().songs[1].latest.name);
-  let selection=select(b1);
-  assert.equal(selection.gate.takeHandoff(selection.ctx(selection.seq)).target.songId,bID);
-  selection=select(a1);
+  assert.equal((await latest(aID)).revision,1);
+  const browser=createSongBrowser(),v=await readyBrowser(browser);
+  assert.equal(v.rows.length,2);
+  assert.equal(v.rows[0].name,v.rows[1].name);
+  assert.notEqual(v.rows[0].location,v.rows[1].location);
+  const oldSelection=await select(browser,a1);
+  let selection=await select(browser,b1);
+  assert.equal(oldSelection.evt("owner-confirmed",oldSelection.seq+1),null);
+  assert.equal(selection.take(selection.seq).target.songId,bID);
+  assert.equal(selection.take(selection.seq),null);
+  selection=await select(browser,a1);
   selection.evt("project-queued",selection.seq+1);
-  assert.equal(selection.gate.takeHandoff(selection.ctx(selection.seq+1)),null);
-  assert.equal(rebuildSongIndex(records(),{libraryId:"wrong-card"}).songs.length,0);
+  assert.equal(selection.take(selection.seq+1),null);
+  const wrong=createSongBrowser(),oldScan=wrong.beginScan(card),wrongScan=wrong.beginScan("wrong-card");
+  assert.equal(wrong.completeScan(oldScan,await records()),false);
+  assert.ok(wrong.completeScan(wrongScan,await records()));
+  assert.equal(wrong.snapshot().rows.length,0);
+
+  // Readback, not the filename, is the publication boundary.
+  const savedMarker=readFileSync(markerPath("b1")),tampered=Buffer.from(savedMarker);
+  tampered[tampered.length-1]^=1;writeFileSync(markerPath("b1"),tampered);
+  assert.equal((await record("b1")).stage,"unpublished");
+  assert.equal(await latest(bID),null);
+  writeFileSync(markerPath("b1"),savedMarker);
+  const duplicate=join(catalog,"b1.commit.duplicate.json");
+  writeFileSync(duplicate,savedMarker,{flag:"wx"});
+  assert.equal((await record("b1")).stage,"unpublished");
+  assert.equal(await latest(bID),null);
+  unlinkSync(duplicate);
+  const absent=markerPath("b1")+".missing";
+  renameSync(markerPath("b1"),absent);
+  assert.equal((await record("b1")).stage,"staged");
+  assert.equal(await latest(bID),null);
+  renameSync(absent,markerPath("b1"));
+  assert.equal((await latest(bID)).revision,1);
   const take=b1.files.find(f=>f.kind==="take"),path=join(live(b1.binding),take.locator.name);
   const original=readFileSync(path),changed=Buffer.from(original);changed[changed.length-1]^=1;
   writeFileSync(path,changed);
-  const changedEvidence=await observeCopiedArtifact(b1,live(b1.binding));
-  assert.equal(changedEvidence.files.find(f=>f.id==="take").state,"changed");
-  assert.equal(changedEvidence.files.find(f=>f.id==="parts").state,"unverified");
-  assert.equal(index().songs.find(s=>s.id===bID).latest,null);
+  const changedEvidence=await record("b1");
+  assert.equal(changedEvidence.stage,"committed");
+  assert.equal(changedEvidence.evidence.files.find(f=>f.id==="take").state,"changed");
+  assert.equal(changedEvidence.evidence.files.find(f=>f.id==="parts").state,"unverified");
+  assert.equal(await latest(bID),null);
+  const changedBrowser=await readyBrowser(browser);
+  assert.ok(changedBrowser.rows.find(r=>r.songId===bID).openable===false);
   writeFileSync(path,original);
   const missing=path+".missing";
   renameSync(path,missing);
-  assert.equal(index().songs.find(s=>s.id===bID).latest,null);
+  assert.equal(await latest(bID),null);
   renameSync(missing,path);
-  assert.equal(index().songs.find(s=>s.id===bID).latest.revision,1);
-  selection=select(b1);
-  selection.evt("cancel",selection.seq+1);
-  assert.equal(selection.gate.takeHandoff(selection.ctx(selection.seq+1)),null);
-  console.log("cold index and selection rehearsal passed");
+  assert.equal((await latest(bID)).revision,1);
+  await readyBrowser(browser);
+  selection=await select(browser,b1);
+  assert.ok(browser.cancelOpen(selection.plan.openId));
+  assert.equal(selection.take(selection.seq+1),null);
+  console.log("cold publication, named browser and selection rehearsal passed");
 }

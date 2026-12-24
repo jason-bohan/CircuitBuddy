@@ -63,7 +63,12 @@ class SongManagerRehearsal(unittest.TestCase):
         for drum_slot in (0, 1):
             drum_name, drum_bytes = c.card.samples[drum_slot]
             (pcm / f"{drum_slot:02d}_{drum_name}").write_bytes(drum_bytes)
-        (pcm / "05_Rehearsal.ncs").write_bytes(native)
+        # The stand-in's synthetic RUSE header omits the version word. Mark
+        # only this disposable copied fixture as v1 for the strict byte observer;
+        # this is NOT a native SAVE produced by physical Rhythm firmware.
+        fixture = bytearray(native)
+        fixture[8:12] = (1).to_bytes(4, "little")
+        (pcm / "05_Rehearsal.ncs").write_bytes(fixture)
 
     def test_linked_song_contract_and_cold_rebuild(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -103,8 +108,14 @@ class SongManagerRehearsal(unittest.TestCase):
                 return result.stdout
 
             self.assertIn("publication rehearsal passed", run("save"))
+            catalog = root / "catalog"
+            self.assertTrue((catalog / "a1.manifest.json").is_file())
+            self.assertTrue((catalog / "a1.commit.json").is_file())
+            self.assertTrue((catalog / "b1.commit.json").is_file())
+            self.assertTrue((catalog / "a2.manifest.json").is_file())
+            self.assertFalse((catalog / "a2.commit.json").exists())
             # New Node process, no in-memory gate/index from the writer remains.
-            self.assertIn("cold index and selection rehearsal passed", run("cold"))
+            self.assertIn("cold publication, named browser and selection rehearsal passed", run("cold"))
 
 
 if __name__ == "__main__":
