@@ -1,8 +1,11 @@
 """Read-only legacy Songs discovery through compiled FM-1 USB host."""
+import shutil
 import sys
 import tempfile
 import unittest
+from hashlib import sha256
 from pathlib import Path
+from unittest.mock import patch
 
 from PIL import Image
 
@@ -18,7 +21,35 @@ class HubSongBrowser(unittest.TestCase):
     def setUpClass(cls):
         cls.folder = tempfile.TemporaryDirectory()
         cls.addClassCleanup(cls.folder.cleanup)
-        cls.host = build_serve_host(cls.folder.name, hub=True)
+        original = shutil.copytree
+        firmware = Path(__file__).resolve().parents[2] / "firmware"
+
+        def with_probe(src, dst, *args, **kwargs):
+            result = original(src, dst, *args, **kwargs)
+            if Path(src).resolve() == firmware:
+                app = Path(dst) / "app.c"
+                source = app.read_text()
+                needle = 'else if(!strcmp(what,"direct_job"))*got=direct.job;'
+                assert source.count(needle) == 1
+                app.write_text(source.replace(needle, needle + r"""
+    else if(!strcmp(what,"songs_test_pack_hash")){
+        struct sb_state *s=sb();const struct sb_pack_label *l=s?sb_label(s):0;
+        *got=-1;
+        if(l && l->id==s->pack){
+            uint32_t hash=0;for(const char *p=l->name;*p;p++)hash=31u*hash+(uint8_t)*p;
+            *got=(int)(hash&0x7fffffffu);
+        }
+    }
+    else if(!strcmp(what,"songs_test_fill_pool")){
+        unsigned count=0;uint16_t last=HP_NONE,p;
+        while((p=hp_lease())!=HP_NONE){last=p;count++;}
+        if(last!=HP_NONE)hp_give(last);
+        *got=count;
+    }"""))
+            return result
+
+        with patch("shutil.copytree", side_effect=with_probe):
+            cls.host = build_serve_host(cls.folder.name, hub=True)
 
     def setUp(self):
         self.c = Chain(self.host, {}, card=CARD, hub=True)
@@ -57,7 +88,7 @@ class HubSongBrowser(unittest.TestCase):
         start = len(c.hub_log)
         pages = c.fm1_value("track_pages_used")
         self.open_songs()
-        self.assertEqual(c.fm1_value("track_pages_used"), pages+1)
+        self.assertEqual(c.fm1_value("track_pages_used"), pages+2)
         self.assertIn(FILES + [11, 2, 247], self.requests(start))
         self.assertIn(FILES + [11, 3, 7, 2, 247], self.requests(start))
         self.assertEqual(c.fm1_value("songs_state"), 3)  # complete legacy page
@@ -125,6 +156,120 @@ class HubSongBrowser(unittest.TestCase):
         self.assertEqual(c.fm1_value("songs_total"), 6)
         c.fm1_tap("HOME")
         self.assertFalse(c.card.session)
+        self.assertFalse(c.card.writes)
+
+    def header_pixels(self):
+        path = Path(self.folder.name) / "pack-header.png"
+        self.c.fm1_cmd(f"shot {path}", lambda t: t.startswith("ok"))
+        with Image.open(path) as picture:
+            return sha256(picture.crop((0, 0, 240, 18)).tobytes()).digest()
+
+    def test_actual_pack_title_refresh_and_sparse_switch(self):
+        c = self.c
+        self.open_songs()
+        first = self.header_pixels()
+        self.assertEqual(c.fm1_value("songs_test_pack_hash"), title_hash("Pack A"))
+        c.fm1_tap("HOME")
+        c.card.packs[7] = "Renamed pack"
+        self.open_songs()
+        self.assertEqual(c.fm1_value("songs_pack"), 7)
+        self.assertEqual(c.fm1_value("songs_name_hash"), title_hash("First"))
+        self.assertEqual(c.fm1_value("songs_test_pack_hash"), title_hash("Renamed pack"))
+        self.assertNotEqual(first, self.header_pixels())
+        first = self.header_pixels()
+        start = len(c.hub_log)
+        c.fm1_turn("K1", 1)
+        c.pump(1200)
+        self.assertIn(FILES + [11, 2, 247], self.requests(start))
+        self.assertEqual(c.fm1_value("songs_pack"), 12)
+        self.assertEqual(c.fm1_value("songs_test_pack_hash"), title_hash("Pack B"))
+        self.assertNotEqual(first, self.header_pixels())
+        c.fm1_tap("SEL")
+        self.assertEqual(c.fm1_value("songs_detail"), 1)
+        detail = self.header_pixels()
+        c.fm1_tap("HOME")
+        c.card.packs[12] = "Another long label " * 4
+        self.open_songs()
+        c.fm1_turn("K1", 1)
+        c.pump(1200)
+        c.fm1_tap("SEL")
+        self.assertEqual(c.fm1_value("songs_test_pack_hash"), title_hash(c.card.packs[12]))
+        self.assertNotEqual(detail, self.header_pixels())
+        self.assertFalse(c.card.writes)
+
+    def test_label_optional_when_only_directory_page_fits(self):
+        c = self.c
+        self.assertGreater(c.fm1_value("songs_test_fill_pool"), 1)
+        pages = c.fm1_value("track_pages_used")
+        self.open_songs()
+        self.assertEqual(c.fm1_value("songs_total"), 6)
+        self.assertEqual(c.fm1_value("songs_pack"), 7)
+        self.assertEqual(c.fm1_value("songs_test_pack_hash"), -1)
+        self.assertEqual(c.fm1_value("track_pages_used"), pages+1)
+        c.fm1_turn("K1", 1)
+        c.pump(1200)
+        self.assertEqual(c.fm1_value("songs_pack"), 12)
+        self.assertEqual(c.fm1_value("songs_total"), 2)
+        self.assertEqual(c.fm1_value("songs_test_pack_hash"), -1)
+        c.fm1_tap("HOME")
+        self.assertEqual(c.fm1_value("track_pages_used"), pages)
+        self.assertFalse(c.card.writes)
+
+    def test_empty_pack_keeps_exact_label_and_can_navigate(self):
+        c = self.c
+        c.card.packs[9] = "Empty pack"
+        self.open_songs()
+        c.fm1_turn("K1", 1)
+        c.pump(1200)
+        self.assertEqual(c.fm1_value("songs_state"), 3)
+        self.assertEqual(c.fm1_value("songs_total"), 0)
+        self.assertEqual(c.fm1_value("songs_pack"), 9)
+        self.assertEqual(c.fm1_value("songs_test_pack_hash"), title_hash("Empty pack"))
+        c.fm1_turn("K1", 1)
+        c.pump(1200)
+        self.assertEqual(c.fm1_value("songs_pack"), 12)
+        self.assertEqual(c.fm1_value("songs_test_pack_hash"), title_hash("Pack B"))
+        self.assertFalse(c.card.writes)
+
+    def test_removed_pack_never_falls_through_to_another_pack(self):
+        c = self.c
+        self.open_songs()
+        del c.card.packs[12]
+        start = len(c.hub_log)
+        c.fm1_turn("K1", 1)
+        c.pump(1200)
+        self.assertEqual(c.fm1_value("songs_state"), 4)
+        self.assertEqual(c.fm1_value("songs_total"), 0)
+        self.assertNotIn(FILES + [11, 3, 12, 2, 247], self.requests(start))
+        c.fm1_tap("SEL")
+        c.pump(1200)
+        self.assertEqual(c.fm1_value("songs_pack"), 7)
+        self.assertEqual(c.fm1_value("songs_total"), 6)
+        self.assertFalse(c.card.writes)
+
+    def test_cold_replug_stop_not_seen_is_not_known_playing(self):
+        c = self.c
+        c.fm1_cmd("usbh unplug", lambda t: t.startswith(("ok", "fail")))
+        c.pump(150)
+        c.fm1_cmd("usbh plug Circuit_Rhythm", lambda t: t.startswith(("ok", "fail")))
+        c.pump(1800)
+        start = len(c.hub_log)
+        self.open_songs()
+        self.assertEqual(c.fm1_value("songs_state"), 4)
+        self.assertEqual(c.fm1_value("songs_error"), 5)
+        self.assertNotIn(FILES + [64, 247], self.requests(start))
+        c._hub_in([0xfa])
+        c.pump(100)
+        c.fm1_tap("SEL")
+        c.pump(100)
+        self.assertEqual(c.fm1_value("songs_error"), 1)
+        c._hub_in([0xfc])
+        c.pump(100)
+        self.assertNotIn(FILES + [64, 247], self.requests(start))
+        c.fm1_tap("SEL")
+        c.pump(1200)
+        self.assertEqual(c.fm1_value("songs_total"), 6)
+        self.assertFalse(any(m and m[0] in (0xfa, 0xfb, 0xfc) for m in self.requests(start)))
         self.assertFalse(c.card.writes)
 
     def test_play_edge_during_directory_drains_old_rows_without_replay(self):
@@ -248,15 +393,15 @@ class HubSongBrowser(unittest.TestCase):
         c = self.c
         pages = c.fm1_value("track_pages_used")
         self.open_songs()
-        self.assertEqual(c.fm1_value("track_pages_used"), pages+1)
+        self.assertEqual(c.fm1_value("track_pages_used"), pages+2)
         start = len(c.hub_log)
         c.fm1_tap("EDIT")
         self.assertEqual(c.fm1_value("songs_filter"), 1)
-        self.assertEqual(c.fm1_value("track_pages_used"), pages+2)
+        self.assertEqual(c.fm1_value("track_pages_used"), pages+3)
         c.fm1_tap("SEL")
         c.fm1_tap("HOME")
         self.assertEqual(c.fm1_value("songs_filter"), 0)
-        self.assertEqual(c.fm1_value("track_pages_used"), pages+1)
+        self.assertEqual(c.fm1_value("track_pages_used"), pages+2)
         self.assertEqual(c.fm1_value("songs_total"), 6)
         self.assertNotIn(FILES + [64, 247], self.requests(start))
         c.fm1_tap("EDIT")
@@ -265,9 +410,12 @@ class HubSongBrowser(unittest.TestCase):
         c.pump(100)
         self.assertEqual(c.fm1_value("songs_filter"), 0)
         self.assertEqual(c.fm1_value("songs_state"), 4)
+        self.assertEqual(c.fm1_value("songs_error"), 1)
         self.assertEqual(c.fm1_value("track_pages_used"), pages+1)
         c._hub_in([0xfc])
         c.pump(100)
+        self.assertEqual(c.fm1_value("songs_state"), 4)
+        self.assertEqual(c.fm1_value("songs_error"), 7)  # ready for explicit retry
         c.fm1_tap("SEL")
         c.pump(1200)
         self.assertEqual(c.fm1_value("songs_total"), 6)

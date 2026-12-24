@@ -36,6 +36,10 @@ selected pack. No Program Change, pack load, native project read, audio
 read, write or restore command is sent by this browser.
 
 - **K1** selects the next/previous enumerated pack (including sparse IDs).
+  Each K1 move refreshes the pack directory before listing projects; the
+  observed name appears in the header while numeric pack/project identity
+  remains visible. If the requested slot disappeared, the browser refuses
+  rather than choosing a different pack; SEL starts a fresh scan.
   **SELECT** scrolls through project rows; crossing a four-row window
   lists that pack again. The filter line shows the pack and page. **EDIT**
   opens the search editor. SELECT browses characters, SEL inserts, K1 moves
@@ -51,15 +55,22 @@ read, write or restore command is sent by this browser.
   **SEQ** returns to the list; **SEQ** again or **HOME** exits.
 - The browser requires observed Stop, not just silence or a stopped-looking
   LED. If Clock/transport Tx prevents Stop from reaching FM-1, it must not
-  pretend to establish that evidence. A busy file service, armed/active
-  recording, playback edge or rejected listing refuses the scan. **SEL**
+  pretend to establish that evidence. The refusal distinguishes
+  **Playing: Stop** (positive transport evidence) from **Stop not seen** (unknown
+  or pending Stop). Stop on Rhythm with transport Tx enabled and press
+  SEL again when the prompt says Stopped; no automatic Start, Stop or scan
+  follows incoming Stop. A busy file service, armed/active recording,
+  playback edge or rejected listing refuses the scan. **SEL**
   retries explicitly when safe. It never starts another client's read or
   cancels an already-confirmed SAVE. Observed pack/project/link changes
   retire the view. Old packets are drained in the existing file-service
   quiet window; native replies have no per-request nonce.
 - One 256-byte leased audio-pool page retains a four-row display window.
-  The filter editor leases a second page only while editing; cancel,
-  apply, playback or context change returns it.
+  A second optional 256-byte page retains only the observed pack label;
+  if unavailable, numeric navigation still works. The filter editor
+  leases one additional page only while editing; cancel, apply, playback
+  or context change returns it. Pack labels return their lease on failure,
+  pack change or exit; long names are clipped, never used as identity.
   The complete wire directory count (32 packs/64 projects maximum) must
   match strictly ascending unique valid IDs with bounded names (48 ASCII
   bytes for project labels); malformed or incomplete rows cannot become
@@ -69,9 +80,14 @@ read, write or restore command is sent by this browser.
   gesture uses the normal HOME screen.
 
 Owner bench: while stopped, browse two packs containing duplicate project
-names and a pack with more than four projects. Check the exact location
-labels and confirmed Open-blocked detail. Exit and verify the original
-Rhythm project and FM-1 sound are unchanged. Press Play during a listing,
+names and a pack with more than four projects. Check that K1 shows the
+actual named packs (including empty packs) and that exact location labels
+remain present in Open-blocked detail. With a fresh dock link and no Stop
+observed, distinguish Stop not seen from Rhythm playing; record as-found
+Clock Rx (Setup pad 31), Clock Tx (32), Program Change Tx (30) and Tempo
+Sync if observable, without changing settings. If Stop Tx is available,
+press Rhythm Stop, then SEL; verify both retry and no automatic scan.
+Exit and verify the original Rhythm project and FM-1 sound are unchanged. Press Play during a listing,
 then Stop; verify it does not restart until SEL. Replug Rhythm during the
 list and check stale rows disappear. No physical card writes are required.
 
