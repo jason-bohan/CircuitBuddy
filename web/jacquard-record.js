@@ -12,15 +12,18 @@ function crc(bytes){
 
 // The module's configuration is a fixed, non-executable note table. The released
 // SDK uploader stops the old module; the native transport and project remain live.
-export function jacquardPort(input,output) {
+export function jacquardPort(input,output,{current=()=>true,linkCurrent=()=>true}={}) {
+  const stale=()=>Error("Rhythm project or link changed; old SDK operation retired.");
+  const check=(guard=current)=>{if(!guard())throw stale();};
   const send=bytes=>output.send([...pre,...bytes,247]);
-  function query(bytes,cmd,accept=()=>true,timeout=1200){
+  function query(bytes,cmd,accept=()=>true,timeout=1200,guard=current,sent=()=>{}){
     return new Promise((resolve,reject)=>{
+      check(guard);
       function done(error,data){clearTimeout(timer);input.removeEventListener("midimessage",got);error?reject(error):resolve(data);}
-      function got({data}){if(pre.every((v,i)=>v===data[i])&&data[6]===cmd&&accept(data))done(null,data);}
-      const timer=setTimeout(()=>done(Error("Rhythm did not answer the WTS recorder.")),timeout);
+      function got({data}){if(pre.every((v,i)=>v===data[i])&&data[6]===cmd&&accept(data))done(guard()?null:stale(),data);}
+      const timer=setTimeout(()=>done(guard()?Error("Rhythm did not answer the WTS recorder."):stale()),timeout);
       input.addEventListener("midimessage",got);
-      try{send(bytes);}catch(e){done(e);}
+      try{check(guard);send(bytes);sent();}catch(e){done(e);}
     });
   }
   async function read(address){
@@ -28,9 +31,9 @@ export function jacquardPort(input,output) {
     const r=await query([125,...addr],125,d=>d.length===77&&addr.every((v,i)=>d[i+7]===v));
     return Uint8Array.from({length:32},(_,i)=>r[12+i*2]*16+r[13+i*2]);
   }
-  async function write(offset,bytes){
-    send([4,0,offset>>7,offset&127,...Array.from(bytes).flatMap(v=>[v>>4,v&15])]);
-    await sleep(10);
+  async function write(offset,bytes,sent=()=>{}){
+    check();send([4,0,offset>>7,offset&127,...Array.from(bytes).flatMap(v=>[v>>4,v&15])]);sent();
+    await sleep(10);check();
   }
   async function status(){
     const active=await query([127],127);
@@ -82,9 +85,9 @@ export function jacquardPort(input,output) {
       a.set(old,32);b.set(config,32);
       const check=new Uint8Array(4);
       new DataView(check.buffer).setUint32(0,(word(header,8)^crc(a)^crc(b))>>>0,true);
-      let dirty=false;
+      let dirty=false,restartSent=false;
       async function stage(table,checksum){
-        await write(32,table.slice(0,32));dirty=true;await write(64,table.slice(32));await write(96,poly.slice(0,32));await write(128,poly.slice(32));if(hasGates){
+        await write(32,table.slice(0,32),()=>{dirty=true;});await write(64,table.slice(32));await write(96,poly.slice(0,32));await write(128,poly.slice(32));if(hasGates){
           await write(gateOffset+8,gates.slice(8,40));await write(gateOffset+40,gates.slice(40));
           const copy=[...await read(0x4a0),...await read(0x4c0)];
           if(!gates.slice(8).every((v,i)=>v===copy[i]))throw Error("Chord gate readback failed.");
@@ -97,16 +100,16 @@ export function jacquardPort(input,output) {
       }
       try{
         await stage(config,check);
-        const ack=await query([5],127);
+        const ack=await query([5],127,()=>true,1200,current,()=>{restartSent=true;});
         if(ack[7]!==3||ack[18]!==1)throw Error("Rhythm declined the grid update.");
       }catch(e){
-        if(!dirty)throw e;
+        if(!dirty||!linkCurrent()||(restartSent&&!current()))throw e;
         // The card's layout is not known. Request the picker but never choose
         // a pad (the bundled Buddy Grid is on 6, not necessarily on 1).
         let guidance="Module recovery not confirmed";
         try{
           const deadline=performance.now()+1200;
-          const status=command=>query([6,command],6,d=>d.length===15,Math.max(1,deadline-performance.now()));
+          const status=command=>query([6,command],6,d=>d.length===15,Math.max(1,deadline-performance.now()),linkCurrent);
           let picker=await status(0);
           while(picker[7]===1&&picker[8]===4&&performance.now()+80<deadline){
             await sleep(80);picker=await status(127);

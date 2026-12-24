@@ -34,7 +34,22 @@ export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()
   function sendLayout(edit=0){fm.send(cbSysex(63,layout.shape,edit,...layout.pads));}
   const heldSteps=new HeldSteps();
   let pinned=null,focus=null,polySerial=0,polyFrame="",lastBar=0;
-  let cacheKey="",context=null,ready=null,serial=0,selection=false,roll=false,closing=false;
+  let cacheKey="",context=null,ready=null,readyPending=false,serial=0,selection=false,roll=false,closing=false;
+  let sdkEpoch=0,linkEpoch=0,observedBinding=binding();
+  // Capture at the user gesture, before any lock or asynchronous status read.
+  // Keep the physical pair separate so only a partly staged image on that
+  // same link can offer safe picker recovery after a project edge.
+  function sdkScope(allowUnknown=false){
+    const {input,output}=ports(),project=binding(),epoch=sdkEpoch,link=linkEpoch;
+    const linked=()=>{const now=ports();return !closing&&link===linkEpoch&&input&&output&&
+      now.input===input&&now.output===output&&input.state!=="disconnected"&&output.state!=="disconnected";};
+    const current=()=>linked()&&epoch===sdkEpoch&&binding()===project&&(allowUnknown||!!project);
+    const check=()=>{
+      if(!allowUnknown&&!project)throw Error("Follow the current Rhythm project before editing.");
+      if(!current())throw Error("Rhythm project or link changed; old SDK operation retired.");
+    };
+    return {input,output,current,check,io:()=>jacquardPort(input,output,{current,linkCurrent:linked})};
+  }
   let lastFrame="",lastPaint=0,write=null,stoppedByFM=false,nativeFrame=null,previousNative=null;
   let clockTimer=0,nextClock=0,clockInterval=25,lastClock=0,clockTimeout=0;
   let parked=null, stopped=null, rhythmRunning=false, primaryEpoch=0, wtsNeedsStart=false;
@@ -52,7 +67,7 @@ export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()
     if(!switchable())return false;
     if(!parked){
       silencePrimary(); // Release through the legacy routes before the Bass clock owns the lane.
-      primaryEpoch++;serial++;ready=null;focus=pinned=null;heldSteps.clear();nativeFrame=null;
+      primaryEpoch++;serial++;ready=null;readyPending=false;focus=pinned=null;heldSteps.clear();nativeFrame=null;
     }
     parked={clock,started:false,binding:binding()};
     return true;
@@ -63,9 +78,13 @@ export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()
     return true;
   }
   function trackTwoRebind(){
-    if(parked && parked.binding!==binding()){
-      detach();parked=null;
-    }
+    const prior=observedBinding,next=binding();
+    if(prior===next)return;
+    observedBinding=next;
+    // An initial Follow has no old take to retire. Preserve the native kit
+    // focus, while still invalidating any queued unbound transport query.
+    if(prior||parked||context||ready||cacheKey){detach();parked=null;}
+    else sdkEpoch++;
   }
   function splitPrimary(pitch,velocity,play){
     if(!trackTwoPlayback){play(pitch,velocity);return;}
@@ -114,29 +133,33 @@ export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()
   }
   function persist(){if(cacheKey && take.owned)localStorage.setItem(cacheKey,JSON.stringify(take.phrase));}
   function detach(){
-    take.cancelUndo();
+    sdkEpoch++;take.cancelUndo();
     if(trackTwoPlayback){
       primaryEpoch++;stopped=null;rhythmRunning=wtsNeedsStart=false;
       nativePitches.clear();splitPitches.clear();
       if(parked)take.running=false;
     }
     kitSelected=null;kitFlags=0;kitMode="overdub";
-    serial++;ready=null;context=null;if(!parked){take.finish();persist();}take.owned=false;take.phrase=blankPhrase();selection=roll=false;cacheKey="";
+    serial++;ready=null;readyPending=false;context=null;if(!parked){take.finish();persist();}take.owned=false;take.phrase=blankPhrase();selection=roll=false;cacheKey="";
   }
   async function prepare(){
     const {input,output}=ports(),b=binding();if(!input||!output||!b)throw Error("Follow the current Rhythm project first.");
-    const io=jacquardPort(input,output),key="CircuitBuddy.Jacquard."+b.pack+"."+b.project;
+    const scope=sdkScope(),io=scope.io(),key="CircuitBuddy.Jacquard."+b.pack+"."+b.project;
     const ticket=++serial;
-    let snapshot;
-    for(let attempt=0;;attempt++){
-      try{snapshot=await io.nativeNotes();break;}
-      catch(e){
-        if(attempt>=4 || ticket!==serial || !e.message.startsWith("Select WTS"))throw e;
-        await new Promise(resolve=>setTimeout(resolve,65));
+    // Keep read-only preflights on the same lock as writes. Otherwise an old
+    // 7D reply can satisfy a new project's same-address WTS/Kit request.
+    const snapshot=await navigator.locks.request("circuitbuddy-rhythm-files",async()=>{
+      for(let attempt=0;;attempt++){
+        scope.check();
+        try{return await io.nativeNotes();}
+        catch(e){
+          if(attempt>=4 || ticket!==serial || !scope.current() || !e.message.startsWith("Select WTS"))throw e;
+          await new Promise(resolve=>setTimeout(resolve,65));
+        }
       }
-    }
+    });
     const {state,notes}=snapshot;
-    if(ticket!==serial || closing)throw Error("WTS selection changed.");
+    if(ticket!==serial || closing || !scope.current())throw Error("WTS selection changed.");
     if(key!==cacheKey || context?.gen!==state.gen){
       take.silence();take.phrase=blankPhrase();take.owned=false;
       const draft=localStorage.getItem(key);
@@ -148,7 +171,9 @@ export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()
     return io;
   }
   function setup(){
-    const job=prepare().catch(e=>{if(ready===job){ready=null;report(e.message);}return null;});
+    readyPending=true;
+    const job=prepare().then(io=>{if(ready===job)readyPending=false;return io;})
+      .catch(e=>{if(ready===job){ready=null;readyPending=false;report(e.message);}return null;});
     return ready=job;
   }
   function select(row){
@@ -173,11 +198,12 @@ export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()
   }
   // Bar 1 of the bridge phrase also lives on the Rhythm's native track 7.
   async function commitFirstBar(done,failed){
-    const expected=context;
-    const {input,output}=ports();if(!expected||!input||!output)return;
+    const expected=context,scope=sdkScope();
+    if(!expected||!scope.input||!scope.output)return;
     const first=Array.from({length:16},(_,s)=>{const n=take.phrase.notes[s];return n?{...n,gate:Math.min(n.gate,96)}:null;});
-    write=navigator.locks.request("circuitbuddy-rhythm-files",()=>jacquardPort(input,output).commit(first,expected,take.phrase.chords));
-    try{await write;report(done());}
+    const chords=structuredClone(take.phrase.chords);
+    write=navigator.locks.request("circuitbuddy-rhythm-files",()=>{scope.check();return scope.io().commit(first,expected,chords);});
+    try{await write;scope.check();report(done());}
     catch(e){report(failed+e.message);}
     finally{write=null;}
   }
@@ -222,9 +248,9 @@ export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()
     const io=await ready;if(!io || parked || epoch!==primaryEpoch)return;
     if(v===1||v===3){selection=true;arm(v===3);}
   }
-  async function kitGesture(v){
-    const {input,output}=ports();if(!input||!output)return;
-    const io=jacquardPort(input,output),state=await io.status();
+  async function kitGesture(v,scope){
+    if(!scope.input||!scope.output)return;
+    scope.check();const io=scope.io(),state=await io.status();scope.check();
     if(v===7 && (state.running || state.armed || state.safe!==2 || take.running))return;
     if(v===2){transport(!state.running);return;}
     let flags=state.armed&7;
@@ -237,7 +263,7 @@ export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()
       if(flags===state.armed){setKitMode(flags&4);return;}
     }
     if(v===6)flags&=~2;
-    await navigator.locks.request("circuitbuddy-rhythm-files",()=>io.kitControl(flags,lastPad,layout,v===7));
+    scope.check();await io.kitControl(flags,lastPad,layout,v===7);scope.check();
     if(modeChange)setKitMode(flags&4);
     if(v===6 && !state.running)transport(true);
   }
@@ -245,23 +271,25 @@ export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()
   // request runs; Buddy Grid restarts in that slot's Note view.
   let jumpRequest=null;
   function jumpCR(job,confirmed=()=>{}){
-    const queued=jumpRequest;jumpRequest={job,confirmed};if(queued)return kitJob;
+    const queued=jumpRequest;jumpRequest={job,confirmed,scope:sdkScope()};if(queued)return kitJob;
     kitJob=kitJob.then(async()=>{
-      const next=jumpRequest;jumpRequest=null;
-      const {input,output}=ports();if(!input||!output)throw Error("Connect the Rhythm for Go CR.");
+      const next=jumpRequest;jumpRequest=null;if(!next)return;
+      const {scope}=next;if(!scope.input||!scope.output)throw Error("Connect the Rhythm for Go CR.");
+      scope.check();
       if(take.state!=="idle")throw Error("Finish the WTS take before Go CR.");
-      const io=jacquardPort(input,output);
-      await navigator.locks.request("circuitbuddy-rhythm-files",()=>io.view(next.job));
+      const io=scope.io();
+      await navigator.locks.request("circuitbuddy-rhythm-files",()=>{scope.check();return io.view(next.job);});
+      scope.check();
       // A restart drops a custom drum layout: restore it when drums are idle.
       restoreLayout=false;next.confirmed();
-    }).catch(e=>{jumpRequest=null;report(e.message);});
+    }).catch(e=>report(e.message));
     return kitJob;
   }
   function setKitMode(replace){
     kitMode=replace?"replace":"overdub";
     if(kitSelected)onMode(kitMode);
   }
-  function queueKit(v){kitJob=kitJob.then(()=>kitGesture(v)).catch(e=>{if(kitSelected)onMode(kitMode);report(e.message);});return kitJob;}
+  function queueKit(v){const scope=sdkScope(v===2);kitJob=kitJob.then(()=>navigator.locks.request("circuitbuddy-rhythm-files",()=>kitGesture(v,scope))).catch(e=>{if(kitSelected)onMode(kitMode);report(e.message);});return kitJob;}
   function mode(value){
     const action=value==="replace"?5:4;
     if(kitSelected)return queueKit(action);
@@ -395,15 +423,17 @@ export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()
   async function trackTwoSnapshot(){
     const {input,output}=ports();
     if(!switchable() || parked || !selection || !input || !output)return null;
-    const scope=binding(), ticket=serial, pending=ready;
+    const scope=binding(), ticket=serial, pending=ready,sdk=sdkScope();
     const current=()=>switchable() && !parked && selection && binding()===scope && serial===ticket;
     try{
-      // Let an existing WTS read complete before asking the same port about
-      // focus. Don't reload the take or query a different hardware project.
-      const io=pending?await pending:jacquardPort(input,output);
-      if(!io || !current())return null;
+      // The Track 2 transition caller already owns the file lock. A preflight
+      // queued behind it cannot be awaited here (nor can we acquire it again).
+      // Refuse until a fresh attempt finds the WTS read complete.
+      if(readyPending)return null;
+      const io=pending?await pending:sdk.io();
+      if(!io || !current() || !sdk.current())return null;
       const state=await io.status();
-      if(!current() || state.safe!==1 || state.running || state.armed ||
+      if(!state || !current() || !sdk.current() || state.safe!==1 || state.running || state.armed ||
          !context || state.gen!==context.gen || state.pattern!==context.pattern)return null;
       const key="CircuitBuddy.Jacquard."+scope.pack+"."+scope.project;
       if(cacheKey!==key)return null;
@@ -473,5 +503,5 @@ export function liveJacquard({fm,ports,binding,report,slots,lengthMode,onMode=()
   }
   return {receiveFM,receiveCR,transport,archive,restore,inputTrigger,mode,jumpCR,
     parkTrackTwo,resumeWts,trackTwoRebind,trackTwoSnapshot,splitPrimary,switchable,stoppedInterval:()=>switchable()?stopped:null,parked:()=>!!parked,
-    stop(){closing=true;take.cancelUndo();stopClock();if(!parked){take.finish();persist();}take.silence();},invalidate(){detach();parked=null;}};
+    stop(){closing=true;take.cancelUndo();stopClock();if(!parked){take.finish();persist();}take.silence();},invalidate(){linkEpoch++;detach();parked=null;}};
 }

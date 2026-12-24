@@ -27,9 +27,9 @@ const band=m=>m[0]===240 && m[4]===108?[m[5],String.fromCharCode(...m.slice(6,-1
 async function rig(draft){
   drafts.clear();commits.length=0;
   if(draft)drafts.set(key,JSON.stringify(draft));
-  const sent=[],reports=[];let tick=-1;
-  const live=liveJacquard({fm:{send:m=>sent.push({m,at:tick})},report:t=>reports.push(t),binding:()=>({pack:1,project:2}),
-    ports:()=>({input:{},output:{send(){}}}),lengthMode:()=>"grow"});
+  const sent=[],reports=[],project={pack:1,project:2},pair={input:{},output:{send(){}}};let tick=-1;
+  const live=liveJacquard({fm:{send:m=>sent.push({m,at:tick})},report:t=>reports.push(t),binding:()=>project,
+    ports:()=>pair,lengthMode:()=>"grow"});
   live.receiveCR([175,119,9]);await settle();await settle();   // focus WTS (track 2)
   const r={live,sent,reports,
     get tick(){return tick;},

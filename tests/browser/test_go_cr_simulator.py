@@ -29,14 +29,14 @@ from urllib.request import Request, urlopen
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "tests/linked"))
-import song_simulator as sim  # noqa: E402
-from chain import BUTTONS, ENCODERS, build_serve_host  # noqa: E402
+import song_simulator as sim
+from chain import BUTTONS, ENCODERS, build_serve_host
 
 LIT = [55, 150, 215]   # a drawn note in a synth slot's Note view
 GRID = "/api/simulator/native-grid"
 
 SHIM = r"""(() => {
-  const rig = window.__rig = {toFm: [], toRhythm: [], reports: [], errors: [], session: null, snapshot: null};
+  const rig = window.__rig = {toFm: [], toRhythm: [], reports: [], errors: [], session: null, snapshot: null, holdStatus: false, heldStatus: []};
   for (const [k, v] of Object.entries(%(storage)s)) localStorage.setItem(k, v);
   const port = (name, id, type) => Object.assign(new EventTarget(), {
     name, id, type, manufacturer: "", version: "", state: "connected", connection: "open",
@@ -54,7 +54,11 @@ SHIM = r"""(() => {
     if (!res.ok) { rig.errors.push(state.error); return state; }
     rig.snapshot = state;
     for (const w of state.midi) deliver(crIn, [w & 255, (w >>> 8) & 127, (w >>> 16) & 127]);
-    for (const reply of state.sdk || []) deliver(crIn, reply);
+    for (const reply of state.sdk || []) {
+      if (rig.holdStatus && reply[6] === 125 && reply[10] === 7 && reply[11] === 64) {
+        rig.heldStatus.push(reply); rig.holdStatus = false;
+      } else deliver(crIn, reply);
+    }
     return state;
   }));
   fmOut.send = data => { rig.toFm.push(Array.from(data)); };
@@ -64,6 +68,8 @@ SHIM = r"""(() => {
     if (data[0] === 0xF0) rig.post({kind: "sdk", data});
   };
   rig.fromFm = frames => frames.forEach(f => deliver(fmIn, f));
+  rig.fromRhythm = frame => deliver(crIn, frame);
+  rig.releaseStatus = () => rig.heldStatus.splice(0).forEach(f => deliver(crIn, f));
   const access = Object.assign(new EventTarget(), {sysexEnabled: true,
     inputs: new Map([["fm-in", fmIn], ["cr-in", crIn]]), outputs: new Map([["fm-out", fmOut], ["cr-out", crOut]])});
   navigator.requestMIDIAccess = async () => access;
@@ -285,6 +291,33 @@ class GoCrSimulator(unittest.TestCase):
         self.assertEqual([p for p, rgb in enumerate(after["pads"]) if rgb == LIT], [18])
         self.assertFalse([m for m in upload if m[0] & 0xF0 in (0x80, 0x90)], "no notes to the Rhythm")
         self.assertEqual(self.fm1_view(), fm1_before)
+
+    def test_queued_project_retires_go_cr_before_any_native_image_write(self):
+        # Real bridge, compiled FM-1 UI and the simulator's pinned native module.
+        for index in (8, 2, 9):
+            self.tap(index)
+        self.pump(150)
+        self.fm1_tap("EDIT")
+        self.fm1.turn("SELECT", 1)
+        self.pump(150)
+        before = self.state()
+        self.assertEqual(before["restarts"], 0)
+        sent = self.page.evaluate("window.__rig.toRhythm.length")
+        self.page.evaluate("window.__rig.holdStatus = true")
+        self.fm1_tap("SEL")
+        self.page.wait_for_function("window.__rig.heldStatus.length === 1")
+        # Real MIDI input event invalidates the bridge's followed project while
+        # the native status response is delayed, not a synthetic picker answer.
+        self.page.evaluate("window.__rig.fromRhythm([207,70]); window.__rig.releaseStatus();")
+        self.pump(450)
+        upload = self.page.evaluate("n => window.__rig.toRhythm.slice(n)", sent)
+        sdk = [0xF0, 0x00, 0x20, 0x29, 0x00, 0x60]
+        self.assertFalse([m for m in upload if m[:6] == sdk and m[6] in (4, 5, 6)])
+        self.assertEqual(self.state()["restarts"], 0)
+        self.assertFalse(any("CR grid -> Step" in m for m in self.reports()))
+        self.assertTrue(any("project" in m.lower() and ("changed" in m.lower() or "queued" in m.lower())
+                            for m in self.reports()))
+        self.assertEqual(self.page.evaluate("window.__rig.errors"), [])
 
 
 if __name__ == "__main__":

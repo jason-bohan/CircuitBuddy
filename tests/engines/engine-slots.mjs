@@ -4,7 +4,8 @@ import {engineSlots} from "../../web/engine-slots.js";
 
 const saved=new Map(),sent=[],drums=[];
 const storage={getItem:k=>saved.get(k),setItem:(k,v)=>saved.set(k,v)};
-const kit={binding:()=>({pack:7,project:5}),drumNote:(i,v)=>drums.push([i,v]),showKit:()=>{}};
+const binding={pack:7,project:5};
+const kit={binding:()=>binding,drumNote:(i,v)=>drums.push([i,v]),showKit:()=>{}};
 const connect=()=>engineSlots({storage,kit,fm:{send:m=>sent.push(m)},report:()=>{}});
 const choose=(rack,i,type)=>{
   rack.receiveCR([175,119,i+8]);
@@ -353,9 +354,9 @@ for(const pin of [false,true]){
 // A Go CR request does not pin the Rhythm until the exact restart is acknowledged.
 // A late completion cannot pin the same slot after a leave-and-return or a project reload.
 for(const outcome of ["pending","confirmed","stale","restored"]){
-  const messages=[],acks=[],draft=new Map();
+  const messages=[],acks=[],reports=[],draft=new Map();
   const e=engineSlots({kit,storage:{getItem:k=>draft.get(k)??null,setItem:(k,v)=>draft.set(k,v)},
-    fm:{send:m=>messages.push(m)},report:()=>{},onJumpCR:(_,confirm)=>acks.push(confirm)});
+    fm:{send:m=>messages.push(m)},report:m=>reports.push(m),onJumpCR:(_,confirm)=>acks.push(confirm)});
   const p=blankPhrase();p.bars=2;
   p.notes={10:{pitch:66,velocity:88,gate:15},26:{pitch:66,velocity:44,gate:4}};
   const slots=[null,null,{type:4,phrase:p}];
@@ -364,6 +365,7 @@ for(const outcome of ["pending","confirmed","stale","restored"]){
   const sx=(op,...args)=>e.receiveFM([240,125,67,66,op,2,...args,247]);
   sx(90,10,66);for(let i=0;i<96;i++)e.receiveCR([248]);sx(91,10,66);
   assert.equal(acks.length,1);
+  assert(!reports.some(m=>m.startsWith("CR grid -> Step")),"no success before the module ACK");
   if(outcome==="stale"){
     e.receiveCR([175,119,11]);e.receiveCR([175,119,10]);e.receiveCR([173,104,60]);
   }else if(outcome==="restored"){
@@ -371,6 +373,7 @@ for(const outcome of ["pending","confirmed","stale","restored"]){
     e.receiveCR([250]);for(let i=0;i<97;i++)e.receiveCR([248]);
   }
   if(outcome!=="pending")acks[0]();
+  assert.equal(reports.some(m=>m.startsWith("CR grid -> Step")),outcome==="confirmed");
   e.receiveCR([170,66,11]);
   const detail=messages.filter(m=>m[0]===240 && m[4]===86).at(-1);
   assert.equal(detail[10],outcome==="confirmed"?88:44,outcome);

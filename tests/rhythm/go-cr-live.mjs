@@ -17,8 +17,8 @@ mock.module("../../web/jacquard-record.js",{exports:{jacquardPort:()=>({
 globalThis.localStorage={getItem:()=>null};
 if(!navigator.locks)Object.defineProperty(navigator,"locks",{value:{request:(_,f)=>f()}});
 const {liveJacquard}=await import("../../web/jacquard-live.js");
-const reports=[];let connected=true;
-const live=liveJacquard({fm:{send(){}},ports:()=>connected?{input:{},output:{}}:{},binding:()=>({pack:1,project:0}),report:m=>reports.push(m)});
+const reports=[],pair={input:{},output:{}},project={pack:1,project:0};let connected=true;
+const live=liveJacquard({fm:{send(){}},ports:()=>connected?pair:{},binding:()=>project,report:m=>reports.push(m)});
 const job=(step,pitch)=>({slot:2,step,pitch,base:pitch-1,page:step>>3&1,notes:[]});
 
 // One request: one restart.
