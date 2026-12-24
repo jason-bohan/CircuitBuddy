@@ -19,15 +19,22 @@
 static int hub_mixer_live(void){return direct.connected;}
 /* The rack the mixer draws from: the bridge sends it (SysEx 87); on the hub it comes from
    what the FM-1 holds itself. Slot 1 is the kit, 2 Track 2's WTS, 3-8 their engines. */
+static void hub_mixer_forget(void){
+    /* The next USB source must publish its own rack; keep engine patches
+       and project RAM intact. A display revision is not source ownership. */
+    memset(cb_rack,0,sizeof cb_rack);cb_rack_bridge=0;cb_rack_revision++;
+    mixer_remote_mask=0;mixer_dirty=1;
+}
 static void hub_mixer_rack(void){
-    if(cb_rack_revision)return;          /* a bridge's rack, from before host mode: leave it */
-    unsigned changed=0;
+    if(!direct.connected || direct.bp_mask)return;
+    unsigned changed=0,formant=hub_formant_owns(),remote=1u|(formant?128u:0u);
     for(unsigned i=0;i<8;i++){
-        unsigned type=i==0?1u:i==1?2u:track_kind[i-2];
+        unsigned type=i==0?1u:direct.parts_parked?0u:
+            i==1?(track_two_bass_armed?4u:2u):i==7 && formant?8u:track_kind[i-2];
         if(cb_rack[3*i]!=type){cb_rack[3*i]=(uint8_t)type;changed=1;}
     }
-    if(!(mixer_remote_mask&1u)){mixer_remote_mask|=1u;changed=1;}   /* the kit's fader trims native tracks */
-    if(changed)mixer_dirty=1;
+    if(mixer_remote_mask!=remote){mixer_remote_mask=(uint8_t)remote;changed=1;}
+    if(changed){cb_rack_revision++;mixer_dirty=1;}
 }
 static int hub_mixer_trim(unsigned ch,unsigned percent){
     return cb_rack[3*ch]==8?direct_native_trim(7,8,percent):direct_native_trim(0,hf_state==2?7:8,percent);
@@ -74,7 +81,7 @@ static int hub_mixer_event(unsigned status,unsigned key,unsigned v){
     }
     if(key==116)hub_layout_last_pad(v);   /* the kit sound last played; the dock still reads it */   /* SysEx 62 over the bridge */
     if(key==110 && (v==1 || v==2)){  /* the kit's bar count, for the mixer's rack */
-        if(!cb_rack_revision && cb_rack[1]!=v){cb_rack[1]=(uint8_t)v;mixer_dirty=1;}
+        if(cb_rack[1]!=v){cb_rack[1]=(uint8_t)v;cb_rack_revision++;mixer_dirty=1;}
         return 1;
     }
     if(mixer_open!=CB_OVERLAY_MIXER){

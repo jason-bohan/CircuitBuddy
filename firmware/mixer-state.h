@@ -21,8 +21,10 @@ static void mixer_trims_step(void){
     if(plat_ms()-mixer_trims_at<40u || plat_sysex_send(msg,sizeof msg)<0)return;
     memcpy(mixer_trims_sent,msg+6,9);mixer_trims_force=0;mixer_trims_at=plat_ms();
 }
+static void hub_mixer_rack(void);
 static void mixer_overlay(unsigned which){
     if(which==CB_OVERLAY_MIXER){
+        hub_mixer_rack();
         /* Mixer replaces Track FX, but keeps the underlying editor and audio. */
         cb_track_fx=0;
         for(unsigned i=0;i<8;i++)if(cb_rack[3*i] && cb_rack[3*i+2]==2){mixer_selected=i;break;}
@@ -39,6 +41,7 @@ static uint8_t mixer_remote_mask;
 static int hub_mixer_live(void);
 static int hub_mixer_trim(unsigned ch,unsigned percent);
 static void mixer_turn(unsigned ch,int delta){
+    hub_mixer_rack();
     if(!mixer_fader(ch))return;
     unsigned next=cb_bound((int)mixer_level[ch]+delta,100);
     if(next==mixer_level[ch])return;
@@ -55,6 +58,7 @@ static unsigned mixer_can_pan(unsigned ch){
     return ch>=2 && ch<8 && cb_rack[3*ch]==2 && track_kind[ch-2]==2;
 }
 static void mixer_pan_turn(unsigned ch,int delta){
+    hub_mixer_rack();
     if(!mixer_can_pan(ch))return;
     unsigned next=cb_bound((int)mixer_pan[ch-2]+delta,200);
     if(next==mixer_pan[ch-2])return;

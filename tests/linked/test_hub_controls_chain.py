@@ -1,13 +1,14 @@
 """Buddy Grid's controls on the test hub (no bridge), firmware/hub-controls.h. The Mixer: Buddy Grid's Mixer button opens the FM-1 mixer,
 its knobs set the levels, and the kit's fader trims every native Rhythm track from its own
 saved Level, which the FM-1 read from the project itself. Double-tap Stop is the panic."""
+import json
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from chain import Chain, build_serve_host
+from chain import Chain, build_serve_host, node_ok
 from test_hub_track8_ownership import text_hash
 from test_kit_layout_chain import CB_KIT, DEFAULT, PATTERN_SETTINGS, THREE_THREE_TWO
 from test_kit_modes_chain import OVERDUB_KEY, REC, REPLACE, REPLACE_KEY
@@ -64,6 +65,113 @@ class HubMixerChain(unittest.TestCase):
         c.rhythm_tap(14)
         c.pump(300)
         self.assertEqual(self.value("mixer_open"), 0)
+
+    def mixer_type(self):
+        c = self.c
+        start = len(c.fm1_out)
+        c._fm1_sysex([240, 125, 67, 66, 107, 7, 247])
+        c.pump(100)
+        snapshots = [m for m in c.fm1_out[start:] if m[:6] == [240, 125, 67, 66, 107, 7]]
+        self.assertTrue(snapshots, c.hub_log_text())
+        return snapshots[-1][8]
+
+    def test_fm1_glo_opens_working_kit_fader_on_cold_hub(self):
+        c = self.c
+        self.tap_drum_row()
+        c.fm1_tap("GLO")
+        c.pump(100)
+        c.fm1_turn("SELECT", -7)
+        c.pump(100)
+        start = len(c.to_rhythm)
+        c.fm1_turn("K1", -10)
+        c.pump(300)
+        self.assertEqual(self.trims(start), kit_trim(90, range(8)))
+        self.assertEqual(self.value("mixer_level"), 90)
+
+    @unittest.skipUnless(node_ok(), "Node 26 or later is not installed")
+    def test_bridge_to_hub_rebuilds_mixer_and_accepts_fresh_bridge_rack_on_return(self):
+        self.c.close()
+        c = self.c = Chain(self.host, {"circuitbuddy.rhythm.followProject":
+            json.dumps({"pack": 7, "project": 5})}, card=CARD, hub=False)
+        self.addCleanup(c.close)
+        c.pump(1500)
+        old = [m for m in c.to_fm1 if m[:5] == [240, 125, 67, 66, 87]]
+        self.assertTrue(old, "real laptop bridge sent rack before transition")
+        c.bridge.stdin.close()
+        c.bridge.wait(timeout=5)
+        c.bridge.stdout.close()
+        c.bridge = None
+        c.hub = True
+        c.rhythm.ends = {2: 31}  # actual Buddy Grid reports a two-bar kit on this side
+        c._hub_connect()
+        c.pump(1000)
+        c._hub_in([0xCF, 5])
+        c.pump(100)
+        self.open_kit_fader()
+        start = len(c.to_rhythm)
+        c.fm1_turn("K1", -10)
+        c.pump(300)
+        self.assertEqual(self.trims(start), kit_trim(90, range(8)))
+        self.assertEqual(self.mixer_type(), 1)
+        self.assertIn([0xAF, 110, 2], [m for _, way, m in c.hub_log if way == "R->F"])
+        self.assertEqual(self.value("rack_kit_bars"), 2)
+        # Switching back to DEVICE permits a new bridge rack; the old hub
+        # data must not take ownership there.
+        c.fm1_tap("GLO")
+        c.pump(100)
+        c.fm1_buttons("ENV")
+        c.pump(1300)
+        c.fm1_buttons()
+        c.pump(100)
+        self.assertEqual(self.value("direct_connected"), 0)
+        new = old[-1][:]
+        new[6] = 1
+        new[8] = 4
+        c._fm1_sysex(new)
+        c.pump(100)
+        self.assertEqual(self.value("rack_kit_bars"), 1)
+        c.fm1_tap("GLO")
+        c.pump(100)
+        c.fm1_turn("SELECT", 1 - self.value("mixer_selected"))
+        c.pump(100)
+        self.assertEqual(self.mixer_type(), 4)
+
+    def test_standalone_mixer_track_two_type_follows_bass_picker(self):
+        c = self.c
+        c.rhythm_tap(8)
+        c.rhythm_tap(1)
+        c.rhythm_press(1, True)
+        c.pump(800)
+        c.rhythm_press(1, False)
+        c.pump(300)
+        self.assertEqual(self.value("track_two_picker"), 1)
+        c.fm1_turn("SELECT", 1)
+        c.pump(100)
+        c.fm1_tap("SEL")
+        c.pump(300)
+        self.assertEqual(self.value("track_two_bass"), 1)
+        self.open_mixer()
+        c.fm1_turn("SELECT", 1 - self.value("mixer_selected"))
+        c.pump(100)
+        self.assertEqual(self.mixer_type(), 4)
+
+    def test_standalone_mixer_formant_fader_only_trims_native_track_eight(self):
+        self.c.close()
+        c = self.c = Chain(self.host, {}, card=CARD, hub=True, track8_module="formant")
+        self.addCleanup(c.close)
+        c.pump(1500)
+        c._hub_in([0xCF, 5])
+        c.pump(100)
+        self.tap_drum_row()
+        self.assertEqual(self.value("hf_state"), 2)
+        self.open_mixer()
+        c.fm1_turn("SELECT", 7 - self.value("mixer_selected"))
+        c.pump(100)
+        self.assertEqual(self.mixer_type(), 8)
+        start = len(c.to_rhythm)
+        c.fm1_turn("K1", -10)
+        c.pump(300)
+        self.assertEqual(self.trims(start), kit_trim(90, [7]))
 
     def test_kit_fader_trims_every_native_track_from_its_saved_level(self):
         self.tap_drum_row()

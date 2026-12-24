@@ -18,7 +18,7 @@ static int synth_arp_assigned(unsigned slot,unsigned kind){
     if(!synth_arp_lane(slot,kind))return 0;
     if(slot==1 || slot==8)return 1;
     if(kind==8)return formant_available && !track_kind[slot-2] &&
-        (cb_rack_revision?cb_rack[slot*3]==8:(cb_slot_number==slot && cb_slot_kind==8));
+        (cb_rack_bridge?cb_rack[slot*3]==8:(cb_slot_number==slot && cb_slot_kind==8));
     return track_kind[slot-2]==kind;
 }
 static unsigned synth_arp_mode(unsigned slot,unsigned kind){
