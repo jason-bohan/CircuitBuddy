@@ -226,7 +226,7 @@ static int hpf_busy(void){struct hpf_state *f=hpf(0);return f && f->phase>=HPF_S
 static int hpf_same_project(struct hpf_state *f){
     return direct.have_pack && direct.known_project && f->pack==direct.pack && f->project==direct.project;
 }
-static void hpf_digits(uint8_t *o,uint32_t v){for(unsigned i=0;i<8;i++)o[i]=(uint8_t)((v>>(28-4*i))&15u);}
+static void hpf_digits(uint8_t *o,uint32_t v){cb_encode_u32_nibbles(o,v);}
 static int hpf_newer(unsigned a,unsigned b){unsigned d=(a+9999u-b)%9999u;return d && d<5000u;}
 
 /* r 0..6 Verse Tracks 2-8, 7..13 Fill, 14 optional Track 2 Bass. */
@@ -571,7 +571,7 @@ static uint8_t hpf_wire_byte(struct hpf_state *f){
         for(unsigned b=0;b<f->glen;b++){
             uint8_t v=hpf_file_byte(f,f->pos++);
             f->grp[b]=v;mask|=(uint8_t)((v>>7)<<b);
-            crc^=v;for(unsigned k=0;k<8;k++)crc=(crc>>1)^((0u-(crc&1))&0xedb88320u);
+            crc=cb_crc32_byte(crc,v);
         }
         f->crc_lo=(uint16_t)crc;f->crc_hi=(uint16_t)(crc>>16);f->gi=1;
         return mask;
@@ -743,11 +743,11 @@ static void hpf_poll(void){
     if(direct.job==DR_PART_WRITE && f->phase==HPF_STREAM){
         unsigned before=f->wire;
         while(f->wire<f->wire_len && plat_midi_out_room(TO_USB)){
-            unsigned left=f->wire_len-f->wire,cin=left>3?4:4+left;
-            uint32_t pkt=cin|((uint32_t)hpf_wire_byte(f)<<8);
-            if(left>1)pkt|=(uint32_t)hpf_wire_byte(f)<<16;
-            if(left>2)pkt|=(uint32_t)hpf_wire_byte(f)<<24;
-            plat_midi_send(pkt,TO_USB);
+            unsigned left=f->wire_len-f->wire;
+            uint8_t b0=hpf_wire_byte(f);
+            uint8_t b1=left>1u?hpf_wire_byte(f):0u;
+            uint8_t b2=left>2u?hpf_wire_byte(f):0u;
+            plat_midi_send(cb_usb_midi_sysex_packet(left,b0,b1,b2),TO_USB);
         }
         if(f->wire!=before)direct.deadline=plat_ms()+4000;
         if(f->wire>=f->wire_len)f->phase=HPF_BLOCK_ACK;

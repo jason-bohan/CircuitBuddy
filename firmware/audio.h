@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+#include "cb-protocol.h"
 #include "mixer-levels.h"
 #include "output-meter.h"
 #include "fastmath.h"

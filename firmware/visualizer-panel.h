@@ -19,7 +19,7 @@
  * The host counts these blits and pixels (expect vz_blits / vz_pixels).
  *
  * Included by app.c after the panel helpers (panel_header .. panel_keys). */
-#define VZ_LAYOUT 0x4003u
+#define VZ_LAYOUT CB_LAYOUT_VISUALIZER
 #define VZ_HOLD_MS 600u
 #define VZ_CX 120
 #define VZ_CY 104
@@ -38,10 +38,10 @@ static unsigned vz_is_open(void){return vz.open;}
 
 /* MIDI realtime, called for every status >= 248 as the LEDs and Bass see it. */
 static void vz_clock(unsigned status){
-    if(status==250){vz.running=1;vz.pulses=0;vz.last_clock=plat_ms();}
-    else if(status==251){vz.running=1;vz.last_clock=plat_ms();}
-    else if(status==252)vz.running=0;
-    else if(status==248 && vz.running){vz.pulses++;vz.last_clock=plat_ms();}
+    if(status==CB_MIDI_RT_START){vz.running=1;vz.pulses=0;vz.last_clock=plat_ms();}
+    else if(status==CB_MIDI_RT_CONTINUE){vz.running=1;vz.last_clock=plat_ms();}
+    else if(status==CB_MIDI_RT_STOP)vz.running=0;
+    else if(status==CB_MIDI_RT_CLOCK && vz.running){vz.pulses++;vz.last_clock=plat_ms();}
 }
 
 /* 0 stopped, 1 clock running, 2 started but no clock for 2 s */

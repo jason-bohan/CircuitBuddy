@@ -790,7 +790,7 @@ static void hp_clock(unsigned status){
 /* Host test values (app_expect "hub_part_..."): notes, plays, rec, undo_at (a queued undo's slot), replace (the part in front), the part in front's bars and
    the bar it shows, and its first note's pitch, velocity and gate (-1 without one); gate_P and
    vel_P for pitch P on step 1 of the bar shown, and step1 for how many notes that step holds. */
-static int hp_is(const char *a,const char *b){while(*a && *a==*b){a++;b++;}return *a==*b;}   /* no C library on the FM-1 */
+static int hp_is(const char *a,const char *b){return cb_str_eq(a,b);}   /* no C library on the FM-1 */
 static int hp_probe(const char *what){
     struct hp_dir *d=hp_table(0);
     if(hp_is(what,"notes"))return (int)hp_total();

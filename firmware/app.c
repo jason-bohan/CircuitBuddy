@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "audio.h"
+#include "cb-wire.h"
 /* tools/build_fm1.py applies platform/patches, without which the FM-1 cannot reach the Rhythm through a hub. */
 #if !defined(PLAT_HOST) && !defined(FELUCCA_USB_HOST_STATUS_RETRY)
 #error "Build the FM-1 firmware with: python tools/build_fm1.py firmware"
@@ -358,8 +359,8 @@ static void cb_assign_track(unsigned number,unsigned kind){
 static int cb_live_packs_reply(const uint8_t *p,uint32_t n);
 int app_sysex(const uint8_t *p,uint32_t n){
     /* The device SDK assembles computer USB SysEx before it calls the app. */
-    if(n==4 && p[0]==125 && p[1]==70 && p[2]==83 && p[3]==2){phone_subscribe_usb();return 1;}
-    if(n<4 || p[0]!=0x7d || p[1]!=0x43 || p[2]!=0x42)return 0;
+    if(n==4 && p[0]==CB_SYSEX_MFR && p[1]==CB_FS_ID0 && p[2]==CB_FS_ID1 && p[3]==2){phone_subscribe_usb();return 1;}
+    if(n<4 || p[0]!=CB_SYSEX_MFR || p[1]!=CB_SYSEX_ID0 || p[2]!=CB_SYSEX_ID1)return 0;
     cb_record_check_usb();
     if(p[3]==TRACK_TWO_BASS_COMMAND){
         unsigned before=track_two_bass_armed;
@@ -369,49 +370,49 @@ int app_sysex(const uint8_t *p,uint32_t n){
         if(before!=track_two_bass_armed || (track_two_bass_armed && n>4 && p[4]==1))cb_dirty=1;
         return result;
     }
-    if(p[3]==113)return cb_live_packs_reply(p,n);
-    if(p[3]==107){mixer_message(p,n);return 1;}
-    if(p[3]==110){
-        if(n==7 && p[4]>=2 && p[4]<8 && p[5]>=1 && p[5]<=8 && p[6]<=3 &&
+    if(p[3]==CB_CMD_IN_LIVE_PACKS)return cb_live_packs_reply(p,n);
+    if(p[3]==CB_CMD_IN_MIXER){mixer_message(p,n);return 1;}
+    if(p[3]==CB_CMD_IN_RECORD_STATE){
+        if(n==7 && p[4]>=2 && p[4]<8 && p[5]>=CB_ENGINE_DRUM && p[5]<=CB_ENGINE_FORMANT && p[6]<=3 &&
            cb_record_tracks[p[4]-2].kind==p[5]){
             cb_record_tracks[p[4]-2].state=p[6];
             cb_record_tracks[p[4]-2].reported=1;
         }
         return 1;
     }
-    if(p[3]==109 && n==8){
+    if(p[3]==CB_CMD_IN_ARP && n==8){
         if(p[4]<8 && synth_arp_assigned(p[4],p[5]))synth_arp_key(p[4],p[5],p[6],p[7],1);
         return 1;
     }
-    if(p[3]==109){
-        if(n==5)cb_arp_remote(p[4],4); /* Original Bass shortcut. */
+    if(p[3]==CB_CMD_IN_ARP){
+        if(n==5)cb_arp_remote(p[4],CB_ENGINE_BASS); /* Original Bass shortcut. */
         else if(n==6)cb_arp_remote(p[4],p[5]);
         else if(n==7)cb_arp_restore(p[4],p[5],p[6]);
         return 1;
     }
-    if(p[3]==104){
+    if(p[3]==CB_CMD_IN_FORMANT){
         if(n==6 && p[4]==3 && !p[5]){
-            for(unsigned slot=2;slot<8;slot++)if(cb_record_tracks[slot-2].kind==8)cb_record_track_kind(slot,0);
-            for(unsigned i=1;i<7;i++)if(synth_arps[i].kind==8)synth_arp_reset(&synth_arps[i]);
+            for(unsigned slot=2;slot<8;slot++)if(cb_record_tracks[slot-2].kind==CB_ENGINE_FORMANT)cb_record_track_kind(slot,CB_ENGINE_NONE);
+            for(unsigned i=1;i<7;i++)if(synth_arps[i].kind==CB_ENGINE_FORMANT)synth_arp_reset(&synth_arps[i]);
         }
         return formant_message(p,n);
     }
-    if(p[3]==102){
+    if(p[3]==CB_CMD_IN_SPLIT_KEYBOARD){
         if(n!=5 || p[4]>3)return 1;
         if(p[4]<2)cb_split_keyboard=p[4];
         else if(!cb_split_keyboard)return 1;
         cb_keyboard_octave((int)cb_octave+(p[4]==3)-(p[4]==2));
-        if(p[4]>=2){uint8_t ack[]={240,125,67,66,102,4,247};plat_sysex_send(ack,sizeof ack);}
+        if(p[4]>=2){uint8_t ack[]={CB_SYSEX_START,CB_SYSEX_MFR,CB_SYSEX_ID0,CB_SYSEX_ID1,CB_CMD_OUT_SPLIT_ACK,4,CB_SYSEX_END};plat_sysex_send(ack,sizeof ack);}
         return 1;
     }
-    if((p[3]==100 || p[3]==101) && n==5){
-        unsigned speed=p[3]==100?p[4]:cb_bound((int)organ_speed[ORGAN_LOCAL]+p[4]-64,127);
+    if((p[3]==CB_CMD_IN_ORGAN_SPEED || p[3]==CB_CMD_IN_ORGAN_DELTA) && n==5){
+        unsigned speed=p[3]==CB_CMD_IN_ORGAN_SPEED?p[4]:cb_bound((int)organ_speed[ORGAN_LOCAL]+p[4]-64,127);
         if(cb_page==CB_ORGAN && organ_slot==ORGAN_LOCAL && speed!=organ_speed[ORGAN_LOCAL]){
             organ_settings(ORGAN_LOCAL,organ_registration[ORGAN_LOCAL],speed);cb_dirty=1;
         }
         return 1;
     }
-    if(p[3]==91){
+    if(p[3]==CB_CMD_IN_ZOOM_PEAKS){
         if(n==212 && cb_page==CB_DRUM && cb_editor_frames && cb_zoomed() && !cb_zoom_exact &&
            cb_token==p[4]+128u*p[5] && cb_kit_pack==p[6] && cb_drum_slot==p[7] &&
            cb_view_lo==p[8]+128u*p[9] && cb_view_hi==p[10]+128u*p[11]){
@@ -420,7 +421,7 @@ int app_sysex(const uint8_t *p,uint32_t n){
         }
         return 1;
     }
-    if(p[3]==82 && n==7 && p[4]>=2 && p[4]<8){
+    if(p[3]==CB_CMD_IN_WTS_CC && n==7 && p[4]>=2 && p[4]<8){
         struct track_wts_patch *patch=&track_wts_patch[p[4]-1];
         if(p[5]==22)patch->scan=p[6];
         if(p[5]==74)patch->tone=p[6];
@@ -429,10 +430,10 @@ int app_sysex(const uint8_t *p,uint32_t n){
         if(cb_track_fx==p[4])cb_dirty=1;
         return 1;
     }
-    if(p[3]==81 && n==8 && p[4]>=1 && p[4]<8 && p[6]<=3){
+    if(p[3]==CB_CMD_IN_WTS_PATCH && n==8 && p[4]>=1 && p[4]<8 && p[6]<=3){
         track_wts_patch[p[4]-1]=(struct track_wts_patch){p[5],p[6],p[7]};cb_dirty=1;return 1;
     }
-    if(p[3]==80 && n==7){
+    if(p[3]==CB_CMD_IN_PROJECT_CHANGE && n==7){
         unsigned next=p[4]*128u+p[5];
         if(next!=cb_project_id || p[6]){
             track_two_bass_clear();t2_pick_close();
@@ -447,28 +448,28 @@ int app_sysex(const uint8_t *p,uint32_t n){
         }
         return 1;
     }
-    if(p[3]==74 && n==6 && p[4]>=2 && p[4]<8 && p[5]<=7){
+    if(p[3]==CB_CMD_IN_TRACK_ASSIGN && n==6 && p[4]>=2 && p[4]<8 && p[5]<=CB_ENGINE_ORGAN){
         unsigned slot=p[4]-2;
         if(track_kind[slot]==p[5]){
             cb_assign_track(p[4],p[5]);
             struct track_clip *c=&track_clips[slot];
-            if(p[5]==3 && c->frames && !(track_capture && track_focus==slot)){
+            if(p[5]==CB_ENGINE_RESAMPLE && c->frames && !(track_capture && track_focus==slot)){
                 unsigned f=c->frames,r=c->revision;
-                uint8_t m[]={240,125,67,66,75,p[4],r&127,r>>7,f&127,(f>>7)&127,f>>14,247};
+                uint8_t m[]={CB_SYSEX_START,CB_SYSEX_MFR,CB_SYSEX_ID0,CB_SYSEX_ID1,CB_CMD_OUT_TAKE_READY,p[4],r&127,r>>7,f&127,(f>>7)&127,f>>14,CB_SYSEX_END};
                 plat_sysex_send(m,sizeof m);
             }
             return 1;
         }
         cb_assign_track(p[4],p[5]);return 1;
     }
-    if(p[3]==76 && n==9 && p[8]>=2 && p[8]<8){cb_read_take(p,p[8]-2,1);return 1;}
+    if(p[3]==CB_CMD_IN_LANE_TAKE_READ && n==9 && p[8]>=2 && p[8]<8){cb_read_take(p,p[8]-2,1);return 1;}
     /* Hydrate a saved clip while its lane is empty. Publish only at the last block.
        Revision guards a crop or REC that supersedes a pending hydration. */
-    if(p[3]==78 && n>=11 && p[4]>=2 && p[4]<8){
+    if(p[3]==CB_CMD_IN_CLIP_HYDRATE && n>=11 && p[4]>=2 && p[4]<8){
         static unsigned token[6],next[6],revision[6],total[6];
         unsigned slot=p[4]-2,id=p[5]+128u*p[6],seq=p[7]+128u*p[8];
         unsigned count=p[9]+128u*p[10],ok=0;
-        if(track_kind[slot]==3 && !seq && n==12){
+        if(track_kind[slot]==CB_ENGINE_RESAMPLE && !seq && n==12){
             count+=16384u*p[11];
             if(track_clips[slot].frames && !(track_capture && track_focus==slot))ok=2;
             else if(id && count && count<=CB_FRAMES && !track_clips[slot].frames &&
@@ -490,34 +491,34 @@ int app_sysex(const uint8_t *p,uint32_t n){
                 ok=1;
             }
         }
-        uint8_t ack[]={240,125,67,66,79,p[4],p[5],p[6],p[7],p[8],ok,247};
+        uint8_t ack[]={CB_SYSEX_START,CB_SYSEX_MFR,CB_SYSEX_ID0,CB_SYSEX_ID1,CB_CMD_OUT_CLIP_ACK,p[4],p[5],p[6],p[7],p[8],ok,CB_SYSEX_END};
         plat_sysex_send(ack,sizeof ack);return 1;
     }
-    if(p[3]==98 && n==7 && p[4]>=2 && p[4]<8 && p[5]<4 && p[6]<128){
+    if(p[3]==CB_CMD_IN_ORGAN_PATCH && n==7 && p[4]>=2 && p[4]<8 && p[5]<4 && p[6]<128){
         organ_settings(p[4]-2,p[5],p[6]);cb_dirty=1;return 1;
     }
-    if(p[3]==92 && n==9 && p[4]>=2 && p[4]<=7 && p[5]<FM_RATIOS){
+    if(p[3]==CB_CMD_IN_FM_PATCH && n==9 && p[4]>=2 && p[4]<=7 && p[5]<FM_RATIOS){
         fm_lane[p[4]-2].patch=(struct fm_patch){p[5],p[6],p[7],p[8]};cb_dirty=1;return 1;
     }
-    if(p[3]==96 && n==9 && p[4]>=2 && p[4]<=7 && p[5]<CHORD_QUALITIES && p[6]<CHORD_VOICINGS && p[7]<CHORD_STRUMS){
+    if(p[3]==CB_CMD_IN_CHORD_PATCH && n==9 && p[4]>=2 && p[4]<=7 && p[5]<CHORD_QUALITIES && p[6]<CHORD_VOICINGS && p[7]<CHORD_STRUMS){
         chord_lane[p[4]-2].patch=(struct chord_patch){p[5],p[6],p[7],p[8]};cb_dirty=1;return 1;
     }
-    if(p[3]==72 && (n==9 || n==5+BASS_FIELDS) && p[4]>=2 && p[4]<=7){   /* 4 fields (extras default) or 10 */
+    if(p[3]==CB_CMD_IN_BASS_PATCH && (n==9 || n==5+BASS_FIELDS) && p[4]>=2 && p[4]<=7){   /* 4 fields (extras default) or 10 */
         if(bass_load(p[4]-2,p+5,n-5))cb_dirty=1;
         return 1;
     }
-    if(p[3]==67 && n==6 && p[4]>=2 && p[4]<8 && p[5]>=1 && p[5]<=(formant_available?8:7)){
+    if(p[3]==CB_CMD_IN_SLOT_OPEN && n==6 && p[4]>=2 && p[4]<8 && p[5]>=CB_ENGINE_DRUM && p[5]<=(formant_available?CB_ENGINE_FORMANT:CB_ENGINE_ORGAN)){
         cb_slot_number=p[4];cb_slot_kind=p[5];cb_enter(CB_SLOT);return 1;
     }
-    if(p[3]==65 && n==6 && p[4]<2 && p[5]<=8){
-        if(p[4]!=1 || p[5]!=2){t2_pick_close();track_two_capture_cancel();}
+    if(p[3]==CB_CMD_IN_SLOT_FOCUS && n==6 && p[4]<2 && p[5]<=CB_ENGINE_FORMANT){
+        if(p[4]!=1 || p[5]!=CB_ENGINE_WTS){t2_pick_close();track_two_capture_cancel();}
         if(cb_slot_number!=p[4] || cb_slot_kind!=p[5]){cb_track_fx=0;cb_dirty=1;cb_live_state=0;}
         wts_focus=0;cb_select_take(TRACK_LOCAL);cb_slot_number=p[4];cb_slot_kind=p[5];
-        if(p[4]==1 && p[5]==2 && (cb_page!=CB_SYNTH || cb_sample_mode!=CB_VOICE_SYNTH))cb_enter(CB_SYNTH);
+        if(p[4]==1 && p[5]==CB_ENGINE_WTS && (cb_page!=CB_SYNTH || cb_sample_mode!=CB_VOICE_SYNTH))cb_enter(CB_SYNTH);
         return 1;
     }
-    if(p[3]==65 && n==6 && p[4]>=2 && p[4]<8 && p[5]<=8){cb_focus_slot(p[4],p[5]);return 1;}
-    if(p[3]==59 && n>=13 && p[4]<8){
+    if(p[3]==CB_CMD_IN_SLOT_FOCUS && n==6 && p[4]>=2 && p[4]<8 && p[5]<=CB_ENGINE_FORMANT){cb_focus_slot(p[4],p[5]);return 1;}
+    if(p[3]==CB_CMD_IN_KIT_MAP && n>=13 && p[4]<8){
         unsigned pos=5;for(unsigned i=0;i<8;i++){if(pos>=n || p[pos]>48 || pos+1+p[pos]>n)return 1;pos+=1+p[pos];}
         if(pos!=n)return 1;pos=5;
         for(unsigned i=0;i<8;i++){unsigned len=p[pos++];cb_copy(cb_kit_names[i],49,p+pos,len);pos+=len;}
@@ -528,11 +529,11 @@ int app_sysex(const uint8_t *p,uint32_t n){
     }
     /* The bridge sends the followed RUSE project name after the map. A fresh
        map clears it, including maps from bridges without this extension. */
-    if(p[3]==94 && cb_page==CB_KIT && n>4 && n<=36 && !cb_kit_project[0]){
+    if(p[3]==CB_CMD_IN_KIT_PROJECT && cb_page==CB_KIT && n>4 && n<=36 && !cb_kit_project[0]){
         for(unsigned i=4;i<n;i++)if(p[i]<32 || p[i]>126)return 1;
         cb_copy(cb_kit_project,sizeof cb_kit_project,p+4,n-4);return 1;
     }
-    if(p[3]==93 && (n==7 || n==39) && p[6]<8){
+    if(p[3]==CB_CMD_IN_KIT_PEAKS && (n==7 || n==39) && p[6]<8){
         unsigned id=p[4]+128u*p[5],pad=p[6],bit=1u<<pad;
         if(!id || id!=cb_kit_generation || (cb_kit_answered&bit))return 1;
         if(n==39){
@@ -541,17 +542,17 @@ int app_sysex(const uint8_t *p,uint32_t n){
         }
         cb_kit_answered|=bit;cb_kit_request_at=plat_ms();return 1;
     }
-    if(p[3]==61 && n==7 && p[4]<8 && p[6]<2){
+    if(p[3]==CB_CMD_IN_KIT_HIT_STATE && n==7 && p[4]<8 && p[6]<2){
         cb_kit_hit=p[4];cb_kit_held=p[5]|(p[6]<<7);cb_kit_dirty=1;
         if(cb_page!=CB_KIT)cb_enter(CB_KIT);return 1;
     }
-    if(p[3]==63 && n==14 && p[4]<5 && p[5]<=8){
+    if(p[3]==CB_CMD_IN_KIT_LAYOUT && n==14 && p[4]<5 && p[5]<=8){
         uint32_t mask=0;for(unsigned i=6;i<14;i++){if(p[i]>=32 || (mask&(1u<<p[i])))return 1;mask|=1u<<p[i];}
         cb_layout_shape=p[4];cb_layout_edit=p[5];memcpy(cb_kit_positions,p+6,8);cb_kit_dirty=1;
         if(cb_layout_edit && cb_page!=CB_KIT)cb_enter(CB_KIT);return 1;
     }
-    if(p[3]==62 && n==5){cb_kit_flags=p[4];cb_kit_dirty=1;return 1;}
-    if(p[3]==64 && n>=11 && (n-11)%4==0 && p[5]<p[6] && p[6]<=5){
+    if(p[3]==CB_CMD_IN_KIT_FLAGS && n==5){cb_kit_flags=p[4];cb_kit_dirty=1;return 1;}
+    if(p[3]==CB_CMD_IN_ROLL_SEGMENTS && n>=11 && (n-11)%4==0 && p[5]<p[6] && p[6]<=5){
         if(!p[5]){cb_chunk=0;cb_pending_count=0;cb_serial=p[4];}
         if(p[4]!=cb_serial || p[5]!=cb_chunk || cb_pending_count+(n-11)/4>144)return 1;
         for(unsigned i=11;i<n;i+=4){
@@ -570,9 +571,9 @@ int app_sysex(const uint8_t *p,uint32_t n){
         }
         return 1;
     }
-    if(p[3]==87 && n==28){
+    if(p[3]==CB_CMD_IN_RACK_STATE && n==28){
         if(plat_usb_host_state()!=USBH_OFF)return 1;  /* the host rack is locally owned */
-        for(unsigned i=4;i<28;i+=3)if(p[i]>8 || p[i+2]>3)return 1;
+        for(unsigned i=4;i<28;i+=3)if(p[i]>CB_ENGINE_FORMANT || p[i+2]>3)return 1;
         for(unsigned slot=2;slot<8;slot++)cb_record_track_kind(slot,p[4+3*slot]);
         if(!cb_rack_bridge || memcmp(cb_rack,p+4,sizeof cb_rack)){
             for(unsigned slot=2;slot<8;slot++){
@@ -583,20 +584,20 @@ int app_sysex(const uint8_t *p,uint32_t n){
         }
         return 1;
     }
-    if(p[3]==86 && (n==9 || n==10 || n==11) && p[4]==cb_slot_number && p[5]==cb_detail_step && p[6]==cb_detail_pitch && p[7]<=1){
+    if(p[3]==CB_CMD_IN_ROLL_DETAIL && (n==9 || n==10 || n==11) && p[4]==cb_slot_number && p[5]==cb_detail_step && p[6]==cb_detail_pitch && p[7]<=1){
         cb_detail_scan=p[7]?1u+p[8]:0;
         if(n>=10 && p[9])cb_detail_vel=p[9];
         if(n==11)cb_roll_nav=!p[10];   /* 1: a Rhythm pad holds it (K1 Gate, K2 Velocity); 0: the FM-1's pick */
         cb_roll_dirty=1;return 1;
     }
-    if(p[3]==55 && n==5){
+    if(p[3]==CB_CMD_IN_KIT_RETIRE && n==5){
         kit_retire(p[4]);
         if(cb_track_fx==CB_KIT_FX){cb_kit_fx_reset();cb_dirty=1;}
         return 1;
     }
-    if(p[3]==56 && n==9){kit_alloc_slot(p[4],p[5],p[6]+128u*p[7]+16384u*p[8]);return 1;}
-    if(p[3]==58 && n>=9 && (n-6)%3==0){kit_append_pcm(p[4],p[5],p+6,n-6);return 1;}
-    if(p[3]==88 && (n==7 || n==9 || n==10)){
+    if(p[3]==CB_CMD_IN_KIT_ALLOC && n==9){kit_alloc_slot(p[4],p[5],p[6]+128u*p[7]+16384u*p[8]);return 1;}
+    if(p[3]==CB_CMD_IN_KIT_PCM && n>=9 && (n-6)%3==0){kit_append_pcm(p[4],p[5],p+6,n-6);return 1;}
+    if(p[3]==CB_CMD_IN_KIT_HIT && (n==7 || n==9 || n==10)){
         if(kit_sysex_hit(p,n) && cb_track_fx==CB_KIT_FX &&
            p[4]==cb_kit_pack && p[5]==cb_drum_slot){
             cb_kit_fx_hit(p[6],n==10?p[9]:0,0,n>=9?p[8]:127,127);
@@ -606,16 +607,16 @@ int app_sysex(const uint8_t *p,uint32_t n){
         }
         return 1;
     }
-    if(p[3]==57){cb_live_roll(p,n);return 1;}
-    if(p[3]==5){if(n>=7 && p[6]==1){uint8_t cap[]={240,125,67,66,83,1,247};plat_sysex_send(cap,sizeof cap);
-        uint8_t arp[]={240,125,67,66,109,127,1,247};plat_sysex_send(arp,sizeof arp);
-        uint8_t view[]={240,125,67,66,106,1,247};plat_sysex_send(view,sizeof view);}
+    if(p[3]==CB_CMD_IN_LIVE_ROLL){cb_live_roll(p,n);return 1;}
+    if(p[3]==CB_CMD_IN_HELLO){if(n>=7 && p[6]==1){uint8_t cap[]={CB_SYSEX_START,CB_SYSEX_MFR,CB_SYSEX_ID0,CB_SYSEX_ID1,CB_CMD_OUT_CAPABILITY,1,CB_SYSEX_END};plat_sysex_send(cap,sizeof cap);
+        uint8_t arp[]={CB_SYSEX_START,CB_SYSEX_MFR,CB_SYSEX_ID0,CB_SYSEX_ID1,CB_CMD_OUT_ARP,127,1,CB_SYSEX_END};plat_sysex_send(arp,sizeof arp);
+        uint8_t view[]={CB_SYSEX_START,CB_SYSEX_MFR,CB_SYSEX_ID0,CB_SYSEX_ID1,CB_CMD_OUT_VIEW_CAP,1,CB_SYSEX_END};plat_sysex_send(view,sizeof view);}
         cb_focus_reports=n>=11 && p[10]==1;cb_sent_local_focus=2;
         cb_zoom_cap=n>=9 && p[8]==1;
         cb_kit_peak_cap=n>=10 && p[9]==1;
         cb_bridge_pages=n>=8 && p[7]==1;cb_editor_cap=n>=6 && p[5]==1;cb_bridge_v=n>=5&&p[4]==1;cb_report_scan();cb_report_octave();if((cb_page==CB_PACKS||cb_page==CB_FILES) && (cb_loading||cb_message[0]))cb_request(cb_kind);return 1;}
-    if(p[3]==49 && n==8){cb_read_take(p,track_focus,0);return 1;}
-    if(p[3]==108 && n>=5 && p[4]<=2){
+    if(p[3]==CB_CMD_IN_TAKE_READ && n==8){cb_read_take(p,track_focus,0);return 1;}
+    if(p[3]==CB_CMD_IN_BAND_OR_READOUT && n>=5 && p[4]<=2){
         if(p[4]==2){
             if(n<7 || p[5]>2)return 1;
             cb_readout_param=p[5];cb_readout_value=p[6];cb_copy(cb_readout,sizeof cb_readout,p+7,n-7);
@@ -624,11 +625,11 @@ int app_sysex(const uint8_t *p,uint32_t n){
         cb_copy(cb_band,sizeof cb_band,p+5,n-5);
         cb_band_until=p[4] && cb_band[0]?(plat_ms()+1500u)|1u:0;cb_band_rev++;return 1;
     }
-    if(p[3]==51 && n>6 && cb_revision==p[4]+128u*p[5]){cb_copy(cb_save_status,sizeof cb_save_status,p+6,n-6);cb_dirty=1;return 1;}
-    if(p[3]==70 && n>6 && cb_page==CB_DRUM && cb_token==p[4]+128u*p[5]){
+    if(p[3]==CB_CMD_IN_SAVE_STATUS && n>6 && cb_revision==p[4]+128u*p[5]){cb_copy(cb_save_status,sizeof cb_save_status,p+6,n-6);cb_dirty=1;return 1;}
+    if(p[3]==CB_CMD_IN_CROP_STATUS && n>6 && cb_page==CB_DRUM && cb_token==p[4]+128u*p[5]){
         cb_copy(cb_crop_status,sizeof cb_crop_status,p+6,n-6);cb_dest_mode=0;cb_dirty=1;return 1;
     }
-    if(p[3]==52 && n>=210 && p[4]<8 && p[8]<=95 && n==210u+p[8] && p[n-1]<32){
+    if(p[3]==CB_CMD_IN_DRUM_OPEN && n>=210 && p[4]<8 && p[8]<=95 && n==210u+p[8] && p[n-1]<32){
         if(cb_editor_cap && cb_page==CB_DRUM && cb_kit_pack==p[n-1] && cb_drum_track==p[4] &&
            cb_drum_slot==p[5] && (cb_editor_frames || cb_loading))return 1;
         if(cb_track_fx==CB_KIT_FX)cb_track_fx=0;
@@ -649,10 +650,10 @@ int app_sysex(const uint8_t *p,uint32_t n){
         }
         return 1;
     }
-    if(p[3]==53 && n==8 && cb_page==CB_DRUM && p[4]==cb_drum_track && p[5]==cb_drum_slot){
+    if(p[3]==CB_CMD_IN_DRUM_TRIM && n==8 && cb_page==CB_DRUM && p[4]==cb_drum_track && p[5]==cb_drum_slot){
         cb_start=p[6];cb_length=p[7];cb_dirty=1;return 1;
     }
-    if(p[3]==18 && n==6 && cb_loading && cb_token==p[4]+128u*p[5]){cb_timeout=plat_ms();return 1;}
+    if(p[3]==CB_CMD_IN_KEEPALIVE && n==6 && cb_loading && cb_token==p[4]+128u*p[5]){cb_timeout=plat_ms();return 1;}
     if(n<8)return 1;
     unsigned token=p[4]+128u*p[5],seq=p[6]+128u*p[7],cmd=p[3];
     if(token!=cb_token || seq>cb_seq)return 1;
@@ -660,14 +661,14 @@ int app_sysex(const uint8_t *p,uint32_t n){
     if(seq==cb_seq){
         if(!cb_loading)return 1;
         const uint8_t *d=p+8;unsigned len=n-8;
-        if(cmd==37 && cb_kind<CB_LOAD && cb_bridge_pages && !seq && len==3){
+        if(cmd==CB_CMD_IN_DIR_PAGE && cb_kind<CB_LOAD && cb_bridge_pages && !seq && len==3){
             unsigned total=d[0]+128u*d[1];
             if(total>CB_DIRECTORY_MAX)return 1;
             unsigned selection=total?cb_bound(cb_sel,total-1):0;
             unsigned base=(selection/CB_NAME_WINDOW)*CB_NAME_WINDOW;
             if(d[2]!=base/CB_NAME_WINDOW)return 1;
             cb_sel=selection;cb_list_base=base;cb_list_total=total;
-        }else if(cmd==32 && cb_kind<CB_LOAD && len>=2){
+        }else if(cmd==CB_CMD_IN_DIR_ENTRY && cb_kind<CB_LOAD && len>=2){
             unsigned index=cb_received;
             if(cb_bridge_pages){
                 if(cb_list_total>CB_DIRECTORY_MAX || index>=CB_NAME_WINDOW || cb_list_base+index>=cb_list_total)return 1;
@@ -678,14 +679,14 @@ int app_sysex(const uint8_t *p,uint32_t n){
                 cb_ids[local]=d[0];cb_copy(cb_names[local],sizeof cb_names[local],d+1,len-1);
             }
             cb_received++;
-        }else if(cmd==33 && cb_kind>=CB_LOAD && len==206){
+        }else if(cmd==CB_CMD_IN_SAMPLE_HEADER && cb_kind>=CB_LOAD && len==206){
             cb_expected=d[0]+128u*d[1]+16384u*d[2];
             cb_pending_rate=d[3]+128u*d[4]+16384u*d[5];
             if((cb_kind==CB_COPY_REGION && (!cb_expected || cb_pending_rate!=22050)) || cb_expected>CB_FRAMES || (cb_expected && (!cb_pending_rate||cb_pending_rate>48000)))return 1;
             memcpy(cb_pending_peaks,d+6,200);cb_got_peaks=1;
-        }else if(cmd==34 && cb_got_peaks && len>0 && len%3==0 && cb_received+len/3<=cb_expected){
+        }else if(cmd==CB_CMD_IN_SAMPLE_CHUNK && cb_got_peaks && len>0 && len%3==0 && cb_received+len/3<=cb_expected){
             for(unsigned i=0;i<len;i+=3)cb_samples[1-cb_bank][cb_received++]=(int16_t)(d[i]|(d[i+1]<<7)|((d[i+2]&3)<<14));
-        }else if(cmd==35 && !len && (cb_kind<CB_LOAD || (cb_got_peaks && cb_received==cb_expected))){
+        }else if(cmd==CB_CMD_IN_TRANSFER_DONE && !len && (cb_kind<CB_LOAD || (cb_got_peaks && cb_received==cb_expected))){
             if(cb_kind<CB_LOAD){
                 unsigned total=cb_bridge_pages?cb_list_total:cb_received;
                 if(total>CB_DIRECTORY_MAX)return 1;
@@ -721,11 +722,11 @@ int app_sysex(const uint8_t *p,uint32_t n){
                 cb_sel=cb_bound(cb_kind==CB_PACK_LIST?cb_pack_index:cb_file_index,cb_rows-1);
                 cb_have_files=cb_kind==CB_FILE_LIST;
             }else cb_say("Folder empty");
-        }else if(cmd==36){cb_loading=0;if(cb_kind<CB_LOAD)cb_rows=0;if(cb_kind==CB_COPY_REGION)cb_page=CB_OVERVIEW;cb_copy(cb_message,sizeof cb_message,d,len);cb_dirty=1;}
+        }else if(cmd==CB_CMD_IN_TRANSFER_ERR){cb_loading=0;if(cb_kind<CB_LOAD)cb_rows=0;if(cb_kind==CB_COPY_REGION)cb_page=CB_OVERVIEW;cb_copy(cb_message,sizeof cb_message,d,len);cb_dirty=1;}
         else return 1;
         cb_seq++;cb_timeout=plat_ms();
     }
-    uint8_t ack[]={0xf0,0x7d,0x43,0x42,17,p[4],p[5],p[6],p[7],0xf7};
+    uint8_t ack[]={CB_SYSEX_START,CB_SYSEX_MFR,CB_SYSEX_ID0,CB_SYSEX_ID1,CB_CMD_OUT_ACK,p[4],p[5],p[6],p[7],CB_SYSEX_END};
     plat_sysex_send(ack,sizeof ack);if(retry_window)cb_request(cb_kind);return 1;
 }
 /* Keep the primary sound routing and wire focus intact; only the local
@@ -1861,9 +1862,9 @@ static int cb_live_packs_frame(void){
         live_packs_poll_at=when;rhythm_packs_status(&live_packs,when);
     }
     static uint32_t last_rev;
-    if(panel_last_layout!=0x4005 || last_rev!=live_packs.revision){
-        if(panel_last_layout!=0x4005)lcd_fill(0,0,240,240,C_BLACK);
-        panel_last_layout=0x4005;last_rev=live_packs.revision;
+    if(panel_last_layout!=CB_LAYOUT_LIVE_PACKS || last_rev!=live_packs.revision){
+        if(panel_last_layout!=CB_LAYOUT_LIVE_PACKS)lcd_fill(0,0,240,240,C_BLACK);
+        panel_last_layout=CB_LAYOUT_LIVE_PACKS;last_rev=live_packs.revision;
         if(live_packs.open)rhythm_packs_draw(&live_packs);
         else{
             struct rhythm_packs_panel disconnected={.active=-1,.highlighted=-1,.notice="CONNECT THE BRIDGE"};
@@ -1901,8 +1902,8 @@ static int cb_live_modules_frame(void){
         "Open picker on Rhythm","No card","No modules folder","Cannot read picker","No modules","Live picker"};
     static uint32_t drawn;
     modules_tick();
-    if(panel_last_layout==0x4006 && drawn==modules.revision)return 1;
-    panel_last_layout=0x4006;drawn=modules.revision;
+    if(panel_last_layout==CB_LAYOUT_LIVE_MODULES && drawn==modules.revision)return 1;
+    panel_last_layout=CB_LAYOUT_LIVE_MODULES;drawn=modules.revision;
     lcd_fill(0,0,240,240,C_BLACK);
     panel_header("RHYTHM","MODULES",P_MINT,"DOCK");
     panel_title("Module Map",notice[modules.note]);
@@ -2039,7 +2040,7 @@ void app_frame(void){
     }
     unsigned local_organ=cb_page==CB_ORGAN && organ_slot==ORGAN_LOCAL;
     if(cb_focus_reports && local_organ!=cb_sent_local_focus){
-        uint8_t m[]={240,125,67,66,99,local_organ,247};
+        uint8_t m[]={CB_SYSEX_START,CB_SYSEX_MFR,CB_SYSEX_ID0,CB_SYSEX_ID1,CB_CMD_OUT_LOCAL_ORGAN,local_organ,CB_SYSEX_END};
         if(plat_sysex_send(m,sizeof m)>=0)cb_sent_local_focus=local_organ;
     }
     cb_zoom_update();
@@ -2063,12 +2064,12 @@ void app_frame(void){
     }
     if(mixer_open){
         if(mixer_open==CB_OVERLAY_MIXER)hub_mixer_rack();
-        unsigned meter_full=panel_last_layout!=0x4000;
+        unsigned meter_full=panel_last_layout!=CB_LAYOUT_MIXER;
         if(mixer_dirty){
             panel_master_mixer();mixer_dirty=0;
             if(phone_notice_until)cb_line(218,cb_notice,C_WHITE);
         }
-        if(panel_last_layout==0x4000)panel_output_meter(meter_full);
+        if(panel_last_layout==CB_LAYOUT_MIXER)panel_output_meter(meter_full);
         cb_dirty=0;cb_phone_notes_dirty=0;cb_scan_dirty=0;cb_roll_dirty=0;cb_kit_dirty=0;
         phone_step();
         return;
@@ -2086,9 +2087,9 @@ void app_frame(void){
         phone_step();return;
     }
     if(t2_pick_phase){
-        if(panel_last_layout!=0x4004 || cb_dirty){
-            if(panel_last_layout!=0x4004)lcd_fill(0,0,240,240,C_BLACK);
-            panel_last_layout=0x4004;panel_track_two_picker();panel_paints++;
+        if(panel_last_layout!=CB_LAYOUT_T2_PICKER || cb_dirty){
+            if(panel_last_layout!=CB_LAYOUT_T2_PICKER)lcd_fill(0,0,240,240,C_BLACK);
+            panel_last_layout=CB_LAYOUT_T2_PICKER;panel_track_two_picker();panel_paints++;
         }
         cb_dirty=0;cb_scan_dirty=0;cb_roll_dirty=0;cb_kit_dirty=0;
         phone_step();return;
@@ -2096,8 +2097,8 @@ void app_frame(void){
     if(arp_overlay.open){
         static unsigned last_mode=CB_ARP_MODE_COUNT;
         unsigned mode=cb_arp_value(arp_overlay.target);
-        if(panel_last_layout!=0x4002 || mode!=last_mode){
-            cb_draw_arp_overlay(&arp_overlay);panel_last_layout=0x4002;last_mode=mode;
+        if(panel_last_layout!=CB_LAYOUT_ARP || mode!=last_mode){
+            cb_draw_arp_overlay(&arp_overlay);panel_last_layout=CB_LAYOUT_ARP;last_mode=mode;
         }
         cb_dirty=0;cb_scan_dirty=0;cb_roll_dirty=0;cb_kit_dirty=0;
         phone_step();return;
@@ -2108,9 +2109,9 @@ void app_frame(void){
         cb_band_frame();phone_step();return;
     }
     if(cb_track_fx){
-        if(panel_last_layout!=0x4003 || cb_dirty){
-            if(panel_last_layout!=0x4003)lcd_fill(0,0,240,240,C_BLACK);
-            panel_last_layout=0x4003;
+        if(panel_last_layout!=CB_LAYOUT_TRACK_FX || cb_dirty){
+            if(panel_last_layout!=CB_LAYOUT_TRACK_FX)lcd_fill(0,0,240,240,C_BLACK);
+            panel_last_layout=CB_LAYOUT_TRACK_FX;
             if(cb_track_fx==1)panel_track_fx_unavailable();
             else if(cb_track_fx==8)panel_track_fx_shared();
             else panel_chorus(cb_track_fx+1u);

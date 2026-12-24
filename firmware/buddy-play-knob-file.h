@@ -211,7 +211,7 @@ static uint8_t ks_file_byte(unsigned pos){
     if(pos<8)return ks_le(2u*KS_FRAMES,pos-4);
     return 0;
 }
-static void ks_digits(uint8_t *o,uint32_t v){for(unsigned i=0;i<8;i++)o[i]=(uint8_t)((v>>(28-4*i))&15u);}
+static void ks_digits(uint8_t *o,uint32_t v){cb_encode_u32_nibbles(o,v);}
 /* Write routing stays on the pack/project captured by the verified listing,
    even if an applied project or pack message arrives during the upload. */
 /* The write session's one data block (the whole file fits in 8 KB), as the bytes of
@@ -248,10 +248,7 @@ static int ks_crc_msg(void){
     uint32_t crc=~0u;
     unsigned n=ks_file_size();
     bp_ks.cache_r=bp_ks.cache_k=0;
-    for(unsigned i=0;i<n;i++){
-        crc^=ks_file_byte(i);
-        for(unsigned b=0;b<8;b++)crc=(crc>>1)^((0u-(crc&1))&0xedb88320u);
-    }
+    for(unsigned i=0;i<n;i++)crc=cb_crc32_byte(crc,ks_file_byte(i));
     uint8_t m[1+8+3+8];
     m[0]=3;ks_digits(m+1,2);m[9]=5;m[10]=bp_ks.pack;m[11]=bp_ks.target;ks_digits(m+12,~crc);
     return ks_send(m,sizeof m);
@@ -345,11 +342,11 @@ static void bp_store_poll(void){
     if(direct.job==DR_KNOB_WRITE && bp_ks.phase==KS_STREAM){
         unsigned before=bp_ks.out;
         while(bp_ks.out<bp_ks.out_len && plat_midi_out_room(TO_USB)){
-            unsigned left=bp_ks.out_len-bp_ks.out,cin=left>3?4:4+left;
-            uint32_t pkt=cin|((uint32_t)ks_block_byte(bp_ks.out)<<8);
-            if(left>1)pkt|=(uint32_t)ks_block_byte(bp_ks.out+1)<<16;
-            if(left>2)pkt|=(uint32_t)ks_block_byte(bp_ks.out+2)<<24;
-            plat_midi_send(pkt,TO_USB);
+            unsigned left=bp_ks.out_len-bp_ks.out;
+            uint8_t b0=ks_block_byte(bp_ks.out);
+            uint8_t b1=left>1u?ks_block_byte(bp_ks.out+1):0u;
+            uint8_t b2=left>2u?ks_block_byte(bp_ks.out+2):0u;
+            plat_midi_send(cb_usb_midi_sysex_packet(left,b0,b1,b2),TO_USB);
             bp_ks.out+=left>3?3:left;
         }
         if(bp_ks.out!=before)direct.deadline=plat_ms()+4000;

@@ -181,15 +181,8 @@ static unsigned phone_send_part(unsigned row,unsigned col,unsigned end,const uin
         msg[n++]=count;msg[n++]=rgb&127;msg[n++]=(rgb>>7)&127;msg[n++]=rgb>>14;
         x+=count;
     }
-    msg[n++]=247;
-    if(plat_midi_out_room(TO_BLE_HOST)<(n+2)/3)return col;
-    for(unsigned i=0;i<n;i+=3){
-        unsigned left=n-i,cin=left>3?4:4+left;
-        uint32_t pkt=cin|((uint32_t)msg[i]<<8);
-        if(left>1)pkt|=(uint32_t)msg[i+1]<<16;
-        if(left>2)pkt|=(uint32_t)msg[i+2]<<24;
-        plat_midi_send(pkt,TO_BLE_HOST);
-    }
+    msg[n++]=CB_SYSEX_END;
+    if(!cb_usb_midi_send_sysex(TO_BLE_HOST,msg,n))return col;
     return x;
 }
 
@@ -245,18 +238,11 @@ static void phone_subscribe_usb(void){
 }
 static unsigned pl_sent; /* messages accepted, all ports */
 static int pl_send(unsigned port,uint8_t cmd,const uint8_t *payload,unsigned n){
-    uint8_t m[58]={240,125,70,83,cmd};
+    uint8_t m[58]={CB_SYSEX_START,CB_SYSEX_MFR,CB_FS_ID0,CB_FS_ID1,cmd};
     if(n+6>sizeof m)return 0;
     for(unsigned i=0;i<n;i++)m[5+i]=payload[i]&127;
-    n+=5;m[n++]=247;
-    if(plat_midi_out_room(port)<(n+2)/3)return 0;
-    for(unsigned i=0;i<n;i+=3){
-        unsigned left=n-i,cin=left>3?4:4+left;
-        uint32_t pkt=cin|((uint32_t)m[i]<<8);
-        if(left>1)pkt|=(uint32_t)m[i+1]<<16;
-        if(left>2)pkt|=(uint32_t)m[i+2]<<24;
-        plat_midi_send(pkt,port);
-    }
+    n+=5;m[n++]=CB_SYSEX_END;
+    if(!cb_usb_midi_send_sysex(port,m,n))return 0;
     pl_sent++;
     return 1;
 }

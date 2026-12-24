@@ -215,17 +215,7 @@ static void direct_status(const char *s){
     cb_band_until=(plat_ms()+2600u)|1u;cb_band_rev++;
 }
 static const uint8_t direct_prefix[]={240,0,32,41,1,99,3};
-static int direct_usb_frame(const uint8_t *msg,unsigned n){
-    if(plat_midi_out_room(TO_USB)<(n+2)/3)return 0;
-    for(unsigned i=0;i<n;i+=3){
-        unsigned left=n-i,cin=left>3?4:4+left;
-        uint32_t pkt=cin|((uint32_t)msg[i]<<8);
-        if(left>1)pkt|=(uint32_t)msg[i+1]<<16;
-        if(left>2)pkt|=(uint32_t)msg[i+2]<<24;
-        plat_midi_send(pkt,TO_USB);
-    }
-    return 1;
-}
+static int direct_usb_frame(const uint8_t *msg,unsigned n){return cb_usb_midi_send_sysex(TO_USB,msg,n);}
 static int direct_send(const uint8_t *body,unsigned len,int settings){
     uint8_t msg[24];
     unsigned n=settings?6:7;
@@ -337,18 +327,17 @@ static int direct_nibbles(const uint8_t *p,uint32_t *value){
 static void direct_data(uint8_t b){
     if(direct.received>=direct.declared){direct.bad=1;return;}
     unsigned pos=direct.received++;
-    uint32_t crc=direct.crc^b;
-    for(unsigned i=0;i<8;i++)crc=(crc>>1)^((0u-(crc&1))&0xedb88320u);
-    direct.crc=crc;
+    direct.crc=cb_crc32_byte(direct.crc,b);
     if(direct.job==DR_PROJECT){
         if(pos<8)direct.project_header[pos]=b;
-        if(pos>=0x28cec && pos<0x28cf4)direct.slot[pos-0x28cec]=b;
-        if(pos>=0x28d21 && pos<0x28d21+8*41){
-            unsigned rel=pos-0x28d21;
-            if(rel%41==0)direct.start[rel/41]=b&127;
-            if(rel%41==1)direct.length[rel/41]=b&127;
-            if(rel%41==15)direct.volume[rel/41]=b&127;   /* the track's saved Level (0x28d30 + 41 * track) */
-            if(rel==6*41+40)direct.tune8=b&127;            /* Track 8's Tune (0x28d20 + 41 * 7): Formant's Vowel */
+        if(pos>=CB_RUSE_SAMPLE_SLOTS_OFF && pos<CB_RUSE_SAMPLE_SLOTS_END)
+            direct.slot[pos-CB_RUSE_SAMPLE_SLOTS_OFF]=b;
+        if(pos>=CB_RUSE_TRACK_PARAMS_OFF && pos<CB_RUSE_TRACK_PARAMS_OFF+8u*CB_RUSE_TRACK_STRIDE){
+            unsigned rel=pos-CB_RUSE_TRACK_PARAMS_OFF;
+            if(rel%CB_RUSE_TRACK_STRIDE==CB_RUSE_PARAM_START)direct.start[rel/CB_RUSE_TRACK_STRIDE]=b&127;
+            if(rel%CB_RUSE_TRACK_STRIDE==CB_RUSE_PARAM_LENGTH)direct.length[rel/CB_RUSE_TRACK_STRIDE]=b&127;
+            if(rel%CB_RUSE_TRACK_STRIDE==CB_RUSE_PARAM_LEVEL)direct.volume[rel/CB_RUSE_TRACK_STRIDE]=b&127;   /* the track's saved Level (0x28d30 + 41 * track) */
+            if(rel==CB_RUSE_TRACK8_TUNE_REL)direct.tune8=b&127;            /* Track 8's Tune (0x28d20 + 41 * 7): Formant's Vowel */
         }
     }else if(direct.job==DR_KNOB_READ)bp_store_read_byte(pos,b);
     else if(direct.job==DR_PART_READ)hpf_read_byte(pos,b);
@@ -365,10 +354,7 @@ static void direct_show(unsigned row,const uint8_t *peaks,const char *name,unsig
     cb_enter(CB_DRUM);cb_direct_view=1;cb_dirty=1;
 }
 /* The FM-1 image has no C library, so strlen and strncmp would not link. */
-static unsigned direct_same(const char *a,const char *b,unsigned n){
-    while(n && *a && *a==*b){a++;b++;n--;}
-    return !n || *a==*b;
-}
+static unsigned direct_same(const char *a,const char *b,unsigned n){return cb_str_eq_n(a,b,n);}
 /* A finished, checked read: keep its peaks for this row, then show them
    unless a newer tap or local navigation superseded it. */
 static void direct_publish(int show){
@@ -810,7 +796,7 @@ static void direct_finish_frame(unsigned n){
     if(n<19 || h[16]!=direct_type() || h[17]!=direct_file_pack() || h[18]!=direct_slot())return;
     if(h[7]==1 && n==28 && !direct.started && h[19]==1){
         uint32_t size;
-        if(!direct_nibbles(h+20,&size) || (direct.job==DR_PROJECT?size!=0x29484u:direct.job==DR_TAKE_VERIFY?size!=rs_verify_size():(size<44 || size>(direct.job==DR_KNOB_READ?8192u:direct.job==DR_PART_READ?65535u:12u*1024*1024)))){
+        if(!direct_nibbles(h+20,&size) || (direct.job==DR_PROJECT?size!=CB_RUSE_PROJECT_SIZE:direct.job==DR_TAKE_VERIFY?size!=rs_verify_size():(size<44 || size>(direct.job==DR_KNOB_READ?8192u:direct.job==DR_PART_READ?65535u:12u*1024*1024)))){
             direct_fail("Invalid SD file size");return;
         }
         direct.started=1;direct.declared=size;direct.received=0;direct.counter=1;direct.crc=~0u;
@@ -1001,16 +987,16 @@ static int direct_event(uint32_t pkt){
     unsigned cin=pkt&15,status=(pkt>>8)&255,key=(pkt>>16)&127,v=pkt>>24;
     if((pkt&0xf0)!=0)return 1; /* the Rhythm's USB MIDI port is cable zero */
     if(cin==15){
-        if(status==252){direct.explicit_stop=1;direct.transport_wait=0;}
+        if(status==CB_MIDI_RT_STOP){direct.explicit_stop=1;direct.transport_wait=0;}
         else if(!hub_transport_lead()){
-            if(status==250 || status==251){direct.explicit_stop=0;direct.transport_wait=1;}
-            else if(status==248 && !direct.explicit_stop)direct.transport_wait=1;
+            if(status==CB_MIDI_RT_START || status==CB_MIDI_RT_CONTINUE){direct.explicit_stop=0;direct.transport_wait=1;}
+            else if(status==CB_MIDI_RT_CLOCK && !direct.explicit_stop)direct.transport_wait=1;
         }
         /* While FM-1 leads, echoed clocks aren't independent transport
            evidence. Its own Stop (including pending send) gates the read. */
         /* The realtime packet has not reached the LED transport state yet.
            Retire immediately so a footer in the same drain cannot publish. */
-        if(status==250 || status==251 || status==248)direct_playing_edge();
+        if(status==CB_MIDI_RT_START || status==CB_MIDI_RT_CONTINUE || status==CB_MIDI_RT_CLOCK)direct_playing_edge();
         else if(direct_wave_blocked() && direct_wave_job())direct_wave_defer();
     }
     if(cin==11)hub_formant_cc(status,key,v);   /* Track 8's knobs, for its Formant page */
@@ -1035,7 +1021,7 @@ static int direct_event(uint32_t pkt){
     }
     /* Buddy Grid's engines without the bridge (hub-engines.h). Only Buddy Grid sends AF 119,
        so it also ends a Buddy Play session that 08blunt.mod left behind. */
-    if(cin==10 && status==0xaf && key==119 && v>=9 && v<=15 && direct.bp_mask && !cb_module_view){
+    if(cin==10 && status==CB_GRID_CTRL_STATUS && key==CB_AF_TRACK_FOCUS_KEY && v>=9 && v<=15 && direct.bp_mask && !cb_module_view){
         direct.bp_mask=direct.bp_ready=direct.bp_auto=0;
         if(direct.job==DR_PLAY_SETTINGS || direct.job==DR_PLAY_NAMES){direct_end();direct.quiet=plat_ms()+250;}
         bp_store_cancel_recall();cb_dirty=1;
@@ -1047,8 +1033,8 @@ static int direct_event(uint32_t pkt){
        with Sample Rec held, knobs 1-4 are Pitch and 5-8 Mod at four ranges and speeds, AF 88-95. */
     /* Mixer held in 08blunt.mod, knob k (AF 48+k): a Buddy Play track's knob turns Output,
        since the FM-1 streams those tracks' Level; any other track's trim is set directly. */
-    if(cin==10 && status==0xaf && key>=48 && key<=55 && direct.bp_mask && v>=1 && v<=127){
-        unsigned k=key-48;
+    if(cin==10 && status==CB_GRID_CTRL_STATUS && key>=CB_AF_KIT_PAD_FIRST && key<=CB_AF_KIT_PAD_LAST && direct.bp_mask && v>=1 && v<=127){
+        unsigned k=key-CB_AF_KIT_PAD_FIRST;
         int d=(int)v-64;
         if(direct.bp_mask&(1u<<k)){
             int t=direct.bp_out_turn+d;
@@ -1060,12 +1046,12 @@ static int direct_event(uint32_t pkt){
         return 1;
     }
     if(cin==10 && hub_mixer_event(status,key,v))return 1;
-    if(cin==10 && status==0xaf && key>=80 && key<=95 && direct.bp_mask && v>=1 && v<=127){
-        int t=direct.bp_turn[key-80]+(int)v-64;
-        direct.bp_turn[key-80]=(int8_t)(t<-100?-100:t>100?100:t);
+    if(cin==10 && status==CB_GRID_CTRL_STATUS && key>=CB_AF_BP_STEP_FIRST && key<=CB_AF_BP_STEP_LAST && direct.bp_mask && v>=1 && v<=127){
+        int t=direct.bp_turn[key-CB_AF_BP_STEP_FIRST]+(int)v-64;
+        direct.bp_turn[key-CB_AF_BP_STEP_FIRST]=(int8_t)(t<-100?-100:t>100?100:t);
         return 1;
     }
-    if(cin==10 && status==0xa5 && direct.bp_mask){
+    if(cin==10 && status==CB_GRID_KNOB_STATUS && direct.bp_mask){
         if(key==127){if(v==63 || v==65)direct.bp_pad_octave+=v==65?1:-1;}
         else if(key>=24 && key<=48){
             unsigned bit=1u<<(key-24);
@@ -1074,14 +1060,14 @@ static int direct_event(uint32_t pkt){
         }
         return 1;
     }
-    if(cb_module_view && status==0xaf && (key==113 || key==114 || key==116 || key==119))return 1;
-    if(cin==10 && status==0xaf && (key==113 || key==114) && v<128){
-        if(key==114)direct.kit_held=(direct.kit_held&128)|v;
+    if(cb_module_view && status==CB_GRID_CTRL_STATUS && (key==CB_AF_MIXER_VOL || key==CB_AF_MIXER_MUTE || key==CB_AF_MIXER_SELECT || key==CB_AF_TRACK_FOCUS_KEY))return 1;
+    if(cin==10 && status==CB_GRID_CTRL_STATUS && (key==CB_AF_MIXER_VOL || key==CB_AF_MIXER_MUTE) && v<128){
+        if(key==CB_AF_MIXER_MUTE)direct.kit_held=(direct.kit_held&128)|v;
         else direct.kit_held=(direct.kit_held&127)|((v&1)<<7);
         if(cb_direct_kit && cb_page==CB_KIT)cb_kit_dirty=1;
         return 1;
     }
-    if(cin==10 && status==0xaf && key==116 && v>=1 && v<=8){
+    if(cin==10 && status==CB_GRID_CTRL_STATUS && key==CB_AF_MIXER_SELECT && v>=1 && v<=8){
         direct.kit_hit=v-1;direct.wanted=0;
         if(!cb_direct_kit || cb_page!=CB_KIT){
             /* Reopening after another view requires a fresh pack check. */
@@ -1094,7 +1080,7 @@ static int direct_event(uint32_t pkt){
         }
         cb_kit_dirty=1;return 1;
     }
-    if(status==0xaf && key==119){
+    if(status==CB_GRID_CTRL_STATUS && key==CB_AF_TRACK_FOCUS_KEY){
         if(direct.swap_active)direct_swap_retire();
         if(direct.kit_loading){direct_end();direct.quiet=plat_ms()+250;}
         direct.kit_pending=direct.kit_loading=0;

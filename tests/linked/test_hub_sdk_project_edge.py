@@ -33,26 +33,25 @@ class HubSdkProjectEdge(unittest.TestCase):
             if Path(src).resolve() == firmware:
                 app = Path(dst) / "app.c"
                 source = app.read_text()
-                hook = '#include "direct-rhythm.h"'
                 needle = 'else if(!strcmp(what,"direct_slot"))*got=cb_drum_slot;'
-                transport_hook = '#include "hub-transport.h"'
-                assert source.count(hook) == source.count(needle) == source.count(transport_hook) == 1
-                # Only the temporary test host can constrain the send queue.
-                source = source.replace(hook, """static unsigned test_sdk_room, test_start_cin;
+                assert source.count(needle) == 1
+                # Instrument the shared SysEx sender as well as both callers.
+                # Keep the overrides confined to the temporary test host.
+                probe = """static unsigned test_sdk_room, test_start_cin;
 static void test_sdk_send(uint32_t packet,uint32_t to){
     if(to==TO_USB && ((packet>>8)&255)==250)test_start_cin=packet&15;
     plat_midi_send(packet,to);
 }
-#define plat_midi_out_room(to) (test_sdk_room==255 ? 0 : test_sdk_room ? test_sdk_room : plat_midi_out_room(to))
+"""
+                for header in ("cb-wire.h", "direct-rhythm.h", "hub-transport.h"):
+                    hook = f'#include "{header}"'
+                    assert source.count(hook) == 1
+                    source = source.replace(hook, probe + f"""#define plat_midi_out_room(to) (test_sdk_room==255 ? 0 : test_sdk_room ? test_sdk_room : plat_midi_out_room(to))
 #define plat_midi_send(packet,to) test_sdk_send(packet,to)
-#include "direct-rhythm.h"
+{hook}
 #undef plat_midi_out_room
 #undef plat_midi_send""")
-                source = source.replace(transport_hook, """#define plat_midi_out_room(to) (test_sdk_room==255 ? 0 : test_sdk_room ? test_sdk_room : plat_midi_out_room(to))
-#define plat_midi_send(packet,to) test_sdk_send(packet,to)
-#include "hub-transport.h"
-#undef plat_midi_out_room
-#undef plat_midi_send""")
+                    probe = ""
                 app.write_text(source.replace(needle, needle + """
     else if(!strcmp(what,"sdk_start_cin"))*got=test_start_cin;
     else if(!strcmp(what,"sdk_room0"))*got=test_sdk_room=255;
