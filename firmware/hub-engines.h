@@ -59,7 +59,7 @@ static void hub_note_scan(unsigned slot,unsigned pitch,unsigned velocity,unsigne
     else if(slot!=1 && kind==1)hub_drum(slot,pitch,velocity,source);
     else if(slot==1 && track_two_bass_armed)bass_note(BASS_TRACK_TWO_SLOT,pitch,velocity,part?TRACK_TWO_BASS_OWNER:4);
     else if(kind==4)bass_note(slot-2,pitch,velocity,part?2:4);
-    else if(kind==3){if(velocity)track_trigger(slot-2,pitch,velocity);}
+    else if(kind==3){if(velocity && !(track_capture && track_focus==slot-2))track_trigger(slot-2,pitch,velocity);}
     else if(kind && pitch>=29 && pitch<=103){
         if(kind==2 && velocity)wts_hit_scan[slot-1][pitch-29]=(uint8_t)scan;
         if(!part)synth_arp_key(slot,kind,pitch,velocity,1);

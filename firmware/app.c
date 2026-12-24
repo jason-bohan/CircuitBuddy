@@ -745,17 +745,22 @@ static int cb_formant_view(enum cb_page page){return page==CB_FORMANT || (page==
 /* FM and Chord have four patch fields and two knobs, so their K1/K2 have two pages. Turning SELECT
    moves between them (right: page 2, left: page 1), as SELECT moves within an editor elsewhere; SEL
    press and the ENV tap keep stepping their fields. Every page starts on 1. docs/FM1_PANEL_CONTROLS.md */
+static int hp_hub_connected(void);
+static int cb_resample_roll(enum cb_page page){
+    return page==CB_ROLL && hp_hub_connected() && cb_slot_number>=2 && cb_slot_number<=7 &&
+        cb_slot_kind==3 && track_focus==cb_slot_number-2 && track_kind[track_focus]==3;
+}
 static void cb_enter(enum cb_page page){
     cb_direct_view=0;
     if((page!=CB_SYNTH && page!=CB_ROLL) || cb_slot_number!=1 || cb_slot_kind!=2)t2_pick_close();
     if(cb_track_fx && page!=cb_page){cb_track_fx=0;cb_dirty=1;}
     if(cb_formant_view(cb_page) && !cb_formant_view(page) && !formant_remote_close)formant_control(3,1);
-    cb_finish_capture();cb_editor_frames=0;cb_stop_preview();cb_resample_keys=page==CB_RESAMPLE;cb_page=page;cb_loading=0;cb_knob_page=0;
+    cb_finish_capture();cb_editor_frames=0;cb_stop_preview();cb_resample_keys=page==CB_RESAMPLE || cb_resample_roll(page);cb_page=page;cb_loading=0;cb_knob_page=0;
     if(page!=CB_FILES)cb_replacing=0;
     if(page!=CB_FILES && page!=CB_PACKS && page!=CB_OVERVIEW)cb_region_browser=0;
     if(page==CB_SYNTH || page==CB_ROLL)cb_engine=0;
     if(page==CB_WAVE && cb_count)cb_engine=1;
-    cb_sample_mode=cb_organ_view(page)?CB_VOICE_ORGAN:cb_bass_view(page)?CB_VOICE_BASS:cb_chord_view(page)?CB_VOICE_CHORD:cb_fm_view(page)?CB_VOICE_FM:page==CB_SLICE?CB_VOICE_SLICE:(page==CB_WAVE||page==CB_RESAMPLE||((page==CB_DRUM||page==CB_ENGINES)&&cb_engine))?CB_VOICE_WHOLE:
+    cb_sample_mode=cb_organ_view(page)?CB_VOICE_ORGAN:cb_bass_view(page)?CB_VOICE_BASS:cb_chord_view(page)?CB_VOICE_CHORD:cb_fm_view(page)?CB_VOICE_FM:page==CB_SLICE?CB_VOICE_SLICE:(page==CB_WAVE||page==CB_RESAMPLE||cb_resample_roll(page)||((page==CB_DRUM||page==CB_ENGINES)&&cb_engine))?CB_VOICE_WHOLE:
         page==CB_FILES||page==CB_PACKS||page==CB_BUDDY_PLAY?CB_VOICE_BROWSER:
         page==CB_FORMANT || (page==CB_ROLL && cb_slot_kind==8)?CB_VOICE_HOSTED:CB_VOICE_SYNTH;
     if(t2_capture_active && !cb_track_two_capture_focus())track_two_capture_cancel();
@@ -1009,7 +1014,7 @@ static void cb_roll_event(unsigned key,unsigned value){
     if(key==103){
         cb_poly_ready=0;cb_detail_step=127;cb_live_state=cb_live_bar=cb_carry_gate=0;cb_roll_present=0;cb_roll_index=255;cb_roll_selected=cb_roll_cursor=127;
         cb_roll_nav=0;cb_nav_step=127;
-        if(cb_page==CB_ROLL)cb_enter(cb_organ_view(cb_page)?CB_ORGAN:cb_bass_view(cb_page)?CB_BASS:cb_chord_view(cb_page)?CB_CHORD:cb_fm_view(cb_page)?CB_FM:cb_formant_view(cb_page)?CB_FORMANT:CB_SYNTH);
+        if(cb_page==CB_ROLL)cb_enter(cb_organ_view(cb_page)?CB_ORGAN:cb_bass_view(cb_page)?CB_BASS:cb_chord_view(cb_page)?CB_CHORD:cb_fm_view(cb_page)?CB_FM:cb_formant_view(cb_page)?CB_FORMANT:cb_resample_roll(cb_page)?CB_RESAMPLE:CB_SYNTH);
         return;
     }
     uint8_t *field=0;
@@ -1097,7 +1102,6 @@ static void cb_led_realtime(unsigned status){
     else if(status==252){cb_led_transport=0;memset(cb_led_notes,0,sizeof cb_led_notes);}
     if(status==248 || status==250 || status==251)cb_led_last_transport=plat_ms();
 }
-static int hp_hub_connected(void);
 static enum cb_panel_record cb_record_lamp(void){
     if(cb_track_two_bass_panel() && !hp_hub_connected())return CB_REC_OFF;
     if(cb_record)return CB_REC_ACTIVE;
@@ -1714,6 +1718,7 @@ static void cb_input(void){
     }
     if(cb_page==CB_WAVE && sel){cb_choice=cb_bound((int)cb_choice+sel,1);cb_dirty=1;}
     if(cb_page==CB_RESAMPLE && capture){
+        if(assigned_sample && direct.connected && hp_sample_rec_busy(cb_slot_number)){direct_status("Finish REC first");return;}
         if(cb_record)cb_finish_capture();
         else{
             unsigned room=track_free(track_focus);
@@ -2174,6 +2179,14 @@ int app_expect(const char *what,int *got){
     else if(!strcmp(what,"take_choices"))*got=rs_choices();
     else if(!strcmp(what,"take_target"))*got=rs.target;
     else if(!strcmp(what,"take_frames"))*got=(int)cb_take_count;
+    else if(!strcmp(what,"take_playing"))*got=(int)track_clips[track_focus].playing;
+    else if(!strcmp(what,"take_position"))*got=(int)track_clips[track_focus].position;
+    else if(!strcmp(what,"take_slot"))*got=(int)track_focus;
+    else if(!strcmp(what,"take_pcm_peak")){
+        int peak=0;for(unsigned i=0;i<cb_take_count;i++){int n=*track_at(track_focus,i);if(n<0)n=-n;if(n>peak)peak=n;}*got=peak;
+    }else if(!strcmp(what,"take_pcm_hash")){
+        unsigned hash=0;for(unsigned i=0;i<cb_take_count;i++)hash=31u*hash+(uint16_t)*track_at(track_focus,i);*got=hash&0x7fffffffu;
+    }
     else if(!strcmp(what,"dock_kit_ready"))*got=direct.kit_ready;
     else if(!strcmp(what,"dock_kit_held"))*got=direct.kit_held;
     else if(!strcmp(what,"dock_kit_hit"))*got=direct.kit_hit;
