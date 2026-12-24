@@ -10,10 +10,10 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from chain import Chain, build_serve_host  # noqa: E402
+from chain import Chain, build_serve_host
 
 try:
-    import unicorn  # noqa: F401
+    import unicorn
 except ImportError:
     unicorn = None
 
@@ -110,6 +110,98 @@ class HubFormantChain(unittest.TestCase):
         c.pump(100)
         notes = [m for m in self.sent(since) if m[0] & 0xE0 == 0x80]
         self.assertEqual([m[0] >> 4 for m in notes], [9, 8], self.c.hub_log_text())
+
+    def pack_reply(self, pack, module, channel=TRACK8):
+        c = self.c
+        c.rhythm.pack = c.card.pack = pack
+        c.rhythm.track8_module = module
+        c.rhythm.channels = (*range(7), channel)
+        # Same settings reply as the real host protocol; do not pump yet.
+        reply, = c.rhythm.receive([0xF0, 0, 0x20, 0x29, 1, 0x63, 0x49, 0xF7])
+        c._hub_in(reply)
+
+    def queued_formant_input(self):
+        c = self.c
+        for msg in c.rhythm.knob(0, 5) + c.rhythm.pad(24):
+            c._hub_in(msg)
+
+    def track8_writes(self, since):
+        return [m for m in self.c.to_rhythm[since:]
+                if len(m) == 3 and m[0] < 0xF0 and m[0] & 15 in (TRACK8, 9)]
+
+    def test_pack_reply_retires_formant_before_queued_knob_and_pad(self):
+        c = self.start("formant")
+        self.open_track8()
+        since = len(c.to_rhythm)
+        self.pack_reply(8, "rings")
+        self.queued_formant_input()  # actual module, same USB drain as settings
+        c.pump(700)
+        self.assertEqual(self.track8_writes(since), [])
+        self.assertEqual(self.value("hf_state"), 5)
+        self.assertNotEqual(self.value("cb_page"), CB_FORMANT)
+        self.assertEqual(c.rhythm.pattern_writes, [])
+
+    def test_same_pack_reply_preserves_formant_controls(self):
+        c = self.start("formant")
+        self.open_track8()
+        since = len(c.to_rhythm)
+        self.pack_reply(7, "formant")
+        self.queued_formant_input()
+        c.pump(200)
+        self.assertEqual(self.sent(since), [[0xB7, 21, 55], [0x97, 29, 96]])
+        self.assertEqual(self.value("cb_page"), CB_FORMANT)
+        self.assertEqual(self.value("hf_state"), 2)
+        c.rhythm_pad(24, 0)
+        c.pump(100)
+        self.assertEqual(self.sent(since)[-1], [0x87, 29, 0])
+
+    def test_pack_reply_releases_both_held_keyboards_on_old_channel(self):
+        c = self.start("formant")
+        self.open_track8()
+        before = len(c.to_rhythm)
+        c.fm1_key(5, 96)
+        c.pump(100)
+        c.rhythm_pad(24)
+        c.pump(100)
+        self.assertEqual(self.sent(before), [[0x97, 58, 96], [0x97, 29, 96]])
+        since = len(c.to_rhythm)
+        self.pack_reply(8, "rings", 9)
+        c.pump(700)
+        self.assertEqual(sorted(self.track8_writes(since)), [[0x87, 29, 0], [0x87, 58, 0]])
+        self.assertEqual(self.value("hf_state"), 5)
+        # Later physical key-up must not be redirected to the new channel.
+        since = len(c.to_rhythm)
+        c.fm1_key(5, 0)
+        c.rhythm_pad(24, 0)
+        c.pump(100)
+        self.assertEqual(self.track8_writes(since), [])
+
+    def test_pack_reply_releases_playing_formant_part_and_closes_roll(self):
+        c = self.start("formant")
+        self.open_track8()
+        c.rhythm_tap(9)  # actual Note grid
+        c.pump(400)
+        self.assertEqual(self.value("cb_page"), 10)
+        c.rhythm_pad(24)
+        c.pump(60)
+        c.rhythm_pad(24, 0)
+        c.pump(100)
+        since = len(c.to_rhythm)
+        c._hub_in([0xFA])
+        c._hub_in([0xF8])
+        c.pump(30)
+        self.assertIn([0x97, 60, 96], self.sent(since))
+        since = len(c.to_rhythm)
+        self.pack_reply(8, "rings", 9)
+        c._hub_in([0xF8])  # queued clock in the same drain
+        c.pump(700)
+        self.assertEqual(self.track8_writes(since), [[0x87, 60, 0]])
+        self.assertNotEqual(self.value("cb_page"), 10)
+        self.assertEqual(self.value("hf_state"), 5)
+        since = len(c.to_rhythm)
+        c._hub_in([0xFC])
+        c.pump(100)
+        self.assertEqual(self.track8_writes(since), [])
 
     def test_without_formant_sample_8_opens_choose_engine(self):
         self.start(None)

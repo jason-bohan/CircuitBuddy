@@ -64,7 +64,7 @@ static void hf_ask(void){
 static void hf_leave(void);
 static void hub_formant_forget(void){
     hf_leave();
-    hf_state=HF_UNKNOWN;hf_pack=0;hf_flags=0;formant_available=0;
+    hf_state=HF_UNKNOWN;hf_pack=0;hf_flags=0;hf_keys=0;formant_available=0;
     hf_ext.ext=0;hf_ext.owner[0]=0;
 }
 /* The reply's bytes past direct.header, as they arrive: 253 bytes in all. */
@@ -157,16 +157,28 @@ static int hub_formant_frame(unsigned n){
     }
     return 1;
 }
+static void hp_formant_retire(void);     /* hub-parts.h */
+/* Retire before direct_finish_frame replaces the pack and channel map: subsequent AF/A5
+   words in the same USB drain must not use the old engine. Do not start another read here. */
+static void hub_formant_pack_retire(void){
+    if(hf_state<HF_FORMANT)return;   /* an in-flight status still checks the reply's pack */
+    hf_leave();
+    if(hf_state==HF_FORMANT){
+        for(unsigned k=0;k<27;k++)if(hf_keys&(1u<<k))hf_note(panel_sent[k],0);
+        hf_keys=0;
+        hp_formant_retire();
+    }
+    if(cb_formant_view(cb_page)){
+        formant_remote_close=1;cb_enter(CB_SYNTH);formant_remote_close=0;
+    }
+    hf_state=HF_UNKNOWN;hf_ext.owner[0]=0;formant_available=0;
+    hf_flags&=(uint8_t)~(HF_WANT|HF_MAP|HF_MAP_WAIT);
+    hf_ext.ext&=(uint8_t)~HF_EXT_SETTINGS_WAIT;
+}
 /* Asked once Buddy Grid speaks (its first AF word), and again after a pack change, so the
    answer is in before Track 8 is tapped. A Rhythm that does not answer stays unverified. */
 static void hub_formant_poll(void){
-    if(hf_state>=HF_FORMANT && direct.have_pack && direct.pack!=hf_pack){
-        hf_leave();
-        if(cb_page==CB_FORMANT){formant_remote_close=1;cb_enter(CB_SYNTH);formant_remote_close=0;}
-        hf_state=HF_UNKNOWN;hf_ext.owner[0]=0;formant_available=0;
-        hf_flags&=(uint8_t)~(HF_WANT|HF_MAP|HF_MAP_WAIT);
-        hf_ext.ext&=(uint8_t)~HF_EXT_SETTINGS_WAIT;
-    }
+    if(hf_state>=HF_FORMANT && direct.have_pack && direct.pack!=hf_pack)hub_formant_pack_retire();
     if(hf_state==HF_CHECKING && (hf_ext.ext&HF_EXT_SETTINGS_WAIT) && direct.have_pack){
         if(direct_usb_frame(hf_query,sizeof hf_query)){
             hf_ext.ext&=(uint8_t)~HF_EXT_SETTINGS_WAIT;
