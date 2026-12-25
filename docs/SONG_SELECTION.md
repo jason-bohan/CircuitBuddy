@@ -150,8 +150,11 @@ pack/project row, SEL detail, EDIT Inspect, then K3 right (Guide).
 Inspection must have finished its CRC-checked native read and directory;
 the guide freezes that displayed numeric location and the observed native
 file CRC. It uses a temporary leased page and no persistent identity
-marker. Preserve any unsaved edits explicitly on the Rhythm before
-manually changing anything. The guide itself sends no PC, Save, Start or
+marker. Optionally, before K3 Guide turn K2 right (All), press SEL and
+wait for the deduplicated native PCM scan. Only a completed scan with
+every referenced slot valid and no missing, reserved or unknown slot
+is retained for the guide; otherwise the check remains native-file only.
+Preserve any unsaved edits explicitly on the Rhythm before manually changing anything. The guide itself sends no PC, Save, Start or
 pack-select commands.
 
 1. On the actual Rhythm, use Shift+Projects to choose the displayed card
@@ -187,12 +190,20 @@ pack-select commands.
    fresh settings reply must still report the same pack and current
    reported slot, then read the exact saved RUSE file again through the
    ordinary full size/packet/CRC gate. Compare the full observed CRC with
-   the preselection file observation.
+   the preselection file observation. If a complete PCM scan was retained
+   and the native CRC matches, reread every referenced PCM slot from
+   the same target pack and compare each full CRC with the original.
+   Nothing is loaded or played. Progress is shown during the second pass.
+   A different CRC or invalid WAV is reported as Native PCM differs; a
+   read failure retires the attempt. Native changes skip the PCM comparison
+   instead of treating old references as current.
 4. Only after this sequence does the guide display Owner confirmed,
    Reported pack/slot match, and Saved file CRC matches or changed.
+   An optional **Native PCM CRCs match** or **Native PCM differs** line
+   reports the second-pass result, not a saved-revision certificate.
    **Applied revision unknown / Whole restore unverified / Open blocked**
-   remain explicit. The stock settings reply has no request nonce; the adapter can drain old
-   replies but cannot certify their freshness cryptographically. A matching saved-file CRC is not a comparison with
+   (or the combined **Applied / restore unverified** line) remain explicit.
+   The stock settings reply has no request nonce; the adapter can drain old replies but cannot certify their freshness cryptographically. A matching saved-file CRC is not a comparison with
    the applied live RAM, not proof of unchanged card identity, and not
    a durable expected song revision. Actual project selection is entirely
    the owner's operation using normal Rhythm controls. Ordinary deferred
@@ -205,7 +216,8 @@ edges may update the target observation, but a changed pack resets the
 project-notice evidence. Any new such edge during the confirmation reads
 or after a result retires the guide. Playback, link/context loss or an
 unsafe recording state retire the attempt; late packets cannot publish.
-SEQ/HOME exits, K3 left cancels, and there is no automatic retry or save.
+SEQ/HOME exits, K3 left cancels including during PCM recheck, and there
+is no automatic retry or save.
 A read error or no memory leaves Open blocked. The guide is not an SM6
 verified handoff and does not implement full SM7 restoration.
 
@@ -223,7 +235,13 @@ Record the as-found Clock Rx (31), Tx (32), Program Change Tx (30) and
 Tempo Sync if visible. Observe whether native slot notices arrive after
 the pack check; if no notice is observed, don't infer application from a
 successful file read. Try same-slot reload, queued request, an unrelated
-project change and an unplug during recheck. Separate USB-only warm reconnect (leave the same SD card inserted) from
+project change and an unplug during recheck. For a complete native
+sample-only fixture, first use K2 All / SEL, then follow K3 Guide; record
+whether the second pass completes and CRCs match. No physical replacement
+or write is needed for that bench. The compiled hub negative case changes
+a same-name, same-length PCM copy between selection and recheck. It
+must detect the change even when the native RUSE CRC matches. Separate
+USB-only warm reconnect (leave the same SD card inserted) from
 a wrong-media trial (power Rhythm off before inserting a different
 disposable backed-up card; power it on again before loading). Swapping
 cards while powered can produce undefined results. Do not remove a card
@@ -299,7 +317,19 @@ perform this procedure on a user's working card or from an agent.
 For independent **file evidence**, take four ordinary local copies of the
 complete `Sessions` directory of that same disposable SD pack: before
 the edit, after arming and canceling the native Save, after saving to
-empty B, and after the cold off-target/reselect check. Do not use four
+empty B, and after the cold off-target/reselect check. If Buddy Grid
+is open, press Projects to exit without saving, then Projects again if
+needed to reach the native picker (not Buddy SAVE). If collecting the
+canceled copy requires powering off, reload A, verify its original
+state and recreate the edit for the successful Save As trial; never
+assume the RAM draft survived. Score native B independently of Buddy
+Parts and Knobs: native Save As does not establish that A's slot-scoped
+sidecars were copied. Test cold Buddy recall using a slot with its own
+verified sidecar files, or separately prepare B after the native-only
+result. Before handling the SD card, preflight the checker on an ordinary
+local Windows Python 3.12 copied-directory synthetic fixture
+(`python -m unittest discover -s tests/store -p test_native_save_proof.py`);
+no WSL or physical card is needed for this preflight. Do not use four
 aliases or hard links to the same files. Never use the actual card path
 with the checker. Choose a single in-range step to toggle (e.g. Track 1,
 Pattern 1, Step 4 from empty to hit; for an existing hit use `--expect off`).

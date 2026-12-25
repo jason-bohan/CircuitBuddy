@@ -802,6 +802,115 @@ class HubSongBrowser(unittest.TestCase):
         self.assertEqual(c.fm1_value("songs_test_guide_stage"),1)
         return image
 
+    def guide_pcm_fixture(self):
+        c = self.c
+        native = bytearray(project("Same", [7]*8))
+        native[8:12] = (1).to_bytes(4, "little")
+        at = pattern_offset(7, 7)+31*8
+        native[at+2], native[at+5] = 32, 99
+        wave = bytearray.fromhex("524946462800000057415645666d7420100000000100010080bb00000077010002001000646174610400000000000000")
+        samples = {7: bytearray(wave), 99: bytearray(wave)}
+        entries, file = c.card.entries, c.card.file
+        c.card.entries = lambda kind, pack: [(7, "Kit.wav"), (99, "Flip.wav")] if (kind, pack)==(5, 12) else entries(kind, pack)
+        def fetch(kind, pack, slot):
+            if (kind, pack, slot)==(3, 12, 1):
+                return bytes(native)
+            if (kind, pack)==(5, 12):
+                return bytes(samples[slot]) if slot in samples else None
+            return file(kind, pack, slot)
+        c.card.file = fetch
+        self.select_global_native_row()
+        c.fm1_tap("EDIT"); c.pump(1800)
+        c.fm1_turn("K2", 1); c.pump(100)
+        c.fm1_tap("SEL"); c.pump(2000)
+        self.assertEqual(c.fm1_value("songs_test_scan_total"), 2)
+        self.assertEqual(c.fm1_value("songs_test_scan_ok"), 2)
+        self.assertEqual(c.fm1_value("songs_test_scan_skips"), 0)
+        return native, samples
+
+    def test_guide_rechecks_complete_pcm_baseline_after_native_read(self):
+        for changed in (False, True):
+            with self.subTest(changed=changed):
+                if changed:
+                    self.c.close()
+                    self.setUp()
+                c = self.c
+                _, samples = self.guide_pcm_fixture()
+                pages = c.fm1_value("track_pages_used")
+                c.fm1_turn("K3", 1); c.pump(100)
+                self.manual_pack(12)
+                c.rhythm.apply_project(1); c._hub_in([0xcf, 1]); c.pump(1800)
+                self.assertEqual(c.fm1_value("songs_test_guide_reported"), 1)
+                if changed:
+                    samples[99][-1] ^= 1   # same name/length, valid new PCM CRC
+                before = len(c.card.reads)
+                wire = len(c.hub_log)
+                c.fm1_tap("SEL"); c.pump(3500)
+                self.assertEqual(c.card.reads[before:], [(3,12,1),(5,12,7),(5,12,99)])
+                self.assertEqual(c.fm1_value("songs_test_guide_stage"), 5)
+                self.assertEqual(c.fm1_value("songs_test_scan_ok"), 1 if changed else 2)
+                self.assertEqual(c.fm1_value("songs_test_scan_done"), 2)
+                self.assertEqual(c.fm1_value("track_pages_used"), pages+1)
+                self.assertFalse(c.card.writes)
+                self.assertFalse(any(m and m[0] in (0xcf,0xfa,0xfb,0xfc) for m in self.requests(wire)))
+                c.fm1_tap("SEQ"); c.pump(200)
+                self.assertEqual(c.fm1_value("songs_test_guide_stage"), 0)
+                self.assertEqual(c.fm1_value("songs_test_scan_total"), -1)
+                self.assertFalse(c.card.session)
+
+    def test_guide_pcm_recheck_cancel_discards_partial_results(self):
+        c = self.c
+        self.guide_pcm_fixture()
+        c.fm1_turn("K3", 1); c.pump(100)
+        self.manual_pack(12)
+        c.rhythm.apply_project(1); c._hub_in([0xcf, 1]); c.pump(1800)
+        held = []
+        answer = c.card.answer
+        def delay(msg):
+            replies = answer(msg)
+            if msg[:8]==FILES+[1] and msg[16:19]==[5,12,99]:
+                held[:] = [replies[-1]]
+                return replies[:-1]
+            return replies
+        c.card.answer = delay
+        c.fm1_tap("SEL"); c.pump(2200)
+        self.assertTrue(held)
+        self.assertEqual(c.fm1_value("songs_test_guide_stage"), 7)
+        self.assertEqual(c.fm1_value("songs_test_scan_done"), 1)
+        self.assertEqual(c.fm1_value("songs_test_scan_ok"), -1)
+        c.fm1_turn("K3", -1); c.pump(100)
+        c._hub_in(held[0]); c.pump(200)
+        self.assertEqual(c.fm1_value("songs_test_guide_stage"), 0)
+        self.assertEqual(c.fm1_value("songs_test_scan_total"), -1)
+        self.assertFalse(c.card.writes)
+        self.assertFalse(c.card.session)
+
+    def test_guide_pcm_recheck_skips_if_native_changed_or_precheck_incomplete(self):
+        for incomplete in (False, True):
+            with self.subTest(incomplete=incomplete):
+                if incomplete:
+                    self.c.close()
+                    self.setUp()
+                    self.batch_fixture()
+                    self.c.fm1_turn("K2", 1); self.c.pump(100)
+                    self.c.fm1_tap("SEL"); self.c.pump(2500)
+                    self.assertGreater(self.c.fm1_value("songs_test_scan_skips"),0)
+                    native = None
+                else:
+                    native, _ = self.guide_pcm_fixture()
+                c = self.c
+                c.fm1_turn("K3", 1); c.pump(100)
+                self.manual_pack(12)
+                c.rhythm.apply_project(1); c._hub_in([0xcf, 1]); c.pump(1800)
+                if native is not None:
+                    native[20] ^= 1
+                before = len(c.card.reads)
+                c.fm1_tap("SEL"); c.pump(2500)
+                self.assertEqual(c.card.reads[before:], [(3,12,1)])
+                self.assertEqual(c.fm1_value("songs_test_guide_stage"), 5 if incomplete else 6)
+                self.assertEqual(c.fm1_value("songs_test_scan_total"), -1)
+                self.assertFalse(c.card.writes)
+
     def manual_pack(self,pack):
         c=self.c
         c.rhythm.pack=c.card.pack=pack

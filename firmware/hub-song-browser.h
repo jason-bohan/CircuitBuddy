@@ -17,7 +17,7 @@ struct sb_state {
     char name[4][49],query[SB_QUERY_MAX+1];
 };
 _Static_assert(sizeof(struct sb_state)<=TRACK_BLOCK*2,"song directory fits one pool page");
-enum { SG_PACK=1,SG_PROJECT,SG_RECHECK,SG_NATIVE,SG_MATCH,SG_CHANGED };
+enum { SG_PACK=1,SG_PROJECT,SG_RECHECK,SG_NATIVE,SG_MATCH,SG_CHANGED,SG_PCM };
 struct sb_manual_guide { uint8_t stage,observed_pack,reported_slot,queued,busy; };
 struct sb_pack_label { uint8_t id; char name[103]; uint8_t row_pack[4]; };
 _Static_assert(sizeof(struct sb_pack_label)<=TRACK_BLOCK*2,"pack label fits one pool page");
@@ -177,7 +177,7 @@ static void sb_poll(void){
     if(direct.quiet || direct.close_pending)return;
     s->phase=SB_READING;
     struct sb_manual_guide *g=sb_guide(sb_deps(s));
-    if(g){direct_begin(g->stage==SG_NATIVE?DR_SONG_PROJECT:DR_SONG_GUIDE_SETTINGS);return;}
+    if(g){direct_begin(g->stage==SG_NATIVE?DR_SONG_PROJECT:g->stage==SG_PCM?DR_SONG_PCM_READ:DR_SONG_GUIDE_SETTINGS);return;}
     direct_begin(s->detail && sb_deps(s)?(sb_deps(s)->check_state==1?DR_SONG_PCM_READ:sb_deps(s)->native_ready?DR_SONG_PCM:DR_SONG_PROJECT):s->kind==2?DR_SONG_PACKS:DR_SONG_PROJECTS);
 }
 static void sb_native_byte(unsigned pos,uint8_t b){
@@ -195,6 +195,7 @@ static void sb_pcm_begin(struct sb_state *s,struct song_native_deps *d){
     memset(d->names,0,sizeof d->names);
     s->phase=SB_WAIT;s->wait_at=(uint16_t)plat_ms();app_redraw();
 }
+static void sb_scan_queue(struct sb_state *s,struct song_native_deps *d,struct song_pcm_scan *scan);
 static int sb_native_done(void){
     struct sb_state *s=sb();struct song_native_deps *d=sb_deps(s);
     if(!s || !d || s->phase!=SB_READING || !s->detail || !sb_stopped() || !snd_valid(d))return 0;
@@ -202,7 +203,15 @@ static int sb_native_done(void){
     if(g){
         if(g->stage!=SG_NATIVE)return 0;
         unsigned same=direct_le32(d->native_crc)==~direct.crc;
-        sb_end_read();g->stage=same?SG_MATCH:SG_CHANGED;s->phase=SB_READY;app_redraw();return 1;
+        sb_end_read();
+        struct song_pcm_scan *scan=sb_scan(d);
+        if(same && scan){
+            /* Keep the original CRC pages immutable while comparing fresh
+             * bytes. Reuse the result bitmaps/counters for the second pass. */
+            memset(scan->good,0,sizeof scan->good);memset(scan->bad,0,sizeof scan->bad);
+            scan->done=scan->ok=0;g->stage=SG_PCM;sb_scan_queue(s,d,scan);return 1;
+        }
+        sb_scan_release(d);g->stage=same?SG_MATCH:SG_CHANGED;s->phase=SB_READY;app_redraw();return 1;
     }
     for(unsigned i=0;i<4;i++)d->native_crc[i]=(uint8_t)(~direct.crc>>(8*i));
     sb_end_read();d->native_ready=1;sb_pcm_begin(s,d);return 1;
@@ -234,10 +243,15 @@ static int sb_guide_settings_done(unsigned pack){
     sb_end_read();g->stage=SG_NATIVE;s->phase=SB_WAIT;s->wait_at=(uint16_t)plat_ms();app_redraw();return 1;
 }
 static void sb_guide_begin(struct song_native_deps *d){
-    sb_scan_release(d);sb_check_release(d);d->scan_mode=d->check_state=0;
+    struct song_pcm_scan *scan=sb_scan(d);
+    /* Only a complete, all-valid, unskipped preselection scan is a
+     * baseline. A partial scan must never look like whole PCM evidence. */
+    if(scan && (scan->active || !scan->total || scan->done!=scan->total || scan->ok!=scan->total ||
+       scan->missing || scan->reserved || scan->unknown))sb_scan_release(d);
+    sb_check_release(d);d->scan_mode=d->check_state=0;
     d->guide_page=hp_lease();
     struct sb_manual_guide *g=sb_guide(d);
-    if(!g){d->guide_error=1;app_redraw();return;}
+    if(!g){sb_scan_release(d);d->guide_error=1;app_redraw();return;}
     d->guide_error=0;*g=(struct sb_manual_guide){.stage=SG_PACK,.observed_pack=255,.reported_slot=255};app_redraw();
 }
 static void sb_guide_input(struct sb_state *s,struct song_native_deps *d,struct sb_manual_guide *g,uint32_t push,int k3){
@@ -273,7 +287,10 @@ static void sb_pcm_read_begin(struct sb_state *s,struct song_native_deps *d){
 static void sb_scan_queue(struct sb_state *s,struct song_native_deps *d,struct song_pcm_scan *scan){
     unsigned slot=sps_next(scan);
     if(slot>=128){
-        scan->active=0;d->check_state=0;s->phase=SB_READY;app_redraw();return;
+        scan->active=0;d->check_state=0;
+        struct sb_manual_guide *g=sb_guide(d);
+        if(g && g->stage==SG_PCM)g->stage=SG_MATCH;
+        s->phase=SB_READY;app_redraw();return;
     }
     d->check_slot=(uint8_t)slot;d->check_state=1;scan->active=1;
     memset(&scan->checker,0,sizeof scan->checker);
@@ -306,9 +323,11 @@ static int sb_pcm_read_done(void){
     struct song_pcm_scan *scan=sb_scan(d);
     if(scan && scan->active){
         unsigned slot=d->check_slot;
-        sps_add(valid?scan->good:scan->bad,slot);scan->done++;scan->ok+=valid;
         uint8_t *crc=sps_crc(scan,slot);
-        for(unsigned i=0;i<4;i++)crc[i]=(uint8_t)(~direct.crc>>(8*i));
+        struct sb_manual_guide *g=sb_guide(d);
+        if(g && g->stage==SG_PCM)valid=valid && direct_le32(crc)==~direct.crc;
+        else for(unsigned i=0;i<4;i++)crc[i]=(uint8_t)(~direct.crc>>(8*i));
+        sps_add(valid?scan->good:scan->bad,slot);scan->done++;scan->ok+=valid;
         sb_end_read();sb_scan_queue(s,d,scan);return 1;
     }
     d->check_state=valid?2:3;
@@ -525,6 +544,7 @@ static int sb_input(uint32_t buttons,uint32_t push,int sel,int k1,int k2){
         if(push&(1u<<B_SEL)){sb_queue(s,2,s->pack,0,0);sb_poll();}
         return 1;
     }
+    if(k3<0 && sb_guide_active()){sb_context_changed();return 1;}
     if(s->phase!=SB_READY)return 1;
     if(s->detail){
         /* Read-only inspection, not the SEL/Open command. */
@@ -705,19 +725,25 @@ static void sb_guide_detail(const struct sb_state *s,const struct song_native_de
     cv_text(230-text_w(&FONT_XS,right),1,&FONT_XS,right,P_WARN);cv_blit(0,68);
     if(s->phase==SB_READY && (g->stage==SG_PACK || g->stage==SG_PROJECT)){sb_guide_physical(d,g);return;}
     const char *footer="SEL Check pack";
+    const struct song_pcm_scan *scan=sb_scan(d);
     for(unsigned i=0;i<5;i++){
         cv_begin(240,24,C_BLACK);
-        const char *msg=0;uint16_t ink=P_TEXT;
+        const char *msg=0;uint16_t ink=P_TEXT;char progress[32];
         if(s->phase!=SB_READY){
-            if(i==1)msg=g->stage==SG_NATIVE?"Re-reading saved project":"Reading live pack";
-            if(i==2)msg="No selection sent";
+            if(i==1)msg=g->stage==SG_PCM?"Rechecking native PCM":g->stage==SG_NATIVE?"Re-reading saved project":"Reading live pack";
+            if(i==2 && g->stage==SG_PCM && scan){
+                panel_value(progress,"Checked ",scan->done," / ");cb_number(scan->total,progress+panel_len(progress));msg=progress;
+            }else if(i==2)msg="No selection sent";
             footer="SEQ Cancel";
         }else if(g->stage==SG_MATCH || g->stage==SG_CHANGED){
             if(i==0)msg="Owner confirmed";
             if(i==1)msg="Reported pack / slot match";
             if(i==2){msg=g->stage==SG_MATCH?"Saved file CRC matches":"Saved file CRC changed";ink=g->stage==SG_MATCH?P_MINT:P_WARN;}
-            if(i==3)msg="Applied revision unknown";
-            if(i==4)msg="Whole restore unverified";
+            if(i==3){
+                if(scan && g->stage==SG_MATCH){msg=scan->ok==scan->total?"Native PCM CRCs match":"Native PCM differs";ink=scan->ok==scan->total?P_MINT:P_WARN;}
+                else msg="Applied revision unknown";
+            }
+            if(i==4)msg=scan && g->stage==SG_MATCH?"Applied / restore unverified":"Whole restore unverified";
             footer="SEQ Exit";
         }
         if(msg)cv_text(12,3,&FONT_XS,msg,ink);
