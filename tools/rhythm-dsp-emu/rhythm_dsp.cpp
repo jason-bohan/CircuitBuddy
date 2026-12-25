@@ -425,6 +425,7 @@ int main(int argc, char** argv)
 	double holdMaxUs = 2e6;         // --hold-max-us: how long the run may go on to drain a held feed
 	double spiHz = 21e6;            // --bytes: SPI2 clock. The recorder stamps a DMA burst's bytes with one time; the wire does not
 	double mips = 245.76;           // 163,840 cycles per 32-frame block at 48,046.875 Hz (Arrhythmia's budget)
+	long c1AtPc = -1;               // --c1-at PC: from --watch-from-us on, log core 1's r0 and the words around it each time it reaches PC
 	std::string disasmCore1Path;     // --disasm-core1 FILE: core 1's internal P memory at the end of the run, disassembled (keep local)
 	std::string disasmPath;          // --disasm FILE: P memory as loaded, disassembled, then exit (Novation's program: keep the file local)
 	std::string readyMode = "pc9";    // --serve: the ready pin the main chip waits on before a transfer: pc9 (port C pin 9, which
@@ -479,6 +480,7 @@ int main(int argc, char** argv)
 		else if(a == "--dump") dumpSpecs.push_back(next());
 		else if(a == "--disasm") disasmPath = next();
 		else if(a == "--disasm-core1") disasmCore1Path = next();
+		else if(a == "--c1-at") c1AtPc = std::stol(next(), nullptr, 16);
 		else if(a == "--ready") readyMode = next();
 		else { std::cerr << "usage: rhythm_dsp --boot FILE [--boot-times FILE] [--rom-boot] [--jit] [--frames FILE | --bytes FILE] [--strobe none|irqa|irqb|irqd|pc8|pc8low] [--shi-level] [--hold-full] [--share-ext [--share-from HEX]] [--strobe-whole] [--split-us T] [--probe FROM_US TO_US] [--no-trace] [--core1 FILE] [--wav FILE] [--peek A:ADDR:N] [--watch A:ADDR:N] [--dump A:ADDR:N:FILE] [--mips N] [--spi-hz N] [--mem-words N] [--run-us N] [--out FILE]\n"; return 2; }
 	}
@@ -1048,6 +1050,7 @@ int main(int argc, char** argv)
 		struct Peek { EMemArea area; char name; TWord addr, count; std::vector<TWord> last, atFirst; uint64_t changes = 0; bool watch = false; };
 		std::vector<Peek> peeks;
 		std::vector<std::string> watchLog;
+		std::vector<std::string> c1AtLog; std::map<TWord, uint64_t> c1AtCount;
 		uint64_t watchDropped = 0;
 		TWord lastHcsr = 0xffffffff;
 		int lastShiIpl = -100;
@@ -1129,6 +1132,20 @@ int main(int argc, char** argv)
 			const double target = (t - tStart1) * mips;
 			while(static_cast<double>(c1->dsp.getInstructionCounter()) < target)
 			{
+				if(c1AtPc >= 0 && c1->dsp.getPC().toWord() == static_cast<TWord>(c1AtPc))
+				{
+					const double nowUs = tStart + static_cast<double>(dsp.getInstructionCounter()) / mips;
+					const TWord r0 = c1->dsp.readRegs().r[0].var & 0xffffff;
+					const TWord voice = c1->memory.get(MemArea_Y, 0x1405);
+					if(nowUs >= watchFromUs && (c1AtCount[voice & 0xff]++ % 8) == 0)
+					{
+						std::ostringstream w;
+						w << "C1AT " << static_cast<uint64_t>(nowUs) << " voice " << voice << " r0 " << hex6(r0);
+						for(int k = -2; k <= 2; ++k)
+							w << " x" << k << " " << hex6(c1->memory.get(MemArea_X, (r0 + k) & 0xffffff)) << " y" << k << " " << hex6(c1->memory.get(MemArea_Y, (r0 + k) & 0xffffff));
+						if(c1AtLog.size() < 8000) c1AtLog.push_back(w.str());
+					}
+				}
 				noteShared(c1->dsp, c1->decoder, mirror1, true);
 				c1->dsp.execInterpreter();
 				flushShared(c1->memory, mirror1, dsp, decoder0);
@@ -1738,6 +1755,7 @@ int main(int argc, char** argv)
 				o << "DUMP " << an << ":" << hex6(addr) << " n " << n << " nonzero " << nonzero << "\n";
 			}
 			for(const auto& w : watchLog) o << w << "\n";
+			for(const auto& w : c1AtLog) o << w << "\n";
 			if(watchDropped) o << "WATCH dropped " << watchDropped << "\n";
 			{
 				const auto afterFrames = snapshot();

@@ -123,6 +123,9 @@ high from each command frame to the next data frame: core 0's SHI receive handle
 word from a data word. `pc8low` is the inverse, and `irqa`, `irqb` and `irqd` raise that external interrupt before each
 command frame instead. dsp56300's SHI has no slave-select input, so a slave-select strobe cannot be tried.
 
+`--c1-at PC` logs, from `--watch-from-us` on, every 8th time per voice (Y:0x1405) that core 1 reaches PC: its r0 and
+the X and Y words at r0-2 to r0+2 (`C1AT us voice V r0 R x-2 .. y2 ..`, up to 8,000 lines; DSP state, keep local).
+
 `--disasm-core1 FILE` writes core 1's internal P memory (0x0000–0x1FFF) at the end of the run, disassembled: Novation's
 program, so keep the file local.
 
