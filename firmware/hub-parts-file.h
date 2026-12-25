@@ -99,6 +99,7 @@ static void sc_read_byte(unsigned pos,uint8_t b);
 static int sc_read_done(void);
 static uint8_t sc_stream_byte(unsigned pos);
 static int sc_copy_knobs(void);
+static int sc_copy_title(void);
 static void sc_settings_done(void);
 static void sc_named(void);
 static void sc_fail(void);
@@ -643,7 +644,7 @@ static int hpf_crc_msg(struct hpf_state *f){
 static int hpf_rename(struct hpf_state *f){
     /* "TT_CB Parts PP-GGGG.wav" */
     uint8_t m[4+24];
-    const char *stem=sc_copy_knobs()?"_CB Knobs ":"_CB Parts ";
+    const char *stem=sc_copy_title()?"_CB Title ":sc_copy_knobs()?"_CB Knobs ":"_CB Parts ";
     unsigned t=f->target,p=f->project+1u,g=f->newgen,o=4;
     m[0]=7;m[1]=5;m[2]=f->pack;m[3]=(uint8_t)t;
     if(t>=100)m[o++]=(uint8_t)('0'+t/100u);
@@ -844,6 +845,7 @@ static int hpf_retire_clock_read(void){
     return 0;
 }
 static int sb_guide_active(void);
+static int sb_title_busy(void);
 /* Each frame: stream the current block, or start a load the project change left waiting. */
 static void hpf_poll(void){
     struct hpf_state *f=hpf(0);
@@ -939,11 +941,11 @@ static int hpf_save_request(int rhythm){
     unsigned slot=cb_slot_number;
     const int kit=cb_page==CB_KIT && hub_layout_have();   /* the kit layout rides in the same file */
     if(!direct.connected)return 0;
-    if(sc_armed() || sc_active()){direct_status("Finish Buddy copy first");return 1;}
+    if(sc_armed() || sc_active()){direct_status(sc_copy_title()?"Finish song title first":"Finish Buddy copy first");return 1;}
     if(bs_join_state>=BS_PARTS && bs_join_state<=BS_KNOBS){direct_status("Buddy SAVE in progress");return 1;}
     /* The name editor's SAVE is RAM-only. A Rhythm Save/exit word must not
        start a separate card write behind that modal, or queue a later retry. */
-    if(cb_song_owns_input()){direct_status("Finish naming before SAVE");return 1;}
+    if(cb_song_owns_input() || sb_title_busy()){direct_status("Finish naming before SAVE");return 1;}
     if(!rhythm && !kit && (slot<1 || slot>7 || !hp_plays(slot)))return 0;
     if(!rhythm && !kit && cb_page!=CB_FORMANT && cb_page!=CB_ROLL && cb_page!=CB_BASS && cb_page!=CB_SYNTH && cb_page!=CB_CHORD && cb_page!=CB_FM && cb_page!=CB_ORGAN)return 0;
     struct hp_dir *d=hp_table(0);

@@ -56,6 +56,13 @@ class HubSongBrowser(unittest.TestCase):
     else if(!strcmp(what,"songs_test_guide_page")){
         struct song_native_deps *d=sb_deps(sb());*got=sb_guide(d)?sb_guide_project_page(d->project):-1;
     }
+    else if(!strcmp(what,"songs_test_title_state"))*got=sb_title_ctx.state;
+    else if(!strcmp(what,"songs_test_title_edit"))*got=sb() && sb()->title_edit;
+    else if(!strcmp(what,"songs_test_detail_title_hash")){
+        struct sb_state *s=sb();*got=-1;
+        if(s && s->detail && s->cursor<s->total){struct song_list_row r;sb_native_row(s,&r);
+            uint32_t h=0;for(const char *p=r.name;*p;p++)h=31u*h+(uint8_t)*p;*got=h&0x7fffffffu;}
+    }
     else if(!strcmp(what,"songs_test_copy_result"))*got=sc.stage==SC_DONE?1:sc.stage==SC_PARTIAL?2:sc.stage==SC_REFUSED?3:0;
     else if(!strcmp(what,"songs_test_guide_stage")){
         struct sb_manual_guide *g=sb_guide(sb_deps(sb()));*got=g?g->stage:0;
@@ -1150,6 +1157,161 @@ class HubSongBrowser(unittest.TestCase):
             c.fm1_tap("SEL");c.pump(3500)
             self.assertEqual(c.fm1_value("songs_test_guide_stage"),20 if full else 14)
         return rows,files
+
+    def title_fixture(self):
+        c = self.c
+        c.card.accept_writes = True
+        c.rhythm.apply_project(5); c._hub_in([0xcf, 5]); c.pump(1200)
+        native = bytearray(project("Native", [3]+[0]*7))
+        native[8:12] = (1).to_bytes(4, "little")
+        c.card.projects = {5: ("Native", bytes(native))}
+        entries = c.card.entries
+        c.card.entries = lambda kind, pack: [(5, "Native")] if (kind, pack) == (3, 7) else entries(kind, pack)
+        self.open_songs()
+        c.fm1_tap("SEL"); c.fm1_tap("EDIT"); c.pump(1800)
+        self.assertEqual(c.fm1_value("songs_test_dep_ready"), 1)
+        return bytes(native)
+
+    def test_native_title_saved_explicitly_and_cold_read(self):
+        c = self.c
+        native = self.title_fixture()
+        original = dict(c.card.samples)
+        c.fm1_turn("K4", -1); c.pump(100)
+        self.assertEqual(c.fm1_value("songs_test_title_edit"), 1)
+        c._hub_in([0xaf,75,1]);c.pump(200)
+        self.assertFalse(c.card.writes, "remote Buddy SAVE cannot bypass title editor")
+        c.fm1_tap("SEL"); c.fm1_tap("SEL")
+        self.assertFalse(c.card.writes)
+        c.fm1_tap("SAVE"); c.pump(4000)
+        titles = [v for v in c.card.samples.values() if "CB Title 06-0001.wav" in v[0]]
+        self.assertEqual(len(titles), 1, "explicit title saved in free PCM slot")
+        self.assertTrue(all(c.card.samples[k] == v for k,v in original.items()))
+        self.assertEqual(c.card.projects[5][1], native)
+        self.assertEqual(c.fm1_value("songs_test_copy_result"), 1)
+        slot = next(k for k,v in c.card.samples.items() if v == titles[0])
+        self.assertNotEqual(slot, 3, "never fill a missing native sample reference")
+        raw = titles[0][1]
+        self.assertEqual(raw[36:44], b"cbnm" + (80).to_bytes(4, "little"))
+        self.assertEqual(raw[44:52], b"CBN1" + bytes((1, 7, 5, 2)))
+        self.assertEqual(raw[52:56], crc32(native).to_bytes(4, "little"))
+        self.assertEqual(raw[56:58], b"AA")
+        self.assertFalse(any(raw[58:120]))
+        self.assertEqual(raw[120:124], crc32(raw[44:120]).to_bytes(4, "little"))
+        self.assertEqual(raw[124:132], b"data" + (4800).to_bytes(4, "little"))
+        self.assertFalse(any(raw[132:]))
+        self.assertIn((5, 7, slot), c.card.reads)
+        self.assertFalse(c.card.session)
+
+        # Real cold host, not an in-RAM draft. The LCD detail row uses the
+        # title only when the complete marker and native CRC verify.
+        fresh = Chain(self.host, {}, card=CARD, hub=True)
+        self.addCleanup(fresh.close)
+        fresh.card.samples = dict(c.card.samples)
+        fresh.card.projects = dict(c.card.projects)
+        fresh.pump(1500); fresh.rhythm.apply_project(5); fresh._hub_in([0xcf, 5]); fresh.pump(1200)
+        fresh._hub_in([0xfc]);fresh.pump(100)
+        self.c = fresh
+        self.open_songs()
+        fresh.fm1_tap("SEL"); fresh.fm1_tap("EDIT"); fresh.pump(2500)
+        self.assertEqual(fresh.fm1_value("songs_test_title_state"), 2,
+                         f"state={fresh.fm1_value('songs_state')} error={fresh.fm1_value('songs_error')} pack={fresh.fm1_value('songs_pack')} slot={fresh.fm1_value('songs_project')} reads={fresh.card.reads}")
+        self.assertEqual(fresh.fm1_value("songs_test_detail_title_hash"), title_hash("AA"))
+        self.assertFalse(fresh.card.writes)
+        self.assertIn((5, 7, slot), fresh.card.reads)
+        # Existing marker cannot be replaced by repeating the name action.
+        fresh.fm1_turn("K4", -1); fresh.pump(100)
+        self.assertEqual(fresh.fm1_value("songs_test_title_edit"), 0)
+        fresh.fm1_tap("HOME"); fresh.pump(100)
+        self.assertFalse(fresh.card.writes)
+        # Corrupt the title itself while the file service returns a correct
+        # transport CRC. Embedded record CRC must refuse the altered title.
+        corrupted = bytearray(raw); corrupted[56] = ord("B")
+        fresh.card.samples[slot] = (titles[0][0], bytes(corrupted))
+        self.open_songs()
+        fresh.fm1_tap("SEL"); fresh.fm1_tap("EDIT"); fresh.pump(2500)
+        self.assertEqual(fresh.fm1_value("songs_test_title_state"), 3)
+        self.assertEqual(fresh.fm1_value("songs_test_detail_title_hash"), title_hash("Native"))
+        fresh.fm1_tap("HOME");fresh.pump(100)
+        fresh.card.samples[slot] = titles[0]
+        fresh.card.samples[127] = ("127_CB Title 06-0001.wav", raw)
+        self.open_songs()
+        fresh.fm1_tap("SEL"); fresh.fm1_tap("EDIT"); fresh.pump(2800)
+        self.assertEqual(fresh.fm1_value("songs_test_title_state"), 3)
+        self.assertEqual(fresh.fm1_value("songs_test_detail_title_hash"), title_hash("Native"))
+        fresh.fm1_tap("HOME"); fresh.pump(100)
+        del fresh.card.samples[127]
+        # Change the project *during* the marker read, after the first
+        # native read passed. The second native read must refuse AA.
+        changed = bytearray(native); changed[pattern_offset(0,0)+3*8+2] ^= 1
+        answer = fresh.card.answer
+        switched = []
+        def change_during_title(msg):
+            replies = answer(msg)
+            if msg[:8] == FILES+[1] and msg[16:20] == [5,7,slot,2] and not switched:
+                fresh.card.projects[5] = ("Native", bytes(changed))
+                switched.append(True)
+            return replies
+        fresh.card.answer = change_during_title
+        self.open_songs()
+        fresh.fm1_tap("SEL"); fresh.fm1_tap("EDIT"); fresh.pump(4000)
+        self.assertTrue(switched)
+        self.assertEqual(fresh.fm1_value("songs_test_title_state"), 3)
+        self.assertEqual(fresh.fm1_value("songs_test_detail_title_hash"), title_hash("Native"))
+        self.assertFalse(fresh.card.writes)
+
+    def test_native_title_refuses_stale_native_full_card_or_cancel(self):
+        c = self.c
+        for fault in ("native", "full", "cancel"):
+            with self.subTest(fault=fault):
+                native = self.title_fixture()
+                initial = dict(c.card.samples)
+                c.fm1_turn("K4", -1); c.pump(100); self.assertEqual(c.fm1_value("songs_test_title_edit"), 1); c.fm1_tap("SEL")
+                if fault == "native":
+                    changed = bytearray(native)
+                    changed[pattern_offset(0,0)+3*8+2] ^= 1
+                    c.card.projects[5] = ("Native", bytes(changed))
+                elif fault == "full":
+                    for slot in range(128):
+                        c.card.samples.setdefault(slot, (f"{slot:02}_Other.wav", b"not overwritten"))
+                if fault == "cancel":
+                    c.fm1_tap("HOME"); c.pump(100)
+                    self.assertFalse(c.card.writes)
+                else:
+                    c.fm1_tap("SAVE"); c.pump(4000)
+                    self.assertFalse(c.card.writes)
+                    self.assertEqual(c.fm1_value("songs_test_title_state") if fault=="native" else c.fm1_value("songs_test_copy_result"), 3)
+                    self.assertTrue(all(c.card.samples[k] == v for k,v in initial.items()))
+                c.fm1_tap("HOME"); c.pump(100)
+                c.card.samples = initial
+
+    def test_native_title_prewrite_rechecks_pack_and_free_slot(self):
+        for fault in ("pack", "occupied"):
+            with self.subTest(fault=fault):
+                self.c.close(); self.setUp()
+                c = self.c
+                self.title_fixture()
+                original = dict(c.card.samples)
+                answer = c.card.answer
+                lists = []
+                def intervene(msg, c=c, answer=answer, lists=lists, fault=fault):
+                    if msg == FILES + [11,5,7,2,247]:
+                        lists.append(True)
+                        if len(lists) == 2 and fault == "occupied":
+                            c.card.samples[4] = ("04_New.wav", b"preserve")
+                        replies = answer(msg)
+                        if len(lists) == 2 and fault == "pack":
+                            c.rhythm.pack = 12
+                        return replies
+                    return answer(msg)
+                c.card.answer = intervene
+                c.fm1_turn("K4", -1); c.pump(100); c.fm1_tap("SEL"); c.fm1_tap("SAVE"); c.pump(4000)
+                self.assertGreaterEqual(len(lists), 2)
+                self.assertFalse(c.card.writes)
+                self.assertTrue(all(c.card.samples[k] == v for k,v in original.items()))
+                self.assertEqual(c.fm1_value("songs_test_copy_result"), 3)
+                if fault == "occupied":
+                    self.assertEqual(c.card.samples[4], ("04_New.wav", b"preserve"))
+                self.assertFalse(c.card.session)
 
     def test_native_save_as_guide_checks_actual_destination_bytes_without_writing(self):
         c=self.c

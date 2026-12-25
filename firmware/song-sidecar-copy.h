@@ -3,6 +3,7 @@
  * No native writes or implied applied-song proof. Source PCM is immutable:
  * retain both validated archives in leased pages before opening a write.
  * A/B may share the exact verified take WAVs in this pack. */
+#include "song-title-record.h"
 enum { SC_OFF, SC_ARM, SC_SETTINGS, SC_LIST, SC_SOURCE, SC_TAKE,
        SC_PREWRITE_SETTINGS, SC_PREWRITE_LIST, SC_OPEN_SETTINGS, SC_WRITE,
        SC_VERIFY_SETTINGS, SC_VERIFY_LIST, SC_READBACK, SC_FINAL,
@@ -14,7 +15,7 @@ struct sc_file {
     uint32_t crc;
 };
 static struct {
-    uint8_t stage,pack,source,dest,which,take,bad,cancelled,confirmed,started,sealing;
+    uint8_t stage,pack,source,dest,which,take,bad,cancelled,confirmed,started,sealing,title;
     uint8_t src_id[2],src_count[2],dst_id[2],dst_count[2];
     uint16_t src_gen[2],dst_gen[2],cursor;
     struct sc_file file[2];
@@ -34,7 +35,7 @@ static uint16_t sc_next(unsigned page){return (uint16_t)track_pcm[page][0];}
 static void sc_clear_pages(void){
     for(unsigned i=0;i<2;i++){
         uint16_t p=sc.file[i].head;
-        while(p!=HP_NONE){uint16_t next=sc_next(p);hp_give(p);p=next;}
+        while(p!=HP_NONE){uint16_t next=sc.title?HP_NONE:sc_next(p);hp_give(p);p=next;}
         sc.file[i].head=sc.file[i].tail=HP_NONE;
     }
 }
@@ -51,6 +52,7 @@ static void sc_finish(unsigned stage,const char *msg){
     sc_status(stage,msg);
 }
 static void sc_fail(void){
+    if(sc.title){sc_finish(sc.started?SC_PARTIAL:SC_REFUSED,sc.started?"Title write unverified":"Title save refused");return;}
     sc_finish(sc.started?SC_PARTIAL:SC_REFUSED,sc.confirmed==2?
         "Buddy pair not verified":sc.confirmed?"Parts copied; knobs unverified":
         sc.started?"Buddy copy unverified":"Buddy copy refused");
@@ -93,7 +95,23 @@ static int sc_ci(const uint8_t *s,const char *literal,unsigned n){
     return 1;
 }
 static int sc_digit(uint8_t c){return c>='0' && c<='9';}
+/* Match this project's title family. A malformed locator is still a conflict. */
+static unsigned st_locator(unsigned id,const uint8_t *s,unsigned len,unsigned project){
+    while(len && !s[len-1])len--;
+    unsigned i=0,prefix=0;
+    while(i<len && sc_digit(s[i])){if(i<4)prefix=prefix*10u+s[i]-'0';i++;}
+    unsigned bad=0;
+    if(i && i<len && s[i]=='_'){bad=i>3 || prefix!=id;s+=i+1;len-=i+1;}
+    if(len<11 || !sc_ci(s,"CB Title ",9) || !sc_digit(s[9]) || !sc_digit(s[10]) ||
+       (s[9]-'0')*10u+s[10]-'0'!=project+1u)return 0;
+    return !bad && len==20 && sc_ci(s+11,"-0001.wav",9)?1u:2u;
+}
 static void sc_name(unsigned id,const uint8_t *s,unsigned len){
+    if(sc.title){
+        unsigned match=st_locator(id,s,len,sc.dest);
+        if(match){sc.dst_count[0]++;sc.dst_id[0]=(uint8_t)id;if(match!=1)sc.bad=1;}
+        return;
+    }
     while(len && !s[len-1])len--;
     unsigned i=0,prefix=0;
     while(i<len && sc_digit(s[i])){if(i<4)prefix=prefix*10u+s[i]-'0';i++;}
@@ -143,10 +161,28 @@ static void sc_start_write(void){
     struct hpf_state *f=hpf(0);
     f->target=sc.file[sc.which].target;f->newgen=sc.file[sc.which].gen;
     f->size=sc.file[sc.which].size;f->phase=HPF_BEGIN;
-    sc_status(SC_WRITE,sc.which?"Copying Buddy knobs":"Copying Buddy parts");
+    sc_status(SC_WRITE,sc.title?"Saving song title":sc.which?"Copying Buddy knobs":"Copying Buddy parts");
     direct_begin(DR_PART_WRITE);
 }
 static void sc_list_done(void){
+    if(sc.title){
+        unsigned slot=sc.file[0].target;
+        if(sc.bad || !sc_binding()){sc_fail();return;}
+        if(sc.stage==SC_LIST){
+            if(sc.dst_count[0]){sc_fail();return;}
+            for(slot=0;slot<128 && ((direct.seen[slot/8]|sc.refs[slot/8])&(1u<<(slot%8)));slot++){}
+            if(slot>=128){sc_fail();return;}
+            sc.file[0].target=(uint8_t)slot;
+            sc.stage=SC_PREWRITE_SETTINGS;direct_begin(DR_PART_SETTINGS);return;
+        }
+        if(sc.stage==SC_PREWRITE_LIST && !sc.dst_count[0] && !(direct.seen[slot/8]&(1u<<(slot%8)))){
+            sc.stage=SC_OPEN_SETTINGS;direct_begin(DR_PART_SETTINGS);return;
+        }
+        if(sc.stage==SC_VERIFY_LIST && sc.dst_count[0]==1 && sc.dst_id[0]==slot){
+            sc_status(SC_READBACK,"Verifying saved title");direct_begin(DR_PART_READ);return;
+        }
+        sc_fail();return;
+    }
     if(sc.stage==SC_LIST){
         if(sc.bad || !sc_binding() || !sc.src_count[0] || !sc.src_count[1] || sc.dst_count[0] || sc.dst_count[1]){sc_fail();return;}
         unsigned slot=0;
@@ -178,6 +214,7 @@ static void sc_settings_done(void){
     case SC_OPEN_SETTINGS:sc_start_write();return;
     case SC_VERIFY_SETTINGS:sc.stage=SC_VERIFY_LIST;direct_begin(DR_PART_LIST);return;
     case SC_FINAL:
+        if(sc.title){sc_finish(SC_DONE,"Song title saved");return;}
         if(sc.sealing){
             if(sc.which==1){sc_finish(SC_DONE,"Buddy parts + knobs copied");return;}
             sc.which=1;sc.stage=SC_VERIFY_SETTINGS;direct_begin(DR_PART_SETTINGS);return;
@@ -226,6 +263,7 @@ static uint32_t sc_u32(const struct sc_file *v,unsigned pos){
     uint32_t n=0;for(unsigned i=0;i<4;i++)n|=(uint32_t)sc_at(v,pos+i)<<(i*8u);return n;
 }
 static uint8_t sc_stream_byte(unsigned pos){
+    if(sc.title)return st_byte((const struct st_record *)track_pcm[sc.file[0].head],pos);
     if(!pos)sc.cursor=sc.file[sc.which].head;
     else if(!(pos%SC_PAGE_BYTES))sc.cursor=sc_next(sc.cursor);
     return ((uint8_t *)track_pcm[sc.cursor])[2+pos%SC_PAGE_BYTES];
@@ -293,7 +331,31 @@ static void sc_named(void){
     sc.stage=SC_VERIFY_SETTINGS;direct_begin(DR_PART_SETTINGS);
 }
 
-static int sc_copy_knobs(void){return sc_active() && sc.which==1;}
+static int sc_copy_knobs(void){return sc_active() && !sc.title && sc.which==1;}
+static int sc_copy_title(void){return sc_active() && sc.title;}
+/* The caller froze a title and exact native CRC after inspection. No occupied
+ * marker is replaced. All write stages share the existing copy lease. */
+static int sc_title_start(unsigned pack,unsigned project,const uint8_t *crc,const uint8_t *refs,const char *name,unsigned n){
+    if(sc_active() || !pack || project>=64 || !song_name_valid(name,n,1))return 0;
+    memset(&sc,0,sizeof sc);sc.title=1;sc.pack=(uint8_t)pack;sc.dest=(uint8_t)project;
+    for(unsigned i=0;i<2;i++)sc.file[i].head=sc.file[i].tail=HP_NONE;
+    if(!sc_binding() || direct.job!=DR_IDLE || direct.quiet || direct.close_pending ||
+       hpf_busy() || ks_saving() || rs_busy())return 0;
+    struct hpf_state *f=hpf(1);
+    if(!f)return 0;
+    uint16_t p=hp_lease();
+    if(p==HP_NONE){f->phase=HPF_IDLE;hpf_release();return 0;}
+    sc.file[0].head=sc.file[0].tail=p;
+    /* The single record page does not use sc's linked-page prefix. Release
+       it specially; the byte generator keeps the other 4.8 KiB silent. */
+    struct st_record *r=(struct st_record *)track_pcm[p];st_init(r,pack,project,crc,name,n);
+    sc.file[0].gen=1;sc.file[0].size=ST_SIZE;
+    memcpy(sc.refs,refs,16);  /* do not fill a missing native sample reference */
+    uint32_t sum=~0u;for(unsigned i=0;i<ST_SIZE;i++)sum=cb_crc32_byte(sum,st_byte(r,i));
+    sc.file[0].crc=~sum;
+    f->phase=HPF_SAVE_SETTINGS;f->pack=sc.pack;f->project=sc.dest;
+    sc_status(SC_SETTINGS,"Checking title destination");direct_begin(DR_PART_SETTINGS);return 1;
+}
 static void sc_started_write(void){sc.started=1;}
 static int sc_poll_guard(void){
     if(direct.job<DR_PART_SETTINGS || direct.job>DR_PART_WRITE){sc_fail();return 1;}

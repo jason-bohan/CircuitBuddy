@@ -455,3 +455,32 @@ clock edge stops subsequent writes. A partial or unverified copy is not
 a complete song; it is never automatically retried. Back up disposable
 media before a physical check. Simulator/hub evidence is separate from
 native SAVE and physical powered-dock acceptance.
+
+### First durable title on the Rhythm card
+
+On the paired FM-1 Songs screen, stop the Rhythm, select its confirmed current
+saved project, SEL then EDIT Inspect. With no existing title record, turn
+K4 left to open the name editor. SELECT/SEL adds characters, K1 moves the
+insertion point, K2 changes the character bank, SEQ backspaces and HOME cancels.
+SAVE explicitly writes the name (1–64 UTF-8 bytes). It first re-reads the
+exact saved native project, then checks the active pack and an empty PCM slot
+before using the existing verified file writer. Slots referenced by the selected
+native project are excluded even when the sample is missing. It never modifies or saves
+the native project, overwrites an existing title, or starts playback.
+
+The reserved `CB Title PP-0001.wav` is a silent 48 kHz mono WAV containing
+a fixed `cbnm` chunk: CBN1, version 1, card pack index, zero-based project
+slot, title byte length, observed native CRC32, 64 bytes of padded UTF-8,
+and CRC32 of that record. The write requires an exact named-slot readback
+and final pack check. On a later inspection the complete title file is
+read again and the native file is re-read after the marker. Only its matching
+native file CRC, binding, record CRC and format allow the name to appear in the detail header. Missing, ambiguous,
+corrupt or stale title records never replace the native directory label.
+The title is hidden from Buddy playable sample lists. One free PCM slot
+is needed; no marker is automatically reclaimed or overwritten.
+
+This first-title route is **not** a library UUID, full revision/manifest,
+native SAVE, or proof of hardware behavior. The list/search still uses
+native directory titles; a new native SAVE with different bytes invalidates
+the old marker. Safe revision/rename, cross-pack title search, full
+publication, physical Save As, and complete restore remain separate work.

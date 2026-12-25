@@ -217,7 +217,7 @@ static int lib_state_name(const uint8_t *s,unsigned n){
     if(i && i<n && s[i]=='_'){s+=i+1;n-=i+1;}
     if(n<4 || !lib_ci(s+n-4,".wav",4))return 0;
     n-=4;
-    if(n==16 && (lib_ci(s,"CB Parts ",9)||lib_ci(s,"CB Knobs ",9))){
+    if(n==16 && (lib_ci(s,"CB Parts ",9)||lib_ci(s,"CB Knobs ",9)||lib_ci(s,"CB Title ",9))){
         if(!lib_digit(s[9]) || !lib_digit(s[10]) || s[11]!='-')return 0;
         unsigned project=(s[9]-'0')*10u+s[10]-'0',gen=0;
         for(i=12;i<16;i++){
