@@ -728,7 +728,9 @@ static void hpf_settings_done(void){
     if(f && f->phase==HPF_FINAL_SETTINGS){
         if(!hpf_confirm_valid(f)){hpf_unverified();return;}
         direct_end();direct.quiet=plat_ms()+250;hpf_release();
-        direct_status("Parts saved to Rhythm");cb_dirty=1;return;
+        if(bs_join_state==BS_PARTS || bs_join_state==BS_PARTS_STOPPED)bs_join_parts_done();
+        else {direct_status("Parts saved to Rhythm");cb_dirty=1;}
+        return;
     }
     if(f && f->phase==HPF_CONFIRM_SETTINGS){
         if(!hpf_confirm_valid(f)){hpf_unverified();return;}
@@ -803,6 +805,7 @@ static void hpf_reply(const uint8_t *h,unsigned n){
 static int hpf_retire_clock_read(void){
     struct hpf_state *f=hpf(0);
     if(!f || !lib_playing())return 0;
+    bs_join_stop_pending();
     if(f->phase>=HPF_LOAD_SETTINGS && f->phase<=HPF_READING){hpf_pause_recall(f);return 1;}
     if(f->phase>=HPF_SAVE_SETTINGS && f->phase<=HPF_BEGIN){hpf_stop_save();return 1;}
     if(f->phase>=HPF_CONFIRM_SETTINGS){hpf_unverified();return 1;}
@@ -901,6 +904,7 @@ static int hpf_save_request(int rhythm){
     unsigned slot=cb_slot_number;
     const int kit=cb_page==CB_KIT && hub_layout_have();   /* the kit layout rides in the same file */
     if(!direct.connected)return 0;
+    if(bs_join_state>=BS_PARTS && bs_join_state<=BS_KNOBS){direct_status("Buddy SAVE in progress");return 1;}
     /* The name editor's SAVE is RAM-only. A Rhythm Save/exit word must not
        start a separate card write behind that modal, or queue a later retry. */
     if(cb_song_owns_input()){direct_status("Finish naming before SAVE");return 1;}
@@ -921,4 +925,37 @@ static int hpf_save_request(int rhythm){
     return 1;
 }
 
+/* A deliberate Songs SAVE is not native SAVE. Require an already loaded
+   matching project and known knob rows; never synthesize missing take audio.
+   Acquire both snapshots before opening either file writer. */
+static void hpf_join_save(unsigned pack,unsigned project){
+    if(bs_join_state>=BS_PARTS && bs_join_state<=BS_KNOBS)return;
+    if(!direct.connected || !direct.have_pack || !direct.known_project || direct.parts_parked ||
+       direct.pack!=pack || direct.project!=project){
+        bs_join_status(BS_REFUSED,"Select the active Rhythm project");return;
+    }
+    if(!ks_same_project() || !ks_rows_observed || bp_sounding() || bp_tails()){
+        bs_join_status(BS_REFUSED,"Load Buddy Play presets first");return;
+    }
+    if(lib_playing() || cb_record || track_capture || (hf_ext.ext&HF_EXT_ARP_PENDING) ||
+       direct.job!=DR_IDLE || direct.close_pending || bp_ks.retry || hpf_busy() ||
+       (hpf(0) && hpf(0)->load_pending)){
+        bs_join_status(BS_REFUSED,"Stop and finish recall first");return;
+    }
+    struct hp_dir *d=hp_table(0);
+    if(d && d->rec_state!=HP_IDLE){bs_join_status(BS_REFUSED,"Finish recording first");return;}
+    for(unsigned i=0;i<6;i++)if(track_kind[i]==3 &&
+        ((track_clips[i].frames && !track_clips[i].ref[0]) || (track_clips[i].ref[3]&TAKE_REF_PENDING))){
+        bs_join_status(BS_REFUSED,"Save assigned takes first");return;
+    }
+    if(!ks_capture_snapshot()){bs_join_status(BS_REFUSED,"Not enough track RAM");return;}
+    struct hpf_state *f=hpf(1);
+    if(!f || !hpf_capture_snapshot(f)){
+        if(f)hpf_release();
+        bp_store_drop_snapshot();bs_join_status(BS_REFUSED,"Not enough track RAM");return;
+    }
+    f->phase=HPF_SAVE_SETTINGS;f->pack=(uint8_t)pack;f->project=(uint8_t)project;
+    bs_join_status(BS_PARTS,"Saving frozen Buddy parts");
+    if(direct.quiet)f->load_pending=3;else direct_begin(DR_PART_SETTINGS);
+}
 static int hpf_save_pressed(void){return hpf_save_request(0);}

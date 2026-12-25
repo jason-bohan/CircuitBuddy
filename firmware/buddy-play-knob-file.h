@@ -84,6 +84,27 @@ static uint8_t ks_snapshot_byte(unsigned k,unsigned b){
     unsigned pos=k*BP_SESSION_BYTES+b,i=pos/KS_SNAPSHOT_PAGE;
     return i<ks_snapshot_pages()?((const uint8_t *)track_pcm[ks_snapshot_page(i)])[pos%KS_SNAPSHOT_PAGE]:0;
 }
+/* Explicit Songs SAVE shares the existing two verified writers. Only the
+   coordinator's small state is permanent; both snapshots lease pool pages. */
+enum { BS_NONE, BS_PARTS, BS_PARTS_STOPPED, BS_WAIT_KNOBS, BS_KNOBS,
+       BS_DONE, BS_PARTS_ONLY, BS_FAILED, BS_REFUSED };
+static uint8_t bs_join_state,ks_rows_observed;
+/* Playback readiness is cleared when leaving Buddy Play, but the rows
+   still belong to the bound project. Track independent recall evidence. */
+static void bs_join_status(unsigned state,const char *status){
+    bs_join_state=(uint8_t)state;direct_status(status);cb_dirty=1;
+}
+static void bs_join_stop_pending(void){
+    if(bs_join_state==BS_PARTS){
+        bp_store_drop_snapshot();bs_join_status(BS_PARTS_STOPPED,"Buddy SAVE stopping after parts");
+    }else if(bs_join_state==BS_WAIT_KNOBS){
+        bp_store_drop_snapshot();bs_join_status(BS_PARTS_ONLY,"Parts saved; knobs not saved");
+    }
+}
+static void bs_join_parts_done(void){
+    if(bs_join_state==BS_PARTS)bs_join_status(BS_WAIT_KNOBS,"Parts saved; checking knobs");
+    else if(bs_join_state==BS_PARTS_STOPPED)bs_join_status(BS_PARTS_ONLY,"Parts saved; knobs not saved");
+}
 static int ks_row_set(unsigned k){return (ks_snapshot_byte(k,BP_SESSION_CORE_BYTES-1)&128u)!=0;}
 
 /* ---- listing: "NN_CB Knobs PP-GGGG.wav" for the loaded project ---- */
@@ -140,7 +161,10 @@ static void bp_store_settings_done(void){
         if(bp_ks.verify!=KS_CONFIRM || !ks_same_project() || lib_playing()){ks_unverified();return;}
         bp_ks.verify=bp_ks.retry=0;bp_ks.phase=KS_BEGIN;
         direct_end();direct.quiet=plat_ms()+250;
-        direct_status("Knobs saved to Rhythm");cb_dirty=1;return;
+        ks_rows_observed=1;
+        if(bs_join_state==BS_KNOBS)bs_join_status(BS_DONE,"Buddy parts + knobs saved");
+        else {direct_status("Knobs saved to Rhythm");cb_dirty=1;}
+        return;
     }
     if(!ks_same_project()){
         if(bp_ks.verify==KS_CONFIRM)ks_unverified();
@@ -163,7 +187,7 @@ static void ks_stop_save(void){
    decoded rows or fall back to defaults just because transport started. */
 static void bp_store_defer_read(void){
     direct_end();direct.quiet=plat_ms()+250;
-    memset(bp_session_knobs,0,sizeof bp_session_knobs);
+    memset(bp_session_knobs,0,sizeof bp_session_knobs);ks_rows_observed=0;
     direct.bp_ready=0;bp_ks.retry=2;
     direct_status("Stop Rhythm to load knobs");cb_dirty=1;
 }
@@ -192,9 +216,9 @@ static int bp_store_names_done(void){
         return 0;
     }
     if(bp_ks.loaded==1 && bp_ks.pack==direct.pack && bp_ks.project==direct.project)return 0;
-    bp_ks.pack=direct.pack;bp_ks.project=direct.project;bp_ks.loaded=1;bp_ks.verify=bp_ks.retry=0;
+    bp_ks.pack=direct.pack;bp_ks.project=direct.project;bp_ks.loaded=1;bp_ks.verify=bp_ks.retry=0;ks_rows_observed=0;
     if(bp_ks.slot[0]==KS_NONE){
-        memset(bp_session_knobs,0,sizeof bp_session_knobs);   /* a project without a file: defaults */
+        memset(bp_session_knobs,0,sizeof bp_session_knobs);ks_rows_observed=1;   /* confirmed absent */
         return 0;
     }
     bp_ks.retry=1;bp_ks.tried=0;   /* started from bp_store_poll, once the link is quiet */
@@ -251,7 +275,7 @@ static int bp_store_read_done(void){
         return 1;
     }
     direct_end();
-    direct.bp_ready=1;
+    direct.bp_ready=1;ks_rows_observed=1;
     direct_status("Saved knobs loaded");
     return 1;
 }
@@ -431,6 +455,7 @@ static void bp_store_reply(const uint8_t *h,unsigned n){
 }
 /* This gate can run at a realtime edge without advancing a write. */
 static int bp_store_clock_gate(void){
+    if(lib_playing())bs_join_stop_pending();
     if((direct.job==DR_KNOB_LIST || (direct.job==DR_KNOB_READ && bp_ks.verify) ||
        (direct.job==DR_IDLE && bp_ks.retry && bp_ks.verify) ||
        (direct.job==DR_KNOB_WRITE && bp_ks.phase==KS_BEGIN)) && lib_playing()){
@@ -440,6 +465,23 @@ static int bp_store_clock_gate(void){
 }
 /* Each frame: stream the data block as room allows, or start a pending read. */
 static void bp_store_poll(void){
+    if(bs_join_state==BS_PARTS || bs_join_state==BS_PARTS_STOPPED){
+        if(bs_join_state==BS_PARTS && (!ks_same_project() || lib_playing() || !ks_snapshot_pages()))
+            bs_join_stop_pending();
+        if(hpf_busy())return;
+        bp_store_drop_snapshot();bs_join_status(BS_FAILED,"Buddy SAVE: parts unverified");
+    }else if(bs_join_state==BS_WAIT_KNOBS){
+        if(!ks_same_project() || lib_playing() || !ks_snapshot_pages() || direct.job!=DR_IDLE){
+            bp_store_drop_snapshot();bs_join_status(BS_PARTS_ONLY,"Parts saved; knobs not saved");return;
+        }
+        if(direct.quiet || direct.close_pending)return;
+        bs_join_status(BS_KNOBS,"Saving frozen Buddy knobs");
+        bp_ks.verify=0;bp_ks.phase=KS_SAVE_SETTINGS;
+        direct_begin(DR_KNOB_LIST);return;
+    }else if(bs_join_state==BS_KNOBS && direct.job!=DR_KNOB_LIST && direct.job!=DR_KNOB_READ &&
+       direct.job!=DR_KNOB_WRITE && !bp_ks.retry){
+        bs_join_status(BS_PARTS_ONLY,"Parts saved; knobs unverified");
+    }
     if(ks_snapshot_pages() && direct.job!=DR_KNOB_LIST && direct.job!=DR_KNOB_WRITE &&
        !(bp_ks.verify && (direct.job==DR_KNOB_READ || (direct.job==DR_IDLE && bp_ks.retry)))){
         bp_store_drop_snapshot();bp_ks.verify=bp_ks.retry=0;
@@ -498,11 +540,12 @@ static void bp_store_failed(enum direct_job job){
         memset(bp_session_knobs,0,sizeof bp_session_knobs);
         if(!bp_ks.tried && bp_ks.slot[1]!=KS_NONE){bp_ks.tried=1;bp_ks.retry=1;return;}
         direct.bp_ready=1;
-        direct_status("Knob file unreadable: defaults");
+        ks_rows_observed=0;direct_status("Knob file unreadable: defaults");
     }else bp_store_drop_snapshot();
 }
 /* SAVE on the Buddy Play page. */
 static void bp_store_save(void){
+    if(bs_join_state>=BS_PARTS && bs_join_state<=BS_KNOBS){direct_status("Buddy SAVE in progress");return;}
     if(!direct.connected || direct.bp_ready!=2){direct_status("Turn PRESETS first");return;}
     if(!ks_same_project()){
         direct_status("Reload the Rhythm project to save");return;

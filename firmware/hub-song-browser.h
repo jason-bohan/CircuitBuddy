@@ -13,7 +13,7 @@
 enum { SB_WAIT=1, SB_READING, SB_READY, SB_FAILED, SB_CLOSING, SB_QUERY_MAX=24 };
 struct sb_state {
     uint8_t phase,kind,pack,rows,expected,last,error;
-    uint8_t detail:1,all:1,draft_all:1,verify:1;
+    uint8_t detail:1,all:1,draft_all:1,verify:1,joined:1;
     uint8_t packs[4],seen[4],id[4];
     uint16_t page,cursor,total,wait_at,filter_page,label_page,deps_page;
     char name[4][49],query[SB_QUERY_MAX+1];
@@ -105,6 +105,7 @@ static void sb_direct_fail(void){struct song_native_deps *d=sb_deps(sb());sb_fai
 static void sb_context_changed(void){
     struct sb_state *s=sb();
     if(!s)return;
+    if(s->joined)bs_join_stop_pending();
     sb_filter_release(s);sb_label_release(s);sb_deps_release(s);sb_end_read();
     s->rows=s->total=s->detail=0;s->phase=SB_CLOSING;
     app_redraw();
@@ -201,6 +202,7 @@ static enum direct_job sb_save_job(struct sb_manual_guide *g){
 static void sb_poll(void){
     struct sb_state *s=sb();
     if(!s || s->phase==SB_CLOSING)return;
+    if(s->joined)return; /* actual writers own transport and verification */
     if(s->phase==SB_FAILED){
         /* The USB edge retires the read before the LED receives FA/FB.
          * Refresh only the refusal guidance as transport evidence settles;
@@ -805,11 +807,13 @@ static int sb_input(uint32_t buttons,uint32_t push,int sel,int k1,int k2){
     if(s->filter_page!=HP_NONE){sb_filter_input(s,push,sel,k1,k2,k3);return 1;}
     if(push&(1u<<B_HOME)){sb_context_changed();return 1;}
     if(push&(1u<<B_SEQ)){
+        if(s->joined){sb_context_changed();return 1;}
         if(s->detail && sb_guide(sb_deps(s)))sb_context_changed();
         else if(s->detail){sb_end_read();sb_deps_release(s);s->detail=0;s->phase=SB_READY;app_redraw();}
         else sb_context_changed();
         return 1;
     }
+    if(s->joined)return 1;
     if(s->phase==SB_FAILED){
         if(push&(1u<<B_SEL)){sb_queue(s,2,s->pack,0,0);sb_poll();}
         return 1;
@@ -823,7 +827,9 @@ static int sb_input(uint32_t buttons,uint32_t push,int sel,int k1,int k2){
         else if(sb_deps(s) && sb_deps(s)->ready){
             struct song_native_deps *d=sb_deps(s);
             unsigned count=snd_count(d);
-            if(k4>0)sb_save_begin(s,d);
+            if((push&(1u<<B_SAVE)) && !d->scan_mode){
+                s->joined=1;hpf_join_save(d->pack,d->project);app_redraw();
+            }else if(k4>0)sb_save_begin(s,d);
             else if(k3>0)sb_guide_begin(d);
             else if(k2){
                 if(k2<0){sb_scan_release(d);d->scan_mode=d->scan_error=0;d->check_state=0;}
@@ -1103,6 +1109,16 @@ static void sb_native_detail(const struct sb_state *s){
     const struct song_native_deps *d=sb_deps(s);
     if(!d){song_list_footer(s->error==8?"Track RAM full":"EDIT Inspect","Open blocked",P_WARN);return;}
     if(sb_guide(d)){sb_guide_detail(s,d,sb_guide(d));return;}
+    if(s->joined){
+        sb_named_header(s,"Buddy SAVE",P_LILAC);
+        for(unsigned i=0;i<5;i++){
+            cv_begin(240,24,C_BLACK);
+            const char *msg=i==0?"Parts + Knobs":i==1?direct.status:i==2?"Native project not saved":i==3?"Assigned takes require proof":i==4?"SEQ Exit / stop pending":0;
+            if(msg)song_list_text(10,3,220,&FONT_XS,msg,bs_join_state==BS_DONE?P_MINT:P_TEXT);
+            cv_blit(0,88+i*24);
+        }
+        song_list_footer("Buddy SAVE only","Native separate",P_WARN);return;
+    }
     if(d->ready)sb_named_header(s,d->guide_error?"Track RAM full":d->scan_mode?"K2 Single / K3":"K2 All K3 Guide K4 Check",P_LILAC);
     if(d->scan_mode){sb_scan_detail(d);return;}
     cv_begin(240,20,P_STAGE);
@@ -1155,7 +1171,8 @@ static void sb_native_detail(const struct sb_state *s){
         }
         cv_blit(0,88+i*24);
     }
-    song_list_footer(d->ready && d->check_state!=1?"K1 Row SEL Check":"SEQ Cancel","Open blocked",P_WARN);
+    song_list_footer(d->ready && d->check_state!=1?"K1 Row SEL Check":"SEQ Cancel",
+        d->ready && d->pack==direct.pack && d->project==direct.project && direct.known_project?"SAVE Buddy":"Open blocked",P_WARN);
 }
 static int sb_frame(void){
     struct sb_state *s=sb();

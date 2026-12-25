@@ -413,3 +413,23 @@ Record physical observations separately. It is not a live SAVE receipt
 or a whole song publication gate.
 
 See [Novation's native project Save procedure](https://userguides.novationmusic.com/hc/en-gb/articles/26207088302482-Managing-your-data-on-the-Circuit-Rhythm) and [loading after power-on](https://userguides.novationmusic.com/hc/en-gb/articles/25494352325138-Circuit-Rhythm-Learning-the-basics).
+
+### Save the current Buddy sidecars together
+
+In Songs, select the **currently applied** Rhythm project's title, choose EDIT
+to inspect it, then press SAVE in the ready single-dependency detail. This
+explicit action freezes the Buddy rack/parts and the project-bound Buddy Play
+knob rows together; it verifies the Parts file first (including assigned take
+references), then writes and independently verifies Knobs. Prepare both by
+opening the Grid recall and Buddy Play presets first. Save any newly captured
+assigned audio separately before this operation. A missing row binding,
+pending recall, wrong project, unknown/running transport, recording or
+insufficient track memory refuses the operation before writing.
+
+The result is **Buddy parts + knobs saved**, not Song saved. This does not
+save the native Rhythm project, publish a whole-song revision or transfer a
+song to a different slot. An interruption can leave the first sidecar saved
+and the second unverified; the panel reports that partial result and does not
+retry automatically. SEQ exits and stops the remaining not-yet-started Knobs
+operation; an already-started writer drains under its existing guards.
+Physical hardware acceptance is still pending.
