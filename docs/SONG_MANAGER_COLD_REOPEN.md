@@ -23,9 +23,9 @@ The test records every FM-1 status line (a test-only probe added to its own copy
 
 It takes about 90 seconds here.
 
-## Known gap it shows
+## Gap it found (fixed)
 
-**Song opened** appears when the parts finish loading, before the take is checked. When the take is slow or changed, the player briefly sees **Song opened** and then the take line. The last line is right, but the cue is early. This was reported on [#1016](https://github.com/jason-bohan/CircuitBuddy/issues/1016) and is being fixed in [#1170](https://github.com/jason-bohan/CircuitBuddy/pull/1170), which holds **Song opened** until every take passes and otherwise ends on **Song opened - 1 take needs WAV**. The test accepts both the old and the new wording and checks which lines appear, not their order.
+**Song opened** used to appear when the parts finished loading, before the take was checked, so a slow or changed take briefly showed **Song opened** before the take line. This was reported on [#1016](https://github.com/jason-bohan/CircuitBuddy/issues/1016) and fixed in [#1170](https://github.com/jason-bohan/CircuitBuddy/pull/1170), which holds **Song opened** until every take passes and otherwise ends on **Song opened - 1 take needs WAV**. The test accepts both the old and the new wording and checks which lines appear, not their order.
 
 ## What it doesn't cover
 

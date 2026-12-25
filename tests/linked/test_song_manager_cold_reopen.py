@@ -34,6 +34,9 @@ FIRMWARE = Path(__file__).resolve().parents[2] / "firmware"
 # Every literal FM-1 status line, so the log reads back as text.
 NAMES = {text_hash(s): s for path in [*FIRMWARE.glob("*.h"), *FIRMWARE.glob("*.c")]
          for s in re.findall(r'"([^"\\\n]{3,60})"', path.read_text(errors="ignore"))}
+# Lines the firmware builds at run time (song-open.h, #1170).
+NAMES.update({text_hash(f"Song opened - {n} take{' needs' if n == 1 else 's need'} WAV"):
+              f"Song opened - {n} take{' needs' if n == 1 else 's need'} WAV" for n in range(1, 9)})
 
 
 class SongManagerColdReopen(test_hub_song_open.HubSongOpen):
@@ -320,8 +323,8 @@ class SongManagerColdReopen(test_hub_song_open.HubSongOpen):
 
     def test_open_with_delayed_take(self):
         """The take's read is slow. Until it verifies, the clip stays
-        empty; once it does, the take is recalled. (Today the parts-stage
-        line "Song opened" shows before the take is checked; #1016.)"""
+        empty; once it does, the take is recalled and the Open finishes.
+        (Since #1170, "Song opened" waits for the take check.)"""
         c = self.c
         self.start_on_pack_a()
         self.guide_to_match(8)
