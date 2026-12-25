@@ -1158,10 +1158,20 @@ class HubSongBrowser(unittest.TestCase):
             self.assertEqual(c.fm1_value("songs_test_guide_stage"),20 if full else 14)
         return rows,files
 
-    def title_fixture(self):
+    def title_fixture(self, draft=False):
         c = self.c
         c.card.accept_writes = True
         c.rhythm.apply_project(5); c._hub_in([0xcf, 5]); c.pump(1200)
+        if draft:
+            c.fm1_buttons("HOME"); c.pump(40)
+            c.fm1_buttons("HOME", "SAVE"); c.pump(40)
+            c.fm1_buttons(); c.pump(140)
+            c.rhythm_press(14); c.rhythm_tap(25); c.rhythm_press(14, False); c.pump(140)
+            self.assertEqual(c.fm1_value("song_grid"), 1)
+            c.rhythm_pad(12); c.pump(40); c.rhythm_pad(12, 0); c.pump(40)
+            c.rhythm_tap(25); c.pump(140)
+            c.fm1_tap("SEL"); c.fm1_tap("SAVE"); c.pump(140)
+            self.assertEqual(c.fm1_value("song_draft_hash"), title_hash("GA"))
         native = bytearray(project("Native", [3]+[0]*7))
         native[8:12] = (1).to_bytes(4, "little")
         c.card.projects = {5: ("Native", bytes(native))}
@@ -1365,6 +1375,25 @@ class HubSongBrowser(unittest.TestCase):
         self.assertEqual(c.card.samples, initial)
         self.assertFalse(c.card.session)
         self.assertEqual(c.fm1_value("songs_state"), 0)
+
+    def test_title_import_is_explicit_editable_and_cancel_safe(self):
+        c = self.c
+        native = self.title_fixture(draft=True)
+        c.fm1_turn("K4", -1); c.pump(100)
+        c.fm1_tap("SAVE")  # empty editor cannot implicitly save the draft
+        self.assertEqual(c.fm1_value("songs_test_title_edit"), 1)
+        c.fm1_tap("EDIT"); c.fm1_tap("SEQ"); c.fm1_tap("HOME")
+        self.assertEqual(c.fm1_value("song_draft_hash"), title_hash("GA"))
+        c.fm1_turn("K4", -1); c.pump(100)
+        c.fm1_tap("EDIT"); c.fm1_tap("SEL"); c.fm1_tap("EDIT")
+        self.assertFalse(c.card.writes)
+        c.fm1_tap("SAVE"); c.pump(4000)
+        titles = [data for name, data in c.card.samples.values() if "CB Title 06-0001.wav" in name]
+        self.assertEqual(len(titles), 1)
+        self.assertEqual(titles[0][51:52], bytes([3]))
+        self.assertEqual(titles[0][56:59], b"GAA")
+        self.assertEqual(c.card.projects[5][1], native)
+        self.assertEqual(c.fm1_value("songs_test_copy_result"), 1)
 
     def test_native_title_saved_explicitly_and_cold_read(self):
         c = self.c
