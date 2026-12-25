@@ -63,6 +63,7 @@ static struct {
     uint16_t gen[2],newgen,readgen,cache_r,cache_k;
     uint32_t out,out_len,crc,size;
 } bp_ks PLAT_POOL;
+static void bp_store_drop_snapshot(void);
 /* The directory's knob-file candidates are filtered by project, not just pack.
    Retire on a project boundary, but leave the rows/target intact for a write
    already streaming. The next preset lookup clears or restores the rows. */
@@ -74,6 +75,8 @@ static void direct_retire_bp_project(void){
     direct.bp_ready=direct.bp_listed=0;
     if(bp_ks.loaded)bp_ks.loaded=2;  /* previous project's rows, not current */
     bp_ks.retry=bp_ks.verify=0;
+    /* A started write still owes the frozen bytes to its original target. */
+    if(direct.job!=DR_KNOB_WRITE)bp_store_drop_snapshot();
 }
 static void bp_store_name(unsigned id,const uint8_t *s,unsigned len);
 static int bp_store_names_done(void);
@@ -939,7 +942,7 @@ static void direct_poll_link(unsigned lost){
         hub_reset();hub_formant_forget();hub_layout_forget();hub_transport_forget();hub_panic_forget();hub_mixer_forget();
         /* The lost link may also own edited, unbound rows (loaded==0). */
         unsigned stored_rows=bp_ks.loaded!=0 || was_rhythm,parked=direct.parts_parked;
-        memset(&direct,0,sizeof direct);memset(&bp_ks,0,sizeof bp_ks);rs_reset();hpf_reset();lib_reset();
+        bp_store_drop_snapshot();memset(&direct,0,sizeof direct);memset(&bp_ks,0,sizeof bp_ks);rs_reset();hpf_reset();lib_reset();
         direct.parts_parked=(uint8_t)parked;  /* neither a cable nor settings proves an applied project */
         if(stored_rows)bp_ks.loaded=2;  /* the next link has no confirmed project */
         direct.host=host;
