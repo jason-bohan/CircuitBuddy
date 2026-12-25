@@ -52,6 +52,9 @@ class HubSongBrowser(unittest.TestCase):
     else if(!strcmp(what,"songs_test_dep_count")){struct song_native_deps *d=sb_deps(sb());*got=d && d->ready?snd_count(d):0;}
     else if(!strcmp(what,"songs_test_dep_hits")){struct song_native_deps *d=sb_deps(sb());*got=d && d->ready?d->flip_hits:0;}
     else if(!strcmp(what,"songs_test_dep_unknown")){struct song_native_deps *d=sb_deps(sb());*got=d && d->ready?d->unknown_flips:0;}
+    else if(!strcmp(what,"songs_test_guide_page")){
+        struct song_native_deps *d=sb_deps(sb());*got=sb_guide(d)?sb_guide_project_page(d->project):-1;
+    }
     else if(!strcmp(what,"songs_test_guide_stage")){
         struct sb_manual_guide *g=sb_guide(sb_deps(sb()));*got=g?g->stage:0;
     }
@@ -803,6 +806,41 @@ class HubSongBrowser(unittest.TestCase):
         c.rhythm.pack=c.card.pack=pack
         c.fm1_tap("SEL")
         c.pump(1200)
+
+    def guide_locator(self, expected):
+        path=Path(self.folder.name)/"guide-locator.png"
+        self.c.fm1_cmd(f"shot {path}",lambda t:t.startswith("ok"))
+        with Image.open(path) as picture:
+            pads=[picture.getpixel((12+12*(i%8)+5,136+11*(i//8)+6)) for i in range(32)]
+        other=[value for i,value in enumerate(pads) if i!=expected]
+        self.assertEqual(len(set(other)),1)
+        self.assertNotEqual(pads[expected],other[0],"target must be the unique highlighted pad")
+
+    def test_manual_guide_locator_boundaries(self):
+        for pack,slot in ((0,31),(1,32),(31,63)):
+            with self.subTest(pack=pack,slot=slot):
+                if pack:
+                    self.c.close()
+                    self.setUp()
+                c=self.c
+                c.card.packs={pack:"Boundary pack"}
+                c.rhythm.pack=c.card.pack=pack
+                original=c.card.entries
+                c.card.entries=lambda kind,p,slot=slot,pack=pack,original=original: [(slot,"Boundary")] if (kind,p)==(3,pack) else original(kind,p)
+                native=bytearray(project("Boundary",[0]*8))
+                native[8:12]=(1).to_bytes(4,"little")
+                source=c.card.file
+                c.card.file=lambda kind,p,s,slot=slot,pack=pack,native=native,source=source: bytes(native) if (kind,p,s)==(3,pack,slot) else source(kind,p,s)
+                self.open_songs()
+                c.fm1_tap("SEL");c.fm1_tap("EDIT");c.pump(1800)
+                c.fm1_turn("K3",1);c.pump(100)
+                self.assertEqual(c.fm1_value("songs_test_guide_stage"),1)
+                self.guide_locator(pack)
+                c.fm1_tap("SEL");c.pump(1000)
+                self.assertEqual(c.fm1_value("songs_test_guide_stage"),2)
+                self.assertEqual(c.fm1_value("songs_test_guide_page"),1+slot//32)
+                self.guide_locator(slot%32)
+                self.assertFalse(c.card.writes)
 
     def test_manual_guide_requests_fresh_pack_then_owner_confirmed_native_read(self):
         c=self.c

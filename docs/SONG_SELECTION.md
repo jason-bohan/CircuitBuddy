@@ -156,11 +156,25 @@ pack-select commands.
 
 1. On the actual Rhythm, use Shift+Projects to choose the displayed card
    pack, then SEL on the FM-1 to request a fresh ordinary settings reply.
-   The display uses one-based card pack numbers (not a physical pad
-   number). A different reported pack stays on the pack step; no project
+   The mint locator marks the requested **physical pad**, not a live LED.
+   Row 1 starts at the upper left; row 4 is the bottom. Internal memory
+   is Pack 01 / pad 1; SD folder 00 is Pack 02 / pad 2; SD folder 30 is
+   Pack 32 / pad 32. Do not add another offset for the internal slot.
+   In Packs View with SD present, if the target is not white, tap it to
+   prepare the load, then press Rhythm PLAY **in Packs View** and let the
+   loading animation finish. Once the requested pad is steady white,
+   press FM-1 SEL. If it was already white, do not press PLAY; the
+   current pack cannot be reloaded in Packs View. If no SD and selecting
+   internal memory, use SEL to check without opening Packs View.
+   A different reported pack stays on the pack step; no project
    selection can be confirmed until the desired pack is observed.
-2. Use the Rhythm Projects view to choose the exact displayed one-based
-   project slot (even if it is the same slot, a fresh observation matters).
+2. Press Rhythm PROJECTS; select the page using UP/DOWN, then tap the
+   highlighted target (no Shift or PLAY). Project 32 is page 1/pad 32;
+   Project 33 is page 2/pad 1; Project 64 is page 2/pad 32. The guide
+   shows page and physical row/column as well as the song's project
+   number. A glowing steady-white pad identifies the owner's selection,
+   whereas a flashing queued pad is not settled. Even on the same slot,
+   a fresh observation matters.
    The guide waits for a new low project notice from the ordinary native
    MIDI path or an accepted applied-slot beacon after the pack check.
    The first periodic beacon after a pack reset establishes a baseline, not a
@@ -193,12 +207,24 @@ SEQ/HOME exits, K3 left cancels, and there is no automatic retry or save.
 A read error or no memory leaves Open blocked. The guide is not an SM6
 verified handoff and does not implement full SM7 restoration.
 
+Sources: Novation's [SD folder layout and pack position diagram](https://support.novationmusic.com/hc/en-gb/articles/4402771846930-Manually-setting-up-Circuit-Rhythm-SD-card-packs), [pack loading and card handling](https://userguides.novationmusic.com/hc/en-gb/articles/26207088302482-Managing-your-data-on-the-Circuit-Rhythm), and [Projects view instructions](https://userguides.novationmusic.com/hc/en-gb/articles/25494352325138-Circuit-Rhythm-Learning-the-basics). The LCD uses a mint target instead of white because it is a locator, not a live LED observation; the actual white/queued state is checked by the owner.
+
 Owner bench: start stopped with a known backed-up song, inspect an
 inactive pack with a duplicate title, and follow the exact guide above.
+Use one already-active white target and one different loaded pack. Use
+two saved disposable projects on the page 32/33 boundary. Verify the
+highlighted locator points at the corresponding physical pad. If the
+target is already white, skip PLAY; if another pack is targeted, select
+and load it only in Packs View. No playback is needed in Projects View.
 First deliberately select the wrong pack and slot, then select correctly.
 Record the as-found Clock Rx (31), Tx (32), Program Change Tx (30) and
 Tempo Sync if visible. Observe whether native slot notices arrive after
 the pack check; if no notice is observed, don't infer application from a
 successful file read. Try same-slot reload, queued request, an unrelated
-project change and an unplug during recheck. No card modifications or
-automatic selection are requested by the guide.
+project change and an unplug during recheck. Separate USB-only warm reconnect (leave the same SD card inserted) from
+a wrong-media trial (power Rhythm off before inserting a different
+disposable backed-up card; power it on again before loading). Swapping
+cards while powered can produce undefined results. Do not remove a card
+during save/load. The guide cannot prove a stable card ID; a cold different
+card must never be treated as verified song identity even if names match.
+No card modifications or automatic selection are requested by the guide.
