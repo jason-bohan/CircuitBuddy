@@ -7,11 +7,11 @@ import {createHash} from "node:crypto";
 import {crc32} from "node:zlib";
 import {spawnSync} from "node:child_process";
 import {fileURLToPath} from "node:url";
-import {SONG_FEATURES} from "../../web/song-manifest.js";
-import {deriveSongDependencyDraft} from "../../web/song-file-evidence.js";
-import {encodeSongManifest} from "../../web/song-publication.js";
-import {observeRetainedSong} from "../../tools/song_snapshot.mjs";
-import {verifyRetainedSongSnapshot} from "../../web/song-save-transaction.js";
+import {SONG_FEATURES,rebuildSongIndex} from "../../web/song-manifest.js";
+import {deriveSongDependencyDraft,observeSongFiles} from "../../web/song-file-evidence.js";
+import {encodeSongManifest,createSongCommitMarker,observeSongPublication} from "../../web/song-publication.js";
+import {observeRetainedSong,retainCopiedSong,draftCopiedSong} from "../../tools/song_snapshot.mjs";
+import {verifyRetainedSongSnapshot,createSongSaveTransaction} from "../../web/song-save-transaction.js";
 
 const cli=fileURLToPath(new URL("../../tools/song_snapshot.mjs",import.meta.url));
 const run=(...args)=>spawnSync(process.execPath,[cli,...args],{encoding:"utf8",timeout:5000});
@@ -722,3 +722,147 @@ test("previous-version recovery remaps a missing native sample and a changed act
     assert.deepEqual(readFileSync(join(f.dest,"Sessions","05_Test.ncs")),now);
   }finally{rmSync(f.root,{recursive:true,force:true});}
 });
+
+// A copied pack supplies file evidence. Feature coverage and native receipts
+// are controlled inputs for this fixture, never inferred from a directory.
+function interruptedSave(f){
+  const {binding}=f.source;
+  const features=Object.fromEntries(Object.entries(f.source.features).map(([k,v])=>[k,v.state]));
+  const stage=r=>join(f.root,r+".manifest"),marker=r=>join(f.root,r+".commit");
+  const stillCurrent=()=>true;
+  async function read(r){
+    const publication=await observeSongPublication({
+      manifestBytes:readFileSync(stage(r)),manifestReadbacks:[readFileSync(stage(r))],
+      markerReadbacks:existsSync(marker(r))?[readFileSync(marker(r))]:[],
+      observedBinding:binding,stillCurrent
+    });
+    const inventory=["Sessions","PCM"].flatMap(folder=>readdirSync(join(f.pack,folder)).map(name=>({
+      name,space:folder==="PCM"?"pcm":"project",slot:parseInt(name,10)+(folder==="PCM"?0:1)
+    })));
+    const evidence=await observeSongFiles(publication.manifest,{binding,inventory,stillCurrent,
+      readFile:({space,name})=>readFileSync(join(f.pack,space==="pcm"?"PCM":"Sessions",name))});
+    return {...publication,evidence:{...evidence,features}};
+  }
+  async function cold(){
+    const records=await Promise.all(readdirSync(f.root).filter(n=>n.endsWith(".manifest")).map(n=>read(parseInt(n,10))));
+    const index=rebuildSongIndex(records,{libraryId:binding.libraryId});
+    assert.equal(index.songs.length,1);
+    return index;
+  }
+  // Drive the actual publication gate. Existing audio is reused. The caller
+  // controls the interruption between the two new sidecar writes.
+  async function save(candidate,previous,writePair){
+    const {revision,songId}=candidate;
+    const gate=createSongSaveTransaction();
+    if(!previous)unlinkSync(f.nativePath); // Start with an empty project slot for A.
+    const ctx={connected:true,linkEpoch:1,sequence:0,editVersion:revision,libraryId:binding.libraryId,
+      bindingVerified:true,binding,transport:"stopped",queued:false,recording:false,capture:false,
+      destination:previous?"current":"empty",nativeObservation:previous?
+        {state:"verified",file:previous.manifest.files.find(x=>x.kind==="ncs")}:{state:"empty"},
+      inventory:candidate.files.filter(x=>x.locator.space==="pcm").map(file=>({
+        slot:file.locator.slot,file,state:existsSync(join(f.pcm,file.locator.name))?"verified":"empty"
+      }))};
+    const start=gate.begin({intent:"save",candidate,previous,inventoryComplete:true,
+      highWater:previous?1:0,knownSongIds:previous?[songId]:[]},ctx);
+    assert.equal(start.state,"pending",start.reason);
+    while(gate.snapshot().state==="pending"){
+      const p=gate.permit(ctx);
+      let proof;
+      if(p.step==="retain-previous")proof=await retainCopiedSong(previous.manifest,f.pack,f.dest);
+      else if(p.step==="stage-manifest"){
+        writeFileSync(stage(revision),encodeSongManifest(candidate),{flag:"wx"});
+        proof=await read(revision);
+      }else if(p.step==="verify-payload")proof=await read(revision);
+      else if(p.step==="publish"){
+        const bytes=await createSongCommitMarker(p,readFileSync(stage(revision)),stillCurrent);
+        assert.ok(bytes);
+        writeFileSync(marker(revision),bytes,{flag:"wx"});
+        proof=await read(revision);
+      }else{
+        if(p.step==="sidecars"&&writePair){
+          assert.equal(p.writes.length,2);
+          if(!await writePair())return gate.abort("power-loss");
+        }
+        if(p.step==="native")writeFileSync(f.nativePath,f.native);
+        // Reused take references are still bound through the current Parts file.
+        const {evidence}=await read(previous&&p.step==="audio"?1:revision);
+        proof={files:evidence.files.filter(x=>p.files.some(file=>file.id===x.id))};
+        if(p.step==="native")proof.native="saved-and-observed";
+      }
+      gate.accept({requestId:p.requestId,step:p.step,sequence:++ctx.sequence,proof},ctx);
+    }
+    return gate.snapshot();
+  }
+  return {read,cold,save,marker,stage};
+}
+
+for(const scenario of ["Parts only","Knobs only","failed readback","complete"]){
+  test("interrupted SAVE cold recovery: "+scenario,async t=>{
+    const f=duplicateFixture();
+    t.after(()=>rmSync(f.root,{recursive:true,force:true}));
+    const {read,cold,save,marker,stage}=interruptedSave(f);
+    assert.equal((await save(f.source)).state,"complete");
+    assert.equal((await cold()).songs[0].latest.revision,1);
+    const a=await read(1),b=structuredClone(f.source);
+    b.revision=2;
+    const parts=draftSidecar("cbpt",2,f.sample),knobs=draftSidecar("cbks",4);
+    function plan(kind,slot,name,generation,bytes){
+      const file=b.files.find(x=>x.kind===kind);
+      file.locator={space:"pcm",slot,name};
+      file.generation=generation;
+      file.size=bytes.length;
+      file.checksum={algorithm:"crc32",value:crc32(bytes).toString(16).padStart(8,"0")};
+      return join(f.pcm,name);
+    }
+    const partPath=plan("cbpt",17,"17_CB Parts 06-0002.wav",2,parts);
+    const knobPath=plan("cbks",18,"18_CB Knobs 06-0004.wav",4,knobs);
+    const result=await save(b,a,async()=>{
+      if(scenario!=="Knobs only")writeFileSync(partPath,parts);
+      if(scenario!=="Parts only")writeFileSync(knobPath,knobs);
+      const {songId,name,binding,revision}=b;
+      const draft=await draftCopiedSong({songId,name,binding,revision},f.pack);
+      assert.equal(draft.stage,"unpublished");
+      const generations=["cbpt","cbks"].map(k=>draft.manifest.files.find(x=>x.kind===k).generation);
+      assert.deepEqual(generations,[scenario==="Knobs only"?1:2,scenario==="Parts only"?3:4]);
+      const index=await cold();
+      assert.equal(index.songs[0].latest,null,"A shadowed, B still staged");
+      assert.equal(index.songs[0].revisions[0].state,"incomplete");
+      assert.equal((await read(2)).stage,"staged");
+      assert.ok(index.rejected.some(r=>r.revision===2&&r.state==="unpublished"));
+      if(scenario==="failed readback")writeFileSync(knobPath,knobs.subarray(0,-1));
+      return scenario==="complete"||scenario==="failed readback";
+    });
+    const retained=await observeRetainedSong(f.source,f.dest);
+    assert.equal(verifyRetainedSongSnapshot(f.source,retained).state,"retained-verified");
+    assert.equal(verifyRetainedSongSnapshot(b,retained).state,"unverified");
+    if(scenario!=="complete"){
+      assert.equal(result.reason,scenario==="failed readback"?"sidecars-not-verified":"power-loss");
+      assert.equal(existsSync(marker(2)),false);
+      assert.equal((await cold()).songs[0].latest,null);
+      return;
+    }
+    assert.equal(result.state,"complete");
+    assert.deepEqual((await cold()).songs[0].latest.manifest,b);
+    // Keep B's marker but substitute a different proposed pair at the same
+    // song ID and revision. Even one changed identity field invalidates it.
+    for(const kind of ["cbpt","cbks"]){
+      for(const field of ["generation","size","checksum"]){
+        const changed=structuredClone(b);
+        const file=changed.files.find(x=>x.kind===kind);
+        if(field==="checksum")file.checksum.value=file.checksum.value==="00000000"?"ffffffff":"00000000";
+        else if(field==="generation"){
+          file.generation++;
+          file.locator.name=file.locator.name.replace(/-[0-9]{4}\.wav$/,"-"+String(file.generation).padStart(4,"0")+".wav");
+        }else file.size++;
+        writeFileSync(stage(2),encodeSongManifest(changed));
+        assert.equal((await read(2)).reason,"marker-mismatch",kind+" "+field);
+      }
+    }
+    writeFileSync(stage(2),encodeSongManifest(b));
+    // Even with the correct marker a same-size changed knob value fails CRC.
+    assert.equal((await cold()).songs[0].latest.revision,2);
+    knobs[52]^=1;
+    writeFileSync(knobPath,knobs);
+    assert.equal((await cold()).songs[0].latest,null);
+  });
+}

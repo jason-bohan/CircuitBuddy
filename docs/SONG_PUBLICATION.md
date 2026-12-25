@@ -36,3 +36,27 @@ The future device adapter must establish an actual storage primitive for unique 
 Run `node --test tests/store/song-publication.mjs tests/store/song-manifest.mjs tests/store/song-save-transaction.mjs`.
 
 The tests exercise canonical UTF-8, malformed/duplicate/truncated JSON, absent/torn/duplicate marker, mismatched manifest from the same ID/revision or title, wrong binding and retired lease. A disposable disk-backed fixture drives the actual SM5 gate through independent stage, byte evidence, final marker publication and cold read, then changes the native bytes so the formerly committed metadata cannot make a live verified revision. An interrupted next revision with the prior marker cannot recover overwritten native bytes. Native fixture coverage is controlled test data, not proof that the Rhythm saved the full project. No physical device is accessed.
+
+### Interrupted Parts and Knobs SAVE on a copied pack
+
+Run `node --test --test-name-pattern="interrupted SAVE" tests/store/song-snapshot.mjs`.
+The fixture commits revision A with Parts 1, an assigned take and Knobs 3.
+It retains A before staging B. Each cold scan lists the copied pack again,
+rereads the manifests and markers, checks the files and rebuilds the index.
+
+| Files observed during B | Cold result |
+| --- | --- |
+| Parts 2 with Knobs 3, or Parts 1 with Knobs 4 | Both files can be valid. The dependency draft stays unpublished. |
+| Parts 2 with Knobs 4 before the marker | B stays staged even with both files present. |
+| Knobs 4 truncated during readback | Verification fails and the gate never issues a publish permit. |
+| Parts 2 with Knobs 4 and the matching marker | B verifies. The generation counters advance independently. |
+
+A newer listed file can shadow A in the pack. The index then reports
+incomplete until a revision verifies. A remains independently recoverable
+from the retained snapshot. Changing either sidecar's generation, size or
+CRC in B's manifest breaks the marker match. Changing the Knobs bytes
+without changing the size also prevents a verified cold open.
+
+These are disposable local files with controlled feature coverage and native
+save receipts. The test does not establish hardware write ordering or power
+loss behavior on a physical card.
