@@ -2601,6 +2601,21 @@ class BridgeSongSearchTest(unittest.TestCase):
           const emit=(...data)=>ri.dispatchEvent(new MessageEvent("midimessage",{data:Uint8Array.from(data)}));
           const reply=(...data)=>emit(...prefix,...data,247);
           const name=text=>Array.from(text,c=>c.charCodeAt(0));
+          const crc32=bytes=>{let c=0xffffffff;for(const b of bytes){c^=b;
+            for(let i=0;i<8;i++)c=(c>>>1)^(0xedb88320&-(c&1));}return (~c)>>>0;};
+          const nib=n=>Array.from({length:8},(_,i)=>(n>>>(28-4*i))&15);
+          const pack7=bytes=>{const out=[];for(let i=0;i<bytes.length;i+=7){
+            const chunk=bytes.subarray(i,i+7);
+            out.push(chunk.reduce((m,b,j)=>m|((b>>7)<<j),0),...chunk.map(b=>b&127));}return out;};
+          const native=new Uint8Array(169092),nv=new DataView(native.buffer);
+          native.set(name("RUSE"));nv.setUint32(4,native.length,true);nv.setUint32(8,1,true);
+          const title=new Uint8Array(4932),tv=new DataView(title.buffer),label=name("Midnight");
+          title.set(name("RIFF"));tv.setUint32(4,title.length-8,true);title.set(name("WAVEfmt "),8);
+          tv.setUint32(16,16,true);title.set([1,0,1,0,128,187,0,0,0,119,1,0,2,0,16,0],20);
+          title.set(name("cbnm"),36);tv.setUint32(40,80,true);title.set(name("CBN1"),44);
+          title.set([1,3,0,label.length],48);tv.setUint32(52,crc32(native),true);title.set(label,56);
+          tv.setUint32(120,crc32(title.subarray(44,120)),true);
+          title.set(name("data"),124);tv.setUint32(128,4800,true);
           const fixture=window.songRig={wire:[],emit,hold:false,release:null,
             connect(ready){ro.state=ready?"connected":"disconnected";access.dispatchEvent(new Event("statechange"));}};
           fo.send=()=>{};
@@ -2612,9 +2627,19 @@ class BridgeSongSearchTest(unittest.TestCase):
             if(data[7]===11){
               const send=()=>{
                 if(data[8]===2){reply(11,2,2);reply(12,2,3,...name("Rings"));reply(12,2,7,...name("Tape"));}
-                else{const p=data[9];reply(11,3,p,1,0);reply(12,3,p,p===3?0:63,...name("Same title"));}
+                else if(data[8]===3){const p=data[9];reply(11,3,p,1,0);
+                  reply(12,3,p,p===3?0:63,...name("Same title"));}
+                else{const p=data[9];reply(11,5,p,p===3?1:0,0);
+                  if(p===3)reply(12,5,p,8,...name("08_CB Title 01-0001.wav"));}
               };
               if(data[8]===3&&fixture.hold){fixture.hold=false;fixture.release=send;}else send();
+            }
+            if(data[7]===1){
+              const f=data.slice(16,19),bytes=f[0]===5?title:native;
+              reply(1,...nib(0),...f,1,...nib(bytes.length));
+              let count=1;
+              for(let i=0;i<bytes.length;i+=7168)reply(2,...nib(count++),...f,...pack7(bytes.subarray(i,i+7168)));
+              reply(3,...nib(count),...f,...nib(crc32(bytes)));
             }
           };
           navigator.requestMIDIAccess=async()=>access;
@@ -2682,6 +2707,19 @@ class BridgeSongSearchTest(unittest.TestCase):
                     page.evaluate("songRig.emit(252)")
                     scan.click()
                     expect(rows).to_have_count(2)
+                    page.get_by_role("checkbox", name="Include verified Buddy titles (slower)").check()
+                    expect(rows).to_have_count(0)
+                    scan.click()
+                    expect(rows).to_have_count(2)
+                    expect(rows).to_contain_text(["Midnight · Pack 4", "Same title · Pack 8"])
+                    search.fill("Same title")
+                    expect(rows).to_have_count(2)
+                    search.fill("Midnight")
+                    expect(rows).to_have_count(1)
+                    rows.first.click()
+                    expect(page.locator("#bridgeSongGuide")).to_contain_text("Buddy title matched")
+                    expect(page.locator("#bridgeSongGuide")).to_contain_text("not verified or loaded")
+                    self.assertTrue(page.evaluate("songRig.wire.filter(d=>d[6]===3).every(d=>[1,11,64,65].includes(d[7]))"))
                     page.evaluate("songRig.connect(false)")
                     expect(page.locator("#bridgeSongPanel")).to_be_hidden()
                     expect(rows).to_have_count(0)
