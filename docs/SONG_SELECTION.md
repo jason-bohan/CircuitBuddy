@@ -251,3 +251,36 @@ beacon after the stand-in changes stock RAM, then recalls the same rack,
 parts and take. This does not verify the Rhythm's physical applied-state
 semantics or a full manifest-based Open. Buddy Play knob recall, native project contents,
 other dependencies and actual hardware remain separate evidence.
+
+### Buddy Play is a separate knob-file recall
+
+On the compiled Blunt + FM-1 hub, test the same native slot/title and the
+same CB Knobs filename/slot in different packs, with different saved
+cutoff values. Each confirmed pack/project recalls its own file on PRESETS;
+missing/unreadable files use defaults, and a late old footer cannot prepare
+tracks. Even an edited session that never had a confirmed project belongs
+to its observed pack and link: a changed pack or lost link retires those
+rows before the next preset lookup. Same-pack settings refresh preserves
+unbound local edits; neither a new pack nor a new link silently applies
+those edits. The currently selected preset is a playing aid, not song
+identity. `BuddyPlayProjectFollow` exercises this on the compiled hub,
+not physical dock and not an automatic manifest-based Open.
+
+### Owner-only native SAVE positive control (pending)
+
+For #1014/#1017, use a backed-up disposable card, stopped Rhythm, browser
+closed and a reserved empty destination B, never an occupied slot. Record
+builds, pack and source A's exact saved native bytes. Make one unmistakable
+native step edit in RAM on the disposable project; verify the edited field
+would distinguish B from A. In native Projects View, arm SAVE once, then
+tap B (not a second SAVE, which overwrites the previous slot). A green
+confirmation is a cue, not a receipt. An armed-and-canceled save must not
+produce a new verified revision. Independently read B's native file and
+check the edited field and A's unchanged bytes. If inspection requires a
+workstation copy, label it bench instrumentation. Cold boot, deliberately
+select away from B, then return to B so auto-resume cannot masquerade as
+reopening. Confirm native playback/edit, saved parts/rack/CRC-bound takes
+and Buddy Play knobs separately; keep full named Open and manifest commit
+blocked until all required receipts and applied evidence exist. Do not
+perform this procedure on a user's working card or from an agent.
+See [Novation's native project Save procedure](https://userguides.novationmusic.com/hc/en-gb/articles/26207088302482-Managing-your-data-on-the-Circuit-Rhythm) and [loading after power-on](https://userguides.novationmusic.com/hc/en-gb/articles/25494352325138-Circuit-Rhythm-Learning-the-basics).

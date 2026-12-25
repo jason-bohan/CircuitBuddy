@@ -724,7 +724,12 @@ static void direct_finish_frame(unsigned n){
         unsigned changed=direct.have_pack && h[25]!=direct.pack;
         unsigned kit_was_loading=direct.kit_loading;
         if(changed){sb_guide_pack_edge();cb_song_context_changed();hub_layout_project_edge();hub_formant_pack_retire();hp_pack_park();direct_retire_bp_project();for(unsigned i=0;i<8;i++)mixer_level[i]=100;mixer_dirty=1;}   /* the pack brings its own levels */
-        if(changed){rs_cancel();direct_retire_wave();direct_kit_clear();direct_cache_clear();direct.have_map=direct.known_project=direct.live_mask=direct.beacon=0;direct.wanted=0;}
+        if(changed){
+            /* Even unbound Buddy Play edits belong to the old pack. Keep
+               rows while any transfer drains; the next listing resets them. */
+            bp_ks.loaded=2;
+            rs_cancel();direct_retire_wave();direct_kit_clear();direct_cache_clear();direct.have_map=direct.known_project=direct.live_mask=direct.beacon=0;direct.wanted=0;
+        }
         unsigned remapped=memcmp(direct.channels,h+7,8)!=0,selected_remap=0;
         if(remapped && !changed)hub_formant_arp_channel_edge();
         if(remapped)for(unsigned i=0;i<8;i++)
@@ -927,7 +932,8 @@ static void direct_poll_link(unsigned lost){
         }
         direct_kit_clear();direct_cache_clear();
         hub_reset();hub_formant_forget();hub_layout_forget();hub_transport_forget();hub_panic_forget();hub_mixer_forget();
-        unsigned stored_rows=bp_ks.loaded!=0,parked=direct.parts_parked;
+        /* The lost link may also own edited, unbound rows (loaded==0). */
+        unsigned stored_rows=bp_ks.loaded!=0 || was_rhythm,parked=direct.parts_parked;
         memset(&direct,0,sizeof direct);memset(&bp_ks,0,sizeof bp_ks);rs_reset();hpf_reset();lib_reset();
         direct.parts_parked=(uint8_t)parked;  /* neither a cable nor settings proves an applied project */
         if(stored_rows)bp_ks.loaded=2;  /* the next link has no confirmed project */
