@@ -31,7 +31,7 @@
 #define RS_UNPICKED 255u          /* a full pack needs an explicit replacement choice */
 #define RS_MAX 16u                 /* CB Takes offered per pack */
 #define RS_BLOCK 8192u
-enum { RS_IDLE, RS_READING, RS_PICK, RS_BEGIN, RS_HEADER, RS_STREAM, RS_BLOCK_ACK, RS_CRC, RS_NAME, RS_VERIFY_NAMES, RS_VERIFY_READ };
+enum { RS_IDLE, RS_READING, RS_PICK, RS_BEGIN, RS_HEADER, RS_STREAM, RS_BLOCK_ACK, RS_CRC, RS_NAME, RS_VERIFY_NAMES, RS_VERIFY_READ, RS_FINAL_SETTINGS };
 static struct {
     uint8_t phase,count,pick,empty,newnum,target,targetnum,track,pack,project;
     uint8_t slot[RS_MAX],num[RS_MAX];
@@ -358,6 +358,14 @@ static void rs_reply(const uint8_t *h,unsigned n){
 static int rs_verify_done(void){
     if(rs.phase!=RS_VERIFY_READ || !direct.have_pack || direct.pack!=rs.pack || lib_playing() ||
        direct.declared!=rs.size || direct.crc!=rs.crc)return 0;
+    if(rs.reuse==2 && !rs_recheck_valid())return 0;
+    rs.phase=RS_FINAL_SETTINGS;
+    direct_begin(DR_TAKE_SETTINGS);
+    if(direct.job!=DR_TAKE_SETTINGS && rs.phase!=RS_IDLE)rs_failed();
+    return 1;
+}
+static int rs_verify_publish(void){
+    if(rs.phase!=RS_FINAL_SETTINGS || !direct.have_pack || direct.pack!=rs.pack || lib_playing())return 0;
     if(rs.reuse==2){
         if(!rs_recheck_valid())return 0;
         direct_end();direct.quiet=plat_ms()+250;
@@ -405,7 +413,7 @@ static int rs_clock_gate(void){
 }
 /* Each frame: stream the current block as room allows. */
 static void rs_poll(void){
-    if(rs_verifying() && direct.job!=(rs.phase==RS_VERIFY_NAMES?DR_TAKE_LIST:DR_TAKE_VERIFY)){
+    if(rs_verifying() && direct.job!=(rs.phase==RS_VERIFY_NAMES?DR_TAKE_LIST:rs.phase==RS_FINAL_SETTINGS?DR_TAKE_SETTINGS:DR_TAKE_VERIFY)){
         rs_failed();return;   /* an interrupted read can never prove the write */
     }
     if(rs_clock_gate())return;
@@ -515,6 +523,10 @@ static void rs_save_pressed(void){
 }
 /* The Rhythm told us its pack: list it, unless it is the factory pack (no SD). */
 static void rs_settings_done(void){
+    if(rs.phase==RS_FINAL_SETTINGS){
+        if(!rs_verify_publish())direct_fail("Take save not verified");
+        return;
+    }
     if(rs.pending){
         if(direct.pack!=rs.pack){direct_fail("Rhythm changed - press SAVE again");return;}
         if(lib_playing()){direct_fail("Stop the Rhythm to save a take");return;}

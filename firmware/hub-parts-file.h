@@ -70,7 +70,7 @@
 #define HPF_FLAGS 0x3fu          /* bit 0 Fill, bit 1 kit layout, bit 2 Scan, bit 3 rack, bit 4 Bass, bit 5 takes */
 enum { HPF_IDLE, HPF_LOAD_SETTINGS, HPF_LOAD_LIST, HPF_READING, HPF_SAVE_SETTINGS, HPF_SAVE_LIST,
        HPF_VERIFY, HPF_TAKE_CHECK, HPF_WRITE_SETTINGS, HPF_BEGIN, HPF_HEADER, HPF_STREAM, HPF_BLOCK_ACK, HPF_CRC, HPF_NAME,
-       HPF_CONFIRM_SETTINGS, HPF_CONFIRM_LIST, HPF_CONFIRM_READ };
+       HPF_CONFIRM_SETTINGS, HPF_CONFIRM_LIST, HPF_CONFIRM_READ, HPF_FINAL_SETTINGS };
 struct hpf_state {
     uint8_t phase, slot[2], tried, target, block, glen, gi, grp[7];
     uint8_t load_pending, flags, pack, project, defer_notice, take_check;
@@ -475,8 +475,9 @@ static int hpf_read_done(void){
            direct.crc!=(f->crc_lo|(uint32_t)f->crc_hi<<16)){
             hpf_unverified();return 1;
         }
-        direct_end();direct.quiet=plat_ms()+250;hpf_release();
-        direct_status("Parts saved to Rhythm");cb_dirty=1;return 1;
+        /* Addressed bytes can remain readable after the active pack changes. */
+        f->phase=HPF_FINAL_SETTINGS;
+        direct_begin(DR_PART_SETTINGS);return 1;
     }
     struct hp_dir *d=hp_table(0);
     if(!f || !hpf_same_project(f) || direct.parts_parked || !hpf_archive_valid(f,direct.declared,f->gen[f->tried]))return 0;
@@ -723,6 +724,11 @@ static void hpf_settings_done(void){
         if(!hpf_confirm_valid(f)){direct_fail("Project changed - parts not saved");return;}
         f->phase=HPF_BEGIN;direct_status("Saving parts");
         direct_begin(DR_PART_WRITE);return;
+    }
+    if(f && f->phase==HPF_FINAL_SETTINGS){
+        if(!hpf_confirm_valid(f)){hpf_unverified();return;}
+        direct_end();direct.quiet=plat_ms()+250;hpf_release();
+        direct_status("Parts saved to Rhythm");cb_dirty=1;return;
     }
     if(f && f->phase==HPF_CONFIRM_SETTINGS){
         if(!hpf_confirm_valid(f)){hpf_unverified();return;}

@@ -75,7 +75,9 @@ class ResampleCardSave(unittest.TestCase):
         data = b"".join(unpack7(m[12:]) for m in blocks)
         self.assertEqual(len(data), SIZE)
         name = f"{target:02}_CB Take {number:02}.wav"
-        return script + pack_listing([(target, name)]) + file_read(5, target, data) + ["wait 60", "expect take_phase 0"]
+        return (script + pack_listing([(target, name)]) + file_read(5, target, data)
+                + ["wait 60", "expect take_phase 11", "expect direct_job 12"]
+                + pack_settings(1) + ["wait 60", "expect take_phase 0"])
 
     def written(self, midi):
         sent = sent_messages(midi)
