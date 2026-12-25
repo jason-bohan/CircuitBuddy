@@ -122,6 +122,20 @@ function readFormat(kind,bytes){
   if(kind==="sample"){sampleWrapper(bytes);return {};}
   return null;
 }
+// Offline Save As helper. Relocate only the known RUSE v1 base PCM and
+// active Sample Flip fields; leave all other native project bytes intact.
+// The caller owns a separately verified free-slot plan.
+export function relocateNativeSampleSlots(bytes,slots){
+  if(!(bytes instanceof Uint8Array)||!(slots instanceof Map)||
+     [...slots].some(([from,to])=>!integer(from,0,127)||!integer(to,0,127))||
+     new Set(slots.values()).size!==slots.size)fail("Invalid PCM relocation plan");
+  const {sampleSlots,sampleFlips}=readFormat("ncs",bytes);
+  const out=Uint8Array.from(bytes);
+  for(const [i,slot] of sampleSlots.entries())if(slots.has(slot))out[RUSE_SAMPLE_SLOTS_AT+i]=slots.get(slot);
+  for(const {track,pattern,step,slot} of sampleFlips)if(slots.has(slot))
+    out[RUSE_PATTERN_AT+(track-1)*RUSE_TRACK_STRIDE+(pattern-1)*RUSE_PATTERN_STRIDE+(step-1)*8+5]=slots.get(slot);
+  return out;
+}
 const supported=kind=>["ncs","cbpt","cbks","take","sample"].includes(kind);
 // Match the actual recall listings in hub-parts-file.h and
 // buddy-play-knob-file.h, including their optional numeric prefix. A slot

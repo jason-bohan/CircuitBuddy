@@ -441,3 +441,105 @@ test("draft refuses a source changed between initial discovery and independent r
       }}),/changed copied file/);
   }finally{rmSync(f.root,{recursive:true,force:true});}
 });
+
+function duplicateFixture(){
+  const f=draftFixture();
+  // The take serves both a local Resample lane and native base/Flip PCM.
+  const native=readFileSync(f.nativePath);native[0x28cec]=12;
+  native[0x2e4+2]=1;native[0x2e4+5]=12;
+  // A dormant slot byte must not be interpreted or edited.
+  native[0x2e4+8+5]=12;
+  writeFileSync(f.nativePath,native);
+  const result=run("draft-copy",f.pack,f.identity);assert.equal(result.status,0,result.stderr);
+  const source=JSON.parse(result.stdout).manifest;
+  for(const feature of Object.values(source.features))if(feature.state==="unsupported")feature.state="absent";
+  source.features.engineAssignments.state="present";source.features.buddyPlayKnobs.state="present";
+  writeFileSync(f.expected,encodeSongManifest(source));
+  const proposed={songId:"22222222-2222-4222-8222-222222222222",name:"Duplicate",projectSlot:9};
+  const proposal=join(f.root,"copy-identity.json");writeFileSync(proposal,JSON.stringify(proposed));
+  return {...f,source,proposed,proposal,native};
+}
+test("offline duplicate allocates independent Parts, Knobs and takes without overwriting source slots",()=>{
+  const f=duplicateFixture();try{
+    const r=run("duplicate-copy",f.pack,f.expected,f.proposal,f.dest);
+    assert.equal(r.status,0,r.stderr);
+    const report=JSON.parse(r.stdout);
+    assert.equal(report.state,"duplicate-copy-verified");
+    assert.equal(report.scope,"offline-copy-not-live");assert.equal(report.stage,"unpublished");
+    const b=report.candidate;
+    assert.equal(b.songId,f.proposed.songId);assert.equal(b.revision,1);
+    assert.equal(b.binding.projectSlot,9);
+    assert.deepEqual(report.original,f.source);
+    const take=b.files.find(x=>x.kind==="take"),parts=b.files.find(x=>x.kind==="cbpt"),knobs=b.files.find(x=>x.kind==="cbks");
+    assert.equal(take.locator.slot,0);assert.equal(parts.locator.slot,1);assert.equal(knobs.locator.slot,2);
+    assert.equal(parts.locator.name,"01_CB Parts 09-0001.wav");
+    assert.equal(knobs.locator.name,"02_CB Knobs 09-0003.wav");
+    const copied=readFileSync(join(f.dest,"Sessions","08_Duplicate.ncs"));
+    const expectedNative=Buffer.from(f.native);expectedNative[0x28cec]=0;expectedNative[0x2e4+5]=0;
+    assert.deepEqual(copied,expectedNative,"only the two active native references change");
+    assert.equal(copied[0x2e4+8+5],12);
+    const expectedParts=readFileSync(join(f.pcm,"11_CB Parts 06-0001.wav"));
+    expectedParts[44+expectedParts.readUInt32LE(40)-48]=1;
+    assert.deepEqual(readFileSync(join(f.dest,"PCM",parts.locator.name)),expectedParts,
+      "only the exact assigned-take reference byte changes");
+    assert.deepEqual(readFileSync(join(f.dest,"PCM",knobs.locator.name)),
+      readFileSync(join(f.pcm,"15_CB Knobs 06-0003.wav")));
+    assert.deepEqual(readFileSync(join(f.dest,"PCM",take.locator.name)),f.sample);
+    assert.equal(readdirSync(join(f.dest,"PCM")).filter(name=>name.endsWith("_Sample.wav")).length,1);
+    assert.deepEqual(readFileSync(join(f.dest,"Sessions","05_Test.ncs")),f.native);
+    assert.deepEqual(readFileSync(f.nativePath),f.native);
+    assert.equal(run("duplicate-copy",f.pack,f.expected,f.proposal,f.dest).status,1);
+  }finally{rmSync(f.root,{recursive:true,force:true});}
+});
+
+test("cold duplicate and original resolve exact independent WAV and archive references",()=>{
+  const f=duplicateFixture();try{
+    const result=run("duplicate-copy",f.pack,f.expected,f.proposal,f.dest);
+    assert.equal(result.status,0,result.stderr);
+    const {original,candidate,candidateFiles,originalFiles}=JSON.parse(result.stdout);
+    assert.ok([...candidateFiles,...originalFiles].every(file=>file.state==="verified"));
+    const sourceIdentity=join(f.root,"cold-a.json"),copyIdentity=join(f.root,"cold-b.json");
+    const identity=m=>({songId:m.songId,revision:m.revision,name:m.name,binding:m.binding});
+    writeFileSync(sourceIdentity,JSON.stringify(identity(original)));
+    writeFileSync(copyIdentity,JSON.stringify(identity(candidate)));
+    const exact=m=>m.files.map(({id,...file})=>file).sort((a,b)=>a.locator.name.localeCompare(b.locator.name));
+    for(const [manifest,path] of [[original,sourceIdentity],[candidate,copyIdentity]]){
+      const cold=run("draft-copy",f.dest,path);
+      assert.equal(cold.status,0,cold.stderr);
+      assert.deepEqual(exact(JSON.parse(cold.stdout).manifest),exact(manifest));
+    }
+    const copiedTake=candidate.files.find(file=>file.kind==="take"),oldTake=original.files.find(file=>file.kind==="take");
+    const copiedPath=join(f.dest,"PCM",copiedTake.locator.name),bytes=readFileSync(copiedPath);
+    bytes[44]^=1;writeFileSync(copiedPath,bytes);
+    assert.notEqual(run("draft-copy",f.dest,copyIdentity).status,0);
+    assert.equal(run("draft-copy",f.dest,sourceIdentity).status,0);
+    assert.deepEqual(readFileSync(join(f.dest,"PCM",oldTake.locator.name)),f.sample);
+    assert.deepEqual(readFileSync(join(f.pack,"PCM",oldTake.locator.name)),f.sample);
+  }finally{rmSync(f.root,{recursive:true,force:true});}
+});
+
+test("duplicate preflight refuses occupied or orphan destination, full PCM, ambiguity and stale source",()=>{
+  for(const change of [
+    f=>writeFileSync(join(f.pack,"Sessions","08_Occupied.ncs"),f.native),
+    f=>writeFileSync(join(f.pcm,"17_CB Parts 09-0001.wav"),draftSidecar("cbpt",1,f.sample)),
+    f=>writeFileSync(join(f.pcm,"17_CB Knobs 09-0001.wav"),draftSidecar("cbks",1)),
+    f=>writeFileSync(join(f.pcm,"17_JQ9-old.wav"),f.sample),
+    f=>writeFileSync(join(f.pcm,"04_Duplicate.wav"),f.sample),
+    f=>writeFileSync(join(f.pcm,"unmapped.wav"),f.sample),
+    f=>writeFileSync(join(f.pack,"Hosted.dse"),Buffer.from([1])),
+    f=>{const used=new Set(readdirSync(f.pcm).map(name=>Number(name.split("_")[0])));
+      for(let i=0;i<128;i++)if(!used.has(i))writeFileSync(join(f.pcm,String(i).padStart(2,"0")+"_Occupied.wav"),f.sample);},
+    f=>{const changed=Buffer.from(f.native);changed[20]^=1;writeFileSync(f.nativePath,changed);},
+    f=>{writeFileSync(f.proposal,JSON.stringify({...f.proposed,songId:f.source.songId}));},
+    f=>{writeFileSync(f.proposal,JSON.stringify({...f.proposed,name:"Bad?title"}));},
+    f=>{writeFileSync(f.proposal,JSON.stringify({...f.proposed,projectSlot:6}));},
+  ]){
+    const f=duplicateFixture();try{
+      change(f);
+      const before=readdirSync(f.pcm).map(name=>[name,readFileSync(join(f.pcm,name))]);
+      const r=run("duplicate-copy",f.pack,f.expected,f.proposal,f.dest);
+      assert.notEqual(r.status,0,r.stdout);assert.equal(existsSync(f.dest),false);
+      assert.deepEqual(readdirSync(f.pcm).map(name=>[name,readFileSync(join(f.pcm,name))]),before);
+    }finally{rmSync(f.root,{recursive:true,force:true});}
+  }
+});

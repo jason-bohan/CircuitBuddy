@@ -1,5 +1,7 @@
 """The hub rack (engines and patches on Tracks 2-8) saves with the project's parts file."""
+import json
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -130,6 +132,74 @@ class HubRackSave(unittest.TestCase):
         self.assertEqual(c.fm1_value("hub_part_notes"), 2)
         self.assertEqual(c.fm1_value("take_frames"), 221)
         self.assertEqual(c.card.writes, [])
+
+    def test_offline_save_as_reopens_both_exact_projects(self):
+        root=Path(__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory() as folder:
+            local=Path(folder);pack=local/"copied";out=local/"duplicate"
+            (pack/"Sessions").mkdir(parents=True);(pack/"PCM").mkdir()
+            native=bytearray(project("Same title",[3]+[0]*7))
+            native[8:12]=(1).to_bytes(4,"little")  # v1 synthetic fixture, not a physical SAVE
+            (pack/"Sessions"/"05_Same title.ncs").write_bytes(native)
+            files=self.pack_files(7)
+            files[0]=("00_Drum.wav",wav([0]*480,48000))
+            for name,body in files.values():(pack/"PCM"/name).write_bytes(body)
+            expected=local/"expected.json";proposal=local/"proposal.json"
+            proposal.write_text(json.dumps({"songId":"22222222-2222-4222-8222-222222222222",
+                                            "name":"Duplicate","projectSlot":9}))
+            make_manifest="""
+import {draftCopiedSong} from './tools/song_snapshot.mjs';
+import {encodeSongManifest} from './web/song-publication.js';
+import {writeFileSync} from 'node:fs';
+const [pack,path]=process.argv.slice(1);
+const identity={songId:'11111111-1111-4111-8111-111111111111',revision:1,name:'Same title',
+  binding:{libraryId:'fixture',packId:'fixture-pack',packSlot:6,projectSlot:6}};
+const {manifest}=await draftCopiedSong(identity,pack);
+for(const feature of Object.values(manifest.features))if(feature.state==='unsupported')feature.state='absent';
+manifest.features.engineAssignments.state='present';
+writeFileSync(path,encodeSongManifest(manifest));
+"""
+            subprocess.run(["node","--input-type=module","-e",make_manifest,str(pack),str(expected)],
+                           cwd=root,check=True,capture_output=True)
+            result=subprocess.run(["node",str(root/"tools/song_snapshot.mjs"),"duplicate-copy",str(pack),
+                                   str(expected),str(proposal),str(out)],cwd=root,check=True,capture_output=True)
+            report=json.loads(result.stdout)
+            self.assertEqual(report["state"],"duplicate-copy-verified")
+            self.assertEqual(report["stage"],"unpublished")
+            copied=report["candidate"]
+            parts=next(f["locator"]["slot"] for f in copied["files"] if f["kind"]=="cbpt")
+            take=next(f["locator"]["slot"] for f in copied["files"] if f["kind"]=="take")
+            self.assertNotEqual(parts,2);self.assertNotEqual(take,3)
+            # Boot from the actual new folder, not constructed destination
+            # fixtures. The shipped module reports applied project parity.
+            c=Chain(self.host,{},pack=7,hub=True,hub_project=False)
+            self.addCleanup(c.close)
+            c.card.projects={int(p.name.split("_",1)[0]):(p.stem.split("_",1)[1],p.read_bytes())
+                             for p in (out/"Sessions").glob("*.ncs")}
+            c.card.samples={int(p.name.split("_",1)[0]):(p.name,p.read_bytes()) for p in (out/"PCM").glob("*.wav")}
+            c.pump(1500)
+            self.assertEqual(c.fm1_value("direct_project"),0)
+            for slot,archive,audio in ((5,2,3),(8,parts,take),(5,2,3)):
+                before=len(c.card.reads)
+                c.rhythm.apply_project(slot);c.pump(1200)
+                self.assertEqual(c.fm1_value("direct_project"),slot+1)
+                self.focus_resample(c)
+                self.assertEqual(c.card.reads[before:],[(5,7,archive),(5,7,audio)])
+                self.assertEqual(c.fm1_value("hub_rack_35"),40)
+                self.assertEqual(c.fm1_value("hub_part_notes"),2)
+                self.assertEqual(c.fm1_value("take_frames"),221)
+                self.assertEqual(c.fm1_value("take_playing"),0)
+            # A change to the copy's independent take never damages A's
+            # stored bytes or recall, and B refuses its stale reference.
+            name,data=c.card.samples[take];altered=bytearray(data);altered[44]^=1
+            c.card.samples[take]=(name,bytes(altered))
+            c.rhythm.apply_project(8);c.pump(1200);self.focus_resample(c)
+            self.assertEqual(c.fm1_value("take_frames"),0)
+            c.rhythm.apply_project(5);c.pump(1200);self.focus_resample(c)
+            self.assertEqual(c.fm1_value("take_frames"),221)
+            self.assertEqual(c.card.samples[3],files[3])
+            self.assertFalse(c.card.writes)
+            self.assertEqual((pack/"Sessions"/"05_Same title.ncs").read_bytes(),native)
 
     def test_cold_pack_recall_uses_real_grid_applied_beacon(self):
         c = Chain(self.host, {}, pack=8, card=CARD, hub=True, hub_project=False)
