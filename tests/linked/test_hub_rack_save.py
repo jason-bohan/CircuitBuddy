@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from chain import Chain, build_serve_host
 from hub_walkthrough import CARD
 from rhythm_card import project, wav
+from rhythm_project_format import pattern_offset
 from test_hub_parts_format_compat import part_file
 from test_hub_resample_sequence import many_notes_file
 
@@ -392,6 +393,113 @@ writeFileSync(path,encodeSongManifest(manifest));
         self.assertEqual(again.fm1_value("track_kind4"), 6)
         self.assertEqual(self.rack(again), saved)
 
+    def test_new_parts_archive_preserves_missing_native_base_and_flip(self):
+        c = self.chain()
+        self.pick(c, 4, 4); c.pump(1500)
+        c.fm1_turn("K1", 7); c.pump(100)
+        expected = self.rack(c)
+        neighbor = bytearray(project("Neighbor", [2]+[0]*7))
+        cell = pattern_offset(7, 7)+31*8
+        neighbor[cell+2] = 1
+        neighbor[cell+5] = 3
+        c.card.projects[63] = ("Neighbor", bytes(neighbor))
+        before = dict(c.card.samples)
+        c.rhythm_tap(25); c.pump(7000)
+        self.assertEqual(c.card.written, [(4, "04_CB Parts 06-0001.wav", True)])
+        self.assertEqual({k:c.card.samples[k] for k in before}, before)
+        self.assertEqual(c.card.projects[63][1], bytes(neighbor))
+        self.assertIn((3, 7, 63), c.card.reads)
+        self.assertFalse(c.card.session)
+        again = self.chain(c.card.samples)
+        again.rhythm_tap(8); again.rhythm_tap(3); again.pump(4000)
+        self.assertEqual(self.rack(again), expected)
+
+    def test_new_parts_allocation_refuses_unverified_pack(self):
+        for fault in ("version", "unknown-base", "unknown-flip", "missing", "crc", "directory", "pcm-directory", "full", "clock", "pack", "same-slot"):
+            with self.subTest(fault=fault):
+                c = self.chain()
+                self.pick(c, 4, 4); c.pump(1000)
+                c.fm1_turn("K1", 7); c.pump(100)
+                expected = self.rack(c)
+                neighbor = bytearray(project("Neighbor", [128 if fault=="unknown-base" else 2]+[0]*7))
+                cell = pattern_offset(7, 7)+31*8
+                neighbor[cell+2] = 1
+                neighbor[cell+5] = 128 if fault=="unknown-flip" else 3
+                if fault=="version": neighbor[8]=2
+                c.card.projects[63] = ("Neighbor", bytes(neighbor))
+                if fault=="missing":
+                    file = c.card.file
+                    c.card.file = lambda kind,pack,slot,file=file: None if (kind,pack,slot)==(3,7,63) else file(kind,pack,slot)
+                if fault=="crc": c.card.bad_crc.add((3,7,63))
+                if fault=="full":
+                    for slot in range(4,128):
+                        c.card.samples[slot] = (f"{slot:03}_Occupied.wav", b"retain")
+                before = dict(c.card.samples)
+                answer = c.card.answer
+                lists, pcm_lists, held, applied = [], [], [], []
+                pages = c.fm1_value("track_pages_used")
+                def intercept(msg, c=c, fault=fault, answer=answer, lists=lists, pcm_lists=pcm_lists,
+                              held=held, applied=applied, neighbor=neighbor):
+                    if msg == [240,0,32,41,1,99,3,11,3,7,2,247]:
+                        lists.append(True)
+                        if fault=="directory" and len(lists)==2:
+                            c.card.projects[63] = ("Renamed", bytes(neighbor))
+                    replies = answer(msg)
+                    if msg == [240,0,32,41,1,99,3,11,5,7,2,247]:
+                        pcm_lists.append(True)
+                        if fault=="pcm-directory" and len(pcm_lists)==2:
+                            rows=[row for row in replies if row[7]==12]
+                            assert len(rows)==2
+                            return [replies[0], rows[0], rows[0]]
+                    if msg[:8]==[240,0,32,41,1,99,3,1] and msg[16:20]==[3,7,63,2]:
+                        if fault=="clock":
+                            held.extend(replies or [])
+                            return [[0xfa],[0xfc]]
+                        if fault=="pack": c.rhythm.pack=12
+                        if fault=="same-slot":
+                            applied.append(True)
+                            return [*(replies or []), [0xcf,5]]
+                    return replies
+                c.card.answer = intercept
+                c.rhythm_tap(25); c.pump(8000)
+                if held:
+                    for reply in held: c._hub_in(reply)
+                    c.pump(500)
+                self.assertEqual(c.card.writes, [], fault)
+                self.assertEqual(c.card.samples, before)
+                self.assertFalse(c.card.session)
+                if fault not in ("pack", "same-slot"):
+                    self.assertEqual(self.rack(c), expected)
+                    self.assertEqual(c.fm1_value("track_pages_used"), pages, fault)
+                if fault=="same-slot": self.assertTrue(applied)
+                self.assertLess(c.fm1_value("hub_part_file"),4)
+                c.close()
+
+    def test_second_parts_archive_uses_fresh_pcm_occupancy(self):
+        c=self.chain()
+        self.pick(c,4,4);c.pump(1000)
+        c.fm1_tap("SAVE");c.pump(7000)
+        self.assertEqual(c.card.written, [(2,"02_CB Parts 06-0001.wav",True)])
+        earlier=c.card.samples[2]
+        neighbor=bytearray(project("Neighbor",[3]+[0]*7))
+        cell=pattern_offset(7,7)+31*8
+        neighbor[cell+2]=1;neighbor[cell+5]=4
+        c.card.projects[63]=("Neighbor",bytes(neighbor))
+        c.fm1_turn("K1",9);c.pump(100)
+        answer=c.card.answer;lists=[]
+        def occupy(msg):
+            if msg == [240,0,32,41,1,99,3,11,5,7,2,247]:
+                lists.append(True)
+                if len(lists)==2:c.card.samples[5]=("05_User.wav",wav([123,456],48000))
+            return answer(msg)
+        c.card.answer=occupy
+        c.fm1_tap("SAVE");c.pump(8000)
+        self.assertEqual(len(lists),3,c.hub_log_text(30))  # allocation + fresh occupancy + readback
+        self.assertEqual(c.card.written[-1],(6,"06_CB Parts 06-0002.wav",True),c.hub_log_text(30))
+        self.assertEqual(c.card.samples[2],earlier)
+        self.assertEqual(c.card.samples[5][0],"05_User.wav")
+        self.assertFalse(c.card.session)
+
     def test_rhythm_save_button_persists_rack_and_cold_recalls(self):
         c = self.chain()
         self.pick(c, 4, 4)
@@ -620,7 +728,10 @@ writeFileSync(path,encodeSongManifest(manifest));
                     return replies
 
                 c.card.answer = stall_header
-                c.fm1_tap("SAVE"); c.pump(700)
+                c.fm1_tap("SAVE")
+                for _ in range(120):
+                    c.pump(50)
+                    if stalled and c._hub_sysex: break
                 self.assertTrue(stalled)
                 self.assertTrue(c._hub_sysex, "a partial write packet is outstanding")
                 self.assertEqual(c.fm1_value("track_pages_used"), pages+2)
@@ -637,7 +748,7 @@ writeFileSync(path,encodeSongManifest(manifest));
                 c.pump(3500)
                 if timeout:
                     self.assertEqual(c.card.written, [])
-                    c.fm1_tap("SAVE"); c.pump(3500)
+                    c.fm1_tap("SAVE"); c.pump(7000)
                     expected = edited
                 self.assertEqual(len(c.card.written), 1)
                 slot, _, verified = c.card.written[0]

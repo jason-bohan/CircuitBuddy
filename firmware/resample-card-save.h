@@ -53,22 +53,7 @@ static struct {
     };
 } rs PLAT_POOL;
 
-#include "song-native-deps.h"
-enum { RSG_LIST=1,RSG_NATIVE,RSG_RELIST,RSG_SEALED };
-struct rs_pack_guard {
-    uint16_t scratch;
-    uint8_t refs[16],projects[8],again[8],dir_crc[4],again_crc[4];
-    uint8_t stage,reading,expected,rows,last,project,checked,total;
-};
-_Static_assert(sizeof(struct rs_pack_guard)<=TRACK_BLOCK*2,"take pack guard fits one page");
-static uint16_t rs_guard_page=HP_NONE;
-static struct rs_pack_guard *rs_guard(void){return rs_guard_page==HP_NONE?0:(struct rs_pack_guard *)track_pcm[rs_guard_page];}
-static void rs_guard_release(void){
-    struct rs_pack_guard *g=rs_guard();
-    if(!g)return;
-    if(g->scratch!=HP_NONE)hp_give(g->scratch);
-    hp_give(rs_guard_page);rs_guard_page=HP_NONE;
-}
+#include "pack-reference-guard.h"
 static int rs_busy(void){return rs.phase>=RS_BEGIN;}
 static int rs_picking(void){return rs.phase==RS_PICK;}
 static int rs_reading(void){return rs.phase==RS_READING;}
@@ -180,109 +165,28 @@ static void rs_describe(void){
     o[n]=0;cb_dirty=1;
 }
 static unsigned rs_choices(void){return rs.count+(rs.empty<128)+(rs.reuse==1);}
-/* The picker is fast and provisional. Only a confirmed New slot leases
- * this bounded scan, never verified readback or explicit replacement.
- * After observing every saved native file, repeat the directory and the
- * existing settings/PCM preflight. Unobservable concurrent edits and
- * unsaved native RAM are not claimed as verified. */
-static void rs_guard_wait(struct rs_pack_guard *g,unsigned stage){
-    direct_end();direct.quiet=plat_ms()+250;
-    g->stage=(uint8_t)stage;g->reading=0;
-}
-static void rs_guard_start(void){
-    if((rs_guard_page=hp_lease())==HP_NONE){direct_fail("Track RAM full - keep take");return;}
-    struct rs_pack_guard *g=rs_guard();
-    memset(g,0,sizeof *g);g->scratch=hp_lease();g->expected=255;
-    if(g->scratch==HP_NONE){direct_fail("Track RAM full - keep take");return;}
-    memset(g->dir_crc,255,4);memset(g->again_crc,255,4);
-    rs_guard_wait(g,RSG_LIST);
-    cb_copy(cb_save_status,sizeof cb_save_status,(const uint8_t *)"Checking pack sample references",sizeof cb_save_status-1);cb_dirty=1;
-}
-static int rs_guard_has(const uint8_t *map,unsigned slot){return !!(map[slot/8]&(1u<<(slot%8)));}
-static void rs_guard_next(struct rs_pack_guard *g){
-    while(g->project<64 && !rs_guard_has(g->projects,g->project))g->project++;
-    if(g->project==64){
-        hp_give(g->scratch);g->scratch=HP_NONE;
-        g->expected=255;g->rows=g->last=0;rs_guard_wait(g,RSG_RELIST);return;
-    }
-    memset(track_pcm[g->scratch],0,sizeof(struct song_native_deps));
-    char *o=cb_save_status;unsigned n=0,a=g->checked+1u,b=g->total;
-    for(const char *c="Checking project refs ";*c;c++)o[n++]=*c;
-    o[n++]=(char)('0'+a/10u);o[n++]=(char)('0'+a%10u);o[n++]='/';
-    o[n++]=(char)('0'+b/10u);o[n++]=(char)('0'+b%10u);o[n]=0;cb_dirty=1;
-    rs_guard_wait(g,RSG_NATIVE);
-}
-static void rs_guard_crc_byte(uint8_t *crc,unsigned b){
-    uint32_t v=cb_crc32_byte(direct_le32(crc),(uint8_t)b);
-    for(unsigned i=0;i<4;i++)crc[i]=(uint8_t)(v>>(8*i));
-}
-static void rs_guard_directory(const uint8_t *h,unsigned n){
-    struct rs_pack_guard *g=rs_guard();
-    if(!g || (g->stage!=RSG_LIST && g->stage!=RSG_RELIST)){direct_fail("Pack references unavailable");return;}
-    if(n<10 || h[8]!=3 || h[9]!=rs.pack)return;
-    unsigned again=g->stage==RSG_RELIST;
-    if(h[7]==11){
-        if(n!=12 || g->expected!=255 || h[10]+128u*h[11]>64){direct_fail("Invalid project directory");return;}
-        g->expected=(uint8_t)(h[10]+128u*h[11]);
-    }else if(h[7]==12){
-        if(n<=11 || n>sizeof direct.header || g->expected==255 || g->rows>=g->expected){direct_fail("Invalid project directory");return;}
-        unsigned slot=h[10],end=n;
-        while(end>11 && !h[end-1])end--;
-        if(slot>=64 || (g->rows && slot<=g->last) || end==11 || end-11>48){direct_fail("Invalid project directory");return;}
-        for(unsigned i=11;i<end;i++)if(h[i]<32 || h[i]>=127){direct_fail("Invalid project directory");return;}
-        uint8_t *map=again?g->again:g->projects,*crc=again?g->again_crc:g->dir_crc;
-        map[slot/8]|=(uint8_t)(1u<<(slot%8));g->last=(uint8_t)slot;g->rows++;
-        rs_guard_crc_byte(crc,slot);rs_guard_crc_byte(crc,end-11);
-        for(unsigned i=11;i<end;i++)rs_guard_crc_byte(crc,h[i]);
-    }else return;
-    direct.deadline=plat_ms()+4000;
-    if(g->expected!=g->rows)return;
-    if(again){
-        if(g->checked!=g->total || g->rows!=g->total || memcmp(g->projects,g->again,8) || memcmp(g->dir_crc,g->again_crc,4)){
-            direct_fail("Project directory changed");return;
-        }
-        rs_guard_wait(g,RSG_SEALED);rs.pending=1;return;
-    }
-    g->total=g->rows;g->project=0;rs_guard_next(g);
-}
-static unsigned rs_guard_slot(void){struct rs_pack_guard *g=rs_guard();return g?g->project:255;}
-static void rs_guard_byte(unsigned pos,uint8_t b){
-    struct rs_pack_guard *g=rs_guard();
-    if(g && g->stage==RSG_NATIVE && g->scratch!=HP_NONE)snd_byte((struct song_native_deps *)track_pcm[g->scratch],pos,b);
-}
-static int rs_guard_native_done(void){
-    struct rs_pack_guard *g=rs_guard();
-    if(!g || g->stage!=RSG_NATIVE || g->scratch==HP_NONE)return 0;
-    struct song_native_deps *d=(struct song_native_deps *)track_pcm[g->scratch];
-    if(!snd_valid(d) || d->unknown_flips)return 0;
-    for(unsigned i=0;i<8;i++){
-        unsigned slot=d->base[i];
-        if(slot>=128 && slot!=255)return 0;
-        if(slot<128)g->refs[slot/8]|=(uint8_t)(1u<<(slot%8));
-    }
-    for(unsigned i=0;i<16;i++)g->refs[i]|=d->flips[i];
-    g->checked++;g->project++;rs_guard_next(g);return 1;
-}
 static void rs_stop(const char *why);
 static int rs_guard_poll(void){
-    struct rs_pack_guard *g=rs_guard();
-    if(!g)return 0;
+    if(prg_owner()!=PRG_TAKE)return 0;
     if(!direct.connected || !direct.have_pack || direct.pack!=rs.pack || !rs_take_unchanged() ||
        (rs.track!=TRACK_LOCAL && rs.project!=(direct.known_project && !direct.parts_parked?direct.project+1u:0u))){
-        if(rs_guard_job() || direct.job==DR_TAKE_SETTINGS || direct.job==DR_TAKE_LIST)direct_fail("Take or project changed");
+        if(prg_job() || direct.job==DR_TAKE_SETTINGS || direct.job==DR_TAKE_LIST)direct_fail("Take or project changed");
         else rs_stop("Take or project changed");
         return 1;
     }
-    if(g->stage==RSG_SEALED)return 0;
-    if(g->reading){
-        if(!rs_guard_job())rs_stop("Reference read interrupted");
-        return 1;
+    int state=prg_tick();
+    if(state<0){rs_stop("Reference read interrupted");return 1;}
+    if(state==0){
+        struct pack_ref_guard *g=prg();
+        if(!g->reading){
+            if(direct.job!=DR_IDLE){rs_stop("Reference read interrupted");return 1;}
+            g->reading=1;rs.pending=1;  /* consume sealed proof only once */
+        }else if((direct.job==DR_IDLE && rs.pending!=1) ||
+                 (direct.job!=DR_IDLE && direct.job!=DR_TAKE_SETTINGS && direct.job!=DR_TAKE_LIST)){
+            rs_stop("Reference read interrupted");return 1;
+        }
     }
-    if(direct.job!=DR_IDLE){rs_stop("Rhythm busy - keep take");return 1;}
-    if(direct.quiet || direct.close_pending)return 1;
-    g->reading=1;
-    direct_begin(g->stage==RSG_NATIVE?DR_TAKE_REF_READ:DR_TAKE_REF_LIST);
-    return 1;
+    return state>0;
 }
 static void rs_list_done(void){
     if(rs.phase==RS_VERIFY_NAMES){
@@ -300,19 +204,19 @@ static void rs_list_done(void){
         if(!rs_take_unchanged() || (rs.track!=TRACK_LOCAL && rs.project!=(direct.known_project && !direct.parts_parked?direct.project+1u:0u))){direct_fail("Take changed - press SAVE again");return;}
         if(lib_playing()){direct_fail("Stop the Rhythm to save a take");return;}
         if(rs.target_new){
-            struct rs_pack_guard *g=rs_guard();
-            if(!g){rs_guard_start();return;}
-            if(g->stage!=RSG_SEALED){direct_fail("Pack references unverified");return;}
-            if(rs_guard_has(g->refs,rs.target)){
+            struct pack_ref_guard *g=prg();
+            if(!g){if(!prg_start(PRG_TAKE,rs.pack))direct_fail("Track RAM full - keep take");return;}
+            if(g->owner!=PRG_TAKE || g->stage!=PRG_SEALED){direct_fail("Pack references unverified");return;}
+            if(prg_has(g->refs,rs.target)){
                 rs.empty=255;
                 for(unsigned id=0;id<128;id++)
                     if(!((g->refs[id/8]|direct.seen[id/8])&(1u<<(id%8)))){rs.empty=(uint8_t)id;break;}
-                direct_end();direct.quiet=plat_ms()+250;rs_guard_release();rs.pending=0;
+                direct_end();direct.quiet=plat_ms()+250;prg_release(PRG_TAKE);rs.pending=0;
                 if(!rs_choices()){rs_stop("No unreferenced slot - keep take");return;}
                 rs.pick=rs.empty<128?0:RS_UNPICKED;rs.phase=RS_PICK;
                 rs_describe();direct_status("Referenced slot - confirm new choice");return;
             }
-            rs_guard_release();
+            prg_release(PRG_TAKE);
         }
         rs.pending=0;
         direct.bp_listed=0;   /* the write may replace a Buddy WAV: list the pack again */
@@ -444,7 +348,7 @@ static void rs_progress(void){
     o[n++]=(char)('0'+pct%10);o[n++]='%';o[n]=0;cb_dirty=1;
 }
 static void rs_stop(const char *why){
-    rs_guard_release();rs.pending=0;rs.phase=RS_IDLE;
+    prg_release(PRG_TAKE);rs.pending=0;rs.phase=RS_IDLE;
     cb_copy(cb_save_status,sizeof cb_save_status,(const uint8_t *)why,sizeof cb_save_status-1);cb_dirty=1;
 }
 static void rs_reply(const uint8_t *h,unsigned n){
@@ -540,7 +444,7 @@ static int rs_clock_gate(void){
     /* Do not start or continue a pre-write read when the Rhythm is playing.
        Once the write header has been sent, preserve its explicit destination. */
     if((rs.phase==RS_READING || rs.pending || (rs.phase==RS_BEGIN && direct.job==DR_TAKE_WRITE)) && lib_playing()){
-        if((direct.job>=DR_TAKE_SETTINGS && direct.job<=DR_TAKE_WRITE) || rs_guard_job())direct_fail("Stop the Rhythm to save a take");
+        if((direct.job>=DR_TAKE_SETTINGS && direct.job<=DR_TAKE_WRITE) || prg_job())direct_fail("Stop the Rhythm to save a take");
         else{rs.pending=0;rs_stop("Stop the Rhythm to save a take");}
         return 1;
     }
@@ -575,7 +479,7 @@ static void rs_poll(void){
     if(rs.wire>=rs.wire_len)rs.phase=RS_BLOCK_ACK;
 }
 static void rs_failed(void){
-    rs_guard_release();
+    prg_release(PRG_TAKE);
     unsigned unverified=rs.phase>=RS_HEADER;
     rs.pending=0;rs.phase=RS_IDLE;
     if(rs.reuse==2){
@@ -596,7 +500,7 @@ static void rs_failed(void){
 }
 /* Unplugged: forget everything, the next Rhythm may hold another card. */
 static void rs_reset(void){
-    rs_guard_release();
+    prg_release(PRG_TAKE);
     if(rs.phase>=RS_HEADER)rs_failed();
     else if(rs.phase!=RS_IDLE){cb_save_status[0]=0;cb_dirty=1;}
     memset(&rs,0,sizeof rs);
@@ -621,6 +525,7 @@ static void rs_prepare_play(void){
 static void rs_save_pressed(void){
     if(!direct.connected){cb_offer_take();return;}
     if(cb_record || !cb_take_count)return;
+    if(hpf_busy()){direct_status("Finish parts SAVE first");return;}
     if((rs.phase==RS_PICK || rs.phase==RS_IDLE) && lib_playing()){
         rs_stop("Stop the Rhythm to save a take");return;
     }

@@ -5,8 +5,8 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import test_hub_parts_save_target as target  # noqa: E402
-from chain import build_serve_host  # noqa: E402
+import test_hub_parts_save_target as target
+from chain import build_serve_host
 
 FILES = [0xF0, 0, 32, 41, 1, 99, 3]
 
@@ -29,15 +29,28 @@ class PartsSaveStall(unittest.TestCase):
 
     def stall_header(self, c, budget):
         answer = c.card.answer
+        stalled = []
 
         def stall(msg):
             replies = answer(msg)
             if msg[:8] == FILES + [1] and msg[19] == 1:
                 c.card.answer = answer
                 self.room(c, budget)
+                stalled.append(True)
             return replies
 
         c.card.answer = stall
+        return stalled
+
+    def wait_stall(self, c, stalled, budget):
+        # The WRITE follows a native reference scan now. Measure the stall
+        # from the actual header, not from the SAVE button.
+        for _ in range(120):
+            c.pump(50)
+            if stalled and (not budget or c._hub_sysex): break
+        self.assertTrue(stalled, c.hub_log_text(30))
+        self.assertEqual(c.fm1_value("direct_job"), 18)
+        self.assertEqual(bool(c._hub_sysex), budget > 0)
 
     def verify(self, c, original):
         self.assertEqual(c.card.written, [(2, "02_CB Parts 06-0001.wav", True)])
@@ -48,8 +61,9 @@ class PartsSaveStall(unittest.TestCase):
     def test_short_stall_resumes(self):
         c = self.rig()
         original = dict(c.card.samples)
-        self.stall_header(c, 0)
+        stalled = self.stall_header(c, 0)
         c.fm1_tap("SAVE")
+        self.wait_stall(c, stalled, 0)
         c.pump(1800)
         self.assertNotEqual(c.fm1_value("direct_job"), 0)
         self.room(c, -1)
@@ -76,9 +90,10 @@ class PartsSaveStall(unittest.TestCase):
             deliver(data)
 
         c._hub_out = resync
-        self.stall_header(c, budget)
+        stalled = self.stall_header(c, budget)
         start = len(c.hub_log)
         c.fm1_tap("SAVE")
+        self.wait_stall(c, stalled, budget)
         c.pump(700)
         self.assertNotEqual(c.fm1_value("direct_job"), 0)
         self.assertEqual(bool(c._hub_sysex), budget > 0)
@@ -96,7 +111,7 @@ class PartsSaveStall(unittest.TestCase):
         self.assertFalse(c.card.session)
         self.assertEqual(bool(aborted), budget > 0)
         c.fm1_tap("SAVE")
-        c.pump(3500)
+        c.pump(7000)
         self.verify(c, original)
 
 

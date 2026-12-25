@@ -69,7 +69,7 @@
 #define HPF_REFS (6u*TAKE_REF_BYTES)
 #define HPF_FLAGS 0x3fu          /* bit 0 Fill, bit 1 kit layout, bit 2 Scan, bit 3 rack, bit 4 Bass, bit 5 takes */
 enum { HPF_IDLE, HPF_LOAD_SETTINGS, HPF_LOAD_LIST, HPF_READING, HPF_SAVE_SETTINGS, HPF_SAVE_LIST,
-       HPF_VERIFY, HPF_TAKE_CHECK, HPF_WRITE_SETTINGS, HPF_BEGIN, HPF_HEADER, HPF_STREAM, HPF_BLOCK_ACK, HPF_CRC, HPF_NAME,
+       HPF_VERIFY, HPF_REF_SCAN, HPF_TAKE_CHECK, HPF_WRITE_SETTINGS, HPF_ALLOC_LIST, HPF_BEGIN, HPF_HEADER, HPF_STREAM, HPF_BLOCK_ACK, HPF_CRC, HPF_NAME,
        HPF_CONFIRM_SETTINGS, HPF_CONFIRM_LIST, HPF_CONFIRM_READ, HPF_FINAL_SETTINGS };
 struct hpf_state {
     uint8_t phase, slot[2], tried, target, block, glen, gi, grp[7];
@@ -240,6 +240,7 @@ static void hpf_drop_snapshot(struct hpf_state *f){
 }
 /* Done with the job: give the state page back, unless a load still waits. */
 static void hpf_release(void){
+    prg_release(PRG_PARTS);
     struct hpf_state *f=hpf(0);
     if(!f)return;
     hpf_drop_snapshot(f);
@@ -381,6 +382,12 @@ static void hpf_cancel_deferred_recall(void){
 }
 /* The Rhythm loaded a project: the parts in RAM were the old project's. */
 static void hpf_project(void){
+    if(prg_owner()==PRG_PARTS){
+        if(prg_job() || (direct.job>=DR_PART_SETTINGS && direct.job<=DR_PART_WRITE))direct_end();
+        direct.quiet=plat_ms()+250;
+        struct hpf_state *old=hpf(0);if(old)old->load_pending=0;
+        hpf_release();direct_status("Project changed - parts not saved");
+    }
     if(direct.job==DR_PART_WRITE)direct_fail("Project changed - parts not saved");
     hp_clear();hpf_rack_forget();hub_layout_project();
     struct hpf_state *f=hpf(1);
@@ -472,7 +479,7 @@ static void hpf_start_write(struct hpf_state *f,unsigned target);
 static void hpf_stop_save(void){
     struct hpf_state *f=hpf(0);
     if(f)f->load_pending=0;  /* a queued explicit SAVE must not reopen after Stop */
-    if(direct.job>=DR_PART_SETTINGS && direct.job<=DR_PART_WRITE)direct_end();
+    if((direct.job>=DR_PART_SETTINGS && direct.job<=DR_PART_WRITE) || (prg_owner()==PRG_PARTS && prg_job()))direct_end();
     direct.quiet=plat_ms()+250;hpf_release();
     direct_status("Stop the Rhythm to save parts");
 }
@@ -736,6 +743,24 @@ static void hpf_list_done(void){
         f->tried=0;f->load_pending=2;               /* read from hpf_poll */
         return;
     }
+    if(f->phase==HPF_ALLOC_LIST){
+        struct pack_ref_guard *g=prg();
+        if(!g || g->owner!=PRG_PARTS || g->stage!=PRG_SEALED ||
+           !hpf_confirm_valid(f) || f->slot[1]!=HPF_NONE ||
+           f->newgen!=(f->slot[0]==HPF_NONE?1u:f->gen[0]%9999u+1u)){
+            f->load_pending=0;f->phase=HPF_IDLE;hpf_release();direct.quiet=plat_ms()+250;
+            direct_status("Parts allocation changed - save again");return;
+        }
+        for(unsigned id=0;id<128;id++){
+            if((direct.seen[id/8]|g->refs[id/8])&(1u<<(id%8)))continue;
+            f->target=(uint8_t)id;
+            prg_release(PRG_PARTS);
+            f->phase=HPF_BEGIN;direct_status("Saving parts");
+            direct_begin(DR_PART_WRITE);return;
+        }
+        f->load_pending=0;f->phase=HPF_IDLE;hpf_release();direct.quiet=plat_ms()+250;
+        direct_status("No unreferenced slot: parts not saved");return;
+    }
     if(f->phase!=HPF_SAVE_LIST)return;
     if(lib_playing()){hpf_stop_save();return;}
     if(!hpf_same_project(f)){
@@ -746,8 +771,15 @@ static void hpf_list_done(void){
         f->phase=HPF_VERIFY;f->tried=0;f->load_pending=2;
         direct.quiet=plat_ms()+250;return;
     }
-    for(unsigned id=0;id<128;id++)
-        if(!(direct.seen[id/8]&(1u<<(id%8)))){hpf_start_write(f,id);return;}
+    for(unsigned id=0;id<128;id++)if(!(direct.seen[id/8]&(1u<<(id%8)))){
+        /* This first directory is only a provisional capacity check. Keep the
+         * frozen SAVE, scan all saved native refs, then select from fresh PCM
+         * rows after take checks and a new settings observation. */
+        f->phase=HPF_REF_SCAN;
+        if(prg_start(PRG_PARTS,f->pack))return;
+        f->phase=HPF_IDLE;hpf_release();direct.quiet=plat_ms()+250;
+        direct_status("Track RAM full - parts not saved");return;
+    }
     f->phase=HPF_IDLE;hpf_release();direct.quiet=plat_ms()+250;
     direct_status("No free slot: parts not saved");
 }
@@ -756,6 +788,7 @@ static void hpf_settings_done(void){
     struct hpf_state *f=hpf(0);
     if(f && f->phase==HPF_WRITE_SETTINGS){
         if(!hpf_confirm_valid(f)){direct_fail("Project changed - parts not saved");return;}
+        if(prg_owner()==PRG_PARTS){f->phase=HPF_ALLOC_LIST;direct_begin(DR_PART_LIST);return;}
         f->phase=HPF_BEGIN;direct_status("Saving parts");
         direct_begin(DR_PART_WRITE);return;
     }
@@ -856,6 +889,20 @@ static void hpf_poll(void){
     struct hpf_state *f=hpf(0);
     if(!f || hpf_retire_clock_read())return;
     if(sc_active() && sc_poll_guard())return;
+    if(prg_owner()==PRG_PARTS && (!hpf_confirm_valid(f) || !hpf_snapshot(f))){
+        if(prg_job() || (direct.job>=DR_PART_SETTINGS && direct.job<=DR_PART_WRITE))direct_end();
+        f->load_pending=0;f->phase=HPF_IDLE;hpf_release();direct.quiet=plat_ms()+250;
+        direct_status("Project changed - parts not saved");return;
+    }
+    if(f->phase==HPF_REF_SCAN){
+        int state=prg_owner()==PRG_PARTS?prg_tick():-1;
+        if(state<0 || (state==0 && direct.job!=DR_IDLE)){
+            f->load_pending=0;f->phase=HPF_IDLE;hpf_release();direct.quiet=plat_ms()+250;
+            direct_status("Pack references unverified - parts not saved");return;
+        }
+        if(state==0 && direct.job==DR_IDLE && !direct.quiet && !direct.close_pending)hpf_start_write(f,HPF_NONE);
+        return;
+    }
     if(direct.job==DR_PART_WRITE && f->phase==HPF_STREAM){
         unsigned before=f->wire;
         while(f->wire<f->wire_len && plat_midi_out_room(TO_USB)){
@@ -937,7 +984,7 @@ static void hpf_failed(void){
     f->phase=HPF_IDLE;hpf_release();
 }
 /* Unplugged: forget the listing; the parts in RAM stay until the next project loads. */
-static void hpf_reset(void){sc_reset();if(hpf_page!=HP_NONE){hpf_drop_snapshot(hpf(0));hp_give(hpf_page);hpf_page=HP_NONE;}}
+static void hpf_reset(void){prg_release(PRG_PARTS);sc_reset();if(hpf_page!=HP_NONE){hpf_drop_snapshot(hpf(0));hp_give(hpf_page);hpf_page=HP_NONE;}}
 /* Explicit SAVE from either face. The Rhythm's module emits its Save/exit
    word after queued edits drain; it saves the whole confirmed Buddy rack,
    not a native Rhythm project. Unlike the FM-1 page button it is independent
@@ -958,7 +1005,7 @@ static int hpf_save_request(int rhythm){
     if(hf_ext.ext&HF_EXT_ARP_PENDING){direct_status("Check Track 8 engine before SAVE");return 1;}
     if(cb_record || track_capture || (d && d->rec_state!=HP_IDLE)){direct_status("Finish recording first");return 1;}
     if(lib_playing()){direct_status("Stop the Rhythm to save parts");return 1;}
-    if(direct.job!=DR_IDLE || direct.close_pending || hpf_busy() || (hpf(0) && hpf(0)->load_pending)){direct_status("Rhythm busy - try again");return 1;}
+    if(direct.job!=DR_IDLE || direct.close_pending || hpf_busy() || rs_busy() || rs_picking() || ks_saving() || (hpf(0) && hpf(0)->load_pending)){direct_status("Rhythm busy - try again");return 1;}
     struct hpf_state *f=hpf(1);
     if(!f){direct_status("Track RAM full");return 1;}
     if(!hpf_capture_snapshot(f)){hpf_release();direct_status("Track RAM full - parts not saved");return 1;}
@@ -981,7 +1028,7 @@ static void hpf_join_save(unsigned pack,unsigned project){
         bs_join_status(BS_REFUSED,"Load Buddy Play presets first");return;
     }
     if(lib_playing() || cb_record || track_capture || (hf_ext.ext&HF_EXT_ARP_PENDING) ||
-       direct.job!=DR_IDLE || direct.close_pending || bp_ks.retry || hpf_busy() ||
+       direct.job!=DR_IDLE || direct.close_pending || bp_ks.retry || hpf_busy() || rs_busy() || rs_picking() ||
        (hpf(0) && hpf(0)->load_pending)){
         bs_join_status(BS_REFUSED,"Stop and finish recall first");return;
     }
