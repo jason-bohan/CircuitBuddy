@@ -1,5 +1,6 @@
 // Read one saved sample via Novation's pack/slot SysEx protocol.
 // Request layout reference: github.com/ZuluPro/companion/blob/master/companion/rhythm.py
+import {nativeReferencedSampleSlots} from "./song-file-evidence.js";
 const prefix = [0xf0, 0, 0x20, 0x29, 1, 0x63, 3];
 const nibbles = bytes => bytes.reduce((n,v) => v<16 ? n*16+v : NaN,0);
 const crcTable=Uint32Array.from({length:256},(_,i)=>{
@@ -17,13 +18,14 @@ async function rhythmPorts(access, pair) {
 const withRhythm = operation => navigator.locks.request("circuitbuddy-rhythm-files", operation);
 export const rhythmDirectory = (access, pack, options) => withRhythm(()=>readDirectory(access, pack, undefined, options));
 export const rhythmProjects = (access, pack) => withRhythm(()=>readDirectory(access, pack, 3));
-async function readDirectory(access, pack, type = pack===undefined ? 2 : 5, {pair,permit=()=>true}={}) {
+async function readDirectory(access, pack, type = pack===undefined ? 2 : 5, {pair,permit=()=>true,strict=false}={}) {
   const guard=()=>{if(!permit())throw Error("Stop the Rhythm before refreshing packs.");};
   guard();
   const packs=pack===undefined;
   const {input,send}=await rhythmPorts(access,pair);
   guard();
   const entries=new Map(); let receive,timer,expected=-1,opened=false,started=false,refused=false;
+  const limit=packs?32:type===3?64:128;
   try {
     return await new Promise((resolve,reject)=>{
       const timeout=()=>{clearTimeout(timer);timer=setTimeout(()=>reject(Error("Incomplete Rhythm directory")),3500);};
@@ -42,10 +44,21 @@ async function readDirectory(access, pack, type = pack===undefined ? 2 : 5, {pai
         }
         if(data[7]===4&&!opened){opened=true;send(packs?[11,type]:[11,type,pack,2]);return;}
         if(!opened||data[8]!==type||(!packs && data[9]!==pack))return;
-        if(data[7]===11)expected=packs?data[9]:data[10]+128*data[11];
+        if(data[7]===11){
+          const count=packs?data[9]:data[10]+128*data[11];
+          if(strict&&(expected!==-1||data.at(-1)!==247||data.length!==(packs?11:13)||
+              !Number.isInteger(count)||count<0||count>limit)){
+            reject(Error("Unverified Rhythm directory count"));return;
+          }
+          expected=count;
+        }
         else if(data[7]===12){
           const id=data[packs?9:10];
           const name=String.fromCharCode(...data.slice(packs?10:11,-1)).replace(/\0+$/,"");
+          if(strict&&(expected<0||entries.size>=expected||entries.has(id)||id>=limit||
+              !name||data.at(-1)!==247||Array.from(name).some(c=>c.charCodeAt(0)<32||c.charCodeAt(0)>=127))){
+            reject(Error("Unverified Rhythm directory entry"));return;
+          }
           if(!name||id>=(packs?32:128))return;
           entries.set(id,{id,name});
         }else return;
@@ -186,6 +199,25 @@ export async function saveRhythmProject(access, pack, stem, image) {
   return saveRhythmFile(access,pack,stem,image,3,".ncs",64);
 }
 
+const sameDirectory=(a,b)=>a.length===b.length&&a.every((row,i)=>row.id===b[i].id&&row.name===b[i].name);
+async function protectedPcmSlots(access,pack,rows,checkDestination){
+  const projects=await readDirectory(access,pack,3,{strict:true});
+  checkDestination();
+  const protectedSlots=new Set(rows.map(row=>row.id));
+  for(const {id} of projects){
+    const image=await readSample(access,pack,id,3);
+    checkDestination();
+    for(const ref of nativeReferencedSampleSlots(image))protectedSlots.add(ref);
+  }
+  const again=await readDirectory(access,pack,3,{strict:true});
+  checkDestination();
+  if(!sameDirectory(projects,again))throw Error("Project directory changed before save.");
+  const pcm=await readDirectory(access,pack,5,{strict:true});
+  checkDestination();
+  if(!sameDirectory(rows,pcm))throw Error("Sample directory changed before save.");
+  return protectedSlots;
+}
+
 function saveRhythmFile(access, pack, stem, payload, type, extension, slots, stillCurrent) {
   return withRhythm(async()=>{
     function checkDestination(){
@@ -196,7 +228,7 @@ function saveRhythmFile(access, pack, stem, payload, type, extension, slots, sti
     if(!/^[A-Za-z0-9][A-Za-z0-9 _-]{0,23}$/.test(stem)||stem!==stem.trim())
       throw Error("Use 1–24 letters, digits, spaces, hyphens or underscores.");
     if(!(await readDirectory(access)).some(row=>row.id===pack))throw Error("SD pack unavailable.");
-    const rows=await readDirectory(access,pack,type);
+    const rows=await readDirectory(access,pack,type,{strict:type===5});
     checkDestination();
     const matchesFile=async slot=>{
       const saved=await readSample(access,pack,slot,type);
@@ -209,8 +241,9 @@ function saveRhythmFile(access, pack, stem, payload, type, extension, slots, sti
       if(matches)return existing;
       throw Error("That name is already in this pack. Choose another name.");
     }
-    let slot=0;while(rows.some(row=>row.id===slot))slot++;
-    if(slot>=slots)throw Error("All "+slots+" slots are in use.");
+    const occupied=type===5?await protectedPcmSlots(access,pack,rows,checkDestination):new Set(rows.map(row=>row.id));
+    let slot=0;while(occupied.has(slot))slot++;
+    if(slot>=slots)throw Error(type===5?"No safe slot: all slots are occupied or referenced by saved projects.":"All "+slots+" slots are in use.");
     const filename=String(slot).padStart(2,"0")+"_"+stem+extension, file=[type,pack,slot];
     const {input,send}=await rhythmPorts(access);
     function acknowledged(payload, address){

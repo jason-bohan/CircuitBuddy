@@ -19,7 +19,7 @@ async function checkCancelledWrite(changeAt,expectedCommands){
     const cmd=packet[7];commands.push(cmd);
     if(cmd===64){
       opens++;
-      if(changeAt==="open" && opens===3)current=false;
+      if(changeAt==="open" && opens===6)current=false;
       reply(4);
     }else if(cmd===11 && packet[8]===2){
       reply(11,2,1);
@@ -27,6 +27,8 @@ async function checkCancelledWrite(changeAt,expectedCommands){
     }else if(cmd===11 && packet[8]===5){
       if(changeAt==="directory")current=false;
       reply(11,5,7,0,0);
+    }else if(cmd===11 && packet[8]===3){
+      reply(11,3,7,0,0);
     }else assert.equal(cmd,65,"A stale crop reached the Rhythm write protocol");
   }};
   let release;
@@ -44,5 +46,5 @@ async function checkCancelledWrite(changeAt,expectedCommands){
 await checkCancelledWrite("queued",[]);
 const twoDirectories=[64,11,65,64,11,65];
 await checkCancelledWrite("directory",twoDirectories);
-await checkCancelledWrite("open",[...twoDirectories,64,65]);
+await checkCancelledWrite("open",[...twoDirectories,64,11,65,64,11,65,64,11,65,64,65]);
 console.log("A crop cancelled in the file queue, during directory lookup or during transfer open never writes a slot.");

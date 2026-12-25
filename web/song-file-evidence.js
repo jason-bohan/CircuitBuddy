@@ -122,6 +122,18 @@ function readFormat(kind,bytes){
   if(kind==="sample"){sampleWrapper(bytes);return {};}
   return null;
 }
+// Allocation may use only a complete supported native reference observation.
+export function nativeReferencedSampleSlots(bytes){
+  const {sampleSlots,sampleFlips}=readFormat("ncs",bytes);
+  const refs=new Set();
+  for(const slot of [...sampleSlots,...sampleFlips.map(step=>step.slot)]){
+    if(slot===255)continue;
+    if(!integer(slot,0,127))fail("Unsupported native sample reference");
+    refs.add(slot);
+  }
+  return refs;
+}
+
 // Offline Save As helper. Relocate only the known RUSE v1 base PCM and
 // active Sample Flip fields; leave all other native project bytes intact.
 // The caller owns a separately verified free-slot plan.
