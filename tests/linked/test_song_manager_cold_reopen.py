@@ -83,6 +83,13 @@ class SongManagerColdReopen(test_hub_song_open.HubSongOpen):
         return [NAMES.get(c.fm1_value(f"so_test_status_{i}"), "other")
                 for i in range(since, n)]
 
+    def assert_opened(self, log):
+        """A whole Open: parts and take both landed, in either order of the
+        two lines (#1170 holds "Song opened" until the takes pass)."""
+        self.assertIn("Song opened", log)
+        self.assertIn("Saved take recalled", log)
+        self.assertFalse([s for s in log if "missing/changed" in s or "not opened" in s or "needs WAV" in s], log)
+
     def status_mark(self):
         return min(self.c.fm1_value("so_test_status_n"), 32)
 
@@ -200,8 +207,7 @@ class SongManagerColdReopen(test_hub_song_open.HubSongOpen):
         wire = len(c.hub_log)
         before, mark = self.open_by_name(8)
         self.assertEqual(c.card.reads[before:], [(5, 8, 2), (5, 8, 3)])
-        self.assertEqual(self.statuses(mark),
-                         ["Opening song", "Parts loaded", "Song opened", "Saved take recalled"])
+        self.assert_opened(self.statuses(mark))
         self.assertEqual(c.fm1_value("hub_part_notes"), 8)
         self.assertFalse(c.card.writes, "Open writes nothing")
         test_hub_rack_save.HubRackSave.focus_resample(c)
@@ -225,7 +231,7 @@ class SongManagerColdReopen(test_hub_song_open.HubSongOpen):
                 wire = len(c.hub_log)
                 before, mark = self.open_by_name(pack)
                 self.assertEqual(c.card.reads[before:], reads, "newest generation of this pack only")
-                self.assertEqual(self.statuses(mark)[-2:], ["Song opened", "Saved take recalled"])
+                self.assert_opened(self.statuses(mark))
                 self.assertEqual(c.fm1_value("hub_part_notes"), notes)
                 self.assertEqual(c.fm1_value("hub_rack_35"), depth)
                 self.no_pc_or_transport(wire)
@@ -264,7 +270,7 @@ class SongManagerColdReopen(test_hub_song_open.HubSongOpen):
                 c = self.c
                 before, mark = self.open_by_name(8)
                 self.assertEqual(c.card.reads[before:], [(5, 8, 2), (5, 8, 3)])
-                self.assertEqual(self.statuses(mark)[-2:], ["Song opened", "Saved take recalled"])
+                self.assert_opened(self.statuses(mark))
                 self.assertEqual(c.fm1_value("hub_part_notes"), 8, "previous good revision")
                 self.assertEqual(c.fm1_value("hub_rack_35"), 91)
                 self.assertFalse(c.card.writes)
@@ -282,9 +288,9 @@ class SongManagerColdReopen(test_hub_song_open.HubSongOpen):
         c.card.bad_crc.add((5, 8, 0))
         before, mark = self.open_by_name(8)
         self.assertEqual(c.card.reads[before:], [(5, 8, 0), (5, 8, 2), (5, 8, 3)])
-        self.assertEqual(self.statuses(mark),
-                         ["Opening song", "Read failed checksum", "Parts loaded",
-                          "Song opened", "Saved take recalled"])
+        log = self.statuses(mark)
+        self.assertIn("Read failed checksum", log)
+        self.assert_opened(log)
         self.assertEqual(c.fm1_value("hub_part_notes"), 8)
         self.assertFalse(c.card.writes)
 
@@ -302,7 +308,8 @@ class SongManagerColdReopen(test_hub_song_open.HubSongOpen):
         c.fm1_tap("SEL"); c.pump(4000)
         self.assertEqual(c.fm1_value("hub_part_notes"), 8)
         log = self.statuses(mark)
-        self.assertEqual(log[-1], "Saved take missing/changed - choose WAV")
+        refused = ("Saved take missing/changed - choose WAV", "Song opened - 1 take needs WAV")
+        self.assertIn(log[-1], refused, log)
         self.assertNotIn("Saved take recalled", log)
         test_hub_rack_save.HubRackSave.focus_resample(c)
         self.assertEqual(c.fm1_value("take_frames"), 0, "the changed take is not in the clip")
@@ -324,7 +331,7 @@ class SongManagerColdReopen(test_hub_song_open.HubSongOpen):
         self.assertNotIn("Saved take recalled", self.statuses(mark))
         self.assertEqual(c.fm1_value("take_frames"), 0)
         c._hub_in(held[0]); c.pump(2000)
-        self.assertEqual(self.statuses(mark)[-1], "Saved take recalled")
+        self.assert_opened(self.statuses(mark))
         test_hub_rack_save.HubRackSave.focus_resample(c)
         self.assertEqual(c.fm1_value("take_frames"), 441)
         self.assertFalse(c.card.writes)
@@ -343,7 +350,7 @@ class SongManagerColdReopen(test_hub_song_open.HubSongOpen):
         c.rhythm.apply_project(6); c._hub_in([0xcf, 6]); c.pump(200)
         c._hub_in(held[0]); c.pump(3000)
         self.assertEqual(self.statuses(mark)[-1], "Project changed - song not opened")
-        self.assertNotIn("Song opened", self.statuses(mark))
+        self.assertFalse([s for s in self.statuses(mark) if s.startswith("Song opened")])
         self.assertNotIn((5, 8, 3), c.card.reads, "no take read for a cancelled Open")
         self.assertNotEqual(c.fm1_value("hub_rack_35"), 91)
         self.assertNotEqual(c.fm1_value("hub_part_notes"), 8)

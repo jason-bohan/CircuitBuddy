@@ -12,7 +12,7 @@ One combined run on the compiled FM-1 host as the hub, with the shipped Buddy Gr
 | Interrupted SAVE (data stream) | Power lost while the parts file streams | Nothing new is listed, the FM-1 never says **Parts saved to Rhythm**, and cold Open B gets the previous revision (8 notes) |
 | Interrupted SAVE (before rename) | Power lost after the CRC, before the rename commits | Same as above |
 | Unreadable new revision | The new generation is listed but fails its read checksum | Open shows **Read failed checksum**, loads the previous generation and its take |
-| Changed take, K2 All skipped | The take's bytes change after the guide match; the optional scan never checked them | Parts load; the take is refused by CRC; the last line is **Saved take missing/changed - choose WAV**; the clip stays empty |
+| Changed take, K2 All skipped | The take's bytes change after the guide match; the optional scan never checked them | Parts load; the take is refused by CRC; **Saved take missing/changed - choose WAV** shows, and the Open never ends on a plain **Song opened**; the clip stays empty |
 | Delayed take | The take's read is slow | The clip stays empty until it verifies, then **Saved take recalled** |
 | Project change during Open | The owner loads another project while Open reads B's parts | B is not applied, no take is read, the Open ends **Project changed - song not opened** |
 | Replug after the match | USB replug between the match and SEL (as when the Rhythm is power-cycled for a card swap) | The guide is retired; SEL reads nothing |
@@ -25,7 +25,7 @@ It takes about 90 seconds here.
 
 ## Known gap it shows
 
-**Song opened** appears when the parts finish loading, before the take is checked. When the take is slow or changed, the player briefly sees **Song opened** and then the take line. The last line is right, but the cue is early. This is reported on [#1016](https://github.com/jason-bohan/CircuitBuddy/issues/1016), where SEL Open lives; the test checks the last line and the clip, not the early cue, so a fix won't break it.
+**Song opened** appears when the parts finish loading, before the take is checked. When the take is slow or changed, the player briefly sees **Song opened** and then the take line. The last line is right, but the cue is early. This was reported on [#1016](https://github.com/jason-bohan/CircuitBuddy/issues/1016) and is being fixed in [#1170](https://github.com/jason-bohan/CircuitBuddy/pull/1170), which holds **Song opened** until every take passes and otherwise ends on **Song opened - 1 take needs WAV**. The test accepts both the old and the new wording and checks which lines appear, not their order.
 
 ## What it doesn't cover
 
