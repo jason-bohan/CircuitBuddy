@@ -8,6 +8,7 @@
 #include "song-native-deps.h"
 #include "song-pcm-check.h"
 #include "song-pcm-scan.h"
+#include "song-take-check.h"
 enum { SB_WAIT=1, SB_READING, SB_READY, SB_FAILED, SB_CLOSING, SB_QUERY_MAX=24 };
 struct sb_state {
     uint8_t phase,kind,pack,rows,expected,last,error;
@@ -39,10 +40,19 @@ static void sb_check_release(struct song_native_deps *d){
 static struct song_pcm_scan *sb_scan(const struct song_native_deps *d){
     return !d || d->scan_page==HP_NONE?0:(struct song_pcm_scan *)track_pcm[d->scan_page];
 }
+static struct song_take_plan *sb_takes(const struct song_native_deps *d){
+    return !d || d->take_page==HP_NONE?0:(struct song_take_plan *)track_pcm[d->take_page];
+}
+static void sb_take_release(struct song_native_deps *d){
+    if(d && d->take_page!=HP_NONE){hp_give(d->take_page);d->take_page=HP_NONE;}
+}
+static void sb_parser_release(struct song_pcm_scan *scan){
+    if(scan->parts_parser!=HP_NONE){hp_give(scan->parts_parser);scan->parts_parser=HP_NONE;}
+}
 static void sb_scan_release(struct song_native_deps *d){
     struct song_pcm_scan *scan=sb_scan(d);
     if(!scan)return;
-    hp_give(scan->crc_page[0]);hp_give(scan->crc_page[1]);hp_give(d->scan_page);d->scan_page=HP_NONE;
+    sb_parser_release(scan);hp_give(scan->crc_page[0]);hp_give(scan->crc_page[1]);hp_give(d->scan_page);d->scan_page=HP_NONE;
 }
 static struct sb_manual_guide *sb_guide(const struct song_native_deps *d){
     return !d || d->guide_page==HP_NONE?0:(struct sb_manual_guide *)track_pcm[d->guide_page];
@@ -52,7 +62,7 @@ static void sb_guide_release(struct song_native_deps *d){
     if(d && d->guide_page!=HP_NONE){hp_give(d->guide_page);d->guide_page=HP_NONE;}
 }
 static void sb_deps_release(struct sb_state *s){
-    if(s && s->deps_page!=HP_NONE){sb_check_release(sb_deps(s));sb_scan_release(sb_deps(s));sb_guide_release(sb_deps(s));hp_give(s->deps_page);s->deps_page=HP_NONE;}
+    if(s && s->deps_page!=HP_NONE){sb_check_release(sb_deps(s));sb_scan_release(sb_deps(s));sb_guide_release(sb_deps(s));sb_take_release(sb_deps(s));hp_give(s->deps_page);s->deps_page=HP_NONE;}
 }
 static int sb_has(const uint8_t *m,unsigned id){return !!(m[id/8]&(1u<<(id%8)));}
 static void sb_end_read(void){
@@ -190,7 +200,7 @@ static void sb_native_byte(unsigned pos,uint8_t b){
     if(!(pos&16383u))app_redraw();
 }
 static void sb_pcm_begin(struct sb_state *s,struct song_native_deps *d){
-    sb_check_release(d);sb_scan_release(d);d->scan_mode=d->scan_error=0;d->check_state=0;d->focus=0;d->ready=0;d->pcm_count=255;d->pcm_rows=d->pcm_last=0;
+    sb_check_release(d);sb_scan_release(d);sb_take_release(d);d->take_error=0;d->scan_mode=d->scan_error=0;d->check_state=0;d->focus=0;d->ready=0;d->pcm_count=255;d->pcm_rows=d->pcm_last=0;
     memset(d->listed,0,sizeof d->listed);memset(d->reserved,0,sizeof d->reserved);
     memset(d->names,0,sizeof d->names);
     memset(d->directory_crc,255,sizeof d->directory_crc);d->directory_rows=0;
@@ -210,6 +220,7 @@ static int sb_native_done(void){
              * Preserve the original directory checksum and PCM baseline. */
             d->pcm_count=255;d->pcm_rows=d->pcm_last=0;
             memset(g->directory_crc,255,sizeof g->directory_crc);g->directory_rows=0;
+            struct song_take_plan *t=sb_takes(d);if(t)t->present=0;
             g->stage=SG_DIRECTORY;s->phase=SB_WAIT;s->wait_at=(uint16_t)plat_ms();app_redraw();return 1;
         }
         sb_scan_release(d);g->stage=SG_CHANGED;s->phase=SB_READY;app_redraw();return 1;
@@ -221,10 +232,10 @@ static void sb_native_begin(struct sb_state *s){
     if(s->cursor>=s->total)return;
     unsigned index=s->cursor%4u;
     if(s->deps_page==HP_NONE)s->deps_page=hp_lease();
-    else {sb_check_release(sb_deps(s));sb_scan_release(sb_deps(s));sb_guide_release(sb_deps(s));}
+    else {sb_check_release(sb_deps(s));sb_scan_release(sb_deps(s));sb_guide_release(sb_deps(s));sb_take_release(sb_deps(s));}
     struct song_native_deps *d=sb_deps(s);
     if(!d){s->error=8;app_redraw();return;}
-    s->error=0;memset(d,0,sizeof *d);d->check_page=d->scan_page=d->guide_page=HP_NONE;
+    s->error=0;memset(d,0,sizeof *d);d->check_page=d->scan_page=d->guide_page=d->take_page=HP_NONE;
     d->pack=(uint8_t)sb_row_pack(s,index);d->project=s->id[index];
     s->phase=SB_WAIT;s->wait_at=(uint16_t)plat_ms();app_redraw();sb_poll();
 }
@@ -288,11 +299,36 @@ static void sb_pcm_read_begin(struct sb_state *s,struct song_native_deps *d){
 }
 static void sb_scan_queue(struct sb_state *s,struct song_native_deps *d,struct song_pcm_scan *scan){
     unsigned slot=sps_next(scan);
+    struct song_take_plan *t=sb_takes(d);
+    scan->take_mode=0;
     if(slot>=128){
-        scan->active=0;d->check_state=0;
-        struct sb_manual_guide *g=sb_guide(d);
-        if(g && g->stage==SG_PCM)g->stage=SG_MATCH;
-        s->phase=SB_READY;app_redraw();return;
+        sb_parser_release(scan);
+        if(t && !scan->missing && !scan->reserved && !scan->unknown){
+            /* A reference may point below the archive slot. Finish the
+             * native/archive pass first, then verify the exact bound takes. */
+            while(t->next<t->count){
+                unsigned candidate=t->refs[t->next][0]-1u;
+                if(sb_guide(d)?!!(t->present&(1u<<t->next)):
+                   (sps_has(d->listed,candidate) && !sps_has(d->reserved,candidate))){
+                    slot=candidate;scan->take_mode=1;break;
+                }
+                t->next++;t->bad=1;
+            }
+        }
+        if(slot>=128){
+            scan->active=0;d->check_state=0;
+            struct sb_manual_guide *g=sb_guide(d);
+            if(g && g->stage==SG_PCM)g->stage=SG_MATCH;
+            s->phase=SB_READY;app_redraw();return;
+        }
+    }
+    if(!scan->take_mode && stp_generation(t,slot) && !sb_guide(d)){
+        if(scan->parts_parser==HP_NONE)scan->parts_parser=hp_lease();
+        if(scan->parts_parser==HP_NONE)t->bad=1;
+        else{
+            struct hpf_state *f=(struct hpf_state *)track_pcm[scan->parts_parser];
+            memset(f,0,sizeof *f);f->phase=HPF_VERIFY;
+        }
     }
     d->check_slot=(uint8_t)slot;d->check_state=1;scan->active=1;
     memset(&scan->checker,0,sizeof scan->checker);
@@ -303,7 +339,9 @@ static void sb_scan_begin(struct sb_state *s,struct song_native_deps *d){
     d->scan_page=hp_lease();
     struct song_pcm_scan *scan=sb_scan(d);
     if(!scan){d->scan_error=1;app_redraw();return;}
-    memset(scan,0,sizeof *scan);
+    memset(scan,0,sizeof *scan);scan->parts_parser=HP_NONE;
+    struct song_take_plan *t=sb_takes(d);
+    if(t){t->count=t->next=t->ok=0;t->bad=t->overflow;}
     scan->crc_page[0]=hp_lease();scan->crc_page[1]=HP_NONE;
     if(scan->crc_page[0]!=HP_NONE)scan->crc_page[1]=hp_lease();
     if(scan->crc_page[1]==HP_NONE){sb_scan_release(d);d->scan_error=1;app_redraw();return;}
@@ -315,8 +353,10 @@ static void sb_pcm_read_byte(unsigned pos,uint8_t b){
     struct song_pcm_check *w=sb_pcm_checker(d);
     if(!s || !w || s->phase!=SB_READING || d->check_state!=1)return;
     const struct song_pcm_scan *scan=sb_scan(d);
-    if(!scan || !scan->active || !sps_has(scan->archives,d->check_slot))
+    if(!scan || !scan->active || scan->take_mode || !sps_has(scan->archives,d->check_slot))
         spc_byte(w,pos,direct.declared,b);
+    else if(scan->parts_parser!=HP_NONE && stp_generation(sb_takes(d),d->check_slot) && !sb_guide(d))
+        hpf_parse_byte((struct hpf_state *)track_pcm[scan->parts_parser],pos,b);
     if(!(pos&16383u))app_redraw();
 }
 static int sb_pcm_read_done(void){
@@ -326,12 +366,23 @@ static int sb_pcm_read_done(void){
     unsigned valid=spc_valid(w,direct.declared);
     struct song_pcm_scan *scan=sb_scan(d);
     if(scan && scan->active){
+        struct song_take_plan *t=sb_takes(d);
+        if(scan->take_mode){
+            const uint8_t *r=t->refs[t->next++];
+            if(valid && direct.declared==stp_size(r) && ~direct.crc==direct_le32(r+4))t->ok++;
+            sb_end_read();sb_scan_queue(s,d,scan);return 1;
+        }
         unsigned slot=d->check_slot,archive=sps_has(scan->archives,slot);
         uint8_t *crc=sps_crc(scan,slot);
         struct sb_manual_guide *g=sb_guide(d);
         /* direct-rhythm has already accepted full size/order/transport CRC.
          * Archive reads compare bytes only, not content or WAV validity. */
-        if(archive)valid=direct.declared>0;
+        if(archive){
+            valid=direct.declared>0;
+            unsigned gen=stp_generation(t,slot);
+            if(gen && !g && scan->parts_parser!=HP_NONE)
+                stp_refs(t,(const struct hpf_state *)track_pcm[scan->parts_parser],direct.declared,gen);
+        }
         if(g && g->stage==SG_PCM)valid=valid && direct_le32(crc)==~direct.crc;
         else for(unsigned i=0;i<4;i++)crc[i]=(uint8_t)(~direct.crc>>(8*i));
         sps_add(valid?scan->good:scan->bad,slot);
@@ -373,6 +424,13 @@ static int sb_project_archive(const struct song_native_deps *d,const uint8_t *na
     return n==20 && (lib_ci(name,"CB Parts ",9)||lib_ci(name,"CB Knobs ",9)) &&
         (name[9]-'0')*10u+name[10]-'0'==d->project+1u;
 }
+static unsigned sb_parts_generation(const uint8_t *name,unsigned n){
+    unsigned skip=0;while(skip<n && lib_digit(name[skip]))skip++;
+    if(skip && skip<n && name[skip]=='_'){name+=skip+1;n-=skip+1;}
+    if(n!=20 || !lib_ci(name,"CB Parts ",9))return 0;
+    unsigned gen=0;for(unsigned i=12;i<16;i++)gen=gen*10u+name[i]-'0';
+    return gen;
+}
 static void sb_directory_row(uint8_t *crc,unsigned slot,const uint8_t *name,unsigned n){
     uint32_t value=cb_crc32_byte(direct_le32(crc),(uint8_t)slot);
     value=cb_crc32_byte(value,(uint8_t)n);
@@ -398,6 +456,9 @@ static void sb_pcm_directory(struct sb_state *s,const uint8_t *h,unsigned n){
         for(unsigned i=11;i<end;i++)if(h[i]<32 || h[i]>=127){sb_failed(9);return;}
         d->pcm_last=(uint8_t)slot;d->pcm_rows++;
         unsigned ref=sb_native_ref(d,slot),archive=sb_project_archive(d,h+11,end-11);
+        struct song_take_plan *t=sb_takes(d);
+        if(g && t && !lib_state_name(h+11,end-11))
+            for(unsigned i=0;i<t->count;i++)if(t->refs[i][0]==slot+1u)t->present|=(uint16_t)(1u<<i);
         if(ref || archive){
             sb_directory_row(g?g->directory_crc:d->directory_crc,slot,h+11,end-11);
             if(g)g->directory_rows++;else d->directory_rows++;
@@ -406,6 +467,16 @@ static void sb_pcm_directory(struct sb_state *s,const uint8_t *h,unsigned n){
             unsigned bit=1u<<(slot%8);
             d->listed[slot/8]|=(uint8_t)bit;
             if(archive || (ref && lib_state_name(h+11,end-11)))d->reserved[slot/8]|=(uint8_t)bit;
+            unsigned gen=archive?sb_parts_generation(h+11,end-11):0;
+            if(gen){
+                if(d->take_page==HP_NONE && !d->take_error){
+                    d->take_page=hp_lease();
+                    if(d->take_page==HP_NONE)d->take_error=1;
+                    else memset(sb_takes(d),0,sizeof(struct song_take_plan));
+                }
+                t=sb_takes(d);
+                if(t)stp_add_parts(t,slot,gen);
+            }
             for(unsigned i=0;i<5;i++)if(snd_row_slot(d,d->scroll+i)==slot)
                 cb_copy(d->names[i],sizeof d->names[i],h+11,end-11);
         }
@@ -418,10 +489,21 @@ static void sb_pcm_directory(struct sb_state *s,const uint8_t *h,unsigned n){
         struct song_pcm_scan *scan=sb_scan(d);
         if(same && scan){
             memset(scan->good,0,sizeof scan->good);memset(scan->bad,0,sizeof scan->bad);
-            scan->done=scan->ok=scan->archive_done=scan->archive_ok=0;g->stage=SG_PCM;sb_scan_queue(s,d,scan);return;
+            scan->done=scan->ok=scan->archive_done=scan->archive_ok=0;
+            struct song_take_plan *t=sb_takes(d);if(t)t->next=t->ok=0;
+            g->stage=SG_PCM;sb_scan_queue(s,d,scan);return;
         }
         sb_scan_release(d);g->stage=same?SG_MATCH:SG_NAMES_CHANGED;
-    }else d->ready=1;
+    }else{
+        d->ready=1;
+        /* Incomplete native plans deliberately remain native-only. Do
+         * not retain a take locator page that the batch cannot use. */
+        unsigned complete=!d->unknown_flips;
+        for(unsigned i=0;i<8;i++)if(snd_pcm_state(d,d->base[i])!=2)complete=0;
+        for(unsigned slot=0;slot<128;slot++)
+            if(sb_native_ref(d,slot) && snd_pcm_state(d,slot)!=2)complete=0;
+        if(!complete){sb_take_release(d);d->take_error=0;}
+    }
     s->phase=SB_READY;app_redraw();
 }
 static void sb_directory(const uint8_t *h,unsigned n){
@@ -679,10 +761,10 @@ static void sb_scan_detail(const struct song_native_deps *d){
         cv_begin(240,24,C_BLACK);
         if(!scan || scan->active){
             if(i==1 && scan && scan->active){
-                char msg[32];panel_value(msg,sps_has(scan->archives,d->check_slot)?"Reading archive ":"Reading PCM ",d->check_slot,"");
+                char msg[32];panel_value(msg,scan->take_mode?"Reading take ":sps_has(scan->archives,d->check_slot)?"Reading archive ":"Reading PCM ",d->check_slot,"");
                 cv_text(15,3,&FONT_S,msg,P_SKY);
             }
-            if(i==2)cv_text(15,3,&FONT_S,scan?"One read per slot":d->scan_error?"Track RAM full":"SEL to check all",scan?P_GRAY:P_TEXT);
+            if(i==2)cv_text(15,3,&FONT_S,scan?"Read-only file checks":d->scan_error?"Track RAM full":"SEL to check all",scan?P_GRAY:P_TEXT);
             if(i==3 && !scan)cv_text(15,3,&FONT_XS,"No playback or load",P_GRAY);
         }else{
             unsigned index=scan->scroll+i,slot=snd_row_slot(d,index);
@@ -712,7 +794,10 @@ static void sb_scan_detail(const struct song_native_deps *d){
      * the skip count separately so OK/total cannot imply full dependency proof. */
     char footer[36];
     if(scan && !scan->active){
-        panel_value(footer,"Skip ",scan->missing+scan->reserved,scan->unknown?" + unknown":"");
+        const struct song_take_plan *t=sb_takes(d);
+        if(d->take_error || (t && (t->bad || scan->missing || scan->reserved || scan->unknown)))memcpy(footer,"Take refs unverified",21);
+        else if(t && t->count){panel_value(footer,"Takes OK ",t->ok,"/");cb_number(t->count,footer+panel_len(footer));}
+        else panel_value(footer,"Skip ",scan->missing+scan->reserved,scan->unknown?" + unknown":"");
     }else memcpy(footer,scan?"SEQ Cancel":"SEL Check all",scan?11:14);
     song_list_footer(footer,"Open blocked",P_WARN);
 }
@@ -789,7 +874,9 @@ static void sb_guide_detail(const struct sb_state *s,const struct song_native_de
         if(s->phase!=SB_READY){
             if(i==1)msg=g->stage==SG_PCM?(scan && scan->archive_total?"Rechecking song files":"Rechecking native PCM"):g->stage==SG_NATIVE?"Re-reading saved project":g->stage==SG_DIRECTORY?"Rechecking file names":"Reading live pack";
             if(i==2 && g->stage==SG_PCM && scan){
-                panel_value(progress,"Checked ",scan->done+scan->archive_done," / ");cb_number(scan->total+scan->archive_total,progress+panel_len(progress));msg=progress;
+                const struct song_take_plan *t=sb_takes(d);
+                panel_value(progress,"Checked ",scan->done+scan->archive_done+(t?t->next:0)," / ");
+                cb_number(scan->total+scan->archive_total+(t?t->count:0),progress+panel_len(progress));msg=progress;
             }else if(i==2)msg="No selection sent";
             footer="SEQ Cancel";
         }else if(g->stage==SG_MATCH || g->stage==SG_CHANGED || g->stage==SG_NAMES_CHANGED){
@@ -801,7 +888,11 @@ static void sb_guide_detail(const struct sb_state *s,const struct song_native_de
                     unsigned pcm=scan->ok==scan->total,archives=scan->archive_ok==scan->archive_total;
                     msg=scan->archive_total?(pcm?(archives?"PCM + archive CRCs match":"Archive CRCs differ"):(archives?"Native PCM differs":"PCM / archives differ")):
                         (pcm?"Native PCM CRCs match":"Native PCM differs");
-                    ink=pcm && archives?P_MINT:P_WARN;
+                    const struct song_take_plan *t=sb_takes(d);
+                    if(d->take_error || (t && (t->bad || t->next!=t->count))) {msg="Take refs unverified";ink=P_WARN;}
+                    else if(t && t->ok!=t->count){msg="Take CRC / size differs";ink=P_WARN;}
+                    else if(t && t->count && pcm && archives){msg="PCM / archives / takes match";ink=P_MINT;}
+                    else ink=pcm && archives?P_MINT:P_WARN;
                 }
                 else if(g->stage==SG_NAMES_CHANGED){msg="Song file names differ";ink=P_WARN;}
                 else msg=g->stage==SG_MATCH?"File name CRCs match":"Applied revision unknown";

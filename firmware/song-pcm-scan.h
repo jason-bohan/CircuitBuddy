@@ -5,9 +5,9 @@
  * distinguish readable archive bytes from structurally valid audio.
  * Two leased pages hold 64 full CRCs apiece, including bit 31. */
 struct song_pcm_scan {
-    uint16_t crc_page[2];
+    uint16_t crc_page[2],parts_parser;
     uint8_t plan[16],good[16],bad[16],archives[16];
-    uint8_t total,done,ok,missing,reserved,unknown,active,scroll,focus,archive_total,archive_done,archive_ok;
+    uint8_t total,done,ok,missing,reserved,unknown,active,scroll,focus,archive_total,archive_done,archive_ok,take_mode;
     struct song_pcm_check checker;
 };
 _Static_assert(sizeof(struct song_pcm_scan)<=TRACK_BLOCK*2,"PCM scan fits one pool page");

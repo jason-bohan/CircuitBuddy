@@ -354,8 +354,9 @@ static void hpf_start_read(struct hpf_state *f,unsigned which){
     if(f->phase!=HPF_VERIFY){hp_clear();f->phase=HPF_READING;}
     direct_begin(DR_PART_READ);
 }
-static void hpf_read_byte(unsigned pos,uint8_t b){
-    struct hpf_state *f=hpf(0);
+/* HPF_VERIFY parses the same records without touching live notes or rack.
+ * Song inspection may supply its own zeroed, leased verification state. */
+static void hpf_parse_byte(struct hpf_state *f,unsigned pos,uint8_t b){
     if(!f || f->rd_bad || f->phase==HPF_CONFIRM_READ)return;
     if(pos>=36 && pos<40){if(b!=(uint8_t)"cbpt"[pos-36])f->rd_bad=1;return;}
     if(pos>=40 && pos<44){
@@ -415,6 +416,13 @@ static void hpf_read_byte(unsigned pos,uint8_t b){
        (part && (!hp_add(part,n) || !hp_scan_put(part,part->count-1,scan))))f->rd_bad=1;
     if(!--f->rd_left){f->rd_rec++;f->rd_hdr=0;}
 }
+static void hpf_read_byte(unsigned pos,uint8_t b){hpf_parse_byte(hpf(0),pos,b);}
+static int hpf_archive_valid(const struct hpf_state *f,unsigned size,unsigned generation){
+    return !f->rd_bad && f->rd_parts && f->rd_rec==2u*f->rd_parts+!!(f->rd_flags&HPF_BASS) &&
+        f->readgen==generation && (!(f->rd_flags&2u) || f->rd_hdr==9) &&
+        (!(f->rd_flags&8u) || (f->rd_rk==HPF_RACK && hpf_rack_valid(f->rd_rack))) &&
+        hpf_refs_valid(f) && 44u+f->rd_size<=size;
+}
 static unsigned hpf_payload_of(unsigned notes,unsigned flags){return 8u+3u*(HPF_RECORDS+!!(flags&HPF_BASS))+((flags&HPF_SCAN)?5u:4u)*notes;}
 static void hpf_start_write(struct hpf_state *f,unsigned target);
 /* Before the first write header a SAVE can be abandoned without changing
@@ -448,10 +456,7 @@ static int hpf_read_done(void){
         direct_status("Parts saved to Rhythm");cb_dirty=1;return 1;
     }
     struct hp_dir *d=hp_table(0);
-    if(!f || !hpf_same_project(f) || direct.parts_parked || f->rd_bad || !f->rd_parts || f->rd_rec!=2u*f->rd_parts+!!(f->rd_flags&HPF_BASS) || f->readgen!=f->gen[f->tried] ||
-       ((f->rd_flags&2u) && f->rd_hdr!=9) ||
-       ((f->rd_flags&8u) && (f->rd_rk!=HPF_RACK || !hpf_rack_valid(f->rd_rack))) ||
-       !hpf_refs_valid(f) || 44u+f->rd_size>direct.declared)return 0;
+    if(!f || !hpf_same_project(f) || direct.parts_parked || !hpf_archive_valid(f,direct.declared,f->gen[f->tried]))return 0;
     if(f->phase==HPF_VERIFY){
         /* The direct reader verified the CRC. Keep this readable generation;
            verification never leases part pages or replaces the edited notes. */
