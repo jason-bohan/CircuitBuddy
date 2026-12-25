@@ -8,8 +8,8 @@ struct song_native_deps {
     uint8_t pack,project,ready,scroll,pattern,step,hit,native_ready;
     uint8_t listed[16],reserved[16],pcm_rows,pcm_count,pcm_last;
     char names[5][29];
-    uint16_t flip_hits,unknown_flips,check_page;
-    uint8_t focus,check_state,check_slot,check_crc[4];
+    uint16_t flip_hits,unknown_flips,check_page,scan_page;
+    uint8_t focus,check_state,check_slot,check_crc[4],scan_mode,scan_error;
 };
 _Static_assert(sizeof(struct song_native_deps)<=TRACK_BLOCK*2,"native references fit one pool page");
 static void snd_byte(struct song_native_deps *d,unsigned pos,uint8_t b){

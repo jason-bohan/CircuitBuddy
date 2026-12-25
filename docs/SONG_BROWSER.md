@@ -218,3 +218,46 @@ the running project/rack. Missing/reserved rows must not initiate a read.
 Use existing invalid fixtures only if available. Test SEQ and Rhythm
 Start mid-read; no late success and no automatic resumption after Stop.
 Record elapsed time separately from any prior waveform load.
+
+### Check all listed references
+
+K2 right chooses All from the inspected PCM directory; SEL explicitly
+starts a full read pass while stopped. K2 left returns to Single. The
+plan deduplicates ordinary listed base and explicit Flip slots, not their
+display rows. For example, two base tracks and a late Flip referencing
+slot 7 cost one complete type-5 read of slot 7 in this selected pack.
+No read is made for missing, empty/unobserved, unsupported or reserved
+references; the result summary counts distinct known skipped slots and
+marks unknown references separately. The progress count is distinct
+eligible files, not all song dependencies.
+
+Each file uses the same bounded container and CRC check as Single. A
+complete transfer with a malformed container is Bad WAV and the pass
+continues; a transport/CRC error retires the entire attempt. During the
+pass show progress, not partially passed rows. Only on completion,
+SELECT scrolls all reference rows and shows their observed full 32-bit
+CRCs and per-slot results, including duplicate rows, without relisting
+or rereading. K1 highlights a row; K2 left returns to the prior directory
+names. SEL starts a fresh complete pass with no reused results. All
+uses three leased 256-byte pages: plan/results and streaming scratch,
+plus two pages holding 64 full CRCs each. Partial allocation rolls back;
+SEQ/HOME, playback or project/link change retires the attempt and its
+leases. No automatic resumption, audio capture, playback, file writes,
+active map or take changes.
+
+The results describe the bytes actually transferred in this particular
+pass, not an independently retained expected revision. Same filename
+and length do not establish unchanged content. A fresh read of altered
+bytes must show its newly observed CRC rather than reuse the previous
+one; Revision unknown and Open blocked remain explicit. Even a complete
+read pass cannot establish atomic consistency of the pack, physical SD
+timing or actual project restore. The owner's earlier first-read-after-
+replug decision (#525) is unchanged.
+
+Owner bench: inspect a saved inactive-pack project with two tracks and
+one explicit Flip sharing a sample slot. Choose All and SEL, record
+distinct transfer count and elapsed time; verify one read for that slot,
+preserved reference rows and unchanged live kit/take. Check missing and
+reserved rows if already present in a backed-up copy. Cancel during the
+second file (also test Rhythm Start); no late result and no automatic
+resume after Stop. No card modifications are requested.
