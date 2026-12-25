@@ -10,7 +10,6 @@ import {isDeepStrictEqual as same} from "node:util";
 import {SONG_FEATURES,validateSongManifest} from "../web/song-manifest.js";
 import {decodeSongManifest} from "../web/song-publication.js";
 import {deriveSongDependencyDraft,observeSongFiles,nativeReferencedSampleSlots,relocateNativeSampleSlots} from "../web/song-file-evidence.js";
-import {songTitleLocator} from "../web/song-title-record.js";
 import {decodeStandaloneParts} from "../web/standalone-parts.js";
 import {verifyRetainedSongSnapshot} from "../web/song-save-transaction.js";
 
@@ -345,13 +344,14 @@ export async function duplicateCopiedSong(expected,proposal,pack,destination,{wh
       return next.root===source.root&&same(next.inventory,source.inventory);
     }catch{return false;}
   };
-  // Empty native slot with leftover Parts/Knobs/title is not safely empty.
+  // Like sc_archive_project in the native Save As guide, reserve the
+  // entire destination family, even if its suffix or payload is malformed.
+  // A malformed orphan is not permission to attach new state to that slot.
   const target=numberPrefix(proposal.projectSlot);
-  const orphan=new RegExp("^(?:\\d+_)?CB (?:Parts|Knobs) "+target+"-\\d{4}\\.wav$","i");
-  const bridgeOrphan=new RegExp("^(?:\\d+_)?JQ"+proposal.projectSlot+"-[a-z0-9]+\\.wav$","i");
+  const orphan=new RegExp("^(?:\\d+_)?CB (?:Parts|Knobs|Title) "+target,"i");
+  const bridgeOrphan=new RegExp("^(?:\\d+_)?JQ"+proposal.projectSlot+"-","i");
   if(source.inventory.some(row=>row.space==="project"&&row.slot===proposal.projectSlot||
-                                row.space==="pcm"&&(orphan.test(row.name)||bridgeOrphan.test(row.name)||
-                                  songTitleLocator({id:row.slot,name:row.name})?.project===proposal.projectSlot-1)))
+                                row.space==="pcm"&&(orphan.test(row.name)||bridgeOrphan.test(row.name))))
     fail("Proposed project slot is occupied or has orphan archives.");
   original.files.forEach(portableSongPath);
   template.files.forEach(portableSongPath);
