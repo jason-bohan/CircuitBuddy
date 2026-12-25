@@ -11,7 +11,8 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from chain import Chain, build_serve_host, grid_kit_beacons
 from hub_walkthrough import CB_RESAMPLE
-from rhythm_card import wav
+from rhythm_card import project, wav
+from rhythm_project_format import pattern_offset
 from test_hub_track8_ownership import text_hash
 
 try:
@@ -92,7 +93,7 @@ class HubResampleSaveGuard(unittest.TestCase):
 
                 def hold(msg, answer=answer, c=c, read=read, held=held):
                     replies = answer(msg)
-                    if c.card.written and len(msg) >= 20 and msg[7] == 1 and msg[19] == 2:
+                    if c.card.written and len(msg) >= 20 and msg[7] == 1 and msg[16] == 5 and msg[19] == 2:
                         read.append(True)
                     if read and msg == [240, 0, 32, 41, 1, 99, 73, 247]:
                         held.extend(c.rhythm.receive(msg) if replies is None else replies)
@@ -130,7 +131,7 @@ class HubResampleSaveGuard(unittest.TestCase):
 
         def switch(msg):
             replies = answer(msg)
-            if c.card.written and len(msg) >= 20 and msg[7] == 1 and msg[19] == 2:
+            if c.card.written and len(msg) >= 20 and msg[7] == 1 and msg[16] == 5 and msg[19] == 2:
                 # Old addressed pack stays readable after the actual active pack changes.
                 c.rhythm.pack = c.card.pack + 1
                 switched.append(True)
@@ -165,6 +166,91 @@ class HubResampleSaveGuard(unittest.TestCase):
             self.assertEqual(read.getframerate(), 48000)
             self.assertEqual(read.getnframes(), frames * 320 // 147)
             self.assertTrue(any(read.readframes(read.getnframes())))
+
+    def test_new_take_preserves_missing_neighbor_base_and_flip(self):
+        c, frames = self.take("00_Kick.wav")
+        neighbor = bytearray(project("Neighbor", [1]+[0]*7))
+        neighbor[8:12] = (1).to_bytes(4, "little")
+        cell = pattern_offset(7,7)+31*8
+        neighbor[cell+2] = 1
+        neighbor[cell+5] = 2
+        c.card.projects[63] = ("Neighbor", bytes(neighbor))
+        original = dict(c.card.samples)
+        c.fm1_tap("SAVE"); c.pump(6500)
+        self.assertEqual(len(c.card.writes), 0, "referenced candidate must not be written")
+        self.assertEqual(c.fm1_value("take_phase"), 2, c.hub_log_text(30))
+        self.assertEqual(c.fm1_value("take_frames"), frames)
+        self.assertFalse(c.card.session)
+        self.assertEqual(c.card.samples, original)
+        c.fm1_tap("SAVE"); c.pump(6500)
+        self.assertEqual(c.card.written, [(3, "03_CB Take 01.wav", True)])
+        self.assertEqual(c.card.reads.count((3,7,63)), 2, "confirming the alternative scans current references again")
+        self.assertEqual(c.card.projects[63][1], bytes(neighbor))
+        self.assertTrue(all(c.card.samples[k] == v for k,v in original.items()))
+        self.assertFalse(c.card.session)
+
+    def test_new_take_refuses_incomplete_or_changed_pack_evidence(self):
+        for fault in ("unsupported", "unknown-flip", "missing", "bad-crc", "directory", "no-safe-slot", "clock"):
+            with self.subTest(fault=fault):
+                c, frames = self.take("00_Kick.wav")
+                neighbor = bytearray(project("Neighbor", [1]+[0]*7))
+                neighbor[8:12] = (2 if fault=="unsupported" else 1).to_bytes(4, "little")
+                cell = pattern_offset(7,7)+31*8
+                neighbor[cell+2] = 1
+                neighbor[cell+5] = 128 if fault=="unknown-flip" else 2
+                c.card.projects[63] = ("Neighbor", bytes(neighbor))
+                if fault=="missing":
+                    file = c.card.file
+                    c.card.file = lambda kind,pack,slot,file=file: None if (kind,pack,slot)==(3,7,63) else file(kind,pack,slot)
+                if fault=="bad-crc":
+                    c.card.bad_crc.add((3,7,63))
+                if fault=="no-safe-slot":
+                    for slot in range(3,128):
+                        c.card.samples[slot] = (f"{slot:03}_Occupied.wav", b"retain")
+                answer = c.card.answer
+                listings, held = [], []
+                def intercept(msg, c=c, fault=fault, answer=answer, listings=listings, held=held):
+                    if msg == [240,0,32,41,1,99,3,11,3,7,2,247]:
+                        listings.append(True)
+                        if fault=="directory" and len(listings)==2:
+                            c.card.projects[63] = ("Renamed neighbor", c.card.projects[63][1])
+                    replies = answer(msg)
+                    if fault=="clock" and msg[:8]==[240,0,32,41,1,99,3,1] and msg[16:20]==[3,7,63,2] and not held:
+                        held.extend(replies or [])
+                        return [[0xfa],[0xfc]]  # cancel before any late native bytes
+                    return replies
+                c.card.answer = intercept
+                before = dict(c.card.samples)
+                c.fm1_tap("SAVE"); c.pump(6500)
+                if held:
+                    for reply in held: c._hub_in(reply)
+                    c.pump(500)
+                self.assertEqual(c.fm1_value("take_phase"), 0, fault)
+                self.assertEqual(len(c.card.writes), 0, fault)
+                self.assertEqual(c.card.samples, before)
+                self.assertEqual(c.fm1_value("take_frames"), frames)
+                self.assertFalse(c.card.session)
+                c.close()
+
+    def test_new_take_rechecks_pack_after_reference_scan(self):
+        c, frames = self.take("00_Kick.wav")
+        before = dict(c.card.samples)
+        answer = c.card.answer
+        observed = []
+        def switch(msg):
+            replies = answer(msg)
+            if msg[:8]==[240,0,32,41,1,99,3,1] and msg[16:20]==[3,7,5,2]:
+                observed.append(True)
+                c.rhythm.pack = 12  # old addressed native file remains readable
+            return replies
+        c.card.answer = switch
+        c.fm1_tap("SAVE"); c.pump(6500)
+        self.assertTrue(observed)
+        self.assertEqual(c.fm1_value("take_phase"),0)
+        self.assertEqual(c.fm1_value("take_frames"),frames)
+        self.assertEqual(len(c.card.writes),0)
+        self.assertEqual(c.card.samples,before)
+        self.assertFalse(c.card.session)
 
     def test_acknowledged_save_is_verified_by_real_readback(self):
         c, frames = self.take("00_Kick.wav")
@@ -249,14 +335,16 @@ class HubResampleSaveGuard(unittest.TestCase):
                     replies = answer(msg)
                     if msg[:8] == prefix + [64]:
                         opens += 1
-                        if opens == nth:
+                        # The New path now opens project directory/read/relist
+                        # and a final PCM list before its write OPEN.
+                        if opens == (1 if nth==1 else 6):
                             held.extend(replies or [])
                             return []
                     return replies
 
                 c.card.answer = delay
                 c.fm1_tap("SAVE")
-                for _ in range(25):
+                for _ in range(80):
                     c.pump(80)
                     if held:
                         break
@@ -316,12 +404,12 @@ class HubResampleSaveGuard(unittest.TestCase):
                 held = []
                 opens = 0
 
-                def delay(msg, answer=answer, nth=nth, held=held):
+                def delay(msg, answer=answer, nth=nth, held=held, c=c):
                     nonlocal opens
                     replies = answer(msg)
-                    if msg[:8] == prefix + [64]:
+                    if c.card.written and msg[:8] == prefix + [64]:
                         opens += 1
-                        if opens == nth:
+                        if opens == nth-2:
                             held.extend(replies or [])
                             return []
                     return replies
@@ -376,7 +464,7 @@ class HubResampleSaveGuard(unittest.TestCase):
                     match = ((stage == "confirmation directory" and msg[:8] == prefix + [11]) or
                              (len(msg) >= 20 and msg[:8] == prefix + [1] and
                               ((stage == "write header" and msg[19] == 1) or
-                               (stage == "readback verification" and msg[19] == 2))))
+                               (stage == "readback verification" and msg[16] == 5 and msg[19] == 2))))
                     if not held and match and replies:
                         held.extend(replies)
                         return []
@@ -719,7 +807,7 @@ class HubResampleSaveGuard(unittest.TestCase):
                 held = []
                 def defer(msg, answer=answer, held=held):
                     replies = answer(msg)
-                    if len(msg) >= 20 and msg[7] == 1 and msg[19] == 2:
+                    if len(msg) >= 20 and msg[7] == 1 and msg[16] == 5 and msg[19] == 2:
                         held.extend(replies or [])
                         return []
                     return replies
@@ -753,7 +841,7 @@ class HubResampleSaveGuard(unittest.TestCase):
         answer = c.card.answer
         def lose_footer(msg):
             replies = answer(msg)
-            if len(msg) >= 20 and msg[7] == 1 and msg[19] == 2:
+            if len(msg) >= 20 and msg[7] == 1 and msg[16] == 5 and msg[19] == 2:
                 return [r for r in replies or [] if r[7] != 3]
             return replies
         c.card.answer = lose_footer

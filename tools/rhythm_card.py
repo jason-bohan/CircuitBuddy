@@ -25,6 +25,7 @@ import struct
 import zlib
 
 try:
+    from tools.rhythm_project_format import PROJECT_MAGIC, PROJECT_SIZE, SAMPLE_SLOTS_AT
     from tools.rhythm_sysex import (
         RHYTHM_FILE_SYSEX_ID,
         build_file_sysex,
@@ -33,8 +34,8 @@ try:
         pack_7bit,
         unpack_7bit,
     )
-    from tools.rhythm_project_format import PROJECT_MAGIC, PROJECT_SIZE, SAMPLE_SLOTS_AT
 except ImportError:
+    from rhythm_project_format import PROJECT_MAGIC, PROJECT_SIZE, SAMPLE_SLOTS_AT
     from rhythm_sysex import (
         RHYTHM_FILE_SYSEX_ID,
         build_file_sysex,
@@ -43,7 +44,6 @@ except ImportError:
         pack_7bit,
         unpack_7bit,
     )
-    from rhythm_project_format import PROJECT_MAGIC, PROJECT_SIZE, SAMPLE_SLOTS_AT
 
 FILE = RHYTHM_FILE_SYSEX_ID
 # TRACK_STRIDE here is the 41-byte per-track sample block, not the pattern stride.
@@ -66,6 +66,7 @@ def project(name="", slots=(), volumes=(), tunes=(), starts=()):
     image = bytearray(PROJECT_SIZE)
     image[0:4] = PROJECT_MAGIC
     image[4:8] = struct.pack("<I", PROJECT_SIZE)   # the file's own length, which the FM-1's direct read checks
+    image[8:12] = struct.pack("<I", 1)  # synthetic supported RUSE v1, not a physical SAVE
     raw = name.encode()[:31]
     image[16:16 + len(raw)] = raw
     for i, slot in enumerate(slots):
