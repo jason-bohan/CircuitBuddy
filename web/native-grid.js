@@ -16,26 +16,24 @@ export function nativeGrid({pack, project, openPacks, openEffects, openGridFx, n
   }
   const sample = find("sampleKey"), note = find("seqView"), mixer = find("mixerKey"), trackTwo = numbers[1];
   const patterns = find("patternsKey");
-  const pitchDial = find("macros").querySelectorAll(".dial:not(.global-knob)")[0];
-  const pitchInput = pitchDial.querySelector("input"), pitchPointer = pitchDial.querySelector("i");
-  pitchInput.min = 0; pitchInput.max = 127; pitchInput.step = 1;
-  const startDial = find("macros").querySelectorAll(".dial:not(.global-knob)")[1];
-  const startInput = startDial.querySelector("input"), startPointer = startDial.querySelector("i");
-  startDial.querySelector("span").textContent = "2 Start";
-  startInput.setAttribute("aria-label", "Start");
-  startInput.min = 0; startInput.max = 127;
-  const lengthDial = find("macros").querySelectorAll(".dial:not(.global-knob)")[3];
-  const lengthInput = lengthDial.querySelector("input"), lengthPointer = lengthDial.querySelector("i");
-  lengthDial.querySelector("span").textContent = "4 Length";
-  lengthInput.setAttribute("aria-label", "Length");
-  lengthInput.min = 0; lengthInput.max = 127; lengthInput.step = 1;
-  const kitShapes = [ [4,"Drive"], [6,"Cutoff"] ].map(([index,label])=>{
-    const dial=find("macros").querySelectorAll(".dial:not(.global-knob)")[index];
-    const input=dial.querySelector("input"),pointer=dial.querySelector("i");
-    dial.querySelector("span").textContent=(index+1)+" "+label;
-    input.setAttribute("aria-label",label);input.min=0;input.max=127;input.step=1;
-    return {index,label,input,pointer};
-  });
+  const macroDials = find("macros").querySelectorAll(".dial:not(.global-knob)");
+  // Ready track knob `index` for 0..127 input. A label renames the knob
+  // ("2 Start"); step null leaves the input's own step alone.
+  function macroDial(index, label, step = 1) {
+    const dial = macroDials[index];
+    const input = dial.querySelector("input"), pointer = dial.querySelector("i");
+    if (label) {
+      dial.querySelector("span").textContent = (index + 1) + " " + label;
+      input.setAttribute("aria-label", label);
+    }
+    input.min = 0; input.max = 127;
+    if (step !== null) input.step = step;
+    return {index, label, dial, input, pointer};
+  }
+  const {dial: pitchDial, input: pitchInput, pointer: pitchPointer} = macroDial(0);
+  const {dial: startDial, input: startInput, pointer: startPointer} = macroDial(1, "Start", null);
+  const {input: lengthInput, pointer: lengthPointer} = macroDial(3, "Length");
+  const kitShapes = [[4, "Drive"], [6, "Cutoff"]].map(([index, label]) => macroDial(index, label));
   const play = find("play"), projects = find("projects"), shift = find("shiftKey");
   const sampleRec = find("sampleRecKey");
   const hostSampleRec = original.querySelector("#sampleRecKey");
@@ -93,7 +91,7 @@ export function nativeGrid({pack, project, openPacks, openEffects, openGridFx, n
   const canRecord = () => buddyPlaySlot || (guestSlot === 9 && trackTwoEngine === "Bass");
   let sampleHeld = false, trackTwoHold = null, cancelNumberTwo;
   let startRoute = null, startEpoch = 0, guestSlot = null, startSample = false;
-  let guestSampleHeld = false, sampleChord = false, pendingPanelInputs = 0, dragStart = null;
+  let guestSampleHeld = false, sampleChord = false, pendingPanelInputs = 0;
   const heldPads = new Set(), heldPanelKeys = new Set();
   let wtsRoll = false, rollEpoch = 0, pendingRollInputs = 0, guestHeldPads = [], guestLockPads = [];
   function canCueSection() {
@@ -105,6 +103,40 @@ export function nativeGrid({pack, project, openPacks, openEffects, openGridFx, n
       wtsRoll && guestSlot === 9 && trackTwoEngine === "WTS" && !pendingRollInputs &&
       !heldPanelKeys.size && heldPads.size === 1 && guestHeldPads.length === 1 &&
       heldPads.has(guestHeldPads[0]) && record.getAttribute("aria-pressed") !== "true";
+  }
+  // A turn is sent as a relative detent, at most 16 steps at a time.
+  const clampDetent = delta => Math.max(-16, Math.min(16, delta));
+  // Vertical drag on a knob's pointer. begin() returns the gesture's state
+  // (with the epoch it belongs to) or nothing to refuse the drag; current(drag)
+  // rechecks it on every move; turn(delta, drag) sends each detent step.
+  function bindDialDrag(pointer, begin, current, turn) {
+    let drag = null;
+    pointer.style.touchAction = "none";
+    pointer.onpointerdown = e => {
+      if (e.button !== 0 || e.shiftKey || drag) return;
+      const state = begin();
+      if (!state) return;
+      e.preventDefault(); pointer.setPointerCapture(e.pointerId);
+      drag = {...state, id: e.pointerId, y: e.clientY};
+    };
+    pointer.onpointermove = e => {
+      if (drag?.id !== e.pointerId || !current(drag)) return;
+      const delta = clampDetent(Math.trunc(drag.y - e.clientY));
+      if (delta) {drag.y -= delta; turn(delta, drag);}
+    };
+    pointer.onpointerup = pointer.onpointercancel = pointer.onlostpointercapture = e => {
+      if (drag?.id === e.pointerId) drag = null;
+    };
+  }
+  // Show a confirmed 0..127 value on a knob, or park it at 0 when unavailable.
+  function paintAbsolute(input, pointer, ready, value, title, valueText) {
+    input.disabled = !ready;
+    if (ready) delete input.dataset.unimplemented;
+    else input.dataset.unimplemented = "true";
+    input.title = title;
+    input.value = value;
+    input.setAttribute("aria-valuetext", valueText);
+    pointer.style.transform = "rotate(" + (-125 + 250*value/127) + "deg)";
   }
   function paintRelative(input, pointer, ready, label) {
     input.disabled = !ready;
@@ -143,26 +175,14 @@ export function nativeGrid({pack, project, openPacks, openEffects, openGridFx, n
       () => trackTwoEngine === "WTS");
   }
   function bindRollMacro(input, pointer, index) {
-    let drag = null;
     input.oninput = () => {
-      const delta = Number(input.value) - 64;
-      turnRollMacro(index, Math.max(-16, Math.min(16, delta)), rollEpoch);
+      turnRollMacro(index, clampDetent(Number(input.value) - 64), rollEpoch);
       paintRollMacros();
     };
-    pointer.style.touchAction = "none";
-    pointer.onpointerdown = e => {
-      if (e.button !== 0 || e.shiftKey || drag || !rollReady()) return;
-      e.preventDefault(); pointer.setPointerCapture(e.pointerId);
-      drag = {id:e.pointerId, y:e.clientY, epoch:rollEpoch};
-    };
-    pointer.onpointermove = e => {
-      if (drag?.id !== e.pointerId || drag.epoch !== rollEpoch) return;
-      const delta = Math.max(-16, Math.min(16, Math.trunc(drag.y - e.clientY)));
-      if (delta) {drag.y -= delta; turnRollMacro(index, delta, drag.epoch);}
-    };
-    pointer.onpointerup = pointer.onpointercancel = pointer.onlostpointercapture = e => {
-      if (drag?.id === e.pointerId) drag = null;
-    };
+    bindDialDrag(pointer,
+      () => rollReady() && {epoch: rollEpoch},
+      drag => drag.epoch === rollEpoch,
+      (delta, drag) => turnRollMacro(index, delta, drag.epoch));
   }
   bindRollMacro(pitchInput, pitchPointer, 0);
   bindRollMacro(lengthInput, lengthPointer, 3);
@@ -171,15 +191,16 @@ export function nativeGrid({pack, project, openPacks, openEffects, openGridFx, n
       startSample && !pendingPanelInputs && Boolean(heldPads.size)===Boolean(startRoute?.held) && record.getAttribute("aria-pressed")!=="true" &&
       startRoute?.slot === guestSlot;
   }
+  // Drive and Cutoff follow a confirmed kit track (guest slot 1) outside a WTS roll.
+  function kitShapeReady() {
+    return !wtsRoll && startReady() && startRoute.slot === 1;
+  }
   function paintStart() {
-    for(const {index,label,input,pointer} of kitShapes){
-      const ready=!wtsRoll&&startReady()&&startRoute.slot===1, value=ready?startRoute.values[index]:0;
-      input.disabled=!ready;
-      if(ready)delete input.dataset.unimplemented;else input.dataset.unimplemented="true";
-      input.title=ready?"Adjust the confirmed kit "+label:"Unavailable in this view";
-      input.value=value;
-      input.setAttribute("aria-valuetext",ready?startRoute.scope+" "+label+" "+value:"Unavailable in this view");
-      pointer.style.transform="rotate("+(-125+250*value/127)+"deg)";
+    for (const {index, label, input, pointer} of kitShapes) {
+      const ready = kitShapeReady(), value = ready ? startRoute.values[index] : 0;
+      paintAbsolute(input, pointer, ready, value,
+        ready ? "Adjust the confirmed kit " + label : "Unavailable in this view",
+        ready ? startRoute.scope + " " + label + " " + value : "Unavailable in this view");
     }
     startDial.querySelector("span").textContent = wtsRoll ? "2 Velocity" : "2 Start";
     startInput.setAttribute("aria-label", wtsRoll ? "Velocity" : "Start");
@@ -188,13 +209,9 @@ export function nativeGrid({pack, project, openPacks, openEffects, openGridFx, n
       return;
     }
     const ready = startReady(), value = ready ? startRoute.value : 0;
-    startInput.disabled = !ready;
-    if (ready) delete startInput.dataset.unimplemented;
-    else startInput.dataset.unimplemented = "true";
-    startInput.title = ready ? "Adjust the confirmed sample Start" : "Start unavailable in this view";
-    startInput.value = value;
-    startInput.setAttribute("aria-valuetext", ready ? startRoute.label + " " + value : "Unavailable in this view");
-    startPointer.style.transform = "rotate(" + (-125 + 250*value/127) + "deg)";
+    paintAbsolute(startInput, startPointer, ready, value,
+      ready ? "Adjust the confirmed sample Start" : "Start unavailable in this view",
+      ready ? startRoute.label + " " + value : "Unavailable in this view");
   }
   function turnStart(delta, epoch, index=1) {
     const target = startRoute;
@@ -212,52 +229,31 @@ export function nativeGrid({pack, project, openPacks, openEffects, openGridFx, n
   }
   startInput.oninput = () => {
     const delta = Number(startInput.value) - (wtsRoll ? 64 : (startRoute?.value ?? 0));
-    const detent = Math.max(-16, Math.min(16, delta));
+    const detent = clampDetent(delta);
     if (wtsRoll) turnRollMacro(1, detent, rollEpoch);
     else turnStart(detent, startEpoch);
     paintStart();
   };
-  startPointer.style.touchAction = "none";
-  startPointer.onpointerdown = e => {
-    const roll = wtsRoll;
-    if (e.button !== 0 || e.shiftKey || dragStart || !(roll ? rollReady() : startReady())) return;
-    e.preventDefault(); startPointer.setPointerCapture(e.pointerId);
-    dragStart = {id:e.pointerId, y:e.clientY, roll, epoch:roll ? rollEpoch : startEpoch};
-  };
-  startPointer.onpointermove = e => {
-    if (dragStart?.id !== e.pointerId || dragStart.roll !== wtsRoll ||
-        dragStart.epoch !== (dragStart.roll ? rollEpoch : startEpoch)) return;
-    const delta = Math.max(-16, Math.min(16, Math.trunc(dragStart.y - e.clientY)));
-    if (delta) {
-      dragStart.y -= delta;
-      if (dragStart.roll) turnRollMacro(1, delta, dragStart.epoch);
-      else turnStart(delta, dragStart.epoch);
-    }
-  };
-  startPointer.onpointerup = startPointer.onpointercancel = startPointer.onlostpointercapture = e => {
-    if (dragStart?.id === e.pointerId) dragStart = null;
-  };
-  for(const {index,input,pointer} of kitShapes){
-    let drag=null;
-    const ready=()=>!wtsRoll&&startReady()&&startRoute.slot===1;
-    input.oninput=()=>{
-      if(ready())turnStart(Math.max(-16,Math.min(16,Number(input.value)-startRoute.values[index])),startEpoch,index);
+  // Knob 2 is Start, or Velocity during a WTS roll; a drag keeps the mode it began in.
+  bindDialDrag(startPointer,
+    () => {
+      const roll = wtsRoll;
+      return (roll ? rollReady() : startReady()) && {roll, epoch: roll ? rollEpoch : startEpoch};
+    },
+    drag => drag.roll === wtsRoll && drag.epoch === (drag.roll ? rollEpoch : startEpoch),
+    (delta, drag) => {
+      if (drag.roll) turnRollMacro(1, delta, drag.epoch);
+      else turnStart(delta, drag.epoch);
+    });
+  for (const {index, input, pointer} of kitShapes) {
+    input.oninput = () => {
+      if (kitShapeReady()) turnStart(clampDetent(Number(input.value) - startRoute.values[index]), startEpoch, index);
       paintStart();
     };
-    pointer.style.touchAction="none";
-    pointer.onpointerdown=e=>{
-      if(e.button!==0||e.shiftKey||drag||!ready())return;
-      e.preventDefault();pointer.setPointerCapture(e.pointerId);
-      drag={id:e.pointerId,y:e.clientY,epoch:startEpoch};
-    };
-    pointer.onpointermove=e=>{
-      if(drag?.id!==e.pointerId||drag.epoch!==startEpoch)return;
-      const delta=Math.max(-16,Math.min(16,Math.trunc(drag.y-e.clientY)));
-      if(delta){drag.y-=delta;turnStart(delta,drag.epoch,index);}
-    };
-    pointer.onpointerup=pointer.onpointercancel=pointer.onlostpointercapture=e=>{
-      if(drag?.id===e.pointerId)drag=null;
-    };
+    bindDialDrag(pointer,
+      () => kitShapeReady() && {epoch: startEpoch},
+      drag => drag.epoch === startEpoch,
+      (delta, drag) => turnStart(delta, drag.epoch, index));
   }
   function invalidateStart() {
     startEpoch++;
