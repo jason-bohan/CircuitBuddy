@@ -113,12 +113,31 @@ static unsigned st_locator(unsigned id,const uint8_t *s,unsigned len,unsigned pr
        (s[9]-'0')*10u+s[10]-'0'!=project+1u)return 0;
     return !bad && len==20 && sc_ci(s+11,"-0001.wav",9)?1u:2u;
 }
+/* Projects with existing reserved state are not clean Save As targets.
+ * Count even a malformed member of a known family; its body need not be
+ * readable. During copy only our own Parts/Knobs pair may become present. */
+static unsigned sc_archive_project(const uint8_t *s,unsigned len,int include_pair){
+    while(len && !s[len-1])len--;
+    unsigned i=0;while(i<len && sc_digit(s[i]))i++;
+    if(i && i<len && s[i]=='_'){s+=i+1;len-=i+1;}
+    unsigned p=0;
+    if(len>=11 && (sc_ci(s,"CB Title ",9) || (include_pair &&
+       (sc_ci(s,"CB Parts ",9) || sc_ci(s,"CB Knobs ",9)))) && sc_digit(s[9]) && sc_digit(s[10]))
+        p=(s[9]-'0')*10u+s[10]-'0';
+    else if(len>=4 && sc_ci(s,"JQ",2) && s[2]>='1' && s[2]<='9'){
+        i=3;p=s[2]-'0';
+        if(i<len && sc_digit(s[i]))p=p*10u+s[i++]-'0';
+        if(i>=len || s[i]!='-')return 0;
+    }
+    return p<=64?p:0;
+}
 static void sc_name(unsigned id,const uint8_t *s,unsigned len){
     if(sc.title){
         unsigned match=st_locator(id,s,len,sc.dest);
         if(match){sc.dst_count[0]++;sc.dst_id[0]=(uint8_t)id;if(match!=1)sc.bad=1;}
         return;
     }
+    if(sc_archive_project(s,len,0)==sc.dest+1u){sc.bad=1;return;}
     while(len && !s[len-1])len--;
     unsigned i=0,prefix=0;
     while(i<len && sc_digit(s[i])){if(i<4)prefix=prefix*10u+s[i]-'0';i++;}

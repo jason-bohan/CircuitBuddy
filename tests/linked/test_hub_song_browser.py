@@ -67,6 +67,9 @@ class HubSongBrowser(unittest.TestCase):
     else if(!strcmp(what,"songs_test_guide_stage")){
         struct sb_manual_guide *g=sb_guide(sb_deps(sb()));*got=g?g->stage:0;
     }
+    else if(!strcmp(what,"songs_test_save_target")){
+        struct sb_manual_guide *g=sb_guide(sb_deps(sb()));*got=g?g->save.target:-1;
+    }
     else if(!strcmp(what,"songs_test_guide_pack")){
         struct sb_manual_guide *g=sb_guide(sb_deps(sb()));*got=g?g->observed_pack:-1;
     }
@@ -1532,6 +1535,110 @@ class HubSongBrowser(unittest.TestCase):
                 if fault == "occupied":
                     self.assertEqual(c.card.samples[4], ("04_New.wav", b"preserve"))
                 self.assertFalse(c.card.session)
+
+    def test_native_save_as_guide_skips_orphan_song_state_before_owner_gesture(self):
+        c = self.c
+        rows, files = self.save_guide_fixture(arm_only=True)
+        old = bytearray(files[5]); old[pattern_offset(0,0)+3*8+2] = 1
+        c.card.samples.update({
+            100: ("100_CB Title 02-0001.wav", self.title_wave(7,1,"Old song",old)),
+            101: ("101_CB Parts 03-0001.wav", b"retain"),
+            102: ("102_cb knobs 04-malformed.wav", b"retain"),
+            103: ("103_JQ5-old.wav", b"retain"),
+        })
+        before = dict(c.card.samples)
+        c.fm1_tap("SEL"); c.pump(4500)
+        self.assertEqual(c.fm1_value("songs_test_guide_stage"),14)
+        self.assertEqual(c.fm1_value("songs_test_save_target"),6)
+        rows[6]="Saved B"; files[6]=old
+        c.rhythm.apply_project(6); c._hub_in([0xcf,6]); c.pump(1200)
+        c.fm1_tap("SEL"); c.pump(5000)
+        self.assertEqual(c.fm1_value("songs_test_guide_stage"),19)
+        self.assertEqual(c.card.samples,before)
+        self.assertFalse(c.card.writes); self.assertFalse(c.card.session)
+
+    def test_native_save_as_guide_refuses_dirty_or_unverified_pcm_directory(self):
+        for fault in ("full","duplicate"):
+            with self.subTest(fault=fault):
+                self.c.close(); self.setUp()
+                c = self.c
+                self.save_guide_fixture(arm_only=True)
+                if fault=="full":
+                    for p in range(1,65):
+                        c.card.samples[p+32]=(f"{p+32:03}_CB Title {p:02}-0001.wav",b"retain")
+                else:
+                    entries=c.card.entries
+                    c.card.entries=lambda kind,pack,entries=entries: [(2,"02_A.wav"),(2,"02_B.wav")] if (kind,pack)==(5,7) else entries(kind,pack)
+                before=dict(c.card.samples)
+                c.fm1_tap("SEL");c.pump(5000)
+                self.assertEqual(c.fm1_value("songs_test_guide_stage"),20)
+                self.assertFalse(c.card.writes)
+                self.assertEqual(c.card.samples,before)
+                self.assertFalse(c.card.session)
+
+    def test_native_save_as_guide_clock_retires_incomplete_orphan_listing(self):
+        c=self.c
+        self.save_guide_fixture(arm_only=True)
+        held=[];answer=c.card.answer
+        def delay(msg):
+            replies=answer(msg)
+            if msg==FILES+[11,5,7,2,247] and replies:
+                held.extend(replies[-1:])
+                return replies[:-1]
+            return replies
+        c.card.answer=delay
+        c.fm1_tap("SEL");c.pump(1800)
+        self.assertTrue(held)
+        self.assertEqual(c.fm1_value("songs_test_guide_stage"),23)
+        c._hub_in([0xfa]);c._hub_in([0xfc]);c.pump(50)
+        for reply in held:c._hub_in(reply)
+        c.pump(2000)
+        self.assertNotEqual(c.fm1_value("songs_test_guide_stage"),14)
+        self.assertFalse(c.card.writes);self.assertFalse(c.card.session)
+
+    def test_native_save_as_guide_rechecks_orphan_after_native_readback(self):
+        c = self.c
+        rows, files = self.save_guide_fixture()
+        old=bytearray(files[5]); old[pattern_offset(0,0)+3*8+2]=1
+        rows[1]="Saved B"; files[1]=old
+        c.rhythm.apply_project(1);c._hub_in([0xcf,1]); c.pump(1200)
+        c.card.samples[100]=("100_CB Title 02-0001.wav",self.title_wave(7,1,"Old song",old))
+        before=dict(c.card.samples)
+        c.fm1_tap("SEL");c.pump(5000)
+        self.assertEqual(c.fm1_value("songs_test_guide_stage"),20)
+        self.assertFalse(c.card.writes);self.assertEqual(c.card.samples,before)
+        self.assertFalse(c.card.session)
+
+    def test_native_save_as_copy_refuses_orphan_title_or_bridge_after_guide(self):
+        for name in ("100_CB Title 02-0001.wav","100_CB title 02-malformed.wav","100_JQ2-old.wav"):
+            with self.subTest(name=name):
+                self.c.close(); self.setUp()
+                c=self.c
+                _, files=self.copy_fixture()
+                c.card.samples[100]=(name,self.title_wave(7,1,"Old song",files[1]))
+                before=dict(c.card.samples)
+                c.fm1_tap("SAVE");c.pump(200);c.fm1_tap("SEL");c.pump(8000)
+                self.assertEqual(c.fm1_value("songs_test_copy_result"),3)
+                self.assertFalse(c.card.writes);self.assertEqual(c.card.samples,before)
+                self.assertFalse(c.card.session)
+
+    def test_native_save_as_copy_refuses_orphan_title_after_first_write(self):
+        c=self.c
+        _, files=self.copy_fixture()
+        marker=("100_CB Title 02-0001.wav",self.title_wave(7,1,"Old song",files[1]))
+        before=dict(c.card.samples);answer=c.card.answer;changed=[]
+        def insert(msg):
+            if c.card.written and msg[:8]==FILES+[11] and not changed:
+                c.card.samples[100]=marker;changed.append(True)
+            return answer(msg)
+        c.card.answer=insert
+        c.fm1_tap("SAVE");c.pump(200);c.fm1_tap("SEL");c.pump(10000)
+        self.assertTrue(changed)
+        self.assertEqual(len(c.card.written),1)
+        self.assertEqual(c.fm1_value("songs_test_copy_result"),2)
+        self.assertEqual(c.card.samples[100],marker)
+        self.assertTrue(all(c.card.samples[k]==v for k,v in before.items()))
+        self.assertFalse(c.card.session)
 
     def test_native_save_as_guide_checks_actual_destination_bytes_without_writing(self):
         c=self.c
