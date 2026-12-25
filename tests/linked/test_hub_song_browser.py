@@ -52,6 +52,18 @@ class HubSongBrowser(unittest.TestCase):
     else if(!strcmp(what,"songs_test_dep_count")){struct song_native_deps *d=sb_deps(sb());*got=d && d->ready?snd_count(d):0;}
     else if(!strcmp(what,"songs_test_dep_hits")){struct song_native_deps *d=sb_deps(sb());*got=d && d->ready?d->flip_hits:0;}
     else if(!strcmp(what,"songs_test_dep_unknown")){struct song_native_deps *d=sb_deps(sb());*got=d && d->ready?d->unknown_flips:0;}
+    else if(!strcmp(what,"songs_test_guide_stage")){
+        struct sb_manual_guide *g=sb_guide(sb_deps(sb()));*got=g?g->stage:0;
+    }
+    else if(!strcmp(what,"songs_test_guide_pack")){
+        struct sb_manual_guide *g=sb_guide(sb_deps(sb()));*got=g?g->observed_pack:-1;
+    }
+    else if(!strcmp(what,"songs_test_guide_reported")){
+        struct sb_manual_guide *g=sb_guide(sb_deps(sb()));*got=g?g->reported_slot:-1;
+    }
+    else if(!strcmp(what,"songs_test_guide_queued")){
+        struct sb_manual_guide *g=sb_guide(sb_deps(sb()));*got=g?g->queued:0;
+    }
     else if(!strcmp(what,"songs_test_scan_total")){
         struct song_pcm_scan *b=sb_scan(sb_deps(sb()));*got=b?b->total:-1;
     }
@@ -773,6 +785,172 @@ class HubSongBrowser(unittest.TestCase):
         self.assertEqual(c.fm1_value("track_pages_used"), pages)
         self.assertFalse(c.card.writes)
         self.assertFalse(c.card.session)
+
+    def manual_fixture(self):
+        c=self.c
+        image=self.native_fixture()
+        self.select_global_native_row()
+        c.fm1_tap("EDIT")
+        c.pump(1800)
+        self.assertEqual(c.fm1_value("songs_test_dep_ready"),1)
+        c.fm1_turn("K3",1)
+        c.pump(100)
+        self.assertEqual(c.fm1_value("songs_test_guide_stage"),1)
+        return image
+
+    def manual_pack(self,pack):
+        c=self.c
+        c.rhythm.pack=c.card.pack=pack
+        c.fm1_tap("SEL")
+        c.pump(1200)
+
+    def test_manual_guide_requests_fresh_pack_then_owner_confirmed_native_read(self):
+        c=self.c
+        self.manual_fixture()
+        before=len(c.hub_log)
+        pages=c.fm1_value("track_pages_used")
+        self.manual_pack(7)
+        self.assertEqual(c.fm1_value("songs_test_guide_stage"),1)
+        self.assertEqual(c.fm1_value("songs_test_guide_pack"),7)
+        self.manual_pack(12)
+        self.assertEqual(c.fm1_value("songs_test_guide_stage"),2)
+        self.assertEqual(c.fm1_value("songs_test_guide_pack"),12)
+        self.assertEqual(c.fm1_value("songs_test_guide_reported"),255)
+        # No fresh event: SEL must not issue another query or read.
+        prior=len(c.hub_log)
+        c.fm1_tap("SEL");c.pump(200)
+        self.assertEqual(self.requests(prior),[])
+        c._hub_in([0xcf,65]);c.pump(200)
+        self.assertEqual(c.fm1_value("songs_test_guide_queued"),1)
+        c.fm1_tap("SEL");c.pump(200)
+        self.assertEqual(c.fm1_value("songs_test_guide_stage"),2)
+        c._hub_in([0xcf,9]);c.pump(1500)
+        self.assertEqual(c.fm1_value("songs_test_guide_reported"),9)
+        c.fm1_tap("SEL");c.pump(200)
+        self.assertEqual(c.fm1_value("songs_test_guide_stage"),2)
+        # Owner switches exact native slot after pack observation. Let its
+        # normal project-recall jobs finish; the guide itself sends no PC.
+        c.rhythm.apply_project(1)
+        c._hub_in([0xcf,1]);c.pump(1800)
+        self.assertEqual(c.fm1_value("songs_test_guide_reported"),1)
+        self.assertEqual(c.fm1_value("songs_test_guide_queued"),0)
+        reads=len(c.card.reads)
+        c.fm1_tap("SEL")
+        c.pump(2000)
+        self.assertEqual(c.fm1_value("songs_test_guide_stage"),5)
+        self.assertEqual(c.card.reads[reads:],[(3,12,1)])
+        self.assertIn([240,0,32,41,1,99,73,247],self.requests(before))
+        self.assertEqual(c.fm1_value("direct_project"),2)
+        self.assertFalse(any(m and m[0] in (0xcf,0xfa,0xfb,0xfc) for m in self.requests(before)))
+        self.assertFalse(c.card.writes)
+        c.fm1_tap("SEQ");c.pump(100)
+        self.assertEqual(c.fm1_value("songs_test_guide_stage"),0)
+        self.assertLess(c.fm1_value("track_pages_used"),pages)
+
+    def test_manual_guide_changed_native_file_not_a_match(self):
+        c=self.c
+        image=self.manual_fixture()
+        self.manual_pack(12)
+        c.rhythm.apply_project(1);c._hub_in([0xcf,1]);c.pump(1800)
+        self.assertEqual(c.fm1_value("songs_test_guide_reported"),1)
+        # Same native filename, size, slot, valid format and new transfer CRC.
+        image[20]^=1
+        c.fm1_tap("SEL");c.pump(2000)
+        self.assertEqual(c.fm1_value("songs_test_guide_stage"),6)
+        self.assertFalse(c.card.writes)
+        self.assertFalse(c.card.session)
+        c._hub_in([0xcf,1]);c.pump(200)
+        self.assertEqual(c.fm1_value("songs_test_guide_stage"),0)
+
+    def test_manual_guide_pack_change_clears_fresh_slot_notice(self):
+        c=self.c
+        self.manual_fixture()
+        self.manual_pack(12)
+        c.rhythm.apply_project(1);c._hub_in([0xcf,1]);c.pump(1800)
+        self.assertEqual(c.fm1_value("songs_test_guide_reported"),1)
+        # Actual settings query response on a changed native pack; the
+        # previous slot notice must not follow it across the pack edge.
+        c.rhythm.pack=c.card.pack=7
+        c._hub_in([240,0,32,41,1,99,9,*range(8),*([0]*10),7,247])
+        c.pump(200)
+        self.assertEqual(c.fm1_value("songs_test_guide_stage"),1)
+        self.assertEqual(c.fm1_value("songs_test_guide_reported"),255)
+        self.manual_pack(12)
+        c.fm1_tap("SEL");c.pump(300)
+        self.assertEqual(c.fm1_value("songs_test_guide_stage"),2)
+        self.assertEqual(c.fm1_value("songs_test_guide_reported"),255)
+        self.assertFalse(c.card.writes)
+
+    def test_manual_guide_fresh_module_parity_without_program_change(self):
+        c=self.c
+        self.manual_fixture()
+        self.manual_pack(12)
+        # The first repeating applied-slot beacon establishes baseline only.
+        c.rhythm.apply_project(1);c.pump(1300)
+        self.assertEqual(c.fm1_value("songs_test_guide_reported"),255)
+        c.fm1_tap("SEL");c.pump(200)
+        self.assertEqual(c.fm1_value("songs_test_guide_stage"),2)
+        # A later same-slot actual load flips the shipped module's parity;
+        # no native Program Change is injected.
+        c.rhythm.apply_project(1);c.pump(1800)
+        self.assertEqual(c.fm1_value("songs_test_guide_reported"),1)
+        c.fm1_tap("SEL");c.pump(2000)
+        self.assertEqual(c.fm1_value("songs_test_guide_stage"),5)
+        self.assertFalse(c.card.writes)
+
+    def test_manual_guide_start_discards_confirmation(self):
+        c=self.c
+        self.manual_fixture()
+        self.manual_pack(12)
+        c.rhythm.apply_project(1);c._hub_in([0xcf,1]);c.pump(1800)
+        self.assertEqual(c.fm1_value("songs_test_guide_reported"),1)
+        answer=c.card.answer
+        held=[]
+        def delay(msg):
+            replies=answer(msg)
+            if msg[:8]==FILES+[1] and msg[16:19]==[3,12,1]:
+                held[:]=[replies[-1]]
+                return replies[:-1]
+            return replies
+        c.card.answer=delay
+        c.fm1_tap("SEL");c.pump(1000)
+        self.assertTrue(held)
+        self.assertEqual(c.fm1_value("songs_test_guide_stage"),4)
+        c._hub_in([0xfa]);c._hub_in([0xfc]);c._hub_in(held[0]);c.pump(500)
+        self.assertEqual(c.fm1_value("songs_test_guide_stage"),0)
+        start=len(c.card.reads)
+        c.pump(1200)
+        self.assertEqual(c.card.reads[start:],[])
+        self.assertFalse(c.card.writes)
+        self.assertFalse(c.card.session)
+
+    def test_manual_guide_replug_does_not_keep_reported_slot(self):
+        c=self.c
+        self.manual_fixture()
+        self.manual_pack(12)
+        c.rhythm.apply_project(1);c._hub_in([0xcf,1]);c.pump(1800)
+        self.assertEqual(c.fm1_value("songs_test_guide_reported"),1)
+        c.fm1_cmd("usbh unplug",lambda t:t.startswith(("ok","fail")))
+        c.fm1_run(100)
+        c.fm1_cmd("usbh plug Circuit_Rhythm",lambda t:t.startswith(("ok","fail")))
+        c.fm1_run(400)
+        c._hub_in([0xcf,1]);c.pump(1000)
+        self.assertEqual(c.fm1_value("songs_test_guide_stage"),0)
+        self.assertFalse(c.card.writes)
+
+    def test_manual_guide_refuses_when_no_scratch_page(self):
+        c=self.c
+        self.native_fixture()
+        self.select_global_native_row()
+        c.fm1_tap("EDIT");c.pump(1800)
+        self.assertGreater(c.fm1_value("songs_test_exhaust_pool"),0)
+        pages=c.fm1_value("track_pages_used")
+        before=len(c.hub_log)
+        c.fm1_turn("K3",1);c.pump(300)
+        self.assertEqual(c.fm1_value("songs_test_guide_stage"),0)
+        self.assertEqual(c.fm1_value("track_pages_used"),pages)
+        self.assertEqual(self.requests(before),[])
+        self.assertFalse(c.card.writes)
 
     def batch_fixture(self):
         wave = self.pcm_fixture(batch=True)

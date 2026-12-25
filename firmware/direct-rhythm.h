@@ -11,7 +11,7 @@ enum direct_job { DR_IDLE,DR_SETTINGS,DR_PROJECTS,DR_PROJECT,DR_NAMES,DR_WAVE,DR
                   DR_PART_SETTINGS,DR_PART_LIST,DR_PART_READ,DR_PART_WRITE, /* hub-parts-file.h */
                   DR_LIB_PACKS,DR_LIB_FILES,DR_LIB_READ,DR_SWAP_SETTINGS, /* hub-library.h */
                   DR_TAKE_VERIFY,                              /* resample-card-save.h */
-                  DR_SONG_PACKS,DR_SONG_PROJECTS,DR_SONG_PROJECT,DR_SONG_PCM,DR_SONG_PCM_READ };           /* hub-song-browser.h */
+                  DR_SONG_PACKS,DR_SONG_PROJECTS,DR_SONG_PROJECT,DR_SONG_PCM,DR_SONG_PCM_READ,DR_SONG_GUIDE_SETTINGS };           /* hub-song-browser.h */
 enum { PARTS_PARKED=1, PARTS_QUEUED=2 };
 static struct {
     /* USB host enum and boolean flags fit bytes; keep the guaranteed audio pool spare. */
@@ -97,6 +97,9 @@ static void sb_native_byte(unsigned pos,uint8_t b);
 static int sb_native_done(void);
 static void sb_pcm_read_byte(unsigned pos,uint8_t b);
 static int sb_pcm_read_done(void);
+static void sb_guide_pack_edge(void);
+static void sb_guide_project_edge(unsigned key,unsigned first_beacon);
+static int sb_guide_settings_done(unsigned pack);
 static void sb_direct_fail(void);
 static void sb_poll(void);
 static void sb_directory(const uint8_t *h,unsigned n);
@@ -294,7 +297,7 @@ static void direct_fail(const char *s){
     if(job>=DR_PART_SETTINGS && job<=DR_PART_WRITE)hpf_failed();
     if(job==DR_SWAP_SETTINGS){direct_swap_retire();direct_status(s);}
     else if(job>=DR_LIB_PACKS && job<=DR_LIB_READ)lib_failed(s);
-    else if(job==DR_SONG_PACKS || job==DR_SONG_PROJECTS || job==DR_SONG_PROJECT || job==DR_SONG_PCM || job==DR_SONG_PCM_READ)sb_direct_fail();
+    else if(job==DR_SONG_PACKS || job==DR_SONG_PROJECTS || job==DR_SONG_PROJECT || job==DR_SONG_PCM || job==DR_SONG_PCM_READ || job==DR_SONG_GUIDE_SETTINGS)sb_direct_fail();
 }
 /* 255 is also a saved empty slot, but a live override of 255 specifically
    means an ambiguous native observation, not evidence of an empty pad. */
@@ -305,7 +308,7 @@ static void direct_begin(enum direct_job job){
     direct_end();
     if(direct.close_pending){
         /* Parts owns a leased SAVE snapshot even before the next job opens. */
-        if((job>=DR_PART_SETTINGS && job<=DR_PART_WRITE) || job==DR_SONG_PACKS || job==DR_SONG_PROJECTS || job==DR_SONG_PROJECT || job==DR_SONG_PCM || job==DR_SONG_PCM_READ)direct.job=job;
+        if((job>=DR_PART_SETTINGS && job<=DR_PART_WRITE) || job==DR_SONG_PACKS || job==DR_SONG_PROJECTS || job==DR_SONG_PROJECT || job==DR_SONG_PCM || job==DR_SONG_PCM_READ || job==DR_SONG_GUIDE_SETTINGS)direct.job=job;
         direct_fail("USB busy - tap again");return;
     }
     if(job==DR_NAMES && direct_sample_unknown(direct.row)){
@@ -319,7 +322,7 @@ static void direct_begin(enum direct_job job){
     if(job==DR_PLAY_NAMES || job==DR_KNOB_LIST){bp_ks.slot[0]=bp_ks.slot[1]=255;bp_ks.gen[0]=bp_ks.gen[1]=0;}
     if(job==DR_PART_LIST)hpf_list_reset();
     memset(direct.seen,0,sizeof direct.seen);
-    if(job==DR_SETTINGS || job==DR_PLAY_SETTINGS || job==DR_TAKE_SETTINGS || job==DR_PART_SETTINGS || job==DR_SWAP_SETTINGS){
+    if(job==DR_SETTINGS || job==DR_PLAY_SETTINGS || job==DR_TAKE_SETTINGS || job==DR_PART_SETTINGS || job==DR_SWAP_SETTINGS || job==DR_SONG_GUIDE_SETTINGS){
         uint8_t query=73;
         if(!direct_send(&query,1,1))direct_fail("USB busy - tap again");
     }else{
@@ -720,7 +723,7 @@ static void direct_finish_frame(unsigned n){
     if(n>=26 && !memcmp(h,direct_prefix,6) && h[6]==9 && h[25]<32){
         unsigned changed=direct.have_pack && h[25]!=direct.pack;
         unsigned kit_was_loading=direct.kit_loading;
-        if(changed){sb_context_changed();cb_song_context_changed();hub_layout_project_edge();hub_formant_pack_retire();hp_pack_park();direct_retire_bp_project();for(unsigned i=0;i<8;i++)mixer_level[i]=100;mixer_dirty=1;}   /* the pack brings its own levels */
+        if(changed){sb_guide_pack_edge();cb_song_context_changed();hub_layout_project_edge();hub_formant_pack_retire();hp_pack_park();direct_retire_bp_project();for(unsigned i=0;i<8;i++)mixer_level[i]=100;mixer_dirty=1;}   /* the pack brings its own levels */
         if(changed){rs_cancel();direct_retire_wave();direct_kit_clear();direct_cache_clear();direct.have_map=direct.known_project=direct.live_mask=direct.beacon=0;direct.wanted=0;}
         unsigned remapped=memcmp(direct.channels,h+7,8)!=0,selected_remap=0;
         if(remapped && !changed)hub_formant_arp_channel_edge();
@@ -760,6 +763,8 @@ static void direct_finish_frame(unsigned n){
             hpf_settings_done();
         }else if(direct.job==DR_SWAP_SETTINGS){
             direct_swap_checked();
+        }else if(direct.job==DR_SONG_GUIDE_SETTINGS){
+            if(!sb_guide_settings_done(h[25]))direct_fail("Guide settings not confirmed");
         }else if(direct.job==DR_SETTINGS){
             if(changed){direct_fail("Reload the Rhythm project");return;}
             if(direct_wave_blocked()){direct_wave_defer();return;}
@@ -1120,15 +1125,15 @@ static int direct_event(uint32_t pkt){
     /* #520: Buddy Grid repeats the applied slot (bit 6 flips on every load) while it
        runs, also after a replug. A new value is an applied notice like the Program
        Change; an unchanged one, or the first after a queued request, is not. */
-    unsigned beacon_edge=0;
+    unsigned beacon_edge=0,beacon_first=0;
     if(status==CB_GRID_CTRL_STATUS && key==CB_AF_APPLIED_PROJECT && v<128){
         unsigned seen=direct.beacon,hold=direct.beacon_hold;
         direct.beacon=(uint8_t)(v|128);direct.beacon_hold=0;
         if(seen==direct.beacon || hold || (!seen && direct.known_project && direct.project==(v&63)))return 1;
-        status=0xcf;key=v&63;beacon_edge=1;
+        status=0xcf;key=v&63;beacon_edge=1;beacon_first=!seen;
     }
     if(status==0xcf && key>=64){
-        sb_context_changed();cb_song_context_changed();
+        sb_guide_project_edge(key,beacon_first);cb_song_context_changed();
         direct.beacon_hold=!direct.beacon;
         /* A queued change need not emit a second notice at commit. Never
            reuse the old kit or treat the target as already applied. */
@@ -1142,7 +1147,7 @@ static int direct_event(uint32_t pkt){
         if(direct.job>=DR_KNOB_READ)direct_fail("Project changed - tap again");
     }
     if(status==0xcf && key<64){
-        sb_context_changed();cb_song_context_changed();
+        sb_guide_project_edge(key,beacon_first);cb_song_context_changed();
         if(direct.parts_parked==PARTS_QUEUED){hub_formant_pack_retire();hp_pack_park();}
         else hub_formant_project_edge(1);
         direct_retire_wave();direct_kit_clear();direct_cache_clear();
